@@ -1356,10 +1356,17 @@ u32 rtl8814au_hal_init(PADAPTER Adapter)
 
 	PHY_ConfigBB_8814A(Adapter);
 
-	if (Adapter->registrypriv.channel <= 14)
-		PHY_SwitchWirelessBand8814A(Adapter, BAND_ON_2_4G);
-	else
-		PHY_SwitchWirelessBand8814A(Adapter, BAND_ON_5G);
+	/*
+	 * The baseband comes up on 2.4 GHz whatever the first channel is. When
+	 * that channel (rtw_channel) is on 5 GHz, the channel set below makes
+	 * the band change, as every later retune does: the RF first, then the
+	 * baseband (phy_SwChnl8814A()). The vendor's init switched the
+	 * baseband to the band of the first channel here, so the channel set
+	 * found no band to change and wrote the RF under a baseband that was
+	 * on 5 GHz already, the order that left the receiver deaf after a
+	 * band change.
+	 */
+	PHY_SwitchWirelessBand8814A(Adapter, BAND_ON_2_4G);
 
 	rtw_hal_set_chnl_bw(Adapter, Adapter->registrypriv.channel,
 		CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, HAL_PRIME_CHNL_OFFSET_DONT_CARE);

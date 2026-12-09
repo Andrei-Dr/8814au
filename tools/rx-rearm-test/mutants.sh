@@ -23,9 +23,10 @@ run() {
 }
 
 fresh() {
-	rm -rf "$tmp" && mkdir -p "$tmp/rtl8814a" "$tmp/phydm" && cp Makefile main.c shim.h "$inc"/rtw_rx_rearm.h \
+	rm -rf "$tmp" && mkdir -p "$tmp/rtl8814a/usb" "$tmp/phydm" && cp Makefile main.c shim.h "$inc"/rtw_rx_rearm.h \
 		"$inc"/Hal8814PhyReg.h "$inc"/rtl8814a_spec.h "$tmp"/ &&
-		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$tmp"/rtl8814a/ &&
+		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$hal"/rtl8814a/rtl8814a_hal_init.c "$tmp"/rtl8814a/ &&
+		cp "$hal"/rtl8814a/usb/usb_halinit.c "$tmp"/rtl8814a/usb/ &&
 		cp "$hal"/phydm/phydm_dig.c "$tmp"/phydm/ || exit 2
 }
 
@@ -113,6 +114,19 @@ mutant "the lock released before the old gain is written back" $P \
 	's/(\t\tphy_set_bb_reg\(Adapter, igi_reg\[i\], RTW_RX_REARM_IGI_MASK, igi\);\n)\t\}\n\trtw_hal_igi_unlock\(Adapter\);\n/\t\trtw_hal_igi_unlock(Adapter);\n$1\t}\n/'
 mutant "the lock taken after the gain is read" $P \
 	's/\trtw_hal_igi_lock\(Adapter\);\n(\tfor \(i = 0; i < ARRAY_SIZE\(igi_reg\); i\+\+\) \{\n\t\tigi = phy_query_bb_reg\(Adapter, igi_reg\[i\], RTW_RX_REARM_IGI_MASK\);\n)/$1\t\tif (!i)\n\t\t\trtw_hal_igi_lock(Adapter);\n/'
+
+# the chip's init: no band change of its own
+U=rtl8814a/usb/usb_halinit.c
+mutant "the init switches the baseband to the band of the first channel, and the RF follows it (the vendor's init)" $U \
+	's/\tPHY_SwitchWirelessBand8814A\(Adapter, BAND_ON_2_4G\);\n\n(\trtw_hal_set_chnl_bw\(Adapter, Adapter->registrypriv\.channel,)/\tif (Adapter->registrypriv.channel <= 14)\n\t\tPHY_SwitchWirelessBand8814A(Adapter, BAND_ON_2_4G);\n\telse\n\t\tPHY_SwitchWirelessBand8814A(Adapter, BAND_ON_5G);\n\n$1/'
+mutant "the init brings the baseband up on 5 GHz" $U \
+	's/\tPHY_SwitchWirelessBand8814A\(Adapter, BAND_ON_2_4G\);\n\n(\trtw_hal_set_chnl_bw\(Adapter, Adapter->registrypriv\.channel,)/\tPHY_SwitchWirelessBand8814A(Adapter, BAND_ON_5G);\n\n$1/'
+mutant "the init leaves the baseband on the band its register happens to hold" $U \
+	's/\tPHY_SwitchWirelessBand8814A\(Adapter, BAND_ON_2_4G\);\n\n(\trtw_hal_set_chnl_bw\(Adapter, Adapter->registrypriv\.channel,)/$1/'
+mutant "the init sets a fixed first channel, not rtw_channel" $U \
+	's/(\trtw_hal_set_chnl_bw\(Adapter, )Adapter->registrypriv\.channel,/$1 1,/'
+mutant "the channel handler of the chip is another function than the one under test" rtl8814a/rtl8814a_hal_init.c \
+	's/pHalFunc->set_chnl_bw_handler = &PHY_SetSwChnlBWMode8814;/pHalFunc->set_chnl_bw_handler = \&PHY_SetSwChnlBWMode8814_other;/'
 
 D=phydm/phydm_dig.c
 mutant "the gain control writes its registers without the lock" $D \

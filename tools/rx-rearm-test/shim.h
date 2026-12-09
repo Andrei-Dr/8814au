@@ -81,7 +81,7 @@ struct mlme_ext_priv { int unused; };
 
 typedef struct adapter {
 	HAL_DATA_TYPE hal;
-	struct { u8 mp_mode; } registrypriv;
+	struct { u8 mp_mode; u8 channel; } registrypriv;
 	struct mlme_ext_priv mlmeextpriv;
 	u8 bNotifyChannelChange;
 	bool cannot_run;
@@ -92,6 +92,14 @@ typedef struct adapter {
 #define HAL_IsLegalChannel(a, ch) ((void)(a), (ch) != 0)
 #define RTW_CANNOT_RUN(a) ((a)->cannot_run)
 #define RTW_INFO(...) do { } while (0)
+
+/*
+ * The chip's init sets its first channel through the HAL's entry, whose
+ * handler for this chip is PHY_SetSwChnlBWMode8814() (the Makefile checks
+ * that in rtl8814a_hal_init.c).
+ */
+#define HAL_PRIME_CHNL_OFFSET_DONT_CARE 0
+#define rtw_hal_set_chnl_bw(a, ch, bw, o40, o80) PHY_SetSwChnlBWMode8814(a, ch, bw, o40, o80)
 
 /* every operation on the device, in order */
 enum ev_type {

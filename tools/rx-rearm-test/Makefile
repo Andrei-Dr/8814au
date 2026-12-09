@@ -4,7 +4,9 @@
 # when the band changes, and the receiver re-arm that ends every retune. It
 # compiles the header the module itself is built from (../../include), not a
 # copy, and the functions of the module that hold the order, cut out of
-# hal/rtl8814a/rtl8814a_phycfg.c whole.
+# hal/rtl8814a/rtl8814a_phycfg.c whole, with the lines of the chip's init
+# that bring the baseband up and set the first channel
+# (hal/rtl8814a/usb/usb_halinit.c).
 #
 #   make check          every band change and move inside a band, the special
 #                       cases, the gain rule over its field, under ASan and UBSan
@@ -21,6 +23,8 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC
 OUT := rx_rearm_test
 SRC := $(HAL)/rtl8814a/rtl8814a_phycfg.c
 DIG := $(HAL)/phydm/phydm_dig.c
+INIT := $(HAL)/rtl8814a/usb/usb_halinit.c
+OPS := $(HAL)/rtl8814a/rtl8814a_hal_init.c
 
 .PHONY: check mutants clean
 
@@ -34,7 +38,7 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_rx_rearm.h
 # three in the vendor's style have their return type on the line above the
 # name, so it is written here. The registers of shim.h are checked against
 # the headers that define them.
-extract.h: $(SRC) $(DIG) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
+extract.h: $(SRC) $(DIG) $(INIT) $(OPS) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
 	@for c in 'rA_IGI_Jaguar[[:space:]]+0xc50' 'rB_IGI_Jaguar[[:space:]]+0xe50' 'rC_IGI_Jaguar2[[:space:]]+0x1850' \
 		'rD_IGI_Jaguar2[[:space:]]+0x1A50' 'RF_CHNLBW_Jaguar[[:space:]]+0x18'; do \
 		grep -Eq "^#define[[:space:]]+$$c([[:space:]]|$$)" $(INC)/Hal8814PhyReg.h || \
@@ -48,6 +52,16 @@ extract.h: $(SRC) $(DIG) shim.h $(INC)/Hal8814PhyReg.h $(INC)/rtl8814a_spec.h
 	     /^PHY_HandleSwChnlAndSetBW8814A\($$/ || /^PHY_SetSwChnlBWMode8814\($$/ { print "static void"; p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(SRC) > $@
 	awk '/^void phydm_write_dig_reg\(/ { print "static"; p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(DIG) >> $@
+	@# The chip's init: its lines from the baseband's configuration to the first channel set, as a function.
+	@# rtw_hal_set_chnl_bw() there is the HAL's entry; its handler must be the function this test compiles.
+	@grep -Eq '^[[:space:]]*pHalFunc->set_chnl_bw_handler = &PHY_SetSwChnlBWMode8814;$$' $(OPS) || \
+		{ echo "rtl8814a_hal_init.c: the channel handler of the 8814A is not PHY_SetSwChnlBWMode8814()"; rm -f $@; exit 1; }
+	@awk 'BEGIN { print "static void init_band_and_channel(PADAPTER Adapter)"; print "{" } \
+	     /^\tPHY_ConfigBB_8814A\(Adapter\);$$/ { p = 1; a++; next } \
+	     p && /^\tHAL_INIT_PROFILE_TAG\(HAL_INIT_STAGES_TURN_ON_BLOCK\);$$/ { p = 0; b++ } \
+	     p { print; if (/rtw_hal_set_chnl_bw\(Adapter, Adapter->registrypriv\.channel,$$/) c++ } \
+	     END { print "}"; print ""; exit !(a == 1 && b == 1 && c == 1) }' $(INIT) >> $@ || \
+		{ echo "usb_halinit.c: the lines of the init between the baseband's configuration and the first channel set were not found once"; rm -f $@; exit 1; }
 	@# The gain control's record of the initial gain has five writers in phydm_dig.c. phydm_write_dig_reg() is
 	@# compiled into the test. phydm_dig() refreshes the record from the register on every tick while the gain
 	@# control stands still (no support, paused, a scan): a rule on the text, here. The other three need no lock:

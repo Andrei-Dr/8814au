@@ -8,6 +8,9 @@
  * What it holds, each from a measurement on the adapter:
  *   - a band change writes the RF (0x18, every path, once) before the
  *     baseband changes band; inside a band the vendor's order stays;
+ *   - the chip's init makes no band change of its own: it brings the
+ *     baseband up on 2.4 GHz, and a first channel on 5 GHz is reached by
+ *     the band change above;
  *   - every retune ends with the initial gain of all four paths written to
  *     another value and back, after the last thing that touches the RF;
  *   - the re-arm and the gain control's own write of those registers
@@ -270,6 +273,43 @@ static void test_same_band(u8 from, u8 to)
 }
 
 /*
+ * The chip's init, from the baseband's configuration to the first channel
+ * (the lines of rtl8814au_hal_init(), cut out of usb_halinit.c), with
+ * rtw_channel = @ch. The HAL's record of the channel is 0 there, as the init
+ * sets it. Whatever the band register held, the baseband comes up on 2.4 GHz
+ * first, and a channel on 5 GHz gets the RF written before the baseband
+ * changes to 5 GHz, once.
+ */
+static void test_init(u8 ch)
+{
+	char what[32];
+	u32 igi[4];
+
+	snprintf(what, sizeof(what), "init on %u", ch);
+	reset();
+	bb_band_reg = BIT7; /* left over: the init must not go by it */
+	ad.registrypriv.channel = ch;
+	start_log();
+	snapshot_igi(igi);
+	init_band_and_channel(&ad);
+
+	CHECK(ad.hal.current_channel == ch && ad.hal.current_channel_bw == CHANNEL_WIDTH_20, "%s: on %u", what, ad.hal.current_channel);
+	CHECK(nev && evlog[0].type == EV_BAND && evlog[0].a == BAND_ON_2_4G, "%s: the baseband does not come up on 2.4 GHz first", what);
+	CHECK(count(EV_BAND) == (ch > 14 ? 2u : 1u), "%s: %u baseband band switches", what, count(EV_BAND));
+	check_rf18(ch, what);
+	if (ch > 14) {
+		CHECK(evlog[last(EV_BAND)].a == BAND_ON_5G, "%s: the baseband does not end on 5 GHz", what);
+		CHECK(first(EV_RF_W) > first(EV_BAND) && last(EV_RF_W) < last(EV_BAND),
+		      "%s: RF 0x18 is not written between the baseband coming up on 2.4 GHz and its change to 5 GHz", what);
+	} else {
+		CHECK(first(EV_RF_W) > last(EV_BAND), "%s: RF 0x18 written before the baseband is up", what);
+	}
+	check_bw_follows(CHANNEL_WIDTH_20, what);
+	CHECK(count(EV_TXPWR) == 1 && last(EV_TXPWR) < rearm_at(), "%s: transmit power set after the re-arm", what);
+	check_rearm_last(igi, what);
+}
+
+/*
  * The branch for a channel switch by the firmware. Nothing in this driver
  * sets RegFWOffload to 2, so it never runs: this only holds that the branch
  * was left as it was (the firmware would write the RF, the driver does not).
@@ -424,6 +464,8 @@ int main(void)
 		{ 6, 42, CHANNEL_WIDTH_80 }, { 6, 38, CHANNEL_WIDTH_40 }, { 11, 106, CHANNEL_WIDTH_80 },
 		{ 1, 155, CHANNEL_WIDTH_80 }, { 161, 3, CHANNEL_WIDTH_40 },
 	};
+	/* rtw_channel: the first channel the chip's init sets */
+	static const u8 first_ch[] = { 1, 6, 14, 36, 64, 104, 140, 149, 165 };
 	unsigned int i;
 
 	test_rule();
@@ -433,6 +475,8 @@ int main(void)
 		test_band_change(wide[i][0], wide[i][1], (enum channel_width)wide[i][2]);
 	for (i = 0; i < ARRAY_SIZE(inside); i++)
 		test_same_band(inside[i][0], inside[i][1]);
+	for (i = 0; i < ARRAY_SIZE(first_ch); i++)
+		test_init(first_ch[i]);
 	test_fw_offload();
 	test_pseudo_rf();
 	test_bw_only_and_iqk();
@@ -446,7 +490,7 @@ int main(void)
 		printf("rx-rearm-test: %d checks failed\n", failures);
 		return 1;
 	}
-	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, 6 special cases, the gain rule over its whole field, the gain control writing at each of the 8 writes of a re-arm: ok\n",
-	       ARRAY_SIZE(cross) + ARRAY_SIZE(wide), ARRAY_SIZE(inside));
+	printf("rx-rearm-test: %zu band changes, %zu moves inside a band, the chip's init on %zu first channels, 6 special cases, the gain rule over its whole field, the gain control writing at each of the 8 writes of a re-arm: ok\n",
+	       ARRAY_SIZE(cross) + ARRAY_SIZE(wide), ARRAY_SIZE(inside), ARRAY_SIZE(first_ch));
 	return 0;
 }
