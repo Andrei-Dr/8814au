@@ -48,6 +48,34 @@ options 8814au rtw_a=1
 """
 
 
+MAKEFILE = """CONFIG_RTL8812A = n
+CONFIG_RTL8814A = y
+CONFIG_USB_HCI = y
+CONFIG_PCI_HCI = n
+ifeq ($(CONFIG_RTL8812A), y)
+ifeq ($(CONFIG_USB_HCI), y)
+MODULE_NAME = 8812au
+endif
+endif
+########### HAL_RTL8814A #################################
+ifeq ($(CONFIG_RTL8814A), y)
+#MODULE_NAME := commented
+RTL871X = rtl8814a
+ifeq ($(CONFIG_USB_HCI), y)
+MODULE_NAME = 8814au
+endif
+ifeq ($(CONFIG_PCI_HCI), y)
+MODULE_NAME = 8814ae
+endif
+endif
+USER_MODULE_NAME ?=
+ifneq ($(USER_MODULE_NAME),)
+MODULE_NAME := $(USER_MODULE_NAME)
+endif
+obj-m := $(MODULE_NAME).o
+"""
+
+
 def tree(files):
     d = tempfile.mkdtemp(prefix='am-params.')
     for rel, text in files.items():
@@ -61,7 +89,8 @@ def tree(files):
 class Params(unittest.TestCase):
     def setUp(self):
         self.root = tree({'os_dep/linux/os_intfs.c': INTFS, 'core/use.c': USE, 'include/x.h': HDR,
-                          '8814au.conf': CONF, 'tools/t/ignored.c': 'module_param(rtw_tool, int, 0644);\n'})
+                          '8814au.conf': CONF, 'tools/t/ignored.c': 'module_param(rtw_tool, int, 0644);\n',
+                          'Makefile': MAKEFILE})
         self.facts = facts_params.generate(self.root)
         self.by = {p['name']: p for p in self.facts['params']}
 
@@ -114,6 +143,57 @@ class Params(unittest.TestCase):
             facts_params.generate(root)
 
 
+class ModuleName(unittest.TestCase):
+    """The name the default build's module loads under (/sys/module/NAME): the Makefile's MODULE_NAME for the one
+    chip and the one bus it sets to y."""
+
+    def name(self, makefile):
+        return facts_params.module_name(tree({'Makefile': makefile}))
+
+    def test_the_default_chip_and_bus(self):
+        self.assertEqual(self.name(MAKEFILE), {'name': '8814au', 'override': 'USER_MODULE_NAME'})
+
+    def test_generate_carries_it(self):
+        root = tree({'os_dep/linux/os_intfs.c': INTFS, 'core/use.c': USE, 'include/x.h': HDR, '8814au.conf': CONF,
+                     'Makefile': MAKEFILE})
+        self.assertEqual(facts_params.generate(root)['module']['name'], '8814au')
+
+    def test_the_bus_picks_the_name(self):
+        self.assertEqual(self.name(MAKEFILE.replace('CONFIG_USB_HCI = y', 'CONFIG_USB_HCI = n')
+                                   .replace('CONFIG_PCI_HCI = n', 'CONFIG_PCI_HCI = y'))['name'], '8814ae')
+
+    def test_two_chips_fail_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.name(MAKEFILE.replace('CONFIG_RTL8812A = n', 'CONFIG_RTL8812A = y'))
+
+    def test_no_bus_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.name(MAKEFILE.replace('CONFIG_USB_HCI = y', 'CONFIG_USB_HCI = n'))
+
+    def test_a_later_active_assignment_wins(self):
+        self.assertEqual(self.name(MAKEFILE.replace('obj-m :=', 'MODULE_NAME := renamed\nobj-m :='))['name'],
+                         'renamed')
+
+    def test_an_inactive_platform_block_does_not_rename(self):
+        mk = MAKEFILE.replace('USER_MODULE_NAME ?=', 'CONFIG_PLATFORM_X = n\nifeq ($(CONFIG_PLATFORM_X), y)\n'
+                              'MODULE_NAME := wlan\nelse ifeq ($(CONFIG_PCI_HCI), y)\nMODULE_NAME := pci\nendif\n'
+                              'USER_MODULE_NAME ?=')
+        self.assertEqual(self.name(mk)['name'], '8814au')
+
+    def test_the_override_variable_set_by_the_makefile_renames(self):
+        self.assertEqual(self.name(MAKEFILE.replace('USER_MODULE_NAME ?=', 'USER_MODULE_NAME := rtwx\n'
+                                                    'USER_MODULE_NAME ?='))['name'], 'rtwx')
+
+    def test_a_name_under_a_condition_it_cannot_evaluate_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.name(MAKEFILE.replace('obj-m :=', 'ifeq ($(shell uname -m), x86_64)\nMODULE_NAME := x\nendif\n'
+                                       'obj-m :='))
+
+    def test_an_unbalanced_block_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.name(MAKEFILE.replace('RTL871X = rtl8814a\n', 'RTL871X = rtl8814a\nifeq ($(X), y)\n'))
+
+
 class CallbackParam(unittest.TestCase):
     """module_param_cb(name, &ops, &var, perm): the type is the variable's, from its declaration."""
 
@@ -122,7 +202,7 @@ class CallbackParam(unittest.TestCase):
                                                      'uint loadparam(')
         conf = CONF + '#   rtw_api=(build)  The API id\n'
         return facts_params.generate(tree({'os_dep/linux/os_intfs.c': intfs, 'core/use.c': USE, 'include/x.h': HDR,
-                                           '8814au.conf': conf}))
+                                           '8814au.conf': conf, 'Makefile': MAKEFILE}))
 
     def test_a_char_pointer_is_charp(self):
         p = dict((x['name'], x) for x in self.facts('static char *rtw_api = RTW_API_ID;\n')['params'])['rtw_api']

@@ -21,7 +21,7 @@ rm -rf "$tmp" && mkdir -p "$tmp/tree/tools" || exit 2
 for d in core hal include os_dep platform api; do
 	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
 done
-cp "$root/8814au.conf" "$tmp/tree/" || exit 2
+cp "$root/8814au.conf" "$root/Makefile" "$tmp/tree/" || exit 2
 mkdir -p "$tmp/tree/python" && cp -R "$root/python/src" "$tmp/tree/python/src" || exit 2
 find "$tmp/tree/python" -name __pycache__ -type d -prune -exec rm -rf {} +
 for d in api-manifest api-manifest-test param-docs-test; do

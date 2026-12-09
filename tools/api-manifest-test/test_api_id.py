@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import api_id  # noqa: E402
 
 FACTS = {
-    'api/params.json': {'count': 1, 'params': [{
+    'api/params.json': {'module': {'name': '8814au', 'override': None}, 'count': 1, 'params': [{
         'name': 'rtw_a', 'type': 'int', 'perm': '0644', 'array': None, 'file': 'a.c', 'guard': [],
         'default': '1', 'build_option': None, 'live': False, 'read_after_load': True, 'doc': 'Text'}]},
     'api/counters.json': {'source': 'names-initializer', 'count': 1, 'counters': [{
@@ -38,6 +38,11 @@ class ApiId(unittest.TestCase):
             f = copy.deepcopy(FACTS)
             f[path[0]][path[1]][path[2]][path[3]] = edit
             self.assertNotEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'), path)
+
+    def test_the_module_name_moves_the_id(self):
+        f = copy.deepcopy(FACTS)
+        f['api/params.json']['module']['name'] = '8814au_x'
+        self.assertNotEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'))
 
     def test_version_from_the_lock(self):
         self.assertEqual(api_id.version({'api': '1.2'}), '1.2')

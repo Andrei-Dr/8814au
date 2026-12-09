@@ -3,9 +3,19 @@
   "$id": "rtl8814au/api/params.schema.json",
   "title": "api/params.json: the module parameters the driver source can build (generated)",
   "type": "object",
-  "required": ["count", "params"],
+  "required": ["module", "count", "params"],
   "additionalProperties": false,
   "properties": {
+    "module": {
+      "description": "The name the default build's module loads under (/sys/module/NAME), from the Makefile, and the variable a builder may set to rename it (null: none).",
+      "type": "object",
+      "required": ["name", "override"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+        "override": {"type": ["string", "null"], "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"}
+      }
+    },
     "count": {"type": "integer", "minimum": 1},
     "params": {"type": "array", "items": {"$ref": "#/definitions/param"}}
   },

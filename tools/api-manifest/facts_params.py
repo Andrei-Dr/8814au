@@ -166,7 +166,143 @@ def generate(root):
             'default': d['default'], 'build_option': d['build_option'], 'live': d['live'],
             'read_after_load': s['name'] in ral, 'doc': d['doc'],
         })
-    return {'count': len(out), 'params': out}
+    return {'module': module_name(root), 'count': len(out), 'params': out}
+
+
+MAKEFILE = 'Makefile'
+_SET = re.compile(r'^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(:=|\?=|\+=|=)\s*(.*)$')
+_IF = re.compile(r'^(ifeq|ifneq)\s*\(\s*([^,()]*(?:\([^()]*\)[^,()]*)*)\s*,\s*([^()]*(?:\([^()]*\)[^()]*)*)\s*\)$')
+_IFDEF = re.compile(r'^(ifdef|ifndef)\s+([A-Za-z_][A-Za-z0-9_]*)$')
+_REF = re.compile(r'\$\(([A-Za-z_][A-Za-z0-9_]*)\)')
+_WATCH = ('MODULE_NAME', 'USER_MODULE_NAME')
+
+
+def _expand(s, env):
+    """S with every $(VAR) replaced from ENV, or None when one is not known or S holds another $ form."""
+    unknown = []
+
+    def sub(m):
+        v = env.get(m.group(1))
+        if v is None:
+            unknown.append(m.group(1))
+            return ''
+        return v
+    out = _REF.sub(sub, s.strip())
+    return None if unknown or '$' in out else out
+
+
+def _logical_lines(text):
+    n, buf, start = 0, '', 0
+    for n, line in enumerate(text.split('\n'), 1):
+        if not buf:
+            start = n
+        if line.endswith('\\'):
+            buf += line[:-1] + ' '
+            continue
+        yield start, buf + line
+        buf = ''
+    if buf:
+        yield start, buf
+
+
+def module_name(root):
+    """{'name', 'override'}: the name the default build's module loads under (/sys/module/NAME) and the variable a
+    builder may set to rename it (MODULE_NAME := $(VAR) under ifneq ($(VAR),); None when there is none).
+
+    The Makefile is read as make would for the default build: its conditionals (ifeq/ifneq/ifdef/ifndef, else,
+    else ifeq) are evaluated over the variables set before them, and MODULE_NAME is the last value an active branch
+    gives it. Fails closed on more or fewer than one chip or one bus set to y, on a MODULE_NAME or USER_MODULE_NAME
+    set under a condition this reader cannot evaluate, on unbalanced conditionals, and on no name."""
+    text = ctext.read(root, MAKEFILE)
+    chips = re.findall(r'^CONFIG_(RTL\w+)\s*=\s*y\s*$', text, re.M)
+    buses = re.findall(r'^CONFIG_(\w+_HCI)\s*=\s*y\s*$', text, re.M)
+    if len(chips) != 1 or len(buses) != 1:
+        raise FactsError('%s: the default build sets %d chips (%s) and %d buses (%s) to y; exactly one of each is '
+                         'needed' % (MAKEFILE, len(chips), ' '.join(chips), len(buses), ' '.join(buses)))
+    env, override = {}, None
+    stack = []  # per open conditional: [this branch active (True, False, None = unknown), an earlier branch taken]
+
+    def evaluate(cond):
+        m = _IF.match(cond)
+        if m:
+            a, b = _expand(m.group(2), env), _expand(m.group(3), env)
+            return None if a is None or b is None else (a == b) == (m.group(1) == 'ifeq')
+        m = _IFDEF.match(cond)
+        if m:
+            v = env.get(m.group(2))
+            return None if v is None else bool(v) == (m.group(1) == 'ifdef')
+        return None
+
+    for n, line in _logical_lines(text):
+        t = line.strip()
+        if not t or t.startswith('#'):
+            continue
+        if re.match(r'^(ifeq|ifneq|ifdef|ifndef)\b', t):
+            v = evaluate(t)
+            stack.append([v, v])
+            continue
+        m = re.match(r'^else\b\s*(.*)$', t)
+        if m:
+            if not stack:
+                raise FactsError('%s:%d: else outside a conditional' % (MAKEFILE, n))
+            top = stack[-1]
+            if top[1] is True:
+                top[0] = False
+            elif top[1] is None:
+                top[0] = None
+            else:
+                v = evaluate(m.group(1)) if m.group(1) else True
+                top[0], top[1] = v, v
+            continue
+        if re.match(r'^endif\b', t):
+            if not stack:
+                raise FactsError('%s:%d: endif outside a conditional' % (MAKEFILE, n))
+            stack.pop()
+            continue
+        m = _SET.match(t)
+        if not m:
+            continue
+        var, op, val = m.group(1), m.group(2), m.group(3)
+        if var == 'MODULE_NAME':
+            o = re.match(r'^\$\((\w+)\)$', val.strip())
+            if o and len(stack) == 1 and re.match(r'^ifneq \(\$\(%s\),\s*\)$' % o.group(1), _cond_text(text, n)):
+                override = o.group(1)
+        if any(f[0] is False for f in stack):
+            continue
+        if any(f[0] is None for f in stack):
+            if var in _WATCH:
+                raise FactsError('%s:%d: %s is set under a condition this reader cannot evaluate' % (MAKEFILE, n, var))
+            continue
+        v = _expand(val, env)
+        if op == '?=':
+            if var not in env:
+                env[var] = v
+        elif op == '+=':
+            env[var] = None if v is None or env.get(var) is None else (env[var] + ' ' + v).strip()
+        else:
+            env[var] = v
+    if stack:
+        raise FactsError('%s: %d conditionals are not closed' % (MAKEFILE, len(stack)))
+    name = env.get('MODULE_NAME')
+    if not name or not re.match(r'^[A-Za-z0-9_-]+$', name):
+        raise FactsError('%s: the default build (%s, %s) gives MODULE_NAME %r, not a module name'
+                         % (MAKEFILE, chips[0], buses[0], name))
+    return {'name': name, 'override': override}
+
+
+def _cond_text(text, n):
+    """The conditional line that opens the innermost block around line N (1-based), stripped."""
+    depth = 0
+    lines = text.split('\n')
+    for i in range(n - 2, -1, -1):
+        t = lines[i].strip()
+        if re.match(r'^endif\b', t):
+            depth += 1
+        elif re.match(r'^(ifeq|ifneq|ifdef|ifndef)\b', t):
+            if depth == 0:
+                return t
+            depth -= 1
+    return ''
 
 
 STRUCTURAL = ('name', 'type', 'perm', 'array', 'file', 'guard', 'default', 'build_option', 'live',
@@ -175,4 +311,4 @@ STRUCTURAL = ('name', 'type', 'perm', 'array', 'file', 'guard', 'default', 'buil
 
 def structural(facts):
     """The part of params.json the API id hashes: everything but the doc text."""
-    return [{k: p[k] for k in STRUCTURAL} for p in facts['params']]
+    return {'module': facts['module'], 'params': [{k: p[k] for k in STRUCTURAL} for p in facts['params']]}

@@ -1,4 +1,8 @@
 {
+  "module": {
+    "name": "8814au",
+    "override": "USER_MODULE_NAME"
+  },
   "count": 169,
   "params": [
     {
