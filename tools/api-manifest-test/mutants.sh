@@ -158,6 +158,10 @@ mutant "an any-of group names a param the method does not have" api/openrpc.json
 	's/\[\["duration_ms", "max_frames", "max_bytes"\]\]/[["duration_ms", "max_frames", "max_octets"]]/' \
 	'x-params-any-of names max_octets, which the method does not have'
 
+mutant "an up_ifaces precondition fixed by an op that cannot change it" api/openrpc.json \
+	's/"up_ifaces": "monitors_only", "fixed_by": "link.set_state"/"up_ifaces": "monitors_only", "fixed_by": "iface.set_type"/' \
+	'x-preconditions up_ifaces is fixed_by link.set_state'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

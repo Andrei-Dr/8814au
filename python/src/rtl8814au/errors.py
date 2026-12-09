@@ -49,8 +49,8 @@ _BY_ERRNO = {
     _errno.EACCES: ('permission', 'run with the capability the op names (x-privilege), or as root', False),
     _errno.ENODEV: ('no_device', 'the interface or adapter went away; list them again', False),
     _errno.ENOENT: ('not_found', None, False),
-    _errno.EBUSY: ('busy', 'another user of the interface holds it; for a type change, take the link down first',
-                   True),
+    _errno.EBUSY: ('busy', 'the adapter is in a state that refuses this (for one: it already has a monitor vif); '
+                           'change that state, then call again', False),
     _errno.EINVAL: ('invalid_argument', 'the kernel refused an argument; extack says which when it can', False),
     _errno.ERANGE: ('invalid_argument', None, False),
     _errno.EOPNOTSUPP: ('unsupported', 'the driver does not offer this', False),

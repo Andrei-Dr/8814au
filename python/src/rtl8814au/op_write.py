@@ -150,6 +150,11 @@ def iface_add_monitor(ctx, adapter, name, flags=()):
             return Result(_iface_item(have), changed=False, previous={'exists': True})
         raise Rtl8814auError('invalid_argument', '%s already exists as a %s interface' % (name, have['iftype']),
                              hint='pick another name, or delete it first with iface.del')
+    vifs = sorted(n for n, x in live.ifaces().items() if x['wiphy'] == idx and live.role(n) == 'vif')
+    if vifs:
+        # the driver keeps one monitor vif per adapter and answers EBUSY to a second
+        raise Rtl8814auError('busy', 'the adapter already has a monitor vif, %s; nothing was sent' % vifs[0],
+                             hint='use %s, or remove it first with iface.del {"ifname": "%s"}' % (vifs[0], vifs[0]))
     attrs = {'NL80211_ATTR_WIPHY': idx, 'NL80211_ATTR_IFNAME': name,
              'NL80211_ATTR_IFTYPE': _iftype(ctx.manifest, 'monitor')}
     if flags:

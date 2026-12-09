@@ -25,3 +25,11 @@ def test_capture_error_takes_only_catalog_codes():
 def test_capture_error_keeps_a_given_transport():
     e = CaptureError('unsupported', 'not radiotap', transport={'kind': 'packet', 'arphrd': 1})
     assert e.to_json()['transport'] == {'kind': 'packet', 'arphrd': 1}
+
+
+def test_ebusy_is_not_retryable():
+    # every EBUSY these ops can meet is a state to change (a second vif, a channel beside a non-monitor), not a
+    # moment to wait out
+    from rtl8814au.errors import from_errno
+    import errno as E
+    assert from_errno(E.EBUSY, 'Device or resource busy').retryable is False

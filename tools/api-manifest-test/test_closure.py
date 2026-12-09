@@ -174,6 +174,15 @@ class Preconditions(unittest.TestCase):
         e = closure.check(cat, MAP, FACTS, NAMES, {}, '1.0')[0]
         self.assertTrue(any('x-preconditions need an ifname parameter' in x for x in e), e)
 
+    def test_up_ifaces_is_fixed_by_link_set_state(self):
+        cat = self.cat([{'up_ifaces': 'monitors_only', 'fixed_by': 'link.set_state'}])
+        cat['methods'].append(method('link.set_state'))
+        self.assertEqual(closure.check(cat, MAP, FACTS, NAMES, {}, '1.0')[0], [])
+        e = self.errs([{'up_ifaces': 'monitors_only', 'fixed_by': 'iface.set_type'}])
+        self.assertTrue(any('up_ifaces is fixed_by link.set_state' in x for x in e), e)
+        e = self.errs([{'up_ifaces': 'monitors_only', 'iface_type': 'station', 'fixed_by': 'iface.set_type'}])
+        self.assertTrue(any('exactly one of iface_type, up_ifaces' in x for x in e), e)
+
     def test_a_fix_that_cannot_set_the_type(self):
         e = self.errs([{'iface_type': 'station', 'fixed_by': 'iface.set_channel'}])
         self.assertTrue(any('cannot set iftype station' in x for x in e), e)

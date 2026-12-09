@@ -73,10 +73,11 @@
         "x-idempotent": {"type": "boolean"},
         "x-requires": {"type": "array", "items": {"type": "object"}},
         "x-preconditions": {
-          "description": "live per-interface state the call checks before sending anything (x-requires is a capability of the module); a miss is wrong_state, and fixed_by names the op that changes the state",
+          "description": "live state the call checks before sending anything (x-requires is a capability of the module); a miss is wrong_state, and fixed_by names the op that changes the state. iface_type: the interface's type; up_ifaces monitors_only: at least one interface of the adapter is up and every up one is a monitor (cfg80211's rule for a monitor channel). Exactly one of the two per entry (rule C3).",
           "type": "array",
-          "items": {"type": "object", "required": ["iface_type", "fixed_by"], "additionalProperties": false,
+          "items": {"type": "object", "required": ["fixed_by"], "additionalProperties": false,
                     "properties": {"iface_type": {"type": "string", "pattern": "^[a-z_]+$"},
+                                   "up_ifaces": {"enum": ["monitors_only"]},
                                    "fixed_by": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"}}}
         },
         "x-params-any-of": {

@@ -34,8 +34,12 @@ def description(m):
         text += " (runs only with allow=['%s'], --allow %s; a dry run needs none)" % (safety, safety)
     text += '. Privilege: %s. Idempotent: %s.' % (m['x-privilege'], 'yes' if m['x-idempotent'] else 'no')
     for p in m.get('x-preconditions', []):
-        text += (' Needs a %s interface now, else wrong_state with nothing sent (fix it with %s).'
-                 % (p['iface_type'], p['fixed_by']))
+        if 'up_ifaces' in p:
+            text += (' Needs at least one interface of the adapter up and every up one a monitor, else wrong_state '
+                     'with nothing sent (fix it with %s).' % p['fixed_by'])
+        else:
+            text += (' Needs a %s interface now, else wrong_state with nothing sent (fix it with %s).'
+                     % (p['iface_type'], p['fixed_by']))
     return text
 
 

@@ -253,6 +253,10 @@ class FakeTransport(Transport):
             if i['iftype'] != 6:
                 # no recorded kernel answer for this case: the op's precondition must keep it from being sent
                 raise AssertionError('fake: SET_CHANNEL on a non-monitor interface has no recorded kernel answer')
+            up = [x for x in self.w['ifaces'].values() if x['wiphy'] == i['wiphy'] and x['up']]
+            if not up or any(x['iftype'] != 6 for x in up):
+                # cfg80211_has_monitors_only fails (EBUSY in the kernel): the op's precondition keeps it from being sent
+                raise AssertionError('fake: SET_CHANNEL unless monitors only are up has no recorded kernel answer')
             self.model('write_ack')
             i['freq'] = attrs['NL80211_ATTR_WIPHY_FREQ']
             i['width'] = attrs.get('NL80211_ATTR_CHANNEL_WIDTH')
@@ -260,8 +264,8 @@ class FakeTransport(Transport):
             return []
         if cmd == 'NL80211_CMD_NEW_INTERFACE':
             if any(i.get('vif') for i in self.w['ifaces'].values()):
-                self.model('new_interface_ebusy')
-                raise TransportError(errno.EBUSY, 'Device or resource busy')
+                # the driver's EBUSY for a second vif: the op refuses before sending
+                raise AssertionError('fake: NEW_INTERFACE beside a vif has no recorded kernel answer')
             self.model('write_ack')
             name = attrs['NL80211_ATTR_IFNAME']
             self.w['ifaces'][name] = {'ifindex': IFINDEX + 1, 'wiphy': attrs['NL80211_ATTR_WIPHY'], 'iftype': 6,
@@ -272,8 +276,8 @@ class FakeTransport(Transport):
         if cmd == 'NL80211_CMD_DEL_INTERFACE':
             n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
             if not i.get('vif'):
-                self.model('del_interface_adapter')
-                raise TransportError(errno.EOPNOTSUPP, 'Operation not supported')
+                # the driver refuses after nl80211 closed the netdev: the op refuses before sending
+                raise AssertionError('fake: DEL_INTERFACE of the adapter\'s interface has no recorded kernel answer')
             self.model('write_ack')
             del self.w['ifaces'][n]
             return []

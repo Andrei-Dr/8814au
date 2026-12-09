@@ -163,3 +163,28 @@ def test_add_monitor_on_an_existing_vif_with_other_flags_is_refused():
     w['ifaces']['mon0']['fcsfail'] = False
     env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'})
     assert env['changed'] is False and t.sent == []
+
+
+def test_a_second_vif_is_refused_before_sending():
+    c, t = caller(fake.world(with_vif=True))
+    env = c.call('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon1'})
+    e = env['error']
+    assert e['code'] == 'busy' and e['retryable'] is False and t.sent == []
+    assert 'mon0' in e['message'] and 'iface.del' in e['hint']
+
+
+def test_set_channel_needs_monitors_only_up_on_the_adapter():
+    # cfg80211_set_monitor_channel: EBUSY unless at least one interface of the wiphy runs and all that run are
+    # monitors; the op checks the same before sending
+    w = fake.world(with_vif=True, iftype='station')
+    w['ifaces']['mon0']['up'] = True
+    c, t = caller(w)
+    env = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2412})
+    e = env['error']
+    assert e['code'] == 'wrong_state' and t.sent == [] and e['retryable'] is False
+    assert 'wlan0' in e['message'] and 'link.set_state' in e['hint']
+    w['ifaces']['wlan0']['up'] = False
+    assert valid(c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2412}))['freq'] == 2412
+    w['ifaces']['mon0']['up'] = False
+    env = c.call('iface.set_channel', {'ifname': 'mon0', 'freq': 2437})
+    assert env['error']['code'] == 'wrong_state' and 'no interface of' in env['error']['message']

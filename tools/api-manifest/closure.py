@@ -213,7 +213,16 @@ def _check_any_of(where, group, params, errs):
 
 
 def _check_precondition(where, pre, cat, facts, names, mp, errs):
-    """An x-preconditions entry: an interface type the driver sets, fixed by a method that takes that iftype."""
+    """An x-preconditions entry: an interface type the driver sets, fixed by a method that takes that iftype; or
+    up_ifaces monitors_only, fixed by link.set_state (a link up or down is what changes it)."""
+    kinds = [k for k in ('iface_type', 'up_ifaces') if k in pre]
+    if len(kinds) != 1:
+        errs.append('%s: an x-preconditions entry names exactly one of iface_type, up_ifaces' % where)
+        return
+    if kinds == ['up_ifaces']:
+        if not any(x.get('name') == pre.get('fixed_by') == 'link.set_state' for x in cat.get('methods', [])):
+            errs.append('%s: x-preconditions up_ifaces is fixed_by link.set_state, a method of the catalog' % where)
+        return
     want = pre.get('iface_type')
     if not _present('iftype', want, facts, names, mp):
         errs.append('%s: x-preconditions iface_type %s is not a type the driver sets' % (where, want))

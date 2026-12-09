@@ -31,14 +31,8 @@
     {"id": "write_eperm",
      "models": "an nl80211 write without CAP_NET_ADMIN answers EPERM",
      "record": "SET_INTERFACE as an unprivileged user (errno and extack)"},
-    {"id": "new_interface_ebusy",
-     "models": "NEW_INTERFACE monitor while a monitor vif exists answers EBUSY",
-     "record": "NEW_INTERFACE monitor with the vif present (the driver refuses a second vif)"},
     {"id": "files_links_stats",
      "models": "sysfs and procfs files, rtnetlink link state and ethtool values (the golden records parameter and counter names only)",
-     "record": "a scrubbed snapshot of /sys/module/8814au, the link state and ethtool -S values, beside the golden"},
-    {"id": "del_interface_adapter",
-     "models": "DEL_INTERFACE of the adapter's own interface answers EOPNOTSUPP",
-     "record": "DEL_INTERFACE of the adapter's interface (expected refusal: errno and extack)"}
+     "record": "a scrubbed snapshot of /sys/module/8814au, the link state and ethtool -S values, beside the golden"}
   ]
 }

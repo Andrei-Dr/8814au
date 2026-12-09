@@ -211,8 +211,9 @@ def test_preconditions_come_from_the_catalog():
     assert [n for n, p in have.items() if p] == ['monitor.sample', 'monitor.capture', 'iface.set_monitor_flags',
                                                   'iface.set_channel']
     for n in ('monitor.sample', 'monitor.capture', 'iface.set_monitor_flags', 'iface.set_channel'):
-        assert have[n] == [{'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}]
+        assert have[n][0] == {'iface_type': 'monitor', 'fixed_by': 'iface.set_type'}
         assert {'code': 11, 'message': 'wrong_state'} in M.methods[n]['errors']
+    assert have['iface.set_channel'][1:] == [{'up_ifaces': 'monitors_only', 'fixed_by': 'link.set_state'}]
 
 
 def test_wrong_state_on_a_station_with_nothing_sent():

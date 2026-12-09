@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # added here without a review saying why no recording can cover it.
 PINNED = {'get_interface_by_ifindex', 'get_interface_enodev', 'get_interface_station', 'get_interface_channel',
           'get_interface_no_channel', 'get_interface_vif', 'wiphy_variant', 'foreign_wiphy', 'write_ack',
-          'write_eperm', 'new_interface_ebusy', 'files_links_stats', 'del_interface_adapter'}
+          'write_eperm', 'files_links_stats'}
 
 
 def owed():

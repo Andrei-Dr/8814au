@@ -350,7 +350,8 @@
       "x-privilege": "CAP_NET_ADMIN",
       "x-safety": "reversible",
       "x-idempotent": true,
-      "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}],
+      "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"},
+                          {"up_ifaces": "monitors_only", "fixed_by": "link.set_state"}],
       "x-requires": [{"cmd": "NL80211_CMD_SET_CHANNEL"}, {"iftype": "monitor"}],
       "x-since": "1.0",
       "x-conformance": "iface_set_channel"
