@@ -273,7 +273,7 @@ def reg_set(ctx, alpha2):
                 break
             time.sleep(min(POLL_S, until - now))
         # a fresh Live: the wiphys as the kernel's work left them, not the ones read before the hint
-        after = read(ctx, wiphys, Live(ctx.transport, ctx.manifest))[0]
+        after = read(ctx, wiphys, Live(ctx.transport, ctx.manifest, ctx.warnings))[0]
     except (Rtl8814auError, TransportError) as e:
         # the hint is sent: never lose what was read and `previous` to an error envelope
         if isinstance(e, Rtl8814auError) and e.code == 'timeout':

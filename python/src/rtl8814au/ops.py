@@ -102,10 +102,10 @@ class Context(object):
         self.sent = []          # the writes sent so far (a timeout names them)
         self.in_flight = None   # the write being sent (a kernel error names it as its transport)
         self.transport = _Deadline(transport, self.deadline, timeout_ms, self.sent)
-        self.live = Live(self.transport, manifest)
+        self.warnings = []
+        self.live = Live(self.transport, manifest, self.warnings)
         self.dry_run = dry_run
         self.would_send = []
-        self.warnings = []
 
     def write(self, kind, request, thunk):
         """Run the write THUNK, or under dry_run only record REQUEST (a JSON description of it)."""

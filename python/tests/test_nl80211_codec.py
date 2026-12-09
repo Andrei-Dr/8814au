@@ -104,6 +104,18 @@ def test_decode_nested_sets_written_by_hand():
         'NL80211_IFACE_COMB_MAXNUM': 2}]
 
 
+def test_a_flag_the_vendored_names_lack_keeps_its_number():
+    # a kernel newer than the vendored names may list an interface type they do not have: the decoder keeps its
+    # number (the op names it unknown:<N>), never None and never a dropped entry
+    n = max(v for _, v in M.enums['nl80211_iftype']) + 5
+    comb = tlv(120, tlv(1, tlv(1, tlv(1, tlv(1, u32(2)) + tlv(2, tlv(2, b'') + tlv(n, b''))))))
+    msg = C.decode(wiphy_reply(tlv(32, tlv(2, b'') + tlv(n, b'')) + comb))
+    assert msg['attrs']['NL80211_ATTR_SUPPORTED_IFTYPES'] == ['NL80211_IFTYPE_STATION', n]
+    # a nested flags set (an interface combination's limit types) decodes by the same rule
+    limits = msg['attrs']['NL80211_ATTR_INTERFACE_COMBINATIONS'][0]['NL80211_IFACE_COMB_LIMITS']
+    assert limits[0]['NL80211_IFACE_LIMIT_TYPES'] == ['NL80211_IFTYPE_STATION', n]
+
+
 def test_a_short_attribute_is_an_error_not_a_guess():
     bad = wiphy_reply(tlv(57, b'\x01\x02\x03'))                       # 3 bytes are no u32 list
     try:

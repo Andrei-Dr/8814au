@@ -124,7 +124,9 @@ class Codec(object):
     def _finish(self, name, typ, value):
         kind, arg = self.kind(typ)
         if kind == 'flags':
-            return [n for n, _ in value.get('attrs', [])]
+            # pyroute2 names a type its nla_map (the vendored names) lacks UNKNOWN: keep its number (a newer
+            # kernel's value), which the op decodes (uapi_word)
+            return [v['header']['type'] if n == 'UNKNOWN' else n for n, v in value.get('attrs', [])]
         if kind in ('nested', 'list', 'indexed', 'u32-items', 'u32-list'):
             return self._value(name, typ, bytes(value))
         if kind == 'binary':
@@ -156,7 +158,8 @@ class Codec(object):
         if kind == 'u32-items':
             return [self._scalar(name, 'u32', v) for _, v in tlvs(raw)]
         if kind == 'flags':
-            return [self.m.name(arg, t) for t, _ in tlvs(raw)]
+            # a value the vendored names lack keeps its number (a newer kernel); the op decodes it (uapi_word)
+            return [self.m.name(arg, t) or t for t, _ in tlvs(raw)]
         if kind == 'nested':
             return self._set(arg, raw)
         if kind == 'list':

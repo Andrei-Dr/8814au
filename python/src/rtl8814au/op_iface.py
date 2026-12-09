@@ -77,9 +77,10 @@ def adapter_capabilities(ctx, adapter):
     idx = live.adapter(adapter)
     w = live.wiphys()[idx]
 
-    def types(attr):
-        vals = sorted(set(m.value('nl80211_iftype', n) for n in w.get(attr, []) if n))
-        return [m.name('nl80211_iftype', v)[len('NL80211_IFTYPE_'):].lower() for v in vals]
+    def types(attr, field):
+        # the codec keeps the number of a type the vendored names lack (a newer kernel): it reads unknown:<N>
+        vals = sorted(set(n if isinstance(n, int) else m.value('nl80211_iftype', n) for n in w.get(attr, [])))
+        return [m.uapi_word('nl80211_iftype', v, ctx.warnings, field) for v in vals]
 
     selectors = dict((sel, name) for name, sel in m.map.get('ciphers', {}).items())
     feats = w.get('NL80211_ATTR_FEATURE_FLAGS') or 0
@@ -91,8 +92,9 @@ def adapter_capabilities(ctx, adapter):
                       'disabled': [f for f in fs if fs[f]['disabled']],
                       'widths': b['widths'],
                       'flags': dict((str(f), fs[f]['flags']) for f in fs if fs[f]['flags'])}
-    return {'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'), 'iftypes': types('NL80211_ATTR_SUPPORTED_IFTYPES'),
-            'software_iftypes': types('NL80211_ATTR_SOFTWARE_IFTYPES'),
+    return {'wiphy': idx, 'phy': w.get('NL80211_ATTR_WIPHY_NAME'),
+            'iftypes': types('NL80211_ATTR_SUPPORTED_IFTYPES', 'iftypes'),
+            'software_iftypes': types('NL80211_ATTR_SOFTWARE_IFTYPES', 'software_iftypes'),
             'commands': sorted(live.commands(idx) - {None}),
             'ciphers': [_cipher(selectors, s) for s in w.get('NL80211_ATTR_CIPHER_SUITES', [])],
             'features': features, 'bands': bands}

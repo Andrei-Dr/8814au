@@ -60,9 +60,10 @@ def _strip(s):
 
 
 class Live(object):
-    def __init__(self, transport, manifest):
+    def __init__(self, transport, manifest, warnings=None):
         self.t = transport
         self.m = manifest
+        self.warnings = warnings if warnings is not None else []  # the op's: a decoded unknown value names itself
         self._module = None
         self._wiphys = None
         self._ifaces = None
@@ -136,10 +137,13 @@ class Live(object):
         return self._ifaces
 
     def _iface_view(self, a):
-        t = self.m.name('nl80211_iftype', a.get('NL80211_ATTR_IFTYPE'))
-        return {'ifname': a.get('NL80211_ATTR_IFNAME'), 'ifindex': a.get('NL80211_ATTR_IFINDEX'),
-                'wiphy': a.get('NL80211_ATTR_WIPHY'),
-                'iftype': t[len('NL80211_IFTYPE_'):].lower() if t else None,
+        ifname, wiphy, raw = a.get('NL80211_ATTR_IFNAME'), a.get('NL80211_ATTR_WIPHY'), a.get('NL80211_ATTR_IFTYPE')
+        unknown = []
+        t = self.m.uapi_word('nl80211_iftype', raw, unknown, 'iftype of %s' % ifname) if raw is not None else None
+        # only an interface of this driver reaches a result: another driver's type is none of the op's business
+        if unknown and self.ours(wiphy):
+            self.warnings.extend(x for x in unknown if x not in self.warnings)
+        return {'ifname': ifname, 'ifindex': a.get('NL80211_ATTR_IFINDEX'), 'wiphy': wiphy, 'iftype': t,
                 'mac': a.get('NL80211_ATTR_MAC'), 'attrs': a}
 
     def iface(self, ifname):
@@ -231,7 +235,9 @@ class Live(object):
     def iftypes(self, wiphy):
         w = self.wiphys().get(wiphy, {})
         names = w.get('NL80211_ATTR_SUPPORTED_IFTYPES', []) + w.get('NL80211_ATTR_SOFTWARE_IFTYPES', [])
-        return set(n[len('NL80211_IFTYPE_'):].lower() for n in names if n)
+        # the codec keeps the number of a type the vendored names lack: it reads unknown:<N>, which no request names
+        return set(self.m.uapi_word('nl80211_iftype', n if isinstance(n, int) else self.m.value('nl80211_iftype', n))
+                   for n in names)
 
     def stat_names(self, ifname):
         return set(self.t.ethtool_stats(ifname)[0])
