@@ -148,6 +148,7 @@
       "VHT_KNOWN_BANDWIDTH",
       "VHT_KNOWN_GI",
       "VHT_KNOWN_STBC"
-    ]
+    ],
+    "status_reports": []
   }
 }

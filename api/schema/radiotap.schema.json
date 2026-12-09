@@ -44,11 +44,18 @@
     },
     "tx": {
       "type": "object",
-      "required": ["fields", "bits"],
+      "required": ["fields", "bits", "status_reports"],
       "additionalProperties": false,
       "properties": {
         "fields": {"type": "array", "items": {"type": "string", "pattern": "^[a-z_]+$"}},
-        "bits": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z0-9_]+$"}}
+        "bits": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z0-9_]+$"}},
+        "status_reports": {
+          "description": "The calls of skb_complete_wifi_ack(), the kernel's per-frame TX status for an injected frame; [] = none",
+          "type": "array",
+          "items": {"type": "object", "required": ["file", "guard"], "additionalProperties": false,
+                    "properties": {"file": {"type": "string", "pattern": "^[A-Za-z0-9_./-]+\\.[ch]$"},
+                                   "guard": {"type": "array", "items": {"type": "string"}}}}
+        }
       }
     }
   }

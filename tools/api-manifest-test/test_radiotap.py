@@ -95,6 +95,17 @@ class Radiotap(unittest.TestCase):
         self.assertEqual(self.f['tx']['fields'], ['flags', 'mcs'])
         self.assertEqual(self.f['tx']['bits'], ['F_FCS', 'F_TX_NOACK', 'MCS_HAVE_MCS'])
 
+    def test_no_tx_status_report_in_the_source(self):
+        self.assertEqual(self.f['tx']['status_reports'], [])
+
+    def test_tx_status_reports_are_the_wifi_ack_calls(self):
+        ack = ('#ifdef CONFIG_X\nstatic void done(struct sk_buff *skb, bool acked)\n{\n'
+               '\tskb_complete_wifi_ack(skb, acked);\n}\n#endif\n')
+        root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': XMIT,
+                     'hal/x/tx_report.c': ack, 'tools/t/ignored.c': 'skb_complete_wifi_ack(a, b);\n'})
+        self.assertEqual(facts_radiotap.generate(root)['tx']['status_reports'],
+                         [{'file': 'hal/x/tx_report.c', 'guard': ['CONFIG_X']}])
+
     def test_unknown_presence_token_fails_closed(self):
         root = tree({'include/rtw_rx_radiotap.h': HDR.replace('RTW_RTAP_RATE;', 'RTW_RTAP_NOPE;'),
                      'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': XMIT})

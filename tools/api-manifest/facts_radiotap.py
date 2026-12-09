@@ -12,7 +12,9 @@ the radiotap flags bits it sets and the condition of each.
 
 TX, from rtw_inject_parse_radiotap() in core/rtw_xmit.c: the radiotap fields
 it has a case for, and every IEEE80211_RADIOTAP_* flag or known bit the file
-tests. A field or bit not listed is skipped by the driver.
+tests. A field or bit not listed is skipped by the driver. From every source
+file: the calls of skb_complete_wifi_ack(), the per-frame TX status of an
+injected frame ([] = the driver reports none).
 
 Fails closed on a presence token that is not an RTW_RTAP_* bit of the header.
 """
@@ -91,7 +93,26 @@ def _tx(root):
     for m in re.finditer(r'\bIEEE80211_RADIOTAP_(\w+)', text):
         if m.group(1) not in case_names:
             bits.add(m.group(1))
-    return {'fields': fields, 'bits': sorted(bits)}
+    return {'fields': fields, 'bits': sorted(bits), 'status_reports': _status_reports(root)}
+
+
+def _status_reports(root):
+    """Every call of skb_complete_wifi_ack() in the source, the kernel's per-frame TX status for a socket that
+    asked for one (SO_WIFI_STATUS): file and #if guard of each. [] = this source reports no frame's TX status."""
+    out = []
+    for rel in ctext.source_files(root):
+        raw = ctext.read(root, rel)
+        if 'skb_complete_wifi_ack' not in raw:
+            continue
+        text = ctext.strip_comments(raw)
+        guards = None
+        for m in re.finditer(r'\bskb_complete_wifi_ack\s*\(', text):
+            if guards is None:
+                guards = ctext.line_guards(text)
+            site = {'file': rel, 'guard': guards[ctext.line_of(text, m.start())]}
+            if site not in out:
+                out.append(site)
+    return out
 
 
 def generate(root):
