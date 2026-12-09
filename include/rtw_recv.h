@@ -515,8 +515,12 @@ struct recv_priv {
 	 * Monitor radiotap: the MAC appends PHY status to the first MPDU of a
 	 * PPDU only, so it is kept for the remaining MPDUs of the same A-MPDU
 	 * (rtw_mon_ampdu.h). Written by fill_radiotap_hdr() only.
+	 * mon_ampdu_cnt counts the frames by what became of them there
+	 * (enum rtw_mon_ampdu_cnt, rtw_mon_ampdu_count()); ethtool -S reads
+	 * it from another context, hence atomic64_t, as rx_drop_cnt.
 	 */
 	struct rtw_mon_ampdu mon_ampdu;
+	atomic64_t	mon_ampdu_cnt[RTW_MON_AMPDU_CNT_NUM];
 
 	u64 dbg_rx_drop_count;
 	u64 dbg_rx_ampdu_drop_count;
@@ -675,6 +679,23 @@ static inline void rtw_rx_stack_add(struct recv_priv *recvpriv, u32 pkts, u32 by
 static inline u64 rtw_rx_drop_read(const struct recv_priv *recvpriv, enum rtw_rx_drop_reason why)
 {
 	return (u64)atomic64_read(&recvpriv->rx_drop_cnt[why]);
+}
+
+/* monitor mode: count a delivered frame by its class (rtw_mon_ampdu.h) */
+static inline void rtw_mon_ampdu_count(struct recv_priv *recvpriv, enum rtw_mon_ampdu_class c)
+{
+	unsigned int which = rtw_mon_ampdu_counted(c);
+	unsigned int i;
+
+	for (i = 0; which; i++, which >>= 1) {
+		if (which & 1)
+			atomic64_add(1, &recvpriv->mon_ampdu_cnt[i]);
+	}
+}
+
+static inline u64 rtw_mon_ampdu_read(const struct recv_priv *recvpriv, enum rtw_mon_ampdu_cnt which)
+{
+	return (u64)atomic64_read(&recvpriv->mon_ampdu_cnt[which]);
 }
 
 /* frames lost: the sum of the DROP reasons */

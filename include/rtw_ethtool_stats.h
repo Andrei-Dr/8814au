@@ -30,9 +30,11 @@
  *                      the adapter's count
  *           device     of the adapter as a whole: each of its interfaces
  *                      reports the same value
- *   unit    what one count is: frames, MPDUs, events, transfers (bulk-in
- *           USB transfers), URBs, stations, flag (0 or 1), index (a step on
- *           a scale), state (the number of a state)
+ *   unit    what one count is: frames, MPDUs, PPDUs (one transmission on
+ *           the air, which carries one frame or an A-MPDU of several MPDUs),
+ *           events, transfers (bulk-in USB transfers), URBs, stations, flag
+ *           (0 or 1), index (a step on a scale), state (the number of a
+ *           state)
  *   domain  where the cause lies, in one word. A count of something the
  *           driver did goes where its trigger lies (a keep-alive because a
  *           flow went silent: air). What is in force by a choice, the
@@ -80,6 +82,7 @@
 #define RTW_STAT_SCOPE_device 1
 #define RTW_STAT_UNIT_frames 1
 #define RTW_STAT_UNIT_MPDUs 1
+#define RTW_STAT_UNIT_PPDUs 1
 #define RTW_STAT_UNIT_events 1
 #define RTW_STAT_UNIT_transfers 1
 #define RTW_STAT_UNIT_URBs 1
@@ -230,6 +233,27 @@ RTW_STAT(dig_bcn_loss, counter, device, events, air, dig.bcn_loss_cnt)	/* period
  */
 RTW_STAT(mon_fcsfail_if, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(READ_ONCE(rx->mon_fcsfail), RTW_MON_FCSFAIL_IF))	/* 1 while this interface is a monitor interface that asked for frames with an FCS error: the flag, not the delivery (none while the interface is down) */
 RTW_STAT(mon_fcsfail_vif, gauge, interface, flag, policy, rtw_mon_fcsfail_asked(READ_ONCE(rx->mon_fcsfail), RTW_MON_FCSFAIL_VIF))	/* 1 while the monitor interface added to this one asked for frames with an FCS error: the flag, not the delivery (none while that interface is down or this one is not in monitor mode) */
+
+/*
+ * Monitor mode: the A-MPDUs by what became of their PHY status
+ * (rtw_mon_ampdu.h). The MAC hands the PHY status up with the first MPDU of
+ * a PPDU only, so the other MPDUs of an A-MPDU get bandwidth and signal from
+ * that one, and an A-MPDU whose first MPDU did not arrive is delivered
+ * without them. Counted where the radiotap header is made, on the adapter's
+ * interface, for every frame the MAC handed up in monitor mode. Raw counts:
+ * the share of A-MPDUs that lost their first MPDU is at least
+ * orphan_burst / (orphan_burst + head).
+ */
+RTW_STAT(rx_mon_ampdu_head, counter, interface, PPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_HEAD))	/* monitor: A-MPDUs whose first delivered MPDU came with the PHY status, whatever its FCS */
+RTW_STAT(rx_mon_ampdu_hit, counter, interface, MPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_HIT))	/* monitor: MPDUs with a good FCS that took bandwidth and signal from the first MPDU of their A-MPDU: transmitter, channel, rate and scrambler seed match */
+RTW_STAT(rx_mon_ampdu_orphan, counter, interface, MPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_ORPHAN))	/* monitor: aggregated MPDUs with a good FCS delivered without bandwidth and signal: no PHY status of their own and no first MPDU that matches */
+RTW_STAT(rx_mon_ampdu_orphan_burst, counter, interface, PPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_ORPHAN_BURST))	/* monitor: runs of such MPDUs with one transmitter, channel, rate and scrambler seed: A-MPDUs whose first MPDU did not arrive, a lower bound */
+
+#ifdef CONFIG_PROC_DEBUG
+/* a debug build's count of the two other kinds of frame that monitor mode delivers without bandwidth and signal: the orphans above say what they say only while these stay near zero */
+RTW_STAT(rx_mon_physt_nobw, counter, interface, frames, firmware, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_PHYST_NOBW))	/* monitor: frames whose PHY status gave no bandwidth */
+RTW_STAT(rx_mon_nophyst_single, counter, interface, frames, firmware, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_NOPHYST_SINGLE))	/* monitor: frames that are not aggregated and came without a PHY status */
+#endif
 
 #undef RTW_STAT
 #undef RTW_STAT_RX_DROP

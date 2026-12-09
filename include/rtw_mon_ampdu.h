@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * Monitor mode: which MPDUs of an A-MPDU get the bandwidth and the signal.
+ * Monitor mode: which MPDUs of an A-MPDU get the bandwidth and the signal,
+ * and the count of those that got none.
  *
  * The MAC hands a PHY status (signal, bandwidth) to the host with the first
  * MPDU of a PPDU only. The other MPDUs of the same A-MPDU come without one.
@@ -9,6 +10,13 @@
  * all match, so that the rest of an A-MPDU whose first MPDU was lost does
  * not take the fields of the A-MPDU before it. A frame that neither has a
  * PHY status nor matches goes out without these fields.
+ *
+ * An aggregated MPDU with a good FCS that goes out without them is an
+ * orphan: its A-MPDU's first MPDU did not reach this path (lost on the air,
+ * dropped by the MAC for its FCS, skipped by the walk of a USB transfer).
+ * Orphans that follow each other with one transmitter, channel, rate and
+ * seed are taken for one A-MPDU, a run. The classes below are what ethtool
+ * -S counts (rx_mon_ampdu_*): raw counts, every ratio is the reader's.
  *
  * The state is per interface and has one writer, the monitor delivery path
  * (fill_radiotap_hdr()), one step per frame in the order of delivery.
@@ -41,6 +49,7 @@ struct rtw_mon_ampdu_frame {
 	u8 physt;		/* it has a PHY status of its own */
 	u8 bw_known;		/* and the decode of that status gave a bandwidth */
 	u8 paggr;		/* the RX descriptor calls it an MPDU of an A-MPDU */
+	u8 crc_err;		/* its FCS is wrong (delivered because an interface asked) */
 	const u8 *ta;		/* transmitter address, NULL if the frame has none */
 	u8 ch;			/* the channel it was received on */
 	u8 rate;		/* RX descriptor rate code */
@@ -51,7 +60,8 @@ struct rtw_mon_ampdu_frame {
 /* the A-MPDU the frames before this one belonged to */
 struct rtw_mon_ampdu {
 	u8 valid;		/* phy and the key below are an A-MPDU's first MPDU's */
-	u8 ch;			/* its key: channel, rate, seed, transmitter */
+	u8 orphan;		/* the key below is the last orphan's; never with valid */
+	u8 ch;			/* the key: channel, rate, seed, transmitter */
 	u8 rate;
 	u8 scrambler;
 	u8 ta[RTW_MON_AMPDU_ALEN];
@@ -71,8 +81,24 @@ struct rtw_mon_ampdu_out {
 enum rtw_mon_ampdu_class {
 	RTW_MON_AMPDU_OWN,	/* its own PHY status; it opens no A-MPDU */
 	RTW_MON_AMPDU_HEAD,	/* its own PHY status, and it opens an A-MPDU */
-	RTW_MON_AMPDU_HIT,	/* no PHY status: it takes the one of its A-MPDU */
-	RTW_MON_AMPDU_NONE,	/* neither: it goes out without the fields */
+	RTW_MON_AMPDU_HIT,	/* no PHY status, FCS good: it takes the one of its A-MPDU */
+	RTW_MON_AMPDU_HIT_BAD,	/* the same with an FCS error */
+	RTW_MON_AMPDU_ORPHAN_NEW,	/* an orphan, the first of a run */
+	RTW_MON_AMPDU_ORPHAN,	/* an orphan, a further one of the run */
+	RTW_MON_AMPDU_NOBW,	/* a PHY status whose decode gave no bandwidth: no fields */
+	RTW_MON_AMPDU_SINGLE,	/* not aggregated and without a PHY status: no fields */
+	RTW_MON_AMPDU_NONE,	/* aggregated, FCS error, no PHY status, no match: no fields */
+};
+
+/* the counters of ethtool -S, in the order of their rows (rtw_ethtool_stats.h) */
+enum rtw_mon_ampdu_cnt {
+	RTW_MON_AMPDU_CNT_HEAD,		/* rx_mon_ampdu_head */
+	RTW_MON_AMPDU_CNT_HIT,		/* rx_mon_ampdu_hit */
+	RTW_MON_AMPDU_CNT_ORPHAN,	/* rx_mon_ampdu_orphan */
+	RTW_MON_AMPDU_CNT_ORPHAN_BURST,	/* rx_mon_ampdu_orphan_burst */
+	RTW_MON_AMPDU_CNT_PHYST_NOBW,	/* rx_mon_physt_nobw (debug build) */
+	RTW_MON_AMPDU_CNT_NOPHYST_SINGLE,	/* rx_mon_nophyst_single (debug build) */
+	RTW_MON_AMPDU_CNT_NUM
 };
 
 static inline bool rtw_mon_ampdu_ta_eq(const u8 *a, const u8 *b)
@@ -135,6 +161,7 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 		st->phy = f->phy;
 		rtw_mon_ampdu_key_set(st, f);
 		st->valid = f->paggr && f->ta;
+		st->orphan = 0;
 		c = RTW_MON_AMPDU_OWN;
 		if (st->valid) {
 			st->ref++;
@@ -145,14 +172,49 @@ rtw_mon_ampdu_step(struct rtw_mon_ampdu *st, const struct rtw_mon_ampdu_frame *f
 		out->have_phy = 1;
 		out->in_ampdu = 1;
 		out->phy = st->phy;
-		c = RTW_MON_AMPDU_HIT;
+		c = f->crc_err ? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;
 	} else {
 		/* whatever this frame is, the A-MPDU before it has ended */
 		st->valid = 0;
-		c = RTW_MON_AMPDU_NONE;
+		if (f->physt) {
+			st->orphan = 0;
+			c = RTW_MON_AMPDU_NOBW;
+		} else if (!f->paggr) {
+			st->orphan = 0;
+			c = RTW_MON_AMPDU_SINGLE;
+		} else if (f->crc_err) {
+			/* its bytes prove nothing: no orphan, and no end of a run of them */
+			c = RTW_MON_AMPDU_NONE;
+		} else {
+			c = (st->orphan && rtw_mon_ampdu_key_eq(st, f)) ? RTW_MON_AMPDU_ORPHAN : RTW_MON_AMPDU_ORPHAN_NEW;
+			/* an orphan without a transmitter address is a run of its own */
+			rtw_mon_ampdu_key_set(st, f);
+			st->orphan = f->ta != NULL;
+		}
 	}
 	out->ref = st->ref;
 	return c;
+}
+
+/* the counters a frame of class @c moves: bit n for enum rtw_mon_ampdu_cnt n */
+static inline unsigned int rtw_mon_ampdu_counted(enum rtw_mon_ampdu_class c)
+{
+	switch (c) {
+	case RTW_MON_AMPDU_HEAD:
+		return 1u << RTW_MON_AMPDU_CNT_HEAD;
+	case RTW_MON_AMPDU_HIT:
+		return 1u << RTW_MON_AMPDU_CNT_HIT;
+	case RTW_MON_AMPDU_ORPHAN_NEW:
+		return (1u << RTW_MON_AMPDU_CNT_ORPHAN) | (1u << RTW_MON_AMPDU_CNT_ORPHAN_BURST);
+	case RTW_MON_AMPDU_ORPHAN:
+		return 1u << RTW_MON_AMPDU_CNT_ORPHAN;
+	case RTW_MON_AMPDU_NOBW:
+		return 1u << RTW_MON_AMPDU_CNT_PHYST_NOBW;
+	case RTW_MON_AMPDU_SINGLE:
+		return 1u << RTW_MON_AMPDU_CNT_NOPHYST_SINGLE;
+	default:
+		return 0;
+	}
 }
 
 #endif /* __RTW_MON_AMPDU_H__ */

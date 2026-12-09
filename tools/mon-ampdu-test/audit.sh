@@ -5,14 +5,20 @@
 # include/rtw_mon_ampdu.h the way main.c tests it:
 #   1. fill_radiotap_hdr() describes the frame to the rule from the frame's
 #      own RX descriptor and PHY status: whether it has a PHY status, whether
-#      that gave a bandwidth, whether it is aggregated, its transmitter
-#      address, channel, rate and scrambler seed, and its own bandwidth and
-#      signal only when it has a PHY status with a bandwidth;
+#      that gave a bandwidth, whether it is aggregated, whether its FCS is
+#      wrong, its transmitter address, channel, rate and scrambler seed, and
+#      its own bandwidth and signal only when it has a PHY status with a
+#      bandwidth;
 #   2. it takes the frame through the rule once, with the interface's state,
 #      and the radiotap header takes bandwidth, signal, the per-chain signals,
 #      the A-MPDU mark and the A-MPDU reference from the rule's result and
 #      from nowhere else;
-#   3. the state has one writer: nothing else in the driver names it.
+#   3. the state has one writer: nothing else in the driver names it;
+#   4. the frame is counted by the class the rule gave it, once, on the
+#      interface whose state the rule ran on; the counters are written by
+#      that count and read by ethtool -S only, and each row of
+#      rtw_ethtool_stats.h reads the counter of its own name, of the
+#      interface that is asked.
 #
 # Environment: ROOT (the driver source tree, default ../..), so that the
 # negative tests can run the audit on scratch trees.
@@ -27,6 +33,7 @@ audit() {
 	bad=0
 	core=$root/core/rtw_recv.c
 	hdr=$root/include/rtw_recv.h
+	stats=$root/include/rtw_ethtool_stats.h
 
 	# 1. the frame, as the rule is told of it
 	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
@@ -34,6 +41,7 @@ audit() {
 	     p && /^\tmf\.physt = pattrib->physt \? 1 : 0;$/ { a = NR }
 	     p && /^\tmf\.bw_known = pattrib->bw < CHANNEL_WIDTH_MAX;$/ { b = NR }
 	     p && /^\tmf\.paggr = pattrib->paggr \? 1 : 0;$/ { c = NR }
+	     p && /^\tmf\.crc_err = pattrib->crc_err \? 1 : 0;$/ { x = NR }
 	     p && /^\tmf\.ta = ta;$/ { d = NR }
 	     p && /^\tmf\.ch = cur_ch;$/ { e = NR }
 	     p && /^\tmf\.rate = pattrib->data_rate;$/ { f = NR }
@@ -46,8 +54,8 @@ audit() {
 	     p && /rtw_mon_ampdu_step\(/ { s = NR }
 	     p && /mf\./ { n++ }
 	     p && /^}/ { exit }
-	     END { exit !(z && a > z && b == a + 1 && c == b + 1 && d == c + 1 && e == d + 1 && f == e + 1 && g == f + 1 &&
-			  h == g + 1 && i == h + 1 && j == i + 1 && k > j && l == k + 2 && s > l && n == 12) }' "$core" || {
+	     END { exit !(z && a > z && b == a + 1 && c == b + 1 && x == c + 1 && d == x + 1 && e == d + 1 && f == e + 1 && g == f + 1 &&
+			  h == g + 1 && i == h + 1 && j == i + 1 && k > j && l == k + 2 && s > l && n == 13) }' "$core" || {
 		echo "rtw_recv.c: fill_radiotap_hdr() must tell the rule of the frame from the frame's own descriptor and PHY status, and of its own bandwidth and signal only when it has them"
 		bad=1
 	}
@@ -60,7 +68,7 @@ audit() {
 
 	# 2. one step, and what the radiotap header takes from it
 	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
-	     p && /^\trtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);$/ { s = NR; ns++ }
+	     p && /^\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);$/ { s = NR; ns++ }
 	     p && /rtw_mon_ampdu_step\(/ { na++ }
 	     p && /^\trtap\.have_bw = mo\.have_phy;$/ { a = NR }
 	     p && /^\trtap\.in_ampdu = mo\.in_ampdu;$/ { b = NR }
@@ -97,12 +105,61 @@ audit() {
 		echo "grep failed over the driver tree (rc $rc): the count of uses is not known"
 		return 1
 	}
-	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);$')
+	n=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)' | grep -Evc '^$|^	struct rtw_mon_ampdu mon_ampdu;$|^	rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);$')
 	k=$(grep -c '^	struct rtw_mon_ampdu mon_ampdu;$' "$hdr")
 	[ "$n" = 0 ] && [ "$k" = 1 ] || {
 		echo "the state (recv_priv.mon_ampdu) is used in $n place(s) the audit does not know, or is not a member of recv_priv once ($k)"
 		bad=1
 	}
+
+	# 4. the counters: one writer, one reader, and each row its own counter
+	awk '/^static inline void rtw_mon_ampdu_count\(struct recv_priv \*recvpriv, enum rtw_mon_ampdu_class c\)$/ { p = 1; next }
+	     p && /^\tunsigned int which = rtw_mon_ampdu_counted\(c\);$/ { a = NR }
+	     p && /^\tfor \(i = 0; which; i\+\+, which >>= 1\) \{$/ { b = NR }
+	     p && b && NR == b + 1 && /^\t\tif \(which & 1\)$/ { c = NR }
+	     p && c && NR == c + 1 && /^\t\t\tatomic64_add\(1, &recvpriv->mon_ampdu_cnt\[i\]\);$/ { d = NR }
+	     p && /^}/ { exit }
+	     END { exit !(a && b > a && c && d) }' "$hdr" || {
+		echo "rtw_recv.h: rtw_mon_ampdu_count() must add one to each counter rtw_mon_ampdu_counted() names for the class, and to no other"
+		bad=1
+	}
+	# shellcheck disable=SC2086
+	all=$(grep -rhE 'mon_ampdu_cnt\b|rtw_mon_ampdu_count\(|rtw_mon_ampdu_read\(' $dirs); rc=$?
+	[ $rc -le 1 ] || {
+		echo "grep failed over the driver tree (rc $rc): the uses of the counters are not known"
+		return 1
+	}
+	code=$(printf '%s\n' "$all" | grep -Ev '^[[:space:]]*(/\*|\*)')
+	w=$(printf '%s\n' "$code" | grep -Ec '(->|[[:space:]])mon_ampdu_cnt\[')
+	c=$(printf '%s\n' "$code" | grep -c 'rtw_mon_ampdu_count(')
+	r=$(printf '%s\n' "$code" | grep -c 'rtw_mon_ampdu_read(')
+	k=$(grep -c '^	atomic64_t	mon_ampdu_cnt\[RTW_MON_AMPDU_CNT_NUM\];$' "$hdr")
+	g=$(grep -c '^	return (u64)atomic64_read(&recvpriv->mon_ampdu_cnt\[which\]);$' "$hdr")
+	[ "$w" = 3 ] && [ "$c" = 2 ] && [ "$r" = 7 ] && [ "$k" = 1 ] && [ "$g" = 1 ] || {
+		echo "the counters (recv_priv.mon_ampdu_cnt) are used in a place the audit does not know: named in $w lines (want 3: the member, the count, the read), counted from $c (want 2: rtw_mon_ampdu_count() and its one call), read from $r (want 7: rtw_mon_ampdu_read() and the six rows)"
+		bad=1
+	}
+	for pair in head:HEAD:PPDUs:air hit:HIT:MPDUs:air orphan:ORPHAN:MPDUs:air orphan_burst:ORPHAN_BURST:PPDUs:air; do
+		name=rx_mon_ampdu_${pair%%:*}; rest=${pair#*:}; id=${rest%%:*}; rest=${rest#*:}; unit=${rest%%:*}; dom=${rest#*:}
+		n=$(grep -c "^RTW_STAT($name, counter, interface, $unit, $dom, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_$id))	" "$stats")
+		m=$(grep -c "^RTW_STAT($name," "$stats")
+		[ "$n" = 1 ] && [ "$m" = 1 ] || {
+			echo "rtw_ethtool_stats.h: $name must be one row, a counter of the interface that is asked, in $unit, read from RTW_MON_AMPDU_CNT_$id"
+			bad=1
+		}
+	done
+	for pair in physt_nobw:PHYST_NOBW nophyst_single:NOPHYST_SINGLE; do
+		name=rx_mon_${pair%%:*}; id=${pair#*:}
+		n=$(awk -v want="RTW_STAT($name, counter, interface, frames, firmware, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_$id))" '
+		     /^#ifdef CONFIG_PROC_DEBUG$/ { dbg = 1 } /^#endif$/ { dbg = 0 }
+		     dbg && index($0, want "\t") == 1 { n++ }
+		     END { print n + 0 }' "$stats")
+		m=$(grep -c "^RTW_STAT($name," "$stats")
+		[ "$n" = 1 ] && [ "$m" = 1 ] || {
+			echo "rtw_ethtool_stats.h: $name must be one row of the debug build, a counter of the interface that is asked, read from RTW_MON_AMPDU_CNT_$id"
+			bad=1
+		}
+	done
 	return $bad
 }
 
@@ -111,7 +168,7 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="core/rtw_recv.c include/rtw_recv.h os_dep/linux/recv_linux.c"
+	files="core/rtw_recv.c include/rtw_recv.h include/rtw_ethtool_stats.h os_dep/linux/recv_linux.c"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
 		rm -rf "$t/core" "$t/include" "$t/os_dep"
@@ -129,15 +186,35 @@ selftest() {
 	neg "every frame is told to the rule as one with a PHY status" $C 's/\tmf\.physt = pattrib->physt \? 1 : 0;/\tmf.physt = 1;/'
 	neg "the bandwidth counts as known whatever the decode gave" $C 's/\tmf\.bw_known = pattrib->bw < CHANNEL_WIDTH_MAX;/\tmf.bw_known = 1;/'
 	neg "every frame is told to the rule as aggregated" $C 's/\tmf\.paggr = pattrib->paggr \? 1 : 0;/\tmf.paggr = 1;/'
+	neg "the rule is not told whether the FCS is wrong" $C 's/\tmf\.crc_err = pattrib->crc_err \? 1 : 0;\n//'
 	neg "the rule is not told the transmitter address" $C 's/\tmf\.ta = ta;\n//'
 	neg "the rule is not told the channel" $C 's/\tmf\.ch = cur_ch;\n//'
 	neg "the rule is told the channel in place of the rate" $C 's/\tmf\.rate = pattrib->data_rate;/\tmf.rate = cur_ch;/'
 	neg "the rule is not told the scrambler seed" $C 's/\tmf\.scrambler = pattrib->scrambler;\n//'
 	neg "a frame without a PHY status is given a signal of its own" $C 's/\tif \(mf\.physt && mf\.bw_known\) \{\n(\t\tmf\.phy\.bw = pattrib->bw;)/\t{\n$1/'
 	neg "the frame is described on top of what the stack held" $C 's/\t_rtw_memset\(&mf, 0, sizeof\(mf\)\);\n//'
-	neg "the frame is not taken through the rule" $C 's/\trtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);\n//'
-	neg "the frame is taken through the rule twice" $C 's/(\trtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);\n)/$1$1/'
-	neg "the rule runs on the state of the primary adapter" $C 's/rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\);/rtw_mon_ampdu_step(\&adapter_to_dvobj(padapter)->padapters[0]->recvpriv.mon_ampdu, \&mf, \&mo);/'
+	neg "the frame is not taken through the rule" $C 's/\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);\n//'
+	neg "the frame is taken through the rule twice" $C 's/(\trtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);\n)/$1$1/'
+	neg "the rule runs on the state of the primary adapter" $C 's/rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\)\);/rtw_mon_ampdu_step(\&adapter_to_dvobj(padapter)->padapters[0]->recvpriv.mon_ampdu, \&mf, \&mo));/'
+	neg "the frame is taken through the rule and not counted" $C 's/\trtw_mon_ampdu_count\(precvpriv, (rtw_mon_ampdu_step\(&precvpriv->mon_ampdu, &mf, &mo\))\);/\t$1;/'
+	neg "the frame is counted on the primary adapter" $C 's/rtw_mon_ampdu_count\(precvpriv, rtw_mon_ampdu_step/rtw_mon_ampdu_count(\&adapter_to_dvobj(padapter)->padapters[0]->recvpriv, rtw_mon_ampdu_step/'
+	neg "a frame the stack refused is counted a second time" $C 's/(int recv_frame_monitor\(_adapter \*padapter, union recv_frame \*rframe\)\n\{\n)/$1\trtw_mon_ampdu_count(\&padapter->recvpriv, RTW_MON_AMPDU_ORPHAN);\n/'
+	H=include/rtw_recv.h
+	neg "the count moves every counter" $H 's/\t\tif \(which & 1\)\n(\t\t\tatomic64_add\(1, &recvpriv->mon_ampdu_cnt\[i\]\);)/$1/'
+	neg "the count moves the first counter whatever the class" $H 's/atomic64_add\(1, &recvpriv->mon_ampdu_cnt\[i\]\);/atomic64_add(1, \&recvpriv->mon_ampdu_cnt[0]);/'
+	neg "the count does not go by the rule" $H 's/\tunsigned int which = rtw_mon_ampdu_counted\(c\);/\tunsigned int which = 1u << c;/'
+	neg "a counter is reset from another file" os_dep/linux/recv_linux.c 's/\A/static void elsewhere(struct recv_priv *precvpriv)\n{\n\tatomic64_set(\&precvpriv->mon_ampdu_cnt[0], 0);\n}\n\n/'
+	S=include/rtw_ethtool_stats.h
+	neg "ethtool -S reports the first MPDUs as matches" $S 's/(RTW_STAT\(rx_mon_ampdu_hit,[^\n]*RTW_MON_AMPDU_CNT_)HIT\)\)/$1HEAD))/'
+	neg "ethtool -S reports the orphans as runs of them" $S 's/(RTW_STAT\(rx_mon_ampdu_orphan,[^\n]*RTW_MON_AMPDU_CNT_)ORPHAN\)\)/$1ORPHAN_BURST))/'
+	neg "ethtool -S reports the runs as orphans" $S 's/(RTW_STAT\(rx_mon_ampdu_orphan_burst,[^\n]*RTW_MON_AMPDU_CNT_)ORPHAN_BURST\)\)/$1ORPHAN))/'
+	neg "ethtool -S reports the first MPDUs of the primary adapter on every interface" $S 's/(RTW_STAT\(rx_mon_ampdu_head,[^\n]*)rtw_mon_ampdu_read\(rx,/$1rtw_mon_ampdu_read(dev_rx,/'
+	neg "the first MPDUs are called a count of the device" $S 's/RTW_STAT\(rx_mon_ampdu_head, counter, interface,/RTW_STAT(rx_mon_ampdu_head, counter, device,/'
+	neg "the runs of orphans are counted in MPDUs" $S 's/RTW_STAT\(rx_mon_ampdu_orphan_burst, counter, interface, PPDUs,/RTW_STAT(rx_mon_ampdu_orphan_burst, counter, interface, MPDUs,/'
+	neg "ethtool -S does not report the orphans" $S 's/RTW_STAT\(rx_mon_ampdu_orphan,[^\n]*\n//'
+	neg "the orphans are reported twice" $S 's/(RTW_STAT\(rx_mon_ampdu_orphan,[^\n]*\n)/$1$1/'
+	neg "the two counters of the debug build are each other's" $S 's/(RTW_STAT\(rx_mon_physt_nobw,[^\n]*RTW_MON_AMPDU_CNT_)PHYST_NOBW\)\)/$1NOPHYST_SINGLE))/'
+	neg "a counter of the debug build is in every build" $S 's/(RTW_STAT\(rx_mon_nophyst_single,[^\n]*\n)(#endif\n)/$2$1/'
 	neg "radiotap takes the frame's own bandwidth, not the rule's" $C 's/\trtap\.bw = mo\.phy\.bw;/\trtap.bw = mf.phy.bw;/'
 	neg "radiotap takes the signal from the frame, rule or not" $C 's/\trtap\.signal = mo\.phy\.signal;/\trtap.signal = pattrib->phy_info.recv_signal_power;/'
 	neg "radiotap marks every frame as known" $C 's/\trtap\.have_bw = mo\.have_phy;/\trtap.have_bw = 1;/'

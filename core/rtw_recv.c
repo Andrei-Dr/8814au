@@ -4852,6 +4852,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	mf.physt = pattrib->physt ? 1 : 0;
 	mf.bw_known = pattrib->bw < CHANNEL_WIDTH_MAX;
 	mf.paggr = pattrib->paggr ? 1 : 0;
+	mf.crc_err = pattrib->crc_err ? 1 : 0;
 	mf.ta = ta;
 	mf.ch = cur_ch;
 	mf.rate = pattrib->data_rate;
@@ -4867,7 +4868,8 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 			pHalData->odmpriv.rx_ant_status,
 			pattrib->phy_info.rx_pwr, mf.phy.chain_signal);
 	}
-	rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, &mo);
+	/* and each frame is counted by what became of it (ethtool -S rx_mon_ampdu_*) */
+	rtw_mon_ampdu_count(precvpriv, rtw_mon_ampdu_step(&precvpriv->mon_ampdu, &mf, &mo));
 	rtap.have_bw = mo.have_phy;
 	rtap.in_ampdu = mo.in_ampdu;
 	rtap.bw = mo.phy.bw;

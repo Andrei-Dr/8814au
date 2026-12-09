@@ -102,7 +102,53 @@ mutant "the frame is given the reference before its own A-MPDU's" \
 mutant "a first MPDU is reported as a frame that opens nothing" \
 	's/\t\t\tc = RTW_MON_AMPDU_HEAD;\n//'
 mutant "a follower that matched is reported as one that got nothing" \
-	's/\t\tc = RTW_MON_AMPDU_HIT;/\t\tc = RTW_MON_AMPDU_NONE;/'
+	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = RTW_MON_AMPDU_NONE;/'
+mutant "a first MPDU with an FCS error opens no A-MPDU" \
+	's/st->valid = f->paggr && f->ta;/st->valid = f->paggr \&\& f->ta \&\& !f->crc_err;/'
+
+# what became of a frame, and the counters
+mutant "a match with an FCS error is a match like any other" \
+	's/c = f->crc_err \? RTW_MON_AMPDU_HIT_BAD : RTW_MON_AMPDU_HIT;/c = RTW_MON_AMPDU_HIT;/'
+mutant "a frame with an FCS error that matched nothing is an orphan" \
+	's/\} else if \(f->crc_err\) \{\n[^\n]*\n\t\t\tc = RTW_MON_AMPDU_NONE;\n\t\t\} else \{/} else {/'
+mutant "a frame with an FCS error ends a run of orphans" \
+	's/(\t\t\tc = RTW_MON_AMPDU_NONE;\n)/\t\t\tst->orphan = 0;\n$1/'
+mutant "a run of orphans goes on behind a frame with a PHY status" \
+	's/(\t\tst->valid = f->paggr && f->ta;\n)\t\tst->orphan = 0;\n/$1/'
+mutant "a run of orphans goes on behind a frame whose PHY status has no bandwidth" \
+	's/(\t\tif \(f->physt\) \{\n)\t\t\tst->orphan = 0;\n/$1/'
+mutant "a run of orphans goes on behind a frame that is not aggregated" \
+	's/(\t\t\} else if \(!f->paggr\) \{\n)\t\t\tst->orphan = 0;\n/$1/'
+mutant "an orphan without a transmitter address opens a run others join" \
+	's/st->orphan = f->ta != NULL;/st->orphan = 1;/'
+mutant "no orphan opens a run" \
+	's/st->orphan = f->ta != NULL;/st->orphan = 0;/'
+mutant "every orphan is the first of a run" \
+	's/c = \(st->orphan && rtw_mon_ampdu_key_eq\(st, f\)\) \? RTW_MON_AMPDU_ORPHAN : RTW_MON_AMPDU_ORPHAN_NEW;/c = RTW_MON_AMPDU_ORPHAN_NEW;/'
+mutant "an orphan joins a run that has ended" \
+	's/c = \(st->orphan && rtw_mon_ampdu_key_eq\(st, f\)\) \?/c = rtw_mon_ampdu_key_eq(st, f) ?/'
+mutant "the key of an orphan is not kept for its run" \
+	's/(\t\t\t\/\* an orphan without a transmitter address is a run of its own \*\/\n)\t\t\trtw_mon_ampdu_key_set\(st, f\);\n/$1/'
+mutant "a PHY status without a bandwidth is reported as a frame that is not aggregated" \
+	's/(\t\tif \(f->physt\) \{\n\t\t\tst->orphan = 0;\n\t\t\tc = RTW_MON_AMPDU_)NOBW;/$1SINGLE;/'
+mutant "a first MPDU is not counted" \
+	's/\tcase RTW_MON_AMPDU_HEAD:\n\t\treturn 1u << RTW_MON_AMPDU_CNT_HEAD;\n//'
+mutant "a match is counted as a first MPDU" \
+	's/(\tcase RTW_MON_AMPDU_HIT:\n\t\treturn 1u << RTW_MON_AMPDU_CNT_)HIT;/$1HEAD;/'
+mutant "a match with an FCS error is counted" \
+	's/(\tcase RTW_MON_AMPDU_HIT:\n)/\tcase RTW_MON_AMPDU_HIT_BAD:\n$1/'
+mutant "the first orphan of a run is not counted as a run" \
+	's/return \(1u << RTW_MON_AMPDU_CNT_ORPHAN\) \| \(1u << RTW_MON_AMPDU_CNT_ORPHAN_BURST\);/return 1u << RTW_MON_AMPDU_CNT_ORPHAN;/'
+mutant "the first orphan of a run is counted as a run and not as an orphan" \
+	's/return \(1u << RTW_MON_AMPDU_CNT_ORPHAN\) \| \(1u << RTW_MON_AMPDU_CNT_ORPHAN_BURST\);/return 1u << RTW_MON_AMPDU_CNT_ORPHAN_BURST;/'
+mutant "every orphan is counted as a run" \
+	's/(\tcase RTW_MON_AMPDU_ORPHAN:\n\t\treturn )1u << RTW_MON_AMPDU_CNT_ORPHAN;/$1(1u << RTW_MON_AMPDU_CNT_ORPHAN) | (1u << RTW_MON_AMPDU_CNT_ORPHAN_BURST);/'
+mutant "a frame with an FCS error that matched nothing is counted as an orphan" \
+	's/(\tcase RTW_MON_AMPDU_ORPHAN:\n)/\tcase RTW_MON_AMPDU_NONE:\n$1/'
+mutant "the two counters of the debug build are each other's" \
+	's/(\tcase RTW_MON_AMPDU_NOBW:\n\t\treturn 1u << RTW_MON_AMPDU_CNT_)PHYST_NOBW;/$1NOPHYST_SINGLE;/; s/(\tcase RTW_MON_AMPDU_SINGLE:\n\t\treturn 1u << RTW_MON_AMPDU_CNT_)NOPHYST_SINGLE;/$1PHYST_NOBW;/'
+mutant "the counters are not in the order of their rows" \
+	's/(\tRTW_MON_AMPDU_CNT_HEAD,[^\n]*\n)(\tRTW_MON_AMPDU_CNT_HIT,[^\n]*\n)/$2$1/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
