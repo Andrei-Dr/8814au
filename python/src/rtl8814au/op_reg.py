@@ -208,14 +208,21 @@ def reg_set(ctx, alpha2):
     hint_off = bool(plans) and (ctx.transport.read(sys_module(ctx.manifest) + '/parameters/' + USER_HINT)
                                 or '').strip() == '0'
     waiting = {} if hint_off else dict(plans)
+    # the wait ends where the time left still covers the read-back twice over (one read-back took `cost`); when it
+    # is past already, the hint is not sent: a persistent change whose result could not be read back is not made
+    until = ctx.deadline - 2 * cost
+    if not ctx.dry_run and time.monotonic() >= until:
+        raise Rtl8814auError('timeout', 'the op\'s time left (timeout_ms %d) cannot cover reading the domain back '
+                             'after the hint (one read took %d ms); nothing was sent'
+                             % (round((ctx.deadline - t0) * 1000), round(cost * 1000)), retryable=True,
+                             hint='give the op more time (timeout_ms, --timeout-ms)')
     ctx.nl80211('NL80211_CMD_REQ_SET_REG', {'NL80211_ATTR_REG_ALPHA2': alpha2})
     if ctx.dry_run:
         return Result(dict(before, requested=alpha2, in_force=was['alpha2'] == alpha2), changed=None,
                       previous=previous)
     start = time.monotonic()
-    # the wait ends where the time left still covers the read-back twice over (one read-back took `cost`), and no
-    # sleep runs past that point; a hint whose country is in force may change nothing visible, so its wait is short
-    until = ctx.deadline - 2 * cost
+    # no sleep runs past the end of the wait; a hint whose country is in force may change nothing visible, so its
+    # wait is short
     if was['alpha2'] == alpha2:
         until = min(until, start + SETTLE_S)
     seen = was
@@ -233,6 +240,7 @@ def reg_set(ctx, alpha2):
                     p = _plan_of(ctx, netdevs[w])
                     if p is _NO_ETHTOOL or _followed(p, waiting[w], alpha2):
                         del waiting[w]  # followed, or its netdev went away (the read-back says which)
+                now = time.monotonic()  # the rows reads took time
                 if not waiting or now >= moved_at + ROWS_WAIT_S:
                     break
             if now >= until:

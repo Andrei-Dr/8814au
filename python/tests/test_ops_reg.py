@@ -251,38 +251,48 @@ class Clock(object):
     nl80211, ethtool or file call), so a case that ends on the op's wait does not depend on the box's load."""
     READ_S = 0.004
 
-    def __init__(self, monkeypatch, transport):
+    def __init__(self, monkeypatch, transport, costs=None):
         import time
         self.now = 1000.0
+        self.sleeps = []  # the clock at the end of each sleep
         monkeypatch.setattr(time, 'monotonic', lambda: self.now)
         monkeypatch.setattr(time, 'sleep', self.sleep)
         for name in ('nl80211', 'ethtool_stats', 'read', 'realpath', 'listdir'):
-            monkeypatch.setattr(transport, name, self.timed(getattr(transport, name)))
+            cost = (costs or {}).get(name, self.READ_S)
+            monkeypatch.setattr(transport, name, self.timed(getattr(transport, name), cost))
 
-    def timed(self, real):
+    def timed(self, real, cost):
         def call(*a, **kw):
-            self.now += self.READ_S
+            self.now += cost
             return real(*a, **kw)
         return call
 
     def sleep(self, s):
         assert s >= 0
         self.now += s
+        self.sleeps.append(self.now)
 
 
 def test_reg_set_with_the_real_poll_and_a_short_timeout_still_reads_the_adapters_back(monkeypatch):
     # the real POLL_S; a hint the kernel drops: the wait ends where the read-back still fits (the poll's sleep never
-    # runs past that point), so the result has the adapters read back, previous, and no time-ran-out warning
+    # runs past that point), so a hint that is sent has the adapters read back, previous, and no time-ran-out warning;
+    # one too short for that sends nothing
+    sent = []
     for ms in (60, 100, 140, 150, 200, 260):
         w = fake.world()
         w['reg']['ignore'] = True
         c, t = caller(w)
         Clock(monkeypatch, t)
         env = c.call('reg.set', {'alpha2': 'DE'}, allow=PER, timeout_ms=ms)
+        if not t.sent:
+            assert env['error']['code'] == 'timeout', (ms, env)
+            continue
+        sent.append(ms)
         r = valid(env)
         assert env['previous'] == {'alpha2': '00'} and env['changed'] is None, (ms, env)
         assert [a['phy'] for a in r['adapters']] == [fake.PHY], (ms, env['warnings'])
         assert not any('time ran out' in x for x in env['warnings']), (ms, env['warnings'])
+    assert sent and sent == [ms for ms in (60, 100, 140, 150, 200, 260) if ms >= sent[0]]
 
 
 def test_reg_set_power_on_2ghz_stays_under_the_drivers_custom_domain(monkeypatch):
@@ -455,3 +465,27 @@ def test_every_module_parameter_the_reg_ops_name_is_one_the_manifest_has(monkeyp
     named = set(re.findall(r'\brtw_[a-z0-9_]+', ' '.join(texts)))
     assert named >= {'rtw_country_code', 'rtw_channel_plan'}
     assert named - known <= NOT_YET, named - known - NOT_YET
+
+
+def test_reg_set_sends_no_hint_when_its_read_back_cannot_fit(monkeypatch):
+    # the read before the hint is timed: when what is left cannot cover the read-back twice over, nothing is sent
+    c, t = caller()
+    Clock(monkeypatch, t, costs={'nl80211': 0.02})
+    env = c.call('reg.set', {'alpha2': 'US'}, allow=PER, timeout_ms=120)
+    assert env['ok'] is False and env['error']['code'] == 'timeout' and t.sent == []
+    assert 'nothing was sent' in env['error']['message']
+
+
+def test_reg_set_never_sleeps_past_the_end_of_its_wait_while_it_reads_rows(monkeypatch):
+    # slow ethtool reads in the poll: each sleep still ends by the end of the wait, which leaves the read-back room
+    from rtl8814au import op_reg
+    monkeypatch.setattr(op_reg, 'ROWS_WAIT_S', 60.0)
+    for ms in (300, 400, 600):
+        c, t = caller(rows(follow='locked'))
+        clock = Clock(monkeypatch, t, costs={'ethtool_stats': 0.03})
+        start = clock.now
+        env = c.call('reg.set', {'alpha2': 'US'}, allow=PER, timeout_ms=ms)
+        r = valid(env)
+        assert [a['phy'] for a in r['adapters']] == [fake.PHY], (ms, env['warnings'])
+        assert not any('time ran out' in x for x in env['warnings']), (ms, env['warnings'])
+        assert all(end <= start + ms / 1000.0 for end in clock.sleeps), ms
