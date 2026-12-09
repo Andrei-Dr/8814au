@@ -22,15 +22,15 @@ guard if \(!rtw_key_len_covers\(param->u\.crypt\.alg, param->u\.crypt\.key_len\)
 
 rule a WEP key is stored with 5 or 13 bytes, whichever length the request names
 in os_dep/linux/ioctl_linux.c wpa_set_encryption
-call wep_key_len = rtw_wep_key_len\(wep_key_len\);
+call wep_key_len = rtw_wep_key_len\(wep_key_len\); inside if \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) before _rtw_memcpy\(&\(psecuritypriv->dot11DefKey\[wep_key_idx\]\.skey\[0\]\)
 in os_dep/linux/ioctl_linux.c rtw_set_encryption
 call wep_key_len = rtw_wep_key_len\(wep_key_len\); before pwep->KeyLength = wep_key_len;
 in os_dep/linux/ioctl_linux.c rtw_wx_set_enc
 call wep\.KeyLength = rtw_wep_key_len\(erq->length\); before wep\.Length = wep\.KeyLength
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_set_encryption
-call wep_key_len = rtw_wep_key_len\(wep_key_len\);
+call wep_key_len = rtw_wep_key_len\(wep_key_len\); inside if \(wep_key_len > 0\) before _rtw_memcpy\(&\(psecuritypriv->dot11DefKey\[wep_key_idx\]\.skey\[0\]\)
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_encryption
-call wep_key_len = rtw_wep_key_len\(wep_key_len\);
+call wep_key_len = rtw_wep_key_len\(wep_key_len\); inside if \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) before _rtw_memcpy\(&\(psecuritypriv->dot11DefKey\[wep_key_idx\]\.skey\[0\]\)
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
 call wep_key_len = rtw_wep_key_len\(wep_key_len\); before wep_total_len = wep_key_len
 in core/rtw_ioctl_set.c rtw_set_802_11_add_wep
@@ -57,7 +57,7 @@ guard if \(pencoding->length < sizeof\(\*pext\) \|\| pext->key_len > pencoding->
 
 rule the WEXT extended set-key request copies no more receive sequence than its 8-byte field holds
 in os_dep/linux/ioctl_linux.c rtw_wx_set_enc_ext under CONFIG_WAPI_SUPPORT !CONFIG_IOCTL_CFG80211
-call _rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, sizeof\(param->u\.crypt\.seq\)\);
+call _rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, sizeof\(param->u\.crypt\.seq\)\); inside if \(pext->alg == IW_ENCODE_ALG_SM4\)
 never _rtw_memcpy\(param->u\.crypt\.seq, pext->rx_seq, (1[0-9]|[2-9][0-9]|pext|[a-z_]*len)
 
 rule a TDLS peer key longer than the TPK-TK slot is refused before it is copied

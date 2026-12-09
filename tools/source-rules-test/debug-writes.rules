@@ -61,7 +61,7 @@ guard if \(num != 1 \|\| \(tmp_idx < 0\) \|\| \(tmp_idx > 11\)\) => return count
 rule the kfree_bb_gain writer stores one gain per RF path at most
 in os_dep/linux/rtw_proc.c proc_set_kfree_bb_gain
 need ^s8 bb_gain\[RF_PATH_MAX\];$
-call while \(c != NULL && i < RF_PATH_MAX\) \{
+call while \(c != NULL && i < RF_PATH_MAX\) \{ inside if \(rtw_proc_write_str\(tmp, buffer, count\)\)
 
 rule a write to the phydm cmd file keeps its terminator and each word inside the argument table
 in os_dep/linux/rtw_proc.c proc_set_phydm_cmd

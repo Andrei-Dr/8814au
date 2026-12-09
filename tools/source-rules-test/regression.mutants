@@ -366,3 +366,8 @@ perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t
 mutant regression 87 (security-state.rules)
 file os_dep/linux/mlme_linux.c
 perl s/(rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);\n)/$1\t\tmemset((void *)\&sec->group_key_in_hw, 0, sizeof(sec->group_key_in_hw));\n/
+
+# the address table's count dropped without the unlink beside it
+mutant regression 88 (bridge.rules)
+file core/rtw_br_ext.c
+perl s/\t\t\t__network_hash_unlink\(f\);\n(\t\t\tpriv->nethash_num--;)/$1/

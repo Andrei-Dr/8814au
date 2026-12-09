@@ -44,10 +44,18 @@
 #   then <C> => <S1> [=> <S2>]
 #                            the statements right behind the body of the
 #                            header ^<C>$ are ^<S1>$ (then ^<S2>$)
-#   call <S> [before <O>]    a statement ^<S>$ is there, under no #if
-#                            condition its block does not have; with
-#                            "before", every statement matching <O> comes
-#                            after it, inside its block, under its conditions
+#   call <S> [inside <H>] [before <O>]
+#                            a statement ^<S>$ is there, live, under no #if
+#                            condition its block does not have. It stands on
+#                            the unconditional path of its function: not the
+#                            body of an if, else or loop, not in a block one
+#                            opens, and never under if (0). "inside <H>" says
+#                            which header ^<H>$ it stands under (the body of a
+#                            braceless one, or in the block of one with
+#                            braces), and then it need not stand on the
+#                            unconditional path. With "before", every
+#                            statement matching <O> comes after it, inside
+#                            its block, under its conditions
 #   order <S1> => <S2> [=> <S3>...]
 #                            statements ^<S1>$, ^<S2>$... in that order, the
 #                            later ones inside the block of the first and
@@ -596,6 +604,31 @@ function direct(h, k,    p) {
 	return 1
 }
 
+# does statement k run only when something else says so? Yes for the body of
+# a braceless if, else or loop, and for one in a block opened by if (0) or
+# while (0). A call with no "before" and no "inside" is also conditional in
+# any block below its function's outermost one: it is on the function's
+# unconditional path or it is not live. With "inside <H>", one of the blocks
+# around it must be opened by a header ^H$, and that is the condition the
+# rule names.
+function conditional(k, plain, inside,    b, hit, are) {
+	are = anchored(inside)
+	if (underheader(k)) {
+		if (inside == "" || header_text(st[k - 1], are) !~ are)
+			return 1
+		hit = 1
+	}
+	for (b = sblk[k]; b && b != rootb && b != fnb[k]; b = bparent[b]) {
+		if (st[bopen[b]] ~ /^(\} )?(else )?(if|while) ?\( *(0|false|FALSE|_FALSE) *\)/)
+			return 1
+		if (inside != "" && header_text(st[bopen[b]], are) ~ are)
+			hit = 1
+		else if (plain && inside == "")
+			return 1
+	}
+	return inside != "" && !hit
+}
+
 function braceless(k) {
 	return st[k] ~ /^((\} )?(else )?(if|while|for) ?\(.*\)|(\} )?else)$/
 }
@@ -924,20 +957,44 @@ op == "then" {
 op == "call" {
 	g = split_before(arg)
 	o = before_o
-	k = first_match(anchored(g))
+	inh = ""
+	if (match(g, /[ \t]+inside[ \t]+/)) {
+		inh = substr(g, RSTART + RLENGTH)
+		g = substr(g, 1, RSTART - 1)
+	}
+	# the first live statement ^S$: not the body of an if/else/while/for
+	# without braces, in no block opened by if (0) and, with no "before",
+	# on the function's unconditional path (its outermost block); when
+	# none is live, the first of any kind says why
+	k = 0
+	k0 = 0
+	for (j = 1; j <= nst; j++) {
+		if (st[j] !~ anchored(g))
+			continue
+		if (!k0)
+			k0 = j
+		if (!conditional(j, o == "", inh)) {
+			k = j
+			break
+		}
+	}
 	oi = o != "" ? first_match(o) : 0
-	if (nst && !k)
+	if (nst && !k0)
 		bad(where " has no statement matching /" anchored(g) "/")
+	else if (k0 && !k)
+		bad(where ": \"" st[k0] "\" is not on the unconditional path of its function (the body of an if, else or loop, or in a block that one opens)" (inh != "" ? " (not inside a header /" inh "/)" : o != "" ? "" : "; a call that must stand in a branch says so with \"inside\", one that must stand before something with \"before\""))
 	else if (k && o != "" && (why = protects(k, o)) != "")
 		bad(where ": " why)
 	else if (k && (c = dead_cond(k, oi)) != "")
 		bad(where ": \"" st[k] "\" is under #if " c ", which the module's build does not set")
 	if (k) {
 		mut("statement taken out", "del", sfirst[k], slast[k], "")
+		mut("statement put under if (0)", "ins", sfirst[k], "if (0)", "")
+		mut("statement put under an unrelated if", "ins", sfirst[k], "if (rtw_unrelated_flag)", "")
 		if ((x = by_one(lines[cur_file, slast[k]])) != "")
 			mut("bound changed by one", "sub", slast[k], substr(x, 1, index(x, "~~") - 1), substr(x, index(x, "~~") + 2))
 		if (st[k] !~ /\{$/ && st[k] !~ /^return /)
-			wraps(sfirst[k], slast[k], o != "" && before_mode == "before")
+			wraps(sfirst[k], slast[k], inh == "" && before_mode == "before")
 		if (oi > k) {
 			last_o = 0
 			for (j = nst; j >= 1; j--)

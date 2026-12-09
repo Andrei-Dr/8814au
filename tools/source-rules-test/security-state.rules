@@ -6,45 +6,45 @@
 
 rule a connect and an IBSS join run a reset still owed before they write their settings
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
-call rtw_sec_next_assoc\(padapter\);
+call rtw_sec_next_assoc\(padapter\); before psecuritypriv->(ndisencryptstatus|dot11PrivacyAlgrthm|dot118021XGrpPrivacy|dot11AuthAlgrthm|ndisauthtype) =[^=]|rtw_cfg80211_set_(wpa_version|auth_type|cipher)\(psecuritypriv
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_join_ibss
-call rtw_sec_next_assoc\(padapter\);
+call rtw_sec_next_assoc\(padapter\); before psecuritypriv->(ndisencryptstatus|dot11PrivacyAlgrthm|dot118021XGrpPrivacy|dot11AuthAlgrthm|ndisauthtype) =[^=]|rtw_cfg80211_set_(wpa_version|auth_type|cipher)\(psecuritypriv
 
 rule an AP start and the static WEP keys hostapd sets before it are settings of one start
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_set_encryption
-call rtw_sec_next_setting\(padapter\);
+call rtw_sec_next_setting\(padapter\); inside if \(!padapter->mlmeextpriv\.bstart_bss\)
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_add_beacon
-call rtw_sec_next_setting\(adapter\);
+call rtw_sec_next_setting\(adapter\); before ret = rtw_add_beacon\(
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_start_ap
-call rtw_sec_next_setting\(adapter\);
+call rtw_sec_next_setting\(adapter\); before rtw_cfg80211_set_auth_type\(&adapter->securitypriv|ret = rtw_add_beacon\(
 
 rule a WEXT request that writes one security setting begins the next association's settings
 in os_dep/linux/ioctl_linux.c wpa_set_auth_algs
-call rtw_sec_next_setting\(padapter\);
+call rtw_sec_next_setting\(padapter\); before securitypriv\.(dot11AuthAlgrthm|ndisauthtype|dot118021XGrpPrivacy|dot11PrivacyAlgrthm|ndisencryptstatus) =[^=]
 in os_dep/linux/ioctl_linux.c wpa_set_encryption
-call rtw_sec_next_setting\(padapter\);
+call rtw_sec_next_setting\(padapter\); inside if \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) before if \(psecuritypriv->bWepDefaultKeyIdxSet == 0\)|_rtw_memcpy\(&\(psecuritypriv->dot11DefKey
 in os_dep/linux/ioctl_linux.c rtw_set_wpa_ie
-call rtw_sec_next_setting\(padapter\);
+call rtw_sec_next_setting\(padapter\); inside if \(ielen\) before securitypriv\.(dot11AuthAlgrthm|ndisauthtype|dot118021XGrpPrivacy|dot11PrivacyAlgrthm|ndisencryptstatus) =[^=]|memcpy\(padapter->securitypriv\.supplicant_ie,
 in os_dep/linux/ioctl_linux.c rtw_wx_set_enc
-call rtw_sec_next_setting\(padapter\);
+call rtw_sec_next_setting\(padapter\); before securitypriv\.(dot11AuthAlgrthm|ndisauthtype|dot118021XGrpPrivacy|dot11PrivacyAlgrthm|ndisencryptstatus) =[^=]
 in os_dep/linux/ioctl_linux.c wpa_set_param
-call rtw_sec_next_setting\(padapter\);
+call rtw_sec_next_setting\(padapter\); before securitypriv\.(dot11AuthAlgrthm|ndisauthtype|dot118021XGrpPrivacy|dot11PrivacyAlgrthm|ndisencryptstatus) =[^=]
 
 rule a join asked for on the settings in place voids a reset queued before it
 in core/rtw_cmd.c rtw_joinbss_cmd
-call rtw_sec_join_begin\(padapter, true\);
+call rtw_sec_join_begin\(padapter, true\); before rtw_enqueue_cmd\(
 in core/rtw_cmd.c rtw_create_ibss_cmd
-call rtw_sec_join_begin\(adapter, true\);
+call rtw_sec_join_begin\(adapter, true\); before ^return rtw_createbss_cmd\(
 in core/rtw_cmd.c rtw_startbss_cmd
-call rtw_sec_join_begin\(adapter, true\);
+call rtw_sec_join_begin\(adapter, true\); before ^return rtw_createbss_cmd\(
 in core/rtw_ioctl_set.c rtw_do_join
-call rtw_sec_join_begin\(padapter, false\);
+call rtw_sec_join_begin\(padapter, false\); before _enter_critical_bh\(&\(pmlmepriv->scanned_queue\.lock
 in core/rtw_ioctl_set.c rtw_set_802_11_bssid
-call rtw_sec_join_by_user\(padapter\);
+call rtw_sec_join_by_user\(padapter\); before rtw_do_join\(|->to_join = _TRUE
 in core/rtw_ioctl_set.c rtw_set_802_11_ssid
-call rtw_sec_join_by_user\(padapter\);
+call rtw_sec_join_by_user\(padapter\); before rtw_do_join\(|->to_join = _TRUE
 in core/rtw_ioctl_set.c rtw_set_802_11_connect
-call rtw_sec_join_by_user\(padapter\);
+call rtw_sec_join_by_user\(padapter\); before rtw_do_join\(|->to_join = _TRUE
 
 rule every reset of the security state runs inside security_key_mutex, where the epoch decides it
 in os_dep/linux/mlme_linux.c
@@ -70,7 +70,7 @@ rule the reset of an 802.1X association's state writes neither the key-table fla
 in os_dep/linux/mlme_linux.c rtw_sec_state_reset
 need RTW_SEC_KEEP\(grp_rx_key\),
 need RTW_SEC_KEEP\(group_key_in_hw\),
-call rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\);
+call rtw_zero_keep\(sec, sizeof\(\*sec\), keep, ARRAY_SIZE\(keep\)\); inside if \(sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\)
 never group_key_in_hw *=[^=]|grp_rx_key[^,)]* =[^=]|(_rtw_memset|memset|memcpy)\( *(\([A-Za-z_0-9 ]+\*+\) *)?(sec,|&?sec->(grp_rx_key|group_key_in_hw))
 
 rule an AP or mesh stop starts the group replay state over under the RX key lock, before the clear inside security_key_mutex, which keeps it
@@ -89,7 +89,7 @@ rule IW_AUTH_DROP_UNENCRYPTED writes nothing into the settings of a live link
 in os_dep/linux/ioctl_linux.c rtw_wx_drop_unencrypted
 guard if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED\)\) => return; before psecuritypriv->[a-zA-Z0-9_]+ =
 in os_dep/linux/ioctl_linux.c rtw_wx_set_auth
-call rtw_wx_drop_unencrypted\(padapter, param->value\);
+call rtw_wx_drop_unencrypted\(padapter, param->value\); inside switch \(param->flags & IW_AUTH_INDEX\)
 never ndisencryptstatus = Ndis802_11EncryptionDisabled;
 
 rule a station side's link is bound to the settings it is made with, and its frames' cipher and port are taken from them
@@ -104,7 +104,7 @@ call rtw_joinbss_bind_sec\(padapter, psta\); before update_sta_info\(padapter, p
 in core/rtw_sta_mgt.c
 held psta->sec_bound = 0; => spin_lock_irqsave\(&psta->sta_xmitpriv\.tx_key_lock, flags\); => spin_unlock_irqrestore\(&psta->sta_xmitpriv\.tx_key_lock, flags\);
 in core/rtw_xmit.c update_attrib_sec_info
-call switch \(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\)\) \{
+need switch \(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\)\) \{
 never psecuritypriv->dot11AuthAlgrthm
 in core/rtw_recv.c rtw_rx_gate
 call port_open = !\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked\);
