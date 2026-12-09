@@ -20,9 +20,11 @@ def rec():
 
 def test_the_recordings_are_there(rec):
     assert sorted(rec.names) == ['error_get_interface_enodev', 'error_get_wiphy_enodev', 'get_interface',
-                                 'get_protocol_features', 'get_wiphy', 'get_wiphy_split',
+                                 'get_interface_ifindex', 'get_protocol_features', 'get_wiphy', 'get_wiphy_split',
+                                 'refuse_new_interface_second_vif', 'refuse_set_channel_160',
                                  'refuse_set_channel_no_channel', 'refuse_set_channel_station',
-                                 'refuse_set_interface_flags_station']
+                                 'refuse_set_channel_unprivileged', 'refuse_set_interface_flags_station',
+                                 'refuse_set_interface_unprivileged']
 
 
 def test_the_sdk_sends_the_recorded_requests(rec):
@@ -30,6 +32,9 @@ def test_the_sdk_sends_the_recorded_requests(rec):
     assert rec.find('NL80211_CMD_GET_WIPHY', {'NL80211_ATTR_SPLIT_WIPHY_DUMP': True}, dump=True)['fixture'] == \
         'get_wiphy_split'
     assert rec.find('NL80211_CMD_GET_INTERFACE', {}, dump=True)['fixture'] == 'get_interface'
+    ifindex = rec.replay(rec.find('NL80211_CMD_GET_INTERFACE', {}, dump=True))[0]['attrs']['NL80211_ATTR_IFINDEX']
+    assert rec.find('NL80211_CMD_GET_INTERFACE', {'NL80211_ATTR_IFINDEX': ifindex})['fixture'] == \
+        'get_interface_ifindex'
     assert rec.find('NL80211_CMD_GET_PROTOCOL_FEATURES', {})['fixture'] == 'get_protocol_features'
     assert rec.find('NL80211_CMD_GET_INTERFACE', {'NL80211_ATTR_IFINDEX': 0x7ffffff0})['fixture'] == \
         'error_get_interface_enodev'
@@ -52,7 +57,7 @@ def test_every_reply_decodes(rec):
 def test_the_split_dump_is_one_wiphy_of_this_driver(rec):
     msgs = rec.replay(rec.find('NL80211_CMD_GET_WIPHY', {'NL80211_ATTR_SPLIT_WIPHY_DUMP': True}, dump=True))
     assert len(msgs) == 63
-    assert set(m['attrs']['NL80211_ATTR_WIPHY'] for m in msgs) == {85}
+    assert len(set(m['attrs']['NL80211_ATTR_WIPHY'] for m in msgs)) == 1
     assert set(m['attrs']['NL80211_ATTR_WIPHY_NAME'] for m in msgs) == {'phy0'}
     merged = {}
     for m in msgs:
@@ -65,7 +70,9 @@ def test_the_split_dump_is_one_wiphy_of_this_driver(rec):
 def test_the_interface_is_a_monitor_on_channel_6(rec):
     msg, = rec.replay(rec.find('NL80211_CMD_GET_INTERFACE', {}, dump=True))
     a = msg['attrs']
-    assert (a['NL80211_ATTR_IFNAME'], a['NL80211_ATTR_IFINDEX'], a['NL80211_ATTR_WIPHY']) == ('wlan0', 152, 85)
+    wiphy = rec.replay(rec.find('NL80211_CMD_GET_WIPHY', {'NL80211_ATTR_SPLIT_WIPHY_DUMP': True}, dump=True))[0]
+    assert (a['NL80211_ATTR_IFNAME'], a['NL80211_ATTR_WIPHY']) == ('wlan0', wiphy['attrs']['NL80211_ATTR_WIPHY'])
+    assert a['NL80211_ATTR_IFINDEX'] > 0
     assert a['NL80211_ATTR_IFTYPE'] == M.value('nl80211_iftype', 'NL80211_IFTYPE_MONITOR')
     assert (a['NL80211_ATTR_WIPHY_FREQ'], a['NL80211_ATTR_CHANNEL_WIDTH'], a['NL80211_ATTR_CENTER_FREQ1']) == \
         (2437, 0, 2437)

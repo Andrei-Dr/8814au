@@ -2,8 +2,9 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """A fake transport: the op tests' kernel, answering nl80211 from recordings: recorded, never invented.
 
-World: this driver's wiphy as recorded on a real adapter (phy0, wiphy 85) with its interface wlan0 (ifindex
-152), optionally its monitor vif, and another driver's wiphy (phy1, wlan9). An nl80211 call a recording covers
+World: this driver's wiphy as recorded on a real adapter with its interface wlan0 (their ids are the
+recordings' own), optionally its monitor vif, and another driver's wiphy (phy1, wlan9). An nl80211 call a
+recording covers
 answers with the recorded replies, decoded by the SDK's codec (tests/recorded.py): the split wiphy dump, the
 interface dump while wlan0 is in its recorded state (a monitor on 2437 MHz), the protocol features. Whatever no
 recording covers is modeled, and every modeled answer names its entry in tests/owed.json, which says what to
@@ -28,7 +29,6 @@ from rtl8814au.transport import Transport, TransportError
 sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'capture'))
 from fakekernel import FakeKernel  # noqa: E402
 
-WIPHY, PHY, IFINDEX = 85, 'phy0', 152  # the recorded adapter
 _M = load()
 # nl80211's interface types by name, from the vendored uAPI names (no number typed by hand)
 IFTYPE = dict((n[len('NL80211_IFTYPE_'):].lower(), v) for n, v in _M.enums['nl80211_iftype']
@@ -51,6 +51,21 @@ def _recorded(call):
     return REC.replay(REC.find(*call))
 
 
+def _recorded_ids():
+    """(wiphy index, phy name, ifindex) of the recorded adapter, read from its recordings (the split wiphy dump and
+    the interface dump), never typed."""
+    w = _recorded(SPLIT)[0]['attrs']
+    i, = [m['attrs'] for m in _recorded(IFACE_DUMP)]
+    if i['NL80211_ATTR_WIPHY'] != w['NL80211_ATTR_WIPHY']:
+        raise ValueError('the interface dump names wiphy %s, the wiphy dump %s' % (i['NL80211_ATTR_WIPHY'],
+                                                                                   w['NL80211_ATTR_WIPHY']))
+    return w['NL80211_ATTR_WIPHY'], w['NL80211_ATTR_WIPHY_NAME'], i['NL80211_ATTR_IFINDEX']
+
+
+WIPHY, PHY, IFINDEX = _recorded_ids()  # the recorded adapter
+PHYDIR = '/sys/class/ieee80211/' + PHY
+
+
 def _recorded_iface():
     """The state of the recorded interface, in the world's terms."""
     a, = [m['attrs'] for m in _recorded(IFACE_DUMP)]
@@ -60,13 +75,18 @@ def _recorded_iface():
             'fcsfail': False}
 
 
-# the TX power level of the recorded interface reply (mBm)
+# the TX power level of the recorded interface reply (mBm); None: the driver reported none when it was recorded
 RECORDED_POWER = _recorded(IFACE_DUMP)[0]['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL')
+# a model parameter, not a fact of any adapter: the base TX power of a modeled driver that knows one, for the tests
+# that need a power in force (world(base_mbm=...); owed: set_wiphy_txpower, which a recording of a module that
+# reports its power replaces). Any power the modeled chip's steps can express does; the tests read it from here
+MODELED_BASE_MBM = 1800
 
 
 def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
-          iftype='monitor'):
-    """The recorded adapter; iftype='station' makes wlan0 a station (modeled: get_interface_station)."""
+          iftype='monitor', base_mbm=None):
+    """The recorded adapter; iftype='station' makes wlan0 a station (modeled: get_interface_station); base_mbm
+    models a driver that knows a base TX power (owed: set_wiphy_txpower) where the recording has none."""
     w = {
         'caps': set(caps),
         'files': {
@@ -74,16 +94,16 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
             SYS_MODULE + '/srcversion': '0123456789ABCDEF0123456\n',
             '/proc/sys/kernel/osrelease': '6.1.21+\n',
             '/proc/sys/kernel/random/boot_id': '00000000-0000-4000-8000-000000000000\n',
-            '/sys/class/ieee80211/phy0/device/driver/module': SYS_MODULE,
-            '/sys/class/ieee80211/phy0/device/driver': '/sys/bus/usb/drivers/rtl8814au',
+            PHYDIR + '/device/driver/module': SYS_MODULE,
+            PHYDIR + '/device/driver': '/sys/bus/usb/drivers/rtl8814au',
             '/sys/class/ieee80211/phy1/device/driver/module': '/sys/module/other',
             '/sys/class/ieee80211/phy1/device/driver': '/sys/bus/usb/drivers/other',
-            '/sys/class/ieee80211/phy0/device/../idVendor': '0bda\n',
-            '/sys/class/ieee80211/phy0/device/../idProduct': '8813\n',
-            '/sys/class/ieee80211/phy0/device/../bcdDevice': '0000\n',
-            '/sys/class/ieee80211/phy0/device/../speed': '5000\n',
-            '/sys/class/ieee80211/phy0/device/../busnum': '2\n',
-            '/sys/class/ieee80211/phy0/device/../devnum': '3\n',
+            PHYDIR + '/device/../idVendor': '0bda\n',
+            PHYDIR + '/device/../idProduct': '8813\n',
+            PHYDIR + '/device/../bcdDevice': '0000\n',
+            PHYDIR + '/device/../speed': '5000\n',
+            PHYDIR + '/device/../busnum': '2\n',
+            PHYDIR + '/device/../devnum': '3\n',
             SYS_MODULE + '/parameters/rtw_inject_hold_us': '0\n',
             SYS_MODULE + '/parameters/rtw_led_ctrl': '1\n',
             SYS_MODULE + '/parameters/rtw_drv_log_level': '1\n',
@@ -105,9 +125,11 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
     w['ifaces']['wlan0']['iftype'] = IFTYPE[iftype]
     w['reg'] = regulatory()
     # the adapter's TX power (owed: set_wiphy_txpower): the driver's request (auto at load) and what the chip
-    # makes of it; auto gives the power of the recorded interface reply
-    w['wiphys'][WIPHY]['txpower'] = {'request': ('auto', 0), 'auto_mbm': RECORDED_POWER, 'limit_mbm': None,
-                                     'chip_up': True, 'base_known': True}
+    # makes of it; auto gives the power of the recorded interface reply. A recording without a power level (the
+    # driver reported none) is a driver that knows no base power; a test that needs one models it (base_mbm)
+    base = RECORDED_POWER if base_mbm is None else base_mbm
+    w['wiphys'][WIPHY]['txpower'] = {'request': ('auto', 0), 'auto_mbm': base, 'limit_mbm': None,
+                                     'chip_up': True, 'base_known': base is not None}
     if rtw_api is not None:
         w['files'][SYS_MODULE + '/parameters/rtw_api'] = rtw_api + '\n'
     if with_vif:

@@ -51,13 +51,14 @@ def test_doctor_without_the_module():
 
 def test_adapter_list_counts_other_drivers():
     r = valid(call('adapter.list', w=fake.world(with_vif=True)))
-    assert r == {'adapters': [{'wiphy': 85, 'phy': 'phy0', 'interfaces': ['wlan0', 'mon0']}], 'other_drivers': 1}
+    assert r == {'adapters': [{'wiphy': fake.WIPHY, 'phy': fake.PHY, 'interfaces': ['wlan0', 'mon0']}],
+                 'other_drivers': 1}
 
 
 def test_iface_list_only_this_drivers():
     r = valid(call('iface.list', w=fake.world(with_vif=True)))
     assert [i['ifname'] for i in r['interfaces']] == ['wlan0', 'mon0']
-    assert r['interfaces'][0] == {'ifname': 'wlan0', 'ifindex': 152, 'wiphy': 85, 'iftype': 'monitor',
+    assert r['interfaces'][0] == {'ifname': 'wlan0', 'ifindex': fake.IFINDEX, 'wiphy': fake.WIPHY, 'iftype': 'monitor',
                                   'mac': '02:00:00:00:00:01'}
     assert valid(call('iface.list', w=fake.world(iftype='station')))['interfaces'][0]['iftype'] == 'station'
     assert valid(call('iface.list', {'adapter': 'wlan0'}))['interfaces'][0]['ifname'] == 'wlan0'
@@ -67,10 +68,12 @@ def test_iface_list_only_this_drivers():
 
 
 def test_iface_info():
-    # the recorded interface: a monitor set to channel 6 without HT (as `iw set channel 6` does), 18 dBm
+    # the recorded interface: a monitor set to channel 6 without HT (as `iw set channel 6` does); the driver
+    # reported no power level when it was recorded
     r = valid(call('iface.info', {'ifname': 'wlan0'}))
-    assert r == {'ifname': 'wlan0', 'ifindex': 152, 'wiphy': 85, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01',
-                 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': 1800, 'up': True}
+    assert r == {'ifname': 'wlan0', 'ifindex': fake.IFINDEX, 'wiphy': fake.WIPHY, 'iftype': 'monitor',
+                 'mac': '02:00:00:00:00:01',
+                 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'up': True}
 
 
 def test_iface_info_without_a_channel_says_null():
@@ -88,7 +91,7 @@ def test_adapter_capabilities():
                         ciphers=[0x000fac01, 0x000fac05, 0x000fac02, 0x000fac04, 0x000fac06, 0x00147201, 0x000fac09],
                         features=0x1 | 0x4, bands={0: [2412, 2437, (2484, 'disabled')], 1: [5180, 5220]})
     r = valid(call('adapter.capabilities', {'adapter': 'phy0'}, w=w))
-    assert (r['wiphy'], r['phy']) == (85, 'phy0')
+    assert (r['wiphy'], r['phy']) == (fake.WIPHY, fake.PHY)
     assert r['iftypes'] == ['adhoc', 'station', 'ap', 'monitor', 'p2p_client', 'p2p_go']
     assert r['software_iftypes'] == ['monitor']
     assert 'NL80211_CMD_SET_CHANNEL' in r['commands']

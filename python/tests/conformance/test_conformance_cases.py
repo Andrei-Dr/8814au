@@ -121,6 +121,15 @@ class Cases(unittest.TestCase):
     def test_a_module_loaded_with_a_country(self):
         self.each(argv=['--change-regulatory-domain'], load_country=True)
 
+    def test_a_driver_that_knows_a_base_tx_power(self):
+        """The recorded interface reply has no TX power level, so in the default world the set_txpower cases that
+        need a power in force skip; in a world whose driver knows a base power they run, and pass."""
+        self.each(base_mbm=fake.MODELED_BASE_MBM)
+        mod, = [m for m in runner.discover() if m.OP == 'iface.set_txpower']
+        _, rows, _, _ = run_cases(mod, build_world(base_mbm=fake.MODELED_BASE_MBM))
+        self.assertEqual([r['case'] for r in rows if r['verdict'] not in ('pass', 'n/a')], [])
+        self.assertGreaterEqual(sum(r['verdict'] == 'pass' for r in rows), 5)
+
     def test_the_readback_and_the_sdk_see_one_user(self):
         """The runner's Uid (fakefs, /proc/self/status) and the SDK's euid (the fake transport) are one fact of the
         world, root in the privileged pass and a user in the unprivileged one."""

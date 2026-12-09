@@ -30,14 +30,14 @@ def test_counters_in_ethtool_order_labeled():
         {'name': 'rx_drop_agg_chain', 'value': 1, 'kind': None, 'scope': None, 'unit': None, 'domain': None},
         {'name': 'rx_skip_crc_err', 'value': 2, 'kind': None, 'scope': None, 'unit': None, 'domain': None},
         {'name': 'tx_acked', 'value': 3, 'kind': None, 'scope': None, 'unit': None, 'domain': None}]
-    assert r['epoch'] == {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 152,
+    assert r['epoch'] == {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': fake.IFINDEX,
                           'srcversion': '0123456789ABCDEF0123456', 'rtw_api': M.rtw_api, 'usb_devnum': 3}
     assert env['warnings'] == []
 
 
 def test_a_monitor_vif_reads_its_adapters_interface():
     r = valid(call('counters.read', {'ifname': 'mon0'}, w=fake.world(with_vif=True)))
-    assert r['read_from'] == 'wlan0' and r['epoch']['ifindex'] == 152
+    assert r['read_from'] == 'wlan0' and r['epoch']['ifindex'] == fake.IFINDEX
 
 
 def test_names_select_and_an_unknown_name_is_not_found():

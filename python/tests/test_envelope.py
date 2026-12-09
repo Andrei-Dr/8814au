@@ -12,7 +12,7 @@ ENV = {'$ref': '#/components/schemas/Envelope'}
 
 
 def envelopes():
-    w = fake.world(with_vif=True)
+    w = fake.world(with_vif=True, base_mbm=fake.MODELED_BASE_MBM)  # set_txpower needs a driver with a base power
     t = fake.FakeTransport(w)
     c = ops.Caller(M, ops.REGISTRY, t)
     yield c.call('iface.info', {'ifname': 'wlan0'})
@@ -67,7 +67,8 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
             ('iface.del', {'ifname': 'mon9'}, F.world()),
-            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world()),
+            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
+             F.world(base_mbm=F.MODELED_BASE_MBM)),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     seen = set()
@@ -90,7 +91,8 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
             ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
             ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
-            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world()),
+            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
+             F.world(base_mbm=F.MODELED_BASE_MBM)),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     for op, args, w in runs:
@@ -139,7 +141,8 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
         # the branch where the vif exists already (its answer reads the gauges over ethtool)
         ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world(with_vif=True)),
         ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
-        ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}, F.world()),
+        ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
+         F.world(base_mbm=F.MODELED_BASE_MBM)),
         ('reg.set', {'alpha2': 'DE'}, F.world()),
         ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)

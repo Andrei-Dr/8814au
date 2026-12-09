@@ -191,12 +191,12 @@ mutant "a case module claims another op" python/src/rtl8814au/conformance/cases/
 	"s/^OP = 'iface.info'/OP = 'iface.list'/m" \
 	"iface_info.py declares OP 'iface.list'"
 # C7: rig data in the public repo
-mutant "a globally administered MAC in a fixture" python/tests/fixtures/nl80211/get_interface_monitor.json \
+mutant "a globally administered MAC in a fixture" python/tests/fixtures/nl80211/get_interface_ifindex.json \
 	's/0a000600020000000001/0a000600001122000001/' \
 	'is not 02:00:00:xx:xx:xx'
 mutant "an attribute in a fixture that is neither typed nor reviewed" \
-	python/tests/fixtures/nl80211/get_interface_monitor.json \
-	's/"attrs": "0800030003000000"/"attrs": "0800940003000000"/' \
+	python/tests/fixtures/nl80211/get_interface_ifindex.json \
+	's/"attrs": "080003003f010000"/"attrs": "080094003f010000"/' \
 	'neither typed nor on the reviewed opaque list'
 mutant "information elements put on the opaque list" tools/api-manifest/leakscan.json \
 	's/"NL80211_ATTR_VENDOR_DATA":/"NL80211_ATTR_IE":/' \

@@ -68,7 +68,7 @@ def test_ok_envelope():
     assert env['ok'] is True
     assert env['op'] == 'iface.info'
     assert env['api'] == {'sdk': M.rtw_api, 'driver': M.rtw_api, 'match': 'exact'}
-    assert env['result'] == {'ifname': 'wlan0', 'seen': 152}
+    assert env['result'] == {'ifname': 'wlan0', 'seen': fake.IFINDEX}
     assert env['warnings'] == []
     assert 'changed' not in env
 
@@ -128,7 +128,7 @@ def test_permission_checked_before_sending():
 def test_dry_run_sends_nothing_and_shows_the_request():
     env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False}, dry_run=True)
     assert env['ok'] is True and env['dry_run'] is True
-    assert env['would_send'] == [{'kind': 'rtnetlink', 'msg': 'RTM_NEWLINK', 'ifindex': 152, 'up': False}]
+    assert env['would_send'] == [{'kind': 'rtnetlink', 'msg': 'RTM_NEWLINK', 'ifindex': fake.IFINDEX, 'up': False}]
     assert t.sent == []
     env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, w=monitor_world(), dry_run=True)
     assert env['would_send'][0]['cmd'] == 'NL80211_CMD_SET_INTERFACE'
@@ -373,7 +373,7 @@ def test_a_kernel_error_names_the_request_it_answered():
     env = ops.Caller(M, ops.REGISTRY, Refusing(fake.world(iftype='station'))).call(
         'iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, allow=['disruptive'])
     assert env['error']['transport'] == {'kind': 'nl80211', 'cmd': 'NL80211_CMD_SET_INTERFACE',
-                                         'attrs': {'NL80211_ATTR_IFINDEX': 152, 'NL80211_ATTR_IFTYPE': 6}}
+                                         'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, 'NL80211_ATTR_IFTYPE': 6}}
 
 
 def test_a_timeout_after_a_write_says_the_write_was_sent(monkeypatch):

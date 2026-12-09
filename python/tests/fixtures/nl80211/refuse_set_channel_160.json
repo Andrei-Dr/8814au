@@ -1,0 +1,19 @@
+{
+ "error": {
+  "errno": 22,
+  "errno_name": "EINVAL",
+  "extack": {
+   "msg": "(extension) channel is disabled",
+   "offset": null
+  }
+ },
+ "fixture": "refuse_set_channel_160",
+ "kernel": "6.1",
+ "replies": [],
+ "request": {
+  "attrs": "080003003f010000080026003c14000008009f00050000000800a00082140000",
+  "cmd": "NL80211_CMD_SET_CHANNEL",
+  "dump": false
+ },
+ "source": "recorded"
+}

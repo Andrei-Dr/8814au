@@ -1,0 +1,19 @@
+{
+ "error": {
+  "errno": 1,
+  "errno_name": "EPERM",
+  "extack": {
+   "msg": null,
+   "offset": null
+  }
+ },
+ "fixture": "refuse_set_channel_unprivileged",
+ "kernel": "6.1",
+ "replies": [],
+ "request": {
+  "attrs": "080003003f0100000800260085090000",
+  "cmd": "NL80211_CMD_SET_CHANNEL",
+  "dump": false
+ },
+ "source": "recorded"
+}
