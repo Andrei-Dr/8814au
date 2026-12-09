@@ -21,6 +21,11 @@
 #      is set and before the receive filters follow, for the vif when it is
 #      added and when a request names it, and with "no monitor interface"
 #      when the vif goes;
+#      A mode set through the legacy wext ioctl (rtw_wx_set_mode(), in a
+#      build with CONFIG_RTW_LEGACY_IOCTL) carries no monitor flags: it
+#      applies the rule of a request without flags to the interface's flag,
+#      with the mode before and after, between the new mode and its receive
+#      filters (rtw_wx_mon_fcsfail());
 #   5. nothing else writes the flags;
 #   6. the MAC is asked for frames with an FCS error (RCR_ACRC32) by the rule
 #      rtw_mon_accept_crc_err() and nowhere else: rtw_hal_mon_want_crc_err()
@@ -50,6 +55,7 @@ audit() {
 	cfg=$root/os_dep/linux/ioctl_cfg80211.c
 	halc=$root/hal/hal_com.c
 	init=$root/hal/rtl8814a/rtl8814a_hal_init.c
+	wext=$root/os_dep/linux/ioctl_linux.c
 
 	# 1. the parser's switches
 	awk '/^int recvbuf2recvframe\(/ { p = 1 }
@@ -144,9 +150,42 @@ audit() {
 		bad=1
 	}
 
+	# 4, the legacy wext ioctl: a mode set without flags
+	awk '/^static void rtw_wx_mon_fcsfail\(_adapter \*padapter, bool monitor, bool was_monitor\)$/ { p = 1; next }
+	     p && /^\tu8 next = cur & ~RTW_MON_FCSFAIL_IF;$/ { c = NR }
+	     p && /^\tif \(rtw_mon_fcsfail_next\(cur & RTW_MON_FCSFAIL_IF, monitor, was_monitor, false, false\)\)$/ { r = NR }
+	     p && /^\t\tnext \|= RTW_MON_FCSFAIL_IF;$/ { s = NR }
+	     p && /^\tWRITE_ONCE\(precvpriv->mon_fcsfail, next\);$/ { w = NR }
+	     p && /RTW_MON_FCSFAIL_VIF/ { v++ }
+	     p && /^}/ { exit }
+	     END { exit !(c && r > c && s == r + 1 && w == s + 1 && !v) }' "$wext" || {
+		echo "ioctl_linux.c: rtw_wx_mon_fcsfail() must apply rtw_mon_fcsfail_next() for a request without flags to the interface's flag, and to no other"
+		bad=1
+	}
+	awk '/^static int rtw_wx_set_mode\(/ { p = 1 }
+	     p && /^\twas_monitor = MLME_IS_MONITOR\(padapter\);$/ { b = NR; nb++ }
+	     p && /if \(rtw_set_802_11_infrastructure_mode\(padapter, networkType, 0\) == _FALSE\) \{/ { m = NR }
+	     p && /^\trtw_wx_mon_fcsfail\(padapter, networkType == Ndis802_11Monitor, was_monitor\);$/ { f = NR; nf++ }
+	     p && /rtw_setopmode_cmd\(padapter, networkType, RTW_CMDF_WAIT_ACK\);/ { o = NR }
+	     p && /^}/ { exit }
+	     END { exit !(b && nb == 1 && m == b + 1 && f > m && nf == 1 && o > f) }' "$wext" || {
+		echo "ioctl_linux.c: rtw_wx_set_mode() must take the mode before it sets the new one, and set the interface's flag between the new mode and its receive filters"
+		bad=1
+	}
+	n=$(grep -c 'rtw_wx_mon_fcsfail(' "$wext")
+	[ "$n" = 2 ] || {
+		echo "ioctl_linux.c: rtw_wx_mon_fcsfail() must be called by the mode set only ($n uses, want its definition and one call)"
+		bad=1
+	}
+	n=$(grep -rh 'WRITE_ONCE(precvpriv->mon_fcsfail, next);' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -c .)
+	[ "$n" = 2 ] || {
+		echo "the flags are written in $n places, want 2: rtw_cfg80211_mon_fcsfail() and rtw_wx_mon_fcsfail()"
+		bad=1
+	}
+
 	# 5. one writer, the reader of the receive path, the reader of the receive filter
 	n=$(grep -rhE 'mon_fcsfail\b' "$root/core" "$root/os_dep" "$root/hal" 2>/dev/null | grep -Ev '^[[:space:]]*(/\*|\*)' |
-		grep -Evc 'fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(|rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\)\)')
+		grep -Evc 'fcsfail = READ_ONCE\(precvpriv->mon_fcsfail\);|WRITE_ONCE\(precvpriv->mon_fcsfail, next\);|u8 cur = precvpriv->mon_fcsfail;|rtw_cfg80211_mon_fcsfail\(|rtw_wx_mon_fcsfail\(|rtw_mon_accept_crc_err\(MLME_IS_MONITOR\(iface\), READ_ONCE\(iface->recvpriv\.mon_fcsfail\)\)')
 	[ "$n" = 0 ] || {
 		echo "the flags (recv_priv.mon_fcsfail) are used in $n place(s) the audit does not know"
 		bad=1
@@ -227,7 +266,7 @@ selftest() {
 	trap 'rm -rf "$t"' EXIT
 	fail=0 total=0
 	src=$here/../..
-	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c"
+	files="hal/rtl8814a/usb/usb_ops_linux.c os_dep/linux/recv_linux.c core/rtw_recv.c os_dep/linux/ioctl_cfg80211.c hal/hal_com.c hal/rtl8814a/rtl8814a_hal_init.c core/rtw_mp.c hal/hal_intf.c os_dep/linux/ioctl_linux.c"
 	neg() { # neg <name> <file> <perl substitution>: the audit must fail on the changed tree
 		total=$((total + 1))
 		rm -rf "$t/hal" "$t/os_dep" "$t/core"
@@ -286,6 +325,15 @@ selftest() {
 	neg "the MP mode's line in a function of the chip's code" $I 's/(static void hw_var_set_monitor\()/static void a_station_path(PADAPTER Adapter)\n{\n\t\tpHalData->ReceiveConfig |= RCR_ACRC32;\n}\n\n$1/'
 	neg "the bit added in a file that holds none today" hal/hal_intf.c 's/\A/static void a_station_path(_adapter *adapter)\n{\n\t\trtw_hal_rcr_add(adapter, RCR_ACRC32);\n}\n\n/'
 	neg "the MP mode's line outside SetPacketRx()" core/rtw_mp.c 's/(void SetPacketRx\()/static void a_station_path(PADAPTER pAdapter)\n{\n\t\tpHalData->ReceiveConfig |= RCR_ACRC32;\n}\n\n$1/'
+	W=os_dep/linux/ioctl_linux.c
+	neg "a mode set through wext leaves the interface's flag as it was" $W 's/\n\t\/\* before the receive filters of the new mode are set \*\/\n\trtw_wx_mon_fcsfail\(padapter, networkType == Ndis802_11Monitor, was_monitor\);\n//'
+	neg "an interface that leaves monitor mode through wext keeps the flag" $W 's/rtw_wx_mon_fcsfail\(padapter, networkType == Ndis802_11Monitor, was_monitor\);/rtw_wx_mon_fcsfail(padapter, true, was_monitor);/'
+	neg "an interface that becomes a monitor through wext gets the old flag back" $W 's/rtw_wx_mon_fcsfail\(padapter, networkType == Ndis802_11Monitor, was_monitor\);/rtw_wx_mon_fcsfail(padapter, networkType == Ndis802_11Monitor, true);/'
+	neg "the mode before is taken after the new one is set" $W 's/\twas_monitor = MLME_IS_MONITOR\(padapter\);\n(\tif \(rtw_set_802_11_infrastructure_mode\(padapter, networkType, 0\) == _FALSE\) \{\n\n\t\tret = -EPERM;\n\t\tgoto exit;\n\n\t\}\n)/$1\twas_monitor = MLME_IS_MONITOR(padapter);\n/'
+	neg "the wext mode set writes the flag after the receive filters" $W 's/\n\t\/\* before the receive filters of the new mode are set \*\/\n(\trtw_wx_mon_fcsfail\(padapter, networkType == Ndis802_11Monitor, was_monitor\);\n)\n(\trtw_setopmode_cmd\(padapter, networkType, RTW_CMDF_WAIT_ACK\);\n)/\n$2$1/'
+	neg "the wext mode set writes the vif's flag" $W 's/\tu8 next = cur & ~RTW_MON_FCSFAIL_IF;\n/\tu8 next = cur \& ~RTW_MON_FCSFAIL_VIF;\n/'
+	neg "the wext mode set takes flags it was not given" $W 's/monitor, was_monitor, false, false\)\)/monitor, was_monitor, true, true))/'
+	neg "the flag is written from one more place of the wext code" $W 's/(static int rtw_wx_get_mode\()/static void elsewhere(struct recv_priv *precvpriv, u8 next)\n{\n\tWRITE_ONCE(precvpriv->mon_fcsfail, next);\n}\n\n$1/'
 	echo "mon-fcsfail-test: $((total - fail)) of $total negative tests fail the audit"
 	[ "$fail" -eq 0 ]
 }

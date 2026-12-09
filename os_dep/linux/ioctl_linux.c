@@ -1458,12 +1458,33 @@ static int rtw_wx_get_freq(struct net_device *dev,
 	return 0;
 }
 
+/*
+ * The monitor flag fcsfail of the interface (rtw_mon_flags.h) after a mode
+ * set through this ioctl. The request carries no monitor flags, so the rule
+ * is the one of a cfg80211 request without flags: an interface that leaves
+ * monitor mode loses the flag, one that becomes a monitor interface starts
+ * without it, and one that stays one keeps what it has. Under RTNL, which the
+ * kernel holds around this ioctl, as it does around the cfg80211 requests
+ * that write the flags.
+ */
+static void rtw_wx_mon_fcsfail(_adapter *padapter, bool monitor, bool was_monitor)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+	u8 cur = precvpriv->mon_fcsfail;
+	u8 next = cur & ~RTW_MON_FCSFAIL_IF;
+
+	if (rtw_mon_fcsfail_next(cur & RTW_MON_FCSFAIL_IF, monitor, was_monitor, false, false))
+		next |= RTW_MON_FCSFAIL_IF;
+	WRITE_ONCE(precvpriv->mon_fcsfail, next);
+}
+
 static int rtw_wx_set_mode(struct net_device *dev, struct iw_request_info *a,
 			   union iwreq_data *wrqu, char *b)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	struct	mlme_priv	*pmlmepriv = &(padapter->mlmepriv);
 	NDIS_802_11_NETWORK_INFRASTRUCTURE networkType ;
+	bool was_monitor;
 	int ret = 0;
 
 
@@ -1545,12 +1566,16 @@ static int rtw_wx_set_mode(struct net_device *dev, struct iw_request_info *a,
 	}
 #endif
 
+	was_monitor = MLME_IS_MONITOR(padapter);
 	if (rtw_set_802_11_infrastructure_mode(padapter, networkType, 0) == _FALSE) {
 
 		ret = -EPERM;
 		goto exit;
 
 	}
+
+	/* before the receive filters of the new mode are set */
+	rtw_wx_mon_fcsfail(padapter, networkType == Ndis802_11Monitor, was_monitor);
 
 	rtw_setopmode_cmd(padapter, networkType, RTW_CMDF_WAIT_ACK);
 
