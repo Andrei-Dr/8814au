@@ -90,13 +90,22 @@ struct mlme_ext_priv {
 	u8 cur_bwmode;
 };
 
+/* the channel lock: a count of holds, 0 when free */
+struct dvobj_priv {
+	int setch_mutex;
+};
+
 typedef struct adapter {
 	HAL_DATA_TYPE hal;
+	struct dvobj_priv dvobj;
 	struct { u8 mp_mode; u8 channel; } registrypriv;
 	struct mlme_ext_priv mlmeextpriv;
 } _adapter, *PADAPTER;
 
 #define GET_HAL_DATA(a) (&(a)->hal)
+#define adapter_to_dvobj(a) (&(a)->dvobj)
+#define _enter_critical_mutex_lock(m, i) do { (void)(i); (*(m))++; } while (0)
+#define _exit_critical_mutex(m, i) do { (void)(i); (*(m))--; } while (0)
 #define IS_HARDWARE_TYPE_JAGUAR(a) 0
 #define IS_HARDWARE_TYPE_8814A(a) 1
 
