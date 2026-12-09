@@ -112,6 +112,12 @@ class Render(unittest.TestCase):
         self.assertIn('python -m rtl8814au iface.set_channel --args \'{"freq": 5180, "ifname": "wlan1"}\'', text)
         self.assertIn('"freq": 5180', text)
 
+    def test_a_parameter_says_who_decides_its_values(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][1]['params'][1]['schema'] = {'type': 'integer', 'x-live': 'the frequencies it lists now'}
+        self.assertIn('| `freq` | yes | `{"type": "integer", "x-live": "the frequencies it lists now"}` | '
+                      'valid values: the frequencies it lists now |', docs.api_md(c))
+
     def test_example_says_where_its_values_come_from(self):
         text = docs.api_md(CATALOG)
         self.assertIn('Example: channel 36\n\n' + GEN + '\n\n```sh', text)

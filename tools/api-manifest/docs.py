@@ -31,6 +31,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import schema  # noqa: E402
+import schematext  # noqa: E402
 
 CATALOG = 'api/openrpc.json'
 API_MD = 'docs/API.md'
@@ -217,7 +218,7 @@ def error_table(cat):
     return '\n'.join(out) + '\n'
 
 
-def method_md(m):
+def method_md(m, comp):
     out = ['### %s' % m['name'], '', m['summary'], ''] + ([m['description'], ''] if m.get('description') else []) + [
            '| | |', '|:---|:---|',
            '| Safety | %s |' % m['x-safety'],
@@ -237,10 +238,11 @@ def method_md(m):
     out.append('| Errors | %s |' % (', '.join('`%s`' % e['message'] for e in m['errors']) or 'none declared'))
     out.append('')
     if m['params']:
-        out += ['Parameters:', '', '| Name | Required | Schema |', '|:---|:---|:---|']
+        out += ['Parameters:', '', '| Name | Required | Schema | Values |', '|:---|:---|:---|:---|']
         for p in m['params']:
-            out.append('| `%s` | %s | %s |' % (p['name'], 'yes' if p.get('required') else 'no',
-                                              schema_text(p.get('schema', {}))))
+            s = p.get('schema', {})
+            out.append('| `%s` | %s | %s | %s |' % (p['name'], 'yes' if p.get('required') else 'no', schema_text(s),
+                                                   cell(schematext.values_text(s, comp)) or '-'))
         out.append('')
         for g in m.get('x-params-any-of', []):
             out += ['Give at least one of %s.' % ', '.join('`%s`' % n for n in g), '']
@@ -292,7 +294,7 @@ def api_md(cat):
         out.append('- %s: `%s`' % (k, v if isinstance(v, str) else compact(v)))
     out += ['', '## Error codes', '', error_table(cat), '## Operations', '', op_table(cat)]
     for m in cat['methods']:
-        out += method_md(m)
+        out += method_md(m, cat.get('components', {}).get('schemas', {}))
     out += ['## Schemas', '']
     for name in sorted(cat.get('components', {}).get('schemas', {})):
         out += ['### %s' % name, '', '```json', pretty(cat['components']['schemas'][name]), '```', '']

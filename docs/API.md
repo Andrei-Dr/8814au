@@ -265,10 +265,10 @@ Every op of this catalog with its safety class, privilege and, against the loade
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `available_only` | no | `{"default": false, "type": "boolean"}` |
-| `safety` | no | [Safety](#safety) |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `available_only` | no | `{"default": false, "type": "boolean"}` | - |
+| `safety` | no | [Safety](#safety) | set by the SDK (the SDK's safety classes): one of read, reversible, disruptive, transmit, persistent |
 
 Result `ops`: [OpsList](#opslist)
 
@@ -409,9 +409,9 @@ The manifest the SDK carries: its API id and versions, or one of its files (para
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `part` | no | `{"default": "versions", "enum": ["versions", "params", "counters", "nl80211", "radiotap", "catalog"], "x-policy": "the manifest's own parts"}` |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `part` | no | `{"default": "versions", "enum": ["versions", "params", "counters", "nl80211", "radiotap", "catalog"], "x-policy": "the manifest's own parts"}` | set by the SDK (the manifest's own parts): one of versions, params, counters, nl80211, radiotap, catalog |
 
 Result `manifest`: `{"type": "object"}`
 
@@ -498,9 +498,9 @@ What the loaded module tells cfg80211 about one adapter (split wiphy dump): inte
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `adapter` | yes | [AdapterRef](#adapterref) |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `adapter` | yes | [AdapterRef](#adapterref) | - |
 
 Result `capabilities`: [Capabilities](#capabilities)
 
@@ -645,9 +645,9 @@ The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `adapter` | no | [AdapterRef](#adapterref) |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `adapter` | no | [AdapterRef](#adapterref) | - |
 
 Result `interfaces`: [IfaceList](#ifacelist)
 
@@ -694,9 +694,9 @@ One interface: type, MAC, operating frequency and width, TX power level, link st
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
 
 Result `interface`: [IfaceInfo](#ifaceinfo)
 
@@ -745,11 +745,11 @@ The driver's ethtool -S counters of an interface, each with kind, scope, unit an
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
-| `names` | no | `{"items": {"type": "string"}, "type": "array"}` |
-| `domain` | no | `{"type": "string", "x-live": "a domain api/counters.json labels a counter with (the driver's stat table); counters.read refuses any other"}` |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `names` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
+| `domain` | no | `{"type": "string", "x-live": "a domain api/counters.json labels a counter with (the driver's stat table); counters.read refuses any other"}` | valid values: a domain api/counters.json labels a counter with (the driver's stat table); counters.read refuses any other |
 
 Result `counters`: [Counters](#counters)
 
@@ -819,9 +819,9 @@ The module parameters of the loaded module as /sys/module/MODULE/parameters show
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `names` | no | `{"items": {"type": "string"}, "type": "array"}` |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `names` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
 
 Result `params`: [Params](#params)
 
@@ -873,9 +873,9 @@ The capture profile of an interface: which monitor flags the driver honors, whic
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
 
 Result `profile`: [MonitorProfile](#monitorprofile)
 
@@ -1082,12 +1082,12 @@ Read a bounded number of frames from a monitor interface and return each one's r
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
-| `max_frames` | no | `{"default": 16, "maximum": 1000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` |
-| `wait_ms` | no | `{"default": 2000, "maximum": 60000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's wait"}` |
-| `payload` | no | `{"default": false, "type": "boolean"}` |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `max_frames` | no | `{"default": 16, "maximum": 1000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 1..1000 |
+| `wait_ms` | no | `{"default": 2000, "maximum": 60000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's wait"}` | set by the SDK (an SDK bound on one call's wait): 1..60000 |
+| `payload` | no | `{"default": false, "type": "boolean"}` | - |
 
 Result `sample`: [Sample](#sample)
 
@@ -1134,15 +1134,15 @@ Capture frames from a monitor interface into a new pcap or pcapng file until a b
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
-| `path` | yes | `{"pattern": "^/", "type": "string"}` |
-| `format` | no | `{"default": "pcapng", "enum": ["pcapng", "pcap"], "x-policy": "the file formats the engine writes"}` |
-| `snaplen` | no | `{"minimum": 1, "type": "integer", "x-policy": "a byte count of at least one"}` |
-| `duration_ms` | no | `{"maximum": 3600000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one capture's length"}` |
-| `max_frames` | no | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` |
-| `max_bytes` | no | `{"minimum": 4096, "type": "integer", "x-policy": "a file must hold its headers"}` |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `path` | yes | `{"pattern": "^/", "type": "string"}` | - |
+| `format` | no | `{"default": "pcapng", "enum": ["pcapng", "pcap"], "x-policy": "the file formats the engine writes"}` | set by the SDK (the file formats the engine writes): one of pcapng, pcap |
+| `snaplen` | no | `{"minimum": 1, "type": "integer", "x-policy": "a byte count of at least one"}` | set by the SDK (a byte count of at least one): >= 1 |
+| `duration_ms` | no | `{"maximum": 3600000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one capture's length"}` | set by the SDK (an SDK bound on one capture's length): 1..3600000 |
+| `max_frames` | no | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): >= 1 |
+| `max_bytes` | no | `{"minimum": 4096, "type": "integer", "x-policy": "a file must hold its headers"}` | set by the SDK (a file must hold its headers): >= 4096 |
 
 Give at least one of `duration_ms`, `max_frames`, `max_bytes`.
 
@@ -1188,10 +1188,10 @@ Bring an interface up or down (rtnetlink, as ip link set up/down).
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
-| `up` | yes | `{"type": "boolean"}` |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `up` | yes | `{"type": "boolean"}` | - |
 
 Result `link`: [LinkState](#linkstate)
 
@@ -1235,10 +1235,10 @@ Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type.
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
-| `iftype` | yes | [Iftype](#iftype) |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `iftype` | yes | [Iftype](#iftype) | one of nl80211_iftype's names: unspecified, adhoc, station, ap, ap_vlan, wds, monitor, mesh_point, p2p_client, p2p_go, p2p_device, ocb, nan |
 
 Result `interface`: [IfaceType](#ifacetype)
 
@@ -1289,10 +1289,10 @@ Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: th
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
-| `flags` | yes | `{"items": {"$ref": "#/components/schemas/MonitorFlag"}, "type": "array"}` |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `flags` | yes | `{"items": {"$ref": "#/components/schemas/MonitorFlag"}, "type": "array"}` | each one of nl80211_mntr_flags's names: fcsfail, plcpfail, control, other_bss, cook_frames, active |
 
 Result `monitor`: [MonitorFlagsState](#monitorflagsstate)
 
@@ -1364,12 +1364,12 @@ Tune a monitor interface: frequency in MHz, width in MHz and, where the frequenc
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
-| `freq` | yes | [Freq](#freq) |
-| `width` | no | `{"anyOf": [{"type": "integer"}, {"$ref": "#/components/schemas/ChanWidth"}], "default": 20, "description": "MHz, or a width word iface.info reports (20_noht: 20 MHz without HT), so a read or a previous can be written back", "x-live": "the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths"}` |
-| `center_freq1` | no | [Freq](#freq) |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `freq` | yes | [Freq](#freq) | valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
+| `width` | no | `{"anyOf": [{"type": "integer"}, {"$ref": "#/components/schemas/ChanWidth"}], "default": 20, "description": "MHz, or a width word iface.info reports (20_noht: 20 MHz without HT), so a read or a previous can be written back", "x-live": "the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths"}` | valid values: the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths |
+| `center_freq1` | no | [Freq](#freq) | valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
 
 Result `channel`: [Channel](#channel)
 
@@ -1500,11 +1500,11 @@ Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [f
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `adapter` | yes | [AdapterRef](#adapterref) |
-| `name` | yes | [Ifname](#ifname) |
-| `flags` | no | `{"default": [], "items": {"$ref": "#/components/schemas/MonitorFlag"}, "type": "array"}` |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `adapter` | yes | [AdapterRef](#adapterref) | - |
+| `name` | yes | [Ifname](#ifname) | - |
+| `flags` | no | `{"default": [], "items": {"$ref": "#/components/schemas/MonitorFlag"}, "type": "array"}` | each one of nl80211_mntr_flags's names: fcsfail, plcpfail, control, other_bss, cook_frames, active |
 
 Result `interface`: [IfaceType](#ifacetype)
 
@@ -1573,9 +1573,9 @@ x-requires names NL80211_CMD_NEW_INTERFACE although the op sends DEL_INTERFACE: 
 
 Parameters:
 
-| Name | Required | Schema |
-|:---|:---|:---|
-| `ifname` | yes | [Ifname](#ifname) |
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
 
 Result `interface`: [IfaceDeleted](#ifacedeleted)
 
