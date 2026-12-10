@@ -496,6 +496,8 @@ than the ranges is not a difference.
   - With those handlers, a join asked for while encryption was set is not made once a later setting turns
     encryption off before the scan ends (`iwconfig <if> essid X key off` after a protected network was asked for):
     the join would go out open. Ask again (`iwconfig <if> essid X`) to join on the settings now in place.
+    A setting changed in the short window after the scan ends and before the join is sent still goes into that join:
+    the join is made on the last settings asked for.
 
 ---
 
