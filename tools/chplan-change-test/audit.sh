@@ -1082,7 +1082,7 @@ selftest() {
 	neg "the work reads the kernel's domain itself" $r 's/(\n\trtnl_lock\(\);\n)/$1\trtw_regd_kernel_read(wiphy, NL80211_REGDOM_SET_BY_USER);\n/'
 	neg "the core's request is taken as the kernel's domain" $r 's/\tbool kernel = initiator == NL80211_REGDOM_SET_BY_USER \|\| initiator == NL80211_REGDOM_SET_BY_COUNTRY_IE;/\tbool kernel = true;/'
 	neg "the three flags are taken from cfg80211's word, with the plan of load time in them" $r 's/k->flags = ch->flags & ~rtw_regd_ch_flags_own\(\);/k->flags = ch->flags;/'
-	neg "the driver's three miss RADAR" $r 's/return rtw_regd_ch_flags\(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR \| RTW_REGD_CH_RADAR\);/return rtw_regd_ch_flags(RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR);/'
+	neg "the driver's own flags miss RADAR" $r 's/ \| RTW_REGD_CH_RADAR \| RTW_REGD_CH_NO_HT40\);/ | RTW_REGD_CH_NO_HT40);/'
 	neg "a channel the domain has no rule for stays enabled" $r 's/k->rule = err \? rtw_regd_kernel_ch_rule\(false, false, false\) : rule;/k->rule = err ? 0 : rule;/'
 	neg "a country IE without the band is read as none" $r 's/kernel && !err, err == -ERANGE\)\) \{/kernel \&\& !err, false)) {/'
 	neg "the kernel's word is left from the request before" $r 's/\t\t\t\tk->flags = 0;\n\t\t\t\tk->rule = 0;\n//'
