@@ -11265,6 +11265,22 @@ int issue_action_SM_PS(_adapter *padapter ,  unsigned char *raddr , u8 NewMimoPs
 	return _issue_action_SM_PS(padapter, raddr, NewMimoPsMode , _FALSE);
 }
 
+/*
+ * The DELBA of the transmit side (we are the originator) for @sta's @tid: a
+ * frame and the TID's aggregation bits, nothing of the receive side's
+ * reordering, so a caller may hold asoc_list_lock (expire_timeout_chk()).
+ */
+static void send_delba_tx_sta_tid(_adapter *adapter, struct sta_info *sta, u8 tid, u8 force)
+{
+#ifdef CONFIG_80211N_HT
+	if (force || sta->htpriv.agg_enable_bitmap & BIT(tid)) {
+		sta->htpriv.agg_enable_bitmap &= ~BIT(tid);
+		sta->htpriv.candidate_tid_bitmap &= ~BIT(tid);
+		issue_del_ba(adapter, sta->cmn.mac_addr, tid, 37, 1);
+	}
+#endif
+}
+
 /**
  * _send_delba_sta_tid - Cancel the AMPDU association for the specific @sta, @tid
  * @adapter: the adapter to which @sta belongs
@@ -11324,13 +11340,7 @@ static unsigned int _send_delba_sta_tid(_adapter *adapter, u8 initiator, struct 
 		}
 	} else if (initiator == 1) {
 		/* originator */
-#ifdef CONFIG_80211N_HT
-		if (force || sta->htpriv.agg_enable_bitmap & BIT(tid)) {
-			sta->htpriv.agg_enable_bitmap &= ~BIT(tid);
-			sta->htpriv.candidate_tid_bitmap &= ~BIT(tid);
-			issue_del_ba(adapter, sta->cmn.mac_addr, tid, 37, initiator);
-		}
-#endif
+		send_delba_tx_sta_tid(adapter, sta, tid, force);
 	}
 
 exit:
@@ -11349,30 +11359,52 @@ inline unsigned int send_delba_sta_tid_wait_ack(_adapter *adapter, u8 initiator,
 	return _send_delba_sta_tid(adapter, initiator, sta, tid, force, 1);
 }
 
-unsigned int send_delba(_adapter *padapter, u8 initiator, u8 *addr)
+/* the station at @addr a DELBA goes to: none unless we are an AP or associated */
+static struct sta_info *send_delba_sta(_adapter *padapter, u8 *addr)
 {
-	struct sta_priv *pstapriv = &padapter->stapriv;
-	struct sta_info *psta = NULL;
 	struct mlme_ext_priv	*pmlmeext = &padapter->mlmeextpriv;
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
-	u16 tid;
 
 	if ((pmlmeinfo->state & 0x03) != WIFI_FW_AP_STATE)
 		if (!(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS))
-			return _SUCCESS;
+			return NULL;
 
-	psta = rtw_get_stainfo(pstapriv, addr);
+	return rtw_get_stainfo(&padapter->stapriv, addr);
+}
+
+/*
+ * The DELBA of the transmit side for every TID of the station at @addr:
+ * frames only (send_delba_tx_sta_tid()).
+ */
+unsigned int send_delba_tx(_adapter *padapter, u8 *addr)
+{
+	struct sta_info *psta = send_delba_sta(padapter, addr);
+	u16 tid;
+
 	if (psta == NULL)
 		return _SUCCESS;
 
-#if 0
-	RTW_INFO("%s:%s\n", __func__, (initiator == 0) ? "RX_DIR" : "TX_DIR");
-	if (initiator == 1) /* originator */
-		RTW_INFO("tx agg_enable_bitmap(0x%08x)\n", psta->htpriv.agg_enable_bitmap);
-#endif
+	for (tid = 0; tid < TID_NUM; tid++)
+		send_delba_tx_sta_tid(padapter, psta, tid, 0);
+
+	return _SUCCESS;
+}
+
+/*
+ * The DELBA of the receive side for every TID of the station at @addr, and
+ * the end of each TID's reordering after it (_send_delba_sta_tid()), which
+ * delivers what waits: not under asoc_list_lock.
+ */
+unsigned int send_delba_rx(_adapter *padapter, u8 *addr)
+{
+	struct sta_info *psta = send_delba_sta(padapter, addr);
+	u16 tid;
+
+	if (psta == NULL)
+		return _SUCCESS;
 
 	for (tid = 0; tid < TID_NUM; tid++)
-		send_delba_sta_tid(padapter, initiator, psta, tid, 0);
+		send_delba_sta_tid(padapter, 0, psta, tid, 0);
 
 	return _SUCCESS;
 }
