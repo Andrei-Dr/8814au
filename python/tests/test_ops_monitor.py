@@ -29,11 +29,12 @@ def monitor_world(**kw):
 def test_profile_of_this_build():
     c, _ = caller(fake.with_live_gauges(monitor_world()))
     r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
-    # the manifest of this tree: monitor_flags_read is [] until fcsfail lands, so fcsfail is accepted and ignored
-    # one key per nl80211 monitor flag (the vendored names)
-    assert r['flags'] == {'fcsfail': 'accepted_ignored', 'plcpfail': 'accepted_ignored',
-                          'control': 'accepted_ignored', 'other_bss': 'accepted_ignored',
-                          'cook_frames': 'accepted_ignored', 'active': 'refused'}
+    # one key per nl80211 monitor flag (the vendored names): honored as this tree's manifest reads it
+    # (api/nl80211.json monitor_flags_read), accepted and ignored otherwise; active needs the wiphy's feature bit
+    read = M.nl80211['monitor_flags_read']
+    flags = dict((f, 'honored' if f.upper() in read else 'accepted_ignored')
+                 for f in ('fcsfail', 'plcpfail', 'control', 'other_bss', 'cook_frames'))
+    assert r['flags'] == dict(flags, active='refused')
     assert r['active'] == {'fcsfail_if': False, 'fcsfail_vif': False}
     rx = r['radiotap_rx']
     assert set(rx['always']) >= {'it_len', 'flags', 'fcs_ok', 'freq', 'band', 'modulation', 'rx_flags'}
@@ -43,6 +44,15 @@ def test_profile_of_this_build():
     assert r['radiotap_tx'] == {'fields': M.radiotap['tx']['fields']}
     assert (r['tx_status'], r['tsft']) == ('absent', 'absent')
     assert r['capture_engine'] == _capture.engine_info()
+
+
+def test_profile_of_a_build_that_reads_no_flag_accepts_and_ignores_them(monkeypatch):
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=[]))
+    c, _ = caller(monitor_world())
+    r = valid(c.call('monitor.profile', {'ifname': 'wlan0'}))
+    assert r['flags'] == {'fcsfail': 'accepted_ignored', 'plcpfail': 'accepted_ignored',
+                          'control': 'accepted_ignored', 'other_bss': 'accepted_ignored',
+                          'cook_frames': 'accepted_ignored', 'active': 'refused'}
 
 
 def test_profile_honors_fcsfail_when_the_manifest_reads_it(monkeypatch):
