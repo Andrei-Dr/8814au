@@ -716,7 +716,7 @@
     "refusal": "EBUSY",
     "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
   },
-  "monitor_flags_read": [],
+  "monitor_flags_read": ["FCSFAIL"],
   "events": [
     {
       "function": "cfg80211_action_tx_status",
@@ -917,6 +917,13 @@
         ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "!(defined(RTW_USE_CFG80211_STA_EVENT) || defined(COMPAT_KERNEL_RELEASE))", "!COMPAT_KERNEL_RELEASE", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) && !defined(CONFIG_CFG80211_FORCE_COMPATIBLE_2_6_37_UNDER))"],
         ["(LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE)"],
         ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))"]
+      ]
+    },
+    {
+      "function": "cfg80211_stop_iface",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))"]
       ]
     },
     {

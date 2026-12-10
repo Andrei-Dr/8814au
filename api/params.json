@@ -3,7 +3,7 @@
     "name": "8814au",
     "override": "USER_MODULE_NAME"
   },
-  "count": 169,
+  "count": 173,
   "params": [
     {
       "name": "gpio_wlan_reg_on",
@@ -316,6 +316,19 @@
       "live": false,
       "read_after_load": false,
       "doc": "No effect: copied to registrypriv.antdiv_type, which nothing reads"
+    },
+    {
+      "name": "rtw_api",
+      "type": "charp",
+      "perm": "0444",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "(build)",
+      "build_option": null,
+      "live": false,
+      "read_after_load": true,
+      "doc": "Read-only: the API id the module is built with; a value given here is ignored"
     },
     {
       "name": "rtw_beamform_cap",
@@ -918,6 +931,19 @@
       "doc": "1 = IQ calibration by the firmware instead of the driver"
     },
     {
+      "name": "rtw_join_narrow",
+      "type": "int",
+      "perm": "0444",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "1",
+      "build_option": null,
+      "live": false,
+      "read_after_load": false,
+      "doc": "Station: 1 = wait for an AP's first beacon 20 MHz wide, as a scan listens, then tune the AP's width; 0 = tune it at once"
+    },
+    {
       "name": "rtw_la_mode_en",
       "type": "int",
       "perm": "0644",
@@ -1204,6 +1230,19 @@
       "doc": "MCC station target TX throughput at 80 MHz in Mbps"
     },
     {
+      "name": "rtw_mon_ampdu_reuse",
+      "type": "int",
+      "perm": "0444",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "0",
+      "build_option": null,
+      "live": false,
+      "read_after_load": true,
+      "doc": "Monitor: 1 = an MPDU of an A-MPDU without a PHY status of its own gets signal, bandwidth, channel and A-MPDU status of the first MPDU that matches it (transmitter, rate, scrambler seed), a match a sender can arrange; 0 = it gets none. Set when the module is loaded"
+    },
+    {
       "name": "rtw_mp_customer_str",
       "type": "uint",
       "perm": "0644",
@@ -1436,6 +1475,19 @@
       "live": false,
       "read_after_load": false,
       "doc": "No effect: copied to registrypriv.qos_opt_enable, which nothing reads"
+    },
+    {
+      "name": "rtw_regd_user_hint",
+      "type": "int",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "1",
+      "build_option": null,
+      "live": true,
+      "read_after_load": true,
+      "doc": "1 = the system's country (iw reg set, a supplicant's country=) selects the channel plan, 00 brings back the loaded one; 0 = it does not (see above)"
     },
     {
       "name": "rtw_rf_path",

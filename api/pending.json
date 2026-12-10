@@ -1,18 +1,6 @@
 {
   "$comment": "Hand-written. Requirements the catalog (api/openrpc.json) names before the driver source has them (rule C3), and catalog methods the SDK does not implement yet (op, rule C4); each rule lists its entries on every run and fails one once it is met, so this file empties as the work lands.",
   "pending": [
-    {"requires": {"monitor_flag": "FCSFAIL"},
-     "until": "the driver reads the fcsfail monitor flag (api/nl80211.json monitor_flags_read)"},
-    {"requires": {"counter": "mon_fcsfail_if"},
-     "until": "the driver's stat table has the fcsfail gauges (rule C3 then finds them in api/counters.json)"},
-    {"requires": {"counter": "mon_fcsfail_vif"},
-     "until": "the driver's stat table has the fcsfail gauges (rule C3 then finds them in api/counters.json)"},
-    {"requires": {"counter": "reg_chplan"},
-     "until": "the driver's stat table has the channel plan rows (rule C3 then finds them in api/counters.json)"},
-    {"requires": {"counter": "reg_country"},
-     "until": "the driver's stat table has the channel plan rows (rule C3 then finds them in api/counters.json)"},
-    {"requires": {"param": "rtw_regd_user_hint"},
-     "until": "the driver has the parameter that lets a user's country select the channel plan (api/params.json)"},
     {"requires": {"op": "monitor.capture"},
      "until": "the capture engine's capture() is merged (rule C4 lists it until then)"}
   ]
