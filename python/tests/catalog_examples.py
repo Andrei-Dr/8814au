@@ -99,6 +99,13 @@ def down(w):
     return w
 
 
+def this_module(w):
+    """W as the module of this tree answers: with the fcsfail gauges (catalog x-gauges) when its stat table
+    (api/counters.json) has them, so a monitor flag's effect is read back as that module reports it."""
+    have = set(c['name'] for c in M.counters['counters'])
+    return fake.with_live_gauges(w) if set(M.catalog['x-gauges'].values()) <= have else w
+
+
 def content_key(fx):
     return json.dumps(fx, sort_keys=True)
 
@@ -187,15 +194,15 @@ def recipes():
         ('iface.info', 'a monitor interface', lone(), {'ifname': IF}, (), OK),
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
         ('params.read', 'one parameter', lone(), {'names': [a_parameter()]}, (), OK),
-        ('monitor.profile', 'the module of this tree', lone(), {'ifname': IF}, (), OK),
+        ('monitor.profile', 'the module of this tree', this_module(lone()), {'ifname': IF}, (), OK),
         ('monitor.profile', 'a module that reports no rtw_api', lone(rtw_api=None), {'ifname': IF}, (), OK),
         ('monitor.sample', 'on a station interface', station(lone()), {'ifname': IF}, (), 'wrong_state'),
         ('monitor.sample', 'a monitor interface whose link is down', down(lone()), {'ifname': IF}, (), 'wrong_state'),
         ('link.set_state', 'take the link down', lone(), {'ifname': IF, 'up': False}, ('disruptive',), OK),
         ('iface.set_type', 'make a station interface a monitor (its link down first)', down(station(lone())),
          {'ifname': IF, 'iftype': 'monitor'}, ('disruptive',), OK),
-        ('iface.set_monitor_flags', 'ask for frames with a bad FCS', lone(), {'ifname': IF, 'flags': ['fcsfail']},
-         (), None),
+        ('iface.set_monitor_flags', 'ask for frames with a bad FCS', this_module(lone()),
+         {'ifname': IF, 'flags': ['fcsfail']}, (), None),
         ('iface.set_monitor_flags', 'clear the flags of a station interface', station(lone()),
          {'ifname': IF, 'flags': []}, (), 'wrong_state'),
         ('iface.set_channel', 'the widest width the adapter offers on a free channel', lone(), on, (), OK),
