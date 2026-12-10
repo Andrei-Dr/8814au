@@ -25,8 +25,22 @@
 #   outer        a statement that takes the outer lock (a regex, matched
 #                against the line); outer_name names it in what is printed;
 #                outer_floor is how many functions take it at least
+#   cut          calls not followed, "from>to" separated by spaces: each one
+#                a call its caller makes only for some values of an argument
+#                (report_del_sta_event() runs the event itself only when it
+#                is not to queue it), which gate pins
+#   gate         "name:n:values" separated by spaces: every call of name
+#                passes as its argument n one of values (alternatives with
+#                "|", read as an extended regex), the values for which the
+#                cut calls are not made. A call that passes anything else
+#                (or that does not end on its line) inside a section fails;
+#                one outside a section marks its function, and a section
+#                that calls a marked function, or reaches one, fails. A gate
+#                function passes its own argument on: its calls of gate
+#                functions are not checked (its callers are)
 #
-# It reads the source as text. A function is a definition that starts in the
+# It reads the source as text, less what "#if 0" leaves out (up to its
+# "#else", "#elif" or "#endif"). A function is a definition that starts in the
 # first column, with its "{" in the first column of a later line or behind
 # its parameters; a function-like macro is one too. A call is a name followed
 # by "(", string contents left out. Functions of the same name in two files
@@ -40,6 +54,8 @@
 # - a section that takes the outer lock, or calls a function that takes it
 #   or reaches one that does;
 # - a section that calls through a pointer;
+# - a gate call with another argument in a section, or a section that
+#   reaches a function which makes one;
 # - the lock taken a second time inside a section, let go outside one, a
 #   section still open where its function ends, a section outside a function;
 # - the lock named in a statement that is none of the forms read here
@@ -58,14 +74,78 @@ function calls_of(line, out,    n, id) {
 	return n
 }
 
+# argument k of the call that starts at the "(" at line[p]; "" when the call
+# does not end on the line or has fewer arguments
+function arg_of(line, p, k,    d, c, i, a, cur) {
+	d = 0
+	a = 1
+	cur = ""
+	for (i = p + 1; i <= length(line); i++) {
+		c = substr(line, i, 1)
+		if (c == "(" || c == "[" || c == "{")
+			d++
+		else if (c == ")" || c == "]" || c == "}") {
+			if (d == 0) {
+				if (a != k)
+					return ""
+				gsub(/^[ \t]+|[ \t]+$/, "", cur)
+				return cur
+			}
+			d--
+		} else if (c == "," && d == 0) {
+			if (a == k) {
+				gsub(/^[ \t]+|[ \t]+$/, "", cur)
+				return cur
+			}
+			a++
+			cur = ""
+			continue
+		}
+		if (a == k)
+			cur = cur c
+	}
+	return ""
+}
+
+# the gate calls on a line of from
+function gates(from, line,    g, rest, off, v) {
+	if (from in gate_n)
+		return
+	gsub(/"([^"\\]|\\.)*"/, "\"\"", line)
+	for (g in gate_n) {
+		rest = line
+		off = 0
+		while (match(rest, "(^|[^A-Za-z0-9_])" g "[ \t]*\\(")) {
+			off += RSTART + RLENGTH - 1
+			v = arg_of(line, off, gate_n[g])
+			rest = substr(line, off + 1)
+			if (v ~ gate_ok[g])
+				continue
+			if (held)
+				fail(FILENAME ":" FNR " (" from "): " g "() is called with \"" v "\" as its argument " gate_n[g] " while " lock " is held: the rule does not follow " gate_cuts " only for " gate_vals[g])
+			else if (!(from in unsafe))
+				unsafe[from] = FILENAME ":" FNR ": " g "() with \"" v "\""
+		}
+	}
+}
+
 function edges(from, line,    n, i, ids) {
+	if (gate != "")
+		gates(from, line)
 	n = calls_of(line, ids)
 	for (i = 1; i <= n; i++) {
-		if (ids[i] != from && !((from SUBSEP ids[i]) in seen)) {
+		if (ids[i] != from && !((from SUBSEP ids[i]) in seen) && !((from SUBSEP ids[i]) in cutset)) {
 			seen[from SUBSEP ids[i]] = 1
 			callers[ids[i]] = callers[ids[i]] " " from
 		}
 	}
+}
+
+function gate_list(    g, s) {
+	s = ""
+	for (g in gate_n)
+		s = s (s == "" ? "" : ", ") g "() argument " gate_n[g] " " gate_vals[g]
+	return s
 }
 
 function fail(msg) {
@@ -123,12 +203,54 @@ BEGIN {
 	other = "^[ \t]*_rtw_spinlock_(init|free)\\(&[A-Za-z_][A-Za-z0-9_]*->" lock "\\);$|^[ \t]*_lock[ \t]+" lock ";$"
 	if (outer_name == "")
 		outer_name = "the outer lock"
+	n = split(cut, cw, " ")
+	for (i = 1; i <= n; i++) {
+		if (split(cw[i], cp, ">") != 2 || cp[1] !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || cp[2] !~ /^[A-Za-z_][A-Za-z0-9_]*$/) {
+			print "lock-reach.awk: a cut is \"from>to\": " cw[i] > "/dev/stderr"
+			nolock = 1
+			exit 2
+		}
+		cutset[cp[1] SUBSEP cp[2]] = 1
+		gate_cuts = gate_cuts (gate_cuts == "" ? "" : ", ") cp[1] "() -> " cp[2] "()"
+	}
+	n = split(gate, gw, " ")
+	for (i = 1; i <= n; i++) {
+		if (split(gw[i], gp, ":") != 3 || gp[1] !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || gp[2] !~ /^[1-9]$/ || gp[3] == "") {
+			print "lock-reach.awk: a gate is \"name:n:values\": " gw[i] > "/dev/stderr"
+			nolock = 1
+			exit 2
+		}
+		gate_n[gp[1]] = gp[2]
+		gate_ok[gp[1]] = "^(" gp[3] ")$"
+		gate_vals[gp[1]] = gp[3]
+	}
+	if ((cut == "") != (gate == "")) {
+		print "lock-reach.awk: a cut needs a gate, and a gate a cut" > "/dev/stderr"
+		nolock = 1
+		exit 2
+	}
 }
 
 FNR == 1 {
 	function_ends()
 	mac = 0
 	pend = ""
+	skip = 0
+}
+
+# "#if 0": nothing up to its "#else", "#elif" or "#endif" is compiled
+skip {
+	if ($0 ~ /^#[ \t]*if/)
+		skip++
+	else if ($0 ~ /^#[ \t]*endif/)
+		skip--
+	else if (skip == 1 && $0 ~ /^#[ \t]*(else|elif)/)
+		skip = 0
+	next
+}
+/^#[ \t]*if[ \t]+0[ \t]*$/ {
+	skip = 1
+	next
 }
 
 # a function-like macro: its body is the rest of the line and the lines it continues on
@@ -245,6 +367,7 @@ END {
 	reach_of(taker, reach, via)
 	if (outer != "")
 		reach_of(otaker, oreach, ovia)
+	reach_of(unsafe, ureach, uvia)
 
 	for (k = 1; k <= sites; k++) {
 		id = site_id[k]
@@ -256,6 +379,10 @@ END {
 		if (outer != "" && id in oreach) {
 			path = chain(id, ovia)
 			fail(site_at[k] " calls " path "(), which takes " outer_name " (" otaker[last] "), while it holds " lock ": the driver takes them in the other order")
+		}
+		if (id in ureach) {
+			path = chain(id, uvia)
+			fail(site_at[k] " calls " path "(), which calls " unsafe[last] ", while it holds " lock ": the rule does not follow " gate_cuts " only for " gate_list())
 		}
 	}
 	exit bad
