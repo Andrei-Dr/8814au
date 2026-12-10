@@ -65,12 +65,13 @@ def a_parameter():
 
 def a_parameter_value(live):
     """(name, value) of the first parameter (by name) the fake module exposes whose api/params.json live flag is
-    LIVE, with the value params.read answers for it."""
+    LIVE, with the value params.read answers for it; one that is not live is also read only at load (not
+    read_after_load), so it is a setting the module takes when it loads (rtw_api, read after load, is not)."""
     env, _, _ = run('params.read', {}, lone())
     if not env['ok']:
         raise ExampleError('params.read over the fake: %s' % env['error']['code'])
     for x in sorted(env['result']['params'], key=lambda x: x['name']):
-        if x.get('live') is live:
+        if x.get('live') is live and (live or x.get('read_after_load') is False):
             return x['name'], x['value']
     raise ExampleError('the fake module exposes no parameter with live %s' % live)
 
