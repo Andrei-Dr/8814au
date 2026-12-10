@@ -943,6 +943,8 @@ selftest() {
 	pos "RTNL taken in the single-wiphy resource unregister, which is not built" $c 's/(\trtw_wiphy_unregister\(dvobj_to_wiphy\(dvobj\)\);)/\trtnl_lock();\n$1/'
 
 	neg "the unregister of an adapter's netdev, which the device stop calls, holds RTNL" os_dep/linux/os_intfs.c 's/(\n\trtw_wiphy_unregister\(adapter_to_wiphy\(adapter\)\);\n#endif)/\n\trtnl_lock();$1/'
+	neg "the teardown keeps RTNL from closing the interfaces into its unregister loop" os_dep/linux/os_intfs.c 's/(\tdvobj->ndevs_closed = 1;\n)\tif \(rtnl_lock_needed\)\n\t\trtnl_unlock\(\);\n/$1/'
+	neg "the teardown takes RTNL again before its unregister loop" os_dep/linux/os_intfs.c 's/(\tdvobj->ndevs_closed = 1;\n\tif \(rtnl_lock_needed\)\n\t\trtnl_unlock\(\);\n)/$1\trtnl_lock();\n/'
 	pos "RTNL taken only where one wiphy is shared, which is not built" $c 's/(\t\t\tRTW_INFO\(FUNC_NDEV_FMT" unregister ndev\\n")/\t\t\trtnl_lock();\n$1/'
 
 	m=core/rtw_mlme_ext.c
