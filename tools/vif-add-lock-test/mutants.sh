@@ -1,8 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# Proof that the lock model can fail: break the op, the monitor interface, or
-# the RTNL holder and netdev registration it relies on, one way at a time in
+# Proof that the lock model can fail: break the op, the monitor interface,
+# the RTNL holder and netdev registration it relies on, or the teardown's
+# closing of the interfaces against the add and delete ops, one way at a time in
 # a scratch copy of the source files, cut the functions out of that copy,
 # rebuild every variant, and require the run to fail. A mutant that survives means that
 # line is not tested; a pattern that no longer matches the source is an
@@ -94,6 +95,17 @@ mutant "holder: the thread inside the op not seen as the RTNL holder" os_intfs.c
 	's/(inline u8 rtw_rtnl_lock_needed\(struct dvobj_priv \*dvobj\)\n\{\n\tif \()dvobj->rtnl_lock_holder && dvobj->rtnl_lock_holder == current\)/${1}0)/'
 mutant "register: the netdev registered with plain register_netdevice() under the wiphy mutex" os_intfs.c \
 	's/\telse if \(dvobj->rtnl_holder_has_wiphy\)\n\t\t\/\* the cfg80211 netdev notifier would take the held wiphy mutex \*\/\n\t\tret = \(cfg80211_register_netdevice\(ndev\) == 0\) \? _SUCCESS : _FAIL;\n//'
+
+mutant "teardown: an add not refused once the interfaces are closed" ioctl_cfg80211.c \
+	's/\tif \(dvobj->ndevs_closed\)( \{\n\t\tRTW_INFO\(FUNC_WIPHY_FMT" device going away: no interface added\\n")/\tif (0)$1/'
+mutant "teardown: a delete not refused once the interfaces are closed" ioctl_cfg80211.c \
+	's/\t\t\tif \(dvobj->ndevs_closed\) \{\n\t\t\t\tRTW_INFO\(FUNC_NDEV_FMT" device going away: the teardown unregisters it\\n",\n[^\n]*\n\t\t\t\tret = -ENODEV;\n\t\t\t\tgoto exit;\n\t\t\t\}\n//'
+mutant "teardown: the interfaces closed after RTNL is released" os_intfs.c \
+	's/(\tif \(rtnl_lock_needed\)\n\t\trtnl_lock\(\);\n)(\tdvobj->ndevs_closed = 1;\n)(\tif \(rtnl_lock_needed\)\n\t\trtnl_unlock\(\);\n)/$1$3$2/'
+mutant "teardown: the interfaces closed without RTNL" os_intfs.c \
+	's/\tif \(rtnl_lock_needed\)\n\t\trtnl_lock\(\);\n(\tdvobj->ndevs_closed = 1;\n)\tif \(rtnl_lock_needed\)\n\t\trtnl_unlock\(\);\n/\t(void)rtnl_lock_needed;\n$1/'
+mutant "teardown: the interfaces closed after the loop" os_intfs.c \
+	's/\tdvobj->ndevs_closed = 1;\n//; s/(\n\t\trtw_os_ndev_unregister\(adapter\);\n\t\}\n)/$1\tdvobj->ndevs_closed = 1;\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

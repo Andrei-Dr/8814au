@@ -1349,6 +1349,12 @@ struct dvobj_priv {
 	_thread_hdl_ rtnl_lock_holder;
 	/* rtnl_lock_holder is inside a cfg80211 op that also holds the wiphy mutex */
 	u8 rtnl_holder_has_wiphy;
+	/*
+	 * Set under RTNL when the teardown starts (rtw_os_ndevs_unregister()):
+	 * from then on no cfg80211 request adds or deletes an interface, the
+	 * teardown unregisters each one itself.
+	 */
+	u8 ndevs_closed;
 
 	#if defined(CONFIG_IOCTL_CFG80211) && defined(RTW_SINGLE_WIPHY)
 	struct wiphy *wiphy;

@@ -16,6 +16,12 @@
  * The monitor interface is added by the driver's own
  * rtw_cfg80211_add_monitor_if(), against pools of netdevs and wdevs.
  *
+ * The teardown (rtw_os_ndevs_unregister(), the driver's own) holds no lock
+ * between its steps, so another request can run there: the test runs one
+ * at a chosen step (teardown_step()), the add op or the delete op
+ * cfg80211_rtw_del_virtual_intf() under nl80211's locks, as if it had
+ * taken RTNL at that point.
+ *
  * Neither lock is recursive: a lock taken by the thread that holds it is
  * counted as a self-deadlock instead of hanging the test.
  */
@@ -96,6 +102,8 @@ struct rtw_wdev_priv {
 typedef struct _ADAPTER {
 	int iface_id;
 	int registered;
+	u8 ndev_unregistering;
+	int DriverState;
 	int allocs;		/* rtw_os_ndev_alloc() calls */
 	u8 mac[ETH_ALEN];
 	struct dvobj_priv *dvobj;
@@ -111,6 +119,7 @@ typedef struct _ADAPTER {
 struct dvobj_priv {
 	_thread_hdl_ rtnl_lock_holder;
 	u8 rtnl_holder_has_wiphy;
+	u8 ndevs_closed;
 	int iface_nums;
 	_adapter *padapters[CONFIG_IFACE_NUMBER];
 	struct wiphy *wiphy;	/* RTW_SINGLE_WIPHY */
@@ -135,8 +144,12 @@ static struct task_struct nl80211_task = { "nl80211", 1 };
 #define dvobj_get_primary_adapter(d) ((d)->padapters[0])
 #define adapter_wdev_data(a) (&(a)->wdev_priv)
 #define netdev_priv(n) ((void *)(n)->priv)
+#define rtw_netdev_priv(n) (((struct rtw_netdev_priv_indicator *)netdev_priv(n))->priv)
+#define wdev_to_ndev(w) ((w)->netdev)
+#define DRIVER_DISAPPEAR 4
 #define rcu_access_pointer(p) (p)
 #define rcu_assign_pointer(p, v) ((p) = (v))
+#define RCU_INIT_POINTER(p, v) ((p) = (v))
 #define atomic_long_set(p, v) (*(p) = (v))
 #define strscpy(d, s, n) snprintf((d), (n), "%s", (s))
 #define ARPHRD_IEEE80211_RADIOTAP 803
@@ -167,6 +180,20 @@ static int warns;
 #define rtw_warn_on(c) do { if (c) warns++; } while (0)
 #define ASSERT_RTNL() do { if (!rtnl_depth) misuse++; } while (0)
 
+/*
+ * The teardown's own RTNL sections (not those of a request run inside it).
+ * The interfaces must be closed before a release of RTNL by the teardown that
+ * comes before its loop reads the first adapter: taking RTNL waits out a
+ * request that read the flag before it was set, and every request that takes
+ * RTNL after the release reads it set. Closed with no such release (outside
+ * RTNL, or after the lock was dropped), a request that read the flag open can
+ * still be running when the loop reads its adapter.
+ */
+static struct dvobj_priv *model_dvobj;
+static int in_teardown, in_request;
+static int td_published;	/* the teardown released RTNL with the interfaces closed */
+static int td_visits, published_at_first_visit;
+
 static void rtnl_lock(void)
 {
 	if (rtnl_depth)
@@ -176,6 +203,8 @@ static void rtnl_lock(void)
 
 static void rtnl_unlock(void)
 {
+	if (in_teardown && !in_request && model_dvobj->ndevs_closed)
+		td_published = 1;
 	rtnl_depth--;
 }
 
@@ -248,6 +277,94 @@ __attribute__((unused)) static int cfg80211_register_netdevice(struct net_device
 }
 #endif
 
+/* a netdev unregistered that is not registered: the kernel's BUG_ON in unregister_netdevice_many() */
+static int unregistered_twice;
+
+static void ndev_unregistered(struct net_device *ndev)
+{
+	if (!ndev->registered)
+		unregistered_twice++;
+	ndev->registered = 0;
+}
+
+static void unregister_netdevice(struct net_device *ndev)
+{
+	if (!rtnl_depth)
+		misuse++;
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+	/* the cfg80211 notifier, NETDEV_UNREGISTER */
+	wiphy_lock(ndev->ieee80211_ptr->wiphy);
+	wiphy_unlock(ndev->ieee80211_ptr->wiphy);
+#endif
+	ndev_unregistered(ndev);
+}
+
+static void unregister_netdev(struct net_device *ndev)
+{
+	rtnl_lock();
+	unregister_netdevice(ndev);
+	rtnl_unlock();
+}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+__attribute__((unused)) static void cfg80211_unregister_netdevice(struct net_device *ndev)
+{
+	if (!rtnl_depth || !ndev->ieee80211_ptr->wiphy->mutex)
+		misuse++;
+	ndev_unregistered(ndev);
+}
+#endif
+
+/*
+ * The teardown's steps where it holds no lock: another request can take RTNL
+ * there. The test arms one request at one step of one adapter; it runs once.
+ */
+enum td_step { TD_NONE, TD_VISIT, TD_UNREGISTERED };
+static enum td_step hook_step;
+static _adapter *hook_adapter;
+static void (*hook_request)(void);
+static int hook_fired, hook_locked;
+
+static void teardown_step(enum td_step step, _adapter *adapter)
+{
+	void (*request)(void) = hook_request;
+
+	if (!in_teardown || in_request)
+		return;
+	/* the loop has read the first adapter it unregisters */
+	if (step == TD_VISIT && td_visits++ == 0)
+		published_at_first_visit = td_published;
+	if (!request || step != hook_step || adapter != hook_adapter)
+		return;
+	hook_request = NULL;
+	hook_fired++;
+	if (rtnl_depth)
+		hook_locked++;
+	in_request = 1;
+	request();
+	in_request = 0;
+}
+
+/* rtw_os_ndev_unregister(): the adapter was read as registered, nothing unregistered yet */
+static void rtw_cfg80211_ch_switch_notify_stop(_adapter *adapter)
+{
+	teardown_step(TD_VISIT, adapter);
+}
+
+/* the cfg80211 resources of the adapter, after its netdev is unregistered */
+static void rtw_cfg80211_ndev_res_unregister(_adapter *adapter)
+{
+	teardown_step(TD_UNREGISTERED, adapter);
+}
+
+/* the device's cfg80211 resources, after the loop */
+static void rtw_cfg80211_dev_res_unregister(struct dvobj_priv *dvobj)
+{
+#if defined(RTW_SINGLE_WIPHY)
+	dvobj->wiphy->registered = 0;
+#endif
+}
+
 /* the steps around registration that take no lock */
 static struct net_device ndev_pool[8];
 static struct wiphy wiphy_pool[8];
@@ -270,7 +387,9 @@ static struct net_device *model_ndev(_adapter *adapter)
 	snprintf(n->name, sizeof(n->name), "wlan%d", adapter->iface_id);
 	n->wdev.wiphy = adapter_to_wiphy(adapter);
 	n->wdev.netdev = n;
+	n->wdev.iftype = NL80211_IFTYPE_STATION;
 	n->ieee80211_ptr = &n->wdev;
+	((struct rtw_netdev_priv_indicator *)netdev_priv(n))->priv = adapter;
 	return n;
 }
 
@@ -300,10 +419,6 @@ static void eth_hw_addr_set(struct net_device *ndev, const u8 *addr)
 }
 
 static void rtw_cfg80211_ch_switch_notify_start(_adapter *adapter)
-{
-}
-
-static void rtw_cfg80211_ndev_res_unregister(_adapter *adapter)
 {
 }
 
@@ -370,6 +485,9 @@ __attribute__((unused)) static int rtw_cfg80211_ndev_res_register(_adapter *adap
 __attribute__((unused)) static int rtw_wiphy_register(struct wiphy *wiphy);
 static inline u8 rtw_rtnl_lock_needed(struct dvobj_priv *dvobj);
 static inline void rtw_set_rtnl_lock_holder(struct dvobj_priv *dvobj, _thread_hdl_ thd_hdl);
+static void rtw_os_ndev_unregister(_adapter *adapter);
+static void rtw_os_ndevs_unregister(struct dvobj_priv *dvobj);
+__attribute__((unused)) static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy, struct wireless_dev *wdev);
 
 #include "vif_extract.h"
 
@@ -430,7 +548,12 @@ static void setup(const int *registered)
 		a->pnetdev->registered = registered[i];
 		a->rtw_wdev = a->pnetdev->ieee80211_ptr;
 	}
-	deadlocks = misuse = warns = 0;
+	model_dvobj = &dvobj;
+	deadlocks = misuse = warns = unregistered_twice = 0;
+	hook_step = TD_NONE;
+	hook_adapter = NULL;
+	hook_request = NULL;
+	hook_fired = hook_locked = 0;
 }
 
 /* nl80211_new_interface(): the op on @w, with nl80211's locks held */
@@ -452,6 +575,102 @@ static struct wireless_dev *nl80211_add(struct wiphy *w, enum nl80211_iftype typ
 	CHECK(dvobj.rtnl_lock_holder == NULL, "the op left itself as the RTNL holder");
 	CHECK(dvobj.rtnl_holder_has_wiphy == 0, "the op left the wiphy-mutex mark set");
 	return wdev;
+}
+
+/* nl80211_del_interface(): the delete op on @w, with nl80211's locks held */
+__attribute__((unused)) static int nl80211_del(struct wiphy *w, struct wireless_dev *wdev)
+{
+	int ret;
+
+	rtnl_lock();
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+	wiphy_lock(w);
+#endif
+	ret = cfg80211_rtw_del_virtual_intf(w, wdev);
+	CHECK(rtnl_depth == 1, "the delete op left RTNL at depth %d", rtnl_depth);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 12, 0)
+	CHECK(w->mutex == 1, "the delete op left the wiphy mutex at %d", w->mutex);
+	wiphy_unlock(w);
+#endif
+	rtnl_unlock();
+	CHECK(dvobj.rtnl_lock_holder == NULL, "the delete op left itself as the RTNL holder");
+	CHECK(dvobj.rtnl_holder_has_wiphy == 0, "the delete op left the wiphy-mutex mark set");
+	return ret;
+}
+
+/*
+ * The teardown (rtw_os_ndevs_unregister()), with the request armed by
+ * arm() run at its step. It closes the interfaces in its first RTNL
+ * section, before the loop reads any adapter, and leaves every netdev
+ * unregistered, each once.
+ */
+static void arm(enum td_step step, int adapter, void (*request)(void))
+{
+	hook_step = step;
+	hook_adapter = &adapters[adapter];
+	hook_request = request;
+}
+
+static void run_teardown(const char *scene, int armed)
+{
+	int i;
+
+	td_published = td_visits = 0;
+	published_at_first_visit = -1;
+	in_teardown = 1;
+	rtw_os_ndevs_unregister(&dvobj);
+	in_teardown = 0;
+	CHECK(td_visits > 0 && published_at_first_visit == 1,
+	      "%s: the interfaces not closed by a release of RTNL before the loop read its first adapter (%d visit(s))",
+	      scene, td_visits);
+	CHECK(hook_fired == armed, "%s: the request armed in the teardown ran %d time(s)", scene, hook_fired);
+	CHECK(hook_locked == 0, "%s: the teardown held RTNL at the step the request ran", scene);
+	CHECK(rtnl_depth == 0, "%s: the teardown left RTNL at depth %d", scene, rtnl_depth);
+	CHECK(deadlocks == 0 && misuse == 0 && warns == 0, "%s: %d lock(s) taken again, %d missing, %d warning(s)", scene,
+	      deadlocks, misuse, warns);
+	CHECK(unregistered_twice == 0, "%s: %d netdev(s) unregistered twice", scene, unregistered_twice);
+	for (i = 0; i < CONFIG_IFACE_NUMBER; i++) {
+		CHECK(!adapters[i].registered, "%s: adapter %d left registered", scene, i);
+		CHECK(!adapters[i].pnetdev || !adapters[i].pnetdev->registered,
+		      "%s: adapter %d's netdev left registered on an adapter that is freed next", scene, i);
+	}
+}
+
+/* the requests a test runs inside the teardown */
+static struct wireless_dev *req_wdev;
+__attribute__((unused)) static int req_ret;
+
+static struct wiphy *adapter0_wiphy(void);
+
+static void req_add_station(void)
+{
+	req_wdev = nl80211_add(adapter0_wiphy(), NL80211_IFTYPE_STATION);
+}
+
+#if defined(RTW_SINGLE_WIPHY)
+static void req_del_adapter1(void)
+{
+	req_ret = nl80211_del(adapter0_wiphy(), adapters[1].pnetdev->ieee80211_ptr);
+}
+#endif
+
+/*
+ * A station interface asked for while the teardown is at @step of adapter
+ * @at: refused with -ENODEV (or, where each adapter owns its wiphy, as it
+ * always is), no adapter taken from the pool.
+ */
+static void add_in_teardown(const char *scene, const int *registered, enum td_step step, int at, long err)
+{
+	int i;
+
+	setup(registered);
+	req_wdev = NULL;
+	arm(step, at, req_add_station);
+	run_teardown(scene, 1);
+	CHECK(IS_ERR(req_wdev) && PTR_ERR(req_wdev) == err, "%s: the add not refused with %ld (%ld)", scene, err,
+	      IS_ERR(req_wdev) ? PTR_ERR(req_wdev) : 0L);
+	for (i = 0; i < CONFIG_IFACE_NUMBER; i++)
+		CHECK(adapters[i].allocs == 0, "%s: adapter %d taken from the pool", scene, i);
 }
 
 #if !defined(RTW_SINGLE_WIPHY)
@@ -570,6 +789,9 @@ int main(void)
 		refused("adapter up", up, 0, types[t]);
 	}
 	monitor_twice("monitor, adapter up", up, adapter0_wiphy);
+	setup(up);
+	run_teardown("teardown", 0);
+	add_in_teardown("teardown: add after the netdev is unregistered", up, TD_UNREGISTERED, 0, -ENODEV);
 #else
 	static const int probe[2] = { 1, 0 }, teardown[2] = { 0, 1 }, up[2] = { 1, 1 };
 
@@ -579,10 +801,14 @@ int main(void)
 		refused("both adapters up", up, 0, types[t]);
 	}
 	monitor_twice("monitor, both adapters up", up, adapter0_wiphy);
+	setup(up);
+	run_teardown("teardown", 0);
+	add_in_teardown("teardown: add after adapter 0's netdev is unregistered", up, TD_UNREGISTERED, 0, -ENODEV);
+	add_in_teardown("teardown: add as the teardown reads adapter 1", up, TD_VISIT, 1, -ENODEV);
 #endif
 #else
 	/* one wiphy for all adapters: adapter 1's station netdev is added on it */
-	static const int dyn[2] = { 1, 0 };
+	static const int dyn[2] = { 1, 0 }, both[2] = { 1, 1 };
 	struct wireless_dev *wdev;
 
 	setup(dyn);
@@ -600,6 +826,47 @@ int main(void)
 	single_refused("single wiphy, probe: primary adapter not yet registered", (const int[2]){ 0, 0 });
 	/* the teardown after the primary adapter, before adapter 1 */
 	single_refused("single wiphy, teardown: primary adapter unregistered, adapter 1 not yet", (const int[2]){ 0, 1 });
+
+	/*
+	 * The teardown reads each adapter's flag without RTNL. An add that got
+	 * RTNL once it had started would take adapter 1 and set its flag when
+	 * done, after the loop may have read it as unregistered: refused.
+	 */
+	setup(dyn);
+	run_teardown("single wiphy: teardown", 0);
+	add_in_teardown("single wiphy: add as the teardown reads the primary adapter", dyn, TD_VISIT, 0, -ENODEV);
+	add_in_teardown("single wiphy: add after the primary adapter's netdev is unregistered", dyn, TD_UNREGISTERED, 0,
+			-ENODEV);
+
+	/*
+	 * A delete of adapter 1's interface once the teardown has started: the
+	 * loop may have read adapter 1 as registered and unregisters its netdev
+	 * itself. Deleted too, it would be unregistered twice: refused.
+	 */
+	setup(both);
+	req_ret = 0;
+	arm(TD_VISIT, 1, req_del_adapter1);
+	run_teardown("single wiphy: delete as the teardown reads adapter 1", 1);
+	CHECK(req_ret == -ENODEV, "single wiphy: delete as the teardown reads adapter 1: not refused with -ENODEV (%d)",
+	      req_ret);
+	setup(both);
+	req_ret = 0;
+	arm(TD_UNREGISTERED, 0, req_del_adapter1);
+	run_teardown("single wiphy: delete after the primary adapter's netdev is unregistered", 1);
+	CHECK(req_ret == -ENODEV,
+	      "single wiphy: delete after the primary adapter's netdev is unregistered: not refused with -ENODEV (%d)",
+	      req_ret);
+
+	/* an add and a delete before the teardown: the teardown takes down what they left */
+	setup(dyn);
+	wdev = nl80211_add(dvobj.wiphy, NL80211_IFTYPE_STATION);
+	CHECK(!IS_ERR(wdev) && adapters[1].registered == 1, "single wiphy: add before the teardown failed (%ld)",
+	      IS_ERR(wdev) ? PTR_ERR(wdev) : 0L);
+	run_teardown("single wiphy: teardown after an add", 0);
+	setup(both);
+	CHECK(nl80211_del(dvobj.wiphy, adapters[1].pnetdev->ieee80211_ptr) == 0 && !adapters[1].registered &&
+	      !adapters[1].pnetdev->registered, "single wiphy: delete before the teardown failed");
+	run_teardown("single wiphy: teardown after a delete", 0);
 #endif
 	printf("%s: %d of %d checks passed\n", VARIANT, checks - failures, checks);
 	return failures != 0;

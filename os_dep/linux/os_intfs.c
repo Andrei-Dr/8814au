@@ -3983,6 +3983,25 @@ void rtw_os_ndevs_unregister(struct dvobj_priv *dvobj)
 {
 	int i;
 	_adapter *adapter = NULL;
+	u8 rtnl_lock_needed = rtw_rtnl_lock_needed(dvobj);
+
+	/*
+	 * The loop reads each adapter's registered flag without RTNL, while
+	 * cfg80211 requests hold RTNL from start to end: one that adds an
+	 * interface on an adapter of the pool sets the flag at its end, one
+	 * that deletes an interface clears it at its end. A request that runs
+	 * across the loop's read would leave a netdev registered on an adapter
+	 * that is freed next, or have the loop unregister its netdev a second
+	 * time. So the interfaces are closed first, under RTNL: a request that
+	 * held it before has finished and its flag is read below, and every
+	 * later one is refused (cfg80211_rtw_add_virtual_intf(),
+	 * cfg80211_rtw_del_virtual_intf()).
+	 */
+	if (rtnl_lock_needed)
+		rtnl_lock();
+	dvobj->ndevs_closed = 1;
+	if (rtnl_lock_needed)
+		rtnl_unlock();
 
 	for (i = 0; i < dvobj->iface_nums; i++) {
 		adapter = dvobj->padapters[i];
