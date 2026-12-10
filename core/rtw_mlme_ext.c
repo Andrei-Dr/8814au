@@ -2408,6 +2408,7 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	u8 associated = _FALSE;
 	u8 keep = _FALSE;
 	u8 sae_up = _FALSE;
+	u8 challenge = _FALSE;
 
 
 #ifdef CONFIG_CONCURRENT_MODE
@@ -2528,7 +2529,9 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	 * in a station's name, and it does not end an association: an entry on
 	 * the association list is kept there, with its state, its timeout and
 	 * its algorithm, whatever the frame and whatever its outcome (a refusal
-	 * does not free it, auth_fail). Its exchange is answered, so a station
+	 * does not free it, auth_fail). Its exchange is answered from the
+	 * scratch entry, with the exchange's own algorithm and challenge (the
+	 * entry keeps the challenge its third frame is checked against), so a station
 	 * that restarted authenticates and then (re)associates: OnAssocReq()
 	 * takes the request of an associated station, and hostapd, told of the
 	 * association again, starts its handshake over and removes the old
@@ -2634,6 +2637,7 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 				pstat->authalg = algorithm;
 			}
 			pstat->auth_seq = 2;
+			challenge = _TRUE;
 		} else if (seq == 3) {
 			/* checking for challenging txt... */
 			RTW_INFO("checking for challenging txt...\n");
@@ -2669,7 +2673,26 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	pstat->auth_seq = seq + 1;
 
 #ifdef CONFIG_NATIVEAP_MLME
-	issue_auth(padapter, pstat, (unsigned short)(_STATS_SUCCESSFUL_));
+	/*
+	 * The answer names this exchange: its algorithm, its sequence and, to
+	 * the first frame of shared key, its challenge. A kept entry holds the
+	 * algorithm and the state of its association, not of this exchange, so
+	 * its answer goes out from the scratch entry, as a refusal does.
+	 */
+	if (keep) {
+		struct sta_info *ans = &stat;
+
+		_rtw_memset((char *)ans, '\0', sizeof(stat));
+		_rtw_memcpy(ans->cmn.mac_addr, sa, ETH_ALEN);
+		ans->authalg = algorithm;
+		ans->auth_seq = pstat->auth_seq;
+		if (challenge) {
+			ans->state = WIFI_FW_AUTH_STATE;
+			_rtw_memcpy(ans->chg_txt, pstat->chg_txt, sizeof(ans->chg_txt));
+		}
+		issue_auth(padapter, ans, (unsigned short)(_STATS_SUCCESSFUL_));
+	} else
+		issue_auth(padapter, pstat, (unsigned short)(_STATS_SUCCESSFUL_));
 #endif
 
 	/*

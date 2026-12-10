@@ -42,6 +42,9 @@ static struct {
 	u8 auth_ra[ETH_ALEN];
 	unsigned short auth_status;
 	const struct sta_info *auth_sta, *sa_query_sta;
+	int auth_alg, auth_challenge;
+	unsigned int auth_seq;
+	u8 auth_chg[128];
 	u8 sa_ra[ETH_ALEN];
 	unsigned char sa_action;
 } out;
@@ -52,6 +55,11 @@ void issue_auth(_adapter *padapter, struct sta_info *psta, unsigned short status
 	out.auth_sta = psta;
 	memcpy(out.auth_ra, psta->cmn.mac_addr, ETH_ALEN);
 	out.auth_status = status;
+	/* what the frame says, read as the module's issue_auth() reads it, at the call */
+	out.auth_alg = status == _STATS_SUCCESSFUL_ ? psta->authalg : 0;
+	out.auth_seq = psta->auth_seq;
+	out.auth_challenge = psta->auth_seq == 2 && (psta->state & WIFI_FW_AUTH_STATE) && out.auth_alg != 0;
+	memcpy(out.auth_chg, psta->chg_txt, sizeof(out.auth_chg));
 }
 
 void rtw_sa_query_start(_adapter *padapter, struct sta_info *psta)
@@ -68,10 +76,14 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 }
 
 void rtw_cfg80211_rx_mframe(_adapter *adapter, union recv_frame *rframe, const char *msg) { out.mframe_up++; }
-int rtw_wep_decrypt(_adapter *padapter, u8 *precvframe) { return _FAIL; }
+/* whether a frame under WEP decrypts: only the answer to a challenge a case sends (rx_auth_answer()) */
+static int wep_ok;
+int rtw_wep_decrypt(_adapter *padapter, u8 *precvframe) { return wep_ok ? _SUCCESS : _FAIL; }
 u8 rtw_access_ctrl(_adapter *adapter, const u8 *mac_addr) { return _TRUE; }
 u16 rtw_ap_linking_test_force_auth_fail(void) { return 0; }
-void get_random_bytes(void *buf, int n) { memset(buf, 0x5a, n); }
+/* a challenge of its own for each attempt */
+static u8 chg_byte = 0x5a;
+void get_random_bytes(void *buf, int n) { memset(buf, chg_byte++, n); }
 void rtw_rx_drop(void *recvpriv, int reason) { }
 u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr) { return _FALSE; }
 
@@ -304,6 +316,37 @@ static unsigned int rx_auth(const u8 *ta, u16 alg, u16 seq)
 	return r;
 }
 
+/*
+ * The answer to a shared-key challenge, sequence 3: under WEP, and it
+ * decrypts; the challenge behind the IV and the fixed fields, before the ICV.
+ */
+static unsigned int rx_auth_answer(const u8 *ta, const u8 *chg)
+{
+	u8 f[24 + 4 + 6 + 2 + 128 + 4] = { 0xb0, 0x40, 0x00, 0x00 };
+	union recv_frame rf;
+	unsigned int r;
+	u8 *b;
+
+	memcpy(f + 4, AP, ETH_ALEN);
+	memcpy(f + 10, ta, ETH_ALEN);
+	memcpy(f + 16, AP, ETH_ALEN);
+	f[28] = 1;
+	f[30] = 3;
+	f[34] = 16;
+	f[35] = 128;
+	memcpy(f + 36, chg, 128);
+	b = malloc(sizeof(f));
+	memcpy(b, f, sizeof(f));
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = b;
+	rf.u.hdr.len = sizeof(f);
+	wep_ok = 1;
+	r = OnAuth(&ad, &rf);
+	wep_ok = 0;
+	free(b);
+	return r;
+}
+
 /* an SA Query request to the AP: category 8, action 0, its identifier */
 static void rx_sa_query_req(const u8 *ta, u16 tid)
 {
@@ -496,7 +539,9 @@ static void test_open_station(void)
 	CHECK(rtw_get_stainfo(sp, STA_B) == b && same(before, snap(b)) && sp->asoc_list_cnt == 1 && sp->auth_list_cnt == 0,
 	      "station: sequence 1 changed the association (state %x, expire %d, association list %d, authentication list %d)",
 	      b->state, b->expire_to, ON_ASOC(b), ON_AUTH(b));
-	CHECK(out.auth == 2 && out.auth_status == _STATS_SUCCESSFUL_ && out.auth_sta == b, "station: sequence 1 answered");
+	CHECK(out.auth == 2 && out.auth_status == _STATS_SUCCESSFUL_ && !memcmp(out.auth_ra, STA_B, ETH_ALEN)
+	      && out.auth_alg == 0 && out.auth_seq == 2 && !out.auth_challenge,
+	      "station: sequence 1 answered (algorithm %d, sequence %u)", out.auth_alg, out.auth_seq);
 	table_ok("station, sequence 1");
 
 	rx_auth(STA_B, 0, 2);
@@ -540,7 +585,7 @@ static void test_shared_key(void)
 	      "associated station, shared key sequence 3 first: answered %u", out.auth_status);
 	memset(&out, 0, sizeof(out));
 	rx_auth(STA_B, 1, 1);
-	CHECK(out.auth == 1 && out.auth_status == _STATS_SUCCESSFUL_ && out.auth_sta == b,
+	CHECK(out.auth == 1 && out.auth_status == _STATS_SUCCESSFUL_ && !memcmp(out.auth_ra, STA_B, ETH_ALEN),
 	      "associated station, shared key sequence 1: answered %d status %u", out.auth, out.auth_status);
 	CHECK(b->auth_seq == 2 && ON_ASOC(b) && !ON_AUTH(b) && b->state == before.state && b->expire_to == before.expire_to,
 	      "associated station, shared key sequence 1: sequence %u, state %x, expire %d", b->auth_seq, b->state, b->expire_to);
@@ -564,6 +609,71 @@ static void test_shared_key(void)
 	expire_auth(AUTH_TO);
 	CHECK(rtw_get_stainfo(sp, STA_C) == NULL, "new station, shared key: not expired");
 	table_ok("new station, shared key");
+}
+
+/*
+ * The answer to a station that is kept says what this exchange is: the
+ * frame's algorithm, the next sequence number, and the challenge where
+ * shared key owes one. The entry holds what its association left: another
+ * algorithm (it associated with SAE, or with shared key, and starts over
+ * with open system or the other way round) and a state past the
+ * authentication, by which no challenge would go out. Answered from the
+ * entry, open system was answered in the name of SAE, and shared key never
+ * got its challenge, so a station that restarted could not come back until
+ * its old association timed out. The entry itself stays as it is.
+ */
+static void test_answer_names_the_exchange(void)
+{
+	struct sta_info *a, *b;
+	struct snap before;
+	u8 chg[128];
+	int pmf;
+
+	/* associated with SAE, with and without a protected association; open system starts over */
+	for (pmf = 0; pmf < 2; pmf++) {
+		world();
+		b = associated(STA_B, pmf, pmf);
+		b->authalg = WLAN_AUTH_SAE;
+		before = snap(b);
+		rx_auth(STA_B, 0, 1);
+		CHECK(out.auth == 1 && out.auth_status == _STATS_SUCCESSFUL_ && !memcmp(out.auth_ra, STA_B, ETH_ALEN),
+		      "SAE station (PMF %d), open system: answered %d status %u", pmf, out.auth, out.auth_status);
+		CHECK(out.auth_alg == 0 && out.auth_seq == 2 && !out.auth_challenge,
+		      "SAE station (PMF %d), open system: the answer says algorithm %d, sequence %u", pmf, out.auth_alg, out.auth_seq);
+		CHECK(rtw_get_stainfo(sp, STA_B) == b && same(before, snap(b)), "SAE station (PMF %d), open system: the entry changed", pmf);
+		table_ok("SAE station, open system");
+	}
+
+	/* shared key: associated by open system (WEP, both allowed), then as its shared-key association left it */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Shared;
+	ad.securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+	b = associated(STA_B, 0, 0);
+	a = associated(STA_A, 0, 0);
+	a->authalg = 1;
+	for (pmf = 0; pmf < 2; pmf++) {
+		struct sta_info *s = pmf ? a : b;
+		const u8 *mac = pmf ? STA_A : STA_B;
+
+		before = snap(s);
+		memset(&out, 0, sizeof(out));
+		rx_auth(mac, 1, 1);
+		CHECK(out.auth == 1 && out.auth_status == _STATS_SUCCESSFUL_ && !memcmp(out.auth_ra, mac, ETH_ALEN)
+		      && out.auth_alg == 1 && out.auth_seq == 2,
+		      "associated station %d, shared key sequence 1: the answer says algorithm %d, sequence %u", pmf, out.auth_alg, out.auth_seq);
+		CHECK(out.auth_challenge && !memcmp(out.auth_chg, s->chg_txt, sizeof(out.auth_chg)) && out.auth_chg[0] != 0,
+		      "associated station %d, shared key sequence 1: the challenge not sent, or not the entry's", pmf);
+		CHECK(s->state == before.state && s->expire_to == before.expire_to && s->authalg == before.authalg && ON_ASOC(s),
+		      "associated station %d, shared key sequence 1: the entry changed", pmf);
+		memcpy(chg, out.auth_chg, sizeof(chg));
+		rx_auth_answer(mac, chg);
+		CHECK(out.auth == 2 && out.auth_status == _STATS_SUCCESSFUL_ && !memcmp(out.auth_ra, mac, ETH_ALEN)
+		      && out.auth_alg == 1 && out.auth_seq == 4 && !out.auth_challenge,
+		      "associated station %d, shared key sequence 3: answered status %u, algorithm %d, sequence %u",
+		      pmf, out.auth_status, out.auth_alg, out.auth_seq);
+		CHECK(rtw_get_stainfo(sp, mac) == s && same(before, snap(s)), "associated station %d, shared key: the entry changed", pmf);
+	}
+	table_ok("associated stations, shared key to its end");
 }
 
 /*
@@ -946,6 +1056,7 @@ int main(void)
 	test_pmf_unkeyed();
 	test_open_station();
 	test_shared_key();
+	test_answer_names_the_exchange();
 	test_frames_go_with_the_entry();
 	test_confirm_for_a_station_that_left();
 	test_refused_assoc_request();

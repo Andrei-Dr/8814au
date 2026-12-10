@@ -81,6 +81,16 @@ mutant "SAE algorithm written to a kept station" $M \
 	's/\t\tif \(!keep\)\n\t\t\tpstat->authalg = algorithm;/\t\tpstat->authalg = algorithm;/'
 mutant "open sequence 1 changes a kept station" $M \
 	's/\t\t\tif \(!keep\) \{\n(\t\t\t\tpstat->state &= ~WIFI_FW_AUTH_NULL;\n\t\t\t\tpstat->state \|= WIFI_FW_AUTH_SUCCESS;)/\t\t\tif (1) {\n$1/'
+mutant "a kept station answered from its entry" $M \
+	's/\tif \(keep\) \{\n\t\tstruct sta_info \*ans = &stat;/\tif (0) {\n\t\tstruct sta_info *ans = \&stat;/'
+mutant "a kept station's answer names the association's algorithm" $M \
+	's/\t\tans->authalg = algorithm;/\t\tans->authalg = pstat->authalg;/'
+mutant "a kept station's answer has no sequence" $M \
+	's/\t\tans->auth_seq = pstat->auth_seq;\n//'
+mutant "a kept station's challenge answer not in the challenge state" $M \
+	's/\t\t\tans->state = WIFI_FW_AUTH_STATE;\n//'
+mutant "a kept station's challenge not the entry's" $M \
+	's/\t\t\t_rtw_memcpy\(ans->chg_txt, pstat->chg_txt, sizeof\(ans->chg_txt\)\);\n//'
 mutant "a refusal frees an associated entry" $M \
 	's/\tif \(pstat && !associated\)\n\t\trtw_free_stainfo/\tif (pstat)\n\t\trtw_free_stainfo/'
 mutant "associated read from the state, not the list" $M \
