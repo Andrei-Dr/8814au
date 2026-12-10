@@ -26,10 +26,11 @@ def test_counters_in_ethtool_order_labeled():
     env = call('counters.read', {'ifname': 'wlan0'})
     r = valid(env)
     assert r['read_from'] == 'wlan0' and r['labeled'] is True
-    assert r['counters'] == [
-        {'name': 'rx_drop_agg_chain', 'value': 1, 'kind': None, 'scope': None, 'unit': None, 'domain': None},
-        {'name': 'rx_skip_crc_err', 'value': 2, 'kind': None, 'scope': None, 'unit': None, 'domain': None},
-        {'name': 'tx_acked', 'value': 3, 'kind': None, 'scope': None, 'unit': None, 'domain': None}]
+    # each labeled as this tree's stat table (api/counters.json) labels it
+    facts = dict((c['name'], c) for c in M.counters['counters'])
+    assert r['counters'] == [dict(dict((k, facts[n].get(k)) for k in ('kind', 'scope', 'unit', 'domain')),
+                                  name=n, value=v)
+                             for n, v in (('rx_drop_agg_chain', 1), ('rx_skip_crc_err', 2), ('tx_acked', 3))]
     assert r['epoch'] == {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': fake.IFINDEX,
                           'srcversion': '0123456789ABCDEF0123456', 'rtw_api': M.rtw_api, 'usb_devnum': 3}
     assert env['warnings'] == []
@@ -47,7 +48,11 @@ def test_names_select_and_an_unknown_name_is_not_found():
     assert env['error']['code'] == 'not_found' and 'rx_nope' in env['error']['message']
 
 
-def test_domain_needs_the_stat_table():
+def test_domain_needs_the_stat_table(monkeypatch):
+    # a manifest whose counters carry no labels (no stat table), whatever this tree's api/counters.json has
+    bare = {'counters': [dict((k, v) for k, v in c.items() if k not in ('kind', 'scope', 'unit', 'domain'))
+                         for c in M.counters['counters']]}
+    monkeypatch.setattr(M, 'counters', bare)
     env = call('counters.read', {'ifname': 'wlan0', 'domain': 'air'})
     assert env['error']['code'] == 'unavailable' and 'domain' in env['error']['message']
 
