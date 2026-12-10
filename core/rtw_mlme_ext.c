@@ -17850,6 +17850,13 @@ static void rtw_chplan_iface_leave(_adapter *iface, enum rtw_ch_user user)
  * receiving and its injection is refused from here on. cfg80211 does none of
  * it for a change of the driver's plan (rtw_chplan_rules.h), so the driver
  * does it, at once.
+ *
+ * A BSS of ours (an AP, a mesh, an IBSS) is asked about over the width it
+ * has: it stops when the new set lacks, or no longer lets it beacon on, any
+ * channel that width covers. A station is asked about its primary channel
+ * only: on a BSS 40 or 80 MHz wide it stays, and goes on transmitting over
+ * the BSS's width, also when the new set lacks one of the other channels
+ * the width covers.
  */
 static void rtw_chplan_end_users(_adapter *padapter)
 {
@@ -17883,9 +17890,14 @@ static void rtw_chplan_end_users(_adapter *padapter)
 		if (!rtw_chplan_iface_user(iface, &user))
 			continue;
 		ch = iface->mlmeextpriv.cur_channel;
-		/* a BSS of ours stays where the new set lets it beacon, as where it starts (rtw_rfctl_chset_can_beacon()) */
+		/*
+		 * A BSS of ours stays where the new set lets it beacon over the
+		 * width it has, as where it starts: an AP's start narrowed its
+		 * width by this test (rtw_ap_ch_specific_chk()), and the primary
+		 * channel alone says nothing of the others the width covers.
+		 */
 		in_set = (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS)
-			? rtw_rfctl_chset_can_beacon(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)
+			? rtw_rfctl_chset_can_beacon(rfctl, ch, iface->mlmeextpriv.cur_bwmode, iface->mlmeextpriv.cur_ch_offset)
 			: rtw_rfctl_chset_has_ch(rfctl, ch);
 		if (rtw_ch_user_after_plan(user, in_set) == RTW_CH_USER_LEAVES) {
 			RTW_WARN(FUNC_ADPT_FMT" ch%u left the channel plan in force: the interface stops\n", FUNC_ADPT_ARG(iface), ch);
