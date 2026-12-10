@@ -6042,6 +6042,18 @@ static int
 
 	RTW_INFO(FUNC_WIPHY_FMT" name:%s, type:%d\n", FUNC_WIPHY_ARG(wiphy), name, type);
 
+	/*
+	 * The teardown has started: rtw_os_ndevs_unregister() closed the
+	 * interfaces under the RTNL this request holds, and its loop reads
+	 * the pool without RTNL. An interface added now could stay registered
+	 * on an adapter that is freed next.
+	 */
+	if (dvobj->ndevs_closed) {
+		RTW_INFO(FUNC_WIPHY_FMT" device going away: no interface added\n", FUNC_WIPHY_ARG(wiphy));
+		ret = -ENODEV;
+		goto exit;
+	}
+
 	switch (type) {
 	case NL80211_IFTYPE_MONITOR:
 		padapter = wiphy_to_adapter(wiphy); /* TODO: get ap iface ? */
@@ -6081,16 +6093,13 @@ static int
 #else
 		/*
 		 * One wiphy for all adapters: the probe registers it before the
-		 * primary adapter's netdev, and the teardown unregisters that
-		 * netdev first and the wiphy last. While the primary adapter is
-		 * not registered, the pool would hand out the primary adapter
-		 * itself (its netdev allocated again under the probe) or one
-		 * the teardown has passed (its netdev left registered on an
-		 * adapter that is freed next). The flag is set after its netdev
-		 * is registered and cleared after it is unregistered, so either
-		 * value seen at those edges is safe: a refusal, or an adapter
-		 * the teardown has yet to reach. Refused as the monitor
-		 * interface of an adapter being unregistered is.
+		 * primary adapter's netdev. Until that netdev is registered, the
+		 * pool would hand out the primary adapter itself, its netdev
+		 * allocated again under the probe: refused. In the teardown
+		 * this flag is not enough: it is cleared only at the end of the
+		 * primary adapter's unregistration, and the teardown reads the
+		 * other adapters' flags without RTNL. ndevs_closed above refuses
+		 * a request there.
 		 */
 		if (!dvobj_get_primary_adapter(dvobj)->registered) {
 			RTW_INFO(FUNC_WIPHY_FMT" primary adapter not registered: no interface added\n",
@@ -6133,6 +6142,7 @@ static int
 		break;
 	}
 
+exit:
 	if (ndev)
 		RTW_INFO(FUNC_WIPHY_FMT" ndev:%p, ret:%d\n", FUNC_WIPHY_ARG(wiphy), ndev, ret);
 	else
@@ -6208,6 +6218,19 @@ static int cfg80211_rtw_del_virtual_intf(struct wiphy *wiphy,
 			ret = -EOPNOTSUPP;
 			goto exit;
 #else
+			/*
+			 * The teardown has started (rtw_os_ndevs_unregister() closed
+			 * the interfaces under the RTNL this request holds): its loop
+			 * may have read this adapter as registered without RTNL and
+			 * unregisters the netdev itself. Unregistered here too, it
+			 * would be unregistered twice.
+			 */
+			if (dvobj->ndevs_closed) {
+				RTW_INFO(FUNC_NDEV_FMT" device going away: the teardown unregisters it\n",
+					FUNC_NDEV_ARG(ndev));
+				ret = -ENODEV;
+				goto exit;
+			}
 			RTW_INFO(FUNC_NDEV_FMT" unregister ndev\n", FUNC_NDEV_ARG(ndev));
 			rtw_os_ndev_unregister(adapter);
 #endif
