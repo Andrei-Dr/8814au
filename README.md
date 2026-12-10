@@ -493,6 +493,9 @@ than the ranges is not a difference.
   - `CONFIG_RTW_LEGACY_IOCTL = y` builds them back in, and `CONFIG_MP_INCLUDED = y` turns it on; `iwpriv` also needs
     a kernel with `CONFIG_WIRELESS_EXT` and `CONFIG_WEXT_PRIV`. A build without `CONFIG_IOCTL_CFG80211` stops with an
     error unless it is on.
+  - With those handlers, a join asked for while encryption was set is not made once a later setting turns
+    encryption off before the scan ends (`iwconfig <if> essid X key off` after a protected network was asked for):
+    the join would go out open. Ask again (`iwconfig <if> essid X`) to join on the settings now in place.
 
 ---
 

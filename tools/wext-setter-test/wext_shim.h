@@ -395,16 +395,22 @@ static inline bool rtw_sta_key_removed(struct sta_priv *p, struct sta_info *sta,
 #define smp_wmb()	__atomic_thread_fence(__ATOMIC_RELEASE)	/* rtw_shared_key_remove() orders the flag before the bytes */
 
 /*
- * A TKIP group key's RX MIC key (core/rtw_recv.c): the bytes are copied in;
- * the RX walk hold and the key ID's RX key state are left out.
+ * A group key and its TKIP RX MIC key (core/rtw_recv.c): the bytes are
+ * copied in and the key ID is marked in place; the RX walk hold and the key
+ * ID's RX key state are left out.
  */
-static inline void rtw_rx_group_key_install(_adapter *a, u8 idx, u8 cipher, u64 rsc, const u8 *mic, bool rx_state)
+static inline void rtw_rx_group_key_install(_adapter *a, u8 idx, u8 cipher, u64 rsc, const u8 *key, u32 key_len,
+					    const u8 *mic, bool rx_state)
 {
 	(void)cipher;
 	(void)rsc;
 	(void)rx_state;
+	if (idx >= 4)
+		return;
+	memcpy(a->securitypriv.dot118021XGrpKey[idx].skey, key, key_len > 16 ? 16 : key_len);
 	if (mic)
 		memcpy(a->securitypriv.dot118021XGrprxmickey[idx].skey, mic, 8);
+	a->securitypriv.grp_key_in_place |= 1u << idx;
 }
 
 /*

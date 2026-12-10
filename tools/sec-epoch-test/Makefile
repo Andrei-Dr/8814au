@@ -19,7 +19,7 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC)
 OUT := sec_epoch_test
 
-.PHONY: check wiring giveup-sites begin-sites calloff-sites mutants clean
+.PHONY: check wiring giveup-sites begin-sites calloff-sites lesser-sites mutants clean
 
 check: wiring $(OUT)
 	./$(OUT)
@@ -34,7 +34,7 @@ check: wiring $(OUT)
 # test reaches those functions, so a member that drops off the list, a new
 # option copied into the state without it, or a clear that does not use the
 # list fails here.
-wiring: $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c $(INC)/rtw_security.h giveup-sites begin-sites calloff-sites
+wiring: $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c $(INC)/rtw_security.h giveup-sites begin-sites calloff-sites lesser-sites
 	@n=0; for m in $$(awk '/^struct security_priv \{/ { p = 1 } \
 			p && /from registry_priv/ { sub(/;.*/, "", $$2); print $$2 } \
 			p && /^\};/ { exit }' $(INC)/rtw_security.h); do \
@@ -103,10 +103,11 @@ giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c
 		{ echo "giveup-sites: cfg80211_rtw_disconnect() does not end a connect's wait for its join after the join is aborted"; exit 1; }
 	@awk '/^void rtw_surveydone_event_callback\(/ { p = 1 } \
 	     p && /rtw_sec_join_no_bss\(adapter\);/ { n++; j = NR } \
-	     p && j && NR == j + 1 { ok = ($$0 ~ /^\t*rtw_indicate_disconnect\(adapter, 0, _FALSE\);$$/) } \
+	     p && j && NR == j + 1 { if ($$0 ~ /^\t*rtw_indicate_disconnect\(adapter, 0, _FALSE\);$$/) d++; \
+				     else if ($$0 ~ /^\t*pmlmepriv->to_join = _FALSE;$$/) a++; j = 0 } \
 	     p && /^}/ { exit } \
-	     END { exit !(n == 1 && ok) }' $(CORE)/rtw_mlme.c || \
-		{ echo "giveup-sites: rtw_surveydone_event_callback() does not end the connect of a join without a BSS before it reports the disconnect"; exit 1; }
+	     END { exit !(n == 2 && d == 1 && a == 1) }' $(CORE)/rtw_mlme.c || \
+		{ echo "giveup-sites: rtw_surveydone_event_callback() does not end the connect of a join without a BSS before it reports the disconnect, and of an ad hoc join it does not make before it disarms it"; exit 1; }
 
 # Every request that starts a BSS writes that BSS's security settings, and
 # says so before the first of them, or the reset still queued for the
@@ -209,6 +210,43 @@ calloff-sites: $(CORE)/rtw_mlme.c $(OSDEP)/mlme_linux.c $(OSDEP)/ioctl_cfg80211.
 	done
 	@! grep -n 'rtw_set_to_roam(padapter, 0);\|to_join = ' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "calloff-sites: ioctl_cfg80211.c clears to_join or a roam outside rtw_join_call_off()"; exit 1; }
+
+# A join is asked for on the settings in place, and made when its scan ends.
+# With the legacy ioctls a request that turns encryption off (or a reset) can
+# come in between, and the join went out open, to an open BSS of the same
+# name. What the join is asked for on is recorded where it is asked for: by
+# the user after the reset that request may run, by the driver as a raise
+# only, both under security_key_mutex; and the scan's end makes no join, ad
+# hoc or infrastructure, on settings less than that (rtw_sec_join_lesser()).
+# The ad hoc one makes no IBSS of its own on them either. No host test
+# reaches these kernel paths.
+lesser-sites: $(CORE)/rtw_mlme.c $(OSDEP)/mlme_linux.c
+	@awk '/^void rtw_surveydone_event_callback\(/ { p = 1 } \
+	     p && /rtw_sec_join_lesser_now\(adapter\)/ { l++ } \
+	     p && /^\t+if \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _FALSE && rtw_sec_join_lesser_now\(adapter\)\) \{$$/ { ah = 1 } \
+	     p && ah == 1 && /^\t+\} else if \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _FALSE\) \{$$/ { ah = 2 } \
+	     p && /rtw_select_and_join_from_scanned_queue\(pmlmepriv\)/ { s++; \
+		if ($$0 ~ /== _SUCCESS\)$$/) sa = (ah == 2); \
+		else if ($$0 ~ /^\t+s_ret = / && q3 ~ /^\t+if \(rtw_sec_join_lesser_now\(adapter\)\)$$/ && \
+			 q2 ~ /^\t+s_ret = _FAIL;$$/ && q1 ~ /^\t+else$$/) si = 1 } \
+	     p && /rtw_create_ibss_cmd\(/ { if (ah != 2) bad = 1 } \
+	     p { q3 = q2; q2 = q1; q1 = $$0 } \
+	     p && /^}/ { exit } \
+	     END { exit !(l == 2 && s == 2 && sa && si && !bad) }' $(CORE)/rtw_mlme.c || \
+		{ echo "lesser-sites: rtw_surveydone_event_callback() makes a join (ad hoc or infrastructure) or starts an IBSS on settings less than the join was asked for on"; exit 1; }
+	@awk '/^static int rtw_sec_prot\(/ { f = "p" } /^void rtw_sec_join_by_user\(/ { f = "u" } \
+	     /^void rtw_sec_join_begin\(/ { f = "d" } /^bool rtw_sec_join_lesser_now\(/ { f = "l" } \
+	     f && /_enter_critical_bh\(&adapter->security_key_mutex, &irqL\);/ { h = 1 } \
+	     f && /_exit_critical_bh\(&adapter->security_key_mutex, &irqL\);/ { h = 0 } \
+	     f == "p" && /^\treturn adapter->securitypriv\.ndisencryptstatus != Ndis802_11EncryptionDisabled;$$/ { pr = 1 } \
+	     f == "u" && /^\t\trtw_sec_state_reset\(adapter\);$$/ { r = 1 } \
+	     f == "u" && /rtw_sec_join_prot_asked\(&adapter->sec_epoch, 1, rtw_sec_prot\(adapter\)\);/ { u = h && r } \
+	     f == "d" && /rtw_sec_join_asked\(&adapter->sec_epoch, 0\);/ { a = 1 } \
+	     f == "d" && /rtw_sec_join_prot_asked\(&adapter->sec_epoch, 0, rtw_sec_prot\(adapter\)\);/ { d = h && a } \
+	     f == "l" && /rtw_sec_join_lesser\(&adapter->sec_epoch, rtw_sec_prot\(adapter\)\);/ { l = h } \
+	     f && /^}/ { f = "" } \
+	     END { exit !(pr && u && d && l) }' $(OSDEP)/mlme_linux.c || \
+		{ echo "lesser-sites: mlme_linux.c does not record what a join is asked for on (the user's after its reset, the driver's as a raise) or does not read it back, under security_key_mutex"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_sec_epoch.h
 	$(CC) $(CFLAGS) -o $@ main.c

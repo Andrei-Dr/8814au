@@ -395,6 +395,36 @@ static void test_fixed(void)
 	/* and that connect's own join, once asked for, is the one that may be dropped */
 	CHECK(!rtw_sec_join_asked(&e, 1));
 	CHECK(rtw_sec_join_dropped(&e));
+	/*
+	 * A setting written after the join was asked for, while its scan runs
+	 * (a key for the next network): it is a newer connect's. The number
+	 * moves, once; the join that then finds no BSS leaves the settings in
+	 * place, the ones written before the ask with them, and they go on
+	 * waiting for the next join.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	s2 = e.gen;
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(e.gen == s2 + 1);
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(e.gen == s2 + 1);
+	s = rtw_sec_reset_queued(&e);		/* an older link's: void, as for any connect's writes */
+	CHECK(!rtw_sec_join_dropped(&e));
+	CHECK(e.writes_open);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	/* the next join asked for is theirs, and it is the one that may be dropped */
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(rtw_sec_join_dropped(&e));
+	CHECK(!e.writes_open);
+	/* with no join asked for since the connect began, a setting moves nothing */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	CHECK(!rtw_sec_connect_begin(&e));
+	s2 = e.gen;
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(e.gen == s2);
 	/* a join asked for on a link's own settings (a roam, a join with nothing written) has no connect to end */
 	memset(&e, 0, sizeof(e));
 	rtw_sec_join_issued(&e);
@@ -406,6 +436,44 @@ static void test_fixed(void)
 	CHECK(!rtw_sec_join_asked(&e, 1));
 	rtw_sec_join_issued(&e);
 	CHECK(!rtw_sec_join_dropped(&e));
+
+	/*
+	 * A key written on a live link, then a request that ends the link
+	 * itself for a join (a reassociate, a mode change): said first, the
+	 * reset the end queues is void and the key goes into the join. Not
+	 * said, the reset is due and the join goes out with no key.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	rtw_sec_link_left(&e);
+	s = rtw_sec_reset_queued(&e);
+	CHECK(!rtw_sec_reset_due(&e, s));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(!rtw_sec_join_asked(&e, 1));
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e, 1));
+	s = rtw_sec_reset_queued(&e);
+	CHECK(rtw_sec_reset_due(&e, s));
+
+	/*
+	 * What a join was asked for on (protected or open), and whether the
+	 * settings its scan ends on are less than that.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_join_lesser(&e, 0));	/* nothing asked yet */
+	rtw_sec_join_prot_asked(&e, 1, 0);	/* asked open */
+	CHECK(!rtw_sec_join_lesser(&e, 0));
+	CHECK(!rtw_sec_join_lesser(&e, 1));	/* a key after it: more, not less */
+	rtw_sec_join_prot_asked(&e, 1, 1);	/* asked protected */
+	CHECK(!rtw_sec_join_lesser(&e, 1));	/* the key replaced by another */
+	CHECK(rtw_sec_join_lesser(&e, 0));	/* encryption turned off, or a reset */
+	rtw_sec_join_prot_asked(&e, 0, 0);	/* the driver asks again: it does not lower it */
+	CHECK(rtw_sec_join_lesser(&e, 0));
+	rtw_sec_join_prot_asked(&e, 1, 0);	/* the user asks again: what is asked now */
+	CHECK(!rtw_sec_join_lesser(&e, 0));
+	rtw_sec_join_prot_asked(&e, 0, 1);	/* the driver asks on protected settings: raised */
+	CHECK(rtw_sec_join_lesser(&e, 0));
+	CHECK(!rtw_sec_join_lesser(&e, 1));
 
 	/* the number wraps without losing its meaning */
 	memset(&e, 0, sizeof(e));
@@ -532,6 +600,9 @@ static void test_random(unsigned long rounds)
 				owed = 0;
 				writes = 1;
 				wlive = live;
+				hands++;
+			} else if (ask_hands == hands) {
+				/* the first setting after a join was asked for: a newer connect's */
 				hands++;
 			}
 			break;
