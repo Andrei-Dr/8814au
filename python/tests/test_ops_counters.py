@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""counters.read: ethtool -S of the adapter, labeled from api/counters.json, with the epoch they count from."""
+import errno
+
+import fake
+from rtl8814au import _schema, ops
+from rtl8814au.transport import TransportError
+from rtl8814au.manifest import load
+
+M = load()
+
+
+def call(op, args=None, w=None, **kw):
+    t = fake.FakeTransport(w)
+    return ops.Caller(M, ops.REGISTRY, t).call(op, args or {}, **kw)
+
+
+def valid(env):
+    assert env['ok'] is True, env
+    assert _schema.validate(env['result'], M.methods[env['op']]['result']['schema'], M.schemas) == []
+    return env['result']
+
+
+def test_counters_in_ethtool_order_labeled():
+    env = call('counters.read', {'ifname': 'wlan0'})
+    r = valid(env)
+    assert r['read_from'] == 'wlan0' and r['labeled'] is True
+    assert r['counters'] == [
+        {'name': 'rx_drop_agg_chain', 'value': 1, 'kind': None, 'scope': None, 'unit': None, 'domain': None},
+        {'name': 'rx_skip_crc_err', 'value': 2, 'kind': None, 'scope': None, 'unit': None, 'domain': None},
+        {'name': 'tx_acked', 'value': 3, 'kind': None, 'scope': None, 'unit': None, 'domain': None}]
+    assert r['epoch'] == {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': fake.IFINDEX,
+                          'srcversion': '0123456789ABCDEF0123456', 'rtw_api': M.rtw_api, 'usb_devnum': 3}
+    assert env['warnings'] == []
+
+
+def test_a_monitor_vif_reads_its_adapters_interface():
+    r = valid(call('counters.read', {'ifname': 'mon0'}, w=fake.world(with_vif=True)))
+    assert r['read_from'] == 'wlan0' and r['epoch']['ifindex'] == fake.IFINDEX
+
+
+def test_names_select_and_an_unknown_name_is_not_found():
+    r = valid(call('counters.read', {'ifname': 'wlan0', 'names': ['tx_acked']}))
+    assert [c['name'] for c in r['counters']] == ['tx_acked']
+    env = call('counters.read', {'ifname': 'wlan0', 'names': ['tx_acked', 'rx_nope']})
+    assert env['error']['code'] == 'not_found' and 'rx_nope' in env['error']['message']
+
+
+def test_domain_needs_the_stat_table():
+    env = call('counters.read', {'ifname': 'wlan0', 'domain': 'air'})
+    assert env['error']['code'] == 'unavailable' and 'domain' in env['error']['message']
+
+
+def test_a_counter_the_manifest_does_not_know_is_unlabeled_with_a_warning():
+    w = fake.world()
+    w['ethtool']['names'].append('rx_new_thing')
+    w['ethtool']['values'].append(7)
+    env = call('counters.read', {'ifname': 'wlan0'}, w=w)
+    r = valid(env)
+    assert r['counters'][-1] == {'name': 'rx_new_thing', 'value': 7}
+    assert any('rx_new_thing' in x for x in env['warnings'])
+
+
+def test_a_module_without_rtw_api_gives_unlabeled_counters():
+    r = valid(call('counters.read', {'ifname': 'wlan0'}, w=fake.world(rtw_api=None)))
+    assert r['labeled'] is False and all(set(c) == {'name', 'value'} for c in r['counters'])
+
+
+def test_errors():
+    assert call('counters.read', {'ifname': 'wlan7'})['error']['code'] == 'not_found'
+    assert call('counters.read', {'ifname': 'wlan9'})['error']['code'] == 'not_our_driver'
+
+
+def test_a_domain_the_stat_table_does_not_label_is_refused(monkeypatch):
+    # the domains come from the driver's stat table (api/counters.json), never from the catalog
+    labeled = {'counters': [dict(c, kind='counter', scope='interface', unit='frames', domain='air')
+                            for c in M.counters['counters']]}
+    monkeypatch.setattr(M, 'counters', labeled)
+    env = call('counters.read', {'ifname': 'wlan0', 'domain': 'space'})
+    assert env['error']['code'] == 'invalid_argument' and 'air' in env['error']['hint']
+    assert call('counters.read', {'ifname': 'wlan0', 'domain': 'air'})['ok'] is True
+
+
+def test_no_interface_answering_ethtool_is_not_found():
+    class NoStats(fake.FakeTransport):
+        def ethtool_stats(self, ifname):
+            raise TransportError(errno.EOPNOTSUPP, '%s has no ethtool statistics' % ifname)
+
+    env = ops.Caller(M, ops.REGISTRY, NoStats(fake.world())).call('counters.read', {'ifname': 'wlan0'})
+    assert env['error']['code'] == 'not_found' and 'ethtool' in env['error']['message'], env['error']

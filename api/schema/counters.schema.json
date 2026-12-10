@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/counters.schema.json",
+  "title": "api/counters.json: the ethtool -S names the driver source can build, in ethtool order (generated)",
+  "type": "object",
+  "required": ["source", "count", "counters"],
+  "additionalProperties": false,
+  "properties": {
+    "source": {
+      "description": "names-initializer: names and docs only, kind/scope/unit/domain null; stat-table: all columns.",
+      "enum": ["names-initializer", "stat-table"]
+    },
+    "count": {"type": "integer", "minimum": 1},
+    "vocabulary": {
+      "description": "stat-table only: the words of each column, from the table's legend (#define RTW_STAT_<COLUMN>_<word> 1); the generator refuses a row with any other",
+      "type": "object", "required": ["kind", "scope", "unit", "domain"], "additionalProperties": false,
+      "properties": {"kind": {"type": "array", "items": {"type": "string"}}, "scope": {"type": "array", "items": {"type": "string"}},
+                     "unit": {"type": "array", "items": {"type": "string"}}, "domain": {"type": "array", "items": {"type": "string"}}}
+    },
+    "counters": {"type": "array", "items": {"$ref": "#/definitions/counter"}}
+  },
+  "definitions": {
+    "counter": {
+      "type": "object",
+      "required": ["name", "guard", "kind", "scope", "unit", "domain", "doc"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"},
+        "guard": {"type": "array", "items": {"type": "string"}},
+        "kind": {"type": ["string", "null"], "description": "a word of vocabulary.kind (the stat table's legend)"},
+        "scope": {"type": ["string", "null"], "description": "a word of vocabulary.scope"},
+        "unit": {"type": ["string", "null"], "description": "a word of vocabulary.unit"},
+        "domain": {"type": ["string", "null"], "description": "a word of vocabulary.domain"},
+        "doc": {"type": "string"}
+      }
+    }
+  }
+}

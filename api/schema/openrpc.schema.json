@@ -1,0 +1,140 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/openrpc.schema.json",
+  "title": "api/openrpc.json: the op catalog, OpenRPC 1.3 with the x- fields of this API (hand-written). The subset of OpenRPC this catalog uses, made strict.",
+  "type": "object",
+  "required": ["openrpc", "info", "methods", "components", "x-envelope", "x-error-codes", "x-rtap"],
+  "additionalProperties": false,
+  "properties": {
+    "openrpc": {"type": "string", "pattern": "^1\\.3\\.[0-9]+$"},
+    "info": {
+      "type": "object", "required": ["title", "version"], "additionalProperties": false,
+      "properties": {"title": {"type": "string"}, "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"},
+                     "description": {"type": "string"}}
+    },
+    "x-envelope": {"type": "object", "additionalProperties": {"type": "string"}},
+    "x-gauges": {"type": "object", "additionalProperties": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"},
+                 "description": "the driver's state gauges the ops read, by the role the result gives them (FcsfailActive keys) -> their ethtool name; rule C3 keeps each a counter of api/counters.json or api/pending.json"},
+    "x-regplan": {"type": "object", "additionalProperties": false, "required": ["chplan", "country", "user_hint"],
+                  "properties": {
+                    "chplan": {"type": "object", "additionalProperties": false, "required": ["counter"],
+                               "properties": {"counter": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"}}},
+                    "country": {"type": "object", "additionalProperties": false, "required": ["counter"],
+                                "properties": {"counter": {"type": "string", "pattern": "^[a-z0-9_]{1,31}$"}}},
+                    "user_hint": {"type": "object", "additionalProperties": false, "required": ["param"],
+                                  "properties": {"param": {"type": "string", "pattern": "^[a-z0-9_]{1,63}$"}}}},
+                  "description": "the names reg.get and reg.set read the driver's channel plan under: its ethtool rows (the plan id in force, the country it was chosen by) and the module parameter that lets a user's country select the plan; rule C3 keeps each in api/counters.json, api/params.json or api/pending.json"},
+    "x-rtap": {"type": "object", "additionalProperties": {"type": "string"},
+               "description": "Rtap key -> the api/radiotap.json RX field it is read from (header, per_chain for the per-chain words)"},
+    "x-error-codes": {
+      "type": "object", "additionalProperties": false,
+      "required": ["not_found", "not_our_driver", "permission", "unsupported", "invalid_argument", "busy", "no_device",
+                   "timeout", "drift", "kernel", "wrong_state", "unavailable"],
+      "properties": {
+        "not_found": {"$ref": "#/definitions/errorCode"}, "not_our_driver": {"$ref": "#/definitions/errorCode"}, "permission": {"$ref": "#/definitions/errorCode"},
+        "unsupported": {"$ref": "#/definitions/errorCode"}, "invalid_argument": {"$ref": "#/definitions/errorCode"}, "busy": {"$ref": "#/definitions/errorCode"},
+        "no_device": {"$ref": "#/definitions/errorCode"}, "timeout": {"$ref": "#/definitions/errorCode"}, "drift": {"$ref": "#/definitions/errorCode"},
+        "kernel": {"$ref": "#/definitions/errorCode"}, "wrong_state": {"$ref": "#/definitions/errorCode"},
+        "unavailable": {"$ref": "#/definitions/errorCode"}
+      }
+    },
+    "methods": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/method"}},
+    "components": {
+      "type": "object", "required": ["schemas"], "additionalProperties": false,
+      "properties": {"schemas": {"type": "object", "additionalProperties": {"type": "object"}}}
+    }
+  },
+  "definitions": {
+    "errorCode": {
+      "type": "object", "required": ["meaning", "hint", "retryable"], "additionalProperties": false,
+      "properties": {"meaning": {"type": "string"}, "hint": {"type": "string"}, "retryable": {"type": "boolean"}}
+    },
+    "method": {
+      "type": "object",
+      "required": ["name", "summary", "params", "result", "errors", "x-transport", "x-privilege", "x-safety",
+                   "x-idempotent", "x-requires", "x-since", "x-conformance"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"},
+        "summary": {"type": "string"},
+        "description": {"type": "string"},
+        "params": {"type": "array", "items": {"$ref": "#/definitions/param"}},
+        "result": {
+          "type": "object", "required": ["name", "schema"], "additionalProperties": false,
+          "properties": {"name": {"type": "string"}, "schema": {"type": "object"}}
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["code", "message"], "additionalProperties": false,
+            "properties": {"code": {"type": "integer", "minimum": 1, "maximum": 12},
+                           "message": {"enum": ["not_found", "not_our_driver", "permission", "unsupported",
+                                                "invalid_argument", "busy", "no_device", "timeout", "drift", "kernel",
+                                                "wrong_state", "unavailable"]}}
+          }
+        },
+        "x-transport": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["kind"],
+            "properties": {"kind": {"enum": ["nl80211", "rtnetlink", "ethtool", "sysfs", "procfs", "packet", "local"]},
+                           "cmd": {"type": "string", "pattern": "^NL80211_CMD_[A-Z0-9_]+$"},
+                           "attrs": {"type": "array", "items": {"type": "string"}},
+                           "paths": {"type": "array", "items": {"type": "string"}},
+                           "requests": {"type": "array", "items": {"type": "string"}}}
+          }
+        },
+        "x-privilege": {"enum": ["none", "CAP_NET_ADMIN", "CAP_NET_RAW", "root"]},
+        "x-safety": {"enum": ["read", "reversible", "disruptive", "transmit", "persistent"]},
+        "x-idempotent": {"type": "boolean"},
+        "x-requires": {"type": "array", "items": {"type": "object"}},
+        "x-preconditions": {
+          "description": "live state the call checks before sending anything (x-requires is a capability of the module); a miss is wrong_state, and fixed_by names the op that changes the state. iface_type: the interface's type; up_ifaces monitors_only: at least one interface of the adapter is up and every up one is a monitor (cfg80211's rule for a monitor channel); link up: the interface itself is up. Exactly one of the three per entry (rule C3).",
+          "type": "array",
+          "items": {"type": "object", "required": ["fixed_by"], "additionalProperties": false,
+                    "properties": {"iface_type": {"type": "string", "pattern": "^[a-z_]+$"},
+                                   "up_ifaces": {"enum": ["monitors_only"]},
+                                   "link": {"enum": ["up"]},
+                                   "fixed_by": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"}}}
+        },
+        "x-previous": {
+          "description": "a write op's `previous` (the state it replaced), as a JSON Schema; every write op has one (rule C3)",
+          "type": "object"
+        },
+        "x-effects": {
+          "description": "what the op changes besides the radio and the kernel: file = it creates the file its path param names. A dry run of such an op answers what it would write and runs nothing",
+          "type": "array", "minItems": 1, "items": {"enum": ["file"]}
+        },
+        "x-params-any-of": {
+          "description": "groups of optional params: a call gives at least one param of each group, else invalid_argument with nothing sent",
+          "type": "array", "minItems": 1,
+          "items": {"type": "array", "minItems": 2, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}
+        },
+        "x-since": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$"},
+        "x-conformance": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+        "examples": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/example"}}
+      }
+    },
+    "example": {
+      "description": "an OpenRPC example pairing: the params of one call and the result it returns, or (x-error) the refusal it gets",
+      "type": "object", "required": ["name", "params"], "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"}, "summary": {"type": "string"}, "description": {"type": "string"},
+        "params": {
+          "type": "array",
+          "items": {"type": "object", "required": ["name", "value"], "additionalProperties": false,
+                    "properties": {"name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "value": {}}}
+        },
+        "result": {"type": "object", "required": ["name", "value"], "additionalProperties": false,
+                   "properties": {"name": {"type": "string"}, "value": {}}},
+        "x-error": {"type": "object", "required": ["code", "hint"], "additionalProperties": false,
+                    "properties": {"code": {"type": "string"}, "hint": {"type": "string"}}}
+      }
+    },
+    "param": {
+      "type": "object", "required": ["name", "required", "schema"], "additionalProperties": false,
+      "properties": {"name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "required": {"type": "boolean"},
+                     "schema": {"type": "object"}, "description": {"type": "string"}}
+    }
+  }
+}

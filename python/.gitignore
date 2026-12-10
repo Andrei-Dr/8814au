@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+.venv*/
+__pycache__/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+src/rtl8814au/_capture/_fast*.so

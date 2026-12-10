@@ -1,0 +1,19 @@
+{
+ "error": {
+  "errno": 22,
+  "errno_name": "EINVAL",
+  "extack": {
+   "msg": null,
+   "offset": null
+  }
+ },
+ "fixture": "refuse_set_interface_flags_station",
+ "kernel": "6.1",
+ "replies": [],
+ "request": {
+  "attrs": "08000300f00000000800170004000100",
+  "cmd": "NL80211_CMD_SET_INTERFACE",
+  "dump": false
+ },
+ "source": "recorded"
+}

@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/id.schema.json",
+  "title": "api/id.json: the API id of this manifest, as include/rtw_api_id.h compiles it into the module (generated)",
+  "type": "object",
+  "required": ["rtw_api", "major", "minor", "hash"],
+  "additionalProperties": false,
+  "properties": {
+    "rtw_api": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\+[0-9a-f]{12}$"},
+    "major": {"type": "integer", "minimum": 0},
+    "minor": {"type": "integer", "minimum": 0},
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{12}$"}
+  }
+}

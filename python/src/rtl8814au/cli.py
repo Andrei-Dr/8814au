@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The JSON command line: python -m rtl8814au (or rtl8814au) over call().
+
+  rtl8814au <op> [--args JSON | --<param> VALUE ...] [--dry-run] [--timeout-ms N] [--no-strict]
+                 [--allow CLASS ...]
+  rtl8814au ops [--available] [--safety CLASS]
+  rtl8814au describe <op>
+  rtl8814au tools --format anthropic|openai|mcp [--safety CLASS]
+  rtl8814au --version
+
+stdout is always one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
+error (the envelope says which); 2: usage (an error envelope with code invalid_argument).
+"""
+import json
+import sys
+
+from . import __url__, __version__, export, manifest
+from .errors import Rtl8814auError
+from .ops import DEFAULT_TIMEOUT_MS, error_envelope
+
+
+class Usage(Exception):
+    pass
+
+
+def _emit(out, doc):
+    out.write(json.dumps(doc, sort_keys=True) + '\n')
+
+
+def _caller():
+    from . import default_caller
+    return default_caller()
+
+
+def _schema_of(m, schema):
+    return export.inline(schema, m.schemas)
+
+
+def _value(m, name, schema, text):
+    s = _schema_of(m, schema)
+    if s.get('type') == 'array':
+        return [_value(m, name, s.get('items', {}), x) for x in text.split(',') if x != '']
+    t = s.get('type')
+    if t == 'boolean' or (t is None and s.get('enum') and all(isinstance(e, bool) for e in s['enum'])):
+        if text not in ('true', 'false'):
+            raise Usage('--%s takes true or false, not %r' % (name, text))
+        return text == 'true'
+    if t == 'integer' or (t is None and s.get('enum') and all(isinstance(e, int) for e in s['enum'])):
+        try:
+            return int(text)
+        except ValueError:
+            raise Usage('--%s takes an integer, not %r' % (name, text))
+    return text
+
+
+def _op_args(m, method, argv):
+    opts = {'dry_run': False, 'strict': True, 'timeout_ms': DEFAULT_TIMEOUT_MS, 'allow': []}
+    params = dict((p['name'], p) for p in method['params'])
+    args, flags, i = None, {}, 0
+    while i < len(argv):
+        a = argv[i]
+        if a == '--dry-run':
+            opts['dry_run'] = True
+        elif a == '--no-strict':
+            opts['strict'] = False
+        elif a in ('--timeout-ms', '--allow', '--args') or (a.startswith('--') and a[2:].replace('-', '_') in params):
+            if i + 1 >= len(argv):
+                raise Usage('%s needs a value' % a)
+            v = argv[i + 1]
+            i += 1
+            if a == '--timeout-ms':
+                try:
+                    opts['timeout_ms'] = int(v)
+                except ValueError:
+                    raise Usage('--timeout-ms takes an integer')
+            elif a == '--allow':
+                opts['allow'].append(v)
+            elif a == '--args':
+                try:
+                    args = json.loads(v)
+                except ValueError as e:
+                    raise Usage('--args is not JSON: %s' % e)
+                if not isinstance(args, dict):
+                    raise Usage('--args must be a JSON object')
+            else:
+                name = a[2:].replace('-', '_')
+                val = _value(m, name, params[name]['schema'], v)
+                if isinstance(val, list) and name in flags:
+                    flags[name] = flags[name] + val
+                else:
+                    flags[name] = val
+        else:
+            raise Usage('%s: no such option or parameter of %s (describe %s lists them)'
+                        % (a, method['name'], method['name']))
+        i += 1
+    if args is not None and flags:
+        raise Usage('give the parameters either as --args JSON or as flags, not both')
+    return (args if args is not None else flags), opts
+
+
+def main(argv=None, caller=None, stdout=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    out = stdout or sys.stdout
+    try:
+        caller = caller or _caller()
+        m = caller.m
+        if not argv:
+            raise Usage('an op, or one of: ops, describe, tools, --version')
+        cmd = argv[0]
+        if cmd == '--version':
+            _emit(out, {'package': __version__, 'rtw_api': m.rtw_api, 'url': __url__})
+            return 0
+        if cmd == 'describe':
+            if len(argv) != 2 or argv[1] not in m.methods:
+                raise Usage('describe takes one op of the catalog')
+            _emit(out, export.inline(m.methods[argv[1]], m.schemas))
+            return 0
+        if cmd == 'tools':
+            fmt, safety, rest = None, None, argv[1:]
+            while rest:
+                if rest[0] == '--format' and len(rest) > 1:
+                    fmt, rest = rest[1], rest[2:]
+                elif rest[0] == '--safety' and len(rest) > 1:
+                    safety, rest = rest[1], rest[2:]
+                else:
+                    raise Usage('tools takes --format anthropic|openai|mcp [--safety CLASS]')
+            if fmt not in export.FORMATS:
+                raise Usage('tools --format: one of %s' % ', '.join(export.FORMATS))
+            try:
+                tools = export.tools(m, fmt, safety)
+            except ValueError as e:  # export.tools checks its arguments (a safety class the catalog names)
+                raise Usage('tools --%s' % e)
+            _emit(out, tools)
+            return 0
+        if cmd == 'ops':
+            args, rest = {}, argv[1:]
+            while rest:
+                if rest[0] == '--available':
+                    args['available_only'], rest = True, rest[1:]
+                elif rest[0] == '--safety' and len(rest) > 1:
+                    args['safety'], rest = rest[1], rest[2:]
+                else:
+                    raise Usage('ops takes [--available] [--safety CLASS]')
+            env = caller.call('ops.list', args)
+            _emit(out, env)
+            return 0 if env['ok'] else 1
+        if cmd not in m.methods:
+            raise Usage('%s is not an op of the catalog (ops lists them)' % cmd)
+        args, opts = _op_args(m, m.methods[cmd], argv[1:])
+        env = caller.call(cmd, args, **opts)
+        _emit(out, env)
+        return 0 if env['ok'] else 1
+    except Usage as e:
+        # still an Envelope (invalid_argument, nothing sent); exit 2 tells a usage error from an op's
+        _emit(out, error_envelope(manifest.load(), argv[0] if argv else '', Rtl8814auError(
+            'invalid_argument', str(e), hint='python -m rtl8814au describe <op> shows an op\'s parameters; '
+                                            'python -m rtl8814au ops lists the ops')))
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

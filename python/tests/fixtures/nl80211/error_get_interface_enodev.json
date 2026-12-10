@@ -1,0 +1,19 @@
+{
+ "error": {
+  "errno": 19,
+  "errno_name": "ENODEV",
+  "extack": {
+   "msg": null,
+   "offset": null
+  }
+ },
+ "fixture": "error_get_interface_enodev",
+ "kernel": "6.1",
+ "replies": [],
+ "request": {
+  "attrs": "08000300f0ffff7f",
+  "cmd": "NL80211_CMD_GET_INTERFACE",
+  "dump": false
+ },
+ "source": "recorded"
+}

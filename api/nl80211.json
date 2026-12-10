@@ -1,0 +1,931 @@
+{
+  "ops": [
+    {
+      "member": "change_virtual_intf",
+      "function": "cfg80211_rtw_change_iface",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "add_key",
+      "function": "RTW_OP_ADD_KEY",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "get_key",
+      "function": "RTW_OP_GET_KEY",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "del_key",
+      "function": "RTW_OP_DEL_KEY",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "set_default_key",
+      "function": "cfg80211_rtw_set_default_key",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "set_default_mgmt_key",
+      "function": "RTW_OP_SET_DEFAULT_MGMT_KEY",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 30))"]
+    },
+    {
+      "member": "set_rekey_data",
+      "function": "cfg80211_rtw_set_rekey_data",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_GTK_OL) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 1, 0))"
+      ]
+    },
+    {
+      "member": "get_station",
+      "function": "RTW_OP_GET_STATION",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "scan",
+      "function": "cfg80211_rtw_scan",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "set_wiphy_params",
+      "function": "cfg80211_rtw_set_wiphy_params",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "connect",
+      "function": "cfg80211_rtw_connect",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "disconnect",
+      "function": "cfg80211_rtw_disconnect",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "join_ibss",
+      "function": "cfg80211_rtw_join_ibss",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "leave_ibss",
+      "function": "cfg80211_rtw_leave_ibss",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "set_tx_power",
+      "function": "cfg80211_rtw_set_txpower",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "get_tx_power",
+      "function": "cfg80211_rtw_get_txpower",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "set_power_mgmt",
+      "function": "cfg80211_rtw_set_power_mgmt",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "set_pmksa",
+      "function": "cfg80211_rtw_set_pmksa",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "del_pmksa",
+      "function": "cfg80211_rtw_del_pmksa",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "flush_pmksa",
+      "function": "cfg80211_rtw_flush_pmksa",
+      "guard": ["CONFIG_IOCTL_CFG80211"]
+    },
+    {
+      "member": "add_virtual_intf",
+      "function": "cfg80211_rtw_add_virtual_intf",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+    },
+    {
+      "member": "del_virtual_intf",
+      "function": "cfg80211_rtw_del_virtual_intf",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+    },
+    {
+      "member": "add_beacon",
+      "function": "cfg80211_rtw_add_beacon",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_AP_MODE",
+        "(LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE)"
+      ]
+    },
+    {
+      "member": "set_beacon",
+      "function": "cfg80211_rtw_set_beacon",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_AP_MODE",
+        "(LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE)"
+      ]
+    },
+    {
+      "member": "del_beacon",
+      "function": "cfg80211_rtw_del_beacon",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_AP_MODE",
+        "(LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE)"
+      ]
+    },
+    {
+      "member": "start_ap",
+      "function": "cfg80211_rtw_start_ap",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_AP_MODE",
+        "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))"
+      ]
+    },
+    {
+      "member": "change_beacon",
+      "function": "cfg80211_rtw_change_beacon",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_AP_MODE",
+        "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))"
+      ]
+    },
+    {
+      "member": "stop_ap",
+      "function": "cfg80211_rtw_stop_ap",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_AP_MODE",
+        "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))"
+      ]
+    },
+    {
+      "member": "set_mac_acl",
+      "function": "cfg80211_rtw_set_mac_acl",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_AP_MODE",
+        "CONFIG_RTW_MACADDR_ACL && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))"
+      ]
+    },
+    {
+      "member": "add_station",
+      "function": "RTW_OP_ADD_STATION",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+    },
+    {
+      "member": "del_station",
+      "function": "RTW_OP_DEL_STATION",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+    },
+    {
+      "member": "change_station",
+      "function": "RTW_OP_CHANGE_STATION",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+    },
+    {
+      "member": "dump_station",
+      "function": "RTW_OP_DUMP_STATION",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+    },
+    {
+      "member": "change_bss",
+      "function": "cfg80211_rtw_change_bss",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+    },
+    {
+      "member": "set_txq_params",
+      "function": "cfg80211_rtw_set_txq_params",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))"]
+    },
+    {
+      "member": "set_channel",
+      "function": "cfg80211_rtw_set_channel",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "(LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0))"]
+    },
+    {
+      "member": "get_mesh_config",
+      "function": "cfg80211_rtw_get_mesh_config",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "update_mesh_config",
+      "function": "cfg80211_rtw_update_mesh_config",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "join_mesh",
+      "function": "cfg80211_rtw_join_mesh",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "leave_mesh",
+      "function": "cfg80211_rtw_leave_mesh",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "add_mpath",
+      "function": "cfg80211_rtw_add_mpath",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "del_mpath",
+      "function": "cfg80211_rtw_del_mpath",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "change_mpath",
+      "function": "cfg80211_rtw_change_mpath",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "get_mpath",
+      "function": "cfg80211_rtw_get_mpath",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "dump_mpath",
+      "function": "cfg80211_rtw_dump_mpath",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))"
+      ]
+    },
+    {
+      "member": "get_mpp",
+      "function": "cfg80211_rtw_get_mpp",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))"
+      ]
+    },
+    {
+      "member": "dump_mpp",
+      "function": "cfg80211_rtw_dump_mpp",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_MESH) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38))",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))"
+      ]
+    },
+    {
+      "member": "set_monitor_channel",
+      "function": "cfg80211_rtw_set_monitor_channel",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))"]
+    },
+    {
+      "member": "get_channel",
+      "function": "cfg80211_rtw_get_channel",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))"]
+    },
+    {
+      "member": "remain_on_channel",
+      "function": "cfg80211_rtw_remain_on_channel",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_P2P"]
+    },
+    {
+      "member": "cancel_remain_on_channel",
+      "function": "cfg80211_rtw_cancel_remain_on_channel",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_P2P"]
+    },
+    {
+      "member": "start_p2p_device",
+      "function": "cfg80211_rtw_start_p2p_device",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_P2P", "defined(RTW_DEDICATED_P2P_DEVICE)"]
+    },
+    {
+      "member": "stop_p2p_device",
+      "function": "cfg80211_rtw_stop_p2p_device",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_P2P", "defined(RTW_DEDICATED_P2P_DEVICE)"]
+    },
+    {
+      "member": "update_ft_ies",
+      "function": "cfg80211_rtw_update_ft_ies",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_RTW_80211R"]
+    },
+    {
+      "member": "mgmt_tx",
+      "function": "cfg80211_rtw_mgmt_tx",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)"
+      ]
+    },
+    {
+      "member": "update_mgmt_frame_registrations",
+      "function": "cfg80211_rtw_update_mgmt_frame_register",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)",
+        "RTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS"
+      ]
+    },
+    {
+      "member": "mgmt_frame_register",
+      "function": "cfg80211_rtw_mgmt_frame_register",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)",
+        "!(RTW_HAS_UPDATE_MGMT_FRAME_REGISTRATIONS)"
+      ]
+    },
+    {
+      "member": "action",
+      "function": "cfg80211_rtw_mgmt_tx",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 34) && LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 35))"
+      ]
+    },
+    {
+      "member": "tdls_mgmt",
+      "function": "cfg80211_rtw_tdls_mgmt",
+      "guard": ["CONFIG_IOCTL_CFG80211", "defined(CONFIG_TDLS) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 2, 0))"]
+    },
+    {
+      "member": "tdls_oper",
+      "function": "cfg80211_rtw_tdls_oper",
+      "guard": ["CONFIG_IOCTL_CFG80211", "defined(CONFIG_TDLS) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 2, 0))"]
+    },
+    {
+      "member": "sched_scan_start",
+      "function": "cfg80211_rtw_sched_scan_start",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_PNO_SUPPORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))"
+      ]
+    },
+    {
+      "member": "sched_scan_stop",
+      "function": "cfg80211_rtw_sched_scan_stop",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_PNO_SUPPORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))"
+      ]
+    },
+    {
+      "member": "suspend",
+      "function": "cfg80211_rtw_suspend",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_PNO_SUPPORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))"
+      ]
+    },
+    {
+      "member": "resume",
+      "function": "cfg80211_rtw_resume",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_PNO_SUPPORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))"
+      ]
+    },
+    {
+      "member": "rfkill_poll",
+      "function": "cfg80211_rtw_rfkill_poll",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_RFKILL_POLL"]
+    },
+    {
+      "member": "dump_survey",
+      "function": "rtw_hostapd_acs_dump_survey",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_RTW_HOSTAPD_ACS) && (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 33))"
+      ]
+    },
+    {
+      "member": "external_auth",
+      "function": "cfg80211_rtw_external_auth",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(KERNEL_VERSION(4, 17, 0) <= LINUX_VERSION_CODE)"]
+    }
+  ],
+  "interface_modes": [
+    {
+      "name": "NL80211_IFTYPE_STATION",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_IFTYPE_ADHOC",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_IFTYPE_AP",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_IFTYPE_MONITOR",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "CONFIG_WIFI_MONITOR"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_IFTYPE_P2P_CLIENT",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))"
+      ],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_IFTYPE_P2P_GO",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))"
+      ],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_IFTYPE_P2P_DEVICE",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))",
+        "defined(RTW_DEDICATED_P2P_DEVICE)"
+      ],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_IFTYPE_MESH_POINT",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_RTW_MESH"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_IFTYPE_P2P_GO",
+      "guard": ["CONFIG_IOCTL_CFG80211", "defined(CONFIG_ANDROID) && !defined(RTW_SINGLE_WIPHY)"],
+      "op": "clear",
+      "runtime": "if (is_primary_adapter(adapter))"
+    },
+    {
+      "name": "NL80211_IFTYPE_P2P_CLIENT",
+      "guard": ["CONFIG_IOCTL_CFG80211", "defined(CONFIG_ANDROID) && !defined(RTW_SINGLE_WIPHY)"],
+      "op": "clear",
+      "runtime": "if (is_primary_adapter(adapter))"
+    }
+  ],
+  "software_iftypes": [
+    {
+      "name": "NL80211_IFTYPE_MONITOR",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))", "CONFIG_WIFI_MONITOR"],
+      "op": "set",
+      "runtime": null
+    }
+  ],
+  "wiphy_flags": [
+    {
+      "name": "WIPHY_FLAG_SUPPORTS_SEPARATE_DEFAULT_KEYS",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38) && LINUX_VERSION_CODE < KERNEL_VERSION(3, 0, 0))"
+      ],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "WIPHY_FLAG_HAS_REMAIN_ON_CHANNEL",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 3, 0))"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "WIPHY_FLAG_HAVE_AP_SME",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 3, 0))"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "WIPHY_FLAG_SUPPORTS_SCHED_SCAN",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_PM) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))"
+      ],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "WIPHY_FLAG_SUPPORTS_TDLS",
+      "guard": ["CONFIG_IOCTL_CFG80211", "defined(CONFIG_TDLS) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 2, 0))"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "WIPHY_FLAG_TDLS_EXTERNAL_SETUP",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_TDLS) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 2, 0))",
+        "!CONFIG_TDLS_DRIVER_SETUP"
+      ],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_ATTR_HT_CAPABILITY",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_TDLS) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 2, 0))",
+        "!CONFIG_TDLS_DRIVER_SETUP"
+      ],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "WIPHY_FLAG_PS_ON_BY_DEFAULT",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "op": "set",
+      "runtime": "if (regsty->power_mgnt != PS_MODE_ACTIVE)"
+    },
+    {
+      "name": "WIPHY_FLAG_PS_ON_BY_DEFAULT",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "op": "clear",
+      "runtime": "else"
+    },
+    {
+      "name": "WIPHY_FLAG_NETNS_OK",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_NET_NS"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "WIPHY_FLAG_IBSS_RSN",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_RTW_MESH", "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37))"],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "WIPHY_FLAG_MESH_AUTH",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_RTW_MESH", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))"],
+      "op": "set",
+      "runtime": null
+    }
+  ],
+  "features": [
+    {
+      "name": "NL80211_FEATURE_USERSPACE_MPM",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_RTW_MESH",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 3, 0))",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0))"
+      ],
+      "op": "set",
+      "runtime": null
+    },
+    {
+      "name": "NL80211_FEATURE_SAE",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(KERNEL_VERSION(3, 8, 0) <= LINUX_VERSION_CODE)"],
+      "op": "set",
+      "runtime": null
+    }
+  ],
+  "ext_features": [],
+  "ciphers": [
+    {
+      "name": "WLAN_CIPHER_SUITE_WEP40",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "selector": null
+    },
+    {
+      "name": "WLAN_CIPHER_SUITE_WEP104",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "selector": null
+    },
+    {
+      "name": "WLAN_CIPHER_SUITE_TKIP",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "selector": null
+    },
+    {
+      "name": "WLAN_CIPHER_SUITE_CCMP",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "selector": null
+    },
+    {
+      "name": "WLAN_CIPHER_SUITE_SMS4",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_WAPI_SUPPORT"],
+      "selector": "00-14-72:1"
+    },
+    {
+      "name": "WLAN_CIPHER_SUITE_AES_CMAC",
+      "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_IEEE80211W"],
+      "selector": null
+    }
+  ],
+  "limits": [
+    {
+      "field": "max_scan_ssids",
+      "value": "RTW_SSID_SCAN_AMOUNT",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "runtime": null
+    },
+    {
+      "field": "max_scan_ie_len",
+      "value": "RTW_SCAN_IE_LEN_MAX",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "runtime": null
+    },
+    {
+      "field": "max_num_pmkids",
+      "value": "RTW_MAX_NUM_PMKIDS",
+      "guard": ["CONFIG_IOCTL_CFG80211"],
+      "runtime": null
+    },
+    {
+      "field": "max_acl_mac_addrs",
+      "value": "NUM_ACL",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "CONFIG_RTW_MACADDR_ACL && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))"
+      ],
+      "runtime": null
+    },
+    {
+      "field": "max_remain_on_channel_duration",
+      "value": "RTW_MAX_REMAIN_ON_CHANNEL_DURATION",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38)) || defined(COMPAT_KERNEL_RELEASE)"
+      ],
+      "runtime": null
+    },
+    {
+      "field": "max_sched_scan_ssids",
+      "value": "MAX_PNO_LIST_COUNT",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_PM) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))",
+        "CONFIG_PNO_SUPPORT"
+      ],
+      "runtime": null
+    },
+    {
+      "field": "max_match_sets",
+      "value": "MAX_PNO_LIST_COUNT",
+      "guard": [
+        "CONFIG_IOCTL_CFG80211",
+        "defined(CONFIG_PM) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0) && LINUX_VERSION_CODE < KERNEL_VERSION(4, 12, 0))",
+        "CONFIG_PNO_SUPPORT",
+        "LINUX_VERSION_CODE >= KERNEL_VERSION(3, 2, 0)"
+      ],
+      "runtime": null
+    }
+  ],
+  "monitor_vif": {
+    "max_per_adapter": 1,
+    "refusal": "EBUSY",
+    "guard": ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE"]
+  },
+  "monitor_flags_read": [],
+  "events": [
+    {
+      "function": "cfg80211_action_tx_status",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 34) && LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 36))"]
+      ]
+    },
+    {
+      "function": "cfg80211_ch_switch_notify",
+      "sites": 4,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))", "RTW_CH_SWITCH_NOTIFY_ARGS == 4"],
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))", "!(RTW_CH_SWITCH_NOTIFY_ARGS == 4)", "RTW_CH_SWITCH_NOTIFY_ARGS == 3"],
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))", "!(RTW_CH_SWITCH_NOTIFY_ARGS == 4)", "!(RTW_CH_SWITCH_NOTIFY_ARGS == 3)"],
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0)))"]
+      ]
+    },
+    {
+      "function": "cfg80211_ch_switch_started_notify",
+      "sites": 4,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))", "RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 6"],
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))", "!(RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 6)", "RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 5"],
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))", "!(RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 6)", "!(RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 5)", "RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 4"],
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))", "!(RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 6)", "!(RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 5)", "!(RTW_CH_SWITCH_STARTED_NOTIFY_ARGS == 4)"]
+      ]
+    },
+    {
+      "function": "cfg80211_connect_result",
+      "sites": 2,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "!(LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0) || defined(COMPAT_KERNEL_RELEASE))"],
+        []
+      ]
+    },
+    {
+      "function": "cfg80211_connect_timeout",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "RTW_HAS_CFG80211_CONNECT_TIMEOUT"]
+      ]
+    },
+    {
+      "function": "cfg80211_del_sta",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "defined(RTW_USE_CFG80211_STA_EVENT) || defined(COMPAT_KERNEL_RELEASE)"]
+      ]
+    },
+    {
+      "function": "cfg80211_disconnected",
+      "sites": 2,
+      "guards": [
+        ["(LINUX_VERSION_CODE < KERNEL_VERSION(4, 2, 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(4, 2, 0)))"]
+      ]
+    },
+    {
+      "function": "cfg80211_external_auth_request",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "(KERNEL_VERSION(4, 17, 0) <= LINUX_VERSION_CODE)"]
+      ]
+    },
+    {
+      "function": "cfg80211_ft_event",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_RTW_80211R", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0))"]
+      ]
+    },
+    {
+      "function": "cfg80211_ibss_joined",
+      "sites": 2,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0))"],
+        ["CONFIG_IOCTL_CFG80211", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(3, 15, 0)))"]
+      ]
+    },
+    {
+      "function": "cfg80211_inform_bss",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "!(1)"]
+      ]
+    },
+    {
+      "function": "cfg80211_inform_bss_frame",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "1"]
+      ]
+    },
+    {
+      "function": "cfg80211_mgmt_tx_status",
+      "sites": 2,
+      "guards": [
+        ["(LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)))"]
+      ]
+    },
+    {
+      "function": "cfg80211_michael_mic_failure",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211"]
+      ]
+    },
+    {
+      "function": "cfg80211_new_sta",
+      "sites": 2,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "defined(RTW_USE_CFG80211_STA_EVENT) || defined(COMPAT_KERNEL_RELEASE)"],
+        ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "CONFIG_RTW_MESH"]
+      ]
+    },
+    {
+      "function": "cfg80211_notify_new_peer_candidate",
+      "sites": 1,
+      "guards": [
+        ["(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))"]
+      ]
+    },
+    {
+      "function": "cfg80211_ready_on_channel",
+      "sites": 3,
+      "guards": [
+        ["(LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)))", "(LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)))", "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 0)))"]
+      ]
+    },
+    {
+      "function": "cfg80211_remain_on_channel_expired",
+      "sites": 3,
+      "guards": [
+        ["(LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)))", "(LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)))", "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 8, 0)))"]
+      ]
+    },
+    {
+      "function": "cfg80211_roamed",
+      "sites": 2,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)"],
+        ["CONFIG_IOCTL_CFG80211", "!(LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0))"]
+      ]
+    },
+    {
+      "function": "cfg80211_rx_action",
+      "sites": 7,
+      "guards": [
+        ["CONFIG_RTW_MESH", "!(defined(CONFIG_RTW_MESH_STA_DEL_DISASOC))", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))"],
+        ["CONFIG_IOCTL_CFG80211", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,37)) || defined(COMPAT_KERNEL_RELEASE))"],
+        ["CONFIG_IOCTL_CFG80211", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))"],
+        ["CONFIG_IOCTL_CFG80211", "CONFIG_RTW_80211K", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))"]
+      ]
+    },
+    {
+      "function": "cfg80211_rx_mgmt",
+      "sites": 5,
+      "guards": [
+        ["(LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE)"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))", "(LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))", "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)))", "(LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))", "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)))", "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0)))", "(LINUX_VERSION_CODE < KERNEL_VERSION(3 , 18 , 0))"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))", "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0)))", "!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0)))", "!((LINUX_VERSION_CODE < KERNEL_VERSION(3 , 18 , 0)))"]
+      ]
+    },
+    {
+      "function": "cfg80211_scan_done",
+      "sites": 4,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "(KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)"],
+        ["CONFIG_IOCTL_CFG80211", "!((KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE))"]
+      ]
+    },
+    {
+      "function": "cfg80211_sched_scan_results",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "defined(CONFIG_PNO_SUPPORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 0, 0))"]
+      ]
+    },
+    {
+      "function": "cfg80211_send_disassoc",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "!(defined(RTW_USE_CFG80211_STA_EVENT) || defined(COMPAT_KERNEL_RELEASE))", "!COMPAT_KERNEL_RELEASE", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) && !defined(CONFIG_CFG80211_FORCE_COMPATIBLE_2_6_37_UNDER))"]
+      ]
+    },
+    {
+      "function": "cfg80211_send_rx_assoc",
+      "sites": 4,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "CONFIG_AP_MODE", "!(defined(RTW_USE_CFG80211_STA_EVENT) || defined(COMPAT_KERNEL_RELEASE))", "!COMPAT_KERNEL_RELEASE", "!((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) && !defined(CONFIG_CFG80211_FORCE_COMPATIBLE_2_6_37_UNDER))"],
+        ["(LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE)"],
+        ["!((LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) && !defined(COMPAT_KERNEL_RELEASE))"]
+      ]
+    },
+    {
+      "function": "cfg80211_vendor_event",
+      "sites": 2,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(RTW_VENDOR_EXT_SUPPORT)", "DBG_MEM_ALLOC"],
+        ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)) || defined(RTW_VENDOR_EXT_SUPPORT)", "!DBG_MEM_ALLOC"]
+      ]
+    }
+  ]
+}

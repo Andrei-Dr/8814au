@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""tests/owed.json: the answers the fake still models, each with what to record. The list may only shrink."""
+import json
+import os
+
+import pytest
+
+import fake
+from rtl8814au import ops
+from rtl8814au.manifest import load
+
+M = load()
+HERE = os.path.dirname(os.path.abspath(__file__))
+# The modeled answers as of the first recordings. An id leaves this set when its recording lands; one is never
+# added here without a review saying why no recording can cover it.
+# (write_ack and files_links_stats were split into one id per modeled answer)
+# get_interface_by_ifindex, get_interface_station, get_interface_vif and new_interface_ebusy left with the second
+# recording session, which records each of them.
+# packet_ring came with monitor.sample reaching its packet socket through the transport: the conformance cases run
+# the op over the fake, and no capture is recorded yet. Its model is the capture engine's own test kernel (the
+# uAPI's ring rules) hearing nothing, so no frame is invented; the recording is owed to the recorder's owner.
+PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_channel', 'wiphy_variant',
+          'foreign_wiphy', 'write_ack_set_interface', 'write_ack_set_channel', 'write_ack_new_interface',
+          'write_ack_del_interface', 'write_eperm', 'files', 'link_state', 'ethtool_values', 'fcsfail_gauges',
+          'packet_ring',
+          # the regulatory ops (reg.get, reg.set): no GET_REG recording yet; the recorder is asked for one
+          'get_reg', 'req_set_reg',
+          # iface.set_txpower: a write; recorded only by its conformance case, which needs a module with rtw_api
+          'set_wiphy_txpower',
+          # params.set: a sysfs write; recorded only by its conformance case, which needs a module with rtw_api
+          'sysfs_param_write',
+          # reg.get, reg.set: the channel plan rows of a module with the driver's user-hint change (not on the recorded
+          # module); recorded by the reg.set conformance case on such a module
+          'reg_plan_rows',
+          # added in review: the second session's interface reply carries no TX power level, so the set_txpower tests
+          # model a driver that knows a base power (fake.MODELED_BASE_MBM) until a reply carrying one is recorded
+          'base_tx_power',
+          # added in review: no two adapters of this driver were ever present to record, so the ops that choose an
+          # adapter are tested over a second one derived from the recorded one (fake.with_second_adapter)
+          'second_adapter',
+          # added in review: a recording keeps no channel's flags, maximum power or DFS state (they name the region
+          # the recorder ran in, so the scrubber drops them); the tests that need them use fake.synthetic_channels
+          'channel_regulatory'}
+
+
+def owed():
+    with open(os.path.join(HERE, 'owed.json'), encoding='utf-8') as f:
+        return json.load(f)['owed']
+
+
+def test_the_list_only_shrinks():
+    ids = [x['id'] for x in owed()]
+    assert len(ids) == len(set(ids))
+    assert set(ids) <= PINNED, set(ids) - PINNED
+
+
+def test_each_entry_says_what_it_models_and_what_to_record():
+    for x in owed():
+        assert sorted(x) == ['id', 'models', 'record'] and x['models'] and x['record'], x
+
+
+def test_an_answer_neither_recorded_nor_owed_fails():
+    with pytest.raises(AssertionError, match='owed.json has no'):
+        fake.FakeTransport().model('get_scan')
+
+
+def test_the_recorded_adapter_reads_with_nothing_modeled_in_nl80211():
+    t = fake.FakeTransport()
+    c = ops.Caller(M, ops.REGISTRY, t)
+    for op, args in (('adapter.list', {}), ('adapter.capabilities', {'adapter': 'phy0'}),
+                     ('iface.list', {'adapter': 'phy0'})):
+        assert c.call(op, args)['ok'] is True, op
+    # the other driver's wiphy is in every dump (foreign_wiphy); the rest came from recordings
+    assert t.modeled <= {'files', 'foreign_wiphy'}, t.modeled
+
+
+def test_a_station_and_the_vif_are_recorded():
+    for w in (fake.world(iftype='station'), fake.world(with_vif=True)):
+        t = fake.FakeTransport(w)
+        assert ops.Caller(M, ops.REGISTRY, t).call('iface.list', {})['ok'] is True
+        assert t.modeled <= {'files', 'foreign_wiphy'}, t.modeled
+
+
+def test_the_modeled_base_power_goes_once_a_reply_carries_one():
+    """Fails closed: when the recorded interface reply carries a TX power level, the base power is no longer
+    modeled and its owed entry must go."""
+    ids = [x['id'] for x in owed()]
+    assert ('base_tx_power' in ids) == (fake.RECORDED_POWER is None)

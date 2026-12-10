@@ -1,0 +1,27 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/nl80211.map.schema.json",
+  "title": "api/nl80211.map.json: cfg80211 op -> nl80211 commands, and the types of the attributes the SDK encodes or decodes (hand-written)",
+  "type": "object",
+  "required": ["ops", "sets"],
+  "additionalProperties": false,
+  "properties": {
+    "$comment": {"type": "string"},
+    "advertised_commands": {"type": "array", "description": "the commands the kernel can list in a split wiphy dump's NL80211_ATTR_SUPPORTED_COMMANDS (nl80211_add_commands_unsplit, a list frozen upstream, then the split-only commands of the nest), as tools/api-manifest/advertised.py reads them from advertised_source: the only commands an x-requires cmd can be proven by at run time", "items": {"type": "string", "pattern": "^NL80211_CMD_[A-Z0-9_]+$"}},
+    "advertised_source": {"type": "object", "description": "the nl80211.c advertised_commands is read from: its path, kernel tag (the tag of api/vendor/nl80211.names.json) and sha256", "required": ["file", "tag", "sha256"], "additionalProperties": false, "properties": {"file": {"const": "net/wireless/nl80211.c"}, "tag": {"type": "string", "pattern": "^v[0-9]+\\.[0-9]+"}, "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}},
+    "ciphers": {"type": "object", "description": "cipher suite name the driver offers -> its IEEE 802.11 suite selector (OUI:type)", "additionalProperties": {"type": "string", "pattern": "^[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}:[0-9]+$"}}, "ops": {
+      "type": "object",
+      "additionalProperties": {"type": "array", "items": {"type": "string", "pattern": "^NL80211_CMD_[A-Z0-9_]+$"}}
+    },
+    "sets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "string",
+          "pattern": "^(u8|u16|u32|u64|s8|s32|flag|string|binary|mac|u32-list|u32-items|(nested|list|indexed|flags|bitmask):[a-z0-9_]+)$"
+        }
+      }
+    }
+  }
+}

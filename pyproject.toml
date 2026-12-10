@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+#
+# The rtl8814au Python SDK, built from the root of the driver repository so that
+#   pip install "git+https://github.com/Andrei-Dr/8814au.git"
+# works with no #subdirectory. Only the SDK is packaged: the source under
+# python/src/rtl8814au and the manifest under api/ (carried as rtl8814au/_api).
+# The driver itself (GPL-2.0, root LICENSE) is never in a wheel or an sdist.
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rtl8814au"
+# the one place the version is written: python/src/rtl8814au/__init__.py (see [tool.hatch.version])
+dynamic = ["version"]
+description = "Low-level control API for the rtl8814au Wi-Fi driver: nl80211, ethtool, sysfs and monitor calls from Python, one manifest shared with the driver"
+readme = "python/README.md"
+# MIT, except api/vendor/ (names extracted from the kernel's ISC-licensed uapi nl80211.h), which keeps ISC
+license = "MIT AND ISC"
+license-files = ["python/LICENSE", "LICENSES/ISC.txt"]
+authors = [{name = "Andrei"}]
+requires-python = ">=3.11"
+dependencies = ["pyroute2>=0.9.1,<0.10"]
+classifiers = [
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Networking",
+]
+
+[project.urls]
+Homepage = "https://github.com/Andrei-Dr/8814au"
+Source = "https://github.com/Andrei-Dr/8814au"
+Issues = "https://github.com/Andrei-Dr/8814au/issues"
+
+[project.scripts]
+rtl8814au = "rtl8814au.cli:main"
+
+[tool.hatch.version]
+path = "python/src/rtl8814au/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["python/src/rtl8814au"]
+# a helper compiled into the source tree (an editable install, a test build) is never packed: a wheel gets the
+# one its own build compiles, or none
+exclude = ["python/src/rtl8814au/_capture/_fast*.so"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"api" = "rtl8814au/_api"
+
+# The optional C helper of the capture engine (python/hatch_build.py says when it is built: RTL8814AU_BUILD_C).
+# With it the wheel is cp311-abi3 for the platform; without, the pure-Python wheel, which is complete.
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "python/hatch_build.py"
+
+# The sdist carries the SDK and its manifest, nothing of the driver; a wheel built from it is the same wheel.
+[tool.hatch.build.targets.sdist]
+only-include = ["pyproject.toml", "api", "python/LICENSE", "LICENSES/ISC.txt", "python/README.md", "python/Makefile", "python/hatch_build.py", "python/src", "python/tests"]
+exclude = ["python/src/rtl8814au/_capture/_fast*.so"]
+
+[tool.pytest.ini_options]
+pythonpath = ["python/src"]
+testpaths = ["python/tests"]
+# pyroute2 0.9 defines ctypes structures newer Pythons warn about; not ours to fix
+filterwarnings = ["ignore::DeprecationWarning:pyroute2.*"]

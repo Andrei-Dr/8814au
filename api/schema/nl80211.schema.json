@@ -1,0 +1,107 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rtl8814au/api/nl80211.schema.json",
+  "title": "api/nl80211.json: what the driver source offers cfg80211, by #if guard (generated)",
+  "type": "object",
+  "required": ["ops", "interface_modes", "software_iftypes", "wiphy_flags", "features", "ext_features", "ciphers",
+               "limits", "monitor_vif", "monitor_flags_read", "events"],
+  "additionalProperties": false,
+  "properties": {
+    "ops": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["member", "function", "guard"],
+        "additionalProperties": false,
+        "properties": {
+          "member": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+          "function": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+          "guard": {"$ref": "#/definitions/guard"}
+        }
+      }
+    },
+    "interface_modes": {"type": "array", "items": {"$ref": "#/definitions/bit"}},
+    "software_iftypes": {"type": "array", "items": {"$ref": "#/definitions/bit"}},
+    "wiphy_flags": {"type": "array", "items": {"$ref": "#/definitions/bit"}},
+    "features": {"type": "array", "items": {"$ref": "#/definitions/bit"}},
+    "ext_features": {"type": "array", "items": {"$ref": "#/definitions/named"}},
+    "ciphers": {"type": "array", "items": {"$ref": "#/definitions/cipher"}},
+    "limits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["field", "value", "guard", "runtime"],
+        "additionalProperties": false,
+        "properties": {
+          "field": {"type": "string", "pattern": "^max_[a-z0-9_]+$"},
+          "value": {"type": "string"},
+          "guard": {"$ref": "#/definitions/guard"},
+          "runtime": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "monitor_vif": {
+      "description": "How many monitor vifs an adapter takes, from the driver's refusal of one more (rtw_cfg80211_add_monitor_if); null = the source has no monitor vif.",
+      "anyOf": [
+        {"type": "null"},
+        {"type": "object", "required": ["max_per_adapter", "refusal", "guard"], "additionalProperties": false,
+         "properties": {"max_per_adapter": {"type": "integer", "minimum": 1},
+                        "refusal": {"type": "string", "pattern": "^E[A-Z]+$"},
+                        "guard": {"$ref": "#/definitions/guard"}}}
+      ]
+    },
+    "monitor_flags_read": {
+      "description": "Monitor flags (uAPI names without NL80211_MNTR_FLAG_) the driver source tests.",
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[A-Z_]+$"}
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["function", "sites", "guards"],
+        "additionalProperties": false,
+        "properties": {
+          "function": {"type": "string", "pattern": "^cfg80211_[a-z0-9_]+$"},
+          "sites": {"type": "integer", "minimum": 1},
+          "guards": {"type": "array", "items": {"$ref": "#/definitions/guard"}}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "guard": {"type": "array", "items": {"type": "string"}},
+    "cipher": {
+      "type": "object",
+      "required": ["name", "guard", "selector"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^WLAN_CIPHER_SUITE_[A-Z0-9_]+$"},
+        "guard": {"$ref": "#/definitions/guard"},
+        "selector": {"description": "OUI:type when the driver source #defines the suite itself, else null (the kernel defines it)",
+                     "type": ["string", "null"], "pattern": "^[0-9a-f]{2}-[0-9a-f]{2}-[0-9a-f]{2}:[0-9]+$"}
+      }
+    },
+    "named": {
+      "type": "object",
+      "required": ["name", "guard"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+        "guard": {"$ref": "#/definitions/guard"}
+      }
+    },
+    "bit": {
+      "type": "object",
+      "required": ["name", "guard", "op", "runtime"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "pattern": "^[A-Z][A-Z0-9_]*$"},
+        "guard": {"$ref": "#/definitions/guard"},
+        "op": {"enum": ["set", "clear"]},
+        "runtime": {"type": ["string", "null"], "description": "The runtime if/else the statement sits under."}
+      }
+    }
+  }
+}

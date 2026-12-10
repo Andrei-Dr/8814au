@@ -1,0 +1,53 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
+
+# rtl8814au: the Python client of the rtl8814au driver
+
+A low-level client for USB WiFi adapters driven by the driver module of
+[github.com/Andrei-Dr/8814au](https://github.com/Andrei-Dr/8814au). It talks nl80211, rtnetlink, ethtool, sysfs and
+AF_PACKET itself (no `iw`, `ethtool` or `ip` behind it), says what the loaded build supports before anything is
+sent, and returns one JSON envelope per call. Every operation is an entry of the catalog `api/openrpc.json`,
+which the package carries.
+
+## Install
+
+Linux, Python 3.11 or newer, pyroute2 0.9.
+
+```sh
+pip install "git+https://github.com/Andrei-Dr/8814au.git"
+```
+
+Pin a release with `@v<version>`; from a checkout, `pip install -e .` at the repository root. A source install
+works in pure Python everywhere; the optional compiled capture helper is built only when a C compiler is
+present. Release wheels and the other install forms are in the repository's `docs/sdk/quickstart.md`.
+
+## Use
+
+```python
+import rtl8814au
+
+wlan1 = rtl8814au.Interface("wlan1")   # one typed method per op, generated from the catalog
+print(wlan1.info())                    # the result; a refusal raises its class (rtl8814au.WrongState, ...)
+print(wlan1.set_type("monitor", dry_run=True).would_send)
+
+r = rtl8814au.call("iface.info", {"ifname": "wlan1"})  # or the envelope, which never raises
+print(r["result"] if r["ok"] else r["error"]["code"])
+```
+
+```sh
+python -m rtl8814au driver.identity
+python -m rtl8814au ops --available
+python -m rtl8814au adapter.capabilities --args '{"adapter": "phy0"}'   # its bands: freqs, widths, disabled
+python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"
+```
+
+Start with `driver.identity`, `driver.doctor` and `ops.list`; branch on `error.code`; writes are idempotent and
+report `changed` and `previous`; disruptive ops need `--allow disruptive` (`allow=["disruptive"]`; on an object method `allow="disruptive"`). The
+repository's `AGENTS.md` is the full contract for scripts and LLM agents, `docs/API.md` the reference of every op,
+and `docs/sdk/` the guides.
+
+## License
+
+MIT, Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors: this package and the `api/`
+manifest it carries, except the nl80211 names under `api/vendor/`, which keep the ISC license of the kernel
+header they come from. The package's license expression is `MIT AND ISC`. The driver itself is GPL-2.0.

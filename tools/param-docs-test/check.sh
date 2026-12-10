@@ -14,6 +14,9 @@
 # (a hash, three spaces, the name, "=", a default without spaces, two spaces,
 # the text). Prose, "#options ..." examples and the like do not count.
 #
+# Then rules.pl, the rules that read the source beyond the names: a "(live)"
+# parameter is writable and read after load.
+#
 # Environment: ROOT (the driver source tree, default ../..) and CONF (default
 # $ROOT/8814au.conf), so that mutants.sh can run it on scratch copies.
 set -u
@@ -68,6 +71,8 @@ if [ "$nopt" -ne 1 ]; then
 fi
 comm -13 "$tmp/code" "$tmp/opt" >"$tmp/x"
 report "on the options line but not a module parameter" "$tmp/x"
+
+perl "$here/rules.pl" "$ROOT" "$CONF" || fail=1
 
 [ "$fail" -eq 0 ] || exit 1
 echo "$ncode parameters documented, $(wc -l <"$tmp/opt" | tr -d ' ') on the options line"

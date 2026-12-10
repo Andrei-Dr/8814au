@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""Links over rtnetlink (pyroute2's IPRoute): an interface's index and up state, and bringing it up or down."""
+from ._nl80211 import transport_error
+
+IFF_UP = 0x1
+
+
+def link(ifname):
+    """{'ifindex', 'up'} of IFNAME, or None when there is no such interface."""
+    from pyroute2 import IPRoute
+    from pyroute2.netlink.exceptions import NetlinkError
+    try:
+        with IPRoute(ext_ack=True) as ipr:
+            idx = ipr.link_lookup(ifname=ifname)
+            if not idx:
+                return None
+            msg = ipr.get_links(idx[0])[0]
+            return {'ifindex': idx[0], 'up': bool(msg['flags'] & IFF_UP)}
+    except NetlinkError as e:
+        raise transport_error(e)
+
+
+def set_link(ifindex, up):
+    from pyroute2 import IPRoute
+    from pyroute2.netlink.exceptions import NetlinkError
+    try:
+        with IPRoute(ext_ack=True) as ipr:
+            ipr.link('set', index=ifindex, state='up' if up else 'down')
+    except NetlinkError as e:
+        raise transport_error(e)

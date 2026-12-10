@@ -1,0 +1,19 @@
+{
+ "error": {
+  "errno": 22,
+  "errno_name": "EINVAL",
+  "extack": {
+   "msg": "Channel is disabled",
+   "offset": 28
+  }
+ },
+ "fixture": "refuse_set_channel_no_channel",
+ "kernel": "6.1",
+ "replies": [],
+ "request": {
+  "attrs": "08000300f000000008002600fc080000",
+  "cmd": "NL80211_CMD_SET_CHANNEL",
+  "dump": false
+ },
+ "source": "recorded"
+}

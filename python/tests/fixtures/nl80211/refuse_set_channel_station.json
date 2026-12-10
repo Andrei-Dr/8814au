@@ -1,0 +1,19 @@
+{
+ "error": {
+  "errno": 95,
+  "errno_name": "ENOTSUP",
+  "extack": {
+   "msg": null,
+   "offset": null
+  }
+ },
+ "fixture": "refuse_set_channel_station",
+ "kernel": "6.1",
+ "replies": [],
+ "request": {
+  "attrs": "08000300f00000000800260085090000",
+  "cmd": "NL80211_CMD_SET_CHANNEL",
+  "dump": false
+ },
+ "source": "recorded"
+}

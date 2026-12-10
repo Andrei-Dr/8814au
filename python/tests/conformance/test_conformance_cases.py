@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""Every shipped case passes against the SDK itself over the fake transport, privileged and not.
+
+The call is the SDK's own call path (ops.Caller over the fake transport);
+the readback is a sysfs view derived from the same fake world (fakefs.py).
+A case module may wait only for an op api/pending.json lists (rule C4's list of
+methods not implemented yet), and so may a case that reaches such an op; any
+other missing op fails. A row the fake transport gets wrong against the
+kernel is listed in FAKE_GAPS with the kernel source, and must not pass.
+
+The fake world is a build of this manifest: its made-up parameter is taken
+out, and rtw_api is expected in the live parameter list but not in the
+manifest until the driver commit that adds it lands (then nothing is
+expected to fail).
+"""
+import io
+import json
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import fake  # noqa: E402
+from fakefs import FakeFS  # noqa: E402
+from rtl8814au import ops  # noqa: E402
+from rtl8814au.conformance import runner  # noqa: E402
+from rtl8814au.manifest import load  # noqa: E402
+
+M = load()
+PARAMS = '/sys/module/8814au/parameters/'
+NOT_YET = "no op '"
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..')
+with open(os.path.join(ROOT, 'api', 'pending.json'), encoding='utf-8') as _f:
+    # the only ops a case may wait for: the ones rule C4 lists as not implemented yet
+    PENDING_OPS = frozenset(p['requires']['op'] for p in json.load(_f)['pending'] if 'op' in p['requires'])
+# rows the fake transport gets wrong against the kernel, each with the kernel source that says so; the row must
+# not pass here (so the gap stays seen) and the entry goes when the fake answers like the kernel
+FAKE_GAPS = {
+    ('reg.set', 'round_trip_and_back'):
+        'the fake regulatory database has no 00, so a user hint of 00 never applies; the kernel puts the world '
+        'domain back (net/wireless/reg.c, reg_query_database for 00 answers world_regdom)',
+}
+
+
+def build_world(unknown_param=False, load_country=False, **kw):
+    w = fake.world(**kw)
+    if 'caps' in kw and not kw['caps']:
+        w['uid'] = 1000  # the unprivileged pass runs as a user, not as root without capabilities
+    if not unknown_param:
+        del w['files'][PARAMS + 'rtw_unknown_one']
+    if load_country:
+        # a module loaded with a country: the first one the fake's regulatory database has
+        w['files'][PARAMS + 'rtw_country_code'] = sorted(w['reg']['domains'])[0] + '\n'
+    return w
+
+
+def expected_failures(w):
+    """{(op, case): detail} the cases must report on this world (drift the world really has)."""
+    known = set(p['name'] for p in M.params['params'])
+    live = set(p[len(PARAMS):] for p in w['files'] if p.startswith(PARAMS))
+    unknown = sorted(live - known)
+    if not unknown:
+        return {}
+    return {('manifest.get', 'live_parameters_are_in_the_manifest'):
+            'live parameters the manifest does not know: %s' % unknown}
+
+
+def run_cases(mod, w, ifname='wlan0', argv=()):
+    t = fake.FakeTransport(w)
+    caller = ops.Caller(M, ops.REGISTRY, t)
+    srcv = w['files']['/sys/module/8814au/srcversion'].strip()
+    out, err = io.StringIO(), io.StringIO()
+    rc = runner.main(['--json', '--srcversion', srcv, '--ifname', ifname] + list(argv), call=caller.call,
+                     modules=[mod],
+                     stdout=out, stderr=err, fs=FakeFS(t), ops=sorted(M.methods))
+    rows = [json.loads(x) for x in out.getvalue().splitlines()]
+    return rc, rows, err.getvalue(), t
+
+
+class Cases(unittest.TestCase):
+    def each(self, argv=(), **world):
+        mods = runner.discover()
+        self.assertTrue(mods)
+        for mod in mods:
+            with self.subTest(op=mod.OP, world=world):
+                if mod.OP not in ops.REGISTRY.ops:
+                    self.assertIn(mod.OP, PENDING_OPS, 'the SDK has no %s and api/pending.json does not list it'
+                                  % mod.OP)
+                    self.skipTest('%s is pending (api/pending.json)' % mod.OP)
+                w = build_world(**world)
+                want = expected_failures(w)
+                rc, rows, err, _ = run_cases(mod, w, argv=argv)
+                self.assertEqual(len(rows), len(runner.case_functions(mod)))
+                pending = [r for r in rows if r['verdict'] == 'fail' and NOT_YET in r['detail']]
+                waits = sorted(set(r['detail'].split(NOT_YET, 1)[1].split("'", 1)[0] for r in pending))
+                self.assertFalse(set(waits) - PENDING_OPS, 'cases wait for ops that are not pending: %s' % waits)
+                gaps = sorted((r['op'], r['case']) for r in rows if (r['op'], r['case']) in FAKE_GAPS)
+                for g in gaps:
+                    self.assertNotIn('pass', [r['verdict'] for r in rows if (r['op'], r['case']) == g],
+                                     'fake gap %s %s: it passes now, drop it from FAKE_GAPS' % g)
+                bad = dict(((r['op'], r['case']), r['detail']) for r in rows
+                           if r['verdict'] in ('fail', 'error') and r not in pending
+                           and (r['op'], r['case']) not in FAKE_GAPS)
+                self.assertEqual(bad, dict((k, v) for k, v in want.items() if k[0] == mod.OP), err)
+                if pending:
+                    self.skipTest('reaches pending ops %s: %s' % (waits, sorted(r['case'] for r in pending)))
+
+    def test_privileged(self):
+        self.each()
+
+    def test_unprivileged(self):
+        self.each(caps=())
+
+    def test_with_a_monitor_vif(self):
+        self.each(with_vif=True)
+
+    def test_without_rtw_api(self):
+        self.each(rtw_api=None)
+
+    def test_a_module_loaded_with_a_country(self):
+        self.each(argv=['--change-regulatory-domain'], load_country=True)
+
+    def test_a_driver_that_knows_a_base_tx_power(self):
+        """The recorded interface reply has no TX power level, so in the default world the set_txpower cases that
+        need a power in force skip; in a world whose driver knows a base power (owed: base_tx_power) they run. The
+        case on the channel's maximum needs one, which a recording does not keep (owed: channel_regulatory)."""
+        self.each(base_mbm=fake.MODELED_BASE_MBM)
+        mod, = [m for m in runner.discover() if m.OP == 'iface.set_txpower']
+        _, rows, _, _ = run_cases(mod, fake.synthetic_channels(build_world(base_mbm=fake.MODELED_BASE_MBM)))
+        self.assertEqual([r['case'] for r in rows if r['verdict'] not in ('pass', 'n/a')], [])
+        self.assertGreaterEqual(sum(r['verdict'] == 'pass' for r in rows), 5)
+
+    def test_the_readback_and_the_sdk_see_one_user(self):
+        """The runner's Uid (fakefs, /proc/self/status) and the SDK's euid (the fake transport) are one fact of the
+        world, root in the privileged pass and a user in the unprivileged one."""
+        for world, root in (({}, True), ({'caps': ()}, False)):
+            with self.subTest(world=world):
+                t = fake.FakeTransport(build_world(**world))
+                uid = int(FakeFS(t).read('/proc/self/status').split('Uid:', 1)[1].split()[1])
+                self.assertEqual((uid, uid == 0), (t.euid(), root))
+
+    def test_a_live_parameter_the_manifest_does_not_know_fails(self):
+        mod = [m for m in runner.discover() if m.OP == 'manifest.get'][0]
+        _, rows, _, _ = run_cases(mod, build_world(unknown_param=True, rtw_api=None))
+        row = [r for r in rows if r['case'] == 'live_parameters_are_in_the_manifest'][0]
+        self.assertEqual((row['verdict'], row['detail']),
+                         ('fail', "live parameters the manifest does not know: ['rtw_unknown_one']"))
+
+
+if __name__ == '__main__':
+    unittest.main()
