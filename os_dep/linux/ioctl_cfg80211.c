@@ -1558,11 +1558,12 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 	param->u.crypt.alg[IEEE_CRYPT_ALG_NAME_LEN - 1] = '\0';
 
 	if (is_broadcast_mac_addr(param->sta_addr)) {
-		if (param->u.crypt.idx >= WEP_KEYS
-			#ifdef CONFIG_IEEE80211W
-			&& param->u.crypt.idx > BIP_MAX_KEYID
-			#endif
-		) {
+		/*
+		 * Key IDs 4 and 5 are the management group key's (BIP): a group
+		 * key of another cipher has no slot there, and would leave its
+		 * key ID and cipher marked installed with no key behind them.
+		 */
+		if (!rtw_key_idx_ok(param->u.crypt.alg, param->u.crypt.idx)) {
 			ret = -EINVAL;
 			goto exit;
 		}
@@ -1884,11 +1885,8 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 	param->u.crypt.alg[IEEE_CRYPT_ALG_NAME_LEN - 1] = '\0';
 
 	if (is_broadcast_mac_addr(param->sta_addr)) {
-		if (param->u.crypt.idx >= WEP_KEYS
-			#ifdef CONFIG_IEEE80211W
-			&& param->u.crypt.idx > BIP_MAX_KEYID
-			#endif
-		) {
+		/* key IDs 4 and 5 only for the management group key: see rtw_cfg80211_ap_set_encryption() */
+		if (!rtw_key_idx_ok(param->u.crypt.alg, param->u.crypt.idx)) {
 			ret = -EINVAL;
 			goto exit;
 		}

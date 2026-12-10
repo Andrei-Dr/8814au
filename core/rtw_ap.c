@@ -4180,6 +4180,15 @@ void stop_ap_mode(_adapter *padapter)
 	rtw_rx_group_keys_reset(padapter);
 
 	/*
+	 * The PMKSA cache only under its lock (rtw_pmksa.h): the call takes
+	 * security_key_mutex itself, a spinlock, so the cache is emptied here,
+	 * ahead of the section below that holds that lock, never inside it.
+	 * The clear below keeps the cache out, so an entry stored between the
+	 * two stays, as one stored after both does.
+	 */
+	rtw_sec_pmksa_flush(padapter);
+
+	/*
 	 * Reset and init the security state. Everything of the BSS goes; what
 	 * the state holds that is no BSS's stays (RTW_SEC_KEEP_ALWAYS: the
 	 * software-crypto options and counters), as it does when an 802.1X
@@ -4211,8 +4220,6 @@ void stop_ap_mode(_adapter *padapter)
 	padapter->securitypriv.binstallGrpkey = _FALSE;
 	_rtw_memset(padapter->securitypriv.dot11DefKeylen, 0, sizeof(padapter->securitypriv.dot11DefKeylen));
 	smp_wmb();
-	/* the PMKSA cache only under its lock (rtw_pmksa.h): emptied there, then left alone */
-	rtw_sec_pmksa_flush(padapter);
 	{
 		/*
 		 * group_key_in_hw says what the key table holds: the table wipe

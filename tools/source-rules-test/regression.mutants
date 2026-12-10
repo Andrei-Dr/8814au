@@ -416,3 +416,21 @@ perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#ifndef CONFIG_COMPAT\n$1#end
 mutant regression 97 (teardown-tx.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/#if defined(CONFIG_IPV6_MODULE)\n$1#endif\n/
+
+# a cfg80211 set-key handler back on its old bound: key ID 4 or 5 taken for the group key of any cipher
+mutant regression 98 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static int rtw_cfg80211_ap_set_encryption\(.*?)if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\) \{/$1if (param->u.crypt.idx > BIP_MAX_KEYID) {/s
+
+mutant regression 99 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static int rtw_cfg80211_set_encryption\(.*?)if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\) \{/$1if (param->u.crypt.idx > BIP_MAX_KEYID) {/s
+
+# a cfg80211 set-key handler finds the key ID wrong and goes on
+mutant regression 100 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static int rtw_cfg80211_ap_set_encryption\(.*?if \(!rtw_key_idx_ok\([^\n]*\n\t+ret = -EINVAL;\n)\t+goto exit;\n/$1/s
+
+mutant regression 101 (keys.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static int rtw_cfg80211_set_encryption\(.*?if \(!rtw_key_idx_ok\([^\n]*\n\t+ret = -EINVAL;\n)\t+goto exit;\n/$1/s

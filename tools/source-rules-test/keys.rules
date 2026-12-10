@@ -2,7 +2,13 @@
 # receive sequence a request names are checked against the slots they fill,
 # and a request that fails a check goes no further.
 
-rule the legacy set-key ioctls and the key command refuse a key ID their cipher does not use (4 and 5 are BIP's)
+rule the set-key handlers and the key command refuse a key ID their cipher does not use (4 and 5 are BIP's)
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_set_encryption
+guard if \(is_broadcast_mac_addr\(param->sta_addr\)\) \{ => if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\) \{ ahead = param->u\.crypt\.idx;
+guard if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\) => ret = -EINVAL; => goto exit;
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_encryption
+guard if \(is_broadcast_mac_addr\(param->sta_addr\)\) \{ => if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\) \{ ahead = param->u\.crypt\.idx;
+guard if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\) => ret = -EINVAL; => goto exit;
 in os_dep/linux/ioctl_linux.c wpa_set_encryption
 guard if \(param->sta_addr\[0\] == 0xff .*\) \{ => if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\) \{ before rtw_sec_next_setting\(padapter\);
 guard if \(!rtw_key_idx_ok\(param->u\.crypt\.alg, param->u\.crypt\.idx\)\) => ret = -EINVAL; => goto exit;
