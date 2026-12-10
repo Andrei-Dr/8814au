@@ -13,11 +13,14 @@
 set -u
 cd "$(dirname "$0")" || exit 2
 root=$(cd ../.. && pwd) || exit 2
-tmp=$(pwd)/mutant.tmp
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the check log of the last mutant
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
 PYTHON=${PYTHON:-python3}
 fail=0 total=0
 
-rm -rf "$tmp" && mkdir -p "$tmp/tree/tools" || exit 2
+mkdir -p "$tmp/tree/tools" || exit 2
 for d in core hal include os_dep platform api docs; do
 	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
 done
@@ -33,7 +36,7 @@ done
 for d in api-manifest api-manifest-test param-docs-test; do
 	mkdir -p "$tmp/tree/tools/$d" && cp "$root/tools/$d"/*.* "$tmp/tree/tools/$d/" 2>/dev/null
 done
-rm -rf "$tmp/tree/tools/api-manifest-test/mutant.tmp"
+rm -rf "$tmp/tree/tools/api-manifest-test"/mutant.*
 for d in python/tests/fixtures python/tests/golden python/src/rtl8814au/conformance/cases; do
 	[ -d "$root/$d" ] || continue
 	mkdir -p "$tmp/tree/$d" && cp -R "$root/$d/." "$tmp/tree/$d/" || exit 2
@@ -393,5 +396,4 @@ mutant "a monitor flag list that is not the kernel's" api/openrpc.json \
 	'MonitorFlag is not the vendored nl80211_mntr_flags'
 
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
-rm -rf "$tmp"
 [ "$fail" -eq 0 ]
