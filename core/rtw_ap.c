@@ -446,7 +446,7 @@ void	expire_timeout_chk(_adapter *padapter)
 				RTW_INFO("asoc check by DELBA/ADDBA! (%d s)\n", (pstapriv->expire_to - psta->expire_to) * 2);
 				psta->under_exist_checking = 1;
 				/* tear down TX AMPDU */
-				send_delba(padapter, 1, psta->cmn.mac_addr);/*  */ /* originator */
+				send_delba_tx(padapter, psta->cmn.mac_addr);/* originator */
 				psta->htpriv.agg_enable_bitmap = 0x0;/* reset */
 				psta->htpriv.candidate_tid_bitmap = 0x0;/* reset */
 			}
@@ -1093,10 +1093,10 @@ void update_sta_info_apmode(_adapter *padapter, struct sta_info *psta)
 	phtpriv_sta->stbc_cap = cur_stbc_cap;
 
 	/* Rx AMPDU */
-	send_delba(padapter, 0, psta->cmn.mac_addr);/* recipient */
+	send_delba_rx(padapter, psta->cmn.mac_addr);/* recipient */
 
 	/* TX AMPDU */
-	send_delba(padapter, 1, psta->cmn.mac_addr);/*  */ /* originator */
+	send_delba_tx(padapter, psta->cmn.mac_addr);/* originator */
 	phtpriv_sta->agg_enable_bitmap = 0x0;/* reset */
 	phtpriv_sta->candidate_tid_bitmap = 0x0;/* reset */
 #endif /* CONFIG_80211N_HT */
@@ -3714,7 +3714,36 @@ u8 bss_cap_update_on_sta_leave(_adapter *padapter, struct sta_info *psta)
 
 }
 
+/*
+ * Free @psta, which the caller took off asoc_list (with @active: DELBAs and a
+ * deauthentication first). Not under asoc_list_lock: the end of the receive
+ * side's reordering delivers what waits, which takes that lock again
+ * (ap_free_sta_locked()).
+ */
 u8 ap_free_sta(_adapter *padapter, struct sta_info *psta, bool active, u16 reason, bool enqueue)
+{
+#ifdef CONFIG_80211N_HT
+	/* tear down Rx AMPDU */
+	if (psta && active == _TRUE)
+		send_delba_rx(padapter, psta->cmn.mac_addr);/* recipient */
+#endif
+
+	return ap_free_sta_locked(padapter, psta, active, reason, enqueue, NULL);
+}
+
+/*
+ * ap_free_sta() for a caller that may hold asoc_list_lock (it took @psta off
+ * the list under it): all of it but the end of @psta's receive reordering,
+ * which delivers what waits in its queues, and a frame with a multicast
+ * destination takes that lock again on its way back out to the BSS
+ * (rtw_mlcst2unicst()), under a queue lock the receive path also holds
+ * while it delivers. With @active and @rx_end, the receive side's DELBA goes
+ * out here, before the deauthentication, and @rx_end holds the station's
+ * session and the TIDs it went out for: the caller ends them once it lets
+ * the lock go (ap_free_sta_rx_end()). ap_free_sta() passes no @rx_end: it
+ * did all of the receive side before.
+ */
+u8 ap_free_sta_locked(_adapter *padapter, struct sta_info *psta, bool active, u16 reason, bool enqueue, struct ap_sta_rx_end *rx_end)
 {
 	_irqL irqL;
 	u8 beacon_updated = _FALSE;
@@ -3722,16 +3751,24 @@ u8 ap_free_sta(_adapter *padapter, struct sta_info *psta, bool active, u16 reaso
 	u32 held_auth_len = 0;
 	u64 held_auth_cookie = 0;
 
+	if (rx_end) {
+		rx_end->sta = psta;
+		rx_end->tids = 0;
+	}
+
 	if (!psta)
 		return beacon_updated;
 
 	if (active == _TRUE) {
 #ifdef CONFIG_80211N_HT
-		/* tear down Rx AMPDU */
-		send_delba(padapter, 0, psta->cmn.mac_addr);/* recipient */
+		/* tear down Rx AMPDU: the frames; their end after the lock */
+		if (rx_end) {
+			rx_end->session = READ_ONCE(psta->session);
+			rx_end->tids = send_delba_rx_frames(padapter, psta);
+		}
 
 		/* tear down TX AMPDU */
-		send_delba(padapter, 1, psta->cmn.mac_addr);/*  */ /* originator */
+		send_delba_tx(padapter, psta->cmn.mac_addr);/* originator */
 
 #endif /* CONFIG_80211N_HT */
 
@@ -3797,6 +3834,19 @@ u8 ap_free_sta(_adapter *padapter, struct sta_info *psta, bool active, u16 reaso
 
 	return beacon_updated;
 
+}
+
+/*
+ * What ap_free_sta_locked() left in @rx_end: the end of the reordering of
+ * the TIDs it sent the receive side's DELBA for, once asoc_list_lock is let
+ * go, and only while the station is the association it went to.
+ */
+void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end)
+{
+#ifdef CONFIG_80211N_HT
+	if (rx_end->sta && rx_end->tids)
+		send_delba_rx_end(padapter, rx_end->sta, rx_end->session, rx_end->tids);
+#endif
 }
 
 int rtw_ap_inform_ch_switch(_adapter *padapter, u8 new_ch, u8 ch_offset)

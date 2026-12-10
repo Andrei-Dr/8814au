@@ -309,12 +309,12 @@ audit() {
 		echo "ioctl_cfg80211.c: rtw_cfg80211_external_auth_status() must report the held confirm's TX status with the result of sending it"
 		bad=1
 	}
-	body "$root/core/rtw_ap.c" '^u8 ap_free_sta\(_adapter \*padapter, struct sta_info \*psta, bool active, u16 reason, bool enqueue\)$' | code | awk '
+	body "$root/core/rtw_ap.c" '^u8 ap_free_sta_locked\(_adapter \*padapter, struct sta_info \*psta, bool active, u16 reason, bool enqueue, struct ap_sta_rx_end \*rx_end\)$' | code | awk '
 		/^\t\theld_auth_cookie = psta->auth_cookie;$/ { k = NR }
 		/^\t\trtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC\);$/ { v = NR }
 		/^\t\trtw_mfree\(held_auth, held_auth_len\);$/ { f = NR }
 		END { exit !(k && v > k && f > v) }' || {
-		echo "rtw_ap.c: ap_free_sta() must report a held confirm it drops as not sent"
+		echo "rtw_ap.c: ap_free_sta_locked() must report a held confirm it drops as not sent"
 		bad=1
 	}
 	body "$root/core/rtw_mlme_ext.c" '^int rtw_sae_preprocess\(_adapter \*adapter, const u8 \*buf, u32 len, u8 tx, u64 cookie\)$' | code | awk '

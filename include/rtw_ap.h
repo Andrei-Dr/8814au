@@ -63,6 +63,14 @@ u8 bss_cap_update_on_sta_leave(_adapter *padapter, struct sta_info *psta);
 void sta_info_update(_adapter *padapter, struct sta_info *psta);
 void ap_sta_info_defer_update(_adapter *padapter, struct sta_info *psta);
 u8 ap_free_sta(_adapter *padapter, struct sta_info *psta, bool active, u16 reason, bool enqueue);
+/* what ap_free_sta_locked() leaves to do once asoc_list_lock is let go (ap_free_sta_rx_end()) */
+struct ap_sta_rx_end {
+	struct sta_info *sta;
+	u32 session;
+	u16 tids;
+};
+u8 ap_free_sta_locked(_adapter *padapter, struct sta_info *psta, bool active, u16 reason, bool enqueue, struct ap_sta_rx_end *rx_end);
+void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end);
 int rtw_sta_flush(_adapter *padapter, bool enqueue);
 int rtw_ap_inform_ch_switch(_adapter *padapter, u8 new_ch, u8 ch_offset);
 void start_ap_mode(_adapter *padapter);

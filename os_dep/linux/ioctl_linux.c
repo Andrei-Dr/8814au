@@ -7684,6 +7684,7 @@ static int rtw_del_sta(struct net_device *dev, struct ieee_param *param)
 	psta = rtw_get_stainfo(pstapriv, param->sta_addr);
 	if (psta) {
 		u8 updated = _FALSE;
+		struct ap_sta_rx_end rx_end = { NULL, 0, 0 };
 
 		/* RTW_INFO("free psta=%p, aid=%d\n", psta, psta->cmn.aid); */
 
@@ -7691,10 +7692,11 @@ static int rtw_del_sta(struct net_device *dev, struct ieee_param *param)
 		if (rtw_is_list_empty(&psta->asoc_list) == _FALSE) {
 			rtw_list_delete(&psta->asoc_list);
 			pstapriv->asoc_list_cnt--;
-			updated = ap_free_sta(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE);
+			updated = ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end);
 
 		}
 		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+		ap_free_sta_rx_end(padapter, &rx_end);
 
 		associated_clients_update(padapter, updated, STA_INFO_UPDATE_ALL);
 

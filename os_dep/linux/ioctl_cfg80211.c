@@ -6982,6 +6982,7 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 	_irqL irqL;
 	_list	*phead, *plist;
 	u8 updated = _FALSE;
+	struct ap_sta_rx_end rx_end = { NULL, 0, 0 };
 	const u8 *target_mac;
 	struct sta_info *psta = NULL;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
@@ -7044,12 +7045,11 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 				pstapriv->asoc_list_cnt--;
 				STA_SET_MESH_PLINK(psta, NULL);
 
-				/* _exit_critical_bh(&pstapriv->asoc_list_lock, &irqL); */
+				/* the end of its receive reordering after the lock (ap_free_sta_locked()) */
 				if (MLME_IS_AP(padapter))
-					updated = ap_free_sta(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);
+					updated = ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end);
 				else
-					updated = ap_free_sta(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE);
-				/* _enter_critical_bh(&pstapriv->asoc_list_lock, &irqL); */
+					updated = ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end);
 
 				psta = NULL;
 
@@ -7061,6 +7061,7 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 	}
 
 	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	ap_free_sta_rx_end(padapter, &rx_end);
 
 	associated_clients_update(padapter, updated, STA_INFO_UPDATE_ALL);
 

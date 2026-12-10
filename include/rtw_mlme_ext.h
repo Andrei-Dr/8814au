@@ -989,7 +989,10 @@ int issue_action_SM_PS_wait_ack(_adapter *padapter, unsigned char *raddr, u8 New
 unsigned int send_delba_sta_tid(_adapter *adapter, u8 initiator, struct sta_info *sta, u8 tid, u8 force);
 unsigned int send_delba_sta_tid_wait_ack(_adapter *adapter, u8 initiator, struct sta_info *sta, u8 tid, u8 force);
 
-unsigned int send_delba(_adapter *padapter, u8 initiator, u8 *addr);
+unsigned int send_delba_tx(_adapter *padapter, u8 *addr);
+unsigned int send_delba_rx(_adapter *padapter, u8 *addr);
+u16 send_delba_rx_frames(_adapter *adapter, struct sta_info *sta);
+void send_delba_rx_end(_adapter *adapter, struct sta_info *sta, u32 session, u16 tids);
 unsigned int send_beacon(_adapter *padapter);
 
 void start_clnt_assoc(_adapter *padapter);

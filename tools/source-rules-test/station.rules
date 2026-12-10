@@ -66,10 +66,10 @@ guard if \(!psta \|\| psta == rtw_get_bcmc_stainfo\(adapter\)\) => return; befor
 rule a received deauthentication or disassociation with one of the driver's own reasons (65532-65535) counts as unspecified, before any use of the reason
 in core/rtw_mlme_ext.c OnDeAuth
 guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIED; before receive_disconnect\(padapter, get_addr2_ptr\(pframe\), reason, _FALSE\);
-guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIED; before updated = ap_free_sta\(padapter, psta, _FALSE, reason, _TRUE\);
+guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIED; before updated = ap_free_sta_locked\(padapter, psta, _FALSE, reason, _TRUE, NULL\);
 in core/rtw_mlme_ext.c OnDisassoc
 guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIED; before receive_disconnect\(padapter, get_addr2_ptr\(pframe\), reason, _FALSE\);
-guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIED; before updated = ap_free_sta\(padapter, psta, _FALSE, reason, _TRUE\);
+guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIED; before updated = ap_free_sta_locked\(padapter, psta, _FALSE, reason, _TRUE, NULL\);
 
 rule a station entry freed with an SAE Confirm still held reports the Confirm as not sent, on every path that frees it
 in core/rtw_sta_mgt.c rtw_free_stainfo

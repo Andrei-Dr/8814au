@@ -3065,14 +3065,16 @@ void rtw_sta_timeout_event_callback(_adapter *adapter, u8 *pbuf)
 
 	if (psta) {
 		u8 updated = _FALSE;
+		struct ap_sta_rx_end rx_end = { NULL, 0, 0 };
 
 		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 		if (rtw_is_list_empty(&psta->asoc_list) == _FALSE) {
 			rtw_list_delete(&psta->asoc_list);
 			pstapriv->asoc_list_cnt--;
-			updated = ap_free_sta(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);
+			updated = ap_free_sta_locked(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end);
 		}
 		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+		ap_free_sta_rx_end(adapter, &rx_end);
 
 		associated_clients_update(adapter, updated, STA_INFO_UPDATE_ALL);
 	}
