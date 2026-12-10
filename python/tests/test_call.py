@@ -94,8 +94,13 @@ def test_missing_interface_and_other_driver():
     assert env['error']['code'] == 'not_our_driver'
 
 
-def test_fcsfail_refused_without_sending_when_the_module_does_not_read_it():
-    # the manifest of this tree: monitor_flags_read is [] (pending), so fcsfail is refused
+def reads_no_monitor_flag(monkeypatch):
+    """A manifest whose build reads no monitor flag (monitor_flags_read []), whatever this tree's build reads."""
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=[]))
+
+
+def test_fcsfail_refused_without_sending_when_the_module_does_not_read_it(monkeypatch):
+    reads_no_monitor_flag(monkeypatch)
     env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=monitor_world())
     assert env['ok'] is False
     assert env['error']['code'] == 'unsupported'
@@ -135,7 +140,8 @@ def test_dry_run_sends_nothing_and_shows_the_request():
     assert t.sent == []
 
 
-def test_dry_run_still_reports_the_gate():
+def test_dry_run_still_reports_the_gate(monkeypatch):
+    reads_no_monitor_flag(monkeypatch)
     env, t = call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': ['fcsfail']}, w=monitor_world(), dry_run=True)
     assert env['ok'] is False and env['error']['code'] == 'unsupported'
 
