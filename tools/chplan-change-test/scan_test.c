@@ -50,7 +50,15 @@ void issue_probereq_ex(_adapter *a, NDIS_802_11_SSID *ssid, u8 *da, u8 ch, bool 
 u8 rtw_hal_is_disable_sw_channel_plan(_adapter *a) { (void)a; return sw_disabled; }
 bool rtw_is_channel_plan_valid(u8 chplan) { return chplan < 0x80; }
 void rtw_sctx_init(struct submit_ctx *sctx, int timeout_ms) { (void)timeout_ms; sctx->status = RTW_SCTX_SUBMITTED; }
-u8 rtw_enqueue_cmd(struct cmd_priv *p, struct cmd_obj *c) { (void)p; (void)c; enqueues++; return enqueue_result; }
+/* the command is the queue's once handed over: the thread frees it when it runs or drops it, rtw_enqueue_cmd() when it refuses it */
+u8 rtw_enqueue_cmd(struct cmd_priv *p, struct cmd_obj *c)
+{
+	(void)p;
+	enqueues++;
+	free(c->parmbuf);
+	free(c);
+	return enqueue_result;
+}
 static int thread_runs_asks_left = -1;
 bool rtw_cmd_thread_runs(_adapter *a)
 {
