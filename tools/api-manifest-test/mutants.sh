@@ -101,13 +101,13 @@ mutant "a cfg80211 ops row is deleted" os_dep/linux/ioctl_cfg80211.c \
 	's/^\t\.scan = cfg80211_rtw_scan,\n//m' \
 	'drift: api/nl80211.json'
 mutant "the driver starts reading a monitor flag" os_dep/linux/ioctl_cfg80211.c \
-	's/^(static struct cfg80211_ops rtw_cfg80211_ops = \{)/static const u32 rtw_mutant_flag = MONITOR_FLAG_FCSFAIL;\n$1/m' \
+	's/^(static struct cfg80211_ops rtw_cfg80211_ops = \{)/static const u32 rtw_mutant_flag = MONITOR_FLAG_PLCPFAIL;\n$1/m' \
 	'drift: api/nl80211.json'
 mutant "a new cfg80211 call that is not classified as an event or not" os_dep/linux/ioctl_cfg80211.c \
 	's/^(static struct cfg80211_ops rtw_cfg80211_ops = \{)/static void rtw_mutant(void) { cfg80211_mutant_event(0); }\n$1/m' \
 	'is not classified as an event'
-mutant "an ethtool stat is renamed" os_dep/linux/os_intfs.c \
-	's/"tx_acked",/"tx_ackd",/' \
+mutant "an ethtool stat is renamed" include/rtw_ethtool_stats.h \
+	's/^RTW_STAT\(tx_acked,/RTW_STAT(tx_ackd,/m' \
 	'drift: api/counters.json'
 mutant "a radiotap field loses its condition" include/rtw_rx_radiotap.h \
 	's/if \(in->have_signal\) \{/if (1) {/' \
@@ -116,7 +116,7 @@ mutant "the Makefile renames the module, params.json and the id not regenerated"
 	's/^(ifeq \(\$\(CONFIG_USB_HCI\), y\)\nMODULE_NAME = )8814au$/${1}8814au_x/m' \
 	'drift: api/params.json'
 mutant "the driver limits its monitor vifs in a form the reader does not know" os_dep/linux/ioctl_cfg80211.c \
-	's/if \(pwdev_priv->pmon_ndev\) \{/if (pwdev_priv->nmon > 1) {/' \
+	's/if \(rcu_access_pointer\(pwdev_priv->pmon_ndev\)\) \{/if (pwdev_priv->nmon > 1) {/' \
 	'limits the monitor vifs in a form this reader does not know'
 mutant "the driver starts reporting a frame's TX status" core/rtw_xmit.c \
 	's/^(static int rtw_inject_parse_radiotap\()/static void rtw_mutant_ack(struct sk_buff *s) { skb_complete_wifi_ack(s, 1); }\n$1/m' \
@@ -171,10 +171,9 @@ mutant "x-regplan names its parameter as a counter" api/openrpc.json \
 mutant "x-regplan's parameter is not the one reg.set reads" api/openrpc.json \
 	's/"\/sys\/module\/MODULE\/parameters\/rtw_regd_user_hint"/"\/sys\/module\/MODULE\/parameters\/rtw_regd_hint"/' \
 	'x-regplan user_hint rtw_regd_user_hint is no sysfs parameter path'
-# the facts catch up with a pending plan row (this tree's facts do not carry the rows yet; a tree whose facts do has
-# no pending entry for them, and this entry goes with it)
-mutant "a pending plan row the facts have caught up with" api/counters.json \
-	's/"counters": \[\n/"counters": [\n    {"name": "reg_chplan"},\n/' \
+# a pending entry the facts already carry: the channel plan row (api/counters.json has it)
+mutant "a pending plan row the facts have caught up with" api/pending.json \
+	's/"pending": \[\n/"pending": [\n    {"requires": {"counter": "reg_chplan"}, "until": "the stat table has the row"},\n/' \
 	'pending.json: counter reg_chplan is stale'
 mutant "a method requires a command no cfg80211 op is reached by" api/openrpc.json \
 	's/"x-requires": \[\{"cmd": "NL80211_CMD_SET_CHANNEL"\}/"x-requires": [{"cmd": "NL80211_CMD_AUTHENTICATE"}/' \
@@ -182,8 +181,8 @@ mutant "a method requires a command no cfg80211 op is reached by" api/openrpc.js
 mutant "a method loses an x- field" api/openrpc.json \
 	's/"x-safety": "disruptive",\n      "x-idempotent": true,\n      "x-requires": \[\],/"x-idempotent": true,\n      "x-requires": [],/' \
 	'link.set_state: no x-safety'
-mutant "a pending requirement the facts have caught up with" api/nl80211.json \
-	's/"monitor_flags_read": \[\]/"monitor_flags_read": ["FCSFAIL"]/' \
+mutant "a pending requirement the facts have caught up with" api/pending.json \
+	's/"pending": \[\n/"pending": [\n    {"requires": {"monitor_flag": "FCSFAIL"}, "until": "the driver reads it"},\n/' \
 	'monitor_flag FCSFAIL is stale'
 mutant "an Rtap key reads a radiotap field the driver does not write" api/openrpc.json \
 	's/"ampdu_ref": "ampdu_status"/"ampdu_ref": "tsft"/' \
