@@ -38,7 +38,8 @@ EVENTS = frozenset((
     'cfg80211_inform_bss_frame', 'cfg80211_mgmt_tx_status', 'cfg80211_michael_mic_failure', 'cfg80211_new_sta',
     'cfg80211_notify_new_peer_candidate', 'cfg80211_ready_on_channel', 'cfg80211_remain_on_channel_expired',
     'cfg80211_roamed', 'cfg80211_rx_action', 'cfg80211_rx_mgmt', 'cfg80211_scan_done',
-    'cfg80211_sched_scan_results', 'cfg80211_send_disassoc', 'cfg80211_send_rx_assoc', 'cfg80211_vendor_event',
+    'cfg80211_sched_scan_results', 'cfg80211_send_disassoc', 'cfg80211_send_rx_assoc', 'cfg80211_stop_iface',
+    'cfg80211_vendor_event',
 ))
 # cfg80211 helpers that send nothing to user space by themselves
 NOT_EVENTS = frozenset((
