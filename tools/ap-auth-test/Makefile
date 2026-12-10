@@ -17,7 +17,9 @@ INC ?= ../../include
 CORE ?= ../../core
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
-WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-unused-variable
+# -Wno-sign-compare: the driver code extract.h cuts out compares a uint length with int offsets, as the kernel build
+# (no -Wsign-compare) allows; gcc warns on it, clang does not
+WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-but-set-variable -Wno-unused-variable -Wno-sign-compare
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote $(INC)/../tools/rx-parser-test
 OUT := ap_auth_test
 
