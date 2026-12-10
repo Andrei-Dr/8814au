@@ -434,3 +434,9 @@ perl s/(static int rtw_cfg80211_ap_set_encryption\(.*?if \(!rtw_key_idx_ok\([^\n
 mutant regression 101 (keys.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(static int rtw_cfg80211_set_encryption\(.*?if \(!rtw_key_idx_ok\([^\n]*\n\t+ret = -EINVAL;\n)\t+goto exit;\n/$1/s
+
+# SAE recorded on the entry only when the status carries a PMKID (the
+# cfg80211 route before kernel 5.1 never does)
+mutant regression 102 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\tif \(MLME_IS_AP\(padapter\)\)\n(\t\t\tpsta->authalg = WLAN_AUTH_SAE;\n)/\t\tif (params->has_pmkid)\n$1/

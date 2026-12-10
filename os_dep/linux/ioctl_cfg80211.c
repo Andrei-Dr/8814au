@@ -11452,6 +11452,15 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 		psta->state |= WIFI_FW_AUTH_SUCCESS;
 		psta->expire_to = padapter->stapriv.assoc_to;
 
+		/*
+		 * hostapd ran SAE with it. An entry kept on the association list
+		 * still names the algorithm of its association (OnAuth()), and
+		 * open system there would take its association request with the
+		 * SAE AKM for PMKSA caching (rtw_ap_parse_sta_security_ie()).
+		 */
+		if (MLME_IS_AP(padapter))
+			psta->authalg = WLAN_AUTH_SAE;
+
 		if (params->has_pmkid)
 			_rtw_set_pmksa(dev, params->bssid, params->pmkid);
 

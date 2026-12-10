@@ -2408,6 +2408,7 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	u8 associated = _FALSE;
 	u8 keep = _FALSE;
 	u8 sae_up = _FALSE;
+	u8 challenge = _FALSE;
 
 
 #ifdef CONFIG_CONCURRENT_MODE
@@ -2528,7 +2529,9 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	 * in a station's name, and it does not end an association: an entry on
 	 * the association list is kept there, with its state, its timeout and
 	 * its algorithm, whatever the frame and whatever its outcome (a refusal
-	 * does not free it, auth_fail). Its exchange is answered, so a station
+	 * does not free it, auth_fail). Its exchange is answered from the
+	 * scratch entry, with the exchange's own algorithm and challenge (the
+	 * entry keeps the challenge its third frame is checked against), so a station
 	 * that restarted authenticates and then (re)associates: OnAssocReq()
 	 * takes the request of an associated station, and hostapd, told of the
 	 * association again, starts its handshake over and removes the old
@@ -2634,6 +2637,7 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 				pstat->authalg = algorithm;
 			}
 			pstat->auth_seq = 2;
+			challenge = _TRUE;
 		} else if (seq == 3) {
 			/* checking for challenging txt... */
 			RTW_INFO("checking for challenging txt...\n");
@@ -2669,7 +2673,26 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	pstat->auth_seq = seq + 1;
 
 #ifdef CONFIG_NATIVEAP_MLME
-	issue_auth(padapter, pstat, (unsigned short)(_STATS_SUCCESSFUL_));
+	/*
+	 * The answer names this exchange: its algorithm, its sequence and, to
+	 * the first frame of shared key, its challenge. A kept entry holds the
+	 * algorithm and the state of its association, not of this exchange, so
+	 * its answer goes out from the scratch entry, as a refusal does.
+	 */
+	if (keep) {
+		struct sta_info *ans = &stat;
+
+		_rtw_memset((char *)ans, '\0', sizeof(stat));
+		_rtw_memcpy(ans->cmn.mac_addr, sa, ETH_ALEN);
+		ans->authalg = algorithm;
+		ans->auth_seq = pstat->auth_seq;
+		if (challenge) {
+			ans->state = WIFI_FW_AUTH_STATE;
+			_rtw_memcpy(ans->chg_txt, pstat->chg_txt, sizeof(ans->chg_txt));
+		}
+		issue_auth(padapter, ans, (unsigned short)(_STATS_SUCCESSFUL_));
+	} else
+		issue_auth(padapter, pstat, (unsigned short)(_STATS_SUCCESSFUL_));
 #endif
 
 	/*
@@ -17850,6 +17873,13 @@ static void rtw_chplan_iface_leave(_adapter *iface, enum rtw_ch_user user)
  * receiving and its injection is refused from here on. cfg80211 does none of
  * it for a change of the driver's plan (rtw_chplan_rules.h), so the driver
  * does it, at once.
+ *
+ * A BSS of ours (an AP, a mesh, an IBSS) is asked about over the width it
+ * has: it stops when the new set lacks, or no longer lets it beacon on, any
+ * channel that width covers. A station is asked about its primary channel
+ * only: on a BSS 40 or 80 MHz wide it stays, and goes on transmitting over
+ * the BSS's width, also when the new set lacks one of the other channels
+ * the width covers.
  */
 static void rtw_chplan_end_users(_adapter *padapter)
 {
@@ -17883,9 +17913,14 @@ static void rtw_chplan_end_users(_adapter *padapter)
 		if (!rtw_chplan_iface_user(iface, &user))
 			continue;
 		ch = iface->mlmeextpriv.cur_channel;
-		/* a BSS of ours stays where the new set lets it beacon, as where it starts (rtw_rfctl_chset_can_beacon()) */
+		/*
+		 * A BSS of ours stays where the new set lets it beacon over the
+		 * width it has, as where it starts: an AP's start narrowed its
+		 * width by this test (rtw_ap_ch_specific_chk()), and the primary
+		 * channel alone says nothing of the others the width covers.
+		 */
 		in_set = (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS)
-			? rtw_rfctl_chset_can_beacon(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)
+			? rtw_rfctl_chset_can_beacon(rfctl, ch, iface->mlmeextpriv.cur_bwmode, iface->mlmeextpriv.cur_ch_offset)
 			: rtw_rfctl_chset_has_ch(rfctl, ch);
 		if (rtw_ch_user_after_plan(user, in_set) == RTW_CH_USER_LEAVES) {
 			RTW_WARN(FUNC_ADPT_FMT" ch%u left the channel plan in force: the interface stops\n", FUNC_ADPT_ARG(iface), ch);
@@ -18411,15 +18446,35 @@ int rtw_sae_preprocess(_adapter *adapter, const u8 *buf, u32 len, u8 tx, u64 coo
 		u8 *replaced;
 		u32 replaced_len;
 		u64 replaced_cookie;
+		u32 session;
 		_irqL irqL;
 
-		psta = rtw_get_stainfo(pstapriv, GetAddr1Ptr(buf));
+		psta = rtw_get_stainfo_session(pstapriv, GetAddr1Ptr(buf), &session);
 		if (psta) {
 			held = rtw_zmalloc(len);
 			if (held)
 				_rtw_memcpy(held, buf, len);
 
+			/*
+			 * The station may have left since the lookup, and its
+			 * entry may be on the free list or another station's by
+			 * now. rtw_free_stainfo() ends the session first and
+			 * takes the held frame out under this lock after that,
+			 * so under this lock "same session" means the free has
+			 * not been here yet and takes out what is stored now.
+			 * A Confirm for a session that ended is not held: no
+			 * free would come for it, and it is not the next
+			 * exchange's to send.
+			 */
 			_enter_critical_bh(&psta->lock, &irqL);
+			if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
+				_exit_critical_bh(&psta->lock, &irqL);
+				if (held)
+					rtw_mfree(held, len);
+				rtw_cfg80211_mgmt_tx_verdict(adapter->rtw_wdev, cookie, buf, len, false, GFP_KERNEL);
+				ret = 2;
+				goto exit;
+			}
 			replaced = psta->pauth_frame;
 			replaced_len = psta->auth_len;
 			replaced_cookie = psta->auth_cookie;

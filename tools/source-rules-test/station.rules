@@ -75,3 +75,12 @@ rule a station entry freed with an SAE Confirm still held reports the Confirm as
 in core/rtw_sta_mgt.c rtw_free_stainfo
 call rtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC\); inside if \(held_auth\) \{
 never rtw_mfree\(psta->pauth_frame
+
+# An entry kept on the association list (OnAuth()) keeps the algorithm of
+# its association, as a forged Authentication frame must not change it.
+# hostapd's status for a completed SAE exchange is what records SAE on it:
+# without that, a station associated with open system that ran SAE again is
+# taken for PMKSA caching at its association request and refused.
+rule an AP records SAE on the entry of a station whose SAE exchange hostapd reports done
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_external_auth_status
+guard if \(MLME_IS_AP\(padapter\)\) => psta->authalg = WLAN_AUTH_SAE;
