@@ -194,7 +194,7 @@ smutant "stopping an AP zeroes the cache without the lock" core/rtw_ap.c \
 	's/\t\t\tRTW_SEC_KEEP\(PMKIDList\),\n//'
 smutant "the unlocked lookup back" core/rtw_ap.c \
 	's/if \(!rtw_sec_pmksa_cached\(adapter, sta->cmn\.mac_addr\)\)/if (rtw_cached_pmkid(adapter, sta->cmn.mac_addr) == -1)/'
-# the lock is a spinlock: what holds it calls nothing that takes it (key_lock.awk)
+# the lock is a spinlock: what holds it calls nothing that takes it (../lock-reach.awk)
 smutant "stopping an AP empties the cache inside the section of the lock it holds" core/rtw_ap.c \
 	's/(void stop_ap_mode\([\s\S]*?)\trtw_sec_pmksa_flush\(padapter\);\n([\s\S]*?\tsmp_wmb\(\);\n)/$1$2\trtw_sec_pmksa_flush(padapter);\n/'
 smutant "stopping an AP empties the cache once more inside the section, through a function of its own" core/rtw_ap.c \
