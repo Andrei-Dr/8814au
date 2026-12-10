@@ -72,9 +72,10 @@ def test_set_monitor_flags_without_gauges_says_unknown(monkeypatch):
     assert any('unknown' in x for x in env['warnings'])
 
 
-def test_clearing_the_flags_of_a_build_that_reads_none_sends_nothing():
-    # this tree's manifest reads no monitor flag (monitor_flags_read []): none is in force, so [] changes nothing,
+def test_clearing_the_flags_of_a_build_that_reads_none_sends_nothing(monkeypatch):
+    # a manifest that reads no monitor flag (monitor_flags_read []): none is in force, so [] changes nothing,
     # and sending it would still make the driver re-open the interface (its change_iface runs netdev_open)
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=[]))
     c, t = caller(monitor_world())
     env = c.call('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []})
     assert valid(env)['flags'] == [] and env['changed'] is False and env['previous'] == {'flags': []}
@@ -182,12 +183,22 @@ def test_set_type_refuses_the_monitor_vif():
     assert 'iface.del' in env['error']['hint']
 
 
-def test_set_monitor_flags_on_the_vif_needs_a_module_that_reads_them():
+def test_set_monitor_flags_on_the_vif_needs_a_module_that_reads_them(monkeypatch):
     # a module that does not read fcsfail has no per-interface monitor state for its vif: the request would
     # retype the adapter's interface (the vif's netdev private data is the adapter's)
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=[]))
     c, t = caller(fake.world(with_vif=True))
     env = c.call('iface.set_monitor_flags', {'ifname': 'mon0', 'flags': []})
     assert env['error']['code'] == 'unsupported' and t.sent == []
+    # one that reads it keeps the vif's flag apart from the adapter's interface (its fcsfail_vif gauge)
+    monkeypatch.setattr(M, 'nl80211', dict(M.nl80211, monitor_flags_read=['FCSFAIL']))
+    w = fake.with_live_gauges(fake.world(with_vif=True))
+    c, t = caller(w)
+    env = c.call('iface.set_monitor_flags', {'ifname': 'mon0', 'flags': ['fcsfail']})
+    assert valid(env)['active'] == {'fcsfail_if': False, 'fcsfail_vif': True}
+    assert env['changed'] is True and env['previous'] == {'flags': []}
+    assert t.sent[0]['attrs'] == {'NL80211_ATTR_IFINDEX': w['ifaces']['mon0']['ifindex'],
+                                  'NL80211_ATTR_MNTR_FLAGS': ['NL80211_MNTR_FLAG_FCSFAIL']}
 
 
 def test_add_monitor_on_an_existing_vif_with_other_flags_is_refused():
