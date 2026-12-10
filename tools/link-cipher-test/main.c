@@ -58,6 +58,12 @@ static u8 algo(struct security_priv *sec, struct sta_info *sta, int bmc)
 	return a;
 }
 
+/* the macro on a pointer, as the driver calls it: gcc refuses a NULL test of an address that is never NULL */
+static u32 auth_algo(struct security_priv *sec, struct sta_info *sta)
+{
+	return RTW_STA_AUTH_ALGO(sec, sta);
+}
+
 /* what the interface's settings become while the link is up */
 static const struct security_priv rewrites[] = {
 	{ dot11AuthAlgrthm_Open, _NO_PRIVACY_, _NO_PRIVACY_ },	/* a link's reset, DROP_UNENCRYPTED */
@@ -82,7 +88,7 @@ int main(void)
 		sta.sec_grp_privacy = _AES_;
 		CHECK(algo(&sec, &sta, 0) == _AES_);
 		CHECK(algo(&sec, &sta, 1) == _AES_);
-		CHECK(RTW_STA_AUTH_ALGO(&sec, &sta) == dot11AuthAlgrthm_8021X);
+		CHECK(auth_algo(&sec, &sta) == dot11AuthAlgrthm_8021X);
 
 		/* a WEP link made with a 104-bit key */
 		sta.sec_auth_algo = dot11AuthAlgrthm_Open;
@@ -90,7 +96,7 @@ int main(void)
 		sta.sec_grp_privacy = _NO_PRIVACY_;
 		CHECK(algo(&sec, &sta, 0) == _WEP104_);
 		CHECK(algo(&sec, &sta, 1) == _WEP104_);
-		CHECK(RTW_STA_AUTH_ALGO(&sec, &sta) == dot11AuthAlgrthm_Open);
+		CHECK(auth_algo(&sec, &sta) == dot11AuthAlgrthm_Open);
 
 		/* a WAPI link */
 		sta.sec_auth_algo = dot11AuthAlgrthm_WAPI;
@@ -111,11 +117,11 @@ int main(void)
 	sec = (struct security_priv){ dot11AuthAlgrthm_8021X, _AES_, _TKIP_ };
 	CHECK(algo(&sec, &sta, 0) == _AES_);
 	CHECK(algo(&sec, &sta, 1) == _TKIP_);
-	CHECK(RTW_STA_AUTH_ALGO(&sec, &sta) == dot11AuthAlgrthm_8021X);
+	CHECK(auth_algo(&sec, &sta) == dot11AuthAlgrthm_8021X);
 	sec = (struct security_priv){ dot11AuthAlgrthm_Shared, _WEP40_, _NO_PRIVACY_ };
 	CHECK(algo(&sec, &sta, 0) == _WEP40_);
 	CHECK(algo(&sec, &sta, 1) == _WEP40_);
-	CHECK(RTW_STA_AUTH_ALGO(&sec, &sta) == dot11AuthAlgrthm_Shared);
+	CHECK(auth_algo(&sec, &sta) == dot11AuthAlgrthm_Shared);
 	sec = (struct security_priv){ dot11AuthAlgrthm_Open, _NO_PRIVACY_, _NO_PRIVACY_ };
 	CHECK(algo(&sec, &sta, 0) == _NO_PRIVACY_);
 
