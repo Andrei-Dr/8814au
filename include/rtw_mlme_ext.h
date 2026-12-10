@@ -991,6 +991,8 @@ unsigned int send_delba_sta_tid_wait_ack(_adapter *adapter, u8 initiator, struct
 
 unsigned int send_delba_tx(_adapter *padapter, u8 *addr);
 unsigned int send_delba_rx(_adapter *padapter, u8 *addr);
+u16 send_delba_rx_frames(_adapter *adapter, struct sta_info *sta);
+void send_delba_rx_end(_adapter *adapter, struct sta_info *sta, u32 session, u16 tids);
 unsigned int send_beacon(_adapter *padapter);
 
 void start_clnt_assoc(_adapter *padapter);

@@ -3456,7 +3456,7 @@ unsigned int OnDeAuth(_adapter *padapter, union recv_frame *precv_frame)
 			if (rtw_is_list_empty(&psta->asoc_list) == _FALSE) {
 				rtw_list_delete(&psta->asoc_list);
 				pstapriv->asoc_list_cnt--;
-				updated = ap_free_sta(padapter, psta, _FALSE, reason, _TRUE);
+				updated = ap_free_sta_locked(padapter, psta, _FALSE, reason, _TRUE, NULL);
 
 			}
 			_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
@@ -3553,7 +3553,7 @@ unsigned int OnDisassoc(_adapter *padapter, union recv_frame *precv_frame)
 			if (rtw_is_list_empty(&psta->asoc_list) == _FALSE) {
 				rtw_list_delete(&psta->asoc_list);
 				pstapriv->asoc_list_cnt--;
-				updated = ap_free_sta(padapter, psta, _FALSE, reason, _TRUE);
+				updated = ap_free_sta_locked(padapter, psta, _FALSE, reason, _TRUE, NULL);
 
 			}
 			_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
@@ -11407,6 +11407,57 @@ unsigned int send_delba_rx(_adapter *padapter, u8 *addr)
 		send_delba_sta_tid(padapter, 0, psta, tid, 0);
 
 	return _SUCCESS;
+}
+
+/*
+ * The DELBA of the receive side for every TID of @sta that reorders, the
+ * frames only, for a caller that holds asoc_list_lock: the end of the
+ * reordering delivers what waits in the TID's queue, and the delivery of a
+ * frame with a multicast destination takes that lock (rtw_mlcst2unicst()),
+ * under the queue lock. The caller ends the TIDs this returns once it lets
+ * the lock go (send_delba_rx_end()). A DELBA that could not be sent ends
+ * nothing (_send_delba_sta_tid()).
+ */
+u16 send_delba_rx_frames(_adapter *adapter, struct sta_info *sta)
+{
+	u16 tids = 0;
+	u8 tid;
+
+	if (send_delba_sta(adapter, sta->cmn.mac_addr) != sta)
+		return 0;
+
+	for (tid = 0; tid < TID_NUM; tid++) {
+		if (sta->recvreorder_ctrl[tid].enable != _TRUE)
+			continue;
+		if (rtw_del_rx_ampdu_test_trigger_no_tx_fail())
+			continue;
+		issue_del_ba(adapter, sta->cmn.mac_addr, tid, 37, 0);
+		tids |= BIT(tid);
+	}
+
+	return tids;
+}
+
+/*
+ * The end of the reordering of @tids of @sta after their DELBA
+ * (send_delba_rx_frames()), with asoc_list_lock let go: only while @sta is
+ * still the association the DELBA went to (@session, taken under that
+ * lock), which rtw_rx_reorder_stop_ba() checks under the queue lock. Once
+ * the lock is let go the entry may be freed and given to another station.
+ * The agreement is taken here, not under asoc_list_lock: that takes the
+ * queue lock.
+ */
+void send_delba_rx_end(_adapter *adapter, struct sta_info *sta, u32 session, u16 tids)
+{
+	u32 s, gen;
+	u8 tid;
+
+	for (tid = 0; tid < TID_NUM; tid++) {
+		if (!(tids & BIT(tid)))
+			continue;
+		rtw_rx_reorder_ba_of(sta, tid, &s, &gen);
+		rtw_rx_reorder_stop_ba(adapter, sta, tid, session, gen, 1);
+	}
 }
 
 unsigned int send_beacon(_adapter *padapter)

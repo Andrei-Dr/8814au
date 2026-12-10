@@ -6152,7 +6152,7 @@ ssize_t proc_set_tx_deauth(struct file *file, const char __user *buffer, size_t 
 						if (rtw_is_list_empty(&psta->asoc_list) == _FALSE) {
 							rtw_list_delete(&psta->asoc_list);
 							pstapriv->asoc_list_cnt--;
-							updated |= ap_free_sta(padapter, psta, _FALSE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);
+							updated |= ap_free_sta_locked(padapter, psta, _FALSE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, NULL);
 
 						}
 						_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
