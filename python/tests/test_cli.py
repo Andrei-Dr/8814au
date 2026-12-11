@@ -147,7 +147,8 @@ def test_tools_export_by_safety_and_its_text():
                                           if m['x-safety'] == 'read' and m['name'] in ops.REGISTRY.ops}
     t = [x for x in export.tools(M, 'anthropic') if x['name'] == 'rtl8814au_iface_set_type'][0]
     assert t['input_schema']['required'] == ['ifname', 'iftype']
-    assert "allow=['disruptive']" in t['description']
+    assert '(runs only with "allow": ["disruptive"] in its arguments; "dry_run": true needs none)' in t['description']
+    assert '--allow' not in t['description']
     assert t['input_schema']['properties']['iftype']['enum'] == M.schemas['Iftype']['enum']
     c = [x for x in export.tools(M, 'anthropic') if x['name'] == 'rtl8814au_iface_set_channel'][0]
     assert 'wrong_state' in c['description'] and 'iface.set_type' in c['description']

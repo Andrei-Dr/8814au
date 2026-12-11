@@ -29,9 +29,10 @@ PENDING = [m['name'] for m in M.catalog['methods'] if m['name'] not in ops.REGIS
 # purpose and say why in the commit.
 CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601ac3c5'
 
-# tools --format anthropic and openai before the MCP surface work: the MCP hygiene leaves them as they were.
-ANTHROPIC_SHA256 = '2824271931187005102045877d8baa1a7c07a3f285ffa2bedc17296fcdc228fe'
-OPENAI_SHA256 = '588287f852508cb5cdc1b30932057eb080e96d30d8f3d4d01a1337a1d3c26fb0'
+# tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
+# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
+ANTHROPIC_SHA256 = '486bb52cedcdd762b0df6bc981e6385a0cc9b7f6878285fa94377956066c689d'
+OPENAI_SHA256 = '1f935b1a84f4703e039a3a8e4b4f88ec39c0570c9ec6cf5d8be12dc932eda209'
 
 
 class Stub(object):
@@ -196,7 +197,7 @@ def test_an_op_tool_leads_with_the_ops_signature():
         assert first_sentence(x['description']) == M.methods[op]['x-signature']
 
 
-def test_the_anthropic_and_openai_exports_are_as_they_were():
+def test_the_anthropic_and_openai_exports_are_pinned():
     for fmt, pin in (('anthropic', ANTHROPIC_SHA256), ('openai', OPENAI_SHA256)):
         b = json.dumps(export.tools(M, fmt), sort_keys=True).encode()
         assert hashlib.sha256(b).hexdigest() == pin, fmt

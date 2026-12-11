@@ -33,7 +33,7 @@ def description(m):
     safety = m['x-safety']
     text = '%s Safety: %s' % (m['summary'], safety)
     if safety in GUARDED:
-        text += " (runs only with allow=['%s'], --allow %s; a dry run needs none)" % (safety, safety)
+        text += ' (runs only with "allow": ["%s"] in its arguments; "dry_run": true needs none)' % safety
     text += '. Privilege: %s. Idempotent: %s.' % (m['x-privilege'], 'yes' if m['x-idempotent'] else 'no')
     for p in m.get('x-preconditions', []):
         if 'up_ifaces' in p:
