@@ -449,9 +449,33 @@ mutant "the references index loses a line" skills/rtl8814au/references/index.md 
 mutant "AGENTS.md's rules block is edited by hand" AGENTS.md \
 	's/^(1\. Discover first)/$1 and last/m' \
 	'drift: AGENTS.md'
-mutant "SKILL.md's rules change and AGENTS.md is not regenerated" skills/rtl8814au/SKILL.md \
-	's/^(1\. Discover first)/$1 and last/m' \
+mutant "the entries' rules change, the copies not regenerated" tools/api-manifest/entries.json \
+	's/"Discover first: /"Discover first and last: /' \
 	'drift: AGENTS.md'
+mutant "an SDK rule is edited by hand in SKILL.md" skills/rtl8814au/SKILL.md \
+	's/the module cannot; stop\./the module cannot; halt./' \
+	'drift: skills/rtl8814au/SKILL.md differs'
+mutant "an MCP rule is edited by hand in the MCP entry" skills/rtl8814au-mcp/SKILL.md \
+	's/^(5\. One controller per radio)/$1 at a time/m' \
+	'drift: skills/rtl8814au-mcp/SKILL.md differs'
+mutant "AGENTS.md's surfaces table is edited by hand" AGENTS.md \
+	's/^\| MCP server \| `python -m rtl8814au mcp`, local or over ssh: external control \|$/| MCP server | `python -m rtl8814au mcp` |/m' \
+	'drift: AGENTS.md differs'
+mutant "the MCP entry's surfaces table is edited by hand" skills/rtl8814au-mcp/SKILL.md \
+	's/^\| MCP server \|/| MCP (you) |/m' \
+	'drift: skills/rtl8814au-mcp/SKILL.md differs'
+mutant "README's surfaces table loses a row" README.md \
+	's/^\| CLI \| `python -m rtl8814au <op>` \|\n//m' \
+	'drift: README.md differs'
+mutant "README loses its surfaces table" README.md \
+	's/^\| Surface \| Run \|$/| Way | Run |/m' \
+	'README.md: needs one surfaces table'
+mutant "the MCP entry loses its rules section" skills/rtl8814au-mcp/SKILL.md \
+	's/^## Rules$/## Notes/m' \
+	'skills/rtl8814au-mcp/SKILL.md: needs one ## Rules section'
+mutant "a rule is spelled for the SDK only (the MCP entry would drop it)" tools/api-manifest/entries.json \
+	's/\{"sdk": ("Use the SDK, never shell out[^"]*"),\n\s*"mcp": "[^"]*"\}/{"sdk": $1}/' \
+	'rule 7 is shared ("both") or spelled for each surface (sdk, mcp)'
 mutant "AGENTS.md loses its rules block" AGENTS.md \
 	's/^<!-- rules:begin -->\n//m' \
 	'AGENTS.md: the block rules needs one'
@@ -505,8 +529,14 @@ mutant "a shared reference gains an unlabeled CLI flag" skills/rtl8814au/referen
 	's/^(- Scan, list stations)/Pass `--dry-run` first.\n$1/m' \
 	'C20: skills/rtl8814au/references/limits.md:'
 mutant "the MCP entry gains an unlabeled CLI line" skills/rtl8814au-mcp/SKILL.md \
-	's/^4\. Branch on/4. Run `python -m rtl8814au driver.identity`. Branch on/m' \
+	's/ runs one\. Profiles/ runs one (`python -m rtl8814au driver.identity`). Profiles/' \
 	'C20: skills/rtl8814au-mcp/SKILL.md:'
+mutant "a shared reference names the CLI, then a flag" skills/rtl8814au/references/limits.md \
+	's/^(- Scan, list stations)/Unlike the CLI, pass `--dry-run` first.\n$1/m' \
+	'C20: skills/rtl8814au/references/limits.md:'
+mutant "a shared reference spells the console script" skills/rtl8814au/references/limits.md \
+	's/^(- Scan, list stations)/Run `rtl8814au driver.identity` first.\n$1/m' \
+	'C20: skills/rtl8814au/references/limits.md:'
 mutant "a shared reference links an SDK-only one" skills/rtl8814au/references/limits.md \
 	's/\(capturing-frames\.md\)/(cli.md)/' \
 	'C20: skills/rtl8814au/references/limits.md: link cli.md: the MCP entry does not serve it'
@@ -514,7 +544,7 @@ mutant "the MCP manifest lists an SDK-only reference" skills/rtl8814au-mcp/manif
 	's/"references\/limits\.md"/"references\/cli.md"/' \
 	'C20: skills/rtl8814au-mcp/manifest.json: lists references/cli.md, which the MCP entry does not serve'
 mutant "the MCP entry is edited, its manifest not regenerated" skills/rtl8814au-mcp/SKILL.md \
-	's/^(6\. One controller per radio)/$1 at a time/m' \
+	's/ runs one\. Profiles/ runs any op. Profiles/' \
 	'drift: skills/rtl8814au-mcp/manifest.json differs'
 
 mutant_new "a reference is left in a subdirectory" skills/rtl8814au/references/ops/ops.md \
