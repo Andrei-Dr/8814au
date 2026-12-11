@@ -16,7 +16,6 @@ from .transport import Transport, TransportError
 
 LINUX = sys.platform.startswith('linux')
 
-_ETH_P_ALL = 0x0003  # if_ether.h, ETH_P_ALL: every protocol, the way a monitor interface is opened
 
 # the sending loop of monitor.inject (run_inject): what a full transmit pool costs before the transport gives up
 ENOBUFS_WAITS = 100      # waits through a full pool: 100
