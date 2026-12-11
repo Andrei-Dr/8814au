@@ -89,6 +89,37 @@ static int accept(struct world *w)
 	return 1;
 }
 
+/*
+ * OnAssocRsp() for this join: it looks at the state and the mark, cancels
+ * the link timer, looks at the mark again before it does anything else, and
+ * only then ends the join with the AP's answer. abort_in_window: the abort
+ * comes after the first look and before the cancel, which takes the abort's
+ * timer; the re-check puts it back and the response is not acted on. The
+ * refusal ends the join too, with the AP's own -4; that is not the abort's
+ * report the world counts, which only rtw_join_abort_report() gives.
+ * Returns whether the AP accepted.
+ */
+static int assoc_rsp(struct world *w, int accepted, int abort_in_window)
+{
+	if (!w->under_way || rtw_join_aborted(w->mark))
+		return 0;
+	if (abort_in_window) {
+		rtw_join_abort_begin(&w->mark);
+		w->timer_due = 1;	/* the abort arms the timer to fire at once */
+	}
+	w->timer_due = 0;		/* _cancel_timer_ex(&pmlmeext->link_timer) */
+	if (rtw_join_aborted(w->mark)) {
+		w->timer_due = 1;	/* set_link_timer(pmlmeext, 1): the timer ends it */
+		return 0;
+	}
+	w->under_way = 0;
+	if (accepted) {
+		w->linked = 1;
+		return 1;
+	}
+	return 0;			/* refused: the join ends, the AP's -4 answers it */
+}
+
 static void fixed_cases(void)
 {
 	struct world w = { 0 };
@@ -155,6 +186,46 @@ static void fixed_cases(void)
 	CHECK(step(&w));
 	CHECK(accept(&w));
 
+	/*
+	 * The abort lands between OnAssocRsp's look at the mark and its cancel
+	 * of the link timer: the cancel takes the abort's timer, the re-check
+	 * after the cancel puts it back, the response is not acted on, and the
+	 * join ends once and is reported once (the abort's -4), on the accept.
+	 */
+	issue(&w);
+	CHECK(!rtw_join_aborted(w.mark));	/* the handler's first look passes */
+	CHECK(!assoc_rsp(&w, 1, 1));		/* accepted, but the abort came in the window */
+	CHECK(w.timer_due);			/* the re-check armed the abort's timer again */
+	CHECK(w.under_way && !w.linked && w.reports == 0);
+	fire(&w);
+	CHECK(!w.under_way && w.reports == 1 && !w.linked);
+	CHECK(!assoc_rsp(&w, 1, 0));		/* a late repeat of that response does nothing */
+	CHECK(w.reports == 1);
+
+	/* the same window on the refusal: the abort's end wins over the AP's, once */
+	issue(&w);
+	CHECK(!assoc_rsp(&w, 0, 1));
+	CHECK(w.timer_due && w.under_way && w.reports == 0);
+	fire(&w);
+	CHECK(!w.under_way && w.reports == 1 && !w.linked);
+	CHECK(w.mark == RTW_JOIN_ABORT_DONE);
+
+	/* no abort in the window: the response ends the join, accepted or refused */
+	issue(&w);
+	CHECK(assoc_rsp(&w, 1, 0));		/* accepted: the link is up, no -4 report */
+	CHECK(w.linked && w.reports == 0 && !w.under_way);
+	issue(&w);
+	CHECK(!assoc_rsp(&w, 0, 0));		/* refused: the join ends with the AP's -4 */
+	CHECK(!w.linked && !w.under_way && w.reports == 0);
+
+	/* the abort came before the look: the handler takes none of the response */
+	issue(&w);
+	abort_begin(&w);
+	CHECK(!assoc_rsp(&w, 1, 0));
+	CHECK(w.under_way && !w.linked && w.reports == 0);
+	fire(&w);
+	CHECK(!w.under_way && w.reports == 1 && !w.linked);
+
 	/* every value: issued clears, begin keeps a reported end, report only from due */
 	for (int v = 0; v <= 2; v++) {
 		u8 m = (u8)v;
@@ -185,7 +256,9 @@ static void random_histories(void)
 		int aborted_since_issue = 0, issued = 0, owed = 0;
 
 		for (int ev = 0; ev < 40; ev++) {
-			switch (rand() % 6) {
+			int pick = rand();
+
+			switch (pick % 7) {
 			case 0:
 				if (w.under_way)
 					break;	/* a join is issued only when none is under way */
@@ -220,6 +293,25 @@ static void random_histories(void)
 			case 5:
 				CHECK(rtw_join_aborted(w.mark) == aborted_since_issue);
 				break;
+			case 6: {
+				/* OnAssocRsp(); the abort may come inside its window */
+				int accepted = (pick / 7) & 1, win = (pick / 49) & 1;
+				int was_clean = w.under_way && !rtw_join_aborted(w.mark);
+
+				if (win && !was_clean) {
+					abort_begin(&w);	/* it arrives outside the handler */
+					aborted_since_issue = 1;
+					if (w.under_way)
+						owed = 1;
+				} else if (win) {
+					/* it arrives after the handler's look: it met the join under way */
+					aborted_since_issue = 1;
+					owed = 1;
+				}
+				if (assoc_rsp(&w, accepted, win && was_clean))
+					CHECK(!aborted_since_issue);
+				break;
+			}
 			}
 			CHECK(w.reports <= 1);
 			CHECK(!(w.linked && w.reports));

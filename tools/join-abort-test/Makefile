@@ -39,6 +39,9 @@ check: wiring $(OUT)
 # - the start of the join, of its authentication and of its association look
 #   at the mark after they move the join's state, and send nothing when it
 #   is set;
+# - the response to the join's association request looks at the mark again
+#   after it cancels the link timer (which may have taken the abort's), puts
+#   the abort's timer back and takes none of the response when it is set;
 # - an SAE status queued to the command thread moves no aborted join;
 # - assoc_timer is armed only through rtw_join_timer_set(), which marks the
 #   answer owed, and canceled only through rtw_join_timer_cancel() (which
@@ -91,6 +94,14 @@ wiring: $(INC)/rtw_mlme_ext.h $(CORE)/rtw_mlme.c $(CORE)/rtw_cmd.c $(CORE)/rtw_m
 		     END { exit !(ok && !bad) }' $(CORE)/rtw_mlme_ext.c || \
 			{ echo "wiring: $$fn() does not look at the abort after it moves the join's state and before it sends"; exit 1; }; \
 	done
+	@awk '/^unsigned int OnAssocRsp\(/ { p = 1 } \
+	     p && /^\t_cancel_timer_ex\(&pmlmeext->link_timer\);$$/ { c = NR } \
+	     p && c && /^\tif \(rtw_join_aborted\(pmlmeext->join_abort\)\) \{$$/ { ch = NR } \
+	     p && ch && /^\t\tset_link_timer\(pmlmeext, 1\);$$/ { a = 1 } \
+	     p && a && /^\t\treturn _SUCCESS;$$/ { r = 1 } \
+	     p && /report_join_res\(padapter,/ { ok = (a && r); exit } \
+	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: OnAssocRsp() does not look at the abort again after it cancels the link timer, arm the abort's timer and take none of the response"; exit 1; }
 	@for fn in rtw_cfg80211_sae_start_assoc rtw_cfg80211_sae_end_join; do \
 		awk -v fn="$$fn" 'index($$0, "static void " fn "(") == 1 { p = 1 } \
 		     p && /rtw_join_aborted\(padapter->mlmeextpriv\.join_abort\)/ { c = 1 } \

@@ -3251,6 +3251,17 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 
 	_cancel_timer_ex(&pmlmeext->link_timer);
 
+	/*
+	 * The cancel above may have taken an abort's timer, and an abort may
+	 * have come after the look above: the timer ends the join, and this
+	 * response is not acted on for it, on either of its paths
+	 * (rtw_join_abort.h).
+	 */
+	if (rtw_join_aborted(pmlmeext->join_abort)) {
+		set_link_timer(pmlmeext, 1);
+		return _SUCCESS;
+	}
+
 	/* status */
 	status = le16_to_cpu(*(unsigned short *)(pframe + WLAN_HDR_A3_LEN + 2));
 	if (status > 0) {

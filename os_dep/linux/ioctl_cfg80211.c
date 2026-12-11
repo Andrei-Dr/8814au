@@ -11455,6 +11455,7 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 	u8 *buf = NULL;
 	u32 len = 0;
 	u64 cookie = 0;
+	u32 session = 0;
 	_irqL irqL;
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(dev));
@@ -11467,43 +11468,72 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 		RTW_INFO("suite: 0x%08x\n", params->key_mgmt_suite);
 	}
 
-	psta = rtw_get_stainfo(pstapriv, params->bssid);
-	if (psta && (params->status == WLAN_STATUS_SUCCESS)) {
-		/* AP mode */
-		RTW_INFO("station match\n");
+	/*
+	 * The branch is the interface's mode, not the table's contents:
+	 * joined as a station, the joined BSS's own entry is in the table
+	 * (a re-SAE keeps it, update_bmc_sta()), and a status naming that
+	 * address is still the join's, not an exchange with that station.
+	 */
+	if (MLME_IS_AP(padapter)) {
+		struct mlme_ext_priv *pmlmeext = &(padapter->mlmeextpriv);
+		u8 tx_ret = _FAIL;
 
-		psta->state &= ~WIFI_FW_AUTH_NULL;
-		psta->state |= WIFI_FW_AUTH_SUCCESS;
-		psta->expire_to = padapter->stapriv.assoc_to;
+		psta = rtw_get_stainfo_session(pstapriv, params->bssid, &session);
+		if (!psta) {
+			RTW_INFO("SAE: status %u for "MAC_FMT", no station: dropped\n",
+				 params->status, MAC_ARG(params->bssid));
+			return;
+		}
 
 		/*
-		 * hostapd ran SAE with it. An entry kept on the association list
-		 * still names the algorithm of its association (OnAuth()), and
-		 * open system there would take its association request with the
-		 * SAE AKM for PMKSA caching (rtw_ap_parse_sta_security_ie()).
+		 * The Confirm this exchange holds (rtw_sae_preprocess()) is its
+		 * token: taken out, and the entry moved, only for the session the
+		 * lookup found (an entry freed and handed out again is another
+		 * exchange's, and what the lookup read may be stale by the lock).
+		 * A status with none held changes nothing: nl80211 names an
+		 * exchange by this address alone, so the held frame is all there
+		 * is to answer. A failure takes the held frame out too, with its
+		 * TX status back negative: hostapd waits on that verdict, and
+		 * nothing else sends the frame; it used to wait until the entry
+		 * ended.
 		 */
-		if (MLME_IS_AP(padapter))
-			psta->authalg = WLAN_AUTH_SAE;
-
-		if (params->has_pmkid)
-			_rtw_set_pmksa(dev, params->bssid, params->pmkid);
-
-		/* the held confirm (rtw_sae_preprocess()) is taken out: it is sent once, here */
 		_enter_critical_bh(&psta->lock, &irqL);
-		if ((psta->auth_len != 0) && (psta->pauth_frame != NULL)) {
-			buf = psta->pauth_frame;
-			len = psta->auth_len;
-			cookie = psta->auth_cookie;
-			psta->pauth_frame = NULL;
-			psta->auth_len = 0;
+		if (rtw_sta_session_same(READ_ONCE(psta->session), session)) {
+			if ((psta->auth_len != 0) && (psta->pauth_frame != NULL)) {
+				buf = psta->pauth_frame;
+				len = psta->auth_len;
+				cookie = psta->auth_cookie;
+				psta->pauth_frame = NULL;
+				psta->auth_len = 0;
+			}
+			if (buf && (params->status == WLAN_STATUS_SUCCESS)) {
+				psta->state &= ~WIFI_FW_AUTH_NULL;
+				psta->state |= WIFI_FW_AUTH_SUCCESS;
+				psta->expire_to = padapter->stapriv.assoc_to;
+
+				/*
+				 * hostapd ran SAE with it. An entry kept on the
+				 * association list still names the algorithm of its
+				 * association (OnAuth()), and open system there would
+				 * take its association request with the SAE AKM for
+				 * PMKSA caching (rtw_ap_parse_sta_security_ie()).
+				 */
+				psta->authalg = WLAN_AUTH_SAE;
+			}
 		}
 		_exit_critical_bh(&psta->lock, &irqL);
 
-		if (buf) {
-			struct mlme_ext_priv *pmlmeext = &(padapter->mlmeextpriv);
-			u8 tx_ret = _FAIL;
-			/* send the SAE auth Confirm */
+		if (!buf) {
+			RTW_INFO("SAE: status %u for "MAC_FMT", no Confirm held for this exchange: nothing changed\n",
+				 params->status, MAC_ARG(params->bssid));
+			return;
+		}
 
+		if ((params->status == WLAN_STATUS_SUCCESS) && params->has_pmkid)
+			_rtw_set_pmksa(dev, params->bssid, params->pmkid);
+
+		if (params->status == WLAN_STATUS_SUCCESS) {
+			/* send the SAE auth Confirm */
 			rtw_ps_deny(padapter, PS_DENY_MGNT_TX);
 			if (_SUCCESS == rtw_pwr_wakeup(padapter)) {
 				rtw_mi_set_scan_deny(padapter, 1000);
@@ -11514,13 +11544,13 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 
 			}
 			rtw_ps_deny_cancel(padapter, PS_DENY_MGNT_TX);
-
-			/* its TX status, held since cfg80211_rtw_mgmt_tx() took it: the verdict */
-			rtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);
-			rtw_mfree(buf, len);
-			buf = NULL;
-			len = 0;
 		}
+
+		/* its TX status, held since cfg80211_rtw_mgmt_tx() took it: the verdict */
+		rtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);
+		rtw_mfree(buf, len);
+		buf = NULL;
+		len = 0;
 	} else {
 		/* STA mode */
 		struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;

@@ -139,6 +139,8 @@ smutant "the authentication sends after an abort" core/rtw_mlme_ext.c \
 	's/(void start_clnt_auth\([\s\S]*?)\tif \(rtw_join_aborted\(pmlmeext->join_abort\)\) \{\n\t\tset_link_timer\(pmlmeext, 1\);\n\t\treturn;\n\t\}\n/$1/'
 smutant "the association sends after an abort" core/rtw_mlme_ext.c \
 	's/(void start_clnt_assoc\([\s\S]*?)\tif \(rtw_join_aborted\(pmlmeext->join_abort\)\) \{\n\t\tset_link_timer\(pmlmeext, 1\);\n\t\treturn;\n\t\}\n/$1/'
+smutant "the association response keeps the join after an abort in its window" core/rtw_mlme_ext.c \
+	's/(unsigned int OnAssocRsp\([\s\S]*?)\tif \(rtw_join_aborted\(pmlmeext->join_abort\)\) \{\n\t\tset_link_timer\(pmlmeext, 1\);\n\t\treturn _SUCCESS;\n\t\}\n/$1/'
 smutant "the association looks at the abort before it moves the state" core/rtw_mlme_ext.c \
 	's/(void start_clnt_assoc\([\s\S]*?)(\tpmlmeinfo->state &= \(~\(WIFI_FW_AUTH_NULL \| WIFI_FW_AUTH_STATE\)\);\n\tpmlmeinfo->state \|= \(WIFI_FW_AUTH_SUCCESS \| WIFI_FW_ASSOC_STATE\);\n)(\n?\t\/\*[^\n]*\n(?:\t \*[^\n]*\n)*)?(\tif \(rtw_join_aborted\(pmlmeext->join_abort\)\) \{\n\t\tset_link_timer\(pmlmeext, 1\);\n\t\treturn;\n\t\}\n)/$1$4$2/'
 smutant "an SAE success moves an aborted join" os_dep/linux/ioctl_cfg80211.c \
