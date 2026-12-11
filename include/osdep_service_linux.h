@@ -120,6 +120,19 @@
 #ifndef RTW_ROAM_INFO_HAS_LINKS
 #define RTW_ROAM_INFO_HAS_LINKS (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 0, 0))
 #endif
+/*
+ * The grace period the transmit key hand-over waits for (rtw_tx_key_sync):
+ * synchronize_sched() where the target's rcupdate.h still declares it. The
+ * RCU flavor consolidation (mainline 4.20) folded the sched and bh flavors
+ * into the single flavor synchronize_rcu() waits for and dropped the
+ * declaration, and RHEL 8.10 backported it onto its 4.18 headers: the
+ * version says nothing there, so the Makefile probes the header
+ * (tools/kernel-api-probe.sh). The fallback below is only what the version
+ * would have said, for a build that cannot read the target's headers.
+ */
+#ifndef RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED
+#define RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED (LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
+#endif
 /* 7.1 moved the key and station ops and the station events from the net_device to the wireless_dev */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 1, 0)
 #define RTW_WDEV_OPS_FALLBACK 1
