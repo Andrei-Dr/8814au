@@ -34,6 +34,7 @@
     {
       "name": "driver.identity",
       "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.",
+      "x-signature": "The loaded module's version, API id, kernel and each adapter's USB identity.",
       "params": [],
       "result": {"name": "identity", "schema": {"$ref": "#/components/schemas/Identity"}},
       "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
@@ -51,6 +52,7 @@
     {
       "name": "driver.doctor",
       "summary": "What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.",
+      "x-signature": "Which ops this process can run here, and why not.",
       "params": [],
       "result": {"name": "doctor", "schema": {"$ref": "#/components/schemas/Doctor"}},
       "errors": [{"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
@@ -68,6 +70,7 @@
     {
       "name": "ops.list",
       "summary": "Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.",
+      "x-signature": "List every op with its safety class and whether it runs here.",
       "params": [
         {"name": "available_only", "required": false, "schema": {"type": "boolean", "default": false}},
         {"name": "safety", "required": false, "schema": {"$ref": "#/components/schemas/Safety"},
@@ -89,6 +92,7 @@
     {
       "name": "manifest.get",
       "summary": "The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).",
+      "x-signature": "The SDK's manifest: its API id, versions, or one of its files.",
       "params": [
         {"name": "part", "required": false,
          "schema": {"x-policy": "the manifest's own parts", "enum": ["versions", "params", "counters", "nl80211", "radiotap", "catalog"], "default": "versions"}}
@@ -109,6 +113,7 @@
     {
       "name": "adapter.list",
       "summary": "The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.",
+      "x-signature": "List this driver's adapters (wiphys), each with its interfaces.",
       "params": [],
       "result": {"name": "adapters", "schema": {"$ref": "#/components/schemas/AdapterList"}},
       "errors": [{"code": 3, "message": "permission"}, {"code": 5, "message": "invalid_argument"}, {"code": 7, "message": "no_device"}, {"code": 8, "message": "timeout"}, {"code": 10, "message": "kernel"}, {"code": 12, "message": "unavailable"}],
@@ -126,6 +131,7 @@
     {
       "name": "adapter.capabilities",
       "summary": "What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.",
+      "x-signature": "One adapter's capabilities: interface types, ciphers, bands, channels, limits.",
       "params": [
         {"name": "adapter", "required": true, "schema": {"$ref": "#/components/schemas/AdapterRef"}}
       ],
@@ -145,6 +151,7 @@
     {
       "name": "iface.list",
       "summary": "The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.",
+      "x-signature": "List this driver's network interfaces: name, index, type, MAC.",
       "params": [
         {"name": "adapter", "required": false, "schema": {"$ref": "#/components/schemas/AdapterRef"}}
       ],
@@ -164,6 +171,7 @@
     {
       "name": "iface.info",
       "summary": "One interface: type, MAC, operating frequency and width, TX power level, link state.",
+      "x-signature": "One interface's type, MAC, frequency, width, TX power and link state.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
@@ -183,6 +191,7 @@
     {
       "name": "counters.read",
       "summary": "The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.",
+      "x-signature": "Read an interface's driver counters (ethtool -S) with their units.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "names", "required": false, "schema": {"type": "array", "items": {"type": "string"}},
@@ -206,6 +215,7 @@
     {
       "name": "params.read",
       "summary": "The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.",
+      "x-signature": "Read the loaded module's parameters with type, permissions and defaults.",
       "params": [
         {"name": "names", "required": false, "schema": {"type": "array", "items": {"type": "string"}}}
       ],
@@ -225,6 +235,7 @@
     {
       "name": "monitor.profile",
       "summary": "The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.",
+      "x-signature": "An interface's capture profile: monitor flags and radiotap fields delivered.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
       ],
@@ -245,6 +256,7 @@
     {
       "name": "monitor.sample",
       "summary": "Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.",
+      "x-signature": "Read a few frames from a monitor interface, radiotap fields parsed.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "max_frames", "required": false, "schema": {"x-policy": "an SDK bound on one call's work", "type": "integer", "minimum": 1, "maximum": 1000, "default": 16}},
@@ -271,6 +283,7 @@
     {
       "name": "monitor.capture",
       "summary": "Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.",
+      "x-signature": "Capture frames from a monitor interface into a pcap or pcapng file.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "path", "required": true, "schema": {"type": "string", "pattern": "^/"},
@@ -305,6 +318,7 @@
     {
       "name": "link.set_state",
       "summary": "Bring an interface up or down (rtnetlink, as ip link set up/down).",
+      "x-signature": "Bring an interface up or down.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "up", "required": true, "schema": {"type": "boolean"}}
@@ -326,6 +340,7 @@
     {
       "name": "iface.set_type",
       "summary": "Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.",
+      "x-signature": "Change an interface's type: station, monitor, ap or adhoc.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "iftype", "required": true, "schema": {"$ref": "#/components/schemas/Iftype"}}
@@ -347,6 +362,7 @@
     {
       "name": "iface.set_monitor_flags",
       "summary": "Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it).",
+      "x-signature": "Set a monitor interface's monitor flags, replacing the old ones.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "flags", "required": true, "schema": {"type": "array", "items": {"$ref": "#/components/schemas/MonitorFlag"}}}
@@ -372,6 +388,7 @@
     {
       "name": "iface.set_channel",
       "summary": "Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver.",
+      "x-signature": "Tune a monitor interface to a frequency and channel width.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "freq", "required": true, "schema": {"$ref": "#/components/schemas/Freq"}},
@@ -402,6 +419,7 @@
     {
       "name": "iface.add_monitor",
       "summary": "Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other.",
+      "x-signature": "Add a monitor interface on an adapter.",
       "params": [
         {"name": "adapter", "required": true, "schema": {"$ref": "#/components/schemas/AdapterRef"}},
         {"name": "name", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
@@ -426,6 +444,7 @@
     {
       "name": "iface.del",
       "summary": "Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false.",
+      "x-signature": "Delete a virtual (monitor) interface.",
       "description": "x-requires names NL80211_CMD_NEW_INTERFACE although the op sends DEL_INTERFACE: a wiphy dump advertises NEW_INTERFACE and SET_INTERFACE and never DEL_INTERFACE, so the command that adds the vif is the one the module can prove it has.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}}
@@ -448,6 +467,7 @@
     {
       "name": "iface.set_txpower",
       "summary": "Set the TX power, as iw dev IF set txpower auto | limit MBM | fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request.",
+      "x-signature": "Set an interface's TX power: automatic, a limit or fixed.",
       "description": "Regulatory limits: with the driver's limit tables on, fixed stays under the regulatory limit, while automatic and limited keep the driver's default offset above it (include/rtw_txpwr_user.h); with the tables off nothing but the chip's index range bounds a request, and a request the driver cannot take at all is its own refusal (invalid_argument, from the kernel). The op reads the maximum of the channel the interface is on (max_tx_power_mbm, as reg.get shows it) from the adapter: a power above it is sent all the same (the driver bounds it) with a warning naming it, and a missing power is refused with that maximum in the hint. The driver sets a power in its own steps and reports the power in force, not the request; a warning says when the power read back differs from a limited or fixed request. So changed is true when the power in force moved and null when it did not (a limit above the power in force changes the request, not the power). A module without rtw_api is refused: before this tree a fixed request moved an index offset instead of setting a power in dBm, and a request in dBm without a known base power is refused by the driver (kernel, errno EOPNOTSUPP).",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
@@ -481,6 +501,7 @@
     {
       "name": "reg.get",
       "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.",
+      "x-signature": "The regulatory domain in force, globally and per adapter, with channels.",
       "description": "This driver applies its own channel plan to its channels. A module that reports its plan (the ethtool -S rows reg_chplan and reg_country) takes a country a user tells the kernel into that plan, unless its EEPROM enforces one, it has no plan for the country, or its parameter rtw_regd_user_hint is 0; a module without the rows keeps the plan of its load-time parameters (rtw_country_code, rtw_channel_plan), and only the kernel's limits follow a later country. The channels list is therefore what to read for what an adapter may use.",
       "params": [
         {"name": "adapter", "required": false, "schema": {"$ref": "#/components/schemas/AdapterRef"},
@@ -508,6 +529,7 @@
     {
       "name": "reg.set",
       "summary": "Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked.",
+      "x-signature": "Set the regulatory country, a system-wide user hint.",
       "description": "The hint is always sent, also when its country is in force already: the kernel decides (it drops a hint for the country in force as already set, unless an AP's country was intersected), and the op reports what is in force after it. in_force says whether the global domain read back is the one asked; changed is true when the domain read back differs from the one before and null when it does not (the hint was dropped, or changed nothing visible), with a warning. A change by the deadline that is not the one asked (98, an intersection with an AP's country, or another hint at the same time) is reported, not taken for the one asked. An adapter whose module reports its channel plan (the ethtool -S rows reg_chplan and reg_country, written last, after the channels and the TX power followed) is read until its rows show the country, so the channels read after are the ones the driver applied; the wait for the rows is bounded from the moment the domain moved. When they do not take the country, a warning names why: rtw_regd_user_hint at 0 (read before the hint; the op then does not wait for the rows, and the warning says how to let the driver follow: the parameter at 1, then the country again after another one, since the kernel drops a hint for the country in force), or else an EEPROM-enforced plan, no plan for the country, or the adapter suspended (the driver applies the country when it resumes; nothing the SDK reads tells this from the others). A warning also says when the country asked is in force already but an adapter's plan is not it (the same sequence fixes it), and when an adapter's rows could not be read back. A 00 hint brings back the load-time plan. For an adapter whose module has no such rows, a warning says when its channel flags did not change: the driver keeps the channel plan of its load-time parameters (rtw_country_code, rtw_channel_plan) and only the kernel's power limits follow the hint. changed is also true when an adapter's plan moved. The wait leaves room for the read-back, and a hint whose read-back the time left cannot cover is not sent (timeout, nothing sent); if the op's time still runs out after the hint was sent, the result carries the last domain read and no adapters, with a warning, never an error that loses previous.",
       "params": [
         {"name": "alpha2", "required": true, "schema": {"$ref": "#/components/schemas/Alpha2"}}
@@ -538,6 +560,7 @@
     {
       "name": "params.set",
       "summary": "Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded.",
+      "x-signature": "Write a live module parameter and read it back.",
       "description": "Only a module built from this SDK's manifest (its rtw_api equal to the SDK's) is written: which parameters a module reads after load is a fact of the tree it was built from, so a module with no rtw_api is refused by the op's requirement (x-requires: the module reports an API; unsupported, before any name is looked up) and one built from another rtw_api is drift, and the hint names the SDK of the module's tree. A name this SDK's manifest does not know is an invalid_argument whose hint names the manifest's closest parameters; a name the manifest knows and the loaded module lacks is not_found; a parameter of a type params.set does not write is unavailable (this SDK build cannot, nothing about the driver). The value is checked against the parameter's type (int, uint) before anything is written; the kernel's own parse then decides (invalid_argument). Nothing is written when the parameter already has the value (changed false).",
       "params": [
         {"name": "name", "required": true, "schema": {"$ref": "#/components/schemas/ParamName"}},

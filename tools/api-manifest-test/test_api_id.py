@@ -112,6 +112,7 @@ class CatalogBump(unittest.TestCase):
     def test_text_does_not_move_the_catalog_digest(self):
         c = copy.deepcopy(CAT)
         c['methods'][0]['summary'] = 'other'
+        c['methods'][0]['x-signature'] = 'other'
         c['methods'][0]['examples'] = []
         c['components']['schemas']['X']['description'] = 'other'
         c['info']['description'] = 'other'
