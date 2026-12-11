@@ -49,6 +49,11 @@ class FakeFS(object):
                 return '%d\n' % i['wiphy']
             if leaf == 'phy80211/name':
                 return self._phy(i['wiphy']) + '\n'
+            if leaf.startswith('statistics/'):
+                # the netdev counters the inject cases read back: what the fake transport's own loop counted
+                key = leaf[len('statistics/'):]
+                if key in ('tx_packets', 'tx_dropped'):
+                    return '%d\n' % self.w.get('tx_stats', {}).get(parts[3], {}).get(key, 0)
         return None
 
     def read(self, path):
@@ -69,6 +74,9 @@ class FakeFS(object):
         if p == '/sys/class/ieee80211':
             return sorted(w['name'] for w in self.w['wiphys'].values())
         if p.startswith('/sys/class/net/'):
-            name = p[len('/sys/class/net/'):]
-            return ['address', 'flags', 'ifindex', 'phy80211', 'type'] if name in self.w['ifaces'] else None
+            rest = p[len('/sys/class/net/'):]
+            if rest.endswith('/statistics'):
+                return ['tx_dropped', 'tx_packets'] if rest[:-11] in self.w['ifaces'] else None
+            return (['address', 'flags', 'ifindex', 'phy80211', 'statistics', 'type']
+                    if rest in self.w['ifaces'] else None)
         return self.t.listdir(path)
