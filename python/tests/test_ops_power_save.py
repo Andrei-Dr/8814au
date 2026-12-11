@@ -58,9 +58,10 @@ def test_the_state_in_force_is_unchanged_and_nothing_is_sent():
 def test_the_monitor_vif_is_refused_before_anything_is_sent():
     c, t = caller(with_ps(fake.world(with_vif=True), 'mon0', False))
     env = c.call(OP, {'ifname': 'mon0', 'enabled': True})
-    assert env['ok'] is False and env['error']['code'] == 'wrong_state', env
+    # no op gives the vif power save: the request does not apply to it (as iface.set_type on the vif)
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
     assert 'nothing was sent' in env['error']['message']
-    assert 'wlan0' in env['error']['hint']  # the adapter's own interface, where power save lives
+    assert '"ifname": "wlan0"' in env['error']['hint']  # the adapter's own interface, where power save lives
     assert t.sent == []
 
 
@@ -81,12 +82,37 @@ def test_without_cap_net_admin_nothing_is_sent():
     assert t.sent == []
 
 
-def test_on_an_interface_that_is_no_station_the_state_is_set_with_a_warning():
-    # the driver records it (cfg80211_rtw_set_power_mgmt); power save acts on a station's link to its AP
+def test_the_adapters_own_interface_in_monitor_mode_is_refused_before_anything_is_sent():
+    # power save is a station's toward its AP (PS_RDY_CHECK, core/rtw_pwrctrl.c, never lets a monitor enter it);
+    # iface.set_type makes the interface a station
     c, t = caller(with_ps(fake.world(), 'wlan0', False))
     env = c.call(OP, {'ifname': 'wlan0', 'enabled': True})
+    assert env['ok'] is False and env['error']['code'] == 'wrong_state', env
+    assert 'nothing was sent' in env['error']['message']
+    assert 'iface.set_type {"ifname": "wlan0", "iftype": "station"}' in env['error']['hint']
+    assert 'allow' in env['error']['hint']  # iface.set_type is guarded
+    assert t.sent == []
+
+
+class AccessPoint(fake.FakeTransport):
+    """wlan0 reported as an AP interface (the fake has no recording of one)."""
+
+    def nl80211(self, cmd, attrs=None, dump=False):
+        msgs = fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+        if cmd == 'NL80211_CMD_GET_INTERFACE':
+            for m in msgs:
+                if m['attrs'].get('NL80211_ATTR_IFNAME') == 'wlan0':
+                    m['attrs']['NL80211_ATTR_IFTYPE'] = fake.IFTYPE['ap']
+        return msgs
+
+
+def test_on_an_interface_neither_station_nor_monitor_the_state_is_set_with_a_warning():
+    # the driver records it (cfg80211_rtw_set_power_mgmt) and enters low power only as a station linked to an AP
+    t = AccessPoint(with_ps(fake.world(iftype='station'), 'wlan0', False))
+    env = ops.Caller(M, ops.REGISTRY, t).call(OP, {'ifname': 'wlan0', 'enabled': True})
     assert valid(env)['enabled'] is True and env['changed'] is True
-    assert len(env['warnings']) == 1 and 'station' in env['warnings'][0]
+    assert t.sent == [{'cmd': 'NL80211_CMD_SET_POWER_SAVE', 'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, PS: 1}}]
+    assert len(env['warnings']) == 1 and 'ap interface' in env['warnings'][0], env['warnings']
 
 
 def test_iface_info_reports_power_save():
