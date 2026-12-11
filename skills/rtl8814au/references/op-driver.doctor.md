@@ -88,6 +88,10 @@ Its `result`:
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
+    "iface.set_mac": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
     "iface.set_monitor_flags": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"

@@ -71,6 +71,12 @@ class LinuxTransport(Transport):
         from . import _rtnl
         return _rtnl.set_link(ifindex, up)
 
+    def set_address(self, ifindex, mac):
+        if not LINUX:
+            raise _not_linux('rtnetlink')
+        from . import _rtnl
+        return _rtnl.set_address(ifindex, mac)
+
     def ethtool_stats(self, ifname):
         if not LINUX:
             raise _not_linux('ethtool')

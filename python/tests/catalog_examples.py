@@ -227,6 +227,8 @@ def recipes():
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
         ('station.list', 'a station joined to an AP', joined(lone()), {'ifname': IF}, (), OK),
         ('scan.results', 'one AP a scan found', scanned(lone()), {'ifname': IF}, (), OK),
+        ('iface.set_mac', 'a new address on a down interface', down(lone()),
+         {'ifname': IF, 'mac': '02:00:00:00:10:01'}, ('disruptive',), OK),
         ('iface.set_power_save', 'power save off on a station', station(lone()), {'ifname': IF, 'enabled': False},
          (), OK),
         ('params.read', 'one parameter', lone(), {'names': [a_parameter()]}, (), OK),

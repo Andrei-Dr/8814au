@@ -36,6 +36,7 @@ Parent skill: rtl8814au
 - [op-iface.info.md](op-iface.info.md): One interface: type, MAC, operating frequency and width, TX power level, link state.
 - [op-iface.list.md](op-iface.list.md): The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.
 - [op-iface.set_channel.md](op-iface.set_channel.md): Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver.
+- [op-iface.set_mac.md](op-iface.set_mac.md): Set an interface's MAC address, as ip link set IF address MAC: the driver takes it only while the interface is down, and the address is read back from GET_INTERFACE.
 - [op-iface.set_monitor_flags.md](op-iface.set_monitor_flags.md): Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it).
 - [op-iface.set_power_save.md](op-iface.set_power_save.md): Turn power save on or off, as iw dev IF set power_save on \| off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back), which this driver applies while the interface is a station linked to an AP.
 - [op-iface.set_txpower.md](op-iface.set_txpower.md): Set the TX power, as iw dev IF set txpower auto \| limit MBM \| fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request.
@@ -88,11 +89,13 @@ Parent skill: rtl8814au
 - [schema-IfaceDeleted.md](schema-IfaceDeleted.md): The `IfaceDeleted` schema of the catalog.
 - [schema-IfaceInfo.md](schema-IfaceInfo.md): The `IfaceInfo` schema of the catalog.
 - [schema-IfaceList.md](schema-IfaceList.md): The `IfaceList` schema of the catalog.
+- [schema-IfaceMac.md](schema-IfaceMac.md): The `IfaceMac` schema of the catalog.
 - [schema-IfaceType.md](schema-IfaceType.md): The `IfaceType` schema of the catalog.
 - [schema-Ifname.md](schema-Ifname.md): The `Ifname` schema of the catalog.
 - [schema-Iftype.md](schema-Iftype.md): nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time)
 - [schema-IftypeResult.md](schema-IftypeResult.md): Iftype as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-LinkState.md](schema-LinkState.md): The `LinkState` schema of the catalog.
+- [schema-MacAddress.md](schema-MacAddress.md): The `MacAddress` schema of the catalog.
 - [schema-Match.md](schema-Match.md): how the loaded module's rtw_api matches this SDK's manifest
 - [schema-Mbm.md](schema-Mbm.md): A power in mBm (1/100 dBm) per transmit path; what the adapter may use on a channel is that channel's max_tx_power_mbm (reg.get).
 - [schema-MonitorFlag.md](schema-MonitorFlag.md): nl80211's monitor flags; which ones the loaded driver reads is its build's to say (monitor.profile flags, checked at call time)

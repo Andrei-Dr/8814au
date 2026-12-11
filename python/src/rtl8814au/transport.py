@@ -65,6 +65,10 @@ class Transport(object):
     def set_link(self, ifindex, up):
         raise NotImplementedError
 
+    def set_address(self, ifindex, mac):
+        """Set the MAC address of interface IFINDEX to MAC (colon text), as `ip link set IF address MAC`."""
+        raise NotImplementedError
+
     # ethtool
     def ethtool_stats(self, ifname):
         """(names, values) of ethtool -S, in order."""

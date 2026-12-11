@@ -769,6 +769,23 @@ class FakeTransport(Transport):
         self.model('link_state')
         self._iface(ifindex)[1]['up'] = up
 
+    def set_address(self, ifindex, mac):
+        """RTM_NEWLINK with IFLA_ADDRESS (owed: set_mac), as rtw_net_set_mac_address and the vif's eth_mac_addr
+        answer it for a down interface and a valid address (the op refuses the rest first): the address is taken;
+        a world interface marked busy (linked, joining or scanning) is the driver's -1 (EPERM)."""
+        self.calls.append(('rtnetlink', 'RTM_NEWLINK'))
+        self.sent.append({'rtnl': 'set_address', 'ifindex': ifindex, 'address': mac})
+        if 'CAP_NET_ADMIN' not in self.w['caps']:
+            self.model('write_eperm')
+            raise TransportError(errno.EPERM, 'Operation not permitted')
+        self.model('set_mac')
+        n, i = self._iface(ifindex)
+        if i['up']:
+            raise AssertionError('fake: the op refuses an up interface before sending; no recorded answer')
+        if i.get('busy'):
+            raise TransportError(errno.EPERM, 'Operation not permitted')
+        i['mac'] = mac
+
     # ethtool
     def _ethtool_reachable(self, ifname):
         """The ethtool ioctl's answer for IFNAME: ENODEV without the interface, EOPNOTSUPP on a monitor vif."""

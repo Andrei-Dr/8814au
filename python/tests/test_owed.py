@@ -50,7 +50,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'scan_dump',
           # added in review: no power save exchange was recorded, so iface.set_power_save and iface.info's
           # power_save are tested over the state nl80211.c keeps (wdev->ps) as fake.py models it
-          'power_save'}
+          'power_save',
+          # added in review: no address change was recorded (it would put the recorder's own address in the
+          # fixtures), so iface.set_mac is tested over the exchange fake.set_address models
+          'set_mac'}
 
 
 def owed():

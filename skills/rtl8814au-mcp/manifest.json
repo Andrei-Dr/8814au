@@ -37,8 +37,8 @@
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-11T22:38:47Z",
-      "version": "103d499a47355090"
+      "updated_at": "2026-12-11T22:46:08Z",
+      "version": "67e9ac66a7a16ee2"
     },
     "references/limits.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -61,8 +61,8 @@
       "version": "1f6506791b40fced"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-11T22:38:47Z",
-      "version": "82d2260fc395c3e0"
+      "updated_at": "2026-12-11T22:46:08Z",
+      "version": "c31272d9a3683570"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -87,6 +87,10 @@
     "references/op-iface.set_channel.md": {
       "updated_at": "2026-12-11T05:04:02Z",
       "version": "f54de79c7d045e21"
+    },
+    "references/op-iface.set_mac.md": {
+      "updated_at": "2026-12-11T22:46:52Z",
+      "version": "44068142910978f8"
     },
     "references/op-iface.set_monitor_flags.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -157,8 +161,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-11T22:38:47Z",
-      "version": "266cc9f5141373e5"
+      "updated_at": "2026-12-11T22:46:08Z",
+      "version": "5c989f19806b6e45"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -300,6 +304,10 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "b846404196f139d4"
     },
+    "references/schema-IfaceMac.md": {
+      "updated_at": "2026-12-11T22:46:08Z",
+      "version": "f6898932294933e4"
+    },
     "references/schema-IfaceType.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "4ec1fedd81cf7fd7"
@@ -319,6 +327,10 @@
     "references/schema-LinkState.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "c1b01cbf55ec95a9"
+    },
+    "references/schema-MacAddress.md": {
+      "updated_at": "2026-12-11T22:46:08Z",
+      "version": "927db5a7a84713c1"
     },
     "references/schema-Match.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -434,5 +446,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "2b2286fbfb1e3fe1"
+  "version": "b7d89c073fcba143"
 }
