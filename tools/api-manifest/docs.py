@@ -5,18 +5,20 @@
 api/openrpc.json (standard library only).
 
   docs.py --write [--root DIR]   write docs/API.md, every generated block of AGENTS.md and the generated
-                                 files of skills/rtl8814au/references (ops/, schemas/, index.md); delete a
-                                 file of ops/ or schemas/ that the catalog no longer makes
+                                 files of skills/rtl8814au/references (op-*.md, schema-*.md, index.md);
+                                 delete an op-*.md or schema-*.md that the catalog no longer makes
   docs.py --check [--root DIR]   exit 1 and name each generated text that differs from
-                                 what the catalog makes now, and each file of ops/ or
-                                 schemas/ that it does not make (rule C6)
+                                 what the catalog makes now, and each op-*.md or schema-*.md
+                                 that it does not make (rule C6)
 
-The skill's references hold at most CAP lines each. The ops of a namespace share one file,
-ops/<namespace>.md, when it fits; else each op has its own, ops/<op>.md; an op still over the
-cap moves its examples to ops/<op>-examples.md; a file still over the cap prints its JSON
-folded (values deeper than some level on one line, the deepest level that fits). A file that
-cannot fit is an error. Each schema is schemas/<Name>.md, and the ops files link there.
-index.md lists every reference file, generated or hand-written, with its one-line description.
+The skill's references are flat, references/<name>.md (REF_NAME), at most CAP lines each. The
+ops of a namespace share one file, op-<namespace>.md, when it fits; else each op has its own,
+op-<op>.md; an op still over the cap moves its examples to op-<op>-examples.md; a file still
+over the cap prints its JSON folded (values deeper than some level on one line, the deepest
+level that fits). A file that cannot fit is an error. Each schema is schema-<Name>.md, and the
+op files link there. index.md lists every reference file, generated or hand-written, with its
+one-line description. A Markdown file in a subdirectory of references/, or one whose name is not
+a REF_NAME, is an error in both modes (never deleted: it may be hand-written).
 
 A generated block of AGENTS.md sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->`;
 the prose around the blocks is hand-written and never touched, but every op call
@@ -48,9 +50,13 @@ CATALOG = 'api/openrpc.json'
 API_MD = 'docs/API.md'
 AGENTS_MD = 'AGENTS.md'
 SKILL = 'rtl8814au'
-REFS = 'skills/%s/references' % SKILL
+SKILL_DIR = 'skills/%s' % SKILL
+SKILL_MD = SKILL_DIR + '/SKILL.md'
+REFS = SKILL_DIR + '/references'
 INDEX = REFS + '/index.md'
-GENERATED_DIRS = ('ops', 'schemas')   # under REFS: every file in them is generated
+GENERATED_PREFIXES = ('op-', 'schema-')   # a reference whose name starts so is generated
+# A reference's name (its file stem), as the skill's consumers address it (rtl8814au://skill/references/<name>).
+REF_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 CAP = 200                              # the most lines a reference file holds
 PARENT = 'Parent skill: %s' % SKILL
 X_REQUIRED = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
@@ -399,12 +405,13 @@ def fitted(rel, h1, line, body, cap):
 
 
 def ops_link(n):
-    """Where an ops file links a schema: its file in schemas/."""
-    return '../schemas/%s.md' % n
+    """Where an op file links a schema: its schema-<Name>.md beside it."""
+    return 'schema-%s.md' % n
 
 
 def ops_files(cat, held, cap):
-    """{rel: text} of ops/: a file per namespace while it fits, else per op, else per op plus its examples."""
+    """{rel: text} of the op-*.md files: one per namespace while it fits, else per op, else per op plus its
+    examples."""
     binds = _binds(cat)
     comp = cat.get('components', {}).get('schemas', {})
     spaces = {}
@@ -412,7 +419,7 @@ def ops_files(cat, held, cap):
         spaces.setdefault(m['name'].split('.')[0], []).append(m)
     out = {}
     for ns, ms in spaces.items():
-        rel = '%s/ops/%s.md' % (REFS, ns)
+        rel = '%s/op-%s.md' % (REFS, ns)
         text = reference('%s ops' % ns, 'The ops of the `%s` namespace: %s.' % (ns, ', '.join('`%s`' % m['name']
                                                                                                    for m in ms)),
                          sum((method_md(m, binds[m['name']], comp, held, ops_link, '##') for m in ms), []))
@@ -420,15 +427,15 @@ def ops_files(cat, held, cap):
             out[rel] = text
             continue
         for m in ms:
-            rel = '%s/ops/%s.md' % (REFS, m['name'])
+            rel = '%s/op-%s.md' % (REFS, m['name'])
             text = reference(m['name'], m['summary'], method_md(m, binds[m['name']], comp, held, ops_link, None))
             if lines(text) <= cap:
                 out[rel] = text
                 continue
-            exs = '%s-examples.md' % m['name']
+            exs = 'op-%s-examples.md' % m['name']
             out[rel] = fitted(rel, m['name'], m['summary'],
                               lambda d: method_md(m, binds[m['name']], comp, held, ops_link, None, exs, d), cap)
-            rel = '%s/ops/%s' % (REFS, exs)
+            rel = '%s/%s' % (REFS, exs)
             out[rel] = fitted(rel, '%s examples' % m['name'],
                               "The catalog's examples of `%s`: each call and its answer." % m['name'],
                               lambda d: sum((example_md(m, ex, 'Example: %s' % ex['name'], d)
@@ -437,10 +444,10 @@ def ops_files(cat, held, cap):
 
 
 def schema_files(cat, cap):
-    """{rel: text} of schemas/: one file per schema of the catalog."""
+    """{rel: text} of the schema-*.md files: one per schema of the catalog."""
     out = {}
     for name, s in sorted(cat.get('components', {}).get('schemas', {}).items()):
-        rel = '%s/schemas/%s.md' % (REFS, name)
+        rel = '%s/schema-%s.md' % (REFS, name)
         desc = s.get('description') if isinstance(s.get('description'), str) else ''
         out[rel] = fitted(rel, name, desc or 'The `%s` schema of the catalog.' % name,
                           lambda d: ['```json', fold(s, d), '```'], cap)
@@ -455,17 +462,21 @@ def head_line(rel, text):
     return ls[2].strip()
 
 
+INDEX_GROUPS = {'Topics': None, 'Ops': 'op-', 'Schemas': 'schema-'}   # in this order (dicts keep it)
+
+
 def index_md(refs, cap):
-    """index.md: every reference file of refs ({rel: text}) with its description, top-level topics first, then a
-    section per directory."""
-    groups = {}
+    """index.md: every reference file of refs ({rel: text}) with its description, grouped: the hand-written topics,
+    then the op files, then the schema files."""
+    groups = dict((g, []) for g in INDEX_GROUPS)
     for rel in sorted(refs):
         name = rel[len(REFS) + 1:]
-        groups.setdefault(name.split('/')[0] + '/' if '/' in name else '', []).append(
-            '- [%s](%s): %s' % (name, name, head_line(rel, refs[rel])))
+        g = next((t for t, prefix in INDEX_GROUPS.items() if prefix and name.startswith(prefix)), 'Topics')
+        groups[g].append('- [%s](%s): %s' % (name, name, head_line(rel, refs[rel])))
     body = []
-    for g in sorted(groups):
-        body += ['## %s' % (g or 'Topics'), ''] + groups[g] + ['']
+    for g in INDEX_GROUPS:
+        if groups[g]:
+            body += ['## %s' % g, ''] + groups[g] + ['']
     text = reference('%s references' % SKILL, 'Every reference file of the %s skill, with its one-line description.'
                      % SKILL, body)
     if lines(text) > cap:
@@ -474,7 +485,7 @@ def index_md(refs, cap):
 
 
 def skill_outputs(cat, held, cap=CAP, hand=()):
-    """[(rel, text)] of the skill's generated references: ops/, schemas/, then index.md over those and hand
+    """[(rel, text)] of the skill's generated references: op-*.md, schema-*.md, then index.md over those and hand
     (the hand-written reference files, [(rel, text)])."""
     validate(cat)
     gen = ops_files(cat, held, cap)
@@ -497,8 +508,20 @@ def reference_files(root):
     return out
 
 
+def flat(rel):
+    """Whether rel is a reference file the contract allows: references/<name>.md, name a REF_NAME."""
+    d, f = rel.rsplit('/', 1)
+    return d == REFS and f.endswith('.md') and bool(REF_NAME.match(f[:-3]))
+
+
 def generated(rel):
-    return rel == INDEX or any(rel.startswith('%s/%s/' % (REFS, g)) for g in GENERATED_DIRS)
+    return rel == INDEX or (flat(rel) and rel[len(REFS) + 1:].startswith(GENERATED_PREFIXES))
+
+
+def layout_problems(root):
+    """Each Markdown file under references/ that is not a flat references/<name>.md."""
+    return ['%s: not a flat references/<name>.md (name %s); move or rename it' % (rel, REF_NAME.pattern)
+            for rel, _ in reference_files(root) if not flat(rel)]
 
 
 BLOCKS = (('ops', op_table), ('errors', error_table), ('examples', examples_block))
@@ -1099,7 +1122,8 @@ def outputs(root):
         problems += call_problems(cat, rel, text) + object_call_problems(cat, rel, text, held) + \
             install_problems(rel, text)
     problems = list(dict.fromkeys(problems))  # a double-quoted rtl8814au.call is read by both checks
-    hand = [(rel, text) for rel, text in reference_files(root) if not generated(rel)]
+    problems += layout_problems(root)
+    hand = [(rel, text) for rel, text in reference_files(root) if flat(rel) and not generated(rel)]
     return [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + skill_outputs(cat, held, hand=hand), problems
 
 

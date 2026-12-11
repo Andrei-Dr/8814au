@@ -27,9 +27,9 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 
-Result `interface`: [IfaceInfo](../schemas/IfaceInfo.md)
+Result `interface`: [IfaceInfo](schema-IfaceInfo.md)
 
 Example: a monitor interface
 

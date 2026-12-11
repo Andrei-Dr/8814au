@@ -30,7 +30,7 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 | `path` | yes | `{"pattern": "^/", "type": "string"}` | - |
 | `format` | no | `{"default": "pcapng", "enum": ["pcapng", "pcap"], "x-policy": "the file formats the engine writes"}` | set by the SDK (the file formats the engine writes): one of "pcapng", "pcap" |
 | `snaplen` | no | `{"minimum": 1, "type": "integer", "x-policy": "a byte count of at least one"}` | set by the SDK (a byte count of at least one): >= 1 |
@@ -40,7 +40,7 @@ Parameters:
 
 Give at least one of `duration_ms`, `max_frames`, `max_bytes`.
 
-Result `file`: [CaptureFile](../schemas/CaptureFile.md)
+Result `file`: [CaptureFile](schema-CaptureFile.md)
 
 Example: on a station interface: refused, nothing sent
 

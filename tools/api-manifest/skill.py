@@ -4,9 +4,9 @@
 """The structure rules of the rtl8814au skill (skills/rtl8814au), read from the tree on disk (standard library only).
 
   skill.py --rule C12 [--root DIR]   every reference file (references/**/*.md) holds at most CAP lines
-  skill.py --rule C13 [--root DIR]   every op of api/openrpc.json heads exactly one file of references/ops
-                                     (an H1 `# <op>` or an H2 `## <op>`), and every heading there that is
-                                     written like an op names one
+  skill.py --rule C13 [--root DIR]   every op of api/openrpc.json heads exactly one op reference,
+                                     references/op-*.md (an H1 `# <op>` or an H2 `## <op>`), and every
+                                     heading there that is written like an op names one
 
 They read the files, not docs.py's output, so a generated file edited by hand or a generator that renders
 wrong fails here as well as in C6. Exit 0 with one summary line, or 1 with one line per problem.
@@ -21,7 +21,7 @@ import sys
 
 SKILL_DIR = 'skills/rtl8814au'
 REFS = SKILL_DIR + '/references'
-OPS = REFS + '/ops'
+OPS = 'op-'   # the op references: references/op-*.md
 CATALOG = 'api/openrpc.json'
 CAP = 200
 FENCE = re.compile(r'^(```|~~~)')
@@ -70,7 +70,9 @@ def ops(root):
         names = [m['name'] for m in json.load(f)['methods']]
     where = dict((n, []) for n in names)
     bad = []
-    for rel, text in markdown(root, OPS):
+    for rel, text in markdown(root, REFS):
+        if not rel[len(REFS) + 1:].startswith(OPS):
+            continue
         for h in headings(text):
             if h in where:
                 where[h].append(rel)
@@ -78,10 +80,10 @@ def ops(root):
                 bad.append('%s: heading %s is no op of %s' % (rel, h, CATALOG))
     for n in names:
         if not where[n]:
-            bad.append('%s: no file of %s heads it' % (n, OPS))
+            bad.append('%s: no %s*.md reference heads it' % (n, OPS))
         elif len(where[n]) > 1:
             bad.append('%s: heads %d files (%s)' % (n, len(where[n]), ', '.join(where[n])))
-    return bad, '%d ops, each heading one file of %s' % (len(names), OPS)
+    return bad, '%d ops, each heading one %s*.md reference' % (len(names), OPS)
 
 
 RULES = {'C12': size, 'C13': ops}

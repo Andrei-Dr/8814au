@@ -23,7 +23,7 @@ Parent skill: rtl8814au
 
 Parameters: none.
 
-Result `identity`: [Identity](../schemas/Identity.md)
+Result `identity`: [Identity](schema-Identity.md)
 
 Example: the module, loaded
 

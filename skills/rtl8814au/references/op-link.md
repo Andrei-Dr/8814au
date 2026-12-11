@@ -31,10 +31,10 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 | `up` | yes | `{"type": "boolean"}` | - |
 
-Result `link`: [LinkState](../schemas/LinkState.md)
+Result `link`: [LinkState](schema-LinkState.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"up": {"type": "boolean"}}, "required": ["up"], "type": "object"}`
 

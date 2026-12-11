@@ -30,11 +30,11 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
-| `mode` | yes | [TxPowerMode](../schemas/TxPowerMode.md) | one of nl80211_tx_power_setting's names: automatic, limited, fixed |
-| `mbm` | no | [Mbm](../schemas/Mbm.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
+| `mode` | yes | [TxPowerMode](schema-TxPowerMode.md) | one of nl80211_tx_power_setting's names: automatic, limited, fixed |
+| `mbm` | no | [Mbm](schema-Mbm.md) | - |
 
-Result `txpower`: [TxPower](../schemas/TxPower.md)
+Result `txpower`: [TxPower](schema-TxPower.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"tx_power_mbm": {"type": ["integer", "null"]}}, "required": ["tx_power_mbm"], "type": "object"}`
 

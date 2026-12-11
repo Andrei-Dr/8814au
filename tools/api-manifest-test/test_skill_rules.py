@@ -24,9 +24,9 @@ class Tree(unittest.TestCase):
         os.makedirs(os.path.join(self.root, 'api'))
         with open(os.path.join(self.root, 'api', 'openrpc.json'), 'w') as f:
             json.dump(CAT, f)
-        self.put('ops/driver.md', HEAD % 'driver ops' + '## driver.identity\n\nx\n\n## driver.doctor\n\ny\n')
-        self.put('ops/iface.info.md', HEAD % 'iface.info' + 'z\n')
-        self.put('ops/iface.info-examples.md', HEAD % 'iface.info examples' + 'Example: one\n')
+        self.put('op-driver.md', HEAD % 'driver ops' + '## driver.identity\n\nx\n\n## driver.doctor\n\ny\n')
+        self.put('op-iface.info.md', HEAD % 'iface.info' + 'z\n')
+        self.put('op-iface.info-examples.md', HEAD % 'iface.info examples' + 'Example: one\n')
 
     def put(self, rel, text):
         p = os.path.join(self.root, REFS, rel)
@@ -47,9 +47,9 @@ class Size(Tree):
         self.assertEqual(self.run_rule('C12'), 0, self.out)
 
     def test_a_reference_over_the_cap_fails(self):
-        self.put('examples/capture.md', HEAD % 'Capture' + 'x\n' * skill.CAP)
+        self.put('examples-capture.md', HEAD % 'Capture' + 'x\n' * skill.CAP)
         self.assertEqual(self.run_rule('C12'), 1)
-        self.assertIn('%s/examples/capture.md: %d lines, over %d' % (REFS, skill.CAP + 7, skill.CAP), self.out)
+        self.assertIn('%s/examples-capture.md: %d lines, over %d' % (REFS, skill.CAP + 7, skill.CAP), self.out)
 
     def test_a_last_line_without_newline_counts(self):
         self.put('topic.md', HEAD % 'Topic' + 'x\n' * (skill.CAP - 7) + 'tail')
@@ -66,29 +66,34 @@ class Ops(Tree):
         self.assertIn('3 ops', self.out)
 
     def test_an_op_no_file_heads(self):
-        self.put('ops/iface.info.md', HEAD % 'iface info' + 'z\n')
+        self.put('op-iface.info.md', HEAD % 'iface info' + 'z\n')
         self.assertEqual(self.run_rule('C13'), 1)
-        self.assertIn('iface.info: no file of %s/ops heads it' % REFS, self.out)
+        self.assertIn('iface.info: no op-*.md reference heads it', self.out)
 
     def test_an_op_in_two_files(self):
-        self.put('ops/more.md', HEAD % 'more' + '## driver.doctor\n')
+        self.put('op-more.md', HEAD % 'more' + '## driver.doctor\n')
         self.assertEqual(self.run_rule('C13'), 1)
-        self.assertIn('driver.doctor: heads 2 files (%s/ops/driver.md, %s/ops/more.md)' % (REFS, REFS), self.out)
+        self.assertIn('driver.doctor: heads 2 files (%s/op-driver.md, %s/op-more.md)' % (REFS, REFS), self.out)
 
     def test_an_op_twice_in_one_file(self):
-        self.put('ops/driver.md', HEAD % 'driver ops' + '## driver.identity\n\n## driver.identity\n\n## driver.doctor\n')
+        self.put('op-driver.md', HEAD % 'driver ops' + '## driver.identity\n\n## driver.identity\n\n## driver.doctor\n')
         self.assertEqual(self.run_rule('C13'), 1)
         self.assertIn('driver.identity: heads 2 files', self.out)
 
     def test_a_heading_that_names_no_op(self):
-        self.put('ops/driver.md', HEAD % 'driver ops' + '## driver.identity\n\n## driver.doctor\n\n## driver.reload\n')
+        self.put('op-driver.md', HEAD % 'driver ops' + '## driver.identity\n\n## driver.doctor\n\n## driver.reload\n')
         self.assertEqual(self.run_rule('C13'), 1)
-        self.assertIn('%s/ops/driver.md: heading driver.reload is no op of api/openrpc.json' % REFS, self.out)
+        self.assertIn('%s/op-driver.md: heading driver.reload is no op of api/openrpc.json' % REFS, self.out)
+
+    def test_only_op_references_count(self):
+        self.put('cli.md', HEAD % 'CLI' + '## driver.identity\n')
+        self.put('schema-Doctor.md', HEAD % 'Doctor' + '## driver.doctor\n')
+        self.assertEqual(self.run_rule('C13'), 0, self.out)
 
     def test_headings_inside_code_blocks_do_not_count(self):
-        self.put('ops/driver.md', HEAD % 'driver ops' + '## driver.identity\n\n```sh\n# driver.doctor\n```\n')
+        self.put('op-driver.md', HEAD % 'driver ops' + '## driver.identity\n\n```sh\n# driver.doctor\n```\n')
         self.assertEqual(self.run_rule('C13'), 1)
-        self.assertIn('driver.doctor: no file', self.out)
+        self.assertIn('driver.doctor: no op-*.md reference heads it', self.out)
 
 
 if __name__ == '__main__':

@@ -29,10 +29,10 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
-| `iftype` | yes | [Iftype](../schemas/Iftype.md) | one of nl80211_iftype's names: unspecified, adhoc, station, ap, ap_vlan, wds, monitor, mesh_point, p2p_client, p2p_go, p2p_device, ocb, nan |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
+| `iftype` | yes | [Iftype](schema-Iftype.md) | one of nl80211_iftype's names: unspecified, adhoc, station, ap, ap_vlan, wds, monitor, mesh_point, p2p_client, p2p_go, p2p_device, ocb, nan |
 
-Result `interface`: [IfaceType](../schemas/IfaceType.md)
+Result `interface`: [IfaceType](schema-IfaceType.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"iftype": {"type": ["string", "null"]}}, "required": ["iftype"], "type": "object"}`
 

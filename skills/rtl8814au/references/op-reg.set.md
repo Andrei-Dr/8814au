@@ -30,10 +30,10 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `alpha2` | yes | [Alpha2](../schemas/Alpha2.md) | set by the SDK (the SDK takes a country in capitals, the regulatory database's own form (the kernel's check also lets lowercase letters through)): any |
+| `alpha2` | yes | [Alpha2](schema-Alpha2.md) | set by the SDK (the SDK takes a country in capitals, the regulatory database's own form (the kernel's check also lets lowercase letters through)): any |
 
-Result `regulatory`: [RegulatorySet](../schemas/RegulatorySet.md)
+Result `regulatory`: [RegulatorySet](schema-RegulatorySet.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"alpha2": {"type": "string"}}, "required": ["alpha2"], "type": "object"}`
 
-Examples: [reg.set-examples.md](reg.set-examples.md).
+Examples: [op-reg.set-examples.md](op-reg.set-examples.md).

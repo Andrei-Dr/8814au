@@ -24,7 +24,7 @@ Parent skill: rtl8814au
 
 Parameters: none.
 
-Result `doctor`: [Doctor](../schemas/Doctor.md)
+Result `doctor`: [Doctor](schema-Doctor.md)
 
 Example: a process without privileges
 

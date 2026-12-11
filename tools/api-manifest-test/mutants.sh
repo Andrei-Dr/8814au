@@ -67,6 +67,33 @@ mutant() {
 	cp "$tmp/orig" "$tmp/tree/$file" || exit 2
 }
 
+# A mutant that adds a file the tree must not hold: name | new file under the tree | its text | wanted output.
+# The file (and a directory made for it) is removed before the next mutant.
+mutant_new() {
+	name=$1 file=$2 text=$3 want=$4
+	total=$((total + 1))
+	dir=$(dirname "$tmp/tree/$file") made=
+	if [ -e "$tmp/tree/$file" ]; then
+		echo "STALE    $name: $file exists already"
+		fail=$((fail + 1))
+		return
+	fi
+	[ -d "$dir" ] || { mkdir -p "$dir" && made=1; } || exit 2
+	printf '%s' "$text" >"$tmp/tree/$file" || exit 2
+	if run_check; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	elif ! grep -qF -- "$want" "$tmp/check.log"; then
+		echo "WRONG    $name: failed without \"$want\""
+		sed 's/^/    /' "$tmp/check.log" | head -20
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+	rm -f "$tmp/tree/$file"
+	[ -z "$made" ] || rmdir "$dir" || exit 2
+}
+
 # C4 and C9 parse the SDK, whose code is Python 3.11: under an older Python (the GNU image has 3.9) they print
 # "not run" and pass, so their mutants are skipped there and killed where a 3.11 runs this file (the Mac, and
 # the Linux python:3.11 container of the gate).
@@ -395,29 +422,37 @@ mutant "a monitor flag list that is not the kernel's" api/openrpc.json \
 	'MonitorFlag is not the vendored nl80211_mntr_flags'
 
 # C6 on the skill's generated references
-mutant "an ops reference is edited by hand" skills/rtl8814au/references/ops/ops.md \
+mutant "an ops reference is edited by hand" skills/rtl8814au/references/op-ops.md \
 	's/\n## ops\.list\n/\n## ops.list\n\nA hand note.\n/' \
-	'drift: skills/rtl8814au/references/ops/ops.md differs from api/openrpc.json'
+	'drift: skills/rtl8814au/references/op-ops.md differs from api/openrpc.json'
 mutant "a catalog summary changes, the ops references not regenerated" api/openrpc.json \
 	's/"summary": "Every op of this catalog with/"summary": "Each op of this catalog with/' \
-	'drift: skills/rtl8814au/references/ops/ops.md differs from api/openrpc.json'
+	'drift: skills/rtl8814au/references/op-ops.md differs from api/openrpc.json'
 mutant "the references index loses a line" skills/rtl8814au/references/index.md \
-	's/\n- \[ops\/ops\.md\][^\n]*//' \
+	's/\n- \[op-ops\.md\][^\n]*//' \
 	'drift: skills/rtl8814au/references/index.md differs from api/openrpc.json'
+mutant_new "a reference is left in a subdirectory" skills/rtl8814au/references/ops/ops.md \
+	'# ops ops
+
+Left over from the old layout.
+
+Parent skill: rtl8814au
+' \
+	'docs: skills/rtl8814au/references/ops/ops.md: not a flat references/<name>.md'
 
 # C12, C13: the skill's structure, read from disk
-mutant "a reference grows over 200 lines" skills/rtl8814au/references/ops/ops.md \
+mutant "a reference grows over 200 lines" skills/rtl8814au/references/op-ops.md \
 	's/\z/"More.\n" x 200/e' \
-	'C12: skills/rtl8814au/references/ops/ops.md: '
-mutant "an op heads a second ops file" skills/rtl8814au/references/ops/ops.md \
+	'C12: skills/rtl8814au/references/op-ops.md: '
+mutant "an op heads a second ops file" skills/rtl8814au/references/op-ops.md \
 	's/\z/\n## iface.info\n/' \
 	'C13: iface.info: heads 2 files'
-mutant "an op heads no ops file" skills/rtl8814au/references/ops/ops.md \
+mutant "an op heads no ops file" skills/rtl8814au/references/op-ops.md \
 	's/\n## ops\.list\n/\n## The list\n/' \
-	'C13: ops.list: no file of skills/rtl8814au/references/ops heads it'
-mutant "an ops heading names no op" skills/rtl8814au/references/ops/ops.md \
+	'C13: ops.list: no op-*.md reference heads it'
+mutant "an ops heading names no op" skills/rtl8814au/references/op-ops.md \
 	's/\n## ops\.list\n/\n## ops.list\n\n## ops.lst\n/' \
-	'C13: skills/rtl8814au/references/ops/ops.md: heading ops.lst is no op of api/openrpc.json'
+	'C13: skills/rtl8814au/references/op-ops.md: heading ops.lst is no op of api/openrpc.json'
 
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 [ "$fail" -eq 0 ]

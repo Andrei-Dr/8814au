@@ -32,12 +32,12 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
-| `freq` | yes | [Freq](../schemas/Freq.md) | valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
+| `freq` | yes | [Freq](schema-Freq.md) | valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
 | `width` | no | `{"anyOf": [{"type": "integer"}, {"$ref": "#/components/schemas/ChanWidth"}], "default": 20, "description": "MHz, or a width word iface.info reports (20_noht: 20 MHz without HT), so a read or a previous can be written back", "x-live": "the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths"}` | valid values: the widths this adapter offers on the band: adapter.capabilities bands.<band>.widths |
-| `center_freq1` | no | [Freq](../schemas/Freq.md) | valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
+| `center_freq1` | no | [Freq](schema-Freq.md) | valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
 
-Result `channel`: [Channel](../schemas/Channel.md)
+Result `channel`: [Channel](schema-Channel.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"center_freq1": {"type": ["integer", "null"]}, "freq": {"type": ["integer", "null"]}, "width": {"anyOf": [{"type": "integer"}, {"$ref": "#/components/schemas/ChanWidthResult"}, {"type": "null"}]}}, "required": ["freq", "width", "center_freq1"], "type": "object"}`
 

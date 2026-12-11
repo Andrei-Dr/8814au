@@ -26,9 +26,9 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `adapter` | yes | [AdapterRef](../schemas/AdapterRef.md) | - |
+| `adapter` | yes | [AdapterRef](schema-AdapterRef.md) | - |
 
-Result `capabilities`: [Capabilities](../schemas/Capabilities.md)
+Result `capabilities`: [Capabilities](schema-Capabilities.md)
 
 Example: what the adapter offers now
 

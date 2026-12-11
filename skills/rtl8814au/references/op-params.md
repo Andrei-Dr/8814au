@@ -29,7 +29,7 @@ Parameters:
 |:---|:---|:---|:---|
 | `names` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
 
-Result `params`: [Params](../schemas/Params.md)
+Result `params`: [Params](schema-Params.md)
 
 Example: one parameter
 
@@ -82,10 +82,10 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `name` | yes | [ParamName](../schemas/ParamName.md) | - |
+| `name` | yes | [ParamName](schema-ParamName.md) | - |
 | `value` | yes | `{"type": ["integer", "string"]}` | - |
 
-Result `param`: [ParamSet](../schemas/ParamSet.md)
+Result `param`: [ParamSet](schema-ParamSet.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"value": {"type": "string"}}, "required": ["value"], "type": "object"}`
 

@@ -31,11 +31,11 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `adapter` | yes | [AdapterRef](../schemas/AdapterRef.md) | - |
-| `name` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `adapter` | yes | [AdapterRef](schema-AdapterRef.md) | - |
+| `name` | yes | [Ifname](schema-Ifname.md) | - |
 | `flags` | no | `{"default": [], "items": {"$ref": "#/components/schemas/MonitorFlag"}, "type": "array"}` | each one of nl80211_mntr_flags's names: fcsfail, plcpfail, control, other_bss, cook_frames, active |
 
-Result `interface`: [IfaceType](../schemas/IfaceType.md)
+Result `interface`: [IfaceType](schema-IfaceType.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"exists": {"type": "boolean"}}, "required": ["exists"], "type": "object"}`
 

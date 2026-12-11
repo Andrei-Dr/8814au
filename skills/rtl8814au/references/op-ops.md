@@ -30,9 +30,9 @@ Parameters:
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
 | `available_only` | no | `{"default": false, "type": "boolean"}` | - |
-| `safety` | no | [Safety](../schemas/Safety.md) | set by the SDK (the SDK's safety classes): one of "read", "reversible", "disruptive", "transmit", "persistent" |
+| `safety` | no | [Safety](schema-Safety.md) | set by the SDK (the SDK's safety classes): one of "read", "reversible", "disruptive", "transmit", "persistent" |
 
-Result `ops`: [OpsList](../schemas/OpsList.md)
+Result `ops`: [OpsList](schema-OpsList.md)
 
 Example: the read ops, for a process without privileges
 

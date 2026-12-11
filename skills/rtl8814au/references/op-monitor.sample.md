@@ -31,12 +31,12 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 | `max_frames` | no | `{"default": 16, "maximum": 1000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 1..1000 |
 | `wait_ms` | no | `{"default": 2000, "maximum": 60000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's wait"}` | set by the SDK (an SDK bound on one call's wait): 1..60000 |
 | `payload` | no | `{"default": false, "type": "boolean"}` | - |
 
-Result `sample`: [Sample](../schemas/Sample.md)
+Result `sample`: [Sample](schema-Sample.md)
 
 Example: on a station interface
 

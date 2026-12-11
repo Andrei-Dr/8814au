@@ -30,8 +30,8 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `adapter` | no | [AdapterRef](../schemas/AdapterRef.md) | - |
+| `adapter` | no | [AdapterRef](schema-AdapterRef.md) | - |
 
-Result `regulatory`: [Regulatory](../schemas/Regulatory.md)
+Result `regulatory`: [Regulatory](schema-Regulatory.md)
 
-Examples: [reg.get-examples.md](reg.get-examples.md).
+Examples: [op-reg.get-examples.md](op-reg.get-examples.md).

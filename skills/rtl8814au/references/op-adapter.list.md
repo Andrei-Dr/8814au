@@ -23,7 +23,7 @@ Parent skill: rtl8814au
 
 Parameters: none.
 
-Result `adapters`: [AdapterList](../schemas/AdapterList.md)
+Result `adapters`: [AdapterList](schema-AdapterList.md)
 
 Example: an adapter of this driver beside one of another
 

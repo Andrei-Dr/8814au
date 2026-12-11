@@ -32,11 +32,11 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 | `names` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
 | `domain` | no | `{"type": "string", "x-live": "a domain api/counters.json labels a counter with (the driver's stat table); counters.read refuses any other"}` | valid values: a domain api/counters.json labels a counter with (the driver's stat table); counters.read refuses any other |
 
-Result `counters`: [Counters](../schemas/Counters.md)
+Result `counters`: [Counters](schema-Counters.md)
 
 Example: the counters of an interface
 

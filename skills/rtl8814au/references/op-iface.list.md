@@ -26,9 +26,9 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `adapter` | no | [AdapterRef](../schemas/AdapterRef.md) | - |
+| `adapter` | no | [AdapterRef](schema-AdapterRef.md) | - |
 
-Result `interfaces`: [IfaceList](../schemas/IfaceList.md)
+Result `interfaces`: [IfaceList](schema-IfaceList.md)
 
 Example: the adapter's interface
 

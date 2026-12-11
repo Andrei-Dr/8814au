@@ -30,9 +30,9 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 
-Result `interface`: [IfaceDeleted](../schemas/IfaceDeleted.md)
+Result `interface`: [IfaceDeleted](schema-IfaceDeleted.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"exists": {"type": "boolean"}}, "required": ["exists"], "type": "object"}`
 

@@ -28,9 +28,9 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 
-Result `profile`: [MonitorProfile](../schemas/MonitorProfile.md)
+Result `profile`: [MonitorProfile](schema-MonitorProfile.md)
 
 Example: the module of this tree
 

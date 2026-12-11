@@ -26,8 +26,9 @@
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
 #   C6  tools/api-manifest/docs.py --check: docs/API.md, the generated blocks of
 #       AGENTS.md and the skill's generated references (skills/rtl8814au/
-#       references: ops/*.md, schemas/*.md, index.md) equal what the catalog
-#       makes now, ops/ and schemas/ hold no other file, and every op call written
+#       references: op-*.md, schema-*.md, index.md) equal what the catalog
+#       makes now, no other op-*.md or schema-*.md exists, every reference is a
+#       flat references/<name>.md, and every op call written
 #       in AGENTS.md, README.md, python/README.md and docs/sdk/*.md names an op of
 #       the catalog with parameters its schemas accept
 #   C11 the object API (python/src/rtl8814au/_objects.py) is what
@@ -46,9 +47,9 @@
 #       (tools/api-manifest/leakscan.py, its policy leakscan.json)
 #   C12 every reference file of the skill (skills/rtl8814au/references/**/*.md)
 #       holds at most 200 lines (tools/api-manifest/skill.py, read from disk)
-#   C13 every op of the catalog heads exactly one file of the skill's
-#       references/ops (`# <op>` or `## <op>`), and every op-like heading there
-#       names an op of the catalog (tools/api-manifest/skill.py)
+#   C13 every op of the catalog heads exactly one op reference of the skill
+#       (references/op-*.md: `# <op>` or `## <op>`), and every op-like heading
+#       there names an op of the catalog (tools/api-manifest/skill.py)
 #
 # Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
 # run it on scratch copies.

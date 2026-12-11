@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
-"""docs.py: the skill's generated references (ops/, schemas/, index.md) come from api/openrpc.json (rule C6)."""
+"""docs.py: the skill's generated references (op-*.md, schema-*.md, index.md) come from api/openrpc.json (rule C6)."""
 import contextlib
 import copy
 import io
@@ -55,11 +55,11 @@ class Fold(unittest.TestCase):
 class Layout(unittest.TestCase):
     def test_a_namespace_that_fits_is_one_file_with_an_h2_per_op(self):
         f = files()
-        text = f[REFS + 'ops/iface.md']
+        text = f[REFS + 'op-iface.md']
         for op in ('iface.info', 'iface.set_channel', 'iface.set_type', 'iface.del'):
             self.assertIn('\n## %s\n' % op, text)
-        self.assertIn(REFS + 'ops/monitor.md', f)
-        self.assertNotIn(REFS + 'ops/iface.info.md', f)
+        self.assertIn(REFS + 'op-monitor.md', f)
+        self.assertNotIn(REFS + 'op-iface.info.md', f)
 
     def test_every_file_opens_with_comments_then_h1_line_and_parent(self):
         for rel, text in files().items():
@@ -72,11 +72,11 @@ class Layout(unittest.TestCase):
             self.assertEqual(h[4], 'Parent skill: rtl8814au', rel)
 
     def test_a_namespace_over_the_cap_splits_into_one_file_per_op(self):
-        whole = files()[REFS + 'ops/iface.md'].count('\n')
+        whole = files()[REFS + 'op-iface.md'].count('\n')
         f = files(cap=whole - 1)
-        self.assertNotIn(REFS + 'ops/iface.md', f)
+        self.assertNotIn(REFS + 'op-iface.md', f)
         for op in ('iface.info', 'iface.set_channel', 'iface.set_type', 'iface.del'):
-            text = f[REFS + 'ops/%s.md' % op]
+            text = f[REFS + 'op-%s.md' % op]
             self.assertEqual(head(text)[0], '# %s' % op)
             self.assertEqual(head(text)[2], 'Summary of %s.' % op)
             self.assertEqual(text.count('Summary of %s.' % op), 1)
@@ -84,10 +84,10 @@ class Layout(unittest.TestCase):
 
     def test_an_op_over_the_cap_moves_its_examples_out(self):
         f = files(cap=40)
-        op = f[REFS + 'ops/iface.set_channel.md']
-        ex = f[REFS + 'ops/iface.set_channel-examples.md']
+        op = f[REFS + 'op-iface.set_channel.md']
+        ex = f[REFS + 'op-iface.set_channel-examples.md']
         self.assertNotIn('Example: channel 36', op)
-        self.assertIn('[iface.set_channel-examples.md](iface.set_channel-examples.md)', op)
+        self.assertIn('[op-iface.set_channel-examples.md](op-iface.set_channel-examples.md)', op)
         self.assertEqual(head(ex)[0], '# iface.set_channel examples')
         self.assertIn('Example: channel 36', ex)
         self.assertIn('Example: on a station interface', ex)
@@ -95,7 +95,7 @@ class Layout(unittest.TestCase):
     def test_a_file_still_over_the_cap_folds_its_json_losslessly(self):
         cap = 60
         f = files(big_example_catalog(), cap=cap)
-        ex = f[REFS + 'ops/iface.info-examples.md']
+        ex = f[REFS + 'op-iface.info-examples.md']
         self.assertLessEqual(ex.count('\n'), cap)
         blocks = re.findall(r'^```json\n(.*?)^```', ex, re.M | re.S)
         self.assertEqual(json.loads(blocks[0]), BIG)
@@ -109,7 +109,7 @@ class Layout(unittest.TestCase):
         next(x for x in cat['methods'] if x['name'] == 'iface.info')['description'] = '\n'.join(['Long.'] * 60)
         with self.assertRaises(docs.DocsError) as e:
             files(cat, cap=40)
-        self.assertIn('ops/iface.info.md', str(e.exception))
+        self.assertIn('op-iface.info.md', str(e.exception))
 
     def test_no_file_exceeds_the_cap(self):
         for cap in (docs.CAP, 60, 40):
@@ -120,9 +120,9 @@ class Layout(unittest.TestCase):
 class Schemas(unittest.TestCase):
     def test_ops_link_schemas_as_reference_files(self):
         f = files()
-        self.assertIn('[Ifname](../schemas/Ifname.md)', f[REFS + 'ops/iface.md'])
-        self.assertNotIn('](#ifname)', f[REFS + 'ops/iface.md'])
-        s = f[REFS + 'schemas/Ifname.md']
+        self.assertIn('[Ifname](schema-Ifname.md)', f[REFS + 'op-iface.md'])
+        self.assertNotIn('](#ifname)', f[REFS + 'op-iface.md'])
+        s = f[REFS + 'schema-Ifname.md']
         self.assertEqual(head(s)[0], '# Ifname')
         self.assertEqual(json.loads(re.findall(r'^```json\n(.*?)^```', s, re.M | re.S)[0]),
                          CATALOG['components']['schemas']['Ifname'])
@@ -146,8 +146,27 @@ class Index(unittest.TestCase):
         hand = [(REFS + 'envelope.md', '# Envelope\n\nThe answer every op gives.\n\nParent skill: rtl8814au\n')]
         self.assertIn('- [envelope.md](envelope.md): The answer every op gives.', files(hand=hand)[REFS + 'index.md'])
 
+    def test_index_groups_topics_then_ops_then_schemas(self):
+        hand = [(REFS + 'envelope.md', '# Envelope\n\nThe answer every op gives.\n\nParent skill: rtl8814au\n')]
+        index = files(hand=hand)[REFS + 'index.md']
+        topics, ops, schemas = index.index('## Topics\n'), index.index('## Ops\n'), index.index('## Schemas\n')
+        self.assertLess(topics, index.index('[envelope.md]'))
+        self.assertLess(index.index('[envelope.md]'), ops)
+        self.assertLess(ops, index.index('[op-iface.md]'))
+        self.assertLess(index.index('[op-iface.md]'), schemas)
+        self.assertLess(schemas, index.index('[schema-Ifname.md]'))
 
-class WriteCheck(unittest.TestCase):
+    def test_every_generated_name_is_flat_and_fits_the_contract(self):
+        for rel in files():
+            self.assertTrue(rel.startswith(REFS), rel)
+            name = rel[len(REFS):]
+            self.assertNotIn('/', name)
+            self.assertRegex(name[:-3], docs.REF_NAME)
+
+
+class Root(unittest.TestCase):
+    """A scratch root with the catalog and AGENTS.md; run_main runs docs.py on it."""
+
     def setUp(self):
         self.root = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.root, 'api'))
@@ -168,27 +187,29 @@ class WriteCheck(unittest.TestCase):
     def path(self, rel):
         return os.path.join(self.root, REFS, rel)
 
+
+class WriteCheck(Root):
     def test_write_makes_the_references_and_check_passes(self):
         self.assertEqual(self.run_main('--write'), 0)
-        self.assertTrue(os.path.isfile(self.path('ops/iface.md')))
+        self.assertTrue(os.path.isfile(self.path('op-iface.md')))
         self.assertTrue(os.path.isfile(self.path('index.md')))
         self.assertEqual(self.run_main('--check'), 0)
 
     def test_hand_edit_of_an_ops_file_fails_check(self):
         self.run_main('--write')
-        with open(self.path('ops/iface.md'), 'a') as f:
+        with open(self.path('op-iface.md'), 'a') as f:
             f.write('hand edit\n')
         self.assertEqual(self.run_main('--check'), 1)
-        self.assertIn('ops/iface.md differs', self.out)
+        self.assertIn('op-iface.md differs', self.out)
 
     def test_a_stray_file_in_a_generated_directory_fails_check_and_write_removes_it(self):
         self.run_main('--write')
-        with open(self.path('ops/iface.info.md'), 'w') as f:
+        with open(self.path('op-iface.info.md'), 'w') as f:
             f.write('left over from a split\n')
         self.assertEqual(self.run_main('--check'), 1)
-        self.assertIn('ops/iface.info.md is not generated', self.out)
+        self.assertIn('op-iface.info.md is not generated', self.out)
         self.assertEqual(self.run_main('--write'), 0)
-        self.assertFalse(os.path.exists(self.path('ops/iface.info.md')))
+        self.assertFalse(os.path.exists(self.path('op-iface.info.md')))
         self.assertEqual(self.run_main('--check'), 0)
 
     def test_a_hand_written_reference_joins_the_index(self):
@@ -200,6 +221,23 @@ class WriteCheck(unittest.TestCase):
         self.assertEqual(self.run_main('--write'), 0)
         self.assertTrue(os.path.isfile(self.path('envelope.md')))
         self.assertEqual(self.run_main('--check'), 0)
+
+    def test_a_reference_in_a_subdirectory_fails_both_modes_and_is_kept(self):
+        self.run_main('--write')
+        os.makedirs(self.path('ops'))
+        with open(self.path('ops/iface.md'), 'w') as f:
+            f.write('left over from the old layout\n')
+        self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('references/ops/iface.md: not a flat references/<name>.md', self.out)
+        self.assertEqual(self.run_main('--write'), 1)
+        self.assertTrue(os.path.exists(self.path('ops/iface.md')))
+
+    def test_a_reference_name_outside_the_contract_fails(self):
+        self.run_main('--write')
+        with open(self.path('Bad name.md'), 'w') as f:
+            f.write('# Bad\n\nx\n\nParent skill: rtl8814au\n')
+        self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('references/Bad name.md: not a flat references/<name>.md', self.out)
 
 
 if __name__ == '__main__':

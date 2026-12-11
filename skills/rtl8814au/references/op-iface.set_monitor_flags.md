@@ -33,10 +33,10 @@ Parameters:
 
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
-| `ifname` | yes | [Ifname](../schemas/Ifname.md) | - |
+| `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 | `flags` | yes | `{"items": {"$ref": "#/components/schemas/MonitorFlag"}, "type": "array"}` | each one of nl80211_mntr_flags's names: fcsfail, plcpfail, control, other_bss, cook_frames, active |
 
-Result `monitor`: [MonitorFlagsState](../schemas/MonitorFlagsState.md)
+Result `monitor`: [MonitorFlagsState](schema-MonitorFlagsState.md)
 
 What it replaced (`previous`): `{"additionalProperties": false, "properties": {"flags": {"anyOf": [{"items": {"$ref": "#/components/schemas/MonitorFlagResult"}, "type": "array"}, {"const": "unknown"}]}}, "required": ["flags"], "type": "object"}`
 
