@@ -16,7 +16,7 @@ NAMES = {'enums': {
                       ['NL80211_ATTR_SUPPORTED_COMMANDS', 50], ['NL80211_ATTR_FEATURE_FLAGS', 143],
                       ['NL80211_ATTR_MAX_SCAN_IE_LEN', 56], ['NL80211_ATTR_ROAM_SUPPORT', 83],
                       ['NL80211_ATTR_WDEV', 153], ['NL80211_ATTR_HT_CAPABILITY_MASK', 148],
-                      ['NL80211_ATTR_STA_INFO', 21]],
+                      ['NL80211_ATTR_STA_INFO', 21], ['NL80211_ATTR_SCAN_SSIDS', 45]],
     'nl80211_sta_info': [['__NL80211_STA_INFO_INVALID', 0], ['NL80211_STA_INFO_CHAIN_SIGNAL', 25]],
     'nl80211_band_attr': [['__NL80211_BAND_ATTR_INVALID', 0], ['NL80211_BAND_ATTR_FREQS', 1],
                           ['NL80211_BAND_ATTR_HT_CAPA', 4]],
@@ -34,14 +34,15 @@ MAP = {'sets': {
                       'NL80211_ATTR_CIPHER_SUITES': 'u32-list', 'NL80211_ATTR_SUPPORTED_COMMANDS': 'u32-items',
                       'NL80211_ATTR_FEATURE_FLAGS': 'bitmask:nl80211_feature_flags',
                       'NL80211_ATTR_MAX_SCAN_IE_LEN': 'u16', 'NL80211_ATTR_ROAM_SUPPORT': 'flag',
-                      'NL80211_ATTR_WDEV': 'u64', 'NL80211_ATTR_STA_INFO': 'nested:nl80211_sta_info'},
+                      'NL80211_ATTR_WDEV': 'u64', 'NL80211_ATTR_STA_INFO': 'nested:nl80211_sta_info',
+                      'NL80211_ATTR_SCAN_SSIDS': 'binary-items'},
     'nl80211_sta_info': {'NL80211_STA_INFO_CHAIN_SIGNAL': 's8-indexed'},
     'nl80211_band_attr': {'NL80211_BAND_ATTR_FREQS': 'list:nl80211_frequency_attr', 'NL80211_BAND_ATTR_HT_CAPA': 'u16'},
     'nl80211_frequency_attr': {'NL80211_FREQUENCY_ATTR_FREQ': 'u32', 'NL80211_FREQUENCY_ATTR_DISABLED': 'flag'},
 }}
 POLICY = {
     'scan': ['python/tests/fixtures', 'python/tests/golden'],
-    'ssid_attrs': ['NL80211_ATTR_SSID'],
+    'ssid_attrs': ['NL80211_ATTR_SSID', 'NL80211_ATTR_SCAN_SSIDS'],
     'ssids': ['rtl8814au-test'],
     'opaque': {'nl80211_attrs': {'NL80211_ATTR_EXT_FEATURES': 'a bitmap of capability bits'}},
     'never_opaque': '(_IE|_IES|FRAME|BEACON|PROBE_RESP|KEY|PMK|SAE)',
@@ -132,6 +133,13 @@ class Walk(unittest.TestCase):
         wide = nla(0, b'\xd8\xff')
         p = self.problems({'replies': [msg(nla(21, nla(25, wide, nested=True), nested=True))]})
         self.assertTrue(p and 's8 item of 2 bytes' in p[0], p)
+
+    def test_binary_items_of_an_ssid_attribute_are_each_an_allowlisted_ssid(self):
+        # SCAN_SSIDS: one SSID per child (an empty one is the wildcard of an active scan)
+        ok = nla(1, b'') + nla(2, b'rtl8814au-test')
+        self.assertEqual(self.problems({'replies': [msg(nla(45, ok, nested=True))]}), [])
+        p = self.problems({'replies': [msg(nla(45, nla(1, b'HomeNet'), nested=True))]})
+        self.assertTrue(p and 'NL80211_ATTR_SCAN_SSIDS' in p[0] and 'allowlist' in p[0], p)
 
     def test_flag_set_member_outside_its_enum_fails(self):
         self.assertTrue(self.problems({'replies': [msg(nla(32, nla(9), nested=True))]}))

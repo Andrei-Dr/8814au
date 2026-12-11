@@ -86,6 +86,19 @@ def test_power_save_state_encodes_and_decodes_as_a_u32():
     assert C.decode(reply)['attrs'] == {'NL80211_ATTR_PS_STATE': 0}
 
 
+def test_scan_lists_encode_as_numbered_children_and_decode_back():
+    # NL80211_ATTR_SCAN_FREQUENCIES (44): nested u32s; NL80211_ATTR_SCAN_SSIDS (45): nested SSIDs, an empty one the
+    # wildcard. The kernel reads the children in order (nla_for_each_nested) and ignores their type: iw numbers
+    # them from 1.
+    attrs = {'NL80211_ATTR_IFINDEX': 7, 'NL80211_ATTR_SCAN_FREQUENCIES': [2412, 5180],
+             'NL80211_ATTR_SCAN_SSIDS': [b'', b'rtl8814au-test']}
+    raw = C.encode('NL80211_CMD_TRIGGER_SCAN', attrs)
+    assert body(raw) == (tlv(3, u32(7)) + tlv(44, tlv(1, u32(2412)) + tlv(2, u32(5180)))
+                         + tlv(45, tlv(1, b'') + tlv(2, b'rtl8814au-test')))
+    assert C.decode(raw)['attrs'] == attrs
+    assert body(C.encode('NL80211_CMD_TRIGGER_SCAN', {'NL80211_ATTR_SCAN_SSIDS': []})) == tlv(45, b'')
+
+
 def wiphy_reply(extra):
     raw = C.encode('NL80211_CMD_NEW_WIPHY', {'NL80211_ATTR_WIPHY': 0})
     raw = raw + extra
