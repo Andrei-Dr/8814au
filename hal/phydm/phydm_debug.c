@@ -5228,6 +5228,9 @@ void phydm_cmd_parser(struct dm_struct *dm, char input[][MAX_ARGV],
 	case PHYDM_LA_MODE:
 		#if (PHYDM_LA_MODE_SUPPORT)
 		phydm_la_cmd(dm, input, &used, output, &out_len);
+		#else
+		PDM_SNPF(out_len, used, output + used, out_len - used,
+			 "LA mode is not built for this chip in this build\n");
 		#endif
 		break;
 

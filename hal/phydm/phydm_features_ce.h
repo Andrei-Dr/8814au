@@ -26,7 +26,15 @@
 #ifndef __PHYDM_FEATURES_CE_H__
 #define __PHYDM_FEATURES_CE_H__
 
-#if (RTL8814A_SUPPORT || RTL8821C_SUPPORT || RTL8822B_SUPPORT ||\
+/* The LA capture is compiled out for the 8814A by default: its debug-build
+ * hazards (a copy that can overrun the buffer on a failed USB read, an
+ * unbounded repeat, overwriting reserved TX FIFO pages) are not fixed yet.
+ * Defining CONFIG_RTW_LA_CAPTURE_UNSAFE
+ * (make USER_ccflags-y=-DCONFIG_RTW_LA_CAPTURE_UNSAFE, Makefile:1) builds it
+ * anyway, for a dedicated rig only.
+ */
+#if ((RTL8814A_SUPPORT && defined(CONFIG_RTW_LA_CAPTURE_UNSAFE)) ||\
+	RTL8821C_SUPPORT || RTL8822B_SUPPORT ||\
 	RTL8197F_SUPPORT || RTL8192F_SUPPORT || RTL8198F_SUPPORT ||\
 	RTL8822C_SUPPORT)
 	#define PHYDM_LA_MODE_SUPPORT			1
