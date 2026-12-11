@@ -33,8 +33,8 @@
       "version": "2722bb0531140eaf"
     },
     "references/idempotency.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "179810dc8241c883"
+      "updated_at": "2026-12-11T23:07:09Z",
+      "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
       "updated_at": "2026-12-11T22:46:08Z",
@@ -97,8 +97,8 @@
       "version": "2670b318d3d2e4dd"
     },
     "references/op-iface.set_power_save.md": {
-      "updated_at": "2026-12-11T22:38:47Z",
-      "version": "5295d9c7f5001a7d"
+      "updated_at": "2026-12-11T23:07:09Z",
+      "version": "a77b88c7e102d785"
     },
     "references/op-iface.set_txpower.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -446,5 +446,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "b7d89c073fcba143"
+  "version": "e987b8f880e46061"
 }

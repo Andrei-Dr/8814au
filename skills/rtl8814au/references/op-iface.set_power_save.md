@@ -7,7 +7,7 @@ Turn power save on or off, as iw dev IF set power_save on \| off: the state cfg8
 
 Parent skill: rtl8814au
 
-cfg80211 hands the driver a request only when it changes the state it keeps, and applies the state again each time a station interface comes up. The driver records it on any interface of its own and, when it is turned off, leaves its low power state at once. The monitor vif has no power save: the driver refuses it there, so the op refuses it before anything is sent and names the adapter's own interface.
+cfg80211 hands the driver a request only when it changes the state it keeps, and applies the state again each time a station interface comes up. The driver records it on any interface of its own and, when it is turned off, leaves its low power state at once. The driver enters low power only as a station associated with an AP, never as a monitor. So the op refuses, before anything is sent, the monitor vif as invalid_argument (no op gives it power save; the hint names the adapter's own interface) and the adapter's own interface in monitor mode as wrong_state (iface.set_type makes it a station); on any other interface that is no station it sets the state with a warning.
 
 | | |
 |:---|:---|

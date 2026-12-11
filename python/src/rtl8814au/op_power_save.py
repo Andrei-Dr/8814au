@@ -4,17 +4,25 @@
 
 cfg80211 keeps the state per interface (wdev->ps) and answers GET_POWER_SAVE
 from it. It calls the driver's set_power_mgmt only when a request changes that
-state, and again when a station interface comes up. This driver records it
-(cfg80211_rtw_set_power_mgmt, os_dep/linux/ioctl_cfg80211.c) and refuses the
-monitor vif, which has no power save of its own.
+state, and (the kernel's cfg80211, not this tree) again when a station interface
+comes up. This driver records it (cfg80211_rtw_set_power_mgmt,
+os_dep/linux/ioctl_cfg80211.c) and refuses the monitor vif, which has no power
+save of its own. It enters low power only as a station associated with an AP:
+PS_RDY_CHECK (core/rtw_pwrctrl.c) refuses an AP, mesh, ad hoc or monitor
+interface and a power save turned off, and the LPS entry checks WIFI_ASOC_STATE.
+
+The vif is refused as invalid_argument (no op gives it power save, as iface.set_type
+refuses it); the adapter's own interface in monitor mode as wrong_state, which
+iface.set_type fixes. Both before anything is sent.
 """
 import errno
 
 from .errors import Rtl8814auError
-from .ops import Result, op
+from .ops import GUARDED, Result, allow_spellings, op
 from .transport import TransportError
 
 PREFIX = 'NL80211_PS_'
+FIX = 'iface.set_type'
 
 
 def power_save(ctx, i):
@@ -47,17 +55,25 @@ def iface_set_power_save(ctx, ifname, enabled):
     i = live.iface(ifname)
     if live.role(ifname) == 'vif':
         own = own_interface(live, i)
-        raise Rtl8814auError('wrong_state', '%s is the adapter\'s monitor vif, which has no power save (the driver '
-                             'refuses it); nothing was sent' % ifname,
+        raise Rtl8814auError('invalid_argument', '%s is the adapter\'s monitor vif, which has no power save (the '
+                             'driver refuses it); nothing was sent' % ifname,
                              hint='power save is the adapter\'s own interface\'s: {"ifname": "%s", "enabled": %s}'
                              % (own, 'true' if enabled else 'false'))
+    now = live.refresh_iface(ifname) or i
+    if now['iftype'] == 'monitor':
+        fix = m.methods[FIX]
+        guard = (', which is %s: allow it (%s)' % (fix['x-safety'], allow_spellings(fix['x-safety']))
+                 if fix['x-safety'] in GUARDED else '')
+        raise Rtl8814auError('wrong_state', '%s is a monitor interface, and power save is a station\'s toward its AP; '
+                             'nothing was sent' % ifname,
+                             hint='make it a station interface first with %s {"ifname": "%s", "iftype": "station"}%s'
+                             % (FIX, ifname, guard))
     before = power_save(ctx, i)
     result = {'ifname': ifname, 'enabled': enabled}
     if before is enabled:
         # cfg80211 answers 0 without calling the driver when the state is the one it keeps (nl80211_set_power_save)
         return Result(result, changed=False, previous={'enabled': before})
     warnings = []
-    now = live.refresh_iface(ifname) or i
     if now['iftype'] != 'station':
         warnings.append('%s is a %s interface: the driver records power save and applies it while the interface is '
                         'a station linked to an AP' % (ifname, now['iftype']))
