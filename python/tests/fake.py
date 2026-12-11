@@ -11,8 +11,10 @@ station, the monitor vif present), the protocol features, the refusals of a seco
 write. Whatever no recording covers is modeled, and every modeled answer names its entry in tests/owed.json, which
 says what to
 record; an answer that is neither recorded nor listed there fails the test. Writes change the world, so
-idempotency and `previous` can be tested; every write is recorded in `sent`. The packet socket (monitor.sample)
-is the real capture engine over the engine tests' kernel ring, on which nothing is heard (packet_ring).
+idempotency and `previous` can be tested; every write is recorded in `sent`. The packet socket
+(monitor.sample, monitor.capture) is the real capture engine over the engine tests' kernel ring, on which
+nothing is heard (packet_ring); a capture writes its file for real and that file holds its header and no
+frames.
 """
 import copy
 import errno
@@ -23,9 +25,11 @@ import tempfile
 import time as _time
 
 import recorded
+from rtl8814au import pcap as _pcap
 from rtl8814au import transport_linux
 from rtl8814au._capture import backend as _backend
 from rtl8814au._capture import session as _session
+from rtl8814au.errors import CaptureError
 from rtl8814au.manifest import load
 from rtl8814au.transport import Transport, TransportError
 
@@ -758,6 +762,44 @@ class FakeTransport(Transport):
         self._engine_checks(ifname)
         fk = FakeKernel()
         return _session._sample(fk, max_frames, timeout_ms, bool(payload), fk.clock)
+
+    # the packet socket: monitor.capture, the same engine writing a real file over the ring nothing is heard on
+    def capture(self, ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_frames=None,
+                max_bytes=None, info=None):
+        """The real capture engine (_capture.session._capture) over the kernel ring it plays, on which nothing
+        is heard: the file is written for real and holds its header and no frames. The checks session.capture()
+        makes before the socket (path, format, the bounds, info) are run here in its order with its messages,
+        because the fake stands in for the socket, as it does for sample(); the file must not exist is the
+        engine's own check inside _capture. The duration must be given: on a ring that stays silent a capture
+        with no duration waits for traffic that never comes (the fake says so)."""
+        self.calls.append(('packet', ifname))
+        self.model('packet_ring')
+        if not isinstance(path, str) or not os.path.isabs(path) or '\0' in path:
+            raise CaptureError('invalid_argument', 'path must be an absolute path, not %r' % (path,))
+        if format not in _pcap.FORMATS:
+            raise CaptureError('invalid_argument', 'format must be one of %s, not %r'
+                               % (', '.join(_pcap.FORMATS), format))
+        for name, value, least in (('snaplen', snaplen, 1), ('duration_ms', duration_ms, 1),
+                                   ('max_frames', max_frames, 1), ('max_bytes', max_bytes,
+                                                                   _session._MIN_FILE_BYTES)):
+            if value is not None:
+                _session._whole(name, value, least)
+        if duration_ms is None and max_frames is None and max_bytes is None:
+            raise CaptureError('invalid_argument', 'a capture needs a bound: give at least one of duration_ms, '
+                               'max_frames and max_bytes')
+        if duration_ms is None:
+            raise CaptureError('invalid_argument', 'the fake hears nothing: a capture over it needs a '
+                               'duration_ms, or it waits for traffic that never comes')
+        if info is not None:
+            try:
+                if not isinstance(info, dict):
+                    raise ValueError('info must be a dict of text to text, not %r' % (info,))
+                _pcap.describe(info)
+            except ValueError as error:
+                raise CaptureError('invalid_argument', str(error)) from None
+        self._engine_checks(ifname)
+        fk = FakeKernel()
+        return _session._capture(fk, path, format, snaplen, duration_ms, max_frames, max_bytes, info, fk.clock)
 
     def inject(self, ifname, buffers, count, interval_ms, deadline):
         """The real sending loop (transport_linux.run_inject) over a scripted kernel: time stands still except
