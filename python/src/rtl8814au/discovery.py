@@ -146,10 +146,23 @@ class Live(object):
         return {'ifname': ifname, 'ifindex': a.get('NL80211_ATTR_IFINDEX'), 'wiphy': wiphy, 'iftype': t,
                 'mac': a.get('NL80211_ATTR_MAC'), 'attrs': a}
 
+    def netdev(self, ifname):
+        """True when IFNAME is a network interface nl80211 does not report (an Ethernet, a bridge, a wireless
+        interface of a driver without cfg80211): the kernel lists it in /sys/class/net, so it exists, and it is no
+        interface of this driver. sysfs, which every op that names an interface declares (x-transport)."""
+        if ifname in self.ifaces() or ifname in ('.', '..'):
+            return False
+        return self.t.read('/sys/class/net/%s/ifindex' % ifname) is not None
+
     def iface(self, ifname):
-        """IFNAME's view; not_found, or not_our_driver when its wiphy is another driver's."""
+        """IFNAME's view; not_found when no interface has the name, not_our_driver when its wiphy is another
+        driver's or it is not a wireless interface at all."""
         i = self.ifaces().get(ifname)
         if i is None:
+            if self.netdev(ifname):
+                raise Rtl8814auError('not_our_driver', '%s is not an interface of module %s: it is not a wireless '
+                                     'interface (nl80211 does not report it)' % (ifname, module_name(self.m)),
+                                     hint='iface.list shows the interfaces of this driver')
             raise Rtl8814auError('not_found', 'no interface %s' % ifname,
                                  hint='iface.list shows the interfaces of this driver')
         if not self.ours(i['wiphy']):

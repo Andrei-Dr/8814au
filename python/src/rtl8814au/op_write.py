@@ -258,6 +258,9 @@ def iface_add_monitor(ctx, adapter, name, flags=()):
             return Result(_iface_item(have), changed=False, previous={'exists': True})
         raise Rtl8814auError('invalid_argument', '%s already exists as a %s interface' % (name, have['iftype']),
                              hint='pick another name, or delete it first with iface.del')
+    if live.netdev(name):
+        raise Rtl8814auError('invalid_argument', '%s already exists as a network interface that is not a wireless '
+                             'one; nothing was sent' % name, hint='pick another name')
     vifs = sorted(n for n, x in live.ifaces().items() if x['wiphy'] == idx and live.role(n) == 'vif')
     # how many vifs an adapter takes is a fact of the driver source (api/nl80211.json monitor_vif), so it holds for
     # a module this manifest describes; any other module answers for itself
@@ -282,9 +285,9 @@ def iface_add_monitor(ctx, adapter, name, flags=()):
 @op('iface.del')
 def iface_del(ctx, ifname):
     live = ctx.live
-    if ifname not in live.ifaces():
+    if ifname not in live.ifaces() and not live.netdev(ifname):
         return Result({'ifname': ifname, 'deleted': False}, changed=False, previous={'exists': False})
-    i = live.iface(ifname)
+    i = live.iface(ifname)  # another driver's interface, or not a wireless one: not_our_driver
     if live.role(ifname) != 'vif':
         # nl80211 closes the netdev before the driver refuses, so a request would leave the adapter down
         raise Rtl8814auError('invalid_argument', '%s is the adapter\'s own interface; iface.del removes the monitor '

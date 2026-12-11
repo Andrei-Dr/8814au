@@ -3,7 +3,8 @@
 """A fake transport: the op tests' kernel, answering nl80211 from recordings: recorded, never invented.
 
 World: this driver's wiphy as recorded on a real adapter with its interface wlan0 (their ids are the
-recordings' own), optionally its monitor vif, and another driver's wiphy (phy1, wlan9). An nl80211 call a
+recordings' own), optionally its monitor vif, another driver's wiphy (phy1, wlan9), and an Ethernet (eth0) that
+nl80211 does not report (only /sys/class/net has it). An nl80211 call a
 recording covers answers with the recorded replies, decoded by the SDK's codec (tests/recorded.py): the split
 wiphy dump, each interface's message as recorded in the state it is in (wlan0 a monitor on 2437 MHz, wlan0 a
 station, the monitor vif present), the protocol features, the refusals of a second vif and of an unprivileged
@@ -142,6 +143,8 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
             SYS_MODULE + '/parameters/rtw_led_ctrl': '1\n',
             SYS_MODULE + '/parameters/rtw_drv_log_level': '1\n',
             SYS_MODULE + '/parameters/rtw_unknown_one': 'x\n',
+            # the host's Ethernet: a network interface nl80211 does not report
+            '/sys/class/net/eth0/ifindex': '2\n',
         },
         # this driver's wiphy is the recording; `edits` (wiphy_variant) change what a test needs changed
         'wiphys': {
