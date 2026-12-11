@@ -167,3 +167,19 @@ def test_fake_inject_paces_on_a_scripted_clock_so_pps_is_exact():
     t = fake.FakeTransport(fake.world())
     r = fake_run(t, count=3, interval_ms=10)
     assert r['elapsed_ns'] == 20_000_000 and r['sent'] == 3
+
+
+def test_the_pool_waits_stop_at_the_deadline_and_end_the_loop():
+    class Blocking(Script):
+        """A kernel whose poll actually waits: the clock moves by what it was asked for."""
+
+        def poll(self, s):
+            self.polls.append(s)
+            self.now += s
+
+    sc = Blocking(fails=10 ** 6)              # the pool never frees: an ENOBUFS storm
+    r = run(sc, count=5, deadline=0.03)       # 30 ms in: three 10 ms waits, then the deadline
+    assert sc.polls == [0.01, 0.01, 0.01]
+    assert r['sent'] == 0 and r['errors'] == 1 and r['first_errno'] == errno.ENOBUFS
+    assert r['stopped_at_deadline'] is True
+    assert r['elapsed_ns'] <= 40_000_000      # never more than the deadline plus one wait

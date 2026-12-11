@@ -209,7 +209,8 @@ def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms
     with POLL_OUT(ENOBUFS_WAIT_S) and offers the same frame again, up to ENOBUFS_WAITS such waits, every wait
     counted in backpressure_waits. A frame that never got through — after all its waits or from any other
     errno — is counted in errors (the first such errno in first_errno) and the loop goes on to the next frame:
-    it never spins and never drops a frame silently. Returns {'sent', 'errors', 'first_errno',
+    it never spins and never drops a frame silently; a frame still waiting on a full pool when CLOCK()
+    reaches DEADLINE is that frame's error and ends the loop. Returns {'sent', 'errors', 'first_errno',
     'backpressure_waits', 'bytes', 'elapsed_ns', 'stopped_at_deadline'}: 'bytes' counts the 802.11 payload of
     each accepted frame, its radiotap header (its own it_len) stripped."""
     start = clock()
@@ -235,7 +236,9 @@ def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms
             except OSError as e:
                 if e.errno in BACKPRESSURE_ERRNOS:
                     waits += 1
-                    if waits <= ENOBUFS_WAITS:
+                    if clock() >= deadline:
+                        stopped = True        # a full pool must not buy the kernel another second past the deadline
+                    elif waits <= ENOBUFS_WAITS:
                         waits_total += 1
                         poll_out(ENOBUFS_WAIT_S)
                         continue
