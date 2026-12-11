@@ -52,7 +52,7 @@ Parent skill: rtl8814au
 - [op-reg.get.md](op-reg.get.md): The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.
 - [op-reg.set-examples.md](op-reg.set-examples.md): The catalog's examples of `reg.set`: each call and its answer.
 - [op-reg.set.md](op-reg.set.md): Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked.
-- [op-scan.md](op-scan.md): The ops of the `scan` namespace: `scan.results`.
+- [op-scan.md](op-scan.md): The ops of the `scan` namespace: `scan.results`, `scan.run`.
 - [op-station.md](op-station.md): The ops of the `station` namespace: `station.list`.
 
 ## Schemas
@@ -119,6 +119,7 @@ Parent skill: rtl8814au
 - [schema-Safety.md](schema-Safety.md): The `Safety` schema of the catalog.
 - [schema-Sample.md](schema-Sample.md): The `Sample` schema of the catalog.
 - [schema-ScanResults.md](schema-ScanResults.md): The `ScanResults` schema of the catalog.
+- [schema-ScanRun.md](schema-ScanRun.md): The `ScanRun` schema of the catalog.
 - [schema-Station.md](schema-Station.md): one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0
 - [schema-Stations.md](schema-Stations.md): The `Stations` schema of the catalog.
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.

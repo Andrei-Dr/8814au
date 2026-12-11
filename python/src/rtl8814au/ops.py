@@ -65,6 +65,12 @@ def op(name):
     return REGISTRY.op(name)
 
 
+def allow_clause(manifest, name):
+    """', which is SAFETY: allow it (...)' when op NAME is guarded, else '': the tail of a hint that names it."""
+    safety = manifest.methods[name]['x-safety']
+    return ', which is %s: allow it (%s)' % (safety, allow_spellings(safety)) if safety in GUARDED else ''
+
+
 class _Deadline(object):
     """The transport as an op sees it: every kernel call first checks the op's deadline, so an op past its
     timeout_ms sends nothing more and answers timeout. A call already in the kernel is not interrupted."""

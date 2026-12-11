@@ -172,7 +172,7 @@ class ClientDriver(Namespace):
 
         Examples:
             a process without privileges: rtl8814au.client().driver.doctor()
-                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_mac': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
+                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_mac': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'scan.run': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
         """
         return self._run('driver.doctor', {}, timeout_ms=timeout_ms)
 
@@ -725,6 +725,43 @@ class ClientScan(Namespace):
         """
         return self._run('scan.results', {'ifname': ifname, 'max_age_ms': max_age_ms}, timeout_ms=timeout_ms)
 
+    def run(self, ifname: str, *, ssids: list[str] | tuple[str, ...] | None = None, passive: bool = False, freqs: list[int] | tuple[int, ...] | None = None, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger.
+
+        Op scan.run. Safety: transmit. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ifname: Ifname, string.
+            ssids: The SSIDs an active scan probes for, each at most 32 bytes of UTF-8; an empty one is the wildcard (any SSID), the default. At most as many as the adapter takes in one scan (MAX_NUM_SCAN_SSIDS). array; of string.
+            passive: true listens for beacons and sends no probe request (no SSID goes to the driver); not with ssids. boolean; default false.
+            freqs: The channels to scan, in MHz; by default every channel. Each must be a channel of the adapter not disabled now. array; of Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'transmit', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema ScanRun; describe scan.run shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+
+        Examples:
+            a station interface whose link is down: rtl8814au.client().scan.run('wlan0', allow='transmit')
+                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
+        """
+        return self._run('scan.run', {'ifname': ifname, 'ssids': ssids, 'passive': passive, 'freqs': freqs}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
 
 class ClientParams(Namespace):
     """The params ops, every parameter explicit."""
@@ -1132,6 +1169,42 @@ class InterfaceScan(Namespace):
                 -> {'ifname': 'wlan0', 'max_age_ms': 30000, 'bsses': [{'bssid': '02:00:00:00:02:01', 'freq_mhz': 2437, 'signal_mbm': -4100, 'chain_signal_dbm': None, 'seen_ms_ago': 800, 'last_seen_boottime_ns': 5000000000, 'fresh': True, 'tsf': 123456789, 'beacon_tsf': 123456789, 'beacon_interval_tu': 100, 'capability': 1041, 'status': None, 'ssid': 'rtl8814au-test', 'probe_response_seen': False, 'ies': '000e72746c3838313461752d74657374010482848b96030106', 'beacon_ies': '000e72746c3838313461752d74657374010482848b96030106', 'elements': [{'id': 0, 'declared_len': 14, 'len': 14, 'hex': '72746c3838313461752d74657374'}, {'id': 1, 'declared_len': 4, 'len': 4, 'hex': '82848b96'}, {'id': 3, 'declared_len': 1, 'len': 1, 'hex': '06'}]}]}
         """
         return self._run('scan.results', {'ifname': self._subject, 'max_age_ms': max_age_ms}, timeout_ms=timeout_ms)
+
+    def run(self, *, ssids: list[str] | tuple[str, ...] | None = None, passive: bool = False, freqs: list[int] | tuple[int, ...] | None = None, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger.
+
+        Op scan.run. Safety: transmit. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ssids: The SSIDs an active scan probes for, each at most 32 bytes of UTF-8; an empty one is the wildcard (any SSID), the default. At most as many as the adapter takes in one scan (MAX_NUM_SCAN_SSIDS). array; of string.
+            passive: true listens for beacons and sends no probe request (no SSID goes to the driver); not with ssids. boolean; default false.
+            freqs: The channels to scan, in MHz; by default every channel. Each must be a channel of the adapter not disabled now. array; of Freq: MHz, integer; valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending).
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'transmit', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema ScanRun; describe scan.run shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+
+        Examples:
+            a station interface whose link is down: Interface('wlan0').scan.run(allow='transmit')
+                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
+        """
+        return self._run('scan.run', {'ifname': self._subject, 'ssids': ssids, 'passive': passive, 'freqs': freqs}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 
 
 class InterfaceLink(Namespace):
@@ -1606,4 +1679,5 @@ BINDINGS = {
     'params.set': (None, None, 'set'),
     'iface.set_power_save': ('Interface', None, 'set_power_save'),
     'iface.set_mac': ('Interface', None, 'set_mac'),
+    'scan.run': ('Interface', 'scan', 'run'),
 }

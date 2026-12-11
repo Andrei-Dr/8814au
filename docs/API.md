@@ -62,6 +62,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
 | `iface.set_power_save` | `Interface.set_power_save` | reversible | CAP_NET_ADMIN | yes | 1.0 | Turn power save on or off, as iw dev IF set power_save on \| off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back), which this driver applies while the interface is a station linked to an AP. |
 | `iface.set_mac` | `Interface.set_mac` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Set an interface's MAC address, as ip link set IF address MAC: the driver takes it only while the interface is down, and the address is read back from GET_INTERFACE. |
+| `scan.run` | `Interface.scan.run` | transmit | CAP_NET_ADMIN | yes | 1.0 | Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger. |
 
 ### driver.identity
 
@@ -279,6 +280,10 @@ Its `result`:
     "scan.results": {
       "may_run": true,
       "reason": null
+    },
+    "scan.run": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
     },
     "station.list": {
       "may_run": true,
@@ -3120,6 +3125,65 @@ Its `result`:
 }
 ```
 
+### scan.run
+
+Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger.
+
+The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then waits for the interface's own end event: NEW_SCAN_RESULTS ends it and the GET_SCAN dump is the result; SCAN_ABORTED (the interface went down, or the driver ended the scan) is busy and retryable; no end within the call's timeout is timeout, retryable, with the trigger sent. The driver may decline a scan (traffic, a link in progress, another scan) and complete it later with its cached results: an entry is fresh when it was seen since the trigger, and a warning says when none was. The monitor vif does not scan (the driver refuses it): invalid_argument, the hint names the adapter's own interface. The adapter's own interface in monitor mode is wrong_state (iface.set_type makes it a station), and so is a down interface (link.set_state brings it up); all three before anything is sent. A scan transmits probe requests (an active one) and leaves the operating channel, so it runs only when the call allows transmit.
+
+| | |
+|:---|:---|
+| Safety | transmit |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `scan_run` |
+| Python | `Interface(ifname).scan.run(*, ssids=None, passive=False, freqs=None, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().scan.run(ifname, *, ssids=None, passive=False, freqs=None, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_scan_run`; options: dry_run, allow, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_SCAN_FREQUENCIES", "NL80211_ATTR_SCAN_SSIDS"], "cmd": "NL80211_CMD_TRIGGER_SCAN"}` |
+| Transport | nl80211 `{"cmd": "NL80211_CMD_NEW_SCAN_RESULTS", "requests": ["the scan multicast group, joined before the trigger: its NL80211_CMD_TRIGGER_SCAN, NL80211_CMD_NEW_SCAN_RESULTS and NL80211_CMD_SCAN_ABORTED events end the wait"]}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_SCAN"}` |
+| Transport | rtnetlink |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ssids` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
+| `passive` | no | `{"default": false, "type": "boolean"}` | - |
+| `freqs` | no | `{"items": {"$ref": "#/components/schemas/Freq"}, "type": "array"}` | each valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
+
+Result `scan`: [ScanRun](#scanrun)
+
+What it replaced (`previous`): `{"description": "a scan replaces no state: previous is null", "type": "null"}`
+
+Example: a station interface whose link is down
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `scan.run`, args `{"ifname": "wlan0"}`, allow `transmit`.
+
+CLI: `python -m rtl8814au scan.run --allow transmit --args '{"ifname": "wlan0"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
+  },
+  "ok": false,
+  "op": "scan.run"
+}
+```
+
 ## Schemas
 
 ### AdapterIdentity
@@ -5682,6 +5746,41 @@ Its `result`:
   "required": [
     "ifname",
     "max_age_ms",
+    "bsses"
+  ],
+  "type": "object"
+}
+```
+
+### ScanRun
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bsses": {
+      "items": {
+        "$ref": "#/components/schemas/Bss"
+      },
+      "type": "array"
+    },
+    "elapsed_ms": {
+      "description": "Milliseconds from the trigger to the end of the dump; an entry seen within it (one kernel tick of slack) is fresh.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "ifname": {
+      "type": "string"
+    },
+    "passive": {
+      "description": "true when no SSID was probed for (a passive scan)",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "ifname",
+    "passive",
+    "elapsed_ms",
     "bsses"
   ],
   "type": "object"

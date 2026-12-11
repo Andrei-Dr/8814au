@@ -18,7 +18,7 @@ iface.set_type fixes. Both before anything is sent.
 import errno
 
 from .errors import Rtl8814auError
-from .ops import GUARDED, Result, allow_spellings, op
+from .ops import Result, allow_clause, op
 from .transport import TransportError
 
 PREFIX = 'NL80211_PS_'
@@ -48,6 +48,13 @@ def own_interface(live, i):
     return None
 
 
+def not_a_station(m, ifname, why):
+    """wrong_state for the adapter's own interface in monitor mode, with the op that makes it a station."""
+    return Rtl8814auError('wrong_state', '%s is a monitor interface, and %s; nothing was sent' % (ifname, why),
+                          hint='make it a station interface first with %s {"ifname": "%s", "iftype": "station"}%s'
+                          % (FIX, ifname, allow_clause(m, FIX)))
+
+
 @op('iface.set_power_save')
 def iface_set_power_save(ctx, ifname, enabled):
     m = ctx.manifest
@@ -61,13 +68,7 @@ def iface_set_power_save(ctx, ifname, enabled):
                              % (own, 'true' if enabled else 'false'))
     now = live.refresh_iface(ifname) or i
     if now['iftype'] == 'monitor':
-        fix = m.methods[FIX]
-        guard = (', which is %s: allow it (%s)' % (fix['x-safety'], allow_spellings(fix['x-safety']))
-                 if fix['x-safety'] in GUARDED else '')
-        raise Rtl8814auError('wrong_state', '%s is a monitor interface, and power save is a station\'s toward its AP; '
-                             'nothing was sent' % ifname,
-                             hint='make it a station interface first with %s {"ifname": "%s", "iftype": "station"}%s'
-                             % (FIX, ifname, guard))
+        raise not_a_station(m, ifname, 'power save is a station\'s toward its AP')
     before = power_save(ctx, i)
     result = {'ifname': ifname, 'enabled': enabled}
     if before is enabled:

@@ -92,5 +92,7 @@ def test_an_op_on_the_module_itself_is_judged_by_the_module_without_an_adapter()
 def test_filters():
     by, order = listing({'safety': 'disruptive'})
     assert order == ['link.set_state', 'iface.set_type', 'iface.del', 'iface.set_mac']
+    by, order = listing({'safety': 'transmit'})
+    assert order == ['scan.run']
     by, order = listing({'available_only': True}, w=fake.world(caps=()))
     assert 'link.set_state' not in order and 'iface.list' in order

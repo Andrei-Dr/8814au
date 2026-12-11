@@ -11,11 +11,18 @@ items and lists, binary items, s8 by index) travels as raw bytes and is decoded 
 encoded) here by the map, so the nesting grammar is this file's and nothing else's. Attributes the map does
 not type are ignored, never guessed.
 """
+import errno
+import select
+import socket
 import struct
+import time
 
 from pyroute2.netlink import genlmsg, nla
 
 NLA_TYPE_MASK = 0x3fff
+NETLINK_GENERIC = 16        # linux/netlink.h
+SOL_NETLINK = 270           # linux/socket.h
+NETLINK_ADD_MEMBERSHIP = 1  # linux/netlink.h
 _PR = {'u8': 'uint8', 'u16': 'uint16', 'u32': 'uint32', 'u64': 'uint64', 's8': 'int8', 's32': 'int32', 'flag': 'flag',
        'string': 'asciiz', 'mac': 'l2addr', 'binary': 'cdata', 'u32-list': 'cdata', 'u32-items': 'cdata',
        'binary-items': 'cdata', 's8-indexed': 'cdata', 'bitmask': 'uint32'}
@@ -107,7 +114,9 @@ class Codec(object):
                 # the kernel reads the children in order (nla_for_each_nested) and ignores their type
                 value = b''.join(tlv(n, struct.pack('=I', v)) for n, v in enumerate(value, 1))
             elif kind == 'binary-items':
-                value = b''.join(tlv(n, bytes(v)) for n, v in enumerate(value, 1))
+                # an item given as text is its UTF-8 bytes (an SSID from JSON)
+                value = b''.join(tlv(n, v.encode('utf-8') if isinstance(v, str) else bytes(v))
+                                 for n, v in enumerate(value, 1))
             elif kind in ('nested', 'list', 'indexed', 's8-indexed', 'u32-list'):
                 raise CodecError('%s: encoding a %s attribute is not needed by any op' % (name, kind))
             out.append([name, value])
@@ -232,6 +241,87 @@ class Socket(object):
         if self.sock is not None:
             self.sock.close()
             self.sock = None
+
+
+def messages(data):
+    """The netlink messages of one datagram, each as its bytes (nlmsg_len long); a tail too short for a header,
+    or one whose length runs past the end, ends the list."""
+    i = 0
+    while i + 16 <= len(data):
+        n = struct.unpack_from('=I', data, i)[0]
+        if n < 16 or i + n > len(data):
+            return
+        yield data[i:i + n]
+        i += (n + 3) & ~3
+
+
+SCAN_EVENTS = {'NL80211_CMD_TRIGGER_SCAN': 'started', 'NL80211_CMD_NEW_SCAN_RESULTS': 'done',
+               'NL80211_CMD_SCAN_ABORTED': 'aborted'}
+
+
+def scan_event(codec, family, raw, ifindex):
+    """'started', 'done' or 'aborted' for a scan event of interface IFINDEX in RAW (one message of nl80211's
+    FAMILY), else None."""
+    if struct.unpack_from('=H', raw, 4)[0] != family:
+        return None
+    msg = codec.decode(raw)
+    if msg['attrs'].get('NL80211_ATTR_IFINDEX') != ifindex:
+        return None
+    return SCAN_EVENTS.get(msg['cmd'])
+
+
+class ScanEvents(object):
+    """nl80211's "scan" multicast group, joined on a socket of its own when this opens: the op opens it before it
+    sends TRIGGER_SCAN, because the end event can arrive before the trigger's ACK. wait() answers 'done'
+    (NEW_SCAN_RESULTS) or 'aborted' (SCAN_ABORTED) for interface IFINDEX, counted only after that interface's
+    TRIGGER_SCAN event (nl80211_trigger_scan sends it once the driver took the request), so a scan that ended
+    before ours is not taken for it; None when the deadline passes first."""
+
+    def __init__(self, codec, family, group, ifindex, sock=None):
+        self.codec = codec
+        self.family = family
+        self.ifindex = ifindex
+        self.started = False
+        s = sock if sock is not None else socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_GENERIC)
+        try:
+            s.bind((0, 0))
+            s.setsockopt(SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, group)
+        except Exception:
+            s.close()
+            raise
+        self.sock = s
+
+    def feed(self, data):
+        """The end of the scan in DATA (one datagram), or None."""
+        for raw in messages(data):
+            ev = scan_event(self.codec, self.family, raw, self.ifindex)
+            if ev == 'started':
+                self.started = True
+            elif ev is not None and self.started:
+                return ev
+        return None
+
+    def wait(self, deadline):
+        """'done', 'aborted', or None at DEADLINE (time.monotonic())."""
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            ready, _, _ = select.select([self.sock], [], [], left)
+            if not ready:
+                return None
+            try:
+                data = self.sock.recv(65536)
+            except OSError as e:
+                if e.errno == errno.ENOBUFS:
+                    continue  # the socket overran: events were lost, the next ones still count
+                raise
+            out = self.feed(data)
+            if out is not None:
+                return out
+
+    def close(self):
+        self.sock.close()
 
 
 def transport_error(e):

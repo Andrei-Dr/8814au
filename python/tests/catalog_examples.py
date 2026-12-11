@@ -227,6 +227,9 @@ def recipes():
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
         ('station.list', 'a station joined to an AP', joined(lone()), {'ifname': IF}, (), OK),
         ('scan.results', 'one AP a scan found', scanned(lone()), {'ifname': IF}, (), OK),
+        # the time a scan takes is the machine's, so an answer would differ on each run: the example is a refusal
+        ('scan.run', 'a station interface whose link is down', down(station(lone())), {'ifname': IF},
+         ('transmit',), 'wrong_state'),
         ('iface.set_mac', 'a new address on a down interface', down(lone()),
          {'ifname': IF, 'mac': '02:00:00:00:10:01'}, ('disruptive',), OK),
         ('iface.set_power_save', 'power save off on a station', station(lone()), {'ifname': IF, 'enabled': False},

@@ -31,8 +31,8 @@ CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601a
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = 'c88274abdc106f3ab1da87896a0c6603b74eaf928be48509de3f57500634fbfc'
-OPENAI_SHA256 = '6ff451aa6edc6c9b06eaa80a71d8591bb557902f1f427d4dd03a556cf4d42828'
+ANTHROPIC_SHA256 = '396992189f51b8da8258fb2968ce6c91adb794b792de7554cb70053ad2d5607b'
+OPENAI_SHA256 = '35c1ecf85d6a20bc48a72ff958696be924498435e755eebb914b39d21ab64cea'
 
 
 class Stub(object):
@@ -379,6 +379,7 @@ INTENTS = {
     'scan.results': 'which access points and networks did the last scan find nearby',
     'iface.set_power_save': 'turn power save off on this interface',
     'iface.set_mac': 'change the MAC address of this interface',
+    'scan.run': 'scan for nearby access points now',
 }
 
 
