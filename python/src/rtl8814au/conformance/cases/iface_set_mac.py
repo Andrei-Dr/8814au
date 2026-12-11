@@ -43,6 +43,7 @@ def case_an_up_interface_is_refused(ctx):
     ctx.need_admin()
     ctx.require(net_iface(ctx, ifname)['up'], '%s is down' % ifname)
     before = _mac(ctx, ifname)
+    ctx.require(before, 'GET_INTERFACE reports no address for %s' % ifname)
     env = ctx.error(OP, {'ifname': ifname, 'mac': _other(before)}, 'wrong_state')
     ctx.expect('link.set_state' in (env['error'].get('hint') or ''), 'the hint %r names no link.set_state'
                % env['error'].get('hint'))
