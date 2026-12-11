@@ -106,7 +106,9 @@ CAT = {'openrpc': '1.3.2', 'info': {'title': 't', 'version': '1.0', 'description
        'components': {'schemas': {'X': {'type': 'integer', 'description': 'text'},
                                   'E': {'type': 'object', 'description': 'text',
                                         'properties': {'summary': {'type': 'string', 'description': 'text'},
-                                                       'properties': {'type': 'integer'}}}}}}
+                                                       'hint': {'type': 'string'},
+                                                       'properties': {'type': 'integer'}}}}},
+       'x-error-codes': {'not_found': {'meaning': 'm', 'hint': 'h', 'retryable': False}}}
 
 
 class CatalogBump(unittest.TestCase):
@@ -122,9 +124,21 @@ class CatalogBump(unittest.TestCase):
         c['info']['description'] = 'other'
         self.assertEqual(api_id.catalog_digest(c), api_id.catalog_digest(CAT))
 
+    def test_an_error_codes_text_does_not_move_it_its_code_and_flags_do(self):
+        c = copy.deepcopy(CAT)
+        c['x-error-codes']['not_found'].update(meaning='other', hint='other')
+        self.assertEqual(api_id.catalog_digest(c), api_id.catalog_digest(CAT))
+        for edit in (lambda e: e['not_found'].update(retryable=True),
+                     lambda e: e.update(other={'meaning': 'm', 'hint': 'h', 'retryable': False}),
+                     lambda e: e.update(found=e.pop('not_found'))):
+            c = copy.deepcopy(CAT)
+            edit(c['x-error-codes'])
+            self.assertNotEqual(api_id.catalog_digest(c), api_id.catalog_digest(CAT))
+
     def test_a_property_named_like_text_is_structure(self):
         for edit in (lambda p: p.pop('summary'),
                      lambda p: p['summary'].update(type='integer'),
+                     lambda p: p.pop('hint'),
                      lambda p: p['properties'].update(type='string')):
             c = copy.deepcopy(CAT)
             edit(c['components']['schemas']['E']['properties'])

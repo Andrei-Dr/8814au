@@ -81,8 +81,10 @@ def bump_errors(base, now):
     return []
 
 
-# text an agent reads but a caller's code does not depend on: left out of the catalog's structure
-CATALOG_TEXT = frozenset(('summary', 'x-signature', 'description', 'title', 'examples', '$comment'))
+# text an agent reads but a caller's code does not depend on: left out of the catalog's structure (an error code's
+# meaning and hint too: a caller branches on the code, never on its text)
+CATALOG_TEXT = frozenset(('summary', 'x-signature', 'description', 'title', 'examples', '$comment',
+                          'meaning', 'hint'))
 
 
 def _catalog_structure(v, names=False):
