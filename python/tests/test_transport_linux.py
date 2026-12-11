@@ -135,3 +135,69 @@ def test_sample_is_the_capture_engines_sample(monkeypatch):
     monkeypatch.setattr(_capture, 'sample', engine)
     assert transport_linux.LinuxTransport().sample('wlan0', 5, 300, payload=True) is seen
     assert seen == [('wlan0', 5, 300, True)]
+
+
+# ---- monitor.inject's socket, on a scripted AF_PACKET world (runs on any host) --------------------
+
+class FakePacket(object):
+    """A sys.modules swap for socket and select tight enough for inject(): every call lands in EVENTS in
+    order; the first sends raise ERRORS (each an OSError), the rest succeed."""
+
+    AF_PACKET = 17
+    SOCK_RAW = 3
+
+    def __init__(self, errors=()):
+        self.errors, self.events = list(errors), []
+
+    def htons(self, x):
+        return x
+
+    def socket(self, family, type_, proto):
+        self.events.append(('socket', family, type_, proto))
+        return self
+
+    def bind(self, addr):
+        self.events.append(('bind', addr))
+
+    def setblocking(self, flag):
+        self.events.append(('setblocking', flag))
+
+    def send(self, buf):
+        self.events.append(('send', buf))
+        if self.errors:
+            raise self.errors.pop(0)
+        return len(buf)
+
+    def close(self):
+        self.events.append(('close',))
+
+    def register(self, sock, flags):
+        self.events.append(('register', flags))
+
+    def poll(self, ms):
+        self.events.append(('poll', ms))
+        return []
+
+
+def patch_packet(monkeypatch, fake):
+    import types
+    monkeypatch.setitem(sys.modules, 'socket', fake)
+    monkeypatch.setitem(sys.modules, 'select', types.SimpleNamespace(poll=lambda: fake, POLLOUT=4))
+    monkeypatch.setattr(transport_linux, 'LINUX', True)
+
+
+INJECT_BUF = b'\0\0\x08\0\0\0\0\0' + b'f' * 24     # an empty radiotap header and a 24-byte frame
+
+
+def test_the_inject_socket_is_made_nonblocking_before_anything_can_block(monkeypatch):
+    # a monitor interface with its qdisc can block a blocking send in the kernel past the deadline: the
+    # socket must answer EAGAIN instead, which the loop already waits out with poll(POLLOUT)
+    fake = FakePacket(errors=[BlockingIOError(errno.EAGAIN), BlockingIOError(errno.EAGAIN)])
+    patch_packet(monkeypatch, fake)
+    import time
+    res = transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
+    assert fake.events[0][0] == 'socket'
+    assert fake.events[1] == ('setblocking', False)                  # right after creating it: never blocking
+    assert fake.events.index(('setblocking', False)) < fake.events.index(('send', INJECT_BUF))
+    assert ('poll', 10.0) in fake.events                             # the full queue was waited out through poll
+    assert res['sent'] == 1 and res['backpressure_waits'] == 2
