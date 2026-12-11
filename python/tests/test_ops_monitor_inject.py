@@ -63,7 +63,8 @@ def radiotap(flags, tail=b'', body=b''):
 def test_one_frame_goes_out_behind_an_empty_radiotap_header():
     c, t = caller()
     env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE]})
-    assert valid(env) == {'sent': 1, 'bytes': 24, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'pps': None}
+    assert valid(env) == {'sent': 1, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0,
+                       'bytes': 24, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'pps': None}
     assert env['changed'] is True and env['previous'] is None
     assert t.sent[-1] == {'inject': 'wlan0', 'buffers': [bytes.fromhex(EMPTY + PROBE)], 'bytes': 24}
 
@@ -95,7 +96,7 @@ def test_the_deadline_stops_the_loop_and_the_op_says_so():
     r = valid(env)
     assert r['sent'] == 6 and r['stopped_at_deadline'] is True
     assert 100.0 < r['pps'] < 120.0            # the deadline is the call's 60 ms minus the call's own start
-    assert "stopped at the call's timeout_ms: 6 of 100 frames sent" in ' '.join(env['warnings'])
+    assert 'stopped at timeout_ms: 6 of 100 frames sent' in ' '.join(env['warnings'])
 
 
 # ---- the dry run: the exact bytes, nothing sent ----

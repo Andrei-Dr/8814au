@@ -20,7 +20,9 @@ _ETH_P_ALL = 0x0003  # if_ether.h, ETH_P_ALL: every protocol, the way a monitor 
 
 # the sending loop of monitor.inject (run_inject): what a full transmit pool costs before the transport gives up
 ENOBUFS_WAITS = 100      # waits through a full pool: 100
-ENOBUFS_WAIT_S = 0.05    # include/linux (HZ-independent): 50 ms is long enough for the driver to free an skb
+ENOBUFS_WAIT_S = 0.01    # one poll(POLLOUT) waits at most 10 ms for the driver to free a transmit slot
+# the kernel's "the queue is full, try again": the frame is offered again after a poll(POLLOUT) wait
+BACKPRESSURE_ERRNOS = (errno.ENOBUFS, errno.EAGAIN, errno.EWOULDBLOCK)
 
 # include/uapi/linux/capability.h, CAP_* by bit number
 CAPS = ('CHOWN', 'DAC_OVERRIDE', 'DAC_READ_SEARCH', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP',
@@ -115,6 +117,7 @@ class LinuxTransport(Transport):
                               deadline)
         finally:
             sock.close()
+
     def sample(self, ifname, max_frames, timeout_ms, payload=False):
         from . import _capture
         return _capture.sample(ifname, max_frames, timeout_ms, payload=payload)
@@ -197,16 +200,19 @@ def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms
     rules the real one does. The plan is BUFFERS taken COUNT times over, in order; the send of plan entry n
     begins at CLOCK() + INTERVAL_MS/1000 * n (0: no waiting but the kernel's own), and the loop stops without
     error once CLOCK() reaches DEADLINE, keeping every frame the kernel accepted. SEND(buf) hands the bytes to
-    the kernel and raises OSError(ENOBUFS) when the driver's transmit pool is empty: the loop waits once with
-    POLL_OUT(SECONDS) and offers the same frame again, and after ENOBUFS_WAITS such waits it gives up with a
-    TransportError of that errno; any other OSError is that error at once. Returns {'sent', 'bytes',
-    'elapsed_ns', 'stopped_at_deadline'}: 'bytes' counts the 802.11 payload of each accepted frame, its
-    radiotap header (its own it_len) stripped."""
+    the kernel; an OSError of ENOBUFS or EAGAIN says the driver's transmit pool is full: the loop waits once
+    with POLL_OUT(ENOBUFS_WAIT_S) and offers the same frame again, up to ENOBUFS_WAITS such waits, every wait
+    counted in backpressure_waits. A frame that never got through — after all its waits or from any other
+    errno — is counted in errors (the first such errno in first_errno) and the loop goes on to the next frame:
+    it never spins and never drops a frame silently. Returns {'sent', 'errors', 'first_errno',
+    'backpressure_waits', 'bytes', 'elapsed_ns', 'stopped_at_deadline'}: 'bytes' counts the 802.11 payload of
+    each accepted frame, its radiotap header (its own it_len) stripped."""
     start = clock()
     interval = interval_ms / 1000.0
     total = count * len(buffers)
-    sent = 0
+    sent = errors = waits_total = 0
     nbytes = 0
+    first_errno = None
     stopped = False
     for index in range(total):
         if index:
@@ -222,18 +228,20 @@ def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms
             try:
                 send(buf)
             except OSError as e:
-                if e.errno != errno.ENOBUFS:
-                    raise TransportError(e.errno, '%s: the kernel refused a frame: %s'
-                                         % (ifname, os.strerror(e.errno or 0)))
-                waits += 1
-                if waits > ENOBUFS_WAITS:
-                    raise TransportError(errno.ENOBUFS, '%s: the driver\'s transmit pool stayed full through %d '
-                                         'waits of %d ms: %d of %d frames sent'
-                                         % (ifname, ENOBUFS_WAITS, int(ENOBUFS_WAIT_S * 1000), sent, total))
-                poll_out(ENOBUFS_WAIT_S)
+                if e.errno in BACKPRESSURE_ERRNOS:
+                    waits += 1
+                    if waits <= ENOBUFS_WAITS:
+                        waits_total += 1
+                        poll_out(ENOBUFS_WAIT_S)
+                        continue
+                if first_errno is None:
+                    first_errno = e.errno
+                errors += 1
+                break
             else:
                 sent += 1
                 nbytes += len(buf) - struct.unpack_from('<H', buf, 2)[0]
                 break
-    return {'sent': sent, 'bytes': nbytes, 'elapsed_ns': int(round((clock() - start) * 1e9)),
+    return {'sent': sent, 'errors': errors, 'first_errno': first_errno,
+            'backpressure_waits': waits_total, 'bytes': nbytes, 'elapsed_ns': int(round((clock() - start) * 1e9)),
             'stopped_at_deadline': stopped}

@@ -3,8 +3,9 @@
 """The sending loop of monitor.inject: pacing, the ENOBUFS backpressure and the deadline, on a scripted sender.
 
 run_inject is the whole loop with the kernel replaced: send raises OSError(ENOBUFS) when the driver's pool is
-full, poll_out waits for the pool, clock and sleep are the script's. The same loop runs against the fake
-transport, so these rows are the backpressure and pacing rules of the op on any OS.
+full, poll_out waits for the pool, clock and sleep are the script's. A frame the kernel never takes is an
+error the loop counts and goes on past. The same loop runs against the fake transport, so these rows are the
+backpressure and pacing rules of the op on any OS.
 """
 import errno
 import struct
@@ -16,7 +17,6 @@ import pytest
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 import fake  # noqa: E402
 from rtl8814au import transport_linux  # noqa: E402
-from rtl8814au.transport import TransportError  # noqa: E402
 
 HEADER = struct.pack('<BBHI', 0, 0, 8, 0)     # an empty radiotap header: it_len 8
 FRAME = bytes(range(12))
@@ -57,7 +57,8 @@ def run(sc, buffers=(BUF,), count=1, interval_ms=0, deadline=1e9):
 
 def test_a_send_counts_its_80211_bytes_without_the_radiotap_header():
     r = run(Script(), count=2)
-    assert r == {'sent': 2, 'bytes': 24, 'elapsed_ns': 0, 'stopped_at_deadline': False}
+    assert r == {'sent': 2, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 24,
+                 'elapsed_ns': 0, 'stopped_at_deadline': False}
 
 
 def test_the_plan_is_the_list_count_times_in_order():
@@ -72,26 +73,33 @@ def test_the_plan_is_the_list_count_times_in_order():
 def test_enobufs_waits_and_retries_the_same_frame():
     sc = Script(fails=2)
     r = run(sc)
-    assert r['sent'] == 1 and r['bytes'] == 12
-    assert sc.polls == [0.05, 0.05]
+    assert r['sent'] == 1 and r['bytes'] == 12 and r['backpressure_waits'] == 2
+    assert sc.polls == [0.01, 0.01]
     assert sc.sends == [BUF]
 
 
-def test_a_pool_still_full_after_a_hundred_waits_is_a_transport_error():
+def test_eagain_is_backpressure_like_enobufs():
+    sc = Script(fails=1, err=errno.EAGAIN)
+    r = run(sc)
+    assert r['sent'] == 1 and r['errors'] == 0 and r['backpressure_waits'] == 1
+    assert sc.polls == [0.01]
+
+
+def test_a_pool_still_full_after_a_hundred_waits_is_that_frames_error_and_the_loop_goes_on():
     sc = Script(fails=101)
-    with pytest.raises(TransportError) as e:
-        run(sc)
-    assert e.value.errno == errno.ENOBUFS
-    assert len(sc.polls) == 100
-    assert '100' in e.value.message and '50' in e.value.message
+    r = run(sc, count=2)
+    assert r['sent'] == 1 and r['errors'] == 1 and r['first_errno'] == errno.ENOBUFS
+    assert r['backpressure_waits'] == 100
+    assert sc.polls == [0.01] * 100
+    assert sc.sends == [BUF]          # only the second frame ever reached the kernel: the first tried 101 times
 
 
-def test_an_errno_that_is_not_enobufs_refuses_at_once():
-    sc = Script(fails=1, err=errno.EIO)
-    with pytest.raises(TransportError) as e:
-        run(sc, count=5)
-    assert e.value.errno == errno.EIO
-    assert sc.polls == [] and sc.sends == []
+def test_an_errno_that_is_not_backpressure_refuses_that_frame_at_once_and_the_loop_goes_on():
+    sc = Script(fails=5, err=errno.EIO)
+    r = run(sc, count=5)
+    assert r['sent'] == 0 and r['errors'] == 5 and r['first_errno'] == errno.EIO
+    assert r['backpressure_waits'] == 0
+    assert sc.polls == [] and sc.sends == []                  # every frame refused, none waited, none retried
 
 
 def test_no_interval_never_sleeps():
@@ -117,7 +125,8 @@ def test_the_loop_stops_at_the_deadline_and_keeps_what_it_sent():
 
 def test_a_deadline_already_passed_sends_nothing():
     r = run(Script(), count=3, deadline=0.0)
-    assert r == {'sent': 0, 'bytes': 0, 'elapsed_ns': 0, 'stopped_at_deadline': True}
+    assert r == {'sent': 0, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 0,
+                 'elapsed_ns': 0, 'stopped_at_deadline': True}
 
 
 # ---- the same loop through the fake transport (the op's tests and the conformance case run on it) ----
@@ -130,7 +139,8 @@ def test_fake_inject_records_the_buffers_and_counts_the_wire():
     w = fake.world()
     t = fake.FakeTransport(w)
     r = fake_run(t, count=3)
-    assert r == {'sent': 3, 'bytes': 36, 'elapsed_ns': 0, 'stopped_at_deadline': False}
+    assert r == {'sent': 3, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 36,
+                 'elapsed_ns': 0, 'stopped_at_deadline': False}
     assert t.sent[-1] == {'inject': 'wlan0', 'buffers': [BUF, BUF, BUF], 'bytes': 36}
     assert ('packet', 'wlan0') in t.calls
     assert w['tx_stats']['wlan0']['tx_packets'] == 3
@@ -141,7 +151,16 @@ def test_fake_inject_runs_the_backpressure_of_the_real_loop():
     w['inject_enobufs'] = 2
     t = fake.FakeTransport(w)
     r = fake_run(t, count=1)
-    assert r['sent'] == 1 and t.modeled >= {'packet_inject'}
+    assert r['sent'] == 1 and r['backpressure_waits'] == 2 and t.modeled >= {'packet_inject'}
+
+
+def test_a_world_whose_pool_stays_full_errors_the_frame_the_way_the_kernel_does():
+    w = fake.world()
+    w['inject_enobufs'] = 150
+    t = fake.FakeTransport(w)
+    r = fake_run(t, count=2)
+    assert r['sent'] == 1 and r['errors'] == 1 and r['first_errno'] == errno.ENOBUFS
+    assert w['tx_stats']['wlan0']['tx_packets'] == 1
 
 
 def test_fake_inject_paces_on_a_scripted_clock_so_pps_is_exact():

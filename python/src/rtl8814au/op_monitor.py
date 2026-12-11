@@ -166,7 +166,7 @@ def monitor_inject(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, 
         return Result(None, changed=True, previous=None)   # a full plan of frames, had it run
     total = count * len(buffers)
     if res['stopped_at_deadline']:
-        ctx.warnings.append('stopped at the call\'s timeout_ms: %d of %d frames sent' % (res['sent'], total))
+        ctx.warnings.append('stopped at timeout_ms: %d of %d frames sent' % (res['sent'], total))
     if flags & {'radar', 'no_ir'}:
         ctx.warnings.append('%d MHz is a radar or no-IR channel here: the frames were sent; radar detection and '
                             'the rules of the place are the operator\'s' % freq)

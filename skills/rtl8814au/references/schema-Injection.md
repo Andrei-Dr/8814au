@@ -3,16 +3,22 @@
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 # Injection
 
-What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver dropped after accepting it is in the interface's statistics, not here. bytes is the 802.11 payload of those frames, the radiotap header not counted. pps is null when elapsed_ns is 0: the kernel took every frame without the loop ever waiting.
+What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver drops after accepting it (a rate it cannot send on the band, width or chain count in force) shows in the interface's netdev statistics (/sys/class/net/IF/statistics/tx_dropped), not in sent. A frame the kernel itself refused (a transmit pool that stayed full through the transport's own waits, or any other send error) is counted in errors and the loop went on to the next frame. Injection uses the regulatory domain in force. An injected ACK or other control frame goes out behind the same channel access as every other frame, so it is NOT sent at SIFS (fine for a tool that runs its own exchange, useless as an acknowledgment to a live AP).
 
 Parent skill: rtl8814au
 
 ```json
 {
   "additionalProperties": false,
-  "description": "What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver dropped after accepting it is in the interface's statistics, not here. bytes is the 802.11 payload of those frames, the radiotap header not counted. pps is null when elapsed_ns is 0: the kernel took every frame without the loop ever waiting.",
+  "description": "What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver drops after accepting it (a rate it cannot send on the band, width or chain count in force) shows in the interface's netdev statistics (/sys/class/net/IF/statistics/tx_dropped), not in sent. A frame the kernel itself refused (a transmit pool that stayed full through the transport's own waits, or any other send error) is counted in errors and the loop went on to the next frame. Injection uses the regulatory domain in force. An injected ACK or other control frame goes out behind the same channel access as every other frame, so it is NOT sent at SIFS (fine for a tool that runs its own exchange, useless as an acknowledgment to a live AP).",
   "properties": {
+    "backpressure_waits": {
+      "description": "waits of 10 ms the loop spent on a full transmit pool across the whole call",
+      "minimum": 0,
+      "type": "integer"
+    },
     "bytes": {
+      "description": "the 802.11 payload of the accepted frames, the radiotap header not counted",
       "minimum": 0,
       "type": "integer"
     },
@@ -20,6 +26,22 @@ Parent skill: rtl8814au
       "description": "nanoseconds from the first send to the last",
       "minimum": 0,
       "type": "integer"
+    },
+    "errors": {
+      "description": "frames the kernel refused, each of them not sent",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "first_errno": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the errno of the first refused frame (105 is ENOBUFS, the driver's transmit pool full), null when errors is 0"
     },
     "pps": {
       "anyOf": [
@@ -33,6 +55,7 @@ Parent skill: rtl8814au
       "description": "frames per second over elapsed_ns"
     },
     "sent": {
+      "description": "frames the kernel accepted",
       "minimum": 0,
       "type": "integer"
     },
@@ -43,6 +66,9 @@ Parent skill: rtl8814au
   },
   "required": [
     "sent",
+    "errors",
+    "first_errno",
+    "backpressure_waits",
     "bytes",
     "elapsed_ns",
     "stopped_at_deadline",

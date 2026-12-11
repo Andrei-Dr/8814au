@@ -80,11 +80,12 @@ class Transport(object):
     def inject(self, ifname, buffers, count, interval_ms, deadline):
         """Send the bytes of each complete BUFFER (radiotap header + frame) out of monitor IFNAME, COUNT times
         over the whole list, INTERVAL_MS apart (0: as fast as the kernel accepts), stopping without error once
-        the monotonic clock reaches DEADLINE. Returns {'sent', 'bytes', 'elapsed_ns', 'stopped_at_deadline'}:
-        only frames the kernel accepted are counted, and 'bytes' is their 802.11 payload without the radiotap
-        header. A frame the driver drops after accepting it shows in the netdev statistics, not here. A
-        TransportError with errno ENOBUFS means the driver's transmit pool stayed full through the transport's
-        own waits."""
+        the monotonic clock reaches DEADLINE. Returns {'sent', 'errors', 'first_errno', 'backpressure_waits',
+        'bytes', 'elapsed_ns', 'stopped_at_deadline'}: only frames the kernel accepted are counted in 'sent',
+        and 'bytes' is their 802.11 payload without the radiotap header; a frame the kernel refused (a pool
+        that stayed full through the transport's own waits, or any other errno) is in 'errors' with its first
+        errno in 'first_errno', and the loop goes on to the next frame. A frame the driver drops after
+        accepting it shows in the netdev statistics, not here."""
         raise NotImplementedError
 
     def close(self):

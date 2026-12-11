@@ -96,8 +96,11 @@ Its `result`:
 
 ```json
 {
+  "backpressure_waits": 0,
   "bytes": 26,
   "elapsed_ns": 0,
+  "errors": 0,
+  "first_errno": null,
   "pps": null,
   "sent": 1,
   "stopped_at_deadline": false
