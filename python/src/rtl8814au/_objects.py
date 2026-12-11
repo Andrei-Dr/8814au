@@ -752,10 +752,10 @@ class ClientMonitor(Namespace):
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
             Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
-            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused (any op of this kind)
 
         Examples:
             on a station interface: rtl8814au.client().monitor.inject('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
@@ -976,10 +976,10 @@ class Monitor(MonitorBase):
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
             Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
-            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused (any op of this kind)
 
         Examples:
             on a station interface: Monitor('wlan0').inject(frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')

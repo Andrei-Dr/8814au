@@ -133,8 +133,8 @@
       "version": "47ac21258ec73edd"
     },
     "references/op-monitor.inject.md": {
-      "updated_at": "2026-12-11T21:51:52Z",
-      "version": "49eefc631ce8152b"
+      "updated_at": "2026-12-11T21:51:58Z",
+      "version": "5ab9c2039c1817c7"
     },
     "references/op-monitor.profile.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -418,5 +418,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "91a67d3c9866e29a"
+  "version": "b05af5d900443f72"
 }

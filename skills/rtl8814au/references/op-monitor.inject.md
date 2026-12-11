@@ -25,7 +25,7 @@ Parent skill: rtl8814au
 | Requires | `{"iftype": "monitor"}` |
 | Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
 | Precondition | `{"fixed_by": "link.set_state", "link": "up"}` |
-| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `wrong_state`, `unavailable` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
 
 Parameters:
 
