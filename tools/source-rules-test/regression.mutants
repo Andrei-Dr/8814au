@@ -451,3 +451,32 @@ perl s/\#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED\n\t+synchronize_sched\(\);\n\#els
 mutant regression 104 (keys.rules)
 file os_dep/linux/ioctl_linux.c
 perl s/(\t\trtw_wep_key_copy\(pwep->KeyMaterial, param->u\.crypt\.key, param->u\.crypt\.key_len\);\n)/$1\t\t_rtw_memcpy(pwep->KeyMaterial, param->u.crypt.key, pwep->KeyLength);\n/
+
+# phydm is hooked back to the raw setting: auto would reach phydm as an
+# unknown mode and every plan would run the ETSI-free threshold unchecked
+mutant regression 200 (edcca.rules)
+file hal/hal_dm.c
+perl s/ODM_CMNINFO_ADAPTIVITY, &\(adapter->registrypriv.adaptivity_eff\)/ODM_CMNINFO_ADAPTIVITY, \&(adapter->registrypriv.adaptivity_en)/
+
+# the watchdog syncs the mode in force after it ran phydm: the tick keeps one
+# more tick of the old mode after a plan change
+mutant regression 201 (edcca.rules)
+file hal/hal_dm.c
+perl s/\n\trtw_edcca_mode_sync\(adapter\);(\n\n\tif \(!rtw_is_hw_init_completed\(adapter\)\) \{[\s\S]*?\telse\n\t\tphydm_watchdog\(&pHalData->odmpriv\);)/\n$1\n\trtw_edcca_mode_sync(adapter);/
+
+# the lps-lclk tick never syncs: it acts on DIG with a mode nobody recomputed
+mutant regression 202 (edcca.rules)
+file hal/hal_dm.c
+perl s/(void rtw_phydm_watchdog_in_lps_lclk\(_adapter \*adapter\)\n\{[\s\S]*?s8 min_rssi = 0;\n\n)\trtw_edcca_mode_sync\(adapter\);\n/$1/
+
+# the ability bit gated by the driver on the mode in force, as the old
+# "0 = off" reading invited: sreset then skips the TX-hang reset in normal
+mutant regression 203 (edcca.rules)
+file core/rtw_odm.c
+perl s/(bool rtw_odm_adaptivity_needed\(_adapter \*adapter\)\n\{\n\tstruct registry_priv \*regsty = &adapter->registrypriv;\n)/$1\tif (!regsty->adaptivity_eff)\n\t\tadapter_to_phydm(adapter)->support_ability &= ~ODM_BB_ADAPTIVITY;\n/
+
+# init hooks phydm before the mode was ever synced: the first tick reads
+# whatever the zeroed struct left there
+mutant regression 204 (edcca.rules)
+file hal/hal_dm.c
+perl s/(\t\/\*Add by YuChen for adaptivity init\*\/\n)\trtw_edcca_mode_sync\(adapter\);\n/$1/
