@@ -678,6 +678,9 @@ void phydm_dynamic_tx_power(void *dm_void)
 	if (!(dm->support_ability & ODM_BB_DYNAMIC_TXPWR))
 		return;
 
+	if (dm->pause_ability & ODM_BB_DYNAMIC_TXPWR)
+		return;
+
 	if (!(dm->support_ic_type & ODM_IC_JGR3_SERIES)) {
 		PHYDM_DBG(dm, DBG_DYN_TXPWR,
 			  "[%s] RSSI_min = %d, Noisy_dec = %d\n", __func__,
