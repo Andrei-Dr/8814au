@@ -53,7 +53,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'power_save',
           # added in review: no address change was recorded (it would put the recorder's own address in the
           # fixtures), so iface.set_mac is tested over the exchange fake.set_address models
-          'set_mac'}
+          'set_mac',
+          # added in review: no scan was recorded (its results name the networks around the recorder, and an active
+          # scan transmits), so scan.run is tested over the trigger and scan events fake.with_scan models
+          'scan_run'}
 
 
 def owed():

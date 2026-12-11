@@ -285,6 +285,7 @@ class FakeTransport(Transport):
     def __init__(self, w=None):
         self.w = w if w is not None else world()
         self.sent = []
+        self.scan_subs = {}
         self.calls = []  # (kind, detail) of every call, in the catalog's x-transport kinds
         self.modeled = set()
         self._recorded_wlan0 = _recorded_iface()
@@ -568,6 +569,8 @@ class FakeTransport(Transport):
             self.model('write_ack_del_interface')
             del self.w['ifaces'][n]
             return []
+        if cmd == 'NL80211_CMD_TRIGGER_SCAN':
+            return self._trigger_scan(attrs)
         if cmd == 'NL80211_CMD_SET_POWER_SAVE':
             # nl80211_set_power_save: 0 without the driver when the state is the one kept; the driver refuses the
             # monitor vif (cfg80211_rtw_set_power_mgmt), else records it, and cfg80211 keeps the new state
@@ -631,6 +634,36 @@ class FakeTransport(Transport):
                  'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_MAC': mac,
                            'NL80211_ATTR_GENERATION': 1, 'NL80211_ATTR_STA_INFO': copy.deepcopy(info)}}
                 for mac, info in self.w.get('stations', {}).get(n, {}).items()]
+
+    def _trigger_scan(self, attrs):
+        """TRIGGER_SCAN (owed: scan_run) as nl80211_trigger_scan and cfg80211_rtw_scan answer it for the adapter's
+        interface up and not a monitor (the op refuses the rest first): the world's outcome for the interface
+        (with_scan; default done) is what its scan multicast subscription then reports. busy is EBUSY (a scan
+        running, or the driver's linking state), eperm the driver's -1 when it cannot queue the survey. The
+        subscription must be open before the trigger: the results can beat the ACK."""
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        self.model('scan_run')
+        if i.get('vif') or not i['up'] or i['iftype'] == IFTYPE['monitor']:
+            raise AssertionError('fake: the op refuses a vif, a down or a monitor interface before sending; no '
+                                 'recorded answer')
+        sub = self.scan_subs.get(i['ifindex'])
+        if sub is None or sub.closed:
+            raise AssertionError('fake: TRIGGER_SCAN before the scan multicast group was joined')
+        outcome = self.w.get('scan', {}).get(n, 'done')
+        if outcome == 'busy':
+            raise TransportError(errno.EBUSY, 'Device or resource busy')
+        if outcome == 'eperm':
+            raise TransportError(errno.EPERM, 'Operation not permitted')
+        sub.outcome = None if outcome == 'timeout' else outcome
+        return []
+
+    def scan_events(self, ifindex):
+        """The scan multicast subscription of interface IFINDEX (owed: scan_run)."""
+        self.calls.append(('nl80211', 'scan multicast group'))
+        self.model('scan_run')
+        sub = FakeScanEvents()
+        self.scan_subs[ifindex] = sub
+        return sub
 
     def _get_scan(self, attrs, dump):
         """GET_SCAN dump of an interface (owed: scan_dump): one NEW_SCAN_RESULTS message per BSS the world gives
@@ -894,6 +927,30 @@ def with_stations(w, ifname, stations):
     """W whose IFNAME has STATIONS ({mac: NL80211_STA_INFO_* attributes, as the codec decodes them}) in its
     station dump (owed: station_dump): no station dump was recorded yet."""
     w.setdefault('stations', {})[ifname] = dict(stations)
+    return w
+
+
+class FakeScanEvents(object):
+    """A scan subscription: wait() answers the outcome the trigger left ('done', 'aborted'; None: the deadline
+    passed with neither)."""
+
+    def __init__(self):
+        self.outcome = None
+        self.closed = False
+        self.waited = None
+
+    def wait(self, deadline):
+        self.waited = deadline
+        return self.outcome
+
+    def close(self):
+        self.closed = True
+
+
+def with_scan(w, ifname, outcome):
+    """W whose IFNAME's next scan ends OUTCOME (owed: scan_run): done, aborted, timeout (no end event before the
+    deadline), busy (EBUSY to the trigger) or eperm (the driver's -1 to the trigger)."""
+    w.setdefault('scan', {})[ifname] = outcome
     return w
 
 

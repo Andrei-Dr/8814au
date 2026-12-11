@@ -132,6 +132,11 @@
       "record": "GET_POWER_SAVE of the adapter's interface, SET_POWER_SAVE off then on and GET_POWER_SAVE after each, as a station"
     },
     {
+      "id": "scan_run",
+      "models": "TRIGGER_SCAN and the nl80211 scan multicast group (fake.with_scan): the subscription joined before the trigger, the trigger answered 0, EBUSY (a scan running, or the driver linking) or the driver's -1 (it cannot queue the survey), then NEW_SCAN_RESULTS (done) or SCAN_ABORTED (aborted) for the interface, or no end event before the deadline",
+      "record": "an active wildcard scan and a passive scan on one channel of the adapter's interface as a station: the trigger's ACK, the scan group's TRIGGER_SCAN and NEW_SCAN_RESULTS events, then the GET_SCAN dump; and SCAN_ABORTED when the interface goes down during a scan"
+    },
+    {
       "id": "set_mac",
       "models": "RTM_NEWLINK with IFLA_ADDRESS on a down interface: rtw_net_set_mac_address (the adapter's interface) and eth_mac_addr (the monitor vif) take a valid address, which GET_INTERFACE reports after; the driver's -1 (EPERM) while linked, joining or scanning (a world interface marked busy)",
       "record": "a MAC address change of the adapter's interface and of its monitor vif, each down, with GET_INTERFACE after, and the address put back"
