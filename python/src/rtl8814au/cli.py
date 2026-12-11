@@ -7,11 +7,13 @@
   rtl8814au ops [--available] [--safety CLASS] [--timeout-ms N]
   rtl8814au describe <op>
   rtl8814au tools --format anthropic|openai|mcp [--safety CLASS]
-  rtl8814au mcp [--profile core|full] [--timeout-ms N]
+  rtl8814au mcp [--profile core|full] [--timeout-ms N] [--remote TARGET] [--remote-python PATH]
   rtl8814au --version
 
 mcp serves the ops as an MCP server on stdin and stdout (mcp.py) until stdin ends: profile core (the default)
 lists the discovery ops plus find, describe and do, which reach every op; full lists one tool per op as well.
+With --remote TARGET it is instead the relay (mcp_relay.py): a plain forwarder to one long-lived
+`ssh TARGET PATH -m rtl8814au mcp` server on the radio host, the profile and timeout passed through to it.
 Otherwise stdout is always one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
 error (the envelope says which); 2: usage (an error envelope with code invalid_argument).
 """
@@ -149,14 +151,25 @@ def main(argv=None, caller=None, stdout=None):
             return 0
         if cmd == 'mcp':
             from . import mcp
-            timeout_ms, profile, rest = DEFAULT_TIMEOUT_MS, 'core', argv[1:]
+            timeout_ms, profile, remote, remote_python, rest = DEFAULT_TIMEOUT_MS, 'core', None, None, argv[1:]
             while rest:
                 if rest[0] == '--timeout-ms' and len(rest) > 1:
                     timeout_ms, rest = _timeout(rest[1]), rest[2:]
                 elif rest[0] == '--profile' and len(rest) > 1 and rest[1] in mcp.PROFILES:
                     profile, rest = rest[1], rest[2:]
+                elif rest[0] == '--remote' and len(rest) > 1 and rest[1]:
+                    remote, rest = rest[1], rest[2:]
+                elif rest[0] == '--remote-python' and len(rest) > 1 and rest[1]:
+                    remote_python, rest = rest[1], rest[2:]
                 else:
-                    raise Usage('mcp takes [--profile %s] [--timeout-ms N]' % '|'.join(mcp.PROFILES))
+                    raise Usage('mcp takes [--profile %s] [--timeout-ms N] [--remote TARGET] '
+                                '[--remote-python PATH]' % '|'.join(mcp.PROFILES))
+            if remote is None and remote_python is not None:
+                raise Usage('mcp --remote-python needs --remote TARGET')
+            if remote is not None:
+                from . import mcp_relay
+                return mcp_relay.run(remote, remote_python or mcp_relay.DEFAULT_REMOTE_PYTHON, profile,
+                                     timeout_ms)
             return mcp.run(caller, timeout_ms, profile)
         if cmd == 'ops':
             args, timeout_ms, rest = {}, DEFAULT_TIMEOUT_MS, argv[1:]
