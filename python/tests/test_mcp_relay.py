@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr and contributors)
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The MCP relay (python -m rtl8814au mcp --remote TARGET): a plain forwarder to one long-lived child
 (`ssh -T ... python -m rtl8814au mcp`), byte for byte, in order; a request in flight when the child dies
 gets a -32000 error with its own id and is never resent; the next request replays only the client's own

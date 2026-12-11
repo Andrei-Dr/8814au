@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr and contributors)
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The MCP relay: python -m rtl8814au mcp --remote TARGET [--remote-python PATH] [--profile core|full] [--timeout-ms N].
 
 A plain forwarder between this process's stdin and stdout and ONE long-lived `python -m rtl8814au mcp` server on
