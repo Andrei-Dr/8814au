@@ -1,0 +1,425 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The MCP server (python -m rtl8814au mcp): JSON-RPC 2.0 over stdio, one message per line, the tools exactly as
+`tools --format mcp` exports them, every call through export.dispatch, the docs as resources."""
+import hashlib
+import io
+import json
+import os
+import subprocess
+import sys
+
+import fake
+import pytest
+
+from rtl8814au import __version__, cli, export, mcp, ops
+from rtl8814au.manifest import load
+
+M = load()
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+SRC = os.path.join(ROOT, 'python', 'src')
+
+
+def server(w=None, **kw):
+    t = fake.FakeTransport(w)
+    return mcp.Server(ops.Caller(M, ops.REGISTRY, t), **kw), t
+
+
+def session(lines, w=None, **kw):
+    """Run the server over LINES (objects are sent as JSON, bytes as they are); the replies, parsed, and the
+    transport."""
+    s, t = server(w, **kw)
+    inp = io.BytesIO(b''.join((x if isinstance(x, bytes) else json.dumps(x).encode()) + b'\n' for x in lines))
+    out = io.BytesIO()
+    assert s.serve(inp, out) == 0
+    text = out.getvalue()
+    assert text == b'' or text.endswith(b'\n')
+    return [json.loads(x) for x in text.splitlines()], t
+
+
+def req(i, method, params=None):
+    m = {'jsonrpc': '2.0', 'id': i, 'method': method}
+    if params is not None:
+        m['params'] = params
+    return m
+
+
+INIT = req(0, 'initialize', {'protocolVersion': '2025-06-18', 'capabilities': {},
+                             'clientInfo': {'name': 'test', 'version': '0'}})
+
+
+def call(name, arguments=None, i=1):
+    p = {'name': name}
+    if arguments is not None:
+        p['arguments'] = arguments
+    return req(i, 'tools/call', p)
+
+
+def envelope(reply):
+    content = reply['result']['content']
+    assert [c['type'] for c in content] == ['text']
+    env = json.loads(content[0]['text'])
+    assert content[0]['text'] == json.dumps(env, sort_keys=True)  # the CLI's serialization
+    assert reply['result']['isError'] is (not env['ok'])
+    assert 'structuredContent' not in reply['result']  # no tool declares an outputSchema
+    return env
+
+
+# handshake
+
+def test_initialize_answers_the_version_capabilities_and_instructions():
+    (r,), _ = session([INIT])
+    assert r['jsonrpc'] == '2.0' and r['id'] == 0
+    res = r['result']
+    assert res['protocolVersion'] == '2025-06-18'
+    assert res['capabilities'] == {'tools': {'listChanged': False},
+                                   'resources': {'subscribe': False, 'listChanged': False}}
+    assert res['serverInfo'] == {'name': 'rtl8814au', 'version': __version__}
+    lines = res['instructions'].splitlines()
+    assert 3 <= len(lines) <= 4
+    assert mcp.SOURCE.default().first_uri() in res['instructions']
+
+
+@pytest.mark.parametrize('asked,got', [('2025-06-18', '2025-06-18'), ('2025-03-26', '2025-03-26'),
+                                       ('2024-11-05', '2024-11-05'), ('2099-01-01', '2025-06-18'),
+                                       ('1.0', '2025-06-18')])
+def test_the_version_is_the_clients_when_supported_else_the_latest(asked, got):
+    (r,), _ = session([req(0, 'initialize', {'protocolVersion': asked, 'capabilities': {}})])
+    assert r['result']['protocolVersion'] == got
+
+
+def test_initialize_without_a_version_is_bad_params():
+    (r,), _ = session([req(0, 'initialize', {'capabilities': {}})])
+    assert r['error']['code'] == -32602
+
+
+def test_ping_and_the_initialized_notification():
+    replies, _ = session([INIT, {'jsonrpc': '2.0', 'method': 'notifications/initialized'}, req('p', 'ping')])
+    assert [r['id'] for r in replies] == [0, 'p']
+    assert replies[1]['result'] == {}
+
+
+# tools
+
+def test_tools_list_is_the_export_byte_for_byte():
+    replies, t = session([INIT, req(1, 'tools/list')])
+    tools = replies[1]['result']['tools']
+    assert tools == export.tools(M, 'mcp')
+    assert json.dumps(tools, sort_keys=True) == json.dumps(export.tools(M, 'mcp'), sort_keys=True)
+    out = io.StringIO()
+    assert cli.main(['tools', '--format', 'mcp'], caller=ops.Caller(M, ops.REGISTRY, fake.FakeTransport()),
+                    stdout=out) == 0
+    assert json.dumps(tools, sort_keys=True) + '\n' == out.getvalue()
+    # every op this build implements, in catalog order, and nothing read the kernel to list them
+    assert [x['name'] for x in tools] == [export.tool_name(m['name']) for m in M.catalog['methods']
+                                          if m['name'] in ops.REGISTRY.ops]
+    assert t.calls == []
+
+
+def test_a_server_timeout_is_the_default_its_tools_state_and_its_calls_take():
+    replies, _ = session([INIT, req(1, 'tools/list')], timeout_ms=45000)
+    for tool in replies[1]['result']['tools']:
+        assert tool['inputSchema']['properties']['timeout_ms']['description'].endswith('Default 45000.')
+    assert replies[1]['result']['tools'] == export.tools(M, 'mcp', timeout_ms=45000)
+    seen = []
+
+    class Spy(ops.Caller):
+        def call(self, op, args=None, **kw):
+            seen.append(kw.get('timeout_ms'))
+            return ops.Caller.call(self, op, args, **kw)
+    s = mcp.Server(Spy(M, ops.REGISTRY, fake.FakeTransport()), timeout_ms=45000)
+    s.handle(call('rtl8814au_driver_identity'))
+    s.handle(call('rtl8814au_driver_identity', {'timeout_ms': 7}))
+    assert seen == [45000, 7]
+    assert mcp.Server(Spy(M, ops.REGISTRY, fake.FakeTransport())).timeout_ms == ops.DEFAULT_TIMEOUT_MS
+
+
+def test_a_read_tool_call_answers_the_envelope():
+    replies, _ = session([INIT, call('rtl8814au_iface_info', {'ifname': 'wlan0'})])
+    env = envelope(replies[1])
+    assert env['ok'] is True and env['op'] == 'iface.info' and env['result']['ifname'] == 'wlan0'
+
+
+def test_a_call_without_arguments_takes_an_empty_object():
+    replies, _ = session([INIT, call('rtl8814au_driver_identity')])
+    assert envelope(replies[1])['op'] == 'driver.identity'
+
+
+def test_an_op_error_is_a_tool_error_with_the_envelope():
+    replies, _ = session([INIT, call('rtl8814au_iface_info', {'ifname': 'nope0'})])
+    env = envelope(replies[1])
+    assert replies[1]['result']['isError'] is True and env['error']['code'] == 'not_found'
+
+
+def test_a_disruptive_op_without_allow_is_refused_and_sends_nothing():
+    replies, t = session([INIT, call('rtl8814au_link_set_state', {'ifname': 'wlan0', 'up': False})])
+    env = envelope(replies[1])
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument'
+    assert 'allow' in env['error']['message'] and t.sent == []
+
+
+def test_allow_and_dry_run_are_the_sdks():
+    replies, t = session([INIT, call('rtl8814au_link_set_state', {'ifname': 'wlan0', 'up': False, 'dry_run': True})])
+    dry = envelope(replies[1])
+    assert dry['ok'] is True and dry['would_send'] and t.sent == []
+    replies, t = session([INIT, call('rtl8814au_link_set_state', {'ifname': 'wlan0', 'up': False,
+                                                                  'allow': ['disruptive']})])
+    assert envelope(replies[1])['ok'] is True
+    assert t.sent == [{'rtnl': 'set_link', 'ifindex': t.w['ifaces']['wlan0']['ifindex'], 'up': False}]
+
+
+def test_bad_tool_input_is_the_sdks_refusal():
+    replies, t = session([INIT, call('rtl8814au_iface_info', {'ifname': 'wlan0', 'allow': ['disruptive']}),
+                          call('rtl8814au_iface_info', {'ifname': 3}, i=2)])
+    for r in replies[1:]:
+        env = envelope(r)
+        assert env['error']['code'] == 'invalid_argument'
+    assert t.sent == []
+
+
+@pytest.mark.parametrize('params', [{'name': 'rtl8814au_no_such'}, {'name': 3}, {},
+                                    {'name': 'rtl8814au_driver_identity', 'arguments': [1]},
+                                    {'name': 'rtl8814au_driver_identity', 'arguments': 'x'}])
+def test_a_call_naming_no_tool_or_without_an_arguments_object_is_bad_params(params):
+    replies, t = session([INIT, req(1, 'tools/call', params)])
+    assert replies[1]['error']['code'] == -32602 and t.sent == []
+
+
+def test_a_pending_op_has_no_tool():
+    pending = [m['name'] for m in M.catalog['methods'] if m['name'] not in ops.REGISTRY.ops]
+    for op in pending:
+        replies, _ = session([INIT, call(export.tool_name(op))])
+        assert replies[1]['error']['code'] == -32602
+
+
+def test_an_op_the_host_refuses_answers_the_sdks_refusal():
+    # the tool stays listed whatever this process may do; the SDK's own refusal comes back as the envelope
+    s = mcp.Server(ops.Caller(M, ops.REGISTRY, fake.FakeTransport(fake.world(caps=()))))
+    env = envelope(s.handle(call('rtl8814au_link_set_state', {'ifname': 'wlan0', 'up': False,
+                                                              'allow': ['disruptive']})))
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+NOISY = r'''
+import os, sys
+from rtl8814au import cli, export
+real = export.dispatch
+def noisy(*a, **kw):
+    print('stray text from inside an op')
+    sys.stdout.flush()
+    os.write(1, b'stray bytes on fd 1\n')
+    return real(*a, **kw)
+export.dispatch = noisy
+sys.exit(cli.main(['mcp']))
+'''
+
+
+def spawn(argv, lines):
+    env = dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE='1')
+    return subprocess.run([sys.executable] + argv, input=b''.join(json.dumps(x).encode() + b'\n' for x in lines),
+                          capture_output=True, env=env, cwd=os.path.dirname(ROOT), timeout=120)
+
+
+def test_nothing_an_op_prints_reaches_the_protocol_stream():
+    p = spawn(['-c', NOISY], [INIT, call('rtl8814au_manifest_get')])
+    assert p.returncode == 0, p.stderr
+    replies = [json.loads(x) for x in p.stdout.splitlines()]
+    assert envelope(replies[1])['op'] == 'manifest.get'
+    assert b'stray text from inside an op' in p.stderr and b'stray bytes on fd 1' in p.stderr
+
+
+# JSON-RPC framing
+
+def test_malformed_json_is_a_parse_error_with_a_null_id():
+    replies, _ = session([b'{"jsonrpc": "2.0", "id": 1, "method": ', b'\xff\xfe', req(2, 'ping')])
+    assert [(r['id'], r.get('error', {}).get('code')) for r in replies] == [(None, -32700), (None, -32700), (2, None)]
+
+
+@pytest.mark.parametrize('msg', [[req(1, 'ping')], 'ping', 3, {'id': 1, 'method': 'ping'},
+                                 {'jsonrpc': '1.0', 'id': 1, 'method': 'ping'},
+                                 {'jsonrpc': '2.0', 'id': 1, 'method': 7},
+                                 {'jsonrpc': '2.0', 'id': None, 'method': 'ping'},
+                                 {'jsonrpc': '2.0', 'id': True, 'method': 'ping'},
+                                 {'jsonrpc': '2.0', 'id': 1.5, 'method': 'ping'}])
+def test_an_invalid_request_is_answered_invalid_request(msg):
+    (r,), _ = session([msg])
+    assert r['error']['code'] == -32600
+
+
+def test_an_unknown_method_is_method_not_found():
+    (r,), _ = session([req(5, 'sampling/createMessage')])
+    assert r['id'] == 5 and r['error']['code'] == -32601
+
+
+@pytest.mark.parametrize('params', [[1, 2], 'x'])
+def test_params_that_are_not_an_object_are_bad_params(params):
+    (r,), _ = session([req(1, 'tools/list', params)])
+    assert r['error']['code'] == -32602
+
+
+def test_no_reply_to_a_notification_or_a_response():
+    replies, _ = session([{'jsonrpc': '2.0', 'method': 'notifications/roots/list_changed'},
+                          {'jsonrpc': '2.0', 'method': 'no/such/notification'},
+                          {'jsonrpc': '2.0', 'method': 'tools/list'},
+                          {'jsonrpc': '2.0', 'id': 9, 'result': {}},
+                          b'', b'   ', req(1, 'ping')])
+    assert [r['id'] for r in replies] == [1]
+
+
+def test_one_compact_line_per_reply():
+    s, _ = server()
+    out = io.BytesIO()
+    s.serve(io.BytesIO(json.dumps(INIT).encode() + b'\n' + json.dumps(req(1, 'resources/read', {
+        'uri': mcp.SOURCE.default().first_uri()})).encode() + b'\n'), out)
+    lines = out.getvalue().split(b'\n')
+    assert lines[-1] == b'' and len(lines) == 3 and all(json.loads(x) for x in lines[:-1])
+
+
+def test_a_closed_output_ends_the_server_quietly():
+    class Closed(io.BytesIO):
+        def write(self, b):
+            raise BrokenPipeError(32, 'Broken pipe')
+    s, _ = server()
+    assert s.serve(io.BytesIO(json.dumps(INIT).encode() + b'\n' + json.dumps(req(1, 'ping')).encode() + b'\n'),
+                   Closed()) == 0
+
+
+# resources
+
+def docs():
+    """(uri, path) of every doc the docs source serves: AGENTS.md, then docs/sdk/*.md by name."""
+    sdk = os.path.join(ROOT, 'docs', 'sdk')
+    out = [('rtl8814au://docs/AGENTS', os.path.join(ROOT, 'AGENTS.md'))]
+    out += [('rtl8814au://docs/' + n[:-3], os.path.join(sdk, n)) for n in sorted(os.listdir(sdk)) if n.endswith('.md')]
+    return out
+
+
+def test_the_docs_are_listed_in_order():
+    replies, _ = session([INIT, req(1, 'resources/list')])
+    got = replies[1]['result']['resources']
+    assert [(r['uri'], r['name']) for r in got] == [(u, u.rsplit('/', 1)[1]) for u, _ in docs()]
+    for r, (_, path) in zip(got, docs()):
+        with open(path, 'rb') as f:
+            data = f.read()
+        assert r['mimeType'] == 'text/markdown' and r['size'] == len(data)
+        assert r['_meta'] == {'version': hashlib.sha256(data).hexdigest()[:16]}
+        assert r['title'] and not r['title'].startswith('#')
+
+
+def test_a_doc_reads_byte_for_byte():
+    for i, (uri, path) in enumerate(docs()):
+        replies, _ = session([INIT, req(1, 'resources/read', {'uri': uri})])
+        (c,) = replies[1]['result']['contents']
+        with open(path, 'rb') as f:
+            assert c['text'].encode('utf-8') == f.read()
+        assert c['uri'] == uri and c['mimeType'] == 'text/markdown'
+
+
+def test_an_unknown_resource_names_the_known_ones():
+    replies, _ = session([INIT, req(1, 'resources/read', {'uri': 'rtl8814au://docs/../../etc/passwd'}),
+                          req(2, 'resources/read', {}), req(3, 'resources/templates/list')])
+    e = replies[1]['error']
+    assert e['code'] == -32002 and e['data']['uri'] == 'rtl8814au://docs/../../etc/passwd'
+    assert 'rtl8814au://docs/AGENTS' in e['message']
+    assert replies[2]['error']['code'] == -32602
+    assert replies[3]['result'] == {'resourceTemplates': []}
+
+
+def skill_tree(tmp_path):
+    """A skill tree to contract 3.2: SKILL.md, flat references, manifest.json listing them."""
+    root = tmp_path / 'skill'
+    (root / 'references').mkdir(parents=True)
+    files = {'SKILL.md': b'---\nname: rtl8814au\n---\n# The skill\n', 'references/index.md': b'# Index\n',
+             'references/op-iface.info.md': b'# iface.info\n', 'references/schema-Envelope.md': b'# Envelope\n'}
+    for rel, data in files.items():
+        (root / rel).write_bytes(data)
+    (root / 'references' / 'unlisted.md').write_bytes(b'# not in the manifest\n')
+    man = {'skill': 'rtl8814au', 'version': '0123456789abcdef',
+           'files': dict((rel, {'version': hashlib.sha256(d).hexdigest()[:16], 'updated_at': '2026-12-11T00:00:00Z'})
+                         for rel, d in files.items())}
+    (root / 'manifest.json').write_text(json.dumps(man))
+    return root, files, man
+
+
+def test_the_skill_source_serves_exactly_the_manifests_files(tmp_path):
+    root, files, man = skill_tree(tmp_path)
+    src = mcp.SkillSource(str(root))
+    uris = [r['uri'] for r in src.resources()]
+    assert uris == ['rtl8814au://skill', 'rtl8814au://skill/references/index',
+                    'rtl8814au://skill/references/op-iface.info', 'rtl8814au://skill/references/schema-Envelope']
+    assert src.first_uri() == 'rtl8814au://skill' and 'rtl8814au://skill' in src.instructions()
+    for r in src.resources():
+        rel = 'SKILL.md' if r['uri'] == 'rtl8814au://skill' else 'references/%s.md' % r['uri'].rsplit('/', 1)[1]
+        assert r['_meta'] == man['files'][rel]
+        (c,) = src.read(r['uri'])
+        assert c['text'].encode() == files[rel] and c['_meta'] == man['files'][rel]
+    assert src.templates() == [{'uriTemplate': 'rtl8814au://skill/references/{name}', 'name': 'reference',
+                                'mimeType': 'text/markdown',
+                                'description': src.templates()[0]['description']}]
+    with pytest.raises(mcp.RpcError) as e:
+        src.read('rtl8814au://skill/references/unlisted')
+    assert e.value.code == -32002
+
+
+def test_a_skill_manifest_outside_the_contract_is_refused(tmp_path):
+    root, _, man = skill_tree(tmp_path)
+    man['files']['references/sub/x.md'] = {'version': '0' * 16, 'updated_at': '2026-12-11T00:00:00Z'}
+    (root / 'manifest.json').write_text(json.dumps(man))
+    with pytest.raises(ValueError):
+        mcp.SkillSource(str(root))
+
+
+def test_the_server_serves_whichever_source_it_is_given(tmp_path):
+    root, _, _ = skill_tree(tmp_path)
+    s = mcp.Server(ops.Caller(M, ops.REGISTRY, fake.FakeTransport()), source=mcp.SkillSource(str(root)))
+    r = s.handle(INIT)
+    assert 'rtl8814au://skill' in r['result']['instructions']
+    assert s.handle(req(1, 'resources/list'))['result']['resources'][0]['uri'] == 'rtl8814au://skill'
+
+
+# the command line and the process
+
+def test_the_mcp_subcommand_takes_only_a_timeout():
+    for argv in (['mcp', '--timeout-ms', '0'], ['mcp', '--timeout-ms', 'x'], ['mcp', '--safety', 'read'],
+                 ['mcp', '--timeout-ms']):
+        out = io.StringIO()
+        assert cli.main(argv, caller=ops.Caller(M, ops.REGISTRY, fake.FakeTransport()), stdout=out) == 2
+        assert json.loads(out.getvalue())['error']['code'] == 'invalid_argument'
+
+
+def test_the_process_answers_each_line_as_it_comes():
+    """A client waits for each answer before it sends the next message: no answer may wait for more input."""
+    import threading
+    env = dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE='1')
+    p = subprocess.Popen([sys.executable, '-m', 'rtl8814au', 'mcp'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, env=env, cwd=os.path.dirname(ROOT))
+    killer = threading.Timer(60, p.kill)
+    killer.start()
+    try:
+        for i, msg in enumerate([INIT, req(1, 'ping'), req(2, 'tools/list')]):
+            p.stdin.write(json.dumps(msg).encode() + b'\n')
+            p.stdin.flush()
+            assert json.loads(p.stdout.readline())['id'] == i
+        p.stdin.close()
+        assert p.wait() == 0
+    finally:
+        killer.cancel()
+        p.kill()
+        p.stdout.close()
+
+
+def test_the_server_process_over_stdio():
+    """python -m rtl8814au mcp as a client spawns it: kernel-free calls only, so it runs on any host."""
+    lines = [INIT, {'jsonrpc': '2.0', 'method': 'notifications/initialized'}, req(1, 'tools/list'),
+             req(2, 'resources/list'), req(3, 'resources/read', {'uri': 'rtl8814au://docs/AGENTS'}),
+             call('rtl8814au_manifest_get', i=4), req(5, 'ping')]
+    p = spawn(['-m', 'rtl8814au', 'mcp', '--timeout-ms', '40000'], lines)
+    assert p.returncode == 0, p.stderr
+    replies = [json.loads(x) for x in p.stdout.splitlines()]
+    assert [r['id'] for r in replies] == [0, 1, 2, 3, 4, 5]
+    assert replies[1]['result']['tools'] == export.tools(M, 'mcp', timeout_ms=40000)
+    assert replies[2]['result']['resources'][0]['uri'] == 'rtl8814au://docs/AGENTS'
+    with open(os.path.join(ROOT, 'AGENTS.md'), 'rb') as f:
+        assert replies[3]['result']['contents'][0]['text'].encode() == f.read()
+    env4 = envelope(replies[4])
+    assert env4['ok'] is True and env4['result']['rtw_api'] == M.rtw_api

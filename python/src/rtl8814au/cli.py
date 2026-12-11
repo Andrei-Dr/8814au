@@ -7,9 +7,11 @@
   rtl8814au ops [--available] [--safety CLASS]
   rtl8814au describe <op>
   rtl8814au tools --format anthropic|openai|mcp [--safety CLASS]
+  rtl8814au mcp [--timeout-ms N]
   rtl8814au --version
 
-stdout is always one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
+mcp serves the ops as an MCP server on stdin and stdout (mcp.py) until stdin ends. Otherwise stdout is always
+one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
 error (the envelope says which); 2: usage (an error envelope with code invalid_argument).
 """
 import json
@@ -52,6 +54,17 @@ def _value(m, name, schema, text):
         except ValueError:
             raise Usage('--%s takes an integer, not %r' % (name, text))
     return text
+
+
+def _timeout(text):
+    """The value of --timeout-ms: an integer of 1 or more."""
+    try:
+        v = int(text)
+    except ValueError:
+        raise Usage('--timeout-ms takes an integer')
+    if v < 1:
+        raise Usage('--timeout-ms takes an integer of 1 or more')
+    return v
 
 
 def _op_args(m, method, argv):
@@ -106,7 +119,7 @@ def main(argv=None, caller=None, stdout=None):
         caller = caller or _caller()
         m = caller.m
         if not argv:
-            raise Usage('an op, or one of: ops, describe, tools, --version')
+            raise Usage('an op, or one of: ops, describe, tools, mcp, --version')
         cmd = argv[0]
         if cmd == '--version':
             _emit(out, {'package': __version__, 'rtw_api': m.rtw_api, 'url': __url__})
@@ -133,6 +146,15 @@ def main(argv=None, caller=None, stdout=None):
                 raise Usage('tools --%s' % e)
             _emit(out, tools)
             return 0
+        if cmd == 'mcp':
+            timeout_ms, rest = DEFAULT_TIMEOUT_MS, argv[1:]
+            while rest:
+                if rest[0] == '--timeout-ms' and len(rest) > 1:
+                    timeout_ms, rest = _timeout(rest[1]), rest[2:]
+                else:
+                    raise Usage('mcp takes [--timeout-ms N]')
+            from . import mcp
+            return mcp.run(caller, timeout_ms)
         if cmd == 'ops':
             args, rest = {}, argv[1:]
             while rest:
