@@ -193,8 +193,8 @@
       "version": "2dd4fa9cfcdd3d67"
     },
     "references/safety.md": {
-      "updated_at": "2026-12-11T05:17:19Z",
-      "version": "bfc563298f4867b3"
+      "updated_at": "2026-12-11T23:10:24Z",
+      "version": "af5d1c2ab1a8f0ca"
     },
     "references/schema-AdapterIdentity.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -466,5 +466,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "ef20088be83bfe05"
+  "version": "dccc04922e934d2b"
 }

@@ -225,7 +225,7 @@
   "restated": [
    [
     "skills/rtl8814au/references/safety.md",
-    "disruptive: takes an interface down, changes its type or deletes it: connections and captures on it end"
+    "disruptive: takes an interface down, changes its type or its MAC address, or deletes it: connections and captures on it end"
    ],
    [
     "skills/rtl8814au/references/safety.md",
