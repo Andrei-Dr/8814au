@@ -28,7 +28,7 @@ guard if \(!rtw_key_len_covers\(param->u\.crypt\.alg, param->u\.crypt\.key_len\)
 
 rule a WEP key is stored with 5 or 13 bytes, whichever length the request names
 in os_dep/linux/ioctl_linux.c wpa_set_encryption
-call wep_key_len = rtw_wep_key_len\(wep_key_len\); inside if \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) before _rtw_memcpy\(&\(psecuritypriv->dot11DefKey\[wep_key_idx\]\.skey\[0\]\)
+call wep_key_len = rtw_wep_key_len\(wep_key_len\); inside if \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0\) before rtw_wep_key_copy\(psecuritypriv->dot11DefKey\[wep_key_idx\]\.skey
 in os_dep/linux/ioctl_linux.c rtw_set_encryption
 call wep_key_len = rtw_wep_key_len\(wep_key_len\); before pwep->KeyLength = wep_key_len;
 in os_dep/linux/ioctl_linux.c rtw_wx_set_enc
@@ -107,3 +107,11 @@ in core/rtw_xmit.c rtw_tx_key_sync under RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED
 call synchronize_sched\(\);
 in core/rtw_xmit.c rtw_tx_key_sync under !RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED
 call synchronize_rcu\(\);
+
+rule a WEP key a legacy set-key call hands over is read for the bytes handed over, never for the longer length it is stored with
+in os_dep/linux/ioctl_linux.c
+only param->u\.crypt\.key[,)] => param->u\.crypt\.key_len|pext->key_len
+in os_dep/linux/ioctl_linux.c wpa_set_encryption
+need ^rtw_wep_key_copy\(psecuritypriv->dot11DefKey\[wep_key_idx\]\.skey, param->u\.crypt\.key, param->u\.crypt\.key_len\);$
+in os_dep/linux/ioctl_linux.c rtw_set_encryption
+need ^rtw_wep_key_copy\(pwep->KeyMaterial, param->u\.crypt\.key, param->u\.crypt\.key_len\);$

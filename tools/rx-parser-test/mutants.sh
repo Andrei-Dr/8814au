@@ -996,6 +996,14 @@ mutant "BIP: whether a key is in place ignored" $K \
 mutant "BIP: compared against the data group key store" $K \
 	's/sec->dot11wBIPKey\[idx\]\.skey, NULL, NULL/sec->dot118021XGrpKey[idx].skey, NULL, NULL/'
 H=rtw_security.h
+mutant "WEP copy: the stored length is read, past the bytes handed over" $H \
+	's/_rtw_memcpy\(slot, key, key_len < len \? key_len : len\);/_rtw_memcpy(slot, key, len);/'
+mutant "WEP copy: the slot is not zeroed behind the key" $H \
+	's/\t_rtw_memset\(slot, 0, len\);\n//'
+mutant "WEP copy: a key longer than its stored length is written past it" $H \
+	's/_rtw_memcpy\(slot, key, key_len < len \? key_len : len\);/_rtw_memcpy(slot, key, key_len > 16 ? 16 : key_len);/'
+mutant "WEP copy: the whole slot is zeroed, past the stored length" $H \
+	's/\t_rtw_memset\(slot, 0, len\);/\t_rtw_memset(slot, 0, 16);/'
 mutant "alg: WEP104 not told by its length" $H \
 	's/return key_len == 13 \? _WEP104_ : _WEP40_;/return _WEP40_;/'
 mutant "alg: TKIP taken for CCMP" $H \

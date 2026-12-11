@@ -105,6 +105,30 @@ static void test_wep_key_len(void)
 	CHECK(rtw_wep_key_len(0xffffffffu) == 13, "a key of 2^32 - 1 bytes");
 }
 
+/*
+ * A WEP key into its slot: the bytes handed over and none behind them
+ * (the set-key call's block ends there), zero up to the stored length, and
+ * nothing written past it.
+ */
+static void test_wep_key_copy(void)
+{
+	u8 key[20], slot[16], want;
+	u32 len, j, s;
+
+	for (j = 0; j < sizeof(key); j++)
+		key[j] = 0x40 + j;
+	for (len = 0; len <= sizeof(key); len++) {
+		memset(slot, 0xa5, sizeof(slot));
+		rtw_wep_key_copy(slot, key, len);
+		s = rtw_wep_key_len(len);
+		for (j = 0; j < sizeof(slot); j++) {
+			want = j >= s ? 0xa5 : j < len ? key[j] : 0;
+			CHECK(slot[j] == want, "a WEP key of %u bytes: slot byte %u is 0x%02x, not 0x%02x", len, j,
+			      slot[j], want);
+		}
+	}
+}
+
 /* a TKIP key is taken only with the two MIC keys the set-key paths copy from behind its 16 key bytes */
 static void test_key_len_covers(void)
 {
@@ -933,6 +957,7 @@ void test_keys(void)
 	test_group_slot_ready();
 	test_alg_cipher();
 	test_wep_key_len();
+	test_wep_key_copy();
 	test_key_len_covers();
 	test_key_idx_ok();
 	test_pairwise();

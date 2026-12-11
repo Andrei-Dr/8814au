@@ -764,7 +764,7 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 # place, and what a key that is taken away leaves in the station's entry.
 # The constants of keys_shim.h are checked against the headers that define
 # them.
-KEYFNS := rtw_key_alg_cipher rtw_wep_key_len rtw_key_len_covers rtw_key_idx_ok rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
+KEYFNS := rtw_key_alg_cipher rtw_wep_key_len rtw_wep_key_copy rtw_key_len_covers rtw_key_idx_ok rtw_key_reinstall rtw_pairwise_key_reinstall rtw_group_key_reinstall \
 	rtw_bip_key_reinstall rtw_pairwise_key_remove rtw_shared_key_in_place rtw_group_key_slot_ready rtw_shared_key_tx_in_use rtw_shared_key_remove rtw_tx_shared_key_there
 keys_extract.h: $(PARSER_INC)/rtw_security.h $(CORE)/rtw_security.c keys_shim.h
 	@for c in '_NO_PRIVACY_[[:space:]]+0x0 rtw_security.h' '_WEP40_[[:space:]]+0x1 rtw_security.h' \

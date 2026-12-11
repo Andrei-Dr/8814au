@@ -21,6 +21,7 @@ typedef unsigned int uint;
 #define BIT(x)	(1 << (x))
 #define is_wep_enc(alg)	(((alg) == _WEP40_) || ((alg) == _WEP104_))	/* include/rtw_security.h */
 #define _rtw_memset(d, c, n)	memset((d), (c), (n))
+#define _rtw_memcpy(d, s, n)	memcpy((d), (s), (n))
 /* the order of stores matters to readers on other CPUs only; the tests run on one */
 #define smp_wmb()	__atomic_thread_fence(__ATOMIC_RELEASE)
 

@@ -446,3 +446,8 @@ perl s/\t\tif \(buf && \(params->status == WLAN_STATUS_SUCCESS\)\) \{/\t\tif (bu
 mutant regression 103 (keys.rules)
 file core/rtw_xmit.c
 perl s/\#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED\n\t+synchronize_sched\(\);\n\#else\n\t+synchronize_rcu\(\);\n/#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED\n\t\tsynchronize_rcu();\n#else\n\t\tsynchronize_sched();\n/
+
+# a second copy of a legacy WEP key read for its stored length, beside the bounded one
+mutant regression 104 (keys.rules)
+file os_dep/linux/ioctl_linux.c
+perl s/(\t\trtw_wep_key_copy\(pwep->KeyMaterial, param->u\.crypt\.key, param->u\.crypt\.key_len\);\n)/$1\t\t_rtw_memcpy(pwep->KeyMaterial, param->u.crypt.key, pwep->KeyLength);\n/
