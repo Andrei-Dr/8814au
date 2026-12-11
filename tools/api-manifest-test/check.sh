@@ -24,8 +24,10 @@
 #   C9  the SDK's core imports the standard library and pyroute2 only, pyroute2
 #       from its three socket modules, and no adapter under ext/ is an @op
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
-#   C6  tools/api-manifest/docs.py --check: docs/API.md and the generated blocks
-#       of AGENTS.md equal what the catalog makes now, and every op call written
+#   C6  tools/api-manifest/docs.py --check: docs/API.md, the generated blocks of
+#       AGENTS.md and the skill's generated references (skills/rtl8814au/
+#       references: ops/*.md, schemas/*.md, index.md) equal what the catalog
+#       makes now, ops/ and schemas/ hold no other file, and every op call written
 #       in AGENTS.md, README.md, python/README.md and docs/sdk/*.md names an op of
 #       the catalog with parameters its schemas accept
 #   C11 the object API (python/src/rtl8814au/_objects.py) is what

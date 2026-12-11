@@ -21,7 +21,7 @@ PYTHON=${PYTHON:-python3}
 fail=0 total=0
 
 mkdir -p "$tmp/tree/tools" || exit 2
-for d in core hal include os_dep platform api docs; do
+for d in core hal include os_dep platform api docs skills; do
 	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
 done
 cp "$root/Makefile" "$tmp/tree/" || exit 2
@@ -393,6 +393,17 @@ mutant "a hand range on a frequency" api/openrpc.json \
 mutant "a monitor flag list that is not the kernel's" api/openrpc.json \
 	's/("MonitorFlag": \{"enum": \["fcsfail")[^\]]*\]/$1]/' \
 	'MonitorFlag is not the vendored nl80211_mntr_flags'
+
+# C6 on the skill's generated references
+mutant "an ops reference is edited by hand" skills/rtl8814au/references/ops/ops.md \
+	's/\n## ops\.list\n/\n## ops.list\n\nA hand note.\n/' \
+	'drift: skills/rtl8814au/references/ops/ops.md differs from api/openrpc.json'
+mutant "a catalog summary changes, the ops references not regenerated" api/openrpc.json \
+	's/"summary": "Every op of this catalog with/"summary": "Each op of this catalog with/' \
+	'drift: skills/rtl8814au/references/ops/ops.md differs from api/openrpc.json'
+mutant "the references index loses a line" skills/rtl8814au/references/index.md \
+	's/\n- \[ops\/ops\.md\][^\n]*//' \
+	'drift: skills/rtl8814au/references/index.md differs from api/openrpc.json'
 
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 [ "$fail" -eq 0 ]
