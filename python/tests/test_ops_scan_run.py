@@ -64,6 +64,13 @@ def test_named_ssids_are_probed_for():
     assert t.sent == [trigger(NL80211_ATTR_SCAN_SSIDS=['rtl8814au-test', ''])]
 
 
+def test_a_32_byte_non_ascii_ssid_is_sent_as_given():
+    ssid = 'é' * 16  # 16 characters, 32 bytes of UTF-8: the most an SSID holds
+    env, t = run({'ifname': 'wlan0', 'ssids': [ssid]})
+    valid(env)
+    assert t.sent == [trigger(NL80211_ATTR_SCAN_SSIDS=[ssid])]
+
+
 def test_a_passive_scan_sends_no_ssid():
     # cfg80211_rtw_scan: no SSID in the request is a passive survey (SCAN_PASSIVE)
     env, t = run({'ifname': 'wlan0', 'passive': True})
@@ -82,6 +89,7 @@ def test_arguments_the_wiphy_does_not_take_are_refused_before_anything_is_sent()
                  {'freqs': [2300]},                                # no channel of this adapter
                  {'freqs': []},
                  {'ssids': ['x' * 33]},                            # an SSID is at most 32 bytes
+                 {'ssids': ['é' * 16 + 'x']},                 # 17 characters, 33 bytes of UTF-8
                  {'ssids': [''] * 10}):                            # the wiphy's MAX_NUM_SCAN_SSIDS is 9
         env, t = run(dict({'ifname': 'wlan0'}, **args))
         refused(env, t, 'invalid_argument')

@@ -99,6 +99,17 @@ def test_scan_lists_encode_as_numbered_children_and_decode_back():
     assert body(C.encode('NL80211_CMD_TRIGGER_SCAN', {'NL80211_ATTR_SCAN_SSIDS': []})) == tlv(45, b'')
 
 
+def test_scan_ssids_given_as_text_encode_as_their_utf8_bytes():
+    # scan.run passes the SSIDs from JSON as text: ASCII, the empty wildcard, 32 bytes (IEEE80211_MAX_SSID_LEN) and
+    # non-ASCII, whose length is its UTF-8 bytes, not its characters (16 characters, 32 bytes). The 32-byte bound is
+    # scan.run's, before anything is encoded (test_ops_scan_run): the codec encodes what it is given.
+    text = ['rtl8814au-test', '', 'x' * 32, 'é' * 16]
+    raw = C.encode('NL80211_CMD_TRIGGER_SCAN', {'NL80211_ATTR_SCAN_SSIDS': text})
+    want = [b'rtl8814au-test', b'', b'x' * 32, b'\xc3\xa9' * 16]
+    assert body(raw) == tlv(45, b''.join(tlv(n, s) for n, s in enumerate(want, 1)))
+    assert C.decode(raw)['attrs'] == {'NL80211_ATTR_SCAN_SSIDS': want}  # the kernel's answer is bytes
+
+
 def wiphy_reply(extra):
     raw = C.encode('NL80211_CMD_NEW_WIPHY', {'NL80211_ATTR_WIPHY': 0})
     raw = raw + extra
