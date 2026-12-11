@@ -15,7 +15,9 @@ NAMES = {'enums': {
                       ['NL80211_ATTR_WIPHY_BANDS', 22], ['NL80211_ATTR_CIPHER_SUITES', 57],
                       ['NL80211_ATTR_SUPPORTED_COMMANDS', 50], ['NL80211_ATTR_FEATURE_FLAGS', 143],
                       ['NL80211_ATTR_MAX_SCAN_IE_LEN', 56], ['NL80211_ATTR_ROAM_SUPPORT', 83],
-                      ['NL80211_ATTR_WDEV', 153], ['NL80211_ATTR_HT_CAPABILITY_MASK', 148]],
+                      ['NL80211_ATTR_WDEV', 153], ['NL80211_ATTR_HT_CAPABILITY_MASK', 148],
+                      ['NL80211_ATTR_STA_INFO', 21]],
+    'nl80211_sta_info': [['__NL80211_STA_INFO_INVALID', 0], ['NL80211_STA_INFO_CHAIN_SIGNAL', 25]],
     'nl80211_band_attr': [['__NL80211_BAND_ATTR_INVALID', 0], ['NL80211_BAND_ATTR_FREQS', 1],
                           ['NL80211_BAND_ATTR_HT_CAPA', 4]],
     'nl80211_frequency_attr': [['__NL80211_FREQUENCY_ATTR_INVALID', 0], ['NL80211_FREQUENCY_ATTR_FREQ', 1],
@@ -32,7 +34,8 @@ MAP = {'sets': {
                       'NL80211_ATTR_CIPHER_SUITES': 'u32-list', 'NL80211_ATTR_SUPPORTED_COMMANDS': 'u32-items',
                       'NL80211_ATTR_FEATURE_FLAGS': 'bitmask:nl80211_feature_flags',
                       'NL80211_ATTR_MAX_SCAN_IE_LEN': 'u16', 'NL80211_ATTR_ROAM_SUPPORT': 'flag',
-                      'NL80211_ATTR_WDEV': 'u64'},
+                      'NL80211_ATTR_WDEV': 'u64', 'NL80211_ATTR_STA_INFO': 'nested:nl80211_sta_info'},
+    'nl80211_sta_info': {'NL80211_STA_INFO_CHAIN_SIGNAL': 's8-indexed'},
     'nl80211_band_attr': {'NL80211_BAND_ATTR_FREQS': 'list:nl80211_frequency_attr', 'NL80211_BAND_ATTR_HT_CAPA': 'u16'},
     'nl80211_frequency_attr': {'NL80211_FREQUENCY_ATTR_FREQ': 'u32', 'NL80211_FREQUENCY_ATTR_DISABLED': 'flag'},
 }}
@@ -121,6 +124,14 @@ class Walk(unittest.TestCase):
     def test_wrong_scalar_size_and_flag_with_payload_fail(self):
         self.assertTrue(self.problems({'replies': [msg(nla(1, b'\x01\x02'))]}))
         self.assertTrue(self.problems({'replies': [msg(nla(83, b'\x01'))]}))
+
+    def test_s8_indexed_items_are_one_byte_each_under_any_index(self):
+        # CHAIN_SIGNAL: one s8 per chain in the mask, typed by the chain index (gaps allowed)
+        chains = nla(0, b'\xd8') + nla(2, b'\xd3')
+        self.assertEqual(self.problems({'replies': [msg(nla(21, nla(25, chains, nested=True), nested=True))]}), [])
+        wide = nla(0, b'\xd8\xff')
+        p = self.problems({'replies': [msg(nla(21, nla(25, wide, nested=True), nested=True))]})
+        self.assertTrue(p and 's8 item of 2 bytes' in p[0], p)
 
     def test_flag_set_member_outside_its_enum_fails(self):
         self.assertTrue(self.problems({'replies': [msg(nla(32, nla(9), nested=True))]}))

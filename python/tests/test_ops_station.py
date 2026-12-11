@@ -17,7 +17,8 @@ FLAG = dict((n[len('NL80211_STA_FLAG_'):].lower(), v) for n, v in M.enums['nl802
 
 def flags(mask, set_):
     """struct nl80211_sta_flag_update as the kernel puts it: mask and set, bits numbered by nl80211_sta_flags."""
-    bits = lambda names: sum(1 << FLAG[n] for n in names)
+    def bits(names):
+        return sum(1 << FLAG[n] for n in names)
     return struct.pack('=II', bits(mask), bits(set_))
 
 
@@ -33,7 +34,8 @@ DRIVER_STA = {
     'NL80211_STA_INFO_TX_BITRATE': {'NL80211_RATE_INFO_BITRATE32': 8667, 'NL80211_RATE_INFO_BITRATE': 8667,
                                     'NL80211_RATE_INFO_VHT_MCS': 9, 'NL80211_RATE_INFO_VHT_NSS': 2,
                                     'NL80211_RATE_INFO_80_MHZ_WIDTH': True, 'NL80211_RATE_INFO_SHORT_GI': True},
-    'NL80211_STA_INFO_CHAIN_SIGNAL': [-40, -43],
+    # the codec's shape: {chain index: dBm} (nl80211_put_signal types each chain's attribute by its index)
+    'NL80211_STA_INFO_CHAIN_SIGNAL': {0: -40, 1: -43},
     'NL80211_STA_INFO_STA_FLAGS': flags(('authorized', 'authenticated', 'associated', 'wme', 'mfp'),
                                         ('authorized', 'authenticated', 'associated', 'wme')),
 }
@@ -125,8 +127,55 @@ def test_errors():
     assert c.call('station.list', {'ifname': 'wlan9'})['error']['code'] == 'not_our_driver'
 
 
-def test_codec_decodes_a_chain_signal_list():
-    # nl80211_put_signal: one u8 attribute per chain (its index as the type), each an s8 dBm
-    raw = b''.join(struct.pack('=HHb3x', 5, i, v) for i, v in enumerate((-40, -43)))
+def test_a_chain_outside_the_mask_is_null_in_its_place():
+    # rtw_cfg80211_fill_chain_signal fills chain i only when mask & BIT(i): a gap keeps the later chains' index
+    sta = dict(DRIVER_STA, **{'NL80211_STA_INFO_CHAIN_SIGNAL': {0: -40, 2: -45}})
+    s, = valid(caller(fake.with_stations(fake.world(iftype='station'), 'wlan0', {AP: sta}))[0].call(
+        'station.list', {'ifname': 'wlan0'}))['stations']
+    assert s['chain_signal_dbm'] == [-40, None, -45]
+
+
+def nla(set_name, name, payload=b'', nested=False):
+    """One netlink attribute of SET_NAME, numbered by the vendored names (padded to 4 as the kernel puts it)."""
+    n = 4 + len(payload)
+    t = M.value(set_name, name) | (0x8000 if nested else 0)
+    return struct.pack('=HH', n, t) + payload + b'\0' * (-n % 4)
+
+
+def test_codec_decodes_a_chain_signal_list_by_index():
+    # nl80211_put_signal: one u8 attribute per chain in the mask (its index as the type), each an s8 dBm
+    raw = b''.join(struct.pack('=HHb3x', 5, i, v) for i, v in ((0, -40), (2, -45)))
     codec = _nl80211.Codec(M)
-    assert codec._value('NL80211_STA_INFO_CHAIN_SIGNAL', 's8-items', raw) == [-40, -43]
+    assert codec._value('NL80211_STA_INFO_CHAIN_SIGNAL', 's8-indexed', raw) == {0: -40, 2: -45}
+
+
+def test_codec_decodes_a_new_station_message_from_its_bytes():
+    # nl80211_send_station as the kernel sends it: STA_INFO nested, its TX_BITRATE nested in turn, a gapped
+    # CHAIN_SIGNAL and the STA_FLAGS struct; the op reads what the codec makes of these bytes
+    si, ri, top = 'nl80211_sta_info', 'nl80211_rate_info', 'nl80211_attrs'
+    rate = (nla(ri, 'NL80211_RATE_INFO_BITRATE32', struct.pack('=I', 8667))
+            + nla(ri, 'NL80211_RATE_INFO_VHT_MCS', b'\x09') + nla(ri, 'NL80211_RATE_INFO_VHT_NSS', b'\x02')
+            + nla(ri, 'NL80211_RATE_INFO_80_MHZ_WIDTH') + nla(ri, 'NL80211_RATE_INFO_SHORT_GI'))
+    chains = struct.pack('=HHb3x', 5, 0, -40) + struct.pack('=HHb3x', 5, 2, -45)
+    fl = flags(('authorized', 'mfp'), ('authorized',))
+    info = (nla(si, 'NL80211_STA_INFO_INACTIVE_TIME', struct.pack('=I', 120))
+            + nla(si, 'NL80211_STA_INFO_SIGNAL', struct.pack('=b', -41))
+            + nla(si, 'NL80211_STA_INFO_RX_PACKETS', struct.pack('=I', 1000))
+            + nla(si, 'NL80211_STA_INFO_TX_BITRATE', rate, nested=True)
+            + nla(si, 'NL80211_STA_INFO_CHAIN_SIGNAL', chains, nested=True)
+            + nla(si, 'NL80211_STA_INFO_STA_FLAGS', fl))
+    attrs = (nla(top, 'NL80211_ATTR_IFINDEX', struct.pack('=I', 5))
+             + nla(top, 'NL80211_ATTR_MAC', bytes.fromhex('020000000101'))
+             + nla(top, 'NL80211_ATTR_STA_INFO', info, nested=True))
+    genl = struct.pack('=BBH', M.value('nl80211_commands', 'NL80211_CMD_NEW_STATION'), 1, 0) + attrs
+    raw = struct.pack('=IHHII', 16 + len(genl), 0x1c, 0x2, 1, 0) + genl
+    d = _nl80211.Codec(M).decode(raw)
+    assert d['cmd'] == 'NL80211_CMD_NEW_STATION'
+    assert d['attrs']['NL80211_ATTR_IFINDEX'] == 5 and d['attrs']['NL80211_ATTR_MAC'] == AP
+    assert d['attrs']['NL80211_ATTR_STA_INFO'] == {
+        'NL80211_STA_INFO_INACTIVE_TIME': 120, 'NL80211_STA_INFO_SIGNAL': -41, 'NL80211_STA_INFO_RX_PACKETS': 1000,
+        'NL80211_STA_INFO_TX_BITRATE': {'NL80211_RATE_INFO_BITRATE32': 8667, 'NL80211_RATE_INFO_VHT_MCS': 9,
+                                        'NL80211_RATE_INFO_VHT_NSS': 2, 'NL80211_RATE_INFO_80_MHZ_WIDTH': True,
+                                        'NL80211_RATE_INFO_SHORT_GI': True},
+        'NL80211_STA_INFO_CHAIN_SIGNAL': {0: -40, 2: -45},
+        'NL80211_STA_INFO_STA_FLAGS': fl}
