@@ -79,8 +79,16 @@ AGENTS = '# AGENTS\n\nprose before\n\n<!-- rules:begin -->\nstale rules\n<!-- ru
 # A text with blocks, for splice().
 BLOCKED = ('# AGENTS\n\nprose before\n\n<!-- ops:begin -->\nstale\n<!-- ops:end -->\n\nprose between\n\n'
            '<!-- errors:begin -->\n<!-- errors:end -->\n\nprose after\n')
-SKILL_MD = ('---\nname: rtl8814au\ndescription: Drive it.\n---\n\n# rtl8814au\n\n## Rules\n\n1. Discover first.\n'
-            '2. Branch on the code.\n\n## References\n\n- `index`: all\n')
+STALE_TABLE = 'Stale lead-in:\n\n| Surface | Run | Entry |\n|:-|:-|:-|\n| Stale | row | here |\n'
+SKILL_MD = ('---\nname: rtl8814au\ndescription: Drive it.\n---\n\n# rtl8814au\n\n' + STALE_TABLE +
+            '\nThe CLI runs one op.\n\n## Rules\n\nStale rules.\n\n## References\n\n- `index`: all\n')
+MCP_MD = SKILL_MD.replace('name: rtl8814au\n', 'name: rtl8814au-mcp\n')
+ENTRIES = {'surfaces': {'intro': 'One API, three surfaces:',
+                        'rows': [['CLI', '`python -m rtl8814au <op>`'], ['MCP server', '`python -m rtl8814au mcp`']]},
+           'rules': [{'both': 'Discover first.'},
+                     {'sdk': 'Dry-run first (`--dry-run`).', 'mcp': 'Dry-run first (`"dry_run": true`).'}]}
+TABLE = ('One API, three surfaces:\n\n| Surface | Run |\n|:-|:-|\n| CLI | `python -m rtl8814au <op>` |\n'
+         '| MCP server | `python -m rtl8814au mcp` |')
 OPERATIONS = ('<!-- SPDX-License-Identifier: MIT -->\n# Operations\n\nEvery op in one table.\n\nParent skill: rtl8814au\n\n'
               '<!-- ops:begin -->\n<!-- ops:end -->\n')
 ERRORS = ('<!-- SPDX-License-Identifier: MIT -->\n# Error codes\n\nEvery code.\n\nParent skill: rtl8814au\n\n'
@@ -594,26 +602,95 @@ class WriteCheck(unittest.TestCase):
         self.assertEqual(self.run_main('--check'), 1)
         self.assertIn('operations.md differs', self.out)
 
-    def test_agents_md_shows_the_rules_of_skill_md(self):
+    def entries(self, src=None):
+        """A tree with both entries, AGENTS.md and README.md holding stale copies, and the entries' source."""
+        self.put(docs.ENTRIES, json.dumps(src or ENTRIES))
         self.put(docs.SKILL_MD, SKILL_MD)
+        self.put(docs.MCP_SKILL_MD, MCP_MD)
+        self.put('AGENTS.md', AGENTS.replace('prose before\n', 'prose before\n\n' + STALE_TABLE))
+        self.put(docs.README_MD, '# README\n\n' + STALE_TABLE + '\nprose after\n')
+
+    def test_the_entries_show_one_table_and_the_rules_spelled_per_surface(self):
+        self.entries()
         self.assertEqual(self.run_main('--write'), 0, self.out)
-        agents = self.read('AGENTS.md')
-        self.assertIn('<!-- rules:begin -->\n%s\n\n1. Discover first.\n2. Branch on the code.\n<!-- rules:end -->'
-                      % docs.RULES_NOTE, agents)
-        self.assertNotIn('stale rules', agents)
-        self.assertNotIn('`index`', agents)
-        self.put(docs.SKILL_MD, SKILL_MD.replace('Discover first.', 'Discover.'))
+        for rel in (docs.SKILL_MD, docs.MCP_SKILL_MD, 'AGENTS.md', docs.README_MD):
+            text = self.read(rel)
+            self.assertIn('\n\n' + TABLE + '\n\n', text, rel)
+            self.assertNotIn('Stale', text, rel)
+        self.assertIn('## Rules\n\n1. Discover first.\n2. Dry-run first (`--dry-run`).\n\n## References',
+                      self.read(docs.SKILL_MD))
+        self.assertIn('## Rules\n\n1. Discover first.\n2. Dry-run first (`"dry_run": true`).\n\n## References',
+                      self.read(docs.MCP_SKILL_MD))
+        self.assertIn('<!-- rules:begin -->\n%s\n\n1. Discover first.\n2. Dry-run first (`--dry-run`).\n'
+                      '<!-- rules:end -->' % docs.RULES_NOTE, self.read('AGENTS.md'))
+        self.assertTrue(self.read(docs.README_MD).endswith('\nprose after\n'))
+        self.assertEqual(self.run_main('--check'), 0, self.out)
+
+    def test_a_hand_edited_copy_fails_check(self):
+        self.entries()
+        self.run_main('--write')
+        for rel, old, new in ((docs.MCP_SKILL_MD, '`"dry_run": true`', '`"dry": true`'),
+                              ('AGENTS.md', '| CLI |', '| Shell |'),
+                              (docs.MCP_SKILL_MD, '| MCP server |', '| MCP |'),
+                              (docs.README_MD, 'three surfaces:', 'three ways:'),
+                              (docs.SKILL_MD, '1. Discover first.', '1. Discover.')):
+            text = self.read(rel)
+            self.put(rel, text.replace(old, new, 1))
+            self.assertEqual(self.run_main('--check'), 1, rel)
+            self.assertIn('drift: %s differs' % rel, self.out)
+            self.put(rel, text)
+
+    def test_a_source_edit_moves_every_copy(self):
+        self.entries()
+        self.run_main('--write')
+        src = json.loads(json.dumps(ENTRIES))
+        src['rules'][0]['both'] = 'Discover first, always.'
+        self.put(docs.ENTRIES, json.dumps(src))
         self.assertEqual(self.run_main('--check'), 1)
-        self.assertIn('drift: AGENTS.md', self.out)
+        for rel in (docs.SKILL_MD, docs.MCP_SKILL_MD, 'AGENTS.md'):
+            self.assertIn('drift: %s differs' % rel, self.out)
+
+    def test_a_rule_of_one_surface_fails(self):
+        src = json.loads(json.dumps(ENTRIES))
+        src['rules'].append({'sdk': 'Only the SDK has this.'})
+        self.entries(src)
+        self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('%s: rule 3 is shared ("both") or spelled for each surface (sdk, mcp)' % docs.ENTRIES,
+                      self.out)
+
+    def test_a_copy_without_the_table_fails(self):
+        self.entries()
+        self.put(docs.README_MD, '# README\n\nno table\n')
+        self.assertEqual(self.run_main('--write'), 1)
+        self.assertIn('README.md: needs one surfaces table', self.out)
+        self.put(docs.README_MD, '# README\n\n| Surface | Run |\n|:-|:-|\n')
+        self.assertEqual(self.run_main('--write'), 1)
+        self.assertIn('README.md: the surfaces table needs its lead-in line, ending ":", a blank line above it',
+                      self.out)
+
+    def test_an_entry_without_the_source_fails(self):
+        self.put(docs.SKILL_MD, SKILL_MD)
+        self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('%s: missing' % docs.ENTRIES, self.out)
+
+    def test_a_long_rule_wraps_between_code_spans(self):
+        rule = 'Take ' + ', '.join('`field name %d`' % i for i in range(20)) + ' from the adapter.'
+        out = docs.rules_md({'rules': [{'both': rule}]}, 'sdk')
+        lines = out.rstrip('\n').split('\n')
+        self.assertGreater(len(lines), 1)
+        self.assertTrue(all(len(x) <= docs.WRAP for x in lines))
+        self.assertTrue(all(x.startswith('   ') and x.count('`') % 2 == 0 for x in lines[1:]))
+        self.assertEqual(' '.join(x.strip() for x in lines), '1. ' + rule)
 
     def test_skill_md_without_its_rules_fails(self):
+        self.entries()
         self.put(docs.SKILL_MD, SKILL_MD.replace('## Rules\n', '## Notes\n'))
         self.assertEqual(self.run_main('--check'), 1)
         self.assertIn('needs one ## Rules section', self.out)
 
     def test_agents_md_without_the_rules_block_fails_once_skill_md_exists(self):
-        self.put(docs.SKILL_MD, SKILL_MD)
-        self.put('AGENTS.md', '# AGENTS\n\nno block\n')
+        self.entries()
+        self.put('AGENTS.md', '# AGENTS\n\n' + STALE_TABLE + '\nno block\n')
         self.assertEqual(self.run_main('--check'), 1)
         self.assertIn('AGENTS.md: the block rules needs one', self.out)
 
