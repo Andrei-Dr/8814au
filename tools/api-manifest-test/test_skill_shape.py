@@ -294,9 +294,9 @@ class Links(Tree):
 
 class OpNames(Tree):
     def test_an_op_the_catalog_does_not_have_fails(self):
-        self.edit(REFS + 'envelope.md', '`iface.info`', '`iface.set_power_save`')
+        self.edit(REFS + 'envelope.md', '`iface.info`', '`iface.no_such_op`')
         self.assertEqual(self.run_rule('C18'), 1)
-        self.assertIn(REFS + 'envelope.md: iface.set_power_save is no op of api/openrpc.json', self.out)
+        self.assertIn(REFS + 'envelope.md: iface.no_such_op is no op of api/openrpc.json', self.out)
 
     def test_skill_md_and_agents_md_are_read_too(self):
         self.edit(SKILL + 'SKILL.md', '`driver.identity`', '`driver.reload`')
