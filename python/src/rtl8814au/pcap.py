@@ -26,10 +26,12 @@ import struct
 
 from .errors import CaptureError
 
-__all__ = ['LINKTYPE_RADIOTAP', 'SNAP_ALL', 'FORMATS', 'OTHER_LINKTYPE_CODE', 'pcap_header', 'pcap_record',
+__all__ = ['LINKTYPE_RADIOTAP', 'LINKTYPE_80211', 'SNAP_ALL', 'FORMATS', 'OTHER_LINKTYPE_CODE', 'pcap_header',
+           'pcap_record',
            'pcapng_header', 'pcapng_record', 'describe', 'parse_description', 'read', 'parse', 'FileRead']
 
 LINKTYPE_RADIOTAP = 127                 # LINKTYPE_IEEE802_11_RADIOTAP
+LINKTYPE_80211 = 105                    # LINKTYPE_IEEE802_11: 802.11 frames with no radiotap header
 SNAP_ALL = 262144                       # the snap length of a file whose frames are not cut (tcpdump's default)
 FORMATS = ('pcapng', 'pcap')
 
@@ -194,6 +196,8 @@ def _frame(cls, ts_ns, wire_len, data):
 def _other(linktype, on_other_linktype):
     if on_other_linktype == 'report':
         return True
+    if on_other_linktype == 'keep':
+        return False        # the frames of any link type are read: the caller decides what it can do with them
     raise CaptureError(OTHER_LINKTYPE_CODE, 'the file has link type %d (not radiotap); this SDK reads radiotap '
                        'captures (link type %d) only' % (linktype, LINKTYPE_RADIOTAP),
                        hint='pass on_other_linktype="report" to learn the link type without an error')
@@ -344,13 +348,15 @@ def _read_pcapng(data, on_other_linktype, cls):
 def parse(data, on_other_linktype='refuse'):
     """The frames of a capture file's bytes (see FileRead).
 
-    The link type must be radiotap (127). Any other is refused with CaptureError(OTHER_LINKTYPE_CODE), or with
+    The link type must be radiotap (127). Any other is refused with CaptureError(OTHER_LINKTYPE_CODE), with
     on_other_linktype="report" returns no frame and names it, so that a file without radiotap headers never
-    reads as frames with empty radiotap fields. Records are stepped by their stored length only; a record that
-    runs past the end ends the walk (ended "file_truncated"). A file that is no capture file, or whose blocks
-    contradict each other, is refused with CaptureError("invalid_argument")."""
-    if on_other_linktype not in ('refuse', 'report'):
-        raise CaptureError('invalid_argument', 'on_other_linktype must be "refuse" or "report", not %r'
+    reads as frames with empty radiotap fields, or with on_other_linktype="keep" returns the frames as stored,
+    whatever the link type (for a caller that reads more than radiotap, like monitor.inject). Records are
+    stepped by their stored length only; a record that runs past the end ends the walk (ended "file_truncated").
+    A file that is no capture file, or whose blocks contradict each other, is refused with
+    CaptureError("invalid_argument")."""
+    if on_other_linktype not in ('refuse', 'report', 'keep'):
+        raise CaptureError('invalid_argument', 'on_other_linktype must be "refuse", "report" or "keep", not %r'
                            % (on_other_linktype,))
     from ._capture.frame import PyFrame
     whole = memoryview(data)

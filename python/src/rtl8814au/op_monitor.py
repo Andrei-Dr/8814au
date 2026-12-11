@@ -6,8 +6,12 @@ ring and the radiotap reader); monitor.sample: the engine's sample(), reached th
 import time
 
 from . import _capture
+from . import _inject
+from . import pcap as _pcap
+from .errors import Rtl8814auError
+from .op_iface import _width
 from .op_write import _gauges
-from .ops import op
+from .ops import Result, op
 
 def _flag_names(m):
     """nl80211's monitor flags (the vendored nl80211_mntr_flags), as the catalog's MonitorFlag writes them."""
@@ -86,3 +90,85 @@ def monitor_sample(ctx, ifname, max_frames=16, wait_ms=2000, payload=False):
         ctx.warnings.append('wait_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a larger '
                             'timeout_ms to wait longer' % (wait_ms, left_ms))
     return ctx.transport.sample(ifname, max_frames, min(wait_ms, left_ms), payload=payload).to_json()
+
+
+def _pcap_frames(ctx, path):
+    """The 802.11 frames of the capture file at PATH, for injection: a radiotap file (link type 127) has its
+    header stepped over and its FCS removed where the flags announce one, a plain 802.11 file (105) gives its
+    frames as stored. Anything else the file is, the op refuses it naming what it holds."""
+    got = _pcap.read(path, 'keep')     # not a capture file, or unreadable: CaptureError (invalid_argument, permission)
+    if got.ended == 'file_truncated':
+        raise Rtl8814auError('invalid_argument', 'cannot inject a truncated capture file: it ends inside a record '
+                             'after %d frames; nothing was sent' % len(got.frames))
+    if got.linktype not in (_pcap.LINKTYPE_80211, _pcap.LINKTYPE_RADIOTAP):
+        raise Rtl8814auError('invalid_argument', 'the file has link type %d: monitor.inject reads a capture file '
+                             'of link type 127 (radiotap) or 105 (802.11)' % got.linktype)
+    out = [_inject.strip_radiotap(f.data) if got.linktype == _pcap.LINKTYPE_RADIOTAP else bytes(f.data)
+           for f in got.frames]
+    for n, f in enumerate(out, 1):
+        if len(f) < _inject.MIN_FRAME_LEN:
+            raise Rtl8814auError('invalid_argument', 'frame %d of the file is %d bytes: the shortest frame that '
+                                 'can be sent is an ACK of %d' % (n, len(f), _inject.MIN_FRAME_LEN))
+    if not out:
+        raise Rtl8814auError('invalid_argument', 'the file holds no frames: there is nothing to send')
+    return out
+
+
+def _width_mhz(ctx, raw, ifname):
+    """The channel width a monitor interface is tuned to, in MHz: the width word of its GET_INTERFACE, where it
+    names a plain width; 20 where the interface says merely no HT; wrong_state for a shape (80+80) the rate
+    bounds of monitor.inject cannot be read from."""
+    if raw is None:
+        return 20
+    w = _width(ctx, raw, 'width of %s' % ifname)
+    if isinstance(w, int):
+        return w
+    if w == '20_noht':
+        return 20
+    raise Rtl8814auError('wrong_state', '%s is tuned to a %s channel, and monitor.inject cannot bound a rate to '
+                         'one; nothing was sent' % (ifname, w),
+                         hint='tune a plain width first with iface.set_channel {"ifname": "%s", ...}' % ifname)
+
+
+def _band_of(ctx, wiphy, freq):
+    """(band key, the flags of that frequency) from the adapter's own channel table; the band of a frequency no
+    band lists falls back to the frequency itself (below 3 GHz is the 2.4 GHz band) with no flags."""
+    for key, band in sorted(ctx.live.channels(wiphy).items()):
+        if freq in band['freqs']:
+            return key, set(band['freqs'][freq]['flags'])
+    return ('2ghz' if freq < 3000 else '5ghz'), set()
+
+
+@op('monitor.inject')
+def monitor_inject(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, tx=None):
+    i = ctx.live.iface(ifname)
+    if (frames is None) == (pcap is None):
+        raise Rtl8814auError('invalid_argument', 'monitor.inject takes exactly one of frames and pcap and got '
+                             '%s; nothing was sent' % ('both' if frames is not None else 'neither'))
+    dot11 = _inject.parse_frames(frames) if frames is not None else _pcap_frames(ctx, pcap)
+    a = i['attrs']
+    freq = a.get('NL80211_ATTR_WIPHY_FREQ')
+    if freq is None:
+        raise Rtl8814auError('wrong_state', '%s has no channel tuned and monitor.inject sends on the channel the '
+                             'interface is tuned to; nothing was sent' % ifname,
+                             hint='tune it first with iface.set_channel {"ifname": "%s", "freq": <MHz>, "width": '
+                                  '<MHz>}' % ifname)
+    band, flags = _band_of(ctx, i['wiphy'], freq)
+    ntx = _inject.check_tx(tx if tx is not None else {}, band, _width_mhz(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'),
+                                                                          ifname))
+    header = _inject.build_tx_header(ntx)
+    buffers = [header + f for f in dot11]
+    request = {'msg': 'inject', 'ifname': ifname, 'radiotap_hex': header.hex(), 'frame_hex': dot11[0].hex(),
+               'tx': ntx, 'count': count, 'interval_ms': interval_ms, 'frames': len(dot11)}
+    res = ctx.write('packet', request,
+                    lambda: ctx.transport.inject(ifname, buffers, count, interval_ms, ctx.deadline))
+    if ctx.dry_run:
+        return Result(None, changed=True, previous=None)   # a full plan of frames, had it run
+    total = count * len(buffers)
+    if res['stopped_at_deadline']:
+        ctx.warnings.append('stopped at the call\'s timeout_ms: %d of %d frames sent' % (res['sent'], total))
+    if flags & {'radar', 'no_ir'}:
+        ctx.warnings.append('%d MHz is a radar or no-IR channel here: the frames were sent; radar detection and '
+                            'the rules of the place are the operator\'s' % freq)
+    pps = None if res['elapsed_ns'] == 0 else round(res['sent'] * 1e9 / res['elapsed_ns'], 1)
+    return Result(dict(res, pps=pps), changed=res['sent'] > 0, previous=None)

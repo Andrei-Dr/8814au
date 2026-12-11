@@ -53,6 +53,9 @@ def recorded_iface():
 
 IF = recorded_iface()
 
+# a made-up probe request (the fixtures' locally administered addresses, an empty frame body)
+PROBE_FRAME = '40003c00ffffffffffff02000000000102000000000100000000'
+
 
 def a_parameter():
     """The first parameter of api/params.json (by name) the fake module exposes in sysfs."""
@@ -198,6 +201,12 @@ def recipes():
         ('monitor.profile', 'a module that reports no rtw_api', lone(rtw_api=None), {'ifname': IF}, (), OK),
         ('monitor.sample', 'on a station interface', station(lone()), {'ifname': IF}, (), 'wrong_state'),
         ('monitor.sample', 'a monitor interface whose link is down', down(lone()), {'ifname': IF}, (), 'wrong_state'),
+        ('monitor.inject', 'on a station interface', station(lone()), {'ifname': IF, 'frames': [PROBE_FRAME]},
+         ('transmit',), 'wrong_state'),
+        ('monitor.inject', 'a monitor interface whose link is down', down(lone()),
+         {'ifname': IF, 'frames': [PROBE_FRAME]}, ('transmit',), 'wrong_state'),
+        ('monitor.inject', 'a probe request, once, asking no ACK', lone(),
+         {'ifname': IF, 'frames': [PROBE_FRAME], 'tx': {'no_ack': True}}, ('transmit',), OK),
         ('link.set_state', 'take the link down', lone(), {'ifname': IF, 'up': False}, ('disruptive',), OK),
         ('iface.set_type', 'make a station interface a monitor (its link down first)', down(station(lone())),
          {'ifname': IF, 'iftype': 'monitor'}, ('disruptive',), OK),

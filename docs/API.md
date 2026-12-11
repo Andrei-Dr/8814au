@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-# rtl8814au control API 1.0
+# rtl8814au control API 1.1
 
 The low-level operations of the rtl8814au driver (this repository) as one catalog: generic nl80211, rtnetlink, ethtool, sysfs and AF_PACKET calls, each with what it needs from the loaded module (x-requires), its privilege, its safety class and its conformance case. The Python package rtl8814au implements exactly these methods (rule C4); every call returns the envelope of x-envelope. Hand-written; rule C3 keeps it closed over the generated facts of api/.
 
@@ -47,6 +47,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `params.read` | `client().params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
 | `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
 | `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
+| `monitor.inject` | `Monitor.inject` | transmit | CAP_NET_RAW | no | 1.1 | Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted. |
 | `monitor.capture` | pending | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
 | `link.set_state` | `Interface.link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
 | `iface.set_type` | `Interface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
@@ -235,6 +236,10 @@ Its `result`:
     "monitor.capture": {
       "may_run": false,
       "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent"
+    },
+    "monitor.inject": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_RAW"
     },
     "monitor.profile": {
       "may_run": true,
@@ -464,7 +469,7 @@ Its `result`:
 
 ```json
 {
-  "catalog": "1.0",
+  "catalog": "1.1",
   "major": 1,
   "minor": 0,
   "package": "1.0.0.dev0",
@@ -1138,6 +1143,107 @@ Refused, nothing sent; the error envelope (abridged):
   },
   "ok": false,
   "op": "monitor.sample"
+}
+```
+
+### monitor.inject
+
+Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted.
+
+| | |
+|:---|:---|
+| Safety | transmit |
+| Privilege | CAP_NET_RAW |
+| Idempotent | no |
+| Since | 1.1 |
+| Conformance case | `monitor_inject` |
+| Python | `Monitor(ifname).inject(*, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().monitor.inject(ifname, *, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_monitor_inject`; options: dry_run, allow, timeout_ms |
+| Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL send"}` |
+| Transport | rtnetlink |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Requires | `{"iftype": "monitor"}` |
+| Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
+| Precondition | `{"fixed_by": "link.set_state", "link": "up"}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `wrong_state`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `frames` | no | `{"items": {"pattern": "^[0-9a-fA-F]+$", "type": "string"}, "minItems": 1, "type": "array", "x-policy": "an SDK bound on one call's work"}` | - |
+| `pcap` | no | `{"pattern": "^/", "type": "string"}` | - |
+| `count` | no | `{"default": 1, "maximum": 1000000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 1..1000000 |
+| `interval_ms` | no | `{"default": 0, "maximum": 60000, "minimum": 0, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 0..60000 |
+| `tx` | no | `{"description": "The transmit vector the driver reads out of the frame's radiotap header (monitor.profile's radiotap_tx). One rate kind: rate_kbps (one of the 12 legacy rates), mcs {index 0..31, bw 20\|40, sgi, ldpc, stbc 0..3} or vht {mcs 0..9, nss 1..4, bw 20\|40\|80, sgi, ldpc, stbc}; no_ack sends once and waits for no ACK, retries (0..63) counts attempts up to one, and the two exclude each other. A rate wider than the tuned channel, CCK on 5 GHz and the combinations IEEE leaves undefined are refused naming the value.", "properties": {"mcs": {"type": "object"}, "no_ack": {"type": "boolean"}, "rate_kbps": {"type": "integer"}, "retries": {"type": "integer"}, "vht": {"type": "object"}}, "type": "object"}` | - |
+
+Result `injection`: [Injection](#injection)
+
+What it replaced (`previous`): `{"description": "an injection replaces no state: the interface keeps its channel, width and flags, so previous is null", "type": "null"}`
+
+Example: on a station interface
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `monitor.inject`, args `{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}`, allow `transmit`.
+
+CLI: `python -m rtl8814au monitor.inject --allow transmit --args '{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
+  },
+  "ok": false,
+  "op": "monitor.inject"
+}
+```
+
+Example: a monitor interface whose link is down
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `monitor.inject`, args `{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}`, allow `transmit`.
+
+CLI: `python -m rtl8814au monitor.inject --allow transmit --args '{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
+  },
+  "ok": false,
+  "op": "monitor.inject"
+}
+```
+
+Example: a probe request, once, asking no ACK
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state, packet_inject (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `monitor.inject`, args `{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0", "tx": {"no_ack": true}}`, allow `transmit`.
+
+CLI: `python -m rtl8814au monitor.inject --allow transmit --args '{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0", "tx": {"no_ack": true}}'`
+
+Its `result`:
+
+```json
+{
+  "bytes": 26,
+  "elapsed_ns": 0,
+  "pps": null,
+  "sent": 1,
+  "stopped_at_deadline": false
 }
 ```
 
@@ -4103,6 +4209,53 @@ Refused, nothing sent; the error envelope (abridged):
     }
   ],
   "description": "Iftype as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
+}
+```
+
+### Injection
+
+```json
+{
+  "additionalProperties": false,
+  "description": "What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver dropped after accepting it is in the interface's statistics, not here. bytes is the 802.11 payload of those frames, the radiotap header not counted. pps is null when elapsed_ns is 0: the kernel took every frame without the loop ever waiting.",
+  "properties": {
+    "bytes": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "elapsed_ns": {
+      "description": "nanoseconds from the first send to the last",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "pps": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "frames per second over elapsed_ns"
+    },
+    "sent": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "stopped_at_deadline": {
+      "description": "the call's timeout_ms stopped the loop; the rest of the plan was not sent",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "sent",
+    "bytes",
+    "elapsed_ns",
+    "stopped_at_deadline",
+    "pps"
+  ],
+  "type": "object"
 }
 ```
 

@@ -31,8 +31,8 @@ CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601a
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '486bb52cedcdd762b0df6bc981e6385a0cc9b7f6878285fa94377956066c689d'
-OPENAI_SHA256 = '1f935b1a84f4703e039a3a8e4b4f88ec39c0570c9ec6cf5d8be12dc932eda209'
+ANTHROPIC_SHA256 = 'fc0519f8f1897bc706308fc37e6a186504064cacaeacf849bbea01198e6667e6'
+OPENAI_SHA256 = 'f07a0ebbe7ead4670fc64db440272aaff82332b880313e98bfb35928ca31fb56'
 
 
 class Stub(object):
@@ -365,6 +365,7 @@ INTENTS = {
     'params.read': 'show the module parameters and their defaults',
     'monitor.profile': 'which radiotap fields and monitor flags does the interface deliver',
     'monitor.sample': 'grab some frames from the monitor interface and parse their radiotap',
+    'monitor.inject': 'send my own probe requests out of the monitor interface',
     'link.set_state': 'bring the interface down',
     'iface.set_type': 'switch the interface to monitor mode',
     'iface.set_monitor_flags': 'change which monitor flags are active on mon0',

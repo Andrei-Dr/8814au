@@ -42,6 +42,7 @@ Parent skill: rtl8814au
 - [op-link.md](op-link.md): The ops of the `link` namespace: `link.set_state`.
 - [op-manifest.md](op-manifest.md): The ops of the `manifest` namespace: `manifest.get`.
 - [op-monitor.capture.md](op-monitor.capture.md): Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.
+- [op-monitor.inject.md](op-monitor.inject.md): Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted.
 - [op-monitor.profile.md](op-monitor.profile.md): The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.
 - [op-monitor.sample.md](op-monitor.sample.md): Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.
 - [op-ops.md](op-ops.md): The ops of the `ops` namespace: `ops.list`.
@@ -85,6 +86,7 @@ Parent skill: rtl8814au
 - [schema-Ifname.md](schema-Ifname.md): The `Ifname` schema of the catalog.
 - [schema-Iftype.md](schema-Iftype.md): nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time)
 - [schema-IftypeResult.md](schema-IftypeResult.md): Iftype as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
+- [schema-Injection.md](schema-Injection.md): What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver dropped after accepting it is in the interface's statistics, not here. bytes is the 802.11 payload of those frames, the radiotap header not counted. pps is null when elapsed_ns is 0: the kernel took every frame without the loop ever waiting.
 - [schema-LinkState.md](schema-LinkState.md): The `LinkState` schema of the catalog.
 - [schema-Match.md](schema-Match.md): how the loaded module's rtw_api matches this SDK's manifest
 - [schema-Mbm.md](schema-Mbm.md): A power in mBm (1/100 dBm) per transmit path; what the adapter may use on a channel is that channel's max_tx_power_mbm (reg.get).
