@@ -891,6 +891,7 @@ python -m rtl8814au <op> [--args JSON | --<param> VALUE ...] [--dry-run] [--time
 python -m rtl8814au ops [--available] [--safety CLASS]
 python -m rtl8814au describe <op>
 python -m rtl8814au tools --format anthropic|openai|mcp [--safety read]
+python -m rtl8814au mcp [--timeout-ms N]
 python -m rtl8814au --version
 ```
 
@@ -998,6 +999,24 @@ The package's tests run an agent that knows only this file and these tools, in a
 recorded kernel answers: it discovers, dry runs each write first, recovers from `wrong_state` with the op the
 hint names, passes `allow` after the refusal that asks for it, and stops at `unsupported`
 (python/tests/test_llm_smoke.py).
+
+### The MCP server
+
+`python -m rtl8814au mcp` is a Model Context Protocol server on stdin and stdout (JSON-RPC 2.0, one message per
+line, protocol version 2025-06-18), run on the host of the adapter. Its tools are exactly
+`tools --format mcp`: every op this build implements, each call through `export.dispatch`, so `allow`, `dry_run`
+and `timeout_ms` work as above and the tool result is the envelope as JSON text (`isError` when `ok` is false).
+A call without `timeout_ms` takes the server's `--timeout-ms` (30000 by default). Its resources are this file
+(`rtl8814au://docs/AGENTS`) and the guides in docs/sdk (`rtl8814au://docs/<name>`). From another machine, run
+the same command over ssh, for example in a client's MCP configuration:
+
+```json
+{"mcpServers": {"rtl8814au": {"command": "ssh", "args": ["-T", "root@radio-host",
+  "python3", "-m", "rtl8814au", "mcp"]}}}
+```
+
+The server answers one request at a time and ends when its stdin closes. It offers every tool, the guarded ones
+included: give it to an agent only for an adapter the agent owns (see "Who owns the radio").
 
 ## What the SDK does not do (v1)
 
