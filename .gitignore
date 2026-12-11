@@ -6,3 +6,4 @@ Module.symvers
 *.mod.c
 *.o
 /dist/
+__pycache__/
