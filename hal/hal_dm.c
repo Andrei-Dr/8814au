@@ -16,6 +16,7 @@
 #include <drv_types.h>
 #include <hal_data.h>
 #include <rtw_dig_bcn.h>
+#include <rtw_edcca_mode.h>
 
 /* A mapping from HalData to ODM. */
 enum odm_board_type boardType(u8 InterfaceSel)
@@ -405,6 +406,22 @@ void rtw_phydm_priv_init(_adapter *adapter)
 	odm_cmn_info_init(phydm, ODM_CMNINFO_PLATFORM, ODM_CE);
 }
 
+/*
+ * The EDCCA mode phydm is to use for this adapter: what its rtw_adaptivity_en
+ * setting means under the channel plan in force (rtw_edcca_mode_eff()). The
+ * setting stays as the user set it; the mode in force is what phydm reads
+ * through the hook and what the config message reports next to the setting.
+ * Recomputed before every use, so a plan change and a change of the setting
+ * take hold within one tick.
+ */
+void rtw_edcca_mode_sync(_adapter *adapter)
+{
+	struct registry_priv *regsty = &adapter->registrypriv;
+
+	regsty->adaptivity_eff = rtw_edcca_mode_eff(regsty->adaptivity_en,
+		rtw_chplan_get_default_regd(adapter_to_rfctl(adapter)->ChannelPlan));
+}
+
 void Init_ODM_ComInfo(_adapter *adapter)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
@@ -492,7 +509,8 @@ void Init_ODM_ComInfo(_adapter *adapter)
 	/* waiting for PhyDMV034 support*/
 	odm_cmn_info_hook(pDM_Odm, ODM_CMNINFO_MANUAL_SUPPORTABILITY, &(adapter->registrypriv.phydm_ability));
 	/*Add by YuChen for adaptivity init*/
-	odm_cmn_info_hook(pDM_Odm, ODM_CMNINFO_ADAPTIVITY, &(adapter->registrypriv.adaptivity_en));
+	rtw_edcca_mode_sync(adapter);
+	odm_cmn_info_hook(pDM_Odm, ODM_CMNINFO_ADAPTIVITY, &(adapter->registrypriv.adaptivity_eff));
 	phydm_adaptivity_info_init(pDM_Odm, PHYDM_ADAPINFO_CARRIER_SENSE_ENABLE, (adapter->registrypriv.adaptivity_mode != 0) ? TRUE : FALSE);
 	phydm_adaptivity_info_init(pDM_Odm, PHYDM_ADAPINFO_TH_L2H_INI, adapter->registrypriv.adaptivity_th_l2h_ini);
 	phydm_adaptivity_info_init(pDM_Odm, PHYDM_ADAPINFO_TH_EDCCA_HL_DIFF, adapter->registrypriv.adaptivity_th_edcca_hl_diff);
@@ -1303,6 +1321,8 @@ void rtw_phydm_watchdog_in_lps_lclk(_adapter *adapter)
 	u8 cur_igi = 0;
 	s8 min_rssi = 0;
 
+	rtw_edcca_mode_sync(adapter);
+
 	if (!rtw_is_hw_init_completed(adapter))
 		return;
 
@@ -1884,6 +1904,8 @@ void rtw_phydm_watchdog(_adapter *adapter, bool in_lps)
 	#endif
 	u8	tx_unlinked_low_rate = 0xFF;
 	PHAL_DATA_TYPE	pHalData = GET_HAL_DATA(adapter);
+
+	rtw_edcca_mode_sync(adapter);
 
 	if (!rtw_is_hw_init_completed(adapter)) {
 		RTW_DBG("%s skip due to hw_init_completed == FALSE\n", __func__);
