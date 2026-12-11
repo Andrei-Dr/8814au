@@ -888,7 +888,7 @@ Its `result`:
 
 ```
 python -m rtl8814au <op> [--args JSON | --<param> VALUE ...] [--dry-run] [--timeout-ms N] [--no-strict] [--allow CLASS ...]
-python -m rtl8814au ops [--available] [--safety CLASS]
+python -m rtl8814au ops [--available] [--safety CLASS] [--timeout-ms N]
 python -m rtl8814au describe <op>
 python -m rtl8814au tools --format anthropic|openai|mcp [--safety read]
 python -m rtl8814au mcp [--timeout-ms N]

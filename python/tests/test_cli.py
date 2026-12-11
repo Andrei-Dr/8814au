@@ -79,6 +79,36 @@ def test_ops_and_describe():
     assert doc['params'][0]['schema'] == {'type': 'string', 'pattern': '^[A-Za-z0-9_.:-]{1,15}$'}
 
 
+class _Spy(ops.Caller):
+    """A caller that records the timeout_ms of each call."""
+    seen = None
+
+    def call(self, op, args=None, **kw):
+        self.seen.append((op, kw.get('timeout_ms')))
+        return ops.Caller.call(self, op, args, **kw)
+
+
+def test_ops_takes_a_timeout_as_every_kernel_reading_subcommand_does():
+    # ops --available reads the loaded module (ops.list): on a slow board it needs more time than the default
+    for argv, want in ((['ops', '--available', '--timeout-ms', '45000'], 45000), (['ops', '--available'], None),
+                       (['ops', '--timeout-ms', '7', '--safety', 'read'], 7)):
+        spy = _Spy(M, ops.REGISTRY, fake.FakeTransport())
+        spy.seen = []
+        out = io.StringIO()
+        assert cli.main(argv, caller=spy, stdout=out) == 0, out.getvalue()
+        assert spy.seen == [('ops.list', want if want is not None else ops.DEFAULT_TIMEOUT_MS)]
+    for argv in (['ops', '--timeout-ms'], ['ops', '--timeout-ms', 'x'], ['ops', '--timeout-ms', '0']):
+        rc, doc, _, _ = run(argv)
+        assert rc == 2 and doc['error']['code'] == 'invalid_argument', argv
+
+
+def test_describe_and_tools_read_only_the_catalog():
+    # so they need no timeout: neither touches the kernel
+    for argv in (['describe', 'driver.identity'], ['tools', '--format', 'mcp'], ['--version']):
+        rc, _, t, _ = run(argv)
+        assert rc == 0 and t.calls == [], (argv, t.calls)
+
+
 def test_version():
     rc, doc, _, _ = run(['--version'])
     assert rc == 0 and doc == {'package': rtl8814au.__version__, 'rtw_api': M.rtw_api, 'url': rtl8814au.__url__}

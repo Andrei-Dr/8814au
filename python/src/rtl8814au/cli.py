@@ -4,7 +4,7 @@
 
   rtl8814au <op> [--args JSON | --<param> VALUE ...] [--dry-run] [--timeout-ms N] [--no-strict]
                  [--allow CLASS ...]
-  rtl8814au ops [--available] [--safety CLASS]
+  rtl8814au ops [--available] [--safety CLASS] [--timeout-ms N]
   rtl8814au describe <op>
   rtl8814au tools --format anthropic|openai|mcp [--safety CLASS]
   rtl8814au mcp [--timeout-ms N]
@@ -156,15 +156,18 @@ def main(argv=None, caller=None, stdout=None):
             from . import mcp
             return mcp.run(caller, timeout_ms)
         if cmd == 'ops':
-            args, rest = {}, argv[1:]
+            args, timeout_ms, rest = {}, DEFAULT_TIMEOUT_MS, argv[1:]
             while rest:
                 if rest[0] == '--available':
                     args['available_only'], rest = True, rest[1:]
                 elif rest[0] == '--safety' and len(rest) > 1:
                     args['safety'], rest = rest[1], rest[2:]
+                elif rest[0] == '--timeout-ms' and len(rest) > 1:
+                    timeout_ms, rest = _timeout(rest[1]), rest[2:]
                 else:
-                    raise Usage('ops takes [--available] [--safety CLASS]')
-            env = caller.call('ops.list', args)
+                    raise Usage('ops takes [--available] [--safety CLASS] [--timeout-ms N]')
+            # --available reads the loaded module (ops.list), so it takes a timeout as an op does
+            env = caller.call('ops.list', args, timeout_ms=timeout_ms)
             _emit(out, env)
             return 0 if env['ok'] else 1
         if cmd not in m.methods:
