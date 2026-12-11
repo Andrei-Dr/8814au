@@ -39,7 +39,8 @@ A reference is `references/<name>.md` (MCP: `rtl8814au://skill/references/<name>
 - `capture-engine`: C or Python
 - `cli`: command line
 - `object-api`: Python objects
-- `llm-harness`: tools, MCP
+- `llm-harness`: tool export, dispatch
+- `mcp`: MCP server, profiles
 - `examples-first-calls`
 - `examples-monitor`
 - `limits`: not in v1

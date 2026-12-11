@@ -4,12 +4,15 @@
 
   rtl8814au <op> [--args JSON | --<param> VALUE ...] [--dry-run] [--timeout-ms N] [--no-strict]
                  [--allow CLASS ...]
-  rtl8814au ops [--available] [--safety CLASS]
+  rtl8814au ops [--available] [--safety CLASS] [--timeout-ms N]
   rtl8814au describe <op>
   rtl8814au tools --format anthropic|openai|mcp [--safety CLASS]
+  rtl8814au mcp [--profile core|full] [--timeout-ms N]
   rtl8814au --version
 
-stdout is always one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
+mcp serves the ops as an MCP server on stdin and stdout (mcp.py) until stdin ends: profile core (the default)
+lists the discovery ops plus find, describe and do, which reach every op; full lists one tool per op as well.
+Otherwise stdout is always one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
 error (the envelope says which); 2: usage (an error envelope with code invalid_argument).
 """
 import json
@@ -52,6 +55,17 @@ def _value(m, name, schema, text):
         except ValueError:
             raise Usage('--%s takes an integer, not %r' % (name, text))
     return text
+
+
+def _timeout(text):
+    """The value of --timeout-ms: an integer of 1 or more."""
+    try:
+        v = int(text)
+    except ValueError:
+        raise Usage('--timeout-ms takes an integer')
+    if v < 1:
+        raise Usage('--timeout-ms takes an integer of 1 or more')
+    return v
 
 
 def _op_args(m, method, argv):
@@ -106,7 +120,7 @@ def main(argv=None, caller=None, stdout=None):
         caller = caller or _caller()
         m = caller.m
         if not argv:
-            raise Usage('an op, or one of: ops, describe, tools, --version')
+            raise Usage('an op, or one of: ops, describe, tools, mcp, --version')
         cmd = argv[0]
         if cmd == '--version':
             _emit(out, {'package': __version__, 'rtw_api': m.rtw_api, 'url': __url__})
@@ -133,16 +147,30 @@ def main(argv=None, caller=None, stdout=None):
                 raise Usage('tools --%s' % e)
             _emit(out, tools)
             return 0
+        if cmd == 'mcp':
+            from . import mcp
+            timeout_ms, profile, rest = DEFAULT_TIMEOUT_MS, 'core', argv[1:]
+            while rest:
+                if rest[0] == '--timeout-ms' and len(rest) > 1:
+                    timeout_ms, rest = _timeout(rest[1]), rest[2:]
+                elif rest[0] == '--profile' and len(rest) > 1 and rest[1] in mcp.PROFILES:
+                    profile, rest = rest[1], rest[2:]
+                else:
+                    raise Usage('mcp takes [--profile %s] [--timeout-ms N]' % '|'.join(mcp.PROFILES))
+            return mcp.run(caller, timeout_ms, profile)
         if cmd == 'ops':
-            args, rest = {}, argv[1:]
+            args, timeout_ms, rest = {}, DEFAULT_TIMEOUT_MS, argv[1:]
             while rest:
                 if rest[0] == '--available':
                     args['available_only'], rest = True, rest[1:]
                 elif rest[0] == '--safety' and len(rest) > 1:
                     args['safety'], rest = rest[1], rest[2:]
+                elif rest[0] == '--timeout-ms' and len(rest) > 1:
+                    timeout_ms, rest = _timeout(rest[1]), rest[2:]
                 else:
-                    raise Usage('ops takes [--available] [--safety CLASS]')
-            env = caller.call('ops.list', args)
+                    raise Usage('ops takes [--available] [--safety CLASS] [--timeout-ms N]')
+            # --available reads the loaded module (ops.list), so it takes a timeout as an op does
+            env = caller.call('ops.list', args, timeout_ms=timeout_ms)
             _emit(out, env)
             return 0 if env['ok'] else 1
         if cmd not in m.methods:

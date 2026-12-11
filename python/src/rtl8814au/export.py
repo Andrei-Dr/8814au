@@ -5,7 +5,7 @@ import copy
 
 from . import _schema
 from .errors import Rtl8814auError
-from .ops import GUARDED, REGISTRY, error_envelope
+from .ops import DEFAULT_TIMEOUT_MS, GUARDED, REGISTRY, error_envelope
 
 FORMATS = ('anthropic', 'openai', 'mcp')
 REF = '#/components/schemas/'
@@ -47,17 +47,25 @@ def description(m):
     return text
 
 
+TIMEOUT_TEXT = 'Stop the op (answer timeout, send nothing more) once it has run this long. Default %d.'
 OPTION_TEXT = {
     'allow': 'The safety class this call may run in; without it the op is refused and nothing is sent.',
     'dry_run': 'Return the requests the op would send (would_send) and send none.',
-    'timeout_ms': 'Stop the op (answer timeout, send nothing more) once it has run this long. Default 5000.',
+    'timeout_ms': TIMEOUT_TEXT % DEFAULT_TIMEOUT_MS,
 }
 
 
-def input_schema(m, components):
+# The MCP server states its default timeout once, in its instructions: no tool text carries a value of the deploy.
+MCP_TIMEOUT_TEXT = ('Stop the op (answer timeout, send nothing more) once it has run this long; without it the '
+                    'caller\'s default applies (an MCP server states its own).')
+
+
+def input_schema(m, components, timeout_ms=None, mcp=False):
     """The op's params, plus the call options that apply to it: timeout_ms always, dry_run for a write (or an op
     with x-effects, such as a capture into a file), allow
-    (its one safety class) for an op that needs it. Rule C3 keeps param names off those three."""
+    (its one safety class) for an op that needs it. Rule C3 keeps param names off those three. TIMEOUT_MS is the
+    default the caller of the tools applies when a call names none (ops.DEFAULT_TIMEOUT_MS unless given); an MCP
+    schema (MCP) names no default."""
     props = {}
     for p in m['params']:
         s = inline(p['schema'], components)
@@ -68,7 +76,8 @@ def input_schema(m, components):
         props['allow'] = {'type': 'array', 'items': {'enum': [m['x-safety']]}, 'description': OPTION_TEXT['allow']}
     if m['x-safety'] != 'read' or m.get('x-effects'):
         props['dry_run'] = {'type': 'boolean', 'description': OPTION_TEXT['dry_run']}
-    props['timeout_ms'] = {'type': 'integer', 'minimum': 1, 'description': OPTION_TEXT['timeout_ms']}
+    props['timeout_ms'] = {'type': 'integer', 'minimum': 1, 'description': MCP_TIMEOUT_TEXT if mcp else
+                           OPTION_TEXT['timeout_ms'] if timeout_ms is None else TIMEOUT_TEXT % timeout_ms}
     return {'type': 'object', 'properties': props, 'required': [p['name'] for p in m['params'] if p['required']],
             'additionalProperties': False}
 
@@ -127,9 +136,19 @@ def dispatch(tool, args, caller, safety=None, names=None):
         return refuse(str(e), 'pass the tool\'s input schema')
 
 
-def tools(manifest, fmt, safety=None, registry=None):
+def mcp_tool(m, components):
+    """The MCP tool of method M: its first sentence is its x-signature (at most 12 words), then the description
+    the other formats carry; its schema names no value of the deploy; its annotations come from its safety
+    class."""
+    return {'name': tool_name(m['name']), 'description': '%s %s' % (m['x-signature'], description(m)),
+            'inputSchema': input_schema(m, components, mcp=True), 'annotations': annotations(m)}
+
+
+def tools(manifest, fmt, safety=None, registry=None, timeout_ms=None):
     """One tool per catalog method this build implements (REGISTRY by default): a method still pending in the
-    catalog is not offered."""
+    catalog is not offered. TIMEOUT_MS: the default timeout the tools' caller applies, as the anthropic and openai
+    timeout_ms descriptions state it; ops.DEFAULT_TIMEOUT_MS when not given. The mcp format states none (mcp_tool):
+    the server's instructions do."""
     if fmt not in FORMATS:
         raise ValueError('format %r: one of %s' % (fmt, ', '.join(FORMATS)))
     classes = manifest.schemas['Safety']['enum']
@@ -143,11 +162,21 @@ def tools(manifest, fmt, safety=None, registry=None):
             continue
         if m['name'] not in built:
             continue
-        name, desc, schema = tool_name(m['name']), description(m), input_schema(m, comp)
+        if fmt == 'mcp':
+            out.append(mcp_tool(m, comp))
+            continue
+        name, desc, schema = tool_name(m['name']), description(m), input_schema(m, comp, timeout_ms)
         if fmt == 'anthropic':
             out.append({'name': name, 'description': desc, 'input_schema': schema})
-        elif fmt == 'openai':
-            out.append({'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': schema}})
         else:
-            out.append({'name': name, 'description': desc, 'inputSchema': schema})
+            out.append({'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': schema}})
     return out
+
+
+def annotations(m):
+    """The MCP tool annotations of method M, from its safety class: a read (that creates no file) is read-only;
+    the classes that need allow are destructive (MCP's default for a tool that is not read-only, so a reversible
+    write says it is not); a transmit op reaches beyond this host (the air); idempotent is the catalog's."""
+    safety = m['x-safety']
+    return {'readOnlyHint': safety == 'read' and not m.get('x-effects'), 'destructiveHint': safety in GUARDED,
+            'idempotentHint': bool(m['x-idempotent']), 'openWorldHint': safety == 'transmit'}

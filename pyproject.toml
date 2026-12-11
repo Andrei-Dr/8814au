@@ -48,6 +48,8 @@ exclude = ["python/src/rtl8814au/_capture/_fast*.so"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "api" = "rtl8814au/_api"
+# the MCP server's resources (python -m rtl8814au mcp): the skill tree
+"skills/rtl8814au" = "rtl8814au/_skill"
 
 # The optional C helper of the capture engine (python/hatch_build.py says when it is built: RTL8814AU_BUILD_C).
 # With it the wheel is cp311-abi3 for the platform; without, the pure-Python wheel, which is complete.
@@ -56,7 +58,7 @@ path = "python/hatch_build.py"
 
 # The sdist carries the SDK and its manifest, nothing of the driver; a wheel built from it is the same wheel.
 [tool.hatch.build.targets.sdist]
-only-include = ["pyproject.toml", "api", "python/LICENSE", "LICENSES/ISC.txt", "python/README.md", "python/Makefile", "python/hatch_build.py", "python/src", "python/tests"]
+only-include = ["pyproject.toml", "api", "skills/rtl8814au", "python/LICENSE", "LICENSES/ISC.txt", "python/README.md", "python/Makefile", "python/hatch_build.py", "python/src", "python/tests"]
 exclude = ["python/src/rtl8814au/_capture/_fast*.so"]
 
 [tool.pytest.ini_options]

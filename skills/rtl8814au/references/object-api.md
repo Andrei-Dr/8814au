@@ -55,7 +55,7 @@ One rule, with no exceptions:
 Arguments: required parameters are positional, in catalog order; optional ones are keyword-only. An optional
 parameter with a catalog default takes that default; one without a default that you leave out (or pass as
 `None`) is left out of the request. Every method also takes `timeout_ms`, the deadline of that one call (the
-client's when omitted: 5000 ms by default); a long op needs a longer one. A write op takes `dry_run=True`. A
+client's when omitted: 30000 ms by default); a long op needs a longer one. A write op takes `dry_run=True`. A
 `disruptive`, `transmit` or `persistent` op runs only with `allow` set to its class, for example
 `allow="disruptive"` (a list of classes works too); a dry run needs none.
 

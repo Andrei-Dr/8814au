@@ -21,6 +21,7 @@ Parent skill: rtl8814au
 - [install.md](install.md): Installing the `rtl8814au` package in a virtual environment: the supported forms, and the compiled helper.
 - [limits.md](limits.md): What the SDK does not do in this release, and what to use instead.
 - [llm-harness.md](llm-harness.md): Exporting the ops as tool definitions, dispatching a model's tool calls, and the MCP server.
+- [mcp.md](mcp.md): `python -m rtl8814au mcp`: the Model Context Protocol server, its profiles, its tools and resources, over ssh.
 - [monitor-flags.md](monitor-flags.md): Which monitor flags a build honors, accepts and ignores, refuses or cannot tell, and the fcsfail rules.
 - [object-api.md](object-api.md): Python objects instead of envelopes: which method runs which op, arguments, `Reply`, and the exception classes.
 - [operations.md](operations.md): Every op of the catalog in one table: its Python method, safety class, privilege, idempotency and summary.

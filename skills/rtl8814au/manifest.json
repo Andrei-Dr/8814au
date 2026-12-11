@@ -1,8 +1,8 @@
 {
   "files": {
     "SKILL.md": {
-      "updated_at": "2026-12-11T02:56:32Z",
-      "version": "98037efdfcf4478a"
+      "updated_at": "2026-12-11T04:00:37Z",
+      "version": "4861f1b04bf7d4eb"
     },
     "references/capture-engine.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -13,8 +13,8 @@
       "version": "eb3998c43eae351e"
     },
     "references/cli.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "00fc0be0f8ac1157"
+      "updated_at": "2026-12-11T04:00:37Z",
+      "version": "4816c4d0ad582981"
     },
     "references/discovery.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -25,8 +25,8 @@
       "version": "e647ada9369cc58e"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "4a6fabe940893bf7"
+      "updated_at": "2026-12-11T04:00:37Z",
+      "version": "cdddfa000a3e3b9d"
     },
     "references/examples-first-calls.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -41,8 +41,8 @@
       "version": "0937c69022374982"
     },
     "references/index.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "bbda10be10de21a5"
+      "updated_at": "2026-12-11T04:00:37Z",
+      "version": "8d0507bcf94202fd"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -53,16 +53,20 @@
       "version": "af40332abc3f2735"
     },
     "references/llm-harness.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "9665260f2c580c44"
+      "updated_at": "2026-12-11T04:00:37Z",
+      "version": "819d0cc88f857c49"
+    },
+    "references/mcp.md": {
+      "updated_at": "2026-12-11T04:05:35Z",
+      "version": "a79c6079669150c8"
     },
     "references/monitor-flags.md": {
       "updated_at": "2026-12-11T02:55:47Z",
       "version": "d80ab90aa0c67016"
     },
     "references/object-api.md": {
-      "updated_at": "2026-12-11T03:33:31Z",
-      "version": "473996ae710c8791"
+      "updated_at": "2026-12-11T04:00:37Z",
+      "version": "c1993e2a2570e0c6"
     },
     "references/op-adapter.capabilities.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -406,5 +410,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "872a48472efb548b"
+  "version": "d4563388bf192099"
 }

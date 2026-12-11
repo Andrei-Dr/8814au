@@ -19,7 +19,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | Code | Meaning | What to do | Usually retryable |
 |:---|:---|:---|:---|
 | `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. | no |
-| `not_our_driver` | the interface or wiphy is not bound to this driver (the module api/params.json names) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
+| `not_our_driver` | the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
 | `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
 | `unsupported` | a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent | Do not retry unchanged. The message names the requirement that does not hold; ops.list and monitor.profile show what the loaded module offers. | no |
 | `invalid_argument` | an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached) | Fix the argument the message, the hint or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |

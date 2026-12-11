@@ -75,8 +75,8 @@ REF_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 CAP = 200                              # the most lines a reference file holds
 PARENT = 'Parent skill: %s' % SKILL
 X_REQUIRED = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
-METHOD_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', 'errors', 'examples', 'x-preconditions',
-                         'x-params-any-of', 'x-effects', 'x-previous') + X_REQUIRED)
+METHOD_KEYS = frozenset(('name', 'summary', 'x-signature', 'description', 'params', 'result', 'errors', 'examples',
+                         'x-preconditions', 'x-params-any-of', 'x-effects', 'x-previous') + X_REQUIRED)
 SAFETY = ('read', 'reversible', 'disruptive', 'transmit', 'persistent')
 PRIVILEGE = ('none', 'CAP_NET_ADMIN', 'CAP_NET_RAW', 'root')
 ERROR_KEYS = ('meaning', 'hint', 'retryable')

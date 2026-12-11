@@ -51,12 +51,13 @@
     },
     "method": {
       "type": "object",
-      "required": ["name", "summary", "params", "result", "errors", "x-transport", "x-privilege", "x-safety",
-                   "x-idempotent", "x-requires", "x-since", "x-conformance"],
+      "required": ["name", "summary", "x-signature", "params", "result", "errors", "x-transport", "x-privilege",
+                   "x-safety", "x-idempotent", "x-requires", "x-since", "x-conformance"],
       "additionalProperties": false,
       "properties": {
         "name": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"},
         "summary": {"type": "string"},
+        "x-signature": {"description": "the op in one sentence of at most 12 words, single spaced, ending in a period: the first sentence of its MCP tool and its line in find and describe", "type": "string", "pattern": "^(?!.*\\. )\\S+( \\S+){0,11}\\.$"},
         "description": {"type": "string"},
         "params": {"type": "array", "items": {"$ref": "#/definitions/param"}},
         "result": {

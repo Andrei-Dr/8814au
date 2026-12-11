@@ -16,7 +16,7 @@ error says it in `error.retryable`.
 | Code | Meaning | What to do | Usually retryable |
 |:---|:---|:---|:---|
 | `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. | no |
-| `not_our_driver` | the interface or wiphy is not bound to this driver (the module api/params.json names) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
+| `not_our_driver` | the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
 | `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
 | `unsupported` | a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent | Do not retry unchanged. The message names the requirement that does not hold; ops.list and monitor.profile show what the loaded module offers. | no |
 | `invalid_argument` | an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached) | Fix the argument the message, the hint or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
@@ -33,7 +33,7 @@ error says it in `error.retryable`.
 
 - `permission`: the process lacks the capability the error names; run it with that capability
   ([privileges.md](privileges.md)).
-- `not_our_driver`: the interface belongs to another driver.
+- `not_our_driver`: the interface belongs to another driver, or is not a wireless interface.
 - `wrong_state`: the interface is not in the state the op needs (for example `iface.set_channel` on a station
   interface); nothing was sent, and the hint names the op that fixes it (`iface.set_type`).
 - `unsupported`: the loaded module does not offer what the op needs (the error names the requirement); nothing

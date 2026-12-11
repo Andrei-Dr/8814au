@@ -24,7 +24,7 @@ class NotFound(Rtl8814auError):
 
 
 class NotOurDriver(Rtl8814auError):
-    """the interface or wiphy is not bound to this driver (the module api/params.json names). Hint: Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters."""
+    """the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet). Hint: Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters."""
 
     code = 'not_our_driver'
 
@@ -275,7 +275,7 @@ class ClientAdapter(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -306,7 +306,7 @@ class ClientIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -333,7 +333,7 @@ class ClientIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -363,7 +363,7 @@ class ClientIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -396,7 +396,7 @@ class ClientIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -433,7 +433,7 @@ class ClientIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -476,7 +476,7 @@ class ClientIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -511,7 +511,7 @@ class ClientIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -546,7 +546,7 @@ class ClientIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -582,7 +582,7 @@ class ClientCounters(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -675,7 +675,7 @@ class ClientMonitor(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -707,7 +707,7 @@ class ClientMonitor(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -746,7 +746,7 @@ class ClientLink(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -780,7 +780,7 @@ class ClientReg(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -859,7 +859,7 @@ class Monitor(MonitorBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -890,7 +890,7 @@ class Monitor(MonitorBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -927,7 +927,7 @@ class InterfaceCounters(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -960,7 +960,7 @@ class InterfaceLink(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -999,7 +999,7 @@ class Interface(InterfaceBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -1028,7 +1028,7 @@ class Interface(InterfaceBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -1060,7 +1060,7 @@ class Interface(InterfaceBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -1096,7 +1096,7 @@ class Interface(InterfaceBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -1137,7 +1137,7 @@ class Interface(InterfaceBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -1171,7 +1171,7 @@ class Interface(InterfaceBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -1204,7 +1204,7 @@ class AdapterIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -1233,7 +1233,7 @@ class AdapterIface(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             Permission: the process lacks the capability the error names
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
@@ -1269,7 +1269,7 @@ class AdapterReg(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
@@ -1304,7 +1304,7 @@ class Adapter(AdapterBase):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names)
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
