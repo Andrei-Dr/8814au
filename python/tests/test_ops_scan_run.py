@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """scan.run over the fake kernel: the scan multicast group joined before TRIGGER_SCAN, the wait for the
-interface's end event within the call's timeout, then the GET_SCAN dump with each entry marked fresh when it was
-seen since the trigger. Refusals before anything is sent: the monitor vif, a monitor interface, a down one, and
+interface's end event within the call's timeout, then the GET_SCAN dump with fresh null on every entry: the driver
+re-reports its whole cache at the end of every scan, a declined one too, so cfg80211's last-seen times cannot tell a
+BSS heard during this scan from a cached one. Refusals before anything is sent: the monitor vif, a monitor interface, a down one, and
 arguments the live wiphy does not take."""
 import fake
 from rtl8814au import _schema, ops
@@ -51,7 +52,7 @@ def test_an_active_scan_sends_the_wildcard_and_answers_what_it_found():
     assert t.sent == [trigger(NL80211_ATTR_SCAN_SSIDS=[''])]  # one empty SSID: the wildcard probe
     assert r['ifname'] == 'wlan0' and r['passive'] is False and r['elapsed_ms'] >= 0
     assert [b['bssid'] for b in r['bsses']] == ['02:00:00:00:02:01']
-    assert r['bsses'][0]['fresh'] is True and r['bsses'][0]['ssid'] == 'rtl8814au-test'
+    assert r['bsses'][0]['fresh'] is None and r['bsses'][0]['ssid'] == 'rtl8814au-test'
     assert env['warnings'] == []
     sub = t.scan_subs[fake.IFINDEX]
     assert sub.closed and sub.waited is not None  # bounded by the call's deadline
@@ -92,17 +93,12 @@ def test_a_disabled_channel_is_refused_before_anything_is_sent():
     assert '2484' in refused(env, t, 'invalid_argument')['message']
 
 
-def test_only_stale_entries_are_answered_with_a_warning():
-    # a scan the driver declines (traffic, linking) completes later with its cached results
-    env, t = run({'ifname': 'wlan0'}, station(bsses=(STALE,)))
-    r = valid(env)
-    assert [b['fresh'] for b in r['bsses']] == [False]
-    assert len(env['warnings']) == 1 and 'declin' in env['warnings'][0]
-
-
-def test_fresh_and_stale_entries_are_told_apart():
+def test_no_entry_is_judged_fresh_or_stale_from_its_last_seen_time():
+    # a declined scan completes with the driver's cached list re-reported, so every entry reads just seen
+    # (_rtw_cfg80211_surveydone_event_callback); the seen times stay in the answer, the op judges none of them
     env, t = run({'ifname': 'wlan0'}, station(bsses=(FRESH, STALE)))
-    assert [b['fresh'] for b in valid(env)['bsses']] == [True, False]
+    r = valid(env)
+    assert [(b['seen_ms_ago'], b['fresh']) for b in r['bsses']] == [(0, None), (600000, None)]
     assert env['warnings'] == []
 
 

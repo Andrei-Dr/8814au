@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """scan.run: a passive scan of one channel on the adapter's interface made a station (its type and link are put
-back) ends and answers the scan results, each entry fresh or not; the monitor vif is refused (invalid_argument)
+back) ends and answers the scan results, no entry judged fresh or stale; the monitor vif is refused (invalid_argument)
 and so is the adapter's interface in monitor mode (wrong_state, iface.set_type fixes it), both with nothing sent.
 The scan is passive, so it sends no probe request: the case allows transmit for it alone."""
 from ._setup import a_vif, monitor, station
@@ -26,9 +26,11 @@ def case_a_passive_scan_of_one_channel_ends_with_the_results(ctx):
     r = env['result']
     ctx.expect(r['ifname'] == ifname and r['passive'] is True, 'result %r' % ({k: r[k] for k in r if k != 'bsses'},))
     ctx.expect(isinstance(r['elapsed_ms'], int) and r['elapsed_ms'] >= 0, 'elapsed_ms %r' % r['elapsed_ms'])
-    ctx.expect(all(b['fresh'] in (True, False, None) for b in r['bsses']), 'an entry whose fresh is no boolean')
-    if not any(b['fresh'] for b in r['bsses']):
-        ctx.expect(env['warnings'], 'no fresh entry and no warning')
+    # the driver re-reports its whole cache when any scan ends, so no entry is judged by its last-seen time
+    ctx.expect(all(b['fresh'] is None for b in r['bsses']), 'an entry judged fresh or stale: %r'
+               % [(b['bssid'], b['fresh']) for b in r['bsses'] if b['fresh'] is not None])
+    if not r['bsses']:
+        ctx.expect(env['warnings'], 'no BSS and no warning')
 
 
 def case_the_monitor_vif_is_refused(ctx):
