@@ -46,9 +46,9 @@ Example: on a station interface: refused, nothing sent
 
 Written by hand while monitor.capture is pending (api/pending.json): it states no adapter value; generated once the op lands.
 
-```sh
-python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}'
-```
+Op `monitor.capture`, args `{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}`.
+
+CLI: `python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}'`
 
 Refused, nothing sent; the error envelope (abridged):
 
@@ -67,9 +67,9 @@ Example: a monitor interface whose link is down: refused, nothing sent
 
 Written by hand while monitor.capture is pending (api/pending.json): it states no adapter value; generated once the op lands.
 
-```sh
-python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}'
-```
+Op `monitor.capture`, args `{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}`.
+
+CLI: `python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}'`
 
 Refused, nothing sent; the error envelope (abridged):
 

@@ -128,7 +128,7 @@ class Render(unittest.TestCase):
 
     def test_example_says_where_its_values_come_from(self):
         text = docs.api_md(CATALOG)
-        self.assertIn('Example: channel 36\n\n' + GEN + '\n\n```sh', text)
+        self.assertIn('Example: channel 36\n\n' + GEN + '\n\nOp `', text)
 
     def test_param_ref_names_its_schema(self):
         self.assertIn('[Ifname](#ifname)', docs.api_md(CATALOG))
@@ -163,8 +163,18 @@ class Examples(unittest.TestCase):
         self.assertIn('make it a monitor with iface.set_type', text)
 
     def test_cli_line_of_a_disruptive_op_carries_allow(self):
-        self.assertIn("python -m rtl8814au iface.del --allow disruptive --args '{\"ifname\": \"mon0\"}'",
+        self.assertIn("CLI: `python -m rtl8814au iface.del --allow disruptive --args '{\"ifname\": \"mon0\"}'`",
                       docs.api_md(CATALOG))
+
+    def test_an_example_names_the_op_its_args_and_allow_before_the_cli_spelling(self):
+        text = docs.api_md(CATALOG)
+        call = 'Op `iface.del`, args `{"ifname": "mon0"}`, allow `disruptive`.'
+        self.assertIn(call + "\n\nCLI: `python -m rtl8814au iface.del --allow disruptive", text)
+        self.assertNotIn('```sh', text)
+
+    def test_a_read_example_names_no_allow(self):
+        self.assertEqual(docs.call_text('iface.info', [{'name': 'ifname', 'value': 'wlan0'}]),
+                         'Op `iface.info`, args `{"ifname": "wlan0"}`.')
 
 
 class FailClosed(unittest.TestCase):

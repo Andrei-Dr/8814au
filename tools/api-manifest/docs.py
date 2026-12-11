@@ -246,6 +246,12 @@ def cli_line(op, params, safety='read'):
     return line
 
 
+def call_text(op, params, safety='read'):
+    """An example's call, surface-neutral: the op, its args and the allow its class needs."""
+    args = {pr['name']: pr['value'] for pr in params}
+    return 'Op `%s`, args `%s`%s.' % (op, compact(args), ', allow `%s`' % safety if safety in NEEDS_ALLOW else '')
+
+
 def requires_text(r):
     """An x-requires entry as text: the requirement, then its condition (the target's role, or a parameter test)."""
     base = '`%s`' % compact(dict((k, v) for k, v in r.items() if k != 'when'))
@@ -347,8 +353,10 @@ def method_md(m, b=None, comp=None, held=(), link=schema_link, title='###', exam
 
 
 def example_md(m, ex, title, depth=None):
+    """An example: its call (the op, args, allow), the CLI spelling of it on a line labeled CLI, its answer."""
+    params = ex.get('params', [])
     out = [title, ''] + ([ex['description'], ''] if ex.get('description') else []) + [
-        '```sh', cli_line(m['name'], ex.get('params', []), m['x-safety']), '```', '']
+        call_text(m['name'], params, m['x-safety']), '', 'CLI: `%s`' % cli_line(m['name'], params, m['x-safety']), '']
     if 'result' in ex:
         out += ['Its `result`:', '', '```json', fold(ex['result']['value'], depth), '```', '']
     else:
