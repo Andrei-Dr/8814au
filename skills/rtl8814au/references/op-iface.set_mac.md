@@ -7,7 +7,7 @@ Set an interface's MAC address, as ip link set IF address MAC: the driver takes 
 
 Parent skill: rtl8814au
 
-The adapter's own interface takes a new address while it is down and idle (not associated with an AP, associating or scanning) and sets it in the chip; it keeps it when it comes up again. The monitor vif's address is its own interface's alone. Each interface needs only itself down. An up interface and an address the driver refuses (all zero, broadcast, a group address) are refused before anything is sent. Taking an access point's interface down stops the access point, so its address changes only with it stopped.
+The adapter's own interface takes a new address while it is down and idle (not associated with an AP, associating or scanning) and sets it in the chip; it keeps it when it comes up again. The monitor vif's address is its own interface's alone. Each interface needs only itself down. An up interface and an address the driver refuses (all zero, broadcast, a group address) are refused before anything is sent. An access point runs only while its interface is up, so its address changes only with the access point stopped.
 
 | | |
 |:---|:---|
