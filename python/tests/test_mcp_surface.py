@@ -27,7 +27,7 @@ PENDING = [m['name'] for m in M.catalog['methods'] if m['name'] not in ops.REGIS
 
 # The core head, pinned: changing it is a decision (every client's prompt cache starts over), so update this on
 # purpose and say why in the commit.
-CORE_HEAD_SHA256 = '16cdf2caca5e83c7092c3c79ede8d3653ebc7f2d97d43ee4dcd3d90538cde62b'
+CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601ac3c5'
 
 # tools --format anthropic and openai before the MCP surface work: the MCP hygiene leaves them as they were.
 ANTHROPIC_SHA256 = '2824271931187005102045877d8baa1a7c07a3f285ffa2bedc17296fcdc228fe'
@@ -302,7 +302,7 @@ def test_a_pending_op_is_refused_by_do_and_absent_from_describe_and_find():
     s, t = server()
     for op in PENDING:
         env = answer(s.handle(call(meta.DO, {'op': op, 'args': {}})))
-        assert env['error']['code'] == 'invalid_argument' and 'not implemented' in env['error']['message']
+        assert env['error']['code'] == 'unavailable' and 'not implemented' in env['error']['message']
         assert op not in [x['op'] for x in answer(s.handle(call(meta.DESCRIBE, {})))['result']['ops']]
         env = answer(s.handle(call(meta.DESCRIBE, {'op': op})))
         assert env['ok'] is False and 'not implemented' in env['error']['message']

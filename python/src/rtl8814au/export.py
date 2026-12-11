@@ -56,8 +56,8 @@ OPTION_TEXT = {
 
 
 # The MCP server states its default timeout once, in its instructions: no tool text carries a value of the deploy.
-MCP_TIMEOUT_TEXT = ('Stop the op (answer timeout, send nothing more) once it has run this long; the default is '
-                    'the server\'s.')
+MCP_TIMEOUT_TEXT = ('Stop the op (answer timeout, send nothing more) once it has run this long; without it the '
+                    'caller\'s default applies (an MCP server states its own).')
 
 
 def input_schema(m, components, timeout_ms=None, mcp=False):

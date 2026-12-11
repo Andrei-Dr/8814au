@@ -18,7 +18,7 @@ import re
 
 from . import export
 from .errors import Rtl8814auError
-from .ops import DEFAULT_TIMEOUT_MS, GUARDED, error_envelope
+from .ops import DEFAULT_TIMEOUT_MS, GUARDED, NOT_BUILT, error_envelope
 
 FIND, DESCRIBE, DO = 'rtl8814au_find', 'rtl8814au_describe', 'rtl8814au_do'
 NAMES = (FIND, DESCRIBE, DO)
@@ -128,8 +128,12 @@ def _stem(w):
     return w
 
 
+_POSSESSIVE = re.compile(r"'s\b")
+
+
 def terms(text):
-    return [_stem(w) for w in _WORD.findall(text.lower().replace("'s ", ' ')) if w not in _STOP]
+    """The index terms of TEXT: lowercase words of two characters or more, stopwords out, stemmed."""
+    return [_stem(w) for w in _WORD.findall(_POSSESSIVE.sub('', text.lower())) if len(w) > 1 and w not in _STOP]
 
 
 # An agent's words for the catalog's: a query word also matches these (the index keeps the catalog's own words).
@@ -224,12 +228,13 @@ class Meta(object):
         """The envelope of one meta-tool call (ARGS: the tool input object)."""
         return self.handlers[tool](args)
 
-    def _refuse(self, tool, msg, hint):
-        return error_envelope(self.m, tool, Rtl8814auError('invalid_argument', msg, hint=hint))
+    def _refuse(self, tool, msg, hint, code='invalid_argument'):
+        return error_envelope(self.m, tool, Rtl8814auError(code, msg, hint=hint))
 
-    @staticmethod
-    def _ok(tool, result):
-        return {'ok': True, 'op': tool, 'result': result}
+    def _ok(self, tool, result):
+        """The envelope of a find or describe answer: the catalog's ok envelope; nothing reached the module."""
+        return {'ok': True, 'op': tool, 'api': {'sdk': self.m.rtw_api, 'driver': None, 'match': None},
+                'result': result, 'warnings': []}
 
     def _unexpected(self, tool, args, takes):
         extra = sorted(set(args) - set(takes))
@@ -243,14 +248,12 @@ class Meta(object):
         hint = ('%s {"q": "<the task>"} finds the op for a task; %s with no op lists every op' % (FIND, DESCRIBE))
         if not isinstance(op, str) or not op.strip():
             return None, self._refuse(tool, 'op names the op, as text (such as iface.info)', hint)
+        op = dict((export.tool_name(n), n) for n in self.m.methods).get(op, op)
         if op in self.names:
             return op, None
-        by_tool = dict((export.tool_name(n), n) for n in self.names)
-        if op in by_tool:
-            return by_tool[op], None
         if op in self.m.methods:
-            return None, self._refuse(tool, '%s is not implemented in this SDK build (the catalog lists it ahead '
-                                            'of its code); nothing was sent' % op, hint)
+            return None, self._refuse(tool, '%s is %s' % (op, NOT_BUILT), 'ops.list shows which ops this build runs',
+                                      code='unavailable')
         near = difflib.get_close_matches(op, self.names, n=3, cutoff=0.6)
         return None, self._refuse(tool, 'no op %s%s' % (json.dumps(op), '; the nearest: ' + ', '.join(near)
                                                         if near else ''), hint)
@@ -315,7 +318,7 @@ class Meta(object):
         if isinstance(a, (str, bytes)):
             try:
                 a = json.loads(a)
-            except ValueError as e:
+            except (ValueError, RecursionError) as e:
                 return self._refuse(DO, 'args is not JSON: %s' % e, 'pass args as an object of the op\'s input')
         if a is None:
             a = {}

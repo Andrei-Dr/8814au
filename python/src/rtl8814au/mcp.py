@@ -197,6 +197,9 @@ class Server(object):
         op_tools = export.tools(caller.m, 'mcp', registry=caller.reg)
         if profile == 'core':
             by_name = dict((t['name'], t) for t in op_tools)
+            missing = [op for op in CORE_OPS if export.tool_name(op) not in by_name]
+            if missing:
+                raise ValueError('the core profile needs %s, which this build does not implement' % ', '.join(missing))
             op_tools = [by_name[export.tool_name(op)] for op in CORE_OPS]
         self._direct = set(t['name'] for t in op_tools)
         self.tools = op_tools + meta.tools()

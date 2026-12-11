@@ -57,7 +57,7 @@
       "properties": {
         "name": {"type": "string", "pattern": "^[a-z]+\\.[a-z_]+$"},
         "summary": {"type": "string"},
-        "x-signature": {"description": "the op in one line of at most 12 words, single spaced: the first sentence of its MCP tool and its line in find and describe", "type": "string", "pattern": "^\\S+( \\S+){0,11}$"},
+        "x-signature": {"description": "the op in one sentence of at most 12 words, single spaced, ending in a period: the first sentence of its MCP tool and its line in find and describe", "type": "string", "pattern": "^(?!.*\\. )\\S+( \\S+){0,11}\\.$"},
         "description": {"type": "string"},
         "params": {"type": "array", "items": {"$ref": "#/definitions/param"}},
         "result": {
