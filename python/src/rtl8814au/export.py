@@ -55,11 +55,17 @@ OPTION_TEXT = {
 }
 
 
-def input_schema(m, components, timeout_ms=None):
+# The MCP server states its default timeout once, in its instructions: no tool text carries a value of the deploy.
+MCP_TIMEOUT_TEXT = ('Stop the op (answer timeout, send nothing more) once it has run this long; the default is '
+                    'the server\'s.')
+
+
+def input_schema(m, components, timeout_ms=None, mcp=False):
     """The op's params, plus the call options that apply to it: timeout_ms always, dry_run for a write (or an op
     with x-effects, such as a capture into a file), allow
     (its one safety class) for an op that needs it. Rule C3 keeps param names off those three. TIMEOUT_MS is the
-    default the caller of the tools applies when a call names none (ops.DEFAULT_TIMEOUT_MS unless given)."""
+    default the caller of the tools applies when a call names none (ops.DEFAULT_TIMEOUT_MS unless given); an MCP
+    schema (MCP) names no default."""
     props = {}
     for p in m['params']:
         s = inline(p['schema'], components)
@@ -70,8 +76,8 @@ def input_schema(m, components, timeout_ms=None):
         props['allow'] = {'type': 'array', 'items': {'enum': [m['x-safety']]}, 'description': OPTION_TEXT['allow']}
     if m['x-safety'] != 'read' or m.get('x-effects'):
         props['dry_run'] = {'type': 'boolean', 'description': OPTION_TEXT['dry_run']}
-    props['timeout_ms'] = {'type': 'integer', 'minimum': 1, 'description': OPTION_TEXT['timeout_ms']
-                           if timeout_ms is None else TIMEOUT_TEXT % timeout_ms}
+    props['timeout_ms'] = {'type': 'integer', 'minimum': 1, 'description': MCP_TIMEOUT_TEXT if mcp else
+                           OPTION_TEXT['timeout_ms'] if timeout_ms is None else TIMEOUT_TEXT % timeout_ms}
     return {'type': 'object', 'properties': props, 'required': [p['name'] for p in m['params'] if p['required']],
             'additionalProperties': False}
 
@@ -130,10 +136,19 @@ def dispatch(tool, args, caller, safety=None, names=None):
         return refuse(str(e), 'pass the tool\'s input schema')
 
 
+def mcp_tool(m, components):
+    """The MCP tool of method M: its first sentence is its x-signature (at most 12 words), then the description
+    the other formats carry; its schema names no value of the deploy; its annotations come from its safety
+    class."""
+    return {'name': tool_name(m['name']), 'description': '%s %s' % (m['x-signature'], description(m)),
+            'inputSchema': input_schema(m, components, mcp=True), 'annotations': annotations(m)}
+
+
 def tools(manifest, fmt, safety=None, registry=None, timeout_ms=None):
     """One tool per catalog method this build implements (REGISTRY by default): a method still pending in the
-    catalog is not offered. TIMEOUT_MS: the default timeout the tools' caller applies, as their timeout_ms
-    descriptions state it (the MCP server's --timeout-ms); ops.DEFAULT_TIMEOUT_MS when not given."""
+    catalog is not offered. TIMEOUT_MS: the default timeout the tools' caller applies, as the anthropic and openai
+    timeout_ms descriptions state it; ops.DEFAULT_TIMEOUT_MS when not given. The mcp format states none (mcp_tool):
+    the server's instructions do."""
     if fmt not in FORMATS:
         raise ValueError('format %r: one of %s' % (fmt, ', '.join(FORMATS)))
     classes = manifest.schemas['Safety']['enum']
@@ -147,13 +162,14 @@ def tools(manifest, fmt, safety=None, registry=None, timeout_ms=None):
             continue
         if m['name'] not in built:
             continue
+        if fmt == 'mcp':
+            out.append(mcp_tool(m, comp))
+            continue
         name, desc, schema = tool_name(m['name']), description(m), input_schema(m, comp, timeout_ms)
         if fmt == 'anthropic':
             out.append({'name': name, 'description': desc, 'input_schema': schema})
-        elif fmt == 'openai':
-            out.append({'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': schema}})
         else:
-            out.append({'name': name, 'description': desc, 'inputSchema': schema, 'annotations': annotations(m)})
+            out.append({'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': schema}})
     return out
 
 

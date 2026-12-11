@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""The MCP server: python -m rtl8814au mcp [--timeout-ms N].
+"""The MCP server: python -m rtl8814au mcp [--profile core|full] [--timeout-ms N].
 
 A Model Context Protocol server over stdio, run on the host of the adapter: JSON-RPC 2.0, one message per line,
 protocol version 2025-06-18 (2025-03-26 and 2024-11-05 when a client asks for them). Remote use is the same
 process over ssh: `ssh root@<host> <venv>/bin/python -m rtl8814au mcp`. The standard library only.
 
-Tools: every op this build implements, exactly as `tools --format mcp` exports them (one per op, in catalog
-order); every tools/call goes through export.dispatch, so allow, dry_run and timeout_ms are the SDK's own and the
-answer is the SDK's envelope, as the text content (the CLI's serialization), isError when it is not ok. A call
-that names no timeout_ms takes the server's (--timeout-ms, ops.DEFAULT_TIMEOUT_MS by default). Resources: the
-SDK's docs (SOURCE). The server answers one request at a time, in order.
+Tools, by profile. core (the default): the frozen discovery ops CORE_OPS plus the meta-tools rtl8814au_find,
+rtl8814au_describe and rtl8814au_do (meta.py), which reach every op; its tool list is constant, byte for byte (a
+new op, the server's timeout or the host change nothing in it), so a client's prompt cache outlives every release
+that adds ops. full: every op this build implements, as `tools --format mcp` exports them (catalog order), then
+the three meta-tools. An op tool's call and rtl8814au_do both go through export.dispatch, so allow, dry_run and
+timeout_ms are the SDK's own and the answer is the SDK's envelope, as the text content (the CLI's serialization),
+isError when it is not ok. A call that names no timeout_ms takes the server's (--timeout-ms,
+ops.DEFAULT_TIMEOUT_MS by default), which the instructions state: no tool text does. Resources: the SDK's docs
+(SOURCE), then the op list (OPS_URI). The server answers one request at a time, in order.
 """
 import hashlib
 import json
@@ -18,8 +22,13 @@ import os
 import re
 import sys
 
-from . import __version__, export
+from . import __version__, export, meta
 from .ops import DEFAULT_TIMEOUT_MS
+
+PROFILES = ('core', 'full')
+# The discovery ops of the core profile, frozen: a new op never joins them (rtl8814au_do reaches it).
+CORE_OPS = ('driver.identity', 'driver.doctor', 'ops.list', 'iface.list', 'adapter.capabilities')
+OPS_URI = 'rtl8814au://ops'
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')  # the newest first: the answer to any other
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
@@ -60,14 +69,14 @@ class _Files(object):
 
     def resources(self):
         out = []
-        for uri, name, path, meta in self._entries:
+        for uri, name, path, meta_of in self._entries:
             with open(path, 'rb') as f:
                 data = f.read()
             r = {'uri': uri, 'name': name}
             title = _title(data)
             if title:
                 r['title'] = title
-            r.update(mimeType=MARKDOWN, size=len(data), _meta=meta(data))
+            r.update(mimeType=MARKDOWN, size=len(data), _meta=meta_of(data))
             out.append(r)
         return out
 
@@ -105,13 +114,9 @@ class DocsSource(_Files):
         return []
 
     def instructions(self):
-        return ('rtl8814au: the control API of the RTL8814AU Wi-Fi driver on this host, one tool per op.\n'
-                'Read the resource %s before the first call: the safety classes, the error codes and what to '
-                'do on each.\n'
-                'Every tool answers the SDK envelope (JSON): when ok is false, error.code and error.hint say what '
-                'happened and what to do next.\n'
-                'A disruptive, transmit or persistent tool runs only with allow=[its class]; dry_run=true returns '
-                'what a write would send and sends nothing.' % self.first_uri())
+        """Where to read first: one line of the server's instructions."""
+        return ('Read the resource %s before the first call: the safety classes, the error codes and what to do '
+                'on each.' % self.first_uri())
 
 
 SKILL_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
@@ -140,8 +145,8 @@ class SkillSource(_Files):
 
     @staticmethod
     def _meta(entry):
-        meta = dict((k, entry[k]) for k in ('version', 'updated_at') if k in entry)
-        return lambda d: dict(meta)
+        keep = dict((k, entry[k]) for k in ('version', 'updated_at') if k in entry)
+        return lambda d: dict(keep)
 
     @classmethod
     def default(cls):
@@ -156,33 +161,68 @@ class SkillSource(_Files):
                  'description': 'A reference of the skill by name; rtl8814au://skill/references/index lists them'}]
 
     def instructions(self):
-        return ('rtl8814au: the control API of the RTL8814AU Wi-Fi driver on this host, one tool per op.\n'
-                'Read the skill %s before the first call; its references are rtl8814au://skill/references/<name> '
-                '(index lists them).\n'
-                'Every tool answers the SDK envelope (JSON): when ok is false, error.code and error.hint say what '
-                'happened and what to do next.\n'
-                'A disruptive, transmit or persistent tool runs only with allow=[its class]; dry_run=true returns '
-                'what a write would send and sends nothing.' % self.first_uri())
+        """Where to read first: one line of the server's instructions."""
+        return ('Read the skill %s before the first call; its references are rtl8814au://skill/references/<name> '
+                '(index lists them).' % self.first_uri())
 
 
 # The resources this server serves. When the skill tree is packaged (rtl8814au/_skill), this becomes SkillSource.
 SOURCE = DocsSource
 
 
+def head_bytes(tools):
+    """The tools/list result as the server writes it: the bytes a client's prompt holds (the pinned head)."""
+    return json.dumps({'tools': tools}, separators=(',', ':')).encode('utf-8')
+
+
+def ops_text(manifest, names):
+    """The op list resource: every op NAMES holds, in catalog order, with its safety class and signature."""
+    lines = ['# rtl8814au ops', '',
+             'Every op this server runs, in catalog order: the op (its safety class): its signature. %s {"op": ...} '
+             'gives one op\'s args and errors; %s {"op": ..., "args": {...}} runs it.' % (meta.DESCRIBE, meta.DO), '']
+    for n in names:
+        m = manifest.methods[n]
+        lines.append('- `%s` (%s): %s' % (n, m['x-safety'], m['x-signature']))
+    return '\n'.join(lines) + '\n'
+
+
 class Server(object):
-    def __init__(self, caller, source=None, timeout_ms=DEFAULT_TIMEOUT_MS):
+    def __init__(self, caller, source=None, timeout_ms=DEFAULT_TIMEOUT_MS, profile='core'):
+        if profile not in PROFILES:
+            raise ValueError('profile %r: one of %s' % (profile, ', '.join(PROFILES)))
         self.caller = caller
         self.source = source if source is not None else SOURCE.default()
         self.timeout_ms = timeout_ms
-        self.tools = export.tools(caller.m, 'mcp', registry=caller.reg, timeout_ms=timeout_ms)
-        self._names = set(t['name'] for t in self.tools)
+        self.profile = profile
+        op_tools = export.tools(caller.m, 'mcp', registry=caller.reg)
+        if profile == 'core':
+            by_name = dict((t['name'], t) for t in op_tools)
+            op_tools = [by_name[export.tool_name(op)] for op in CORE_OPS]
+        self._direct = set(t['name'] for t in op_tools)
+        self.tools = op_tools + meta.tools()
+        self.meta = meta.Meta(caller, timeout_ms)
         self.methods = {
             'initialize': self.initialize, 'ping': lambda p: {},
             'tools/list': lambda p: {'tools': self.tools}, 'tools/call': self.tools_call,
-            'resources/list': lambda p: {'resources': self.source.resources()},
+            'resources/list': self.resources_list,
             'resources/templates/list': lambda p: {'resourceTemplates': self.source.templates()},
             'resources/read': self.resources_read,
         }
+
+    def instructions(self):
+        tools = ('The tools: %s, then %s (the ops for a task, best first), %s (one op\'s args and errors; no op: '
+                 'every op) and %s (run any op by name with its args), which reach every op.'
+                 % ('the discovery ops' if self.profile == 'core' else 'one per op', meta.FIND, meta.DESCRIBE,
+                    meta.DO))
+        return '\n'.join((
+            'rtl8814au: the control API of the RTL8814AU Wi-Fi driver on this host. %s' % tools,
+            self.source.instructions(),
+            'Call options, the same on every op (for %s they go inside args): timeout_ms stops the op once it has '
+            'run this long (default %d ms on this server); dry_run=true makes a write answer what it would send '
+            '(would_send) and send nothing; allow=[its class] lets a disruptive, transmit or persistent op run '
+            '(without it the op is refused and nothing is sent).' % (meta.DO, self.timeout_ms),
+            'Every op answers the SDK envelope (JSON): when ok is false, error.code and error.hint say what '
+            'happened and what to do next.'))
 
     # methods
     def initialize(self, params):
@@ -193,26 +233,43 @@ class Server(object):
                 'capabilities': {'tools': {'listChanged': False},
                                  'resources': {'subscribe': False, 'listChanged': False}},
                 'serverInfo': {'name': 'rtl8814au', 'version': __version__},
-                'instructions': self.source.instructions()}
+                'instructions': self.instructions()}
 
     def tools_call(self, params):
         name, args = params.get('name'), params.get('arguments', {})
-        if not isinstance(name, str) or name not in self._names:
-            raise RpcError(INVALID_PARAMS, 'no tool %s; tools/list names them' % json.dumps(name),
+        if not isinstance(name, str) or (name not in self._direct and name not in meta.NAMES):
+            raise RpcError(INVALID_PARAMS, 'no tool %s in the %s profile; tools/list names them, and %s {"op": ..., '
+                           '"args": {...}} runs every op' % (json.dumps(name), self.profile, meta.DO),
                            {'name': name} if isinstance(name, str) else None)
         if args is None:
             args = {}
         if not isinstance(args, dict):
             raise RpcError(INVALID_PARAMS, 'params.arguments must be an object (the tool\'s input schema)')
-        args = dict(args)
-        args.setdefault('timeout_ms', self.timeout_ms)
-        env = export.dispatch(name, args, self.caller)
+        if name in meta.NAMES:
+            env = self.meta.call(name, args)
+        else:
+            args = dict(args)
+            args.setdefault('timeout_ms', self.timeout_ms)
+            env = export.dispatch(name, args, self.caller)
         return {'content': [{'type': 'text', 'text': json.dumps(env, sort_keys=True)}], 'isError': not env['ok']}
+
+    def _ops_doc(self):
+        return ops_text(self.caller.m, self.meta.names).encode('utf-8')
+
+    def resources_list(self, params):
+        data = self._ops_doc()
+        return {'resources': self.source.resources() + [
+            {'uri': OPS_URI, 'name': 'ops', 'title': 'rtl8814au ops', 'mimeType': MARKDOWN, 'size': len(data),
+             '_meta': {'version': _version(data)}}]}
 
     def resources_read(self, params):
         uri = params.get('uri')
         if not isinstance(uri, str):
             raise RpcError(INVALID_PARAMS, 'resources/read needs params.uri (text)')
+        if uri == OPS_URI:
+            data = self._ops_doc()
+            return {'contents': [{'uri': uri, 'mimeType': MARKDOWN, 'text': data.decode('utf-8'),
+                                  '_meta': {'version': _version(data)}}]}
         return {'contents': self.source.read(uri)}
 
     # JSON-RPC
@@ -285,14 +342,15 @@ class Server(object):
             sys.stdout = saved
 
 
-def run(caller, timeout_ms=DEFAULT_TIMEOUT_MS):
-    """Serve on this process's stdin and stdout. The protocol keeps file descriptor 1 to itself: anything else
-    that writes there (print, a C extension) goes to stderr."""
+def run(caller, timeout_ms=DEFAULT_TIMEOUT_MS, profile='core'):
+    """Serve PROFILE on this process's stdin and stdout. The protocol keeps file descriptor 1 to itself: anything
+    else that writes there (print, a C extension) goes to stderr."""
+    server = Server(caller, timeout_ms=timeout_ms, profile=profile)
     out = os.fdopen(os.dup(sys.stdout.fileno()), 'wb')
     sys.stdout.flush()
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
     try:
-        return Server(caller, timeout_ms=timeout_ms).serve(sys.stdin.buffer, out)
+        return server.serve(sys.stdin.buffer, out)
     except KeyboardInterrupt:
         return 0
     finally:

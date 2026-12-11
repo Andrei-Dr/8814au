@@ -7,11 +7,12 @@
   rtl8814au ops [--available] [--safety CLASS] [--timeout-ms N]
   rtl8814au describe <op>
   rtl8814au tools --format anthropic|openai|mcp [--safety CLASS]
-  rtl8814au mcp [--timeout-ms N]
+  rtl8814au mcp [--profile core|full] [--timeout-ms N]
   rtl8814au --version
 
-mcp serves the ops as an MCP server on stdin and stdout (mcp.py) until stdin ends. Otherwise stdout is always
-one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
+mcp serves the ops as an MCP server on stdin and stdout (mcp.py) until stdin ends: profile core (the default)
+lists the discovery ops plus find, describe and do, which reach every op; full lists one tool per op as well.
+Otherwise stdout is always one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
 error (the envelope says which); 2: usage (an error envelope with code invalid_argument).
 """
 import json
@@ -147,14 +148,16 @@ def main(argv=None, caller=None, stdout=None):
             _emit(out, tools)
             return 0
         if cmd == 'mcp':
-            timeout_ms, rest = DEFAULT_TIMEOUT_MS, argv[1:]
+            from . import mcp
+            timeout_ms, profile, rest = DEFAULT_TIMEOUT_MS, 'core', argv[1:]
             while rest:
                 if rest[0] == '--timeout-ms' and len(rest) > 1:
                     timeout_ms, rest = _timeout(rest[1]), rest[2:]
+                elif rest[0] == '--profile' and len(rest) > 1 and rest[1] in mcp.PROFILES:
+                    profile, rest = rest[1], rest[2:]
                 else:
-                    raise Usage('mcp takes [--timeout-ms N]')
-            from . import mcp
-            return mcp.run(caller, timeout_ms)
+                    raise Usage('mcp takes [--profile %s] [--timeout-ms N]' % '|'.join(mcp.PROFILES))
+            return mcp.run(caller, timeout_ms, profile)
         if cmd == 'ops':
             args, timeout_ms, rest = {}, DEFAULT_TIMEOUT_MS, argv[1:]
             while rest:

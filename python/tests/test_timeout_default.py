@@ -36,9 +36,19 @@ def test_every_layer_takes_the_one_default():
 
 
 def test_the_exported_tools_state_the_default_the_call_takes():
-    for t in export.tools(M, 'mcp'):
-        text = t['inputSchema']['properties']['timeout_ms']['description']
-        assert text.endswith('Default %d.' % ops.DEFAULT_TIMEOUT_MS), text
+    for fmt in ('anthropic', 'openai'):
+        for t in export.tools(M, fmt):
+            schema = t['input_schema'] if fmt == 'anthropic' else t['function']['parameters']
+            text = schema['properties']['timeout_ms']['description']
+            assert text.endswith('Default %d.' % ops.DEFAULT_TIMEOUT_MS), text
+
+
+def test_the_mcp_server_states_the_default_in_its_instructions_not_its_tools():
+    from rtl8814au import mcp
+    s = mcp.Server(ops.Caller(M, ops.REGISTRY, fake.FakeTransport()), profile='full')
+    init = s.handle({'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}})
+    assert 'default %d ms' % ops.DEFAULT_TIMEOUT_MS in init['result']['instructions']
+    assert 'Default %d' % ops.DEFAULT_TIMEOUT_MS not in mcp.head_bytes(s.tools).decode()
 
 
 def test_the_docs_state_the_default():

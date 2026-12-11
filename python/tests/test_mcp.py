@@ -12,7 +12,7 @@ import sys
 import fake
 import pytest
 
-from rtl8814au import __version__, cli, export, mcp, ops
+from rtl8814au import __version__, cli, export, mcp, meta, ops
 from rtl8814au.manifest import load
 
 M = load()
@@ -21,7 +21,9 @@ SRC = os.path.join(ROOT, 'python', 'src')
 
 
 def server(w=None, **kw):
+    """A server of the full profile (one tool per op) unless KW names another: these tests call op tools."""
     t = fake.FakeTransport(w)
+    kw.setdefault('profile', 'full')
     return mcp.Server(ops.Caller(M, ops.REGISTRY, t), **kw), t
 
 
@@ -101,9 +103,10 @@ def test_ping_and_the_initialized_notification():
 
 # tools
 
-def test_tools_list_is_the_export_byte_for_byte():
+def test_the_full_tools_list_is_the_export_byte_for_byte_then_the_meta_tools():
     replies, t = session([INIT, req(1, 'tools/list')])
-    tools = replies[1]['result']['tools']
+    tools = replies[1]['result']['tools'][:-3]
+    assert replies[1]['result']['tools'][-3:] == meta.tools()
     assert tools == export.tools(M, 'mcp')
     assert json.dumps(tools, sort_keys=True) == json.dumps(export.tools(M, 'mcp'), sort_keys=True)
     out = io.StringIO()
@@ -130,11 +133,12 @@ def test_each_tool_carries_the_annotations_of_its_safety_class():
         assert all('annotations' not in json.dumps(t) for t in export.tools(M, fmt))
 
 
-def test_a_server_timeout_is_the_default_its_tools_state_and_its_calls_take():
+def test_a_server_timeout_is_the_default_its_instructions_state_and_its_calls_take():
     replies, _ = session([INIT, req(1, 'tools/list')], timeout_ms=45000)
-    for tool in replies[1]['result']['tools']:
-        assert tool['inputSchema']['properties']['timeout_ms']['description'].endswith('Default 45000.')
-    assert replies[1]['result']['tools'] == export.tools(M, 'mcp', timeout_ms=45000)
+    assert 'default 45000 ms' in replies[0]['result']['instructions']
+    for tool in replies[1]['result']['tools'][:-3]:  # no tool states it: the head stays byte-stable
+        assert tool['inputSchema']['properties']['timeout_ms']['description'] == export.MCP_TIMEOUT_TEXT
+    assert replies[1]['result']['tools'] == export.tools(M, 'mcp') + meta.tools()
     seen = []
 
     class Spy(ops.Caller):
@@ -208,7 +212,7 @@ def test_a_pending_op_has_no_tool():
 
 def test_an_op_the_host_refuses_answers_the_sdks_refusal():
     # the tool stays listed whatever this process may do; the SDK's own refusal comes back as the envelope
-    s = mcp.Server(ops.Caller(M, ops.REGISTRY, fake.FakeTransport(fake.world(caps=()))))
+    s = mcp.Server(ops.Caller(M, ops.REGISTRY, fake.FakeTransport(fake.world(caps=()))), profile='full')
     env = envelope(s.handle(call('rtl8814au_link_set_state', {'ifname': 'wlan0', 'up': False,
                                                               'allow': ['disruptive']})))
     assert env['ok'] is False and env['error']['code'] == 'permission'
@@ -224,7 +228,7 @@ def noisy(*a, **kw):
     os.write(1, b'stray bytes on fd 1\n')
     return real(*a, **kw)
 export.dispatch = noisy
-sys.exit(cli.main(['mcp']))
+sys.exit(cli.main(['mcp', '--profile', 'full']))
 '''
 
 
@@ -311,6 +315,8 @@ def docs():
 def test_the_docs_are_listed_in_order():
     replies, _ = session([INIT, req(1, 'resources/list')])
     got = replies[1]['result']['resources']
+    assert got[-1]['uri'] == mcp.OPS_URI  # the op list follows the docs
+    got = got[:-1]
     assert [(r['uri'], r['name']) for r in got] == [(u, u.rsplit('/', 1)[1]) for u, _ in docs()]
     for r, (_, path) in zip(got, docs()):
         with open(path, 'rb') as f:
@@ -393,7 +399,7 @@ def test_the_server_serves_whichever_source_it_is_given(tmp_path):
 
 # the command line and the process
 
-def test_the_mcp_subcommand_takes_only_a_timeout():
+def test_the_mcp_subcommand_refuses_a_bad_timeout_or_an_unknown_option():
     for argv in (['mcp', '--timeout-ms', '0'], ['mcp', '--timeout-ms', 'x'], ['mcp', '--safety', 'read'],
                  ['mcp', '--timeout-ms']):
         out = io.StringIO()
@@ -427,11 +433,12 @@ def test_the_server_process_over_stdio():
     lines = [INIT, {'jsonrpc': '2.0', 'method': 'notifications/initialized'}, req(1, 'tools/list'),
              req(2, 'resources/list'), req(3, 'resources/read', {'uri': 'rtl8814au://docs/AGENTS'}),
              call('rtl8814au_manifest_get', i=4), req(5, 'ping')]
-    p = spawn(['-m', 'rtl8814au', 'mcp', '--timeout-ms', '40000'], lines)
+    p = spawn(['-m', 'rtl8814au', 'mcp', '--profile', 'full', '--timeout-ms', '40000'], lines)
     assert p.returncode == 0, p.stderr
     replies = [json.loads(x) for x in p.stdout.splitlines()]
     assert [r['id'] for r in replies] == [0, 1, 2, 3, 4, 5]
-    assert replies[1]['result']['tools'] == export.tools(M, 'mcp', timeout_ms=40000)
+    assert replies[1]['result']['tools'] == export.tools(M, 'mcp') + meta.tools()
+    assert 'default 40000 ms' in replies[0]['result']['instructions']
     assert replies[2]['result']['resources'][0]['uri'] == 'rtl8814au://docs/AGENTS'
     with open(os.path.join(ROOT, 'AGENTS.md'), 'rb') as f:
         assert replies[3]['result']['contents'][0]['text'].encode() == f.read()
