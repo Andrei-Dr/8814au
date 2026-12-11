@@ -300,7 +300,7 @@
       "x-idempotent": false,
       "x-preconditions": [{"iface_type": "monitor", "fixed_by": "iface.set_type"}, {"link": "up", "fixed_by": "link.set_state"}],
       "x-requires": [{"iftype": "monitor"}],
-      "x-since": "1.1",
+      "x-since": "1.0",
       "x-previous": {"type": "null", "description": "an injection replaces no state: the interface keeps its channel, width and flags, so previous is null"},
       "x-conformance": "monitor_inject",
       "examples": [

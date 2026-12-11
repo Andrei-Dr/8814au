@@ -12,7 +12,7 @@ Parent skill: rtl8814au
 | Safety | transmit |
 | Privilege | CAP_NET_RAW |
 | Idempotent | no |
-| Since | 1.1 |
+| Since | 1.0 |
 | Conformance case | `monitor_inject` |
 | Python | `Monitor(ifname).inject(*, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |
 | Python, client | `client().monitor.inject(ifname, *, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |

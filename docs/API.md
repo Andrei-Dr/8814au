@@ -47,7 +47,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `params.read` | `client().params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
 | `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
 | `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
-| `monitor.inject` | `Monitor.inject` | transmit | CAP_NET_RAW | no | 1.1 | Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted. |
+| `monitor.inject` | `Monitor.inject` | transmit | CAP_NET_RAW | no | 1.0 | Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted. |
 | `monitor.capture` | pending | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
 | `link.set_state` | `Interface.link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
 | `iface.set_type` | `Interface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
@@ -1155,7 +1155,7 @@ Send frames out of a monitor interface: every one behind a radiotap header carry
 | Safety | transmit |
 | Privilege | CAP_NET_RAW |
 | Idempotent | no |
-| Since | 1.1 |
+| Since | 1.0 |
 | Conformance case | `monitor_inject` |
 | Python | `Monitor(ifname).inject(*, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |
 | Python, client | `client().monitor.inject(ifname, *, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |

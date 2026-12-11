@@ -113,8 +113,8 @@
       "version": "47ac21258ec73edd"
     },
     "references/op-monitor.inject.md": {
-      "updated_at": "2026-12-11T19:31:24Z",
-      "version": "c99e5befd91f3928"
+      "updated_at": "2026-12-11T21:51:52Z",
+      "version": "49eefc631ce8152b"
     },
     "references/op-monitor.profile.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -149,8 +149,8 @@
       "version": "3d494a7b13ecb736"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-11T19:23:00Z",
-      "version": "b7bc6ad82bcb4ae8"
+      "updated_at": "2026-12-11T21:51:52Z",
+      "version": "30ed9d15adee5ddf"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -398,5 +398,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "7032893230e66362"
+  "version": "11734f0e7e7e1fc2"
 }
