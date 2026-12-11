@@ -257,6 +257,9 @@ mutant311 "the core imports a third-party module" python/src/rtl8814au/ops.py \
 mutant311 "pyroute2 imported outside its socket modules" python/src/rtl8814au/ops.py \
 	's/^import time$/import time\nfrom pyroute2 import IPRoute/m' \
 	'imports pyroute2; only'
+mutant311 "a scoped module imported outside its files" python/src/rtl8814au/ops.py \
+	's/^import time$/import time\nimport subprocess/m' \
+	'imports subprocess; only mcp_relay.py may'
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'

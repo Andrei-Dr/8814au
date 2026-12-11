@@ -6,7 +6,8 @@
 The core is rtl8814au minus rtl8814au.conformance (the shipped conformance runner, whose readbacks keep their
 own stdlib sockets on purpose) and minus ext/. An AST scan (no import) of every core module: each absolute import names a
 module of tools/api-manifest/imports.json's stdlib list, the package itself, or pyroute2, and pyroute2 only from
-the files that list names (the transport's three socket modules), function-level imports included. ext/ holds
+the files that list names (the transport's three socket modules), and a scoped standard-library module only
+from the files its scoped entry names (subprocess: the relay alone starts a process), function-level imports included. ext/ holds
 the optional adapters (scapy, dpkt): they may import their library, but they are not ops, so none of them may
 register an @op. Standard library only. It parses the SDK, whose floor is Python 3.11, so under an older Python
 (the GNU gate image has 3.9) it says it did not run instead of failing on syntax it cannot read.
@@ -71,6 +72,9 @@ def check(pkg_dir, policy):
                 if mod == 'pyroute2':
                     if rel not in policy['pyroute2_files']:
                         errs.append('%s:%d: imports pyroute2; only %s may' % (rel, ln, ', '.join(policy['pyroute2_files'])))
+                elif mod in policy.get('scoped', {}):
+                    if rel not in policy['scoped'][mod]:
+                        errs.append('%s:%d: imports %s; only %s may' % (rel, ln, mod, ', '.join(policy['scoped'][mod])))
                 elif mod not in allowed:
                     errs.append('%s:%d: imports %s, which is not in the standard-library list of '
                                 'tools/api-manifest/imports.json' % (rel, ln, mod))
