@@ -14,6 +14,8 @@
 int shim_lock_errors;
 struct shim_verdict shim_verdicts[16];
 int shim_verdict_n;
+void (*enter_hook)(void);
+_lock *enter_hook_at;
 void rtw_cfg80211_mgmt_tx_verdict(struct wireless_dev *wdev, u64 cookie, const u8 *buf, size_t len, bool ack, gfp_t gfp)
 {
 	(void)wdev; (void)buf;
@@ -90,6 +92,8 @@ u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr) { return _FALSE; }
 #define POOL 5
 
 static _adapter ad;
+static struct wiphy wiphy_world;
+static struct wireless_dev wdev_world = { &wiphy_world };
 static struct sta_info pool[POOL];
 static struct sta_priv *sp = &ad.stapriv;
 
@@ -201,6 +205,51 @@ u16 rtw_aid_alloc(_adapter *adapter, struct sta_info *sta)
 	return 0;
 }
 
+/*
+ * The rest of an external authentication: what
+ * rtw_cfg80211_external_auth_status() calls besides the table and the
+ * verdict — the power and management-frame-transmit steps of the send, the
+ * PMKID store, and what the join side stores. Recorders; a case reads what
+ * they saw.
+ */
+static struct {
+	int ps_deny, ps_deny_cancel, scan_deny, scan_abort;
+	int tx, pmksa, assoc_when_done, fail_when_done;
+	u8 tx_ret;
+	u32 tx_len;
+	u8 tx_frame[128];
+	u8 tx_ch, no_cck, flags;
+	int wait_ack;
+	u8 pmksa_bssid[ETH_ALEN], pmksa_pmkid[PMKID_LEN];
+	u16 fail_status;
+} ext;
+
+u8 shim_pwr_wakeup_ret = _SUCCESS;
+
+void rtw_ps_deny(_adapter *padapter, int reason) { ext.ps_deny++; }
+void rtw_ps_deny_cancel(_adapter *padapter, int reason) { ext.ps_deny_cancel++; }
+void rtw_mi_set_scan_deny(_adapter *adapter, u32 ms) { ext.scan_deny++; }
+void rtw_mi_scan_abort(_adapter *adapter, bool bwait) { ext.scan_abort++; }
+u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 flags)
+{
+	ext.tx++;
+	ext.tx_ch = tx_ch;
+	ext.no_cck = no_cck;
+	ext.wait_ack = wait_ack;
+	ext.flags = flags;
+	ext.tx_len = len <= sizeof(ext.tx_frame) ? len : sizeof(ext.tx_frame);
+	memcpy(ext.tx_frame, buf, ext.tx_len);
+	return ext.tx_ret;
+}
+void _rtw_set_pmksa(struct net_device *ndev, u8 *bssid, u8 *pmkid)
+{
+	ext.pmksa++;
+	memcpy(ext.pmksa_bssid, bssid, ETH_ALEN);
+	memcpy(ext.pmksa_pmkid, pmkid, PMKID_LEN);
+}
+void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter) { ext.assoc_when_done++; }
+void rtw_cfg80211_sae_fail_when_done(_adapter *padapter, u16 status) { ext.fail_when_done++; ext.fail_status = status; }
+
 static void world(void)
 {
 	int i;
@@ -217,6 +266,18 @@ static void world(void)
 	memcpy(ad.mlmeextpriv.mlmext_info.network.Ssid.Ssid, "bss", 3);
 	ad.mlmeextpriv.mlmext_info.network.Ssid.SsidLength = 3;
 	memset(&out, 0, sizeof(out));
+	memset(&ext, 0, sizeof(ext));
+	ext.tx_ret = _SUCCESS;
+	shim_pwr_wakeup_ret = _SUCCESS;
+	enter_hook = NULL;
+	enter_hook_at = NULL;
+	shim_verdict_n = 0;
+	{
+		static struct net_device ndev_world = { &ad };
+
+		ad.pnetdev = &ndev_world;
+	}
+	ad.rtw_wdev = &wdev_world;
 	sp->padapter = &ad;
 	for (i = 0; i < NUM_STA; i++)
 		_rtw_init_listhead(&sp->sta_hash[i]);
@@ -413,6 +474,38 @@ static int hold_sae_confirm(const u8 *ra)
 	f[24] = WLAN_AUTH_SAE;
 	f[26] = 2;
 	return rtw_sae_preprocess(&ad, f, sizeof(f), _TRUE, 0x5eed);
+}
+
+/* the status of an external authentication, as nl80211 hands it up */
+static void ext_auth_status(const u8 *bssid, u16 status)
+{
+	struct rtw_external_auth_params p;
+	struct net_device ndev = { &ad };
+
+	memset(&p, 0, sizeof(p));
+	p.action = EXTERNAL_AUTH_START;
+	memcpy(p.bssid, bssid, ETH_ALEN);
+	p.ssid.ssid_len = 3;
+	memcpy(p.ssid.ssid, "bss", 3);
+	p.key_mgmt_suite = 0x000fac6;
+	p.status = status;
+	rtw_cfg80211_external_auth_status(NULL, &ndev, &p);
+}
+
+/* the same status through the private command: the fields as bytes, with a PMKID */
+static void ext_auth_status_cmd(const u8 *bssid, u16 status)
+{
+	u8 c[RTW_EXT_AUTH_STATUS_CMD_LEN] = { 0 };
+
+	c[3] = EXTERNAL_AUTH_START;
+	memcpy(c + 4, bssid, ETH_ALEN);
+	memcpy(c + 10, "bss", 3);
+	c[49] = 3;					/* the SSID's length, big endian at 42 */
+	c[59] = 0x0f; c[60] = 0xac; c[61] = 0x06;	/* the SAE suite, big endian at 58 */
+	c[62] = status >> 8;
+	c[63] = status & 0xff;
+	memset(c + 64, 0xa5, PMKID_LEN);
+	rtw_set_external_auth_status(&ad, c, sizeof(c));
 }
 
 struct snap {
@@ -818,6 +911,262 @@ static void test_confirm_for_a_station_that_left(void)
 	CHECK(shim_lock_errors == 0, "%d lock errors", shim_lock_errors);
 }
 
+/* the station leaves, others come until one of them has its entry, and that
+   station's exchange holds a Confirm in it */
+static void station_leaves_and_another_holds_in_its_entry(void)
+{
+	u8 other[ETH_ALEN] = { 0x02, 0, 0, 0, 0x03, 0 };
+
+	station_leaves();
+	for (; other[5] < 2 * POOL && !rtw_sta_session_live(leaving_entry->session); other[5]++) {
+		rx_auth(other, WLAN_AUTH_SAE, 1);
+		if (!rtw_get_stainfo(sp, other)) {
+			/* the pool keeps its last free entry: the first of the others leaves, and this one has the entry */
+			u8 first[ETH_ALEN] = { 0x02, 0, 0, 0, 0x03, 0 };
+
+			rtw_free_stainfo(&ad, rtw_get_stainfo(sp, first));
+			rx_auth(other, WLAN_AUTH_SAE, 1);
+		}
+	}
+	if (rtw_sta_session_live(leaving_entry->session))
+		hold_sae_confirm(leaving_entry->cmn.mac_addr);
+}
+
+/*
+ * The status of an external authentication, on an AP. The answer moves the
+ * entry it answers and releases the Confirm that exchange holds: the held
+ * frame is the token of the exchange, so a status with none held changes
+ * nothing, and a failure releases the held frame with a negative TX status
+ * instead of holding it until the entry ends — hostapd waits on that
+ * verdict, and nothing but the entry's free took it out.
+ */
+static void test_ext_auth_status_ap(void)
+{
+	u8 none[ETH_ALEN] = { 0x02, 0, 0, 0, 0x09, 0 };
+	u8 mac[ETH_ALEN] = { 0x02, 0, 0, 0, 0x05, 0x11 };
+	struct sta_info *s;
+	struct snap before;
+
+	world();
+	ad.wdev_data.report_mgmt = 1u << (IEEE80211_STYPE_AUTH >> 4);
+	ad.mlmeextpriv.cur_channel = 36;
+	memcpy(ad.mlmeextpriv.mlmext_info.network.MacAddress, AP, ETH_ALEN);
+
+	/* no entry for the address: nothing happens at all */
+	ext_auth_status(none, WLAN_STATUS_SUCCESS);
+	CHECK(ext.tx == 0 && shim_verdict_n == 0 && ext.pmksa == 0 && ext.assoc_when_done == 0,
+	      "a status for an unknown address moved something");
+
+	/* success with its Confirm held: the entry is authenticated, its frame goes
+	   out once, its TX status comes back positive */
+	rx_auth(mac, WLAN_AUTH_SAE, 1);
+	s = rtw_get_stainfo(sp, mac);
+	CHECK(s && hold_sae_confirm(mac) == 2 && s->pauth_frame, "the Confirm not held");
+	shim_verdict_n = 0;
+	ext_auth_status(mac, WLAN_STATUS_SUCCESS);
+	CHECK(s->state & WIFI_FW_AUTH_SUCCESS, "success did not authenticate the entry");
+	CHECK(!(s->state & WIFI_FW_AUTH_NULL), "success left the entry in AUTH_NULL");
+	CHECK(s->authalg == WLAN_AUTH_SAE, "success did not name SAE on the entry");
+	CHECK(s->expire_to == ASSOC_TO, "success did not give the entry its association timeout");
+	CHECK(s->pauth_frame == NULL && s->auth_len == 0, "success kept the Confirm");
+	CHECK(ext.tx == 1 && ext.tx_ch == 36 && ext.no_cck == 1 && ext.wait_ack == 0 && ext.flags == RTW_CMDF_DIRECTLY,
+	      "the Confirm not sent once, as a management frame on the operating channel");
+	CHECK(ext.ps_deny == 1 && ext.ps_deny_cancel == 1 && ext.scan_deny == 1 && ext.scan_abort == 1,
+	      "the power and scan steps around the send");
+	CHECK(shim_verdict_n == 1 && shim_verdicts[0].cookie == 0x5eed && shim_verdicts[0].ack,
+	      "the Confirm's TX status not reported positive once");
+	CHECK(ext.pmksa == 0, "nl80211 sent no PMKID and one was stored");
+	CHECK(live == 0, "%ld allocations held after the Confirm was sent", live);
+	ext_auth_status(mac, WLAN_STATUS_SUCCESS);
+	CHECK(ext.tx == 1 && shim_verdict_n == 1, "a second success without a token sent again");
+
+	/* failure: the held Confirm goes with a negative verdict, the entry does not move;
+	   the command's route carries a PMKID, and a failure stores none of it */
+	mac[5] = 0x12;
+	rx_auth(mac, WLAN_AUTH_SAE, 1);
+	s = rtw_get_stainfo(sp, mac);
+	CHECK(hold_sae_confirm(mac) == 2, "the Confirm of the failing exchange not held");
+	before = snap(s);
+	shim_verdict_n = 0;
+	ext.tx = ext.pmksa = 0;
+	ext_auth_status_cmd(mac, WLAN_STATUS_UNSPECIFIED_FAILURE);
+	CHECK(same(before, snap(s)), "a failure moved the entry");
+	CHECK(s->pauth_frame == NULL && live == 0, "a failure kept the Confirm");
+	CHECK(shim_verdict_n == 1 && shim_verdicts[0].cookie == 0x5eed && !shim_verdicts[0].ack,
+	      "a failure did not release the Confirm with a negative TX status");
+	CHECK(ext.tx == 0 && ext.pmksa == 0, "a failure sent a held Confirm or stored the command's PMKID");
+	/* failure with none held: nothing at all */
+	ext_auth_status(mac, WLAN_STATUS_UNSPECIFIED_FAILURE);
+	CHECK(shim_verdict_n == 1 && live == 0, "a failure without a token released something twice");
+
+	/* a send that fails: the entry moved, the frame is gone, the verdict says not sent */
+	mac[5] = 0x13;
+	rx_auth(mac, WLAN_AUTH_SAE, 1);
+	s = rtw_get_stainfo(sp, mac);
+	hold_sae_confirm(mac);
+	shim_verdict_n = 0;
+	ext.tx = 0;
+	ext.tx_ret = _FAIL;
+	ext_auth_status(mac, WLAN_STATUS_SUCCESS);
+	CHECK(s->state & WIFI_FW_AUTH_SUCCESS, "a failed send undid the authentication");
+	CHECK(ext.tx == 1 && shim_verdict_n == 1 && !shim_verdicts[0].ack && live == 0,
+	      "a failed send kept the frame or reported it sent");
+	/* the radio asleep: nothing sent, the same release (the first exchange's
+	   entry, its exchange over and its frame gone) */
+	mac[5] = 0x11;
+	rx_auth(mac, WLAN_AUTH_SAE, 1);
+	s = rtw_get_stainfo(sp, mac);
+	hold_sae_confirm(mac);
+	shim_verdict_n = 0;
+	ext.tx = 0;
+	ext.tx_ret = _SUCCESS;
+	shim_pwr_wakeup_ret = _FAIL;
+	ext_auth_status(mac, WLAN_STATUS_SUCCESS);
+	CHECK(ext.tx == 0 && shim_verdict_n == 1 && !shim_verdicts[0].ack && live == 0,
+	      "a held Confirm on an asleep radio not released with a negative verdict");
+
+	/* the private command's route, on the entry of the failed exchange: the same
+	   status, its fields as bytes, with a PMKID */
+	mac[5] = 0x12;
+	rx_auth(mac, WLAN_AUTH_SAE, 1);
+	s = rtw_get_stainfo(sp, mac);
+	hold_sae_confirm(mac);
+	shim_verdict_n = 0;
+	ext.tx = ext.pmksa = 0;
+	shim_pwr_wakeup_ret = _SUCCESS;
+	ext_auth_status_cmd(mac, WLAN_STATUS_SUCCESS);
+	CHECK(s->state & WIFI_FW_AUTH_SUCCESS && s->authalg == WLAN_AUTH_SAE && ext.tx == 1 &&
+	      shim_verdict_n == 1 && shim_verdicts[0].ack, "the command's success did not run the exchange's end");
+	CHECK(ext.pmksa == 1 && !memcmp(ext.pmksa_bssid, mac, ETH_ALEN) && ext.pmksa_pmkid[0] == 0xa5,
+	      "the command's PMKID not stored for the station");
+	table_ok("external authentication statuses");
+}
+
+/*
+ * A status that comes late, when the exchange it answers is over: the
+ * entry — this address's, maybe the same one — belongs to a new exchange
+ * and holds no token for the old one, so nothing moves. And the race at
+ * the lookup: the entry freed and handed to another station, its own
+ * exchange already holding a Confirm in it, while the status holds the
+ * looked-up address but not yet the lock — that Confirm belongs to the new
+ * holder, not to this status. The session checked at the lock is what
+ * tells them apart.
+ */
+static void test_ext_auth_status_stale(void)
+{
+	u8 mac[ETH_ALEN] = { 0x02, 0, 0, 0, 0x05, 0x21 };
+	struct sta_info *s;
+	struct snap before;
+
+	world();
+	ad.wdev_data.report_mgmt = 1u << (IEEE80211_STYPE_AUTH >> 4);
+	ad.mlmeextpriv.cur_channel = 36;
+	memcpy(ad.mlmeextpriv.mlmext_info.network.MacAddress, AP, ETH_ALEN);
+
+	rx_auth(mac, WLAN_AUTH_SAE, 1);
+	s = rtw_get_stainfo(sp, mac);
+	hold_sae_confirm(mac);
+	shim_verdict_n = 0;
+	rtw_free_stainfo(&ad, s);	/* the free released the Confirm, negatively */
+	CHECK(shim_verdict_n == 1 && !shim_verdicts[0].ack, "the free's own verdict");
+	rx_auth(mac, WLAN_AUTH_SAE, 1);
+	s = rtw_get_stainfo(sp, mac);
+	CHECK(s, "the station did not come back");
+	before = snap(s);
+	shim_verdict_n = 0;
+	ext_auth_status(mac, WLAN_STATUS_SUCCESS);
+	CHECK(same(before, snap(s)) && !(s->state & WIFI_FW_AUTH_SUCCESS),
+	      "a late status of an ended exchange authenticated the new entry");
+	CHECK(ext.tx == 0 && ext.pmksa == 0 && shim_verdict_n == 0 && ext.assoc_when_done == 0,
+	      "a late status of an ended exchange sent something");
+	/* the same through the private command: with a PMKID with it, still nothing moves */
+	ext_auth_status_cmd(mac, WLAN_STATUS_SUCCESS);
+	CHECK(same(before, snap(s)) && ext.tx == 0 && ext.pmksa == 0 && shim_verdict_n == 0,
+	      "a late status through the command moved something");
+	/* the new exchange ends on its own status: its token is there */
+	hold_sae_confirm(mac);
+	ext_auth_status_cmd(mac, WLAN_STATUS_SUCCESS);
+	CHECK(s->state & WIFI_FW_AUTH_SUCCESS && ext.tx == 1 && ext.pmksa == 1 &&
+	      shim_verdict_n == 1 && shim_verdicts[0].ack,
+	      "the new exchange's own status refused its own token");
+
+	/* the entry the lookup found changes hands, holding, between the lookup
+	   and the lock: the new holder's Confirm is not this status's to release */
+	mac[5] = 0x22;
+	rx_auth(mac, WLAN_AUTH_SAE, 1);
+	s = rtw_get_stainfo(sp, mac);
+	hold_sae_confirm(mac);
+	leaving_mac = mac;
+	leaving_entry = s;
+	shim_verdict_n = 0;
+	ext.tx = ext.pmksa = 0;
+	enter_hook_at = &s->lock;
+	enter_hook = station_leaves_and_another_holds_in_its_entry;
+	ext_auth_status(mac, WLAN_STATUS_SUCCESS);
+	CHECK(enter_hook == NULL && enter_hook_at == NULL, "the entry did not change hands at the lock");
+	CHECK(rtw_sta_session_live(leaving_entry->session) &&
+	      memcmp(leaving_entry->cmn.mac_addr, mac, ETH_ALEN) && rtw_get_stainfo(sp, mac) == NULL,
+	      "the entry was not taken by another station");
+	CHECK(leaving_entry->pauth_frame, "the new holder's Confirm taken by the old station's status");
+	CHECK(!(leaving_entry->state & WIFI_FW_AUTH_SUCCESS) && ext.tx == 0 && ext.pmksa == 0,
+	      "the old station's status moved the new holder");
+	CHECK(shim_verdict_n == 1 && !shim_verdicts[0].ack, "the free's verdict besides the old status's");
+	/* the new holder's own status runs its exchange in that entry */
+	shim_verdict_n = 0;
+	ext_auth_status(leaving_entry->cmn.mac_addr, WLAN_STATUS_SUCCESS);
+	CHECK(leaving_entry->state & WIFI_FW_AUTH_SUCCESS && leaving_entry->pauth_frame == NULL &&
+	      ext.tx == 1 && shim_verdict_n == 1 && shim_verdicts[0].ack,
+	      "the new holder's own status refused its own token");
+	CHECK(live == 0, "%ld allocations held across the stale statuses", live);
+	table_ok("statuses for exchanges that are over");
+}
+
+/*
+ * The branch is the interface's mode, not the table's contents. Joined as
+ * a station, the BSS's own entry is in the table — and a status for that
+ * address is still the join's: it goes to the join side, it does not move
+ * the entry or send a held frame. (A re-SAE while joined, update_bmc_sta
+ * and all: the entry of the joined BSS exists the whole time.)
+ */
+static void test_ext_auth_status_sta(void)
+{
+	u8 other[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0xb2 };
+	struct sta_info *s;
+	struct snap before;
+
+	world();
+	ad.wdev_data.report_mgmt = 1u << (IEEE80211_STYPE_AUTH >> 4);
+	ad.mlmeextpriv.cur_channel = 36;
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
+	memcpy(ad.mlmeextpriv.mlmext_info.network.MacAddress, AP, ETH_ALEN);
+	s = rtw_alloc_stainfo(sp, AP);
+	CHECK(s, "no entry for the joined BSS");
+	s->state = WIFI_FW_ASSOC_SUCCESS | _FW_LINKED;
+	s->authalg = WLAN_AUTH_SAE;
+	before = snap(s);
+
+	ext_auth_status(AP, WLAN_STATUS_SUCCESS);
+	CHECK(same(before, snap(s)) && ext.tx == 0 && shim_verdict_n == 0,
+	      "in station mode the status took the AP branch");
+	CHECK(!memcmp(ad.securitypriv.extauth_bssid, AP, ETH_ALEN) &&
+	      ad.securitypriv.extauth_status == WLAN_STATUS_SUCCESS,
+	      "the success not stored for the join");
+	CHECK(ext.assoc_when_done == 1 && ext.fail_when_done == 1 && ext.fail_status == WLAN_STATUS_SUCCESS,
+	      "the join not asked what the status says");
+	/* a failure, stored and passed on the same way */
+	ext_auth_status(AP, WLAN_STATUS_UNSPECIFIED_FAILURE);
+	CHECK(ad.securitypriv.extauth_status == WLAN_STATUS_UNSPECIFIED_FAILURE &&
+	      ext.fail_when_done == 2 && ext.fail_status == WLAN_STATUS_UNSPECIFIED_FAILURE,
+	      "a failure not passed to the join");
+	/* another BSS's: dropped, the join's stores untouched */
+	memset(ad.securitypriv.extauth_bssid, 0, ETH_ALEN);
+	int awd = ext.assoc_when_done;
+	ext_auth_status(other, WLAN_STATUS_SUCCESS);
+	CHECK(memcmp(ad.securitypriv.extauth_bssid, other, ETH_ALEN) && ext.assoc_when_done == awd,
+	      "a status for another BSS taken");
+	table_ok("statuses in station mode");
+}
+
 /*
  * A station that asked for PMF but has no pairwise key yet (its handshake
  * did not finish): nothing protects its association, so it is a station
@@ -1059,6 +1408,9 @@ int main(void)
 	test_answer_names_the_exchange();
 	test_frames_go_with_the_entry();
 	test_confirm_for_a_station_that_left();
+	test_ext_auth_status_ap();
+	test_ext_auth_status_stale();
+	test_ext_auth_status_sta();
 	test_refused_assoc_request();
 	test_new_station();
 	test_free_unlinks();

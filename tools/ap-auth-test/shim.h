@@ -112,7 +112,23 @@ static inline u32 _rtw_queue_empty(_queue *q) { return rtw_is_list_empty(&q->que
 
 /* locks: one thread; a lock taken twice or let go untaken is a test failure */
 extern int shim_lock_errors;
-#define _enter_critical_bh(l, i) do { if ((*(l))++) shim_lock_errors++; (void)(i); } while (0)
+/*
+ * What happens to the station while a caller of rtw_get_stainfo_session()
+ * is between its lookup and its entry into the critical section over the
+ * entry: run enter_hook once, at entering this lock, before taking it.
+ * Same one-shot discipline as alloc_hook.
+ */
+extern void (*enter_hook)(void);
+extern _lock *enter_hook_at;
+#define _enter_critical_bh(l, i) do { \
+	if (enter_hook_at && (l) == enter_hook_at) { \
+		void (*hook)(void) = enter_hook; \
+		enter_hook_at = NULL; \
+		enter_hook = NULL; \
+		if (hook) \
+			hook(); \
+	} \
+	if ((*(l))++) shim_lock_errors++; (void)(i); } while (0)
 #define _exit_critical_bh(l, i) do { if (!(*(l))--) shim_lock_errors++; (void)(i); } while (0)
 #define _rtw_spinlock_free(l) do { (void)(l); } while (0)
 
@@ -235,14 +251,22 @@ struct sta_priv {
 	struct sta_info *sta_aid[NUM_STA];
 };
 struct hw_xmit { int accnt; };
-struct security_priv { u32 dot11AuthAlgrthm, dot11PrivacyAlgrthm; };
-typedef struct { struct { u32 SsidLength; u8 Ssid[32]; } Ssid; } WLAN_BSSID_EX;
+struct security_priv {
+	u32 dot11AuthAlgrthm, dot11PrivacyAlgrthm;
+	/* what the join side of rtw_cfg80211_external_auth_status() stores */
+	u8 extauth_bssid[ETH_ALEN];
+	u16 extauth_status;
+	u8 extauth_asked;
+};
+typedef struct { u8 MacAddress[ETH_ALEN]; struct { u32 SsidLength; u8 Ssid[32]; } Ssid; } WLAN_BSSID_EX;
 struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; };
-struct mlme_ext_priv { struct mlme_ext_info mlmext_info; };
+struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; };
 struct mlme_priv { u32 fw_state; };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };
-struct wireless_dev { int unused; };
+struct wireless_dev { struct wiphy *wiphy; };
+struct wiphy { int unused; };
+struct net_device { void *padapter; };
 typedef struct _ADAPTER {
 	struct sta_priv stapriv;
 	struct security_priv securitypriv;
@@ -252,6 +276,8 @@ typedef struct _ADAPTER {
 	struct recv_priv recvpriv;
 	struct { u32 report_mgmt; } wdev_data;
 	struct wireless_dev *rtw_wdev;
+	struct net_device *pnetdev;
+	_lock security_key_mutex;
 } _adapter, *PADAPTER;
 struct rx_pkt_attrib {
 	u8 hdrlen, encrypt, key_index, iv_len, icv_len;
@@ -272,6 +298,10 @@ union recv_frame {
 };
 
 #define MLME_IS_ASOC(a) (((a)->mlmepriv.fw_state & WIFI_ASOC_STATE) != 0)
+#define MLME_IS_AP(a) (((a)->mlmepriv.fw_state & WIFI_AP_STATE) != 0)
+#define get_my_bssid(n) ((u8 *)(n)->MacAddress)
+#define rtw_netdev_priv(d) ((d)->padapter)
+#define adapter_to_wiphy(a) ((a)->rtw_wdev->wiphy)
 #define adapter_wdev_data(a) (&(a)->wdev_data)
 #define GET_CFG80211_REPORT_MGMT(w, t) (((w)->report_mgmt & (1u << ((t) >> 4))) > 0)
 #define GetPrivacy(f) (((f)[1] & 0x40) != 0)
@@ -385,5 +415,64 @@ struct shim_verdict { u64 cookie; u32 len; bool ack; gfp_t gfp; };
 extern struct shim_verdict shim_verdicts[16];
 extern int shim_verdict_n;
 void rtw_cfg80211_mgmt_tx_verdict(struct wireless_dev *wdev, u64 cookie, const u8 *buf, size_t len, bool ack, gfp_t gfp);
+
+/*
+ * rtw_cfg80211_external_auth_status() and rtw_set_external_auth_status():
+ * the status of an external authentication, from nl80211 or from the
+ * private command. The parameter struct and its constants, as the driver
+ * has them (checked by the Makefile); the byte order macros as
+ * osdep_service.h defines them; and the calls the two make, as recorders.
+ */
+#define WIFI_STATION_STATE 0x00000008
+#define WLAN_STATUS_SUCCESS 0
+#define WLAN_STATUS_UNSPECIFIED_FAILURE 1
+#define PMKID_LEN 16
+#define WLAN_SSID_MAXLEN 32
+#define PS_DENY_MGNT_TX 6
+#define RTW_CMDF_DIRECTLY 1
+#define RTW_GET_BE16(a) ((u16) (((a)[0] << 8) | (a)[1]))
+#define RTW_GET_BE32(a) ((((u32) (a)[0]) << 24) | (((u32) (a)[1]) << 16) | \
+			 (((u32) (a)[2]) << 8) | ((u32) (a)[3]))
+#define RTW_GET_BE64(a) ((((u64) (a)[0]) << 56) | (((u64) (a)[1]) << 48) | \
+			 (((u64) (a)[2]) << 40) | (((u64) (a)[3]) << 32) | \
+			 (((u64) (a)[4]) << 24) | (((u64) (a)[5]) << 16) | \
+			 (((u64) (a)[6]) << 8) | ((u64) (a)[7]))
+#define FUNC_NDEV_FMT "%s"
+#define FUNC_NDEV_ARG(n) ""
+
+struct cfg80211_ssid {
+	u8 ssid_len;
+	u8 ssid[WLAN_SSID_MAXLEN];
+};
+
+enum external_auth_action {
+	EXTERNAL_AUTH_START,
+	EXTERNAL_AUTH_ABORT,
+};
+
+struct rtw_external_auth_params {
+	enum external_auth_action action;
+	u8 bssid[ETH_ALEN]__attribute__((aligned(2)));
+	struct cfg80211_ssid ssid;
+	unsigned int key_mgmt_suite;
+	u16 status;
+	u8 pmkid[PMKID_LEN];
+	bool has_pmkid;
+};
+
+void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *dev,
+	struct rtw_external_auth_params *params);
+void rtw_set_external_auth_status(_adapter *padapter, const void *data, int len);
+void rtw_ps_deny(_adapter *padapter, int reason);
+void rtw_ps_deny_cancel(_adapter *padapter, int reason);
+/* what rtw_pwr_wakeup() answers: _SUCCESS unless a case says otherwise */
+extern u8 shim_pwr_wakeup_ret;
+#define rtw_pwr_wakeup(a) (shim_pwr_wakeup_ret)
+void rtw_mi_set_scan_deny(_adapter *adapter, u32 ms);
+void rtw_mi_scan_abort(_adapter *adapter, bool bwait);
+u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 flags);
+void _rtw_set_pmksa(struct net_device *ndev, u8 *bssid, u8 *pmkid);
+void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter);
+void rtw_cfg80211_sae_fail_when_done(_adapter *padapter, u16 status);
 
 #endif /* __AP_AUTH_SHIM_H__ */

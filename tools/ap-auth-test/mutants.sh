@@ -12,6 +12,7 @@ set -u
 cd "$(dirname "$0")" || exit 2
 inc=$(cd "${INC:-../../include}" && pwd) || exit 2
 core=${CORE:-../../core}
+osdep=${OSDEP:-../../os_dep/linux}
 tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
@@ -19,12 +20,13 @@ trap 'exit 130' HUP INT TERM
 fail=0 total=0
 
 scratch() {
-	rm -rf "$tmp" && mkdir -p "$tmp/core" || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" || exit 2
 	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$tmp/core"/ || exit 2
+	cp "$osdep"/ioctl_cfg80211.c "$tmp/os_dep"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
-	make -s -C "$tmp" CORE=core INC="$inc" WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
+	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
 	"$tmp/ap_auth_test" >"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
@@ -41,9 +43,13 @@ mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
 	scratch
-	perl -0pi -e "$subst" "$tmp/core/$file"
-	if cmp -s "$core/$file" "$tmp/core/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
+	rel=$file
+	case $file in */*) ;; *) rel=core/$file ;; esac
+	orig=$rel
+	case $file in os_dep/*) orig=$osdep/${file#os_dep/} ;; esac
+	perl -0pi -e "$subst" "$tmp/$rel"
+	if cmp -s "$orig" "$tmp/$rel"; then
+		echo "STALE    $name: the pattern does not match $rel"
 		fail=$((fail + 1))
 		return
 	fi
@@ -117,6 +123,24 @@ mutant "the copy of a Confirm for a station that left not freed" $M \
 	's/(\t\t\t\t_exit_critical_bh\(&psta->lock, &irqL\);\n)\t\t\t\tif \(held\)\n\t\t\t\t\trtw_mfree\(held, len\);\n/$1/'
 mutant "free leaves the kept association request" $S \
 	's/\tif \(psta->passoc_req\) \{\n\t\trtw_mfree\(psta->passoc_req, psta->assoc_req_len\);\n/\tif (0) {\n\t\trtw_mfree(psta->passoc_req, psta->assoc_req_len);\n/'
+
+# The status of an external authentication: the branch is the mode, the held Confirm is the token,
+# a failure releases it, and the private command reads the same fields.
+X=os_dep/ioctl_cfg80211.c
+mutant "the branch of an external auth status followed the table, not the mode" $X \
+	's/if \(MLME_IS_AP\(padapter\)\) \{\n\t\tstruct mlme_ext_priv \*pmlmeext/if (rtw_get_stainfo(pstapriv, params->bssid) \&\& params->status == WLAN_STATUS_SUCCESS) {\n\t\tstruct mlme_ext_priv *pmlmeext/'
+mutant "a status moved the entry without the Confirm of its exchange" $X \
+	's/if \(buf && \(params->status == WLAN_STATUS_SUCCESS\)\) \{/if (params->status == WLAN_STATUS_SUCCESS) {/'
+mutant "the session at the Confirm's release not checked against the lookup's" $X \
+	's/rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)/1/'
+mutant "a failure held the Confirm until the entry ended" $X \
+	's/if \(!buf\) \{\n\t\t\tRTW_INFO\("SAE: status %u for "MAC_FMT", no Confirm/if (!buf || params->status != WLAN_STATUS_SUCCESS) {\n\t\t\tRTW_INFO("SAE: status %u for "MAC_FMT", no Confirm/'
+mutant "the release of a held Confirm always said sent" $X \
+	's/padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL/padapter->rtw_wdev, cookie, buf, len, true, GFP_KERNEL/'
+mutant "the PMKID of a status stored without the token" $X \
+	's/if \(\(params->status == WLAN_STATUS_SUCCESS\) && params->has_pmkid\)/if (params->has_pmkid)/'
+mutant "the private command read the status from the wrong field" $M \
+	's/params\.status = RTW_GET_BE16\(\(u8 \*\)data \+ 62\);/params.status = RTW_GET_BE16((u8 *)data + 60);/'
 
 mutant "an SA Query request answered whoever sent it" $M \
 	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (1)\n\t\t\tissue_action_SA_Query/'
