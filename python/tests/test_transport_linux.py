@@ -189,15 +189,30 @@ def patch_packet(monkeypatch, fake):
 INJECT_BUF = b'\0\0\x08\0\0\0\0\0' + b'f' * 24     # an empty radiotap header and a 24-byte frame
 
 
+def _again():
+    return BlockingIOError(errno.EAGAIN, os.strerror(errno.EAGAIN))
+
+
 def test_the_inject_socket_is_made_nonblocking_before_anything_can_block(monkeypatch):
     # a monitor interface with its qdisc can block a blocking send in the kernel past the deadline: the
     # socket must answer EAGAIN instead, which the loop already waits out with poll(POLLOUT)
-    fake = FakePacket(errors=[BlockingIOError(errno.EAGAIN), BlockingIOError(errno.EAGAIN)])
+    fake = FakePacket(errors=[_again(), _again()])
     patch_packet(monkeypatch, fake)
     import time
     res = transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
     assert fake.events[0][0] == 'socket'
     assert fake.events[1] == ('setblocking', False)                  # right after creating it: never blocking
     assert fake.events.index(('setblocking', False)) < fake.events.index(('send', INJECT_BUF))
-    assert ('poll', 10.0) in fake.events                             # the full queue was waited out through poll
+    assert [e[1] for e in fake.events if e[0] == 'poll'] == pytest.approx([10.0, 10.0])   # waited out through poll
     assert res['sent'] == 1 and res['backpressure_waits'] == 2
+
+
+def test_the_inject_socket_receives_nothing(monkeypatch):
+    # a send-only packet socket uses protocol 0 (packet(7)): with ETH_P_ALL the kernel would copy every
+    # frame the monitor hears into a queue nobody reads for the whole call
+    fake = FakePacket()
+    patch_packet(monkeypatch, fake)
+    import time
+    transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
+    assert fake.events[0] == ('socket', FakePacket.AF_PACKET, FakePacket.SOCK_RAW, 0)
+    assert ('bind', ('wlan0', 0)) in fake.events
