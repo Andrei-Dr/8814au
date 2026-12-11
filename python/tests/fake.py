@@ -887,6 +887,13 @@ def with_bsses(w, ifname, bsses):
     return w
 
 
+def with_link_down(w, *names):
+    """W whose interfaces NAMES are down (rtnetlink)."""
+    for n in names:
+        w['ifaces'][n]['up'] = False
+    return w
+
+
 def with_live_gauges(w):
     """W whose adapter interface reports mon_fcsfail_if / mon_fcsfail_vif from the interfaces' state (the
     planned driver gauges), so a write is read back."""
