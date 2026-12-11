@@ -166,6 +166,9 @@ def main(argv=None, caller=None, stdout=None):
                                 '[--remote-python PATH]' % '|'.join(mcp.PROFILES))
             if remote is None and remote_python is not None:
                 raise Usage('mcp --remote-python needs --remote TARGET')
+            if remote is not None and remote.startswith('-'):
+                raise Usage('mcp --remote must not start with "-": ssh would read the target as an option of '
+                            'its own (an option like -oProxyCommand); give a ssh destination, user@host or host')
             if remote is not None:
                 from . import mcp_relay
                 return mcp_relay.run(remote, remote_python or mcp_relay.DEFAULT_REMOTE_PYTHON, profile,

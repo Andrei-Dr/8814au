@@ -14,7 +14,8 @@ run is the caller's call. The next client request starts a new child: the relay 
 initialize and notifications/initialized to it (swallowing the replayed initialize's answer, which the client
 already has), then forwards that request. A child that cannot start answers that request with the same error
 shape, "the radio host is unreachable". When the client's stdin closes, the child's stdin closes, the child is
-given 5 s to end, and it is terminated if it does not; whatever answers the child already produced are still
+given timeout_ms / 1000 + 5 s to end (the server's own bound on any op it may still be answering, with a 5 s
+floor), and it is terminated if it does not; whatever answers the child already produced are still
 forwarded, every request still in flight gets its -32000 error, and the relay exits 0: a request the client
 sent never leaves this relay unanswered.
 
@@ -23,6 +24,7 @@ seam that lets the child be the same server, or a recorder, with no network. Sta
 """
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -33,15 +35,24 @@ COMMAND_ENV = 'RTL8814AU_RELAY_COMMAND'
 DEFAULT_REMOTE_PYTHON = 'python3'
 GONE = 'the radio host connection ended; the request may or may not have run'
 UNREACHABLE = 'the radio host is unreachable'
-CLOSE_WAIT_SECONDS = 5
+CLOSE_WAIT_SECONDS = 5  # the floor of the close grace, and what the shutdown of a relay without ops waits
+
+
+def close_grace(timeout_ms):
+    """The seconds _shutdown gives the child to end before it terminates it. The server bounds every op by
+    timeout_ms, so a request in flight when the client's stdin closes can still be answered within
+    timeout_ms / 1000 + CLOSE_WAIT_SECONDS; never less than CLOSE_WAIT_SECONDS."""
+    return max(CLOSE_WAIT_SECONDS, timeout_ms / 1000.0 + CLOSE_WAIT_SECONDS)
 
 
 def child_command(target, remote_python, profile, timeout_ms):
     """The child's command line: one ssh session running the server with the same options. --profile and
-    --timeout-ms pass through unchanged (their effective values, the defaults included)."""
+    --timeout-ms pass through unchanged (their effective values, the defaults included). ssh joins the remote
+    words into one string its shell parses, so every remote word is quoted: a path with a space or a shell
+    character reaches the server literally. The target is not quoted: ssh parses it itself."""
+    remote = [remote_python, '-m', 'rtl8814au', 'mcp', '--profile', profile, '--timeout-ms', str(timeout_ms)]
     return ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
-            target, remote_python, '-m', 'rtl8814au', 'mcp',
-            '--profile', profile, '--timeout-ms', str(timeout_ms)]
+            target] + [shlex.quote(word) for word in remote]
 
 
 def _request_ids(msg):
@@ -76,9 +87,10 @@ class Relay(object):
     The client loop runs in this thread; the child's stdout is read in another, so a slow call never blocks a
     client line."""
 
-    def __init__(self, command, out):
+    def __init__(self, command, out, grace_seconds=CLOSE_WAIT_SECONDS):
         self.command = list(command)
         self.out = out                    # the binary stream to the client (fd 1's copy, as in mcp.run)
+        self.grace = grace_seconds        # what _shutdown waits for the child, from run()'s timeout_ms
         self._out_lock = threading.Lock()
         self._lock = threading.Lock()     # guards: child, _inflight, _swallow, _replay, the two saved lines
         self.child = None
@@ -248,7 +260,7 @@ class Relay(object):
         except OSError:
             pass
         try:
-            child.wait(CLOSE_WAIT_SECONDS)
+            child.wait(self.grace)
         except subprocess.TimeoutExpired:
             child.terminate()
             try:
@@ -257,7 +269,7 @@ class Relay(object):
                 child.kill()
                 child.wait()
         if reader is not None and reader is not threading.current_thread():
-            reader.join(CLOSE_WAIT_SECONDS)  # the child is dead: its stdout is at EOF, the drain ends by itself
+            reader.join(self.grace)  # the child is dead: its stdout is at EOF, the drain ends by itself
         with self._lock:
             ids, self._inflight = self._inflight, []
             self._swallow = None
@@ -272,7 +284,7 @@ def run(target, remote_python=DEFAULT_REMOTE_PYTHON, profile='core', timeout_ms=
     out = os.fdopen(os.dup(sys.stdout.fileno()), 'wb')
     sys.stdout.flush()
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    relay = Relay(child_command(target, remote_python, profile, timeout_ms), out)
+    relay = Relay(child_command(target, remote_python, profile, timeout_ms), out, close_grace(timeout_ms))
     try:
         return relay.serve(sys.stdin.buffer)
     except KeyboardInterrupt:
