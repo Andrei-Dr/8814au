@@ -32,18 +32,21 @@ from rtl8814au import _schema, cli, export, ops
 from rtl8814au.manifest import load
 
 M = load()
-AGENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'AGENTS.md')
+REFS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'skills', 'rtl8814au', 'references')
 ROW = re.compile(r'^\| `(\w+)` \| [^|]* \| ([^|]*) \| (?:yes|no) \|$', re.M)
 
 
+def reference(name):
+    with open(os.path.join(REFS, name + '.md'), encoding='utf-8') as f:
+        return f.read()
+
+
 def contract():
-    """What the agent takes from AGENTS.md: the tool naming rule, the call options, and per code what to do."""
-    with open(AGENTS, encoding='utf-8') as f:
-        text = f.read()
-    assert 'named `rtl8814au_<op with dots as underscores>`' in text
-    harness = text[text.index('## Using it from an LLM harness'):]
-    harness = harness[:harness.index('\n## ')]
+    """What the agent takes from the skill: the tool naming rule, the call options, and per code what to do."""
+    harness = reference('llm-harness')
+    assert 'named `rtl8814au_<op with dots as underscores>`' in harness
     assert '`dry_run`' in harness and '`allow`' in harness and 'dispatch' in harness
+    text = reference('error-codes')
     block = text[text.index('<!-- errors:begin -->'):text.index('<!-- errors:end -->')]
     todo = dict((m.group(1), m.group(2).strip()) for m in ROW.finditer(block))
     assert set(todo) == set(M.catalog['x-error-codes'])

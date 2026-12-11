@@ -570,10 +570,13 @@ import rtl8814au
 print(rtl8814au.Interface("wlan1").info())
 ```
 
-- [AGENTS.md](AGENTS.md): the contract for LLM agents and scripts (discovery, errors, safety classes, who owns the
-  radio, tool export for LLM harnesses).
-- [docs/sdk/quickstart.md](docs/sdk/quickstart.md), [privileges.md](docs/sdk/privileges.md),
-  [monitor.md](docs/sdk/monitor.md): the guides.
+- [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md): the contract for scripts and LLM agents, a short entry
+  point and one reference per topic: [install](skills/rtl8814au/references/install.md),
+  [discovery](skills/rtl8814au/references/discovery.md), [error codes](skills/rtl8814au/references/error-codes.md),
+  [safety classes](skills/rtl8814au/references/safety.md), [who owns the radio](skills/rtl8814au/references/ownership.md),
+  [privileges](skills/rtl8814au/references/privileges.md), [monitor flags](skills/rtl8814au/references/monitor-flags.md),
+  [capturing frames](skills/rtl8814au/references/capturing-frames.md), [tool export for LLM harnesses](skills/rtl8814au/references/llm-harness.md)
+  and [the rest](skills/rtl8814au/references/index.md). [AGENTS.md](AGENTS.md) is its entry for coding agents.
 - [docs/API.md](docs/API.md): every operation, generated from the catalog `api/openrpc.json`.
 
 ---
@@ -939,7 +942,7 @@ KVM guests on mainline 6.18 and 7.3, and on x86 bare metal with Ubuntu 24.04's 6
   version 2; see [LICENSE](LICENSE). It is Realtek's driver, carried by
   [@morrownr](https://github.com/morrownr)'s [8814au](https://github.com/morrownr/8814au), with earlier fork work
   by [@joseguzman1337](https://github.com/joseguzman1337).
-- **The Python SDK** (`python/`, `api/`, `tools/api-manifest/`, AGENTS.md, docs/API.md and docs/sdk/) is
+- **The Python SDK** (`python/`, `api/`, `tools/api-manifest/`, `skills/rtl8814au/`, AGENTS.md and docs/API.md) is
   licensed under the MIT License, Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors; see
   [python/LICENSE](python/LICENSE).
 - **Except `api/vendor/`**: the nl80211 command and attribute names there are extracted from the kernel's

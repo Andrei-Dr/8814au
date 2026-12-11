@@ -19,7 +19,8 @@ pip install "git+https://github.com/Andrei-Dr/8814au.git"
 
 Pin a release with `@v<version>`; from a checkout, `pip install -e .` at the repository root. A source install
 works in pure Python everywhere; the optional compiled capture helper is built only when a C compiler is
-present. Release wheels and the other install forms are in the repository's `docs/sdk/quickstart.md`.
+present. Release wheels and the other install forms are in the repository's
+`skills/rtl8814au/references/install.md`.
 
 ## Use
 
@@ -43,8 +44,8 @@ python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"
 
 Start with `driver.identity`, `driver.doctor` and `ops.list`; branch on `error.code`; writes are idempotent and
 report `changed` and `previous`; disruptive ops need `--allow disruptive` (`allow=["disruptive"]`; on an object method `allow="disruptive"`). The
-repository's `AGENTS.md` is the full contract for scripts and LLM agents, `docs/API.md` the reference of every op,
-and `docs/sdk/` the guides.
+repository's skill, `skills/rtl8814au/SKILL.md` and its references, is the full contract for scripts and LLM
+agents (`AGENTS.md` points coding agents at it), and `docs/API.md` the reference of every op on one page.
 
 ## License
 

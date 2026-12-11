@@ -1,8 +1,68 @@
 {
   "files": {
+    "SKILL.md": {
+      "updated_at": "2026-12-11T02:56:32Z",
+      "version": "98037efdfcf4478a"
+    },
+    "references/capture-engine.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "ea89d1a05db6cd76"
+    },
+    "references/capturing-frames.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "3e091d5ed75f8d79"
+    },
+    "references/cli.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "00fc0be0f8ac1157"
+    },
+    "references/discovery.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "53a3e6dbfdc9e14d"
+    },
+    "references/envelope.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "e647ada9369cc58e"
+    },
+    "references/error-codes.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "4a6fabe940893bf7"
+    },
+    "references/examples-first-calls.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "dca29e7079a599a3"
+    },
+    "references/examples-monitor.md": {
+      "updated_at": "2026-12-11T03:09:57Z",
+      "version": "1ef51d98f27e71ca"
+    },
+    "references/idempotency.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "0937c69022374982"
+    },
     "references/index.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "48d0cd65d3f6b209"
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "bbda10be10de21a5"
+    },
+    "references/install.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "890718595acd2f5d"
+    },
+    "references/limits.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "af40332abc3f2735"
+    },
+    "references/llm-harness.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "9665260f2c580c44"
+    },
+    "references/monitor-flags.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "d80ab90aa0c67016"
+    },
+    "references/object-api.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "c509bae7826812ae"
     },
     "references/op-adapter.capabilities.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -25,7 +85,7 @@
       "version": "04b6914a2b281166"
     },
     "references/op-iface.add_monitor.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
+      "updated_at": "2026-12-11T03:09:57Z",
       "version": "1862ae386fd52b25"
     },
     "references/op-iface.del.md": {
@@ -99,6 +159,22 @@
     "references/op-reg.set.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "3d494a7b13ecb736"
+    },
+    "references/operations.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "0b3e47b671e9f9de"
+    },
+    "references/ownership.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "f78e90478057a197"
+    },
+    "references/privileges.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "fac24354544d3c49"
+    },
+    "references/safety.md": {
+      "updated_at": "2026-12-11T02:55:47Z",
+      "version": "28d3779f669152a3"
     },
     "references/schema-AdapterIdentity.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -330,5 +406,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "57f09cf5e5eb6cd1"
+  "version": "e2285be2aa905a6f"
 }

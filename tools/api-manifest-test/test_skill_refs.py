@@ -177,8 +177,6 @@ class Root(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root)
 
     def run_main(self, *args):
-        worked, docs.WORKED = docs.WORKED, ('iface.set_channel',)
-        self.addCleanup(setattr, docs, 'WORKED', worked)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             rc = docs.main(list(args) + ['--root', self.root])
         self.out = out.getvalue()

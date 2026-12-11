@@ -7,6 +7,27 @@ Every reference file of the rtl8814au skill, with its one-line description.
 
 Parent skill: rtl8814au
 
+## Topics
+
+- [capture-engine.md](capture-engine.md): Which code read and parsed captured frames (`capture_engine`, `c_extension`, `parser`), and when that matters.
+- [capturing-frames.md](capturing-frames.md): Reading frames with `monitor.sample`: what a frame and the capture report hold, and what the profile declares.
+- [cli.md](cli.md): `python -m rtl8814au`: running an op, its call options, the helper subcommands, output and exit codes.
+- [discovery.md](discovery.md): The first calls of a session, what each tells you, and how the module's `rtw_api` id decides what applies.
+- [envelope.md](envelope.md): The one JSON answer every op gives, success or error, and what each of its fields means.
+- [error-codes.md](error-codes.md): Every `error.code` the SDK returns, what it means, what to do about it, and whether a retry can succeed.
+- [examples-first-calls.md](examples-first-calls.md): The discovery calls of a session on the command line, with objects, and with envelopes.
+- [examples-monitor.md](examples-monitor.md): Putting an interface in monitor mode, choosing a channel from the adapter, sampling frames, and undoing it.
+- [idempotency.md](idempotency.md): Why repeating a write is safe, what `changed` and `previous` say, and what a dry run checks and returns.
+- [install.md](install.md): Installing the `rtl8814au` package in a virtual environment: the supported forms, and the compiled helper.
+- [limits.md](limits.md): What the SDK does not do in this release, and what to use instead.
+- [llm-harness.md](llm-harness.md): Exporting the ops as tool definitions, dispatching a model's tool calls, and the MCP server.
+- [monitor-flags.md](monitor-flags.md): Which monitor flags a build honors, accepts and ignores, refuses or cannot tell, and the fcsfail rules.
+- [object-api.md](object-api.md): Python objects instead of envelopes: which method runs which op, arguments, `Reply`, and the exception classes.
+- [operations.md](operations.md): Every op of the catalog in one table: its Python method, safety class, privilege, idempotency and summary.
+- [ownership.md](ownership.md): One controller per radio: when the SDK only observes, when it may write, and how many monitor vifs fit.
+- [privileges.md](privileges.md): The Linux capability each op needs, how to check it, and how to grant it narrowly.
+- [safety.md](safety.md): The five safety classes of an op, and the `--allow` a disruptive, transmit or persistent op needs to run.
+
 ## Ops
 
 - [op-adapter.capabilities.md](op-adapter.capabilities.md): What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.

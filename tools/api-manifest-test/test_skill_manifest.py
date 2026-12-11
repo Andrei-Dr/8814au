@@ -72,7 +72,7 @@ class ManifestWriteCheck(Root):
     def test_a_hand_edit_of_a_reference_moves_the_manifest(self):
         self.run_main('--write')
         with open(os.path.join(self.root, docs.SKILL_MD), 'w') as f:
-            f.write('---\nname: rtl8814au\n---\n')
+            f.write('---\nname: rtl8814au\n---\n\n## Rules\n\n1. Discover first.\n')
         self.assertEqual(self.run_main('--check'), 1)
         self.assertIn('manifest.json differs', self.out)
         self.assertEqual(self.run_main('--write'), 0)

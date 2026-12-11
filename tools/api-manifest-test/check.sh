@@ -24,15 +24,16 @@
 #   C9  the SDK's core imports the standard library and pyroute2 only, pyroute2
 #       from its three socket modules, and no adapter under ext/ is an @op
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
-#   C6  tools/api-manifest/docs.py --check: docs/API.md, the generated blocks of
-#       AGENTS.md and the skill's generated references (skills/rtl8814au/
-#       references: op-*.md, schema-*.md, index.md) equal what the catalog
-#       makes now, no other op-*.md or schema-*.md exists, every reference is a
-#       flat references/<name>.md, skills/rtl8814au/manifest.json lists every
-#       file of the skill with its content hash and nothing else lies there,
-#       and every op call written
-#       in AGENTS.md, README.md, python/README.md and docs/sdk/*.md names an op of
-#       the catalog with parameters its schemas accept
+#   C6  tools/api-manifest/docs.py --check: docs/API.md, the generated blocks
+#       (the op and error tables of the skill's references, AGENTS.md's rules
+#       block from SKILL.md) and the skill's generated references (skills/
+#       rtl8814au/references: op-*.md, schema-*.md, index.md) equal what the
+#       catalog makes now, no other op-*.md or schema-*.md exists, every
+#       reference is a flat references/<name>.md, skills/rtl8814au/manifest.json
+#       lists every file of the skill with its content hash and nothing else
+#       lies there, and every op call written in AGENTS.md, README.md,
+#       python/README.md and the skill's hand-written files names an op of the
+#       catalog with parameters its schemas accept
 #   C11 the object API (python/src/rtl8814au/_objects.py) is what
 #       tools/api-manifest/objgen.py generates from the catalog now, byte for
 #       byte: a hand edit, or a catalog change without objgen.py --write, fails;
@@ -52,6 +53,18 @@
 #   C13 every op of the catalog heads exactly one op reference of the skill
 #       (references/op-*.md: `# <op>` or `## <op>`), and every op-like heading
 #       there names an op of the catalog (tools/api-manifest/skill.py)
+#   C14 the skill's SKILL.md holds at most 2048 bytes and opens with frontmatter:
+#       name rtl8814au, a one-line description of at most 200 characters
+#   C15 every reference opens with its context header: H1, a one-line
+#       description, "Parent skill: rtl8814au" (after its comment lines)
+#   C16 SKILL.md names index and every hand-written reference, and only
+#       references that exist; index.md links every reference
+#   C17 every relative link in AGENTS.md, README.md, FAQ.md, python/README.md,
+#       docs/ and the skill resolves: the file exists, an anchor is a heading
+#       of its target (GitHub's slug) or an explicit id there
+#   C18 every op name in backticks in SKILL.md, the hand-written references and
+#       AGENTS.md is an op of the catalog or one api/pending.json lists
+#       (C14-C18: tools/api-manifest/skill.py, read from disk)
 #
 # Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
 # run it on scratch copies.
@@ -101,6 +114,9 @@ rule C5 $PYTHON -B -I $here/../api-manifest/conformance_cases.py $ROOT
 rule C7 $PYTHON -B -I $here/../api-manifest/leakscan.py --root $ROOT
 rule C12 $PYTHON -B -I $here/../api-manifest/skill.py --rule C12 --root $ROOT
 rule C13 $PYTHON -B -I $here/../api-manifest/skill.py --rule C13 --root $ROOT
+for r in C14 C15 C16 C17 C18; do
+	rule $r $PYTHON -B -I $here/../api-manifest/skill.py --rule $r --root $ROOT
+done
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 if [ -n "$notrun" ]; then
 	echo "api-manifest-test: the rules that ran pass; not run here:$notrun"

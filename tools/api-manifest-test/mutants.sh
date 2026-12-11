@@ -21,16 +21,16 @@ PYTHON=${PYTHON:-python3}
 fail=0 total=0
 
 mkdir -p "$tmp/tree/tools" || exit 2
-for d in core hal include os_dep platform api docs skills; do
+for d in core hal include os_dep platform api docs skills LICENSES; do
 	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
 done
 cp "$root/Makefile" "$tmp/tree/" || exit 2
 mkdir -p "$tmp/tree/python/tests" && cp -R "$root/python/src" "$tmp/tree/python/src" || exit 2
 cp -R "$root/python/tests/fixtures" "$tmp/tree/python/tests/fixtures" || exit 2
 cp "$root/python/tests/owed.json" "$tmp/tree/python/tests/owed.json" || exit 2
-cp "$root/python/README.md" "$tmp/tree/python/README.md" || exit 2
+cp "$root/python/README.md" "$root/python/LICENSE" "$tmp/tree/python/" || exit 2
 find "$tmp/tree/python" -name __pycache__ -type d -prune -exec rm -rf {} +
-for f in 8814au.conf AGENTS.md README.md; do
+for f in 8814au.conf AGENTS.md README.md FAQ.md LICENSE REUSE.toml; do
 	cp "$root/$f" "$tmp/tree/" || exit 2
 done
 for d in api-manifest api-manifest-test param-docs-test; do
@@ -258,44 +258,44 @@ mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 mutant "docs/API.md is edited by hand" docs/API.md \
 	's/^### iface\.info$/### iface.inf0/m' \
 	'drift: docs/API.md'
-mutant "the op table of AGENTS.md is edited by hand" AGENTS.md \
+mutant "the skill's op table is edited by hand" skills/rtl8814au/references/operations.md \
 	's/^\| `iface\.info` \| `Interface\.info` \| read \|/| `iface.info` | `Interface.info` | reversible |/m' \
-	'drift: AGENTS.md'
+	'drift: skills/rtl8814au/references/operations.md'
 mutant "an op's summary changes and the docs are not regenerated" api/openrpc.json \
 	's/"summary": "One interface: /"summary": "One network interface: /' \
 	'drift: docs/API.md'
-mutant "an error code's hint changes and AGENTS.md is not regenerated" api/openrpc.json \
+mutant "an error code's hint changes and the error table is not regenerated" api/openrpc.json \
 	's/("busy": \{"meaning": "[^"]*", "hint": ")The adapter is/${1}An adapter is/' \
-	'drift: AGENTS.md'
-mutant "a generated block loses its end marker" AGENTS.md \
+	'drift: skills/rtl8814au/references/error-codes.md'
+mutant "a generated block loses its end marker" skills/rtl8814au/references/error-codes.md \
 	's/^<!-- errors:end -->\n//m' \
 	'the block errors needs one'
-mutant "a guide calls an op with a parameter the catalog does not have" docs/sdk/quickstart.md \
+mutant "a guide calls an op with a parameter the catalog does not have" skills/rtl8814au/references/examples-monitor.md \
 	's/"iftype": "monitor"/"type": "monitor"/' \
 	'iface.set_type: unknown parameter type'
-mutant "a guide calls an object-API method objgen.py does not bind" docs/sdk/quickstart.md \
+mutant "a guide calls an object-API method objgen.py does not bind" skills/rtl8814au/references/examples-monitor.md \
 	's/\z/\n```python\nrtl8814au.Interface("wlan0").set_chan(5180)\n```\n/' \
 	'Interface has no method set_chan'
-mutant "a guide runs a disruptive object-API method without allow" docs/sdk/quickstart.md \
+mutant "a guide runs a disruptive object-API method without allow" skills/rtl8814au/references/examples-monitor.md \
 	's/\z/\n```python\nrtl8814au.Interface("wlan0").set_type("monitor")\n```\n/' \
 	"iface.set_type is disruptive: it needs allow='disruptive' (or dry_run=True)"
-mutant "a guide sets a parameter flag the op does not have" docs/sdk/quickstart.md \
+mutant "a guide sets a parameter flag the op does not have" skills/rtl8814au/references/examples-monitor.md \
 	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --frequency "\$F"\n\n$1/m' \
 	'iface.set_channel: unknown parameter frequency'
-mutant "a guide's Python call names a parameter the op does not have next to a variable" docs/sdk/quickstart.md \
+mutant "a guide's Python call names a parameter the op does not have next to a variable" skills/rtl8814au/references/examples-monitor.md \
 	's/^(## When something fails\n)/rtl8814au.call("iface.info", {"name": n})\n\n$1/m' \
 	'iface.info: unknown parameter name'
-mutant "a guide gives a parameter both as --args and as a flag" docs/sdk/quickstart.md \
+mutant "a guide gives a parameter both as --args and as a flag" skills/rtl8814au/references/examples-monitor.md \
 	's/^(## When something fails\n)/python -m rtl8814au iface.info --args \x27{"ifname": "wlan1"}\x27 --ifname wlan1\n\n$1/m' \
 	'iface.info: give the parameters either as --args JSON or as flags, not both'
-mutant "a guide gives a flag a value of the wrong type" docs/sdk/quickstart.md \
+mutant "a guide gives a flag a value of the wrong type" skills/rtl8814au/references/examples-monitor.md \
 	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq abc\n\n$1/m' \
 	"is not of type integer"
 mutant "the README's option table keeps a default the source no longer has" README.md \
 	's/^(\| `rtw_led_ctrl` \| )1 /${1}2 /m' \
 	"rtw_led_ctrl: the default column says '2"
-mutant "AGENTS.md names an op the catalog does not have" AGENTS.md \
-	's/^(## Idempotency and dry runs\n)/$1\npython -m rtl8814au iface.set_power_save --args \x27{"ifname": "wlan1"}\x27\n/m' \
+mutant "a reference runs an op the catalog does not have" skills/rtl8814au/references/idempotency.md \
+	's/^(## Dry runs\n)/$1\npython -m rtl8814au iface.set_power_save --args \x27{"ifname": "wlan1"}\x27\n/m' \
 	'iface.set_power_save is not an op of the catalog'
 mutant "a monitor-only op's refusal hint stops naming the op that fixes it" api/openrpc.json \
 	's/("x-error": \{"code": "wrong_state", "hint": "make it a monitor interface first with )iface\.set_type/${1}the type op/' \
@@ -431,6 +431,48 @@ mutant "a catalog summary changes, the ops references not regenerated" api/openr
 mutant "the references index loses a line" skills/rtl8814au/references/index.md \
 	's/\n- \[op-ops\.md\][^\n]*//' \
 	'drift: skills/rtl8814au/references/index.md differs from api/openrpc.json'
+mutant "AGENTS.md's rules block is edited by hand" AGENTS.md \
+	's/^(1\. Discover first)/$1 and last/m' \
+	'drift: AGENTS.md'
+mutant "SKILL.md's rules change and AGENTS.md is not regenerated" skills/rtl8814au/SKILL.md \
+	's/^(1\. Discover first)/$1 and last/m' \
+	'drift: AGENTS.md'
+mutant "AGENTS.md loses its rules block" AGENTS.md \
+	's/^<!-- rules:begin -->\n//m' \
+	'AGENTS.md: the block rules needs one'
+mutant "a hand-written reference changes, the manifest not regenerated" skills/rtl8814au/references/limits.md \
+	's/^(- Load or unload the module)/$1 yourself/m' \
+	'drift: skills/rtl8814au/manifest.json differs'
+
+# C14-C18: the skill's shape, read from disk
+mutant "SKILL.md grows over 2 KB" skills/rtl8814au/SKILL.md \
+	's/\z/"More detail.\n" x 40/e' \
+	'C14: skills/rtl8814au/SKILL.md: '
+mutant "SKILL.md's description grows over 200 characters" skills/rtl8814au/SKILL.md \
+	's/^(description: [^\n]*)/$1 . (" padding" x 30)/me' \
+	'characters, over 200'
+mutant "SKILL.md's frontmatter names another skill" skills/rtl8814au/SKILL.md \
+	's/^name: rtl8814au$/name: rtl8814/m' \
+	"C14: skills/rtl8814au/SKILL.md: frontmatter name 'rtl8814' is not the skill directory"
+mutant "a reference loses its parent line" skills/rtl8814au/references/limits.md \
+	's/^Parent skill: rtl8814au\n//m' \
+	'C15: skills/rtl8814au/references/limits.md: '
+mutant "SKILL.md stops naming a hand-written reference" skills/rtl8814au/SKILL.md \
+	's/^- `limits`[^\n]*\n//m' \
+	'C16: skills/rtl8814au/references/limits.md: SKILL.md does not name it'
+mutant "SKILL.md names a reference that does not exist" skills/rtl8814au/SKILL.md \
+	's/^(- `limits`)/- `gone`: x\n$1/m' \
+	'C16: skills/rtl8814au/SKILL.md: SKILL.md names gone, which is no reference'
+mutant "a reference links a file that does not exist" skills/rtl8814au/references/limits.md \
+	's/\(capturing-frames\.md\)/(capture-frames.md)/' \
+	'C17: skills/rtl8814au/references/limits.md: link capture-frames.md: no such file'
+mutant "README links an anchor that does not exist" README.md \
+	's/\]\(skills\/rtl8814au\/references\/install\.md\)/](skills\/rtl8814au\/references\/install.md#nowhere)/' \
+	'C17: README.md: link skills/rtl8814au/references/install.md#nowhere: no such anchor'
+mutant "a reference names an op the catalog does not have" skills/rtl8814au/references/limits.md \
+	's/^(- Scan, list stations)/- Use `iface.scan`.\n$1/m' \
+	'C18: skills/rtl8814au/references/limits.md: iface.scan is no op of api/openrpc.json'
+
 mutant_new "a reference is left in a subdirectory" skills/rtl8814au/references/ops/ops.md \
 	'# ops ops
 

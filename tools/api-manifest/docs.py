@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""Generate docs/API.md, the generated blocks of AGENTS.md and the skill's generated references from
-api/openrpc.json (standard library only).
+"""Generate docs/API.md, the skill's generated references and manifest, and the generated blocks of AGENTS.md
+and of the skill's references from api/openrpc.json and SKILL.md (standard library only).
 
-  docs.py --write [--root DIR]   write docs/API.md, every generated block of AGENTS.md and the generated
-                                 files of skills/rtl8814au/references (op-*.md, schema-*.md, index.md);
-                                 delete an op-*.md or schema-*.md that the catalog no longer makes
+  docs.py --write [--root DIR]   write docs/API.md, every generated block, the generated files of
+                                 skills/rtl8814au/references (op-*.md, schema-*.md, index.md) and
+                                 skills/rtl8814au/manifest.json; delete an op-*.md or schema-*.md that
+                                 the catalog no longer makes
   docs.py --check [--root DIR]   exit 1 and name each generated text that differs from
                                  what the catalog makes now, and each op-*.md or schema-*.md
                                  that it does not make (rule C6)
@@ -26,12 +27,14 @@ SHA-256 of its bytes) and updated_at, carried from the committed manifest while 
 so a check of an unchanged tree is deterministic; the skill's version hashes every path with its
 version. The MCP server serves exactly the files it lists. Any other file in the skill is an error.
 
-A generated block of AGENTS.md sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->`;
-the prose around the blocks is hand-written and never touched, but every op call
-written in it (a `python -m rtl8814au <op> --args '<json>'` line or an
-`rtl8814au.call("<op>", {...})`), in AGENTS.md, README.md, python/README.md and
-docs/sdk/*.md, must name an op of the catalog with parameters that its schemas
-accept; both modes fail on one that does not. The catalog is read
+A generated block sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->` (BLOCKS: the op
+table in references/operations.md, the error table in references/error-codes.md; AGENTS.md's
+rules block is the rules section of SKILL.md, one text in two places); the prose around the
+blocks is hand-written and never touched, but every op call written in it (a
+`python -m rtl8814au <op> --args '<json>'` line or an `rtl8814au.call("<op>", {...})`), in
+AGENTS.md, README.md, python/README.md and the skill's hand-written files (GUIDES), must name an
+op of the catalog with parameters that its schemas accept; both modes fail on one that does
+not. The catalog is read
 strictly: a method key, safety class, privilege, error name or $ref this generator does
 not know is an error, so a catalog change cannot reach the docs half-rendered.
 Every `pip install` of the package in those files must be one of the supported
@@ -78,9 +81,6 @@ PRIVILEGE = ('none', 'CAP_NET_ADMIN', 'CAP_NET_RAW', 'root')
 ERROR_KEYS = ('meaning', 'hint', 'retryable')
 NEEDS_ALLOW = ('disruptive', 'transmit', 'persistent')
 EXAMPLE_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', 'x-error'))
-# The ops whose examples AGENTS.md shows as its worked examples, in this order.
-WORKED = ('driver.identity', 'ops.list', 'iface.info', 'counters.read', 'monitor.profile', 'iface.set_type',
-          'iface.set_channel', 'iface.set_monitor_flags', 'monitor.sample', 'iface.del')
 # Decisions 30 and 31: an op whose x-preconditions do not hold refuses with wrong_state, nothing sent, and its hint
 # names the op that fixes it (the precondition's fixed_by). Each such op documents that refusal as an example.
 REFUSAL = 'wrong_state'
@@ -356,19 +356,6 @@ def example_md(m, ex, title, depth=None):
     return out
 
 
-def examples_block(cat, held=()):
-    validate(cat)
-    by = dict((m['name'], m) for m in cat['methods'])
-    out = []
-    for op in WORKED:
-        m = by.get(op)
-        if m is None or not m.get('examples'):
-            raise DocsError('worked example %s: no such op with examples in the catalog' % op)
-        for ex in m['examples']:
-            out += example_md(m, ex, '**`%s`**: %s' % (op, ex['name']))
-    return '\n'.join(out).rstrip('\n') + '\n'
-
-
 def api_md(cat, held=()):
     validate(cat)
     info = cat.get('info', {})
@@ -521,7 +508,7 @@ def reference_files(root):
 
 def flat(rel):
     """Whether rel is a reference file the contract allows: references/<name>.md, name a REF_NAME."""
-    d, f = rel.rsplit('/', 1)
+    d, _, f = rel.rpartition('/')
     return d == REFS and f.endswith('.md') and bool(REF_NAME.match(f[:-3]))
 
 
@@ -535,7 +522,14 @@ def layout_problems(root):
             for rel, _ in reference_files(root) if not flat(rel)]
 
 
-BLOCKS = (('ops', op_table), ('errors', error_table), ('examples', examples_block))
+# The generated blocks of hand-written references: (file, ((block, renderer), ...)). A file that is not there
+# is skipped (C16 holds SKILL.md's references to existing files); one that is there needs each block's markers.
+BLOCKS = ((REFS + '/operations.md', (('ops', op_table),)), (REFS + '/error-codes.md', (('errors', error_table),)))
+# AGENTS.md's one generated block: the rules of SKILL.md, verbatim (one source).
+RULES_BLOCK = 'rules'
+RULES_HEADING = '## Rules'
+RULES_NOTE = ('<!-- Generated from the %s section of %s by tools/api-manifest/docs.py --write; rule C6 of make '
+              'check compares it. -->' % (RULES_HEADING, SKILL_MD))
 # A flag value as a shell passes it: double- or single-quoted, or a bare word (inline code's backtick ends it).
 _FLAG = r"--(?!args )[a-z-]+(?: (?!--)(?:\"[^\"]*\"|'[^']*'|[^\s'\"`]+))?"
 CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: %s)*)(?: --args '([^']*)')?((?: %s)*)" % (_FLAG, _FLAG))
@@ -545,7 +539,8 @@ CLI_OPTIONS = ('dry-run', 'no-strict', 'timeout-ms', 'allow')
 # Its parameter's name is checked; the value is the reader's.
 VARIABLE = object()
 PY_CALL = re.compile(r'rtl8814au\.call\((?P<q>["\'])(?P<op>[^"\']+)(?P=q)(?:, (?P<args>\{[^{}]*\}))?(?P<kw>[^)]*)\)?')
-GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', 'docs/sdk')
+# The hand-written files whose op calls are checked; a directory: every .md under it, generated references aside.
+GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', SKILL_DIR)
 
 
 def param_problems(cat, op, args, present=()):
@@ -1092,22 +1087,29 @@ def guide_texts(root):
     out = []
     for rel in GUIDES:
         path = os.path.join(root, rel)
-        names = [os.path.join(rel, f) for f in sorted(os.listdir(path)) if f.endswith('.md')] \
-            if os.path.isdir(path) else ([rel] if os.path.isfile(path) else [])
+        if os.path.isdir(path):
+            names = []
+            for d, dirs, files in os.walk(path):
+                dirs.sort()
+                names += [os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/') for f in sorted(files)
+                          if f.endswith('.md')]
+            names = [r for r in names if not generated(r)]
+        else:
+            names = [rel] if os.path.isfile(path) else []
         for r in names:
             with open(os.path.join(root, r), encoding='utf-8') as f:
                 out.append((r, f.read()))
     return out
 
 
-def splice(text, name, body):
+def splice(text, name, body, rel=AGENTS_MD):
     begin, end = '<!-- %s:begin -->\n' % name, '<!-- %s:end -->' % name
     if text.count(begin) != 1 or text.count(end) != 1:
-        raise DocsError('%s: the block %s needs one %s and one %s' % (AGENTS_MD, name, begin.strip(), end))
+        raise DocsError('%s: the block %s needs one %s and one %s' % (rel, name, begin.strip(), end))
     a = text.index(begin) + len(begin)
     b = text.index(end)
     if b < a:
-        raise DocsError('%s: %s comes before %s' % (AGENTS_MD, end, begin.strip()))
+        raise DocsError('%s: %s comes before %s' % (rel, end, begin.strip()))
     return text[:a] + body + text[b:]
 
 
@@ -1171,14 +1173,43 @@ def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def rules_of(text):
+    """The body of SKILL.md's rules section (RULES_HEADING up to the next H2), for AGENTS.md's rules block."""
+    ls = text.split('\n')
+    if ls.count(RULES_HEADING) != 1:
+        raise DocsError('%s: needs one %s section, the rules AGENTS.md shows' % (SKILL_MD, RULES_HEADING))
+    i = ls.index(RULES_HEADING) + 1
+    j = next((k for k in range(i, len(ls)) if ls[k].startswith('## ')), len(ls))
+    body = '\n'.join(ls[i:j]).strip('\n')
+    if not body:
+        raise DocsError('%s: its %s section is empty' % (SKILL_MD, RULES_HEADING))
+    return body + '\n'
+
+
+def block_outputs(root, cat, held):
+    """[(rel, text)] of the hand-written references that hold generated blocks, their blocks rendered now."""
+    out = []
+    for rel, blocks in BLOCKS:
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+        for name, render in blocks:
+            text = splice(text, name, NOTE + '\n\n' + render(cat, held), rel)
+        out.append((rel, text))
+    return out
+
+
 def outputs(root, now=None):
     with open(os.path.join(root, CATALOG), encoding='utf-8') as f:
         cat = json.load(f)
     with open(os.path.join(root, AGENTS_MD), encoding='utf-8') as f:
         agents = f.read()
     held = pending_ops(root)
-    for name, render in BLOCKS:
-        agents = splice(agents, name, NOTE + '\n\n' + render(cat, held))
+    if os.path.isfile(os.path.join(root, SKILL_MD)):
+        with open(os.path.join(root, SKILL_MD), encoding='utf-8') as f:
+            agents = splice(agents, RULES_BLOCK, RULES_NOTE + '\n\n' + rules_of(f.read()))
     fx, owed = os.path.join(root, FIXTURES), set()
     if os.path.isfile(os.path.join(root, OWED)):
         with open(os.path.join(root, OWED), encoding='utf-8') as f:
@@ -1195,7 +1226,8 @@ def outputs(root, now=None):
     problems = list(dict.fromkeys(problems))  # a double-quoted rtl8814au.call is read by both checks
     problems += layout_problems(root)
     hand = [(rel, text) for rel, text in reference_files(root) if flat(rel) and not generated(rel)]
-    outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + skill_outputs(cat, held, hand=hand)
+    outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + block_outputs(root, cat, held) + \
+        skill_outputs(cat, held, hand=hand)
     files, unlisted = skill_files(root, outs)
     manifest = manifest_json(files, committed_manifest(root), now or utc_now())
     return outs + [(MANIFEST, manifest)], problems + unlisted

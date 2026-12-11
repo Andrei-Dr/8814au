@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 CREDIT = 'Andrei (https://github.com/Andrei-Dr) and contributors'
-SDK_PATHS = ('python', 'api', 'tools/api-manifest', 'docs/sdk', 'docs/API.md', 'AGENTS.md', 'pyproject.toml',
+SDK_PATHS = ('python', 'api', 'tools/api-manifest', 'skills/rtl8814au', 'docs/API.md', 'AGENTS.md', 'pyproject.toml',
              '.github/workflows/release.yml')
 SKIP_DIRS = ('__pycache__', '.pytest_cache', 'build', 'dist')
 SKIP_NAMES = ('LICENSE',)
