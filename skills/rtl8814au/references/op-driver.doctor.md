@@ -140,6 +140,10 @@ Its `result`:
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
+    "scan.results": {
+      "may_run": true,
+      "reason": null
+    },
     "station.list": {
       "may_run": true,
       "reason": null

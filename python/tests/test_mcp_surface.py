@@ -31,8 +31,8 @@ CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601a
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '8eee0393d4b2e5b37e4ce1b47da0ebac8c1762ff9d8249b3e4cd9681a6d0b1a9'
-OPENAI_SHA256 = '58dbb9259a1f4567c50a5aadf5d532fb963071c5241d19c66b47af82956a994f'
+ANTHROPIC_SHA256 = '9af75a5d1191cf3a228625651499e8f5f09f357ded1cc87e928444a183c0d0e2'
+OPENAI_SHA256 = '46a8e06259b31fee723af2e681dc7aa209be074e6095f7cc532037cdc4e9278f'
 
 
 class Stub(object):
@@ -376,6 +376,7 @@ INTENTS = {
     'reg.set': 'change the regulatory country to DE',
     'params.set': 'write a new value to a module parameter at runtime',
     'station.list': 'which stations are associated with this interface and their signal',
+    'scan.results': 'which access points and networks did the last scan find nearby',
 }
 
 

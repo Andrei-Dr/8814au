@@ -120,6 +120,11 @@
       "id": "station_dump",
       "models": "the GET_STATION dump of an interface (fake.with_stations): one NEW_STATION message per peer with the STA_INFO attributes a test gives (the ones rtw_cfg80211_fill_sta_info fills), and the monitor vif's dump ending at once (cfg80211_rtw_dump_station answers -ENOENT for it)",
       "record": "a GET_STATION dump of the adapter's interface as a station joined to an AP and as an AP with a client; no station was linked when the fixtures were recorded"
+    },
+    {
+      "id": "scan_dump",
+      "models": "the GET_SCAN dump of an interface (fake.with_bsses): one NEW_SCAN_RESULTS message per BSS with the nested NL80211_BSS_* attributes a test gives (the ones nl80211_send_bss puts for an entry the driver informed with a beacon or probe response frame)",
+      "record": "a GET_SCAN dump of the adapter's interface after a scan near an AP of the test SSID; no scan had run when the fixtures were recorded"
     }
   ]
 }

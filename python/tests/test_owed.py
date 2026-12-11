@@ -44,7 +44,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'channel_regulatory',
           # added in review: no station was linked when the fixtures were recorded, so station.list is tested over
           # the dump fake.with_stations models (the STA_INFO a test gives) until a joined station's dump is recorded
-          'station_dump'}
+          'station_dump',
+          # added in review: no scan had run when the fixtures were recorded (and a real scan names the networks
+          # around the recorder), so scan.results is tested over the dump fake.with_bsses models
+          'scan_dump'}
 
 
 def owed():

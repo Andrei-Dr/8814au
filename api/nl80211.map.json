@@ -119,7 +119,8 @@
       "NL80211_ATTR_DFS_REGION": "u8",
       "NL80211_ATTR_USER_REG_HINT_TYPE": "u32",
       "NL80211_ATTR_WIPHY_SELF_MANAGED_REG": "flag",
-      "NL80211_ATTR_STA_INFO": "nested:nl80211_sta_info"
+      "NL80211_ATTR_STA_INFO": "nested:nl80211_sta_info",
+      "NL80211_ATTR_BSS": "nested:nl80211_bss"
     },
     "nl80211_band_attr": {
       "NL80211_BAND_ATTR_FREQS": "list:nl80211_frequency_attr",
@@ -163,6 +164,22 @@
       "NL80211_ATTR_POWER_RULE_MAX_EIRP": "u32",
       "NL80211_ATTR_DFS_CAC_TIME": "u32",
       "NL80211_ATTR_POWER_RULE_PSD": "s8"
+    },
+    "nl80211_bss": {
+      "NL80211_BSS_BSSID": "mac",
+      "NL80211_BSS_FREQUENCY": "u32",
+      "NL80211_BSS_TSF": "u64",
+      "NL80211_BSS_BEACON_INTERVAL": "u16",
+      "NL80211_BSS_CAPABILITY": "u16",
+      "NL80211_BSS_INFORMATION_ELEMENTS": "binary",
+      "NL80211_BSS_SIGNAL_MBM": "s32",
+      "NL80211_BSS_STATUS": "u32",
+      "NL80211_BSS_SEEN_MS_AGO": "u32",
+      "NL80211_BSS_BEACON_IES": "binary",
+      "NL80211_BSS_BEACON_TSF": "u64",
+      "NL80211_BSS_PRESP_DATA": "flag",
+      "NL80211_BSS_LAST_SEEN_BOOTTIME": "u64",
+      "NL80211_BSS_CHAIN_SIGNAL": "s8-indexed"
     },
     "nl80211_sta_info": {
       "NL80211_STA_INFO_INACTIVE_TIME": "u32",

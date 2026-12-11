@@ -45,6 +45,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `iface.info` | `Interface.info` | read | none | yes | 1.0 | One interface: type, MAC, operating frequency and width, TX power level, link state. |
 | `counters.read` | `Interface.counters.read` | read | none | yes | 1.0 | The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in. |
 | `station.list` | `Interface.station.list` | read | none | yes | 1.0 | The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it. |
+| `scan.results` | `Interface.scan.results` | read | none | yes | 1.0 | The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh. |
 | `params.read` | `client().params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
 | `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
 | `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
@@ -265,6 +266,10 @@ Its `result`:
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
+    "scan.results": {
+      "may_run": true,
+      "reason": null
+    },
     "station.list": {
       "may_run": true,
       "reason": null
@@ -396,6 +401,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it."
+    },
+    {
+      "available": true,
+      "name": "scan.results",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh."
     },
     {
       "available": true,
@@ -946,6 +959,94 @@ Its `result`:
       "tx_retries": 12
     }
   ]
+}
+```
+
+### scan.results
+
+The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh.
+
+The kernel's cache holds what scans found per wiphy, so the list may be older than the last scan. The driver may decline a scan (traffic, another scan, a link in progress) and complete it later with its cached results: fresh says whether an entry was seen within max_age_ms, and a warning says when no entry was (or the list is empty). Every field is null when the kernel did not report it, never 0. An element whose declared length runs past the end of the bytes is kept with its declared length and the bytes there (len); a stray last byte is an element with declared_len null.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `scan_results` |
+| Python | `Interface(ifname).scan.results(*, max_age_ms=30000, timeout_ms=None)` |
+| Python, client | `client().scan.results(ifname, *, max_age_ms=30000, timeout_ms=None)` |
+| Tool | `rtl8814au_scan_results`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_SCAN"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `max_age_ms` | no | `{"default": 30000, "description": "An entry seen at most this many milliseconds ago is fresh.", "minimum": 0, "type": "integer", "x-policy": "a freshness window the SDK applies, not a kernel bound"}` | set by the SDK (a freshness window the SDK applies, not a kernel bound): >= 0 |
+
+Result `scan`: [ScanResults](#scanresults)
+
+Example: one AP a scan found
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, scan_dump (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `scan.results`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au scan.results --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "bsses": [
+    {
+      "beacon_ies": "000e72746c3838313461752d74657374010482848b96030106",
+      "beacon_interval_tu": 100,
+      "beacon_tsf": 123456789,
+      "bssid": "02:00:00:00:02:01",
+      "capability": 1041,
+      "chain_signal_dbm": null,
+      "elements": [
+        {
+          "declared_len": 14,
+          "hex": "72746c3838313461752d74657374",
+          "id": 0,
+          "len": 14
+        },
+        {
+          "declared_len": 4,
+          "hex": "82848b96",
+          "id": 1,
+          "len": 4
+        },
+        {
+          "declared_len": 1,
+          "hex": "06",
+          "id": 3,
+          "len": 1
+        }
+      ],
+      "freq_mhz": 2437,
+      "fresh": true,
+      "ies": "000e72746c3838313461752d74657374010482848b96030106",
+      "last_seen_boottime_ns": 5000000000,
+      "probe_response_seen": false,
+      "seen_ms_ago": 800,
+      "signal_mbm": -4100,
+      "ssid": "rtl8814au-test",
+      "status": null,
+      "tsf": 123456789
+    }
+  ],
+  "ifname": "wlan0",
+  "max_age_ms": 30000
 }
 ```
 
@@ -3078,6 +3179,183 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### Bss
+
+```json
+{
+  "additionalProperties": false,
+  "description": "one entry of the GET_SCAN dump; every field but probe_response_seen is null when the kernel did not put it, never 0. ies are the elements of the last beacon or probe response, beacon_ies those of the last beacon; hex strings",
+  "properties": {
+    "beacon_ies": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "beacon_interval_tu": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "beacon_tsf": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "bssid": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "capability": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "chain_signal_dbm": {
+      "description": "dBm per receive chain, indexed by chain number; null for a chain not reported",
+      "items": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "elements": {
+      "items": {
+        "$ref": "#/components/schemas/Element"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "freq_mhz": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "fresh": {
+      "description": "seen_ms_ago is at most max_age_ms",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "ies": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "last_seen_boottime_ns": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "probe_response_seen": {
+      "type": "boolean"
+    },
+    "seen_ms_ago": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "signal_mbm": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "ssid": {
+      "description": "the SSID element as UTF-8 text, empty for a hidden SSID; null without one or when it is not UTF-8 (its element keeps the bytes)",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/BssStatusResult"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tsf": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "bssid",
+    "freq_mhz",
+    "signal_mbm",
+    "chain_signal_dbm",
+    "seen_ms_ago",
+    "last_seen_boottime_ns",
+    "fresh",
+    "tsf",
+    "beacon_tsf",
+    "beacon_interval_tu",
+    "capability",
+    "status",
+    "ssid",
+    "probe_response_seen",
+    "ies",
+    "beacon_ies",
+    "elements"
+  ],
+  "type": "object"
+}
+```
+
+### BssStatus
+
+```json
+{
+  "description": "nl80211's BSS status: this interface is authenticated with, associated with, or joined to the BSS",
+  "enum": [
+    "authenticated",
+    "associated",
+    "ibss_joined"
+  ],
+  "x-uapi-enum": "nl80211_bss_status"
+}
+```
+
+### BssStatusResult
+
+```json
+{
+  "anyOf": [
+    {
+      "$ref": "#/components/schemas/BssStatus"
+    },
+    {
+      "pattern": "^unknown:[0-9]+$",
+      "type": "string"
+    }
+  ],
+  "description": "BssStatus as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
+}
+```
+
 ### Capabilities
 
 ```json
@@ -3710,6 +3988,44 @@ Refused, nothing sent; the error envelope (abridged):
     "module",
     "ops",
     "problems"
+  ],
+  "type": "object"
+}
+```
+
+### Element
+
+```json
+{
+  "additionalProperties": false,
+  "description": "one information element of ies: its id, the length its header declares (null for a stray last byte), the bytes there (len, hex); len < declared_len when the bytes end first",
+  "properties": {
+    "declared_len": {
+      "maximum": 255,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "hex": {
+      "type": "string"
+    },
+    "id": {
+      "maximum": 255,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "len": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "declared_len",
+    "len",
+    "hex"
   ],
   "type": "object"
 }
@@ -5158,6 +5474,35 @@ Refused, nothing sent; the error envelope (abridged):
   "required": [
     "frames",
     "capture"
+  ],
+  "type": "object"
+}
+```
+
+### ScanResults
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bsses": {
+      "items": {
+        "$ref": "#/components/schemas/Bss"
+      },
+      "type": "array"
+    },
+    "ifname": {
+      "type": "string"
+    },
+    "max_age_ms": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "ifname",
+    "max_age_ms",
+    "bsses"
   ],
   "type": "object"
 }

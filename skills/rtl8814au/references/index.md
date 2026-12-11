@@ -50,6 +50,7 @@ Parent skill: rtl8814au
 - [op-reg.get.md](op-reg.get.md): The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.
 - [op-reg.set-examples.md](op-reg.set-examples.md): The catalog's examples of `reg.set`: each call and its answer.
 - [op-reg.set.md](op-reg.set.md): Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked.
+- [op-scan.md](op-scan.md): The ops of the `scan` namespace: `scan.results`.
 - [op-station.md](op-station.md): The ops of the `station` namespace: `station.list`.
 
 ## Schemas
@@ -59,6 +60,9 @@ Parent skill: rtl8814au
 - [schema-AdapterRef.md](schema-AdapterRef.md): A wiphy name (phy0) or the name of any interface on the adapter.
 - [schema-Alpha2.md](schema-Alpha2.md): An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain.
 - [schema-ApiVersions.md](schema-ApiVersions.md): The `ApiVersions` schema of the catalog.
+- [schema-Bss.md](schema-Bss.md): one entry of the GET_SCAN dump; every field but probe_response_seen is null when the kernel did not put it, never 0. ies are the elements of the last beacon or probe response, beacon_ies those of the last beacon; hex strings
+- [schema-BssStatus.md](schema-BssStatus.md): nl80211's BSS status: this interface is authenticated with, associated with, or joined to the BSS
+- [schema-BssStatusResult.md](schema-BssStatusResult.md): BssStatus as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Capabilities.md](schema-Capabilities.md): The `Capabilities` schema of the catalog.
 - [schema-CaptureEngine.md](schema-CaptureEngine.md): Which capture code is installed and which ran: c_extension present, absent, or present-but-disabled (RTL8814AU_FORCE_PY=1); parser, harvest and writer say c or python. The pure-Python path gives the same results; only the cost differs.
 - [schema-CaptureFile.md](schema-CaptureFile.md): The file monitor.capture wrote. frames_written == capture.frames_returned; bytes_written is the file size, headers included.
@@ -72,6 +76,7 @@ Parent skill: rtl8814au
 - [schema-DfsState.md](schema-DfsState.md): nl80211's DFS states of a channel
 - [schema-DfsStateResult.md](schema-DfsStateResult.md): DfsState as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Doctor.md](schema-Doctor.md): The `Doctor` schema of the catalog.
+- [schema-Element.md](schema-Element.md): one information element of ies: its id, the length its header declares (null for a stray last byte), the bytes there (len, hex); len < declared_len when the bytes end first
 - [schema-Envelope.md](schema-Envelope.md): what every call returns (call(), the CLI, a tool call): ok with the result, or an error; nothing else
 - [schema-ErrorEnvelope.md](schema-ErrorEnvelope.md): The `ErrorEnvelope` schema of the catalog.
 - [schema-FcsfailActive.md](schema-FcsfailActive.md): whether the adapter's interface and its monitor vif receive FCS-error frames now, from the module's gauges mon_fcsfail_if and mon_fcsfail_vif (nl80211 never reports monitor flags back); unknown when the module has no such gauges
@@ -108,6 +113,7 @@ Parent skill: rtl8814au
 - [schema-Rtap.md](schema-Rtap.md): The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say.
 - [schema-Safety.md](schema-Safety.md): The `Safety` schema of the catalog.
 - [schema-Sample.md](schema-Sample.md): The `Sample` schema of the catalog.
+- [schema-ScanResults.md](schema-ScanResults.md): The `ScanResults` schema of the catalog.
 - [schema-Station.md](schema-Station.md): one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0
 - [schema-Stations.md](schema-Stations.md): The `Stations` schema of the catalog.
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.

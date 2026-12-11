@@ -501,6 +501,8 @@ class FakeTransport(Transport):
             return REC.replay(fx) if fx is not None else self._get_reg(attrs, dump)
         if cmd == 'NL80211_CMD_GET_STATION':
             return self._get_station(attrs, dump)
+        if cmd == 'NL80211_CMD_GET_SCAN':
+            return self._get_scan(attrs, dump)
         self.sent.append({'cmd': cmd, 'attrs': copy.deepcopy(attrs)})
         if 'CAP_NET_ADMIN' not in self.w['caps']:
             # recorded for SET_INTERFACE and SET_CHANNEL; genetlink refuses every GENL_ADMIN_PERM command alike,
@@ -608,6 +610,19 @@ class FakeTransport(Transport):
                  'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_MAC': mac,
                            'NL80211_ATTR_GENERATION': 1, 'NL80211_ATTR_STA_INFO': copy.deepcopy(info)}}
                 for mac, info in self.w.get('stations', {}).get(n, {}).items()]
+
+    def _get_scan(self, attrs, dump):
+        """GET_SCAN dump of an interface (owed: scan_dump): one NEW_SCAN_RESULTS message per BSS the world gives
+        the interface (with_bsses), in its order, each with the nested NL80211_BSS_* attributes as given (a test
+        gives exactly what cfg80211 puts)."""
+        if not dump:
+            raise AssertionError('fake: GET_SCAN is a dump only (nl80211 has no doit for it)')
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        self.model('scan_dump')
+        return [{'cmd': 'NL80211_CMD_NEW_SCAN_RESULTS',
+                 'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_GENERATION': 1,
+                           'NL80211_ATTR_BSS': copy.deepcopy(b)}}
+                for b in self.w.get('bsses', {}).get(n, [])]
 
     def _get_reg(self, attrs, dump):
         """nl80211_get_reg_do / nl80211_get_reg_dump (net/wireless/nl80211.c v6.1, v6.12). A queued hint is applied
@@ -841,6 +856,13 @@ def with_stations(w, ifname, stations):
     """W whose IFNAME has STATIONS ({mac: NL80211_STA_INFO_* attributes, as the codec decodes them}) in its
     station dump (owed: station_dump): no station dump was recorded yet."""
     w.setdefault('stations', {})[ifname] = dict(stations)
+    return w
+
+
+def with_bsses(w, ifname, bsses):
+    """W whose IFNAME has BSSES (a list of NL80211_BSS_* attributes, as the codec decodes them) in its scan dump
+    (owed: scan_dump): no scan dump was recorded yet."""
+    w.setdefault('bsses', {})[ifname] = list(bsses)
     return w
 
 

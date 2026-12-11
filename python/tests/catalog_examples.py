@@ -114,6 +114,18 @@ def joined(w):
                                        bits('AUTHORIZED', 'AUTHENTICATED', 'ASSOCIATED', 'WME'))}})
 
 
+def scanned(w):
+    """W whose station interface has scanned near one AP of the test SSID: the entry as cfg80211 puts it for a
+    beacon the driver informed (rtw_cfg80211_inform_bss: SSID, supported rates, DS parameter set)."""
+    ssid = b'rtl8814au-test'
+    ies = b'\x00' + bytes([len(ssid)]) + ssid + b'\x01\x04\x82\x84\x8b\x96' + b'\x03\x01\x06'
+    b = 'NL80211_BSS_'
+    return fake.with_bsses(station(w), IF, [{
+        b + 'BSSID': '02:00:00:00:02:01', b + 'FREQUENCY': 2437, b + 'TSF': 123456789, b + 'BEACON_INTERVAL': 100,
+        b + 'CAPABILITY': 0x0411, b + 'INFORMATION_ELEMENTS': ies, b + 'BEACON_IES': ies, b + 'BEACON_TSF': 123456789,
+        b + 'SIGNAL_MBM': -4100, b + 'SEEN_MS_AGO': 800, b + 'LAST_SEEN_BOOTTIME': 5000000000}])
+
+
 def down(w):
     w['ifaces'][IF]['up'] = False
     return w
@@ -214,6 +226,7 @@ def recipes():
         ('iface.info', 'a monitor interface', lone(), {'ifname': IF}, (), OK),
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
         ('station.list', 'a station joined to an AP', joined(lone()), {'ifname': IF}, (), OK),
+        ('scan.results', 'one AP a scan found', scanned(lone()), {'ifname': IF}, (), OK),
         ('params.read', 'one parameter', lone(), {'names': [a_parameter()]}, (), OK),
         ('monitor.profile', 'the module of this tree', this_module(lone()), {'ifname': IF}, (), OK),
         ('monitor.profile', 'a module that reports no rtw_api', lone(rtw_api=None), {'ifname': IF}, (), OK),

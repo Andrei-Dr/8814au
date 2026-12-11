@@ -129,6 +129,14 @@ Its `result`:
     },
     {
       "available": true,
+      "name": "scan.results",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh."
+    },
+    {
+      "available": true,
       "name": "params.read",
       "privilege": "none",
       "reason": null,
