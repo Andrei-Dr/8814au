@@ -13,8 +13,11 @@ that adds ops. full: every op this build implements, as `tools --format mcp` exp
 the three meta-tools. An op tool's call and rtl8814au_do both go through export.dispatch, so allow, dry_run and
 timeout_ms are the SDK's own and the answer is the SDK's envelope, as the text content (the CLI's serialization),
 isError when it is not ok. A call that names no timeout_ms takes the server's (--timeout-ms,
-ops.DEFAULT_TIMEOUT_MS by default), which the instructions state: no tool text does. Resources: the skill (SOURCE:
-SKILL.md and the references skills/rtl8814au/manifest.json lists), then the op list (OPS_URI). The server answers one request at a time, in order.
+ops.DEFAULT_TIMEOUT_MS by default), which the instructions state: no tool text does. The instructions are the MCP
+entry (skills/rtl8814au-mcp/SKILL.md, its frontmatter aside) and one line on this server. Resources (SOURCE): that
+entry as rtl8814au://skill and the shared references its manifest.json lists (read from skills/rtl8814au/references,
+the one copy the SDK skill holds too; never the SDK-only ones), then the op list (OPS_URI). The server answers one
+request at a time, in order.
 """
 import hashlib
 import json
@@ -94,23 +97,26 @@ SKILL_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 
 
 class SkillSource(_Files):
-    """The skill tree (SKILL.md, flat references/<name>.md, manifest.json listing them):
-    SKILL.md as rtl8814au://skill, references/<name>.md as rtl8814au://skill/references/<name>, exactly the files
-    manifest.json lists, each with its manifest entry ({version, updated_at}) as _meta."""
+    """A skill entry (ROOT: SKILL.md and manifest.json listing it and flat references/<name>.md, read under
+    REFS_ROOT, ROOT by default): SKILL.md as rtl8814au://skill, references/<name>.md as
+    rtl8814au://skill/references/<name>, exactly the files manifest.json lists, each with its manifest entry
+    ({version, updated_at}) as _meta."""
 
-    def __init__(self, root):
+    def __init__(self, root, refs_root=None):
         with open(os.path.join(root, 'manifest.json'), encoding='utf-8') as f:
             files = json.load(f)['files']
         if 'SKILL.md' not in files:
             raise ValueError('skill manifest: no SKILL.md')
-        entries = [('rtl8814au://skill', 'SKILL', os.path.join(root, 'SKILL.md'), self._meta(files['SKILL.md']))]
+        self._skill_md = os.path.join(root, 'SKILL.md')
+        refs_root = root if refs_root is None else refs_root
+        entries = [('rtl8814au://skill', 'SKILL', self._skill_md, self._meta(files['SKILL.md']))]
         for rel in sorted(files):
             if rel == 'SKILL.md':
                 continue
             m = re.fullmatch(r'references/([^/]+)\.md', rel)
             if not m or not SKILL_NAME.match(m.group(1)):
                 raise ValueError('skill manifest: %s is not SKILL.md or references/<name>.md' % rel)
-            entries.append(('rtl8814au://skill/references/' + m.group(1), m.group(1), os.path.join(root, rel),
+            entries.append(('rtl8814au://skill/references/' + m.group(1), m.group(1), os.path.join(refs_root, rel),
                             self._meta(files[rel])))
         _Files.__init__(self, entries)
 
@@ -121,23 +127,29 @@ class SkillSource(_Files):
 
     @classmethod
     def default(cls):
-        """The skill a wheel carries (rtl8814au/_skill), else a checkout's (skills/rtl8814au)."""
-        packaged = os.path.join(_HERE, '_skill')
+        """The MCP entry a wheel carries (rtl8814au/_skill_mcp, its references in rtl8814au/_skill), else a
+        checkout's (skills/rtl8814au-mcp, its references in skills/rtl8814au)."""
+        packaged = os.path.join(_HERE, '_skill_mcp')
         if os.path.isfile(os.path.join(packaged, 'manifest.json')):
-            return cls(packaged)
-        return cls(os.path.join(_CHECKOUT, 'skills', 'rtl8814au'))
+            return cls(packaged, os.path.join(_HERE, '_skill'))
+        skills = os.path.join(_CHECKOUT, 'skills')
+        return cls(os.path.join(skills, 'rtl8814au-mcp'), os.path.join(skills, 'rtl8814au'))
 
     def templates(self):
         return [{'uriTemplate': 'rtl8814au://skill/references/{name}', 'name': 'reference', 'mimeType': MARKDOWN,
                  'description': 'A reference of the skill by name; rtl8814au://skill/references/index lists them'}]
 
     def instructions(self):
-        """Where to read first: one line of the server's instructions."""
-        return ('Read the skill %s before the first call; its references are rtl8814au://skill/references/<name> '
-                '(index lists them).' % self.first_uri())
+        """The entry's SKILL.md without its frontmatter: the server's instructions, from the one source."""
+        with open(self._skill_md, encoding='utf-8') as f:
+            text = f.read()
+        if text.startswith('---\n') and '\n---\n' in text[4:]:
+            text = text[4:].split('\n---\n', 1)[1]
+        return text.strip('\n')
 
 
-# The resources this server serves: the skill tree, which a wheel carries as rtl8814au/_skill.
+# The resources this server serves: the MCP entry and the shared references (a wheel: rtl8814au/_skill_mcp and
+# rtl8814au/_skill).
 SOURCE = SkillSource
 
 
@@ -184,19 +196,9 @@ class Server(object):
         }
 
     def instructions(self):
-        tools = ('The tools: %s, then %s (the ops for a task, best first), %s (one op\'s args and errors; no op: '
-                 'every op) and %s (run any op by name with its args), which reach every op.'
-                 % ('the discovery ops' if self.profile == 'core' else 'one per op', meta.FIND, meta.DESCRIBE,
-                    meta.DO))
-        return '\n'.join((
-            'rtl8814au: the control API of the RTL8814AU Wi-Fi driver on this host. %s' % tools,
-            self.source.instructions(),
-            'Call options, the same on every op (for %s they go inside args): timeout_ms stops the op once it has '
-            'run this long (default %d ms on this server); dry_run=true makes a write answer what it would send '
-            '(would_send) and send nothing; allow=[its class] lets a disruptive, transmit or persistent op run '
-            '(without it the op is refused and nothing is sent).' % (meta.DO, self.timeout_ms),
-            'Every op answers the SDK envelope (JSON): when ok is false, error.code and error.hint say what '
-            'happened and what to do next.'))
+        """The source's instructions (the MCP entry), then this server: its profile and its default timeout_ms."""
+        return '%s\n\nThis server: the %s profile; a call that names no timeout_ms runs for at most the server ' \
+            'default %d ms.' % (self.source.instructions(), self.profile, self.timeout_ms)
 
     # methods
     def initialize(self, params):

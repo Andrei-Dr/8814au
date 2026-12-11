@@ -91,14 +91,20 @@ def call_line(manifest, op):
     return line
 
 
-def catalog_passage(manifest, op):
-    """How to use OP, from the catalog: its summary and description (bounded at a sentence), then its call line."""
-    m = manifest.methods[op]
-    text = m['summary'] + (' ' + m['description'] if m.get('description') else '')
+def bounded(text):
+    """TEXT, or when it is longer than PASSAGE_CHARS its sentences that fit and a pointer to describe for the rest."""
     if len(text) > PASSAGE_CHARS:
         cut = text.rfind('. ', 0, PASSAGE_CHARS)
         text = (text[:cut + 1] if cut > 0 else text[:PASSAGE_CHARS]) + ' (%s has the rest.)' % DESCRIBE
-    return text + ' ' + call_line(manifest, op)
+    return text
+
+
+def catalog_passage(manifest, op):
+    """How to use OP, from the catalog: its summary and description (bounded at a sentence: the same text its op
+    reference, references/op-*.md, holds), then its call line."""
+    m = manifest.methods[op]
+    return bounded(m['summary'] + (' ' + m['description'] if m.get('description') else '')) + ' ' + \
+        call_line(manifest, op)
 
 
 # The "how to use" passage of a find hit: PASSAGE(manifest, op) -> text. The skill references take it over.

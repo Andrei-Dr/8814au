@@ -210,12 +210,20 @@ def test_an_op_tool_outside_the_profile_is_bad_params_naming_rtl8814au_do():
 
 
 def test_the_instructions_describe_the_call_options_once():
+    """The call options and the meta-tools are in the instructions (the MCP entry), not in any tool's text."""
     for profile in mcp.PROFILES:
-        s, _ = server(profile=profile, timeout_ms=30000)
+        s, _ = server(profile=profile, timeout_ms=30000, source=mcp.SkillSource.default())
         ins = s.handle(req(0, 'initialize', {'protocolVersion': '2025-06-18'}))['result']['instructions']
-        for word in ('timeout_ms', 'dry_run', 'allow', '30000 ms', meta.FIND, meta.DESCRIBE, meta.DO,
-                     'rtl8814au://doc', 'error.hint'):
+        for word in ('"timeout_ms"', '"dry_run": true', '"allow"', '30000 ms', meta.FIND, meta.DESCRIBE, meta.DO,
+                     'rtl8814au://skill/references/', 'error.code', 'the %s profile' % profile):
             assert word in ins, (profile, word)
+
+
+def test_the_instructions_are_the_sources_then_the_server_line():
+    s, _ = server(profile='full', timeout_ms=1234)
+    ins = s.handle(req(0, 'initialize', {'protocolVersion': '2025-06-18'}))['result']['instructions']
+    assert ins == ('Read the resource rtl8814au://doc before the first call.\n\nThis server: the full profile; a call '
+                   'that names no timeout_ms runs for at most the server default 1234 ms.')
 
 
 def test_the_op_list_is_a_resource():
@@ -392,6 +400,42 @@ def test_the_passage_has_one_source_hook(monkeypatch):
     monkeypatch.setattr(meta, 'PASSAGE', lambda manifest, op: 'how to ' + op)
     hits = answer(server()[0].handle(call(meta.FIND, {'q': 'interface', 'limit': 2})))['result']['hits']
     assert [h['how'] for h in hits] == ['how to ' + h['op'] for h in hits]
+
+
+REFS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'skills', 'rtl8814au', 'references')
+
+
+def op_reference(op):
+    """The text of the op reference that heads OP: references/op-<op>.md, else the file of its namespace."""
+    own = os.path.join(REFS, 'op-%s.md' % op)
+    path = own if os.path.isfile(own) else os.path.join(REFS, 'op-%s.md' % op.split('.')[0])
+    with open(path, encoding='utf-8') as f:
+        return f.read()
+
+
+def reference_passage(op, text):
+    """find's passage of OP rebuilt from its op reference's TEXT: the summary and description the file holds, bounded
+    the way find bounds them, then the call line."""
+    if text.startswith('<!--') and '\n# %s\n\n' % op in text:          # its own file: H1, summary, parent line
+        summary, rest = text.split('\n# %s\n\n' % op, 1)[1].split('\n\n', 1)
+        rest = rest.split('Parent skill: rtl8814au\n\n', 1)[1]
+    else:                                                               # its namespace's file: an H2 section
+        summary, rest = text.split('\n## %s\n\n' % op, 1)[1].split('\n\n', 1)
+    desc = '' if rest.startswith('| | |\n') else rest.split('\n\n| | |\n', 1)[0]
+    return meta.bounded(summary.replace('\\|', '|') + (' ' + desc if desc else '')) + ' ' + meta.call_line(M, op)
+
+
+@pytest.mark.parametrize('op', [m['name'] for m in M.catalog['methods']])
+def test_finds_passage_is_the_text_of_the_ops_reference(op):
+    assert meta.PASSAGE(M, op) == reference_passage(op, op_reference(op))
+
+
+def test_an_op_reference_edited_by_hand_parts_from_finds_passage():
+    op = next(m['name'] for m in M.catalog['methods'] if len(m.get('description', '').split()) > 3)
+    text = op_reference(op)
+    word = M.methods[op]['description'].split()[3]
+    assert word in text
+    assert reference_passage(op, text.replace(word, word + 'x', 1)) != meta.PASSAGE(M, op)
 
 
 def test_a_passage_is_bounded():

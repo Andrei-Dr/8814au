@@ -32,9 +32,12 @@ tool text does.
 
 ## Resources
 
-This skill: `SKILL.md` as `rtl8814au://skill` and each reference as `rtl8814au://skill/references/<name>`,
-exactly the files the skill's `manifest.json` lists, each with its version and date as `_meta`. Then the op list,
-`rtl8814au://ops`.
+The MCP entry, not this skill: its `SKILL.md` (`skills/rtl8814au-mcp`: the rules in tool-call terms) as
+`rtl8814au://skill`, and each reference both entries share as `rtl8814au://skill/references/<name>`, exactly the
+files the entry's `manifest.json` lists, each with its version and date as `_meta`; never the SDK-only ones
+(install, cli, object-api, llm-harness and this one). Then the op list, `rtl8814au://ops`. The server's
+`instructions` are that `SKILL.md` (its frontmatter aside) and one line naming the profile and the default
+`timeout_ms`.
 
 ## Over ssh
 

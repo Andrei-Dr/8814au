@@ -77,9 +77,9 @@ def test_initialize_answers_the_version_capabilities_and_instructions():
     assert res['capabilities'] == {'tools': {'listChanged': False},
                                    'resources': {'subscribe': False, 'listChanged': False}}
     assert res['serverInfo'] == {'name': 'rtl8814au', 'version': __version__}
-    lines = res['instructions'].splitlines()
-    assert 3 <= len(lines) <= 4
-    assert mcp.SOURCE.default().first_uri() in res['instructions']
+    # the MCP entry, its frontmatter aside (one source, no copy), then one line on this server
+    assert res['instructions'] == entry_body() + '\n\nThis server: the full profile; a call that names no ' \
+        'timeout_ms runs for at most the server default %d ms.' % ops.DEFAULT_TIMEOUT_MS
 
 
 @pytest.mark.parametrize('asked,got', [('2025-06-18', '2025-06-18'), ('2025-03-26', '2025-03-26'),
@@ -305,22 +305,52 @@ def test_a_closed_output_ends_the_server_quietly():
 # resources
 
 SKILL = os.path.join(ROOT, 'skills', 'rtl8814au')
+MCP_ENTRY = os.path.join(ROOT, 'skills', 'rtl8814au-mcp')
+# The references of the SDK alone: the MCP entry never serves them.
+SDK_ONLY = ('install', 'cli', 'object-api', 'llm-harness', 'mcp')
+
+
+def entry_body():
+    with open(os.path.join(MCP_ENTRY, 'SKILL.md'), encoding='utf-8') as f:
+        text = f.read()
+    assert text.startswith('---\n')
+    return text.split('\n---\n', 1)[1].strip('\n')
 
 
 def docs():
-    """(uri, path, manifest entry) of every file the default source serves: the checkout's skill tree, SKILL.md
-    first, then each reference skills/rtl8814au/manifest.json lists, by name."""
-    with open(os.path.join(SKILL, 'manifest.json'), encoding='utf-8') as f:
+    """(uri, path, manifest entry) of every file the default source serves: the MCP entry's SKILL.md first, then
+    each reference skills/rtl8814au-mcp/manifest.json lists, by name, read from the skill tree (skills/rtl8814au)."""
+    with open(os.path.join(MCP_ENTRY, 'manifest.json'), encoding='utf-8') as f:
         files = json.load(f)['files']
-    out = [('rtl8814au://skill', os.path.join(SKILL, 'SKILL.md'), files.pop('SKILL.md'))]
+    out = [('rtl8814au://skill', os.path.join(MCP_ENTRY, 'SKILL.md'), files.pop('SKILL.md'))]
     out += [('rtl8814au://skill/references/' + rel[len('references/'):-3], os.path.join(SKILL, rel), files[rel])
             for rel in sorted(files)]
     return out
 
 
-def test_the_default_source_is_the_skill_tree():
+def test_the_default_source_is_the_mcp_entry():
     assert mcp.SOURCE is mcp.SkillSource
     assert mcp.SOURCE.default().first_uri() == 'rtl8814au://skill'
+
+
+def test_the_served_set_is_the_mcp_manifest_and_no_sdk_only_reference():
+    replies, _ = session([INIT, req(1, 'resources/list')] +
+                         [req(2 + i, 'resources/read', {'uri': 'rtl8814au://skill/references/' + n})
+                          for i, n in enumerate(SDK_ONLY)])
+    with open(os.path.join(MCP_ENTRY, 'manifest.json'), encoding='utf-8') as f:
+        listed = sorted(json.load(f)['files'])
+    with open(os.path.join(SKILL, 'manifest.json'), encoding='utf-8') as f:
+        sdk = json.load(f)['files']
+    served = [r['uri'] for r in replies[1]['result']['resources'] if r['uri'] != mcp.OPS_URI]
+    assert sorted(served) == sorted('rtl8814au://skill' if p == 'SKILL.md' else
+                                    'rtl8814au://skill/references/' + p[len('references/'):-3] for p in listed)
+    # every reference of the skill but the SDK-only ones, and none of those
+    assert listed == sorted(['SKILL.md'] + [p for p in sdk if p.startswith('references/') and
+                                            p[len('references/'):-3] not in SDK_ONLY])
+    for r in replies[2:]:
+        assert r['error']['code'] == mcp.RESOURCE_NOT_FOUND, r
+    # the served SKILL.md is the MCP entry's, not the SDK skill's
+    assert replies[1]['result']['resources'][0]['_meta']['version'] != sdk['SKILL.md']['version']
 
 
 def test_the_skill_files_are_listed_in_order():
@@ -381,7 +411,7 @@ def test_the_skill_source_serves_exactly_the_manifests_files(tmp_path):
     uris = [r['uri'] for r in src.resources()]
     assert uris == ['rtl8814au://skill', 'rtl8814au://skill/references/index',
                     'rtl8814au://skill/references/op-iface.info', 'rtl8814au://skill/references/schema-Envelope']
-    assert src.first_uri() == 'rtl8814au://skill' and 'rtl8814au://skill' in src.instructions()
+    assert src.first_uri() == 'rtl8814au://skill' and src.instructions() == '# The skill'
     for r in src.resources():
         rel = 'SKILL.md' if r['uri'] == 'rtl8814au://skill' else 'references/%s.md' % r['uri'].rsplit('/', 1)[1]
         assert r['_meta'] == man['files'][rel]
@@ -393,6 +423,20 @@ def test_the_skill_source_serves_exactly_the_manifests_files(tmp_path):
     with pytest.raises(mcp.RpcError) as e:
         src.read('rtl8814au://skill/references/unlisted')
     assert e.value.code == -32002
+
+
+def test_an_entry_reads_its_references_from_the_tree_that_holds_them(tmp_path):
+    root, files, man = skill_tree(tmp_path)
+    entry = tmp_path / 'entry'
+    entry.mkdir()
+    (entry / 'SKILL.md').write_bytes(b'---\nname: rtl8814au-mcp\n---\n\n# The entry\n')
+    man['files']['SKILL.md'] = {'version': '1' * 16, 'updated_at': '2026-12-11T00:00:00Z'}
+    (entry / 'manifest.json').write_text(json.dumps(man))
+    src = mcp.SkillSource(str(entry), str(root))
+    assert src.instructions() == '# The entry'
+    assert src.read('rtl8814au://skill')[0]['text'] == '---\nname: rtl8814au-mcp\n---\n\n# The entry\n'
+    (c,) = src.read('rtl8814au://skill/references/op-iface.info')
+    assert c['text'].encode() == files['references/op-iface.info.md']
 
 
 def test_a_skill_manifest_outside_the_contract_is_refused(tmp_path):
@@ -407,7 +451,7 @@ def test_the_server_serves_whichever_source_it_is_given(tmp_path):
     root, _, _ = skill_tree(tmp_path)
     s = mcp.Server(ops.Caller(M, ops.REGISTRY, fake.FakeTransport()), source=mcp.SkillSource(str(root)))
     r = s.handle(INIT)
-    assert 'rtl8814au://skill' in r['result']['instructions']
+    assert r['result']['instructions'].startswith('# The skill\n\nThis server: the core profile;')
     assert s.handle(req(1, 'resources/list'))['result']['resources'][0]['uri'] == 'rtl8814au://skill'
 
 
@@ -454,7 +498,7 @@ def test_the_server_process_over_stdio():
     assert replies[1]['result']['tools'] == export.tools(M, 'mcp') + meta.tools()
     assert 'default 40000 ms' in replies[0]['result']['instructions']
     assert replies[2]['result']['resources'][0]['uri'] == 'rtl8814au://skill'
-    with open(os.path.join(SKILL, 'SKILL.md'), 'rb') as f:
+    with open(os.path.join(MCP_ENTRY, 'SKILL.md'), 'rb') as f:
         assert replies[3]['result']['contents'][0]['text'].encode() == f.read()
     env4 = envelope(replies[4])
     assert env4['ok'] is True and env4['result']['rtw_api'] == M.rtw_api

@@ -40,5 +40,5 @@ such an agent in all three formats against recorded kernel answers, knowing only
 
 ## MCP server
 
-`python -m rtl8814au mcp` serves these tools, and this skill as resources, over the Model Context Protocol on
-the host of the adapter: [mcp.md](mcp.md).
+`python -m rtl8814au mcp` serves these tools, and its own entry (`skills/rtl8814au-mcp`) with the references
+both entries share as resources, over the Model Context Protocol on the host of the adapter: [mcp.md](mcp.md).

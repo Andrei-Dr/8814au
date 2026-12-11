@@ -128,8 +128,9 @@ def check_wheel(names):
         raise Failed('wheel has no rtl8814au/_api/openrpc.json')
     if 'rtl8814au/__init__.py' not in names:
         raise Failed('wheel has no rtl8814au/__init__.py')
-    # the MCP server's resources (mcp.SkillSource): the skill tree
-    for doc in ('rtl8814au/_skill/manifest.json', 'rtl8814au/_skill/SKILL.md', 'rtl8814au/_skill/references/index.md'):
+    # the MCP server's resources (mcp.SkillSource): the MCP entry, the skill tree that holds its references
+    for doc in ('rtl8814au/_skill/manifest.json', 'rtl8814au/_skill/SKILL.md', 'rtl8814au/_skill/references/index.md',
+                'rtl8814au/_skill_mcp/manifest.json', 'rtl8814au/_skill_mcp/SKILL.md'):
         if doc not in names:
             raise Failed('wheel has no %s' % doc)
     lic = [n for n in names if '.dist-info/licenses/' in n]

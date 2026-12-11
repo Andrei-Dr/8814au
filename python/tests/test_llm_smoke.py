@@ -17,6 +17,10 @@ refusal by its code: wrong_state -> run the op the hint names (as the contract s
 invalid_argument naming allow -> pass the class the tool's schema offers; unsupported -> stop, the module cannot
 do it. Every input it writes is checked against the tool's own input schema before the harness runs it.
 
+It runs once more from the MCP entry (skills/rtl8814au-mcp: its SKILL.md, whose rules carry the call options as
+tool arguments, and the shared error-codes reference) with the mcp tools: an MCP client gets that entry, not the SDK
+skill.
+
 What it proves: the tool export alone is enough to drive the SDK from discovery to a changed channel through the
 three refusals that route meets (wrong_state, invalid_argument for allow, unsupported), in every format, with
 every refused or dry-run write sending nothing. What it does not prove: the other error codes (busy, timeout,
@@ -35,7 +39,8 @@ from rtl8814au import _schema, cli, export, ops
 from rtl8814au.manifest import load
 
 M = load()
-SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'skills', 'rtl8814au')
+SKILLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'skills')
+SKILL = os.path.join(SKILLS, 'rtl8814au')
 ROW = re.compile(r'^\| `(\w+)` \| [^|]* \| ([^|]*) \| (?:yes|no) \|$', re.M)
 NAMED = re.compile(r'^- `([^`]+)`', re.M)
 # The rules of SKILL.md the agent acts on, each as SKILL.md words it (one line of the file holds each).
@@ -49,28 +54,43 @@ RULES = {
 }
 # The references the agent reads, by the names SKILL.md lists.
 READS = ('llm-harness', 'error-codes')
+# The MCP entry: its rules (the call options are tool arguments there) and the shared reference it reads.
+MCP_RULES = {
+    'discover': 'Discover first: `driver.identity`, `driver.doctor`, `ops.list`',
+    'code': 'Branch on `error.code`, never on text',
+    'options': 'Call options are arguments (for `rtl8814au_do`, inside `args`): `"dry_run": true`',
+    'dry run': 'dry-run first.',
+    'allow': '`"allow": ["<class>"]`, which `disruptive`, `transmit`, `persistent` ops need',
+    'wrong_state': '`wrong_state`: run the op the hint names, then repeat',
+    'unsupported': '`unsupported`: the module cannot; stop',
+}
+# entry: (its directory under skills/, its rules, the references it reads)
+ENTRIES = {'sdk': ('rtl8814au', RULES, READS), 'mcp': ('rtl8814au-mcp', MCP_RULES, ('error-codes',))}
 
 
-def skill_md():
-    with open(os.path.join(SKILL, 'SKILL.md'), encoding='utf-8') as f:
+def skill_md(entry='sdk'):
+    with open(os.path.join(SKILLS, ENTRIES[entry][0], 'SKILL.md'), encoding='utf-8') as f:
         return f.read()
 
 
-def contract(text=None):
-    """What the agent takes from the skill, starting at SKILL.md: its rules, then the references it names: the
-    tool naming rule and the call options (llm-harness), and per code what to do (error-codes)."""
-    text = skill_md() if text is None else text
-    for what, words in sorted(RULES.items()):
+def contract(text=None, entry='sdk'):
+    """What the agent takes from the entry, starting at its SKILL.md: its rules, then the references it names: for
+    the SDK skill the tool naming rule and the call options (llm-harness), for both per code what to do
+    (error-codes, shared)."""
+    _, rules, reads = ENTRIES[entry]
+    text = skill_md(entry) if text is None else text
+    for what, words in sorted(rules.items()):
         assert words in text, 'SKILL.md lost its %s rule' % what
     named = NAMED.findall(text)
     refs = {}
-    for name in READS:
+    for name in reads:
         assert name in named, 'SKILL.md does not name %s' % name
         with open(os.path.join(SKILL, 'references', name + '.md'), encoding='utf-8') as f:
             refs[name] = f.read()
-    harness = refs['llm-harness']
-    assert 'named `rtl8814au_<op with dots as underscores>`' in harness
-    assert '`dry_run`' in harness and '`allow`' in harness and 'dispatch' in harness
+    if 'llm-harness' in refs:
+        harness = refs['llm-harness']
+        assert 'named `rtl8814au_<op with dots as underscores>`' in harness
+        assert '`dry_run`' in harness and '`allow`' in harness and 'dispatch' in harness
     block = refs['error-codes'][refs['error-codes'].index('<!-- errors:begin -->'):
                                 refs['error-codes'].index('<!-- errors:end -->')]
     todo = dict((m.group(1), m.group(2).strip()) for m in ROW.finditer(block))
@@ -82,16 +102,17 @@ def lines_holding(text, words):
     return [i for i, line in enumerate(text.split('\n')) if words in line]
 
 
-@pytest.mark.parametrize('lost', sorted(RULES) + ['- `%s`' % n for n in READS])
-def test_the_smoke_fails_when_skill_md_loses_what_the_agent_acts_on(lost):
-    text = skill_md()
-    words = RULES.get(lost, lost)
+@pytest.mark.parametrize('entry,lost', [(e, x) for e, (_, rules, reads) in sorted(ENTRIES.items())
+                                         for x in sorted(rules) + ['- `%s`' % n for n in reads]])
+def test_the_smoke_fails_when_skill_md_loses_what_the_agent_acts_on(entry, lost):
+    text = skill_md(entry)
+    words = ENTRIES[entry][1].get(lost, lost)
     held = lines_holding(text, words)
     assert len(held) == 1, (lost, held)
-    contract(text)
+    contract(text, entry)
     ls = text.split('\n')
     with pytest.raises(AssertionError):
-        contract('\n'.join(ls[:held[0]] + ls[held[0] + 1:]))
+        contract('\n'.join(ls[:held[0]] + ls[held[0] + 1:]), entry)
 
 
 def exported(fmt):
@@ -112,12 +133,12 @@ def exported(fmt):
 
 
 class Agent(object):
-    def __init__(self, fmt, harness):
+    def __init__(self, fmt, harness, entry='sdk'):
         self.fmt = fmt
         self.tools = exported(fmt)
         self.harness = harness
         self.transcript = []
-        self.todo = contract()
+        self.todo = contract(entry=entry)
 
     def tool(self, op_text):
         """The tool for an op named in a description or a hint (the export names tools rtl8814au_<group>_<verb>)."""
@@ -168,8 +189,8 @@ class Agent(object):
         return out
 
 
-@pytest.mark.parametrize('fmt', export.FORMATS)
-def test_an_agent_with_the_tool_export_alone(fmt):
+@pytest.mark.parametrize('entry,fmt', [('sdk', f) for f in export.FORMATS] + [('mcp', 'mcp')])
+def test_an_agent_with_the_tool_export_alone(entry, fmt):
     t = fake.FakeTransport(fake.world(iftype='station'))
     # the module's manifest says the driver reads no monitor flag, so fcsfail is refused as unsupported; pinned
     # here and not taken from today's facts, which change when the driver's fcsfail lands
@@ -185,7 +206,7 @@ def test_an_agent_with_the_tool_export_alone(fmt):
         # the harness runs only what it exported (names), the way an agent given a subset must be held to it
         return json.dumps(export.dispatch(name, arguments, caller, names=set(a.tools)), sort_keys=True)
 
-    a = Agent(fmt, harness)
+    a = Agent(fmt, harness, entry)
     # discover
     listed = a.use('rtl8814au_ops_list', {})['result']['ops']
     assert {o['name'] for o in listed} == set(M.methods)
