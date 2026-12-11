@@ -68,6 +68,14 @@ REFS = SKILL_DIR + '/references'
 INDEX = REFS + '/index.md'
 MANIFEST_NAME = 'manifest.json'
 MANIFEST = SKILL_DIR + '/' + MANIFEST_NAME
+# The MCP entry: its own SKILL.md and manifest.json; its references are the SDK skill's shared ones (REFS), one copy.
+MCP_SKILL = SKILL + '-mcp'
+MCP_DIR = 'skills/%s' % MCP_SKILL
+MCP_SKILL_MD = MCP_DIR + '/SKILL.md'
+MCP_MANIFEST = MCP_DIR + '/' + MANIFEST_NAME
+# The references of the SDK alone (the library and the CLI): the MCP entry never lists or serves them, and index.md,
+# which both entries share, does not link them (the SDK's SKILL.md names them).
+SDK_ONLY = ('install', 'cli', 'object-api', 'llm-harness', 'mcp')
 ISO_Z = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
 GENERATED_PREFIXES = ('op-', 'schema-')   # a reference whose name starts so is generated
 # A reference's name (its file stem), as the skill's consumers address it (rtl8814au://skill/references/<name>).
@@ -473,19 +481,21 @@ INDEX_GROUPS = {'Topics': None, 'Ops': 'op-', 'Schemas': 'schema-'}   # in this 
 
 
 def index_md(refs, cap):
-    """index.md: every reference file of refs ({rel: text}) with its description, grouped: the hand-written topics,
-    then the op files, then the schema files."""
+    """index.md: every reference file of refs ({rel: text}) both entries share (SDK_ONLY aside) with its
+    description, grouped: the hand-written topics, then the op files, then the schema files."""
     groups = dict((g, []) for g in INDEX_GROUPS)
     for rel in sorted(refs):
         name = rel[len(REFS) + 1:]
+        if name[:-3] in SDK_ONLY:
+            continue
         g = next((t for t, prefix in INDEX_GROUPS.items() if prefix and name.startswith(prefix)), 'Topics')
         groups[g].append('- [%s](%s): %s' % (name, name, head_line(rel, refs[rel])))
     body = []
     for g in INDEX_GROUPS:
         if groups[g]:
             body += ['## %s' % g, ''] + groups[g] + ['']
-    text = reference('%s references' % SKILL, 'Every reference file of the %s skill, with its one-line description.'
-                     % SKILL, body)
+    text = reference('%s references' % SKILL, 'Every reference the %s skill and its MCP entry share, with its '
+                     'one-line description.' % SKILL, body)
     if lines(text) > cap:
         raise DocsError('%s: %d lines, over %d; split it by directory in docs.py' % (INDEX, lines(text), cap))
     return text
@@ -549,7 +559,7 @@ CLI_OPTIONS = ('dry-run', 'no-strict', 'timeout-ms', 'allow')
 VARIABLE = object()
 PY_CALL = re.compile(r'rtl8814au\.call\((?P<q>["\'])(?P<op>[^"\']+)(?P=q)(?:, (?P<args>\{[^{}]*\}))?(?P<kw>[^)]*)\)?')
 # The hand-written files whose op calls are checked; a directory: every .md under it, generated references aside.
-GUIDES = (AGENTS_MD, 'README.md', 'docs', 'python/README.md', SKILL_DIR)
+GUIDES = (AGENTS_MD, 'README.md', 'docs', 'python/README.md', SKILL_DIR, MCP_DIR)
 # The driver's option table (one row per module parameter), its Default column checked against PARAMS.
 OPTIONS = 'docs/options.md'
 
@@ -1129,10 +1139,10 @@ def version_of(data):
     return hashlib.sha256(data).hexdigest()[:16]
 
 
-def manifest_json(files, previous, now):
-    """manifest.json over files ({path inside the skill: bytes}; manifest.json itself is never listed): each file's
-    version and updated_at, carried from previous (the committed manifest) while the version holds, else now; the
-    skill's version hashes every listed path with its version."""
+def manifest_json(files, previous, now, skill=SKILL):
+    """manifest.json of skill over files ({path inside the skill: bytes}; manifest.json itself is never listed):
+    each file's version and updated_at, carried from previous (the committed manifest) while the version holds, else
+    now; the skill's version hashes every listed path with its version."""
     prev = previous.get('files') if isinstance(previous, dict) else None
     prev = prev if isinstance(prev, dict) else {}
     entries = {}
@@ -1144,7 +1154,7 @@ def manifest_json(files, previous, now):
         kept = old.get('updated_at') if isinstance(old, dict) and old.get('version') == v else None
         entries[path] = {'version': v, 'updated_at': kept if isinstance(kept, str) and ISO_Z.match(kept) else now}
     whole = ''.join('%s\0%s\n' % (p, entries[p]['version']) for p in sorted(entries))
-    return json.dumps({'skill': SKILL, 'version': version_of(whole.encode('utf-8')), 'files': entries},
+    return json.dumps({'skill': skill, 'version': version_of(whole.encode('utf-8')), 'files': entries},
                       indent=2, sort_keys=True) + '\n'
 
 
@@ -1171,13 +1181,41 @@ def skill_files(root, outs):
     return files, problems
 
 
-def committed_manifest(root):
-    """The manifest on disk, or None when it is missing or not JSON (then every date is new and C6 shows drift)."""
+def committed_manifest(root, rel=MANIFEST):
+    """The manifest rel on disk, or None when it is missing or not JSON (then every date is new and C6 shows
+    drift)."""
     try:
-        with open(os.path.join(root, MANIFEST), encoding='utf-8') as f:
+        with open(os.path.join(root, rel), encoding='utf-8') as f:
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+
+def mcp_served(path):
+    """Whether a file of the SDK skill (its path inside the skill) is one the MCP entry serves: a shared reference."""
+    return path.startswith('references/') and path.endswith('.md') and path[len('references/'):-3] not in SDK_ONLY
+
+
+def mcp_outputs(root, files, now):
+    """([(rel, text)], problems): the MCP entry's manifest.json over its SKILL.md and the shared references of files
+    (the SDK skill's {path inside the skill: bytes}); a problem for anything else in its directory."""
+    d = os.path.join(root, MCP_DIR)
+    if not os.path.isdir(d):
+        return [], []
+    problems = ['%s/%s: the MCP entry holds only SKILL.md and %s; move it out' % (MCP_DIR, f, MANIFEST_NAME)
+                for f in sorted(os.listdir(d)) if f not in ('SKILL.md', MANIFEST_NAME) and not f.startswith('.')]
+    if not os.path.isfile(os.path.join(root, MCP_SKILL_MD)):
+        return [], problems + ['%s: missing; the MCP entry needs it' % MCP_SKILL_MD]
+    with open(os.path.join(root, MCP_SKILL_MD), 'rb') as f:
+        served = {'SKILL.md': f.read()}
+    served.update((p, data) for p, data in files.items() if mcp_served(p))
+    # a file's date: the MCP manifest's while its version holds, else the SDK manifest's (the same bytes), else now
+    previous = {}
+    for rel in (MANIFEST, MCP_MANIFEST):
+        m = committed_manifest(root, rel)
+        if isinstance(m, dict) and isinstance(m.get('files'), dict):
+            previous.update(m['files'])
+    return [(MCP_MANIFEST, manifest_json(served, {'files': previous}, now, MCP_SKILL))], problems
 
 
 def utc_now():
@@ -1245,8 +1283,10 @@ def outputs(root, now=None):
     outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + block_outputs(root, cat, held) + \
         skill_outputs(cat, held, hand=hand)
     files, unlisted = skill_files(root, outs)
-    manifest = manifest_json(files, committed_manifest(root), now or utc_now())
-    return outs + [(MANIFEST, manifest)], problems + unlisted
+    now = now or utc_now()
+    mcp, misplaced = mcp_outputs(root, files, now)
+    return outs + [(MANIFEST, manifest_json(files, committed_manifest(root), now))] + mcp, \
+        problems + unlisted + misplaced
 
 
 def strays(root, outs):

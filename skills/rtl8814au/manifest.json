@@ -41,8 +41,8 @@
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "cb62784995a4b0b2"
+      "updated_at": "2026-12-11T05:21:38Z",
+      "version": "e027316d1e9cf7fe"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -410,5 +410,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "378f15d3519f5912"
+  "version": "b7079e00786a004f"
 }

@@ -53,18 +53,25 @@
 #   C13 every op of the catalog heads exactly one op reference of the skill
 #       (references/op-*.md: `# <op>` or `## <op>`), and every op-like heading
 #       there names an op of the catalog (tools/api-manifest/skill.py)
-#   C14 the skill's SKILL.md holds at most 2048 bytes and opens with frontmatter:
-#       name rtl8814au, a one-line description of at most 200 characters
+#   C14 each entry's SKILL.md (skills/rtl8814au, skills/rtl8814au-mcp) holds at
+#       most 2048 bytes and opens with frontmatter: name its directory, a
+#       one-line description of at most 200 characters
 #   C15 every reference opens with its context header: H1, a one-line
 #       description, "Parent skill: rtl8814au" (after its comment lines)
-#   C16 SKILL.md names index and every hand-written reference, and only
-#       references that exist; index.md links every reference
+#   C16 SKILL.md names index and every hand-written reference, the MCP entry
+#       index and every hand-written shared one (not the SDK-only install, cli,
+#       object-api, llm-harness, mcp), both only references that exist;
+#       index.md links every shared reference and no SDK-only one
 #   C17 every relative link in AGENTS.md, README.md, FAQ.md, python/README.md,
 #       docs/ and the skill resolves: the file exists, an anchor is a heading
 #       of its target (GitHub's slug) or an explicit id there
-#   C18 every op name in backticks in SKILL.md, the hand-written references and
-#       AGENTS.md is an op of the catalog or one api/pending.json lists
-#       (C14-C18: tools/api-manifest/skill.py, read from disk)
+#   C18 every op name in backticks in both SKILL.md, the hand-written references
+#       and AGENTS.md is an op of the catalog or one api/pending.json lists
+#   C20 skills/rtl8814au-mcp/manifest.json lists exactly what the MCP entry
+#       serves (its SKILL.md, the shared references); none of those holds
+#       CLI-only syntax (--flag, python -m rtl8814au) outside a CLI label, and
+#       their relative links land on served files
+#       (C14-C18, C20: tools/api-manifest/skill.py, read from disk)
 #   C19 the agent docs lost nothing when they became the skill: every sentence,
 #       table row and line of code of the hand-written agent docs at the base
 #       (tools/api-manifest/preserve-base.json) is in AGENTS.md, README.md,
@@ -120,7 +127,7 @@ rule C5 $PYTHON -B -I $here/../api-manifest/conformance_cases.py $ROOT
 rule C7 $PYTHON -B -I $here/../api-manifest/leakscan.py --root $ROOT
 rule C12 $PYTHON -B -I $here/../api-manifest/skill.py --rule C12 --root $ROOT
 rule C13 $PYTHON -B -I $here/../api-manifest/skill.py --rule C13 --root $ROOT
-for r in C14 C15 C16 C17 C18; do
+for r in C14 C15 C16 C17 C18 C20; do
 	rule $r $PYTHON -B -I $here/../api-manifest/skill.py --rule $r --root $ROOT
 done
 rule C19 $PYTHON -B -I $here/../api-manifest/preserve.py --check --root $ROOT

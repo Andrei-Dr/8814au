@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
 """skill.py: the skill's shape rules, read from the tree on disk (C14 SKILL.md, C15 headers, C16 reachability,
-C17 links, C18 op names)."""
+C17 links, C18 op names, C20 what the MCP entry serves)."""
 import contextlib
 import io
 import json
@@ -19,7 +19,13 @@ HEAD = '<!-- SPDX-License-Identifier: MIT -->\n# %s\n\nOne line about it.\n\nPar
 CAT = {'methods': [{'name': 'driver.identity'}, {'name': 'iface.info'}, {'name': 'monitor.capture'}]}
 SKILL_MD = ('---\nname: rtl8814au\ndescription: Drive the adapter.\n---\n\n# rtl8814au\n\n'
             'Rules: run `driver.identity` first.\n\n## References\n\n- `index`: every reference\n'
-            '- `envelope`: the answer\n')
+            '- `envelope`: the answer\n- `cli`: the command line\n')
+MCP = 'skills/rtl8814au-mcp/'
+MCP_MD = ('---\nname: rtl8814au-mcp\ndescription: Control the adapter with the MCP tools.\n---\n\n# rtl8814au over MCP\n\n'
+          'Rules: call `driver.identity` first; `"dry_run": true` in args.\n\n## References\n\n'
+          '- `index`: every reference\n- `envelope`: the answer\n')
+SERVED = ('SKILL.md', 'references/envelope.md', 'references/index.md', 'references/op-iface.md',
+          'references/schema-Ifname.md')
 
 
 class Tree(unittest.TestCase):
@@ -34,6 +40,10 @@ class Tree(unittest.TestCase):
         self.put(REFS + 'schema-Ifname.md', HEAD % 'Ifname' + '```json\n{}\n```\n')
         self.put(REFS + 'index.md', HEAD % 'rtl8814au references' + '## Topics\n\n- [envelope.md](envelope.md): x\n\n'
                  '## Ops\n\n- [op-iface.md](op-iface.md): x\n\n## Schemas\n\n- [schema-Ifname.md](schema-Ifname.md): x\n')
+        self.put(REFS + 'cli.md', HEAD % 'CLI' + 'Run `python -m rtl8814au driver.identity --dry-run`; see '
+                 '[envelope](envelope.md).\n')
+        self.put(MCP + 'SKILL.md', MCP_MD)
+        self.manifest(SERVED)
         self.put('AGENTS.md', '# AGENTS\n\nRead [the skill](skills/rtl8814au/SKILL.md).\n')
         self.put('README.md', '# Driver\n\n## Install the driver\n\nSee [install](#install-the-driver) and '
                  '[the SDK](skills/rtl8814au/references/envelope.md#envelope).\n')
@@ -43,6 +53,10 @@ class Tree(unittest.TestCase):
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, 'w', encoding='utf-8') as f:
             f.write(text)
+
+    def manifest(self, paths):
+        self.put(MCP + 'manifest.json', json.dumps({'skill': 'rtl8814au-mcp', 'version': '0' * 16, 'files': dict(
+            (p, {'updated_at': '2026-12-11T00:00:00Z', 'version': '0' * 16}) for p in paths)}))
 
     def edit(self, rel, old, new):
         p = os.path.join(self.root, rel)
@@ -59,7 +73,7 @@ class Tree(unittest.TestCase):
         return rc
 
     def test_the_sample_tree_passes_every_rule(self):
-        for rule in ('C14', 'C15', 'C16', 'C17', 'C18'):
+        for rule in ('C14', 'C15', 'C16', 'C17', 'C18', 'C20'):
             self.assertEqual(self.run_rule(rule), 0, (rule, self.out))
 
 
@@ -93,6 +107,94 @@ class SkillMd(Tree):
         self.edit(SKILL + 'SKILL.md', 'description: Drive the adapter.\n', '')
         self.assertEqual(self.run_rule('C14'), 1)
         self.assertIn('no description', self.out)
+
+
+class McpEntry(Tree):
+    def test_a_missing_mcp_entry_fails(self):
+        os.remove(os.path.join(self.root, MCP + 'SKILL.md'))
+        self.assertEqual(self.run_rule('C14'), 1)
+        self.assertIn('skills/rtl8814au-mcp/SKILL.md: missing', self.out)
+
+    def test_an_mcp_entry_over_2048_bytes_fails(self):
+        self.put(MCP + 'SKILL.md', MCP_MD + 'x' * 2048)
+        self.assertEqual(self.run_rule('C14'), 1)
+        self.assertIn('skills/rtl8814au-mcp/SKILL.md: ', self.out)
+        self.assertIn('bytes, over 2048', self.out)
+
+    def test_the_mcp_entry_names_its_own_directory(self):
+        self.edit(MCP + 'SKILL.md', 'name: rtl8814au-mcp', 'name: rtl8814au')
+        self.assertEqual(self.run_rule('C14'), 1)
+        self.assertIn("frontmatter name 'rtl8814au' is not the skill directory, rtl8814au-mcp", self.out)
+
+    def test_the_mcp_entry_must_name_every_shared_reference(self):
+        self.edit(MCP + 'SKILL.md', '- `envelope`: the answer\n', '')
+        self.assertEqual(self.run_rule('C16'), 1)
+        self.assertIn(REFS + 'envelope.md: the MCP entry does not name it', self.out)
+
+    def test_the_mcp_entry_must_name_the_index(self):
+        self.edit(MCP + 'SKILL.md', '- `index`: every reference\n', '')
+        self.assertEqual(self.run_rule('C16'), 1)
+        self.assertIn('the MCP entry does not name index', self.out)
+
+    def test_the_mcp_entry_naming_an_sdk_only_reference_fails(self):
+        self.edit(MCP + 'SKILL.md', '- `envelope`: the answer\n', '- `envelope`: the answer\n- `cli`: x\n')
+        self.assertEqual(self.run_rule('C16'), 1)
+        self.assertIn('the MCP entry names cli, which is SDK only', self.out)
+
+    def test_the_index_listing_an_sdk_only_reference_fails(self):
+        self.edit(REFS + 'index.md', '## Ops', '- [cli.md](cli.md): x\n\n## Ops')
+        self.assertEqual(self.run_rule('C16'), 1)
+        self.assertIn(REFS + 'cli.md: index.md lists it', self.out)
+
+
+class Served(Tree):
+    def test_a_manifest_listing_an_sdk_only_reference_fails(self):
+        self.manifest(SERVED + ('references/cli.md',))
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn('lists references/cli.md, which the MCP entry does not serve', self.out)
+
+    def test_a_manifest_missing_a_shared_reference_fails(self):
+        self.manifest(SERVED[:-1])
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn('does not list references/schema-Ifname.md', self.out)
+
+    def test_an_unlabeled_flag_in_a_shared_reference_fails(self):
+        self.edit(REFS + 'envelope.md', 'See [the index]', 'Try `--dry-run`. See [the index]')
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn(REFS + 'envelope.md:8: CLI-only syntax outside a CLI label', self.out)
+
+    def test_an_unlabeled_cli_line_in_the_mcp_entry_fails(self):
+        self.edit(MCP + 'SKILL.md', 'Rules:', 'Run `python -m rtl8814au driver.identity`. Rules:')
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn(MCP + 'SKILL.md:8: CLI-only syntax outside a CLI label', self.out)
+
+    def test_labeled_cli_spellings_pass(self):
+        self.edit(REFS + 'envelope.md', 'See [the index]',
+                  'Dry-run first (CLI `--dry-run`, Python `dry_run=True`, MCP `"dry_run": true`).\n\n'
+                  'CLI: `python -m rtl8814au iface.info --args \'{"ifname": "wlan0"}\'`\n\nCLI:\n\n```sh\n'
+                  'python -m rtl8814au driver.identity --timeout-ms 100\n```\n\nServe it: `python -m rtl8814au mcp`. '
+                  '<!-- regenerate with docs.py --write -->\nSee [the index]')
+        self.assertEqual(self.run_rule('C20'), 0, self.out)
+
+    def test_another_surface_named_between_the_label_and_the_flag_fails(self):
+        self.edit(REFS + 'envelope.md', 'See [the index]', 'CLI `x`, Python `--dry-run`. See [the index]')
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn('CLI-only syntax outside a CLI label', self.out)
+
+    def test_an_unlabeled_cli_block_fails(self):
+        self.edit(REFS + 'envelope.md', 'See [the index]', 'Run:\n\n```sh\npython -m rtl8814au driver.identity\n```\n\n'
+                  'See [the index]')
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn(REFS + 'envelope.md:11: CLI-only syntax outside a CLI label', self.out)
+
+    def test_a_shared_reference_linking_an_sdk_only_one_fails(self):
+        self.edit(REFS + 'envelope.md', 'See [the index](index.md)', 'See [the CLI](cli.md)')
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn(REFS + 'envelope.md: link cli.md: the MCP entry does not serve it', self.out)
+
+    def test_an_sdk_only_reference_may_use_the_cli_and_link_anything(self):
+        self.edit(REFS + 'cli.md', 'see [envelope](envelope.md)', 'see [install](cli.md) and run `--allow x`')
+        self.assertEqual(self.run_rule('C20'), 0, self.out)
 
 
 class Header(Tree):

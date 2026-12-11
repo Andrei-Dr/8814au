@@ -1,25 +1,34 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""The structure rules of the rtl8814au skill (skills/rtl8814au), read from the tree on disk (standard library only).
+"""The structure rules of the rtl8814au skill (skills/rtl8814au) and its MCP entry (skills/rtl8814au-mcp: a SKILL.md
+and a manifest.json; its references are the skill's shared ones), read from the tree on disk (standard library only).
 
   skill.py --rule C12 [--root DIR]   every reference file (references/**/*.md) holds at most CAP lines
   skill.py --rule C13 [--root DIR]   every op of api/openrpc.json heads exactly one op reference,
                                      references/op-*.md (an H1 `# <op>` or an H2 `## <op>`), and every
                                      heading there that is written like an op names one
-  skill.py --rule C14 [--root DIR]   SKILL.md holds at most SKILL_BYTES bytes and opens with frontmatter whose
-                                     name is the skill's directory and whose description is one line of at
-                                     most DESCRIPTION_CHARS characters
+  skill.py --rule C14 [--root DIR]   each entry's SKILL.md (the skill's, the MCP entry's) holds at most
+                                     SKILL_BYTES bytes and opens with frontmatter whose name is its directory
+                                     and whose description is one line of at most DESCRIPTION_CHARS characters
   skill.py --rule C15 [--root DIR]   every reference opens (after its comment lines) with an H1, a blank line,
                                      a one-line description, a blank line and "Parent skill: rtl8814au"
   skill.py --rule C16 [--root DIR]   SKILL.md names index and every hand-written reference (a list item
-                                     "- `<name>`"), each name it lists is a reference, and index.md links
-                                     every reference
+                                     "- `<name>`"), the MCP entry's SKILL.md names index and every hand-written
+                                     shared one (none of SDK_ONLY), each name either lists is a reference, and
+                                     index.md links every shared reference and none of SDK_ONLY: every shared
+                                     reference is reachable from both entries
   skill.py --rule C17 [--root DIR]   every relative link in LINK_PATHS resolves: the file exists, and an
                                      anchor is a heading's GitHub slug or an explicit id/name in its target
-  skill.py --rule C18 [--root DIR]   every op name in backticks in SKILL.md, the hand-written references and
+  skill.py --rule C18 [--root DIR]   every op name in backticks in both SKILL.md, the hand-written references and
                                      AGENTS.md (a `<namespace>.<verb>` of a catalog namespace, file names
                                      aside) is an op of the catalog or one api/pending.json lists
+  skill.py --rule C20 [--root DIR]   the MCP entry's manifest.json lists exactly what it serves: its SKILL.md and
+                                     the shared references (none of SDK_ONLY); none of those files holds
+                                     CLI-only syntax (a --flag, python -m rtl8814au other than the MCP launch
+                                     line) outside a CLI label (the word CLI before it on its line, no other
+                                     surface named between; a fence whose previous line ends "CLI:"; comments
+                                     aside), and every relative link in them lands on a served file
 
 They read the files, not docs.py's output, so a generated file edited by hand or a generator that renders
 wrong fails here as well as in C6. Exit 0 with one summary line, or 1 with one line per problem.
@@ -46,7 +55,20 @@ SKILL_BYTES = 2048
 DESCRIPTION_CHARS = 200
 PARENT = 'Parent skill: ' + SKILL
 # The Markdown files whose links C17 follows (a directory: every .md under it).
-LINK_PATHS = ('AGENTS.md', 'README.md', 'FAQ.md', 'python/README.md', 'docs', SKILL_DIR)
+MCP_SKILL = SKILL + '-mcp'
+MCP_DIR = 'skills/' + MCP_SKILL
+MCP_SKILL_MD = MCP_DIR + '/SKILL.md'
+MCP_MANIFEST = MCP_DIR + '/manifest.json'
+ENTRIES = ((SKILL_MD, SKILL), (MCP_SKILL_MD, MCP_SKILL))
+# The references of the SDK alone (the library and the CLI), which the MCP entry never serves (docs.SDK_ONLY).
+SDK_ONLY = ('install', 'cli', 'object-api', 'llm-harness', 'mcp')
+LINK_PATHS = ('AGENTS.md', 'README.md', 'FAQ.md', 'python/README.md', 'docs', SKILL_DIR, MCP_DIR)
+# C20: CLI-only syntax, the MCP launch line (an MCP spelling, not a CLI one), the labels
+CLI_SYNTAX = re.compile(r'(?<![\w-])--[a-z][a-z0-9-]*|\bpython3? -m rtl8814au\b')
+MCP_LAUNCH = 'python -m rtl8814au mcp'
+CLI_LABEL = re.compile(r'\bCLI\b')
+OTHER_LABEL = re.compile(r'\b(?:Python|MCP)\b')
+COMMENT = re.compile(r'<!--.*?-->', re.S)
 FENCE = re.compile(r'^(```|~~~)')
 OP_HEADING = re.compile(r'^#{1,2} ([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)$')
 NAMED = re.compile(r'^- `([^`]+)`', re.M)
@@ -134,23 +156,35 @@ def frontmatter(text):
     return keys, '\n'.join(ls[end + 1:])
 
 
-def skill_md(root):
-    with open(os.path.join(root, SKILL_MD), 'rb') as f:
+def entry_md(root, rel, name):
+    """(problems, summary) of one entry's SKILL.md: rel, whose frontmatter must name its directory, name."""
+    if not os.path.isfile(os.path.join(root, rel)):
+        return ['%s: missing' % rel], ''
+    with open(os.path.join(root, rel), 'rb') as f:
         data = f.read()
     bad = []
     if len(data) > SKILL_BYTES:
-        bad.append('%s: %d bytes, over %d' % (SKILL_MD, len(data), SKILL_BYTES))
+        bad.append('%s: %d bytes, over %d' % (rel, len(data), SKILL_BYTES))
     keys, _ = frontmatter(data.decode('utf-8'))
     if keys is None:
-        return bad + ['%s: no frontmatter (--- name, description ---) on line 1' % SKILL_MD], ''
-    if keys.get('name') != SKILL:
-        bad.append('%s: frontmatter name %r is not the skill directory, %s' % (SKILL_MD, keys.get('name'), SKILL))
+        return bad + ['%s: no frontmatter (--- name, description ---) on line 1' % rel], ''
+    if keys.get('name') != name:
+        bad.append('%s: frontmatter name %r is not the skill directory, %s' % (rel, keys.get('name'), name))
     desc = keys.get('description', '')
     if not desc:
-        bad.append('%s: frontmatter has no description' % SKILL_MD)
+        bad.append('%s: frontmatter has no description' % rel)
     elif len(desc) > DESCRIPTION_CHARS:
-        bad.append('%s: frontmatter description: %d characters, over %d' % (SKILL_MD, len(desc), DESCRIPTION_CHARS))
-    return bad, '%s: %d bytes, name %s, description %d characters' % (SKILL_MD, len(data), SKILL, len(desc))
+        bad.append('%s: frontmatter description: %d characters, over %d' % (rel, len(desc), DESCRIPTION_CHARS))
+    return bad, '%s: %d bytes, name %s, description %d characters' % (rel, len(data), name, len(desc))
+
+
+def skill_md(root):
+    bad, ok = [], []
+    for rel, name in ENTRIES:
+        b, o = entry_md(root, rel, name)
+        bad += b
+        ok.append(o)
+    return bad, '; '.join(ok)
 
 
 def header_problem(text):
@@ -195,11 +229,27 @@ def reach(root):
     for name, rel in sorted(refs.items()):
         if name != INDEX and not name.startswith(GENERATED) and name not in named:
             bad.append('%s: SKILL.md does not name it; add "- `%s`: ..." to its references' % (rel, name))
+    if os.path.isfile(os.path.join(root, MCP_SKILL_MD)):
+        _, body = frontmatter(read(root, MCP_SKILL_MD))
+        named = NAMED.findall(body)
+        if INDEX not in named:
+            bad.append('%s: the MCP entry does not name %s' % (MCP_SKILL_MD, INDEX))
+        for n in named:
+            if n not in refs:
+                bad.append('%s: the MCP entry names %s, which is no reference' % (MCP_SKILL_MD, n))
+            elif n in SDK_ONLY:
+                bad.append('%s: the MCP entry names %s, which is SDK only (it does not serve it)' % (MCP_SKILL_MD, n))
+        for name, rel in sorted(refs.items()):
+            if name != INDEX and not name.startswith(GENERATED) and name not in SDK_ONLY and name not in named:
+                bad.append('%s: the MCP entry does not name it; add "- `%s`: ..." to %s' % (rel, name, MCP_SKILL_MD))
     index = read(root, refs[INDEX]) if INDEX in refs else ''
     for name, rel in sorted(refs.items()):
-        if name != INDEX and '](%s.md)' % name not in index:
+        listed = '](%s.md)' % name in index
+        if name != INDEX and name not in SDK_ONLY and not listed:
             bad.append('%s: index.md does not list it' % rel)
-    return bad, '%d references, each reachable from SKILL.md' % len(refs)
+        elif name in SDK_ONLY and listed:
+            bad.append('%s: index.md lists it; both entries share index.md and the MCP entry does not serve it' % rel)
+    return bad, '%d references, each shared one reachable from both entries' % len(refs)
 
 
 def slug(heading):
@@ -277,7 +327,7 @@ def op_names(root):
         with open(os.path.join(root, PENDING), encoding='utf-8') as f:
             ops |= set(x['requires']['op'] for x in json.load(f).get('pending', []) if 'op' in x.get('requires', {}))
     spaces = set(n.split('.')[0] for n in ops)
-    files = [SKILL_MD, 'AGENTS.md'] + [rel for name, rel in sorted(ref_names(root).items())
+    files = [SKILL_MD, MCP_SKILL_MD, 'AGENTS.md'] + [rel for name, rel in sorted(ref_names(root).items())
                                        if not name.startswith(GENERATED)]
     bad = []
     for rel in files:
@@ -290,7 +340,59 @@ def op_names(root):
     return list(dict.fromkeys(bad)), '%d files name only ops of the catalog' % len(files)
 
 
-RULES = {'C12': size, 'C13': ops, 'C14': skill_md, 'C15': headers, 'C16': reach, 'C17': links, 'C18': op_names}
+def cli_problems(text):
+    """(line number, line) of each line of text with CLI-only syntax outside a CLI label (comments aside)."""
+    text = COMMENT.sub(lambda m: '\n' * m.group(0).count('\n'), text)
+    out, fenced, labeled, prev = [], False, False, ''
+    for i, line in enumerate(text.split('\n'), 1):
+        if FENCE.match(line.lstrip()):
+            if not fenced:
+                labeled = prev.rstrip().endswith('CLI:')
+            fenced = not fenced
+            prev = line
+            continue
+        if fenced and labeled:
+            continue
+        if not fenced and line.strip():
+            prev = line
+        bare = line.replace(MCP_LAUNCH, '')
+        for m in CLI_SYNTAX.finditer(bare):
+            labels = list(CLI_LABEL.finditer(bare, 0, m.start()))
+            if not labels or OTHER_LABEL.search(bare, labels[-1].end(), m.start()):
+                out.append((i, line.strip()))
+                break
+    return out
+
+
+def served(root):
+    with open(os.path.join(root, MCP_MANIFEST), encoding='utf-8') as f:
+        listed = set(json.load(f)['files'])
+    refs = ref_names(root)
+    want = dict([('SKILL.md', MCP_SKILL_MD)] + [('references/%s.md' % n, rel) for n, rel in sorted(refs.items())
+                                                if n not in SDK_ONLY])
+    bad = ['%s: lists %s, which the MCP entry does not serve' % (MCP_MANIFEST, p) for p in sorted(listed - set(want))]
+    bad += ['%s: does not list %s' % (MCP_MANIFEST, p) for p in sorted(set(want) - listed)]
+    on_disk = set(want.values())
+    for rel in sorted(on_disk):
+        if not os.path.isfile(os.path.join(root, rel)):
+            continue
+        text = read(root, rel)
+        bad += ['%s:%d: CLI-only syntax outside a CLI label: %s' % (rel, i, line[:120])
+                for i, line in cli_problems(text)]
+        for _, line in prose_lines(COMMENT.sub('', text)):
+            for target in LINK.findall(CODE_SPAN.sub('', line)):
+                path = target.partition('#')[0]
+                if not path or re.match(r'^[a-z][a-z0-9+.-]*:', target, re.I):
+                    continue
+                dest = os.path.normpath(os.path.join(os.path.dirname(rel), path)).replace(os.sep, '/')
+                if dest not in on_disk:
+                    bad.append('%s: link %s: the MCP entry does not serve it' % (rel, target))
+    return bad, '%d files the MCP entry serves, its manifest listing each, none with CLI-only syntax unlabeled or ' \
+        'a link outside them' % len(want)
+
+
+RULES = {'C12': size, 'C13': ops, 'C14': skill_md, 'C15': headers, 'C16': reach, 'C17': links, 'C18': op_names,
+         'C20': served}
 
 
 def main(argv=None):

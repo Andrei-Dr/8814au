@@ -485,6 +485,35 @@ mutant "a reference names an op the catalog does not have" skills/rtl8814au/refe
 	's/^(- Scan, list stations)/- Use `iface.scan`.\n$1/m' \
 	'C18: skills/rtl8814au/references/limits.md: iface.scan is no op of api/openrpc.json'
 
+# C14, C16, C20: the MCP entry and what it serves
+mutant "the MCP entry grows over 2 KB" skills/rtl8814au-mcp/SKILL.md \
+	's/\z/"More detail.\n" x 40/e' \
+	'C14: skills/rtl8814au-mcp/SKILL.md: '
+mutant "the MCP entry stops naming a shared reference" skills/rtl8814au-mcp/SKILL.md \
+	's/^- `limits`[^\n]*\n//m' \
+	'C16: skills/rtl8814au/references/limits.md: the MCP entry does not name it'
+mutant "the MCP entry names an SDK-only reference" skills/rtl8814au-mcp/SKILL.md \
+	's/^(- `limits`)/- `cli`: x\n$1/m' \
+	'C16: skills/rtl8814au-mcp/SKILL.md: the MCP entry names cli, which is SDK only'
+mutant "the shared index lists an SDK-only reference" skills/rtl8814au/references/index.md \
+	's/^(## Ops)/- [cli.md](cli.md): x\n\n$1/m' \
+	'C16: skills/rtl8814au/references/cli.md: index.md lists it'
+mutant "a shared reference gains an unlabeled CLI flag" skills/rtl8814au/references/limits.md \
+	's/^(- Scan, list stations)/Pass `--dry-run` first.\n$1/m' \
+	'C20: skills/rtl8814au/references/limits.md:'
+mutant "the MCP entry gains an unlabeled CLI line" skills/rtl8814au-mcp/SKILL.md \
+	's/^4\. Branch on/4. Run `python -m rtl8814au driver.identity`. Branch on/m' \
+	'C20: skills/rtl8814au-mcp/SKILL.md:'
+mutant "a shared reference links an SDK-only one" skills/rtl8814au/references/limits.md \
+	's/\(capturing-frames\.md\)/(cli.md)/' \
+	'C20: skills/rtl8814au/references/limits.md: link cli.md: the MCP entry does not serve it'
+mutant "the MCP manifest lists an SDK-only reference" skills/rtl8814au-mcp/manifest.json \
+	's/"references\/limits\.md"/"references\/cli.md"/' \
+	'C20: skills/rtl8814au-mcp/manifest.json: lists references/cli.md, which the MCP entry does not serve'
+mutant "the MCP entry is edited, its manifest not regenerated" skills/rtl8814au-mcp/SKILL.md \
+	's/^(6\. One controller per radio)/$1 at a time/m' \
+	'drift: skills/rtl8814au-mcp/manifest.json differs'
+
 mutant_new "a reference is left in a subdirectory" skills/rtl8814au/references/ops/ops.md \
 	'# ops ops
 
