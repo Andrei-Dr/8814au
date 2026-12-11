@@ -451,3 +451,13 @@ perl s/\#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED\n\t+synchronize_sched\(\);\n\#els
 mutant regression 104 (keys.rules)
 file os_dep/linux/ioctl_linux.c
 perl s/(\t\trtw_wep_key_copy\(pwep->KeyMaterial, param->u\.crypt\.key, param->u\.crypt\.key_len\);\n)/$1\t\t_rtw_memcpy(pwep->KeyMaterial, param->u.crypt.key, pwep->KeyLength);\n/
+
+# the monitor vif's entry drops its frames during a radar availability check
+# again: through the helper the management frames use, then spelled out
+mutant regression 300 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry\([^\n]*\n\{\n)/$1\tif (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl((_adapter *)rtw_netdev_priv(ndev)))) {\n\t\tdev_kfree_skb_any(skb);\n\t\treturn NETDEV_TX_OK;\n\t}\n\n/
+
+mutant regression 301 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry\([^\n]*\n\{\n)/$1\tstruct rf_ctl_t *rfctl = adapter_to_rfctl((_adapter *)rtw_netdev_priv(ndev));\n\n\tif (IS_CH_WAITING(rfctl)) {\n\t\tdev_kfree_skb_any(skb);\n\t\treturn NETDEV_TX_OK;\n\t}\n\n/

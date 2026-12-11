@@ -100,8 +100,8 @@ pend-sites: $(CORE)/rtw_xmit.c
 vif-stats: $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c
 	@n=$$(cat $^ | grep -cE 'stats\.tx_dropped *(\+\+|\+=)'); \
 	 c=$$(cat $^ | grep -cE '^$(TAB)+rtw_mon_vif_tx_drop_inc\(&padapter->xmitpriv\);$$'); \
-	 [ "$$n" = 0 ] && [ "$$c" = 2 ] || \
-		{ echo "vif-stats: $$n increments of a netdev's own tx_dropped (0 wanted), $$c of 2 counts through rtw_mon_vif_tx_drop_inc()"; exit 1; }
+	 [ "$$n" = 0 ] && [ "$$c" = 1 ] || \
+		{ echo "vif-stats: $$n increments of a netdev's own tx_dropped (0 wanted), $$c counts through rtw_mon_vif_tx_drop_inc() (1 wanted: rtw_mon_xmit_drop())"; exit 1; }
 
 $(OUT): main.c $(INC)/rtw_mgnt_agg.h
 	$(CC) $(CFLAGS) -o $@ main.c
