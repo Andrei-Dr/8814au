@@ -32,7 +32,7 @@ An op call (CLI or `rtl8814au.call`) answers one JSON envelope.
 ## References
 
 Read `references/<name>.md` when its topic comes up:
-- `index`: all; `op-<op>`, `schema-<Name>`
+- `index`: the shared ones; `op-<op>`, `schema-<Name>`
 - `install`: venv, pip
 - `discovery`: first calls, rtw_api
 - `envelope`: answer fields

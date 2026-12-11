@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""Generate docs/API.md, the skill's generated references and manifest, and the generated blocks of AGENTS.md
-and of the skill's references from api/openrpc.json and SKILL.md (standard library only).
+"""Generate docs/API.md, the skill's generated references and manifest, the generated blocks of AGENTS.md and
+of the skill's references from api/openrpc.json, and the surfaces table and rules of both entries from
+tools/api-manifest/entries.json (standard library only).
 
   docs.py --write [--root DIR]   write docs/API.md, every generated block, the generated files of
-                                 skills/rtl8814au/references (op-*.md, schema-*.md, index.md) and
-                                 skills/rtl8814au/manifest.json; delete an op-*.md or schema-*.md that
+                                 skills/rtl8814au/references (op-*.md, schema-*.md, index.md),
+                                 both manifest.json and the copies of entries.json; delete an op-*.md or schema-*.md that
                                  the catalog no longer makes
   docs.py --check [--root DIR]   exit 1 and name each generated text that differs from
                                  what the catalog makes now, and each op-*.md or schema-*.md
@@ -17,19 +18,27 @@ ops of a namespace share one file, op-<namespace>.md, when it fits; else each op
 op-<op>.md; an op still over the cap moves its examples to op-<op>-examples.md; a file still
 over the cap prints its JSON folded (values deeper than some level on one line, the deepest
 level that fits). A file that cannot fit is an error. Each schema is schema-<Name>.md, and the
-op files link there. index.md lists every reference file, generated or hand-written, with its
-one-line description. A Markdown file in a subdirectory of references/, or one whose name is not
+op files link there. index.md lists every reference file both entries share (SDK_ONLY aside),
+generated or hand-written, with its one-line description. A Markdown file in a subdirectory of references/, or one whose name is not
 a REF_NAME, is an error in both modes (never deleted: it may be hand-written).
 
 skills/rtl8814au/manifest.json lists every file of the skill but itself (SKILL.md and each
 references/<name>.md, hand-written or generated) with its version (the first 16 hex digits of the
 SHA-256 of its bytes) and updated_at, carried from the committed manifest while the version holds,
 so a check of an unchanged tree is deterministic; the skill's version hashes every path with its
-version. The MCP server serves exactly the files it lists. Any other file in the skill is an error.
+version. skills/rtl8814au-mcp/manifest.json lists the MCP entry's SKILL.md and the shared
+references the same way; the MCP server serves exactly the files it lists. Any other file in
+either entry is an error.
+
+entries.json is the one source of what both entries say alike: the surfaces table (written into
+both SKILL.md, AGENTS.md and README.md: its lead-in line, a "| Surface |" header row and the
+rows) and the rules, each shared ("both") or spelled per surface ("sdk", "mcp"; never one
+only), written as each SKILL.md's ## Rules section and, as the SDK spells them, AGENTS.md's
+rules block. A copy edited by hand fails the check.
 
 A generated block sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->` (BLOCKS: the op
 table in references/operations.md, the error table in references/error-codes.md; AGENTS.md's
-rules block is the rules section of SKILL.md, one text in two places); the prose around the
+rules block is the SDK's rules from entries.json); the prose around the
 blocks is hand-written and never touched, but every op call written in it (a
 `python -m rtl8814au <op> --args '<json>'` line or an `rtl8814au.call("<op>", {...})`), in
 AGENTS.md, README.md, docs/ (API.md aside), python/README.md and the skill's hand-written files (GUIDES), must name an

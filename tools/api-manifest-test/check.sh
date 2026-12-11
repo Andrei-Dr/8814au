@@ -26,7 +26,8 @@
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
 #   C6  tools/api-manifest/docs.py --check: docs/API.md, the generated blocks
 #       (the op and error tables of the skill's references, AGENTS.md's rules
-#       block from SKILL.md) and the skill's generated references (skills/
+#       block), the copies of tools/api-manifest/entries.json (the surfaces
+#       table in both SKILL.md, AGENTS.md and README.md, the rules of each) and the skill's generated references (skills/
 #       rtl8814au/references: op-*.md, schema-*.md, index.md) equal what the
 #       catalog makes now, no other op-*.md or schema-*.md exists, every
 #       reference is a flat references/<name>.md, skills/rtl8814au/manifest.json

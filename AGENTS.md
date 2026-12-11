@@ -23,8 +23,9 @@ nl80211, rtnetlink, ethtool, sysfs and AF_PACKET itself and returns JSON.
 
 The contract an agent works by is the skill [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md): a short
 entry point, then one topic per reference, `skills/rtl8814au/references/<name>.md`, read when the topic comes
-up. [The index](skills/rtl8814au/references/index.md) lists every reference, with one per op (`op-<op>.md`)
-and per schema (`schema-<Name>.md`). The whole op reference on one page is [docs/API.md](docs/API.md). Both are
+up. [The index](skills/rtl8814au/references/index.md) lists every reference both entries share, with one per
+op (`op-<op>.md`) and per schema (`schema-<Name>.md`); the ones for the SDK alone (`install`, `cli`,
+`object-api`, `llm-harness`, `mcp`) are named in SKILL.md only. The whole op reference on one page is [docs/API.md](docs/API.md). Both are
 generated from the catalog `api/openrpc.json`.
 
 ## The rules in one screen
