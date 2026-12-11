@@ -25,6 +25,13 @@ CAPS = ('CAP_NET_ADMIN', 'CAP_NET_RAW')
 DEFAULT_TIMEOUT_MS = 30000
 # safety classes a caller must allow by name before the op runs (a dry run needs no allow)
 GUARDED = ('disruptive', 'transmit', 'persistent')
+# How each surface spells a call option, for a hint: the CLI flag, the Python keyword, the tool argument (MCP).
+DRY_RUN_SPELLINGS = 'CLI --dry-run, Python dry_run=True, MCP "dry_run": true'
+
+
+def allow_spellings(safety):
+    """How each surface allows SAFETY, for a hint: the CLI flag, the Python keyword, the tool argument (MCP)."""
+    return 'CLI --allow %s, Python allow=[%r], MCP "allow": ["%s"]' % (safety, safety, safety)
 
 
 class Result(object):
@@ -184,8 +191,10 @@ class Caller(object):
             safety = method['x-safety']
             if safety in GUARDED and safety not in allow and not dry_run:
                 raise Rtl8814auError('invalid_argument',
-                                     '%s is %s: pass allow=[%r] to run it (nothing was sent)' % (op, safety, safety),
-                                     hint='on the command line: --allow %s; or try it first with --dry-run' % safety)
+                                     '%s is %s: it runs only when the call allows %s (nothing was sent)'
+                                     % (op, safety, safety),
+                                     hint='allow it (%s), or try it first as a dry run (%s)'
+                                     % (allow_spellings(safety), DRY_RUN_SPELLINGS))
             ctx = Context(self.m, self.t, dry_run, timeout_ms, self.reg)
             writes = safety != 'read'
             need = method['x-privilege']
@@ -290,7 +299,7 @@ class Caller(object):
     def _guard(self, pre):
         """The fixing op's name and, when its safety class is guarded, the allow it needs (for a hint)."""
         fix = self.m.methods[pre['fixed_by']]
-        return fix['name'], (", which is %s: allow=['%s'] (--allow %s)" % ((fix['x-safety'],) * 3)
+        return fix['name'], (', which is %s: allow it (%s)' % (fix['x-safety'], allow_spellings(fix['x-safety']))
                              if fix['x-safety'] in GUARDED else '')
 
     def _link_up(self, op, pre, ifname, ctx):

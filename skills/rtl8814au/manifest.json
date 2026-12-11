@@ -105,12 +105,12 @@
       "version": "065ba2caa3004495"
     },
     "references/op-iface.set_channel.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "352695c514d67530"
+      "updated_at": "2026-12-11T05:00:21Z",
+      "version": "e1e075f76d28b5b7"
     },
     "references/op-iface.set_monitor_flags.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "af8e74951cb6df4c"
+      "updated_at": "2026-12-11T05:00:21Z",
+      "version": "9c7e9cf9f94cd076"
     },
     "references/op-iface.set_txpower.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -129,16 +129,16 @@
       "version": "52d10cf2f55bfa72"
     },
     "references/op-monitor.capture.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "ac8a49001ba1c607"
+      "updated_at": "2026-12-11T05:00:32Z",
+      "version": "2e78c54ea97a8eca"
     },
     "references/op-monitor.profile.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "df41f14b368609c5"
     },
     "references/op-monitor.sample.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "1da6dbb9bc8fdf9b"
+      "updated_at": "2026-12-11T05:00:21Z",
+      "version": "45a230805b1b7008"
     },
     "references/op-ops.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -410,5 +410,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "d4563388bf192099"
+  "version": "df86dc74f1753203"
 }

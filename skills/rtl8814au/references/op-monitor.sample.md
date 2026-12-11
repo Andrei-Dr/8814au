@@ -52,7 +52,7 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "error": {
     "code": "wrong_state",
-    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
   },
   "ok": false,
   "op": "monitor.sample"
@@ -73,7 +73,7 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "error": {
     "code": "wrong_state",
-    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive)"
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
   },
   "ok": false,
   "op": "monitor.sample"

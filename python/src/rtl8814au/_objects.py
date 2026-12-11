@@ -411,7 +411,7 @@ class ClientIface(Namespace):
             ask for frames with a bad FCS: rtl8814au.client().iface.set_monitor_flags('wlan0', ['fcsfail'])
                 -> {'ifname': 'wlan0', 'flags': ['fcsfail'], 'active': {'fcsfail_if': True, 'fcsfail_vif': False}}
             clear the flags of a station interface: rtl8814au.client().iface.set_monitor_flags('wlan0', [])
-                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
         """
         return self._run('iface.set_monitor_flags', {'ifname': ifname, 'flags': flags}, dry_run=dry_run, timeout_ms=timeout_ms)
 
@@ -453,9 +453,9 @@ class ClientIface(Namespace):
             a width wider than the band offers: rtl8814au.client().iface.set_channel('wlan0', 5180, width=160)
                 -> raises InvalidArgument (hint: it offers 20, 40, 80 MHz there)
             on a station interface: rtl8814au.client().iface.set_channel('wlan0', 5180, width=80)
-                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
             a monitor interface whose link is down: rtl8814au.client().iface.set_channel('wlan0', 5180, width=80)
-                -> raises WrongState (hint: bring wlan0 up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: bring wlan0 up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
         """
         return self._run('iface.set_channel', {'ifname': ifname, 'freq': freq, 'width': width, 'center_freq1': center_freq1}, dry_run=dry_run, timeout_ms=timeout_ms)
 
@@ -719,9 +719,9 @@ class ClientMonitor(Namespace):
 
         Examples:
             on a station interface: rtl8814au.client().monitor.sample('wlan0')
-                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
             a monitor interface whose link is down: rtl8814au.client().monitor.sample('wlan0')
-                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
         """
         return self._run('monitor.sample', {'ifname': ifname, 'max_frames': max_frames, 'wait_ms': wait_ms, 'payload': payload}, timeout_ms=timeout_ms)
 
@@ -902,9 +902,9 @@ class Monitor(MonitorBase):
 
         Examples:
             on a station interface: Monitor('wlan0').sample()
-                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
             a monitor interface whose link is down: Monitor('wlan0').sample()
-                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
         """
         return self._run('monitor.sample', {'ifname': self._subject, 'max_frames': max_frames, 'wait_ms': wait_ms, 'payload': payload}, timeout_ms=timeout_ms)
 
@@ -1075,7 +1075,7 @@ class Interface(InterfaceBase):
             ask for frames with a bad FCS: Interface('wlan0').set_monitor_flags(['fcsfail'])
                 -> {'ifname': 'wlan0', 'flags': ['fcsfail'], 'active': {'fcsfail_if': True, 'fcsfail_vif': False}}
             clear the flags of a station interface: Interface('wlan0').set_monitor_flags([])
-                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
         """
         return self._run('iface.set_monitor_flags', {'ifname': self._subject, 'flags': flags}, dry_run=dry_run, timeout_ms=timeout_ms)
 
@@ -1116,9 +1116,9 @@ class Interface(InterfaceBase):
             a width wider than the band offers: Interface('wlan0').set_channel(5180, width=160)
                 -> raises InvalidArgument (hint: it offers 20, 40, 80 MHz there)
             on a station interface: Interface('wlan0').set_channel(5180, width=80)
-                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
             a monitor interface whose link is down: Interface('wlan0').set_channel(5180, width=80)
-                -> raises WrongState (hint: bring wlan0 up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow=['disruptive'] (--allow disruptive))
+                -> raises WrongState (hint: bring wlan0 up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
         """
         return self._run('iface.set_channel', {'ifname': self._subject, 'freq': freq, 'width': width, 'center_freq1': center_freq1}, dry_run=dry_run, timeout_ms=timeout_ms)
 

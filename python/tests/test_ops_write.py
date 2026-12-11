@@ -297,7 +297,8 @@ def test_the_monitors_only_hint_names_the_type_fix_the_catalog_gives(monkeypatch
     fix = M.methods[[p for p in M.methods['iface.set_channel']['x-preconditions']
                      if p.get('iface_type') == 'monitor'][0]['fixed_by']]
     assert "make it a monitor with %s {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}" % fix['name'] in hint
-    assert hint.endswith("allow=['%s'] (--allow %s)" % (fix['x-safety'], fix['x-safety'])), hint
+    assert hint.endswith(', which is %s: allow it (CLI --allow %s, Python allow=[\'%s\'], MCP "allow": ["%s"])'
+                         % ((fix['x-safety'],) * 4)), hint
     only = dict(M.methods['iface.set_channel'])
     only['x-preconditions'] = [p for p in only['x-preconditions'] if 'up_ifaces' in p]
     monkeypatch.setitem(M.methods, 'iface.set_channel', only)

@@ -177,7 +177,10 @@ def test_errors_are_values_not_exceptions_and_codes_are_the_catalogs():
 def test_a_disruptive_op_needs_its_class_allowed():
     env, t = call('link.set_state', {'ifname': 'wlan0', 'up': False})
     assert env['ok'] is False and env['error']['code'] == 'invalid_argument'
-    assert "allow=['disruptive']" in env['error']['message'] and '--allow disruptive' in env['error']['hint']
+    assert 'allows disruptive' in env['error']['message']
+    assert env['error']['hint'] == ('allow it (CLI --allow disruptive, Python allow=[\'disruptive\'], MCP "allow": '
+                                    '["disruptive"]), or try it first as a dry run (CLI --dry-run, Python '
+                                    'dry_run=True, MCP "dry_run": true)')
     assert t.sent == []
 
 
