@@ -21,7 +21,8 @@ from .errors import Rtl8814auError, from_errno
 from .transport import TransportError
 
 CAPS = ('CAP_NET_ADMIN', 'CAP_NET_RAW')
-DEFAULT_TIMEOUT_MS = 5000
+# long enough for the slowest board the SDK supports: on a Raspberry Pi 1 driver.identity takes about 8 s
+DEFAULT_TIMEOUT_MS = 30000
 # safety classes a caller must allow by name before the op runs (a dry run needs no allow)
 GUARDED = ('disruptive', 'transmit', 'persistent')
 

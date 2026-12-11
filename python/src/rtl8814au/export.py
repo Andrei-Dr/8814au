@@ -5,7 +5,7 @@ import copy
 
 from . import _schema
 from .errors import Rtl8814auError
-from .ops import GUARDED, REGISTRY, error_envelope
+from .ops import DEFAULT_TIMEOUT_MS, GUARDED, REGISTRY, error_envelope
 
 FORMATS = ('anthropic', 'openai', 'mcp')
 REF = '#/components/schemas/'
@@ -50,7 +50,8 @@ def description(m):
 OPTION_TEXT = {
     'allow': 'The safety class this call may run in; without it the op is refused and nothing is sent.',
     'dry_run': 'Return the requests the op would send (would_send) and send none.',
-    'timeout_ms': 'Stop the op (answer timeout, send nothing more) once it has run this long. Default 5000.',
+    'timeout_ms': ('Stop the op (answer timeout, send nothing more) once it has run this long. Default %d.'
+                   % DEFAULT_TIMEOUT_MS),
 }
 
 
