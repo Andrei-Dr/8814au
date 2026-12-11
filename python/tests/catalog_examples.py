@@ -18,6 +18,7 @@ tests/test_catalog_examples.py fails on drift.
 """
 import json
 import os
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -92,6 +93,23 @@ def lone(**kw):
 def station(w):
     w['ifaces'][IF]['iftype'] = fake.IFTYPE['station']
     return w
+
+
+def joined(w):
+    """W whose station interface has joined an AP: the peer as this driver fills it (rtw_cfg80211_fill_sta_info:
+    signal, inactive time, packets, retries and failures, the TX rate, the chains' signal and the flags)."""
+    flag = dict((n, v) for n, v in M.enums['nl80211_sta_flags'])
+    bits = lambda *names: sum(1 << flag['NL80211_STA_FLAG_' + n] for n in names)
+    sta = 'NL80211_STA_INFO_'
+    rate = 'NL80211_RATE_INFO_'
+    return fake.with_stations(station(w), IF, {'02:00:00:00:01:01': {
+        sta + 'SIGNAL': -41, sta + 'INACTIVE_TIME': 120, sta + 'RX_PACKETS': 1000, sta + 'TX_PACKETS': 900,
+        sta + 'TX_RETRIES': 12, sta + 'TX_FAILED': 3,
+        sta + 'TX_BITRATE': {rate + 'BITRATE32': 8667, rate + 'BITRATE': 8667, rate + 'VHT_MCS': 9,
+                             rate + 'VHT_NSS': 2, rate + '80_MHZ_WIDTH': True, rate + 'SHORT_GI': True},
+        sta + 'CHAIN_SIGNAL': [-40, -43],
+        sta + 'STA_FLAGS': struct.pack('=II', bits('AUTHORIZED', 'AUTHENTICATED', 'ASSOCIATED', 'WME', 'MFP'),
+                                       bits('AUTHORIZED', 'AUTHENTICATED', 'ASSOCIATED', 'WME'))}})
 
 
 def down(w):
@@ -193,6 +211,7 @@ def recipes():
         ('iface.list', "the adapter's interface", lone(), {}, (), OK),
         ('iface.info', 'a monitor interface', lone(), {'ifname': IF}, (), OK),
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
+        ('station.list', 'a station joined to an AP', joined(lone()), {'ifname': IF}, (), OK),
         ('params.read', 'one parameter', lone(), {'names': [a_parameter()]}, (), OK),
         ('monitor.profile', 'the module of this tree', this_module(lone()), {'ifname': IF}, (), OK),
         ('monitor.profile', 'a module that reports no rtw_api', lone(rtw_api=None), {'ifname': IF}, (), OK),

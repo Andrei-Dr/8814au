@@ -121,6 +121,14 @@ Its `result`:
     },
     {
       "available": true,
+      "name": "station.list",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it."
+    },
+    {
+      "available": true,
       "name": "params.read",
       "privilege": "none",
       "reason": null,

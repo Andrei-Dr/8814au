@@ -43,7 +43,7 @@ Its `result`:
 
 ```json
 {
-  "catalog": "1.0",
+  "catalog": "1.1",
   "major": 1,
   "minor": 0,
   "package": "1.0.0.dev0",

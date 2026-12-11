@@ -127,7 +127,7 @@ CALL_PATH = (fake.SYS_MODULE + '/version', fake.SYS_MODULE + '/srcversion', fake
 READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('manifest.get', {}), ('adapter.list', {}),
          ('adapter.capabilities', {'adapter': 'phy0'}), ('iface.list', {}), ('iface.info', {'ifname': 'wlan0'}),
          ('counters.read', {'ifname': 'wlan0'}), ('params.read', {}), ('monitor.profile', {'ifname': 'wlan0'}),
-         ('reg.get', {})]
+         ('reg.get', {}), ('station.list', {'ifname': 'wlan0'})]
 
 
 def test_every_call_an_op_makes_is_one_its_x_transport_declares():

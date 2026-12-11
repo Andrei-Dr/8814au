@@ -139,6 +139,10 @@ Its `result`:
     "reg.set": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "station.list": {
+      "may_run": true,
+      "reason": null
     }
   },
   "problems": [

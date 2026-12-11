@@ -1,5 +1,5 @@
 {
-  "$comment": "Hand-written. ops: each cfg80211_ops member of api/nl80211.json -> the nl80211 commands that reach it ([] = called by the kernel itself, no command). sets: for each attribute set the SDK encodes or decodes, keyed by its enum in api/vendor/nl80211.names.json (which gives every number), attribute name -> type. Types: u8 u16 u32 u64 s8 s32 flag string binary mac; u32-list (binary of host-order u32s); nested:SET; list:SET (nested, children numbered from 1, each a nested SET); indexed:SET (nested, child type = an index, each a nested SET); u32-items (nested, every child a u32); flags:ENUM (nested, child type = an ENUM value, each a flag); bitmask:ENUM (a u32 whose bits are ENUM values). Rule C3 of tools/api-manifest-test keeps this file closed over the facts and the vendored names. ciphers: each suite selector is OUI:type as IEEE Std 802.11-2020 assigns it (Table 9-180, cipher suite selectors) (00-0f-ac:1 WEP-40, :2 TKIP, :4 CCMP-128, :5 WEP-104, :6 BIP-CMAC-128); a suite the driver source #defines itself (WLAN_CIPHER_SUITE_SMS4, the WAPI suite 00-14-72:1) is checked against that #define by C3.",
+  "$comment": "Hand-written. ops: each cfg80211_ops member of api/nl80211.json -> the nl80211 commands that reach it ([] = called by the kernel itself, no command). sets: for each attribute set the SDK encodes or decodes, keyed by its enum in api/vendor/nl80211.names.json (which gives every number), attribute name -> type. Types: u8 u16 u32 u64 s8 s32 flag string binary mac; u32-list (binary of host-order u32s); nested:SET; list:SET (nested, children numbered from 1, each a nested SET); indexed:SET (nested, child type = an index, each a nested SET); u32-items (nested, every child a u32); s8-items (nested, every child an s8); flags:ENUM (nested, child type = an ENUM value, each a flag); bitmask:ENUM (a u32 whose bits are ENUM values). Rule C3 of tools/api-manifest-test keeps this file closed over the facts and the vendored names. ciphers: each suite selector is OUI:type as IEEE Std 802.11-2020 assigns it (Table 9-180, cipher suite selectors) (00-0f-ac:1 WEP-40, :2 TKIP, :4 CCMP-128, :5 WEP-104, :6 BIP-CMAC-128); a suite the driver source #defines itself (WLAN_CIPHER_SUITE_SMS4, the WAPI suite 00-14-72:1) is checked against that #define by C3.",
   "ops": {
     "change_virtual_intf": ["NL80211_CMD_SET_INTERFACE"],
     "add_key": ["NL80211_CMD_NEW_KEY"],
@@ -118,7 +118,8 @@
       "NL80211_ATTR_REG_RULES": "list:nl80211_reg_rule_attr",
       "NL80211_ATTR_DFS_REGION": "u8",
       "NL80211_ATTR_USER_REG_HINT_TYPE": "u32",
-      "NL80211_ATTR_WIPHY_SELF_MANAGED_REG": "flag"
+      "NL80211_ATTR_WIPHY_SELF_MANAGED_REG": "flag",
+      "NL80211_ATTR_STA_INFO": "nested:nl80211_sta_info"
     },
     "nl80211_band_attr": {
       "NL80211_BAND_ATTR_FREQS": "list:nl80211_frequency_attr",
@@ -162,6 +163,39 @@
       "NL80211_ATTR_POWER_RULE_MAX_EIRP": "u32",
       "NL80211_ATTR_DFS_CAC_TIME": "u32",
       "NL80211_ATTR_POWER_RULE_PSD": "s8"
+    },
+    "nl80211_sta_info": {
+      "NL80211_STA_INFO_INACTIVE_TIME": "u32",
+      "NL80211_STA_INFO_RX_BYTES": "u32",
+      "NL80211_STA_INFO_TX_BYTES": "u32",
+      "NL80211_STA_INFO_SIGNAL": "s8",
+      "NL80211_STA_INFO_TX_BITRATE": "nested:nl80211_rate_info",
+      "NL80211_STA_INFO_RX_PACKETS": "u32",
+      "NL80211_STA_INFO_TX_PACKETS": "u32",
+      "NL80211_STA_INFO_TX_RETRIES": "u32",
+      "NL80211_STA_INFO_TX_FAILED": "u32",
+      "NL80211_STA_INFO_SIGNAL_AVG": "s8",
+      "NL80211_STA_INFO_RX_BITRATE": "nested:nl80211_rate_info",
+      "NL80211_STA_INFO_CONNECTED_TIME": "u32",
+      "NL80211_STA_INFO_STA_FLAGS": "binary",
+      "NL80211_STA_INFO_RX_BYTES64": "u64",
+      "NL80211_STA_INFO_TX_BYTES64": "u64",
+      "NL80211_STA_INFO_CHAIN_SIGNAL": "s8-items"
+    },
+    "nl80211_rate_info": {
+      "NL80211_RATE_INFO_BITRATE": "u16",
+      "NL80211_RATE_INFO_MCS": "u8",
+      "NL80211_RATE_INFO_40_MHZ_WIDTH": "flag",
+      "NL80211_RATE_INFO_SHORT_GI": "flag",
+      "NL80211_RATE_INFO_BITRATE32": "u32",
+      "NL80211_RATE_INFO_VHT_MCS": "u8",
+      "NL80211_RATE_INFO_VHT_NSS": "u8",
+      "NL80211_RATE_INFO_80_MHZ_WIDTH": "flag",
+      "NL80211_RATE_INFO_80P80_MHZ_WIDTH": "flag",
+      "NL80211_RATE_INFO_160_MHZ_WIDTH": "flag",
+      "NL80211_RATE_INFO_10_MHZ_WIDTH": "flag",
+      "NL80211_RATE_INFO_5_MHZ_WIDTH": "flag",
+      "NL80211_RATE_INFO_320_MHZ_WIDTH": "flag"
     }
   }
 }

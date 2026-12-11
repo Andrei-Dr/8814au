@@ -41,7 +41,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'second_adapter',
           # added in review: a recording keeps no channel's flags, maximum power or DFS state (they name the region
           # the recorder ran in, so the scrubber drops them); the tests that need them use fake.synthetic_channels
-          'channel_regulatory'}
+          'channel_regulatory',
+          # added in review: no station was linked when the fixtures were recorded, so station.list is tested over
+          # the dump fake.with_stations models (the STA_INFO a test gives) until a joined station's dump is recorded
+          'station_dump'}
 
 
 def owed():

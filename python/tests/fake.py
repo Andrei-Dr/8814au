@@ -499,6 +499,8 @@ class FakeTransport(Transport):
         if cmd == 'NL80211_CMD_GET_REG':
             fx = REC.find(cmd, attrs, dump)
             return REC.replay(fx) if fx is not None else self._get_reg(attrs, dump)
+        if cmd == 'NL80211_CMD_GET_STATION':
+            return self._get_station(attrs, dump)
         self.sent.append({'cmd': cmd, 'attrs': copy.deepcopy(attrs)})
         if 'CAP_NET_ADMIN' not in self.w['caps']:
             # recorded for SET_INTERFACE and SET_CHANNEL; genetlink refuses every GENL_ADMIN_PERM command alike,
@@ -591,6 +593,21 @@ class FakeTransport(Transport):
             self.w['reg']['polls'] = 0
             return []
         raise AssertionError('fake: no recording of %s and no model of it' % cmd)
+
+    def _get_station(self, attrs, dump):
+        """GET_STATION dump of an interface (owed: station_dump): one NEW_STATION message per peer the world gives
+        it (with_stations), in its order, each with the STA_INFO attributes as given (a test gives exactly what the
+        driver fills). The monitor vif's dump ends at once: cfg80211_rtw_dump_station answers -ENOENT for it."""
+        if not dump:
+            raise AssertionError('fake: no recording of a GET_STATION of one peer and no model of it')
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        self.model('station_dump')
+        if i.get('vif'):
+            return []
+        return [{'cmd': 'NL80211_CMD_NEW_STATION',
+                 'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_MAC': mac,
+                           'NL80211_ATTR_GENERATION': 1, 'NL80211_ATTR_STA_INFO': copy.deepcopy(info)}}
+                for mac, info in self.w.get('stations', {}).get(n, {}).items()]
 
     def _get_reg(self, attrs, dump):
         """nl80211_get_reg_do / nl80211_get_reg_dump (net/wireless/nl80211.c v6.1, v6.12). A queued hint is applied
@@ -818,6 +835,13 @@ def with_second_adapter(w, drop_commands=()):
     w['ifaces']['wlan%d' % n] = dict(first, ifindex=ifindex, wiphy=idx,
                                      mac=':'.join('%02x' % x for x in octets))
     return w, phy, 'wlan%d' % n
+
+
+def with_stations(w, ifname, stations):
+    """W whose IFNAME has STATIONS ({mac: NL80211_STA_INFO_* attributes, as the codec decodes them}) in its
+    station dump (owed: station_dump): no station dump was recorded yet."""
+    w.setdefault('stations', {})[ifname] = dict(stations)
+    return w
 
 
 def with_live_gauges(w):

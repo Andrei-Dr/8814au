@@ -41,8 +41,8 @@
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-11T05:21:38Z",
-      "version": "e027316d1e9cf7fe"
+      "updated_at": "2026-12-11T19:21:48Z",
+      "version": "b573b3adcc89e7cd"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -81,8 +81,8 @@
       "version": "1f6506791b40fced"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "f44961da2c7eccc6"
+      "updated_at": "2026-12-11T19:21:48Z",
+      "version": "abadcd05ffa183a1"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -125,8 +125,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "290fd0fcfa0fb0e9"
+      "updated_at": "2026-12-11T19:21:48Z",
+      "version": "6633b8ceb5e6b9a8"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -141,8 +141,8 @@
       "version": "8d2212a82c0efac0"
     },
     "references/op-ops.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "a3f98b6cb37fa975"
+      "updated_at": "2026-12-11T19:21:48Z",
+      "version": "886f5849a93db0ea"
     },
     "references/op-params.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -164,9 +164,13 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "3d494a7b13ecb736"
     },
+    "references/op-station.md": {
+      "updated_at": "2026-12-11T19:21:48Z",
+      "version": "4f9094fa8e6fc352"
+    },
     "references/operations.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "27e5e128bc326034"
+      "updated_at": "2026-12-11T19:21:48Z",
+      "version": "b972ebdf69d3732f"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -396,6 +400,14 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "432b5f19c6b79b3c"
     },
+    "references/schema-Station.md": {
+      "updated_at": "2026-12-11T19:21:48Z",
+      "version": "bf399ad112917f35"
+    },
+    "references/schema-Stations.md": {
+      "updated_at": "2026-12-11T19:21:48Z",
+      "version": "57e73eb8f95ebcdf"
+    },
     "references/schema-TxPower.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "60e382cf05549d47"
@@ -410,5 +422,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "76655055e574447b"
+  "version": "42635bb813068365"
 }
