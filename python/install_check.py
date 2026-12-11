@@ -128,6 +128,10 @@ def check_wheel(names):
         raise Failed('wheel has no rtl8814au/_api/openrpc.json')
     if 'rtl8814au/__init__.py' not in names:
         raise Failed('wheel has no rtl8814au/__init__.py')
+    # the MCP server's resources (mcp.DocsSource): AGENTS.md and docs/sdk
+    for doc in ('rtl8814au/_docs/AGENTS.md', 'rtl8814au/_docs/sdk/quickstart.md'):
+        if doc not in names:
+            raise Failed('wheel has no %s' % doc)
     lic = [n for n in names if '.dist-info/licenses/' in n]
     if sorted(n.split('.dist-info/licenses/', 1)[1] for n in lic) != ['LICENSES/ISC.txt', 'python/LICENSE']:
         raise Failed('wheel license files are %s, not python/LICENSE (MIT) and LICENSES/ISC.txt' % lic)
