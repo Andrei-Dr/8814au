@@ -137,7 +137,7 @@ Read `error.code` and `error.hint`. The codes and what to do about each are in A
 common ones at the start:
 
 - `permission`: the process lacks the capability the error names; run it with that capability.
-- `not_our_driver`: the interface belongs to another driver.
+- `not_our_driver`: the interface belongs to another driver, or is not a wireless interface.
 - `wrong_state`: the interface is not in the state the op needs (for example `iface.set_channel` on a station
   interface); nothing was sent, and the hint names the op that fixes it (`iface.set_type`).
 - `unsupported`: the loaded module does not offer what the op needs (the error names the requirement); nothing
