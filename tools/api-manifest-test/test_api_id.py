@@ -103,7 +103,10 @@ CAT = {'openrpc': '1.3.2', 'info': {'title': 't', 'version': '1.0', 'description
                                                                   'schema': {'type': 'string'}}],
                     'result': {'name': 'r', 'schema': {'type': 'object'}}, 'x-safety': 'read',
                     'examples': [{'name': 'e', 'params': []}]}],
-       'components': {'schemas': {'X': {'type': 'integer', 'description': 'text'}}}}
+       'components': {'schemas': {'X': {'type': 'integer', 'description': 'text'},
+                                  'E': {'type': 'object', 'description': 'text',
+                                        'properties': {'summary': {'type': 'string', 'description': 'text'},
+                                                       'properties': {'type': 'integer'}}}}}}
 
 
 class CatalogBump(unittest.TestCase):
@@ -115,8 +118,17 @@ class CatalogBump(unittest.TestCase):
         c['methods'][0]['x-signature'] = 'other'
         c['methods'][0]['examples'] = []
         c['components']['schemas']['X']['description'] = 'other'
+        c['components']['schemas']['E']['properties']['summary']['description'] = 'other'
         c['info']['description'] = 'other'
         self.assertEqual(api_id.catalog_digest(c), api_id.catalog_digest(CAT))
+
+    def test_a_property_named_like_text_is_structure(self):
+        for edit in (lambda p: p.pop('summary'),
+                     lambda p: p['summary'].update(type='integer'),
+                     lambda p: p['properties'].update(type='string')):
+            c = copy.deepcopy(CAT)
+            edit(c['components']['schemas']['E']['properties'])
+            self.assertNotEqual(api_id.catalog_digest(c), api_id.catalog_digest(CAT))
 
     def test_structure_moves_it(self):
         for edit in (lambda c: c['methods'][0]['params'][0].update(name='name'),

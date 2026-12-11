@@ -85,9 +85,12 @@ def bump_errors(base, now):
 CATALOG_TEXT = frozenset(('summary', 'x-signature', 'description', 'title', 'examples', '$comment'))
 
 
-def _catalog_structure(v):
+def _catalog_structure(v, names=False):
+    """V without its text keys. NAMES: V is a schema's properties map, whose keys are property names (structure,
+    even one spelled like a text key: OpsList's `summary`), each naming a schema."""
     if isinstance(v, dict):
-        return dict((k, _catalog_structure(x)) for k, x in v.items() if k not in CATALOG_TEXT)
+        return dict((k, _catalog_structure(x, names=k == 'properties' and not names)) for k, x in v.items()
+                    if names or k not in CATALOG_TEXT)
     if isinstance(v, list):
         return [_catalog_structure(x) for x in v]
     return v
