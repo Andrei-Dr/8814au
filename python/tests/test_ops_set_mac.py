@@ -124,3 +124,22 @@ def test_the_driver_refusing_a_down_interface_names_its_reasons():
     assert env['ok'] is False and env['error']['code'] == 'kernel', env
     assert 'linked' in env['error']['hint'] and 'scan' in env['error']['hint']
     assert len(t.sent) == 1
+
+
+class Ignored(fake.FakeTransport):
+    """A driver that answers 0 and keeps its address (a module whose vif ignores the request does)."""
+
+    def set_address(self, ifindex, mac):
+        n, i = self._iface(ifindex)
+        kept = i['mac']
+        fake.FakeTransport.set_address(self, ifindex, mac)
+        i['mac'] = kept
+
+
+def test_an_address_the_interface_does_not_report_after_the_request_is_a_warning():
+    t = Ignored(fake.with_link_down(fake.world(), 'wlan0'))
+    env = call(ops.Caller(M, ops.REGISTRY, t), {'ifname': 'wlan0', 'mac': NEW})
+    assert valid(env) == {'ifname': 'wlan0', 'mac': OLD}  # what the interface reports, not what was asked
+    assert len(t.sent) == 1
+    assert env['changed'] is False and env['previous'] == {'mac': OLD}
+    assert env['warnings'] == ['the interface reports %s after the request for %s' % (OLD, NEW)]
