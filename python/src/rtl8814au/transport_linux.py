@@ -9,11 +9,18 @@ file half is tested on any OS over a temporary tree.
 """
 import errno
 import os
+import struct
 import sys
 
 from .transport import Transport, TransportError
 
 LINUX = sys.platform.startswith('linux')
+
+_ETH_P_ALL = 0x0003  # if_ether.h, ETH_P_ALL: every protocol, the way a monitor interface is opened
+
+# the sending loop of monitor.inject (run_inject): what a full transmit pool costs before the transport gives up
+ENOBUFS_WAITS = 100      # waits through a full pool: 100
+ENOBUFS_WAIT_S = 0.05    # include/linux (HZ-independent): 50 ms is long enough for the driver to free an skb
 
 # include/uapi/linux/capability.h, CAP_* by bit number
 CAPS = ('CHOWN', 'DAC_OVERRIDE', 'DAC_READ_SEARCH', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP',
@@ -77,7 +84,37 @@ class LinuxTransport(Transport):
         from . import _ethtool
         return _ethtool.stats(ifname)
 
-    # the packet socket: the capture engine opens and owns it (off Linux it raises CaptureError unavailable itself)
+    # the packet socket: the capture engine opens and owns it for reading (off Linux it raises CaptureError
+    # unavailable itself); sending opens its own, used only while one call runs
+
+    def inject(self, ifname, buffers, count, interval_ms, deadline):
+        if not LINUX:
+            raise _not_linux('sending frames on an interface')
+        import select
+        import socket
+        import time
+        try:
+            sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(_ETH_P_ALL))
+        except OSError as e:
+            raise TransportError(e.errno, 'AF_PACKET: %s' % e.strerror)
+        try:
+            try:
+                sock.bind((ifname, _ETH_P_ALL))
+            except OSError as e:
+                raise TransportError(e.errno, '%s: bind of a packet socket: %s' % (ifname, e.strerror))
+            poller = select.poll()
+            poller.register(sock, select.POLLOUT)
+
+            def send(buf):
+                sock.send(buf)
+
+            def poll_out(seconds):
+                poller.poll(seconds * 1000.0)
+
+            return run_inject(send, poll_out, time.monotonic, time.sleep, ifname, buffers, count, interval_ms,
+                              deadline)
+        finally:
+            sock.close()
     def sample(self, ifname, max_frames, timeout_ms, payload=False):
         from . import _capture
         return _capture.sample(ifname, max_frames, timeout_ms, payload=payload)
@@ -154,3 +191,49 @@ class LinuxTransport(Transport):
             if line.startswith('Uid:'):
                 return int(line.split()[2])  # real, effective, saved, filesystem
         raise TransportError(None, '/proc/self/status has no Uid line')
+
+def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms, deadline):
+    """The whole sending loop of monitor.inject with the kernel replaced, so the fake transport runs the same
+    rules the real one does. The plan is BUFFERS taken COUNT times over, in order; the send of plan entry n
+    begins at CLOCK() + INTERVAL_MS/1000 * n (0: no waiting but the kernel's own), and the loop stops without
+    error once CLOCK() reaches DEADLINE, keeping every frame the kernel accepted. SEND(buf) hands the bytes to
+    the kernel and raises OSError(ENOBUFS) when the driver's transmit pool is empty: the loop waits once with
+    POLL_OUT(SECONDS) and offers the same frame again, and after ENOBUFS_WAITS such waits it gives up with a
+    TransportError of that errno; any other OSError is that error at once. Returns {'sent', 'bytes',
+    'elapsed_ns', 'stopped_at_deadline'}: 'bytes' counts the 802.11 payload of each accepted frame, its
+    radiotap header (its own it_len) stripped."""
+    start = clock()
+    interval = interval_ms / 1000.0
+    total = count * len(buffers)
+    sent = 0
+    nbytes = 0
+    stopped = False
+    for index in range(total):
+        if index:
+            wait = start + interval * index - clock()
+            if wait > 0:
+                sleep(min(wait, max(0.0, deadline - clock())))
+        if clock() >= deadline:
+            stopped = True
+            break
+        buf = buffers[index % len(buffers)]
+        waits = 0
+        while True:
+            try:
+                send(buf)
+            except OSError as e:
+                if e.errno != errno.ENOBUFS:
+                    raise TransportError(e.errno, '%s: the kernel refused a frame: %s'
+                                         % (ifname, os.strerror(e.errno or 0)))
+                waits += 1
+                if waits > ENOBUFS_WAITS:
+                    raise TransportError(errno.ENOBUFS, '%s: the driver\'s transmit pool stayed full through %d '
+                                         'waits of %d ms: %d of %d frames sent'
+                                         % (ifname, ENOBUFS_WAITS, int(ENOBUFS_WAIT_S * 1000), sent, total))
+                poll_out(ENOBUFS_WAIT_S)
+            else:
+                sent += 1
+                nbytes += len(buf) - struct.unpack_from('<H', buf, 2)[0]
+                break
+    return {'sent': sent, 'bytes': nbytes, 'elapsed_ns': int(round((clock() - start) * 1e9)),
+            'stopped_at_deadline': stopped}

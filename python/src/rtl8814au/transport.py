@@ -77,5 +77,15 @@ class Transport(object):
         cannot start or the kernel reports an error."""
         raise NotImplementedError
 
+    def inject(self, ifname, buffers, count, interval_ms, deadline):
+        """Send the bytes of each complete BUFFER (radiotap header + frame) out of monitor IFNAME, COUNT times
+        over the whole list, INTERVAL_MS apart (0: as fast as the kernel accepts), stopping without error once
+        the monotonic clock reaches DEADLINE. Returns {'sent', 'bytes', 'elapsed_ns', 'stopped_at_deadline'}:
+        only frames the kernel accepted are counted, and 'bytes' is their 802.11 payload without the radiotap
+        header. A frame the driver drops after accepting it shows in the netdev statistics, not here. A
+        TransportError with errno ENOBUFS means the driver's transmit pool stayed full through the transport's
+        own waits."""
+        raise NotImplementedError
+
     def close(self):
         """Release what the transport holds open (sockets)."""
