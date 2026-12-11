@@ -891,7 +891,7 @@ python -m rtl8814au <op> [--args JSON | --<param> VALUE ...] [--dry-run] [--time
 python -m rtl8814au ops [--available] [--safety CLASS] [--timeout-ms N]
 python -m rtl8814au describe <op>
 python -m rtl8814au tools --format anthropic|openai|mcp [--safety read]
-python -m rtl8814au mcp [--timeout-ms N]
+python -m rtl8814au mcp [--profile core|full] [--timeout-ms N]
 python -m rtl8814au --version
 ```
 
@@ -988,9 +988,11 @@ python -m rtl8814au tools --format mcp
 Each tool's description carries the op's summary, safety class, privilege and idempotency. Its input schema is
 the op's parameters plus the call options, with `additionalProperties: false`: `timeout_ms` on every tool,
 `dry_run` on write tools, and `allow` (with the op's one safety class as its only value) on disruptive, transmit
-and persistent tools. Only ops this SDK build implements are exported. The `mcp` format adds each tool's MCP
-annotations from its safety class: `readOnlyHint` for a read, `destructiveHint` for the classes that need
-`allow`, `idempotentHint` as the catalog says, and `openWorldHint` for a transmit op.
+and persistent tools. Only ops this SDK build implements are exported. The `mcp` format starts each description
+with the op's signature line (the catalog's `x-signature`, at most 12 words), states no default in `timeout_ms`
+(the MCP server's instructions do), and adds each tool's MCP annotations from its safety class: `readOnlyHint`
+for a read, `destructiveHint` for the classes that need `allow`, `idempotentHint` as the catalog says, and
+`openWorldHint` for a transmit op.
 
 The harness loop: export the tools, hand them to the model, and run each tool call the model makes with
 `rtl8814au.export.dispatch(tool_name, tool_input, rtl8814au.default_caller())`. It looks the tool up in the catalog, takes the call
@@ -1004,21 +1006,32 @@ hint names, passes `allow` after the refusal that asks for it, and stops at `uns
 
 ### The MCP server
 
-`python -m rtl8814au mcp` is a Model Context Protocol server on stdin and stdout (JSON-RPC 2.0, one message per
-line, protocol version 2025-06-18), run on the host of the adapter. Its tools are exactly
-`tools --format mcp`: every op this build implements, each call through `export.dispatch`, so `allow`, `dry_run`
-and `timeout_ms` work as above and the tool result is the envelope as JSON text (`isError` when `ok` is false).
-A call without `timeout_ms` takes the server's `--timeout-ms` (30000 by default). Its resources are this file
-(`rtl8814au://docs/AGENTS`) and the guides in docs/sdk (`rtl8814au://docs/<name>`). From another machine, run
-the same command over ssh, for example in a client's MCP configuration:
+`python -m rtl8814au mcp [--profile core|full]` is a Model Context Protocol server on stdin and stdout (JSON-RPC
+2.0, one message per line, protocol version 2025-06-18), run on the host of the adapter. Its tools, by profile:
+
+- `core` (the default): the discovery ops (`driver.identity`, `driver.doctor`, `ops.list`, `iface.list`,
+  `adapter.capabilities`) plus three tools that reach every op. `rtl8814au_find {q, limit}` ranks the ops for a
+  task in words and answers each hit with its signature line and how to call it; `rtl8814au_describe {op}` gives
+  one op's input schema and error codes, and with no `op` lists every op; `rtl8814au_do {op, args}` runs any op,
+  with the call options inside `args` (`{"op": "iface.info", "args": {"ifname": "wlan0"}}`). This tool list is
+  constant, byte for byte: a new op, the server's timeout and the host change nothing in it, so a client's
+  prompt cache outlives releases that add ops.
+- `full`: one tool per op, exactly `tools --format mcp`, then the same three tools.
+
+Every op call, an op's own tool or `rtl8814au_do`, goes through `export.dispatch`, so `allow`, `dry_run` and
+`timeout_ms` work as above and the tool result is the envelope as JSON text (`isError` when `ok` is false), the
+same bytes either way. A call without `timeout_ms` takes the server's `--timeout-ms` (30000 by default), which
+the server's instructions state; no tool text does. Its resources are this file (`rtl8814au://docs/AGENTS`), the
+guides in docs/sdk (`rtl8814au://docs/<name>`) and the op list (`rtl8814au://ops`). From another machine, run the
+same command over ssh, for example in a client's MCP configuration:
 
 ```json
 {"mcpServers": {"rtl8814au": {"command": "ssh", "args": ["-T", "root@radio-host",
   "python3", "-m", "rtl8814au", "mcp"]}}}
 ```
 
-The server answers one request at a time and ends when its stdin closes. It offers every tool, the guarded ones
-included: give it to an agent only for an adapter the agent owns (see "Who owns the radio").
+The server answers one request at a time and ends when its stdin closes. Every profile reaches every op, the
+guarded ones included: give it to an agent only for an adapter the agent owns (see "Who owns the radio").
 
 ## What the SDK does not do (v1)
 
