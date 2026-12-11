@@ -438,6 +438,31 @@ class HandWrittenCalls(unittest.TestCase):
         self.assertEqual(self.problems(
             'python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"\n'), [])
 
+    def test_a_neutral_call_with_a_parameter_the_op_does_not_have(self):
+        p = self.problems('- op `iface.del`, args `{"ifname": "mon0", "type": "monitor"}`, allow `disruptive`;\n')
+        self.assertEqual(p, ['x.md:1: iface.del: unknown parameter type'])
+
+    def test_a_neutral_call_as_written_passes(self):
+        self.assertEqual(self.problems('Op `iface.del`, args `{"ifname": "mon0"}`, allow `disruptive`.\n'), [])
+
+    def test_a_neutral_call_of_a_guarded_op_needs_its_allow_or_a_dry_run(self):
+        p = self.problems('Op `iface.del`, args `{"ifname": "mon0"}`.\n')
+        self.assertEqual(p, ['x.md:1: iface.del is disruptive: it needs allow `disruptive` (or a dry run)'])
+        self.assertEqual(self.problems('Op `iface.del`, args `{"ifname": "mon0"}`, first as a dry run.\n'), [])
+
+    def test_a_neutral_call_value_in_upper_case_is_the_readers(self):
+        self.assertEqual(self.problems('Op `iface.set_channel`, args `{"ifname": "wlan1", "freq": FREQ}`.\n'), [])
+        p = self.problems('Op `iface.set_channel`, args `{"ifname": "wlan1", "frequency": FREQ}`.\n')
+        self.assertIn('x.md:1: iface.set_channel: unknown parameter frequency', p)
+
+    def test_a_neutral_call_may_wrap_and_counts_from_its_op(self):
+        p = self.problems('Intro.\nThen op `iface.info`, args\n`{"ifname": "WLAN 1"}`.\n')
+        self.assertEqual(len(p), 1)
+        self.assertTrue(p[0].startswith('x.md:2: iface.info: '), p)
+
+    def test_a_neutral_mention_without_args_is_not_a_call(self):
+        self.assertEqual(self.problems('The hint names op `iface.set_type`.\n'), [])
+
     def test_a_parameter_flag_the_op_does_not_have(self):
         p = self.problems('python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$F" --band 5\n')
         self.assertEqual(len(p), 1)

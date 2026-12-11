@@ -557,6 +557,11 @@ CLI_OPTIONS = ('dry-run', 'no-strict', 'timeout-ms', 'allow')
 # A value the reader takes from the adapter at run time (decision 44): a shell variable ("$FREQ") or a Python name.
 # Its parameter's name is checked; the value is the reader's.
 VARIABLE = object()
+# A call written surface-neutrally: op `<op>`, args `{...}` (JSON; a bare UPPER_CASE value is the reader's, like a
+# shell variable), allow `<class>`; checked when it gives args. A dry run is a dry run named after it.
+NEUTRAL_CALL = re.compile(r'\b[Oo]p `(?P<op>[a-z][a-z0-9_]*\.[a-z0-9_.]+)`,\s+args\s+`(?P<args>\{[^`]*\})`'
+                          r'(?:,\s+allow\s+`(?P<allow>[a-z]+)`)?(?P<after>[^.;]*)')
+NEUTRAL_VARIABLE = re.compile(r'"(\w+)":\s*([A-Z][A-Z0-9_]*)\b')
 PY_CALL = re.compile(r'rtl8814au\.call\((?P<q>["\'])(?P<op>[^"\']+)(?P=q)(?:, (?P<args>\{[^{}]*\}))?(?P<kw>[^)]*)\)?')
 # The hand-written files whose op calls are checked; a directory: every .md under it, generated references aside.
 GUIDES = (AGENTS_MD, 'README.md', 'docs', 'python/README.md', SKILL_DIR, MCP_DIR)
@@ -671,9 +676,30 @@ def allow_problem(cat, op, allowed, dry_run, how):
     return ['%s is %s: it needs %s' % (op, c, how % c)]
 
 
-def call_problems(cat, rel, text):
-    """Every op call written in TEXT (CLI lines and rtl8814au.call) checked against the catalog."""
+def neutral_problems(cat, rel, text):
+    """Every surface-neutral call in TEXT that gives args, checked against the catalog like a CLI line."""
     out = []
+    for m in NEUTRAL_CALL.finditer(text):
+        n = text.count('\n', 0, m.start()) + 1
+        op, raw = m.group('op'), m.group('args')
+        present = [k for k, _ in NEUTRAL_VARIABLE.findall(raw)]
+        try:
+            args = json.loads(NEUTRAL_VARIABLE.sub(lambda v: '"%s": null' % v.group(1), raw))
+        except ValueError as e:
+            out.append('%s:%d: %s: the args are not JSON (%s)' % (rel, n, op, e))
+            continue
+        for k in present:
+            args[k] = VARIABLE
+        dry = 'dry run' in m.group('after') or '"dry_run": true' in m.group('after')
+        out += ['%s:%d: %s' % (rel, n, x) for x in param_problems(cat, op, args) +
+                allow_problem(cat, op, [m.group('allow')] if m.group('allow') else [], dry, 'allow `%s` (or a dry run)')]
+    return out
+
+
+def call_problems(cat, rel, text):
+    """Every op call written in TEXT (CLI lines, rtl8814au.call, surface-neutral calls) checked against the
+    catalog."""
+    out = neutral_problems(cat, rel, text)
     for n, line in enumerate(text.splitlines(), 1):
         found = []
         for m in CLI_CALL.finditer(line):
