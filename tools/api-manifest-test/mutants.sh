@@ -405,5 +405,19 @@ mutant "the references index loses a line" skills/rtl8814au/references/index.md 
 	's/\n- \[ops\/ops\.md\][^\n]*//' \
 	'drift: skills/rtl8814au/references/index.md differs from api/openrpc.json'
 
+# C12, C13: the skill's structure, read from disk
+mutant "a reference grows over 200 lines" skills/rtl8814au/references/ops/ops.md \
+	's/\z/"More.\n" x 200/e' \
+	'C12: skills/rtl8814au/references/ops/ops.md: '
+mutant "an op heads a second ops file" skills/rtl8814au/references/ops/ops.md \
+	's/\z/\n## iface.info\n/' \
+	'C13: iface.info: heads 2 files'
+mutant "an op heads no ops file" skills/rtl8814au/references/ops/ops.md \
+	's/\n## ops\.list\n/\n## The list\n/' \
+	'C13: ops.list: no file of skills/rtl8814au/references/ops heads it'
+mutant "an ops heading names no op" skills/rtl8814au/references/ops/ops.md \
+	's/\n## ops\.list\n/\n## ops.list\n\n## ops.lst\n/' \
+	'C13: skills/rtl8814au/references/ops/ops.md: heading ops.lst is no op of api/openrpc.json'
+
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 [ "$fail" -eq 0 ]

@@ -44,6 +44,11 @@
 #       untyped attributes only on the reviewed opaque list, strings and the
 #       rest of the text free of addresses, host names and home paths
 #       (tools/api-manifest/leakscan.py, its policy leakscan.json)
+#   C12 every reference file of the skill (skills/rtl8814au/references/**/*.md)
+#       holds at most 200 lines (tools/api-manifest/skill.py, read from disk)
+#   C13 every op of the catalog heads exactly one file of the skill's
+#       references/ops (`# <op>` or `## <op>`), and every op-like heading there
+#       names an op of the catalog (tools/api-manifest/skill.py)
 #
 # Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
 # run it on scratch copies.
@@ -91,6 +96,8 @@ rule C6 $PYTHON -B -I $here/../api-manifest/docs.py --check --root $ROOT
 rule C11 $PYTHON -B -I $here/../api-manifest/objgen.py --root $ROOT --check
 rule C5 $PYTHON -B -I $here/../api-manifest/conformance_cases.py $ROOT
 rule C7 $PYTHON -B -I $here/../api-manifest/leakscan.py --root $ROOT
+rule C12 $PYTHON -B -I $here/../api-manifest/skill.py --rule C12 --root $ROOT
+rule C13 $PYTHON -B -I $here/../api-manifest/skill.py --rule C13 --root $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 if [ -n "$notrun" ]; then
 	echo "api-manifest-test: the rules that ran pass; not run here:$notrun"
