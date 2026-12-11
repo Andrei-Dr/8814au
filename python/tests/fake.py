@@ -20,8 +20,10 @@ import json
 import os
 import sys
 import tempfile
+import time as _time
 
 import recorded
+from rtl8814au import transport_linux
 from rtl8814au._capture import backend as _backend
 from rtl8814au._capture import session as _session
 from rtl8814au.manifest import load
@@ -756,6 +758,35 @@ class FakeTransport(Transport):
         self._engine_checks(ifname)
         fk = FakeKernel()
         return _session._sample(fk, max_frames, timeout_ms, bool(payload), fk.clock)
+
+    def inject(self, ifname, buffers, count, interval_ms, deadline):
+        """The real sending loop (transport_linux.run_inject) over a scripted kernel: time stands still except
+        for the loop's own waits, so pacing and elapsed are exact; the world key inject_enobufs makes that many
+        sends refuse with ENOBUFS first, and each accepted frame counts in the interface's tx_packets."""
+        self.calls.append(('packet', ifname))
+        self.model('packet_inject')
+        clock = [0.0]
+        enobufs = [self.w.get('inject_enobufs', 0)]
+        sent = []
+
+        def send(buf):
+            if enobufs[0]:
+                enobufs[0] -= 1
+                raise OSError(errno.ENOBUFS, os.strerror(errno.ENOBUFS))
+            sent.append(bytes(buf))
+            stats = self.w.setdefault('tx_stats', {}).setdefault(ifname, {'tx_packets': 0, 'tx_dropped': 0})
+            stats['tx_packets'] += 1
+
+        def poll_out(seconds):
+            clock[0] += seconds
+
+        def nap(seconds):
+            clock[0] += seconds
+
+        res = transport_linux.run_inject(send, poll_out, lambda: clock[0], nap, ifname, list(buffers), count,
+                                         interval_ms, deadline - _time.monotonic())
+        self.sent.append({'inject': ifname, 'buffers': sent, 'bytes': res['bytes']})
+        return res
 
     def _engine_checks(self, ifname):
         """The engine's own interface check (PacketBackend._check_interface), run on the world's state written as

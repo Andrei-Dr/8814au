@@ -115,6 +115,11 @@
       "id": "channel_regulatory",
       "models": "a channel's flags (disabled, no_ir, radar), maximum power and DFS state (fake.synthetic_channels, made-up values that match no real domain): the recorded wiphy dumps keep only each channel's frequency",
       "record": "nothing: conformance/scrub.py drops a channel's regulatory state from every recording, since it names the region the recorder ran in; the cases that need one stay synthetic"
+    },
+    {
+      "id": "packet_inject",
+      "models": "sending frames from a monitor interface: the scripted kernel accepts every frame the world does not fail with ENOBUFS (world key inject_enobufs), counts each accepted frame in the interface's tx_packets and leaves tx_dropped at 0",
+      "record": "the AF_PACKET bind-and-send sequence on a monitor interface, and /sys/class/net/<if>/statistics before and after a monitor.inject run of known count"
     }
   ]
 }
