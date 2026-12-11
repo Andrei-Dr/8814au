@@ -301,10 +301,10 @@ audit() {
 	}
 	ea=$(body "$cfg" '^void rtw_cfg80211_external_auth_status\(struct wiphy \*wiphy, struct net_device \*dev,$' | code)
 	echo "$ea" | awk '
-		/^\t\t\tcookie = psta->auth_cookie;$/ { k = NR }
+		/^\t\t\t\tcookie = psta->auth_cookie;$/ { k = NR }
 		/^\t\t\t\ttx_ret = rtw_mgnt_tx_cmd\(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY\);$/ { s = NR }
-		/rtw_cfg80211_mgmt_tx_verdict\(/ { n++; if ($0 == "\t\t\trtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);") v = NR }
-		/^\t\t\trtw_mfree\(buf, len\);$/ { f = NR }
+		/rtw_cfg80211_mgmt_tx_verdict\(/ { n++; if ($0 == "\t\trtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);") v = NR }
+		/^\t\trtw_mfree\(buf, len\);$/ { f = NR }
 		END { exit !(n == 1 && k && s > k && v > s && f > v) }' || {
 		echo "ioctl_cfg80211.c: rtw_cfg80211_external_auth_status() must report the held confirm's TX status with the result of sending it"
 		bad=1
@@ -413,7 +413,7 @@ selftest() {
 	neg "a frame that is not sent returns as if it went out" $g 's/(\t\t\/\* not a frame this path sends: refused, not reported as sent \*\/\n)\t\tret = -EINVAL;\n/$1/'
 	neg "a held confirm loses its cookie" $g 's/(retval = rtw_sae_preprocess\(padapter, buf, len, _TRUE, )\*cookie\)/${1}0)/'
 	neg "a TX status is reported past the verdict" core/rtw_mlme.c 's/\z/\nstatic void rtw_says_sent(struct wireless_dev *wdev, const u8 *buf, size_t len)\n{\n\trtw_cfg80211_mgmt_tx_status(wdev, 0, buf, len, true, GFP_KERNEL);\n}\n/'
-	neg "the held confirm that is sent gets no TX status" $g 's/\t\t\trtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL\);\n//'
+	neg "the held confirm that is sent gets no TX status" $g 's/\t\trtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL\);\n//'
 	neg "the held confirm is reported sent whatever sending it did" $g 's/(rtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, cookie, buf, len, )tx_ret == _SUCCESS(, GFP_KERNEL\);)/${1}true$2/'
 	neg "a station freed with a held confirm drops it silently" core/rtw_ap.c 's/\t\trtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC\);\n//'
 	neg "a replaced held confirm is dropped silently" core/rtw_mlme_ext.c 's/\t\t\t\trtw_cfg80211_mgmt_tx_verdict\(adapter->rtw_wdev, replaced_cookie, replaced, replaced_len, false, GFP_KERNEL\);\n//'

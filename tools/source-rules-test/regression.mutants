@@ -439,4 +439,4 @@ perl s/(static int rtw_cfg80211_set_encryption\(.*?if \(!rtw_key_idx_ok\([^\n]*\
 # cfg80211 route before kernel 5.1 never does)
 mutant regression 102 (station.rules)
 file os_dep/linux/ioctl_cfg80211.c
-perl s/\t\tif \(MLME_IS_AP\(padapter\)\)\n(\t\t\tpsta->authalg = WLAN_AUTH_SAE;\n)/\t\tif (params->has_pmkid)\n$1/
+perl s/\t\tif \(buf && \(params->status == WLAN_STATUS_SUCCESS\)\) \{/\t\tif (buf && params->has_pmkid) {/

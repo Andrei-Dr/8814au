@@ -83,4 +83,4 @@ never rtw_mfree\(psta->pauth_frame
 # taken for PMKSA caching at its association request and refused.
 rule an AP records SAE on the entry of a station whose SAE exchange hostapd reports done
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_external_auth_status
-guard if \(MLME_IS_AP\(padapter\)\) => psta->authalg = WLAN_AUTH_SAE;
+guard if \(buf && \(params->status == WLAN_STATUS_SUCCESS\)\) => psta->authalg = WLAN_AUTH_SAE;
