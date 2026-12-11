@@ -25,9 +25,12 @@ and a manifest.json; its references are the skill's shared ones), read from the 
                                      aside) is an op of the catalog or one api/pending.json lists
   skill.py --rule C20 [--root DIR]   the MCP entry's manifest.json lists exactly what it serves: its SKILL.md and
                                      the shared references (none of SDK_ONLY); none of those files holds
-                                     CLI-only syntax (a --flag, python -m rtl8814au other than the MCP launch
-                                     line) outside a CLI label (the word CLI before it on its line, no other
-                                     surface named between; a fence whose previous line ends "CLI:"; comments
+                                     CLI-only syntax (a --flag, python -m rtl8814au, the console script
+                                     rtl8814au before an op, a command or a placeholder; the MCP launch line
+                                     aside) outside a CLI label (a literal "CLI:" before it on its line, no
+                                     other surface named between, or ending the line before; the word CLI
+                                     right before it, "CLI `--dry-run`"; a fence whose
+                                     previous line ends "CLI:"; a table row whose first cell is CLI; comments
                                      aside), and every relative link in them lands on a served file
 
 They read the files, not docs.py's output, so a generated file edited by hand or a generator that renders
@@ -63,10 +66,15 @@ ENTRIES = ((SKILL_MD, SKILL), (MCP_SKILL_MD, MCP_SKILL))
 # The references of the SDK alone (the library and the CLI), which the MCP entry never serves (docs.SDK_ONLY).
 SDK_ONLY = ('install', 'cli', 'object-api', 'llm-harness', 'mcp')
 LINK_PATHS = ('AGENTS.md', 'README.md', 'FAQ.md', 'python/README.md', 'docs', SKILL_DIR, MCP_DIR)
-# C20: CLI-only syntax, the MCP launch line (an MCP spelling, not a CLI one), the labels
-CLI_SYNTAX = re.compile(r'(?<![\w-])--[a-z][a-z0-9-]*|\bpython3? -m rtl8814au\b')
-MCP_LAUNCH = 'python -m rtl8814au mcp'
-CLI_LABEL = re.compile(r'\bCLI\b')
+# C20: CLI-only syntax (a flag, the module run, the console script before an op, a placeholder, a flag or one of its
+# commands), the MCP launch line (an MCP spelling, not a CLI one), the labels: a literal "CLI:" or a table row
+# whose first cell is CLI
+CLI_SYNTAX = re.compile(r'(?<![\w-])--[a-z][a-z0-9-]*|\bpython3? -m rtl8814au\b'
+                        r'|(?<![\w/.:-])rtl8814au (?=[a-z][a-z0-9_]*\.[a-z]|<|-|(?:describe|tools|ops)\b)')
+MCP_LAUNCH = re.compile(r'\b(?:python3? -m )?rtl8814au mcp\b')
+CLI_LABEL = re.compile(r'\bCLI:')
+CLI_NAMED = re.compile(r'\bCLI `?$')   # the spelling right after the word CLI, as in "(CLI `--dry-run`, Python ...)"
+CLI_ROW = re.compile(r'^\|\s*CLI\s*\|')
 OTHER_LABEL = re.compile(r'\b(?:Python|MCP)\b')
 COMMENT = re.compile(r'<!--.*?-->', re.S)
 FENCE = re.compile(r'^(```|~~~)')
@@ -353,10 +361,14 @@ def cli_problems(text):
             continue
         if fenced and labeled:
             continue
-        if not fenced and line.strip():
-            prev = line
-        bare = line.replace(MCP_LAUNCH, '')
+        # the line just before labels this one when it ends "CLI:"; a table row is labeled by its first cell
+        above, prev = prev.rstrip().endswith('CLI:'), (line if not fenced and line.strip() else prev)
+        if above or CLI_ROW.match(line):
+            continue
+        bare = MCP_LAUNCH.sub(lambda m: ' ' * len(m.group(0)), line)
         for m in CLI_SYNTAX.finditer(bare):
+            if CLI_NAMED.search(bare, 0, m.start()):
+                continue
             labels = list(CLI_LABEL.finditer(bare, 0, m.start()))
             if not labels or OTHER_LABEL.search(bare, labels[-1].end(), m.start()):
                 out.append((i, line.strip()))
