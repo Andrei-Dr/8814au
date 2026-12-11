@@ -14,7 +14,9 @@ run is the caller's call. The next client request starts a new child: the relay 
 initialize and notifications/initialized to it (swallowing the replayed initialize's answer, which the client
 already has), then forwards that request. A child that cannot start answers that request with the same error
 shape, "the radio host is unreachable". When the client's stdin closes, the child's stdin closes, the child is
-given 5 s to end, and it is terminated if it does not; the relay exits 0.
+given 5 s to end, and it is terminated if it does not; whatever answers the child already produced are still
+forwarded, every request still in flight gets its -32000 error, and the relay exits 0: a request the client
+sent never leaves this relay unanswered.
 
 The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test
 seam that lets the child be the same server, or a recorder, with no network. Standard library only.
@@ -85,6 +87,7 @@ class Relay(object):
         self._inited_line = None          # the client's notifications/initialized line, likewise
         self._replay = False              # the child that starts next is a respawn: replay the handshake to it
         self._swallow = None              # the id whose next answer is the replayed initialize's: not forwarded
+        self._reader = None               # the thread reading the current child's stdout
 
     # to the client
 
@@ -126,7 +129,8 @@ class Relay(object):
             return False
         self.child = child
         self._swallow = None
-        threading.Thread(target=self._read_child, args=(child,), daemon=True).start()
+        self._reader = threading.Thread(target=self._read_child, args=(child,), daemon=True)
+        self._reader.start()
         if self._replay:
             self._replay = False
             if self._init_line is not None:
@@ -229,9 +233,14 @@ class Relay(object):
         return 0
 
     def _shutdown(self):
-        """Close the child's stdin (the server answers EOF by exiting, and ssh follows), wait, then terminate."""
+        """Close the child's stdin (the server answers EOF by exiting, and ssh follows), wait up to the grace
+        for it to end, terminate it if it does not, then give the reader thread the answers the child already
+        produced (they sit in the pipe and belong to the client: a daemon thread dies with the interpreter if
+        this returns first), and answer every request that is still in flight with its error: a request the
+        client sent never leaves this relay unanswered, and one the terminate cut short is exactly the case the
+        -32000 message describes."""
         with self._lock:
-            child, self.child = self.child, None
+            child, reader, self.child = self.child, self._reader, None
         if child is None:
             return
         try:
@@ -247,6 +256,13 @@ class Relay(object):
             except subprocess.TimeoutExpired:
                 child.kill()
                 child.wait()
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(CLOSE_WAIT_SECONDS)  # the child is dead: its stdout is at EOF, the drain ends by itself
+        with self._lock:
+            ids, self._inflight = self._inflight, []
+            self._swallow = None
+        for mid in ids:
+            self._to_client(_error_line(mid, GONE))
 
 
 def run(target, remote_python=DEFAULT_REMOTE_PYTHON, profile='core', timeout_ms=DEFAULT_TIMEOUT_MS):
