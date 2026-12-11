@@ -3,6 +3,18 @@
 
 # AGENTS.md: driving an RTL8814AU adapter from an LLM agent or a script
 
+One API layer, the op catalog (the same ops, envelopes, error codes and safety classes), three surfaces:
+
+| Surface | Run | Entry |
+|:-|:-|:-|
+| Python library | `import rtl8814au` | [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md) |
+| CLI | `python -m rtl8814au <op>` | [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md) |
+| MCP server | `python -m rtl8814au mcp`, local or over ssh: external control | [skills/rtl8814au-mcp/SKILL.md](skills/rtl8814au-mcp/SKILL.md) |
+
+This file is for an agent working with the full SDK (library and CLI) in or around this repository. An agent
+that controls the adapter from outside through the MCP server's tools starts at the MCP entry instead; both
+entries link the same shared references.
+
 This repository holds a Linux driver (C, GPL-2.0; its module is `8814au` unless the build names it otherwise,
 and the SDK reads the name from the build's manifest) and a Python client for it (package
 `rtl8814au` in `python/`, MIT). The client is the supported way for a program to manage the adapter: it talks

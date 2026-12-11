@@ -195,6 +195,14 @@ See `supported-device-IDs` for full list.
 supports before anything is sent, and reads monitor-mode frames with their radiotap fields. It needs Python
 3.11 or newer and pyroute2.
 
+One API layer (the op catalog), three surfaces:
+
+| Surface | Run |
+|:-|:-|
+| Python library | `import rtl8814au` |
+| CLI | `python -m rtl8814au <op>` |
+| MCP server | `python -m rtl8814au mcp`, local or over ssh: external control |
+
 ```sh
 pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin a release
 python -m rtl8814au driver.identity
@@ -217,6 +225,8 @@ print(rtl8814au.Interface("wlan1").info())
   [privileges](skills/rtl8814au/references/privileges.md), [monitor flags](skills/rtl8814au/references/monitor-flags.md),
   [capturing frames](skills/rtl8814au/references/capturing-frames.md), [tool export for LLM harnesses](skills/rtl8814au/references/llm-harness.md),
   [the MCP server](skills/rtl8814au/references/mcp.md) and [the rest](skills/rtl8814au/references/index.md). [AGENTS.md](AGENTS.md) is its entry for coding agents.
+- [skills/rtl8814au-mcp/SKILL.md](skills/rtl8814au-mcp/SKILL.md): the entry for an agent that controls the adapter through
+  the MCP server's tools; it links the same shared references.
 - [docs/API.md](docs/API.md): every operation, generated from the catalog `api/openrpc.json`.
 
 ---

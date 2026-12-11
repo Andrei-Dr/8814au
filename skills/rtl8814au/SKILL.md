@@ -5,8 +5,15 @@ description: Drive an RTL8814AU Wi-Fi adapter on Linux with the rtl8814au Python
 
 # rtl8814au
 
-`python -m rtl8814au <op>` (or `rtl8814au.call`) runs one op of the driver's catalog and prints one JSON
-envelope. Read a reference when its topic comes up.
+One API (the op catalog), three surfaces:
+
+| Surface | Run |
+|:-|:-|
+| Python library | `import rtl8814au` |
+| CLI | `python -m rtl8814au <op>` |
+| MCP | `python -m rtl8814au mcp`, local or over ssh: external control |
+
+The CLI (or `rtl8814au.call`) runs one op of the driver's catalog and prints one JSON envelope.
 
 ## Rules
 
@@ -23,8 +30,8 @@ envelope. Read a reference when its topic comes up.
 
 ## References
 
-A reference is `references/<name>.md` (MCP: `rtl8814au://skill/references/<name>`).
-- `index`: all, with one per op (`op-<op>`) and schema
+A reference is `references/<name>.md`; read it when its topic comes up.
+- `index`: all; `op-<op>`, `schema-<Name>`
 - `install`: venv, pip
 - `discovery`: first calls, rtw_api
 - `envelope`: answer fields
