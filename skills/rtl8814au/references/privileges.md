@@ -36,8 +36,8 @@ Give the narrowest capability for the narrowest scope.
   ```
 
   Leave out `CAP_NET_RAW` if the service never samples frames.
-- **Interactive use.** Run the one command with `sudo`, pointing at the venv's interpreter:
-  `sudo ~/.venvs/rtl8814au/bin/python -m rtl8814au iface.set_channel --ifname wlan1 --freq "$FREQ"`.
+- **Interactive use.** Run the one command with `sudo`, pointing at the venv's interpreter
+  (CLI: `sudo ~/.venvs/rtl8814au/bin/python -m rtl8814au iface.set_channel --ifname wlan1 --freq "$FREQ"`).
 - **Not recommended:** `setcap` on a Python interpreter. File capabilities on the interpreter apply to every
   script it runs, and a venv's `python` is usually a link to the system interpreter, so the grant reaches far
   beyond this SDK.
@@ -45,5 +45,5 @@ Give the narrowest capability for the narrowest scope.
 ## For agents
 
 An agent should run with read privileges by default and get write capabilities only for an adapter it owns.
-Export only the read-only tools (`python -m rtl8814au tools --format anthropic --safety read`) to an agent that
-observes ([llm-harness.md](llm-harness.md)).
+Export only the read-only tools (the ops of safety class `read`; [safety.md](safety.md)) to an agent that
+observes.

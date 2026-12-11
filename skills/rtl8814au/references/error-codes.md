@@ -52,5 +52,6 @@ at load). `unsupported` is different: the loaded module lacks what the op needs 
 does not hold); do not retry it unchanged. `unavailable` is different again: this SDK build or this host cannot
 run the op; it says nothing about the driver. Nothing is sent in any of these cases.
 
-A write that needs `--allow` and does not have it is refused with `invalid_argument`, nothing sent; repeat it
-with the class the message names ([safety.md](safety.md)).
+A write that needs `allow` and does not have it is refused with `invalid_argument`, nothing sent; repeat it
+with the class the message names ([safety.md](safety.md); for a `disruptive` op: CLI `--allow disruptive`,
+Python `allow=["disruptive"]`, MCP `"allow": ["disruptive"]`).

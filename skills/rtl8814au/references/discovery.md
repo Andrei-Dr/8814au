@@ -37,7 +37,7 @@ lists them.
   `unknown`, with a warning), and counters and parameters come back without the manifest's labels, with a
   warning.
 
-`--no-strict` (Python `strict=False`) lets writes run against a module of another API major; see
-[cli.md](cli.md).
+Strict mode is on by default. Turning it off (CLI `--no-strict`, Python `strict=False`; MCP has no such option,
+so its calls stay strict) lets writes run against a module of another API major.
 
-Worked first calls, on the command line and in Python: [examples-first-calls.md](examples-first-calls.md).
+Worked first calls: [examples-first-calls.md](examples-first-calls.md).

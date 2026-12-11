@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
-# Safety classes and --allow
+# Safety classes and allow
 
-The five safety classes of an op, and the `--allow` a disruptive, transmit or persistent op needs to run.
+The five safety classes of an op, and the `allow` a disruptive, transmit or persistent op needs to run.
 
 Parent skill: rtl8814au
 
@@ -16,15 +16,21 @@ each `op-*.md` say it):
   the host reboots (`reg.set`, the regulatory domain of every adapter).
 - `transmit`: changes what the radio puts on air. No v1 op transmits.
 
-A `disruptive`, `transmit` or `persistent` op runs only when the caller says so:
+A `disruptive`, `transmit` or `persistent` op runs only when the caller says so, with the call option `allow`
+naming the op's class:
 
-- command line: `--allow disruptive` (or `--allow persistent`, `--allow transmit`; the flag repeats);
-- Python: `allow="disruptive"` (a list of classes works too, `allow=["disruptive"]`);
-- an exported tool: the `allow` property, whose only value is the op's one class
-  ([llm-harness.md](llm-harness.md)).
+- CLI: `--allow disruptive` (or `--allow persistent`, `--allow transmit`; the flag repeats);
+- Python: `allow=["disruptive"]` (one class as text works too, `allow="disruptive"`);
+- MCP: `"allow": ["disruptive"]` among the call's arguments; a tool's `allow` property has the op's one class
+  as its only value.
 
-Without it the SDK returns `invalid_argument` and sends nothing. A dry run needs no `--allow`: it sends nothing
+Without it the SDK returns `invalid_argument` and sends nothing. A dry run needs no `allow`: it sends nothing
 either way ([idempotency.md](idempotency.md)).
+
+Op `iface.set_type`, args `{"ifname": "wlan1", "iftype": "monitor"}`: first as a dry run (CLI `--dry-run`,
+Python `dry_run=True`, MCP `"dry_run": true`), then for real with allow `disruptive`.
+
+CLI:
 
 ```sh
 python -m rtl8814au iface.set_type --dry-run --args '{"ifname": "wlan1", "iftype": "monitor"}'

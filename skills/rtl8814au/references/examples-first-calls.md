@@ -2,12 +2,21 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 # Examples: first calls
 
-The discovery calls of a session on the command line, with objects, and with envelopes.
+The discovery calls of a session as ops and args, then on the CLI, with Python objects, and with envelopes.
 
 Parent skill: rtl8814au
 
-Each line prints one envelope; `ok` says whether it worked. What each answer tells you:
-[discovery.md](discovery.md).
+The calls, in order (what each answer tells you: [discovery.md](discovery.md)):
+
+- op `driver.identity`: is 8814au loaded, which build, does its `rtw_api` match the SDK;
+- op `driver.doctor`: what this process may do here;
+- op `ops.list`, args `{"available_only": true}`: the ops available now, and why the others are not;
+- op `iface.list`: this driver's interfaces;
+- op `monitor.profile`, args `{"ifname": "wlan1"}`.
+
+On the CLI each line prints one envelope; `ok` says whether it worked.
+
+CLI:
 
 ```sh
 python -m rtl8814au driver.identity       # is 8814au loaded, which build, does its rtw_api match the SDK
@@ -18,7 +27,9 @@ python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
 ```
 
 The same from Python, with objects. Each method returns the op's result, and a refusal raises the error class
-of its code ([object-api.md](object-api.md)).
+of its code.
+
+Python:
 
 ```python
 import rtl8814au
@@ -30,7 +41,9 @@ for iface in rtl8814au.interfaces():
     print(iface.monitor.profile())
 ```
 
-Or with envelopes, which never raise:
+Or with envelopes, which never raise.
+
+Python:
 
 ```python
 import rtl8814au

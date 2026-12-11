@@ -10,8 +10,9 @@ Each op's parameters, result, errors and examples are in its own reference, `op-
 `op-<namespace>.md`); [index.md](index.md) lists them. An op marked `pending` is in the catalog ahead of this
 build's code: no method, no tool, and a call answers `unavailable`.
 
-The examples (`op-<op>-examples.md`, or the op's own reference): each is a command line and what the op returns:
-the `result` of the envelope, or the error of a refusal. They are the catalog's own examples, and each one is a
+The examples (`op-<op>-examples.md`, or the op's own reference): each is the op, its args and the `allow` its
+class needs, if any (then the same call as a CLI line), and what the op returns: the `result` of the envelope, or the
+error of a refusal. They are the catalog's own examples, and each one is a
 run of the op through this SDK over the fake transport of its tests (python/tests/catalog_examples.py): kernel
 answers replayed from one adapter's recordings, and the answers not recorded yet modeled by the fake, which each
 example names (python/tests/owed.json). The frequencies, widths, types and flags in them are that adapter's, and

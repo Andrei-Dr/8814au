@@ -15,7 +15,7 @@ Parent skill: rtl8814au
 - [discovery.md](discovery.md): The first calls of a session, what each tells you, and how the module's `rtw_api` id decides what applies.
 - [envelope.md](envelope.md): The one JSON answer every op gives, success or error, and what each of its fields means.
 - [error-codes.md](error-codes.md): Every `error.code` the SDK returns, what it means, what to do about it, and whether a retry can succeed.
-- [examples-first-calls.md](examples-first-calls.md): The discovery calls of a session on the command line, with objects, and with envelopes.
+- [examples-first-calls.md](examples-first-calls.md): The discovery calls of a session as ops and args, then on the CLI, with Python objects, and with envelopes.
 - [examples-monitor.md](examples-monitor.md): Putting an interface in monitor mode, choosing a channel from the adapter, sampling frames, and undoing it.
 - [idempotency.md](idempotency.md): Why repeating a write is safe, what `changed` and `previous` say, and what a dry run checks and returns.
 - [install.md](install.md): Installing the `rtl8814au` package in a virtual environment: the supported forms, and the compiled helper.
@@ -27,7 +27,7 @@ Parent skill: rtl8814au
 - [operations.md](operations.md): Every op of the catalog in one table: its Python method, safety class, privilege, idempotency and summary.
 - [ownership.md](ownership.md): One controller per radio: when the SDK only observes, when it may write, and how many monitor vifs fit.
 - [privileges.md](privileges.md): The Linux capability each op needs, how to check it, and how to grant it narrowly.
-- [safety.md](safety.md): The five safety classes of an op, and the `--allow` a disruptive, transmit or persistent op needs to run.
+- [safety.md](safety.md): The five safety classes of an op, and the `allow` a disruptive, transmit or persistent op needs to run.
 
 ## Ops
 

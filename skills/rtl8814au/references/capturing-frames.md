@@ -35,6 +35,10 @@ carry it. A missing value is never reported as 0. `monitor.profile` declares it:
 
 ## A sample
 
+Op `monitor.sample`, args `{"ifname": "wlan1", "max_frames": 50, "wait_ms": 3000}`.
+
+CLI:
+
 ```sh
 python -m rtl8814au monitor.sample --args '{"ifname": "wlan1", "max_frames": 50, "wait_ms": 3000}'
 ```

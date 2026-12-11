@@ -49,6 +49,12 @@ gauges: `mon_fcsfail_if` for the adapter's interface and `mon_fcsfail_vif` for i
 adapter interface's ethtool statistics (the vif has none of its own). It says per interface whether each asked
 for an honored flag, and `unknown` where the module has no such gauge, never a guess.
 
+Op `monitor.profile`, args `{"ifname": "wlan1"}`; then op `iface.set_monitor_flags`, args
+`{"ifname": "wlan1", "flags": ["fcsfail"]}` (only if the profile says `fcsfail` is `honored`), and args
+`{"ifname": "wlan1", "flags": []}` to clear them.
+
+CLI:
+
 ```sh
 python -m rtl8814au monitor.profile --args '{"ifname": "wlan1"}'
 python -m rtl8814au iface.set_monitor_flags --args '{"ifname": "wlan1", "flags": ["fcsfail"]}'

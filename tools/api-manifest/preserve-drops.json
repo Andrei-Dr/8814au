@@ -3,7 +3,7 @@
   "restated": [
    [
     "skills/rtl8814au/references/examples-monitor.md",
-    "the --dry-run line shows the request and the capability verdict and sends nothing"
+    "shows the request and the capability verdict and sends nothing"
    ],
    [
     "skills/rtl8814au/references/idempotency.md",
@@ -249,11 +249,23 @@
    ]
   ]
  },
+ "each is a command line and what the op returns: the result of the envelope, or the error of a refusal": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/operations.md",
+    "each is the op, its args and the allow its class needs, if any"
+   ],
+   [
+    "skills/rtl8814au/references/operations.md",
+    "and what the op returns: the result of the envelope, or the error of a refusal"
+   ]
+  ]
+ },
  "each method returns the op's result, and a refusal raises the error class of its code; \"python: the object api\" in agents.md gives the rule that names the methods": {
   "restated": [
    [
     "skills/rtl8814au/references/examples-first-calls.md",
-    "each method returns the op's result, and a refusal raises the error class of its code (object-api.md)"
+    "each method returns the op's result, and a refusal raises the error class of its code"
    ]
   ]
  },
@@ -313,6 +325,14 @@
    ]
   ]
  },
+ "every write returns changed and previous; running the same line twice returns changed: false the second time": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "every write returns changed and previous; running the same call twice returns changed: false the second time"
+   ]
+  ]
+ },
  "export only the read-only tools (python -m rtl8814au tools --format anthropic --safety read) to an agent that observes, and check driver.doctor at the start of a session rather than learning the privileges from failed calls": {
   "restated": [
    [
@@ -320,7 +340,7 @@
     "check driver.doctor at the start of a session rather than learning the privileges from failed calls"
    ],
    [
-    "skills/rtl8814au/references/privileges.md",
+    "skills/rtl8814au/references/llm-harness.md",
     "tools --format anthropic --safety read"
    ]
   ]
@@ -508,6 +528,18 @@
    ]
   ]
  },
+ "run the one command with sudo, pointing at the venv's interpreter: sudo ~/.venvs/rtl8814au/bin/python -m rtl8814au iface.setchannel --ifname wlan1 --freq \"$freq\"": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/privileges.md",
+    "run the one command with sudo, pointing at the venv's interpreter"
+   ],
+   [
+    "skills/rtl8814au/references/privileges.md",
+    "sudo ~/.venvs/rtl8814au/bin/python -m rtl8814au iface.setchannel --ifname wlan1 --freq \"$freq\""
+   ]
+  ]
+ },
  "see docs/sdk/monitor.md": {
   "dropped": "pointer to the deleted docs/sdk/monitor.md; its content is monitor-flags.md, capturing-frames.md and capture-engine.md"
  },
@@ -529,6 +561,14 @@
    ]
   ]
  },
+ "taking a link down and changing an interface's type are disruptive: they run only with --allow disruptive (python: allow=[\"disruptive\"]); without it the sdk returns invalidargument and sends nothing": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "taking a link down and changing an interface's type are disruptive: they run only with allow disruptive (cli --allow disruptive, python allow=[\"disruptive\"], mcp \"allow\": [\"disruptive\"]); without it the sdk returns invalidargument and sends nothing"
+   ]
+  ]
+ },
  "tcpdump 'type mgt subtype beacon' stops with \"unknown 802.11 type\" and exit status 1 before it reads a frame; libpcap 1.10.1 fixed it": {
   "restated": [
    [
@@ -538,6 +578,14 @@
    [
     "skills/rtl8814au/references/capturing-frames.md",
     "libpcap 1.10.1"
+   ]
+  ]
+ },
+ "the --dry-run line shows the request and the capability verdict and sends nothing": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "the dry run shows the request and the capability verdict and sends nothing"
    ]
   ]
  },
@@ -793,6 +841,14 @@
    [
     "skills/rtl8814au/references/object-api.md",
     "one rule, with no exceptions"
+   ]
+  ]
+ },
+ "without --width the channel is 20 mhz wide; a wider one must be in that band's widths, and the sdk takes the standard block around the frequency (on 2.4 ghz a 40 mhz channel also needs --center-freq1), refusing a block the adapter cannot use": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "without a width arg the channel is 20 mhz wide; a wider one must be in that band's widths, and the sdk takes the standard block around the frequency (on 2.4 ghz a 40 mhz channel also needs centerfreq1), refusing a block the adapter cannot use"
    ]
   ]
  },

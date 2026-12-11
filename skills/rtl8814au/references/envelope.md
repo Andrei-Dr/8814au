@@ -32,5 +32,6 @@ Every call returns one envelope; `ok` says which half you have.
   it.
 - A dry run adds `"dry_run": true` and `would_send`, the list of requests the call would have made.
 
-The command line prints the envelope as JSON on stdout ([cli.md](cli.md)); Python's `rtl8814au.call` returns it
-as a dict, and the object API turns it into a `Reply` or an exception ([object-api.md](object-api.md)).
+The CLI prints the envelope as JSON on stdout; Python's `rtl8814au.call` returns it as a dict, and the object
+API turns it into a `Reply` or an exception; an MCP tool call returns it as JSON text (`isError` when `ok` is
+false).

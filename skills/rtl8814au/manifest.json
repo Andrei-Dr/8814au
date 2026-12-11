@@ -5,44 +5,44 @@
       "version": "4861f1b04bf7d4eb"
     },
     "references/capture-engine.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "ea89d1a05db6cd76"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "14958effb754beea"
     },
     "references/capturing-frames.md": {
-      "updated_at": "2026-12-11T03:33:31Z",
-      "version": "eb3998c43eae351e"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "27bf2e7fb7d76711"
     },
     "references/cli.md": {
       "updated_at": "2026-12-11T04:00:37Z",
       "version": "4816c4d0ad582981"
     },
     "references/discovery.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "53a3e6dbfdc9e14d"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "51a4a4065aafae45"
     },
     "references/envelope.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "e647ada9369cc58e"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "c7b4f3b55486e949"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-11T04:00:37Z",
-      "version": "cdddfa000a3e3b9d"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "76df72135d5e15a4"
     },
     "references/examples-first-calls.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "dca29e7079a599a3"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "8149b08583a3e0bf"
     },
     "references/examples-monitor.md": {
-      "updated_at": "2026-12-11T03:09:57Z",
-      "version": "c45c84fa73583006"
+      "updated_at": "2026-12-11T05:17:19Z",
+      "version": "2722bb0531140eaf"
     },
     "references/idempotency.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "0937c69022374982"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-11T04:00:37Z",
-      "version": "8d0507bcf94202fd"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "cb62784995a4b0b2"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -61,12 +61,12 @@
       "version": "a79c6079669150c8"
     },
     "references/monitor-flags.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "d80ab90aa0c67016"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "bfb7dea99c405056"
     },
     "references/object-api.md": {
-      "updated_at": "2026-12-11T04:00:37Z",
-      "version": "c1993e2a2570e0c6"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "9c3ae5251e93522b"
     },
     "references/op-adapter.capabilities.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -165,20 +165,20 @@
       "version": "3d494a7b13ecb736"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-11T03:33:31Z",
-      "version": "69f075440ef8c3c4"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "27e5e128bc326034"
     },
     "references/ownership.md": {
-      "updated_at": "2026-12-11T03:33:31Z",
-      "version": "227cb25b09e2f1f8"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "c809ed002a2a737b"
     },
     "references/privileges.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "fac24354544d3c49"
+      "updated_at": "2026-12-11T05:14:00Z",
+      "version": "2dd4fa9cfcdd3d67"
     },
     "references/safety.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "28d3779f669152a3"
+      "updated_at": "2026-12-11T05:17:19Z",
+      "version": "bfc563298f4867b3"
     },
     "references/schema-AdapterIdentity.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -410,5 +410,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "d242d591249101ad"
+  "version": "378f15d3519f5912"
 }

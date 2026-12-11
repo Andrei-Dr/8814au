@@ -59,7 +59,7 @@ client's when omitted: 30000 ms by default); a long op needs a longer one. A wri
 `disruptive`, `transmit` or `persistent` op runs only with `allow` set to its class, for example
 `allow="disruptive"` (a list of classes works too); a dry run needs none.
 
-Results: a method returns a `Reply`, which is the envelope's `result` as a dict, with the rest of the envelope
+Results: a method returns a `Reply`, which is the [envelope](envelope.md)'s `result` as a dict, with the rest of the envelope
 as attributes: `changed`, `previous`, `warnings`, `api`, `dry_run`, `would_send`, and `envelope` itself.
 
 Errors: an error envelope raises an exception. Each code of [error-codes.md](error-codes.md) has its own class,

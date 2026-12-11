@@ -12,7 +12,7 @@ lookup and one unpack, and a field is decoded only when read. An optional compil
 CPython stable ABI (one wheel per architecture serves every Python from 3.11 on), reads the capture ring,
 writes files and applies the offsets the rule computed; it has no radiotap rule of its own. Installing from
 source builds the helper only when a compiler is there; without one the install still succeeds and Python does
-all of it ([install.md](install.md)).
+all of it.
 
 `driver.identity` and `monitor.profile` carry `capture_engine`, and the capture report of `monitor.sample`
 carries the same object as `capture.engine`:

@@ -17,15 +17,22 @@ takes only the adapter's own interface (on the vif it is `invalid_argument`, hin
 
 ## Dry runs
 
-`--dry-run` (Python `dry_run=True`, a tool's `dry_run` property) runs the same checks as a real call (arguments
-against their schema and the values this adapter takes now, the op's requirements against the loaded module,
-the privilege) and returns the request it would send; nothing reaches the kernel. Its envelope adds
-`"dry_run": true` and `would_send`, the list of requests the call would have made. A dry run needs no
-`--allow` ([safety.md](safety.md)).
+A dry run (CLI `--dry-run`, Python `dry_run=True`, MCP `"dry_run": true`) runs the same checks as a real call
+(arguments against their schema and the values this adapter takes now, the op's requirements against the loaded
+module, the privilege) and returns the request it would send; nothing reaches the kernel. Its envelope adds
+`"dry_run": true` and `would_send`, the list of requests the call would have made. A dry run needs no `allow`
+([safety.md](safety.md)).
+
+Op `iface.set_channel`, args `{"ifname": "wlan1", "freq": FREQ}` (`FREQ`: a frequency the adapter offers), as
+a dry run.
+
+CLI:
 
 ```sh
 python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq "$FREQ"
 ```
+
+Python:
 
 ```python
 import rtl8814au

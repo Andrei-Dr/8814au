@@ -30,5 +30,4 @@ Never shell out to take control either: do not run or parse `iw`, `iwconfig`, `i
 read `/proc/net/rtl8814au`. The SDK covers what they did, with types; `/proc` and the private ioctls are debug
 surfaces that the default build does not even compile.
 
-An agent gets write tools only for an adapter it owns ([llm-harness.md](llm-harness.md),
-[safety.md](safety.md)).
+An agent gets write tools only for an adapter it owns ([safety.md](safety.md)).
