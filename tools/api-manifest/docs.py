@@ -76,7 +76,15 @@ MCP_MANIFEST = MCP_DIR + '/' + MANIFEST_NAME
 # The references of the SDK alone (the library and the CLI): the MCP entry never lists or serves them, and index.md,
 # which both entries share, does not link them (the SDK's SKILL.md names them).
 SDK_ONLY = ('install', 'cli', 'object-api', 'llm-harness', 'mcp')
-ISO_Z = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
+README_MD = 'README.md'
+# The one source of what both entries say alike: the surfaces table (in both SKILL.md, AGENTS.md and README.md) and
+# the rules (each entry's rules section, the SDK's also AGENTS.md's rules block), a rule shared or spelled per surface.
+ENTRIES = 'tools/api-manifest/entries.json'
+SURFACES = (('sdk', SKILL_MD), ('mcp', MCP_SKILL_MD))
+TABLE_FILES = (SKILL_MD, MCP_SKILL_MD, AGENTS_MD, README_MD)
+TABLE_HEAD = '| Surface |'
+WRAP = 116   # the widest line of a generated rule
+ISO_Z =re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
 GENERATED_PREFIXES = ('op-', 'schema-')   # a reference whose name starts so is generated
 # A reference's name (its file stem), as the skill's consumers address it (rtl8814au://skill/references/<name>).
 REF_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
@@ -547,8 +555,8 @@ BLOCKS = ((REFS + '/operations.md', (('ops', op_table),)), (REFS + '/error-codes
 # AGENTS.md's one generated block: the rules of SKILL.md, verbatim (one source).
 RULES_BLOCK = 'rules'
 RULES_HEADING = '## Rules'
-RULES_NOTE = ('<!-- Generated from the %s section of %s by tools/api-manifest/docs.py --write; rule C6 of make '
-              'check compares it. -->' % (RULES_HEADING, SKILL_MD))
+RULES_NOTE = ('<!-- Generated from %s (the rules as the SDK spells them) by tools/api-manifest/docs.py --write; '
+              'rule C6 of make check compares it. -->' % ENTRIES)
 # A flag value as a shell passes it: double- or single-quoted, or a bare word (inline code's backtick ends it).
 _FLAG = r"--(?!args )[a-z-]+(?: (?!--)(?:\"[^\"]*\"|'[^']*'|[^\s'\"`]+))?"
 CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: %s)*)(?: --args '([^']*)')?((?: %s)*)" % (_FLAG, _FLAG))
@@ -1222,9 +1230,10 @@ def mcp_served(path):
     return path.startswith('references/') and path.endswith('.md') and path[len('references/'):-3] not in SDK_ONLY
 
 
-def mcp_outputs(root, files, now):
-    """([(rel, text)], problems): the MCP entry's manifest.json over its SKILL.md and the shared references of files
-    (the SDK skill's {path inside the skill: bytes}); a problem for anything else in its directory."""
+def mcp_outputs(root, files, now, skill_md=None):
+    """([(rel, text)], problems): the MCP entry's manifest.json over its SKILL.md (skill_md, the text docs.py
+    writes, else the file) and the shared references of files (the SDK skill's {path inside the skill: bytes}); a
+    problem for anything else in its directory."""
     d = os.path.join(root, MCP_DIR)
     if not os.path.isdir(d):
         return [], []
@@ -1232,8 +1241,11 @@ def mcp_outputs(root, files, now):
                 for f in sorted(os.listdir(d)) if f not in ('SKILL.md', MANIFEST_NAME) and not f.startswith('.')]
     if not os.path.isfile(os.path.join(root, MCP_SKILL_MD)):
         return [], problems + ['%s: missing; the MCP entry needs it' % MCP_SKILL_MD]
-    with open(os.path.join(root, MCP_SKILL_MD), 'rb') as f:
-        served = {'SKILL.md': f.read()}
+    if skill_md is not None:
+        served = {'SKILL.md': skill_md.encode('utf-8')}
+    else:
+        with open(os.path.join(root, MCP_SKILL_MD), 'rb') as f:
+            served = {'SKILL.md': f.read()}
     served.update((p, data) for p, data in files.items() if mcp_served(p))
     # a file's date: the MCP manifest's while its version holds, else the SDK manifest's (the same bytes), else now
     previous = {}
@@ -1248,17 +1260,97 @@ def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def rules_of(text):
-    """The body of SKILL.md's rules section (RULES_HEADING up to the next H2), for AGENTS.md's rules block."""
+def entries_source(root):
+    """The entries' source (ENTRIES), checked: {'surfaces': {'intro', 'rows'}, 'rules': [rule]}, a rule
+    {'both': text} or {'sdk': text, 'mcp': text}; None when it is missing and no entry's SKILL.md is there."""
+    path = os.path.join(root, ENTRIES)
+    if not os.path.isfile(path):
+        if any(os.path.isfile(os.path.join(root, rel)) for _, rel in SURFACES):
+            raise DocsError('%s: missing; it holds the surfaces table and the rules of both entries' % ENTRIES)
+        return None
+    with open(path, encoding='utf-8') as f:
+        src = json.load(f)
+    s = src.get('surfaces') if isinstance(src, dict) else None
+    if set(src) != {'surfaces', 'rules'} or not isinstance(s, dict) or set(s) != {'intro', 'rows'}:
+        raise DocsError('%s: holds {"surfaces": {"intro", "rows"}, "rules"} and nothing else' % ENTRIES)
+    if not (isinstance(s['intro'], str) and s['intro'].endswith(':') and isinstance(s['rows'], list) and s['rows']
+            and all(isinstance(r, list) and len(r) == 2 and all(isinstance(c, str) and c and '|' not in c
+                                                                     for c in r) for r in s['rows'])):
+        raise DocsError('%s: surfaces: an intro ending ":" and rows of [surface, run] without "|"' % ENTRIES)
+    if not isinstance(src['rules'], list) or not src['rules']:
+        raise DocsError('%s: rules: a list of rules' % ENTRIES)
+    for n, r in enumerate(src['rules'], 1):
+        if not (isinstance(r, dict) and set(r) in ({'both'}, set(s for s, _ in SURFACES))
+                and all(isinstance(t, str) and t.strip() and '\n' not in t for t in r.values())):
+            raise DocsError('%s: rule %d is shared ("both") or spelled for each surface (%s), one line of text each'
+                            % (ENTRIES, n, ', '.join(s for s, _ in SURFACES)))
+    return src
+
+
+def surfaces_md(src):
+    """The surfaces table with its lead-in line, as every copy shows it."""
+    s = src['surfaces']
+    return '\n'.join([s['intro'], '', '| Surface | Run |', '|:-|:-|'] + ['| %s | %s |' % tuple(r) for r in s['rows']])
+
+
+def rules_md(src, surface):
+    """The rules as SURFACE spells them, a numbered list wrapped at WRAP between words, never inside a code span."""
+    out = []
+    for n, r in enumerate(src['rules'], 1):
+        line, fresh = '%d.' % n, True
+        for word in re.findall(r'(?:[^\s`]|`[^`]*`)+', r.get('both', r.get(surface))):
+            if len(line) + 1 + len(word) > WRAP and not fresh:
+                out.append(line)
+                line = '  '
+            line, fresh = line + ' ' + word, False
+        out.append(line)
+    return '\n'.join(out) + '\n'
+
+
+def with_section(text, heading, body, rel):
+    """Text with the body of its one section HEADING (up to the next H2) replaced by body."""
     ls = text.split('\n')
-    if ls.count(RULES_HEADING) != 1:
-        raise DocsError('%s: needs one %s section, the rules AGENTS.md shows' % (SKILL_MD, RULES_HEADING))
-    i = ls.index(RULES_HEADING) + 1
+    if ls.count(heading) != 1:
+        raise DocsError('%s: needs one %s section, generated from %s' % (rel, heading, ENTRIES))
+    i = ls.index(heading) + 1
     j = next((k for k in range(i, len(ls)) if ls[k].startswith('## ')), len(ls))
-    body = '\n'.join(ls[i:j]).strip('\n')
-    if not body:
-        raise DocsError('%s: its %s section is empty' % (SKILL_MD, RULES_HEADING))
-    return body + '\n'
+    return '\n'.join(ls[:i] + [''] + body.rstrip('\n').split('\n') + [''] + ls[j:])
+
+
+def with_table(text, table, rel):
+    """Text with its one surfaces table (a TABLE_HEAD row, the rows after it, its lead-in line ending ":" and one
+    blank line above) replaced by table."""
+    ls = text.split('\n')
+    heads = [k for k, x in enumerate(ls) if x.startswith(TABLE_HEAD)]
+    if len(heads) != 1:
+        raise DocsError('%s: needs one surfaces table (a "%s" header row), generated from %s; it has %d'
+                        % (rel, TABLE_HEAD, ENTRIES, len(heads)))
+    k = heads[0]
+    if k < 2 or ls[k - 1] or not ls[k - 2].endswith(':') or ls[k - 2].startswith(('|', '#')):
+        raise DocsError('%s: the surfaces table needs its lead-in line, ending ":", a blank line above it' % rel)
+    end = k
+    while end + 1 < len(ls) and ls[end + 1].startswith('|'):
+        end += 1
+    return '\n'.join(ls[:k - 2] + table.split('\n') + ls[end + 1:])
+
+
+def entry_outputs(root, agents):
+    """([(rel, text)] of both SKILL.md and README.md, AGENTS.md's text): the copies of ENTRIES written in; none when
+    the tree has no source and no entry."""
+    src = entries_source(root)
+    if src is None:
+        return [], agents
+    table, out = surfaces_md(src), []
+    for surface, rel in SURFACES:
+        if os.path.isfile(os.path.join(root, rel)):
+            with open(os.path.join(root, rel), encoding='utf-8') as f:
+                text = with_table(f.read(), table, rel)
+            out.append((rel, with_section(text, RULES_HEADING, rules_md(src, surface), rel)))
+    agents = with_table(splice(agents, RULES_BLOCK, RULES_NOTE + '\n\n' + rules_md(src, 'sdk')), table, AGENTS_MD)
+    if os.path.isfile(os.path.join(root, README_MD)):
+        with open(os.path.join(root, README_MD), encoding='utf-8') as f:
+            out.append((README_MD, with_table(f.read(), table, README_MD)))
+    return out, agents
 
 
 def block_outputs(root, cat, held):
@@ -1282,9 +1374,7 @@ def outputs(root, now=None):
     with open(os.path.join(root, AGENTS_MD), encoding='utf-8') as f:
         agents = f.read()
     held = pending_ops(root)
-    if os.path.isfile(os.path.join(root, SKILL_MD)):
-        with open(os.path.join(root, SKILL_MD), encoding='utf-8') as f:
-            agents = splice(agents, RULES_BLOCK, RULES_NOTE + '\n\n' + rules_of(f.read()))
+    entry_texts, agents = entry_outputs(root, agents)
     fx, owed = os.path.join(root, FIXTURES), set()
     if os.path.isfile(os.path.join(root, OWED)):
         with open(os.path.join(root, OWED), encoding='utf-8') as f:
@@ -1306,11 +1396,11 @@ def outputs(root, now=None):
     problems = list(dict.fromkeys(problems))  # a double-quoted rtl8814au.call is read by both checks
     problems += layout_problems(root)
     hand = [(rel, text) for rel, text in reference_files(root) if flat(rel) and not generated(rel)]
-    outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + block_outputs(root, cat, held) + \
+    outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + entry_texts + block_outputs(root, cat, held) + \
         skill_outputs(cat, held, hand=hand)
     files, unlisted = skill_files(root, outs)
     now = now or utc_now()
-    mcp, misplaced = mcp_outputs(root, files, now)
+    mcp, misplaced = mcp_outputs(root, files, now, dict(entry_texts).get(MCP_SKILL_MD))
     return outs + [(MANIFEST, manifest_json(files, committed_manifest(root), now))] + mcp, \
         problems + unlisted + misplaced
 

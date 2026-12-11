@@ -1,0 +1,24 @@
+{
+  "surfaces": {
+    "intro": "One API layer (the op catalog), three surfaces:",
+    "rows": [
+      ["Python library", "`import rtl8814au`"],
+      ["CLI", "`python -m rtl8814au <op>`"],
+      ["MCP server", "`python -m rtl8814au mcp`, local or over ssh: external control"]
+    ]
+  },
+  "rules": [
+    {"both": "Discover first: `driver.identity`, `driver.doctor`, `ops.list`; take channels, widths, types, flags from the adapter (`adapter.capabilities`, `monitor.profile`), not docs."},
+    {"both": "Branch on `error.code`, never on text; the hint names the fix."},
+    {"sdk": "Writes are idempotent (`changed`, `previous`); dry-run first (`--dry-run`).",
+     "mcp": "Writes are idempotent (`changed`, `previous`); dry-run first (`\"dry_run\": true`)."},
+    {"sdk": "`disruptive`, `transmit`, `persistent` ops need `--allow CLASS`.",
+     "mcp": "`disruptive`, `transmit`, `persistent` ops need `\"allow\": [\"CLASS\"]`."},
+    {"both": "One controller per radio: if another program has it, only read."},
+    {"both": "`wrong_state`: run the op the hint names, retry. `unsupported`: the module cannot; stop. `unavailable`: this build or host cannot; nothing sent."},
+    {"sdk": "Use the SDK, never shell out to `iw`, `ip`, `iwpriv`, `ethtool`, sysfs or `/proc/net/rtl8814au`.",
+     "mcp": "Use the tools, never shell out to `iw`, `ip`, `iwpriv`, `ethtool`, sysfs or `/proc/net/rtl8814au`."},
+    {"sdk": "Privilege: reads none (`monitor.sample`: `CAP_NET_RAW`), writes `CAP_NET_ADMIN` (`params.set`: root); else `permission`, nothing sent.",
+     "mcp": "Privilege on the radio host: reads none (`monitor.sample`: `CAP_NET_RAW`), writes `CAP_NET_ADMIN` (`params.set`: root); else `permission`, nothing sent."}
+  ]
+}

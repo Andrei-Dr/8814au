@@ -49,7 +49,7 @@ RULES = {
     'code': 'Branch on `error.code`, never on text',
     'dry run': 'dry-run first (`--dry-run`)',
     'allow': '`disruptive`, `transmit`, `persistent` ops need `--allow CLASS`',
-    'wrong_state': '`wrong_state`: run the op the hint names, then repeat',
+    'wrong_state': '`wrong_state`: run the op the hint names, retry',
     'unsupported': '`unsupported`: the module cannot; stop',
 }
 # The references the agent reads, by the names SKILL.md lists.
@@ -58,10 +58,10 @@ READS = ('llm-harness', 'error-codes')
 MCP_RULES = {
     'discover': 'Discover first: `driver.identity`, `driver.doctor`, `ops.list`',
     'code': 'Branch on `error.code`, never on text',
-    'options': 'Call options are arguments (for `rtl8814au_do`, inside `args`): `"dry_run": true`',
-    'dry run': 'dry-run first.',
-    'allow': '`"allow": ["<class>"]`, which `disruptive`, `transmit`, `persistent` ops need',
-    'wrong_state': '`wrong_state`: run the op the hint names, then repeat',
+    'options': 'Call options (`dry_run`, `allow` below, `"timeout_ms": <n>`) are arguments',
+    'dry run': 'dry-run first (`"dry_run": true`)',
+    'allow': '`disruptive`, `transmit`, `persistent` ops need `"allow": ["CLASS"]`',
+    'wrong_state': '`wrong_state`: run the op the hint names, retry',
     'unsupported': '`unsupported`: the module cannot; stop',
 }
 # entry: (its directory under skills/, its rules, the references it reads)

@@ -10,7 +10,29 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import docs  # noqa: E402
 import skill  # noqa: E402
+from test_docs import AGENTS, ENTRIES, MCP_MD, SKILL_MD, STALE_TABLE  # noqa: E402
 from test_skill_refs import Root  # noqa: E402
+
+
+def put(root, rel, text):
+    p = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, 'w') as f:
+        f.write(text)
+
+
+def put_entries(root):
+    """The entries' source and the SDK entry, with AGENTS.md holding the copies it needs."""
+    put(root, docs.ENTRIES, json.dumps(ENTRIES))
+    put(root, 'AGENTS.md', AGENTS.replace('prose before\n', 'prose before\n\n' + STALE_TABLE))
+    put(root, docs.SKILL_MD, SKILL_MD)
+
+
+def edit(root, rel, old, new):
+    with open(os.path.join(root, rel)) as f:
+        text = f.read()
+    assert text.count(old) == 1, (rel, old)
+    put(root, rel, text.replace(old, new))
 
 
 class Manifest(unittest.TestCase):
@@ -72,9 +94,9 @@ class ManifestWriteCheck(Root):
         self.assertIn('manifest.json differs', self.out)
 
     def test_a_hand_edit_of_a_reference_moves_the_manifest(self):
-        self.run_main('--write')
-        with open(os.path.join(self.root, docs.SKILL_MD), 'w') as f:
-            f.write('---\nname: rtl8814au\n---\n\n## Rules\n\n1. Discover first.\n')
+        put_entries(self.root)
+        self.assertEqual(self.run_main('--write'), 0, self.out)
+        edit(self.root, docs.SKILL_MD, 'The CLI runs one op.', 'The CLI runs an op.')
         self.assertEqual(self.run_main('--check'), 1)
         self.assertIn('manifest.json differs', self.out)
         self.assertEqual(self.run_main('--write'), 0)
@@ -97,13 +119,10 @@ class ManifestWriteCheck(Root):
 
 
 class McpManifest(Root):
-    MCP_MD = '---\nname: rtl8814au-mcp\ndescription: x\n---\n\n# rtl8814au over MCP\n'
+    MCP_MD = MCP_MD
 
     def put(self, rel, text):
-        p = os.path.join(self.root, rel)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, 'w') as f:
-            f.write(text)
+        put(self.root, rel, text)
 
     def load(self, rel):
         with open(os.path.join(self.root, rel)) as f:
@@ -111,6 +130,7 @@ class McpManifest(Root):
 
     def setUp(self):
         Root.setUp(self)
+        put_entries(self.root)
         self.put(docs.MCP_SKILL_MD, self.MCP_MD)
         for name in ('envelope', 'cli'):
             self.put('%s/%s.md' % (docs.REFS, name), '# %s\n\nOne line.\n\nParent skill: rtl8814au\n' % name)
@@ -139,8 +159,8 @@ class McpManifest(Root):
                          '2026-01-01T00:00:00Z')
 
     def test_a_hand_edit_of_the_mcp_entry_moves_its_manifest(self):
-        self.run_main('--write')
-        self.put(docs.MCP_SKILL_MD, self.MCP_MD + '\nMore.\n')
+        self.assertEqual(self.run_main('--write'), 0, self.out)
+        edit(self.root, docs.MCP_SKILL_MD, 'The CLI runs one op.', 'The tools run one op each.')
         self.assertEqual(self.run_main('--check'), 1)
         self.assertIn('skills/rtl8814au-mcp/manifest.json differs', self.out)
 

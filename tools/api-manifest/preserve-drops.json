@@ -125,7 +125,7 @@
   "restated": [
    [
     "skills/rtl8814au/SKILL.md",
-    "reads need no privilege (monitor.sample: capnetraw), writes capnetadmin"
+    "reads none (monitor.sample: capnetraw), writes capnetadmin (params.set: root)"
    ]
   ]
  },
@@ -488,7 +488,7 @@
   "restated": [
    [
     "skills/rtl8814au/SKILL.md",
-    "reads need no privilege (monitor.sample: capnetraw), writes capnetadmin"
+    "reads none (monitor.sample: capnetraw), writes capnetadmin (params.set: root)"
    ],
    [
     "skills/rtl8814au/references/privileges.md",
@@ -680,7 +680,7 @@
    ],
    [
     "skills/rtl8814au/SKILL.md",
-    "runs one op of the driver's catalog and prints one json envelope"
+    "an op call (cli or rtl8814au.call) answers one json envelope"
    ]
   ]
  },

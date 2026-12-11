@@ -1,8 +1,8 @@
 {
   "files": {
     "SKILL.md": {
-      "updated_at": "2026-12-11T05:50:15Z",
-      "version": "d81c8980f69f9720"
+      "updated_at": "2026-12-11T07:37:12Z",
+      "version": "9d9e6387d75cd0da"
     },
     "references/capture-engine.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -410,5 +410,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "922237cffc929b78"
+  "version": "65b30f85e63ef1f4"
 }

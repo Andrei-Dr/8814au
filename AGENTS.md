@@ -3,17 +3,18 @@
 
 # AGENTS.md: driving an RTL8814AU adapter from an LLM agent or a script
 
-One API layer, the op catalog (the same ops, envelopes, error codes and safety classes), three surfaces:
+One API layer (the op catalog), three surfaces:
 
-| Surface | Run | Entry |
-|:-|:-|:-|
-| Python library | `import rtl8814au` | [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md) |
-| CLI | `python -m rtl8814au <op>` | [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md) |
-| MCP server | `python -m rtl8814au mcp`, local or over ssh: external control | [skills/rtl8814au-mcp/SKILL.md](skills/rtl8814au-mcp/SKILL.md) |
+| Surface | Run |
+|:-|:-|
+| Python library | `import rtl8814au` |
+| CLI | `python -m rtl8814au <op>` |
+| MCP server | `python -m rtl8814au mcp`, local or over ssh: external control |
 
-This file is for an agent working with the full SDK (library and CLI) in or around this repository. An agent
-that controls the adapter from outside through the MCP server's tools starts at the MCP entry instead; both
-entries link the same shared references.
+This file is for an agent working with the full SDK (library and CLI) in or around this repository; its entry is
+[skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md). An agent that controls the adapter from outside through
+the MCP server's tools starts at the MCP entry, [skills/rtl8814au-mcp/SKILL.md](skills/rtl8814au-mcp/SKILL.md),
+instead; both entries link the same shared references.
 
 This repository holds a Linux driver (C, GPL-2.0; its module is `8814au` unless the build names it otherwise,
 and the SDK reads the name from the build's manifest) and a Python client for it (package
@@ -29,18 +30,19 @@ generated from the catalog `api/openrpc.json`.
 ## The rules in one screen
 
 <!-- rules:begin -->
-<!-- Generated from the ## Rules section of skills/rtl8814au/SKILL.md by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
+<!-- Generated from tools/api-manifest/entries.json (the rules as the SDK spells them) by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-1. Discover first: `driver.identity`, `driver.doctor`, `ops.list`. Take channels, widths, types and flags from
-   the adapter (`adapter.capabilities`, `monitor.profile`), never from docs.
+1. Discover first: `driver.identity`, `driver.doctor`, `ops.list`; take channels, widths, types, flags from the
+   adapter (`adapter.capabilities`, `monitor.profile`), not docs.
 2. Branch on `error.code`, never on text; the hint names the fix.
 3. Writes are idempotent (`changed`, `previous`); dry-run first (`--dry-run`).
 4. `disruptive`, `transmit`, `persistent` ops need `--allow CLASS`.
-5. One controller per radio: another program controls it, you only read.
-6. `wrong_state`: run the op the hint names, then repeat. `unsupported`: the module cannot; stop.
-   `unavailable`: this SDK build or host cannot; nothing was sent.
-7. Never shell out to `iw`, `iwpriv`, `ethtool` or read `/proc/net/rtl8814au`.
-8. Reads need no privilege (`monitor.sample`: `CAP_NET_RAW`), writes `CAP_NET_ADMIN`.
+5. One controller per radio: if another program has it, only read.
+6. `wrong_state`: run the op the hint names, retry. `unsupported`: the module cannot; stop. `unavailable`: this
+   build or host cannot; nothing sent.
+7. Use the SDK, never shell out to `iw`, `ip`, `iwpriv`, `ethtool`, sysfs or `/proc/net/rtl8814au`.
+8. Privilege: reads none (`monitor.sample`: `CAP_NET_RAW`), writes `CAP_NET_ADMIN` (`params.set`: root); else
+   `permission`, nothing sent.
 <!-- rules:end -->
 
 ## Contributing
