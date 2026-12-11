@@ -7,6 +7,8 @@ Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [f
 
 Parent skill: rtl8814au
 
+The new vif's mac reads 00:00:00:00:00:00, in this answer and in iface.info, as the kernel reports it (iw dev NAME info shows the same): identify the vif by its ifname or ifindex, never by its mac.
+
 | | |
 |:---|:---|
 | Safety | reversible |

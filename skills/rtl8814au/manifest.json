@@ -34,7 +34,7 @@
     },
     "references/examples-monitor.md": {
       "updated_at": "2026-12-11T03:09:57Z",
-      "version": "1ef51d98f27e71ca"
+      "version": "c45c84fa73583006"
     },
     "references/idempotency.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -86,7 +86,7 @@
     },
     "references/op-iface.add_monitor.md": {
       "updated_at": "2026-12-11T03:09:57Z",
-      "version": "1862ae386fd52b25"
+      "version": "6a3069489dbbd5f7"
     },
     "references/op-iface.del.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -406,5 +406,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "e2285be2aa905a6f"
+  "version": "f13595ccb9735817"
 }

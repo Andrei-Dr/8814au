@@ -69,7 +69,9 @@ except rtl8814au.Unsupported as e:  # a module that does not read fcsfail refuse
 ## A second monitor interface
 
 `iface.add_monitor` adds a monitor vif beside the adapter's own interface (one more than the build takes is
-`busy`; [ownership.md](ownership.md)). `iface.del` removes it.
+`busy`; [ownership.md](ownership.md)). The new vif's `mac` reads `00:00:00:00:00:00`, in this answer and in
+`iface.info`, as the kernel reports it (`iw dev NAME info` shows the same): identify the vif by its name or
+`ifindex`, never by its MAC. `iface.del` removes it.
 
 ## Undo
 
