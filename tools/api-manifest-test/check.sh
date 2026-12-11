@@ -65,6 +65,12 @@
 #   C18 every op name in backticks in SKILL.md, the hand-written references and
 #       AGENTS.md is an op of the catalog or one api/pending.json lists
 #       (C14-C18: tools/api-manifest/skill.py, read from disk)
+#   C19 the agent docs lost nothing when they became the skill: every sentence,
+#       table row and line of code of the hand-written agent docs at the base
+#       (tools/api-manifest/preserve-base.json) is in AGENTS.md, README.md,
+#       FAQ.md, python/README.md, docs/ or the skill, or preserve-drops.json
+#       says where it is restated (checked) or why it was dropped; every op and
+#       error code the old docs named is still named (tools/api-manifest/preserve.py)
 #
 # Environment: ROOT (the tree, default ../..) and PYTHON, so that mutants.sh can
 # run it on scratch copies.
@@ -117,6 +123,7 @@ rule C13 $PYTHON -B -I $here/../api-manifest/skill.py --rule C13 --root $ROOT
 for r in C14 C15 C16 C17 C18; do
 	rule $r $PYTHON -B -I $here/../api-manifest/skill.py --rule $r --root $ROOT
 done
+rule C19 $PYTHON -B -I $here/../api-manifest/preserve.py --check --root $ROOT
 [ "$fail" -eq 0 ] || { echo "api-manifest-test: FAILED"; exit 1; }
 if [ -n "$notrun" ]; then
 	echo "api-manifest-test: the rules that ran pass; not run here:$notrun"

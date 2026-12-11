@@ -22,9 +22,9 @@ radio.
   api/nl80211.json, generated from the driver source): `iface.add_monitor` returns `busy`, nothing sent, for
   one more.
 
-`counters.read` in a loop is the cheap way to watch an adapter another tool is capturing on: each counter
-carries its kind, scope, unit and domain from the manifest's counters, and `domain` reads the counters of one
-domain at a time, for example the drops of one layer.
+`counters.read` in a loop is the cheap way to watch an adapter that another tool is capturing on: each counter
+carries its kind, scope, unit and domain from `api/counters.json`, and `domain` reads the counters of one domain
+(the file's `vocabulary.domain` lists them) at a time, for example the drops of one layer.
 
 Never shell out to take control either: do not run or parse `iw`, `iwconfig`, `iwpriv` or `ethtool`, and do not
 read `/proc/net/rtl8814au`. The SDK covers what they did, with types; `/proc` and the private ioctls are debug

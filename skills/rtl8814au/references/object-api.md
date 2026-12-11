@@ -7,7 +7,7 @@ Python objects instead of envelopes: which method runs which op, arguments, `Rep
 Parent skill: rtl8814au
 
 The package carries one typed method per op this build implements, generated from the catalog by
-`tools/api-manifest/objgen.py`. Every method runs `rtl8814au.call`, so its checks, refusals and dry runs are
+`tools/api-manifest/objgen.py` (rule C11 of `make check` keeps the two equal). Every method runs `rtl8814au.call`, so its checks, refusals and dry runs are
 exactly the command line's.
 
 ```python

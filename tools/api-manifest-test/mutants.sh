@@ -504,6 +504,18 @@ mutant "an op heads no ops file" skills/rtl8814au/references/op-ops.md \
 mutant "an ops heading names no op" skills/rtl8814au/references/op-ops.md \
 	's/\n## ops\.list\n/\n## ops.list\n\n## ops.lst\n/' \
 	'C13: skills/rtl8814au/references/op-ops.md: heading ops.lst is no op of api/openrpc.json'
+mutant "a sentence of the old agent docs leaves the skill" skills/rtl8814au/references/capturing-frames.md \
+	's/ So a short sample can be told apart from a lossy one\.//' \
+	'C19: docs/sdk/monitor.md:81: lost'
+mutant "a restated sentence no longer says what the drops claim" skills/rtl8814au/references/idempotency.md \
+	's/calling it again with the same arguments/calling it twice/' \
+	'C19: AGENTS.md:23: restated in skills/rtl8814au/references/idempotency.md as'
+mutant "the drops name a sentence that is still there" tools/api-manifest/preserve-drops.json \
+	's/\A\{\n/{\n "regenerate, never hand-edit": {"dropped": "x"},\n/' \
+	'C19: AGENTS.md:1020: in the drops, yet still in AGENTS.md'
+mutant "a drop loses its reason" tools/api-manifest/preserve-drops.json \
+	's/"lead-in of the list after it; each item of the list is kept"/""/' \
+	'C19: docs/sdk/quickstart.md:136: its drop needs a one-line reason'
 
 echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
 [ "$fail" -eq 0 ]

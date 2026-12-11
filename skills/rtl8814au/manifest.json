@@ -9,8 +9,8 @@
       "version": "ea89d1a05db6cd76"
     },
     "references/capturing-frames.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "3e091d5ed75f8d79"
+      "updated_at": "2026-12-11T03:33:31Z",
+      "version": "eb3998c43eae351e"
     },
     "references/cli.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -61,8 +61,8 @@
       "version": "d80ab90aa0c67016"
     },
     "references/object-api.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "c509bae7826812ae"
+      "updated_at": "2026-12-11T03:33:31Z",
+      "version": "473996ae710c8791"
     },
     "references/op-adapter.capabilities.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -161,12 +161,12 @@
       "version": "3d494a7b13ecb736"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "0b3e47b671e9f9de"
+      "updated_at": "2026-12-11T03:33:31Z",
+      "version": "69f075440ef8c3c4"
     },
     "references/ownership.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "f78e90478057a197"
+      "updated_at": "2026-12-11T03:33:31Z",
+      "version": "227cb25b09e2f1f8"
     },
     "references/privileges.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -406,5 +406,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "f13595ccb9735817"
+  "version": "872a48472efb548b"
 }

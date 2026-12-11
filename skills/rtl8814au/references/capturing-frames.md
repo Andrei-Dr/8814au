@@ -7,7 +7,7 @@ Reading frames with `monitor.sample`: what a frame and the capture report hold, 
 Parent skill: rtl8814au
 
 One op reads frames in this release: `monitor.sample`, in the calling process (no tcpdump, tshark or Kismet
-behind it). It needs `CAP_NET_RAW` and a monitor interface that is up (`wrong_state` otherwise, naming
+behind it), as a bounded read from an AF_PACKET socket. It needs `CAP_NET_RAW` and a monitor interface that is up (`wrong_state` otherwise, naming
 `iface.set_type` or `link.set_state`), and returns a few frames in the result, to look at fields, bounded by
 `max_frames` and `wait_ms`. Setting an interface up for monitoring: [examples-monitor.md](examples-monitor.md).
 
@@ -25,11 +25,13 @@ carry it. A missing value is never reported as 0. `monitor.profile` declares it:
   `ampdu_ref`, `rate_kbps`, ...) that this build fills `always`, under a `conditional` (each with the driver's
   condition for writing the radiotap field behind it) or `never`; the same names a sample uses, so a profile can
   be checked against frames key by key;
-- `radiotap_tx`: the radiotap fields the driver reads on injected frames (the SDK does not inject in v1);
+- `radiotap_tx`: the radiotap fields the driver reads on injected frames; any other field is ignored by the
+  driver (the SDK does not inject in v1);
 - `tx_status` and `tsft`: `present` or `absent`: whether the driver reports a per-frame transmit status, and
   whether it writes a TSF timestamp;
 - a module this SDK cannot describe (no `rtw_api`, or one of another MAJOR): `radiotap_rx` and `radiotap_tx` are
-  null and `tx_status` and `tsft` `unknown`, with a warning that says why.
+  null and `tx_status` and `tsft` `unknown`, with a warning that says why. The SDK never states another build's
+  fields as facts.
 
 ## A sample
 
@@ -53,7 +55,7 @@ It returns when `max_frames` frames have arrived or `wait_ms` has passed, and sa
 `capture`, the report, says how it ended (`max_frames`, `timeout`, `iface_down`, `interrupted`), how many frames
 the kernel stored in the ring and how many it dropped because the ring was full (`capture.kernel_dropped`), how
 many were returned and how many stayed unread, and whether those numbers add up (`accounting`: `exact` or
-`inexact`, never adjusted). Read `capture.kernel_dropped` before trusting a frame count. `capture.engine` says
+`inexact`, never adjusted). So a short sample can be told apart from a lossy one. Read `capture.kernel_dropped` before trusting a frame count. `capture.engine` says
 which code served ([capture-engine.md](capture-engine.md)).
 
 What to expect in the data:
