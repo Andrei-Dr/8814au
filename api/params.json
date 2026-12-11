@@ -168,7 +168,7 @@
       "array": null,
       "file": "os_dep/linux/os_intfs.c",
       "guard": [],
-      "default": "0",
+      "default": "2",
       "build_option": null,
       "live": false,
       "read_after_load": false,

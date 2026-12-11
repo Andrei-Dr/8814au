@@ -40,7 +40,7 @@ the source has, with its default and one line on what it does, is in [`8814au.co
 | `rtw_vht_enable` | 1 | 802.11ac: 0 off, 1 on, 2 forced on (the setting `8814au.conf` gives for an 80 MHz AP on 5 GHz). |
 | `rtw_bw_mode` | 0x21 | Widest channel per band, 2.4 GHz in the low digit and 5 GHz in the high one: 0 is 20 MHz, 1 is 40 MHz, 2 is 80 MHz. |
 | `rtw_join_narrow` | 1 (on) | Joining a 40 or 80 MHz AP: 1 listens for the AP's first beacon 20 MHz wide on its primary channel, as a scan does, and tunes the full width when one is heard; 0 tunes the full width at once. A beacon is a 20 MHz frame, and a receiver tuned wider takes in more noise: at one placement near the edge of an AP's range the adapter decoded some of that AP's beacons tuned 20 MHz wide and none tuned 80 MHz wide. Whether more joins succeed there with it is not measured yet. |
-| `rtw_adaptivity_en` | 0 (normal) | EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default). normal still defers on strong non-Wi-Fi energy: there is no setting that turns energy detection off. |
+| `rtw_adaptivity_en` | 2 (auto) | EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default). normal still defers on strong non-Wi-Fi energy: there is no setting that turns energy detection off. |
 | **Throughput and logging** | | |
 | `rtw_gro_flush_us` | 0 (off) | Lets GRO merge TCP segments across NAPI polls on a slow host (kernel 5.0 or later). See below. |
 | `rtw_drv_log_level` | 1 | Kernel log detail, 0 (none) to 6 (everything). |
