@@ -18,7 +18,7 @@ Parent skill: rtl8814au
       "type": "array"
     },
     "elapsed_ms": {
-      "description": "Milliseconds from the trigger to the end of the dump; an entry seen within it (one kernel tick of slack) is fresh.",
+      "description": "Milliseconds from the trigger to the end of the dump.",
       "minimum": 0,
       "type": "integer"
     },

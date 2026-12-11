@@ -3,11 +3,12 @@
 """scan.results: the GET_SCAN dump of an interface, cfg80211's cache of the BSSes its wiphy has seen. A field the
 kernel did not put is null, never 0. The information elements come as the bytes arrived and as elements, each with
 the length its header declares beside the bytes actually there, so an element cut short stays visible. An entry
-is fresh when it was seen within max_age_ms: a scan the driver declined completes later with its cached results,
-which are then older than the scan.
+is fresh when cfg80211 was last told of it within max_age_ms. The driver tells it of its whole cached list when any
+scan ends, a declined one too (_rtw_cfg80211_surveydone_event_callback), so fresh dates the last scan end, not the
+last frame heard from the BSS.
 
 scan.run: TRIGGER_SCAN as `iw dev IF scan` sends it, the wait for its end on nl80211's scan multicast group, then
-the dump. The driver refuses the monitor vif's scan (cfg80211_rtw_scan answers EOPNOTSUPP), and nl80211 needs the
+the dump. For that reason it judges no entry: fresh is null on each. The driver refuses the monitor vif's scan (cfg80211_rtw_scan answers EOPNOTSUPP), and nl80211 needs the
 interface up; the op refuses both, and a monitor interface, before anything is sent."""
 import errno
 import math
@@ -22,9 +23,6 @@ from .transport import TransportError
 B = 'NL80211_BSS_'
 DEFAULT_MAX_AGE_MS = 30000
 SSID_MAX_LEN = 32  # IEEE80211_MAX_SSID_LEN: nl80211_trigger_scan refuses a longer one (EINVAL)
-# seen_ms_ago counts in jiffies: an entry seen just after the trigger may read one tick older than the time measured
-# here; one tick at HZ=100, the coarsest a kernel is built with, is 10 ms
-TICK_MS = 10
 LINK = 'link.set_state'
 
 
@@ -61,8 +59,8 @@ def _hex(b):
 
 
 def bss(m, b, max_age_ms, warnings):
-    """One nested nl80211_bss as the result's Bss; fresh compares seen_ms_ago with MAX_AGE_MS (scan.run passes
-    the time since its trigger)."""
+    """One nested nl80211_bss as the result's Bss; fresh compares seen_ms_ago with MAX_AGE_MS, and is null when
+    MAX_AGE_MS is (scan.run)."""
     ies = b.get(B + 'INFORMATION_ELEMENTS')
     els = elements(ies)
     seen = b.get(B + 'SEEN_MS_AGO')
@@ -70,7 +68,7 @@ def bss(m, b, max_age_ms, warnings):
     return {'bssid': b.get(B + 'BSSID'), 'freq_mhz': b.get(B + 'FREQUENCY'),
             'signal_mbm': b.get(B + 'SIGNAL_MBM'), 'chain_signal_dbm': _chains(b.get(B + 'CHAIN_SIGNAL')),
             'seen_ms_ago': seen, 'last_seen_boottime_ns': b.get(B + 'LAST_SEEN_BOOTTIME'),
-            'fresh': seen <= max_age_ms if seen is not None else None,
+            'fresh': seen <= max_age_ms if seen is not None and max_age_ms is not None else None,
             'tsf': b.get(B + 'TSF'), 'beacon_tsf': b.get(B + 'BEACON_TSF'),
             'beacon_interval_tu': b.get(B + 'BEACON_INTERVAL'), 'capability': b.get(B + 'CAPABILITY'),
             'status': m.uapi_word('nl80211_bss_status', status, warnings, 'status') if status is not None else None,
@@ -84,8 +82,8 @@ def stale_warning(ifname, bsses, max_age_ms):
         return ('the scan results of %s are empty: no scan has run since the cache was flushed, or none found a BSS'
                 % ifname)
     if not any(b['fresh'] for b in bsses):
-        return ('none of the %d BSSes in the scan results of %s was seen in the last %d ms: they are the cache of '
-                'an earlier scan (a scan the driver declines completes later with its cached results)'
+        return ('none of the %d BSSes in the scan results of %s was reported in the last %d ms: no scan has ended '
+                'since (the driver reports its whole cached list when a scan ends, one it declined too)'
                 % (len(bsses), ifname, max_age_ms))
     return None
 
@@ -192,14 +190,11 @@ def scan_run(ctx, ifname, ssids=None, passive=False, freqs=None):
     msgs = ctx.transport.nl80211('NL80211_CMD_GET_SCAN', {'NL80211_ATTR_IFINDEX': i['ifindex']}, dump=True)
     elapsed = int(math.ceil((time.monotonic() - t0) * 1000))
     warnings = []
-    bsses = [bss(ctx.manifest, x['attrs'].get('NL80211_ATTR_BSS') or {}, elapsed + TICK_MS, warnings) for x in msgs
+    # no max age: the driver re-reports its whole cached list when a scan ends, so every seen time is the end's
+    bsses = [bss(ctx.manifest, x['attrs'].get('NL80211_ATTR_BSS') or {}, None, warnings) for x in msgs
              if x['attrs'].get('NL80211_ATTR_IFINDEX', i['ifindex']) == i['ifindex']]
     if not bsses:
         warnings.append('the scan of %s ended with no BSS in the results' % ifname)
-    elif not any(b['fresh'] for b in bsses):
-        warnings.append('none of the %d BSSes was seen since the trigger %d ms ago: the driver declined the scan (on '
-                        'traffic, a link in progress or another scan it completes the request with its cached '
-                        'results); retry later' % (len(bsses), elapsed))
     result.update(elapsed_ms=elapsed, bsses=bsses)
     return Result(result, changed=True, previous=None, warnings=warnings)
 

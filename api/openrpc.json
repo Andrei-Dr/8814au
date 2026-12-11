@@ -236,7 +236,7 @@
       "name": "scan.results",
       "summary": "The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh.",
       "x-signature": "List the BSSes an interface's last scans found.",
-      "description": "The kernel's cache holds what scans found per wiphy, so the list may be older than the last scan. The driver may decline a scan (traffic, another scan, a link in progress) and complete it later with its cached results: fresh says whether an entry was seen within max_age_ms, and a warning says when no entry was (or the list is empty). Every field is null when the kernel did not report it, never 0. An element whose declared length runs past the end of the bytes is kept with its declared length and the bytes there (len); a stray last byte is an element with declared_len null.",
+      "description": "The kernel's cache holds what scans found per wiphy, so the list may be older than the last scan. The driver reports its whole cached list when any scan ends, one it declined (traffic, another scan, a link in progress) too, so an entry's seen time dates the last scan end, not the last frame heard from it: fresh says whether an entry was reported within max_age_ms, and a warning says when no entry was (or the list is empty). Every field is null when the kernel did not report it, never 0. An element whose declared length runs past the end of the bytes is kept with its declared length and the bytes there (len); a stray last byte is an element with declared_len null.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "max_age_ms", "required": false, "schema": {"x-policy": "a freshness window the SDK applies, not a kernel bound", "type": "integer", "minimum": 0, "default": 30000, "description": "An entry seen at most this many milliseconds ago is fresh."}}
@@ -698,7 +698,7 @@
       "name": "scan.run",
       "summary": "Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger.",
       "x-signature": "Scan for BSSes and answer what the scan found.",
-      "description": "The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then waits for the interface's own end event: NEW_SCAN_RESULTS ends it and the GET_SCAN dump is the result; SCAN_ABORTED (the interface went down, or the driver ended the scan) is busy and retryable; no end within the call's timeout is timeout, retryable, with the trigger sent. The driver may decline a scan (traffic, a link in progress, another scan) and complete it later with its cached results: an entry is fresh when it was seen since the trigger, and a warning says when none was. The monitor vif does not scan (the driver refuses it): invalid_argument, the hint names the adapter's own interface. The adapter's own interface in monitor mode is wrong_state (iface.set_type makes it a station), and so is a down interface (link.set_state brings it up); all three before anything is sent. A scan transmits probe requests (an active one) and leaves the operating channel, so it runs only when the call allows transmit.",
+      "description": "The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then waits for the interface's own end event: NEW_SCAN_RESULTS ends it and the GET_SCAN dump is the result; SCAN_ABORTED (the interface went down, or the driver ended the scan) is busy and retryable; no end within the call's timeout is timeout, retryable, with the trigger sent. The driver may decline a scan (traffic, a link in progress, another scan) and complete it later with its cached results, and when any scan ends it reports its whole cached list again, so every entry reads as just seen: fresh is null on each, the op judges none. The monitor vif does not scan (the driver refuses it): invalid_argument, the hint names the adapter's own interface. The adapter's own interface in monitor mode is wrong_state (iface.set_type makes it a station), and so is a down interface (link.set_state brings it up); all three before anything is sent. A scan transmits probe requests (an active one) and leaves the operating channel, so it runs only when the call allows transmit.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "ssids", "required": false, "schema": {"type": "array", "items": {"type": "string"}},
@@ -874,7 +874,7 @@
       "ScanRun": {"type": "object", "additionalProperties": false, "required": ["ifname", "passive", "elapsed_ms", "bsses"],
                   "properties": {"ifname": {"type": "string"},
                                  "passive": {"type": "boolean", "description": "true when no SSID was probed for (a passive scan)"},
-                                 "elapsed_ms": {"type": "integer", "minimum": 0, "description": "Milliseconds from the trigger to the end of the dump; an entry seen within it (one kernel tick of slack) is fresh."},
+                                 "elapsed_ms": {"type": "integer", "minimum": 0, "description": "Milliseconds from the trigger to the end of the dump."},
                                  "bsses": {"type": "array", "items": {"$ref": "#/components/schemas/Bss"}}}},
       "Bss": {"type": "object", "additionalProperties": false,
               "description": "one entry of the GET_SCAN dump; every field but probe_response_seen is null when the kernel did not put it, never 0. ies are the elements of the last beacon or probe response, beacon_ies those of the last beacon; hex strings",
@@ -883,7 +883,7 @@
                              "signal_mbm": {"type": ["integer", "null"]},
                              "chain_signal_dbm": {"type": ["array", "null"], "items": {"type": ["integer", "null"]}, "description": "dBm per receive chain, indexed by chain number; null for a chain not reported"},
                              "seen_ms_ago": {"type": ["integer", "null"]}, "last_seen_boottime_ns": {"type": ["integer", "null"]},
-                             "fresh": {"type": ["boolean", "null"], "description": "seen_ms_ago is at most max_age_ms"},
+                             "fresh": {"type": ["boolean", "null"], "description": "seen_ms_ago is at most max_age_ms (scan.results); null in scan.run's answer, which judges no entry"},
                              "tsf": {"type": ["integer", "null"]}, "beacon_tsf": {"type": ["integer", "null"]},
                              "beacon_interval_tu": {"type": ["integer", "null"]}, "capability": {"type": ["integer", "null"]},
                              "status": {"anyOf": [{"$ref": "#/components/schemas/BssStatusResult"}, {"type": "null"}]},

@@ -71,7 +71,7 @@ Parent skill: rtl8814au
       ]
     },
     "fresh": {
-      "description": "seen_ms_ago is at most max_age_ms",
+      "description": "seen_ms_ago is at most max_age_ms (scan.results); null in scan.run's answer, which judges no entry",
       "type": [
         "boolean",
         "null"
