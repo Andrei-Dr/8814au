@@ -97,6 +97,10 @@ class LinuxTransport(Transport):
         import time
         try:
             sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(_ETH_P_ALL))
+            # a monitor interface with its qdisc would block a blocking send in the kernel with no bound, past
+            # the call's timeout_ms: nonblocking, a full queue answers EAGAIN and the loop waits it out with
+            # poll(POLLOUT)
+            sock.setblocking(False)
         except OSError as e:
             raise TransportError(e.errno, 'AF_PACKET: %s' % e.strerror)
         try:
