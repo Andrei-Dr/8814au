@@ -95,8 +95,10 @@ class LinuxTransport(Transport):
         import select
         import socket
         import time
+        # protocol 0: a send-only packet socket receives nothing (packet(7)); with ETH_P_ALL the kernel would
+        # copy every frame the monitor hears into this queue nobody reads, for the whole call
         try:
-            sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(_ETH_P_ALL))
+            sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
             # a monitor interface with its qdisc would block a blocking send in the kernel with no bound, past
             # the call's timeout_ms: nonblocking, a full queue answers EAGAIN and the loop waits it out with
             # poll(POLLOUT)
@@ -105,7 +107,7 @@ class LinuxTransport(Transport):
             raise TransportError(e.errno, 'AF_PACKET: %s' % e.strerror)
         try:
             try:
-                sock.bind((ifname, _ETH_P_ALL))
+                sock.bind((ifname, 0))
             except OSError as e:
                 raise TransportError(e.errno, '%s: bind of a packet socket: %s' % (ifname, e.strerror))
             poller = select.poll()
