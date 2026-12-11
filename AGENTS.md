@@ -988,7 +988,9 @@ python -m rtl8814au tools --format mcp
 Each tool's description carries the op's summary, safety class, privilege and idempotency. Its input schema is
 the op's parameters plus the call options, with `additionalProperties: false`: `timeout_ms` on every tool,
 `dry_run` on write tools, and `allow` (with the op's one safety class as its only value) on disruptive, transmit
-and persistent tools. Only ops this SDK build implements are exported.
+and persistent tools. Only ops this SDK build implements are exported. The `mcp` format adds each tool's MCP
+annotations from its safety class: `readOnlyHint` for a read, `destructiveHint` for the classes that need
+`allow`, `idempotentHint` as the catalog says, and `openWorldHint` for a transmit op.
 
 The harness loop: export the tools, hand them to the model, and run each tool call the model makes with
 `rtl8814au.export.dispatch(tool_name, tool_input, rtl8814au.default_caller())`. It looks the tool up in the catalog, takes the call

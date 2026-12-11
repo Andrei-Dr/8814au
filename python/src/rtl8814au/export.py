@@ -153,5 +153,14 @@ def tools(manifest, fmt, safety=None, registry=None, timeout_ms=None):
         elif fmt == 'openai':
             out.append({'type': 'function', 'function': {'name': name, 'description': desc, 'parameters': schema}})
         else:
-            out.append({'name': name, 'description': desc, 'inputSchema': schema})
+            out.append({'name': name, 'description': desc, 'inputSchema': schema, 'annotations': annotations(m)})
     return out
+
+
+def annotations(m):
+    """The MCP tool annotations of method M, from its safety class: a read (that creates no file) is read-only;
+    the classes that need allow are destructive (MCP's default for a tool that is not read-only, so a reversible
+    write says it is not); a transmit op reaches beyond this host (the air); idempotent is the catalog's."""
+    safety = m['x-safety']
+    return {'readOnlyHint': safety == 'read' and not m.get('x-effects'), 'destructiveHint': safety in GUARDED,
+            'idempotentHint': bool(m['x-idempotent']), 'openWorldHint': safety == 'transmit'}

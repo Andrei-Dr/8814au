@@ -116,6 +116,20 @@ def test_tools_list_is_the_export_byte_for_byte():
     assert t.calls == []
 
 
+def test_each_tool_carries_the_annotations_of_its_safety_class():
+    # a client that asks before a destructive call (MCP: destructiveHint, default true) asks only for the guarded
+    # classes; a read is read-only; the idempotency is the catalog's
+    for t in export.tools(M, 'mcp'):
+        m = M.methods[next(n for n in M.methods if export.tool_name(n) == t['name'])]
+        safety = m['x-safety']
+        assert t['annotations'] == {'readOnlyHint': safety == 'read' and not m.get('x-effects'),
+                                    'destructiveHint': safety in ops.GUARDED,
+                                    'idempotentHint': bool(m['x-idempotent']),
+                                    'openWorldHint': safety == 'transmit'}, t['name']
+    for fmt in ('anthropic', 'openai'):
+        assert all('annotations' not in json.dumps(t) for t in export.tools(M, fmt))
+
+
 def test_a_server_timeout_is_the_default_its_tools_state_and_its_calls_take():
     replies, _ = session([INIT, req(1, 'tools/list')], timeout_ms=45000)
     for tool in replies[1]['result']['tools']:
