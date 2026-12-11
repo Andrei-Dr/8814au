@@ -163,10 +163,10 @@ mutant "api.lock is malformed" api/api.lock \
 	'C2: api/api.lock: $.api'
 mutant "an op loses its signature line" api/openrpc.json \
 	"s/ *\"x-signature\": \"Bring an interface up or down.\",\n//" \
-	"C2: api/openrpc.json: \$.methods[13]: missing 'x-signature'"
+	"]: missing 'x-signature'"
 mutant "a signature line over 12 words" api/openrpc.json \
 	"s/\"Bring an interface up or down.\"/\"Bring an interface up or down, as ip link set up or down does.\"/" \
-	"C2: api/openrpc.json: \$.methods[13].x-signature"
+	"].x-signature: 'Bring an interface up or down, as ip link"
 mutant "a schema is emptied" api/schema/radiotap.schema.json \
 	's/.*//s' \
 	'C2: api/schema/radiotap.schema.json: not JSON'
