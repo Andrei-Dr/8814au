@@ -20,6 +20,12 @@ op files link there. index.md lists every reference file, generated or hand-writ
 one-line description. A Markdown file in a subdirectory of references/, or one whose name is not
 a REF_NAME, is an error in both modes (never deleted: it may be hand-written).
 
+skills/rtl8814au/manifest.json lists every file of the skill but itself (SKILL.md and each
+references/<name>.md, hand-written or generated) with its version (the first 16 hex digits of the
+SHA-256 of its bytes) and updated_at, carried from the committed manifest while the version holds,
+so a check of an unchanged tree is deterministic; the skill's version hashes every path with its
+version. The MCP server serves exactly the files it lists. Any other file in the skill is an error.
+
 A generated block of AGENTS.md sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->`;
 the prose around the blocks is hand-written and never touched, but every op call
 written in it (a `python -m rtl8814au <op> --args '<json>'` line or an
@@ -37,6 +43,8 @@ SDK's own 3.11 floor does not apply to it.
 """
 import argparse
 import ast
+import datetime
+import hashlib
 import json
 import os
 import re
@@ -54,6 +62,9 @@ SKILL_DIR = 'skills/%s' % SKILL
 SKILL_MD = SKILL_DIR + '/SKILL.md'
 REFS = SKILL_DIR + '/references'
 INDEX = REFS + '/index.md'
+MANIFEST_NAME = 'manifest.json'
+MANIFEST = SKILL_DIR + '/' + MANIFEST_NAME
+ISO_Z = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
 GENERATED_PREFIXES = ('op-', 'schema-')   # a reference whose name starts so is generated
 # A reference's name (its file stem), as the skill's consumers address it (rtl8814au://skill/references/<name>).
 REF_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
@@ -1100,7 +1111,67 @@ def splice(text, name, body):
     return text[:a] + body + text[b:]
 
 
-def outputs(root):
+def version_of(data):
+    """A file's version: the first 16 hex digits of the SHA-256 of its bytes."""
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def manifest_json(files, previous, now):
+    """manifest.json over files ({path inside the skill: bytes}; manifest.json itself is never listed): each file's
+    version and updated_at, carried from previous (the committed manifest) while the version holds, else now; the
+    skill's version hashes every listed path with its version."""
+    prev = previous.get('files') if isinstance(previous, dict) else None
+    prev = prev if isinstance(prev, dict) else {}
+    entries = {}
+    for path in sorted(files):
+        if path == MANIFEST_NAME:
+            continue
+        v = version_of(files[path])
+        old = prev.get(path)
+        kept = old.get('updated_at') if isinstance(old, dict) and old.get('version') == v else None
+        entries[path] = {'version': v, 'updated_at': kept if isinstance(kept, str) and ISO_Z.match(kept) else now}
+    whole = ''.join('%s\0%s\n' % (p, entries[p]['version']) for p in sorted(entries))
+    return json.dumps({'skill': SKILL, 'version': version_of(whole.encode('utf-8')), 'files': entries},
+                      indent=2, sort_keys=True) + '\n'
+
+
+def skill_files(root, outs):
+    """({path inside the skill: bytes}, problems): every file the skill will hold once outs are written (outs over
+    the disk), and a problem for each file of the skill the manifest cannot list. A reference that is not flat is
+    layout_problems'; a generated file that outs do not make is a stray (main); dot files are ignored."""
+    made = dict((rel, text.encode('utf-8')) for rel, text in outs if rel.startswith(SKILL_DIR + '/'))
+    files, problems = {}, []
+    for d, dirs, names in os.walk(os.path.join(root, SKILL_DIR)):
+        dirs[:] = sorted(x for x in dirs if not x.startswith('.'))
+        for f in sorted(names):
+            rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+            if f.startswith('.') or rel == MANIFEST or rel in made:
+                continue
+            if rel == SKILL_MD or (flat(rel) and not generated(rel)):
+                with open(os.path.join(d, f), 'rb') as fh:
+                    files[rel[len(SKILL_DIR) + 1:]] = fh.read()
+            elif not (rel.startswith(REFS + '/') and f.endswith('.md')):
+                problems.append('%s: the skill holds only SKILL.md, references/<name>.md and %s; move it out'
+                                % (rel, MANIFEST_NAME))
+    for rel, data in made.items():
+        files[rel[len(SKILL_DIR) + 1:]] = data
+    return files, problems
+
+
+def committed_manifest(root):
+    """The manifest on disk, or None when it is missing or not JSON (then every date is new and C6 shows drift)."""
+    try:
+        with open(os.path.join(root, MANIFEST), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def outputs(root, now=None):
     with open(os.path.join(root, CATALOG), encoding='utf-8') as f:
         cat = json.load(f)
     with open(os.path.join(root, AGENTS_MD), encoding='utf-8') as f:
@@ -1124,7 +1195,10 @@ def outputs(root):
     problems = list(dict.fromkeys(problems))  # a double-quoted rtl8814au.call is read by both checks
     problems += layout_problems(root)
     hand = [(rel, text) for rel, text in reference_files(root) if flat(rel) and not generated(rel)]
-    return [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + skill_outputs(cat, held, hand=hand), problems
+    outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + skill_outputs(cat, held, hand=hand)
+    files, unlisted = skill_files(root, outs)
+    manifest = manifest_json(files, committed_manifest(root), now or utc_now())
+    return outs + [(MANIFEST, manifest)], problems + unlisted
 
 
 def strays(root, outs):

@@ -439,6 +439,15 @@ Left over from the old layout.
 Parent skill: rtl8814au
 ' \
 	'docs: skills/rtl8814au/references/ops/ops.md: not a flat references/<name>.md'
+mutant "the skill's manifest is edited by hand" skills/rtl8814au/manifest.json \
+	's/("references\/index\.md": \{\n\s*"updated_at": "[^"]*",\n\s*"version": ")[0-9a-f]{16}/${1}0000000000000000/' \
+	'drift: skills/rtl8814au/manifest.json differs from api/openrpc.json'
+mutant "a catalog change moves an op file, the manifest not regenerated" api/openrpc.json \
+	's/"summary": "Every op of this catalog with/"summary": "Each op of this catalog with/' \
+	'drift: skills/rtl8814au/manifest.json differs from api/openrpc.json'
+mutant_new "a file in the skill the manifest cannot list" skills/rtl8814au/notes.txt 'a note
+' \
+	'docs: skills/rtl8814au/notes.txt: the skill holds only SKILL.md, references/<name>.md and manifest.json'
 
 # C12, C13: the skill's structure, read from disk
 mutant "a reference grows over 200 lines" skills/rtl8814au/references/op-ops.md \
