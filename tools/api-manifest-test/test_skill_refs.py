@@ -104,6 +104,13 @@ class Layout(unittest.TestCase):
         with self.assertRaises(docs.DocsError):
             files(big_example_catalog(), cap=8)
 
+    def test_an_op_without_examples_over_the_cap_fails_closed_with_no_examples_file(self):
+        cat = copy.deepcopy(CATALOG)
+        next(x for x in cat['methods'] if x['name'] == 'iface.info')['description'] = '\n'.join(['Long.'] * 60)
+        with self.assertRaises(docs.DocsError) as e:
+            files(cat, cap=40)
+        self.assertIn('ops/iface.info.md', str(e.exception))
+
     def test_no_file_exceeds_the_cap(self):
         for cap in (docs.CAP, 60, 40):
             for rel, text in files(big_example_catalog(), cap=cap).items():
