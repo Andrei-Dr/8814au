@@ -113,6 +113,11 @@ RECORDED_POWER = _recorded(IFACE_DUMP)[0]['attrs'].get('NL80211_ATTR_WIPHY_TX_PO
 # that need a power in force (world(base_mbm=...); owed: base_tx_power, which a recording of an interface reply
 # carrying its power level replaces). Any power the modeled chip's steps can express does; the tests read it here
 MODELED_BASE_MBM = 1800
+# the power save state cfg80211 gives a new interface (owed: power_save): a kernel build option
+# (CONFIG_CFG80211_DEFAULT_PS, default y), not a fact of the driver; a test that needs the other sets ifaces[n]['ps']
+DEFAULT_PS = True
+PS_STATE = {False: _M.value('nl80211_ps_state', 'NL80211_PS_DISABLED'),
+            True: _M.value('nl80211_ps_state', 'NL80211_PS_ENABLED')}
 
 
 def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
@@ -503,6 +508,10 @@ class FakeTransport(Transport):
             return self._get_station(attrs, dump)
         if cmd == 'NL80211_CMD_GET_SCAN':
             return self._get_scan(attrs, dump)
+        if cmd == 'NL80211_CMD_GET_POWER_SAVE':
+            n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+            self.model('power_save')
+            return [{'cmd': cmd, 'attrs': {'NL80211_ATTR_PS_STATE': PS_STATE[i.get('ps', DEFAULT_PS)]}}]
         self.sent.append({'cmd': cmd, 'attrs': copy.deepcopy(attrs)})
         if 'CAP_NET_ADMIN' not in self.w['caps']:
             # recorded for SET_INTERFACE and SET_CHANNEL; genetlink refuses every GENL_ADMIN_PERM command alike,
@@ -558,6 +567,18 @@ class FakeTransport(Transport):
                 raise AssertionError('fake: DEL_INTERFACE of the adapter\'s interface has no recorded kernel answer')
             self.model('write_ack_del_interface')
             del self.w['ifaces'][n]
+            return []
+        if cmd == 'NL80211_CMD_SET_POWER_SAVE':
+            # nl80211_set_power_save: 0 without the driver when the state is the one kept; the driver refuses the
+            # monitor vif (cfg80211_rtw_set_power_mgmt), else records it, and cfg80211 keeps the new state
+            n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+            self.model('power_save')
+            on = attrs['NL80211_ATTR_PS_STATE'] == PS_STATE[True]
+            if on == i.get('ps', DEFAULT_PS):
+                return []
+            if i.get('vif'):
+                raise AssertionError('fake: the op refuses the monitor vif before sending; no recorded answer')
+            i['ps'] = on
             return []
         if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' in attrs:
             # nl80211_set_wiphy: the netdev's wiphy; a level is required unless automatic (EINVAL); then the

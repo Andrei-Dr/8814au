@@ -172,7 +172,7 @@ class ClientDriver(Namespace):
 
         Examples:
             a process without privileges: rtl8814au.client().driver.doctor()
-                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
+                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
         """
         return self._run('driver.doctor', {}, timeout_ms=timeout_ms)
 
@@ -342,7 +342,7 @@ class ClientIface(Namespace):
 
         Examples:
             a monitor interface: rtl8814au.client().iface.info('wlan0')
-                -> {'ifname': 'wlan0', 'ifindex': 319, 'wiphy': 207, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01', 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'up': True}
+                -> {'ifname': 'wlan0', 'ifindex': 319, 'wiphy': 207, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01', 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'power_save': True, 'up': True}
         """
         return self._run('iface.info', {'ifname': ifname}, timeout_ms=timeout_ms)
 
@@ -561,6 +561,39 @@ class ClientIface(Namespace):
                 -> {'ifname': 'wlan0', 'mode': 'automatic', 'mbm': None, 'scope': 'adapter', 'interfaces': ['wlan0'], 'tx_power_mbm': None}
         """
         return self._run('iface.set_txpower', {'ifname': ifname, 'mode': mode, 'mbm': mbm}, dry_run=dry_run, timeout_ms=timeout_ms)
+
+    def set_power_save(self, ifname: str, enabled: bool, *, dry_run: bool = False, timeout_ms: int | None = None) -> Reply:
+        """Turn power save on or off, as iw dev IF set power_save on | off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back), which this driver applies while the interface is a station linked to an AP.
+
+        Op iface.set_power_save. Safety: reversible. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ifname: Ifname, string.
+            enabled: true turns power save on, false turns it off. boolean.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema PowerSave; describe iface.set_power_save shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+
+        Examples:
+            power save off on a station: rtl8814au.client().iface.set_power_save('wlan0', False)
+                -> {'ifname': 'wlan0', 'enabled': False}
+        """
+        return self._run('iface.set_power_save', {'ifname': ifname, 'enabled': enabled}, dry_run=dry_run, timeout_ms=timeout_ms)
 
 
 class ClientCounters(Namespace):
@@ -1136,7 +1169,7 @@ class Interface(InterfaceBase):
 
         Examples:
             a monitor interface: Interface('wlan0').info()
-                -> {'ifname': 'wlan0', 'ifindex': 319, 'wiphy': 207, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01', 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'up': True}
+                -> {'ifname': 'wlan0', 'ifindex': 319, 'wiphy': 207, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01', 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'power_save': True, 'up': True}
         """
         return self._run('iface.info', {'ifname': self._subject}, timeout_ms=timeout_ms)
 
@@ -1315,6 +1348,38 @@ class Interface(InterfaceBase):
         """
         return self._run('iface.set_txpower', {'ifname': self._subject, 'mode': mode, 'mbm': mbm}, dry_run=dry_run, timeout_ms=timeout_ms)
 
+    def set_power_save(self, enabled: bool, *, dry_run: bool = False, timeout_ms: int | None = None) -> Reply:
+        """Turn power save on or off, as iw dev IF set power_save on | off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back), which this driver applies while the interface is a station linked to an AP.
+
+        Op iface.set_power_save. Safety: reversible. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            enabled: true turns power save on, false turns it off. boolean.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema PowerSave; describe iface.set_power_save shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+
+        Examples:
+            power save off on a station: Interface('wlan0').set_power_save(False)
+                -> {'ifname': 'wlan0', 'enabled': False}
+        """
+        return self._run('iface.set_power_save', {'ifname': self._subject, 'enabled': enabled}, dry_run=dry_run, timeout_ms=timeout_ms)
+
 
 class AdapterIface(Namespace):
     """The iface ops of one Adapter."""
@@ -1472,4 +1537,5 @@ BINDINGS = {
     'reg.get': ('Adapter', 'reg', 'get'),
     'reg.set': (None, None, 'set'),
     'params.set': (None, None, 'set'),
+    'iface.set_power_save': ('Interface', None, 'set_power_save'),
 }

@@ -47,7 +47,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'station_dump',
           # added in review: no scan had run when the fixtures were recorded (and a real scan names the networks
           # around the recorder), so scan.results is tested over the dump fake.with_bsses models
-          'scan_dump'}
+          'scan_dump',
+          # added in review: no power save exchange was recorded, so iface.set_power_save and iface.info's
+          # power_save are tested over the state nl80211.c keeps (wdev->ps) as fake.py models it
+          'power_save'}
 
 
 def owed():

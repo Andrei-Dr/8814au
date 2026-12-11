@@ -41,8 +41,8 @@
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-11T22:08:15Z",
-      "version": "1ea2b9b0d4e13765"
+      "updated_at": "2026-12-11T22:38:47Z",
+      "version": "103d499a47355090"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -81,8 +81,8 @@
       "version": "1f6506791b40fced"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-11T22:08:15Z",
-      "version": "4f095e55a86d5f2a"
+      "updated_at": "2026-12-11T22:38:47Z",
+      "version": "82d2260fc395c3e0"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -97,8 +97,8 @@
       "version": "61e71f11c4924a8d"
     },
     "references/op-iface.info.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "1d8753f68b9b1d22"
+      "updated_at": "2026-12-11T22:38:47Z",
+      "version": "4e90b97c54a91436"
     },
     "references/op-iface.list.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -111,6 +111,10 @@
     "references/op-iface.set_monitor_flags.md": {
       "updated_at": "2026-12-11T05:04:02Z",
       "version": "2670b318d3d2e4dd"
+    },
+    "references/op-iface.set_power_save.md": {
+      "updated_at": "2026-12-11T22:38:47Z",
+      "version": "5295d9c7f5001a7d"
     },
     "references/op-iface.set_txpower.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -173,8 +177,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-11T22:09:08Z",
-      "version": "d95e38356e076581"
+      "updated_at": "2026-12-11T22:38:47Z",
+      "version": "266cc9f5141373e5"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -309,8 +313,8 @@
       "version": "466aba8e1d8d36da"
     },
     "references/schema-IfaceInfo.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "7a6a9317ea4ff64f"
+      "updated_at": "2026-12-11T22:38:47Z",
+      "version": "8b2aeca807f956ae"
     },
     "references/schema-IfaceList.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -380,6 +384,10 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "97134b665e116994"
     },
+    "references/schema-PowerSave.md": {
+      "updated_at": "2026-12-11T22:38:47Z",
+      "version": "d366021e05128ef3"
+    },
     "references/schema-RegAdapter.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "1e86f954a7f97d7b"
@@ -446,5 +454,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "b73645533d493f03"
+  "version": "5392aad37a4ef701"
 }

@@ -119,6 +119,7 @@
       "NL80211_ATTR_DFS_REGION": "u8",
       "NL80211_ATTR_USER_REG_HINT_TYPE": "u32",
       "NL80211_ATTR_WIPHY_SELF_MANAGED_REG": "flag",
+      "NL80211_ATTR_PS_STATE": "u32",
       "NL80211_ATTR_STA_INFO": "nested:nl80211_sta_info",
       "NL80211_ATTR_BSS": "nested:nl80211_bss"
     },

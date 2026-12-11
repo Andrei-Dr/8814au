@@ -37,6 +37,7 @@ Parent skill: rtl8814au
 - [op-iface.list.md](op-iface.list.md): The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.
 - [op-iface.set_channel.md](op-iface.set_channel.md): Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver.
 - [op-iface.set_monitor_flags.md](op-iface.set_monitor_flags.md): Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it).
+- [op-iface.set_power_save.md](op-iface.set_power_save.md): Turn power save on or off, as iw dev IF set power_save on \| off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back), which this driver applies while the interface is a station linked to an AP.
 - [op-iface.set_txpower.md](op-iface.set_txpower.md): Set the TX power, as iw dev IF set txpower auto \| limit MBM \| fixed MBM, in nl80211's words: automatic = the power the calibration, the power-by-rate table and the driver's default offset give each rate; limited = the same, no rate above mbm; fixed = every rate at mbm. The power is per transmit path, in mBm (1/100 dBm). This driver keeps one power per adapter (scope adapter): every interface of the adapter changes. The result reads back the power in force (tx_power_mbm, as iface.info shows it), never echoes the request.
 - [op-iface.set_type.md](op-iface.set_type.md): Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.
 - [op-link.md](op-link.md): The ops of the `link` namespace: `link.set_state`.
@@ -103,6 +104,7 @@ Parent skill: rtl8814au
 - [schema-ParamName.md](schema-ParamName.md): The `ParamName` schema of the catalog.
 - [schema-ParamSet.md](schema-ParamSet.md): The `ParamSet` schema of the catalog.
 - [schema-Params.md](schema-Params.md): The `Params` schema of the catalog.
+- [schema-PowerSave.md](schema-PowerSave.md): The `PowerSave` schema of the catalog.
 - [schema-RegAdapter.md](schema-RegAdapter.md): The `RegAdapter` schema of the catalog.
 - [schema-RegChannel.md](schema-RegChannel.md): The `RegChannel` schema of the catalog.
 - [schema-RegDomain.md](schema-RegDomain.md): The `RegDomain` schema of the catalog.

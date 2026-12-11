@@ -70,6 +70,7 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('iface.del', {'ifname': 'mon9'}, F.world()),
             ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
              F.world(base_mbm=F.MODELED_BASE_MBM)),
+            ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     seen = set()
@@ -94,6 +95,7 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
             ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
              F.world(base_mbm=F.MODELED_BASE_MBM)),
+            ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     for op, args, w in runs:
@@ -145,6 +147,7 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
         ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
         ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
          F.world(base_mbm=F.MODELED_BASE_MBM)),
+        ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
         ('reg.set', {'alpha2': 'DE'}, F.world()),
         ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)

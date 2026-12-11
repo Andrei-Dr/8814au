@@ -125,6 +125,11 @@
       "id": "scan_dump",
       "models": "the GET_SCAN dump of an interface (fake.with_bsses): one NEW_SCAN_RESULTS message per BSS with the nested NL80211_BSS_* attributes a test gives (the ones nl80211_send_bss puts for an entry the driver informed with a beacon or probe response frame)",
       "record": "a GET_SCAN dump of the adapter's interface after a scan near an AP of the test SSID; no scan had run when the fixtures were recorded"
+    },
+    {
+      "id": "power_save",
+      "models": "GET_POWER_SAVE and SET_POWER_SAVE as nl80211_get_power_save / nl80211_set_power_save answer them: the state cfg80211 keeps per interface (wdev->ps, initially as the kernel build sets it: CONFIG_CFG80211_DEFAULT_PS), a request for the state kept answered 0 without the driver, a change recorded (cfg80211_rtw_set_power_mgmt returns 0 off the monitor vif)",
+      "record": "GET_POWER_SAVE of the adapter's interface, SET_POWER_SAVE off then on and GET_POWER_SAVE after each, as a station"
     }
   ]
 }

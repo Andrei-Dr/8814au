@@ -227,6 +227,8 @@ def recipes():
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
         ('station.list', 'a station joined to an AP', joined(lone()), {'ifname': IF}, (), OK),
         ('scan.results', 'one AP a scan found', scanned(lone()), {'ifname': IF}, (), OK),
+        ('iface.set_power_save', 'power save off on a station', station(lone()), {'ifname': IF, 'enabled': False},
+         (), OK),
         ('params.read', 'one parameter', lone(), {'names': [a_parameter()]}, (), OK),
         ('monitor.profile', 'the module of this tree', this_module(lone()), {'ifname': IF}, (), OK),
         ('monitor.profile', 'a module that reports no rtw_api', lone(rtw_api=None), {'ifname': IF}, (), OK),
