@@ -1,0 +1,34 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
+# Who owns the radio
+
+One controller per radio: when the SDK only observes, when it may write, and how many monitor vifs fit.
+
+Parent skill: rtl8814au
+
+A phy takes one controller for its channel, type and flags. Two programs writing them race, and the loser's
+capture silently covers the wrong channel. If another program (Kismet, airodump-ng, NetworkManager,
+wpa_supplicant, hostapd) controls the adapter, the SDK observes: read ops only. Write only when the SDK owns the
+radio.
+
+- **Another tool owns it, the SDK observes.** Kismet, for this driver, makes no monitor vif: it switches the
+  interface itself to monitor mode, sets its own flags (its `fcsfail` source option) and hops channels. Let it.
+  Use `driver.identity`, `monitor.profile` (did its fcsfail request take effect), `counters.read` in a loop and
+  `iface.info` (the channel it is on right now). Do not call write ops on that adapter.
+- **The SDK owns it.** Stop the other tool's control first (Kismet: lock its source to one channel and turn
+  hopping off; NetworkManager: mark the interface unmanaged), then use the write ops. Another program may still
+  capture from the interface: capturing does not control the radio.
+- How many monitor vifs an adapter takes is a fact of the build (`monitor_vif` in its manifest's
+  api/nl80211.json, generated from the driver source): `iface.add_monitor` returns `busy`, nothing sent, for
+  one more.
+
+`counters.read` in a loop is the cheap way to watch an adapter that another tool is capturing on: each counter
+carries its kind, scope, unit and domain from `api/counters.json`, and `domain` reads the counters of one domain
+(the file's `vocabulary.domain` lists them) at a time, for example the drops of one layer.
+
+Never shell out to take control either: do not run or parse `iw`, `iwconfig`, `iwpriv` or `ethtool`, and do not
+read `/proc/net/rtl8814au`. The SDK covers what they did, with types; `/proc` and the private ioctls are debug
+surfaces that the default build does not even compile.
+
+An agent gets write tools only for an adapter it owns ([llm-harness.md](llm-harness.md),
+[safety.md](safety.md)).

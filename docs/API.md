@@ -1549,6 +1549,8 @@ Refused, nothing sent; the error envelope (abridged):
 
 Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other.
 
+The new vif's mac reads 00:00:00:00:00:00, in this answer and in iface.info, as the kernel reports it (iw dev NAME info shows the same): identify the vif by its ifname or ifindex, never by its mac.
+
 | | |
 |:---|:---|
 | Safety | reversible |

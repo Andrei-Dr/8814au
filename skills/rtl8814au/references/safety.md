@@ -1,0 +1,35 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
+# Safety classes and --allow
+
+The five safety classes of an op, and the `--allow` a disruptive, transmit or persistent op needs to run.
+
+Parent skill: rtl8814au
+
+Every op has one safety class (`x-safety` in the catalog; the table in [operations.md](operations.md) and
+each `op-*.md` say it):
+
+- `read`: changes nothing.
+- `reversible`: changes state you can set back (the write's `previous` holds the old value).
+- `disruptive`: takes an interface down, changes its type or deletes it: connections and captures on it end.
+- `persistent`: changes system-wide state that outlives the call and the process until it is changed again or
+  the host reboots (`reg.set`, the regulatory domain of every adapter).
+- `transmit`: changes what the radio puts on air. No v1 op transmits.
+
+A `disruptive`, `transmit` or `persistent` op runs only when the caller says so:
+
+- command line: `--allow disruptive` (or `--allow persistent`, `--allow transmit`; the flag repeats);
+- Python: `allow="disruptive"` (a list of classes works too, `allow=["disruptive"]`);
+- an exported tool: the `allow` property, whose only value is the op's one class
+  ([llm-harness.md](llm-harness.md)).
+
+Without it the SDK returns `invalid_argument` and sends nothing. A dry run needs no `--allow`: it sends nothing
+either way ([idempotency.md](idempotency.md)).
+
+```sh
+python -m rtl8814au iface.set_type --dry-run --args '{"ifname": "wlan1", "iftype": "monitor"}'
+python -m rtl8814au iface.set_type --allow disruptive --args '{"ifname": "wlan1", "iftype": "monitor"}'
+```
+
+Give an agent the `read` tools first, and the write tools only for an adapter it owns
+([ownership.md](ownership.md)).

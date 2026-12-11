@@ -1,11 +1,14 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
-
 # Privileges
 
-Each op of the catalog names the one Linux capability it needs (`x-privilege` in `api/openrpc.json`, the
-"Privilege" column of [docs/API.md](../API.md)). The SDK checks it before sending anything and returns
-`permission`, naming the capability, when the process lacks it.
+The Linux capability each op needs, how to check it, and how to grant it narrowly.
+
+Parent skill: rtl8814au
+
+Each op of the catalog names the one Linux capability it needs (`x-privilege`, the privilege column of
+[operations.md](operations.md)). The SDK checks it before sending anything and returns `permission`, naming the
+capability, when the process lacks it.
 
 | Privilege | What it allows | Ops in v1 |
 |:---|:---|:---|
@@ -15,7 +18,8 @@ Each op of the catalog names the one Linux capability it needs (`x-privilege` in
 | root | sysfs parameter writes | `params.set` |
 
 `driver.doctor` reads the process's effective capabilities (`CapEff` in `/proc/self/status`) and lists, for each
-op, whether this process may run it. `ops.list` folds the same answer into `available`.
+op, whether this process may run it. `ops.list` folds the same answer into `available`. Check `driver.doctor` at
+the start of a session rather than learning the privileges from failed calls.
 
 ## Giving a process the capability it needs
 
@@ -41,5 +45,5 @@ Give the narrowest capability for the narrowest scope.
 ## For agents
 
 An agent should run with read privileges by default and get write capabilities only for an adapter it owns.
-Export only the read-only tools (`python -m rtl8814au tools --format anthropic --safety read`) to an agent that observes, and
-check `driver.doctor` at the start of a session rather than learning the privileges from failed calls.
+Export only the read-only tools (`python -m rtl8814au tools --format anthropic --safety read`) to an agent that
+observes ([llm-harness.md](llm-harness.md)).

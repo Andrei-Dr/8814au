@@ -1,22 +1,45 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""Generate docs/API.md and the generated blocks of AGENTS.md from api/openrpc.json (standard library only).
+"""Generate docs/API.md, the skill's generated references and manifest, and the generated blocks of AGENTS.md
+and of the skill's references from api/openrpc.json and SKILL.md (standard library only).
 
-  docs.py --write [--root DIR]   write docs/API.md and every generated block of AGENTS.md
+  docs.py --write [--root DIR]   write docs/API.md, every generated block, the generated files of
+                                 skills/rtl8814au/references (op-*.md, schema-*.md, index.md) and
+                                 skills/rtl8814au/manifest.json; delete an op-*.md or schema-*.md that
+                                 the catalog no longer makes
   docs.py --check [--root DIR]   exit 1 and name each generated text that differs from
-                                 what the catalog makes now (rule C6)
+                                 what the catalog makes now, and each op-*.md or schema-*.md
+                                 that it does not make (rule C6)
 
-A generated block of AGENTS.md sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->`;
-the prose around the blocks is hand-written and never touched, but every op call
-written in it (a `python -m rtl8814au <op> --args '<json>'` line or an
-`rtl8814au.call("<op>", {...})`), in AGENTS.md, README.md, python/README.md and
-docs/sdk/*.md, must name an op of the catalog with parameters that its schemas
-accept; both modes fail on one that does not. The catalog is read
+The skill's references are flat, references/<name>.md (REF_NAME), at most CAP lines each. The
+ops of a namespace share one file, op-<namespace>.md, when it fits; else each op has its own,
+op-<op>.md; an op still over the cap moves its examples to op-<op>-examples.md; a file still
+over the cap prints its JSON folded (values deeper than some level on one line, the deepest
+level that fits). A file that cannot fit is an error. Each schema is schema-<Name>.md, and the
+op files link there. index.md lists every reference file, generated or hand-written, with its
+one-line description. A Markdown file in a subdirectory of references/, or one whose name is not
+a REF_NAME, is an error in both modes (never deleted: it may be hand-written).
+
+skills/rtl8814au/manifest.json lists every file of the skill but itself (SKILL.md and each
+references/<name>.md, hand-written or generated) with its version (the first 16 hex digits of the
+SHA-256 of its bytes) and updated_at, carried from the committed manifest while the version holds,
+so a check of an unchanged tree is deterministic; the skill's version hashes every path with its
+version. The MCP server serves exactly the files it lists. Any other file in the skill is an error.
+
+A generated block sits between `<!-- NAME:begin -->` and `<!-- NAME:end -->` (BLOCKS: the op
+table in references/operations.md, the error table in references/error-codes.md; AGENTS.md's
+rules block is the rules section of SKILL.md, one text in two places); the prose around the
+blocks is hand-written and never touched, but every op call written in it (a
+`python -m rtl8814au <op> --args '<json>'` line or an `rtl8814au.call("<op>", {...})`), in
+AGENTS.md, README.md, docs/ (API.md aside), python/README.md and the skill's hand-written files (GUIDES), must name an
+op of the catalog with parameters that its schemas accept; both modes fail on one that does
+not. The catalog is read
 strictly: a method key, safety class, privilege, error name or $ref this generator does
 not know is an error, so a catalog change cannot reach the docs half-rendered.
 Every `pip install` of the package in those files must be one of the supported
-install forms (INSTALL_FORMS).
+install forms (INSTALL_FORMS). The option table of docs/options.md (OPTIONS) gives
+each module parameter the default api/params.json holds.
 
 This is build tooling, not the SDK: it runs in `make check` on the GNU gate image,
 whose Python is 3.9, so it stays 3.9-compatible (no match, no `X | Y` types); the
@@ -24,6 +47,8 @@ SDK's own 3.11 floor does not apply to it.
 """
 import argparse
 import ast
+import datetime
+import hashlib
 import json
 import os
 import re
@@ -36,6 +61,19 @@ import schematext  # noqa: E402
 CATALOG = 'api/openrpc.json'
 API_MD = 'docs/API.md'
 AGENTS_MD = 'AGENTS.md'
+SKILL = 'rtl8814au'
+SKILL_DIR = 'skills/%s' % SKILL
+SKILL_MD = SKILL_DIR + '/SKILL.md'
+REFS = SKILL_DIR + '/references'
+INDEX = REFS + '/index.md'
+MANIFEST_NAME = 'manifest.json'
+MANIFEST = SKILL_DIR + '/' + MANIFEST_NAME
+ISO_Z = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$')
+GENERATED_PREFIXES = ('op-', 'schema-')   # a reference whose name starts so is generated
+# A reference's name (its file stem), as the skill's consumers address it (rtl8814au://skill/references/<name>).
+REF_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
+CAP = 200                              # the most lines a reference file holds
+PARENT = 'Parent skill: %s' % SKILL
 X_REQUIRED = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 METHOD_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', 'errors', 'examples', 'x-preconditions',
                          'x-params-any-of', 'x-effects', 'x-previous') + X_REQUIRED)
@@ -44,9 +82,6 @@ PRIVILEGE = ('none', 'CAP_NET_ADMIN', 'CAP_NET_RAW', 'root')
 ERROR_KEYS = ('meaning', 'hint', 'retryable')
 NEEDS_ALLOW = ('disruptive', 'transmit', 'persistent')
 EXAMPLE_KEYS = frozenset(('name', 'summary', 'description', 'params', 'result', 'x-error'))
-# The ops whose examples AGENTS.md shows as its worked examples, in this order.
-WORKED = ('driver.identity', 'ops.list', 'iface.info', 'counters.read', 'monitor.profile', 'iface.set_type',
-          'iface.set_channel', 'iface.set_monitor_flags', 'monitor.sample', 'iface.del')
 # Decisions 30 and 31: an op whose x-preconditions do not hold refuses with wrong_state, nothing sent, and its hint
 # names the op that fixes it (the precondition's fixed_by). Each such op documents that refusal as an example.
 REFUSAL = 'wrong_state'
@@ -173,11 +208,31 @@ def validate(cat):
                                 'names %s (decision 30)' % (m['name'], compact(pre), REFUSAL, fixer))
 
 
-def schema_text(s):
+def fold(v, depth, level=0):
+    """v as pretty() prints it down to depth levels of nesting, a value deeper than that on one line (compact).
+    depth None is pretty() itself."""
+    if depth is None:
+        return pretty(v)
+    if depth <= 0 or not isinstance(v, (dict, list)) or not v:
+        return compact(v)
+    pad = '  ' * (level + 1)
+    if isinstance(v, dict):
+        rows = ['%s%s: %s' % (pad, json.dumps(k), fold(v[k], depth - 1, level + 1)) for k in sorted(v)]
+        return '{\n%s\n%s}' % (',\n'.join(rows), '  ' * level)
+    rows = [pad + fold(x, depth - 1, level + 1) for x in v]
+    return '[\n%s\n%s]' % (',\n'.join(rows), '  ' * level)
+
+
+def schema_link(n):
+    """Where docs/API.md links a schema: its own section."""
+    return '#%s' % anchor(n)
+
+
+def schema_text(s, link=schema_link):
     ref = s.get('$ref') if isinstance(s, dict) else None
     if ref and len(s) == 1:
         n = ref[len(REF):]
-        return '[%s](#%s)' % (n, anchor(n))
+        return '[%s](%s)' % (n, link(n))
     return '`%s`' % cell(compact(s))
 
 
@@ -237,8 +292,12 @@ def error_table(cat, held=()):
     return '\n'.join(out) + '\n'
 
 
-def method_md(m, b=None, comp=None, held=()):
-    out = ['### %s' % m['name'], '', m['summary'], ''] + ([m['description'], ''] if m.get('description') else []) + [
+def method_md(m, b=None, comp=None, held=(), link=schema_link, title='###', examples=None, depth=None):
+    """An op as Markdown: under a `title` heading and its summary (title None: neither, the file's H1 and description
+    line hold them), its schemas linked by link(name), its examples inline (JSON folded to depth) or, given the file
+    that holds them, a line pointing there."""
+    out = (['%s %s' % (title, m['name']), '', m['summary'], ''] if title else []) + \
+        ([m['description'], ''] if m.get('description') else []) + [
            '| | |', '|:---|:---|',
            '| Safety | %s |' % m['x-safety'],
            '| Privilege | %s |' % m['x-privilege'],
@@ -269,43 +328,33 @@ def method_md(m, b=None, comp=None, held=()):
         out += ['Parameters:', '', '| Name | Required | Schema | Values |', '|:---|:---|:---|:---|']
         for p in m['params']:
             s = p.get('schema', {})
-            out.append('| `%s` | %s | %s | %s |' % (p['name'], 'yes' if p.get('required') else 'no', schema_text(s),
+            out.append('| `%s` | %s | %s | %s |' % (p['name'], 'yes' if p.get('required') else 'no', schema_text(s, link),
                                                    cell(schematext.values_text(s, comp)) or '-'))
         out.append('')
         for g in m.get('x-params-any-of', []):
             out += ['Give at least one of %s.' % ', '.join('`%s`' % n for n in g), '']
     else:
         out += ['Parameters: none.', '']
-    out += ['Result `%s`: %s' % (m['result'].get('name', 'result'), schema_text(m['result'].get('schema', {}))), '']
+    out += ['Result `%s`: %s' % (m['result'].get('name', 'result'), schema_text(m['result'].get('schema', {}), link)),
+            '']
     if 'x-previous' in m:
-        out += ['What it replaced (`previous`): %s' % schema_text(m['x-previous']), '']
+        out += ['What it replaced (`previous`): %s' % schema_text(m['x-previous'], link), '']
+    if examples and m.get('examples'):
+        return out + ['Examples: [%s](%s).' % (examples, examples), '']
     for ex in m.get('examples', []):
-        out += example_md(m, ex, 'Example: %s' % ex['name'])
+        out += example_md(m, ex, 'Example: %s' % ex['name'], depth)
     return out
 
 
-def example_md(m, ex, title):
+def example_md(m, ex, title, depth=None):
     out = [title, ''] + ([ex['description'], ''] if ex.get('description') else []) + [
         '```sh', cli_line(m['name'], ex.get('params', []), m['x-safety']), '```', '']
     if 'result' in ex:
-        out += ['Its `result`:', '', '```json', pretty(ex['result']['value']), '```', '']
+        out += ['Its `result`:', '', '```json', fold(ex['result']['value'], depth), '```', '']
     else:
         out += ['Refused, nothing sent; the error envelope (abridged):', '', '```json',
-                pretty({'ok': False, 'op': m['name'], 'error': ex['x-error']}), '```', '']
+                fold({'ok': False, 'op': m['name'], 'error': ex['x-error']}, depth), '```', '']
     return out
-
-
-def examples_block(cat, held=()):
-    validate(cat)
-    by = dict((m['name'], m) for m in cat['methods'])
-    out = []
-    for op in WORKED:
-        m = by.get(op)
-        if m is None or not m.get('examples'):
-            raise DocsError('worked example %s: no such op with examples in the catalog' % op)
-        for ex in m['examples']:
-            out += example_md(m, ex, '**`%s`**: %s' % (op, ex['name']))
-    return '\n'.join(out).rstrip('\n') + '\n'
 
 
 def api_md(cat, held=()):
@@ -331,7 +380,157 @@ def api_md(cat, held=()):
     return re.sub(r'\n{3,}', '\n\n', text).rstrip('\n') + '\n'
 
 
-BLOCKS = (('ops', op_table), ('errors', error_table), ('examples', examples_block))
+FOLDS = [None] + list(range(16, -1, -1))   # the JSON depths a reference file tries, roomiest first
+
+
+def lines(text):
+    return text.count('\n') + (0 if text.endswith('\n') or not text else 1)
+
+
+def reference(h1, line, body):
+    """A generated reference file: the license header and NOTE, then H1, its one-line description, the parent."""
+    text = '\n'.join([HEADER + NOTE, '# %s' % h1, '', cell(line), '', PARENT, ''] + body)
+    return re.sub(r'\n{3,}', '\n\n', text).rstrip('\n') + '\n'
+
+
+def fitted(rel, h1, line, body, cap):
+    """The file rel as reference(h1, line, body(depth)) at the roomiest JSON depth that fits cap lines."""
+    for depth in FOLDS:
+        text = reference(h1, line, body(depth))
+        if lines(text) <= cap:
+            return text
+    raise DocsError('%s: %d lines even with its JSON folded to one line per value, over %d; split it in docs.py'
+                    % (rel, lines(text), cap))
+
+
+def ops_link(n):
+    """Where an op file links a schema: its schema-<Name>.md beside it."""
+    return 'schema-%s.md' % n
+
+
+def ops_files(cat, held, cap):
+    """{rel: text} of the op-*.md files: one per namespace while it fits, else per op, else per op plus its
+    examples."""
+    binds = _binds(cat)
+    comp = cat.get('components', {}).get('schemas', {})
+    spaces = {}
+    for m in cat['methods']:
+        spaces.setdefault(m['name'].split('.')[0], []).append(m)
+    out = {}
+    for ns, ms in spaces.items():
+        rel = '%s/op-%s.md' % (REFS, ns)
+        text = reference('%s ops' % ns, 'The ops of the `%s` namespace: %s.' % (ns, ', '.join('`%s`' % m['name']
+                                                                                                   for m in ms)),
+                         sum((method_md(m, binds[m['name']], comp, held, ops_link, '##') for m in ms), []))
+        if lines(text) <= cap:
+            out[rel] = text
+            continue
+        for m in ms:
+            rel = '%s/op-%s.md' % (REFS, m['name'])
+            text = reference(m['name'], m['summary'], method_md(m, binds[m['name']], comp, held, ops_link, None))
+            if lines(text) <= cap:
+                out[rel] = text
+                continue
+            exs = 'op-%s-examples.md' % m['name']
+            out[rel] = fitted(rel, m['name'], m['summary'],
+                              lambda d: method_md(m, binds[m['name']], comp, held, ops_link, None, exs, d), cap)
+            rel = '%s/%s' % (REFS, exs)
+            out[rel] = fitted(rel, '%s examples' % m['name'],
+                              "The catalog's examples of `%s`: each call and its answer." % m['name'],
+                              lambda d: sum((example_md(m, ex, 'Example: %s' % ex['name'], d)
+                                             for ex in m['examples']), []), cap)
+    return out
+
+
+def schema_files(cat, cap):
+    """{rel: text} of the schema-*.md files: one per schema of the catalog."""
+    out = {}
+    for name, s in sorted(cat.get('components', {}).get('schemas', {}).items()):
+        rel = '%s/schema-%s.md' % (REFS, name)
+        desc = s.get('description') if isinstance(s.get('description'), str) else ''
+        out[rel] = fitted(rel, name, desc or 'The `%s` schema of the catalog.' % name,
+                          lambda d: ['```json', fold(s, d), '```'], cap)
+    return out
+
+
+def head_line(rel, text):
+    """The one-line description of a reference file: the line after its H1 (leading comments skipped)."""
+    ls = [x for x in text.split('\n') if not x.startswith('<!--')]
+    if len(ls) < 3 or not ls[0].startswith('# ') or ls[1] or not ls[2].strip() or ls[2].startswith('#'):
+        raise DocsError('%s: no H1 followed by a blank line and a one-line description' % rel)
+    return ls[2].strip()
+
+
+INDEX_GROUPS = {'Topics': None, 'Ops': 'op-', 'Schemas': 'schema-'}   # in this order (dicts keep it)
+
+
+def index_md(refs, cap):
+    """index.md: every reference file of refs ({rel: text}) with its description, grouped: the hand-written topics,
+    then the op files, then the schema files."""
+    groups = dict((g, []) for g in INDEX_GROUPS)
+    for rel in sorted(refs):
+        name = rel[len(REFS) + 1:]
+        g = next((t for t, prefix in INDEX_GROUPS.items() if prefix and name.startswith(prefix)), 'Topics')
+        groups[g].append('- [%s](%s): %s' % (name, name, head_line(rel, refs[rel])))
+    body = []
+    for g in INDEX_GROUPS:
+        if groups[g]:
+            body += ['## %s' % g, ''] + groups[g] + ['']
+    text = reference('%s references' % SKILL, 'Every reference file of the %s skill, with its one-line description.'
+                     % SKILL, body)
+    if lines(text) > cap:
+        raise DocsError('%s: %d lines, over %d; split it by directory in docs.py' % (INDEX, lines(text), cap))
+    return text
+
+
+def skill_outputs(cat, held, cap=CAP, hand=()):
+    """[(rel, text)] of the skill's generated references: op-*.md, schema-*.md, then index.md over those and hand
+    (the hand-written reference files, [(rel, text)])."""
+    validate(cat)
+    gen = ops_files(cat, held, cap)
+    gen.update(schema_files(cat, cap))
+    refs = dict(gen)
+    refs.update(hand)
+    return sorted(gen.items()) + [(INDEX, index_md(refs, cap))]
+
+
+def reference_files(root):
+    """[(rel, text)] of every Markdown file under REFS, sorted."""
+    out = []
+    for d, dirs, files in os.walk(os.path.join(root, REFS)):
+        dirs.sort()
+        for f in sorted(files):
+            if f.endswith('.md'):
+                rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+                with open(os.path.join(d, f), encoding='utf-8') as fh:
+                    out.append((rel, fh.read()))
+    return out
+
+
+def flat(rel):
+    """Whether rel is a reference file the contract allows: references/<name>.md, name a REF_NAME."""
+    d, _, f = rel.rpartition('/')
+    return d == REFS and f.endswith('.md') and bool(REF_NAME.match(f[:-3]))
+
+
+def generated(rel):
+    return rel == INDEX or (flat(rel) and rel[len(REFS) + 1:].startswith(GENERATED_PREFIXES))
+
+
+def layout_problems(root):
+    """Each Markdown file under references/ that is not a flat references/<name>.md."""
+    return ['%s: not a flat references/<name>.md (name %s); move or rename it' % (rel, REF_NAME.pattern)
+            for rel, _ in reference_files(root) if not flat(rel)]
+
+
+# The generated blocks of hand-written references: (file, ((block, renderer), ...)). A file that is not there
+# is skipped (C16 holds SKILL.md's references to existing files); one that is there needs each block's markers.
+BLOCKS = ((REFS + '/operations.md', (('ops', op_table),)), (REFS + '/error-codes.md', (('errors', error_table),)))
+# AGENTS.md's one generated block: the rules of SKILL.md, verbatim (one source).
+RULES_BLOCK = 'rules'
+RULES_HEADING = '## Rules'
+RULES_NOTE = ('<!-- Generated from the %s section of %s by tools/api-manifest/docs.py --write; rule C6 of make '
+              'check compares it. -->' % (RULES_HEADING, SKILL_MD))
 # A flag value as a shell passes it: double- or single-quoted, or a bare word (inline code's backtick ends it).
 _FLAG = r"--(?!args )[a-z-]+(?: (?!--)(?:\"[^\"]*\"|'[^']*'|[^\s'\"`]+))?"
 CLI_CALL = re.compile(r"python -m rtl8814au (\w+\.[\w.]+)((?: %s)*)(?: --args '([^']*)')?((?: %s)*)" % (_FLAG, _FLAG))
@@ -341,7 +540,10 @@ CLI_OPTIONS = ('dry-run', 'no-strict', 'timeout-ms', 'allow')
 # Its parameter's name is checked; the value is the reader's.
 VARIABLE = object()
 PY_CALL = re.compile(r'rtl8814au\.call\((?P<q>["\'])(?P<op>[^"\']+)(?P=q)(?:, (?P<args>\{[^{}]*\}))?(?P<kw>[^)]*)\)?')
-GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', 'docs/sdk')
+# The hand-written files whose op calls are checked; a directory: every .md under it, generated references aside.
+GUIDES = (AGENTS_MD, 'README.md', 'docs', 'python/README.md', SKILL_DIR)
+# The driver's option table (one row per module parameter), its Default column checked against PARAMS.
+OPTIONS = 'docs/options.md'
 
 
 def param_problems(cat, op, args, present=()):
@@ -888,48 +1090,161 @@ def guide_texts(root):
     out = []
     for rel in GUIDES:
         path = os.path.join(root, rel)
-        names = [os.path.join(rel, f) for f in sorted(os.listdir(path)) if f.endswith('.md')] \
-            if os.path.isdir(path) else ([rel] if os.path.isfile(path) else [])
+        if os.path.isdir(path):
+            names = []
+            for d, dirs, files in os.walk(path):
+                dirs.sort()
+                names += [os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/') for f in sorted(files)
+                          if f.endswith('.md')]
+            names = [r for r in names if not generated(r) and r != API_MD]
+        else:
+            names = [rel] if os.path.isfile(path) else []
         for r in names:
             with open(os.path.join(root, r), encoding='utf-8') as f:
                 out.append((r, f.read()))
     return out
 
 
-def splice(text, name, body):
+def splice(text, name, body, rel=AGENTS_MD):
     begin, end = '<!-- %s:begin -->\n' % name, '<!-- %s:end -->' % name
     if text.count(begin) != 1 or text.count(end) != 1:
-        raise DocsError('%s: the block %s needs one %s and one %s' % (AGENTS_MD, name, begin.strip(), end))
+        raise DocsError('%s: the block %s needs one %s and one %s' % (rel, name, begin.strip(), end))
     a = text.index(begin) + len(begin)
     b = text.index(end)
     if b < a:
-        raise DocsError('%s: %s comes before %s' % (AGENTS_MD, end, begin.strip()))
+        raise DocsError('%s: %s comes before %s' % (rel, end, begin.strip()))
     return text[:a] + body + text[b:]
 
 
-def outputs(root):
+def version_of(data):
+    """A file's version: the first 16 hex digits of the SHA-256 of its bytes."""
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def manifest_json(files, previous, now):
+    """manifest.json over files ({path inside the skill: bytes}; manifest.json itself is never listed): each file's
+    version and updated_at, carried from previous (the committed manifest) while the version holds, else now; the
+    skill's version hashes every listed path with its version."""
+    prev = previous.get('files') if isinstance(previous, dict) else None
+    prev = prev if isinstance(prev, dict) else {}
+    entries = {}
+    for path in sorted(files):
+        if path == MANIFEST_NAME:
+            continue
+        v = version_of(files[path])
+        old = prev.get(path)
+        kept = old.get('updated_at') if isinstance(old, dict) and old.get('version') == v else None
+        entries[path] = {'version': v, 'updated_at': kept if isinstance(kept, str) and ISO_Z.match(kept) else now}
+    whole = ''.join('%s\0%s\n' % (p, entries[p]['version']) for p in sorted(entries))
+    return json.dumps({'skill': SKILL, 'version': version_of(whole.encode('utf-8')), 'files': entries},
+                      indent=2, sort_keys=True) + '\n'
+
+
+def skill_files(root, outs):
+    """({path inside the skill: bytes}, problems): every file the skill will hold once outs are written (outs over
+    the disk), and a problem for each file of the skill the manifest cannot list. A reference that is not flat is
+    layout_problems'; a generated file that outs do not make is a stray (main); dot files are ignored."""
+    made = dict((rel, text.encode('utf-8')) for rel, text in outs if rel.startswith(SKILL_DIR + '/'))
+    files, problems = {}, []
+    for d, dirs, names in os.walk(os.path.join(root, SKILL_DIR)):
+        dirs[:] = sorted(x for x in dirs if not x.startswith('.'))
+        for f in sorted(names):
+            rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+            if f.startswith('.') or rel == MANIFEST or rel in made:
+                continue
+            if rel == SKILL_MD or (flat(rel) and not generated(rel)):
+                with open(os.path.join(d, f), 'rb') as fh:
+                    files[rel[len(SKILL_DIR) + 1:]] = fh.read()
+            elif not (rel.startswith(REFS + '/') and f.endswith('.md')):
+                problems.append('%s: the skill holds only SKILL.md, references/<name>.md and %s; move it out'
+                                % (rel, MANIFEST_NAME))
+    for rel, data in made.items():
+        files[rel[len(SKILL_DIR) + 1:]] = data
+    return files, problems
+
+
+def committed_manifest(root):
+    """The manifest on disk, or None when it is missing or not JSON (then every date is new and C6 shows drift)."""
+    try:
+        with open(os.path.join(root, MANIFEST), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def rules_of(text):
+    """The body of SKILL.md's rules section (RULES_HEADING up to the next H2), for AGENTS.md's rules block."""
+    ls = text.split('\n')
+    if ls.count(RULES_HEADING) != 1:
+        raise DocsError('%s: needs one %s section, the rules AGENTS.md shows' % (SKILL_MD, RULES_HEADING))
+    i = ls.index(RULES_HEADING) + 1
+    j = next((k for k in range(i, len(ls)) if ls[k].startswith('## ')), len(ls))
+    body = '\n'.join(ls[i:j]).strip('\n')
+    if not body:
+        raise DocsError('%s: its %s section is empty' % (SKILL_MD, RULES_HEADING))
+    return body + '\n'
+
+
+def block_outputs(root, cat, held):
+    """[(rel, text)] of the hand-written references that hold generated blocks, their blocks rendered now."""
+    out = []
+    for rel, blocks in BLOCKS:
+        path = os.path.join(root, rel)
+        if not os.path.isfile(path):
+            continue
+        with open(path, encoding='utf-8') as f:
+            text = f.read()
+        for name, render in blocks:
+            text = splice(text, name, NOTE + '\n\n' + render(cat, held), rel)
+        out.append((rel, text))
+    return out
+
+
+def outputs(root, now=None):
     with open(os.path.join(root, CATALOG), encoding='utf-8') as f:
         cat = json.load(f)
     with open(os.path.join(root, AGENTS_MD), encoding='utf-8') as f:
         agents = f.read()
     held = pending_ops(root)
-    for name, render in BLOCKS:
-        agents = splice(agents, name, NOTE + '\n\n' + render(cat, held))
+    if os.path.isfile(os.path.join(root, SKILL_MD)):
+        with open(os.path.join(root, SKILL_MD), encoding='utf-8') as f:
+            agents = splice(agents, RULES_BLOCK, RULES_NOTE + '\n\n' + rules_of(f.read()))
     fx, owed = os.path.join(root, FIXTURES), set()
     if os.path.isfile(os.path.join(root, OWED)):
         with open(os.path.join(root, OWED), encoding='utf-8') as f:
             owed = set(x['id'] for x in json.load(f)['owed'])
     problems = source_problems(cat, list(held), fixture_files(fx) if os.path.isdir(fx) else set(), owed)
-    if os.path.isfile(os.path.join(root, PARAMS)) and os.path.isfile(os.path.join(root, 'README.md')):
+    if os.path.isfile(os.path.join(root, PARAMS)):
         with open(os.path.join(root, PARAMS), encoding='utf-8') as f:
             params = json.load(f)
-        with open(os.path.join(root, 'README.md'), encoding='utf-8') as f:
-            problems += option_default_problems(params, 'README.md', f.read())
+        if os.path.isfile(os.path.join(root, OPTIONS)):
+            with open(os.path.join(root, OPTIONS), encoding='utf-8') as f:
+                text = f.read()
+            problems += option_default_problems(params, OPTIONS, text) or (
+                [] if OPTION_ROW.search(text) else ['%s: no option table row of a module parameter' % OPTIONS])
+        else:
+            problems.append('%s: missing; it holds the option table checked against %s' % (OPTIONS, PARAMS))
     for rel, text in guide_texts(root):
         problems += call_problems(cat, rel, text) + object_call_problems(cat, rel, text, held) + \
             install_problems(rel, text)
     problems = list(dict.fromkeys(problems))  # a double-quoted rtl8814au.call is read by both checks
-    return [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)], problems
+    problems += layout_problems(root)
+    hand = [(rel, text) for rel, text in reference_files(root) if flat(rel) and not generated(rel)]
+    outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + block_outputs(root, cat, held) + \
+        skill_outputs(cat, held, hand=hand)
+    files, unlisted = skill_files(root, outs)
+    manifest = manifest_json(files, committed_manifest(root), now or utc_now())
+    return outs + [(MANIFEST, manifest)], problems + unlisted
+
+
+def strays(root, outs):
+    """The files of the generated directories that outs does not make."""
+    made = set(rel for rel, _ in outs)
+    return [rel for rel, _ in reference_files(root) if generated(rel) and rel not in made]
 
 
 def main(argv=None):
@@ -948,6 +1263,12 @@ def main(argv=None):
     bad = 0
     for p in problems:
         print('docs: %s' % p)
+        bad = 1
+    for rel in strays(root, outs):
+        if a.write:
+            os.remove(os.path.join(root, rel))
+            continue
+        print('drift: %s is not generated from %s; run tools/api-manifest/docs.py --write' % (rel, CATALOG))
         bad = 1
     for rel, text in outs:
         path = os.path.join(root, rel)

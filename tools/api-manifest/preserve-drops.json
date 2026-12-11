@@ -1,0 +1,807 @@
+{
+ "--dry-run (python dryrun=true) returns the request it would send and the capability verdict, and sends nothing": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "the --dry-run line shows the request and the capability verdict and sends nothing"
+   ],
+   [
+    "skills/rtl8814au/references/idempotency.md",
+    "dryrun=true"
+   ]
+  ]
+ },
+ "--dry-run runs the same checks as a real call (arguments against their schema, the op's requirements against the loaded module, the privilege) and returns the request it would send; nothing reaches the kernel": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/idempotency.md",
+    "runs the same checks as a real call (arguments against their schema and the values this adapter takes now, the op's requirements against the loaded module, the privilege) and returns the request it"
+   ],
+   [
+    "skills/rtl8814au/references/idempotency.md",
+    "nothing reaches the kernel"
+   ]
+  ]
+ },
+ "--no-strict lets writes run against a module of another api major (strict mode is on by default)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/cli.md",
+    "--no-strict lets writes run against a module of another api major (strict mode is on by default"
+   ]
+  ]
+ },
+ "a bounded read from an afpacket socket opened in the calling process (no tcpdump, tshark or kismet behind it)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "in the calling process (no tcpdump, tshark or kismet behind it), as a bounded read from an af_packet socket"
+   ]
+  ]
+ },
+ "a capture is only as good as what the reader knows about it": {
+  "dropped": "the opening motto of the deleted monitor.md; it states no fact"
+ },
+ "a module this sdk cannot describe (it reports no rtwapi, or one of another major): radiotaprx and radiotaptx are null and txstatus and tsft unknown, with a warning that says why": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "a module this sdk cannot describe (no rtwapi, or one of another major): radiotaprx and radiotaptx are null and txstatus and tsft unknown, with a warning that says why"
+   ]
+  ]
+ },
+ "a python program can work with objects instead of envelopes": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/object-api.md",
+    "python objects instead of envelopes"
+   ]
+  ]
+ },
+ "active: which honored flags are in effect right now, per interface. nl80211 never reports monitor flags back, so the sdk reads them from the driver's own state gauges (monfcsfailif for the adapter's interface, monfcsfailvif for its monitor vif, both in the adapter interface's ethtool statistics, because the vif has none of its own)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "nl80211 never reports monitor flags back, so monitor.profile's active reads them from the driver's own state gauges: monfcsfailif for the adapter's interface and monfcsfailvif for its monitor vif, both in the adapter interface's ethtool statistics (the vif has none of its own)"
+   ]
+  ]
+ },
+ "adapters for them are planned as optional extras; until then, sample with payload: true and hand them the raw bytes yourself, or capture to a file with another tool next to the sdk (see \"next to other capture tools\" in docs/sdk/monitor.md)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "adapters for them are planned as optional extras; until then, sample with payload: true and hand them the raw bytes yourself, or capture to a file with another tool next to the sdk"
+   ]
+  ]
+ },
+ "agents.md explains why acceptedignored exists and what it means for fcsfail": {
+  "dropped": "pointer to AGENTS.md's fcsfail section, which is monitor-flags.md, the file this line is in now"
+ },
+ "an op the table marks pending has no method yet (nor a tool): the catalog lists it ahead of this build's code": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/object-api.md",
+    "an op marked pending has no method yet (nor a tool): the catalog lists it ahead of this build's code"
+   ]
+  ]
+ },
+ "an op's own list is in docs/api.md": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/error-codes.md",
+    "an op's own list of codes is in its op-"
+   ]
+  ]
+ },
+ "an optional compiled helper (built for the cpython stable abi, used when its wheel or a compiler was available at install time) reads the capture ring, writes files, and applies the offsets the rule computed; it has no radiotap rule of its own": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "reads the capture ring, writes files and applies the offsets the rule computed; it has no radiotap rule of its own"
+   ]
+  ]
+ },
+ "an optional compiled helper built for the cpython stable abi (one wheel per architecture serves every python from 3.11 on) reads the capture ring, writes files and applies the rule's offsets; it holds no radiotap rule of its own": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "an optional compiled helper, built for the cpython stable abi (one wheel per architecture serves every python from 3.11 on), reads the capture ring, writes files and applies the offsets the rule computed"
+   ]
+  ]
+ },
+ "api/.json facts, include/rtwapiid.h, docs/api.md and the marked blocks of this file are generated: tools/api-manifest/gen.py --write, then tools/api-manifest/docs.py --write": {
+  "restated": [
+   [
+    "AGENTS.md",
+    "and the marked blocks of this file and of the skill's references are generated: tools/api-manifest/gen.py --write, then tools/api-manifest/docs.py --write"
+   ],
+   [
+    "AGENTS.md",
+    "include/rtwapiid.h"
+   ]
+  ]
+ },
+ "ask for the privilege the op names": {
+  "restated": [
+   [
+    "skills/rtl8814au/SKILL.md",
+    "reads need no privilege (monitor.sample: capnetraw), writes capnetadmin"
+   ]
+  ]
+ },
+ "both return the same fields for the same bytes (the sdk's tests compare them on the driver's reference headers and a fuzz corpus), so the choice changes cpu cost, never the data": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "both paths return the same fields for the same bytes; the sdk's own tests hold them to it on the driver's reference headers and a shared fuzz corpus"
+   ]
+  ]
+ },
+ "branch on the class or on code, as rule 2 says": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/object-api.md",
+    "branch on the class or on code, never on the text"
+   ]
+  ]
+ },
+ "capture, the sample's report, says how it ended (maxframes, timeout, ifacedown, interrupted), how many frames the kernel stored in the ring and how many it dropped because the ring was full (the socket's own counters), how many were returned and how many stayed unread, and whether those numbers add up (accounting: exact or inexact, never adjusted)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "says how it ended (maxframes, timeout, ifacedown, interrupted), how many frames the kernel stored in the ring and how many it dropped because the ring was full (capture.kerneldropped), how many were returned and how many stayed unread, and whether those numbers add up (accounting: exact or inexact, never adjusted)"
+   ]
+  ]
+ },
+ "capture.engine says which capture code served": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "capture.engine says which code served"
+   ]
+  ]
+ },
+ "captureengine: which capture code this process runs (see \"which code served\" below)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/schema-CaptureEngine.md",
+    "which capture code is installed and which ran"
+   ]
+  ]
+ },
+ "cfg80211 lets a program set nl80211's monitor flags on a monitor interface (monitorflag in docs/api.md) and does not ask the driver whether it reads them": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "cfg80211 lets a program set nl80211's monitor flags on a monitor interface (schema-monitorflag.md) and does not ask the driver whether it reads them"
+   ]
+  ]
+ },
+ "changed and previous are present on write ops": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/envelope.md",
+    "changed and previous: present on write ops"
+   ]
+  ]
+ },
+ "channel, type and flags take one controller: see \"who owns the radio\" in agents.md": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "channel, type and flags take one controller (ownership.md)"
+   ]
+  ]
+ },
+ "clearing the flags with [] is always allowed": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "clearing the flags (\"flags\": []) is never refused"
+   ]
+  ]
+ },
+ "describe <op> prints the op's catalog entry, and --version prints {\"package\", \"rtwapi\", \"url\"}": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/cli.md",
+    "op's catalog entry"
+   ],
+   [
+    "skills/rtl8814au/references/cli.md",
+    "--version prints {\"package\", \"rtwapi\", \"url\"}"
+   ]
+  ]
+ },
+ "discover first, then act": {
+  "restated": [
+   [
+    "skills/rtl8814au/SKILL.md",
+    "discover first: driver.identity, driver.doctor, ops.list"
+   ]
+  ]
+ },
+ "disruptive ops take an interface down, change its type or delete it: connections and captures on it end, so they run only when the caller says so with --allow disruptive (python allow=[\"disruptive\"])": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/safety.md",
+    "disruptive: takes an interface down, changes its type or deletes it: connections and captures on it end"
+   ],
+   [
+    "skills/rtl8814au/references/safety.md",
+    "allow=[\"disruptive\"]"
+   ]
+  ]
+ },
+ "driver.doctor says what this process has": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/error-codes.md",
+    "driver.doctor shows what this process has"
+   ]
+  ]
+ },
+ "each code of the error table has its own class, named by the code in camelcase (wrongstate raises rtl8814au.wrongstate, notfound raises rtl8814au.notfound), and every class is a subclass of rtl8814au.rtl8814auerror": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/object-api.md",
+    "has its own class, named by the code in camelcase (wrongstate raises rtl8814au.wrongstate, notfound raises rtl8814au.notfound), and every class is a subclass of rtl8814au.rtl8814auerror"
+   ]
+  ]
+ },
+ "each method returns the op's result, and a refusal raises the error class of its code; \"python: the object api\" in agents.md gives the rule that names the methods": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-first-calls.md",
+    "each method returns the op's result, and a refusal raises the error class of its code (object-api.md)"
+   ]
+  ]
+ },
+ "each op of the catalog names the one linux capability it needs (x-privilege in api/openrpc.json, the \"privilege\" column of docs/api.md)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/privileges.md",
+    "each op of the catalog names the one linux capability it needs (x-privilege, the privilege column of operations.md)"
+   ]
+  ]
+ },
+ "every call returns one json envelope; ok says which half you have": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/envelope.md",
+    "every call returns one envelope; ok says which half you have"
+   ]
+  ]
+ },
+ "every capture report says how the capture ended and whether its frame accounting is exact, including frames the kernel dropped because the ring was full": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "dropped because the ring was full"
+   ],
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "whether those numbers add up (accounting: exact or inexact, never adjusted)"
+   ]
+  ]
+ },
+ "every code the sdk returns, what it means and what to do about it": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/error-codes.md",
+    "every error.code the sdk returns, what it means, what to do about it"
+   ]
+  ]
+ },
+ "every write op reports changed and previous": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "every write returns changed and previous"
+   ],
+   [
+    "skills/rtl8814au/references/idempotency.md",
+    "changed"
+   ]
+  ]
+ },
+ "export only the read-only tools (python -m rtl8814au tools --format anthropic --safety read) to an agent that observes, and check driver.doctor at the start of a session rather than learning the privileges from failed calls": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/privileges.md",
+    "check driver.doctor at the start of a session rather than learning the privileges from failed calls"
+   ],
+   [
+    "skills/rtl8814au/references/privileges.md",
+    "tools --format anthropic --safety read"
+   ]
+  ]
+ },
+ "extack is the kernel's own error text when it sends one, else null": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/envelope.md",
+    "error.extack: the kernel's own error text when it sends one, else null"
+   ]
+  ]
+ },
+ "filters for those tools on debian 11 or raspberry pi os 11 (libpcap 1.10.0) need one care: see \"capturing frames\" in agents.md": {
+  "dropped": "pointer to AGENTS.md's libpcap 1.10.0 note, which is in capturing-frames.md, the file this line is in now"
+ },
+ "flags: per monitor flag, honored (the driver reads it), acceptedignored (cfg80211 accepts it, the driver does not read it: setting it does nothing), refused (the kernel rejects it) or unknown (the module reports no rtwapi, so the sdk cannot tell)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "acceptedignored: cfg80211 takes it and this build does not read it (setting it does nothing); refused: the kernel rejects it on this wiphy"
+   ],
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "unknown: the module does not report rtwapi"
+   ]
+  ]
+ },
+ "give an agent the read-only set first; add write tools only for an adapter the agent owns (see \"who owns the radio\")": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/llm-harness.md",
+    "give an agent the read-only set first; add write tools only for an adapter the agent owns"
+   ]
+  ]
+ },
+ "if a capture reports kernel drops, say which code served when you report them": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "say which code served when you report them"
+   ]
+  ]
+ },
+ "iface.setmonitorflags with fcsfail is refused with unsupported (nothing is sent) when the flag is acceptedignored or unknown in the profile, so the call never succeeds without effect": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "iface.setmonitorflags with fcsfail is refused with unsupported and nothing is sent"
+   ],
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "does not let this happen silently"
+   ]
+  ]
+ },
+ "it looks the tool up in the catalog, takes the call options out of the input, and returns the envelope above as the tool result": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/llm-harness.md",
+    "it looks the tool up in the catalog, takes the call options out of the input, and returns the envelope (envelope.md) as the tool result"
+   ]
+  ]
+ },
+ "make sure no other program controls the adapter (networkmanager, wpasupplicant, kismet): see \"who owns the radio\" in agents.md": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "make sure no other program controls the adapter (networkmanager, wpasupplicant, kismet): see ownership.md"
+   ]
+  ]
+ },
+ "mind the safety class": {
+  "restated": [
+   [
+    "skills/rtl8814au/SKILL.md",
+    "ops need --allow class"
+   ]
+  ]
+ },
+ "monitor.profile lists them as conditional": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "a frame without it carries these fields as null (monitor.profile: conditional)"
+   ]
+  ]
+ },
+ "monitor.profile says which monitor flags this build reads; ask for one with iface.setmonitorflags only if it says honored (a flag it does not read is refused with unsupported, nothing sent)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "says which monitor flags this build reads; ask for one with iface.setmonitorflags only if it says honored (a flag it does not read is refused with unsupported, nothing sent"
+   ]
+  ]
+ },
+ "on a build that reads fcsfail, monitor.profile reports in active whether the interface and its monitor vif each asked for it (read back from the driver's own counters, since nl80211 cannot), and unknown where the module cannot say": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "it says per interface whether each asked for an honored flag"
+   ]
+  ]
+ },
+ "persistent ops change system-wide state that outlives the call and the process until it is changed again or the host reboots (reg.set, the regulatory domain of every adapter), and transmit ops change what the radio puts on air: both run only with --allow the same way (no v1 op transmits)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/safety.md",
+    "persistent: changes system-wide state that outlives the call and the process until it is changed again or the host reboots (reg.set, the regulatory domain of every adapter)"
+   ],
+   [
+    "skills/rtl8814au/references/safety.md",
+    "transmit: changes what the radio puts on air. no v1 op transmits"
+   ]
+  ]
+ },
+ "prebuilt wheels (with the compiled parser for x8664, aarch64, armv7 and armv6) are attached to github releases: pip install rtl8814au --find-links https://github.com/andrei-dr/8814au/releases/expandedassets/v<version> picks the wheel for your architecture, else the pure-python one": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/install.md",
+    "wheels (with the compiled helper for x8664, aarch64, armv7 and armv6) are attached to github releases"
+   ],
+   [
+    "skills/rtl8814au/references/install.md",
+    "pip install rtl8814au --find-links https://github.com/andrei-dr/8814au/releases/expandedassets/v<version> picks the wheel for your architecture, else the pure-python one"
+   ]
+  ]
+ },
+ "read ops change nothing": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/safety.md",
+    "read: changes nothing"
+   ]
+  ]
+ },
+ "reading capture files with tcpdump or tshark on debian 11 or raspberry pi os 11 (libpcap 1.10.0): that libpcap cannot compile a filter of the form type t subtype name": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "tcpdump or tshark with libpcap 1.10.0 (debian 11, raspberry pi os 11) cannot compile a filter of the form type t subtype name"
+   ]
+  ]
+ },
+ "reads need none, except monitor.sample (capnetraw); writes need capnetadmin, and params.set (a sysfs write) root": {
+  "restated": [
+   [
+    "skills/rtl8814au/SKILL.md",
+    "reads need no privilege (monitor.sample: capnetraw), writes capnetadmin"
+   ],
+   [
+    "skills/rtl8814au/references/privileges.md",
+    "params.set"
+   ]
+  ]
+ },
+ "repeating a write that already holds returns changed: false and does nothing": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/idempotency.md",
+    "calling it again with the same arguments leaves the state as it is and returns changed: false"
+   ]
+  ]
+ },
+ "reversible ops change state you can set back": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/safety.md",
+    "reversible: changes state you can set back"
+   ]
+  ]
+ },
+ "rtap: the radiotap fields this driver writes, parsed by the sdk's own parser for exactly this driver's layout (frequency and band, flags, fcs state, the rate in kbit/s or mcs/vht with bandwidth, signal and per-chain signal, the a-mpdu reference)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "rtap: the radiotap fields this driver writes, parsed for exactly this driver's layout (frequency and band, flags, fcs state, the rate in kbit/s or mcs/vht with bandwidth, signal and per-chain signal, the a-mpdu"
+   ]
+  ]
+ },
+ "run driver.identity, driver.doctor and ops.list before anything else": {
+  "restated": [
+   [
+    "skills/rtl8814au/SKILL.md",
+    "discover first: driver.identity, driver.doctor, ops.list"
+   ]
+  ]
+ },
+ "see docs/sdk/monitor.md": {
+  "dropped": "pointer to the deleted docs/sdk/monitor.md; its content is monitor-flags.md, capturing-frames.md and capture-engine.md"
+ },
+ "see docs/sdk/privileges.md": {
+  "dropped": "pointer to docs/sdk/privileges.md, now references/privileges.md (SKILL.md names it)"
+ },
+ "setting an interface up for monitoring is in quickstart.md": {
+  "dropped": "pointer to the deleted quickstart.md; the steps are in examples-monitor.md"
+ },
+ "take every channel, width, interface type and monitor flag from the adapter itself (adapter.capabilities, monitor.profile): the catalog gives their shape only, and an op refuses a value this adapter does not offer before sending anything, with a hint that lists what it does offer": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/discovery.md",
+    "take every channel, width, interface type and monitor flag from the answers"
+   ],
+   [
+    "skills/rtl8814au/references/discovery.md",
+    "the catalog gives their shape only, and an op refuses a value this adapter does not offer before sending anything, with a hint that lists what it does offer"
+   ]
+  ]
+ },
+ "tcpdump 'type mgt subtype beacon' stops with \"unknown 802.11 type\" and exit status 1 before it reads a frame; libpcap 1.10.1 fixed it": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "tcpdump 'type mgt subtype beacon' stops with \"unknown 802.11 type\" and exit status 1 before it reads a frame"
+   ],
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "libpcap 1.10.1"
+   ]
+  ]
+ },
+ "the codes and what to do about each are in agents.md (\"error codes\")": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "every code and what to do about it is in error-codes.md"
+   ]
+  ]
+ },
+ "the common ones at the start": {
+  "dropped": "lead-in of the list after it; each item of the list is kept"
+ },
+ "the engine object (captureengine in driver.identity and monitor.profile, capture.engine in a sample) says what this process runs: cextension is present, absent or present-but-disabled (turned off with rtl8814auforcepy=1), with cextensionversion; parser, harvest (reading the capture ring) and writer are each c or python": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "driver.identity and monitor.profile carry captureengine, and the capture report of monitor.sample carries the same object as capture.engine: cextension: present, absent, or present-but-disabled (installed, and turned off with rtl8814auforcepy=1)"
+   ],
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "cextensionversion"
+   ],
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "harvest"
+   ]
+  ]
+ },
+ "the fallback is the sdk's own python code. scapy and dpkt are not fallbacks: they are optional adapters for decoding frame bodies, outside the core": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "fallback is always the sdk's own python code. third-party libraries (scapy, dpkt) are never the fallback and never sit inside the core"
+   ]
+  ]
+ },
+ "the frequency of every frame is the channel the interface was on when it received the frame": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "the frequency of every frame is the channel the interface was on when it received it"
+   ]
+  ]
+ },
+ "the full reference of every op is docs/api.md, generated from the catalog api/openrpc.json; the guides are in docs/sdk/": {
+  "restated": [
+   [
+    "AGENTS.md",
+    "op reference on one page is docs/api.md. both are generated from the catalog api/openrpc.json"
+   ]
+  ]
+ },
+ "the harness loop: export the tools, hand them to the model, and run each tool call the model makes with rtl8814au.export.dispatch(toolname, toolinput, rtl8814au.defaultcaller())": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/llm-harness.md",
+    "export the tools, hand them to the model, and run each tool call the model makes with rtl8814au.export.dispatch(toolname, toolinput, rtl8814au.defaultcaller())"
+   ]
+  ]
+ },
+ "the op reference is docs/api.md; the agent contract is agents.md": {
+  "restated": [
+   [
+    "AGENTS.md",
+    "the whole op reference on one page is docs/api.md"
+   ]
+  ]
+ },
+ "the op table says each op's class": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/safety.md",
+    "every op has one safety class (x-safety in the catalog; the table in operations.md and each op-.md say it"
+   ]
+  ]
+ },
+ "the optional compiled parser is built only when a c compiler is there; without one it is skipped, never an install failure (see monitor.md, \"which parser served\")": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/install.md",
+    "the optional compiled helper is built only when a c compiler is there; without one it is skipped, never an install failure"
+   ]
+  ]
+ },
+ "the package rtl8814au manages an adapter driven by this repository's driver module without iw, ethtool or any other program: every call is one op of the catalog, and every op returns one json envelope": {
+  "restated": [
+   [
+    "README.md",
+    "a python client for this driver: one call per operation, json in and out, no iw, ethtool or other program behind it"
+   ],
+   [
+    "skills/rtl8814au/SKILL.md",
+    "runs one op of the driver's catalog and prints one json envelope"
+   ]
+  ]
+ },
+ "the package's tests run an agent that knows only this file and these tools, in all three formats, against recorded kernel answers: it discovers, dry runs each write first, recovers from wrongstate with the op the hint names, passes allow after the refusal that asks for it, and stops at unsupported (python/tests/testllmsmoke.py)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/llm-harness.md",
+    "it discovers first (discovery.md), dry runs each write before running it, recovers from wrongstate by running the op the hint names, passes allow after the refusal that asks for it, and stops at unsupported"
+   ],
+   [
+    "skills/rtl8814au/references/llm-harness.md",
+    "the package's tests run such"
+   ]
+  ]
+ },
+ "the python column of the op table above, and docs/api.md, name the method of every op": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/object-api.md",
+    "the python column of operations.md, and each op-.md, name the method of every op"
+   ]
+  ]
+ },
+ "the sdk has one radiotap rule, in python, run once per header layout (the first 8 bytes of the header name it) and remembered; a frame then costs a lookup and one unpack, and a field is decoded only when it is read": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "the first 8 bytes of a header name its layout; the rule runs once per layout and is remembered, so each frame costs a lookup and one unpack, and a field is decoded only when read"
+   ]
+  ]
+ },
+ "the sdk reads radiotap with one rule, written for exactly the headers this driver builds": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capture-engine.md",
+    "the sdk reads radiotap with one rule, in python, written for exactly the headers this driver builds"
+   ]
+  ]
+ },
+ "their exact fields are in docs/api.md (monitorprofile, sample)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/index.md",
+    "schema-monitorprofile.md: the monitorprofile schema of the catalog"
+   ],
+   [
+    "skills/rtl8814au/references/index.md",
+    "schema-sample.md: the sample schema of the catalog"
+   ]
+  ]
+ },
+ "they are complete frames, not truncated ones": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "never means a short frame"
+   ]
+  ]
+ },
+ "they are the same names a sample uses, so a profile can be checked against frames key by key": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "the same names a sample uses, so a profile can be checked against frames key by key"
+   ]
+  ]
+ },
+ "this file is the contract an agent works by": {
+  "restated": [
+   [
+    "AGENTS.md",
+    "the contract an agent works by is the skill"
+   ]
+  ]
+ },
+ "this is host time, not the adapter's tsf": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "(host time, not the tsf)"
+   ]
+  ]
+ },
+ "to undo: set the type back to station the same way, or keep previous from each write and set it back": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/examples-monitor.md",
+    "set the type back to station the same way, or keep previous from each write and set it back"
+   ]
+  ]
+ },
+ "transmit or inject frames (planned)": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/limits.md",
+    "transmit or inject frames (planned"
+   ]
+  ]
+ },
+ "two ops cover monitor mode in v1: monitor.profile says what a monitor interface of this build delivers, and monitor.sample reads a bounded number of frames from one": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "one op reads frames in this release: monitor.sample"
+   ],
+   [
+    "skills/rtl8814au/references/index.md",
+    "read a bounded number of frames from a monitor interface"
+   ]
+  ]
+ },
+ "txstatus and tsft: present or absent, from this sdk's description of the build: whether the driver reports a per-frame transmit status, and whether it writes a tsf timestamp": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/capturing-frames.md",
+    "txstatus and tsft: present or absent: whether the driver reports a per-frame transmit status, and whether it writes a tsf timestamp"
+   ]
+  ]
+ },
+ "unavailable is different again: this sdk build or this host cannot run the op (the host is not linux, or the op is not built in this sdk); it says nothing about the driver": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/error-codes.md",
+    "this sdk build or this host cannot run the op (the host is not linux, or the op is not built in this sdk); it says nothing about the driver"
+   ]
+  ]
+ },
+ "warnings is a list of strings; an empty list means none": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/envelope.md",
+    "warnings: a list of strings; an empty list means none"
+   ]
+  ]
+ },
+ "where the module has no such gauge, the value is unknown, never a guess": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/monitor-flags.md",
+    "unknown where the module has no such gauge, never a guess"
+   ]
+  ]
+ },
+ "which method runs which op follows one rule, with no exceptions": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/object-api.md",
+    "which method runs which op"
+   ],
+   [
+    "skills/rtl8814au/references/object-api.md",
+    "one rule, with no exceptions"
+   ]
+  ]
+ },
+ "without it the sdk returns invalidargument and sends nothing; a dry run needs no flag": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/safety.md",
+    "without it the sdk returns invalidargument and sends nothing"
+   ],
+   [
+    "skills/rtl8814au/references/safety.md",
+    "a dry run needs no"
+   ]
+  ]
+ },
+ "writes are idempotent; try them dry first": {
+  "restated": [
+   [
+    "skills/rtl8814au/references/error-codes.md",
+    "writes are idempotent, so repeating the call is safe"
+   ],
+   [
+    "skills/rtl8814au/SKILL.md",
+    "dry-run first"
+   ]
+  ]
+ }
+}

@@ -33,7 +33,7 @@ important.
 
 The `install-driver.sh` script currently supports Secure Boot if `dkms`
 is installed. Here is a link to the `dkms` website. There is information
-regarding Secure Boot in two sections in the `README`.
+regarding Secure Boot in [docs/install.md](docs/install.md).
 
 https://github.com/dell/dkms
 
@@ -45,7 +45,7 @@ There is work underway to add Secure Boot support for systems that do not
 have `dkms` available or if a manual installation is desired.
 
 If you are using a basic command line (non-dkms) installation, see the
-following section in the Installation Steps part of the README:
+Secure Boot section of the manual installation in [docs/install.md](docs/install.md):
 
 If you use the `install-driver.sh` script and see the following message
 

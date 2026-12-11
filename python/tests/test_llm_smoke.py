@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""The LLM smoke (PLAN 6.1 acceptance): an agent that knows only AGENTS.md and the exported tools of one format
-(anthropic, openai, mcp: names, descriptions, input schemas, as `python -m rtl8814au tools --format F` prints
-them) and reads only the JSON results a harness hands back from export.dispatch, against the recorded fake
-transport. Each format's tool call reaches the harness in its own wire shape (OpenAI's arguments as a JSON
-string, the others as objects). From AGENTS.md the agent takes the tool naming rule, the call options a tool
-input carries, and per error code what to do (the generated error table); it acts on a refusal as that text
-says, so a change of AGENTS.md that leaves an agent without its way forward fails the smoke.
+"""The LLM smoke (PLAN 6.1 acceptance): an agent that knows only the skill (skills/rtl8814au: SKILL.md and the
+references it names) and the exported tools of one format (anthropic, openai, mcp: names, descriptions, input
+schemas, as `python -m rtl8814au tools --format F` prints them) and reads only the JSON results a harness hands
+back from export.dispatch, against the recorded fake transport. Each format's tool call reaches the harness in its
+own wire shape (OpenAI's arguments as a JSON string, the others as objects). It starts at SKILL.md: its rules
+(discover first, branch on the code, dry-run first, --allow, wrong_state -> the hinted op, unsupported -> stop),
+then the references SKILL.md names: from llm-harness the tool naming rule and the call options a tool input
+carries, from error-codes per code what to do (the generated error table). It acts on a refusal as that text
+says, so a change of SKILL.md or those references that leaves an agent without its way forward fails the smoke;
+a test drops each line SKILL.md holds a needed fact on and shows the smoke fails.
 
 The agent is a script, not a model: CI makes no network call, so the run is deterministic. It discovers
 (ops.list, iface.list), plans from a tool's description and schema, dry runs each write first, and acts on a
@@ -32,22 +35,63 @@ from rtl8814au import _schema, cli, export, ops
 from rtl8814au.manifest import load
 
 M = load()
-AGENTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'AGENTS.md')
+SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'skills', 'rtl8814au')
 ROW = re.compile(r'^\| `(\w+)` \| [^|]* \| ([^|]*) \| (?:yes|no) \|$', re.M)
+NAMED = re.compile(r'^- `([^`]+)`', re.M)
+# The rules of SKILL.md the agent acts on, each as SKILL.md words it (one line of the file holds each).
+RULES = {
+    'discover': 'Discover first: `driver.identity`, `driver.doctor`, `ops.list`',
+    'code': 'Branch on `error.code`, never on text',
+    'dry run': 'dry-run first (`--dry-run`)',
+    'allow': '`disruptive`, `transmit`, `persistent` ops need `--allow CLASS`',
+    'wrong_state': '`wrong_state`: run the op the hint names, then repeat',
+    'unsupported': '`unsupported`: the module cannot; stop',
+}
+# The references the agent reads, by the names SKILL.md lists.
+READS = ('llm-harness', 'error-codes')
 
 
-def contract():
-    """What the agent takes from AGENTS.md: the tool naming rule, the call options, and per code what to do."""
-    with open(AGENTS, encoding='utf-8') as f:
-        text = f.read()
-    assert 'named `rtl8814au_<op with dots as underscores>`' in text
-    harness = text[text.index('## Using it from an LLM harness'):]
-    harness = harness[:harness.index('\n## ')]
+def skill_md():
+    with open(os.path.join(SKILL, 'SKILL.md'), encoding='utf-8') as f:
+        return f.read()
+
+
+def contract(text=None):
+    """What the agent takes from the skill, starting at SKILL.md: its rules, then the references it names: the
+    tool naming rule and the call options (llm-harness), and per code what to do (error-codes)."""
+    text = skill_md() if text is None else text
+    for what, words in sorted(RULES.items()):
+        assert words in text, 'SKILL.md lost its %s rule' % what
+    named = NAMED.findall(text)
+    refs = {}
+    for name in READS:
+        assert name in named, 'SKILL.md does not name %s' % name
+        with open(os.path.join(SKILL, 'references', name + '.md'), encoding='utf-8') as f:
+            refs[name] = f.read()
+    harness = refs['llm-harness']
+    assert 'named `rtl8814au_<op with dots as underscores>`' in harness
     assert '`dry_run`' in harness and '`allow`' in harness and 'dispatch' in harness
-    block = text[text.index('<!-- errors:begin -->'):text.index('<!-- errors:end -->')]
+    block = refs['error-codes'][refs['error-codes'].index('<!-- errors:begin -->'):
+                                refs['error-codes'].index('<!-- errors:end -->')]
     todo = dict((m.group(1), m.group(2).strip()) for m in ROW.finditer(block))
     assert set(todo) == set(M.catalog['x-error-codes'])
     return todo
+
+
+def lines_holding(text, words):
+    return [i for i, line in enumerate(text.split('\n')) if words in line]
+
+
+@pytest.mark.parametrize('lost', sorted(RULES) + ['- `%s`' % n for n in READS])
+def test_the_smoke_fails_when_skill_md_loses_what_the_agent_acts_on(lost):
+    text = skill_md()
+    words = RULES.get(lost, lost)
+    held = lines_holding(text, words)
+    assert len(held) == 1, (lost, held)
+    contract(text)
+    ls = text.split('\n')
+    with pytest.raises(AssertionError):
+        contract('\n'.join(ls[:held[0]] + ls[held[0] + 1:]))
 
 
 def exported(fmt):
@@ -105,7 +149,7 @@ class Agent(object):
         return out
 
     def recover(self, name, inp, out):
-        """Act on a refusal as AGENTS.md's error table says for its code."""
+        """Act on a refusal as SKILL.md's rules and error-codes' table say for its code."""
         err = out['error']
         code = err['code']
         todo = self.todo[code]

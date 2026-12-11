@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0
-"""docs.py: docs/API.md and the generated blocks of AGENTS.md come from api/openrpc.json (rule C6)."""
+"""docs.py: docs/API.md and the generated blocks (the skill's op and error tables, AGENTS.md's rules) come from
+api/openrpc.json and SKILL.md (rule C6)."""
 import contextlib
 import copy
 import io
@@ -74,9 +75,16 @@ CATALOG = {
     'components': {'schemas': {'Ifname': {'type': 'string', 'pattern': '^[a-z0-9]{1,15}$'}}},
 }
 
-AGENTS = ('# AGENTS\n\nprose before\n\n<!-- examples:begin -->\n<!-- examples:end -->\n\n'
-          '<!-- ops:begin -->\nstale\n<!-- ops:end -->\n\nprose between\n\n'
-          '<!-- errors:begin -->\n<!-- errors:end -->\n\nprose after\n')
+AGENTS = '# AGENTS\n\nprose before\n\n<!-- rules:begin -->\nstale rules\n<!-- rules:end -->\n\nprose between\n'
+# A text with blocks, for splice().
+BLOCKED = ('# AGENTS\n\nprose before\n\n<!-- ops:begin -->\nstale\n<!-- ops:end -->\n\nprose between\n\n'
+           '<!-- errors:begin -->\n<!-- errors:end -->\n\nprose after\n')
+SKILL_MD = ('---\nname: rtl8814au\ndescription: Drive it.\n---\n\n# rtl8814au\n\n## Rules\n\n1. Discover first.\n'
+            '2. Branch on the code.\n\n## References\n\n- `index`: all\n')
+OPERATIONS = ('<!-- SPDX-License-Identifier: MIT -->\n# Operations\n\nEvery op in one table.\n\nParent skill: rtl8814au\n\n'
+              '<!-- ops:begin -->\n<!-- ops:end -->\n')
+ERRORS = ('<!-- SPDX-License-Identifier: MIT -->\n# Error codes\n\nEvery code.\n\nParent skill: rtl8814au\n\n'
+          '<!-- errors:begin -->\n<!-- errors:end -->\n\nprose after the table\n')
 
 
 class Render(unittest.TestCase):
@@ -149,13 +157,6 @@ class Requires(unittest.TestCase):
 
 
 class Examples(unittest.TestCase):
-    def setUp(self):
-        self.worked = docs.WORKED
-        docs.WORKED = ('iface.set_channel', 'iface.del')
-
-    def tearDown(self):
-        docs.WORKED = self.worked
-
     def test_refusal_example_renders_its_code_and_hint(self):
         text = docs.api_md(CATALOG)
         self.assertIn('"code": "wrong_state"', text)
@@ -164,16 +165,6 @@ class Examples(unittest.TestCase):
     def test_cli_line_of_a_disruptive_op_carries_allow(self):
         self.assertIn("python -m rtl8814au iface.del --allow disruptive --args '{\"ifname\": \"mon0\"}'",
                       docs.api_md(CATALOG))
-
-    def test_examples_block_renders_the_worked_ops_in_order(self):
-        text = docs.examples_block(CATALOG)
-        self.assertLess(text.index('iface.set_channel'), text.index('iface.del'))
-        self.assertIn('make it a monitor with iface.set_type', text)
-
-    def test_examples_block_fails_on_a_worked_op_without_examples(self):
-        docs.WORKED = ('iface.info',)
-        with self.assertRaises(docs.DocsError):
-            docs.examples_block(CATALOG)
 
 
 class FailClosed(unittest.TestCase):
@@ -341,12 +332,12 @@ class ExampleSources(unittest.TestCase):
 
 
 class OptionDefaults(unittest.TestCase):
-    """README.md's option table: each row of a module parameter starts its Default cell with the default
+    """docs/options.md's option table: each row of a module parameter starts its Default cell with the default
     api/params.json generates from the driver source (8814au.conf), so a changed default cannot leave it behind."""
     PARAMS = {'params': [{'name': 'rtw_led_ctrl', 'default': '1'}, {'name': 'rtw_channel_plan', 'default': '0xFF'}]}
 
     def problems(self, text):
-        return docs.option_default_problems(self.PARAMS, 'README.md', text)
+        return docs.option_default_problems(self.PARAMS, 'docs/options.md', text)
 
     def test_rows_that_match_pass(self):
         self.assertEqual(self.problems('| `rtw_led_ctrl` | 1 | LED |\n| `rtw_channel_plan` | 0xFF (not set) | plan |\n'
@@ -355,7 +346,7 @@ class OptionDefaults(unittest.TestCase):
     def test_a_default_the_source_does_not_have(self):
         p = self.problems('| `rtw_led_ctrl` | 2 | LED |\n')
         self.assertEqual(len(p), 1)
-        self.assertIn('README.md:1: rtw_led_ctrl', p[0])
+        self.assertIn('docs/options.md:1: rtw_led_ctrl', p[0])
         self.assertIn("api/params.json says 1", p[0])
 
     def test_a_row_of_a_parameter_the_source_does_not_have(self):
@@ -364,19 +355,20 @@ class OptionDefaults(unittest.TestCase):
 
 class Splice(unittest.TestCase):
     def test_replaces_only_between_markers(self):
-        out = docs.splice(AGENTS, 'ops', 'NEW\n')
+        out = docs.splice(BLOCKED, 'ops', 'NEW\n')
         self.assertIn('<!-- ops:begin -->\nNEW\n<!-- ops:end -->', out)
         self.assertNotIn('stale', out)
         self.assertTrue(out.startswith('# AGENTS\n\nprose before\n'))
         self.assertTrue(out.endswith('prose after\n'))
 
-    def test_missing_marker_fails(self):
-        with self.assertRaises(docs.DocsError):
-            docs.splice(AGENTS.replace('<!-- ops:end -->\n', ''), 'ops', 'x\n')
+    def test_missing_marker_fails_naming_the_file(self):
+        with self.assertRaises(docs.DocsError) as e:
+            docs.splice(BLOCKED.replace('<!-- ops:end -->\n', ''), 'ops', 'x\n', 'x/operations.md')
+        self.assertIn('x/operations.md: the block ops needs one', str(e.exception))
 
     def test_twice_marked_block_fails(self):
         with self.assertRaises(docs.DocsError):
-            docs.splice(AGENTS + '<!-- ops:begin -->\n<!-- ops:end -->\n', 'ops', 'x\n')
+            docs.splice(BLOCKED + '<!-- ops:begin -->\n<!-- ops:end -->\n', 'ops', 'x\n')
 
 
 class HandWrittenCalls(unittest.TestCase):
@@ -524,8 +516,6 @@ class WriteCheck(unittest.TestCase):
         shutil.rmtree(self.root)
 
     def run_main(self, *args):
-        worked, docs.WORKED = docs.WORKED, ('iface.set_channel',)
-        self.addCleanup(setattr, docs, 'WORKED', worked)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             rc = docs.main(list(args) + ['--root', self.root])
         self.out = out.getvalue()
@@ -541,21 +531,66 @@ class WriteCheck(unittest.TestCase):
             f.write('hand edit\n')
         self.assertEqual(self.run_main('--check'), 1)
 
-    def test_hand_edit_inside_agents_block_fails_check(self):
-        self.run_main('--write')
-        p = os.path.join(self.root, 'AGENTS.md')
-        with open(p) as f:
-            text = f.read()
+    def put(self, rel, text):
+        p = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, 'w') as f:
-            f.write(text.replace('| `iface.info`', '| `iface.inf0`'))
+            f.write(text)
+
+    def read(self, rel):
+        with open(os.path.join(self.root, rel)) as f:
+            return f.read()
+
+    def test_the_op_and_error_tables_are_written_into_their_references(self):
+        self.put(docs.REFS + '/operations.md', OPERATIONS)
+        self.put(docs.REFS + '/error-codes.md', ERRORS)
+        self.assertEqual(self.run_main('--write'), 0, self.out)
+        self.assertIn('| `iface.info` |', self.read(docs.REFS + '/operations.md'))
+        errors = self.read(docs.REFS + '/error-codes.md')
+        self.assertIn('| `wrong_state` |', errors)
+        self.assertTrue(errors.endswith('prose after the table\n'))
+        self.assertEqual(self.run_main('--check'), 0, self.out)
+
+    def test_hand_edit_inside_a_reference_block_fails_check(self):
+        self.put(docs.REFS + '/operations.md', OPERATIONS)
+        self.run_main('--write')
+        self.put(docs.REFS + '/operations.md', self.read(docs.REFS + '/operations.md').replace('| `iface.info`',
+                                                                                              '| `iface.inf0`'))
         self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('operations.md differs', self.out)
+
+    def test_agents_md_shows_the_rules_of_skill_md(self):
+        self.put(docs.SKILL_MD, SKILL_MD)
+        self.assertEqual(self.run_main('--write'), 0, self.out)
+        agents = self.read('AGENTS.md')
+        self.assertIn('<!-- rules:begin -->\n%s\n\n1. Discover first.\n2. Branch on the code.\n<!-- rules:end -->'
+                      % docs.RULES_NOTE, agents)
+        self.assertNotIn('stale rules', agents)
+        self.assertNotIn('`index`', agents)
+        self.put(docs.SKILL_MD, SKILL_MD.replace('Discover first.', 'Discover.'))
+        self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('drift: AGENTS.md', self.out)
+
+    def test_skill_md_without_its_rules_fails(self):
+        self.put(docs.SKILL_MD, SKILL_MD.replace('## Rules\n', '## Notes\n'))
+        self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('needs one ## Rules section', self.out)
+
+    def test_agents_md_without_the_rules_block_fails_once_skill_md_exists(self):
+        self.put(docs.SKILL_MD, SKILL_MD)
+        self.put('AGENTS.md', '# AGENTS\n\nno block\n')
+        self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('AGENTS.md: the block rules needs one', self.out)
 
     def test_wrong_call_in_a_guide_fails_check(self):
         self.run_main('--write')
-        os.makedirs(os.path.join(self.root, 'docs', 'sdk'))
-        with open(os.path.join(self.root, 'docs', 'sdk', 'guide.md'), 'w') as f:
-            f.write("python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\", \"bogus\": 1}'\n")
+        self.put(docs.REFS + '/guide.md', '# Guide\n\nA guide.\n\nParent skill: rtl8814au\n\n'
+                 "python -m rtl8814au iface.info --args '{\"ifname\": \"wlan1\", \"bogus\": 1}'\n")
         self.assertEqual(self.run_main('--check'), 1)
+        self.assertIn('bogus', self.out)
+
+    def test_calls_in_generated_references_are_not_read_as_guides(self):
+        self.assertFalse(any(docs.generated(rel) for rel, _ in docs.guide_texts(self.root)))
 
     def test_prose_edit_outside_blocks_keeps_check_green(self):
         self.run_main('--write')
