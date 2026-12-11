@@ -77,6 +77,15 @@ def test_decode_scalars_and_flags_and_unknown_attrs():
                             'NL80211_ATTR_MAC': '02:00:00:00:00:01'}
 
 
+def test_power_save_state_encodes_and_decodes_as_a_u32():
+    # NL80211_ATTR_PS_STATE is 93 in the uAPI, a u32 of enum nl80211_ps_state (1 = NL80211_PS_ENABLED);
+    # pyroute2 types it 'hex', so the oracle is the bytes written by hand
+    raw = C.encode('NL80211_CMD_SET_POWER_SAVE', {'NL80211_ATTR_IFINDEX': 7, 'NL80211_ATTR_PS_STATE': 1})
+    assert body(raw) == tlv(3, u32(7)) + tlv(93, u32(1))
+    reply = C.encode('NL80211_CMD_GET_POWER_SAVE', {'NL80211_ATTR_PS_STATE': 0})
+    assert C.decode(reply)['attrs'] == {'NL80211_ATTR_PS_STATE': 0}
+
+
 def wiphy_reply(extra):
     raw = C.encode('NL80211_CMD_NEW_WIPHY', {'NL80211_ATTR_WIPHY': 0})
     raw = raw + extra
