@@ -1,0 +1,3 @@
+join_abort_test
+*.dSYM/
+mutant.*/
