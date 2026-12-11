@@ -440,3 +440,9 @@ perl s/(static int rtw_cfg80211_set_encryption\(.*?if \(!rtw_key_idx_ok\([^\n]*\
 mutant regression 102 (station.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\t\tif \(MLME_IS_AP\(padapter\)\)\n(\t\t\tpsta->authalg = WLAN_AUTH_SAE;\n)/\t\tif (params->has_pmkid)\n$1/
+
+# the key hand-over waits on the flavor the target's rcupdate.h does not
+# declare (the branches of the probed choice swapped)
+mutant regression 103 (keys.rules)
+file core/rtw_xmit.c
+perl s/\#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED\n\t+synchronize_sched\(\);\n\#else\n\t+synchronize_rcu\(\);\n/#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED\n\t\tsynchronize_rcu();\n#else\n\t\tsynchronize_sched();\n/

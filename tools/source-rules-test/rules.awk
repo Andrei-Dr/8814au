@@ -87,7 +87,10 @@
 # "CONFIG_X@6.12"), is worked out for each kernel the module ships for
 # (KERNELS, default "6.1.0 6.12.0"), and one that is false for any of them
 # counts as not set: a check that a shipped kernel does not build is not a
-# check it has.
+# check it has. A symbol named in "under" may also be one of the module's own
+# probe macros (an RTW_ name known.sh cannot tell, read from the target's
+# headers at build time): the line assumes its value, for every shipped
+# kernel, and cond_false works the conditions that name it out from there.
 #
 # A function or file that is not found fails its rule, and so does a rule
 # without checks: a rule cannot pass because what it names was renamed.
@@ -283,6 +286,16 @@ function cond_false_on(e, kv,    t, s, v, p, a, x, y, r, rs, rl, mm) {
 		sub(/ *\)$/, "", s)
 		v = (s in under) ? under[s] : (s in known) || ((s "@" mm) in known) ? "1" : "0"
 		t = substr(t, 1, RSTART - 1) v substr(t, RSTART + RLENGTH)
+	}
+	# the module's own macro an in-line names in "under" (a probe macro the
+	# Makefile defines from the target's headers, whose value that line
+	# assumes): it answers here as a CONFIG_ symbol does. Any other name
+	# that is left is still not told, as before.
+	while (match(t, /[A-Za-z_][A-Za-z0-9_]*/)) {
+		s = substr(t, RSTART, RLENGTH)
+		if (!(s in under))
+			return 0
+		t = substr(t, 1, RSTART - 1) under[s] substr(t, RSTART + RLENGTH)
 	}
 	gsub(/[ \t]/, "", t)
 	if (t ~ /[A-Za-z_]/ || t == "")

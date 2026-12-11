@@ -7038,10 +7038,19 @@ static unsigned int rtw_tx_key_bufs_out(struct dvobj_priv *dvobj)
  * it, in a queue, a transfer or the chip. Not TDLS setup frames
  * (CONFIG_TDLS): they draw a second number after the binding and leave as
  * management transfers, which no wait looks at.
+ *
+ * The wait is the grace period of those stretches, and which one it is the
+ * target's headers decide, not the version: synchronize_sched() where they
+ * still declare it (the split-flavor kernels, whose sched flavor waits for
+ * critical sections that do not reschedule), synchronize_rcu() where the
+ * flavors are consolidated into the one synchronize_rcu() waits for, as
+ * mainline did in 4.20 and RHEL 8.10 backported to its 4.18 headers. What
+ * RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED says was read from the target's
+ * rcupdate.h (tools/kernel-api-probe.sh).
  */
 static void rtw_tx_key_sync(void)
 {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
+#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED
 	synchronize_sched();
 #else
 	synchronize_rcu();

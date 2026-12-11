@@ -2403,6 +2403,13 @@ endif
 ifneq ($(wildcard $(srctree)/include/linux/usb.h),)
 ccflags-y += -DRTW_USB_DRIVER_HAS_DRVWRAP=$(call rtw_kapi,struct-has $(srctree)/include/linux/usb.h usb_driver drvwrap)
 endif
+ifneq ($(wildcard $(srctree)/include/linux/rcupdate.h),)
+# whose grace period the transmit key hand-over waits for (core/rtw_xmit.c
+# rtw_tx_key_sync): RHEL 8.10 backported the RCU flavor consolidation to its
+# 4.18 headers, which dropped synchronize_sched(), so the header is asked and
+# not the version
+ccflags-y += -DRTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED=$(call rtw_kapi,fn-has $(srctree)/include/linux/rcupdate.h synchronize_sched 'synchronize_sched(void)')
+endif
 
 ########### this part for *.mk ############################
 include $(src)/hal/phydm/phydm.mk
