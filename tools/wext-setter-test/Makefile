@@ -96,6 +96,7 @@ setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_secur
 		$(CORE)/rtw_mlme.c Makefile
 	: > $@
 	@for f in '^static inline u32 rtw_wep_key_len[(]' "$(INC)/rtw_security.h" \
+	          '^static inline void rtw_wep_key_copy[(]' "$(INC)/rtw_security.h" \
 	          '^static inline u8 rtw_key_alg_cipher[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_key_len_covers[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_key_idx_ok[(]' "$(INC)/rtw_security.h" \

@@ -973,7 +973,8 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			psecuritypriv->dot11PrivacyKeyIndex = wep_key_idx;
 		}
 
-		_rtw_memcpy(&(psecuritypriv->dot11DefKey[wep_key_idx].skey[0]), param->u.crypt.key, wep_key_len);
+		/* the bytes handed over, no more: the stored length can read past them */
+		rtw_wep_key_copy(psecuritypriv->dot11DefKey[wep_key_idx].skey, param->u.crypt.key, param->u.crypt.key_len);
 
 		psecuritypriv->dot11DefKeylen[wep_key_idx] = wep_key_len;
 
@@ -7277,7 +7278,8 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 
 		pwep->KeyIndex = wep_key_idx;
 
-		_rtw_memcpy(pwep->KeyMaterial,  param->u.crypt.key, pwep->KeyLength);
+		/* the bytes handed over, no more: the stored length can read past them */
+		rtw_wep_key_copy(pwep->KeyMaterial, param->u.crypt.key, param->u.crypt.key_len);
 
 		if (param->u.crypt.set_tx) {
 			u32 i;

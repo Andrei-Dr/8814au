@@ -589,6 +589,30 @@ static _adapter *wep_ap(bool up)
 static void test_setenc(void)
 {
 	u8 i;
+	u16 len;
+
+	/*
+	 * A WEP key shorter than the length it is stored with (1-4 bytes are
+	 * stored with 5, 6-12 with 13): only the bytes handed over are read,
+	 * out of a block of exactly the size the call names (set_key_sta()),
+	 * and the slot is zero behind them.
+	 */
+	for (len = 1; len <= 16; len++) {
+		static const char key[16] = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' };
+		_adapter *a = fresh();
+		u32 stored = len <= 5 ? 5 : 13, j;
+
+		set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+		CHECK(set_key("WEP", 1, 1, key, len) == 0, "a WEP key of %u bytes is refused", len);
+		CHECK(a->securitypriv.dot11DefKeylen[1] == stored, "a WEP key of %u bytes is stored with %u",
+		      len, a->securitypriv.dot11DefKeylen[1]);
+		CHECK(!memcmp(a->securitypriv.dot11DefKey[1].skey, key, len < stored ? len : stored),
+		      "a WEP key of %u bytes is not its bytes", len);
+		/* zero behind the bytes handed over, and nothing written past the stored length */
+		for (j = len < stored ? len : stored; j < sizeof(a->securitypriv.dot11DefKey[1].skey); j++)
+			CHECK(a->securitypriv.dot11DefKey[1].skey[j] == 0,
+			      "a WEP key of %u bytes has byte %u from behind what was handed over", len, j);
+	}
 
 	/*
 	 * 802.1X dynamic WEP is not supported: a WEP key of one station is

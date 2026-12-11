@@ -582,6 +582,22 @@ static inline u32 rtw_wep_key_len(u32 key_len)
 }
 
 /*
+ * A WEP key of key_len bytes into its slot, stored with rtw_wep_key_len()
+ * bytes: only the bytes handed over are read, and the slot is zero behind
+ * them. A request naming fewer bytes than the stored length ends its key
+ * there; a read for the stored length goes past the named bytes, and past
+ * the set-key block in the layout a build without CONFIG_AP_MODE would
+ * take, where the struct ends at the key's offset.
+ */
+static inline void rtw_wep_key_copy(u8 *slot, const u8 *key, u32 key_len)
+{
+	u32 len = rtw_wep_key_len(key_len);
+
+	_rtw_memset(slot, 0, len);
+	_rtw_memcpy(slot, key, key_len < len ? key_len : len);
+}
+
+/*
  * Whether a set-key call hands over every byte the slots of its cipher take:
  * a TKIP key carries the TX and the RX MIC key behind its 16 key bytes.
  */

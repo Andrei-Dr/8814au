@@ -204,6 +204,12 @@ mutant "WPA link: a BSS that is up is not looked at" $L \
 mutant "WPA link: a WEP link refuses too" $L \
 	's/\) &&\n\t       rtw_wep_key_add_refused\(&padapter->securitypriv\);/);/'
 
+# a WEP key shorter than its stored length (rtw_wep_key_copy())
+mutant "WEP copy: the stored length is read, past the bytes handed over" $H \
+	's/_rtw_memcpy\(slot, key, key_len < len \? key_len : len\);/_rtw_memcpy(slot, key, len);/'
+mutant "setenc: the WEP key is read for its stored length" $L \
+	's/rtw_wep_key_copy\(pwep->KeyMaterial, param->u\.crypt\.key, param->u\.crypt\.key_len\);/_rtw_memcpy(pwep->KeyMaterial, param->u.crypt.key, pwep->KeyLength);/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]
