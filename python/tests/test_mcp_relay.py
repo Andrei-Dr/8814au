@@ -1,0 +1,348 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr and contributors)
+"""The MCP relay (python -m rtl8814au mcp --remote TARGET): a plain forwarder to one long-lived child
+(`ssh -T ... python -m rtl8814au mcp`), byte for byte, in order; a request in flight when the child dies
+gets a -32000 error with its own id and is never resent; the next request replays only the client's own
+initialize (swallowed) to a new child. The child here is the real server (or a recorder) through the
+RTL8814AU_RELAY_COMMAND seam, so these tests need no network and no kernel."""
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+
+import fake
+import pytest
+
+from rtl8814au import cli, mcp_relay, ops
+from rtl8814au.manifest import load
+
+M = load()
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+SRC = os.path.join(ROOT, 'python', 'src')
+
+INIT = {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize',
+        'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
+                   'clientInfo': {'name': 'relay-test', 'version': '0'}}}
+INITED = {'jsonrpc': '2.0', 'method': 'notifications/initialized'}
+
+
+def req(i, method, params=None):
+    m = {'jsonrpc': '2.0', 'id': i, 'method': method}
+    if params is not None:
+        m['params'] = params
+    return m
+
+
+def call(name, arguments=None, i=1):
+    p = {'name': name}
+    if arguments is not None:
+        p['arguments'] = arguments
+    return req(i, 'tools/call', p)
+
+
+# The child the relay spawns in these tests is named by RTL8814AU_RELAY_COMMAND (a JSON list, the whole
+# command line). The real server, so the answers are the server's own bytes:
+SERVER = [sys.executable, '-m', 'rtl8814au', 'mcp', '--profile', 'full']
+
+# A wrapper that records its pid (one line per spawn, so the test can stop or kill the real child and
+# count respawns) and execs the real server in place.
+WRAPPER = '''import os, sys
+with open(os.environ['RELAY_TEST_PIDS'], 'a') as f:
+    f.write('%d\\n' % os.getpid())
+os.execv(sys.executable, [sys.executable, '-m', 'rtl8814au', 'mcp', '--profile', 'full'])
+'''
+
+# A stand-in child that logs every line it reads (one RUN marker per spawn) and answers each request
+# with its number in this process: it proves what the relay forwards to a child, and what it swallows.
+RECORDER = '''import json, sys
+n = 0
+out = sys.stdout
+rec = open(__import__('os').environ['RELAY_TEST_RECORD'], 'a')
+rec.write('RUN %d\\n' % __import__('os').getpid())
+rec.flush()
+for line in sys.stdin:
+    rec.write(line)
+    rec.flush()
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    if isinstance(msg, dict) and 'id' in msg and 'method' in msg:
+        n += 1
+        out.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'n': n}}) + '\\n')
+        out.flush()
+'''
+
+
+def env_for(**extra):
+    return dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE='1', **extra)
+
+
+class Relay(object):
+    """The relay as a process: python -m rtl8814au mcp --remote TARGET, whose child is COMMAND."""
+
+    def __init__(self, command, extra_env=None, argv=('--remote', 'user@radio.example')):
+        env = env_for(RTL8814AU_RELAY_COMMAND=json.dumps(command))
+        env.update(extra_env or {})
+        self.p = subprocess.Popen([sys.executable, '-m', 'rtl8814au', 'mcp'] + list(argv),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  env=env, cwd=ROOT)
+
+    def send(self, msg):
+        line = msg if isinstance(msg, bytes) else json.dumps(msg).encode()
+        self.p.stdin.write(line + b'\n')
+        self.p.stdin.flush()
+
+    def line(self, timeout=60):
+        """The next stdout line; fails instead of hanging when none comes."""
+        box = {}
+        t = threading.Thread(target=lambda: box.setdefault('line', self.p.stdout.readline()), daemon=True)
+        t.start()
+        t.join(timeout)
+        assert box.get('line'), 'no line from the relay within %ds' % timeout
+        return box['line']
+
+    def pids(self, path):
+        with open(path) as f:
+            return [int(x) for x in f.read().split()]
+
+    def wait_file(self, path, timeout=30):
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            if os.path.exists(path):
+                return path
+            time.sleep(0.05)
+        raise AssertionError('no %s within %ds' % (path, timeout))
+
+    def close(self, timeout=15):
+        """Close the client stdin; the relay's exit code."""
+        try:
+            self.p.stdin.close()
+        except OSError:
+            pass
+        try:
+            return self.p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.p.kill()
+            self.p.wait()
+            raise AssertionError('the relay did not exit within %ds' % timeout)
+
+    def kill(self):
+        self.p.kill()
+        self.p.wait()
+        self.p.stdout.close()
+        self.p.stderr.close()
+
+
+def direct(lines):
+    """The same lines sent straight to the server process: the raw stdout bytes (the relay's yardstick)."""
+    p = subprocess.run([sys.executable, '-m', 'rtl8814au', 'mcp'] + SERVER[3:],
+                       input=b''.join((x if isinstance(x, bytes) else json.dumps(x).encode()) + b'\n'
+                                      for x in lines),
+                       capture_output=True, env=env_for(), cwd=ROOT, timeout=120)
+    assert p.returncode == 0, p.stderr
+    return p.stdout
+
+
+# forwarding
+
+
+def test_initialize_tools_list_and_a_call_come_back_byte_for_byte_as_from_the_server_itself():
+    lines = [INIT, INITED, req(1, 'tools/list'), call('rtl8814au_driver_identity', i=2)]
+    r = Relay(SERVER)
+    try:
+        for m in lines:
+            r.send(m)
+        out = b''.join(r.line() for _ in range(3))  # the notification answers nothing
+        assert r.close() == 0
+        assert out == direct(lines)
+        ids = [json.loads(x)['id'] for x in out.splitlines()]
+        assert ids == [0, 1, 2]  # the initialize, the list, the call: none invented, none reordered
+    finally:
+        r.kill()
+
+
+def test_a_notification_is_forwarded_and_no_answer_is_invented():
+    r = Relay(SERVER)
+    try:
+        r.send(INIT)
+        assert json.loads(r.line())['id'] == 0
+        r.send(INITED)
+        r.send(req('x', 'ping'))  # a string id, forwarded unchanged
+        reply = json.loads(r.line())
+        assert reply['id'] == 'x' and reply['result'] == {}
+        assert r.close() == 0
+    finally:
+        r.kill()
+
+
+def test_a_batch_is_answered_unchanged():
+    batch = json.dumps([req(1, 'ping'), req(2, 'ping')])
+    r = Relay(SERVER)
+    try:
+        r.send(INIT)
+        r.line()
+        r.send(batch.encode())
+        assert r.line() == direct([INIT, batch.encode()]).splitlines()[1]
+        assert r.close() == 0
+    finally:
+        r.kill()
+
+
+# the child dying
+
+
+def stoppable_child(tmp_path):
+    script = tmp_path / 'child.py'
+    script.write_text(WRAPPER)
+    pids = tmp_path / 'pids'
+    return [sys.executable, str(script)], str(pids)
+
+
+def test_a_request_in_flight_when_the_child_dies_gets_the_error_and_is_never_resent(tmp_path):
+    command, pids = stoppable_child(tmp_path)
+    r = Relay(command, {'RELAY_TEST_PIDS': pids})
+    try:
+        r.send(INIT)
+        assert json.loads(r.line())['id'] == 0
+        (pid,) = r.pids(r.wait_file(pids))
+        os.kill(pid, signal.SIGSTOP)  # the child is alive and stopped: the next call is in flight for sure
+        r.send(call('rtl8814au_driver_identity', i=7))
+        time.sleep(0.3)
+        os.kill(pid, signal.SIGKILL)
+        err = json.loads(r.line())
+        assert err['jsonrpc'] == '2.0' and err['id'] == 7 and 'result' not in err
+        assert err['error']['code'] == -32000
+        assert err['error']['message'] == 'the radio host connection ended; the request may or may not have run'
+        assert err['error']['data'] == {'retryable': False}
+        assert r.pids(pids) == [pid]  # nothing resent: no new child until the next request
+    finally:
+        r.kill()
+
+
+def test_the_next_request_after_the_kill_starts_a_new_child_and_is_answered(tmp_path):
+    command, pids = stoppable_child(tmp_path)
+    r = Relay(command, {'RELAY_TEST_PIDS': pids})
+    try:
+        r.send(INIT)
+        assert json.loads(r.line())['id'] == 0
+        (pid,) = r.pids(r.wait_file(pids))
+        os.kill(pid, signal.SIGKILL)
+        r.send(call('rtl8814au_manifest_get', i=8))
+        reply = json.loads(r.line())
+        assert reply['id'] == 8 and 'error' not in reply
+        env = json.loads(reply['result']['content'][0]['text'])
+        assert env['ok'] is True and env['result']['rtw_api'] == M.rtw_api  # answered by the new child
+        assert len(r.pids(pids)) == 2  # the new child, started by this request
+    finally:
+        r.kill()
+
+
+def runs_of(path, need=2, timeout=30):
+    """The recorder log split per child process: [{'pid': int, 'lines': [bytes]}], at least NEED runs."""
+    t0 = time.time()
+    while True:
+        try:
+            with open(path) as f:
+                text = f.read()
+        except OSError:
+            text = ''
+        runs, cur = [], None
+        for line in text.splitlines(keepends=True):
+            if line.startswith('RUN '):
+                cur = {'pid': int(line[4:]), 'lines': []}
+                runs.append(cur)
+            elif cur is not None:
+                cur['lines'].append(line)
+        if len(runs) >= need or time.time() - t0 > timeout:
+            return runs
+        time.sleep(0.05)
+
+
+def test_the_replay_to_a_new_child_is_the_clients_initialize_once_and_its_answer_is_swallowed(tmp_path):
+    script = tmp_path / 'recorder.py'
+    script.write_text(RECORDER)
+    record = str(tmp_path / 'record')
+    r = Relay([sys.executable, str(script)], {'RELAY_TEST_RECORD': record})
+    try:
+        r.send(INIT)
+        assert json.loads(r.line())['result'] == {'n': 1}
+        r.send(INITED)
+        r.send(req(1, 'ping'))
+        assert json.loads(r.line())['result'] == {'n': 2}
+        first = runs_of(record, need=1)
+        os.kill(first[0]['pid'], signal.SIGKILL)
+        r.send(req(2, 'ping'))
+        reply = json.loads(r.line())  # the child answers its replayed initialize n=1: swallowed
+        assert reply == {'jsonrpc': '2.0', 'id': 2, 'result': {'n': 3}}
+        assert r.close() == 0
+        runs = runs_of(record)
+        assert len(runs) == 2 and runs[0]['pid'] != runs[1]['pid']
+        assert [json.loads(x)['method'] for x in runs[1]['lines']] == \
+            ['initialize', 'notifications/initialized', 'ping']  # replayed once, in order, then the request
+        assert runs[1]['lines'][0] == json.dumps(INIT).encode() + b'\n'  # the client's own line, unchanged
+    finally:
+        r.kill()
+
+
+def test_a_child_that_cannot_start_answers_unreachable_for_that_request():
+    r = Relay(['/nonexistent-radio-host-command'])
+    try:
+        r.send(INIT)
+        err = json.loads(r.line())
+        assert err['jsonrpc'] == '2.0' and err['id'] == 0 and 'result' not in err
+        assert err['error']['code'] == -32000
+        assert err['error']['message'] == 'the radio host is unreachable'
+        assert err['error']['data'] == {'retryable': False}
+        r.send(req(3, 'ping'))  # still cannot start: the same answer, this request's id
+        err = json.loads(r.line())
+        assert err['id'] == 3 and err['error']['message'] == 'the radio host is unreachable'
+        assert r.close() == 0
+    finally:
+        r.kill()
+
+
+def test_the_client_stdin_closing_exits_zero_and_leaves_no_child(tmp_path):
+    command, pids = stoppable_child(tmp_path)
+    r = Relay(command, {'RELAY_TEST_PIDS': pids})
+    try:
+        r.send(INIT)
+        assert json.loads(r.line())['id'] == 0
+        (pid,) = r.pids(r.wait_file(pids))
+        assert r.close(timeout=6) == 0
+        t0 = time.time()
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            assert time.time() - t0 < 6, 'the child survived the relay'
+            time.sleep(0.05)
+    finally:
+        r.kill()
+
+
+# the command line
+
+
+@pytest.mark.parametrize('argv', [['mcp', '--remote-python', '/usr/bin/python3'],  # --remote-python alone
+                                  ['mcp', '--remote'], ['mcp', '--remote', ''],
+                                  ['mcp', '--remote', 'user@radio.example', '--nope'],
+                                  ['mcp', '--remote', 'user@radio.example', '--profile', 'nope'],
+                                  ['mcp', '--remote', 'user@radio.example', '--timeout-ms', '0']])
+def test_the_relay_options_are_refused_when_the_combination_is_bad(argv):
+    out = io.StringIO()
+    assert cli.main(argv, caller=ops.Caller(M, ops.REGISTRY, fake.FakeTransport()), stdout=out) == 2
+    assert json.loads(out.getvalue())['error']['code'] == 'invalid_argument'
+
+
+def test_the_child_command_is_the_briefs_ssh_command_line_with_the_options_passed_through():
+    assert mcp_relay.child_command('user@radio.example', '/usr/bin/python3', 'full', 40000) == [
+        'ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
+        'user@radio.example', '/usr/bin/python3', '-m', 'rtl8814au', 'mcp',
+        '--profile', 'full', '--timeout-ms', '40000']
+    assert mcp_relay.DEFAULT_REMOTE_PYTHON == 'python3'
