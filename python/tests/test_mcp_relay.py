@@ -78,6 +78,34 @@ for line in sys.stdin:
 '''
 
 
+def wait_dead(pid, timeout=15):
+    """The process is gone, and a moment for the relay's reader thread to notice the pipe closed."""
+    t0 = time.time()
+    while time.time() - t0 < timeout:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.02)
+    time.sleep(0.3)
+
+
+# A child that answers every request at once except tools/call, which it sits on for 30 s: it lets a test
+# close the client stdin while a request is genuinely in flight.
+HANGER = '''import json, sys, time
+for line in sys.stdin:
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        continue
+    if isinstance(msg, dict) and 'id' in msg and 'method' in msg:
+        if msg.get('method') == 'tools/call':
+            time.sleep(30)
+        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'done': msg['id']}}) + '\\n')
+        sys.stdout.flush()
+'''
+
+
 def env_for(**extra):
     return dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE='1', **extra)
 
@@ -140,7 +168,7 @@ class Relay(object):
 
 def direct(lines):
     """The same lines sent straight to the server process: the raw stdout bytes (the relay's yardstick)."""
-    p = subprocess.run([sys.executable, '-m', 'rtl8814au', 'mcp'] + SERVER[3:],
+    p = subprocess.run([sys.executable, '-m', 'rtl8814au'] + SERVER[3:],
                        input=b''.join((x if isinstance(x, bytes) else json.dumps(x).encode()) + b'\n'
                                       for x in lines),
                        capture_output=True, env=env_for(), cwd=ROOT, timeout=120)
@@ -187,8 +215,12 @@ def test_a_batch_is_answered_unchanged():
         r.send(INIT)
         r.line()
         r.send(batch.encode())
-        assert r.line() == direct([INIT, batch.encode()]).splitlines()[1]
+        assert r.line() == direct([INIT, batch.encode()]).splitlines(keepends=True)[1]
         assert r.close() == 0
+        rest = [json.loads(x) for x in r.p.stdout.read().splitlines()]
+        # the server rejects the batch with one id-null error, so the batch's ids are still in flight when the
+        # connection ends: the relay owes each of them its answer, as it does for any abandoned request
+        assert [(x['id'], x['error']['code']) for x in rest] == [(1, -32000), (2, -32000)]
     finally:
         r.kill()
 
@@ -232,6 +264,7 @@ def test_the_next_request_after_the_kill_starts_a_new_child_and_is_answered(tmp_
         assert json.loads(r.line())['id'] == 0
         (pid,) = r.pids(r.wait_file(pids))
         os.kill(pid, signal.SIGKILL)
+        wait_dead(pid)
         r.send(call('rtl8814au_manifest_get', i=8))
         reply = json.loads(r.line())
         assert reply['id'] == 8 and 'error' not in reply
@@ -276,15 +309,38 @@ def test_the_replay_to_a_new_child_is_the_clients_initialize_once_and_its_answer
         assert json.loads(r.line())['result'] == {'n': 2}
         first = runs_of(record, need=1)
         os.kill(first[0]['pid'], signal.SIGKILL)
+        wait_dead(first[0]['pid'])
         r.send(req(2, 'ping'))
         reply = json.loads(r.line())  # the child answers its replayed initialize n=1: swallowed
-        assert reply == {'jsonrpc': '2.0', 'id': 2, 'result': {'n': 3}}
+        assert reply == {'jsonrpc': '2.0', 'id': 2, 'result': {'n': 2}}  # ping is child 2's second request
         assert r.close() == 0
         runs = runs_of(record)
         assert len(runs) == 2 and runs[0]['pid'] != runs[1]['pid']
         assert [json.loads(x)['method'] for x in runs[1]['lines']] == \
             ['initialize', 'notifications/initialized', 'ping']  # replayed once, in order, then the request
-        assert runs[1]['lines'][0] == json.dumps(INIT).encode() + b'\n'  # the client's own line, unchanged
+        assert runs[1]['lines'][0] == json.dumps(INIT) + '\n'  # the client's own line, unchanged
+    finally:
+        r.kill()
+
+
+def test_a_request_still_running_at_the_close_gets_the_error_after_the_grace(tmp_path):
+    """Client stdin closes while the child is still working: the brief's 5 s grace ends in a terminate, and
+    the abandoned request must still get its -32000 answer, not silence."""
+    script = tmp_path / 'hanger.py'
+    script.write_text(HANGER)
+    r = Relay([sys.executable, str(script)])
+    try:
+        r.send(INIT)
+        assert json.loads(r.line())['result'] == {'done': 0}
+        r.send(call('rtl8814au_driver_identity', i=5))  # the hanger sleeps 30 s on this one: never answers
+        t0 = time.time()
+        assert r.close(timeout=20) == 0
+        err = json.loads(r.line())  # what the relay owes the request it abandoned
+        assert err['jsonrpc'] == '2.0' and err['id'] == 5 and 'result' not in err
+        assert err['error']['code'] == -32000
+        assert err['error']['message'] == 'the radio host connection ended; the request may or may not have run'
+        assert err['error']['data'] == {'retryable': False}
+        assert 4.5 <= time.time() - t0 < 12  # terminated after the 5 s grace, not before
     finally:
         r.kill()
 
@@ -324,6 +380,23 @@ def test_the_client_stdin_closing_exits_zero_and_leaves_no_child(tmp_path):
             time.sleep(0.05)
     finally:
         r.kill()
+
+
+def test_everything_the_child_answered_reaches_the_client_before_the_relay_exits(tmp_path):
+    """The live-proof pattern: a client that pipes all its lines and goes (printf ... | relay). Closing the
+    client stdin must not swallow answers the child already produced: the relay drains them, then exits 0."""
+    r = Relay(SERVER)
+    try:
+        r.send(INIT)
+        r.send(INITED)
+        r.send(call('rtl8814au_manifest_get', i=1))
+        assert r.close(timeout=15) == 0
+        rest = r.p.stdout.read()  # what still arrives after the stdin close: the rest of the answers
+    finally:
+        r.kill()
+    ids = [json.loads(x)['id'] for x in rest.splitlines()]
+    assert 0 in ids and 1 in ids  # the initialize and the call, both delivered before the exit
+    assert ids == [0, 1]  # in order, nothing invented
 
 
 # the command line
