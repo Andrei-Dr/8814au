@@ -724,7 +724,7 @@
                   "required": ["mac", "signal_dbm", "signal_avg_dbm", "chain_signal_dbm", "inactive_ms", "connected_s", "rx_bytes", "tx_bytes", "rx_packets", "tx_packets", "tx_retries", "tx_failed", "tx_bitrate", "rx_bitrate", "flags"],
                   "properties": {"mac": {"type": ["string", "null"]},
                                  "signal_dbm": {"type": ["integer", "null"]}, "signal_avg_dbm": {"type": ["integer", "null"]},
-                                 "chain_signal_dbm": {"type": ["array", "null"], "items": {"type": "integer"}, "description": "per receive chain, in chain order"},
+                                 "chain_signal_dbm": {"type": ["array", "null"], "items": {"type": ["integer", "null"]}, "description": "dBm per receive chain, indexed by chain number; null for a chain the driver did not report (outside its chain mask)"},
                                  "inactive_ms": {"type": ["integer", "null"]}, "connected_s": {"type": ["integer", "null"]},
                                  "rx_bytes": {"type": ["integer", "null"]}, "tx_bytes": {"type": ["integer", "null"]},
                                  "rx_packets": {"type": ["integer", "null"]}, "tx_packets": {"type": ["integer", "null"]},

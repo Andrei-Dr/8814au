@@ -401,8 +401,8 @@
       "version": "432b5f19c6b79b3c"
     },
     "references/schema-Station.md": {
-      "updated_at": "2026-12-11T19:21:48Z",
-      "version": "bf399ad112917f35"
+      "updated_at": "2026-12-11T19:33:45Z",
+      "version": "1612dad8381c3fe0"
     },
     "references/schema-Stations.md": {
       "updated_at": "2026-12-11T19:21:48Z",
@@ -422,5 +422,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "42635bb813068365"
+  "version": "771b0cb80f46a0e5"
 }

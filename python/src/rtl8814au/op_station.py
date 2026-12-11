@@ -43,6 +43,14 @@ def _flags(m, raw):
     return dict((n, bool(set_ >> v & 1) if mask >> v & 1 else None) for n, v in names)
 
 
+def _chains(c):
+    """{chain index: dBm} as a list indexed by chain, null for a chain the driver left out of its mask (it fills
+    chain i only when mask & BIT(i)); the list ends at the highest chain reported."""
+    if c is None:
+        return None
+    return [c.get(i) for i in range(max(c) + 1)] if c else []
+
+
 def _bytes(s, way):
     return s.get(STA + way + '_BYTES64', s.get(STA + way + '_BYTES'))
 
@@ -52,7 +60,7 @@ def _station(m, a):
     raw = s.get(STA + 'STA_FLAGS')
     return {'mac': a.get('NL80211_ATTR_MAC'),
             'signal_dbm': s.get(STA + 'SIGNAL'), 'signal_avg_dbm': s.get(STA + 'SIGNAL_AVG'),
-            'chain_signal_dbm': s.get(STA + 'CHAIN_SIGNAL'),
+            'chain_signal_dbm': _chains(s.get(STA + 'CHAIN_SIGNAL')),
             'inactive_ms': s.get(STA + 'INACTIVE_TIME'), 'connected_s': s.get(STA + 'CONNECTED_TIME'),
             'rx_bytes': _bytes(s, 'RX'), 'tx_bytes': _bytes(s, 'TX'),
             'rx_packets': s.get(STA + 'RX_PACKETS'), 'tx_packets': s.get(STA + 'TX_PACKETS'),

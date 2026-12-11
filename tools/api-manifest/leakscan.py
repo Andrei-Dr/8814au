@@ -190,7 +190,7 @@ class Scanner:
             elif kind == 'u32-items' and not sub:
                 if len(kv) != 4:
                     out.append('%s: u32 item of %d bytes' % (w, len(kv)))
-            elif kind == 's8-items' and not sub:
+            elif kind == 's8-indexed' and not sub:
                 if len(kv) != 1:
                     out.append('%s: s8 item of %d bytes' % (w, len(kv)))
             elif kind == 'flags':

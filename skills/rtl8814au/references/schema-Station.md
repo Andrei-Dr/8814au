@@ -13,9 +13,12 @@ Parent skill: rtl8814au
   "description": "one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0",
   "properties": {
     "chain_signal_dbm": {
-      "description": "per receive chain, in chain order",
+      "description": "dBm per receive chain, indexed by chain number; null for a chain the driver did not report (outside its chain mask)",
       "items": {
-        "type": "integer"
+        "type": [
+          "integer",
+          "null"
+        ]
       },
       "type": [
         "array",

@@ -7,7 +7,7 @@ it does not use pyroute2's own nl80211 tables, so a pyroute2 release that
 retypes an attribute cannot change what this package encodes or decodes, and
 commands past pyroute2's table are reachable. Top-level scalars are typed for
 pyroute2; every nested attribute of the map (nested, list, indexed, u32
-items and lists) travels as raw bytes and is decoded here by the map, so the
+items and lists, s8 by index) travels as raw bytes and is decoded here by the map, so the
 nesting grammar is this file's and nothing else's. Attributes the map does
 not type are ignored, never guessed.
 """
@@ -18,7 +18,7 @@ from pyroute2.netlink import genlmsg, nla
 NLA_TYPE_MASK = 0x3fff
 _PR = {'u8': 'uint8', 'u16': 'uint16', 'u32': 'uint32', 'u64': 'uint64', 's8': 'int8', 's32': 'int32', 'flag': 'flag',
        'string': 'asciiz', 'mac': 'l2addr', 'binary': 'cdata', 'u32-list': 'cdata', 'u32-items': 'cdata',
-       's8-items': 'cdata', 'bitmask': 'uint32'}
+       's8-indexed': 'cdata', 'bitmask': 'uint32'}
 _FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's8': '=b', 's32': '=i'}
 
 
@@ -97,7 +97,7 @@ class Codec(object):
                 if not value:
                     continue
                 value = True
-            elif kind in ('nested', 'list', 'indexed', 'u32-items', 's8-items', 'u32-list'):
+            elif kind in ('nested', 'list', 'indexed', 'u32-items', 's8-indexed', 'u32-list'):
                 raise CodecError('%s: encoding a %s attribute is not needed by any op' % (name, kind))
             out.append([name, value])
         msg['attrs'] = out
@@ -127,7 +127,7 @@ class Codec(object):
             # pyroute2 names a type its nla_map (the vendored names) lacks UNKNOWN: keep its number (a newer
             # kernel's value), which the op decodes (uapi_word)
             return [v['header']['type'] if n == 'UNKNOWN' else n for n, v in value.get('attrs', [])]
-        if kind in ('nested', 'list', 'indexed', 'u32-items', 's8-items', 'u32-list'):
+        if kind in ('nested', 'list', 'indexed', 'u32-items', 's8-indexed', 'u32-list'):
             return self._value(name, typ, bytes(value))
         if kind == 'binary':
             return bytes(value)
@@ -157,8 +157,9 @@ class Codec(object):
             return list(struct.unpack('=%dI' % (len(raw) // 4), raw))
         if kind == 'u32-items':
             return [self._scalar(name, 'u32', v) for _, v in tlvs(raw)]
-        if kind == 's8-items':
-            return [self._scalar(name, 's8', v) for _, v in tlvs(raw)]
+        if kind == 's8-indexed':
+            # the child's type is its index (nl80211_put_signal: the chain number), and indexes may skip
+            return dict((t, self._scalar(name, 's8', v)) for t, v in tlvs(raw))
         if kind == 'flags':
             # a value the vendored names lack keeps its number (a newer kernel); the op decodes it (uapi_word)
             return [self.m.name(arg, t) or t for t, _ in tlvs(raw)]
