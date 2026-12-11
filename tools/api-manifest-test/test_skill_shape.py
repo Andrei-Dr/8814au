@@ -170,14 +170,40 @@ class Served(Tree):
 
     def test_labeled_cli_spellings_pass(self):
         self.edit(REFS + 'envelope.md', 'See [the index]',
-                  'Dry-run first (CLI `--dry-run`, Python `dry_run=True`, MCP `"dry_run": true`).\n\n'
+                  'Dry-run first (CLI: `--dry-run`, Python `dry_run=True`, MCP `"dry_run": true`).\n\n'
+                  'Allow it (CLI `--allow disruptive`, Python `allow=["disruptive"]`).\n\n'
                   'CLI: `python -m rtl8814au iface.info --args \'{"ifname": "wlan0"}\'`\n\nCLI:\n\n```sh\n'
                   'python -m rtl8814au driver.identity --timeout-ms 100\n```\n\nServe it: `python -m rtl8814au mcp`. '
-                  '<!-- regenerate with docs.py --write -->\nSee [the index]')
+                  '<!-- regenerate with docs.py --write -->\nOn the line after its label, CLI:\n'
+                  '`rtl8814au driver.identity --timeout-ms 100`\n\n| Surface | Run |\n|:-|:-|\n'
+                  '| CLI | `python -m rtl8814au <op>` |\n\nSee [the index]')
         self.assertEqual(self.run_rule('C20'), 0, self.out)
 
+    def test_the_package_named_without_a_cli_call_passes(self):
+        self.edit(REFS + 'envelope.md', 'See [the index]',
+                  '`import rtl8814au`, `rtl8814au_do`, rtl8814au://skill, `/proc/net/rtl8814au`, the rtl8814au '
+                  'skill, `rtl8814au mcp`. See [the index]')
+        self.assertEqual(self.run_rule('C20'), 0, self.out)
+
+    def test_the_word_cli_without_a_colon_is_no_label(self):
+        self.edit(REFS + 'envelope.md', 'See [the index]', 'Unlike the CLI, pass `--dry-run` first. See [the index]')
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn(REFS + 'envelope.md:8: CLI-only syntax outside a CLI label', self.out)
+
+    def test_a_label_two_lines_up_is_no_label(self):
+        self.edit(REFS + 'envelope.md', 'See [the index]', 'CLI:\n\nprose\n`--dry-run`. See [the index]')
+        self.assertEqual(self.run_rule('C20'), 1)
+        self.assertIn(REFS + 'envelope.md:11: CLI-only syntax outside a CLI label', self.out)
+
+    def test_the_console_script_spelling_fails(self):
+        for call in ('rtl8814au driver.identity', 'rtl8814au <op>', 'rtl8814au describe iface.info'):
+            self.edit(REFS + 'envelope.md', 'See [the index]', 'Run `%s` first. See [the index]' % call)
+            self.assertEqual(self.run_rule('C20'), 1, call)
+            self.assertIn(REFS + 'envelope.md:8: CLI-only syntax outside a CLI label', self.out)
+            self.edit(REFS + 'envelope.md', 'Run `%s` first. ' % call, '')
+
     def test_another_surface_named_between_the_label_and_the_flag_fails(self):
-        self.edit(REFS + 'envelope.md', 'See [the index]', 'CLI `x`, Python `--dry-run`. See [the index]')
+        self.edit(REFS + 'envelope.md', 'See [the index]', 'CLI: `x`, Python `--dry-run`. See [the index]')
         self.assertEqual(self.run_rule('C20'), 1)
         self.assertIn('CLI-only syntax outside a CLI label', self.out)
 
