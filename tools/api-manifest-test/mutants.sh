@@ -291,9 +291,15 @@ mutant "a guide gives a parameter both as --args and as a flag" skills/rtl8814au
 mutant "a guide gives a flag a value of the wrong type" skills/rtl8814au/references/examples-monitor.md \
 	's/^(## When something fails\n)/python -m rtl8814au iface.set_channel --dry-run --ifname wlan1 --freq abc\n\n$1/m' \
 	"is not of type integer"
-mutant "the README's option table keeps a default the source no longer has" README.md \
+mutant "the option table keeps a default the source no longer has" docs/options.md \
 	's/^(\| `rtw_led_ctrl` \| )1 /${1}2 /m' \
 	"rtw_led_ctrl: the default column says '2"
+mutant "the option table leaves docs/options.md" docs/options.md \
+	's/^\| `rtw_/| rtw_/mg' \
+	'docs/options.md: no option table row of a module parameter'
+mutant "a docs page runs an op the catalog does not have" docs/troubleshooting.md \
+	's/\A(# Troubleshooting\n)/$1\npython -m rtl8814au iface.set_power_save --args \x27{"ifname": "wlan1"}\x27\n/' \
+	'iface.set_power_save is not an op of the catalog'
 mutant "a reference runs an op the catalog does not have" skills/rtl8814au/references/idempotency.md \
 	's/^(## Dry runs\n)/$1\npython -m rtl8814au iface.set_power_save --args \x27{"ifname": "wlan1"}\x27\n/m' \
 	'iface.set_power_save is not an op of the catalog'

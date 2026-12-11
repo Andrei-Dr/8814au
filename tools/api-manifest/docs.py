@@ -32,13 +32,14 @@ table in references/operations.md, the error table in references/error-codes.md;
 rules block is the rules section of SKILL.md, one text in two places); the prose around the
 blocks is hand-written and never touched, but every op call written in it (a
 `python -m rtl8814au <op> --args '<json>'` line or an `rtl8814au.call("<op>", {...})`), in
-AGENTS.md, README.md, python/README.md and the skill's hand-written files (GUIDES), must name an
+AGENTS.md, README.md, docs/ (API.md aside), python/README.md and the skill's hand-written files (GUIDES), must name an
 op of the catalog with parameters that its schemas accept; both modes fail on one that does
 not. The catalog is read
 strictly: a method key, safety class, privilege, error name or $ref this generator does
 not know is an error, so a catalog change cannot reach the docs half-rendered.
 Every `pip install` of the package in those files must be one of the supported
-install forms (INSTALL_FORMS).
+install forms (INSTALL_FORMS). The option table of docs/options.md (OPTIONS) gives
+each module parameter the default api/params.json holds.
 
 This is build tooling, not the SDK: it runs in `make check` on the GNU gate image,
 whose Python is 3.9, so it stays 3.9-compatible (no match, no `X | Y` types); the
@@ -540,7 +541,9 @@ CLI_OPTIONS = ('dry-run', 'no-strict', 'timeout-ms', 'allow')
 VARIABLE = object()
 PY_CALL = re.compile(r'rtl8814au\.call\((?P<q>["\'])(?P<op>[^"\']+)(?P=q)(?:, (?P<args>\{[^{}]*\}))?(?P<kw>[^)]*)\)?')
 # The hand-written files whose op calls are checked; a directory: every .md under it, generated references aside.
-GUIDES = (AGENTS_MD, 'README.md', 'python/README.md', SKILL_DIR)
+GUIDES = (AGENTS_MD, 'README.md', 'docs', 'python/README.md', SKILL_DIR)
+# The driver's option table (one row per module parameter), its Default column checked against PARAMS.
+OPTIONS = 'docs/options.md'
 
 
 def param_problems(cat, op, args, present=()):
@@ -1093,7 +1096,7 @@ def guide_texts(root):
                 dirs.sort()
                 names += [os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/') for f in sorted(files)
                           if f.endswith('.md')]
-            names = [r for r in names if not generated(r)]
+            names = [r for r in names if not generated(r) and r != API_MD]
         else:
             names = [rel] if os.path.isfile(path) else []
         for r in names:
@@ -1215,11 +1218,16 @@ def outputs(root, now=None):
         with open(os.path.join(root, OWED), encoding='utf-8') as f:
             owed = set(x['id'] for x in json.load(f)['owed'])
     problems = source_problems(cat, list(held), fixture_files(fx) if os.path.isdir(fx) else set(), owed)
-    if os.path.isfile(os.path.join(root, PARAMS)) and os.path.isfile(os.path.join(root, 'README.md')):
+    if os.path.isfile(os.path.join(root, PARAMS)):
         with open(os.path.join(root, PARAMS), encoding='utf-8') as f:
             params = json.load(f)
-        with open(os.path.join(root, 'README.md'), encoding='utf-8') as f:
-            problems += option_default_problems(params, 'README.md', f.read())
+        if os.path.isfile(os.path.join(root, OPTIONS)):
+            with open(os.path.join(root, OPTIONS), encoding='utf-8') as f:
+                text = f.read()
+            problems += option_default_problems(params, OPTIONS, text) or (
+                [] if OPTION_ROW.search(text) else ['%s: no option table row of a module parameter' % OPTIONS])
+        else:
+            problems.append('%s: missing; it holds the option table checked against %s' % (OPTIONS, PARAMS))
     for rel, text in guide_texts(root):
         problems += call_problems(cat, rel, text) + object_call_problems(cat, rel, text, held) + \
             install_problems(rel, text)
