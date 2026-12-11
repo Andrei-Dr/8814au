@@ -71,6 +71,29 @@ struct net_device_ops {
 				    struct net_device *sb_dev);
 };
 H
+# fn-has fixtures: the shape the Makefile's grace-period probe reads. A kernel
+# with the split RCU flavors declares synchronize_sched(); one with the
+# consolidated flavor (mainline 4.20, and RHEL 8.10's backport to its 4.18
+# headers) declares none, and names synchronize_sched() only in comments and
+# in the longer names of functions that remain.
+cat > "$tmp/linux/rcupdate-split.h" <<'H'
+void synchronize_rcu(void);
+void synchronize_sched(void);
+H
+cat > "$tmp/linux/rcupdate-inline.h" <<'H'
+static inline void synchronize_sched(void) { synchronize_rcu(); }
+void synchronize_rcu(void);
+H
+cat > "$tmp/linux/rcupdate-merged.h" <<'H'
+/*
+ * One flavor of RCU: synchronize_rcu() waits for what synchronize_sched()
+ * and synchronize_rcu_bh() used to wait for.
+ */
+void synchronize_rcu(void);
+void synchronize_rcu_expedited(void);
+void synchronize_sched_expedited_wait(void);	/* decoy: a longer name */
+void asynchronize_sched(void);			/* decoy: a longer name */
+H
 cp "$tmp/net/cfg80211.h" "$tmp/other/mac80211.h"
 
 c=$tmp/net/cfg80211.h d=$tmp/linux/netdevice.h
@@ -87,11 +110,29 @@ expect 0 "op-has: a header that does not exist keeps the fallback" op-has "$tmp/
 expect_error "op-has: a header with no known ops structure is an error" op-has "$tmp/other/mac80211.h" add_key link_id
 expect "" "op-has: ...and prints nothing on stdout, so no caller takes a value from it" op-has "$tmp/other/mac80211.h" add_key link_id
 
+u1=$tmp/linux/rcupdate-split.h u2=$tmp/linux/rcupdate-inline.h u3=$tmp/linux/rcupdate-merged.h
+expect 1 "fn-has: rcupdate.h declares synchronize_sched (split flavors)" fn-has "$u1" synchronize_sched 'synchronize_sched(void)'
+expect 1 "fn-has: a static inline declaration is a declaration" fn-has "$u2" synchronize_sched 'synchronize_sched(void)'
+expect 0 "fn-has: the consolidated header that dropped it answers 0" fn-has "$u3" synchronize_sched 'synchronize_sched(void)'
+expect 0 "fn-has: its name in a comment and in longer names does not declare it" fn-has "$u3" synchronize_sched 'synchronize_sched'
+expect 1 "fn-has: the same header still declares synchronize_rcu" fn-has "$u3" synchronize_rcu 'synchronize_rcu(void)'
+expect 0 "fn-has: a header that does not exist keeps the fallback" fn-has "$tmp/linux/none.h" synchronize_sched 'synchronize_sched(void)'
+
 # The Makefile calls the probe through rtw_kapi, which must stop the build on a failed probe
 # rather than define the macro from nothing. The definition is taken from the Makefile itself.
 mk=$(cd "$(dirname "$0")/../.." && pwd)/Makefile
 grep '^rtw_kapi =' "$mk" > "$tmp/def.mk"
 [ -s "$tmp/def.mk" ] || { echo "FAIL the Makefile has no rtw_kapi definition"; exit 1; }
+# The grace period of the transmit key hand-over is keyed on a macro read from
+# the target's rcupdate.h (core/rtw_xmit.c rtw_tx_key_sync): the Makefile must
+# probe the header, not decide from the kernel version.
+n=$((n + 1))
+if /usr/bin/grep -qF -- '-DRTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED=$(call rtw_kapi,fn-has $(srctree)/include/linux/rcupdate.h synchronize_sched' "$mk"; then
+	echo "ok   Makefile: RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED is probed from the target's rcupdate.h"
+else
+	echo "FAIL Makefile: RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED is not probed from the target's rcupdate.h with fn-has"
+	fail=$((fail + 1))
+fi
 expect_mk() { # expect_mk <want> <description> <probe args...>: what make prints for the macro value
 	want=$1 what=$2; shift 2
 	n=$((n + 1))
@@ -110,6 +151,8 @@ expect_mk() { # expect_mk <want> <description> <probe args...>: what make prints
 	fi
 }
 expect_mk "X=1" "Makefile: a probe that answers gives its answer" op-has "$c" add_key link_id
+expect_mk "X=1" "Makefile: the rcupdate probe through rtw_kapi says the declaration is there" fn-has "$u1" synchronize_sched void
+expect_mk "X=0" "Makefile: ...and 0 on the consolidated header" fn-has "$u3" synchronize_sched void
 expect_mk "X=0" "Makefile: a probe that finds nothing gives 0" op-has "$c" no_such_op wiphy
 expect_mk "" "Makefile: a failed probe stops the build" op-has "$tmp/other/mac80211.h" add_key link_id
 
