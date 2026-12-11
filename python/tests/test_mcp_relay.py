@@ -105,6 +105,10 @@ for line in sys.stdin:
         sys.stdout.flush()
 '''
 
+# A child like the one behind the live proof: a tools/call that answers at ~5.5 s (longer than the 5 s floor,
+# inside the grace of a small --timeout-ms), the rest answered at once.
+SLOW = HANGER.replace('time.sleep(30)', 'time.sleep(5.5)')
+
 
 def env_for(**extra):
     return dict(os.environ, PYTHONPATH=SRC, PYTHONDONTWRITEBYTECODE='1', **extra)
@@ -324,11 +328,12 @@ def test_the_replay_to_a_new_child_is_the_clients_initialize_once_and_its_answer
 
 
 def test_a_request_still_running_at_the_close_gets_the_error_after_the_grace(tmp_path):
-    """Client stdin closes while the child is still working: the brief's 5 s grace ends in a terminate, and
-    the abandoned request must still get its -32000 answer, not silence."""
+    """Client stdin closes while the child is still working: the grace (timeout_ms/1000 + 5 s, here 1000 ms
+    so 6 s) ends in a terminate, and the abandoned request must still get its -32000 answer, not silence."""
     script = tmp_path / 'hanger.py'
     script.write_text(HANGER)
-    r = Relay([sys.executable, str(script)])
+    r = Relay([sys.executable, str(script)],
+              argv=('--remote', 'user@radio.example', '--timeout-ms', '1000'))
     try:
         r.send(INIT)
         assert json.loads(r.line())['result'] == {'done': 0}
@@ -340,7 +345,28 @@ def test_a_request_still_running_at_the_close_gets_the_error_after_the_grace(tmp
         assert err['error']['code'] == -32000
         assert err['error']['message'] == 'the radio host connection ended; the request may or may not have run'
         assert err['error']['data'] == {'retryable': False}
-        assert 4.5 <= time.time() - t0 < 12  # terminated after the 5 s grace, not before
+        assert 5.5 <= time.time() - t0 < 12  # terminated after the 6 s grace of --timeout-ms 1000, not before
+    finally:
+        r.kill()
+
+
+def test_a_client_that_closes_at_once_still_gets_an_answer_the_server_gives_inside_its_timeout(tmp_path):
+    """The live-proof case: the op answers at ~5.5 s. A fixed 5 s close grace would terminate the child and
+    answer the request with -32000; the grace that follows the op's own timeout (1000 ms here, so 6 s) lets
+    the real answer through even though the client closed its stdin at once."""
+    script = tmp_path / 'slow.py'
+    script.write_text(SLOW)
+    r = Relay([sys.executable, str(script)],
+              argv=('--remote', 'user@radio.example', '--timeout-ms', '1000'))
+    try:
+        r.send(INIT)
+        r.send(call('rtl8814au_driver_identity', i=6))
+        t0 = time.time()
+        assert r.close(timeout=20) == 0
+        got = [json.loads(x) for x in r.p.stdout.read().splitlines()]
+        assert [x['id'] for x in got] == [0, 6]  # nothing lost, nothing turned into an error
+        assert got[1]['result'] == {'done': 6} and 'error' not in got[1]
+        assert time.time() - t0 < 12
     finally:
         r.kill()
 
@@ -404,6 +430,7 @@ def test_everything_the_child_answered_reaches_the_client_before_the_relay_exits
 
 @pytest.mark.parametrize('argv', [['mcp', '--remote-python', '/usr/bin/python3'],  # --remote-python alone
                                   ['mcp', '--remote'], ['mcp', '--remote', ''],
+                                  ['mcp', '--remote', '-oProxyCommand=touch /tmp/x'],  # ssh would eat it
                                   ['mcp', '--remote', 'user@radio.example', '--nope'],
                                   ['mcp', '--remote', 'user@radio.example', '--profile', 'nope'],
                                   ['mcp', '--remote', 'user@radio.example', '--timeout-ms', '0']])
@@ -419,3 +446,22 @@ def test_the_child_command_is_the_briefs_ssh_command_line_with_the_options_passe
         'user@radio.example', '/usr/bin/python3', '-m', 'rtl8814au', 'mcp',
         '--profile', 'full', '--timeout-ms', '40000']
     assert mcp_relay.DEFAULT_REMOTE_PYTHON == 'python3'
+
+
+def test_the_child_command_quotes_every_remote_word_so_the_remote_shell_passes_it_literally():
+    cmd = mcp_relay.child_command('user@radio.example', '/opt/my py/python3', 'core', 30000)
+    assert cmd[:9] == ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15',
+                       '-o', 'ServerAliveCountMax=4', 'user@radio.example']  # ssh parses the target itself
+    assert cmd[9] == "'/opt/my py/python3'"  # one word to the remote shell, spaces and all
+    assert cmd[10:] == ['-m', 'rtl8814au', 'mcp', '--profile', 'core', '--timeout-ms', '30000']  # plain: plain
+    quoted = mcp_relay.child_command('user@radio.example', "/bin/sh;rm -rf'/tmp", 'core', 30000)[9]
+    import shlex
+    assert shlex.split(quoted) == ["/bin/sh;rm -rf'/tmp"]  # shell characters, still one literal word
+
+
+def test_the_close_grace_follows_the_op_timeout_with_the_five_second_floor():
+    # the server bounds every op by timeout_ms, so a request in flight at the close can still be answered
+    # within timeout_ms/1000 + 5 s; 5 s (CLOSE_WAIT_SECONDS) is the floor when timeout_ms says less
+    assert mcp_relay.close_grace(30000) == 35
+    assert mcp_relay.close_grace(1000) == 6
+    assert mcp_relay.close_grace(0) == mcp_relay.CLOSE_WAIT_SECONDS
