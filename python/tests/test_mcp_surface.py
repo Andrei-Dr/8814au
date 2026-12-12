@@ -369,7 +369,7 @@ INTENTS = {
     'monitor.inject': 'send frames with my own radiotap transmit vector out of the monitor interface',
     'monitor.exchange': 'send a probe request and collect the frames that answer it, with when each was heard',
     'link.set_state': 'bring the interface down',
-    'iface.set_type': 'switch the interface to monitor mode',
+    'iface.set_type': 'change the type of wlan0 to monitor mode',
     'iface.set_monitor_flags': 'change which monitor flags are active on mon0',
     'iface.set_channel': 'tune the monitor interface to channel 36 at 80 MHz',
     'iface.add_monitor': 'create a new monitor vif on phy0',
