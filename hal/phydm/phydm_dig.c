@@ -577,9 +577,12 @@ void odm_write_dig(void *dm_void, u8 new_igi)
 
 	/*
 	 * A held gain stays (phydm_hold() writes it through
-	 * phydm_write_dig_reg()): every other writer of the gain comes through
+	 * phydm_write_dig_reg()): the gain control's writers come through
 	 * here, the scan on its way off and back to the operating channel
-	 * included, which does not ask phydm_pause_func().
+	 * included, which does not ask phydm_pause_func(). Not through here:
+	 * the BB table of a hardware init (the hold is written again behind
+	 * it), the receiver re-arm that ends a retune (it writes back what it
+	 * read), the MP mode and the legacy debug ioctl.
 	 */
 	if (dm->hold_ability & ODM_BB_DIG)
 		return;
