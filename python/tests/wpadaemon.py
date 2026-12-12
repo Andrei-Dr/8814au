@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""A fake wpa_supplicant / hostapd control interface for the tests: a unix datagram socket served by a thread.
+
+It speaks the wpa_ctrl protocol as the daemons do (ctrl_iface_unix.c): each datagram from a client is one command,
+the reply goes back to the client's own address, ATTACH makes the client a monitor that gets the unsolicited events
+("<N>TEXT") the test pushes. HANDLER maps a command to its reply text, or None for no reply (a daemon that hangs).
+"""
+import os
+import shutil
+import socket
+import tempfile
+import threading
+
+
+def short_dir():
+    """A private directory with a short path: sun_path holds 104 bytes on macOS (108 on Linux)."""
+    return tempfile.mkdtemp(prefix='wpad-', dir='/tmp')
+
+
+class Daemon(object):
+    def __init__(self, handler, ifname='wlan0'):
+        self.dir = short_dir()
+        self.path = os.path.join(self.dir, ifname)
+        self.handler = handler
+        self.received = []      # every command, in order
+        self.monitors = []      # the addresses of the attached clients
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self.sock.bind(self.path)
+        self._stop = False
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        self.sock.settimeout(0.05)
+        while not self._stop:
+            try:
+                data, addr = self.sock.recvfrom(65536)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            cmd = data.decode('utf-8', 'replace')
+            self.received.append(cmd)
+            if cmd == 'ATTACH':
+                self.monitors.append(addr)
+                reply = 'OK\n'
+            elif cmd == 'DETACH':
+                if addr in self.monitors:
+                    self.monitors.remove(addr)
+                reply = 'OK\n'
+            else:
+                reply = self.handler(cmd)
+            if reply is None:
+                continue
+            try:
+                self.sock.sendto(reply.encode('utf-8') if isinstance(reply, str) else reply, addr)
+            except OSError:
+                pass
+
+    def event(self, text, level=2):
+        """Send the unsolicited event TEXT to every attached client."""
+        for addr in list(self.monitors):
+            self.sock.sendto(('<%d>%s' % (level, text)).encode('utf-8'), addr)
+
+    def close(self):
+        self._stop = True
+        self._thread.join(1)
+        self.sock.close()
+        shutil.rmtree(self.dir, ignore_errors=True)
