@@ -23,7 +23,6 @@ The server answers one request at a time, in order.
 import hashlib
 import json
 import os
-import re
 import sys
 
 from . import __version__, export, meta, skill
@@ -92,9 +91,6 @@ class _Files(object):
         return [{'uri': uri, 'mimeType': MARKDOWN, 'text': data.decode('utf-8'), '_meta': e[3](data)}]
 
 
-SKILL_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
-
-
 class SkillSource(_Files):
     """A skill entry (ROOT: SKILL.md and manifest.json listing it and flat references/<name>.md, read under
     REFS_ROOT, ROOT by default): SKILL.md as rtl8814au://skill, references/<name>.md as
@@ -112,10 +108,10 @@ class SkillSource(_Files):
         for rel in sorted(files):
             if rel == 'SKILL.md':
                 continue
-            m = re.fullmatch(r'references/([^/]+)\.md', rel)
-            if not m or not SKILL_NAME.match(m.group(1)):
+            if not skill.is_skill_file(rel):
                 raise ValueError('skill manifest: %s is not SKILL.md or references/<name>.md' % rel)
-            entries.append(('rtl8814au://skill/references/' + m.group(1), m.group(1), os.path.join(refs_root, rel),
+            name = rel[len('references/'):-len('.md')]
+            entries.append(('rtl8814au://skill/references/' + name, name, os.path.join(refs_root, rel),
                             self._meta(files[rel])))
         _Files.__init__(self, entries)
 

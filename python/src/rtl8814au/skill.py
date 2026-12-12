@@ -5,6 +5,7 @@
 plugin_version maps the SDK's PEP 440 version to the semver the plugin manifests carry (plugin/.claude-plugin):
 X.Y.Z stays, X.Y.Z.devN is X.Y.Z-dev.N, X.Y.ZrcN is X.Y.Z-rc.N; any other form has no mapping and is refused.
 """
+import json
 import os
 import re
 
@@ -22,6 +23,73 @@ def skill_dir(name='rtl8814au'):
     if os.path.isfile(os.path.join(packaged, 'manifest.json')):
         return packaged
     return os.path.join(_CHECKOUT, 'skills', name)
+
+
+SKILL_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
+
+
+def is_skill_file(rel):
+    """Whether REL, a path a skill's manifest.json lists, is one a skill may hold: SKILL.md or a flat
+    references/<name>.md (never absolute, never a parent, never deeper)."""
+    if rel == 'SKILL.md':
+        return True
+    m = re.fullmatch(r'references/([^/]+)\.md', rel)
+    return bool(m and SKILL_NAME.match(m.group(1)))
+
+
+class Refused(Exception):
+    """An install that would overwrite, follow a link or write outside the skill: nothing was written."""
+
+
+def install(dest, source=None):
+    """Copy the skill at SOURCE (skill_dir() by default) into DEST/rtl8814au: exactly the files its manifest.json
+    lists, and manifest.json. Everything is checked before anything is written; an install whose files are all
+    there byte for byte writes nothing (other files beside them are left alone), and any listed file that differs
+    or is missing refuses the whole install, as does a link where it would write or compare. Returns
+    {installed, files, changed}; Refused names the path."""
+    source = skill_dir() if source is None else source
+    if not os.path.isdir(dest):
+        raise Refused('%s is not a directory' % dest)
+    with open(os.path.join(source, 'manifest.json'), 'rb') as f:
+        raw = f.read()
+    files = {}
+    for rel in sorted(json.loads(raw.decode('utf-8'))['files']):
+        if not is_skill_file(rel):
+            raise Refused('the skill manifest (%s) lists %s, which is not SKILL.md or references/<name>.md'
+                          % (os.path.join(source, 'manifest.json'), rel))
+        with open(os.path.join(source, rel), 'rb') as f:
+            files[rel] = f.read()
+    files['manifest.json'] = raw
+    target = os.path.join(dest, 'rtl8814au')
+    refs = os.path.join(target, 'references')
+    for d in (target, refs):
+        if os.path.islink(d):
+            raise Refused('%s is a symbolic link: the install never follows one' % d)
+    if os.path.lexists(target) and not os.path.isdir(target):
+        raise Refused('%s is not a directory' % target)
+    if os.path.isdir(target):
+        for rel in sorted(files):
+            p = os.path.join(target, rel)
+            if os.path.islink(p):
+                raise Refused('%s is a symbolic link: the install never follows one' % p)
+            if not os.path.lexists(p):
+                raise Refused('%s is missing from the installed skill: nothing written (remove %s to install '
+                              'afresh)' % (p, target))
+            data = None
+            if os.path.isfile(p):
+                with open(p, 'rb') as f:
+                    data = f.read()
+            if data != files[rel]:
+                raise Refused('%s differs from the skill this SDK carries: nothing overwritten (remove %s to '
+                              'install afresh)' % (p, target))
+        return {'installed': target, 'files': len(files), 'changed': False}
+    os.mkdir(target)
+    if any(rel.startswith('references/') for rel in files):
+        os.mkdir(refs)
+    for rel in sorted(files):
+        with open(os.path.join(target, rel), 'xb') as f:
+            f.write(files[rel])
+    return {'installed': target, 'files': len(files), 'changed': True}
 
 
 _PEP440 = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.dev(0|[1-9][0-9]*)|rc(0|[1-9][0-9]*))?')

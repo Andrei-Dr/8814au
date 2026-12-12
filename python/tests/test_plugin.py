@@ -144,7 +144,7 @@ def test_install_into_a_skills_directory_copies_exactly_the_listed_files(tmp_pat
     target = tmp_path / 'rtl8814au'
     assert rc == 0 and doc == {'installed': str(target), 'files': len(listed()), 'changed': True}
     got = tree(str(target))
-    assert sorted(got) == listed()
+    assert sorted(got) == sorted(listed())
     for rel in listed():
         with open(os.path.join(SKILL, rel), 'rb') as f:
             assert got[rel][0] == f.read(), rel
