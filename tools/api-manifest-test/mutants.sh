@@ -21,7 +21,7 @@ PYTHON=${PYTHON:-python3}
 fail=0 total=0
 
 mkdir -p "$tmp/tree/tools" || exit 2
-for d in core hal include os_dep platform api docs skills LICENSES; do
+for d in core hal include os_dep platform api docs skills plugin LICENSES; do
 	cp -R "$root/$d" "$tmp/tree/$d" || exit 2
 done
 cp "$root/Makefile" "$tmp/tree/" || exit 2
@@ -437,15 +437,25 @@ mutant "a monitor flag list that is not the kernel's" api/openrpc.json \
 	'MonitorFlag is not the vendored nl80211_mntr_flags'
 
 # C6 on the skill's generated references
-mutant "an ops reference is edited by hand" skills/rtl8814au/references/op-ops.md \
-	's/\n## ops\.list\n/\n## ops.list\n\nA hand note.\n/' \
-	'drift: skills/rtl8814au/references/op-ops.md differs from api/openrpc.json'
+mutant "an ops reference is edited by hand" skills/rtl8814au/references/op-manifest.md \
+	's/\n## manifest\.get\n/\n## manifest.get\n\nA hand note.\n/' \
+	'drift: skills/rtl8814au/references/op-manifest.md differs from api/openrpc.json'
 mutant "a catalog summary changes, the ops references not regenerated" api/openrpc.json \
 	's/"summary": "Every op of this catalog with/"summary": "Each op of this catalog with/' \
-	'drift: skills/rtl8814au/references/op-ops.md differs from api/openrpc.json'
+	'drift: skills/rtl8814au/references/op-ops.list.md differs from api/openrpc.json'
 mutant "the references index loses a line" skills/rtl8814au/references/index.md \
-	's/\n- \[op-ops\.md\][^\n]*//' \
+	's/\n- \[op-ops\.list\.md\][^\n]*//' \
 	'drift: skills/rtl8814au/references/index.md differs from api/openrpc.json'
+# C6 on the plugin's copy of the skills
+mutant "the plugin's copy of a skill file is edited by hand" plugin/skills/rtl8814au/references/ownership.md \
+	's/\z/\nA hand note.\n/' \
+	'drift: plugin/skills/rtl8814au/references/ownership.md differs'
+mutant "a skill file changes, the plugin's copy not regenerated" skills/rtl8814au/references/ownership.md \
+	's/\z/\nA hand note.\n/' \
+	'drift: plugin/skills/rtl8814au/references/ownership.md differs'
+mutant_new "a file in the plugin's skills that no skill holds" plugin/skills/rtl8814au/references/op-gone.md 'gone
+' \
+	'drift: plugin/skills/rtl8814au/references/op-gone.md is not a file of skills/'
 mutant "AGENTS.md's rules block is edited by hand" AGENTS.md \
 	's/^(1\. Discover first)/$1 and last/m' \
 	'drift: AGENTS.md'
@@ -566,18 +576,18 @@ mutant_new "a file in the skill the manifest cannot list" skills/rtl8814au/notes
 	'docs: skills/rtl8814au/notes.txt: the skill holds only SKILL.md, references/<name>.md and manifest.json'
 
 # C12, C13: the skill's structure, read from disk
-mutant "a reference grows over 200 lines" skills/rtl8814au/references/op-ops.md \
+mutant "a reference grows over 200 lines" skills/rtl8814au/references/op-manifest.md \
 	's/\z/"More.\n" x 200/e' \
-	'C12: skills/rtl8814au/references/op-ops.md: '
-mutant "an op heads a second ops file" skills/rtl8814au/references/op-ops.md \
+	'C12: skills/rtl8814au/references/op-manifest.md: '
+mutant "an op heads a second ops file" skills/rtl8814au/references/op-manifest.md \
 	's/\z/\n## iface.info\n/' \
 	'C13: iface.info: heads 2 files'
-mutant "an op heads no ops file" skills/rtl8814au/references/op-ops.md \
-	's/\n## ops\.list\n/\n## The list\n/' \
-	'C13: ops.list: no op-*.md reference heads it'
-mutant "an ops heading names no op" skills/rtl8814au/references/op-ops.md \
-	's/\n## ops\.list\n/\n## ops.list\n\n## ops.lst\n/' \
-	'C13: skills/rtl8814au/references/op-ops.md: heading ops.lst is no op of api/openrpc.json'
+mutant "an op heads no ops file" skills/rtl8814au/references/op-manifest.md \
+	's/\n## manifest\.get\n/\n## The manifest\n/' \
+	'C13: manifest.get: no op-*.md reference heads it'
+mutant "an ops heading names no op" skills/rtl8814au/references/op-manifest.md \
+	's/\n## manifest\.get\n/\n## manifest.get\n\n## manifest.gt\n/' \
+	'C13: skills/rtl8814au/references/op-manifest.md: heading manifest.gt is no op of api/openrpc.json'
 mutant "a sentence of the old agent docs leaves the skill" skills/rtl8814au/references/capturing-frames.md \
 	's/ So a short sample can be told apart from a lossy one\.//' \
 	'C19: docs/sdk/monitor.md:81: lost'

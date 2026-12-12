@@ -1,0 +1,78 @@
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
+<!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
+# Event
+
+The `Event` schema of the catalog.
+
+Parent skill: rtl8814au
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "absent": {
+      "description": "The sorted names of the data fields of this kind the kernel did not send; a flag is never absent (absent reads false).",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "cmd": {
+      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...).",
+      "type": "string"
+    },
+    "data": {
+      "$ref": "#/components/schemas/EventData"
+    },
+    "emitted_by": {
+      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none",
+      "enum": [
+        "driver",
+        "kernel"
+      ]
+    },
+    "ifindex": {
+      "description": "The interface index the message carried, null when it carried none.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "ifname": {
+      "description": "The name of that interface in the adapter's interface set as read when the watch opened, null when the ifindex was not in it.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "kind": {
+      "$ref": "#/components/schemas/EventKind"
+    },
+    "t_ms": {
+      "description": "Milliseconds from the opening of the subscription to reading this message.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "wiphy": {
+      "description": "The wiphy the message carried, null when it carried none (the station and channel-switch messages send only an ifindex).",
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "kind",
+    "t_ms",
+    "wiphy",
+    "ifindex",
+    "ifname",
+    "cmd",
+    "emitted_by",
+    "data",
+    "absent"
+  ],
+  "type": "object"
+}
+```

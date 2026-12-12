@@ -24,7 +24,8 @@
 #   C9  the SDK's core imports the standard library and pyroute2 only, pyroute2
 #       from its three socket modules, and no adapter under ext/ is an @op
 #       (tools/api-manifest/imports.py, policy tools/api-manifest/imports.json)
-#   C6  tools/api-manifest/docs.py --check: docs/API.md, the generated blocks
+#   C6  tools/api-manifest/docs.py --check: plugin/skills is the copy of skills/,
+#       file for file, and plugin/ holds no symbolic link; docs/API.md, the generated blocks
 #       (the op and error tables of the skill's references, AGENTS.md's rules
 #       block), the copies of tools/api-manifest/entries.json (the surfaces
 #       table in both SKILL.md, AGENTS.md and README.md, the rules of each) and the skill's generated references (skills/

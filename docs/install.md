@@ -169,8 +169,8 @@ KVM guests on mainline 6.18 and 7.3, and on x86 bare metal with Ubuntu 24.04's 6
 The Python SDK (see `python/README.md`) ships an MCP server and a skill for coding agents. Both need the SDK
 installed on the host that has the adapter, with the `rtl8814au` console script on the agent host's `PATH`. The
 `plugin/` directory of this repository packages them for agent hosts: its `.mcp.json` starts `rtl8814au mcp`, and
-its `skills/` are this repository's two skills (`skills/rtl8814au`, the SDK skill, and `skills/rtl8814au-mcp`, the
-MCP entry).
+its `skills/` holds a copy of this repository's two skills (`skills/rtl8814au`, the SDK skill, and
+`skills/rtl8814au-mcp`, the MCP entry), file for file, so a host that copies the plugin gets them whole.
 
 - **Claude Code**: add this repository's `plugin/` directory as a plugin marketplace (`/plugin marketplace add
   <checkout>/plugin`), then install the `rtl8814au` plugin from it.

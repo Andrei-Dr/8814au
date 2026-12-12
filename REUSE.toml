@@ -40,9 +40,12 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
 SPDX-License-Identifier = "MIT"
 
-# The agent-host plugin's manifests are JSON (its skills are links to skills/, licensed there).
+# The agent-host plugin's manifests are JSON; its skills are the generated copy of skills/ (tools/api-manifest/docs.py),
+# whose SKILL.md and manifest.json cannot carry a header there either.
 [[annotations]]
-path = ["plugin/.mcp.json", "plugin/.claude-plugin/*.json"]
+path = ["plugin/.mcp.json", "plugin/.claude-plugin/*.json", "plugin/skills/rtl8814au/SKILL.md",
+        "plugin/skills/rtl8814au/manifest.json", "plugin/skills/rtl8814au-mcp/SKILL.md",
+        "plugin/skills/rtl8814au-mcp/manifest.json"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
 SPDX-License-Identifier = "MIT"

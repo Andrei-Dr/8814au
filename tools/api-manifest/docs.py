@@ -8,10 +8,12 @@ tools/api-manifest/entries.json (standard library only).
   docs.py --write [--root DIR]   write docs/API.md, every generated block, the generated files of
                                  skills/rtl8814au/references (op-*.md, schema-*.md, index.md),
                                  both manifest.json and the copies of entries.json; delete an op-*.md or schema-*.md that
-                                 the catalog no longer makes
+                                 the catalog no longer makes; then plugin/skills, the plugin's copy of both
+                                 entries (a link or a file there that is none of theirs is deleted)
   docs.py --check [--root DIR]   exit 1 and name each generated text that differs from
                                  what the catalog makes now, and each op-*.md or schema-*.md
-                                 that it does not make (rule C6)
+                                 that it does not make (rule C6); the same for plugin/skills, and for a
+                                 symbolic link anywhere in plugin/
 
 The skill's references are flat, references/<name>.md (REF_NAME), at most CAP lines each. The
 ops of a namespace share one file, op-<namespace>.md, when it fits; else each op has its own,
@@ -82,6 +84,10 @@ MCP_SKILL = SKILL + '-mcp'
 MCP_DIR = 'skills/%s' % MCP_SKILL
 MCP_SKILL_MD = MCP_DIR + '/SKILL.md'
 MCP_MANIFEST = MCP_DIR + '/' + MANIFEST_NAME
+# The agent-host plugin (plugin/): its skills/ is a copy of both entries, file for file. A host installs a plugin by
+# copying its directory, so it holds files, never links.
+PLUGIN = 'plugin'
+PLUGIN_SKILLS = PLUGIN + '/skills'
 # The references of the SDK alone (the library and the CLI): the MCP entry never lists or serves them, and index.md,
 # which both entries share, does not link them (the SDK's SKILL.md names them).
 SDK_ONLY = ('install', 'cli', 'object-api', 'llm-harness', 'mcp')
@@ -1420,6 +1426,52 @@ def strays(root, outs):
     return [rel for rel, _ in reference_files(root) if generated(rel) and rel not in made]
 
 
+def plugin_outputs(root, outs, gone=()):
+    """[(rel, text)] of plugin/skills: every file of both entries (skills/rtl8814au, skills/rtl8814au-mcp) under
+    the same path inside it, as OUTS make it, else as the tree holds it (GONE, the strays --write deletes, aside;
+    dot files ignored). None in a tree without plugin/ (an sdist, a scratch tree of the rules' tests)."""
+    if not os.path.isdir(os.path.join(root, PLUGIN)):
+        return []
+    made, out = dict(outs), {}
+    for entry in (SKILL_DIR, MCP_DIR):
+        for d, dirs, names in os.walk(os.path.join(root, entry)):
+            dirs[:] = sorted(x for x in dirs if not x.startswith('.'))
+            for f in sorted(names):
+                rel = os.path.relpath(os.path.join(d, f), root).replace(os.sep, '/')
+                if f.startswith('.') or rel in gone or rel in made:
+                    continue
+                with open(os.path.join(d, f), encoding='utf-8', newline='') as fh:
+                    out[rel] = fh.read()
+        out.update((rel, text) for rel, text in outs if rel.startswith(entry + '/'))
+    return [(PLUGIN + '/' + rel, out[rel]) for rel in sorted(out)]
+
+
+def plugin_strays(root, copy):
+    """What plugin/ holds that it must not, sorted: a symbolic link anywhere in it (also where a copied file
+    belongs: a write would go through it into what it points at), and a file under plugin/skills that COPY
+    (plugin_outputs) does not make (dot files ignored)."""
+    made, out = set(rel for rel, _ in copy), []
+    for d, dirs, names in os.walk(os.path.join(root, PLUGIN)):
+        for n in dirs + names:
+            p = os.path.join(d, n)
+            rel = os.path.relpath(p, root).replace(os.sep, '/')
+            if os.path.islink(p):
+                out.append(rel)
+            elif n in names and rel.startswith(PLUGIN_SKILLS + '/') and rel not in made and not n.startswith('.'):
+                out.append(rel)
+    return sorted(out)
+
+
+def _remove_plugin_stray(root, rel):
+    """Delete REL (a file or a link, never what a link points at) and each directory under plugin/skills that
+    this empties."""
+    os.remove(os.path.join(root, rel))
+    d = os.path.dirname(rel)
+    while d.startswith(PLUGIN_SKILLS + '/') and not os.listdir(os.path.join(root, d)):
+        os.rmdir(os.path.join(root, d))
+        d = os.path.dirname(d)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     g = ap.add_mutually_exclusive_group(required=True)
@@ -1430,6 +1482,9 @@ def main(argv=None):
     root = os.path.abspath(a.root)
     try:
         outs, problems = outputs(root)
+        gone = strays(root, outs)
+        copy = plugin_outputs(root, outs, gone)
+        plugin_gone = plugin_strays(root, copy)
     except (OSError, ValueError, DocsError) as e:
         print('api-docs: %s' % e)
         return 1
@@ -1437,12 +1492,26 @@ def main(argv=None):
     for p in problems:
         print('docs: %s' % p)
         bad = 1
-    for rel in strays(root, outs):
+    for rel in gone:
         if a.write:
             os.remove(os.path.join(root, rel))
             continue
         print('drift: %s is not generated from %s; run tools/api-manifest/docs.py --write' % (rel, CATALOG))
         bad = 1
+    for rel in plugin_gone:
+        link = os.path.islink(os.path.join(root, rel))
+        if link and not rel.startswith(PLUGIN_SKILLS + '/'):
+            # not a place this generator writes: never deleted for the author
+            print('docs: %s is a symbolic link; the plugin holds files (a host installs it by copying)' % rel)
+            bad = 1
+        elif a.write:
+            _remove_plugin_stray(root, rel)
+        else:
+            print('drift: %s is %s; run tools/api-manifest/docs.py --write' % (
+                rel, 'a symbolic link; the plugin holds files (a host installs it by copying)' if link
+                else 'not a file of skills/, which %s copies' % PLUGIN_SKILLS))
+            bad = 1
+    outs = outs + copy
     for rel, text in outs:
         path = os.path.join(root, rel)
         if a.write:
