@@ -6,7 +6,7 @@
 # and the newest, with pyroute2's 0.9 floor and its newest".
 #
 #   make venv           create the four venvs with uv: 3.11 + PR_FLOOR, 3.12 +
-#                       PR_NEW, PY_NEW + PR_FLOOR, PY_NEW + PR_NEW (plus pytest)
+#                       PR_NEW, PY_NEW + PR_FLOOR, PY_NEW + PR_NEW (plus pytest, scapy, dpkt)
 #   make check          the unit tests in every venv, with the C capture helper
 #                       in use (it is compiled into the tree first: cc and
 #                       Python.h; a test of the helper that would skip fails),
@@ -49,7 +49,7 @@ check-tree: helper
 			echo "python check: FAILED: venv $$v missing (make venv)"; exit 1; \
 		fi; \
 		echo "== $$v: $$($(CURDIR)/$$v/bin/python -c 'import sys, pyroute2; print(sys.version.split()[0], "pyroute2", pyroute2.__version__)')"; \
-		(cd "$(TREE)/python" && PYTHONDONTWRITEBYTECODE=1 RTL8814AU_REQUIRE_C=1 "$(CURDIR)/$$v/bin/python" -m pytest -q -p no:cacheprovider tests); \
+		(cd "$(TREE)/python" && PYTHONDONTWRITEBYTECODE=1 RTL8814AU_REQUIRE_C=1 RTL8814AU_REQUIRE_EXT=1 "$(CURDIR)/$$v/bin/python" -m pytest -q -p no:cacheprovider tests); \
 		echo "== $$v: the capture tests on the pure-Python path"; \
 		(cd "$(TREE)/python" && PYTHONDONTWRITEBYTECODE=1 RTL8814AU_FORCE_PY=1 "$(CURDIR)/$$v/bin/python" -m pytest -q -p no:cacheprovider tests/capture); \
 	done; echo "python check: $(words $(VENVS)) of $(words $(VENVS)) venvs passed"
@@ -63,10 +63,10 @@ check-install:
 
 venv:
 	uv python install $(PY_OLD) $(PY_MID) $(PY_NEW)
-	uv venv -q --allow-existing -p $(PY_OLD) .venv-311 && VIRTUAL_ENV=.venv-311 uv pip install -q pyroute2==$(PR_FLOOR) pytest
-	uv venv -q --allow-existing -p $(PY_MID) .venv-312 && VIRTUAL_ENV=.venv-312 uv pip install -q pyroute2==$(PR_NEW) pytest
-	uv venv -q --allow-existing -p $(PY_NEW) .venv-new && VIRTUAL_ENV=.venv-new uv pip install -q pyroute2==$(PR_FLOOR) pytest
-	uv venv -q --allow-existing -p $(PY_NEW) .venv-newn && VIRTUAL_ENV=.venv-newn uv pip install -q pyroute2==$(PR_NEW) pytest
+	uv venv -q --allow-existing -p $(PY_OLD) .venv-311 && VIRTUAL_ENV=.venv-311 uv pip install -q pyroute2==$(PR_FLOOR) pytest scapy dpkt
+	uv venv -q --allow-existing -p $(PY_MID) .venv-312 && VIRTUAL_ENV=.venv-312 uv pip install -q pyroute2==$(PR_NEW) pytest scapy dpkt
+	uv venv -q --allow-existing -p $(PY_NEW) .venv-new && VIRTUAL_ENV=.venv-new uv pip install -q pyroute2==$(PR_FLOOR) pytest scapy dpkt
+	uv venv -q --allow-existing -p $(PY_NEW) .venv-newn && VIRTUAL_ENV=.venv-newn uv pip install -q pyroute2==$(PR_NEW) pytest scapy dpkt
 	uv venv -q --allow-existing -p $(PY_OLD) .venv-dev && VIRTUAL_ENV=.venv-dev uv pip install -q 'reuse[charset-normalizer]'
 
 clean:
