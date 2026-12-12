@@ -838,3 +838,10 @@ def with_live_gauges(w):
     planned driver gauges), so a write is read back."""
     w['live_gauges'] = True
     return w
+
+
+def with_connection(w):
+    """W with its wpa_supplicant connected, through a network sta.connect added (owed: wpa_ctrl)."""
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = wpamodel.Supplicant(connected={
+        'ssid': wpamodel.NETWORK, 'key_mgmt': 'WPA-PSK', 'psk': wpamodel.PASSPHRASE, 'id_str': 'rtl8814au'})
+    return w

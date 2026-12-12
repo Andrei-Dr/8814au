@@ -6,6 +6,7 @@ The cases that reach the daemon need a wpa_supplicant on the interface (/run/wpa
 skip with the reason. No passphrase here is real: the dry run's is made up, and it must not appear in the answer.
 """
 import json
+import os
 
 from .sta_status import need_supplicant
 
@@ -38,6 +39,28 @@ def case_a_dry_run_redacts_the_passphrase_and_changes_nothing(ctx):
     after = ctx.result('sta.status', {'ifname': ifname})
     ctx.expect((after['wpa_state'], after['network_id']) == (before['wpa_state'], before['network_id']),
                'a dry run changed the station: %s -> %s' % (before, after))
+
+
+# the live join runs only on a rig that names a test network here (the passphrase never reaches a row)
+ENV_SSID, ENV_SECURITY, ENV_PASSPHRASE = 'RTL8814AU_CONF_SSID', 'RTL8814AU_CONF_SECURITY', 'RTL8814AU_CONF_PASSPHRASE'
+
+
+def case_join_the_test_network_then_disconnect_leaving_nothing(ctx):
+    ctx.need_admin()
+    ssid = os.environ.get(ENV_SSID)
+    ctx.require(ssid, 'no test network: set %s, %s (default wpa2-psk) and %s' % (ENV_SSID, ENV_SECURITY,
+                                                                                 ENV_PASSPHRASE))
+    ifname, _ = need_supplicant(ctx)
+    args = {'ifname': ifname, 'ssid': ssid, 'security': os.environ.get(ENV_SECURITY, 'wpa2-psk')}
+    if os.environ.get(ENV_PASSPHRASE):
+        args['passphrase'] = os.environ[ENV_PASSPHRASE]
+    ctx.defer(lambda: ctx.ok('sta.disconnect', {'ifname': ifname}, allow=['disruptive']))
+    r = ctx.ok(OP, args, allow=['disruptive'], timeout_ms=60000)['result']
+    ctx.expect((r['wpa_state'], r['ssid'], r['ours']) == ('COMPLETED', ssid, True),
+               'joined, yet the station reads wpa_state %s, the test network %s, ours %s'
+               % (r['wpa_state'], 'yes' if r['ssid'] == ssid else 'no', r['ours']))
+    out = ctx.ok('sta.disconnect', {'ifname': ifname}, allow=['disruptive'])['result']
+    ctx.expect(out['wpa_state'] != 'COMPLETED' and not out['ours'], 'still connected after sta.disconnect: %s' % out)
 
 
 def case_missing_interface(ctx):

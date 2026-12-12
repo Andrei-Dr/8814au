@@ -248,6 +248,8 @@ def recipes():
         ('sta.connect', 'the network refuses the passphrase', lone(),
          {'ifname': IF, 'ssid': wpamodel.NETWORK, 'security': 'wpa2-psk', 'passphrase': 'not the passphrase'},
          ('disruptive',), 'invalid_argument'),
+        ('sta.disconnect', 'leave the network sta.connect joined', associated(lone()), {'ifname': IF},
+         ('disruptive',), OK),
     ]
     if ch['disabled'] is not None:
         at = [r[1] for r in out].index('a width wider than the band offers') + 1

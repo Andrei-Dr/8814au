@@ -73,7 +73,7 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
             ('sta.connect', CONNECT, F.world()),
-            ('sta.disconnect', {'ifname': 'wlan0'}, F.world())]
+            ('sta.disconnect', {'ifname': 'wlan0'}, F.with_connection(F.world()))]
     seen = set()
     for op, args, w in runs:
         env = ops.Caller(M, ops.REGISTRY, F.FakeTransport(w)).call(op, args, allow=['disruptive', 'persistent'])
@@ -99,7 +99,7 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
             ('sta.connect', CONNECT, F.world()),
-            ('sta.disconnect', {'ifname': 'wlan0'}, F.world())]
+            ('sta.disconnect', {'ifname': 'wlan0'}, F.with_connection(F.world()))]
     for op, args, w in runs:
         t = F.FakeTransport(w)
         assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive', 'persistent'])['ok'] is True, op
@@ -158,7 +158,7 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
         ('reg.set', {'alpha2': 'DE'}, F.world()),
         ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
         ('sta.connect', CONNECT, F.world()),
-        ('sta.disconnect', {'ifname': 'wlan0'}, F.world())]
+        ('sta.disconnect', {'ifname': 'wlan0'}, F.with_connection(F.world()))]
     assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
     for op, args, w in runs:
         t = F.FakeTransport(w)

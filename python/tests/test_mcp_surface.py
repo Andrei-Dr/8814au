@@ -31,8 +31,8 @@ CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601a
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '6dcffd089d5eb0d70eba5bfaaf09d5515f2ec1533b1f10cc811429b4432b787c'
-OPENAI_SHA256 = '88a2eefc165d02c48abefc0de738dbe5653902b077e390f4882e3a59c7aab5c9'
+ANTHROPIC_SHA256 = '2c54dd6946ed2f6d852bf29c2edee54e6f0e97e47657a85b310092df5271489b'
+OPENAI_SHA256 = '6453df9aaaf89091a085a8dc5151b4054d35fb39e0b4ba9624683d967e8e212a'
 
 
 class Stub(object):
@@ -375,7 +375,7 @@ INTENTS = {
     'reg.get': 'which country regulatory domain is in force',
     'reg.set': 'change the regulatory country to DE',
     'params.set': 'write a new value to a module parameter at runtime',
-    'sta.status': 'is the station associated to a wifi network, what does wpa_supplicant say',
+    'sta.status': 'what is the wpa_state of the station, its bssid and ssid',
     'ap.status': 'which clients are associated to the access point hostapd runs',
     'sta.connect': 'join the wifi network example-net with its wpa2 passphrase',
     'sta.disconnect': 'disconnect the station from its wifi network',

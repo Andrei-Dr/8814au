@@ -148,6 +148,10 @@ Its `result`:
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
+    "sta.disconnect": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
     "sta.status": {
       "may_run": true,
       "reason": null

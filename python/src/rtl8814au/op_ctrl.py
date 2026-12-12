@@ -299,6 +299,30 @@ def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=N
         conn.close()
 
 
+# the states of a station that is not connected and not trying to: DISCONNECT has nothing to stop
+IDLE = ('DISCONNECTED', 'INACTIVE', 'INTERFACE_DISABLED')
+
+
+@op('sta.disconnect')
+def sta_disconnect(ctx, ifname, ctrl_dir=SUPPLICANT_DIR):
+    conn = connect(ctx, ifname, ctrl_dir, supplicant_hint(ifname, ctrl_dir))
+    try:
+        before = station(ctx, conn, ifname)
+        ours = _ours(ctx, conn)
+        busy = before['wpa_state'] not in IDLE
+        if not busy and not ours:
+            return Result(before, changed=False, previous=_previous(before))
+        if busy:
+            _send(ctx, conn, 'DISCONNECT')
+        for nid in ours:
+            _send(ctx, conn, 'REMOVE_NETWORK %d' % nid)
+        if ctx.dry_run:
+            return Result(None, changed=True, previous=_previous(before))
+        return Result(station(ctx, conn, ifname, GRACE_S), changed=True, previous=_previous(before))
+    finally:
+        conn.close()
+
+
 HOSTAPD_DIR = '/run/hostapd'
 # more stations than an AP can hold (an AID is at most 2007): a station list this long is a daemon that loops
 MAX_CLIENTS = 2008

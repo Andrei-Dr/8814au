@@ -41,8 +41,8 @@
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T01:41:40Z",
-      "version": "06912b3e697c4e8f"
+      "updated_at": "2026-12-12T01:43:35Z",
+      "version": "c652b27cee951e3e"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -85,8 +85,8 @@
       "version": "1f6506791b40fced"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-12T01:41:40Z",
-      "version": "4dc58c897204bf42"
+      "updated_at": "2026-12-12T01:43:35Z",
+      "version": "03b93f7a32cee0d7"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -168,13 +168,21 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "3d494a7b13ecb736"
     },
-    "references/op-sta.md": {
-      "updated_at": "2026-12-12T01:41:40Z",
-      "version": "72e5b8b6ecc882b0"
+    "references/op-sta.connect.md": {
+      "updated_at": "2026-12-12T01:43:35Z",
+      "version": "395328858852fdda"
+    },
+    "references/op-sta.disconnect.md": {
+      "updated_at": "2026-12-12T01:43:35Z",
+      "version": "ba2a93c406afa4ef"
+    },
+    "references/op-sta.status.md": {
+      "updated_at": "2026-12-12T01:43:35Z",
+      "version": "106ea63165e07a51"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-12T01:41:40Z",
-      "version": "1a5c437fda232293"
+      "updated_at": "2026-12-12T01:43:35Z",
+      "version": "bbc15845b8b3ba58"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -446,5 +454,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "d979246377118ef6"
+  "version": "4257ab2ce4141be8"
 }
