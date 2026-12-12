@@ -22,7 +22,7 @@ def valid(env):
 
 def test_manifest_versions_by_default():
     r = valid(call('manifest.get'))
-    assert r == {'rtw_api': M.rtw_api, 'major': 1, 'minor': 0, 'catalog': M.catalog['info']['version'],
+    assert r == {'rtw_api': M.rtw_api, 'major': 1, 'minor': 1, 'catalog': M.catalog['info']['version'],
                  'package': __import__('rtl8814au').__version__}
 
 
