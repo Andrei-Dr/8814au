@@ -77,6 +77,15 @@ class Transport(object):
         cannot start or the kernel reports an error."""
         raise NotImplementedError
 
+    def capture(self, ifname, path, format, snaplen, duration_ms, max_frames, max_bytes, info=None):
+        """Frames heard on monitor IFNAME into the new file PATH (a file is never overwritten), written unparsed
+        from a packet socket's ring by the capture engine until DURATION_MS, MAX_FRAMES or MAX_BYTES is reached
+        (at least one given), each frame cut to SNAPLEN bytes when given; INFO (a dict of text to text) is what a
+        pcapng file's interface block says about the module that captured. Its CaptureFile (.to_json() is the
+        catalog's). A CaptureError when the capture cannot start, the kernel reports an error, or the file cannot
+        be written; a capture that cannot start leaves no file."""
+        raise NotImplementedError
+
     def inject(self, ifname, buffers, count, interval_ms, deadline):
         """Send the bytes of each complete BUFFER (radiotap header + frame) out of monitor IFNAME, COUNT times
         over the whole list, INTERVAL_MS apart (0: as fast as the kernel accepts), stopping without error once

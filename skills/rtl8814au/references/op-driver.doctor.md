@@ -110,7 +110,7 @@ Its `result`:
     },
     "monitor.capture": {
       "may_run": false,
-      "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent"
+      "reason": "this process lacks CAP_NET_RAW"
     },
     "monitor.inject": {
       "may_run": false,

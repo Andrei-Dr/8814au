@@ -48,7 +48,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
 | `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
 | `monitor.inject` | `Monitor.inject` | transmit | CAP_NET_RAW | no | 1.0 | Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted. |
-| `monitor.capture` | pending | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
+| `monitor.capture` | `Monitor.capture` | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
 | `link.set_state` | `Interface.link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
 | `iface.set_type` | `Interface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
 | `iface.set_monitor_flags` | `Interface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it). |
@@ -235,7 +235,7 @@ Its `result`:
     },
     "monitor.capture": {
       "may_run": false,
-      "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent"
+      "reason": "this process lacks CAP_NET_RAW"
     },
     "monitor.inject": {
       "may_run": false,
@@ -417,7 +417,7 @@ Its `result`:
       "available": false,
       "name": "monitor.capture",
       "privilege": "CAP_NET_RAW",
-      "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent",
+      "reason": "this process lacks CAP_NET_RAW",
       "safety": "read",
       "summary": "Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block."
     },
@@ -1261,7 +1261,9 @@ Capture frames from a monitor interface into a new pcap or pcapng file until a b
 | Idempotent | no |
 | Since | 1.0 |
 | Conformance case | `monitor_capture` |
-| Python, Tool | none yet: the op is pending in this build (api/pending.json) |
+| Python | `Monitor(ifname).capture(path, *, format='pcapng', snaplen=None, duration_ms=None, max_frames=None, max_bytes=None, dry_run=False, timeout_ms=None)` |
+| Python, client | `client().monitor.capture(ifname, path, *, format='pcapng', snaplen=None, duration_ms=None, max_frames=None, max_bytes=None, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_monitor_capture`; options: dry_run, timeout_ms |
 | Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}` |
 | Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
@@ -1289,13 +1291,13 @@ Give at least one of `duration_ms`, `max_frames`, `max_bytes`.
 
 Result `file`: [CaptureFile](#capturefile)
 
-Example: on a station interface: refused, nothing sent
+Example: on a station interface
 
-Written by hand while monitor.capture is pending (api/pending.json): it states no adapter value; generated once the op lands.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
 
-Op `monitor.capture`, args `{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}`.
+Op `monitor.capture`, args `{"duration_ms": 10000, "ifname": "wlan0", "path": "/var/tmp/capture.pcapng"}`.
 
-CLI: `python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}'`
+CLI: `python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan0", "path": "/var/tmp/capture.pcapng"}'`
 
 Refused, nothing sent; the error envelope (abridged):
 
@@ -1303,20 +1305,20 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "error": {
     "code": "wrong_state",
-    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan1\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
   },
   "ok": false,
   "op": "monitor.capture"
 }
 ```
 
-Example: a monitor interface whose link is down: refused, nothing sent
+Example: a monitor interface whose link is down
 
-Written by hand while monitor.capture is pending (api/pending.json): it states no adapter value; generated once the op lands.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
 
-Op `monitor.capture`, args `{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}`.
+Op `monitor.capture`, args `{"duration_ms": 10000, "ifname": "wlan0", "path": "/var/tmp/capture.pcapng"}`.
 
-CLI: `python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan1", "path": "/var/tmp/wlan1.pcapng"}'`
+CLI: `python -m rtl8814au monitor.capture --args '{"duration_ms": 10000, "ifname": "wlan0", "path": "/var/tmp/capture.pcapng"}'`
 
 Refused, nothing sent; the error envelope (abridged):
 
@@ -1324,7 +1326,7 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "error": {
     "code": "wrong_state",
-    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan1\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
   },
   "ok": false,
   "op": "monitor.capture"

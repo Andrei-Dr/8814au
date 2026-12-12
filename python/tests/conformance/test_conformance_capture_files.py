@@ -8,6 +8,7 @@ import struct
 import unittest
 import zlib
 
+from rtl8814au import __version__ as SDK_VERSION
 from rtl8814au.conformance.cases import monitor_capture as cases
 from rtl8814au.conformance.cases.monitor_capture import read_pcap, read_pcapng
 from rtl8814au.conformance.check import Ctx, Fail, Skip
@@ -156,7 +157,7 @@ def files(frames=None, **kw):
                               else pcapng(frames=frames, **kw))
 
 
-GOOD_NG = dict(userappl='rtl8814au 1.0.0 (python, pure)', desc='8814au rtw_api 1.0+abc srcversion XYZ')
+GOOD_NG = dict(userappl='rtl8814au %s (python, pure)' % SDK_VERSION, desc='8814au rtw_api 1.0+abc srcversion XYZ')
 
 
 class Cases(unittest.TestCase):
@@ -186,7 +187,7 @@ class Cases(unittest.TestCase):
     def test_pcapng_time_resolution_and_stamp(self):
         with self.assertRaisesRegex(Fail, r'if_tsresol \[6\]'):
             run(cases.case_pcapng_file_reads_back, ctx(files(tsresol=6, **GOOD_NG)))
-        with self.assertRaisesRegex(Fail, "shb_userappl 'other 1.0.0', SDK '1.0.0'"):
+        with self.assertRaisesRegex(Fail, "shb_userappl 'other 1.0.0', SDK %r" % SDK_VERSION):
             run(cases.case_pcapng_names_the_sdk_and_the_module,
                 ctx(files(userappl='other 1.0.0', desc=GOOD_NG['desc'])))
         with self.assertRaisesRegex(Fail, "lacks the srcversion 'XYZ'"):

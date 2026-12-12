@@ -198,10 +198,11 @@ def case_pcapng_file_reads_back(ctx):
 
 
 def case_pcapng_names_the_sdk_and_the_module(ctx):
-    """The section header's shb_userappl starts "rtl8814au <SDK version> ", and the interface block's
-    if_description carries the rtw_api and srcversion driver.identity reports."""
+    """The section header's shb_userappl starts "rtl8814au <SDK version> " (the package names itself as the
+    writing application; that version is the package's own, not the envelope's API id), and the interface
+    block's if_description carries the rtw_api and srcversion driver.identity reports."""
+    from ... import __version__ as sdk
     env, r, f, _ = _capture(ctx, 'pcapng')
-    sdk = (env.get('api') or {}).get('sdk')
     ctx.expect(sdk and (f['userappl'] or '').startswith('rtl8814au %s ' % sdk), 'shb_userappl %r, SDK %r'
                % (f['userappl'], sdk))
     mod = ctx.result('driver.identity')['module']
@@ -251,6 +252,7 @@ def case_without_a_bound_is_refused(ctx):
 
 
 def case_an_existing_file_is_never_overwritten(ctx):
+    ctx.only_when(ctx.cap_net_raw, 'needs CAP_NET_RAW')
     path = os.path.join(_scratch(ctx), 'keep.pcapng')
     with open(path, 'wb') as f:
         f.write(b'mine')

@@ -30,20 +30,6 @@ def test_available_with_privileges_and_our_adapter():
         [(n, by[n]['reason']) for n in built if not by[n]['available']]
 
 
-def test_an_op_this_build_does_not_implement_is_unavailable():
-    import json
-    import os
-    from rtl8814au import manifest
-    with open(os.path.join(manifest.api_dir(), 'pending.json'), encoding='utf-8') as f:
-        pending = [p['requires']['op'] for p in json.load(f)['pending'] if 'op' in p['requires']]
-    assert pending, 'no pending op left: this test has done its job; drop it with the last entry'
-    by, _ = listing()
-    for n in pending:
-        assert by[n]['available'] is False and 'not implemented in this SDK build' in by[n]['reason'], by[n]
-    env = ops.Caller(M, ops.REGISTRY, fake.FakeTransport()).call(pending[0], {'ifname': 'wlan0'})
-    assert env['error']['code'] == 'unavailable' and 'not implemented in this SDK build' in env['error']['message']
-
-
 def test_a_missing_capability_is_the_reason():
     by, _ = listing(w=fake.world(caps=()))
     assert by['link.set_state']['available'] is False and 'CAP_NET_ADMIN' in by['link.set_state']['reason']

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """monitor.profile: what this build declares about monitor mode (the capture engine, rtl8814au._capture, owns the
-ring and the radiotap reader); monitor.sample: the engine's sample(), reached through the transport's packet socket
-(Transport.sample), so a test transport answers it like the other kernel calls."""
+ring and the radiotap reader); monitor.sample: the engine's sample(), reached through the transport's packet
+socket (Transport.sample), so a test transport answers it like the other kernel calls; monitor.capture: the
+engine's capture(), the same way (Transport.capture), writing a new pcap or pcapng file that names the module
+that captured."""
 import time
 
 from . import _capture
@@ -90,6 +92,36 @@ def monitor_sample(ctx, ifname, max_frames=16, wait_ms=2000, payload=False):
         ctx.warnings.append('wait_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a larger '
                             'timeout_ms to wait longer' % (wait_ms, left_ms))
     return ctx.transport.sample(ifname, max_frames, min(wait_ms, left_ms), payload=payload).to_json()
+
+
+def _module_identity(ctx):
+    """The info a pcapng interface block carries about the module that captured: the identity driver.identity
+    reads (rtw_api, srcversion); a module that reports neither names nothing in the file, which is said."""
+    mod = ctx.live.module()
+    named = dict((key, mod[key]) for key in ('rtw_api', 'srcversion') if isinstance(mod.get(key), str))
+    if not named:
+        ctx.warnings.append('the module reports no rtw_api and no srcversion: the capture file names no module')
+    return named
+
+
+@op('monitor.capture')
+def monitor_capture(ctx, ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_frames=None,
+                    max_bytes=None):
+    ctx.live.iface(ifname)
+    # the call's timeout_ms bounds the whole op: the capture runs no longer than the time the call has left.
+    # Without duration_ms the other bounds could outlast the call, so the time left bounds the capture too
+    left_ms = max(1, int((ctx.deadline - time.monotonic()) * 1000))
+    if duration_ms is None:
+        ctx.warnings.append('no duration_ms given: the capture is bounded to %d ms, the time left of the call\'s '
+                            'timeout_ms; max_frames and max_bytes still end it sooner; give a larger timeout_ms '
+                            'to capture longer' % left_ms)
+        duration_ms = left_ms
+    elif duration_ms > left_ms:
+        ctx.warnings.append('duration_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a '
+                            'larger timeout_ms to capture longer' % (duration_ms, left_ms))
+        duration_ms = left_ms
+    return ctx.transport.capture(ifname, path, format, snaplen, duration_ms, max_frames, max_bytes,
+                                 _module_identity(ctx)).to_json()
 
 
 def _pcap_frames(ctx, path):

@@ -64,7 +64,10 @@ def target(client, op):
 
 def options(m):
     safety = m['x-safety']
-    return {'dry_run': safety != 'read', 'allow': safety in ('disruptive', 'transmit', 'persistent'),
+    # dry_run is offered to every op that can send or create something: a write, or a read with x-effects
+    # (monitor.capture writes its file) — the same rule the tool export follows (export.input_schema)
+    return {'dry_run': safety != 'read' or bool(m.get('x-effects')),
+            'allow': safety in ('disruptive', 'transmit', 'persistent'),
             'timeout_ms': True, 'strict': False}
 
 

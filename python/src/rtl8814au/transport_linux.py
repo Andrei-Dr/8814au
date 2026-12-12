@@ -127,6 +127,11 @@ class LinuxTransport(Transport):
         from . import _capture
         return _capture.sample(ifname, max_frames, timeout_ms, payload=payload)
 
+    def capture(self, ifname, path, format, snaplen, duration_ms, max_frames, max_bytes, info=None):
+        from . import _capture
+        return _capture.capture(ifname, path, format=format, snaplen=snaplen, duration_ms=duration_ms,
+                                max_frames=max_frames, max_bytes=max_bytes, info=info)
+
     def close(self):
         if self._nl is not None:
             self._nl.close()
