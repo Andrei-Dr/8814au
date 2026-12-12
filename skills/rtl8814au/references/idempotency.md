@@ -14,6 +14,7 @@ safe: read the state back (or simply call again).
 An adapter's own interface (its lowest wdev) and its monitor vif are not interchangeable: `iface.del` takes only
 the vif (the adapter's own interface is refused with `invalid_argument`, nothing sent), and `iface.set_type`
 takes only the adapter's own interface (on the vif it is `invalid_argument`, hint `iface.del`).
+`iface.set_power_save` too: on the vif it is `invalid_argument`, the hint names the adapter's own interface.
 
 ## Dry runs
 

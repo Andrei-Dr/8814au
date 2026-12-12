@@ -41,7 +41,22 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'second_adapter',
           # added in review: a recording keeps no channel's flags, maximum power or DFS state (they name the region
           # the recorder ran in, so the scrubber drops them); the tests that need them use fake.synthetic_channels
-          'channel_regulatory'}
+          'channel_regulatory',
+          # added in review: no station was linked when the fixtures were recorded, so station.list is tested over
+          # the dump fake.with_stations models (the STA_INFO a test gives) until a joined station's dump is recorded
+          'station_dump',
+          # added in review: no scan had run when the fixtures were recorded (and a real scan names the networks
+          # around the recorder), so scan.results is tested over the dump fake.with_bsses models
+          'scan_dump',
+          # added in review: no power save exchange was recorded, so iface.set_power_save and iface.info's
+          # power_save are tested over the state nl80211.c keeps (wdev->ps) as fake.py models it
+          'power_save',
+          # added in review: no address change was recorded (it would put the recorder's own address in the
+          # fixtures), so iface.set_mac is tested over the exchange fake.set_address models
+          'set_mac',
+          # added in review: no scan was recorded (its results name the networks around the recorder, and an active
+          # scan transmits), so scan.run is tested over the trigger and scan events fake.with_scan models
+          'scan_run'}
 
 
 def owed():

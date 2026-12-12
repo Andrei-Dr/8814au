@@ -11,10 +11,10 @@ each `op-*.md` say it):
 
 - `read`: changes nothing.
 - `reversible`: changes state you can set back (the write's `previous` holds the old value).
-- `disruptive`: takes an interface down, changes its type or deletes it: connections and captures on it end.
+- `disruptive`: takes an interface down, changes its type or its MAC address, or deletes it: connections and captures on it end.
 - `persistent`: changes system-wide state that outlives the call and the process until it is changed again or
   the host reboots (`reg.set`, the regulatory domain of every adapter).
-- `transmit`: changes what the radio puts on air. No v1 op transmits.
+- `transmit`: changes what the radio puts on air: `scan.run` (an active scan sends probe requests, and any scan leaves the operating channel).
 
 A `disruptive`, `transmit` or `persistent` op runs only when the caller says so, with the call option `allow`
 naming the op's class:

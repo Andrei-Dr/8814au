@@ -7,23 +7,36 @@ it does not use pyroute2's own nl80211 tables, so a pyroute2 release that
 retypes an attribute cannot change what this package encodes or decodes, and
 commands past pyroute2's table are reachable. Top-level scalars are typed for
 pyroute2; every nested attribute of the map (nested, list, indexed, u32
-items and lists) travels as raw bytes and is decoded here by the map, so the
-nesting grammar is this file's and nothing else's. Attributes the map does
+items and lists, binary items, s8 by index) travels as raw bytes and is decoded (and the item lists
+encoded) here by the map, so the nesting grammar is this file's and nothing else's. Attributes the map does
 not type are ignored, never guessed.
 """
+import errno
+import select
+import socket
 import struct
+import time
 
 from pyroute2.netlink import genlmsg, nla
 
 NLA_TYPE_MASK = 0x3fff
+NETLINK_GENERIC = 16        # linux/netlink.h
+SOL_NETLINK = 270           # linux/socket.h
+NETLINK_ADD_MEMBERSHIP = 1  # linux/netlink.h
 _PR = {'u8': 'uint8', 'u16': 'uint16', 'u32': 'uint32', 'u64': 'uint64', 's8': 'int8', 's32': 'int32', 'flag': 'flag',
        'string': 'asciiz', 'mac': 'l2addr', 'binary': 'cdata', 'u32-list': 'cdata', 'u32-items': 'cdata',
-       'bitmask': 'uint32'}
+       'binary-items': 'cdata', 's8-indexed': 'cdata', 'bitmask': 'uint32'}
 _FMT = {'u8': '=B', 'u16': '=H', 'u32': '=I', 'u64': '=Q', 's8': '=b', 's32': '=i'}
 
 
 class CodecError(Exception):
     pass
+
+
+def tlv(t, payload):
+    """One netlink attribute of type T around PAYLOAD, padded to 4 bytes."""
+    n = 4 + len(payload)
+    return struct.pack('=HH', n, t) + payload + b'\0' * (-n % 4)
 
 
 def tlvs(payload):
@@ -97,7 +110,14 @@ class Codec(object):
                 if not value:
                     continue
                 value = True
-            elif kind in ('nested', 'list', 'indexed', 'u32-items', 'u32-list'):
+            elif kind == 'u32-items':
+                # the kernel reads the children in order (nla_for_each_nested) and ignores their type
+                value = b''.join(tlv(n, struct.pack('=I', v)) for n, v in enumerate(value, 1))
+            elif kind == 'binary-items':
+                # an item given as text is its UTF-8 bytes (an SSID from JSON)
+                value = b''.join(tlv(n, v.encode('utf-8') if isinstance(v, str) else bytes(v))
+                                 for n, v in enumerate(value, 1))
+            elif kind in ('nested', 'list', 'indexed', 's8-indexed', 'u32-list'):
                 raise CodecError('%s: encoding a %s attribute is not needed by any op' % (name, kind))
             out.append([name, value])
         msg['attrs'] = out
@@ -127,7 +147,7 @@ class Codec(object):
             # pyroute2 names a type its nla_map (the vendored names) lacks UNKNOWN: keep its number (a newer
             # kernel's value), which the op decodes (uapi_word)
             return [v['header']['type'] if n == 'UNKNOWN' else n for n, v in value.get('attrs', [])]
-        if kind in ('nested', 'list', 'indexed', 'u32-items', 'u32-list'):
+        if kind in ('nested', 'list', 'indexed', 'u32-items', 'binary-items', 's8-indexed', 'u32-list'):
             return self._value(name, typ, bytes(value))
         if kind == 'binary':
             return bytes(value)
@@ -157,6 +177,11 @@ class Codec(object):
             return list(struct.unpack('=%dI' % (len(raw) // 4), raw))
         if kind == 'u32-items':
             return [self._scalar(name, 'u32', v) for _, v in tlvs(raw)]
+        if kind == 'binary-items':
+            return [bytes(v) for _, v in tlvs(raw)]
+        if kind == 's8-indexed':
+            # the child's type is its index (nl80211_put_signal: the chain number), and indexes may skip
+            return dict((t, self._scalar(name, 's8', v)) for t, v in tlvs(raw))
         if kind == 'flags':
             # a value the vendored names lack keeps its number (a newer kernel); the op decodes it (uapi_word)
             return [self.m.name(arg, t) or t for t, _ in tlvs(raw)]
@@ -216,6 +241,87 @@ class Socket(object):
         if self.sock is not None:
             self.sock.close()
             self.sock = None
+
+
+def messages(data):
+    """The netlink messages of one datagram, each as its bytes (nlmsg_len long); a tail too short for a header,
+    or one whose length runs past the end, ends the list."""
+    i = 0
+    while i + 16 <= len(data):
+        n = struct.unpack_from('=I', data, i)[0]
+        if n < 16 or i + n > len(data):
+            return
+        yield data[i:i + n]
+        i += (n + 3) & ~3
+
+
+SCAN_EVENTS = {'NL80211_CMD_TRIGGER_SCAN': 'started', 'NL80211_CMD_NEW_SCAN_RESULTS': 'done',
+               'NL80211_CMD_SCAN_ABORTED': 'aborted'}
+
+
+def scan_event(codec, family, raw, ifindex):
+    """'started', 'done' or 'aborted' for a scan event of interface IFINDEX in RAW (one message of nl80211's
+    FAMILY), else None."""
+    if struct.unpack_from('=H', raw, 4)[0] != family:
+        return None
+    msg = codec.decode(raw)
+    if msg['attrs'].get('NL80211_ATTR_IFINDEX') != ifindex:
+        return None
+    return SCAN_EVENTS.get(msg['cmd'])
+
+
+class ScanEvents(object):
+    """nl80211's "scan" multicast group, joined on a socket of its own when this opens: the op opens it before it
+    sends TRIGGER_SCAN, because the end event can arrive before the trigger's ACK. wait() answers 'done'
+    (NEW_SCAN_RESULTS) or 'aborted' (SCAN_ABORTED) for interface IFINDEX, counted only after that interface's
+    TRIGGER_SCAN event (nl80211_trigger_scan sends it once the driver took the request), so a scan that ended
+    before ours is not taken for it; None when the deadline passes first."""
+
+    def __init__(self, codec, family, group, ifindex, sock=None):
+        self.codec = codec
+        self.family = family
+        self.ifindex = ifindex
+        self.started = False
+        s = sock if sock is not None else socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_GENERIC)
+        try:
+            s.bind((0, 0))
+            s.setsockopt(SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, group)
+        except Exception:
+            s.close()
+            raise
+        self.sock = s
+
+    def feed(self, data):
+        """The end of the scan in DATA (one datagram), or None."""
+        for raw in messages(data):
+            ev = scan_event(self.codec, self.family, raw, self.ifindex)
+            if ev == 'started':
+                self.started = True
+            elif ev is not None and self.started:
+                return ev
+        return None
+
+    def wait(self, deadline):
+        """'done', 'aborted', or None at DEADLINE (time.monotonic())."""
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            ready, _, _ = select.select([self.sock], [], [], left)
+            if not ready:
+                return None
+            try:
+                data = self.sock.recv(65536)
+            except OSError as e:
+                if e.errno == errno.ENOBUFS:
+                    continue  # the socket overran: events were lost, the next ones still count
+                raise
+            out = self.feed(data)
+            if out is not None:
+                return out
+
+    def close(self):
+        self.sock.close()
 
 
 def transport_error(e):

@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-# rtl8814au control API 1.0
+# rtl8814au control API 1.1
 
 The low-level operations of the rtl8814au driver (this repository) as one catalog: generic nl80211, rtnetlink, ethtool, sysfs and AF_PACKET calls, each with what it needs from the loaded module (x-requires), its privilege, its safety class and its conformance case. The Python package rtl8814au implements exactly these methods (rule C4); every call returns the envelope of x-envelope. Hand-written; rule C3 keeps it closed over the generated facts of api/.
 
@@ -44,6 +44,8 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `iface.list` | `Adapter.iface.list` | read | none | yes | 1.0 | The network interfaces of this driver's adapters: name, index, wiphy, type, MAC. |
 | `iface.info` | `Interface.info` | read | none | yes | 1.0 | One interface: type, MAC, operating frequency and width, TX power level, link state. |
 | `counters.read` | `Interface.counters.read` | read | none | yes | 1.0 | The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in. |
+| `station.list` | `Interface.station.list` | read | none | yes | 1.0 | The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it. |
+| `scan.results` | `Interface.scan.results` | read | none | yes | 1.0 | The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh. |
 | `params.read` | `client().params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
 | `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
 | `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
@@ -58,6 +60,9 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `reg.get` | `Adapter.reg.get` | read | none | yes | 1.0 | The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it. |
 | `reg.set` | `client().reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
 | `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
+| `iface.set_power_save` | `Interface.set_power_save` | reversible | CAP_NET_ADMIN | yes | 1.0 | Turn power save on or off, as iw dev IF set power_save on \| off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back), which this driver applies while the interface is a station linked to an AP. |
+| `iface.set_mac` | `Interface.set_mac` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Set an interface's MAC address, as ip link set IF address MAC: the driver takes it only while the interface is down, and the address is read back from GET_INTERFACE. |
+| `scan.run` | `Interface.scan.run` | transmit | CAP_NET_ADMIN | yes | 1.0 | Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger. |
 
 ### driver.identity
 
@@ -120,7 +125,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.0+8cc6b078b9a6",
+    "rtw_api": "1.0+5e98628fe7ce",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -169,7 +174,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.0+8cc6b078b9a6"
+    "rtw_api": "1.0+5e98628fe7ce"
   },
   "ops": {
     "adapter.capabilities": {
@@ -212,7 +217,15 @@ Its `result`:
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
+    "iface.set_mac": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
     "iface.set_monitor_flags": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "iface.set_power_save": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
@@ -263,6 +276,18 @@ Its `result`:
     "reg.set": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "scan.results": {
+      "may_run": true,
+      "reason": null
+    },
+    "scan.run": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "station.list": {
+      "may_run": true,
+      "reason": null
     }
   },
   "problems": [
@@ -386,6 +411,22 @@ Its `result`:
     },
     {
       "available": true,
+      "name": "station.list",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it."
+    },
+    {
+      "available": true,
+      "name": "scan.results",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh."
+    },
+    {
+      "available": true,
       "name": "params.read",
       "privilege": "none",
       "reason": null,
@@ -464,11 +505,11 @@ Its `result`:
 
 ```json
 {
-  "catalog": "1.0",
+  "catalog": "1.1",
   "major": 1,
   "minor": 0,
   "package": "1.0.0.dev0",
-  "rtw_api": "1.0+8cc6b078b9a6"
+  "rtw_api": "1.0+5e98628fe7ce"
 }
 ```
 
@@ -736,6 +777,7 @@ One interface: type, MAC, operating frequency and width, TX power level, link st
 | Tool | `rtl8814au_iface_info`; options: timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | rtnetlink |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_POWER_SAVE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
 | Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
@@ -750,7 +792,7 @@ Result `interface`: [IfaceInfo](#ifaceinfo)
 
 Example: a monitor interface
 
-Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state, power_save (python/tests/owed.json). One adapter's answer: yours reports its own.
 
 Op `iface.info`, args `{"ifname": "wlan0"}`.
 
@@ -766,6 +808,7 @@ Its `result`:
   "ifname": "wlan0",
   "iftype": "monitor",
   "mac": "02:00:00:00:00:01",
+  "power_save": true,
   "tx_power_mbm": null,
   "up": true,
   "width": "20_noht",
@@ -845,12 +888,182 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.0+8cc6b078b9a6",
+    "rtw_api": "1.0+5e98628fe7ce",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
   "labeled": true,
   "read_from": "wlan0"
+}
+```
+
+### station.list
+
+The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `station_list` |
+| Python | `Interface(ifname).station.list(*, timeout_ms=None)` |
+| Python, client | `client().station.list(ifname, *, timeout_ms=None)` |
+| Tool | `rtl8814au_station_list`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_STATION"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+
+Result `stations`: [Stations](#stations)
+
+Example: a station joined to an AP
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, station_dump (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `station.list`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au station.list --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "ifname": "wlan0",
+  "stations": [
+    {
+      "chain_signal_dbm": [
+        -40,
+        -43
+      ],
+      "connected_s": null,
+      "flags": {
+        "associated": true,
+        "authenticated": true,
+        "authorized": true,
+        "mfp": false,
+        "short_preamble": null,
+        "spp_amsdu": null,
+        "tdls_peer": null,
+        "wme": true
+      },
+      "inactive_ms": 120,
+      "mac": "02:00:00:00:01:01",
+      "rx_bitrate": null,
+      "rx_bytes": null,
+      "rx_packets": 1000,
+      "signal_avg_dbm": null,
+      "signal_dbm": -41,
+      "tx_bitrate": {
+        "kbps": 866700,
+        "mcs": null,
+        "short_gi": true,
+        "vht_mcs": 9,
+        "vht_nss": 2,
+        "width_mhz": 80
+      },
+      "tx_bytes": null,
+      "tx_failed": 3,
+      "tx_packets": 900,
+      "tx_retries": 12
+    }
+  ]
+}
+```
+
+### scan.results
+
+The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh.
+
+The kernel's cache holds what scans found per wiphy, so the list may be older than the last scan. An entry's seen time is when the adapter last heard that BSS (the BSS the interface is linked to: the last scan end): the driver reports only the entries heard since its previous report when a scan ends. fresh says whether an entry was heard within max_age_ms, and a warning says when no entry was (or the list is empty). Every field is null when the kernel did not report it, never 0. An element whose declared length runs past the end of the bytes is kept with its declared length and the bytes there (len); a stray last byte is an element with declared_len null.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `scan_results` |
+| Python | `Interface(ifname).scan.results(*, max_age_ms=30000, timeout_ms=None)` |
+| Python, client | `client().scan.results(ifname, *, max_age_ms=30000, timeout_ms=None)` |
+| Tool | `rtl8814au_scan_results`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_SCAN"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `max_age_ms` | no | `{"default": 30000, "description": "An entry seen at most this many milliseconds ago is fresh.", "minimum": 0, "type": "integer", "x-policy": "a freshness window the SDK applies, not a kernel bound"}` | set by the SDK (a freshness window the SDK applies, not a kernel bound): >= 0 |
+
+Result `scan`: [ScanResults](#scanresults)
+
+Example: one AP a scan found
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, scan_dump (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `scan.results`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au scan.results --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "bsses": [
+    {
+      "beacon_ies": "000e72746c3838313461752d74657374010482848b96030106",
+      "beacon_interval_tu": 100,
+      "beacon_tsf": 123456789,
+      "bssid": "02:00:00:00:02:01",
+      "capability": 1041,
+      "chain_signal_dbm": null,
+      "elements": [
+        {
+          "declared_len": 14,
+          "hex": "72746c3838313461752d74657374",
+          "id": 0,
+          "len": 14
+        },
+        {
+          "declared_len": 4,
+          "hex": "82848b96",
+          "id": 1,
+          "len": 4
+        },
+        {
+          "declared_len": 1,
+          "hex": "06",
+          "id": 3,
+          "len": 1
+        }
+      ],
+      "freq_mhz": 2437,
+      "fresh": true,
+      "ies": "000e72746c3838313461752d74657374010482848b96030106",
+      "last_seen_boottime_ns": 5000000000,
+      "probe_response_seen": false,
+      "seen_ms_ago": 800,
+      "signal_mbm": -4100,
+      "ssid": "rtl8814au-test",
+      "status": null,
+      "tsf": 123456789
+    }
+  ],
+  "ifname": "wlan0",
+  "max_age_ms": 30000
 }
 ```
 
@@ -2810,6 +3023,167 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### iface.set_power_save
+
+Turn power save on or off, as iw dev IF set power_save on | off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back), which this driver applies while the interface is a station linked to an AP.
+
+cfg80211 hands the driver a request only when it changes the state it keeps, and applies the state again each time a station interface comes up. The driver records it on any interface of its own and, when it is turned off, leaves its low power state at once. The driver enters low power only as a station associated with an AP, never as a monitor. So the op refuses, before anything is sent, the monitor vif as invalid_argument (no op gives it power save; the hint names the adapter's own interface) and the adapter's own interface in monitor mode as wrong_state (iface.set_type makes it a station); on any other interface that is no station it sets the state with a warning.
+
+| | |
+|:---|:---|
+| Safety | reversible |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `iface_set_power_save` |
+| Python | `Interface(ifname).set_power_save(enabled, *, dry_run=False, timeout_ms=None)` |
+| Python, client | `client().iface.set_power_save(ifname, enabled, *, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_set_power_save`; options: dry_run, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_PS_STATE"], "cmd": "NL80211_CMD_SET_POWER_SAVE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_POWER_SAVE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `enabled` | yes | `{"type": "boolean"}` | - |
+
+Result `power_save`: [PowerSave](#powersave)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"enabled": {"type": ["boolean", "null"]}}, "required": ["enabled"], "type": "object"}`
+
+Example: power save off on a station
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, power_save (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `iface.set_power_save`, args `{"enabled": false, "ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au iface.set_power_save --args '{"enabled": false, "ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "enabled": false,
+  "ifname": "wlan0"
+}
+```
+
+### iface.set_mac
+
+Set an interface's MAC address, as ip link set IF address MAC: the driver takes it only while the interface is down, and the address is read back from GET_INTERFACE.
+
+The adapter's own interface takes a new address while it is down and idle (not associated with an AP, associating or scanning) and sets it in the chip; it keeps it when it comes up again. The monitor vif's address is its own interface's alone. Each interface needs only itself down. An up interface and an address the driver refuses (all zero, broadcast, a group address) are refused before anything is sent. An access point runs only while its interface is up, so its address changes only with the access point stopped.
+
+| | |
+|:---|:---|
+| Safety | disruptive |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `iface_set_mac` |
+| Python | `Interface(ifname).set_mac(mac, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().iface.set_mac(ifname, mac, *, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_iface_set_mac`; options: dry_run, allow, timeout_ms |
+| Transport | rtnetlink `{"attrs": ["IFLA_ADDRESS"], "msg": "RTM_NEWLINK"}` |
+| Transport | rtnetlink |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `mac` | yes | [MacAddress](#macaddress) | - |
+
+Result `address`: [IfaceMac](#ifacemac)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"mac": {"type": ["string", "null"]}}, "required": ["mac"], "type": "object"}`
+
+Example: a new address on a down interface
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state, set_mac (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `iface.set_mac`, args `{"ifname": "wlan0", "mac": "02:00:00:00:10:01"}`, allow `disruptive`.
+
+CLI: `python -m rtl8814au iface.set_mac --allow disruptive --args '{"ifname": "wlan0", "mac": "02:00:00:00:10:01"}'`
+
+Its `result`:
+
+```json
+{
+  "ifname": "wlan0",
+  "mac": "02:00:00:00:10:01"
+}
+```
+
+### scan.run
+
+Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger.
+
+The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then waits for the interface's own end event: NEW_SCAN_RESULTS ends it and the GET_SCAN dump is the result; SCAN_ABORTED (the interface went down, or the driver ended the scan) is busy and retryable; no end within the call's timeout is timeout, retryable, with the trigger sent. The driver reports at a scan end only the entries it heard since the previous report, so fresh marks an entry heard during this scan: its seen_ms_ago is at most the milliseconds from the trigger to the dump (the linked BSS is reported at every scan end, so it reads fresh even when the scan was declined). A scan the driver declines (traffic, a link in progress, another scan) reports nothing new nearby: no entry is fresh and the answer warns that it heard nothing new; fresh is null when the kernel gave no seen_ms_ago. The monitor vif does not scan (the driver refuses it): invalid_argument, the hint names the adapter's own interface. The adapter's own interface in monitor mode is wrong_state (iface.set_type makes it a station), and so is a down interface (link.set_state brings it up); all three before anything is sent. A scan transmits probe requests (an active one) and leaves the operating channel, so it runs only when the call allows transmit.
+
+| | |
+|:---|:---|
+| Safety | transmit |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `scan_run` |
+| Python | `Interface(ifname).scan.run(*, ssids=None, passive=False, freqs=None, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().scan.run(ifname, *, ssids=None, passive=False, freqs=None, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_scan_run`; options: dry_run, allow, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_SCAN_FREQUENCIES", "NL80211_ATTR_SCAN_SSIDS"], "cmd": "NL80211_CMD_TRIGGER_SCAN"}` |
+| Transport | nl80211 `{"cmd": "NL80211_CMD_NEW_SCAN_RESULTS", "requests": ["the scan multicast group, joined before the trigger: its NL80211_CMD_TRIGGER_SCAN, NL80211_CMD_NEW_SCAN_RESULTS and NL80211_CMD_SCAN_ABORTED events end the wait"]}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_SCAN"}` |
+| Transport | rtnetlink |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `busy`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ssids` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
+| `passive` | no | `{"default": false, "type": "boolean"}` | - |
+| `freqs` | no | `{"items": {"$ref": "#/components/schemas/Freq"}, "type": "array"}` | each valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
+
+Result `scan`: [ScanRun](#scanrun)
+
+What it replaced (`previous`): `{"description": "a scan replaces no state: previous is null", "type": "null"}`
+
+Example: a station interface whose link is down
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `scan.run`, args `{"ifname": "wlan0"}`, allow `transmit`.
+
+CLI: `python -m rtl8814au scan.run --allow transmit --args '{"ifname": "wlan0"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
+  },
+  "ok": false,
+  "op": "scan.run"
+}
+```
+
 ## Schemas
 
 ### AdapterIdentity
@@ -2980,6 +3354,183 @@ Refused, nothing sent; the error envelope (abridged):
     "match"
   ],
   "type": "object"
+}
+```
+
+### Bss
+
+```json
+{
+  "additionalProperties": false,
+  "description": "one entry of the GET_SCAN dump; every field but probe_response_seen is null when the kernel did not put it, never 0. ies are the elements of the last beacon or probe response, beacon_ies those of the last beacon; hex strings",
+  "properties": {
+    "beacon_ies": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "beacon_interval_tu": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "beacon_tsf": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "bssid": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "capability": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "chain_signal_dbm": {
+      "description": "dBm per receive chain, indexed by chain number; null for a chain not reported",
+      "items": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "elements": {
+      "items": {
+        "$ref": "#/components/schemas/Element"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "freq_mhz": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "fresh": {
+      "description": "scan.results: seen_ms_ago is at most max_age_ms; scan.run: seen_ms_ago is at most the milliseconds from the trigger to the dump, so fresh means this scan heard the entry; null when the kernel gave no seen_ms_ago",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "ies": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "last_seen_boottime_ns": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "probe_response_seen": {
+      "type": "boolean"
+    },
+    "seen_ms_ago": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "signal_mbm": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "ssid": {
+      "description": "the SSID element as UTF-8 text, empty for a hidden SSID; null without one or when it is not UTF-8 (its element keeps the bytes)",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "status": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/BssStatusResult"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "tsf": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "bssid",
+    "freq_mhz",
+    "signal_mbm",
+    "chain_signal_dbm",
+    "seen_ms_ago",
+    "last_seen_boottime_ns",
+    "fresh",
+    "tsf",
+    "beacon_tsf",
+    "beacon_interval_tu",
+    "capability",
+    "status",
+    "ssid",
+    "probe_response_seen",
+    "ies",
+    "beacon_ies",
+    "elements"
+  ],
+  "type": "object"
+}
+```
+
+### BssStatus
+
+```json
+{
+  "description": "nl80211's BSS status: this interface is authenticated with, associated with, or joined to the BSS",
+  "enum": [
+    "authenticated",
+    "associated",
+    "ibss_joined"
+  ],
+  "x-uapi-enum": "nl80211_bss_status"
+}
+```
+
+### BssStatusResult
+
+```json
+{
+  "anyOf": [
+    {
+      "$ref": "#/components/schemas/BssStatus"
+    },
+    {
+      "pattern": "^unknown:[0-9]+$",
+      "type": "string"
+    }
+  ],
+  "description": "BssStatus as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
 }
 ```
 
@@ -3620,6 +4171,44 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### Element
+
+```json
+{
+  "additionalProperties": false,
+  "description": "one information element of ies: its id, the length its header declares (null for a stray last byte), the bytes there (len, hex); len < declared_len when the bytes end first",
+  "properties": {
+    "declared_len": {
+      "maximum": 255,
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "hex": {
+      "type": "string"
+    },
+    "id": {
+      "maximum": 255,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "len": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "declared_len",
+    "len",
+    "hex"
+  ],
+  "type": "object"
+}
+```
+
 ### Envelope
 
 ```json
@@ -3963,6 +4552,13 @@ Refused, nothing sent; the error envelope (abridged):
         "null"
       ]
     },
+    "power_save": {
+      "description": "the power save state cfg80211 keeps for the interface (GET_POWER_SAVE), which this driver applies while it is a station linked to an AP; null for the monitor vif, which has none, and when the kernel reports none",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "tx_power_mbm": {
       "description": "the TX power in force, mBm per transmit path: as the driver reports it now (GET_INTERFACE); null when it reports none (the chip is not up, or no base power is known). iface.set_txpower sets it.",
       "type": [
@@ -4016,6 +4612,31 @@ Refused, nothing sent; the error envelope (abridged):
   },
   "required": [
     "interfaces"
+  ],
+  "type": "object"
+}
+```
+
+### IfaceMac
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "ifname": {
+      "type": "string"
+    },
+    "mac": {
+      "description": "the address the interface reports after the request (GET_INTERFACE), lowercase",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "ifname",
+    "mac"
   ],
   "type": "object"
 }
@@ -4124,6 +4745,15 @@ Refused, nothing sent; the error envelope (abridged):
     "up"
   ],
   "type": "object"
+}
+```
+
+### MacAddress
+
+```json
+{
+  "pattern": "^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$",
+  "type": "string"
 }
 ```
 
@@ -4530,6 +5160,31 @@ Refused, nothing sent; the error envelope (abridged):
   "required": [
     "labeled",
     "params"
+  ],
+  "type": "object"
+}
+```
+
+### PowerSave
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "enabled": {
+      "description": "the power save state cfg80211 keeps for the interface, read back after the request (GET_POWER_SAVE); null when the kernel reports none",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "ifname": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "ifname",
+    "enabled"
   ],
   "type": "object"
 }
@@ -5063,6 +5718,319 @@ Refused, nothing sent; the error envelope (abridged):
   "required": [
     "frames",
     "capture"
+  ],
+  "type": "object"
+}
+```
+
+### ScanResults
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bsses": {
+      "items": {
+        "$ref": "#/components/schemas/Bss"
+      },
+      "type": "array"
+    },
+    "ifname": {
+      "type": "string"
+    },
+    "max_age_ms": {
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "ifname",
+    "max_age_ms",
+    "bsses"
+  ],
+  "type": "object"
+}
+```
+
+### ScanRun
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bsses": {
+      "items": {
+        "$ref": "#/components/schemas/Bss"
+      },
+      "type": "array"
+    },
+    "elapsed_ms": {
+      "description": "Milliseconds from the trigger to the end of the dump.",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "ifname": {
+      "type": "string"
+    },
+    "passive": {
+      "description": "true when no SSID was probed for (a passive scan)",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "ifname",
+    "passive",
+    "elapsed_ms",
+    "bsses"
+  ],
+  "type": "object"
+}
+```
+
+### Station
+
+```json
+{
+  "additionalProperties": false,
+  "description": "one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0",
+  "properties": {
+    "chain_signal_dbm": {
+      "description": "dBm per receive chain, indexed by chain number; null for a chain the driver did not report (outside its chain mask)",
+      "items": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "connected_s": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "flags": {
+      "additionalProperties": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "description": "each nl80211_sta_flags flag (lowercase, without NL80211_STA_FLAG_) as the driver reports it: true or false when it is in the update's mask, null when the driver did not say",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "inactive_ms": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "mac": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rx_bitrate": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "additionalProperties": false,
+          "description": "a TX or RX rate as nl80211_rate_info carries it: kbit/s (null when no bitrate came), the HT MCS or the VHT MCS and streams, the width (20 MHz when no width flag came) and the short guard interval",
+          "properties": {
+            "kbps": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mcs": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "short_gi": {
+              "type": "boolean"
+            },
+            "vht_mcs": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "vht_nss": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "width_mhz": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kbps",
+            "mcs",
+            "vht_mcs",
+            "vht_nss",
+            "width_mhz",
+            "short_gi"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "rx_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "rx_packets": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "signal_avg_dbm": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "signal_dbm": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tx_bitrate": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "additionalProperties": false,
+          "description": "a TX or RX rate as nl80211_rate_info carries it: kbit/s (null when no bitrate came), the HT MCS or the VHT MCS and streams, the width (20 MHz when no width flag came) and the short guard interval",
+          "properties": {
+            "kbps": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "mcs": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "short_gi": {
+              "type": "boolean"
+            },
+            "vht_mcs": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "vht_nss": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "width_mhz": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kbps",
+            "mcs",
+            "vht_mcs",
+            "vht_nss",
+            "width_mhz",
+            "short_gi"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "tx_bytes": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tx_failed": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tx_packets": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tx_retries": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "mac",
+    "signal_dbm",
+    "signal_avg_dbm",
+    "chain_signal_dbm",
+    "inactive_ms",
+    "connected_s",
+    "rx_bytes",
+    "tx_bytes",
+    "rx_packets",
+    "tx_packets",
+    "tx_retries",
+    "tx_failed",
+    "tx_bitrate",
+    "rx_bitrate",
+    "flags"
+  ],
+  "type": "object"
+}
+```
+
+### Stations
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "ifname": {
+      "type": "string"
+    },
+    "stations": {
+      "items": {
+        "$ref": "#/components/schemas/Station"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "ifname",
+    "stations"
   ],
   "type": "object"
 }

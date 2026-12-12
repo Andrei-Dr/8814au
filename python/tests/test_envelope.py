@@ -70,11 +70,15 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('iface.del', {'ifname': 'mon9'}, F.world()),
             ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
              F.world(base_mbm=F.MODELED_BASE_MBM)),
+            ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
+            ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
+            ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     seen = set()
     for op, args, w in runs:
-        env = ops.Caller(M, ops.REGISTRY, F.FakeTransport(w)).call(op, args, allow=['disruptive', 'persistent'])
+        env = ops.Caller(M, ops.REGISTRY, F.FakeTransport(w)).call(op, args,
+                                                                     allow=['disruptive', 'persistent', 'transmit'])
         assert env['ok'] is True, (op, env)
         errs = _schema.validate(env['previous'], M.methods[op]['x-previous'], M.schemas)
         assert errs == [], (op, env['previous'], errs)
@@ -94,11 +98,15 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
             ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
              F.world(base_mbm=F.MODELED_BASE_MBM)),
+            ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
+            ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
+            ('scan.run', {'ifname': 'wlan0', 'freqs': [2412]}, F.world(iftype='station')),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     for op, args, w in runs:
         t = F.FakeTransport(w)
-        assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive', 'persistent'])['ok'] is True, op
+        assert ops.Caller(M, ops.REGISTRY, t).call(op, args,
+                                                   allow=['disruptive', 'persistent', 'transmit'])['ok'] is True, op
         decl = M.methods[op]['x-transport']
         assert t.sent, op
         for s in t.sent:
@@ -127,7 +135,8 @@ CALL_PATH = (fake.SYS_MODULE + '/version', fake.SYS_MODULE + '/srcversion', fake
 READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('manifest.get', {}), ('adapter.list', {}),
          ('adapter.capabilities', {'adapter': 'phy0'}), ('iface.list', {}), ('iface.info', {'ifname': 'wlan0'}),
          ('counters.read', {'ifname': 'wlan0'}), ('params.read', {}), ('monitor.profile', {'ifname': 'wlan0'}),
-         ('reg.get', {})]
+         ('reg.get', {}), ('station.list', {'ifname': 'wlan0'}),
+         ('scan.results', {'ifname': 'wlan0'})]
 
 
 def test_every_call_an_op_makes_is_one_its_x_transport_declares():
@@ -144,15 +153,21 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
         ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
         ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
          F.world(base_mbm=F.MODELED_BASE_MBM)),
+        ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
+        ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
+        ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
         ('reg.set', {'alpha2': 'DE'}, F.world()),
         ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
     for op, args, w in runs:
         t = F.FakeTransport(w)
-        assert ops.Caller(M, ops.REGISTRY, t).call(op, args, allow=['disruptive', 'persistent'])['ok'] is True, op
+        assert ops.Caller(M, ops.REGISTRY, t).call(op, args,
+                                                   allow=['disruptive', 'persistent', 'transmit'])['ok'] is True, op
         decl = M.methods[op]['x-transport']
         kinds = set(d['kind'] for d in decl)
-        cmds = set(d['cmd'] for d in decl if d.get('cmd'))
+        # a multicast subscription is no command: an entry's requests name it
+        cmds = set(d['cmd'] for d in decl if d.get('cmd')) | set(
+            g for d in decl for r in d.get('requests', []) for g in ('scan multicast group',) if g in r)
         for kind, detail in t.calls:
             if detail in CALL_PATH:
                 continue  # read by the call path for every op (x-envelope says so), not by the op

@@ -115,6 +115,31 @@
       "id": "channel_regulatory",
       "models": "a channel's flags (disabled, no_ir, radar), maximum power and DFS state (fake.synthetic_channels, made-up values that match no real domain): the recorded wiphy dumps keep only each channel's frequency",
       "record": "nothing: conformance/scrub.py drops a channel's regulatory state from every recording, since it names the region the recorder ran in; the cases that need one stay synthetic"
+    },
+    {
+      "id": "station_dump",
+      "models": "the GET_STATION dump of an interface (fake.with_stations): one NEW_STATION message per peer with the STA_INFO attributes a test gives (the ones rtw_cfg80211_fill_sta_info fills), and the monitor vif's dump ending at once (cfg80211_rtw_dump_station answers -ENOENT for it)",
+      "record": "a GET_STATION dump of the adapter's interface as a station joined to an AP and as an AP with a client; no station was linked when the fixtures were recorded"
+    },
+    {
+      "id": "scan_dump",
+      "models": "the GET_SCAN dump of an interface (fake.with_bsses): one NEW_SCAN_RESULTS message per BSS with the nested NL80211_BSS_* attributes a test gives (the ones nl80211_send_bss puts for an entry the driver informed with a beacon or probe response frame)",
+      "record": "a GET_SCAN dump of the adapter's interface after a scan near an AP of the test SSID; no scan had run when the fixtures were recorded"
+    },
+    {
+      "id": "power_save",
+      "models": "GET_POWER_SAVE and SET_POWER_SAVE as nl80211_get_power_save / nl80211_set_power_save answer them: the state cfg80211 keeps per interface (wdev->ps, initially as the kernel build sets it: CONFIG_CFG80211_DEFAULT_PS), a request for the state kept answered 0 without the driver, a change recorded (cfg80211_rtw_set_power_mgmt returns 0 off the monitor vif)",
+      "record": "GET_POWER_SAVE of the adapter's interface, SET_POWER_SAVE off then on and GET_POWER_SAVE after each, as a station"
+    },
+    {
+      "id": "scan_run",
+      "models": "TRIGGER_SCAN and the nl80211 scan multicast group (fake.with_scan): the subscription joined before the trigger, the trigger answered 0, EBUSY (a scan running, or the driver linking) or the driver's -1 (it cannot queue the survey), then NEW_SCAN_RESULTS (done) or SCAN_ABORTED (aborted) for the interface, or no end event before the deadline",
+      "record": "an active wildcard scan and a passive scan on one channel of the adapter's interface as a station: the trigger's ACK, the scan group's TRIGGER_SCAN and NEW_SCAN_RESULTS events, then the GET_SCAN dump; and SCAN_ABORTED when the interface goes down during a scan"
+    },
+    {
+      "id": "set_mac",
+      "models": "RTM_NEWLINK with IFLA_ADDRESS on a down interface: rtw_net_set_mac_address (the adapter's interface) and eth_mac_addr (the monitor vif) take a valid address, which GET_INTERFACE reports after; the driver's -1 (EPERM) while linked, joining or scanning (a world interface marked busy)",
+      "record": "a MAC address change of the adapter's interface and of its monitor vif, each down, with GET_INTERFACE after, and the address put back"
     }
   ]
 }

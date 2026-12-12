@@ -163,10 +163,10 @@ mutant "api.lock is malformed" api/api.lock \
 	'C2: api/api.lock: $.api'
 mutant "an op loses its signature line" api/openrpc.json \
 	"s/ *\"x-signature\": \"Bring an interface up or down.\",\n//" \
-	"C2: api/openrpc.json: \$.methods[13]: missing 'x-signature'"
+	"]: missing 'x-signature'"
 mutant "a signature line over 12 words" api/openrpc.json \
 	"s/\"Bring an interface up or down.\"/\"Bring an interface up or down, as ip link set up or down does.\"/" \
-	"C2: api/openrpc.json: \$.methods[13].x-signature"
+	"].x-signature: 'Bring an interface up or down, as ip link"
 mutant "a schema is emptied" api/schema/radiotap.schema.json \
 	's/.*//s' \
 	'C2: api/schema/radiotap.schema.json: not JSON'
@@ -307,11 +307,11 @@ mutant "the option table leaves docs/options.md" docs/options.md \
 	's/^\| `rtw_/| rtw_/mg' \
 	'docs/options.md: no option table row of a module parameter'
 mutant "a docs page runs an op the catalog does not have" docs/troubleshooting.md \
-	's/\A(# Troubleshooting\n)/$1\npython -m rtl8814au iface.set_power_save --args \x27{"ifname": "wlan1"}\x27\n/' \
-	'iface.set_power_save is not an op of the catalog'
+	's/\A(# Troubleshooting\n)/$1\npython -m rtl8814au iface.no_such_op --args \x27{"ifname": "wlan1"}\x27\n/' \
+	'iface.no_such_op is not an op of the catalog'
 mutant "a reference runs an op the catalog does not have" skills/rtl8814au/references/idempotency.md \
-	's/^(## Dry runs\n)/$1\npython -m rtl8814au iface.set_power_save --args \x27{"ifname": "wlan1"}\x27\n/m' \
-	'iface.set_power_save is not an op of the catalog'
+	's/^(## Dry runs\n)/$1\npython -m rtl8814au iface.no_such_op --args \x27{"ifname": "wlan1"}\x27\n/m' \
+	'iface.no_such_op is not an op of the catalog'
 mutant "a monitor-only op's refusal hint stops naming the op that fixes it" api/openrpc.json \
 	's/("x-error": \{"code": "wrong_state", "hint": "make it a monitor interface first with )iface\.set_type/${1}the type op/' \
 	'whose hint names iface.set_type (decision 30)'

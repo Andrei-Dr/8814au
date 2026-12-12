@@ -38,6 +38,13 @@ Parent skill: rtl8814au
         "null"
       ]
     },
+    "power_save": {
+      "description": "the power save state cfg80211 keeps for the interface (GET_POWER_SAVE), which this driver applies while it is a station linked to an AP; null for the monitor vif, which has none, and when the kernel reports none",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "tx_power_mbm": {
       "description": "the TX power in force, mBm per transmit path: as the driver reports it now (GET_INTERFACE); null when it reports none (the chip is not up, or no base power is known). iface.set_txpower sets it.",
       "type": [

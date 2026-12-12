@@ -135,3 +135,19 @@ def test_sample_is_the_capture_engines_sample(monkeypatch):
     monkeypatch.setattr(_capture, 'sample', engine)
     assert transport_linux.LinuxTransport().sample('wlan0', 5, 300, payload=True) is seen
     assert seen == [('wlan0', 5, 300, True)]
+
+
+def test_scan_events_joins_the_scan_group_of_the_bound_nl80211_socket(monkeypatch):
+    # on Linux: the family id and the "scan" group id come from the bound socket (pyroute2's GenericNetlinkSocket
+    # sets prid and mcast_groups in bind, 0.9.1 and 0.9.7 alike) and pass to the subscription with the ifindex
+    from rtl8814au import _nl80211
+    monkeypatch.setattr(transport_linux, 'LINUX', True)
+    bound = type('Bound', (), {'prid': 0x1c, 'mcast_groups': {'config': 1, 'scan': 5, 'mlme': 7}})()
+    codec = object()
+    nl = type('Nl', (), {'codec': codec, '_open': lambda self: bound})()
+    made = []
+    monkeypatch.setattr(_nl80211, 'ScanEvents', lambda *a: made.append(a) or made)
+    t = transport_linux.LinuxTransport()
+    t._nl = nl  # the socket _socket() made and keeps
+    assert t.scan_events(7) is made
+    assert made == [(codec, 0x1c, 5, 7)]

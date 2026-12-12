@@ -57,12 +57,22 @@ class Transport(object):
         """Send CMD with ATTRS; the reply messages (a dump: all of them; a set: [])."""
         raise NotImplementedError
 
+    def scan_events(self, ifindex):
+        """A subscription to nl80211's scan multicast group for interface IFINDEX, open before the trigger is sent:
+        .wait(deadline) answers 'done', 'aborted' or None (the deadline, a time.monotonic() value, passed first);
+        .close() leaves the group."""
+        raise NotImplementedError
+
     # rtnetlink
     def link(self, ifname):
         """{'ifindex', 'up'} of IFNAME, or None."""
         raise NotImplementedError
 
     def set_link(self, ifindex, up):
+        raise NotImplementedError
+
+    def set_address(self, ifindex, mac):
+        """Set the MAC address of interface IFINDEX to MAC (colon text), as `ip link set IF address MAC`."""
         raise NotImplementedError
 
     # ethtool

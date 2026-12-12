@@ -18,6 +18,7 @@ tests/test_catalog_examples.py fails on drift.
 """
 import json
 import os
+import struct
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -92,6 +93,37 @@ def lone(**kw):
 def station(w):
     w['ifaces'][IF]['iftype'] = fake.IFTYPE['station']
     return w
+
+
+def joined(w):
+    """W whose station interface has joined an AP: the peer as this driver fills it (rtw_cfg80211_fill_sta_info:
+    signal, inactive time, packets, retries and failures, the TX rate, the chains' signal and the flags)."""
+    flag = dict((n, v) for n, v in M.enums['nl80211_sta_flags'])
+
+    def bits(*names):
+        return sum(1 << flag['NL80211_STA_FLAG_' + n] for n in names)
+    sta = 'NL80211_STA_INFO_'
+    rate = 'NL80211_RATE_INFO_'
+    return fake.with_stations(station(w), IF, {'02:00:00:00:01:01': {
+        sta + 'SIGNAL': -41, sta + 'INACTIVE_TIME': 120, sta + 'RX_PACKETS': 1000, sta + 'TX_PACKETS': 900,
+        sta + 'TX_RETRIES': 12, sta + 'TX_FAILED': 3,
+        sta + 'TX_BITRATE': {rate + 'BITRATE32': 8667, rate + 'BITRATE': 8667, rate + 'VHT_MCS': 9,
+                             rate + 'VHT_NSS': 2, rate + '80_MHZ_WIDTH': True, rate + 'SHORT_GI': True},
+        sta + 'CHAIN_SIGNAL': {0: -40, 1: -43},
+        sta + 'STA_FLAGS': struct.pack('=II', bits('AUTHORIZED', 'AUTHENTICATED', 'ASSOCIATED', 'WME', 'MFP'),
+                                       bits('AUTHORIZED', 'AUTHENTICATED', 'ASSOCIATED', 'WME'))}})
+
+
+def scanned(w):
+    """W whose station interface has scanned near one AP of the test SSID: the entry as cfg80211 puts it for a
+    beacon the driver informed (rtw_cfg80211_inform_bss: SSID, supported rates, DS parameter set)."""
+    ssid = b'rtl8814au-test'
+    ies = b'\x00' + bytes([len(ssid)]) + ssid + b'\x01\x04\x82\x84\x8b\x96' + b'\x03\x01\x06'
+    b = 'NL80211_BSS_'
+    return fake.with_bsses(station(w), IF, [{
+        b + 'BSSID': '02:00:00:00:02:01', b + 'FREQUENCY': 2437, b + 'TSF': 123456789, b + 'BEACON_INTERVAL': 100,
+        b + 'CAPABILITY': 0x0411, b + 'INFORMATION_ELEMENTS': ies, b + 'BEACON_IES': ies, b + 'BEACON_TSF': 123456789,
+        b + 'SIGNAL_MBM': -4100, b + 'SEEN_MS_AGO': 800, b + 'LAST_SEEN_BOOTTIME': 5000000000}])
 
 
 def down(w):
@@ -193,6 +225,15 @@ def recipes():
         ('iface.list', "the adapter's interface", lone(), {}, (), OK),
         ('iface.info', 'a monitor interface', lone(), {'ifname': IF}, (), OK),
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
+        ('station.list', 'a station joined to an AP', joined(lone()), {'ifname': IF}, (), OK),
+        ('scan.results', 'one AP a scan found', scanned(lone()), {'ifname': IF}, (), OK),
+        # the time a scan takes is the machine's, so an answer would differ on each run: the example is a refusal
+        ('scan.run', 'a station interface whose link is down', down(station(lone())), {'ifname': IF},
+         ('transmit',), 'wrong_state'),
+        ('iface.set_mac', 'a new address on a down interface', down(lone()),
+         {'ifname': IF, 'mac': '02:00:00:00:10:01'}, ('disruptive',), OK),
+        ('iface.set_power_save', 'power save off on a station', station(lone()), {'ifname': IF, 'enabled': False},
+         (), OK),
         ('params.read', 'one parameter', lone(), {'names': [a_parameter()]}, (), OK),
         ('monitor.profile', 'the module of this tree', this_module(lone()), {'ifname': IF}, (), OK),
         ('monitor.profile', 'a module that reports no rtw_api', lone(rtw_api=None), {'ifname': IF}, (), OK),

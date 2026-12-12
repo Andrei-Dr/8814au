@@ -113,6 +113,11 @@ RECORDED_POWER = _recorded(IFACE_DUMP)[0]['attrs'].get('NL80211_ATTR_WIPHY_TX_PO
 # that need a power in force (world(base_mbm=...); owed: base_tx_power, which a recording of an interface reply
 # carrying its power level replaces). Any power the modeled chip's steps can express does; the tests read it here
 MODELED_BASE_MBM = 1800
+# the power save state cfg80211 gives a new interface (owed: power_save): a kernel build option
+# (CONFIG_CFG80211_DEFAULT_PS, default y), not a fact of the driver; a test that needs the other sets ifaces[n]['ps']
+DEFAULT_PS = True
+PS_STATE = {False: _M.value('nl80211_ps_state', 'NL80211_PS_DISABLED'),
+            True: _M.value('nl80211_ps_state', 'NL80211_PS_ENABLED')}
 
 
 def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
@@ -280,6 +285,7 @@ class FakeTransport(Transport):
     def __init__(self, w=None):
         self.w = w if w is not None else world()
         self.sent = []
+        self.scan_subs = {}
         self.calls = []  # (kind, detail) of every call, in the catalog's x-transport kinds
         self.modeled = set()
         self._recorded_wlan0 = _recorded_iface()
@@ -499,6 +505,14 @@ class FakeTransport(Transport):
         if cmd == 'NL80211_CMD_GET_REG':
             fx = REC.find(cmd, attrs, dump)
             return REC.replay(fx) if fx is not None else self._get_reg(attrs, dump)
+        if cmd == 'NL80211_CMD_GET_STATION':
+            return self._get_station(attrs, dump)
+        if cmd == 'NL80211_CMD_GET_SCAN':
+            return self._get_scan(attrs, dump)
+        if cmd == 'NL80211_CMD_GET_POWER_SAVE':
+            n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+            self.model('power_save')
+            return [{'cmd': cmd, 'attrs': {'NL80211_ATTR_PS_STATE': PS_STATE[i.get('ps', DEFAULT_PS)]}}]
         self.sent.append({'cmd': cmd, 'attrs': copy.deepcopy(attrs)})
         if 'CAP_NET_ADMIN' not in self.w['caps']:
             # recorded for SET_INTERFACE and SET_CHANNEL; genetlink refuses every GENL_ADMIN_PERM command alike,
@@ -555,6 +569,20 @@ class FakeTransport(Transport):
             self.model('write_ack_del_interface')
             del self.w['ifaces'][n]
             return []
+        if cmd == 'NL80211_CMD_TRIGGER_SCAN':
+            return self._trigger_scan(attrs)
+        if cmd == 'NL80211_CMD_SET_POWER_SAVE':
+            # nl80211_set_power_save: 0 without the driver when the state is the one kept; the driver refuses the
+            # monitor vif (cfg80211_rtw_set_power_mgmt), else records it, and cfg80211 keeps the new state
+            n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+            self.model('power_save')
+            on = attrs['NL80211_ATTR_PS_STATE'] == PS_STATE[True]
+            if on == i.get('ps', DEFAULT_PS):
+                return []
+            if i.get('vif'):
+                raise AssertionError('fake: the op refuses the monitor vif before sending; no recorded answer')
+            i['ps'] = on
+            return []
         if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' in attrs:
             # nl80211_set_wiphy: the netdev's wiphy; a level is required unless automatic (EINVAL); then the
             # driver's cfg80211_rtw_set_txpower: EINVAL outside -10000..10000 mBm, EOPNOTSUPP without a base power
@@ -591,6 +619,64 @@ class FakeTransport(Transport):
             self.w['reg']['polls'] = 0
             return []
         raise AssertionError('fake: no recording of %s and no model of it' % cmd)
+
+    def _get_station(self, attrs, dump):
+        """GET_STATION dump of an interface (owed: station_dump): one NEW_STATION message per peer the world gives
+        it (with_stations), in its order, each with the STA_INFO attributes as given (a test gives exactly what the
+        driver fills). The monitor vif's dump ends at once: cfg80211_rtw_dump_station answers -ENOENT for it."""
+        if not dump:
+            raise AssertionError('fake: no recording of a GET_STATION of one peer and no model of it')
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        self.model('station_dump')
+        if i.get('vif'):
+            return []
+        return [{'cmd': 'NL80211_CMD_NEW_STATION',
+                 'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_MAC': mac,
+                           'NL80211_ATTR_GENERATION': 1, 'NL80211_ATTR_STA_INFO': copy.deepcopy(info)}}
+                for mac, info in self.w.get('stations', {}).get(n, {}).items()]
+
+    def _trigger_scan(self, attrs):
+        """TRIGGER_SCAN (owed: scan_run) as nl80211_trigger_scan and cfg80211_rtw_scan answer it for the adapter's
+        interface up and not a monitor (the op refuses the rest first): the world's outcome for the interface
+        (with_scan; default done) is what its scan multicast subscription then reports. busy is EBUSY (a scan
+        running, or the driver's linking state), eperm the driver's -1 when it cannot queue the survey. The
+        subscription must be open before the trigger: the results can beat the ACK."""
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        self.model('scan_run')
+        if i.get('vif') or not i['up'] or i['iftype'] == IFTYPE['monitor']:
+            raise AssertionError('fake: the op refuses a vif, a down or a monitor interface before sending; no '
+                                 'recorded answer')
+        sub = self.scan_subs.get(i['ifindex'])
+        if sub is None or sub.closed:
+            raise AssertionError('fake: TRIGGER_SCAN before the scan multicast group was joined')
+        outcome = self.w.get('scan', {}).get(n, 'done')
+        if outcome == 'busy':
+            raise TransportError(errno.EBUSY, 'Device or resource busy')
+        if outcome == 'eperm':
+            raise TransportError(errno.EPERM, 'Operation not permitted')
+        sub.outcome = None if outcome == 'timeout' else outcome
+        return []
+
+    def scan_events(self, ifindex):
+        """The scan multicast subscription of interface IFINDEX (owed: scan_run)."""
+        self.calls.append(('nl80211', 'scan multicast group'))
+        self.model('scan_run')
+        sub = FakeScanEvents()
+        self.scan_subs[ifindex] = sub
+        return sub
+
+    def _get_scan(self, attrs, dump):
+        """GET_SCAN dump of an interface (owed: scan_dump): one NEW_SCAN_RESULTS message per BSS the world gives
+        the interface (with_bsses), in its order, each with the nested NL80211_BSS_* attributes as given (a test
+        gives exactly what cfg80211 puts)."""
+        if not dump:
+            raise AssertionError('fake: GET_SCAN is a dump only (nl80211 has no doit for it)')
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        self.model('scan_dump')
+        return [{'cmd': 'NL80211_CMD_NEW_SCAN_RESULTS',
+                 'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_GENERATION': 1,
+                           'NL80211_ATTR_BSS': copy.deepcopy(b)}}
+                for b in self.w.get('bsses', {}).get(n, [])]
 
     def _get_reg(self, attrs, dump):
         """nl80211_get_reg_do / nl80211_get_reg_dump (net/wireless/nl80211.c v6.1, v6.12). A queued hint is applied
@@ -716,6 +802,23 @@ class FakeTransport(Transport):
         self.model('link_state')
         self._iface(ifindex)[1]['up'] = up
 
+    def set_address(self, ifindex, mac):
+        """RTM_NEWLINK with IFLA_ADDRESS (owed: set_mac), as rtw_net_set_mac_address and the vif's eth_mac_addr
+        answer it for a down interface and a valid address (the op refuses the rest first): the address is taken;
+        a world interface marked busy (linked, joining or scanning) is the driver's -1 (EPERM)."""
+        self.calls.append(('rtnetlink', 'RTM_NEWLINK'))
+        self.sent.append({'rtnl': 'set_address', 'ifindex': ifindex, 'address': mac})
+        if 'CAP_NET_ADMIN' not in self.w['caps']:
+            self.model('write_eperm')
+            raise TransportError(errno.EPERM, 'Operation not permitted')
+        self.model('set_mac')
+        n, i = self._iface(ifindex)
+        if i['up']:
+            raise AssertionError('fake: the op refuses an up interface before sending; no recorded answer')
+        if i.get('busy'):
+            raise TransportError(errno.EPERM, 'Operation not permitted')
+        i['mac'] = mac
+
     # ethtool
     def _ethtool_reachable(self, ifname):
         """The ethtool ioctl's answer for IFNAME: ENODEV without the interface, EOPNOTSUPP on a monitor vif."""
@@ -818,6 +921,51 @@ def with_second_adapter(w, drop_commands=()):
     w['ifaces']['wlan%d' % n] = dict(first, ifindex=ifindex, wiphy=idx,
                                      mac=':'.join('%02x' % x for x in octets))
     return w, phy, 'wlan%d' % n
+
+
+def with_stations(w, ifname, stations):
+    """W whose IFNAME has STATIONS ({mac: NL80211_STA_INFO_* attributes, as the codec decodes them}) in its
+    station dump (owed: station_dump): no station dump was recorded yet."""
+    w.setdefault('stations', {})[ifname] = dict(stations)
+    return w
+
+
+class FakeScanEvents(object):
+    """A scan subscription: wait() answers the outcome the trigger left ('done', 'aborted'; None: the deadline
+    passed with neither)."""
+
+    def __init__(self):
+        self.outcome = None
+        self.closed = False
+        self.waited = None
+
+    def wait(self, deadline):
+        self.waited = deadline
+        return self.outcome
+
+    def close(self):
+        self.closed = True
+
+
+def with_scan(w, ifname, outcome):
+    """W whose IFNAME's next scan ends OUTCOME (owed: scan_run): done, aborted, timeout (no end event before the
+    deadline), busy (EBUSY to the trigger) or eperm (the driver's -1 to the trigger)."""
+    w.setdefault('scan', {})[ifname] = outcome
+    return w
+
+
+def with_bsses(w, ifname, bsses):
+    """W whose IFNAME has BSSES (a list of NL80211_BSS_* attributes, as the codec decodes them) in its scan dump
+    (owed: scan_dump): no scan dump was recorded yet."""
+    w.setdefault('bsses', {})[ifname] = list(bsses)
+    return w
+
+
+def with_link_down(w, *names):
+    """W whose interfaces NAMES are down (rtnetlink)."""
+    for n in names:
+        w['ifaces'][n]['up'] = False
+    return w
 
 
 def with_live_gauges(w):

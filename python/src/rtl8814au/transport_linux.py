@@ -50,14 +50,25 @@ class LinuxTransport(Transport):
         self._nl = None
 
     # nl80211, rtnetlink, ethtool: the socket halves (pyroute2, in their own modules)
-    def nl80211(self, cmd, attrs=None, dump=False):
-        if not LINUX:
-            raise _not_linux('nl80211')
+    def _socket(self):
         if self._nl is None:
             from ._nl80211 import Codec, Socket
             from .manifest import load
             self._nl = Socket(Codec(self._manifest or load()))
-        return self._nl.request(cmd, attrs or {}, dump)
+        return self._nl
+
+    def nl80211(self, cmd, attrs=None, dump=False):
+        if not LINUX:
+            raise _not_linux('nl80211')
+        return self._socket().request(cmd, attrs or {}, dump)
+
+    def scan_events(self, ifindex):
+        if not LINUX:
+            raise _not_linux('nl80211')
+        from ._nl80211 import ScanEvents
+        nl = self._socket()
+        s = nl._open()  # the family's id and its multicast groups come with the bound socket
+        return ScanEvents(nl.codec, s.prid, s.mcast_groups['scan'], ifindex)
 
     def link(self, ifname):
         if not LINUX:
@@ -70,6 +81,12 @@ class LinuxTransport(Transport):
             raise _not_linux('rtnetlink')
         from . import _rtnl
         return _rtnl.set_link(ifindex, up)
+
+    def set_address(self, ifindex, mac):
+        if not LINUX:
+            raise _not_linux('rtnetlink')
+        from . import _rtnl
+        return _rtnl.set_address(ifindex, mac)
 
     def ethtool_stats(self, ifname):
         if not LINUX:

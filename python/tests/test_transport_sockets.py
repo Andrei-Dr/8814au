@@ -34,7 +34,8 @@ def test_off_linux_the_sockets_are_an_error_not_an_exception():
         pytest.skip('runs off Linux')
     t = LinuxTransport()
     for f, args in ((t.nl80211, ('NL80211_CMD_GET_PROTOCOL_FEATURES',)), (t.link, ('lo',)),
-                    (t.set_link, (1, True)), (t.ethtool_stats, ('lo',))):
+                    (t.set_link, (1, True)), (t.set_address, (1, '02:00:00:00:00:01')),
+                    (t.scan_events, (1,)), (t.ethtool_stats, ('lo',))):
         with pytest.raises(TransportError) as e:
             f(*args)
         assert e.value.errno == errno.EOPNOTSUPP and 'Linux' in e.value.message
@@ -114,4 +115,39 @@ def test_the_sockets_ask_the_kernel_for_extended_acks(monkeypatch):
         _rtnl.link('lo')
     with pytest.raises(RuntimeError):
         _rtnl.set_link(1, True)
-    assert seen == [('genl', {'ext_ack': True}), ('rtnl', {'ext_ack': True}), ('rtnl', {'ext_ack': True})]
+    with pytest.raises(RuntimeError):
+        _rtnl.set_address(1, '02:00:00:00:00:01')
+    assert seen == [('genl', {'ext_ack': True})] + [('rtnl', {'ext_ack': True})] * 3
+
+
+def test_set_address_asks_rtnetlink_for_the_address_and_maps_its_error(monkeypatch):
+    # ip link set IF address MAC: RTM_NEWLINK with IFLA_ADDRESS; a refusal is the kernel's errno, not an exception
+    import pyroute2
+    from pyroute2.netlink.exceptions import NetlinkError
+    from rtl8814au import _rtnl
+    calls = []
+
+    class Ipr(object):
+        refuse = None
+
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def link(self, *a, **kw):
+            calls.append((a, kw))
+            if Ipr.refuse:
+                raise NetlinkError(Ipr.refuse, 'Operation not permitted')
+
+    monkeypatch.setattr(pyroute2, 'IPRoute', Ipr)
+    assert _rtnl.set_address(9, '02:00:00:00:00:01') is None
+    assert calls == [(('set',), {'index': 9, 'address': '02:00:00:00:00:01'})]
+    Ipr.refuse = errno.EPERM
+    with pytest.raises(TransportError) as e:
+        _rtnl.set_address(9, '02:00:00:00:00:01')
+    assert e.value.errno == errno.EPERM

@@ -77,6 +77,39 @@ def test_decode_scalars_and_flags_and_unknown_attrs():
                             'NL80211_ATTR_MAC': '02:00:00:00:00:01'}
 
 
+def test_power_save_state_encodes_and_decodes_as_a_u32():
+    # NL80211_ATTR_PS_STATE is 93 in the uAPI, a u32 of enum nl80211_ps_state (1 = NL80211_PS_ENABLED);
+    # pyroute2 types it 'hex', so the oracle is the bytes written by hand
+    raw = C.encode('NL80211_CMD_SET_POWER_SAVE', {'NL80211_ATTR_IFINDEX': 7, 'NL80211_ATTR_PS_STATE': 1})
+    assert body(raw) == tlv(3, u32(7)) + tlv(93, u32(1))
+    reply = C.encode('NL80211_CMD_GET_POWER_SAVE', {'NL80211_ATTR_PS_STATE': 0})
+    assert C.decode(reply)['attrs'] == {'NL80211_ATTR_PS_STATE': 0}
+
+
+def test_scan_lists_encode_as_numbered_children_and_decode_back():
+    # NL80211_ATTR_SCAN_FREQUENCIES (44): nested u32s; NL80211_ATTR_SCAN_SSIDS (45): nested SSIDs, an empty one the
+    # wildcard. The kernel reads the children in order (nla_for_each_nested) and ignores their type: iw numbers
+    # them from 1.
+    attrs = {'NL80211_ATTR_IFINDEX': 7, 'NL80211_ATTR_SCAN_FREQUENCIES': [2412, 5180],
+             'NL80211_ATTR_SCAN_SSIDS': [b'', b'rtl8814au-test']}
+    raw = C.encode('NL80211_CMD_TRIGGER_SCAN', attrs)
+    assert body(raw) == (tlv(3, u32(7)) + tlv(44, tlv(1, u32(2412)) + tlv(2, u32(5180)))
+                         + tlv(45, tlv(1, b'') + tlv(2, b'rtl8814au-test')))
+    assert C.decode(raw)['attrs'] == attrs
+    assert body(C.encode('NL80211_CMD_TRIGGER_SCAN', {'NL80211_ATTR_SCAN_SSIDS': []})) == tlv(45, b'')
+
+
+def test_scan_ssids_given_as_text_encode_as_their_utf8_bytes():
+    # scan.run passes the SSIDs from JSON as text: ASCII, the empty wildcard, 32 bytes (IEEE80211_MAX_SSID_LEN) and
+    # non-ASCII, whose length is its UTF-8 bytes, not its characters (16 characters, 32 bytes). The 32-byte bound is
+    # scan.run's, before anything is encoded (test_ops_scan_run): the codec encodes what it is given.
+    text = ['rtl8814au-test', '', 'x' * 32, 'é' * 16]
+    raw = C.encode('NL80211_CMD_TRIGGER_SCAN', {'NL80211_ATTR_SCAN_SSIDS': text})
+    want = [b'rtl8814au-test', b'', b'x' * 32, b'\xc3\xa9' * 16]
+    assert body(raw) == tlv(45, b''.join(tlv(n, s) for n, s in enumerate(want, 1)))
+    assert C.decode(raw)['attrs'] == {'NL80211_ATTR_SCAN_SSIDS': want}  # the kernel's answer is bytes
+
+
 def wiphy_reply(extra):
     raw = C.encode('NL80211_CMD_NEW_WIPHY', {'NL80211_ATTR_WIPHY': 0})
     raw = raw + extra

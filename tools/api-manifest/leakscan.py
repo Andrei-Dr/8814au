@@ -143,6 +143,19 @@ class Scanner:
         return out
 
     def _attr(self, st, name, typ, val, where):
+        if typ == 'binary-items':
+            # each child is judged as the attribute's binary value: an SSID of the allowlist, or a reviewed opaque;
+            # an empty child carries nothing (an empty SSID is the wildcard of an active scan)
+            try:
+                kids = self._tlvs(val, where)
+            except ValueError as e:
+                return [str(e)]
+            out = []
+            for num, kv in kids:
+                self.attrs += 1
+                if kv:
+                    out += self._attr(st, name, 'binary', kv, '%s[%d]' % (where, num))
+            return out
         if name in self.ssid_attrs:
             if val not in self.ssids:
                 return ['%s: SSID %r is not on the allowlist' % (where, val[:32])]
@@ -190,6 +203,9 @@ class Scanner:
             elif kind == 'u32-items' and not sub:
                 if len(kv) != 4:
                     out.append('%s: u32 item of %d bytes' % (w, len(kv)))
+            elif kind == 's8-indexed' and not sub:
+                if len(kv) != 1:
+                    out.append('%s: s8 item of %d bytes' % (w, len(kv)))
             elif kind == 'flags':
                 if sub not in self.enums:
                     return ['%s: enum %s is not in api/vendor/nl80211.names.json' % (where, sub)]

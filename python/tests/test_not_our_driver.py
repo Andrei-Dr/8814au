@@ -19,7 +19,7 @@ def sample(name, schema):
     if 'enum' in s:
         return s['enum'][0]
     return {'boolean': False, 'integer': 2437 if name == 'freq' else s.get('minimum', 1), 'array': [],
-            'string': 'x'}[s['type']]
+            'string': '02:00:00:00:10:01' if name == 'mac' else 'x'}[s['type']]
 
 
 def methods_taking(param):

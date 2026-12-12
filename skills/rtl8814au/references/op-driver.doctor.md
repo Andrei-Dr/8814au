@@ -45,7 +45,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.0+8cc6b078b9a6"
+    "rtw_api": "1.0+5e98628fe7ce"
   },
   "ops": {
     "adapter.capabilities": {
@@ -88,7 +88,15 @@ Its `result`:
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
+    "iface.set_mac": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
     "iface.set_monitor_flags": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "iface.set_power_save": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
@@ -139,6 +147,18 @@ Its `result`:
     "reg.set": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "scan.results": {
+      "may_run": true,
+      "reason": null
+    },
+    "scan.run": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "station.list": {
+      "may_run": true,
+      "reason": null
     }
   },
   "problems": [
