@@ -349,6 +349,26 @@ def test_the_model_fails_the_forms_the_daemon_fails():
     assert d.networks[nid]['sae_password'] == 'a"A'   # \\" is a quote, \\x41 is A: printf_decode's own rules
 
 
+def test_the_model_decoder_ends_a_value_at_a_nul_and_only_at_a_lowercase_x():
+    # src/utils/common.c printf_decode, read in full (v2.10 and current): its data is NUL-terminated,
+    # so the first decoded NUL byte ends the value every consumer of it reads - and its hex escape is
+    # the lowercase 'x' only, so \X is no escape at all: the backslash is dropped and X, then the
+    # digits, are copied as bare bytes. The model decoded past the \x00 (and past the \0) and read
+    # \X41 as a hex byte.
+    d = wpamodel.Supplicant()
+    nid = int(d.handle('ADD_NETWORK'))
+    assert d.handle('SET_NETWORK %d sae_password P"a\\x00b"' % nid) == 'OK\n'
+    assert d.networks[nid]['sae_password'] == 'a'         # the decoded NUL ends the stored value
+    assert d.handle('SET_NETWORK %d sae_password P"a\\0b"' % nid) == 'OK\n'
+    assert d.networks[nid]['sae_password'] == 'a'         # the octal NUL ends it the same way
+    assert d.handle('SET_NETWORK %d sae_password P"a\\X41"' % nid) == 'OK\n'
+    assert d.networks[nid]['sae_password'] == 'aX41'      # \X is no escape: X and 41 are copied
+    assert d.handle('SET_NETWORK %d sae_password P"a\\x4"' % nid) == 'OK\n'
+    assert d.networks[nid]['sae_password'] == 'a\x04'     # the one-hex-digit fallback stays (hex2num)
+    assert d.handle('SET_NETWORK %d sae_password P"a\\xq"' % nid) == 'OK\n'
+    assert d.networks[nid]['sae_password'] == 'aq'        # \x with no hex digit: consumed, q copied
+
+
 def test_no_daemon_is_unavailable_and_nothing_is_sent():
     w = fake.world()
     del w['daemons'][wpamodel.SUPPLICANT_SOCKET]
