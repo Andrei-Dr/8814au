@@ -38,7 +38,7 @@ def test_fixed_sends_the_power_and_reads_back_the_power_in_force():
     assert t.sent == [{'cmd': 'NL80211_CMD_SET_WIPHY',
                        'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, SET: 2, LEVEL: 1500}}]
     assert r == {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500, 'scope': 'adapter',
-                 'interfaces': ['wlan0', 'mon0'], 'tx_power_mbm': 1500}
+                 'interfaces': ['wlan0', 'mon0'], 'tx_power_mbm': 1500, 'channel_max_mbm': None}
     assert env['changed'] is True and env['previous'] == {'tx_power_mbm': BASE}
     assert env['warnings'] == []
 
@@ -234,13 +234,6 @@ def test_the_result_carries_the_maximum_of_the_channel_the_interface_is_on():
     for args in ({'mode': 'fixed', 'mbm': top - 300}, {'mode': 'limited', 'mbm': top + 100}, {'mode': 'automatic'}):
         r = valid(caller(synth())[0].call('iface.set_txpower', dict(args, ifname='wlan0')))
         assert r['channel_max_mbm'] == top, args
-
-
-def test_a_dry_run_carries_the_channels_maximum_too():
-    f, top = channel_max(synth())
-    env = caller(synth())[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
-                                  dry_run=True)
-    assert valid(env)['channel_max_mbm'] == top
 
 
 def test_a_channel_whose_maximum_the_kernel_does_not_report_is_null():

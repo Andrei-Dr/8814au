@@ -73,7 +73,7 @@ def test_iface_info():
     r = valid(call('iface.info', {'ifname': 'wlan0'}))
     assert r == {'ifname': 'wlan0', 'ifindex': fake.IFINDEX, 'wiphy': fake.WIPHY, 'iftype': 'monitor',
                  'mac': '02:00:00:00:00:01',
-                 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None,
+                 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'channel_max_mbm': None,
                  'power_save': fake.DEFAULT_PS, 'up': True}
 
 

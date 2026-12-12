@@ -342,7 +342,7 @@ class ClientIface(Namespace):
 
         Examples:
             a monitor interface: rtl8814au.client().iface.info('wlan0')
-                -> {'ifname': 'wlan0', 'ifindex': 319, 'wiphy': 207, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01', 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'power_save': True, 'up': True}
+                -> {'ifname': 'wlan0', 'ifindex': 319, 'wiphy': 207, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01', 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'channel_max_mbm': None, 'power_save': True, 'up': True}
         """
         return self._run('iface.info', {'ifname': ifname}, timeout_ms=timeout_ms)
 
@@ -558,7 +558,7 @@ class ClientIface(Namespace):
 
         Examples:
             the automatic power: rtl8814au.client().iface.set_txpower('wlan0', 'automatic')
-                -> {'ifname': 'wlan0', 'mode': 'automatic', 'mbm': None, 'scope': 'adapter', 'interfaces': ['wlan0'], 'tx_power_mbm': None}
+                -> {'ifname': 'wlan0', 'mode': 'automatic', 'mbm': None, 'scope': 'adapter', 'interfaces': ['wlan0'], 'tx_power_mbm': None, 'channel_max_mbm': None}
         """
         return self._run('iface.set_txpower', {'ifname': ifname, 'mode': mode, 'mbm': mbm}, dry_run=dry_run, timeout_ms=timeout_ms)
 
@@ -1845,7 +1845,7 @@ class Interface(InterfaceBase):
 
         Examples:
             a monitor interface: Interface('wlan0').info()
-                -> {'ifname': 'wlan0', 'ifindex': 319, 'wiphy': 207, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01', 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'power_save': True, 'up': True}
+                -> {'ifname': 'wlan0', 'ifindex': 319, 'wiphy': 207, 'iftype': 'monitor', 'mac': '02:00:00:00:00:01', 'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'tx_power_mbm': None, 'channel_max_mbm': None, 'power_save': True, 'up': True}
         """
         return self._run('iface.info', {'ifname': self._subject}, timeout_ms=timeout_ms)
 
@@ -2020,7 +2020,7 @@ class Interface(InterfaceBase):
 
         Examples:
             the automatic power: Interface('wlan0').set_txpower('automatic')
-                -> {'ifname': 'wlan0', 'mode': 'automatic', 'mbm': None, 'scope': 'adapter', 'interfaces': ['wlan0'], 'tx_power_mbm': None}
+                -> {'ifname': 'wlan0', 'mode': 'automatic', 'mbm': None, 'scope': 'adapter', 'interfaces': ['wlan0'], 'tx_power_mbm': None, 'channel_max_mbm': None}
         """
         return self._run('iface.set_txpower', {'ifname': self._subject, 'mode': mode, 'mbm': mbm}, dry_run=dry_run, timeout_ms=timeout_ms)
 

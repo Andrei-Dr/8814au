@@ -24,7 +24,7 @@ def _power(live, ifname):
     return now['attrs'].get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL') if now else None
 
 
-def _channel_max(live, i):
+def channel_max(live, i):
     """(MHz, max_tx_power_mbm) of the channel interface I is on, as the kernel has it now (Live.channels), or
     (None, None) when it is on none."""
     f = i['attrs'].get('NL80211_ATTR_WIPHY_FREQ')
@@ -47,7 +47,7 @@ def iface_set_txpower(ctx, ifname, mode, mbm=None):
         raise Rtl8814auError('invalid_argument', 'automatic takes no power (mbm); nothing was sent',
                              hint='drop mbm, or use limited or fixed with it')
     i = live.iface(ifname)
-    freq, top = _channel_max(live, i)
+    freq, top = channel_max(live, i)
     if mode != 'automatic' and mbm is None:
         if top is not None:
             here = ('%s is on %d MHz, whose maximum is %d mBm: {"ifname": "%s", "mode": "%s", "mbm": %d} asks for it'
@@ -77,7 +77,7 @@ def iface_set_txpower(ctx, ifname, mode, mbm=None):
         attrs['NL80211_ATTR_WIPHY_TX_POWER_LEVEL'] = mbm
     ctx.nl80211('NL80211_CMD_SET_WIPHY', attrs)
     result = {'ifname': ifname, 'mode': mode, 'mbm': mbm, 'scope': scope, 'interfaces': names,
-              'tx_power_mbm': None}
+              'tx_power_mbm': None, 'channel_max_mbm': top}
     if ctx.dry_run:
         # whether the power in force would move is known only after the request: changed stays null
         return Result(result, changed=None, previous={'tx_power_mbm': before})

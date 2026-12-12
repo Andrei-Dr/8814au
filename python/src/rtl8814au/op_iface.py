@@ -4,6 +4,7 @@
 import re
 
 from .op_power_save import power_save
+from .op_txpower import channel_max
 from .ops import op
 
 
@@ -56,6 +57,7 @@ def iface_info(ctx, ifname):
                 if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
                 'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1'),
                 'tx_power_mbm': a.get('NL80211_ATTR_WIPHY_TX_POWER_LEVEL'),
+                'channel_max_mbm': channel_max(live, now)[1],
                 # the monitor vif has no power save (the driver refuses it): cfg80211's flag there means nothing
                 'power_save': None if live.role(ifname) == 'vif' else power_save(ctx, now),
                 'up':bool(link and link['up'])})

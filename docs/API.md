@@ -864,6 +864,7 @@ Its `result`:
 ```json
 {
   "center_freq1": 2437,
+  "channel_max_mbm": null,
   "freq": 2437,
   "ifindex": 319,
   "ifname": "wlan0",
@@ -2259,6 +2260,7 @@ Its `result`:
 
 ```json
 {
+  "channel_max_mbm": null,
   "ifname": "wlan0",
   "interfaces": [
     "wlan0"
@@ -5767,6 +5769,13 @@ Refused, nothing sent; the error envelope (abridged):
         "null"
       ]
     },
+    "channel_max_mbm": {
+      "description": "the maximum TX power the kernel's regulatory rules allow on the channel the interface is on, mBm (reg.get shows every channel's max_tx_power_mbm); null when the interface is on no channel or the kernel reports no maximum for it. A request above it is sent and bounded by the driver (iface.set_txpower warns).",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "freq": {
       "type": [
         "integer",
@@ -7545,6 +7554,13 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "additionalProperties": false,
   "properties": {
+    "channel_max_mbm": {
+      "description": "the maximum TX power the kernel's regulatory rules allow on the channel the interface is on, mBm (reg.get shows every channel's max_tx_power_mbm); null when the interface is on no channel or the kernel reports no maximum for it. It is read before the request is sent; a request above it is sent with a warning.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "ifname": {
       "type": "string"
     },
@@ -7586,7 +7602,8 @@ Refused, nothing sent; the error envelope (abridged):
     "mbm",
     "scope",
     "interfaces",
-    "tx_power_mbm"
+    "tx_power_mbm",
+    "channel_max_mbm"
   ],
   "type": "object"
 }

@@ -89,8 +89,8 @@
       "version": "61e71f11c4924a8d"
     },
     "references/op-iface.info.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "4e90b97c54a91436"
+      "updated_at": "2026-12-12T06:51:07Z",
+      "version": "7ebc208e057b29af"
     },
     "references/op-iface.list.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -113,8 +113,8 @@
       "version": "a77b88c7e102d785"
     },
     "references/op-iface.set_txpower.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "442365c52162e9da"
+      "updated_at": "2026-12-12T06:51:07Z",
+      "version": "770b7804ddc16f8d"
     },
     "references/op-iface.set_type.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -369,8 +369,8 @@
       "version": "466aba8e1d8d36da"
     },
     "references/schema-IfaceInfo.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "8b2aeca807f956ae"
+      "updated_at": "2026-12-12T06:51:07Z",
+      "version": "2c1a4509be90f11d"
     },
     "references/schema-IfaceList.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -537,8 +537,8 @@
       "version": "57e73eb8f95ebcdf"
     },
     "references/schema-TxPower.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "60e382cf05549d47"
+      "updated_at": "2026-12-12T06:51:07Z",
+      "version": "64937aea5b2c3acf"
     },
     "references/schema-TxPowerMode.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -550,5 +550,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "7b5e6751293164ad"
+  "version": "baa9fd690b9b793d"
 }

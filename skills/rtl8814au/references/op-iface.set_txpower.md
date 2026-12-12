@@ -50,6 +50,7 @@ Its `result`:
 
 ```json
 {
+  "channel_max_mbm": null,
   "ifname": "wlan0",
   "interfaces": [
     "wlan0"
