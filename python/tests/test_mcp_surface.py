@@ -446,9 +446,14 @@ def test_finds_passage_is_the_text_of_the_ops_reference(op):
 def test_an_op_reference_edited_by_hand_parts_from_finds_passage():
     op = next(m['name'] for m in M.catalog['methods'] if len(m.get('description', '').split()) > 3)
     text = op_reference(op)
-    word = M.methods[op]['description'].split()[3]
-    assert word in text
-    assert reference_passage(op, text.replace(word, word + 'x', 1)) != meta.PASSAGE(M, op)
+    desc = M.methods[op]['description']
+    word = desc.split()[3]
+    # the edit goes into the description text itself: that bare word can also sit earlier in the generated
+    # header (openrpc, "Op"), and only an edit inside the description may move the passage
+    assert text.count(desc) == 1
+    edited = text.replace(desc, desc.replace(word, word + 'x', 1), 1)
+    assert edited != text
+    assert reference_passage(op, edited) != meta.PASSAGE(M, op)
 
 
 def test_a_passage_is_bounded():
