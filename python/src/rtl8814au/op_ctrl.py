@@ -12,6 +12,7 @@ import re
 import time
 
 from .errors import Rtl8814auError
+from .op_write import _offered
 from .ops import REDACTED, Result, op
 
 SUPPLICANT_DIR = '/run/wpa_supplicant'
@@ -174,6 +175,25 @@ def _ours(ctx, conn):
     return [nid for nid, _, ours in _networks(ctx, conn) if ours]
 
 
+def _check_freq(ctx, wiphy, freq):
+    """FREQ against the adapter's channels now (Live.channels): not listed or disabled under the regulatory domain in
+    force -> invalid_argument, nothing sent (a station cannot join there; unlike a monitor, can_monitor does not
+    help); a radar or no-IR channel only warns: the station joins an AP that already beacons there."""
+    bands = ctx.live.channels(wiphy)
+    band = [b for b in bands.values() if freq in b['freqs']]
+    if not band:
+        raise Rtl8814auError('invalid_argument', '%d MHz is not a channel of this adapter; nothing was sent' % freq,
+                             hint='its channels now (adapter.capabilities): %s' % _offered(bands))
+    c = band[0]['freqs'][freq]
+    if c['disabled']:
+        raise Rtl8814auError('invalid_argument', '%d MHz is a channel this adapter lists as disabled now; nothing was '
+                             'sent' % freq, hint='the regulatory domain in force disables it; its channels now: %s'
+                             % _offered(bands))
+    if set(c['flags']) & {'radar', 'no_ir'}:
+        ctx.warnings.append('%d MHz is a radar or no-IR channel here: the station joins only an AP that already '
+                            'beacons there' % freq)
+
+
 def _check_args(ssid, security, passphrase):
     """invalid_argument for what the security does not take; never with the passphrase in it."""
     n = len(ssid.encode('utf-8'))
@@ -268,6 +288,8 @@ def _remove(ctx, conn, nid):
 @op('sta.connect')
 def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=None, ctrl_dir=SUPPLICANT_DIR):
     _check_args(ssid, security, passphrase)
+    if freq is not None:
+        _check_freq(ctx, ctx.live.iface(ifname)['wiphy'], freq)
     conn = connect(ctx, ifname, ctrl_dir, supplicant_hint(ifname, ctrl_dir))
     try:
         before = station(ctx, conn, ifname)
