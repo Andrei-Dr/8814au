@@ -2,11 +2,14 @@
 #
 # User-space test of the rule by which rtw_adaptivity_en picks the EDCCA mode
 # in force: 0 normal, 1 ETSI adaptivity, 2 auto (ETSI adaptivity while the
-# channel plan in force is ETSI, normal otherwise), any other value normal.
+# channel plan in force is ETSI, normal otherwise), any other value normal at
+# load and ignored when written at runtime; and of the setting a tick takes
+# from the module parameter.
 # It compiles the header the module itself is built from
 # (../../include/rtw_edcca_mode.h), not a copy.
 #
-#   make check          every setting and plan pair against a model, the
+#   make check          every setting and plan pair against a model, a walk
+#                       of the setting through the tick, the
 #                       table of the pairs the driver names, the plan
 #                       value the header fixes against the enum the driver
 #                       is built from, and the BB table row the header's
