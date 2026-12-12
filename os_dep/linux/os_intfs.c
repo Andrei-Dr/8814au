@@ -18,6 +18,7 @@
 #include <rtw_regd_user.h>
 #include <hal_data.h>
 #include <rtw_dig_bcn.h>
+#include <rtw_fw_identity.h>
 #ifdef CONFIG_IOCTL_CFG80211
 #include <rtw_wifi_regd.h>
 #endif
@@ -1953,10 +1954,14 @@ static const char rtw_ethtool_stat_names[][ETH_GSTRING_LEN] = {
 static void rtw_ethtool_get_drvinfo(struct net_device *ndev, struct ethtool_drvinfo *info)
 {
 	struct device *parent = ndev->dev.parent;
+	HAL_DATA_TYPE *hal = GET_HAL_DATA((_adapter *)rtw_netdev_priv(ndev));
 
 	strscpy(info->driver, (parent && parent->driver) ? parent->driver->name : "N/A",
 		sizeof(info->driver));
 	strscpy(info->version, DRIVERVERSION, sizeof(info->version));
+	/* the firmware the chip runs, nothing while it runs none (rtw_fw_identity.h) */
+	rtw_fw_version_str(info->fw_version, sizeof(info->fw_version), hal->bFWReady, hal->firmware_version,
+			   hal->firmware_sub_version);
 	if (parent)
 		strscpy(info->bus_info, dev_name(parent), sizeof(info->bus_info));
 }
