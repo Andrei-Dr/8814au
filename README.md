@@ -14,7 +14,7 @@ for which kernels the build is verified on.
 
 <!-- glance:begin -->
 
-Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured outside these tables: in the four-driver comparison under Compared with other drivers (non-debug 6.18 and 6.14 guests), and once at b5fca7c in a KVM guest (Linux 7.3 with KASAN, 4 vCPUs) on an x86 host, with the adapter passed through at 5 Gbit/s and a 1300 Mbit/s 5 GHz link, downloaded 40.6 to 41.2 MB/s and uploaded 151 to 180 Mbit/s in three 20 s rounds each; what limited those numbers was not measured.
+Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured outside these tables: in the four-driver comparison under Compared with other drivers (non-debug 6.18 and 6.14 guests), and on the v1 module (159f0bbf, 2026-12-12) in a KVM guest on an x86_64 host: non-debug Linux 7.3, 4 vCPUs, the adapter enumerated at USB 3 (5 Gbit/s) on the host and passed through to the guest, the same downstairs 5 GHz AP as the earlier run (channel 52, 1300 Mbit/s link), downloaded 76.9 to 80.9 MB/s and uploaded 519 to 584 Mbit/s in three 20 s rounds each; what limited those numbers was not measured. The numbers published here before (at b5fca7c, 40.6 to 41.2 MB/s down and 151 to 180 Mbit/s up) were measured in a KASAN debug guest and are retired by this run.
 
 **Current main (a787ca4, 2026-12-10)**
 
@@ -45,7 +45,7 @@ One bar per landing on main, oldest first: the landed tip's own HTTP download wi
 | Monitor capture | RX aggregation up to 48K (as above), tcpdump under a downlink flood | 98.4% CPU; 11,955-20,308 drops | 90.9% CPU; 333-3,725 drops | -7.5 points CPU; 11.5x fewer drops | 3 interleaved rounds, 20 s tcpdump capture under a downlink flood; frames/s are set by the flood |
 | Idle latency | RX aggregation switched off while the link is idle, back on with traffic | 4.46 ms min; 6.30 ms avg; 24.71 MB/s download | 1.83 ms min; 3.88 ms avg; 24.78 MB/s download | -2.6 ms min; -2.4 ms avg; +0.3% download | 3 interleaved rounds, 40 pings after 10 s of quiet; the Before is the 48K build; measured before its review fixes |
 
-Each row compares a build with the change against the same tree without it, on the same rig in the same session, or one build with the change switched off and on where the Evidence says so; the cross-driver comparison is under Compared with other drivers.
+Each row compares a build with the change against the same tree without it, on the same rig in the same session, or one build with the change switched off and on where the Evidence says so; the cross-driver comparison is under Compared with other drivers. Every row here and in the full table below it is development history: each was measured on the build of the change it names before the v1 batch landed (each landing's date is in the list above); the v1 module's own numbers in this block are the USB 3 measurements at the top and the Current main table.
 
 ```mermaid
 xychart-beta
@@ -119,13 +119,13 @@ xychart-beta
 | Station download | Station and AP session fixes: reorder, Block Ack, key hand-over and timer state bound to the association that set it up, AP start and stop, the TX count round back on (33 commits) | 24.52 MB/s; 24.52 MB/s without the TX count round commit | 24.73 MB/s; 24.85 MB/s without the TX count round commit | +0.8% MB/s; +1.3% without the TX count round commit | 3 / 3 | Same-session A/B, 3 interleaved rounds, per round the mean of three download windows (an HTTP download with a sha256 check and the cost case's two), CPU 97.9-99.8% busy in the sha256-checked downloads; a correctness series, read as no cost, not as a gain; the second figure leaves out the commit that turns the TX count round back on; measured before two review fix rounds, which touch no per-frame path |
 | Station download | Teardown and parser fixes: interface stop and driver unbind, IQK under the channel lock, the SA Query timer at station free, short WPA and RSN elements, the Order bit, callbacks through their real types (8 commits) | 24.79 MB/s | 25.03 MB/s | +1.0% | 3 / 3 | Same-session A/B, 3 interleaved rounds, HTTP download with a sha256 check, CPU 99-100% in both; a correctness series, read as no cost, not as a gain; measured before its review fix (the scan and IQK lock span), which touches no per-frame path; the landed form's own download is in the Current main table |
 
-Every measured change on the main branch that the test log compares within one session; repeated or secondary readings of the same comparison are left out. n counts runs per build, or forced calibrations or rounds where the Evidence says so; rows with n = 1 are single runs and read as indications only. A row measured on an earlier form of its commits says so in the Evidence. Values are means unless shown as a range.
+Every measured change on the main branch that the test log compares within one session; repeated or secondary readings of the same comparison are left out. n counts runs per build, or forced calibrations or rounds where the Evidence says so; rows with n = 1 are single runs and read as indications only. A row measured on an earlier form of its commits says so in the Evidence. Values are means unless shown as a range. As in the table above, every row here is history measured on a pre-v1 build.
 
 </details>
 
 <!-- glance:end -->
 
-The v1 bar was measured with the Raspberry Pi on a different AP and channel (5 GHz channel 52, 80 MHz, -58 dBm) than the earlier bars (5 GHz channel 44, 80 MHz, -43 dBm), so the step down is the setup, not the driver: on the channel 52 setup an earlier build of v1 measured 24.08 MB/s and v1 23.92 MB/s. All bars will be re-measured in one session on one setup.
+The v1 bar was measured with the Raspberry Pi on a different AP and channel (5 GHz channel 52, 80 MHz, -58 dBm) than the earlier bars (5 GHz channel 44, 80 MHz, -43 dBm), so the step down is the setup, not the driver: on the channel 52 setup an earlier build of v1 measured 24.08 MB/s (2026-12-04) and v1 23.92 MB/s (a787ca4, 2026-12-10). All bars will be re-measured in one session on one setup.
 
 <!-- cmp:begin -->
 <!-- cmp:end -->
