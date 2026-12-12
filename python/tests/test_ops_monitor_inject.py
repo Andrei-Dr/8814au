@@ -271,9 +271,20 @@ def test_the_description_counts_a_driver_dropped_frame_in_sent_like_every_accept
 
 # ---- a frame longer than the interface MTU ----
 
-def mtu_world(mtu):
+def test_the_link_view_carries_the_device_maximum_as_max_mtu():
+    # the fake answers what the real transport answers (test_transport_sockets.py): max_mtu when the kernel
+    # reports IFLA_MAX_MTU, None when it does not
+    w = fake.world()
+    w['ifaces']['wlan0']['max_mtu'] = 2304
+    assert fake.FakeTransport(w).link('wlan0')['max_mtu'] == 2304
+    assert fake.FakeTransport(fake.world()).link('wlan0')['max_mtu'] is None
+
+
+def mtu_world(mtu, max_mtu=None):
     w = fake.world()
     w['ifaces']['wlan0']['mtu'] = mtu
+    if max_mtu is not None:
+        w['ifaces']['wlan0']['max_mtu'] = max_mtu
     return w
 
 

@@ -63,8 +63,49 @@ def test_nl80211_kernel_error_is_a_transport_error(linux):
 
 def test_rtnl_link_of_loopback(linux):
     lo = linux.link('lo')
-    assert lo == {'ifindex': lo['ifindex'], 'up': lo['up']} and isinstance(lo['ifindex'], int)
+    assert sorted(lo) == ['ifindex', 'max_mtu', 'mtu', 'up']
+    assert isinstance(lo['ifindex'], int) and isinstance(lo['mtu'], int)
+    assert lo['max_mtu'] is None or isinstance(lo['max_mtu'], int)
     assert linux.link('no-such-if0') is None
+
+
+def test_link_view_carries_the_device_maximum_the_kernel_reports(monkeypatch):
+    # IFLA_MAX_MTU of the link dump (pyroute2's name for it) is the device maximum: the view carries it as
+    # max_mtu; a kernel that does not report it answers None, never a hardcoded guess
+    import pyroute2
+    from rtl8814au import _rtnl
+
+    class Msg(dict):
+        def __init__(self, flags, **attrs):
+            dict.__init__(self, flags=flags)
+            self.attrs = attrs
+
+        def get_attr(self, name):
+            return self.attrs.get(name)
+
+    dumps = {}
+
+    class Ipr(object):
+        def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def link_lookup(self, ifname=None):
+            return [7]
+
+        def get_links(self, idx):
+            return [dumps[idx]]
+
+    monkeypatch.setattr(pyroute2, 'IPRoute', Ipr)
+    dumps[7] = Msg(0, IFLA_MTU=1500, IFLA_MAX_MTU=2304)
+    assert _rtnl.link('wlan0') == {'ifindex': 7, 'up': False, 'mtu': 1500, 'max_mtu': 2304}
+    dumps[7] = Msg(0, IFLA_MTU=1500)
+    assert _rtnl.link('wlan0') == {'ifindex': 7, 'up': False, 'mtu': 1500, 'max_mtu': None}
 
 
 def test_ethtool_stats_of_an_interface_without_them(linux):
