@@ -176,6 +176,23 @@ def test_the_worst_block_fits_in_1500_tokens_at_4_utf8_bytes_each():
     assert len(reasons) >= 2
 
 
+def test_a_block_too_big_for_its_budget_is_cut_to_whole_lines_with_a_marked_line(self):
+    """The budget is a run-time property, not an accident of the worst fake world: a host with 120 adapters
+    of this driver has more to say than MAX_BYTES, and the session block must still fit the MCP start
+    prompt: whole lines kept from the front, then one marked truncated line naming what was dropped."""
+    w = fake.world()
+    for _ in range(120):
+        w, _, _ = fake.with_second_adapter(w)
+    text = prime.prime(caller(w))
+    assert len(text.encode('utf-8')) <= prime.MAX_BYTES, len(text.encode('utf-8'))
+    assert text.endswith('\n')
+    lines = text.splitlines()
+    assert lines[0] == '# rtl8814au session prime'      # nothing is lost from the front
+    assert lines[-1].startswith('truncated: ') and '%d byte budget' % prime.MAX_BYTES in lines[-1], lines[-1]
+    assert 'truncated:' not in '\n'.join(lines[:-1])    # the cut is the last line, once
+    assert 'ops by safety class:' in lines              # the kept lines are whole rendered lines, in order
+
+
 def test_a_module_not_loaded_says_so_and_the_rest_still_renders():
     w = fake.world()
     w['files'] = {k: v for k, v in w['files'].items() if not k.startswith(fake.SYS_MODULE)}
