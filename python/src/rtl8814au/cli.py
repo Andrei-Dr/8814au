@@ -102,7 +102,9 @@ def _op_args(m, method, argv):
             var = argv[i + 1]
             i += 2
             if var not in os.environ:
-                raise Usage('%s: the environment has no variable %s' % (a, var))
+                # not named: what was typed there may be the secret itself
+                raise Usage('%s: the environment has no variable of the name given (not shown: it may be the '
+                            'secret itself)' % a)
             secrets[env_flags[a]] = os.environ[var]
             continue
         if a.startswith('--') and a[2:].replace('-', '_') in secret:
@@ -139,6 +141,10 @@ def _op_args(m, method, argv):
                     flags[name] = flags[name] + val
                 else:
                     flags[name] = val
+        elif secret and not a.startswith('--'):
+            # a stray value of an op that takes a secret may be the secret itself: never shown
+            raise Usage('an argument that is not an option (not shown: it may be a secret); %s takes --<param> VALUE '
+                        '(describe %s lists them)' % (method['name'], method['name']))
         else:
             raise Usage('%s: no such option or parameter of %s (describe %s lists them)'
                         % (a, method['name'], method['name']))
