@@ -5,14 +5,15 @@ asked for, each with the fields the kernel did not send null and named in absent
 at max_events); a kind that does not exist, no kind at all, or the same kind twice is refused before anything
 is opened. Nothing to wait for here: the groups are quiet in a lab, so an empty list is a passing answer.
 
-One case judges nothing and records what it saw: whether retuning a monitor interface (iface.set_channel) sends
-any event at all, with a link down and up after it as the proof that the watch was listening."""
+One case judges nothing and records what it saw: whether retuning a monitor interface (iface.set_channel)
+sends any event at all, with a link down and up before it and another after it as the proof that the watch was
+listening across the channel set."""
 import threading
 
 from ._setup import a_freq, monitor
 
 OP = 'events.watch'
-WATCH_MS = 5000   # the window of the retune case: the settle time, the retune, and a link down and up
+WATCH_MS = 5000   # the window of the retune case: the settle time, the retune, and the two link down and up
 SETTLE_S = 0.5    # how long the retune case lets the watch join its groups (it cannot say when it has)
 # each kind and the multicast group that carries it (link: rtnetlink's, on its own socket)
 GROUP = {'connect': 'mlme', 'roam': 'mlme', 'disconnect': 'mlme', 'station_new': 'mlme', 'station_del': 'mlme',
@@ -89,10 +90,12 @@ def case_the_same_kind_twice_is_refused(ctx):
 
 def case_a_monitor_retune_is_recorded(ctx):
     """Recorded, not judged: the events a watch of every kind delivers when a monitor interface is retuned. The
-    watch runs in a second thread; after SETTLE_S the case sets another channel the adapter offers, then takes the
-    link down and up, the control: its two link events prove the watch was listening when the channel was set
-    (skip without them). The detail counts the control's link events and names what arrived before the first of
-    them. It fails only on an error envelope."""
+    watch runs in a second thread; after SETTLE_S the case takes the link down and up (the pre-control: its two
+    link events prove the watch was listening before the channel is set), sets another channel the adapter
+    offers, then takes the link down and up again (the post-control). The recorded retune count covers only the
+    events between the second link event of the pre-control and the first of the post-control - the window in
+    which the watch was listening and nothing but the retune could have moved. Skip without both controls (the
+    watch was not listening, or stopped before the post-control). It fails only on an error envelope."""
     orig = monitor(ctx)
     ifname = ctx.need_iface()
     here = ctx.result('iface.info', {'ifname': ifname}).get('freq')
@@ -110,6 +113,8 @@ def case_a_monitor_retune_is_recorded(ctx):
     thread = threading.Thread(target=watch, name='events.watch retune case', daemon=True)
     thread.start()
     ended.wait(SETTLE_S)  # a watch that already ended (a scripted one) needs no settling
+    ctx.ok('link.set_state', {'ifname': ifname, 'up': False})
+    ctx.ok('link.set_state', {'ifname': ifname, 'up': True})
     ctx.ok('iface.set_channel', {'ifname': ifname, 'freq': freq})
     ctx.ok('link.set_state', {'ifname': ifname, 'up': False})
     ctx.ok('link.set_state', {'ifname': ifname, 'up': True})
@@ -122,8 +127,10 @@ def case_a_monitor_retune_is_recorded(ctx):
                % (env.get('error') if isinstance(env, dict) else env))
     events = env['result']['events']
     control = [k for k, e in enumerate(events) if e['kind'] == 'link' and e['ifname'] == ifname]
-    ctx.require(len(control) >= 2, 'the control was not seen (%d link events of %s for its link down and up): the '
-                'watch may not have been listening when the channel was set' % (len(control), ifname))
-    before = events[:control[0]]
+    ctx.require(len(control) >= 4, 'the controls were not seen (%d link events of %s, for the two link down and '
+                'up around the retune): the watch may not have been listening when the channel was set, or '
+                'stopped before the retune'
+                % (len(control), ifname))
+    between = events[control[1] + 1:control[2]]
     return 'control: %d link events; retune: %d events (%s)' % (
-        len(control), len(before), ', '.join(sorted(set(e['kind'] for e in before))))
+        len(control), len(between), ', '.join(sorted(set(e['kind'] for e in between))))
