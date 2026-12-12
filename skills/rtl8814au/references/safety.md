@@ -14,7 +14,8 @@ each `op-*.md` say it):
 - `disruptive`: takes an interface down, changes its type or deletes it: connections and captures on it end.
 - `persistent`: changes system-wide state that outlives the call and the process until it is changed again or
   the host reboots (`reg.set`, the regulatory domain of every adapter).
-- `transmit`: changes what the radio puts on air (`monitor.inject` sends frames out of a monitor interface).
+- `transmit`: changes what the radio puts on air (`monitor.inject` and `monitor.exchange` send frames out of
+  a monitor interface).
 
 A `disruptive`, `transmit` or `persistent` op runs only when the caller says so, with the call option `allow`
 naming the op's class:
@@ -26,6 +27,13 @@ naming the op's class:
 
 Without it the SDK returns `invalid_argument` and sends nothing. A dry run needs no `allow`: it sends nothing
 either way ([idempotency.md](idempotency.md)).
+
+Two facts belong to the `transmit` class. An injected frame goes out through the same channel access
+(CSMA/CA) as every other frame and carrier sense is never disabled: an injected ACK lands whenever the medium
+allows, never at SIFS. And a transmit op uses the regulatory domain in force, its channels and its power
+limits, exactly as they stand: changing the domain (`reg.set`, `persistent`) or the TX power
+(`iface.set_txpower`, `reversible`) is a separate, explicit op under its own allow class, and staying legal
+where you transmit is the operator's responsibility.
 
 Op `iface.set_type`, args `{"ifname": "wlan1", "iftype": "monitor"}`: first as a dry run (CLI `--dry-run`,
 Python `dry_run=True`, MCP `"dry_run": true`), then for real with allow `disruptive`.
