@@ -44,6 +44,14 @@ class ApiId(unittest.TestCase):
             f[path[0]][path[1]][path[2]][path[3]] = edit
             self.assertNotEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'), path)
 
+    def test_a_param_without_the_grammar_fields_reads_as_null(self):
+        # the schema makes pattern and max_len optional: a facts document that omits them is a document whose
+        # parameters have no grammar, the same structure as carrying them as nulls, and projects without a key error
+        f = copy.deepcopy(FACTS)
+        for k in ('pattern', 'max_len'):
+            del f['api/params.json']['params'][0][k]
+        self.assertEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'))
+
     def test_the_module_name_does_not_move_the_id(self):
         # the name says where the module is found, not what it offers: the id (and the module sha) stay
         f = copy.deepcopy(FACTS)
