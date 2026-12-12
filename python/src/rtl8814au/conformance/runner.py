@@ -195,8 +195,9 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
                 try:
                     if mod.OP in a.not_here:
                         raise NotApplicable('%s is not exercised on this host (--not-here)' % mod.OP)
-                    fn(ctx)
-                    verdict, detail = 'pass', ''
+                    said = fn(ctx)
+                    # a case may return a text: what it saw, recorded with its pass (it judges nothing by it)
+                    verdict, detail = 'pass', said if isinstance(said, str) else ''
                 except Fail as e:
                     verdict, detail = 'fail', str(e)
                 except NotApplicable as e:
