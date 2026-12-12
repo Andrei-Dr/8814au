@@ -87,3 +87,120 @@ def test_the_probe_reads_each_directory_once_through_the_transport():
     of(ifname), of('wlan0')
     assert [c for c in t.calls if c[1] in (SUPPLICANT_DIR, HOSTAPD_DIR)] == [
         ('sysfs', SUPPLICANT_DIR), ('sysfs', HOSTAPD_DIR)]
+
+
+# ---- the block ----
+
+def caller(w, transport=None):
+    return ops.Caller(M, ops.REGISTRY, transport or fake.FakeTransport(w))
+
+
+def result(w, op, args=None):
+    env = caller(w).call(op, args or {})
+    assert env['ok'] is True, env
+    return env['result']
+
+
+def section(lines, head):
+    """The indented lines under HEAD."""
+    i = lines.index(head)
+    out = []
+    for line in lines[i + 1:]:
+        if not line.startswith('  '):
+            break
+        out.append(line[2:])
+    return out
+
+
+def test_the_block_renders_every_discovery_answer_in_order():
+    w = fake.world()
+    text = prime.prime(caller(w))
+    lines = text.splitlines()
+    ident, doctor = result(w, 'driver.identity'), result(w, 'driver.doctor')
+    mod = ident['module']
+    assert lines[0] == '# rtl8814au session prime'
+    assert lines[1] == 'module: loaded, version %s, srcversion %s, rtw_api %s, match %s' % (
+        mod['version'], mod['srcversion'], mod['rtw_api'], ident['match'])
+    from rtl8814au import __version__
+    assert lines[2] == 'sdk: %s, catalog %s, api %d.%d' % (__version__, M.catalog['info']['version'],
+                                                           M.ident['major'], M.ident['minor'])
+    assert lines[3] == 'privileges: ' + ', '.join(
+        '%s %s' % (k, 'yes' if v else 'no') for k, v in sorted(doctor['capabilities'].items()))
+    heads = [line for line in lines if not line.startswith('  ')]
+    assert heads[heads.index(lines[3]) + 1:] == ['ops by safety class:', 'adapters:', 'interfaces:', prime.NEXT]
+    classes = M.schemas['Safety']['enum']
+    listed = result(w, 'ops.list')['ops']
+    want = ['%s: %s' % (c, ', '.join(o['name'] for o in listed if o['safety'] == c and o['available']))
+            for c in classes if any(o['safety'] == c and o['available'] for o in listed)]
+    assert section(lines, 'ops by safety class:') == want      # every op available in the full world
+    usb = dict((a['phy'], a['usb']) for a in ident['adapters'])
+    adapters = result(w, 'adapter.list')['adapters']
+    assert section(lines, 'adapters:') == ['%s wiphy %d usb %s:%s' % (
+        a['phy'], a['wiphy'], usb[a['phy']]['id_vendor'], usb[a['phy']]['id_product']) for a in adapters]
+    phy = dict((a['wiphy'], a['phy']) for a in adapters)
+    assert section(lines, 'interfaces:') == ['%s ifindex %d %s %s %s owner: %s' % (
+        i['ifname'], i['ifindex'], phy[i['wiphy']], i['iftype'],
+        'up' if result(w, 'iface.info', {'ifname': i['ifname']})['up'] else 'down', UNKNOWN)
+        for i in result(w, 'iface.list')['interfaces']]
+    assert prime.NEXT == ('next: driver.identity, driver.doctor and ops.list answer in full; read the skill '
+                          'reference ownership before any write.')
+    assert text.endswith('\n') and len(text.encode('utf-8')) <= prime.MAX_BYTES
+
+
+def test_the_block_is_the_same_bytes_every_time():
+    assert prime.prime(caller(fake.world())) == prime.prime(caller(fake.world()))
+
+
+def test_the_worst_block_fits_in_1500_tokens_at_4_utf8_bytes_each():
+    w, _, _ = fake.with_second_adapter(fake.world(caps=()))
+    first = w['ifaces']['wlan0']
+    for k in range(20):
+        w['ifaces']['wlx%012d' % k] = dict(first, ifindex=1000 + k, mac='02:00:00:00:20:%02x' % k)
+    assert all(len('wlx%012d' % k) == 15 for k in range(20))
+    text = prime.prime(caller(w))
+    assert prime.MAX_BYTES == 1500 * 4
+    assert len(text.encode('utf-8')) <= prime.MAX_BYTES, len(text.encode('utf-8'))
+    shown = section(text.splitlines(), 'interfaces:')
+    total = len(result(w, 'iface.list')['interfaces'])
+    assert total >= 20
+    assert len(shown) == 17 and shown[-1] == 'and %d more: iface.list lists them' % (total - 16)
+    listed = result(w, 'ops.list')['ops']
+    reasons = []
+    for o in listed:
+        if not o['available'] and o['reason'] not in reasons:
+            reasons.append(o['reason'])
+    unavailable = [x for x in section(text.splitlines(), 'ops by safety class:') if x.startswith('unavailable')]
+    assert unavailable == ['unavailable (%s): %s' % (r, ', '.join(o['name'] for o in listed
+                                                                  if not o['available'] and o['reason'] == r))
+                           for r in reasons]
+    assert len(reasons) >= 2
+
+
+def test_a_module_not_loaded_says_so_and_the_rest_still_renders():
+    w = fake.world()
+    w['files'] = {k: v for k, v in w['files'].items() if not k.startswith(fake.SYS_MODULE)}
+    del w['wiphys'][fake.WIPHY]
+    w['ifaces'] = {k: v for k, v in w['ifaces'].items() if v['wiphy'] != fake.WIPHY}
+    lines = prime.prime(caller(w)).splitlines()
+    assert lines[1] == 'module: not loaded'
+    assert lines[2].startswith('sdk: ') and 'ops by safety class:' in lines and lines[-1] == prime.NEXT
+    assert any(line.startswith('problem: module ') for line in lines)
+
+
+class Failing(object):
+    """A caller whose OP answers an error (a long message), every other call the fake's."""
+
+    def __init__(self, inner, op):
+        self.inner, self.op, self.m, self.t = inner, op, inner.m, inner.t
+
+    def call(self, op, args=None, **kw):
+        if op == self.op:
+            from rtl8814au.errors import Rtl8814auError
+            return ops.error_envelope(self.m, op, Rtl8814auError('timeout', 'x' * 100 + ' the rest'))
+        return self.inner.call(op, args, **kw)
+
+
+def test_a_discovery_call_that_answers_an_error_is_named_in_its_place():
+    lines = prime.prime(Failing(caller(fake.world()), 'iface.list')).splitlines()
+    assert 'iface.list: error timeout: ' + 'x' * 80 in lines
+    assert 'interfaces:' not in lines and lines[-1] == prime.NEXT
