@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# ethtool -i shows the version of the firmware the chip runs, and nothing
+# while it runs none. The text is made by the rule of
+# include/rtw_fw_identity.h (tools/fw-identity-test tests the rule itself);
+# these hold the one place that must use it.
+
+rule ethtool's driver information shows the firmware by the rule, from the HAL data of the interface's adapter: whether one runs, its version, its sub-version
+in os_dep/linux/os_intfs.c rtw_ethtool_get_drvinfo
+need HAL_DATA_TYPE \*hal = GET_HAL_DATA\(\(_adapter \*\)rtw_netdev_priv\(ndev\)\);
+call rtw_fw_version_str\(info->fw_version, sizeof\(info->fw_version\), hal->bFWReady, hal->firmware_version, hal->firmware_sub_version\);
+count 1 .*fw_version.*
