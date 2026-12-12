@@ -434,12 +434,38 @@ def test_a_removed_interface_leaves_the_set_after_its_event():
     assert e['data'] == {'ifname': None} and 'ifname' in e['absent']
 
 
-def test_only_link_events_open_no_nl80211_socket():
-    env, t = watch2(link=[(0, W)], params={'kinds': ['link']})
+def test_a_link_only_watch_also_reads_the_config_group_to_learn_interfaces_and_says_so():
+    """A link message names no wiphy: only the interface set tells it apart. A link-only watch therefore joins
+    the config group for the tracking (it delivers no config kind), so an interface created while the watch runs
+    has its link events, and groups reports the joined group honestly."""
+    new = iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)
+    env, t = watch2([(0, new)], [(5, newlink(6, False))], params={'kinds': ['link']})
     r = env['result']
-    assert r['groups'] == [] and r['rtnetlink'] == ['RTMGRP_LINK'] and kinds(env) == ['link']
-    assert t.event_subs is None and not [c for c in t.calls if c[0] == 'nl80211' and 'multicast' in c[1]]
-    assert t.link_subs.closed is True
+    assert r['groups'] == ['config'] and r['rtnetlink'] == ['RTMGRP_LINK'] and kinds(env) == ['link']
+    assert t.event_groups == ['config']
+    assert t.event_subs.closed is True and t.link_subs.closed is True
+
+
+def test_a_channel_switch_only_watch_learns_interfaces_from_the_config_group_it_also_joins():
+    """A ch_switch carries no wiphy either: without the interface set learned from the config group the switch
+    of an interface created after subscribe is dropped, though its kind was asked for. The iface_new itself is
+    still not delivered (not asked)."""
+    new = iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)
+    env, t = watch2([(0, new), (5, ch_switch(2462, ifindex=6))], params={'kinds': ['ch_switch']})
+    assert kinds(env) == ['ch_switch']
+    assert env['result']['groups'] == ['config', 'mlme']
+    assert sorted(t.event_groups) == ['config', 'mlme']
+
+
+def test_kinds_told_apart_by_wiphy_or_naming_no_interface_join_only_their_own_group():
+    """The tracking is joined where the filter needs it: not for wiphy-attributed kinds, not for a regulatory
+    change, which names no interface."""
+    env, _ = watch2(params={'kinds': ['disconnect', 'connect', 'roam', 'mic_failure']})
+    assert env['result']['groups'] == ['mlme']
+    env, _ = watch2(params={'kinds': ['reg_change']})
+    assert env['result']['groups'] == ['regulatory']
+    env, _ = watch2(params={'kinds': ['station_new']})
+    assert env['result']['groups'] == ['config', 'mlme']
 
 
 def test_only_regulatory_events_join_the_regulatory_group_alone():
@@ -450,7 +476,7 @@ def test_only_regulatory_events_join_the_regulatory_group_alone():
 
 
 def test_the_kinds_of_one_group_join_that_group_alone():
-    env, t = watch2(params={'kinds': ['disconnect', 'station_new']})
+    env, t = watch2(params={'kinds': ['disconnect', 'connect']})
     assert env['result']['groups'] == ['mlme'] and env['result']['rtnetlink'] == []
     env, t = watch2(params={'kinds': ['iface_del']})
     assert env['result']['groups'] == ['config'] and env['result']['rtnetlink'] == []
