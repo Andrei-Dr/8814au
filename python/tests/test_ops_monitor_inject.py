@@ -255,3 +255,15 @@ def test_the_dry_run_on_a_radar_channel_promises_nothing_about_the_air():
     c, _ = caller(w)
     env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE]}, dry_run=True)
     assert not [x for x in env['warnings'] if 'radar' in x]
+
+
+# ---- what sent counts ----
+
+def test_the_description_counts_a_driver_dropped_frame_in_sent_like_every_accepted_one():
+    # the kernel answers acceptance and nothing else: a frame the driver drops after taking the slot (a rate
+    # it cannot send, a channel-plan or stopped-interface drop) is counted in sent, and take() counts every
+    # slot the kernel answered (transport_linux.py) — the schema must not promise the opposite
+    d = M.schemas['Injection']['description']
+    assert 'is in sent too' in d, d
+    assert 'netdev statistics' in d, d
+    assert 'not in sent' not in d, d
