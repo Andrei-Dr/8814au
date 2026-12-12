@@ -40,6 +40,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
 SPDX-License-Identifier = "MIT"
 
+# The agent-host plugin's manifests are JSON (its skills are links to skills/, licensed there).
+[[annotations]]
+path = ["plugin/.mcp.json", "plugin/.claude-plugin/*.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Andrei (https://github.com/Andrei-Dr) and contributors"
+SPDX-License-Identifier = "MIT"
+
 [[annotations]]
 path = ["python/tests/**/*.txt", "python/tests/**/*.json"]
 precedence = "aggregate"

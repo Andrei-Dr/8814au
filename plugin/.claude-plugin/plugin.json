@@ -1,0 +1,19 @@
+{
+  "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
+  "name": "rtl8814au",
+  "version": "1.0.0-dev.0",
+  "description": "The rtl8814au SDK's MCP server and its skill, for driving the Wi-Fi driver from an agent host.",
+  "author": {
+    "name": "Andrei-Dr"
+  },
+  "homepage": "https://github.com/Andrei-Dr/8814au",
+  "repository": "https://github.com/Andrei-Dr/8814au",
+  "license": "MIT",
+  "keywords": [
+    "rtl8814au",
+    "wifi",
+    "nl80211",
+    "mcp",
+    "agents"
+  ]
+}

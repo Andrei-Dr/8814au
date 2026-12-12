@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rtl8814au": {
+      "command": "rtl8814au",
+      "args": ["mcp"]
+    }
+  }
+}
