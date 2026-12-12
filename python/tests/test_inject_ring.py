@@ -188,6 +188,20 @@ def test_a_dry_driver_pool_is_waited_out_on_the_kick_like_the_plain_path():
     assert k.polls == [0.01, 0.01] and [len(b) for b in k.kicks] == [4]
 
 
+def test_a_kick_refused_at_the_deadline_with_the_ring_untouched_counts_the_batch_as_errors():
+    # the driver's pool dry when a fresh batch is handed over: every kick refuses with ENOBUFS, the kernel
+    # reads none of the batch, the wait budget runs out at the deadline and the batch's frames are errors
+    # of that errno with their slots given back (they were not sent)
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=2, free='none', fail_kicks=2)
+    r = run(k, [tag(0), tag(1)], count=2, deadline=0.005)
+    assert r == {'sent': 0, 'errors': 2, 'first_errno': errno.ENOBUFS, 'backpressure_waits': 1, 'bytes': 0,
+                 'elapsed_ns': 10_000_000, 'stopped_at_deadline': True}
+    assert k.claims == [] and k.violations == 0
+    assert k.polls == [0.01]
+    assert struct.unpack_from('<II', k.ring, 0)[0] == AVAILABLE          # the batch's slots were given back
+    assert struct.unpack_from('<II', k.ring, k.frame_size)[0] == AVAILABLE
+
+
 def test_the_ring_geometry_holds_to_the_kernels_constraints():
     # packet_mmap.rst, "PACKET_MMAP setting constraints": the block is a multiple of the page size and holds
     # an exact number of slots, the slot is a multiple of TPACKET_ALIGNMENT and holds the header plus frame
