@@ -35,7 +35,9 @@ def _on_channel(ctx):
 
 def case_twenty_probes_show_in_the_interfaces_own_counters(ctx):
     """The plan goes out: sent is the whole plan, no frame was refused by the kernel, the interface's tx_packets
-    moved by at least the plan, and tx_dropped did not move (nothing the driver took died on its way)."""
+    moved by at least the plan, and tx_dropped did not move (nothing the driver took died on its way). A plan
+    of 20 frames with no pacing is under the transmit ring: path answers send, and qdisc_bypass says what the
+    kernel did with that option."""
     ifname = _on_channel(ctx)
     before = _tx(ctx, ifname)
     r = ctx.result(OP, dict(ARGS, ifname=ifname))
@@ -45,6 +47,21 @@ def case_twenty_probes_show_in_the_interfaces_own_counters(ctx):
     ctx.expect(after[0] - before[0] >= N, 'tx_packets moved %d, %d frames sent' % (after[0] - before[0], r['sent']))
     ctx.expect(after[1] == before[1], 'tx_dropped moved %d: the driver dropped what it had accepted'
                % (after[1] - before[1]))
+    ctx.expect(r['path'] == 'send', 'a plan of %d frames sends one per frame, path says %r' % (N, r['path']))
+    ctx.expect(isinstance(r['qdisc_bypass'], bool), 'qdisc_bypass is not a bool: %r' % (r['qdisc_bypass'],))
+
+
+def case_a_plan_of_64_frames_rides_the_transmit_ring(ctx):
+    """An unpaced plan of 64 frames goes out through the kernel's mapped transmit ring: path answers ring,
+    the kernel took every frame, and the interface's own tx_packets moved by at least the plan."""
+    ifname = _on_channel(ctx)
+    before = _tx(ctx, ifname)
+    r = ctx.result(OP, {'ifname': ifname, 'frames': [PROBE], 'count': 64, 'tx': {'no_ack': True}})
+    after = _tx(ctx, ifname)
+    ctx.expect(r['path'] == 'ring', 'a plan of 64 frames did not ride the transmit ring: path %r' % (r['path'],))
+    ctx.expect(r['sent'] == 64 and r['errors'] == 0, 'the kernel refused the plan: %r' % (r,))
+    ctx.expect(after[0] - before[0] >= 64, 'tx_packets moved %d for 64 frames sent'
+               % (after[0] - before[0]))
 
 
 def case_a_dry_run_sends_nothing(ctx):

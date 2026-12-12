@@ -40,7 +40,9 @@ def align(x):
 class Kernel(object):
     """A scripted kernel over a bytearray TX ring of frame_nr slots of frame_size bytes (data at 32).
 
-    A kick sends every SEND_REQUEST slot in order, in one syscall, as send() does. FREE says when a taken
+    A kick sends every SEND_REQUEST slot in one syscall, as send() does, scanning forward from the slot the
+    kernel stopped at last and halting at the first slot that is not marked for it, as
+    tpacket_getnext_tx_frame does. FREE says when a taken
     slot comes back to AVAILABLE: at once ('now'), one per poll ('poll') or never ('none'). A slot named in
     WRONG comes back as WRONG_FORMAT and that kick answers EINVAL, as the kernel does with a frame it cannot
     take; the slot is the kernel's no longer once it has said so. FAIL_KICKS makes that many kicks refuse
@@ -54,7 +56,7 @@ class Kernel(object):
         self.wrong, self.fail_kicks = set(wrong), fail_kicks
         self.ring = bytearray(frame_size * frame_nr)
         self.kicks, self.claims, self.polls, self.violations = [], [], [], 0
-        self.held, self.queue, self.now = {}, [], 0.0
+        self.held, self.queue, self.now, self.pos = {}, [], 0.0, 0
 
     def slot(self, i):
         base = i * self.frame_size
@@ -72,21 +74,29 @@ class Kernel(object):
             self.fail_kicks -= 1
             raise OSError(errno.ENOBUFS, os.strerror(errno.ENOBUFS))
         seen, err = [], None
-        for i in range(self.frame_nr):
+        for k in range(self.frame_nr):            # the kernel scans forward from where it stands, and stops
+            i = (self.pos + k) % self.frame_nr    # at the first slot that is not marked for it
             st, n, data = self.slot(i)
-            if st != SEND_REQUEST:
-                continue
-            seen.append((i, st, n, data))
-            if i in self.wrong:
-                self.wrong.discard(i)
-                self.set_status(i, WRONG)
-                err = errno.EINVAL
+            if st == SEND_REQUEST:
+                seen.append((i, st, n, data))
+                if i in self.wrong:
+                    self.wrong.discard(i)
+                    self.set_status(i, WRONG)
+                    self.pos = i                  # the kernel stands at the frame it refused
+                    err = errno.EINVAL
+                    break
+                self.claims.append((i, n, data))
+                self.set_status(i, AVAILABLE if self.free == 'now' else SENDING)
+                if self.free != 'now':
+                    self.held[i] = data
+                    self.queue.append(i)
+            elif st == WRONG:
+                err = errno.EINVAL                # still stands refused: the same answer again
                 break
-            self.claims.append((i, n, data))
-            self.set_status(i, AVAILABLE if self.free == 'now' else SENDING)
-            if self.free != 'now':
-                self.held[i] = data
-                self.queue.append(i)
+            else:
+                break
+        if err is None:
+            self.pos = (self.pos + len(seen)) % self.frame_nr
         self.kicks.append(seen)
         if err is not None:
             raise OSError(err, os.strerror(err))
@@ -130,7 +140,7 @@ def test_a_slot_is_reused_only_after_the_kernel_returns_it():
     k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=2, free='poll')
     r = run(k, buffers, count=5)
     assert r['sent'] == 15 and r['errors'] == 0 and k.violations == 0
-    assert [d[DATA_OFF] for _, _, d in k.claims] == [0, 1, 2] * 5           # the plan's order, nothing twice
+    assert [d[8] for _, _, d in k.claims] == [0, 1, 2] * 5           # the plan's order, nothing twice
     assert r['backpressure_waits'] == len(k.polls) == 15                    # one wait per frame, waited not spun
     assert k.polls == [0.01] * 15
 
@@ -143,7 +153,7 @@ def test_a_wrong_format_slot_is_that_frames_error_and_the_loop_goes_on():
     r = run(k, buffers, count=1)
     assert r == {'sent': 5, 'errors': 1, 'first_errno': errno.EINVAL, 'backpressure_waits': 0,
                  'bytes': 5 * 24, 'elapsed_ns': 0, 'stopped_at_deadline': False}
-    assert [d[DATA_OFF] for _, _, d in k.claims] == [0, 2, 3, 4, 5]
+    assert sorted(d[8] for _, _, d in k.claims) == [0, 2, 3, 4, 5]   # every frame but the refused one, once
     assert len(k.kicks) == 2                          # the second kick delivered what the refusal left behind
     assert k.violations == 0
 
@@ -265,7 +275,7 @@ class World(object):
     # the mmap module
     def mmap(self, fileno, nbytes, flags, prot):
         self.events.append(('mmap', nbytes))
-        level, opt, (block_size, block_nr, frame_size, frame_nr) = \
+        _, _, _, (block_size, block_nr, frame_size, frame_nr) = \
             [e for e in self.events if e[0] == 'setsockopt' and e[2] == 13][-1]
         assert nbytes == block_size * block_nr
         world = self
@@ -297,14 +307,15 @@ def test_a_big_plan_sets_up_the_ring_and_answers_path_ring(monkeypatch):
     patch_world(monkeypatch, w)
     res = call(w, [BUF], count=64)
     assert ('setsockopt', 263, 10, 1) in w.events                     # PACKET_VERSION, TPACKET_V2
-    geom = ('setsockopt', 263, 13, transport_linux.tx_ring_geometry(len(BUF), PAGE))
+    frame_size, block_size, block_nr, frame_nr = transport_linux.tx_ring_geometry(len(BUF), PAGE)
+    geom = ('setsockopt', 263, 13, (block_size, block_nr, frame_size, frame_nr))   # tpacket_req's own order
     assert geom in w.events                                           # PACKET_TX_RING, the geometry above
     assert ('mmap', 1 << 20) in w.events
     assert w.events.index(geom) < w.events.index(('mmap', 1 << 20))
     assert ('bind', ('wlan0', 0)) in w.events and w.events.index(('bind', ('wlan0', 0))) < w.events.index(geom)
     assert ('send', b'', 64) in w.events                              # the kick: send(b'', MSG_DONTWAIT)
     assert ('ring.close',) in w.events and w.events[-1] == ('close',)  # unmapped and closed in a finally
-    assert [d[DATA_OFF:DATA_OFF + 8] for _, _, d in w.k.claims] == [BUF[:8]] * 64
+    assert [d[:8] for _, _, d in w.k.claims] == [BUF[:8]] * 64
     elapsed, res = res.pop('elapsed_ns'), dict(res)
     assert elapsed >= 0 and res == {'sent': 64, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0,
                                     'bytes': 64 * 24, 'stopped_at_deadline': False, 'path': 'ring',

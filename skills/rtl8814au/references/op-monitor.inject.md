@@ -17,7 +17,7 @@ Parent skill: rtl8814au
 | Python | `Monitor(ifname).inject(*, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |
 | Python, client | `client().monitor.inject(ifname, *, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |
 | Tool | `rtl8814au_monitor_inject`; options: dry_run, allow, timeout_ms |
-| Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL send"}` |
+| Transport | packet `{"socket": "AF_PACKET SOCK_RAW protocol 0 send, PACKET_QDISC_BYPASS on creation, TPACKET_V2 PACKET_TX_RING for an unpaced plan of 64 frames or more"}` |
 | Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -101,7 +101,9 @@ Its `result`:
   "elapsed_ns": 0,
   "errors": 0,
   "first_errno": null,
+  "path": "send",
   "pps": null,
+  "qdisc_bypass": true,
   "sent": 1,
   "stopped_at_deadline": false
 }

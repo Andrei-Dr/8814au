@@ -806,7 +806,10 @@ class FakeTransport(Transport):
     def inject(self, ifname, buffers, count, interval_ms, deadline):
         """The real sending loop (transport_linux.run_inject) over a scripted kernel: time stands still except
         for the loop's own waits, so pacing and elapsed are exact; the world key inject_enobufs makes that many
-        sends refuse with ENOBUFS first, and each accepted frame counts in the interface's tx_packets."""
+        sends refuse with ENOBUFS first, and each accepted frame counts in the interface's tx_packets. The
+        answer carries the transport's report too: this world's kernel takes PACKET_QDISC_BYPASS and has a
+        TPACKET_V2 transmit ring, so qdisc_bypass is True and a plan the real transport would put on the ring
+        answers path 'ring' — the loop underneath is the shared run_inject either way."""
         self.calls.append(('packet', ifname))
         self.model('packet_inject')
         clock = [0.0]
@@ -829,6 +832,8 @@ class FakeTransport(Transport):
 
         res = transport_linux.run_inject(send, poll_out, lambda: clock[0], nap, ifname, list(buffers), count,
                                          interval_ms, deadline - _time.monotonic())
+        res['path'] = 'ring' if transport_linux.use_ring(count, len(buffers), interval_ms) else 'send'
+        res['qdisc_bypass'] = True
         self.sent.append({'inject': ifname, 'buffers': sent, 'bytes': res['bytes']})
         self._echo(ifname, list(buffers), res['sent'])
         return res

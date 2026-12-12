@@ -763,7 +763,7 @@ class ClientMonitor(Namespace):
             a monitor interface whose link is down: rtl8814au.client().monitor.inject('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
                 -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
             a probe request, once, asking no ACK: rtl8814au.client().monitor.inject('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], tx={'no_ack': True}, allow='transmit')
-                -> {'sent': 1, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 26, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'pps': None}
+                -> {'sent': 1, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 26, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'path': 'send', 'qdisc_bypass': True, 'pps': None}
         """
         return self._run('monitor.inject', {'ifname': ifname, 'frames': frames, 'pcap': pcap, 'count': count, 'interval_ms': interval_ms, 'tx': tx}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 
@@ -1073,7 +1073,7 @@ class Monitor(MonitorBase):
             a monitor interface whose link is down: Monitor('wlan0').inject(frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
                 -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
             a probe request, once, asking no ACK: Monitor('wlan0').inject(frames=['40003c00ffffffffffff02000000000102000000000100000000'], tx={'no_ack': True}, allow='transmit')
-                -> {'sent': 1, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 26, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'pps': None}
+                -> {'sent': 1, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 26, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'path': 'send', 'qdisc_bypass': True, 'pps': None}
         """
         return self._run('monitor.inject', {'ifname': self._subject, 'frames': frames, 'pcap': pcap, 'count': count, 'interval_ms': interval_ms, 'tx': tx}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 

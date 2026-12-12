@@ -1165,7 +1165,7 @@ Send frames out of a monitor interface: every one behind a radiotap header carry
 | Python | `Monitor(ifname).inject(*, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |
 | Python, client | `client().monitor.inject(ifname, *, frames=None, pcap=None, count=1, interval_ms=0, tx=None, dry_run=False, allow=(), timeout_ms=None)` |
 | Tool | `rtl8814au_monitor_inject`; options: dry_run, allow, timeout_ms |
-| Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL send"}` |
+| Transport | packet `{"socket": "AF_PACKET SOCK_RAW protocol 0 send, PACKET_QDISC_BYPASS on creation, TPACKET_V2 PACKET_TX_RING for an unpaced plan of 64 frames or more"}` |
 | Transport | rtnetlink |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
@@ -1249,7 +1249,9 @@ Its `result`:
   "elapsed_ns": 0,
   "errors": 0,
   "first_errno": null,
+  "path": "send",
   "pps": null,
+  "qdisc_bypass": true,
   "sent": 1,
   "stopped_at_deadline": false
 }
@@ -4453,7 +4455,7 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "additionalProperties": false,
-  "description": "What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver drops after accepting it (a rate it cannot send on the band, width or chain count in force) shows in the interface's netdev statistics (/sys/class/net/IF/statistics/tx_dropped), not in sent. A frame the kernel itself refused (a transmit pool that stayed full through the transport's own waits, or any other send error) is counted in errors and the loop went on to the next frame. Injection uses the regulatory domain in force. An injected ACK or other control frame goes out behind the same channel access as every other frame, so it is NOT sent at SIFS (fine for a tool that runs its own exchange, useless as an acknowledgment to a live AP).",
+  "description": "What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver drops after accepting it (a rate it cannot send on the band, width or chain count in force) shows in the interface's netdev statistics (/sys/class/net/IF/statistics/tx_dropped), not in sent. A frame the kernel itself refused (a transmit pool that stayed full through the transport's own waits, or any other send error) is counted in errors and the loop went on to the next frame. Injection uses the regulatory domain in force. An injected ACK or other control frame goes out behind the same channel access as every other frame, so it is NOT sent at SIFS (fine for a tool that runs its own exchange, useless as an acknowledgment to a live AP). path names which transmit path the call used and qdisc_bypass whether the sending socket bypassed the qdisc.",
   "properties": {
     "backpressure_waits": {
       "description": "waits of 10 ms the loop spent on a full transmit pool across the whole call",
@@ -4486,6 +4488,13 @@ Refused, nothing sent; the error envelope (abridged):
       ],
       "description": "the errno of the first refused frame (105 is ENOBUFS, the driver's transmit pool full), null when errors is 0"
     },
+    "path": {
+      "description": "how the frames went out: 'ring' is the kernel's mapped TPACKET_V2 transmit ring (PACKET_TX_RING), which the SDK uses for an unpaced plan of 64 or more frames (count times the frames of the plan): one send() hands over a whole filled batch instead of one per frame; 'send' is the per-frame path, used for smaller plans, whenever interval_ms is not 0, and where the kernel has no transmit ring",
+      "enum": [
+        "ring",
+        "send"
+      ]
+    },
     "pps": {
       "anyOf": [
         {
@@ -4496,6 +4505,10 @@ Refused, nothing sent; the error envelope (abridged):
         }
       ],
       "description": "frames per second over elapsed_ns"
+    },
+    "qdisc_bypass": {
+      "description": "whether the sending socket got the kernel's PACKET_QDISC_BYPASS: true means the frames were handed to the driver without the qdisc queueing them (and are not seen by other packet sockets), false means they passed the qdisc as any other socket's do",
+      "type": "boolean"
     },
     "sent": {
       "description": "frames the kernel accepted",
@@ -4515,7 +4528,9 @@ Refused, nothing sent; the error envelope (abridged):
     "bytes",
     "elapsed_ns",
     "stopped_at_deadline",
-    "pps"
+    "pps",
+    "path",
+    "qdisc_bypass"
   ],
   "type": "object"
 }
