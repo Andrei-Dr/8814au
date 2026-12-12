@@ -21,8 +21,8 @@
       "version": "c7b4f3b55486e949"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "76df72135d5e15a4"
+      "updated_at": "2026-12-12T01:54:32Z",
+      "version": "95f954e4fc177621"
     },
     "references/examples-first-calls.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -41,8 +41,8 @@
       "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T05:06:13Z",
-      "version": "91e71f780c96ce2a"
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "01ebc83886607b18"
     },
     "references/limits.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -60,13 +60,17 @@
       "updated_at": "2026-12-11T05:04:02Z",
       "version": "b41302ea34aee1da"
     },
+    "references/op-ap.md": {
+      "updated_at": "2026-12-12T01:34:47Z",
+      "version": "6f70399f71d22c23"
+    },
     "references/op-counters.md": {
       "updated_at": "2026-12-12T05:09:44Z",
       "version": "8363c2c10525600b"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-12T05:09:44Z",
-      "version": "365f14b63b231300"
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "2baa0bec0292e468"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-12T05:09:44Z",
@@ -141,8 +145,8 @@
       "version": "8d2212a82c0efac0"
     },
     "references/op-ops.md": {
-      "updated_at": "2026-12-12T05:06:13Z",
-      "version": "2c851474115f2f24"
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "e2d8d71dd1f96e7b"
     },
     "references/op-params.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -168,13 +172,25 @@
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "44ad700707e77ebf"
     },
+    "references/op-sta.connect.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "75b729d23814e26d"
+    },
+    "references/op-sta.disconnect.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "ba2a93c406afa4ef"
+    },
+    "references/op-sta.status.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "106ea63165e07a51"
+    },
     "references/op-station.md": {
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-12T05:06:13Z",
-      "version": "cee622ca9640d811"
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "e5bbb7875fc27122"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -208,6 +224,14 @@
       "updated_at": "2026-12-12T00:52:30Z",
       "version": "8ddc815e60b83e22"
     },
+    "references/schema-ApClient.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "2e1476d91555e2ce"
+    },
+    "references/schema-ApStatus.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "8801e7e76e59f3b7"
+    },
     "references/schema-ApiVersions.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "91589028e518497f"
@@ -223,6 +247,10 @@
     "references/schema-BssStatusResult.md": {
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "8228d30e14fd9203"
+    },
+    "references/schema-Bssid.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "475d4b05822083a1"
     },
     "references/schema-Capabilities.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -256,6 +284,10 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "868943e67ce17326"
     },
+    "references/schema-CtrlDir.md": {
+      "updated_at": "2026-12-12T01:28:05Z",
+      "version": "cec54a4547d02285"
+    },
     "references/schema-DfsRegion.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "906afb5b7a67a588"
@@ -285,8 +317,8 @@
       "version": "13c85bad80cb300f"
     },
     "references/schema-ErrorEnvelope.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "0f2da388992fcef7"
+      "updated_at": "2026-12-12T01:54:06Z",
+      "version": "53c66642350d7228"
     },
     "references/schema-Exchange.md": {
       "updated_at": "2026-12-12T00:52:30Z",
@@ -400,6 +432,10 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "97134b665e116994"
     },
+    "references/schema-Passphrase.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "2511950466fdb822"
+    },
     "references/schema-PowerSave.md": {
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "d366021e05128ef3"
@@ -456,6 +492,14 @@
       "updated_at": "2026-12-12T05:06:13Z",
       "version": "5636f9dbd263e77e"
     },
+    "references/schema-StaSecurity.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "82e7a3461765cb7a"
+    },
+    "references/schema-StaStatus.md": {
+      "updated_at": "2026-12-12T05:13:07Z",
+      "version": "aaf3e1b0e41e52f7"
+    },
     "references/schema-Station.md": {
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "1612dad8381c3fe0"
@@ -478,5 +522,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "3f5621f3db073da8"
+  "version": "dd3a2d47be8f70d6"
 }

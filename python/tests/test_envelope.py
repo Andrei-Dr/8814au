@@ -77,7 +77,9 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
             ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
-            ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
+            ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
+            ('sta.connect', CONNECT, F.world()),
+            ('sta.disconnect', {'ifname': 'wlan0'}, F.with_connection(F.world()))]
     seen = set()
     for op, args, w in runs:
         env = ops.Caller(M, ops.REGISTRY, F.FakeTransport(w)).call(
@@ -105,7 +107,9 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
             ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
             ('scan.run', {'ifname': 'wlan0', 'freqs': [2412]}, F.world(iftype='station')),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
-            ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
+            ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
+            ('sta.connect', CONNECT, F.world()),
+            ('sta.disconnect', {'ifname': 'wlan0'}, F.with_connection(F.world()))]
     for op, args, w in runs:
         t = F.FakeTransport(w)
         assert ops.Caller(M, ops.REGISTRY, t).call(op, args,
@@ -118,6 +122,10 @@ def test_what_a_write_op_sends_is_what_its_x_transport_declares(monkeypatch):
                 continue
             if 'rtnl' in s:
                 assert any(d['kind'] == 'rtnetlink' for d in decl), (op, s)
+                continue
+            if 'wpa_ctrl' in s:
+                d = [x for x in decl if x['kind'] == 'wpa_ctrl']
+                assert d and s['wpa_ctrl'].split(' ')[0] in d[0]['requests'], (op, s, decl)
                 continue
             d = [x for x in decl if x.get('cmd') == s['cmd']]
             assert d, (op, s['cmd'], decl)
@@ -133,13 +141,16 @@ def test_the_registry_is_the_catalog_minus_what_is_pending():
     assert set(ops.REGISTRY.ops) == set(M.methods) - pending
 
 
+# sta.connect over the modeled wpa_supplicant (owed: wpa_ctrl): its network and passphrase
+CONNECT = {'ifname': 'wlan0', 'ssid': 'example-net', 'security': 'wpa2-psk', 'passphrase': 'example passphrase'}
 CALL_PATH = (fake.SYS_MODULE + '/version', fake.SYS_MODULE + '/srcversion', fake.SYS_MODULE + '/parameters/rtw_api',
              '/proc/self/status')
 READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('manifest.get', {}), ('adapter.list', {}),
          ('adapter.capabilities', {'adapter': 'phy0'}), ('iface.list', {}), ('iface.info', {'ifname': 'wlan0'}),
          ('counters.read', {'ifname': 'wlan0'}), ('params.read', {}), ('monitor.profile', {'ifname': 'wlan0'}),
          ('reg.get', {}), ('station.list', {'ifname': 'wlan0'}),
-         ('scan.results', {'ifname': 'wlan0'})]
+         ('scan.results', {'ifname': 'wlan0'}),
+         ('sta.status', {'ifname': 'wlan0'}), ('ap.status', {'ifname': 'wlan0'})]
 
 
 def test_every_call_an_op_makes_is_one_its_x_transport_declares():
@@ -171,7 +182,9 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
             ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
             ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
-            ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
+            ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
+            ('sta.connect', CONNECT, F.world()),
+            ('sta.disconnect', {'ifname': 'wlan0'}, F.with_connection(F.world()))]
         assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
         for op, args, w in runs:
             t = F.FakeTransport(w)
@@ -188,3 +201,12 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
                 assert kind in kinds, (op, kind, detail, kinds)
                 if kind == 'nl80211':
                     assert detail in cmds, (op, detail, cmds)
+
+
+def test_every_error_code_the_catalog_names_is_one_an_error_envelope_may_carry():
+    enum = set(M.schemas['ErrorEnvelope']['properties']['error']['properties']['code']['enum'])
+    named = set(M.catalog['x-error-codes'])
+    for m in M.catalog['methods']:
+        named |= set(e['message'] for e in m.get('errors', []))
+    assert named - enum == set(), sorted(named - enum)
+    assert enum - set(M.catalog['x-error-codes']) == set()

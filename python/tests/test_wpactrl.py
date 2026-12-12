@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""The control-interface client (rtl8814au._wpactrl) against a fake daemon on a real unix datagram socket."""
+import json
+import os
+import socket
+import time
+
+import pytest
+
+from rtl8814au import _wpactrl
+from rtl8814au.errors import Rtl8814auError
+from wpadaemon import Daemon, short_dir
+
+HINT = 'start wpa_supplicant with a ctrl_interface'
+
+
+@pytest.fixture
+def daemon():
+    replies = {'PING': 'PONG\n', 'STATUS': 'wpa_state=DISCONNECTED\naddress=02:00:00:00:00:01\n'}
+    d = Daemon(lambda cmd: replies.get(cmd, 'UNKNOWN COMMAND\n'))
+    yield d
+    d.close()
+
+
+def _conn(path):
+    return _wpactrl.Conn(path, missing_hint=HINT)
+
+
+def test_a_request_gets_the_daemons_reply(daemon):
+    c = _conn(daemon.path)
+    try:
+        assert c.request('STATUS', 1.0) == 'wpa_state=DISCONNECTED\naddress=02:00:00:00:00:01\n'
+        assert c.request('PING', 1.0) == 'PONG\n'
+    finally:
+        c.close()
+    assert daemon.received == ['STATUS', 'PING']
+
+
+def test_a_missing_socket_is_unavailable_with_the_hint_naming_the_daemon():
+    d = short_dir()
+    try:
+        with pytest.raises(Rtl8814auError) as e:
+            _conn(os.path.join(d, 'wlan0'))
+    finally:
+        os.rmdir(d)
+    assert e.value.code == 'unavailable'
+    assert HINT in e.value.hint
+    assert e.value.transport['kind'] == 'wpa_ctrl' and e.value.transport['socket'].endswith('/wlan0')
+
+
+def test_a_stale_socket_without_a_daemon_is_unavailable():
+    d = short_dir()
+    p = os.path.join(d, 'wlan0')
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    s.bind(p)
+    s.close()  # the file stays: a daemon that died without cleaning up
+    try:
+        with pytest.raises(Rtl8814auError) as e:
+            _conn(p)
+    finally:
+        os.unlink(p)
+        os.rmdir(d)
+    assert e.value.code == 'unavailable'
+    assert HINT in e.value.hint
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason='root connects through any file mode')
+def test_a_socket_this_process_may_not_use_is_permission(daemon):
+    os.chmod(daemon.path, 0)
+    with pytest.raises(Rtl8814auError) as e:
+        _conn(daemon.path)
+    assert e.value.code == 'permission'
+    assert 'ctrl_interface' in e.value.hint
+
+
+def test_a_daemon_that_does_not_answer_is_a_retryable_timeout():
+    d = Daemon(lambda cmd: None)
+    c = _conn(d.path)
+    try:
+        t0 = time.monotonic()
+        with pytest.raises(Rtl8814auError) as e:
+            c.request('STATUS', 0.2)
+        assert time.monotonic() - t0 < 2
+    finally:
+        c.close()
+        d.close()
+    assert e.value.code == 'timeout' and e.value.retryable is True
+    assert e.value.transport['request'] == 'STATUS'
+
+
+def test_the_error_shows_the_redacted_request_never_the_real_one():
+    d = Daemon(lambda cmd: None)
+    c = _conn(d.path)
+    try:
+        with pytest.raises(Rtl8814auError) as e:
+            c.request('SET_NETWORK 0 psk "hunter2-made-up"', 0.1, shown='SET_NETWORK 0 psk "<redacted>"')
+    finally:
+        c.close()
+        d.close()
+    text = json.dumps(e.value.to_json()) + str(e.value)
+    assert 'hunter2-made-up' not in text
+    assert e.value.transport['request'] == 'SET_NETWORK 0 psk "<redacted>"'
+
+
+def test_events_that_arrive_before_a_reply_are_kept_in_order(daemon):
+    c = _conn(daemon.path)
+    try:
+        c.attach(1.0)
+        daemon.handler = lambda cmd: (daemon.event('CTRL-EVENT-SCAN-STARTED '),
+                                      daemon.event('CTRL-EVENT-SCAN-RESULTS '), 'PONG\n')[-1]
+        assert c.request('PING', 1.0) == 'PONG\n'
+        assert c.event(1.0) == 'CTRL-EVENT-SCAN-STARTED '
+        assert c.event(1.0) == 'CTRL-EVENT-SCAN-RESULTS '
+        assert c.event(0.1) is None
+    finally:
+        c.close()
+    assert daemon.received[0] == 'ATTACH'
+    assert daemon.received[-1] == 'DETACH'
+
+
+def test_an_event_waits_for_the_daemon(daemon):
+    c = _conn(daemon.path)
+    try:
+        c.attach(1.0)
+        daemon.event('CTRL-EVENT-CONNECTED - Connection to 02:00:00:00:00:02 completed [id=0 id_str=]', level=3)
+        assert c.event(1.0).startswith('CTRL-EVENT-CONNECTED ')
+    finally:
+        c.close()
+
+
+def test_a_command_the_daemon_refuses_is_an_error_naming_request_and_reply():
+    d = Daemon(lambda cmd: 'FAIL\n')
+    c = _conn(d.path)
+    try:
+        with pytest.raises(Rtl8814auError) as e:
+            c.request_ok('REMOVE_NETWORK 3', 1.0)
+    finally:
+        c.close()
+        d.close()
+    assert e.value.code == 'kernel'
+    assert e.value.transport == {'kind': 'wpa_ctrl', 'socket': d.path, 'request': 'REMOVE_NETWORK 3',
+                                 'reply': 'FAIL'}
+
+
+def test_ok_is_the_only_success_of_request_ok(daemon):
+    daemon.handler = lambda cmd: 'OK\n'
+    c = _conn(daemon.path)
+    try:
+        assert c.request_ok('DISCONNECT', 1.0) is None
+    finally:
+        c.close()
+
+
+def test_close_removes_the_clients_own_socket_and_directory(daemon):
+    c = _conn(daemon.path)
+    mine = c.local_dir
+    assert os.path.isdir(mine)
+    c.close()
+    assert not os.path.exists(mine)
+    c.close()  # twice is harmless
+
+
+def test_the_client_directory_is_private(daemon):
+    c = _conn(daemon.path)
+    try:
+        assert os.stat(c.local_dir).st_mode & 0o077 == 0
+    finally:
+        c.close()

@@ -33,7 +33,7 @@ class NotOurDriver(Rtl8814auError):
 
 
 class Permission(Rtl8814auError):
-    """the process lacks the capability the error names. Hint: Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has)."""
+    """the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP). Hint: Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has)."""
 
     code = 'permission'
 
@@ -114,7 +114,7 @@ class WrongState(Rtl8814auError):
 
 
 class Unavailable(Rtl8814auError):
-    """this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent. Hint: Do not retry here. Off Linux, run on the adapter's Linux host; ops.list shows which ops this build runs."""
+    """this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there). Hint: Do not retry here. Off Linux, run on the adapter's Linux host; ops.list shows which ops this build runs."""
 
     code = 'unavailable'
 
@@ -144,7 +144,7 @@ class ClientDriver(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the module, loaded: rtl8814au.client().driver.identity()
@@ -168,11 +168,11 @@ class ClientDriver(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a process without privileges: rtl8814au.client().driver.doctor()
-                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.1+f83963c43ff2', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.inject': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.exchange': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_mac': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'scan.run': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
+                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.1+f83963c43ff2', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.inject': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.exchange': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_mac': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'scan.run': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.status': {'may_run': True, 'reason': None}, 'ap.status': {'may_run': True, 'reason': None}, 'sta.connect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.disconnect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
         """
         return self._run('driver.doctor', {}, timeout_ms=timeout_ms)
 
@@ -198,11 +198,11 @@ class ClientOps(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the read ops, for a process without privileges: rtl8814au.client().ops.list(safety='read')
-                -> {'ops': [{'name': 'driver.identity', 'summary': 'Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'driver.doctor', 'summary': 'What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'ops.list', 'summary': 'Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'manifest.get', 'summary': 'The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.list', 'summary': 'The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.capabilities', 'summary': 'What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'iface.list', 'summary': \"The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'iface.info', 'summary': 'One interface: type, MAC, operating frequency and width, TX power level, link state.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'counters.read', 'summary': \"The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'station.list', 'summary': \"The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'scan.results', 'summary': \"The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'params.read', 'summary': 'The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'monitor.profile', 'summary': 'The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'monitor.sample', 'summary': \"Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.\", 'safety': 'read', 'privilege': 'CAP_NET_RAW', 'available': False, 'reason': 'this process lacks CAP_NET_RAW'}, {'name': 'monitor.capture', 'summary': \"Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.\", 'safety': 'read', 'privilege': 'CAP_NET_RAW', 'available': False, 'reason': 'this process lacks CAP_NET_RAW'}, {'name': 'reg.get', 'summary': \"The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}]}
+                -> {'ops': [{'name': 'driver.identity', 'summary': 'Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'driver.doctor', 'summary': 'What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'ops.list', 'summary': 'Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'manifest.get', 'summary': 'The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.list', 'summary': 'The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.capabilities', 'summary': 'What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'iface.list', 'summary': \"The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'iface.info', 'summary': 'One interface: type, MAC, operating frequency and width, TX power level, link state.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'counters.read', 'summary': \"The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'station.list', 'summary': \"The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'scan.results', 'summary': \"The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'params.read', 'summary': 'The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'monitor.profile', 'summary': 'The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'monitor.sample', 'summary': \"Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.\", 'safety': 'read', 'privilege': 'CAP_NET_RAW', 'available': False, 'reason': 'this process lacks CAP_NET_RAW'}, {'name': 'monitor.capture', 'summary': \"Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.\", 'safety': 'read', 'privilege': 'CAP_NET_RAW', 'available': False, 'reason': 'this process lacks CAP_NET_RAW'}, {'name': 'reg.get', 'summary': \"The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'sta.status', 'summary': 'The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'ap.status', 'summary': 'The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}]}
         """
         return self._run('ops.list', {'available_only': available_only, 'safety': safety}, timeout_ms=timeout_ms)
 
@@ -248,12 +248,12 @@ class ClientAdapter(Namespace):
             Reply: the result (schema AdapterList; describe adapter.list shows it).
 
         Raises:
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             an adapter of this driver beside one of another: rtl8814au.client().adapter.list()
@@ -280,7 +280,7 @@ class ClientAdapter(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             what the adapter offers now: rtl8814au.client().adapter.capabilities('phy0')
@@ -311,7 +311,7 @@ class ClientIface(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the adapter's interface: rtl8814au.client().iface.list()
@@ -338,7 +338,7 @@ class ClientIface(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a monitor interface: rtl8814au.client().iface.info('wlan0')
@@ -364,7 +364,7 @@ class ClientIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -372,7 +372,7 @@ class ClientIface(Namespace):
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             make a station interface a monitor (its link down first): rtl8814au.client().iface.set_type('wlan0', 'monitor', allow='disruptive')
@@ -397,7 +397,7 @@ class ClientIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -405,7 +405,7 @@ class ClientIface(Namespace):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             ask for frames with a bad FCS: rtl8814au.client().iface.set_monitor_flags('wlan0', ['fcsfail'])
@@ -434,7 +434,7 @@ class ClientIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -443,7 +443,7 @@ class ClientIface(Namespace):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the widest width the adapter offers on a free channel: rtl8814au.client().iface.set_channel('wlan0', 5180, width=80)
@@ -477,7 +477,7 @@ class ClientIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -485,7 +485,7 @@ class ClientIface(Namespace):
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a monitor vif beside the interface: rtl8814au.client().iface.add_monitor('phy0', 'mon0')
@@ -512,14 +512,14 @@ class ClientIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             delete the monitor vif: rtl8814au.client().iface.del_('mon0', allow='disruptive')
@@ -547,14 +547,14 @@ class ClientIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the automatic power: rtl8814au.client().iface.set_txpower('wlan0', 'automatic')
@@ -579,7 +579,7 @@ class ClientIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -587,7 +587,7 @@ class ClientIface(Namespace):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             power save off on a station: rtl8814au.client().iface.set_power_save('wlan0', False)
@@ -613,7 +613,7 @@ class ClientIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -621,7 +621,7 @@ class ClientIface(Namespace):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a new address on a down interface: rtl8814au.client().iface.set_mac('wlan0', '02:00:00:00:10:01', allow='disruptive')
@@ -654,7 +654,7 @@ class ClientCounters(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the counters of an interface: rtl8814au.client().counters.read('wlan0')
@@ -685,7 +685,7 @@ class ClientStation(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a station joined to an AP: rtl8814au.client().station.list('wlan0')
@@ -717,7 +717,7 @@ class ClientScan(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             one AP a scan found: rtl8814au.client().scan.results('wlan0')
@@ -745,7 +745,7 @@ class ClientScan(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -754,7 +754,7 @@ class ClientScan(Namespace):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a station interface whose link is down: rtl8814au.client().scan.run('wlan0', allow='transmit')
@@ -783,7 +783,7 @@ class ClientParams(Namespace):
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             one parameter: rtl8814au.client().params.read(names=['rtw_drv_log_level'])
@@ -807,14 +807,14 @@ class ClientParams(Namespace):
 
         Raises:
             NotFound: the interface, adapter or name does not exist
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a live parameter, to the value it has: rtl8814au.client().params.set('rtw_drv_log_level', '1')
@@ -847,7 +847,7 @@ class ClientMonitor(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the module of this tree: rtl8814au.client().monitor.profile('wlan0')
@@ -875,14 +875,14 @@ class ClientMonitor(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             on a station interface: rtl8814au.client().monitor.sample('wlan0')
@@ -914,7 +914,7 @@ class ClientMonitor(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -922,7 +922,7 @@ class ClientMonitor(Namespace):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             on a station interface: rtl8814au.client().monitor.inject('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
@@ -956,14 +956,14 @@ class ClientMonitor(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             on a station interface: rtl8814au.client().monitor.capture('wlan0', '/var/tmp/capture.pcapng', duration_ms=10000)
@@ -998,7 +998,7 @@ class ClientMonitor(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -1006,7 +1006,7 @@ class ClientMonitor(Namespace):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             on a station interface: rtl8814au.client().monitor.exchange('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
@@ -1042,14 +1042,14 @@ class ClientLink(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             take the link down: rtl8814au.client().link.set_state('wlan0', False, allow='disruptive')
@@ -1080,7 +1080,7 @@ class ClientReg(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the domain in force: rtl8814au.client().reg.get()
@@ -1103,19 +1103,158 @@ class ClientReg(Namespace):
             Reply: the result (schema RegulatorySet; describe reg.set shows it), with .changed and .previous.
 
         Raises:
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the domain already in force: rtl8814au.client().reg.set('00', allow='persistent')
                 -> {'global': {'alpha2': '00', 'dfs_region': 'unset', 'rules': [{'start_khz': 2402000, 'end_khz': 2472000, 'max_bw_khz': 40000, 'max_ant_gain_mbi': 600, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': []}, {'start_khz': 2457000, 'end_khz': 2482000, 'max_bw_khz': 20000, 'max_ant_gain_mbi': 600, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': ['no_ir', 'auto_bw']}, {'start_khz': 2474000, 'end_khz': 2494000, 'max_bw_khz': 20000, 'max_ant_gain_mbi': 600, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': ['no_ofdm', 'no_ir']}, {'start_khz': 5170000, 'end_khz': 5250000, 'max_bw_khz': 80000, 'max_ant_gain_mbi': 600, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': ['no_ir', 'auto_bw']}, {'start_khz': 5250000, 'end_khz': 5330000, 'max_bw_khz': 80000, 'max_ant_gain_mbi': 600, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': ['dfs', 'no_ir', 'auto_bw']}, {'start_khz': 5490000, 'end_khz': 5730000, 'max_bw_khz': 160000, 'max_ant_gain_mbi': 600, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': ['dfs', 'no_ir']}, {'start_khz': 5735000, 'end_khz': 5835000, 'max_bw_khz': 80000, 'max_ant_gain_mbi': 600, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': ['no_ir']}, {'start_khz': 57240000, 'end_khz': 63720000, 'max_bw_khz': 2160000, 'max_ant_gain_mbi': 0, 'max_eirp_mbm': 0, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': []}]}, 'adapters': [{'wiphy': 207, 'phy': 'phy0', 'regdomain': {'alpha2': '99', 'dfs_region': 'unset', 'rules': [{'start_khz': 2402000, 'end_khz': 2472000, 'max_bw_khz': 40000, 'max_ant_gain_mbi': 0, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': []}, {'start_khz': 2457000, 'end_khz': 2482000, 'max_bw_khz': 40000, 'max_ant_gain_mbi': 0, 'max_eirp_mbm': 2000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': ['no_ir']}, {'start_khz': 5140000, 'end_khz': 5860000, 'max_bw_khz': 40000, 'max_ant_gain_mbi': 0, 'max_eirp_mbm': 3000, 'max_psd_dbm_mhz': None, 'cac_ms': 0, 'flags': ['no_ir']}]}, 'self_managed': False, 'channels': [{'freq': 2412, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2417, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2422, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2427, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2432, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2437, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2442, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2447, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2452, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2457, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2462, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2467, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2472, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 2484, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5180, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5200, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5220, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5240, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5260, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5280, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5300, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5320, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5500, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5520, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5540, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5560, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5580, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5600, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5620, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5640, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5660, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5680, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5700, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5720, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5745, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5765, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5785, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5805, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5825, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5845, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5865, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}, {'freq': 5885, 'flags': [], 'max_tx_power_mbm': None, 'dfs_state': None, 'dfs_cac_ms': None}], 'plan': None}], 'requested': '00', 'in_force': True}
         """
         return self._run('reg.set', {'alpha2': alpha2}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
+
+class ClientSta(Namespace):
+    """The sta ops, every parameter explicit."""
+
+    def status(self, ifname: str, *, ctrl_dir: str = '/run/wpa_supplicant', timeout_ms: int | None = None) -> Reply:
+        """The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.
+
+        Op sta.status. Safety: read. Privilege: none. Idempotent: yes.
+
+        Args:
+            ifname: Ifname, string.
+            ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema StaStatus; describe sta.status shows it).
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            a station connected to a network: rtl8814au.client().sta.status('wlan0')
+                -> {'ifname': 'wlan0', 'wpa_state': 'COMPLETED', 'bssid': '02:00:00:00:00:a1', 'ssid': 'example-net', 'freq': 2437, 'network_id': 0, 'ours': True, 'key_mgmt': 'WPA2-PSK', 'pairwise_cipher': 'CCMP', 'group_cipher': 'CCMP', 'ip_address': '192.0.2.10'}
+            no wpa_supplicant on the interface: rtl8814au.client().sta.status('wlan0')
+                -> raises Unavailable (hint: wpa_supplicant is not running on wlan0 with its control interface in /run/wpa_supplicant; the SDK does not start it: start it with a ctrl_interface (for one: wpa_supplicant -B -i wlan0 -c CONF, with ctrl_interface=/run/wpa_supplicant in CONF), or name the directory it uses (ctrl_dir))
+        """
+        return self._run('sta.status', {'ifname': ifname, 'ctrl_dir': ctrl_dir}, timeout_ms=timeout_ms)
+
+    def connect(self, ifname: str, ssid: str, security: Literal['open', 'wpa2-psk', 'sae', 'wpa2-psk+sae'], *, passphrase: str | None = None, bssid: str | None = None, freq: int | None = None, ctrl_dir: str = '/run/wpa_supplicant', dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
+
+        Op sta.connect. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ifname: Ifname, string.
+            ssid: The network's SSID as text (its UTF-8 bytes, 1 to 32). string.
+            security: StaSecurity: open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional, set by the SDK (the security setups sta.connect builds a wpa_supplicant network for): one of \"open\", \"wpa2-psk\", \"sae\", \"wpa2-psk+sae\".
+            passphrase: The network's passphrase (wpa2-psk and wpa2-psk+sae: 8 to 63 characters; sae: the SAE password); none for open. Passphrase: printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security, string.
+            bssid: Join only this BSS. Bssid: a BSS's MAC address, colon hex, string.
+            freq: Scan and join only on this frequency (scan_freq and freq_list): a channel the adapter lists and has not disabled (invalid_argument otherwise, nothing sent); a radar or no-IR one warns. integer.
+            ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema StaStatus; describe sta.connect shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            join a WPA2 network: rtl8814au.client().sta.connect('wlan0', 'example-net', 'wpa2-psk', passphrase='example passphrase', allow='disruptive')
+                -> {'ifname': 'wlan0', 'wpa_state': 'COMPLETED', 'bssid': '02:00:00:00:00:a1', 'ssid': 'example-net', 'freq': 2437, 'network_id': 0, 'ours': True, 'key_mgmt': 'WPA2-PSK', 'pairwise_cipher': 'CCMP', 'group_cipher': 'CCMP', 'ip_address': '192.0.2.10'}
+            the network refuses the passphrase: rtl8814au.client().sta.connect('wlan0', 'example-net', 'wpa2-psk', passphrase='not the passphrase', allow='disruptive')
+                -> raises InvalidArgument (hint: give the network's passphrase)
+        """
+        return self._run('sta.connect', {'ifname': ifname, 'ssid': ssid, 'security': security, 'passphrase': passphrase, 'bssid': bssid, 'freq': freq, 'ctrl_dir': ctrl_dir}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
+    def disconnect(self, ifname: str, *, ctrl_dir: str = '/run/wpa_supplicant', dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it).
+
+        Op sta.disconnect. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ifname: Ifname, string.
+            ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema StaStatus; describe sta.disconnect shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            leave the network sta.connect joined: rtl8814au.client().sta.disconnect('wlan0', allow='disruptive')
+                -> {'ifname': 'wlan0', 'wpa_state': 'DISCONNECTED', 'bssid': None, 'ssid': None, 'freq': None, 'network_id': None, 'ours': False, 'key_mgmt': None, 'pairwise_cipher': None, 'group_cipher': None, 'ip_address': None}
+        """
+        return self._run('sta.disconnect', {'ifname': ifname, 'ctrl_dir': ctrl_dir}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
+
+class ClientAp(Namespace):
+    """The ap ops, every parameter explicit."""
+
+    def status(self, ifname: str, *, ctrl_dir: str = '/run/hostapd', timeout_ms: int | None = None) -> Reply:
+        """The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time.
+
+        Op ap.status. Safety: read. Privilege: none. Idempotent: yes.
+
+        Args:
+            ifname: Ifname, string.
+            ctrl_dir: The daemon's control directory (its ctrl_interface); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema ApStatus; describe ap.status shows it).
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            an access point with two clients: rtl8814au.client().ap.status('wlan0')
+                -> {'ifname': 'wlan0', 'state': 'ENABLED', 'ssid': 'example-ap', 'bssid': '02:00:00:00:00:01', 'freq': 2437, 'channel': 6, 'clients': [{'mac': '02:00:00:00:00:10', 'flags': ['AUTH', 'ASSOC', 'AUTHORIZED', 'WMM', 'HT'], 'aid': 1, 'signal_dbm': -41, 'inactive_ms': 300, 'connected_s': 42}, {'mac': '02:00:00:00:00:11', 'flags': ['AUTH', 'ASSOC'], 'aid': 2, 'signal_dbm': -67, 'inactive_ms': 300, 'connected_s': 42}]}
+        """
+        return self._run('ap.status', {'ifname': ifname, 'ctrl_dir': ctrl_dir}, timeout_ms=timeout_ms)
 
 
 class Client(ClientBase):
@@ -1135,6 +1274,8 @@ class Client(ClientBase):
         self.monitor = ClientMonitor(self, None)
         self.link = ClientLink(self, None)
         self.reg = ClientReg(self, None)
+        self.sta = ClientSta(self, None)
+        self.ap = ClientAp(self, None)
 
 
 class Monitor(MonitorBase):
@@ -1161,7 +1302,7 @@ class Monitor(MonitorBase):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the module of this tree: Monitor('wlan0').profile()
@@ -1188,14 +1329,14 @@ class Monitor(MonitorBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             on a station interface: Monitor('wlan0').sample()
@@ -1226,7 +1367,7 @@ class Monitor(MonitorBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -1234,7 +1375,7 @@ class Monitor(MonitorBase):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             on a station interface: Monitor('wlan0').inject(frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
@@ -1267,14 +1408,14 @@ class Monitor(MonitorBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             on a station interface: Monitor('wlan0').capture('/var/tmp/capture.pcapng', duration_ms=10000)
@@ -1308,7 +1449,7 @@ class Monitor(MonitorBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -1316,7 +1457,7 @@ class Monitor(MonitorBase):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             on a station interface: Monitor('wlan0').exchange(frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
@@ -1354,7 +1495,7 @@ class InterfaceCounters(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the counters of an interface: Interface('wlan0').counters.read()
@@ -1384,7 +1525,7 @@ class InterfaceStation(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a station joined to an AP: Interface('wlan0').station.list()
@@ -1415,7 +1556,7 @@ class InterfaceScan(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             one AP a scan found: Interface('wlan0').scan.results()
@@ -1442,7 +1583,7 @@ class InterfaceScan(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -1451,7 +1592,7 @@ class InterfaceScan(Namespace):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a station interface whose link is down: Interface('wlan0').scan.run(allow='transmit')
@@ -1480,20 +1621,155 @@ class InterfaceLink(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             take the link down: Interface('wlan0').link.set_state(False, allow='disruptive')
                 -> {'ifname': 'wlan0', 'up': False}
         """
         return self._run('link.set_state', {'ifname': self._subject, 'up': up}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
+
+class InterfaceSta(Namespace):
+    """The sta ops of one Interface."""
+
+    def status(self, *, ctrl_dir: str = '/run/wpa_supplicant', timeout_ms: int | None = None) -> Reply:
+        """The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.
+
+        Op sta.status. Safety: read. Privilege: none. Idempotent: yes.
+
+        Args:
+            ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema StaStatus; describe sta.status shows it).
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            a station connected to a network: Interface('wlan0').sta.status()
+                -> {'ifname': 'wlan0', 'wpa_state': 'COMPLETED', 'bssid': '02:00:00:00:00:a1', 'ssid': 'example-net', 'freq': 2437, 'network_id': 0, 'ours': True, 'key_mgmt': 'WPA2-PSK', 'pairwise_cipher': 'CCMP', 'group_cipher': 'CCMP', 'ip_address': '192.0.2.10'}
+            no wpa_supplicant on the interface: Interface('wlan0').sta.status()
+                -> raises Unavailable (hint: wpa_supplicant is not running on wlan0 with its control interface in /run/wpa_supplicant; the SDK does not start it: start it with a ctrl_interface (for one: wpa_supplicant -B -i wlan0 -c CONF, with ctrl_interface=/run/wpa_supplicant in CONF), or name the directory it uses (ctrl_dir))
+        """
+        return self._run('sta.status', {'ifname': self._subject, 'ctrl_dir': ctrl_dir}, timeout_ms=timeout_ms)
+
+    def connect(self, ssid: str, security: Literal['open', 'wpa2-psk', 'sae', 'wpa2-psk+sae'], *, passphrase: str | None = None, bssid: str | None = None, freq: int | None = None, ctrl_dir: str = '/run/wpa_supplicant', dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
+
+        Op sta.connect. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ssid: The network's SSID as text (its UTF-8 bytes, 1 to 32). string.
+            security: StaSecurity: open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional, set by the SDK (the security setups sta.connect builds a wpa_supplicant network for): one of \"open\", \"wpa2-psk\", \"sae\", \"wpa2-psk+sae\".
+            passphrase: The network's passphrase (wpa2-psk and wpa2-psk+sae: 8 to 63 characters; sae: the SAE password); none for open. Passphrase: printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security, string.
+            bssid: Join only this BSS. Bssid: a BSS's MAC address, colon hex, string.
+            freq: Scan and join only on this frequency (scan_freq and freq_list): a channel the adapter lists and has not disabled (invalid_argument otherwise, nothing sent); a radar or no-IR one warns. integer.
+            ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema StaStatus; describe sta.connect shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            join a WPA2 network: Interface('wlan0').sta.connect('example-net', 'wpa2-psk', passphrase='example passphrase', allow='disruptive')
+                -> {'ifname': 'wlan0', 'wpa_state': 'COMPLETED', 'bssid': '02:00:00:00:00:a1', 'ssid': 'example-net', 'freq': 2437, 'network_id': 0, 'ours': True, 'key_mgmt': 'WPA2-PSK', 'pairwise_cipher': 'CCMP', 'group_cipher': 'CCMP', 'ip_address': '192.0.2.10'}
+            the network refuses the passphrase: Interface('wlan0').sta.connect('example-net', 'wpa2-psk', passphrase='not the passphrase', allow='disruptive')
+                -> raises InvalidArgument (hint: give the network's passphrase)
+        """
+        return self._run('sta.connect', {'ifname': self._subject, 'ssid': ssid, 'security': security, 'passphrase': passphrase, 'bssid': bssid, 'freq': freq, 'ctrl_dir': ctrl_dir}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
+    def disconnect(self, *, ctrl_dir: str = '/run/wpa_supplicant', dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it).
+
+        Op sta.disconnect. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema StaStatus; describe sta.disconnect shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            leave the network sta.connect joined: Interface('wlan0').sta.disconnect(allow='disruptive')
+                -> {'ifname': 'wlan0', 'wpa_state': 'DISCONNECTED', 'bssid': None, 'ssid': None, 'freq': None, 'network_id': None, 'ours': False, 'key_mgmt': None, 'pairwise_cipher': None, 'group_cipher': None, 'ip_address': None}
+        """
+        return self._run('sta.disconnect', {'ifname': self._subject, 'ctrl_dir': ctrl_dir}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
+
+class InterfaceAp(Namespace):
+    """The ap ops of one Interface."""
+
+    def status(self, *, ctrl_dir: str = '/run/hostapd', timeout_ms: int | None = None) -> Reply:
+        """The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time.
+
+        Op ap.status. Safety: read. Privilege: none. Idempotent: yes.
+
+        Args:
+            ctrl_dir: The daemon's control directory (its ctrl_interface); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema ApStatus; describe ap.status shows it).
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            an access point with two clients: Interface('wlan0').ap.status()
+                -> {'ifname': 'wlan0', 'state': 'ENABLED', 'ssid': 'example-ap', 'bssid': '02:00:00:00:00:01', 'freq': 2437, 'channel': 6, 'clients': [{'mac': '02:00:00:00:00:10', 'flags': ['AUTH', 'ASSOC', 'AUTHORIZED', 'WMM', 'HT'], 'aid': 1, 'signal_dbm': -41, 'inactive_ms': 300, 'connected_s': 42}, {'mac': '02:00:00:00:00:11', 'flags': ['AUTH', 'ASSOC'], 'aid': 2, 'signal_dbm': -67, 'inactive_ms': 300, 'connected_s': 42}]}
+        """
+        return self._run('ap.status', {'ifname': self._subject, 'ctrl_dir': ctrl_dir}, timeout_ms=timeout_ms)
 
 
 class Interface(InterfaceBase):
@@ -1506,6 +1782,8 @@ class Interface(InterfaceBase):
         self.station = InterfaceStation(self._client, self._subject)
         self.scan = InterfaceScan(self._client, self._subject)
         self.link = InterfaceLink(self._client, self._subject)
+        self.sta = InterfaceSta(self._client, self._subject)
+        self.ap = InterfaceAp(self._client, self._subject)
 
     def info(self, *, timeout_ms: int | None = None) -> Reply:
         """One interface: type, MAC, operating frequency and width, TX power level, link state.
@@ -1525,7 +1803,7 @@ class Interface(InterfaceBase):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a monitor interface: Interface('wlan0').info()
@@ -1550,7 +1828,7 @@ class Interface(InterfaceBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -1558,7 +1836,7 @@ class Interface(InterfaceBase):
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             make a station interface a monitor (its link down first): Interface('wlan0').set_type('monitor', allow='disruptive')
@@ -1582,7 +1860,7 @@ class Interface(InterfaceBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -1590,7 +1868,7 @@ class Interface(InterfaceBase):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             ask for frames with a bad FCS: Interface('wlan0').set_monitor_flags(['fcsfail'])
@@ -1618,7 +1896,7 @@ class Interface(InterfaceBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -1627,7 +1905,7 @@ class Interface(InterfaceBase):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the widest width the adapter offers on a free channel: Interface('wlan0').set_channel(5180, width=80)
@@ -1659,14 +1937,14 @@ class Interface(InterfaceBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             delete the monitor vif: Interface('mon0').del_(allow='disruptive')
@@ -1693,14 +1971,14 @@ class Interface(InterfaceBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the automatic power: Interface('wlan0').set_txpower('automatic')
@@ -1724,7 +2002,7 @@ class Interface(InterfaceBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -1732,7 +2010,7 @@ class Interface(InterfaceBase):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             power save off on a station: Interface('wlan0').set_power_save(False)
@@ -1757,7 +2035,7 @@ class Interface(InterfaceBase):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
@@ -1765,7 +2043,7 @@ class Interface(InterfaceBase):
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
             WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a new address on a down interface: Interface('wlan0').set_mac('02:00:00:00:10:01', allow='disruptive')
@@ -1795,7 +2073,7 @@ class AdapterIface(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the adapter's interface: rtl8814au.client().iface.list()
@@ -1820,7 +2098,7 @@ class AdapterIface(Namespace):
         Raises:
             NotFound: the interface, adapter or name does not exist
             NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
-            Permission: the process lacks the capability the error names
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
@@ -1828,7 +2106,7 @@ class AdapterIface(Namespace):
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             a monitor vif beside the interface: Adapter('phy0').iface.add_monitor('mon0')
@@ -1860,7 +2138,7 @@ class AdapterReg(Namespace):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             the domain in force: rtl8814au.client().reg.get()
@@ -1895,7 +2173,7 @@ class Adapter(AdapterBase):
             NoDevice: the device went away (ENODEV)
             Timeout: the op did not finish within its timeout
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
-            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
             what the adapter offers now: Adapter('phy0').capabilities()
@@ -1936,4 +2214,8 @@ BINDINGS = {
     'iface.set_power_save': ('Interface', None, 'set_power_save'),
     'iface.set_mac': ('Interface', None, 'set_mac'),
     'scan.run': ('Interface', 'scan', 'run'),
+    'sta.status': ('Interface', 'sta', 'status'),
+    'ap.status': ('Interface', 'ap', 'status'),
+    'sta.connect': ('Interface', 'sta', 'connect'),
+    'sta.disconnect': ('Interface', 'sta', 'disconnect'),
 }

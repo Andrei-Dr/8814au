@@ -56,6 +56,10 @@ Its `result`:
       "may_run": true,
       "reason": null
     },
+    "ap.status": {
+      "may_run": true,
+      "reason": null
+    },
     "counters.read": {
       "may_run": true,
       "reason": null
@@ -163,6 +167,18 @@ Its `result`:
     "scan.run": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "sta.connect": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "sta.disconnect": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "sta.status": {
+      "may_run": true,
+      "reason": null
     },
     "station.list": {
       "may_run": true,

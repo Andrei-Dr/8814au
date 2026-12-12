@@ -14,8 +14,8 @@ __author__ = 'Andrei'
 __url__ = 'https://github.com/Andrei-Dr/8814au'
 
 # importing the op modules registers their ops with ops.REGISTRY
-from . import (op_counters, op_driver, op_iface, op_local, op_mac, op_monitor, op_params, op_reg,  # noqa: E402,F401
-               op_power_save, op_scan, op_station, op_txpower, op_write)
+from . import (op_counters, op_ctrl, op_driver, op_iface, op_local, op_mac, op_monitor, op_params,  # noqa: E402,F401
+               op_power_save, op_reg, op_scan, op_station, op_txpower, op_write)
 from .errors import CaptureError, Rtl8814auError  # noqa: E402
 from .ops import DEFAULT_TIMEOUT_MS  # noqa: E402
 from ._objects import ERRORS, Adapter, Client, Interface, Monitor  # noqa: E402

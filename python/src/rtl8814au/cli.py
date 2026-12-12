@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The JSON command line: python -m rtl8814au (or rtl8814au) over call().
 
-  rtl8814au <op> [--args JSON | --<param> VALUE ...] [--dry-run] [--timeout-ms N] [--no-strict]
+  rtl8814au <op> [--args JSON | --<param> VALUE ...] [--<secret>-env NAME] [--dry-run] [--timeout-ms N] [--no-strict]
                  [--allow CLASS ...]
   rtl8814au ops [--available] [--safety CLASS] [--timeout-ms N]
   rtl8814au describe <op>
@@ -18,6 +18,7 @@ Otherwise stdout is always one JSON document with sorted keys; no prompts, no co
 error (the envelope says which); 2: usage (an error envelope with code invalid_argument).
 """
 import json
+import os
 import sys
 
 from . import __url__, __version__, export, manifest
@@ -70,12 +71,44 @@ def _timeout(text):
     return v
 
 
+def _secret_usage(name):
+    flag = '--' + name.replace('_', '-')
+    return Usage('%s is a secret: the command line shows it to every process of this host, so the CLI does not take '
+                 'it there (nor in --args); give %s-env NAME, the name of an environment variable that holds it'
+                 % (flag, flag))
+
+
 def _op_args(m, method, argv):
     opts = {'dry_run': False, 'strict': True, 'timeout_ms': DEFAULT_TIMEOUT_MS, 'allow': []}
     params = dict((p['name'], p) for p in method['params'])
-    args, flags, i = None, {}, 0
+    secret = set(n for n, p in params.items() if p.get('x-secret'))
+    env_flags = dict(('--%s-env' % n.replace('_', '-'), n) for n in secret)
+    args, flags, secrets, i = None, {}, {}, 0
     while i < len(argv):
         a = argv[i]
+        if a.startswith('--') and '=' in a:  # --name=VALUE: the value never shows in a message
+            key, val = a.split('=', 1)
+            if key[2:].replace('-', '_') in secret:
+                raise _secret_usage(key[2:].replace('-', '_'))
+            if not (key in env_flags or key in ('--timeout-ms', '--allow', '--args')
+                    or key[2:].replace('-', '_') in params):
+                raise Usage('%s: no such option or parameter of %s (describe %s lists them)'
+                            % (key, method['name'], method['name']))
+            argv = argv[:i] + [key, val] + argv[i + 1:]
+            a = key
+        if a in env_flags:
+            if i + 1 >= len(argv):
+                raise Usage('%s needs the name of an environment variable' % a)
+            var = argv[i + 1]
+            i += 2
+            if var not in os.environ:
+                # not named: what was typed there may be the secret itself
+                raise Usage('%s: the environment has no variable of the name given (not shown: it may be the '
+                            'secret itself)' % a)
+            secrets[env_flags[a]] = os.environ[var]
+            continue
+        if a.startswith('--') and a[2:].replace('-', '_') in secret:
+            raise _secret_usage(a[2:].replace('-', '_'))
         if a == '--dry-run':
             opts['dry_run'] = True
         elif a == '--no-strict':
@@ -99,6 +132,8 @@ def _op_args(m, method, argv):
                     raise Usage('--args is not JSON: %s' % e)
                 if not isinstance(args, dict):
                     raise Usage('--args must be a JSON object')
+                for name in sorted(secret & set(args)):
+                    raise _secret_usage(name)
             else:
                 name = a[2:].replace('-', '_')
                 val = _value(m, name, params[name]['schema'], v)
@@ -106,13 +141,19 @@ def _op_args(m, method, argv):
                     flags[name] = flags[name] + val
                 else:
                     flags[name] = val
+        elif secret and not a.startswith('--'):
+            # a stray value of an op that takes a secret may be the secret itself: never shown
+            raise Usage('an argument that is not an option (not shown: it may be a secret); %s takes --<param> VALUE '
+                        '(describe %s lists them)' % (method['name'], method['name']))
         else:
             raise Usage('%s: no such option or parameter of %s (describe %s lists them)'
                         % (a, method['name'], method['name']))
         i += 1
     if args is not None and flags:
         raise Usage('give the parameters either as --args JSON or as flags, not both')
-    return (args if args is not None else flags), opts
+    out = dict(args if args is not None else flags)
+    out.update(secrets)  # a secret from the environment goes beside either form
+    return out, opts
 
 
 def main(argv=None, caller=None, stdout=None):

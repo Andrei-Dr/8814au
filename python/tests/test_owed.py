@@ -60,7 +60,11 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           # monitor.inject: no AF_PACKET send is recorded yet; the model is the real sending loop
           # (transport_linux.run_inject) over a scripted kernel that accepts what the world does not fail, so no
           # kernel answer is invented; the recording is owed to the recorder's owner
-          'packet_inject'}
+          'packet_inject',
+
+          # added in review: the ops that drive wpa_supplicant and hostapd (sta.*, ap.status) run over a modeled
+          # control interface (tests/wpamodel.py) until a session with the daemons on the rig is recorded
+          'wpa_ctrl'}
 
 
 def owed():

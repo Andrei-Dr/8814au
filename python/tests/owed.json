@@ -145,6 +145,11 @@
       "id": "packet_inject",
       "models": "sending frames from a monitor interface: the scripted kernel accepts every frame the world does not fail with ENOBUFS (world key inject_enobufs), counts each accepted frame in the interface's tx_packets and leaves tx_dropped at 0",
       "record": "the AF_PACKET bind-and-send sequence on a monitor interface, and /sys/class/net/<if>/statistics before and after a monitor.inject run of known count"
+    },
+    {
+      "id": "wpa_ctrl",
+      "models": "the replies and events of a wpa_supplicant and a hostapd control interface (tests/wpamodel.py: STATUS, ADD_NETWORK, SET_NETWORK, GET_NETWORK, LIST_NETWORKS, SELECT_NETWORK, REMOVE_NETWORK, DISCONNECT, STA-FIRST, STA-NEXT and the CTRL-EVENT lines), with made-up networks and stations",
+      "record": "a session of the sta.status, sta.connect, sta.disconnect and ap.status conformance cases against the daemons on the rig, their replies and events with SSIDs, addresses and keys scrubbed"
     }
   ]
 }

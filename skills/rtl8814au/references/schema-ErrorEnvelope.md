@@ -29,7 +29,8 @@ Parent skill: rtl8814au
             "timeout",
             "drift",
             "kernel",
-            "wrong_state"
+            "wrong_state",
+            "unavailable"
           ]
         },
         "errno": {

@@ -28,6 +28,7 @@ import time as _time
 import recorded
 from rtl8814au import pcap as _pcap
 from rtl8814au import transport_linux
+import wpamodel
 from rtl8814au._capture import backend as _backend
 from rtl8814au._capture import session as _session
 from rtl8814au.errors import CaptureError
@@ -186,6 +187,9 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
         w['files'][SYS_MODULE + '/parameters/rtw_api'] = rtw_api + '\n'
     if with_vif:
         w['ifaces']['mon0'] = recorded_vif()
+    # the daemons an op drives over their control sockets (owed: wpa_ctrl): a wpa_supplicant and a hostapd on wlan0
+    w['daemons'] = {wpamodel.SUPPLICANT_SOCKET: wpamodel.Supplicant(),
+                    wpamodel.HOSTAPD_SOCKET: wpamodel.Hostapd()}
     if fcsfail_gauges is not None:
         w['ethtool']['names'] += ['mon_fcsfail_if', 'mon_fcsfail_vif']
         w['ethtool']['values'] += list(fcsfail_gauges)
@@ -294,6 +298,7 @@ class FakeTransport(Transport):
         self.sent = []
         self.scan_subs = {}
         self.calls = []  # (kind, detail) of every call, in the catalog's x-transport kinds
+        self.ctrl_sent = []  # every command sent to a daemon's control socket, in order
         self.modeled = set()
         self.streams = []  # (ifname, FakeKernel) of every capture stream the session opened with stream()
         self._recorded_wlan0 = _recorded_iface()
@@ -858,6 +863,14 @@ class FakeTransport(Transport):
                        int(any(i['fcsfail'] for i in on if i.get('vif')))]
         return names, values
 
+    # the daemons' control interface: the SDK's own client over a modeled daemon (wpa_ctrl)
+    def ctrl_open(self, path, missing_hint):
+        self.calls.append(('wpa_ctrl', path))
+        model = self.w.get('daemons', {}).get(path)
+        if model is not None:
+            self.model('wpa_ctrl')
+        return wpamodel.FakeConn(path, missing_hint, model, self.ctrl_sent, self.sent)
+
     # the packet socket: the real capture engine, over a kernel ring on which nothing is heard (packet_ring)
     def sample(self, ifname, max_frames, timeout_ms, payload=False):
         self.calls.append(('packet', ifname))
@@ -1124,4 +1137,11 @@ def with_self_rx(w):
     stream opened on the interface before it (self-RX). The default world does not say this of itself: the
     recording hears nothing, and whether a radio hears its own transmission is exactly what self_rx reports."""
     w['self_rx'] = True
+    return w
+
+
+def with_connection(w):
+    """W with its wpa_supplicant connected, through a network sta.connect added (owed: wpa_ctrl)."""
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = wpamodel.Supplicant(connected={
+        'ssid': wpamodel.NETWORK, 'key_mgmt': 'WPA-PSK', 'psk': wpamodel.PASSPHRASE, 'id_str': 'rtl8814au'})
     return w

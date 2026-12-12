@@ -119,5 +119,11 @@ class Transport(object):
         the capture cannot start."""
         raise NotImplementedError
 
+    # the control interface of wpa_supplicant and hostapd
+    def ctrl_open(self, path, missing_hint):
+        """A connection (rtl8814au._wpactrl.Conn) to the daemon's control socket PATH; unavailable with
+        MISSING_HINT when no daemon listens there."""
+        raise NotImplementedError
+
     def close(self):
         """Release what the transport holds open (sockets)."""

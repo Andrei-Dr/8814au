@@ -29,6 +29,21 @@ GUARDED = ('disruptive', 'transmit', 'persistent')
 DRY_RUN_SPELLINGS = 'CLI --dry-run, Python dry_run=True, MCP "dry_run": true'
 
 
+# what every surface shows in place of a param marked x-secret (a passphrase): its value never leaves the call
+REDACTED = '<redacted>'
+
+
+def secret_params(method):
+    """The names of METHOD's params marked x-secret."""
+    return set(p['name'] for p in (method or {}).get('params', []) if p.get('x-secret'))
+
+
+def redacted_args(method, args):
+    """ARGS with the value of each x-secret param of METHOD replaced by REDACTED (a copy)."""
+    hide = secret_params(method)
+    return dict((k, REDACTED if k in hide else v) for k, v in (args or {}).items())
+
+
 def allow_spellings(safety):
     """How each surface allows SAFETY, for a hint: the CLI flag, the Python keyword, the tool argument (MCP)."""
     return 'CLI --allow %s, Python allow=[%r], MCP "allow": ["%s"]' % (safety, safety, safety)

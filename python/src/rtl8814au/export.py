@@ -47,6 +47,8 @@ def description(m):
     return text
 
 
+SECRET_TEXT = ('A secret: the SDK never echoes it (not in the answer, an error, a dry run or a log); pass it only '
+               'here.')
 TIMEOUT_TEXT = 'Stop the op (answer timeout, send nothing more) once it has run this long. Default %d.'
 OPTION_TEXT = {
     'allow': 'The safety class this call may run in; without it the op is refused and nothing is sent.',
@@ -71,6 +73,8 @@ def input_schema(m, components, timeout_ms=None, mcp=False):
         s = inline(p['schema'], components)
         if p.get('description'):
             s = dict(s, description=p['description'])
+        if p.get('x-secret'):
+            s = dict(s, writeOnly=True, description=((s.get('description') or '') + ' ' + SECRET_TEXT).strip())
         props[p['name']] = s
     if m['x-safety'] in GUARDED:
         props['allow'] = {'type': 'array', 'items': {'enum': [m['x-safety']]}, 'description': OPTION_TEXT['allow']}

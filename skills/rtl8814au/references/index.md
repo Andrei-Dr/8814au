@@ -29,6 +29,7 @@ Parent skill: rtl8814au
 
 - [op-adapter.capabilities.md](op-adapter.capabilities.md): What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.
 - [op-adapter.list.md](op-adapter.list.md): The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.
+- [op-ap.md](op-ap.md): The ops of the `ap` namespace: `ap.status`.
 - [op-counters.md](op-counters.md): The ops of the `counters` namespace: `counters.read`.
 - [op-driver.doctor.md](op-driver.doctor.md): What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.
 - [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.
@@ -56,6 +57,9 @@ Parent skill: rtl8814au
 - [op-reg.set-examples.md](op-reg.set-examples.md): The catalog's examples of `reg.set`: each call and its answer.
 - [op-reg.set.md](op-reg.set.md): Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked.
 - [op-scan.md](op-scan.md): The ops of the `scan` namespace: `scan.results`, `scan.run`.
+- [op-sta.connect.md](op-sta.connect.md): Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
+- [op-sta.disconnect.md](op-sta.disconnect.md): Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it).
+- [op-sta.status.md](op-sta.status.md): The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.
 - [op-station.md](op-station.md): The ops of the `station` namespace: `station.list`.
 
 ## Schemas
@@ -65,10 +69,13 @@ Parent skill: rtl8814au
 - [schema-AdapterRef.md](schema-AdapterRef.md): A wiphy name (phy0) or the name of any interface on the adapter.
 - [schema-Alpha2.md](schema-Alpha2.md): An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain.
 - [schema-Answer.md](schema-Answer.md): One received frame the exchange took as an answer.
+- [schema-ApClient.md](schema-ApClient.md): One associated client as hostapd lists it (STA-FIRST, STA-NEXT); null where the daemon reports nothing
+- [schema-ApStatus.md](schema-ApStatus.md): An access point as hostapd reports it (STATUS, its first BSS) with its associated clients; null where the daemon reports nothing
 - [schema-ApiVersions.md](schema-ApiVersions.md): The `ApiVersions` schema of the catalog.
 - [schema-Bss.md](schema-Bss.md): one entry of the GET_SCAN dump; every field but probe_response_seen is null when the kernel did not put it, never 0. ies are the elements of the last beacon or probe response, beacon_ies those of the last beacon; hex strings
 - [schema-BssStatus.md](schema-BssStatus.md): nl80211's BSS status: this interface is authenticated with, associated with, or joined to the BSS
 - [schema-BssStatusResult.md](schema-BssStatusResult.md): BssStatus as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
+- [schema-Bssid.md](schema-Bssid.md): a BSS's MAC address, colon hex
 - [schema-Capabilities.md](schema-Capabilities.md): The `Capabilities` schema of the catalog.
 - [schema-CaptureEngine.md](schema-CaptureEngine.md): Which capture code is installed and which ran: c_extension present, absent, or present-but-disabled (RTL8814AU_FORCE_PY=1); parser, harvest and writer say c or python. The pure-Python path gives the same results; only the cost differs.
 - [schema-CaptureFile.md](schema-CaptureFile.md): The file monitor.capture wrote. frames_written == capture.frames_returned; bytes_written is the file size, headers included.
@@ -77,6 +84,7 @@ Parent skill: rtl8814au
 - [schema-ChanWidthResult.md](schema-ChanWidthResult.md): ChanWidth as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Channel.md](schema-Channel.md): The `Channel` schema of the catalog.
 - [schema-Counters.md](schema-Counters.md): The `Counters` schema of the catalog.
+- [schema-CtrlDir.md](schema-CtrlDir.md): An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds
 - [schema-DfsRegion.md](schema-DfsRegion.md): nl80211's DFS regions
 - [schema-DfsRegionResult.md](schema-DfsRegionResult.md): DfsRegion as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-DfsState.md](schema-DfsState.md): nl80211's DFS states of a channel
@@ -113,6 +121,7 @@ Parent skill: rtl8814au
 - [schema-ParamName.md](schema-ParamName.md): The `ParamName` schema of the catalog.
 - [schema-ParamSet.md](schema-ParamSet.md): The `ParamSet` schema of the catalog.
 - [schema-Params.md](schema-Params.md): The `Params` schema of the catalog.
+- [schema-Passphrase.md](schema-Passphrase.md): printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security
 - [schema-PowerSave.md](schema-PowerSave.md): The `PowerSave` schema of the catalog.
 - [schema-RegAdapter.md](schema-RegAdapter.md): The `RegAdapter` schema of the catalog.
 - [schema-RegChannel.md](schema-RegChannel.md): The `RegChannel` schema of the catalog.
@@ -127,6 +136,8 @@ Parent skill: rtl8814au
 - [schema-ScanResults.md](schema-ScanResults.md): The `ScanResults` schema of the catalog.
 - [schema-ScanRun.md](schema-ScanRun.md): The `ScanRun` schema of the catalog.
 - [schema-SelfRx.md](schema-SelfRx.md): Whether the radio heard the frames this call sent: frames received inside the window whose bytes are one of the frames sent (the FCS the hardware appends not counted).
+- [schema-StaSecurity.md](schema-StaSecurity.md): open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional
+- [schema-StaStatus.md](schema-StaStatus.md): A station as wpa_supplicant reports it (STATUS); null where the daemon reports nothing
 - [schema-Station.md](schema-Station.md): one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0
 - [schema-Stations.md](schema-Stations.md): The `Stations` schema of the catalog.
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.

@@ -107,7 +107,7 @@ class Ctx:
         """The result of a call that must succeed; Fail with the error envelope otherwise."""
         env = self.call(op, args, **kw)
         if not isinstance(env, dict) or env.get('ok') is not True:
-            raise Fail('%s %s failed: %s' % (op, args or {}, _brief(env)))
+            raise Fail('%s %s failed: %s' % (op, _shown(op, args or {}), _brief(env)))
         return env
 
     def result(self, op, args=None):
@@ -125,10 +125,10 @@ class Ctx:
         """The error envelope of a call that must fail with `code`; Fail otherwise."""
         env = self.call(op, args, **kw)
         if not isinstance(env, dict) or env.get('ok') is not False:
-            raise Fail('%s %s: expected error %s, got %s' % (op, args, code, _brief(env)))
+            raise Fail('%s %s: expected error %s, got %s' % (op, _shown(op, args), code, _brief(env)))
         got = (env.get('error') or {}).get('code')
         if got != code:
-            raise Fail('%s %s: expected error %s, got %s' % (op, args, code, _brief(env)))
+            raise Fail('%s %s: expected error %s, got %s' % (op, _shown(op, args), code, _brief(env)))
         return env
 
     def only_when(self, cond, why):
@@ -156,6 +156,13 @@ class Ctx:
             except Exception as e:  # noqa: BLE001 - every cleanup runs; each failure is reported
                 errors.append('%s: %s' % (type(e).__name__, e))
         return errors
+
+
+def _shown(op, args):
+    """ARGS as a row may show them: the value of each x-secret param of OP (a passphrase) is redacted."""
+    from ..manifest import load
+    from ..ops import redacted_args
+    return redacted_args(load().methods.get(op), args) if isinstance(args, dict) else args
 
 
 def _brief(env):

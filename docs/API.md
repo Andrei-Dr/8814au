@@ -20,7 +20,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 |:---|:---|:---|:---|
 | `not_found` | the interface, adapter or name does not exist | Run iface.list or adapter.list and use a name they return; names change when an adapter is replugged. | no |
 | `not_our_driver` | the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet) | Use an interface of this driver (iface.list lists only those); the SDK does not manage other drivers' adapters. | no |
-| `permission` | the process lacks the capability the error names | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
+| `permission` | the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP) | Run with the capability the error names (the op's x-privilege; driver.doctor shows what this process has). | no |
 | `unsupported` | a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent | Do not retry unchanged. The message names the requirement that does not hold; ops.list and monitor.profile show what the loaded module offers. | no |
 | `invalid_argument` | an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached) | Fix the argument the message, the hint or extack names (the op's parameter schemas are in docs/API.md). Do not retry unchanged. | no |
 | `busy` | the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif) | The adapter is in a state that refuses this (it has every monitor vif the build takes, or another program holds it); change that state (iface.del for a vif), then call again. | no |
@@ -29,7 +29,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `drift` | strict mode: the module's API MAJOR differs from the SDK's, writes refused | The module was built from another API major than this SDK. Use the SDK from the module's source tree; reads still work. | no |
 | `kernel` | any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which | An errno the SDK does not classify; errno, errno_name and extack say which. Report it with the output of driver.identity. | no |
 | `wrong_state` | a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it | Nothing was sent. Do what this error's own hint names (the op of the x-preconditions' fixed_by, such as iface.set_type, or a module reload with the parameter), then repeat the call. | no |
-| `unavailable` | this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent | Do not retry here. Off Linux, run on the adapter's Linux host; ops.list shows which ops this build runs. | no |
+| `unavailable` | this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there) | Do not retry here. Off Linux, run on the adapter's Linux host; ops.list shows which ops this build runs. | no |
 
 ## Operations
 
@@ -65,6 +65,10 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `iface.set_power_save` | `Interface.set_power_save` | reversible | CAP_NET_ADMIN | yes | 1.0 | Turn power save on or off, as iw dev IF set power_save on \| off: the state cfg80211 keeps for the interface (GET_POWER_SAVE reads it back), which this driver applies while the interface is a station linked to an AP. |
 | `iface.set_mac` | `Interface.set_mac` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Set an interface's MAC address, as ip link set IF address MAC: the driver takes it only while the interface is down, and the address is read back from GET_INTERFACE. |
 | `scan.run` | `Interface.scan.run` | transmit | CAP_NET_ADMIN | yes | 1.0 | Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger. |
+| `sta.status` | `Interface.sta.status` | read | none | yes | 1.0 | The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one. |
+| `ap.status` | `Interface.ap.status` | read | none | yes | 1.0 | The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time. |
+| `sta.connect` | `Interface.sta.connect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it). |
+| `sta.disconnect` | `Interface.sta.disconnect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it). |
 
 ### driver.identity
 
@@ -187,6 +191,10 @@ Its `result`:
       "may_run": true,
       "reason": null
     },
+    "ap.status": {
+      "may_run": true,
+      "reason": null
+    },
     "counters.read": {
       "may_run": true,
       "reason": null
@@ -294,6 +302,18 @@ Its `result`:
     "scan.run": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "sta.connect": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "sta.disconnect": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "sta.status": {
+      "may_run": true,
+      "reason": null
     },
     "station.list": {
       "may_run": true,
@@ -474,6 +494,22 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it."
+    },
+    {
+      "available": true,
+      "name": "sta.status",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one."
+    },
+    {
+      "available": true,
+      "name": "ap.status",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time."
     }
   ]
 }
@@ -3441,6 +3477,307 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### sta.status
+
+The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.
+
+The SDK drives the wpa_supplicant already running on the interface and never starts or configures it: with no daemon on the control socket CTRL_DIR/IFNAME the op answers unavailable (nothing sent) with a hint naming how to start it. A socket this process may not use is permission (the daemon's ctrl_interface GROUP decides), a daemon that does not answer is timeout. The ssid is the daemon's escaped text decoded to UTF-8. Fields the daemon does not report in its state are null.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `sta_status` |
+| Python | `Interface(ifname).sta.status(*, ctrl_dir='/run/wpa_supplicant', timeout_ms=None)` |
+| Python, client | `client().sta.status(ifname, *, ctrl_dir='/run/wpa_supplicant', timeout_ms=None)` |
+| Tool | `rtl8814au_sta_status`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Transport | wpa_ctrl `{"paths": ["CTRL_DIR/IFNAME"], "requests": ["STATUS"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ctrl_dir` | no | `{"$ref": "#/components/schemas/CtrlDir", "default": "/run/wpa_supplicant"}` | - |
+
+Result `station`: [StaStatus](#stastatus)
+
+Example: a station connected to a network
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.status`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au sta.status --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "bssid": "02:00:00:00:00:a1",
+  "freq": 2437,
+  "group_cipher": "CCMP",
+  "ifname": "wlan0",
+  "ip_address": "192.0.2.10",
+  "key_mgmt": "WPA2-PSK",
+  "network_id": 0,
+  "ours": true,
+  "pairwise_cipher": "CCMP",
+  "ssid": "example-net",
+  "wpa_state": "COMPLETED"
+}
+```
+
+Example: no wpa_supplicant on the interface
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.status`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au sta.status --args '{"ifname": "wlan0"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "unavailable",
+    "hint": "wpa_supplicant is not running on wlan0 with its control interface in /run/wpa_supplicant; the SDK does not start it: start it with a ctrl_interface (for one: wpa_supplicant -B -i wlan0 -c CONF, with ctrl_interface=/run/wpa_supplicant in CONF), or name the directory it uses (ctrl_dir)"
+  },
+  "ok": false,
+  "op": "sta.status"
+}
+```
+
+### ap.status
+
+The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time.
+
+The SDK drives the hostapd already running on the interface and never starts or configures it: with no daemon on the control socket CTRL_DIR/IFNAME the op answers unavailable (nothing sent) with a hint naming how to start it. The clients come from STA-FIRST and STA-NEXT, as hostapd_cli all_sta lists them; a list that names a station twice is cut with a kernel error rather than read forever. A socket this process may not use is permission, a daemon that does not answer is timeout.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `ap_status` |
+| Python | `Interface(ifname).ap.status(*, ctrl_dir='/run/hostapd', timeout_ms=None)` |
+| Python, client | `client().ap.status(ifname, *, ctrl_dir='/run/hostapd', timeout_ms=None)` |
+| Tool | `rtl8814au_ap_status`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Transport | wpa_ctrl `{"paths": ["CTRL_DIR/IFNAME"], "requests": ["STATUS", "STA-FIRST", "STA-NEXT"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ctrl_dir` | no | `{"$ref": "#/components/schemas/CtrlDir", "default": "/run/hostapd"}` | - |
+
+Result `ap`: [ApStatus](#apstatus)
+
+Example: an access point with two clients
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `ap.status`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au ap.status --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "bssid": "02:00:00:00:00:01",
+  "channel": 6,
+  "clients": [
+    {
+      "aid": 1,
+      "connected_s": 42,
+      "flags": [
+        "AUTH",
+        "ASSOC",
+        "AUTHORIZED",
+        "WMM",
+        "HT"
+      ],
+      "inactive_ms": 300,
+      "mac": "02:00:00:00:00:10",
+      "signal_dbm": -41
+    },
+    {
+      "aid": 2,
+      "connected_s": 42,
+      "flags": [
+        "AUTH",
+        "ASSOC"
+      ],
+      "inactive_ms": 300,
+      "mac": "02:00:00:00:00:11",
+      "signal_dbm": -67
+    }
+  ],
+  "freq": 2437,
+  "ifname": "wlan0",
+  "ssid": "example-ap",
+  "state": "ENABLED"
+}
+```
+
+### sta.connect
+
+Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
+
+The keys and the handshakes stay in wpa_supplicant: the SDK sends control commands (ADD_NETWORK, SET_NETWORK, SELECT_NETWORK) and reads the daemon's events, and never starts, configures or saves the daemon (no SAVE_CONFIG: nothing reaches its configuration file). security: open (key_mgmt NONE), wpa2-psk (WPA-PSK, PMF optional), sae (SAE, PMF required), wpa2-psk+sae (both, PMF optional). The passphrase is a secret (x-secret): no answer, error, dry run, CLI output or tool call shows it ("<redacted>" stands for it), and the CLI reads it only from an environment variable. The network the op adds carries id_str rtl8814au, so sta.disconnect and a later sta.connect (in any process) remove only the networks the SDK added. SELECT_NETWORK disables the daemon's other networks in its memory (not in its file): they stay disabled until ENABLE_NETWORK or a daemon restart, and previous.enabled_networks names those that were enabled before (sta.disconnect does not enable them again: some may have been disabled on purpose). The outcome, the first of: connected; the passphrase refused (CTRL-EVENT-SSID-TEMP-DISABLED reason WRONG_KEY: invalid_argument); no such network in range (CTRL-EVENT-NETWORK-NOT-FOUND: not_found); the AP rejected the association or the authentication, or the daemon gave up for another reason (kernel); nothing before the op's timeout (timeout). Every failure removes the network the op added, even past the timeout, and the error's transport says which: reason (wrong_key, network_not_found, assoc_rejected, auth_rejected, auth_failed, no_outcome), the event, status_code where the AP gave one, removed. A failure after SELECT_NETWORK also leaves the daemon's networks enabled as it found them: after REMOVE_NETWORK it sends ENABLE_NETWORK for each id previous.enabled_networks would name (best effort, even past the timeout), and the transport lists them in restored, and in restore_failed those the daemon answered FAIL or did not answer (the error's code stays the attempt's). Already connected to the same SSID with the same key management (and BSSID and frequency when given): changed false and nothing sent, with a warning (the daemon never shows a passphrase, so it is not compared).
+
+| | |
+|:---|:---|
+| Safety | disruptive |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `sta_connect` |
+| Python | `Interface(ifname).sta.connect(ssid, security, *, passphrase=None, bssid=None, freq=None, ctrl_dir='/run/wpa_supplicant', dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().sta.connect(ifname, ssid, security, *, passphrase=None, bssid=None, freq=None, ctrl_dir='/run/wpa_supplicant', dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_sta_connect`; options: dry_run, allow, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Transport | wpa_ctrl `{"paths": ["CTRL_DIR/IFNAME"], "requests": ["STATUS", "LIST_NETWORKS", "GET_NETWORK", "ATTACH", "ADD_NETWORK", "SET_NETWORK", "SELECT_NETWORK", "ENABLE_NETWORK", "REMOVE_NETWORK", "DETACH"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ssid` | yes | `{"type": "string"}` | - |
+| `security` | yes | [StaSecurity](#stasecurity) | set by the SDK (the security setups sta.connect builds a wpa_supplicant network for): one of "open", "wpa2-psk", "sae", "wpa2-psk+sae" |
+| `passphrase` | no | [Passphrase](#passphrase) | - |
+| `bssid` | no | [Bssid](#bssid) | - |
+| `freq` | no | `{"description": "MHz", "type": "integer"}` | - |
+| `ctrl_dir` | no | `{"$ref": "#/components/schemas/CtrlDir", "default": "/run/wpa_supplicant"}` | - |
+
+Result `station`: [StaStatus](#stastatus)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"bssid": {"type": ["string", "null"]}, "enabled_networks": {"description": "the ids of the daemon's own networks (not the SDK's) that were enabled before the op: SELECT_NETWORK leaves them disabled", "items": {"minimum": 0, "type": "integer"}, "type": "array"}, "network_id": {"type": ["integer", "null"]}, "ours": {"type": "boolean"}, "ssid": {"type": ["string", "null"]}, "wpa_state": {"type": "string"}}, "required": ["wpa_state", "ssid", "bssid", "network_id", "ours", "enabled_networks"], "type": "object"}`
+
+Example: join a WPA2 network
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.connect`, args `{"ifname": "wlan0", "passphrase": "example passphrase", "security": "wpa2-psk", "ssid": "example-net"}`, allow `disruptive`.
+
+CLI: `python -m rtl8814au sta.connect --allow disruptive --args '{"ifname": "wlan0", "passphrase": "example passphrase", "security": "wpa2-psk", "ssid": "example-net"}'`
+
+Its `result`:
+
+```json
+{
+  "bssid": "02:00:00:00:00:a1",
+  "freq": 2437,
+  "group_cipher": "CCMP",
+  "ifname": "wlan0",
+  "ip_address": "192.0.2.10",
+  "key_mgmt": "WPA2-PSK",
+  "network_id": 0,
+  "ours": true,
+  "pairwise_cipher": "CCMP",
+  "ssid": "example-net",
+  "wpa_state": "COMPLETED"
+}
+```
+
+Example: the network refuses the passphrase
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.connect`, args `{"ifname": "wlan0", "passphrase": "not the passphrase", "security": "wpa2-psk", "ssid": "example-net"}`, allow `disruptive`.
+
+CLI: `python -m rtl8814au sta.connect --allow disruptive --args '{"ifname": "wlan0", "passphrase": "not the passphrase", "security": "wpa2-psk", "ssid": "example-net"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "invalid_argument",
+    "hint": "give the network's passphrase"
+  },
+  "ok": false,
+  "op": "sta.connect"
+}
+```
+
+### sta.disconnect
+
+Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it).
+
+The networks the SDK did not add stay in the daemon; DISCONNECT keeps wpa_supplicant from reconnecting until a network is selected again (sta.connect). A station that is neither connected nor trying to connect (wpa_state DISCONNECTED, INACTIVE or INTERFACE_DISABLED) with no network of the SDK left: changed false and nothing sent. The SDK never starts, configures or saves the daemon; with no daemon on the control socket CTRL_DIR/IFNAME the op answers unavailable (nothing sent).
+
+| | |
+|:---|:---|
+| Safety | disruptive |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `sta_disconnect` |
+| Python | `Interface(ifname).sta.disconnect(*, ctrl_dir='/run/wpa_supplicant', dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().sta.disconnect(ifname, *, ctrl_dir='/run/wpa_supplicant', dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_sta_disconnect`; options: dry_run, allow, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Transport | wpa_ctrl `{"paths": ["CTRL_DIR/IFNAME"], "requests": ["STATUS", "LIST_NETWORKS", "GET_NETWORK", "DISCONNECT", "REMOVE_NETWORK"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ctrl_dir` | no | `{"$ref": "#/components/schemas/CtrlDir", "default": "/run/wpa_supplicant"}` | - |
+
+Result `station`: [StaStatus](#stastatus)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"bssid": {"type": ["string", "null"]}, "network_id": {"type": ["integer", "null"]}, "ours": {"type": "boolean"}, "ssid": {"type": ["string", "null"]}, "wpa_state": {"type": "string"}}, "required": ["wpa_state", "ssid", "bssid", "network_id", "ours"], "type": "object"}`
+
+Example: leave the network sta.connect joined
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.disconnect`, args `{"ifname": "wlan0"}`, allow `disruptive`.
+
+CLI: `python -m rtl8814au sta.disconnect --allow disruptive --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "bssid": null,
+  "freq": null,
+  "group_cipher": null,
+  "ifname": "wlan0",
+  "ip_address": null,
+  "key_mgmt": null,
+  "network_id": null,
+  "ours": false,
+  "pairwise_cipher": null,
+  "ssid": null,
+  "wpa_state": "DISCONNECTED"
+}
+```
+
 ## Schemas
 
 ### AdapterIdentity
@@ -3602,6 +3939,121 @@ Refused, nothing sent; the error envelope (abridged):
     "ts_ns",
     "delta_ns",
     "frame"
+  ],
+  "type": "object"
+}
+```
+
+### ApClient
+
+```json
+{
+  "additionalProperties": false,
+  "description": "One associated client as hostapd lists it (STA-FIRST, STA-NEXT); null where the daemon reports nothing",
+  "properties": {
+    "aid": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "connected_s": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "flags": {
+      "description": "hostapd's station flags, as it names them: AUTH, ASSOC, AUTHORIZED, WMM, HT, VHT, MFP, ...",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "inactive_ms": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "mac": {
+      "type": "string"
+    },
+    "signal_dbm": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "mac",
+    "flags",
+    "aid",
+    "signal_dbm",
+    "inactive_ms",
+    "connected_s"
+  ],
+  "type": "object"
+}
+```
+
+### ApStatus
+
+```json
+{
+  "additionalProperties": false,
+  "description": "An access point as hostapd reports it (STATUS, its first BSS) with its associated clients; null where the daemon reports nothing",
+  "properties": {
+    "bssid": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "channel": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "clients": {
+      "items": {
+        "$ref": "#/components/schemas/ApClient"
+      },
+      "type": "array"
+    },
+    "freq": {
+      "description": "MHz",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "ifname": {
+      "$ref": "#/components/schemas/Ifname"
+    },
+    "ssid": {
+      "description": "the SSID's bytes as UTF-8 text",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "state": {
+      "description": "hostapd's interface state: ENABLED (running), DISABLED, COUNTRY_UPDATE, ACS, HT_SCAN, DFS, UNINITIALIZED, ...",
+      "pattern": "^[A-Z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ifname",
+    "state",
+    "ssid",
+    "bssid",
+    "freq",
+    "channel",
+    "clients"
   ],
   "type": "object"
 }
@@ -3816,6 +4268,16 @@ Refused, nothing sent; the error envelope (abridged):
     }
   ],
   "description": "BssStatus as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
+}
+```
+
+### Bssid
+
+```json
+{
+  "description": "a BSS's MAC address, colon hex",
+  "pattern": "^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$",
+  "type": "string"
 }
 ```
 
@@ -4308,6 +4770,16 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### CtrlDir
+
+```json
+{
+  "description": "An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds",
+  "pattern": "^/[!-~]{0,80}$",
+  "type": "string"
+}
+```
+
 ### DfsRegion
 
 ```json
@@ -4534,7 +5006,8 @@ Refused, nothing sent; the error envelope (abridged):
             "timeout",
             "drift",
             "kernel",
-            "wrong_state"
+            "wrong_state",
+            "unavailable"
           ]
         },
         "errno": {
@@ -5597,6 +6070,16 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### Passphrase
+
+```json
+{
+  "description": "printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security",
+  "pattern": "^[ -~]{1,128}$",
+  "type": "string"
+}
+```
+
 ### PowerSave
 
 ```json
@@ -6250,6 +6733,110 @@ Refused, nothing sent; the error envelope (abridged):
     "heard",
     "count",
     "first_ts_ns"
+  ],
+  "type": "object"
+}
+```
+
+### StaSecurity
+
+```json
+{
+  "description": "open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional",
+  "enum": [
+    "open",
+    "wpa2-psk",
+    "sae",
+    "wpa2-psk+sae"
+  ],
+  "x-policy": "the security setups sta.connect builds a wpa_supplicant network for"
+}
+```
+
+### StaStatus
+
+```json
+{
+  "additionalProperties": false,
+  "description": "A station as wpa_supplicant reports it (STATUS); null where the daemon reports nothing",
+  "properties": {
+    "bssid": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "freq": {
+      "description": "MHz",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "group_cipher": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ifname": {
+      "$ref": "#/components/schemas/Ifname"
+    },
+    "ip_address": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "key_mgmt": {
+      "description": "as the daemon names it: NONE, WPA2-PSK, SAE, ...",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "network_id": {
+      "description": "the daemon's id of the network in use",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "ours": {
+      "description": "the network in use is one sta.connect added (its id_str is rtl8814au)",
+      "type": "boolean"
+    },
+    "pairwise_cipher": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ssid": {
+      "description": "the SSID's bytes as UTF-8 text",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "wpa_state": {
+      "description": "wpa_supplicant's state word: DISCONNECTED, INTERFACE_DISABLED, INACTIVE, SCANNING, AUTHENTICATING, ASSOCIATING, ASSOCIATED, 4WAY_HANDSHAKE, GROUP_HANDSHAKE, COMPLETED (connected)",
+      "pattern": "^[A-Z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ifname",
+    "wpa_state",
+    "bssid",
+    "ssid",
+    "freq",
+    "network_id",
+    "ours",
+    "key_mgmt",
+    "pairwise_cipher",
+    "group_cipher",
+    "ip_address"
   ],
   "type": "object"
 }

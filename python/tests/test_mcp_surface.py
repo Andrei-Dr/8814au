@@ -383,6 +383,10 @@ INTENTS = {
     'iface.set_power_save': 'turn power save off on this interface',
     'iface.set_mac': 'change the MAC address of this interface',
     'scan.run': 'scan for nearby access points now',
+    'sta.status': 'what is the wpa_state of the station, its bssid and ssid',
+    'ap.status': 'which clients are associated to the access point hostapd runs',
+    'sta.connect': 'join the wifi network example-net with its wpa2 passphrase',
+    'sta.disconnect': 'disconnect the station from its wifi network',
 }
 
 
