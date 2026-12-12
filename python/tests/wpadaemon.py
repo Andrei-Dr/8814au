@@ -59,9 +59,14 @@ class Daemon(object):
                 pass
 
     def event(self, text, level=2):
-        """Send the unsolicited event TEXT to every attached client."""
+        """Send the unsolicited event TEXT to every attached client. A client whose socket is gone (it
+        re-established the connection on a new socket) is no longer a monitor, as the daemon drops a
+        monitor whose send fails."""
         for addr in list(self.monitors):
-            self.sock.sendto(('<%d>%s' % (level, text)).encode('utf-8'), addr)
+            try:
+                self.sock.sendto(('<%d>%s' % (level, text)).encode('utf-8'), addr)
+            except OSError:
+                self.monitors.remove(addr)
 
     def close(self):
         self._stop = True

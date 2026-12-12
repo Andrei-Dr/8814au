@@ -301,11 +301,22 @@ class FakeSock(object):
 
 
 class FakeConn(_wpactrl.Conn):
-    """The SDK's client over MODEL (None: no daemon listens at PATH)."""
+    """The SDK's client over MODEL (None: no daemon listens at PATH). The socket primitives are the model's:
+    _open builds a fresh FakeSock (a reconnect starts from an empty queue, as the real one does)."""
 
     def __init__(self, path, missing_hint, model, log, writes=None):
         self.path, self.attached, self.events, self.local_dir = path, False, [], None
+        self.stale = False
         self.sock = None
+        self.model, self.log, self.writes = model, log, writes
         if model is None:
             raise self._connect_error(OSError(errno.ENOENT, 'No such file or directory'), missing_hint)
-        self.sock = FakeSock(model, log, writes)
+        self._open()
+
+    def _open(self):
+        self.sock = FakeSock(self.model, self.log, self.writes)
+
+    def _discard(self):
+        if self.sock is not None:
+            self.sock.close()
+            self.sock = None
