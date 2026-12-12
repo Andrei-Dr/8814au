@@ -35,6 +35,28 @@
 
 #define RTW_PHYDM_HOLD_MAX_LEN	128
 
+/*
+ * The grammar of a write as one anchored POSIX extended regular expression:
+ * everything rtw_phydm_hold_parse takes as syntax and nothing else. The
+ * manifest copies it into api/params.json (tools/api-manifest/facts_params.py
+ * reads it from here) and the SDK checks a value against it before writing;
+ * tools/phydm-hold-test holds it against this parser on every string of
+ * corpus.h. It is syntax only: a subsystem named twice, a write of more than
+ * RTW_PHYDM_HOLD_MAX_LEN bytes, and `none` beside items stay this parser's,
+ * refused all-or-nothing, and the test names the writes its answer and a
+ * regex's part company on. The value shapes come from the tables above: two
+ * hex digits a byte, `:` between the two of edcca, the word `hold` for the
+ * two without a value, and the width of the register field in the leading
+ * digit of igi (7 bits) and of cfo (6).
+ */
+#define RTW_PHYDM_HOLD_PATTERN \
+	"^(none|" \
+	"(edcca=([0-9a-fA-F]{2}:[0-9a-fA-F]{2}|auto)|igi=([0-7][0-9a-fA-F]|auto)|" \
+	"cckpd=([0-9a-fA-F]{2}|auto)|cfo=([0-3][0-9a-fA-F]|auto)|dtp=(hold|auto)|ra=(hold|auto))" \
+	"(," \
+	"(edcca=([0-9a-fA-F]{2}:[0-9a-fA-F]{2}|auto)|igi=([0-7][0-9a-fA-F]|auto)|" \
+	"cckpd=([0-9a-fA-F]{2}|auto)|cfo=([0-3][0-9a-fA-F]|auto)|dtp=(hold|auto)|ra=(hold|auto)))*)$"
+
 enum rtw_phydm_hold_id {
 	RTW_PHYDM_HOLD_EDCCA,	/* the energy detection thresholds, L2H and H2L */
 	RTW_PHYDM_HOLD_IGI,	/* the initial gain */

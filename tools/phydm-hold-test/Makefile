@@ -10,7 +10,9 @@
 #   make check          the refused writes, the allowed ones, the merge and the
 #                       release, every value of every subsystem, random writes
 #                       against a second reading of the grammar, the printed
-#                       line written back; ASan and UBSan
+#                       line written back, and the whole corpus against the
+#                       grammar define RTW_PHYDM_HOLD_PATTERN (the regex the
+#                       API manifest carries); ASan and UBSan
 #   make mutants        change each rule in a scratch copy of the header in
 #                       turn; every such copy must fail
 #
@@ -27,7 +29,7 @@ OUT := phydm_hold_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c $(INC)/rtw_phydm_hold.h
+$(OUT): main.c corpus.h $(INC)/rtw_phydm_hold.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 mutants:

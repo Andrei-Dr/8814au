@@ -79,6 +79,29 @@ mutant "hold is taken for a subsystem that has a value" \
 mutant "none is not read: it is a name without a value" \
 	's/\tif \(rtw_phydm_hold_is\(s, len, "none"\)\) \{/\tif (0) {/'
 
+# the grammar define: a loosened value shape must put the drift test in conflict
+# with the parser it is held against
+mutant "the manifest grammar lets the gain take a whole byte" \
+	's/\[0-7\]\[0-9a-fA-F\]/[0-9a-fA-F][0-9a-fA-F]/g'
+mutant "the manifest grammar lets the crystal cap take a whole byte" \
+	's/\[0-3\]\[0-9a-fA-F\]/[0-9a-fA-F][0-9a-fA-F]/g'
+mutant "the manifest grammar lets dynamic TX power take a value" \
+	's/dtp=\(hold\|auto\)/dtp=(hold|auto|[0-9a-fA-F]{2})/g'
+mutant "the manifest grammar lets the rate mask take a value" \
+	's/ra=\(hold\|auto\)/ra=(hold|auto|[0-9a-fA-F]{2})/g'
+mutant "the manifest grammar reads edcca as one byte" \
+	's/\[0-9a-fA-F\]\{2\}:\[0-9a-fA-F\]\{2\}/[0-9a-fA-F]{2}/g'
+mutant "the manifest grammar drops the release word" \
+	's/\|auto\)//g'
+mutant "the manifest grammar drops the release of the gain only" \
+	's/igi=\(\[0-7\]\[0-9a-fA-F\]\|auto\)/igi=([0-7][0-9a-fA-F])/g'
+mutant "the manifest grammar reads any letter as a hex digit" \
+	's/\[0-9a-fA-F\]/[0-9a-zA-Z]/g'
+mutant "the manifest grammar is not anchored at the end" \
+	's/\)\$"/\)"/'
+mutant "the manifest grammar is not anchored at the start" \
+	's/"\^\(none/"(none/'
+
 # the ranges: the width of each register field
 mutant "a value one above the register field is taken" \
 	's/if \(hi \* 16 \+ lo > rtw_phydm_hold_max\(id\)\)/if (hi * 16 + lo > rtw_phydm_hold_max(id) + 1)/'
