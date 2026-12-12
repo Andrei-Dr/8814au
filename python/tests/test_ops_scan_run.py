@@ -43,9 +43,10 @@ def linked(ms, last):
 
 class Clock(object):
     """time.monotonic on a clock the test holds, advanced COST_S by every nl80211 call of the transport (the
-    pattern of test_ops_reg.Clock): the op's own clock, so the fresh cases do not depend on the box's load."""
+    pattern of test_ops_reg.Clock) and WAIT_S by the wait for the scan's end event: the op's own clock, so the
+    fresh cases do not depend on the box's load."""
 
-    def __init__(self, monkeypatch, transport, cost_s):
+    def __init__(self, monkeypatch, transport, cost_s, wait_s=0.0):
         self.now = 1000.0
         real = transport.nl80211
 
@@ -53,8 +54,22 @@ class Clock(object):
             self.now += cost_s
             return real(*a, **kw)
 
+        real_events = transport.scan_events
+
+        def scan_events(ifindex):
+            sub = real_events(ifindex)
+            real_wait = sub.wait
+
+            def wait(deadline):
+                self.now += wait_s
+                return real_wait(deadline)
+
+            sub.wait = wait
+            return sub
+
         monkeypatch.setattr(time, 'monotonic', lambda: self.now)
         monkeypatch.setattr(transport, 'nl80211', timed)
+        monkeypatch.setattr(transport, 'scan_events', scan_events)
 
 
 def station(bsses=(FRESH,), outcome='done', w=None):
@@ -186,6 +201,21 @@ def test_a_declined_scan_while_linked_still_warns(monkeypatch):
         ('aa', 5, 'associated', True), ('0c', 501, None, False)]
     assert any('heard nothing new' in w for w in env['warnings']), \
         'the linked BSS alone silenced the refusal detector: %r' % env['warnings']
+
+
+def test_an_entry_heard_before_the_trigger_was_sent_is_not_fresh(monkeypatch):
+    # the kernel computes seen_ms_ago when the GET_SCAN dump runs: if the freshness window is measured to the end
+    # of the dump, the dump's own time widens it back over the trigger and credits a frame heard before
+    # TRIGGER_SCAN left the stack. On this clock: the trigger call costs 250 ms (it is sent at +250), the scan
+    # runs 500 ms (it ends at +750) and the dump costs 250 ms (it is read at +1000). An entry last heard 800 ms
+    # before the dump was read was heard at +200: before the trigger was sent, so not this scan's
+    t = fake.FakeTransport(station(bsses=(heard(800, 0x0F),)))
+    Clock(monkeypatch, t, 0.250, wait_s=0.500)
+    env = ops.Caller(M, ops.REGISTRY, t).call(OP, {'ifname': 'wlan0'}, allow=['transmit'])
+    r = valid(env)
+    assert r['elapsed_ms'] == 500  # the scan itself: from the trigger sent to its end event, not the dump's time
+    assert r['bsses'][0]['fresh'] is False
+    assert any('heard nothing new' in w for w in env['warnings']), env['warnings']
 
 
 def test_entries_without_a_seen_time_are_not_fresh_and_warn(monkeypatch):
