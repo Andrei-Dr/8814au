@@ -7,7 +7,12 @@ changes the module's variable: a parameter the driver copies into its
 registry at load (loadparam()) and never reads again keeps doing what it did.
 The manifest (api/params.json) says which ones it reads after load (`live`),
 and only a module built from that manifest (its rtw_api equal to this
-SDK's) can be held to it.
+SDK's) can be held to it. A string parameter whose manifest declares a grammar
+(`pattern`, `max_len`) has its value checked against it here, before anything
+reaches sysfs: the same words the driver's own parser is tested with. The
+driver stays the authority for what a regex cannot say (a name twice, `none`
+between items): a write that fits the grammar and the cap and the parser still
+refuses comes back from the kernel as a refused write, as any other.
 """
 import difflib
 import re
@@ -40,6 +45,26 @@ def _text(module, p, value):
         if not isinstance(value, str) or '\n' in value or '\0' in value:
             raise Rtl8814auError('invalid_argument', '%s takes one line of text; nothing was written' % p['name'],
                                  hint='give it as a JSON string without a newline')
+        pattern = p.get('pattern')
+        if pattern is not None:
+            cap = p.get('max_len')
+            grammar = 'the grammar of %s: %s%s' % (p['name'], pattern,
+                                                   '' if cap is None else '; at most %d bytes' % cap)
+            if cap is not None and len(value) > cap:
+                # the parser's own order: the length before the syntax, so the error names what the
+                # driver refuses first
+                raise Rtl8814auError('invalid_argument',
+                                     '%s: %d bytes is more than the %d the driver reads; nothing was written'
+                                     % (p['name'], len(value), cap), hint=grammar)
+            if re.fullmatch(pattern, value) is None:
+                # the first comma part that does not fit on its own, when there is one: the grammar is
+                # anchored, so a part failing alone is where the value stops fitting
+                part = next((x for x in value.split(',') if re.fullmatch(pattern, x) is None), None)
+                raise Rtl8814auError('invalid_argument',
+                                     '%s: %r does not fit the grammar of %s%s; nothing was written'
+                                     % (p['name'], value, p['name'],
+                                        '' if part is None else ': %r is the first part that does not' % part),
+                                     hint=grammar)
         return value
     raise Rtl8814auError('unavailable', '%s is a %s parameter, which params.set does not write; nothing was written'
                          % (p['name'], kind), hint=_load_time_hint(module, p['name'], value))
