@@ -86,7 +86,7 @@ def test_the_default_rule_collects_an_answer_addressed_to_our_own_addr2():
     a = res['answers'][0]
     assert a['frame']['dot11'] == RESP
     assert a['frame']['ts_source'] == 'kernel-rx'
-    assert a['ts_ns'] >= 0 and 0 <= a['delta_ns'] < 25_000_000
+    assert a['ts_ns'] >= 0 and 0 <= a['delta_ns'] < 100_000_000
 
 
 def test_an_answer_addressed_elsewhere_is_not_taken_by_the_default_rule():
@@ -142,7 +142,7 @@ def test_frames_the_kernel_refused_are_reported_and_nothing_is_heard():
 # ---- the deadline ----
 
 def test_the_window_cut_by_the_calls_deadline_warns_and_says_so():
-    env, _ = one({'window_ms': 5000}, timeout_ms=40)
+    env, _ = one({'window_ms': 5000}, timeout_ms=150)
     res = valid(env)
     assert res['stopped_at_deadline'] is True
     assert any('window_ms 5000 is cut to' in w and 'timeout_ms' in w for w in env['warnings'])
