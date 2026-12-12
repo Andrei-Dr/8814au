@@ -28,7 +28,7 @@ TYPE_MGMT, TYPE_CTRL = 0, 1                               # linux/include/linux/
 SUBTYPE_ACTION, SUBTYPE_ACTION_NO_ACK = 0x0D, 0x0C        # linux/include/linux/ieee80211.h IEEE80211_STYPE_*
 HDR_LEN_3 = 24                                            # fc, duration, three addresses
 HDR_LEN_4 = 30                                            # and a fourth address (both ToDS and FromDS set)
-# the body of an action frame (IEEE Std 802.11-2020 9.4.1.11): category, action, then the dialog token
+# the body of an action frame (IEEE Std 802.11-2020, the Action field format): category, action, then the dialog token
 DIALOG_TOKEN_OFS = 2
 
 RULE_KEYS = ('addr1', 'addr2', 'addr3', 'type', 'subtype', 'seq', 'dialog_token')
