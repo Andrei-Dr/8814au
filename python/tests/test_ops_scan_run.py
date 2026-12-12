@@ -3,8 +3,8 @@
 """scan.run over the fake kernel: the scan multicast group joined before TRIGGER_SCAN, the wait for the
 interface's end event within the call's timeout, then the GET_SCAN dump. fresh marks an entry heard during THIS
 scan: the driver reports only the entries heard since its previous report when a scan ends, so seen_ms_ago is the
-real age of what the adapter heard, and an entry older than the scan window from the trigger to the dump is not
-this scan's; a scan that ends with no fresh entry carries a warning that it heard nothing new. Refusals before
+real age of what the adapter heard, and an entry older than the scan window (the trigger sent to its end event)
+is not this scan's; a scan that ends with no fresh entry carries a warning that it heard nothing new. Refusals before
 anything is sent: the monitor vif, a monitor interface, a down one, and arguments the live wiphy does not take."""
 import time
 
@@ -29,16 +29,25 @@ def heard(ms, last):
     return e
 
 
-# the golden fresh table, on a clock where the trigger and the dump put the elapsed between them at exactly 500 ms:
-# A (80) and B (500, equal counts) are fresh, C (501) and D (9000) are not, E (no seen time) is judged none
+# the golden fresh table, on a clock where the scan runs exactly 500 ms from the trigger sent to its end event
+# (the trigger call and the dump cost 250 ms each): A (80) and B (500, equal counts) are fresh, C (501) and
+# D (9000) are not, E (no seen time) is judged none
 A, B, C, D, E = heard(80, 0x0A), heard(500, 0x0B), heard(501, 0x0C), heard(9000, 0x0D), heard(None, 0x0E)
+
+
+def linked(ms, last):
+    """An entry the kernel marks with NL80211_BSS_STATUS: only the BSS the interface itself is linked to carries
+    one. The driver re-reports that entry with a now-stamp at every scan end, so it reads fresh whatever the scan
+    heard."""
+    return dict(heard(ms, last), NL80211_BSS_STATUS=1)
 
 
 class Clock(object):
     """time.monotonic on a clock the test holds, advanced COST_S by every nl80211 call of the transport (the
-    pattern of test_ops_reg.Clock): the op's own clock, so the fresh cases do not depend on the box's load."""
+    pattern of test_ops_reg.Clock) and WAIT_S by the wait for the scan's end event: the op's own clock, so the
+    fresh cases do not depend on the box's load."""
 
-    def __init__(self, monkeypatch, transport, cost_s):
+    def __init__(self, monkeypatch, transport, cost_s, wait_s=0.0):
         self.now = 1000.0
         real = transport.nl80211
 
@@ -46,8 +55,22 @@ class Clock(object):
             self.now += cost_s
             return real(*a, **kw)
 
+        real_events = transport.scan_events
+
+        def scan_events(ifindex):
+            sub = real_events(ifindex)
+            real_wait = sub.wait
+
+            def wait(deadline):
+                self.now += wait_s
+                return real_wait(deadline)
+
+            sub.wait = wait
+            return sub
+
         monkeypatch.setattr(time, 'monotonic', lambda: self.now)
         monkeypatch.setattr(transport, 'nl80211', timed)
+        monkeypatch.setattr(transport, 'scan_events', scan_events)
 
 
 def station(bsses=(FRESH,), outcome='done', w=None):
@@ -62,10 +85,10 @@ def run(args, w=None, **kw):
 
 
 def run_clocked(monkeypatch, bsses, args=None):
-    """scan.run whose transport advances the test's clock 250 ms per nl80211 call: the trigger and the dump put
-    the elapsed from one to the other at exactly 500 ms."""
+    """scan.run over the test's clock: every nl80211 call costs 250 ms and the wait for the scan-end event costs
+    500 ms, so the window from the trigger sent to the scan's end event is exactly 500 ms."""
     t = fake.FakeTransport(station(bsses=bsses))
-    clock = Clock(monkeypatch, t, 0.250)
+    clock = Clock(monkeypatch, t, 0.250, wait_s=0.500)
     env = ops.Caller(M, ops.REGISTRY, t).call(OP, dict({'ifname': 'wlan0'}, **(args or {})), allow=['transmit'])
     return env, t, clock
 
@@ -167,6 +190,33 @@ def test_one_entry_this_scan_heard_is_enough_to_stay_quiet(monkeypatch):
     env, t, _ = run_clocked(monkeypatch, (C, A))
     valid(env)
     assert env['warnings'] == []
+
+
+def test_a_declined_scan_while_linked_still_warns(monkeypatch):
+    # the catalog: a scan the driver declines (traffic, a link in progress, another scan) reports nothing new
+    # nearby. Associated, the driver declined this one and re-reported only the linked BSS with a now-stamp: the
+    # linked BSS reads fresh (documented) and must not silence the refusal detector
+    env, t, _ = run_clocked(monkeypatch, (linked(5, 0xAA), C))
+    r = valid(env)
+    assert [(b['bssid'][-2:], b['seen_ms_ago'], b['status'], b['fresh']) for b in r['bsses']] == [
+        ('aa', 5, 'associated', True), ('0c', 501, None, False)]
+    assert any('heard nothing new' in w for w in env['warnings']), \
+        'the linked BSS alone silenced the refusal detector: %r' % env['warnings']
+
+
+def test_an_entry_heard_before_the_trigger_was_sent_is_not_fresh(monkeypatch):
+    # the kernel computes seen_ms_ago when the GET_SCAN dump runs: if the freshness window is measured to the end
+    # of the dump, the dump's own time widens it back over the trigger and credits a frame heard before
+    # TRIGGER_SCAN left the stack. On this clock: the trigger call costs 250 ms (it is sent at +250), the scan
+    # runs 500 ms (it ends at +750) and the dump costs 250 ms (it is read at +1000). An entry last heard 800 ms
+    # before the dump was read was heard at +200: before the trigger was sent, so not this scan's
+    t = fake.FakeTransport(station(bsses=(heard(800, 0x0F),)))
+    Clock(monkeypatch, t, 0.250, wait_s=0.500)
+    env = ops.Caller(M, ops.REGISTRY, t).call(OP, {'ifname': 'wlan0'}, allow=['transmit'])
+    r = valid(env)
+    assert r['elapsed_ms'] == 500  # the scan itself: from the trigger sent to its end event, not the dump's time
+    assert r['bsses'][0]['fresh'] is False
+    assert any('heard nothing new' in w for w in env['warnings']), env['warnings']
 
 
 def test_entries_without_a_seen_time_are_not_fresh_and_warn(monkeypatch):
