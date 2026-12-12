@@ -307,6 +307,18 @@ def test_a_buffer_of_exactly_the_mtu_is_sent():
     assert valid(inj(c, {'ifname': 'wlan0', 'frames': [frame]}))['sent'] == 1
 
 
+def test_a_refusal_within_the_device_maximum_still_suggests_raising_the_mtu():
+    # the device allows more than the current MTU: raising it is a fix the device can follow, so the hint
+    # keeps the command naming the longest buffer, as before the device maximum was read
+    c, t = caller(mtu_world(1500, 2304))
+    frame = PROBE + 'ab' * (1500 - len(PROBE) // 2 - 7)      # 8 bytes of radiotap + frame = MTU + 1
+    env = inj(c, {'ifname': 'wlan0', 'frames': [frame]})
+    fail(env)
+    assert 'ip link set wlan0 mtu 1501' in env['error']['hint'], env['error']['hint']
+    assert 'not reported' not in env['error']['hint'], env['error']['hint']
+    assert t.sent == []
+
+
 def test_the_largest_frame_of_the_plan_decides_and_the_dry_run_refuses_too():
     c, t = caller(mtu_world(1500))
     big = PROBE + 'ab' * 1500
