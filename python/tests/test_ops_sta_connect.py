@@ -420,3 +420,10 @@ def test_a_failure_before_select_network_enables_nothing():
 def test_the_description_says_a_failed_connect_leaves_the_networks_enabled_as_it_found_them():
     text = M.methods[OP]['description']
     assert 'enabled as it found them' in text and 'restored' in text and 'restore_failed' in text
+
+
+def test_every_control_request_a_restoring_failure_sends_is_in_the_catalog():
+    w, d = _refused_world()
+    env, t, _ = run(psk(), w)
+    wpa = [x for x in M.methods[OP]['x-transport'] if x['kind'] == 'wpa_ctrl'][0]
+    assert set(c.split(' ')[0] for c in t.ctrl_sent) - set(wpa['requests']) == set(), t.ctrl_sent
