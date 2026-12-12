@@ -45,8 +45,8 @@
       "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
-      "version": "01ebc83886607b18"
+      "updated_at": "2026-12-12T05:35:02Z",
+      "version": "202cd6b65b469a90"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -89,12 +89,16 @@
       "version": "8363c2c10525600b"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
-      "version": "2baa0bec0292e468"
+      "updated_at": "2026-12-12T05:35:02Z",
+      "version": "1a531cebf555ac06"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-12T05:09:44Z",
       "version": "4e57c0ed0810a64b"
+    },
+    "references/op-events.md": {
+      "updated_at": "2026-12-12T05:02:03Z",
+      "version": "b734d043c1bcd570"
     },
     "references/op-iface.add_monitor.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -164,9 +168,9 @@
       "updated_at": "2026-12-11T05:04:02Z",
       "version": "8d2212a82c0efac0"
     },
-    "references/op-ops.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
-      "version": "e2d8d71dd1f96e7b"
+    "references/op-ops.list.md": {
+      "updated_at": "2026-12-12T05:35:02Z",
+      "version": "6ef737a2855eef1d"
     },
     "references/op-params.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -209,8 +213,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
-      "version": "e5bbb7875fc27122"
+      "updated_at": "2026-12-12T05:35:02Z",
+      "version": "5f6291bf914c7114"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T05:24:42Z",
@@ -340,6 +344,22 @@
       "updated_at": "2026-12-12T01:54:06Z",
       "version": "53c66642350d7228"
     },
+    "references/schema-Event.md": {
+      "updated_at": "2026-12-12T04:58:50Z",
+      "version": "b8775d7f69c4fac0"
+    },
+    "references/schema-EventData.md": {
+      "updated_at": "2026-12-12T04:58:50Z",
+      "version": "9ea8b0decd553cc5"
+    },
+    "references/schema-EventKind.md": {
+      "updated_at": "2026-12-12T05:02:03Z",
+      "version": "07e6b1848ab91254"
+    },
+    "references/schema-EventWatch.md": {
+      "updated_at": "2026-12-12T04:58:50Z",
+      "version": "2fc5b6c65b6414f2"
+    },
     "references/schema-Exchange.md": {
       "updated_at": "2026-12-12T00:52:30Z",
       "version": "c0e36b349300b2fc"
@@ -399,6 +419,14 @@
     "references/schema-Injection.md": {
       "updated_at": "2026-12-12T01:57:39Z",
       "version": "17fda94aa60d5b00"
+    },
+    "references/schema-KeyType.md": {
+      "updated_at": "2026-12-12T05:35:02Z",
+      "version": "745e8095eb4c6e5c"
+    },
+    "references/schema-KeyTypeResult.md": {
+      "updated_at": "2026-12-12T05:35:02Z",
+      "version": "5d03658c7ca12f9e"
     },
     "references/schema-LinkState.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -542,5 +570,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "661089213c5a00e0"
+  "version": "dfa11e780f4b1e56"
 }

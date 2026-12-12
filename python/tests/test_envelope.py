@@ -181,6 +181,7 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
             ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
             ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
             ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
+            ('events.watch', {'adapter': 'wlan0', 'duration_ms': 50}, F.world()),
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
             ('sta.connect', CONNECT, F.world()),
@@ -194,7 +195,8 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
             kinds = set(d['kind'] for d in decl)
             # a multicast subscription is no command: an entry's requests name it
             cmds = set(d['cmd'] for d in decl if d.get('cmd')) | set(
-                g for d in decl for r in d.get('requests', []) for g in ('scan multicast group',) if g in r)
+                g for d in decl for r in d.get('requests', [])
+                for g in ('scan multicast group', 'mlme multicast group') if g in r)
             for kind, detail in t.calls:
                 if detail in CALL_PATH:
                     continue  # read by the call path for every op (x-envelope says so), not by the op

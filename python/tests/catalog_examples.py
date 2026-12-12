@@ -34,6 +34,7 @@ import fake  # noqa: E402
 import wpamodel  # noqa: E402
 import rtl8814au  # noqa: E402,F401  (registers the ops)
 from rtl8814au import ops  # noqa: E402
+from rtl8814au import _nl80211  # noqa: E402  (tlv: the example's mlme datagram is built as the kernel sends it)
 from rtl8814au._capture import _impl as capture_impl  # noqa: E402
 from rtl8814au.manifest import load  # noqa: E402
 
@@ -139,6 +140,21 @@ def down(w):
 def hears(w):
     w['self_rx'] = True
     return w
+
+
+def watched(w):
+    """W whose next mlme subscription answers one disconnect of the adapter at time 0 (owed: events_watch, modeled:
+    no mlme datagram was ever recorded). The answer is deterministic: the fake clock reads the event at the moment
+    the watch opens, so t_ms and elapsed_ms are 0 on every host."""
+    a = lambda n: M.value('nl80211_attrs', n)
+    i = w['ifaces'][IF]
+    attrs = (_nl80211.tlv(a('NL80211_ATTR_WIPHY'), struct.pack('=I', i['wiphy']))
+             + _nl80211.tlv(a('NL80211_ATTR_IFINDEX'), struct.pack('=I', i['ifindex']))
+             + _nl80211.tlv(a('NL80211_ATTR_DISCONNECTED_BY_AP'), b''))
+    body = struct.pack('=BBxx', M.value('nl80211_commands', 'NL80211_CMD_DISCONNECT'), 1) + attrs
+    # 0x1c: nl80211's generic netlink family id on the hosts the fake stands for (the kernel assigns it at boot)
+    datagram = struct.pack('=IHHII', 16 + len(body), 0x1c, 0, 0, 0) + body
+    return fake.with_events(w, [(0, datagram)])
 
 
 def this_module(w):
@@ -334,6 +350,10 @@ def recipes():
          ('disruptive',), 'invalid_argument'),
         ('sta.disconnect', 'leave the network sta.connect joined', associated(lone()), {'ifname': IF},
          ('disruptive',), OK),
+        ('events.watch', 'a disconnect of the station, as the kernel reported it', watched(lone()),
+         {'adapter': IF, 'duration_ms': 5000, 'max_events': 1}, (), OK),
+        ('events.watch', 'the same kind named twice', lone(),
+         {'adapter': IF, 'duration_ms': 5000, 'kinds': ['roam', 'roam']}, (), 'invalid_argument'),
     ]
     if ch['disabled'] is not None:
         at = [r[1] for r in out].index('a width wider than the band offers') + 1

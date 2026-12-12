@@ -10,6 +10,7 @@ None. The kernel's errors are TransportError with the errno and the extack
 message. LinuxTransport (transport_linux.py) is the real one; the tests use
 a fake of the same shape.
 """
+import time
 
 
 class TransportError(Exception):
@@ -61,6 +62,16 @@ class Transport(object):
         """A subscription to nl80211's scan multicast group for interface IFINDEX, open before the trigger is sent:
         .wait(deadline) answers 'done', 'aborted' or None (the deadline, a time.monotonic() value, passed first);
         .close() leaves the group."""
+        raise NotImplementedError
+
+    def nl80211_events(self, groups, clock=time.monotonic_ns):
+        """A subscription to nl80211's multicast groups named GROUPS (names of the bound family's groups; the ids
+        the kernel assigns at boot), one socket joined to every one of them. .next(deadline_ns) answers the whole
+        list of raw messages of the next datagram, the string 'overrun' (an ENOBUFS: an unknown number of events
+        was lost, the subscription keeps reading), or None when the deadline passed first; deadline_ns and
+        .clock() are nanoseconds of the injected CLOCK (time.monotonic_ns by default), which .clock() reads;
+        .close() leaves the groups. A group name this nl80211 does not have is unsupported and nothing is joined.
+        The messages are raw: _nl80211.event_of decodes one."""
         raise NotImplementedError
 
     # rtnetlink
