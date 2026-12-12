@@ -41,7 +41,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'second_adapter',
           # added in review: a recording keeps no channel's flags, maximum power or DFS state (they name the region
           # the recorder ran in, so the scrubber drops them); the tests that need them use fake.synthetic_channels
-          'channel_regulatory'}
+          'channel_regulatory',
+          # added in review: the ops that drive wpa_supplicant and hostapd (sta.*, ap.status) run over a modeled
+          # control interface (tests/wpamodel.py) until a session with the daemons on the rig is recorded
+          'wpa_ctrl'}
 
 
 def owed():

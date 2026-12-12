@@ -115,6 +115,11 @@
       "id": "channel_regulatory",
       "models": "a channel's flags (disabled, no_ir, radar), maximum power and DFS state (fake.synthetic_channels, made-up values that match no real domain): the recorded wiphy dumps keep only each channel's frequency",
       "record": "nothing: conformance/scrub.py drops a channel's regulatory state from every recording, since it names the region the recorder ran in; the cases that need one stay synthetic"
+    },
+    {
+      "id": "wpa_ctrl",
+      "models": "the replies and events of a wpa_supplicant and a hostapd control interface (tests/wpamodel.py: STATUS, ADD_NETWORK, SET_NETWORK, GET_NETWORK, LIST_NETWORKS, SELECT_NETWORK, REMOVE_NETWORK, DISCONNECT, STA-FIRST, STA-NEXT and the CTRL-EVENT lines), with made-up networks and stations",
+      "record": "a session of the sta.status, sta.connect, sta.disconnect and ap.status conformance cases against the daemons on the rig, their replies and events with SSIDs, addresses and keys scrubbed"
     }
   ]
 }

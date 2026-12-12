@@ -22,6 +22,7 @@ import sys
 import tempfile
 
 import recorded
+import wpamodel
 from rtl8814au._capture import backend as _backend
 from rtl8814au._capture import session as _session
 from rtl8814au.manifest import load
@@ -174,6 +175,9 @@ def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RA
         w['files'][SYS_MODULE + '/parameters/rtw_api'] = rtw_api + '\n'
     if with_vif:
         w['ifaces']['mon0'] = recorded_vif()
+    # the daemons an op drives over their control sockets (owed: wpa_ctrl): a wpa_supplicant and a hostapd on wlan0
+    w['daemons'] = {wpamodel.SUPPLICANT_SOCKET: wpamodel.Supplicant(),
+                    wpamodel.HOSTAPD_SOCKET: wpamodel.Hostapd()}
     if fcsfail_gauges is not None:
         w['ethtool']['names'] += ['mon_fcsfail_if', 'mon_fcsfail_vif']
         w['ethtool']['values'] += list(fcsfail_gauges)
@@ -281,6 +285,7 @@ class FakeTransport(Transport):
         self.w = w if w is not None else world()
         self.sent = []
         self.calls = []  # (kind, detail) of every call, in the catalog's x-transport kinds
+        self.ctrl_sent = []  # every command sent to a daemon's control socket, in order
         self.modeled = set()
         self._recorded_wlan0 = _recorded_iface()
 
@@ -746,6 +751,14 @@ class FakeTransport(Transport):
             values += [int(any(i['fcsfail'] for i in on if not i.get('vif'))),
                        int(any(i['fcsfail'] for i in on if i.get('vif')))]
         return names, values
+
+    # the daemons' control interface: the SDK's own client over a modeled daemon (wpa_ctrl)
+    def ctrl_open(self, path, missing_hint):
+        self.calls.append(('wpa_ctrl', path))
+        model = self.w.get('daemons', {}).get(path)
+        if model is not None:
+            self.model('wpa_ctrl')
+        return wpamodel.FakeConn(path, missing_hint, model, self.ctrl_sent)
 
     # the packet socket: the real capture engine, over a kernel ring on which nothing is heard (packet_ring)
     def sample(self, ifname, max_frames, timeout_ms, payload=False):
