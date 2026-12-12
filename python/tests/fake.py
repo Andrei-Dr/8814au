@@ -20,6 +20,7 @@ import copy
 import errno
 import json
 import os
+import struct
 import sys
 import tempfile
 import time as _time
@@ -288,6 +289,7 @@ class FakeTransport(Transport):
         self.sent = []
         self.calls = []  # (kind, detail) of every call, in the catalog's x-transport kinds
         self.modeled = set()
+        self.streams = []  # (ifname, FakeKernel) of every capture stream the session opened with stream()
         self._recorded_wlan0 = _recorded_iface()
 
     def model(self, owed_id):
@@ -828,7 +830,57 @@ class FakeTransport(Transport):
         res = transport_linux.run_inject(send, poll_out, lambda: clock[0], nap, ifname, list(buffers), count,
                                          interval_ms, deadline - _time.monotonic())
         self.sent.append({'inject': ifname, 'buffers': sent, 'bytes': res['bytes']})
+        self._echo(ifname, list(buffers), res['sent'])
         return res
+
+    def _echo(self, ifname, buffers, accepted):
+        """What a hearing radio hands back: if the world says self_rx, every frame the kernel accepted arrives
+        again, byte for byte, in every stream opened on IFNAME before the send, stamped with the host's clock;
+        then the scripted answers of with_exchange_replies, each delivered behind the host clock at its own
+        offset from the send. Whether a radio hears its own transmission is a property of the radio, so the
+        default world is silent about it, like the recording. The block is retired so the next poll finds it,
+        as the kernel's retire timer would."""
+        replies = self.w.get('exchange_replies', [])
+        echo = bool(self.w.get('self_rx'))
+        if not accepted or not (echo or replies):
+            return
+        now = _time.time_ns()
+        for name, fk in self.streams:
+            if name != ifname:
+                continue
+            if echo:
+                for k in range(accepted):
+                    fk.deliver(bytes(buffers[k % len(buffers)]), sec=now // 10**9, nsec=now % 10**9)
+            for data, off in replies:
+                t = now + off
+                fk.deliver(_RX_HEADER + bytes(data), sec=t // 10**9, nsec=t % 10**9)
+            fk.tick()
+
+    # the packet socket: an open capture the caller reads, over a fake kernel that echoes what is injected
+    def stream(self, ifname, store='full'):
+        """An open capture over the same fake kernel monitor.sample and monitor.capture use, with one
+        difference: this one hears. Everything injected on the same interface after the stream opens is echoed
+        into it (self-RX, the same bytes with the host clock stamped on them), and so is every scripted answer
+        of with_exchange_replies. Empty waits cost real time here: an op's window runs on the host's clock
+        and this ring must not outpace it."""
+        self.calls.append(('packet', ifname))
+        self.model('packet_ring')
+        self._engine_checks(ifname)
+        fk = FakeKernel()
+        real_poll = fk._poll
+
+        def paced_poll(timeout_ms):
+            ready = real_poll(timeout_ms)
+            if ready == 0:
+                _time.sleep(timeout_ms / 1000.0)      # an empty slice waits on the real clock, as the kernel's does
+            return ready
+
+        fk._poll = paced_poll
+        cap = _session._open(fk, store, block_bytes=_session._CAPTURE_RING['block_bytes'],
+                             blocks=_session._CAPTURE_RING['blocks'], retire_ms=_session._CAPTURE_RING['retire_ms'],
+                             clock=fk.clock)
+        self.streams.append((ifname, fk))
+        return cap
 
     def _engine_checks(self, ifname):
         """The engine's own interface check (PacketBackend._check_interface), run on the world's state written as
@@ -897,4 +949,26 @@ def with_live_gauges(w):
     """W whose adapter interface reports mon_fcsfail_if / mon_fcsfail_vif from the interfaces' state (the
     planned driver gauges), so a write is read back."""
     w['live_gauges'] = True
+    return w
+
+
+# the smallest radiotap header a received frame can carry: it_len 8, no fields, no flags
+_RX_HEADER = struct.pack('<BBHI', 0, 0, 8, 0)
+
+
+def with_exchange_replies(w, replies):
+    """W whose fake monitor answers every accepted send on an interface a stream has open: each
+    (802.11 bytes, offset_ns) of REPLIES arrives with the host's clock stamped offset_ns behind the send
+    (negative: before it). monitor.exchange classifies by that stamp, so a test scripts what falls inside the
+    window and what does not. The echo of the sent frames is separate (with_self_rx): answers say nothing
+    about whether the radio hears itself."""
+    w['exchange_replies'] = list(replies)
+    return w
+
+
+def with_self_rx(w):
+    """W whose radio hears the frames it sends: every accepted send arrives back, byte for byte, in every
+    stream opened on the interface before it (self-RX). The default world does not say this of itself: the
+    recording hears nothing, and whether a radio hears its own transmission is exactly what self_rx reports."""
+    w['self_rx'] = True
     return w
