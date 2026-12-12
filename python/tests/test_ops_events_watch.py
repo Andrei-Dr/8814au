@@ -657,6 +657,32 @@ def test_the_snapshot_follows_a_change_whose_kind_was_not_asked_for():
     assert olds(env) == [{'freq': 2462, 'width': 20, 'center_freq1': 2462, 'center_freq2': None}]
 
 
+def test_a_watch_whose_call_has_less_than_a_millisecond_left_waits_no_time(monkeypatch):
+    """duration_ms is cut to the true remainder of the call's timeout_ms: a window of nothing answers empty,
+    and the watch does not wait a rounded-up millisecond past the deadline the caller gave."""
+    import time as _time
+    import types
+    frozen = _time.monotonic()
+    ns = int(frozen * 10 ** 9) + 5   # a value with a fraction of a millisecond, as the real clock always has
+
+    class LateClock(fake.FakeTransport):
+        """The subscriptions' clock reads half a millisecond before the (frozen) call's deadline."""
+
+        def nl80211_events(self, groups, clock=None):
+            sub = fake.FakeTransport.nl80211_events(self, groups)
+            sub.clock = lambda: ns + 30 * 10 ** 9 - 5 * 10 ** 5
+            return sub
+
+    monkeypatch.setattr(ops, 'time', types.SimpleNamespace(monotonic=lambda: frozen))
+    t = LateClock(fake.with_events(under_test(), []))
+    env = ops.Caller(M, ops.REGISTRY, t).call('events.watch', {'adapter': fake.PHY, 'duration_ms': 10000},
+                                              timeout_ms=30000)
+    assert env['ok'] and env['result']['events'] == [] and env['result']['ended'] == 'duration'
+    cut = [x for x in env['warnings'] if x.startswith('duration_ms 10000 is cut to 0 ms')]
+    assert len(cut) == 1, env['warnings']
+    assert 'timeout_ms' in cut[0]
+
+
 def calls_of(t):
     return [c for c in t.calls if c[1].endswith('multicast group') or c[1] in (
         'NL80211_CMD_GET_INTERFACE', 'NL80211_CMD_GET_REG', 'RTM_GETLINK')]

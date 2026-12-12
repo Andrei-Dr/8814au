@@ -140,6 +140,16 @@ class Cases(unittest.TestCase):
                 uid = int(FakeFS(t).read('/proc/self/status').split('Uid:', 1)[1].split()[1])
                 self.assertEqual((uid, uid == 0), (t.euid(), root))
 
+    def test_the_watch_case_accepts_an_event_of_this_wiphy_that_has_no_name(self):
+        """An event whose wiphy is the adapter's is delivered whatever ifindex the watch knows (the op says so,
+        and its unit world pins delivery with the name null): the case checks that the names agree, not that
+        the ifindex is one of its own - an interface of the adapter created while the watch runs is exactly
+        that event on a live rig."""
+        import test_ops_events_watch as E
+        row, _ = self.watch_row('a_bounded_watch_ends_with_its_window',
+                                nl=[(50, E.disconnect(wiphy=fake.WIPHY, ifindex=99))])
+        self.assertEqual((row['verdict'], row['detail']), ('pass', ''), row['detail'])
+
     def retune(self, nl=(), link=()):
         """The row of events.watch's retune case over a world whose subscriptions answer NL and LINK."""
         return self.watch_row('a_monitor_retune_is_recorded', nl, link)
