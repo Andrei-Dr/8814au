@@ -90,3 +90,86 @@ def test_the_fake_half_pins_the_dry_run():
         with pytest.raises(ic.Failed) as e:
             ic.judge_fake(bad)
         assert text in str(e.value)
+
+
+# ---- the skill a wheel carries, and what a fresh install serves ----
+
+WHEEL_SKILL = ['rtl8814au/_skill/manifest.json', 'rtl8814au/_skill/SKILL.md', 'rtl8814au/_skill/references/index.md',
+               'rtl8814au/_skill_mcp/manifest.json', 'rtl8814au/_skill_mcp/SKILL.md']
+WHEEL = (['rtl8814au/__init__.py', 'rtl8814au/_api/openrpc.json', 'x.dist-info/METADATA',
+          'x.dist-info/licenses/python/LICENSE', 'x.dist-info/licenses/LICENSES/ISC.txt'] + WHEEL_SKILL)
+
+
+def skill_tree(root):
+    """A checkout's two skills under ROOT (skills/rtl8814au, skills/rtl8814au-mcp) and the wheel members of them."""
+    files = {'skills/rtl8814au/SKILL.md': b'# sdk\n', 'skills/rtl8814au/manifest.json': b'{}\n',
+             'skills/rtl8814au/references/index.md': b'# index\n', 'skills/rtl8814au-mcp/SKILL.md': b'# mcp\n',
+             'skills/rtl8814au-mcp/manifest.json': b'{}\n'}
+    for rel, data in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+    return dict((n, files[n.replace('rtl8814au/_skill_mcp/', 'skills/rtl8814au-mcp/').replace(
+        'rtl8814au/_skill/', 'skills/rtl8814au/')]) for n in WHEEL_SKILL)
+
+
+def test_a_wheel_without_the_skill_index_fails():
+    assert ic.check_wheel(WHEEL) == 'x.dist-info/METADATA'
+    with pytest.raises(ic.Failed) as e:
+        ic.check_wheel([n for n in WHEEL if n != 'rtl8814au/_skill/references/index.md'])
+    assert 'rtl8814au/_skill/references/index.md' in str(e.value)
+
+
+def test_the_wheels_skill_bytes_are_the_trees(tmp_path):
+    members = skill_tree(tmp_path)
+    assert 'byte for byte' in ic.check_skill_bytes(members, str(tmp_path))
+    with pytest.raises(ic.Failed) as e:
+        ic.check_skill_bytes(dict(members, **{'rtl8814au/_skill/SKILL.md': b'# other\n'}), str(tmp_path))
+    assert 'rtl8814au/_skill/SKILL.md' in str(e.value) and 'differs' in str(e.value)
+
+
+def test_a_tree_skill_file_the_wheel_lacks_fails(tmp_path):
+    members = skill_tree(tmp_path)
+    (tmp_path / 'skills' / 'rtl8814au' / 'references' / 'more.md').write_bytes(b'# more\n')
+    with pytest.raises(ic.Failed) as e:
+        ic.check_skill_bytes(members, str(tmp_path))
+    assert 'rtl8814au/_skill/references/more.md' in str(e.value)
+
+
+def installed_skill(tmp_path, names=('SKILL.md', 'references/index.md')):
+    import json
+    d = tmp_path / 'site' / 'rtl8814au' / '_skill'
+    (d / 'references').mkdir(parents=True)
+    (d / 'manifest.json').write_text(json.dumps({'files': {'SKILL.md': {}, 'references/index.md': {}}}))
+    for n in names:
+        (d / n).write_text('x')
+    return str(d)
+
+
+def test_skill_path_of_a_fresh_install_names_a_directory_with_the_whole_skill(tmp_path):
+    d = installed_skill(tmp_path)
+    assert d in ic.judge_skill_path(0, {'path': d})
+    with pytest.raises(ic.Failed) as e:
+        ic.judge_skill_path(0, {'path': installed_skill(tmp_path / 'b', names=('references/index.md',))})
+    assert 'SKILL.md' in str(e.value)
+    with pytest.raises(ic.Failed):
+        ic.judge_skill_path(0, {'path': installed_skill(tmp_path / 'c', names=('SKILL.md',))})
+    with pytest.raises(ic.Failed):
+        ic.judge_skill_path(1, {'path': d})
+    with pytest.raises(ic.Failed):
+        ic.judge_skill_path(0, {'ok': False})
+
+
+def mcp_replies(tools):
+    return [{'jsonrpc': '2.0', 'id': 0, 'result': {'protocolVersion': '2025-06-18',
+                                                   'serverInfo': {'name': 'rtl8814au', 'version': '1'}}},
+            {'jsonrpc': '2.0', 'id': 1, 'result': {'tools': [{'name': n} for n in tools]}}]
+
+
+def test_the_stdio_server_of_a_fresh_install_answers_the_core_tools():
+    core = ['rtl8814au_driver_identity', 'rtl8814au_ops_list', 'rtl8814au_do']
+    assert '3 core tools' in ic.judge_mcp(mcp_replies(core), core)
+    for bad in (mcp_replies(core[:2]), mcp_replies(core)[:1], [mcp_replies(core)[1], mcp_replies(core)[0]],
+                [{'jsonrpc': '2.0', 'id': 0, 'error': {'code': -32603, 'message': 'x'}}, mcp_replies(core)[1]]):
+        with pytest.raises(ic.Failed):
+            ic.judge_mcp(bad, core)
