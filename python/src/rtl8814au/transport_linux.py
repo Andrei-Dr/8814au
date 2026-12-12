@@ -35,8 +35,10 @@ _TP_STATUS_SEND_REQUEST = 1 << 0               # the slot waits for the next sen
 _TP_STATUS_SENDING = 1 << 1                    # the kernel is handing the frame over now
 _TP_STATUS_WRONG_FORMAT = 1 << 2               # the kernel refused the frame: that send() answers EINVAL
 _TPACKET_ALIGNMENT = 16                        # include/uapi/linux/if_packet.h, TPACKET_ALIGNMENT
-_TPACKET2_HDR = struct.Struct('=IIIHHIIHH4s')  # struct tpacket2_hdr: tp_status, tp_len, tp_snaplen, tp_mac,
-#                                                tp_net, tp_sec, tp_nsec, tp_vlan_tci, tp_vlan_tpid, padding
+_TPACKET2_HDR = struct.Struct('=IIIHHIIHH4s')  # struct tpacket2_hdr (v6.12 uapi), field for field:
+#                                                tp_status, tp_len, tp_snaplen __u32; tp_mac, tp_net __u16;
+#                                                tp_sec, tp_nsec __u32; tp_vlan_tci, tp_vlan_tpid __u16;
+#                                                tp_padding[4] - sizeof is 32, so .size feeds the offset below
 _RING_REQ = struct.Struct('=4I')               # struct tpacket_req: tp_block_size, tp_block_nr, tp_frame_size,
 #                                                tp_frame_nr
 # TPACKET2_HDRLEN - sizeof(struct sockaddr_ll): the offset of the frame inside a slot, where the kernel
@@ -401,19 +403,24 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
     it, and its frame at _RING_DATA_OFF. The plan is BUFFERS taken COUNT times over, in order, filled into
     the slots in order; the kernel owns a slot from the moment its frame is marked TP_STATUS_SEND_REQUEST
     until the slot comes back TP_STATUS_AVAILABLE (the frame went out) or TP_STATUS_WRONG_FORMAT (the kernel
-    refused that frame: an error of errno EINVAL, and the slot is free again). The loop takes a slot back
+    refused that frame: an error of errno EINVAL, and the slot is free again - its tp_status is put back,
+    and the kernel reads nothing past a slot it refused until that one is rewritten or re-marked, so the
+    frames behind it wait for the fill's wrap-around to rewrite it, never for a resend the SDK does not
+    make). The loop takes a slot back
     only then, and a slot the kernel has not returned is waited out with WAIT(min(ENOBUFS_WAIT_S, the time
     left before DEADLINE)), a real wait — every
     such wait counted in backpressure_waits — never spun on. KICK() is the one send(b'', MSG_DONTWAIT) that
     hands the kernel every frame marked since the last kick: the loop kicks each filled batch, a batch being
-    the frames filled between two waits, which is the syscall the plain path pays per frame. A kick that
+    the frames filled between two kicks, which is the syscall the plain path pays per frame. A kick that
     refuses first says what it finished reading: a refused frame stands WRONG_FORMAT and is counted there;
     a backpressure errno (the driver's pool dry: the frames stay marked for the next kick) is waited out and
     the kick retried with the plain loop's budget; any other refusal of a kick that read nothing back means
     this batch's marked frames were not sent: they are errors of that errno and their slots go back. CLOCK()
-    reaching DEADLINE stops the filling without error and the rest of the plan is not sent; frames a kick
-    already handed the kernel stand in 'sent' — the kick carried their bytes, and a refusal of one of them
-    would have come back as WRONG_FORMAT. The return dict is run_inject's; 'bytes' is the 802.11 payload of
+    reaching DEADLINE stops the filling without error and the rest of the plan is not sent; of the frames
+    already marked, those a kick handed the kernel stand in 'sent' — the kick carried their bytes, and a
+    refusal of one of them would have come back as WRONG_FORMAT; frames past a refusal the kernel never
+    read stand as errors (it reads nothing behind a slot it refused and the SDK does not resend it); an
+    un-kicked batch is counted nowhere, as the plain loop counts its unattempted frames nowhere. The return dict is run_inject's; 'bytes' is the 802.11 payload of
     each counted frame, its radiotap header (its own it_len) stripped."""
     start = clock()
     total = count * len(buffers)
@@ -429,7 +436,8 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
 
     def take(pos):
         """Take back the slot at POS if the kernel is done with it: AVAILABLE counts the frame it sent,
-        WRONG_FORMAT counts the frame it refused; a slot still held answers False and stays."""
+        WRONG_FORMAT counts the frame it refused and puts the slot back as free; a slot still held
+        answers False and stays."""
         nonlocal check, inflight, sent, nbytes, errors, first_errno
         st = struct.unpack_from('<I', ring, pos)[0]
         if st == _TP_STATUS_AVAILABLE:
@@ -440,6 +448,7 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
             if first_errno is None:
                 first_errno = errno.EINVAL
             errors += 1
+            struct.pack_into('<I', ring, pos, _TP_STATUS_AVAILABLE)   # the refused slot is the app's again
         else:
             return False
         check += 1
@@ -480,7 +489,9 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
                     check += 1
                     inflight -= 1
                 batch = 0
-                return
+                if clock() >= deadline:
+                    stopped = True       # a full pool at the deadline ends the plan the way the plain
+                return                   #   loop ends it on the frame whose send failed there
             else:
                 batch = 0
                 drain()
@@ -519,23 +530,30 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
             hand()
             if stopped:
                 break
-    while inflight and not stopped:      # the plan is in the kernel's hands: wait for the last frames
-        pos = at(check)
-        if take(pos):
+    while inflight and not stopped:      # the plan is in the kernel's hands: wait for the last frames,
+        pos = at(check)                  # and restart the send for any marked frame the kernel has not
+        if take(pos):                    # read - its own remedy behind a refusal is a fresh send(2)
             continue
         if clock() >= deadline:
             stopped = True
             break
         waits_total += 1
         wait(min(ENOBUFS_WAIT_S, max(0.0, deadline - clock())))
+        if batch or struct.unpack_from('<I', ring, pos)[0] == _TP_STATUS_SEND_REQUEST:
+            hand()
     if stopped:
-        while inflight:                  # what a kick already handed over stands in 'sent' (see above)
-            pos = at(check)
-            n = struct.unpack_from('<I', ring, pos + 4)[0]
-            sent += 1
-            nbytes += n - struct.unpack_from('<H', ring, pos + _RING_DATA_OFF + 2)[0]
+        while inflight > batch:          # what a kick handed the kernel: the frames it took (SENDING -
+            pos = at(check)              # the bytes are in, a driver's drop after that counts in 'sent'
+            if struct.unpack_from('<I', ring, pos)[0] == _TP_STATUS_SEND_REQUEST:
+                errors += 1              # too) stand there; the frames it never read stand as errors:
+            else:                        # the kernel reads nothing behind the slot it refused, and the
+                n = struct.unpack_from('<I', ring, pos + 4)[0]
+                sent += 1                # SDK does not resend a refused frame
+                nbytes += n - struct.unpack_from('<H', ring, pos + _RING_DATA_OFF + 2)[0]
             check += 1
             inflight -= 1
+        # the un-kicked batch never reached the kernel: counted nowhere, as the plain loop counts
+        # the frames after its deadline break nowhere
     return {'sent': sent, 'errors': errors, 'first_errno': first_errno,
             'backpressure_waits': waits_total, 'bytes': nbytes, 'elapsed_ns': int(round((clock() - start) * 1e9)),
             'stopped_at_deadline': stopped}

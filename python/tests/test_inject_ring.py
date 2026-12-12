@@ -251,7 +251,7 @@ def test_the_frames_behind_a_refused_slot_are_errors_never_phantom_sent():
     assert r['errors'] == 5                          # the refused frame and the four behind it: not sent
     assert r['first_errno'] == errno.EINVAL
     assert k.claims == [(0, 32, buffers[0])]         # the kernel took exactly one frame
-    assert k.kicks[0] == [(0, SEND_REQUEST, 32, buffers[0])]
+    assert k.kicks[0] == [(0, SEND_REQUEST, 32, buffers[0]), (1, SEND_REQUEST, 32, buffers[1])]
     assert all(b == [] for b in k.kicks[1:])         # every restart took nothing: the head stays refused
     assert struct.unpack_from('<I', k.ring, 1 * k.frame_size)[0] == AVAILABLE
     assert k.violations == 0
