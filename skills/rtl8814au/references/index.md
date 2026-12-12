@@ -31,6 +31,7 @@ Parent skill: rtl8814au
 - [op-counters.md](op-counters.md): The ops of the `counters` namespace: `counters.read`.
 - [op-driver.doctor.md](op-driver.doctor.md): What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.
 - [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.
+- [op-events.md](op-events.md): The ops of the `events` namespace: `events.watch`.
 - [op-iface.add_monitor.md](op-iface.add_monitor.md): Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other.
 - [op-iface.del.md](op-iface.del.md): Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false.
 - [op-iface.info.md](op-iface.info.md): One interface: type, MAC, operating frequency and width, TX power level, link state.
@@ -81,6 +82,10 @@ Parent skill: rtl8814au
 - [schema-Element.md](schema-Element.md): one information element of ies: its id, the length its header declares (null for a stray last byte), the bytes there (len, hex); len < declared_len when the bytes end first
 - [schema-Envelope.md](schema-Envelope.md): what every call returns (call(), the CLI, a tool call): ok with the result, or an error; nothing else
 - [schema-ErrorEnvelope.md](schema-ErrorEnvelope.md): The `ErrorEnvelope` schema of the catalog.
+- [schema-Event.md](schema-Event.md): The `Event` schema of the catalog.
+- [schema-EventData.md](schema-EventData.md): What the event's message carried, per kind: a field the kernel did not send is null and its name is in the event's absent, and a field of another kind is not present at all.
+- [schema-EventKind.md](schema-EventKind.md): The events of one adapter that events.watch reads from nl80211's mlme multicast group (Event.cmd names the nl80211 command behind the kind)
+- [schema-EventWatch.md](schema-EventWatch.md): The `EventWatch` schema of the catalog.
 - [schema-FcsfailActive.md](schema-FcsfailActive.md): whether the adapter's interface and its monitor vif receive FCS-error frames now, from the module's gauges mon_fcsfail_if and mon_fcsfail_vif (nl80211 never reports monitor flags back); unknown when the module has no such gauges
 - [schema-FlagVerdict.md](schema-FlagVerdict.md): The `FlagVerdict` schema of the catalog.
 - [schema-Frame.md](schema-Frame.md): One received frame. len = bytes on the interface (radiotap + 802.11, FCS included when rtap.fcs_included); cap_len = bytes stored (cap_len < len: cut on purpose, e.g. payload=false keeps the radiotap header only). rtap is null when the header does not parse, and rtap_error says why; such a frame is still returned. rtap_raw, dot11 (hex) and fcs_len only with payload=true.
@@ -94,6 +99,8 @@ Parent skill: rtl8814au
 - [schema-Ifname.md](schema-Ifname.md): The `Ifname` schema of the catalog.
 - [schema-Iftype.md](schema-Iftype.md): nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time)
 - [schema-IftypeResult.md](schema-IftypeResult.md): Iftype as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
+- [schema-KeyType.md](schema-KeyType.md): nl80211's MIC key types; the MIC failure event names the key type that failed
+- [schema-KeyTypeResult.md](schema-KeyTypeResult.md): KeyType as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-LinkState.md](schema-LinkState.md): The `LinkState` schema of the catalog.
 - [schema-MacAddress.md](schema-MacAddress.md): The `MacAddress` schema of the catalog.
 - [schema-Match.md](schema-Match.md): how the loaded module's rtw_api matches this SDK's manifest

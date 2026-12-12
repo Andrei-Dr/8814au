@@ -174,6 +174,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it."
+    },
+    {
+      "available": true,
+      "name": "events.watch",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "Watch one adapter for a bounded time and deliver its events from nl80211's mlme multicast group: a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; each event says whether this driver or only the kernel can have sent it."
     }
   ]
 }

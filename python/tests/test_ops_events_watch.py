@@ -56,6 +56,12 @@ def mac(name, text):
     return _nl80211.tlv(A(name), bytes(int(x, 16) for x in text.split(':')))
 
 
+def with_extra(raw, extra):
+    """A message with attribute bytes EXTRA appended and the header lengths fixed up."""
+    body = raw[16:] + extra
+    return struct.pack('=IHHII', 16 + len(body), *struct.unpack_from('=HHII', raw, 4)) + body
+
+
 def msg(cmd_name, attrs=b'', family=FAMILY):
     """One message of the named command with attribute bytes ATTRS, headers built by hand."""
     body = struct.pack('=BBxx', M.value('nl80211_commands', cmd_name), 1) + attrs
@@ -159,7 +165,7 @@ def test_row9_a_command_the_vendored_names_do_not_have_is_no_event_and_no_error(
 
 
 def test_row10_an_attribute_the_map_does_not_type_changes_nothing():
-    env, _ = watch([(0, DW[:20] + _nl80211.tlv(300, struct.pack('=I', 7)) + DW[20:])])
+    env, _ = watch([(0, with_extra(DW, _nl80211.tlv(300, struct.pack('=I', 7))))])
     e = env['result']['events'][0]
     assert e['kind'] == 'disconnect' and e['data'] == {'reason_code': None, 'by_ap': True}
 
@@ -198,7 +204,7 @@ def test_row14_a_key_type_the_vendored_names_do_not_have_reads_unknown_and_warns
             + mac('NL80211_ATTR_MAC', '02:00:00:00:00:02') + u32('NL80211_ATTR_KEY_TYPE', 7))
     env, _ = watch([(0, m)])
     e = env['result']['events'][0]
-    assert e['data']['key_type'] == 'unknown:7' and e['absent'] == []
+    assert e['data']['key_type'] == 'unknown:7' and e['absent'] == ['key_idx', 'key_seq']
     assert [w for w in env['warnings'] if 'nl80211_key_type' in w and 'unknown:7' in w]
 
 

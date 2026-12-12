@@ -970,7 +970,11 @@ class FakeEvents(object):
     """A multicast subscription: next() answers the scripted (t_ms, datagram bytes | 'overrun') entries in
     order, moving its clock to each entry's t_ms (its clock starts at the real monotonic_ns when the subscription
     opens, so a deadline built from time.monotonic() stays comparable); an entry due after the deadline stays
-    unread, and an exhausted script moves the clock to the deadline and answers None."""
+    unread, and an exhausted script moves the clock to the deadline and answers None. The op decodes the
+    messages with codec and checks them against family, as it does with the real subscription."""
+
+    codec = _nl80211.Codec(_M)   # the codec of the same manifest the fake answers netlink from
+    family = 0x1c                # the family id the test datagrams carry (the kernel assigns it at boot)
 
     def __init__(self, script, start_ns=None):
         self.script = list(script)
