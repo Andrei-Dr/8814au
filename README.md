@@ -138,9 +138,9 @@ rtl8812au, in a KVM guest over USB 3 and on bare metal: [docs/comparison.md](doc
 ## What this fork changes
 
 Monitor mode and injection, the receive and transmit paths, station and access point behavior, scan reporting
-(every result carries the age the adapter heard that network at), counters and status (`ethtool -i` now names
-the firmware version the chip runs), the radio's adaptivity (the EDCCA modes, switchable at runtime, and
-`rtw_phydm_hold` holding a subsystem of phydm's 2 s tuning), and builds across kernels (phydm's
+(every result carries the age the adapter heard that network at), counters and status, the radio's adaptivity
+(the EDCCA modes, switchable at runtime, and `rtw_phydm_hold` holding a subsystem of phydm's 2 s tuning), and
+builds across kernels (phydm's
 logic-analyzer capture is compiled out of the default build and `lamode` says so): each change with its commit
 and its test, in [docs/changes.md](docs/changes.md). What it does not do yet:
 [docs/limitations.md](docs/limitations.md).
@@ -202,8 +202,8 @@ build supports before anything is sent. It scans and reports the age each networ
 ring past the queue discipline (`monitor.inject`), captures to a pcap or pcapng file (`monitor.capture`), and
 sends frames and collects the answers that match them in one timed window (`monitor.exchange`). It joins and
 leaves a network through wpa_supplicant (`sta.connect`, `sta.disconnect`, the passphrase never shown), reads
-the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME events
-(`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server
+the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME,
+interface, link and regulatory events with the value each one changed (`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server
 offers that prime and a handoff as prompts, and `skill --install DIR` and `plugin/` install the skill — into a
 skills directory for a host without MCP, and as the plugin layout (the server and both skill entries) for an
 agent host. It needs Python 3.11 or newer and pyroute2.
