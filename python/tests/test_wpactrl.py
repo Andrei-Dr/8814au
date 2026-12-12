@@ -272,6 +272,47 @@ def test_the_reconnect_spends_the_deadline_of_the_command_it_retries_under():
         d.close()
 
 
+def test_a_monitor_is_detached_only_by_the_rules_the_daemon_uses(daemon):
+    # the daemon (wpa_supplicant/ctrl_iface_unix.c): a send that lands clears a monitor's error count;
+    # a failed send counts, and the monitor is detached only when the send hit ENOENT or EPERM, or
+    # after more than 10 errors. A client that re-established its connection leaves its old address
+    # behind and that answers ECONNREFUSED - neither of the two - so the address lingers until the
+    # 11th failure; a model that drops at the first failure hides exactly that difference.
+    c = _conn(daemon.path)
+    c.attach(1.0)
+    dead = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    dead_path = os.path.join(daemon.dir, 'gone')
+    dead.bind(dead_path)
+    dead.connect(daemon.path)
+    dead.sendall(b'ATTACH')
+    assert dead.recv(65536) == b'OK\n'
+    dead.close()                        # the socket is gone, its path stays: sends to it are refused
+    for _ in range(10):
+        daemon.event('CTRL-EVENT-SCAN-STARTED ')
+        assert c.event(1.0) == 'CTRL-EVENT-SCAN-STARTED '    # the live monitor hears every one
+    assert len(daemon.monitors) == 2, daemon.monitors        # red today: dropped at the first failure
+    daemon.event('CTRL-EVENT-SCAN-STARTED ')                 # the 11th in a row: detached, as the daemon
+    assert len(daemon.monitors) == 1, daemon.monitors
+    c.close()
+
+
+def test_a_monitor_whose_socket_file_is_gone_is_detached_at_once(daemon):
+    # ENOENT is one of the daemon's immediate detach errors (ctrl_iface_unix.c): no error count first
+    c = _conn(daemon.path)
+    c.attach(1.0)
+    dead = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    dead_path = os.path.join(daemon.dir, 'gone')
+    dead.bind(dead_path)
+    dead.connect(daemon.path)
+    dead.sendall(b'ATTACH')
+    assert dead.recv(65536) == b'OK\n'
+    dead.close()
+    os.unlink(dead_path)                # the path is gone too: the next send answers ENOENT
+    daemon.event('CTRL-EVENT-SCAN-STARTED ')
+    assert daemon.monitors == [os.path.join(c.local_dir, _wpactrl.LOCAL_NAME)], daemon.monitors
+    c.close()
+
+
 def test_the_daemon_drops_a_command_past_its_buffer_without_answering():
     # wpa_supplicant receives one command into CTRL_IFACE_MAX_LEN + 1 bytes and drops a longer one unread,
     # answering nothing (wpa_supplicant/ctrl_iface.h, ctrl_iface_unix.c). The model daemon has the same
