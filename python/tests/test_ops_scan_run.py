@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """scan.run over the fake kernel: the scan multicast group joined before TRIGGER_SCAN, the wait for the
-interface's end event within the call's timeout, then the GET_SCAN dump with fresh null on every entry: the driver
-re-reports its whole cache at the end of every scan, a declined one too, so cfg80211's last-seen times cannot tell a
-BSS heard during this scan from a cached one. Refusals before anything is sent: the monitor vif, a monitor interface, a down one, and
-arguments the live wiphy does not take."""
+interface's end event within the call's timeout, then the GET_SCAN dump. fresh marks an entry heard during THIS
+scan: the driver reports only the entries heard since its previous report when a scan ends, so seen_ms_ago is the
+real age of what the adapter heard, and an entry older than the scan window from the trigger to the dump is not
+this scan's; a scan that ends with no fresh entry carries a warning that it heard nothing new. Refusals before
+anything is sent: the monitor vif, a monitor interface, a down one, and arguments the live wiphy does not take."""
+import time
+
 import fake
 from rtl8814au import _schema, ops
 from rtl8814au.manifest import load
@@ -15,7 +18,36 @@ TRIGGER = 'NL80211_CMD_TRIGGER_SCAN'
 SSID_IE = b'\x00\x0ertl8814au-test'
 FRESH = {'NL80211_BSS_BSSID': '02:00:00:00:02:01', 'NL80211_BSS_FREQUENCY': 2437, 'NL80211_BSS_SEEN_MS_AGO': 0,
          'NL80211_BSS_INFORMATION_ELEMENTS': SSID_IE}
-STALE = dict(FRESH, NL80211_BSS_BSSID='02:00:00:00:02:02', NL80211_BSS_SEEN_MS_AGO=600000)
+
+
+def heard(ms, last):
+    """An entry the adapter last heard MS ago (None: the kernel gave no seen time); LAST is the BSSID's last byte."""
+    e = {k: v for k, v in FRESH.items() if k != 'NL80211_BSS_SEEN_MS_AGO'}
+    e['NL80211_BSS_BSSID'] = '02:00:00:00:02:%02x' % last
+    if ms is not None:
+        e['NL80211_BSS_SEEN_MS_AGO'] = ms
+    return e
+
+
+# the golden fresh table, on a clock where the trigger and the dump put the elapsed between them at exactly 500 ms:
+# A (80) and B (500, equal counts) are fresh, C (501) and D (9000) are not, E (no seen time) is judged none
+A, B, C, D, E = heard(80, 0x0A), heard(500, 0x0B), heard(501, 0x0C), heard(9000, 0x0D), heard(None, 0x0E)
+
+
+class Clock(object):
+    """time.monotonic on a clock the test holds, advanced COST_S by every nl80211 call of the transport (the
+    pattern of test_ops_reg.Clock): the op's own clock, so the fresh cases do not depend on the box's load."""
+
+    def __init__(self, monkeypatch, transport, cost_s):
+        self.now = 1000.0
+        real = transport.nl80211
+
+        def timed(*a, **kw):
+            self.now += cost_s
+            return real(*a, **kw)
+
+        monkeypatch.setattr(time, 'monotonic', lambda: self.now)
+        monkeypatch.setattr(transport, 'nl80211', timed)
 
 
 def station(bsses=(FRESH,), outcome='done', w=None):
@@ -27,6 +59,15 @@ def run(args, w=None, **kw):
     t = fake.FakeTransport(station() if w is None else w)
     kw.setdefault('allow', ['transmit'])
     return ops.Caller(M, ops.REGISTRY, t).call(OP, args, **kw), t
+
+
+def run_clocked(monkeypatch, bsses, args=None):
+    """scan.run whose transport advances the test's clock 250 ms per nl80211 call: the trigger and the dump put
+    the elapsed from one to the other at exactly 500 ms."""
+    t = fake.FakeTransport(station(bsses=bsses))
+    clock = Clock(monkeypatch, t, 0.250)
+    env = ops.Caller(M, ops.REGISTRY, t).call(OP, dict({'ifname': 'wlan0'}, **(args or {})), allow=['transmit'])
+    return env, t, clock
 
 
 def valid(env):
@@ -52,7 +93,7 @@ def test_an_active_scan_sends_the_wildcard_and_answers_what_it_found():
     assert t.sent == [trigger(NL80211_ATTR_SCAN_SSIDS=[''])]  # one empty SSID: the wildcard probe
     assert r['ifname'] == 'wlan0' and r['passive'] is False and r['elapsed_ms'] >= 0
     assert [b['bssid'] for b in r['bsses']] == ['02:00:00:00:02:01']
-    assert r['bsses'][0]['fresh'] is None and r['bsses'][0]['ssid'] == 'rtl8814au-test'
+    assert r['bsses'][0]['fresh'] is True and r['bsses'][0]['ssid'] == 'rtl8814au-test'  # seen 0 ms ago: this scan heard it
     assert env['warnings'] == []
     sub = t.scan_subs[fake.IFINDEX]
     assert sub.closed and sub.waited is not None  # bounded by the call's deadline
@@ -101,13 +142,53 @@ def test_a_disabled_channel_is_refused_before_anything_is_sent():
     assert '2484' in refused(env, t, 'invalid_argument')['message']
 
 
-def test_no_entry_is_judged_fresh_or_stale_from_its_last_seen_time():
-    # a declined scan completes with the driver's cached list re-reported, so every entry reads just seen
-    # (_rtw_cfg80211_surveydone_event_callback); the seen times stay in the answer, the op judges none of them
-    env, t = run({'ifname': 'wlan0'}, station(bsses=(FRESH, STALE)))
+def test_fresh_marks_only_the_entries_this_scan_heard(monkeypatch):
+    # the golden table on a 500 ms trigger-to-dump window: equal counts as fresh, one ms older as not, an entry
+    # the kernel gave no seen time for judged none
+    env, t, _ = run_clocked(monkeypatch, (A, B, C, D, E))
     r = valid(env)
-    assert [(b['seen_ms_ago'], b['fresh']) for b in r['bsses']] == [(0, None), (600000, None)]
+    assert r['elapsed_ms'] == 500
+    assert [(b['bssid'][-2:], b['seen_ms_ago'], b['fresh']) for b in r['bsses']] == [
+        ('0a', 80, True), ('0b', 500, True), ('0c', 501, False), ('0d', 9000, False), ('0e', None, None)]
     assert env['warnings'] == []
+
+
+def test_a_scan_that_heard_nothing_new_says_so(monkeypatch):
+    # the driver may decline a scan (traffic, a link in progress, another one); it then reports nothing and the
+    # entries keep their old age: the answer must say the scan heard nothing new and the entries are older results
+    env, t, _ = run_clocked(monkeypatch, (C, D))
+    r = valid(env)
+    assert [b['fresh'] for b in r['bsses']] == [False, False]
+    assert len(env['warnings']) == 1 and 'heard nothing new' in env['warnings'][0]
+    assert 'declin' in env['warnings'][0]
+
+
+def test_one_entry_this_scan_heard_is_enough_to_stay_quiet(monkeypatch):
+    env, t, _ = run_clocked(monkeypatch, (C, A))
+    assert valid(env)['warnings'] == []
+
+
+def test_entries_without_a_seen_time_are_not_fresh_and_warn(monkeypatch):
+    # null is not fresh: a dump of nothing but entries the kernel gave no seen time for heard nothing this scan
+    # as far as the op can tell, and the caller is told so
+    env, t, _ = run_clocked(monkeypatch, (E,))
+    assert valid(env)['bsses'][0]['fresh'] is None
+    assert len(env['warnings']) == 1 and 'heard nothing new' in env['warnings'][0]
+
+
+def test_the_catalog_describes_the_fresh_rule_of_the_fixed_driver():
+    # the driver no longer re-reports its whole cache at every scan end: the descriptions that said every entry
+    # reads as just seen are wrong and must be gone
+    d = M.methods['scan.run']['description']
+    for gone in ('whole cached list', 'reads as just seen', 'fresh is null on each'):
+        assert gone not in d, gone
+    assert 'heard during this scan' in d
+    assert 'linked BSS' in d  # it is reported at every scan end: it reads fresh even when the scan was declined
+    d = M.methods['scan.results']['description']
+    assert 'whole cached list' not in d and 'dates the last scan end' not in d
+    assert 'last heard' in d
+    d = M.schemas['Bss']['properties']['fresh']['description']
+    assert 'judges no entry' not in d
 
 
 def test_an_empty_result_is_answered_with_a_warning():

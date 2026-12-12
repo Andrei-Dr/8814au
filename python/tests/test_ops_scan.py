@@ -117,6 +117,17 @@ def test_entries_seen_before_max_age_ms_are_not_fresh():
     assert env['warnings'] == []
 
 
+def test_the_max_age_boundary_counts_the_equal_case():
+    # the default window: seen exactly max_age_ms ago is still fresh, one ms older is not
+    at = dict(SEEN, **{B + 'SEEN_MS_AGO': 30000})
+    over = dict(SEEN, **{B + 'BSSID': OTHER, B + 'SEEN_MS_AGO': 30001})
+    env, _ = results([at, over])
+    r = valid(env)
+    assert r['max_age_ms'] == 30000
+    assert [(b['bssid'], b['fresh']) for b in r['bsses']] == [(BSSID, True), (OTHER, False)]
+    assert env['warnings'] == []
+
+
 def test_a_warning_when_no_entry_is_fresh():
     # the driver may decline a scan and complete it later with its cached results (deferred scan done):
     # the list is then the cache of an earlier scan, which a caller must be told
