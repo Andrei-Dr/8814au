@@ -454,7 +454,7 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
     def hand():
         """The one kick of the filled batch and the kernel's answer to it; a wait past the deadline sets
         stopped and the batch is done either way."""
-        nonlocal batch, inflight, waits_total, errors, first_errno, stopped
+        nonlocal batch, check, inflight, waits_total, errors, first_errno, stopped
         waits = 0
         while True:
             held_before = inflight
