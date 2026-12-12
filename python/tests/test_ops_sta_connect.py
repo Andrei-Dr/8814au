@@ -218,6 +218,47 @@ def test_arguments_the_security_does_not_take_are_refused_before_anything_is_sen
         secretless(env, 'zq7made')
 
 
+def test_the_psk_bounds_are_measured_in_bytes_as_the_daemon_measures_them():
+    # F-PSK-BYTES: the SDK measured the WPA2 passphrase in Python characters. The daemon counts bytes:
+    # wpa_supplicant/config.c wpa_config_parse_psk takes the raw span between the quotes (dup_binstr) and
+    # checks its length 8..63 in BYTES, so 40 U+00E9 - 40 characters, 80 UTF-8 bytes - passed the SDK and
+    # the daemon answered FAIL, an error naming neither the length nor the field; 4 U+00E9 - 4 characters
+    # but 8 bytes, a sound passphrase - the character count refused. The UTF-8 bytes are the measure now.
+    for passphrase in ('e' * 7, '\u00e9' * 40, '\u00e9' * 32):      # 7, 80 and 64 bytes (7, 40, 32 chars)
+        env, t, _ = run(psk(passphrase=passphrase))
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', (len(passphrase), env)
+        assert '8 to 63 bytes' in env['error']['message'], env['error']['message']
+        secretless(env, passphrase)
+        assert t.ctrl_sent in ([], ['STATUS']), t.ctrl_sent
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{wpamodel.NETWORK: dict(wpamodel.APS[wpamodel.NETWORK],
+                                                                             passphrase='\u00e9' * 4)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run(psk(passphrase='\u00e9' * 4), w)                 # 4 characters, 8 bytes: sound
+    assert env['ok'] is True, env
+
+
+def test_an_sae_password_is_not_a_psk_and_gets_the_daemon_own_bound():
+    # F-PSK-BYTES: the daemon stores sae_password with no 8..63 rule at all (wpa_supplicant/config.c:
+    # STR_KEY(sae_password) -> wpa_config_parse_string: the bytes between the quotes, no length check;
+    # wpa_supplicant/sme.c feeds os_strlen(password) to SAE as it is). Its own bound is the control
+    # socket's command limit: wpa_supplicant/ctrl_iface.h CTRL_IFACE_MAX_LEN, 8192 bytes, the size the
+    # daemon receives one command into. A 77-byte password - refused for a WPA2 psk - is a sound SAE one.
+    long_pw = 'zq7madelong' * 7
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{'example-sae': dict(wpamodel.APS['example-sae'],
+                                                                         passphrase=long_pw)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': long_pw}, w)
+    assert env['ok'] is True, env
+    secretless(env, long_pw)
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': '\u00e9' * 5000})
+    # 5000 characters the schema's guard passes - 10000 bytes it does not: the daemon's bound is bytes
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    assert '8192' in env['error']['message']
+    assert t.ctrl_sent in ([], ['STATUS']), t.ctrl_sent
+
+
 def test_no_daemon_is_unavailable_and_nothing_is_sent():
     w = fake.world()
     del w['daemons'][wpamodel.SUPPLICANT_SOCKET]
