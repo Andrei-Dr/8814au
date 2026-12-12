@@ -23,6 +23,9 @@ Ask for a flag with `iface.set_monitor_flags` only if `monitor.profile` says `ho
 
 With `fcsfail` set, the interface also delivers frames that failed the FCS check, marked bad in the radiotap
 flags (`fcs_ok: false` in a sampled frame). Without it, those frames are dropped before they reach the host.
+The flag takes effect in monitor mode only: a monitor vif kept beside a station keeps its `fcsfail` flag and
+reports it as asked, but no frame with a bad FCS is delivered there, because a station's receive filter never
+takes one (see A monitor vif beside a station, below).
 The rules the driver follows, the same as mainline drivers:
 
 - the flags given to `iface.set_monitor_flags` replace the old ones, and `[]` clears them;
