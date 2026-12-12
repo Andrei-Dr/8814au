@@ -13,8 +13,8 @@
       "version": "842abcb826913862"
     },
     "references/cli.md": {
-      "updated_at": "2026-12-12T05:24:42Z",
-      "version": "59f850467139368f"
+      "updated_at": "2026-12-12T05:34:00Z",
+      "version": "31ad409e737d6947"
     },
     "references/discovery.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -61,8 +61,8 @@
       "version": "ac16d1562a72dd56"
     },
     "references/mcp.md": {
-      "updated_at": "2026-12-12T05:24:42Z",
-      "version": "95875952bef2b3bb"
+      "updated_at": "2026-12-12T05:34:00Z",
+      "version": "1f2328fc2e7261e6"
     },
     "references/monitor-flags.md": {
       "updated_at": "2026-12-12T01:17:51Z",
@@ -542,5 +542,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "79d05b3c809065dd"
+  "version": "661089213c5a00e0"
 }

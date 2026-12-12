@@ -163,3 +163,21 @@ KVM guests on mainline 6.18 and 7.3, and on x86 bare metal with Ubuntu 24.04's 6
 | Void Linux | 5.18 |
 
 </details>
+
+## Agent hosts
+
+The Python SDK (see `python/README.md`) ships an MCP server and a skill for coding agents. Both need the SDK
+installed on the host that has the adapter, with the `rtl8814au` console script on the agent host's `PATH`. The
+`plugin/` directory of this repository packages them for agent hosts: its `.mcp.json` starts `rtl8814au mcp`, and
+its `skills/` are this repository's two skills (`skills/rtl8814au`, the SDK skill, and `skills/rtl8814au-mcp`, the
+MCP entry).
+
+- **Claude Code**: add this repository's `plugin/` directory as a plugin marketplace (`/plugin marketplace add
+  <checkout>/plugin`), then install the `rtl8814au` plugin from it.
+- **pi**: `claudePlugins: [{path: "<checkout>/plugin", mcp: true, skills: true}]`.
+- **A host without MCP**: `rtl8814au skill --install <the host's skills directory>` copies the SDK skill into
+  `<dir>/rtl8814au` (never overwriting: an install that differs is refused and names the file).
+  `rtl8814au skill --path` prints where the installed skill lives.
+- **The adapter on another machine**: the same server over ssh. In the host's MCP configuration, give the server
+  `"args": ["mcp", "--remote", "user@radio-host"]` (`user@radio-host` stands for your own ssh destination): the
+  local `rtl8814au` relays every message to `rtl8814au mcp` on that host.

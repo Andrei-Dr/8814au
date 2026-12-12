@@ -62,5 +62,18 @@ From another machine, run the same command over ssh, for example in a client's M
   "python3", "-m", "rtl8814au", "mcp"]}}}
 ```
 
+With the SDK installed on both machines, the relay does the same from the client's side: `python -m rtl8814au mcp
+--remote user@radio-host` forwards every message to one long-lived server on that host over ssh.
+
+The plugin of this repository (`plugin/`, for agent hosts that load plugins) starts the server through the
+installed console script, so the SDK must be installed where the client runs:
+
+```json
+{"mcpServers": {"rtl8814au": {"command": "rtl8814au", "args": ["mcp"]}}}
+```
+
+For an adapter on another machine, the same entry with `"args": ["mcp", "--remote", "user@radio-host"]` relays
+to it (`user@radio-host` stands for your own ssh destination).
+
 The server answers one request at a time and ends when its stdin closes. Every profile reaches every op, the
 guarded ones included: give it to an agent only for an adapter the agent owns ([ownership.md](ownership.md)).
