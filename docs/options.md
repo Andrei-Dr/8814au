@@ -80,24 +80,37 @@ bytes), the write fails with `EINVAL`, nothing new is held and no register is wr
 | `igi` | one hex byte, `00`-`7f` | The initial gain of all four paths (BB `0xc50` and its siblings, 7 bits), through `phydm_write_dig_reg()` (`hal/phydm/phydm_dig.c:525`). The read prints path A. | `ODM_BB_DIG` |
 | `cckpd` | one hex byte, `00`-`ff` | The CCK packet detection threshold, BB `0xa0a`, through `phydm_write_cck_pd_type1()` (`hal/phydm/phydm_cck_pd.c:35`). | `ODM_BB_CCK_PD` |
 | `cfo` | one hex byte, `00`-`3f` | The crystal cap, MAC `0x2c` bits 26:15 (the 6-bit cap twice), through `phydm_set_crystal_cap_reg()` (`hal/phydm/phydm_cfotracking.c:207`). | `ODM_BB_CFO_TRACKING` |
-| `ra` | `hold` only | Nothing: the per-station rate mask and the response rate set (MAC `0x440`) stay as they stand. The setter is missing: phydm has no writer that takes a rate mask as a value. | `ODM_BB_RA_MASK` |
+| `ra` | `hold` only | Nothing: the 2 s tick stops updating the per-station rate mask and the response rate set (MAC `0x440`). The setter is missing: phydm has no writer that takes a rate mask as a value. | `ODM_BB_RA_MASK` |
 | `dtp` | `hold` only | Nothing. Dynamic TX power is compiled out of this build (`CONFIG_DYNAMIC_TX_TWR`, `hal/phydm/phydm_features_ce.h:146`), so nothing moves and there is nothing to write; the hold sets its pause bit for a build that enables it. | `ODM_BB_DYNAMIC_TXPWR` |
 
 The ranges are the widths of the register fields, so a value is never cut down on its way to the register.
 
 - **What a read prints.** Every held subsystem with the value read from the register of the first adapter at that
   moment (not the value you wrote), `ra=hold` or `dtp=hold` for the two without a value, or `none`. A subsystem
-  prints `NAME=?` while its register cannot be read: the interface is down, or no adapter is plugged in.
+  prints `NAME=?` while its register cannot be read: the interface is down, no adapter is plugged in, or (in a
+  build with `CONFIG_POWER_SAVING = y`, off by default) the radio is powered down while the interface is up and idle;
+  the hardware init that leaves that power save writes the hold again. With two adapters the read shows the registers
+  of the first one.
 - **The holds belong to the module, not to an adapter.** They can be set as a module option
   (`options 8814au rtw_phydm_hold=edcca=7f:7f`), before any adapter is there, and every adapter of the module takes
-  them. They survive `ip link set down` and `up`: each hardware init writes them again.
+  them. An invalid value there fails the module load with `EINVAL`. They survive `ip link set down` and `up`: each
+  hardware init writes them again.
 - **A hold only pauses.** It sets the subsystem's pause bit and never changes what the chip supports
   (`support_ability`). While a subsystem is held, the driver's own temporary pauses of it (the scan's gain, a noise
   measurement) are refused, so they cannot move the held value or release it; a held gain is not written by a scan
   at all.
 - **Releasing.** `NAME=auto` hands the register back: the next tick re-tunes it.
-- **Not covered.** A hold is about the 2 s tick and the driver's own pauses. The test (MP) mode sets the crystal
-  cap on its own; the read shows what the register holds then. Write the hold again to put the value back.
+- **Not covered.** A hold is about the 2 s tick and the driver's own pauses. These write the same registers
+  outside both; the read shows what the register holds then, and writing the hold again puts the value back:
+  - `ra`: a join still writes the response rate set of the new BSS (`rtw_var_set_basic_rate()`, `hal/hal_com.c`),
+    the short preamble setting writes its byte of `0x440`, and a new station still gets its first rate mask. The
+    hold stops the periodic update only.
+  - `igi`: the receiver re-arm that ends a retune (`phy_rx_rearm_8814a()`, `hal/rtl8814a/rtl8814a_phycfg.c`) writes
+    the gain one step off and then back to what it read, so the held value moves for the time of two register writes
+    on each channel or bandwidth change.
+  - `igi` and `cfo`: the test (MP) mode (`CONFIG_MP_INCLUDED`, off by default) sets the gain and the crystal cap on
+    its own.
+  - `igi`: the legacy debug ioctl (`CONFIG_RTW_LEGACY_IOCTL`, off by default) can write the gain register directly.
 
 ## Build options
 
