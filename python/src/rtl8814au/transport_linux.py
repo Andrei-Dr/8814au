@@ -194,18 +194,22 @@ class LinuxTransport(Transport):
         # copy every frame the monitor hears into this queue nobody reads, for the whole call
         try:
             sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
-            # a monitor interface with its qdisc would block a blocking send in the kernel with no bound, past
-            # the call's timeout_ms: nonblocking, a full queue answers EAGAIN and the loop waits it out with
-            # real, deadline-bounded waits
-            sock.setblocking(False)
         except OSError as e:
             raise TransportError(e.errno, 'AF_PACKET: %s' % e.strerror)
+        # the fd is born at that line: from here to the finally that closes it, every raise closes first -
+        # a failing setup must not leave the fd of a socket nobody will use
         try:
-            bypass = set_qdisc_bypass(sock.setsockopt)
-        except OSError as e:
-            sock.close()
-            raise TransportError(e.errno, 'PACKET_QDISC_BYPASS: %s' % e.strerror)
-        try:
+            try:
+                # a monitor interface with its qdisc would block a blocking send in the kernel with no bound,
+                # past the call's timeout_ms: nonblocking, a full queue answers EAGAIN and the loop waits it
+                # out with real, deadline-bounded waits
+                sock.setblocking(False)
+            except OSError as e:
+                raise TransportError(e.errno, 'AF_PACKET: nonblocking: %s' % e.strerror)
+            try:
+                bypass = set_qdisc_bypass(sock.setsockopt)
+            except OSError as e:
+                raise TransportError(e.errno, 'PACKET_QDISC_BYPASS: %s' % e.strerror)
             try:
                 sock.bind((ifname, 0))
             except OSError as e:
