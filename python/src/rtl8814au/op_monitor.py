@@ -194,20 +194,31 @@ def _tx_plan(ctx, what, ifname, frames, pcap, tx):
                                                                           ifname, what))
     header = _inject.build_tx_header(ntx)
     buffers = [header + f for f in dot11]
-    _check_mtu(ctx, what, ifname, max(len(b) for b in buffers))
+    _check_mtu(ctx, what, ifname, max(len(b) for b in buffers), len(header))
     return freq, flags, ntx, header, buffers, dot11
 
 
-def _check_mtu(ctx, what, ifname, longest):
+def _check_mtu(ctx, what, ifname, longest, header_len):
     """The kernel refuses a packet socket's send of more than the device's MTU (EMSGSIZE; the ring path fails
-    the whole slot with EINVAL), however the plan was made: refuse it here, with the MTU read live."""
-    mtu = (ctx.transport.link(ifname) or {}).get('mtu')
-    if mtu is not None and longest > mtu:
+    the whole slot with EINVAL), however the plan was made: refuse it here, with the MTU and the device
+    maximum read live. The hint must be one the device can follow: past the reported maximum, `ip link set
+    ... mtu N` is itself refused ("mtu greater than device maximum"), so the hint caps the frame instead."""
+    link = ctx.transport.link(ifname) or {}
+    mtu = link.get('mtu')
+    if mtu is None or longest <= mtu:
+        return
+    cap = link.get('max_mtu')
+    if cap is not None and longest > cap:
         raise Rtl8814auError('invalid_argument', 'the longest buffer of the plan (the radiotap header and the frame) '
-                             'is %d bytes and %s has MTU %d, which the kernel refuses to send more than; nothing '
-                             'was sent' % (longest, ifname, mtu),
-                             hint='raise it with `ip link set %s mtu %d` (as root), or send shorter frames'
-                             % (ifname, longest))
+                             'is %d bytes and %s has MTU %d, which the kernel refuses to send more than, and the '
+                             'device allows at most %d; nothing was sent' % (longest, ifname, mtu, cap),
+                             hint='send frames no longer than %d bytes: %s allows at most %d and the radiotap '
+                                  'header of this plan takes %d' % (cap - header_len, ifname, cap, header_len))
+    raise Rtl8814auError('invalid_argument', 'the longest buffer of the plan (the radiotap header and the frame) '
+                         'is %d bytes and %s has MTU %d, which the kernel refuses to send more than; nothing '
+                         'was sent' % (longest, ifname, mtu),
+                         hint='raise it with `ip link set %s mtu %d` (as root), or send shorter frames'
+                         % (ifname, longest))
 
 
 @op('monitor.inject')
