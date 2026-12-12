@@ -181,6 +181,34 @@ class Cases(unittest.TestCase):
         self.assertEqual((row['verdict'], row['detail']),
                          ('pass', 'control: 4 link events; retune: 2 events (ch_switch, disconnect)'))
 
+    def test_the_retune_case_watches_with_a_timeout_past_its_window(self):
+        """The watch's window is 8000 ms (a link down and up reloads the firmware, and the retune is bracketed
+        by two of them), and its call timeout is the window plus 10000 ms: the op never cuts the window to the
+        time the call has left."""
+        import test_ops_events_watch as E
+        from rtl8814au.conformance.cases import events_watch as ev
+        idx = fake.world()['ifaces']['wlan0']['ifindex']
+        control = [(10, E.newlink(idx, False)), (20, E.newlink(idx, True)),
+                   (70, E.newlink(idx, False)), (80, E.newlink(idx, True))]
+        mod, = [m for m in runner.discover() if m.OP == 'events.watch']
+        w = fake.with_link_events(fake.with_events(build_world(), []), control)
+        t = fake.FakeTransport(w)
+        caller = ops.Caller(M, ops.REGISTRY, t)
+        seen = []
+
+        def look(op, args, **kw):
+            seen.append((op, args, kw))
+            return caller.call(op, args, **kw)
+
+        srcv = w['files']['/sys/module/8814au/srcversion'].strip()
+        runner.main(['--json', '--srcversion', srcv, '--ifname', 'wlan0'], call=look, modules=[mod],
+                    stdout=io.StringIO(), stderr=io.StringIO(), fs=FakeFS(t), ops=sorted(M.methods))
+        watches = [(a, k) for op, a, k in seen if op == 'events.watch']
+        self.assertEqual(len(watches), 1, seen)
+        args, kw = watches[0]
+        self.assertEqual(args['duration_ms'], ev.WATCH_MS)
+        self.assertEqual(kw.get('timeout_ms'), ev.WATCH_MS + 10000)
+
     def test_the_retune_case_skips_when_the_pre_retune_control_was_not_seen(self):
         """Two link events prove only that the watch listened by the toggle, not by the channel set: one pair
         is not the control this case makes, and a watch that cannot have listened across the retune records
