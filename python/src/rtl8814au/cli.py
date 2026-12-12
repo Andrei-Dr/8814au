@@ -86,6 +86,16 @@ def _op_args(m, method, argv):
     args, flags, secrets, i = None, {}, {}, 0
     while i < len(argv):
         a = argv[i]
+        if a.startswith('--') and '=' in a:  # --name=VALUE: the value never shows in a message
+            key, val = a.split('=', 1)
+            if key[2:].replace('-', '_') in secret:
+                raise _secret_usage(key[2:].replace('-', '_'))
+            if not (key in env_flags or key in ('--timeout-ms', '--allow', '--args')
+                    or key[2:].replace('-', '_') in params):
+                raise Usage('%s: no such option or parameter of %s (describe %s lists them)'
+                            % (key, method['name'], method['name']))
+            argv = argv[:i] + [key, val] + argv[i + 1:]
+            a = key
         if a in env_flags:
             if i + 1 >= len(argv):
                 raise Usage('%s needs the name of an environment variable' % a)

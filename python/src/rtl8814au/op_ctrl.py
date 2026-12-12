@@ -184,7 +184,8 @@ def _check_args(ssid, security, passphrase):
 
 
 def _network(security, ssid, passphrase, bssid, freq):
-    """(command, shown) of each SET_NETWORK field, with {id} for the network's id."""
+    """(field, shown) of each SET_NETWORK field: the text after the network's id; shown is None when it holds no
+    secret. Never run through str.format: a passphrase may hold { or }."""
     key_mgmt, field, pmf, _ = SECURITY[security]
     out = [('ssid %s' % ssid.encode('utf-8').hex(), None), ('key_mgmt %s' % key_mgmt, None)]
     if field is not None:
@@ -196,7 +197,7 @@ def _network(security, ssid, passphrase, bssid, freq):
     if freq is not None:
         out += [('scan_freq %d' % freq, None), ('freq_list %d' % freq, None)]
     out.append(('id_str "%s"' % ID_STR, None))
-    return [('SET_NETWORK {id} ' + c, None if s is None else 'SET_NETWORK {id} ' + s) for c, s in out]
+    return out
 
 
 def _outcome(ctx, conn, nid):
@@ -277,7 +278,8 @@ def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=N
             nid = _send(ctx, conn, 'ADD_NETWORK')
             tag = '<new>' if nid is None else str(nid)
             for command, shown in _network(security, ssid, passphrase, bssid, freq):
-                _send(ctx, conn, command.format(id=tag), None if shown is None else shown.format(id=tag))
+                _send(ctx, conn, 'SET_NETWORK %s %s' % (tag, command),
+                      None if shown is None else 'SET_NETWORK %s %s' % (tag, shown))
             _send(ctx, conn, 'SELECT_NETWORK %s' % tag)
             if ctx.dry_run:
                 for k in old:
@@ -286,10 +288,11 @@ def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=N
             kind, ev = _outcome(ctx, conn, nid)
             if kind != 'connected':
                 raise _failure(conn, kind, ev, 'SELECT_NETWORK %d' % nid)
-        except Rtl8814auError as e:
+        except BaseException as e:  # a bug or an interrupt too: never leave the network behind
             if nid is not None:
                 removed = _remove(ctx, conn, nid)
-                e.transport = dict(e.transport or {'kind': 'wpa_ctrl', 'socket': conn.path}, removed=removed)
+                if isinstance(e, Rtl8814auError):
+                    e.transport = dict(e.transport or {'kind': 'wpa_ctrl', 'socket': conn.path}, removed=removed)
             raise
         for k in old:
             if k != nid:
