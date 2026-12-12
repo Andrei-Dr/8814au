@@ -407,19 +407,58 @@ void rtw_phydm_priv_init(_adapter *adapter)
 }
 
 /*
+ * phydm's own write of the EDCCA forgetting-factor bits, for the case where
+ * the mode reaches ETSI adaptivity after phydm's init (hal/phydm/
+ * phydm_adaptivity.c); phydm's headers do not declare it, and hal/phydm is
+ * not here to edit.
+ */
+void phydm_set_forgetting_factor(void *dm_void);
+
+/*
+ * Put the EDCCA forgetting-factor bits of R_0x8a0 back to the value the
+ * 8814A BB table brings the radio up with: what phydm's init cleared on the
+ * way into ETSI adaptivity, and the only place outside phydm that writes
+ * this register.
+ */
+static void rtw_edcca_forgetting_factor_restore(struct dm_struct *phydm)
+{
+	odm_set_bb_reg(phydm, R_0x8a0, BIT(1) | BIT(0), RTW_EDCCA_8A0_FORGET_POWER_ON);
+}
+
+/*
  * The EDCCA mode phydm is to use for this adapter: what its rtw_adaptivity_en
  * setting means under the channel plan in force (rtw_edcca_mode_eff()). The
  * setting stays as the user set it; the mode in force is what phydm reads
  * through the hook and what the config message reports next to the setting.
  * Recomputed before every use, so a plan change and a change of the setting
- * take hold within one tick.
+ * take hold within one tick. A change across ETSI adaptivity takes the radio
+ * with it: entering it applies what booting in it applies, leaving it undoes
+ * that, so the same mode gives the same radio whatever order it came in.
+ * The value is stored before the writes so that phydm acts on the mode that
+ * is now in force; until Init_ODM_ComInfo hooks phydm to it there is no
+ * phydm to follow the change, and the first sync at init only leaves the
+ * value ready - phydm_adaptivity_init() applies the boot state, ahead of
+ * any tick, and after the hook a repeated write of these bits is idempotent.
  */
 void rtw_edcca_mode_sync(_adapter *adapter)
 {
 	struct registry_priv *regsty = &adapter->registrypriv;
+	struct dm_struct *phydm = adapter_to_phydm(adapter);
+	u8 prev_eff = regsty->adaptivity_eff;
+	u8 new_eff;
 
-	regsty->adaptivity_eff = rtw_edcca_mode_eff(regsty->adaptivity_en,
+	new_eff = rtw_edcca_mode_eff(regsty->adaptivity_en,
 		rtw_chplan_get_default_regd(adapter_to_rfctl(adapter)->ChannelPlan));
+
+	regsty->adaptivity_eff = new_eff;
+
+	if (phydm->edcca_mode != &regsty->adaptivity_eff)
+		return;
+
+	if (rtw_edcca_mode_transition(prev_eff, new_eff) == RTW_EDCCA_ADAPT_ENTER)
+		phydm_set_forgetting_factor(phydm);
+	if (rtw_edcca_mode_transition(prev_eff, new_eff) == RTW_EDCCA_ADAPT_LEAVE)
+		rtw_edcca_forgetting_factor_restore(phydm);
 }
 
 /*

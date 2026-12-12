@@ -23,6 +23,11 @@
  * every use (rtw_edcca_mode_sync()), so a plan change takes hold within one
  * tick. The rule itself keeps no state: the same pair of inputs answers the
  * same mode every time.
+ *
+ * A change of the mode moves the radio too. phydm applies the state of ETSI
+ * adaptivity at its own init only, so entering the mode at runtime applies
+ * what booting in it applies, and leaving it undoes that: the same mode
+ * gives the same radio whatever order it came in (rtw_edcca_mode_transition()).
  */
 
 /* The regulation an ETSI plan carries. The driver reads it from the plan
@@ -48,5 +53,40 @@ static inline u8 rtw_edcca_mode_eff(u8 user, u8 plan_regd)
 		return RTW_EDCCA_MODE_ETSI;
 	return RTW_EDCCA_MODE_NORMAL;	/* 0, and every value outside the setting */
 }
+
+/*
+ * What a change of the mode in force means for the radio. ETSI adaptivity
+ * runs with the EDCCA forgetting factor of phydm's choice: phydm clears the
+ * bits of R_0x8a0 for it, and only at its own init. So crossing into the
+ * mode must apply that and crossing out must undo it. A value outside the
+ * two modes reads as not-ETSI, the way the driver runs any value outside
+ * the setting; a change that stays on one side of the line applies nothing.
+ * The rule keeps no state: the same pair answers the same thing every time.
+ */
+#define RTW_EDCCA_ADAPT_NONE	0	/* the mode did not cross ETSI: nothing to apply */
+#define RTW_EDCCA_ADAPT_ENTER	1	/* into ETSI adaptivity: apply what booting in it applies */
+#define RTW_EDCCA_ADAPT_LEAVE	2	/* out of it: undo what entering applied */
+
+static inline int rtw_edcca_mode_transition(u8 old_eff, u8 new_eff)
+{
+	if (new_eff == RTW_EDCCA_MODE_ETSI) {
+		if (old_eff == RTW_EDCCA_MODE_ETSI)
+			return RTW_EDCCA_ADAPT_NONE;
+		return RTW_EDCCA_ADAPT_ENTER;
+	}
+	if (old_eff == RTW_EDCCA_MODE_ETSI)
+		return RTW_EDCCA_ADAPT_LEAVE;
+	return RTW_EDCCA_ADAPT_NONE;
+}
+
+/*
+ * R_0x8a0[1:0], the EDCCA forgetting-factor bits, as the 8814A comes up:
+ * the BB phy_reg table writes R_0x8a0 0x00000013 unconditionally
+ * (hal/phydm/rtl8814a/halhwimg8814a_bb.c), ahead of phydm's init, which
+ * clears the bits for ETSI adaptivity and never touches them again.
+ * Leaving the mode restores this; tools/edcca-mode-test fails when the
+ * table stops writing that row.
+ */
+#define RTW_EDCCA_8A0_FORGET_POWER_ON	0x3
 
 #endif /* __RTW_EDCCA_MODE_H__ */
