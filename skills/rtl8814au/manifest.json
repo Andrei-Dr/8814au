@@ -45,8 +45,8 @@
       "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T05:35:02Z",
-      "version": "202cd6b65b469a90"
+      "updated_at": "2026-12-12T06:47:50Z",
+      "version": "733b777da96ec2d3"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -93,8 +93,8 @@
       "version": "1a531cebf555ac06"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-12T05:09:44Z",
-      "version": "4e57c0ed0810a64b"
+      "updated_at": "2026-12-12T06:47:50Z",
+      "version": "33c3e066ffbf278e"
     },
     "references/op-events.md": {
       "updated_at": "2026-12-12T05:02:03Z",
@@ -229,8 +229,8 @@
       "version": "1c41bc2794efc0a9"
     },
     "references/schema-AdapterIdentity.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "6fec2669117c4a99"
+      "updated_at": "2026-12-12T06:47:50Z",
+      "version": "89af024f2792d997"
     },
     "references/schema-AdapterList.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -570,5 +570,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "dfa11e780f4b1e56"
+  "version": "42d3f6ef7ef74086"
 }

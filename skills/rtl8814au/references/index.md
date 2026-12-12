@@ -65,7 +65,7 @@ Parent skill: rtl8814au
 
 ## Schemas
 
-- [schema-AdapterIdentity.md](schema-AdapterIdentity.md): An adapter of this driver: its wiphy, its USB device (null when sysfs does not show it), and firmware and chip_cut, null in this version: the driver reports neither through drvinfo or the wiphy
+- [schema-AdapterIdentity.md](schema-AdapterIdentity.md): An adapter of this driver: its wiphy, its USB device (null when sysfs does not show it), the version of the firmware its chip runs as the driver reports it (ethtool's driver information, fw_version; null when it reports none: the chip runs none because the adapter is down or the driver keeps it powered off while idle, the module was built before it reported the firmware, or no interface of the adapter answers ethtool), and chip_cut, null in this version: the driver does not report the chip's cut
 - [schema-AdapterList.md](schema-AdapterList.md): The `AdapterList` schema of the catalog.
 - [schema-AdapterRef.md](schema-AdapterRef.md): A wiphy name (phy0) or the name of any interface on the adapter.
 - [schema-Alpha2.md](schema-Alpha2.md): An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain.
