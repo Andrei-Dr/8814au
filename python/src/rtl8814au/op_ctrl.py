@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""The ops that drive wpa_supplicant and hostapd over their control interface: sta.status, ap.status.
+"""The ops that drive wpa_supplicant and hostapd over their control interface: sta.status, sta.connect,
+ap.status.
 
 The SDK never does what the daemons do (no key handling, no EAPOL in Python), never starts or configures them and
 never saves their configuration: it sends control commands (rtl8814au._wpactrl) to the daemon already running on
@@ -11,7 +12,7 @@ import re
 import time
 
 from .errors import Rtl8814auError
-from .ops import op
+from .ops import REDACTED, Result, op
 
 SUPPLICANT_DIR = '/run/wpa_supplicant'
 # the id_str sta.connect gives the networks it adds: a later call, in any process, removes only these
@@ -100,9 +101,9 @@ def daemon_error(conn, message, request, reply, hint=None, code='kernel'):
                                                                'request': request, 'reply': reply.strip()[:80]})
 
 
-def station(ctx, conn, ifname):
-    """StaStatus of IFNAME from wpa_supplicant's STATUS."""
-    reply = conn.request('STATUS', left(ctx))
+def station(ctx, conn, ifname, timeout_s=None):
+    """StaStatus of IFNAME from wpa_supplicant's STATUS (within the op's deadline, or TIMEOUT_S when given)."""
+    reply = conn.request('STATUS', left(ctx) if timeout_s is None else timeout_s)
     st = fields(reply)
     if 'wpa_state' not in st:
         raise daemon_error(conn, 'wpa_supplicant answered STATUS without a wpa_state', 'STATUS', reply,
@@ -119,6 +120,181 @@ def sta_status(ctx, ifname, ctrl_dir=SUPPLICANT_DIR):
     conn = connect(ctx, ifname, ctrl_dir, supplicant_hint(ifname, ctrl_dir))
     try:
         return station(ctx, conn, ifname)
+    finally:
+        conn.close()
+
+
+# security -> (key_mgmt, the network field that carries the passphrase, ieee80211w, the key_mgmt STATUS reports)
+SECURITY = {
+    'open': ('NONE', None, None, ('NONE',)),
+    'wpa2-psk': ('WPA-PSK', 'psk', 1, ('WPA2-PSK',)),
+    'sae': ('SAE', 'sae_password', 2, ('SAE',)),
+    'wpa2-psk+sae': ('WPA-PSK SAE', 'psk', 1, ('WPA2-PSK', 'SAE')),
+}
+# how long a command that cleans up (REMOVE_NETWORK) or reads the outcome may take past the op's deadline
+GRACE_S = 2.0
+PREVIOUS = ('wpa_state', 'ssid', 'bssid', 'network_id', 'ours')
+
+
+def _previous(st):
+    return dict((k, st[k]) for k in PREVIOUS)
+
+
+def _send(ctx, conn, command, shown=None, grace=False):
+    """Send the write COMMAND (recorded, and under dry_run only recorded) as SHOWN: a command that carries the
+    passphrase is shown redacted everywhere (would_send, the error's transport, a timeout's message)."""
+    shown = command if shown is None else shown
+
+    def thunk():
+        if command == 'ADD_NETWORK':
+            reply = conn.request(command, left(ctx), shown)
+            if not reply.strip().isdigit():
+                raise daemon_error(conn, 'wpa_supplicant refused ADD_NETWORK', shown, reply)
+            return int(reply.strip())
+        return conn.request_ok(command, GRACE_S if grace else left(ctx), shown)
+    return ctx.write('wpa_ctrl', {'socket': conn.path, 'request': shown}, thunk)
+
+
+def _ours(ctx, conn):
+    """The ids of the networks an earlier sta.connect added (id_str rtl8814au), in any process."""
+    out = []
+    for line in conn.request('LIST_NETWORKS', left(ctx)).splitlines()[1:]:
+        nid = line.split('\t')[0]
+        if nid.isdigit() and conn.request('GET_NETWORK %s id_str' % nid, left(ctx)).strip() == '"%s"' % ID_STR:
+            out.append(int(nid))
+    return out
+
+
+def _check_args(ssid, security, passphrase):
+    """invalid_argument for what the security does not take; never with the passphrase in it."""
+    n = len(ssid.encode('utf-8'))
+    if not 1 <= n <= 32:
+        raise Rtl8814auError('invalid_argument', 'ssid is %d bytes; an SSID holds 1 to 32 bytes; nothing was sent'
+                             % n, hint='give the SSID as its UTF-8 text')
+    field = SECURITY[security][1]
+    if field is None and passphrase is not None:
+        raise Rtl8814auError('invalid_argument', 'an open network takes no passphrase; nothing was sent',
+                             hint='leave passphrase out, or name the security the network uses')
+    if field is not None and passphrase is None:
+        raise Rtl8814auError('invalid_argument', 'security %s needs a passphrase; nothing was sent' % security,
+                             hint='give passphrase (the CLI: --passphrase-env NAME)')
+    if field == 'psk' and not 8 <= len(passphrase) <= 63:
+        raise Rtl8814auError('invalid_argument', 'a WPA2 passphrase is 8 to 63 characters, and this one (not shown) '
+                             'is not; nothing was sent', hint='give the network\'s passphrase')
+
+
+def _network(security, ssid, passphrase, bssid, freq):
+    """(command, shown) of each SET_NETWORK field, with {id} for the network's id."""
+    key_mgmt, field, pmf, _ = SECURITY[security]
+    out = [('ssid %s' % ssid.encode('utf-8').hex(), None), ('key_mgmt %s' % key_mgmt, None)]
+    if field is not None:
+        out.append(('%s "%s"' % (field, passphrase), '%s "%s"' % (field, REDACTED)))
+    if pmf is not None:
+        out.append(('ieee80211w %d' % pmf, None))
+    if bssid is not None:
+        out.append(('bssid %s' % bssid.lower(), None))
+    if freq is not None:
+        out += [('scan_freq %d' % freq, None), ('freq_list %d' % freq, None)]
+    out.append(('id_str "%s"' % ID_STR, None))
+    return [('SET_NETWORK {id} ' + c, None if s is None else 'SET_NETWORK {id} ' + s) for c, s in out]
+
+
+def _outcome(ctx, conn, nid):
+    """(kind, event) of the attempt: connected, or the failure event wpa_supplicant sent first; (None, None) when the
+    op's deadline passes first."""
+    while True:
+        s = ctx.deadline - time.monotonic()
+        ev = conn.event(s) if s > 0 else None
+        if ev is None:
+            return None, None
+        m = re.search(r'\bid=(\d+)', ev)
+        mine = m is None or int(m.group(1)) == nid
+        if ev.startswith('CTRL-EVENT-CONNECTED') and mine:
+            return 'connected', ev
+        if ev.startswith('CTRL-EVENT-SSID-TEMP-DISABLED') and mine:
+            return 'temp_disabled', ev
+        for kind in ('ASSOC-REJECT', 'AUTH-REJECT', 'NETWORK-NOT-FOUND'):
+            if ev.startswith('CTRL-EVENT-' + kind):
+                return kind.lower().replace('-', '_'), ev
+
+
+def _failure(conn, kind, ev, request):
+    """The error of a failed attempt: its code and the daemon's reason in the transport."""
+    t = {'kind': 'wpa_ctrl', 'socket': conn.path, 'request': request, 'event': ev[:200] if ev else None}
+    status = re.search(r'\bstatus_code=(\d+)', ev or '')
+    if kind is None:
+        return Rtl8814auError('timeout', 'wpa_supplicant reported no outcome of the connection before the op\'s '
+                              'timeout', retryable=True, hint='give the op more time (timeout_ms); sta.status shows '
+                              'the station now', transport=dict(t, reason='no_outcome'))
+    if kind == 'temp_disabled':
+        why = (re.search(r'\breason=(\S+)', ev) or [None, None])[1]
+        if why == 'WRONG_KEY':
+            return Rtl8814auError('invalid_argument', 'the network refused the passphrase (wpa_supplicant: WRONG_KEY)',
+                                  hint='give the network\'s passphrase', transport=dict(t, reason='wrong_key'))
+        return Rtl8814auError('kernel', 'wpa_supplicant gave up on the network (reason %s)' % why,
+                              hint='the event names the daemon\'s reason; its log says more',
+                              transport=dict(t, reason='auth_failed', daemon_reason=why))
+    if kind == 'network_not_found':
+        return Rtl8814auError('not_found', 'wpa_supplicant found no network with this SSID and security in range',
+                              hint='check the SSID and the security (a scan shows what is in range)',
+                              transport=dict(t, reason='network_not_found'))
+    reason = 'assoc_rejected' if kind == 'assoc_reject' else 'auth_rejected'
+    return Rtl8814auError('kernel', 'the access point rejected the %s (status code %s)'
+                          % ('association' if kind == 'assoc_reject' else 'authentication',
+                             status.group(1) if status else 'unknown'),
+                          hint='the status code is the 802.11 reason the AP gave (17: the AP has no room)',
+                          transport=dict(t, reason=reason, status_code=int(status.group(1)) if status else None))
+
+
+def _remove(ctx, conn, nid):
+    """REMOVE_NETWORK NID even past the op's deadline: True when the daemon removed it."""
+    try:
+        _send(ctx, conn, 'REMOVE_NETWORK %d' % nid, grace=True)
+        return True
+    except Rtl8814auError:
+        return False
+
+
+@op('sta.connect')
+def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=None, ctrl_dir=SUPPLICANT_DIR):
+    _check_args(ssid, security, passphrase)
+    conn = connect(ctx, ifname, ctrl_dir, supplicant_hint(ifname, ctrl_dir))
+    try:
+        before = station(ctx, conn, ifname)
+        prev = _previous(before)
+        if (before['wpa_state'] == 'COMPLETED' and before['ssid'] == ssid
+                and before['key_mgmt'] in SECURITY[security][3]
+                and (bssid is None or (before['bssid'] or '').lower() == bssid.lower())
+                and (freq is None or before['freq'] == freq)):
+            return Result(before, changed=False, previous=prev, warnings=[
+                'already connected to %s (%s): nothing was sent; the passphrase was not compared (the daemon never '
+                'shows it): to connect anew with it, run sta.disconnect first' % (ssid, before['key_mgmt'])])
+        old = _ours(ctx, conn)
+        if not ctx.dry_run:
+            conn.attach(left(ctx))
+        nid = None
+        try:
+            nid = _send(ctx, conn, 'ADD_NETWORK')
+            tag = '<new>' if nid is None else str(nid)
+            for command, shown in _network(security, ssid, passphrase, bssid, freq):
+                _send(ctx, conn, command.format(id=tag), None if shown is None else shown.format(id=tag))
+            _send(ctx, conn, 'SELECT_NETWORK %s' % tag)
+            if ctx.dry_run:
+                for k in old:
+                    _send(ctx, conn, 'REMOVE_NETWORK %d' % k)
+                return Result(None, changed=True, previous=prev)
+            kind, ev = _outcome(ctx, conn, nid)
+            if kind != 'connected':
+                raise _failure(conn, kind, ev, 'SELECT_NETWORK %d' % nid)
+        except Rtl8814auError as e:
+            if nid is not None:
+                removed = _remove(ctx, conn, nid)
+                e.transport = dict(e.transport or {'kind': 'wpa_ctrl', 'socket': conn.path}, removed=removed)
+            raise
+        for k in old:
+            if k != nid:
+                _remove(ctx, conn, k)
+        return Result(station(ctx, conn, ifname, GRACE_S), changed=True, previous=prev)
     finally:
         conn.close()
 

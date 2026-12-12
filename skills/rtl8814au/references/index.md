@@ -51,7 +51,7 @@ Parent skill: rtl8814au
 - [op-reg.get.md](op-reg.get.md): The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.
 - [op-reg.set-examples.md](op-reg.set-examples.md): The catalog's examples of `reg.set`: each call and its answer.
 - [op-reg.set.md](op-reg.set.md): Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked.
-- [op-sta.md](op-sta.md): The ops of the `sta` namespace: `sta.status`.
+- [op-sta.md](op-sta.md): The ops of the `sta` namespace: `sta.status`, `sta.connect`.
 
 ## Schemas
 
@@ -62,6 +62,7 @@ Parent skill: rtl8814au
 - [schema-ApClient.md](schema-ApClient.md): One associated client as hostapd lists it (STA-FIRST, STA-NEXT); null where the daemon reports nothing
 - [schema-ApStatus.md](schema-ApStatus.md): An access point as hostapd reports it (STATUS, its first BSS) with its associated clients; null where the daemon reports nothing
 - [schema-ApiVersions.md](schema-ApiVersions.md): The `ApiVersions` schema of the catalog.
+- [schema-Bssid.md](schema-Bssid.md): a BSS's MAC address, colon hex
 - [schema-Capabilities.md](schema-Capabilities.md): The `Capabilities` schema of the catalog.
 - [schema-CaptureEngine.md](schema-CaptureEngine.md): Which capture code is installed and which ran: c_extension present, absent, or present-but-disabled (RTL8814AU_FORCE_PY=1); parser, harvest and writer say c or python. The pure-Python path gives the same results; only the cost differs.
 - [schema-CaptureFile.md](schema-CaptureFile.md): The file monitor.capture wrote. frames_written == capture.frames_returned; bytes_written is the file size, headers included.
@@ -102,6 +103,7 @@ Parent skill: rtl8814au
 - [schema-ParamName.md](schema-ParamName.md): The `ParamName` schema of the catalog.
 - [schema-ParamSet.md](schema-ParamSet.md): The `ParamSet` schema of the catalog.
 - [schema-Params.md](schema-Params.md): The `Params` schema of the catalog.
+- [schema-Passphrase.md](schema-Passphrase.md): printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security
 - [schema-RegAdapter.md](schema-RegAdapter.md): The `RegAdapter` schema of the catalog.
 - [schema-RegChannel.md](schema-RegChannel.md): The `RegChannel` schema of the catalog.
 - [schema-RegDomain.md](schema-RegDomain.md): The `RegDomain` schema of the catalog.
@@ -112,6 +114,7 @@ Parent skill: rtl8814au
 - [schema-Rtap.md](schema-Rtap.md): The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say.
 - [schema-Safety.md](schema-Safety.md): The `Safety` schema of the catalog.
 - [schema-Sample.md](schema-Sample.md): The `Sample` schema of the catalog.
+- [schema-StaSecurity.md](schema-StaSecurity.md): open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional
 - [schema-StaStatus.md](schema-StaStatus.md): A station as wpa_supplicant reports it (STATUS); null where the daemon reports nothing
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.
 - [schema-TxPowerMode.md](schema-TxPowerMode.md): nl80211's TX power settings (iw's auto, limit, fixed)

@@ -60,6 +60,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
 | `sta.status` | `Interface.sta.status` | read | none | yes | 1.0 | The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one. |
 | `ap.status` | `Interface.ap.status` | read | none | yes | 1.0 | The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time. |
+| `sta.connect` | `Interface.sta.connect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it). |
 
 ### driver.identity
 
@@ -267,6 +268,10 @@ Its `result`:
       "reason": null
     },
     "reg.set": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "sta.connect": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
     },
@@ -2993,6 +2998,91 @@ Its `result`:
 }
 ```
 
+### sta.connect
+
+Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
+
+The keys and the handshakes stay in wpa_supplicant: the SDK sends control commands (ADD_NETWORK, SET_NETWORK, SELECT_NETWORK) and reads the daemon's events, and never starts, configures or saves the daemon (no SAVE_CONFIG: nothing reaches its configuration file). security: open (key_mgmt NONE), wpa2-psk (WPA-PSK, PMF optional), sae (SAE, PMF required), wpa2-psk+sae (both, PMF optional). The passphrase is a secret (x-secret): no answer, error, dry run, CLI output or tool call shows it ("<redacted>" stands for it), and the CLI reads it only from an environment variable. The network the op adds carries id_str rtl8814au, so sta.disconnect and a later sta.connect (in any process) remove only the networks the SDK added. SELECT_NETWORK disables the daemon's other networks in its memory (not in its file). The outcome, the first of: connected; the passphrase refused (CTRL-EVENT-SSID-TEMP-DISABLED reason WRONG_KEY: invalid_argument); no such network in range (CTRL-EVENT-NETWORK-NOT-FOUND: not_found); the AP rejected the association or the authentication, or the daemon gave up for another reason (kernel); nothing before the op's timeout (timeout). Every failure removes the network the op added, even past the timeout, and the error's transport says which: reason (wrong_key, network_not_found, assoc_rejected, auth_rejected, auth_failed, no_outcome), the event, status_code where the AP gave one, removed. Already connected to the same SSID with the same key management (and BSSID and frequency when given): changed false and nothing sent, with a warning (the daemon never shows a passphrase, so it is not compared).
+
+| | |
+|:---|:---|
+| Safety | disruptive |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `sta_connect` |
+| Python | `Interface(ifname).sta.connect(ssid, security, *, passphrase=None, bssid=None, freq=None, ctrl_dir='/run/wpa_supplicant', dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().sta.connect(ifname, ssid, security, *, passphrase=None, bssid=None, freq=None, ctrl_dir='/run/wpa_supplicant', dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_sta_connect`; options: dry_run, allow, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Transport | wpa_ctrl `{"paths": ["CTRL_DIR/IFNAME"], "requests": ["STATUS", "LIST_NETWORKS", "GET_NETWORK", "ATTACH", "ADD_NETWORK", "SET_NETWORK", "SELECT_NETWORK", "REMOVE_NETWORK", "DETACH"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ssid` | yes | `{"type": "string"}` | - |
+| `security` | yes | [StaSecurity](#stasecurity) | set by the SDK (the security setups sta.connect builds a wpa_supplicant network for): one of "open", "wpa2-psk", "sae", "wpa2-psk+sae" |
+| `passphrase` | no | [Passphrase](#passphrase) | - |
+| `bssid` | no | [Bssid](#bssid) | - |
+| `freq` | no | `{"description": "MHz", "type": "integer"}` | - |
+| `ctrl_dir` | no | `{"$ref": "#/components/schemas/CtrlDir", "default": "/run/wpa_supplicant"}` | - |
+
+Result `station`: [StaStatus](#stastatus)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"bssid": {"type": ["string", "null"]}, "network_id": {"type": ["integer", "null"]}, "ours": {"type": "boolean"}, "ssid": {"type": ["string", "null"]}, "wpa_state": {"type": "string"}}, "required": ["wpa_state", "ssid", "bssid", "network_id", "ours"], "type": "object"}`
+
+Example: join a WPA2 network
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.connect`, args `{"ifname": "wlan0", "passphrase": "example passphrase", "security": "wpa2-psk", "ssid": "example-net"}`, allow `disruptive`.
+
+CLI: `python -m rtl8814au sta.connect --allow disruptive --args '{"ifname": "wlan0", "passphrase": "example passphrase", "security": "wpa2-psk", "ssid": "example-net"}'`
+
+Its `result`:
+
+```json
+{
+  "bssid": "02:00:00:00:00:a1",
+  "freq": 2437,
+  "group_cipher": "CCMP",
+  "ifname": "wlan0",
+  "ip_address": "192.0.2.10",
+  "key_mgmt": "WPA2-PSK",
+  "network_id": 0,
+  "ours": true,
+  "pairwise_cipher": "CCMP",
+  "ssid": "example-net",
+  "wpa_state": "COMPLETED"
+}
+```
+
+Example: the network refuses the passphrase
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.connect`, args `{"ifname": "wlan0", "passphrase": "not the passphrase", "security": "wpa2-psk", "ssid": "example-net"}`, allow `disruptive`.
+
+CLI: `python -m rtl8814au sta.connect --allow disruptive --args '{"ifname": "wlan0", "passphrase": "not the passphrase", "security": "wpa2-psk", "ssid": "example-net"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "invalid_argument",
+    "hint": "give the network's passphrase"
+  },
+  "ok": false,
+  "op": "sta.connect"
+}
+```
+
 ## Schemas
 
 ### AdapterIdentity
@@ -3278,6 +3368,16 @@ Its `result`:
     "match"
   ],
   "type": "object"
+}
+```
+
+### Bssid
+
+```json
+{
+  "description": "a BSS's MAC address, colon hex",
+  "pattern": "^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$",
+  "type": "string"
 }
 ```
 
@@ -4843,6 +4943,16 @@ Its `result`:
 }
 ```
 
+### Passphrase
+
+```json
+{
+  "description": "printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security",
+  "pattern": "^[ -~]{1,128}$",
+  "type": "string"
+}
+```
+
 ### RegAdapter
 
 ```json
@@ -5373,6 +5483,21 @@ Its `result`:
     "capture"
   ],
   "type": "object"
+}
+```
+
+### StaSecurity
+
+```json
+{
+  "description": "open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional",
+  "enum": [
+    "open",
+    "wpa2-psk",
+    "sae",
+    "wpa2-psk+sae"
+  ],
+  "x-policy": "the security setups sta.connect builds a wpa_supplicant network for"
 }
 ```
 

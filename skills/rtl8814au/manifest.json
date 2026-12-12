@@ -41,8 +41,8 @@
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T01:34:47Z",
-      "version": "73e990486c4aee01"
+      "updated_at": "2026-12-12T01:41:40Z",
+      "version": "06912b3e697c4e8f"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -85,8 +85,8 @@
       "version": "1f6506791b40fced"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-12T01:34:47Z",
-      "version": "afb624cd816ba197"
+      "updated_at": "2026-12-12T01:41:40Z",
+      "version": "4dc58c897204bf42"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -169,12 +169,12 @@
       "version": "3d494a7b13ecb736"
     },
     "references/op-sta.md": {
-      "updated_at": "2026-12-12T01:28:38Z",
-      "version": "9b72526b5814ed31"
+      "updated_at": "2026-12-12T01:41:40Z",
+      "version": "72e5b8b6ecc882b0"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-12T01:34:47Z",
-      "version": "55cd14ef30292ba6"
+      "updated_at": "2026-12-12T01:41:40Z",
+      "version": "1a5c437fda232293"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -215,6 +215,10 @@
     "references/schema-ApiVersions.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "91589028e518497f"
+    },
+    "references/schema-Bssid.md": {
+      "updated_at": "2026-12-12T01:41:40Z",
+      "version": "475d4b05822083a1"
     },
     "references/schema-Capabilities.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -376,6 +380,10 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "97134b665e116994"
     },
+    "references/schema-Passphrase.md": {
+      "updated_at": "2026-12-12T01:41:40Z",
+      "version": "2511950466fdb822"
+    },
     "references/schema-RegAdapter.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "1e86f954a7f97d7b"
@@ -416,6 +424,10 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "432b5f19c6b79b3c"
     },
+    "references/schema-StaSecurity.md": {
+      "updated_at": "2026-12-12T01:41:40Z",
+      "version": "82e7a3461765cb7a"
+    },
     "references/schema-StaStatus.md": {
       "updated_at": "2026-12-12T01:28:05Z",
       "version": "aaf3e1b0e41e52f7"
@@ -434,5 +446,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "02d583c8c55db7b8"
+  "version": "d979246377118ef6"
 }

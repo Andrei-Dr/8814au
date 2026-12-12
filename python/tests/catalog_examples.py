@@ -242,6 +242,12 @@ def recipes():
         ('sta.status', 'a station connected to a network', associated(lone()), {'ifname': IF}, (), OK),
         ('sta.status', 'no wpa_supplicant on the interface', no_daemons(lone()), {'ifname': IF}, (), 'unavailable'),
         ('ap.status', 'an access point with two clients', lone(), {'ifname': IF}, (), OK),
+        ('sta.connect', 'join a WPA2 network', lone(),
+         {'ifname': IF, 'ssid': wpamodel.NETWORK, 'security': 'wpa2-psk', 'passphrase': wpamodel.PASSPHRASE},
+         ('disruptive',), OK),
+        ('sta.connect', 'the network refuses the passphrase', lone(),
+         {'ifname': IF, 'ssid': wpamodel.NETWORK, 'security': 'wpa2-psk', 'passphrase': 'not the passphrase'},
+         ('disruptive',), 'invalid_argument'),
     ]
     if ch['disabled'] is not None:
         at = [r[1] for r in out].index('a width wider than the band offers') + 1

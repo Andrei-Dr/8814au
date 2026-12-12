@@ -172,7 +172,7 @@ class ClientDriver(Namespace):
 
         Examples:
             a process without privileges: rtl8814au.client().driver.doctor()
-                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'sta.status': {'may_run': True, 'reason': None}, 'ap.status': {'may_run': True, 'reason': None}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
+                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'sta.status': {'may_run': True, 'reason': None}, 'ap.status': {'may_run': True, 'reason': None}, 'sta.connect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
         """
         return self._run('driver.doctor', {}, timeout_ms=timeout_ms)
 
@@ -857,6 +857,45 @@ class ClientSta(Namespace):
         """
         return self._run('sta.status', {'ifname': ifname, 'ctrl_dir': ctrl_dir}, timeout_ms=timeout_ms)
 
+    def connect(self, ifname: str, ssid: str, security: Literal['open', 'wpa2-psk', 'sae', 'wpa2-psk+sae'], *, passphrase: str | None = None, bssid: str | None = None, freq: int | None = None, ctrl_dir: str = '/run/wpa_supplicant', dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
+
+        Op sta.connect. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ifname: Ifname, string.
+            ssid: The network's SSID as text (its UTF-8 bytes, 1 to 32). string.
+            security: StaSecurity: open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional, set by the SDK (the security setups sta.connect builds a wpa_supplicant network for): one of \"open\", \"wpa2-psk\", \"sae\", \"wpa2-psk+sae\".
+            passphrase: The network's passphrase (wpa2-psk and wpa2-psk+sae: 8 to 63 characters; sae: the SAE password); none for open. Passphrase: printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security, string.
+            bssid: Join only this BSS. Bssid: a BSS's MAC address, colon hex, string.
+            freq: Scan and join only on this frequency (scan_freq and freq_list). integer.
+            ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema StaStatus; describe sta.connect shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+
+        Examples:
+            join a WPA2 network: rtl8814au.client().sta.connect('wlan0', 'example-net', 'wpa2-psk', passphrase='example passphrase', allow='disruptive')
+                -> {'ifname': 'wlan0', 'wpa_state': 'COMPLETED', 'bssid': '02:00:00:00:00:a1', 'ssid': 'example-net', 'freq': 2437, 'network_id': 0, 'ours': True, 'key_mgmt': 'WPA2-PSK', 'pairwise_cipher': 'CCMP', 'group_cipher': 'CCMP', 'ip_address': '192.0.2.10'}
+            the network refuses the passphrase: rtl8814au.client().sta.connect('wlan0', 'example-net', 'wpa2-psk', passphrase='not the passphrase', allow='disruptive')
+                -> raises InvalidArgument (hint: give the network's passphrase)
+        """
+        return self._run('sta.connect', {'ifname': ifname, 'ssid': ssid, 'security': security, 'passphrase': passphrase, 'bssid': bssid, 'freq': freq, 'ctrl_dir': ctrl_dir}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
 
 class ClientAp(Namespace):
     """The ap ops, every parameter explicit."""
@@ -1079,6 +1118,44 @@ class InterfaceSta(Namespace):
                 -> raises Unavailable (hint: wpa_supplicant is not running on wlan0 with its control interface in /run/wpa_supplicant; the SDK does not start it: start it with a ctrl_interface (for one: wpa_supplicant -B -i wlan0 -c CONF, with ctrl_interface=/run/wpa_supplicant in CONF), or name the directory it uses (ctrl_dir))
         """
         return self._run('sta.status', {'ifname': self._subject, 'ctrl_dir': ctrl_dir}, timeout_ms=timeout_ms)
+
+    def connect(self, ssid: str, security: Literal['open', 'wpa2-psk', 'sae', 'wpa2-psk+sae'], *, passphrase: str | None = None, bssid: str | None = None, freq: int | None = None, ctrl_dir: str = '/run/wpa_supplicant', dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
+
+        Op sta.connect. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ssid: The network's SSID as text (its UTF-8 bytes, 1 to 32). string.
+            security: StaSecurity: open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional, set by the SDK (the security setups sta.connect builds a wpa_supplicant network for): one of \"open\", \"wpa2-psk\", \"sae\", \"wpa2-psk+sae\".
+            passphrase: The network's passphrase (wpa2-psk and wpa2-psk+sae: 8 to 63 characters; sae: the SAE password); none for open. Passphrase: printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security, string.
+            bssid: Join only this BSS. Bssid: a BSS's MAC address, colon hex, string.
+            freq: Scan and join only on this frequency (scan_freq and freq_list). integer.
+            ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema StaStatus; describe sta.connect shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+
+        Examples:
+            join a WPA2 network: Interface('wlan0').sta.connect('example-net', 'wpa2-psk', passphrase='example passphrase', allow='disruptive')
+                -> {'ifname': 'wlan0', 'wpa_state': 'COMPLETED', 'bssid': '02:00:00:00:00:a1', 'ssid': 'example-net', 'freq': 2437, 'network_id': 0, 'ours': True, 'key_mgmt': 'WPA2-PSK', 'pairwise_cipher': 'CCMP', 'group_cipher': 'CCMP', 'ip_address': '192.0.2.10'}
+            the network refuses the passphrase: Interface('wlan0').sta.connect('example-net', 'wpa2-psk', passphrase='not the passphrase', allow='disruptive')
+                -> raises InvalidArgument (hint: give the network's passphrase)
+        """
+        return self._run('sta.connect', {'ifname': self._subject, 'ssid': ssid, 'security': security, 'passphrase': passphrase, 'bssid': bssid, 'freq': freq, 'ctrl_dir': ctrl_dir}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 
 
 class InterfaceAp(Namespace):
@@ -1482,4 +1559,5 @@ BINDINGS = {
     'params.set': (None, None, 'set'),
     'sta.status': ('Interface', 'sta', 'status'),
     'ap.status': ('Interface', 'ap', 'status'),
+    'sta.connect': ('Interface', 'sta', 'connect'),
 }
