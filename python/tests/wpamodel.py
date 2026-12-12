@@ -37,10 +37,78 @@ def _unhex(v):
     return bytes.fromhex(v).decode('utf-8')
 
 
-def _unquote(v):
-    if len(v) >= 2 and v[0] == '"' and v[-1] == '"':
-        return v[1:-1]
+_HEX = b'0123456789abcdefABCDEF'
+
+
+def _printf_decode(s):
+    """src/utils/common.c printf_decode: the escapes it consumes (\\ \\ \\ " \\n \\r \\t \\e \\b \\f \\v,
+    \\xHH or \\xH, octal \\NNN up to three digits); any other escaped byte is that byte, and a bare byte
+    passes through."""
+    esc = {ord('n'): 10, ord('r'): 13, ord('t'): 9, ord('e'): 27, ord('b'): 8, ord('f'): 12, ord('v'): 11}
+    out, b, i = bytearray(), s.encode('utf-8'), 0
+    while i < len(b):
+        if b[i] != 0x5c:
+            out.append(b[i])
+            i += 1
+            continue
+        i += 1
+        if i >= len(b):
+            break                                   # a trailing backslash decodes to nothing, as in the daemon
+        c = b[i]
+        if c in esc:
+            out.append(esc[c])
+            i += 1
+        elif 0x30 <= c <= 0x37:                     # octal: up to three digits all together
+            val, n = 0, 0
+            while i < len(b) and n < 3 and 0x30 <= b[i] <= 0x37:
+                val = val * 8 + (b[i] - 0x30)
+                i, n = i + 1, n + 1
+            out.append(val & 0xff)
+        elif c in b'xX':
+            i += 1
+            if i + 1 < len(b) and b[i] in _HEX and b[i + 1] in _HEX:
+                out.append(int(b[i:i + 2], 16))
+                i += 2
+            elif i < len(b) and b[i] in _HEX:       # the decoder's one-hex-digit fallback
+                out.append(int(b[i:i + 1], 16))
+                i += 1
+            # else: nothing is decoded, the backslash and x are consumed
+        else:
+            out.append(c)                           # an unknown escape decodes to the escaped byte
+            i += 1
+    return bytes(out)
+
+
+def _parse_psk(value):
+    """wpa_config_parse_psk (wpa_supplicant/config.c): the raw span between the first quote and the last,
+    8..63 bytes with no control character (has_ctrl_char); otherwise 64 hex digits or no value at all."""
+    if value.startswith('"'):
+        v = value[1:]
+        j = v.rfind('"')                            # the span runs to the LAST quote: none is escaped
+        span = (v if j < 0 else v[:j]).encode('utf-8')
+        if not 8 <= len(span) <= 63 or any(b < 32 or b == 127 for b in span):
+            return None
+        return span.decode('utf-8', 'replace')
+    if len(value) == 64 and all(c in '0123456789abcdefABCDEF' for c in value):
+        return bytes.fromhex(value).decode('utf-8', 'replace')
     return None
+
+
+def _parse_string(value):
+    """wpa_config_parse_string (src/utils/common.c): "..." is the raw span whose closing quote must be the
+    value's last character, P"..." is printf_decode over the span, anything else is hex bytes or nothing."""
+    if value.startswith('P"'):
+        rest, decoded = value[2:], True
+    elif value.startswith('"'):
+        rest, decoded = value[1:], False
+    else:
+        if len(value) % 2 or not all(c in '0123456789abcdefABCDEF' for c in value):
+            return None
+        return bytes.fromhex(value).decode('utf-8', 'replace')
+    if not rest.endswith('"'):
+        return None
+    span = rest[:-1]
+    return (_printf_decode(span) if decoded else span.encode('utf-8')).decode('utf-8', 'replace')
 
 
 class Supplicant(object):
@@ -143,9 +211,10 @@ class Supplicant(object):
             except ValueError:
                 return 'FAIL\n'
         elif field in ('psk', 'sae_password', 'id_str'):
-            v = _unquote(value)
-            # as wpa_supplicant/config.c wpa_config_parse_psk: the psk bound is BYTES of the quoted span
-            if v is None or (field == 'psk' and not 8 <= len(v.encode('utf-8')) <= 63):
+            # each field parsed as the daemon parses it (F-WPA-QUOTE's test teeth: a mangled value fails
+            # the model exactly where it would fail wpa_supplicant)
+            v = _parse_psk(value) if field == 'psk' else _parse_string(value)
+            if v is None:
                 return 'FAIL\n'
             n[field] = v
         else:

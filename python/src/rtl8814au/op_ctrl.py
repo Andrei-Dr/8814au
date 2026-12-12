@@ -79,6 +79,26 @@ def ssid_text(escaped):
     return unescape(escaped).decode('utf-8', 'replace')
 
 
+# the escapes printf_decode consumes back to one byte (the decoder unescape() mirrors): an encoder that
+# emits only these, and passes every other byte through as the decoder does, round-trips exactly
+_P_ESCAPES = {'\\': '\\\\', '"': '\\"', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\x1b': '\\e'}
+
+
+def p_quote(text):
+    """TEXT as a wpa_supplicant P"..." string: the form wpa_config_parse_string runs through printf_decode
+    (src/utils/common.c), so the daemon reads back exactly these bytes. A control byte - which no plain
+    quoted span survives (has_ctrl_char) - travels as \\xHH, the two hex digits the decoder eats as it."""
+    out = []
+    for ch in text:
+        if ch in _P_ESCAPES:
+            out.append(_P_ESCAPES[ch])
+        elif any(b < 32 or b == 127 for b in ch.encode('utf-8')):
+            out.extend('\\x%02x' % b for b in ch.encode('utf-8'))
+        else:
+            out.append(ch)
+    return 'P"%s"' % ''.join(out)
+
+
 def _int(v):
     return int(v) if v is not None and v.lstrip('-').isdigit() else None
 
@@ -233,7 +253,15 @@ def _network(security, ssid, passphrase, bssid, freq):
     key_mgmt, field, pmf, _ = SECURITY[security]
     out = [('ssid %s' % ssid.encode('utf-8').hex(), None), ('key_mgmt %s' % key_mgmt, None)]
     if field is not None:
-        out.append(('%s "%s"' % (field, passphrase), '%s "%s"' % (field, REDACTED)))
+        if field == 'sae_password':
+            # STR_KEY: wpa_config_parse_string - the P"..." form decodes back to the exact bytes whatever
+            # they are; a plain span is raw and cannot carry a rule for what the receipt must re-read
+            value, shown = p_quote(passphrase), 'P"%s"' % REDACTED
+        else:
+            # psk: wpa_config_parse_psk copies the span between the first quote and the last without
+            # decoding - the raw form is exact (and has no P form: one would reach its hex branch and fail)
+            value, shown = '"%s"' % passphrase, '"%s"' % REDACTED
+        out.append(('%s %s' % (field, value), '%s %s' % (field, shown)))
     if pmf is not None:
         out.append(('ieee80211w %d' % pmf, None))
     if bssid is not None:

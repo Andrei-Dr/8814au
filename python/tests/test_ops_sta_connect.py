@@ -61,7 +61,7 @@ def test_sae_sets_its_password_and_requires_management_frame_protection():
     env, t, _ = run(psk(ssid='example-sae', security='sae'))
     assert env['ok'] is True, env
     assert 'SET_NETWORK 0 key_mgmt SAE' in t.ctrl_sent and 'SET_NETWORK 0 ieee80211w 2' in t.ctrl_sent
-    assert 'SET_NETWORK 0 sae_password "%s"' % PASS in t.ctrl_sent
+    assert 'SET_NETWORK 0 sae_password P"%s"' % PASS in t.ctrl_sent
     secretless(env)
 
 
