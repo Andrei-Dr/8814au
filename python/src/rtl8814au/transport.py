@@ -97,5 +97,12 @@ class Transport(object):
         accepting it shows in the netdev statistics, not here."""
         raise NotImplementedError
 
+    def stream(self, ifname, store='full'):
+        """Open a capture on monitor IFNAME that runs until it is closed: a Capture (its frames() reads it, its
+        close() ends it). The kernel hands over only frames that arrive after the socket opened, so a caller
+        that wants to hear what its own send brings back opens the stream before it sends. A CaptureError when
+        the capture cannot start."""
+        raise NotImplementedError
+
     def close(self):
         """Release what the transport holds open (sockets)."""

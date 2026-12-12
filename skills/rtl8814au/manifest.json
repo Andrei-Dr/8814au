@@ -41,8 +41,8 @@
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-11T19:31:24Z",
-      "version": "d457cc55f1e7802c"
+      "updated_at": "2026-12-12T00:52:30Z",
+      "version": "642598d79ecb61cd"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -81,8 +81,8 @@
       "version": "1f6506791b40fced"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-11T23:21:22Z",
-      "version": "afa12300c5d5f09f"
+      "updated_at": "2026-12-12T00:52:30Z",
+      "version": "94cd2620ddddabec"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -132,6 +132,10 @@
       "updated_at": "2026-12-11T23:27:59Z",
       "version": "b3d43aac16be50ff"
     },
+    "references/op-monitor.exchange.md": {
+      "updated_at": "2026-12-12T01:01:52Z",
+      "version": "9ffcbdf6dc6c655b"
+    },
     "references/op-monitor.inject.md": {
       "updated_at": "2026-12-11T21:51:58Z",
       "version": "5ab9c2039c1817c7"
@@ -169,8 +173,8 @@
       "version": "3d494a7b13ecb736"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-11T23:21:22Z",
-      "version": "e89ea4fcfdc89569"
+      "updated_at": "2026-12-12T01:01:52Z",
+      "version": "491113f5486d53a7"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -199,6 +203,10 @@
     "references/schema-Alpha2.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "a5e6dd35ee698124"
+    },
+    "references/schema-Answer.md": {
+      "updated_at": "2026-12-12T00:52:30Z",
+      "version": "8ddc815e60b83e22"
     },
     "references/schema-ApiVersions.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -263,6 +271,10 @@
     "references/schema-ErrorEnvelope.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "0f2da388992fcef7"
+    },
+    "references/schema-Exchange.md": {
+      "updated_at": "2026-12-12T00:52:30Z",
+      "version": "c0e36b349300b2fc"
     },
     "references/schema-FcsfailActive.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -404,6 +416,10 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "432b5f19c6b79b3c"
     },
+    "references/schema-SelfRx.md": {
+      "updated_at": "2026-12-12T00:52:30Z",
+      "version": "5636f9dbd263e77e"
+    },
     "references/schema-TxPower.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "60e382cf05549d47"
@@ -418,5 +434,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "832783904de1bfbe"
+  "version": "bfa1b9255dc760e0"
 }

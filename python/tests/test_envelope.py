@@ -66,6 +66,8 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
             ('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437}, F.world()),
             ('monitor.inject', {'ifname': 'wlan0', 'frames': ['40003c00ffffffffffff02000000000102000000000100000000']}, F.world()),
+            ('monitor.exchange', {'ifname': 'wlan0', 'frames': ['40003c00ffffffffffff02000000000102000000000100000000'],
+                                  'window_ms': 10}, F.world()),
             ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
             ('iface.del', {'ifname': 'mon9'}, F.world()),
@@ -144,7 +146,9 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
             ('monitor.inject',
              {'ifname': 'wlan0', 'frames': ['40003c00ffffffffffff02000000000102000000000100000000']}, F.world()),
             ('monitor.capture', {'ifname': 'wlan0', 'path': os.path.join(capdir, 'cap.pcapng'),
-                                 'duration_ms': 100}, F.world())] + [
+                                 'duration_ms': 100}, F.world()),
+            ('monitor.exchange', {'ifname': 'wlan0', 'frames': ['40003c00ffffffffffff02000000000102000000000100000000'],
+                                  'window_ms': 10}, F.world())] + [
             ('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
             ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
             ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),

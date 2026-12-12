@@ -112,6 +112,10 @@ Its `result`:
       "may_run": false,
       "reason": "this process lacks CAP_NET_RAW"
     },
+    "monitor.exchange": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_RAW"
+    },
     "monitor.inject": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_RAW"

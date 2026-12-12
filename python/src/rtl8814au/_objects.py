@@ -172,7 +172,7 @@ class ClientDriver(Namespace):
 
         Examples:
             a process without privileges: rtl8814au.client().driver.doctor()
-                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.inject': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
+                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.inject': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.exchange': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
         """
         return self._run('driver.doctor', {}, timeout_ms=timeout_ms)
 
@@ -806,6 +806,53 @@ class ClientMonitor(Namespace):
         """
         return self._run('monitor.capture', {'ifname': ifname, 'path': path, 'format': format, 'snaplen': snaplen, 'duration_ms': duration_ms, 'max_frames': max_frames, 'max_bytes': max_bytes}, dry_run=dry_run, timeout_ms=timeout_ms)
 
+    def exchange(self, ifname: str, *, frames: list[str] | tuple[str, ...] | None = None, pcap: str | None = None, count: int = 1, interval_ms: int = 0, tx: dict | None = None, window_ms: int = 200, match: dict | None = None, max_answers: int = 64, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Send frames out of a monitor interface and collect what answers them: the capture of the same interface is open before the send, and every frame the match rule takes within the window after the last send comes back with its kernel receive time and its delta from the send, with whether the radio heard its own frames come back.
+
+        Op monitor.exchange. Safety: transmit. Privilege: CAP_NET_RAW. Idempotent: no. Needs a monitor interface now, else WrongState with nothing sent (fix it with iface.set_type). Needs the interface itself up, else WrongState with nothing sent (fix it with link.set_state).
+
+        Args:
+            ifname: Ifname, string.
+            frames: The request: frames as the hex text of their 802.11 bytes, no FCS (the hardware appends its own). Exactly one of frames and pcap. array; of string.
+            pcap: Absolute path of a capture file to read the request from: pcap or pcapng whose link type is 127 (radiotap) or 105 (802.11). Exactly one of frames and pcap. string.
+            count: How many times the whole request is sent: a plan of 2 frames with count 3 sends 6. integer; set by the SDK (an SDK bound on one call's work): 1..1000000; default 1.
+            interval_ms: Milliseconds between the sends of two frames (0: as fast as the driver's transmit pool accepts). The window is timed from the last send of the plan. integer; set by the SDK (an SDK bound on one call's work): 0..60000; default 0.
+            tx: object.
+            window_ms: Milliseconds to keep listening after the last send; the window opens at the first one. The call's timeout_ms bounds the whole call: at it the window closes early, stopped_at_deadline says so and a warning names the milliseconds it did listen. integer; set by the SDK (an SDK bound on one call's listening): 1..60000; default 200.
+            match: Which received frames count as answers; the keys are ANDed and every one is optional: addr1, addr2 and addr3 (MACs in the 02:00:00:00:00:01 form, case anywhere allowed), type (0 management, 1 control, 2 data) and subtype as the frame control field numbers them, seq (the 12-bit sequence number) and dialog_token (the byte an action frame carries behind category and action; a frame that is not an action frame carries none). Absent or empty: frames addressed to the interface, addr1 equal to the sent frames' addr2, which is where a station points the answer to a probe it heard. object; set by the SDK (the rule keys the description names): any.
+            max_answers: The most answers to keep (the first ones heard); a rule that keeps matching afterwards is counted and said in a warning, not returned. integer; set by the SDK (an SDK bound on one call's work): 1..1024; default 64.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'transmit', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema Exchange; describe monitor.exchange shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+
+        Examples:
+            on a station interface: rtl8814au.client().monitor.exchange('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
+                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
+            a monitor interface whose link is down: rtl8814au.client().monitor.exchange('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
+                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
+            a probe request, once, on an adapter that hears nothing: rtl8814au.client().monitor.exchange('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
+                -> {'sent': 1, 'errors': 0, 'first_errno': None, 'answers': [], 'self_rx': {'heard': False, 'count': 0, 'first_ts_ns': None}, 'window_ms': 200, 'stopped_at_deadline': False}
+            a probe request, once, on an adapter that hears its own frames: rtl8814au.client().monitor.exchange('wlan0', frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
+                -> {'sent': 1, 'errors': 0, 'first_errno': None, 'answers': [], 'self_rx': {'heard': True, 'count': 1, 'first_ts_ns': 1765239400000000000}, 'window_ms': 200, 'stopped_at_deadline': False}
+        """
+        return self._run('monitor.exchange', {'ifname': ifname, 'frames': frames, 'pcap': pcap, 'count': count, 'interval_ms': interval_ms, 'tx': tx, 'window_ms': window_ms, 'match': match, 'max_answers': max_answers}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
+
 
 class ClientLink(Namespace):
     """The link ops, every parameter explicit."""
@@ -1067,6 +1114,52 @@ class Monitor(MonitorBase):
                 -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
         """
         return self._run('monitor.capture', {'ifname': self._subject, 'path': path, 'format': format, 'snaplen': snaplen, 'duration_ms': duration_ms, 'max_frames': max_frames, 'max_bytes': max_bytes}, dry_run=dry_run, timeout_ms=timeout_ms)
+
+    def exchange(self, *, frames: list[str] | tuple[str, ...] | None = None, pcap: str | None = None, count: int = 1, interval_ms: int = 0, tx: dict | None = None, window_ms: int = 200, match: dict | None = None, max_answers: int = 64, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
+        """Send frames out of a monitor interface and collect what answers them: the capture of the same interface is open before the send, and every frame the match rule takes within the window after the last send comes back with its kernel receive time and its delta from the send, with whether the radio heard its own frames come back.
+
+        Op monitor.exchange. Safety: transmit. Privilege: CAP_NET_RAW. Idempotent: no. Needs a monitor interface now, else WrongState with nothing sent (fix it with iface.set_type). Needs the interface itself up, else WrongState with nothing sent (fix it with link.set_state).
+
+        Args:
+            frames: The request: frames as the hex text of their 802.11 bytes, no FCS (the hardware appends its own). Exactly one of frames and pcap. array; of string.
+            pcap: Absolute path of a capture file to read the request from: pcap or pcapng whose link type is 127 (radiotap) or 105 (802.11). Exactly one of frames and pcap. string.
+            count: How many times the whole request is sent: a plan of 2 frames with count 3 sends 6. integer; set by the SDK (an SDK bound on one call's work): 1..1000000; default 1.
+            interval_ms: Milliseconds between the sends of two frames (0: as fast as the driver's transmit pool accepts). The window is timed from the last send of the plan. integer; set by the SDK (an SDK bound on one call's work): 0..60000; default 0.
+            tx: object.
+            window_ms: Milliseconds to keep listening after the last send; the window opens at the first one. The call's timeout_ms bounds the whole call: at it the window closes early, stopped_at_deadline says so and a warning names the milliseconds it did listen. integer; set by the SDK (an SDK bound on one call's listening): 1..60000; default 200.
+            match: Which received frames count as answers; the keys are ANDed and every one is optional: addr1, addr2 and addr3 (MACs in the 02:00:00:00:00:01 form, case anywhere allowed), type (0 management, 1 control, 2 data) and subtype as the frame control field numbers them, seq (the 12-bit sequence number) and dialog_token (the byte an action frame carries behind category and action; a frame that is not an action frame carries none). Absent or empty: frames addressed to the interface, addr1 equal to the sent frames' addr2, which is where a station points the answer to a probe it heard. object; set by the SDK (the rule keys the description names): any.
+            max_answers: The most answers to keep (the first ones heard); a rule that keeps matching afterwards is counted and said in a warning, not returned. integer; set by the SDK (an SDK bound on one call's work): 1..1024; default 64.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            allow: 'transmit', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema Exchange; describe monitor.exchange shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent
+
+        Examples:
+            on a station interface: Monitor('wlan0').exchange(frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
+                -> raises WrongState (hint: make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
+            a monitor interface whose link is down: Monitor('wlan0').exchange(frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
+                -> raises WrongState (hint: bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"]))
+            a probe request, once, on an adapter that hears nothing: Monitor('wlan0').exchange(frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
+                -> {'sent': 1, 'errors': 0, 'first_errno': None, 'answers': [], 'self_rx': {'heard': False, 'count': 0, 'first_ts_ns': None}, 'window_ms': 200, 'stopped_at_deadline': False}
+            a probe request, once, on an adapter that hears its own frames: Monitor('wlan0').exchange(frames=['40003c00ffffffffffff02000000000102000000000100000000'], allow='transmit')
+                -> {'sent': 1, 'errors': 0, 'first_errno': None, 'answers': [], 'self_rx': {'heard': True, 'count': 1, 'first_ts_ns': 1765239400000000000}, 'window_ms': 200, 'stopped_at_deadline': False}
+        """
+        return self._run('monitor.exchange', {'ifname': self._subject, 'frames': frames, 'pcap': pcap, 'count': count, 'interval_ms': interval_ms, 'tx': tx, 'window_ms': window_ms, 'match': match, 'max_answers': max_answers}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 
 
 class InterfaceCounters(Namespace):
@@ -1494,6 +1587,7 @@ BINDINGS = {
     'monitor.sample': ('Monitor', None, 'sample'),
     'monitor.inject': ('Monitor', None, 'inject'),
     'monitor.capture': ('Monitor', None, 'capture'),
+    'monitor.exchange': ('Monitor', None, 'exchange'),
     'link.set_state': ('Interface', 'link', 'set_state'),
     'iface.set_type': ('Interface', None, 'set_type'),
     'iface.set_monitor_flags': ('Interface', None, 'set_monitor_flags'),

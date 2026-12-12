@@ -49,6 +49,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
 | `monitor.inject` | `Monitor.inject` | transmit | CAP_NET_RAW | no | 1.0 | Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted. |
 | `monitor.capture` | `Monitor.capture` | read | CAP_NET_RAW | no | 1.0 | Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block. |
+| `monitor.exchange` | `Monitor.exchange` | transmit | CAP_NET_RAW | no | 1.0 | Send frames out of a monitor interface and collect what answers them: the capture of the same interface is open before the send, and every frame the match rule takes within the window after the last send comes back with its kernel receive time and its delta from the send, with whether the radio heard its own frames come back. |
 | `link.set_state` | `Interface.link.set_state` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Bring an interface up or down (rtnetlink, as ip link set up/down). |
 | `iface.set_type` | `Interface.set_type` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags. |
 | `iface.set_monitor_flags` | `Interface.set_monitor_flags` | reversible | CAP_NET_ADMIN | yes | 1.0 | Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it). |
@@ -234,6 +235,10 @@ Its `result`:
       "reason": null
     },
     "monitor.capture": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_RAW"
+    },
+    "monitor.exchange": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_RAW"
     },
@@ -1330,6 +1335,143 @@ Refused, nothing sent; the error envelope (abridged):
   },
   "ok": false,
   "op": "monitor.capture"
+}
+```
+
+### monitor.exchange
+
+Send frames out of a monitor interface and collect what answers them: the capture of the same interface is open before the send, and every frame the match rule takes within the window after the last send comes back with its kernel receive time and its delta from the send, with whether the radio heard its own frames come back.
+
+| | |
+|:---|:---|
+| Safety | transmit |
+| Privilege | CAP_NET_RAW |
+| Idempotent | no |
+| Since | 1.0 |
+| Conformance case | `monitor_exchange` |
+| Python | `Monitor(ifname).exchange(*, frames=None, pcap=None, count=1, interval_ms=0, tx=None, window_ms=200, match=None, max_answers=64, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().monitor.exchange(ifname, *, frames=None, pcap=None, count=1, interval_ms=0, tx=None, window_ms=200, match=None, max_answers=64, dry_run=False, allow=(), timeout_ms=None)` |
+| Tool | `rtl8814au_monitor_exchange`; options: dry_run, allow, timeout_ms |
+| Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL"}` |
+| Transport | packet `{"socket": "AF_PACKET SOCK_RAW ETH_P_ALL send"}` |
+| Transport | rtnetlink |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Requires | `{"iftype": "monitor"}` |
+| Precondition | `{"fixed_by": "iface.set_type", "iface_type": "monitor"}` |
+| Precondition | `{"fixed_by": "link.set_state", "link": "up"}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `frames` | no | `{"items": {"pattern": "^[0-9a-fA-F]+$", "type": "string"}, "minItems": 1, "type": "array", "x-policy": "an SDK bound on one call's work"}` | - |
+| `pcap` | no | `{"pattern": "^/", "type": "string"}` | - |
+| `count` | no | `{"default": 1, "maximum": 1000000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 1..1000000 |
+| `interval_ms` | no | `{"default": 0, "maximum": 60000, "minimum": 0, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 0..60000 |
+| `tx` | no | `{"description": "The transmit vector the driver reads out of the frame's radiotap header (monitor.profile's radiotap_tx). One rate kind: rate_kbps (one of the 12 legacy rates), mcs {index 0..31, bw 20\|40, sgi, ldpc, stbc 0..3} or vht {mcs 0..9, nss 1..4, bw 20\|40\|80, sgi, ldpc, stbc}; no_ack sends once and waits for no ACK, retries (0..63) counts attempts up to one, and the two exclude each other. A rate wider than the tuned channel, CCK on 5 GHz and the combinations IEEE leaves undefined are refused naming the value.", "properties": {"mcs": {"type": "object"}, "no_ack": {"type": "boolean"}, "rate_kbps": {"type": "integer"}, "retries": {"type": "integer"}, "vht": {"type": "object"}}, "type": "object"}` | - |
+| `window_ms` | no | `{"default": 200, "maximum": 60000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's listening"}` | set by the SDK (an SDK bound on one call's listening): 1..60000 |
+| `match` | no | `{"properties": {"addr1": {"type": "string"}, "addr2": {"type": "string"}, "addr3": {"type": "string"}, "dialog_token": {"type": "integer"}, "seq": {"type": "integer"}, "subtype": {"type": "integer"}, "type": {"type": "integer"}}, "type": "object", "x-policy": "the rule keys the description names"}` | set by the SDK (the rule keys the description names): any |
+| `max_answers` | no | `{"default": 64, "maximum": 1024, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 1..1024 |
+
+Result `exchange`: [Exchange](#exchange)
+
+What it replaced (`previous`): `{"description": "an exchange replaces no state: the interface keeps its channel, width and flags, so previous is null", "type": "null"}`
+
+Example: on a station interface
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, get_interface_channel (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `monitor.exchange`, args `{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}`, allow `transmit`.
+
+CLI: `python -m rtl8814au monitor.exchange --allow transmit --args '{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "make it a monitor interface first with iface.set_type {\"ifname\": \"wlan0\", \"iftype\": \"monitor\"}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
+  },
+  "ok": false,
+  "op": "monitor.exchange"
+}
+```
+
+Example: a monitor interface whose link is down
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `monitor.exchange`, args `{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}`, allow `transmit`.
+
+CLI: `python -m rtl8814au monitor.exchange --allow transmit --args '{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "wrong_state",
+    "hint": "bring it up first with link.set_state {\"ifname\": \"wlan0\", \"up\": true}, which is disruptive: allow it (CLI --allow disruptive, Python allow=['disruptive'], MCP \"allow\": [\"disruptive\"])"
+  },
+  "ok": false,
+  "op": "monitor.exchange"
+}
+```
+
+Example: a probe request, once, on an adapter that hears nothing
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state, packet_inject, packet_ring (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `monitor.exchange`, args `{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}`, allow `transmit`.
+
+CLI: `python -m rtl8814au monitor.exchange --allow transmit --args '{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "answers": [],
+  "errors": 0,
+  "first_errno": null,
+  "self_rx": {
+    "count": 0,
+    "first_ts_ns": null,
+    "heard": false
+  },
+  "sent": 1,
+  "stopped_at_deadline": false,
+  "window_ms": 200
+}
+```
+
+Example: a probe request, once, on an adapter that hears its own frames
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, link_state, packet_inject, packet_ring (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `monitor.exchange`, args `{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}`, allow `transmit`.
+
+CLI: `python -m rtl8814au monitor.exchange --allow transmit --args '{"frames": ["40003c00ffffffffffff02000000000102000000000100000000"], "ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "answers": [],
+  "errors": 0,
+  "first_errno": null,
+  "self_rx": {
+    "count": 1,
+    "first_ts_ns": 1765239400000000000,
+    "heard": true
+  },
+  "sent": 1,
+  "stopped_at_deadline": false,
+  "window_ms": 200
 }
 ```
 
@@ -3059,6 +3201,34 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### Answer
+
+```json
+{
+  "additionalProperties": false,
+  "description": "One received frame the exchange took as an answer.",
+  "properties": {
+    "delta_ns": {
+      "description": "ts_ns minus the host's estimated time of the last send at or before the frame's arrival (see Exchange)",
+      "type": "integer"
+    },
+    "frame": {
+      "$ref": "#/components/schemas/Frame"
+    },
+    "ts_ns": {
+      "description": "the kernel's receive timestamp of the frame, nanoseconds since the epoch",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "ts_ns",
+    "delta_ns",
+    "frame"
+  ],
+  "type": "object"
+}
+```
+
 ### ApiVersions
 
 ```json
@@ -3835,6 +4005,67 @@ Refused, nothing sent; the error envelope (abridged):
     "op",
     "api",
     "error"
+  ],
+  "type": "object"
+}
+```
+
+### Exchange
+
+```json
+{
+  "additionalProperties": false,
+  "description": "What one monitor.exchange call sent and heard. The frames heard are stamped by the kernel's clock for the instant it took them; the sends are timed by this host's clock at the moment the send call began plus the pacing plan (send k begins interval_ms*k after the first, the loop's own rule). These are two clocks, not corrected for drift between them: delta_ns is the honest as-measured difference, sound for a self-echo or an exchange of tens of milliseconds, not a sub-microsecond claim about the air. The window opens at the first send and closes window_ms after the last estimated one; stopped_at_deadline says the call's timeout_ms closed it first. A frame received inside the window whose bytes are one of the frames that was sent (the FCS the hardware appends not counted) is the interface hearing itself: counted in self_rx, never an answer. Whether a radio hears its own transmission at all is a property of the radio; it is reported, never assumed. An injected frame goes out behind the same channel access as every other frame, so nothing here is timed at SIFS.",
+  "properties": {
+    "answers": {
+      "description": "the frames received inside the window that the match rule took, in receive order, at most max_answers of them",
+      "items": {
+        "$ref": "#/components/schemas/Answer"
+      },
+      "type": "array"
+    },
+    "errors": {
+      "description": "frames the kernel refused, each of them not sent",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "first_errno": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the errno of the first refused frame (105 is ENOBUFS, the driver's transmit pool full), null when errors is 0"
+    },
+    "self_rx": {
+      "$ref": "#/components/schemas/SelfRx"
+    },
+    "sent": {
+      "description": "frames the kernel accepted",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "stopped_at_deadline": {
+      "description": "the call's timeout_ms closed the window before window_ms after the last send had come",
+      "type": "boolean"
+    },
+    "window_ms": {
+      "description": "the window the call was asked to listen",
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "sent",
+    "errors",
+    "first_errno",
+    "answers",
+    "self_rx",
+    "window_ms",
+    "stopped_at_deadline"
   ],
   "type": "object"
 }
@@ -5247,6 +5478,42 @@ Refused, nothing sent; the error envelope (abridged):
   "required": [
     "frames",
     "capture"
+  ],
+  "type": "object"
+}
+```
+
+### SelfRx
+
+```json
+{
+  "additionalProperties": false,
+  "description": "Whether the radio heard the frames this call sent: frames received inside the window whose bytes are one of the frames sent (the FCS the hardware appends not counted).",
+  "properties": {
+    "count": {
+      "description": "echoes heard inside the window",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "first_ts_ns": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the kernel timestamp of the first echo heard, null when heard is false"
+    },
+    "heard": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "heard",
+    "count",
+    "first_ts_ns"
   ],
   "type": "object"
 }

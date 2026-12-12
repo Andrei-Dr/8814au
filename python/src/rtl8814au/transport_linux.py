@@ -132,6 +132,10 @@ class LinuxTransport(Transport):
         return _capture.capture(ifname, path, format=format, snaplen=snaplen, duration_ms=duration_ms,
                                 max_frames=max_frames, max_bytes=max_bytes, info=info)
 
+    def stream(self, ifname, store='full'):
+        from . import _capture
+        return _capture.open(ifname, store=store)
+
     def close(self):
         if self._nl is not None:
             self._nl.close()
