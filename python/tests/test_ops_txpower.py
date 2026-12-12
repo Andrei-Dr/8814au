@@ -260,5 +260,6 @@ def test_iface_info_carries_the_maximum_of_its_channel():
 
 def test_iface_info_of_a_monitor_vif_carries_its_channels_maximum():
     w = fake.synthetic_channels(world(with_vif=True))
+    f, top = channel_max(synth())
     r = valid(caller(w)[0].call('iface.info', {'ifname': 'mon0'}))
-    assert r['freq'] is None or r['channel_max_mbm'] == channel_max(synth())[1]
+    assert top is not None and r['freq'] == f and r['channel_max_mbm'] == top
