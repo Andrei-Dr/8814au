@@ -204,3 +204,30 @@ def test_a_discovery_call_that_answers_an_error_is_named_in_its_place():
     lines = prime.prime(Failing(caller(fake.world()), 'iface.list')).splitlines()
     assert 'iface.list: error timeout: ' + 'x' * 80 in lines
     assert 'interfaces:' not in lines and lines[-1] == prime.NEXT
+
+
+# ---- python -m rtl8814au prime ----
+
+def run_cli(argv, c):
+    import io
+    from rtl8814au import cli
+    out = io.StringIO()
+    return cli.main(argv, caller=c, stdout=out), out.getvalue()
+
+
+def test_the_prime_command_prints_the_block_and_exits_0():
+    rc, text = run_cli(['prime'], caller(fake.world()))
+    assert rc == 0 and text == prime.prime(caller(fake.world()))
+
+
+def test_the_prime_command_exits_0_when_a_discovery_call_answered_an_error():
+    rc, text = run_cli(['prime'], Failing(caller(fake.world()), 'iface.list'))
+    assert rc == 0 and 'iface.list: error timeout: ' in text
+
+
+def test_the_prime_command_takes_no_argument():
+    import json
+    rc, text = run_cli(['prime', '--all'], caller(fake.world()))
+    env = json.loads(text)
+    assert rc == 2 and env['ok'] is False and env['error']['code'] == 'invalid_argument'
+    assert 'prime takes no argument' in env['error']['message']
