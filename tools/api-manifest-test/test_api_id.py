@@ -15,7 +15,8 @@ import gen  # noqa: E402
 FACTS = {
     'api/params.json': {'module': {'name': '8814au', 'override': None}, 'count': 1, 'params': [{
         'name': 'rtw_a', 'type': 'int', 'perm': '0644', 'array': None, 'file': 'a.c', 'guard': [],
-        'default': '1', 'build_option': None, 'live': False, 'read_after_load': True, 'doc': 'Text'}]},
+        'default': '1', 'build_option': None, 'live': False, 'read_after_load': True,
+        'pattern': None, 'max_len': None, 'doc': 'Text'}]},
     'api/counters.json': {'source': 'names-initializer', 'count': 1, 'counters': [{
         'name': 'rx_x', 'guard': [], 'kind': None, 'scope': None, 'unit': None, 'domain': None, 'doc': 'x'}]},
     'api/nl80211.json': {'ops': [{'member': 'scan', 'function': 'f', 'guard': []}]},
