@@ -259,6 +259,60 @@ def test_an_sae_password_is_not_a_psk_and_gets_the_daemon_own_bound():
     assert t.ctrl_sent in ([], ['STATUS']), t.ctrl_sent
 
 
+def test_the_sae_password_is_sent_in_the_form_the_daemon_decodes_exactly():
+    # F-WPA-QUOTE: the daemon reads sae_password with wpa_config_parse_string (src/utils/common.c): a plain
+    # "..." value is the raw span up to the closing quote and nothing else - no escape rule, a backslash
+    # stays a backslash, an embedded quote is its own byte - while P"..." runs through printf_decode
+    # (\\ \" \n \r \t \e \xHH, every other byte passed through) and a bare value is hex-or-fail. The SDK
+    # quoted every secret raw with no encoder, though its own unescape() documents the decoder it mirrors.
+    # The sae password goes out as P"..." now, encoded with exactly the escapes that decoder consumes; the
+    # psk keeps the raw span (wpa_config_parse_psk has no P form - a P there reaches its hex branch and
+    # fails), where no decoding happens and none is needed.
+    tricky = 'p\\ass"word\u00e9 12'
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{'example-sae': dict(wpamodel.APS['example-sae'],
+                                                                         passphrase=tricky)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': tricky}, w)
+    sent = [c for c in t.ctrl_sent if 'sae_password' in c]
+    assert sent == ['SET_NETWORK 0 sae_password P"p\\\\ass\\"word\u00e9 12"'], sent
+    assert env['ok'] is True, env                # the fake decoded exactly these bytes and the AP accepted
+    secretless(env, tricky)
+
+
+def test_the_psk_quoted_span_carries_the_passphrase_as_it_is():
+    # the other half of F-WPA-QUOTE: wpa_config_parse_psk copies the span between the first quote and the
+    # last with no decoding at all - for a psk the raw quoted form is exact, escapes included: a
+    # backslash-quote pair in the passphrase stays two bytes, and a passphrase ending in a quote still
+    # closes fine because the span runs to the LAST quote, the one the SDK appended.
+    tricky = 'p\\ass"word"'
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{wpamodel.NETWORK: dict(wpamodel.APS[wpamodel.NETWORK],
+                                                                             passphrase=tricky)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run(psk(passphrase=tricky), w)
+    sent = [c for c in t.ctrl_sent if ' psk ' in c]
+    assert sent == ['SET_NETWORK 0 psk "p\\ass"word""'], sent
+    assert env['ok'] is True, env
+    secretless(env, tricky)
+
+
+def test_the_model_fails_the_forms_the_daemon_fails():
+    # the fake supplicant parses as the daemon parses - this is the test-teeth half of F-WPA-QUOTE: a bare
+    # sae_password value is hex-or-FAIL (wpa_config_parse_string's last branch), P"..." needs its closing
+    # quote as the value's last character, a seven-byte psk fails the length rule, a tab in a psk fails
+    # has_ctrl_char, and a P"..." value must decode to exactly the bytes printf_decode would give.
+    d = wpamodel.Supplicant()
+    nid = int(d.handle('ADD_NETWORK'))
+    assert d.handle('SET_NETWORK %d sae_password "seventeen"' % nid) == 'OK\n'   # raw span: any bytes
+    assert d.handle('SET_NETWORK %d sae_password not-hex!' % nid) == 'FAIL\n'
+    assert d.handle('SET_NETWORK %d sae_password P"no-close' % nid) == 'FAIL\n'
+    assert d.handle('SET_NETWORK %d psk "short"' % nid) == 'FAIL\n'
+    assert d.handle('SET_NETWORK %d psk "tab\there"' % nid) == 'FAIL\n'
+    assert d.handle('SET_NETWORK %d sae_password P"a\\"\\x41"' % nid) == 'OK\n'
+    assert d.networks[nid]['sae_password'] == 'a"A'   # \\" is a quote, \\x41 is A: printf_decode's own rules
+
+
 def test_no_daemon_is_unavailable_and_nothing_is_sent():
     w = fake.world()
     del w['daemons'][wpamodel.SUPPLICANT_SOCKET]
