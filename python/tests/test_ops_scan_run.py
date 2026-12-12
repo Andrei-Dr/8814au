@@ -165,7 +165,8 @@ def test_a_scan_that_heard_nothing_new_says_so(monkeypatch):
 
 def test_one_entry_this_scan_heard_is_enough_to_stay_quiet(monkeypatch):
     env, t, _ = run_clocked(monkeypatch, (C, A))
-    assert valid(env)['warnings'] == []
+    valid(env)
+    assert env['warnings'] == []
 
 
 def test_entries_without_a_seen_time_are_not_fresh_and_warn(monkeypatch):
