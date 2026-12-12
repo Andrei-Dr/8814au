@@ -56,7 +56,10 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'set_mac',
           # added in review: no scan was recorded (its results name the networks around the recorder, and an active
           # scan transmits), so scan.run is tested over the trigger and scan events fake.with_scan models
-          'scan_run'}
+          'scan_run',
+          # added in review: no nl80211 multicast datagram was ever recorded (a connect names the network the
+          # recorder joined), so events.watch is tested over the datagrams and overruns fake.with_events models
+          'events_watch'}
 
 
 def owed():

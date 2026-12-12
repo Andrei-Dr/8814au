@@ -19,6 +19,8 @@ import time
 
 from pyroute2.netlink import genlmsg, nla
 
+from .errors import Rtl8814auError
+
 NLA_TYPE_MASK = 0x3fff
 NETLINK_GENERIC = 16        # linux/netlink.h
 SOL_NETLINK = 270           # linux/socket.h
@@ -319,6 +321,70 @@ class ScanEvents(object):
             out = self.feed(data)
             if out is not None:
                 return out
+
+    def close(self):
+        self.sock.close()
+
+
+def event_of(codec, family, raw):
+    """The decoded message of RAW (one message of nl80211's FAMILY): {'cmd': NAME, 'attrs': {...}} typed by the
+    map (attributes it does not type dropped), or None when the message is of another family or its command
+    number is not in the vendored names (a newer kernel's command: no name, no event)."""
+    if struct.unpack_from('=H', raw, 4)[0] != family:
+        return None
+    msg = codec.decode(raw)
+    return msg if msg['cmd'] is not None else None
+
+
+class Events(object):
+    """nl80211's named multicast groups, joined on a socket of its own when this opens: one socket for all
+    GROUPS, the names of the bound family's mcast (whose ids the kernel assigns at boot); a name the family does
+    not have is unsupported and nothing is opened or joined. next(DEADLINE_NS) answers the whole list of the
+    next datagram's messages (messages() splits it, a cut tail ends the list), the string 'overrun' when recv()
+    failed with ENOBUFS (an unknown number of events lost; the next call still reads), or None when DEADLINE_NS
+    passed first. clock() is the injected clock next() waits on (time.monotonic_ns by default), so a caller
+    counts its milliseconds from it and never from time.*."""
+
+    def __init__(self, codec, family, groups, mcast, sock=None, clock=time.monotonic_ns):
+        self.codec = codec
+        self.family = family
+        self._clock = clock
+        missing = [g for g in groups if g not in mcast]
+        if missing:
+            raise Rtl8814auError('unsupported', 'nl80211 has no multicast group named %s; its groups are: %s'
+                                 % (', '.join(missing), ', '.join(sorted(mcast))),
+                                 hint='subscribe to a group this kernel\'s nl80211 has (ops.list shows what holds)')
+        s = sock if sock is not None else socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_GENERIC)
+        try:
+            s.bind((0, 0))
+            for g in groups:
+                s.setsockopt(SOL_NETLINK, NETLINK_ADD_MEMBERSHIP, mcast[g])
+        except Exception:
+            s.close()
+            raise
+        self.sock = s
+
+    def clock(self):
+        """Now, in nanoseconds of this subscription's clock."""
+        return self._clock()
+
+    def next(self, deadline_ns):
+        """The messages of the next datagram, 'overrun' (an ENOBUFS), or None when DEADLINE_NS (nanoseconds of
+        this subscription's clock) passed first."""
+        while True:
+            left = (deadline_ns - self._clock()) / 1e9
+            if left <= 0:
+                return None
+            ready, _, _ = select.select([self.sock], [], [], left)
+            if not ready:
+                return None
+            try:
+                data = self.sock.recv(65536)
+            except OSError as e:
+                if e.errno == errno.ENOBUFS:
+                    return 'overrun'  # events were lost; the caller counts them and keeps reading
+                raise
+            return list(messages(data))
 
     def close(self):
         self.sock.close()
