@@ -801,14 +801,21 @@
       "function": "cfg80211_inform_bss",
       "sites": 1,
       "guards": [
-        ["CONFIG_IOCTL_CFG80211", "!(1)"]
+        ["CONFIG_IOCTL_CFG80211", "!(RTW_INFORM_BSS_HAS_BOOTTIME)", "!(1)"]
       ]
     },
     {
       "function": "cfg80211_inform_bss_frame",
       "sites": 1,
       "guards": [
-        ["CONFIG_IOCTL_CFG80211", "1"]
+        ["CONFIG_IOCTL_CFG80211", "!(RTW_INFORM_BSS_HAS_BOOTTIME)", "1"]
+      ]
+    },
+    {
+      "function": "cfg80211_inform_bss_frame_data",
+      "sites": 1,
+      "guards": [
+        ["CONFIG_IOCTL_CFG80211", "RTW_INFORM_BSS_HAS_BOOTTIME"]
       ]
     },
     {

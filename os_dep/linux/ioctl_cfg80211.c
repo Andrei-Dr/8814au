@@ -50,6 +50,7 @@
 #include <rtw_wifi_regd.h>
 #include <rtw_tx_rate_info.h>
 #include <rtw_sta_flags.h>
+#include <rtw_bss_heard.h>
 
 #define RTW_MAX_MGMT_TX_CNT (8)
 #define RTW_MAX_MGMT_TX_MS_GAS (500)
@@ -985,6 +986,10 @@ struct cfg80211_bss *rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_net
 	struct wireless_dev *wdev = padapter->rtw_wdev;
 	struct wiphy *wiphy = wdev->wiphy;
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
+#if RTW_INFORM_BSS_HAS_BOOTTIME
+	struct cfg80211_inform_bss data = {};
+#endif
+	int ours;
 
 	pbuf = rtw_zmalloc(buf_size);
 	if (pbuf == NULL) {
@@ -1017,10 +1022,17 @@ struct cfg80211_bss *rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_net
 	freq = rtw_ch2freq(channel);
 	notify_channel = ieee80211_get_channel(wiphy, freq);
 
-	if (0)
-		notify_timestamp = le64_to_cpu(*(u64 *)rtw_get_timestampe_from_ie(pnetwork->network.IEs));
-	else
-		notify_timestamp = rtw_get_systime_us();
+	/*
+	 * Every scan end reports the whole scan list again, entries up to
+	 * SCANQUEUE_LIFETIME old among them. The time of a report is when its
+	 * BSS was last heard, not now; the BSS this adapter is part of is heard
+	 * now (rtw_bss_heard.h).
+	 */
+	ours = pnetwork == &pmlmepriv->cur_network ||
+	       (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE &&
+		is_same_network(&pmlmepriv->cur_network.network, &pnetwork->network, 0));
+	notify_timestamp = rtw_bss_heard_us(rtw_get_systime_us(),
+					    rtw_bss_age_ms(ours, rtw_get_passing_time_ms(pnetwork->last_scanned)));
 
 	notify_interval = le16_to_cpu(*(u16 *)rtw_get_beacon_interval_from_ie(pnetwork->network.IEs));
 	notify_capability = le16_to_cpu(*(u16 *)rtw_get_capability_from_ie(pnetwork->network.IEs));
@@ -1078,7 +1090,17 @@ struct cfg80211_bss *rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_net
 		RTW_INFO("%s, got p2p_ie\n", __func__);
 	#endif
 
-#if 1
+#if RTW_INFORM_BSS_HAS_BOOTTIME
+	/*
+	 * cfg80211_inform_bss_frame() stamps the entry with the clock at the
+	 * call. This form takes the time: NL80211_BSS_LAST_SEEN_BOOTTIME of the
+	 * result is when the BSS was heard.
+	 */
+	data.chan = notify_channel;
+	data.signal = notify_signal;
+	data.boottime_ns = rtw_bss_heard_ns(notify_timestamp);
+	bss = cfg80211_inform_bss_frame_data(wiphy, &data, (struct ieee80211_mgmt *)pbuf, len, GFP_ATOMIC);
+#elif 1
 	bss = cfg80211_inform_bss_frame(wiphy, notify_channel, (struct ieee80211_mgmt *)pbuf,
 					len, notify_signal, GFP_ATOMIC);
 #else

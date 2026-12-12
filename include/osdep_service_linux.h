@@ -34,6 +34,10 @@
 #ifndef RTW_GET_TX_POWER_HAS_RADIO_IDX
 #define RTW_GET_TX_POWER_HAS_RADIO_IDX (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 17, 0))
 #endif
+/* struct cfg80211_inform_bss carries the time a BSS was heard (cfg80211_inform_bss_frame_data()) */
+#ifndef RTW_INFORM_BSS_HAS_BOOTTIME
+#define RTW_INFORM_BSS_HAS_BOOTTIME (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0))
+#endif
 #ifndef RTW_GET_TX_POWER_HAS_LINK_ID
 #define RTW_GET_TX_POWER_HAS_LINK_ID (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 14, 0))
 #endif
