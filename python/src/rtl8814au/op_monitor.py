@@ -214,11 +214,12 @@ def _check_mtu(ctx, what, ifname, longest, header_len):
                              'device allows at most %d; nothing was sent' % (longest, ifname, mtu, cap),
                              hint='send frames no longer than %d bytes: %s allows at most %d and the radiotap '
                                   'header of this plan takes %d' % (cap - header_len, ifname, cap, header_len))
+    hedge = '' if cap is not None else ' only if the device allows it (its maximum is not reported)'
     raise Rtl8814auError('invalid_argument', 'the longest buffer of the plan (the radiotap header and the frame) '
                          'is %d bytes and %s has MTU %d, which the kernel refuses to send more than; nothing '
                          'was sent' % (longest, ifname, mtu),
-                         hint='raise it with `ip link set %s mtu %d` (as root), or send shorter frames'
-                         % (ifname, longest))
+                         hint='raise it with `ip link set %s mtu %d` (as root)%s, or send shorter frames'
+                         % (ifname, longest, hedge))
 
 
 @op('monitor.inject')
