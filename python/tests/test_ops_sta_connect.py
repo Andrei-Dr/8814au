@@ -341,6 +341,23 @@ def test_previous_names_the_enabled_networks_under_dry_run_and_when_already_conn
     assert env['previous']['enabled_networks'] == [], env
 
 
+def test_a_freq_the_adapter_does_not_offer_or_has_disabled_is_refused_before_the_daemon_is_asked():
+    for freq, word in ((2484, 'disabled'), (5560, 'disabled'), (2450, 'not a channel')):
+        env, t, d = run(psk(freq=freq), fake.synthetic_channels())
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', (freq, env)
+        assert str(freq) in env['error']['message'] and word in env['error']['message'], env
+        assert t.ctrl_sent == [] and d.networks == {}, t.ctrl_sent
+        secretless(env)
+
+
+def test_a_radar_or_no_ir_freq_warns_and_is_not_refused():
+    env, t, d = run(psk(freq=5260), fake.synthetic_channels(), dry_run=True)
+    assert env['ok'] is True, env
+    assert [x for x in env['warnings'] if '5260' in x and 'radar' in x], env['warnings']
+    env, t, d = run(psk(freq=2437), fake.synthetic_channels())
+    assert env['ok'] is True and not [x for x in env['warnings'] if 'radar' in x], env
+
+
 def test_the_description_says_select_network_leaves_the_others_disabled_until_enabled_again():
     text = M.methods[OP]['description']
     assert 'previous.enabled_networks' in text and 'ENABLE_NETWORK' in text and 'restart' in text
