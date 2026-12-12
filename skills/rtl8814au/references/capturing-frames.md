@@ -79,6 +79,10 @@ A capture does not control the radio, so `tcpdump`, Wireshark or Kismet can capt
 while the SDK samples or watches counters; channel, type and flags take one controller
 ([ownership.md](ownership.md)).
 
+To open what `monitor.capture` wrote: Wireshark opens the pcap or pcapng file directly, and Kismet reads it as a
+`pcapfile` data source, `kismet -c capture.pcapng`. The frames carry radiotap headers (link type 127), which both
+read.
+
 `tcpdump` or `tshark` with libpcap 1.10.0 (Debian 11, Raspberry Pi OS 11) cannot compile a filter of the form
 `type T subtype NAME`: `tcpdump 'type mgt subtype beacon'` stops with "unknown 802.11 type" and exit status 1
 before it reads a frame (libpcap 1.10.1 fixed it). Write `subtype beacon` (or `type mgt and subtype beacon`),

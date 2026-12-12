@@ -67,12 +67,7 @@
   ]
  },
  "adapters for them are planned as optional extras; until then, sample with payload: true and hand them the raw bytes yourself, or capture to a file with another tool next to the sdk (see \"next to other capture tools\" in docs/sdk/monitor.md)": {
-  "restated": [
-   [
-    "skills/rtl8814au/references/capture-engine.md",
-    "adapters for them are planned as optional extras; until then, sample with payload: true and hand them the raw bytes yourself, or capture to a file with another tool next to the sdk"
-   ]
-  ]
+  "dropped": "the adapters shipped (rtl8814au.ext.scapy and rtl8814au.ext.dpkt, the extras rtl8814au[scapy] and rtl8814au[dpkt]); capture-engine.md and limits.md say how to use them"
  },
  "agents.md explains why acceptedignored exists and what it means for fcsfail": {
   "dropped": "pointer to AGENTS.md's fcsfail section, which is monitor-flags.md, the file this line is in now"

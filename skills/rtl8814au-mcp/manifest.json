@@ -5,12 +5,12 @@
       "version": "233895e4c88dac09"
     },
     "references/capture-engine.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "14958effb754beea"
+      "updated_at": "2026-12-12T08:16:35Z",
+      "version": "8de0e759436165ad"
     },
     "references/capturing-frames.md": {
-      "updated_at": "2026-12-12T02:50:55Z",
-      "version": "842abcb826913862"
+      "updated_at": "2026-12-12T08:16:35Z",
+      "version": "54851f974ef5629b"
     },
     "references/discovery.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -45,8 +45,8 @@
       "version": "01ebc83886607b18"
     },
     "references/limits.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "af40332abc3f2735"
+      "updated_at": "2026-12-12T08:16:35Z",
+      "version": "c88650aa5c0cfb31"
     },
     "references/monitor-flags.md": {
       "updated_at": "2026-12-12T01:17:51Z",
@@ -522,5 +522,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "687982cb53f7cc0e"
+  "version": "41ec1e0ad8022659"
 }

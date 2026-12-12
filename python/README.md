@@ -47,6 +47,40 @@ report `changed` and `previous`; disruptive ops need `--allow disruptive` (`allo
 repository's skill, `skills/rtl8814au/SKILL.md` and its references, is the full contract for scripts and LLM
 agents (`AGENTS.md` points coding agents at it), and `docs/API.md` the reference of every op on one page.
 
+## Using scapy or dpkt
+
+The core reads radiotap and 802.11 headers itself and imports nothing beyond the standard library and pyroute2.
+To decode or build frame bodies with a packet library, install the matching extra; only `rtl8814au.ext` imports
+the library, and a missing one raises an `ImportError` naming the extra.
+
+```sh
+pip install "rtl8814au[scapy] @ git+https://github.com/Andrei-Dr/8814au.git"   # or [dpkt]
+```
+
+```python
+import rtl8814au
+from rtl8814au.ext.scapy import to_scapy, to_inject
+
+wlan1 = rtl8814au.Interface("wlan1")
+sample = wlan1.monitor.sample(max_frames=50, payload=True)   # payload=True: the frames carry their bytes
+packets = to_scapy(sample)             # scapy RadioTap packets, .time from the kernel receive clock
+beacons = [p for p in packets if p.haslayer("Dot11Beacon")]
+hexes = to_inject(packets[:1])         # radiotap and FCS removed: what monitor.inject takes as frames
+```
+
+`rtl8814au.ext.dpkt` has the same two functions, `to_dpkt` and `to_inject`. Both take a sample, a frame, the
+`payload=true` frame dicts, or a list of those. scapy writes back what it reads, so a packet you edit is the frame
+you inject. dpkt cannot serialize a frame faithfully (it drops radiotap fields and 802.11 bodies it does not
+model), so `to_dpkt` keeps the captured bytes as `.raw` and `to_inject` sends those: editing a dpkt field does not
+change what is injected; use scapy to build or alter frames.
+
+### Kismet and Wireshark
+
+`monitor.capture` writes a radiotap pcap or pcapng file that Wireshark opens directly. Kismet reads it as a
+`pcapfile` data source: `kismet -c capture.pcapng`. A running Kismet
+capturing from the same interface takes the channel, so let one controller own the radio
+(`skills/rtl8814au/references/ownership.md`).
+
 ## License
 
 MIT, Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors: this package and the `api/`

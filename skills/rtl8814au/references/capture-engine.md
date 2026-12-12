@@ -34,6 +34,9 @@ When it matters to you:
 - **In bug reports.** Include the whole `capture_engine` object with any report about captured data.
 
 The fallback is always the SDK's own Python code. Third-party libraries (scapy, dpkt) are never the fallback
-and never sit inside the core. Adapters for them are planned as optional extras; until then, sample with
-`payload: true` and hand them the raw bytes yourself, or capture to a file with another tool next to the SDK
+and never sit inside the core. Optional adapters for them live in `rtl8814au.ext.scapy` and
+`rtl8814au.ext.dpkt` (install the extra `rtl8814au[scapy]` or `rtl8814au[dpkt]`): sample with `payload: true`,
+pass the sample to `to_scapy` or `to_dpkt`, and pass packets to `to_inject` for the hex frames `monitor.inject`
+takes. dpkt cannot write a frame back faithfully, so `to_inject` sends the bytes `to_dpkt` kept; scapy writes
+what it reads. Kismet and Wireshark open the pcapng `monitor.capture` writes
 ([capturing-frames.md](capturing-frames.md)).

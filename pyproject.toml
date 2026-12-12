@@ -29,6 +29,11 @@ classifiers = [
     "Topic :: System :: Networking",
 ]
 
+[project.optional-dependencies]
+# the adapters in rtl8814au.ext; the core never imports either
+scapy = ["scapy>=2.5"]
+dpkt = ["dpkt>=1.9"]
+
 [project.urls]
 Homepage = "https://github.com/Andrei-Dr/8814au"
 Source = "https://github.com/Andrei-Dr/8814au"

@@ -15,8 +15,9 @@ Parent skill: rtl8814au
 - Stream frames to a program: there is no public API for it.
 - Load or unload the module, or write modprobe configuration.
 - Serve HTTP, or support adapters of other drivers (`not_our_driver`).
-- Decode frame bodies: scapy and dpkt adapters are planned as optional extras outside the core; until then
-  sample with `payload: true` and hand them the raw bytes ([capture-engine.md](capture-engine.md)).
+- Decode frame bodies: the core stops at the radiotap and 802.11 headers. The optional adapters
+  `rtl8814au.ext.scapy` and `rtl8814au.ext.dpkt` (extras `rtl8814au[scapy]`, `rtl8814au[dpkt]`) turn a sample made
+  with `payload: true` into packets and back into `monitor.inject` frames ([capture-engine.md](capture-engine.md)).
 
 Never fill a gap by shelling out to `iw`, `iwconfig`, `iwpriv` or `ethtool`, or by reading
 `/proc/net/rtl8814au` ([ownership.md](ownership.md)).
