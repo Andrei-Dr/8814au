@@ -137,3 +137,15 @@ guard if \(dm->pause_ability & ODM_BB_ADAPTIVITY\) \{ => return true;
 rule the 2 s adaptivity returns on the pause check, ahead of the thresholds it would compute and write
 in hal/phydm/phydm_adaptivity.c phydm_adaptivity
 guard if \(phydm_edcca_abort\(dm\)\) => return; ahead phydm_edcca_thre_calc\(dm\);
+
+# The grammar of a write that the manifest carries is one define in this header:
+# tools/api-manifest/facts_params.py copies it whole into api/params.json for the
+# SDK's pre-write check, and tools/phydm-hold-test holds it against the parser of
+# this header on every string of their shared corpus.
+# this header on every string of their shared corpus. The two checks are the
+# define's own head and tail: a grammar anchored at both ends, opening on
+# `none` as its first alternative.
+rule the hold grammar the manifest carries is a define in this header
+in include/rtw_phydm_hold.h
+need ^#define RTW_PHYDM_HOLD_PATTERN "\^\(none
+need \*\)\$"$

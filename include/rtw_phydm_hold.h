@@ -55,7 +55,8 @@
 	"cckpd=([0-9a-fA-F]{2}|auto)|cfo=([0-3][0-9a-fA-F]|auto)|dtp=(hold|auto)|ra=(hold|auto))" \
 	"(," \
 	"(edcca=([0-9a-fA-F]{2}:[0-9a-fA-F]{2}|auto)|igi=([0-7][0-9a-fA-F]|auto)|" \
-	"cckpd=([0-9a-fA-F]{2}|auto)|cfo=([0-3][0-9a-fA-F]|auto)|dtp=(hold|auto)|ra=(hold|auto)))*)$"
+	"cckpd=([0-9a-fA-F]{2}|auto)|cfo=([0-3][0-9a-fA-F]|auto)|dtp=(hold|auto)|ra=(hold|auto)))" \
+	"*)$"
 
 enum rtw_phydm_hold_id {
 	RTW_PHYDM_HOLD_EDCCA,	/* the energy detection thresholds, L2H and H2L */
