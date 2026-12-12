@@ -77,7 +77,7 @@
       "version": "76d36f6d7376a6a0"
     },
     "references/op-events.md": {
-      "updated_at": "2026-12-12T09:20:32Z",
+      "updated_at": "2026-12-12T09:20:35Z",
       "version": "d121d72b5622c712"
     },
     "references/op-iface.add_monitor.md": {
@@ -341,7 +341,7 @@
       "version": "c3ade84f32c0d3b7"
     },
     "references/schema-EventWatch.md": {
-      "updated_at": "2026-12-12T09:20:32Z",
+      "updated_at": "2026-12-12T09:20:35Z",
       "version": "d727c510944b1319"
     },
     "references/schema-Exchange.md": {
@@ -373,8 +373,8 @@
       "version": "466aba8e1d8d36da"
     },
     "references/schema-IfaceInfo.md": {
-      "updated_at": "2026-12-12T06:51:07Z",
-      "version": "2c1a4509be90f11d"
+      "updated_at": "2026-12-12T08:44:03Z",
+      "version": "bf08d37a9358783d"
     },
     "references/schema-IfaceList.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -557,8 +557,8 @@
       "version": "57e73eb8f95ebcdf"
     },
     "references/schema-TxPower.md": {
-      "updated_at": "2026-12-12T06:51:07Z",
-      "version": "64937aea5b2c3acf"
+      "updated_at": "2026-12-12T08:44:03Z",
+      "version": "02010fe80d6e2b79"
     },
     "references/schema-TxPowerMode.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -570,5 +570,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "0d929639191b5548"
+  "version": "fcb827d5772c82fa"
 }

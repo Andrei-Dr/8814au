@@ -18,7 +18,7 @@ Parent skill: rtl8814au
       ]
     },
     "channel_max_mbm": {
-      "description": "the maximum TX power the kernel's regulatory rules allow on the channel the interface is on, mBm (reg.get shows every channel's max_tx_power_mbm); null when the interface is on no channel or the kernel reports no maximum for it. A request above it is sent and bounded by the driver (iface.set_txpower warns).",
+      "description": "the maximum TX power the kernel's regulatory rules allow on the channel the interface is on, mBm (reg.get shows every channel's max_tx_power_mbm); always present, null when the interface is on no channel or the kernel reports no maximum for it. A request above it is sent and bounded by the driver (iface.set_txpower warns).",
       "type": [
         "integer",
         "null"
@@ -84,6 +84,7 @@ Parent skill: rtl8814au
     "ifindex",
     "wiphy",
     "iftype",
+    "channel_max_mbm",
     "up"
   ],
   "type": "object"
