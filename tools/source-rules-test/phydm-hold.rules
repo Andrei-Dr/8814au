@@ -103,3 +103,37 @@ in hal/hal_dm.c rtw_phydm_hold_sync
 need else if \(dvobj->phydm_hold_force \|\| dvobj->phydm_hold_seq\[id\] != seq\[id\]\)
 in hal/hal_dm.c rtw_phydm_hold_init
 need dvobj->phydm_hold_force = 1;
+
+# The three subsystems a hold freezes at a written value (the input gain, the
+# CCK detection threshold, the energy-detect thresholds) had their pause
+# checks before the hold existed. The hold stands on them: each check returns
+# true while the pause bit is set, and the 2 s tick returns on it ahead of the
+# write that would replace the held value.
+
+rule the DIG pause check reports a held gain
+in hal/phydm/phydm_dig.c phydm_dig_abort
+guard if \(dm->pause_ability & ODM_BB_DIG\) \{ => return true;
+
+rule the 2 s DIG returns on the pause check, ahead of the gain it would write
+in hal/phydm/phydm_dig.c phydm_dig
+guard if \(phydm_dig_abort\(dm\)\) \{ => return; ahead odm_write_dig\(.*
+
+rule the DIG of the low power state returns on the pause check, ahead of the gain it would write
+in hal/phydm/phydm_dig.c phydm_dig_by_rssi_lps
+guard if \(phydm_dig_abort\(dm\)\) => return; before odm_write_dig\(dm, current_igi\);
+
+rule the CCK PD pause check reports a held threshold
+in hal/phydm/phydm_cck_pd.c phydm_stop_cck_pd_th
+guard if \(dm->pause_ability & ODM_BB_CCK_PD\) \{ => return true;
+
+rule the 2 s CCK PD returns on the pause check, ahead of the threshold it would write
+in hal/phydm/phydm_cck_pd.c phydm_cck_pd_th
+guard if \(phydm_stop_cck_pd_th\(dm\)\) => return; ahead phydm_cckpd_type1\(dm\);
+
+rule the adaptivity pause check reports held energy-detect thresholds
+in hal/phydm/phydm_adaptivity.c phydm_edcca_abort
+guard if \(dm->pause_ability & ODM_BB_ADAPTIVITY\) \{ => return true;
+
+rule the 2 s adaptivity returns on the pause check, ahead of the thresholds it would compute and write
+in hal/phydm/phydm_adaptivity.c phydm_adaptivity
+guard if \(phydm_edcca_abort\(dm\)\) => return; ahead phydm_edcca_thre_calc\(dm\);
