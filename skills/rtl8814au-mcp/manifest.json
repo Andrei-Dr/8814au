@@ -269,8 +269,8 @@
       "version": "13c85bad80cb300f"
     },
     "references/schema-ErrorEnvelope.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "0f2da388992fcef7"
+      "updated_at": "2026-12-12T01:54:06Z",
+      "version": "53c66642350d7228"
     },
     "references/schema-FcsfailActive.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -434,5 +434,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "3524a38d07dbba3d"
+  "version": "1ee2ed305f93a760"
 }

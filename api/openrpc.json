@@ -842,7 +842,7 @@
                                        "error": {"type": "object", "additionalProperties": false,
                                                  "required": ["code", "errno", "errno_name", "extack", "message", "hint", "retryable", "transport"],
                                                  "properties": {"code": {"enum": ["not_found", "not_our_driver", "permission", "unsupported", "invalid_argument",
-                                                                                  "busy", "no_device", "timeout", "drift", "kernel", "wrong_state"]},
+                                                                                  "busy", "no_device", "timeout", "drift", "kernel", "wrong_state", "unavailable"]},
                                                                 "errno": {"type": ["integer", "null"]}, "errno_name": {"type": ["string", "null"]},
                                                                 "extack": {"type": ["string", "null"]}, "message": {"type": "string"},
                                                                 "hint": {"type": ["string", "null"]}, "retryable": {"type": "boolean"},
