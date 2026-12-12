@@ -276,6 +276,51 @@ class Runner(unittest.TestCase):
         self.assertEqual(second, [('events.watch', {'allow': ('disruptive', 'transmit')})] * 2)
         self.assertEqual(made, [1])     # one caller of its own per case, made when first asked for
 
+    def test_the_second_callers_transport_is_closed_when_the_case_ends(self):
+        """The caller of its own opens netlink sockets of its own: the case's cleanup must close them (a run of
+        many second-thread cases must not hold one transport per case until the interpreter collects them)."""
+        closed = []
+
+        def own():
+            def call(op, args, **kw):
+                return {'ok': True}
+
+            call.close = lambda: closed.append(1)
+            return call
+
+        def look(ctx):
+            ctx.second_call('events.watch', {})
+
+        real = runner.default_call, runner.own_call
+        runner.default_call = lambda: (lambda op, args, **kw: {'ok': True})
+        runner.own_call = own
+        try:
+            out = io.StringIO()
+            rc = runner.main(['--json', '--srcversion', SRCV], root=self.root,
+                             modules=[module('events.watch', a=look)], stdout=out, stderr=io.StringIO(), ops=None)
+        finally:
+            runner.default_call, runner.own_call = real
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(closed, [1])
+
+    def test_own_call_carries_the_close_of_the_transport_it_made(self):
+        import rtl8814au.transport_linux as transport_linux
+        made = []
+
+        class FakeTransport(object):
+            def close(self):
+                made.append('closed')
+
+        real = transport_linux.LinuxTransport
+        transport_linux.LinuxTransport = FakeTransport
+        try:
+            second = runner.own_call()
+        finally:
+            transport_linux.LinuxTransport = real
+        self.assertTrue(callable(getattr(second, 'close', None)), 'the second caller carries no closer')
+        second.close()
+        self.assertEqual(made, ['closed'])
+
     def test_the_catalog_comes_from_the_installed_manifest(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..')
         with open(os.path.join(root, 'api', 'openrpc.json'), encoding='utf-8') as f:
