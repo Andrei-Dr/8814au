@@ -18,7 +18,7 @@ Parent skill: rtl8814au
       "type": "array"
     },
     "elapsed_ms": {
-      "description": "Milliseconds from the trigger to the end of the dump.",
+      "description": "Milliseconds from the moment TRIGGER_SCAN was sent to the scan's end event.",
       "minimum": 0,
       "type": "integer"
     },

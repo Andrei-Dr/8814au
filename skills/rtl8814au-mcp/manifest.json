@@ -169,8 +169,8 @@
       "version": "3d494a7b13ecb736"
     },
     "references/op-scan.md": {
-      "updated_at": "2026-12-12T07:57:20Z",
-      "version": "13bdb1df35ba28e9"
+      "updated_at": "2026-12-12T08:00:14Z",
+      "version": "392b9def7561020a"
     },
     "references/op-sta.connect.md": {
       "updated_at": "2026-12-12T05:13:07Z",
@@ -237,8 +237,8 @@
       "version": "91589028e518497f"
     },
     "references/schema-Bss.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "40c8492da8536b7f"
+      "updated_at": "2026-12-12T08:00:14Z",
+      "version": "b9bfa64d44b2f88a"
     },
     "references/schema-BssStatus.md": {
       "updated_at": "2026-12-12T05:04:15Z",
@@ -485,8 +485,8 @@
       "version": "385c223d51a14eff"
     },
     "references/schema-ScanRun.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "8bbefc44b07b63b2"
+      "updated_at": "2026-12-12T08:00:14Z",
+      "version": "ba341354c4cf058e"
     },
     "references/schema-SelfRx.md": {
       "updated_at": "2026-12-12T05:06:13Z",
@@ -522,5 +522,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "11066de9bc7cfad5"
+  "version": "687982cb53f7cc0e"
 }

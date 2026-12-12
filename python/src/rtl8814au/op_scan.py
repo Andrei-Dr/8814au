@@ -8,10 +8,12 @@ the driver reports cfg80211 only the entries heard since its previous report whe
 (_rtw_cfg80211_surveydone_event_callback); an entry is fresh when the adapter heard it within max_age_ms.
 
 scan.run: TRIGGER_SCAN as `iw dev IF scan` sends it, the wait for its end on nl80211's scan multicast group, then
-the dump. fresh marks an entry heard during this scan: seen_ms_ago at most the milliseconds between the trigger
-and the dump; the linked BSS is reported at every scan end, so it reads fresh even when the scan was declined, and
-the nothing-new warning therefore judges only the entries other than the linked BSS: a scan that ends with no
-fresh entry among those carries a warning that the driver heard nothing new. The driver refuses the
+the dump. fresh marks an entry heard during this scan: seen_ms_ago at most elapsed_ms, the milliseconds from the
+moment the trigger was sent to the scan's end event (measuring to the dump's end would let the dump's own time
+credit a frame heard before the trigger went out); the linked BSS is reported at every scan end, so it reads
+fresh even when the scan was declined, and the nothing-new warning therefore judges only the entries other than
+the linked BSS: a scan that ends with no fresh entry among those carries a warning that the driver heard nothing
+new. The driver refuses the
 monitor vif's scan (cfg80211_rtw_scan answers EOPNOTSUPP), and nl80211 needs the interface up; the op refuses both,
 and a monitor interface, before anything is sent."""
 import errno
@@ -64,8 +66,8 @@ def _hex(b):
 
 def bss(m, b, max_age_ms, warnings):
     """One nested nl80211_bss as the result's Bss; fresh compares seen_ms_ago with MAX_AGE_MS: the op's freshness
-    window, scan.results' max_age_ms or scan.run's milliseconds from the trigger to the dump. Null seen time or
-    window gives null fresh."""
+    window, scan.results' max_age_ms or scan.run's elapsed_ms (the milliseconds from the trigger sent to the
+    scan's end event). Null seen time or window gives null fresh."""
     ies = b.get(B + 'INFORMATION_ELEMENTS')
     els = elements(ies)
     seen = b.get(B + 'SEEN_MS_AGO')
@@ -178,9 +180,13 @@ def scan_run(ctx, ifname, ssids=None, passive=False, freqs=None):
     # joined before the trigger: the end event can arrive before the trigger's ACK
     sub = ctx.transport.scan_events(i['ifindex'])
     try:
-        t0 = time.monotonic()
         _trigger(ctx, attrs)
+        # the window fresh judges is the scan itself: the trigger sent to its end event. What was heard before
+        # the trigger left the stack is not this scan's, and the dump's own time must not widen the window back
+        # over the trigger (the kernel computes seen_ms_ago at the dump)
+        t_sent = time.monotonic()
         end = sub.wait(ctx.deadline)
+        t_end = time.monotonic()
     finally:
         sub.close()
     if end is None:
@@ -193,10 +199,10 @@ def scan_run(ctx, ifname, ssids=None, passive=False, freqs=None):
                              'its results are incomplete' % ifname, retryable=True,
                              hint='retry with the interface up and idle; scan.results reads what the kernel holds')
     msgs = ctx.transport.nl80211('NL80211_CMD_GET_SCAN', {'NL80211_ATTR_IFINDEX': i['ifindex']}, dump=True)
-    elapsed = int(math.ceil((time.monotonic() - t0) * 1000))
+    elapsed = int(math.ceil((t_end - t_sent) * 1000))
     warnings = []
     # fresh marks what this scan heard: the driver reports only the entries heard since its previous report when a
-    # scan ends, so an entry at most as old as the window from the trigger to this dump was heard during it
+    # scan ends, so an entry at most as old as the scan's own window was heard during it
     bsses = [bss(ctx.manifest, x['attrs'].get('NL80211_ATTR_BSS') or {}, elapsed, warnings) for x in msgs
              if x['attrs'].get('NL80211_ATTR_IFINDEX', i['ifindex']) == i['ifindex']]
     if not bsses:

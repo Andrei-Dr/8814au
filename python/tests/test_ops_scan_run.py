@@ -3,8 +3,8 @@
 """scan.run over the fake kernel: the scan multicast group joined before TRIGGER_SCAN, the wait for the
 interface's end event within the call's timeout, then the GET_SCAN dump. fresh marks an entry heard during THIS
 scan: the driver reports only the entries heard since its previous report when a scan ends, so seen_ms_ago is the
-real age of what the adapter heard, and an entry older than the scan window from the trigger to the dump is not
-this scan's; a scan that ends with no fresh entry carries a warning that it heard nothing new. Refusals before
+real age of what the adapter heard, and an entry older than the scan window (the trigger sent to its end event)
+is not this scan's; a scan that ends with no fresh entry carries a warning that it heard nothing new. Refusals before
 anything is sent: the monitor vif, a monitor interface, a down one, and arguments the live wiphy does not take."""
 import time
 
@@ -29,8 +29,9 @@ def heard(ms, last):
     return e
 
 
-# the golden fresh table, on a clock where the trigger and the dump put the elapsed between them at exactly 500 ms:
-# A (80) and B (500, equal counts) are fresh, C (501) and D (9000) are not, E (no seen time) is judged none
+# the golden fresh table, on a clock where the scan runs exactly 500 ms from the trigger sent to its end event
+# (the trigger call and the dump cost 250 ms each): A (80) and B (500, equal counts) are fresh, C (501) and
+# D (9000) are not, E (no seen time) is judged none
 A, B, C, D, E = heard(80, 0x0A), heard(500, 0x0B), heard(501, 0x0C), heard(9000, 0x0D), heard(None, 0x0E)
 
 
@@ -84,10 +85,10 @@ def run(args, w=None, **kw):
 
 
 def run_clocked(monkeypatch, bsses, args=None):
-    """scan.run whose transport advances the test's clock 250 ms per nl80211 call: the trigger and the dump put
-    the elapsed from one to the other at exactly 500 ms."""
+    """scan.run over the test's clock: every nl80211 call costs 250 ms and the wait for the scan-end event costs
+    500 ms, so the window from the trigger sent to the scan's end event is exactly 500 ms."""
     t = fake.FakeTransport(station(bsses=bsses))
-    clock = Clock(monkeypatch, t, 0.250)
+    clock = Clock(monkeypatch, t, 0.250, wait_s=0.500)
     env = ops.Caller(M, ops.REGISTRY, t).call(OP, dict({'ifname': 'wlan0'}, **(args or {})), allow=['transmit'])
     return env, t, clock
 
