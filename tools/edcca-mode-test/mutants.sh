@@ -126,7 +126,7 @@ mutant "staying in ETSI adaptivity reads as entering it" \
 mutant "a change that never touches ETSI adaptivity reads as leaving it" \
 	's/\n\treturn RTW_EDCCA_ADAPT_NONE;\n\}/\n\treturn RTW_EDCCA_ADAPT_LEAVE;\n}/'
 mutant "entering ETSI adaptivity does not look at where the mode came from" \
-	's/\tif \(new_eff == RTW_EDCCA_MODE_ETSI\) \{\n\t\tif \(old_eff == RTW_EDCCA_MODE_ETSI\)\n\t\t\treturn RTW_EDCCA_ADAPT_NONE;\n\t\treturn RTW_EDCCA_ADAPT_ENTER;/\tif (new_eff == RTW_EDCCA_MODE_ETSI)\n\t\treturn RTW_EDCCA_ADAPT_ENTER;/'
+	's/\tif \(new_eff == RTW_EDCCA_MODE_ETSI\) \{\n\t\tif \(old_eff == RTW_EDCCA_MODE_ETSI\)\n\t\t\treturn RTW_EDCCA_ADAPT_NONE;\n\t\treturn RTW_EDCCA_ADAPT_ENTER;\n\t\}/\tif (new_eff == RTW_EDCCA_MODE_ETSI)\n\t\treturn RTW_EDCCA_ADAPT_ENTER;/'
 mutant "the way out leaves one forgetting-factor bit wrong against the table's row" \
 	's/#define RTW_EDCCA_8A0_FORGET_POWER_ON\t0x3/#define RTW_EDCCA_8A0_FORGET_POWER_ON\t0x2/'
 
