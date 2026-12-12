@@ -172,3 +172,12 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
             assert kind in kinds, (op, kind, detail, kinds)
             if kind == 'nl80211':
                 assert detail in cmds, (op, detail, cmds)
+
+
+def test_every_error_code_the_catalog_names_is_one_an_error_envelope_may_carry():
+    enum = set(M.schemas['ErrorEnvelope']['properties']['error']['properties']['code']['enum'])
+    named = set(M.catalog['x-error-codes'])
+    for m in M.catalog['methods']:
+        named |= set(e['message'] for e in m.get('errors', []))
+    assert named - enum == set(), sorted(named - enum)
+    assert enum - set(M.catalog['x-error-codes']) == set()
