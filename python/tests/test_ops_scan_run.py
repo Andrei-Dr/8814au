@@ -34,6 +34,13 @@ def heard(ms, last):
 A, B, C, D, E = heard(80, 0x0A), heard(500, 0x0B), heard(501, 0x0C), heard(9000, 0x0D), heard(None, 0x0E)
 
 
+def linked(ms, last):
+    """An entry the kernel marks with NL80211_BSS_STATUS: only the BSS the interface itself is linked to carries
+    one. The driver re-reports that entry with a now-stamp at every scan end, so it reads fresh whatever the scan
+    heard."""
+    return dict(heard(ms, last), NL80211_BSS_STATUS=1)
+
+
 class Clock(object):
     """time.monotonic on a clock the test holds, advanced COST_S by every nl80211 call of the transport (the
     pattern of test_ops_reg.Clock): the op's own clock, so the fresh cases do not depend on the box's load."""
@@ -167,6 +174,18 @@ def test_one_entry_this_scan_heard_is_enough_to_stay_quiet(monkeypatch):
     env, t, _ = run_clocked(monkeypatch, (C, A))
     valid(env)
     assert env['warnings'] == []
+
+
+def test_a_declined_scan_while_linked_still_warns(monkeypatch):
+    # the catalog: a scan the driver declines (traffic, a link in progress, another scan) reports nothing new
+    # nearby. Associated, the driver declined this one and re-reported only the linked BSS with a now-stamp: the
+    # linked BSS reads fresh (documented) and must not silence the refusal detector
+    env, t, _ = run_clocked(monkeypatch, (linked(5, 0xAA), C))
+    r = valid(env)
+    assert [(b['bssid'][-2:], b['seen_ms_ago'], b['status'], b['fresh']) for b in r['bsses']] == [
+        ('aa', 5, 'associated', True), ('0c', 501, None, False)]
+    assert any('heard nothing new' in w for w in env['warnings']), \
+        'the linked BSS alone silenced the refusal detector: %r' % env['warnings']
 
 
 def test_entries_without_a_seen_time_are_not_fresh_and_warn(monkeypatch):
