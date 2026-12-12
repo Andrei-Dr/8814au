@@ -142,11 +142,24 @@ class Cases(unittest.TestCase):
 
     def retune(self, nl=(), link=()):
         """The row of events.watch's retune case over a world whose subscriptions answer NL and LINK."""
+        return self.watch_row('a_monitor_retune_is_recorded', nl, link)
+
+    def watch_row(self, case, nl=(), link=()):
+        """The named events.watch row over a world whose subscriptions answer NL and LINK."""
         mod, = [m for m in runner.discover() if m.OP == 'events.watch']
         w = fake.with_link_events(fake.with_events(build_world(), list(nl)), list(link))
         _, rows, _, t = run_cases(mod, w)
-        row, = [r for r in rows if r['case'] == 'a_monitor_retune_is_recorded']
+        row, = [r for r in rows if r['case'] == case]
         return row, t
+
+    def test_the_watch_case_accepts_an_event_whose_old_fields_are_unknown(self):
+        """A plain channel switch of the watched adapter (exactly what a live lab can deliver): center_freq2 is
+        null in the data and in the old values, and the op names both in absent (the Event schema says old.<field>
+        for a null old field). The case's absent check must agree with the op, not with the data nulls alone."""
+        import test_ops_events_watch as E
+        idx = fake.world()['ifaces']['wlan0']['ifindex']
+        row, _ = self.watch_row('a_bounded_watch_ends_with_its_window', nl=[(50, E.ch_switch(2462, ifindex=idx))])
+        self.assertEqual((row['verdict'], row['detail']), ('pass', ''), row['detail'])
 
     def test_the_retune_case_records_the_control_and_what_came_before_it(self):
         import test_ops_events_watch as E
