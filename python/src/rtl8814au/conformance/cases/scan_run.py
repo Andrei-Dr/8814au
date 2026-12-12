@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """scan.run: a passive scan of one channel on the adapter's interface made a station (its type and link are put
-back) ends and answers the scan results, no entry judged fresh or stale; the monitor vif is refused (invalid_argument)
-and so is the adapter's interface in monitor mode (wrong_state, iface.set_type fixes it), both with nothing sent.
+back) ends and answers the scan results, each entry judged fresh exactly when this scan heard it (its seen time
+against the scan window the op measured); the monitor vif is refused (invalid_argument) and so is the adapter's
+interface in monitor mode (wrong_state, iface.set_type fixes it), both with nothing sent.
 The scan is passive, so it sends no probe request: the case allows transmit for it alone."""
 from ._setup import a_vif, monitor, station
 
@@ -26,9 +27,15 @@ def case_a_passive_scan_of_one_channel_ends_with_the_results(ctx):
     r = env['result']
     ctx.expect(r['ifname'] == ifname and r['passive'] is True, 'result %r' % ({k: r[k] for k in r if k != 'bsses'},))
     ctx.expect(isinstance(r['elapsed_ms'], int) and r['elapsed_ms'] >= 0, 'elapsed_ms %r' % r['elapsed_ms'])
-    # the driver re-reports its whole cache when any scan ends, so no entry is judged by its last-seen time
-    ctx.expect(all(b['fresh'] is None for b in r['bsses']), 'an entry judged fresh or stale: %r'
-               % [(b['bssid'], b['fresh']) for b in r['bsses'] if b['fresh'] is not None])
+    # the driver reports only the entries heard since its previous report when a scan ends, so fresh must agree
+    # with each entry's own age against the scan window (the linked BSS is reported at every scan end and reads
+    # fresh even when the driver declined this scan; a scan that heard nothing new carries the warning)
+    wrong = [(b['bssid'], b['seen_ms_ago'], b['fresh']) for b in r['bsses']
+             if b['fresh'] != (b['seen_ms_ago'] <= r['elapsed_ms'] if b['seen_ms_ago'] is not None else None)]
+    ctx.expect(not wrong, 'fresh disagrees with seen_ms_ago and elapsed_ms %d: %r' % (r['elapsed_ms'], wrong))
+    if r['bsses'] and not any(b['fresh'] for b in r['bsses']):
+        ctx.expect(any('heard nothing new' in w for w in env['warnings']),
+                   'no entry fresh and no warning: %r' % env['warnings'])
     if not r['bsses']:
         ctx.expect(env['warnings'], 'no BSS and no warning')
 

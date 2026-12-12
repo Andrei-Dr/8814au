@@ -2,14 +2,17 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """scan.results: the GET_SCAN dump of an interface, cfg80211's cache of the BSSes its wiphy has seen. A field the
 kernel did not put is null, never 0. The information elements come as the bytes arrived and as elements, each with
-the length its header declares beside the bytes actually there, so an element cut short stays visible. An entry
-is fresh when cfg80211 was last told of it within max_age_ms. The driver tells it of its whole cached list when any
-scan ends, a declined one too (_rtw_cfg80211_surveydone_event_callback), so fresh dates the last scan end, not the
-last frame heard from the BSS.
+the length its header declares beside the bytes actually there, so an element cut short stays visible. An entry's
+seen time is when the adapter last heard that BSS (the BSS the interface is linked to: the last scan end), since
+the driver reports cfg80211 only the entries heard since its previous report when a scan ends
+(_rtw_cfg80211_surveydone_event_callback); an entry is fresh when the adapter heard it within max_age_ms.
 
 scan.run: TRIGGER_SCAN as `iw dev IF scan` sends it, the wait for its end on nl80211's scan multicast group, then
-the dump. For that reason it judges no entry: fresh is null on each. The driver refuses the monitor vif's scan (cfg80211_rtw_scan answers EOPNOTSUPP), and nl80211 needs the
-interface up; the op refuses both, and a monitor interface, before anything is sent."""
+the dump. fresh marks an entry heard during this scan: seen_ms_ago at most the milliseconds between the trigger
+and the dump; the linked BSS is reported at every scan end, so it reads fresh even when the scan was declined, and
+a scan that ends with no fresh entry carries a warning that the driver heard nothing new. The driver refuses the
+monitor vif's scan (cfg80211_rtw_scan answers EOPNOTSUPP), and nl80211 needs the interface up; the op refuses both,
+and a monitor interface, before anything is sent."""
 import errno
 import math
 import time
@@ -59,8 +62,9 @@ def _hex(b):
 
 
 def bss(m, b, max_age_ms, warnings):
-    """One nested nl80211_bss as the result's Bss; fresh compares seen_ms_ago with MAX_AGE_MS, and is null when
-    MAX_AGE_MS is (scan.run)."""
+    """One nested nl80211_bss as the result's Bss; fresh compares seen_ms_ago with MAX_AGE_MS: the op's freshness
+    window, scan.results' max_age_ms or scan.run's milliseconds from the trigger to the dump. Null seen time or
+    window gives null fresh."""
     ies = b.get(B + 'INFORMATION_ELEMENTS')
     els = elements(ies)
     seen = b.get(B + 'SEEN_MS_AGO')
@@ -82,8 +86,8 @@ def stale_warning(ifname, bsses, max_age_ms):
         return ('the scan results of %s are empty: no scan has run since the cache was flushed, or none found a BSS'
                 % ifname)
     if not any(b['fresh'] for b in bsses):
-        return ('none of the %d BSSes in the scan results of %s was reported in the last %d ms: no scan has ended '
-                'since (the driver reports its whole cached list when a scan ends, one it declined too)'
+        return ('none of the %d BSSes in the scan results of %s was heard in the last %d ms: the adapter has heard '
+                'no frame from any of them for that long'
                 % (len(bsses), ifname, max_age_ms))
     return None
 
@@ -190,11 +194,16 @@ def scan_run(ctx, ifname, ssids=None, passive=False, freqs=None):
     msgs = ctx.transport.nl80211('NL80211_CMD_GET_SCAN', {'NL80211_ATTR_IFINDEX': i['ifindex']}, dump=True)
     elapsed = int(math.ceil((time.monotonic() - t0) * 1000))
     warnings = []
-    # no max age: the driver re-reports its whole cached list when a scan ends, so every seen time is the end's
-    bsses = [bss(ctx.manifest, x['attrs'].get('NL80211_ATTR_BSS') or {}, None, warnings) for x in msgs
+    # fresh marks what this scan heard: the driver reports only the entries heard since its previous report when a
+    # scan ends, so an entry at most as old as the window from the trigger to this dump was heard during it
+    bsses = [bss(ctx.manifest, x['attrs'].get('NL80211_ATTR_BSS') or {}, elapsed, warnings) for x in msgs
              if x['attrs'].get('NL80211_ATTR_IFINDEX', i['ifindex']) == i['ifindex']]
     if not bsses:
         warnings.append('the scan of %s ended with no BSS in the results' % ifname)
+    elif not any(b['fresh'] for b in bsses):
+        warnings.append('the scan of %s heard nothing new: the driver may have declined it (traffic, a link in '
+                        'progress, another scan) and completed it later; these %d entries are older results'
+                        % (ifname, len(bsses)))
     result.update(elapsed_ms=elapsed, bsses=bsses)
     return Result(result, changed=True, previous=None, warnings=warnings)
 
