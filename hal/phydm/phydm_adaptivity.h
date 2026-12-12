@@ -119,6 +119,13 @@ void phydm_adaptivity_info_update(void *dm_void, enum phydm_adapinfo cmn_info,
 
 void phydm_adaptivity_init(void *dm_void);
 
+/*
+ * The EDCCA forgetting-factor bits of ETSI adaptivity. phydm writes them at
+ * its init; the driver calls this when the mode reaches ETSI adaptivity
+ * after that (rtw_edcca_mode_sync(), hal/hal_dm.c).
+ */
+void phydm_set_forgetting_factor(void *dm_void);
+
 void phydm_adaptivity(void *dm_void);
 
 #endif

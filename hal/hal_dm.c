@@ -407,14 +407,6 @@ void rtw_phydm_priv_init(_adapter *adapter)
 }
 
 /*
- * phydm's own write of the EDCCA forgetting-factor bits, for the case where
- * the mode reaches ETSI adaptivity after phydm's init (hal/phydm/
- * phydm_adaptivity.c); phydm's headers do not declare it, and hal/phydm is
- * not here to edit.
- */
-void phydm_set_forgetting_factor(void *dm_void);
-
-/*
  * Put the EDCCA forgetting-factor bits of R_0x8a0 back to the value the
  * 8814A BB table brings the radio up with: what phydm's init cleared on the
  * way into ETSI adaptivity, and the only place outside phydm that writes
