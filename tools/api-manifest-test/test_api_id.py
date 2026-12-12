@@ -15,7 +15,8 @@ import gen  # noqa: E402
 FACTS = {
     'api/params.json': {'module': {'name': '8814au', 'override': None}, 'count': 1, 'params': [{
         'name': 'rtw_a', 'type': 'int', 'perm': '0644', 'array': None, 'file': 'a.c', 'guard': [],
-        'default': '1', 'build_option': None, 'live': False, 'read_after_load': True, 'doc': 'Text'}]},
+        'default': '1', 'build_option': None, 'live': False, 'read_after_load': True,
+        'pattern': None, 'max_len': None, 'doc': 'Text'}]},
     'api/counters.json': {'source': 'names-initializer', 'count': 1, 'counters': [{
         'name': 'rx_x', 'guard': [], 'kind': None, 'scope': None, 'unit': None, 'domain': None, 'doc': 'x'}]},
     'api/nl80211.json': {'ops': [{'member': 'scan', 'function': 'f', 'guard': []}]},
@@ -42,6 +43,14 @@ class ApiId(unittest.TestCase):
             f = copy.deepcopy(FACTS)
             f[path[0]][path[1]][path[2]][path[3]] = edit
             self.assertNotEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'), path)
+
+    def test_a_param_without_the_grammar_fields_reads_as_null(self):
+        # the schema makes pattern and max_len optional: a facts document that omits them is a document whose
+        # parameters have no grammar, the same structure as carrying them as nulls, and projects without a key error
+        f = copy.deepcopy(FACTS)
+        for k in ('pattern', 'max_len'):
+            del f['api/params.json']['params'][0][k]
+        self.assertEqual(api_id.compute(f, '1.0'), api_id.compute(FACTS, '1.0'))
 
     def test_the_module_name_does_not_move_the_id(self):
         # the name says where the module is found, not what it offers: the id (and the module sha) stay

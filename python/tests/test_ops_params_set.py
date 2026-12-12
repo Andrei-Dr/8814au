@@ -1,6 +1,11 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""params.set over the fake kernel: only a parameter the driver reads after load, written once and read back."""
+"""params.set over the fake kernel: only a parameter the driver reads after load, written once and read back.
+
+A string parameter whose manifest carries a grammar (pattern, max_len) is checked against it here too: the SDK
+refuses a write the driver's parser would refuse, before anything reaches sysfs."""
+import copy
+
 import fake
 from rtl8814au import _schema, ops
 from rtl8814au.manifest import load
@@ -9,11 +14,14 @@ M = load()
 P = fake.SYS_MODULE + '/parameters/'
 MOD = M.params['module']['name']
 LIVE = 'rtw_inject_hold_us'
+HOLD = 'rtw_phydm_hold'
+GOOD = 'igi=30,dtp=hold'
+LONG = 'igi=30,' * 18 + 'igi=30'  # the grammar allows a name twice; 132 bytes is more than the parser reads
 
 
-def caller(w=None):
+def caller(w=None, m=None):
     t = fake.FakeTransport(w)
-    return ops.Caller(M, ops.REGISTRY, t), t
+    return ops.Caller(m or M, ops.REGISTRY, t), t
 
 
 def valid(env):
@@ -37,6 +45,76 @@ def test_the_manifest_says_what_this_test_needs():
     assert facts(LIVE)['live'] is True and facts(LIVE)['type'] == 'uint'
     assert facts('rtw_country_code')['live'] is False
     assert facts('rtw_gro_flush_us')['perm'] == '0444'
+    hold = facts(HOLD)
+    assert hold['type'] == 'charp' and hold['live'] is True and int(hold['perm'], 8) & 0o200
+    assert isinstance(hold['pattern'], str) and hold['pattern'].startswith('^') and hold['pattern'].endswith('$')
+    assert hold['max_len'] == 128 and len(LONG) == 132 > 128
+
+
+def hold_world():
+    w = world()
+    w['files'][P + HOLD] = 'none\n'
+    return w
+
+
+def manifest_without_grammar():
+    """M with the hold's pattern and max_len taken back out: a manifest that declares no grammar for it."""
+    params = [{k: v for k, v in p.items() if k not in ('pattern', 'max_len')} if p['name'] == HOLD else p
+              for p in M.params['params']]
+    m = copy.copy(M)
+    m.params = dict(M.params, params=params)
+    return m
+
+
+def test_a_value_outside_the_grammar_is_refused_with_the_grammar_in_the_hint():
+    w = hold_world()
+    c, t = caller(w)
+    env = c.call('params.set', {'name': HOLD, 'value': 'igi=80'})
+    e = env['error']
+    assert e['code'] == 'invalid_argument' and t.sent == []
+    assert HOLD in e['message'] and 'igi=80' in e['message'] and 'nothing was written' in e['message']
+    assert facts(HOLD)['pattern'] in e['hint']
+    assert w['files'][P + HOLD] == 'none\n'
+
+
+def test_the_refusal_names_the_first_part_that_does_not_fit_the_grammar():
+    c, t = caller(hold_world())
+    e = c.call('params.set', {'name': HOLD, 'value': 'igi=30,foo=1,ra=hold'})['error']
+    assert e['code'] == 'invalid_argument' and t.sent == []
+    assert 'foo=1' in e['message'], e['message']
+
+
+def test_a_write_over_the_length_the_driver_reads_is_refused_by_its_own_error():
+    w = hold_world()
+    c, t = caller(w)
+    env = c.call('params.set', {'name': HOLD, 'value': LONG})
+    e = env['error']
+    # the grammar has no length (it allows a name twice); the parser's cap is the second, separate refusal
+    assert e['code'] == 'invalid_argument' and t.sent == []
+    assert '128' in e['message'] and '132' in e['message'] and 'nothing was written' in e['message']
+    assert w['files'][P + HOLD] == 'none\n'
+
+
+def test_a_write_that_fits_the_grammar_is_written_once_and_read_back():
+    w = hold_world()
+    c, t = caller(w)
+    env = c.call('params.set', {'name': HOLD, 'value': GOOD})
+    assert valid(env) == {'name': HOLD, 'value': GOOD, 'requested': GOOD}
+    assert t.sent == [{'sysfs': P + HOLD, 'value': GOOD}]
+    assert env['changed'] is True and env['previous'] == {'value': 'none'}
+    assert w['files'][P + HOLD] == GOOD + '\n'
+
+
+def test_a_charp_without_a_grammar_keeps_the_behavior_of_one_line_text():
+    # the grammar is what the manifest declares: without it every one-line text still goes through, and
+    # the one-line rule (newline, NUL) is untouched in both cases
+    w = hold_world()
+    c, t = caller(w, manifest_without_grammar())
+    env = c.call('params.set', {'name': HOLD, 'value': 'igi=80'})
+    assert valid(env)['value'] == 'igi=80' and t.sent == [{'sysfs': P + HOLD, 'value': 'igi=80'}]
+    c2, t2 = caller(hold_world())
+    env = c2.call('params.set', {'name': HOLD, 'value': 'igi=30\nigi=31'})
+    assert env['error']['code'] == 'invalid_argument' and 'one line' in env['error']['message'] and t2.sent == []
 
 
 def test_a_live_parameter_is_written_and_read_back():

@@ -79,7 +79,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.0+5e98628fe7ce",
+    "rtw_api": "1.1+f83963c43ff2",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },

@@ -47,6 +47,19 @@ options 8814au rtw_a=1
 #   rtw_s=x  String text
 """
 
+INTFS_HOLD = INTFS.replace('uint loadparam(',
+                           'char *rtw_phydm_hold = "none";\nmodule_param(rtw_phydm_hold, charp, 0644);\n'
+                           'uint loadparam(')
+CONF_HOLD = CONF + '#   rtw_phydm_hold=none  (live) Hold text\n'
+
+# the defines of include/rtw_phydm_hold.h in the shape the real file has them:
+# a pattern of joined literals under backslash continuations, a plain integer
+HOLD_HEADER = ('#define RTW_PHYDM_HOLD_MAX_LEN\t128\n'
+               '#define RTW_PHYDM_HOLD_PATTERN \\\n'
+               '\t"^(none|" \\\n'
+               '\t"(igi=([0-7][0-9a-fA-F]|auto)|dtp=(hold|auto))*)$"\n')
+HOLD_PATTERN = '^(none|(igi=([0-7][0-9a-fA-F]|auto)|dtp=(hold|auto))*)$'
+
 
 MAKEFILE = """CONFIG_RTL8812A = n
 CONFIG_RTL8814A = y
@@ -211,6 +224,62 @@ class CallbackParam(unittest.TestCase):
     def test_an_unknown_variable_type_fails_closed(self):
         with self.assertRaises(facts_params.FactsError):
             self.facts('static struct thing rtw_api;\n')
+
+
+class ParamGrammar(unittest.TestCase):
+    """pattern and max_len: the grammar a parameter's value must fit, read from the defines the driver's own
+    parser is tested against (include/rtw_phydm_hold.h for rtw_phydm_hold). A parameter without one carries
+    nulls; a declared grammar the header does not have fails closed."""
+
+    def hold(self, header=HOLD_HEADER):
+        files = {'os_dep/linux/os_intfs.c': INTFS_HOLD, 'core/use.c': USE, 'include/x.h': HDR,
+                 '8814au.conf': CONF_HOLD, 'Makefile': MAKEFILE}
+        if header is not None:
+            files['include/rtw_phydm_hold.h'] = header
+        facts = facts_params.generate(tree(files))
+        return dict((p['name'], p) for p in facts['params'])
+
+    def test_the_pattern_and_the_cap_come_from_the_defines(self):
+        self.assertEqual(self.hold()['rtw_phydm_hold']['pattern'], HOLD_PATTERN)
+        self.assertEqual(self.hold()['rtw_phydm_hold']['max_len'], 128)
+
+    def test_a_parameter_without_a_grammar_carries_nulls(self):
+        p = self.hold()['rtw_s']
+        self.assertIsNone(p['pattern'])
+        self.assertIsNone(p['max_len'])
+
+    def test_a_tree_without_the_parameter_needs_no_header(self):
+        facts = facts_params.generate(tree({'os_dep/linux/os_intfs.c': INTFS, 'core/use.c': USE,
+                                            'include/x.h': HDR, '8814au.conf': CONF, 'Makefile': MAKEFILE}))
+        self.assertTrue(all(p['pattern'] is None for p in facts['params']))
+
+    def test_a_missing_header_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.hold(header=None)
+
+    def test_a_missing_pattern_define_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.hold(header='#define RTW_PHYDM_HOLD_MAX_LEN\t128\n')
+
+    def test_a_missing_cap_define_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.hold(header='#define RTW_PHYDM_HOLD_PATTERN "^(none|igi=auto)"\n')
+
+    def test_an_unanchored_pattern_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.hold(header=HOLD_HEADER.replace('"^(none|"', '"(none|"'))
+
+    def test_a_pattern_with_an_escape_fails_closed(self):
+        with self.assertRaises(facts_params.FactsError):
+            self.hold(header=HOLD_HEADER.replace('"^(none|"', '"^(none\\x2C"'))
+
+    def test_a_grammar_on_a_parameter_that_is_not_text_fails_closed(self):
+        files = {'os_dep/linux/os_intfs.c': INTFS_HOLD.replace('module_param(rtw_phydm_hold, charp, 0644)',
+                                                               'module_param(rtw_phydm_hold, uint, 0644)'),
+                 'core/use.c': USE, 'include/x.h': HDR, '8814au.conf': CONF_HOLD, 'Makefile': MAKEFILE,
+                 'include/rtw_phydm_hold.h': HOLD_HEADER}
+        with self.assertRaises(facts_params.FactsError):
+            facts_params.generate(tree(files))
 
 
 class Sources(unittest.TestCase):

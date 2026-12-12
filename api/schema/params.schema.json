@@ -50,6 +50,10 @@
         "live": {"type": "boolean", "description": "8814au.conf marks it (live): a write after load takes effect."},
         "read_after_load": {"type": "boolean",
                             "description": "The variable is read outside loadparam() and its declarations."},
+        "pattern": {"type": ["string", "null"],
+                    "description": "The grammar a value must fit: an anchored POSIX extended regex copied from the define the driver's own parser is tested against; null: the SDK checks only that a string parameter is one line."},
+        "max_len": {"type": ["integer", "null"], "minimum": 1,
+                    "description": "The longest write the driver's parser takes, from its own length define; null when there is no declared grammar."},
         "doc": {"type": "string"}
       }
     }

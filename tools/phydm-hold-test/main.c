@@ -7,8 +7,13 @@
  * of phydm at a value, NAME=auto releases it. A write is taken whole or not
  * at all, it changes only the subsystems it names, and a value is refused
  * when the register field cannot hold it. Every write here is also put to a
- * second reading of the grammar that shares nothing with the header.
+ * second reading of the grammar that shares nothing with the header, and the
+ * whole corpus of corpus.h is put to the grammar define
+ * RTW_PHYDM_HOLD_PATTERN compiled as a POSIX extended regex: that define is
+ * what api/params.json carries and what the SDK checks a value against
+ * before it writes, so a define that drifts from the parser fails here.
  */
+#include <regex.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -17,6 +22,7 @@
 typedef uint8_t u8;
 
 #include "rtw_phydm_hold.h"
+#include "corpus.h"
 
 static unsigned long t_checks, t_failures;
 
@@ -169,91 +175,6 @@ static int held(const struct rtw_phydm_hold_set *st, int id, int v0, int v1)
 
 static void test_refused(void)
 {
-	static const char *const hostile[] = {
-		"",			/* nothing */
-		"none,igi=30",		/* none beside items */
-		"igi=30,none",
-		"igi=30,igi=31",	/* named twice */
-		"igi=30,igi=auto",
-		"igi=auto,igi=auto",
-		"igi=30,",		/* commas with nothing between or after */
-		",igi=30",
-		"igi=30,,edcca=7f:7f",
-		",",
-		" igi=30",		/* whitespace */
-		"igi =30",
-		"igi= 30",
-		"igi=30 ",
-		"igi=30, edcca=7f:7f",
-		"igi=30\n",
-		"igi=30\t",
-		"IGI=30",		/* case of a name or a word */
-		"Igi=30",
-		"NONE",
-		"None",
-		"igi=AUTO",
-		"igi=Auto",
-		"ra=HOLD",
-		"foo=1",		/* no such subsystem */
-		"foo=30",
-		"ig=30",
-		"igi2=30",
-		"edcc=7f:7f",
-		"edccaa=7f:7f",
-		"igi=",			/* a part left empty */
-		"=30",
-		"=",
-		"igi",
-		"none=",
-		"igi=zz",		/* not two hex digits */
-		"igi=0x30",
-		"igi=3g",
-		"igi=3",
-		"igi=030",
-		"igi=3 ",
-		"igi=-1",
-		"igi=+3",
-		"igi=30:30",
-		"igi==30",
-		"igi=30=",
-		"igi=80",		/* more than the register field holds */
-		"igi=ff",
-		"cfo=40",
-		"cfo=ff",
-		"dtp=00",		/* nothing to write: they only take hold */
-		"dtp=07",
-		"dtp=ff",
-		"dtp=",
-		"dtp=hold1",
-		"edcca=7f",		/* the wrong shape for two bytes */
-		"edcca=7f:7f:7f",
-		"edcca=7f:",
-		"edcca=:7f",
-		"edcca=7f7f",
-		"edcca=7f;7f",
-		"edcca=7f:7",
-		"edcca=7:7f",
-		"edcca=7f:7g",
-		"edcca=:",
-		"edcca=7f:7f:",
-		"ra=30",
-		"ra=",
-		"ra=hold1",
-		"ra=hol",
-		"igi=hold",		/* hold is for the one without a value */
-		"edcca=hold",
-		"cckpd=hold",
-		"cfo=hold",
-		"igi=none",
-		"auto",
-		"hold",
-		"igi=30;edcca=7f:7f",
-		"igi=30\xc3\xa9",	/* bytes outside ASCII */
-		"\xff",
-		"ig\xe9=30",
-		"igi=3\x80",
-		"\x80igi=30",
-	};
 	struct rtw_phydm_hold_set none, st, prev;
 	size_t i;
 
@@ -264,14 +185,18 @@ static void test_refused(void)
 	prev.val[EDCCA][1] = 0x7e;
 	prev.val[IGI][0] = 0x30;
 
-	for (i = 0; i < sizeof(hostile) / sizeof(hostile[0]); i++) {
+	for (i = 0; i < sizeof(grammar_cases) / sizeof(grammar_cases[0]); i++) {
+		const char *s = grammar_cases[i].s;
+
+		if (grammar_cases[i].parser_ok)
+			continue;
 		/* with nothing held, and with holds a refused write must leave alone */
 		st = none;
-		CHECK_S(write_s(hostile[i], &st, NULL) == -1, hostile[i]);
-		CHECK_S(same(&st, &none), hostile[i]);
+		CHECK_S(write_s(s, &st, NULL) == -1, s);
+		CHECK_S(same(&st, &none), s);
 		st = prev;
-		CHECK_S(write_s(hostile[i], &st, NULL) == -1, hostile[i]);
-		CHECK_S(same(&st, &prev), hostile[i]);
+		CHECK_S(write_s(s, &st, NULL) == -1, s);
+		CHECK_S(same(&st, &prev), s);
 	}
 
 	/* a NUL inside the write is a byte outside the grammar like any other */
@@ -281,6 +206,85 @@ static void test_refused(void)
 	CHECK(write_n("none\0", 5, &st, NULL) == -1);
 	CHECK(write_n("ig\0=30", 6, &st, NULL) == -1);
 	CHECK(same(&st, &prev));
+}
+
+/* What the grammar define takes and the parser refuses: the syntax of a
+ * regular expression says nothing about a name used twice or about the
+ * length cap. These are expected, and nothing else may be. */
+static const char *const pattern_only[] = {
+	"igi=30,igi=31",
+	"igi=30,igi=auto",
+	"igi=auto,igi=auto",
+	"edcca=00:ff,edcca=01:02",
+	"dtp=hold,dtp=auto",
+	"ra=auto,ra=hold",
+	HOLD_LONG_132,
+	HOLD_LONG_139,
+};
+
+static int in_pattern_only(const char *s)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(pattern_only) / sizeof(pattern_only[0]); i++) {
+		if (!strcmp(pattern_only[i], s))
+			return 1;
+	}
+	return 0;
+}
+
+/* The grammar define and the parser read one language: every write the
+ * parser takes matches the pattern, and every write the pattern rejects the
+ * parser refuses too. The writes the pattern takes and the parser refuses
+ * are exactly the named list above. */
+static void test_grammar(void)
+{
+	regex_t preg;
+	size_t i;
+	int rc = regcomp(&preg, RTW_PHYDM_HOLD_PATTERN, REG_EXTENDED | REG_NOSUB);
+
+	if (rc != 0) {
+		char err[256];
+
+		regerror(rc, &preg, err, sizeof(err));
+		t_checks++;
+		t_failures++;
+		fprintf(stderr, "FAIL: RTW_PHYDM_HOLD_PATTERN is no POSIX ERE: %s\n", err);
+		return;
+	}
+
+	for (i = 0; i < sizeof(grammar_cases) / sizeof(grammar_cases[0]); i++) {
+		const struct grammar_case *c = &grammar_cases[i];
+		struct rtw_phydm_hold_set st;
+		int pat;
+
+		/* the pattern never cuts a write the parser takes */
+		CHECK_S(!c->parser_ok || c->pattern_ok, c->s);
+		memset(&st, 0, sizeof(st));
+		CHECK_S((write_s(c->s, &st, NULL) == 0) == (c->parser_ok != 0), c->s);
+		pat = regexec(&preg, c->s, 0, NULL, 0) == 0;
+		CHECK_S(pat == c->pattern_ok, c->s);
+		if (pat && !c->parser_ok)
+			CHECK_S(in_pattern_only(c->s), c->s);
+	}
+	/* and the named list is exactly that: taken by the pattern, refused by
+	 * the parser, and a row of the corpus */
+	for (i = 0; i < sizeof(pattern_only) / sizeof(pattern_only[0]); i++) {
+		const char *s = pattern_only[i];
+		struct rtw_phydm_hold_set st;
+		size_t k;
+		int found = 0;
+
+		memset(&st, 0, sizeof(st));
+		CHECK_S(write_s(s, &st, NULL) == -1, s);
+		CHECK_S(regexec(&preg, s, 0, NULL, 0) == 0, s);
+		for (k = 0; k < sizeof(grammar_cases) / sizeof(grammar_cases[0]); k++) {
+			if (!strcmp(grammar_cases[k].s, s))
+				found = grammar_cases[k].parser_ok == 0 && grammar_cases[k].pattern_ok;
+		}
+		CHECK_S(found, s);
+	}
+	regfree(&preg);
 }
 
 /* A write of more than 128 bytes is refused whatever it holds, and so is every
@@ -643,6 +647,7 @@ static void test_trim(void)
 int main(void)
 {
 	test_refused();
+	test_grammar();
 	test_long();
 	test_allowed();
 	test_merge();

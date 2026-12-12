@@ -690,3 +690,15 @@ perl s/report = \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE &&\n[^\n]*\n\t
 mutant regression 331 (scan-age.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/rtw_bss_heard_since\(pmlmepriv->scan_reported, pnetwork->last_scanned,/rtw_bss_heard_since(0, pnetwork->last_scanned,/
+
+# the grammar's leading anchor dropped: the pattern would match a write with
+# junk in front of what the parser reads first
+mutant regression 211 (phydm-hold.rules)
+file include/rtw_phydm_hold.h
+perl s/"\^\(none/"\(none/
+
+# the grammar's trailing anchor dropped: the pattern would match a write that
+# only starts with one item and then trails anything
+mutant regression 212 (phydm-hold.rules)
+file include/rtw_phydm_hold.h
+perl s/\*\)\$"/*)"/
