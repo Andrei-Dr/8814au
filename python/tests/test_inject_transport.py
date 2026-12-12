@@ -205,7 +205,7 @@ def test_the_pool_waits_stop_at_the_deadline_and_end_the_loop():
 
     sc = Blocking(fails=10 ** 6)              # the pool never frees: an ENOBUFS storm
     r = run(sc, count=5, deadline=0.03)       # 30 ms in: three 10 ms waits, then the deadline
-    assert sc.polls == [0.01, 0.01, 0.01]
+    assert sc.polls == pytest.approx([0.01, 0.01, 0.01])   # the last is the deadline's remainder
     assert r['sent'] == 0 and r['errors'] == 1 and r['first_errno'] == errno.ENOBUFS
     assert r['stopped_at_deadline'] is True
     assert r['elapsed_ns'] <= 40_000_000      # never more than the deadline plus one wait

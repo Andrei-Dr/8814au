@@ -940,13 +940,13 @@ class FakeTransport(Transport):
             stats = self.w.setdefault('tx_stats', {}).setdefault(ifname, {'tx_packets': 0, 'tx_dropped': 0})
             stats['tx_packets'] += 1
 
-        def poll_out(seconds):
+        def wait(seconds):                        # the scripted clock stands still except for the loop's waits
             clock[0] += seconds
 
         def nap(seconds):
             clock[0] += seconds
 
-        res = transport_linux.run_inject(send, poll_out, lambda: clock[0], nap, ifname, list(buffers), count,
+        res = transport_linux.run_inject(send, wait, lambda: clock[0], nap, ifname, list(buffers), count,
                                          interval_ms, deadline - _time.monotonic())
         res['path'] = 'ring' if transport_linux.use_ring(count, len(buffers), interval_ms) else 'send'
         res['qdisc_bypass'] = True

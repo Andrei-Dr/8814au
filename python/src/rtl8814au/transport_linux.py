@@ -20,8 +20,8 @@ LINUX = sys.platform.startswith('linux')
 
 # the sending loop of monitor.inject (run_inject): what a full transmit pool costs before the transport gives up
 ENOBUFS_WAITS = 100      # waits through a full pool: 100
-ENOBUFS_WAIT_S = 0.01    # one poll(POLLOUT) waits at most 10 ms for the driver to free a transmit slot
-# the kernel's "the queue is full, try again": the frame is offered again after a poll(POLLOUT) wait
+ENOBUFS_WAIT_S = 0.01    # one wait is at most 10 ms of real time, capped at the call's deadline
+# the kernel's "the queue is full, try again": the frame is offered again after one real wait
 BACKPRESSURE_ERRNOS = (errno.ENOBUFS, errno.EAGAIN, errno.EWOULDBLOCK)
 
 # include/uapi/linux/socket.h, include/uapi/linux/if_packet.h (the packet socket's own options)
@@ -186,7 +186,6 @@ class LinuxTransport(Transport):
     def inject(self, ifname, buffers, count, interval_ms, deadline):
         if not LINUX:
             raise _not_linux('sending frames on an interface')
-        import select
         import socket
         import time
         # protocol 0: a send-only packet socket receives nothing (packet(7)); with ETH_P_ALL the kernel would
@@ -195,7 +194,7 @@ class LinuxTransport(Transport):
             sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
             # a monitor interface with its qdisc would block a blocking send in the kernel with no bound, past
             # the call's timeout_ms: nonblocking, a full queue answers EAGAIN and the loop waits it out with
-            # poll(POLLOUT)
+            # real, deadline-bounded waits
             sock.setblocking(False)
         except OSError as e:
             raise TransportError(e.errno, 'AF_PACKET: %s' % e.strerror)
@@ -209,12 +208,10 @@ class LinuxTransport(Transport):
                 sock.bind((ifname, 0))
             except OSError as e:
                 raise TransportError(e.errno, '%s: bind of a packet socket: %s' % (ifname, e.strerror))
-            poller = select.poll()
-            poller.register(sock, select.POLLOUT)
-
-            def poll_out(seconds):
-                poller.poll(seconds * 1000.0)
-
+            # the wait for the driver's transmit pool is the clock's, not poll(POLLOUT)'s: POLLOUT on a
+            # packet socket says only that the socket's own send buffer has room (af_packet's packet_poll
+            # ORs in datagram_poll), which is true even when the driver's pool is dry — such a poll returns
+            # at once and every "10 ms" wait would be a spin. The loop caps each wait at the deadline.
             if use_ring(count, len(buffers), interval_ms):
                 import mmap
                 ring = None
@@ -231,7 +228,7 @@ class LinuxTransport(Transport):
                 if ring is not None:
                     try:
                         res = run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline,
-                                              lambda: sock.send(b'', socket.MSG_DONTWAIT), poll_out,
+                                              lambda: sock.send(b'', socket.MSG_DONTWAIT), time.sleep,
                                               time.monotonic)
                         res['path'] = 'ring'
                     finally:
@@ -242,7 +239,7 @@ class LinuxTransport(Transport):
             def send(buf):
                 sock.send(buf)
 
-            res = run_inject(send, poll_out, time.monotonic, time.sleep, ifname, buffers, count, interval_ms,
+            res = run_inject(send, time.sleep, time.monotonic, time.sleep, ifname, buffers, count, interval_ms,
                              deadline)
             res['path'] = 'send'
             res['qdisc_bypass'] = bypass
@@ -341,13 +338,14 @@ class LinuxTransport(Transport):
                 return int(line.split()[2])  # real, effective, saved, filesystem
         raise TransportError(None, '/proc/self/status has no Uid line')
 
-def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms, deadline):
+def run_inject(send, wait, clock, sleep, ifname, buffers, count, interval_ms, deadline):
     """The whole sending loop of monitor.inject with the kernel replaced, so the fake transport runs the same
     rules the real one does. The plan is BUFFERS taken COUNT times over, in order; the send of plan entry n
     begins at CLOCK() + INTERVAL_MS/1000 * n (0: no waiting but the kernel's own), and the loop stops without
     error once CLOCK() reaches DEADLINE, keeping every frame the kernel accepted. SEND(buf) hands the bytes to
     the kernel; an OSError of ENOBUFS or EAGAIN says the driver's transmit pool is full: the loop waits once
-    with POLL_OUT(ENOBUFS_WAIT_S) and offers the same frame again, up to ENOBUFS_WAITS such waits, every wait
+    with WAIT(min(ENOBUFS_WAIT_S, the time left before DEADLINE)) — a real wait of the clock's, never a
+    poll that reports ready at once — and offers the same frame again, up to ENOBUFS_WAITS such waits, every wait
     counted in backpressure_waits. A frame that never got through — after all its waits or from any other
     errno — is counted in errors (the first such errno in first_errno) and the loop goes on to the next frame:
     it never spins and never drops a frame silently; a frame still waiting on a full pool when CLOCK()
@@ -363,9 +361,9 @@ def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms
     stopped = False
     for index in range(total):
         if index:
-            wait = start + interval * index - clock()
-            if wait > 0:
-                sleep(min(wait, max(0.0, deadline - clock())))
+            left = start + interval * index - clock()
+            if left > 0:
+                sleep(min(left, max(0.0, deadline - clock())))
         if clock() >= deadline:
             stopped = True
             break
@@ -381,7 +379,7 @@ def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms
                         stopped = True        # a full pool must not buy the kernel another second past the deadline
                     elif waits <= ENOBUFS_WAITS:
                         waits_total += 1
-                        poll_out(ENOBUFS_WAIT_S)
+                        wait(min(ENOBUFS_WAIT_S, max(0.0, deadline - clock())))
                         continue
                 if first_errno is None:
                     first_errno = e.errno
@@ -396,7 +394,7 @@ def run_inject(send, poll_out, clock, sleep, ifname, buffers, count, interval_ms
             'stopped_at_deadline': stopped}
 
 
-def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, poll_out, clock):
+def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, wait, clock):
     """The whole sending loop of monitor.inject over the kernel's TPACKET_V2 transmit ring, with the kernel
     replaced the way run_inject replaces it for the plain path, so one set of rules runs on either. RING is
     the ring's mapping, frame_nr slots of frame_size bytes each; a slot is tp_status at 0 and tp_len at 4 of
@@ -404,7 +402,8 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
     the slots in order; the kernel owns a slot from the moment its frame is marked TP_STATUS_SEND_REQUEST
     until the slot comes back TP_STATUS_AVAILABLE (the frame went out) or TP_STATUS_WRONG_FORMAT (the kernel
     refused that frame: an error of errno EINVAL, and the slot is free again). The loop takes a slot back
-    only then, and a slot the kernel has not returned is waited out with POLL_OUT(ENOBUFS_WAIT_S) — every
+    only then, and a slot the kernel has not returned is waited out with WAIT(min(ENOBUFS_WAIT_S, the time
+    left before DEADLINE)), a real wait — every
     such wait counted in backpressure_waits — never spun on. KICK() is the one send(b'', MSG_DONTWAIT) that
     hands the kernel every frame marked since the last kick: the loop kicks each filled batch, a batch being
     the frames filled between two waits, which is the syscall the plain path pays per frame. A kick that
@@ -465,7 +464,7 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
                 if e.errno in BACKPRESSURE_ERRNOS and clock() < deadline and waits < ENOBUFS_WAITS:
                     waits += 1
                     waits_total += 1
-                    poll_out(ENOBUFS_WAIT_S)
+                    wait(min(ENOBUFS_WAIT_S, max(0.0, deadline - clock())))
                     continue             # the frames are still marked: the next kick takes them
                 if inflight < held_before:
                     batch = 0            # the refusal was about a frame the kernel has now answered (it
@@ -505,7 +504,7 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
                     stopped = True
                     break
                 waits_total += 1
-                poll_out(ENOBUFS_WAIT_S)
+                wait(min(ENOBUFS_WAIT_S, max(0.0, deadline - clock())))
             if stopped:
                 break
         buf = buffers[index % len(buffers)]
@@ -528,7 +527,7 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
             stopped = True
             break
         waits_total += 1
-        poll_out(ENOBUFS_WAIT_S)
+        wait(min(ENOBUFS_WAIT_S, max(0.0, deadline - clock())))
     if stopped:
         while inflight:                  # what a kick already handed over stands in 'sent' (see above)
             pos = at(check)

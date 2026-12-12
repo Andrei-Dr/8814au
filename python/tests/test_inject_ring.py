@@ -164,7 +164,8 @@ def test_the_deadline_stops_filling_and_the_kernel_keeps_what_it_took():
     k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=4, free='none')
     r = run(k, [tag(i) for i in range(4)], count=100, deadline=0.03)
     assert r['sent'] == 4 and r['errors'] == 0 and r['stopped_at_deadline'] is True
-    assert r['backpressure_waits'] == len(k.polls) == 3 and k.polls == [0.01] * 3
+    assert r['backpressure_waits'] == len(k.polls) == 3
+    assert k.polls == pytest.approx([0.01] * 3)            # the last is the deadline's remainder
     assert len(k.claims) == 4                                   # nothing was filled or kicked past it
     assert r['elapsed_ns'] == 30_000_000
     assert r['bytes'] == 4 * 24
@@ -181,7 +182,7 @@ def test_one_kick_per_batch_never_one_per_frame():
 
 def test_a_dry_driver_pool_is_waited_out_on_the_kick_like_the_plain_path():
     # the driver's transmit pool full makes the kick itself answer ENOBUFS with the frames still marked:
-    # the wait is the plain path's wait (poll(POLLOUT), counted) and the next kick takes them
+    # the wait is the plain path's wait (a real, deadline-capped one, counted) and the next kick takes them
     k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=4, fail_kicks=2)
     r = run(k, [tag(i) for i in range(4)])
     assert r['sent'] == 4 and r['errors'] == 0 and r['backpressure_waits'] == 2
@@ -208,7 +209,7 @@ def test_the_full_ring_wait_is_cut_short_by_the_time_left_before_the_deadline():
     # one is the deadline's remaining fraction, and the loop stops there instead of spinning past it
     k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=1, free='none')
     r = run(k, [tag(0)], count=4, deadline=0.015)
-    assert k.polls == [0.01, 0.005]
+    assert k.polls == pytest.approx([0.01, 0.005])
     assert r['backpressure_waits'] == 2 and r['sent'] == 1 and r['errors'] == 0
     assert r['stopped_at_deadline'] is True and r['elapsed_ns'] == 15_000_000
 

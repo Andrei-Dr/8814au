@@ -217,7 +217,7 @@ def _again():
 
 def test_the_inject_socket_is_made_nonblocking_before_anything_can_block(monkeypatch):
     # a monitor interface with its qdisc can block a blocking send in the kernel past the deadline: the
-    # socket must answer EAGAIN instead, which the loop already waits out with poll(POLLOUT)
+    # socket must answer EAGAIN instead, which the loop already waits out with real, bounded waits
     fake = FakePacket(errors=[_again(), _again()])
     patch_packet(monkeypatch, fake)
     import time
@@ -225,7 +225,7 @@ def test_the_inject_socket_is_made_nonblocking_before_anything_can_block(monkeyp
     assert fake.events[0][0] == 'socket'
     assert fake.events[1] == ('setblocking', False)                  # right after creating it: never blocking
     assert fake.events.index(('setblocking', False)) < fake.events.index(('send', INJECT_BUF))
-    assert [e[1] for e in fake.events if e[0] == 'poll'] == pytest.approx([10.0, 10.0])   # waited out through poll
+    assert not [e for e in fake.events if e[0] == 'poll']  # the wait is the clock's, not a poll that is always ready
     assert res['sent'] == 1 and res['backpressure_waits'] == 2
 
 
