@@ -162,7 +162,9 @@ def test_an_unexpected_failure_after_the_network_was_added_still_removes_it(monk
 
 def test_the_cli_never_echoes_a_secret_given_with_an_equals_sign():
     for argv in ([OP, '--ifname', 'wlan0', '--passphrase=' + PASS], [OP, '--args=' + json.dumps(psk())],
-                 [OP, '--passphrase-env=X_NOPE']):
+                 [OP, '--passphrase-env=X_NOPE'], [OP, '--ifname', 'wlan0', 'passphrase=' + PASS],
+                 [OP, '-passphrase=' + PASS], [OP, '--ifname', 'wlan0', PASS], [OP, '--passphrase-env', PASS],
+                 [OP, '--passphrase-env=' + PASS]):
         out = io.StringIO()
         rc = cli.main(argv, caller=caller(), stdout=out)
         assert rc == 2 and PASS not in out.getvalue(), out.getvalue()

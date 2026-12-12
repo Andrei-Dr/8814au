@@ -119,11 +119,13 @@ def test_the_cli_takes_a_secret_from_the_environment_beside_args_json(monkeypatc
     assert got == [{'user': 'u', 'passphrase': SECRET}]
 
 
-def test_the_cli_names_a_missing_environment_variable(monkeypatch):
+def test_the_cli_refuses_a_missing_environment_variable_without_echoing_its_name(monkeypatch):
+    # the name may be the secret itself, typed where its variable's name belongs
     monkeypatch.delenv('X_LOGIN_NOPE', raising=False)
     rc, out, got = cli_run(['x.login', '--user', 'u', '--passphrase-env', 'X_LOGIN_NOPE'])
     assert rc == 2 and got == []
-    assert 'X_LOGIN_NOPE' in json.loads(out)['error']['message']
+    msg = json.loads(out)['error']['message']
+    assert 'X_LOGIN_NOPE' not in out and '--passphrase-env' in msg and 'no variable' in msg
 
 
 def test_a_secret_that_fails_its_schema_from_the_environment_is_refused_without_its_value(monkeypatch):
