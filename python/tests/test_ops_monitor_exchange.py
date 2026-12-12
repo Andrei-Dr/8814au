@@ -13,6 +13,7 @@ PROBE is a probe request whose TA is the interface's own MAC in the recording.
 import errno
 import sys
 import time
+import warnings
 
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 import fake  # noqa: E402
@@ -234,3 +235,22 @@ def test_the_window_opens_at_the_first_send_not_when_the_ears_opened():
     res = valid(env)
     assert res['answers'] == []              # red today: it opened when the ears opened, and counted it
     assert res['self_rx']['count'] == 1
+
+
+def test_a_send_that_raises_still_closes_the_capture():
+    # F-EXCH-LEAK: the ears open before the mouth and the send is what can fail - a netdev gone under the
+    # call, a transmit ring the kernel will not map. The code let that error escape before the capture's
+    # close stood anywhere it could run: the fd and its ring mapping stayed open until the garbage collector
+    # took the capture, which is exactly when nothing is sure - on another interpreter, or while the
+    # traceback of that very error still holds the frame, the socket is still open. The proof is the
+    # finalizer's own report (the ring warns when a capture was never closed): the error must leave through
+    # a close, not through a collection.
+    w = fake.with_self_rx(fake.world())
+    w['inject_error'] = errno.ENETDOWN
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter('always')
+        env, t = one(world=w)
+    assert env['ok'] is False
+    assert env['error']['errno_name'] == 'ENETDOWN'
+    assert not [x for x in seen if issubclass(x.category, ResourceWarning)]   # closed on the way out
+    assert t.streams and not t.streams[-1][1].alive     # the capture of this call is closed: fd and ring

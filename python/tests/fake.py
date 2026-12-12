@@ -928,6 +928,8 @@ class FakeTransport(Transport):
         answers path 'ring' — the loop underneath is the shared run_inject either way."""
         self.calls.append(('packet', ifname))
         self.model('packet_inject')
+        if self.w.get('inject_error'):             # the send itself fails: a netdev gone, a ring that
+            raise TransportError(self.w['inject_error'], 'the fake kernel refused the send outright')  # cannot be mapped
         clock = [0.0]
         enobufs = [self.w.get('inject_enobufs', 0)]
         sent = []
