@@ -4,7 +4,9 @@
 multicast groups and from rtnetlink's link group.
 
 The transport's nl80211_events (transport_linux.py, _nl80211.Events) and link_events (_rtnl.LinkEvents) own the
-sockets, only those the asked kinds need; this module decides which messages belong to the adapter (the message's
+sockets, only those the asked kinds need - except that a watch of a kind whose messages name no wiphy joins the
+config group for the tracking too, whether or not an interface kind was asked for, and delivers only the asked
+kinds; this module decides which messages belong to the adapter (the message's
 WIPHY, or its IFINDEX when it carries none and the ifindex is one of the adapter's interfaces: the set read when
 the watch opens, plus each interface a NEW_INTERFACE of this wiphy adds, minus each a DEL_INTERFACE removes; a
 regulatory change that names no wiphy changes every adapter's rules and is this adapter's too), turns each
@@ -32,6 +34,10 @@ GROUP_OF_KIND = {'iface_new': 'config', 'iface_del': 'config', 'iface_type': 'co
 GROUP_OF_KIND.update((k, 'mlme') for k in KIND_OF_CMD.values() if k not in GROUP_OF_KIND)
 # the one kind rtnetlink carries: a link going up or down (RTM_NEWLINK in the RTMGRP_LINK group)
 LINK, LINK_CMD, LINK_GROUP = 'link', 'RTM_NEWLINK', 'RTMGRP_LINK'
+# the kinds whose messages name no wiphy: only the watch's interface set tells which adapter they belong to, so
+# a watch of any of them reads the config group's interface messages (joining the group) to keep that set
+# current, whether or not an interface kind was asked for; delivery still answers only the kinds asked for
+TRACKED_KINDS = frozenset(('ch_switch', 'ch_switch_started', 'station_new', 'station_del', LINK))
 
 # the cfg80211 senders of each kind (net/wireless/nl80211.c): a kind whose sender the loaded module calls (the
 # provenance in api/nl80211.json) is emitted_by driver, one it never calls can only come from the kernel itself.
@@ -240,7 +246,10 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
         want = set(kinds)
     else:
         want = set(GROUP_OF_KIND) | {LINK}
-    groups = sorted(set(GROUP_OF_KIND[k] for k in want if k in GROUP_OF_KIND))
+    groups = set(GROUP_OF_KIND[k] for k in want if k in GROUP_OF_KIND)
+    if want & TRACKED_KINDS:
+        groups.add('config')  # the per-adapter filter needs the interface set kept current by this group
+    groups = sorted(groups)
     subs, nl, link = [], None, None
     try:
         if groups:

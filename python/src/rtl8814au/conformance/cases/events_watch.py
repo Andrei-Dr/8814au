@@ -19,6 +19,9 @@ GROUP = {'connect': 'mlme', 'roam': 'mlme', 'disconnect': 'mlme', 'station_new':
          'ch_switch': 'mlme', 'ch_switch_started': 'mlme', 'mic_failure': 'mlme', 'iface_new': 'config',
          'iface_del': 'config', 'iface_type': 'config', 'reg_change': 'regulatory', 'link': 'RTMGRP_LINK'}
 KINDS = tuple(GROUP)
+# the kinds whose messages name the adapter only by an ifindex: a watch of any of them joins the config group
+# too, to keep the interface set that tells those messages apart current, even when no interface kind is asked
+TRACKED = {'ch_switch', 'ch_switch_started', 'station_new', 'station_del', 'link'}
 
 
 def _a_watch(ctx, args):
@@ -39,7 +42,10 @@ def _a_watch(ctx, args):
     if r['lost']:
         ctx.expect(any('lost' in w for w in env['warnings']), 'lost with no warning: %r' % env['warnings'])
     asked = set(GROUP[k] for k in args.get('kinds', KINDS))
-    ctx.expect(r['groups'] == sorted(asked - {'RTMGRP_LINK'}), 'groups %r for %r' % (r['groups'], sorted(asked)))
+    want = asked - {'RTMGRP_LINK'}
+    if set(args.get('kinds', KINDS)) & TRACKED:
+        want.add('config')
+    ctx.expect(r['groups'] == sorted(want), 'groups %r for %r' % (r['groups'], sorted(asked)))
     ctx.expect(r['rtnetlink'] == sorted(asked & {'RTMGRP_LINK'}), 'rtnetlink %r for %r'
                % (r['rtnetlink'], sorted(asked)))
     for e in r['events']:

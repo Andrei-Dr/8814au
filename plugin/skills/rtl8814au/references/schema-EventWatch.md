@@ -31,7 +31,7 @@ Parent skill: rtl8814au
       "type": "array"
     },
     "groups": {
-      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory); empty when only link was asked for",
+      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory), plus, when its kinds include one whose messages send only an ifindex, the config group too, whether or not an interface kind was asked for (the interface set is what those messages are recognized by)",
       "items": {
         "type": "string"
       },

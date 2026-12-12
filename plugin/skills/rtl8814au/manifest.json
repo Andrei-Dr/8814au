@@ -97,8 +97,8 @@
       "version": "33c3e066ffbf278e"
     },
     "references/op-events.md": {
-      "updated_at": "2026-12-12T07:36:33Z",
-      "version": "3dde82b069b183d0"
+      "updated_at": "2026-12-12T08:49:30Z",
+      "version": "8784cba8db44b985"
     },
     "references/op-iface.add_monitor.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -361,8 +361,8 @@
       "version": "c3ade84f32c0d3b7"
     },
     "references/schema-EventWatch.md": {
-      "updated_at": "2026-12-12T07:27:22Z",
-      "version": "7db80ab22835a947"
+      "updated_at": "2026-12-12T08:49:30Z",
+      "version": "d727c510944b1319"
     },
     "references/schema-Exchange.md": {
       "updated_at": "2026-12-12T00:52:30Z",
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "e6fe53e2fe7cecb1"
+  "version": "265f563324a3e349"
 }
