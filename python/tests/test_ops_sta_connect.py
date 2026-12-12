@@ -131,6 +131,43 @@ def test_a_daemon_that_stops_answering_mid_configuration_never_shows_the_passphr
     secretless(env)
 
 
+def test_any_printable_passphrase_is_sent_as_given_and_never_shown():
+    for p in ('zq{7}made-up', 'zq{word}made-up', 'a{id}b-made-up', 'zq}7made-up', 'zq"7" made-up', 'zq%s%dmade-up'):
+        aps = dict(wpamodel.APS)
+        aps[wpamodel.NETWORK] = dict(aps[wpamodel.NETWORK], passphrase=p)
+        w = fake.world()
+        w['daemons'][wpamodel.SUPPLICANT_SOCKET] = wpamodel.Supplicant(aps=aps)
+        env, t, d = run(psk(passphrase=p), w)
+        assert env['ok'] is True, (p, env)
+        assert 'SET_NETWORK 0 psk "%s"' % p in t.ctrl_sent
+        secretless(env, p)
+        # refused by the network: still never shown, and nothing left behind
+        env, t, d = run(psk(passphrase=p))
+        assert env['error']['code'] == 'invalid_argument', (p, env)
+        assert d.networks == {}
+        secretless(env, p)
+
+
+def test_an_unexpected_failure_after_the_network_was_added_still_removes_it(monkeypatch):
+    from rtl8814au import op_ctrl
+
+    def boom(*a):
+        raise RuntimeError('a bug')
+    monkeypatch.setattr(op_ctrl, '_outcome', boom)
+    env, t, d = run(psk())
+    assert env['ok'] is False and env['error']['code'] == 'kernel', env
+    assert d.networks == {} and 'REMOVE_NETWORK 0' in t.ctrl_sent
+    secretless(env)
+
+
+def test_the_cli_never_echoes_a_secret_given_with_an_equals_sign():
+    for argv in ([OP, '--ifname', 'wlan0', '--passphrase=' + PASS], [OP, '--args=' + json.dumps(psk())],
+                 [OP, '--passphrase-env=X_NOPE']):
+        out = io.StringIO()
+        rc = cli.main(argv, caller=caller(), stdout=out)
+        assert rc == 2 and PASS not in out.getvalue(), out.getvalue()
+
+
 def test_a_dry_run_shows_the_commands_with_the_passphrase_redacted_and_sends_none():
     env, t, d = run(psk(), allow=(), dry_run=True)
     assert env['ok'] is True and env['dry_run'] is True and env['result'] is None, env
