@@ -16,6 +16,7 @@ Parent skill: rtl8814au
 - [error-codes.md](error-codes.md): Every `error.code` the SDK returns, what it means, what to do about it, and whether a retry can succeed.
 - [examples-first-calls.md](examples-first-calls.md): The discovery calls of a session as ops and args, then on the CLI, with Python objects, and with envelopes.
 - [examples-monitor.md](examples-monitor.md): Putting an interface in monitor mode, choosing a channel from the adapter, sampling frames, and undoing it.
+- [examples-radio.md](examples-radio.md): Five radio recipes on a monitor interface: replay a capture, probe and hear the answers, survey the band, log signal per frame, and listen where the domain in force says don't.
 - [idempotency.md](idempotency.md): Why repeating a write is safe, what `changed` and `previous` say, and what a dry run checks and returns.
 - [limits.md](limits.md): What the SDK does not do in this release, and what to use instead.
 - [monitor-flags.md](monitor-flags.md): Which monitor flags a build honors, accepts and ignores, refuses or cannot tell, and the fcsfail rules.

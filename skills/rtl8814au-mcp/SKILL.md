@@ -43,10 +43,11 @@ One API layer (the op catalog), three surfaces:
 - `idempotency`
 - `ownership`
 - `privileges`
-- `operations`: every op
+- `operations`
 - `monitor-flags`
 - `capturing-frames`
 - `capture-engine`
 - `examples-first-calls`
 - `examples-monitor`
+- `examples-radio`
 - `limits`: not in v1

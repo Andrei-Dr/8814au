@@ -1,8 +1,8 @@
 {
   "files": {
     "SKILL.md": {
-      "updated_at": "2026-12-11T07:37:41Z",
-      "version": "4bdad33435c523b1"
+      "updated_at": "2026-12-12T02:41:30Z",
+      "version": "41c4f639bc449867"
     },
     "references/capture-engine.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -36,13 +36,17 @@
       "updated_at": "2026-12-11T05:17:19Z",
       "version": "2722bb0531140eaf"
     },
+    "references/examples-radio.md": {
+      "updated_at": "2026-12-12T02:42:17Z",
+      "version": "b186ac4e6064d4ef"
+    },
     "references/idempotency.md": {
       "updated_at": "2026-12-11T05:14:00Z",
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T01:57:39Z",
-      "version": "d3deb0febf5ded99"
+      "updated_at": "2026-12-12T02:42:17Z",
+      "version": "598e7d73fe4e175b"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -434,5 +438,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "312bbbc452f4d041"
+  "version": "c6ddb77cb53016e9"
 }
