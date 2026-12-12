@@ -40,6 +40,13 @@ def test_sample_dict_and_payload_dicts_read_alike():
     assert bytes(adapter.to_scapy(docs[0])[0]) == from_object[0]       # one frame in, one packet out
 
 
+def test_a_sample_reply_of_an_interface_call_is_a_source():
+    from rtl8814au.objects import Reply
+    docs = [f.to_json(True) for f, _ in ext_frames.recorded()]
+    reply = Reply({'ok': True, 'result': {'frames': docs, 'capture': {}}})
+    assert len(adapter.to_scapy(reply)) == 3
+
+
 def test_dict_without_payload_says_how_to_get_it():
     frame = ext_frames.recorded()[0][0]
     with pytest.raises(CaptureError, match='payload=true'):
