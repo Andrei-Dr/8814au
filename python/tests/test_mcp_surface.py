@@ -30,9 +30,10 @@ PENDING = [m['name'] for m in M.catalog['methods'] if m['name'] not in ops.REGIS
 CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601ac3c5'
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
-# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '396992189f51b8da8258fb2968ce6c91adb794b792de7554cb70053ad2d5607b'
-OPENAI_SHA256 = '35c1ecf85d6a20bc48a72ff958696be924498435e755eebb914b39d21ab64cea'
+# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them;
+# the v1 ops (scan, station, power save, MAC, inject, capture, exchange, sta.*, ap.status) re-pinned them again.
+ANTHROPIC_SHA256 = '6cce24cc7f67aa11d865b998ad726b287c5442a215db3975605b170380aff5e8'
+OPENAI_SHA256 = '667c50042b77205ebda05746611901b2b5cb756489b805a6cea08b783235f22b'
 
 
 class Stub(object):
