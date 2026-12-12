@@ -203,6 +203,72 @@ def test_a_kick_refused_at_the_deadline_with_the_ring_untouched_counts_the_batch
     assert struct.unpack_from('<II', k.ring, k.frame_size)[0] == AVAILABLE
 
 
+def test_a_dry_pool_at_the_deadline_ends_the_plan_stopped_like_the_plain_path():
+    # RV1 F-B4-STOPPED (M1): a driver pool dry at the deadline must end the ring plan the way it ends the
+    # plain loop (test_the_pool_waits_stop_at_the_deadline_and_end_the_loop: stopped_at_deadline true, the
+    # failed frame an error of that errno). hand()'s docstring claimed the wait past the deadline sets
+    # stopped; it never set it, so the same kernel condition answered stopped on one path and not the other.
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=4, free='none', fail_kicks=10 ** 6)
+    r = run(k, [tag(i) for i in range(4)], count=1, deadline=0.025)
+    assert r['sent'] == 0 and r['errors'] == 4 and r['first_errno'] == errno.ENOBUFS
+    assert r['stopped_at_deadline'] is True
+    assert k.claims == [] and k.violations == 0
+    assert k.polls == pytest.approx([0.01, 0.01, 0.005])       # the last wait is the deadline's remainder
+
+
+def test_a_deadline_cut_between_two_kicks_counts_the_unsent_batch_nowhere():
+    # RV1 F-B4-DEADLINE-SENT (H2): the clock moves while the plan is filled (it is the wall clock out
+    # there; this scripted kernel's time only moves on a poll), the deadline cuts the filling between two
+    # kicks, and the stop accounting must not report slots the kernel never read a byte of - still
+    # TP_STATUS_SEND_REQUEST, never handed to any kick - as sent. A stepping clock stands in for time.
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=8, free='none')
+    step = [0]
+
+    def clock():
+        step[0] += 1
+        return (step[0] - 1) * 0.01
+
+    r = transport_linux.run_inject_ring(k.ring, k.frame_size, k.frame_nr, [tag(i) for i in range(6)],
+                                        1, 0.025, k.kick, k.poll, clock)
+    assert r['sent'] == 0 and r['bytes'] == 0        # red today: the stop block counts both filled slots
+    assert r['errors'] == 0 and r['first_errno'] is None
+    assert r['stopped_at_deadline'] is True
+    assert k.kicks == [] and k.polls == []           # the batch never reached a kick, nothing was waited
+    assert k.slot(0)[0] == k.slot(1)[0] == SEND_REQUEST     # the kernel got no bytes of either
+    assert k.slot(2)[0] == AVAILABLE                        # filling stopped after frame 1
+
+
+def test_the_frames_behind_a_refused_slot_are_errors_never_phantom_sent():
+    # RV1 F-B4-WRONG-STRANDS (H1): the ring is bigger than the plan, so the wrap-around never rewrites the
+    # refused slot, and the kernel reads nothing behind the slot it refused: packet(7) has the app reset
+    # that frame and restart the send process, and the SDK never resends a refused frame. The frames
+    # behind it must not stand in 'sent' (the kernel never read them), they are errors, and a counted
+    # WRONG_FORMAT slot goes back to the ring as TP_STATUS_AVAILABLE (take()'s "the slot is free again").
+    buffers = [tag(i) for i in range(6)]
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=8, wrong={1})
+    r = run(k, buffers, count=1, deadline=0.05)
+    assert r['sent'] == 1 and r['bytes'] == 24       # only the frame before the refused one went out
+    assert r['errors'] == 5                          # the refused frame and the four behind it: not sent
+    assert r['first_errno'] == errno.EINVAL
+    assert k.claims == [(0, 32, buffers[0])]         # the kernel took exactly one frame
+    assert k.kicks[0] == [(0, SEND_REQUEST, 32, buffers[0])]
+    assert all(b == [] for b in k.kicks[1:])         # every restart took nothing: the head stays refused
+    assert struct.unpack_from('<I', k.ring, 1 * k.frame_size)[0] == AVAILABLE
+    assert k.violations == 0
+    assert r['stopped_at_deadline'] is True          # the restarts were waited out to the deadline
+
+
+def test_the_ring_docstring_names_the_kicks_and_the_honest_stop_accounting():
+    # RV1 F-B4-DOC (L2): the ring docstring called the batch boundary "between two waits" - the boundary
+    # is two kicks, the waits live inside the one kick hand() makes - and its stop paragraph promised an
+    # accounting the code did not do. Pin the words to the fixed truth.
+    doc = transport_linux.run_inject_ring.__doc__
+    assert 'between two waits' not in doc
+    assert 'between two kicks' in doc
+    assert 'counted nowhere' in doc                  # the un-kicked batch: counted nowhere, as the plain
+    assert 'stand as errors' in doc                  #   loop counts its unattempted frames nowhere
+
+
 def test_the_full_ring_wait_is_cut_short_by_the_time_left_before_the_deadline():
     # the ring full and the kernel slow to return slots: every wait is a real one (the scripted clock moves
     # by what the loop asked for) and no wait is longer than the time left before the deadline — the last
