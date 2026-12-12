@@ -176,7 +176,7 @@ def test_the_worst_block_fits_in_1500_tokens_at_4_utf8_bytes_each():
     assert len(reasons) >= 2
 
 
-def test_a_block_too_big_for_its_budget_is_cut_to_whole_lines_with_a_marked_line(self):
+def test_a_block_too_big_for_its_budget_is_cut_to_whole_lines_with_a_marked_line():
     """The budget is a run-time property, not an accident of the worst fake world: a host with 120 adapters
     of this driver has more to say than MAX_BYTES, and the session block must still fit the MCP start
     prompt: whole lines kept from the front, then one marked truncated line naming what was dropped."""
