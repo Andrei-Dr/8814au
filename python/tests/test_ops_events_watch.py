@@ -579,6 +579,41 @@ def test_a_regulatory_change_of_this_wiphy_carries_the_adapters_own_domain_befor
     assert olds(env) == [{'alpha2': '99'}, {'alpha2': '00'}]     # each scope keeps its own line
 
 
+def test_an_interface_added_after_the_snapshot_keeps_what_the_snapshot_read():
+    """mon0 exists when the snapshot is read (up, on its channel) and its NEW_INTERFACE message is applied after
+    it: the message adds the type the watch did not have and keeps the rest, so the queued up-message that
+    repeats the already-true state is no event."""
+    w = under_test()
+    w['ifaces']['mon0'] = dict(w['ifaces']['wlan1'], ifindex=6)
+    fake.with_link_events(w, [(5, newlink(6, True))])
+    env, _ = watch([(0, iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6))], w=w, under=False)
+    assert env['ok']
+    assert kinds(env) == ['iface_new'], env['result']['events'][1:] and env['result']['events'][1]['old']
+
+
+def test_the_new_interface_message_also_keeps_the_channel_the_snapshot_read():
+    """After it, a ch_switch of mon0 carries the channel the snapshot read: the message (no chandef) replaces
+    nothing the watch already knew."""
+    w = under_test()
+    w['ifaces']['mon0'] = dict(w['ifaces']['wlan1'], ifindex=6)
+    env, _ = watch([(0, iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)),
+                    (5, ch_switch(2462, ifindex=6))], w=w, under=False)
+    (e,) = env['result']['events'][-1:]
+    assert (e['kind'], e['old']) == ('ch_switch', SNAP_CHAN)
+
+
+def test_a_new_interface_message_that_carries_a_chandef_moves_the_channel_the_next_event_starts_from():
+    """The kernel sends the interface's chandef with it when it has one (nl80211_send_iface): an interface that
+    joined after the snapshot is remembered with the channel the message gave."""
+    new = msg('NL80211_CMD_NEW_INTERFACE', u32('NL80211_ATTR_WIPHY', fake.WIPHY) + u32('NL80211_ATTR_IFINDEX', 6)
+              + text('NL80211_ATTR_IFNAME', 'mon0') + u32('NL80211_ATTR_IFTYPE', 6)
+              + u32('NL80211_ATTR_WIPHY_FREQ', 5180) + u32('NL80211_ATTR_CHANNEL_WIDTH', 3)
+              + u32('NL80211_ATTR_CENTER_FREQ1', 5210))
+    env, _ = watch2([(0, new), (5, ch_switch(2462, ifindex=6))])
+    assert kinds(env) == ['iface_new', 'ch_switch']
+    assert olds(env)[1] == {'freq': 5180, 'width': 80, 'center_freq1': 5210, 'center_freq2': None}
+
+
 def test_an_event_of_a_kind_with_no_state_has_no_old():
     env, _ = watch2([(0, DW), (1, iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)),
                      (2, iface_msg('NL80211_CMD_DEL_INTERFACE', fake.WIPHY, 6))])
