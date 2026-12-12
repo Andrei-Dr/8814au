@@ -40,6 +40,8 @@ check: wiring $(OUT)
 wiring: $(REGD) $(BBTAB)
 	@awk '/TXPWR_LMT_ETSI = 3,/{ ok = 1 } END { exit !ok }' $(REGD) || \
 		{ echo "wiring: TXPWR_LMT_ETSI in $(REGD) is no longer 3 (include/rtw_edcca_mode.h fixes it)"; exit 1; }
+	@! grep -qE '^#[ \t]*(define|ifndef|ifdef)[ \t]+TXPWR_LMT_' $(INC)/rtw_edcca_mode.h || \
+		{ echo "wiring: include/rtw_edcca_mode.h names an enumerator of $(REGD) to the preprocessor: its own macro name, so that include order cannot change the build"; exit 1; }
 	@awk '/0x8A0, 0x00000013,/{ ok = 1 } END { exit !ok }' $(BBTAB) || \
 		{ echo "wiring: the BB table $(BBTAB) no longer brings R_0x8a0 up as 0x00000013 (include/rtw_edcca_mode.h fixes its [1:0] as the power-on value)"; exit 1; }
 

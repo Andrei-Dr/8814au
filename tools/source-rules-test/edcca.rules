@@ -57,3 +57,19 @@ in hal/rtl8814a/usb/usb_halinit.c
 never 0x8[aA]0,
 in core/rtw_odm.c
 never 0x8[aA]0,
+
+rule a mode change writes the radio only once the hardware is up; the mode itself is stored either way
+in hal/hal_dm.c rtw_edcca_mode_sync
+guard if \(!rtw_is_hw_init_completed\(adapter\)\) => return; ahead phydm_set_forgetting_factor\(phydm\);
+guard if \(!rtw_is_hw_init_completed\(adapter\)\) => return; ahead rtw_edcca_forgetting_factor_restore\(phydm\);
+call regsty->adaptivity_eff = new_eff;
+
+rule phydm declares the write of the forgetting factor it lends to the driver; the driver keeps no copy of the prototype
+in hal/hal_dm.c
+never void phydm_set_forgetting_factor\(void \*dm_void\);
+in hal/phydm/phydm_adaptivity.h
+need void phydm_set_forgetting_factor\(void \*dm_void\);
+
+rule the ETSI regulation the mode rule compares with is checked against the plan table's own at build time
+in hal/hal_dm.c rtw_edcca_mode_sync
+call BUILD_BUG_ON\(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI\);

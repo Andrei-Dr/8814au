@@ -649,3 +649,19 @@ perl s/\tregsty->adaptivity_eff = new_eff;\n([\s\S]*?\t\trtw_edcca_forgetting_fa
 mutant regression 210 (edcca.rules)
 file hal/hal_dm.c
 perl s/\tif \(phydm->edcca_mode != &regsty->adaptivity_eff\)/\tif (phydm->edcca_mode == \&regsty->adaptivity_eff)/
+
+# the hardware check covers the way out of ETSI adaptivity only: the way in
+# still writes a register of a radio that is down
+mutant regression 324 (edcca.rules)
+file hal/hal_dm.c
+perl s/(\tif \(!rtw_is_hw_init_completed\(adapter\)\)\n\t\treturn;\n\n)(\tif \(rtw_edcca_mode_transition\(prev_eff, new_eff\) == RTW_EDCCA_ADAPT_ENTER\)\n\t\tphydm_set_forgetting_factor\(phydm\);\n)/$2$1/
+
+# the driver declares phydm's function itself again
+mutant regression 325 (edcca.rules)
+file hal/hal_dm.c
+perl s/(\nstatic void rtw_edcca_forgetting_factor_restore\()/\nvoid phydm_set_forgetting_factor(void *dm_void);\n$1/
+
+# the build-time check compares the header's value with itself
+mutant regression 326 (edcca.rules)
+file hal/hal_dm.c
+perl s/BUILD_BUG_ON\(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI\);/BUILD_BUG_ON(RTW_EDCCA_REGD_ETSI != RTW_EDCCA_REGD_ETSI);/
