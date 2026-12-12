@@ -5799,21 +5799,15 @@ static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
  * monitor) takes the same bounded entry as a monitor-mode interface.
  * ndo_start_xmit: the exact netdev_tx_t prototype keeps kCFI kernels from
  * trapping on the call.
+ *
+ * No radar test here, as on a monitor-mode interface: whoever injects on a
+ * radar channel watches for radar. While an access point of this adapter
+ * runs its channel availability check the transmit queues are paused
+ * (rtw_dfs_rd_enable()), so a frame injected then is held in the MAC and
+ * goes out when the check ends: nothing is on air during the check.
  */
 static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
-#ifdef CONFIG_DFS_MASTER
-	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-
-	/* nothing goes out on a channel still in its radar availability check */
-	if (IS_CH_WAITING(rfctl) && rtw_rfctl_overlap_radar_detect_ch(rfctl)) {
-		rtw_mon_vif_tx_drop_inc(&padapter->xmitpriv);
-		dev_kfree_skb_any(skb);
-		return NETDEV_TX_OK;
-	}
-#endif
-
 	return rtw_monitor_xmit_entry(skb, ndev);
 }
 
