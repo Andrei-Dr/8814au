@@ -12,6 +12,7 @@ PROBE is a probe request whose TA is the interface's own MAC in the recording.
 """
 import errno
 import sys
+import time
 
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 import fake  # noqa: E402
@@ -150,6 +151,34 @@ def test_the_window_cut_by_the_calls_deadline_warns_and_says_so():
 
 def test_a_window_fitting_the_timeout_says_nothing_about_the_deadline():
     env, _ = one({'window_ms': 50}, timeout_ms=1000)
+    assert valid(env)['stopped_at_deadline'] is False and env['warnings'] == []
+
+
+class _WindowClock(object):
+    """The op's wall clock, with the read after the first wait landing LEFT_NS before the window's end: the
+    window has less than a whole millisecond left while the call's deadline is far away."""
+
+    def __init__(self, window_ms, left_ns):
+        self.calls, self.base, self.window_ns, self.left_ns = 0, None, window_ms * 1000000, left_ns
+
+    def time_ns(self):
+        self.calls += 1
+        if self.base is None:
+            self.base = time.time_ns()       # the listen stamp: the window ends WINDOW_NS after it
+        if self.calls <= 2:
+            return self.base                 # the stamp itself, then the first wait's full window
+        return self.base + self.window_ns - self.left_ns
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def test_a_window_ending_inside_its_last_millisecond_was_not_cut_by_the_deadline(monkeypatch):
+    # the loop waits in whole milliseconds: with under one left of the window it stops waiting, and the
+    # window, not the deadline, ended the call
+    from rtl8814au import op_monitor
+    monkeypatch.setattr(op_monitor, 'time', _WindowClock(50, 500000))
+    env, _ = one({'window_ms': 50}, timeout_ms=5000)
     assert valid(env)['stopped_at_deadline'] is False and env['warnings'] == []
 
 
