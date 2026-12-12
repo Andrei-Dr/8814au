@@ -115,6 +115,8 @@
       "NL80211_ATTR_ROAM_SUPPORT": "flag",
       "NL80211_ATTR_VENDOR_DATA": "binary",
       "NL80211_ATTR_REG_ALPHA2": "string",
+      "NL80211_ATTR_REG_INITIATOR": "u8",
+      "NL80211_ATTR_REG_TYPE": "u8",
       "NL80211_ATTR_REG_RULES": "list:nl80211_reg_rule_attr",
       "NL80211_ATTR_DFS_REGION": "u8",
       "NL80211_ATTR_USER_REG_HINT_TYPE": "u32",

@@ -685,8 +685,26 @@ class FakeTransport(Transport):
         script per next() call, on a clock that starts when the subscription opens."""
         self.calls.append(('nl80211', '%s multicast group' % ','.join(sorted(groups))))
         self.model('events_watch')
-        sub = FakeEvents(self.w.get('events_watch', []))
+        sub = FakeEvents(self.w.get('events_watch', []), box=self._event_clock())
         self.event_subs = sub
+        self.event_groups = list(groups)
+        return sub
+
+    def _event_clock(self):
+        """The one clock of this transport's event subscriptions: it starts at the real monotonic_ns when the
+        first one opens."""
+        if getattr(self, '_event_box', None) is None:
+            t0 = _time.monotonic_ns()
+            self._event_box = {'t0': t0, 'now': t0}
+        return self._event_box
+
+    def link_events(self, clock=_time.monotonic_ns):
+        """rtnetlink's link group over the script fake.with_link_events left (owed: events_watch), on the clock
+        the nl80211 subscription of the same watch reads."""
+        self.calls.append(('rtnetlink', 'RTMGRP_LINK multicast group'))
+        self.model('events_watch')
+        sub = FakeEvents(self.w.get('link_events', []), box=self._event_clock())
+        self.link_subs = sub
         return sub
 
     def _get_scan(self, attrs, dump):
@@ -1118,12 +1136,29 @@ class FakeEvents(object):
     codec = _nl80211.Codec(_M)   # the codec of the same manifest the fake answers netlink from
     family = 0x1c                # the family id the test datagrams carry (the kernel assigns it at boot)
 
-    def __init__(self, script, start_ns=None):
+    def __init__(self, script, start_ns=None, box=None):
         self.script = list(script)
-        self._t0 = _time.monotonic_ns() if start_ns is None else start_ns
-        self.now_ns = self._t0
+        # BOX: the clock this subscription shares with the other subscriptions of one transport ({'t0', 'now'}),
+        # so two subscriptions of one watch read one time line
+        if box is None:
+            t0 = _time.monotonic_ns() if start_ns is None else start_ns
+            box = {'t0': t0, 'now': t0}
+        self.box = box
+        self._t0 = box['t0']
         self.closed = False
         self.asked = 0
+
+    @property
+    def now_ns(self):
+        return self.box['now']
+
+    @now_ns.setter
+    def now_ns(self, v):
+        self.box['now'] = v
+
+    def due_ns(self):
+        """When the next scripted entry arrives (nanoseconds of the shared clock), or None when none is left."""
+        return self._t0 + self.script[0][0] * 10 ** 6 if self.script else None
 
     def clock(self):
         return self.now_ns
@@ -1150,6 +1185,13 @@ def with_events(w, entries):
     """W whose next multicast subscription answers ENTRIES, (t_ms, datagram bytes | 'overrun') pairs (owed:
     events_watch): no mlme datagram was ever recorded."""
     w['events_watch'] = list(entries)
+    return w
+
+
+def with_link_events(w, entries):
+    """W whose next rtnetlink link subscription answers ENTRIES, (t_ms, datagram bytes | 'overrun') pairs (owed:
+    events_watch): no link datagram was ever recorded."""
+    w['link_events'] = list(entries)
     return w
 
 

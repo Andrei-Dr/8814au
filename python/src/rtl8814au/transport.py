@@ -79,6 +79,11 @@ class Transport(object):
         """{'ifindex', 'up'} of IFNAME, or None."""
         raise NotImplementedError
 
+    def link_events(self, clock=time.monotonic_ns):
+        """A subscription to rtnetlink's link group (RTMGRP_LINK) on a NETLINK_ROUTE socket of its own, with the
+        contract of nl80211_events (next, clock, close); _rtnl.link_event decodes one of its messages."""
+        raise NotImplementedError
+
     def set_link(self, ifindex, up):
         raise NotImplementedError
 
