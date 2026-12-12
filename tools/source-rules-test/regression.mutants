@@ -666,6 +666,31 @@ mutant regression 326 (edcca.rules)
 file hal/hal_dm.c
 perl s/BUILD_BUG_ON\(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI\);/BUILD_BUG_ON(RTW_EDCCA_REGD_ETSI != RTW_EDCCA_REGD_ETSI);/
 
+# ethtool's driver information shows no firmware again
+mutant regression 340 (fw-identity.rules)
+file os_dep/linux/os_intfs.c
+perl s/\trtw_fw_version_str\(info->fw_version,[^;]*;\n//
+
+# a firmware that does not run is shown: the version an earlier load left behind
+mutant regression 341 (fw-identity.rules)
+file os_dep/linux/os_intfs.c
+perl s/hal->bFWReady, hal->firmware_version,/1, hal->firmware_version,/
+
+# the sub-version is shown ahead of the version
+mutant regression 342 (fw-identity.rules)
+file os_dep/linux/os_intfs.c
+perl s/hal->bFWReady, hal->firmware_version,\n\s+hal->firmware_sub_version\);/hal->bFWReady, hal->firmware_sub_version,\n\t\t\t   hal->firmware_version);/
+
+# the field is written over behind the rule
+mutant regression 343 (fw-identity.rules)
+file os_dep/linux/os_intfs.c
+perl s/(\s+hal->firmware_sub_version\);\n)/$1\tstrscpy(info->fw_version, "N\/A", sizeof(info->fw_version));\n/
+
+# the firmware is shown only for an adapter with a parent device
+mutant regression 344 (fw-identity.rules)
+file os_dep/linux/os_intfs.c
+perl s/\trtw_fw_version_str\(info->fw_version,/\tif (parent)\n\t\trtw_fw_version_str(info->fw_version,/
+
 # the blanket report is back: every entry of the list at every scan end
 mutant regression 327 (scan-age.rules)
 file os_dep/linux/ioctl_cfg80211.c
