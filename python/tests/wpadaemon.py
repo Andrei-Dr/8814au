@@ -26,6 +26,10 @@ class Daemon(object):
         self.received = []      # every command, in order
         self.monitors = []      # the addresses of the attached clients
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        # the receive space the control socket has by default on the Linux host: FreeBSD's default 2 KB
+        # answers a larger send with ENOBUFS, so a command near CTRL_IFACE_MAX_LEN could not even be
+        # delivered here and the daemon's own command bound below would be unobservable
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
         self.sock.bind(self.path)
         self._stop = False
         self._thread = threading.Thread(target=self._serve, daemon=True)

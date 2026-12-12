@@ -215,3 +215,32 @@ def test_the_reconnect_after_a_timeout_keeps_the_client_a_monitor():
         c.close()
     finally:
         d.close()
+
+
+def test_the_daemon_drops_a_command_past_its_buffer_without_answering():
+    # wpa_supplicant receives one command into CTRL_IFACE_MAX_LEN + 1 bytes and drops a longer one unread,
+    # answering nothing (wpa_supplicant/ctrl_iface.h, ctrl_iface_unix.c). The model daemon has the same
+    # rule, so a command the SDK builds past the buffer is observable in the unit world - an over-long
+    # SET_NETWORK line hangs there exactly as it hangs on a host, instead of answering happily.
+    d = Daemon(lambda cmd: 'PONG\n')
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    try:
+        # FreeBSD sends raise EMSGSIZE over the socket's send space (2048 by default) long before
+        # wpa_supplicant's own bound is reached: the buffers are set to the size a Linux host's
+        # defaults give the control socket, so the test measures the daemon's rule, not the OS's
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65536)
+        own = os.path.join(d.dir, 'probe')
+        s.bind(own)
+        s.connect(d.path)
+        s.settimeout(0.2)
+        s.sendall(b'S' * 8192)
+        assert s.recv(65536) == b'PONG\n'                  # exactly the bound is read and answered
+        s.sendall(b'S' * 8193)                             # one byte over: never parsed, never answered
+        with pytest.raises(socket.timeout):
+            s.recv(65536)
+        s.sendall(b'PING')
+        assert s.recv(65536) == b'PONG\n'                  # the daemon is whole after the dropped datagram
+    finally:
+        s.close()
+        d.close()
+

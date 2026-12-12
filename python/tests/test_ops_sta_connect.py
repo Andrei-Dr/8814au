@@ -259,6 +259,42 @@ def test_an_sae_password_is_not_a_psk_and_gets_the_daemon_own_bound():
     assert t.ctrl_sent in ([], ['STATUS']), t.ctrl_sent
 
 
+def test_an_sae_password_is_refused_when_the_command_it_makes_will_not_fit_the_daemon():
+    # the daemon's bound measures the whole command it receives, not the passphrase: the line that goes
+    # out is 'SET_NETWORK <id> sae_password P"..."' - 30 bytes of prefix and wrapper around the encoded
+    # bytes (plus the id's digits), and p_quote doubles every " and \ and spends six bytes per control
+    # byte. A 4100-quote passphrase is 4100 bytes, inside the bound of the previous check, but its
+    # command is 8230 bytes: the daemon receives one command into CTRL_IFACE_MAX_LEN + 1 and drops a
+    # longer one unread, with no reply at all (wpa_supplicant/ctrl_iface_unix.c) - a timeout that
+    # names nothing. The op must measure the command it builds.
+    pw = '"' * 4100
+    env, t, d = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': pw})
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    assert '8192' in env['error']['message'], env['error']['message']
+    assert not [c for c in t.ctrl_sent if 'sae_password' in c], t.ctrl_sent
+    assert d.networks == {}                                   # the network added for it is gone again
+    assert env['error']['transport']['removed'] is True, env['error']['transport']
+    secretless(env, pw)
+
+
+def test_the_sae_bound_is_measured_on_the_command_the_daemon_would_read():
+    # 'SET_NETWORK 0 sae_password P"<body>"' is 30 bytes around the body: 8162 plain bytes fill the
+    # daemon's 8192 exactly and must pass; one byte more does not fit and is refused like the quote
+    # case - the bound is the command's, so the passphrase's own byte count is not it.
+    body = 'k' * 8162
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{'example-sae': dict(wpamodel.APS['example-sae'],
+                                                                         passphrase=body)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': body}, w)
+    assert env['ok'] is True, env['error']
+    assert [c for c in t.ctrl_sent if 'sae_password' in c], t.ctrl_sent
+    secretless(env, body)
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': body + 'k'})
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    assert not [c for c in t.ctrl_sent if 'sae_password' in c], t.ctrl_sent
+
+
 def test_the_sae_password_is_sent_in_the_form_the_daemon_decodes_exactly():
     # F-WPA-QUOTE: the daemon reads sae_password with wpa_config_parse_string (src/utils/common.c): a plain
     # "..." value is the raw span up to the closing quote and nothing else - no escape rule, a backslash
