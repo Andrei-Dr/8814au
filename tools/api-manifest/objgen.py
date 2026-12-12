@@ -14,9 +14,9 @@ per-op table):
 - Every op is also on Client under its group, taking every parameter (client.iface.set_channel(ifname, freq)).
 - A verb that is a Python keyword gets a trailing underscore (iface.del -> del_).
 - Required parameters are positional, in catalog order; optional ones are keyword-only with the catalog's default
-  (None when it has none). Every method takes timeout_ms (None: the client's); a non-read op takes dry_run; a
-  disruptive, transmit or persistent op takes allow. These are the call options of call(), whose names rule C3
-  keeps off every param.
+  (None when it has none). Every method takes timeout_ms (None: the client's); a non-read op, or a read that has
+  x-effects (a monitor.capture writes its file), takes dry_run; a disruptive, transmit or persistent op takes
+  allow. These are the call options of call(), whose names rule C3 keeps off every param.
 - A method listed in api/pending.json (catalog ahead of its code) is not generated, as the tool export does not
   offer it; it appears when its op lands and the entry goes.
 - Each method only calls Namespace._run(op, args, ...) of rtl8814au.objects, which goes through Caller.call: the
@@ -252,8 +252,8 @@ def binding(cat):
             'keyword': [x for x in rest if not x.get('required')],
             'client_positional': [x for x in params if x.get('required')],
             'client_keyword': [x for x in params if not x.get('required')],
-            'options': (['dry_run'] if safety != 'read' else []) + (['allow'] if safety in GUARDED else []) +
-                       ['timeout_ms'],
+            'options': (['dry_run'] if safety != 'read' or meth.get('x-effects') else []) +
+                       (['allow'] if safety in GUARDED else []) + ['timeout_ms'],
             'meth': meth,
         })
     return out

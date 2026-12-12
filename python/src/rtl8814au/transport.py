@@ -87,5 +87,37 @@ class Transport(object):
         cannot start or the kernel reports an error."""
         raise NotImplementedError
 
+    def capture(self, ifname, path, format, snaplen, duration_ms, max_frames, max_bytes, info=None):
+        """Frames heard on monitor IFNAME into the new file PATH (a file is never overwritten), written unparsed
+        from a packet socket's ring by the capture engine until DURATION_MS, MAX_FRAMES or MAX_BYTES is reached
+        (at least one given), each frame cut to SNAPLEN bytes when given; INFO (a dict of text to text) is what a
+        pcapng file's interface block says about the module that captured. Its CaptureFile (.to_json() is the
+        catalog's). A CaptureError when the capture cannot start, the kernel reports an error, or the file cannot
+        be written; a capture that cannot start leaves no file."""
+        raise NotImplementedError
+
+    def inject(self, ifname, buffers, count, interval_ms, deadline):
+        """Send the bytes of each complete BUFFER (radiotap header + frame) out of monitor IFNAME, COUNT times
+        over the whole list, INTERVAL_MS apart (0: as fast as the kernel accepts), stopping without error once
+        the monotonic clock reaches DEADLINE. Returns {'sent', 'errors', 'first_errno', 'backpressure_waits',
+        'bytes', 'elapsed_ns', 'stopped_at_deadline', 'path', 'qdisc_bypass'}: only frames the kernel accepted
+        are counted in 'sent', and 'bytes' is their 802.11 payload without the radiotap header; a frame the
+        kernel refused (a pool that stayed full through the transport's own waits, or any other errno) is in
+        'errors' with its first errno in 'first_errno', and the loop goes on to the next frame. A frame the
+        driver drops after accepting it shows in the netdev statistics, not here. 'path' names the way the
+        frames went: 'ring', the kernel's mapped TPACKET_V2 transmit ring (PACKET_TX_RING), one send() per
+        filled batch, which an unpaced plan of enough frames takes; 'send', one send(2) per frame, below
+        that, when pacing, or where the kernel has no ring. 'qdisc_bypass' says whether the sending
+        socket got the kernel's PACKET_QDISC_BYPASS: with it the frames go to the driver without the qdisc's
+        queueing, without it they pass the qdisc as any other socket's do."""
+        raise NotImplementedError
+
+    def stream(self, ifname, store='full'):
+        """Open a capture on monitor IFNAME that runs until it is closed: a Capture (its frames() reads it, its
+        close() ends it). The kernel hands over only frames that arrive after the socket opened, so a caller
+        that wants to hear what its own send brings back opens the stream before it sends. A CaptureError when
+        the capture cannot start."""
+        raise NotImplementedError
+
     def close(self):
         """Release what the transport holds open (sockets)."""

@@ -213,7 +213,7 @@ class Runner(unittest.TestCase):
         self.assertEqual(lines[0]['verdict'], 'error')
         self.assertIn('cleanup', lines[0]['detail'])
 
-    def test_cases_call_with_disruptive_allowed_unless_they_say_otherwise(self):
+    def test_cases_call_with_disruptive_and_transmit_allowed_unless_they_say_otherwise(self):
         seen = []
 
         def look(ctx):
@@ -222,7 +222,7 @@ class Runner(unittest.TestCase):
 
         self.run_main(['--json', '--srcversion', SRCV], [module('link.set_state', a=look)],
                       call=lambda op, args, **kw: seen.append(kw) or {'ok': True})
-        self.assertEqual(seen, [{'allow': ('disruptive',)}, {'allow': ()}])
+        self.assertEqual(seen, [{'allow': ('disruptive', 'transmit')}, {'allow': ()}])
 
     def test_the_catalog_comes_from_the_installed_manifest(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..')

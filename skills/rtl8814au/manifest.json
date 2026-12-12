@@ -1,16 +1,16 @@
 {
   "files": {
     "SKILL.md": {
-      "updated_at": "2026-12-11T07:37:41Z",
-      "version": "4bdad33435c523b1"
+      "updated_at": "2026-12-12T02:41:30Z",
+      "version": "41c4f639bc449867"
     },
     "references/capture-engine.md": {
       "updated_at": "2026-12-11T05:14:00Z",
       "version": "14958effb754beea"
     },
     "references/capturing-frames.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "27bf2e7fb7d76711"
+      "updated_at": "2026-12-12T02:50:55Z",
+      "version": "842abcb826913862"
     },
     "references/cli.md": {
       "updated_at": "2026-12-11T04:00:37Z",
@@ -36,13 +36,17 @@
       "updated_at": "2026-12-11T05:17:19Z",
       "version": "2722bb0531140eaf"
     },
+    "references/examples-radio.md": {
+      "updated_at": "2026-12-12T02:42:17Z",
+      "version": "b186ac4e6064d4ef"
+    },
     "references/idempotency.md": {
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "4bb4b3e8c1f29ab9"
+      "updated_at": "2026-12-12T05:06:13Z",
+      "version": "91e71f780c96ce2a"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -81,8 +85,8 @@
       "version": "138e83c2ba011f0e"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "d67e8ccc4f8ced23"
+      "updated_at": "2026-12-12T05:06:13Z",
+      "version": "3c8d224d5ec8a049"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-12T05:04:15Z",
@@ -137,8 +141,16 @@
       "version": "51d6ba760c61f3e3"
     },
     "references/op-monitor.capture.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "47ac21258ec73edd"
+      "updated_at": "2026-12-11T23:27:59Z",
+      "version": "b3d43aac16be50ff"
+    },
+    "references/op-monitor.exchange.md": {
+      "updated_at": "2026-12-12T01:01:52Z",
+      "version": "9ffcbdf6dc6c655b"
+    },
+    "references/op-monitor.inject.md": {
+      "updated_at": "2026-12-12T02:50:55Z",
+      "version": "5d9461f1b4c4496a"
     },
     "references/op-monitor.profile.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -149,8 +161,8 @@
       "version": "8d2212a82c0efac0"
     },
     "references/op-ops.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "73a2d15eb0525953"
+      "updated_at": "2026-12-12T05:06:13Z",
+      "version": "2c851474115f2f24"
     },
     "references/op-params.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -181,8 +193,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "ccd956236a8fc0bf"
+      "updated_at": "2026-12-12T05:06:13Z",
+      "version": "cee622ca9640d811"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -193,8 +205,8 @@
       "version": "2dd4fa9cfcdd3d67"
     },
     "references/safety.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "b7a02bac65768f80"
+      "updated_at": "2026-12-12T05:06:13Z",
+      "version": "1c41bc2794efc0a9"
     },
     "references/schema-AdapterIdentity.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -211,6 +223,10 @@
     "references/schema-Alpha2.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "a5e6dd35ee698124"
+    },
+    "references/schema-Answer.md": {
+      "updated_at": "2026-12-12T00:52:30Z",
+      "version": "8ddc815e60b83e22"
     },
     "references/schema-ApiVersions.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -292,6 +308,10 @@
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "0f2da388992fcef7"
     },
+    "references/schema-Exchange.md": {
+      "updated_at": "2026-12-12T00:52:30Z",
+      "version": "c0e36b349300b2fc"
+    },
     "references/schema-FcsfailActive.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "6df1614e820bf4bb"
@@ -343,6 +363,10 @@
     "references/schema-IftypeResult.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "af5f3a6af8bcf0c2"
+    },
+    "references/schema-Injection.md": {
+      "updated_at": "2026-12-12T01:57:39Z",
+      "version": "17fda94aa60d5b00"
     },
     "references/schema-LinkState.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -448,6 +472,10 @@
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "8bbefc44b07b63b2"
     },
+    "references/schema-SelfRx.md": {
+      "updated_at": "2026-12-12T05:06:13Z",
+      "version": "5636f9dbd263e77e"
+    },
     "references/schema-Station.md": {
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "1612dad8381c3fe0"
@@ -470,5 +498,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "7d294be55e83da87"
+  "version": "083a07dfc2592114"
 }

@@ -163,7 +163,7 @@ Its `result`:
       "available": false,
       "name": "monitor.capture",
       "privilege": "CAP_NET_RAW",
-      "reason": "not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent",
+      "reason": "this process lacks CAP_NET_RAW",
       "safety": "read",
       "summary": "Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block."
     },

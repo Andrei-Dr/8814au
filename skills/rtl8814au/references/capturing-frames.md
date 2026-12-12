@@ -26,7 +26,9 @@ carry it. A missing value is never reported as 0. `monitor.profile` declares it:
   condition for writing the radiotap field behind it) or `never`; the same names a sample uses, so a profile can
   be checked against frames key by key;
 - `radiotap_tx`: the radiotap fields the driver reads on injected frames; any other field is ignored by the
-  driver (the SDK does not inject in v1);
+  driver. An injected frame goes out through the same channel access (CSMA/CA) as every other frame and carrier
+  sense is never disabled, so an injected ACK lands whenever the medium allows, never at SIFS: fine for a tool
+  that runs its own handshake, useless as an acknowledgment to a live AP;
 - `tx_status` and `tsft`: `present` or `absent`: whether the driver reports a per-frame transmit status, and
   whether it writes a TSF timestamp;
 - a module this SDK cannot describe (no `rtw_api`, or one of another MAJOR): `radiotap_rx` and `radiotap_tx` are

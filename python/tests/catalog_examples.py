@@ -20,6 +20,7 @@ import json
 import os
 import struct
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
@@ -53,6 +54,9 @@ def recorded_iface():
 
 
 IF = recorded_iface()
+
+# a made-up probe request (the fixtures' locally administered addresses, an empty frame body)
+PROBE_FRAME = '40003c00ffffffffffff02000000000102000000000100000000'
 
 
 def a_parameter():
@@ -131,6 +135,11 @@ def down(w):
     return w
 
 
+def hears(w):
+    w['self_rx'] = True
+    return w
+
+
 def this_module(w):
     """W as the module of this tree answers: with the fcsfail gauges (catalog x-gauges) when its stat table
     (api/counters.json) has them, so a monitor flag's effect is read back as that module reports it."""
@@ -159,7 +168,12 @@ PATHS = fixture_paths(os.path.join(ROOT, docs.FIXTURES))
 
 
 def run(op, params, w, allow=(), dry_run=False):
-    """OP called with PARAMS over the fake world W: (envelope, recordings the call replayed, answers modeled)."""
+    """OP called with PARAMS over the fake world W: (envelope, recordings the call replayed, answers modeled).
+
+    The host clock of an example run is virtual: it stands still except for the SDK's own sleeps (whole
+    nanoseconds, no drift). An example must answer the same on every host and in every run, and an op that
+    waits (monitor.exchange listens a window) would otherwise pin a wall-clock timestamp and a deadline
+    verdict that move run to run."""
     t = fake.FakeTransport(w)  # built before the count: its own setup replays the interface dump
     t.modeled.clear()
     used = []
@@ -173,11 +187,21 @@ def run(op, params, w, allow=(), dry_run=False):
     # the runs see the pure-Python engine every install has, so the examples read the same on every host.
     installed = capture_impl._installed
     capture_impl._installed = lambda: None
+    mono, time_ns, sleep = time.monotonic, time.time_ns, time.sleep
+    v_now = [1000 * 10 ** 9]                        # the virtual monotonic clock, in whole nanoseconds
+    epoch0 = 1765238400 * 10 ** 9                   # the fake kernel's epoch: stamps of send and receive agree
+
+    def restore():
+        time.monotonic, time.time_ns, time.sleep = mono, time_ns, sleep
+    time.monotonic = lambda: v_now[0] / 10 ** 9
+    time.time_ns = lambda: epoch0 + v_now[0]
+    time.sleep = lambda s: v_now.__setitem__(0, v_now[0] + int(round(s * 10 ** 9)))
     try:
         env = ops.Caller(M, ops.REGISTRY, t).call(op, dict(params), allow=allow, dry_run=dry_run)
     finally:
         fake.REC.replay = replay
         capture_impl._installed = installed
+        restore()
     return env, sorted(set(used)), sorted(t.modeled)
 
 
@@ -238,7 +262,26 @@ def recipes():
         ('monitor.profile', 'the module of this tree', this_module(lone()), {'ifname': IF}, (), OK),
         ('monitor.profile', 'a module that reports no rtw_api', lone(rtw_api=None), {'ifname': IF}, (), OK),
         ('monitor.sample', 'on a station interface', station(lone()), {'ifname': IF}, (), 'wrong_state'),
-        ('monitor.sample', 'a monitor interface whose link is down', down(lone()), {'ifname': IF}, (), 'wrong_state'),
+        ('monitor.sample', 'a monitor interface whose link is down', down(lone()), {'ifname': IF}, (),
+         'wrong_state'),
+        ('monitor.capture', 'on a station interface', station(lone()),
+         {'ifname': IF, 'path': '/var/tmp/capture.pcapng', 'duration_ms': 10000}, (), 'wrong_state'),
+        ('monitor.capture', 'a monitor interface whose link is down', down(lone()),
+         {'ifname': IF, 'path': '/var/tmp/capture.pcapng', 'duration_ms': 10000}, (), 'wrong_state'),
+        ('monitor.inject', 'on a station interface', station(lone()), {'ifname': IF, 'frames': [PROBE_FRAME]},
+         ('transmit',), 'wrong_state'),
+        ('monitor.inject', 'a monitor interface whose link is down', down(lone()),
+         {'ifname': IF, 'frames': [PROBE_FRAME]}, ('transmit',), 'wrong_state'),
+        ('monitor.inject', 'a probe request, once, asking no ACK', lone(),
+         {'ifname': IF, 'frames': [PROBE_FRAME], 'tx': {'no_ack': True}}, ('transmit',), OK),
+        ('monitor.exchange', 'on a station interface', station(lone()), {'ifname': IF, 'frames': [PROBE_FRAME]},
+         ('transmit',), 'wrong_state'),
+        ('monitor.exchange', 'a monitor interface whose link is down', down(lone()),
+         {'ifname': IF, 'frames': [PROBE_FRAME]}, ('transmit',), 'wrong_state'),
+        ('monitor.exchange', 'a probe request, once, on an adapter that hears nothing', lone(),
+         {'ifname': IF, 'frames': [PROBE_FRAME]}, ('transmit',), OK),
+        ('monitor.exchange', 'a probe request, once, on an adapter that hears its own frames', hears(lone()),
+         {'ifname': IF, 'frames': [PROBE_FRAME]}, ('transmit',), OK),
         ('link.set_state', 'take the link down', lone(), {'ifname': IF, 'up': False}, ('disruptive',), OK),
         ('iface.set_type', 'make a station interface a monitor (its link down first)', down(station(lone())),
          {'ifname': IF, 'iftype': 'monitor'}, ('disruptive',), OK),

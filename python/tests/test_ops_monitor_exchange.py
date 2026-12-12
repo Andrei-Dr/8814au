@@ -1,0 +1,178 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""monitor.exchange over the fake transport: the sent frame, its echo, and the answers the rule collects.
+
+The fake streams what it hears: a world made to with_self_rx echoes every accepted frame back into every
+capture stream opened on that interface before the send (self-RX as the kernel would hand it, the same
+bytes, the kernel's receive clock), and with_exchange_replies scripts further answers delivered behind
+the host clock at a given offset from the send; the default world hears nothing, as the recording does.
+The window and the deadline run on the host's real clock, so the fake's empty waits cost real time: the
+windows here are the smallest honest ones. The frames are the fixtures' locally administered addresses;
+PROBE is a probe request whose TA is the interface's own MAC in the recording.
+"""
+import errno
+import sys
+
+sys.path.insert(0, __file__.rsplit('/', 1)[0])
+import fake  # noqa: E402
+from rtl8814au import _schema, ops  # noqa: E402
+from rtl8814au.manifest import load  # noqa: E402
+
+M = load()
+TA = '02:00:00:00:00:01'
+PROBE = ('40 00 3c 00 ff ff ff ff ff ff 02 00 00 00 00 01 02 00 00 00 00 01 00 00').replace(' ', '')
+RESP = ('50 00 00 00 02 00 00 00 00 01 02 00 00 00 00 02 02 00 00 00 00 02 40 06').replace(' ', '')
+BEACON = ('80 00 00 00 ff ff ff ff ff ff 02 00 00 00 00 03 02 00 00 00 00 03 00 00').replace(' ', '')
+
+
+def caller(w=None):
+    t = fake.FakeTransport(w)
+    return ops.Caller(M, ops.REGISTRY, t), t
+
+
+def ex(c, params, allow=('transmit',), **kw):
+    return c.call('monitor.exchange', params, allow=allow, **kw)
+
+
+def one(params=None, allow=('transmit',), world=None, **kw):
+    """An exchange of one PROBE with a hearing radio and the smallest honest window, params merged over the
+    defaults. Pass world= to stand the default world by another (a hearing radio is added to it)."""
+    args = {'ifname': 'wlan0', 'frames': [PROBE], 'window_ms': 50}
+    args.update(params or {})
+    c, t = caller(fake.with_self_rx(world if world is not None else fake.world()))
+    return ex(c, args, allow=allow, **kw), t
+
+
+def valid(env):
+    assert env['ok'] is True, env
+    assert _schema.validate(env['result'], M.methods['monitor.exchange']['result']['schema'], M.schemas) == []
+    return env['result']
+
+
+def fail(env, code='invalid_argument'):
+    assert env['ok'] is False, env
+    assert env['error']['code'] == code, env
+    return env['error']['message']
+
+
+# ---- the round trip: the echo is the answer the fake always gives ----
+
+def test_a_probe_and_its_echo_come_back_in_the_shape_of_the_op():
+    env, t = one()
+    res = valid(env)
+    assert res['sent'] == 1 and res['errors'] == 0 and res['first_errno'] is None
+    assert res['answers'] == []                       # the echo is ourselves: it is not an answer
+    assert res['self_rx']['heard'] is True and res['self_rx']['count'] == 1
+    assert isinstance(res['self_rx']['first_ts_ns'], int)
+    assert res['window_ms'] == 50 and res['stopped_at_deadline'] is False
+    assert res['self_rx']['first_ts_ns'] >= 0
+    assert ('packet', 'wlan0') in t.calls             # the ring opened: the ears were open before the send
+
+
+def test_the_send_is_the_same_plan_monitor_inject_sends():
+    _, t = one()
+    sent = [x for x in t.sent if 'inject' in x]
+    assert len(sent) == 1 and sent[0]['inject'] == 'wlan0'
+    assert len(sent[0]['buffers']) == 1               # one frame, sent once
+
+
+# ---- the answers: the rule, the window, the caps ----
+
+def test_the_default_rule_collects_an_answer_addressed_to_our_own_addr2():
+    w = fake.with_exchange_replies(fake.world(), [(bytes.fromhex(RESP), 0)])
+    env, _ = one(world=w)
+    res = valid(env)
+    assert len(res['answers']) == 1
+    a = res['answers'][0]
+    assert a['frame']['dot11'] == RESP
+    assert a['frame']['ts_source'] == 'kernel-rx'
+    assert a['ts_ns'] >= 0 and 0 <= a['delta_ns'] < 100_000_000
+
+
+def test_an_answer_addressed_elsewhere_is_not_taken_by_the_default_rule():
+    w = fake.with_exchange_replies(fake.world(), [(bytes.fromhex(BEACON), 0)])
+    res = valid(one(world=w)[0])
+    assert res['answers'] == []
+
+
+def test_an_explicit_rule_replaces_the_default_one():
+    w = fake.with_exchange_replies(fake.world(), [(bytes.fromhex(BEACON), 0)])
+    res = valid(one({'match': {'type': 0, 'subtype': 8}}, world=w)[0])
+    assert [a['frame']['dot11'] for a in res['answers']] == [BEACON]
+
+
+def test_a_bad_rule_key_is_refused_before_anything_is_sent():
+    env, t = one({'match': {'foo': 1}})
+    assert 'foo' in fail(env)
+    assert [x for x in t.calls if x[0] == 'packet'] == []
+    assert t.sent == []
+
+
+def test_an_answer_behind_the_window_is_not_taken():
+    w = fake.with_exchange_replies(fake.world(), [(bytes.fromhex(RESP), 10_000_000_000)])
+    res = valid(one(world=w)[0])
+    assert res['answers'] == []
+
+
+def test_max_answers_keeps_the_first_ones_and_says_more_were_there():
+    w = fake.with_exchange_replies(fake.world(), [(bytes.fromhex(RESP), 0)] * 3)
+    env, _ = one({'max_answers': 2}, world=w)
+    res = valid(env)
+    assert len(res['answers']) == 2
+    assert any('max_answers 2' in w for w in env['warnings'])
+
+
+# ---- the echo and the count ----
+
+def test_three_sends_are_echoed_three_times():
+    res = valid(one({'count': 3})[0])
+    assert res['sent'] == 3
+    assert res['self_rx']['heard'] is True and res['self_rx']['count'] == 3
+    assert isinstance(res['self_rx']['first_ts_ns'], int)
+
+
+def test_frames_the_kernel_refused_are_reported_and_nothing_is_heard():
+    w = fake.world()
+    w['inject_enobufs'] = 999
+    res = valid(one(world=w)[0])
+    assert res['sent'] == 0 and res['errors'] == 1 and res['first_errno'] == errno.ENOBUFS
+    assert res['self_rx']['heard'] is False and res['self_rx']['count'] == 0
+
+
+# ---- the deadline ----
+
+def test_the_window_cut_by_the_calls_deadline_warns_and_says_so():
+    env, _ = one({'window_ms': 5000}, timeout_ms=150)
+    res = valid(env)
+    assert res['stopped_at_deadline'] is True
+    assert any('window_ms 5000 is cut to' in w and 'timeout_ms' in w for w in env['warnings'])
+
+
+def test_a_window_fitting_the_timeout_says_nothing_about_the_deadline():
+    env, _ = one({'window_ms': 50}, timeout_ms=1000)
+    assert valid(env)['stopped_at_deadline'] is False and env['warnings'] == []
+
+
+# ---- the dry run and the refusals ----
+
+def test_dry_run_sends_nothing_and_opens_no_capture():
+    env, t = one(dry_run=True)
+    assert env['ok'] is True and env['result'] is None and env['changed'] is True
+    assert [x for x in t.calls if x[0] == 'packet'] == []
+    assert t.sent == []
+    assert env['would_send'][0]['msg'] == 'inject' and env['would_send'][0]['count'] == 1
+    assert env['would_send'][0]['window_ms'] == 50 and env['would_send'][0]['match'] == {}
+
+
+def test_a_station_interface_is_refused_before_anything_is_sent():
+    env, t = one({'ifname': 'wlan0'}, world=fake.world(iftype='station'))
+    assert 'monitor' in fail(env, 'wrong_state')
+    assert t.sent == []
+
+
+def test_a_radar_channel_warns_after_the_frames_went_out():
+    w = fake.synthetic_channels()
+    w['ifaces']['wlan0'].update(freq=5260, width=0, center_freq1=5260)
+    env, _ = one(world=w)
+    assert valid(env)['sent'] == 1
+    assert [x for x in env['warnings'] if 'radar or no-IR' in x and 'the frames were sent' in x]

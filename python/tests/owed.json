@@ -140,6 +140,11 @@
       "id": "set_mac",
       "models": "RTM_NEWLINK with IFLA_ADDRESS on a down interface: rtw_net_set_mac_address (the adapter's interface) and eth_mac_addr (the monitor vif) take a valid address, which GET_INTERFACE reports after; the driver's -1 (EPERM) while linked, joining or scanning (a world interface marked busy)",
       "record": "a MAC address change of the adapter's interface and of its monitor vif, each down, with GET_INTERFACE after, and the address put back"
+    },
+    {
+      "id": "packet_inject",
+      "models": "sending frames from a monitor interface: the scripted kernel accepts every frame the world does not fail with ENOBUFS (world key inject_enobufs), counts each accepted frame in the interface's tx_packets and leaves tx_dropped at 0",
+      "record": "the AF_PACKET bind-and-send sequence on a monitor interface, and /sys/class/net/<if>/statistics before and after a monitor.inject run of known count"
     }
   ]
 }

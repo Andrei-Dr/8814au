@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""monitor.inject over the fake transport: the refusal list, the bytes that reach the socket, and the warnings.
+
+Every call goes through the SDK's own path (ops.Caller) with allow=['transmit']; the fake runs the real
+sending loop (test_inject_transport.py), so counts, pacing and the deadline here are the loop's rules on a
+scripted kernel. The frame is a made-up probe request on the fixtures' locally administered addresses.
+"""
+import os
+import struct
+import sys
+
+import pytest
+
+sys.path.insert(0, __file__.rsplit('/', 1)[0])
+import fake  # noqa: E402
+from rtl8814au import _schema, ops  # noqa: E402
+from rtl8814au.manifest import load  # noqa: E402
+
+M = load()
+EMPTY = '0000080000000000'                                     # the header of nothing asked
+PROBE = ('40 00 3c 00 ff ff ff ff ff ff 02 00 00 00 00 01 02 00 00 00 00 01 00 00').replace(' ', '')
+OTHER = PROBE.replace('00010000', '00020000')                  # a second frame, same length
+TX_EMPTY = {'rate_kbps': None, 'mcs': None, 'vht': None, 'no_ack': False, 'retries': None}
+
+
+def caller(w=None):
+    t = fake.FakeTransport(w)
+    return ops.Caller(M, ops.REGISTRY, t), t
+
+
+def inj(c, params, allow=('transmit',), **kw):
+    return c.call('monitor.inject', params, allow=allow, **kw)
+
+
+def valid(env):
+    assert env['ok'] is True, env
+    assert _schema.validate(env['result'], M.methods['monitor.inject']['result']['schema'], M.schemas) == []
+    return env['result']
+
+
+def fail(env, code='invalid_argument'):
+    assert env['ok'] is False, env
+    assert env['error']['code'] == code, env
+    return env['error']['message']
+
+
+def write_pcap(path, linktype, frames):
+    data = struct.pack('=IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 262144, linktype)
+    for f in frames:
+        data += struct.pack('=IIII', 0, 0, len(f), len(f)) + f
+    path.write_bytes(data)
+    return str(path)
+
+
+def radiotap(flags, tail=b'', body=b''):
+    head = struct.pack('<BBHI', 0, 0, 8 + len(tail), flags) + tail
+    return head + body
+
+
+# ---- a real send ----
+
+def test_one_frame_goes_out_behind_an_empty_radiotap_header():
+    c, t = caller()
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE]})
+    assert valid(env) == {'sent': 1, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0,
+                          'bytes': 24, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'pps': None,
+                          'path': 'send', 'qdisc_bypass': True}
+    assert env['changed'] is True and env['previous'] is None
+    assert t.sent[-1] == {'inject': 'wlan0', 'buffers': [bytes.fromhex(EMPTY + PROBE)], 'bytes': 24}
+
+
+def test_the_tx_header_and_the_frame_unchanged_make_the_buffer():
+    c, t = caller()
+    inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'tx': {'rate_kbps': 6000, 'no_ack': True}})
+    head = bytes.fromhex('00000c00048000000c000800')
+    assert t.sent[-1]['buffers'] == [head + bytes.fromhex(PROBE)]
+
+
+def test_count_sends_the_whole_list_count_times_in_order():
+    c, t = caller()
+    r = valid(inj(c, {'ifname': 'wlan0', 'frames': [PROBE, OTHER], 'count': 3}))
+    assert r['sent'] == 6 and r['bytes'] == 6 * 24
+    sent = t.sent[-1]['buffers']
+    assert [bytes.fromhex(EMPTY + x) for x in (PROBE, OTHER)] * 3 == sent
+
+
+def test_the_interval_paces_the_sends_and_pps_tells_the_rate():
+    c, _ = caller()
+    r = valid(inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'count': 3, 'interval_ms': 10}))
+    assert r['elapsed_ns'] == 20_000_000 and r['pps'] == 150.0
+
+
+def test_the_deadline_stops_the_loop_and_the_op_says_so():
+    c, _ = caller()
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'count': 100, 'interval_ms': 10}, timeout_ms=60)
+    r = valid(env)
+    # the exact count the deadline catches depends on the host's own overhead per send (the pace is the
+    # interval plus whatever the host took), so the test bounds it: at least one send, a few short of
+    # the plan, and the call saying so with the number it actually sent
+    assert 1 <= r['sent'] <= 6 and r['stopped_at_deadline'] is True
+    # the pace is the interval at least per send, and the deadline bounds the call to within a send of itself;
+    # pps is what THIS call measured, not a pinned rate: a loaded host lands fewer frames in the 60 ms
+    assert (r['sent'] - 1) * 10_000_000 <= r['elapsed_ns'] <= 110_000_000
+    assert r['pps'] == round(r['sent'] * 1e9 / r['elapsed_ns'], 1)
+    assert 'stopped at timeout_ms: %d of 100 frames sent' % r['sent'] in ' '.join(env['warnings'])
+
+
+# ---- the dry run: the exact bytes, nothing sent ----
+
+def test_the_dry_run_records_the_bytes_the_real_call_would_send():
+    c, t = caller()
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE, OTHER], 'count': 2}, dry_run=True, allow=())
+    assert env['dry_run'] is True and env['result'] is None and t.sent == []
+    assert env['would_send'] == [{'kind': 'packet', 'msg': 'inject', 'ifname': 'wlan0',
+                                  'radiotap_hex': EMPTY, 'frame_hex': PROBE, 'tx': TX_EMPTY,
+                                  'count': 2, 'interval_ms': 0, 'frames': 2}]
+
+
+def test_the_dry_run_shows_the_normalized_tx():
+    c, _ = caller()
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE],
+                  'tx': {'mcs': {'index': 7, 'sgi': True}, 'retries': 3}}, dry_run=True)
+    tx = env['would_send'][0]['tx']
+    assert tx == dict(TX_EMPTY, mcs={'index': 7, 'bw': 20, 'sgi': True, 'ldpc': False, 'stbc': 0}, retries=3)
+    assert env['would_send'][0]['radiotap_hex'] == '00000c0000000a0003070407'
+
+
+# ---- the refusals ----
+
+def test_without_the_transmit_allow_nothing_is_sent():
+    c, t = caller()
+    m = fail(inj(c, {'ifname': 'wlan0', 'frames': [PROBE]}, allow=()))
+    assert 'transmit' in m and t.sent == []
+
+
+def test_a_station_interface_is_refused_as_wrong_state():
+    c, _ = caller(fake.world(iftype='station'))
+    m = fail(inj(c, {'ifname': 'wlan0', 'frames': [PROBE]}), 'wrong_state')
+    assert 'monitor' in m
+
+
+def test_an_interface_with_no_channel_sends_nowhere():
+    w = fake.world()
+    w['ifaces']['wlan0'].update(freq=None, width=None, center_freq1=None)
+    c, _ = caller(w)
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE]})
+    m = fail(env, 'wrong_state')
+    assert 'iface.set_channel' in env['error']['hint'] and 'channel' in m
+
+
+@pytest.mark.parametrize('params', [
+    {'ifname': 'wlan0'},                                                    # neither frames nor pcap
+    {'ifname': 'wlan0', 'frames': [PROBE], 'pcap': '/tmp/x.pcap'},          # both
+])
+def test_exactly_one_of_frames_and_pcap(params):
+    c, _ = caller()
+    m = fail(inj(c, params))
+    assert 'frames' in m and 'pcap' in m
+
+
+@pytest.mark.parametrize('frames', [[], [1], ['de ad'], ['zz' * 4], ['0x' + PROBE], ['ff' * 9]])
+def test_frame_arguments_refused_with_a_specific_message(frames):
+    c, t = caller()
+    fail(inj(c, {'ifname': 'wlan0', 'frames': frames}))
+    assert t.sent == []
+
+
+@pytest.mark.parametrize('count', [0, 1.5, '3', -1, 1000001])
+def test_count_is_a_plain_whole_number_of_a_bounded_call(count):
+    c, _ = caller()
+    m = fail(inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'count': count}))
+    assert 'count' in m
+
+
+@pytest.mark.parametrize('interval_ms', [-1, '10', 60001])
+def test_the_interval_is_a_bounded_whole_number(interval_ms):
+    c, _ = caller()
+    m = fail(inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'interval_ms': interval_ms}))
+    assert 'interval_ms' in m
+
+
+@pytest.mark.parametrize('tx', [{'power': 20}, {'rate_kbps': '6000'}, {'rate_kbps': 5000},
+                                {'mcs': {'index': 0, 'bw': 40}}, {'no_ack': 1},
+                                {'no_ack': True, 'retries': 3}, {'retries': 64},
+                                {'mcs': {'index': 32}}, {'vht': {'mcs': 0, 'nss': 1}}])
+def test_a_tx_the_driver_cannot_send_is_refused_by_its_own_name(tx):
+    c, t = caller()
+    m = fail(inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'tx': tx}))
+    assert t.sent == []
+    assert sorted(tx)[0] in m
+
+
+# ---- the pcap source ----
+
+def test_a_pcap_of_linktype_105_sends_its_frames(tmp_path):
+    f1, f2 = bytes.fromhex(PROBE), bytes.fromhex(OTHER)
+    p = write_pcap(tmp_path / 'probes.pcap', 105, [f1, f2])
+    c, t = caller()
+    r = valid(inj(c, {'ifname': 'wlan0', 'pcap': p}))
+    assert r['sent'] == 2 and r['bytes'] == 48
+    assert t.sent[-1]['buffers'] == [bytes.fromhex(EMPTY) + f1, bytes.fromhex(EMPTY) + f2]
+
+
+def test_a_radiotap_pcap_loses_its_header_and_its_fcs(tmp_path):
+    dot11 = bytes.fromhex(PROBE)
+    p = write_pcap(tmp_path / 'heard.pcap', 127, [radiotap((1 << 1) | (1 << 26), b'\x10', dot11 + b'abcd')])
+    c, t = caller()
+    r = valid(inj(c, {'ifname': 'wlan0', 'pcap': p}))
+    assert r['sent'] == 1 and r['bytes'] == 24
+    assert t.sent[-1]['buffers'] == [bytes.fromhex(EMPTY) + dot11]
+
+
+def test_a_pcap_of_another_link_type_names_it(tmp_path):
+    p = write_pcap(tmp_path / 'eth.pcap', 1, [b'\x00' * 60])
+    c, _ = caller()
+    m = fail(inj(c, {'ifname': 'wlan0', 'pcap': p}))
+    assert '1' in m and ('802.3' in m or 'link type' in m)
+
+
+def test_a_pcap_without_frames_is_refused(tmp_path):
+    p = write_pcap(tmp_path / 'empty.pcap', 105, [])
+    c, _ = caller()
+    assert 'no frames' in fail(inj(c, {'ifname': 'wlan0', 'pcap': p}))
+
+
+def test_a_pcap_that_cannot_be_read_is_refused(tmp_path):
+    c, _ = caller()
+    m = fail(inj(c, {'ifname': 'wlan0', 'pcap': str(tmp_path / 'nope.pcap')}))
+    assert 'nope.pcap' in m
+
+
+def test_a_truncated_pcap_is_refused(tmp_path):
+    p = tmp_path / 'cut.pcap'
+    full = struct.pack('=IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 262144, 105) + struct.pack('=IIII', 0, 0, 26, 26)
+    p.write_bytes(full + b'\x40' * 10)                            # record says 26 bytes, 10 are there
+    c, _ = caller()
+    assert 'truncat' in fail(inj(c, {'ifname': 'wlan0', 'pcap': str(p)}))
+
+
+# ---- the radar warning ----
+
+def test_a_radar_channel_warns_after_the_frames_went_out():
+    w = fake.synthetic_channels()
+    w['ifaces']['wlan0'].update(freq=5260, width=0, center_freq1=5260)
+    c, _ = caller(w)
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE]})
+    assert valid(env)['sent'] == 1
+    assert [w2 for w2 in env['warnings'] if 'radar or no-IR' in w2 and 'the frames were sent' in w2]
+
+
+def test_the_dry_run_on_a_radar_channel_promises_nothing_about_the_air():
+    w = fake.synthetic_channels()
+    w['ifaces']['wlan0'].update(freq=5260, width=0, center_freq1=5260)
+    c, _ = caller(w)
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE]}, dry_run=True)
+    assert not [x for x in env['warnings'] if 'radar' in x]

@@ -65,6 +65,9 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.with_live_gauges(F.world())),
             ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
             ('iface.set_channel', {'ifname': 'wlan0', 'freq': 2437}, F.world()),
+            ('monitor.inject', {'ifname': 'wlan0', 'frames': ['40003c00ffffffffffff02000000000102000000000100000000']}, F.world()),
+            ('monitor.exchange', {'ifname': 'wlan0', 'frames': ['40003c00ffffffffffff02000000000102000000000100000000'],
+                                  'window_ms': 10}, F.world()),
             ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
             ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
             ('iface.del', {'ifname': 'mon9'}, F.world()),
@@ -77,8 +80,8 @@ def test_every_write_op_declares_and_keeps_the_shape_of_previous():
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
     seen = set()
     for op, args, w in runs:
-        env = ops.Caller(M, ops.REGISTRY, F.FakeTransport(w)).call(op, args,
-                                                                     allow=['disruptive', 'persistent', 'transmit'])
+        env = ops.Caller(M, ops.REGISTRY, F.FakeTransport(w)).call(
+            op, args, allow=['disruptive', 'persistent', 'transmit'])
         assert env['ok'] is True, (op, env)
         errs = _schema.validate(env['previous'], M.methods[op]['x-previous'], M.schemas)
         assert errs == [], (op, env['previous'], errs)
@@ -141,36 +144,47 @@ READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('man
 
 def test_every_call_an_op_makes_is_one_its_x_transport_declares():
     import fake as F
-    runs = [(op, args, F.world()) for op, args in READS] + [
-        ('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 100}, F.world())] + [
-        ('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
-        ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
-        ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),
-        ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
-        ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
-        # the branch where the vif exists already (its answer reads the gauges over ethtool)
-        ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world(with_vif=True)),
-        ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
-        ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
-         F.world(base_mbm=F.MODELED_BASE_MBM)),
-        ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
-        ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
-        ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
-        ('reg.set', {'alpha2': 'DE'}, F.world()),
-        ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
-    assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
-    for op, args, w in runs:
-        t = F.FakeTransport(w)
-        assert ops.Caller(M, ops.REGISTRY, t).call(op, args,
-                                                   allow=['disruptive', 'persistent', 'transmit'])['ok'] is True, op
-        decl = M.methods[op]['x-transport']
-        kinds = set(d['kind'] for d in decl)
-        # a multicast subscription is no command: an entry's requests name it
-        cmds = set(d['cmd'] for d in decl if d.get('cmd')) | set(
-            g for d in decl for r in d.get('requests', []) for g in ('scan multicast group',) if g in r)
-        for kind, detail in t.calls:
-            if detail in CALL_PATH:
-                continue  # read by the call path for every op (x-envelope says so), not by the op
-            assert kind in kinds, (op, kind, detail, kinds)
-            if kind == 'nl80211':
-                assert detail in cmds, (op, detail, cmds)
+    import os
+    import tempfile
+    # monitor.capture writes its file for real (the fake runs the engine over a ring nothing is heard on), so it
+    # needs a directory of its own, outside the checkout
+    with tempfile.TemporaryDirectory(prefix='rtl8814au-envelope-') as capdir:
+        runs = [(op, args, F.world()) for op, args in READS] + [
+            ('monitor.sample', {'ifname': 'wlan0', 'wait_ms': 100}, F.world()),
+            ('monitor.inject',
+             {'ifname': 'wlan0', 'frames': ['40003c00ffffffffffff02000000000102000000000100000000']}, F.world()),
+            ('monitor.capture', {'ifname': 'wlan0', 'path': os.path.join(capdir, 'cap.pcapng'),
+                                 'duration_ms': 100}, F.world()),
+            ('monitor.exchange', {'ifname': 'wlan0', 'frames': ['40003c00ffffffffffff02000000000102000000000100000000'],
+                                  'window_ms': 10}, F.world())] + [
+            ('link.set_state', {'ifname': 'wlan0', 'up': False}, F.world()),
+            ('iface.set_type', {'ifname': 'wlan0', 'iftype': 'monitor'}, F.world(iftype='station')),
+            ('iface.set_monitor_flags', {'ifname': 'wlan0', 'flags': []}, F.world()),
+            ('iface.set_channel', {'ifname': 'wlan0', 'freq': 5180, 'width': 80}, F.world()),
+            ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world()),
+            # the branch where the vif exists already (its answer reads the gauges over ethtool)
+            ('iface.add_monitor', {'adapter': 'phy0', 'name': 'mon0'}, F.world(with_vif=True)),
+            ('iface.del', {'ifname': 'mon0'}, F.world(with_vif=True)),
+            ('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500},
+             F.world(base_mbm=F.MODELED_BASE_MBM)),
+            ('iface.set_power_save', {'ifname': 'wlan0', 'enabled': False}, F.world(iftype='station')),
+            ('iface.set_mac', {'ifname': 'wlan0', 'mac': '02:00:00:00:10:01'}, F.with_link_down(F.world(), 'wlan0')),
+            ('scan.run', {'ifname': 'wlan0'}, F.world(iftype='station')),
+            ('reg.set', {'alpha2': 'DE'}, F.world()),
+            ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world())]
+        assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
+        for op, args, w in runs:
+            t = F.FakeTransport(w)
+            assert ops.Caller(M, ops.REGISTRY, t).call(
+                op, args, allow=['disruptive', 'persistent', 'transmit'])['ok'] is True, op
+            decl = M.methods[op]['x-transport']
+            kinds = set(d['kind'] for d in decl)
+            # a multicast subscription is no command: an entry's requests name it
+            cmds = set(d['cmd'] for d in decl if d.get('cmd')) | set(
+                g for d in decl for r in d.get('requests', []) for g in ('scan multicast group',) if g in r)
+            for kind, detail in t.calls:
+                if detail in CALL_PATH:
+                    continue  # read by the call path for every op (x-envelope says so), not by the op
+                assert kind in kinds, (op, kind, detail, kinds)
+                if kind == 'nl80211':
+                    assert detail in cmds, (op, detail, cmds)

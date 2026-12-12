@@ -1,13 +1,21 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """monitor.profile: what this build declares about monitor mode (the capture engine, rtl8814au._capture, owns the
-ring and the radiotap reader); monitor.sample: the engine's sample(), reached through the transport's packet socket
-(Transport.sample), so a test transport answers it like the other kernel calls."""
+ring and the radiotap reader); monitor.sample: the engine's sample(), reached through the transport's packet
+socket (Transport.sample), so a test transport answers it like the other kernel calls; monitor.capture: the
+engine's capture(), the same way (Transport.capture), writing a new pcap or pcapng file that names the module
+that captured; monitor.exchange: the transport's stream() (Transport.stream) open before the send, so the
+radio's own echo and whatever answers the sent frames are heard on the same interface."""
 import time
 
 from . import _capture
+from . import _exchange
+from . import _inject
+from . import pcap as _pcap
+from .errors import Rtl8814auError
+from .op_iface import _width
 from .op_write import _gauges
-from .ops import op
+from .ops import Result, op
 
 def _flag_names(m):
     """nl80211's monitor flags (the vendored nl80211_mntr_flags), as the catalog's MonitorFlag writes them."""
@@ -86,3 +94,212 @@ def monitor_sample(ctx, ifname, max_frames=16, wait_ms=2000, payload=False):
         ctx.warnings.append('wait_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a larger '
                             'timeout_ms to wait longer' % (wait_ms, left_ms))
     return ctx.transport.sample(ifname, max_frames, min(wait_ms, left_ms), payload=payload).to_json()
+
+
+def _module_identity(ctx):
+    """The info a pcapng interface block carries about the module that captured: the identity driver.identity
+    reads (rtw_api, srcversion); a module that reports neither names nothing in the file, which is said."""
+    mod = ctx.live.module()
+    named = dict((key, mod[key]) for key in ('rtw_api', 'srcversion') if isinstance(mod.get(key), str))
+    if not named:
+        ctx.warnings.append('the module reports no rtw_api and no srcversion: the capture file names no module')
+    return named
+
+
+@op('monitor.capture')
+def monitor_capture(ctx, ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_frames=None,
+                    max_bytes=None):
+    ctx.live.iface(ifname)
+    # the call's timeout_ms bounds the whole op: the capture runs no longer than the time the call has left.
+    # Without duration_ms the other bounds could outlast the call, so the time left bounds the capture too
+    left_ms = max(1, int((ctx.deadline - time.monotonic()) * 1000))
+    if duration_ms is None:
+        ctx.warnings.append('no duration_ms given: the capture is bounded to %d ms, the time left of the call\'s '
+                            'timeout_ms; max_frames and max_bytes still end it sooner; give a larger timeout_ms '
+                            'to capture longer' % left_ms)
+        duration_ms = left_ms
+    elif duration_ms > left_ms:
+        ctx.warnings.append('duration_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a '
+                            'larger timeout_ms to capture longer' % (duration_ms, left_ms))
+        duration_ms = left_ms
+    return ctx.transport.capture(ifname, path, format, snaplen, duration_ms, max_frames, max_bytes,
+                                 _module_identity(ctx)).to_json()
+
+
+def _pcap_frames(ctx, path):
+    """The 802.11 frames of the capture file at PATH, for injection: a radiotap file (link type 127) has its
+    header stepped over and its FCS removed where the flags announce one, a plain 802.11 file (105) gives its
+    frames as stored. Anything else the file is, the op refuses it naming what it holds."""
+    got = _pcap.read(path, 'keep')     # not a capture file, or unreadable: CaptureError (invalid_argument, permission)
+    if got.ended == 'file_truncated':
+        raise Rtl8814auError('invalid_argument', 'cannot inject a truncated capture file: it ends inside a record '
+                             'after %d frames; nothing was sent' % len(got.frames))
+    if got.linktype not in (_pcap.LINKTYPE_80211, _pcap.LINKTYPE_RADIOTAP):
+        raise Rtl8814auError('invalid_argument', 'the file has link type %d: monitor.inject reads a capture file '
+                             'of link type 127 (radiotap) or 105 (802.11)' % got.linktype)
+    out = [_inject.strip_radiotap(f.data) if got.linktype == _pcap.LINKTYPE_RADIOTAP else bytes(f.data)
+           for f in got.frames]
+    for n, f in enumerate(out, 1):
+        if len(f) < _inject.MIN_FRAME_LEN:
+            raise Rtl8814auError('invalid_argument', 'frame %d of the file is %d bytes: the shortest frame that '
+                                 'can be sent is an ACK of %d' % (n, len(f), _inject.MIN_FRAME_LEN))
+    if not out:
+        raise Rtl8814auError('invalid_argument', 'the file holds no frames: there is nothing to send')
+    return out
+
+
+def _width_mhz(ctx, raw, ifname, what='monitor.inject'):
+    """The channel width a monitor interface is tuned to, in MHz: the width word of its GET_INTERFACE, where it
+    names a plain width; 20 where the interface says merely no HT; wrong_state for a shape (80+80) the rate
+    bounds of the sending op cannot be read from."""
+    if raw is None:
+        return 20
+    w = _width(ctx, raw, 'width of %s' % ifname)
+    if isinstance(w, int):
+        return w
+    if w == '20_noht':
+        return 20
+    raise Rtl8814auError('wrong_state', '%s is tuned to a %s channel, and %s cannot bound a rate to '
+                         'one; nothing was sent' % (ifname, w, what),
+                         hint='tune a plain width first with iface.set_channel {"ifname": "%s", ...}' % ifname)
+
+
+def _band_of(ctx, wiphy, freq):
+    """(band key, the flags of that frequency) from the adapter's own channel table; the band of a frequency no
+    band lists falls back to the frequency itself (below 3 GHz is the 2.4 GHz band) with no flags."""
+    for key, band in sorted(ctx.live.channels(wiphy).items()):
+        if freq in band['freqs']:
+            return key, set(band['freqs'][freq]['flags'])
+    return ('2ghz' if freq < 3000 else '5ghz'), set()
+
+
+def _tx_plan(ctx, what, ifname, frames, pcap, tx):
+    """Everything monitor.inject and monitor.exchange share before a byte goes out: the channel the interface
+    is tuned to and its flags, the checked rate vector, the radiotap TX header, the whole buffers and their
+    802.11 payload. Every refusal names op WHAT and sends nothing."""
+    i = ctx.live.iface(ifname)
+    if (frames is None) == (pcap is None):
+        raise Rtl8814auError('invalid_argument', '%s takes exactly one of frames and pcap and got '
+                             '%s; nothing was sent' % (what, 'both' if frames is not None else 'neither'))
+    dot11 = _inject.parse_frames(frames) if frames is not None else _pcap_frames(ctx, pcap)
+    a = i['attrs']
+    freq = a.get('NL80211_ATTR_WIPHY_FREQ')
+    if freq is None:
+        raise Rtl8814auError('wrong_state', '%s has no channel tuned and %s sends on the channel the '
+                             'interface is tuned to; nothing was sent' % (ifname, what),
+                             hint='tune it first with iface.set_channel {"ifname": "%s", "freq": <MHz>, "width": '
+                                  '<MHz>}' % ifname)
+    band, flags = _band_of(ctx, i['wiphy'], freq)
+    ntx = _inject.check_tx(tx if tx is not None else {}, band, _width_mhz(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'),
+                                                                          ifname, what))
+    header = _inject.build_tx_header(ntx)
+    return freq, flags, ntx, header, [header + f for f in dot11], dot11
+
+
+@op('monitor.inject')
+def monitor_inject(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, tx=None):
+    freq, flags, ntx, header, buffers, dot11 = _tx_plan(ctx, 'monitor.inject', ifname, frames, pcap, tx)
+    request = {'msg': 'inject', 'ifname': ifname, 'radiotap_hex': header.hex(), 'frame_hex': dot11[0].hex(),
+               'tx': ntx, 'count': count, 'interval_ms': interval_ms, 'frames': len(dot11)}
+    res = ctx.write('packet', request,
+                    lambda: ctx.transport.inject(ifname, buffers, count, interval_ms, ctx.deadline))
+    if ctx.dry_run:
+        return Result(None, changed=True, previous=None)   # a full plan of frames, had it run
+    total = count * len(buffers)
+    if res['stopped_at_deadline']:
+        ctx.warnings.append('stopped at timeout_ms: %d of %d frames sent' % (res['sent'], total))
+    if flags & {'radar', 'no_ir'}:
+        ctx.warnings.append('%d MHz is a radar or no-IR channel here: the frames were sent; radar detection and '
+                            'the rules of the place are the operator\'s' % freq)
+    pps = None if res['elapsed_ns'] == 0 else round(res['sent'] * 1e9 / res['elapsed_ns'], 1)
+    return Result(dict(res, pps=pps), changed=res['sent'] > 0, previous=None)
+
+
+def _send_time(t0_ns, interval_ns, sent, ts_ns):
+    """The host's estimated time of the send an answer is timed from: send k of the plan begins at
+    T0_NS + INTERVAL_NS * k by the loop's own pacing rule, and the answer is timed from the latest of those
+    at or before its receive stamp TS_NS (the first send when the stamp precedes them all)."""
+    if interval_ns <= 0 or sent <= 1 or ts_ns <= t0_ns:
+        return t0_ns
+    return t0_ns + min((ts_ns - t0_ns) // interval_ns, sent - 1) * interval_ns
+
+
+@op('monitor.exchange')
+def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, tx=None, window_ms=200,
+                     match=None, max_answers=64):
+    freq, flags, ntx, header, buffers, dot11 = _tx_plan(ctx, 'monitor.exchange', ifname, frames, pcap, tx)
+    rule = _exchange.check_rule({} if match is None else match)
+    request = {'msg': 'inject', 'ifname': ifname, 'radiotap_hex': header.hex(), 'frame_hex': dot11[0].hex(),
+               'tx': ntx, 'count': count, 'interval_ms': interval_ms, 'frames': len(dot11),
+               'window_ms': window_ms, 'match': rule, 'max_answers': max_answers}
+    # the ears open before the mouth: a capture socket hears only what arrives after it exists, and the echo
+    # of a fast frame can arrive before the send call has even returned.
+    cap = None if ctx.dry_run else ctx.transport.stream(ifname, store='full')
+    listen_mono = time.monotonic()
+    listen_epoch = time.time_ns()
+    res = ctx.write('packet', request,
+                    lambda: ctx.transport.inject(ifname, buffers, count, interval_ms, ctx.deadline))
+    if ctx.dry_run:
+        return Result(None, changed=True, previous=None)   # a full plan of frames, had it run
+    answers, self_count, self_first, overflow, down = [], 0, None, 0, False
+    try:
+        # The kernel's receive stamp and this host's send clock are two clocks; what is comparable is the
+        # monotonic span between opening the capture and each send. Send k begins at LISTEN_EPOCH +
+        # INTERVAL_MS * k by the sending loop's own pacing rule (its lower bound, the kernel being ready, is
+        # what the host clock shows once send k returns), so the estimate is honest and says so in the
+        # schema: the window opens at the first send and closes WINDOW_MS after the last one.
+        t0_epoch = listen_epoch
+        interval_ns = interval_ms * 1000000
+        last_send = t0_epoch + (res['sent'] - 1) * interval_ns if res['sent'] else t0_epoch
+        window_end = last_send + window_ms * 1000000
+        sent_set = set(dot11)
+        while True:
+            left_ms = min((window_end - time.time_ns()) // 1000000,
+                          int((ctx.deadline - time.monotonic()) * 1000))
+            if left_ms <= 0:
+                break
+            for frame in cap.frames(timeout_ms=left_ms):
+                payload = frame.dot11[:-frame.fcs_len] if frame.fcs_len else frame.dot11
+                if payload in sent_set:                     # ourselves: the echo is nobody's answer
+                    if t0_epoch <= frame.ts_ns <= window_end:
+                        self_count += 1
+                        if self_first is None:
+                            self_first = frame.ts_ns
+                elif t0_epoch <= frame.ts_ns <= window_end and _exchange.match(rule, payload, dot11[0]):
+                    if len(answers) < max_answers:
+                        answers.append({'ts_ns': frame.ts_ns,
+                                        'delta_ns': frame.ts_ns - _send_time(t0_epoch, interval_ns, res['sent'],
+                                                                             frame.ts_ns),
+                                        'frame': frame.to_json(payload=True)})
+                    else:
+                        overflow += 1
+                if frame.ts_ns > window_end:
+                    break            # the kernel hands frames in time order: the window has passed
+            if cap.ended == 'iface_down':
+                down = True
+                break
+            if cap.ended != 'timeout':
+                break                # max_frames cannot end this read (no frame cap); interrupted ends it too
+        stopped = not down and time.time_ns() < window_end     # the call's deadline got there first
+    finally:
+        cap.close()
+    if res['stopped_at_deadline']:
+        ctx.warnings.append('stopped at timeout_ms: %d of %d frames sent'
+                            % (res['sent'], count * len(buffers)))
+    if flags & {'radar', 'no_ir'}:
+        ctx.warnings.append('%d MHz is a radar or no-IR channel here: the frames were sent; radar detection and '
+                            'the rules of the place are the operator\'s' % freq)
+    if down:
+        ctx.warnings.append('the interface went down during the window: %d answers so far' % len(answers))
+    if stopped:
+        ctx.warnings.append('window_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a '
+                            'larger timeout_ms to listen longer'
+                            % (window_ms, max(0, int((time.monotonic() - listen_mono) * 1000))))
+    if overflow:
+        ctx.warnings.append('the rule matched %d more frames after max_answers %d: the window went on without '
+                            'them' % (overflow, max_answers))
+    return Result({'sent': res['sent'], 'errors': res['errors'], 'first_errno': res['first_errno'],
+                   'answers': answers,
+                   'self_rx': {'heard': self_count > 0, 'count': self_count, 'first_ts_ns': self_first},
+                   'window_ms': window_ms, 'stopped_at_deadline': stopped},
+                  changed=res['sent'] > 0, previous=None)

@@ -16,6 +16,7 @@ Parent skill: rtl8814au
 - [error-codes.md](error-codes.md): Every `error.code` the SDK returns, what it means, what to do about it, and whether a retry can succeed.
 - [examples-first-calls.md](examples-first-calls.md): The discovery calls of a session as ops and args, then on the CLI, with Python objects, and with envelopes.
 - [examples-monitor.md](examples-monitor.md): Putting an interface in monitor mode, choosing a channel from the adapter, sampling frames, and undoing it.
+- [examples-radio.md](examples-radio.md): Five radio recipes on a monitor interface: replay a capture, probe and hear the answers, survey the band, log signal per frame, and listen where the domain in force says don't.
 - [idempotency.md](idempotency.md): Why repeating a write is safe, what `changed` and `previous` say, and what a dry run checks and returns.
 - [limits.md](limits.md): What the SDK does not do in this release, and what to use instead.
 - [monitor-flags.md](monitor-flags.md): Which monitor flags a build honors, accepts and ignores, refuses or cannot tell, and the fcsfail rules.
@@ -44,6 +45,8 @@ Parent skill: rtl8814au
 - [op-link.md](op-link.md): The ops of the `link` namespace: `link.set_state`.
 - [op-manifest.md](op-manifest.md): The ops of the `manifest` namespace: `manifest.get`.
 - [op-monitor.capture.md](op-monitor.capture.md): Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.
+- [op-monitor.exchange.md](op-monitor.exchange.md): Send frames out of a monitor interface and collect what answers them: the capture of the same interface is open before the send, and every frame the match rule takes within the window after the last send comes back with its kernel receive time and its delta from the send, with whether the radio heard its own frames come back.
+- [op-monitor.inject.md](op-monitor.inject.md): Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted.
 - [op-monitor.profile.md](op-monitor.profile.md): The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.
 - [op-monitor.sample.md](op-monitor.sample.md): Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.
 - [op-ops.md](op-ops.md): The ops of the `ops` namespace: `ops.list`.
@@ -61,6 +64,7 @@ Parent skill: rtl8814au
 - [schema-AdapterList.md](schema-AdapterList.md): The `AdapterList` schema of the catalog.
 - [schema-AdapterRef.md](schema-AdapterRef.md): A wiphy name (phy0) or the name of any interface on the adapter.
 - [schema-Alpha2.md](schema-Alpha2.md): An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain.
+- [schema-Answer.md](schema-Answer.md): One received frame the exchange took as an answer.
 - [schema-ApiVersions.md](schema-ApiVersions.md): The `ApiVersions` schema of the catalog.
 - [schema-Bss.md](schema-Bss.md): one entry of the GET_SCAN dump; every field but probe_response_seen is null when the kernel did not put it, never 0. ies are the elements of the last beacon or probe response, beacon_ies those of the last beacon; hex strings
 - [schema-BssStatus.md](schema-BssStatus.md): nl80211's BSS status: this interface is authenticated with, associated with, or joined to the BSS
@@ -81,6 +85,7 @@ Parent skill: rtl8814au
 - [schema-Element.md](schema-Element.md): one information element of ies: its id, the length its header declares (null for a stray last byte), the bytes there (len, hex); len < declared_len when the bytes end first
 - [schema-Envelope.md](schema-Envelope.md): what every call returns (call(), the CLI, a tool call): ok with the result, or an error; nothing else
 - [schema-ErrorEnvelope.md](schema-ErrorEnvelope.md): The `ErrorEnvelope` schema of the catalog.
+- [schema-Exchange.md](schema-Exchange.md): What one monitor.exchange call sent and heard. The frames heard are stamped by the kernel's clock for the instant it took them; the sends are timed by this host's clock at the moment the send call began plus the pacing plan (send k begins interval_ms*k after the first, the loop's own rule). These are two clocks, not corrected for drift between them: delta_ns is the honest as-measured difference, sound for a self-echo or an exchange of tens of milliseconds, not a sub-microsecond claim about the air. The window opens at the first send and closes window_ms after the last estimated one; stopped_at_deadline says the call's timeout_ms closed it first. A frame received inside the window whose bytes are one of the frames that was sent (the FCS the hardware appends not counted) is the interface hearing itself: counted in self_rx, never an answer. Whether a radio hears its own transmission at all is a property of the radio; it is reported, never assumed. An injected frame goes out behind the same channel access as every other frame, so nothing here is timed at SIFS.
 - [schema-FcsfailActive.md](schema-FcsfailActive.md): whether the adapter's interface and its monitor vif receive FCS-error frames now, from the module's gauges mon_fcsfail_if and mon_fcsfail_vif (nl80211 never reports monitor flags back); unknown when the module has no such gauges
 - [schema-FlagVerdict.md](schema-FlagVerdict.md): The `FlagVerdict` schema of the catalog.
 - [schema-Frame.md](schema-Frame.md): One received frame. len = bytes on the interface (radiotap + 802.11, FCS included when rtap.fcs_included); cap_len = bytes stored (cap_len < len: cut on purpose, e.g. payload=false keeps the radiotap header only). rtap is null when the header does not parse, and rtap_error says why; such a frame is still returned. rtap_raw, dot11 (hex) and fcs_len only with payload=true.
@@ -94,6 +99,7 @@ Parent skill: rtl8814au
 - [schema-Ifname.md](schema-Ifname.md): The `Ifname` schema of the catalog.
 - [schema-Iftype.md](schema-Iftype.md): nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time)
 - [schema-IftypeResult.md](schema-IftypeResult.md): Iftype as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
+- [schema-Injection.md](schema-Injection.md): What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver drops after accepting it (a rate it cannot send on the band, width or chain count in force) shows in the interface's netdev statistics (/sys/class/net/IF/statistics/tx_dropped), not in sent. A frame the kernel itself refused (a transmit pool that stayed full through the transport's own waits, or any other send error) is counted in errors and the loop went on to the next frame. Injection uses the regulatory domain in force. An injected ACK or other control frame goes out behind the same channel access as every other frame, so it is NOT sent at SIFS (fine for a tool that runs its own exchange, useless as an acknowledgment to a live AP). path names which transmit path the call used and qdisc_bypass whether the sending socket bypassed the qdisc.
 - [schema-LinkState.md](schema-LinkState.md): The `LinkState` schema of the catalog.
 - [schema-MacAddress.md](schema-MacAddress.md): The `MacAddress` schema of the catalog.
 - [schema-Match.md](schema-Match.md): how the loaded module's rtw_api matches this SDK's manifest
@@ -120,6 +126,7 @@ Parent skill: rtl8814au
 - [schema-Sample.md](schema-Sample.md): The `Sample` schema of the catalog.
 - [schema-ScanResults.md](schema-ScanResults.md): The `ScanResults` schema of the catalog.
 - [schema-ScanRun.md](schema-ScanRun.md): The `ScanRun` schema of the catalog.
+- [schema-SelfRx.md](schema-SelfRx.md): Whether the radio heard the frames this call sent: frames received inside the window whose bytes are one of the frames sent (the FCS the hardware appends not counted).
 - [schema-Station.md](schema-Station.md): one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0
 - [schema-Stations.md](schema-Stations.md): The `Stations` schema of the catalog.
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.

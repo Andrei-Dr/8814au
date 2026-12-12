@@ -18,8 +18,16 @@ def sample(name, schema):
     s = export.inline(schema, M.schemas)
     if 'enum' in s:
         return s['enum'][0]
+    if name == 'path':
+        return '/var/tmp/capture.pcapng'  # a capture file path: the file itself is never reached (refusal first)
     return {'boolean': False, 'integer': 2437 if name == 'freq' else s.get('minimum', 1), 'array': [],
             'string': '02:00:00:00:10:01' if name == 'mac' else 'x'}[s['type']]
+
+
+def extra_args(m):
+    """Required parameters are not always enough to reach the interface lookup: monitor.capture must carry a
+    bound too (x-params-any-of is checked before the interface is named)."""
+    return {'duration_ms': 1} if m['name'] == 'monitor.capture' else {}
 
 
 def methods_taking(param):
@@ -29,6 +37,7 @@ def methods_taking(param):
 
 def args_for(m, **given):
     args = dict((p['name'], sample(p['name'], p['schema'])) for p in m['params'] if p.get('required'))
+    args.update(extra_args(m))
     args.update(given)
     return args
 

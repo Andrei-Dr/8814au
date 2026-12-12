@@ -102,14 +102,14 @@ def default_call():
     return rtl8814au.call
 
 
-ALLOW = ('disruptive',)
+ALLOW = ('disruptive', 'transmit')
 
 
 def allowing(call):
     """The cases' call: running the conformance suite is the consent to the disruptive ops it exercises (link
-    down and up, type and address changes, vif deletion; each one put back). Nothing in it persists, and its one
-    transmit op runs a passive scan that allows transmit itself, so only that class is allowed; a case can still
-    pass allow=() to check the refusal."""
+    down and up, type and address changes, vif deletion; each one put back) and to the ops that transmit
+    (monitor.inject sends frames out, and its case reads the interface's own counters back; the scan.run case runs
+    a passive scan). Nothing persists. A case can still pass allow=() to check the refusal."""
     def wrapped(op, args=None, **kw):
         kw.setdefault('allow', ALLOW)
         return call(op, args, **kw)
