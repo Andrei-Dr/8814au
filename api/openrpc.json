@@ -1509,7 +1509,7 @@
                                                     "description": "the global domain read back is the one asked for"},
                                        "global": {"$ref": "#/components/schemas/RegDomain"},
                                        "adapters": {"type": "array", "items": {"$ref": "#/components/schemas/RegAdapter"}}}},
-      "ParamName": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"},
+      "ParamName": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"},
       "ParamSet": {"type": "object", "additionalProperties": false, "required": ["name", "value", "requested"],
                    "properties": {"name": {"type": "string"},
                                   "value": {"type": ["string", "null"], "description": "the value read back from the module after the write, as params.read shows it; null when the read-back failed (a warning says why)"},

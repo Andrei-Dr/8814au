@@ -6603,7 +6603,7 @@ Refused, nothing sent; the error envelope (abridged):
 
 ```json
 {
-  "pattern": "^[a-z][a-z0-9_]{0,63}$",
+  "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$",
   "type": "string"
 }
 ```

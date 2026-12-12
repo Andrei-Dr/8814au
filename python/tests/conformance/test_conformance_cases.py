@@ -235,6 +235,17 @@ class Cases(unittest.TestCase):
         self.assertEqual(row['verdict'], 'skip')
         self.assertIn('0 link events', row['detail'])
 
+
+    def test_set_mac_on_a_vif_that_has_the_all_zero_address(self):
+        """A vif the driver never gave an address reads 00:00:00:00:00:00, which the op refuses: the case's cleanup
+        must not try to put that back (it read the address live; the op takes no all-zero one)."""
+        mod, = [m for m in runner.discover() if m.OP == 'iface.set_mac']
+        w = build_world(with_vif=True)
+        w['ifaces']['mon0']['mac'] = '00:00:00:00:00:00'
+        rc, rows, err, _ = run_cases(mod, w)
+        row, = [r for r in rows if r['case'] == 'a_down_vif_takes_an_address_and_gives_it_back']
+        self.assertEqual((row['verdict'], row['detail']), ('pass', row['detail']), err)
+
     def test_a_live_parameter_the_manifest_does_not_know_fails(self):
         mod = [m for m in runner.discover() if m.OP == 'manifest.get'][0]
         _, rows, _, _ = run_cases(mod, build_world(unknown_param=True, rtw_api=None))

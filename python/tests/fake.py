@@ -844,7 +844,7 @@ class FakeTransport(Transport):
         i = self.w['ifaces'].get(ifname)
         if i is None:
             return None
-        return {'ifindex': i['ifindex'], 'up': i['up']}
+        return {'ifindex': i['ifindex'], 'up': i['up'], 'mtu': i.get('mtu', 1500)}
 
     def set_link(self, ifindex, up):
         self.calls.append(('rtnetlink', 'RTM_NEWLINK'))

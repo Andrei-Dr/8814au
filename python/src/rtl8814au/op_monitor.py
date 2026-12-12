@@ -193,7 +193,21 @@ def _tx_plan(ctx, what, ifname, frames, pcap, tx):
     ntx = _inject.check_tx(tx if tx is not None else {}, band, _width_mhz(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'),
                                                                           ifname, what))
     header = _inject.build_tx_header(ntx)
-    return freq, flags, ntx, header, [header + f for f in dot11], dot11
+    buffers = [header + f for f in dot11]
+    _check_mtu(ctx, what, ifname, max(len(b) for b in buffers))
+    return freq, flags, ntx, header, buffers, dot11
+
+
+def _check_mtu(ctx, what, ifname, longest):
+    """The kernel refuses a packet socket's send of more than the device's MTU (EMSGSIZE; the ring path fails
+    the whole slot with EINVAL), however the plan was made: refuse it here, with the MTU read live."""
+    mtu = (ctx.transport.link(ifname) or {}).get('mtu')
+    if mtu is not None and longest > mtu:
+        raise Rtl8814auError('invalid_argument', 'the longest buffer of the plan (the radiotap header and the frame) '
+                             'is %d bytes and %s has MTU %d, which the kernel refuses to send more than; nothing '
+                             'was sent' % (longest, ifname, mtu),
+                             hint='raise it with `ip link set %s mtu %d` (as root), or send shorter frames'
+                             % (ifname, longest))
 
 
 @op('monitor.inject')

@@ -310,3 +310,15 @@ def test_a_read_back_that_fails_after_the_write_keeps_previous(monkeypatch):
     assert env['previous'] == {'value': '0'} and env['changed'] is None
     assert env['result']['value'] is None and env['result']['requested'] == '250'
     assert any('could not be read back' in x for x in env['warnings'])
+
+
+def test_the_name_schema_takes_every_name_the_manifest_lists_and_nothing_a_path_could_use():
+    """Real module parameters have uppercase letters (rtw_FileMaskEfuse, rtw_RFE_type): the schema is the
+    manifest's own list's, not a lowercase guess."""
+    schema = M.schemas['ParamName']
+    names = [p['name'] for p in M.params['params']]
+    assert any(n != n.lower() for n in names)
+    for n in names:
+        assert _schema.validate(n, schema, M.schemas) == [], n
+    for bad in ('', 'a/b', '../rtw_api', 'a b', 'a\x00b', '1abc', '_abc', 'rtw-x', 'x' * 65):
+        assert _schema.validate(bad, schema, M.schemas) != [], repr(bad)

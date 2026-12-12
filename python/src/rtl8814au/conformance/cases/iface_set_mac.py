@@ -26,7 +26,10 @@ def case_a_down_vif_takes_an_address_and_gives_it_back(ctx):
     up = net_iface(ctx, vif)['up']
     # cleanups run last first: the address goes back while the vif is down, then its link state
     ctx.defer(lambda: ctx.ok('link.set_state', {'ifname': vif, 'up': up}))
-    ctx.defer(lambda: ctx.ok(OP, {'ifname': vif, 'mac': before}))
+    if any(int(x, 16) for x in before.split(':')):
+        ctx.defer(lambda: ctx.ok(OP, {'ifname': vif, 'mac': before}))
+    # else the vif never had an address (all zero): the op refuses that one, so it cannot be put back; the case's
+    # own vif is deleted afterwards, and a vif of the adapter's keeps the address the case gave it
     ctx.ok('link.set_state', {'ifname': vif, 'up': False})
     new = _other(before)
     env = ctx.ok(OP, {'ifname': vif, 'mac': new})

@@ -122,6 +122,24 @@ def test_the_armv6_wheel_is_built_for_the_board_and_from_checked_inputs():
     assert wheel.index('RTL8814AU_REQUIRE_C=1') < wheel.index('cp "$wheel" /out/')     # nothing leaves untested
 
 
+def test_the_armv6_build_copies_every_path_the_wheel_forces_in():
+    """hatch fails with "Forced include not found" when the build's copy list misses a force-include source."""
+    with open(os.path.join(ROOT, 'pyproject.toml'), encoding='utf-8') as f:
+        block = f.read().split('[tool.hatch.build.targets.wheel.force-include]', 1)[1].split('\n[', 1)[0]
+    sources = re.findall(r'^"([^"]+)"\s*=', block, re.M)
+    assert sources, 'no force-include sources found'
+    copied = []
+    with open(os.path.join(ROOT, 'python', 'armv6', 'wheel-in.sh'), encoding='utf-8') as f:
+        for line in f:
+            for part in line.split('&&'):
+                m = re.match(r'\s*cp -r (.+) /build/src/\s*$', part)
+                if m:
+                    copied += m.group(1).split()
+    for src in sources:
+        top = src.split('/')[0]
+        assert top in copied, f'wheel-in.sh does not copy {top!r}, which pyproject force-includes as {src!r}'
+
+
 def test_publish_uses_trusted_publishing_only():
     t = text()
     p = jobs(t)['publish']

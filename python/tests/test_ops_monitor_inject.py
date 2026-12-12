@@ -267,3 +267,37 @@ def test_the_description_counts_a_driver_dropped_frame_in_sent_like_every_accept
     assert 'is in sent too' in d, d
     assert 'netdev statistics' in d, d
     assert 'not in sent' not in d, d
+
+
+# ---- a frame longer than the interface MTU ----
+
+def mtu_world(mtu):
+    w = fake.world()
+    w['ifaces']['wlan0']['mtu'] = mtu
+    return w
+
+
+@pytest.mark.parametrize('mtu', [1500, 2304])
+def test_a_buffer_longer_than_the_interface_mtu_is_refused_naming_the_mtu_read_live(mtu):
+    """The kernel answers a packet socket's send of more than the device MTU with EMSGSIZE (the ring path with
+    EINVAL or a refused kick): refuse up front, with the MTU of this interface and the command that raises it."""
+    c, t = caller(mtu_world(mtu))
+    frame = PROBE + 'ab' * (mtu - len(PROBE) // 2 - 7)       # 8 bytes of radiotap + frame = MTU + 1
+    env = inj(c, {'ifname': 'wlan0', 'frames': [frame]})
+    m = fail(env)
+    assert 'MTU %d' % mtu in m and 'nothing was sent' in m, m
+    assert 'ip link set wlan0 mtu %d' % (mtu + 1) in env['error']['hint'], env['error']['hint']
+    assert t.sent == []
+
+
+def test_a_buffer_of_exactly_the_mtu_is_sent():
+    c, _ = caller(mtu_world(1500))
+    frame = PROBE + 'ab' * (1500 - len(PROBE) // 2 - 8)      # 8 bytes of radiotap + frame = MTU
+    assert valid(inj(c, {'ifname': 'wlan0', 'frames': [frame]}))['sent'] == 1
+
+
+def test_the_largest_frame_of_the_plan_decides_and_the_dry_run_refuses_too():
+    c, t = caller(mtu_world(1500))
+    big = PROBE + 'ab' * 1500
+    fail(inj(c, {'ifname': 'wlan0', 'frames': [PROBE, big]}, dry_run=True))
+    assert t.sent == []

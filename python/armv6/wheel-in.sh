@@ -17,7 +17,7 @@ fi
 echo "$(uname -m), QEMU_CPU=${QEMU_CPU:-unset}, $("$PY" -c 'import sys, sysconfig; print("CPython", sys.version.split()[0], sysconfig.get_platform())')"
 # the SDK's part of the repository, and what its tests build their radiotap vectors from
 rm -rf /build/src && mkdir -p /build/src/tools /build/src/include && cd /src
-cp -r pyproject.toml .gitignore api LICENSES python /build/src/
+cp -r pyproject.toml .gitignore api LICENSES python skills /build/src/
 cp -r tools/rx-parser-test /build/src/tools/ && cp include/rtw_rx_radiotap.h /build/src/include/
 cd /build/src
 find . -name '_fast*.so' -delete
