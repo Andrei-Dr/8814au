@@ -868,7 +868,7 @@ class ClientSta(Namespace):
             security: StaSecurity: open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional, set by the SDK (the security setups sta.connect builds a wpa_supplicant network for): one of \"open\", \"wpa2-psk\", \"sae\", \"wpa2-psk+sae\".
             passphrase: The network's passphrase (wpa2-psk and wpa2-psk+sae: 8 to 63 characters; sae: the SAE password); none for open. Passphrase: printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security, string.
             bssid: Join only this BSS. Bssid: a BSS's MAC address, colon hex, string.
-            freq: Scan and join only on this frequency (scan_freq and freq_list). integer.
+            freq: Scan and join only on this frequency (scan_freq and freq_list): a channel the adapter lists and has not disabled (invalid_argument otherwise, nothing sent); a radar or no-IR one warns. integer.
             ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
             dry_run: return the requests it would send (Reply.would_send) and send none.
             allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).
@@ -1161,7 +1161,7 @@ class InterfaceSta(Namespace):
             security: StaSecurity: open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional, set by the SDK (the security setups sta.connect builds a wpa_supplicant network for): one of \"open\", \"wpa2-psk\", \"sae\", \"wpa2-psk+sae\".
             passphrase: The network's passphrase (wpa2-psk and wpa2-psk+sae: 8 to 63 characters; sae: the SAE password); none for open. Passphrase: printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security, string.
             bssid: Join only this BSS. Bssid: a BSS's MAC address, colon hex, string.
-            freq: Scan and join only on this frequency (scan_freq and freq_list). integer.
+            freq: Scan and join only on this frequency (scan_freq and freq_list): a channel the adapter lists and has not disabled (invalid_argument otherwise, nothing sent); a radar or no-IR one warns. integer.
             ctrl_dir: The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME. CtrlDir: An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds, string.
             dry_run: return the requests it would send (Reply.would_send) and send none.
             allow: 'disruptive', or the op refuses with InvalidArgument and sends nothing (a dry run needs none).

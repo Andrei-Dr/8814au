@@ -661,7 +661,7 @@
         {"name": "bssid", "required": false, "schema": {"$ref": "#/components/schemas/Bssid"},
          "description": "Join only this BSS."},
         {"name": "freq", "required": false, "schema": {"type": "integer", "description": "MHz"},
-         "description": "Scan and join only on this frequency (scan_freq and freq_list)."},
+         "description": "Scan and join only on this frequency (scan_freq and freq_list): a channel the adapter lists and has not disabled (invalid_argument otherwise, nothing sent); a radar or no-IR one warns."},
         {"name": "ctrl_dir", "required": false, "schema": {"$ref": "#/components/schemas/CtrlDir", "default": "/run/wpa_supplicant"},
          "description": "The daemon's control directory (its ctrl_interface DIR); the socket is CTRL_DIR/IFNAME."}
       ],
