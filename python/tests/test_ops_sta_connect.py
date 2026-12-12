@@ -45,7 +45,7 @@ def test_a_wpa2_network_is_added_marked_selected_and_connected():
         'COMPLETED', wpamodel.NETWORK, '02:00:00:00:00:a1', True, 'WPA2-PSK')
     assert env['changed'] is True
     assert env['previous'] == {'wpa_state': 'DISCONNECTED', 'ssid': None, 'bssid': None, 'network_id': None,
-                               'ours': False}
+                               'ours': False, 'enabled_networks': []}
     hexssid = wpamodel.NETWORK.encode().hex()
     writes = [c for c in t.ctrl_sent if c.split(' ')[0] in ('ADD_NETWORK', 'SET_NETWORK', 'SELECT_NETWORK',
                                                              'REMOVE_NETWORK')]
@@ -310,3 +310,37 @@ def test_the_codes_a_daemon_socket_answers_say_so_in_their_meaning():
     codes = M.catalog['x-error-codes']
     assert 'control socket' in codes['unavailable']['meaning'], codes['unavailable']
     assert 'control socket' in codes['permission']['meaning'], codes['permission']
+
+
+def _with_own_networks():
+    """A daemon with networks of its own: 0 enabled, 1 disabled by its user, 2 enabled; none the SDK's."""
+    w = fake.world()
+    d = w['daemons'][wpamodel.SUPPLICANT_SOCKET]
+    for ssid, disabled in (('example-open', '0'), ('example-sae', '1'), ('example-full', '0')):
+        d.networks[d._add()].update(ssid=ssid, disabled=disabled)
+    return w
+
+
+def test_previous_names_the_networks_select_network_leaves_disabled():
+    env, t, d = run(psk(), _with_own_networks())
+    assert env['ok'] is True, env
+    assert env['previous']['enabled_networks'] == [0, 2]
+    assert [d.networks[k]['disabled'] for k in (0, 1, 2)] == ['1', '1', '1']
+    assert not [c for c in t.ctrl_sent if c.startswith('ENABLE_NETWORK')]
+    assert _schema.validate(env['previous'], M.methods[OP]['x-previous'], M.schemas) == []
+
+
+def test_previous_names_the_enabled_networks_under_dry_run_and_when_already_connected():
+    env, t, d = run(psk(), _with_own_networks(), dry_run=True)
+    assert env['ok'] is True and env['previous']['enabled_networks'] == [0, 2], env
+    w = _with_own_networks()
+    run(psk(), w)
+    env, t, d = run(psk(), w)
+    assert env['ok'] is True and env['changed'] is False, env
+    # SELECT_NETWORK left the daemon's own networks disabled; the SDK's own network (3) is never listed
+    assert env['previous']['enabled_networks'] == [], env
+
+
+def test_the_description_says_select_network_leaves_the_others_disabled_until_enabled_again():
+    text = M.methods[OP]['description']
+    assert 'previous.enabled_networks' in text and 'ENABLE_NETWORK' in text and 'restart' in text
