@@ -18,6 +18,11 @@ def short_dir():
     return tempfile.mkdtemp(prefix='wpad-', dir='/tmp')
 
 
+# wpa_supplicant/ctrl_iface.h CTRL_IFACE_MAX_LEN: the daemon receives one command into this many bytes
+# plus the NUL, and a longer datagram is dropped unread and unanswered (wpa_supplicant/ctrl_iface_unix.c)
+CMD_MAX = 8192
+
+
 class Daemon(object):
     def __init__(self, handler, ifname='wlan0'):
         self.dir = short_dir()
@@ -39,13 +44,16 @@ class Daemon(object):
         self.sock.settimeout(0.05)
         while not self._stop:
             try:
-                data, addr = self.sock.recvfrom(65536)
+                data, addr = self.sock.recvfrom(CMD_MAX + 1)
             except socket.timeout:
                 continue
             except OSError:
                 return
             cmd = data.decode('utf-8', 'replace')
             self.received.append(cmd)
+            if len(data) > CMD_MAX:
+                continue        # the daemon prints "input truncated" and answers nothing: the command
+                                # never reaches its parser, so neither ATTACH nor the handler runs
             if cmd == 'ATTACH':
                 self.monitors.append(addr)
                 reply = 'OK\n'

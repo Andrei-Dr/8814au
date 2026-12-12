@@ -367,6 +367,23 @@ def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=N
             nid = _send(ctx, conn, 'ADD_NETWORK')
             tag = '<new>' if nid is None else str(nid)
             for command, shown in _network(security, ssid, passphrase, bssid, freq):
+                # the bound of a line is the bound of one whole command: the daemon receives a command
+                # into CTRL_IFACE_MAX_LEN + 1 bytes (wpa_supplicant/ctrl_iface.h, ctrl_iface_unix.c)
+                # and drops a longer datagram unread, answering nothing - the prefix, the id's digits
+                # and p_quote's escaping all count against it, so the passphrase's own length (the
+                # quick bound of _check_args) is not it
+                length = len(('SET_NETWORK %s %s' % (tag, command)).encode('utf-8'))
+                if length > CTRL_IFACE_MAX_LEN:
+                    raise Rtl8814auError('invalid_argument', 'one control command is %d bytes: the daemon '
+                                             'reads %d and drops a longer one without answering, and the '
+                                             '%s line of this attempt would be %d bytes (the passphrase, '
+                                             'not shown, is %d of them)'
+                                             % (CTRL_IFACE_MAX_LEN, CTRL_IFACE_MAX_LEN,
+                                                command.split(' ')[0], length,
+                                                len(passphrase.encode('utf-8'))),
+                                         hint='shorten the passphrase: its quoted form is as long as it '
+                                              'or longer, and the command carries a prefix and the '
+                                              'network\'s id around it')
                 _send(ctx, conn, 'SET_NETWORK %s %s' % (tag, command),
                       None if shown is None else 'SET_NETWORK %s %s' % (tag, shown))
             selected = not ctx.dry_run  # from here on, a failure leaves the daemon's other networks disabled
