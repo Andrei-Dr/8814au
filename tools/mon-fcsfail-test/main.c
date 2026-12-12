@@ -15,8 +15,10 @@
  *   - a frame with a good FCS goes to every monitor interface, flag or not;
  *   - what ethtool -S reports for an interface (mon_fcsfail_if, mon_fcsfail_vif)
  *     is that interface's own flag, 0 or 1, whether or not frames reach it: it
- *     stays 1 while the interface is down and for a vif beside a station or an
- *     AP, where the rule above delivers nothing;
+ *     stays 1 while the interface is down, where nothing is delivered, and for
+ *     a vif beside a station or an AP, where the rule above delivers no frame
+ *     with an FCS error (beside a station the vif receives, but the receive
+ *     filter opened for it never takes one: tools/mon-sniff-test);
  *   - the flag of an interface follows the requests of cfg80211 as it does on
  *     a mac80211 driver: given flags replace the old ones, a request without
  *     flags leaves a monitor interface as it is, an interface that becomes a

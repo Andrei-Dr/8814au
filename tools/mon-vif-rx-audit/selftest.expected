@@ -48,8 +48,14 @@ the vif brought up beside a station says nothing	ioctl_cfg80211.c: rtw_cfg80211_
 the vif brought up says it whatever the interface's mode	ioctl_cfg80211.c: rtw_cfg80211_monitor_if_open() must say that the vif only transmits when the interface is not in monitor mode
 a vif that is down is spoken for	ioctl_cfg80211.c: rtw_cfg80211_mon_vif_primary_mode() must speak for a vif that is up, followed under RCU
 the vif followed without RCU for the notice	ioctl_cfg80211.c: rtw_cfg80211_mon_vif_primary_mode() must speak for a vif that is up, followed under RCU
-the notices are not rate-limited	ioctl_cfg80211.c: rtw_mon_vif_say() must print both lines, rate-limited
-the interface coming back to monitor mode says nothing	ioctl_cfg80211.c: rtw_mon_vif_say() must print both lines, rate-limited
+the notices are not rate-limited	ioctl_cfg80211.c: rtw_mon_vif_say() must print the three lines by rtw_mon_vif_rx_of(), rate-limited
+the interface coming back to monitor mode says nothing	ioctl_cfg80211.c: rtw_mon_vif_say() must print the three lines by rtw_mon_vif_rx_of(), rate-limited
+a vif beside a station is said to transmit only	ioctl_cfg80211.c: rtw_mon_vif_say() must print the three lines by rtw_mon_vif_rx_of(), rate-limited
+a vif beside a station is said to receive every frame	ioctl_cfg80211.c: rtw_mon_vif_say() must print the three lines by rtw_mon_vif_rx_of(), rate-limited
+the notice goes by monitor mode alone: a vif beside an AP is said to receive	ioctl_cfg80211.c: rtw_mon_vif_say() must print the three lines by rtw_mon_vif_rx_of(), rate-limited
+the vif is told only when monitor mode is entered or left: a station that becomes an AP silences it unsaid	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives
+the old mode is read for a station after it was cleared	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives
+the new mode is read for a station after the lock was released	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives
 a request on the vif opens and retypes the interface	ioctl_cfg80211.c: .change_virtual_intf (cfg80211_rtw_change_iface) must test for the monitor vif: it has the vif's case itself
 the vif takes any type	ioctl_cfg80211.c: cfg80211_rtw_change_iface() must answer a request on the monitor vif before it opens or retypes the interface
 a request on the vif is answered after the interface was opened	ioctl_cfg80211.c: cfg80211_rtw_change_iface() must answer a request on the monitor vif before it opens or retypes the interface
@@ -78,9 +84,9 @@ a scan request on the vif is kept in the interface's scan state	ioctl_cfg80211.c
 the frame registrations of the vif become the interface's	ioctl_cfg80211.c: .update_mgmt_frame_registrations (cfg80211_rtw_update_mgmt_frame_register) must test for the monitor vif: it has the vif's case itself
 a request to set the vif's address is answered with success and ignored	ioctl_cfg80211.c: rtw_cfg80211_monitor_if_set_mac_address() must set the address (eth_mac_addr()), not answer 0 for a request it ignored
 the driver sets the EXT_KEY_ID extended feature	the driver sets or tests NL80211_EXT_FEATURE_EXT_KEY_ID: the verdicts of set_default_key and add_key for the vif (rule 14) were read without it
-the interface leaving monitor mode is not told to the vif	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
-the vif is told on every change of the mode	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
-the vif is told under the mlme lock	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
-the old mode read after it was cleared	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
-the new mode read before it is set	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left
+the interface leaving monitor mode is not told to the vif	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives
+the vif is told on every change of the mode	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives
+the vif is told under the mlme lock	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives
+the old mode read after it was cleared	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives
+the new mode read before it is set	rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives
 the netdev is written without an RCU accessor, by a statement that starts with a dereference	pmon_ndev is used without an RCU accessor in 1 place(s)

@@ -46,3 +46,47 @@ need ^_rtw_memcpy\(&\(pmlmeinfo->HT_caps\), pIE->data, ht_len\);$
 need ^pframe = rtw_set_ie\(pframe, EID_HTCapability, ht_len, \(u8 \*\)\(&\(pmlmeinfo->HT_caps\)\), &\(pattrib->pktlen\)\);$
 never EID_HTCapability, pIE->Length
 never _rtw_memcpy\(&\(pmlmeinfo->HT_caps\), pIE->data, sizeof
+
+# A monitor vif beside a station (include/rtw_mon_sniff.h, tested by
+# tools/mon-sniff-test): the receive filter is opened for the vif, and the
+# station's own filter is applied in software. These hold the places that
+# must use the rules, and the order the overlay is put in and taken out in.
+rule beside a monitor vif the station's own filter is applied to a frame ahead of everything that acts on it, and a frame it does not take is the vif's alone
+in core/rtw_recv.c pre_recv_entry
+call sniff = rx_mon_sniff_mode\(primary_padapter, &sniff_flags\); inside if \(!precvframe->u\.hdr\.attrib\.crc_err && !precvframe->u\.hdr\.attrib\.icv_err\)
+guard if \(sniff != RTW_MON_SNIFF_RX_OFF && !rx_mon_sniff_sta_takes\(primary_padapter, precvframe, sniff_flags\)\) \{ => rtw_free_recvframe\(precvframe, &primary_padapter->recvpriv\.free_recv_queue\); => goto exit; before adapter_allow_bmc_data_rx\(|rx_query_phy_status\(precvframe, pphy_status\)|rtw_recv_entry\(
+guard if \(sniff != RTW_MON_SNIFF_RX_DRAIN\) \{ => rx_mon_sniff_copy\(primary_padapter, precvframe\);
+guard if \(sniff == RTW_MON_SNIFF_RX_COPY\) => rx_mon_sniff_copy\(primary_padapter, precvframe\); before rtw_recv_entry\(
+in core/rtw_recv.c rx_mon_sniff_mode
+call return rtw_mon_sniff_rx_mode\(\*flags, draining, MLME_IS_MONITOR\(adapter\) \|\| adapter->registrypriv\.mp_mode != 0\);
+guard if \(rtw_mon_sniff_drained\(jiffies, until\)\) \{ => cmpxchg\(&hal->mon_sniff_drain, until, 0\); => return RTW_MON_SNIFF_RX_OFF;
+
+rule the overlay of a monitor vif says that it is open before the receive filter changes, with the station's filter maps saved before that
+in hal/hal_com.c hal_mon_sniff_open
+order WRITE_ONCE\(hal->mon_sniff_map0, rtw_read16\(adapter, REG_RXFLTMAP0\)\); => WRITE_ONCE\(hal->mon_sniff_map1, rtw_read16\(adapter, REG_RXFLTMAP1\)\); => smp_store_release\(&hal->mon_sniff, flags\);
+guard if \(!\(flags & RTW_MON_SNIFF_OPEN\)\) \{ => smp_store_release\(&hal->mon_sniff, flags\); before rtw_hal_rcr_add\(|rtw_write16\(|hal_rcr_set_chk_bssid\(
+
+rule the overlay of a monitor vif is closed only after the station's filter is back in the MAC and the deadline of the frames on their way is set
+in hal/hal_com.c hal_mon_sniff_close
+guard if \(rtw_is_hw_init_completed\(adapter\)\) \{ => rtw_hal_rcr_clear\(adapter, hal->mon_sniff_rcr_added\); => rtw_write16\(adapter, REG_RXFLTMAP0, hal->mon_sniff_map0\); => rtw_write16\(adapter, REG_RXFLTMAP1, hal->mon_sniff_map1\); => hal_rcr_set_chk_bssid\(adapter, MLME_ACTION_NONE, false\); before smp_store_release\(
+order WRITE_ONCE\(hal->mon_sniff_drain, rtw_mon_sniff_drain_until\(jiffies, HZ / 4\)\); => smp_store_release\(&hal->mon_sniff, \(u8\)\(hal->mon_sniff & ~RTW_MON_SNIFF_OPEN\)\);
+
+rule while the overlay of a monitor vif holds the control frame filter open, a change of the station's filter goes to its saved value, not to the register
+in hal/hal_com.c hal_rxfltmap1_rx_bar
+guard if \(hal->mon_sniff & RTW_MON_SNIFF_OPEN\) \{ => val16 = hal->mon_sniff_map1; => WRITE_ONCE\(hal->mon_sniff_map1, val16\);
+count 1 rtw_write16\(
+count 2 WRITE_ONCE\(hal->mon_sniff_map1, val16\);
+
+rule the overlay of a monitor vif opens the BSSID check on beacons only while no station's timing rests on it, and records the checks the station wants
+in hal/hal_com.c hal_rcr_set_chk_bssid
+guard if \(bcn_open\) => rcr_new &= ~RCR_CBSSID_BCN;
+count 1 bcn_open = rtw_mon_sniff_bcn_open\(MSTATE_STA_LD_NUM\(&mstate\), MSTATE_STA_LG_NUM\(&mstate\), adapter_to_dvobj\(adapter\)->periodic_tsf_update_etime != 0\);
+call WRITE_ONCE\(hal_data->mon_sniff, \(u8\)rtw_mon_sniff_chk\(hal_data->mon_sniff, \(rcr_new & RCR_CBSSID_DATA\) != 0, \(rcr_new & RCR_CBSSID_BCN\) != 0\)\); before if \(rtw_hal_monitor_rx_open\(adapter\)\)
+
+rule the mode of an interface is set with the overlay of a monitor vif out of the MAC, and every request for the receive filter works the overlay out
+in hal/rtl8814a/rtl8814a_hal_init.c hw_var_set_opmode_mon_vif
+order rtw_hal_mon_sniff_close\(Adapter\); => hw_var_set_opmode\(Adapter, variable, val\); => rtw_hal_mon_sniff_update\(Adapter\);
+in hal/rtl8814a/rtl8814a_hal_init.c
+never hw_var_set_opmode\(padapter, variable, pval\);
+in hal/hal_com.c rtw_hal_mon_crc_err_update
+call rtw_hal_mon_sniff_update\(adapter\); before if \(!hal->monitor_iface

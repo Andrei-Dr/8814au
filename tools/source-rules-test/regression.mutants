@@ -461,3 +461,45 @@ perl s/(static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry\([^\n]*\n\{\n)/$1\
 mutant regression 301 (teardown-tx.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry\([^\n]*\n\{\n)/$1\tstruct rf_ctl_t *rfctl = adapter_to_rfctl((_adapter *)rtw_netdev_priv(ndev));\n\n\tif (IS_CH_WAITING(rfctl)) {\n\t\tdev_kfree_skb_any(skb);\n\t\treturn NETDEV_TX_OK;\n\t}\n\n/
+
+# a monitor vif beside a station: its copy of the station's frame is taken
+# after the receive path had the frame (changed it, or freed it)
+mutant regression 302 (rx.rules)
+file core/rtw_recv.c
+perl s/(\tif \(sniff == RTW_MON_SNIFF_RX_COPY\)\n\t\trx_mon_sniff_copy\(primary_padapter, precvframe\);\n)(\tret = rtw_recv_entry\(precvframe\);\n)/$2$1/
+
+# the station's filter is applied to a frame with an FCS error, whose
+# header says nothing
+mutant regression 303 (rx.rules)
+file core/rtw_recv.c
+perl s/\tif \(!precvframe->u\.hdr\.attrib\.crc_err && !precvframe->u\.hdr\.attrib\.icv_err\)\n(\t\tsniff = rx_mon_sniff_mode\()/$1/
+
+# the overlay says closed before the station's filter is back in the MAC:
+# frames it still lets in reach the station's path
+mutant regression 304 (rx.rules)
+file hal/hal_com.c
+perl s/(static void hal_mon_sniff_close\(_adapter \*adapter\)\n.*?\t\treturn;\n\n)(.*?)(\tsmp_store_release\(&hal->mon_sniff, \(u8\)\(hal->mon_sniff & ~RTW_MON_SNIFF_OPEN\)\);\n)/$1$3$2/s
+
+# block ack requests are switched in the register while the overlay holds
+# it open: the close then writes the station's old value over the change
+mutant regression 305 (rx.rules)
+file hal/hal_com.c
+perl s/(\t\tval16 = hal->mon_sniff_map1;\n\t\tval16 = on \? val16 \| BIT\(8\) : val16 & ~BIT\(8\);\n)/$1\t\trtw_write16(adapter, REG_RXFLTMAP1, val16);\n/
+
+# the BSSID check on beacons is opened whenever the overlay is in, under a
+# linked station too
+mutant regression 306 (rx.rules)
+file hal/hal_com.c
+perl s/\t\tif \(bcn_open\)\n(\t\t\trcr_new &= ~RCR_CBSSID_BCN;)/\t\tif (sniff)\n$1/
+
+# the mode is set with the overlay in the MAC again: the switch calls the
+# setter itself
+mutant regression 307 (rx.rules)
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/hw_var_set_opmode_mon_vif\(padapter, variable, pval\);/hw_var_set_opmode(padapter, variable, pval);/
+
+# the station's filter maps are saved again while the overlay holds the
+# registers: what is saved is the overlay's own value
+mutant regression 308 (rx.rules)
+file hal/hal_com.c
+perl s/\tif \(!\(flags & RTW_MON_SNIFF_OPEN\)\) \{\n(\t\t\/\* the station's own filter, saved once)/\t{\n$1/
