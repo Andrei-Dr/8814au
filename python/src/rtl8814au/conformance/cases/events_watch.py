@@ -26,7 +26,7 @@ TRACKED = {'ch_switch', 'ch_switch_started', 'station_new', 'station_del', 'link
 
 def _a_watch(ctx, args):
     """One watch of the adapter's interface; every event delivered is this adapter's, of the kinds asked for,
-    with absent agreeing with the nulls of its data."""
+    with absent agreeing with the nulls of its data and of its old values (the op names those as old.<field>)."""
     ifname = ctx.need_iface()
     wiphy = ctx.result('iface.info', {'ifname': ifname})['wiphy']
     ours = set(i['ifindex'] for i in ctx.result('iface.list', {'adapter': ifname})['interfaces'])
@@ -56,7 +56,8 @@ def _a_watch(ctx, args):
         if e['kind'] == 'iface_new' and e['ifindex'] is not None:
             ours.add(e['ifindex'])  # an interface added while the watch ran is the adapter's from its event on
         ctx.expect(e['ifindex'] is None or e['ifindex'] in ours, 'event of ifindex %r' % e['ifindex'])
-        nulls = sorted(k for k, v in e['data'].items() if v is None)
+        nulls = sorted([k for k, v in e['data'].items() if v is None]
+                       + ['old.' + k for k, v in (e['old'] or {}).items() if v is None])
         ctx.expect(nulls == e['absent'], 'absent %r does not name the null fields %r' % (e['absent'], nulls))
     return env, r
 
