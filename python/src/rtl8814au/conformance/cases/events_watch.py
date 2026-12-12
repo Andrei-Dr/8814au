@@ -13,7 +13,8 @@ import threading
 from ._setup import a_freq, monitor
 
 OP = 'events.watch'
-WATCH_MS = 5000   # the window of the retune case: the settle time, the retune, and the two link down and up
+WATCH_MS = 8000   # the window of the retune case: the settle time, the retune, and the two link down and up
+                  # (a link down and up reloads the firmware, so the case needs room for both flaps)
 SETTLE_S = 0.5    # how long the retune case lets the watch join its groups (it cannot say when it has)
 # each kind and the multicast group that carries it (link: rtnetlink's, on its own socket)
 GROUP = {'connect': 'mlme', 'roam': 'mlme', 'disconnect': 'mlme', 'station_new': 'mlme', 'station_del': 'mlme',
@@ -104,7 +105,8 @@ def case_a_monitor_retune_is_recorded(ctx):
 
     def watch():
         try:
-            box['env'] = ctx.second_call(OP, {'adapter': ifname, 'duration_ms': WATCH_MS})
+            box['env'] = ctx.second_call(OP, {'adapter': ifname, 'duration_ms': WATCH_MS},
+                                         timeout_ms=WATCH_MS + 10000)
         except Exception as e:  # noqa: BLE001 - reported by the case, in its own thread
             box['error'] = e
         finally:
