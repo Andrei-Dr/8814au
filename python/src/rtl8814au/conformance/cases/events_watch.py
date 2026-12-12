@@ -3,10 +3,13 @@
 """events.watch: a bounded watch of the adapter's interface delivers only that adapter's events of the kinds
 asked for, each with the fields the kernel did not send null and named in absent, and ends with its window (or
 at max_events); a kind that does not exist, no kind at all, or the same kind twice is refused before anything
-is opened. Nothing to wait for here: the mlme group is quiet in a lab, so an empty list is a passing answer."""
+is opened. Nothing to wait for here: the groups are quiet in a lab, so an empty list is a passing answer."""
 OP = 'events.watch'
-KINDS = ('connect', 'roam', 'disconnect', 'station_new', 'station_del', 'ch_switch', 'ch_switch_started',
-         'mic_failure')
+# each kind and the multicast group that carries it (link: rtnetlink's, on its own socket)
+GROUP = {'connect': 'mlme', 'roam': 'mlme', 'disconnect': 'mlme', 'station_new': 'mlme', 'station_del': 'mlme',
+         'ch_switch': 'mlme', 'ch_switch_started': 'mlme', 'mic_failure': 'mlme', 'iface_new': 'config',
+         'iface_del': 'config', 'iface_type': 'config', 'reg_change': 'regulatory', 'link': 'RTMGRP_LINK'}
+KINDS = tuple(GROUP)
 
 
 def _a_watch(ctx, args):
@@ -26,12 +29,17 @@ def _a_watch(ctx, args):
                'lost %r with %r overruns' % (r['lost'], r['overruns']))
     if r['lost']:
         ctx.expect(any('lost' in w for w in env['warnings']), 'lost with no warning: %r' % env['warnings'])
-    ctx.expect(r['groups'] == ['mlme'], 'groups %r' % r['groups'])
+    asked = set(GROUP[k] for k in args.get('kinds', KINDS))
+    ctx.expect(r['groups'] == sorted(asked - {'RTMGRP_LINK'}), 'groups %r for %r' % (r['groups'], sorted(asked)))
+    ctx.expect(r['rtnetlink'] == sorted(asked & {'RTMGRP_LINK'}), 'rtnetlink %r for %r'
+               % (r['rtnetlink'], sorted(asked)))
     for e in r['events']:
         ctx.expect(e['kind'] in args.get('kinds', KINDS), 'kind %r was not asked for' % e['kind'])
         ctx.expect(e['emitted_by'] in ('driver', 'kernel'), 'emitted_by %r' % e['emitted_by'])
         ctx.expect(0 <= e['t_ms'] <= r['elapsed_ms'], 't_ms %r past elapsed_ms %r' % (e['t_ms'], r['elapsed_ms']))
         ctx.expect(e['wiphy'] is None or e['wiphy'] == wiphy, 'event of wiphy %r' % e['wiphy'])
+        if e['kind'] == 'iface_new' and e['ifindex'] is not None:
+            ours.add(e['ifindex'])  # an interface added while the watch ran is the adapter's from its event on
         ctx.expect(e['ifindex'] is None or e['ifindex'] in ours, 'event of ifindex %r' % e['ifindex'])
         nulls = sorted(k for k, v in e['data'].items() if v is None)
         ctx.expect(nulls == e['absent'], 'absent %r does not name the null fields %r' % (e['absent'], nulls))

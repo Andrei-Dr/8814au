@@ -299,6 +299,8 @@ class FakeTransport(Transport):
         self.sent = []
         self.scan_subs = {}
         self.event_subs = None  # the last multicast subscription, so a test can see it closed
+        self.event_groups = None  # the groups it joined
+        self.link_subs = None  # the last rtnetlink link subscription
         self.calls = []  # (kind, detail) of every call, in the catalog's x-transport kinds
         self.ctrl_sent = []  # every command sent to a daemon's control socket, in order
         self.modeled = set()
@@ -683,7 +685,7 @@ class FakeTransport(Transport):
     def nl80211_events(self, groups, clock=_time.monotonic_ns):
         """A multicast subscription over the script fake.with_events left (owed: events_watch): one entry of the
         script per next() call, on a clock that starts when the subscription opens."""
-        self.calls.append(('nl80211', '%s multicast group' % ','.join(sorted(groups))))
+        self.calls += [('nl80211', '%s multicast group' % g) for g in sorted(groups)]
         self.model('events_watch')
         sub = FakeEvents(self.w.get('events_watch', []), box=self._event_clock())
         self.event_subs = sub
@@ -706,6 +708,15 @@ class FakeTransport(Transport):
         sub = FakeEvents(self.w.get('link_events', []), box=self._event_clock())
         self.link_subs = sub
         return sub
+
+    def wait_events(self, subs, deadline_ns):
+        """The subscription whose next scripted entry is due first (the first named of a tie), or None, the shared
+        clock moved to the deadline, when none is due by then."""
+        due = [(s.due_ns(), k) for k, s in enumerate(subs) if s.due_ns() is not None and s.due_ns() <= deadline_ns]
+        if not due:
+            subs[0].now_ns = max(subs[0].now_ns, deadline_ns)
+            return None
+        return subs[min(due)[1]]
 
     def _get_scan(self, attrs, dump):
         """GET_SCAN dump of an interface (owed: scan_dump): one NEW_SCAN_RESULTS message per BSS the world gives

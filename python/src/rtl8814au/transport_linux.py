@@ -10,6 +10,7 @@ file half is tested on any OS over a temporary tree.
 import errno
 import math
 import os
+import select
 import struct
 import sys
 import time
@@ -168,6 +169,17 @@ class LinuxTransport(Transport):
             raise _not_linux('rtnetlink')
         from . import _rtnl
         return _rtnl.LinkEvents(clock=clock)
+
+    def wait_events(self, subs, deadline_ns):
+        # the subscriptions' sockets (netlink; any socket select() takes): no Linux-only call here
+        left = (deadline_ns - subs[0].clock()) / 1e9
+        if left <= 0:
+            return None
+        ready, _, _ = select.select([s.sock for s in subs], [], [], left)
+        for s in subs:
+            if s.sock in ready:
+                return s
+        return None
 
     def link(self, ifname):
         if not LINUX:

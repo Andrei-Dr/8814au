@@ -196,7 +196,8 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
             # a multicast subscription is no command: an entry's requests name it
             cmds = set(d['cmd'] for d in decl if d.get('cmd')) | set(
                 g for d in decl for r in d.get('requests', [])
-                for g in ('scan multicast group', 'mlme multicast group') if g in r)
+                for g in ('scan multicast group', 'mlme multicast group', 'config multicast group',
+                          'regulatory multicast group') if g in r)
             for kind, detail in t.calls:
                 if detail in CALL_PATH:
                     continue  # read by the call path for every op (x-envelope says so), not by the op

@@ -19,14 +19,14 @@ Parent skill: rtl8814au
       "type": "array"
     },
     "cmd": {
-      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...).",
+      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...; RTM_NEWLINK for link).",
       "type": "string"
     },
     "data": {
       "$ref": "#/components/schemas/EventData"
     },
     "emitted_by": {
-      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none",
+      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none (the interface, link and regulatory kinds have no such sender)",
       "enum": [
         "driver",
         "kernel"
@@ -40,7 +40,7 @@ Parent skill: rtl8814au
       ]
     },
     "ifname": {
-      "description": "The name of that interface in the adapter's interface set as read when the watch opened, null when the ifindex was not in it.",
+      "description": "The name of that interface in the adapter's interface set (read when the watch opened, and kept by the interface events since), null when the ifindex was not in it.",
       "type": [
         "string",
         "null"
@@ -55,7 +55,7 @@ Parent skill: rtl8814au
       "type": "integer"
     },
     "wiphy": {
-      "description": "The wiphy the message carried, null when it carried none (the station and channel-switch messages send only an ifindex).",
+      "description": "The wiphy the message carried, null when it carried none (the station, channel-switch and link messages send only an ifindex; a regulatory change of the kernel's own domain names no wiphy).",
       "type": [
         "integer",
         "null"

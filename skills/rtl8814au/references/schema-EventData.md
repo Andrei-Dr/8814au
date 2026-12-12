@@ -12,6 +12,13 @@ Parent skill: rtl8814au
   "additionalProperties": false,
   "description": "What the event's message carried, per kind: a field the kernel did not send is null and its name is in the event's absent, and a field of another kind is not present at all.",
   "properties": {
+    "alpha2": {
+      "description": "the country of the domain the change set; the kernel sends it only for a country domain, null otherwise (reg_change)",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "block_tx": {
       "description": "the announced switch blocks TX meanwhile; the kernel's flag, false when absent (ch_switch_started)",
       "type": "boolean"
@@ -55,6 +62,27 @@ Parent skill: rtl8814au
         "null"
       ]
     },
+    "ifname": {
+      "description": "the interface's name as the message carried it (iface_new, iface_del)",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "iftype": {
+      "anyOf": [
+        {"$ref": "#/components/schemas/IftypeResult"},
+        {"type": "null"}
+      ],
+      "description": "the interface's type, new or changed to, as iface.list writes a type (iface_new, iface_type)"
+    },
+    "initiator": {
+      "anyOf": [
+        {"$ref": "#/components/schemas/RegInitiatorResult"},
+        {"type": "null"}
+      ],
+      "description": "who asked for the regulatory change (reg_change)"
+    },
     "key_idx": {
       "description": "the index of the key that failed (mic_failure)",
       "type": [
@@ -71,12 +99,8 @@ Parent skill: rtl8814au
     },
     "key_type": {
       "anyOf": [
-        {
-          "$ref": "#/components/schemas/KeyTypeResult"
-        },
-        {
-          "type": "null"
-        }
+        {"$ref": "#/components/schemas/KeyTypeResult"},
+        {"type": "null"}
       ],
       "description": "the type of the key that failed (mic_failure)"
     },
@@ -108,6 +132,10 @@ Parent skill: rtl8814au
         "null"
       ]
     },
+    "self_managed": {
+      "description": "the change is of a wiphy that manages its own regulatory domain; the kernel's flag, false when absent (reg_change)",
+      "type": "boolean"
+    },
     "status_code": {
       "description": "the status code of the connect result; 1 with timed_out is a connect that timed out (connect)",
       "type": [
@@ -133,17 +161,22 @@ Parent skill: rtl8814au
         "null"
       ]
     },
+    "type": {
+      "anyOf": [
+        {"$ref": "#/components/schemas/RegTypeResult"},
+        {"type": "null"}
+      ],
+      "description": "the kind of domain the change set (reg_change)"
+    },
+    "up": {
+      "description": "the link is up: IFF_UP of the link message's flags (link)",
+      "type": "boolean"
+    },
     "width": {
       "anyOf": [
-        {
-          "type": "integer"
-        },
-        {
-          "$ref": "#/components/schemas/ChanWidthResult"
-        },
-        {
-          "type": "null"
-        }
+        {"type": "integer"},
+        {"$ref": "#/components/schemas/ChanWidthResult"},
+        {"type": "null"}
       ],
       "description": "the new channel width, as iface.info writes a width (ch_switch, ch_switch_started)"
     }

@@ -31,20 +31,27 @@ Parent skill: rtl8814au
       "type": "array"
     },
     "groups": {
-      "description": "The nl80211 multicast groups the watch joined (mlme)",
+      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory); empty when only link was asked for",
       "items": {
         "type": "string"
       },
       "type": "array"
     },
     "lost": {
-      "description": "the kernel's socket buffer overran at least once: events were lost and this list is incomplete",
+      "description": "a socket buffer of the watch overran at least once: events were lost and this list is incomplete",
       "type": "boolean"
     },
     "overruns": {
-      "description": "How many times the kernel's socket buffer overran while watching (each loses an unknown number of events).",
+      "description": "How many times a socket buffer of the watch overran, the nl80211 socket's and the rtnetlink socket's counted together (each loses an unknown number of events).",
       "minimum": 0,
       "type": "integer"
+    },
+    "rtnetlink": {
+      "description": "The rtnetlink multicast groups the watch joined, on a socket of its own: RTMGRP_LINK when link was asked for, else none",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
     },
     "wiphy": {
       "description": "The watched adapter.",
@@ -58,7 +65,8 @@ Parent skill: rtl8814au
     "elapsed_ms",
     "lost",
     "overruns",
-    "groups"
+    "groups",
+    "rtnetlink"
   ],
   "type": "object"
 }

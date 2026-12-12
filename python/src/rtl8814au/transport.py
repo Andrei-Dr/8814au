@@ -84,6 +84,12 @@ class Transport(object):
         contract of nl80211_events (next, clock, close); _rtnl.link_event decodes one of its messages."""
         raise NotImplementedError
 
+    def wait_events(self, subs, deadline_ns):
+        """The one of SUBS (subscriptions of nl80211_events and link_events, on one clock) that has a datagram to
+        read, the first named when several have, or None when DEADLINE_NS (nanoseconds of their clock) passed
+        first. Its .next(deadline_ns) then answers without waiting."""
+        raise NotImplementedError
+
     def set_link(self, ifindex, up):
         raise NotImplementedError
 

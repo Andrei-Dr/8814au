@@ -96,7 +96,7 @@ Parent skill: rtl8814au
 - [schema-ErrorEnvelope.md](schema-ErrorEnvelope.md): The `ErrorEnvelope` schema of the catalog.
 - [schema-Event.md](schema-Event.md): The `Event` schema of the catalog.
 - [schema-EventData.md](schema-EventData.md): What the event's message carried, per kind: a field the kernel did not send is null and its name is in the event's absent, and a field of another kind is not present at all.
-- [schema-EventKind.md](schema-EventKind.md): The events of one adapter that events.watch reads from nl80211's mlme multicast group (Event.cmd names the nl80211 command behind the kind)
+- [schema-EventKind.md](schema-EventKind.md): The events of one adapter that events.watch reads: from nl80211's mlme multicast group (connect to mic_failure), its config group (iface_new, iface_del, iface_type), its regulatory group (reg_change) and rtnetlink's link group (link). Event.cmd names the command behind the kind
 - [schema-EventWatch.md](schema-EventWatch.md): The `EventWatch` schema of the catalog.
 - [schema-Exchange.md](schema-Exchange.md): What one monitor.exchange call sent and heard. The frames heard are stamped by the kernel's clock for the instant it took them; the sends are timed by this host's clock at the moment the send call began plus the pacing plan (send k begins interval_ms*k after the first, the loop's own rule). These are two clocks, not corrected for drift between them: delta_ns is the honest as-measured difference, sound for a self-echo or an exchange of tens of milliseconds, not a sub-microsecond claim about the air. The window opens at the first send and closes window_ms after the last estimated one; stopped_at_deadline says the call's timeout_ms closed it first. A frame received inside the window whose bytes are one of the frames that was sent (the FCS the hardware appends not counted) is the interface hearing itself: counted in self_rx, never an answer. Whether a radio hears its own transmission at all is a property of the radio; it is reported, never assumed. An injected frame goes out behind the same channel access as every other frame, so nothing here is timed at SIFS.
 - [schema-FcsfailActive.md](schema-FcsfailActive.md): whether the adapter's interface and its monitor vif receive FCS-error frames now, from the module's gauges mon_fcsfail_if and mon_fcsfail_vif (nl80211 never reports monitor flags back); unknown when the module has no such gauges
@@ -133,8 +133,12 @@ Parent skill: rtl8814au
 - [schema-RegAdapter.md](schema-RegAdapter.md): The `RegAdapter` schema of the catalog.
 - [schema-RegChannel.md](schema-RegChannel.md): The `RegChannel` schema of the catalog.
 - [schema-RegDomain.md](schema-RegDomain.md): The `RegDomain` schema of the catalog.
+- [schema-RegInitiator.md](schema-RegInitiator.md): nl80211's regulatory initiators: who asked for the regulatory change an event reports
+- [schema-RegInitiatorResult.md](schema-RegInitiatorResult.md): RegInitiator as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-RegPlan.md](schema-RegPlan.md): The `RegPlan` schema of the catalog.
 - [schema-RegRule.md](schema-RegRule.md): The `RegRule` schema of the catalog.
+- [schema-RegType.md](schema-RegType.md): nl80211's regulatory domain types: what kind of domain a regulatory change set
+- [schema-RegTypeResult.md](schema-RegTypeResult.md): RegType as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Regulatory.md](schema-Regulatory.md): The `Regulatory` schema of the catalog.
 - [schema-RegulatorySet.md](schema-RegulatorySet.md): The `RegulatorySet` schema of the catalog.
 - [schema-Rtap.md](schema-Rtap.md): The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say.
