@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-# rtl8814au control API 1.0
+# rtl8814au control API 1.1
 
 The low-level operations of the rtl8814au driver (this repository) as one catalog: generic nl80211, rtnetlink, ethtool, sysfs and AF_PACKET calls, each with what it needs from the loaded module (x-requires), its privilege, its safety class and its conformance case. The Python package rtl8814au implements exactly these methods (rule C4); every call returns the envelope of x-envelope. Hand-written; rule C3 keeps it closed over the generated facts of api/.
 
@@ -58,6 +58,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `reg.get` | `Adapter.reg.get` | read | none | yes | 1.0 | The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it. |
 | `reg.set` | `client().reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
 | `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
+| `sta.status` | `Interface.sta.status` | read | none | yes | 1.0 | The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one. |
 
 ### driver.identity
 
@@ -263,6 +264,10 @@ Its `result`:
     "reg.set": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "sta.status": {
+      "may_run": true,
+      "reason": null
     }
   },
   "problems": [
@@ -423,6 +428,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it."
+    },
+    {
+      "available": true,
+      "name": "sta.status",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one."
     }
   ]
 }
@@ -464,7 +477,7 @@ Its `result`:
 
 ```json
 {
-  "catalog": "1.0",
+  "catalog": "1.1",
   "major": 1,
   "minor": 0,
   "package": "1.0.0.dev0",
@@ -2810,6 +2823,84 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### sta.status
+
+The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.
+
+The SDK drives the wpa_supplicant already running on the interface and never starts or configures it: with no daemon on the control socket CTRL_DIR/IFNAME the op answers unavailable (nothing sent) with a hint naming how to start it. A socket this process may not use is permission (the daemon's ctrl_interface GROUP decides), a daemon that does not answer is timeout. The ssid is the daemon's escaped text decoded to UTF-8. Fields the daemon does not report in its state are null.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `sta_status` |
+| Python | `Interface(ifname).sta.status(*, ctrl_dir='/run/wpa_supplicant', timeout_ms=None)` |
+| Python, client | `client().sta.status(ifname, *, ctrl_dir='/run/wpa_supplicant', timeout_ms=None)` |
+| Tool | `rtl8814au_sta_status`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Transport | wpa_ctrl `{"paths": ["CTRL_DIR/IFNAME"], "requests": ["STATUS"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ctrl_dir` | no | `{"$ref": "#/components/schemas/CtrlDir", "default": "/run/wpa_supplicant"}` | - |
+
+Result `station`: [StaStatus](#stastatus)
+
+Example: a station connected to a network
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.status`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au sta.status --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "bssid": "02:00:00:00:00:a1",
+  "freq": 2437,
+  "group_cipher": "CCMP",
+  "ifname": "wlan0",
+  "ip_address": "192.0.2.10",
+  "key_mgmt": "WPA2-PSK",
+  "network_id": 0,
+  "ours": true,
+  "pairwise_cipher": "CCMP",
+  "ssid": "example-net",
+  "wpa_state": "COMPLETED"
+}
+```
+
+Example: no wpa_supplicant on the interface
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `sta.status`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au sta.status --args '{"ifname": "wlan0"}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "unavailable",
+    "hint": "wpa_supplicant is not running on wlan0 with its control interface in /run/wpa_supplicant; the SDK does not start it: start it with a ctrl_interface (for one: wpa_supplicant -B -i wlan0 -c CONF, with ctrl_interface=/run/wpa_supplicant in CONF), or name the directory it uses (ctrl_dir)"
+  },
+  "ok": false,
+  "op": "sta.status"
+}
+```
+
 ## Schemas
 
 ### AdapterIdentity
@@ -3469,6 +3560,16 @@ Refused, nothing sent; the error envelope (abridged):
     "epoch"
   ],
   "type": "object"
+}
+```
+
+### CtrlDir
+
+```json
+{
+  "description": "An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds",
+  "pattern": "^/[!-~]{0,80}$",
+  "type": "string"
 }
 ```
 
@@ -5063,6 +5164,95 @@ Refused, nothing sent; the error envelope (abridged):
   "required": [
     "frames",
     "capture"
+  ],
+  "type": "object"
+}
+```
+
+### StaStatus
+
+```json
+{
+  "additionalProperties": false,
+  "description": "A station as wpa_supplicant reports it (STATUS); null where the daemon reports nothing",
+  "properties": {
+    "bssid": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "freq": {
+      "description": "MHz",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "group_cipher": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ifname": {
+      "$ref": "#/components/schemas/Ifname"
+    },
+    "ip_address": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "key_mgmt": {
+      "description": "as the daemon names it: NONE, WPA2-PSK, SAE, ...",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "network_id": {
+      "description": "the daemon's id of the network in use",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "ours": {
+      "description": "the network in use is one sta.connect added (its id_str is rtl8814au)",
+      "type": "boolean"
+    },
+    "pairwise_cipher": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ssid": {
+      "description": "the SSID's bytes as UTF-8 text",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "wpa_state": {
+      "description": "wpa_supplicant's state word: DISCONNECTED, INTERFACE_DISABLED, INACTIVE, SCANNING, AUTHENTICATING, ASSOCIATING, ASSOCIATED, 4WAY_HANDSHAKE, GROUP_HANDSHAKE, COMPLETED (connected)",
+      "pattern": "^[A-Z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ifname",
+    "wpa_state",
+    "bssid",
+    "ssid",
+    "freq",
+    "network_id",
+    "ours",
+    "key_mgmt",
+    "pairwise_cipher",
+    "group_cipher",
+    "ip_address"
   ],
   "type": "object"
 }

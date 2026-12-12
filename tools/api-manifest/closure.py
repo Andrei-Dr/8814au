@@ -80,6 +80,8 @@ def returnable(m):
         out.add('unsupported')  # only Live.evaluate answers it: a requirement of the loaded module
     if kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet', 'procfs', 'sysfs'}:
         out.add('unavailable')  # off Linux a socket, procfs or sysfs read cannot run (and an op not built here)
+    if 'wpa_ctrl' in kinds:
+        out.add('unavailable')  # no daemon listens on the control socket the op names
     if kinds - {'local'}:
         out.add('kernel')
     if kinds & {'nl80211', 'rtnetlink', 'ethtool', 'packet'}:

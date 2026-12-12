@@ -82,6 +82,11 @@ class LinuxTransport(Transport):
         from . import _capture
         return _capture.sample(ifname, max_frames, timeout_ms, payload=payload)
 
+    # the daemons' control interface: a unix datagram socket of their own (any POSIX host reaches it)
+    def ctrl_open(self, path, missing_hint):
+        from . import _wpactrl
+        return _wpactrl.Conn(path, missing_hint)
+
     def close(self):
         if self._nl is not None:
             self._nl.close()

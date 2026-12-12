@@ -50,6 +50,7 @@ Parent skill: rtl8814au
 - [op-reg.get.md](op-reg.get.md): The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.
 - [op-reg.set-examples.md](op-reg.set-examples.md): The catalog's examples of `reg.set`: each call and its answer.
 - [op-reg.set.md](op-reg.set.md): Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked.
+- [op-sta.md](op-sta.md): The ops of the `sta` namespace: `sta.status`.
 
 ## Schemas
 
@@ -66,6 +67,7 @@ Parent skill: rtl8814au
 - [schema-ChanWidthResult.md](schema-ChanWidthResult.md): ChanWidth as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Channel.md](schema-Channel.md): The `Channel` schema of the catalog.
 - [schema-Counters.md](schema-Counters.md): The `Counters` schema of the catalog.
+- [schema-CtrlDir.md](schema-CtrlDir.md): An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds
 - [schema-DfsRegion.md](schema-DfsRegion.md): nl80211's DFS regions
 - [schema-DfsRegionResult.md](schema-DfsRegionResult.md): DfsRegion as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-DfsState.md](schema-DfsState.md): nl80211's DFS states of a channel
@@ -107,6 +109,7 @@ Parent skill: rtl8814au
 - [schema-Rtap.md](schema-Rtap.md): The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say.
 - [schema-Safety.md](schema-Safety.md): The `Safety` schema of the catalog.
 - [schema-Sample.md](schema-Sample.md): The `Sample` schema of the catalog.
+- [schema-StaStatus.md](schema-StaStatus.md): A station as wpa_supplicant reports it (STATUS); null where the daemon reports nothing
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.
 - [schema-TxPowerMode.md](schema-TxPowerMode.md): nl80211's TX power settings (iw's auto, limit, fixed)
 - [schema-TxPowerModeResult.md](schema-TxPowerModeResult.md): TxPowerMode as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning

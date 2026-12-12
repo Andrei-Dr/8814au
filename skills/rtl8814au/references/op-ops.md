@@ -158,6 +158,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it."
+    },
+    {
+      "available": true,
+      "name": "sta.status",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one."
     }
   ]
 }

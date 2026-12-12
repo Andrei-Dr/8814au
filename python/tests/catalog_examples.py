@@ -29,6 +29,7 @@ for p in (os.path.join(ROOT, 'python', 'src'), HERE, os.path.join(ROOT, 'tools',
 
 import docs  # noqa: E402  (rule C6 reads the descriptions this file writes)
 import fake  # noqa: E402
+import wpamodel  # noqa: E402
 import rtl8814au  # noqa: E402,F401  (registers the ops)
 from rtl8814au import ops  # noqa: E402
 from rtl8814au._capture import _impl as capture_impl  # noqa: E402
@@ -104,6 +105,19 @@ def this_module(w):
     (api/counters.json) has them, so a monitor flag's effect is read back as that module reports it."""
     have = set(c['name'] for c in M.counters['counters'])
     return fake.with_live_gauges(w) if set(M.catalog['x-gauges'].values()) <= have else w
+
+
+def no_daemons(w):
+    w['daemons'] = {}
+    return w
+
+
+def associated(w):
+    """W with its wpa_supplicant connected to the modeled network (owed: wpa_ctrl), through a network sta.connect
+    added."""
+    net = {'ssid': wpamodel.NETWORK, 'key_mgmt': 'WPA-PSK', 'psk': wpamodel.PASSPHRASE, 'id_str': 'rtl8814au'}
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = wpamodel.Supplicant(connected=net)
+    return w
 
 
 def content_key(fx):
@@ -225,6 +239,8 @@ def recipes():
         ('params.set', 'a live parameter, to the value it has', lone(), {'name': live[0], 'value': live[1]}, (), OK),
         ('params.set', 'a parameter read only at load time', lone(), {'name': cold[0], 'value': cold[1]}, (),
          'wrong_state'),
+        ('sta.status', 'a station connected to a network', associated(lone()), {'ifname': IF}, (), OK),
+        ('sta.status', 'no wpa_supplicant on the interface', no_daemons(lone()), {'ifname': IF}, (), 'unavailable'),
     ]
     if ch['disabled'] is not None:
         at = [r[1] for r in out].index('a width wider than the band offers') + 1
