@@ -78,10 +78,10 @@ def under_test(w=None):
     return w
 
 
-def watch(entries, params=None, timeout_ms=30000, w=None, manifest=M):
+def watch(entries, params=None, timeout_ms=30000, w=None, manifest=M, under=True):
     """One call of events.watch over a world whose next subscription answers ENTRIES; checks the result against
     the catalog's EventWatch schema and returns (envelope, transport)."""
-    w = under_test(w)
+    w = under_test(w) if under else w
     fake.with_events(w, entries)
     t = fake.FakeTransport(w)
     p = {'adapter': fake.PHY, 'duration_ms': 10000}
@@ -232,7 +232,8 @@ def test_row18_a_window_that_heard_nothing_is_a_clean_answer():
     env, _ = watch([])
     r = env['result']
     assert r == {'wiphy': fake.WIPHY, 'events': [], 'ended': 'duration', 'elapsed_ms': 10000,
-                 'lost': False, 'overruns': 0, 'groups': ['mlme']}
+                 'lost': False, 'overruns': 0, 'groups': ['config', 'mlme', 'regulatory'],
+                 'rtnetlink': ['RTMGRP_LINK']}
     assert env['warnings'] == []
 
 
@@ -268,8 +269,8 @@ def test_the_subscription_is_closed_when_the_watch_ends():
     assert t.event_subs.closed is True
 
 
-def test_only_the_mlme_group_is_joined_and_the_result_says_so():
-    env, t = watch([])
+def test_only_the_mlme_group_is_joined_for_its_kinds_and_the_result_says_so():
+    env, t = watch([], params={'kinds': ['connect', 'disconnect']})
     assert env['result']['groups'] == ['mlme']
     assert ('nl80211', 'mlme multicast group') in t.calls
 
@@ -290,3 +291,192 @@ def test_a_missing_adapter_is_not_found_and_a_foreign_one_is_refused():
     assert not env['ok'] and env['error']['code'] == 'not_found'
     env, _ = watch([], params={'adapter': 'wlan9'})
     assert not env['ok'] and env['error']['code'] == 'not_our_driver'
+
+
+# ---- interface, link and regulatory events: the config and regulatory groups, and rtnetlink's link group ----
+
+# The golden messages of the card (family 0x1c; the hex written by hand). R: REG_CHANGE, initiator 1 (USER), type 0
+# (COUNTRY), alpha2 "US", no WIPHY. T: SET_INTERFACE of wiphy 0, ifindex 5, "wlan1", iftype 6 (monitor). U and W:
+# RTM_NEWLINK of index 5, flags 0x1003 (up) and 0x1002 (down), change 0x1.
+R = bytes.fromhex('2c0000001c000000000000000000000024010000050030000100000005003100000000000700210055530000')
+T = bytes.fromhex('380000001c000000000000000000000006010000080001000000000008000300050000000a000400776c616e31'
+                  '0000000800050006000000')
+U = bytes.fromhex('2000000010000000000000000000000000000100050000000310000001000000')
+W = bytes.fromhex('2000000010000000000000000000000000000100050000000210000001000000')
+TW = with_wiphy(T, fake.WIPHY)
+ALL_GROUPS = ['config', 'mlme', 'regulatory']
+# the words of nl80211_reg_initiator and nl80211_reg_type, in uAPI order: the card's USER is 1, COUNTRY 0, WORLD 1
+INITIATOR = ['core', 'user', 'driver', 'country_ie']
+REG_TYPE = ['country', 'world', 'custom_world', 'intersection']
+
+
+def newlink(index, up):
+    """One RTM_NEWLINK of interface INDEX, as U and W are built."""
+    return struct.pack('=IHHII', 32, 16, 0, 0, 0) + struct.pack('=BxHiII', 0, 1, index, 0x1003 if up else 0x1002, 1)
+
+
+def text(name, value):
+    return _nl80211.tlv(A(name), value.encode() + b'\0')
+
+
+def iface_msg(cmd, wiphy, ifindex, ifname=None, iftype=None):
+    return msg(cmd, u32('NL80211_ATTR_WIPHY', wiphy) + u32('NL80211_ATTR_IFINDEX', ifindex)
+               + (text('NL80211_ATTR_IFNAME', ifname) if ifname else b'')
+               + (u32('NL80211_ATTR_IFTYPE', iftype) if iftype is not None else b''))
+
+
+def reg_msg(initiator, kind, alpha2=None, wiphy=None, self_managed=False, cmd='NL80211_CMD_REG_CHANGE'):
+    return msg(cmd, u8('NL80211_ATTR_REG_INITIATOR', initiator) + u8('NL80211_ATTR_REG_TYPE', kind)
+               + (text('NL80211_ATTR_REG_ALPHA2', alpha2) if alpha2 else b'')
+               + (u32('NL80211_ATTR_WIPHY', wiphy) if wiphy is not None else b'')
+               + (flag('NL80211_ATTR_WIPHY_SELF_MANAGED_REG') if self_managed else b''))
+
+
+def watch2(nl=(), link=(), params=None, w=None, timeout_ms=30000):
+    """watch() over a world whose nl80211 subscription answers NL and whose link subscription answers LINK."""
+    return watch(list(nl), params, timeout_ms, fake.with_link_events(under_test(w), list(link)), under=False)
+
+
+def kinds(env):
+    return [e['kind'] for e in env['result']['events']]
+
+
+def test_the_golden_messages_are_what_the_helpers_build():
+    assert U == newlink(5, True) and W == newlink(5, False)
+    assert T == iface_msg('NL80211_CMD_SET_INTERFACE', 0, 5, 'wlan1', 6)
+    assert R == reg_msg(1, 0, 'US')
+
+
+def test_an_interface_type_change_is_delivered_with_the_new_type():
+    env, _ = watch2([(0, TW)])
+    (e,) = env['result']['events']
+    assert (e['kind'], e['cmd'], e['emitted_by']) == ('iface_type', 'NL80211_CMD_SET_INTERFACE', 'kernel')
+    assert (e['wiphy'], e['ifindex'], e['ifname']) == (fake.WIPHY, 5, 'wlan1')
+    assert e['data'] == {'iftype': 'monitor'}
+
+
+def test_a_global_regulatory_change_is_delivered_with_no_wiphy():
+    env, _ = watch2([(0, R)])
+    (e,) = env['result']['events']
+    assert (e['kind'], e['cmd'], e['emitted_by']) == ('reg_change', 'NL80211_CMD_REG_CHANGE', 'kernel')
+    assert (e['wiphy'], e['ifindex'], e['ifname']) == (None, None, None)
+    assert e['data'] == {'initiator': INITIATOR[1], 'type': REG_TYPE[0], 'alpha2': 'US', 'self_managed': False}
+    assert 'alpha2' not in e['absent']
+
+
+def test_a_regulatory_change_of_another_wiphy_is_dropped_and_this_wiphys_is_delivered():
+    env, _ = watch2([(0, with_extra(R, u32('NL80211_ATTR_WIPHY', 1)))])
+    assert env['ok'] and env['result']['events'] == []
+    mine = reg_msg(2, 0, 'US', wiphy=fake.WIPHY, self_managed=True, cmd='NL80211_CMD_WIPHY_REG_CHANGE')
+    env, _ = watch2([(0, mine)])
+    (e,) = env['result']['events']
+    assert (e['kind'], e['cmd'], e['wiphy']) == ('reg_change', 'NL80211_CMD_WIPHY_REG_CHANGE', fake.WIPHY)
+    assert e['data'] == {'initiator': INITIATOR[2], 'type': REG_TYPE[0], 'alpha2': 'US', 'self_managed': True}
+
+
+def test_a_world_domain_change_has_no_alpha2_and_says_so():
+    env, _ = watch2([(0, reg_msg(1, 1))])
+    (e,) = env['result']['events']
+    assert e['data']['type'] == REG_TYPE[1] and e['data']['alpha2'] is None and 'alpha2' in e['absent']
+
+
+def test_the_initiator_and_type_words_are_the_catalogs_for_the_vendored_names():
+    # rule C3 holds the catalog's words to the vendored names
+    assert M.schemas['RegInitiator']['enum'] == INITIATOR and M.schemas['RegType']['enum'] == REG_TYPE
+    assert [M.uapi_word('nl80211_reg_initiator', v) for v in range(4)] == INITIATOR
+    assert [M.uapi_word('nl80211_reg_type', v) for v in range(4)] == REG_TYPE
+
+
+def test_an_initiator_the_vendored_names_do_not_have_reads_unknown_and_warns():
+    env, _ = watch2([(0, reg_msg(9, 0, 'US'))])
+    assert env['result']['events'][0]['data']['initiator'] == 'unknown:9'
+    assert [x for x in env['warnings'] if 'nl80211_reg_initiator' in x and 'unknown:9' in x]
+
+
+def test_a_link_change_of_the_adapters_interface_is_delivered_and_another_interfaces_dropped():
+    env, _ = watch2(link=[(0, newlink(9, False)), (3, W)])
+    (e,) = env['result']['events']
+    assert (e['kind'], e['cmd'], e['emitted_by'], e['t_ms']) == ('link', 'RTM_NEWLINK', 'kernel', 3)
+    assert (e['wiphy'], e['ifindex'], e['ifname']) == (None, 5, 'wlan1')
+    assert e['data'] == {'up': False}
+
+
+def test_a_new_interface_of_the_adapter_joins_the_set_so_its_link_change_arrives():
+    new = iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)
+    env, _ = watch2([(0, new)], [(5, newlink(6, False))])
+    first, second = env['result']['events']
+    assert (first['kind'], first['cmd'], first['emitted_by']) == ('iface_new', 'NL80211_CMD_NEW_INTERFACE', 'kernel')
+    assert (first['ifindex'], first['ifname']) == (6, 'mon0')
+    assert first['data'] == {'ifname': 'mon0', 'iftype': 'monitor'}
+    assert (second['kind'], second['ifindex'], second['ifname'], second['data']) == ('link', 6, 'mon0', {'up': False})
+    # without the new interface's event the same link message is none of this adapter's
+    env, _ = watch2(link=[(5, newlink(6, False))])
+    assert env['result']['events'] == []
+
+
+def test_a_new_interface_of_another_wiphy_does_not_join_the_set():
+    env, _ = watch2([(0, iface_msg('NL80211_CMD_NEW_INTERFACE', 1, 6, 'mon0', 6))], [(5, newlink(6, False))])
+    assert env['ok'] and env['result']['events'] == []
+
+
+def test_a_new_interface_joins_the_set_also_when_its_kind_is_not_asked_for():
+    new = iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)
+    env, _ = watch2([(0, new)], [(5, newlink(6, False))], params={'kinds': ['link', 'iface_type']})
+    assert kinds(env) == ['link'] and env['result']['events'][0]['ifname'] == 'mon0'
+
+
+def test_a_removed_interface_leaves_the_set_after_its_event():
+    gone = iface_msg('NL80211_CMD_DEL_INTERFACE', fake.WIPHY, 5)
+    env, _ = watch2([(0, gone)], [(5, W)])
+    (e,) = env['result']['events']
+    assert (e['kind'], e['cmd'], e['ifindex'], e['ifname']) == ('iface_del', 'NL80211_CMD_DEL_INTERFACE', 5, 'wlan1')
+    assert e['data'] == {'ifname': None} and 'ifname' in e['absent']
+
+
+def test_only_link_events_open_no_nl80211_socket():
+    env, t = watch2(link=[(0, W)], params={'kinds': ['link']})
+    r = env['result']
+    assert r['groups'] == [] and r['rtnetlink'] == ['RTMGRP_LINK'] and kinds(env) == ['link']
+    assert t.event_subs is None and not [c for c in t.calls if c[0] == 'nl80211' and 'multicast' in c[1]]
+    assert t.link_subs.closed is True
+
+
+def test_only_regulatory_events_join_the_regulatory_group_alone():
+    env, t = watch2([(0, R)], params={'kinds': ['reg_change']})
+    r = env['result']
+    assert r['groups'] == ['regulatory'] and r['rtnetlink'] == [] and kinds(env) == ['reg_change']
+    assert t.event_groups == ['regulatory'] and t.link_subs is None
+
+
+def test_the_kinds_of_one_group_join_that_group_alone():
+    env, t = watch2(params={'kinds': ['disconnect', 'station_new']})
+    assert env['result']['groups'] == ['mlme'] and env['result']['rtnetlink'] == []
+    env, t = watch2(params={'kinds': ['iface_del']})
+    assert env['result']['groups'] == ['config'] and env['result']['rtnetlink'] == []
+
+
+def test_every_kind_joins_every_group_and_both_subscriptions_are_closed():
+    env, t = watch2()
+    r = env['result']
+    assert r['groups'] == ALL_GROUPS and r['rtnetlink'] == ['RTMGRP_LINK']
+    assert sorted(t.event_groups) == ALL_GROUPS
+    assert t.event_subs.closed is True and t.link_subs.closed is True
+
+
+def test_an_overrun_of_the_link_socket_is_counted_with_the_others():
+    env, _ = watch2([(0, 'overrun')], [(2, 'overrun'), (5, W)])
+    r = env['result']
+    assert r['overruns'] == 2 and r['lost'] is True and kinds(env) == ['link']
+    assert len([x for x in env['warnings'] if 'overrun' in x and 'lost' in x]) == 1
+
+
+def test_the_two_subscriptions_are_read_in_the_order_their_messages_arrive():
+    env, _ = watch2([(10, TW), (30, DW)], [(5, W), (20, U)])
+    assert [(e['kind'], e['t_ms']) for e in env['result']['events']] == [
+        ('link', 5), ('iface_type', 10), ('link', 20), ('disconnect', 30)]
+    assert env['result']['elapsed_ms'] == 10000
+
+
+def test_max_events_counts_the_events_of_both_subscriptions():
+    env, _ = watch2([(10, TW)], [(5, W), (20, U)], params={'max_events': 2})
+    assert kinds(env) == ['link', 'iface_type'] and env['result']['ended'] == 'max_events'
