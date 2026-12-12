@@ -5,7 +5,24 @@
 plugin_version maps the SDK's PEP 440 version to the semver the plugin manifests carry (plugin/.claude-plugin):
 X.Y.Z stays, X.Y.Z.devN is X.Y.Z-dev.N, X.Y.ZrcN is X.Y.Z-rc.N; any other form has no mapping and is refused.
 """
+import os
 import re
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_CHECKOUT = os.path.normpath(os.path.join(_HERE, '..', '..', '..'))  # the repository root of a source checkout
+# The skill copies a wheel carries (pyproject.toml's force-include), by the skill's name in skills/.
+_PACKAGED = {'rtl8814au': '_skill', 'rtl8814au-mcp': '_skill_mcp'}
+
+
+def skill_dir(name='rtl8814au'):
+    """The directory of skill NAME (rtl8814au, the SDK skill; rtl8814au-mcp, the MCP entry): the copy an installed
+    wheel carries (rtl8814au/_skill, rtl8814au/_skill_mcp) when it holds a manifest.json, else a source
+    checkout's skills/NAME."""
+    packaged = os.path.join(_HERE, _PACKAGED[name])
+    if os.path.isfile(os.path.join(packaged, 'manifest.json')):
+        return packaged
+    return os.path.join(_CHECKOUT, 'skills', name)
+
 
 _PEP440 = re.compile(r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.dev(0|[1-9][0-9]*)|rc(0|[1-9][0-9]*))?')
 

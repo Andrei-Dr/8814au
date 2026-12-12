@@ -26,7 +26,7 @@ import os
 import re
 import sys
 
-from . import __version__, export, meta
+from . import __version__, export, meta, skill
 from .ops import DEFAULT_TIMEOUT_MS
 
 PROFILES = ('core', 'full')
@@ -38,8 +38,6 @@ PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')  # the newest fir
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 RESOURCE_NOT_FOUND = -32002
 MARKDOWN = 'text/markdown'
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_CHECKOUT = os.path.normpath(os.path.join(_HERE, '..', '..', '..'))  # the repository root of a source checkout
 
 
 class RpcError(Exception):
@@ -130,11 +128,7 @@ class SkillSource(_Files):
     def default(cls):
         """The MCP entry a wheel carries (rtl8814au/_skill_mcp, its references in rtl8814au/_skill), else a
         checkout's (skills/rtl8814au-mcp, its references in skills/rtl8814au)."""
-        packaged = os.path.join(_HERE, '_skill_mcp')
-        if os.path.isfile(os.path.join(packaged, 'manifest.json')):
-            return cls(packaged, os.path.join(_HERE, '_skill'))
-        skills = os.path.join(_CHECKOUT, 'skills')
-        return cls(os.path.join(skills, 'rtl8814au-mcp'), os.path.join(skills, 'rtl8814au'))
+        return cls(skill.skill_dir('rtl8814au-mcp'), skill.skill_dir('rtl8814au'))
 
     def templates(self):
         return [{'uriTemplate': 'rtl8814au://skill/references/{name}', 'name': 'reference', 'mimeType': MARKDOWN,

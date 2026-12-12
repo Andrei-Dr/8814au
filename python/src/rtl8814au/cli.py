@@ -218,6 +218,12 @@ def main(argv=None, caller=None, stdout=None):
                 return mcp_relay.run(remote, remote_python or mcp_relay.DEFAULT_REMOTE_PYTHON, profile,
                                      timeout_ms)
             return mcp.run(caller, timeout_ms, profile)
+        if cmd == 'skill':
+            from . import skill
+            if argv[1:] != ['--path']:
+                raise Usage('skill takes --path')
+            _emit(out, {'path': skill.skill_dir()})
+            return 0
         if cmd == 'prime':
             if len(argv) != 1:
                 raise Usage('prime takes no argument')
