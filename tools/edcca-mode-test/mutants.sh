@@ -130,6 +130,24 @@ mutant "entering ETSI adaptivity does not look at where the mode came from" \
 mutant "the way out leaves one forgetting-factor bit wrong against the table's row" \
 	's/#define RTW_EDCCA_8A0_FORGET_POWER_ON\t0x3/#define RTW_EDCCA_8A0_FORGET_POWER_ON\t0x2/'
 
+# The setting the tick takes from the parameter: the bound moved, a value
+# outside it taken (whole, or narrowed to the setting it aliases), a value
+# inside it ignored, and the value a bad load is stored as.
+mutant "the tick takes 3 as a setting" \
+	's/return live <= RTW_EDCCA_MODE_AUTO;/return live <= RTW_EDCCA_MODE_AUTO + 1;/'
+mutant "the tick ignores auto written at runtime" \
+	's/return live <= RTW_EDCCA_MODE_AUTO;/return live < RTW_EDCCA_MODE_AUTO;/'
+mutant "the tick takes a value outside the setting instead of keeping the last one" \
+	's/return rtw_edcca_user_valid\(live\) \? \(u8\)live : kept;/return (u8)live;/'
+mutant "the tick narrows the parameter before it checks it: 257 reads as 1" \
+	's/return rtw_edcca_user_valid\(live\) \? \(u8\)live : kept;/return rtw_edcca_user_valid((u8)live) ? (u8)live : kept;/'
+mutant "the tick never takes the parameter: the setting stays as loaded" \
+	's/return rtw_edcca_user_valid\(live\) \? \(u8\)live : kept;/return kept;/'
+mutant "a value outside the setting is loaded narrowed: 257 boots as ETSI" \
+	's/return rtw_edcca_user_valid\(param\) \? \(u8\)param : RTW_EDCCA_MODE_INVALID;/return (u8)param;/'
+mutant "a value outside the setting is loaded as auto" \
+	's/#define RTW_EDCCA_MODE_INVALID\t0xff/#define RTW_EDCCA_MODE_INVALID\t2/'
+
 bbtab_mutant "the BB table no longer brings the forgetting-factor bits up set" \
 	's/0x8A0, 0x00000013,/0x8A0, 0x00000011,/'
 

@@ -533,6 +533,23 @@ mutant regression 204 (edcca.rules)
 file hal/hal_dm.c
 perl s/(\t\/\*Add by YuChen for adaptivity init\*\/\n)\trtw_edcca_mode_sync\(adapter\);\n/$1/
 
+# the sync reads the registry copy only, as before the parameter was live: a
+# write of the parameter at runtime changes nothing
+mutant regression 345 (edcca.rules)
+file hal/hal_dm.c
+perl s/\tunsigned int live = READ_ONCE\(rtw_adaptivity_en\);/\tunsigned int live = regsty->adaptivity_en;/
+
+# the sync runs the value it took but leaves the registry copy as loaded: the
+# config message reports a setting the radio no longer runs
+mutant regression 346 (edcca.rules)
+file hal/hal_dm.c
+perl s/\tregsty->adaptivity_en = rtw_edcca_user_take\(regsty->adaptivity_en, live\);\n([\s\S]*?)new_eff = rtw_edcca_mode_eff\(regsty->adaptivity_en,/$1new_eff = rtw_edcca_mode_eff(rtw_edcca_user_take(regsty->adaptivity_en, live),/
+
+# loadparam narrows the parameter before any bound: 257 loads as ETSI
+mutant regression 347 (edcca.rules)
+file os_dep/linux/os_intfs.c
+perl s/registry_par->adaptivity_en = rtw_edcca_user_load\(rtw_adaptivity_en\);/registry_par->adaptivity_en = (u8)rtw_adaptivity_en;/
+
 # a held gain goes through the tick's own writer: clamped to adaptivity's
 # bound while linked, and dropped when the record says "unchanged"
 mutant regression 309 (phydm-hold.rules)

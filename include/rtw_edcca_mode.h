@@ -16,13 +16,15 @@
  * - 1 (ETSI): ETSI adaptivity, whatever the channel plan;
  * - 2 (auto): ETSI adaptivity while the channel plan in force is an ETSI
  *   one, normal otherwise;
- * - any other value: normal, as the driver runs it (the config message
- *   says INVALID).
+ * - any other value at load: normal, as the driver runs it (the config
+ *   message says INVALID); written at runtime it is ignored, and the
+ *   setting stays what it was.
  *
- * The value is recomputed from the setting and the plan in force before
- * every use (rtw_edcca_mode_sync()), so a plan change takes hold within one
- * tick. The rule itself keeps no state: the same pair of inputs answers the
- * same mode every time.
+ * The setting is the module parameter, which can be written while the module
+ * runs: every use takes it (rtw_edcca_user_take()) and recomputes the mode
+ * from it and the plan in force (rtw_edcca_mode_sync()), so a write and a
+ * plan change take hold within one tick. The rule itself keeps no state: the
+ * same pair of inputs answers the same mode every time.
  *
  * A change of the mode moves the radio too. phydm applies the state of ETSI
  * adaptivity at its own init only, so entering the mode at runtime applies
@@ -40,6 +42,31 @@
 #define RTW_EDCCA_MODE_NORMAL	0	/* the gain-tracking threshold: still defers on energy */
 #define RTW_EDCCA_MODE_ETSI	1	/* ETSI adaptivity */
 #define RTW_EDCCA_MODE_AUTO	2	/* ETSI adaptivity on an ETSI plan, normal elsewhere */
+#define RTW_EDCCA_MODE_INVALID	0xff	/* a value outside the setting, as loaded: runs as normal */
+
+/*
+ * The setting as the module parameter holds it: an unsigned int that a write
+ * can set to anything, so it is checked as the wide value it is and narrowed
+ * only after (257 is not 1).
+ */
+static inline int rtw_edcca_user_valid(unsigned int live)
+{
+	return live <= RTW_EDCCA_MODE_AUTO;
+}
+
+/* The setting stored at load, when there is none to keep: a value outside
+ * the three is stored as the one value that stands for all of them. */
+static inline u8 rtw_edcca_user_load(unsigned int param)
+{
+	return rtw_edcca_user_valid(param) ? (u8)param : RTW_EDCCA_MODE_INVALID;
+}
+
+/* The setting a tick runs with: what the parameter holds now (LIVE) when
+ * that is one of the three, the setting it already had (KEPT) otherwise. */
+static inline u8 rtw_edcca_user_take(u8 kept, unsigned int live)
+{
+	return rtw_edcca_user_valid(live) ? (u8)live : kept;
+}
 
 /* The mode phydm is to use for USER (the rtw_adaptivity_en setting) and the
  * regulation PLAN_REGD of the channel plan in force. */

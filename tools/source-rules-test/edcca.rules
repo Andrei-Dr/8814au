@@ -15,6 +15,14 @@
 # to the value the sync only leaves the value there: phydm's init applies the
 # boot state, ahead of any tick. Nothing else writes R_0x8a0 outside phydm and
 # that restore.
+#
+# The setting is the module parameter, writable at runtime: the sync reads it
+# once per tick as the wide value it is, takes a value in 0..2 and ignores any
+# other (rtw_edcca_user_take() keeps the last one), and stores what it took in
+# registrypriv.adaptivity_en ahead of the rule, so the config message and
+# every other reader of the registry say what the radio runs. loadparam()
+# stores the value the module was loaded with through the same bound, never
+# narrowed first: 257 is not 1.
 
 rule phydm is hooked to the EDCCA mode in force, which is synced ahead of the hook
 in hal/hal_dm.c Init_ODM_ComInfo
@@ -73,3 +81,17 @@ need void phydm_set_forgetting_factor\(void \*dm_void\);
 rule the ETSI regulation the mode rule compares with is checked against the plan table's own at build time
 in hal/hal_dm.c rtw_edcca_mode_sync
 call BUILD_BUG_ON\(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI\);
+
+rule the sync takes the setting from the live parameter each tick, read once and unnarrowed
+in hal/hal_dm.c rtw_edcca_mode_sync
+call unsigned int live = READ_ONCE\(rtw_adaptivity_en\);
+count 1 rtw_adaptivity_en
+
+rule the registry copy of the setting is kept in step with what the sync took
+in hal/hal_dm.c rtw_edcca_mode_sync
+call regsty->adaptivity_en = rtw_edcca_user_take\(regsty->adaptivity_en, live\); before new_eff = rtw_edcca_mode_eff\(regsty->adaptivity_en,
+
+rule the setting the module is loaded with goes through the bound, never narrowed first
+in os_dep/linux/os_intfs.c loadparam
+call registry_par->adaptivity_en = rtw_edcca_user_load\(rtw_adaptivity_en\);
+never \(u8\) ?rtw_adaptivity_en

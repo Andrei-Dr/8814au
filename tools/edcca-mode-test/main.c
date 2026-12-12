@@ -13,6 +13,12 @@
  * The transition is stateless too, and the value it restores on the way
  * out is the one the 8814A BB table brings the radio up with - the wiring
  * check reads that row out of the table the module is built from.
+ *
+ * And where the setting comes from: the module parameter can be written at
+ * runtime, and every tick takes it - a value in 0..2 becomes the setting, a
+ * value outside is ignored and the setting stays. A walk of the setting
+ * 0 -> 1 -> 2 -> 0 through the tick reaches the mode of each step and moves
+ * the radio once per crossing, never on a tick that changed nothing.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -227,6 +233,160 @@ static void every_transition(void)
 	}
 }
 
+/*
+ * The setting the tick takes: the value the parameter holds now when it is
+ * one of the three, the setting it already had otherwise. Read as the wide
+ * value the parameter is: 257 is not 1.
+ */
+static void user_take_table(void)
+{
+	static const unsigned int outside[] = { 3, 7, 255, 256, 257, 258, 0x10000, 0x10001, 0xffffffffu };
+	unsigned int live;
+	size_t i;
+	int kept;
+
+	for (kept = 0; kept <= 255; kept++) {
+		for (live = 0; live <= 2; live++)
+			CHECK(rtw_edcca_user_take((u8)kept, live) == live);
+		for (live = 3; live <= 600; live++)
+			CHECK(rtw_edcca_user_take((u8)kept, live) == kept);
+		for (i = 0; i < sizeof(outside) / sizeof(outside[0]); i++)
+			CHECK(rtw_edcca_user_take((u8)kept, outside[i]) == kept);
+	}
+
+	for (live = 0; live <= 2; live++) {
+		CHECK(rtw_edcca_user_valid(live));
+		CHECK(rtw_edcca_user_load(live) == live);
+	}
+	/* at load there is no setting to keep: a value outside the three is
+	 * stored as the one value that stands for all of them, which runs as
+	 * normal and which no narrowing can turn into a setting */
+	for (i = 0; i < sizeof(outside) / sizeof(outside[0]); i++) {
+		CHECK(!rtw_edcca_user_valid(outside[i]));
+		CHECK(rtw_edcca_user_load(outside[i]) == RTW_EDCCA_MODE_INVALID);
+	}
+	CHECK(RTW_EDCCA_MODE_INVALID > RTW_EDCCA_MODE_AUTO);
+	CHECK(rtw_edcca_mode_eff(RTW_EDCCA_MODE_INVALID, REGD_ETSI) == 0);
+}
+
+/* One adapter as the tick sees it: the setting kept, the mode in force, and
+ * how often the radio was moved each way. */
+struct tick_state {
+	u8 kept;
+	u8 eff;
+	int enters;
+	int leaves;
+};
+
+/* The tick, in the order rtw_edcca_mode_sync() runs it. */
+static void tick(struct tick_state *t, unsigned int live, u8 plan_regd)
+{
+	u8 prev = t->eff;
+
+	t->kept = rtw_edcca_user_take(t->kept, live);
+	t->eff = rtw_edcca_mode_eff(t->kept, plan_regd);
+	if (rtw_edcca_mode_transition(prev, t->eff) == RTW_EDCCA_ADAPT_ENTER)
+		t->enters++;
+	if (rtw_edcca_mode_transition(prev, t->eff) == RTW_EDCCA_ADAPT_LEAVE)
+		t->leaves++;
+}
+
+static void boot(struct tick_state *t, unsigned int param, u8 plan_regd)
+{
+	t->kept = rtw_edcca_user_load(param);
+	t->eff = rtw_edcca_mode_eff(t->kept, plan_regd);
+	t->enters = 0;
+	t->leaves = 0;
+}
+
+/* One write of the parameter and the ticks after it: the first tick takes
+ * it, the ones that follow find nothing to do. */
+static void write_then_idle(struct tick_state *t, unsigned int live, u8 plan_regd,
+			    u8 want_kept, u8 want_eff, int want_enters, int want_leaves)
+{
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		tick(t, live, plan_regd);
+		CHECK(t->kept == want_kept);
+		CHECK(t->eff == want_eff);
+		CHECK(t->enters == want_enters);
+		CHECK(t->leaves == want_leaves);
+	}
+}
+
+/*
+ * The setting written at runtime, 0 -> 1 -> 2 -> 0, on an ETSI plan and on
+ * one that is not: every step reaches its mode at the first tick and moves
+ * the radio once when the mode crossed ETSI adaptivity, not at all when it
+ * did not, and never again on the ticks after.
+ */
+static void user_changes_at_runtime(void)
+{
+	struct tick_state t;
+
+	/* a plan that is not ETSI: only the setting 1 is ETSI adaptivity */
+	boot(&t, 0, REGD_FCC);
+	write_then_idle(&t, 0, REGD_FCC, 0, 0, 0, 0);
+	write_then_idle(&t, 1, REGD_FCC, 1, 1, 1, 0);
+	write_then_idle(&t, 2, REGD_FCC, 2, 0, 1, 1);
+	write_then_idle(&t, 0, REGD_FCC, 0, 0, 1, 1);
+
+	/* an ETSI plan: 1 and auto are both ETSI adaptivity, 1 -> 2 moves nothing */
+	boot(&t, 0, REGD_ETSI);
+	write_then_idle(&t, 0, REGD_ETSI, 0, 0, 0, 0);
+	write_then_idle(&t, 1, REGD_ETSI, 1, 1, 1, 0);
+	write_then_idle(&t, 2, REGD_ETSI, 2, 1, 1, 0);
+	write_then_idle(&t, 0, REGD_ETSI, 0, 0, 1, 1);
+
+	/* booted in auto on an ETSI plan (phydm's init applied the mode): the
+	 * way to normal undoes it once, the way back applies it once */
+	boot(&t, 2, REGD_ETSI);
+	write_then_idle(&t, 2, REGD_ETSI, 2, 1, 0, 0);
+	write_then_idle(&t, 0, REGD_ETSI, 0, 0, 0, 1);
+	write_then_idle(&t, 2, REGD_ETSI, 2, 1, 1, 1);
+
+	/* the setting and the plan both move: the mode follows whichever did */
+	boot(&t, 2, REGD_FCC);
+	write_then_idle(&t, 2, REGD_ETSI, 2, 1, 1, 0);
+	write_then_idle(&t, 0, REGD_ETSI, 0, 0, 1, 1);
+	write_then_idle(&t, 0, REGD_FCC, 0, 0, 1, 1);
+	write_then_idle(&t, 1, REGD_FCC, 1, 1, 2, 1);
+}
+
+/*
+ * A write outside 0..2 is ignored: the setting, the mode and the radio stay
+ * where they were, for as long as the parameter holds that value, and the
+ * next write inside the three is taken as if the bad one never came.
+ */
+static void out_of_range_writes(void)
+{
+	static const unsigned int outside[] = { 3, 255, 257, 258, 0xffffffffu };
+	size_t i;
+	struct tick_state t;
+
+	for (i = 0; i < sizeof(outside) / sizeof(outside[0]); i++) {
+		/* in ETSI adaptivity: stays in it */
+		boot(&t, 1, REGD_FCC);
+		write_then_idle(&t, outside[i], REGD_FCC, 1, 1, 0, 0);
+		write_then_idle(&t, 0, REGD_FCC, 0, 0, 0, 1);
+		/* in normal: stays in it, 257 and 258 are not 1 and 2 */
+		write_then_idle(&t, outside[i], REGD_FCC, 0, 0, 0, 1);
+		write_then_idle(&t, outside[i], REGD_ETSI, 0, 0, 0, 1);
+		/* in auto: still follows the plan */
+		boot(&t, 2, REGD_FCC);
+		write_then_idle(&t, outside[i], REGD_FCC, 2, 0, 0, 0);
+		write_then_idle(&t, outside[i], REGD_ETSI, 2, 1, 1, 0);
+		write_then_idle(&t, outside[i], REGD_FCC, 2, 0, 1, 1);
+
+		/* loaded with it: runs as normal on every plan, and the first
+		 * write inside the three is taken */
+		boot(&t, outside[i], REGD_ETSI);
+		write_then_idle(&t, outside[i], REGD_ETSI, RTW_EDCCA_MODE_INVALID, 0, 0, 0);
+		write_then_idle(&t, 2, REGD_ETSI, 2, 1, 1, 0);
+	}
+}
+
 int main(void)
 {
 	table_cases();
@@ -235,6 +395,9 @@ int main(void)
 	transition_table();
 	mode_changes_across_plan_changes();
 	every_transition();
+	user_take_table();
+	user_changes_at_runtime();
+	out_of_range_writes();
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures != 0;

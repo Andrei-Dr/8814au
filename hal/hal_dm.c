@@ -418,12 +418,39 @@ static void rtw_edcca_forgetting_factor_restore(struct dm_struct *phydm)
 }
 
 /*
- * The EDCCA mode phydm is to use for this adapter: what its rtw_adaptivity_en
+ * One log line for a value of rtw_adaptivity_en that the sync ignores: when
+ * it first sees the value, not on every tick that still finds it there, and
+ * again only for another such value or after a valid one came in between.
+ * The parameter is the module's, so this is too; two adapters that race here
+ * print the line twice at worst.
+ */
+static void rtw_edcca_user_note(unsigned int live)
+{
+	static unsigned int noted;	/* the ignored value last reported; 0 (a valid one): none */
+
+	if (rtw_edcca_user_valid(live)) {
+		noted = 0;
+		return;
+	}
+	if (noted == live)
+		return;
+	noted = live;
+	RTW_WARN("rtw_adaptivity_en=%u is not 0, 1 or 2: ignored, the EDCCA mode stays as it was set\n", live);
+}
+
+/*
+ * The EDCCA mode phydm is to use for this adapter: what the rtw_adaptivity_en
  * setting means under the channel plan in force (rtw_edcca_mode_eff()). The
- * setting stays as the user set it; the mode in force is what phydm reads
- * through the hook and what the config message reports next to the setting.
- * Recomputed before every use, so a plan change and a change of the setting
- * take hold within one tick. A change across ETSI adaptivity takes the radio
+ * setting is the module parameter, which a write changes while the module
+ * runs: it is read here, once, and a value in 0..2 becomes this adapter's
+ * setting (registrypriv.adaptivity_en, which the config message and every
+ * other reader use), a value outside is ignored and the setting stays
+ * (rtw_edcca_user_take()). The mode in force is what phydm reads through
+ * the hook and what the config message reports next to the setting.
+ * Recomputed before every use, so a plan change and a write of the setting
+ * take hold within one tick. No lock: the parameter is one word, read once,
+ * and the registry copy is written only here, on the paths that already
+ * write the mode in force. A change across ETSI adaptivity takes the radio
  * with it: entering it applies what booting in it applies, leaving it undoes
  * that, so the same mode gives the same radio whatever order it came in.
  * The value is stored before the writes so that phydm acts on the mode that
@@ -437,10 +464,14 @@ void rtw_edcca_mode_sync(_adapter *adapter)
 	struct registry_priv *regsty = &adapter->registrypriv;
 	struct dm_struct *phydm = adapter_to_phydm(adapter);
 	u8 prev_eff = regsty->adaptivity_eff;
+	unsigned int live = READ_ONCE(rtw_adaptivity_en);
 	u8 new_eff;
 
 	/* the rule's own name for the regulation (a host test compiles it) is the plan table's value */
 	BUILD_BUG_ON(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI);
+
+	rtw_edcca_user_note(live);
+	regsty->adaptivity_en = rtw_edcca_user_take(regsty->adaptivity_en, live);
 
 	new_eff = rtw_edcca_mode_eff(regsty->adaptivity_en,
 		rtw_chplan_get_default_regd(adapter_to_rfctl(adapter)->ChannelPlan));
