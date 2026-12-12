@@ -140,6 +140,35 @@ class Cases(unittest.TestCase):
                 uid = int(FakeFS(t).read('/proc/self/status').split('Uid:', 1)[1].split()[1])
                 self.assertEqual((uid, uid == 0), (t.euid(), root))
 
+    def retune(self, nl=(), link=()):
+        """The row of events.watch's retune case over a world whose subscriptions answer NL and LINK."""
+        mod, = [m for m in runner.discover() if m.OP == 'events.watch']
+        w = fake.with_link_events(fake.with_events(build_world(), list(nl)), list(link))
+        _, rows, _, t = run_cases(mod, w)
+        row, = [r for r in rows if r['case'] == 'a_monitor_retune_is_recorded']
+        return row, t
+
+    def test_the_retune_case_records_the_control_and_what_came_before_it(self):
+        import test_ops_events_watch as E
+        idx = fake.world()['ifaces']['wlan0']['ifindex']
+        control = [(100, E.newlink(idx, False)), (200, E.newlink(idx, True))]
+        row, t = self.retune(link=control)
+        self.assertEqual((row['verdict'], row['detail']), ('pass', 'control: 2 link events; retune: 0 events ()'))
+        # the case did retune and did flap the link, and put both back
+        self.assertIn(('nl80211', 'NL80211_CMD_SET_CHANNEL'), t.calls)
+        flaps = [(s['ifindex'], s['up']) for s in t.sent if s.get('rtnl') == 'set_link']
+        self.assertIn([(idx, False), (idx, True)], [flaps[k:k + 2] for k in range(len(flaps))])
+        self.assertEqual(t.w['ifaces']['wlan0']['up'], fake.world()['ifaces']['wlan0']['up'])
+        self.assertEqual(t.w['ifaces']['wlan0']['freq'], fake.world()['ifaces']['wlan0']['freq'])
+        row, _ = self.retune(nl=[(50, E.ch_switch(2462, ifindex=idx)), (60, E.DW)], link=control)
+        self.assertEqual((row['verdict'], row['detail']),
+                         ('pass', 'control: 2 link events; retune: 1 events (ch_switch)'))
+
+    def test_the_retune_case_skips_when_the_control_was_not_seen(self):
+        row, _ = self.retune()
+        self.assertEqual(row['verdict'], 'skip')
+        self.assertIn('0 link events', row['detail'])
+
     def test_a_live_parameter_the_manifest_does_not_know_fails(self):
         mod = [m for m in runner.discover() if m.OP == 'manifest.get'][0]
         _, rows, _, _ = run_cases(mod, build_world(unknown_param=True, rtw_api=None))
