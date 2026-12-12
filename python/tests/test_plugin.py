@@ -110,6 +110,124 @@ def test_the_skill_command_takes_exactly_one_of_its_options(argv):
     assert rc == 2 and doc['error']['code'] == 'invalid_argument' and 'skill takes' in doc['error']['message']
 
 
+# ---- python -m rtl8814au skill --install DIR ----
+
+SKILL = os.path.join(ROOT, 'skills', 'rtl8814au')
+
+
+def listed():
+    with open(os.path.join(SKILL, 'manifest.json'), encoding='utf-8') as f:
+        return sorted(json.load(f)['files']) + ['manifest.json']
+
+
+def tree(d):
+    """{relative path: (bytes, mtime_ns)} of every file under D (links not followed)."""
+    out = {}
+    for base, dirs, files in os.walk(d):
+        for n in files:
+            p = os.path.join(base, n)
+            with open(p, 'rb') as f:
+                out[os.path.relpath(p, d)] = (f.read(), os.lstat(p).st_mtime_ns)
+    return out
+
+
+def refused(argv, *words):
+    rc, doc = run_cli(argv)
+    assert rc == 2 and doc['ok'] is False and doc['error']['code'] == 'invalid_argument', doc
+    for w in words:
+        assert w in doc['error']['message'], (w, doc['error']['message'])
+    return doc['error']['message']
+
+
+def test_install_into_a_skills_directory_copies_exactly_the_listed_files(tmp_path):
+    rc, doc = run_cli(['skill', '--install', str(tmp_path)])
+    target = tmp_path / 'rtl8814au'
+    assert rc == 0 and doc == {'installed': str(target), 'files': len(listed()), 'changed': True}
+    got = tree(str(target))
+    assert sorted(got) == listed()
+    for rel in listed():
+        with open(os.path.join(SKILL, rel), 'rb') as f:
+            assert got[rel][0] == f.read(), rel
+
+
+def test_install_again_changes_nothing_and_writes_nothing(tmp_path):
+    run_cli(['skill', '--install', str(tmp_path)])
+    before = tree(str(tmp_path / 'rtl8814au'))
+    rc, doc = run_cli(['skill', '--install', str(tmp_path)])
+    assert rc == 0 and doc['changed'] is False and doc['files'] == len(listed())
+    assert tree(str(tmp_path / 'rtl8814au')) == before          # same bytes, same mtimes: nothing written
+
+
+def test_extra_files_beside_an_identical_install_are_left_alone(tmp_path):
+    run_cli(['skill', '--install', str(tmp_path)])
+    (tmp_path / 'rtl8814au' / 'notes.md').write_text('mine')
+    (tmp_path / 'rtl8814au' / 'references' / 'local.md').write_text('mine too')
+    rc, doc = run_cli(['skill', '--install', str(tmp_path)])
+    assert rc == 0 and doc['changed'] is False
+    assert (tmp_path / 'rtl8814au' / 'notes.md').read_text() == 'mine'
+
+
+def test_a_listed_file_that_differs_is_named_and_nothing_is_overwritten(tmp_path):
+    run_cli(['skill', '--install', str(tmp_path)])
+    names = [r for r in listed() if r.startswith('references/')]
+    for rel in names[-2:]:
+        (tmp_path / 'rtl8814au' / rel).write_text('edited')
+    before = tree(str(tmp_path / 'rtl8814au'))
+    refused(['skill', '--install', str(tmp_path)], os.path.join(str(tmp_path), 'rtl8814au', names[-2]), 'differs')
+    assert tree(str(tmp_path / 'rtl8814au')) == before
+
+
+def test_a_listed_file_that_is_missing_is_named_and_nothing_is_written(tmp_path):
+    run_cli(['skill', '--install', str(tmp_path)])
+    os.remove(str(tmp_path / 'rtl8814au' / 'SKILL.md'))
+    before = tree(str(tmp_path / 'rtl8814au'))
+    refused(['skill', '--install', str(tmp_path)], os.path.join(str(tmp_path), 'rtl8814au', 'SKILL.md'), 'missing')
+    assert tree(str(tmp_path / 'rtl8814au')) == before
+
+
+def test_a_directory_that_does_not_exist_or_is_a_file_is_refused(tmp_path):
+    refused(['skill', '--install', str(tmp_path / 'absent')], str(tmp_path / 'absent'))
+    (tmp_path / 'file').write_text('x')
+    refused(['skill', '--install', str(tmp_path / 'file')], str(tmp_path / 'file'))
+    assert sorted(os.listdir(str(tmp_path))) == ['file']
+
+
+@pytest.mark.parametrize('link', ['rtl8814au', 'rtl8814au/references', 'rtl8814au/SKILL.md'])
+def test_a_link_where_the_install_writes_or_compares_is_refused(tmp_path, link):
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    dest = tmp_path / 'skills'
+    dest.mkdir()
+    if link != 'rtl8814au':
+        run_cli(['skill', '--install', str(dest)])
+        p = dest / link
+        if p.is_dir():
+            for base, dirs, files in os.walk(str(p), topdown=False):
+                for n in files:
+                    os.remove(os.path.join(base, n))
+                os.rmdir(base)
+        else:
+            os.remove(str(p))
+    os.symlink(str(outside), str(dest / link))
+    refused(['skill', '--install', str(dest)], str(dest / link), 'link')
+    assert os.listdir(str(outside)) == []
+
+
+@pytest.mark.parametrize('rel', ['/etc/passwd', '../escape.md', 'references/../../x.md', 'notes.txt',
+                                 'references/sub/x.md', 'references/.hidden.md'])
+def test_a_manifest_entry_outside_the_skill_rule_is_refused_before_anything_is_written(tmp_path, monkeypatch,
+                                                                                      rel):
+    src = tmp_path / 'src'
+    src.mkdir()
+    (src / 'SKILL.md').write_text('# skill\n')
+    (src / 'manifest.json').write_text(json.dumps({'files': {'SKILL.md': {}, rel: {}}}))
+    monkeypatch.setattr(skill, 'skill_dir', lambda name='rtl8814au': str(src))
+    dest = tmp_path / 'dest'
+    dest.mkdir()
+    refused(['skill', '--install', str(dest)], rel)
+    assert os.listdir(str(dest)) == []
+
+
 @pytest.mark.parametrize('pep440,semver', [
     ('1.0.0', '1.0.0'),
     ('1.0.0.dev0', '1.0.0-dev.0'),
