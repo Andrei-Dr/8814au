@@ -61,4 +61,4 @@ def library(name):
     into a failure too. Only an absent library with neither skips."""
     if os.environ.get('RTL8814AU_REQUIRE_EXT') or importlib.util.find_spec(name) is not None:
         return importlib.import_module(name)
-    pytest.skip('%s is not installed (pip install "rtl8814au[%s]")' % (name, name))
+    pytest.skip('%s is not installed (pip install "rtl8814au[%s]")' % (name, name), allow_module_level=True)
