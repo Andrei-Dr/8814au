@@ -253,10 +253,14 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
         last_send = t0_epoch + (res['sent'] - 1) * interval_ns if res['sent'] else t0_epoch
         window_end = last_send + window_ms * 1000000
         sent_set = set(dot11)
+        stopped = None
         while True:
-            left_ms = min((window_end - time.time_ns()) // 1000000,
-                          int((ctx.deadline - time.monotonic()) * 1000))
+            window_left_ms = (window_end - time.time_ns()) // 1000000
+            left_ms = min(window_left_ms, int((ctx.deadline - time.monotonic()) * 1000))
             if left_ms <= 0:
+                # the wait is in whole milliseconds: under one left of the window ends it, and only a window
+                # with a whole one still left was cut by the call's deadline
+                stopped = window_left_ms > 0
                 break
             for frame in cap.frames(timeout_ms=left_ms):
                 payload = frame.dot11[:-frame.fcs_len] if frame.fcs_len else frame.dot11
@@ -280,7 +284,8 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
                 break
             if cap.ended != 'timeout':
                 break                # max_frames cannot end this read (no frame cap); interrupted ends it too
-        stopped = not down and time.time_ns() < window_end     # the call's deadline got there first
+        if stopped is None:
+            stopped = not down and time.time_ns() < window_end     # the call's deadline got there first
     finally:
         cap.close()
     if res['stopped_at_deadline']:
