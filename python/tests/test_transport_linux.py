@@ -141,13 +141,14 @@ def test_sample_is_the_capture_engines_sample(monkeypatch):
 
 class FakePacket(object):
     """A sys.modules swap for socket and select tight enough for inject(): every call lands in EVENTS in
-    order; the first sends raise ERRORS (each an OSError), the rest succeed."""
+    order; the first sends raise ERRORS (each an OSError), the rest succeed; a setsockopt of the qdisc-bypass
+    option raises BYPASS_ERRNO when one is given."""
 
     AF_PACKET = 17
     SOCK_RAW = 3
 
-    def __init__(self, errors=()):
-        self.errors, self.events = list(errors), []
+    def __init__(self, errors=(), bypass_errno=None):
+        self.errors, self.events, self.bypass_errno = list(errors), [], bypass_errno
 
     def htons(self, x):
         return x
@@ -158,6 +159,11 @@ class FakePacket(object):
 
     def bind(self, addr):
         self.events.append(('bind', addr))
+
+    def setsockopt(self, level, opt, val):
+        self.events.append(('setsockopt', level, opt, val))
+        if self.bypass_errno is not None and (level, opt) == (263, 20):
+            raise OSError(self.bypass_errno, os.strerror(self.bypass_errno))
 
     def setblocking(self, flag):
         self.events.append(('setblocking', flag))
@@ -216,3 +222,42 @@ def test_the_inject_socket_receives_nothing(monkeypatch):
     transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
     assert fake.events[0] == ('socket', FakePacket.AF_PACKET, FakePacket.SOCK_RAW, 0)
     assert ('bind', ('wlan0', 0)) in fake.events
+
+
+BYPASS_ASK = ('setsockopt', 263, 20, 1)     # SOL_PACKET, PACKET_QDISC_BYPASS, the int 1
+
+
+def test_the_inject_socket_asks_the_kernel_to_bypass_the_qdisc(monkeypatch):
+    # PACKET_QDISC_BYPASS pushes the frames this socket sends straight to the driver, past the qdisc: it is
+    # asked for right after the socket exists, and the answer says whether the kernel took it
+    fake = FakePacket()
+    patch_packet(monkeypatch, fake)
+    import time
+    res = transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
+    assert BYPASS_ASK in fake.events
+    assert fake.events.index(BYPASS_ASK) < fake.events.index(('bind', ('wlan0', 0)))    # right after creation
+    assert res['qdisc_bypass'] is True
+    assert res['sent'] == 1
+
+
+def test_a_kernel_that_does_not_know_the_bypass_still_sends(monkeypatch):
+    # ENOPROTOOPT is an old kernel's "no such option": not an error, the frames only go through the qdisc
+    fake = FakePacket(bypass_errno=errno.ENOPROTOOPT)
+    patch_packet(monkeypatch, fake)
+    import time
+    res = transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
+    assert BYPASS_ASK in fake.events
+    assert res['qdisc_bypass'] is False and res['sent'] == 1
+
+
+def test_any_other_refusal_of_the_bypass_is_the_kernels_answer(monkeypatch):
+    # a refusal that is not "no such option" says something is wrong with this socket: it ends the call
+    # before anything was sent, and the socket is closed
+    fake = FakePacket(bypass_errno=errno.EPERM)
+    patch_packet(monkeypatch, fake)
+    import time
+    with pytest.raises(TransportError) as e:
+        transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
+    assert e.value.errno == errno.EPERM
+    assert ('send', INJECT_BUF) not in fake.events
+    assert fake.events[-1] == ('close',)
