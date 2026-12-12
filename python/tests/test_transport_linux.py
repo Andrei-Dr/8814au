@@ -163,8 +163,9 @@ class FakePacket(object):
     AF_PACKET = 17
     SOCK_RAW = 3
 
-    def __init__(self, errors=(), bypass_errno=None):
+    def __init__(self, errors=(), bypass_errno=None, setblocking_errno=None):
         self.errors, self.events, self.bypass_errno = list(errors), [], bypass_errno
+        self.setblocking_errno = setblocking_errno
 
     def htons(self, x):
         return x
@@ -183,6 +184,8 @@ class FakePacket(object):
 
     def setblocking(self, flag):
         self.events.append(('setblocking', flag))
+        if self.setblocking_errno is not None:
+            raise OSError(self.setblocking_errno, os.strerror(self.setblocking_errno))
 
     def send(self, buf):
         self.events.append(('send', buf))
@@ -217,7 +220,7 @@ def _again():
 
 def test_the_inject_socket_is_made_nonblocking_before_anything_can_block(monkeypatch):
     # a monitor interface with its qdisc can block a blocking send in the kernel past the deadline: the
-    # socket must answer EAGAIN instead, which the loop already waits out with poll(POLLOUT)
+    # socket must answer EAGAIN instead, which the loop already waits out with real, bounded waits
     fake = FakePacket(errors=[_again(), _again()])
     patch_packet(monkeypatch, fake)
     import time
@@ -225,7 +228,7 @@ def test_the_inject_socket_is_made_nonblocking_before_anything_can_block(monkeyp
     assert fake.events[0][0] == 'socket'
     assert fake.events[1] == ('setblocking', False)                  # right after creating it: never blocking
     assert fake.events.index(('setblocking', False)) < fake.events.index(('send', INJECT_BUF))
-    assert [e[1] for e in fake.events if e[0] == 'poll'] == pytest.approx([10.0, 10.0])   # waited out through poll
+    assert not [e for e in fake.events if e[0] == 'poll']  # the wait is the clock's, not a poll that is always ready
     assert res['sent'] == 1 and res['backpressure_waits'] == 2
 
 
@@ -238,6 +241,35 @@ def test_the_inject_socket_receives_nothing(monkeypatch):
     transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
     assert fake.events[0] == ('socket', FakePacket.AF_PACKET, FakePacket.SOCK_RAW, 0)
     assert ('bind', ('wlan0', 0)) in fake.events
+
+
+class ScriptedClock(object):
+    """A sys.modules swap for the time module: monotonic answers the script's clock and sleep moves it."""
+
+    def __init__(self):
+        self.now, self.sleeps = 0.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.now += s
+
+
+def test_a_backpressure_wait_through_the_real_socket_path_is_a_real_wait(monkeypatch):
+    # POLLOUT on a packet socket is ready whenever the socket's own send buffer has room
+    # (af_packet's packet_poll ORs in datagram_poll), which is true even while the driver's transmit pool
+    # is dry: a poll-based wait returns at once and collapses the advertised 10 ms absorption window to a
+    # spin. The wait is the clock's, and the loop caps it at the deadline.
+    cl = ScriptedClock()
+    fake = FakePacket(errors=[_again(), _again()])
+    patch_packet(monkeypatch, fake)
+    monkeypatch.setitem(sys.modules, 'time', cl)
+    res = transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, 5.0)
+    assert cl.sleeps == pytest.approx([0.01, 0.01])          # two real 10 ms waits through a full pool
+    assert [e for e in fake.events if e[0] == 'poll'] == []  # nothing was spun on a poll that is always ready
+    assert res['sent'] == 1 and res['backpressure_waits'] == 2
 
 
 BYPASS_ASK = ('setsockopt', 263, 20, 1)     # SOL_PACKET, PACKET_QDISC_BYPASS, the int 1
@@ -264,6 +296,20 @@ def test_a_kernel_that_does_not_know_the_bypass_still_sends(monkeypatch):
     res = transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
     assert BYPASS_ASK in fake.events
     assert res['qdisc_bypass'] is False and res['sent'] == 1
+
+
+def test_a_socket_that_fails_after_its_fd_is_born_is_closed_anyway(monkeypatch):
+    # F-FD-RACE: the fd was born at the socket() line, but the close owned it only from a later try block:
+    # an OSError from setblocking - the fcntl of O_NONBLOCK, an ENOMEM-class raise between the two - left
+    # the fd of a socket nobody will ever use. From the fd's birth to the finally that closes it, every
+    # refusal closes first, the way a refused bypass already did.
+    fake = FakePacket(setblocking_errno=errno.ENOMEM)
+    patch_packet(monkeypatch, fake)
+    import time
+    with pytest.raises(TransportError) as e:
+        transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
+    assert e.value.errno == errno.ENOMEM
+    assert fake.events == [('socket', 17, 3, 0), ('setblocking', False), ('close',)], fake.events
 
 
 def test_any_other_refusal_of_the_bypass_is_the_kernels_answer(monkeypatch):

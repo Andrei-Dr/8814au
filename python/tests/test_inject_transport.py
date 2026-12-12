@@ -58,6 +58,7 @@ def run(sc, buffers=(BUF,), count=1, interval_ms=0, deadline=1e9):
 def test_a_send_counts_its_80211_bytes_without_the_radiotap_header():
     r = run(Script(), count=2)
     assert r == {'sent': 2, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 24,
+                 'first_send_ns': 0, 'last_send_ns': 0,
                  'elapsed_ns': 0, 'stopped_at_deadline': False}
 
 
@@ -123,10 +124,50 @@ def test_the_loop_stops_at_the_deadline_and_keeps_what_it_sent():
     assert r['elapsed_ns'] == 15_000_000
 
 
+def test_a_backpressure_wait_is_cut_short_by_the_time_left_before_the_deadline():
+    # the wait must never be longer than the time the call still has: a kernel whose pool stays dry is
+    # given at most the deadline's remaining fraction of a wait, then the frame is that wait's error
+    class Blocking(Script):
+        """A kernel whose wait really waits: the clock moves by what it was asked for."""
+
+        def poll(self, s):
+            self.polls.append(s)
+            self.now += s
+
+    sc = Blocking(fails=2)                    # the pool is dry once past the deadline's 5 ms
+    r = run(sc, count=1, deadline=0.005)
+    assert sc.polls == [0.005]                # asked for 10 ms, given the 5 ms the call had left
+    assert r['sent'] == 0 and r['errors'] == 1 and r['stopped_at_deadline'] is True
+    assert r['elapsed_ns'] == 5_000_000       # never slept past the deadline
+
+
 def test_a_deadline_already_passed_sends_nothing():
     r = run(Script(), count=3, deadline=0.0)
     assert r == {'sent': 0, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 0,
+                 'first_send_ns': None, 'last_send_ns': None,
                  'elapsed_ns': 0, 'stopped_at_deadline': True}
+
+
+def test_the_answer_stamps_the_first_and_the_last_accepted_send():
+    # F-EXCH-WINDOW: monitor.exchange anchors its window on the real sends, so the loop reports when the
+    # first and the last accepted send completed on its own clock. The scripted clock makes the stamps
+    # exact: a paced plan's last send sits (count-1)*interval after the first, and a plan whose pool was
+    # dry is stamped after the real waits its sends waited out - time the pacing estimate never knew about.
+    r = run(Script(), count=3, interval_ms=10)
+    assert r['first_send_ns'] == 0 and r['last_send_ns'] == 20_000_000
+
+    class Pool(Script):
+        """A kernel whose backpressure wait really waits: the clock moves by what the loop asked for."""
+
+        def poll(self, s):
+            self.polls.append(s)
+            self.now += s
+
+    sc = Pool(fails=2)
+    r = run(sc, count=1)
+    assert r['sent'] == 1 and r['backpressure_waits'] == 2
+    assert r['first_send_ns'] == 20_000_000 and r['last_send_ns'] == 20_000_000   # the accepted send left
+                                                                                  # after both waits
 
 
 # ---- the same loop through the fake transport (the op's tests and the conformance case run on it) ----
@@ -139,8 +180,13 @@ def test_fake_inject_records_the_buffers_and_counts_the_wire():
     w = fake.world()
     t = fake.FakeTransport(w)
     r = fake_run(t, count=3)
+    # the send stamps are host-clock facts (the exchange window is anchored on them): the fake stamps its
+    # accepted sends with the host's monotonic clock, span knob aside
+    first_send, last_send = r.pop('first_send_ns'), r.pop('last_send_ns')
     assert r == {'sent': 3, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 36,
                  'elapsed_ns': 0, 'stopped_at_deadline': False, 'path': 'send', 'qdisc_bypass': True}
+    assert isinstance(first_send, int) and first_send <= last_send
+    assert 0 <= last_send - first_send < 1_000_000_000
     assert t.sent[-1] == {'inject': 'wlan0', 'buffers': [BUF, BUF, BUF], 'bytes': 36}
     assert ('packet', 'wlan0') in t.calls
     assert w['tx_stats']['wlan0']['tx_packets'] == 3
@@ -188,7 +234,7 @@ def test_the_pool_waits_stop_at_the_deadline_and_end_the_loop():
 
     sc = Blocking(fails=10 ** 6)              # the pool never frees: an ENOBUFS storm
     r = run(sc, count=5, deadline=0.03)       # 30 ms in: three 10 ms waits, then the deadline
-    assert sc.polls == [0.01, 0.01, 0.01]
+    assert sc.polls == pytest.approx([0.01, 0.01, 0.01])   # the last is the deadline's remainder
     assert r['sent'] == 0 and r['errors'] == 1 and r['first_errno'] == errno.ENOBUFS
     assert r['stopped_at_deadline'] is True
     assert r['elapsed_ns'] <= 40_000_000      # never more than the deadline plus one wait

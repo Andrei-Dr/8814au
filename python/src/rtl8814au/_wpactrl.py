@@ -5,7 +5,11 @@
 The daemon listens on a unix datagram socket (its ctrl_interface directory plus the interface name). The client
 binds a socket of its own in a private directory, so the daemon can address its replies, and sends one command per
 datagram. After ATTACH the daemon also sends unsolicited events ("<LEVEL>TEXT") to the same socket: they are queued
-while a reply is awaited, never dropped. The SDK never starts, configures or saves the daemon's configuration.
+while a reply is awaited, never dropped. The daemon answers commands in order and with no correlation id, so a
+reply that arrives after its command timed out belongs to that abandoned command, not to the next one: after a
+timeout the connection is re-established before another command goes out (a queue that can only hold the
+abandoned reply is dropped with the old socket, and ATTACH is redone when the client was a monitor). The SDK never
+starts, configures or saves the daemon's configuration.
 
 Errors are Rtl8814auError with transport {"kind": "wpa_ctrl", "socket", "request"[, "reply"]}. The request a
 caller passes as SHOWN is the one an error names: a command carrying a secret is never put in an error, only its
@@ -29,21 +33,53 @@ LOCAL_NAME = 'c'
 class Conn(object):
     def __init__(self, path, missing_hint):
         self.path = path
+        self.missing_hint = missing_hint
         self.attached = False
+        self.stale = False
         self.events = []
         self.sock = None
         self.local_dir = None
         if not hasattr(socket, 'AF_UNIX'):
             raise self._error('unavailable', 'this host has no unix sockets: the daemon\'s control interface '
                               'cannot be reached', None, hint='run on the adapter\'s Linux host')
+        self._open()
+
+    def _open(self):
+        """Bind the client's own socket in a private directory of its own and connect it to the daemon."""
         self.local_dir = tempfile.mkdtemp(prefix='rtl8814au-ctrl-', dir='/tmp')
         try:
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
             self.sock.bind(os.path.join(self.local_dir, LOCAL_NAME))
-            self.sock.connect(path)
+            self.sock.connect(self.path)
         except OSError as e:
-            self.close()
-            raise self._connect_error(e, missing_hint)
+            self._discard()
+            raise self._connect_error(e, self.missing_hint)
+
+    def _discard(self):
+        """Close the client's socket and remove its directory - the queue of unread datagrams goes with them.
+        No DETACH: this abandons a connection, close() is the polite one."""
+        if self.sock is not None:
+            self.sock.close()
+            self.sock = None
+        if self.local_dir is not None:
+            for path in (os.path.join(self.local_dir, LOCAL_NAME), self.local_dir):
+                try:
+                    (os.rmdir if path == self.local_dir else os.unlink)(path)
+                except OSError:
+                    pass
+            self.local_dir = None
+
+    def reconnect(self, timeout_s):
+        """Drop the socket and whatever its queue holds and re-establish the connection, ATTACHing again when
+        this client was a monitor. The daemon answers in order on the address a command came from, so a queue
+        left by a timeout can only hold the abandoned command's reply: nothing in it may answer a new command."""
+        self.stale = False
+        attached = self.attached
+        self.attached = False          # abandon, do not DETACH: the old queue is thrown away unread
+        self._discard()
+        self._open()
+        if attached:
+            self.attach(timeout_s)
 
     def _transport(self, request=None, reply=None):
         t = {'kind': 'wpa_ctrl', 'socket': self.path}
@@ -83,8 +119,12 @@ class Conn(object):
         return data.decode('utf-8', 'replace')
 
     def request(self, command, timeout_s, shown=None):
-        """The daemon's reply to COMMAND (its text, as sent). SHOWN: what an error names in place of COMMAND."""
+        """The daemon's reply to COMMAND (its text, as sent). SHOWN: what an error names in place of COMMAND.
+        A command sent after a timeout goes out on a re-established connection (see reconnect): the queue of
+        the old one can only hold the reply of the command that was given up on."""
         shown = command if shown is None else shown
+        if self.stale:
+            self.reconnect(timeout_s)
         try:
             self.sock.send(command.encode('utf-8'))
         except OSError as e:
@@ -96,7 +136,8 @@ class Conn(object):
             left = end - time.monotonic()
             text = self._recv(left, shown) if left > 0 else None
             if text is None:
-                raise self._error('timeout', 'the daemon at %s did not answer within %d ms'
+                self.stale = True      # the reply may still come: it belongs to this command, and the
+                raise self._error('timeout', 'the daemon at %s did not answer within %d ms'  #   queue it lands in is thrown away
                                   % (self.path, round(timeout_s * 1000)), shown, retryable=True,
                                   hint='read the state back (the command may have taken effect), then retry')
             if self.attached and text.startswith('<'):
@@ -136,21 +177,12 @@ class Conn(object):
 
     def close(self):
         """DETACH when attached, then remove the client's own socket and directory. Twice is harmless."""
-        if self.sock is not None:
-            if self.attached:
-                try:
-                    self.sock.send(b'DETACH')
-                    self.sock.settimeout(DETACH_WAIT_S)
-                    self.sock.recv(BUFSIZE)
-                except OSError:
-                    pass
-                self.attached = False
-            self.sock.close()
-            self.sock = None
-        if self.local_dir is not None:
-            for path in (os.path.join(self.local_dir, LOCAL_NAME), self.local_dir):
-                try:
-                    (os.rmdir if path == self.local_dir else os.unlink)(path)
-                except OSError:
-                    pass
-            self.local_dir = None
+        if self.sock is not None and self.attached:
+            try:
+                self.sock.send(b'DETACH')
+                self.sock.settimeout(DETACH_WAIT_S)
+                self.sock.recv(BUFSIZE)
+            except OSError:
+                pass
+            self.attached = False
+        self._discard()

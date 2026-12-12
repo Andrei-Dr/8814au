@@ -128,6 +128,7 @@ def test_the_slot_layout_is_the_kernels_one_byte_for_byte():
     assert bytes(k.ring[DATA_OFF:DATA_OFF + len(BUF)]) == BUF
     assert bytes(k.ring[k.frame_size:]) == bytes(k.frame_size)     # slot 1 was never written
     assert r == {'sent': 1, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 24,
+                 'first_send_ns': 0, 'last_send_ns': 0,
                  'elapsed_ns': 0, 'stopped_at_deadline': False}
     assert k.violations == 0
 
@@ -152,6 +153,7 @@ def test_a_wrong_format_slot_is_that_frames_error_and_the_loop_goes_on():
     k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=4, wrong={1})
     r = run(k, buffers, count=1)
     assert r == {'sent': 5, 'errors': 1, 'first_errno': errno.EINVAL, 'backpressure_waits': 0,
+                 'first_send_ns': 0, 'last_send_ns': 0,
                  'bytes': 5 * 24, 'elapsed_ns': 0, 'stopped_at_deadline': False}
     assert sorted(d[8] for _, _, d in k.claims) == [0, 2, 3, 4, 5]   # every frame but the refused one, once
     assert len(k.kicks) == 2                          # the second kick delivered what the refusal left behind
@@ -164,7 +166,8 @@ def test_the_deadline_stops_filling_and_the_kernel_keeps_what_it_took():
     k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=4, free='none')
     r = run(k, [tag(i) for i in range(4)], count=100, deadline=0.03)
     assert r['sent'] == 4 and r['errors'] == 0 and r['stopped_at_deadline'] is True
-    assert r['backpressure_waits'] == len(k.polls) == 3 and k.polls == [0.01] * 3
+    assert r['backpressure_waits'] == len(k.polls) == 3
+    assert k.polls == pytest.approx([0.01] * 3)            # the last is the deadline's remainder
     assert len(k.claims) == 4                                   # nothing was filled or kicked past it
     assert r['elapsed_ns'] == 30_000_000
     assert r['bytes'] == 4 * 24
@@ -181,11 +184,116 @@ def test_one_kick_per_batch_never_one_per_frame():
 
 def test_a_dry_driver_pool_is_waited_out_on_the_kick_like_the_plain_path():
     # the driver's transmit pool full makes the kick itself answer ENOBUFS with the frames still marked:
-    # the wait is the plain path's wait (poll(POLLOUT), counted) and the next kick takes them
+    # the wait is the plain path's wait (a real, deadline-capped one, counted) and the next kick takes them
     k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=4, fail_kicks=2)
     r = run(k, [tag(i) for i in range(4)])
     assert r['sent'] == 4 and r['errors'] == 0 and r['backpressure_waits'] == 2
     assert k.polls == [0.01, 0.01] and [len(b) for b in k.kicks] == [4]
+
+
+def test_a_kick_refused_at_the_deadline_with_the_ring_untouched_counts_the_batch_as_errors():
+    # the driver's pool dry when a fresh batch is handed over: every kick refuses with ENOBUFS, the kernel
+    # reads none of the batch, the wait budget runs out at the deadline and the batch's frames are errors
+    # of that errno with their slots given back (they were not sent)
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=2, free='none', fail_kicks=2)
+    r = run(k, [tag(0), tag(1)], count=2, deadline=0.005)
+    assert r == {'sent': 0, 'errors': 2, 'first_errno': errno.ENOBUFS, 'backpressure_waits': 1, 'bytes': 0,
+                 'first_send_ns': 0, 'last_send_ns': 0,
+                 'elapsed_ns': 5_000_000, 'stopped_at_deadline': True}
+    assert k.claims == [] and k.violations == 0
+    assert k.polls == [0.005]                 # the wait is the deadline's whole remaining time, never more
+    assert struct.unpack_from('<II', k.ring, 0)[0] == AVAILABLE          # the batch's slots were given back
+    assert struct.unpack_from('<II', k.ring, k.frame_size)[0] == AVAILABLE
+
+
+def test_the_ring_stamps_the_first_and_the_last_frame_handed_to_the_kernel():
+    # F-EXCH-WINDOW: the ring answer carries the same send stamps as the plain loop - the moments the
+    # plan's bytes left the SDK into the ring. On a ring the filling waits for returned slots, so the
+    # stamps lie behind those waits: with the scripted clock they are exact, the first fill at 0 and the
+    # last after the two pool waits that freed the slots it filled into.
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=2, free='poll')
+    r = run(k, [tag(0), tag(1)], count=2)
+    assert r['sent'] == 4
+    assert r['first_send_ns'] == 0 and r['last_send_ns'] == 20_000_000
+
+
+def test_a_dry_pool_at_the_deadline_ends_the_plan_stopped_like_the_plain_path():
+    # RV1 F-B4-STOPPED (M1): a driver pool dry at the deadline must end the ring plan the way it ends the
+    # plain loop (test_the_pool_waits_stop_at_the_deadline_and_end_the_loop: stopped_at_deadline true, the
+    # failed frame an error of that errno). hand()'s docstring claimed the wait past the deadline sets
+    # stopped; it never set it, so the same kernel condition answered stopped on one path and not the other.
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=4, free='none', fail_kicks=10 ** 6)
+    r = run(k, [tag(i) for i in range(4)], count=1, deadline=0.025)
+    assert r['sent'] == 0 and r['errors'] == 4 and r['first_errno'] == errno.ENOBUFS
+    assert r['stopped_at_deadline'] is True
+    assert k.claims == [] and k.violations == 0
+    assert k.polls == pytest.approx([0.01, 0.01, 0.005])       # the last wait is the deadline's remainder
+
+
+def test_a_deadline_cut_between_two_kicks_counts_the_unsent_batch_nowhere():
+    # RV1 F-B4-DEADLINE-SENT (H2): the clock moves while the plan is filled (it is the wall clock out
+    # there; this scripted kernel's time only moves on a poll), the deadline cuts the filling between two
+    # kicks, and the stop accounting must not report slots the kernel never read a byte of - still
+    # TP_STATUS_SEND_REQUEST, never handed to any kick - as sent. A stepping clock stands in for time.
+    # (The clock steps per observation, so it counts the loop's send stamps too: the deadline is set for
+    # two fills to land, the third top check to be cut, whatever the stamping costs.)
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=8, free='none')
+    step = [0]
+
+    def clock():
+        step[0] += 1
+        return (step[0] - 1) * 0.01
+
+    r = transport_linux.run_inject_ring(k.ring, k.frame_size, k.frame_nr, [tag(i) for i in range(6)],
+                                        1, 0.035, k.kick, k.poll, clock)
+    assert r['sent'] == 0 and r['bytes'] == 0        # red today: the stop block counts both filled slots
+    assert r['errors'] == 0 and r['first_errno'] is None
+    assert r['stopped_at_deadline'] is True
+    assert k.kicks == [] and k.polls == []           # the batch never reached a kick, nothing was waited
+    assert k.slot(0)[0] == k.slot(1)[0] == SEND_REQUEST     # the kernel got no bytes of either
+    assert k.slot(2)[0] == AVAILABLE                        # filling stopped after frame 1
+
+
+def test_the_frames_behind_a_refused_slot_are_errors_never_phantom_sent():
+    # RV1 F-B4-WRONG-STRANDS (H1): the ring is bigger than the plan, so the wrap-around never rewrites the
+    # refused slot, and the kernel reads nothing behind the slot it refused: packet(7) has the app reset
+    # that frame and restart the send process, and the SDK never resends a refused frame. The frames
+    # behind it must not stand in 'sent' (the kernel never read them), they are errors, and a counted
+    # WRONG_FORMAT slot goes back to the ring as TP_STATUS_AVAILABLE (take()'s "the slot is free again").
+    buffers = [tag(i) for i in range(6)]
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=8, wrong={1})
+    r = run(k, buffers, count=1, deadline=0.05)
+    assert r['sent'] == 1 and r['bytes'] == 24       # only the frame before the refused one went out
+    assert r['errors'] == 5                          # the refused frame and the four behind it: not sent
+    assert r['first_errno'] == errno.EINVAL
+    assert k.claims == [(0, 32, buffers[0])]         # the kernel took exactly one frame
+    assert k.kicks[0] == [(0, SEND_REQUEST, 32, buffers[0]), (1, SEND_REQUEST, 32, buffers[1])]
+    assert all(b == [] for b in k.kicks[1:])         # every restart took nothing: the head stays refused
+    assert struct.unpack_from('<I', k.ring, 1 * k.frame_size)[0] == AVAILABLE
+    assert k.violations == 0
+    assert r['stopped_at_deadline'] is True          # the restarts were waited out to the deadline
+
+
+def test_the_ring_docstring_names_the_kicks_and_the_honest_stop_accounting():
+    # RV1 F-B4-DOC (L2): the ring docstring called the batch boundary "between two waits" - the boundary
+    # is two kicks, the waits live inside the one kick hand() makes - and its stop paragraph promised an
+    # accounting the code did not do. Pin the words to the fixed truth.
+    doc = transport_linux.run_inject_ring.__doc__
+    assert 'between two waits' not in doc
+    assert 'between two kicks' in doc
+    assert 'counted nowhere' in doc                  # the un-kicked batch: counted nowhere, as the plain
+    assert 'stand as errors' in doc                  #   loop counts its unattempted frames nowhere
+
+
+def test_the_full_ring_wait_is_cut_short_by_the_time_left_before_the_deadline():
+    # the ring full and the kernel slow to return slots: every wait is a real one (the scripted clock moves
+    # by what the loop asked for) and no wait is longer than the time left before the deadline — the last
+    # one is the deadline's remaining fraction, and the loop stops there instead of spinning past it
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=1, free='none')
+    r = run(k, [tag(0)], count=4, deadline=0.015)
+    assert k.polls == pytest.approx([0.01, 0.005])
+    assert r['backpressure_waits'] == 2 and r['sent'] == 1 and r['errors'] == 0
+    assert r['stopped_at_deadline'] is True and r['elapsed_ns'] == 15_000_000
 
 
 def test_the_ring_geometry_holds_to_the_kernels_constraints():
@@ -317,9 +425,11 @@ def test_a_big_plan_sets_up_the_ring_and_answers_path_ring(monkeypatch):
     assert ('ring.close',) in w.events and w.events[-1] == ('close',)  # unmapped and closed in a finally
     assert [d[:8] for _, _, d in w.k.claims] == [BUF[:8]] * 64
     elapsed, res = res.pop('elapsed_ns'), dict(res)
-    assert elapsed >= 0 and res == {'sent': 64, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0,
-                                    'bytes': 64 * 24, 'stopped_at_deadline': False, 'path': 'ring',
-                                    'qdisc_bypass': True}
+    assert elapsed >= 0
+    res.pop('first_send_ns') and res.pop('last_send_ns')     # clock-domain stamps (pinned in the ring's
+    assert res == {'sent': 64, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0,  # own scripted tests)
+                   'bytes': 64 * 24, 'stopped_at_deadline': False, 'path': 'ring',
+                   'qdisc_bypass': True}
 
 
 def test_a_plan_of_63_frames_never_touches_the_ring(monkeypatch):

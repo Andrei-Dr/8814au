@@ -61,7 +61,7 @@ def test_sae_sets_its_password_and_requires_management_frame_protection():
     env, t, _ = run(psk(ssid='example-sae', security='sae'))
     assert env['ok'] is True, env
     assert 'SET_NETWORK 0 key_mgmt SAE' in t.ctrl_sent and 'SET_NETWORK 0 ieee80211w 2' in t.ctrl_sent
-    assert 'SET_NETWORK 0 sae_password "%s"' % PASS in t.ctrl_sent
+    assert 'SET_NETWORK 0 sae_password P"%s"' % PASS in t.ctrl_sent
     secretless(env)
 
 
@@ -216,6 +216,101 @@ def test_arguments_the_security_does_not_take_are_refused_before_anything_is_sen
         assert words in env['error']['message'], (words, env['error']['message'])
         assert t.ctrl_sent == [] or t.ctrl_sent == ['STATUS'], t.ctrl_sent
         secretless(env, 'zq7made')
+
+
+def test_the_psk_bounds_are_measured_in_bytes_as_the_daemon_measures_them():
+    # F-PSK-BYTES: the SDK measured the WPA2 passphrase in Python characters. The daemon counts bytes:
+    # wpa_supplicant/config.c wpa_config_parse_psk takes the raw span between the quotes (dup_binstr) and
+    # checks its length 8..63 in BYTES, so 40 U+00E9 - 40 characters, 80 UTF-8 bytes - passed the SDK and
+    # the daemon answered FAIL, an error naming neither the length nor the field; 4 U+00E9 - 4 characters
+    # but 8 bytes, a sound passphrase - the character count refused. The UTF-8 bytes are the measure now.
+    for passphrase in ('e' * 7, '\u00e9' * 40, '\u00e9' * 32):      # 7, 80 and 64 bytes (7, 40, 32 chars)
+        env, t, _ = run(psk(passphrase=passphrase))
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', (len(passphrase), env)
+        assert '8 to 63 bytes' in env['error']['message'], env['error']['message']
+        secretless(env, passphrase)
+        assert t.ctrl_sent in ([], ['STATUS']), t.ctrl_sent
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{wpamodel.NETWORK: dict(wpamodel.APS[wpamodel.NETWORK],
+                                                                             passphrase='\u00e9' * 4)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run(psk(passphrase='\u00e9' * 4), w)                 # 4 characters, 8 bytes: sound
+    assert env['ok'] is True, env
+
+
+def test_an_sae_password_is_not_a_psk_and_gets_the_daemon_own_bound():
+    # F-PSK-BYTES: the daemon stores sae_password with no 8..63 rule at all (wpa_supplicant/config.c:
+    # STR_KEY(sae_password) -> wpa_config_parse_string: the bytes between the quotes, no length check;
+    # wpa_supplicant/sme.c feeds os_strlen(password) to SAE as it is). Its own bound is the control
+    # socket's command limit: wpa_supplicant/ctrl_iface.h CTRL_IFACE_MAX_LEN, 8192 bytes, the size the
+    # daemon receives one command into. A 77-byte password - refused for a WPA2 psk - is a sound SAE one.
+    long_pw = 'zq7madelong' * 7
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{'example-sae': dict(wpamodel.APS['example-sae'],
+                                                                         passphrase=long_pw)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': long_pw}, w)
+    assert env['ok'] is True, env
+    secretless(env, long_pw)
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': '\u00e9' * 5000})
+    # 5000 characters the schema's guard passes - 10000 bytes it does not: the daemon's bound is bytes
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    assert '8192' in env['error']['message']
+    assert t.ctrl_sent in ([], ['STATUS']), t.ctrl_sent
+
+
+def test_the_sae_password_is_sent_in_the_form_the_daemon_decodes_exactly():
+    # F-WPA-QUOTE: the daemon reads sae_password with wpa_config_parse_string (src/utils/common.c): a plain
+    # "..." value is the raw span up to the closing quote and nothing else - no escape rule, a backslash
+    # stays a backslash, an embedded quote is its own byte - while P"..." runs through printf_decode
+    # (\\ \" \n \r \t \e \xHH, every other byte passed through) and a bare value is hex-or-fail. The SDK
+    # quoted every secret raw with no encoder, though its own unescape() documents the decoder it mirrors.
+    # The sae password goes out as P"..." now, encoded with exactly the escapes that decoder consumes; the
+    # psk keeps the raw span (wpa_config_parse_psk has no P form - a P there reaches its hex branch and
+    # fails), where no decoding happens and none is needed.
+    tricky = 'p\\ass"word\u00e9 12'
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{'example-sae': dict(wpamodel.APS['example-sae'],
+                                                                         passphrase=tricky)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-sae', 'security': 'sae', 'passphrase': tricky}, w)
+    sent = [c for c in t.ctrl_sent if 'sae_password' in c]
+    assert sent == ['SET_NETWORK 0 sae_password P"p\\\\ass\\"word\u00e9 12"'], sent
+    assert env['ok'] is True, env                # the fake decoded exactly these bytes and the AP accepted
+    secretless(env, tricky)
+
+
+def test_the_psk_quoted_span_carries_the_passphrase_as_it_is():
+    # the other half of F-WPA-QUOTE: wpa_config_parse_psk copies the span between the first quote and the
+    # last with no decoding at all - for a psk the raw quoted form is exact, escapes included: a
+    # backslash-quote pair in the passphrase stays two bytes, and a passphrase ending in a quote still
+    # closes fine because the span runs to the LAST quote, the one the SDK appended.
+    tricky = 'p\\ass"word"'
+    d = wpamodel.Supplicant(aps=dict(wpamodel.APS, **{wpamodel.NETWORK: dict(wpamodel.APS[wpamodel.NETWORK],
+                                                                             passphrase=tricky)}))
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run(psk(passphrase=tricky), w)
+    sent = [c for c in t.ctrl_sent if ' psk ' in c]
+    assert sent == ['SET_NETWORK 0 psk "p\\ass"word""'], sent
+    assert env['ok'] is True, env
+    secretless(env, tricky)
+
+
+def test_the_model_fails_the_forms_the_daemon_fails():
+    # the fake supplicant parses as the daemon parses - this is the test-teeth half of F-WPA-QUOTE: a bare
+    # sae_password value is hex-or-FAIL (wpa_config_parse_string's last branch), P"..." needs its closing
+    # quote as the value's last character, a seven-byte psk fails the length rule, a tab in a psk fails
+    # has_ctrl_char, and a P"..." value must decode to exactly the bytes printf_decode would give.
+    d = wpamodel.Supplicant()
+    nid = int(d.handle('ADD_NETWORK'))
+    assert d.handle('SET_NETWORK %d sae_password "seventeen"' % nid) == 'OK\n'   # raw span: any bytes
+    assert d.handle('SET_NETWORK %d sae_password not-hex!' % nid) == 'FAIL\n'
+    assert d.handle('SET_NETWORK %d sae_password P"no-close' % nid) == 'FAIL\n'
+    assert d.handle('SET_NETWORK %d psk "short"' % nid) == 'FAIL\n'
+    assert d.handle('SET_NETWORK %d psk "tab\there"' % nid) == 'FAIL\n'
+    assert d.handle('SET_NETWORK %d sae_password P"a\\"\\x41"' % nid) == 'OK\n'
+    assert d.networks[nid]['sae_password'] == 'a"A'   # \\" is a quote, \\x41 is A: printf_decode's own rules
 
 
 def test_no_daemon_is_unavailable_and_nothing_is_sent():

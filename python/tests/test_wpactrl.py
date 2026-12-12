@@ -167,3 +167,51 @@ def test_the_client_directory_is_private(daemon):
         assert os.stat(c.local_dir).st_mode & 0o077 == 0
     finally:
         c.close()
+
+
+def slow_daemon():
+    """A daemon that answers SLOW later than any sane grace: the caller gives up, the reply comes after."""
+    def handler(cmd):
+        if cmd == 'SLOW':
+            time.sleep(0.2)
+            return 'OK\n'
+        return {'PING': 'PONG\n', 'STATUS': 'wpa_state=DISCONNECTED\n'}.get(cmd, 'UNKNOWN COMMAND\n')
+    return Daemon(handler)
+
+
+def test_a_reply_late_for_one_command_does_not_answer_the_next_one():
+    # F-WPA-LATE-REPLY: the daemon answers SLOW after request() gave up. That 'OK' belongs to the abandoned
+    # command, but it lands in this client's queue and the NEXT command reads it as its own answer - the
+    # success path of sta.connect hits exactly this (a REMOVE_NETWORK whose grace passed answers the final
+    # STATUS). After a timeout the connection's queue can hold nothing useful, so the next command goes out
+    # on a re-established connection.
+    d = slow_daemon()
+    try:
+        c = _conn(d.path)
+        with pytest.raises(Rtl8814auError) as e:
+            c.request('SLOW', 0.05)
+        assert e.value.code == 'timeout'
+        time.sleep(0.25)                                   # the abandoned reply arrives: it answers nobody
+        assert c.request('PING', 1.0) == 'PONG\n'          # red today: the late 'OK' answers PING
+        c.close()
+        assert d.received.count('PING') == 1               # one PING, after the re-establishment
+    finally:
+        d.close()
+
+
+def test_the_reconnect_after_a_timeout_keeps_the_client_a_monitor():
+    # a caller that had ATTACHed is a monitor again after the re-establishment: the daemon's events reach it
+    d = slow_daemon()
+    try:
+        c = _conn(d.path)
+        c.attach(1.0)
+        with pytest.raises(Rtl8814auError):
+            c.request('SLOW', 0.05)
+        time.sleep(0.25)
+        assert c.request('PING', 1.0) == 'PONG\n'
+        d.event('CTRL-EVENT-SCAN-RESULTS ')                # the daemon sends events to the ATTACHed client
+        assert c.event(1.0) == 'CTRL-EVENT-SCAN-RESULTS '  # red today: no reconnect, and no second ATTACH
+        assert d.received.count('ATTACH') == 2
+        c.close()
+    finally:
+        d.close()

@@ -5669,7 +5669,7 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "additionalProperties": false,
-  "description": "What one monitor.exchange call sent and heard. The frames heard are stamped by the kernel's clock for the instant it took them; the sends are timed by this host's clock at the moment the send call began plus the pacing plan (send k begins interval_ms*k after the first, the loop's own rule). These are two clocks, not corrected for drift between them: delta_ns is the honest as-measured difference, sound for a self-echo or an exchange of tens of milliseconds, not a sub-microsecond claim about the air. The window opens at the first send and closes window_ms after the last estimated one; stopped_at_deadline says the call's timeout_ms closed it first. A frame received inside the window whose bytes are one of the frames that was sent (the FCS the hardware appends not counted) is the interface hearing itself: counted in self_rx, never an answer. Whether a radio hears its own transmission at all is a property of the radio; it is reported, never assumed. An injected frame goes out behind the same channel access as every other frame, so nothing here is timed at SIFS.",
+  "description": "What one monitor.exchange call sent and heard. The frames heard are stamped by the kernel's clock for the instant it took them; the sends are stamped by the transport for the instant the kernel took each frame's bytes, waits included. These are two clocks, not corrected for drift between them: delta_ns is the honest as-measured difference from the send the pacing plan places the frame at (send k begins interval_ms*k after the first, the loop's own rule), sound for a self-echo or an exchange of tens of milliseconds, not a sub-microsecond claim about the air. The window opens at the first send and closes window_ms after the last one, on the real send stamps; stopped_at_deadline says the call's timeout_ms closed it first. A frame received inside the window whose bytes are one of the frames that was sent (the FCS the hardware appends not counted) is the interface hearing itself: counted in self_rx, never an answer. Whether a radio hears its own transmission at all is a property of the radio; it is reported, never assumed. An injected frame goes out behind the same channel access as every other frame, so nothing here is timed at SIFS.",
   "properties": {
     "answers": {
       "description": "the frames received inside the window that the match rule took, in receive order, at most max_answers of them",
@@ -6147,7 +6147,7 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "additionalProperties": false,
-  "description": "What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver drops after accepting it (a rate it cannot send on the band, width or chain count in force) shows in the interface's netdev statistics (/sys/class/net/IF/statistics/tx_dropped), not in sent. A frame the kernel itself refused (a transmit pool that stayed full through the transport's own waits, or any other send error) is counted in errors and the loop went on to the next frame. Injection uses the regulatory domain in force. An injected ACK or other control frame goes out behind the same channel access as every other frame, so it is NOT sent at SIFS (fine for a tool that runs its own exchange, useless as an acknowledgment to a live AP). path names which transmit path the call used and qdisc_bypass whether the sending socket bypassed the qdisc.",
+  "description": "What one monitor.inject call put on the air. sent counts the frames the kernel accepted, and a frame the driver drops after accepting it (a rate it cannot send on the band, width or chain count in force, a channel-plan or stopped-interface drop) is in sent too: acceptance is all the kernel answers about a frame, and what the driver did with an accepted frame afterwards shows only in the interface's netdev statistics (/sys/class/net/IF/statistics/tx_dropped). A frame the kernel itself refused (a transmit pool that stayed full through the transport's own waits, or any other send error) is counted in errors and the loop went on to the next frame. Injection uses the regulatory domain in force. An injected ACK or other control frame goes out behind the same channel access as every other frame, so it is NOT sent at SIFS (fine for a tool that runs its own exchange, useless as an acknowledgment to a live AP). path names which transmit path the call used and qdisc_bypass whether the sending socket bypassed the qdisc.",
   "properties": {
     "backpressure_waits": {
       "description": "waits of 10 ms the loop spent on a full transmit pool across the whole call",
@@ -6701,8 +6701,8 @@ Refused, nothing sent; the error envelope (abridged):
 
 ```json
 {
-  "description": "printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security",
-  "pattern": "^[ -~]{1,128}$",
+  "description": "text with no control characters (the SDK's guard: 1 to 8192 characters, one control command's worth, any script); the bounds that bite are the daemon's, measured in bytes, which the op checks against the security: a WPA2 passphrase is 8 to 63 bytes of it, an SAE password 1 to 8192 bytes",
+  "pattern": "^[^\\x00-\\x1f\\x7f]{1,8192}$",
   "type": "string"
 }
 ```

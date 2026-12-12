@@ -13,6 +13,7 @@ PROBE is a probe request whose TA is the interface's own MAC in the recording.
 import errno
 import sys
 import time
+import warnings
 
 sys.path.insert(0, __file__.rsplit('/', 1)[0])
 import fake  # noqa: E402
@@ -205,3 +206,51 @@ def test_a_radar_channel_warns_after_the_frames_went_out():
     env, _ = one(world=w)
     assert valid(env)['sent'] == 1
     assert [x for x in env['warnings'] if 'radar or no-IR' in x and 'the frames were sent' in x]
+
+
+def test_the_window_closes_after_the_real_last_send_not_the_pacing_estimate():
+    # F-EXCH-WINDOW: the code estimated the last send at (sent-1)*interval_ms after the capture opened and
+    # closed the window WINDOW_MS after that estimate. A plan whose sends took longer than the pacing rule
+    # says (the waits a dry pool makes its sends wait out are in no estimate) then cut the tail of the
+    # window the caller asked for. The world: the plan's last frame leaves 50 ms after the estimate said,
+    # and an answer arrives 70 ms behind the send call - inside the real window (which closes 50 ms after
+    # the real last send, at +100 ms), outside the estimated one (closed at +50 ms).
+    w = fake.with_exchange_replies(fake.world(), [(bytes.fromhex(RESP), 70_000_000)])
+    w['inject_send_span'] = (0.0, 0.05)      # the host-clock stamps the fake gives its sends: last is +50 ms
+    env, _ = one({'window_ms': 50}, world=w)
+    res = valid(env)
+    assert len(res['answers']) == 1          # red today: the estimate had already closed the window
+    assert 60_000_000 <= res['answers'][0]['delta_ns'] < 100_000_000
+
+
+def test_the_window_opens_at_the_first_send_not_when_the_ears_opened():
+    # F-EXCH-WINDOW: the schema says the window opens at the first send; the code opened it when the
+    # capture opened (the ears must be open before the mouth for the echo, but that is not the window),
+    # so a frame between the two counted as an answer to a frame not yet sent. The world: the first send
+    # goes out 50 ms after the ears opened, and an answer lands 10 ms behind the send call - before the
+    # first send: nobody's answer. The echo stays ourselves (the self window runs from the capture).
+    w = fake.with_exchange_replies(fake.world(), [(bytes.fromhex(RESP), 10_000_000)])
+    w['inject_send_span'] = (0.05, 0.0)
+    env, _ = one({'window_ms': 50}, world=w)
+    res = valid(env)
+    assert res['answers'] == []              # red today: it opened when the ears opened, and counted it
+    assert res['self_rx']['count'] == 1
+
+
+def test_a_send_that_raises_still_closes_the_capture():
+    # F-EXCH-LEAK: the ears open before the mouth and the send is what can fail - a netdev gone under the
+    # call, a transmit ring the kernel will not map. The code let that error escape before the capture's
+    # close stood anywhere it could run: the fd and its ring mapping stayed open until the garbage collector
+    # took the capture, which is exactly when nothing is sure - on another interpreter, or while the
+    # traceback of that very error still holds the frame, the socket is still open. The proof is the
+    # finalizer's own report (the ring warns when a capture was never closed): the error must leave through
+    # a close, not through a collection.
+    w = fake.with_self_rx(fake.world())
+    w['inject_error'] = errno.ENETDOWN
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter('always')
+        env, t = one(world=w)
+    assert env['ok'] is False
+    assert env['error']['errno_name'] == 'ENETDOWN'
+    assert not [x for x in seen if issubclass(x.category, ResourceWarning)]   # closed on the way out
+    assert t.streams and not t.streams[-1][1].alive     # the capture of this call is closed: fd and ring

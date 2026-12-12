@@ -79,6 +79,26 @@ def ssid_text(escaped):
     return unescape(escaped).decode('utf-8', 'replace')
 
 
+# the escapes printf_decode consumes back to one byte (the decoder unescape() mirrors): an encoder that
+# emits only these, and passes every other byte through as the decoder does, round-trips exactly
+_P_ESCAPES = {'\\': '\\\\', '"': '\\"', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\x1b': '\\e'}
+
+
+def p_quote(text):
+    """TEXT as a wpa_supplicant P"..." string: the form wpa_config_parse_string runs through printf_decode
+    (src/utils/common.c), so the daemon reads back exactly these bytes. A control byte - which no plain
+    quoted span survives (has_ctrl_char) - travels as \\xHH, the two hex digits the decoder eats as it."""
+    out = []
+    for ch in text:
+        if ch in _P_ESCAPES:
+            out.append(_P_ESCAPES[ch])
+        elif any(b < 32 or b == 127 for b in ch.encode('utf-8')):
+            out.extend('\\x%02x' % b for b in ch.encode('utf-8'))
+        else:
+            out.append(ch)
+    return 'P"%s"' % ''.join(out)
+
+
 def _int(v):
     return int(v) if v is not None and v.lstrip('-').isdigit() else None
 
@@ -134,6 +154,9 @@ SECURITY = {
 }
 # how long a command that cleans up (REMOVE_NETWORK) or reads the outcome may take past the op's deadline
 GRACE_S = 2.0
+# the bound of one control command: wpa_supplicant/ctrl_iface.h CTRL_IFACE_MAX_LEN, the size the daemon
+# receives a command into (wpa_supplicant/ctrl_iface_unix.c) - what is longer never reaches its parser
+CTRL_IFACE_MAX_LEN = 8192
 PREVIOUS = ('wpa_state', 'ssid', 'bssid', 'network_id', 'ours')
 
 
@@ -207,9 +230,21 @@ def _check_args(ssid, security, passphrase):
     if field is not None and passphrase is None:
         raise Rtl8814auError('invalid_argument', 'security %s needs a passphrase; nothing was sent' % security,
                              hint='give passphrase (the CLI: --passphrase-env NAME)')
-    if field == 'psk' and not 8 <= len(passphrase) <= 63:
-        raise Rtl8814auError('invalid_argument', 'a WPA2 passphrase is 8 to 63 characters, and this one (not shown) '
-                             'is not; nothing was sent', hint='give the network\'s passphrase')
+    if field is not None:
+        nbytes = len(passphrase.encode('utf-8'))        # what the daemon counts: the bytes, not the characters
+        if field == 'psk' and not 8 <= nbytes <= 63:
+            # wpa_supplicant/config.c wpa_config_parse_psk: the raw span between the quotes, 8..63 bytes
+            raise Rtl8814auError('invalid_argument', 'a WPA2 passphrase is 8 to 63 bytes, and this one '
+                                     '(not shown) is %d; nothing was sent' % nbytes,
+                                 hint='give the network\'s passphrase')
+        if field == 'sae_password' and not 1 <= nbytes <= CTRL_IFACE_MAX_LEN:
+            # sae_password is a string field (wpa_supplicant/config.c STR_KEY): no 8..63 rule; its bound is
+            # the control command's own - one command, one CTRL_IFACE_MAX_LEN buffer - and a 0-byte one is
+            # no password at all (wpa_supplicant/sme.c: 'SAE: No password available')
+            raise Rtl8814auError('invalid_argument', 'an SAE password holds 1 to %d bytes (the bound of one '
+                                 'control command), and this one (not shown) is %d; nothing was sent'
+                                 % (CTRL_IFACE_MAX_LEN, nbytes),
+                                 hint='give the network\'s SAE password')
 
 
 def _network(security, ssid, passphrase, bssid, freq):
@@ -218,7 +253,15 @@ def _network(security, ssid, passphrase, bssid, freq):
     key_mgmt, field, pmf, _ = SECURITY[security]
     out = [('ssid %s' % ssid.encode('utf-8').hex(), None), ('key_mgmt %s' % key_mgmt, None)]
     if field is not None:
-        out.append(('%s "%s"' % (field, passphrase), '%s "%s"' % (field, REDACTED)))
+        if field == 'sae_password':
+            # STR_KEY: wpa_config_parse_string - the P"..." form decodes back to the exact bytes whatever
+            # they are; a plain span is raw and cannot carry a rule for what the receipt must re-read
+            value, shown = p_quote(passphrase), 'P"%s"' % REDACTED
+        else:
+            # psk: wpa_config_parse_psk copies the span between the first quote and the last without
+            # decoding - the raw form is exact (and has no P form: one would reach its hex branch and fail)
+            value, shown = '"%s"' % passphrase, '"%s"' % REDACTED
+        out.append(('%s %s' % (field, value), '%s %s' % (field, shown)))
     if pmf is not None:
         out.append(('ieee80211w %d' % pmf, None))
     if bssid is not None:
