@@ -21,8 +21,8 @@
       "version": "c7b4f3b55486e949"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "76df72135d5e15a4"
+      "updated_at": "2026-12-12T01:54:32Z",
+      "version": "95f954e4fc177621"
     },
     "references/examples-first-calls.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -434,5 +434,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "1ee2ed305f93a760"
+  "version": "c523e27887c15c72"
 }

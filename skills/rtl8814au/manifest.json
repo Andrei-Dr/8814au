@@ -25,8 +25,8 @@
       "version": "c7b4f3b55486e949"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "76df72135d5e15a4"
+      "updated_at": "2026-12-12T01:54:32Z",
+      "version": "95f954e4fc177621"
     },
     "references/examples-first-calls.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -454,5 +454,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "4149f93bf8ddf226"
+  "version": "45c22e620ce40a08"
 }
