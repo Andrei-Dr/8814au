@@ -665,3 +665,28 @@ perl s/(\nstatic void rtw_edcca_forgetting_factor_restore\()/\nvoid phydm_set_fo
 mutant regression 326 (edcca.rules)
 file hal/hal_dm.c
 perl s/BUILD_BUG_ON\(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI\);/BUILD_BUG_ON(RTW_EDCCA_REGD_ETSI != RTW_EDCCA_REGD_ETSI);/
+
+# the blanket report is back: every entry of the list at every scan end
+mutant regression 327 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\t\tif \(report\)\n\t\t\t\trtw_cfg80211_inform_bss\(padapter, pnetwork\);/\t\t\trtw_cfg80211_inform_bss(padapter, pnetwork);/
+
+# the mark is never taken as set: every entry counts as new at every scan end
+mutant regression 328 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tpmlmepriv->scan_reported = 1;\n/\tpmlmepriv->scan_reported = 0;\n/
+
+# the mark is the end of the walk: an entry heard while the list was walked is never reported
+mutant regression 329 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tpmlmepriv->scan_reported_time = now;\n/\tpmlmepriv->scan_reported_time = rtw_get_current_time();\n/
+
+# the adapter's own BSS is reported only when a scan heard it
+mutant regression 330 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/report = \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE &&\n[^\n]*\n\t+ rtw_bss_heard_since\(/report = rtw_bss_heard_since(/
+
+# an entry is compared with the start of the scan list's life, not with the last report
+mutant regression 331 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_bss_heard_since\(pmlmepriv->scan_reported, pnetwork->last_scanned,\n\t+pmlmepriv->scan_reported_time\)/rtw_bss_heard_since(0, pnetwork->last_scanned,\n\t\t\t\t\t\t     pmlmepriv->scan_reported_time)/

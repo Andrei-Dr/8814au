@@ -123,8 +123,52 @@ static void test_ns(void)
 	      100000000000ULL);
 }
 
+/*
+ * The end of a scan reports the entries heard since the last report. One
+ * that this scan did not hear is not reported again: cfg80211 keeps the
+ * time of the report that did hear it, and ages it out on its own.
+ */
+static void test_since(void)
+{
+	static const unsigned long mark[] = {
+		0, 1, 1000, 300000, LONG_MAX - 5, LONG_MAX, (unsigned long)LONG_MAX + 1,
+		ULONG_MAX - 5000, ULONG_MAX - 1, ULONG_MAX,
+	};
+	unsigned int i;
+	unsigned long d;
+
+	/* the last report was at 1000: heard before it, at it, during the scan after it */
+	CHECK(!rtw_bss_heard_since(1, 999, 1000));
+	CHECK(!rtw_bss_heard_since(1, 0, 1000));
+	CHECK(rtw_bss_heard_since(1, 1000, 1000));
+	CHECK(rtw_bss_heard_since(1, 1001, 1000));
+	CHECK(rtw_bss_heard_since(1, 6000, 1000));
+
+	/* nothing was reported yet: every entry is new to cfg80211 */
+	CHECK(rtw_bss_heard_since(0, 999, 1000));
+	CHECK(rtw_bss_heard_since(0, 0, ULONG_MAX));
+	CHECK(rtw_bss_heard_since(0, 1001, 1000));
+
+	/* the clock wraps: an entry heard after the wrap is after a mark before it */
+	CHECK(rtw_bss_heard_since(1, 5, ULONG_MAX - 5));
+	CHECK(!rtw_bss_heard_since(1, ULONG_MAX - 5, 5));
+	CHECK(rtw_bss_heard_since(1, 0, ULONG_MAX));
+	CHECK(!rtw_bss_heard_since(1, ULONG_MAX, 0));
+
+	for (i = 0; i < sizeof(mark) / sizeof(mark[0]); i++) {
+		for (d = 0; d <= 20000; d++) {
+			/* heard d ticks after the mark, or at it */
+			CHECK(rtw_bss_heard_since(1, mark[i] + d, mark[i]));
+			/* heard d + 1 ticks before the mark */
+			CHECK(!rtw_bss_heard_since(1, mark[i] - d - 1, mark[i]));
+			CHECK(rtw_bss_heard_since(0, mark[i] - d - 1, mark[i]));
+		}
+	}
+}
+
 int main(void)
 {
+	test_since();
 	test_age();
 	test_heard();
 	test_ns();
