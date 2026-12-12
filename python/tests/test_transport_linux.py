@@ -163,8 +163,9 @@ class FakePacket(object):
     AF_PACKET = 17
     SOCK_RAW = 3
 
-    def __init__(self, errors=(), bypass_errno=None):
+    def __init__(self, errors=(), bypass_errno=None, setblocking_errno=None):
         self.errors, self.events, self.bypass_errno = list(errors), [], bypass_errno
+        self.setblocking_errno = setblocking_errno
 
     def htons(self, x):
         return x
@@ -183,6 +184,8 @@ class FakePacket(object):
 
     def setblocking(self, flag):
         self.events.append(('setblocking', flag))
+        if self.setblocking_errno is not None:
+            raise OSError(self.setblocking_errno, os.strerror(self.setblocking_errno))
 
     def send(self, buf):
         self.events.append(('send', buf))
@@ -293,6 +296,20 @@ def test_a_kernel_that_does_not_know_the_bypass_still_sends(monkeypatch):
     res = transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
     assert BYPASS_ASK in fake.events
     assert res['qdisc_bypass'] is False and res['sent'] == 1
+
+
+def test_a_socket_that_fails_after_its_fd_is_born_is_closed_anyway(monkeypatch):
+    # F-FD-RACE: the fd was born at the socket() line, but the close owned it only from a later try block:
+    # an OSError from setblocking - the fcntl of O_NONBLOCK, an ENOMEM-class raise between the two - left
+    # the fd of a socket nobody will ever use. From the fd's birth to the finally that closes it, every
+    # refusal closes first, the way a refused bypass already did.
+    fake = FakePacket(setblocking_errno=errno.ENOMEM)
+    patch_packet(monkeypatch, fake)
+    import time
+    with pytest.raises(TransportError) as e:
+        transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, time.monotonic() + 5)
+    assert e.value.errno == errno.ENOMEM
+    assert fake.events == [('socket', 17, 3, 0), ('setblocking', False), ('close',)], fake.events
 
 
 def test_any_other_refusal_of_the_bypass_is_the_kernels_answer(monkeypatch):
