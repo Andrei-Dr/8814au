@@ -304,3 +304,9 @@ def test_over_a_real_socket_the_client_waits_for_the_connection_event():
     assert env['ok'] is True and env['result']['wpa_state'] == 'COMPLETED', env
     assert d.received[-1] == 'DETACH'
     secretless(env)
+
+
+def test_the_codes_a_daemon_socket_answers_say_so_in_their_meaning():
+    codes = M.catalog['x-error-codes']
+    assert 'control socket' in codes['unavailable']['meaning'], codes['unavailable']
+    assert 'control socket' in codes['permission']['meaning'], codes['permission']
