@@ -240,12 +240,15 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
     cap = None if ctx.dry_run else ctx.transport.stream(ifname, store='full')
     listen_mono = time.monotonic()
     listen_epoch = time.time_ns()
-    res = ctx.write('packet', request,
-                    lambda: ctx.transport.inject(ifname, buffers, count, interval_ms, ctx.deadline))
-    if ctx.dry_run:
-        return Result(None, changed=True, previous=None)   # a full plan of frames, had it run
     answers, self_count, self_first, overflow, down = [], 0, None, 0, False
     try:
+        # F-EXCH-LEAK: the capture opens before the mouth and the send is what can fail (a netdev gone, a
+        # ring the kernel will not map), so the send runs inside the close: an error that escapes this call
+        # must still unmap and close the socket it opened. The dry run returns through the same finally.
+        res = ctx.write('packet', request,
+                        lambda: ctx.transport.inject(ifname, buffers, count, interval_ms, ctx.deadline))
+        if ctx.dry_run:
+            return Result(None, changed=True, previous=None)   # a full plan of frames, had it run
         # The kernel's receive stamp and this host's send clock are two clocks. What is comparable is the
         # span between the pair listen_mono/listen_epoch read together just before the capture opened and
         # the transport's own stamps of its accepted sends, on the same monotonic clock listen_mono runs
@@ -299,7 +302,8 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
         if stopped is None:
             stopped = not down and time.time_ns() < window_end     # the call's deadline got there first
     finally:
-        cap.close()
+        if cap is not None:                        # the dry run opens no ears; every other call closes
+            cap.close()                            #   them here, error or not
     if res['stopped_at_deadline']:
         ctx.warnings.append('stopped at timeout_ms: %d of %d frames sent'
                             % (res['sent'], count * len(buffers)))
