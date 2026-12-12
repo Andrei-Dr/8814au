@@ -27,7 +27,7 @@ PENDING = [m['name'] for m in M.catalog['methods'] if m['name'] not in ops.REGIS
 
 # The core head, pinned: changing it is a decision (every client's prompt cache starts over), so update this on
 # purpose and say why in the commit.
-CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601ac3c5'
+CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422956a'
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
