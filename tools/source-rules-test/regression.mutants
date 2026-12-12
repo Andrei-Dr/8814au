@@ -480,3 +480,40 @@ perl s/(bool rtw_odm_adaptivity_needed\(_adapter \*adapter\)\n\{\n\tstruct regis
 mutant regression 204 (edcca.rules)
 file hal/hal_dm.c
 perl s/(\t\/\*Add by YuChen for adaptivity init\*\/\n)\trtw_edcca_mode_sync\(adapter\);\n/$1/
+
+# the two branch bodies swapped: entering ETSI adaptivity undoes and leaving
+# it applies - the radio ends opposite to the mode it runs
+mutant regression 205 (edcca.rules)
+file hal/hal_dm.c
+perl s/\t\tphydm_set_forgetting_factor\(phydm\);\n(\tif \(rtw_edcca_mode_transition\(prev_eff, new_eff\) == RTW_EDCCA_ADAPT_LEAVE\)\n)\t\trtw_edcca_forgetting_factor_restore\(phydm\);/\t\trtw_edcca_forgetting_factor_restore(phydm);\n$1\t\tphydm_set_forgetting_factor(phydm);/
+
+# the way out of ETSI adaptivity does nothing: the cleared forgetting factor
+# stays cleared while the radio runs the normal mode
+mutant regression 206 (edcca.rules)
+file hal/hal_dm.c
+perl s/\t\trtw_edcca_forgetting_factor_restore\(phydm\);/\t\t;/
+
+# a second raw write of the forgetting-factor bits, beside the phydm tick:
+# the restore is no longer the one place the driver layer touches R_0x8a0
+mutant regression 207 (edcca.rules)
+file hal/hal_dm.c
+perl s/(void rtw_phydm_watchdog\(_adapter \*adapter, bool in_lps\)\n\{\n)/$1\todm_set_bb_reg(adapter_to_phydm(adapter), R_0x8a0, BIT(1) | BIT(0), 3);\n/
+
+# the IC layer resets the bits on its own init: a hidden writer under a mode
+# the sync believes it holds
+mutant regression 208 (edcca.rules)
+file hal/rtl8814a/rtl8814a_dm.c
+perl s/(void\nrtl8814_InitHalDm\(\n\t\tPADAPTER\tAdapter\n\)\n\{\n)/$1\tphy_set_bb_reg(Adapter, 0x8A0, BIT(1) | BIT(0), 0);\n/
+
+# the mode reaches phydm only after the writes ran: phydm_set_forgetting_factor
+# reads the mode through the hook and sees the old one, so entering applies
+# nothing until some later change happens to repeat it
+mutant regression 209 (edcca.rules)
+file hal/hal_dm.c
+perl s/\tregsty->adaptivity_eff = new_eff;\n([\s\S]*?\t\trtw_edcca_forgetting_factor_restore\(phydm\);\n)\}/$1\tregsty->adaptivity_eff = new_eff;\n\}/
+
+# the guard inverted: the sync applies while phydm is not hooked to the value
+# yet, and stands back from every tick after it
+mutant regression 210 (edcca.rules)
+file hal/hal_dm.c
+perl s/\tif \(phydm->edcca_mode != &regsty->adaptivity_eff\)/\tif (phydm->edcca_mode == \&regsty->adaptivity_eff)/

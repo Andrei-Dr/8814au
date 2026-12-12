@@ -6,6 +6,13 @@
  * while the plan in force is ETSI and normal otherwise; any other value
  * reads as normal, like the driver runs it. The rule is stateless: the same
  * setting and plan answer the same mode every time, whatever came before.
+ *
+ * And what a change of the mode means for the radio: crossing into ETSI
+ * adaptivity applies what booting in it applies, crossing out undoes it,
+ * and a change that stays on the same side of that line applies nothing.
+ * The transition is stateless too, and the value it restores on the way
+ * out is the one the 8814A BB table brings the radio up with - the wiring
+ * check reads that row out of the table the module is built from.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -84,6 +91,23 @@ static void table_cases(void)
 		CHECK(rtw_edcca_mode_eff(3, plans_two[i]) == 0);
 }
 
+/* What a change of the mode in force does, as the test reads it, with
+ * nothing shared with the header: the same three answers, by number. */
+enum {
+	TR_NONE = 0,
+	TR_ENTER = 1,
+	TR_LEAVE = 2,
+};
+
+static int tmodel_transition(int old_eff, int new_eff)
+{
+	if (new_eff == 1)
+		return old_eff == 1 ? TR_NONE : TR_ENTER;
+	if (old_eff == 1)
+		return TR_LEAVE;
+	return TR_NONE;
+}
+
 /* Every setting and plan value against the model. */
 static void every_pair(void)
 {
@@ -129,11 +153,88 @@ static void plan_changes(void)
 	}
 }
 
+/*
+ * The transitions of the mode in force, one table row at a time. The mode
+ * phydm runs is 0 or 1; a value outside the two behaves as not-ETSI, the
+ * way the driver runs any value outside the setting.
+ */
+static void transition_table(void)
+{
+	/* into ETSI adaptivity, and back out */
+	CHECK(rtw_edcca_mode_transition(0, 1) == RTW_EDCCA_ADAPT_ENTER);
+	CHECK(rtw_edcca_mode_transition(1, 0) == RTW_EDCCA_ADAPT_LEAVE);
+
+	/* a change that stays on one side of the line applies nothing */
+	CHECK(rtw_edcca_mode_transition(1, 1) == RTW_EDCCA_ADAPT_NONE);
+	CHECK(rtw_edcca_mode_transition(0, 0) == RTW_EDCCA_ADAPT_NONE);
+
+	/* a setting outside the three runs as normal (mode 0): its way into
+	 * ETSI is an entering, and no value outside the two modes is ETSI */
+	CHECK(rtw_edcca_mode_transition(rtw_edcca_mode_eff(7, REGD_ETSI), 1) == RTW_EDCCA_ADAPT_ENTER);
+	CHECK(rtw_edcca_mode_transition(1, rtw_edcca_mode_eff(7, REGD_ETSI)) == RTW_EDCCA_ADAPT_LEAVE);
+	CHECK(rtw_edcca_mode_transition(2, 2) == RTW_EDCCA_ADAPT_NONE);
+
+	/* leaving restores the value the BB table brought the radio up with:
+	 * the forgetting-factor bits left set (the row of the table itself is
+	 * the wiring check's job; here: the value the driver writes) */
+	CHECK(RTW_EDCCA_8A0_FORGET_POWER_ON == 0x3);
+}
+
+/*
+ * auto follows a plan change across ETSI: the same setting, the plan moved,
+ * and the radio crosses the line - entering on the way in, the undo on the
+ * way out, however often the plan flips. Nothing between the calls is
+ * remembered: the transition reads only the mode before and the mode now.
+ */
+static void mode_changes_across_plan_changes(void)
+{
+	u8 prev = rtw_edcca_mode_eff(2, REGD_FCC);	/* normal */
+	int i;
+
+	for (i = 0; i < 8; i++) {
+		u8 next = rtw_edcca_mode_eff(2, (i & 1) ? REGD_FCC : REGD_ETSI);
+
+		if (next == 1)
+			CHECK(rtw_edcca_mode_transition(prev, next) == RTW_EDCCA_ADAPT_ENTER);
+		else
+			CHECK(rtw_edcca_mode_transition(prev, next) == RTW_EDCCA_ADAPT_LEAVE);
+		prev = next;
+	}
+
+	/* the same flip twice: entering once, undoing once, never either twice */
+	CHECK(rtw_edcca_mode_transition(rtw_edcca_mode_eff(2, REGD_FCC),
+					rtw_edcca_mode_eff(2, REGD_ETSI)) == RTW_EDCCA_ADAPT_ENTER);
+	CHECK(rtw_edcca_mode_transition(rtw_edcca_mode_eff(2, REGD_ETSI),
+					rtw_edcca_mode_eff(2, REGD_ETSI)) == RTW_EDCCA_ADAPT_NONE);
+	CHECK(rtw_edcca_mode_transition(rtw_edcca_mode_eff(2, REGD_ETSI),
+					rtw_edcca_mode_eff(2, REGD_FCC)) == RTW_EDCCA_ADAPT_LEAVE);
+	CHECK(rtw_edcca_mode_transition(rtw_edcca_mode_eff(2, REGD_FCC),
+					rtw_edcca_mode_eff(2, REGD_FCC)) == RTW_EDCCA_ADAPT_NONE);
+}
+
+/* Every pair of modes against the model. */
+static void every_transition(void)
+{
+	int old_eff, new_eff;
+
+	for (old_eff = 0; old_eff <= 255; old_eff++) {
+		for (new_eff = 0; new_eff <= 255; new_eff++) {
+			int tr = rtw_edcca_mode_transition((u8)old_eff, (u8)new_eff);
+
+			CHECK(tr == tmodel_transition(old_eff, new_eff));
+			CHECK(tr == TR_NONE || tr == TR_ENTER || tr == TR_LEAVE);
+		}
+	}
+}
+
 int main(void)
 {
 	table_cases();
 	every_pair();
 	plan_changes();
+	transition_table();
+	mode_changes_across_plan_changes();
+	every_transition();
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures != 0;
