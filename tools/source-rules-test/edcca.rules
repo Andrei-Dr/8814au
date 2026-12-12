@@ -1,0 +1,29 @@
+# phydm reads the EDCCA mode in force, not the raw rtw_adaptivity_en setting:
+# rtw_edcca_mode_sync() recomputes registrypriv.adaptivity_eff from the setting
+# and the regulation of the channel plan in force, ahead of every place that
+# uses it: the hook of ODM_CMNINFO_ADAPTIVITY at init, and the phydm watchdog
+# tick, so a plan change and a change of the setting take hold within one
+# tick. And adaptivity's ability bit: rtl8814a_sreset.c:60 keys the skipping of
+# the TX-hang reset on it, so the driver layer never gates it; phydm's own
+# init and its MP gate keep it.
+
+rule phydm is hooked to the EDCCA mode in force, which is synced ahead of the hook
+in hal/hal_dm.c Init_ODM_ComInfo
+order rtw_edcca_mode_sync\(adapter\); => odm_cmn_info_hook\(pDM_Odm ?, ?ODM_CMNINFO_ADAPTIVITY ?, ?&\(adapter->registrypriv.adaptivity_eff\)\);
+never odm_cmn_info_hook\(pDM_Odm ?, ?ODM_CMNINFO_ADAPTIVITY ?, ?&\(adapter->registrypriv.adaptivity_en\)\)
+
+rule the phydm watchdog syncs the EDCCA mode in force before it runs phydm
+in hal/hal_dm.c rtw_phydm_watchdog
+call rtw_edcca_mode_sync\(adapter\); before phydm_watchdog\(&pHalData->odmpriv\);
+
+rule the phydm watchdog of the lps-lclk tick syncs the EDCCA mode in force too
+in hal/hal_dm.c rtw_phydm_watchdog_in_lps_lclk under CONFIG_LPS_LCLK_WD_TIMER
+call rtw_edcca_mode_sync\(adapter\);
+
+rule the driver layer never writes adaptivity's ability bit
+in hal/hal_dm.c
+never ODM_BB_ADAPTIVITY
+in core/rtw_odm.c
+never ODM_BB_ADAPTIVITY
+in hal/rtl8814a/rtl8814a_dm.c
+never ODM_BB_ADAPTIVITY

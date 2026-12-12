@@ -1330,6 +1330,9 @@ void phydm_ra_mask_watchdog(void *dm_void)
 	if (!(dm->support_ability & ODM_BB_RA_MASK))
 		return;
 
+	if (dm->pause_ability & ODM_BB_RA_MASK)
+		return;
+
 	if (!dm->is_linked || (dm->phydm_sys_up_time % 2) == 1)
 		return;
 

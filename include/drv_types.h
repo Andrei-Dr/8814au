@@ -400,6 +400,7 @@ struct registry_priv {
 
 	u8 hiq_filter;
 	u8 adaptivity_en;
+	u8 adaptivity_eff;	/* the EDCCA mode in force: rtw_edcca_mode_sync() */
 	u8 adaptivity_mode;
 	s8 adaptivity_th_l2h_ini;
 	s8 adaptivity_th_edcca_hl_diff;

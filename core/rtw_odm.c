@@ -15,6 +15,7 @@
 
 #include <rtw_odm.h>
 #include <hal_data.h>
+#include <rtw_edcca_mode.h>
 
 u32 rtw_phydm_ability_ops(_adapter *adapter, HAL_PHYDM_OPS ops, u32 ability)
 {
@@ -69,8 +70,9 @@ void rtw_odm_adaptivity_ver_msg(void *sel, _adapter *adapter)
 	RTW_PRINT_SEL(sel, "ADAPTIVITY_VERSION "ADAPTIVITY_VERSION"\n");
 }
 
-#define RTW_ADAPTIVITY_EN_DISABLE 0
-#define RTW_ADAPTIVITY_EN_ENABLE 1
+#define RTW_ADAPTIVITY_EN_NORMAL 0
+#define RTW_ADAPTIVITY_EN_ETSI 1
+#define RTW_ADAPTIVITY_EN_AUTO 2
 
 void rtw_odm_adaptivity_en_msg(void *sel, _adapter *adapter)
 {
@@ -78,11 +80,20 @@ void rtw_odm_adaptivity_en_msg(void *sel, _adapter *adapter)
 
 	RTW_PRINT_SEL(sel, "RTW_ADAPTIVITY_EN_");
 
-	if (regsty->adaptivity_en == RTW_ADAPTIVITY_EN_DISABLE)
-		_RTW_PRINT_SEL(sel, "DISABLE\n");
-	else if (regsty->adaptivity_en == RTW_ADAPTIVITY_EN_ENABLE)
-		_RTW_PRINT_SEL(sel, "ENABLE\n");
-	else
+	/* The setting, and for auto the mode the plan in force gives. No
+	 * setting turns energy detection off: normal keeps a threshold that
+	 * tracks the gain, and the radio still defers on strong non-Wi-Fi
+	 * energy. */
+	if (regsty->adaptivity_en == RTW_ADAPTIVITY_EN_NORMAL)
+		_RTW_PRINT_SEL(sel, "NORMAL (tracks the gain, still defers on strong non-Wi-Fi energy)\n");
+	else if (regsty->adaptivity_en == RTW_ADAPTIVITY_EN_ETSI)
+		_RTW_PRINT_SEL(sel, "ETSI\n");
+	else if (regsty->adaptivity_en == RTW_ADAPTIVITY_EN_AUTO) {
+		if (regsty->adaptivity_eff == RTW_EDCCA_MODE_ETSI)
+			_RTW_PRINT_SEL(sel, "AUTO (ETSI plan: on)\n");
+		else
+			_RTW_PRINT_SEL(sel, "AUTO (non-ETSI plan: normal)\n");
+	} else
 		_RTW_PRINT_SEL(sel, "INVALID\n");
 }
 
@@ -115,7 +126,8 @@ bool rtw_odm_adaptivity_needed(_adapter *adapter)
 	struct registry_priv *regsty = &adapter->registrypriv;
 	bool ret = _FALSE;
 
-	if (regsty->adaptivity_en == RTW_ADAPTIVITY_EN_ENABLE)
+	/* the mode in force, not the setting: auto needs it on an ETSI plan */
+	if (regsty->adaptivity_eff == RTW_EDCCA_MODE_ETSI)
 		ret = _TRUE;
 
 	return ret;
