@@ -8,7 +8,8 @@ IFF_UP = 0x1
 
 
 def link(ifname):
-    """{'ifindex', 'up'} of IFNAME, or None when there is no such interface."""
+    """{'ifindex', 'up', 'mtu'} of IFNAME (the MTU as the kernel reports it now), or None when there is no such
+    interface."""
     from pyroute2 import IPRoute
     from pyroute2.netlink.exceptions import NetlinkError
     try:
@@ -17,7 +18,7 @@ def link(ifname):
             if not idx:
                 return None
             msg = ipr.get_links(idx[0])[0]
-            return {'ifindex': idx[0], 'up': bool(msg['flags'] & IFF_UP)}
+            return {'ifindex': idx[0], 'up': bool(msg['flags'] & IFF_UP), 'mtu': msg.get_attr('IFLA_MTU')}
     except NetlinkError as e:
         raise transport_error(e)
 

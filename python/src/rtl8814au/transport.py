@@ -65,7 +65,7 @@ class Transport(object):
 
     # rtnetlink
     def link(self, ifname):
-        """{'ifindex', 'up'} of IFNAME, or None."""
+        """{'ifindex', 'up', 'mtu'} of IFNAME, or None."""
         raise NotImplementedError
 
     def set_link(self, ifindex, up):
