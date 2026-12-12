@@ -56,6 +56,60 @@ def test_the_plugin_skills_are_the_repositorys_own():
         assert os.path.isfile(os.path.join(d, 'SKILL.md')) and os.path.isfile(os.path.join(d, 'manifest.json'))
 
 
+# ---- python -m rtl8814au skill --path ----
+
+def run_cli(argv):
+    import io
+    import sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import fake
+    from rtl8814au import cli, ops
+    from rtl8814au.manifest import load
+    out = io.StringIO()
+    rc = cli.main(argv, caller=ops.Caller(load(), ops.REGISTRY, fake.FakeTransport(fake.world())), stdout=out)
+    return rc, json.loads(out.getvalue())
+
+
+def test_skill_path_in_a_checkout_is_the_repositorys_skill():
+    rc, doc = run_cli(['skill', '--path'])
+    assert rc == 0 and doc == {'path': os.path.join(ROOT, 'skills', 'rtl8814au')}
+    assert os.path.realpath(doc['path']) == os.path.realpath(os.path.join(ROOT, 'skills', 'rtl8814au'))
+
+
+def packaged(tmp_path, *names):
+    """A package directory holding the skill copies a wheel carries (NAMES of _skill, _skill_mcp), each with a
+    manifest listing only its SKILL.md."""
+    for n in names:
+        d = tmp_path / n
+        d.mkdir()
+        (d / 'SKILL.md').write_text('# %s\n' % n)
+        (d / 'manifest.json').write_text(json.dumps({'files': {'SKILL.md': {'version': '0'}}}))
+    return str(tmp_path)
+
+
+def test_skill_path_in_a_wheel_is_the_packaged_skill(monkeypatch, tmp_path):
+    monkeypatch.setattr(skill, '_HERE', packaged(tmp_path, '_skill'))
+    rc, doc = run_cli(['skill', '--path'])
+    assert rc == 0 and doc == {'path': str(tmp_path / '_skill')}
+
+
+def test_the_mcp_servers_skill_resolves_through_the_same_helper(monkeypatch, tmp_path):
+    from rtl8814au import mcp
+    monkeypatch.setattr(skill, '_HERE', packaged(tmp_path, '_skill', '_skill_mcp'))
+    src = mcp.SkillSource.default()
+    assert src.instructions() == '# _skill_mcp'
+    monkeypatch.setattr(skill, '_HERE', str(tmp_path / 'nothing-packaged'))
+    assert mcp.SkillSource.default().first_uri() == 'rtl8814au://skill'
+    assert skill.skill_dir('rtl8814au-mcp') == os.path.join(ROOT, 'skills', 'rtl8814au-mcp')
+
+
+@pytest.mark.parametrize('argv', [['skill'], ['skill', '--path', '--install', '/tmp'], ['skill', '--install'],
+                                  ['skill', '--nope']])
+def test_the_skill_command_takes_exactly_one_of_its_options(argv):
+    rc, doc = run_cli(argv)
+    assert rc == 2 and doc['error']['code'] == 'invalid_argument' and 'skill takes' in doc['error']['message']
+
+
 @pytest.mark.parametrize('pep440,semver', [
     ('1.0.0', '1.0.0'),
     ('1.0.0.dev0', '1.0.0-dev.0'),
