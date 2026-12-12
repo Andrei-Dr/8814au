@@ -217,6 +217,29 @@ def test_the_reconnect_after_a_timeout_keeps_the_client_a_monitor():
         d.close()
 
 
+def test_a_failed_reconnect_leaves_the_client_answering_domain_errors_not_an_attributeerror():
+    # the reconnect itself can fail: the daemon's socket is gone by the time the client re-establishes
+    # (the daemon died while the command was outstanding). That one raise is a domain error; the
+    # connection must stay stale, so the next command re-establishes again rather than sending on a
+    # socket that is not there - a domain error on every call, never an AttributeError out of the
+    # client's own send.
+    d = slow_daemon()
+    try:
+        c = _conn(d.path)
+        with pytest.raises(Rtl8814auError):
+            c.request('SLOW', 0.05)                      # stale: the next command reconnects
+        d.close()                                        # the daemon and its socket are gone
+        with pytest.raises(Rtl8814auError) as e:
+            c.request('PING', 0.2)                       # the reconnect's connect: unavailable, nothing sent
+        assert e.value.code == 'unavailable'
+        with pytest.raises(Rtl8814auError) as e:         # red today: AttributeError out of self.sock.send
+            c.request('PING', 0.2)
+        assert e.value.code == 'unavailable'
+        c.close()                                        # half-dead is still safe to close
+    finally:
+        d.close()
+
+
 def slow_attach_daemon():
     """A daemon that answers no command and takes 0.2 s even with the reply to ATTACH: a client that
     re-establishes itself against it spends most of a command's own deadline before the command is
