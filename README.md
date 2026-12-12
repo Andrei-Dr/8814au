@@ -137,9 +137,13 @@ rtl8812au, in a KVM guest over USB 3 and on bare metal: [docs/comparison.md](doc
 
 ## What this fork changes
 
-Monitor mode and injection, the receive and transmit paths, station and access point behavior, counters and
-status, and builds across kernels: each change with its commit and its test, in
-[docs/changes.md](docs/changes.md). What it does not do yet: [docs/limitations.md](docs/limitations.md).
+Monitor mode and injection, the receive and transmit paths, station and access point behavior, scan reporting
+(every result carries the age the adapter heard that network at), counters and status (`ethtool -i` now names
+the firmware version the chip runs), the radio's adaptivity (the EDCCA modes, switchable at runtime, and
+`rtw_phydm_hold` holding a subsystem of phydm's 2 s tuning), and builds across kernels (phydm's
+logic-analyzer capture is compiled out of the default build and `lamode` says so): each change with its commit
+and its test, in [docs/changes.md](docs/changes.md). What it does not do yet:
+[docs/limitations.md](docs/limitations.md).
 
 ---
 
@@ -154,7 +158,7 @@ status, and builds across kernels: each change with its commit and its test, in
 | Security | 802.1x, WEP, WPA TKIP, WPA2 AES/Mixed (PSK & TLS/Radius) |
 | Client Mode | Site survey, manual connect, power saving |
 | Interface Modes | Managed, Monitor, AP |
-| Controls | Log level, LED, power saving, VHT (80 MHz AP), USB mode |
+| Controls | Log level, LED, power saving, VHT (80 MHz AP), USB mode, EDCCA adaptivity mode (`rtw_adaptivity_en`, switchable at runtime), holds on the 2 s phydm tuning (`rtw_phydm_hold`) — see [docs/options.md](docs/options.md) |
 
 </details>
 
@@ -191,9 +195,18 @@ See `supported-device-IDs` for full list.
 
 `python/` holds `rtl8814au`, a Python client for this driver: one call per operation, JSON in and out, no `iw`,
 `ethtool` or other program behind it. It reads and sets what scripts used to get from `iw` and `ethtool -S`
-(adapters, interfaces, types, channels, monitor flags, counters, module parameters), says what the loaded build
-supports before anything is sent, and reads monitor-mode frames with their radiotap fields. It needs Python
-3.11 or newer and pyroute2.
+(adapters, interfaces, types, channels, monitor flags, counters, module parameters) and says what the loaded
+build supports before anything is sent. It scans and reports the age each network was heard at (`scan.run`,
+`scan.results`), lists the stations an interface knows (`station.list`), and sets power save and the MAC address
+(`iface.set_power_save`, `iface.set_mac`). On a monitor interface it injects frames that ride the kernel's TX
+ring past the queue discipline (`monitor.inject`), captures to a pcap or pcapng file (`monitor.capture`), and
+sends frames and collects the answers that match them in one timed window (`monitor.exchange`). It joins and
+leaves a network through wpa_supplicant (`sta.connect`, `sta.disconnect`, the passphrase never shown), reads
+the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME events
+(`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server
+offers that prime and a handoff as prompts, and `skill --install DIR` and `plugin/` install the skill — into a
+skills directory for a host without MCP, and as the plugin layout (the server and both skill entries) for an
+agent host. It needs Python 3.11 or newer and pyroute2.
 
 One API layer (the op catalog), three surfaces:
 

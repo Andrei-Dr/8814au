@@ -10,7 +10,7 @@ Parent skill: rtl8814au
   job.
 - Scan, list stations or set power save (planned).
 - Transmit or inject frames (planned; no v1 op is `transmit`).
-- Capture to a file: `monitor.capture` is pending (a call answers `unavailable`); sample with `monitor.sample`
+- Capture to a file: `monitor.capture` writes pcap or pcapng with radiotap, bounded by duration, frame count and bytes ([capturing-frames.md](capturing-frames.md)); `monitor.sample` returns frames in the answer
   or capture with another tool next to the SDK ([capturing-frames.md](capturing-frames.md)).
 - Stream frames to a program: there is no public API for it.
 - Load or unload the module, or write modprobe configuration.
