@@ -254,6 +254,32 @@ def test_strip_radiotap_after_a_tsft_field():
     assert _inject.strip_radiotap(raw) == b'\x40\x00\x00\x00'
 
 
+def test_strip_radiotap_steps_over_a_presence_extension():
+    # F-RADTAP-EXT: bit 31 of a presence word (IEEE80211_RADIOTAP_EXT, include/net/ieee80211_radiotap.h)
+    # says another presence word follows, and the fields start behind the last one - the kernel's own
+    # reader counts a word per extension bit. Here the flags byte sits at 12, not 8: reading the second
+    # presence word as the first field made the FCS decision - and the bounds check - on the wrong bytes.
+    import struct
+    raw = rtap((1 << 1) | (1 << 31), struct.pack('<I', 0) + b'\x10') + b'\x40\x00\x00\x00abcd'
+    assert _inject.strip_radiotap(raw) == b'\x40\x00\x00\x00'
+
+
+def test_strip_radiotap_aligns_the_tsft_behind_a_presence_extension():
+    # the same header with a TSFT too: the prefix is 12 bytes, so the u64 aligns to 16 and the flags byte
+    # behind it sits at 24 - not the 16 a single-word header would give
+    import struct
+    raw = rtap((1 << 0) | (1 << 1) | (1 << 31),
+               struct.pack('<I', 0) + b'\x00\x00\x00\x00' + struct.pack('<Q', 99) + b'\x10')
+    assert len(raw) == 25 and _inject.strip_radiotap(raw + b'\x40\x00\x00\x00abcd') == b'\x40\x00\x00\x00'
+
+
+def test_strip_radiotap_refuses_a_presence_extension_past_the_header():
+    # an extension bit whose next word is not inside it_len is a header that does not agree with its bytes
+    with pytest.raises(Rtl8814auError) as e:
+        _inject.strip_radiotap(rtap(1 << 31, b'', length=8) + b'\x40\x00')
+    assert e.value.code == 'invalid_argument'
+
+
 def test_strip_radiotap_refuses_a_header_that_overruns():
     with pytest.raises(Rtl8814auError) as e:
         _inject.strip_radiotap(rtap(0, b'', length=40) + b'\x40\x00')
