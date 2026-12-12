@@ -23,6 +23,10 @@ ENOBUFS_WAIT_S = 0.01    # one poll(POLLOUT) waits at most 10 ms for the driver 
 # the kernel's "the queue is full, try again": the frame is offered again after a poll(POLLOUT) wait
 BACKPRESSURE_ERRNOS = (errno.ENOBUFS, errno.EAGAIN, errno.EWOULDBLOCK)
 
+# include/uapi/linux/socket.h, include/uapi/linux/if_packet.h (the packet socket's own options)
+_SOL_PACKET = 263            # SOL_PACKET: include/uapi/linux/socket.h
+_PACKET_QDISC_BYPASS = 20    # include/uapi/linux/if_packet.h
+
 # include/uapi/linux/capability.h, CAP_* by bit number
 CAPS = ('CHOWN', 'DAC_OVERRIDE', 'DAC_READ_SEARCH', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP',
         'LINUX_IMMUTABLE', 'NET_BIND_SERVICE', 'NET_BROADCAST', 'NET_ADMIN', 'NET_RAW', 'IPC_LOCK', 'IPC_OWNER',
@@ -49,6 +53,21 @@ def _not_linux(what):
     return TransportError(errno.EOPNOTSUPP, '%s needs Linux (this is %s)' % (what, sys.platform), code='unavailable',
                           hint='the SDK reaches the driver through Linux kernel interfaces: run it on the Linux host '
                                'of the adapter (describe, tools and manifest.get work anywhere)')
+
+
+def set_qdisc_bypass(setsockopt):
+    """Ask the kernel to push this socket's frames straight into the driver, past the qdisc
+    (PACKET_QDISC_BYPASS, the int 1 on SOL_PACKET): no queueing and no coalescing there, which is what a
+    fast transmit wants. True when the kernel took it; a kernel with no such option answers ENOPROTOOPT and
+    the frames only go the qdisc's way, which is an answer, not an error (packet_mmap.rst,
+    PACKET_QDISC_BYPASS). Any other refusal is raised: it speaks about this socket, not about the option."""
+    try:
+        setsockopt(_SOL_PACKET, _PACKET_QDISC_BYPASS, 1)
+    except OSError as e:
+        if e.errno == errno.ENOPROTOOPT:
+            return False
+        raise
+    return True
 
 
 class LinuxTransport(Transport):
@@ -86,7 +105,9 @@ class LinuxTransport(Transport):
         return _ethtool.stats(ifname)
 
     # the packet socket: the capture engine opens and owns it for reading (off Linux it raises CaptureError
-    # unavailable itself); sending opens its own, used only while one call runs
+    # unavailable itself); sending opens its own, used only while one call runs. That one send socket serves
+    # both transmit paths (the plain send and, on a kernel with a TX ring, the mapped ring) and asks for the
+    # qdisc bypass right after it exists, whichever path the call ends up on
 
     def inject(self, ifname, buffers, count, interval_ms, deadline):
         if not LINUX:
@@ -105,6 +126,11 @@ class LinuxTransport(Transport):
         except OSError as e:
             raise TransportError(e.errno, 'AF_PACKET: %s' % e.strerror)
         try:
+            bypass = set_qdisc_bypass(sock.setsockopt)
+        except OSError as e:
+            sock.close()
+            raise TransportError(e.errno, 'PACKET_QDISC_BYPASS: %s' % e.strerror)
+        try:
             try:
                 sock.bind((ifname, 0))
             except OSError as e:
@@ -118,8 +144,10 @@ class LinuxTransport(Transport):
             def poll_out(seconds):
                 poller.poll(seconds * 1000.0)
 
-            return run_inject(send, poll_out, time.monotonic, time.sleep, ifname, buffers, count, interval_ms,
-                              deadline)
+            res = run_inject(send, poll_out, time.monotonic, time.sleep, ifname, buffers, count, interval_ms,
+                             deadline)
+            res['qdisc_bypass'] = bypass
+            return res
         finally:
             sock.close()
 
