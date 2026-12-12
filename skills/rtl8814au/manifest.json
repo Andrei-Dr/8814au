@@ -45,8 +45,8 @@
       "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
-      "version": "01ebc83886607b18"
+      "updated_at": "2026-12-12T07:52:21Z",
+      "version": "d70067aee2c12a70"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -397,8 +397,8 @@
       "version": "af5f3a6af8bcf0c2"
     },
     "references/schema-Injection.md": {
-      "updated_at": "2026-12-12T01:57:39Z",
-      "version": "17fda94aa60d5b00"
+      "updated_at": "2026-12-12T07:52:21Z",
+      "version": "556525a963e8bc81"
     },
     "references/schema-LinkState.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -542,5 +542,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "25ea0eb1483a2a3b"
+  "version": "8ee3c18c7b29a94d"
 }

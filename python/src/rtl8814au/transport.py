@@ -104,7 +104,8 @@ class Transport(object):
         are counted in 'sent', and 'bytes' is their 802.11 payload without the radiotap header; a frame the
         kernel refused (a pool that stayed full through the transport's own waits, or any other errno) is in
         'errors' with its first errno in 'first_errno', and the loop goes on to the next frame. A frame the
-        driver drops after accepting it shows in the netdev statistics, not here. 'path' names the way the
+        driver drops after accepting it is counted in 'sent' like every accepted frame; the drop itself shows
+        in the netdev statistics. 'path' names the way the
         frames went: 'ring', the kernel's mapped TPACKET_V2 transmit ring (PACKET_TX_RING), one send() per
         filled batch, which an unpaced plan of enough frames takes; 'send', one send(2) per frame, below
         that, when pacing, or where the kernel has no ring. 'qdisc_bypass' says whether the sending
