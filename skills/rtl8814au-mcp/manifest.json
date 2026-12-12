@@ -57,16 +57,16 @@
       "version": "b41302ea34aee1da"
     },
     "references/op-counters.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "1f6506791b40fced"
+      "updated_at": "2026-12-12T03:02:43Z",
+      "version": "8363c2c10525600b"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "f44961da2c7eccc6"
+      "updated_at": "2026-12-12T03:02:43Z",
+      "version": "f8df46d212475644"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "9a768e3fe848d3c8"
+      "updated_at": "2026-12-12T03:02:43Z",
+      "version": "4e57c0ed0810a64b"
     },
     "references/op-iface.add_monitor.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -105,8 +105,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "290fd0fcfa0fb0e9"
+      "updated_at": "2026-12-12T03:02:43Z",
+      "version": "2ee644f7ea8f0396"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -390,5 +390,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "51a6e384aae9ce9d"
+  "version": "e084fd8eb4e51856"
 }

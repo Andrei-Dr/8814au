@@ -148,7 +148,7 @@ class ClientDriver(Namespace):
 
         Examples:
             the module, loaded: rtl8814au.client().driver.identity()
-                -> {'module': {'loaded': True, 'version': 'v5.8.5.1_35583.20191029', 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.0+8cc6b078b9a6'}, 'kernel': '6.1.21+', 'match': 'exact', 'adapters': [{'phy': 'phy0', 'wiphy': 207, 'usb': {'id_vendor': '0bda', 'id_product': '8813', 'bcd_device': '0000', 'speed_mbps': 5000, 'busnum': 2, 'devnum': 3}, 'firmware': None, 'chip_cut': None}], 'capture_engine': {'c_extension': 'absent', 'c_extension_version': None, 'parser': 'python', 'harvest': 'python', 'writer': 'python'}}
+                -> {'module': {'loaded': True, 'version': 'v5.8.5.1_35583.20191029', 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.1+f83963c43ff2'}, 'kernel': '6.1.21+', 'match': 'exact', 'adapters': [{'phy': 'phy0', 'wiphy': 207, 'usb': {'id_vendor': '0bda', 'id_product': '8813', 'bcd_device': '0000', 'speed_mbps': 5000, 'busnum': 2, 'devnum': 3}, 'firmware': None, 'chip_cut': None}], 'capture_engine': {'c_extension': 'absent', 'c_extension_version': None, 'parser': 'python', 'harvest': 'python', 'writer': 'python'}}
         """
         return self._run('driver.identity', {}, timeout_ms=timeout_ms)
 
@@ -172,7 +172,7 @@ class ClientDriver(Namespace):
 
         Examples:
             a process without privileges: rtl8814au.client().driver.doctor()
-                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.0+8cc6b078b9a6', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
+                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.1+f83963c43ff2', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'not implemented in this SDK build: the catalog lists it ahead of its code (api/pending.json); nothing was sent'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
         """
         return self._run('driver.doctor', {}, timeout_ms=timeout_ms)
 
@@ -228,7 +228,7 @@ class ClientManifest(Namespace):
 
         Examples:
             the versions: rtl8814au.client().manifest.get()
-                -> {'rtw_api': '1.0+8cc6b078b9a6', 'major': 1, 'minor': 0, 'catalog': '1.0', 'package': '1.0.0.dev0'}
+                -> {'rtw_api': '1.1+f83963c43ff2', 'major': 1, 'minor': 1, 'catalog': '1.0', 'package': '1.0.0.dev0'}
         """
         return self._run('manifest.get', {'part': part}, timeout_ms=timeout_ms)
 
@@ -591,7 +591,7 @@ class ClientCounters(Namespace):
 
         Examples:
             the counters of an interface: rtl8814au.client().counters.read('wlan0')
-                -> {'read_from': 'wlan0', 'labeled': True, 'counters': [{'name': 'rx_drop_agg_chain', 'value': 1, 'kind': 'counter', 'scope': 'primary', 'unit': 'transfers', 'domain': 'usb'}, {'name': 'rx_skip_crc_err', 'value': 2, 'kind': 'counter', 'scope': 'primary', 'unit': 'frames', 'domain': 'air'}, {'name': 'tx_acked', 'value': 3, 'kind': 'counter', 'scope': 'interface', 'unit': 'frames', 'domain': 'air'}], 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.0+8cc6b078b9a6', 'usb_devnum': 3}}
+                -> {'read_from': 'wlan0', 'labeled': True, 'counters': [{'name': 'rx_drop_agg_chain', 'value': 1, 'kind': 'counter', 'scope': 'primary', 'unit': 'transfers', 'domain': 'usb'}, {'name': 'rx_skip_crc_err', 'value': 2, 'kind': 'counter', 'scope': 'primary', 'unit': 'frames', 'domain': 'air'}, {'name': 'tx_acked', 'value': 3, 'kind': 'counter', 'scope': 'interface', 'unit': 'frames', 'domain': 'air'}], 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.1+f83963c43ff2', 'usb_devnum': 3}}
         """
         return self._run('counters.read', {'ifname': ifname, 'names': names, 'domain': domain}, timeout_ms=timeout_ms)
 
@@ -936,7 +936,7 @@ class InterfaceCounters(Namespace):
 
         Examples:
             the counters of an interface: Interface('wlan0').counters.read()
-                -> {'read_from': 'wlan0', 'labeled': True, 'counters': [{'name': 'rx_drop_agg_chain', 'value': 1, 'kind': 'counter', 'scope': 'primary', 'unit': 'transfers', 'domain': 'usb'}, {'name': 'rx_skip_crc_err', 'value': 2, 'kind': 'counter', 'scope': 'primary', 'unit': 'frames', 'domain': 'air'}, {'name': 'tx_acked', 'value': 3, 'kind': 'counter', 'scope': 'interface', 'unit': 'frames', 'domain': 'air'}], 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.0+8cc6b078b9a6', 'usb_devnum': 3}}
+                -> {'read_from': 'wlan0', 'labeled': True, 'counters': [{'name': 'rx_drop_agg_chain', 'value': 1, 'kind': 'counter', 'scope': 'primary', 'unit': 'transfers', 'domain': 'usb'}, {'name': 'rx_skip_crc_err', 'value': 2, 'kind': 'counter', 'scope': 'primary', 'unit': 'frames', 'domain': 'air'}, {'name': 'tx_acked', 'value': 3, 'kind': 'counter', 'scope': 'interface', 'unit': 'frames', 'domain': 'air'}], 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.1+f83963c43ff2', 'usb_devnum': 3}}
         """
         return self._run('counters.read', {'ifname': self._subject, 'names': names, 'domain': domain}, timeout_ms=timeout_ms)
 

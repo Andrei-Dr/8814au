@@ -45,8 +45,8 @@ Its `result`:
 {
   "catalog": "1.0",
   "major": 1,
-  "minor": 0,
+  "minor": 1,
   "package": "1.0.0.dev0",
-  "rtw_api": "1.0+8cc6b078b9a6"
+  "rtw_api": "1.1+f83963c43ff2"
 }
 ```

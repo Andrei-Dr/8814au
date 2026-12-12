@@ -120,7 +120,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.0+8cc6b078b9a6",
+    "rtw_api": "1.1+f83963c43ff2",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -169,7 +169,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.0+8cc6b078b9a6"
+    "rtw_api": "1.1+f83963c43ff2"
   },
   "ops": {
     "adapter.capabilities": {
@@ -466,9 +466,9 @@ Its `result`:
 {
   "catalog": "1.0",
   "major": 1,
-  "minor": 0,
+  "minor": 1,
   "package": "1.0.0.dev0",
-  "rtw_api": "1.0+8cc6b078b9a6"
+  "rtw_api": "1.1+f83963c43ff2"
 }
 ```
 
@@ -845,7 +845,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.0+8cc6b078b9a6",
+    "rtw_api": "1.1+f83963c43ff2",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
