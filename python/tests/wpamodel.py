@@ -41,7 +41,7 @@ _HEX = b'0123456789abcdefABCDEF'
 
 
 def _printf_decode(s):
-    """src/utils/common.c printf_decode: the escapes it consumes (\\ \\ \ " \\n \\r \\t \\e \\b \\f \\v,
+    """src/utils/common.c printf_decode: the escapes it consumes (\\\\ \\" \\n \\r \\t \\e \\b \\f \\v,
     \\xHH or \\xH - the lowercase x only, \\X is no escape - octal \\NNN up to three digits); any
     other escaped byte is that byte, and a bare byte passes through. Its data is NUL-terminated: a
     decoded NUL byte ends the value every consumer of it reads."""
