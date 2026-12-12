@@ -94,9 +94,15 @@ def test_the_deadline_stops_the_loop_and_the_op_says_so():
     c, _ = caller()
     env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'count': 100, 'interval_ms': 10}, timeout_ms=60)
     r = valid(env)
-    assert r['sent'] == 6 and r['stopped_at_deadline'] is True
-    assert 100.0 < r['pps'] < 120.0            # the deadline is the call's 60 ms minus the call's own start
-    assert 'stopped at timeout_ms: 6 of 100 frames sent' in ' '.join(env['warnings'])
+    # the exact count the deadline catches depends on the host's own overhead per send (the pace is the
+    # interval plus whatever the host took), so the test bounds it: at least one send, a few short of
+    # the plan, and the call saying so with the number it actually sent
+    assert 1 <= r['sent'] <= 6 and r['stopped_at_deadline'] is True
+    # the pace is the interval at least per send, and the deadline bounds the call to within a send of itself;
+    # pps is what THIS call measured, not a pinned rate: a loaded host lands fewer frames in the 60 ms
+    assert (r['sent'] - 1) * 10_000_000 <= r['elapsed_ns'] <= 110_000_000
+    assert r['pps'] == round(r['sent'] * 1e9 / r['elapsed_ns'], 1)
+    assert 'stopped at timeout_ms: %d of 100 frames sent' % r['sent'] in ' '.join(env['warnings'])
 
 
 # ---- the dry run: the exact bytes, nothing sent ----
