@@ -54,7 +54,7 @@ To decode or build frame bodies with a packet library, install the matching extr
 the library, and a missing one raises an `ImportError` naming the extra.
 
 ```sh
-pip install "rtl8814au[scapy]"      # or "rtl8814au[dpkt]"
+pip install "rtl8814au[scapy] @ git+https://github.com/Andrei-Dr/8814au.git"   # or [dpkt]
 ```
 
 ```python
@@ -62,7 +62,7 @@ import rtl8814au
 from rtl8814au.ext.scapy import to_scapy, to_inject
 
 wlan1 = rtl8814au.Interface("wlan1")
-sample = wlan1.sample(max_frames=50, payload=True)   # payload=True: the frames carry their bytes
+sample = wlan1.monitor.sample(max_frames=50, payload=True)   # payload=True: the frames carry their bytes
 packets = to_scapy(sample)             # scapy RadioTap packets, .time from the kernel receive clock
 beacons = [p for p in packets if p.haslayer("Dot11Beacon")]
 hexes = to_inject(packets[:1])         # radiotap and FCS removed: what monitor.inject takes as frames

@@ -1042,6 +1042,11 @@ INSTALL_FORMS = (
     re.compile(r'pip install rtl8814au --find-links https://github\.com/Andrei-Dr/8814au/releases/expanded_assets/%s$'
                % VERSION),
     re.compile(r'pip install -e \.$'),
+    # the adapters' extras (rtl8814au.ext): the same two sources, the extra named on the requirement
+    re.compile(r'pip install "rtl8814au\[(?:scapy|dpkt)\] @ git\+https://github\.com/Andrei-Dr/8814au\.git(?:@%s)?"$'
+               % VERSION),
+    re.compile(r'pip install "rtl8814au\[(?:scapy|dpkt)\]" --find-links '
+               r'https://github\.com/Andrei-Dr/8814au/releases/expanded_assets/%s$' % VERSION),
 )
 PIP = re.compile(r'pip install [^`\n]*')
 
