@@ -140,10 +140,19 @@ def test_fake_inject_records_the_buffers_and_counts_the_wire():
     t = fake.FakeTransport(w)
     r = fake_run(t, count=3)
     assert r == {'sent': 3, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 36,
-                 'elapsed_ns': 0, 'stopped_at_deadline': False}
+                 'elapsed_ns': 0, 'stopped_at_deadline': False, 'path': 'send', 'qdisc_bypass': True}
     assert t.sent[-1] == {'inject': 'wlan0', 'buffers': [BUF, BUF, BUF], 'bytes': 36}
     assert ('packet', 'wlan0') in t.calls
     assert w['tx_stats']['wlan0']['tx_packets'] == 3
+
+
+def test_fake_inject_reports_the_ring_path_for_a_big_paceless_plan():
+    # the path the real transport would have picked: a plan of 64 frames with no pacing rides the TX ring,
+    # the same answer shape and the same loop underneath on the fake
+    t = fake.FakeTransport(fake.world())
+    assert fake_run(t, count=64)['path'] == 'ring'
+    assert fake_run(t, count=64, interval_ms=1)['path'] == 'send'
+    assert fake_run(t, count=63)['path'] == 'send'
 
 
 def test_fake_inject_runs_the_backpressure_of_the_real_loop():

@@ -64,7 +64,8 @@ def test_one_frame_goes_out_behind_an_empty_radiotap_header():
     c, t = caller()
     env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE]})
     assert valid(env) == {'sent': 1, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0,
-                       'bytes': 24, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'pps': None}
+                          'bytes': 24, 'elapsed_ns': 0, 'stopped_at_deadline': False, 'pps': None,
+                          'path': 'send', 'qdisc_bypass': True}
     assert env['changed'] is True and env['previous'] is None
     assert t.sent[-1] == {'inject': 'wlan0', 'buffers': [bytes.fromhex(EMPTY + PROBE)], 'bytes': 24}
 
