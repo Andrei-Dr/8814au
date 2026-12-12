@@ -352,3 +352,15 @@ def test_the_frame_cap_in_the_hint_follows_the_plan_and_not_a_constant():
     h = env['error']['hint']
     assert 'ip link' not in h, h
     assert 'no longer than 1490' in h, h                     # this plan's header carries tx flags: 10 bytes
+
+
+def test_the_hint_suggests_raising_only_if_the_device_allows_it_when_the_maximum_is_not_reported():
+    # no IFLA_MAX_MTU in the dump: the SDK cannot know whether the command would work, and says so
+    c, t = caller(mtu_world(1500))
+    frame = PROBE + 'ab' * (1500 - len(PROBE) // 2 - 7)      # 8 bytes of radiotap + frame = MTU + 1
+    env = inj(c, {'ifname': 'wlan0', 'frames': [frame]})
+    fail(env)
+    h = env['error']['hint']
+    assert 'ip link set wlan0 mtu 1501' in h, h
+    assert 'only if the device allows it' in h and 'not reported' in h, h
+    assert t.sent == []
