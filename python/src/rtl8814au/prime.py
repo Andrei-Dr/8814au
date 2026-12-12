@@ -10,13 +10,16 @@ caller, and reads who controls each interface from the daemons' control sockets 
 
 Its budget is 1500 tokens, counted as UTF-8 bytes / 4 (the standard library has no tokenizer): MAX_BYTES, 6000. The
 interface lines stop at MAX_IFACES, the rest counted; a discovery call that answers an error is named in place of
-what it would have given.
+what it would have given. The budget is held at run time: when the lines do not fit, whole lines are kept from
+the front and the block ends in a marked truncated line naming what was dropped - never a block past the budget
+and never one cut in the middle of a line.
 """
 from . import __version__
 from .op_ctrl import HOSTAPD_DIR, SUPPLICANT_DIR
 from .transport import TransportError
 
 MAX_BYTES = 1500 * 4
+_MARKER_ROOM = 200   # bytes kept for the truncated line itself (its count of digits has generous headroom)
 MAX_IFACES = 16
 NEXT = ('next: driver.identity, driver.doctor and ops.list answer in full; read the skill reference ownership before '
         'any write.')
@@ -143,4 +146,23 @@ def prime(caller):
                                                      m.ident['minor']))
     lines += _privileges(doctor) + _ops(m, listed) + _adapters(adapters, ident) + _interfaces(caller, ifaces, adapters)
     lines.append(NEXT)
-    return '\n'.join(lines) + '\n'
+    return _fit(lines)
+
+
+def _fit(lines):
+    """The rendered LINES joined inside MAX_BYTES. Lines that fit join whole; when they all do, that is the
+    block. When they do not, the block keeps the whole lines from the front that fit (the marker's room
+    counted) and ends in a truncated line naming what was dropped."""
+    text = '\n'.join(lines) + '\n'
+    if len(text.encode('utf-8')) <= MAX_BYTES:
+        return text
+    kept, used = [], 0
+    for line in lines:
+        size = len(line.encode('utf-8')) + 1
+        if used + size > MAX_BYTES - _MARKER_ROOM:
+            break
+        kept.append(line)
+        used += size
+    kept.append('truncated: %d of %d lines dropped at the %d byte budget'
+                % (len(lines) - len(kept), len(lines), MAX_BYTES))
+    return '\n'.join(kept) + '\n'
