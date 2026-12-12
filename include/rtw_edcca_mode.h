@@ -35,9 +35,7 @@
  * regulations); this header fixes the value so that a host test can compile
  * the rule without the driver's headers. tools/edcca-mode-test fails when
  * the enum and this value part company. */
-#ifndef TXPWR_LMT_ETSI
-#define TXPWR_LMT_ETSI 3
-#endif
+#define RTW_EDCCA_REGD_ETSI 3
 
 #define RTW_EDCCA_MODE_NORMAL	0	/* the gain-tracking threshold: still defers on energy */
 #define RTW_EDCCA_MODE_ETSI	1	/* ETSI adaptivity */
@@ -48,7 +46,7 @@
 static inline u8 rtw_edcca_mode_eff(u8 user, u8 plan_regd)
 {
 	if (user == RTW_EDCCA_MODE_AUTO)
-		return plan_regd == TXPWR_LMT_ETSI ? RTW_EDCCA_MODE_ETSI : RTW_EDCCA_MODE_NORMAL;
+		return plan_regd == RTW_EDCCA_REGD_ETSI ? RTW_EDCCA_MODE_ETSI : RTW_EDCCA_MODE_NORMAL;
 	if (user == RTW_EDCCA_MODE_ETSI)
 		return RTW_EDCCA_MODE_ETSI;
 	return RTW_EDCCA_MODE_NORMAL;	/* 0, and every value outside the setting */

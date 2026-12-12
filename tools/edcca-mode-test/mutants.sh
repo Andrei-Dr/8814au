@@ -77,11 +77,11 @@ if ! make -s wiring >"$tmp/run.log" 2>&1; then
 fi
 
 mutant "auto follows ETSI energy on every plan" \
-	's/return plan_regd == TXPWR_LMT_ETSI \? RTW_EDCCA_MODE_ETSI : RTW_EDCCA_MODE_NORMAL;/return RTW_EDCCA_MODE_ETSI;/'
+	's/return plan_regd == RTW_EDCCA_REGD_ETSI \? RTW_EDCCA_MODE_ETSI : RTW_EDCCA_MODE_NORMAL;/return RTW_EDCCA_MODE_ETSI;/'
 mutant "auto follows ETSI energy on every plan but an ETSI one" \
-	's/plan_regd == TXPWR_LMT_ETSI/plan_regd != TXPWR_LMT_ETSI/'
+	's/plan_regd == RTW_EDCCA_REGD_ETSI/plan_regd != RTW_EDCCA_REGD_ETSI/'
 mutant "auto is not read: it falls to the value no setting names" \
-	's/\tif \(user == RTW_EDCCA_MODE_AUTO\)\n\t\treturn plan_regd == TXPWR_LMT_ETSI \? RTW_EDCCA_MODE_ETSI : RTW_EDCCA_MODE_NORMAL;\n//'
+	's/\tif \(user == RTW_EDCCA_MODE_AUTO\)\n\t\treturn plan_regd == RTW_EDCCA_REGD_ETSI \? RTW_EDCCA_MODE_ETSI : RTW_EDCCA_MODE_NORMAL;\n//'
 mutant "normal and the values outside the setting read as ETSI" \
 	's/\n\treturn RTW_EDCCA_MODE_NORMAL;/\n\treturn RTW_EDCCA_MODE_ETSI;/'
 mutant "the ETSI setting reads as normal" \

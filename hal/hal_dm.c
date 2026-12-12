@@ -447,6 +447,9 @@ void rtw_edcca_mode_sync(_adapter *adapter)
 	u8 prev_eff = regsty->adaptivity_eff;
 	u8 new_eff;
 
+	/* the rule's own name for the regulation (a host test compiles it) is the plan table's value */
+	BUILD_BUG_ON(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI);
+
 	new_eff = rtw_edcca_mode_eff(regsty->adaptivity_en,
 		rtw_chplan_get_default_regd(adapter_to_rfctl(adapter)->ChannelPlan));
 
