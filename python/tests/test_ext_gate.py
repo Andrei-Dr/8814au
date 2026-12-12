@@ -40,3 +40,12 @@ def test_an_installed_library_is_never_a_skip(lib, monkeypatch):
     monkeypatch.setitem(sys.modules, lib, None)             # as if it were absent
     with pytest.raises(ImportError):                         # required: a failure, not a skip
         ext_frames.library(lib)
+
+
+def test_an_absent_library_skips_the_whole_module(monkeypatch):
+    # The adapter tests call library() at module level: the skip must be one pytest takes there, not a
+    # collection error.
+    monkeypatch.delenv('RTL8814AU_REQUIRE_EXT', raising=False)
+    with pytest.raises(pytest.skip.Exception) as skipped:
+        ext_frames.library('rtl8814au_no_such_library')
+    assert skipped.value.allow_module_level
