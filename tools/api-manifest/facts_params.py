@@ -369,5 +369,6 @@ STRUCTURAL = ('name', 'type', 'perm', 'array', 'file', 'guard', 'default', 'buil
 def structural(facts):
     """The part of params.json the API id hashes: everything but the doc text and the module's name. The name is
     where the SDK finds the module, not part of its surface: a build renamed by its Makefile keeps its id, and so
-    the module sha the landing gates key on."""
-    return [{k: p[k] for k in STRUCTURAL} for p in facts['params']]
+    the module sha the landing gates key on. The grammar fields are optional in the schema, so their absence is
+    read as null: a facts document that omits them says the same structure as one that carries them as nulls."""
+    return [{k: p.get(k) for k in STRUCTURAL} for p in facts['params']]
