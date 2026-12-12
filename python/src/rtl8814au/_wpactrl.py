@@ -8,7 +8,9 @@ datagram. After ATTACH the daemon also sends unsolicited events ("<LEVEL>TEXT") 
 while a reply is awaited, never dropped. The daemon answers commands in order and with no correlation id, so a
 reply that arrives after its command timed out belongs to that abandoned command, not to the next one: after a
 timeout the connection is re-established before another command goes out (a queue that can only hold the
-abandoned reply is dropped with the old socket, and ATTACH is redone when the client was a monitor). The SDK never
+abandoned reply is dropped with the old socket, and ATTACH is redone when the client was a monitor; the
+re-establishment fits the deadline of the command it retries under, so that command's timeout stays its
+wall-clock bound). The SDK never
 starts, configures or saves the daemon's configuration.
 
 Errors are Rtl8814auError with transport {"kind": "wpa_ctrl", "socket", "request"[, "reply"]}. The request a
@@ -69,17 +71,19 @@ class Conn(object):
                     pass
             self.local_dir = None
 
-    def reconnect(self, timeout_s):
+    def reconnect(self, end):
         """Drop the socket and whatever its queue holds and re-establish the connection, ATTACHing again when
         this client was a monitor. The daemon answers in order on the address a command came from, so a queue
-        left by a timeout can only hold the abandoned command's reply: nothing in it may answer a new command."""
+        left by a timeout can only hold the abandoned command's reply: nothing in it may answer a new command.
+        END (a time.monotonic() instant) is the deadline of the command this reconnect serves: the re-done
+        ATTACH waits at most what is left of it, so the reconnect never doubles that command's time."""
         self.stale = False
         attached = self.attached
         self.attached = False          # abandon, do not DETACH: the old queue is thrown away unread
         self._discard()
         self._open()
         if attached:
-            self.attach(timeout_s)
+            self.attach(max(end - time.monotonic(), 0.0))
 
     def _transport(self, request=None, reply=None):
         t = {'kind': 'wpa_ctrl', 'socket': self.path}
@@ -121,17 +125,18 @@ class Conn(object):
     def request(self, command, timeout_s, shown=None):
         """The daemon's reply to COMMAND (its text, as sent). SHOWN: what an error names in place of COMMAND.
         A command sent after a timeout goes out on a re-established connection (see reconnect): the queue of
-        the old one can only hold the reply of the command that was given up on."""
+        the old one can only hold the reply of the command that was given up on, and the re-establishment
+        fits the deadline of this command - TIMEOUT_S bounds the whole call, reconnect included."""
         shown = command if shown is None else shown
+        end = time.monotonic() + timeout_s
         if self.stale:
-            self.reconnect(timeout_s)
+            self.reconnect(end)
         try:
             self.sock.send(command.encode('utf-8'))
         except OSError as e:
             code = 'unavailable' if e.errno in (_errno.ECONNREFUSED, _errno.ENOENT) else 'kernel'
             raise self._error(code, 'sending to the control socket %s failed: %s' % (self.path, e.strerror),
                               shown, errno=e.errno)
-        end = time.monotonic() + timeout_s
         while True:
             left = end - time.monotonic()
             text = self._recv(left, shown) if left > 0 else None
