@@ -400,6 +400,9 @@ void phydm_cfo_tracking(void *dm_void)
 	if (!(dm->support_ability & ODM_BB_CFO_TRACKING))
 		return;
 
+	if (dm->pause_ability & ODM_BB_CFO_TRACKING)
+		return;
+
 	PHYDM_DBG(dm, DBG_CFO_TRK, "%s ======>\n", __func__);
 
 	if (!dm->is_linked || !dm->is_one_entry_only) {
@@ -528,6 +531,9 @@ void phydm_parsing_cfo(void *dm_void, void *pktinfo_void, s8 *pcfotail,
 	u8 i = 0;
 
 	if (!(dm->support_ability & ODM_BB_CFO_TRACKING))
+		return;
+
+	if (dm->pause_ability & ODM_BB_CFO_TRACKING)
 		return;
 
 	pktinfo = (struct phydm_perpkt_info_struct *)pktinfo_void;

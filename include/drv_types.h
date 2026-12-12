@@ -71,6 +71,7 @@ typedef struct _ADAPTER _adapter, ADAPTER, *PADAPTER;
 #endif
 
 #include <rtw_cmd.h>
+#include <rtw_phydm_hold.h>
 #include <cmd_osdep.h>
 #include <rtw_security.h>
 #include <rtw_sec_epoch.h>
@@ -400,6 +401,7 @@ struct registry_priv {
 
 	u8 hiq_filter;
 	u8 adaptivity_en;
+	u8 adaptivity_eff;	/* the EDCCA mode in force: rtw_edcca_mode_sync() */
 	u8 adaptivity_mode;
 	s8 adaptivity_th_l2h_ini;
 	s8 adaptivity_th_edcca_hl_diff;
@@ -1247,6 +1249,7 @@ struct dvobj_priv {
 	struct debug_priv drv_dbg;
 
 	_mutex hw_init_mutex;
+	_mutex mon_sniff_mutex; /* the receive filter of a monitor vif beside a station (rtw_hal_mon_sniff_update()) */
 	_mutex h2c_fwcmd_mutex;
 
 	struct rtw_txrpt_ctl txrpt;
@@ -1263,6 +1266,17 @@ struct dvobj_priv {
 	_mutex setbw_mutex;
 	/* the initial gain registers and the gain control's record of them: rtw_hal_igi_lock() */
 	_mutex igi_mutex;
+
+	/* the holds of the module parameter rtw_phydm_hold on this device: hal/hal_dm.c */
+	struct list_head phydm_hold_node;	/* in the list of devices the parameter reaches */
+	struct mutex phydm_hold_sync_mutex;	/* one rtw_phydm_hold_sync() at a time */
+	u32 phydm_hold_seq[RTW_PHYDM_HOLD_NUM];	/* the write of each subsystem this device has taken */
+	u8 phydm_hold_force;			/* the HAL was initialized since: every hold is written again */
+	wait_queue_head_t phydm_hold_wq;	/* a write or a read waits for the command thread here */
+	u32 phydm_hold_asked;			/* requests put to the command thread */
+	u32 phydm_hold_served;			/* the last of them it had when it last finished one */
+	struct rtw_phydm_hold_set phydm_hold_hw;	/* what it read back from the registers then */
+	u8 phydm_hold_unread;			/* held as asked, but not read: the hardware was down */
 	_mutex rf_read_reg_mutex;
 #ifdef CONFIG_SDIO_INDIRECT_ACCESS
 	_mutex sd_indirect_access_mutex;

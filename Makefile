@@ -125,7 +125,7 @@ CONFIG_TXPWR_BY_RATE_EN = n
 CONFIG_TXPWR_LIMIT = y
 CONFIG_TXPWR_LIMIT_EN = n
 CONFIG_RTW_CHPLAN = 0xFF
-CONFIG_RTW_ADAPTIVITY_EN = disable
+CONFIG_RTW_ADAPTIVITY_EN = auto
 CONFIG_RTW_ADAPTIVITY_MODE = normal
 CONFIG_SIGNAL_SCALE_MAPPING = n
 CONFIG_80211W = y
@@ -1190,6 +1190,8 @@ ifeq ($(CONFIG_RTW_ADAPTIVITY_EN), disable)
 ccflags-y += -DCONFIG_RTW_ADAPTIVITY_EN=0
 else ifeq ($(CONFIG_RTW_ADAPTIVITY_EN), enable)
 ccflags-y += -DCONFIG_RTW_ADAPTIVITY_EN=1
+else ifeq ($(CONFIG_RTW_ADAPTIVITY_EN), auto)
+ccflags-y += -DCONFIG_RTW_ADAPTIVITY_EN=2
 endif
 
 ifeq ($(CONFIG_RTW_ADAPTIVITY_MODE), normal)
@@ -2368,6 +2370,8 @@ ccflags-y += -DRTW_WDEV_HAS_MTX=$(call rtw_kapi,struct-has $(RTW_CFG80211_H) wir
 ccflags-y += -DRTW_KEY_OPS_HAVE_LINK_ID=$(call rtw_kapi,op-has $(RTW_CFG80211_H) add_key link_id)
 # an IBSS join that asks for privacy is taken only with the static WEP keys in the request
 ccflags-y += -DRTW_IBSS_PARAMS_HAS_WEP_KEYS=$(call rtw_kapi,struct-has $(RTW_CFG80211_H) cfg80211_ibss_params wep_keys)
+# a scan result is reported with the time its BSS was heard
+ccflags-y += -DRTW_INFORM_BSS_HAS_BOOTTIME=$(call rtw_kapi,struct-has $(RTW_CFG80211_H) cfg80211_inform_bss 'u64 boottime_ns;')
 ccflags-y += -DRTW_STOP_AP_HAS_LINK_ID=$(call rtw_kapi,op-has $(RTW_CFG80211_H) stop_ap link_id)
 ccflags-y += -DRTW_GET_CHANNEL_HAS_LINK_ID=$(call rtw_kapi,op-has $(RTW_CFG80211_H) get_channel link_id)
 ccflags-y += -DRTW_TDLS_MGMT_HAS_LINK_ID=$(call rtw_kapi,op-has $(RTW_CFG80211_H) tdls_mgmt link_id)

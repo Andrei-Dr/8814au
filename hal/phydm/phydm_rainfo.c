@@ -1330,6 +1330,9 @@ void phydm_ra_mask_watchdog(void *dm_void)
 	if (!(dm->support_ability & ODM_BB_RA_MASK))
 		return;
 
+	if (dm->pause_ability & ODM_BB_RA_MASK)
+		return;
+
 	if (!dm->is_linked || (dm->phydm_sys_up_time % 2) == 1)
 		return;
 
@@ -1822,6 +1825,10 @@ void phydm_rrsr_mask(void *dm_void)
 	u8 i = 0, sta_cnt = 0;
 
 	if (!ra->dynamic_rrsr_en)
+		return;
+
+	/* the response rates are frozen with the rate mask */
+	if (dm->pause_ability & ODM_BB_RA_MASK)
 		return;
 
 	if (!dm->is_linked) {

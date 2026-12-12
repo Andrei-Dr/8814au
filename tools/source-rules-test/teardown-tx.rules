@@ -29,6 +29,16 @@ in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_monitor_if_xmit_entry
 call return rtw_monitor_xmit_entry\(skb, ndev\);
 never rtw_xmit\(|dev_queue_xmit|rtw_dump_xframe|rtw_mgnt_xmit|rtw_xmit_entry
 
+rule a frame injected on a monitor vif is never dropped for a radar availability check: whoever injects in monitor mode watches for radar
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_monitor_if_xmit_entry
+never IS_CH_WAITING|IS_UNDER_CAC|rtw_rfctl_overlap_radar_detect_ch|rtw_rfctl_is_tx_blocked_by_ch_waiting|rtw_mon_vif_tx_drop_inc
+
+rule the radar availability check of an access point still pauses the transmit queues, and the data path sends nothing during it
+in core/rtw_cmd.c rtw_dfs_rd_enable
+guard if \(IS_CH_WAITING\(rfctl\)\) \{ => rtw_hal_set_hwreg\(adapter, HW_VAR_TXPAUSE, &pause\);
+in core/rtw_xmit.c rtw_xmit
+guard if \(IS_CH_WAITING\(adapter_to_rfctl\(padapter\)\)\) => return -1; before rtw_alloc_xmitframe\(
+
 rule the adapter's wiphy can move to another network namespace right after it is loaded
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy
 call wiphy->flags \|= WIPHY_FLAG_NETNS_OK;

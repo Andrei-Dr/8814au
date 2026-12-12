@@ -760,6 +760,7 @@ struct dm_struct {
 	u8			phy_reg_pg_version;
 	u64			support_ability;	/*@PHYDM function Supportability*/
 	u64			pause_ability;		/*@PHYDM function pause Supportability*/
+	u64			hold_ability;		/* paused by phydm_hold(): phydm_pause_func() leaves these alone */
 	u64			debug_components;
 	u8			cmn_dbg_msg_period;
 	u8			cmn_dbg_msg_cnt;
@@ -1427,6 +1428,11 @@ phydm_pause_func(void *dm_void, enum phydm_func_idx pause_func,
 void
 phydm_pause_func_console(void *dm_void, char input[][16], u32 *_used,
 			 char *output, u32 *_out_len);
+
+/* the holds of the module parameter rtw_phydm_hold: id is enum rtw_phydm_hold_id */
+void phydm_hold(void *dm_void, u8 id, const u8 *val);
+void phydm_hold_release(void *dm_void, u8 id);
+boolean phydm_hold_read(void *dm_void, u8 id, u8 *val);
 
 void phydm_pause_dm_by_asso_pkt(struct dm_struct *dm,
 				enum phydm_pause_type pause_type, u8 rssi);

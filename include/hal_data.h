@@ -394,6 +394,18 @@ typedef struct hal_com_data {
 	u16				rxfltmap1_backup; /* monitor mode restore */
 	u16				rxfltmap2_backup; /* monitor mode restore */
 	struct _ADAPTER	*monitor_iface; /* iface whose monitor mode took the RX filter backups */
+	/*
+	 * A monitor vif beside a station (rtw_mon_sniff.h): the overlay's state
+	 * (RTW_MON_SNIFF_*), the station's own REG_RXFLTMAP0/1 while the overlay
+	 * holds the registers, the RCR bits the overlay added, and the deadline
+	 * (jiffies, 0: none) up to which the software filter stays on after a
+	 * close. Written under dvobj->mon_sniff_mutex; the receive path reads.
+	 */
+	u8				mon_sniff;
+	u16				mon_sniff_map0;
+	u16				mon_sniff_map1;
+	u32				mon_sniff_rcr_added;
+	unsigned long			mon_sniff_drain;
 	u8				rx_tsf_addr_filter_config; /* for 8822B/8821C USE */
 	BOOLEAN			bSwChnl;
 	BOOLEAN			bSetChnlBW;

@@ -1,0 +1,41 @@
+# The driver keeps a scanned BSS for up to 20 s and reports its whole list to
+# cfg80211 at the end of every scan, accepted or declined. A report stamped
+# with the clock at the call makes every cached entry read as just heard, so
+# the age of a scan result means nothing. The report carries the time its BSS
+# was last heard (include/rtw_bss_heard.h; tools/bss-heard-test holds the
+# arithmetic).
+
+rule a scan result carries the time its BSS was last heard, not the time of the report
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_inform_bss
+need notify_timestamp = rtw_bss_heard_us\(rtw_get_systime_us\(\), rtw_bss_age_ms\(ours, rtw_get_passing_time_ms\(pnetwork->last_scanned\)\)\);
+count 1 notify_timestamp = .*
+order notify_timestamp = rtw_bss_heard_us\(.* => \*\(\(u64 \*\)\(pbuf \+ len\)\) = cpu_to_le64\(notify_timestamp\);
+
+rule the BSS the adapter is part of is reported as heard now, whatever its entry in the scan list says
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_inform_bss
+order ours = pnetwork == &pmlmepriv->cur_network \|\| \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE && is_same_network\(&pmlmepriv->cur_network\.network, &pnetwork->network, 0\)\); => notify_timestamp = rtw_bss_heard_us\(.*
+count 1 ours = .*
+
+rule cfg80211 is handed that time with the result
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_inform_bss under RTW_INFORM_BSS_HAS_BOOTTIME
+order data\.boottime_ns = rtw_bss_heard_ns\(notify_timestamp\); => bss = cfg80211_inform_bss_frame_data\(wiphy, &data, \(struct ieee80211_mgmt \*\)pbuf, len, GFP_ATOMIC\);
+count 1 data\.boottime_ns = .*
+count 1 bss = cfg80211_inform_bss_frame_data\(.*
+
+# NL80211_BSS_SEEN_MS_AGO counts from the report itself, which the driver
+# cannot set. So an entry is reported at the end of the scan that heard it and
+# not again at every later one: the list is not reported whole.
+
+rule the end of a scan reports the entries heard since the last report and the adapter's own BSS, not the whole list again
+in os_dep/linux/ioctl_cfg80211.c _rtw_cfg80211_surveydone_event_callback
+need report = \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE && is_same_network\(&pmlmepriv->cur_network\.network, &pnetwork->network, 0\)\) \|\| rtw_bss_heard_since\(pmlmepriv->scan_reported, pnetwork->last_scanned, pmlmepriv->scan_reported_time\);
+guard if \(report\) => rtw_cfg80211_inform_bss\(padapter, pnetwork\);
+count 1 rtw_cfg80211_inform_bss\(.*
+count 1 report = 1;
+guard if \(target_wps_scan && rtw_cfg80211_clear_wps_sr_of_non_target_bss\(padapter, pnetwork, &target_ssid\)\) => report = 1;
+
+rule the time of a report is taken before the list is walked and kept when the walk is over
+in os_dep/linux/ioctl_cfg80211.c _rtw_cfg80211_surveydone_event_callback
+order now = rtw_get_current_time\(\); => pmlmepriv->scan_reported_time = now; => pmlmepriv->scan_reported = 1;
+count 1 pmlmepriv->scan_reported_time = .*
+count 1 pmlmepriv->scan_reported = .*

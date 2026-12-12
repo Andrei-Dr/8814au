@@ -451,3 +451,242 @@ perl s/\#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED\n\t+synchronize_sched\(\);\n\#els
 mutant regression 104 (keys.rules)
 file os_dep/linux/ioctl_linux.c
 perl s/(\t\trtw_wep_key_copy\(pwep->KeyMaterial, param->u\.crypt\.key, param->u\.crypt\.key_len\);\n)/$1\t\t_rtw_memcpy(pwep->KeyMaterial, param->u.crypt.key, pwep->KeyLength);\n/
+
+# the monitor vif's entry drops its frames during a radar availability check
+# again: through the helper the management frames use, then spelled out
+mutant regression 300 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry\([^\n]*\n\{\n)/$1\tif (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl((_adapter *)rtw_netdev_priv(ndev)))) {\n\t\tdev_kfree_skb_any(skb);\n\t\treturn NETDEV_TX_OK;\n\t}\n\n/
+
+mutant regression 301 (teardown-tx.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry\([^\n]*\n\{\n)/$1\tstruct rf_ctl_t *rfctl = adapter_to_rfctl((_adapter *)rtw_netdev_priv(ndev));\n\n\tif (IS_CH_WAITING(rfctl)) {\n\t\tdev_kfree_skb_any(skb);\n\t\treturn NETDEV_TX_OK;\n\t}\n\n/
+
+# a monitor vif beside a station: its copy of the station's frame is taken
+# after the receive path had the frame (changed it, or freed it)
+mutant regression 302 (rx.rules)
+file core/rtw_recv.c
+perl s/(\tif \(sniff == RTW_MON_SNIFF_RX_COPY\)\n\t\trx_mon_sniff_copy\(primary_padapter, precvframe\);\n)(\tret = rtw_recv_entry\(precvframe\);\n)/$2$1/
+
+# the station's filter is applied to a frame with an FCS error, whose
+# header says nothing
+mutant regression 303 (rx.rules)
+file core/rtw_recv.c
+perl s/\tif \(!precvframe->u\.hdr\.attrib\.crc_err && !precvframe->u\.hdr\.attrib\.icv_err\)\n(\t\tsniff = rx_mon_sniff_mode\()/$1/
+
+# the overlay says closed before the station's filter is back in the MAC:
+# frames it still lets in reach the station's path
+mutant regression 304 (rx.rules)
+file hal/hal_com.c
+perl s/(static void hal_mon_sniff_close\(_adapter \*adapter\)\n.*?\t\treturn;\n\n)(.*?)(\tsmp_store_release\(&hal->mon_sniff, \(u8\)\(hal->mon_sniff & ~RTW_MON_SNIFF_OPEN\)\);\n)/$1$3$2/s
+
+# block ack requests are switched in the register while the overlay holds
+# it open: the close then writes the station's old value over the change
+mutant regression 305 (rx.rules)
+file hal/hal_com.c
+perl s/(\t\tval16 = hal->mon_sniff_map1;\n\t\tval16 = on \? val16 \| BIT\(8\) : val16 & ~BIT\(8\);\n)/$1\t\trtw_write16(adapter, REG_RXFLTMAP1, val16);\n/
+
+# the BSSID check on beacons is opened whenever the overlay is in, under a
+# linked station too
+mutant regression 306 (rx.rules)
+file hal/hal_com.c
+perl s/\t\tif \(bcn_open\)\n(\t\t\trcr_new &= ~RCR_CBSSID_BCN;)/\t\tif (sniff)\n$1/
+
+# the mode is set with the overlay in the MAC again: the switch calls the
+# setter itself
+mutant regression 307 (rx.rules)
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/hw_var_set_opmode_mon_vif\(padapter, variable, pval\);/hw_var_set_opmode(padapter, variable, pval);/
+
+# the station's filter maps are saved again while the overlay holds the
+# registers: what is saved is the overlay's own value
+mutant regression 308 (rx.rules)
+file hal/hal_com.c
+perl s/\tif \(!\(flags & RTW_MON_SNIFF_OPEN\)\) \{\n(\t\t\/\* the station's own filter, saved once)/\t{\n$1/
+
+# phydm is hooked back to the raw setting: auto would reach phydm as an
+# unknown mode and every plan would run the ETSI-free threshold unchecked
+mutant regression 200 (edcca.rules)
+file hal/hal_dm.c
+perl s/ODM_CMNINFO_ADAPTIVITY, &\(adapter->registrypriv.adaptivity_eff\)/ODM_CMNINFO_ADAPTIVITY, \&(adapter->registrypriv.adaptivity_en)/
+
+# the watchdog syncs the mode in force after it ran phydm: the tick keeps one
+# more tick of the old mode after a plan change
+mutant regression 201 (edcca.rules)
+file hal/hal_dm.c
+perl s/\n\trtw_edcca_mode_sync\(adapter\);(\n\n\tif \(!rtw_is_hw_init_completed\(adapter\)\) \{[\s\S]*?\telse\n\t\tphydm_watchdog\(&pHalData->odmpriv\);)/\n$1\n\trtw_edcca_mode_sync(adapter);/
+
+# the lps-lclk tick never syncs: it acts on DIG with a mode nobody recomputed
+mutant regression 202 (edcca.rules)
+file hal/hal_dm.c
+perl s/(void rtw_phydm_watchdog_in_lps_lclk\(_adapter \*adapter\)\n\{[\s\S]*?s8 min_rssi = 0;\n\n)\trtw_edcca_mode_sync\(adapter\);\n/$1/
+
+# the ability bit gated by the driver on the mode in force, as the old
+# "0 = off" reading invited: sreset then skips the TX-hang reset in normal
+mutant regression 203 (edcca.rules)
+file core/rtw_odm.c
+perl s/(bool rtw_odm_adaptivity_needed\(_adapter \*adapter\)\n\{\n\tstruct registry_priv \*regsty = &adapter->registrypriv;\n)/$1\tif (!regsty->adaptivity_eff)\n\t\tadapter_to_phydm(adapter)->support_ability &= ~ODM_BB_ADAPTIVITY;\n/
+
+# init hooks phydm before the mode was ever synced: the first tick reads
+# whatever the zeroed struct left there
+mutant regression 204 (edcca.rules)
+file hal/hal_dm.c
+perl s/(\t\/\*Add by YuChen for adaptivity init\*\/\n)\trtw_edcca_mode_sync\(adapter\);\n/$1/
+
+# a held gain goes through the tick's own writer: clamped to adaptivity's
+# bound while linked, and dropped when the record says "unchanged"
+mutant regression 309 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/\t\tphydm_write_dig_reg\(dm, val\[0\]\);/\t\todm_write_dig(dm, val[0]);/
+
+# the held EDCCA thresholds are written in the other order: H2L where L2H goes
+mutant regression 310 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/th\[0\] = val\[0\];([^\n]*\n\t\t)th\[1\] = val\[1\];/th[0] = val[1];$1th[1] = val[0];/
+
+# the held EDCCA thresholds read back in the other order
+mutant regression 311 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/val\[0\] = \(u8\)\(v & 0xff\);([^\n]*\n\t\t)val\[1\] = \(u8\)\(v >> 8\);/val[1] = (u8)(v & 0xff);$1val[0] = (u8)(v >> 8);/
+
+# a resume by another caller still goes through on a held function: it
+# clears the pause bit and writes its backup over the held value
+mutant regression 312 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/\tif \(dm->hold_ability & pause_func_bitmap\) \{/\tif ((dm->hold_ability & pause_func_bitmap) && pause_type != PHYDM_RESUME) {/
+
+# a hold takes the function's ability bit out, as an "off" switch would: the
+# TX-hang reset no longer tells a held adaptivity from one that is there
+mutant regression 313 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/(\tdm->hold_ability \|= func;\n)/$1\tdm->support_ability &= ~func;\n/
+
+# a read of a held gain prints phydm's record of it, not the register
+mutant regression 314 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/val\[0\] = phydm_get_igi\(dm, BB_PATH_A\);/val[0] = dm->dm_dig_table.cur_ig_value;/
+
+# a hold written again with the value it has is skipped: the register keeps
+# whatever was written to it since
+mutant regression 315 (phydm-hold.rules)
+file hal/hal_dm.c
+perl s/\t\tif \(named & BIT\(id\)\)\n/\t\tif ((named & BIT(id)) && set.val[id][0] != rtw_phydm_hold_req.val[id][0])\n/
+
+# the tick takes a hold only once: after a HAL init its values stay in the
+# registers until the hold is written again
+mutant regression 316 (phydm-hold.rules)
+file hal/hal_dm.c
+perl s/\t\telse if \(dvobj->phydm_hold_force \|\| dvobj->phydm_hold_seq\[id\] != seq\[id\]\)/\t\telse if (dvobj->phydm_hold_seq[id] != seq[id])/
+
+# a read prints the values that were asked for when the command thread did
+# not answer
+mutant regression 317 (phydm-hold.rules)
+file hal/hal_dm.c
+perl s/\tunread = hw\.held;\n/\tunread = 0;\n/
+
+# a scan result is stamped with the clock at the report again
+mutant regression 318 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/notify_timestamp = rtw_bss_heard_us\(rtw_get_systime_us\(\),\n[^\n]*\n/notify_timestamp = rtw_bss_heard_us(rtw_get_systime_us(), 0);\n/
+
+# every entry is taken for the adapter's own BSS: none has an age
+mutant regression 319 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_bss_age_ms\(ours, rtw_get_passing_time_ms\(pnetwork->last_scanned\)\)/rtw_bss_age_ms(1, rtw_get_passing_time_ms(pnetwork->last_scanned))/
+
+# the frame's timestamp is set to the clock again behind the entry's time
+mutant regression 320 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\tnotify_interval = le16_to_cpu\(\*\(u16 \*\)rtw_get_beacon_interval_from_ie)/\tnotify_timestamp = rtw_get_systime_us();\n$1/
+
+# cfg80211 is handed the clock at the call, not the entry's time
+mutant regression 321 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/data\.boottime_ns = rtw_bss_heard_ns\(notify_timestamp\);/data.boottime_ns = rtw_bss_heard_ns(rtw_get_systime_us());/
+
+# the time is set and then cleared before the call
+mutant regression 322 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\tbss = cfg80211_inform_bss_frame_data\()/\tdata.boottime_ns = 0;\n$1/
+
+# any BSS counts as the adapter's own while it is linked
+mutant regression 323 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t       \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE &&\n\t\tis_same_network\(&pmlmepriv->cur_network\.network, &pnetwork->network, 0\)\);/\t       check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE;/
+# the two branch bodies swapped: entering ETSI adaptivity undoes and leaving
+# it applies - the radio ends opposite to the mode it runs
+mutant regression 205 (edcca.rules)
+file hal/hal_dm.c
+perl s/\t\tphydm_set_forgetting_factor\(phydm\);\n(\tif \(rtw_edcca_mode_transition\(prev_eff, new_eff\) == RTW_EDCCA_ADAPT_LEAVE\)\n)\t\trtw_edcca_forgetting_factor_restore\(phydm\);/\t\trtw_edcca_forgetting_factor_restore(phydm);\n$1\t\tphydm_set_forgetting_factor(phydm);/
+
+# the way out of ETSI adaptivity does nothing: the cleared forgetting factor
+# stays cleared while the radio runs the normal mode
+mutant regression 206 (edcca.rules)
+file hal/hal_dm.c
+perl s/\t\trtw_edcca_forgetting_factor_restore\(phydm\);/\t\t;/
+
+# a second raw write of the forgetting-factor bits, beside the phydm tick:
+# the restore is no longer the one place the driver layer touches R_0x8a0
+mutant regression 207 (edcca.rules)
+file hal/hal_dm.c
+perl s/(void rtw_phydm_watchdog\(_adapter \*adapter, bool in_lps\)\n\{\n)/$1\todm_set_bb_reg(adapter_to_phydm(adapter), R_0x8a0, BIT(1) | BIT(0), 3);\n/
+
+# the IC layer resets the bits on its own init: a hidden writer under a mode
+# the sync believes it holds
+mutant regression 208 (edcca.rules)
+file hal/rtl8814a/rtl8814a_dm.c
+perl s/(void\nrtl8814_InitHalDm\(\n\t\tPADAPTER\tAdapter\n\)\n\{\n)/$1\tphy_set_bb_reg(Adapter, 0x8A0, BIT(1) | BIT(0), 0);\n/
+
+# the mode reaches phydm only after the writes ran: phydm_set_forgetting_factor
+# reads the mode through the hook and sees the old one, so entering applies
+# nothing until some later change happens to repeat it
+mutant regression 209 (edcca.rules)
+file hal/hal_dm.c
+perl s/\tregsty->adaptivity_eff = new_eff;\n([\s\S]*?\t\trtw_edcca_forgetting_factor_restore\(phydm\);\n)\}/$1\tregsty->adaptivity_eff = new_eff;\n\}/
+
+# the guard inverted: the sync applies while phydm is not hooked to the value
+# yet, and stands back from every tick after it
+mutant regression 210 (edcca.rules)
+file hal/hal_dm.c
+perl s/\tif \(phydm->edcca_mode != &regsty->adaptivity_eff\)/\tif (phydm->edcca_mode == \&regsty->adaptivity_eff)/
+
+# the hardware check covers the way out of ETSI adaptivity only: the way in
+# still writes a register of a radio that is down
+mutant regression 324 (edcca.rules)
+file hal/hal_dm.c
+perl s/(\tif \(!rtw_is_hw_init_completed\(adapter\)\)\n\t\treturn;\n\n)(\tif \(rtw_edcca_mode_transition\(prev_eff, new_eff\) == RTW_EDCCA_ADAPT_ENTER\)\n\t\tphydm_set_forgetting_factor\(phydm\);\n)/$2$1/
+
+# the driver declares phydm's function itself again
+mutant regression 325 (edcca.rules)
+file hal/hal_dm.c
+perl s/(\nstatic void rtw_edcca_forgetting_factor_restore\()/\nvoid phydm_set_forgetting_factor(void *dm_void);\n$1/
+
+# the build-time check compares the header's value with itself
+mutant regression 326 (edcca.rules)
+file hal/hal_dm.c
+perl s/BUILD_BUG_ON\(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI\);/BUILD_BUG_ON(RTW_EDCCA_REGD_ETSI != RTW_EDCCA_REGD_ETSI);/
+
+# the blanket report is back: every entry of the list at every scan end
+mutant regression 327 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\t\tif \(report\)\n\t\t\t\trtw_cfg80211_inform_bss\(padapter, pnetwork\);/\t\t\trtw_cfg80211_inform_bss(padapter, pnetwork);/
+
+# the mark is never taken as set: every entry counts as new at every scan end
+mutant regression 328 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tpmlmepriv->scan_reported = 1;\n/\tpmlmepriv->scan_reported = 0;\n/
+
+# the mark is the end of the walk: an entry heard while the list was walked is never reported
+mutant regression 329 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tpmlmepriv->scan_reported_time = now;\n/\tpmlmepriv->scan_reported_time = rtw_get_current_time();\n/
+
+# the adapter's own BSS is reported only when a scan heard it
+mutant regression 330 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/report = \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE &&\n[^\n]*\n\t+ rtw_bss_heard_since\(/report = rtw_bss_heard_since(/
+
+# an entry is compared with the start of the scan list's life, not with the last report
+mutant regression 331 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_bss_heard_since\(pmlmepriv->scan_reported, pnetwork->last_scanned,/rtw_bss_heard_since(0, pnetwork->last_scanned,/

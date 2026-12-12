@@ -1882,6 +1882,16 @@ u8 phydm_pause_func(void *dm_void, enum phydm_func_idx pause_func,
 		return PAUSE_FAIL;
 	}
 
+	/*
+	 * A function held by phydm_hold() is neither paused nor resumed here:
+	 * a pause would write the caller's value over the held one, and a
+	 * resume would clear the bit that holds it and write a backup back.
+	 */
+	if (dm->hold_ability & pause_func_bitmap) {
+		PHYDM_DBG(dm, ODM_COMP_API, "[PAUSE FAIL] held\n");
+		return PAUSE_FAIL;
+	}
+
 	if (pause_func == F00_DIG) {
 		PHYDM_DBG(dm, ODM_COMP_API, "[DIG]\n");
 
@@ -2035,6 +2045,148 @@ u8 phydm_pause_func(void *dm_void, enum phydm_func_idx pause_func,
 		pause_result = PAUSE_FAIL;
 	}
 	return pause_result;
+}
+
+/*
+ * The holds of the module parameter rtw_phydm_hold (include/rtw_phydm_hold.h
+ * has the grammar, hal/hal_dm.c the callers). A hold freezes one function at
+ * a value: its bit in pause_ability keeps the watchdog off it, the bit in
+ * hold_ability keeps phydm_pause_func() off that bit, and the value goes to
+ * the register through the function's own writer, the one that takes a value
+ * as it is: no clamp, and no return on a cached copy that says "unchanged".
+ * support_ability is never touched: what a function can do is not what is
+ * held (and the TX-hang reset keys on adaptivity's bit there).
+ *
+ * The registers are those of the 11AC chips this module is built for.
+ * In the command thread, with the watchdog, or in the HAL init before it runs.
+ */
+static u64 phydm_hold_func(u8 id)
+{
+	switch (id) {
+	case RTW_PHYDM_HOLD_EDCCA:
+		return ODM_BB_ADAPTIVITY;
+	case RTW_PHYDM_HOLD_IGI:
+		return ODM_BB_DIG;
+	case RTW_PHYDM_HOLD_CCKPD:
+		return ODM_BB_CCK_PD;
+	case RTW_PHYDM_HOLD_CFO:
+		return ODM_BB_CFO_TRACKING;
+	case RTW_PHYDM_HOLD_DTP:
+		return ODM_BB_DYNAMIC_TXPWR;
+	case RTW_PHYDM_HOLD_RA:
+		return ODM_BB_RA_MASK;
+	default:
+		return 0;
+	}
+}
+
+#define PHYDM_HOLD_XTAL_CAP	0x07FF8000			/* of R_0x2c: the cap twice, 6 bits each */
+
+/* Hold the function at VAL: paused first, then written. */
+void phydm_hold(void *dm_void, u8 id, const u8 *val)
+{
+	struct dm_struct *dm = (struct dm_struct *)dm_void;
+	u64 func = phydm_hold_func(id);
+	u32 th[2];
+
+	dm->hold_ability |= func;
+	dm->pause_ability |= func;
+
+	switch (id) {
+	case RTW_PHYDM_HOLD_EDCCA:
+		th[0] = val[0];	/* L2H: byte 0 of R_0x8a4 */
+		th[1] = val[1];	/* H2L: byte 1 */
+		phydm_set_edcca_val(dm, th, 2);
+		break;
+	case RTW_PHYDM_HOLD_IGI:
+		phydm_write_dig_reg(dm, val[0]);
+		break;
+	case RTW_PHYDM_HOLD_CCKPD:
+		phydm_write_cck_pd_type1(dm, val[0]);
+		break;
+	case RTW_PHYDM_HOLD_CFO:
+		phydm_set_crystal_cap_reg(dm, val[0]);
+		break;
+	default:
+		/*
+		 * Nothing to write. The rate mask has no writer that takes a
+		 * value, and dynamic TX power is not compiled into this build
+		 * (CONFIG_DYNAMIC_TX_TWR, phydm_features_ce.h): its bit is
+		 * set for the day it is.
+		 */
+		break;
+	}
+}
+
+/*
+ * Hand the function back to the watchdog. Where the watchdog writes its
+ * register only when its own level changes (CCK PD), the level it has is
+ * written back here, or the held value would stay for as long as the level
+ * does. The pause level goes back to released too: a
+ * caller whose resume was refused during the hold left it raised.
+ */
+void phydm_hold_release(void *dm_void, u8 id)
+{
+	struct dm_struct *dm = (struct dm_struct *)dm_void;
+	struct phydm_cckpd_struct *cckpd_t = &dm->dm_cckpd_table;
+	u64 func = phydm_hold_func(id);
+	u32 lv;
+
+	if (!(dm->hold_ability & func))
+		return;
+
+	dm->hold_ability &= ~func;
+	dm->pause_ability &= ~func;
+
+	switch (id) {
+	case RTW_PHYDM_HOLD_EDCCA:
+		dm->pause_lv_table.lv_adapt = PHYDM_PAUSE_RELEASE;
+		break;
+	case RTW_PHYDM_HOLD_IGI:
+		dm->pause_lv_table.lv_dig = PHYDM_PAUSE_RELEASE;
+		break;
+	case RTW_PHYDM_HOLD_CCKPD:
+		dm->pause_lv_table.lv_cckpd = PHYDM_PAUSE_RELEASE;
+		lv = cckpd_t->cck_pd_lv > CCK_PD_LV_4 ? CCK_PD_LV_0 : cckpd_t->cck_pd_lv;
+		cckpd_t->cck_pd_lv = CCK_PD_LV_INIT;
+		phydm_set_cckpd_val(dm, &lv, 1);
+		break;
+	default:
+		break;
+	}
+}
+
+/*
+ * Whether the function is held, and what its register holds now, into VAL
+ * (nothing for the rate mask and dynamic TX power, whose hold is the pause
+ * alone).
+ */
+boolean phydm_hold_read(void *dm_void, u8 id, u8 *val)
+{
+	struct dm_struct *dm = (struct dm_struct *)dm_void;
+	u32 v;
+
+	if (!(dm->hold_ability & phydm_hold_func(id)))
+		return false;
+
+	switch (id) {
+	case RTW_PHYDM_HOLD_EDCCA:
+		v = odm_get_bb_reg(dm, R_0x8a4, 0x0000ffff);
+		val[0] = (u8)(v & 0xff);	/* L2H */
+		val[1] = (u8)(v >> 8);		/* H2L */
+		return true;
+	case RTW_PHYDM_HOLD_IGI:
+		val[0] = phydm_get_igi(dm, BB_PATH_A);
+		return true;
+	case RTW_PHYDM_HOLD_CCKPD:
+		val[0] = odm_read_1byte(dm, R_0xa0a);
+		return true;
+	case RTW_PHYDM_HOLD_CFO:
+		val[0] = (u8)(odm_get_mac_reg(dm, R_0x2c, PHYDM_HOLD_XTAL_CAP) & 0x3f);
+		return true;
+	default:
+		return true;	/* held, and no value to read */
+	}
 }
 
 void phydm_pause_func_console(void *dm_void, char input[][16], u32 *_used,

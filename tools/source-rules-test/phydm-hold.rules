@@ -1,0 +1,139 @@
+# The module parameter rtw_phydm_hold freezes a subsystem of phydm at a value
+# the user wrote: the subsystem's bit in dm->pause_ability keeps the 2 s
+# watchdog off it, its bit in dm->hold_ability keeps phydm_pause_func() off
+# that pause bit (a resume by a scan or a measurement would clear it and
+# write a backup over the held value), and the value goes to the register
+# through the writer that takes it as it is. support_ability is never part of
+# it: rtl8814a_sreset.c keys the skipping of the TX-hang reset on adaptivity's
+# bit there. tools/phydm-hold-test holds the grammar of a write.
+
+rule the response rate set is frozen with the rate mask: no write of it while the mask is paused
+in hal/phydm/phydm_rainfo.c phydm_rrsr_mask
+guard if \(dm->pause_ability & ODM_BB_RA_MASK\) => return; before phydm_masked_rrsr_set_register\(
+
+rule the gain of the lps tick is not written while DIG is paused
+in hal/phydm/phydm_dig.c phydm_dig_lps_32k
+guard if \(dm->pause_ability & ODM_BB_DIG\) => return; before odm_write_dig\(
+
+rule no writer of the gain but the hold itself moves a held gain
+in hal/phydm/phydm_dig.c odm_write_dig
+guard if \(dm->hold_ability & ODM_BB_DIG\) => return; before cur_ig_value = new_igi;|phydm_write_dig_reg\(|phydm_adaptivity\(
+
+rule the EDCCA thresholds a reset of phydm writes are not written while adaptivity is paused
+in hal/phydm/phydm_adaptivity.c phydm_set_edcca_threshold_api
+guard if \(dm->pause_ability & ODM_BB_ADAPTIVITY\) => return; before phydm_edcca_thre_calc
+
+rule phydm_pause_func neither pauses nor resumes a function that is held
+in hal/phydm/phydm.c phydm_pause_func
+guard if \(dm->hold_ability & pause_func_bitmap\) \{ => return PAUSE_FAIL; before dm->pause_ability [|&]=
+guard if \(dm->hold_ability & pause_func_bitmap\) \{ => return PAUSE_FAIL; before func_t->pause_phydm_handler\(
+
+rule a hold pauses the function and keeps phydm_pause_func off it before it writes the value
+in hal/phydm/phydm.c phydm_hold
+order dm->hold_ability \|= func; => dm->pause_ability \|= func; => switch \(id\) \{
+never support_ability
+
+rule a hold writes each value through the writer that takes it as it is, the EDCCA bytes L2H then H2L
+in hal/phydm/phydm.c phydm_hold
+order th\[0\] = val\[0\]; => th\[1\] = val\[1\]; => phydm_set_edcca_val\(dm, th, 2\);
+need phydm_write_dig_reg\(dm, val\[0\]\);
+need phydm_write_cck_pd_type1\(dm, val\[0\]\);
+need phydm_set_crystal_cap_reg\(dm, val\[0\]\);
+never odm_set_mac_reg\(
+never odm_write_dig\(
+never phydm_set_crystal_cap\(
+never phydm_set_cckpd_val\(
+
+rule a release clears both bits, and writes back the registers the watchdog writes only when its level changes
+in hal/phydm/phydm.c phydm_hold_release
+order dm->hold_ability &= ~func; => dm->pause_ability &= ~func; => switch \(id\) \{
+order cckpd_t->cck_pd_lv = CCK_PD_LV_INIT; => phydm_set_cckpd_val\(dm, &lv, 1\);
+never support_ability
+
+rule a read of a hold comes from the registers and not from phydm's record of them
+in hal/phydm/phydm.c phydm_hold_read
+guard if \(!\(dm->hold_ability & phydm_hold_func\(id\)\)\) => return false; before odm_get_|odm_read_|phydm_get_
+need v = odm_get_bb_reg\(dm, R_0x8a4, 0x0000ffff\);
+need val\[0\] = \(u8\)\(v & 0xff\);
+need val\[1\] = \(u8\)\(v >> 8\);
+need val\[0\] = phydm_get_igi\(dm, BB_PATH_A\);
+need val\[0\] = odm_read_1byte\(dm, R_0xa0a\);
+need val\[0\] = \(u8\)\(odm_get_mac_reg\(dm, R_0x2c, PHYDM_HOLD_XTAL_CAP\) & 0x3f\);
+never dm_dig_table|dm_cfo_track|dm->adaptivity|dm_cckpd_table|last_dtp_lvl
+
+rule the watchdog takes the holds ahead of phydm's tick
+in hal/hal_dm.c rtw_phydm_watchdog
+call rtw_phydm_hold_sync\(adapter\); before phydm_watchdog(_lps)?\(&pHalData->odmpriv\);
+
+rule the HAL init writes the holds over the values of phydm's init
+in hal/hal_dm.c rtw_phydm_init
+order odm_dm_init\(phydm\); => rtw_phydm_hold_init\(adapter\);
+
+rule the holds are taken with the hardware up, and no ability bit is written outside phydm
+in hal/hal_dm.c rtw_phydm_hold_sync
+guard if \(!rtw_is_hw_init_completed\(adapter\) \|\| rtw_is_surprise_removed\(adapter\)\) => goto out; before phydm_hold(_release)?\(dm
+never _ability
+in hal/hal_dm.c rtw_phydm_hold_init
+never _ability
+in hal/hal_dm.c rtw_phydm_hold_hdl
+never _ability
+
+rule a refused write of rtw_phydm_hold holds nothing and reaches no device
+in hal/hal_dm.c rtw_phydm_hold_write
+guard if \(rtw_phydm_hold_parse\(val, rtw_phydm_hold_trim\(val, len\), &rtw_phydm_hold_req, &set, &named\)\) \{ => mutex_unlock\(&rtw_phydm_hold_mutex\); => return -EINVAL; before rtw_phydm_hold_req = set;
+guard if \(rtw_phydm_hold_parse\(val, rtw_phydm_hold_trim\(val, len\), &rtw_phydm_hold_req, &set, &named\)\) \{ => mutex_unlock\(&rtw_phydm_hold_mutex\); => return -EINVAL; before rtw_phydm_hold_run\(
+
+rule a read of rtw_phydm_hold prints what the command thread read back, and no value for a register it did not read
+in hal/hal_dm.c rtw_phydm_hold_read
+order unread = hw.held; => hw = dvobj->phydm_hold_hw; => unread = dvobj->phydm_hold_unread; => n = rtw_phydm_hold_format\(buf, size > 1 \? size - 1 : 0, &hw, unread\);
+in hal/hal_dm.c rtw_phydm_hold_hdl
+order rtw_phydm_hold_sync\(adapter\); => unread \|= BIT\(id\); => dvobj->phydm_hold_hw = hw;
+need if \(!rtw_is_hw_init_completed\(adapter\) \|\| rtw_is_surprise_removed\(adapter\) \|\| !phydm_hold_read\(dm, id, hw.val\[id\]\)\)
+
+rule rtw_phydm_hold is one parameter with its own write and read, and leaves a device before its command thread stops
+in os_dep/linux/os_intfs.c
+need module_param_cb\(rtw_phydm_hold, &rtw_phydm_hold_ops, &rtw_phydm_hold, 0644\);
+in os_dep/linux/usb_intf.c rtw_dev_remove
+call rtw_phydm_hold_detach\(dvobj\); before rtw_stop_cmd_thread\(padapter\);
+
+rule a write of rtw_phydm_hold has every device write again each subsystem it names, the HAL init all of them
+in hal/hal_dm.c rtw_phydm_hold_write
+guard if \(named & BIT\(id\)\) => rtw_phydm_hold_seq\[id\]\+\+;
+in hal/hal_dm.c rtw_phydm_hold_sync
+need else if \(dvobj->phydm_hold_force \|\| dvobj->phydm_hold_seq\[id\] != seq\[id\]\)
+in hal/hal_dm.c rtw_phydm_hold_init
+need dvobj->phydm_hold_force = 1;
+
+# The three subsystems a hold freezes at a written value (the input gain, the
+# CCK detection threshold, the energy-detect thresholds) had their pause
+# checks before the hold existed. The hold stands on them: each check returns
+# true while the pause bit is set, and the 2 s tick returns on it ahead of the
+# write that would replace the held value.
+
+rule the DIG pause check reports a held gain
+in hal/phydm/phydm_dig.c phydm_dig_abort
+guard if \(dm->pause_ability & ODM_BB_DIG\) \{ => return true;
+
+rule the 2 s DIG returns on the pause check, ahead of the gain it would write
+in hal/phydm/phydm_dig.c phydm_dig
+guard if \(phydm_dig_abort\(dm\)\) \{ => return; ahead odm_write_dig\(.*
+
+rule the DIG of the low power state returns on the pause check, ahead of the gain it would write
+in hal/phydm/phydm_dig.c phydm_dig_by_rssi_lps
+guard if \(phydm_dig_abort\(dm\)\) => return; before odm_write_dig\(dm, current_igi\);
+
+rule the CCK PD pause check reports a held threshold
+in hal/phydm/phydm_cck_pd.c phydm_stop_cck_pd_th
+guard if \(dm->pause_ability & ODM_BB_CCK_PD\) \{ => return true;
+
+rule the 2 s CCK PD returns on the pause check, ahead of the threshold it would write
+in hal/phydm/phydm_cck_pd.c phydm_cck_pd_th
+guard if \(phydm_stop_cck_pd_th\(dm\)\) => return; ahead phydm_cckpd_type1\(dm\);
+
+rule the adaptivity pause check reports held energy-detect thresholds
+in hal/phydm/phydm_adaptivity.c phydm_edcca_abort
+guard if \(dm->pause_ability & ODM_BB_ADAPTIVITY\) \{ => return true;
+
+rule the 2 s adaptivity returns on the pause check, ahead of the thresholds it would compute and write
+in hal/phydm/phydm_adaptivity.c phydm_adaptivity
+guard if \(phydm_edcca_abort\(dm\)\) => return; ahead phydm_edcca_thre_calc\(dm\);

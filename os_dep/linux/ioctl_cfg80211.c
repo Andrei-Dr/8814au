@@ -50,6 +50,7 @@
 #include <rtw_wifi_regd.h>
 #include <rtw_tx_rate_info.h>
 #include <rtw_sta_flags.h>
+#include <rtw_bss_heard.h>
 
 #define RTW_MAX_MGMT_TX_CNT (8)
 #define RTW_MAX_MGMT_TX_MS_GAS (500)
@@ -985,6 +986,10 @@ struct cfg80211_bss *rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_net
 	struct wireless_dev *wdev = padapter->rtw_wdev;
 	struct wiphy *wiphy = wdev->wiphy;
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
+#if RTW_INFORM_BSS_HAS_BOOTTIME
+	struct cfg80211_inform_bss data = {};
+#endif
+	int ours;
 
 	pbuf = rtw_zmalloc(buf_size);
 	if (pbuf == NULL) {
@@ -1017,10 +1022,17 @@ struct cfg80211_bss *rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_net
 	freq = rtw_ch2freq(channel);
 	notify_channel = ieee80211_get_channel(wiphy, freq);
 
-	if (0)
-		notify_timestamp = le64_to_cpu(*(u64 *)rtw_get_timestampe_from_ie(pnetwork->network.IEs));
-	else
-		notify_timestamp = rtw_get_systime_us();
+	/*
+	 * An entry of the scan list can be up to SCANQUEUE_LIFETIME old when
+	 * it is reported (at a join, for one). The time of a report is when its
+	 * BSS was last heard, not now; the BSS this adapter is part of is heard
+	 * now (rtw_bss_heard.h).
+	 */
+	ours = pnetwork == &pmlmepriv->cur_network ||
+	       (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE &&
+		is_same_network(&pmlmepriv->cur_network.network, &pnetwork->network, 0));
+	notify_timestamp = rtw_bss_heard_us(rtw_get_systime_us(),
+					    rtw_bss_age_ms(ours, rtw_get_passing_time_ms(pnetwork->last_scanned)));
 
 	notify_interval = le16_to_cpu(*(u16 *)rtw_get_beacon_interval_from_ie(pnetwork->network.IEs));
 	notify_capability = le16_to_cpu(*(u16 *)rtw_get_capability_from_ie(pnetwork->network.IEs));
@@ -1078,7 +1090,17 @@ struct cfg80211_bss *rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_net
 		RTW_INFO("%s, got p2p_ie\n", __func__);
 	#endif
 
-#if 1
+#if RTW_INFORM_BSS_HAS_BOOTTIME
+	/*
+	 * cfg80211_inform_bss_frame() stamps the entry with the clock at the
+	 * call. This form takes the time: NL80211_BSS_LAST_SEEN_BOOTTIME of the
+	 * result is when the BSS was heard.
+	 */
+	data.chan = notify_channel;
+	data.signal = notify_signal;
+	data.boottime_ns = rtw_bss_heard_ns(notify_timestamp);
+	bss = cfg80211_inform_bss_frame_data(wiphy, &data, (struct ieee80211_mgmt *)pbuf, len, GFP_ATOMIC);
+#elif 1
 	bss = cfg80211_inform_bss_frame(wiphy, notify_channel, (struct ieee80211_mgmt *)pbuf,
 					len, notify_signal, GFP_ATOMIC);
 #else
@@ -3177,6 +3199,10 @@ static void rtw_cfg80211_mon_fcsfail(_adapter *padapter, u8 who, bool monitor, b
  * up, the update does nothing, and bringing the hardware up sets the
  * receive filter with the bit worked out then. A frame that arrives unasked
  * meanwhile is dropped at the hand-over.
+ *
+ * The same events (not the flag) decide whether the receive filter is
+ * opened for a vif beside a station, and the same request works that out
+ * (rtw_hal_mon_sniff_update()).
  */
 void rtw_cfg80211_mon_crc_err_sync(_adapter *padapter)
 {
@@ -3556,6 +3582,8 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 	struct cfg80211_ssid target_ssid;
 	u8 target_wps_scan = 0;
 	u8 ch;
+	systime now;
+	int report;
 
 #ifdef CONFIG_DEBUG_CFG80211
 	RTW_INFO("%s\n", __func__);
@@ -3571,6 +3599,15 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 	}
 
 	_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
+
+	/*
+	 * The list keeps an entry for up to SCANQUEUE_LIFETIME. Reported here
+	 * are the entries heard since the last report (rtw_bss_heard.h), and
+	 * the BSS this adapter is part of, which is heard now. An entry this
+	 * scan did not hear stays in cfg80211 as it was last reported, with
+	 * its age, until cfg80211 expires it.
+	 */
+	now = rtw_get_current_time();
 
 	phead = get_list_head(queue);
 	plist = get_next(phead);
@@ -3590,9 +3627,16 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 				|| rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
 				|| !rtw_chset_is_ch_non_ocp(rfctl->channel_set, ch))
 		) {
-			if (target_wps_scan)
-				rtw_cfg80211_clear_wps_sr_of_non_target_bss(padapter, pnetwork, &target_ssid);
-			rtw_cfg80211_inform_bss(padapter, pnetwork);
+			report = (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE &&
+				  is_same_network(&pmlmepriv->cur_network.network, &pnetwork->network, 0)) ||
+				 rtw_bss_heard_since(pmlmepriv->scan_reported, pnetwork->last_scanned,
+						     pmlmepriv->scan_reported_time);
+			/* an entry whose selected registrar this scan cleared: cfg80211 must not keep the copy that has it set */
+			if (target_wps_scan &&
+			    rtw_cfg80211_clear_wps_sr_of_non_target_bss(padapter, pnetwork, &target_ssid))
+				report = 1;
+			if (report)
+				rtw_cfg80211_inform_bss(padapter, pnetwork);
 		}
 #if 0
 		/* check ralink testbed RSN IE length */
@@ -3608,6 +3652,9 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 		plist = get_next(plist);
 
 	}
+
+	pmlmepriv->scan_reported_time = now;
+	pmlmepriv->scan_reported = 1;
 
 	_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
 }
@@ -5703,15 +5750,19 @@ void rtw_cfg80211_indicate_sta_disassoc(_adapter *padapter, const u8 *da, unsign
 }
 
 /*
- * The monitor vif receives exactly while the adapter's interface is in
- * monitor mode (rtw_mon_vif_rx()); in any other mode it only transmits. A
- * capture on the vif then waits in silence, so the kernel log says it: when
- * the vif is brought up beside an interface that is not in monitor mode, and
- * when the interface leaves monitor mode, or comes back to it, under a vif
- * that is up. One line per change, at the level the driver always prints.
- * Rate-limited with a budget of its own in case something switches the mode
- * in a loop: beyond ten lines in five seconds the log says how many were
- * held back, and the last change may be among them.
+ * What the monitor vif receives goes by the mode of the adapter's interface
+ * (rtw_mon_vif_rx_of()): every frame while that is in monitor mode
+ * (rtw_mon_vif_rx()), what the receive filter opened for it lets in while it
+ * is a station (rtw_mon_sniff.h: no frames with an FCS error, and no other
+ * BSS's beacons while the station is linked), nothing in any other mode,
+ * where it only transmits. A capture on the vif would then thin out or wait
+ * in silence, so the kernel log says it: when the vif is brought up beside
+ * an interface that is not in monitor mode, and when a change of the
+ * interface's mode changes what the vif receives, under a vif that is up.
+ * One line per change, at the level the driver always prints. Rate-limited
+ * with a budget of its own in case something switches the mode in a loop:
+ * beyond ten lines in five seconds the log says how many were held back,
+ * and the last change may be among them.
  */
 static void rtw_mon_vif_say(struct net_device *mon, _adapter *padapter, bool receives)
 {
@@ -5721,16 +5772,28 @@ static void rtw_mon_vif_say(struct net_device *mon, _adapter *padapter, bool rec
 	if (rtw_drv_log_level < _DRV_ALWAYS_ || !__ratelimit(&rs))
 		return;
 
-	if (receives)
-		RTW_PRINT(NDEV_FMT" receives again: "NDEV_FMT" is in monitor mode\n",
+	switch (rtw_mon_vif_rx_of(receives, MLME_IS_STA(padapter))) {
+	case RTW_MON_VIF_RX_ALL:
+		RTW_PRINT(NDEV_FMT" receives every frame: "NDEV_FMT" is in monitor mode\n",
 			  NDEV_ARG(mon), NDEV_ARG(padapter->pnetdev));
-	else
-		RTW_PRINT(NDEV_FMT" transmits only: it receives while "NDEV_FMT" is in monitor mode\n",
+		break;
+	case RTW_MON_VIF_RX_STA:
+		RTW_PRINT(NDEV_FMT" receives beside the station "NDEV_FMT
+			  ": no frames with an FCS error, no other BSS's beacons while it is linked\n",
 			  NDEV_ARG(mon), NDEV_ARG(padapter->pnetdev));
+		break;
+	default:
+		RTW_PRINT(NDEV_FMT" transmits only: it receives while "NDEV_FMT" is a station or in monitor mode\n",
+			  NDEV_ARG(mon), NDEV_ARG(padapter->pnetdev));
+		break;
+	}
 #endif
 }
 
-/* The adapter's interface has entered (@monitor) or left monitor mode. */
+/*
+ * A change of the mode of the adapter's interface changed what its vif
+ * receives; @monitor: the interface is in monitor mode now.
+ */
 void rtw_cfg80211_mon_vif_primary_mode(_adapter *padapter, bool monitor)
 {
 	struct net_device *mon;
@@ -5799,21 +5862,15 @@ static int rtw_cfg80211_monitor_if_close(struct net_device *ndev)
  * monitor) takes the same bounded entry as a monitor-mode interface.
  * ndo_start_xmit: the exact netdev_tx_t prototype keeps kCFI kernels from
  * trapping on the call.
+ *
+ * No radar test here, as on a monitor-mode interface: whoever injects on a
+ * radar channel watches for radar. While an access point of this adapter
+ * runs its channel availability check the transmit queues are paused
+ * (rtw_dfs_rd_enable()), so a frame injected then is held in the MAC and
+ * goes out when the check ends: nothing is on air during the check.
  */
 static netdev_tx_t rtw_cfg80211_monitor_if_xmit_entry(struct sk_buff *skb, struct net_device *ndev)
 {
-#ifdef CONFIG_DFS_MASTER
-	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
-	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-
-	/* nothing goes out on a channel still in its radar availability check */
-	if (IS_CH_WAITING(rfctl) && rtw_rfctl_overlap_radar_detect_ch(rfctl)) {
-		rtw_mon_vif_tx_drop_inc(&padapter->xmitpriv);
-		dev_kfree_skb_any(skb);
-		return NETDEV_TX_OK;
-	}
-#endif
-
 	return rtw_monitor_xmit_entry(skb, ndev);
 }
 

@@ -1,0 +1,75 @@
+# phydm reads the EDCCA mode in force, not the raw rtw_adaptivity_en setting:
+# rtw_edcca_mode_sync() recomputes registrypriv.adaptivity_eff from the setting
+# and the regulation of the channel plan in force, ahead of every place that
+# uses it: the hook of ODM_CMNINFO_ADAPTIVITY at init, and the phydm watchdog
+# tick, so a plan change and a change of the setting take hold within one
+# tick. And adaptivity's ability bit: rtl8814a_sreset.c:60 keys the skipping of
+# the TX-hang reset on it, so the driver layer never gates it; phydm's own
+# init and its MP gate keep it.
+#
+# phydm applies the radio state of ETSI adaptivity (the forgetting-factor bits
+# of R_0x8a0) at its own init only, so a switch of the mode in force at runtime
+# carries the radio with it in rtw_edcca_mode_sync(): entering the mode calls
+# phydm's own phydm_set_forgetting_factor(), leaving it writes the bits back to
+# the value the 8814A BB table brings them up with, and until phydm is hooked
+# to the value the sync only leaves the value there: phydm's init applies the
+# boot state, ahead of any tick. Nothing else writes R_0x8a0 outside phydm and
+# that restore.
+
+rule phydm is hooked to the EDCCA mode in force, which is synced ahead of the hook
+in hal/hal_dm.c Init_ODM_ComInfo
+order rtw_edcca_mode_sync\(adapter\); => odm_cmn_info_hook\(pDM_Odm ?, ?ODM_CMNINFO_ADAPTIVITY ?, ?&\(adapter->registrypriv.adaptivity_eff\)\);
+never odm_cmn_info_hook\(pDM_Odm ?, ?ODM_CMNINFO_ADAPTIVITY ?, ?&\(adapter->registrypriv.adaptivity_en\)\)
+
+rule the phydm watchdog syncs the EDCCA mode in force before it runs phydm
+in hal/hal_dm.c rtw_phydm_watchdog
+call rtw_edcca_mode_sync\(adapter\); before phydm_watchdog\(&pHalData->odmpriv\);
+
+rule the phydm watchdog of the lps-lclk tick syncs the EDCCA mode in force too
+in hal/hal_dm.c rtw_phydm_watchdog_in_lps_lclk under CONFIG_LPS_LCLK_WD_TIMER
+call rtw_edcca_mode_sync\(adapter\);
+
+rule the driver layer never writes adaptivity's ability bit
+in hal/hal_dm.c
+never ODM_BB_ADAPTIVITY
+in core/rtw_odm.c
+never ODM_BB_ADAPTIVITY
+in hal/rtl8814a/rtl8814a_dm.c
+never ODM_BB_ADAPTIVITY
+
+rule a switch into ETSI adaptivity applies what booting in it applies, and a switch out undoes it
+in hal/hal_dm.c rtw_edcca_mode_sync
+call phydm_set_forgetting_factor\(phydm\); inside if \(rtw_edcca_mode_transition\(prev_eff, new_eff\) == RTW_EDCCA_ADAPT_ENTER\)
+call rtw_edcca_forgetting_factor_restore\(phydm\); inside if \(rtw_edcca_mode_transition\(prev_eff, new_eff\) == RTW_EDCCA_ADAPT_LEAVE\)
+call regsty->adaptivity_eff = new_eff; before phydm_set_forgetting_factor\(phydm\);
+call return; inside if \(phydm->edcca_mode != &regsty->adaptivity_eff\)
+
+rule the way out restores the power-on value of the forgetting-factor bits, and writes them nowhere else
+in hal/hal_dm.c rtw_edcca_forgetting_factor_restore
+call odm_set_bb_reg\(phydm, R_0x8a0, BIT\(1\) \| BIT\(0\), RTW_EDCCA_8A0_FORGET_POWER_ON\);
+in hal/hal_dm.c
+count 1 odm_set_bb_reg\([^;]*R_0x8a0
+in hal/rtl8814a/rtl8814a_dm.c
+never 0x8[aA]0,
+in hal/rtl8814a/rtl8814a_phycfg.c
+never 0x8[aA]0,
+in hal/rtl8814a/usb/usb_halinit.c
+never 0x8[aA]0,
+in core/rtw_odm.c
+never 0x8[aA]0,
+
+rule a mode change writes the radio only once the hardware is up; the mode itself is stored either way
+in hal/hal_dm.c rtw_edcca_mode_sync
+guard if \(!rtw_is_hw_init_completed\(adapter\)\) => return; ahead phydm_set_forgetting_factor\(phydm\);
+guard if \(!rtw_is_hw_init_completed\(adapter\)\) => return; ahead rtw_edcca_forgetting_factor_restore\(phydm\);
+call regsty->adaptivity_eff = new_eff;
+
+rule phydm declares the write of the forgetting factor it lends to the driver; the driver keeps no copy of the prototype
+in hal/hal_dm.c
+never void phydm_set_forgetting_factor\(void \*dm_void\);
+in hal/phydm/phydm_adaptivity.h
+need void phydm_set_forgetting_factor\(void \*dm_void\);
+
+rule the ETSI regulation the mode rule compares with is checked against the plan table's own at build time
+in hal/hal_dm.c rtw_edcca_mode_sync
+call BUILD_BUG_ON\(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI\);

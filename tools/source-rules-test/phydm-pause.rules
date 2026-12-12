@@ -1,0 +1,21 @@
+# The phydm watchdog re-tunes the radio every 2 s. A hold freezes one subsystem
+# by setting its bit in dm->pause_ability (a mask separate from
+# support_ability), so each subsystem the watchdog calls must return while its
+# pause bit is set, ahead of the state or registers it re-tunes — the way DIG,
+# CCK PD and adaptivity already do.
+
+rule CFO tracking returns while its pause bit is set, before it re-tunes anything
+in hal/phydm/phydm_cfotracking.c phydm_cfo_tracking
+guard if \(dm->pause_ability & ODM_BB_CFO_TRACKING\) => return; before phydm_cfo_tracking_reset\(dm\);
+
+rule the per-packet CFO parse returns while its pause bit is set, before it accumulates anything
+in hal/phydm/phydm_cfotracking.c phydm_parsing_cfo
+guard if \(dm->pause_ability & ODM_BB_CFO_TRACKING\) => return; before cfo_track->CFO_tail\[i\] \+= pcfotail\[i\];
+
+rule the RA mask returns while its pause bit is set, before it re-tunes anything
+in hal/phydm/phydm_rainfo.c phydm_ra_mask_watchdog
+guard if \(dm->pause_ability & ODM_BB_RA_MASK\) => return; before ra_t->up_ramask_cnt\+\+;
+
+rule dynamic TX power returns while its pause bit is set, before it re-tunes anything
+in hal/phydm/phydm_dynamictxpower.c phydm_dynamic_tx_power
+guard if \(dm->pause_ability & ODM_BB_DYNAMIC_TXPWR\) => return; before phydm_noisy_enhance_hp_th\(dm, dm->noisy_decision\);

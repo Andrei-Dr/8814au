@@ -517,6 +517,8 @@ uint rtw_hal_init(_adapter *padapter)
 
 	halrf_set_rfsupportability(adapter_to_phydm(padapter));
 
+	/* the init writes a station's receive filter: no overlay of a monitor vif is in the MAC after it */
+	rtw_hal_mon_sniff_reset(padapter);
 	status = padapter->hal_func.hal_init(padapter);
 
 	if (status == _SUCCESS) {
@@ -558,6 +560,8 @@ uint	 rtw_hal_init(_adapter *padapter)
 
 	halrf_set_rfsupportability(adapter_to_phydm(padapter));
 
+	/* the init writes a station's receive filter: no overlay of a monitor vif is in the MAC after it */
+	rtw_hal_mon_sniff_reset(padapter);
 	status = padapter->hal_func.hal_init(padapter);
 
 	if (status == _SUCCESS) {

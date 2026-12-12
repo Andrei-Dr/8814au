@@ -40,6 +40,8 @@ the source has, with its default and one line on what it does, is in [`8814au.co
 | `rtw_vht_enable` | 1 | 802.11ac: 0 off, 1 on, 2 forced on (the setting `8814au.conf` gives for an 80 MHz AP on 5 GHz). |
 | `rtw_bw_mode` | 0x21 | Widest channel per band, 2.4 GHz in the low digit and 5 GHz in the high one: 0 is 20 MHz, 1 is 40 MHz, 2 is 80 MHz. |
 | `rtw_join_narrow` | 1 (on) | Joining a 40 or 80 MHz AP: 1 listens for the AP's first beacon 20 MHz wide on its primary channel, as a scan does, and tunes the full width when one is heard; 0 tunes the full width at once. A beacon is a 20 MHz frame, and a receiver tuned wider takes in more noise: at one placement near the edge of an AP's range the adapter decoded some of that AP's beacons tuned 20 MHz wide and none tuned 80 MHz wide. Whether more joins succeed there with it is not measured yet. |
+| `rtw_adaptivity_en` | 2 (auto) | EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default). normal still defers on strong non-Wi-Fi energy: there is no setting that turns energy detection off. |
+| `rtw_phydm_hold` | none | Holds subsystems of the radio's 2 s tuning at a value you write, and reads the registers back: see [Holding the radio's tuning](#holding-the-radios-tuning). |
 | **Throughput and logging** | | |
 | `rtw_gro_flush_us` | 0 (off) | Lets GRO merge TCP segments across NAPI polls on a slow host (kernel 5.0 or later). See below. |
 | `rtw_drv_log_level` | 1 | Kernel log detail, 0 (none) to 6 (everything). |
@@ -49,6 +51,66 @@ On a slow host whose CPU limits downloads (a Raspberry Pi 1), `rtw_gro_flush_us=
 merge TCP segments across NAPI polls: about 2.5% more download throughput in one download test and under 1% in
 another (5 interleaved rounds), for up to a jiffy (10 ms at HZ=100) more latency on TCP data and milliseconds more on
 a short TCP transfer. It is off by default; see `8814au.conf`.
+
+## Holding the radio's tuning
+
+Every 2 s the driver's radio code (phydm) re-tunes the receive gain, the energy detection thresholds, the CCK
+detection threshold, the crystal and the rate masks. `rtw_phydm_hold` takes one of these out of that loop: the value
+you write goes to the register at once, the 2 s tick leaves the register alone until you release it, and a read
+prints what the register holds.
+
+```bash
+P=/sys/module/8814au/parameters/rtw_phydm_hold
+echo edcca=7f:7f | sudo tee $P        # hold the energy detection thresholds: the MAC does not defer on energy
+echo igi=30 | sudo tee $P             # hold the gain too; edcca stays held
+cat $P                                # edcca=7f:7f,igi=30   (read back from the registers)
+echo edcca=auto | sudo tee $P         # release edcca; igi stays held
+echo none | sudo tee $P               # release everything
+```
+
+A write is `none`, or items joined by commas: `NAME=VALUE` holds, `NAME=auto` releases. It names only the subsystems
+it changes; the others stay as they are. There is no whitespace, and names and words are lowercase (hex digits may
+be either case; one newline at the end, as `echo` adds, is accepted). A write is taken whole or not at all: if any
+part is invalid (an unknown name, a name twice, a value outside the range, `none` beside items, more than 128
+bytes), the write fails with `EINVAL`, nothing new is held and no register is written.
+
+| Subsystem | Value | What is written | Paused by |
+|---|---|---|---|
+| `edcca` | `L2H:H2L`, two hex bytes, `00`-`ff` each | The energy detection thresholds, bytes 0 and 1 of BB `0x8a4`, through `phydm_set_edcca_val()` (`hal/phydm/phydm_adaptivity.c:440`). `7f:7f` is the driver's own "no link" value: the MAC does not defer on energy. | `ODM_BB_ADAPTIVITY` |
+| `igi` | one hex byte, `00`-`7f` | The initial gain of all four paths (BB `0xc50` and its siblings, 7 bits), through `phydm_write_dig_reg()` (`hal/phydm/phydm_dig.c:525`). The read prints path A. | `ODM_BB_DIG` |
+| `cckpd` | one hex byte, `00`-`ff` | The CCK packet detection threshold, BB `0xa0a`, through `phydm_write_cck_pd_type1()` (`hal/phydm/phydm_cck_pd.c:35`). | `ODM_BB_CCK_PD` |
+| `cfo` | one hex byte, `00`-`3f` | The crystal cap, MAC `0x2c` bits 26:15 (the 6-bit cap twice), through `phydm_set_crystal_cap_reg()` (`hal/phydm/phydm_cfotracking.c:207`). | `ODM_BB_CFO_TRACKING` |
+| `ra` | `hold` only | Nothing: the 2 s tick stops updating the per-station rate mask and the response rate set (MAC `0x440`). The setter is missing: phydm has no writer that takes a rate mask as a value. | `ODM_BB_RA_MASK` |
+| `dtp` | `hold` only | Nothing. Dynamic TX power is compiled out of this build (`CONFIG_DYNAMIC_TX_TWR`, `hal/phydm/phydm_features_ce.h:146`), so nothing moves and there is nothing to write; the hold sets its pause bit for a build that enables it. | `ODM_BB_DYNAMIC_TXPWR` |
+
+The ranges are the widths of the register fields, so a value is never cut down on its way to the register.
+
+- **What a read prints.** Every held subsystem with the value read from the register of the first adapter at that
+  moment (not the value you wrote), `ra=hold` or `dtp=hold` for the two without a value, or `none`. A subsystem
+  prints `NAME=?` while its register cannot be read: the interface is down, no adapter is plugged in, or (in a
+  build with `CONFIG_POWER_SAVING = y`, off by default) the radio is powered down while the interface is up and idle;
+  the hardware init that leaves that power save writes the hold again. With two adapters the read shows the registers
+  of the first one.
+- **The holds belong to the module, not to an adapter.** They can be set as a module option
+  (`options 8814au rtw_phydm_hold=edcca=7f:7f`), before any adapter is there, and every adapter of the module takes
+  them. An invalid value there fails the module load with `EINVAL`. They survive `ip link set down` and `up`: each
+  hardware init writes them again.
+- **A hold only pauses.** It sets the subsystem's pause bit and never changes what the chip supports
+  (`support_ability`). While a subsystem is held, the driver's own temporary pauses of it (the scan's gain, a noise
+  measurement) are refused, so they cannot move the held value or release it; a held gain is not written by a scan
+  at all.
+- **Releasing.** `NAME=auto` hands the register back: the next tick re-tunes it.
+- **Not covered.** A hold is about the 2 s tick and the driver's own pauses. These write the same registers
+  outside both; the read shows what the register holds then, and writing the hold again puts the value back:
+  - `ra`: a join still writes the response rate set of the new BSS (`rtw_var_set_basic_rate()`, `hal/hal_com.c`),
+    the short preamble setting writes its byte of `0x440`, and a new station still gets its first rate mask. The
+    hold stops the periodic update only.
+  - `igi`: the receiver re-arm that ends a retune (`phy_rx_rearm_8814a()`, `hal/rtl8814a/rtl8814a_phycfg.c`) writes
+    the gain one step off and then back to what it read, so the held value moves for the time of two register writes
+    on each channel or bandwidth change.
+  - `igi` and `cfo`: the test (MP) mode (`CONFIG_MP_INCLUDED`, off by default) sets the gain and the crystal cap on
+    its own.
+  - `igi`: the legacy debug ioctl (`CONFIG_RTW_LEGACY_IOCTL`, off by default) can write the gain register directly.
 
 ## Build options
 

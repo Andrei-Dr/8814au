@@ -32,7 +32,8 @@
  * the interface, its vif) is up (@up) to take them. One that is down gets no
  * frame, so its flag asks the MAC for nothing until it is up again. The vif
  * can carry its flag, up, beside a station or an AP: then never, the receive
- * filter of a station or an AP does not get the bit.
+ * filter of a station or an AP does not get the bit, and that holds for the
+ * filter opened for a vif beside a station too (rtw_mon_sniff.h).
  */
 static inline bool rtw_mon_accept_crc_err(bool monitor, unsigned int fcsfail, unsigned int up)
 {
@@ -49,8 +50,9 @@ static inline bool rtw_mon_fcs_wanted(unsigned int fcsfail, unsigned int who, bo
  * Did the interface @who ask? What ethtool -S reports for it (mon_fcsfail_if,
  * mon_fcsfail_vif in rtw_ethtool_stats.h), because nl80211 never reports
  * monitor flags back. It is the flag the delivery goes by, not whether
- * frames flow: a vif beside a station or an AP keeps its flag and gets
- * nothing, and so does an interface that is down.
+ * frames flow: a vif beside an AP keeps its flag and gets nothing, one
+ * beside a station keeps it and gets no frame with an FCS error, and an
+ * interface that is down gets nothing.
  */
 static inline bool rtw_mon_fcsfail_asked(unsigned int fcsfail, unsigned int who)
 {

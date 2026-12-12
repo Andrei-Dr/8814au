@@ -1562,9 +1562,13 @@ static int rtw_drv_init(struct usb_interface *pusb_intf, const struct usb_device
 #endif
 
 
+	/* the device is whole: the parameter rtw_phydm_hold reaches it from here on */
+	rtw_phydm_hold_attach(dvobj);
+
 	status = _SUCCESS;
 
 #if 0 /* not used now */
+
 os_ndevs_deinit:
 	if (status != _SUCCESS)
 		rtw_os_ndevs_deinit(dvobj);
@@ -1605,6 +1609,9 @@ static void rtw_dev_remove(struct usb_interface *pusb_intf)
 	RTW_INFO("+rtw_dev_remove\n");
 
 	dvobj->processing_dev_remove = _TRUE;
+
+	/* no write or read of rtw_phydm_hold reaches the device from here on */
+	rtw_phydm_hold_detach(dvobj);
 
 	/* it walks the interfaces that are freed below */
 	rtw_txrpt_poll_stop(dvobj, true);

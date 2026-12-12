@@ -28,17 +28,22 @@
 #      the vif after the interface's own frame, which so comes first in the
 #      backlog.
 #
-# The vif receives only while the adapter's interface is in monitor mode. A
-# capture on it must not go silent without a line in the kernel log:
+# What the vif receives goes by the mode of the adapter's interface: every
+# frame in monitor mode, what the receive filter opened for it lets in beside
+# a station (include/rtw_mon_sniff.h, tools/mon-sniff-test), nothing in any
+# other mode. A capture on it must not thin out or go silent without a line
+# in the kernel log:
 #   4. bringing the vif up beside an interface that is not in monitor mode
 #      says so (rtw_cfg80211_monitor_if_open());
 #   5. rtw_set_802_11_infrastructure_mode(), through which every change of
 #      the interface's mode goes, reads the old mode before it clears it and
-#      the new one before it releases the lock, and after the lock, when
-#      monitor mode was entered or left, calls
+#      the new one before it releases the lock, and after the lock, when the
+#      change changed what the vif receives (monitor mode, a station, or
+#      neither: rtw_mon_vif_rx_of()), calls
 #      rtw_cfg80211_mon_vif_primary_mode(), which speaks for a vif that is
 #      up, followed under RCU;
-#   6. the lines are rate-limited (rtw_mon_vif_say()).
+#   6. the three lines (every frame, beside a station, transmits only) go by
+#      the same rule and are rate-limited (rtw_mon_vif_say()).
 #
 # The private data of the vif's netdev is the adapter of the interface it was
 # added to:
@@ -431,17 +436,19 @@ audit() {
 
 	# 5. the interface entering or leaving monitor mode
 	awk '/^u8 rtw_set_802_11_infrastructure_mode\(/ { p = 1 }
+	     p && /^\t\twas_sta = check_fwstate\(pmlmepriv, WIFI_STATION_STATE\);$/ { wsta = NR }
 	     p && /was_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);/ { was = NR }
 	     p && /_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);/ { clr = NR }
 	     p && /set_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);/ { set = NR }
 	     p && /is_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);/ { is = NR }
+	     p && /^\t\tis_sta = check_fwstate\(pmlmepriv, WIFI_STATION_STATE\);$/ { ista = NR }
 	     p && /_exit_critical_bh\(&pmlmepriv->lock, &irqL\);/ { unl = NR }
-	     p && /if \(was_monitor != is_monitor\)$/ { cond = NR }
+	     p && /if \(rtw_mon_vif_rx_of\(was_monitor, was_sta\) != rtw_mon_vif_rx_of\(is_monitor, is_sta\)\)$/ { cond = NR }
 	     p && /rtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);/ { call = NR; nc++ }
 	     p && /^}/ { exit }
-	     END { exit !(was && clr == was + 1 && set > clr && is > set && unl > is && cond > unl && call == cond + 1 && nc == 1) }' \
+	     END { exit !(was && wsta == was - 1 && clr == was + 1 && set > clr && is > set && ista == is + 1 && unl > ista && cond > unl && call == cond + 1 && nc == 1) }' \
 		"$root/core/rtw_ioctl_set.c" || {
-		echo "rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when monitor mode was entered or left"
+		echo "rtw_ioctl_set.c: rtw_set_802_11_infrastructure_mode() must tell the monitor vif, after the lock, when the change of the mode changed what it receives"
 		bad=1
 	}
 	awk '/^void rtw_cfg80211_mon_vif_primary_mode\(_adapter \*padapter, bool monitor\)$/ { p = 1; next }
@@ -456,14 +463,19 @@ audit() {
 		bad=1
 	}
 
-	# 6. both lines, rate-limited
+	# 6. the three lines, by the rule, rate-limited
 	awk '/^static void rtw_mon_vif_say\(struct net_device \*mon, _adapter \*padapter, bool receives\)$/ { p = 1; next }
 	     p && /if \(rtw_drv_log_level < _DRV_ALWAYS_ \|\| !__ratelimit\(&rs\)\)$/ { rl = NR }
-	     p && /RTW_PRINT\(NDEV_FMT" receives again: "/ { again = NR }
+	     p && /^\tswitch \(rtw_mon_vif_rx_of\(receives, MLME_IS_STA\(padapter\)\)\) \{$/ { sw = NR }
+	     p && /^\tcase RTW_MON_VIF_RX_ALL:$/ { call = NR }
+	     p && /RTW_PRINT\(NDEV_FMT" receives every frame: "/ { all = NR }
+	     p && /^\tcase RTW_MON_VIF_RX_STA:$/ { csta = NR }
+	     p && /RTW_PRINT\(NDEV_FMT" receives beside the station "/ { sta = NR }
+	     p && /^\tdefault:$/ { cdef = NR }
 	     p && /RTW_PRINT\(NDEV_FMT" transmits only: /{ only = NR }
 	     p && /^}/ { exit }
-	     END { exit !(rl && again > rl && only > rl) }' "$cfg" || {
-		echo "ioctl_cfg80211.c: rtw_mon_vif_say() must print both lines, rate-limited"
+	     END { exit !(rl && sw > rl && call > sw && all == call + 1 && csta > all && sta == csta + 1 && cdef > sta && only == cdef + 1) }' "$cfg" || {
+		echo "ioctl_cfg80211.c: rtw_mon_vif_say() must print the three lines by rtw_mon_vif_rx_of(), rate-limited"
 		bad=1
 	}
 
@@ -576,7 +588,13 @@ selftest() {
 	neg "a vif that is down is spoken for" $C 's/\tif \(mon && netif_running\(mon\)\)\n(\t\trtw_mon_vif_say\(mon, padapter, monitor\);)/\tif (mon)\n$1/'
 	neg "the vif followed without RCU for the notice" $C 's/\trcu_read_lock\(\);\n(\tmon = rcu_dereference\(adapter_wdev_data\(padapter\)->pmon_ndev\);\n\tif \(mon && netif_running\(mon\)\)\n)/$1/'
 	neg "the notices are not rate-limited" $C 's/if \(rtw_drv_log_level < _DRV_ALWAYS_ \|\| !__ratelimit\(&rs\)\)/if (rtw_drv_log_level < _DRV_ALWAYS_)/'
-	neg "the interface coming back to monitor mode says nothing" $C 's/\tif \(receives\)\n\t\tRTW_PRINT\(NDEV_FMT" receives again: "NDEV_FMT" is in monitor mode\\n",\n\t\t\t  NDEV_ARG\(mon\), NDEV_ARG\(padapter->pnetdev\)\);\n\telse\n//'
+	neg "the interface coming back to monitor mode says nothing" $C 's/\tcase RTW_MON_VIF_RX_ALL:\n\t\tRTW_PRINT\(NDEV_FMT" receives every frame: "NDEV_FMT" is in monitor mode\\n",\n\t\t\t  NDEV_ARG\(mon\), NDEV_ARG\(padapter->pnetdev\)\);\n\t\tbreak;\n//'
+	neg "a vif beside a station is said to transmit only" $C 's/\tcase RTW_MON_VIF_RX_STA:\n\t\tRTW_PRINT\(NDEV_FMT" receives beside the station "NDEV_FMT\n[^\n]*\n[^\n]*\n\t\tbreak;\n//'
+	neg "a vif beside a station is said to receive every frame" $C 's/(\tcase RTW_MON_VIF_RX_ALL:\n)(\t\tRTW_PRINT\(NDEV_FMT" receives every frame: ")/$1\tcase RTW_MON_VIF_RX_STA:\n$2/; s/\tcase RTW_MON_VIF_RX_STA:\n(\t\tRTW_PRINT\(NDEV_FMT" receives beside the station ")/\tcase 99:\n$1/'
+	neg "the notice goes by monitor mode alone: a vif beside an AP is said to receive" $C 's/\tswitch \(rtw_mon_vif_rx_of\(receives, MLME_IS_STA\(padapter\)\)\) \{/\tswitch (rtw_mon_vif_rx_of(receives, true)) {/'
+	neg "the vif is told only when monitor mode is entered or left: a station that becomes an AP silences it unsaid" core/rtw_ioctl_set.c 's/if \(rtw_mon_vif_rx_of\(was_monitor, was_sta\) != rtw_mon_vif_rx_of\(is_monitor, is_sta\)\)/if (was_monitor != is_monitor)/'
+	neg "the old mode is read for a station after it was cleared" core/rtw_ioctl_set.c 's/(\t\twas_sta = check_fwstate\(pmlmepriv, WIFI_STATION_STATE\);\n)(\t\twas_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$2$1/'
+	neg "the new mode is read for a station after the lock was released" core/rtw_ioctl_set.c 's/(\t\tis_sta = check_fwstate\(pmlmepriv, WIFI_STATION_STATE\);\n)(\n\t\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n)/$2$1/'
 	neg "a request on the vif opens and retypes the interface" $C 's/\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n[^\n]*\n[^\n]*\n\t\t\}\n\t\tgoto exit;\n\t\}\n//'
 	neg "the vif takes any type" $C 's/(\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n)\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n/$1\t\t{\n/'
 	neg "a request on the vif is answered after the interface was opened" $C 's/(\tif \(ndev == rcu_access_pointer\(adapter_wdev_data\(padapter\)->pmon_ndev\)\) \{\n\t\tif \(type != NL80211_IFTYPE_MONITOR\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\} else \{\n[^\n]*\n[^\n]*\n\t\t\}\n\t\tgoto exit;\n\t\}\n)(.*?netdev_open\(ndev\) != 0\) \{\n.*?\n\t\}\n)/$2$1/s'
@@ -606,8 +624,8 @@ selftest() {
 	neg "a request to set the vif's address is answered with success and ignored" $C 's/\treturn eth_mac_addr\(ndev, addr\);/\treturn 0;/'
 	neg "the driver sets the EXT_KEY_ID extended feature" $C 's/(\twiphy->flags \|= WIPHY_FLAG_NETNS_OK;\n)/$1\twiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_EXT_KEY_ID);\n/'
 	S=core/rtw_ioctl_set.c
-	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(was_monitor != is_monitor\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
-	neg "the vif is told on every change of the mode" $S 's/\t\tif \(was_monitor != is_monitor\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
+	neg "the interface leaving monitor mode is not told to the vif" $S 's/\t\tif \(rtw_mon_vif_rx_of\(was_monitor, was_sta\) != rtw_mon_vif_rx_of\(is_monitor, is_sta\)\)\n\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n//'
+	neg "the vif is told on every change of the mode" $S 's/\t\tif \(rtw_mon_vif_rx_of\(was_monitor, was_sta\) != rtw_mon_vif_rx_of\(is_monitor, is_sta\)\)\n(\t\t\trtw_cfg80211_mon_vif_primary_mode\(padapter, is_monitor\);\n)/$1/'
 	neg "the vif is told under the mlme lock" $S 's/(\t\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n\n)(#ifdef CONFIG_IOCTL_CFG80211\n.*?#endif\n)/$2$1/s'
 	neg "the old mode read after it was cleared" $S 's/(\t\twas_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n)(\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$2$1/'
 	neg "the new mode read before it is set" $S 's/\n\t\tis_monitor = check_fwstate\(pmlmepriv, WIFI_MONITOR_STATE\);\n//; s/(\t\t_clr_fwstate_\(pmlmepriv, ~WIFI_NULL_STATE\);\n)/$1\t\tis_monitor = check_fwstate(pmlmepriv, WIFI_MONITOR_STATE);\n/'

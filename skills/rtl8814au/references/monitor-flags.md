@@ -42,6 +42,47 @@ two cases, and `monitor.profile` says which one holds:
 
 Clearing the flags (`"flags": []`) is never refused.
 
+## A monitor vif beside a station
+
+A monitor vif (`iface.add_monitor`) has no receiver of its own. What it receives goes by the mode of the
+adapter's interface it was added to:
+
+| The adapter's interface is | The vif receives |
+|---|---|
+| in monitor mode | every frame that interface receives; frames with a bad FCS by the vif's own `fcsfail` |
+| a station, linked or not | every frame with a good FCS that arrives on the station's channel (see below) |
+| an AP, ad hoc or mesh | nothing: the vif only transmits |
+
+Beside a station the driver opens the adapter's receive filter while the vif is up, and the vif gets a copy of
+each frame that arrives: frames to and from other stations, control frames (ACK, RTS, CTS, block ack),
+management frames, and the data of other networks on the channel. The station keeps working as before: the
+driver applies the station's own filter to each frame in software, so a frame the station would not have
+received without the vif goes to the vif only, and the station answers nothing it would not have answered.
+
+What the vif does **not** get beside a station:
+
+- **Frames with a bad FCS, and the FCS itself.** A station's receive filter takes no frame with an FCS or ICV
+  error and keeps no FCS behind the frame. The vif keeps its `fcsfail` flag (`mon_fcsfail_vif` still reports
+  it), but the flag delivers nothing until the adapter's interface is in monitor mode.
+- **Beacons and probe responses of other networks while the station is linked or linking.** The station's
+  timing follows the beacons of its own network, so the adapter keeps filtering them by BSSID. While the
+  station is not linked the vif gets every network's beacons.
+- **Another channel.** The vif is on the station's channel and follows it (a scan moves both).
+- **A signal value on every frame of the station's own link.** The signal fields are there where the driver
+  works out a frame's PHY status: on every frame that is not the station's, and on the station's own data
+  frames for the first 16 PPDUs of each tenth of a second and one in four after that. The station's own frames
+  arrive as the adapter hands them to the driver for the station.
+
+The kernel log says which of the three holds when the vif is brought up beside an interface that is not in
+monitor mode and whenever a change of that interface's mode changes it (`receives every frame`, `receives
+beside the station`, `transmits only`).
+
+**Cost.** Without a vif the station's adapter passes up only the station's frames. With a vif up beside it,
+every frame on the channel crosses USB and is copied once for the vif. On a busy channel that is CPU time the
+station does not spend otherwise, noticeable on a small host such as a Raspberry Pi, and it shares the USB
+link with the station's own traffic. Bring the vif down (or delete it) when the capture is done: the filter is
+the station's again and the cost is gone. The station also stays out of power save while the vif is up.
+
 ## Which flags are active
 
 nl80211 never reports monitor flags back, so `monitor.profile`'s `active` reads them from the driver's own state

@@ -3479,6 +3479,20 @@ static void hw_var_set_opmode(PADAPTER Adapter, u8 variable, u8 *val)
 	}
 }
 
+/*
+ * The mode of an interface is set. The overlay of a monitor vif beside a
+ * station (rtw_mon_sniff.h) is taken out of the MAC first: the monitor
+ * mode's backup and every write of the mode must find the station's own
+ * receive filter. It goes back in, if the new mode still has a station for
+ * the vif to receive beside, when the mode is set.
+ */
+static void hw_var_set_opmode_mon_vif(PADAPTER Adapter, u8 variable, u8 *val)
+{
+	rtw_hal_mon_sniff_close(Adapter);
+	hw_var_set_opmode(Adapter, variable, val);
+	rtw_hal_mon_sniff_update(Adapter);
+}
+
 static void rtw_store_all_sta_hwseq(_adapter *padapter)
 {
 	_irqL	 irqL;
@@ -3589,7 +3603,7 @@ u8 SetHwReg8814A(PADAPTER padapter, u8 variable, u8 *pval)
 
 	switch (variable) {
 	case HW_VAR_SET_OPMODE:
-		hw_var_set_opmode(padapter, variable, pval);
+		hw_var_set_opmode_mon_vif(padapter, variable, pval);
 		break;
 
 	case HW_VAR_BASIC_RATE:

@@ -56,6 +56,7 @@
 #include <rtw_rx_radiotap.h>
 #include <rtw_rx_msdu.h>
 #include <rtw_mon_flags.h>
+#include <rtw_mon_sniff.h>
 #include <rtw_mon_ampdu.h>
 #ifdef CONFIG_PROC_DEBUG
 #include <rtl8814a_rxparse.h>	/* struct rtl8814a_rx_physt_stat */

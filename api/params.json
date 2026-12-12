@@ -3,7 +3,7 @@
     "name": "8814au",
     "override": "USER_MODULE_NAME"
   },
-  "count": 173,
+  "count": 174,
   "params": [
     {
       "name": "gpio_wlan_reg_on",
@@ -168,11 +168,11 @@
       "array": null,
       "file": "os_dep/linux/os_intfs.c",
       "guard": [],
-      "default": "0",
+      "default": "2",
       "build_option": null,
       "live": false,
       "read_after_load": false,
-      "doc": "EDCCA adaptivity (listen before talk): 0 = off, 1 = on"
+      "doc": "EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default)"
     },
     {
       "name": "rtw_adaptivity_mode",
@@ -1410,6 +1410,19 @@
       "live": false,
       "read_after_load": false,
       "doc": "Bit mask of the phydm functions allowed to run"
+    },
+    {
+      "name": "rtw_phydm_hold",
+      "type": "charp",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "none",
+      "build_option": null,
+      "live": true,
+      "read_after_load": true,
+      "doc": "Hold subsystems of the radio's 2 s tuning at a value: none, or NAME=VALUE,... with NAME=auto to release one; edcca=L2H:H2L (7f:7f: no deferral on energy), igi=00-7f, cckpd=00-ff, cfo=00-3f, dtp=hold, ra=hold; a read prints the values the registers hold (docs/options.md)"
     },
     {
       "name": "rtw_pll_ref_clk_sel",
