@@ -163,6 +163,7 @@ def test_install_into_a_skills_directory_copies_exactly_the_listed_files(tmp_pat
     rc, doc = run_cli(['skill', '--install', str(tmp_path)])
     target = tmp_path / 'rtl8814au'
     assert rc == 0 and doc == {'installed': str(target), 'files': len(listed()), 'changed': True}
+    assert os.listdir(str(tmp_path)) == ['rtl8814au']      # nothing of the install is left beside the skill
     got = tree(str(target))
     assert sorted(got) == sorted(listed())
     for rel in listed():
@@ -231,6 +232,28 @@ def test_a_link_where_the_install_writes_or_compares_is_refused(tmp_path, link):
     os.symlink(str(outside), str(dest / link))
     refused(['skill', '--install', str(dest)], str(dest / link), 'link')
     assert os.listdir(str(outside)) == []
+
+
+def test_a_write_that_fails_midway_leaves_no_partial_directory(tmp_path, monkeypatch):
+    """A copy that dies part way (a full disk, a file the OS refuses) must leave the skills directory exactly
+    as it was: the install writes into a directory of its own beside DEST and renames it into place only when
+    every file is there, and takes its own remains with it."""
+    written = []
+    real_open = open
+
+    def flaky_open(file, mode='r', *args, **kw):
+        if 'x' in mode:  # the install's write opens (never the source reads)
+            written.append(str(file))
+            if len(written) > 1:
+                raise OSError(28, 'No space left on device')
+        return real_open(file, mode, *args, **kw)
+
+    monkeypatch.setattr('builtins.open', flaky_open)
+    with pytest.raises(OSError):
+        skill.install(str(tmp_path))
+    monkeypatch.undo()
+    assert not (tmp_path / 'rtl8814au').exists()
+    assert os.listdir(str(tmp_path)) == []          # no staging directory left behind either
 
 
 @pytest.mark.parametrize('rel', ['/etc/passwd', '../escape.md', 'references/../../x.md', 'notes.txt',
