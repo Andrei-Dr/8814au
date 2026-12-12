@@ -144,7 +144,8 @@ class Supplicant(object):
                 return 'FAIL\n'
         elif field in ('psk', 'sae_password', 'id_str'):
             v = _unquote(value)
-            if v is None or (field == 'psk' and not 8 <= len(v) <= 63):
+            # as wpa_supplicant/config.c wpa_config_parse_psk: the psk bound is BYTES of the quoted span
+            if v is None or (field == 'psk' and not 8 <= len(v.encode('utf-8')) <= 63):
                 return 'FAIL\n'
             n[field] = v
         else:

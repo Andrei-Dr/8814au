@@ -45,8 +45,8 @@
       "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T08:23:54Z",
-      "version": "bef3681bad80bf15"
+      "updated_at": "2026-12-12T08:36:24Z",
+      "version": "07ec3ad26af703aa"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -453,8 +453,8 @@
       "version": "97134b665e116994"
     },
     "references/schema-Passphrase.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
-      "version": "2511950466fdb822"
+      "updated_at": "2026-12-12T08:36:24Z",
+      "version": "248d39a986897050"
     },
     "references/schema-PowerSave.md": {
       "updated_at": "2026-12-12T05:04:15Z",
@@ -542,5 +542,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "c3988032b0fe4beb"
+  "version": "ea523089c7d6559c"
 }

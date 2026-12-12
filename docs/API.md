@@ -6074,8 +6074,8 @@ Its `result`:
 
 ```json
 {
-  "description": "printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security",
-  "pattern": "^[ -~]{1,128}$",
+  "description": "text with no control characters (the SDK's guard: 1 to 8192 characters, one control command's worth, any script); the bounds that bite are the daemon's, measured in bytes, which the op checks against the security: a WPA2 passphrase is 8 to 63 bytes of it, an SAE password 1 to 8192 bytes",
+  "pattern": "^[^\\x00-\\x1f\\x7f]{1,8192}$",
   "type": "string"
 }
 ```

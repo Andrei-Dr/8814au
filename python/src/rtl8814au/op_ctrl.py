@@ -134,6 +134,9 @@ SECURITY = {
 }
 # how long a command that cleans up (REMOVE_NETWORK) or reads the outcome may take past the op's deadline
 GRACE_S = 2.0
+# the bound of one control command: wpa_supplicant/ctrl_iface.h CTRL_IFACE_MAX_LEN, the size the daemon
+# receives a command into (wpa_supplicant/ctrl_iface_unix.c) - what is longer never reaches its parser
+CTRL_IFACE_MAX_LEN = 8192
 PREVIOUS = ('wpa_state', 'ssid', 'bssid', 'network_id', 'ours')
 
 
@@ -207,9 +210,21 @@ def _check_args(ssid, security, passphrase):
     if field is not None and passphrase is None:
         raise Rtl8814auError('invalid_argument', 'security %s needs a passphrase; nothing was sent' % security,
                              hint='give passphrase (the CLI: --passphrase-env NAME)')
-    if field == 'psk' and not 8 <= len(passphrase) <= 63:
-        raise Rtl8814auError('invalid_argument', 'a WPA2 passphrase is 8 to 63 characters, and this one (not shown) '
-                             'is not; nothing was sent', hint='give the network\'s passphrase')
+    if field is not None:
+        nbytes = len(passphrase.encode('utf-8'))        # what the daemon counts: the bytes, not the characters
+        if field == 'psk' and not 8 <= nbytes <= 63:
+            # wpa_supplicant/config.c wpa_config_parse_psk: the raw span between the quotes, 8..63 bytes
+            raise Rtl8814auError('invalid_argument', 'a WPA2 passphrase is 8 to 63 bytes, and this one '
+                                     '(not shown) is %d; nothing was sent' % nbytes,
+                                 hint='give the network\'s passphrase')
+        if field == 'sae_password' and not 1 <= nbytes <= CTRL_IFACE_MAX_LEN:
+            # sae_password is a string field (wpa_supplicant/config.c STR_KEY): no 8..63 rule; its bound is
+            # the control command's own - one command, one CTRL_IFACE_MAX_LEN buffer - and a 0-byte one is
+            # no password at all (wpa_supplicant/sme.c: 'SAE: No password available')
+            raise Rtl8814auError('invalid_argument', 'an SAE password holds 1 to %d bytes (the bound of one '
+                                 'control command), and this one (not shown) is %d; nothing was sent'
+                                 % (CTRL_IFACE_MAX_LEN, nbytes),
+                                 hint='give the network\'s SAE password')
 
 
 def _network(security, ssid, passphrase, bssid, freq):

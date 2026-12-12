@@ -121,7 +121,7 @@ Parent skill: rtl8814au
 - [schema-ParamName.md](schema-ParamName.md): The `ParamName` schema of the catalog.
 - [schema-ParamSet.md](schema-ParamSet.md): The `ParamSet` schema of the catalog.
 - [schema-Params.md](schema-Params.md): The `Params` schema of the catalog.
-- [schema-Passphrase.md](schema-Passphrase.md): printable ASCII (the SDK's limit: 1 to 128 characters); a WPA2 passphrase is 8 to 63, which the op checks against the security
+- [schema-Passphrase.md](schema-Passphrase.md): text with no control characters (the SDK's guard: 1 to 8192 characters, one control command's worth, any script); the bounds that bite are the daemon's, measured in bytes, which the op checks against the security: a WPA2 passphrase is 8 to 63 bytes of it, an SAE password 1 to 8192 bytes
 - [schema-PowerSave.md](schema-PowerSave.md): The `PowerSave` schema of the catalog.
 - [schema-RegAdapter.md](schema-RegAdapter.md): The `RegAdapter` schema of the catalog.
 - [schema-RegChannel.md](schema-RegChannel.md): The `RegChannel` schema of the catalog.
