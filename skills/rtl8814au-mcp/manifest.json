@@ -45,8 +45,8 @@
       "version": "6a8167e35aa5e8b8"
     },
     "references/limits.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "af40332abc3f2735"
+      "updated_at": "2026-12-12T07:51:26Z",
+      "version": "21b8a21e689cbf11"
     },
     "references/monitor-flags.md": {
       "updated_at": "2026-12-12T06:30:32Z",
@@ -522,5 +522,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "6ddfdc43a3b76040"
+  "version": "4a8af79d99f62354"
 }

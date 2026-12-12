@@ -53,8 +53,8 @@
       "version": "890718595acd2f5d"
     },
     "references/limits.md": {
-      "updated_at": "2026-12-11T02:55:47Z",
-      "version": "af40332abc3f2735"
+      "updated_at": "2026-12-12T07:51:26Z",
+      "version": "21b8a21e689cbf11"
     },
     "references/llm-harness.md": {
       "updated_at": "2026-12-11T05:50:01Z",
@@ -542,5 +542,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "c459522570fb7244"
+  "version": "3e052a94e7b5c68c"
 }
