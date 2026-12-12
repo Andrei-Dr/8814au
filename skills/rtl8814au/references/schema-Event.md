@@ -12,7 +12,7 @@ Parent skill: rtl8814au
   "additionalProperties": false,
   "properties": {
     "absent": {
-      "description": "The sorted names of the data fields of this kind the kernel did not send; a flag is never absent (absent reads false).",
+      "description": "The sorted names of the data fields of this kind the kernel did not send, and, as old.<field>, of the old fields the watch did not know; a flag is never absent (absent reads false).",
       "items": {
         "type": "string"
       },
@@ -49,6 +49,17 @@ Parent skill: rtl8814au
     "kind": {
       "$ref": "#/components/schemas/EventKind"
     },
+    "old": {
+      "anyOf": [
+        {
+          "$ref": "#/components/schemas/EventOld"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change); null for every other kind."
+    },
     "t_ms": {
       "description": "Milliseconds from the opening of the subscription to reading this message.",
       "minimum": 0,
@@ -71,6 +82,7 @@ Parent skill: rtl8814au
     "cmd",
     "emitted_by",
     "data",
+    "old",
     "absent"
   ],
   "type": "object"

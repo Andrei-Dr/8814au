@@ -8,9 +8,11 @@ sockets, only those the asked kinds need; this module decides which messages bel
 WIPHY, or its IFINDEX when it carries none and the ifindex is one of the adapter's interfaces: the set read when
 the watch opens, plus each interface a NEW_INTERFACE of this wiphy adds, minus each a DEL_INTERFACE removes; a
 regulatory change that names no wiphy changes every adapter's rules and is this adapter's too), turns each
-message into one Event of the catalog, and marks every field the kernel did not send null with its name in
-absent. The clock is the subscriptions'."""
+message into one Event of the catalog, with the old value of what it changed from the snapshot read after the
+groups were joined, and marks every field the kernel did not send null with its name in absent. The clock is the
+subscriptions'."""
 from . import _nl80211, _rtnl
+from .discovery import Live
 from .errors import Rtl8814auError
 from .op_iface import _width
 from .ops import op
@@ -108,18 +110,76 @@ def _data(ctx, kind, a):
     raise AssertionError('no data builder for kind %s' % kind)
 
 
+CHAN = ('freq', 'width', 'center_freq1', 'center_freq2')
+# the kinds that change what the watch remembers (the snapshot): read also when not asked for, so the old value of
+# a later event that was asked for is the one before it
+STATE_KINDS = ('iface_new', 'iface_del', 'iface_type', 'ch_switch', 'reg_change')
+
+
 class _Watch(object):
-    """One watch of adapter IDX: the interface set (ifindex -> name) its messages are told by, and the kinds asked
-    for. nl80211() and link() answer the Event of one raw message, or None for one that is not this adapter's, not
-    asked for, or no event at all."""
+    """One watch of adapter IDX: the interface set (ifindex -> name) its messages are told by, the kinds asked
+    for, and the snapshot the old values come from. nl80211() and link() answer the Event of one raw message, or
+    None for one that is not this adapter's, not asked for, or no event at all.
 
-    def __init__(self, ctx, idx, names, want):
-        self.ctx, self.idx, self.names, self.want = ctx, idx, names, want
+    The snapshot is read once, after the groups are joined (so no change between the two is lost; a message that
+    arrived meanwhile is applied after it), and only as far as the asked kinds need: per interface of the adapter
+    its type and channel (one GET_INTERFACE dump, which is also the interface set) and, for link, whether it is
+    up; for reg_change the alpha2 of the kernel's domain and of the adapter's own (one GET_REG dump). Each event
+    that changes one of them moves it, so the next event's old is this one's new."""
 
-    def _event(self, kind, t_ms, wiphy, ifindex, cmd, data):
+    def __init__(self, ctx, idx, want):
+        self.ctx, self.idx, self.want = ctx, idx, want
+        self.names, self.ifaces, self.alpha2 = {}, {}, {}
+        live = Live(ctx.transport, ctx.manifest, ctx.warnings)  # not the call's: read now, after the join
+        for i in live.ifaces().values():
+            if i['wiphy'] != idx:
+                continue
+            a = i['attrs']
+            state = {'iftype': i['iftype'], 'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
+                     'width': _width(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'), 'width of %s' % i['ifname'])
+                     if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
+                     'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1'),
+                     'center_freq2': a.get('NL80211_ATTR_CENTER_FREQ2')}
+            if LINK in want:
+                link = ctx.transport.link(i['ifname'])
+                if link is not None:
+                    state['up'] = link['up']
+            self.names[i['ifindex']] = i['ifname']
+            self.ifaces[i['ifindex']] = state
+        if 'reg_change' in want:
+            for msg in ctx.transport.nl80211('NL80211_CMD_GET_REG', {}, dump=True):
+                a = msg['attrs']
+                scope = 'global' if 'NL80211_ATTR_WIPHY' not in a else 'own' if a['NL80211_ATTR_WIPHY'] == idx else None
+                if scope is not None and scope not in self.alpha2:
+                    self.alpha2[scope] = a.get('NL80211_ATTR_REG_ALPHA2')
+
+    def _event(self, kind, t_ms, wiphy, ifindex, cmd, data, old=None):
+        absent = [k for k, v in data.items() if v is None] + ['old.' + k for k, v in (old or {}).items() if v is None]
         return {'kind': kind, 't_ms': t_ms, 'wiphy': wiphy, 'ifindex': ifindex, 'ifname': self.names.get(ifindex),
-                'cmd': cmd, 'emitted_by': _emitted_by(self.ctx.manifest, kind), 'data': data,
-                'absent': sorted(k for k, v in data.items() if v is None)}
+                'cmd': cmd, 'emitted_by': _emitted_by(self.ctx.manifest, kind), 'data': data, 'old': old,
+                'absent': sorted(absent)}
+
+    def _old(self, kind, wiphy, ifindex, data):
+        """The old value of what an event of KIND changed (None for a kind that changes nothing the watch
+        remembers), read from the snapshot, which then takes the new value."""
+        state = self.ifaces.get(ifindex, {})
+        if kind in ('ch_switch', 'ch_switch_started'):
+            old = dict((f, state.get(f)) for f in CHAN)
+            if kind == 'ch_switch':  # the announced switch has not moved the interface yet: only the done one does
+                self.ifaces.setdefault(ifindex, state).update((f, data[f]) for f in CHAN)
+            return old
+        if kind == 'iface_type':
+            old = {'iftype': state.get('iftype')}
+            self.ifaces.setdefault(ifindex, state)['iftype'] = data['iftype']
+            return old
+        if kind == 'reg_change':
+            scope = 'own' if wiphy == self.idx else 'global'
+            old = {'alpha2': self.alpha2.get(scope)}
+            self.alpha2[scope] = data['alpha2']
+            return old
+        if kind == 'iface_new' and ifindex is not None:
+            self.ifaces[ifindex] = {'iftype': data['iftype']}
+        return None
 
     def nl80211(self, sub, raw, t_ms):
         msg = _nl80211.event_of(sub.codec, sub.family, raw)
@@ -138,17 +198,27 @@ class _Watch(object):
         if kind == 'iface_new' and ifindex is not None:
             # the new interface is the adapter's from here on, whether or not its own event was asked for
             self.names[ifindex] = a.get('NL80211_ATTR_IFNAME')
-        event = self._event(kind, t_ms, wiphy, ifindex, msg['cmd'], _data(self.ctx, kind, a)) \
-            if kind in self.want else None
+        event = None
+        if kind in self.want or kind in STATE_KINDS:
+            data = _data(self.ctx, kind, a)
+            old = self._old(kind, wiphy, ifindex, data)
+            if kind in self.want:
+                event = self._event(kind, t_ms, wiphy, ifindex, msg['cmd'], data, old)
         if kind == 'iface_del':
             self.names.pop(ifindex, None)  # after its event, which still names it
+            self.ifaces.pop(ifindex, None)
         return event
 
     def link(self, raw, t_ms):
         ev = _rtnl.link_event(raw)
         if ev is None or ev['ifindex'] not in self.names:
             return None
-        return self._event(LINK, t_ms, None, ev['ifindex'], LINK_CMD, {'up': ev['up']})
+        state = self.ifaces.setdefault(ev['ifindex'], {})
+        if state.get('up') == ev['up']:
+            return None  # a link message that leaves the link as it was (another flag changed): no event
+        old = {'up': state.get('up')}
+        state['up'] = ev['up']
+        return self._event(LINK, t_ms, None, ev['ifindex'], LINK_CMD, {'up': ev['up']}, old)
 
 
 @op('events.watch')
@@ -164,10 +234,6 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
     else:
         want = set(GROUP_OF_KIND) | {LINK}
     groups = sorted(set(GROUP_OF_KIND[k] for k in want if k in GROUP_OF_KIND))
-    # the interface set is read when the watch opens: it names the interfaces whose ifindex an event of this
-    # wiphy may carry (channel switch, station and link events send no WIPHY)
-    names = dict((i['ifindex'], i['ifname']) for i in live.ifaces().values() if i['wiphy'] == idx)
-    watch = _Watch(ctx, idx, names, want)
     subs, nl, link = [], None, None
     try:
         if groups:
@@ -178,6 +244,8 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
             subs.append(link)
         clock = subs[0].clock  # one time line: the subscriptions of a watch share their clock
         start = clock()
+        # the groups first, then the interface set and the snapshot: no change between the two is lost
+        watch = _Watch(ctx, idx, want)
         # the call's timeout_ms bounds the whole op: the watch waits no longer than the time the call has left
         left_ms = max(1, int((ctx.deadline * 10 ** 9 - start) // 10 ** 6))
         if left_ms < duration_ms:

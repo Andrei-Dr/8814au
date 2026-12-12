@@ -1287,7 +1287,7 @@ class ClientEvents(Namespace):
 
         Examples:
             a disconnect of the station, as the kernel reported it: rtl8814au.client().events.watch('wlan0', 5000, max_events=1)
-                -> {'wiphy': 207, 'events': [{'kind': 'disconnect', 't_ms': 0, 'wiphy': 207, 'ifindex': 319, 'ifname': 'wlan0', 'cmd': 'NL80211_CMD_DISCONNECT', 'emitted_by': 'driver', 'data': {'reason_code': None, 'by_ap': True}, 'absent': ['reason_code']}], 'ended': 'max_events', 'elapsed_ms': 0, 'lost': False, 'overruns': 0, 'groups': ['config', 'mlme', 'regulatory'], 'rtnetlink': ['RTMGRP_LINK']}
+                -> {'wiphy': 207, 'events': [{'kind': 'disconnect', 't_ms': 0, 'wiphy': 207, 'ifindex': 319, 'ifname': 'wlan0', 'cmd': 'NL80211_CMD_DISCONNECT', 'emitted_by': 'driver', 'data': {'reason_code': None, 'by_ap': True}, 'old': None, 'absent': ['reason_code']}], 'ended': 'max_events', 'elapsed_ms': 0, 'lost': False, 'overruns': 0, 'groups': ['config', 'mlme', 'regulatory'], 'rtnetlink': ['RTMGRP_LINK']}
             the same kind named twice: rtl8814au.client().events.watch('wlan0', 5000, kinds=['roam', 'roam'])
                 -> raises InvalidArgument (hint: events.watch takes a set of kind names)
         """
@@ -2214,7 +2214,7 @@ class AdapterEvents(Namespace):
 
         Examples:
             a disconnect of the station, as the kernel reported it: Adapter('wlan0').events.watch(5000, max_events=1)
-                -> {'wiphy': 207, 'events': [{'kind': 'disconnect', 't_ms': 0, 'wiphy': 207, 'ifindex': 319, 'ifname': 'wlan0', 'cmd': 'NL80211_CMD_DISCONNECT', 'emitted_by': 'driver', 'data': {'reason_code': None, 'by_ap': True}, 'absent': ['reason_code']}], 'ended': 'max_events', 'elapsed_ms': 0, 'lost': False, 'overruns': 0, 'groups': ['config', 'mlme', 'regulatory'], 'rtnetlink': ['RTMGRP_LINK']}
+                -> {'wiphy': 207, 'events': [{'kind': 'disconnect', 't_ms': 0, 'wiphy': 207, 'ifindex': 319, 'ifname': 'wlan0', 'cmd': 'NL80211_CMD_DISCONNECT', 'emitted_by': 'driver', 'data': {'reason_code': None, 'by_ap': True}, 'old': None, 'absent': ['reason_code']}], 'ended': 'max_events', 'elapsed_ms': 0, 'lost': False, 'overruns': 0, 'groups': ['config', 'mlme', 'regulatory'], 'rtnetlink': ['RTMGRP_LINK']}
             the same kind named twice: Adapter('wlan0').events.watch(5000, kinds=['roam', 'roam'])
                 -> raises InvalidArgument (hint: events.watch takes a set of kind names)
         """

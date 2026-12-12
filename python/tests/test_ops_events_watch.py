@@ -148,7 +148,7 @@ def test_row7_a_station_of_this_adapters_ifindex_arrives_though_the_message_carr
     e = env['result']['events'][0]
     assert e == {'kind': 'station_new', 't_ms': 0, 'wiphy': None, 'ifindex': 5, 'ifname': 'wlan1',
                  'cmd': 'NL80211_CMD_NEW_STATION', 'emitted_by': 'driver',
-                 'data': {'mac': '02:00:00:00:00:07'}, 'absent': []}
+                 'data': {'mac': '02:00:00:00:00:07'}, 'old': None, 'absent': []}
 
 
 def test_row8_a_station_of_another_adapters_ifindex_is_dropped():
@@ -187,7 +187,7 @@ def test_row12_a_started_channel_switch_carries_the_chandef_the_count_and_no_blo
     assert e['kind'] == 'ch_switch_started' and e['cmd'] == 'NL80211_CMD_CH_SWITCH_STARTED_NOTIFY'
     assert e['data'] == {'freq': 5180, 'width': 80, 'center_freq1': 5210, 'center_freq2': None,
                          'count': 10, 'block_tx': False}
-    assert e['absent'] == ['center_freq2']
+    assert e['absent'] == ['center_freq2', 'old.center_freq2']
 
 
 def test_row13_a_mic_failure_names_the_station_and_the_key_type_word_the_kernel_gave():

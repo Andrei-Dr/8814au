@@ -41,8 +41,8 @@
       "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T07:27:22Z",
-      "version": "7d3defd3e84cbd9f"
+      "updated_at": "2026-12-12T07:36:33Z",
+      "version": "73d3f3161e1c8718"
     },
     "references/limits.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -77,8 +77,8 @@
       "version": "33c3e066ffbf278e"
     },
     "references/op-events.md": {
-      "updated_at": "2026-12-12T07:27:22Z",
-      "version": "da37baa338bcf5fb"
+      "updated_at": "2026-12-12T07:36:33Z",
+      "version": "3dde82b069b183d0"
     },
     "references/op-iface.add_monitor.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -325,8 +325,8 @@
       "version": "53c66642350d7228"
     },
     "references/schema-Event.md": {
-      "updated_at": "2026-12-12T07:27:22Z",
-      "version": "58a4e1cd30b39dc7"
+      "updated_at": "2026-12-12T07:36:33Z",
+      "version": "07fb6d140960a3cc"
     },
     "references/schema-EventData.md": {
       "updated_at": "2026-12-12T07:27:22Z",
@@ -335,6 +335,10 @@
     "references/schema-EventKind.md": {
       "updated_at": "2026-12-12T07:27:22Z",
       "version": "598bc2d78e12f4e9"
+    },
+    "references/schema-EventOld.md": {
+      "updated_at": "2026-12-12T07:36:33Z",
+      "version": "c3ade84f32c0d3b7"
     },
     "references/schema-EventWatch.md": {
       "updated_at": "2026-12-12T07:27:22Z",
@@ -566,5 +570,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "c3a4a1b8ebdd49fc"
+  "version": "90d90d4e98928ea7"
 }
