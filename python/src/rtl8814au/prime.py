@@ -55,7 +55,8 @@ def owners(transport):
 
 def _failed(op, env):
     e = env.get('error') or {}
-    return '%s: error %s: %s' % (op, e.get('code'), str(e.get('message', ''))[:80])
+    # a message of several lines (a kernel text, a traceback's last line) on the one line the block gives a fact
+    return '%s: error %s: %s' % (op, e.get('code'), ' '.join(str(e.get('message', '')).split())[:80])
 
 
 def _module(env):
