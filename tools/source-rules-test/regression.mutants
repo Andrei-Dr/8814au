@@ -583,3 +583,33 @@ perl s/\t\telse if \(dvobj->phydm_hold_force \|\| dvobj->phydm_hold_seq\[id\] !=
 mutant regression 317 (phydm-hold.rules)
 file hal/hal_dm.c
 perl s/\tunread = hw\.held;\n/\tunread = 0;\n/
+
+# a scan result is stamped with the clock at the report again
+mutant regression 318 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/notify_timestamp = rtw_bss_heard_us\(rtw_get_systime_us\(\),\n[^\n]*\n/notify_timestamp = rtw_bss_heard_us(rtw_get_systime_us(), 0);\n/
+
+# every entry is taken for the adapter's own BSS: none has an age
+mutant regression 319 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_bss_age_ms\(ours, rtw_get_passing_time_ms\(pnetwork->last_scanned\)\)/rtw_bss_age_ms(1, rtw_get_passing_time_ms(pnetwork->last_scanned))/
+
+# the frame's timestamp is set to the clock again behind the entry's time
+mutant regression 320 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\tnotify_interval = le16_to_cpu\(\*\(u16 \*\)rtw_get_beacon_interval_from_ie)/\tnotify_timestamp = rtw_get_systime_us();\n$1/
+
+# cfg80211 is handed the clock at the call, not the entry's time
+mutant regression 321 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/data\.boottime_ns = rtw_bss_heard_ns\(notify_timestamp\);/data.boottime_ns = rtw_bss_heard_ns(rtw_get_systime_us());/
+
+# the time is set and then cleared before the call
+mutant regression 322 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\tbss = cfg80211_inform_bss_frame_data\()/\tdata.boottime_ns = 0;\n$1/
+
+# any BSS counts as the adapter's own while it is linked
+mutant regression 323 (scan-age.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t       \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE &&\n\t\tis_same_network\(&pmlmepriv->cur_network\.network, &pnetwork->network, 0\)\);/\t       check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE;/
