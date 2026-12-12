@@ -159,9 +159,9 @@ class _Watch(object):
                 'cmd': cmd, 'emitted_by': _emitted_by(self.ctx.manifest, kind), 'data': data, 'old': old,
                 'absent': sorted(absent)}
 
-    def _old(self, kind, wiphy, ifindex, data):
+    def _old(self, kind, wiphy, ifindex, data, a):
         """The old value of what an event of KIND changed (None for a kind that changes nothing the watch
-        remembers), read from the snapshot, which then takes the new value."""
+        remembers), read from the snapshot, which then takes the new value. A is the message's attributes."""
         state = self.ifaces.get(ifindex, {})
         if kind in ('ch_switch', 'ch_switch_started'):
             old = dict((f, state.get(f)) for f in CHAN)
@@ -178,7 +178,14 @@ class _Watch(object):
             self.alpha2[scope] = data['alpha2']
             return old
         if kind == 'iface_new' and ifindex is not None:
-            self.ifaces[ifindex] = {'iftype': data['iftype']}
+            # the message adds what the snapshot may not have had (the join can precede the snapshot read, so the
+            # state may exist already): it replaces nothing the watch already knew
+            state = self.ifaces.setdefault(ifindex, {})
+            state['iftype'] = data['iftype']
+            if 'NL80211_ATTR_WIPHY_FREQ' in a:
+                # the kernel sends the interface's chandef with it when it has one (nl80211_send_iface)
+                state.update(_chan(a), width=_width(self.ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'),
+                                                    'width of a new interface'))
         return None
 
     def nl80211(self, sub, raw, t_ms):
@@ -201,7 +208,7 @@ class _Watch(object):
         event = None
         if kind in self.want or kind in STATE_KINDS:
             data = _data(self.ctx, kind, a)
-            old = self._old(kind, wiphy, ifindex, data)
+            old = self._old(kind, wiphy, ifindex, data, a)
             if kind in self.want:
                 event = self._event(kind, t_ms, wiphy, ifindex, msg['cmd'], data, old)
         if kind == 'iface_del':
