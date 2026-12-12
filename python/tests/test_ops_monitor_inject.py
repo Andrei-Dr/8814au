@@ -271,9 +271,20 @@ def test_the_description_counts_a_driver_dropped_frame_in_sent_like_every_accept
 
 # ---- a frame longer than the interface MTU ----
 
-def mtu_world(mtu):
+def test_the_link_view_carries_the_device_maximum_as_max_mtu():
+    # the fake answers what the real transport answers (test_transport_sockets.py): max_mtu when the kernel
+    # reports IFLA_MAX_MTU, None when it does not
+    w = fake.world()
+    w['ifaces']['wlan0']['max_mtu'] = 2304
+    assert fake.FakeTransport(w).link('wlan0')['max_mtu'] == 2304
+    assert fake.FakeTransport(fake.world()).link('wlan0')['max_mtu'] is None
+
+
+def mtu_world(mtu, max_mtu=None):
     w = fake.world()
     w['ifaces']['wlan0']['mtu'] = mtu
+    if max_mtu is not None:
+        w['ifaces']['wlan0']['max_mtu'] = max_mtu
     return w
 
 
@@ -296,8 +307,60 @@ def test_a_buffer_of_exactly_the_mtu_is_sent():
     assert valid(inj(c, {'ifname': 'wlan0', 'frames': [frame]}))['sent'] == 1
 
 
+def test_a_refusal_within_the_device_maximum_still_suggests_raising_the_mtu():
+    # the device allows more than the current MTU: raising it is a fix the device can follow, so the hint
+    # keeps the command naming the longest buffer, as before the device maximum was read
+    c, t = caller(mtu_world(1500, 2304))
+    frame = PROBE + 'ab' * (1500 - len(PROBE) // 2 - 7)      # 8 bytes of radiotap + frame = MTU + 1
+    env = inj(c, {'ifname': 'wlan0', 'frames': [frame]})
+    fail(env)
+    assert 'ip link set wlan0 mtu 1501' in env['error']['hint'], env['error']['hint']
+    assert 'not reported' not in env['error']['hint'], env['error']['hint']
+    assert t.sent == []
+
+
 def test_the_largest_frame_of_the_plan_decides_and_the_dry_run_refuses_too():
     c, t = caller(mtu_world(1500))
     big = PROBE + 'ab' * 1500
     fail(inj(c, {'ifname': 'wlan0', 'frames': [PROBE, big]}, dry_run=True))
+    assert t.sent == []
+
+
+def test_a_buffer_past_the_device_maximum_names_it_and_caps_the_frame_instead_of_the_mtu():
+    # the shape the kernel answers "mtu greater than device maximum" for: MTU at the device maximum, so the
+    # ip link command of the old hint cannot be followed. The hint must be one the device can answer: a
+    # frame cap that leaves room for the radiotap header of this plan, and no command that cannot work.
+    c, t = caller(mtu_world(1500, 1500))
+    frame = PROBE + 'ab' * (1536 - len(PROBE) // 2 - 8)      # 8 bytes of radiotap + frame = 1536
+    env = inj(c, {'ifname': 'wlan0', 'frames': [frame]})
+    m = fail(env)
+    assert 'device allows at most 1500' in m and 'nothing was sent' in m, m
+    h = env['error']['hint']
+    assert 'ip link' not in h, h
+    assert 'no longer than 1492' in h, h                     # 1500 minus the 8-byte radiotap header of the plan
+    assert t.sent == []
+
+
+def test_the_frame_cap_in_the_hint_follows_the_plan_and_not_a_constant():
+    # the cap is the reported maximum minus this plan's own header: a tx vector that asks for the present
+    # fields in the radiotap header leaves less room, and the hint must say so
+    c, _ = caller(mtu_world(1500, 1500))
+    frame = PROBE + 'ab' * (1536 - len(PROBE) // 2 - 8)
+    env = inj(c, {'ifname': 'wlan0', 'frames': [frame], 'tx': {'no_ack': True}})
+    m = fail(env)
+    assert 'device allows at most 1500' in m, m
+    h = env['error']['hint']
+    assert 'ip link' not in h, h
+    assert 'no longer than 1490' in h, h                     # this plan's header carries tx flags: 10 bytes
+
+
+def test_the_hint_suggests_raising_only_if_the_device_allows_it_when_the_maximum_is_not_reported():
+    # no IFLA_MAX_MTU in the dump: the SDK cannot know whether the command would work, and says so
+    c, t = caller(mtu_world(1500))
+    frame = PROBE + 'ab' * (1500 - len(PROBE) // 2 - 7)      # 8 bytes of radiotap + frame = MTU + 1
+    env = inj(c, {'ifname': 'wlan0', 'frames': [frame]})
+    fail(env)
+    h = env['error']['hint']
+    assert 'ip link set wlan0 mtu 1501' in h, h
+    assert 'only if the device allows it' in h and 'not reported' in h, h
     assert t.sent == []
