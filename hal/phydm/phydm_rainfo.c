@@ -1827,6 +1827,10 @@ void phydm_rrsr_mask(void *dm_void)
 	if (!ra->dynamic_rrsr_en)
 		return;
 
+	/* the response rates are frozen with the rate mask */
+	if (dm->pause_ability & ODM_BB_RA_MASK)
+		return;
+
 	if (!dm->is_linked) {
 		phydm_masked_rrsr_set_register(dm, ra->rrsr_val_init);
 		return;

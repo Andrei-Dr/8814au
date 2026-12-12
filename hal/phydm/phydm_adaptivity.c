@@ -584,6 +584,9 @@ void phydm_set_edcca_threshold_api(void *dm_void)
 	if (*dm->edcca_mode != PHYDM_EDCCA_ADAPT_MODE)
 		return;
 
+	if (dm->pause_ability & ODM_BB_ADAPTIVITY)
+		return;
+
 	if (dm->support_ic_type & ODM_IC_JGR3_SERIES)
 		phydm_edcca_thre_calc_jgr3(dm);
 	else

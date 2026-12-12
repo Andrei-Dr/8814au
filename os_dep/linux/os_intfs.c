@@ -749,6 +749,28 @@ uint rtw_adaptivity_en = CONFIG_RTW_ADAPTIVITY_EN;
 module_param(rtw_adaptivity_en, uint, 0644);
 MODULE_PARM_DESC(rtw_adaptivity_en, "EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default)");
 
+/*
+ * The subsystems of phydm held at a value (hal/hal_dm.c, include/rtw_phydm_hold.h).
+ * A write is parsed whole before anything is held or written; a read prints
+ * what the registers hold.
+ */
+static int rtw_phydm_hold_param_set(const char *val, const struct kernel_param *kp)
+{
+	return rtw_phydm_hold_write(val, strlen(val));
+}
+static int rtw_phydm_hold_param_get(char *buf, const struct kernel_param *kp)
+{
+	return rtw_phydm_hold_read(buf, PAGE_SIZE);
+}
+static const struct kernel_param_ops rtw_phydm_hold_ops = {
+	.set = rtw_phydm_hold_param_set,
+	.get = rtw_phydm_hold_param_get,
+};
+/* names the type and the default for the parameter's listings: a write and a read go through the ops alone */
+static char *rtw_phydm_hold = "none";
+module_param_cb(rtw_phydm_hold, &rtw_phydm_hold_ops, &rtw_phydm_hold, 0644);
+MODULE_PARM_DESC(rtw_phydm_hold, "Hold subsystems of the radio's 2 s tuning at a value: none (default), or NAME=VALUE,... with NAME=auto to release one. edcca=L2H:H2L (hex bytes; 7f:7f: no deferral on energy), igi=00-7f, cckpd=00-ff, cfo=00-3f, dtp=hold, ra=hold. A write changes only the subsystems it names and is refused whole (EINVAL) when any part is invalid; a read prints the values the registers hold");
+
 uint rtw_adaptivity_mode = CONFIG_RTW_ADAPTIVITY_MODE;
 module_param(rtw_adaptivity_mode, uint, 0644);
 MODULE_PARM_DESC(rtw_adaptivity_mode, "0:normal, 1:carrier sense");
@@ -2659,6 +2681,7 @@ struct dvobj_priv *devobj_init(void)
 	_rtw_mutex_init(&pdvobj->setch_mutex);
 	_rtw_mutex_init(&pdvobj->setbw_mutex);
 	_rtw_mutex_init(&pdvobj->igi_mutex);
+	rtw_phydm_hold_dev_init(pdvobj);
 	_rtw_mutex_init(&pdvobj->rf_read_reg_mutex);
 	_rtw_mutex_init(&pdvobj->ioctrl_mutex);
 #ifdef CONFIG_SDIO_INDIRECT_ACCESS

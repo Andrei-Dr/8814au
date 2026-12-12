@@ -3,7 +3,7 @@
     "name": "8814au",
     "override": "USER_MODULE_NAME"
   },
-  "count": 173,
+  "count": 174,
   "params": [
     {
       "name": "gpio_wlan_reg_on",
@@ -1410,6 +1410,19 @@
       "live": false,
       "read_after_load": false,
       "doc": "Bit mask of the phydm functions allowed to run"
+    },
+    {
+      "name": "rtw_phydm_hold",
+      "type": "charp",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "none",
+      "build_option": null,
+      "live": true,
+      "read_after_load": true,
+      "doc": "Hold subsystems of the radio's 2 s tuning at a value: none, or NAME=VALUE,... with NAME=auto to release one; edcca=L2H:H2L (7f:7f: no deferral on energy), igi=00-7f, cckpd=00-ff, cfo=00-3f, dtp=hold, ra=hold; a read prints the values the registers hold (docs/options.md)"
     },
     {
       "name": "rtw_pll_ref_clk_sel",

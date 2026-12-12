@@ -153,6 +153,10 @@ struct phydm_cckpd_struct {
  */
 void phydm_set_cckpd_val(void *dm_void, u32 *val_buf, u8 val_len);
 
+#ifdef PHYDM_COMPILE_CCKPD_TYPE1
+void phydm_write_cck_pd_type1(void *dm_void, u8 cca_th);
+#endif
+
 void phydm_cck_pd_th(void *dm_void);
 
 void phydm_cck_pd_init(void *dm_void);

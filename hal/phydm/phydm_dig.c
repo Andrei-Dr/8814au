@@ -575,6 +575,15 @@ void odm_write_dig(void *dm_void, u8 new_igi)
 
 	PHYDM_DBG(dm, DBG_DIG, "%s===>\n", __func__);
 
+	/*
+	 * A held gain stays (phydm_hold() writes it through
+	 * phydm_write_dig_reg()): every other writer of the gain comes through
+	 * here, the scan on its way off and back to the operating channel
+	 * included, which does not ask phydm_pause_func().
+	 */
+	if (dm->hold_ability & ODM_BB_DIG)
+		return;
+
 	/* @1 Check IGI by upper bound */
 	if (adaptivity->igi_lmt_en &&
 	    new_igi > adaptivity->adapt_igi_up && dm->is_linked) {
@@ -1192,6 +1201,9 @@ void phydm_dig_lps_32k(void *dm_void)
 {
 	struct dm_struct *dm = (struct dm_struct *)dm_void;
 	u8 current_igi = dm->rssi_min;
+
+	if (dm->pause_ability & ODM_BB_DIG)
+		return;
 
 	odm_write_dig(dm, current_igi);
 }

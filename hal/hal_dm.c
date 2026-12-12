@@ -422,6 +422,237 @@ void rtw_edcca_mode_sync(_adapter *adapter)
 		rtw_chplan_get_default_regd(adapter_to_rfctl(adapter)->ChannelPlan));
 }
 
+/*
+ * The module parameter rtw_phydm_hold: a subsystem of phydm held at a value
+ * the user wrote (include/rtw_phydm_hold.h has the grammar; phydm_hold() in
+ * hal/phydm/phydm.c the registers).
+ *
+ * The holds asked for are the module's, not a device's: a write is kept here
+ * whether or not a device is there (a modprobe option is a write before any
+ * is), and every device takes them
+ * - at the write: the command thread of each device brings its phydm to the
+ *   holds and the writer waits for it. That thread runs the 2 s watchdog
+ *   too, so no tick is under way while a register is written, and none
+ *   writes after it;
+ * - at every tick, ahead of phydm: a write that found the thread busy for
+ *   longer than the wait, or the hardware down, is taken here;
+ * - at every HAL init, whose own values the held ones replace.
+ * A read asks the command thread of the first device for the registers and
+ * prints what they hold; a register nobody could read prints `?`, never the
+ * value that was asked for.
+ */
+static DEFINE_MUTEX(rtw_phydm_hold_mutex);	/* one write or read at a time; the list of devices */
+static LIST_HEAD(rtw_phydm_hold_devs);
+static DEFINE_SPINLOCK(rtw_phydm_hold_lock);	/* the holds asked for, and what a device read back */
+static struct rtw_phydm_hold_set rtw_phydm_hold_req;
+static u32 rtw_phydm_hold_seq[RTW_PHYDM_HOLD_NUM];	/* counts the writes that named each subsystem */
+
+#define RTW_PHYDM_HOLD_WAIT_MS	1000	/* a write or read waits this long for the command thread */
+
+/*
+ * Bring this device's phydm to the holds asked for: a hold named by a write
+ * this device has not taken yet is written (again, when its value is the
+ * same: the write asked for it), and one that is no longer asked for is
+ * handed back. Nothing while the hardware is down: its init comes here.
+ */
+static void rtw_phydm_hold_sync(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct dm_struct *dm = adapter_to_phydm(adapter);
+	struct rtw_phydm_hold_set req;
+	u32 seq[RTW_PHYDM_HOLD_NUM];
+	int id;
+
+	spin_lock(&rtw_phydm_hold_lock);
+	req = rtw_phydm_hold_req;
+	_rtw_memcpy(seq, rtw_phydm_hold_seq, sizeof(seq));
+	spin_unlock(&rtw_phydm_hold_lock);
+
+	mutex_lock(&dvobj->phydm_hold_sync_mutex);
+	if (!rtw_is_hw_init_completed(adapter) || rtw_is_surprise_removed(adapter))
+		goto out;
+
+	for (id = 0; id < RTW_PHYDM_HOLD_NUM; id++) {
+		if (!(req.held & BIT(id)))
+			phydm_hold_release(dm, id);
+		else if (dvobj->phydm_hold_force || dvobj->phydm_hold_seq[id] != seq[id])
+			phydm_hold(dm, id, req.val[id]);
+		dvobj->phydm_hold_seq[id] = seq[id];
+	}
+	dvobj->phydm_hold_force = 0;
+out:
+	mutex_unlock(&dvobj->phydm_hold_sync_mutex);
+}
+
+/*
+ * The HAL init ran phydm's: the registers hold its values. The holds are
+ * written over them here, where the hardware is up but not yet said to be,
+ * and once more by the first tick, for what the rest of the init writes.
+ */
+static void rtw_phydm_hold_init(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct dm_struct *dm = adapter_to_phydm(adapter);
+	struct rtw_phydm_hold_set req;
+	int id;
+
+	spin_lock(&rtw_phydm_hold_lock);
+	req = rtw_phydm_hold_req;
+	spin_unlock(&rtw_phydm_hold_lock);
+
+	mutex_lock(&dvobj->phydm_hold_sync_mutex);
+	for (id = 0; id < RTW_PHYDM_HOLD_NUM; id++) {
+		if (req.held & BIT(id))
+			phydm_hold(dm, id, req.val[id]);
+		else
+			phydm_hold_release(dm, id);
+	}
+	dvobj->phydm_hold_force = 1;
+	mutex_unlock(&dvobj->phydm_hold_sync_mutex);
+}
+
+/* of the type rtw_run_in_thread_cmd() calls through (kCFI) */
+static void rtw_phydm_hold_hdl(void *ctx)
+{
+	_adapter *adapter = ctx;
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct dm_struct *dm = adapter_to_phydm(adapter);
+	struct rtw_phydm_hold_set hw;
+	u32 asked = READ_ONCE(dvobj->phydm_hold_asked);
+	u8 unread = 0;
+	int id;
+
+	rtw_phydm_hold_sync(adapter);
+
+	/* what the registers hold now: read after the write, from the hardware */
+	_rtw_memset(&hw, 0, sizeof(hw));
+	mutex_lock(&dvobj->phydm_hold_sync_mutex);
+	spin_lock(&rtw_phydm_hold_lock);
+	hw.held = rtw_phydm_hold_req.held;
+	spin_unlock(&rtw_phydm_hold_lock);
+	for (id = 0; id < RTW_PHYDM_HOLD_NUM; id++) {
+		if (!(hw.held & BIT(id)))
+			continue;
+		if (!rtw_is_hw_init_completed(adapter) || rtw_is_surprise_removed(adapter) ||
+		    !phydm_hold_read(dm, id, hw.val[id]))
+			unread |= BIT(id);
+	}
+	mutex_unlock(&dvobj->phydm_hold_sync_mutex);
+
+	spin_lock(&rtw_phydm_hold_lock);
+	dvobj->phydm_hold_hw = hw;
+	dvobj->phydm_hold_unread = unread;
+	/* every request put before this run began is served by it */
+	WRITE_ONCE(dvobj->phydm_hold_served, asked);
+	spin_unlock(&rtw_phydm_hold_lock);
+	wake_up(&dvobj->phydm_hold_wq);
+}
+
+/*
+ * Have the device's command thread take the holds and read the registers
+ * back, and wait for it. False when it did not within the wait: the thread
+ * is not there (the hardware is down), or is busy for longer.
+ * Under rtw_phydm_hold_mutex.
+ */
+static bool rtw_phydm_hold_run(struct dvobj_priv *dvobj)
+{
+	_adapter *adapter = dvobj_get_primary_adapter(dvobj);
+	u32 ticket = dvobj->phydm_hold_asked + 1;
+
+	WRITE_ONCE(dvobj->phydm_hold_asked, ticket);
+	if (rtw_run_in_thread_cmd(adapter, rtw_phydm_hold_hdl, adapter) != _SUCCESS)
+		return false;
+	return wait_event_timeout(dvobj->phydm_hold_wq,
+				  (s32)(READ_ONCE(dvobj->phydm_hold_served) - ticket) >= 0,
+				  msecs_to_jiffies(RTW_PHYDM_HOLD_WAIT_MS)) != 0;
+}
+
+void rtw_phydm_hold_dev_init(struct dvobj_priv *dvobj)
+{
+	INIT_LIST_HEAD(&dvobj->phydm_hold_node);
+	mutex_init(&dvobj->phydm_hold_sync_mutex);
+	init_waitqueue_head(&dvobj->phydm_hold_wq);
+}
+
+void rtw_phydm_hold_attach(struct dvobj_priv *dvobj)
+{
+	mutex_lock(&rtw_phydm_hold_mutex);
+	list_add_tail(&dvobj->phydm_hold_node, &rtw_phydm_hold_devs);
+	mutex_unlock(&rtw_phydm_hold_mutex);
+}
+
+/* After it no write or read waits on the device, and none starts. */
+void rtw_phydm_hold_detach(struct dvobj_priv *dvobj)
+{
+	mutex_lock(&rtw_phydm_hold_mutex);
+	list_del_init(&dvobj->phydm_hold_node);
+	mutex_unlock(&rtw_phydm_hold_mutex);
+}
+
+/*
+ * A write of the parameter: the LEN bytes at VAL. -EINVAL, with every hold
+ * as it was and no register written, when any part of it is refused.
+ */
+int rtw_phydm_hold_write(const char *val, size_t len)
+{
+	struct rtw_phydm_hold_set set;
+	struct dvobj_priv *dvobj;
+	u8 named;
+	int id;
+
+	mutex_lock(&rtw_phydm_hold_mutex);
+	/* the holds change under the mutex only: read without the lock */
+	if (rtw_phydm_hold_parse(val, rtw_phydm_hold_trim(val, len), &rtw_phydm_hold_req, &set, &named)) {
+		mutex_unlock(&rtw_phydm_hold_mutex);
+		return -EINVAL;
+	}
+
+	spin_lock(&rtw_phydm_hold_lock);
+	rtw_phydm_hold_req = set;
+	for (id = 0; id < RTW_PHYDM_HOLD_NUM; id++) {
+		if (named & BIT(id))
+			rtw_phydm_hold_seq[id]++;
+	}
+	spin_unlock(&rtw_phydm_hold_lock);
+
+	list_for_each_entry(dvobj, &rtw_phydm_hold_devs, phydm_hold_node)
+		rtw_phydm_hold_run(dvobj);
+	mutex_unlock(&rtw_phydm_hold_mutex);
+	return 0;
+}
+
+/*
+ * A read of the parameter, into the SIZE bytes at BUF: every held subsystem
+ * with the value the first device's register holds, `?` for a register that
+ * could not be read. The length, with the newline.
+ */
+int rtw_phydm_hold_read(char *buf, size_t size)
+{
+	struct rtw_phydm_hold_set hw;
+	struct dvobj_priv *dvobj;
+	u8 unread;
+	size_t n;
+
+	mutex_lock(&rtw_phydm_hold_mutex);
+	hw = rtw_phydm_hold_req;
+	unread = hw.held;
+	dvobj = list_first_entry_or_null(&rtw_phydm_hold_devs, struct dvobj_priv, phydm_hold_node);
+	if (dvobj && hw.held && rtw_phydm_hold_run(dvobj)) {
+		spin_lock(&rtw_phydm_hold_lock);
+		hw = dvobj->phydm_hold_hw;
+		unread = dvobj->phydm_hold_unread;
+		spin_unlock(&rtw_phydm_hold_lock);
+	}
+	mutex_unlock(&rtw_phydm_hold_mutex);
+
+	n = rtw_phydm_hold_format(buf, size > 1 ? size - 1 : 0, &hw, unread);
+	if (!n)
+		return -EINVAL;
+	buf[n++] = '\n';
+	buf[n] = '\0';
+	return (int)n;
+}
+
 void Init_ODM_ComInfo(_adapter *adapter)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
@@ -1634,6 +1865,8 @@ void rtw_phydm_init(_adapter *adapter)
 	rtw_phydm_config_trx_path(adapter);
 	init_phydm_info(adapter);
 	odm_dm_init(phydm);
+	/* the init wrote its own values over the held ones */
+	rtw_phydm_hold_init(adapter);
 #ifdef CONFIG_CUSTOMER01_SMART_ANTENNA
 	phydm_pathb_q_matrix_rotate_en(phydm);
 #endif
@@ -1962,6 +2195,8 @@ void rtw_phydm_watchdog(_adapter *adapter, bool in_lps)
 	#endif/*CONFIG_TDMADIG*/
 
 	rtw_phydm_dig_bcn_loss_update(adapter);
+
+	rtw_phydm_hold_sync(adapter);
 
 	if (in_lps)
 		phydm_watchdog_lps(&pHalData->odmpriv);
