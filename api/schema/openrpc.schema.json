@@ -136,6 +136,7 @@
     "param": {
       "type": "object", "required": ["name", "required", "schema"], "additionalProperties": false,
       "properties": {"name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}, "required": {"type": "boolean"},
+                     "x-secret": {"const": true, "description": "a secret (a passphrase): no surface echoes its value (envelope, errors, dry run, CLI, MCP, tool export); the CLI takes it only from an environment variable"},
                      "schema": {"type": "object"}, "description": {"type": "string"}}
     }
   }

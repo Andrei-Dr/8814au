@@ -12,7 +12,7 @@ import re
 
 # x-live: the values come from the live adapter, checked by the op; x-policy: an SDK bound, not a hardware fact;
 # x-uapi-enum: the enum mirrors a uAPI enum of the vendored names (rule C3 compares them)
-ANNOTATIONS = frozenset(('description', 'default', 'title', 'examples', '$comment', 'x-live', 'x-policy',
+ANNOTATIONS = frozenset(('description', 'default', 'title', 'examples', '$comment', 'writeOnly', 'x-live', 'x-policy',
                          'x-uapi-enum'))
 KEYWORDS = frozenset(('type', 'enum', 'const', 'pattern', 'minimum', 'maximum', 'properties', 'required',
                       'additionalProperties', 'items', 'minItems', 'anyOf', '$ref'))
@@ -130,7 +130,13 @@ def bind_params(method, args, components):
         # a null for an optional param is the param left out (tool-calling models send them)
         given = name in args and not (args[name] is None and not p.get('required'))
         if given:
-            errs.extend(validate(args[name], p['schema'], components, '$.' + name))
+            bad = validate(args[name], p['schema'], components, '$.' + name)
+            if bad and p.get('x-secret'):
+                # a secret (x-secret) is never echoed: the message names the param and its schema, not the value
+                bad = ['$.%s: the value (a secret, not shown) does not fit its schema%s' % (
+                    name, ' (pattern %s)' % resolve(p['schema'], components)['pattern']
+                    if 'pattern' in resolve(p['schema'], components) else '')]
+            errs.extend(bad)
             out[name] = args[name]
         elif p.get('required'):
             errs.append('$.%s: required' % name)

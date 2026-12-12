@@ -17,6 +17,9 @@ python -m rtl8814au --version
 
 - An op's parameters go either as one JSON object (`--args '{"ifname": "wlan1"}'`) or as one flag each, the
   parameter's name with dashes (`--ifname wlan1 --center-freq1 2422`), never both in one call.
+- A secret parameter (`x-secret` in the catalog, a passphrase) is never taken on the command line, where every
+  process of the host can read it: `--<param>-env NAME` reads it from the environment variable NAME, beside either
+  form. No answer, error or dry run shows its value (`"<redacted>"` stands for it).
 - `--dry-run` checks everything and sends nothing ([idempotency.md](idempotency.md)); `--allow CLASS` lets a
   `disruptive`, `transmit` or `persistent` op run ([safety.md](safety.md)); `--timeout-ms N` is the deadline of
   the call (30000 ms by default; a long op needs a longer one); `--no-strict` lets writes run against a module of

@@ -13,8 +13,8 @@
       "version": "27bf2e7fb7d76711"
     },
     "references/cli.md": {
-      "updated_at": "2026-12-11T04:00:37Z",
-      "version": "4816c4d0ad582981"
+      "updated_at": "2026-12-12T01:36:58Z",
+      "version": "80780dbdfd5b2b68"
     },
     "references/discovery.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -434,5 +434,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "6f7edc8672f64433"
+  "version": "02d583c8c55db7b8"
 }
