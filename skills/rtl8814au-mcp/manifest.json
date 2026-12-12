@@ -65,8 +65,8 @@
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.md": {
-      "updated_at": "2026-12-12T05:09:44Z",
-      "version": "8363c2c10525600b"
+      "updated_at": "2026-12-12T07:48:09Z",
+      "version": "693c017b54255b6a"
     },
     "references/op-driver.doctor.md": {
       "updated_at": "2026-12-12T05:35:02Z",
@@ -570,5 +570,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "90d90d4e98928ea7"
+  "version": "fb303ad767a22a1e"
 }
