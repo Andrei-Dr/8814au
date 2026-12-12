@@ -28,6 +28,45 @@ CONF_LINE = re.compile(r'^#   ([A-Za-z0-9_]+)=(\S+)  (\S.*)$', re.M)
 PARAM = re.compile(r'\bmodule_param(_named|_array_named|_array|_string|_cb)?\s*\(([^;]*?)\)\s*;', re.S)
 LOADPARAM_FILE = 'os_dep/linux/os_intfs.c'
 
+# Parameters whose value has a grammar the driver defines beside the parser:
+# {parameter: (header, pattern define, length define)}. The pattern is an
+# anchored POSIX extended regex of the syntax, taken whole into params.json
+# ("pattern", "max_len") so the SDK checks a value before writing with the
+# same words the C parser is tested against (tools/phydm-hold-test).
+GRAMMARS = {'rtw_phydm_hold': ('include/rtw_phydm_hold.h', 'RTW_PHYDM_HOLD_PATTERN', 'RTW_PHYDM_HOLD_MAX_LEN')}
+
+
+def _macro_value(text, name, rel):
+    """The value of `#define NAME ...` as one logical line; FactsError when the file has no such define."""
+    joined = re.sub(r'\\\n[ \t]*', ' ', text)
+    m = re.search(r'^#define\s+%s\s+(\S[^\n]*?)\s*(?:/\*.*?\*/)?\s*$' % re.escape(name), joined, re.M)
+    if not m:
+        raise FactsError('%s: no #define %s: the grammar of the parameter has no source to carry' % (rel, name))
+    return m.group(1)
+
+
+def _macro_string(text, name, rel):
+    """The string of `#define NAME`: its adjacent literals joined. No escape: the grammar spells its classes."""
+    val = _macro_value(text, name, rel)
+    literals = re.findall(r'"((?:[^"\\]|\\.)*)"', val)
+    if re.sub(r'"(?:[^"\\]|\\.)*"', '', val).strip():
+        raise FactsError('%s: #define %s is not a sequence of string literals: %s' % (rel, name, val))
+    value = ''.join(literals)
+    if '\\' in value:
+        raise FactsError('%s: #define %s holds an escape (%s): the grammar must spell its classes' %
+                         (rel, name, value))
+    if not value.startswith('^') or not value.endswith('$'):
+        raise FactsError('%s: #define %s is not anchored at both ends: %s' % (rel, name, value))
+    return value
+
+
+def _macro_int(text, name, rel):
+    """The integer of `#define NAME`: a plain decimal, no expression."""
+    val = _macro_value(text, name, rel)
+    if not re.fullmatch(r'\d+', val):
+        raise FactsError('%s: #define %s is not a plain integer: %s' % (rel, name, val))
+    return int(val)
+
 
 def _conf(root):
     docs = {}
@@ -164,9 +203,27 @@ def generate(root):
             'name': s['name'], 'type': s['type'], 'perm': s['perm'], 'array': s['array'],
             'file': s['file'], 'guard': s['guard'],
             'default': d['default'], 'build_option': d['build_option'], 'live': d['live'],
-            'read_after_load': s['name'] in ral, 'doc': d['doc'],
+            'read_after_load': s['name'] in ral, 'pattern': None, 'max_len': None, 'doc': d['doc'],
         })
+    _grammars(root, out)
     return {'module': module_name(root), 'count': len(out), 'params': out}
+
+
+def _grammars(root, params):
+    """Fill in pattern and max_len from the driver's own defines, fail closed."""
+    by = dict((p['name'], p) for p in params)
+    for name, (href, pattern_macro, cap_macro) in sorted(GRAMMARS.items()):
+        p = by.get(name)
+        if p is None:
+            continue
+        if p['type'] != 'charp':
+            raise FactsError('%s: a grammar is declared for a %s parameter' % (name, p['type']))
+        try:
+            head = ctext.read(root, href)
+        except OSError as e:
+            raise FactsError('%s: %s names a grammar this source cannot give: %s' % (href, name, e))
+        p['pattern'] = _macro_string(head, pattern_macro, href)
+        p['max_len'] = _macro_int(head, cap_macro, href)
 
 
 MAKEFILE = 'Makefile'
@@ -306,7 +363,7 @@ def _cond_text(text, n):
 
 
 STRUCTURAL = ('name', 'type', 'perm', 'array', 'file', 'guard', 'default', 'build_option', 'live',
-              'read_after_load')
+              'read_after_load', 'pattern', 'max_len')
 
 
 def structural(facts):
