@@ -161,13 +161,17 @@ class Cases(unittest.TestCase):
         row, _ = self.watch_row('a_bounded_watch_ends_with_its_window', nl=[(50, E.ch_switch(2462, ifindex=idx))])
         self.assertEqual((row['verdict'], row['detail']), ('pass', ''), row['detail'])
 
-    def test_the_retune_case_records_the_control_and_what_came_before_it(self):
+    def test_the_retune_case_records_the_control_and_what_came_between_the_controls(self):
+        """The controls are a link down and up before the channel is set and one after it: the watch was
+        listening when the retune happened only if it saw both pairs, and the retune window is the events
+        between the second event of the first pair and the first event of the second."""
         import test_ops_events_watch as E
         idx = fake.world()['ifaces']['wlan0']['ifindex']
-        control = [(100, E.newlink(idx, False)), (200, E.newlink(idx, True))]
+        control = [(10, E.newlink(idx, False)), (20, E.newlink(idx, True)),
+                   (70, E.newlink(idx, False)), (80, E.newlink(idx, True))]
         row, t = self.retune(link=control)
-        self.assertEqual((row['verdict'], row['detail']), ('pass', 'control: 2 link events; retune: 0 events ()'))
-        # the case did retune and did flap the link, and put both back
+        self.assertEqual((row['verdict'], row['detail']), ('pass', 'control: 4 link events; retune: 0 events ()'))
+        # the case did retune and did flap the link twice, and put both back
         self.assertIn(('nl80211', 'NL80211_CMD_SET_CHANNEL'), t.calls)
         flaps = [(s['ifindex'], s['up']) for s in t.sent if s.get('rtnl') == 'set_link']
         self.assertIn([(idx, False), (idx, True)], [flaps[k:k + 2] for k in range(len(flaps))])
@@ -175,7 +179,17 @@ class Cases(unittest.TestCase):
         self.assertEqual(t.w['ifaces']['wlan0']['freq'], fake.world()['ifaces']['wlan0']['freq'])
         row, _ = self.retune(nl=[(50, E.ch_switch(2462, ifindex=idx)), (60, E.DW)], link=control)
         self.assertEqual((row['verdict'], row['detail']),
-                         ('pass', 'control: 2 link events; retune: 2 events (ch_switch, disconnect)'))
+                         ('pass', 'control: 4 link events; retune: 2 events (ch_switch, disconnect)'))
+
+    def test_the_retune_case_skips_when_the_pre_retune_control_was_not_seen(self):
+        """Two link events prove only that the watch listened by the toggle, not by the channel set: one pair
+        is not the control this case makes, and a watch that cannot have listened across the retune records
+        nothing."""
+        import test_ops_events_watch as E
+        idx = fake.world()['ifaces']['wlan0']['ifindex']
+        row, _ = self.retune(link=[(60, E.newlink(idx, False)), (70, E.newlink(idx, True))])
+        self.assertEqual(row['verdict'], 'skip')
+        self.assertIn('2 link events', row['detail'])
 
     def test_the_retune_case_skips_when_the_control_was_not_seen(self):
         row, _ = self.retune()
