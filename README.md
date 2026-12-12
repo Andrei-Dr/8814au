@@ -191,9 +191,18 @@ See `supported-device-IDs` for full list.
 
 `python/` holds `rtl8814au`, a Python client for this driver: one call per operation, JSON in and out, no `iw`,
 `ethtool` or other program behind it. It reads and sets what scripts used to get from `iw` and `ethtool -S`
-(adapters, interfaces, types, channels, monitor flags, counters, module parameters), says what the loaded build
-supports before anything is sent, and reads monitor-mode frames with their radiotap fields. It needs Python
-3.11 or newer and pyroute2.
+(adapters, interfaces, types, channels, monitor flags, counters, module parameters) and says what the loaded
+build supports before anything is sent. It scans and reports the age each network was heard at (`scan.run`,
+`scan.results`), lists the stations an interface knows (`station.list`), and sets power save and the MAC address
+(`iface.set_power_save`, `iface.set_mac`). On a monitor interface it injects frames that ride the kernel's TX
+ring past the queue discipline (`monitor.inject`), captures to a pcap or pcapng file (`monitor.capture`), and
+sends frames and collects the answers that match them in one timed window (`monitor.exchange`). It joins and
+leaves a network through wpa_supplicant (`sta.connect`, `sta.disconnect`, the passphrase never shown), reads
+the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME events
+(`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server
+offers that prime and a handoff as prompts, and `skill --install DIR` and `plugin/` install the skill — into a
+skills directory for a host without MCP, and as the plugin layout (the server and both skill entries) for an
+agent host. It needs Python 3.11 or newer and pyroute2.
 
 One API layer (the op catalog), three surfaces:
 
