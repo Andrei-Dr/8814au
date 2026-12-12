@@ -24,6 +24,7 @@ IEEE80211_RADIOTAP_TX_FLAGS = 15         # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_DATA_RETRIES = 17     # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_MCS = 19              # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_VHT = 21              # include/net/ieee80211_radiotap.h
+IEEE80211_RADIOTAP_EXT = 31              # include/net/ieee80211_radiotap.h (another presence word follows)
 
 # include/net/ieee80211_radiotap.h, enum ieee80211_radiotap_flags
 IEEE80211_RADIOTAP_F_FCS = 0x10          # include/net/ieee80211_radiotap.h
@@ -262,8 +263,17 @@ def strip_radiotap(data):
                    % (it_len, len(data)))
     present = struct.unpack_from('<I', data, 4)[0]
     off = 8
+    word = present
+    while word & (1 << IEEE80211_RADIOTAP_EXT):
+        # bit 31: another presence word follows and the fields start behind the last one, as the kernel's
+        # ieee80211_get_radiotap_len counts them (the TSFT/FLAGS bits stay in the first word)
+        if off + 4 > it_len:
+            raise _bad('a captured frame\'s radiotap header announces a presence extension at %d, past its '
+                       '%d bytes' % (off, it_len))
+        word = struct.unpack_from('<I', data, off)[0]
+        off += 4
     if present & (1 << IEEE80211_RADIOTAP_TSFT):
-        off = 16  # the TSFT is a u64 aligned to 8, so the field behind it starts at 16
+        off = ((off + 7) & ~7) + 8  # the TSFT is a u64 aligned to 8, so the field behind it starts after it
     if present & (1 << IEEE80211_RADIOTAP_FLAGS):
         if off + 1 > it_len:
             raise _bad('a captured frame\'s radiotap header announces its flags at %d, past its %d bytes'
