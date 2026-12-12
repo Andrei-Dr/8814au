@@ -10,7 +10,8 @@ the driver reports cfg80211 only the entries heard since its previous report whe
 scan.run: TRIGGER_SCAN as `iw dev IF scan` sends it, the wait for its end on nl80211's scan multicast group, then
 the dump. fresh marks an entry heard during this scan: seen_ms_ago at most the milliseconds between the trigger
 and the dump; the linked BSS is reported at every scan end, so it reads fresh even when the scan was declined, and
-a scan that ends with no fresh entry carries a warning that the driver heard nothing new. The driver refuses the
+the nothing-new warning therefore judges only the entries other than the linked BSS: a scan that ends with no
+fresh entry among those carries a warning that the driver heard nothing new. The driver refuses the
 monitor vif's scan (cfg80211_rtw_scan answers EOPNOTSUPP), and nl80211 needs the interface up; the op refuses both,
 and a monitor interface, before anything is sent."""
 import errno
@@ -200,7 +201,10 @@ def scan_run(ctx, ifname, ssids=None, passive=False, freqs=None):
              if x['attrs'].get('NL80211_ATTR_IFINDEX', i['ifindex']) == i['ifindex']]
     if not bsses:
         warnings.append('the scan of %s ended with no BSS in the results' % ifname)
-    elif not any(b['fresh'] for b in bsses):
+    # the nothing-new warning judges only the entries other than the linked BSS: the driver re-reports the link
+    # with a now-stamp at every scan end (its surveydone report), so the link always reads fresh and says nothing
+    # about what this scan heard; NL80211_BSS_STATUS is put on that one entry and on no other
+    elif not any(b['fresh'] for b in bsses if b['status'] is None):
         warnings.append('the scan of %s heard nothing new: the driver may have declined it (traffic, a link in '
                         'progress, another scan) and completed it later; these %d entries are older results'
                         % (ifname, len(bsses)))

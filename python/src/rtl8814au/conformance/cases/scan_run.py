@@ -28,14 +28,15 @@ def case_a_passive_scan_of_one_channel_ends_with_the_results(ctx):
     ctx.expect(r['ifname'] == ifname and r['passive'] is True, 'result %r' % ({k: r[k] for k in r if k != 'bsses'},))
     ctx.expect(isinstance(r['elapsed_ms'], int) and r['elapsed_ms'] >= 0, 'elapsed_ms %r' % r['elapsed_ms'])
     # the driver reports only the entries heard since its previous report when a scan ends, so fresh must agree
-    # with each entry's own age against the scan window (the linked BSS is reported at every scan end and reads
-    # fresh even when the driver declined this scan; a scan that heard nothing new carries the warning)
+    # with each entry's own age against the scan window (the linked BSS carries NL80211_BSS_STATUS, is reported at
+    # every scan end and reads fresh even when the driver declined this scan: the nothing-new warning judges only
+    # the entries the kernel gave no status for)
     wrong = [(b['bssid'], b['seen_ms_ago'], b['fresh']) for b in r['bsses']
              if b['fresh'] != (b['seen_ms_ago'] <= r['elapsed_ms'] if b['seen_ms_ago'] is not None else None)]
     ctx.expect(not wrong, 'fresh disagrees with seen_ms_ago and elapsed_ms %d: %r' % (r['elapsed_ms'], wrong))
-    if r['bsses'] and not any(b['fresh'] for b in r['bsses']):
+    if r['bsses'] and not any(b['fresh'] for b in r['bsses'] if b['status'] is None):
         ctx.expect(any('heard nothing new' in w for w in env['warnings']),
-                   'no entry fresh and no warning: %r' % env['warnings'])
+                   'no entry but the link fresh and no warning: %r' % env['warnings'])
     if not r['bsses']:
         ctx.expect(env['warnings'], 'no BSS and no warning')
 

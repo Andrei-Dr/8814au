@@ -189,8 +189,8 @@
       "version": "3d494a7b13ecb736"
     },
     "references/op-scan.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "44ad700707e77ebf"
+      "updated_at": "2026-12-12T07:57:20Z",
+      "version": "13bdb1df35ba28e9"
     },
     "references/op-sta.connect.md": {
       "updated_at": "2026-12-12T05:13:07Z",
@@ -542,5 +542,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "25ea0eb1483a2a3b"
+  "version": "2fc2e802a3ada0cc"
 }
