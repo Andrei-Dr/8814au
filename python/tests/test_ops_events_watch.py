@@ -106,7 +106,8 @@ def test_row1_the_disconnect_dels_with_its_flag_read_and_its_reason_absent():
     assert env['ok'] and r['ended'] == 'duration' and r['wiphy'] == fake.WIPHY
     assert r['events'] == [{'kind': 'disconnect', 't_ms': 0, 'wiphy': fake.WIPHY, 'ifindex': 5,
                             'ifname': 'wlan1', 'cmd': 'NL80211_CMD_DISCONNECT', 'emitted_by': 'driver',
-                            'data': {'reason_code': None, 'by_ap': True}, 'absent': ['reason_code']}]
+                            'data': {'reason_code': None, 'by_ap': True}, 'old': None,
+                            'absent': ['reason_code']}]
 
 
 def test_row2_the_connect_delivers_its_status_its_timeout_and_no_ie_it_did_not_carry():
@@ -480,3 +481,162 @@ def test_the_two_subscriptions_are_read_in_the_order_their_messages_arrive():
 def test_max_events_counts_the_events_of_both_subscriptions():
     env, _ = watch2([(10, TW)], [(5, W), (20, U)], params={'max_events': 2})
     assert kinds(env) == ['link', 'iface_type'] and env['result']['ended'] == 'max_events'
+
+
+# ---- old values: the snapshot the watch reads after joining its groups ----
+# What the fake's world answers for the adapter under test (the snapshot): wlan1 is a monitor interface, up, on
+# 2437 MHz, width 20_noht, center 2437, no second center; the kernel's domain is 00, the adapter's own is 99.
+SNAP_CHAN = {'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'center_freq2': None}
+TO_STATION = iface_msg('NL80211_CMD_SET_INTERFACE', fake.WIPHY, 5, 'wlan1', 2)
+
+
+def ch_switch(freq, cmd='NL80211_CMD_CH_SWITCH_NOTIFY', ifindex=5):
+    return msg(cmd, u32('NL80211_ATTR_IFINDEX', ifindex) + u32('NL80211_ATTR_WIPHY_FREQ', freq)
+               + u32('NL80211_ATTR_CHANNEL_WIDTH', 1) + u32('NL80211_ATTR_CENTER_FREQ1', freq))
+
+
+def olds(env):
+    return [e['old'] for e in env['result']['events']]
+
+
+def test_the_snapshot_is_what_the_world_answers():
+    t = fake.FakeTransport(under_test())
+    i = [m['attrs'] for m in t.nl80211('NL80211_CMD_GET_INTERFACE', {}, dump=True)
+         if m['attrs']['NL80211_ATTR_IFNAME'] == 'wlan1'][0]
+    assert M.uapi_word('nl80211_iftype', i['NL80211_ATTR_IFTYPE']) == 'monitor' and t.link('wlan1')['up'] is True
+    assert (i['NL80211_ATTR_WIPHY_FREQ'], i['NL80211_ATTR_CENTER_FREQ1']) == (2437, 2437)
+    assert M.uapi_word('nl80211_chan_width', i['NL80211_ATTR_CHANNEL_WIDTH']) == '20_noht'
+    assert 'NL80211_ATTR_CENTER_FREQ2' not in i
+    reg = [m['attrs'] for m in t.nl80211('NL80211_CMD_GET_REG', {}, dump=True)]
+    assert [(a.get('NL80211_ATTR_WIPHY'), a['NL80211_ATTR_REG_ALPHA2']) for a in reg] == [(None, '00'),
+                                                                                         (fake.WIPHY, '99')]
+
+
+def test_a_type_change_carries_the_type_before_it_and_the_next_one_chains():
+    env, _ = watch2([(0, TO_STATION), (5, TW)])
+    first, second = env['result']['events']
+    assert (first['data'], first['old']) == ({'iftype': 'station'}, {'iftype': 'monitor'})
+    assert (second['data'], second['old']) == ({'iftype': 'monitor'}, {'iftype': 'station'})
+    assert first['absent'] == [] and second['absent'] == []
+
+
+def test_a_link_message_that_changes_nothing_is_no_event():
+    env, _ = watch2(link=[(0, U)])
+    assert env['ok'] and env['result']['events'] == []
+
+
+def test_a_link_going_down_carries_that_it_was_up_and_the_way_back_chains():
+    env, _ = watch2(link=[(0, W), (5, W), (9, U)])
+    down, up = env['result']['events']
+    assert (down['data'], down['old'], down['t_ms']) == ({'up': False}, {'up': True}, 0)
+    assert (up['data'], up['old'], up['t_ms']) == ({'up': True}, {'up': False}, 9)
+
+
+def test_the_first_link_message_of_an_interface_added_since_has_no_old_state_and_says_so():
+    new = iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)
+    env, _ = watch2([(0, new)], [(5, newlink(6, False)), (7, newlink(6, False)), (9, newlink(6, True))])
+    assert kinds(env) == ['iface_new', 'link', 'link']
+    _, first, second = env['result']['events']
+    assert (first['data'], first['old'], first['absent']) == ({'up': False}, {'up': None}, ['old.up'])
+    assert (second['data'], second['old'], second['absent']) == ({'up': True}, {'up': False}, [])
+
+
+def test_an_interface_added_since_is_remembered_with_its_type():
+    new = iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)
+    env, _ = watch2([(0, new), (5, iface_msg('NL80211_CMD_SET_INTERFACE', fake.WIPHY, 6, 'mon0', 2))])
+    assert olds(env) == [None, {'iftype': 'monitor'}]
+
+
+def test_a_type_change_of_an_interface_the_snapshot_does_not_have_has_no_old_type_and_says_so():
+    env, _ = watch2([(0, iface_msg('NL80211_CMD_SET_INTERFACE', fake.WIPHY, 77, 'wlan77', 2))])
+    (e,) = env['result']['events']
+    assert e['old'] == {'iftype': None} and e['absent'] == ['old.iftype']
+
+
+def test_a_channel_switch_carries_the_channel_before_it_and_the_next_one_chains():
+    env, _ = watch2([(0, ch_switch(2462)), (5, ch_switch(5180))])
+    first, second = env['result']['events']
+    assert first['old'] == SNAP_CHAN
+    assert first['data'] == {'freq': 2462, 'width': 20, 'center_freq1': 2462, 'center_freq2': None}
+    assert first['absent'] == ['center_freq2', 'old.center_freq2']
+    assert second['old'] == {'freq': 2462, 'width': 20, 'center_freq1': 2462, 'center_freq2': None}
+
+
+def test_an_announced_channel_switch_does_not_move_the_channel_the_next_event_starts_from():
+    env, _ = watch2([(0, ch_switch(2462, 'NL80211_CMD_CH_SWITCH_STARTED_NOTIFY')), (5, ch_switch(2462))])
+    assert kinds(env) == ['ch_switch_started', 'ch_switch'] and olds(env) == [SNAP_CHAN, SNAP_CHAN]
+
+
+def test_a_global_regulatory_change_carries_the_kernels_domain_before_it_and_chains():
+    env, _ = watch2([(0, R), (5, reg_msg(1, 0, 'DE')), (9, reg_msg(0, 1)), (12, R)])
+    assert olds(env) == [{'alpha2': '00'}, {'alpha2': 'US'}, {'alpha2': 'DE'}, {'alpha2': None}]
+    assert [e['absent'] for e in env['result']['events']] == [[], [], ['alpha2'], ['old.alpha2']]
+
+
+def test_a_regulatory_change_of_this_wiphy_carries_the_adapters_own_domain_before_it():
+    mine = reg_msg(2, 0, 'US', wiphy=fake.WIPHY, cmd='NL80211_CMD_WIPHY_REG_CHANGE')
+    env, _ = watch2([(0, mine), (5, R)])
+    assert olds(env) == [{'alpha2': '99'}, {'alpha2': '00'}]     # each scope keeps its own line
+
+
+def test_an_event_of_a_kind_with_no_state_has_no_old():
+    env, _ = watch2([(0, DW), (1, iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)),
+                     (2, iface_msg('NL80211_CMD_DEL_INTERFACE', fake.WIPHY, 6))])
+    assert kinds(env) == ['disconnect', 'iface_new', 'iface_del'] and olds(env) == [None, None, None]
+
+
+def test_the_snapshot_follows_a_change_whose_kind_was_not_asked_for():
+    env, _ = watch2([(0, TO_STATION), (5, iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)),
+                     (9, TW)], params={'kinds': ['iface_new', 'iface_type'], 'max_events': 2})
+    assert kinds(env) == ['iface_type', 'iface_new']
+    env, _ = watch2([(0, TO_STATION), (9, TW)], params={'kinds': ['iface_new', 'ch_switch']})
+    assert env['result']['events'] == []          # the config group is joined, the type changes are not asked for
+    env, _ = watch2([(0, ch_switch(2462)), (5, ch_switch(5180, 'NL80211_CMD_CH_SWITCH_STARTED_NOTIFY'))],
+                    params={'kinds': ['ch_switch_started']})
+    assert olds(env) == [{'freq': 2462, 'width': 20, 'center_freq1': 2462, 'center_freq2': None}]
+
+
+def calls_of(t):
+    return [c for c in t.calls if c[1].endswith('multicast group') or c[1] in (
+        'NL80211_CMD_GET_INTERFACE', 'NL80211_CMD_GET_REG', 'RTM_GETLINK')]
+
+
+def test_the_groups_are_joined_before_the_snapshot_is_read():
+    _, t = watch2([(0, TO_STATION)])
+    seen = calls_of(t)
+    joined = max(k for k, c in enumerate(seen) if c[1].endswith('multicast group'))
+    assert ('nl80211', 'NL80211_CMD_GET_INTERFACE') in seen[joined:]
+    assert ('nl80211', 'NL80211_CMD_GET_REG') in seen[joined:] and ('nl80211', 'NL80211_CMD_GET_REG') not in seen[:joined]
+    assert ('rtnetlink', 'RTM_GETLINK') in seen[joined:] and ('rtnetlink', 'RTM_GETLINK') not in seen[:joined]
+
+
+def test_a_message_that_arrived_while_the_snapshot_was_read_is_applied_after_it():
+    # the fake delivers it at t=0, after the snapshot: its old is the snapshot's value, which here already equals
+    # the new one (the change happened before the snapshot read the interface)
+    env, _ = watch2([(0, TW)])
+    (e,) = env['result']['events']
+    assert e['t_ms'] == 0 and e['data'] == {'iftype': 'monitor'} and e['old'] == {'iftype': 'monitor'}
+
+
+def test_the_snapshot_reads_only_what_the_asked_kinds_need():
+    _, t = watch2(params={'kinds': ['disconnect']})
+    assert ('nl80211', 'NL80211_CMD_GET_REG') not in t.calls and ('rtnetlink', 'RTM_GETLINK') not in t.calls
+    _, t = watch2(params={'kinds': ['link']})
+    assert ('nl80211', 'NL80211_CMD_GET_REG') not in t.calls and ('rtnetlink', 'RTM_GETLINK') in t.calls
+    _, t = watch2(params={'kinds': ['reg_change']})
+    assert ('nl80211', 'NL80211_CMD_GET_REG') in t.calls and ('rtnetlink', 'RTM_GETLINK') not in t.calls
+
+
+def test_an_interface_that_appeared_between_the_call_and_the_join_is_in_the_set():
+    class Late(fake.FakeTransport):
+        """The world gains mon0 (ifindex 6) of the adapter when the watch joins its groups."""
+
+        def nl80211_events(self, groups, clock=None):
+            self.w['ifaces']['mon0'] = dict(self.w['ifaces']['wlan1'], ifindex=6, up=False)
+            return fake.FakeTransport.nl80211_events(self, groups)
+
+    w = fake.with_link_events(fake.with_events(under_test(), []), [(3, newlink(6, True))])
+    t = Late(w)
+    env = ops.Caller(M, ops.REGISTRY, t).call('events.watch', {'adapter': fake.PHY, 'duration_ms': 100})
+    (e,) = env['result']['events']
+    assert (e['kind'], e['ifindex'], e['ifname'], e['old']) == ('link', 6, 'mon0', {'up': False})
