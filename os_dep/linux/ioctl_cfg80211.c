@@ -1023,8 +1023,8 @@ struct cfg80211_bss *rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_net
 	notify_channel = ieee80211_get_channel(wiphy, freq);
 
 	/*
-	 * Every scan end reports the whole scan list again, entries up to
-	 * SCANQUEUE_LIFETIME old among them. The time of a report is when its
+	 * An entry of the scan list can be up to SCANQUEUE_LIFETIME old when
+	 * it is reported (at a join, for one). The time of a report is when its
 	 * BSS was last heard, not now; the BSS this adapter is part of is heard
 	 * now (rtw_bss_heard.h).
 	 */
@@ -3582,6 +3582,8 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 	struct cfg80211_ssid target_ssid;
 	u8 target_wps_scan = 0;
 	u8 ch;
+	systime now;
+	int report;
 
 #ifdef CONFIG_DEBUG_CFG80211
 	RTW_INFO("%s\n", __func__);
@@ -3597,6 +3599,15 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 	}
 
 	_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
+
+	/*
+	 * The list keeps an entry for up to SCANQUEUE_LIFETIME. Reported here
+	 * are the entries heard since the last report (rtw_bss_heard.h), and
+	 * the BSS this adapter is part of, which is heard now. An entry this
+	 * scan did not hear stays in cfg80211 as it was last reported, with
+	 * its age, until cfg80211 expires it.
+	 */
+	now = rtw_get_current_time();
 
 	phead = get_list_head(queue);
 	plist = get_next(phead);
@@ -3616,9 +3627,16 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 				|| rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
 				|| !rtw_chset_is_ch_non_ocp(rfctl->channel_set, ch))
 		) {
-			if (target_wps_scan)
-				rtw_cfg80211_clear_wps_sr_of_non_target_bss(padapter, pnetwork, &target_ssid);
-			rtw_cfg80211_inform_bss(padapter, pnetwork);
+			report = (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE &&
+				  is_same_network(&pmlmepriv->cur_network.network, &pnetwork->network, 0)) ||
+				 rtw_bss_heard_since(pmlmepriv->scan_reported, pnetwork->last_scanned,
+						     pmlmepriv->scan_reported_time);
+			/* an entry whose selected registrar this scan cleared: cfg80211 must not keep the copy that has it set */
+			if (target_wps_scan &&
+			    rtw_cfg80211_clear_wps_sr_of_non_target_bss(padapter, pnetwork, &target_ssid))
+				report = 1;
+			if (report)
+				rtw_cfg80211_inform_bss(padapter, pnetwork);
 		}
 #if 0
 		/* check ralink testbed RSN IE length */
@@ -3634,6 +3652,9 @@ static void _rtw_cfg80211_surveydone_event_callback(_adapter *padapter, struct c
 		plist = get_next(plist);
 
 	}
+
+	pmlmepriv->scan_reported_time = now;
+	pmlmepriv->scan_reported = 1;
 
 	_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
 }

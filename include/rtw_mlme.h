@@ -877,6 +877,9 @@ struct mlme_priv {
 
 	_timer scan_to_timer; /* driver itself handles scan_timeout status. */
 	systime scan_start_time; /* used to evaluate the time spent in scanning */
+	/* when the scan list was last reported to cfg80211, if it was: under scanned_queue.lock */
+	systime scan_reported_time;
+	u8 scan_reported;
 
 #ifdef CONFIG_SET_SCAN_DENY_TIMER
 	_timer set_scan_deny_timer;

@@ -689,4 +689,4 @@ perl s/report = \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE &&\n[^\n]*\n\t
 # an entry is compared with the start of the scan list's life, not with the last report
 mutant regression 331 (scan-age.rules)
 file os_dep/linux/ioctl_cfg80211.c
-perl s/rtw_bss_heard_since\(pmlmepriv->scan_reported, pnetwork->last_scanned,\n\t+pmlmepriv->scan_reported_time\)/rtw_bss_heard_since(0, pnetwork->last_scanned,\n\t\t\t\t\t\t     pmlmepriv->scan_reported_time)/
+perl s/rtw_bss_heard_since\(pmlmepriv->scan_reported, pnetwork->last_scanned,/rtw_bss_heard_since(0, pnetwork->last_scanned,/
