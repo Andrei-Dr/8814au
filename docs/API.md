@@ -35,7 +35,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 
 | Op | Python | Safety | Privilege | Idempotent | Since | Summary |
 |:---|:---|:---|:---|:---|:---|:---|
-| `driver.identity` | `client().driver.identity` | read | none | yes | 1.0 | Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity. |
+| `driver.identity` | `client().driver.identity` | read | none | yes | 1.0 | Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs. |
 | `driver.doctor` | `client().driver.doctor` | read | none | yes | 1.0 | What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not. |
 | `ops.list` | `client().ops.list` | read | none | yes | 1.0 | Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not. |
 | `manifest.get` | `client().manifest.get` | read | none | yes | 1.0 | The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog). |
@@ -73,7 +73,9 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 
 ### driver.identity
 
-Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.
+Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.
+
+Per adapter the op reads the version of the firmware the chip runs as the module reports it in ethtool's driver information (`ethtool -i`, fw_version); this release's module reports it. The field is null when the module reports none: the chip runs none (the driver loads the firmware when the adapter's first interface is brought up and powers an idle adapter off), the loaded module was built before it reported the firmware, or no interface of the adapter answers ethtool (a monitor vif answers none).
 
 | | |
 |:---|:---|
@@ -380,7 +382,7 @@ Its `result`:
       "privilege": "none",
       "reason": null,
       "safety": "read",
-      "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity."
+      "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs."
     },
     {
       "available": true,

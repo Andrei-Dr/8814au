@@ -138,9 +138,9 @@ rtl8812au, in a KVM guest over USB 3 and on bare metal: [docs/comparison.md](doc
 ## What this fork changes
 
 Monitor mode and injection, the receive and transmit paths, station and access point behavior, scan reporting
-(every result carries the age the adapter heard that network at), counters and status, the radio's adaptivity
-(the EDCCA modes, switchable at runtime, and `rtw_phydm_hold` holding a subsystem of phydm's 2 s tuning), and
-builds across kernels (phydm's
+(every result carries the age the adapter heard that network at), counters and status (`ethtool -i` now names
+the firmware version the chip runs), the radio's adaptivity (the EDCCA modes, switchable at runtime, and
+`rtw_phydm_hold` holding a subsystem of phydm's 2 s tuning), and builds across kernels (phydm's
 logic-analyzer capture is compiled out of the default build and `lamode` says so): each change with its commit
 and its test, in [docs/changes.md](docs/changes.md). What it does not do yet:
 [docs/limitations.md](docs/limitations.md).

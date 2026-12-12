@@ -3,9 +3,11 @@
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 # driver.identity
 
-Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.
+Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.
 
 Parent skill: rtl8814au
+
+Per adapter the op reads the version of the firmware the chip runs as the module reports it in ethtool's driver information (`ethtool -i`, fw_version); this release's module reports it. The field is null when the module reports none: the chip runs none (the driver loads the firmware when the adapter's first interface is brought up and powers an idle adapter off), the loaded module was built before it reported the firmware, or no interface of the adapter answers ethtool (a monitor vif answers none).
 
 | | |
 |:---|:---|

@@ -45,8 +45,8 @@
       "version": "8d26d4ab7da6e544"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T07:50:25Z",
-      "version": "30862009dbe5fecc"
+      "updated_at": "2026-12-12T08:01:04Z",
+      "version": "854a9481e8f6bca2"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -93,11 +93,11 @@
       "version": "1a531cebf555ac06"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-12T06:47:50Z",
-      "version": "33c3e066ffbf278e"
+      "updated_at": "2026-12-12T08:01:04Z",
+      "version": "76d36f6d7376a6a0"
     },
     "references/op-events.md": {
-      "updated_at": "2026-12-12T08:51:28Z",
+      "updated_at": "2026-12-12T09:20:32Z",
       "version": "d121d72b5622c712"
     },
     "references/op-iface.add_monitor.md": {
@@ -169,8 +169,8 @@
       "version": "8d2212a82c0efac0"
     },
     "references/op-ops.list.md": {
-      "updated_at": "2026-12-12T07:27:22Z",
-      "version": "47f27d548a46fc7d"
+      "updated_at": "2026-12-12T08:01:04Z",
+      "version": "1bfce80528576e1b"
     },
     "references/op-params.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -213,8 +213,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-12T07:27:22Z",
-      "version": "8c0b3212453ce08d"
+      "updated_at": "2026-12-12T08:01:04Z",
+      "version": "5815fdf9144d6a8b"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T05:24:42Z",
@@ -361,7 +361,7 @@
       "version": "c3ade84f32c0d3b7"
     },
     "references/schema-EventWatch.md": {
-      "updated_at": "2026-12-12T08:49:30Z",
+      "updated_at": "2026-12-12T09:20:32Z",
       "version": "d727c510944b1319"
     },
     "references/schema-Exchange.md": {
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "1634b1df98a83c21"
+  "version": "9551c1d755e2c91d"
 }

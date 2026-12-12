@@ -32,7 +32,7 @@ Parent skill: rtl8814au
 - [op-ap.md](op-ap.md): The ops of the `ap` namespace: `ap.status`.
 - [op-counters.md](op-counters.md): The ops of the `counters` namespace: `counters.read`.
 - [op-driver.doctor.md](op-driver.doctor.md): What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.
-- [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.
+- [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.
 - [op-events.md](op-events.md): The ops of the `events` namespace: `events.watch`.
 - [op-iface.add_monitor.md](op-iface.add_monitor.md): Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other.
 - [op-iface.del.md](op-iface.del.md): Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false.
