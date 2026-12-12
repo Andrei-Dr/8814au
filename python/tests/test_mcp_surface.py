@@ -31,8 +31,8 @@ CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601a
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '2c54dd6946ed2f6d852bf29c2edee54e6f0e97e47657a85b310092df5271489b'
-OPENAI_SHA256 = '6453df9aaaf89091a085a8dc5151b4054d35fb39e0b4ba9624683d967e8e212a'
+ANTHROPIC_SHA256 = '72520ae739248aa4f05007fd54c4b3b06aa0cd9129175f9150003df85931e4aa'
+OPENAI_SHA256 = '8853e62c71c0c99f0a9224b668adb43c2d7d953d776c171ea03066c9c957e9fc'
 
 
 class Stub(object):
