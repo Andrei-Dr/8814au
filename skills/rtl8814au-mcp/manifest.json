@@ -37,8 +37,8 @@
       "version": "179810dc8241c883"
     },
     "references/index.md": {
-      "updated_at": "2026-12-12T01:28:05Z",
-      "version": "ea5de4679998cc80"
+      "updated_at": "2026-12-12T01:34:47Z",
+      "version": "73e990486c4aee01"
     },
     "references/limits.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -56,13 +56,17 @@
       "updated_at": "2026-12-11T05:04:02Z",
       "version": "b41302ea34aee1da"
     },
+    "references/op-ap.md": {
+      "updated_at": "2026-12-12T01:34:47Z",
+      "version": "6f70399f71d22c23"
+    },
     "references/op-counters.md": {
       "updated_at": "2026-12-11T05:04:02Z",
       "version": "1f6506791b40fced"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-12T01:28:38Z",
-      "version": "f7edc240d833cd02"
+      "updated_at": "2026-12-12T01:34:47Z",
+      "version": "afb624cd816ba197"
     },
     "references/op-driver.identity.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -121,8 +125,8 @@
       "version": "8d2212a82c0efac0"
     },
     "references/op-ops.md": {
-      "updated_at": "2026-12-12T01:28:38Z",
-      "version": "0708c86ec5300668"
+      "updated_at": "2026-12-12T01:34:47Z",
+      "version": "e558d439c7606896"
     },
     "references/op-params.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -149,8 +153,8 @@
       "version": "9b72526b5814ed31"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-12T01:28:05Z",
-      "version": "aa8ee90b5fe03fb5"
+      "updated_at": "2026-12-12T01:34:47Z",
+      "version": "55cd14ef30292ba6"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -179,6 +183,14 @@
     "references/schema-Alpha2.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "a5e6dd35ee698124"
+    },
+    "references/schema-ApClient.md": {
+      "updated_at": "2026-12-12T01:34:47Z",
+      "version": "2e1476d91555e2ce"
+    },
+    "references/schema-ApStatus.md": {
+      "updated_at": "2026-12-12T01:34:47Z",
+      "version": "8801e7e76e59f3b7"
     },
     "references/schema-ApiVersions.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -402,5 +414,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "31f536bbbb3a49f7"
+  "version": "3261fe1cdd2a0bfc"
 }

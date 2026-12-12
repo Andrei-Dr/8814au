@@ -56,6 +56,10 @@ Its `result`:
       "may_run": true,
       "reason": null
     },
+    "ap.status": {
+      "may_run": true,
+      "reason": null
+    },
     "counters.read": {
       "may_run": true,
       "reason": null

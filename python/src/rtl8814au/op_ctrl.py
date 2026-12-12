@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""The ops that drive wpa_supplicant and hostapd over their control interface: sta.status.
+"""The ops that drive wpa_supplicant and hostapd over their control interface: sta.status, ap.status.
 
 The SDK never does what the daemons do (no key handling, no EAPOL in Python), never starts or configures them and
 never saves their configuration: it sends control commands (rtl8814au._wpactrl) to the daemon already running on
 an interface of this driver, whose socket is CTRL_DIR/IFNAME.
 """
 import os
+import re
 import time
 
 from .errors import Rtl8814auError
@@ -93,15 +94,19 @@ def connect(ctx, ifname, ctrl_dir, hint):
     return ctx.transport.ctrl_open(os.path.join(ctrl_dir, ifname), hint)
 
 
+def daemon_error(conn, message, request, reply, hint=None, code='kernel'):
+    """An answer of the daemon the op cannot use: CODE, naming the request and the start of the reply."""
+    return Rtl8814auError(code, message, hint=hint, transport={'kind': 'wpa_ctrl', 'socket': conn.path,
+                                                               'request': request, 'reply': reply.strip()[:80]})
+
+
 def station(ctx, conn, ifname):
     """StaStatus of IFNAME from wpa_supplicant's STATUS."""
     reply = conn.request('STATUS', left(ctx))
     st = fields(reply)
     if 'wpa_state' not in st:
-        raise Rtl8814auError('kernel', 'wpa_supplicant answered STATUS without a wpa_state',
-                             hint='check that ctrl_dir names a wpa_supplicant control directory, not hostapd\'s',
-                             transport={'kind': 'wpa_ctrl', 'socket': conn.path, 'request': 'STATUS',
-                                        'reply': reply.strip()[:80]})
+        raise daemon_error(conn, 'wpa_supplicant answered STATUS without a wpa_state', 'STATUS', reply,
+                           hint='check that ctrl_dir names a wpa_supplicant control directory, not hostapd\'s')
     return {'ifname': ifname, 'wpa_state': st['wpa_state'], 'bssid': st.get('bssid'),
             'ssid': ssid_text(st['ssid']) if 'ssid' in st else None, 'freq': _int(st.get('freq')),
             'network_id': _int(st.get('id')), 'ours': st.get('id_str') == ID_STR,
@@ -114,5 +119,58 @@ def sta_status(ctx, ifname, ctrl_dir=SUPPLICANT_DIR):
     conn = connect(ctx, ifname, ctrl_dir, supplicant_hint(ifname, ctrl_dir))
     try:
         return station(ctx, conn, ifname)
+    finally:
+        conn.close()
+
+
+HOSTAPD_DIR = '/run/hostapd'
+# more stations than an AP can hold (an AID is at most 2007): a station list this long is a daemon that loops
+MAX_CLIENTS = 2008
+
+
+def hostapd_hint(ifname, ctrl_dir):
+    return ('hostapd is not running on %s with its control interface in %s; the SDK does not start it: start it '
+            'with ctrl_interface=%s in its configuration (for one: hostapd -B CONF, with interface=%s), or name the '
+            'directory it uses (ctrl_dir)' % (ifname, ctrl_dir, ctrl_dir, ifname))
+
+
+def _client(text):
+    """One client of STA-FIRST / STA-NEXT: its MAC on the first line, then key=value lines."""
+    lines = text.splitlines()
+    st = fields('\n'.join(lines[1:]))
+    return {'mac': lines[0].strip().lower(), 'flags': re.findall(r'\[([A-Z0-9_]+)\]', st.get('flags', '')),
+            'aid': _int(st.get('aid')), 'signal_dbm': _int(st.get('signal')),
+            'inactive_ms': _int(st.get('inactive_msec')), 'connected_s': _int(st.get('connected_time'))}
+
+
+def _last(reply):
+    """True when REPLY ends the station list (hostapd_cli stops on an empty reply or FAIL)."""
+    return not reply.strip() or reply.startswith('FAIL') or not re.match(r'[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$',
+                                                                         reply.splitlines()[0].strip())
+
+
+@op('ap.status')
+def ap_status(ctx, ifname, ctrl_dir=HOSTAPD_DIR):
+    conn = connect(ctx, ifname, ctrl_dir, hostapd_hint(ifname, ctrl_dir))
+    try:
+        reply = conn.request('STATUS', left(ctx))
+        st = fields(reply)
+        if 'state' not in st:
+            raise daemon_error(conn, 'hostapd answered STATUS without a state', 'STATUS', reply,
+                               hint='check that ctrl_dir names a hostapd control directory, not wpa_supplicant\'s')
+        clients, request = [], 'STA-FIRST'
+        while True:
+            reply = conn.request(request, left(ctx))
+            if _last(reply):
+                break
+            c = _client(reply)
+            if c['mac'] in set(x['mac'] for x in clients) or len(clients) >= MAX_CLIENTS:
+                raise daemon_error(conn, 'hostapd listed station %s twice (or over %d stations): the list was '
+                                   'cut' % (c['mac'], MAX_CLIENTS), request, reply)
+            clients.append(c)
+            request = 'STA-NEXT ' + c['mac']
+        return {'ifname': ifname, 'state': st['state'], 'ssid': ssid_text(st['ssid[0]']) if 'ssid[0]' in st else None,
+                'bssid': st.get('bssid[0]'), 'freq': _int(st.get('freq')), 'channel': _int(st.get('channel')),
+                'clients': clients}
     finally:
         conn.close()

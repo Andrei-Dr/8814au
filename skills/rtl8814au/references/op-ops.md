@@ -166,6 +166,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one."
+    },
+    {
+      "available": true,
+      "name": "ap.status",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time."
     }
   ]
 }

@@ -28,6 +28,7 @@ Parent skill: rtl8814au
 
 - [op-adapter.capabilities.md](op-adapter.capabilities.md): What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.
 - [op-adapter.list.md](op-adapter.list.md): The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.
+- [op-ap.md](op-ap.md): The ops of the `ap` namespace: `ap.status`.
 - [op-counters.md](op-counters.md): The ops of the `counters` namespace: `counters.read`.
 - [op-driver.doctor.md](op-driver.doctor.md): What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.
 - [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.
@@ -58,6 +59,8 @@ Parent skill: rtl8814au
 - [schema-AdapterList.md](schema-AdapterList.md): The `AdapterList` schema of the catalog.
 - [schema-AdapterRef.md](schema-AdapterRef.md): A wiphy name (phy0) or the name of any interface on the adapter.
 - [schema-Alpha2.md](schema-Alpha2.md): An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain.
+- [schema-ApClient.md](schema-ApClient.md): One associated client as hostapd lists it (STA-FIRST, STA-NEXT); null where the daemon reports nothing
+- [schema-ApStatus.md](schema-ApStatus.md): An access point as hostapd reports it (STATUS, its first BSS) with its associated clients; null where the daemon reports nothing
 - [schema-ApiVersions.md](schema-ApiVersions.md): The `ApiVersions` schema of the catalog.
 - [schema-Capabilities.md](schema-Capabilities.md): The `Capabilities` schema of the catalog.
 - [schema-CaptureEngine.md](schema-CaptureEngine.md): Which capture code is installed and which ran: c_extension present, absent, or present-but-disabled (RTL8814AU_FORCE_PY=1); parser, harvest and writer say c or python. The pure-Python path gives the same results; only the cost differs.

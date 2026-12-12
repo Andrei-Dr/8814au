@@ -59,6 +59,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `reg.set` | `client().reg.set` | persistent | CAP_NET_ADMIN | yes | 1.0 | Tell the kernel the country to use, as iw reg set ALPHA2 (00 = world): a user regulatory hint, system-wide, for every wireless adapter of the machine. The kernel applies a hint asynchronously and may drop it (a code its regulatory database lacks, a hint that comes while an earlier one is not yet applied); the op sends it, waits for the global domain to change and for each adapter that reports its channel plan to take the country, then reads the domain back with the adapters' channels. The result says what the kernel has in force, not what was asked. |
 | `params.set` | `client().params.set` | reversible | root | yes | 1.0 | Write a module parameter the driver reads after load (params.read shows it as live: true) through /sys/module/MODULE/parameters, and read it back. A parameter read only at load, or read-only, is refused with nothing written (wrong_state: the module is loaded); its hint says how to set it at load. In force until the module is reloaded. |
 | `sta.status` | `Interface.sta.status` | read | none | yes | 1.0 | The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one. |
+| `ap.status` | `Interface.ap.status` | read | none | yes | 1.0 | The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time. |
 
 ### driver.identity
 
@@ -178,6 +179,10 @@ Its `result`:
       "reason": null
     },
     "adapter.list": {
+      "may_run": true,
+      "reason": null
+    },
+    "ap.status": {
       "may_run": true,
       "reason": null
     },
@@ -436,6 +441,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one."
+    },
+    {
+      "available": true,
+      "name": "ap.status",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time."
     }
   ]
 }
@@ -2901,6 +2914,85 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### ap.status
+
+The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time.
+
+The SDK drives the hostapd already running on the interface and never starts or configures it: with no daemon on the control socket CTRL_DIR/IFNAME the op answers unavailable (nothing sent) with a hint naming how to start it. The clients come from STA-FIRST and STA-NEXT, as hostapd_cli all_sta lists them; a list that names a station twice is cut with a kernel error rather than read forever. A socket this process may not use is permission, a daemon that does not answer is timeout.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.0 |
+| Conformance case | `ap_status` |
+| Python | `Interface(ifname).ap.status(*, ctrl_dir='/run/hostapd', timeout_ms=None)` |
+| Python, client | `client().ap.status(ifname, *, ctrl_dir='/run/hostapd', timeout_ms=None)` |
+| Tool | `rtl8814au_ap_status`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Transport | wpa_ctrl `{"paths": ["CTRL_DIR/IFNAME"], "requests": ["STATUS", "STA-FIRST", "STA-NEXT"]}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `ctrl_dir` | no | `{"$ref": "#/components/schemas/CtrlDir", "default": "/run/hostapd"}` | - |
+
+Result `ap`: [ApStatus](#apstatus)
+
+Example: an access point with two clients
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wpa_ctrl (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `ap.status`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au ap.status --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "bssid": "02:00:00:00:00:01",
+  "channel": 6,
+  "clients": [
+    {
+      "aid": 1,
+      "connected_s": 42,
+      "flags": [
+        "AUTH",
+        "ASSOC",
+        "AUTHORIZED",
+        "WMM",
+        "HT"
+      ],
+      "inactive_ms": 300,
+      "mac": "02:00:00:00:00:10",
+      "signal_dbm": -41
+    },
+    {
+      "aid": 2,
+      "connected_s": 42,
+      "flags": [
+        "AUTH",
+        "ASSOC"
+      ],
+      "inactive_ms": 300,
+      "mac": "02:00:00:00:00:11",
+      "signal_dbm": -67
+    }
+  ],
+  "freq": 2437,
+  "ifname": "wlan0",
+  "ssid": "example-ap",
+  "state": "ENABLED"
+}
+```
+
 ## Schemas
 
 ### AdapterIdentity
@@ -3036,6 +3128,121 @@ Refused, nothing sent; the error envelope (abridged):
   "pattern": "^([A-Z]{2}|00)$",
   "type": "string",
   "x-policy": "the SDK takes a country in capitals, the regulatory database's own form (the kernel's check also lets lowercase letters through)"
+}
+```
+
+### ApClient
+
+```json
+{
+  "additionalProperties": false,
+  "description": "One associated client as hostapd lists it (STA-FIRST, STA-NEXT); null where the daemon reports nothing",
+  "properties": {
+    "aid": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "connected_s": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "flags": {
+      "description": "hostapd's station flags, as it names them: AUTH, ASSOC, AUTHORIZED, WMM, HT, VHT, MFP, ...",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "inactive_ms": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "mac": {
+      "type": "string"
+    },
+    "signal_dbm": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "mac",
+    "flags",
+    "aid",
+    "signal_dbm",
+    "inactive_ms",
+    "connected_s"
+  ],
+  "type": "object"
+}
+```
+
+### ApStatus
+
+```json
+{
+  "additionalProperties": false,
+  "description": "An access point as hostapd reports it (STATUS, its first BSS) with its associated clients; null where the daemon reports nothing",
+  "properties": {
+    "bssid": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "channel": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "clients": {
+      "items": {
+        "$ref": "#/components/schemas/ApClient"
+      },
+      "type": "array"
+    },
+    "freq": {
+      "description": "MHz",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "ifname": {
+      "$ref": "#/components/schemas/Ifname"
+    },
+    "ssid": {
+      "description": "the SSID's bytes as UTF-8 text",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "state": {
+      "description": "hostapd's interface state: ENABLED (running), DISABLED, COUNTRY_UPDATE, ACS, HT_SCAN, DFS, UNINITIALIZED, ...",
+      "pattern": "^[A-Z0-9_]+$",
+      "type": "string"
+    }
+  },
+  "required": [
+    "ifname",
+    "state",
+    "ssid",
+    "bssid",
+    "freq",
+    "channel",
+    "clients"
+  ],
+  "type": "object"
 }
 ```
 

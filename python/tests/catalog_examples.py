@@ -241,6 +241,7 @@ def recipes():
          'wrong_state'),
         ('sta.status', 'a station connected to a network', associated(lone()), {'ifname': IF}, (), OK),
         ('sta.status', 'no wpa_supplicant on the interface', no_daemons(lone()), {'ifname': IF}, (), 'unavailable'),
+        ('ap.status', 'an access point with two clients', lone(), {'ifname': IF}, (), OK),
     ]
     if ch['disabled'] is not None:
         at = [r[1] for r in out].index('a width wider than the band offers') + 1
