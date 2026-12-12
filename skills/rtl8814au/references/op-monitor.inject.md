@@ -7,6 +7,8 @@ Send frames out of a monitor interface: every one behind a radiotap header carry
 
 Parent skill: rtl8814au
 
+An injected frame goes out through the same channel access (CSMA/CA) as every other frame, so an injected ACK lands whenever the medium allows, never at SIFS: fine for a tool that runs its own handshake, useless as an acknowledgment to a live AP.
+
 | | |
 |:---|:---|
 | Safety | transmit |

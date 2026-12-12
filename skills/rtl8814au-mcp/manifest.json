@@ -9,8 +9,8 @@
       "version": "14958effb754beea"
     },
     "references/capturing-frames.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "27bf2e7fb7d76711"
+      "updated_at": "2026-12-12T02:50:55Z",
+      "version": "842abcb826913862"
     },
     "references/discovery.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -121,8 +121,8 @@
       "version": "9ffcbdf6dc6c655b"
     },
     "references/op-monitor.inject.md": {
-      "updated_at": "2026-12-12T01:57:39Z",
-      "version": "65cbe65af97d1b9e"
+      "updated_at": "2026-12-12T02:50:55Z",
+      "version": "5d9461f1b4c4496a"
     },
     "references/op-monitor.profile.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -418,5 +418,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "faaa5eeed7399116"
+  "version": "b31306948377be58"
 }

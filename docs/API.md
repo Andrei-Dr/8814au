@@ -1155,6 +1155,8 @@ Refused, nothing sent; the error envelope (abridged):
 
 Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted.
 
+An injected frame goes out through the same channel access (CSMA/CA) as every other frame, so an injected ACK lands whenever the medium allows, never at SIFS: fine for a tool that runs its own handshake, useless as an acknowledgment to a live AP.
+
 | | |
 |:---|:---|
 | Safety | transmit |

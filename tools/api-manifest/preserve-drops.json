@@ -703,6 +703,9 @@
    ]
   ]
  },
+ "the sdk does not inject in v1": {
+  "dropped": "monitor.inject is in this build and is a transmit op: examples-radio.md replays frames with it, safety.md names its class"
+ },
  "the sdk has one radiotap rule, in python, run once per header layout (the first 8 bytes of the header name it) and remembered; a frame then costs a lookup and one unpack, and a field is decoded only when it is read": {
   "restated": [
    [
