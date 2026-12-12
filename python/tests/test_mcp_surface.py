@@ -376,6 +376,7 @@ INTENTS = {
     'reg.set': 'change the regulatory country to DE',
     'params.set': 'write a new value to a module parameter at runtime',
     'sta.status': 'is the station associated to a wifi network, what does wpa_supplicant say',
+    'ap.status': 'which clients are associated to the access point hostapd runs',
 }
 
 

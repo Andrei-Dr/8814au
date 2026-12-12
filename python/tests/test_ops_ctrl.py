@@ -104,3 +104,52 @@ def test_a_relative_ctrl_dir_is_refused():
     env, t = run('sta.status', {'ifname': 'wlan0', 'ctrl_dir': 'run/wpa'})
     assert env['error']['code'] == 'invalid_argument'
     assert t.ctrl_sent == []
+
+
+# ap.status
+
+def test_ap_status_names_the_bss_and_every_client_with_its_flags():
+    env, t = run('ap.status', {'ifname': 'wlan0'})
+    r = valid(env)
+    assert r == {'ifname': 'wlan0', 'state': 'ENABLED', 'ssid': 'example-ap', 'bssid': '02:00:00:00:00:01',
+                 'freq': 2437, 'channel': 6,
+                 'clients': [{'mac': '02:00:00:00:00:10', 'flags': ['AUTH', 'ASSOC', 'AUTHORIZED', 'WMM', 'HT'],
+                              'aid': 1, 'signal_dbm': -41, 'inactive_ms': 300, 'connected_s': 42},
+                             {'mac': '02:00:00:00:00:11', 'flags': ['AUTH', 'ASSOC'], 'aid': 2, 'signal_dbm': -67,
+                              'inactive_ms': 300, 'connected_s': 42}]}
+    assert t.ctrl_sent == ['STATUS', 'STA-FIRST', 'STA-NEXT 02:00:00:00:00:10', 'STA-NEXT 02:00:00:00:00:11']
+    assert ('wpa_ctrl', wpamodel.HOSTAPD_SOCKET) in t.calls
+
+
+def test_an_ap_without_clients_lists_none():
+    w = fake.world()
+    w['daemons'][wpamodel.HOSTAPD_SOCKET] = wpamodel.Hostapd(stations=[])
+    r = valid(run('ap.status', {'ifname': 'wlan0'}, w)[0])
+    assert r['clients'] == []
+
+
+def test_no_hostapd_is_unavailable_with_a_hint_to_start_it():
+    w = fake.world()
+    del w['daemons'][wpamodel.HOSTAPD_SOCKET]
+    env, t = run('ap.status', {'ifname': 'wlan0'}, w)
+    assert env['error']['code'] == 'unavailable', env
+    assert 'hostapd' in env['error']['hint'] and '/run/hostapd' in env['error']['hint']
+    assert t.ctrl_sent == []
+
+
+def test_a_wpa_supplicant_socket_named_as_hostapd_is_a_kernel_error_naming_the_reply():
+    w = fake.world()
+    w['daemons'][wpamodel.HOSTAPD_SOCKET] = w['daemons'][wpamodel.SUPPLICANT_SOCKET]
+    env, _ = run('ap.status', {'ifname': 'wlan0'}, w)
+    assert env['error']['code'] == 'kernel'
+    assert env['error']['transport']['request'] == 'STATUS'
+
+
+def test_a_station_list_that_repeats_ends_with_an_error_instead_of_looping():
+    w = fake.world()
+    h = wpamodel.Hostapd()
+    h.stations = [h.stations[0], h.stations[0]]
+    w['daemons'][wpamodel.HOSTAPD_SOCKET] = h
+    env, _ = run('ap.status', {'ifname': 'wlan0'}, w)
+    assert env['error']['code'] == 'kernel', env
+    assert 'twice' in env['error']['message']
