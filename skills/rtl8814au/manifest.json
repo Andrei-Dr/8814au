@@ -169,8 +169,8 @@
       "version": "3d494a7b13ecb736"
     },
     "references/op-sta.connect.md": {
-      "updated_at": "2026-12-12T01:55:56Z",
-      "version": "b21837d5239be0b1"
+      "updated_at": "2026-12-12T04:26:13Z",
+      "version": "75b729d23814e26d"
     },
     "references/op-sta.disconnect.md": {
       "updated_at": "2026-12-12T01:43:35Z",
@@ -454,5 +454,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "e52bcf9602ef8c60"
+  "version": "bd0a668b63352641"
 }

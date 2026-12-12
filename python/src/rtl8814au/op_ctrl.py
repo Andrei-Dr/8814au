@@ -285,6 +285,19 @@ def _remove(ctx, conn, nid):
         return False
 
 
+def _restore(ctx, conn, ids):
+    """ENABLE_NETWORK each of IDS even past the op's deadline, best effort: (restored, failed), failed holding
+    those the daemon answered FAIL or did not answer."""
+    restored, failed = [], []
+    for k in ids:
+        try:
+            _send(ctx, conn, 'ENABLE_NETWORK %d' % k, grace=True)
+            restored.append(k)
+        except Rtl8814auError:
+            failed.append(k)
+    return restored, failed
+
+
 @op('sta.connect')
 def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=None, ctrl_dir=SUPPLICANT_DIR):
     _check_args(ssid, security, passphrase)
@@ -306,13 +319,14 @@ def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=N
         old = [nid for nid, _, ours in nets if ours]
         if not ctx.dry_run:
             conn.attach(left(ctx))
-        nid = None
+        nid, selected = None, False
         try:
             nid = _send(ctx, conn, 'ADD_NETWORK')
             tag = '<new>' if nid is None else str(nid)
             for command, shown in _network(security, ssid, passphrase, bssid, freq):
                 _send(ctx, conn, 'SET_NETWORK %s %s' % (tag, command),
                       None if shown is None else 'SET_NETWORK %s %s' % (tag, shown))
+            selected = not ctx.dry_run  # from here on, a failure leaves the daemon's other networks disabled
             _send(ctx, conn, 'SELECT_NETWORK %s' % tag)
             if ctx.dry_run:
                 for k in old:
@@ -322,10 +336,18 @@ def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=N
             if kind != 'connected':
                 raise _failure(conn, kind, ev, 'SELECT_NETWORK %d' % nid)
         except BaseException as e:  # a bug or an interrupt too: never leave the network behind
+            report = {}
             if nid is not None:
-                removed = _remove(ctx, conn, nid)
-                if isinstance(e, Rtl8814auError):
-                    e.transport = dict(e.transport or {'kind': 'wpa_ctrl', 'socket': conn.path}, removed=removed)
+                report['removed'] = _remove(ctx, conn, nid)
+            if selected:
+                # all or nothing: the daemon's networks enabled as the op found them (ENABLE_NETWORK of one that
+                # SELECT_NETWORK never disabled is harmless)
+                restored, failed = _restore(ctx, conn, prev['enabled_networks'])
+                report['restored'] = restored
+                if failed:
+                    report['restore_failed'] = failed
+            if report and isinstance(e, Rtl8814auError):
+                e.transport = dict(e.transport or {'kind': 'wpa_ctrl', 'socket': conn.path}, **report)
             raise
         for k in old:
             if k != nid:
