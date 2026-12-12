@@ -123,6 +123,21 @@ class Runner(unittest.TestCase):
         self.assertIn('CAP_NET_ADMIN', lines[2]['detail'])
         self.assertIn('KeyError', lines[3]['detail'])
 
+    def test_a_passing_case_reports_the_text_it_returns_as_its_detail(self):
+        rc, lines, _ = self.run_main(['--json', '--srcversion', SRCV], [module(
+            'events.watch', said=lambda ctx: 'x', silent=lambda ctx: None, other=lambda ctx: 7)])
+        self.assertEqual(rc, 0)
+        self.assertEqual([(x['case'], x['verdict'], x['detail']) for x in lines],
+                         [('said', 'pass', 'x'), ('silent', 'pass', ''), ('other', 'pass', '')])
+
+    def test_a_passing_cases_detail_is_printed_on_its_line(self):
+        out = io.StringIO()
+        rc = runner.main(['--srcversion', SRCV], call=lambda op, args, **kw: {'ok': True}, root=self.root,
+                         modules=[module('events.watch', said=lambda ctx: 'retune: 0 events ()')], stdout=out,
+                         stderr=io.StringIO(), ops=None)
+        self.assertEqual(rc, 0)
+        self.assertIn('PASS  events.watch said - retune: 0 events ()', out.getvalue())
+
     def test_not_applicable_is_its_own_verdict_and_does_not_fail_the_run(self):
         def na(ctx):
             raise NotApplicable('runs without CAP_NET_ADMIN only')
