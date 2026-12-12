@@ -96,6 +96,11 @@ class Transport(object):
         """(names, values) of ethtool -S, in order."""
         raise NotImplementedError
 
+    def ethtool_drvinfo(self, ifname):
+        """ethtool -i: {'driver', 'version', 'fw_version', 'bus_info'}, each a text, '' where the driver gives
+        none."""
+        raise NotImplementedError
+
     # packet socket
     def sample(self, ifname, max_frames, timeout_ms, payload=False):
         """Up to MAX_FRAMES frames heard on monitor IFNAME within TIMEOUT_MS, read from a packet socket's ring by

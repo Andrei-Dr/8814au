@@ -35,7 +35,8 @@ def test_off_linux_the_sockets_are_an_error_not_an_exception():
     t = LinuxTransport()
     for f, args in ((t.nl80211, ('NL80211_CMD_GET_PROTOCOL_FEATURES',)), (t.link, ('lo',)),
                     (t.set_link, (1, True)), (t.set_address, (1, '02:00:00:00:00:01')),
-                    (t.scan_events, (1,)), (t.ethtool_stats, ('lo',))):
+                    (t.scan_events, (1,)), (t.ethtool_stats, ('lo',)),
+                    (t.ethtool_drvinfo, ('lo',))):
         with pytest.raises(TransportError) as e:
             f(*args)
         assert e.value.errno == errno.EOPNOTSUPP and 'Linux' in e.value.message
@@ -73,6 +74,44 @@ def test_ethtool_stats_of_an_interface_without_them(linux):
     with pytest.raises(TransportError) as e:
         linux.ethtool_stats('no-such-if0')
     assert e.value.errno == errno.ENODEV
+
+
+def test_ethtool_drvinfo_of_an_interface_that_is_gone(linux):
+    with pytest.raises(TransportError) as e:
+        linux.ethtool_drvinfo('no-such-if0')
+    assert e.value.errno == errno.ENODEV
+
+
+def test_ethtool_drvinfo_of_this_host_is_texts(linux):
+    # whichever interface of this host has driver information (loopback has none on most kernels)
+    seen = 0
+    for ifname in os.listdir('/sys/class/net'):
+        try:
+            info = linux.ethtool_drvinfo(ifname)
+        except TransportError as e:
+            assert e.errno in (errno.EOPNOTSUPP, errno.ENODEV), e
+            continue
+        seen += 1
+        assert sorted(info) == ['bus_info', 'driver', 'fw_version', 'version']
+        assert all(isinstance(v, str) and '\0' not in v for v in info.values()) and info['driver']
+    if not seen:
+        pytest.skip('no interface of this host has ethtool driver information')
+
+
+def test_drvinfo_texts_end_at_their_first_nul():
+    from rtl8814au import _ethtool
+
+    def field(text, size):
+        return text.encode() + b'\0' * (size - len(text))
+    raw = (b'\x03\0\0\0' + field('rtl8814au', 32) + field('v5.8.5.1', 32) + field('33.1', 32)
+           + field('2-1:1.0', 32) + field('rom', 32) + b'\0' * 12 + b'\x01\0\0\0' * 5)
+    assert len(raw) == _ethtool.DRVINFO_SIZE == 196
+    assert _ethtool.parse_drvinfo(raw) == {'driver': 'rtl8814au', 'version': 'v5.8.5.1', 'fw_version': '33.1',
+                                           'bus_info': '2-1:1.0'}
+    # a field the driver left empty is '', a full one has no terminator, and what follows a NUL is not text
+    raw = (b'\x03\0\0\0' + b'd' * 32 + field('', 32) + b'33.1\0junk' + b'\0' * 23 + field('', 32)
+           + field('', 32) + b'\0' * 32)
+    assert _ethtool.parse_drvinfo(raw) == {'driver': 'd' * 32, 'version': '', 'fw_version': '33.1', 'bus_info': ''}
 
 
 def test_codec_finish_is_decode():

@@ -892,6 +892,15 @@ class FakeTransport(Transport):
                        int(any(i['fcsfail'] for i in on if i.get('vif')))]
         return names, values
 
+    def ethtool_drvinfo(self, ifname):
+        """The driver information of the recorded module, which reports no firmware (fw_version ''); a test
+        models a driver that does with the world's 'drvinfo' (owed: ethtool_drvinfo)."""
+        self._ethtool_reachable(ifname)
+        self.model('ethtool_drvinfo')
+        out = {'driver': 'rtl8814au', 'version': 'v5.8.5.1_35583.20191029', 'fw_version': '', 'bus_info': '2-1:1.0'}
+        out.update(self.w.get('drvinfo', {}))
+        return out
+
     # the daemons' control interface: the SDK's own client over a modeled daemon (wpa_ctrl)
     def ctrl_open(self, path, missing_hint):
         self.calls.append(('wpa_ctrl', path))

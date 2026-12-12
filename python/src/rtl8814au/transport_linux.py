@@ -193,6 +193,12 @@ class LinuxTransport(Transport):
         from . import _ethtool
         return _ethtool.stats(ifname)
 
+    def ethtool_drvinfo(self, ifname):
+        if not LINUX:
+            raise _not_linux('ethtool')
+        from . import _ethtool
+        return _ethtool.drvinfo(ifname)
+
     # the packet socket: the capture engine opens and owns it for reading (off Linux it raises CaptureError
     # unavailable itself); sending opens its own, used only while one call runs. That one send socket serves
     # both transmit paths (the plain send and, on a kernel with a TX ring, the mapped ring) and asks for the
