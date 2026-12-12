@@ -97,8 +97,8 @@
       "version": "33c3e066ffbf278e"
     },
     "references/op-events.md": {
-      "updated_at": "2026-12-12T08:49:30Z",
-      "version": "8784cba8db44b985"
+      "updated_at": "2026-12-12T08:51:28Z",
+      "version": "d121d72b5622c712"
     },
     "references/op-iface.add_monitor.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "265f563324a3e349"
+  "version": "1634b1df98a83c21"
 }
