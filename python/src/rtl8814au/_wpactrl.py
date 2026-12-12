@@ -13,7 +13,6 @@ redacted text.
 """
 import errno as _errno
 import os
-import shutil
 import socket
 import tempfile
 import time
@@ -23,6 +22,8 @@ from .errors import Rtl8814auError
 BUFSIZE = 65536
 # how long close() waits for the daemon's answer to DETACH
 DETACH_WAIT_S = 0.2
+# the client's own socket, in its private directory
+LOCAL_NAME = 'c'
 
 
 class Conn(object):
@@ -38,7 +39,7 @@ class Conn(object):
         self.local_dir = tempfile.mkdtemp(prefix='rtl8814au-ctrl-', dir='/tmp')
         try:
             self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
-            self.sock.bind(os.path.join(self.local_dir, 'c'))
+            self.sock.bind(os.path.join(self.local_dir, LOCAL_NAME))
             self.sock.connect(path)
         except OSError as e:
             self.close()
@@ -147,5 +148,9 @@ class Conn(object):
             self.sock.close()
             self.sock = None
         if self.local_dir is not None:
-            shutil.rmtree(self.local_dir, ignore_errors=True)
+            for path in (os.path.join(self.local_dir, LOCAL_NAME), self.local_dir):
+                try:
+                    (os.rmdir if path == self.local_dir else os.unlink)(path)
+                except OSError:
+                    pass
             self.local_dir = None
