@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
+"""sta.connect: a network added to wpa_supplicant, selected, and its outcome read from the daemon's events; the
+passphrase (x-secret) never echoed on any surface; a failed attempt leaves no network behind."""
+import io
+import json
+import types
+
+import fake
+import wpamodel
+from rtl8814au import _schema, cli, export, meta, ops
+from rtl8814au.conformance.check import Ctx, Fail
+from rtl8814au.manifest import load
+from wpadaemon import Daemon
+
+M = load()
+PASS = wpamodel.PASSPHRASE
+WRONG = 'zq7 wrong made-up pass'
+OP = 'sta.connect'
+
+
+def run(args, w=None, allow=('disruptive',), **kw):
+    w = w if w is not None else fake.world()
+    t = fake.FakeTransport(w)
+    env = ops.Caller(M, ops.REGISTRY, t).call(OP, dict(args), allow=list(allow), **kw)
+    return env, t, w['daemons'].get(wpamodel.SUPPLICANT_SOCKET)
+
+
+def psk(ssid=wpamodel.NETWORK, passphrase=PASS, **kw):
+    return dict({'ifname': 'wlan0', 'ssid': ssid, 'security': 'wpa2-psk', 'passphrase': passphrase}, **kw)
+
+
+def secretless(env, *secrets):
+    text = json.dumps(env)
+    for s in (PASS, WRONG) + secrets:
+        assert s not in text, (s, text)
+
+
+def test_a_wpa2_network_is_added_marked_selected_and_connected():
+    env, t, d = run(psk())
+    assert env['ok'] is True, env
+    r = env['result']
+    assert _schema.validate(r, M.methods[OP]['result']['schema'], M.schemas) == []
+    assert (r['wpa_state'], r['ssid'], r['bssid'], r['ours'], r['key_mgmt']) == (
+        'COMPLETED', wpamodel.NETWORK, '02:00:00:00:00:a1', True, 'WPA2-PSK')
+    assert env['changed'] is True
+    assert env['previous'] == {'wpa_state': 'DISCONNECTED', 'ssid': None, 'bssid': None, 'network_id': None,
+                               'ours': False}
+    hexssid = wpamodel.NETWORK.encode().hex()
+    writes = [c for c in t.ctrl_sent if c.split(' ')[0] in ('ADD_NETWORK', 'SET_NETWORK', 'SELECT_NETWORK',
+                                                             'REMOVE_NETWORK')]
+    assert writes == ['ADD_NETWORK', 'SET_NETWORK 0 ssid %s' % hexssid, 'SET_NETWORK 0 key_mgmt WPA-PSK',
+                      'SET_NETWORK 0 psk "%s"' % PASS, 'SET_NETWORK 0 ieee80211w 1',
+                      'SET_NETWORK 0 id_str "rtl8814au"', 'SELECT_NETWORK 0']
+    assert t.ctrl_sent.index('ATTACH') < t.ctrl_sent.index('SELECT_NETWORK 0')
+    assert 'SAVE_CONFIG' not in t.ctrl_sent
+    secretless(env)
+
+
+def test_sae_sets_its_password_and_requires_management_frame_protection():
+    env, t, _ = run(psk(ssid='example-sae', security='sae'))
+    assert env['ok'] is True, env
+    assert 'SET_NETWORK 0 key_mgmt SAE' in t.ctrl_sent and 'SET_NETWORK 0 ieee80211w 2' in t.ctrl_sent
+    assert 'SET_NETWORK 0 sae_password "%s"' % PASS in t.ctrl_sent
+    secretless(env)
+
+
+def test_transition_mode_offers_both_and_an_open_network_takes_no_passphrase():
+    env, t, _ = run(psk(security='wpa2-psk+sae'))
+    assert env['ok'] is True, env
+    assert 'SET_NETWORK 0 key_mgmt WPA-PSK SAE' in t.ctrl_sent and 'SET_NETWORK 0 ieee80211w 1' in t.ctrl_sent
+    env, t, _ = run({'ifname': 'wlan0', 'ssid': 'example-open', 'security': 'open'})
+    assert env['ok'] is True, env
+    assert 'SET_NETWORK 0 key_mgmt NONE' in t.ctrl_sent
+    assert not [c for c in t.ctrl_sent if ' psk ' in c or 'sae_password' in c or 'ieee80211w' in c]
+
+
+def test_bssid_and_freq_pin_the_bss():
+    env, t, _ = run(psk(bssid='02:00:00:00:00:A1', freq=2437))
+    assert env['ok'] is True, env
+    for c in ('SET_NETWORK 0 bssid 02:00:00:00:00:a1', 'SET_NETWORK 0 scan_freq 2437',
+              'SET_NETWORK 0 freq_list 2437'):
+        assert c in t.ctrl_sent, t.ctrl_sent
+
+
+def test_a_wrong_passphrase_is_invalid_argument_and_the_network_is_removed():
+    env, t, d = run(psk(passphrase=WRONG))
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    tr = env['error']['transport']
+    assert tr['kind'] == 'wpa_ctrl' and tr['reason'] == 'wrong_key' and tr['removed'] is True
+    assert 'CTRL-EVENT-SSID-TEMP-DISABLED' in tr['event']
+    assert 'REMOVE_NETWORK 0' in t.ctrl_sent and t.ctrl_sent[-1] == 'DETACH'
+    assert d.networks == {}
+    secretless(env)
+
+
+def test_a_network_not_in_range_is_not_found_and_removed():
+    env, t, d = run(psk(ssid='example-absent'))
+    assert env['error']['code'] == 'not_found', env
+    assert env['error']['transport']['reason'] == 'network_not_found'
+    assert d.networks == {} and 'REMOVE_NETWORK 0' in t.ctrl_sent
+    secretless(env)
+
+
+def test_an_association_reject_names_its_status_code_and_the_network_is_removed():
+    env, t, d = run(psk(ssid='example-full'))
+    assert env['error']['code'] == 'kernel', env
+    tr = env['error']['transport']
+    assert tr['reason'] == 'assoc_rejected' and tr['status_code'] == 17
+    assert d.networks == {}
+    secretless(env)
+
+
+def test_no_outcome_before_the_deadline_is_timeout_and_the_network_is_still_removed():
+    env, t, d = run(psk(ssid='example-quiet'), timeout_ms=200)
+    assert env['error']['code'] == 'timeout' and env['error']['retryable'] is True, env
+    assert env['error']['transport']['reason'] == 'no_outcome'
+    assert d.networks == {} and 'REMOVE_NETWORK 0' in t.ctrl_sent
+    secretless(env)
+
+
+def test_a_daemon_that_stops_answering_mid_configuration_never_shows_the_passphrase():
+    w = fake.world()
+    d = w['daemons'][wpamodel.SUPPLICANT_SOCKET]
+    orig = d.handle
+    d.handle = lambda cmd: None if ' psk ' in cmd else orig(cmd)
+    env, t, _ = run(psk(), w, timeout_ms=300)
+    assert env['error']['code'] == 'timeout', env
+    assert env['error']['transport']['request'] == 'SET_NETWORK 0 psk "<redacted>"'
+    assert d.networks == {}  # removed all the same
+    secretless(env)
+
+
+def test_a_dry_run_shows_the_commands_with_the_passphrase_redacted_and_sends_none():
+    env, t, d = run(psk(), allow=(), dry_run=True)
+    assert env['ok'] is True and env['dry_run'] is True and env['result'] is None, env
+    reqs = [x['request'] for x in env['would_send']]
+    assert reqs[0] == 'ADD_NETWORK' and 'SET_NETWORK <new> psk "<redacted>"' in reqs and reqs[-1] == 'SELECT_NETWORK <new>'
+    assert all(x['kind'] == 'wpa_ctrl' and x['socket'] == wpamodel.SUPPLICANT_SOCKET for x in env['would_send'])
+    assert not [c for c in t.ctrl_sent if c.split(' ')[0] in ('ADD_NETWORK', 'SET_NETWORK', 'SELECT_NETWORK')]
+    assert d.networks == {}
+    secretless(env)
+
+
+def test_already_connected_to_the_network_changes_nothing():
+    w = fake.world()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = wpamodel.Supplicant(connected={
+        'ssid': wpamodel.NETWORK, 'key_mgmt': 'WPA-PSK', 'psk': PASS})
+    env, t, _ = run(psk(), w)
+    assert env['ok'] is True and env['changed'] is False, env
+    assert not [c for c in t.ctrl_sent if c.split(' ')[0] in ('ADD_NETWORK', 'SET_NETWORK', 'SELECT_NETWORK')]
+    assert any('passphrase' in x for x in env['warnings'])
+
+
+def test_a_new_connection_removes_only_the_earlier_networks_of_the_sdk():
+    w = fake.world()
+    d = wpamodel.Supplicant(connected={'ssid': 'example-open', 'key_mgmt': 'NONE'})  # the user's own network
+    old = d._add()
+    d.networks[old].update(ssid='example-sae', key_mgmt='SAE', id_str='rtl8814au')
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET] = d
+    env, t, _ = run(psk(), w)
+    assert env['ok'] is True, env
+    assert 'REMOVE_NETWORK %d' % old in t.ctrl_sent and 'REMOVE_NETWORK 0' not in t.ctrl_sent
+    assert sorted(d.networks) == [0, 2] and d.networks[2]['id_str'] == 'rtl8814au'
+
+
+def test_arguments_the_security_does_not_take_are_refused_before_anything_is_sent():
+    cases = [({'ifname': 'wlan0', 'ssid': 'example-open', 'security': 'open', 'passphrase': PASS}, 'passphrase'),
+             ({'ifname': 'wlan0', 'ssid': wpamodel.NETWORK, 'security': 'wpa2-psk'}, 'passphrase'),
+             (psk(passphrase='zq7made'), '8 to 63'),
+             (psk(ssid='x' * 33), '32 bytes'),
+             (psk(ssid=''), 'ssid')]
+    for args, words in cases:
+        env, t, _ = run(args)
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', (args, env)
+        assert words in env['error']['message'], (words, env['error']['message'])
+        assert t.ctrl_sent == [] or t.ctrl_sent == ['STATUS'], t.ctrl_sent
+        secretless(env, 'zq7made')
+
+
+def test_no_daemon_is_unavailable_and_nothing_is_sent():
+    w = fake.world()
+    del w['daemons'][wpamodel.SUPPLICANT_SOCKET]
+    env, t, _ = run(psk(), w)
+    assert env['error']['code'] == 'unavailable' and t.ctrl_sent == []
+    secretless(env)
+
+
+def test_it_runs_only_when_disruptive_is_allowed():
+    env, t, _ = run(psk(), allow=())
+    assert env['error']['code'] == 'invalid_argument' and t.ctrl_sent == []
+    secretless(env)
+
+
+# the other surfaces: the MCP server's tools, the CLI, the conformance rows
+
+def caller(w=None):
+    return ops.Caller(M, ops.REGISTRY, fake.FakeTransport(w if w is not None else fake.world()))
+
+
+def test_the_tool_export_marks_the_passphrase_write_only():
+    for fmt in export.FORMATS:
+        tool = [t for t in export.tools(M, fmt) if export.tool_name(OP) in json.dumps(t)][0]
+        assert '"writeOnly": true' in json.dumps(tool)
+
+
+def test_mcp_tool_calls_never_show_the_passphrase():
+    c = caller()
+    tool = export.tool_name(OP)
+    for args in (psk(), psk(passphrase=WRONG), psk(passphrase='zq7made'), dict(psk(), dry_run=True)):
+        a = dict(args, allow=['disruptive'])
+        secretless(export.dispatch(tool, a, c), 'zq7made')
+        secretless(meta.Meta(caller()).call(meta.DO, {'op': OP, 'args': a}), 'zq7made')
+
+
+def test_the_cli_takes_the_passphrase_from_the_environment_only(monkeypatch):
+    monkeypatch.setenv('X_TEST_PASS', PASS)
+    out = io.StringIO()
+    rc = cli.main([OP, '--ifname', 'wlan0', '--ssid', wpamodel.NETWORK, '--security', 'wpa2-psk',
+                   '--passphrase-env', 'X_TEST_PASS', '--allow', 'disruptive'], caller=caller(), stdout=out)
+    assert rc == 0, out.getvalue()
+    out2 = io.StringIO()
+    rc2 = cli.main([OP, '--ifname', 'wlan0', '--ssid', wpamodel.NETWORK, '--security', 'wpa2-psk',
+                    '--passphrase', PASS], caller=caller(), stdout=out2)
+    assert rc2 == 2
+    for text in (out.getvalue(), out2.getvalue()):
+        assert PASS not in text
+
+
+def test_a_conformance_row_never_shows_the_passphrase():
+    def call(op, args, **kw):
+        return {'ok': False, 'op': op, 'error': {'code': 'kernel', 'message': 'x'}}
+    fs = types.SimpleNamespace(read=lambda p: None, listdir=lambda p: None, realpath=lambda p: None)
+    ctx = Ctx(call, fs, types.SimpleNamespace(ifname='wlan0'), OP)
+    for fn in (lambda: ctx.ok(OP, psk()), lambda: ctx.error(OP, psk(), 'timeout')):
+        try:
+            fn()
+        except Fail as e:
+            assert PASS not in str(e) and '<redacted>' in str(e), str(e)
+        else:
+            raise AssertionError('no Fail')
+
+
+def test_over_a_real_socket_the_client_waits_for_the_connection_event():
+    model = wpamodel.Supplicant()
+    holder = {}
+
+    def handler(cmd):
+        reply = model.handle(cmd)
+        while model.pending and holder['d'].monitors:
+            holder['d'].event(model.pending.pop(0))
+        return reply
+    d = holder['d'] = Daemon(handler)
+
+    class Real(fake.FakeTransport):
+        def ctrl_open(self, path, missing_hint):
+            from rtl8814au import _wpactrl
+            self.calls.append(('wpa_ctrl', path))
+            return _wpactrl.Conn(d.path, missing_hint)
+    try:
+        env = ops.Caller(M, ops.REGISTRY, Real(fake.world())).call(OP, psk(), allow=['disruptive'], timeout_ms=3000)
+    finally:
+        d.close()
+    assert env['ok'] is True and env['result']['wpa_state'] == 'COMPLETED', env
+    assert d.received[-1] == 'DETACH'
+    secretless(env)

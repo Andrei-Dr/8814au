@@ -377,6 +377,7 @@ INTENTS = {
     'params.set': 'write a new value to a module parameter at runtime',
     'sta.status': 'is the station associated to a wifi network, what does wpa_supplicant say',
     'ap.status': 'which clients are associated to the access point hostapd runs',
+    'sta.connect': 'join the wifi network example-net with its wpa2 passphrase',
 }
 
 

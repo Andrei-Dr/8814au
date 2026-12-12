@@ -25,6 +25,9 @@ APS = {
     'example-open': {'bssid': '02:00:00:00:00:a2', 'freq': 5180, 'key_mgmt': {'NONE'}, 'passphrase': None},
     'example-full': {'bssid': '02:00:00:00:00:a3', 'freq': 2412, 'key_mgmt': {'WPA-PSK'}, 'passphrase': PASSPHRASE,
                      'assoc_status': 17},
+    'example-quiet': {'bssid': '02:00:00:00:00:a4', 'freq': 2462, 'key_mgmt': {'WPA-PSK'}, 'passphrase': PASSPHRASE,
+                      'silent': True},
+    'example-sae': {'bssid': '02:00:00:00:00:a5', 'freq': 5200, 'key_mgmt': {'SAE'}, 'passphrase': PASSPHRASE},
 }
 NETWORK_FIELDS = ('ssid', 'key_mgmt', 'psk', 'sae_password', 'ieee80211w', 'bssid', 'scan_freq', 'freq_list',
                   'id_str', 'proto', 'disabled')
@@ -156,6 +159,8 @@ class Supplicant(object):
         self.pending.append('CTRL-EVENT-SCAN-STARTED ')
         ap = self.aps.get(n.get('ssid'))
         mgmt = set(n.get('key_mgmt', 'WPA-PSK').split())
+        if ap is not None and ap.get('silent'):
+            return  # an AP that never answers: the attempt sends no event
         if ap is None or not mgmt & ap['key_mgmt']:
             self.pending.append('CTRL-EVENT-NETWORK-NOT-FOUND')
             self.state = 'SCANNING'
@@ -241,15 +246,20 @@ class Hostapd(object):
         return 'UNKNOWN COMMAND\n'
 
 
+# the commands that change a daemon's state (the rest read it)
+WRITES = ('ADD_NETWORK', 'SET_NETWORK', 'SELECT_NETWORK', 'REMOVE_NETWORK', 'DISCONNECT')
+
+
 class FakeSock(object):
     """The client's socket, answered by MODEL in process: send() queues the reply (and, once attached, the
     model's pending events); recv() hands them out, or times out when there is nothing left."""
 
-    def __init__(self, model, log):
+    def __init__(self, model, log, writes=None):
         self.model = model
         self.inbox = []
         self.attached = False
         self.sent = log  # every command, shared with the fake transport (FakeTransport.ctrl_sent)
+        self.writes = writes  # the commands that change the daemon, as FakeTransport.sent records a write
 
     def settimeout(self, t):
         pass
@@ -257,6 +267,8 @@ class FakeSock(object):
     def send(self, data):
         cmd = data.decode('utf-8')
         self.sent.append(cmd)
+        if self.writes is not None and cmd.split(' ')[0] in WRITES:
+            self.writes.append({'wpa_ctrl': cmd})
         if cmd == 'ATTACH':
             self.attached = True
             self.model.pending[:] = []  # a monitor hears only what happens after it attached
@@ -284,9 +296,9 @@ class FakeSock(object):
 class FakeConn(_wpactrl.Conn):
     """The SDK's client over MODEL (None: no daemon listens at PATH)."""
 
-    def __init__(self, path, missing_hint, model, log):
+    def __init__(self, path, missing_hint, model, log, writes=None):
         self.path, self.attached, self.events, self.local_dir = path, False, [], None
         self.sock = None
         if model is None:
             raise self._connect_error(OSError(errno.ENOENT, 'No such file or directory'), missing_hint)
-        self.sock = FakeSock(model, log)
+        self.sock = FakeSock(model, log, writes)

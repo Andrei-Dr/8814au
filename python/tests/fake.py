@@ -758,7 +758,7 @@ class FakeTransport(Transport):
         model = self.w.get('daemons', {}).get(path)
         if model is not None:
             self.model('wpa_ctrl')
-        return wpamodel.FakeConn(path, missing_hint, model, self.ctrl_sent)
+        return wpamodel.FakeConn(path, missing_hint, model, self.ctrl_sent, self.sent)
 
     # the packet socket: the real capture engine, over a kernel ring on which nothing is heard (packet_ring)
     def sample(self, ifname, max_frames, timeout_ms, payload=False):
