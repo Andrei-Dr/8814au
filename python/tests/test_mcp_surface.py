@@ -378,6 +378,7 @@ INTENTS = {
     'sta.status': 'is the station associated to a wifi network, what does wpa_supplicant say',
     'ap.status': 'which clients are associated to the access point hostapd runs',
     'sta.connect': 'join the wifi network example-net with its wpa2 passphrase',
+    'sta.disconnect': 'disconnect the station from its wifi network',
 }
 
 

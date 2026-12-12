@@ -135,7 +135,8 @@ def test_a_dry_run_shows_the_commands_with_the_passphrase_redacted_and_sends_non
     env, t, d = run(psk(), allow=(), dry_run=True)
     assert env['ok'] is True and env['dry_run'] is True and env['result'] is None, env
     reqs = [x['request'] for x in env['would_send']]
-    assert reqs[0] == 'ADD_NETWORK' and 'SET_NETWORK <new> psk "<redacted>"' in reqs and reqs[-1] == 'SELECT_NETWORK <new>'
+    assert reqs[0] == 'ADD_NETWORK' and reqs[-1] == 'SELECT_NETWORK <new>'
+    assert 'SET_NETWORK <new> psk "<redacted>"' in reqs
     assert all(x['kind'] == 'wpa_ctrl' and x['socket'] == wpamodel.SUPPLICANT_SOCKET for x in env['would_send'])
     assert not [c for c in t.ctrl_sent if c.split(' ')[0] in ('ADD_NETWORK', 'SET_NETWORK', 'SELECT_NETWORK')]
     assert d.networks == {}
