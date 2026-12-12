@@ -140,6 +140,101 @@ class Cases(unittest.TestCase):
                 uid = int(FakeFS(t).read('/proc/self/status').split('Uid:', 1)[1].split()[1])
                 self.assertEqual((uid, uid == 0), (t.euid(), root))
 
+    def test_the_watch_case_accepts_an_event_of_this_wiphy_that_has_no_name(self):
+        """An event whose wiphy is the adapter's is delivered whatever ifindex the watch knows (the op says so,
+        and its unit world pins delivery with the name null): the case checks that the names agree, not that
+        the ifindex is one of its own - an interface of the adapter created while the watch runs is exactly
+        that event on a live rig."""
+        import test_ops_events_watch as E
+        row, _ = self.watch_row('a_bounded_watch_ends_with_its_window',
+                                nl=[(50, E.disconnect(wiphy=fake.WIPHY, ifindex=99))])
+        self.assertEqual((row['verdict'], row['detail']), ('pass', ''), row['detail'])
+
+    def retune(self, nl=(), link=()):
+        """The row of events.watch's retune case over a world whose subscriptions answer NL and LINK."""
+        return self.watch_row('a_monitor_retune_is_recorded', nl, link)
+
+    def watch_row(self, case, nl=(), link=()):
+        """The named events.watch row over a world whose subscriptions answer NL and LINK."""
+        mod, = [m for m in runner.discover() if m.OP == 'events.watch']
+        w = fake.with_link_events(fake.with_events(build_world(), list(nl)), list(link))
+        _, rows, _, t = run_cases(mod, w)
+        row, = [r for r in rows if r['case'] == case]
+        return row, t
+
+    def test_the_watch_case_accepts_an_event_whose_old_fields_are_unknown(self):
+        """A plain channel switch of the watched adapter (exactly what a live lab can deliver): center_freq2 is
+        null in the data and in the old values, and the op names both in absent (the Event schema says old.<field>
+        for a null old field). The case's absent check must agree with the op, not with the data nulls alone."""
+        import test_ops_events_watch as E
+        idx = fake.world()['ifaces']['wlan0']['ifindex']
+        row, _ = self.watch_row('a_bounded_watch_ends_with_its_window', nl=[(50, E.ch_switch(2462, ifindex=idx))])
+        self.assertEqual((row['verdict'], row['detail']), ('pass', ''), row['detail'])
+
+    def test_the_retune_case_records_the_control_and_what_came_between_the_controls(self):
+        """The controls are a link down and up before the channel is set and one after it: the watch was
+        listening when the retune happened only if it saw both pairs, and the retune window is the events
+        between the second event of the first pair and the first event of the second."""
+        import test_ops_events_watch as E
+        idx = fake.world()['ifaces']['wlan0']['ifindex']
+        control = [(10, E.newlink(idx, False)), (20, E.newlink(idx, True)),
+                   (70, E.newlink(idx, False)), (80, E.newlink(idx, True))]
+        row, t = self.retune(link=control)
+        self.assertEqual((row['verdict'], row['detail']), ('pass', 'control: 4 link events; retune: 0 events ()'))
+        # the case did retune and did flap the link twice, and put both back
+        self.assertIn(('nl80211', 'NL80211_CMD_SET_CHANNEL'), t.calls)
+        flaps = [(s['ifindex'], s['up']) for s in t.sent if s.get('rtnl') == 'set_link']
+        self.assertIn([(idx, False), (idx, True)], [flaps[k:k + 2] for k in range(len(flaps))])
+        self.assertEqual(t.w['ifaces']['wlan0']['up'], fake.world()['ifaces']['wlan0']['up'])
+        self.assertEqual(t.w['ifaces']['wlan0']['freq'], fake.world()['ifaces']['wlan0']['freq'])
+        row, _ = self.retune(nl=[(50, E.ch_switch(2462, ifindex=idx)), (60, E.DW)], link=control)
+        self.assertEqual((row['verdict'], row['detail']),
+                         ('pass', 'control: 4 link events; retune: 2 events (ch_switch, disconnect)'))
+
+    def test_the_retune_case_watches_with_a_timeout_past_its_window(self):
+        """The watch's window is 8000 ms (a link down and up reloads the firmware, and the retune is bracketed
+        by two of them), and its call timeout is the window plus 10000 ms: the op never cuts the window to the
+        time the call has left."""
+        import test_ops_events_watch as E
+        from rtl8814au.conformance.cases import events_watch as ev
+        idx = fake.world()['ifaces']['wlan0']['ifindex']
+        control = [(10, E.newlink(idx, False)), (20, E.newlink(idx, True)),
+                   (70, E.newlink(idx, False)), (80, E.newlink(idx, True))]
+        mod, = [m for m in runner.discover() if m.OP == 'events.watch']
+        w = fake.with_link_events(fake.with_events(build_world(), []), control)
+        t = fake.FakeTransport(w)
+        caller = ops.Caller(M, ops.REGISTRY, t)
+        seen = []
+
+        def look(op, args, **kw):
+            seen.append((op, args, kw))
+            return caller.call(op, args, **kw)
+
+        srcv = w['files']['/sys/module/8814au/srcversion'].strip()
+        runner.main(['--json', '--srcversion', srcv, '--ifname', 'wlan0'], call=look, modules=[mod],
+                    stdout=io.StringIO(), stderr=io.StringIO(), fs=FakeFS(t), ops=sorted(M.methods))
+        watches = [(a, k) for op, a, k in seen if op == 'events.watch' and 'timeout_ms' in k]
+        self.assertEqual(len(watches), 1, seen)
+        args, kw = watches[0]
+        self.assertEqual(ev.WATCH_MS, 8000)  # a link down and up reloads the firmware: the window fits both flaps
+        self.assertEqual(args['duration_ms'], ev.WATCH_MS)
+        self.assertEqual(kw['timeout_ms'], ev.WATCH_MS + 10000)
+
+    def test_the_retune_case_skips_when_the_pre_retune_control_was_not_seen(self):
+        """Two link events prove only that the watch listened by the toggle, not by the channel set: one pair
+        is not the control this case makes, and a watch that cannot have listened across the retune records
+        nothing."""
+        import test_ops_events_watch as E
+        idx = fake.world()['ifaces']['wlan0']['ifindex']
+        row, _ = self.retune(link=[(60, E.newlink(idx, False)), (70, E.newlink(idx, True))])
+        self.assertEqual(row['verdict'], 'skip')
+        self.assertIn('2 link events', row['detail'])
+
+    def test_the_retune_case_skips_when_the_control_was_not_seen(self):
+        row, _ = self.retune()
+        self.assertEqual(row['verdict'], 'skip')
+        self.assertIn('0 link events', row['detail'])
+
     def test_a_live_parameter_the_manifest_does_not_know_fails(self):
         mod = [m for m in runner.discover() if m.OP == 'manifest.get'][0]
         _, rows, _, _ = run_cases(mod, build_world(unknown_param=True, rtw_api=None))

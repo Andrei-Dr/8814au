@@ -1,15 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
-# ops ops
-
-The ops of the `ops` namespace: `ops.list`.
-
-Parent skill: rtl8814au
-
-## ops.list
+# ops.list
 
 Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.
+
+Parent skill: rtl8814au
 
 | | |
 |:---|:---|
@@ -53,7 +49,7 @@ Its `result`:
       "privilege": "none",
       "reason": null,
       "safety": "read",
-      "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity."
+      "summary": "Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs."
     },
     {
       "available": true,
@@ -190,6 +186,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time."
+    },
+    {
+      "available": true,
+      "name": "events.watch",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it."
     }
   ]
 }

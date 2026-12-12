@@ -171,3 +171,40 @@ def test_every_map_attribute_has_a_codec_type():
     for set_name, attrs in M.map['sets'].items():
         for a, t in attrs.items():
             assert C.kind(t) is not None, (set_name, a, t)
+
+
+# the two raw messages of the events.watch brief, spelled as bytes by hand (not by this Codec) so a decode also
+# checks the codec: nlmsg_len, type (nl80211's family id, 28 here), flags, seq, port, then the genl header
+# (cmd byte, version 1) and the attributes.
+MLME_DISCONNECT = '280000001c0000000000000000000000300100000800010000000000080003000500000004004700'
+MLME_CONNECT = ('440000001c00000000000000000000002e010000080001000000000008000300050000000a000600'
+                '02000000000100000600480001000000040041000800f80001000000')
+
+
+def test_the_map_decodes_the_connect_and_disconnect_event_attributes():
+    d = C.decode(bytes.fromhex(MLME_DISCONNECT))
+    assert d['cmd'] == 'NL80211_CMD_DISCONNECT'
+    assert d['attrs'] == {'NL80211_ATTR_WIPHY': 0, 'NL80211_ATTR_IFINDEX': 5,
+                          'NL80211_ATTR_DISCONNECTED_BY_AP': True}
+    c = C.decode(bytes.fromhex(MLME_CONNECT))
+    assert c['cmd'] == 'NL80211_CMD_CONNECT'
+    assert c['attrs'] == {'NL80211_ATTR_WIPHY': 0, 'NL80211_ATTR_IFINDEX': 5,
+                          'NL80211_ATTR_MAC': '02:00:00:00:00:01', 'NL80211_ATTR_STATUS_CODE': 1,
+                          'NL80211_ATTR_TIMED_OUT': True, 'NL80211_ATTR_TIMEOUT_REASON': 1}
+
+def test_the_map_decodes_the_channel_switch_and_mic_event_attributes():
+    # CH_SWITCH_STARTED_NOTIFY (110): IFINDEX 5, WIPHY_FREQ 5180, CHANNEL_WIDTH 3, CENTER_FREQ1 5210,
+    # CH_SWITCH_COUNT 10, no BLOCK_TX flag and no CENTER_FREQ2 (the kernel sends neither)
+    s = C.decode(bytes.fromhex(
+        '3c0000001c00000000000000000000006e0100000800030005000000080026003c14000008009f0003000000'
+        '0800a0005a1400000800b7000a000000'))
+    assert s['cmd'] == 'NL80211_CMD_CH_SWITCH_STARTED_NOTIFY'
+    assert s['attrs'] == {'NL80211_ATTR_IFINDEX': 5, 'NL80211_ATTR_WIPHY_FREQ': 5180,
+                          'NL80211_ATTR_CHANNEL_WIDTH': 3, 'NL80211_ATTR_CENTER_FREQ1': 5210,
+                          'NL80211_ATTR_CH_SWITCH_COUNT': 10}
+    # MICHAEL_MIC_FAILURE (41): IFINDEX 5, MAC, KEY_TYPE 0, no KEY_IDX and no KEY_SEQ
+    m = C.decode(bytes.fromhex(
+        '300000001c00000000000000000000002901000008000300050000000a00060002000000000200000800370000000000'))
+    assert m['cmd'] == 'NL80211_CMD_MICHAEL_MIC_FAILURE'
+    assert m['attrs'] == {'NL80211_ATTR_IFINDEX': 5, 'NL80211_ATTR_MAC': '02:00:00:00:00:02',
+                          'NL80211_ATTR_KEY_TYPE': 0}

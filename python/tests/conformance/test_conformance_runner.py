@@ -123,6 +123,21 @@ class Runner(unittest.TestCase):
         self.assertIn('CAP_NET_ADMIN', lines[2]['detail'])
         self.assertIn('KeyError', lines[3]['detail'])
 
+    def test_a_passing_case_reports_the_text_it_returns_as_its_detail(self):
+        rc, lines, _ = self.run_main(['--json', '--srcversion', SRCV], [module(
+            'events.watch', said=lambda ctx: 'x', silent=lambda ctx: None, other=lambda ctx: 7)])
+        self.assertEqual(rc, 0)
+        self.assertEqual([(x['case'], x['verdict'], x['detail']) for x in lines],
+                         [('said', 'pass', 'x'), ('silent', 'pass', ''), ('other', 'pass', '')])
+
+    def test_a_passing_cases_detail_is_printed_on_its_line(self):
+        out = io.StringIO()
+        rc = runner.main(['--srcversion', SRCV], call=lambda op, args, **kw: {'ok': True}, root=self.root,
+                         modules=[module('events.watch', said=lambda ctx: 'retune: 0 events ()')], stdout=out,
+                         stderr=io.StringIO(), ops=None)
+        self.assertEqual(rc, 0)
+        self.assertIn('PASS  events.watch said - retune: 0 events ()', out.getvalue())
+
     def test_not_applicable_is_its_own_verdict_and_does_not_fail_the_run(self):
         def na(ctx):
             raise NotApplicable('runs without CAP_NET_ADMIN only')
@@ -223,6 +238,88 @@ class Runner(unittest.TestCase):
         self.run_main(['--json', '--srcversion', SRCV], [module('link.set_state', a=look)],
                       call=lambda op, args, **kw: seen.append(kw) or {'ok': True})
         self.assertEqual(seen, [{'allow': ('disruptive', 'transmit')}, {'allow': ()}])
+
+    def test_a_cases_second_call_is_the_runs_own_call_when_the_run_was_given_one(self):
+        seen = []
+
+        def look(ctx):
+            ctx.second_call('events.watch', {'adapter': 'wlan0'})
+
+        self.run_main(['--json', '--srcversion', SRCV], [module('events.watch', a=look)],
+                      call=lambda op, args, **kw: seen.append((op, args, kw)) or {'ok': True})
+        self.assertEqual(seen, [('events.watch', {'adapter': 'wlan0'}, {'allow': ('disruptive', 'transmit')})])
+
+    def test_a_cases_second_call_is_a_caller_of_its_own_when_the_run_uses_the_default_one(self):
+        # a second thread of a case must not share the default caller's netlink socket
+        first, second, made = [], [], []
+
+        def own():
+            made.append(1)
+            return lambda op, args, **kw: second.append((op, kw)) or {'ok': True}
+
+        def look(ctx):
+            ctx.call('iface.info', {})
+            ctx.second_call('events.watch', {})
+            ctx.second_call('events.watch', {})
+
+        real = runner.default_call, runner.own_call
+        runner.default_call = lambda: (lambda op, args, **kw: first.append((op, kw)) or {'ok': True})
+        runner.own_call = own
+        try:
+            out = io.StringIO()
+            rc = runner.main(['--json', '--srcversion', SRCV], root=self.root,
+                             modules=[module('events.watch', a=look)], stdout=out, stderr=io.StringIO(), ops=None)
+        finally:
+            runner.default_call, runner.own_call = real
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(first, [('iface.info', {'allow': ('disruptive', 'transmit')})])
+        self.assertEqual(second, [('events.watch', {'allow': ('disruptive', 'transmit')})] * 2)
+        self.assertEqual(made, [1])     # one caller of its own per case, made when first asked for
+
+    def test_the_second_callers_transport_is_closed_when_the_case_ends(self):
+        """The caller of its own opens netlink sockets of its own: the case's cleanup must close them (a run of
+        many second-thread cases must not hold one transport per case until the interpreter collects them)."""
+        closed = []
+
+        def own():
+            def call(op, args, **kw):
+                return {'ok': True}
+
+            call.close = lambda: closed.append(1)
+            return call
+
+        def look(ctx):
+            ctx.second_call('events.watch', {})
+
+        real = runner.default_call, runner.own_call
+        runner.default_call = lambda: (lambda op, args, **kw: {'ok': True})
+        runner.own_call = own
+        try:
+            out = io.StringIO()
+            rc = runner.main(['--json', '--srcversion', SRCV], root=self.root,
+                             modules=[module('events.watch', a=look)], stdout=out, stderr=io.StringIO(), ops=None)
+        finally:
+            runner.default_call, runner.own_call = real
+        self.assertEqual(rc, 0, out.getvalue())
+        self.assertEqual(closed, [1])
+
+    def test_own_call_carries_the_close_of_the_transport_it_made(self):
+        import rtl8814au.transport_linux as transport_linux
+        made = []
+
+        class FakeTransport(object):
+            def close(self):
+                made.append('closed')
+
+        real = transport_linux.LinuxTransport
+        transport_linux.LinuxTransport = FakeTransport
+        try:
+            second = runner.own_call()
+        finally:
+            transport_linux.LinuxTransport = real
+        self.assertTrue(callable(getattr(second, 'close', None)), 'the second caller carries no closer')
+        second.close()
+        self.assertEqual(made, ['closed'])
 
     def test_the_catalog_comes_from_the_installed_manifest(self):
         root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..')

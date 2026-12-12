@@ -45,6 +45,7 @@ Its `result`:
 ```json
 {
   "center_freq1": 2437,
+  "channel_max_mbm": null,
   "freq": 2437,
   "ifindex": 319,
   "ifname": "wlan0",

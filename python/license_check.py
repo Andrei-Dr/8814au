@@ -17,7 +17,7 @@ import sys
 
 CREDIT = 'Andrei (https://github.com/Andrei-Dr) and contributors'
 SDK_PATHS = ('python', 'api', 'tools/api-manifest', 'skills/rtl8814au', 'skills/rtl8814au-mcp', 'docs/API.md',
-             'AGENTS.md', 'pyproject.toml', '.github/workflows/release.yml')
+             'AGENTS.md', 'pyproject.toml', '.github/workflows/release.yml', 'plugin')
 SKIP_DIRS = ('__pycache__', '.pytest_cache', 'build', 'dist')
 SKIP_NAMES = ('LICENSE',)
 BUILT = ('.pyc', '.abi3.so')       # what a run or a build leaves in the tree: bytecode, the compiled capture helper

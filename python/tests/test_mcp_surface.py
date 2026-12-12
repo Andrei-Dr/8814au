@@ -27,13 +27,12 @@ PENDING = [m['name'] for m in M.catalog['methods'] if m['name'] not in ops.REGIS
 
 # The core head, pinned: changing it is a decision (every client's prompt cache starts over), so update this on
 # purpose and say why in the commit.
-CORE_HEAD_SHA256 = '1809e7c89a64aa064e9797704d2530e7c985ae3f6cfa3ee024c50068601ac3c5'
+CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422956a'
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
-# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them;
-# the v1 ops (scan, station, power save, MAC, inject, capture, exchange, sta.*, ap.status) re-pinned them again.
-ANTHROPIC_SHA256 = '6cce24cc7f67aa11d865b998ad726b287c5442a215db3975605b170380aff5e8'
-OPENAI_SHA256 = '667c50042b77205ebda05746611901b2b5cb756489b805a6cea08b783235f22b'
+# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
+ANTHROPIC_SHA256 = 'ca2d71f1e27689f53342e8f15fddcf4f28a2e3e3b979a7307d2887bdabe65b0a'
+OPENAI_SHA256 = 'ad5202a4fbe6a25207596163c8b955b391a9ded82d1a3abc729b7ba721400d04'
 
 
 class Stub(object):
@@ -370,7 +369,7 @@ INTENTS = {
     'monitor.inject': 'send frames with my own radiotap transmit vector out of the monitor interface',
     'monitor.exchange': 'send a probe request and collect the frames that answer it, with when each was heard',
     'link.set_state': 'bring the interface down',
-    'iface.set_type': 'switch the interface to monitor mode',
+    'iface.set_type': 'change the type of wlan0 to monitor mode',
     'iface.set_monitor_flags': 'change which monitor flags are active on mon0',
     'iface.set_channel': 'tune the monitor interface to channel 36 at 80 MHz',
     'iface.add_monitor': 'create a new monitor vif on phy0',
@@ -388,6 +387,7 @@ INTENTS = {
     'ap.status': 'which clients are associated to the access point hostapd runs',
     'sta.connect': 'join the wifi network example-net with its wpa2 passphrase',
     'sta.disconnect': 'disconnect the station from its wifi network',
+    'events.watch': 'watch the adapter for a few seconds and tell me when it disconnects, roams or switches channel',
 }
 
 
@@ -446,9 +446,14 @@ def test_finds_passage_is_the_text_of_the_ops_reference(op):
 def test_an_op_reference_edited_by_hand_parts_from_finds_passage():
     op = next(m['name'] for m in M.catalog['methods'] if len(m.get('description', '').split()) > 3)
     text = op_reference(op)
-    word = M.methods[op]['description'].split()[3]
-    assert word in text
-    assert reference_passage(op, text.replace(word, word + 'x', 1)) != meta.PASSAGE(M, op)
+    desc = M.methods[op]['description']
+    word = desc.split()[3]
+    # the edit goes into the description text itself: that bare word can also sit earlier in the generated
+    # header (openrpc, "Op"), and only an edit inside the description may move the passage
+    assert text.count(desc) == 1
+    edited = text.replace(desc, desc.replace(word, word + 'x', 1), 1)
+    assert edited != text
+    assert reference_passage(op, edited) != meta.PASSAGE(M, op)
 
 
 def test_a_passage_is_bounded():

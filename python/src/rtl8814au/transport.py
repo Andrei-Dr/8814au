@@ -10,6 +10,7 @@ None. The kernel's errors are TransportError with the errno and the extack
 message. LinuxTransport (transport_linux.py) is the real one; the tests use
 a fake of the same shape.
 """
+import time
 
 
 class TransportError(Exception):
@@ -63,9 +64,30 @@ class Transport(object):
         .close() leaves the group."""
         raise NotImplementedError
 
+    def nl80211_events(self, groups, clock=time.monotonic_ns):
+        """A subscription to nl80211's multicast groups named GROUPS (names of the bound family's groups; the ids
+        the kernel assigns at boot), one socket joined to every one of them. .next(deadline_ns) answers the whole
+        list of raw messages of the next datagram, the string 'overrun' (an ENOBUFS: an unknown number of events
+        was lost, the subscription keeps reading), or None when the deadline passed first; deadline_ns and
+        .clock() are nanoseconds of the injected CLOCK (time.monotonic_ns by default), which .clock() reads;
+        .close() leaves the groups. A group name this nl80211 does not have is unsupported and nothing is joined.
+        The messages are raw: _nl80211.event_of decodes one."""
+        raise NotImplementedError
+
     # rtnetlink
     def link(self, ifname):
         """{'ifindex', 'up'} of IFNAME, or None."""
+        raise NotImplementedError
+
+    def link_events(self, clock=time.monotonic_ns):
+        """A subscription to rtnetlink's link group (RTMGRP_LINK) on a NETLINK_ROUTE socket of its own, with the
+        contract of nl80211_events (next, clock, close); _rtnl.link_event decodes one of its messages."""
+        raise NotImplementedError
+
+    def wait_events(self, subs, deadline_ns):
+        """The one of SUBS (subscriptions of nl80211_events and link_events, on one clock) that has a datagram to
+        read, the first named when several have, or None when DEADLINE_NS (nanoseconds of their clock) passed
+        first. Its .next(deadline_ns) then answers without waiting."""
         raise NotImplementedError
 
     def set_link(self, ifindex, up):
@@ -78,6 +100,11 @@ class Transport(object):
     # ethtool
     def ethtool_stats(self, ifname):
         """(names, values) of ethtool -S, in order."""
+        raise NotImplementedError
+
+    def ethtool_drvinfo(self, ifname):
+        """ethtool -i: {'driver', 'version', 'fw_version', 'bus_info'}, each a text, '' where the driver gives
+        none."""
         raise NotImplementedError
 
     # packet socket

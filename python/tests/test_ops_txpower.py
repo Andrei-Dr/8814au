@@ -38,7 +38,7 @@ def test_fixed_sends_the_power_and_reads_back_the_power_in_force():
     assert t.sent == [{'cmd': 'NL80211_CMD_SET_WIPHY',
                        'attrs': {'NL80211_ATTR_IFINDEX': fake.IFINDEX, SET: 2, LEVEL: 1500}}]
     assert r == {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500, 'scope': 'adapter',
-                 'interfaces': ['wlan0', 'mon0'], 'tx_power_mbm': 1500}
+                 'interfaces': ['wlan0', 'mon0'], 'tx_power_mbm': 1500, 'channel_max_mbm': None}
     assert env['changed'] is True and env['previous'] == {'tx_power_mbm': BASE}
     assert env['warnings'] == []
 
@@ -224,3 +224,42 @@ def test_a_missing_power_on_a_channel_without_a_reported_maximum_says_so(monkeyp
     monkeypatch.setattr(Live, 'channels', lambda self, wiphy: bands)
     hint = caller()[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed'})['error']['hint']
     assert str(f) in hint and 'does not report' in hint and 'no channel' not in hint
+
+
+# channel_max_mbm: the cap the request is judged by, in the result and in iface.info
+
+def test_the_result_carries_the_maximum_of_the_channel_the_interface_is_on():
+    f, top = channel_max(synth())
+    assert top is not None
+    for args in ({'mode': 'fixed', 'mbm': top - 300}, {'mode': 'limited', 'mbm': top + 100}, {'mode': 'automatic'}):
+        r = valid(caller(synth())[0].call('iface.set_txpower', dict(args, ifname='wlan0')))
+        assert r['channel_max_mbm'] == top, args
+
+
+def test_a_channel_whose_maximum_the_kernel_does_not_report_is_null():
+    # the recorded adapter: its channels carry no maximum power
+    assert channel_max()[1] is None
+    r = valid(caller()[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'fixed', 'mbm': 1500}))
+    assert 'channel_max_mbm' in r and r['channel_max_mbm'] is None
+
+
+def test_an_interface_on_no_channel_has_no_channel_maximum():
+    w = fake.synthetic_channels(world(iftype='station'))  # a station that is not linked reports no channel
+    r = valid(caller(w)[0].call('iface.set_txpower', {'ifname': 'wlan0', 'mode': 'automatic'}))
+    assert r['channel_max_mbm'] is None
+    assert valid(caller(w)[0].call('iface.info', {'ifname': 'wlan0'}))['channel_max_mbm'] is None
+
+
+def test_iface_info_carries_the_maximum_of_its_channel():
+    f, top = channel_max(synth())
+    r = valid(caller(synth())[0].call('iface.info', {'ifname': 'wlan0'}))
+    assert r['freq'] == f and r['channel_max_mbm'] == top
+    r = valid(caller()[0].call('iface.info', {'ifname': 'wlan0'}))
+    assert 'channel_max_mbm' in r and r['channel_max_mbm'] is None
+
+
+def test_iface_info_of_a_monitor_vif_carries_its_channels_maximum():
+    w = fake.synthetic_channels(world(with_vif=True))
+    f, top = channel_max(synth())
+    r = valid(caller(w)[0].call('iface.info', {'ifname': 'mon0'}))
+    assert top is not None and r['freq'] == f and r['channel_max_mbm'] == top

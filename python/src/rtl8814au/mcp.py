@@ -16,16 +16,16 @@ isError when it is not ok. A call that names no timeout_ms takes the server's (-
 ops.DEFAULT_TIMEOUT_MS by default), which the instructions state: no tool text does. The instructions are the MCP
 entry (skills/rtl8814au-mcp/SKILL.md, its frontmatter aside) and one line on this server. Resources (SOURCE): that
 entry as rtl8814au://skill and the shared references its manifest.json lists (read from skills/rtl8814au/references,
-the one copy the SDK skill holds too; never the SDK-only ones), then the op list (OPS_URI). The server answers one
-request at a time, in order.
+the one copy the SDK skill holds too; never the SDK-only ones), then the op list (OPS_URI). Prompts (PROMPTS):
+start-session, the session prime (prime.py) of the discovery ops, and handoff, which asks for a handoff on top of it.
+The server answers one request at a time, in order.
 """
 import hashlib
 import json
 import os
-import re
 import sys
 
-from . import __version__, export, meta
+from . import __version__, export, meta, skill
 from .ops import DEFAULT_TIMEOUT_MS
 
 PROFILES = ('core', 'full')
@@ -37,8 +37,6 @@ PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')  # the newest fir
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 RESOURCE_NOT_FOUND = -32002
 MARKDOWN = 'text/markdown'
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_CHECKOUT = os.path.normpath(os.path.join(_HERE, '..', '..', '..'))  # the repository root of a source checkout
 
 
 class RpcError(Exception):
@@ -93,9 +91,6 @@ class _Files(object):
         return [{'uri': uri, 'mimeType': MARKDOWN, 'text': data.decode('utf-8'), '_meta': e[3](data)}]
 
 
-SKILL_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
-
-
 class SkillSource(_Files):
     """A skill entry (ROOT: SKILL.md and manifest.json listing it and flat references/<name>.md, read under
     REFS_ROOT, ROOT by default): SKILL.md as rtl8814au://skill, references/<name>.md as
@@ -113,10 +108,10 @@ class SkillSource(_Files):
         for rel in sorted(files):
             if rel == 'SKILL.md':
                 continue
-            m = re.fullmatch(r'references/([^/]+)\.md', rel)
-            if not m or not SKILL_NAME.match(m.group(1)):
+            if not skill.is_skill_file(rel):
                 raise ValueError('skill manifest: %s is not SKILL.md or references/<name>.md' % rel)
-            entries.append(('rtl8814au://skill/references/' + m.group(1), m.group(1), os.path.join(refs_root, rel),
+            name = rel[len('references/'):-len('.md')]
+            entries.append(('rtl8814au://skill/references/' + name, name, os.path.join(refs_root, rel),
                             self._meta(files[rel])))
         _Files.__init__(self, entries)
 
@@ -129,11 +124,7 @@ class SkillSource(_Files):
     def default(cls):
         """The MCP entry a wheel carries (rtl8814au/_skill_mcp, its references in rtl8814au/_skill), else a
         checkout's (skills/rtl8814au-mcp, its references in skills/rtl8814au)."""
-        packaged = os.path.join(_HERE, '_skill_mcp')
-        if os.path.isfile(os.path.join(packaged, 'manifest.json')):
-            return cls(packaged, os.path.join(_HERE, '_skill'))
-        skills = os.path.join(_CHECKOUT, 'skills')
-        return cls(os.path.join(skills, 'rtl8814au-mcp'), os.path.join(skills, 'rtl8814au'))
+        return cls(skill.skill_dir('rtl8814au-mcp'), skill.skill_dir('rtl8814au'))
 
     def templates(self):
         return [{'uriTemplate': 'rtl8814au://skill/references/{name}', 'name': 'reference', 'mimeType': MARKDOWN,
@@ -169,6 +160,22 @@ def ops_text(manifest, names):
     return '\n'.join(lines) + '\n'
 
 
+# The prompts (prompts/list): the session prime (prime.py) to start or resume a session, and a handoff for the next
+# agent built on it. Neither is a tool: the tools list and its pins stay as they are.
+START_SESSION_LINE = "Discover first, as the server's instructions say."
+HANDOFF_ASK = ('Write a handoff for the next agent: what you changed on which interface, what you left running, and '
+               'what to restore.')
+PROMPTS = [
+    {'name': 'start-session',
+     'description': 'Start or resume a session: what the discovery ops answer now (the module, this process\'s '
+                    'privileges, the ops by safety class, the adapters, each interface and who controls it).'},
+    {'name': 'handoff',
+     'description': 'Hand the session to the next agent: what you changed, what you left running and what to '
+                    'restore, with the current session prime.',
+     'arguments': [{'name': 'note', 'description': 'what the next agent must know', 'required': False}]},
+]
+
+
 class Server(object):
     def __init__(self, caller, source=None, timeout_ms=DEFAULT_TIMEOUT_MS, profile='core'):
         if profile not in PROFILES:
@@ -193,6 +200,7 @@ class Server(object):
             'resources/list': self.resources_list,
             'resources/templates/list': lambda p: {'resourceTemplates': self.source.templates()},
             'resources/read': self.resources_read,
+            'prompts/list': lambda p: {'prompts': PROMPTS}, 'prompts/get': self.prompts_get,
         }
 
     def instructions(self):
@@ -207,7 +215,8 @@ class Server(object):
             raise RpcError(INVALID_PARAMS, 'initialize needs params.protocolVersion (text)')
         return {'protocolVersion': asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 'capabilities': {'tools': {'listChanged': False},
-                                 'resources': {'subscribe': False, 'listChanged': False}},
+                                 'resources': {'subscribe': False, 'listChanged': False},
+                                 'prompts': {'listChanged': False}},
                 'serverInfo': {'name': 'rtl8814au', 'version': __version__},
                 'instructions': self.instructions()}
 
@@ -247,6 +256,34 @@ class Server(object):
             return {'contents': [{'uri': uri, 'mimeType': MARKDOWN, 'text': data.decode('utf-8'),
                                   '_meta': {'version': _version(data)}}]}
         return {'contents': self.source.read(uri)}
+
+    def prompts_get(self, params):
+        name, args = params.get('name'), params.get('arguments', {})
+        known = dict((p['name'], p) for p in PROMPTS)
+        if not isinstance(name, str):
+            raise RpcError(INVALID_PARAMS, 'prompts/get needs params.name (text): one of %s' % ', '.join(known))
+        if name not in known:
+            raise RpcError(INVALID_PARAMS, 'no prompt %s; prompts/list names them: %s'
+                           % (json.dumps(name), ', '.join(known)), {'name': name})
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            raise RpcError(INVALID_PARAMS, 'params.arguments must be an object (the prompt\'s arguments)')
+        takes = [a['name'] for a in known[name].get('arguments', [])]
+        for k in sorted(args):
+            if k not in takes:
+                raise RpcError(INVALID_PARAMS, 'prompt %s takes no argument %s%s' % (
+                    name, json.dumps(k), ' (it takes %s)' % ', '.join(takes) if takes else ''))
+            if not isinstance(args[k], str):
+                raise RpcError(INVALID_PARAMS, 'prompt %s: the argument %s is text' % (name, k))
+        from . import prime
+        block = prime.prime(self.caller)
+        if name == 'start-session':
+            text = block + START_SESSION_LINE + '\n'
+        else:
+            text = HANDOFF_ASK + '\n\n' + block + ('note: %s\n' % args['note'] if 'note' in args else '')
+        return {'description': known[name]['description'],
+                'messages': [{'role': 'user', 'content': {'type': 'text', 'text': text}}]}
 
     # JSON-RPC
     @staticmethod

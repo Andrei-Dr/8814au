@@ -39,6 +39,20 @@ files the entry's `manifest.json` lists, each with its version and date as `_met
 `instructions` are that `SKILL.md` (its frontmatter aside) and one line naming the profile and the default
 `timeout_ms`.
 
+## Prompts
+
+Two prompts (`prompts/list`, `prompts/get`), neither a tool, so the tool list and its bytes stay as they are:
+
+- `start-session`, no arguments: one user message holding the session prime, the block `python -m rtl8814au
+  prime` prints ([cli.md](cli.md)), then the line "Discover first, as the server's instructions say." It is at
+  most 6000 bytes; a client fires it when a session starts or resumes after a compaction.
+- `handoff`, with an optional text argument `note` (what the next agent must know): one user message asking for a
+  handoff (what you changed on which interface, what you left running, and what to restore), then the current
+  prime and, when given, the line `note: <note>`.
+
+A name that is not one of the two, a request without a name, an argument the prompt does not take or one that is
+not text is answered with the JSON-RPC error -32602 (invalid params) naming the problem.
+
 ## Over ssh
 
 From another machine, run the same command over ssh, for example in a client's MCP configuration:
@@ -47,6 +61,19 @@ From another machine, run the same command over ssh, for example in a client's M
 {"mcpServers": {"rtl8814au": {"command": "ssh", "args": ["-T", "root@radio-host",
   "python3", "-m", "rtl8814au", "mcp"]}}}
 ```
+
+With the SDK installed on both machines, the relay does the same from the client's side: `python -m rtl8814au mcp
+--remote user@radio-host` forwards every message to one long-lived server on that host over ssh.
+
+The plugin of this repository (`plugin/`, for agent hosts that load plugins) starts the server through the
+installed console script, so the SDK must be installed where the client runs:
+
+```json
+{"mcpServers": {"rtl8814au": {"command": "rtl8814au", "args": ["mcp"]}}}
+```
+
+For an adapter on another machine, the same entry with `"args": ["mcp", "--remote", "user@radio-host"]` relays
+to it (`user@radio-host` stands for your own ssh destination).
 
 The server answers one request at a time and ends when its stdin closes. Every profile reaches every op, the
 guarded ones included: give it to an agent only for an adapter the agent owns ([ownership.md](ownership.md)).

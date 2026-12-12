@@ -24,6 +24,9 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'foreign_wiphy', 'write_ack_set_interface', 'write_ack_set_channel', 'write_ack_new_interface',
           'write_ack_del_interface', 'write_eperm', 'files', 'link_state', 'ethtool_values', 'fcsfail_gauges',
           'packet_ring',
+          # the recorder reads no driver information (ETHTOOL_GDRVINFO), and the recorded module reported no
+          # firmware in it: driver.identity's firmware is tested over the answer fake.py models
+          'ethtool_drvinfo',
           # the regulatory ops (reg.get, reg.set): no GET_REG recording yet; the recorder is asked for one
           'get_reg', 'req_set_reg',
           # iface.set_txpower: a write; recorded only by its conformance case, which needs a module with rtw_api
@@ -61,10 +64,12 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           # (transport_linux.run_inject) over a scripted kernel that accepts what the world does not fail, so no
           # kernel answer is invented; the recording is owed to the recorder's owner
           'packet_inject',
-
           # added in review: the ops that drive wpa_supplicant and hostapd (sta.*, ap.status) run over a modeled
           # control interface (tests/wpamodel.py) until a session with the daemons on the rig is recorded
-          'wpa_ctrl'}
+          'wpa_ctrl',
+          # added in review: no nl80211 multicast datagram was ever recorded (a connect names the network the
+          # recorder joined), so events.watch is tested over the datagrams and overruns fake.with_events models
+          'events_watch'}
 
 
 def owed():

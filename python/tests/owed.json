@@ -67,6 +67,11 @@
       "record": "ethtool -S values beside the golden"
     },
     {
+      "id": "ethtool_drvinfo",
+      "models": "ethtool's driver information of the adapter's interface (ETHTOOL_GDRVINFO): empty fw_version as the recorded module gives it, and the firmware version a test sets",
+      "record": "ETHTOOL_GDRVINFO of the adapter's interface, up and down, beside the golden"
+    },
+    {
       "id": "fcsfail_gauges",
       "models": "the mon_fcsfail_if / mon_fcsfail_vif gauges following the interfaces' flags (the driver's fcsfail gauges, not on the recorded module)",
       "record": "ethtool -S of a module with the fcsfail gauges, before and after set_monitor_flags on each interface"
@@ -150,6 +155,11 @@
       "id": "wpa_ctrl",
       "models": "the replies and events of a wpa_supplicant and a hostapd control interface (tests/wpamodel.py: STATUS, ADD_NETWORK, SET_NETWORK, GET_NETWORK, LIST_NETWORKS, SELECT_NETWORK, REMOVE_NETWORK, DISCONNECT, STA-FIRST, STA-NEXT and the CTRL-EVENT lines), with made-up networks and stations",
       "record": "a session of the sta.status, sta.connect, sta.disconnect and ap.status conformance cases against the daemons on the rig, their replies and events with SSIDs, addresses and keys scrubbed"
+    },
+    {
+      "id": "events_watch",
+      "models": "the nl80211 multicast subscription (fake.with_events): one socket joined to every named group, each next() one scripted datagram split into its messages, an 'overrun' entry for one ENOBUFS, and the deadline read on the subscription's own clock (no multicast datagram was ever recorded)",
+      "record": "an mlme multicast datagram of a connect and a disconnect, recorded on the rig"
     }
   ]
 }

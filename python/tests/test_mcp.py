@@ -75,7 +75,8 @@ def test_initialize_answers_the_version_capabilities_and_instructions():
     res = r['result']
     assert res['protocolVersion'] == '2025-06-18'
     assert res['capabilities'] == {'tools': {'listChanged': False},
-                                   'resources': {'subscribe': False, 'listChanged': False}}
+                                   'resources': {'subscribe': False, 'listChanged': False},
+                                   'prompts': {'listChanged': False}}
     assert res['serverInfo'] == {'name': 'rtl8814au', 'version': __version__}
     # the MCP entry, its frontmatter aside (one source, no copy), then one line on this server
     assert res['instructions'] == entry_body() + '\n\nThis server: the full profile; a call that names no ' \
@@ -502,3 +503,79 @@ def test_the_server_process_over_stdio():
         assert replies[3]['result']['contents'][0]['text'].encode() == f.read()
     env4 = envelope(replies[4])
     assert env4['ok'] is True and env4['result']['rtw_api'] == M.rtw_api
+
+
+# prompts: the session prime and the handoff
+
+def prime_of(w=None):
+    from rtl8814au import prime
+    return prime.prime(ops.Caller(M, ops.REGISTRY, fake.FakeTransport(w)))
+
+
+def prompt(name, arguments=None, i=1):
+    p = {} if name is None else {'name': name}
+    if arguments is not None:
+        p['arguments'] = arguments
+    return req(i, 'prompts/get', p)
+
+
+def test_prompts_list_names_start_session_and_handoff():
+    (r,), _ = session([req(1, 'prompts/list')])
+    listed = r['result']['prompts']
+    assert [p['name'] for p in listed] == ['start-session', 'handoff']
+    assert all(isinstance(p['description'], str) and p['description'] for p in listed)
+    assert 'arguments' not in listed[0]
+    assert listed[1]['arguments'] == [{'name': 'note', 'description': 'what the next agent must know',
+                                       'required': False}]
+
+
+def test_start_session_is_the_prime_block_then_the_discover_first_line():
+    (r,), _ = session([prompt('start-session')])
+    res = r['result']
+    assert isinstance(res['description'], str) and res['description']
+    assert res['messages'] == [{'role': 'user', 'content': {
+        'type': 'text', 'text': prime_of() + mcp.START_SESSION_LINE + '\n'}}]
+    assert mcp.START_SESSION_LINE == "Discover first, as the server's instructions say."
+
+
+def test_the_start_session_text_fits_the_prime_budget_in_the_worst_world():
+    from rtl8814au import prime
+    w, _, _ = fake.with_second_adapter(fake.world(caps=()))
+    first = w['ifaces']['wlan0']
+    for k in range(20):
+        w['ifaces']['wlx%012d' % k] = dict(first, ifindex=1000 + k, mac='02:00:00:00:20:%02x' % k)
+    (r,), _ = session([prompt('start-session')], w=w)
+    text = r['result']['messages'][0]['content']['text']
+    assert len(text.encode('utf-8')) <= prime.MAX_BYTES
+
+
+def test_handoff_asks_for_the_handoff_with_the_prime_and_the_note():
+    (r, r2), _ = session([prompt('handoff', {'note': 'x'}), prompt('handoff', i=2)])
+    ask = ('Write a handoff for the next agent: what you changed on which interface, what you left running, and '
+           'what to restore.')
+    assert mcp.HANDOFF_ASK == ask
+    assert r['result']['messages'] == [{'role': 'user', 'content': {
+        'type': 'text', 'text': ask + '\n\n' + prime_of() + 'note: x\n'}}]
+    assert r2['result']['messages'][0]['content']['text'] == ask + '\n\n' + prime_of()
+
+
+@pytest.mark.parametrize('msg,why', [
+    (prompt('handoff', {'note': 3}), 'note'),
+    (prompt('nope'), 'nope'),
+    (prompt(None), 'name'),
+    (prompt('handoff', {'other': 'x'}), 'other'),
+    (prompt('start-session', ['x']), 'arguments'),
+])
+def test_a_bad_prompt_request_is_invalid_params_naming_the_problem(msg, why):
+    (r,), _ = session([msg])
+    assert r['error']['code'] == mcp.INVALID_PARAMS and why in r['error']['message'], r
+
+
+def test_the_prompts_leave_the_tools_list_as_it_was():
+    (r,), _ = session([req(1, 'tools/list')], profile='core')
+    assert hashlib.sha256(mcp.head_bytes(r['result']['tools'])).hexdigest() == CORE_HEAD_SHA256_PIN()
+
+
+def CORE_HEAD_SHA256_PIN():
+    import test_mcp_surface
+    return test_mcp_surface.CORE_HEAD_SHA256

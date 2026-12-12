@@ -12,6 +12,8 @@ python -m rtl8814au ops [--available] [--safety CLASS] [--timeout-ms N]
 python -m rtl8814au describe <op>
 python -m rtl8814au tools --format anthropic|openai|mcp [--safety read]
 python -m rtl8814au mcp [--profile core|full] [--timeout-ms N]
+python -m rtl8814au prime
+python -m rtl8814au skill --path | --install DIR
 python -m rtl8814au --version
 ```
 
@@ -28,8 +30,22 @@ python -m rtl8814au --version
   available now; `--safety CLASS`: only that class). `describe <op>` prints the op's catalog entry. `tools`
   exports the ops as tool definitions ([llm-harness.md](llm-harness.md)). `mcp` serves them over the Model
   Context Protocol ([mcp.md](mcp.md)). `--version` prints `{"package", "rtw_api", "url"}`.
+- `prime` prints the session prime, the one subcommand whose output is plain text: what `driver.identity`,
+  `driver.doctor`, `ops.list`, `adapter.list`, `iface.list` and `iface.info` answer now, in one block of at most
+  6000 bytes (1500 tokens at 4 UTF-8 bytes each) with no clock or process id in it, so the same machine prints the
+  same bytes. It names the module, the SDK and catalog versions, this process's capabilities and the doctor's
+  problems, the ops by safety class (and, per reason, the ones that may not run), the adapters, and up to 16
+  interfaces with their link state and who controls each ([ownership.md](ownership.md)). A discovery call that
+  answers an error is named in its place, and the exit code is still 0. Run it at the start of a session, for
+  example from an agent host's session-start hook, and again after a context compaction.
+- `skill --path` prints `{"path"}`, the directory of this skill as the install carries it. `skill --install DIR`
+  copies it, for an agent host without MCP, into `DIR/rtl8814au`: exactly the files its `manifest.json` lists, and
+  that manifest. It prints `{"installed", "files", "changed"}`; run again over an identical copy, it writes nothing
+  (`changed` false) and leaves other files there alone. It never overwrites: a listed file that differs or is
+  missing, a symbolic link where it would write, or a `DIR` that is not a directory refuses the whole install
+  (exit 2, the message names the path) before anything is written.
 
-Output is always JSON on stdout with sorted keys, with no prompts and no color: the envelope of the op
+Output is otherwise always JSON on stdout with sorted keys, with no prompts and no color: the envelope of the op
 ([envelope.md](envelope.md)). Exit codes: 0 the op succeeded, 1 the op returned an error envelope, 2 a usage
 error (printed as an error envelope with code `invalid_argument`).
 

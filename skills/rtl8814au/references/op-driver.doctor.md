@@ -72,6 +72,10 @@ Its `result`:
       "may_run": true,
       "reason": null
     },
+    "events.watch": {
+      "may_run": true,
+      "reason": null
+    },
     "iface.add_monitor": {
       "may_run": false,
       "reason": "this process lacks CAP_NET_ADMIN"

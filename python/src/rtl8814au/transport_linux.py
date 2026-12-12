@@ -10,8 +10,10 @@ file half is tested on any OS over a temporary tree.
 import errno
 import math
 import os
+import select
 import struct
 import sys
+import time
 
 from .transport import Transport, TransportError
 
@@ -154,6 +156,31 @@ class LinuxTransport(Transport):
         s = nl._open()  # the family's id and its multicast groups come with the bound socket
         return ScanEvents(nl.codec, s.prid, s.mcast_groups['scan'], ifindex)
 
+    def nl80211_events(self, groups, clock=time.monotonic_ns):
+        if not LINUX:
+            raise _not_linux('nl80211')
+        from ._nl80211 import Events
+        nl = self._socket()
+        s = nl._open()  # the family's id and its multicast groups come with the bound socket
+        return Events(nl.codec, s.prid, list(groups), s.mcast_groups, clock=clock)
+
+    def link_events(self, clock=time.monotonic_ns):
+        if not LINUX:
+            raise _not_linux('rtnetlink')
+        from . import _rtnl
+        return _rtnl.LinkEvents(clock=clock)
+
+    def wait_events(self, subs, deadline_ns):
+        # the subscriptions' sockets (netlink; any socket select() takes): no Linux-only call here
+        left = (deadline_ns - subs[0].clock()) / 1e9
+        if left <= 0:
+            return None
+        ready, _, _ = select.select([s.sock for s in subs], [], [], left)
+        for s in subs:
+            if s.sock in ready:
+                return s
+        return None
+
     def link(self, ifname):
         if not LINUX:
             raise _not_linux('rtnetlink')
@@ -177,6 +204,12 @@ class LinuxTransport(Transport):
             raise _not_linux('ethtool')
         from . import _ethtool
         return _ethtool.stats(ifname)
+
+    def ethtool_drvinfo(self, ifname):
+        if not LINUX:
+            raise _not_linux('ethtool')
+        from . import _ethtool
+        return _ethtool.drvinfo(ifname)
 
     # the packet socket: the capture engine opens and owns it for reading (off Linux it raises CaptureError
     # unavailable itself); sending opens its own, used only while one call runs. That one send socket serves

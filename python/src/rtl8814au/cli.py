@@ -8,12 +8,17 @@
   rtl8814au describe <op>
   rtl8814au tools --format anthropic|openai|mcp [--safety CLASS]
   rtl8814au mcp [--profile core|full] [--timeout-ms N] [--remote TARGET] [--remote-python PATH]
+  rtl8814au prime
+  rtl8814au skill --path | --install DIR
   rtl8814au --version
 
 mcp serves the ops as an MCP server on stdin and stdout (mcp.py) until stdin ends: profile core (the default)
 lists the discovery ops plus find, describe and do, which reach every op; full lists one tool per op as well.
 With --remote TARGET it is instead the relay (mcp_relay.py): a plain forwarder to one long-lived
 `ssh TARGET PATH -m rtl8814au mcp` server on the radio host, the profile and timeout passed through to it.
+prime prints the session prime (prime.py): the discovery calls in one plain-text block, exit 0 even when one of
+them answered an error (the block names it). skill --path prints the directory of the skill this install carries;
+skill --install DIR copies it into DIR/rtl8814au for a host without MCP, never overwriting (skill.py).
 Otherwise stdout is always one JSON document with sorted keys; no prompts, no color. Exit 0: ok; 1: the op answered an
 error (the envelope says which); 2: usage (an error envelope with code invalid_argument).
 """
@@ -163,7 +168,7 @@ def main(argv=None, caller=None, stdout=None):
         caller = caller or _caller()
         m = caller.m
         if not argv:
-            raise Usage('an op, or one of: ops, describe, tools, mcp, --version')
+            raise Usage('an op, or one of: ops, describe, tools, mcp, prime, skill, --version')
         cmd = argv[0]
         if cmd == '--version':
             _emit(out, {'package': __version__, 'rtw_api': m.rtw_api, 'url': __url__})
@@ -215,6 +220,25 @@ def main(argv=None, caller=None, stdout=None):
                 return mcp_relay.run(remote, remote_python or mcp_relay.DEFAULT_REMOTE_PYTHON, profile,
                                      timeout_ms)
             return mcp.run(caller, timeout_ms, profile)
+        if cmd == 'skill':
+            from . import skill
+            rest = argv[1:]
+            if rest == ['--path']:
+                _emit(out, {'path': skill.skill_dir()})
+                return 0
+            if len(rest) == 2 and rest[0] == '--install' and rest[1] and not rest[1].startswith('--'):
+                try:
+                    _emit(out, skill.install(rest[1]))
+                except skill.Refused as e:
+                    raise Usage('skill --install: %s' % e)
+                return 0
+            raise Usage('skill takes --path or --install DIR (a skills directory; the skill goes in DIR/rtl8814au)')
+        if cmd == 'prime':
+            if len(argv) != 1:
+                raise Usage('prime takes no argument')
+            from . import prime
+            out.write(prime.prime(caller))
+            return 0
         if cmd == 'ops':
             args, timeout_ms, rest = {}, DEFAULT_TIMEOUT_MS, argv[1:]
             while rest:

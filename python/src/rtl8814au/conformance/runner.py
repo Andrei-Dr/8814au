@@ -102,6 +102,23 @@ def default_call():
     return rtl8814au.call
 
 
+def own_call():
+    """The call of a Caller over a transport of its own: its own netlink sockets, for the second thread of a case
+    (the default caller's are used by the case's other calls meanwhile). The callable carries close: the case's
+    cleanup closes the transport, rather than leaving its sockets to the interpreter's collection of the case."""
+    from ..manifest import load
+    from ..ops import REGISTRY, Caller
+    from ..transport_linux import LinuxTransport
+    t = LinuxTransport()
+    call = Caller(load(), REGISTRY, t).call
+
+    def second(op, args=None, **kw):
+        return call(op, args, **kw)
+
+    second.close = t.close
+    return second
+
+
 ALLOW = ('disruptive', 'transmit')
 
 
@@ -113,6 +130,10 @@ def allowing(call):
     def wrapped(op, args=None, **kw):
         kw.setdefault('allow', ALLOW)
         return call(op, args, **kw)
+
+    close = getattr(call, 'close', None)
+    if close is not None:
+        wrapped.close = close  # the closer of the call's own transport travels with the wrapped call
     return wrapped
 
 
@@ -173,6 +194,9 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
     if unknown:
         print('--not-here names ops without cases: %s' % ', '.join(unknown), file=err)
         return 2
+    # a case's second thread: with the default call, a caller of its own (the default one's netlink socket is the
+    # case's); with a call the run was given (a test over a fake transport), that same call
+    second = (lambda: allowing(own_call())) if call is None else None
     if call is None:
         call = default_call()
     call = allowing(call)
@@ -188,15 +212,16 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
         if only is not None and mod.OP not in only:
             continue
         for name, fn in case_functions(mod):
-            ctx = Ctx(call, fs, a, mod.OP)
+            ctx = Ctx(call, fs, a, mod.OP, second=second)
             t0 = time.monotonic()
             stop = None
             try:
                 try:
                     if mod.OP in a.not_here:
                         raise NotApplicable('%s is not exercised on this host (--not-here)' % mod.OP)
-                    fn(ctx)
-                    verdict, detail = 'pass', ''
+                    said = fn(ctx)
+                    # a case may return a text: what it saw, recorded with its pass (it judges nothing by it)
+                    verdict, detail = 'pass', said if isinstance(said, str) else ''
                 except Fail as e:
                     verdict, detail = 'fail', str(e)
                 except NotApplicable as e:

@@ -32,7 +32,8 @@ Parent skill: rtl8814au
 - [op-ap.md](op-ap.md): The ops of the `ap` namespace: `ap.status`.
 - [op-counters.md](op-counters.md): The ops of the `counters` namespace: `counters.read`.
 - [op-driver.doctor.md](op-driver.doctor.md): What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.
-- [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity.
+- [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.
+- [op-events.md](op-events.md): The ops of the `events` namespace: `events.watch`.
 - [op-iface.add_monitor.md](op-iface.add_monitor.md): Add a monitor vif on an adapter, as iw dev IF interface add NAME type monitor [flags]. One more vif than the driver takes per adapter (api/nl80211.json monitor_vif) is busy: refused before sending on a module this manifest describes, by the kernel on any other.
 - [op-iface.del.md](op-iface.del.md): Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false.
 - [op-iface.info.md](op-iface.info.md): One interface: type, MAC, operating frequency and width, TX power level, link state.
@@ -50,7 +51,7 @@ Parent skill: rtl8814au
 - [op-monitor.inject.md](op-monitor.inject.md): Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted.
 - [op-monitor.profile.md](op-monitor.profile.md): The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.
 - [op-monitor.sample.md](op-monitor.sample.md): Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.
-- [op-ops.md](op-ops.md): The ops of the `ops` namespace: `ops.list`.
+- [op-ops.list.md](op-ops.list.md): Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.
 - [op-params.md](op-params.md): The ops of the `params` namespace: `params.read`, `params.set`.
 - [op-reg.get-examples.md](op-reg.get-examples.md): The catalog's examples of `reg.get`: each call and its answer.
 - [op-reg.get.md](op-reg.get.md): The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.
@@ -64,7 +65,7 @@ Parent skill: rtl8814au
 
 ## Schemas
 
-- [schema-AdapterIdentity.md](schema-AdapterIdentity.md): An adapter of this driver: its wiphy, its USB device (null when sysfs does not show it), and firmware and chip_cut, null in this version: the driver reports neither through drvinfo or the wiphy
+- [schema-AdapterIdentity.md](schema-AdapterIdentity.md): An adapter of this driver: its wiphy, its USB device (null when sysfs does not show it), the version of the firmware its chip runs as the driver reports it (ethtool's driver information, fw_version; null when it reports none: the chip runs none because the adapter is down or the driver keeps it powered off while idle, the module was built before it reported the firmware, or no interface of the adapter answers ethtool), and chip_cut, null in this version: the driver does not report the chip's cut
 - [schema-AdapterList.md](schema-AdapterList.md): The `AdapterList` schema of the catalog.
 - [schema-AdapterRef.md](schema-AdapterRef.md): A wiphy name (phy0) or the name of any interface on the adapter.
 - [schema-Alpha2.md](schema-Alpha2.md): An ISO 3166-1 alpha-2 country code in capitals, or 00 for the world domain.
@@ -93,6 +94,11 @@ Parent skill: rtl8814au
 - [schema-Element.md](schema-Element.md): one information element of ies: its id, the length its header declares (null for a stray last byte), the bytes there (len, hex); len < declared_len when the bytes end first
 - [schema-Envelope.md](schema-Envelope.md): what every call returns (call(), the CLI, a tool call): ok with the result, or an error; nothing else
 - [schema-ErrorEnvelope.md](schema-ErrorEnvelope.md): The `ErrorEnvelope` schema of the catalog.
+- [schema-Event.md](schema-Event.md): The `Event` schema of the catalog.
+- [schema-EventData.md](schema-EventData.md): What the event's message carried, per kind: a field the kernel did not send is null and its name is in the event's absent, and a field of another kind is not present at all.
+- [schema-EventKind.md](schema-EventKind.md): The events of one adapter that events.watch reads: from nl80211's mlme multicast group (connect to mic_failure), its config group (iface_new, iface_del, iface_type), its regulatory group (reg_change) and rtnetlink's link group (link). Event.cmd names the command behind the kind
+- [schema-EventOld.md](schema-EventOld.md): The old value of what an event changed, per kind, from the snapshot the watch read after it joined its groups and each event since: a field the watch did not know is null and named in the event's absent as old.<field>, and a field of another kind is not present at all.
+- [schema-EventWatch.md](schema-EventWatch.md): The `EventWatch` schema of the catalog.
 - [schema-Exchange.md](schema-Exchange.md): What one monitor.exchange call sent and heard. The frames heard are stamped by the kernel's clock for the instant it took them; the sends are timed by this host's clock at the moment the send call began plus the pacing plan (send k begins interval_ms*k after the first, the loop's own rule). These are two clocks, not corrected for drift between them: delta_ns is the honest as-measured difference, sound for a self-echo or an exchange of tens of milliseconds, not a sub-microsecond claim about the air. The window opens at the first send and closes window_ms after the last estimated one; stopped_at_deadline says the call's timeout_ms closed it first. A frame received inside the window whose bytes are one of the frames that was sent (the FCS the hardware appends not counted) is the interface hearing itself: counted in self_rx, never an answer. Whether a radio hears its own transmission at all is a property of the radio; it is reported, never assumed. An injected frame goes out behind the same channel access as every other frame, so nothing here is timed at SIFS.
 - [schema-FcsfailActive.md](schema-FcsfailActive.md): whether the adapter's interface and its monitor vif ask for FCS-error frames now, from the module's gauges mon_fcsfail_if and mon_fcsfail_vif (nl80211 never reports monitor flags back); unknown when the module has no such gauges. The gauges report the ask, not the delivery: beside a station a monitor vif's flag delivers nothing, FCS-error frames reach a monitor interface only while it is in monitor mode
 - [schema-FlagVerdict.md](schema-FlagVerdict.md): The `FlagVerdict` schema of the catalog.
@@ -108,6 +114,8 @@ Parent skill: rtl8814au
 - [schema-Iftype.md](schema-Iftype.md): nl80211's interface types; which ones an adapter takes is its own to say (adapter.capabilities iftypes, checked at call time)
 - [schema-IftypeResult.md](schema-IftypeResult.md): Iftype as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Injection.md](schema-Injection.md): What one monitor.inject call put on the air. sent counts the frames the kernel accepted; a frame the driver drops after accepting it (a rate it cannot send on the band, width or chain count in force) shows in the interface's netdev statistics (/sys/class/net/IF/statistics/tx_dropped), not in sent. A frame the kernel itself refused (a transmit pool that stayed full through the transport's own waits, or any other send error) is counted in errors and the loop went on to the next frame. Injection uses the regulatory domain in force. An injected ACK or other control frame goes out behind the same channel access as every other frame, so it is NOT sent at SIFS (fine for a tool that runs its own exchange, useless as an acknowledgment to a live AP). path names which transmit path the call used and qdisc_bypass whether the sending socket bypassed the qdisc.
+- [schema-KeyType.md](schema-KeyType.md): nl80211's MIC key types; the MIC failure event names the key type that failed
+- [schema-KeyTypeResult.md](schema-KeyTypeResult.md): KeyType as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-LinkState.md](schema-LinkState.md): The `LinkState` schema of the catalog.
 - [schema-MacAddress.md](schema-MacAddress.md): The `MacAddress` schema of the catalog.
 - [schema-Match.md](schema-Match.md): how the loaded module's rtw_api matches this SDK's manifest
@@ -126,8 +134,12 @@ Parent skill: rtl8814au
 - [schema-RegAdapter.md](schema-RegAdapter.md): The `RegAdapter` schema of the catalog.
 - [schema-RegChannel.md](schema-RegChannel.md): The `RegChannel` schema of the catalog.
 - [schema-RegDomain.md](schema-RegDomain.md): The `RegDomain` schema of the catalog.
+- [schema-RegInitiator.md](schema-RegInitiator.md): nl80211's regulatory initiators: who asked for the regulatory change an event reports
+- [schema-RegInitiatorResult.md](schema-RegInitiatorResult.md): RegInitiator as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-RegPlan.md](schema-RegPlan.md): The `RegPlan` schema of the catalog.
 - [schema-RegRule.md](schema-RegRule.md): The `RegRule` schema of the catalog.
+- [schema-RegType.md](schema-RegType.md): nl80211's regulatory domain types: what kind of domain a regulatory change set
+- [schema-RegTypeResult.md](schema-RegTypeResult.md): RegType as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Regulatory.md](schema-Regulatory.md): The `Regulatory` schema of the catalog.
 - [schema-RegulatorySet.md](schema-RegulatorySet.md): The `RegulatorySet` schema of the catalog.
 - [schema-Rtap.md](schema-Rtap.md): The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say.

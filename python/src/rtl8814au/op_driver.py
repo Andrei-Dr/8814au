@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """driver.identity and driver.doctor: the loaded module, its manifest, its adapters, and what this process may do."""
+import errno
+
 from . import _capture
 from .discovery import module_name
 from .op_local import availability
 from .ops import CAPS, op
+from .transport import TransportError
 
 USB = (('id_vendor', 'idVendor', str), ('id_product', 'idProduct', str), ('bcd_device', 'bcdDevice', str),
        ('speed_mbps', 'speed', int), ('busnum', 'busnum', int), ('devnum', 'devnum', int))
@@ -24,6 +27,22 @@ def _usb(t, phy):
     return out
 
 
+def _firmware(ctx, wiphy):
+    """The version of the firmware WIPHY's chip runs, as the driver reports it in ethtool's driver information
+    (fw_version), or None when it reports none: the chip runs none (the driver loads it when the adapter's first
+    interface is brought up and powers an idle adapter off), the module was built before it reported the firmware,
+    or no interface of the adapter answers ethtool (a monitor vif answers none)."""
+    for x in sorted((x for x in ctx.live.ifaces().values() if x['wiphy'] == wiphy), key=lambda x: x['ifindex']):
+        try:
+            info = ctx.transport.ethtool_drvinfo(x['ifname'])
+        except TransportError as e:
+            if e.errno in (errno.EOPNOTSUPP, errno.ENODEV) and e.code is None:
+                continue  # no ethtool on this interface (a vif), or it went away: ask the next
+            raise
+        return info['fw_version'] or None
+    return None
+
+
 @op('driver.identity')
 def driver_identity(ctx):
     live = ctx.live
@@ -35,7 +54,8 @@ def driver_identity(ctx):
             if not live.ours(idx):
                 continue
             phy = live.wiphys()[idx].get('NL80211_ATTR_WIPHY_NAME')
-            adapters.append({'phy': phy, 'wiphy': idx, 'usb': _usb(t, phy), 'firmware': None, 'chip_cut': None})
+            adapters.append({'phy': phy, 'wiphy': idx, 'usb': _usb(t, phy), 'firmware': _firmware(ctx, idx),
+                             'chip_cut': None})
     return {'module': dict(live.module()), 'kernel': osrel.strip() if osrel else None, 'match': live.match(),
             'adapters': adapters, 'capture_engine': _capture.engine_info()}
 

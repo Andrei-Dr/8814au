@@ -7,7 +7,8 @@
 
 Steps (each in a fresh venv made by PY with pip, cwd outside any checkout):
   build     wheel and sdist from a clone of REV: the wheel's version is the one __init__.py writes,
-            it carries rtl8814au/_api, and as license files python/LICENSE (MIT) and LICENSES/ISC.txt (api/vendor); the sdist carries no driver file; a wheel built from
+            it carries rtl8814au/_api and the two skills (rtl8814au/_skill and _skill_mcp, byte for byte the
+            tree's skills/rtl8814au and skills/rtl8814au-mcp), and as license files python/LICENSE (MIT) and LICENSES/ISC.txt (api/vendor); the sdist carries no driver file; a wheel built from
             the sdist has the same members as the direct one.
             The two wheels of one tree: with RTL8814AU_BUILD_C=0 the pure one (py3-none-any, Root-Is-Purelib
             true, no compiled file, also when a stale helper lies in the source tree); with nothing set and
@@ -18,7 +19,9 @@ Steps (each in a fresh venv made by PY with pip, cwd outside any checkout):
             installed `rtl8814au` script and `python -m rtl8814au` start (--version, describe, tools),
             driver.doctor, `ops` and a dry-run op answer the envelope this host must answer (judge_answers),
             and the installed CLI and object API dry-run an op over the commit's recorded fake transport and
-            send nothing; the capture engine reports the helper present where one can be built (and it passes
+            send nothing; `rtl8814au skill --path` names the installed skill with every file its manifest
+            lists, and `rtl8814au mcp` answers initialize and tools/list over stdio with the core tools; the
+            capture engine reports the helper present where one can be built (and it passes
             the engine's own comparison with the Python implementation), absent elsewhere
   editable  pip install -e <clone>: the manifest comes from <clone>/api
 
@@ -143,6 +146,86 @@ def check_wheel(names):
     return meta[0]
 
 
+# the skill copies a wheel carries (pyproject.toml's force-include): wheel prefix -> the tree's directory
+SKILL_COPIES = (('rtl8814au/_skill/', 'skills/rtl8814au/'), ('rtl8814au/_skill_mcp/', 'skills/rtl8814au-mcp/'))
+
+
+def check_skill_bytes(members, src):
+    """MEMBERS ({wheel name: bytes}) hold each skill copy byte for byte as the tree SRC has it: every file of
+    skills/rtl8814au and skills/rtl8814au-mcp, nothing more, nothing else."""
+    n = 0
+    for prefix, tree in SKILL_COPIES:
+        root = os.path.join(src, tree)
+        want = {}
+        for base, dirs, files in os.walk(root):
+            dirs.sort()
+            for f in sorted(files):
+                p = os.path.join(base, f)
+                with open(p, 'rb') as fh:
+                    want[prefix + os.path.relpath(p, root).replace(os.sep, '/')] = fh.read()
+        have = dict((k, v) for k, v in members.items() if k.startswith(prefix))
+        for name in sorted(set(want) | set(have)):
+            if name not in have:
+                raise Failed('the wheel lacks %s (the tree has %s)' % (name, tree + name[len(prefix):]))
+            if name not in want:
+                raise Failed('the wheel has %s, which the tree does not (%s)' % (name, tree))
+            if have[name] != want[name]:
+                raise Failed('the wheel\'s %s differs from the tree\'s %s' % (name, tree + name[len(prefix):]))
+        n += len(want)
+    return 'its %d skill files are the tree\'s byte for byte' % n
+
+
+def judge_skill_path(rc, doc):
+    """`rtl8814au skill --path` of a fresh install: exit 0 and a directory holding SKILL.md, manifest.json and every
+    file that manifest lists."""
+    import json
+    path = doc.get('path') if isinstance(doc, dict) else None
+    if rc != 0 or not isinstance(path, str):
+        raise Failed('rtl8814au skill --path: rc=%d, %s' % (rc, str(doc)[:160]))
+    try:
+        with open(os.path.join(path, 'manifest.json'), encoding='utf-8') as f:
+            listed = sorted(json.load(f)['files'])
+    except (OSError, ValueError, KeyError) as e:
+        raise Failed('rtl8814au skill --path names %s, without a readable manifest.json: %s' % (path, e))
+    for rel in ['SKILL.md'] + listed:
+        if not os.path.isfile(os.path.join(path, rel)):
+            raise Failed('rtl8814au skill --path names %s, which lacks %s' % (path, rel))
+    return 'skill --path names %s with SKILL.md and its %d listed files' % (path, len(listed))
+
+
+def judge_mcp(replies, core):
+    """The replies of `rtl8814au mcp` to initialize (id 0) then tools/list (id 1): both answered, in order, by the
+    rtl8814au server, the tools exactly CORE (the core profile's names)."""
+    if [r.get('id') for r in replies] != [0, 1] or any('result' not in r for r in replies):
+        raise Failed('rtl8814au mcp answered %s' % str(replies)[:200])
+    if replies[0]['result'].get('serverInfo', {}).get('name') != 'rtl8814au':
+        raise Failed('rtl8814au mcp initialize answered %s' % str(replies[0])[:200])
+    names = [t.get('name') for t in replies[1]['result'].get('tools', [])]
+    if names != list(core):
+        raise Failed('rtl8814au mcp tools/list names %s, not the core tools %s' % (names, list(core)))
+    return 'mcp over stdio initializes and lists the %d core tools' % len(names)
+
+
+MCP_CORE = ('from rtl8814au import export, mcp, meta; import json; '
+            'print(json.dumps([export.tool_name(o) for o in mcp.CORE_OPS] + list(meta.NAMES)))')
+
+
+def mcp_over_stdio(script, vpy, cwd):
+    """initialize and tools/list sent to the installed `rtl8814au mcp` on its stdin: (replies, core tool names)."""
+    import json
+    lines = [{'jsonrpc': '2.0', 'id': 0, 'method': 'initialize',
+              'params': {'protocolVersion': '2025-06-18', 'capabilities': {},
+                         'clientInfo': {'name': 'install-check', 'version': '0'}}},
+             {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+             {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}]
+    p = subprocess.run([script, 'mcp'], cwd=cwd, input=''.join(json.dumps(x) + '\n' for x in lines),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=120)
+    if p.returncode != 0:
+        raise Failed('rtl8814au mcp: rc=%d: %s' % (p.returncode, p.stderr.strip()[-200:]))
+    replies = [json.loads(x) for x in p.stdout.splitlines() if x.strip()]
+    return replies, json.loads(run([vpy, '-I', '-c', MCP_CORE], cwd=cwd).strip().splitlines()[-1])
+
+
 def step_build(a, work):
     src = os.path.join(work, 'clone')
     run(['git', 'clone', '-q', a.repo, src])
@@ -165,6 +248,8 @@ def step_build(a, work):
     metaname = check_wheel(names)
     with zipfile.ZipFile(os.path.join(dist, whl[0])) as z:
         meta = z.read(metaname).decode()
+        skill_said = check_skill_bytes(dict((n, z.read(n)) for n in names if n.startswith(
+            tuple(p for p, _ in SKILL_COPIES))), src)
     if 'License-Expression: MIT AND ISC' not in meta:
         raise Failed('METADATA has no "License-Expression: MIT AND ISC"')
     want = source_version(src)
@@ -219,8 +304,8 @@ def step_build(a, work):
                        env=require, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if p.returncode == 0:
         raise Failed('RTL8814AU_BUILD_C=require without a compiler built %s' % os.listdir(os.path.join(work, 'dist-req')))
-    return '%s (%d members), %s (%d members), wheel from sdist identical; %s; require without a compiler fails' % (
-        whl[0], len(names), sd[0], len(members),
+    return '%s (%d members; %s), %s (%d members), wheel from sdist identical; %s; require without a compiler ' \
+        'fails' % (whl[0], len(names), skill_said, sd[0], len(members),
         'with the helper %s (tree and sdist)' % said[0] if can else 'NO COMPILER HERE: the helper wheel was not built')
 
 
@@ -275,7 +360,10 @@ def entry_points(vpy, cwd, p, tests):
     kernel = judge_answers(sys.platform, v['rtw_api'], p['names'], answer([script, 'driver.doctor'], cwd),
                            answer([script, 'ops'], cwd), answer([script] + DRY_RUN, cwd))
     fake = judge_fake(json.loads(run([vpy, '-I', '-c', FAKE_PROBE, tests], cwd=cwd).strip().splitlines()[-1]))
-    return 'rtl8814au --version %s, describe and tools (%d) answer; %s; %s' % (v['package'], len(tools), kernel, fake)
+    skill = judge_skill_path(*answer([script, 'skill', '--path'], cwd))
+    served = judge_mcp(*mcp_over_stdio(script, vpy, cwd))
+    return 'rtl8814au --version %s, describe and tools (%d) answer; %s; %s; %s; %s' % (
+        v['package'], len(tools), kernel, fake, skill, served)
 
 
 # a dry run on an interface no host has: it reaches the call path and sends nothing anywhere

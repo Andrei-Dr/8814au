@@ -202,8 +202,8 @@ build supports before anything is sent. It scans and reports the age each networ
 ring past the queue discipline (`monitor.inject`), captures to a pcap or pcapng file (`monitor.capture`), and
 sends frames and collects the answers that match them in one timed window (`monitor.exchange`). It joins and
 leaves a network through wpa_supplicant (`sta.connect`, `sta.disconnect`, the passphrase never shown), reads
-the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME events
-(`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server
+the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME,
+interface, link and regulatory events with the value each one changed (`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server
 offers that prime and a handoff as prompts, and `skill --install DIR` and `plugin/` install the skill — into a
 skills directory for a host without MCP, and as the plugin layout (the server and both skill entries) for an
 agent host. It needs Python 3.11 or newer and pyroute2.
