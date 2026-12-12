@@ -71,7 +71,7 @@ Parent skill: rtl8814au
       ]
     },
     "fresh": {
-      "description": "seen_ms_ago is at most max_age_ms (scan.results); null in scan.run's answer, which judges no entry",
+      "description": "scan.results: seen_ms_ago is at most max_age_ms; scan.run: seen_ms_ago is at most the milliseconds from the trigger to the dump, so fresh means this scan heard the entry; null when the kernel gave no seen_ms_ago",
       "type": [
         "boolean",
         "null"

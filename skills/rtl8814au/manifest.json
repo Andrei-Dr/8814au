@@ -173,8 +173,8 @@
       "version": "3d494a7b13ecb736"
     },
     "references/op-scan.md": {
-      "updated_at": "2026-12-11T23:40:44Z",
-      "version": "c1e8cdcca3cdf34a"
+      "updated_at": "2026-12-12T04:20:16Z",
+      "version": "44ad700707e77ebf"
     },
     "references/op-station.md": {
       "updated_at": "2026-12-11T19:21:48Z",
@@ -217,8 +217,8 @@
       "version": "91589028e518497f"
     },
     "references/schema-Bss.md": {
-      "updated_at": "2026-12-11T23:40:44Z",
-      "version": "667ea52f8ba263ac"
+      "updated_at": "2026-12-12T04:17:37Z",
+      "version": "40c8492da8536b7f"
     },
     "references/schema-BssStatus.md": {
       "updated_at": "2026-12-11T22:08:15Z",
@@ -470,5 +470,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "df77992c7bdc497f"
+  "version": "036f44ffa948e8c8"
 }

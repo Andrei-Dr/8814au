@@ -983,7 +983,7 @@ Its `result`:
 
 The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh.
 
-The kernel's cache holds what scans found per wiphy, so the list may be older than the last scan. The driver reports its whole cached list when any scan ends, one it declined (traffic, another scan, a link in progress) too, so an entry's seen time dates the last scan end, not the last frame heard from it: fresh says whether an entry was reported within max_age_ms, and a warning says when no entry was (or the list is empty). Every field is null when the kernel did not report it, never 0. An element whose declared length runs past the end of the bytes is kept with its declared length and the bytes there (len); a stray last byte is an element with declared_len null.
+The kernel's cache holds what scans found per wiphy, so the list may be older than the last scan. An entry's seen time is when the adapter last heard that BSS (the BSS the interface is linked to: the last scan end): the driver reports only the entries heard since its previous report when a scan ends. fresh says whether an entry was heard within max_age_ms, and a warning says when no entry was (or the list is empty). Every field is null when the kernel did not report it, never 0. An element whose declared length runs past the end of the bytes is kept with its declared length and the bytes there (len); a stray last byte is an element with declared_len null.
 
 | | |
 |:---|:---|
@@ -3129,7 +3129,7 @@ Its `result`:
 
 Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger.
 
-The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then waits for the interface's own end event: NEW_SCAN_RESULTS ends it and the GET_SCAN dump is the result; SCAN_ABORTED (the interface went down, or the driver ended the scan) is busy and retryable; no end within the call's timeout is timeout, retryable, with the trigger sent. The driver may decline a scan (traffic, a link in progress, another scan) and complete it later with its cached results, and when any scan ends it reports its whole cached list again, so every entry reads as just seen: fresh is null on each, the op judges none. The monitor vif does not scan (the driver refuses it): invalid_argument, the hint names the adapter's own interface. The adapter's own interface in monitor mode is wrong_state (iface.set_type makes it a station), and so is a down interface (link.set_state brings it up); all three before anything is sent. A scan transmits probe requests (an active one) and leaves the operating channel, so it runs only when the call allows transmit.
+The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then waits for the interface's own end event: NEW_SCAN_RESULTS ends it and the GET_SCAN dump is the result; SCAN_ABORTED (the interface went down, or the driver ended the scan) is busy and retryable; no end within the call's timeout is timeout, retryable, with the trigger sent. The driver reports at a scan end only the entries it heard since the previous report, so fresh marks an entry heard during this scan: its seen_ms_ago is at most the milliseconds from the trigger to the dump (the linked BSS is reported at every scan end, so it reads fresh even when the scan was declined). A scan the driver declines (traffic, a link in progress, another scan) reports nothing new nearby: no entry is fresh and the answer warns that it heard nothing new; fresh is null when the kernel gave no seen_ms_ago. The monitor vif does not scan (the driver refuses it): invalid_argument, the hint names the adapter's own interface. The adapter's own interface in monitor mode is wrong_state (iface.set_type makes it a station), and so is a down interface (link.set_state brings it up); all three before anything is sent. A scan transmits probe requests (an active one) and leaves the operating channel, so it runs only when the call allows transmit.
 
 | | |
 |:---|:---|
@@ -3423,7 +3423,7 @@ Refused, nothing sent; the error envelope (abridged):
       ]
     },
     "fresh": {
-      "description": "seen_ms_ago is at most max_age_ms (scan.results); null in scan.run's answer, which judges no entry",
+      "description": "scan.results: seen_ms_ago is at most max_age_ms; scan.run: seen_ms_ago is at most the milliseconds from the trigger to the dump, so fresh means this scan heard the entry; null when the kernel gave no seen_ms_ago",
       "type": [
         "boolean",
         "null"
