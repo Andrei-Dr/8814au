@@ -41,9 +41,10 @@ _HEX = b'0123456789abcdefABCDEF'
 
 
 def _printf_decode(s):
-    """src/utils/common.c printf_decode: the escapes it consumes (\\ \\ \\ " \\n \\r \\t \\e \\b \\f \\v,
-    \\xHH or \\xH, octal \\NNN up to three digits); any other escaped byte is that byte, and a bare byte
-    passes through."""
+    """src/utils/common.c printf_decode: the escapes it consumes (\\ \\ \ " \\n \\r \\t \\e \\b \\f \\v,
+    \\xHH or \\xH - the lowercase x only, \\X is no escape - octal \\NNN up to three digits); any
+    other escaped byte is that byte, and a bare byte passes through. Its data is NUL-terminated: a
+    decoded NUL byte ends the value every consumer of it reads."""
     esc = {ord('n'): 10, ord('r'): 13, ord('t'): 9, ord('e'): 27, ord('b'): 8, ord('f'): 12, ord('v'): 11}
     out, b, i = bytearray(), s.encode('utf-8'), 0
     while i < len(b):
@@ -56,26 +57,29 @@ def _printf_decode(s):
             break                                   # a trailing backslash decodes to nothing, as in the daemon
         c = b[i]
         if c in esc:
-            out.append(esc[c])
-            i += 1
+            val, nxt = esc[c], i + 1
         elif 0x30 <= c <= 0x37:                     # octal: up to three digits all together
             val, n = 0, 0
             while i < len(b) and n < 3 and 0x30 <= b[i] <= 0x37:
                 val = val * 8 + (b[i] - 0x30)
                 i, n = i + 1, n + 1
-            out.append(val & 0xff)
-        elif c in b'xX':
-            i += 1
+            val, nxt = val & 0xff, i                # as in the daemon, a past-byte value truncates to one
+        elif c == 0x78:                             # the hex escape is the lowercase 'x' only (printf_decode
+            i += 1                                  # has no case 'X': \X41 copies X, 4, 1 as bare bytes)
             if i + 1 < len(b) and b[i] in _HEX and b[i + 1] in _HEX:
-                out.append(int(b[i:i + 2], 16))
-                i += 2
+                val, nxt = int(b[i:i + 2], 16), i + 2
             elif i < len(b) and b[i] in _HEX:       # the decoder's one-hex-digit fallback
-                out.append(int(b[i:i + 1], 16))
-                i += 1
-            # else: nothing is decoded, the backslash and x are consumed
+                val, nxt = int(b[i:i + 1], 16), i + 1
+            else:
+                continue        # no hex digit follows the \x: it is consumed and the next byte passes through
         else:
             out.append(c)                           # an unknown escape decodes to the escaped byte
             i += 1
+            continue
+        if val == 0:
+            return bytes(out)                       # NUL-terminated data: what a C consumer reads ends here
+        out.append(val)
+        i = nxt
     return bytes(out)
 
 
