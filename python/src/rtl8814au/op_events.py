@@ -262,8 +262,9 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
         start = clock()
         # the groups first, then the interface set and the snapshot: no change between the two is lost
         watch = _Watch(ctx, idx, want)
-        # the call's timeout_ms bounds the whole op: the watch waits no longer than the time the call has left
-        left_ms = max(1, int((ctx.deadline * 10 ** 9 - start) // 10 ** 6))
+        # the call's timeout_ms bounds the whole op: the watch waits no longer than the time the call has
+        # left, and a call with less than a millisecond of it left watches nothing (a 0 ms window answers empty)
+        left_ms = max(0, int((ctx.deadline * 10 ** 9 - start) // 10 ** 6))
         if left_ms < duration_ms:
             ctx.warnings.append('duration_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a '
                                 'larger timeout_ms to watch longer' % (duration_ms, left_ms))
