@@ -76,14 +76,20 @@ class Conn(object):
         this client was a monitor. The daemon answers in order on the address a command came from, so a queue
         left by a timeout can only hold the abandoned command's reply: nothing in it may answer a new command.
         END (a time.monotonic() instant) is the deadline of the command this reconnect serves: the re-done
-        ATTACH waits at most what is left of it, so the reconnect never doubles that command's time."""
-        self.stale = False
+        ATTACH waits at most what is left of it, so the reconnect never doubles that command's time. When
+        this raises (its own domain error) the connection stays stale: there is no socket to send on, so
+        the next command re-establishes again instead of dying in the client's own send."""
         attached = self.attached
         self.attached = False          # abandon, do not DETACH: the old queue is thrown away unread
-        self._discard()
-        self._open()
-        if attached:
-            self.attach(max(end - time.monotonic(), 0.0))
+        self.stale = False             # the abandoned queue is gone: the ATTACH below travels through
+        try:                           # request() and must find a connection that is not stale
+            self._discard()
+            self._open()
+            if attached:
+                self.attach(max(end - time.monotonic(), 0.0))
+        except BaseException:          # a reconnect that failed is not a re-established connection
+            self.stale = True
+            raise
 
     def _transport(self, request=None, reply=None):
         t = {'kind': 'wpa_ctrl', 'socket': self.path}
