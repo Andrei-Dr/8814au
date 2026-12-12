@@ -3,8 +3,17 @@
 """events.watch: a bounded watch of the adapter's interface delivers only that adapter's events of the kinds
 asked for, each with the fields the kernel did not send null and named in absent, and ends with its window (or
 at max_events); a kind that does not exist, no kind at all, or the same kind twice is refused before anything
-is opened. Nothing to wait for here: the groups are quiet in a lab, so an empty list is a passing answer."""
+is opened. Nothing to wait for here: the groups are quiet in a lab, so an empty list is a passing answer.
+
+One case judges nothing and records what it saw: whether retuning a monitor interface (iface.set_channel) sends
+any event at all, with a link down and up after it as the proof that the watch was listening."""
+import threading
+
+from ._setup import a_freq, monitor
+
 OP = 'events.watch'
+WATCH_MS = 5000   # the window of the retune case: the settle time, the retune, and a link down and up
+SETTLE_S = 0.5    # how long the retune case lets the watch join its groups (it cannot say when it has)
 # each kind and the multicast group that carries it (link: rtnetlink's, on its own socket)
 GROUP = {'connect': 'mlme', 'roam': 'mlme', 'disconnect': 'mlme', 'station_new': 'mlme', 'station_del': 'mlme',
          'ch_switch': 'mlme', 'ch_switch_started': 'mlme', 'mic_failure': 'mlme', 'iface_new': 'config',
@@ -69,3 +78,45 @@ def case_a_kind_that_does_not_exist_is_refused(ctx):
 def case_the_same_kind_twice_is_refused(ctx):
     ctx.error('events.watch', {'adapter': ctx.need_iface(), 'duration_ms': 1000, 'kinds': ['roam', 'roam']},
               'invalid_argument')
+
+
+def case_a_monitor_retune_is_recorded(ctx):
+    """Recorded, not judged: the events a watch of every kind delivers when a monitor interface is retuned. The
+    watch runs in a second thread; after SETTLE_S the case sets another channel the adapter offers, then takes the
+    link down and up, the control: its two link events prove the watch was listening when the channel was set
+    (skip without them). The detail counts the control's link events and names what arrived before the first of
+    them. It fails only on an error envelope."""
+    orig = monitor(ctx)
+    ifname = ctx.need_iface()
+    here = ctx.result('iface.info', {'ifname': ifname}).get('freq')
+    _, freq = a_freq(ctx, avoid=(here, orig.get('freq')))
+    box, ended = {}, threading.Event()
+
+    def watch():
+        try:
+            box['env'] = ctx.second_call(OP, {'adapter': ifname, 'duration_ms': WATCH_MS})
+        except Exception as e:  # noqa: BLE001 - reported by the case, in its own thread
+            box['error'] = e
+        finally:
+            ended.set()
+
+    thread = threading.Thread(target=watch, name='events.watch retune case', daemon=True)
+    thread.start()
+    ended.wait(SETTLE_S)  # a watch that already ended (a scripted one) needs no settling
+    ctx.ok('iface.set_channel', {'ifname': ifname, 'freq': freq})
+    ctx.ok('link.set_state', {'ifname': ifname, 'up': False})
+    ctx.ok('link.set_state', {'ifname': ifname, 'up': True})
+    ctx.expect(ended.wait(WATCH_MS / 1000.0 + 10), 'the watch did not end %d s after its %d ms window'
+               % (10, WATCH_MS))
+    if 'error' in box:
+        raise box['error']
+    env = box['env']
+    ctx.expect(isinstance(env, dict) and env.get('ok') is True, 'events.watch failed: %r'
+               % (env.get('error') if isinstance(env, dict) else env))
+    events = env['result']['events']
+    control = [k for k, e in enumerate(events) if e['kind'] == 'link' and e['ifname'] == ifname]
+    ctx.require(len(control) >= 2, 'the control was not seen (%d link events of %s for its link down and up): the '
+                'watch may not have been listening when the channel was set' % (len(control), ifname))
+    before = events[:control[0]]
+    return 'control: %d link events; retune: %d events (%s)' % (
+        len(control), len(before), ', '.join(sorted(set(e['kind'] for e in before))))

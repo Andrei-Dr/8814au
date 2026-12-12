@@ -63,8 +63,9 @@ class RealFS:
 
 
 class Ctx:
-    def __init__(self, call, fs, args, op=None):
+    def __init__(self, call, fs, args, op=None, second=None):
         self._call = call
+        self._second, self._second_call = second, None
         self.fs = fs
         self.args = args
         self.op = op
@@ -102,6 +103,14 @@ class Ctx:
     # -- the SDK ----------------------------------------------------------------
     def call(self, op, args=None, **kw):
         return self._call(op, dict(args or {}), **kw)
+
+    def second_call(self, op, args=None, **kw):
+        """call() for a second thread of the case (a watch running while the case goes on): through a caller of
+        its own when the run made one (SECOND, made once per case, when first asked for), else through the
+        case's call."""
+        if self._second is not None and self._second_call is None:
+            self._second_call = self._second()
+        return (self._second_call or self._call)(op, dict(args or {}), **kw)
 
     def ok(self, op, args=None, **kw):
         """The result of a call that must succeed; Fail with the error envelope otherwise."""

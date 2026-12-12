@@ -102,6 +102,15 @@ def default_call():
     return rtl8814au.call
 
 
+def own_call():
+    """The call of a Caller over a transport of its own: its own netlink sockets, for the second thread of a case
+    (the default caller's are used by the case's other calls meanwhile)."""
+    from ..manifest import load
+    from ..ops import REGISTRY, Caller
+    from ..transport_linux import LinuxTransport
+    return Caller(load(), REGISTRY, LinuxTransport()).call
+
+
 ALLOW = ('disruptive', 'transmit')
 
 
@@ -173,6 +182,9 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
     if unknown:
         print('--not-here names ops without cases: %s' % ', '.join(unknown), file=err)
         return 2
+    # a case's second thread: with the default call, a caller of its own (the default one's netlink socket is the
+    # case's); with a call the run was given (a test over a fake transport), that same call
+    second = (lambda: allowing(own_call())) if call is None else None
     if call is None:
         call = default_call()
     call = allowing(call)
@@ -188,7 +200,7 @@ def main(argv=None, call=None, root='/', modules=None, stdout=None, stderr=None,
         if only is not None and mod.OP not in only:
             continue
         for name, fn in case_functions(mod):
-            ctx = Ctx(call, fs, a, mod.OP)
+            ctx = Ctx(call, fs, a, mod.OP, second=second)
             t0 = time.monotonic()
             stop = None
             try:

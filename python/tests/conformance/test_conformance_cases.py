@@ -162,7 +162,7 @@ class Cases(unittest.TestCase):
         self.assertEqual(t.w['ifaces']['wlan0']['freq'], fake.world()['ifaces']['wlan0']['freq'])
         row, _ = self.retune(nl=[(50, E.ch_switch(2462, ifindex=idx)), (60, E.DW)], link=control)
         self.assertEqual((row['verdict'], row['detail']),
-                         ('pass', 'control: 2 link events; retune: 1 events (ch_switch)'))
+                         ('pass', 'control: 2 link events; retune: 2 events (ch_switch, disconnect)'))
 
     def test_the_retune_case_skips_when_the_control_was_not_seen(self):
         row, _ = self.retune()
