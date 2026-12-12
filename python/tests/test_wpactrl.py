@@ -217,6 +217,38 @@ def test_the_reconnect_after_a_timeout_keeps_the_client_a_monitor():
         d.close()
 
 
+def slow_attach_daemon():
+    """A daemon that answers no command and takes 0.2 s even with the reply to ATTACH: a client that
+    re-establishes itself against it spends most of a command's own deadline before the command is
+    even sent."""
+    d = Daemon(lambda cmd: None)
+    d.delays['ATTACH'] = 0.2
+    return d
+
+
+def test_the_reconnect_spends_the_deadline_of_the_command_it_retries_under():
+    # F-WPA-LATE-REPLY re-establishes the connection before the first command after a timeout; the
+    # ATTACH of the new connection has to fit the deadline that command was given, not a fresh one
+    # of the same length: the documented timeout_ms is the command's wall-clock bound also on the
+    # reconnect path (the grace-bounded cleanup commands of sta.connect depend on it the same way).
+    d = slow_attach_daemon()
+    try:
+        c = _conn(d.path)
+        c.attach(0.4)                                    # a monitor: the reconnect must ATTACH again, and
+        with pytest.raises(Rtl8814auError):              # this daemon takes its time with every ATTACH
+            c.request('SLOW', 0.4)                       # never answered: the connection is stale now
+        t0 = time.monotonic()
+        with pytest.raises(Rtl8814auError) as e:
+            c.request('PING', 0.4)                       # the reconnect's ATTACH eats 0.2 of these 0.4
+        waited = time.monotonic() - t0
+        assert e.value.code == 'timeout'
+        assert waited < 0.55, waited                     # red today: ATTACH gets a fresh 0.4 and PING
+                                                         # its own 0.4 after it - 0.6 for one command
+        c.close()
+    finally:
+        d.close()
+
+
 def test_the_daemon_drops_a_command_past_its_buffer_without_answering():
     # wpa_supplicant receives one command into CTRL_IFACE_MAX_LEN + 1 bytes and drops a longer one unread,
     # answering nothing (wpa_supplicant/ctrl_iface.h, ctrl_iface_unix.c). The model daemon has the same

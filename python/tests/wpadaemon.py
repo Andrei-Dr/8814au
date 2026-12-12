@@ -11,6 +11,7 @@ import shutil
 import socket
 import tempfile
 import threading
+import time
 
 
 def short_dir():
@@ -29,6 +30,9 @@ class Daemon(object):
         self.path = os.path.join(self.dir, ifname)
         self.handler = handler
         self.received = []      # every command, in order
+        self.delays = {}        # command -> seconds to wait before its reply: slow daemon-side work
+                                # (a real daemon takes its time with a scan, an SAE commit, and can be busy
+                                # on ATTACH too); the special answers of _serve are delayed the same way
         self.monitors = []      # the addresses of the attached clients
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         # the receive space the control socket has by default on the Linux host: FreeBSD's default 2 KB
@@ -65,6 +69,9 @@ class Daemon(object):
                 reply = self.handler(cmd)
             if reply is None:
                 continue
+            delay = self.delays.get(cmd)
+            if delay:
+                time.sleep(delay)
             try:
                 self.sock.sendto(reply.encode('utf-8') if isinstance(reply, str) else reply, addr)
             except OSError:
