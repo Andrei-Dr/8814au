@@ -8,6 +8,8 @@ X.Y.Z stays, X.Y.Z.devN is X.Y.Z-dev.N, X.Y.ZrcN is X.Y.Z-rc.N; any other form h
 import json
 import os
 import re
+import shutil
+import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CHECKOUT = os.path.normpath(os.path.join(_HERE, '..', '..', '..'))  # the repository root of a source checkout
@@ -45,7 +47,9 @@ def install(dest, source=None):
     """Copy the skill at SOURCE (skill_dir() by default) into DEST/rtl8814au: exactly the files its manifest.json
     lists, and manifest.json. Everything is checked before anything is written; an install whose files are all
     there byte for byte writes nothing (other files beside them are left alone), and any listed file that differs
-    or is missing refuses the whole install, as does a link where it would write or compare. Returns
+    or is missing refuses the whole install, as does a link where it would write or compare. A fresh install
+    stages its files in a directory of its own beside DEST and renames that into place only when every file is
+    there: a write that fails midway leaves no partial skill (the stage is removed with what it holds). Returns
     {installed, files, changed}; Refused names the path."""
     source = skill_dir() if source is None else source
     if not os.path.isdir(dest):
@@ -83,12 +87,20 @@ def install(dest, source=None):
                 raise Refused('%s differs from the skill this SDK carries: nothing overwritten (remove %s to '
                               'install afresh)' % (p, target))
         return {'installed': target, 'files': len(files), 'changed': False}
-    os.mkdir(target)
-    if any(rel.startswith('references/') for rel in files):
-        os.mkdir(refs)
-    for rel in sorted(files):
-        with open(os.path.join(target, rel), 'xb') as f:
-            f.write(files[rel])
+    stage = tempfile.mkdtemp(prefix='.rtl8814au-', dir=dest)  # beside the target: the rename stays on one fs
+    try:
+        step = os.path.join(stage, 'rtl8814au')
+        os.mkdir(step)
+        if any(rel.startswith('references/') for rel in files):
+            os.mkdir(os.path.join(step, 'references'))
+        for rel in sorted(files):
+            with open(os.path.join(step, rel), 'xb') as f:
+                f.write(files[rel])
+        os.rename(step, target)
+    except BaseException:
+        shutil.rmtree(stage, ignore_errors=True)
+        raise
+    shutil.rmtree(stage, ignore_errors=True)  # the rename took rtl8814au out; the empty stage is the last of it
     return {'installed': target, 'files': len(files), 'changed': True}
 
 
