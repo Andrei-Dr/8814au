@@ -198,6 +198,22 @@ def test_initialize_tools_list_and_a_call_come_back_byte_for_byte_as_from_the_se
         r.kill()
 
 
+def test_the_prompts_pass_the_relay_byte_for_byte():
+    # the relay judges no method: prompts/list and prompts/get reach the server and come back unchanged
+    lines = [INIT, INITED, req(1, 'prompts/list'), req(2, 'prompts/get', {'name': 'start-session'})]
+    r = Relay(SERVER)
+    try:
+        for m in lines:
+            r.send(m)
+        out = b''.join(r.line() for _ in range(3))
+        assert r.close() == 0
+        assert out == direct(lines)
+        assert [json.loads(x)['id'] for x in out.splitlines()] == [0, 1, 2]
+        assert 'result' in json.loads(out.splitlines()[2])
+    finally:
+        r.kill()
+
+
 def test_a_notification_is_forwarded_and_no_answer_is_invented():
     r = Relay(SERVER)
     try:
