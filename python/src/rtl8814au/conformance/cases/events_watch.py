@@ -57,7 +57,10 @@ def _a_watch(ctx, args):
         ctx.expect(e['wiphy'] is None or e['wiphy'] == wiphy, 'event of wiphy %r' % e['wiphy'])
         if e['kind'] == 'iface_new' and e['ifindex'] is not None:
             ours.add(e['ifindex'])  # an interface added while the watch ran is the adapter's from its event on
-        ctx.expect(e['ifindex'] is None or e['ifindex'] in ours, 'event of ifindex %r' % e['ifindex'])
+        # a named event is one of an interface the watch knows; an event of this wiphy of an interface it does
+        # not (one created while the watch ran, of an iface kind the watch does not deliver) arrives unnamed
+        ctx.expect(e['ifname'] is None or e['ifindex'] in ours, 'event of ifindex %r named %r'
+                   % (e['ifindex'], e['ifname']))
         nulls = sorted([k for k, v in e['data'].items() if v is None]
                        + ['old.' + k for k, v in (e['old'] or {}).items() if v is None])
         ctx.expect(nulls == e['absent'], 'absent %r does not name the null fields %r' % (e['absent'], nulls))
