@@ -7,10 +7,19 @@ compaction) with the rules' discover-first sequence already run. Not an op: no c
 new; it runs driver.identity, driver.doctor, ops.list, adapter.list, iface.list and iface.info through the
 caller, and reads who controls each interface from the daemons' control sockets in their default directories
 (op_ctrl's), nothing else: no process list, no guess at a network manager. Deterministic: no clock, no PID.
+
+Its budget is 1500 tokens, counted as UTF-8 bytes / 4 (the standard library has no tokenizer): MAX_BYTES, 6000. The
+interface lines stop at MAX_IFACES, the rest counted; a discovery call that answers an error is named in place of
+what it would have given.
 """
+from . import __version__
 from .op_ctrl import HOSTAPD_DIR, SUPPLICANT_DIR
 from .transport import TransportError
 
+MAX_BYTES = 1500 * 4
+MAX_IFACES = 16
+NEXT = ('next: driver.identity, driver.doctor and ops.list answer in full; read the skill reference ownership before '
+        'any write.')
 _DAEMONS = (('wpa_supplicant', SUPPLICANT_DIR), ('hostapd', HOSTAPD_DIR))
 
 
@@ -42,3 +51,95 @@ def owners(transport):
         return ('unknown (no wpa_supplicant or hostapd control socket in their default directories; see the '
                 'ownership reference)')
     return owner
+
+
+def _failed(op, env):
+    e = env.get('error') or {}
+    return '%s: error %s: %s' % (op, e.get('code'), str(e.get('message', ''))[:80])
+
+
+def _module(env):
+    if not env['ok']:
+        return [_failed('driver.identity', env)]
+    r = env['result']
+    mod = r['module']
+    if not mod['loaded']:
+        return ['module: not loaded']
+    return ['module: loaded, version %s, srcversion %s, rtw_api %s, match %s'
+            % (mod['version'], mod['srcversion'], mod['rtw_api'], r['match'])]
+
+
+def _privileges(env):
+    if not env['ok']:
+        return [_failed('driver.doctor', env)]
+    r = env['result']
+    caps = ', '.join('%s %s' % (k, 'yes' if v else 'no') for k, v in sorted(r['capabilities'].items()))
+    return ['privileges: ' + caps] + ['problem: %s' % p for p in r.get('problems', [])]
+
+
+def _ops(m, env):
+    """Per safety class (the catalog's Safety enum order) the ops that may run, then per distinct reason the ops
+    that may not, catalog order inside a line."""
+    if not env['ok']:
+        return [_failed('ops.list', env)]
+    listed = env['result']['ops']
+    out = ['ops by safety class:']
+    for c in m.schemas['Safety']['enum']:
+        names = [o['name'] for o in listed if o['safety'] == c and o['available']]
+        if names:
+            out.append('  %s: %s' % (c, ', '.join(names)))
+    reasons = []
+    for o in listed:
+        if not o['available'] and o['reason'] not in reasons:
+            reasons.append(o['reason'])
+    for why in reasons:
+        out.append('  unavailable (%s): %s' % (why, ', '.join(
+            o['name'] for o in listed if not o['available'] and o['reason'] == why)))
+    return out
+
+
+def _adapters(listing, ident):
+    if not listing['ok']:
+        return [_failed('adapter.list', listing)]
+    usb = dict((a['phy'], a.get('usb')) for a in ident['result']['adapters']) if ident['ok'] else {}
+    out = ['adapters:']
+    for a in listing['result']['adapters']:
+        u = usb.get(a['phy'])
+        out.append('  %s wiphy %d usb %s' % (a['phy'], a['wiphy'],
+                                             '%s:%s' % (u['id_vendor'], u['id_product']) if u else 'unknown'))
+    return out
+
+
+def _interfaces(caller, env, listing):
+    if not env['ok']:
+        return [_failed('iface.list', env)]
+    phy = dict((a['wiphy'], a['phy']) for a in listing['result']['adapters']) if listing['ok'] else {}
+    owner = owners(caller.t)
+    found = env['result']['interfaces']
+    out = ['interfaces:']
+    for i in found[:MAX_IFACES]:
+        info = caller.call('iface.info', {'ifname': i['ifname']})
+        link = ('up' if info['result']['up'] else 'down') if info['ok'] else 'link unknown'
+        out.append('  %s ifindex %d %s %s %s owner: %s' % (i['ifname'], i['ifindex'],
+                                                          phy.get(i['wiphy'], 'wiphy %d' % i['wiphy']),
+                                                          i['iftype'], link, owner(i['ifname'])))
+    if len(found) > MAX_IFACES:
+        out.append('  and %d more: iface.list lists them' % (len(found) - MAX_IFACES))
+    return out
+
+
+def prime(caller):
+    """The prime block of CALLER (an ops.Caller: its manifest m, its transport t, its call): text, one line each,
+    ending in a newline."""
+    m = caller.m
+    ident = caller.call('driver.identity', {})
+    doctor = caller.call('driver.doctor', {})
+    listed = caller.call('ops.list', {})
+    adapters = caller.call('adapter.list', {})
+    ifaces = caller.call('iface.list', {})
+    lines = ['# rtl8814au session prime'] + _module(ident)
+    lines.append('sdk: %s, catalog %s, api %d.%d' % (__version__, m.catalog['info']['version'], m.ident['major'],
+                                                     m.ident['minor']))
+    lines += _privileges(doctor) + _ops(m, listed) + _adapters(adapters, ident) + _interfaces(caller, ifaces, adapters)
+    lines.append(NEXT)
+    return '\n'.join(lines) + '\n'
