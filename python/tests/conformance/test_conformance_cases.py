@@ -203,11 +203,12 @@ class Cases(unittest.TestCase):
         srcv = w['files']['/sys/module/8814au/srcversion'].strip()
         runner.main(['--json', '--srcversion', srcv, '--ifname', 'wlan0'], call=look, modules=[mod],
                     stdout=io.StringIO(), stderr=io.StringIO(), fs=FakeFS(t), ops=sorted(M.methods))
-        watches = [(a, k) for op, a, k in seen if op == 'events.watch']
+        watches = [(a, k) for op, a, k in seen if op == 'events.watch' and 'timeout_ms' in k]
         self.assertEqual(len(watches), 1, seen)
         args, kw = watches[0]
+        self.assertEqual(ev.WATCH_MS, 8000)  # a link down and up reloads the firmware: the window fits both flaps
         self.assertEqual(args['duration_ms'], ev.WATCH_MS)
-        self.assertEqual(kw.get('timeout_ms'), ev.WATCH_MS + 10000)
+        self.assertEqual(kw['timeout_ms'], ev.WATCH_MS + 10000)
 
     def test_the_retune_case_skips_when_the_pre_retune_control_was_not_seen(self):
         """Two link events prove only that the watch listened by the toggle, not by the channel set: one pair
