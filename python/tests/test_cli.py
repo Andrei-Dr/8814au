@@ -80,12 +80,13 @@ def test_ops_and_describe():
 
 
 class _Spy(ops.Caller):
-    """A caller that records the timeout_ms of each call."""
+    """A caller that records the timeout_ms of each call, then runs it with the default one: what the CLI passed
+    is the assertion, and a tiny timeout must not race the wall clock of a loaded host."""
     seen = None
 
     def call(self, op, args=None, **kw):
         self.seen.append((op, kw.get('timeout_ms')))
-        return ops.Caller.call(self, op, args, **kw)
+        return ops.Caller.call(self, op, args, **dict(kw, timeout_ms=ops.DEFAULT_TIMEOUT_MS))
 
 
 def test_ops_takes_a_timeout_as_every_kernel_reading_subcommand_does():
