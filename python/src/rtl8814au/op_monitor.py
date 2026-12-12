@@ -212,7 +212,10 @@ def monitor_inject(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, 
         ctx.warnings.append('%d MHz is a radar or no-IR channel here: the frames were sent; radar detection and '
                             'the rules of the place are the operator\'s' % freq)
     pps = None if res['elapsed_ns'] == 0 else round(res['sent'] * 1e9 / res['elapsed_ns'], 1)
-    return Result(dict(res, pps=pps), changed=res['sent'] > 0, previous=None)
+    answer = dict(res, pps=pps)
+    answer.pop('first_send_ns')                # when the sends completed is a fact of the exchange window,
+    answer.pop('last_send_ns')                 #   not a field of this answer (the schema keeps its shape)
+    return Result(answer, changed=res['sent'] > 0, previous=None)
 
 
 def _send_time(t0_ns, interval_ns, sent, ts_ns):
@@ -243,14 +246,21 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
         return Result(None, changed=True, previous=None)   # a full plan of frames, had it run
     answers, self_count, self_first, overflow, down = [], 0, None, 0, False
     try:
-        # The kernel's receive stamp and this host's send clock are two clocks; what is comparable is the
-        # monotonic span between opening the capture and each send. Send k begins at LISTEN_EPOCH +
-        # INTERVAL_MS * k by the sending loop's own pacing rule (its lower bound, the kernel being ready, is
-        # what the host clock shows once send k returns), so the estimate is honest and says so in the
-        # schema: the window opens at the first send and closes WINDOW_MS after the last one.
-        t0_epoch = listen_epoch
+        # The kernel's receive stamp and this host's send clock are two clocks. What is comparable is the
+        # span between the pair listen_mono/listen_epoch read together just before the capture opened and
+        # the transport's own stamps of its accepted sends, on the same monotonic clock listen_mono runs
+        # on: mapped onto the receive clock they are the real first and last send, and the window the
+        # schema promises runs between them - it opens at the first send and closes WINDOW_MS after the
+        # last one, on the sends that actually happened, waits included, not on the pacing estimate. A
+        # plan whose sends ran long keeps the whole window its caller asked for. delta_ns stays the
+        # pacing estimate (the schema says so), now counted from the real first send.
         interval_ns = interval_ms * 1000000
-        last_send = t0_epoch + (res['sent'] - 1) * interval_ns if res['sent'] else t0_epoch
+        if res['sent']:
+            floor_ns = int(round(listen_mono * 1e9))
+            t0_epoch = listen_epoch + res['first_send_ns'] - floor_ns
+            last_send = listen_epoch + res['last_send_ns'] - floor_ns
+        else:
+            t0_epoch = last_send = listen_epoch
         window_end = last_send + window_ms * 1000000
         sent_set = set(dot11)
         stopped = None
@@ -265,7 +275,9 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
             for frame in cap.frames(timeout_ms=left_ms):
                 payload = frame.dot11[:-frame.fcs_len] if frame.fcs_len else frame.dot11
                 if payload in sent_set:                     # ourselves: the echo is nobody's answer
-                    if t0_epoch <= frame.ts_ns <= window_end:
+                    if listen_epoch <= frame.ts_ns <= window_end:
+                        # the self window runs from the capture opening, not the first send: the echo of
+                        # a fast frame can be stamped before the send call that provoked it has returned
                         self_count += 1
                         if self_first is None:
                             self_first = frame.ts_ns

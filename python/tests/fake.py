@@ -950,6 +950,16 @@ class FakeTransport(Transport):
                                          interval_ms, deadline - _time.monotonic())
         res['path'] = 'ring' if transport_linux.use_ring(count, len(buffers), interval_ms) else 'send'
         res['qdisc_bypass'] = True
+        # the host-clock stamps of the accepted sends: the fake's send completes when inject returns; the
+        # world's inject_send_span (seconds from now to the first send, seconds from it to the last)
+        # shapes them the way a real backpressure wait would - monitor.exchange anchors its window here
+        if res['sent']:
+            span = self.w.get('inject_send_span') or (0.0, 0.0)
+            base = _time.monotonic()
+            res['first_send_ns'] = int(round((base + span[0]) * 1e9))
+            res['last_send_ns'] = int(round((base + span[0] + span[1]) * 1e9))
+        else:
+            res['first_send_ns'] = res['last_send_ns'] = None
         self.sent.append({'inject': ifname, 'buffers': sent, 'bytes': res['bytes']})
         self._echo(ifname, list(buffers), res['sent'])
         return res

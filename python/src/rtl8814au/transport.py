@@ -100,8 +100,11 @@ class Transport(object):
         """Send the bytes of each complete BUFFER (radiotap header + frame) out of monitor IFNAME, COUNT times
         over the whole list, INTERVAL_MS apart (0: as fast as the kernel accepts), stopping without error once
         the monotonic clock reaches DEADLINE. Returns {'sent', 'errors', 'first_errno', 'backpressure_waits',
-        'bytes', 'elapsed_ns', 'stopped_at_deadline', 'path', 'qdisc_bypass'}: only frames the kernel accepted
-        are counted in 'sent', and 'bytes' is their 802.11 payload without the radiotap header; a frame the
+        'bytes', 'elapsed_ns', 'first_send_ns', 'last_send_ns', 'stopped_at_deadline', 'path', 'qdisc_bypass'}:
+        only frames the kernel accepted
+        are counted in 'sent', and 'bytes' is their 802.11 payload without the radiotap header; 'first_send_ns'
+        and 'last_send_ns' stamp when the first and the last accepted frame left, on the transport's own
+        monotonic clock (None when nothing went out) — monitor.exchange anchors its answer window on them; a frame the
         kernel refused (a pool that stayed full through the transport's own waits, or any other errno) is in
         'errors' with its first errno in 'first_errno', and the loop goes on to the next frame. A frame the
         driver drops after accepting it is counted in 'sent' like every accepted frame; the drop itself shows

@@ -352,8 +352,12 @@ def run_inject(send, wait, clock, sleep, ifname, buffers, count, interval_ms, de
     errno — is counted in errors (the first such errno in first_errno) and the loop goes on to the next frame:
     it never spins and never drops a frame silently; a frame still waiting on a full pool when CLOCK()
     reaches DEADLINE is that frame's error and ends the loop. Returns {'sent', 'errors', 'first_errno',
-    'backpressure_waits', 'bytes', 'elapsed_ns', 'stopped_at_deadline'}: 'bytes' counts the 802.11 payload of
-    each accepted frame, its radiotap header (its own it_len) stripped."""
+    'backpressure_waits', 'bytes', 'elapsed_ns', 'first_send_ns', 'last_send_ns', 'stopped_at_deadline'}:
+    'bytes' counts the 802.11 payload of
+    each accepted frame, its radiotap header (its own it_len) stripped; 'first_send_ns' and 'last_send_ns'
+    are CLOCK() at the moments the first and the last accepted send completed (None when nothing went
+    out) — the time the kernel took the bytes, waits included, which no pacing estimate knows: a
+    monitor.exchange anchors its answer window on them."""
     start = clock()
     interval = interval_ms / 1000.0
     total = count * len(buffers)
@@ -361,6 +365,7 @@ def run_inject(send, wait, clock, sleep, ifname, buffers, count, interval_ms, de
     nbytes = 0
     first_errno = None
     stopped = False
+    first_send = last_send = None
     for index in range(total):
         if index:
             left = start + interval * index - clock()
@@ -390,9 +395,15 @@ def run_inject(send, wait, clock, sleep, ifname, buffers, count, interval_ms, de
             else:
                 sent += 1
                 nbytes += len(buf) - struct.unpack_from('<H', buf, 2)[0]
+                when = clock()
+                if first_send is None:
+                    first_send = when
+                last_send = when
                 break
     return {'sent': sent, 'errors': errors, 'first_errno': first_errno,
             'backpressure_waits': waits_total, 'bytes': nbytes, 'elapsed_ns': int(round((clock() - start) * 1e9)),
+            'first_send_ns': None if first_send is None else int(round(first_send * 1e9)),
+            'last_send_ns': None if last_send is None else int(round(last_send * 1e9)),
             'stopped_at_deadline': stopped}
 
 
@@ -420,8 +431,11 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
     already marked, those a kick handed the kernel stand in 'sent' — the kick carried their bytes, and a
     refusal of one of them would have come back as WRONG_FORMAT; frames past a refusal the kernel never
     read stand as errors (it reads nothing behind a slot it refused and the SDK does not resend it); an
-    un-kicked batch is counted nowhere, as the plain loop counts its unattempted frames nowhere. The return dict is run_inject's; 'bytes' is the 802.11 payload of
-    each counted frame, its radiotap header (its own it_len) stripped."""
+    un-kicked batch is counted nowhere, as the plain loop counts its unattempted frames nowhere. The return
+    dict is run_inject's; 'bytes' is the 802.11 payload of
+    each counted frame, its radiotap header (its own it_len) stripped; 'first_send_ns' and 'last_send_ns'
+    are CLOCK() at the moments the plan's first and last frame were handed into the ring (None when the
+    loop filled nothing)."""
     start = clock()
     total = count * len(buffers)
     sent = errors = waits_total = 0
@@ -430,6 +444,7 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
     stopped = False
     fill = check = inflight = 0
     batch = 0
+    first_send = last_send = None
 
     def at(i):
         return (i % frame_nr) * frame_size
@@ -523,6 +538,10 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
         struct.pack_into('<I', ring, pos + 4, len(buf))
         ring[pos + _RING_DATA_OFF:pos + _RING_DATA_OFF + len(buf)] = buf
         struct.pack_into('<I', ring, pos, _TP_STATUS_SEND_REQUEST)
+        when = clock()                         # the frame's bytes are in the ring: the send is done here,
+        if first_send is None:                 #   and the kernel takes them when the next kick runs
+            first_send = when
+        last_send = when
         fill += 1
         inflight += 1
         batch += 1
@@ -556,4 +575,6 @@ def run_inject_ring(ring, frame_size, frame_nr, buffers, count, deadline, kick, 
         # the frames after its deadline break nowhere
     return {'sent': sent, 'errors': errors, 'first_errno': first_errno,
             'backpressure_waits': waits_total, 'bytes': nbytes, 'elapsed_ns': int(round((clock() - start) * 1e9)),
+            'first_send_ns': None if first_send is None else int(round(first_send * 1e9)),
+            'last_send_ns': None if last_send is None else int(round(last_send * 1e9)),
             'stopped_at_deadline': stopped}
