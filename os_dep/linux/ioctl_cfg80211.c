@@ -3177,6 +3177,10 @@ static void rtw_cfg80211_mon_fcsfail(_adapter *padapter, u8 who, bool monitor, b
  * up, the update does nothing, and bringing the hardware up sets the
  * receive filter with the bit worked out then. A frame that arrives unasked
  * meanwhile is dropped at the hand-over.
+ *
+ * The same events (not the flag) decide whether the receive filter is
+ * opened for a vif beside a station, and the same request works that out
+ * (rtw_hal_mon_sniff_update()).
  */
 void rtw_cfg80211_mon_crc_err_sync(_adapter *padapter)
 {
@@ -5703,15 +5707,19 @@ void rtw_cfg80211_indicate_sta_disassoc(_adapter *padapter, const u8 *da, unsign
 }
 
 /*
- * The monitor vif receives exactly while the adapter's interface is in
- * monitor mode (rtw_mon_vif_rx()); in any other mode it only transmits. A
- * capture on the vif then waits in silence, so the kernel log says it: when
- * the vif is brought up beside an interface that is not in monitor mode, and
- * when the interface leaves monitor mode, or comes back to it, under a vif
- * that is up. One line per change, at the level the driver always prints.
- * Rate-limited with a budget of its own in case something switches the mode
- * in a loop: beyond ten lines in five seconds the log says how many were
- * held back, and the last change may be among them.
+ * What the monitor vif receives goes by the mode of the adapter's interface
+ * (rtw_mon_vif_rx_of()): every frame while that is in monitor mode
+ * (rtw_mon_vif_rx()), what the receive filter opened for it lets in while it
+ * is a station (rtw_mon_sniff.h: no frames with an FCS error, and no other
+ * BSS's beacons while the station is linked), nothing in any other mode,
+ * where it only transmits. A capture on the vif would then thin out or wait
+ * in silence, so the kernel log says it: when the vif is brought up beside
+ * an interface that is not in monitor mode, and when a change of the
+ * interface's mode changes what the vif receives, under a vif that is up.
+ * One line per change, at the level the driver always prints. Rate-limited
+ * with a budget of its own in case something switches the mode in a loop:
+ * beyond ten lines in five seconds the log says how many were held back,
+ * and the last change may be among them.
  */
 static void rtw_mon_vif_say(struct net_device *mon, _adapter *padapter, bool receives)
 {
@@ -5721,16 +5729,28 @@ static void rtw_mon_vif_say(struct net_device *mon, _adapter *padapter, bool rec
 	if (rtw_drv_log_level < _DRV_ALWAYS_ || !__ratelimit(&rs))
 		return;
 
-	if (receives)
-		RTW_PRINT(NDEV_FMT" receives again: "NDEV_FMT" is in monitor mode\n",
+	switch (rtw_mon_vif_rx_of(receives, MLME_IS_STA(padapter))) {
+	case RTW_MON_VIF_RX_ALL:
+		RTW_PRINT(NDEV_FMT" receives every frame: "NDEV_FMT" is in monitor mode\n",
 			  NDEV_ARG(mon), NDEV_ARG(padapter->pnetdev));
-	else
-		RTW_PRINT(NDEV_FMT" transmits only: it receives while "NDEV_FMT" is in monitor mode\n",
+		break;
+	case RTW_MON_VIF_RX_STA:
+		RTW_PRINT(NDEV_FMT" receives beside the station "NDEV_FMT
+			  ": no frames with an FCS error, no other BSS's beacons while it is linked\n",
 			  NDEV_ARG(mon), NDEV_ARG(padapter->pnetdev));
+		break;
+	default:
+		RTW_PRINT(NDEV_FMT" transmits only: it receives while "NDEV_FMT" is a station or in monitor mode\n",
+			  NDEV_ARG(mon), NDEV_ARG(padapter->pnetdev));
+		break;
+	}
 #endif
 }
 
-/* The adapter's interface has entered (@monitor) or left monitor mode. */
+/*
+ * A change of the mode of the adapter's interface changed what its vif
+ * receives; @monitor: the interface is in monitor mode now.
+ */
 void rtw_cfg80211_mon_vif_primary_mode(_adapter *padapter, bool monitor)
 {
 	struct net_device *mon;

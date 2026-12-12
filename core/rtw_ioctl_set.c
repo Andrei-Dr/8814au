@@ -494,7 +494,7 @@ u8 rtw_set_802_11_infrastructure_mode(_adapter *padapter,
 	u8 ap2sta_mode = _FALSE;
 	u8 ret = _TRUE;
 	u8 is_linked = _FALSE, is_adhoc_master = _FALSE;
-	bool was_monitor, is_monitor;
+	bool was_monitor, is_monitor, was_sta, is_sta;
 
 	if (*pold_state != networktype) {
 		/* RTW_INFO("change mode, old_mode=%d, new_mode=%d, fw_state=0x%x\n", *pold_state, networktype, get_fwstate(pmlmepriv)); */
@@ -549,6 +549,7 @@ u8 rtw_set_802_11_infrastructure_mode(_adapter *padapter,
 
 		/* a monitor session ends or begins: before the mode the receive path tests */
 		rtw_mon_ampdu_new_session(&padapter->recvpriv);
+		was_sta = check_fwstate(pmlmepriv, WIFI_STATION_STATE);
 		was_monitor = check_fwstate(pmlmepriv, WIFI_MONITOR_STATE);
 		_clr_fwstate_(pmlmepriv, ~WIFI_NULL_STATE);
 
@@ -595,16 +596,19 @@ u8 rtw_set_802_11_infrastructure_mode(_adapter *padapter,
 		/* SecClearAllKeys(adapter); */
 
 		is_monitor = check_fwstate(pmlmepriv, WIFI_MONITOR_STATE);
+		is_sta = check_fwstate(pmlmepriv, WIFI_STATION_STATE);
 
 		_exit_critical_bh(&pmlmepriv->lock, &irqL);
 
 #ifdef CONFIG_IOCTL_CFG80211
 		/*
-		 * The monitor vif receives only while this interface is in
-		 * monitor mode: its user is told when that changes. Outside the
-		 * lock, it prints.
+		 * What the monitor vif receives goes by the mode of this
+		 * interface (every frame in monitor mode, what the opened
+		 * receive filter lets in beside a station, nothing otherwise):
+		 * its user is told when that changes. Outside the lock, it
+		 * prints.
 		 */
-		if (was_monitor != is_monitor)
+		if (rtw_mon_vif_rx_of(was_monitor, was_sta) != rtw_mon_vif_rx_of(is_monitor, is_sta))
 			rtw_cfg80211_mon_vif_primary_mode(padapter, is_monitor);
 #endif
 	}

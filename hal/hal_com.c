@@ -4387,10 +4387,16 @@ bool rtw_hal_mon_want_crc_err(_adapter *adapter)
  * HW_VAR_SET_OPMODE), and before that the filters are a station's or an
  * AP's, which never get the bit and are what is saved for the way back.
  * Runs in the command thread, as the other changes of the RCR do.
+ *
+ * The same events decide whether a vif receives beside a station, so the
+ * same request works that out first (rtw_hal_mon_sniff_update()), whatever
+ * the filters in the MAC are.
  */
 void rtw_hal_mon_crc_err_update(_adapter *adapter)
 {
 	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+
+	rtw_hal_mon_sniff_update(adapter);
 
 	if (!hal->monitor_iface || !rtw_is_hw_init_completed(adapter) || RTW_CANNOT_RUN(adapter)
 	    || adapter->registrypriv.mp_mode != 0)
@@ -4404,19 +4410,33 @@ void rtw_hal_mon_crc_err_update(_adapter *adapter)
 
 /*
  * REG_RXFLTMAP2 value for a transition that leaves no data link: reject data
- * frames, unless an interface is in monitor mode and must keep capturing them
+ * frames, unless an interface is in monitor mode and must keep capturing them,
+ * or a monitor vif receives beside the station (the overlay holds the data
+ * filter open; its close writes what the link state asks for)
  */
 u16 rtw_hal_rxfltmap2_unlinked(_adapter *adapter)
 {
+	if (READ_ONCE(GET_HAL_DATA(adapter)->mon_sniff) & RTW_MON_SNIFF_OPEN)
+		return 0xFFFF;
 	return rtw_hal_monitor_rx_open(adapter) ? 0xFFFF : 0x0000;
 }
 
-void rtw_hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action)
+/*
+ * The BSSID checks of the receive filter (RCR_CBSSID_DATA, RCR_CBSSID_BCN),
+ * worked out from the state of every interface. @sniff: the overlay of a
+ * monitor vif beside a station is in the MAC (rtw_mon_sniff.h); the check on
+ * data is then opened, and the one on beacons only while no station's timing
+ * rests on it. The checks the station wants are recorded for the software
+ * filter either way. Called with dvobj->mon_sniff_mutex held.
+ */
+static void hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action, bool sniff)
 {
 	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(adapter);
 	struct hal_spec_t *hal_spec = GET_HAL_SPEC(adapter);
 	u32 rcr, rcr_new;
 	struct mi_state mstate, mstate_s;
+	/* may the overlay open the check on beacons? */
+	bool bcn_open = false;
 
 	rtw_hal_get_hwreg(adapter, HW_VAR_RCR, (u8 *)&rcr);
 	rcr_new = rcr;
@@ -4483,6 +4503,8 @@ void rtw_hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action)
 	};
 
 	rtw_mi_status_merge(&mstate, &mstate_s);
+	bcn_open = rtw_mon_sniff_bcn_open(MSTATE_STA_LD_NUM(&mstate), MSTATE_STA_LG_NUM(&mstate),
+					  adapter_to_dvobj(adapter)->periodic_tsf_update_etime != 0);
 
 	if (MSTATE_AP_NUM(&mstate) || MSTATE_MESH_NUM(&mstate) || MSTATE_TDLS_LD_NUM(&mstate)
 		#ifdef CONFIG_FIND_BEST_CHANNEL
@@ -4513,8 +4535,17 @@ void rtw_hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action)
 	#endif
 #endif /* CONFIG_MI_WITH_MBSSID_CAM */
 
-	if (rtw_hal_monitor_rx_open(adapter))
+	/* what the station wants, for the software filter of the overlay: kept while it drains, too */
+	WRITE_ONCE(hal_data->mon_sniff, (u8)rtw_mon_sniff_chk(hal_data->mon_sniff, (rcr_new & RCR_CBSSID_DATA) != 0,
+							      (rcr_new & RCR_CBSSID_BCN) != 0));
+
+	if (rtw_hal_monitor_rx_open(adapter)) {
 		rcr_new &= ~(RCR_CBSSID_BCN | RCR_CBSSID_DATA);
+	} else if (sniff) {
+		rcr_new &= ~RCR_CBSSID_DATA;
+		if (bcn_open)
+			rcr_new &= ~RCR_CBSSID_BCN;
+	}
 
 	if (rcr == rcr_new)
 		return;
@@ -4529,6 +4560,193 @@ void rtw_hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action)
 		&& !(rcr & RCR_CBSSID_BCN) && (rcr_new & RCR_CBSSID_BCN)
 		&& self_action != MLME_STA_CONNECTING)
 		rtw_hal_tsf_update_restore(adapter);
+}
+
+void rtw_hal_rcr_set_chk_bssid(_adapter *adapter, u8 self_action)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+
+	_enter_critical_mutex_lock(&dvobj->mon_sniff_mutex, NULL);
+	hal_rcr_set_chk_bssid(adapter, self_action, (GET_HAL_DATA(adapter)->mon_sniff & RTW_MON_SNIFF_OPEN) != 0);
+	_exit_critical_mutex(&dvobj->mon_sniff_mutex, NULL);
+}
+
+/*
+ * A monitor vif beside a station (rtw_mon_sniff.h). The receive filter is a
+ * station's; the overlay opens it for the vif: every unicast address
+ * (RCR_AAP), every control, management and data frame (the RCR's type bits
+ * and the three filter maps), data of every BSS (RCR_CBSSID_DATA off, in
+ * hal_rcr_set_chk_bssid()). Never RCR_ACRC32, RCR_AICV or RCR_APPFCS: a
+ * station's filter takes no frame with an error and keeps no FCS. The
+ * receive path then applies the station's own filter in software
+ * (pre_recv_entry()), from what is recorded here: the station's
+ * REG_RXFLTMAP0/1 and the BSSID checks it wants.
+ *
+ * All of it runs with dvobj->mon_sniff_mutex held: the request of the
+ * command thread, a change of the mode in the thread that asked for it, the
+ * BSSID checks of a scan or a join.
+ */
+
+/* Is the overlay wanted now? */
+static bool hal_mon_sniff_wanted(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+	bool sta = true, monitor = false;
+	int i;
+
+	/* fw_state of every iface, up or not, as rtw_hal_monitor_rx_open() reads it */
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		_adapter *iface = dvobj->padapters[i];
+
+		if (!iface)
+			continue;
+		if (MLME_IS_MONITOR(iface))
+			monitor = true;
+		else if (!MLME_IS_STA(iface))
+			sta = false;
+	}
+
+	/* monitor_iface: the monitor filters are still in the MAC, on the way out of monitor mode */
+	return rtw_mon_sniff_want((rtw_os_mon_ifaces_up(GET_PRIMARY_ADAPTER(adapter)) & RTW_MON_FCSFAIL_VIF) != 0,
+				  sta, monitor, adapter->registrypriv.mp_mode != 0,
+				  rtw_is_hw_init_completed(adapter) && !RTW_CANNOT_RUN(adapter) && !hal->monitor_iface);
+}
+
+/*
+ * Open the overlay, or write it again when it is open (a reset of the MAC
+ * behind the driver's back took it out). The state says OPEN before the
+ * first register changes: from then on the receive path filters for the
+ * station, so no frame the overlay lets in reaches the station's path.
+ */
+static void hal_mon_sniff_open(_adapter *adapter)
+{
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+	const u32 bits = RCR_AAP | RCR_ADF | RCR_ACF | RCR_AMF | RCR_APWRMGT;
+	u8 flags = hal->mon_sniff;
+
+	if (!(flags & RTW_MON_SNIFF_OPEN)) {
+		/* the station's own filter, saved once: what is in the MAC now */
+		WRITE_ONCE(hal->mon_sniff_map0, rtw_read16(adapter, REG_RXFLTMAP0));
+		WRITE_ONCE(hal->mon_sniff_map1, rtw_read16(adapter, REG_RXFLTMAP1));
+		hal->mon_sniff_rcr_added = 0;
+		flags = rtw_mon_sniff_chk(RTW_MON_SNIFF_OPEN, (hal->ReceiveConfig & RCR_CBSSID_DATA) != 0,
+					  (hal->ReceiveConfig & RCR_CBSSID_BCN) != 0);
+		/* the vif's A-MPDU state is of an earlier session */
+		rtw_mon_ampdu_new_session(&GET_PRIMARY_ADAPTER(adapter)->recvpriv);
+		smp_store_release(&hal->mon_sniff, flags);
+	}
+
+	hal->mon_sniff_rcr_added |= bits & ~hal->ReceiveConfig;
+	rtw_hal_rcr_add(adapter, bits);
+	rtw_write16(adapter, REG_RXFLTMAP0, 0xFFFF);
+	rtw_write16(adapter, REG_RXFLTMAP1, 0xFFFF);
+	rtw_write16(adapter, REG_RXFLTMAP2, 0xFFFF);
+	hal_rcr_set_chk_bssid(adapter, MLME_ACTION_NONE, true);
+}
+
+/*
+ * Close the overlay: the station's filter back into the MAC, the data
+ * filter by the link state (a join under way has it open), then the
+ * deadline of the frames still on their way up, and only then the state:
+ * the receive path filters for the station until the deadline passes.
+ * With the hardware down there is nothing to write back; its init sets a
+ * station's filter.
+ */
+static void hal_mon_sniff_close(_adapter *adapter)
+{
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+
+	if (!(hal->mon_sniff & RTW_MON_SNIFF_OPEN))
+		return;
+
+	if (rtw_is_hw_init_completed(adapter)) {
+		rtw_hal_rcr_clear(adapter, hal->mon_sniff_rcr_added);
+		rtw_write16(adapter, REG_RXFLTMAP0, hal->mon_sniff_map0);
+		rtw_write16(adapter, REG_RXFLTMAP1, hal->mon_sniff_map1);
+		rtw_write16(adapter, REG_RXFLTMAP2,
+			    rtw_mi_check_status(adapter, MI_LINKED) || rtw_mi_check_status(adapter, MI_STA_LINKING)
+			    || rtw_hal_monitor_rx_open(adapter) ? 0xFFFF : 0x0000);
+		hal_rcr_set_chk_bssid(adapter, MLME_ACTION_NONE, false);
+	}
+	hal->mon_sniff_rcr_added = 0;
+
+	WRITE_ONCE(hal->mon_sniff_drain, rtw_mon_sniff_drain_until(jiffies, HZ / 4));
+	/* the checks stay, as hal_rcr_set_chk_bssid() last recorded them */
+	smp_store_release(&hal->mon_sniff, (u8)(hal->mon_sniff & ~RTW_MON_SNIFF_OPEN));
+}
+
+/*
+ * A vif came or went, an interface or the vif went up or down, or the mode
+ * of an interface was set: the overlay follows. From the command thread on
+ * the request those events make (rtw_hal_mon_crc_err_update()), and at the
+ * end of every change of the mode (the chip's HW_VAR_SET_OPMODE).
+ */
+void rtw_hal_mon_sniff_update(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+
+	_enter_critical_mutex_lock(&dvobj->mon_sniff_mutex, NULL);
+	if (hal_mon_sniff_wanted(adapter))
+		hal_mon_sniff_open(adapter);
+	else
+		hal_mon_sniff_close(adapter);
+	_exit_critical_mutex(&dvobj->mon_sniff_mutex, NULL);
+}
+
+/*
+ * Before the mode is set (the chip's HW_VAR_SET_OPMODE): what sets it, and
+ * the monitor mode's backup, must find the station's own filter in the MAC.
+ */
+void rtw_hal_mon_sniff_close(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+
+	_enter_critical_mutex_lock(&dvobj->mon_sniff_mutex, NULL);
+	hal_mon_sniff_close(adapter);
+	_exit_critical_mutex(&dvobj->mon_sniff_mutex, NULL);
+}
+
+/* The hardware's init wrote a station's filter: no overlay is in the MAC, nothing drains. */
+void rtw_hal_mon_sniff_reset(_adapter *adapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+
+	_enter_critical_mutex_lock(&dvobj->mon_sniff_mutex, NULL);
+	hal->mon_sniff_rcr_added = 0;
+	WRITE_ONCE(hal->mon_sniff_drain, 0);
+	smp_store_release(&hal->mon_sniff, (u8)0);
+	_exit_critical_mutex(&dvobj->mon_sniff_mutex, NULL);
+}
+
+/*
+ * Block ack requests on or off in the station's control frame filter
+ * (REG_RXFLTMAP1). While the overlay holds the register open the change goes
+ * to the station's saved value, which the software filter reads and the
+ * close writes back; the register itself is written only without the
+ * overlay, and the saved value follows it for the frames that still drain.
+ */
+static void hal_rxfltmap1_rx_bar(_adapter *adapter, bool on)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+	u16 val16;
+
+	_enter_critical_mutex_lock(&dvobj->mon_sniff_mutex, NULL);
+	if (hal->mon_sniff & RTW_MON_SNIFF_OPEN) {
+		val16 = hal->mon_sniff_map1;
+		val16 = on ? val16 | BIT(8) : val16 & ~BIT(8);
+		WRITE_ONCE(hal->mon_sniff_map1, val16);
+	} else {
+		val16 = rtw_read16(adapter, REG_RXFLTMAP1);
+		val16 = on ? val16 | BIT(8) : val16 & ~BIT(8);
+		rtw_write16(adapter, REG_RXFLTMAP1, val16);
+		WRITE_ONCE(hal->mon_sniff_map1, val16);
+	}
+	_exit_critical_mutex(&dvobj->mon_sniff_mutex, NULL);
+
+	RTW_INFO("[HW_VAR_ENABLE_RX_BAR] 0x%02X=0x%02X\n", REG_RXFLTMAP1, val16);
 }
 
 static void hw_var_set_rcr_am(_adapter *adapter, u8 enable)
@@ -13045,21 +13263,7 @@ u8 SetHwReg(_adapter *adapter, u8 variable, u8 *val)
 		break;
 #endif
 	case HW_VAR_ENABLE_RX_BAR:
-		if (*val == _TRUE) {
-			/* enable RX BAR */
-			u16 val16 = rtw_read16(adapter, REG_RXFLTMAP1);
-
-			val16 |= BIT(8);
-			rtw_write16(adapter, REG_RXFLTMAP1, val16);
-		} else {
-			/* disable RX BAR */
-			u16 val16 = rtw_read16(adapter, REG_RXFLTMAP1);
-
-			val16 &= (~BIT(8));
-			rtw_write16(adapter, REG_RXFLTMAP1, val16);
-		}
-		RTW_INFO("[HW_VAR_ENABLE_RX_BAR] 0x%02X=0x%02X\n",
-			REG_RXFLTMAP1, rtw_read16(adapter, REG_RXFLTMAP1));
+		hal_rxfltmap1_rx_bar(adapter, *val == _TRUE);
 		break;
 	case HW_VAR_HCI_SUS_STATE:
 		hal_data->hci_sus_state = *(u8 *)val;

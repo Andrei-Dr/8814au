@@ -1247,6 +1247,7 @@ struct dvobj_priv {
 	struct debug_priv drv_dbg;
 
 	_mutex hw_init_mutex;
+	_mutex mon_sniff_mutex; /* the receive filter of a monitor vif beside a station (rtw_hal_mon_sniff_update()) */
 	_mutex h2c_fwcmd_mutex;
 
 	struct rtw_txrpt_ctl txrpt;

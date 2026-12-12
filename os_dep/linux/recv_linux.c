@@ -764,9 +764,11 @@ void rtw_hostapd_mlme_rx(_adapter *padapter, union recv_frame *precv_frame)
 /*
  * The monitor vif of this adapter (iw phy ... interface add ... type monitor)
  * has no receiver of its own: it gets a clone of each frame the interface
- * receives in monitor mode, radiotap header included. In any other mode of
- * the interface the MAC filters for that mode, nothing comes through here,
- * and the vif only transmits.
+ * receives in monitor mode, radiotap header included. Beside a station it
+ * gets a copy of each frame the receive filter, opened for it, lets in
+ * (rtw_mon_sniff.h, rtw_mon_vif_rx_copy()). In any other mode of the
+ * interface the MAC filters for that mode, nothing comes through here, and
+ * the vif only transmits.
  *
  * The vif's netdev is followed under RCU only: both teardown paths clear
  * pmon_ndev before they unregister it, and unregistering waits for the
@@ -869,6 +871,32 @@ static inline void rtw_mon_vif_crc_err(_adapter *padapter)
 {
 }
 #endif
+
+/* Is the vif up to take a copy of a frame received beside a station? Asked before the copy is made. */
+bool rtw_mon_vif_takes(_adapter *padapter)
+{
+	return rtw_mon_vif_up(padapter);
+}
+
+/*
+ * The vif's copy of a frame received beside a station (pre_recv_entry()),
+ * radiotap header in front; NULL when there was no memory for it, which the
+ * vif counts as a drop. The copy is the vif's own from the start, as its
+ * clone in monitor mode is. Consumes @skb.
+ */
+void rtw_mon_vif_rx_copy(_adapter *padapter, struct sk_buff *skb)
+{
+	unsigned int len = 0;
+
+	if (skb) {
+		skb->ip_summed = CHECKSUM_NONE;
+		skb->pkt_type = PACKET_OTHERHOST;
+		skb->protocol = htons(0x0019); /* ETH_P_80211_RAW */
+		skb_reset_mac_header(skb);
+		len = skb->len;
+	}
+	rtw_mon_vif_rx(padapter, skb, len, false);
+}
 
 /*
  * The interfaces a monitor frame goes to (RTW_MON_FCSFAIL_IF, _VIF): the

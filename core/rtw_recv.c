@@ -5960,9 +5960,17 @@ void rx_process_phy_info(_adapter *padapter, union recv_frame *rframe)
 	rtw_store_phy_info(padapter, rframe);
 }
 
-void rx_query_phy_status(
+/*
+ * @foreign: a frame the station's own receive filter would not have taken,
+ * here only for a monitor vif beside the station (rtw_mon_sniff.h). Its PHY
+ * status is worked out for the vif's radiotap header and accounted to no
+ * one: the signal statistics of the station and of the link see the frames
+ * they saw without the vif, not the access point's frames to other stations
+ * or the acknowledgments it sends them.
+ */
+static void rx_query_phy_status_of(
 	union recv_frame	*precvframe,
-	u8 *pphy_status)
+	u8 *pphy_status, bool foreign)
 {
 	PADAPTER			padapter = precvframe->u.hdr.adapter;
 	struct rx_pkt_attrib	*pattrib = &precvframe->u.hdr.attrib;
@@ -5996,8 +6004,8 @@ void rx_query_phy_status(
 	ra = get_ra(wlanhdr);
 	is_ra_bmc = IS_MCAST(ra);
 
-	if (!ta) {
-		/* no transmitter: no station to account the frame to */
+	if (!ta || foreign) {
+		/* no transmitter, or not a frame of this station: no station to account the frame to */
 	} else if (_rtw_memcmp(adapter_mac_addr(padapter), ta, ETH_ALEN) == _TRUE) {
 		static systime start_time = 0;
 
@@ -6029,12 +6037,12 @@ void rx_query_phy_status(
 			pkt_info.station_id = psta->cmn.mac_id;
 	}
 
-	pkt_info.is_packet_match_bssid = bssid
+	pkt_info.is_packet_match_bssid = bssid && !foreign
 		&& (!pattrib->icv_err) && (!pattrib->crc_err)
 		&& ((!MLME_IS_MESH(padapter) && _rtw_memcmp(bssid, get_bssid(&padapter->mlmepriv), ETH_ALEN))
 			|| (MLME_IS_MESH(padapter) && psta));
 
-	pkt_info.is_to_self = (!pattrib->icv_err) && (!pattrib->crc_err)
+	pkt_info.is_to_self = !foreign && (!pattrib->icv_err) && (!pattrib->crc_err)
 		&& _rtw_memcmp(ra, adapter_mac_addr(padapter), ETH_ALEN);
 
 	pkt_info.is_packet_to_self = pkt_info.is_packet_match_bssid
@@ -6114,6 +6122,11 @@ void rx_query_phy_status(
 
 	rtw_odm_parse_rx_phy_status_chinfo(precvframe, pphy_status);
 }
+
+void rx_query_phy_status(union recv_frame *precvframe, u8 *pphy_status)
+{
+	rx_query_phy_status_of(precvframe, pphy_status, false);
+}
 /*
 * Increase and check if the continual_no_rx_packet of this @param pmlmepriv is larger than MAX_CONTINUAL_NORXPACKET_COUNT
 * @return _TRUE:
@@ -6185,6 +6198,82 @@ static bool rx_phy_status_wanted(_adapter *adapter, const u8 *wlanhdr)
 	return precvpriv->rx_physt_cnt <= RX_PHYST_KEEP || (precvpriv->rx_physt_cnt & 3) == 0;
 }
 
+/*
+ * A monitor vif beside a station (rtw_mon_sniff.h): what is done with this
+ * frame, and in *@flags the state it was decided on. Without a vif this is
+ * two reads. The deadline of a close is cleared by the first frame behind
+ * it, so that it cannot come true again when the counter wraps; a close in
+ * between has written a new one, which stays.
+ */
+static enum rtw_mon_sniff_rx rx_mon_sniff_mode(_adapter *adapter, u8 *flags)
+{
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+	unsigned long until;
+	bool draining = false;
+
+	/* pairs with the release of the open (the saved maps) and of the close (the deadline) */
+	*flags = smp_load_acquire(&hal->mon_sniff);
+	if (!(*flags & RTW_MON_SNIFF_OPEN)) {
+		until = READ_ONCE(hal->mon_sniff_drain);
+		if (likely(!until))
+			return RTW_MON_SNIFF_RX_OFF;
+		if (rtw_mon_sniff_drained(jiffies, until)) {
+			cmpxchg(&hal->mon_sniff_drain, until, 0);
+			return RTW_MON_SNIFF_RX_OFF;
+		}
+		draining = true;
+	}
+
+	return rtw_mon_sniff_rx_mode(*flags, draining,
+				     MLME_IS_MONITOR(adapter) || adapter->registrypriv.mp_mode != 0);
+}
+
+/* Would the MAC have handed the frame to the station without the overlay? */
+static bool rx_mon_sniff_sta_takes(_adapter *adapter, union recv_frame *rframe, u8 flags)
+{
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(adapter);
+	struct rtw_mon_sniff_sta sta;
+
+	sta.mac = adapter_mac_addr(adapter);
+	/* the BSSID the MAC checks against: of the AP being joined, then of the link */
+	sta.bssid = get_my_bssid(&adapter->mlmeextpriv.mlmext_info.network);
+	sta.link = (get_fwstate(&adapter->mlmepriv) & (_FW_LINKED | _FW_UNDER_LINKING)) != 0;
+	sta.bmc_data = adapter_allow_bmc_data_rx(adapter) != 0;
+	sta.map0 = READ_ONCE(hal->mon_sniff_map0);
+	sta.map1 = READ_ONCE(hal->mon_sniff_map1);
+	sta.flags = flags;
+
+	return rtw_mon_sniff_sta_takes(rframe->u.hdr.rx_data, rframe->u.hdr.len, &sta);
+}
+
+/*
+ * The vif's copy of a frame received beside a station: a frame of its own
+ * with the vif's radiotap header (its A-MPDU rule steps, as on every frame
+ * the vif takes in monitor mode), taken here, before the station's receive
+ * path changes or frees the frame. One allocation and one copy per frame,
+ * only while the vif is up; without memory the vif counts a drop. An
+ * adapter that is stopping delivers nothing, as in monitor mode.
+ */
+static void rx_mon_sniff_copy(_adapter *padapter, union recv_frame *rframe)
+{
+	struct sk_buff *skb, *unused;
+	u32 len = rframe->u.hdr.len;
+
+	if (RTW_CANNOT_RUN(padapter) || !rtw_mon_vif_takes(padapter))
+		return;
+
+	skb = __dev_alloc_skb(RTW_RX_RTAP_MAX_LEN + len, GFP_ATOMIC);
+	if (skb) {
+		skb_reserve(skb, RTW_RX_RTAP_MAX_LEN);
+		memcpy(skb_put(skb, len), rframe->u.hdr.rx_data, len);
+		if (fill_radiotap_hdr(padapter, rframe, (u8 *)skb, RTW_MON_FCSFAIL_VIF, &unused) == _FAIL) {
+			dev_kfree_skb_any(skb);
+			skb = NULL;
+		}
+	}
+	rtw_mon_vif_rx_copy(padapter, skb);
+}
+
 s32 pre_recv_entry(union recv_frame *precvframe, u8 *pphy_status)
 {
 	s32 ret = _SUCCESS;
@@ -6192,9 +6281,35 @@ s32 pre_recv_entry(union recv_frame *precvframe, u8 *pphy_status)
 	u8 *pda = get_ra(pbuf);
 	u8 ra_is_bmc = IS_MCAST(pda);
 	_adapter *primary_padapter = precvframe->u.hdr.adapter;
+	enum rtw_mon_sniff_rx sniff = RTW_MON_SNIFF_RX_OFF;
+	u8 sniff_flags = 0;
 #ifdef CONFIG_CONCURRENT_MODE
 	_adapter *iface = NULL;
+#endif
 
+	/*
+	 * A monitor vif beside a station: the receive filter is open for the
+	 * vif, so the station's own filter is applied here, ahead of everything
+	 * that acts on a frame. One the station would not have got is the
+	 * vif's alone: copied to it with its PHY status, or just dropped while
+	 * the close drains, and never handed on. A frame with an FCS or ICV
+	 * error is none of the overlay's (a station's filter takes none): it
+	 * goes the way it always went.
+	 */
+	if (!precvframe->u.hdr.attrib.crc_err && !precvframe->u.hdr.attrib.icv_err)
+		sniff = rx_mon_sniff_mode(primary_padapter, &sniff_flags);
+	if (sniff != RTW_MON_SNIFF_RX_OFF && !rx_mon_sniff_sta_takes(primary_padapter, precvframe, sniff_flags)) {
+		/* open, not draining: the vif gets it */
+		if (sniff != RTW_MON_SNIFF_RX_DRAIN) {
+			if (pphy_status)
+				rx_query_phy_status_of(precvframe, pphy_status, true);
+			rx_mon_sniff_copy(primary_padapter, precvframe);
+		}
+		rtw_free_recvframe(precvframe, &primary_padapter->recvpriv.free_recv_queue);
+		goto exit;
+	}
+
+#ifdef CONFIG_CONCURRENT_MODE
 	#ifdef CONFIG_MP_INCLUDED
 	if (rtw_mp_mode_check(primary_padapter))
 		goto bypass_concurrent_hdl;
@@ -6235,6 +6350,9 @@ bypass_concurrent_hdl:
 		else /* as for the later MPDUs of an A-MPDU */
 			precvframe->u.hdr.attrib.physt = 0;
 	}
+	/* the station's frame: the vif beside it gets its copy before the receive path has the frame */
+	if (sniff == RTW_MON_SNIFF_RX_COPY)
+		rx_mon_sniff_copy(primary_padapter, precvframe);
 	ret = rtw_recv_entry(precvframe);
 
 exit:
