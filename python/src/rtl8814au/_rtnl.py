@@ -69,7 +69,8 @@ class LinkEvents(object):
 
 
 def link(ifname):
-    """{'ifindex', 'up', 'mtu'} of IFNAME (the MTU as the kernel reports it now), or None when there is no such
+    """{'ifindex', 'up', 'mtu', 'max_mtu'} of IFNAME (the MTU and the device maximum as the kernel reports
+    them now; max_mtu is None when the dump carries no IFLA_MAX_MTU), or None when there is no such
     interface."""
     from pyroute2 import IPRoute
     from pyroute2.netlink.exceptions import NetlinkError
@@ -79,7 +80,8 @@ def link(ifname):
             if not idx:
                 return None
             msg = ipr.get_links(idx[0])[0]
-            return {'ifindex': idx[0], 'up': bool(msg['flags'] & IFF_UP), 'mtu': msg.get_attr('IFLA_MTU')}
+            return {'ifindex': idx[0], 'up': bool(msg['flags'] & IFF_UP), 'mtu': msg.get_attr('IFLA_MTU'),
+                    'max_mtu': msg.get_attr('IFLA_MAX_MTU')}
     except NetlinkError as e:
         raise transport_error(e)
 
