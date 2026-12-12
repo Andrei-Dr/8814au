@@ -16,8 +16,9 @@ isError when it is not ok. A call that names no timeout_ms takes the server's (-
 ops.DEFAULT_TIMEOUT_MS by default), which the instructions state: no tool text does. The instructions are the MCP
 entry (skills/rtl8814au-mcp/SKILL.md, its frontmatter aside) and one line on this server. Resources (SOURCE): that
 entry as rtl8814au://skill and the shared references its manifest.json lists (read from skills/rtl8814au/references,
-the one copy the SDK skill holds too; never the SDK-only ones), then the op list (OPS_URI). The server answers one
-request at a time, in order.
+the one copy the SDK skill holds too; never the SDK-only ones), then the op list (OPS_URI). Prompts (PROMPTS):
+start-session, the session prime (prime.py) of the discovery ops, and handoff, which asks for a handoff on top of it.
+The server answers one request at a time, in order.
 """
 import hashlib
 import json
@@ -169,6 +170,22 @@ def ops_text(manifest, names):
     return '\n'.join(lines) + '\n'
 
 
+# The prompts (prompts/list): the session prime (prime.py) to start or resume a session, and a handoff for the next
+# agent built on it. Neither is a tool: the tools list and its pins stay as they are.
+START_SESSION_LINE = "Discover first, as the server's instructions say."
+HANDOFF_ASK = ('Write a handoff for the next agent: what you changed on which interface, what you left running, and '
+               'what to restore.')
+PROMPTS = [
+    {'name': 'start-session',
+     'description': 'Start or resume a session: what the discovery ops answer now (the module, this process\'s '
+                    'privileges, the ops by safety class, the adapters, each interface and who controls it).'},
+    {'name': 'handoff',
+     'description': 'Hand the session to the next agent: what you changed, what you left running and what to '
+                    'restore, with the current session prime.',
+     'arguments': [{'name': 'note', 'description': 'what the next agent must know', 'required': False}]},
+]
+
+
 class Server(object):
     def __init__(self, caller, source=None, timeout_ms=DEFAULT_TIMEOUT_MS, profile='core'):
         if profile not in PROFILES:
@@ -193,6 +210,7 @@ class Server(object):
             'resources/list': self.resources_list,
             'resources/templates/list': lambda p: {'resourceTemplates': self.source.templates()},
             'resources/read': self.resources_read,
+            'prompts/list': lambda p: {'prompts': PROMPTS}, 'prompts/get': self.prompts_get,
         }
 
     def instructions(self):
@@ -207,7 +225,8 @@ class Server(object):
             raise RpcError(INVALID_PARAMS, 'initialize needs params.protocolVersion (text)')
         return {'protocolVersion': asked if asked in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0],
                 'capabilities': {'tools': {'listChanged': False},
-                                 'resources': {'subscribe': False, 'listChanged': False}},
+                                 'resources': {'subscribe': False, 'listChanged': False},
+                                 'prompts': {'listChanged': False}},
                 'serverInfo': {'name': 'rtl8814au', 'version': __version__},
                 'instructions': self.instructions()}
 
@@ -247,6 +266,34 @@ class Server(object):
             return {'contents': [{'uri': uri, 'mimeType': MARKDOWN, 'text': data.decode('utf-8'),
                                   '_meta': {'version': _version(data)}}]}
         return {'contents': self.source.read(uri)}
+
+    def prompts_get(self, params):
+        name, args = params.get('name'), params.get('arguments', {})
+        known = dict((p['name'], p) for p in PROMPTS)
+        if not isinstance(name, str):
+            raise RpcError(INVALID_PARAMS, 'prompts/get needs params.name (text): one of %s' % ', '.join(known))
+        if name not in known:
+            raise RpcError(INVALID_PARAMS, 'no prompt %s; prompts/list names them: %s'
+                           % (json.dumps(name), ', '.join(known)), {'name': name})
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            raise RpcError(INVALID_PARAMS, 'params.arguments must be an object (the prompt\'s arguments)')
+        takes = [a['name'] for a in known[name].get('arguments', [])]
+        for k in sorted(args):
+            if k not in takes:
+                raise RpcError(INVALID_PARAMS, 'prompt %s takes no argument %s%s' % (
+                    name, json.dumps(k), ' (it takes %s)' % ', '.join(takes) if takes else ''))
+            if not isinstance(args[k], str):
+                raise RpcError(INVALID_PARAMS, 'prompt %s: the argument %s is text' % (name, k))
+        from . import prime
+        block = prime.prime(self.caller)
+        if name == 'start-session':
+            text = block + START_SESSION_LINE + '\n'
+        else:
+            text = HANDOFF_ASK + '\n\n' + block + ('note: %s\n' % args['note'] if 'note' in args else '')
+        return {'description': known[name]['description'],
+                'messages': [{'role': 'user', 'content': {'type': 'text', 'text': text}}]}
 
     # JSON-RPC
     @staticmethod
