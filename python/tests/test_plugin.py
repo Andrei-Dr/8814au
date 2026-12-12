@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The agent-host plugin (plugin/ of the repository): its MCP server entry, its manifests at the SDK's version
-(mapped to semver), and the skills it carries, which are the repository's own (links, no copy)."""
+(mapped to semver), and the skills it carries: a copy of the repository's own, file for file, never a link (the
+generator writes it, tools/api-manifest/docs.py; rule C6 of make check compares it)."""
 import json
 import os
 
@@ -46,14 +47,33 @@ def test_the_marketplace_lists_the_one_plugin_at_the_same_version():
     assert [(p['name'], p['source'], p['version']) for p in m['plugins']] == [('rtl8814au', './', v)]
 
 
-def test_the_plugin_skills_are_the_repositorys_own():
-    names = sorted(os.listdir(os.path.join(PLUGIN, 'skills')))
-    assert names == ['rtl8814au', 'rtl8814au-mcp']
-    for n in names:
-        d = os.path.join(PLUGIN, 'skills', n)
-        assert os.path.islink(d) and os.readlink(d) == os.path.join('..', '..', 'skills', n)
-        assert os.path.realpath(d) == os.path.realpath(os.path.join(ROOT, 'skills', n))
-        assert os.path.isfile(os.path.join(d, 'SKILL.md')) and os.path.isfile(os.path.join(d, 'manifest.json'))
+def files(top):
+    """{path under TOP: bytes} of every file in it, links not followed (a link is no file here)."""
+    out = {}
+    for d, dirs, names in os.walk(top):
+        for n in names:
+            p = os.path.join(d, n)
+            if not os.path.islink(p) and '__pycache__' not in p and not n.startswith('.'):
+                with open(p, 'rb') as f:
+                    out[os.path.relpath(p, top).replace(os.sep, '/')] = f.read()
+    return out
+
+
+def test_the_plugin_skills_are_a_copy_of_the_repositorys_own_file_for_file():
+    assert sorted(os.listdir(os.path.join(PLUGIN, 'skills'))) == ['rtl8814au', 'rtl8814au-mcp']
+    for n in ('rtl8814au', 'rtl8814au-mcp'):
+        copy, own = files(os.path.join(PLUGIN, 'skills', n)), files(os.path.join(ROOT, 'skills', n))
+        assert 'SKILL.md' in copy and 'manifest.json' in copy
+        assert sorted(copy) == sorted(own)
+        assert [k for k in sorted(own) if copy[k] != own[k]] == []
+
+
+def test_the_plugin_holds_no_symbolic_link():
+    # a host installs a plugin by copying its directory: a link would leave it without what the link names
+    links = []
+    for d, dirs, names in os.walk(PLUGIN):
+        links += [os.path.relpath(os.path.join(d, n), ROOT) for n in dirs + names if os.path.islink(os.path.join(d, n))]
+    assert links == []
 
 
 # ---- python -m rtl8814au skill --path ----
