@@ -77,9 +77,10 @@ class Supplicant(object):
 
     def handle(self, cmd):
         name = cmd.split(' ')[0]
-        if name in self.silent:
+        # a command name, or one whole command, it never answers or answers FAIL
+        if name in self.silent or cmd in self.silent:
             return None
-        if name in self.fail:
+        if name in self.fail or cmd in self.fail:
             return 'FAIL\n'
         if cmd == 'PING':
             return 'PONG\n'
@@ -117,6 +118,12 @@ class Supplicant(object):
             for k, n in self.networks.items():
                 n['disabled'] = '0' if k == nid else '1'
             self._try(nid)
+            return 'OK\n'
+        if name == 'ENABLE_NETWORK' and len(parts) == 2:
+            nid = int(parts[1]) if parts[1].isdigit() else None
+            if nid not in self.networks:
+                return 'FAIL\n'
+            self.networks[nid]['disabled'] = '0'
             return 'OK\n'
         if cmd == 'DISCONNECT':
             if self.current is not None:
@@ -247,7 +254,7 @@ class Hostapd(object):
 
 
 # the commands that change a daemon's state (the rest read it)
-WRITES = ('ADD_NETWORK', 'SET_NETWORK', 'SELECT_NETWORK', 'REMOVE_NETWORK', 'DISCONNECT')
+WRITES = ('ADD_NETWORK', 'SET_NETWORK', 'SELECT_NETWORK', 'ENABLE_NETWORK', 'REMOVE_NETWORK', 'DISCONNECT')
 
 
 class FakeSock(object):

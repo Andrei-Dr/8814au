@@ -361,3 +361,62 @@ def test_a_radar_or_no_ir_freq_warns_and_is_not_refused():
 def test_the_description_says_select_network_leaves_the_others_disabled_until_enabled_again():
     text = M.methods[OP]['description']
     assert 'previous.enabled_networks' in text and 'ENABLE_NETWORK' in text and 'restart' in text
+
+
+def _refused_world():
+    """_with_own_networks whose daemon's AP refuses the passphrase: the attempt fails after SELECT_NETWORK."""
+    w = _with_own_networks()
+    d = w['daemons'][wpamodel.SUPPLICANT_SOCKET]
+    d.aps[wpamodel.NETWORK] = dict(d.aps[wpamodel.NETWORK], passphrase='zq other made-up pass')
+    return w, d
+
+
+def test_a_failure_after_select_network_enables_again_the_networks_it_found_enabled():
+    w, d = _refused_world()
+    env, t, _ = run(psk(), w)
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    tr = env['error']['transport']
+    assert tr['removed'] is True and tr['restored'] == [0, 2] and 'restore_failed' not in tr, tr
+    assert [d.networks[k]['disabled'] for k in (0, 1, 2)] == ['0', '1', '0']  # 1 stays as its user left it
+    assert 3 not in d.networks
+    enables = [c for c in t.ctrl_sent if c.startswith('ENABLE_NETWORK')]
+    assert enables == ['ENABLE_NETWORK 0', 'ENABLE_NETWORK 2']
+    assert t.ctrl_sent.index('REMOVE_NETWORK 3') < t.ctrl_sent.index('ENABLE_NETWORK 0')
+    secretless(env)
+
+
+def test_a_re_enable_the_daemon_refuses_is_reported_and_keeps_the_original_error():
+    for broken in ('fail', 'silent'):
+        w, d = _refused_world()
+        getattr(d, broken).add('ENABLE_NETWORK 0')
+        env, t, _ = run(psk(), w)
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', (broken, env)
+        tr = env['error']['transport']
+        assert tr['reason'] == 'wrong_key' and tr['restored'] == [2] and tr['restore_failed'] == [0], (broken, tr)
+        assert d.networks[2]['disabled'] == '0'
+        secretless(env)
+
+
+def test_an_unexpected_failure_after_select_network_still_enables_the_networks_again(monkeypatch):
+    from rtl8814au import op_ctrl
+
+    def boom(*a):
+        raise RuntimeError('a bug')
+    monkeypatch.setattr(op_ctrl, '_outcome', boom)
+    env, t, d = run(psk(), _with_own_networks())
+    assert env['ok'] is False and env['error']['code'] == 'kernel', env
+    assert [d.networks[k]['disabled'] for k in (0, 1, 2)] == ['0', '1', '0']
+
+
+def test_a_failure_before_select_network_enables_nothing():
+    w = _with_own_networks()
+    w['daemons'][wpamodel.SUPPLICANT_SOCKET].fail.add('SET_NETWORK 3 key_mgmt WPA-PSK')
+    env, t, d = run(psk(), w)
+    assert env['ok'] is False, env
+    assert not [c for c in t.ctrl_sent if c.startswith('ENABLE_NETWORK')]
+    assert 'restored' not in env['error']['transport']
+
+
+def test_the_description_says_a_failed_connect_leaves_the_networks_enabled_as_it_found_them():
+    text = M.methods[OP]['description']
+    assert 'enabled as it found them' in text and 'restored' in text and 'restore_failed' in text
