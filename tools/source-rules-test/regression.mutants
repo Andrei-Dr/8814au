@@ -532,3 +532,54 @@ perl s/(bool rtw_odm_adaptivity_needed\(_adapter \*adapter\)\n\{\n\tstruct regis
 mutant regression 204 (edcca.rules)
 file hal/hal_dm.c
 perl s/(\t\/\*Add by YuChen for adaptivity init\*\/\n)\trtw_edcca_mode_sync\(adapter\);\n/$1/
+
+# a held gain goes through the tick's own writer: clamped to adaptivity's
+# bound while linked, and dropped when the record says "unchanged"
+mutant regression 309 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/\t\tphydm_write_dig_reg\(dm, val\[0\]\);/\t\todm_write_dig(dm, val[0]);/
+
+# the held EDCCA thresholds are written in the other order: H2L where L2H goes
+mutant regression 310 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/th\[0\] = val\[0\];([^\n]*\n\t\t)th\[1\] = val\[1\];/th[0] = val[1];$1th[1] = val[0];/
+
+# the held EDCCA thresholds read back in the other order
+mutant regression 311 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/val\[0\] = \(u8\)\(v & 0xff\);([^\n]*\n\t\t)val\[1\] = \(u8\)\(v >> 8\);/val[1] = (u8)(v & 0xff);$1val[0] = (u8)(v >> 8);/
+
+# a resume by another caller still goes through on a held function: it
+# clears the pause bit and writes its backup over the held value
+mutant regression 312 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/\tif \(dm->hold_ability & pause_func_bitmap\) \{/\tif ((dm->hold_ability & pause_func_bitmap) && pause_type != PHYDM_RESUME) {/
+
+# a hold takes the function's ability bit out, as an "off" switch would: the
+# TX-hang reset no longer tells a held adaptivity from one that is there
+mutant regression 313 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/(\tdm->hold_ability \|= func;\n)/$1\tdm->support_ability &= ~func;\n/
+
+# a read of a held gain prints phydm's record of it, not the register
+mutant regression 314 (phydm-hold.rules)
+file hal/phydm/phydm.c
+perl s/val\[0\] = phydm_get_igi\(dm, BB_PATH_A\);/val[0] = dm->dm_dig_table.cur_ig_value;/
+
+# a hold written again with the value it has is skipped: the register keeps
+# whatever was written to it since
+mutant regression 315 (phydm-hold.rules)
+file hal/hal_dm.c
+perl s/\t\tif \(named & BIT\(id\)\)\n/\t\tif ((named & BIT(id)) && set.val[id][0] != rtw_phydm_hold_req.val[id][0])\n/
+
+# the tick takes a hold only once: after a HAL init its values stay in the
+# registers until the hold is written again
+mutant regression 316 (phydm-hold.rules)
+file hal/hal_dm.c
+perl s/\t\telse if \(dvobj->phydm_hold_force \|\| dvobj->phydm_hold_seq\[id\] != seq\[id\]\)/\t\telse if (dvobj->phydm_hold_seq[id] != seq[id])/
+
+# a read prints the values that were asked for when the command thread did
+# not answer
+mutant regression 317 (phydm-hold.rules)
+file hal/hal_dm.c
+perl s/\tunread = hw\.held;\n/\tunread = 0;\n/
