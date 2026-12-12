@@ -195,7 +195,7 @@
       "default": "2",
       "build_option": null,
       "live": false,
-      "read_after_load": false,
+      "read_after_load": true,
       "pattern": null,
       "max_len": null,
       "doc": "EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default)"

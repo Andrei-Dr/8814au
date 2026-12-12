@@ -18,6 +18,7 @@
 #include <rtw_regd_user.h>
 #include <hal_data.h>
 #include <rtw_dig_bcn.h>
+#include <rtw_edcca_mode.h>
 #include <rtw_fw_identity.h>
 #ifdef CONFIG_IOCTL_CFG80211
 #include <rtw_wifi_regd.h>
@@ -1485,7 +1486,7 @@ uint loadparam(_adapter *padapter)
 
 	registry_par->hiq_filter = (u8)rtw_hiq_filter;
 
-	registry_par->adaptivity_en = (u8)rtw_adaptivity_en;
+	registry_par->adaptivity_en = rtw_edcca_user_load(rtw_adaptivity_en);
 	registry_par->adaptivity_mode = (u8)rtw_adaptivity_mode;
 	registry_par->adaptivity_th_l2h_ini = (s8)rtw_adaptivity_th_l2h_ini;
 	registry_par->adaptivity_th_edcca_hl_diff = (s8)rtw_adaptivity_th_edcca_hl_diff;
