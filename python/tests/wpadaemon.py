@@ -6,6 +6,7 @@ It speaks the wpa_ctrl protocol as the daemons do (ctrl_iface_unix.c): each data
 the reply goes back to the client's own address, ATTACH makes the client a monitor that gets the unsolicited events
 ("<N>TEXT") the test pushes. HANDLER maps a command to its reply text, or None for no reply (a daemon that hangs).
 """
+import errno as _errno
 import os
 import shutil
 import socket
@@ -34,6 +35,7 @@ class Daemon(object):
                                 # (a real daemon takes its time with a scan, an SAE commit, and can be busy
                                 # on ATTACH too); the special answers of _serve are delayed the same way
         self.monitors = []      # the addresses of the attached clients
+        self.errors = {}        # per monitor address: its consecutive failed event sends (the daemon's dst->errors)
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
         # the receive space the control socket has by default on the Linux host: FreeBSD's default 2 KB
         # answers a larger send with ENOBUFS, so a command near CTRL_IFACE_MAX_LEN could not even be
@@ -78,14 +80,21 @@ class Daemon(object):
                 pass
 
     def event(self, text, level=2):
-        """Send the unsolicited event TEXT to every attached client. A client whose socket is gone (it
-        re-established the connection on a new socket) is no longer a monitor, as the daemon drops a
-        monitor whose send fails."""
+        """Send the unsolicited event TEXT to every attached client, by the rule the daemon uses
+        (wpa_supplicant/ctrl_iface_unix.c): a send that lands clears the address's error count; a
+        failed send counts, and the address is detached only when the send hit ENOENT or EPERM, or
+        after more than 10 errors. The old address of a client that re-established its connection
+        answers ECONNREFUSED - neither - so it lingers until the 11th failure, as it lingers in the
+        daemon until then."""
         for addr in list(self.monitors):
             try:
                 self.sock.sendto(('<%d>%s' % (level, text)).encode('utf-8'), addr)
-            except OSError:
-                self.monitors.remove(addr)
+            except OSError as e:
+                self.errors[addr] = self.errors.get(addr, 0) + 1
+                if e.errno in (_errno.ENOENT, _errno.EPERM) or self.errors[addr] > 10:
+                    self.monitors.remove(addr)
+            else:
+                self.errors[addr] = 0
 
     def close(self):
         self._stop = True
