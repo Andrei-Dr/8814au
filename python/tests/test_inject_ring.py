@@ -195,11 +195,22 @@ def test_a_kick_refused_at_the_deadline_with_the_ring_untouched_counts_the_batch
     k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=2, free='none', fail_kicks=2)
     r = run(k, [tag(0), tag(1)], count=2, deadline=0.005)
     assert r == {'sent': 0, 'errors': 2, 'first_errno': errno.ENOBUFS, 'backpressure_waits': 1, 'bytes': 0,
-                 'elapsed_ns': 10_000_000, 'stopped_at_deadline': True}
+                 'elapsed_ns': 5_000_000, 'stopped_at_deadline': True}
     assert k.claims == [] and k.violations == 0
-    assert k.polls == [0.01]
+    assert k.polls == [0.005]                 # the wait is the deadline's whole remaining time, never more
     assert struct.unpack_from('<II', k.ring, 0)[0] == AVAILABLE          # the batch's slots were given back
     assert struct.unpack_from('<II', k.ring, k.frame_size)[0] == AVAILABLE
+
+
+def test_the_full_ring_wait_is_cut_short_by_the_time_left_before_the_deadline():
+    # the ring full and the kernel slow to return slots: every wait is a real one (the scripted clock moves
+    # by what the loop asked for) and no wait is longer than the time left before the deadline — the last
+    # one is the deadline's remaining fraction, and the loop stops there instead of spinning past it
+    k = Kernel(frame_size=align(DATA_OFF + 32), frame_nr=1, free='none')
+    r = run(k, [tag(0)], count=4, deadline=0.015)
+    assert k.polls == [0.01, 0.005]
+    assert r['backpressure_waits'] == 2 and r['sent'] == 1 and r['errors'] == 0
+    assert r['stopped_at_deadline'] is True and r['elapsed_ns'] == 15_000_000
 
 
 def test_the_ring_geometry_holds_to_the_kernels_constraints():

@@ -240,6 +240,35 @@ def test_the_inject_socket_receives_nothing(monkeypatch):
     assert ('bind', ('wlan0', 0)) in fake.events
 
 
+class ScriptedClock(object):
+    """A sys.modules swap for the time module: monotonic answers the script's clock and sleep moves it."""
+
+    def __init__(self):
+        self.now, self.sleeps = 0.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.now += s
+
+
+def test_a_backpressure_wait_through_the_real_socket_path_is_a_real_wait(monkeypatch):
+    # POLLOUT on a packet socket is ready whenever the socket's own send buffer has room
+    # (af_packet's packet_poll ORs in datagram_poll), which is true even while the driver's transmit pool
+    # is dry: a poll-based wait returns at once and collapses the advertised 10 ms absorption window to a
+    # spin. The wait is the clock's, and the loop caps it at the deadline.
+    cl = ScriptedClock()
+    fake = FakePacket(errors=[_again(), _again()])
+    patch_packet(monkeypatch, fake)
+    monkeypatch.setitem(sys.modules, 'time', cl)
+    res = transport_linux.LinuxTransport().inject('wlan0', [INJECT_BUF], 1, 0, 5.0)
+    assert cl.sleeps == pytest.approx([0.01, 0.01])          # two real 10 ms waits through a full pool
+    assert [e for e in fake.events if e[0] == 'poll'] == []  # nothing was spun on a poll that is always ready
+    assert res['sent'] == 1 and res['backpressure_waits'] == 2
+
+
 BYPASS_ASK = ('setsockopt', 263, 20, 1)     # SOL_PACKET, PACKET_QDISC_BYPASS, the int 1
 
 

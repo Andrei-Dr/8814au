@@ -123,6 +123,23 @@ def test_the_loop_stops_at_the_deadline_and_keeps_what_it_sent():
     assert r['elapsed_ns'] == 15_000_000
 
 
+def test_a_backpressure_wait_is_cut_short_by_the_time_left_before_the_deadline():
+    # the wait must never be longer than the time the call still has: a kernel whose pool stays dry is
+    # given at most the deadline's remaining fraction of a wait, then the frame is that wait's error
+    class Blocking(Script):
+        """A kernel whose wait really waits: the clock moves by what it was asked for."""
+
+        def poll(self, s):
+            self.polls.append(s)
+            self.now += s
+
+    sc = Blocking(fails=2)                    # the pool is dry once past the deadline's 5 ms
+    r = run(sc, count=1, deadline=0.005)
+    assert sc.polls == [0.005]                # asked for 10 ms, given the 5 ms the call had left
+    assert r['sent'] == 0 and r['errors'] == 1 and r['stopped_at_deadline'] is True
+    assert r['elapsed_ns'] == 5_000_000       # never slept past the deadline
+
+
 def test_a_deadline_already_passed_sends_nothing():
     r = run(Script(), count=3, deadline=0.0)
     assert r == {'sent': 0, 'errors': 0, 'first_errno': None, 'backpressure_waits': 0, 'bytes': 0,
