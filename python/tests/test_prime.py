@@ -190,13 +190,13 @@ def test_a_module_not_loaded_says_so_and_the_rest_still_renders():
 class Failing(object):
     """A caller whose OP answers an error (a long message), every other call the fake's."""
 
-    def __init__(self, inner, op):
-        self.inner, self.op, self.m, self.t = inner, op, inner.m, inner.t
+    def __init__(self, inner, op, message='x' * 100 + ' the rest'):
+        self.inner, self.op, self.m, self.t, self.message = inner, op, inner.m, inner.t, message
 
     def call(self, op, args=None, **kw):
         if op == self.op:
             from rtl8814au.errors import Rtl8814auError
-            return ops.error_envelope(self.m, op, Rtl8814auError('timeout', 'x' * 100 + ' the rest'))
+            return ops.error_envelope(self.m, op, Rtl8814auError('timeout', self.message))
         return self.inner.call(op, args, **kw)
 
 
@@ -204,6 +204,12 @@ def test_a_discovery_call_that_answers_an_error_is_named_in_its_place():
     lines = prime.prime(Failing(caller(fake.world()), 'iface.list')).splitlines()
     assert 'iface.list: error timeout: ' + 'x' * 80 in lines
     assert 'interfaces:' not in lines and lines[-1] == prime.NEXT
+
+
+def test_an_error_message_of_several_lines_stays_on_its_one_line():
+    text = prime.prime(Failing(caller(fake.world()), 'iface.list', 'no answer\nfrom the kernel:\r\n\tgone'))
+    assert 'iface.list: error timeout: no answer from the kernel: gone' in text.splitlines()
+    assert len(text.splitlines()) == len(prime.prime(Failing(caller(fake.world()), 'iface.list')).splitlines())
 
 
 # ---- python -m rtl8814au prime ----
