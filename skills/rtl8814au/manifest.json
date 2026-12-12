@@ -13,8 +13,8 @@
       "version": "842abcb826913862"
     },
     "references/cli.md": {
-      "updated_at": "2026-12-12T01:36:58Z",
-      "version": "80780dbdfd5b2b68"
+      "updated_at": "2026-12-12T05:24:42Z",
+      "version": "59f850467139368f"
     },
     "references/discovery.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -61,8 +61,8 @@
       "version": "ac16d1562a72dd56"
     },
     "references/mcp.md": {
-      "updated_at": "2026-12-11T05:50:01Z",
-      "version": "2967ef22d6fea8bc"
+      "updated_at": "2026-12-12T05:24:42Z",
+      "version": "95875952bef2b3bb"
     },
     "references/monitor-flags.md": {
       "updated_at": "2026-12-12T01:17:51Z",
@@ -213,8 +213,8 @@
       "version": "e5bbb7875fc27122"
     },
     "references/ownership.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "c809ed002a2a737b"
+      "updated_at": "2026-12-12T05:24:42Z",
+      "version": "e5b8f4e875ca09a2"
     },
     "references/privileges.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -542,5 +542,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "25ea0eb1483a2a3b"
+  "version": "79d05b3c809065dd"
 }

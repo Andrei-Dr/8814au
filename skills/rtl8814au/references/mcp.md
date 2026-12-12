@@ -39,6 +39,20 @@ files the entry's `manifest.json` lists, each with its version and date as `_met
 `instructions` are that `SKILL.md` (its frontmatter aside) and one line naming the profile and the default
 `timeout_ms`.
 
+## Prompts
+
+Two prompts (`prompts/list`, `prompts/get`), neither a tool, so the tool list and its bytes stay as they are:
+
+- `start-session`, no arguments: one user message holding the session prime, the block `python -m rtl8814au
+  prime` prints ([cli.md](cli.md)), then the line "Discover first, as the server's instructions say." It is at
+  most 6000 bytes; a client fires it when a session starts or resumes after a compaction.
+- `handoff`, with an optional text argument `note` (what the next agent must know): one user message asking for a
+  handoff (what you changed on which interface, what you left running, and what to restore), then the current
+  prime and, when given, the line `note: <note>`.
+
+A name that is not one of the two, a request without a name, an argument the prompt does not take or one that is
+not text is answered with the JSON-RPC error -32602 (invalid params) naming the problem.
+
 ## Over ssh
 
 From another machine, run the same command over ssh, for example in a client's MCP configuration:

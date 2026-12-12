@@ -30,4 +30,11 @@ Never shell out to take control either: do not run or parse `iw`, `iwconfig`, `i
 read `/proc/net/rtl8814au`. The SDK covers what they did, with types; `/proc` and the private ioctls are debug
 surfaces that the default build does not even compile.
 
+The session prime (the command line's `prime`, the MCP prompt `start-session`) names each interface's controller
+from the control sockets wpa_supplicant and hostapd keep in their default directories, `/run/wpa_supplicant` and
+`/run/hostapd` (the ones the `sta.*` and `ap.status` ops use when no `ctrl_dir` is given). Nothing remembers
+another `ctrl_dir`: a daemon started with its own control directory reads as unknown, and so does every
+controller without such a socket (Kismet, a network manager that runs no supplicant). Unknown never means free:
+check before any write.
+
 An agent gets write tools only for an adapter it owns ([safety.md](safety.md)).
