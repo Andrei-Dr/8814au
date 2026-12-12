@@ -110,6 +110,9 @@ class Ctx:
         case's call."""
         if self._second is not None and self._second_call is None:
             self._second_call = self._second()
+            close = getattr(self._second_call, 'close', None)
+            if close is not None:
+                self.defer(close)  # the transport of the second thread is the case's to close
         return (self._second_call or self._call)(op, dict(args or {}), **kw)
 
     def ok(self, op, args=None, **kw):

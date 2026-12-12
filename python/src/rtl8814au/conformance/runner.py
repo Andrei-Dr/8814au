@@ -104,11 +104,19 @@ def default_call():
 
 def own_call():
     """The call of a Caller over a transport of its own: its own netlink sockets, for the second thread of a case
-    (the default caller's are used by the case's other calls meanwhile)."""
+    (the default caller's are used by the case's other calls meanwhile). The callable carries close: the case's
+    cleanup closes the transport, rather than leaving its sockets to the interpreter's collection of the case."""
     from ..manifest import load
     from ..ops import REGISTRY, Caller
     from ..transport_linux import LinuxTransport
-    return Caller(load(), REGISTRY, LinuxTransport()).call
+    t = LinuxTransport()
+    call = Caller(load(), REGISTRY, t).call
+
+    def second(op, args=None, **kw):
+        return call(op, args, **kw)
+
+    second.close = t.close
+    return second
 
 
 ALLOW = ('disruptive', 'transmit')
@@ -122,6 +130,10 @@ def allowing(call):
     def wrapped(op, args=None, **kw):
         kw.setdefault('allow', ALLOW)
         return call(op, args, **kw)
+
+    close = getattr(call, 'close', None)
+    if close is not None:
+        wrapped.close = close  # the closer of the call's own transport travels with the wrapped call
     return wrapped
 
 
