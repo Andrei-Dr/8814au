@@ -155,14 +155,23 @@ def _send(ctx, conn, command, shown=None, grace=False):
     return ctx.write('wpa_ctrl', {'socket': conn.path, 'request': shown}, thunk)
 
 
-def _ours(ctx, conn):
-    """The ids of the networks an earlier sta.connect added (id_str rtl8814au), in any process."""
+def _networks(ctx, conn):
+    """[(id, enabled, ours)] of the daemon's networks: enabled when LIST_NETWORKS flags it neither [DISABLED] nor
+    [P2P-PERSISTENT] (disabled=2; the flags may run together, as [CURRENT][DISABLED]); ours when an earlier
+    sta.connect added it (id_str rtl8814au), in any process."""
     out = []
     for line in conn.request('LIST_NETWORKS', left(ctx)).splitlines()[1:]:
-        nid = line.split('\t')[0]
-        if nid.isdigit() and conn.request('GET_NETWORK %s id_str' % nid, left(ctx)).strip() == '"%s"' % ID_STR:
-            out.append(int(nid))
+        cols = line.split('\t')
+        if cols[0].isdigit():
+            flags = cols[3] if len(cols) > 3 else ''
+            ours = conn.request('GET_NETWORK %s id_str' % cols[0], left(ctx)).strip() == '"%s"' % ID_STR
+            out.append((int(cols[0]), '[DISABLED]' not in flags and '[P2P-PERSISTENT]' not in flags, ours))
     return out
+
+
+def _ours(ctx, conn):
+    """The ids of the networks an earlier sta.connect added (id_str rtl8814au), in any process."""
+    return [nid for nid, _, ours in _networks(ctx, conn) if ours]
 
 
 def _check_args(ssid, security, passphrase):
@@ -262,7 +271,9 @@ def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=N
     conn = connect(ctx, ifname, ctrl_dir, supplicant_hint(ifname, ctrl_dir))
     try:
         before = station(ctx, conn, ifname)
-        prev = _previous(before)
+        nets = _networks(ctx, conn)
+        # the daemon's own networks enabled now: SELECT_NETWORK leaves them disabled (in memory) after it
+        prev = dict(_previous(before), enabled_networks=[nid for nid, on, ours in nets if on and not ours])
         if (before['wpa_state'] == 'COMPLETED' and before['ssid'] == ssid
                 and before['key_mgmt'] in SECURITY[security][3]
                 and (bssid is None or (before['bssid'] or '').lower() == bssid.lower())
@@ -270,7 +281,7 @@ def sta_connect(ctx, ifname, ssid, security, passphrase=None, bssid=None, freq=N
             return Result(before, changed=False, previous=prev, warnings=[
                 'already connected to %s (%s): nothing was sent; the passphrase was not compared (the daemon never '
                 'shows it): to connect anew with it, run sta.disconnect first' % (ssid, before['key_mgmt'])])
-        old = _ours(ctx, conn)
+        old = [nid for nid, _, ours in nets if ours]
         if not ctx.dry_run:
             conn.attach(left(ctx))
         nid = None

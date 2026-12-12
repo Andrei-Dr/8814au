@@ -149,8 +149,8 @@
       "version": "3d494a7b13ecb736"
     },
     "references/op-sta.connect.md": {
-      "updated_at": "2026-12-12T01:43:35Z",
-      "version": "395328858852fdda"
+      "updated_at": "2026-12-12T01:55:56Z",
+      "version": "b21837d5239be0b1"
     },
     "references/op-sta.disconnect.md": {
       "updated_at": "2026-12-12T01:43:35Z",
@@ -434,5 +434,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "c523e27887c15c72"
+  "version": "341793b332dd2fdf"
 }
