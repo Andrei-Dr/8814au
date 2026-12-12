@@ -458,6 +458,15 @@ void rtw_edcca_mode_sync(_adapter *adapter)
 	if (phydm->edcca_mode != &regsty->adaptivity_eff)
 		return;
 
+	/*
+	 * No register of a radio that is down: the watchdogs call this ahead
+	 * of their own check. Nothing is owed for the change then: the next
+	 * hardware init loads the BB table and phydm's init applies the mode
+	 * stored above.
+	 */
+	if (!rtw_is_hw_init_completed(adapter))
+		return;
+
 	if (rtw_edcca_mode_transition(prev_eff, new_eff) == RTW_EDCCA_ADAPT_ENTER)
 		phydm_set_forgetting_factor(phydm);
 	if (rtw_edcca_mode_transition(prev_eff, new_eff) == RTW_EDCCA_ADAPT_LEAVE)
