@@ -214,14 +214,24 @@ class Record(unittest.TestCase):
         self.assertEqual(sorted(fx), ['fixture', 'kernel', 'module', 'osrelease', 'parameters', 'source', 'usb'])
         self.assertEqual(fx['module'], {'name': '8814au', 'version': 'v5.8.5.1_test',
                                         'srcversion': '0123456789ABCDEF01234567'})
-        # rtw_initmac is the adapter's address: the same pseudonym as in the netlink fixtures; a country is ZZ
-        self.assertEqual(fx['parameters'], {'rtw_initmac': '02:00:00:00:00:01', 'rtw_led_ctrl': '1',
-                                            'rtw_country_code': 'ZZ', 'rtw_hold': None})
+        # rtw_initmac is the adapter's address: the same pseudonym as in the netlink fixtures; a country is ZZ.
+        # rtw_hold, write-only, is listed; its value is the next test's
+        params = dict(fx['parameters'])
+        self.assertIn('rtw_hold', params)
+        del params['rtw_hold']
+        self.assertEqual(params, {'rtw_initmac': '02:00:00:00:00:01', 'rtw_led_ctrl': '1',
+                                  'rtw_country_code': 'ZZ'})
         self.assertEqual(fx['usb'], {'idVendor': '0bda', 'idProduct': '8813', 'bcdDevice': '0000', 'speed': '5000'})
         self.assertEqual(fx['osrelease'], '6.1.21+')
         blob = json.dumps(fx)
         for bad in ('SERIAL123', '1-1.2', 'riggy', '"DE"'):
             self.assertNotIn(bad, blob)
+
+    @unittest.skipIf(os.geteuid() == 0, 'root reads a file of mode 0200: the fixture cannot make rtw_hold write-only')
+    def test_a_parameter_that_cannot_be_read_is_none_in_the_snapshot(self):
+        with open(os.path.join(self.out, 'files', 'sysfs_files.json')) as f:
+            fx = json.load(f)
+        self.assertIsNone(fx['parameters']['rtw_hold'])
 
     def test_the_parameters_that_name_a_region_are_dropped(self):
         # rtw_channel_plan (a plan's ID) and rtw_dfs_region_domain (FCC, MKK or ETSI) name the region the module was
