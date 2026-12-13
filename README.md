@@ -6,10 +6,11 @@
 
 Fork of [morrownr/8814au](https://github.com/morrownr/8814au) that works through the whole driver for correctness,
 stability and performance: monitor mode and packet injection, the receive and transmit paths in station and access
-point modes, counters and status reporting, and builds across kernels and distributions. Side by side with its base,
-rtw88 and aircrack-ng's rtl8812au (below), it is the only one of the four that gets at least 99% of the frames it
-accepts for injection on the air, sends them at the rate the radiotap header asks for, and does it at about 1% of the
-CPU. The changes are tested on real hardware (kernel 6.1 on a Raspberry Pi 1 with an ALFA AWUS1900) unless marked
+point modes, counters and status reporting, and builds across kernels and distributions. In a four-driver comparison at
+`9cd3804` (pre-v1, KVM guests over USB 3, below) with its base, rtw88 and aircrack-ng's rtl8812au, it was the only
+one of the four to put a mean 99.3% of the 100-byte and 99.0% of the 1500-byte frames it accepted for injection on
+the air (no round below 97.9%), send them at the rate the radiotap header asked for, and use 0.9% of 4 vCPUs
+while injecting the 100-byte frames. The changes are tested on real hardware (kernel 6.1 on a Raspberry Pi 1 with an ALFA AWUS1900) unless marked
 otherwise, with the numbers behind them, shortfalls included, in [docs/benchmarks.md](docs/benchmarks.md);
 [Known limitations](docs/limitations.md) says which kernels the build is verified on.
 
