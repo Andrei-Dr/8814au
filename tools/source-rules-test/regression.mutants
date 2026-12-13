@@ -664,7 +664,7 @@ perl s/(void\nrtl8814_InitHalDm\(\n\t\tPADAPTER\tAdapter\n\)\n\{\n)/$1\tphy_set_
 # nothing until some later change happens to repeat it
 mutant regression 209 (edcca.rules)
 file hal/hal_dm.c
-perl s/\tregsty->adaptivity_eff = new_eff;\n([\s\S]*?\t\trtw_edcca_forgetting_factor_restore\(phydm\);\n)\}/$1\tregsty->adaptivity_eff = new_eff;\n\}/
+perl s/\tregsty->adaptivity_eff = new_eff;\n([\s\S]*?\t\trtw_edcca_forgetting_factor_restore\(phydm\);\n)/$1\tregsty->adaptivity_eff = new_eff;\n/
 
 # the guard inverted: the sync applies while phydm is not hooked to the value
 # yet, and stands back from every tick after it

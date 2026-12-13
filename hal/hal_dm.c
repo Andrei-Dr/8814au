@@ -501,6 +501,16 @@ void rtw_edcca_mode_sync(_adapter *adapter)
 		phydm_set_forgetting_factor(phydm);
 	if (rtw_edcca_mode_transition(prev_eff, new_eff) == RTW_EDCCA_ADAPT_LEAVE)
 		rtw_edcca_forgetting_factor_restore(phydm);
+
+	/*
+	 * A crossing that reached the radio leaves a line in the log: the
+	 * config message says the mode only when it is printed, and leaving
+	 * ETSI adaptivity under an ETSI plan is a choice a log should show.
+	 */
+	if (rtw_edcca_mode_transition(prev_eff, new_eff) != RTW_EDCCA_ADAPT_NONE)
+		RTW_WARN(FUNC_ADPT_FMT ": EDCCA mode %s ETSI adaptivity (setting %u, plan regulation %u)\n",
+			 FUNC_ADPT_ARG(adapter), new_eff == RTW_EDCCA_MODE_ETSI ? "now" : "no longer",
+			 regsty->adaptivity_en, rtw_chplan_get_default_regd(adapter_to_rfctl(adapter)->ChannelPlan));
 }
 
 /*
