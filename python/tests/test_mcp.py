@@ -503,6 +503,50 @@ def test_the_search_template_is_listed():
     assert mcp.SEARCH_TEMPLATE['mimeType'] == 'application/json'
 
 
+def test_the_search_resource_refuses_a_missing_or_empty_q():
+    for uri in (search_uri(), mcp.SEARCH_URI + '?', search_uri(''), search_uri('%20'), mcp.SEARCH_URI + '?q'):
+        replies, _ = session([INIT, req(1, 'resources/read', {'uri': uri})])
+        e = replies[1]['error']
+        assert e['code'] == -32602, (uri, e)
+        assert 'rtl8814au://skill/search?q=' in e['message'] and e['data']['uri'] == uri
+
+
+def test_an_unknown_search_parameter_is_refused_naming_the_fix():
+    replies, _ = session([INIT, req(1, 'resources/read', {'uri': search_uri('scan') + '&limit=2'})])
+    e = replies[1]['error']
+    assert e['code'] == -32602 and 'limit' in e['message'] and 'q' in e['message']
+    assert e['data']['uri'] == search_uri('scan') + '&limit=2'
+
+
+def test_a_search_query_naming_q_twice_is_refused():
+    replies, _ = session([INIT, req(1, 'resources/read', {'uri': mcp.SEARCH_URI + '?q=scan&q=tx'})])
+    e = replies[1]['error']
+    assert e['code'] == -32602 and 'q' in e['message']
+
+
+def test_a_broken_percent_encoding_is_refused_naming_the_fix():
+    for raw in ('a%zzb', 'a%2', 'a%', '%'):   # every % must open a %XX escape
+        uri = search_uri(raw)
+        replies, _ = session([INIT, req(1, 'resources/read', {'uri': uri})])
+        e = replies[1]['error']
+        assert e['code'] == -32602, (uri, e)
+        assert 'percent-encoding' in e['message'] and '%20' in e['message']
+
+
+def test_a_search_query_that_is_not_valid_utf8_once_decoded_is_refused():
+    replies, _ = session([INIT, req(1, 'resources/read', {'uri': search_uri('%ff%fe')})])
+    e = replies[1]['error']
+    assert e['code'] == -32602 and 'UTF-8' in e['message']
+
+
+def test_the_search_q_is_url_decoded_and_plus_and_percent20_are_spaces():
+    s, _ = server()
+    want = json.loads(find_text(s, 'set tx power'))
+    for uri in (search_uri('set+tx+power'), search_uri('set%20tx%20power'), search_uri('SET+TX+POWER')):
+        r = s.handle(req(1, 'resources/read', {'uri': uri}))
+        assert json.loads(r['result']['contents'][0]['text']) == want, uri
+
+
 # the command line and the process
 
 def test_the_mcp_subcommand_refuses_a_bad_timeout_or_an_unknown_option():
