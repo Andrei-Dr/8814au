@@ -553,6 +553,19 @@ def test_the_search_q_is_url_decoded_and_plus_and_percent20_are_spaces():
     for uri in (search_uri('set+tx+power'), search_uri('set%20tx%20power'), search_uri('SET+TX+POWER')):
         r = s.handle(req(1, 'resources/read', {'uri': uri}))
         assert json.loads(r['result']['contents'][0]['text']) == want, uri
+    # a # encoded inside q is part of q, not a fragment
+    want = json.loads(find_text(s, 'scan#x'))
+    r = s.handle(req(1, 'resources/read', {'uri': search_uri('scan%23x')}))
+    assert json.loads(r['result']['contents'][0]['text']) == want
+
+
+def test_a_fragment_in_the_search_uri_is_refused_naming_the_fix():
+    for uri in (search_uri('scan') + '#x', mcp.SEARCH_URI + '?q=scan#', mcp.SEARCH_URI + '#frag'):
+        replies, _ = session([INIT, req(1, 'resources/read', {'uri': uri})])
+        e = replies[1]['error']
+        assert e['code'] == -32602, (uri, e)
+        assert 'fragment' in e['message'] and 'rtl8814au://skill/search?q=' in e['message']
+        assert e['data']['uri'] == uri
 
 
 # the command line and the process
