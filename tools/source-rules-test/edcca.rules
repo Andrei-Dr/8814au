@@ -66,6 +66,10 @@ never 0x8[aA]0,
 in core/rtw_odm.c
 never 0x8[aA]0,
 
+rule the way out checks the mode in force as the way in does, so its write never leaves ETSI adaptivity's bits wrong
+in hal/hal_dm.c rtw_edcca_forgetting_factor_restore
+guard if \(\*phydm->edcca_mode == PHYDM_EDCCA_ADAPT_MODE\) => return; ahead odm_set_bb_reg\(phydm, R_0x8a0, BIT\(1\) \| BIT\(0\), RTW_EDCCA_8A0_FORGET_POWER_ON\);
+
 rule a mode change writes the radio only once the hardware is up; the mode itself is stored either way
 in hal/hal_dm.c rtw_edcca_mode_sync
 guard if \(!rtw_is_hw_init_completed\(adapter\)\) => return; ahead phydm_set_forgetting_factor\(phydm\);

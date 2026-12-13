@@ -410,10 +410,14 @@ void rtw_phydm_priv_init(_adapter *adapter)
  * Put the EDCCA forgetting-factor bits of R_0x8a0 back to the value the
  * 8814A BB table brings the radio up with: what phydm's init cleared on the
  * way into ETSI adaptivity, and the only place outside phydm that writes
- * this register.
+ * this register. Like phydm_set_forgetting_factor() on the way in, it
+ * checks the mode in force, not only the edge its caller saw: a write
+ * never leaves the bits of a mode that is not the one in force.
  */
 static void rtw_edcca_forgetting_factor_restore(struct dm_struct *phydm)
 {
+	if (*phydm->edcca_mode == PHYDM_EDCCA_ADAPT_MODE)
+		return;
 	odm_set_bb_reg(phydm, R_0x8a0, BIT(1) | BIT(0), RTW_EDCCA_8A0_FORGET_POWER_ON);
 }
 
