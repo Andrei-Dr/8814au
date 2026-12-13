@@ -21,6 +21,11 @@ and `make check` fails one whose description is not the generator's. Interface n
 (`02:00:00:...`, locally administered) are the recording's, scrubbed, or the fake's where an example names the
 answer as modeled.
 
+Those run files (python/tests/, its fixtures and recordings) belong to the source repository: the installed wheel
+carries none of them, so an installed user replays nothing. Installed, read the same examples from the catalog the
+package carries: `manifest.get` with `part` `catalog` holds every op with its examples, and `describe` prints one
+op's entry.
+
 <!-- ops:begin -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 

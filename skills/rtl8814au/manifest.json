@@ -213,8 +213,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-13T12:29:29Z",
-      "version": "5815fdf9144d6a8b"
+      "updated_at": "2026-12-13T12:29:38Z",
+      "version": "1dfabcde5884841f"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "85661fa4e86b3418"
+  "version": "3f7031dd0fddabd5"
 }

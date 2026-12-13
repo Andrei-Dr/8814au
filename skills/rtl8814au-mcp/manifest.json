@@ -193,8 +193,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-13T12:29:29Z",
-      "version": "5815fdf9144d6a8b"
+      "updated_at": "2026-12-13T12:29:38Z",
+      "version": "1dfabcde5884841f"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -570,5 +570,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "fefc965872964172"
+  "version": "9cd15525c80768c6"
 }
