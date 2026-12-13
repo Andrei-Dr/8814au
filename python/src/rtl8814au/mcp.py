@@ -27,6 +27,7 @@ import hashlib
 import json
 import os
 import sys
+from urllib.parse import unquote_plus
 
 from . import __version__, export, meta, skill
 from .ops import DEFAULT_TIMEOUT_MS
@@ -259,6 +260,12 @@ class Server(object):
     def resource_templates(self, params):
         return {'resourceTemplates': self.source.templates() + [SEARCH_TEMPLATE]}
 
+    def _search_read(self, uri):
+        env = self.meta.call(meta.FIND, {'q': unquote_plus(uri[len(SEARCH_URI) + len('?q='):])})
+        text = json.dumps(env, sort_keys=True)
+        return {'contents': [{'uri': uri, 'mimeType': SEARCH_TEMPLATE['mimeType'], 'text': text,
+                              '_meta': {'version': _version(text.encode('utf-8'))}}]}
+
     def resources_read(self, params):
         uri = params.get('uri')
         if not isinstance(uri, str):
@@ -267,6 +274,8 @@ class Server(object):
             data = self._ops_doc()
             return {'contents': [{'uri': uri, 'mimeType': MARKDOWN, 'text': data.decode('utf-8'),
                                   '_meta': {'version': _version(data)}}]}
+        if uri.startswith(SEARCH_URI + '?'):
+            return self._search_read(uri)
         return {'contents': self.source.read(uri)}
 
     def prompts_get(self, params):
