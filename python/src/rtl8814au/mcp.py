@@ -26,6 +26,7 @@ The server answers one request at a time, in order.
 import hashlib
 import json
 import os
+import re
 import sys
 from urllib.parse import unquote_plus
 
@@ -47,6 +48,8 @@ PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')  # the newest fir
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 RESOURCE_NOT_FOUND = -32002
 MARKDOWN = 'text/markdown'
+# A query of a search URI is a sequence of %XX escapes or plain bytes: a stray % is a broken encoding, not text.
+_PCT = re.compile(r'%(?![0-9A-Fa-f]{2})')
 
 
 class RpcError(Exception):
@@ -260,8 +263,38 @@ class Server(object):
     def resource_templates(self, params):
         return {'resourceTemplates': self.source.templates() + [SEARCH_TEMPLATE]}
 
+    def _search_q(self, uri):
+        """The q of a search URI, percent-decoded (a plus and %20 are spaces); a broken query is refused naming the
+        fix."""
+        query = uri[len(SEARCH_URI) + 1:] if len(uri) > len(SEARCH_URI) else ''
+        if _PCT.search(query):
+            raise RpcError(INVALID_PARAMS, '%s: a broken percent-encoding: every %% must be followed by two hex '
+                           'digits (%%20 is a space, + is a space too)' % SEARCH_URI, {'uri': uri})
+        pairs = []
+        for raw in query.split('&'):
+            if not raw:
+                continue
+            key, _, value = raw.partition('=')
+            try:
+                pairs.append((unquote_plus(key, errors='strict'), unquote_plus(value, errors='strict')))
+            except UnicodeDecodeError:
+                raise RpcError(INVALID_PARAMS, '%s: q is not valid UTF-8 once decoded: escape the UTF-8 bytes of '
+                               'the words (%%20 is a space)' % SEARCH_URI, {'uri': uri})
+        unknown = sorted(set(k for k, _ in pairs if k != 'q'))
+        if unknown:
+            raise RpcError(INVALID_PARAMS, '%s takes q (the task in words) only, not %s: pass %s?q=<the task>'
+                           % (SEARCH_URI, ', '.join(unknown), SEARCH_URI), {'uri': uri})
+        qs = [v for k, v in pairs if k == 'q']
+        if len(qs) > 1:
+            raise RpcError(INVALID_PARAMS, '%s takes q once, not %d times: pass one q=<the task>'
+                           % (SEARCH_URI, len(qs)), {'uri': uri})
+        if not qs or not qs[0].strip():
+            raise RpcError(INVALID_PARAMS, '%s needs q: the task in words, as in %s?q=scan' % (SEARCH_URI, SEARCH_URI),
+                           {'uri': uri})
+        return qs[0]
+
     def _search_read(self, uri):
-        env = self.meta.call(meta.FIND, {'q': unquote_plus(uri[len(SEARCH_URI) + len('?q='):])})
+        env = self.meta.call(meta.FIND, {'q': self._search_q(uri)})
         text = json.dumps(env, sort_keys=True)
         return {'contents': [{'uri': uri, 'mimeType': SEARCH_TEMPLATE['mimeType'], 'text': text,
                               '_meta': {'version': _version(text.encode('utf-8'))}}]}
@@ -274,7 +307,7 @@ class Server(object):
             data = self._ops_doc()
             return {'contents': [{'uri': uri, 'mimeType': MARKDOWN, 'text': data.decode('utf-8'),
                                   '_meta': {'version': _version(data)}}]}
-        if uri.startswith(SEARCH_URI + '?'):
+        if uri == SEARCH_URI or uri.startswith(SEARCH_URI + '?'):
             return self._search_read(uri)
         return {'contents': self.source.read(uri)}
 
