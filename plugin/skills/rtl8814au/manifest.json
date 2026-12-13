@@ -41,8 +41,8 @@
       "version": "b186ac4e6064d4ef"
     },
     "references/idempotency.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "8d26d4ab7da6e544"
+      "updated_at": "2026-12-13T12:29:16Z",
+      "version": "41e89f266b4ceef4"
     },
     "references/index.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -213,7 +213,7 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-13T12:29:29Z",
       "version": "5815fdf9144d6a8b"
     },
     "references/ownership.md": {
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "25b7a41856b955d1"
+  "version": "85661fa4e86b3418"
 }

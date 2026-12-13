@@ -20,7 +20,10 @@ takes only the adapter's own interface (on the vif it is `invalid_argument`, hin
 
 A dry run (CLI `--dry-run`, Python `dry_run=True`, MCP `"dry_run": true`) runs the same checks as a real call
 (arguments against their schema and the values this adapter takes now, the op's requirements against the loaded
-module, the privilege) and returns the request it would send; nothing reaches the kernel. Its envelope adds
+module, the privilege) and returns the request it would send; nothing reaches the kernel. That privilege check
+is a probe of this process's Linux capabilities, read at call time: off the adapter's Linux host a dry run of a
+kernel-backed op answers `unavailable` at it (an argument that fails its schema is refused before the probe),
+exactly as the real call would; only `describe`, `tools` and `manifest.get` work without that host. Its envelope adds
 `"dry_run": true` and `would_send`, the list of requests the call would have made. A dry run needs no `allow`
 ([safety.md](safety.md)).
 
