@@ -102,6 +102,17 @@ def test_the_helper_wheels_must_have_the_helper_and_prove_it_where_they_were_bui
     assert 'python/armv6/build.sh' in armv6
 
 
+def test_the_armv7l_wheel_builds_on_any_arm64_runner_and_one_arch_does_not_cancel_the_other():
+    abi3 = jobs(text())['wheels-abi3']
+    # an arm64 runner without 32-bit ARM execution answers "exec format error" for the armv7l image (v1.0.1's
+    # first run): QEMU's binfmt handler runs it there, before cibuildwheel starts a container
+    qemu, cibw = abi3.find('docker/setup-qemu-action@'), abi3.find('pypa/cibuildwheel@')
+    assert 0 <= qemu < cibw
+    assert re.search(r'platforms:\s*arm\b', abi3[qemu:cibw])
+    # one architecture's failure leaves the other's build running, so a re-run repeats only the failed one
+    assert re.search(r'strategy:\s*\n\s*fail-fast:\s*false', abi3)
+
+
 def test_the_armv6_wheel_is_built_for_the_board_and_from_checked_inputs():
     recipe = {}
     for name in ('build.sh', 'rootfs-in.sh', 'python-in.sh', 'wheel-in.sh'):
