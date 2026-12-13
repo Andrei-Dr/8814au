@@ -426,19 +426,20 @@ static void rtw_edcca_forgetting_factor_restore(struct dm_struct *phydm)
  * it first sees the value, not on every tick that still finds it there, and
  * again only for another such value or after a valid one came in between.
  * The parameter is the module's, so this is too; two adapters that race here
- * print the line twice at worst.
+ * print the line twice at worst. Two adapters are two command threads, so
+ * the word is read and written once each, marked so.
  */
 static void rtw_edcca_user_note(unsigned int live)
 {
 	static unsigned int noted;	/* the ignored value last reported; 0 (a valid one): none */
 
 	if (rtw_edcca_user_valid(live)) {
-		noted = 0;
+		WRITE_ONCE(noted, 0);
 		return;
 	}
-	if (noted == live)
+	if (READ_ONCE(noted) == live)
 		return;
-	noted = live;
+	WRITE_ONCE(noted, live);
 	RTW_WARN("rtw_adaptivity_en=%u is not 0, 1 or 2: ignored, the EDCCA mode stays as it was set\n", live);
 }
 
