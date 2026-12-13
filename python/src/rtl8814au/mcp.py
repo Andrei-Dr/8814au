@@ -16,7 +16,10 @@ isError when it is not ok. A call that names no timeout_ms takes the server's (-
 ops.DEFAULT_TIMEOUT_MS by default), which the instructions state: no tool text does. The instructions are the MCP
 entry (skills/rtl8814au-mcp/SKILL.md, its frontmatter aside) and one line on this server. Resources (SOURCE): that
 entry as rtl8814au://skill and the shared references its manifest.json lists (read from skills/rtl8814au/references,
-the one copy the SDK skill holds too; never the SDK-only ones), then the op list (OPS_URI). Prompts (PROMPTS):
+the one copy the SDK skill holds too; never the SDK-only ones), then the op list (OPS_URI). Resource templates
+(resources/templates/list): the source's reference template and the search template: reading
+rtl8814au://skill/search?q=<words> answers the hits of rtl8814au_find for the same q, the same envelope the tool
+returns. Prompts (PROMPTS):
 start-session, the session prime (prime.py) of the discovery ops, and handoff, which asks for a handoff on top of it.
 The server answers one request at a time, in order.
 """
@@ -32,6 +35,12 @@ PROFILES = ('core', 'full')
 # The discovery ops of the core profile, frozen: a new op never joins them (rtl8814au_do reaches it).
 CORE_OPS = ('driver.identity', 'driver.doctor', 'ops.list', 'iface.list', 'adapter.capabilities')
 OPS_URI = 'rtl8814au://ops'
+# The resource form of rtl8814au_find: read rtl8814au://skill/search?q=<words> for the hits that tool answers.
+SEARCH_URI = 'rtl8814au://skill/search'
+SEARCH_TEMPLATE = {'uriTemplate': SEARCH_URI + '{?q}', 'name': 'skill-search', 'mimeType': 'application/json',
+                   'description': 'Find the ops that do a task, best match first: q is the task in words or an op '
+                                  'name; the answer is the hits of rtl8814au_find for the same q: each op, its '
+                                  'signature line, its safety class and how to call it.'}
 
 PROTOCOL_VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')  # the newest first: the answer to any other
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
@@ -198,7 +207,7 @@ class Server(object):
             'initialize': self.initialize, 'ping': lambda p: {},
             'tools/list': lambda p: {'tools': self.tools}, 'tools/call': self.tools_call,
             'resources/list': self.resources_list,
-            'resources/templates/list': lambda p: {'resourceTemplates': self.source.templates()},
+            'resources/templates/list': self.resource_templates,
             'resources/read': self.resources_read,
             'prompts/list': lambda p: {'prompts': PROMPTS}, 'prompts/get': self.prompts_get,
         }
@@ -246,6 +255,9 @@ class Server(object):
         return {'resources': self.source.resources() + [
             {'uri': OPS_URI, 'name': 'ops', 'title': 'rtl8814au ops', 'mimeType': MARKDOWN, 'size': len(data),
              '_meta': {'version': _version(data)}}]}
+
+    def resource_templates(self, params):
+        return {'resourceTemplates': self.source.templates() + [SEARCH_TEMPLATE]}
 
     def resources_read(self, params):
         uri = params.get('uri')
