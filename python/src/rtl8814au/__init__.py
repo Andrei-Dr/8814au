@@ -9,7 +9,7 @@ LLM tool export are thin layers over it. The operations, their arguments and res
 api/openrpc.json of the driver repository, which this package carries.
 """
 
-__version__ = '1.0.0.dev0'
+__version__ = '1.0.0'
 __author__ = 'Andrei'
 __url__ = 'https://github.com/Andrei-Dr/8814au'
 
