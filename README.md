@@ -35,7 +35,7 @@ Each with its evidence, and every other measured change, including the ones that
 
 ## How it compares
 
-### On the Raspberry Pi 1, from the original driver to v1
+### On the Raspberry Pi 1, from the original driver to the newest landing on main
 
 <!-- progression:begin -->
 
