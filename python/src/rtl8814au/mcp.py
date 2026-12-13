@@ -264,9 +264,14 @@ class Server(object):
         return {'resourceTemplates': self.source.templates() + [SEARCH_TEMPLATE]}
 
     def _search_q(self, uri):
-        """The q of a search URI, percent-decoded (a plus and %20 are spaces); a broken query is refused naming the
-        fix."""
-        query = uri[len(SEARCH_URI) + 1:] if len(uri) > len(SEARCH_URI) else ''
+        """The q of a search URI, percent-decoded (a plus and %20 are spaces); a fragment or a broken query is
+        refused naming the fix."""
+        rest = uri[len(SEARCH_URI):]
+        query = rest[1:] if rest.startswith('?') else rest
+        if '#' in query:
+            raise RpcError(INVALID_PARAMS, '%s takes no fragment: read %s?q=<the task> (a # and what follows it '
+                           'are not part of the query; a # inside q is %%23)' % (SEARCH_URI, SEARCH_URI),
+                           {'uri': uri})
         if _PCT.search(query):
             raise RpcError(INVALID_PARAMS, '%s: a broken percent-encoding: every %% must be followed by two hex '
                            'digits (%%20 is a space, + is a space too)' % SEARCH_URI, {'uri': uri})
@@ -307,7 +312,7 @@ class Server(object):
             data = self._ops_doc()
             return {'contents': [{'uri': uri, 'mimeType': MARKDOWN, 'text': data.decode('utf-8'),
                                   '_meta': {'version': _version(data)}}]}
-        if uri == SEARCH_URI or uri.startswith(SEARCH_URI + '?'):
+        if uri == SEARCH_URI or uri.startswith((SEARCH_URI + '?', SEARCH_URI + '#')):
             return self._search_read(uri)
         return {'contents': self.source.read(uri)}
 

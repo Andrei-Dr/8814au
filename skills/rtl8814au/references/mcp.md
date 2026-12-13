@@ -43,8 +43,8 @@ One resource template (`resources/templates/list`) besides the reference one: `r
 the resource form of `rtl8814au_find` — reading `rtl8814au://skill/search?q=<words>` answers that tool's hits for
 the same `q` (each op, its signature line, its safety class and how to call it) as `application/json`, the same
 envelope bytes. `q` is URL-decoded (`+` and `%20` are spaces); a missing or empty `q`, an unknown parameter, a
-`q` given twice, a broken percent-encoding or a `q` that is not UTF-8 once decoded is the JSON-RPC error -32602
-naming the fix.
+`q` given twice, a URI fragment, a broken percent-encoding or a `q` that is not UTF-8 once decoded is the
+JSON-RPC error -32602 naming the fix.
 
 ## Prompts
 

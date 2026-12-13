@@ -61,8 +61,8 @@
       "version": "ac16d1562a72dd56"
     },
     "references/mcp.md": {
-      "updated_at": "2026-12-13T11:30:31Z",
-      "version": "73fbf6865b5ec7e7"
+      "updated_at": "2026-12-13T12:27:17Z",
+      "version": "fc9662c4951f20d5"
     },
     "references/monitor-flags.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "d48709f698ceb050"
+  "version": "44113e74be1739f1"
 }
