@@ -1,7 +1,7 @@
 {
   "files": {
     "SKILL.md": {
-      "updated_at": "2026-12-13T12:28:37Z",
+      "updated_at": "2026-12-13T14:38:23Z",
       "version": "9126ba7505e43ed7"
     },
     "references/capture-engine.md": {
@@ -25,7 +25,7 @@
       "version": "c7b4f3b55486e949"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-13T12:27:46Z",
+      "updated_at": "2026-12-13T14:38:23Z",
       "version": "43d7ba702116cd8a"
     },
     "references/examples-first-calls.md": {
@@ -41,7 +41,7 @@
       "version": "b186ac4e6064d4ef"
     },
     "references/idempotency.md": {
-      "updated_at": "2026-12-13T12:29:16Z",
+      "updated_at": "2026-12-13T14:38:23Z",
       "version": "41e89f266b4ceef4"
     },
     "references/index.md": {
@@ -61,12 +61,12 @@
       "version": "ac16d1562a72dd56"
     },
     "references/mcp.md": {
-      "updated_at": "2026-12-13T12:35:13Z",
+      "updated_at": "2026-12-13T14:38:23Z",
       "version": "fc9662c4951f20d5"
     },
     "references/monitor-flags.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "dce32617d068f497"
+      "updated_at": "2026-12-13T06:17:41Z",
+      "version": "47faa5b740ad65c2"
     },
     "references/object-api.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -197,7 +197,7 @@
       "version": "392b9def7561020a"
     },
     "references/op-sta.connect.md": {
-      "updated_at": "2026-12-13T12:27:14Z",
+      "updated_at": "2026-12-13T14:38:23Z",
       "version": "a883a3e9d5684725"
     },
     "references/op-sta.disconnect.md": {
@@ -213,7 +213,7 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-13T12:29:38Z",
+      "updated_at": "2026-12-13T14:38:23Z",
       "version": "1dfabcde5884841f"
     },
     "references/ownership.md": {
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "3f7031dd0fddabd5"
+  "version": "97a81706f7bf5958"
 }

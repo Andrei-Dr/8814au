@@ -71,17 +71,16 @@ What the vif does **not** get beside a station:
   timing follows the beacons of its own network, so the adapter keeps filtering them by BSSID. While the
   station is not linked the vif gets every network's beacons.
 - **Another channel.** The vif is on the station's channel and follows it (a scan moves both).
-- **A signal value on every frame of the station's own link.** The signal fields are there where the driver
-  works out a frame's PHY status: on every frame that is not the station's, and on the station's own data
-  frames for the first 16 PPDUs of each tenth of a second and one in four after that. The station's own frames
-  arrive as the adapter hands them to the driver for the station.
 
 The kernel log says which of the three holds when the vif is brought up beside an interface that is not in
 monitor mode and whenever a change of that interface's mode changes it (`receives every frame`, `receives
 beside the station`, `transmits only`).
 
 **Cost.** Without a vif the station's adapter passes up only the station's frames. With a vif up beside it,
-every frame on the channel crosses USB and is copied once for the vif. On a busy channel that is CPU time the
+every frame on the channel crosses USB and is copied once for the vif, and the driver works out the PHY status
+of every PPDU, the station's own included, so the vif's frames carry their signal fields the way a monitor
+interface's do (the first MPDU of an A-MPDU; the later ones only with `rtw_mon_ampdu_reuse=1`). Without a vif
+the station works out the PHY status of only part of its own busy data. On a busy channel that is CPU time the
 station does not spend otherwise, noticeable on a small host such as a Raspberry Pi, and it shares the USB
 link with the station's own traffic. Bring the vif down (or delete it) when the capture is done: the filter is
 the station's again and the cost is gone. The station also stays out of power save while the vif is up.
