@@ -41,19 +41,42 @@ Each with its evidence, and every other measured change, including the ones that
 
 ```mermaid
 xychart-beta horizontal
-    title "Station download on the Raspberry Pi 1, original driver to v1"
-    x-axis ["original driver", "before the parser", "RX parser", "RX CPU series", "48K aggregation", "adaptive", "v1"]
+    title "Station download on the Raspberry Pi 1, original driver to v1.0.1"
+    x-axis ["original driver", "before the parser", "RX parser", "RX CPU series", "48K aggregation", "adaptive", "v1.0.1"]
     y-axis "MB/s" 0 --> 30
-    bar [16.34, 19.69, 20.30, 22.19, 24.66, 24.78, 24.75]
+    bar [16.34, 19.69, 20.30, 22.19, 24.66, 24.78, 24.69]
 ```
 
-HTTP download with a sha256 check; the Pi's CPU is the limit in every bar. The bars come from different sessions, so the chart is a progression, not one comparison. The first and last bars are single runs, each with its setup and date in the list below. The bars between are landed steps, each an A/B pair measured in its own session (mean of 3 interleaved rounds per build); the pairs do not join up: a step's After and the next step's Before are different runs, as the pair list shows. Earlier steps (the checksum offload, the larger RX batches) were measured in sessions that share no build with this chain, so they are not chained in. Each pair measured in one session, MB/s: 19.69 → 20.30 (RX parser, n=3); 20.05 → 22.19 (RX CPU series, n=3); 22.17 → 24.66 (48K aggregation, n=3); 24.71 → 24.78 (adaptive, n=3). Single bars, MB/s: original driver 16.34 (morrownr/8814au at 1840d7b as it ships, RX checksums left to the CPU, CPU 99.9% busy, 5 GHz channel 52, 80 MHz, measured 2026-12-04, n=1); v1 24.75 (v1 (5 GHz channel 52, 80 MHz) = 9ef1bb1, landed 2026-12-12, n=1).
+HTTP download with a sha256 check; the Pi's CPU is the limit in every bar. The bars come from different sessions, so the chart is a progression, not one comparison. The first and last bars are single runs, each with its setup and date in the list below. The bars between are landed steps, each an A/B pair measured in its own session (mean of 3 interleaved rounds per build); the pairs do not join up: a step's After and the next step's Before are different runs, as the pair list shows. Earlier steps (the checksum offload, the larger RX batches) were measured in sessions that share no build with this chain, so they are not chained in. Each pair measured in one session, MB/s: 19.69 → 20.30 (RX parser, n=3); 20.05 → 22.19 (RX CPU series, n=3); 22.17 → 24.66 (48K aggregation, n=3); 24.71 → 24.78 (adaptive, n=3). Single bars, MB/s: original driver 16.34 (morrownr/8814au at 1840d7b as it ships, RX checksums left to the CPU, CPU 99.9% busy, 5 GHz channel 52, 80 MHz, measured 2026-12-04, n=1); v1.0.1 24.69 (v1.0.1 (5 GHz channel 52, 80 MHz) = 1d905e6, landed 2026-12-13, n=1).
 
 **Same session, the original driver against this fork's main**: 5 GHz download from the router: 16.85 MB/s → 22.82 MB/s (+35.4%); 2.4 GHz download from the router: 14.05 MB/s → 13.85 MB/s (-1.4%); CPU busy during the 2.4 GHz download: 89.5% → 62.8% (-26.7 points); reassociations completed: 1 of 40 → 40 of 40 (+39); case rows with kernel WARNING splats: 32 of 32 → 0 of 32 (-32), n=4 per build. One session on the Raspberry Pi 1 on 2026-12-08, 2 ABBA blocks per band, 4 runs per build: download from the router (not the chart's sha256 download), 5 GHz channel 44 at 80 MHz and 2.4 GHz. At 5 GHz every main run was above every original-driver run, both CPU-bound; at 2.4 GHz the two are level within the runs' spread. A Wi-Fi source shared the air, so the absolute MB/s are bound by it: compare the two builds only. The original driver hit two kernel WARNING splats (rtw_get_scch_by_cch_offset, cfg80211_ch_switch_notify) in every case row, main none. Main is a pre-v1 build.
 
 <!-- progression:end -->
 
 <!-- cmp:begin -->
+### Compared with other drivers on the Raspberry Pi
+
+The same Raspberry Pi 1 (one ARMv6 core at 700 MHz, USB 2, kernel 6.1), the same ALFA AWUS1900 and the same access point, with four drivers. Four rounds with the driver order rotated and a reboot before every driver: round 1 ran all four, rounds 2-4 the three that completed, as a Latin square. Each cell is the median of the rounds (n).
+
+**802.11ac 4x4 router, 5 GHz, 80 MHz**
+
+| Metric | this fork (v1.0.1) | morrownr/8814au (fork point) | rtw88_8814au (lwfinger, out of tree) | aircrack-ng rtl8812au v5.6.4.2 |
+|:---|---:|---:|---:|---:|
+| Station download, 40 s over HTTP (MB/s) | 24.73 (n=4) | 16.48 (n=4) | 8.80 (n=4) | - |
+| CPU busy during that download (%) | 99.8 (n=4) | 99.6 (n=4) | 92.3 (n=4) | - |
+| 150 MB downloads that failed their sha256 check | 0 of 4 | 0 of 4 | 0 of 4 | - |
+| Upload (MB/s) | 12.36 (n=4) | 9.88 (n=4) | 9.79 (n=4) | - |
+| CPU busy during the upload (%) | 99.9 (n=4) | 100.0 (n=4) | 99.7 (n=4) | - |
+| Ping RTT idle, p50 (ms) | 2.57 (n=4) | 3.55 (n=4) | 2.74 (n=4) | - |
+| Ping RTT idle, p99 (ms) | 14.35 (n=4) | 16.35 (n=4) | 4.64 (n=4) | - |
+| Ping RTT during a download, p50 (ms) | 7.22 (n=4) | 4.60 (n=4) | 4.32 (n=4) | - |
+| Ping RTT during a download, p99 (ms) | 23.90 (n=4) | 45.45 (n=4) | 23.90 (n=4) | - |
+| Association time (s) | 5.8 (n=4) | 5.7 (n=4) | 9.3 (n=4) | - |
+| Scans that failed | 2 of 20 | 1 of 20 | 0 of 20 | - |
+| CPU busy, associated and idle (%) | 1.1 (n=4) | 2.2 (n=4) | 0.7 (n=4) | - |
+| Kernel warnings per test (lines) | 0 (n=4) | 2 (n=4) | 0 (n=4) | - |
+
+Median over valid runs; * fewer than 3 runs. aircrack-ng hung the Pi in 2 of 2 runs on 2026-12-13 (hardware watchdog reset), so it has no numbers; the same build completed once on 2026-12-04, on an earlier revision of the test scripts. The CPU is the limit for this fork and morrownr/8814au (99.6-99.8 % busy in the download), so their difference is work per byte. Both ran with the test rig's load options (EDCCA/adaptivity off: rtw_adaptivity_en=0), which for morrownr/8814au is not exactly as it ships. rtw88 ran as it ships, with EDCCA on (adaptivity mode 1, ETSI rules), which may cost it throughput; it runs at 90-93 % CPU, so the CPU is not its only limit. Power save off for all; receive checksum offload and USB buffers as each driver ships them.
 <!-- cmp:end -->
 
 ### Four drivers in KVM guests over USB 3
@@ -176,12 +199,12 @@ print(rtl8814au.Interface("wlan1").info())
 
 <!-- numbers:begin -->
 
-**Current main (9ef1bb1, 2026-12-12)**
+**Current main (1d905e6, 2026-12-13)**
 
 | Measurement | Value | n | How |
 |:---|:---|:---|:---|
-| Station download | 24.75 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.8% busy |
-| Station download, cost case | 24.69 MB/s | 3 | mean of the cost case's download windows, 24.55-24.90 MB/s |
+| Station download | 24.69 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.8% busy |
+| Station download, cost case | 24.72 MB/s | 2 | mean of the cost case's download windows, 24.71-24.72 MB/s |
 
 Measured on the Raspberry Pi 1, one core and USB 2, its CPU the limit in every download. Every measured change with its evidence (the ones that cost something included), the charts, main's station download per landing and the v1 module over USB 3: [docs/benchmarks.md](docs/benchmarks.md).
 

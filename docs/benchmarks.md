@@ -10,12 +10,12 @@ download per landing. This driver against the others: [comparison.md](comparison
 
 Measured on a Raspberry Pi 1 (kernel 6.1) with an ALFA AWUS1900: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured outside these tables: in the four-driver comparison of [comparison.md](comparison.md) (non-debug 6.18 and 6.14 guests), and on the v1 module (159f0bbf, 2026-12-12) in a KVM guest on an x86_64 host: non-debug Linux 7.3, 4 vCPUs, the adapter enumerated at USB 3 (5 Gbit/s) on the host and passed through to the guest, the same 5 GHz AP as the earlier run (channel 52, 1300 Mbit/s link), downloaded 76.9 to 80.9 MB/s and uploaded 519 to 584 Mbit/s in three 20 s rounds each; what limited those numbers was not measured. The numbers published here before (at b5fca7c, 40.6 to 41.2 MB/s down and 151 to 180 Mbit/s up) were measured in a KASAN debug guest and are retired by this run.
 
-**Current main (9ef1bb1, 2026-12-12)**
+**Current main (1d905e6, 2026-12-13)**
 
 | Measurement | Value | n | How |
 |:---|:---|:---|:---|
-| Station download | 24.75 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.8% busy |
-| Station download, cost case | 24.69 MB/s | 3 | mean of the cost case's download windows, 24.55-24.90 MB/s |
+| Station download | 24.69 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.8% busy |
+| Station download, cost case | 24.72 MB/s | 2 | mean of the cost case's download windows, 24.71-24.72 MB/s |
 
 | Area | Change | Before | After | Difference | Evidence |
 |:---|:---|:---|:---|:---|:---|
@@ -33,13 +33,13 @@ Each row compares a build with the change against the same tree without it, on t
 
 ```mermaid
 xychart-beta horizontal
-    title "Station download on the Raspberry Pi 1, original driver to v1"
-    x-axis ["original driver", "before the parser", "RX parser", "RX CPU series", "48K aggregation", "adaptive", "v1"]
+    title "Station download on the Raspberry Pi 1, original driver to v1.0.1"
+    x-axis ["original driver", "before the parser", "RX parser", "RX CPU series", "48K aggregation", "adaptive", "v1.0.1"]
     y-axis "MB/s" 0 --> 30
-    bar [16.34, 19.69, 20.30, 22.19, 24.66, 24.78, 24.75]
+    bar [16.34, 19.69, 20.30, 22.19, 24.66, 24.78, 24.69]
 ```
 
-HTTP download with a sha256 check; the Pi's CPU is the limit in every bar. The bars come from different sessions, so the chart is a progression, not one comparison. The first and last bars are single runs, each with its setup and date in the list below. The bars between are landed steps, each an A/B pair measured in its own session (mean of 3 interleaved rounds per build); the pairs do not join up: a step's After and the next step's Before are different runs, as the pair list shows. Earlier steps (the checksum offload, the larger RX batches) were measured in sessions that share no build with this chain, so they are not chained in. Each pair measured in one session, MB/s: 19.69 → 20.30 (RX parser, n=3); 20.05 → 22.19 (RX CPU series, n=3); 22.17 → 24.66 (48K aggregation, n=3); 24.71 → 24.78 (adaptive, n=3). Single bars, MB/s: original driver 16.34 (morrownr/8814au at 1840d7b as it ships, RX checksums left to the CPU, CPU 99.9% busy, 5 GHz channel 52, 80 MHz, measured 2026-12-04, n=1); v1 24.75 (v1 (5 GHz channel 52, 80 MHz) = 9ef1bb1, landed 2026-12-12, n=1).
+HTTP download with a sha256 check; the Pi's CPU is the limit in every bar. The bars come from different sessions, so the chart is a progression, not one comparison. The first and last bars are single runs, each with its setup and date in the list below. The bars between are landed steps, each an A/B pair measured in its own session (mean of 3 interleaved rounds per build); the pairs do not join up: a step's After and the next step's Before are different runs, as the pair list shows. Earlier steps (the checksum offload, the larger RX batches) were measured in sessions that share no build with this chain, so they are not chained in. Each pair measured in one session, MB/s: 19.69 → 20.30 (RX parser, n=3); 20.05 → 22.19 (RX CPU series, n=3); 22.17 → 24.66 (48K aggregation, n=3); 24.71 → 24.78 (adaptive, n=3). Single bars, MB/s: original driver 16.34 (morrownr/8814au at 1840d7b as it ships, RX checksums left to the CPU, CPU 99.9% busy, 5 GHz channel 52, 80 MHz, measured 2026-12-04, n=1); v1.0.1 24.69 (v1.0.1 (5 GHz channel 52, 80 MHz) = 1d905e6, landed 2026-12-13, n=1).
 
 **Same session, the original driver against this fork's main**: 5 GHz download from the router: 16.85 MB/s → 22.82 MB/s (+35.4%); 2.4 GHz download from the router: 14.05 MB/s → 13.85 MB/s (-1.4%); CPU busy during the 2.4 GHz download: 89.5% → 62.8% (-26.7 points); reassociations completed: 1 of 40 → 40 of 40 (+39); case rows with kernel WARNING splats: 32 of 32 → 0 of 32 (-32), n=4 per build. One session on the Raspberry Pi 1 on 2026-12-08, 2 ABBA blocks per band, 4 runs per build: download from the router (not the chart's sha256 download), 5 GHz channel 44 at 80 MHz and 2.4 GHz. At 5 GHz every main run was above every original-driver run, both CPU-bound; at 2.4 GHz the two are level within the runs' spread. A Wi-Fi source shared the air, so the absolute MB/s are bound by it: compare the two builds only. The original driver hit two kernel WARNING splats (rtw_get_scch_by_cch_offset, cfg80211_ch_switch_notify) in every case row, main none. Main is a pre-v1 build.
 
@@ -66,12 +66,12 @@ xychart-beta
 ```mermaid
 xychart-beta horizontal
     title "Station download on main, per landing"
-    x-axis ["e2e309e", "session", "teardown", "correctness", "injection", "monitor RX", "security+SDK", "v1"]
+    x-axis ["e2e309e", "session", "teardown", "correctness", "injection", "monitor RX", "security+SDK", "v1", "v1.0.1"]
     y-axis "MB/s" 0 --> 30
-    bar [24.51, 24.79, 24.88, 25.87, 25.99, 26.01, 23.92, 24.75]
+    bar [24.51, 24.79, 24.88, 25.87, 25.99, 26.01, 23.92, 24.75, 24.69]
 ```
 
-One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1; correctness fixes = 555485d (2026-12-08) 25.87 MB/s, n=1; injection backpressure and -O2 = 92ecdbd (2026-12-08) 25.99 MB/s, n=1; monitor RX fixes = 4ab8489 (2026-12-09) 26.01 MB/s, n=1; v1: security and SDK (5 GHz channel 52, 80 MHz) = a787ca4 (2026-12-10) 23.92 MB/s, n=1; v1 (5 GHz channel 52, 80 MHz) = 9ef1bb1 (2026-12-12) 24.75 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
+One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1; correctness fixes = 555485d (2026-12-08) 25.87 MB/s, n=1; injection backpressure and -O2 = 92ecdbd (2026-12-08) 25.99 MB/s, n=1; monitor RX fixes = 4ab8489 (2026-12-09) 26.01 MB/s, n=1; v1: security and SDK (5 GHz channel 52, 80 MHz) = a787ca4 (2026-12-10) 23.92 MB/s, n=1; v1 (5 GHz channel 52, 80 MHz) = 9ef1bb1 (2026-12-12) 24.75 MB/s, n=1; v1.0.1 = 1d905e6 (2026-12-13) 24.69 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
 
 <details>
 <summary><b>All measured changes</b> (37 rows)</summary>
