@@ -1,7 +1,7 @@
 {
   "files": {
     "SKILL.md": {
-      "updated_at": "2026-12-13T12:35:11Z",
+      "updated_at": "2026-12-13T12:35:12Z",
       "version": "233895e4c88dac09"
     },
     "references/capture-engine.md": {
@@ -21,8 +21,8 @@
       "version": "c7b4f3b55486e949"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-12T01:54:32Z",
-      "version": "95f954e4fc177621"
+      "updated_at": "2026-12-13T12:27:46Z",
+      "version": "43d7ba702116cd8a"
     },
     "references/examples-first-calls.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -570,5 +570,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "cba0b88c0d9d0fc2"
+  "version": "450154a7a4ae19f0"
 }

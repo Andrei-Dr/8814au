@@ -114,7 +114,7 @@ class WrongState(Rtl8814auError):
 
 
 class Unavailable(Rtl8814auError):
-    """this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there). Hint: Do not retry here. Off Linux, run on the adapter's Linux host; ops.list shows which ops this build runs."""
+    """this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there). Hint: Do not retry here. Off Linux, run on the adapter's Linux host; ops.list answers unavailable there too, so the host-free catalog of this build is manifest.get part=\"catalog\" (describe and tools work anywhere)."""
 
     code = 'unavailable'
 

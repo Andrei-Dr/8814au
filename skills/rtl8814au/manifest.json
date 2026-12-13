@@ -25,8 +25,8 @@
       "version": "c7b4f3b55486e949"
     },
     "references/error-codes.md": {
-      "updated_at": "2026-12-12T01:54:32Z",
-      "version": "95f954e4fc177621"
+      "updated_at": "2026-12-13T12:27:46Z",
+      "version": "43d7ba702116cd8a"
     },
     "references/examples-first-calls.md": {
       "updated_at": "2026-12-11T05:14:00Z",
@@ -61,7 +61,7 @@
       "version": "ac16d1562a72dd56"
     },
     "references/mcp.md": {
-      "updated_at": "2026-12-13T12:35:11Z",
+      "updated_at": "2026-12-13T12:35:12Z",
       "version": "fc9662c4951f20d5"
     },
     "references/monitor-flags.md": {
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "99189240df0c3904"
+  "version": "4e0a14da7465d650"
 }
