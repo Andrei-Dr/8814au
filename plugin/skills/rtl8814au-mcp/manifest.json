@@ -49,8 +49,8 @@
       "version": "7c03891b2e4bbef6"
     },
     "references/monitor-flags.md": {
-      "updated_at": "2026-12-13T06:17:41Z",
-      "version": "47faa5b740ad65c2"
+      "updated_at": "2026-12-13T20:12:05Z",
+      "version": "c276b442d284fe09"
     },
     "references/op-adapter.capabilities.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -570,5 +570,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "921b160841df0453"
+  "version": "f284012032016100"
 }

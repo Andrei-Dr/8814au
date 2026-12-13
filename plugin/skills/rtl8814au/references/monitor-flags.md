@@ -53,7 +53,7 @@ adapter's interface it was added to:
 | The adapter's interface is | The vif receives |
 |---|---|
 | in monitor mode | every frame that interface receives; frames with a bad FCS by the vif's own `fcsfail` |
-| a station, linked or not | every frame with a good FCS that arrives on the station's channel (see below) |
+| a station, linked or not | the frames with a good FCS on the station's channel, but almost none of the station's own unicast data (see below) |
 | an AP, ad hoc or mesh | nothing: the vif only transmits |
 
 Beside a station the driver opens the adapter's receive filter while the vif is up, and the vif gets a copy of
@@ -64,6 +64,11 @@ received without the vif goes to the vif only, and the station answers nothing i
 
 What the vif does **not** get beside a station:
 
+- **The station's own unicast data (measured, cause not yet traced).** On a Raspberry Pi with a linked
+  station downloading about 8,000 frames per second (5 GHz channel 52, 80 MHz), the vif received 9 of the
+  station's own unicast data frames in 30 s, with no capture drops; its block acks, its group-addressed data
+  and the data of other stations did arrive. Do not rely on the vif to capture the station's own downlink:
+  put the adapter's interface in monitor mode for that.
 - **Frames with a bad FCS, and the FCS itself.** A station's receive filter takes no frame with an FCS or ICV
   error and keeps no FCS behind the frame. The vif keeps its `fcsfail` flag (`mon_fcsfail_vif` still reports
   it), but the flag delivers nothing until the adapter's interface is in monitor mode.
