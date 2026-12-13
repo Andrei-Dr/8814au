@@ -469,7 +469,7 @@ mutant "an MCP rule is edited by hand in the MCP entry" skills/rtl8814au-mcp/SKI
 	's/^(5\. One controller per radio)/$1 at a time/m' \
 	'drift: skills/rtl8814au-mcp/SKILL.md differs'
 mutant "AGENTS.md's surfaces table is edited by hand" AGENTS.md \
-	's/^\| MCP server \| `python -m rtl8814au mcp`, local or over ssh: external control \|$/| MCP server | `python -m rtl8814au mcp` |/m' \
+	's/^\| MCP server \| `python -m rtl8814au mcp`, local or over ssh \|$/| MCP server | `python -m rtl8814au mcp` |/m' \
 	'drift: AGENTS.md differs'
 mutant "the MCP entry's surfaces table is edited by hand" skills/rtl8814au-mcp/SKILL.md \
 	's/^\| MCP server \|/| MCP (you) |/m' \

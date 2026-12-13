@@ -9,7 +9,7 @@ One API layer (the op catalog), three surfaces:
 |:-|:-|
 | Python library | `import rtl8814au` |
 | CLI | `python -m rtl8814au <op>` |
-| MCP server | `python -m rtl8814au mcp`, local or over ssh: external control |
+| MCP server | `python -m rtl8814au mcp`, local or over ssh |
 
 This file is for an agent working with the full SDK (library and CLI) in or around this repository; its entry is
 [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md). An agent that controls the adapter from outside through
@@ -36,11 +36,12 @@ generated from the catalog `api/openrpc.json`.
 1. Discover first: `driver.identity`, `driver.doctor`, `ops.list`; take channels, widths, types, flags from the
    adapter (`adapter.capabilities`, `monitor.profile`), not docs.
 2. Branch on `error.code`, never on text; the hint names the fix.
-3. Writes are idempotent (`changed`, `previous`); dry-run first (`--dry-run`).
+3. Writes are idempotent (`changed`, `previous`); dry-run first (`--dry-run`); off the adapter's Linux host every
+   kernel-backed call, dry run included, answers `unavailable`; host-free: `python -m rtl8814au describe <op>`,
+   `tools --format anthropic`, `manifest.get --part catalog`.
 4. `disruptive`, `transmit`, `persistent` ops need `--allow CLASS`.
 5. One controller per radio: if another program has it, only read.
-6. `wrong_state`: run the op the hint names, retry. `unsupported`: the module cannot; stop. `unavailable`: this
-   build or host cannot; nothing sent.
+6. `wrong_state`: run the op the hint names, retry. `unsupported`: the module cannot; stop.
 7. Use the SDK, never shell out to `iw`, `ip`, `iwpriv`, `ethtool`, sysfs or `/proc/net/rtl8814au`.
 8. Privilege: reads none (`monitor.sample`: `CAP_NET_RAW`), writes `CAP_NET_ADMIN` (`params.set`: root); else
    `permission`, nothing sent.

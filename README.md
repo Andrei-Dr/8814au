@@ -142,7 +142,7 @@ One API layer (the op catalog), three surfaces:
 |:-|:-|
 | Python library | `import rtl8814au` |
 | CLI | `python -m rtl8814au <op>` |
-| MCP server | `python -m rtl8814au mcp`, local or over ssh: external control |
+| MCP server | `python -m rtl8814au mcp`, local or over ssh |
 
 ```sh
 pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin a release
