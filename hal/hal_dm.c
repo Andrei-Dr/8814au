@@ -1626,8 +1626,12 @@ void rtw_phydm_watchdog_in_lps_lclk(_adapter *adapter)
 	u8 cur_igi = 0;
 	s8 min_rssi = 0;
 
-	rtw_edcca_mode_sync(adapter);
-
+	/*
+	 * No EDCCA mode sync here: this tick runs in interrupt context
+	 * (rtw_hal_dm_watchdog_in_lps()), and a sync that crosses ETSI
+	 * adaptivity writes BB registers over USB, which sleeps. The
+	 * dynamic-check work takes a write once the link leaves power save.
+	 */
 	if (!rtw_is_hw_init_completed(adapter))
 		return;
 

@@ -516,10 +516,10 @@ mutant regression 201 (edcca.rules)
 file hal/hal_dm.c
 perl s/\n\trtw_edcca_mode_sync\(adapter\);(\n\n\tif \(!rtw_is_hw_init_completed\(adapter\)\) \{[\s\S]*?\telse\n\t\tphydm_watchdog\(&pHalData->odmpriv\);)/\n$1\n\trtw_edcca_mode_sync(adapter);/
 
-# the lps-lclk tick never syncs: it acts on DIG with a mode nobody recomputed
+# the lps-lclk tick syncs the EDCCA mode: in interrupt context, with writes that sleep
 mutant regression 202 (edcca.rules)
 file hal/hal_dm.c
-perl s/(void rtw_phydm_watchdog_in_lps_lclk\(_adapter \*adapter\)\n\{[\s\S]*?s8 min_rssi = 0;\n\n)\trtw_edcca_mode_sync\(adapter\);\n/$1/
+perl s/(void rtw_phydm_watchdog_in_lps_lclk\(_adapter \*adapter\)\n\{[\s\S]*?s8 min_rssi = 0;\n\n)/$1\trtw_edcca_mode_sync(adapter);\n/
 
 # the ability bit gated by the driver on the mode in force, as the old
 # "0 = off" reading invited: sreset then skips the TX-hang reset in normal

@@ -33,9 +33,9 @@ rule the phydm watchdog syncs the EDCCA mode in force before it runs phydm
 in hal/hal_dm.c rtw_phydm_watchdog
 call rtw_edcca_mode_sync\(adapter\); before phydm_watchdog\(&pHalData->odmpriv\);
 
-rule the phydm watchdog of the lps-lclk tick syncs the EDCCA mode in force too
+rule the phydm watchdog of the lps-lclk tick, in interrupt context, never syncs the EDCCA mode (its writes sleep)
 in hal/hal_dm.c rtw_phydm_watchdog_in_lps_lclk under CONFIG_LPS_LCLK_WD_TIMER
-call rtw_edcca_mode_sync\(adapter\);
+never rtw_edcca_mode_sync
 
 rule the driver layer never writes adaptivity's ability bit
 in hal/hal_dm.c
