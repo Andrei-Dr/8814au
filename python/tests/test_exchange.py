@@ -80,6 +80,20 @@ def test_the_dialog_token_of_an_action_frame():
     assert _exchange.match({'dialog_token': 7}, ACTION8) is False
 
 
+def test_an_action_no_ack_frame_carries_its_dialog_token():
+    # IEEE Std 802.11-2020 Table 9-1: subtype 1110 is Action No Ack
+    no_ack = mgmt(14, BROADCAST, TA, body=b'\x15\x00\x07')
+    assert _exchange.match({'dialog_token': 7}, no_ack) is True
+    assert _exchange.match({'dialog_token': 8}, no_ack) is False
+
+
+def test_a_deauthentication_frame_carries_no_dialog_token():
+    # subtype 1100 is Deauthentication: reason code 7, then an element (ID 76, the MME) whose first byte is 7
+    deauth = mgmt(12, BROADCAST, TA, body=b'\x07\x00\x4c\x10')
+    assert _exchange.match({'dialog_token': 76}, deauth) is False
+    assert _exchange.match({'type': 0, 'subtype': 12}, deauth) is True
+
+
 def test_a_probe_response_carries_no_dialog_token():
     assert _exchange.match({'dialog_token': 7}, RESP) is False
 

@@ -25,7 +25,7 @@ FCTL_TODS, FCTL_FROMDS = 0x0001, 0x0002                   # linux/include/linux/
 TYPE_MASK, SUBTYPE_MASK = 0x000C, 0x00F0                  # linux/include/linux/ieee80211.h IEEE80211_FCTL_*
 SEQ_MASK = 0x0FFF0                                        # linux/include/linux/ieee80211.h IEEE80211_SEQ_MASK
 TYPE_MGMT, TYPE_CTRL = 0, 1                               # linux/include/linux/ieee80211.h IEEE80211_FTYPE_*
-SUBTYPE_ACTION, SUBTYPE_ACTION_NO_ACK = 0x0D, 0x0C        # linux/include/linux/ieee80211.h IEEE80211_STYPE_*
+SUBTYPE_ACTION, SUBTYPE_ACTION_NO_ACK = 0x0D, 0x0E        # IEEE Std 802.11-2020 Table 9-1: 1101 Action, 1110 Action No Ack
 HDR_LEN_3 = 24                                            # fc, duration, three addresses
 HDR_LEN_4 = 30                                            # and a fourth address (both ToDS and FromDS set)
 # the body of an action frame (IEEE Std 802.11-2020, the Action field format): category, action, then the dialog token
