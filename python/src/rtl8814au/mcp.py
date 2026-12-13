@@ -64,6 +64,12 @@ def _version(data):
     return hashlib.sha256(data).hexdigest()[:16]
 
 
+def _envelope_text(env):
+    """ENVELOPE as the server writes it: the text content of a tool answer and of the search resource, so the
+    bytes each answers with are one serialization, not two."""
+    return json.dumps(env, sort_keys=True)
+
+
 def _title(data):
     for line in data.decode('utf-8').splitlines():
         if line.startswith('# '):
@@ -249,7 +255,7 @@ class Server(object):
             args = dict(args)
             args.setdefault('timeout_ms', self.timeout_ms)
             env = export.dispatch(name, args, self.caller)
-        return {'content': [{'type': 'text', 'text': json.dumps(env, sort_keys=True)}], 'isError': not env['ok']}
+        return {'content': [{'type': 'text', 'text': _envelope_text(env)}], 'isError': not env['ok']}
 
     def _ops_doc(self):
         return ops_text(self.caller.m, self.meta.names).encode('utf-8')
@@ -300,7 +306,7 @@ class Server(object):
 
     def _search_read(self, uri):
         env = self.meta.call(meta.FIND, {'q': self._search_q(uri)})
-        text = json.dumps(env, sort_keys=True)
+        text = _envelope_text(env)
         return {'contents': [{'uri': uri, 'mimeType': SEARCH_TEMPLATE['mimeType'], 'text': text,
                               '_meta': {'version': _version(text.encode('utf-8'))}}]}
 
