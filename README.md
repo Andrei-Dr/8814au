@@ -128,16 +128,6 @@ Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the
 | Station download | 24.75 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.8% busy |
 | Station download, cost case | 24.69 MB/s | 3 | mean of the cost case's download windows, 24.55-24.90 MB/s |
 
-```mermaid
-xychart-beta
-    title "Station download on main, per landing"
-    x-axis ["e2e309e", "session fixes", "teardown fixes", "correctness fixes", "injection backpressure and -O2", "monitor RX fixes", "v1: security and SDK (downstairs, 5 GHz ch 52 VHT80)", "v1 (downstairs, 5 GHz ch 52 VHT80)"]
-    y-axis "MB/s" 0 --> 30
-    bar [24.51, 24.79, 24.88, 25.87, 25.99, 26.01, 23.92, 24.75]
-```
-
-One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1; correctness fixes = 555485d (2026-12-08) 25.87 MB/s, n=1; injection backpressure and -O2 = 92ecdbd (2026-12-08) 25.99 MB/s, n=1; monitor RX fixes = 4ab8489 (2026-12-09) 26.01 MB/s, n=1; v1: security and SDK (downstairs, 5 GHz ch 52 VHT80) = a787ca4 (2026-12-10) 23.92 MB/s, n=1; v1 (downstairs, 5 GHz ch 52 VHT80) = 9ef1bb1 (2026-12-12) 24.75 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
-
 | Area | Change | Before | After | Difference | Evidence |
 |:---|:---|:---|:---|:---|:---|
 | Station stall | The station tells the AP it is away during the thermal calibration (IQK), answers a TIM set while it is awake, and sends a keep-alive when a flow goes silent | 5 of 5 stalled | 0 of 5 stalled | -5 stalled | TCP upload under a same-AP flood, calibration forced 5 times per arm, interleaved; one test build with its fixes switched off and on at run time |
@@ -181,6 +171,16 @@ xychart-beta
 ```
 
 40 pings after 10 s of quiet, mean of 3 interleaved rounds per build. Each pair measured in one session, ms: 3.33 → 4.24 (48K fixed, n=3); 4.46 → 1.83 (adaptive, n=3).
+
+```mermaid
+xychart-beta horizontal
+    title "Station download on main, per landing"
+    x-axis ["e2e309e", "session", "teardown", "correctness", "injection", "monitor RX", "security+SDK", "v1"]
+    y-axis "MB/s" 0 --> 30
+    bar [24.51, 24.79, 24.88, 25.87, 25.99, 26.01, 23.92, 24.75]
+```
+
+One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1; correctness fixes = 555485d (2026-12-08) 25.87 MB/s, n=1; injection backpressure and -O2 = 92ecdbd (2026-12-08) 25.99 MB/s, n=1; monitor RX fixes = 4ab8489 (2026-12-09) 26.01 MB/s, n=1; v1: security and SDK (5 GHz channel 52, 80 MHz) = a787ca4 (2026-12-10) 23.92 MB/s, n=1; v1 (5 GHz channel 52, 80 MHz) = 9ef1bb1 (2026-12-12) 24.75 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
 
 <details>
 <summary><b>All measured changes</b> (36 rows)</summary>
@@ -230,7 +230,7 @@ Every measured change on the main branch that the test log compares within one s
 
 <!-- glance:end -->
 
-The v1 bar was measured with the Raspberry Pi on a different AP and channel (5 GHz channel 52, 80 MHz, -58 dBm) than the earlier bars (5 GHz channel 44, 80 MHz, -43 dBm), so the step down is the setup, not the driver: on the channel 52 setup an earlier build of v1 measured 24.08 MB/s (2026-12-04) and v1 23.92 MB/s (a787ca4, 2026-12-10). All bars will be re-measured in one session on one setup.
+The security+SDK bar was measured with the Raspberry Pi on a different AP and channel (5 GHz channel 52, 80 MHz, -58 dBm) than the earlier bars (5 GHz channel 44, 80 MHz, -43 dBm), so the step down is the setup, not the driver: on the channel 52 setup an earlier build of v1 measured 24.08 MB/s (2026-12-04) and v1 23.92 MB/s (a787ca4, 2026-12-10). All bars will be re-measured in one session on one setup.
 
 ---
 
