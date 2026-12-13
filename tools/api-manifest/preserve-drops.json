@@ -683,7 +683,7 @@
    ],
    [
     "skills/rtl8814au/SKILL.md",
-    "an op call (cli or rtl8814au.call) answers one json envelope"
+    "every op call answers one json envelope"
    ]
   ]
  },
