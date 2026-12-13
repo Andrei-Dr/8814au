@@ -61,6 +61,15 @@ in core/rtw_recv.c rx_mon_sniff_mode
 call return rtw_mon_sniff_rx_mode\(\*flags, draining, MLME_IS_MONITOR\(adapter\) \|\| adapter->registrypriv\.mp_mode != 0\);
 guard if \(rtw_mon_sniff_drained\(jiffies, until\)\) \{ => cmpxchg\(&hal->mon_sniff_drain, until, 0\); => return RTW_MON_SNIFF_RX_OFF;
 
+# Whether a PPDU's PHY status is worked out (include/rtw_rx_physt.h, tested
+# by tools/rx-physt-test): the station's frames go through its window except
+# while a monitor vif beside it takes a copy of each one.
+rule while a monitor vif beside a station takes a copy of each frame, every PPDU of the station's keeps its PHY status, so the vif's radiotap header carries its signal
+in core/rtw_recv.c pre_recv_entry
+guard if \(rx_phy_status_wanted\(precvframe->u\.hdr\.adapter, pbuf, sniff\)\) => rx_query_phy_status\(precvframe, pphy_status\);
+in core/rtw_recv.c rx_phy_status_wanted
+call return rtw_rx_physt_wanted\(GetFrameType\(wlanhdr\) == WIFI_DATA_TYPE, MLME_IS_STA\(adapter\), MLME_IS_MONITOR\(adapter\), adapter->registrypriv\.mp_mode != 0, sniff, &adapter->recvpriv\.rx_physt_gate, rtw_get_current_time\(\), rtw_ms_to_systime\(100\)\);
+
 rule the overlay of a monitor vif says that it is open before the receive filter changes, with the station's filter maps saved before that
 in hal/hal_com.c hal_mon_sniff_open
 order WRITE_ONCE\(hal->mon_sniff_map0, rtw_read16\(adapter, REG_RXFLTMAP0\)\); => WRITE_ONCE\(hal->mon_sniff_map1, rtw_read16\(adapter, REG_RXFLTMAP1\)\); => smp_store_release\(&hal->mon_sniff, flags\);

@@ -57,6 +57,7 @@
 #include <rtw_rx_msdu.h>
 #include <rtw_mon_flags.h>
 #include <rtw_mon_sniff.h>
+#include <rtw_rx_physt.h>
 #include <rtw_mon_ampdu.h>
 #ifdef CONFIG_PROC_DEBUG
 #include <rtl8814a_rxparse.h>	/* struct rtl8814a_rx_physt_stat */
@@ -552,9 +553,8 @@ struct recv_priv {
 	uint  rx_smallpacket_crcerr;
 	uint  rx_middlepacket_crcerr;
 
-	/* data PPDUs whose PHY status was offered in the current window (rx_phy_status_wanted()) */
-	systime rx_physt_win;
-	u32 rx_physt_cnt;
+	/* data PPDUs whose PHY status was offered in the current window (rtw_rx_physt.h) */
+	struct rtw_rx_physt_win rx_physt_gate;
 
 #ifdef CONFIG_USB_HCI
 	/* u8 *pallocated_urb_buf; */

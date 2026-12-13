@@ -6167,35 +6167,17 @@ u8 adapter_allow_bmc_data_rx(_adapter *adapter)
 }
 
 /*
- * Whether this PPDU's PHY status is worked out. That costs about half of
- * what receiving a data frame costs, and a station's busy link delivers
- * hundreds of PPDUs a second where the signal statistics it feeds (RSSI,
- * link quality, CFO) are averages that a few dozen keep current. So past
- * RX_PHYST_KEEP data PPDUs in a tenth of a second, three of four go
- * without, as the later MPDUs of every A-MPDU always did. The other modes
- * (an AP keeps statistics per client, monitor mode reports every PPDU in
- * radiotap), MP mode and whatever is not a data frame always get theirs.
+ * Whether this PPDU's PHY status is worked out: past a few dozen data PPDUs
+ * a tenth of a second a station keeps one in four, except while a monitor
+ * vif beside it takes a copy of each frame (@sniff). The rule and why are in
+ * rtw_rx_physt.h.
  */
-#define RX_PHYST_KEEP	16
-
-static bool rx_phy_status_wanted(_adapter *adapter, const u8 *wlanhdr)
+static bool rx_phy_status_wanted(_adapter *adapter, const u8 *wlanhdr, enum rtw_mon_sniff_rx sniff)
 {
-	struct recv_priv *precvpriv = &adapter->recvpriv;
-	systime now;
-
-	if (GetFrameType(wlanhdr) != WIFI_DATA_TYPE || !MLME_IS_STA(adapter) ||
-	    MLME_IS_MONITOR(adapter) || adapter->registrypriv.mp_mode != 0)
-		return true;
-
-	/* unsigned: right across a wrap and on the first call (window 0) */
-	now = rtw_get_current_time();
-	if (now - precvpriv->rx_physt_win >= rtw_ms_to_systime(100)) {
-		precvpriv->rx_physt_win = now;
-		precvpriv->rx_physt_cnt = 0;
-	}
-	precvpriv->rx_physt_cnt++;
-
-	return precvpriv->rx_physt_cnt <= RX_PHYST_KEEP || (precvpriv->rx_physt_cnt & 3) == 0;
+	return rtw_rx_physt_wanted(GetFrameType(wlanhdr) == WIFI_DATA_TYPE, MLME_IS_STA(adapter),
+				   MLME_IS_MONITOR(adapter), adapter->registrypriv.mp_mode != 0, sniff,
+				   &adapter->recvpriv.rx_physt_gate, rtw_get_current_time(),
+				   rtw_ms_to_systime(100));
 }
 
 /*
@@ -6345,7 +6327,7 @@ bypass_concurrent_hdl:
 	}
 
 	if (pphy_status) {
-		if (rx_phy_status_wanted(precvframe->u.hdr.adapter, pbuf))
+		if (rx_phy_status_wanted(precvframe->u.hdr.adapter, pbuf, sniff))
 			rx_query_phy_status(precvframe, pphy_status);
 		else /* as for the later MPDUs of an A-MPDU */
 			precvframe->u.hdr.attrib.physt = 0;

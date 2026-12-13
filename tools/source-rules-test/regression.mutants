@@ -744,3 +744,14 @@ perl s/"\^\(none/"\(none/
 mutant regression 212 (phydm-hold.rules)
 file include/rtw_phydm_hold.h
 perl s/\*\)\$"/*)"/
+
+# the station's frames go through its window while a monitor vif beside it
+# takes a copy of each one: the vif's radiotap loses three of four signals
+mutant regression 348 (rx.rules)
+file core/rtw_recv.c
+perl s/rx_phy_status_wanted\(precvframe->u\.hdr\.adapter, pbuf, sniff\)\)/rx_phy_status_wanted(precvframe->u.hdr.adapter, pbuf, RTW_MON_SNIFF_RX_OFF))/
+
+# the vif's state is taken but not passed on to the rule
+mutant regression 349 (rx.rules)
+file core/rtw_recv.c
+perl s/(adapter->registrypriv\.mp_mode != 0, )sniff,/$1RTW_MON_SNIFF_RX_DRAIN,/
