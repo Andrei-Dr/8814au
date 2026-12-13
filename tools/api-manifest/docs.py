@@ -267,11 +267,18 @@ def schema_text(s, link=schema_link):
     return '`%s`' % cell(compact(s))
 
 
-def cli_line(op, params, safety='read'):
+def cli_line(op, params, safety='read', secret=()):
+    """An example's call spelled as a CLI line. A secret (x-secret) never goes on the command line, where every
+    process of the host reads it: the CLI takes it only as --<secret>-env NAME, so the line names the parameter's
+    upper-cased name as the variable (the CLI refuses the secret elsewhere; python/tests/test_catalog_examples.py
+    reads every published line through that parser)."""
     args = {p['name']: p['value'] for p in params}
     line = '%s %s' % (CLI, op)
     if safety in NEEDS_ALLOW:
         line += ' --allow %s' % safety
+    for name in sorted(set(secret) & set(args)):
+        line += ' --%s-env %s' % (name.replace('_', '-'), name.upper())
+        del args[name]
     if args:
         line += " --args '%s'" % compact(args)
     return line
@@ -386,8 +393,10 @@ def method_md(m, b=None, comp=None, held=(), link=schema_link, title='###', exam
 def example_md(m, ex, title, depth=None):
     """An example: its call (the op, args, allow), the CLI spelling of it on a line labeled CLI, its answer."""
     params = ex.get('params', [])
+    secret = [p['name'] for p in m['params'] if p.get('x-secret')]
     out = [title, ''] + ([ex['description'], ''] if ex.get('description') else []) + [
-        call_text(m['name'], params, m['x-safety']), '', 'CLI: `%s`' % cli_line(m['name'], params, m['x-safety']), '']
+        call_text(m['name'], params, m['x-safety']), '',
+        'CLI: `%s`' % cli_line(m['name'], params, m['x-safety'], secret), '']
     if 'result' in ex:
         out += ['Its `result`:', '', '```json', fold(ex['result']['value'], depth), '```', '']
     else:

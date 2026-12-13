@@ -3,9 +3,13 @@
 """The catalog's examples are runs over the recorded adapter (catalog_examples.py), never typed (decision 44)."""
 import json
 import os
+import shlex
 
 import catalog_examples as ce
 import pytest
+
+from rtl8814au import cli
+from rtl8814au.manifest import load
 
 
 def catalog_text():
@@ -37,6 +41,35 @@ def test_rule_c6_reads_every_description_the_runs_write():
         owed = set(x['id'] for x in json.load(f)['owed'])
     fixtures = ce.docs.fixture_files(os.path.join(ce.ROOT, ce.docs.FIXTURES))
     assert ce.docs.source_problems(cat, ce.docs.pending_ops(ce.ROOT), fixtures, owed) == []
+
+
+def test_every_published_cli_example_runs_as_written(monkeypatch):
+    """The CLI line every example publishes parses as written through the real CLI parser, and it rebuilds the
+    example's call: a secret (x-secret) is carried as --<secret>-env NAME, never as a value on the line (the CLI
+    refuses it elsewhere, so a line that shows it in --args is a published example that does not run)."""
+    m = load()
+    cat = json.loads(catalog_text())
+    seen = 0
+    for meth in cat['methods']:
+        secret = sorted(p['name'] for p in meth['params'] if p.get('x-secret'))
+        for ex in meth.get('examples', []):
+            params = ex.get('params', [])
+            line = ce.docs.cli_line(meth['name'], params, meth['x-safety'], secret)
+            argv = shlex.split(line)
+            assert argv[:4] == ['python', '-m', 'rtl8814au', meth['name']], line
+            for p in params:
+                if p['name'] not in secret:
+                    continue
+                flag = '--%s-env' % p['name'].replace('_', '-')
+                assert flag in argv, '%s: %s must come from the environment, not the line: %s' % (
+                    ex['name'], p['name'], line)
+                assert str(p['value']) not in line, '%s: the secret value shows on the line: %s' % (ex['name'], line)
+                monkeypatch.setenv(argv[argv.index(flag) + 1], str(p['value']))
+            got, _opts = cli._op_args(m, m.methods[meth['name']], argv[4:])
+            assert got == dict((p['name'], p['value']) for p in params), line
+            seen += 1
+    assert seen == sum(len(meth.get('examples', [])) for meth in cat['methods'])
+    assert seen
 
 
 CAPS = {'bands': {

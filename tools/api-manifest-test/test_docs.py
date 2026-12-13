@@ -174,6 +174,24 @@ class Examples(unittest.TestCase):
         self.assertIn("CLI: `python -m rtl8814au iface.del --allow disruptive --args '{\"ifname\": \"mon0\"}'`",
                       docs.api_md(CATALOG))
 
+    def test_a_secret_goes_on_the_cli_line_as_the_env_flag_never_as_a_value(self):
+        line = docs.cli_line('iface.set_channel', [{'name': 'ifname', 'value': 'wlan1'},
+                                                   {'name': 'passphrase', 'value': 'seven words here'}],
+                             'read', ['passphrase'])
+        self.assertEqual(line, "python -m rtl8814au iface.set_channel --passphrase-env PASSPHRASE "
+                               "--args '{\"ifname\": \"wlan1\"}'")
+
+    def test_an_example_with_a_secret_publishes_the_env_form_and_keeps_the_value_in_the_call(self):
+        c = copy.deepcopy(CATALOG)
+        c['methods'][1]['params'].append({'name': 'passphrase', 'x-secret': True,
+                                          'schema': {'type': 'string'}})
+        c['methods'][1]['examples'][0]['params'].append({'name': 'passphrase', 'value': 'seven words here'})
+        text = docs.api_md(c)
+        self.assertIn("CLI: `python -m rtl8814au iface.set_channel --passphrase-env PASSPHRASE "
+                      "--args '{\"freq\": 5180, \"ifname\": \"wlan1\"}'`", text)
+        # the surface-neutral call keeps the passphrase field (the value the example answers with)
+        self.assertIn('"passphrase": "seven words here"', text)
+
     def test_an_example_names_the_op_its_args_and_allow_before_the_cli_spelling(self):
         text = docs.api_md(CATALOG)
         call = 'Op `iface.del`, args `{"ifname": "mon0"}`, allow `disruptive`.'
