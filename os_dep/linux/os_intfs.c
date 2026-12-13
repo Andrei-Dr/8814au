@@ -749,7 +749,7 @@ MODULE_PARM_DESC(rtw_hiq_filter, "0:allow all, 1:allow special, 2:deny all");
 
 uint rtw_adaptivity_en = CONFIG_RTW_ADAPTIVITY_EN;
 module_param(rtw_adaptivity_en, uint, 0644);
-MODULE_PARM_DESC(rtw_adaptivity_en, "EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default); can be changed at runtime: a write takes effect within one watchdog tick (2 s) while the interface is up, a value outside 0-2 is ignored");
+MODULE_PARM_DESC(rtw_adaptivity_en, "EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default); can be changed at runtime: a write takes effect within one watchdog tick (2 s) while the interface is up and out of power save (a CONFIG_POWER_SAVING=y build: an idle link in power save takes it when it next leaves power save), a value outside 0-2 is ignored");
 
 /*
  * The subsystems of phydm held at a value (hal/hal_dm.c, include/rtw_phydm_hold.h).
