@@ -165,6 +165,14 @@ class Open(Case):
         be.close()
         self.assertEqual(self.world.log.count('close'), 1)
 
+    def test_a_drop_counter_that_went_back_is_unknown(self):
+        # the interface was registered again under the name: its counter started over, the delta means nothing
+        be = self.backend()
+        be.open(65536, 4, 25, PROGRAM)
+        self.interface('mon0', rx_dropped=2)
+        self.assertIsNone(be.rx_dropped())
+        be.close()
+
     def test_a_step_that_fails_undoes_the_steps_before_it(self):
         codes = {'socket': 'kernel', 'version': 'kernel', 'rx_ring': 'kernel', 'mmap': 'kernel',
                  'attach': 'kernel', 'bind': 'kernel'}

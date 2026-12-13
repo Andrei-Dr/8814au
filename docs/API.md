@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-# rtl8814au control API 1.1
+# rtl8814au control API 1.2
 
 The low-level operations of the rtl8814au driver (this repository) as one catalog: generic nl80211, rtnetlink, ethtool, sysfs and AF_PACKET calls, each with what it needs from the loaded module (x-requires), its privilege, its safety class and its conformance case. The Python package rtl8814au implements exactly these methods (rule C4); every call returns the envelope of x-envelope. Hand-written; rule C3 keeps it closed over the generated facts of api/.
 
@@ -568,7 +568,7 @@ Its `result`:
 
 ```json
 {
-  "catalog": "1.1",
+  "catalog": "1.2",
   "major": 1,
   "minor": 1,
   "package": "1.0.0",
@@ -4614,7 +4614,7 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "additionalProperties": false,
-  "description": "What the capture did (declared == delivered). kernel_stored = frames that passed the kernel filter and got a place in the ring, kernel_dropped = those that found it full (PACKET_STATISTICS, summed); accounting is exact when kernel_stored == frames_returned + frames_unread held at close, else inexact with the numbers as measured. ended: timeout ends a monitor.sample, duration and max_bytes end a monitor.capture, the rest either. snaplen: radiotap (cut behind the radiotap header), full, or the bytes stored per frame.",
+  "description": "What the capture did (declared == delivered). kernel_stored = frames that passed the kernel filter and got a place in the ring, kernel_dropped = those that found it full (PACKET_STATISTICS, summed); accounting is exact when kernel_stored == frames_returned + frames_unread held at close, else inexact with the numbers as measured. ended: timeout ends a monitor.sample, duration and max_bytes end a monitor.capture, the rest either. snaplen: radiotap (cut behind the radiotap header), full, or the bytes stored per frame. netdev_rx_dropped_delta = frames the interface itself dropped while the capture ran (its backlog was full), which no capture socket sees: its rx_dropped counter at the end minus at the start, not a count since boot; null when the counter could not be read or went back.",
   "properties": {
     "accounting": {
       "enum": [
@@ -4669,6 +4669,13 @@ Refused, nothing sent; the error envelope (abridged):
       "minimum": 0,
       "type": "integer"
     },
+    "netdev_rx_dropped_delta": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
     "ring": {
       "additionalProperties": false,
       "properties": {
@@ -4722,7 +4729,8 @@ Refused, nothing sent; the error envelope (abridged):
     "filter",
     "snaplen",
     "ring",
-    "engine"
+    "engine",
+    "netdev_rx_dropped_delta"
   ],
   "type": "object"
 }

@@ -43,7 +43,7 @@ class Engine(object):
 
 FILE = {'path': '/var/tmp/wlan0.pcapng', 'format': 'pcapng', 'frames_written': 0, 'bytes_written': 220,
         'capture': {'ended': 'duration', 'duration_ms': 500, 'frames_returned': 0, 'frames_unread': 0,
-                    'kernel_stored': 0, 'kernel_dropped': 0, 'ring_freezes': 0, 'cut': 0, 'malformed': 0,
+                    'kernel_stored': 0, 'kernel_dropped': 0, 'ring_freezes': 0, 'cut': 0, 'malformed': 0, 'netdev_rx_dropped_delta': 0,
                     'accounting': 'exact', 'filter': None, 'snaplen': 'full',
                     'ring': {'block_bytes': 262144, 'blocks': 16, 'retire_ms': 100},
                     'engine': {'c_extension': 'absent', 'c_extension_version': None, 'parser': 'python',

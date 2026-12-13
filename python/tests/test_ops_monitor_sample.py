@@ -31,7 +31,7 @@ class Engine(object):
 
 SAMPLE = {'frames': [], 'capture': {'ended': 'timeout', 'duration_ms': 2000, 'frames_returned': 0,
                                     'frames_unread': 0, 'kernel_stored': 0, 'kernel_dropped': 0, 'ring_freezes': 0,
-                                    'cut': 0, 'malformed': 0, 'accounting': 'exact', 'filter': None,
+                                    'cut': 0, 'malformed': 0, 'netdev_rx_dropped_delta': 0, 'accounting': 'exact', 'filter': None,
                                     'snaplen': 'radiotap', 'ring': {'block_bytes': 65536, 'blocks': 4, 'retire_ms': 25},
                                     'engine': {'c_extension': 'absent', 'c_extension_version': None,
                                                'parser': 'python', 'harvest': 'python', 'writer': 'python'}}}

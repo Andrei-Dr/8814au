@@ -61,7 +61,9 @@ It returns when `max_frames` frames have arrived or `wait_ms` has passed, and sa
 `capture`, the report, says how it ended (`max_frames`, `timeout`, `iface_down`, `interrupted`), how many frames
 the kernel stored in the ring and how many it dropped because the ring was full (`capture.kernel_dropped`), how
 many were returned and how many stayed unread, and whether those numbers add up (`accounting`: `exact` or
-`inexact`, never adjusted). So a short sample can be told apart from a lossy one. Read `capture.kernel_dropped` before trusting a frame count. `capture.engine` says
+`inexact`, never adjusted). So a short sample can be told apart from a lossy one. Read `capture.kernel_dropped` before trusting a frame count. Frames the interface
+itself dropped before any capture socket saw them (its backlog full) are `capture.netdev_rx_dropped_delta`: the
+interface's counter at the end minus at the start, so only the capture's window, `null` when unreadable. `capture.engine` says
 which code served ([capture-engine.md](capture-engine.md)).
 
 What to expect in the data:

@@ -218,9 +218,10 @@ class PacketBackend(object):
 
     def rx_dropped(self):
         """Frames the interface itself dropped since the open (its backlog was full): losses the capture
-        socket never saw. None where the counter cannot be read."""
+        socket never saw. None where the counter cannot be read, or went back (the interface was registered again
+        under its name and its counter started over)."""
         now = self._read_rx_dropped()
-        if now is None or self._rx_dropped0 is None:
+        if now is None or self._rx_dropped0 is None or now < self._rx_dropped0:
             return None
         return now - self._rx_dropped0
 

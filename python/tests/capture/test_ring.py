@@ -14,6 +14,7 @@ import weakref
 
 from fakekernel import FakeKernel, USER, TMO
 from rtl8814au._capture import _py, bpf
+from rtl8814au._capture.frame import CaptureReport
 from rtl8814au._capture.ring import Ring, ViewHeld
 from rtl8814au.errors import CaptureError
 
@@ -568,6 +569,19 @@ class Close(unittest.TestCase):
         self.fk.netdev_rx_dropped = 17
         self.ring.close()
         self.assertEqual(self.ring.netdev_rx_dropped, 17)
+
+    def test_the_report_carries_the_netdev_drops_of_the_capture_window(self):
+        self.fk.netdev_rx_dropped = 17
+        self.ring.close()
+        report = CaptureReport.of(self.ring, 'max_frames', 0, 0, 0, None, 'radiotap', {})
+        self.assertEqual(report.to_json()['netdev_rx_dropped_delta'], 17)
+        self.assertEqual(report.netdev_rx_dropped, 17)             # the 1.0.0 name reads the same value
+
+    def test_an_unreadable_netdev_drop_count_is_null_in_the_report(self):
+        self.fk.netdev_rx_dropped = None
+        self.ring.close()
+        report = CaptureReport.of(self.ring, 'max_frames', 0, 0, 0, None, 'radiotap', {})
+        self.assertIsNone(report.to_json()['netdev_rx_dropped_delta'])
 
     def test_a_kept_slice_pins_the_mapping_and_nothing_else(self):
         close_block(self.fk, 3)

@@ -184,15 +184,23 @@ class CaptureReport(object):
     filter, snaplen   what the kernel was told to keep
     ring              the geometry that ran
     engine            which implementation served the capture (engine_info() when it opened)
+    netdev_rx_dropped_delta
+                      frames the interface itself dropped while the capture ran (its backlog was full), which no
+                      capture socket ever sees: the interface's rx_dropped counter at the close minus at the open,
+                      not its count since boot. None when the counter could not be read or went back
 
     Beyond the catalog's CaptureReport, on the object only: max_block_hold_ms (the longest the reader kept a
-    block), blocks, blocks_timed_out, and netdev_rx_dropped (frames the interface itself dropped meanwhile,
-    which no capture socket ever sees; None when unknown).
+    block), blocks, blocks_timed_out, and netdev_rx_dropped (the 1.0.0 name of netdev_rx_dropped_delta).
     """
     __slots__ = ('ended', 'duration_ms', 'frames_returned', 'frames_unread', 'kernel_stored', 'kernel_dropped',
                  'ring_freezes', 'cut', 'malformed', 'accounting', 'filter', 'snaplen', 'ring', 'engine',
-                 'max_block_hold_ms', 'blocks', 'blocks_timed_out', 'netdev_rx_dropped')
-    _CATALOG = __slots__[:14]
+                 'netdev_rx_dropped_delta', 'max_block_hold_ms', 'blocks', 'blocks_timed_out')
+    _CATALOG = __slots__[:15]
+
+    @property
+    def netdev_rx_dropped(self):
+        """The 1.0.0 name of netdev_rx_dropped_delta: the same value."""
+        return self.netdev_rx_dropped_delta
 
     @classmethod
     def of(cls, ring, ended, duration_ms, cut, malformed, filter, snaplen, engine):
@@ -215,7 +223,7 @@ class CaptureReport(object):
         self.max_block_hold_ms = ring.max_block_hold_ms
         self.blocks = ring.blocks_seen
         self.blocks_timed_out = ring.blocks_timed_out
-        self.netdev_rx_dropped = ring.netdev_rx_dropped
+        self.netdev_rx_dropped_delta = ring.netdev_rx_dropped
         return self
 
     def to_json(self):
