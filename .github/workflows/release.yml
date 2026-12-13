@@ -86,6 +86,7 @@ jobs:
   wheels-abi3:
     needs: [check]
     strategy:
+      fail-fast: false
       matrix:
         include:
           - name: x86-64
@@ -108,6 +109,12 @@ jobs:
         --rootdir {project}/python/tests {project}/python/tests/capture
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # an arm64 runner without 32-bit ARM execution cannot start the armv7l image (exec format error):
+      # QEMU's binfmt handler runs it there
+      - if: matrix.name == 'arm'
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          platforms: arm
       - uses: pypa/cibuildwheel@8d2b08b68458a16aeb24b64e68a09ab1c8e82084 # v3.4.1
         with:
           output-dir: dist
