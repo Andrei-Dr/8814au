@@ -271,7 +271,8 @@ done:
 }
 
 PyDoc_STRVAR(write_records_doc,
-"write_records(fd, ring, base, block_bytes, kind, limit, room) -> (frames, bytes, cut, malformed)\n\n"
+"write_records(fd, ring, base, block_bytes, kind, limit, room)\n"
+"    -> (frames, bytes, cut, malformed, no_signal, no_signal_ampdu)\n\n"
 "Write the frames of the block at ring[base:] to the file descriptor fd as records of kind (0 pcap, 1\n"
 "pcapng), from the block's first frame on: at most limit frames, and at most room bytes, stopping before\n"
 "the record that would cross it. The frame bytes go from the ring to the file without a copy (writev),\n"
@@ -386,8 +387,9 @@ done:
 		return raise_refusal(&e);
 	if (failed)
 		return NULL;
-	return Py_BuildValue("(KKKK)", (unsigned long long)r.frames, (unsigned long long)r.bytes,
-			     (unsigned long long)r.cut, (unsigned long long)r.malformed);
+	return Py_BuildValue("(KKKKKK)", (unsigned long long)r.frames, (unsigned long long)r.bytes,
+			     (unsigned long long)r.cut, (unsigned long long)r.malformed,
+			     (unsigned long long)r.no_signal, (unsigned long long)r.no_signal_ampdu);
 }
 
 PyDoc_STRVAR(apply_doc,

@@ -364,6 +364,6 @@ def _convert_file(src, end, path, out, format):
 def _convert(fd, get, blocks, write, kind, totals):
     # The loop of convert(), a function of its own: a loop is never put directly inside a block that cleans up.
     for _, at, used in blocks:
-        n, nbytes, cut, malformed = write(fd, get(at, used), 0, used, kind, _NO_LIMIT, _NO_LIMIT)
+        n, nbytes, cut, malformed = write(fd, get(at, used), 0, used, kind, _NO_LIMIT, _NO_LIMIT)[:4]
         totals = [totals[0] + nbytes, totals[1] + n, totals[2] + cut, totals[3] + malformed]
     return totals

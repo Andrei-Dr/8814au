@@ -38,6 +38,9 @@ _HEADERS = tuple(bytes.fromhex(text) for text in (
     '000012002e480000106c64144001c9000000',
     '00001600' + '5a' * 18, '00002400' + 'a5' * 32, '00004000' + '3c' * 60,
     '0000080000000000',
+    # two presence words: a per-chain signal behind a radiotap namespace word, and bit 5 of a continued
+    # namespace (field 37, no signal): the no-signal count follows the chain
+    '00001400' + '000010a0' + '20080000' + '00' * 8, '00001400' + '00001080' + '20000000' + '00' * 8,
     '01001200', '00000700aabbccdd', '0000ffff00000000', '0000', '',
 ))
 _SIZES = (0, 1, 3, 4, 7, 8, 9, 14, 18, 24, 36, 60, 100, 300)

@@ -648,6 +648,32 @@ mutant "tshark's worked-out MCS rate is compared as the Rate field" ../../tests/
 	's/\QNone if not words[0] & 1 << 2 or one(\E/None if one(/' \
 	test_the_recorded_tshark_rows_agree_without_tshark test_capture_real
 
+# ---- the no-signal count: presence words only ----
+mutant "a signal in the radiotap namespace is not seen" _capture/_py.py \
+	's/\Qif radiotap and base == 0 and word & _P_SIGNAL:\E/if False:/' \
+	test_a_signal_in_the_first_word test_no_signal
+mutant "a continued namespace starts the field numbering again" _capture/_py.py \
+	's/\Q            base += 32\E/            base = 0/' \
+	test_bit_5_of_a_continued_namespace_is_field_37_not_a_signal test_no_signal
+mutant "a vendor namespace is read as the radiotap one" _capture/_py.py \
+	's/\Qradiotap, base = False, 0\E/radiotap, base = True, 0/' \
+	test_bit_5_of_a_vendor_namespace_is_no_signal test_no_signal
+mutant "the A-MPDU status is read from the last presence word" _capture/_py.py \
+	's/\QNO_SIGNAL_AMPDU if first & _P_AMPDU\E/NO_SIGNAL_AMPDU if word \& _P_AMPDU/' \
+	test_the_ampdu_status_counts_only_in_the_first_word test_no_signal
+mutant "a header not all stored is judged" _capture/_py.py \
+	's/\Q or it_len > wire or it_len > cap:\E/ or it_len > wire:/' \
+	test_headers_that_cannot_be_judged test_no_signal
+mutant "a presence chain may run one word past the bound" _capture/_py.py \
+	's/\Qfor _ in range(_P_WORDS):\E/for _ in range(_P_WORDS + 1):/' \
+	test_headers_that_cannot_be_judged test_no_signal
+mutant "the file writer does not count the A-MPDU ones" _capture/_py.py \
+	's/\Q            if how == NO_SIGNAL_AMPDU:\E\n\Q                quiet_ampdu += 1\E\n//' \
+	test_every_frame_becomes_one_record test_write_records
+mutant "a sample reports no no-signal count" _capture/session.py \
+	's/\Qno_signal_count(frames)), payload)\E/None), payload)/' \
+	test_the_document_is_the_catalogs test_sample
+
 echo "capture mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ] || exit 1
 rm -rf "$tmp"

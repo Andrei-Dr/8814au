@@ -34,6 +34,55 @@ _IT_LEN = struct.Struct('<H')
 _ROW = struct.Struct('=8I')                # one table row, written in place
 _CLOSING = struct.Struct('=I')              # the length that closes a pcapng block
 
+# The radiotap presence bits the signal count reads (include/net/ieee80211_radiotap.h): the dBm antenna signal
+# (field 5), the A-MPDU status (field 20), and the three that say what the next presence word is.
+_P_SIGNAL = 1 << 5
+_P_AMPDU = 1 << 20
+_P_RADIOTAP_NS = 1 << 29
+_P_VENDOR_NS = 1 << 30
+_P_EXT = 1 << 31
+_P_WORDS = 16                               # presence words read at most; a longer chain is not judged
+NO_SIGNAL_NONE, NO_SIGNAL_AMPDU, NO_SIGNAL_UNKNOWN = 0, 1, 2
+
+
+def no_signal(view, at, cap, wire):
+    """How the frame whose stored bytes are view[at:at + cap] (wire bytes on the air) stands on signal, read from
+    the presence words of its radiotap header alone (no field is decoded): NO_SIGNAL_AMPDU when no word of the
+    radiotap namespace names a dBm antenna signal and the first names an A-MPDU status, NO_SIGNAL_UNKNOWN when
+    neither, NO_SIGNAL_NONE when one names a signal or the header cannot be judged: not all of it stored, not a
+    radiotap header (the malformed count's test), or a presence chain that leaves the header or runs past
+    _P_WORDS words. A word behind one with bit 29 starts the radiotap namespace again (another antenna: its bit
+    5 is a per-chain signal); behind one with bit 30 it is a vendor's; behind one with neither it goes on
+    numbering the same namespace, where bit 5 is field 37, no signal. The C helper does the same
+    (cap_no_signal())."""
+    if cap < 8:
+        return NO_SIGNAL_NONE
+    it_len = view[at + 2] | view[at + 3] << 8
+    if view[at] or it_len < 8 or it_len > wire or it_len > cap:
+        return NO_SIGNAL_NONE
+    first = None
+    radiotap = True                         # the namespace of the word read now
+    base = 0                                # the field number of its bit 0
+    off = at + 4
+    for _ in range(_P_WORDS):
+        if off + 4 > at + it_len:
+            return NO_SIGNAL_NONE
+        word = view[off] | view[off + 1] << 8 | view[off + 2] << 16 | view[off + 3] << 24
+        off += 4
+        if first is None:
+            first = word
+        if radiotap and base == 0 and word & _P_SIGNAL:
+            return NO_SIGNAL_NONE
+        if not word & _P_EXT:
+            return NO_SIGNAL_AMPDU if first & _P_AMPDU else NO_SIGNAL_UNKNOWN
+        if word & _P_RADIOTAP_NS:
+            radiotap, base = True, 0
+        elif word & _P_VENDOR_NS:
+            radiotap, base = False, 0
+        else:
+            base += 32
+    return NO_SIGNAL_NONE
+
 
 class RingCorrupt(CaptureError):
     """A ring block whose own header or frame chain is inconsistent. reason is one of: block_len, first_offset,
@@ -168,10 +217,11 @@ def _send(fd, iov, total):
 def write_records(fd, ring, base, block_bytes, kind, limit, room):
     """Write the frames of the block at ring[base:] to the file descriptor fd as records of kind (PCAP or
     PCAPNG), from the block's first frame on: at most limit frames, and at most room bytes, stopping before
-    the record that would cross it. Returns (frames written, bytes written, cut, malformed), the last two
-    counted over the frames written: cut = fewer bytes were stored than the frame had; malformed = the stored
-    bytes do not begin a radiotap header (version not 0, it_len below 8 or beyond the frame's own length),
-    judged only where at least 4 bytes were stored.
+    the record that would cross it. Returns (frames written, bytes written, cut, malformed, no_signal,
+    no_signal_ampdu), the last four counted over the frames written: cut = fewer bytes were stored than the frame
+    had; malformed = the stored bytes do not begin a radiotap header (version not 0, it_len below 8 or beyond the
+    frame's own length), judged only where at least 4 bytes were stored; no_signal = frames whose radiotap header
+    names no signal field, no_signal_ampdu = those of them that carry an A-MPDU status (no_signal()).
 
     The frame bytes go from the ring to the file without a copy in between (writev); only the record headers
     are laid out here. Raises ValueError for a limit below zero, RingCorrupt as harvest() does, before a byte
@@ -208,7 +258,7 @@ def _records(fd, kind, view, heads, head, rows, room, iov):
     step = pcap.RECORD.size if kind == PCAP else _PACKET_ROOM
     record, packet, closing = pcap.RECORD.pack_into, pcap.PACKET.pack_into, _CLOSING.pack_into
     overhead, block_type = pcap.PACKET_OVERHEAD, pcap.PACKET_BLOCK
-    frames = written = pending = cut = malformed = 0
+    frames = written = pending = cut = malformed = quiet = quiet_ampdu = 0
     at_head = 0
     for at, cap, wire, sec, nsec, _, shape, _ in _ROW.iter_unpack(rows):
         if kind == PCAP:
@@ -240,6 +290,11 @@ def _records(fd, kind, view, heads, head, rows, room, iov):
             it_len = view[at + 2] | view[at + 3] << 8
             if view[at] or it_len < 8 or it_len > wire:
                 malformed += 1
+        how = no_signal(view, at, cap, wire)
+        if how:
+            quiet += 1
+            if how == NO_SIGNAL_AMPDU:
+                quiet_ampdu += 1
         if len(iov) + 3 > _IOV_MAX:
             _send(fd, iov, pending)
             written += pending
@@ -247,4 +302,4 @@ def _records(fd, kind, view, heads, head, rows, room, iov):
     if iov:
         _send(fd, iov, pending)
         written += pending
-    return frames, written, cut, malformed
+    return frames, written, cut, malformed, quiet, quiet_ampdu

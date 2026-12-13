@@ -139,7 +139,21 @@ struct cap_records {
 	uint64_t bytes;
 	uint64_t cut;
 	uint64_t malformed;
+	uint64_t no_signal;     /* frames whose radiotap header names no signal field (cap_no_signal()) */
+	uint64_t no_signal_ampdu;       /* of them, those that carry an A-MPDU status */
 };
+
+/*
+ * How a frame stands on signal, read from the presence words of its radiotap header alone (no field is
+ * decoded): CAP_NO_SIGNAL_AMPDU when no word of the radiotap namespace names a dBm antenna signal and the first
+ * names an A-MPDU status, CAP_NO_SIGNAL_UNKNOWN when neither, CAP_NO_SIGNAL_NONE when one names a signal or the
+ * header cannot be judged (not all of it stored, not a radiotap header, a presence chain that leaves the header
+ * or runs past 16 words). The twin of _py.no_signal(), which says how the namespaces are followed.
+ */
+#define CAP_NO_SIGNAL_NONE	0
+#define CAP_NO_SIGNAL_AMPDU	1
+#define CAP_NO_SIGNAL_UNKNOWN	2
+int cap_no_signal(const uint8_t *data, uint32_t cap, uint32_t wire);
 
 /* Begin: at most limit frames and at most room bytes, stopping before the record that would cross it. */
 void cap_records_begin(struct cap_records *r, int kind, int64_t limit, int64_t room);

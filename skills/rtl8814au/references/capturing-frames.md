@@ -63,7 +63,12 @@ the kernel stored in the ring and how many it dropped because the ring was full 
 many were returned and how many stayed unread, and whether those numbers add up (`accounting`: `exact` or
 `inexact`, never adjusted). So a short sample can be told apart from a lossy one. Read `capture.kernel_dropped` before trusting a frame count. Frames the interface
 itself dropped before any capture socket saw them (its backlog full) are `capture.netdev_rx_dropped_delta`: the
-interface's counter at the end minus at the start, so only the capture's window, `null` when unreadable. `capture.engine` says
+interface's counter at the end minus at the start, so only the capture's window, `null` when unreadable.
+`capture.no_signal` counts the frames whose radiotap header carries no signal field: `ampdu` of them carry an
+A-MPDU status (a first MPDU whose PHY status gave no bandwidth, and with `rtw_mon_ampdu_reuse=1` the MPDUs matched
+to one), `unknown` the rest. At `rtw_mon_ampdu_reuse=0` `unknown` is mostly the later MPDUs of A-MPDUs: the hardware
+gives a PHY status to the first MPDU only, and the driver does not guess which A-MPDU a later one belongs to.
+`rtw_mon_ampdu_reuse=1` is the opt-in that groups them with their first MPDU and gives them its signal. `capture.engine` says
 which code served ([capture-engine.md](capture-engine.md)).
 
 What to expect in the data:

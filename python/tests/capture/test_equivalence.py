@@ -134,8 +134,9 @@ def through(change):
 
 
 def counts_one_more_cut(fd, ring, base, block_bytes, kind, limit, room):
-    frames, written, cut, malformed = _py.write_records(fd, ring, base, block_bytes, kind, limit, room)
-    return frames, written, cut + (1 if frames else 0), malformed
+    frames, written, cut, malformed, quiet, quiet_ampdu = _py.write_records(fd, ring, base, block_bytes, kind,
+                                                                           limit, room)
+    return frames, written, cut + (1 if frames else 0), malformed, quiet, quiet_ampdu
 
 
 def counts_in_a_list(*args):
@@ -336,10 +337,12 @@ class Inputs(unittest.TestCase):
         for _, case in _equiv.corpus(_equiv.ROUNDS):
             (answer, _), framed, (wrote, data) = _equiv.answers(None, case, sink)
             if isinstance(wrote[0], type):
-                count, size, cut, malformed = wrote[1]
+                count, size, cut, malformed, quiet, quiet_ampdu = wrote[1]
                 self.assertEqual(size, len(data))
                 for kind in ((case[6], 'frames', min(count, 2)), 'cut' if cut else 'none cut',
                              'malformed' if malformed else 'none malformed',
+                             'no signal, A-MPDU' if quiet_ampdu else 'no signal, none A-MPDU',
+                             'no signal, unknown' if quiet > quiet_ampdu else 'no signal, none unknown',
                              'the room ended it' if count < min(case[7], struct.unpack_from('=I', case[0], case[1] + 12)[0]) else 'all of it'):
                     files[kind] = files.get(kind, 0) + 1
             else:
@@ -360,6 +363,7 @@ class Inputs(unittest.TestCase):
         self.assertEqual(windows, {0, 1, 2, 3})
         for kind in [(k, 'frames', n) for k in (_py.PCAP, _py.PCAPNG) for n in (0, 1, 2)] + [
                 'cut', 'none cut', 'malformed', 'none malformed', 'the room ended it', 'all of it',
+                'no signal, A-MPDU', 'no signal, none A-MPDU', 'no signal, unknown', 'no signal, none unknown',
                 ('ValueError', None)] + [('RingCorrupt', reason) for reason in reasons]:
             self.assertGreaterEqual(files.get(kind, 0), 10, (kind, files))
         self.assertEqual(set(harvests) | set(frame_answers),

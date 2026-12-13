@@ -4,6 +4,7 @@
 from .. import radiotap
 from ..errors import CaptureError
 from ..radiotap import RadiotapError
+from ._py import NO_SIGNAL_AMPDU, no_signal
 
 __all__ = ['Block', 'Frame', 'PyFrame', 'CaptureReport', 'SampleResult', 'CaptureFile']
 
@@ -188,14 +189,24 @@ class CaptureReport(object):
                       frames the interface itself dropped while the capture ran (its backlog was full), which no
                       capture socket ever sees: the interface's rx_dropped counter at the close minus at the open,
                       not its count since boot. None when the counter could not be read or went back
+    no_signal         returned frames whose radiotap header names no signal field (no dBm antenna signal, no
+                      per-chain one), read from its presence words alone: {frames, ampdu, unknown}, ampdu +
+                      unknown == frames. ampdu: those that carry an A-MPDU status, a first MPDU whose PHY
+                      status gave no bandwidth and, with rtw_mon_ampdu_reuse=1, the MPDUs matched to one.
+                      unknown: the rest. At rtw_mon_ampdu_reuse=0 that is mostly the later MPDUs of A-MPDUs
+                      (the hardware gives a PHY status to the first only, and the driver does not guess which
+                      A-MPDU a later one belongs to; reuse=1 is the opt-in that groups them and gives them the
+                      first one's signal); the rest came without a PHY status or decoded no signal, which the
+                      header does not tell apart. Frames whose header is not all
+                      stored or cannot be followed are in none. None for a stream (it looks at no frame)
 
     Beyond the catalog's CaptureReport, on the object only: max_block_hold_ms (the longest the reader kept a
     block), blocks, blocks_timed_out, and netdev_rx_dropped (the 1.0.0 name of netdev_rx_dropped_delta).
     """
     __slots__ = ('ended', 'duration_ms', 'frames_returned', 'frames_unread', 'kernel_stored', 'kernel_dropped',
                  'ring_freezes', 'cut', 'malformed', 'accounting', 'filter', 'snaplen', 'ring', 'engine',
-                 'netdev_rx_dropped_delta', 'max_block_hold_ms', 'blocks', 'blocks_timed_out')
-    _CATALOG = __slots__[:15]
+                 'netdev_rx_dropped_delta', 'no_signal', 'max_block_hold_ms', 'blocks', 'blocks_timed_out')
+    _CATALOG = __slots__[:16]
 
     @property
     def netdev_rx_dropped(self):
@@ -203,9 +214,10 @@ class CaptureReport(object):
         return self.netdev_rx_dropped_delta
 
     @classmethod
-    def of(cls, ring, ended, duration_ms, cut, malformed, filter, snaplen, engine):
+    def of(cls, ring, ended, duration_ms, cut, malformed, filter, snaplen, engine, no_signal=None):
         """The report of a closed ring, with what was counted over its returned frames."""
         self = cls()
+        self.no_signal = no_signal
         self.ended = ended
         self.duration_ms = duration_ms
         self.frames_returned = ring.frames_returned
@@ -232,6 +244,23 @@ class CaptureReport(object):
 
     def __repr__(self):
         return 'CaptureReport(%r)' % (self.to_json(),)
+
+
+def no_signal_of(frames, ampdu):
+    """The report's no_signal for FRAMES frames without a signal field, AMPDU of them with an A-MPDU status."""
+    return {'frames': frames, 'ampdu': ampdu, 'unknown': frames - ampdu}
+
+
+def no_signal_count(frames):
+    """no_signal over a list of frames, by the same rule as a capture into a file (_py.no_signal())."""
+    quiet = quiet_ampdu = 0
+    for frame in frames:
+        how = no_signal(frame.data, 0, frame.cap_len, frame.len)
+        if how:
+            quiet += 1
+            if how == NO_SIGNAL_AMPDU:
+                quiet_ampdu += 1
+    return no_signal_of(quiet, quiet_ampdu)
 
 
 class SampleResult(object):

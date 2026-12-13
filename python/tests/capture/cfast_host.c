@@ -9,7 +9,7 @@
  *
  *   H <frames or -1> <reason> <crc32 of the table> | <sentence>
  *   W <frames or -1> <reason> <crc32 over every frame's values and stored bytes> | <sentence>
- *   R <frames> <bytes> <cut> <malformed> <crc32 of the records>     or  R -1 <reason> | <sentence>
+ *   R <frames> <bytes> <cut> <malformed> <no signal> <no signal, A-MPDU> <crc32 of the records>     or  R -1 <reason> | <sentence>
  *                                                                   or  R ! kind   or   R ! limit
  *
  * A line `A table-as-hex offset avail buffer-as-hex` is a radiotap header instead: its values are read where
@@ -173,8 +173,8 @@ static void records(int64_t base, int64_t block_bytes, int64_t kind, int64_t mos
 	if (laid != r.bytes)
 		printf("R the shares add up to %" PRIu64 ", the count says %" PRIu64 "\n", laid, r.bytes);
 	else
-		printf("R %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %08" PRIx32 "\n", r.frames, r.bytes, r.cut,
-		       r.malformed, crc);
+		printf("R %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %" PRIu64 " %08" PRIx32 "\n",
+		       r.frames, r.bytes, r.cut, r.malformed, r.no_signal, r.no_signal_ampdu, crc);
 }
 
 static uint8_t *unhex(const char *hex, size_t *n)

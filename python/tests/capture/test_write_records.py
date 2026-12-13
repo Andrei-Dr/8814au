@@ -68,7 +68,7 @@ class Writer(unittest.TestCase):
             os.lseek(self.fd, 0, os.SEEK_SET)
             want = expected(kind, FRAMES)
             self.assertEqual(_py.write_records(self.fd, self.block(), 0, BLOCK, kind, ALL, ALL),
-                             (4, len(want), 1, 0))
+                             (4, len(want), 1, 0, 4, 4))      # rtap(): presence 0x55555555, A-MPDU, no signal
             self.assertEqual(self.written(), want)
 
     def test_a_block_anywhere_in_the_ring_and_any_frame_offset(self):
@@ -109,11 +109,11 @@ class Writer(unittest.TestCase):
                   (b'\x01\x00\x12', 300, 1, 6),                 # 3 bytes stored: too few to judge
                   (b'', 300, 1, 7)]
         got = _py.write_records(self.fd, self.block(frames), 0, BLOCK, _py.PCAP, ALL, ALL)
-        self.assertEqual(got, (8, len(expected(_py.PCAP, frames)), 4, 3))
+        self.assertEqual(got, (8, len(expected(_py.PCAP, frames)), 4, 3, 2, 2))   # no signal: the two whole headers
         self.assertEqual(self.written(), expected(_py.PCAP, frames))
         os.ftruncate(self.fd, 0)
         os.lseek(self.fd, 0, os.SEEK_SET)
-        self.assertEqual(_py.write_records(self.fd, self.block(frames), 0, BLOCK, _py.PCAP, 3, ALL)[2:], (2, 0))
+        self.assertEqual(_py.write_records(self.fd, self.block(frames), 0, BLOCK, _py.PCAP, 3, ALL)[2:], (2, 0, 2, 2))
 
     def test_a_block_of_many_frames_takes_several_write_calls(self):
         frames = [(rtap(18) + struct.pack('<I', i), 22 + i % 7, 1765238400 + i // 1000, i) for i in range(3000)]
@@ -155,7 +155,7 @@ class Writer(unittest.TestCase):
                 self.assertEqual(self.written(), expected(kind, FRAMES))
 
     def test_an_empty_block_writes_nothing(self):
-        self.assertEqual(_py.write_records(self.fd, self.block([]), 0, BLOCK, _py.PCAP, ALL, ALL), (0, 0, 0, 0))
+        self.assertEqual(_py.write_records(self.fd, self.block([]), 0, BLOCK, _py.PCAP, ALL, ALL), (0, 0, 0, 0, 0, 0))
         self.assertEqual(self.written(), b'')
 
     def test_a_block_that_lies_is_refused_before_a_byte_is_written(self):

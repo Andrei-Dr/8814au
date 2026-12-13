@@ -4614,7 +4614,7 @@ Refused, nothing sent; the error envelope (abridged):
 ```json
 {
   "additionalProperties": false,
-  "description": "What the capture did (declared == delivered). kernel_stored = frames that passed the kernel filter and got a place in the ring, kernel_dropped = those that found it full (PACKET_STATISTICS, summed); accounting is exact when kernel_stored == frames_returned + frames_unread held at close, else inexact with the numbers as measured. ended: timeout ends a monitor.sample, duration and max_bytes end a monitor.capture, the rest either. snaplen: radiotap (cut behind the radiotap header), full, or the bytes stored per frame. netdev_rx_dropped_delta = frames the interface itself dropped while the capture ran (its backlog was full), which no capture socket sees: its rx_dropped counter at the end minus at the start, not a count since boot; null when the counter could not be read or went back.",
+  "description": "What the capture did (declared == delivered). kernel_stored = frames that passed the kernel filter and got a place in the ring, kernel_dropped = those that found it full (PACKET_STATISTICS, summed); accounting is exact when kernel_stored == frames_returned + frames_unread held at close, else inexact with the numbers as measured. ended: timeout ends a monitor.sample, duration and max_bytes end a monitor.capture, the rest either. snaplen: radiotap (cut behind the radiotap header), full, or the bytes stored per frame. netdev_rx_dropped_delta = frames the interface itself dropped while the capture ran (its backlog was full), which no capture socket sees: its rx_dropped counter at the end minus at the start, not a count since boot; null when the counter could not be read or went back. no_signal = returned frames whose radiotap header names no signal field (no dBm antenna signal, no per-chain one), read from its presence words alone, ampdu + unknown == frames: ampdu = those carrying an A-MPDU status (a first MPDU whose PHY status gave no bandwidth, and with rtw_mon_ampdu_reuse=1 the MPDUs matched to one), unknown = the rest. At rtw_mon_ampdu_reuse=0 unknown is mostly the later MPDUs of A-MPDUs: the hardware gives a PHY status to the first MPDU only, and the driver does not guess which A-MPDU a later one belongs to; rtw_mon_ampdu_reuse=1 is the opt-in that groups them with their first MPDU (transmitter, rate, scrambler seed) and gives them its signal. The rest of unknown came without a PHY status or decoded no signal; the header does not say which. Frames whose header is not all stored or cannot be followed are in none. Null in a stream's report, which looks at no frame.",
   "properties": {
     "accounting": {
       "enum": [
@@ -4676,6 +4676,32 @@ Refused, nothing sent; the error envelope (abridged):
         "null"
       ]
     },
+    "no_signal": {
+      "additionalProperties": false,
+      "properties": {
+        "ampdu": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "frames": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unknown": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "frames",
+        "ampdu",
+        "unknown"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "ring": {
       "additionalProperties": false,
       "properties": {
@@ -4730,7 +4756,8 @@ Refused, nothing sent; the error envelope (abridged):
     "snaplen",
     "ring",
     "engine",
-    "netdev_rx_dropped_delta"
+    "netdev_rx_dropped_delta",
+    "no_signal"
   ],
   "type": "object"
 }

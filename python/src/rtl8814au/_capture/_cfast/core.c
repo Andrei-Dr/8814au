@@ -251,6 +251,48 @@ static void store32(uint8_t *p, uint32_t v)
 	memcpy(p, &v, sizeof(v));
 }
 
+/* radiotap presence bits (include/net/ieee80211_radiotap.h) */
+#define RT_P_SIGNAL	(1u << 5)
+#define RT_P_AMPDU	(1u << 20)
+#define RT_P_RADIOTAP_NS	(1u << 29)
+#define RT_P_VENDOR_NS	(1u << 30)
+#define RT_P_EXT	(1u << 31)
+#define RT_P_WORDS	16
+
+int cap_no_signal(const uint8_t *data, uint32_t cap, uint32_t wire)
+{
+	uint32_t it_len, off, word, first = 0, base = 0;
+	int radiotap = 1, i;
+
+	if (cap < 8)
+		return CAP_NO_SIGNAL_NONE;
+	it_len = (uint32_t)data[2] | (uint32_t)data[3] << 8;
+	if (data[0] || it_len < 8 || it_len > wire || it_len > cap)
+		return CAP_NO_SIGNAL_NONE;
+	for (i = 0, off = 4; i < RT_P_WORDS; i++, off += 4) {
+		if (off + 4 > it_len)
+			return CAP_NO_SIGNAL_NONE;
+		word = (uint32_t)data[off] | (uint32_t)data[off + 1] << 8 | (uint32_t)data[off + 2] << 16 |
+		       (uint32_t)data[off + 3] << 24;
+		if (i == 0)
+			first = word;
+		if (radiotap && base == 0 && (word & RT_P_SIGNAL))
+			return CAP_NO_SIGNAL_NONE;
+		if (!(word & RT_P_EXT))
+			return (first & RT_P_AMPDU) ? CAP_NO_SIGNAL_AMPDU : CAP_NO_SIGNAL_UNKNOWN;
+		if (word & RT_P_RADIOTAP_NS) {
+			radiotap = 1;
+			base = 0;
+		} else if (word & RT_P_VENDOR_NS) {
+			radiotap = 0;
+			base = 0;
+		} else {
+			base += 32;
+		}
+	}
+	return CAP_NO_SIGNAL_NONE;
+}
+
 void cap_records_begin(struct cap_records *r, int kind, int64_t limit, int64_t room)
 {
 	memset(r, 0, sizeof(*r));
@@ -267,7 +309,7 @@ int cap_records_next(struct cap_walk *w, struct cap_records *r, struct cap_piece
 	uint64_t size, ts, total = 0;
 	size_t used = 0;
 	uint32_t pad, it_len;
-	int n = 0, got;
+	int n = 0, got, how;
 
 	while (!r->over) {
 		if (r->limit <= 0) {
@@ -335,6 +377,11 @@ int cap_records_next(struct cap_walk *w, struct cap_records *r, struct cap_piece
 			if (data[0] || it_len < 8 || it_len > f.wire)
 				r->malformed++;
 		}
+		how = cap_no_signal(data, f.cap, f.wire);
+		if (how != CAP_NO_SIGNAL_NONE)
+			r->no_signal++;
+		if (how == CAP_NO_SIGNAL_AMPDU)
+			r->no_signal_ampdu++;
 	}
 	*bytes = total;
 	return n;

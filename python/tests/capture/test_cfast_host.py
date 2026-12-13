@@ -97,7 +97,7 @@ def expected(case, sink):
         lines.append('W %d - %08x | ' % (len(frames), crc))
     try:
         counts = _py.write_records(sink.w, ring, base, block_bytes, kind, most, room)
-        lines.append('R %d %d %d %d %08x' % (counts + (zlib.crc32(sink.take()),)))
+        lines.append('R %d %d %d %d %d %d %08x' % (counts + (zlib.crc32(sink.take()),)))
     except _py.RingCorrupt as error:
         lines.append('R -1 %s | %s' % (error.reason, str(error).split('): ', 1)[1]))
     except ValueError as error:

@@ -127,6 +127,12 @@ hmutant "Python: write_records() sizes its table before the whole block is found
 	's/(\Qdef write_records(\E[\s\S]*?)\Q    _in_ring(ring, base, block_bytes)\E\n/$1/' \
 	test_the_whole_block_is_checked_before_anything_is_sized_by_its_count test_write_records
 
+hmutant "C: a signal in the radiotap namespace is not seen" $helper_src/core.c \
+	's/(#define RT_P_SIGNAL\t)\(1u << 5\)/$1(1u << 6)/' \
+	test_the_packages_inputs_in_their_rings_and_alone test_cfast_host
+hmutant "C: a continued namespace starts the field numbering again" $helper_src/core.c \
+	's/\Qbase += 32;\E/base = 0;/' \
+	test_the_packages_inputs_in_their_rings_and_alone test_cfast_host
 # ---- the binding: frames, their class, the collector ----
 hmutant "C: frames() makes a window one frame short" $helper_src/module.c \
 	's/\Qhi = bound(end, w.count);\E/hi = bound(end, w.count);\n\tif (hi > 0)\n\t\thi--;/' \

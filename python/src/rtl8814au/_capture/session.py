@@ -26,7 +26,7 @@ from operator import length_hint
 
 from . import _impl, _py, bpf
 from .backend import PacketBackend
-from .frame import CaptureFile, CaptureReport, SampleResult
+from .frame import CaptureFile, CaptureReport, SampleResult, no_signal_count, no_signal_of
 from .ring import Ring, ViewHeld
 from .. import pcap
 from ..errors import CaptureError
@@ -101,7 +101,7 @@ def _sample(backend, max_frames, timeout_ms, payload, clock):
     return SampleResult(frames, CaptureReport.of(ring, ended, ran_ms,
                                                  sum(1 for frame in frames if frame.cap_len < frame.len),
                                                  sum(1 for frame in frames if frame.rtap is None),
-                                                 None, store, engine), payload)
+                                                 None, store, engine, no_signal_count(frames)), payload)
 
 
 def capture(ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_frames=None, max_bytes=None,
@@ -167,9 +167,10 @@ def _capture(backend, path, format, snaplen, duration_ms, max_frames, max_bytes,
     made = []
     begun = False                               # the header is in the file: from here on the file is kept
     # What the file holds, replaced in one store when a block's records are in it: its size, its frames, how
-    # many of them are cut or malformed, and which block the last store was for and how many of its frames
-    # it took. A block whose write did not get that far is cut off the file again (_settle).
-    held = [(len(header), 0, 0, 0, 0, 0)]
+    # many of them are cut or malformed, which block the last store was for and how many of its frames it took,
+    # and how many name no signal field and how many of those carry an A-MPDU status. A block whose write did
+    # not get that far is cut off the file again (_settle).
+    held = [(len(header), 0, 0, 0, 0, 0, 0, 0)]
     try:
         try:
             ring = Ring(backend, program=program, clock=clock, **_CAPTURE_RING)
@@ -210,7 +211,7 @@ def _capture(backend, path, format, snaplen, duration_ms, max_frames, max_bytes,
         raise
     size, frames, cut, malformed = held[0][:4]
     report = CaptureReport.of(ring, ended, ran_ms, cut, malformed, None, 'full' if snaplen is None else snaplen,
-                              engine)
+                              engine, no_signal_of(*held[0][6:8]))
     return CaptureFile(path, format, frames, size, report)
 
 
@@ -520,14 +521,16 @@ def _fill(ring, fd, write, kind, max_frames, max_bytes, deadline, clock, path, h
                 return ring.ended                               # iface_down
             continue                                            # nothing came: look at the bounds again
         size, frames, cut, malformed = held[0][:4]
+        quiet, quiet_ampdu = held[0][6:8]
         limit = block.frames if max_frames is None else min(block.frames, max_frames - frames)
         room = _NO_LIMIT if max_bytes is None else max_bytes - size
         try:
-            n, nbytes, more_cut, more_malformed = write(fd, block._lease, block.base, ring.block_bytes, kind,
-                                                        limit, room)
+            n, nbytes, more_cut, more_malformed, more_quiet, more_quiet_ampdu = write(
+                fd, block._lease, block.base, ring.block_bytes, kind, limit, room)
         except OSError as error:
             raise _write_failed(error, path, frames, size) from None
-        held[0] = (size + nbytes, frames + n, cut + more_cut, malformed + more_malformed, block.seq, n)
+        held[0] = (size + nbytes, frames + n, cut + more_cut, malformed + more_malformed, block.seq, n,
+                   quiet + more_quiet, quiet_ampdu + more_quiet_ampdu)
         if n < block.frames:
             return 'max_frames' if n == limit else 'max_bytes'
         if max_frames is not None and frames + n >= max_frames:

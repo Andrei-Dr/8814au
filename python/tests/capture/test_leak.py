@@ -122,7 +122,8 @@ class Fake(unittest.TestCase):
                 fk.deliver(OFDM + BODY)
             fk.tick()
             leased = ring.next(10)
-            n, size, _, _ = _py.write_records(null, leased._lease, leased.base, ring.block_bytes, i % 2, 1 << 62, 1 << 62)
+            n, size = _py.write_records(null, leased._lease, leased.base, ring.block_bytes, i % 2, 1 << 62,
+                                        1 << 62)[:2]
             seen[0] += n
             seen[1] += size
             if i % 50 == 0:

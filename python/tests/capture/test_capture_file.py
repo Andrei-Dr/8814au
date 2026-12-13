@@ -145,6 +145,7 @@ class Capture(Base):
                                'capture': {
             'ended': 'max_frames', 'duration_ms': 0, 'frames_returned': 3, 'frames_unread': 0,
             'kernel_stored': 3, 'kernel_dropped': 0, 'ring_freezes': 0, 'cut': 0, 'malformed': 0, 'netdev_rx_dropped_delta': 0,
+            'no_signal': {'frames': 0, 'ampdu': 0, 'unknown': 0},
             'accounting': 'exact', 'filter': None, 'snaplen': 'full',
             'ring': {'block_bytes': 262144, 'blocks': 16, 'retire_ms': 100}, 'engine': _capture.engine_info()}})
 
