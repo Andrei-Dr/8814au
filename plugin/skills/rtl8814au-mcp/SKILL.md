@@ -51,3 +51,6 @@ One API layer (the op catalog), three surfaces:
 - `examples-monitor`
 - `examples-radio`
 - `limits`: not in v1
+
+`rtl8814au://skill/search?q=<intent>`: the resource form of `rtl8814au_find` — the same hits, for a client that
+reads resources instead of calling tools.
