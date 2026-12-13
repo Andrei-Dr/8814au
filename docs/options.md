@@ -40,7 +40,7 @@ the source has, with its default and one line on what it does, is in [`8814au.co
 | `rtw_vht_enable` | 1 | 802.11ac: 0 off, 1 on, 2 forced on (the setting `8814au.conf` gives for an 80 MHz AP on 5 GHz). |
 | `rtw_bw_mode` | 0x21 | Widest channel per band, 2.4 GHz in the low digit and 5 GHz in the high one: 0 is 20 MHz, 1 is 40 MHz, 2 is 80 MHz. |
 | `rtw_join_narrow` | 1 (on) | Joining a 40 or 80 MHz AP: 1 listens for the AP's first beacon 20 MHz wide on its primary channel, as a scan does, and tunes the full width when one is heard; 0 tunes the full width at once. A beacon is a 20 MHz frame, and a receiver tuned wider takes in more noise: at one placement near the edge of an AP's range the adapter decoded some of that AP's beacons tuned 20 MHz wide and none tuned 80 MHz wide. Whether more joins succeed there with it is not measured yet. |
-| `rtw_adaptivity_en` | 2 (auto) | EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default); can be changed at runtime: a write takes effect within one watchdog tick (2 s) while the interface is up, a value outside 0-2 is ignored. normal still defers on strong non-Wi-Fi energy: there is no setting that turns energy detection off. In a build with `CONFIG_POWER_SAVING = y` the 2 s tick does not run while an idle link is in power save, so a write takes effect when the link next leaves it. |
+| `rtw_adaptivity_en` | 2 (auto) | EDCCA mode: 0 normal (non-ETSI threshold that tracks the gain; still defers on strong non-Wi-Fi energy), 1 ETSI adaptivity, 2 auto (1 when the channel plan in force is ETSI, else 0; default); can be changed at runtime: a write takes effect within one watchdog tick (2 s) while the interface is up, a value outside 0-2 is ignored. normal still defers on strong non-Wi-Fi energy: no value of `rtw_adaptivity_en` turns energy detection off. A `rtw_phydm_hold` hold of `edcca=7f:7f` (below) holds the thresholds where energy no longer defers; preamble carrier sense defers either way. In a build with `CONFIG_POWER_SAVING = y` the 2 s tick does not run while an idle link is in power save, so a write takes effect when the link next leaves it. |
 | `rtw_phydm_hold` | none | Holds subsystems of the radio's 2 s tuning at a value you write, and reads the registers back: see [Holding the radio's tuning](#holding-the-radios-tuning). |
 | **Throughput and logging** | | |
 | `rtw_gro_flush_us` | 0 (off) | Lets GRO merge TCP segments across NAPI polls on a slow host (kernel 5.0 or later). See below. |
@@ -61,7 +61,7 @@ prints what the register holds.
 
 ```bash
 P=/sys/module/8814au/parameters/rtw_phydm_hold
-echo edcca=7f:7f | sudo tee $P        # hold the energy detection thresholds: the MAC does not defer on energy
+echo edcca=7f:7f | sudo tee $P        # hold the energy detection thresholds: energy no longer defers (preamble carrier sense still does)
 echo igi=30 | sudo tee $P             # hold the gain too; edcca stays held
 cat $P                                # edcca=7f:7f,igi=30   (read back from the registers)
 echo edcca=auto | sudo tee $P         # release edcca; igi stays held
@@ -76,7 +76,7 @@ bytes), the write fails with `EINVAL`, nothing new is held and no register is wr
 
 | Subsystem | Value | What is written | Paused by |
 |---|---|---|---|
-| `edcca` | `L2H:H2L`, two hex bytes, `00`-`ff` each | The energy detection thresholds, bytes 0 and 1 of BB `0x8a4`, through `phydm_set_edcca_val()` (`hal/phydm/phydm_adaptivity.c:440`). `7f:7f` is the driver's own "no link" value: the MAC does not defer on energy. | `ODM_BB_ADAPTIVITY` |
+| `edcca` | `L2H:H2L`, two hex bytes, `00`-`ff` each | The energy detection thresholds, bytes 0 and 1 of BB `0x8a4`, through `phydm_set_edcca_val()` (`hal/phydm/phydm_adaptivity.c:440`). `7f:7f` is the driver's own "no link" value: the MAC no longer defers on energy; preamble carrier sense still defers. | `ODM_BB_ADAPTIVITY` |
 | `igi` | one hex byte, `00`-`7f` | The initial gain of all four paths (BB `0xc50` and its siblings, 7 bits), through `phydm_write_dig_reg()` (`hal/phydm/phydm_dig.c:525`). The read prints path A. | `ODM_BB_DIG` |
 | `cckpd` | one hex byte, `00`-`ff` | The CCK packet detection threshold, BB `0xa0a`, through `phydm_write_cck_pd_type1()` (`hal/phydm/phydm_cck_pd.c:35`). | `ODM_BB_CCK_PD` |
 | `cfo` | one hex byte, `00`-`3f` | The crystal cap, MAC `0x2c` bits 26:15 (the 6-bit cap twice), through `phydm_set_crystal_cap_reg()` (`hal/phydm/phydm_cfotracking.c:207`). | `ODM_BB_CFO_TRACKING` |

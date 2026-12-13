@@ -7,7 +7,9 @@
  * reads as its mode and not as an on/off switch (the hook of
  * ODM_CMNINFO_ADAPTIVITY hands it the mode: hal/hal_dm.c).
  *
- * There is no setting that turns energy detection off. The normal mode
+ * No value of rtw_adaptivity_en turns energy detection off (a hold of
+ * rtw_phydm_hold, edcca=7f:7f, stops the deferral on energy; preamble
+ * carrier sense defers either way). The normal mode
  * writes an energy threshold that tracks the gain (phydm_edcca_thre_calc()
  * runs every 2 s in both modes, and the threshold of R_0x8a4 makes the radio
  * defer on strong non-Wi-Fi energy either way); the ETSI mode is ETSI

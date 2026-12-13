@@ -81,9 +81,10 @@ void rtw_odm_adaptivity_en_msg(void *sel, _adapter *adapter)
 	RTW_PRINT_SEL(sel, "RTW_ADAPTIVITY_EN_");
 
 	/* The setting, and for auto the mode the plan in force gives. No
-	 * setting turns energy detection off: normal keeps a threshold that
+	 * value turns energy detection off: normal keeps a threshold that
 	 * tracks the gain, and the radio still defers on strong non-Wi-Fi
-	 * energy. */
+	 * energy. Only a hold of rtw_phydm_hold (edcca=7f:7f) stops the
+	 * deferral on energy; preamble carrier sense defers either way. */
 	if (regsty->adaptivity_en == RTW_ADAPTIVITY_EN_NORMAL)
 		_RTW_PRINT_SEL(sel, "NORMAL (tracks the gain, still defers on strong non-Wi-Fi energy)\n");
 	else if (regsty->adaptivity_en == RTW_ADAPTIVITY_EN_ETSI)

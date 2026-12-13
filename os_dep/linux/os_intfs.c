@@ -771,7 +771,7 @@ static const struct kernel_param_ops rtw_phydm_hold_ops = {
 /* names the type and the default for the parameter's listings: a write and a read go through the ops alone */
 static char *rtw_phydm_hold = "none";
 module_param_cb(rtw_phydm_hold, &rtw_phydm_hold_ops, &rtw_phydm_hold, 0644);
-MODULE_PARM_DESC(rtw_phydm_hold, "Hold subsystems of the radio's 2 s tuning at a value: none (default), or NAME=VALUE,... with NAME=auto to release one. edcca=L2H:H2L (hex bytes; 7f:7f: no deferral on energy), igi=00-7f, cckpd=00-ff, cfo=00-3f, dtp=hold, ra=hold. A write changes only the subsystems it names and is refused whole (EINVAL) when any part is invalid; a read prints the values the registers hold");
+MODULE_PARM_DESC(rtw_phydm_hold, "Hold subsystems of the radio's 2 s tuning at a value: none (default), or NAME=VALUE,... with NAME=auto to release one. edcca=L2H:H2L (hex bytes; 7f:7f: energy no longer defers, preamble carrier sense still does), igi=00-7f, cckpd=00-ff, cfo=00-3f, dtp=hold, ra=hold. A write changes only the subsystems it names and is refused whole (EINVAL) when any part is invalid; a read prints the values the registers hold");
 
 uint rtw_adaptivity_mode = CONFIG_RTW_ADAPTIVITY_MODE;
 module_param(rtw_adaptivity_mode, uint, 0644);

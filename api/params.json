@@ -1640,7 +1640,7 @@
       "read_after_load": true,
       "pattern": "^(none|(edcca=([0-9a-fA-F]{2}:[0-9a-fA-F]{2}|auto)|igi=([0-7][0-9a-fA-F]|auto)|cckpd=([0-9a-fA-F]{2}|auto)|cfo=([0-3][0-9a-fA-F]|auto)|dtp=(hold|auto)|ra=(hold|auto))(,(edcca=([0-9a-fA-F]{2}:[0-9a-fA-F]{2}|auto)|igi=([0-7][0-9a-fA-F]|auto)|cckpd=([0-9a-fA-F]{2}|auto)|cfo=([0-3][0-9a-fA-F]|auto)|dtp=(hold|auto)|ra=(hold|auto)))*)$",
       "max_len": 128,
-      "doc": "Hold subsystems of the radio's 2 s tuning at a value: none, or NAME=VALUE,... with NAME=auto to release one; edcca=L2H:H2L (7f:7f: no deferral on energy), igi=00-7f, cckpd=00-ff, cfo=00-3f, dtp=hold, ra=hold; a read prints the values the registers hold (docs/options.md)"
+      "doc": "Hold subsystems of the radio's 2 s tuning at a value: none, or NAME=VALUE,... with NAME=auto to release one; edcca=L2H:H2L (7f:7f: energy no longer defers, preamble carrier sense still does), igi=00-7f, cckpd=00-ff, cfo=00-3f, dtp=hold, ra=hold; a read prints the values the registers hold (docs/options.md)"
     },
     {
       "name": "rtw_pll_ref_clk_sel",
