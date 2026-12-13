@@ -18,8 +18,26 @@ otherwise, with the numbers behind them, shortfalls included, in [docs/benchmark
 
 ## How it compares
 
+### On the Raspberry Pi 1, from the original driver to v1
+
 <!-- progression:begin -->
+
+```mermaid
+xychart-beta horizontal
+    title "Station download on the Raspberry Pi 1, original driver to v1"
+    x-axis ["original driver", "before the parser", "RX parser", "RX CPU series", "48K aggregation", "adaptive", "v1"]
+    y-axis "MB/s" 0 --> 30
+    bar [16.34, 19.69, 20.30, 22.19, 24.66, 24.78, 24.75]
+```
+
+HTTP download with a sha256 check; the Pi's CPU is the limit in every bar. The bars come from different sessions, so the chart is a progression, not one comparison. The first and last bars are single runs, each with its setup and date in the list below. The bars between are landed steps, each an A/B pair measured in its own session (mean of 3 interleaved rounds per build); the pairs do not join up: a step's After and the next step's Before are different runs, as the pair list shows. Earlier steps (the checksum offload, the larger RX batches) were measured in sessions that share no build with this chain, so they are not chained in. Each pair measured in one session, MB/s: 19.69 → 20.30 (RX parser, n=3); 20.05 → 22.19 (RX CPU series, n=3); 22.17 → 24.66 (48K aggregation, n=3); 24.71 → 24.78 (adaptive, n=3). Single bars, MB/s: original driver 16.34 (morrownr/8814au at 1840d7b as it ships, RX checksums left to the CPU, CPU 99.9% busy, 5 GHz channel 52, 80 MHz, measured 2026-12-04, n=1); v1 24.75 (v1 (5 GHz channel 52, 80 MHz) = 9ef1bb1, landed 2026-12-12, n=1).
+
 <!-- progression:end -->
+
+<!-- cmp:begin -->
+<!-- cmp:end -->
+
+### Four drivers in KVM guests over USB 3
 
 The same ALFA AWUS1900 with four drivers in KVM guests over USB 3, mean of 3 interleaved rounds, measured on
 2026-12-07 with this fork at `9cd3804` (pre-v1; the v1 module's own numbers are in
@@ -50,9 +68,6 @@ other kernel), rtw88 uploads more, and this fork and the base are level in throu
 the base's means higher. A difference smaller than the ranges is not a difference; the base's capture cell is open
 because the test tool's payload check failed on all of its frames, cause not established. The ranges and the rows
 left out here are in docs/comparison.md.
-
-<!-- cmp:begin -->
-<!-- cmp:end -->
 
 ## What this fork changes
 

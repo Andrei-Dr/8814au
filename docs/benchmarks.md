@@ -32,14 +32,14 @@ Measured on a Raspberry Pi 1 (kernel 6.1) with an ALFA AWUS1900: one core and US
 Each row compares a build with the change against the same tree without it, on the same rig in the same session, or one build with the change switched off and on where the Evidence says so; the cross-driver comparison is in [comparison.md](comparison.md). Every row here and in the full table below it is development history: each was measured on the build of the change it names before the v1 batch landed (each landing's date is in the note under the per-landing chart below); the v1 module's own numbers in this block are the USB 3 measurements at the top and the Current main table.
 
 ```mermaid
-xychart-beta
-    title "Station download, landed steps"
-    x-axis ["before the parser", "RX parser", "RX CPU series", "48K aggregation", "adaptive"]
+xychart-beta horizontal
+    title "Station download on the Raspberry Pi 1, original driver to v1"
+    x-axis ["original driver", "before the parser", "RX parser", "RX CPU series", "48K aggregation", "adaptive", "v1"]
     y-axis "MB/s" 0 --> 30
-    bar [19.69, 20.30, 22.19, 24.66, 24.78]
+    bar [16.34, 19.69, 20.30, 22.19, 24.66, 24.78, 24.75]
 ```
 
-HTTP download with a sha256 check, mean of 3 interleaved rounds per build. Earlier steps (the checksum offload, the larger RX batches) were measured in sessions that share no build with this chain, so they are not chained in. Each pair measured in one session, MB/s: 19.69 → 20.30 (RX parser, n=3); 20.05 → 22.19 (RX CPU series, n=3); 22.17 → 24.66 (48K aggregation, n=3); 24.71 → 24.78 (adaptive, n=3).
+HTTP download with a sha256 check; the Pi's CPU is the limit in every bar. The bars come from different sessions, so the chart is a progression, not one comparison. The first and last bars are single runs, each with its setup and date in the list below. The bars between are landed steps, each an A/B pair measured in its own session (mean of 3 interleaved rounds per build); the pairs do not join up: a step's After and the next step's Before are different runs, as the pair list shows. Earlier steps (the checksum offload, the larger RX batches) were measured in sessions that share no build with this chain, so they are not chained in. Each pair measured in one session, MB/s: 19.69 → 20.30 (RX parser, n=3); 20.05 → 22.19 (RX CPU series, n=3); 22.17 → 24.66 (48K aggregation, n=3); 24.71 → 24.78 (adaptive, n=3). Single bars, MB/s: original driver 16.34 (morrownr/8814au at 1840d7b as it ships, RX checksums left to the CPU, CPU 99.9% busy, 5 GHz channel 52, 80 MHz, measured 2026-12-04, n=1); v1 24.75 (v1 (5 GHz channel 52, 80 MHz) = 9ef1bb1, landed 2026-12-12, n=1).
 
 ```mermaid
 xychart-beta
