@@ -81,8 +81,9 @@ def test_the_dialog_token_of_an_action_frame():
 
 
 def test_an_action_no_ack_frame_carries_its_dialog_token():
-    # IEEE Std 802.11-2020 Table 9-1: subtype 1110 is Action No Ack
-    no_ack = mgmt(14, BROADCAST, TA, body=b'\x15\x00\x07')
+    # IEEE Std 802.11-2020 Table 9-1: subtype 1110 is Action No Ack. The rule is positional (the byte behind
+    # category and action); category 3 action 0 (ADDBA Request) carries its dialog token there.
+    no_ack = mgmt(14, BROADCAST, TA, body=b'\x03\x00\x07')
     assert _exchange.match({'dialog_token': 7}, no_ack) is True
     assert _exchange.match({'dialog_token': 8}, no_ack) is False
 
