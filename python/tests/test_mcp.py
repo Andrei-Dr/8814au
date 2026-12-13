@@ -462,6 +462,35 @@ def search_uri(q=None):
     return mcp.SEARCH_URI + ('' if q is None else '?q=' + q)
 
 
+def find_text(s, q):
+    """The text a tools/call of rtl8814au_find answers for Q (the envelope as the server writes it)."""
+    return s.handle(call(meta.FIND, {'q': q}))['result']['content'][0]['text']
+
+
+def test_reading_the_search_resource_answers_the_find_tool_byte_for_byte():
+    s, _ = server()
+    for q in ('scan', 'set the tx power', 'no such words at all'):
+        r = s.handle(req(1, 'resources/read', {'uri': search_uri(q)}))
+        (c,) = r['result']['contents']
+        assert c['uri'] == search_uri(q) and c['mimeType'] == 'application/json'
+        assert c['text'] == find_text(s, q)  # the same envelope, the same bytes, the same order of hits
+        assert c['_meta']['version'] == hashlib.sha256(c['text'].encode('utf-8')).hexdigest()[:16]
+    env = json.loads(s.handle(req(1, 'resources/read', {'uri': search_uri('scan')}))['result']['contents'][0]['text'])
+    assert env['ok'] is True and env['result']['ranking'] == 'lexical'
+    for hit in env['result']['hits']:
+        assert set(hit) == {'op', 'signature', 'safety', 'how'}
+        assert hit['how'] == meta.PASSAGE(M, hit['op'])  # the same passage the tool answers
+
+
+def test_every_op_is_findable_through_the_search_resource():
+    s, _ = server()
+    for op in [m['name'] for m in M.catalog['methods'] if m['name'] in ops.REGISTRY.ops]:
+        r = s.handle(req(1, 'resources/read', {'uri': search_uri(op)}))
+        hits = json.loads(r['result']['contents'][0]['text'])['result']['hits']
+        assert hits[0]['op'] == op
+        assert hits[0]['signature'] == M.methods[op]['x-signature']
+
+
 def test_the_search_template_is_listed():
     replies, _ = session([INIT, req(1, 'resources/templates/list')])
     templates = replies[1]['result']['resourceTemplates']
