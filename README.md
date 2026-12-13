@@ -71,21 +71,37 @@ Ranges, method and a bare-metal run against rtw88: [docs/comparison.md](docs/com
 | Monitor mode on a set channel | 3 of 3 | 0 of 3 (reports no channel after the set) | 3 of 3 | 3 of 3 |
 | Slowest of 10 reconnects, s | 4.5 | 10.8 | 4.6 | 9.6 |
 | Kernel warnings | none in 3 runs | 1 in each run, when the monitor channel is set | none in 3 runs | 2 in each run, at unload |
+| Injection, 100-byte frames at the default rate, frames/s seen by a second radio | 4,810 | 4,818 | 4,621 | 4,817 |
+| Guest CPU busy during the 20 s download, % of 4 vCPUs | 9.2 | 9.9 | 15.0 | 7.0 |
 | CPU per MB downloaded, core-ms | 5.0 | 5.3 | 9.2 | 3.8 |
 | CPU per MB uploaded, core-ms | 1.2 | 1.1 | 4.4 | 1.2 |
+| CPU busy while associated and idle, % of 4 vCPUs | 0.8 | 0.7 | 0.7 | 0.7 |
+| Loaded module size, KiB | 2936 | 2940 | 612 (five modules; the kernel's mac80211 not counted) | 2720 |
+| Ping idle, p50, ms | 2.9 | 2.6 | 3.2 | 2.6 |
 | Ping idle, p99, ms | 4.2 | 3.8 | 11.8 | 3.8 |
+| Ping beside a download, p50, ms | 28.2 | 25.8 | 27.7 | 31.5 |
+| Ping beside a download, p99, ms | 62.5 | 58.0 | 73.1 | 65.6 |
+| Ping loss beside a download, % | 0.2 | 0.0 | 0.0 | 0.0 |
 | Association, s | 4.6 | 4.5 | 4.6 | 4.0 |
 | Download, 20 s, MB/s | 67.3 | 68.5 | 63.1 | 66.8 |
 | Download with a sha256 check (150 MB file), MB/s | 62.1 | 66.0 | 52.5 | 63.4 |
 | Upload, 20 s, MB/s received by the server | 66.4 | 66.7 | 71.8 | 44.7 |
 
-On every injection, monitor and stability row this fork leads or is level with the best of the other three, and
-none of them does that. Where it does not lead in this table: the base and aircrack-ng have lower idle p99 pings
-(3.8 against 4.2 ms), aircrack-ng associates faster (4.0 against 4.6 s) and uses less CPU per MB downloaded (on its
-other kernel), rtw88 uploads more, and this fork and the base are level in throughput within the rounds' ranges, with
-the base's means higher. A difference smaller than the ranges is not a difference; the base's capture cell is open
+On every injection, monitor and stability row this fork leads, or is level with the best of the other three
+within the rounds' ranges (rtw88's delivered means are higher: 99.5 and 99.7 against 99.3 and 99.0%; aircrack-ng's
+capture mean is higher: 46,059 against 45,974 frames), and none of them does that. Where it does not lead in this
+table: the base and aircrack-ng have lower idle pings (p50 2.6 against 2.9 ms, p99 3.8 against 4.2 ms); beside a
+download the base has the lowest pings (p50 25.8 against 28.2 ms, p99 58.0 against 62.5 ms) and this fork is the
+only one that lost pings (0.2%, 0.0-0.5 over the rounds); aircrack-ng associates faster (4.0 against 4.6 s; the
+base 4.5), uses less CPU during the download (7.0 against 9.2%) and per MB downloaded (on its other kernel), and
+downloads more with the sha256 check (63.4 against 62.1 MB/s); the base and aircrack-ng inject at the default rate
+a few frames/s faster (4,818 and 4,817 against 4,810); the base uses less CPU per MB uploaded (1.1 against 1.2) and
+the other three less CPU while idle (0.7 against 0.8%); rtw88 and aircrack-ng load smaller modules (612 KiB for
+rtw88's five, the kernel's mac80211 not counted, and 2720 against 2936 KiB); rtw88 uploads more; and this fork and
+the base are level in throughput within the rounds' ranges, with the base's means higher. A difference smaller than the ranges is not a difference; the base's capture cell is open
 because the test tool's payload check failed on all of its frames, cause not established. The ranges and the rows
-left out here are in docs/comparison.md.
+left out here (the frame rate and delivery with 24 Mbit/s requested, reconnect counts) are in
+docs/comparison.md.
 
 ## What this fork changes
 
