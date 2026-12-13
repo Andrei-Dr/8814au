@@ -53,7 +53,9 @@ class Trap(object):
     def _tick(self, frame, what):
         if self.count == self.n:
             self.count += 1
-            self.fired = '%s:%d %s' % (frame.f_code.co_name, frame.f_lineno, what)
+            # 3.11 gives an instruction with no line of its own (the jump back of a loop whose body ends in an
+            # if) the line None
+            self.fired = '%s:%s %s' % (frame.f_code.co_name, frame.f_lineno, what)
             raise KeyboardInterrupt(self.fired)         # raising also switches the tracing off
         self.count += 1
 
