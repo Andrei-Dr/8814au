@@ -6,15 +6,120 @@
 
 Fork of [morrownr/8814au](https://github.com/morrownr/8814au) that works through the whole driver for correctness,
 stability and performance: monitor mode and packet injection, the receive and transmit paths in station and access
-point modes, counters and status reporting, and builds across kernels and distributions. The changes below are tested
-on real hardware (kernel 6.1 on a Raspberry Pi 1 with an ALFA AWUS1900) unless marked otherwise; see [Known limitations](docs/limitations.md)
-for which kernels the build is verified on.
+point modes, counters and status reporting, and builds across kernels and distributions. Side by side with its base,
+rtw88 and aircrack-ng's rtl8812au (below), it is the only one of the four that gets at least 99% of the frames it
+accepts for injection on the air, sends them at the rate the radiotap header asks for, and does it at about 1% of the
+CPU. The changes are tested on real hardware (kernel 6.1 on a Raspberry Pi 1 with an ALFA AWUS1900) unless marked
+otherwise, with the numbers behind them, shortfalls included, below; [Known limitations](docs/limitations.md) says
+which kernels the build is verified on.
 
-## At a glance
+## How it compares
+
+The same ALFA AWUS1900 with four drivers in KVM guests over USB 3, mean of 3 interleaved rounds, measured on
+2026-12-07 with this fork at `9cd3804` (pre-v1; the v1 module's own numbers are in
+[The numbers behind it](#the-numbers-behind-it)). aircrack-ng v5.6.4.2 does not build on 6.18, so it ran on 6.14.11
+and the other three on 6.18.67. Ranges, method and a bare-metal run against rtw88: [docs/comparison.md](docs/comparison.md).
+
+| Metric | This fork | morrownr/8814au (its base) | rtw88 | aircrack-ng rtl8812au (6.14.11) |
+|:---|:---|:---|:---|:---|
+| CPU busy while injecting 100-byte frames, % of 4 vCPUs | 0.9 | 28.7 | 8.2 | 27.9 |
+| Injected frames seen on the air, % of those the driver accepted (100 / 1500 bytes) | 99.3 / 99.0 | 73.3 / 20.0 | 99.5 / 99.7 | 97.9 / 19.8 |
+| Frames sent at the 24 Mbit/s requested in the radiotap header, % | 100 in 3 runs | 0 (all at 6 Mbit/s) | 0 (all at 6 Mbit/s) | 100 in 3 runs |
+| Monitor capture of a 10 s flood of 100-byte frames, frames received intact | 45,974 | not determined | 0 (no frames received) | 46,059 |
+| Monitor mode on a set channel | 3 of 3 | 0 of 3 (reports no channel after the set) | 3 of 3 | 3 of 3 |
+| Slowest of 10 reconnects, s | 4.5 | 10.8 | 4.6 | 9.6 |
+| Kernel warnings | none in 3 runs | 1 in each run, when the monitor channel is set | none in 3 runs | 2 in each run, at unload |
+| CPU per MB downloaded, core-ms | 5.0 | 5.3 | 9.2 | 3.8 |
+| CPU per MB uploaded, core-ms | 1.2 | 1.1 | 4.4 | 1.2 |
+| Ping idle, p99, ms | 4.2 | 3.8 | 11.8 | 3.8 |
+| Association, s | 4.6 | 4.5 | 4.6 | 4.0 |
+| Download, 20 s, MB/s | 67.3 | 68.5 | 63.1 | 66.8 |
+| Download with a sha256 check (150 MB file), MB/s | 62.1 | 66.0 | 52.5 | 63.4 |
+| Upload, 20 s, MB/s received by the server | 66.4 | 66.7 | 71.8 | 44.7 |
+
+On every injection, monitor and stability row this fork leads or is level with the best of the other three, and
+none of them does that. Where it does not lead in this table: the base and aircrack-ng have lower idle p99 pings
+(3.8 against 4.2 ms), aircrack-ng associates faster (4.0 against 4.6 s) and uses less CPU per MB downloaded (on its
+other kernel), rtw88 uploads more, and this fork and the base are level in throughput within the rounds' ranges, with
+the base's means higher. A difference smaller than the ranges is not a difference; the base's capture cell is open
+because the test tool's payload check failed on all of its frames, cause not established. The ranges and the rows
+left out here are in docs/comparison.md.
+
+<!-- cmp:begin -->
+<!-- cmp:end -->
+
+## What this fork changes
+
+- Monitor mode and injection, the receive and transmit paths, station and access point behavior.
+- Scan reporting: every result carries the age the adapter heard that network at.
+- Counters and status: `ethtool -i` names the firmware version the chip runs.
+- The radio's adaptivity: the EDCCA modes, switchable at runtime, and `rtw_phydm_hold` holding a subsystem of
+  phydm's 2 s tuning.
+- Builds across kernels: phydm's logic-analyzer capture is compiled out of the default build, and `lamode` says so.
+
+Each change with its commit and its test: [docs/changes.md](docs/changes.md). What it does not do yet:
+[docs/limitations.md](docs/limitations.md).
+
+---
+
+## Python SDK and MCP
+
+`python/` holds `rtl8814au`, a Python client for this driver: one call per operation, JSON in and out, no `iw`,
+`ethtool` or other program behind it. It reads and sets what scripts used to get from `iw` and `ethtool -S`
+(adapters, interfaces, types, channels, monitor flags, counters, module parameters) and says what the loaded
+build supports before anything is sent. It scans and reports the age each network was heard at (`scan.run`,
+`scan.results`), lists the stations an interface knows (`station.list`), and sets power save and the MAC address
+(`iface.set_power_save`, `iface.set_mac`). On a monitor interface it injects frames that ride the kernel's TX
+ring past the queue discipline (`monitor.inject`), captures to a pcap or pcapng file (`monitor.capture`), and
+sends frames and collects the answers that match them in one timed window (`monitor.exchange`). It joins and
+leaves a network through wpa_supplicant (`sta.connect`, `sta.disconnect`, the passphrase never shown), reads
+the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME,
+interface, link and regulatory events with the value each one changed (`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server
+offers that prime and a handoff as prompts, and `skill --install DIR` and `plugin/` install the skill — into a
+skills directory for a host without MCP, and as the plugin layout (the server and both skill entries) for an
+agent host. It needs Python 3.11 or newer and pyroute2.
+
+One API layer (the op catalog), three surfaces:
+
+| Surface | Run |
+|:-|:-|
+| Python library | `import rtl8814au` |
+| CLI | `python -m rtl8814au <op>` |
+| MCP server | `python -m rtl8814au mcp`, local or over ssh: external control |
+
+```sh
+pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin a release
+python -m rtl8814au driver.identity
+python -m rtl8814au iface.info --args '{"ifname": "wlan1"}'
+```
+
+From Python, the same op is a method of an object (one typed method per op, generated from the catalog; a
+refusal raises the exception class of its error code):
+
+```python
+import rtl8814au
+
+print(rtl8814au.Interface("wlan1").info())
+```
+
+- [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md): the contract for scripts and LLM agents, a short entry
+  point and one reference per topic: [install](skills/rtl8814au/references/install.md),
+  [discovery](skills/rtl8814au/references/discovery.md), [error codes](skills/rtl8814au/references/error-codes.md),
+  [safety classes](skills/rtl8814au/references/safety.md), [who owns the radio](skills/rtl8814au/references/ownership.md),
+  [privileges](skills/rtl8814au/references/privileges.md), [monitor flags](skills/rtl8814au/references/monitor-flags.md),
+  [capturing frames](skills/rtl8814au/references/capturing-frames.md), [tool export for LLM harnesses](skills/rtl8814au/references/llm-harness.md),
+  [the MCP server](skills/rtl8814au/references/mcp.md) and [the rest](skills/rtl8814au/references/index.md). [AGENTS.md](AGENTS.md) is its entry for coding agents.
+- [skills/rtl8814au-mcp/SKILL.md](skills/rtl8814au-mcp/SKILL.md): the entry for an agent that controls the adapter through
+  the MCP server's tools; it links the same shared references.
+- [docs/API.md](docs/API.md): every operation, generated from the catalog `api/openrpc.json`.
+
+---
+
+## The numbers behind it
 
 <!-- glance:begin -->
 
-Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured outside these tables: in the four-driver comparison under Compared with other drivers (non-debug 6.18 and 6.14 guests), and on the v1 module (159f0bbf, 2026-12-12) in a KVM guest on an x86_64 host: non-debug Linux 7.3, 4 vCPUs, the adapter enumerated at USB 3 (5 Gbit/s) on the host and passed through to the guest, the same downstairs 5 GHz AP as the earlier run (channel 52, 1300 Mbit/s link), downloaded 76.9 to 80.9 MB/s and uploaded 519 to 584 Mbit/s in three 20 s rounds each; what limited those numbers was not measured. The numbers published here before (at b5fca7c, 40.6 to 41.2 MB/s down and 151 to 180 Mbit/s up) were measured in a KASAN debug guest and are retired by this run.
+Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured outside these tables: in the four-driver comparison under How it compares (non-debug 6.18 and 6.14 guests), and on the v1 module (159f0bbf, 2026-12-12) in a KVM guest on an x86_64 host: non-debug Linux 7.3, 4 vCPUs, the adapter enumerated at USB 3 (5 Gbit/s) on the host and passed through to the guest, the same 5 GHz AP as the earlier run (channel 52, 1300 Mbit/s link), downloaded 76.9 to 80.9 MB/s and uploaded 519 to 584 Mbit/s in three 20 s rounds each; what limited those numbers was not measured. The numbers published here before (at b5fca7c, 40.6 to 41.2 MB/s down and 151 to 180 Mbit/s up) were measured in a KASAN debug guest and are retired by this run.
 
 **Current main (9ef1bb1, 2026-12-12)**
 
@@ -45,7 +150,7 @@ One bar per landing on main, oldest first: the landed tip's own HTTP download wi
 | Monitor capture | RX aggregation up to 48K (as above), tcpdump under a downlink flood | 98.4% CPU; 11,955-20,308 drops | 90.9% CPU; 333-3,725 drops | -7.5 points CPU; 11.5x fewer drops | 3 interleaved rounds, 20 s tcpdump capture under a downlink flood; frames/s are set by the flood |
 | Idle latency | RX aggregation switched off while the link is idle, back on with traffic | 4.46 ms min; 6.30 ms avg; 24.71 MB/s download | 1.83 ms min; 3.88 ms avg; 24.78 MB/s download | -2.6 ms min; -2.4 ms avg; +0.3% download | 3 interleaved rounds, 40 pings after 10 s of quiet; the Before is the 48K build; measured before its review fixes |
 
-Each row compares a build with the change against the same tree without it, on the same rig in the same session, or one build with the change switched off and on where the Evidence says so; the cross-driver comparison is under Compared with other drivers. Every row here and in the full table below it is development history: each was measured on the build of the change it names before the v1 batch landed (each landing's date is in the list above); the v1 module's own numbers in this block are the USB 3 measurements at the top and the Current main table.
+Each row compares a build with the change against the same tree without it, on the same rig in the same session, or one build with the change switched off and on where the Evidence says so; the cross-driver comparison is under How it compares. Every row here and in the full table below it is development history: each was measured on the build of the change it names before the v1 batch landed (each landing's date is in the note under the per-landing chart below); the v1 module's own numbers in this block are the USB 3 measurements at the top and the Current main table.
 
 ```mermaid
 xychart-beta
@@ -127,24 +232,6 @@ Every measured change on the main branch that the test log compares within one s
 
 The v1 bar was measured with the Raspberry Pi on a different AP and channel (5 GHz channel 52, 80 MHz, -58 dBm) than the earlier bars (5 GHz channel 44, 80 MHz, -43 dBm), so the step down is the setup, not the driver: on the channel 52 setup an earlier build of v1 measured 24.08 MB/s (2026-12-04) and v1 23.92 MB/s (a787ca4, 2026-12-10). All bars will be re-measured in one session on one setup.
 
-<!-- cmp:begin -->
-<!-- cmp:end -->
-
-## Compared with other drivers
-
-The same ALFA AWUS1900 with this driver, the morrownr/8814au commit it branched from, rtw88 and aircrack-ng's
-rtl8812au, in a KVM guest over USB 3 and on bare metal: [docs/comparison.md](docs/comparison.md).
-
-## What this fork changes
-
-Monitor mode and injection, the receive and transmit paths, station and access point behavior, scan reporting
-(every result carries the age the adapter heard that network at), counters and status (`ethtool -i` now names
-the firmware version the chip runs), the radio's adaptivity (the EDCCA modes, switchable at runtime, and
-`rtw_phydm_hold` holding a subsystem of phydm's 2 s tuning), and builds across kernels (phydm's
-logic-analyzer capture is compiled out of the default build and `lamode` says so): each change with its commit
-and its test, in [docs/changes.md](docs/changes.md). What it does not do yet:
-[docs/limitations.md](docs/limitations.md).
-
 ---
 
 ## Supported Features
@@ -188,59 +275,6 @@ and its test, in [docs/changes.md](docs/changes.md). What it does not do yet:
 See `supported-device-IDs` for full list.
 
 </details>
-
----
-
-## Python SDK
-
-`python/` holds `rtl8814au`, a Python client for this driver: one call per operation, JSON in and out, no `iw`,
-`ethtool` or other program behind it. It reads and sets what scripts used to get from `iw` and `ethtool -S`
-(adapters, interfaces, types, channels, monitor flags, counters, module parameters) and says what the loaded
-build supports before anything is sent. It scans and reports the age each network was heard at (`scan.run`,
-`scan.results`), lists the stations an interface knows (`station.list`), and sets power save and the MAC address
-(`iface.set_power_save`, `iface.set_mac`). On a monitor interface it injects frames that ride the kernel's TX
-ring past the queue discipline (`monitor.inject`), captures to a pcap or pcapng file (`monitor.capture`), and
-sends frames and collects the answers that match them in one timed window (`monitor.exchange`). It joins and
-leaves a network through wpa_supplicant (`sta.connect`, `sta.disconnect`, the passphrase never shown), reads
-the state wpa_supplicant and hostapd keep (`sta.status`, `ap.status`), and streams one adapter's MLME,
-interface, link and regulatory events with the value each one changed (`events.watch`). For an LLM session: `prime` prints the discovery block in one plain-text call, the MCP server
-offers that prime and a handoff as prompts, and `skill --install DIR` and `plugin/` install the skill — into a
-skills directory for a host without MCP, and as the plugin layout (the server and both skill entries) for an
-agent host. It needs Python 3.11 or newer and pyroute2.
-
-One API layer (the op catalog), three surfaces:
-
-| Surface | Run |
-|:-|:-|
-| Python library | `import rtl8814au` |
-| CLI | `python -m rtl8814au <op>` |
-| MCP server | `python -m rtl8814au mcp`, local or over ssh: external control |
-
-```sh
-pip install "git+https://github.com/Andrei-Dr/8814au.git"   # or @v<version> to pin a release
-python -m rtl8814au driver.identity
-python -m rtl8814au iface.info --args '{"ifname": "wlan1"}'
-```
-
-From Python, the same op is a method of an object (one typed method per op, generated from the catalog; a
-refusal raises the exception class of its error code):
-
-```python
-import rtl8814au
-
-print(rtl8814au.Interface("wlan1").info())
-```
-
-- [skills/rtl8814au/SKILL.md](skills/rtl8814au/SKILL.md): the contract for scripts and LLM agents, a short entry
-  point and one reference per topic: [install](skills/rtl8814au/references/install.md),
-  [discovery](skills/rtl8814au/references/discovery.md), [error codes](skills/rtl8814au/references/error-codes.md),
-  [safety classes](skills/rtl8814au/references/safety.md), [who owns the radio](skills/rtl8814au/references/ownership.md),
-  [privileges](skills/rtl8814au/references/privileges.md), [monitor flags](skills/rtl8814au/references/monitor-flags.md),
-  [capturing frames](skills/rtl8814au/references/capturing-frames.md), [tool export for LLM harnesses](skills/rtl8814au/references/llm-harness.md),
-  [the MCP server](skills/rtl8814au/references/mcp.md) and [the rest](skills/rtl8814au/references/index.md). [AGENTS.md](AGENTS.md) is its entry for coding agents.
-- [skills/rtl8814au-mcp/SKILL.md](skills/rtl8814au-mcp/SKILL.md): the entry for an agent that controls the adapter through
-  the MCP server's tools; it links the same shared references.
-- [docs/API.md](docs/API.md): every operation, generated from the catalog `api/openrpc.json`.
 
 ---
 
