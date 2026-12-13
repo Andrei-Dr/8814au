@@ -13,7 +13,23 @@ CPU. The changes are tested on real hardware (kernel 6.1 on a Raspberry Pi 1 wit
 otherwise, with the numbers behind them, shortfalls included, in [docs/benchmarks.md](docs/benchmarks.md);
 [Known limitations](docs/limitations.md) says which kernels the build is verified on.
 
+## What changed, measured
+
 <!-- highlights:begin -->
+
+Each line is one change measured on the Raspberry Pi 1 in one session: against the same tree without it, or, for the stalls, one test build with its fixes switched off and on. n is runs per build (for the stalls, forced calibrations per arm); all were pre-v1 builds.
+
+- **Upload stalls during the thermal calibration**: 5 of 5 stalled → 0 of 5 stalled (-5 stalled), n=5.
+- **TCP upload, 128 KB writes**: 5,355 frames/s → 8,999 frames/s (1.68x frames/s); 129.3k cycles/frame → 63.0k cycles/frame (0.49x cycles/frame), n=3; 1448-byte writes show no change beyond noise.
+- **Injection, frames sharing a USB transfer**: 88.7k cycles/frame → 50.2k cycles/frame (-43.4% cycles/frame); 56.2% CPU → 32.3% CPU (-23.9 points CPU), n=3; at 100% CPU no change; measured before its review fixes.
+- **Injection, the stopped queue woken early**: 120.6k cycles/frame → 88.6k cycles/frame (-26.5% cycles/frame); 77.5% CPU → 57.1% CPU (-20.4 points CPU), n=3.
+- **Station download, the RX CPU series**: 20.05 MB/s → 22.19 MB/s (+10.7%), n=3.
+- **Station download, 48K RX aggregation**: 22.17 MB/s → 24.66 MB/s (+11.2% MB/s); 3.33 ms idle ping (min) → 4.24 ms idle ping (min) (+0.9 ms idle ping (min)), n=3.
+- **Monitor capture under a downlink flood**: mean 17,025 drops → mean 1,484 drops (11.5x fewer drops), n=3.
+- **Idle ping, RX aggregation off while idle**: 4.46 ms min → 1.83 ms min (-2.6 ms min), n=3; the Before is the 48K build; measured before its review fixes.
+
+Each with its evidence, and every other measured change, including the ones that cost something: [docs/benchmarks.md](docs/benchmarks.md#measured-changes).
+
 <!-- highlights:end -->
 
 ## How it compares
