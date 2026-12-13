@@ -387,7 +387,7 @@ def test_an_unknown_resource_names_the_known_ones():
     assert e['code'] == -32002 and e['data']['uri'] == bad
     assert 'rtl8814au://skill/references/index' in e['message']
     assert replies[2]['error']['code'] == -32602
-    assert replies[3]['result'] == {'resourceTemplates': mcp.SOURCE.default().templates()}
+    assert replies[3]['result'] == {'resourceTemplates': mcp.SOURCE.default().templates() + [mcp.SEARCH_TEMPLATE]}
 
 
 def skill_tree(tmp_path):
@@ -454,6 +454,24 @@ def test_the_server_serves_whichever_source_it_is_given(tmp_path):
     r = s.handle(INIT)
     assert r['result']['instructions'].startswith('# The skill\n\nThis server: the core profile;')
     assert s.handle(req(1, 'resources/list'))['result']['resources'][0]['uri'] == 'rtl8814au://skill'
+
+
+# the search resource: the resource form of rtl8814au_find
+
+def search_uri(q=None):
+    return mcp.SEARCH_URI + ('' if q is None else '?q=' + q)
+
+
+def test_the_search_template_is_listed():
+    replies, _ = session([INIT, req(1, 'resources/templates/list')])
+    templates = replies[1]['result']['resourceTemplates']
+    assert templates[-1] == mcp.SEARCH_TEMPLATE
+    assert templates[:-1] == mcp.SOURCE.default().templates()
+    assert mcp.SEARCH_TEMPLATE['uriTemplate'] == 'rtl8814au://skill/search{?q}'
+    assert mcp.SEARCH_TEMPLATE['description']
+    for word in ('q', 'rtl8814au_find'):
+        assert word in mcp.SEARCH_TEMPLATE['description']
+    assert mcp.SEARCH_TEMPLATE['mimeType'] == 'application/json'
 
 
 # the command line and the process
