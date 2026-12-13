@@ -59,9 +59,10 @@ HTTP download with a sha256 check; the Pi's CPU is the limit in every bar. The b
 The same ALFA AWUS1900 with four drivers in KVM guests over USB 3, mean of 3 interleaved rounds, measured on
 2026-12-07 with this fork at `9cd3804` (pre-v1; the v1 module's own numbers are in
 [docs/benchmarks.md](docs/benchmarks.md)). aircrack-ng v5.6.4.2 does not build on 6.18, so it ran on 6.14.11
-and the other three on 6.18.67. Ranges, method and a bare-metal run against rtw88: [docs/comparison.md](docs/comparison.md).
+and the other three on 6.18.67. rtw88 is lwfinger/rtw88, the out-of-tree mac80211 driver, at `f1dd7c3a5b87`.
+Ranges, method and a bare-metal run against rtw88: [docs/comparison.md](docs/comparison.md).
 
-| Metric | This fork | morrownr/8814au (its base) | rtw88 | aircrack-ng rtl8812au (6.14.11) |
+| Metric | This fork | morrownr/8814au (its base) | rtw88 (lwfinger, out-of-tree) | aircrack-ng rtl8812au (6.14.11) |
 |:---|:---|:---|:---|:---|
 | CPU busy while injecting 100-byte frames, % of 4 vCPUs | 0.9 | 28.7 | 8.2 | 27.9 |
 | Injected frames seen on the air, % of those the driver accepted (100 / 1500 bytes) | 99.3 / 99.0 | 73.3 / 20.0 | 99.5 / 99.7 | 97.9 / 19.8 |
