@@ -571,7 +571,7 @@ Its `result`:
   "catalog": "1.2",
   "major": 1,
   "minor": 1,
-  "package": "1.0.1",
+  "package": "1.0.2",
   "rtw_api": "1.1+cd90d8da454f"
 }
 ```
