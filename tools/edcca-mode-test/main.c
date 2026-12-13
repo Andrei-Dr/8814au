@@ -267,6 +267,12 @@ static void user_take_table(void)
 	}
 	CHECK(RTW_EDCCA_MODE_INVALID > RTW_EDCCA_MODE_AUTO);
 	CHECK(rtw_edcca_mode_eff(RTW_EDCCA_MODE_INVALID, REGD_ETSI) == 0);
+	/* loadparam() takes the parameter against the setting the module kept;
+	 * with none kept yet (the first adapter) that is the load itself */
+	for (live = 0; live <= 600; live++)
+		CHECK(rtw_edcca_user_take(RTW_EDCCA_MODE_INVALID, live) == rtw_edcca_user_load(live));
+	for (i = 0; i < sizeof(outside) / sizeof(outside[0]); i++)
+		CHECK(rtw_edcca_user_take(RTW_EDCCA_MODE_INVALID, outside[i]) == rtw_edcca_user_load(outside[i]));
 }
 
 /* One adapter as the tick sees it: the setting kept, the mode in force, and

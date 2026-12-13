@@ -100,6 +100,10 @@ in os_dep/linux/os_intfs.c loadparam
 call registry_par->adaptivity_en = rtw_edcca_user_take\(READ_ONCE\(rtw_edcca_user_kept\), READ_ONCE\(rtw_adaptivity_en\)\);
 never \(u8\) ?rtw_adaptivity_en
 
+rule a load records a valid setting for the adapters that load later, so one that never ticked still passes it on
+in os_dep/linux/os_intfs.c loadparam
+call WRITE_ONCE\(rtw_edcca_user_kept, registry_par->adaptivity_en\); inside if \(rtw_edcca_user_valid\(registry_par->adaptivity_en\)\)
+
 rule the sync records each valid setting it takes for the adapters that load later
 in hal/hal_dm.c rtw_edcca_mode_sync
 call WRITE_ONCE\(rtw_edcca_user_kept, \(u8\)live\); inside if \(rtw_edcca_user_valid\(live\)\)
