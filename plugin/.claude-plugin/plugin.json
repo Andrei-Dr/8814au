@@ -1,7 +1,7 @@
 {
   "$schema": "https://anthropic.com/claude-code/plugin.schema.json",
   "name": "rtl8814au",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "The rtl8814au SDK's MCP server and its skill, for driving the Wi-Fi driver from an agent host.",
   "author": {
     "name": "Andrei-Dr"
