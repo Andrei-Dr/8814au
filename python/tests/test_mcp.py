@@ -491,6 +491,14 @@ def test_every_op_is_findable_through_the_search_resource():
         assert hits[0]['signature'] == M.methods[op]['x-signature']
 
 
+def test_the_skill_docs_name_the_search_template():
+    for path in (os.path.join(MCP_ENTRY, 'SKILL.md'), os.path.join(SKILL, 'references', 'mcp.md'),
+                 os.path.join(ROOT, 'plugin', 'skills', 'rtl8814au-mcp', 'SKILL.md'),
+                 os.path.join(ROOT, 'plugin', 'skills', 'rtl8814au', 'references', 'mcp.md')):
+        with open(path, encoding='utf-8') as f:
+            assert 'rtl8814au://skill/search?q=' in f.read(), path
+
+
 def test_the_search_template_is_listed():
     replies, _ = session([INIT, req(1, 'resources/templates/list')])
     templates = replies[1]['result']['resourceTemplates']
