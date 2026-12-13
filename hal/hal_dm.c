@@ -476,6 +476,8 @@ void rtw_edcca_mode_sync(_adapter *adapter)
 	BUILD_BUG_ON(RTW_EDCCA_REGD_ETSI != TXPWR_LMT_ETSI);
 
 	rtw_edcca_user_note(live);
+	if (rtw_edcca_user_valid(live))
+		WRITE_ONCE(rtw_edcca_user_kept, (u8)live);
 	regsty->adaptivity_en = rtw_edcca_user_take(regsty->adaptivity_en, live);
 
 	new_eff = rtw_edcca_mode_eff(regsty->adaptivity_en,

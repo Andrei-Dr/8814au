@@ -20,7 +20,9 @@
  *   one, normal otherwise;
  * - any other value at load: normal, as the driver runs it (the config
  *   message says INVALID); written at runtime it is ignored, and the
- *   setting stays what it was.
+ *   setting stays what it was, also for an adapter that loads later (a
+ *   second device): loadparam() starts it with the setting the module
+ *   last took (rtw_edcca_user_kept).
  *
  * The setting is the module parameter, which can be written while the module
  * runs: every use takes it (rtw_edcca_user_take()) and recomputes the mode

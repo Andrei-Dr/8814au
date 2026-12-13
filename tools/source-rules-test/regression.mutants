@@ -548,7 +548,12 @@ perl s/\tregsty->adaptivity_en = rtw_edcca_user_take\(regsty->adaptivity_en, liv
 # loadparam narrows the parameter before any bound: 257 loads as ETSI
 mutant regression 347 (edcca.rules)
 file os_dep/linux/os_intfs.c
-perl s/registry_par->adaptivity_en = rtw_edcca_user_load\(rtw_adaptivity_en\);/registry_par->adaptivity_en = (u8)rtw_adaptivity_en;/
+perl s/registry_par->adaptivity_en = rtw_edcca_user_take\(READ_ONCE\(rtw_edcca_user_kept\), READ_ONCE\(rtw_adaptivity_en\)\);/registry_par->adaptivity_en = (u8)rtw_adaptivity_en;/
+
+# a later adapter loads an ignored value instead of the setting the module took
+mutant regression 350 (edcca.rules)
+file os_dep/linux/os_intfs.c
+perl s/rtw_edcca_user_take\(READ_ONCE\(rtw_edcca_user_kept\), READ_ONCE\(rtw_adaptivity_en\)\)/rtw_edcca_user_load(READ_ONCE(rtw_adaptivity_en))/
 
 # a held gain goes through the tick's own writer: clamped to adaptivity's
 # bound while linked, and dropped when the record says "unchanged"

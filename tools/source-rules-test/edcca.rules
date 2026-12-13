@@ -95,7 +95,11 @@ rule the registry copy of the setting is kept in step with what the sync took
 in hal/hal_dm.c rtw_edcca_mode_sync
 call regsty->adaptivity_en = rtw_edcca_user_take\(regsty->adaptivity_en, live\); before new_eff = rtw_edcca_mode_eff\(regsty->adaptivity_en,
 
-rule the setting the module is loaded with goes through the bound, never narrowed first
+rule the setting an adapter is loaded with goes through the bound, never narrowed first, and an ignored value keeps what the module took
 in os_dep/linux/os_intfs.c loadparam
-call registry_par->adaptivity_en = rtw_edcca_user_load\(rtw_adaptivity_en\);
+call registry_par->adaptivity_en = rtw_edcca_user_take\(READ_ONCE\(rtw_edcca_user_kept\), READ_ONCE\(rtw_adaptivity_en\)\);
 never \(u8\) ?rtw_adaptivity_en
+
+rule the sync records each valid setting it takes for the adapters that load later
+in hal/hal_dm.c rtw_edcca_mode_sync
+call WRITE_ONCE\(rtw_edcca_user_kept, \(u8\)live\); inside if \(rtw_edcca_user_valid\(live\)\)

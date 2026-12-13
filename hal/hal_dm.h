@@ -48,6 +48,7 @@ void rtw_dyn_soml_config(_adapter *adapter);
 #endif
 void rtw_phydm_set_rrsr(_adapter *adapter, u32 rrsr_value, bool write_rrsr);
 extern uint rtw_adaptivity_en;	/* the module parameter: rtw_edcca_mode_sync() reads it every tick */
+extern u8 rtw_edcca_user_kept;	/* the setting the module last took from it: loadparam() starts a later adapter with it */
 void rtw_edcca_mode_sync(_adapter *adapter);
 void rtw_phydm_hold_dev_init(struct dvobj_priv *dvobj);
 void rtw_phydm_hold_attach(struct dvobj_priv *dvobj);
