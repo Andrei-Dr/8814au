@@ -16,22 +16,22 @@ for which kernels the build is verified on.
 
 Measured on the Raspberry Pi 1 named above: one core and USB 2, with its CPU the limit in every download test, so more MB/s there is also less CPU per MB. USB 3 is measured outside these tables: in the four-driver comparison under Compared with other drivers (non-debug 6.18 and 6.14 guests), and on the v1 module (159f0bbf, 2026-12-12) in a KVM guest on an x86_64 host: non-debug Linux 7.3, 4 vCPUs, the adapter enumerated at USB 3 (5 Gbit/s) on the host and passed through to the guest, the same downstairs 5 GHz AP as the earlier run (channel 52, 1300 Mbit/s link), downloaded 76.9 to 80.9 MB/s and uploaded 519 to 584 Mbit/s in three 20 s rounds each; what limited those numbers was not measured. The numbers published here before (at b5fca7c, 40.6 to 41.2 MB/s down and 151 to 180 Mbit/s up) were measured in a KASAN debug guest and are retired by this run.
 
-**Current main (a787ca4, 2026-12-10)**
+**Current main (9ef1bb1, 2026-12-12)**
 
 | Measurement | Value | n | How |
 |:---|:---|:---|:---|
-| Station download | 23.92 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.2% busy |
-| Station download, cost case | 24.48 MB/s | 3 | mean of the cost case's download windows, 24.28-24.70 MB/s |
+| Station download | 24.75 MB/s | 1 | one gate run, HTTP download with a sha256 check, CPU 99.8% busy |
+| Station download, cost case | 24.69 MB/s | 3 | mean of the cost case's download windows, 24.55-24.90 MB/s |
 
 ```mermaid
 xychart-beta
     title "Station download on main, per landing"
-    x-axis ["e2e309e", "session fixes", "teardown fixes", "correctness fixes", "injection backpressure and -O2", "monitor RX fixes", "v1: security and SDK (downstairs, 5 GHz ch 52 VHT80)"]
+    x-axis ["e2e309e", "session fixes", "teardown fixes", "correctness fixes", "injection backpressure and -O2", "monitor RX fixes", "v1: security and SDK (downstairs, 5 GHz ch 52 VHT80)", "v1 (downstairs, 5 GHz ch 52 VHT80)"]
     y-axis "MB/s" 0 --> 30
-    bar [24.51, 24.79, 24.88, 25.87, 25.99, 26.01, 23.92]
+    bar [24.51, 24.79, 24.88, 25.87, 25.99, 26.01, 23.92, 24.75]
 ```
 
-One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1; correctness fixes = 555485d (2026-12-08) 25.87 MB/s, n=1; injection backpressure and -O2 = 92ecdbd (2026-12-08) 25.99 MB/s, n=1; monitor RX fixes = 4ab8489 (2026-12-09) 26.01 MB/s, n=1; v1: security and SDK (downstairs, 5 GHz ch 52 VHT80) = a787ca4 (2026-12-10) 23.92 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
+One bar per landing on main, oldest first: the landed tip's own HTTP download with a sha256 check (its gate run, or the mean of its rounds as an A/B arm): e2e309e (2026-12-06) 24.51 MB/s, n=3; session fixes = bcee223 (2026-12-07) 24.79 MB/s, n=3; teardown fixes = fcedad2 (2026-12-07) 24.88 MB/s, n=1; correctness fixes = 555485d (2026-12-08) 25.87 MB/s, n=1; injection backpressure and -O2 = 92ecdbd (2026-12-08) 25.99 MB/s, n=1; monitor RX fixes = 4ab8489 (2026-12-09) 26.01 MB/s, n=1; v1: security and SDK (downstairs, 5 GHz ch 52 VHT80) = a787ca4 (2026-12-10) 23.92 MB/s, n=1; v1 (downstairs, 5 GHz ch 52 VHT80) = 9ef1bb1 (2026-12-12) 24.75 MB/s, n=1. The bars come from different sessions, so they are not a same-session comparison; each landing's A/B against the main before it is.
 
 | Area | Change | Before | After | Difference | Evidence |
 |:---|:---|:---|:---|:---|:---|
