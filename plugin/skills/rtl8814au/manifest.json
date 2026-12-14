@@ -221,8 +221,8 @@
       "version": "e5b8f4e875ca09a2"
     },
     "references/privileges.md": {
-      "updated_at": "2026-12-11T05:14:00Z",
-      "version": "2dd4fa9cfcdd3d67"
+      "updated_at": "2026-12-14T03:17:03Z",
+      "version": "3e5aa565cfef269f"
     },
     "references/safety.md": {
       "updated_at": "2026-12-12T05:06:13Z",
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "a67f7915df6390e7"
+  "version": "fc1f6d90e308aefa"
 }

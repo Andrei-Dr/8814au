@@ -38,6 +38,11 @@ Give the narrowest capability for the narrowest scope.
   Leave out `CAP_NET_RAW` if the service never samples frames.
 - **Interactive use.** Run the one command with `sudo`, pointing at the venv's interpreter
   (CLI: `sudo ~/.venvs/rtl8814au/bin/python -m rtl8814au iface.set_channel --ifname wlan1 --freq "$FREQ"`).
+- **A container.** A container's capabilities are set when it is created (CLI:
+  `docker run --cap-add NET_ADMIN --cap-add NET_RAW`, podman takes the same flags). Host grants do not reach a
+  process inside it: `setcap` on the host, a systemd unit's `AmbientCapabilities` and `sudo` outside the
+  container all stop at its boundary. The container sees the adapter's interfaces only in the host's network
+  namespace (CLI: `--network host`).
 - **Not recommended:** `setcap` on a Python interpreter. File capabilities on the interpreter apply to every
   script it runs, and a venv's `python` is usually a link to the system interpreter, so the grant reaches far
   beyond this SDK.
