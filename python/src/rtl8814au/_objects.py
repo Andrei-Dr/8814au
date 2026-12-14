@@ -347,7 +347,7 @@ class ClientIface(Namespace):
         return self._run('iface.info', {'ifname': ifname}, timeout_ms=timeout_ms)
 
     def set_type(self, ifname: str, iftype: Literal['unspecified', 'adhoc', 'station', 'ap', 'ap_vlan', 'wds', 'monitor', 'mesh_point', 'p2p_client', 'p2p_go', 'p2p_device', 'ocb', 'nan'], *, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
-        """Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.
+        """Change an interface's type (`iftype`: station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.
 
         Op iface.set_type. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
 
@@ -1850,7 +1850,7 @@ class Interface(InterfaceBase):
         return self._run('iface.info', {'ifname': self._subject}, timeout_ms=timeout_ms)
 
     def set_type(self, iftype: Literal['unspecified', 'adhoc', 'station', 'ap', 'ap_vlan', 'wds', 'monitor', 'mesh_point', 'p2p_client', 'p2p_go', 'p2p_device', 'ocb', 'nan'], *, dry_run: bool = False, allow: str | list[str] | tuple[str, ...] = (), timeout_ms: int | None = None) -> Reply:
-        """Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.
+        """Change an interface's type (`iftype`: station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.
 
         Op iface.set_type. Safety: disruptive. Privilege: CAP_NET_ADMIN. Idempotent: yes.
 

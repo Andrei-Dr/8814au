@@ -3,7 +3,7 @@
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 # iface.set_type
 
-Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.
+Change an interface's type (`iftype`: station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.
 
 Parent skill: rtl8814au
 

@@ -453,8 +453,8 @@
     },
     {
       "name": "iface.set_type",
-      "summary": "Change an interface's type (station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.",
-      "x-signature": "Change an interface's type: station, monitor, ap or adhoc.",
+      "summary": "Change an interface's type (`iftype`: station, monitor, ap, adhoc), as iw dev IF set type. A type change to monitor starts with no monitor flags.",
+      "x-signature": "Change an interface's type (`iftype`): station, monitor, ap or adhoc.",
       "params": [
         {"name": "ifname", "required": true, "schema": {"$ref": "#/components/schemas/Ifname"}},
         {"name": "iftype", "required": true, "schema": {"$ref": "#/components/schemas/Iftype"}}

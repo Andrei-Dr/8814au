@@ -45,8 +45,8 @@
       "version": "41e89f266b4ceef4"
     },
     "references/index.md": {
-      "updated_at": "2026-12-13T07:29:51Z",
-      "version": "9d82c8d2e00188ab"
+      "updated_at": "2026-12-14T03:08:47Z",
+      "version": "3dad06707fe951d5"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -137,8 +137,8 @@
       "version": "770b7804ddc16f8d"
     },
     "references/op-iface.set_type.md": {
-      "updated_at": "2026-12-11T05:04:02Z",
-      "version": "ceaaca6675482a78"
+      "updated_at": "2026-12-14T03:08:47Z",
+      "version": "e57f55a7acf4f0d1"
     },
     "references/op-link.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -213,8 +213,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-13T14:38:25Z",
-      "version": "1dfabcde5884841f"
+      "updated_at": "2026-12-14T03:08:47Z",
+      "version": "7c709466637cf1f4"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "a4869e9fd814d29a"
+  "version": "46e7c5088b43f09d"
 }
