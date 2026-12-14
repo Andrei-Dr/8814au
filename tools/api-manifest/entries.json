@@ -18,7 +18,7 @@
     {"both": "`wrong_state`: run the op the hint names, retry. `unsupported`: the module cannot; stop."},
     {"sdk": "Use the SDK, never shell out to `iw`, `ip`, `iwpriv`, `ethtool`, sysfs or `/proc/net/rtl8814au`.",
      "mcp": "Use the tools, never shell out to `iw`, `ip`, `iwpriv`, `ethtool`, sysfs or `/proc/net/rtl8814au`."},
-    {"sdk": "Privilege: reads none (`monitor.sample`, `monitor.capture`: `CAP_NET_RAW`), writes `CAP_NET_ADMIN` (`params.set`: root); else `permission`, nothing sent.",
-     "mcp": "Privilege on the radio host: reads none (`monitor.sample`, `monitor.capture`: `CAP_NET_RAW`), writes `CAP_NET_ADMIN` (`params.set`: root); else `permission`, nothing sent."}
+    {"sdk": "Privilege: reads none (`monitor.sample`, `monitor.capture`: `CAP_NET_RAW`), transmits `CAP_NET_RAW`, writes `CAP_NET_ADMIN` (`params.set`: root); else `permission`, nothing sent.",
+     "mcp": "Privilege on the radio host: reads none (`monitor.sample`, `monitor.capture`: `CAP_NET_RAW`), transmits `CAP_NET_RAW`, writes `CAP_NET_ADMIN` (`params.set`: root); else `permission`, nothing sent."}
   ]
 }

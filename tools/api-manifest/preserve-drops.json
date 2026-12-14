@@ -120,7 +120,7 @@
   "restated": [
    [
     "skills/rtl8814au/SKILL.md",
-    "reads none (monitor.sample, monitor.capture: capnetraw), writes capnetadmin (params.set: root)"
+    "reads none (monitor.sample, monitor.capture: capnetraw), transmits capnetraw, writes capnetadmin (params.set: root)"
    ]
   ]
  },
@@ -491,7 +491,7 @@
   "restated": [
    [
     "skills/rtl8814au/SKILL.md",
-    "reads none (monitor.sample, monitor.capture: capnetraw), writes capnetadmin (params.set: root)"
+    "reads none (monitor.sample, monitor.capture: capnetraw), transmits capnetraw, writes capnetadmin (params.set: root)"
    ],
    [
     "skills/rtl8814au/references/privileges.md",

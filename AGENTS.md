@@ -43,8 +43,8 @@ generated from the catalog `api/openrpc.json`.
 5. One controller per radio: if another program has it, only read.
 6. `wrong_state`: run the op the hint names, retry. `unsupported`: the module cannot; stop.
 7. Use the SDK, never shell out to `iw`, `ip`, `iwpriv`, `ethtool`, sysfs or `/proc/net/rtl8814au`.
-8. Privilege: reads none (`monitor.sample`, `monitor.capture`: `CAP_NET_RAW`), writes `CAP_NET_ADMIN` (`params.set`:
-   root); else `permission`, nothing sent.
+8. Privilege: reads none (`monitor.sample`, `monitor.capture`: `CAP_NET_RAW`), transmits `CAP_NET_RAW`, writes
+   `CAP_NET_ADMIN` (`params.set`: root); else `permission`, nothing sent.
 <!-- rules:end -->
 
 ## Contributing
