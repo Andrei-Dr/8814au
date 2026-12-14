@@ -23,7 +23,9 @@ A dry run (CLI `--dry-run`, Python `dry_run=True`, MCP `"dry_run": true`) runs t
 module, the privilege) and returns the request it would send; nothing reaches the kernel. That privilege check
 is a probe of this process's Linux capabilities, read at call time: off the adapter's Linux host a dry run of a
 kernel-backed op answers `unavailable` at it (an argument that fails its schema is refused before the probe),
-exactly as the real call would; only `describe`, `tools` and `manifest.get` work without that host. Its envelope adds
+exactly as the real call would; only `describe`, `tools` and `manifest.get` work without that host. On that host,
+without the op's capability the same probe answers `permission` before the dry-run envelope is produced: a dry
+run needs the same capability (or root) as the real call ([privileges.md](privileges.md)). Its envelope adds
 `"dry_run": true` and `would_send`, the list of requests the call would have made. A dry run needs no `allow`
 ([safety.md](safety.md)).
 

@@ -41,8 +41,8 @@
       "version": "b186ac4e6064d4ef"
     },
     "references/idempotency.md": {
-      "updated_at": "2026-12-13T14:38:25Z",
-      "version": "41e89f266b4ceef4"
+      "updated_at": "2026-12-14T03:17:05Z",
+      "version": "acc5a5214e6fd219"
     },
     "references/index.md": {
       "updated_at": "2026-12-14T03:08:47Z",
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "fc1f6d90e308aefa"
+  "version": "17ef7beb4c720357"
 }
