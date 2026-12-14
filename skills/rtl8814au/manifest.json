@@ -145,8 +145,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-13T21:56:30Z",
-      "version": "25bb3133dd3a02aa"
+      "updated_at": "2026-12-14T03:11:22Z",
+      "version": "4e94a864002e2dd1"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -590,5 +590,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "46e7c5088b43f09d"
+  "version": "4a28da04f37eee41"
 }

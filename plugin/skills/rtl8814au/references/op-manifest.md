@@ -11,6 +11,8 @@ Parent skill: rtl8814au
 
 The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).
 
+The result is the part itself. With part `catalog` the result is the catalog object: `info`, `methods`, `components`, `x-envelope` and `x-error-codes` at the result's top level, its `openrpc` field only the version string.
+
 | | |
 |:---|:---|
 | Safety | read |
