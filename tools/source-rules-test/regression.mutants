@@ -750,6 +750,12 @@ mutant regression 212 (phydm-hold.rules)
 file include/rtw_phydm_hold.h
 perl s/\*\)\$"/*)"/
 
+# a link that ends with no connect waiting sends a failed connect result
+# behind its disconnect again
+mutant regression 360 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\tpwdev_priv->cfg_link_up = false;\n)(\t\t\}\n\t\t#endif\n)/$1\t\t\tcfg80211_connect_result(padapter->pnetdev, NULL, NULL, 0, NULL, 0, WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);\n$2/
+
 # the station's frames go through its window while a monitor vif beside it
 # takes a copy of each one: the vif's radiotap loses three of four signals
 mutant regression 348 (rx.rules)

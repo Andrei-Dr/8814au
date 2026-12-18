@@ -99,3 +99,12 @@ guard if \(target_bw > padapter->mlmeextpriv\.cur_bwmode\) => target_bw = padapt
 rule a link 20 MHz wide does not take the offset of the AP's secondary channel when the join succeeds
 in core/rtw_mlme.c rtw_update_ht_cap
 each pmlmeext->cur_ch_offset = => if \(pmlmeext->cur_bwmode != CHANNEL_WIDTH_20\) \{
+
+# A link that ends with no connect waiting (connect_req) is one event to
+# cfg80211, the disconnect. A failed connect result behind it reached user
+# space as an AP's refusal with status 1 after every link loss, deauth,
+# failed roam and disconnect request; only a connect that waits gets one.
+rule a link that ends with no connect waiting reports the disconnect alone, and a failed connect only for a connect that waits
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_indicate_disconnect
+never cfg80211_connect_result\(
+guard if \(pwdev_priv->connect_req\) \{ => rtw_cfg80211_connect_failed\(padapter, reason, join_timeout, join_timeout_bssid\); => rtw_cfg80211_link_lost\(padapter, true\);

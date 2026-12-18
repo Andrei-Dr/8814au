@@ -1546,12 +1546,22 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 				join_timeout_bssid);
 			rtw_cfg80211_link_lost(padapter, true);
 		} else {
+			/*
+			 * No connect waits for an answer: connect_req goes where
+			 * its connect is answered, returns an error or is ended
+			 * by a disconnect (here, below). What ends is a link
+			 * (the AP left, it was lost, the user disconnected, a
+			 * roam's join failed) or nothing, and one event says
+			 * so. A failed connect result sent behind it reached
+			 * user space as an AP refusing a connect nobody had
+			 * asked for, and cfg80211 took it for the answer of the
+			 * connect asked for next. A connect whose connect_req
+			 * could not be allocated ends here too: the disconnect
+			 * event ends cfg80211's wait for it as well.
+			 */
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
 			pwdev_priv->cfg_link_up = false;
-
-			cfg80211_connect_result(padapter->pnetdev, NULL, NULL, 0, NULL, 0,
-				WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);
 		}
 		#endif
 	}
