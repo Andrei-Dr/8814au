@@ -31,7 +31,13 @@ check: tasklet-sites $(OUT)
 # nothing. The data loop gets its frames from rtw_dequeue_xframe() over the
 # hwxmits, there are four of them, they are the four queues of the access
 # categories, and rtw_txframes_pending() tests exactly those four.
-tasklet-sites: $(CORE)/rtw_xmit.c $(USB)/rtl8814au_xmit.c $(INC)/rtw_xmit.h
+#
+# And what lets a waker start the tasklet without a look at the queues
+# (rtw_mi_linking_done_xmit(), a channel switch, a reset): the xmit tasklet
+# is set up in one place, to run rtl8814au_xmit_tasklet(), and that function
+# tests the queues once, under the xmit lock, and gives the lock back before
+# it leaves or sends (the run checks that too).
+tasklet-sites: $(CORE)/rtw_xmit.c $(USB)/rtl8814au_xmit.c $(USB)/usb_ops_linux.c $(INC)/rtw_xmit.h
 	@grep -Eq '^#define[[:space:]]+HWXMIT_ENTRY[[:space:]]+4[[:space:]]*$$' $(INC)/rtw_xmit.h || \
 		{ echo "tasklet-sites: HWXMIT_ENTRY is not 4"; exit 1; }
 	@awk '/^s32 rtw_txframes_pending\(/ { p = 1 } p && /^}/ { exit } \
@@ -48,6 +54,17 @@ tasklet-sites: $(CORE)/rtw_xmit.c $(USB)/rtl8814au_xmit.c $(INC)/rtw_xmit.h
 		    ok = b ~ /rtw_dequeue_xframe[ \t]*\([ \t]*pxmitpriv[ \t]*,[ \t]*pxmitpriv->hwxmits[ \t]*,[ \t]*pxmitpriv->hwxmit_entry[ \t]*\)/; \
 		    exit !(f >= 1 && n == 1 && ok) }' $(USB)/rtl8814au_xmit.c || \
 		{ echo "tasklet-sites: rtl8814au_xmitframe_complete() does not take its frames from one call of rtw_dequeue_xframe() over the hwxmits"; exit 1; }
+	@n=$$(cat $(CORE)/*.c $(USB)/*.c | grep -Ec 'tasklet_(init|setup)\(&[a-z_>.-]*xmit_tasklet'); \
+	 awk '/tasklet_init\(&pxmitpriv->xmit_tasklet,$$/ { getline; ok += ($$0 ~ /^[ \t]+rtl8814au_xmit_tasklet,$$/) } \
+	      END { exit ok != 1 }' $(USB)/rtl8814au_xmit.c && [ "$$n" = 1 ] || \
+		{ echo "tasklet-sites: the xmit tasklet is not set up in exactly one place, to run rtl8814au_xmit_tasklet()"; exit 1; }
+	@awk '/^void rtl8814au_xmit_tasklet\(/ { p = 1 } p && /^}/ { exit } \
+	      p && /rtw_txframes_pending\(/ { n++; if (st != 1) bad = 1 } \
+	      p && /^\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);$$/ { if (st) bad = 1; st = 1; next } \
+	      p && /^\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);$$/ { if (st != 1 || !n) bad = 1; st = 2; next } \
+	      p && st == 1 && /return|rtl8814au_xmitframe_complete|critical/ { bad = 1 } \
+	      END { exit !(n == 1 && st == 2 && !bad) }' $(USB)/usb_ops_linux.c || \
+		{ echo "tasklet-sites: rtl8814au_xmit_tasklet() does not test the queues once, inside one hold of the xmit lock given back before it goes on"; exit 1; }
 
 $(OUT): main.c $(GEN)/tasklet_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c

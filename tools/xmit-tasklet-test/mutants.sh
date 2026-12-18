@@ -76,17 +76,17 @@ R=include/rtw_xmit.h
 U=hal/rtl8814a/usb/rtl8814au_xmit.c
 
 mutant "data loop entered with no frame queued" $T \
-	's/\tif \(!rtw_txframes_pending\(padapter\)\)\n\t\treturn;\n//'
+	's/\tif \(!pending\)\n\t\treturn;\n//'
 mutant "left with frames queued" $T \
-	's/\tif \(!rtw_txframes_pending\(padapter\)\)\n\t\treturn;\n/\tif (rtw_txframes_pending(padapter))\n\t\treturn;\n/'
+	's/\tif \(!pending\)\n\t\treturn;\n/\tif (pending)\n\t\treturn;\n/'
 mutant "left always" $T \
-	's/\tif \(!rtw_txframes_pending\(padapter\)\)\n\t\treturn;\n/\trtw_txframes_pending(padapter);\n\treturn;\n/'
+	's/\tif \(!pending\)\n\t\treturn;\n/\treturn;\n/'
 mutant "left ahead of the injected frames that wait" $T \
-	's/(\trtw_mon_pend_drain\(padapter\);\n)(.*?)(\tif \(!rtw_txframes_pending\(padapter\)\)\n\t\treturn;\n)/$3$1$2/s'
+	's/(\trtw_mon_pend_drain\(padapter\);\n)(.*?)(\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n\tpending = rtw_txframes_pending\(padapter\);\n\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n\tif \(!pending\)\n\t\treturn;\n)/$3$1$2/s'
 mutant "left ahead of the injected frames that collected" $T \
-	's/(#ifdef CONFIG_USB_TX_AGGREGATION\n\trtl8814au_mgnt_agg_flush\(padapter\);\n#endif\n)(.*?)(\tif \(!rtw_txframes_pending\(padapter\)\)\n\t\treturn;\n)/$3$1$2/s'
+	's/(#ifdef CONFIG_USB_TX_AGGREGATION\n\trtl8814au_mgnt_agg_flush\(padapter\);\n#endif\n)(.*?)(\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n\tpending = rtw_txframes_pending\(padapter\);\n\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n\tif \(!pending\)\n\t\treturn;\n)/$3$1$2/s'
 mutant "left with the mark set" $T \
-	's/(\tif \(!rtw_txframes_pending\(padapter\)\)\n\t\treturn;\n)(.*?)(\tWRITE_ONCE\(pxmitpriv->xmit_draining, 1\);\n)/$2$3$1/s'
+	's/(\tif \(!pending\)\n\t\treturn;\n)(.*?)(\tWRITE_ONCE\(pxmitpriv->xmit_draining, 1\);\n)/$2$3$1/s'
 mutant "data loop without the mark" $T \
 	's/\tWRITE_ONCE\(pxmitpriv->xmit_draining, 1\);\n//'
 mutant "mark left set behind the data loop" $T \
@@ -100,6 +100,18 @@ mutant "data loop ends behind the first transfer" $T \
 mutant "injected frames that wait not placed" $T \
 	's/\trtw_mon_pend_drain\(padapter\);\n//'
 
+mutant "queues tested without the xmit lock" $T \
+	's/\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n(\tpending = rtw_txframes_pending\(padapter\);\n)\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n/$1/'
+mutant "queues tested after the xmit lock is given back" $T \
+	's/(\tpending = rtw_txframes_pending\(padapter\);\n)(\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n)/$2$1/'
+mutant "queues tested before the xmit lock is taken" $T \
+	's/(\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n)(\tpending = rtw_txframes_pending\(padapter\);\n)/$2$1/'
+mutant "left with the xmit lock held" $T \
+	's/(\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n)(\tif \(!pending\)\n\t\treturn;\n)/$2$1/'
+mutant "data loop entered with the xmit lock held" $T \
+	's/\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n\tif \(!pending\)\n\t\treturn;\n/\tif (!pending) {\n\t\t_exit_critical_bh(\&pxmitpriv->lock, \&irqL);\n\t\treturn;\n\t}\n/'
+mutant "xmit tasklet set up to run another function" $U \
+	's/(tasklet_init\(&pxmitpriv->xmit_tasklet,\n[ \t]+)rtl8814au_xmit_tasklet,/$1rtl8814au_xmit_tasklet_nolock,/'
 # what the exit rests on
 mutant "queue test misses the background queue" $X \
 	's/\t\t\(_rtw_queue_empty\(&pxmitpriv->bk_pending\) == _FALSE\) \|\|\n//'
