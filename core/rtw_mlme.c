@@ -3530,6 +3530,22 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 					set_fwstate(pmlmepriv, WIFI_ADHOC_STATE);
 					_clr_fwstate_(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
 				}
+				/*
+				 * No peer holds the IBSS any more and ours does not
+				 * start again: the link ends as the user's leave ends
+				 * it (rtw_set_802_11_disassociate()). The beacon
+				 * stops, the disconnect is reported and the
+				 * association's resources go. Left up, the interface
+				 * reported a link to an IBSS nobody held and went on
+				 * beaconing it. The settings are not given up here: a
+				 * join the user asked for since is not this one, and
+				 * the reset the disconnect queues ends this link's.
+				 */
+				if (check_fwstate(pmlmepriv, _FW_LINKED)) {
+					rtw_disassoc_cmd(adapter, 0, 0);
+					rtw_indicate_disconnect(adapter, 0, _FALSE);
+					rtw_free_assoc_resources_cmd(adapter, _TRUE, 0);
+				}
 			}
 
 		}

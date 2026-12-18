@@ -108,3 +108,13 @@ rule a link that ends with no connect waiting reports the disconnect alone, and 
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_indicate_disconnect
 never cfg80211_connect_result\(
 guard if \(pwdev_priv->connect_req\) \{ => rtw_cfg80211_connect_failed\(padapter, reason, join_timeout, join_timeout_bssid\); => rtw_cfg80211_link_lost\(padapter, true\);
+
+# The last peer of an IBSS leaves and ours cannot start again (the start is
+# refused, on settings less than the join was asked for on): the link ends
+# as the user's leave ends it. Left up, the interface reported a link to an
+# IBSS nobody held and went on beaconing it.
+rule an IBSS whose last peer left and whose restart is refused ends its link
+in core/rtw_mlme.c rtw_stadel_event_callback
+call rtw_disassoc_cmd\(adapter, 0, 0\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
+call rtw_indicate_disconnect\(adapter, 0, _FALSE\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
+call rtw_free_assoc_resources_cmd\(adapter, _TRUE, 0\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
