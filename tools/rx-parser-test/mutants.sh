@@ -1225,11 +1225,15 @@ mutant "walk: the poll gives the walk up without ordering what it wrote" usb_ops
 	's/(\trtw_recv_poll_frame_flush\(precvpriv\);\n\tclear_bit)_unlock\(/$1(/'
 mutant "walk: the tasklet gives the walk up without ordering what it wrote" usb_ops_linux.c \
 	's/(#endif\n\t\}\n\tclear_bit)_unlock\((RTW_RX_URB_WALKING)/$1($2/'
-# a holder's release against the hold bit (make wiring)
+# a holder's release and the tasklet's walk against the hold bit (make wiring)
 mutant "walk: the release reads the queue with nothing that orders it behind the hold bit's clear" usb_ops_linux.c \
 	's/\tsmp_mb__after_atomic\(\);\n(\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'
 mutant "walk: the release's barrier is ahead of the hold bit's clear" usb_ops_linux.c \
 	's/(\tclear_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\);\n)((?:\t[\/ ]\*.*\n)+)\tsmp_mb__after_atomic\(\);\n/\tsmp_mb__after_atomic();\n$1$2/'
+mutant "walk: the tasklet empties the queue without a look at the hold bit" usb_ops_linux.c \
+	's/\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)\n\t       && NULL != /\twhile (NULL != /'
+mutant "walk: the tasklet looks at the hold bit after the buffer it takes" usb_ops_linux.c \
+	's/\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)\n\t       && (NULL != \(pskb = skb_dequeue\(&precvpriv->rx_skb_queue\)\))\) \{/\twhile ($1\n\t       && !test_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags)) {/'
 # a TDLS peer's key, for software decryption (make wiring)
 mutant "no key: a TDLS peer's key not put where RX takes it over" rtw_tdls.c \
 	's/\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey\.skey, ptdls_sta->tpk\.tk, sizeof\(ptdls_sta->tpk\.tk\)\);\n//'

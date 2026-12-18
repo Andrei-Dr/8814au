@@ -1557,7 +1557,13 @@ void usb_recv_tasklet(unsigned long priv)
 		return;
 	}
 
-	while (NULL != (pskb = skb_dequeue(&precvpriv->rx_skb_queue))) {
+	/*
+	 * A holder that asked meanwhile gets the walk after the aggregate in
+	 * hand: transfers that keep filling the queue do not keep it waiting.
+	 * It kicks when it is done, for what is left here.
+	 */
+	while (!test_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags)
+	       && NULL != (pskb = skb_dequeue(&precvpriv->rx_skb_queue))) {
 		if (!usb_recv_aggregate(padapter, pskb))
 			break;
 #ifdef CONFIG_RTW_USB_RX_NAPI_WALK
