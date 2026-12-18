@@ -1222,10 +1222,8 @@ mutant "join: the entry is marked as linked before the port of the new associati
 # the RX walk is given up with the ordering of an unlock (make wiring)
 mutant "walk: a holder gives the walk up without ordering what it wrote" usb_ops_linux.c \
 	's/\tclear_bit_unlock\((RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags\);\n\tclear_bit\(RTW_RX_URB_HOLD)/\tclear_bit($1/'
-mutant "walk: the poll gives the walk up without ordering what it wrote" usb_ops_linux.c \
-	's/(\trtw_recv_poll_frame_flush\(precvpriv\);\n\tclear_bit)_unlock\(/$1(/'
-mutant "walk: the tasklet gives the walk up without ordering what it wrote" usb_ops_linux.c \
-	's/(#endif\n\t\}\n\tclear_bit)_unlock\((RTW_RX_URB_WALKING)/$1($2/'
+mutant "walk: the end of a walk (the poll's, the tasklet's) gives the walk up without ordering what it wrote" usb_ops_linux.c \
+	's/(static void usb_rx_walk_end\(struct recv_priv \*precvpriv\)\n\{\n\tclear_bit)_unlock\(/$1(/'
 # a station's received count, taken where a frame leaves for the stack (make wiring)
 mutant "station count: a frame handed straight to the stack is not counted for its station" recv_linux.c \
 	's/(\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n)\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n/$1/'
@@ -1243,7 +1241,7 @@ mutant "station count: a reset clears the count ahead of the memset" hal_com.c \
 	's/(\t_rtw_memset\(&sta->sta_stats, 0, sizeof\(sta->sta_stats\)\);\n)((?:\t[\/ ]\*.*\n)+)(\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);\n)/$3$1$2/'
 # a holder's release and the tasklet's walk against the hold bit (make wiring)
 mutant "walk: the release reads the queue with nothing that orders it behind the hold bit's clear" usb_ops_linux.c \
-	's/\tsmp_mb__after_atomic\(\);\n(\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'
+	's/\tsmp_mb__after_atomic\(\);\n((?:\t[\/ ]\*[^\n]*\n)*\twake_up\(&precvpriv->rx_walk_wq\);\n\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'
 mutant "walk: the release's barrier is ahead of the hold bit's clear" usb_ops_linux.c \
 	's/(\tclear_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\);\n)((?:\t[\/ ]\*.*\n)+)\tsmp_mb__after_atomic\(\);\n/\tsmp_mb__after_atomic();\n$1$2/'
 mutant "walk: a completion kicks with nothing that orders its queued buffer before the kick" usb_ops_linux.c \

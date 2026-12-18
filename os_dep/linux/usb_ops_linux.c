@@ -953,6 +953,33 @@ u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem)
 
 static void usb_rx_kick(_adapter *padapter);
 
+/* how long a holder sleeps at most before it looks at the walker bit again: what msleep(1) slept */
+#define RTW_RX_WALK_WAIT_JIFFIES	(msecs_to_jiffies(1) + 1)
+
+/*
+ * A walk (the tasklet's, the poll's) gives up the walker bit, with
+ * clear_bit_unlock() (usb_rx_walk_hold() says why), and wakes a holder that
+ * waits for it. The barrier pairs with the one of the holder's wait: this
+ * side clears the walker bit and then looks at the wait queue, the holder
+ * puts itself on the queue and then reads the walker bit; without a full
+ * barrier on both sides each could miss the other's write, and the holder
+ * would sleep its whole timeout while nobody walks. The look is at the
+ * queue, not at the hold bit: the release of another holder clears that
+ * bit for all, also under a holder that has just gone to sleep. Only a walk
+ * that finds a holder asleep takes the queue's lock: a receive path without
+ * holders pays one barrier per walk, not per buffer. It is smp_mb(), as
+ * waitqueue_active() asks for: smp_mb__after_atomic() is documented for
+ * the atomics that return no value, and clear_bit_unlock() is a fetch with
+ * release ordering on the kernels whose bitops are the generic ones.
+ */
+static void usb_rx_walk_end(struct recv_priv *precvpriv)
+{
+	clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
+	smp_mb();
+	if (waitqueue_active(&precvpriv->rx_walk_wq))
+		wake_up(&precvpriv->rx_walk_wq);
+}
+
 /*
  * Keep the RX walk (recvbuf2recvframe) to the caller: whoever walks receive
  * buffers stays out between hold and release. Process context; the caller
@@ -984,6 +1011,15 @@ static void usb_rx_kick(_adapter *padapter);
  * clear_bit_unlock(), here and where a walk ends: those writes are ordered
  * before the bit is seen clear on every architecture. clear_bit() alone
  * orders nothing; the taking side, test_and_set_bit(), is fully ordered.
+ *
+ * A caller that finds the walker bit taken sleeps on rx_walk_wq until it
+ * is given up: the walk that ends wakes it (usb_rx_walk_end()), and so
+ * does the release of another holder. It does
+ * not poll with a sleep: msleep(1) is at least two jiffies (20 ms at
+ * HZ=100), and for all that time the tasklet and the poll, which see the
+ * hold bit, walk nothing while the bulk-in completions keep filling
+ * rx_skb_queue up to its bound. The timeout of the wait is what that sleep
+ * was, so a wake that does not come costs no more than the poll did.
  */
 void usb_rx_walk_hold(_adapter *padapter)
 {
@@ -998,7 +1034,18 @@ void usb_rx_walk_hold(_adapter *padapter)
 		}
 		/* a walk is on, on another CPU: the last one before us, or another holder */
 		local_bh_enable();
-		rtw_msleep_os(1);
+		/*
+		 * The wait puts a full barrier between putting this task on
+		 * the queue and its look at the walker bit
+		 * (set_current_state()), the walk's end one between its clear
+		 * and its look at the queue (usb_rx_walk_end()): one of the
+		 * two sees the other's write, so the walker bit is seen clear
+		 * here or this task on the queue there, and the wake is not
+		 * lost. Either way the next turn takes the bit again.
+		 */
+		wait_event_timeout(precvpriv->rx_walk_wq,
+				   !test_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags),
+				   RTW_RX_WALK_WAIT_JIFFIES);
 	}
 }
 
@@ -1018,6 +1065,8 @@ void usb_rx_walk_release(_adapter *padapter)
 	 * would wait for the next transfer.
 	 */
 	smp_mb__after_atomic();
+	/* another holder that waits for the walker bit (its own hold bit is the one cleared above) */
+	wake_up(&precvpriv->rx_walk_wq);
 	if (!RTW_CANNOT_RX(padapter) && !skb_queue_empty(&precvpriv->rx_skb_queue))
 		usb_rx_kick(padapter);
 	local_bh_enable();
@@ -1524,7 +1573,7 @@ int usb_recv_poll(_adapter *padapter, int budget)
 	rtw_recv_poll_deliver(padapter);
 	WRITE_ONCE(precvpriv->rx_poll_task, NULL);
 	rtw_recv_poll_frame_flush(precvpriv);
-	clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
+	usb_rx_walk_end(precvpriv);
 
 	return done;
 }
@@ -1574,7 +1623,7 @@ void usb_recv_tasklet(unsigned long priv)
 		}
 #endif
 	}
-	clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
+	usb_rx_walk_end(precvpriv);
 }
 
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE

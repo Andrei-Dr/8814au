@@ -30,6 +30,7 @@ int	usb_init_recv_priv(_adapter *padapter, u16 ini_in_buf_sz)
 #endif /* PLATFORM_LINUX */
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	INIT_DELAYED_WORK(&precvpriv->rx_urb_retry_work, usb_rx_urb_retry_work);
+	init_waitqueue_head(&precvpriv->rx_walk_wq);
 #endif
 
 #ifdef PLATFORM_FREEBSD

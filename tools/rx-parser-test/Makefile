@@ -230,8 +230,8 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 		{ echo "wiring: rtw_tdls_install_key() does not put the peer's TPK-TK into its entry's pairwise key, under tx_key_lock, before RX takes that key over"; exit 1; }
 	@n=$$(grep -c 'clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \
 	 b=$$(grep -c 'clear_bit(RTW_RX_URB_WALKING' $(OSDEP)/usb_ops_linux.c); \
-	 [ "$$n" = 3 ] && [ "$$b" = 0 ] || \
-		{ echo "wiring: the RX walk is given up $$n times with clear_bit_unlock() (3 expected: the holder, the poll, the tasklet) and $$b times with a clear_bit() that orders nothing"; exit 1; }
+	 [ "$$n" = 2 ] && [ "$$b" = 0 ] || \
+		{ echo "wiring: the RX walk is given up $$n times with clear_bit_unlock() (2 expected: the holder's release, and usb_rx_walk_end() for the poll and the tasklet) and $$b times with a clear_bit() that orders nothing"; exit 1; }
 	@awk '/^void rtw_os_recv_indicate_pkt\(/ { p = 1 } \
 	     p && /sta_rx_delivered\(rframe->u\.hdr\.psta\);/ { n++; if (prev ~ /rtw_rx_stack_add\(precvpriv, 1, len\);/) a++; else if (!q) b++ } \
 	     p && /rtw_rx_stack_add\(/ { s++ } \

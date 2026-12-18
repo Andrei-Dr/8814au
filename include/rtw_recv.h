@@ -578,6 +578,8 @@ struct recv_priv {
 	u32 rx_urb_retry_ms;	/* backoff: grown by the retry work, reset when an error streak ends */
 	ATOMIC_T rx_urb_err_burst;	/* error completions since the last good one */
 	unsigned long rx_urb_flags;	/* RTW_RX_URB_HALT */
+	/* a holder that waits for the RX walker bit sleeps here; the walk that gives it up wakes it (usb_rx_walk_hold()) */
+	wait_queue_head_t rx_walk_wq;
 #endif
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 	struct rtw_rx_agg rx_agg;
