@@ -8444,6 +8444,14 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy,
 		goto exit;
 	}
 
+	/*
+	 * Reported from inside the request, on purpose: the command above was
+	 * waited for, so the radio is on the channel, and
+	 * cfg80211_ready_on_channel() only sends the event (it reads no state
+	 * that cfg80211 sets when this function returns, unlike
+	 * cfg80211_scan_done() for a scan). The event carries the cookie the
+	 * answer to the request carries.
+	 */
 	rtw_cfg80211_ready_on_channel(wdev, *cookie, channel, channel_type, duration, GFP_KERNEL);
 exit:
 	return err;
