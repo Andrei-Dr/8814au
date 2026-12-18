@@ -2244,9 +2244,8 @@ s32 rtw_make_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattrib)
 
 
 			if (psta) {
-				psta->sta_xmitpriv.txseq_tid[pattrib->priority]++;
-				psta->sta_xmitpriv.txseq_tid[pattrib->priority] &= 0xFFF;
-				pattrib->seqnum = psta->sta_xmitpriv.txseq_tid[pattrib->priority];
+				/* one atomic draw: senders of this station and TID get here without a common lock (rtw_seq.h) */
+				pattrib->seqnum = rtw_seq_next(&psta->sta_xmitpriv.txseq_tid[pattrib->priority]);
 
 				SetSeqNum(hdr, pattrib->seqnum);
 
@@ -2504,9 +2503,7 @@ s32 rtw_make_tdls_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattr
 	if (tdls_seq == 1) {
 		ptdls_sta = rtw_get_stainfo(pstapriv, pattrib->dst);
 		if (ptdls_sta) {
-			ptdls_sta->sta_xmitpriv.txseq_tid[pattrib->priority]++;
-			ptdls_sta->sta_xmitpriv.txseq_tid[pattrib->priority] &= 0xFFF;
-			pattrib->seqnum = ptdls_sta->sta_xmitpriv.txseq_tid[pattrib->priority];
+			pattrib->seqnum = rtw_seq_next(&ptdls_sta->sta_xmitpriv.txseq_tid[pattrib->priority]);
 			SetSeqNum(hdr, pattrib->seqnum);
 
 			if (pattrib->encrypt) {
@@ -2521,9 +2518,7 @@ s32 rtw_make_tdls_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattr
 			goto exit;
 		}
 	} else if (psta) {
-		psta->sta_xmitpriv.txseq_tid[pattrib->priority]++;
-		psta->sta_xmitpriv.txseq_tid[pattrib->priority] &= 0xFFF;
-		pattrib->seqnum = psta->sta_xmitpriv.txseq_tid[pattrib->priority];
+		pattrib->seqnum = rtw_seq_next(&psta->sta_xmitpriv.txseq_tid[pattrib->priority]);
 		SetSeqNum(hdr, pattrib->seqnum);
 	}
 

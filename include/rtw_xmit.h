@@ -17,6 +17,7 @@
 
 #include <rtw_mgnt_agg.h>
 #include <rtw_inject_raw.h>
+#include <rtw_seq.h>
 
 /*
  * A frame injected by a sender that the CPU limits can be kept for a moment
@@ -817,7 +818,12 @@ struct sta_xmit_priv {
 	 * Written under tx_key_lock; read without it where a frame is serialized.
 	 */
 	u8	tx_key_gen;
-	u16 txseq_tid[16];
+	/*
+	 * The last sequence number drawn for each TID, in the low 12 bits.
+	 * Drawn with rtw_seq_next() only: the senders share no lock where they
+	 * draw (rtw_seq.h).
+	 */
+	ATOMIC_T txseq_tid[16];
 
 	/* uint	sta_tx_bytes; */
 	/* u64	sta_tx_pkts; */
