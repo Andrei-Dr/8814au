@@ -1,0 +1,5 @@
+rx_walk_model
+rx_walk_model.dSYM/
+steps.txt
+steps.txt.tmp
+mutant.*/

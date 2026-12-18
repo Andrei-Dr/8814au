@@ -3048,8 +3048,13 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	rtw_cfg80211_fill_chain_signal(psta, sinfo);
 	sinfo->filled |= STATION_INFO_INACTIVE_TIME;
 	sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
+	/*
+	 * Received: the MSDUs handed to the stack, as the interface counts
+	 * its own, not the MPDUs that arrived (those include what the reorder
+	 * window, the replay check and the 802.1X gate dropped afterwards).
+	 */
 	sinfo->filled |= STATION_INFO_RX_PACKETS;
-	sinfo->rx_packets = sta_rx_data_pkts(psta);
+	sinfo->rx_packets = sta_rx_delivered_pkts(psta);
 	sinfo->filled |= STATION_INFO_TX_PACKETS;
 	sinfo->tx_packets = psta->sta_stats.tx_pkts;
 
@@ -3809,6 +3814,7 @@ u8 rtw_cfg80211_scan_via_buddy(_adapter *padapter, struct cfg80211_scan_request 
 	for (i = 0; i < dvobj->iface_nums; i++) {
 		struct mlme_priv *buddy_mlmepriv;
 		struct rtw_wdev_priv *buddy_wdev_priv;
+		struct rtw_wdev_priv *first, *second;
 
 		iface = dvobj->padapters[i];
 		if (iface == NULL)
@@ -3825,8 +3831,23 @@ u8 rtw_cfg80211_scan_via_buddy(_adapter *padapter, struct cfg80211_scan_request 
 			continue;
 
 		buddy_wdev_priv = adapter_wdev_data(iface);
-		_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
-		_enter_critical_bh(&buddy_wdev_priv->scan_req_lock, &irqL);
+		/*
+		 * Both interfaces' scan_req_lock: this one's request is set only
+		 * while the buddy's is still there, or the buddy's completion
+		 * (rtw_cfg80211_indicate_scan_done_for_buddy()) would miss it.
+		 * The buddy can be in here for this interface at the same time,
+		 * so the two are taken in the order of the interfaces' ids,
+		 * whoever asks; the second is one more of the same class.
+		 */
+		if (padapter->iface_id < iface->iface_id) {
+			first = pwdev_priv;
+			second = buddy_wdev_priv;
+		} else {
+			first = buddy_wdev_priv;
+			second = pwdev_priv;
+		}
+		spin_lock_bh(&first->scan_req_lock);
+		spin_lock_nested(&second->scan_req_lock, SINGLE_DEPTH_NESTING);
 		if (buddy_wdev_priv->scan_request) {
 			pmlmepriv->scanning_via_buddy_intf = _TRUE;
 			_enter_critical_bh(&pmlmepriv->lock, &irqL);
@@ -3835,8 +3856,8 @@ u8 rtw_cfg80211_scan_via_buddy(_adapter *padapter, struct cfg80211_scan_request 
 			rtw_cfg80211_set_scan_req(pwdev_priv, request);
 			ret = _TRUE;
 		}
-		_exit_critical_bh(&buddy_wdev_priv->scan_req_lock, &irqL);
-		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+		spin_unlock(&second->scan_req_lock);
+		spin_unlock_bh(&first->scan_req_lock);
 
 		if (ret == _TRUE)
 			goto exit;
@@ -8423,6 +8444,14 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy,
 		goto exit;
 	}
 
+	/*
+	 * Reported from inside the request, on purpose: the command above was
+	 * waited for, so the radio is on the channel, and
+	 * cfg80211_ready_on_channel() only sends the event (it reads no state
+	 * that cfg80211 sets when this function returns, unlike
+	 * cfg80211_scan_done() for a scan). The event carries the cookie the
+	 * answer to the request carries.
+	 */
 	rtw_cfg80211_ready_on_channel(wdev, *cookie, channel, channel_type, duration, GFP_KERNEL);
 exit:
 	return err;

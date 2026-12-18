@@ -13,6 +13,7 @@ cd "$(dirname "$0")" || exit 2
 inc=${PARSER_INC:-../../include}
 core=${CORE:-../../core}
 osdep=${OSDEP:-../../os_dep/linux}
+hal=${HALCOM:-../../hal}
 tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
@@ -28,7 +29,7 @@ fail=0 total=0
 scratch() {
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/rtw_pmf.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ioctl_set.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
-	cp "$osdep"/recv_linux.c "$tmp"/ || exit 2
+	cp "$osdep"/recv_linux.c "$hal"/hal_com.c "$tmp"/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
 build() {
@@ -37,7 +38,7 @@ build() {
 }
 # the source checks of "make check" count as part of the run
 passes() {
-	make -s CORE="$tmp" OSDEP="$tmp" wiring >"$tmp/run.log" 2>&1 &&
+	make -s CORE="$tmp" OSDEP="$tmp" HALCOM="$tmp" wiring >"$tmp/run.log" 2>&1 &&
 	sh -c '"$0" "$1" >>"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
 }
 
@@ -57,7 +58,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|ioctl_linux.c|mlme_linux.c|recv_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
+	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|ioctl_linux.c|mlme_linux.c|recv_linux.c|usb_ops_linux.c) orig=$osdep/$file ;; hal_com.c) orig=$hal/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -1221,10 +1222,38 @@ mutant "join: the entry is marked as linked before the port of the new associati
 # the RX walk is given up with the ordering of an unlock (make wiring)
 mutant "walk: a holder gives the walk up without ordering what it wrote" usb_ops_linux.c \
 	's/\tclear_bit_unlock\((RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags\);\n\tclear_bit\(RTW_RX_URB_HOLD)/\tclear_bit($1/'
-mutant "walk: the poll gives the walk up without ordering what it wrote" usb_ops_linux.c \
-	's/(\trtw_recv_poll_frame_flush\(precvpriv\);\n\tclear_bit)_unlock\(/$1(/'
-mutant "walk: the tasklet gives the walk up without ordering what it wrote" usb_ops_linux.c \
-	's/(#endif\n\t\}\n\tclear_bit)_unlock\((RTW_RX_URB_WALKING)/$1($2/'
+mutant "walk: the end of a walk (the poll's, the tasklet's) gives the walk up without ordering what it wrote" usb_ops_linux.c \
+	's/(static void usb_rx_walk_end\(struct recv_priv \*precvpriv\)\n\{\n\tclear_bit)_unlock\(/$1(/'
+# a station's received count, taken where a frame leaves for the stack (make wiring)
+mutant "station count: a frame handed straight to the stack is not counted for its station" recv_linux.c \
+	's/(\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n)\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n/$1/'
+mutant "station count: a frame an AP sends on to another station is not counted for its sender" recv_linux.c \
+	's/(\t\t\t\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n)\t\t\t\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n/$1/'
+mutant "station count: a frame queued for the poll is not counted for its station" recv_linux.c \
+	's/\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n(\t\t\t\/\*\n\t\t\t \* Indicated by the poll)/$1/'
+mutant "station count: a frame for the poll is counted only on its locked queue" recv_linux.c \
+	's/\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n(\t\t\t\/\*\n\t\t\t \* Indicated by the poll.*?)(\t\t\tskb_queue_tail\(&precvpriv->rx_napi_skb_queue, pkt\);\n)/$1$2\t\t\tsta_rx_delivered(rframe->u.hdr.psta);\n/s'
+mutant "station count: the station dump reports the MPDUs that arrived" ioctl_cfg80211.c \
+	's/sinfo->rx_packets = sta_rx_delivered_pkts\(psta\);/sinfo->rx_packets = sta_rx_data_pkts(psta);/'
+mutant "station count: a reset leaves the count to the memset an increment can undo" hal_com.c \
+	's/\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);\n//'
+mutant "station count: a reset clears the count ahead of the memset" hal_com.c \
+	's/(\t_rtw_memset\(&sta->sta_stats, 0, sizeof\(sta->sta_stats\)\);\n)((?:\t[\/ ]\*.*\n)+)(\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);\n)/$3$1$2/'
+# a holder's release and the tasklet's walk against the hold bit (make wiring)
+mutant "walk: the release reads the queue with nothing that orders it behind the hold bit's clear" usb_ops_linux.c \
+	's/\tsmp_mb__after_atomic\(\);\n((?:\t[\/ ]\*[^\n]*\n)*\twake_up\(&precvpriv->rx_walk_wq\);\n\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'
+mutant "walk: the release's barrier is ahead of the hold bit's clear" usb_ops_linux.c \
+	's/(\tclear_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\);\n)((?:\t[\/ ]\*.*\n)+)\tsmp_mb__after_atomic\(\);\n/\tsmp_mb__after_atomic();\n$1$2/'
+mutant "walk: a completion kicks with nothing that orders its queued buffer before the kick" usb_ops_linux.c \
+	's/\t\t\tsmp_mb\(\);\n(\t\t\tusb_rx_kick\(padapter\);)/$1/'
+mutant "walk: a completion's barrier orders only stores" usb_ops_linux.c \
+	's/\t\t\tsmp_mb\(\);\n(\t\t\tusb_rx_kick\(padapter\);)/\t\t\tsmp_wmb();\n$1/'
+mutant "walk: a completion's barrier comes after its kick" usb_ops_linux.c \
+	's/\t\t\tsmp_mb\(\);\n(\t\t\tusb_rx_kick\(padapter\);\n)/$1\t\t\tsmp_mb();\n/'
+mutant "walk: the tasklet empties the queue without a look at the hold bit" usb_ops_linux.c \
+	's/\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)\n\t       && NULL != /\twhile (NULL != /'
+mutant "walk: the tasklet looks at the hold bit after the buffer it takes" usb_ops_linux.c \
+	's/\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)\n\t       && (NULL != \(pskb = skb_dequeue\(&precvpriv->rx_skb_queue\)\))\) \{/\twhile ($1\n\t       && !test_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags)) {/'
 # a TDLS peer's key, for software decryption (make wiring)
 mutant "no key: a TDLS peer's key not put where RX takes it over" rtw_tdls.c \
 	's/\t_rtw_memcpy\(ptdls_sta->dot118021x_UncstKey\.skey, ptdls_sta->tpk\.tk, sizeof\(ptdls_sta->tpk\.tk\)\);\n//'
@@ -1768,7 +1797,7 @@ mutant "site: an answer to a shared key challenge taken as decrypted" rtw_mlme_e
 mutant "site: a frame netif_rx() took not counted" recv_linux.c \
 	's/(\t\tif \(ret == NET_RX_SUCCESS\) \{\n)\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n/$1/'
 mutant "site: a frame an AP forwards not counted" recv_linux.c \
-	's/\t\t\t\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n(\t\t\t\t\t\tDBG_COUNTER\(padapter->rx_logs\.os_indicate_ap_forward\);)/$1/'
+	's/\t\t\t\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n(\t\t\t\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n\t\t\t\t\t\tDBG_COUNTER\(padapter->rx_logs\.os_indicate_ap_forward\);)/$1/'
 mutant "site: a NAPI batch not counted" recv_linux.c \
 	's/\tif \(pkts\)\n\t\trtw_rx_stack_add\(precvpriv, pkts, bytes\);\n//'
 mutant "site: a monitor frame counted whether netif_rx() took it or not" recv_linux.c \

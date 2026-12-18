@@ -26,6 +26,7 @@ PARSER_INC ?= ../../include
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
 HAL ?= ../../hal/rtl8814a/usb
+HALCOM ?= ../../hal
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-missing-field-initializers
@@ -196,6 +197,15 @@ mode-sites:
 # clear_bit_unlock() at its three places, the holder's release, the NAPI
 # poll and the tasklet: what was written during a walk or a hold is ordered
 # before the next one sees the bit clear.
+# A station's received count (the station dump) is taken where a frame
+# leaves for the stack, beside the interface's own: at both
+# rtw_rx_stack_add() of rtw_os_recv_indicate_pkt() and ahead of the two
+# queues the poll delivers from, never where the MPDU arrives.
+# The holder's release puts a full barrier between its clear of the hold bit
+# and its look at the buffer queue (a completion queues, then has the bit
+# read: without the barrier each side can miss the other's write), and the
+# tasklet looks at the hold bit before every buffer it takes, so a holder
+# waits for one aggregate and not for a queue that transfers keep filling.
 # rtw_tdls_install_key() (CONFIG_TDLS) copies the peer's TPK-TK into the
 # entry's pairwise key, under tx_key_lock, before rtw_rx_key_install() takes
 # that key over for software decryption: never the zeroes of a new entry.
@@ -220,8 +230,41 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 		{ echo "wiring: rtw_tdls_install_key() does not put the peer's TPK-TK into its entry's pairwise key, under tx_key_lock, before RX takes that key over"; exit 1; }
 	@n=$$(grep -c 'clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \
 	 b=$$(grep -c 'clear_bit(RTW_RX_URB_WALKING' $(OSDEP)/usb_ops_linux.c); \
-	 [ "$$n" = 3 ] && [ "$$b" = 0 ] || \
-		{ echo "wiring: the RX walk is given up $$n times with clear_bit_unlock() (3 expected: the holder, the poll, the tasklet) and $$b times with a clear_bit() that orders nothing"; exit 1; }
+	 [ "$$n" = 2 ] && [ "$$b" = 0 ] || \
+		{ echo "wiring: the RX walk is given up $$n times with clear_bit_unlock() (2 expected: the holder's release, and usb_rx_walk_end() for the poll and the tasklet) and $$b times with a clear_bit() that orders nothing"; exit 1; }
+	@awk '/^void rtw_os_recv_indicate_pkt\(/ { p = 1 } \
+	     p && /sta_rx_delivered\(rframe->u\.hdr\.psta\);/ { n++; if (prev ~ /rtw_rx_stack_add\(precvpriv, 1, len\);/) a++; else if (!q) b++ } \
+	     p && /rtw_rx_stack_add\(/ { s++ } \
+	     p && /skb_queue_tail\(&precvpriv->rx_(poll_skbs|napi_skb_queue), pkt\);/ { q++ } \
+	     p { prev = $$0 } \
+	     p && /^}/ { exit } END { exit !(n == 3 && s == 2 && a == 2 && b == 1 && q == 2) }' $(OSDEP)/recv_linux.c || \
+		{ echo "wiring: rtw_os_recv_indicate_pkt() does not count a frame for its station at each of its three ways out to the stack (beside both rtw_rx_stack_add(), and ahead of the two queues of the poll)"; exit 1; }
+	@n=$$(grep -c 'sinfo->rx_packets = sta_rx_delivered_pkts(psta);' $(OSDEP)/ioctl_cfg80211.c); \
+	 b=$$(grep -c 'sinfo->rx_packets = sta_rx_data_pkts' $(OSDEP)/ioctl_cfg80211.c); \
+	 [ "$$n" = 1 ] && [ "$$b" = 0 ] || \
+		{ echo "wiring: the station dump reports as received something else than the MSDUs handed to the stack (sta_rx_delivered_pkts())"; exit 1; }
+	@awk '$(NORM) /^void rtw_sta_stats_reset\(/ { p = 1 } \
+	     p && /^\t_rtw_memset\(&sta->sta_stats, 0, sizeof\(sta->sta_stats\)\);$$/ { m = 1 } \
+	     p && m && /^\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);$$/ { ok = 1 } \
+	     p && /^}/ { exit } END { exit !ok }' $(HALCOM)/hal_com.c || \
+		{ echo "wiring: rtw_sta_stats_reset() does not clear a station's received count with an atomic store after its memset (sta_rx_delivered() counts it without a lock)"; exit 1; }
+	@awk '$(NORM) /^void usb_rx_walk_release\(/ { p = 1 } \
+	     p && /^\tclear_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\);$$/ { h = 1 } \
+	     p && h && /^\tsmp_mb__after_atomic\(\);$$/ { m = 1 } \
+	     p && /skb_queue_empty\(&precvpriv->rx_skb_queue\)/ { n++; if (m) ok = 1 } \
+	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
+		{ echo "wiring: usb_rx_walk_release() does not order its read of the buffer queue behind its clear of the hold bit (smp_mb__after_atomic())"; exit 1; }
+	@awk '$(NORM) /^#define RTW_RX_URB_HOLD/ { d = 1 } d && /^void usb_read_port_complete\(.*\)$$/ { p = 1 } \
+	     p && /skb_queue_tail\(&precvpriv->rx_skb_queue, precvbuf->pskb\);/ { q = 1 } \
+	     p && /usb_rx_kick\(padapter\);/ { n++; if (q && prev ~ /^\t\t\tsmp_mb\(\);$$/) ok = 1 } \
+	     p { prev = $$0 } \
+	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
+		{ echo "wiring: usb_read_port_complete() kicks the walk without a full barrier between the buffer it queued and the kick (smp_mb(), the pair of usb_rx_walk_release()'s)"; exit 1; }
+	@awk '$(NORM) /^#define RTW_RX_URB_HOLD/ { d = 1 } d && /^void usb_recv_tasklet\(/ { p = 1 } \
+	     p && /skb_dequeue\(&precvpriv->rx_skb_queue\)/ { n++; if (prev ~ /^\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)$$/) ok = 1 } \
+	     p { prev = $$0 } \
+	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
+		{ echo "wiring: usb_recv_tasklet() takes a buffer off the queue without a look at the hold bit first: a holder waits for as long as transfers keep coming"; exit 1; }
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \
 	 w=$$(grep -c 'if (goes_on) {[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \

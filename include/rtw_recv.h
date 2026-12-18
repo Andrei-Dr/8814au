@@ -578,6 +578,8 @@ struct recv_priv {
 	u32 rx_urb_retry_ms;	/* backoff: grown by the retry work, reset when an error streak ends */
 	ATOMIC_T rx_urb_err_burst;	/* error completions since the last good one */
 	unsigned long rx_urb_flags;	/* RTW_RX_URB_HALT */
+	/* a holder that waits for the RX walker bit sleeps here; the walk that gives it up wakes it (usb_rx_walk_hold()) */
+	wait_queue_head_t rx_walk_wq;
 #endif
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 	struct rtw_rx_agg rx_agg;
@@ -1087,46 +1089,6 @@ __inline static u8 *recvframe_pull_tail(union recv_frame *precvframe, sint sz)
 	precvframe->u.hdr.len -= sz;
 
 	return precvframe->u.hdr.rx_tail;
-
-}
-
-__inline static union recv_frame *rxmem_to_recvframe(u8 *rxmem)
-{
-	/* due to the design of 2048 bytes alignment of recv_frame, we can reference the union recv_frame */
-	/* from any given member of recv_frame. */
-	/* rxmem indicates the any member/address in recv_frame */
-
-	return (union recv_frame *)(((SIZE_PTR)rxmem >> RXFRAME_ALIGN) << RXFRAME_ALIGN);
-
-}
-
-__inline static union recv_frame *pkt_to_recvframe(_pkt *pkt)
-{
-
-	u8 *buf_star = (u8 *)pkt;
-	union recv_frame *precv_frame;
-	precv_frame = rxmem_to_recvframe((unsigned char *)buf_star);
-
-	return precv_frame;
-}
-
-__inline static u8 *pkt_to_recvmem(_pkt *pkt)
-{
-	/* return the rx_head */
-
-	union recv_frame *precv_frame = pkt_to_recvframe(pkt);
-
-	return	precv_frame->u.hdr.rx_head;
-
-}
-
-__inline static u8 *pkt_to_recvdata(_pkt *pkt)
-{
-	/* return the rx_data */
-
-	union recv_frame *precv_frame = pkt_to_recvframe(pkt);
-
-	return	precv_frame->u.hdr.rx_data;
 
 }
 

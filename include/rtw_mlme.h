@@ -675,17 +675,8 @@ struct ft_roam_info {
 #define rtw_wnm_set_ext_cap_btm(_pEleStart, _val) \
 	SET_BITS_TO_LE_1BYTE(((u8 *)(_pEleStart))+2, 3, 1, _val)
 
-#define wnm_btm_bss_term_inc(p) (*((u8 *)((p)+3)) & BSS_TERMINATION_INCLUDED)
-
-#define wnm_btm_ess_disassoc_im(p) (*((u8 *)((p)+3)) & ESS_DISASSOC_IMMINENT)
-
-#define wnm_btm_req_mode(p) (*((u8 *)((p)+3)))
-
-#define wnm_btm_disassoc_timer(p) (*((u16 *)((p)+4)))
-
-#define wnm_btm_valid_interval(p) (*((u8 *)((p)+6)))
-
-#define wnm_btm_term_duration_offset(p) ((p)+7)
+/* a BTM request is read by rtw_wnm_btm_req_parse(), with its length in hand */
+#include <rtw_wnm_btm.h>
 
 /*IEEE Std 80211k Figure 7-95b Neighbor Report element format*/
 struct nb_rpt_hdr {
@@ -696,22 +687,6 @@ struct nb_rpt_hdr {
 	u8 reg_class;
 	u8 ch_num;
 	u8 phy_type;	
-};
-
-/*IEEE Std 80211v, Figure 7-95e2¡XBSS Termination Duration subelement field format */
-struct btm_term_duration {
-	u8 id;
-	u8 len;
-	u64 tsf;
-	u16 duration;
-};
-
-/*IEEE Std 80211v, Figure 7-101n8¡XBSS Transition Management Request frame body format */
-struct btm_req_hdr {
-	u8 req_mode;
-	u16 disassoc_timer;
-	u8 validity_interval;
-	struct btm_term_duration term_duration;
 };
 
 /*IEEE Std 80211v,  Table 7-43b Optional Subelement IDs for Neighbor Report*/

@@ -54,7 +54,11 @@
 #                            which header ^<H>$ it stands under (the body of a
 #                            braceless one, or in the block of one with
 #                            braces), and then it need not stand on the
-#                            unconditional path. With "before", every
+#                            unconditional path. A call with neither "inside"
+#                            nor "before" also stands behind no return or
+#                            goto of that path (one that always leaves the
+#                            function; a label in between makes the code
+#                            reachable again). With "before", every
 #                            statement matching <O> comes after it, inside
 #                            its block, under its conditions
 #   order <S1> => <S2> [=> <S3>...]
@@ -104,7 +108,8 @@
 # in an #elif or #else that an earlier branch of its chain leaves dead, put
 # inside an unrelated block, moved behind what it protects (a call or guard with a "before" or "ahead"), or taken out, and
 # what it protects copied ahead of it; a call also put under if (0) and under
-# an unrelated if; an ordered statement taken out or
+# an unrelated if, and a call that names nothing it stands under or before put
+# behind a return and behind a goto; an ordered statement taken out or
 # moved past its neighbor, and the first one let go and taken again around
 # the middle one; the statement a then, need or count check stands on taken
 # out, its constant changed by one, a counted statement doubled.
@@ -704,6 +709,24 @@ function conditional(k, plain, inside,    b, hit, are) {
 	return inside != "" && !hit
 }
 
+# The statement ahead of k, on the unconditional path of k's function and
+# under #if conditions k is under too, that always leaves the function: a
+# return, or a goto. "" when there is none, or when a label stands between
+# it and k (the code behind a label can be reached again). A call on the
+# unconditional path behind such a statement never runs, wherever it stands.
+function left_before(k,    j, d) {
+	d = ""
+	for (j = fnopen(k) + 1; j < k; j++) {
+		if (fnb[j] != fnb[k] || conditional(j, 1, "") || !condin(scond[j], scond[k]))
+			continue
+		if (st[j] ~ /^[A-Za-z_][A-Za-z0-9_]*:$/)
+			d = ""
+		else if (d == "" && st[j] ~ /^(return[ ;(]|goto )/)
+			d = st[j]
+	}
+	return d
+}
+
 function braceless(k) {
 	return st[k] ~ /^((\} )?(else )?(if|while|for) ?\(.*\)|(\} )?else)$/
 }
@@ -1071,7 +1094,14 @@ op == "call" {
 		bad(where ": " why)
 	else if (k && (c = dead_cond(k, oi)) != "")
 		bad(where ": \"" st[k] "\" is under #if " c ", which the module's build does not set")
+	else if (k && o == "" && inh == "" && (why = left_before(k)) != "")
+		bad(where ": \"" st[k] "\" stands behind \"" why "\", which always leaves the function")
 	if (k) {
+		# not for a statement that closes a block (the end of a do-while): the line ahead of it is inside the block
+		if (o == "" && inh == "" && st[k] !~ /^\}/) {
+			mut("statement put behind a return", "ins", sfirst[k], "return;", "")
+			mut("statement put behind a goto", "ins", sfirst[k], "goto rtw_unrelated_label;", "")
+		}
 		mut("statement taken out", "del", sfirst[k], slast[k], "")
 		mut("statement put under if (0)", "ins", sfirst[k], "if (0)", "")
 		mut("statement put under an unrelated if", "ins", sfirst[k], "if (rtw_unrelated_flag)", "")
