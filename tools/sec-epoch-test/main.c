@@ -475,6 +475,48 @@ static void test_fixed(void)
 	CHECK(rtw_sec_join_lesser(&e, 0));
 	CHECK(!rtw_sec_join_lesser(&e, 1));
 
+	/*
+	 * The join's command is issued in the same step that looks at the
+	 * settings: on lesser ones it is not issued and nothing moves (the
+	 * request that turned encryption off came after the scan's end looked,
+	 * and before this); otherwise it is the issue rtw_sec_join_issued()
+	 * makes, and a reset queued before it is void.
+	 */
+	{
+		struct rtw_sec_epoch was, want;
+		int ask, prot, owed, open;
+
+		for (ask = 0; ask < 2; ask++)
+			for (prot = 0; prot < 2; prot++)
+				for (owed = 0; owed < 2; owed++)
+					for (open = 0; open < 2; open++) {
+						memset(&e, 0, sizeof(e));
+						e.gen = 7 + ask + 2 * prot;
+						e.reset_owed = owed;
+						e.writes_open = open;
+						rtw_sec_join_prot_asked(&e, 1, ask);
+						was = e;
+						want = e;
+						rtw_sec_join_issued(&want);
+						if (ask && !prot) {
+							CHECK(!rtw_sec_join_issue(&e, prot));
+							CHECK(!memcmp(&e, &was, sizeof(e)));
+						} else {
+							CHECK(rtw_sec_join_issue(&e, prot));
+							CHECK(!memcmp(&e, &want, sizeof(e)));
+							CHECK(!e.reset_owed && !e.writes_open && e.join_gen == e.gen);
+						}
+					}
+
+		/* asked protected, a reset queued, encryption off at the issue: the reset stays due */
+		memset(&e, 0, sizeof(e));
+		rtw_sec_connect_begin(&e);
+		rtw_sec_join_asked(&e, 1);
+		rtw_sec_join_prot_asked(&e, 1, 1);
+		CHECK(!rtw_sec_join_issue(&e, 0));
+		CHECK(rtw_sec_join_dropped(&e));	/* it ends as a join with no BSS: its settings go */
+	}
+
 	/* the number wraps without losing its meaning */
 	memset(&e, 0, sizeof(e));
 	e.gen = 0xffffffffu;

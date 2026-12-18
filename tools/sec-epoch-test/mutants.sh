@@ -152,6 +152,12 @@ mutant "a join issued leaves the reset owed" \
 	's/(rtw_sec_join_issued\(struct rtw_sec_epoch \*e\)\n\{\n)\te->reset_owed = 0;\n/$1/'
 mutant "a join issued leaves the connect's writes open" \
 	's/(rtw_sec_join_issued\(struct rtw_sec_epoch \*e\)\n\{\n\te->reset_owed = 0;\n)\te->writes_open = 0;\n/$1/'
+mutant "the issue step issues a join on lesser settings" \
+	's/\tif \(rtw_sec_join_lesser\(e, prot\)\)\n\t\treturn 0;\n(\trtw_sec_join_issued\(e\);\n\treturn 1;)/$1/'
+mutant "a join refused at the issue step moves the state" \
+	's/(\tif \(rtw_sec_join_lesser\(e, prot\)\)\n)\t\treturn 0;\n/$1\t\treturn rtw_sec_join_issued(e), 0;\n/'
+mutant "the issue step does not issue" \
+	's/(\t\treturn 0;\n)\trtw_sec_join_issued\(e\);\n(\treturn 1;)/$1$2/'
 mutant "a join issued is not remembered" \
 	's/\te->join_gen = e->gen;\n//'
 mutant "a failed join clears whatever is in place" \

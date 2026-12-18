@@ -3357,6 +3357,7 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 	struct	stadel_event *pstadel	= (struct stadel_event *)pbuf;
 	struct wlan_network *tgt_network = &(pmlmepriv->cur_network);
 	struct mlme_ext_info *pmlmeinfo = &(adapter->mlmeextpriv.mlmext_info);
+	bool was_adhoc = false;
 
 	RTW_INFO("%s(mac_id=%d)=" MAC_FMT "\n", __func__, pstadel->mac_id, MAC_ARG(pstadel->macaddr));
 
@@ -3511,10 +3512,21 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 			if (check_fwstate(pmlmepriv, WIFI_ADHOC_STATE)) {
 				set_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
 				_clr_fwstate_(pmlmepriv, WIFI_ADHOC_STATE);
+				was_adhoc = true;
 			}
 
-			if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS)
+			/*
+			 * No IBSS starts (not queued, or the settings are less than the
+			 * join was asked for on): no master mode without a BSS, which
+			 * the next request for this SSID would take as started.
+			 */
+			if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS) {
 				RTW_ERR("rtw_create_ibss_cmd FAIL\n");
+				if (was_adhoc) {
+					set_fwstate(pmlmepriv, WIFI_ADHOC_STATE);
+					_clr_fwstate_(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
+				}
+			}
 
 		}
 

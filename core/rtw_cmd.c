@@ -1509,8 +1509,14 @@ exit:
 
 inline u8 rtw_create_ibss_cmd(_adapter *adapter, int flags)
 {
-	/* the network starts on the security settings in place, as a join does: rtw_sec_epoch.h */
-	rtw_sec_join_begin(adapter, true);
+	/*
+	 * The network starts on the security settings in place, as a join does
+	 * (rtw_sec_epoch.h), and like a join not on settings less than the
+	 * ones it was asked for on: an ad-hoc join that finds no network starts
+	 * its own, and would start it open (rtw_joinbss_cmd()).
+	 */
+	if (!rtw_sec_join_issue_now(adapter))
+		return _FAIL;
 
 	return rtw_createbss_cmd(adapter, flags
 		, 1
@@ -1601,10 +1607,21 @@ u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork)
 	u32 tmp_len;
 	u8 *ptmp = NULL;
 
-	rtw_led_control(padapter, LED_CTL_START_TO_LINK);
+	/*
+	 * The join takes the security settings in place: no reset queued before
+	 * this clears them. Unless they are less than what the join was asked
+	 * for on (rtw_sec_epoch.h): the scan's end looked before it chose the
+	 * BSS, and a setting written since would have this join go out open,
+	 * to the open BSS it chose on that setting. Looking and taking are one
+	 * step here, so no setting falls between them; a join refused here
+	 * ends as one that could not be queued, with no BSS.
+	 */
+	if (!rtw_sec_join_issue_now(padapter)) {
+		res = _FAIL;
+		goto exit;
+	}
 
-	/* the join takes the security settings in place: no reset queued before this clears them */
-	rtw_sec_join_begin(padapter, true);
+	rtw_led_control(padapter, LED_CTL_START_TO_LINK);
 
 	/* a new join: the result of an earlier one does not apply to it */
 	pmlmepriv->join_status = 0;

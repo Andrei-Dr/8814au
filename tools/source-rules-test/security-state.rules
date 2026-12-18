@@ -32,9 +32,12 @@ call rtw_sec_next_setting\(padapter\); before securitypriv\.(dot11AuthAlgrthm|nd
 
 rule a join asked for on the settings in place voids a reset queued before it
 in core/rtw_cmd.c rtw_joinbss_cmd
-call rtw_sec_join_begin\(padapter, true\); before rtw_enqueue_cmd\(
+guard if \(!rtw_sec_join_issue_now\(padapter\)\) \{ => res = _FAIL; => goto exit; before rtw_enqueue_cmd\(
+guard if \(!rtw_sec_join_issue_now\(padapter\)\) \{ => res = _FAIL; => goto exit; before rtw_restruct_sec_ie\(
 in core/rtw_cmd.c rtw_create_ibss_cmd
-call rtw_sec_join_begin\(adapter, true\); before ^return rtw_createbss_cmd\(
+guard if \(!rtw_sec_join_issue_now\(adapter\)\) => return _FAIL; before ^return rtw_createbss_cmd\(
+in os_dep/linux/mlme_linux.c rtw_sec_join_issue_now
+held issued = rtw_sec_join_issue\(&adapter->sec_epoch, rtw_sec_prot\(adapter\)\); => _enter_critical_bh\(&adapter->security_key_mutex, &irqL\); => _exit_critical_bh\(&adapter->security_key_mutex, &irqL\);
 in core/rtw_cmd.c rtw_startbss_cmd
 call rtw_sec_join_begin\(adapter, true\); before ^return rtw_createbss_cmd\(
 in core/rtw_ioctl_set.c rtw_do_join

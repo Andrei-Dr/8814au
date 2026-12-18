@@ -220,6 +220,25 @@ static inline void rtw_sec_join_issued(struct rtw_sec_epoch *e)
 }
 
 /*
+ * The command of a join that was asked for is about to be issued on the
+ * settings in place (prot: encryption is set): it is not, when they are less
+ * than what the join was asked for on (rtw_sec_join_lesser()). The scan's
+ * end asks that too, but before the BSS is chosen: a request that turns
+ * encryption off between that look and the issue had the join choose an open
+ * BSS of the same name and go out open. The look and the issue are one step
+ * of the caller's hold here. Returns whether the join is issued; one that is
+ * not leaves the state as it was, for the caller to end as a join with no
+ * BSS.
+ */
+static inline int rtw_sec_join_issue(struct rtw_sec_epoch *e, int prot)
+{
+	if (rtw_sec_join_lesser(e, prot))
+		return 0;
+	rtw_sec_join_issued(e);
+	return 1;
+}
+
+/*
  * The join that was issued could not start: whether the state is still that
  * join's to clear (no connect has begun and no join was asked for since).
  */
