@@ -97,7 +97,7 @@ guard if \(target_bw > padapter->mlmeextpriv\.cur_bwmode\) => target_bw = padapt
 # offset (join_cmd_hdl()); the AP's HT operation element names its own
 # secondary channel, which is not this link's.
 rule a link 20 MHz wide does not take the offset of the AP's secondary channel when the join succeeds
-in core/rtw_mlme.c rtw_update_ht_cap
+in core/rtw_mlme.c
 each pmlmeext->cur_ch_offset = => if \(pmlmeext->cur_bwmode != CHANNEL_WIDTH_20\) \{
 
 # A link that ends with no connect waiting (connect_req) is one event to
