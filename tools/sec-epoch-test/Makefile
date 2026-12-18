@@ -59,11 +59,14 @@ wiring: $(OSDEP)/mlme_linux.c $(CORE)/rtw_ap.c $(INC)/rtw_security.h giveup-site
 # places that say so are kernel-only: the connect's error exit, taken only
 # when this call began the writes; the user's disconnect, after the join is
 # aborted; the IBSS join's two error exits (a static WEP key that is
-# refused, a join that cannot be started); the two AP starts; and the one
+# refused, a join that cannot be started); the two AP starts; the one
 # place a join asked for is given up for want of a BSS, before its
-# disconnect is reported, so that the reset queued there is due. Each site
-# is named by its function, so a site that moves keeps no count.
-giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c
+# disconnect is reported, so that the reset queued there is due; and the
+# IBSS an ad hoc join starts when it finds no network, refused (on settings
+# less than the join was asked for on), at the scan's end and in
+# rtw_do_join(), which ends that join as one with no BSS. Each site is
+# named by its function, so a site that moves keeps no count.
+giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c $(CORE)/rtw_ioctl_set.c
 	@n=$$(grep -c 'rtw_sec_assoc_abandoned(' $(OSDEP)/ioctl_cfg80211.c); \
 	[ "$$n" = 6 ] || { echo "giveup-sites: $$n of 6 places in ioctl_cfg80211.c give their settings up when no join follows"; exit 1; }
 	@awk 'BEGIN { want["cfg80211_rtw_join_ibss"] = 2; want["cfg80211_rtw_connect"] = 1; \
@@ -102,12 +105,21 @@ giveup-sites: $(OSDEP)/ioctl_cfg80211.c $(CORE)/rtw_mlme.c
 	     END { exit !ok }' $(OSDEP)/ioctl_cfg80211.c || \
 		{ echo "giveup-sites: cfg80211_rtw_disconnect() does not end a connect's wait for its join after the join is aborted"; exit 1; }
 	@awk '/^void rtw_surveydone_event_callback\(/ { p = 1 } \
+	     p && /rtw_create_ibss_cmd\(adapter, 0\) != _SUCCESS\) \{$$/ { c = NR } \
 	     p && /rtw_sec_join_no_bss\(adapter\);/ { n++; j = NR } \
 	     p && j && NR == j + 1 { if ($$0 ~ /^\t*rtw_indicate_disconnect\(adapter, 0, _FALSE\);$$/) d++; \
-				     else if ($$0 ~ /^\t*pmlmepriv->to_join = _FALSE;$$/) a++; j = 0 } \
+				     else if ($$0 ~ /^\t*pmlmepriv->to_join = _FALSE;$$/) a++; \
+				     else if (c && j <= c + 2 && $$0 ~ /^\t*init_fwstate\(pmlmepriv, fw_state\);$$/) i++; j = 0 } \
 	     p && /^}/ { exit } \
-	     END { exit !(n == 2 && d == 1 && a == 1) }' $(CORE)/rtw_mlme.c || \
-		{ echo "giveup-sites: rtw_surveydone_event_callback() does not end the connect of a join without a BSS before it reports the disconnect, and of an ad hoc join it does not make before it disarms it"; exit 1; }
+	     END { exit !(n == 3 && d == 1 && a == 1 && i == 1) }' $(CORE)/rtw_mlme.c || \
+		{ echo "giveup-sites: rtw_surveydone_event_callback() does not end the connect of a join without a BSS before it reports the disconnect, of an ad hoc join it does not make before it disarms it, and of an IBSS start that is refused before it goes back to its mode"; exit 1; }
+	@awk '/^u8 rtw_do_join\(/ { p = 1 } \
+	     p && /^\t*if \(rtw_create_ibss_cmd\(padapter, 0\) != _SUCCESS\) \{$$/ { c = NR; next } \
+	     p && c && NR == c + 1 { ok = ($$0 ~ /^\t*rtw_sec_join_no_bss\(padapter\);$$/); c = 0 } \
+	     p && /rtw_sec_join_no_bss\(/ { n++ } \
+	     p && /^}/ { exit } \
+	     END { exit !(ok && n == 1) }' $(CORE)/rtw_ioctl_set.c || \
+		{ echo "giveup-sites: rtw_do_join() does not end the connect of an ad hoc join whose IBSS start is refused"; exit 1; }
 
 # Every request that starts a BSS writes that BSS's security settings, and
 # says so before the first of them, or the reset still queued for the

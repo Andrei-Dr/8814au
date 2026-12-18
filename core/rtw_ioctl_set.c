@@ -165,9 +165,13 @@ u8 rtw_do_join(_adapter *padapter)
 				/*
 				 * No IBSS starts and no join follows: the request ends
 				 * here and leaves nothing behind, no master mode
-				 * without a BSS and no join for the next scan's end.
+				 * without a BSS, no join for the next scan's end, and
+				 * no settings that wait for a join (refused on
+				 * settings less than it was asked for on, it ends as
+				 * a join with no BSS: rtw_sec_epoch.h).
 				 */
 				if (rtw_create_ibss_cmd(padapter, 0) != _SUCCESS) {
+					rtw_sec_join_no_bss(padapter);
 					init_fwstate(pmlmepriv, fw_state);
 					pmlmepriv->to_join = _FALSE;
 					ret = _FAIL;

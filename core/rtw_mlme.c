@@ -1518,10 +1518,14 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 
 					/*
 					 * No IBSS starts: no master mode without a BSS, which
-					 * the next request for this SSID would take as started.
+					 * the next request for this SSID would take as started,
+					 * and no settings that wait for a join (refused on
+					 * settings less than it was asked for on, it ends as a
+					 * join with no BSS: rtw_sec_epoch.h).
 					 */
 					if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS) {
 						RTW_ERR("rtw_create_ibss_cmd FAIL\n");
+						rtw_sec_join_no_bss(adapter);
 						init_fwstate(pmlmepriv, fw_state);
 					}
 

@@ -515,6 +515,19 @@ static void test_fixed(void)
 		rtw_sec_join_prot_asked(&e, 1, 1);
 		CHECK(!rtw_sec_join_issue(&e, 0));
 		CHECK(rtw_sec_join_dropped(&e));	/* it ends as a join with no BSS: its settings go */
+		/* and the wait is over: the next link's reset is due, not stamped past */
+		s = rtw_sec_reset_queued(&e);
+		CHECK(rtw_sec_reset_due(&e, s));
+
+		/* left waiting (the refused IBSS start that did not end its join), every later reset was void */
+		memset(&e, 0, sizeof(e));
+		rtw_sec_connect_begin(&e);
+		rtw_sec_join_asked(&e, 1);
+		rtw_sec_join_prot_asked(&e, 1, 1);
+		CHECK(!rtw_sec_join_issue(&e, 0));
+		s = rtw_sec_reset_queued(&e);
+		CHECK(!rtw_sec_reset_due(&e, s));
+		CHECK(!rtw_sec_join_asked(&e, 1));	/* nor did the user's next join clear what it left */
 	}
 
 	/* the number wraps without losing its meaning */

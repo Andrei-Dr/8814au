@@ -305,6 +305,14 @@ smutant "an ad hoc join refused for lesser settings starts an IBSS of its own" c
 	's/(\t+\} else if \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _FALSE\) \{\n)/\t\t\t\trtw_create_ibss_cmd(adapter, 0);\n$1/'
 smutant "an ad hoc join refused for lesser settings leaves its connect waiting" core/rtw_mlme.c \
 	's/(_FW_LINKED\) == _FALSE && rtw_sec_join_lesser_now\(adapter\)\) \{\n[\s\S]*?)\t+rtw_sec_join_no_bss\(adapter\);\n/$1/'
+smutant "the scan's end leaves the connect of a refused IBSS start waiting" core/rtw_mlme.c \
+	's/(\t+RTW_ERR\("rtw_create_ibss_cmd FAIL\\n"\);\n)\t+rtw_sec_join_no_bss\(adapter\);\n(\t+init_fwstate\(pmlmepriv, fw_state\);\n)/$1$2/'
+smutant "the scan's end ends the connect of an IBSS start that was made (count kept)" core/rtw_mlme.c \
+	's/(\t+RTW_ERR\("rtw_create_ibss_cmd FAIL\\n"\);\n)\t+rtw_sec_join_no_bss\(adapter\);\n(\t+init_fwstate\(pmlmepriv, fw_state\);\n\t+\}\n)/$1$2\t\t\t\t\trtw_sec_join_no_bss(adapter);\n/'
+smutant "rtw_do_join leaves the connect of a refused IBSS start waiting" core/rtw_ioctl_set.c \
+	's/(\tif \(rtw_create_ibss_cmd\(padapter, 0\) != _SUCCESS\) \{\n)\t+rtw_sec_join_no_bss\(padapter\);\n/$1/'
+smutant "rtw_do_join ends the connect of an IBSS start that was made (count kept)" core/rtw_ioctl_set.c \
+	's/(\tif \(rtw_create_ibss_cmd\(padapter, 0\) != _SUCCESS\) \{\n)\t+rtw_sec_join_no_bss\(padapter\);\n((?:.*\n){4}\t+\}\n)/$1$2\t\t\t\trtw_sec_join_no_bss(padapter);\n/'
 smutant "the user's ask records what was in place before its reset" os_dep/linux/mlme_linux.c \
 	's/(\tif \(rtw_sec_join_asked\(&adapter->sec_epoch, 1\)\)\n)(\t\trtw_sec_state_reset\(adapter\);\n)([^\n]*\n)(\trtw_sec_join_prot_asked\(&adapter->sec_epoch, 1, rtw_sec_prot\(adapter\)\);\n)/$4$1$2/'
 smutant "the user's ask records nothing" os_dep/linux/mlme_linux.c \
