@@ -42,3 +42,10 @@ need ^return -EINVAL;$
 need ^ret = -ENOENT;$
 need ^ret = -EBUSY;$
 never ^(return|ret =) -1;$
+
+rule the wake-pattern command answers -EINVAL for a pattern its parser refuses and for a full pattern table, and gives back the power-save hold it took on every way out
+in os_dep/linux/ioctl_linux.c rtw_wowlan_set_pattern under CONFIG_WOWLAN
+never ret = rtw_wowlan_parser_pattern_cmd\(
+count 3 ^ret = -EINVAL;$
+need ^rtw_ps_deny_cancel\(padapter, PS_DENY_IOCTL\);$
+count 3 ^goto _rtw_wowlan_set_pattern_exit;$

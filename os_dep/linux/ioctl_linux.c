@@ -8532,17 +8532,18 @@ static int rtw_wowlan_set_pattern(struct net_device *dev,
 				RTW_INFO("WARNING: priv-pattern is full(idx: %d)\n",
 					 pwrpriv->wowlan_pattern_idx);
 				RTW_INFO("WARNING: please clean priv-pattern first\n");
+				/* no exit from here: the power-save hold taken above is given back below */
 				ret = -EINVAL;
-				goto _rtw_wowlan_set_pattern_exit;
 			} else {
 				index = pwrpriv->wowlan_pattern_idx;
-				ret = rtw_wowlan_parser_pattern_cmd(input,
+				/* the parser answers whether it took the pattern, not an errno */
+				if (rtw_wowlan_parser_pattern_cmd(input,
 					    pwrpriv->patterns[index].content,
 					    &pwrpriv->patterns[index].len,
-					    pwrpriv->patterns[index].mask);
-
-				if (ret == _TRUE)
+					    pwrpriv->patterns[index].mask) == _TRUE)
 					pwrpriv->wowlan_pattern_idx++;
+				else
+					ret = -EINVAL;
 			}
 		} else if (strncmp(input, "clean", 5) == 0) {
 			poidparam.subcode = WOWLAN_PATTERN_CLEAN;
