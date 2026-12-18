@@ -13,6 +13,7 @@ cd "$(dirname "$0")" || exit 2
 inc=${PARSER_INC:-../../include}
 core=${CORE:-../../core}
 osdep=${OSDEP:-../../os_dep/linux}
+hal=${HALCOM:-../../hal}
 tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
@@ -28,7 +29,7 @@ fail=0 total=0
 scratch() {
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/rtw_pmf.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ioctl_set.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
-	cp "$osdep"/recv_linux.c "$tmp"/ || exit 2
+	cp "$osdep"/recv_linux.c "$hal"/hal_com.c "$tmp"/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
 build() {
@@ -37,7 +38,7 @@ build() {
 }
 # the source checks of "make check" count as part of the run
 passes() {
-	make -s CORE="$tmp" OSDEP="$tmp" wiring >"$tmp/run.log" 2>&1 &&
+	make -s CORE="$tmp" OSDEP="$tmp" HALCOM="$tmp" wiring >"$tmp/run.log" 2>&1 &&
 	sh -c '"$0" "$1" >>"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
 }
 
@@ -57,7 +58,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|ioctl_linux.c|mlme_linux.c|recv_linux.c|usb_ops_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
+	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|ioctl_linux.c|mlme_linux.c|recv_linux.c|usb_ops_linux.c) orig=$osdep/$file ;; hal_com.c) orig=$hal/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -1236,6 +1237,10 @@ mutant "station count: a frame for the poll is counted only on its locked queue"
 	's/\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n(\t\t\t\/\*\n\t\t\t \* Indicated by the poll.*?)(\t\t\tskb_queue_tail\(&precvpriv->rx_napi_skb_queue, pkt\);\n)/$1$2\t\t\tsta_rx_delivered(rframe->u.hdr.psta);\n/s'
 mutant "station count: the station dump reports the MPDUs that arrived" ioctl_cfg80211.c \
 	's/sinfo->rx_packets = sta_rx_delivered_pkts\(psta\);/sinfo->rx_packets = sta_rx_data_pkts(psta);/'
+mutant "station count: a reset leaves the count to the memset an increment can undo" hal_com.c \
+	's/\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);\n//'
+mutant "station count: a reset clears the count ahead of the memset" hal_com.c \
+	's/(\t_rtw_memset\(&sta->sta_stats, 0, sizeof\(sta->sta_stats\)\);\n)((?:\t[\/ ]\*.*\n)+)(\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);\n)/$3$1$2/'
 # a holder's release and the tasklet's walk against the hold bit (make wiring)
 mutant "walk: the release reads the queue with nothing that orders it behind the hold bit's clear" usb_ops_linux.c \
 	's/\tsmp_mb__after_atomic\(\);\n(\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'
