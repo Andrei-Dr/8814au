@@ -1050,6 +1050,9 @@ extern u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork);
 u8 rtw_disassoc_cmd(_adapter *padapter, u32 deauth_timeout_ms, int flags);
 #ifdef CONFIG_AP_MODE
 u8 rtw_stop_ap_cmd(_adapter *adapter, u8 flags);
+#ifdef CONFIG_AP_MODE
+bool rtw_stop_ap_no_cmd_thread(_adapter *adapter);
+#endif
 u8 rtw_flush_all_cam_cmd(_adapter *adapter, u8 flags);
 #endif
 extern u8 rtw_setopmode_cmd(_adapter  *padapter, NDIS_802_11_NETWORK_INFRASTRUCTURE networktype, u8 flags);

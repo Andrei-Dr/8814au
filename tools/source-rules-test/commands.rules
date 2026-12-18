@@ -39,6 +39,17 @@ in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_stop_ap
 guard if \(!rtw_leave_ap_mode\(adapter, Ndis802_11Infrastructure\)\) => return -EBUSY;
 never rtw_stop_ap_cmd\(
 
+# A device whose command thread has ended never makes the AP stop; refused,
+# every stop failed for good. The caller makes it, and only with no thread,
+# asked and made under the mutex the thread's start and end take.
+rule an AP stop with no command thread left to make it is made by its caller, and only then
+in core/rtw_ioctl_set.c rtw_leave_ap_mode under CONFIG_AP_MODE
+order rtw_stop_ap_cmd\(padapter, RTW_CMDF_WAIT_ACK\); => rtw_stop_ap_no_cmd_thread\(padapter\);
+in core/rtw_cmd.c rtw_stop_ap_no_cmd_thread under CONFIG_AP_MODE
+order _enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\); => here = !rtw_cmd_thread_runs\(adapter\); => stop_ap_hdl\(adapter\); => _exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);
+call stop_ap_hdl\(adapter\); inside if \(here\)
+count 1 stop_ap_hdl\(
+
 rule a mode change that is refused leaves the netdev's type, the monitor power-save hold and the P2P role as they were
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_change_iface
 guard if \(!rtw_leave_ap_mode\(padapter, networkType\)\) \{ => ret = -EBUSY; => goto exit; before ndev->type =

@@ -6559,8 +6559,9 @@ static int	cfg80211_rtw_del_beacon(struct wiphy *wiphy, struct net_device *ndev)
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
 	/*
-	 * The stop is the command thread's, waited for (rtw_leave_ap_mode()).
-	 * One that was not made (not queued, or its turn did not come in time
+	 * The stop is the command thread's, waited for, or made in place when
+	 * no command thread runs (rtw_leave_ap_mode()). One that was not made
+	 * with the thread running (not queued, or its turn did not come in time
 	 * and it was taken back: it never runs later) is answered as not made:
 	 * cfg80211 keeps the AP it could not stop, and the next stop or mode
 	 * change finds it. Answered as made, the BSS went on beaconing and
@@ -6710,8 +6711,9 @@ static int cfg80211_rtw_stop_ap(struct wiphy *wiphy, struct net_device *ndev)
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
 	/*
-	 * The stop is the command thread's, waited for (rtw_leave_ap_mode()).
-	 * One that was not made (not queued, or its turn did not come in time
+	 * The stop is the command thread's, waited for, or made in place when
+	 * no command thread runs (rtw_leave_ap_mode()). One that was not made
+	 * with the thread running (not queued, or its turn did not come in time
 	 * and it was taken back: it never runs later) is answered as not made:
 	 * cfg80211 keeps the AP it could not stop, and the next stop or mode
 	 * change finds it. Answered as made, the BSS went on beaconing and

@@ -2621,6 +2621,35 @@ static bool rtw_cmd_thread_runs(_adapter *adapter)
 	return ATOMIC_READ(&GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmdthd_running) == _TRUE;
 }
 
+#ifdef CONFIG_AP_MODE
+/*
+ * The AP stop when no command thread runs to make it (rtw_leave_ap_mode()):
+ * the thread has ended with the device (stopped, unplugged or removed), has
+ * dropped what was queued, and rtw_cmd_filter() refuses every later command.
+ * The stop is made here then, by the handler the thread would run
+ * (stop_ap_hdl()); no other command runs beside it, as no thread is there to
+ * run one. Whether a thread runs is asked under chplan_mutex, which the
+ * thread takes to say that it runs and that it stops, and the stop is made
+ * before the mutex is let go, so no thread starts beside it either (as
+ * _rtw_set_chplan_cmd() makes a change of the plan). May sleep: the stop's
+ * TX drain waits, bounded (RTW_TX_KEY_DRAIN_MS). Returns whether the stop
+ * was made here; with a thread running it is that thread's, and not made.
+ */
+bool rtw_stop_ap_no_cmd_thread(_adapter *adapter)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	bool here;
+
+	_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);
+	here = !rtw_cmd_thread_runs(adapter);
+	if (here)
+		stop_ap_hdl(adapter);
+	_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
+
+	return here;
+}
+#endif
+
 u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct country_chplan *country_ent, u8 swconfig)
 {
 	struct cmd_obj *cmdobj;

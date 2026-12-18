@@ -632,8 +632,8 @@ u8 rtw_set_802_11_infrastructure_mode(_adapter *padapter,
  * Waits for the command: the caller may sleep and holds no spinlock.
  * Returns _TRUE when the mode change may go on (nothing to stop, or the
  * stop has run), _FALSE when the command was not queued or its turn has
- * not come in time: the caller refuses (-EBUSY) instead of changing the
- * mode beside it.
+ * not come in time while the command thread runs: the caller refuses
+ * (-EBUSY) instead of changing the mode beside it.
  */
 u8 rtw_leave_ap_mode(_adapter *padapter, NDIS_802_11_NETWORK_INFRASTRUCTURE networktype)
 {
@@ -644,6 +644,16 @@ u8 rtw_leave_ap_mode(_adapter *padapter, NDIS_802_11_NETWORK_INFRASTRUCTURE netw
 
 #ifdef CONFIG_AP_MODE
 	rtw_stop_ap_cmd(padapter, RTW_CMDF_WAIT_ACK);
+	/*
+	 * A device whose command thread has ended (stopped by a USB error
+	 * with the interface still up, unplugged, removed) never makes the
+	 * stop: it is made here instead (rtw_stop_ap_no_cmd_thread()).
+	 * Refused, every stop failed for good: cfg80211 kept an AP it
+	 * believed up and refused every start, and the AP's state stayed
+	 * for a resume to put back on the air behind it.
+	 */
+	if (*mode == Ndis802_11APMode || *mode == Ndis802_11_mesh)
+		rtw_stop_ap_no_cmd_thread(padapter);
 #endif
 
 	/* a build with no AP mode has no stop command, and nothing that puts the interface in these modes */
