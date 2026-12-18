@@ -233,4 +233,48 @@ static inline enum rtw_ch_user_end rtw_ch_user_after_plan(enum rtw_ch_user user,
 	}
 }
 
+/*
+ * The width of a station's link under the plan in force: the widest one, no
+ * wider than the BSS's (@bw), of which the set has every 20 MHz channel.
+ * @bw and the result count as the driver counts widths (0: 20 MHz, 1: 40,
+ * 2: 80); @whole[w] says whether the set has width w whole around the
+ * link's primary channel (and, in a build that detects radar as a DFS
+ * slave, no channel of it in its non-occupancy time:
+ * rtw_rfctl_chset_sta_chbw()). 20 MHz is the primary channel alone, which is not
+ * asked about here: a station whose primary channel the set lacks does not
+ * join, and leaves (rtw_ch_user_after_plan()). A BSS wider than 80 MHz is
+ * joined 80 MHz wide at most.
+ *
+ * A join takes this width (join_cmd_hdl()), so the station tunes and
+ * transmits over no channel the set lacks; the HT and VHT capabilities its
+ * association request carries were narrowed the same way when the join was
+ * issued (rtw_restructure_ht_ie(), rtw_restructure_vht_ie()). A link whose
+ * width a later change of the plan takes away has this differ from the
+ * width it has, and leaves (rtw_sta_width_in_plan()).
+ */
+#define RTW_STA_BW_MAX	2
+
+static inline unsigned int rtw_sta_bw_in_plan(unsigned int bw, const bool whole[RTW_STA_BW_MAX + 1])
+{
+	if (bw > RTW_STA_BW_MAX)
+		bw = RTW_STA_BW_MAX;
+	while (bw > 0 && !whole[bw])
+		bw--;
+	return bw;
+}
+
+/*
+ * Whether a station's link stays after a change of the plan: its primary
+ * channel is in the new set (@primary), and so is the width it has
+ * (@bw: as above). It stayed on the primary channel alone before, and went
+ * on transmitting 40 or 80 MHz wide over a channel the new set lacks. It
+ * leaves instead, as cfg80211 has a station leave a channel definition its
+ * regulatory domain no longer allows; the join that follows takes the width
+ * the new set has.
+ */
+static inline bool rtw_sta_width_in_plan(bool primary, unsigned int bw, const bool whole[RTW_STA_BW_MAX + 1])
+{
+	return primary && bw <= RTW_STA_BW_MAX && rtw_sta_bw_in_plan(bw, whole) == bw;
+}
+
 #endif /* __RTW_CHPLAN_RULES_H__ */

@@ -152,7 +152,7 @@ audit() {
 		bad=1
 	}
 	awk '/^u32 rtw_start_drv_threads\(_adapter \*padapter\)$/ { p = 1; next }
-	     p && /_rtw_down_sema\(&padapter->cmdpriv\.start_cmdthread_sema\);/ { d = NR }
+	     p && /^\t\t\t\tdown\(&padapter->cmdpriv\.start_cmdthread_sema\);$/ { d = NR }
 	     p && /^#ifdef CONFIG_IOCTL_CFG80211$/ && d && NR == d + 1 { i = NR }
 	     p && /^\t\t\t\trtw_regd_user_cmdthd_started\(padapter\);$/ { c = NR; nc++ }
 	     p && /^\}/ { exit }
@@ -457,7 +457,7 @@ selftest() {
 
 	i=os_dep/linux/os_intfs.c
 	neg "the start of the command thread queues nothing that is owed" $i 's/#ifdef CONFIG_IOCTL_CFG80211\n(\t\t\t\t\/\*\n(\t\t\t\t \*[^\n]*\n)+)\t\t\t\trtw_regd_user_cmdthd_started\(padapter\);\n#endif\n//'
-	neg "what is owed is queued before the thread runs" $i 's/(\t\t\telse \{\n)(\t\t\t\t_rtw_down_sema\(&padapter->cmdpriv\.start_cmdthread_sema\);[^\n]*\n)(#ifdef CONFIG_IOCTL_CFG80211\n(?:\t\t\t\t[^\n]*\n)+#endif\n)/$1$3$2/'
+	neg "what is owed is queued before the thread runs" $i 's/(\t\t\t\tdown\(&padapter->cmdpriv\.start_cmdthread_sema\);\n)(#ifdef CONFIG_IOCTL_CFG80211\n(?:\t\t\t\t[^\n]*\n)+#endif\n)/$2$1/'
 
 	c=core/rtw_cmd.c
 	neg "the command of a hint names a plan" $c 's/\tparm->user_hint = 1;\n/\tparm->channel_plan = adapter_to_rfctl(adapter)->init_chplan;\n/'

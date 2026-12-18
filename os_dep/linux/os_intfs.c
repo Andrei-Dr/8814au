@@ -2538,7 +2538,15 @@ u32 rtw_start_drv_threads(_adapter *padapter)
 				_status = _FAIL;
 			}
 			else {
-				_rtw_down_sema(&padapter->cmdpriv.start_cmdthread_sema); /* wait for cmd_thread to run */
+				/*
+				 * Until the command thread runs, and not less: the thread
+				 * raises the semaphore once, as the first thing it does. A
+				 * wait a signal could end went on before the thread took
+				 * commands (the country owed below stayed owed), and left
+				 * the count raised for the start after the next stop, which
+				 * then did not wait at all.
+				 */
+				down(&padapter->cmdpriv.start_cmdthread_sema);
 #ifdef CONFIG_IOCTL_CFG80211
 				/*
 				 * A country the user set that the command thread did not apply

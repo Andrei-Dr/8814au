@@ -64,6 +64,35 @@ static void test_rx_checked(void)
 }
 
 /*
+ * rtw_pmf_tx_group_protected(): a group-addressed robust frame the driver
+ * sends is protected from the BIP key on, a group privacy Action frame of a
+ * mesh vif whatever the BIP key; every other one goes as given.
+ */
+static void test_tx_group(void)
+{
+	int gp, mesh, bip;
+
+	/* the frames that cost an allocation and the key lock for nothing: a deauthentication of a link without an IGTK */
+	CHECK(!rtw_pmf_tx_group_protected(0, 0, 0), "a robust frame without a BIP key");
+	CHECK(rtw_pmf_tx_group_protected(0, 0, 1), "a robust frame with the BIP key");
+	/* a Mesh or Multihop Action frame of a STA or AP vif: as given without an IGTK, as before b8c3859e */
+	CHECK(!rtw_pmf_tx_group_protected(1, 0, 0), "a group privacy frame of a vif that is not a mesh, no BIP key");
+	CHECK(rtw_pmf_tx_group_protected(1, 0, 1), "a group privacy frame of a vif that is not a mesh, the BIP key in");
+	/* a mesh vif protects its group privacy frames with the mesh group key, IGTK or not */
+	CHECK(rtw_pmf_tx_group_protected(1, 1, 0), "a group privacy frame of a mesh vif");
+	CHECK(!rtw_pmf_tx_group_protected(0, 1, 0), "a robust frame of a mesh vif without a BIP key");
+	/* the callers hand over bits of flag words */
+	CHECK(rtw_pmf_tx_group_protected(0, 0, 0x10), "the BIP key given as a bit");
+	CHECK(rtw_pmf_tx_group_protected(1, 0x80, 0), "the mesh state given as a bit");
+
+	for (gp = 0; gp <= 1; gp++)
+		for (mesh = 0; mesh <= 1; mesh++)
+			for (bip = 0; bip <= 1; bip++)
+				CHECK(!!rtw_pmf_tx_group_protected(gp, mesh, bip) == ((gp && mesh) || bip),
+				      "group: group privacy %d mesh %d bip %d", gp, mesh, bip);
+}
+
+/*
  * rtw_sa_query_sent() and rtw_sa_query_answer(): a response is the answer
  * only if it carries the identifier of a request that is out, of the
  * association the station has now.
@@ -364,6 +393,7 @@ static void test_ft_rsp_check(void)
 int main(void)
 {
 	test_rx_checked();
+	test_tx_group();
 	test_sa_query_answer();
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();

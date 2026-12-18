@@ -514,6 +514,14 @@ static void req_stop(struct req_world *w)
 	rtw_join_answer_given(&w->owed);
 }
 
+/* rtw_join_timeout_handler() with the driver stopped: it answers nothing, and nothing is owed */
+static void req_timer_stopped(struct req_world *w)
+{
+	w->timer_armed = 0;
+	rtw_join_answer_given(&w->owed);
+	w->linking = 0;
+}
+
 static void request_cases(void)
 {
 	struct req_world w = { 0 };
@@ -584,6 +592,21 @@ static void request_cases(void)
 	req_stop(&w);
 	req_connect(&w, 0);
 	CHECK(w.spins == 0 && w.wrong_answers == 0 && w.answers == 1 && w.requested == 2);
+
+	/*
+	 * A join's end armed after the stop (the command thread outlives it), its
+	 * run with the driver stopped: nothing answered, nothing left owed, so the
+	 * next connect does not wait to the limit.
+	 */
+	w = (struct req_world){ 0 };
+	req_connect(&w, 0);
+	req_scan_end(&w, 1);
+	req_stop(&w);
+	req_join_end(&w);
+	req_timer_stopped(&w);
+	CHECK(!w.owed && !w.timer_armed && w.answers == 0);
+	req_connect(&w, 0);
+	CHECK(w.spins == 0 && w.wrong_answers == 0 && w.requested == 2);
 }
 
 static void request_histories(void)

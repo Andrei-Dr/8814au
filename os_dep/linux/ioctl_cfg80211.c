@@ -1546,12 +1546,23 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 				join_timeout_bssid);
 			rtw_cfg80211_link_lost(padapter, true);
 		} else {
+			/*
+			 * No connect waits for an answer: connect_req goes where
+			 * its connect is answered, returns an error or is ended
+			 * by a disconnect (here, below). What ends is a link
+			 * (the AP left, it was lost, the user disconnected, a
+			 * roam's join failed) or nothing, and one event says
+			 * so. A failed connect result sent behind it reached
+			 * user space as an AP refusing a connect nobody had
+			 * asked for, and cfg80211 took it for the answer of the
+			 * connect asked for next. No join of a connect starts
+			 * without its connect_req (cfg80211_rtw_connect()
+			 * returns -ENOMEM when it cannot be allocated), so no
+			 * connect is owed an answer here.
+			 */
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
 			pwdev_priv->cfg_link_up = false;
-
-			cfg80211_connect_result(padapter->pnetdev, NULL, NULL, 0, NULL, 0,
-				WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);
 		}
 		#endif
 	}
@@ -3251,6 +3262,7 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 	u8 change = _FALSE;
 	bool mntr_given = false;
 	u32 mntr = 0;
+	unsigned short old_arphrd;
 
 	RTW_INFO(FUNC_NDEV_FMT" type=%d, hw_port:%d\n", FUNC_NDEV_ARG(ndev), type, padapter->hw_port);
 
@@ -3311,27 +3323,12 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 	RTW_INFO(FUNC_NDEV_FMT" old_iftype=%d, new_iftype=%d\n",
 		FUNC_NDEV_ARG(ndev), old_type, type);
 
-	if (old_type != type) {
-		change = _TRUE;
-		pmlmeext->action_public_rxseq = 0xffff;
-		pmlmeext->action_public_dialog_token = 0xff;
-	}
-
-	/* initial default type */
-	ndev->type = ARPHRD_ETHER;
-
 	/*
-	 * Disable Power Save in moniter mode,
-	 * and enable it after leaving moniter mode.
+	 * What the request asks for. Nothing of the interface changes until
+	 * the last refusal below is behind it: a request that is refused
+	 * leaves the netdev's type, the power-save hold of monitor mode and
+	 * the P2P role as they were.
 	 */
-	if (type == NL80211_IFTYPE_MONITOR) {
-		rtw_ps_deny(padapter, PS_DENY_MONITOR_MODE);
-		LeaveAllPowerSaveMode(padapter);
-	} else if (old_type == NL80211_IFTYPE_MONITOR) {
-		/* driver in moniter mode in last time */
-		rtw_ps_deny_cancel(padapter, PS_DENY_MONITOR_MODE);
-	}
-
 	switch (type) {
 	case NL80211_IFTYPE_ADHOC:
 		networkType = Ndis802_11IBSS;
@@ -3339,45 +3336,19 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 
 	case NL80211_IFTYPE_STATION:
 		networkType = Ndis802_11Infrastructure;
-		#ifdef CONFIG_P2P
-		if (change && pwdinfo->driver_interface == DRIVER_CFG80211) {
-			#if !RTW_P2P_GROUP_INTERFACE
-			if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_CLIENT)
-				|| rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO)
-			) {
-				/* it means remove GC/GO and change mode from GC/GO to station(P2P DEVICE) */
-				rtw_p2p_set_role(pwdinfo, P2P_ROLE_DEVICE);
-			}
-			#endif
-		}
-		#endif /* CONFIG_P2P */
 		break;
 
 	case NL80211_IFTYPE_AP:
 		networkType = Ndis802_11APMode;
-		#ifdef CONFIG_P2P
-		if (change && pwdinfo->driver_interface == DRIVER_CFG80211) {
-			#if !RTW_P2P_GROUP_INTERFACE
-			if (!rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
-				/* it means P2P Group created, we will be GO and change mode from  P2P DEVICE to AP(GO) */
-				rtw_p2p_set_role(pwdinfo, P2P_ROLE_GO);
-			}
-			#endif
-		}
-		#endif /* CONFIG_P2P */
 		break;
 
 #if defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))
 	case NL80211_IFTYPE_P2P_CLIENT:
 		networkType = Ndis802_11Infrastructure;
-		if (change && pwdinfo->driver_interface == DRIVER_CFG80211)
-			rtw_p2p_enable(padapter, P2P_ROLE_CLIENT);
 		break;
 
 	case NL80211_IFTYPE_P2P_GO:
 		networkType = Ndis802_11APMode;
-		if (change && pwdinfo->driver_interface == DRIVER_CFG80211)
-			rtw_p2p_enable(padapter, P2P_ROLE_GO);
 		break;
 #endif /* defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)) */
 
@@ -3389,10 +3360,6 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 
 	case NL80211_IFTYPE_MONITOR:
 		networkType = Ndis802_11Monitor;
-#if 0
-		ndev->type = ARPHRD_IEEE80211; /* IEEE 802.11 : 801 */
-#endif
-		ndev->type = ARPHRD_IEEE80211_RADIOTAP; /* IEEE 802.11 + radiotap header : 803 */
 		break;
 	default:
 		ret = -EOPNOTSUPP;
@@ -3410,10 +3377,81 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 		goto exit;
 	}
 
+	if (old_type != type) {
+		change = _TRUE;
+		pmlmeext->action_public_rxseq = 0xffff;
+		pmlmeext->action_public_dialog_token = 0xff;
+	}
+
+	/* IEEE 802.11 + radiotap header (803) for a monitor interface, Ethernet for every other */
+	old_arphrd = ndev->type;
+	ndev->type = type == NL80211_IFTYPE_MONITOR ? ARPHRD_IEEE80211_RADIOTAP : ARPHRD_ETHER;
+
+	/*
+	 * Disable Power Save in moniter mode,
+	 * and enable it after leaving moniter mode.
+	 */
+	if (type == NL80211_IFTYPE_MONITOR) {
+		rtw_ps_deny(padapter, PS_DENY_MONITOR_MODE);
+		LeaveAllPowerSaveMode(padapter);
+	} else if (old_type == NL80211_IFTYPE_MONITOR) {
+		/* driver in moniter mode in last time */
+		rtw_ps_deny_cancel(padapter, PS_DENY_MONITOR_MODE);
+	}
+
+#ifdef CONFIG_P2P
+	if (change && pwdinfo->driver_interface == DRIVER_CFG80211) {
+		switch (type) {
+		#if !RTW_P2P_GROUP_INTERFACE
+		case NL80211_IFTYPE_STATION:
+			if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_CLIENT)
+				|| rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO)
+			) {
+				/* it means remove GC/GO and change mode from GC/GO to station(P2P DEVICE) */
+				rtw_p2p_set_role(pwdinfo, P2P_ROLE_DEVICE);
+			}
+			break;
+
+		case NL80211_IFTYPE_AP:
+			if (!rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
+				/* it means P2P Group created, we will be GO and change mode from  P2P DEVICE to AP(GO) */
+				rtw_p2p_set_role(pwdinfo, P2P_ROLE_GO);
+			}
+			break;
+		#endif
+
+		#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
+		case NL80211_IFTYPE_P2P_CLIENT:
+			rtw_p2p_enable(padapter, P2P_ROLE_CLIENT);
+			break;
+
+		case NL80211_IFTYPE_P2P_GO:
+			rtw_p2p_enable(padapter, P2P_ROLE_GO);
+			break;
+		#endif
+
+		default:
+			break;
+		}
+	}
+#endif /* CONFIG_P2P */
+
 	rtw_wdev->iftype = type;
 
 	if (rtw_set_802_11_infrastructure_mode(padapter, networkType, 0) == _FALSE) {
+		/*
+		 * Not reached after the stop above (the mode call refuses
+		 * only an AP or mesh still up, and a mode this switch does
+		 * not ask for): the netdev's type and the power-save hold go
+		 * back all the same. The P2P role does not: it has no way
+		 * back from here.
+		 */
 		rtw_wdev->iftype = old_type;
+		ndev->type = old_arphrd;
+		if (type == NL80211_IFTYPE_MONITOR && old_type != NL80211_IFTYPE_MONITOR)
+			rtw_ps_deny_cancel(padapter, PS_DENY_MONITOR_MODE);
+		else if (type != NL80211_IFTYPE_MONITOR && old_type == NL80211_IFTYPE_MONITOR)
+			rtw_ps_deny(padapter, PS_DENY_MONITOR_MODE);
 		ret = -EPERM;
 		goto exit;
 	}
@@ -5006,6 +5044,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	bool link_ended = false;
 	bool sec_begun = false;
 	bool called_off = false;
+	bool have_req;
 	_irqL irqL;
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
@@ -5235,12 +5274,21 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 
 	/* rtw_set_802_11_encryption_mode(padapter, padapter->securitypriv.ndisencryptstatus); */
 
-	if (rtw_set_802_11_connect(padapter, (u8 *)sme->bssid, &ndis_ssid) == _FALSE) {
-		ret = -1;
-		goto cancel_ps_deny;
-	}
-
-
+	/*
+	 * cfg80211 set the SSID and the connect's keys before it called this
+	 * operation (cfg80211_connect(), net/wireless/sme.c), and keeps them
+	 * until a connect result or a disconnect event comes: until then it
+	 * answers a connect to another SSID with -EALREADY and a WEP connect
+	 * with -EINPROGRESS, without calling the driver. So the join started
+	 * below is answered however it ends, on the command thread perhaps
+	 * before this operation returns. connect_req, which
+	 * rtw_cfg80211_indicate_disconnect() answers with a failed connect
+	 * result, is in place before the join starts, and no join starts
+	 * without it. The disconnect event held back for the old link's end
+	 * above (RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT) is not held from here
+	 * on: what ends now is this connect, and a join that failed while it
+	 * was held went unanswered, its connect_req freed with nothing sent.
+	 */
 	_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
 
 	if (pwdev_priv->connect_req) {
@@ -5249,12 +5297,26 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	}
 
 	pwdev_priv->connect_req = (struct cfg80211_connect_params *)rtw_malloc(sizeof(*pwdev_priv->connect_req));
-	if (pwdev_priv->connect_req)
+	have_req = pwdev_priv->connect_req != NULL;
+	if (have_req) {
 		_rtw_memcpy(pwdev_priv->connect_req, sme, sizeof(*pwdev_priv->connect_req));
-	else
-		RTW_WARN(FUNC_NDEV_FMT" alloc connect_req fail\n", FUNC_NDEV_ARG(ndev));
+#if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
+		rtw_wdev_set_not_indic_disco(pwdev_priv, 0);
+#endif
+	}
 
 	_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+
+	if (!have_req) {
+		RTW_WARN(FUNC_NDEV_FMT" alloc connect_req fail\n", FUNC_NDEV_ARG(ndev));
+		ret = -ENOMEM;
+		goto cancel_ps_deny;
+	}
+
+	if (rtw_set_802_11_connect(padapter, (u8 *)sme->bssid, &ndis_ssid) == _FALSE) {
+		ret = -1;
+		goto cancel_ps_deny;
+	}
 
 	RTW_INFO("set ssid:dot11AuthAlgrthm=%d, dot11PrivacyAlgrthm=%d, dot118021XGrpPrivacy=%d\n", psecuritypriv->dot11AuthAlgrthm, psecuritypriv->dot11PrivacyAlgrthm,
 		psecuritypriv->dot118021XGrpPrivacy);
@@ -6517,7 +6579,17 @@ static int	cfg80211_rtw_del_beacon(struct wiphy *wiphy, struct net_device *ndev)
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
-	rtw_stop_ap_cmd(adapter, RTW_CMDF_WAIT_ACK);
+	/*
+	 * The stop is the command thread's, waited for, or made in place when
+	 * no command thread runs (rtw_leave_ap_mode()). One that was not made
+	 * with the thread running (not queued, or its turn did not come in time
+	 * and it was taken back: it never runs later) is answered as not made:
+	 * cfg80211 keeps the AP it could not stop, and the next stop or mode
+	 * change finds it. Answered as made, the BSS went on beaconing and
+	 * serving its stations under its keys with nobody knowing of it.
+	 */
+	if (!rtw_leave_ap_mode(adapter, Ndis802_11Infrastructure))
+		return -EBUSY;
 	return 0;
 }
 #else
@@ -6659,7 +6731,17 @@ static int cfg80211_rtw_stop_ap(struct wiphy *wiphy, struct net_device *ndev)
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
-	rtw_stop_ap_cmd(adapter, RTW_CMDF_WAIT_ACK);
+	/*
+	 * The stop is the command thread's, waited for, or made in place when
+	 * no command thread runs (rtw_leave_ap_mode()). One that was not made
+	 * with the thread running (not queued, or its turn did not come in time
+	 * and it was taken back: it never runs later) is answered as not made:
+	 * cfg80211 keeps the AP it could not stop, and the next stop or mode
+	 * change finds it. Answered as made, the BSS went on beaconing and
+	 * serving its stations under its keys with nobody knowing of it.
+	 */
+	if (!rtw_leave_ap_mode(adapter, Ndis802_11Infrastructure))
+		return -EBUSY;
 	return 0;
 }
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) */

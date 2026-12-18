@@ -152,6 +152,12 @@ mutant "a join issued leaves the reset owed" \
 	's/(rtw_sec_join_issued\(struct rtw_sec_epoch \*e\)\n\{\n)\te->reset_owed = 0;\n/$1/'
 mutant "a join issued leaves the connect's writes open" \
 	's/(rtw_sec_join_issued\(struct rtw_sec_epoch \*e\)\n\{\n\te->reset_owed = 0;\n)\te->writes_open = 0;\n/$1/'
+mutant "the issue step issues a join on lesser settings" \
+	's/\tif \(rtw_sec_join_lesser\(e, prot\)\)\n\t\treturn 0;\n(\trtw_sec_join_issued\(e\);\n\treturn 1;)/$1/'
+mutant "a join refused at the issue step moves the state" \
+	's/(\tif \(rtw_sec_join_lesser\(e, prot\)\)\n)\t\treturn 0;\n/$1\t\treturn rtw_sec_join_issued(e), 0;\n/'
+mutant "the issue step does not issue" \
+	's/(\t\treturn 0;\n)\trtw_sec_join_issued\(e\);\n(\treturn 1;)/$1$2/'
 mutant "a join issued is not remembered" \
 	's/\te->join_gen = e->gen;\n//'
 mutant "a failed join clears whatever is in place" \
@@ -299,6 +305,14 @@ smutant "an ad hoc join refused for lesser settings starts an IBSS of its own" c
 	's/(\t+\} else if \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _FALSE\) \{\n)/\t\t\t\trtw_create_ibss_cmd(adapter, 0);\n$1/'
 smutant "an ad hoc join refused for lesser settings leaves its connect waiting" core/rtw_mlme.c \
 	's/(_FW_LINKED\) == _FALSE && rtw_sec_join_lesser_now\(adapter\)\) \{\n[\s\S]*?)\t+rtw_sec_join_no_bss\(adapter\);\n/$1/'
+smutant "the scan's end leaves the connect of a refused IBSS start waiting" core/rtw_mlme.c \
+	's/(\t+RTW_ERR\("rtw_create_ibss_cmd FAIL\\n"\);\n)\t+rtw_sec_join_no_bss\(adapter\);\n(\t+init_fwstate\(pmlmepriv, fw_state\);\n)/$1$2/'
+smutant "the scan's end ends the connect of an IBSS start that was made (count kept)" core/rtw_mlme.c \
+	's/(\t+RTW_ERR\("rtw_create_ibss_cmd FAIL\\n"\);\n)\t+rtw_sec_join_no_bss\(adapter\);\n(\t+init_fwstate\(pmlmepriv, fw_state\);\n\t+\}\n)/$1$2\t\t\t\t\trtw_sec_join_no_bss(adapter);\n/'
+smutant "rtw_do_join leaves the connect of a refused IBSS start waiting" core/rtw_ioctl_set.c \
+	's/(\tif \(rtw_create_ibss_cmd\(padapter, 0\) != _SUCCESS\) \{\n)\t+rtw_sec_join_no_bss\(padapter\);\n/$1/'
+smutant "rtw_do_join ends the connect of an IBSS start that was made (count kept)" core/rtw_ioctl_set.c \
+	's/(\tif \(rtw_create_ibss_cmd\(padapter, 0\) != _SUCCESS\) \{\n)\t+rtw_sec_join_no_bss\(padapter\);\n((?:.*\n){4}\t+\}\n)/$1$2\t\t\t\trtw_sec_join_no_bss(padapter);\n/'
 smutant "the user's ask records what was in place before its reset" os_dep/linux/mlme_linux.c \
 	's/(\tif \(rtw_sec_join_asked\(&adapter->sec_epoch, 1\)\)\n)(\t\trtw_sec_state_reset\(adapter\);\n)([^\n]*\n)(\trtw_sec_join_prot_asked\(&adapter->sec_epoch, 1, rtw_sec_prot\(adapter\)\);\n)/$4$1$2/'
 smutant "the user's ask records nothing" os_dep/linux/mlme_linux.c \

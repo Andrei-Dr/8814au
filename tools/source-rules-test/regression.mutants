@@ -750,6 +750,52 @@ mutant regression 212 (phydm-hold.rules)
 file include/rtw_phydm_hold.h
 perl s/\*\)\$"/*)"/
 
+# a link that ends with no connect waiting sends a failed connect result
+# behind its disconnect again
+mutant regression 360 (station.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\tpwdev_priv->cfg_link_up = false;\n)(\t\t\}\n\t\t#endif\n)/$1\t\t\tcfg80211_connect_result(padapter->pnetdev, NULL, NULL, 0, NULL, 0, WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);\n$2/
+
+# the AP stop op answers a stop that was not made as made again
+mutant regression 361 (commands.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static int cfg80211_rtw_stop_ap\(.*?)\tif \(!rtw_leave_ap_mode\(adapter, Ndis802_11Infrastructure\)\)\n\t\treturn -EBUSY;\n/$1\trtw_leave_ap_mode(adapter, Ndis802_11Infrastructure);\n/s
+
+# the AP stop is made in place whether or not a command thread runs beside it
+mutant regression 362 (commands.rules)
+file core/rtw_cmd.c
+perl s/(\there = )!rtw_cmd_thread_runs\(adapter\);/${1}true;/
+
+# the AP stop made in place is made after the mutex is let go, beside a thread that may start
+mutant regression 363 (commands.rules)
+file core/rtw_cmd.c
+perl s/(\there = !rtw_cmd_thread_runs\(adapter\);\n)(\tif \(here\)\n\t\tstop_ap_hdl\(adapter\);\n)(\t_exit_critical_mutex\(&rfctl->chplan_mutex, NULL\);\n)/$1$3$2/
+
+# a channel switch queues a deauthentication to the AP again, not waited for, before the retune
+mutant regression 364 (station.rules)
+file core/rtw_cmd.c
+perl s/(\t\t\tset_fwstate\(&iface->mlmepriv, WIFI_OP_CH_SWITCHING\);\n)/$1\t\t\tissue_deauth(iface, get_bssid(&iface->mlmepriv), WLAN_REASON_DEAUTH_LEAVING);\n/
+
+# a channel switch with no channel to follow goes to channel 1 again, whether the plan has it or not
+mutant regression 365 (station.rules)
+file core/rtw_cmd.c
+perl s/\t\treq_ch = rtw_dfs_ch_switch_fallback_ch\(dvobj\);\n/\t\treq_ch = 1;\n/
+
+# the fallback of a channel switch takes a passive channel of the plan, one it may not transmit on first
+mutant regression 366 (station.rules)
+file core/rtw_cmd.c
+perl s/(rtw_choose_shortest_waiting_ch\(rfctl, 0, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0\))\n\t\t&& rtw_rfctl_chset_can_beacon\(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\)/$1)/
+
+# the fallback of a channel switch takes a radar channel, where nothing may transmit before a channel availability check
+mutant regression 367 (station.rules)
+file core/rtw_cmd.c
+perl s/u8 d_flags = RTW_CHF_DFS \| RTW_CHF_NON_OCP/u8 d_flags = RTW_CHF_NON_OCP/
+
+# a channel switch with no fallback retunes the chip to channel 0 anyway
+mutant regression 368 (station.rules)
+file core/rtw_cmd.c
+perl s/\t\tif \(req_ch > 0\)\n(\t\t\tset_channel_bwmode\()/$1/
+
 # the station's frames go through its window while a monitor vif beside it
 # takes a copy of each one: the vif's radiotap loses three of four signals
 mutant regression 348 (rx.rules)

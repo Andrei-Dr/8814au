@@ -175,6 +175,8 @@ smutant "the start of a join arms the timer itself" core/rtw_mlme_ext.c \
 	's/\t\trtw_join_timer_set_locking\(padapter,\n/\t\t_set_timer(\&padapter->mlmepriv.assoc_timer,\n/'
 smutant "the timer's run leaves the answer owed" core/rtw_mlme.c \
 	's/(void rtw_join_timeout_handler\([\s\S]*?)\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);\n/$1/'
+smutant "a run of the timer with the driver stopped leaves the answer owed" core/rtw_mlme.c \
+	's/(void rtw_join_timeout_handler\([\s\S]*?)(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)/$1\tif (RTW_CANNOT_RUN(adapter))\n\t\treturn;\n\n$2/'
 smutant "a stale run of the timer clears the answer" core/rtw_mlme.c \
 	's/(void rtw_join_timeout_handler\([\s\S]*?)(\tif \(pmlmepriv->assoc_timer_canceling\) \{\n)([\s\S]*?)(\t\/\*[^\n]*\n)?\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);\n/$1\trtw_join_answer_given(\&pmlmepriv->join_answer_owed);\n$2$3/'
 smutant "a successful join does not record the arms it cancels" core/rtw_mlme.c \

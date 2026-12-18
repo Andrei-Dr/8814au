@@ -17,8 +17,10 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 fail=0 total=0
 
+# the binaries by a path from here: the Makefile runs them as ./$(OUT)
 runs() {
-	make -s OSDEP="$tmp/os_dep/linux" CORE="$tmp/core" GEN="$tmp/gen" OUT="$tmp/t" OUT_MP="$tmp/m" OUT_TSAN="$tmp/s" \
+	rel=${tmp#"$PWD"/}
+	make -s OSDEP="$tmp/os_dep/linux" CORE="$tmp/core" GEN="$tmp/gen" OUT="$rel/t" OUT_MP="$rel/m" OUT_TSAN="$rel/s" \
 		check >"$tmp/run.log" 2>&1
 }
 
@@ -166,11 +168,21 @@ mutant "vendor_ie_append: the slots after one that does not fit left out" \
 mutant "vendor_ie_append: a frame past the end gets the whole room" \
 	's/u32 room = \*pframe < end \? end - \*pframe : 0;/u32 room = *pframe < end ? end - *pframe : WLAN_MAX_VENDOR_IE_NUM * WLAN_MAX_VENDOR_IE_LEN;/' core/rtw_mlme.c
 mutant "build_vendor_ie: the room one byte past the buffer" \
-	's/\(u8 \*\)pmgntframe->buf_addr \+ XMIT_EXTBUF_ALLOC_SZ,/(u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ + 1,/' core/rtw_mlme_ext.c
+	's/\(u8 \*\)pmgntframe->buf_addr \+ XMIT_EXTBUF_ALLOC_SZ;/(u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ + 1;/' core/rtw_mlme_ext.c
 mutant "build_vendor_ie: the room counted from the frame, not its buffer" \
-	's/\(u8 \*\)pmgntframe->buf_addr \+ XMIT_EXTBUF_ALLOC_SZ,/*pframe + XMIT_EXTBUF_ALLOC_SZ,/' core/rtw_mlme_ext.c
+	's/\(u8 \*\)pmgntframe->buf_addr \+ XMIT_EXTBUF_ALLOC_SZ;/*pframe + XMIT_EXTBUF_ALLOC_SZ;/' core/rtw_mlme_ext.c
 mutant "build_vendor_ie: the frame bit not handed on" \
-	's/\(u8 \*\)pmgntframe->buf_addr \+ XMIT_EXTBUF_ALLOC_SZ, mgmt_frame_tyte\);/(u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ, 0x7f);/' core/rtw_mlme_ext.c
+	's/\(&padapter->mlmepriv, pframe, end, mgmt_frame_tyte\);/(&padapter->mlmepriv, pframe, end, 0x7f);/' core/rtw_mlme_ext.c
+mutant "build_vendor_ie: a beacon given its whole xmit buffer" \
+	's/\tif \(mgmt_frame_tyte == WIFI_BEACON_VENDOR_IE_BIT\)\n\t\tend = [^\n]*\n//' core/rtw_mlme_ext.c
+mutant "build_vendor_ie: every frame given the beacon's room" \
+	's/if \(mgmt_frame_tyte == WIFI_BEACON_VENDOR_IE_BIT\)/if (mgmt_frame_tyte)/' core/rtw_mlme_ext.c
+mutant "build_vendor_ie: the beacon's room one byte past MAX_BEACON_LEN" \
+	's/MAX_BEACON_LEN - TXDESC_SIZE;/MAX_BEACON_LEN - TXDESC_SIZE + 1;/' core/rtw_mlme_ext.c
+mutant "build_vendor_ie: the beacon's TX descriptor left out of MAX_BEACON_LEN" \
+	's/MAX_BEACON_LEN - TXDESC_SIZE;/MAX_BEACON_LEN;/' core/rtw_mlme_ext.c
+mutant "build_vendor_ie: the beacon's room counted from buf_addr, not its frame" \
+	's/buf_addr \+ TXDESC_OFFSET \+ MAX_BEACON_LEN/buf_addr + MAX_BEACON_LEN/' core/rtw_mlme_ext.c
 mutant "vendor_ie_set: slot WLAN_MAX_VENDOR_IE_NUM taken" \
 	's/if \(vendor_ie_num >= WLAN_MAX_VENDOR_IE_NUM\) \{\n(\t\tRTW_INFO\("\[%s\] Fail, only support)/if (vendor_ie_num > WLAN_MAX_VENDOR_IE_NUM) {\n$1/'
 mutant "vendor_ie_set: no such slot answered as a fault" \

@@ -699,6 +699,16 @@ void rtw_process_vht_op_mode_notify(_adapter *padapter, u8 *pframe, void *sta)
 		return;
 
 	target_bw = GET_VHT_OPERATING_MODE_FIELD_CHNL_WIDTH(pframe);
+	/*
+	 * No wider than the link. The peer says what it receives; what is sent
+	 * to it is the narrower of that and the width the link has: the BSS's,
+	 * the options' and, for a station, what the channel plan in force has
+	 * whole (join_cmd_hdl()). The entry's width goes to the rate adaptation
+	 * as it stands, and an association sets it by the same bound
+	 * (update_sta_vht_info_apmode(), update_sta_info()).
+	 */
+	if (target_bw > padapter->mlmeextpriv.cur_bwmode)
+		target_bw = padapter->mlmeextpriv.cur_bwmode;
 	tx_nss = GET_HAL_TX_NSS(padapter);
 	target_rxss = rtw_min(tx_nss, (GET_VHT_OPERATING_MODE_FIELD_RX_NSS(pframe) + 1));
 

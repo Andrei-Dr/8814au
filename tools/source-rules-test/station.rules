@@ -84,3 +84,84 @@ never rtw_mfree\(psta->pauth_frame
 rule an AP records SAE on the entry of a station whose SAE exchange hostapd reports done
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_external_auth_status
 guard if \(buf && \(params->status == WLAN_STATUS_SUCCESS\)\) => psta->authalg = WLAN_AUTH_SAE;
+
+# The width a peer's entry has is what the rate adaptation is told; the
+# link's width (cur_bwmode) is what the join took, for a station no wider
+# than the channel plan in force has whole. A notification that names more
+# is the peer's receive width, not the link's.
+rule an operating mode notification gives the peer's entry no width above the link's
+in core/rtw_vht.c rtw_process_vht_op_mode_notify
+guard if \(target_bw > padapter->mlmeextpriv\.cur_bwmode\) => target_bw = padapter->mlmeextpriv\.cur_bwmode; before psta->cmn\.bw_mode = target_bw;
+
+# A join the channel plan (or the options) made 20 MHz wide carries no
+# offset (join_cmd_hdl()); the AP's HT operation element names its own
+# secondary channel, which is not this link's.
+rule a link 20 MHz wide does not take the offset of the AP's secondary channel when the join succeeds
+in core/rtw_mlme.c
+each pmlmeext->cur_ch_offset = => if \(pmlmeext->cur_bwmode != CHANNEL_WIDTH_20\) \{
+
+# A link that ends with no connect waiting (connect_req) is one event to
+# cfg80211, the disconnect. A failed connect result behind it reached user
+# space as an AP's refusal with status 1 after every link loss, deauth,
+# failed roam and disconnect request; only a connect that waits gets one.
+rule a link that ends with no connect waiting reports the disconnect alone, and a failed connect only for a connect that waits
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_indicate_disconnect
+never cfg80211_connect_result\(
+guard if \(pwdev_priv->connect_req\) \{ => rtw_cfg80211_connect_failed\(padapter, reason, join_timeout, join_timeout_bssid\); => rtw_cfg80211_link_lost\(padapter, true\);
+
+# cfg80211 keeps the SSID and the keys of a connect the driver took until a
+# connect result or a disconnect event (cfg80211_connect(), sme.c): no join
+# starts without the connect_req that answers it, and the disconnect event
+# held back for the old link's end is not held once the join can end.
+rule a connect's join is answered however it ends, also while the connect operation runs
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
+guard if \(!have_req\) \{ => ret = -ENOMEM; => goto cancel_ps_deny; before rtw_set_802_11_connect\(
+call rtw_wdev_set_not_indic_disco\(pwdev_priv, 0\); inside if \(have_req\) \{
+order have_req = pwdev_priv->connect_req != NULL; => if \(!have_req\) \{
+
+# The last peer of an IBSS leaves and ours cannot start again (the start is
+# refused, on settings less than the join was asked for on): the link ends
+# as the user's leave ends it. Left up, the interface reported a link to an
+# IBSS nobody held and went on beaconing it.
+rule an IBSS whose last peer left and whose restart is refused ends its link
+in core/rtw_mlme.c rtw_stadel_event_callback
+call rtw_disassoc_cmd\(adapter, 0, 0\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
+call rtw_indicate_disconnect\(adapter, 0, _FALSE\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
+call rtw_free_assoc_resources_cmd\(adapter, _TRUE, 0\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
+
+# An IBSS we had started leaves master mode with the BSS that link ended (as
+# a join to another IBSS leaves it, rtw_set_802_11_ssid()): kept, the next
+# request for the SSID on the same settings took the stopped BSS for started.
+rule an IBSS of ours whose last peer left and whose restart is refused leaves master mode with its link
+in core/rtw_mlme.c rtw_stadel_event_callback
+order rtw_free_assoc_resources_cmd\(adapter, _TRUE, 0\); => if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
+call _clr_fwstate_\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\); inside if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
+call set_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\); inside if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
+
+# A channel switch retunes the chip with the MAC IDs asleep: a frame queued
+# for the AP before the retune left after it, on the new channel, where the
+# AP is not. The switch sends none; the disconnect it makes sends none while
+# a switch is pending (disconnect_hdl()).
+rule a channel switch sends no deauthentication that could leave on the new channel
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl under CONFIG_DFS
+never issue_deauth(_ex)?\(
+
+# A frame already in a USB transfer or in the chip for a MAC ID the switch put
+# to sleep is not recalled: it leaves after the retune. A switch that cannot
+# follow the announced channel, with no AP interface to pick one, went to 36
+# or 1 whether the plan in force had it or not. It goes to a channel the plan
+# has and lets it transmit on first, or does not retune at all.
+rule a channel switch with no channel to follow retunes only to one the plan in force has
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl under CONFIG_DFS
+never req_ch = [0-9]+;
+need ^req_ch = rtw_dfs_ch_switch_fallback_ch\(dvobj\);$
+guard if \(req_ch > 0\) => set_channel_bwmode\(pri_adapter, req_ch, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20\);
+count 1 set_channel_bwmode\(
+
+rule the fallback of a channel switch is a channel the plan in force has, lets us transmit on first and is no radar channel
+in core/rtw_cmd.c rtw_dfs_ch_switch_fallback_ch under CONFIG_DFS
+need ^u8 d_flags = RTW_CHF_DFS \| RTW_CHF_NON_OCP \| \(has_2g \? 0 : RTW_CHF_2G\);$
+guard if \(rtw_choose_shortest_waiting_ch\(rfctl, pref, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0\) && rtw_rfctl_chset_can_beacon\(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\) => return ch;
+guard if \(rtw_choose_shortest_waiting_ch\(rfctl, 0, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0\) && rtw_rfctl_chset_can_beacon\(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\) => return ch;
+count 2 return ch;
+call return 0;

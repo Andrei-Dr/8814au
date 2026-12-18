@@ -61,8 +61,10 @@
 #      callers report a refusal with their own errno; set_chplan_locked()
 #      ends what stands on a channel the new set lacks, and an IBSS or AP
 #      whose width covers a channel where the new set does not let it
-#      beacon (the width the interface has, not its primary channel alone;
-#      a station is held to its primary channel only)
+#      beacon (the width the interface has, not its primary channel alone),
+#      and a station whose link's width the new set no longer has whole
+#      (rtw_sta_width_in_plan(); its join takes the width the set has,
+#      rtw_sta_bw_in_plan() in join_cmd_hdl())
 #      (rtw_chplan_end_users(), by rtw_ch_user_after_plan()), and a monitor
 #      injects only while the chip's channel is in the set (oper_ch_in_set,
 #      written where the chip is tuned and by the change, under setch_mutex).
@@ -782,14 +784,52 @@ EOF
 		/^\t_exit_critical_mutex\(&dvobj->setch_mutex, NULL\);$/ { u = NR }
 		/rtw_ch_user_after_plan\(RTW_CH_USER_ROC, / { r = NR }
 		r && /^\t\t\t\tp2p_cancel_roch_cmd\(iface, 0, NULL, RTW_CMDF_DIRECTLY\);$/ { x = NR }
-		/^\t\tin_set = \(user == RTW_CH_USER_AP \|\| user == RTW_CH_USER_IBSS\)$/ { b = NR; nb++ }
-		b && NR == b + 1 && /^\t\t\t\? rtw_rfctl_chset_can_beacon\(rfctl, ch, iface->mlmeextpriv\.cur_bwmode, iface->mlmeextpriv\.cur_ch_offset\)$/ { cb = NR }
-		cb && NR == cb + 1 && /^\t\t\t: rtw_rfctl_chset_has_ch\(rfctl, ch\);$/ { hs = NR }
+		/^\t\tif \(user == RTW_CH_USER_AP \|\| user == RTW_CH_USER_IBSS\) \{$/ { b = NR; nb++ }
+		b && NR == b + 1 && /^\t\t\tin_set = rtw_rfctl_chset_can_beacon\(rfctl, ch, iface->mlmeextpriv\.cur_bwmode, iface->mlmeextpriv\.cur_ch_offset\);$/ { cb = NR }
+		cb && NR == cb + 1 && /^\t\t\} else \{$/ { el = NR }
+		el && /^\t\t\trtw_rfctl_chset_sta_widths\(rfctl, ch, iface->mlmeextpriv\.cur_bwmode, iface->mlmeextpriv\.cur_ch_offset, whole\);$/ { sw = NR }
+		sw && NR == sw + 1 && /^\t\t\tin_set = rtw_sta_width_in_plan\(rtw_rfctl_chset_has_ch\(rfctl, ch\), iface->mlmeextpriv\.cur_bwmode, whole\);$/ { hs = NR }
+		/in_set = / { ni++ }
 		/^\t\tif \(rtw_ch_user_after_plan\(user, in_set\) == RTW_CH_USER_LEAVES\) \{$/ { a = NR }
 		a && /^\t\t\trtw_chplan_iface_leave\(iface, user\);$/ { v = NR }
 		/^\tfor \(i = 0; i < dvobj->iface_nums; i\+\+\) \{$/ { f = NR }
-		END { exit !(w && u > w && x > r && f < r && nb == 1 && hs > f && a > hs && v > a) }' || {
-		echo "rtw_mlme_ext.c: rtw_chplan_end_users() must refuse a monitor's injection on a removed channel (under setch_mutex), end a listen on one, stop every station on one, and every IBSS and AP whose width (cur_bwmode, cur_ch_offset) covers a channel where the new set does not let it beacon (rtw_rfctl_chset_can_beacon()), by rtw_ch_user_after_plan()"
+		END { exit !(w && u > w && x > r && f < r && nb == 1 && ni == 2 && hs > f && a > hs && v > a) }' || {
+		echo "rtw_mlme_ext.c: rtw_chplan_end_users() must refuse a monitor's injection on a removed channel (under setch_mutex), end a listen on one, stop every station on one or on a link whose width the new set no longer has whole (rtw_sta_width_in_plan()), and every IBSS and AP whose width (cur_bwmode, cur_ch_offset) covers a channel where the new set does not let it beacon (rtw_rfctl_chset_can_beacon()), by rtw_ch_user_after_plan()"
+		bad=1
+	}
+	body "$mlme" '^u8 join_cmd_hdl\(_adapter \*padapter, u8 \*pbuf\)$' | code | awk '
+		/^\trtw_adjust_chbw\(padapter, pmlmeext->cur_channel, &pmlmeext->cur_bwmode, &pmlmeext->cur_ch_offset\);$/ { j = NR }
+		j && /^\t\trtw_rfctl_chset_sta_widths\(adapter_to_rfctl\(padapter\), pmlmeext->cur_channel$/ { q = NR }
+		q && /^\t\tbw = rtw_sta_bw_in_plan\(pmlmeext->cur_bwmode, whole\);$/ { r = NR }
+		r && /^\t\tif \(bw != pmlmeext->cur_bwmode\) \{$/ { c = NR }
+		c && /^\t\t\tpmlmeext->cur_bwmode = bw;$/ { s = NR }
+		s && NR == s + 1 && /^\t\t\tif \(bw == CHANNEL_WIDTH_20\)$/ { o = NR }
+		o && NR == o + 1 && /^\t\t\t\tpmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;$/ { d = NR }
+		/rtw_chk_start_clnt_join\(/ && !k { k = NR }
+		END { exit !(j && d > j && k > d) }' || {
+		echo "rtw_mlme_ext.c: join_cmd_hdl() must narrow the link's width to what the channel set in force has whole (rtw_sta_bw_in_plan()), behind the options' cap (rtw_adjust_chbw()) and before the join's channel is worked out (rtw_chk_start_clnt_join())"
+		bad=1
+	}
+	body "$mlme" '^static void rtw_rfctl_chset_sta_widths\(struct rf_ctl_t \*rfctl, u8 ch, u8 bw, u8 offset, bool whole\[RTW_STA_BW_MAX \+ 1\]\)$' | code | awk '
+		/^\twhole\[CHANNEL_WIDTH_20\] = true;$/ { a = 1 }
+		/^\twhole\[CHANNEL_WIDTH_40\] = bw >= CHANNEL_WIDTH_40$/ { b = NR }
+		b && NR == b + 1 && /^\t\t&& rtw_rfctl_chset_sta_chbw\(rfctl, ch, CHANNEL_WIDTH_40, offset\);$/ { b2 = 1 }
+		/^\twhole\[CHANNEL_WIDTH_80\] = bw >= CHANNEL_WIDTH_80$/ { c = NR }
+		c && NR == c + 1 && /^\t\t&& rtw_rfctl_chset_sta_chbw\(rfctl, ch, CHANNEL_WIDTH_80, offset\);$/ { c2 = 1 }
+		END { exit !(a && b2 && c2) }' || {
+		echo "rtw_mlme_ext.c: rtw_rfctl_chset_sta_widths() must ask about the 40 and the 80 MHz width around the link's primary channel (rtw_rfctl_chset_sta_chbw())"
+		bad=1
+	}
+	body "$mlme" '^static bool rtw_rfctl_chset_sta_chbw\(struct rf_ctl_t \*rfctl, u8 ch, u8 bw, u8 offset\)$' | code | awk '
+		/^\tif \(!rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, bw, offset\)\)$/ { v = NR }
+		v && NR == v + 1 && /^\t\treturn false;$/ { v2 = 1 }
+		/^\tif \(IS_DFS_SLAVE_WITH_RD\(rfctl\)$/ { d = NR }
+		d && NR == d + 1 && /^\t    && !rtw_odm_dfs_domain_unknown\(rfctl_to_dvobj\(rfctl\)\)$/ { d2 = NR }
+		d2 && NR == d2 + 1 && /^\t    && rtw_chset_is_chbw_non_ocp\(rfctl->channel_set, ch, bw, offset\)\)$/ { d3 = NR }
+		d3 && NR == d3 + 1 && /^\t\treturn false;$/ { d4 = 1 }
+		/^\treturn true;$/ { t = 1 }
+		END { exit !(v2 && d4 && d > v && t) }' || {
+		echo "rtw_mlme_ext.c: rtw_rfctl_chset_sta_chbw() must refuse a width the channel set in force does not have whole (rtw_rfctl_chset_is_chbw_valid()), and one with a channel in its non-occupancy time where the build detects radar as a DFS slave, as the capabilities of the association request do"
 		bad=1
 	}
 	body "$mlme" '^static void rtw_chplan_iface_leave\(_adapter \*iface, enum rtw_ch_user user\)$' | code | awk '
@@ -1024,10 +1064,18 @@ selftest() {
 	neg "an IBSS starts without a second look at the set" core/rtw_mlme_ext.c 's/\t\tif \(!\(pnetwork->Configuration\.DSConfig <= 0xff && rtw_rfctl_chset_can_beacon\([^\n]*\) \{\n\t\t\tret = H2C_PARAMETERS_ERROR;\n\t\t\tgoto ibss_post_hdl;\n\t\t\}\n//'
 	neg "an IBSS starts on a channel the set scans passively" core/rtw_mlme_ext.c 's/rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), \(u8\)pnetwork->Configuration\.DSConfig, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)/rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), pnetwork->Configuration.DSConfig)/'
 	neg "an IBSS channel number past 255 is cut to one the set may have" core/rtw_mlme_ext.c 's/if \(!\(pnetwork->Configuration\.DSConfig <= 0xff && rtw_rfctl_chset_can_beacon/if (!(1 \&\& rtw_rfctl_chset_can_beacon/'
-	neg "an AP or IBSS stays where the new set no longer lets it beacon" core/rtw_mlme_ext.c 's/\t\t\t\? rtw_rfctl_chset_can_beacon\(rfctl, ch, iface->mlmeextpriv\.cur_bwmode, iface->mlmeextpriv\.cur_ch_offset\)\n/\t\t\t? rtw_rfctl_chset_has_ch(rfctl, ch)\n/'
-	neg "an AP or IBSS is asked about its primary channel, not about its width" core/rtw_mlme_ext.c 's/(\t\t\t\? rtw_rfctl_chset_can_beacon\(rfctl, ch, )iface->mlmeextpriv\.cur_bwmode, iface->mlmeextpriv\.cur_ch_offset\)\n/${1}CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)\n/'
-	neg "an AP or IBSS is asked about its width at the offset of a 20 MHz channel" core/rtw_mlme_ext.c 's/(\t\t\t\? rtw_rfctl_chset_can_beacon\(rfctl, ch, iface->mlmeextpriv\.cur_bwmode, )iface->mlmeextpriv\.cur_ch_offset\)\n/${1}HAL_PRIME_CHNL_OFFSET_DONT_CARE)\n/'
-	neg "a station is held to where an AP may beacon" core/rtw_mlme_ext.c 's/\t\tin_set = \(user == RTW_CH_USER_AP \|\| user == RTW_CH_USER_IBSS\)\n/\t\tin_set = (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS || user == RTW_CH_USER_STA)\n/'
+	neg "an AP or IBSS stays where the new set no longer lets it beacon" core/rtw_mlme_ext.c 's/\t\t\tin_set = rtw_rfctl_chset_can_beacon\(rfctl, ch, iface->mlmeextpriv\.cur_bwmode, iface->mlmeextpriv\.cur_ch_offset\);\n/\t\t\tin_set = rtw_rfctl_chset_has_ch(rfctl, ch);\n/'
+	neg "an AP or IBSS is asked about its primary channel, not about its width" core/rtw_mlme_ext.c 's/(\t\t\tin_set = rtw_rfctl_chset_can_beacon\(rfctl, ch, )iface->mlmeextpriv\.cur_bwmode, iface->mlmeextpriv\.cur_ch_offset\);\n/${1}CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE);\n/'
+	neg "an AP or IBSS is asked about its width at the offset of a 20 MHz channel" core/rtw_mlme_ext.c 's/(\t\t\tin_set = rtw_rfctl_chset_can_beacon\(rfctl, ch, iface->mlmeextpriv\.cur_bwmode, )iface->mlmeextpriv\.cur_ch_offset\);\n/${1}HAL_PRIME_CHNL_OFFSET_DONT_CARE);\n/'
+	neg "a station is held to where an AP may beacon" core/rtw_mlme_ext.c 's/\t\tif \(user == RTW_CH_USER_AP \|\| user == RTW_CH_USER_IBSS\) \{\n/\t\tif (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS || user == RTW_CH_USER_STA) {\n/'
+	neg "a station stays on its primary channel alone" core/rtw_mlme_ext.c 's/\t\t\tin_set = rtw_sta_width_in_plan\(rtw_rfctl_chset_has_ch\(rfctl, ch\), iface->mlmeextpriv\.cur_bwmode, whole\);\n/\t\t\tin_set = rtw_rfctl_chset_has_ch(rfctl, ch);\n/'
+	neg "a join takes the width of the BSS whatever the set has" core/rtw_mlme_ext.c 's/\t\t\tpmlmeext->cur_bwmode = bw;\n//'
+	neg "a join narrowed to 20 MHz keeps the offset of the wider link" core/rtw_mlme_ext.c 's/\t\t\tif \(bw == CHANNEL_WIDTH_20\)\n\t\t\t\tpmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;\n//'
+	neg "a join works its channel out before its width is narrowed" core/rtw_mlme_ext.c 's/(\trtw_adjust_chbw\(padapter, pmlmeext->cur_channel, &pmlmeext->cur_bwmode, &pmlmeext->cur_ch_offset\);\n)/$1\trtw_chk_start_clnt_join(padapter, \&u_ch, \&u_bw, \&u_offset);\n/'
+	neg "the 80 MHz width is not asked about" core/rtw_mlme_ext.c 's/(\twhole\[CHANNEL_WIDTH_80\] = bw >= CHANNEL_WIDTH_80)\n\t\t&& rtw_rfctl_chset_sta_chbw\(rfctl, ch, CHANNEL_WIDTH_80, offset\);\n/$1;\n/'
+	neg "the 40 MHz width is asked about as the 80 MHz one" core/rtw_mlme_ext.c 's/(&& rtw_rfctl_chset_sta_chbw\(rfctl, ch, )CHANNEL_WIDTH_40(, offset\);\n)/$1CHANNEL_WIDTH_80$2/'
+	neg "a station's width is not asked of the channel set" core/rtw_mlme_ext.c 's/\tif \(!rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, bw, offset\)\)\n\t\treturn false;\n(\tif \(IS_DFS_SLAVE_WITH_RD)/$1/'
+	neg "a station's width in its non-occupancy time is taken" core/rtw_mlme_ext.c 's/\tif \(IS_DFS_SLAVE_WITH_RD\(rfctl\)\n[^\n]*\n[^\n]*\n\t\treturn false;\n(\treturn true;)/$1/'
 	neg "a listen starts without a second look at the set" core/rtw_p2p.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(adapter\), remain_ch\)\) \{\n\t\tret = H2C_PARAMETERS_ERROR;\n\t\tgoto exit;\n\t\}\n//'
 	neg "a frame is sent without a second look at the set" os_dep/linux/ioctl_cfg80211.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(adapter\), mgnt_parm->tx_ch\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n//'
 	neg "a monitor channel the handler refused is reported as set" os_dep/linux/ioctl_cfg80211.c 's/\tif \(rtw_set_chbw_cmd\(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK\) != _SUCCESS\)\n\t\treturn -EINVAL;\n/\trtw_set_chbw_cmd(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK);\n/'

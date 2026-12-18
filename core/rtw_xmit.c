@@ -3231,6 +3231,17 @@ enum rtw_mgmt_protect rtw_mgmt_xmitframe_coalesce(_adapter *padapter, _pkt *pkt,
 		}
 	}
 
+	/*
+	 * a group-addressed frame that goes as given is told so before it costs
+	 * an allocation or the key lock, which it could only fail on; under the
+	 * lock the keys are checked again
+	 */
+	if (bmcst && !rtw_pmf_tx_group_protected(
+			subtype == WIFI_ACTION && CATEGORY_IS_GROUP_PRIVACY(category),
+			MLME_IS_MESH(padapter),
+			SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE))
+		return RTW_MGMT_UNPROTECTED;
+
 	ori_len = BIP_AAD_SIZE + pattrib->pktlen;
 	tmp_buf = BIP_AAD = rtw_zmalloc(ori_len);
 	if (BIP_AAD == NULL)

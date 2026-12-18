@@ -919,6 +919,43 @@ exit:
 }
 
 /*
+ * Whether a station may have a width around its primary channel: the set in
+ * force has every channel of it, and, in a build that detects radar as a DFS
+ * slave, none of them is in its non-occupancy time. The capabilities of an
+ * association request leave a width out by the same two tests
+ * (rtw_restructure_ht_ie(), rtw_restructure_vht_ie()), so the link is as
+ * wide as the station said it can be, in every build.
+ */
+static bool rtw_rfctl_chset_sta_chbw(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
+{
+	if (!rtw_rfctl_chset_is_chbw_valid(rfctl, ch, bw, offset))
+		return false;
+	if (IS_DFS_SLAVE_WITH_RD(rfctl)
+	    && !rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
+	    && rtw_chset_is_chbw_non_ocp(rfctl->channel_set, ch, bw, offset))
+		return false;
+	return true;
+}
+
+/*
+ * Whether a station may have each width around its primary channel
+ * (rtw_rfctl_chset_sta_chbw()), for rtw_sta_bw_in_plan()
+ * (rtw_chplan_rules.h). A width above the link's is not asked about. The
+ * command thread asks, which is also where the set changes: both answers
+ * are of one set.
+ */
+static void rtw_rfctl_chset_sta_widths(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset, bool whole[RTW_STA_BW_MAX + 1])
+{
+	BUILD_BUG_ON(CHANNEL_WIDTH_20 != 0 || CHANNEL_WIDTH_40 != 1 || CHANNEL_WIDTH_80 != RTW_STA_BW_MAX);
+
+	whole[CHANNEL_WIDTH_20] = true;
+	whole[CHANNEL_WIDTH_40] = bw >= CHANNEL_WIDTH_40
+		&& rtw_rfctl_chset_sta_chbw(rfctl, ch, CHANNEL_WIDTH_40, offset);
+	whole[CHANNEL_WIDTH_80] = bw >= CHANNEL_WIDTH_80
+		&& rtw_rfctl_chset_sta_chbw(rfctl, ch, CHANNEL_WIDTH_80, offset);
+}
+
+/*
  * The channel set in force, for whoever can run outside the command thread
  * (drv_types.h, chset_lock). Each call answers from one generation of the
  * set, and what it returns is true of that generation. None hands out an
@@ -4248,11 +4285,17 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame)
  * user space, which do not fit behind every frame a builder can make (an
  * association request carries the AP's elements and those user space set
  * too), so every builder appends them last, with nothing behind them.
+ * A beacon's room ends earlier: issue_beacon() refuses one whose frame and
+ * TX descriptor pass MAX_BEACON_LEN, so a slot that does not fit there is
+ * left out and the beacon goes out without it.
  */
 u32 rtw_build_vendor_ie(_adapter *padapter, struct xmit_frame *pmgntframe, unsigned char **pframe, u8 mgmt_frame_tyte)
 {
-	return rtw_vendor_ie_append(&padapter->mlmepriv, pframe,
-				    (u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ, mgmt_frame_tyte);
+	u8 *end = (u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ;
+
+	if (mgmt_frame_tyte == WIFI_BEACON_VENDOR_IE_BIT)
+		end = (u8 *)pmgntframe->buf_addr + TXDESC_OFFSET + MAX_BEACON_LEN - TXDESC_SIZE;
+	return rtw_vendor_ie_append(&padapter->mlmepriv, pframe, end, mgmt_frame_tyte);
 }
 #endif
 
@@ -15116,6 +15159,29 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 
 	rtw_adjust_chbw(padapter, pmlmeext->cur_channel, &pmlmeext->cur_bwmode, &pmlmeext->cur_ch_offset);
 
+	/*
+	 * And no wider than the channel set in force has whole
+	 * (rtw_sta_bw_in_plan()): the options and the chip's widths above say
+	 * nothing of the plan, and a BSS 40 or 80 MHz wide whose other
+	 * channels the set lacks was joined, tuned and transmitted over at the
+	 * BSS's width. Everything below takes the link's width from here.
+	 */
+	{
+		bool whole[RTW_STA_BW_MAX + 1];
+		u8 bw;
+
+		rtw_rfctl_chset_sta_widths(adapter_to_rfctl(padapter), pmlmeext->cur_channel
+			, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset, whole);
+		bw = rtw_sta_bw_in_plan(pmlmeext->cur_bwmode, whole);
+		if (bw != pmlmeext->cur_bwmode) {
+			RTW_INFO(FUNC_ADPT_FMT" ch%u: joined %s wide, the channel plan in force lacks a channel of the BSS's %s\n"
+				, FUNC_ADPT_ARG(padapter), pmlmeext->cur_channel, ch_width_str(bw), ch_width_str(pmlmeext->cur_bwmode));
+			pmlmeext->cur_bwmode = bw;
+			if (bw == CHANNEL_WIDTH_20)
+				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+		}
+	}
+
 #if 0
 	if (padapter->registrypriv.wifi_spec) {
 		/* for WiFi test, follow WMM test plan spec */
@@ -16704,6 +16770,25 @@ static void setkey_remove(_adapter *padapter, struct setkey_parm *pparm)
 		return;
 
 	while ((cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, _TRUE)) >= 0) {
+#ifdef CONFIG_CONCURRENT_MODE
+		/*
+		 * The one entry a BSS of our own sends its group-addressed
+		 * frames with (setkey_hdl()) holds this key: the key leaves the
+		 * MAC for TX before the entry empties, as the group key's does
+		 * above. What the interface sends from here on is encrypted in
+		 * software until a key is written there, and what is still
+		 * queued marked for the MAC is dropped where it would be
+		 * serialized (rtw_tx_key_group_leave_hw()) instead of going
+		 * out against the empty entry.
+		 */
+		if (own && cam_id == rtw_iface_bcmc_id_get(padapter) && sec->group_key_in_hw == _TRUE) {
+			struct sta_info *bcmc_sta = rtw_get_bcmc_stainfo(padapter);
+
+			sec->group_key_in_hw = _FALSE;
+			if (bcmc_sta)
+				rtw_tx_key_group_leave_hw(bcmc_sta);
+		}
+#endif
 		RTW_PRINT("clear WEP key camid:%d, kid:%u\n", cam_id, pparm->keyid);
 		clear_cam_entry(padapter, cam_id);
 		rtw_camid_free(padapter, cam_id);
@@ -17934,10 +18019,10 @@ static void rtw_chplan_iface_leave(_adapter *iface, enum rtw_ch_user user)
  *
  * A BSS of ours (an AP, a mesh, an IBSS) is asked about over the width it
  * has: it stops when the new set lacks, or no longer lets it beacon on, any
- * channel that width covers. A station is asked about its primary channel
- * only: on a BSS 40 or 80 MHz wide it stays, and goes on transmitting over
- * the BSS's width, also when the new set lacks one of the other channels
- * the width covers.
+ * channel that width covers. A station is asked about the width its link
+ * has too: it leaves when the new set lacks its primary channel or any
+ * other channel that width covers, and the join that follows takes the width
+ * the new set has (rtw_chplan_rules.h, rtw_sta_width_in_plan()).
  */
 static void rtw_chplan_end_users(_adapter *padapter)
 {
@@ -17977,9 +18062,19 @@ static void rtw_chplan_end_users(_adapter *padapter)
 		 * width by this test (rtw_ap_ch_specific_chk()), and the primary
 		 * channel alone says nothing of the others the width covers.
 		 */
-		in_set = (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS)
-			? rtw_rfctl_chset_can_beacon(rfctl, ch, iface->mlmeextpriv.cur_bwmode, iface->mlmeextpriv.cur_ch_offset)
-			: rtw_rfctl_chset_has_ch(rfctl, ch);
+		if (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS) {
+			in_set = rtw_rfctl_chset_can_beacon(rfctl, ch, iface->mlmeextpriv.cur_bwmode, iface->mlmeextpriv.cur_ch_offset);
+		} else {
+			/*
+			 * A station stays where the new set has the width its
+			 * link has, whole (rtw_sta_width_in_plan()): the width its
+			 * join took by the same rule (join_cmd_hdl()).
+			 */
+			bool whole[RTW_STA_BW_MAX + 1];
+
+			rtw_rfctl_chset_sta_widths(rfctl, ch, iface->mlmeextpriv.cur_bwmode, iface->mlmeextpriv.cur_ch_offset, whole);
+			in_set = rtw_sta_width_in_plan(rtw_rfctl_chset_has_ch(rfctl, ch), iface->mlmeextpriv.cur_bwmode, whole);
+		}
 		if (rtw_ch_user_after_plan(user, in_set) == RTW_CH_USER_LEAVES) {
 			RTW_WARN(FUNC_ADPT_FMT" ch%u left the channel plan in force: the interface stops\n", FUNC_ADPT_ARG(iface), ch);
 			rtw_chplan_iface_leave(iface, user);

@@ -1192,8 +1192,65 @@ static void test_ch_users(void)
 	       wrong, ends);
 }
 
+/*
+ * A station's width under the plan. The world: an 80 MHz block of four
+ * 20 MHz channels, any of them in the set or not; the link's primary channel
+ * is one of the four, its 40 MHz width covers that channel's pair, its
+ * 80 MHz width the block. Told apart from the rule by counting channels.
+ */
+static unsigned int sta_covered(unsigned int primary, unsigned int bw)
+{
+	if (bw == 0)
+		return 1u << primary;
+	if (bw == 1)
+		return 3u << (primary & ~1u);
+	return 0xfu;
+}
+
+static void test_sta_width(void)
+{
+	unsigned int set, primary, bss_bw, w, got, want;
+	bool whole[RTW_STA_BW_MAX + 1], stays;
+
+	for (set = 0; set < 16; set++)
+		for (primary = 0; primary < 4; primary++)
+			for (bss_bw = 0; bss_bw <= RTW_STA_BW_MAX + 1; bss_bw++) {
+				/* as rtw_rfctl_chset_sta_widths() answers: no width above the link's is asked about */
+				whole[0] = true;
+				for (w = 1; w <= RTW_STA_BW_MAX; w++)
+					whole[w] = bss_bw >= w && (sta_covered(primary, w) & ~set) == 0;
+
+				/* the widest width, no wider than the BSS's or 80 MHz, with no channel but the primary outside the set */
+				want = 0;
+				for (w = 1; w <= RTW_STA_BW_MAX && w <= bss_bw; w++)
+					if ((sta_covered(primary, w) & ~set) == 0)
+						want = w;
+				got = rtw_sta_bw_in_plan(bss_bw, whole);
+				CHECK(got == want, "set %x, primary %u, a BSS of width %u: joined at width %u, want %u",
+				      set, primary, bss_bw, got, want);
+				CHECK((sta_covered(primary, got) & ~set & ~(1u << primary)) == 0,
+				      "set %x, primary %u, a BSS of width %u: width %u covers a channel the set lacks",
+				      set, primary, bss_bw, got);
+
+				/* a link of the BSS's width, after a change to this set */
+				stays = rtw_sta_width_in_plan((set >> primary) & 1, bss_bw, whole);
+				CHECK(stays == (bss_bw <= RTW_STA_BW_MAX && (sta_covered(primary, bss_bw) & ~set) == 0),
+				      "set %x, primary %u, a link of width %u: %s", set, primary, bss_bw,
+				      stays ? "stays over a channel the set lacks" : "leaves a width the set has whole");
+
+				/* the width a join took under this set stays under it, while the primary channel does */
+				whole[0] = true;
+				for (w = 1; w <= RTW_STA_BW_MAX; w++)
+					whole[w] = got >= w && (sta_covered(primary, w) & ~set) == 0;
+				CHECK(rtw_sta_width_in_plan((set >> primary) & 1, got, whole) == ((set >> primary) & 1),
+				      "set %x, primary %u: the width %u a join took does not go by its primary channel alone",
+				      set, primary, got);
+			}
+}
+
 int main(void)
 {
+	test_sta_width();
 	test_ch_rule();
 	test_narrow();
 	test_ht40();

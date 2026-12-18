@@ -1509,8 +1509,14 @@ exit:
 
 inline u8 rtw_create_ibss_cmd(_adapter *adapter, int flags)
 {
-	/* the network starts on the security settings in place, as a join does: rtw_sec_epoch.h */
-	rtw_sec_join_begin(adapter, true);
+	/*
+	 * The network starts on the security settings in place, as a join does
+	 * (rtw_sec_epoch.h), and like a join not on settings less than the
+	 * ones it was asked for on: an ad-hoc join that finds no network starts
+	 * its own, and would start it open (rtw_joinbss_cmd()).
+	 */
+	if (!rtw_sec_join_issue_now(adapter))
+		return _FAIL;
 
 	return rtw_createbss_cmd(adapter, flags
 		, 1
@@ -1601,10 +1607,21 @@ u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork)
 	u32 tmp_len;
 	u8 *ptmp = NULL;
 
-	rtw_led_control(padapter, LED_CTL_START_TO_LINK);
+	/*
+	 * The join takes the security settings in place: no reset queued before
+	 * this clears them. Unless they are less than what the join was asked
+	 * for on (rtw_sec_epoch.h): the scan's end looked before it chose the
+	 * BSS, and a setting written since would have this join go out open,
+	 * to the open BSS it chose on that setting. Looking and taking are one
+	 * step here, so no setting falls between them; a join refused here
+	 * ends as one that could not be queued, with no BSS.
+	 */
+	if (!rtw_sec_join_issue_now(padapter)) {
+		res = _FAIL;
+		goto exit;
+	}
 
-	/* the join takes the security settings in place: no reset queued before this clears them */
-	rtw_sec_join_begin(padapter, true);
+	rtw_led_control(padapter, LED_CTL_START_TO_LINK);
 
 	/* a new join: the result of an earlier one does not apply to it */
 	pmlmepriv->join_status = 0;
@@ -2603,6 +2620,35 @@ static bool rtw_cmd_thread_runs(_adapter *adapter)
 {
 	return ATOMIC_READ(&GET_PRIMARY_ADAPTER(adapter)->cmdpriv.cmdthd_running) == _TRUE;
 }
+
+#ifdef CONFIG_AP_MODE
+/*
+ * The AP stop when no command thread runs to make it (rtw_leave_ap_mode()):
+ * the thread has ended with the device (stopped, unplugged or removed), has
+ * dropped what was queued, and rtw_cmd_filter() refuses every later command.
+ * The stop is made here then, by the handler the thread would run
+ * (stop_ap_hdl()); no other command runs beside it, as no thread is there to
+ * run one. Whether a thread runs is asked under chplan_mutex, which the
+ * thread takes to say that it runs and that it stops, and the stop is made
+ * before the mutex is let go, so no thread starts beside it either (as
+ * _rtw_set_chplan_cmd() makes a change of the plan). May sleep: the stop's
+ * TX drain waits, bounded (RTW_TX_KEY_DRAIN_MS). Returns whether the stop
+ * was made here; with a thread running it is that thread's, and not made.
+ */
+bool rtw_stop_ap_no_cmd_thread(_adapter *adapter)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	bool here;
+
+	_enter_critical_mutex_lock(&rfctl->chplan_mutex, NULL);
+	here = !rtw_cmd_thread_runs(adapter);
+	if (here)
+		stop_ap_hdl(adapter);
+	_exit_critical_mutex(&rfctl->chplan_mutex, NULL);
+
+	return here;
+}
+#endif
 
 u8 _rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, const struct country_chplan *country_ent, u8 swconfig)
 {
@@ -4463,6 +4509,43 @@ void rtw_csa_ch_clear(_adapter *adapter)
 	rtw_mi_os_xmit_schedule(adapter);
 }
 
+/*
+ * Where a switch goes that cannot follow the announced channel when no AP
+ * interface picks one: a channel the plan in force has and lets us transmit
+ * on first (rtw_rfctl_chset_can_beacon(): no passive channel), no radar
+ * channel and none in its non-occupancy time, found as the choice of an AP's
+ * channel finds them (rtw_choose_shortest_waiting_ch()). 36 on a 5 GHz-only
+ * device or after a radar detection, else 1, when the plan has it so; else
+ * the first such channel, of that band first. 0 when the plan has none: the
+ * chip is not retuned, as a station whose channel a change of the plan takes
+ * away is not (rtw_chplan_end_users()). A frame still held for a sleeping
+ * MAC ID then leaves on the channel this returns or on the one the chip is
+ * on, never on a channel the plan lacks.
+ */
+static u8 rtw_dfs_ch_switch_fallback_ch(struct dvobj_priv *dvobj)
+{
+	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
+	bool has_2g = IsSupported24G(dvobj_to_regsty(dvobj)->wireless_mode);
+	u8 d_flags = RTW_CHF_DFS | RTW_CHF_NON_OCP | (has_2g ? 0 : RTW_CHF_2G);
+	u8 pref = 1;
+	u8 ch = 0, bw, offset;
+
+	if (!has_2g
+		#ifdef CONFIG_DFS_MASTER
+		|| rfctl->radar_detected
+		#endif
+	)
+		pref = 36;
+
+	if (rtw_choose_shortest_waiting_ch(rfctl, pref, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0)
+		&& rtw_rfctl_chset_can_beacon(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE))
+		return ch;
+	if (rtw_choose_shortest_waiting_ch(rfctl, 0, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0)
+		&& rtw_rfctl_chset_can_beacon(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE))
+		return ch;
+	return 0;
+}
+
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 {
 	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
@@ -4485,18 +4568,29 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 		RTW_INFO("%s ch sel by AP/MESH ifaces\n", __func__);
 	} else {
 		/* no available or valid CSA channel and no AP/MESH ifaces */
-		if (!IsSupported24G(dvobj_to_regsty(dvobj)->wireless_mode)
-			#ifdef CONFIG_DFS_MASTER
-			|| rfctl->radar_detected
-			#endif
-		)
-			req_ch = 36;
+		req_ch = rtw_dfs_ch_switch_fallback_ch(dvobj);
+		if (req_ch == 0)
+			RTW_WARN("%s no channel of the plan in force to switch to: the chip stays on ch%u\n"
+				, __func__, rtw_get_oper_ch(pri_adapter));
 		else
-			req_ch = 1;
-		RTW_INFO("%s switch to ch%d\n", __func__, req_ch);
+			RTW_INFO("%s switch to ch%d\n", __func__, req_ch);
 	}
 
-	/*  issue deauth for all asoc STA ifaces */
+	/*
+	 * The associated stations are switching. No deauthentication goes to
+	 * their APs: nothing would make it leave before the retune below (the
+	 * MAC IDs sleep from above until the end, and the frame may still be
+	 * in a transfer or in the chip), so it went out on the new channel,
+	 * where that AP is not. The disconnect below sends none either while
+	 * a switch is pending (disconnect_hdl()); the AP that announced it is
+	 * leaving the channel. The stations' links end with their queued
+	 * frames (rtw_free_assoc_resources()). A frame already in a transfer
+	 * or in the chip is not recalled and can leave after the retune, so
+	 * every retune here goes to a channel the plan has: the announced one
+	 * (checked above), the one an AP interface selects in the plan, or the
+	 * fallback (rtw_dfs_ch_switch_fallback_ch()); with no fallback the chip
+	 * stays where it is.
+	 */
 	if (ifbmp_s) {
 		_adapter *iface;
 		int i;
@@ -4506,9 +4600,6 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 			if (!iface || !(ifbmp_s & BIT(iface->iface_id)))
 				continue;
 			set_fwstate(&iface->mlmepriv, WIFI_OP_CH_SWITCHING);
-
-			/* TODO: true op ch switching */
-			issue_deauth(iface, get_bssid(&iface->mlmepriv), WLAN_REASON_DEAUTH_LEAVING);
 		}
 	}
 
@@ -4521,11 +4612,12 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 #endif
 	{
 		/* no AP/MESH iface, switch DFS status and channel directly */
-		rtw_warn_on(req_ch <= 0);
 		#ifdef CONFIG_DFS_MASTER
 		rtw_dfs_rd_en_decision(pri_adapter, MLME_OPCH_SWITCH, ifbmp_s);
 		#endif
-		set_channel_bwmode(pri_adapter, req_ch, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
+		/* no fallback: the plan has no channel to go to, the chip stays */
+		if (req_ch > 0)
+			set_channel_bwmode(pri_adapter, req_ch, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
 	}
 
 	/* make asoc STA ifaces disconnect */

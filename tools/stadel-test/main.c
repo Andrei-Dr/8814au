@@ -267,6 +267,18 @@ static void rtw_free_assoc_resources(_adapter *adapter, u8 lock_scanned_queue)
 	rec("free_assoc");
 }
 
+static u8 rtw_disassoc_cmd(_adapter *adapter, u32 deauth_timeout_ms, int flags)
+{
+	rec("disassoc");
+	return 0;
+}
+
+static u8 rtw_free_assoc_resources_cmd(_adapter *adapter, u8 lock_scanned_queue, int flags)
+{
+	rec("free_assoc_cmd");
+	return 0;
+}
+
 static void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv)
 {
 	rec("free_ies");

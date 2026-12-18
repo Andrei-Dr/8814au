@@ -88,8 +88,9 @@ static inline int rtw_join_abort_report(u8 *mark)
  * for.
  *
  * mlme_priv.join_answer_owed, under pmlmepriv->lock: set with every arm of
- * assoc_timer (rtw_join_timer_set()); cleared when the timer runs and
- * answers, or is canceled with no arm made since (rtw_join_timer_cancel()).
+ * assoc_timer (rtw_join_timer_set()); cleared when the timer runs, whether
+ * it answers or finds the driver stopped, or is canceled with no arm made
+ * since (rtw_join_timer_cancel()) or for good (rtw_join_timer_stop()).
  */
 static inline void rtw_join_answer_armed(u8 *owed)
 {

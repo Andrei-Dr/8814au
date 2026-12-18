@@ -179,7 +179,7 @@ mutant "remove: the group key's entry stays" $E \
 mutant "remove: every group key of the interface is cleared" $E \
 	's/rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, grp_wep\)/rtw_camid_search_cipher(padapter, addr, -1, 1, grp_wep)/'
 mutant "remove: the WEP key's group entry stays" $E \
-	's/\twhile \(\(cam_id = rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, _TRUE\)\) >= 0\) \{\n\t\tRTW_PRINT\("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid\);\n\t\tclear_cam_entry\(padapter, cam_id\);\n/\twhile ((cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, _TRUE)) >= 0) {\n\t\tRTW_PRINT("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid);\n\t\tbreak;\n/'
+	's/(\twhile \(\(cam_id = rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, _TRUE\)\) >= 0\) \{\n(?:#ifdef CONFIG_CONCURRENT_MODE\n(?:.*\n)*?#endif\n)?\t\tRTW_PRINT\("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid\);\n)\t\tclear_cam_entry\(padapter, cam_id\);\n/$1\t\tbreak;\n/'
 mutant "remove: the WEP key's group entry is found by the search key alone" $E \
 	's/rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, _TRUE\)/rtw_camid_search(padapter, addr, pparm->keyid, 1)/'
 mutant "remove: a station's second WEP entry stays" $E \
@@ -212,6 +212,18 @@ mutant "mi: every WEP key ID of an AP writes its broadcast entry" $E \
 	's/\t\tif \(is_wep_enc\(pparm->algorithm\) && pparm->keyid != padapter->securitypriv\.dot11PrivacyKeyIndex\)\n\t\t\tgoto enable_mc;\n//'
 mutant "mi: the TX key ID change writes nothing" $M \
 	's/\t\trtw_set_key\(adapter, sec, idx, 1, _TRUE\);\n/\t\t(void)sec;\n/'
+mutant "mi: a TX key ID without a key leaves the key before in the broadcast entry" $M \
+	's/\tfor \(keyid = 0; keyid < WEP_KEYS; keyid\+\+\)\n\t\trtw_shared_key_cam_remove_cmd\(adapter, keyid, _NO_PRIVACY_, true\);\n//'
+mutant "mi: a TX key ID without a key takes only that key ID's key out of the broadcast entry" $M \
+	's/\tfor \(keyid = 0; keyid < WEP_KEYS; keyid\+\+\)\n\t\trtw_shared_key_cam_remove_cmd\(adapter, keyid, _NO_PRIVACY_, true\);\n/\trtw_shared_key_cam_remove_cmd(adapter, idx, _NO_PRIVACY_, true);\n\t(void)keyid;\n/'
+mutant "mi: a TX key ID with a key has its key written, then taken out" $M \
+	's/(\t\trtw_set_key\(adapter, sec, idx, 1, _TRUE\);\n)\t\treturn;\n/$1/'
+mutant "mi: the broadcast entry's key goes and stays the hardware's key" $E \
+	's/(\t\tif \(own && cam_id == rtw_iface_bcmc_id_get\(padapter\) && sec->group_key_in_hw == _TRUE\) \{\n(?:.*\n){1,2})\t\t\tsec->group_key_in_hw = _FALSE;\n/$1/'
+mutant "mi: the broadcast entry's WEP key goes and the frames queued for the MAC still go out" $E \
+	's/(\t\tif \(own && cam_id == rtw_iface_bcmc_id_get\(padapter\) && sec->group_key_in_hw == _TRUE\) \{\n(?:.*\n){3})\t\t\tif \(bcmc_sta\)\n\t\t\t\trtw_tx_key_group_leave_hw\(bcmc_sta\);\n/$1\t\t\t(void)bcmc_sta;\n/'
+mutant "mi: the frames queued for the MAC are let go after the broadcast entry emptied" $E \
+	's/(#ifdef CONFIG_CONCURRENT_MODE\n\t\t\/\*\n\t\t \* The one entry a BSS of our own sends its group-addressed\n(?:.*\n)*?#endif\n)(\t\tRTW_PRINT\("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid\);\n\t\tclear_cam_entry\(padapter, cam_id\);\n)/$2$1/'
 mutant "mi: a station's TX key ID change writes a key" $M \
 	's/\tif \(\(\(pmlmeinfo->state & 0x03\) != WIFI_FW_AP_STATE\) && \(\(pmlmeinfo->state & 0x03\) != WIFI_FW_ADHOC_STATE\)\)\n\t\treturn;\n//'
 mutant "mi: cfg80211 sets the TX key ID without the AP's broadcast entry" $O \

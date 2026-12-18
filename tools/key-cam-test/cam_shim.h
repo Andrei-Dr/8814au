@@ -229,6 +229,8 @@ typedef struct _adapter {
 	/* what the stand-ins below saw */
 	struct sta_info bcmc_sta;
 	unsigned int group_leaves;
+	unsigned int cam_clears;		/* entries cleared so far */
+	unsigned int group_leave_clears;	/* cam_clears when the group key last left the MAC */
 	unsigned int rx_key_removes;
 	unsigned int rx_switch_ends;
 	unsigned int setkey_direct;
@@ -268,6 +270,7 @@ static inline sint rtw_enqueue_cmd(struct cmd_priv *pcmdpriv, struct cmd_obj *ob
 static inline void clear_cam_entry(_adapter *adapter, u8 id)
 {
 	memset(&adapter_to_dvobj(adapter)->cam_cache[id], 0, sizeof(struct sec_cam_ent));
+	adapter->cam_clears++;
 }
 
 static inline struct sta_info *rtw_get_bcmc_stainfo(_adapter *adapter)
@@ -276,7 +279,9 @@ static inline struct sta_info *rtw_get_bcmc_stainfo(_adapter *adapter)
 }
 static inline void rtw_tx_key_group_leave_hw(struct sta_info *sta)
 {
+	(void)sta;
 	t_adapter->group_leaves++;
+	t_adapter->group_leave_clears = t_adapter->cam_clears;
 }
 
 /* core/rtw_recv.c: a group key's RX replacement that no command will carry ends here */

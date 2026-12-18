@@ -5678,8 +5678,8 @@ static int rtw_p2p_prov_disc(struct net_device *dev,
 	else if (_rtw_memcmp(&extra[18], "label", 5))
 		pwdinfo->tx_prov_disc_info.wps_config_method_request = WPS_CM_LABEL;
 	else {
-		RTW_INFO("[%s] Unknown WPS config methodn", __FUNCTION__);
-		return ret ;
+		RTW_INFO("[%s] Unknown WPS config method\n", __FUNCTION__);
+		return -EINVAL;
 	}
 
 	_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
@@ -5762,6 +5762,7 @@ static int rtw_p2p_prov_disc(struct net_device *dev,
 
 			if (_FALSE == pwfd_info->peer_session_avail) {
 				RTW_INFO("[%s] WFD Session not avaiable!\n", __FUNCTION__);
+				ret = -EBUSY;
 				goto exit;
 			}
 		}
@@ -5814,6 +5815,7 @@ static int rtw_p2p_prov_disc(struct net_device *dev,
 
 	} else {
 		RTW_INFO("[%s] NOT Found in the Scanning Queue!\n", __FUNCTION__);
+		ret = -ENOENT;
 	}
 exit:
 
@@ -8530,17 +8532,18 @@ static int rtw_wowlan_set_pattern(struct net_device *dev,
 				RTW_INFO("WARNING: priv-pattern is full(idx: %d)\n",
 					 pwrpriv->wowlan_pattern_idx);
 				RTW_INFO("WARNING: please clean priv-pattern first\n");
+				/* no exit from here: the power-save hold taken above is given back below */
 				ret = -EINVAL;
-				goto _rtw_wowlan_set_pattern_exit;
 			} else {
 				index = pwrpriv->wowlan_pattern_idx;
-				ret = rtw_wowlan_parser_pattern_cmd(input,
+				/* the parser answers whether it took the pattern, not an errno */
+				if (rtw_wowlan_parser_pattern_cmd(input,
 					    pwrpriv->patterns[index].content,
 					    &pwrpriv->patterns[index].len,
-					    pwrpriv->patterns[index].mask);
-
-				if (ret == _TRUE)
+					    pwrpriv->patterns[index].mask) == _TRUE)
 					pwrpriv->wowlan_pattern_idx++;
+				else
+					ret = -EINVAL;
 			}
 		} else if (strncmp(input, "clean", 5) == 0) {
 			poidparam.subcode = WOWLAN_PATTERN_CLEAN;

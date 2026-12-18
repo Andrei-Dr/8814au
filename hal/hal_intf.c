@@ -864,7 +864,8 @@ s32	rtw_hal_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe)
 	 * (validate_mgmt_protect(), rtw_pmf_rx_checked()), per frame, in
 	 * rtw_mgmt_xmitframe_coalesce(): a unicast robust frame to a peer
 	 * that protects is protected from its pairwise key on, a
-	 * group-addressed one from the BIP key on. Asking for the BIP key
+	 * group-addressed one from the BIP key on (a mesh's group privacy
+	 * frames with its group key: rtw_pmf_tx_group_protected()). Asking for the BIP key
 	 * here first, the station sent its robust frames to such a peer in
 	 * the clear between the two keys, and for good on a link where no
 	 * BIP key comes, while it refused the peer's unprotected ones.

@@ -338,6 +338,28 @@ bool rtw_sec_join_lesser_now(_adapter *adapter)
 }
 
 /*
+ * The command of a join asked for (a join, or the ad-hoc network an ad-hoc
+ * join starts when it finds none) is about to be built on the settings in
+ * place: it is issued, as rtw_sec_join_begin() issues one, unless they are
+ * less than what it was asked for on. The BSS was chosen just before, and
+ * never an open one while encryption was set (rtw_is_desired_network()): a
+ * request that turned encryption off is either seen by this look, or it
+ * came after a BSS with privacy was chosen. One hold of the mutex for the
+ * look and the issue. Returns whether the join is issued. Any context; the
+ * scan's end calls it with pmlmepriv->lock held.
+ */
+bool rtw_sec_join_issue_now(_adapter *adapter)
+{
+	_irqL irqL;
+	bool issued;
+
+	_enter_critical_bh(&adapter->security_key_mutex, &irqL);
+	issued = rtw_sec_join_issue(&adapter->sec_epoch, rtw_sec_prot(adapter));
+	_exit_critical_bh(&adapter->security_key_mutex, &irqL);
+	return issued;
+}
+
+/*
  * The request whose settings wait for their join (a connect, an IBSS join,
  * an AP start) returns an error after it began to write, or the user takes
  * a connect back before its join: no join will follow. What it wrote goes

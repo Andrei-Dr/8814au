@@ -1518,10 +1518,14 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 
 					/*
 					 * No IBSS starts: no master mode without a BSS, which
-					 * the next request for this SSID would take as started.
+					 * the next request for this SSID would take as started,
+					 * and no settings that wait for a join (refused on
+					 * settings less than it was asked for on, it ends as a
+					 * join with no BSS: rtw_sec_epoch.h).
 					 */
 					if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS) {
 						RTW_ERR("rtw_create_ibss_cmd FAIL\n");
+						rtw_sec_join_no_bss(adapter);
 						init_fwstate(pmlmepriv, fw_state);
 					}
 
@@ -3357,6 +3361,7 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 	struct	stadel_event *pstadel	= (struct stadel_event *)pbuf;
 	struct wlan_network *tgt_network = &(pmlmepriv->cur_network);
 	struct mlme_ext_info *pmlmeinfo = &(adapter->mlmeextpriv.mlmext_info);
+	bool was_adhoc = false;
 
 	RTW_INFO("%s(mac_id=%d)=" MAC_FMT "\n", __func__, pstadel->mac_id, MAC_ARG(pstadel->macaddr));
 
@@ -3511,10 +3516,47 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 			if (check_fwstate(pmlmepriv, WIFI_ADHOC_STATE)) {
 				set_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
 				_clr_fwstate_(pmlmepriv, WIFI_ADHOC_STATE);
+				was_adhoc = true;
 			}
 
-			if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS)
+			/*
+			 * No IBSS starts (not queued, or the settings are less than the
+			 * join was asked for on): no master mode without a BSS, which
+			 * the next request for this SSID would take as started.
+			 */
+			if (rtw_create_ibss_cmd(adapter, 0) != _SUCCESS) {
 				RTW_ERR("rtw_create_ibss_cmd FAIL\n");
+				if (was_adhoc) {
+					set_fwstate(pmlmepriv, WIFI_ADHOC_STATE);
+					_clr_fwstate_(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
+				}
+				/*
+				 * No peer holds the IBSS any more and ours does not
+				 * start again: the link ends as the user's leave ends
+				 * it (rtw_set_802_11_disassociate()). The beacon
+				 * stops, the disconnect is reported and the
+				 * association's resources go. Left up, the interface
+				 * reported a link to an IBSS nobody held and went on
+				 * beaconing it. The settings are not given up here: a
+				 * join the user asked for since is not this one, and
+				 * the reset the disconnect queues ends this link's.
+				 * An IBSS we had started ourselves leaves master mode
+				 * with its BSS, as the user's join to another IBSS
+				 * leaves it (rtw_set_802_11_ssid()): kept, the next
+				 * request for this SSID on that network's settings
+				 * took the stopped BSS for started (rtw_is_same_ibss())
+				 * and joined nothing.
+				 */
+				if (check_fwstate(pmlmepriv, _FW_LINKED)) {
+					rtw_disassoc_cmd(adapter, 0, 0);
+					rtw_indicate_disconnect(adapter, 0, _FALSE);
+					rtw_free_assoc_resources_cmd(adapter, _TRUE, 0);
+					if (check_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE)) {
+						_clr_fwstate_(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
+						set_fwstate(pmlmepriv, WIFI_ADHOC_STATE);
+					}
+				}
+			}
 
 		}
 
@@ -3574,10 +3616,6 @@ void rtw_join_timeout_handler(void *ctx)
 
 	RTW_INFO("%s, fw_state=%x\n", __FUNCTION__, get_fwstate(pmlmepriv));
 
-	if (RTW_CANNOT_RUN(adapter))
-		return;
-
-
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
 
 	/*
@@ -3592,6 +3630,19 @@ void rtw_join_timeout_handler(void *ctx)
 
 	/* this run answers the join: rtw_indicate_disconnect() below, or a roam's next join */
 	rtw_join_answer_given(&pmlmepriv->join_answer_owed);
+
+	/*
+	 * The driver is stopped: no answer goes out, and none is owed any
+	 * more. Left owed, with no timer to clear it, the abort's next wait
+	 * after the driver runs again would wait to its limit. An arm can
+	 * come after the stop's rtw_join_timer_stop() where the command thread
+	 * outlives it (a suspend with wake on WLAN stops the thread after the
+	 * timers; USB autosuspend does not stop it).
+	 */
+	if (RTW_CANNOT_RUN(adapter)) {
+		_exit_critical_bh(&pmlmepriv->lock, &irqL);
+		return;
+	}
 
 	/*
 	 * The join timer ran out before any join result (e.g. an SAE join):
@@ -4634,6 +4685,14 @@ exit:
  * being written. With CONFIG_CONCURRENT_MODE a BSS of our own sends its
  * group-addressed frames with one CAM entry, which holds the WEP key of the
  * TX key ID alone (setkey_hdl()): the key that key ID holds goes there now.
+ * A key ID that holds no key has none to put there, and the entry kept the
+ * key of the TX key ID before, still taken as the key the hardware sends
+ * these frames with (group_key_in_hw). That key leaves the entry instead,
+ * whichever key ID it was written under (setkey_remove(), which ends
+ * group_key_in_hw with it): the entry holds the key of the TX key ID or
+ * none. Nothing is sent meanwhile from a key ID without a key
+ * (update_attrib_sec_info()). A removal that cannot be queued leaves the
+ * entry as it was; the next key written to the TX key ID replaces it.
  * A station's WEP keys each have their entry already.
  */
 void rtw_wep_tx_key_refresh(_adapter *adapter)
@@ -4642,11 +4701,16 @@ void rtw_wep_tx_key_refresh(_adapter *adapter)
 	struct security_priv *sec = &adapter->securitypriv;
 	struct mlme_ext_info *pmlmeinfo = &adapter->mlmeextpriv.mlmext_info;
 	u32 idx = sec->dot11PrivacyKeyIndex;
+	sint keyid;
 
 	if (((pmlmeinfo->state & 0x03) != WIFI_FW_AP_STATE) && ((pmlmeinfo->state & 0x03) != WIFI_FW_ADHOC_STATE))
 		return;
-	if (idx < WEP_KEYS && is_wep_enc(rtw_shared_key_cam_cipher(sec, idx)))
+	if (idx < WEP_KEYS && is_wep_enc(rtw_shared_key_cam_cipher(sec, idx))) {
 		rtw_set_key(adapter, sec, idx, 1, _TRUE);
+		return;
+	}
+	for (keyid = 0; keyid < WEP_KEYS; keyid++)
+		rtw_shared_key_cam_remove_cmd(adapter, keyid, _NO_PRIVACY_, true);
 #endif
 }
 
@@ -5636,20 +5700,26 @@ void rtw_update_ht_cap(_adapter *padapter, u8 *pie, uint ie_len, u8 channel)
 			RTW_WARN("tx_nss:%u is not expected\n", tx_nss);
 		}
 
-		/* switch to the 40M Hz mode accoring to the AP */
-		/* pmlmeext->cur_bwmode = CHANNEL_WIDTH_40; */
-		switch ((pmlmeinfo->HT_info.infos[0] & 0x3)) {
-		case EXTCHNL_OFFSET_UPPER:
-			pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
-			break;
+		/*
+		 * The offset of the AP's secondary channel, for a link 40 MHz
+		 * wide or more. One the join made 20 MHz wide (the options, or
+		 * the channel plan in force lacks the secondary channel:
+		 * join_cmd_hdl()) has none, and does not get the AP's back here.
+		 */
+		if (pmlmeext->cur_bwmode != CHANNEL_WIDTH_20) {
+			switch ((pmlmeinfo->HT_info.infos[0] & 0x3)) {
+			case EXTCHNL_OFFSET_UPPER:
+				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
+				break;
 
-		case EXTCHNL_OFFSET_LOWER:
-			pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
-			break;
+			case EXTCHNL_OFFSET_LOWER:
+				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
+				break;
 
-		default:
-			pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
-			break;
+			default:
+				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+				break;
+			}
 		}
 	}
 

@@ -49,7 +49,5 @@ What this driver does not do, or does only in part. Back to the [README](../READ
     a kernel with `CONFIG_WIRELESS_EXT` and `CONFIG_WEXT_PRIV`. A build without `CONFIG_IOCTL_CFG80211` stops with an
     error unless it is on.
   - With those handlers, a join asked for while encryption was set is not made once a later setting turns
-    encryption off before the scan ends (`iwconfig <if> essid X key off` after a protected network was asked for):
+    encryption off before the join is sent (`iwconfig <if> essid X key off` after a protected network was asked for):
     the join would go out open. Ask again (`iwconfig <if> essid X`) to join on the settings now in place.
-    A setting changed in the short window after the scan ends and before the join is sent still goes into that join:
-    the join is made on the last settings asked for.
