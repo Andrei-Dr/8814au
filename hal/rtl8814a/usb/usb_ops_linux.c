@@ -260,6 +260,28 @@ void rtl8814au_xmit_tasklet(unsigned long priv)
 	rtw_mon_pend_drain(padapter);
 
 	/*
+	 * The rest is for data frames. A run that was started for injected
+	 * frames alone (a management buffer came back: rtw_free_xmitbuf_ext())
+	 * finds none on an interface that only injects, and the loop below
+	 * would take a data xmit buffer, find no frame and give the buffer
+	 * back, once per run. The loop takes its frames from the four queues
+	 * this test reads and nowhere else (rtw_dequeue_xframe()).
+	 *
+	 * A frame that is queued behind this test is where a frame queued
+	 * just behind the loop's last pass has always been. It is sent by the
+	 * run its queuing starts: pre_xmitframe() starts one for a frame it
+	 * holds for the tasklet or queues behind a run in progress, and tests
+	 * the count of free buffers for one it queues for want of a buffer.
+	 * Or by the run that is owed to what it was queued behind: frames of
+	 * its station that already wait, a pending channel switch, a station
+	 * that is linking. The queues are read without their lock, as
+	 * usb_write_port_complete() and rtw_free_xmitbuf() read them for the
+	 * same decision.
+	 */
+	if (!rtw_txframes_pending(padapter))
+		return;
+
+	/*
 	 * A data frame got its PN at the transmit entry; it gets its sequence
 	 * number when it is copied into the xmit buffer. A frame sent from the
 	 * transmit entry on another CPU while this run holds frames it took

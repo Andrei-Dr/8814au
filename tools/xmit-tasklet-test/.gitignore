@@ -1,0 +1,4 @@
+xmit_tasklet_test
+gen/
+mutant.tmp/
+*.dSYM/
