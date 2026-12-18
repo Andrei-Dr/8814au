@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * Frames the injection entry refuses as invalid and the module parameter
+ * rtw_inject_raw lets through, one bit for each rule it relaxes, decided
+ * without the driver around it: tools/inject-raw-test runs this on the build
+ * host.
+ *
+ * The parameter is for testing other stations with frames a conforming
+ * sender never transmits. It relaxes only what the frame says, never what
+ * keeps the driver inside its buffers: a radiotap header the parser cannot
+ * walk, a frame cut off inside the FCS it says it carries, a frame of no
+ * bytes at all and a frame longer than the room one frame has in a
+ * management buffer are refused whatever the parameter says. Nor does it
+ * relax where and when the radio transmits: every frame is refused while
+ * the radio is on a channel the channel plan in force lacks (the entry
+ * tests that before it reads the parameter's bits), and nothing here
+ * touches the chip's carrier sense.
+ *
+ * Needs bool from the includer.
+ */
+#ifndef __RTW_INJECT_RAW_H_
+#define __RTW_INJECT_RAW_H_
+
+/* frames shorter than the shortest valid one, down to RTW_INJECT_RAW_MIN_FRAME_LEN */
+#define RTW_INJECT_RAW_SHORT		0x1
+
+/*
+ * Shortest valid frame: frame control, duration and the receiver address
+ * (an ACK or a CTS without its FCS).
+ */
+#define RTW_INJECT_MIN_FRAME_LEN	10
+/* shortest frame with RTW_INJECT_RAW_SHORT: one byte, the least a descriptor can announce as a frame */
+#define RTW_INJECT_RAW_MIN_FRAME_LEN	1
+
+/*
+ * rtw_inject_len_ok - may an injected frame of this length be sent?
+ * @len: the 802.11 frame without the radiotap header and without the FCS
+ *       its sender left on it
+ * @max: the room one frame has in a management buffer
+ * @raw: the module parameter
+ *
+ * The upper bound is the buffer's and is never relaxed.
+ */
+static inline bool rtw_inject_len_ok(unsigned int len, unsigned int max, unsigned int raw)
+{
+	unsigned int min = (raw & RTW_INJECT_RAW_SHORT) ?
+			   RTW_INJECT_RAW_MIN_FRAME_LEN : RTW_INJECT_MIN_FRAME_LEN;
+
+	return len >= min && len <= max;
+}
+
+#endif /* __RTW_INJECT_RAW_H_ */

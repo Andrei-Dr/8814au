@@ -5007,11 +5007,6 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 }
 
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
-/*
- * Shortest frame worth sending: frame control, duration and the receiver
- * address (an ACK or a CTS without its FCS).
- */
-#define RTW_INJECT_MIN_FRAME_LEN	10
 /* frame control through sequence control */
 #define RTW_INJECT_SEQ_END		24
 /* the FCS a sender may leave on the frame (radiotap FLAGS F_FCS) */
@@ -5428,6 +5423,12 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	unsigned char	*pframe;
 	unsigned int len, rtap_len = 0;
+	/*
+	 * The module parameter, read once for the frame, as it is placed: a
+	 * frame that waited for a buffer (mon_pend) is judged by the value at
+	 * the time it leaves the queue, not at the time it was handed over.
+	 */
+	unsigned int raw = READ_ONCE(rtw_inject_raw);
 	struct rtw_inject_req req = { 0 };
 	struct rtw_inject_rate rate = { 0 };
 	bool inflight;
@@ -5444,7 +5445,10 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 	if (unlikely(!padapter->bup || !rtw_is_hw_init_completed(padapter)))
 		goto fail;
 
-	/* nothing is sent on a channel the plan in force lacks; receive stays up (drv_types.h, oper_ch_in_set) */
+	/*
+	 * nothing is sent on a channel the plan in force lacks; receive stays up (drv_types.h, oper_ch_in_set).
+	 * No bit of the raw-injection parameter lifts this (rtw_inject_raw.h): raw is used below it only.
+	 */
 	if (unlikely(!READ_ONCE(adapter_to_rfctl(padapter)->oper_ch_in_set)))
 		goto fail;
 
@@ -5481,9 +5485,13 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 	/*
 	 * The frame is copied after the TX descriptor into a management xmit
 	 * buffer, where one frame has XMIT_EXTBUF_ALLOC_SZ bytes. Anything
-	 * shorter than an ACK is not a valid 802.11 frame.
+	 * shorter than an ACK is not a valid 802.11 frame: refused, unless the
+	 * module parameter asks for such frames (rtw_inject_raw.h). A shorter
+	 * frame is safe to place: nothing below reads the skb beyond len, and
+	 * the header fields the frame does not carry are read from buffer
+	 * room that is cleared first, on both ways it is placed.
 	 */
-	if (unlikely(len < RTW_INJECT_MIN_FRAME_LEN || len > XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET))
+	if (unlikely(!rtw_inject_len_ok(len, XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET, raw)))
 		goto fail;
 
 #ifdef RTW_MON_AGG_HOLD

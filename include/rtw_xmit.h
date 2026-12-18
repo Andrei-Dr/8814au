@@ -16,6 +16,7 @@
 #define _RTW_XMIT_H_
 
 #include <rtw_mgnt_agg.h>
+#include <rtw_inject_raw.h>
 
 /*
  * A frame injected by a sender that the CPU limits can be kept for a moment
@@ -31,6 +32,8 @@
 extern unsigned int rtw_inject_hold_us;
 #endif
 #endif
+/* RTW_INJECT_RAW_* bits; read once for every injected frame as it is placed (rtw_monitor_xmit_one()) */
+extern unsigned int rtw_inject_raw;
 /* the longest hold the module parameter can ask for, in microseconds */
 #define RTW_INJECT_HOLD_US_MAX	5000
 
