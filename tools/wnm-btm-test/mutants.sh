@@ -1,0 +1,106 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the checks can fail: break the reader of rtw_wnm_btm.h, or the
+# source that uses it, one way at a time in a scratch copy, rebuild, and
+# require "make check" there to fail. A mutant that survives means that part
+# is not tested; a pattern that no longer matches is an error too, so this
+# list cannot silently rot.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=${INC:-../../include}
+core=${CORE:-../../core}
+host=${HOST:-../rx-parser-test}
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
+fail=0 total=0
+
+run() {
+	make -s -C "$tmp" INC=. CORE=. HOST=. WARN=-w check >"$tmp/run.log" 2>&1
+}
+
+fresh() {
+	rm -rf "$tmp" && mkdir -p "$tmp" &&
+		cp Makefile main.c "$inc"/rtw_wnm_btm.h "$inc"/rtw_mlme.h "$host"/rxparse_host.h \
+			"$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_rm.c "$tmp"/ || exit 2
+}
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	total=$((total + 1))
+	fresh
+	cp "$tmp/$file" "$tmp/$file.orig"
+	LC_ALL=C perl -0pi -e "$subst" "$tmp/$file"
+	if cmp -s "$tmp/$file.orig" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	if run; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+# the scratch copy itself must pass, or every mutant would look killed
+fresh
+if ! run; then
+	echo "the unchanged scratch copy fails (see $tmp/run.log)"
+	exit 2
+fi
+
+# the reader
+mutant "a frame shorter than the fixed part is read" rtw_wnm_btm.h \
+	's/\tif \(len < RTW_WNM_BTM_REQ_FIXED_LEN\)\n\t\treturn -1;\n//'
+mutant "the fixed part is one byte shorter" rtw_wnm_btm.h \
+	's/\tif \(len < RTW_WNM_BTM_REQ_FIXED_LEN\)\n/\tif (len < RTW_WNM_BTM_REQ_FIXED_LEN - 1)\n/'
+mutant "a termination duration is read without its 12 bytes" rtw_wnm_btm.h \
+	's/\t\tif \(len - off < RTW_WNM_BTM_TERM_DUR_LEN\)\n\t\t\treturn -1;\n//'
+mutant "a termination duration needs 11 bytes" rtw_wnm_btm.h \
+	's/if \(len - off < RTW_WNM_BTM_TERM_DUR_LEN\)/if (len - off < RTW_WNM_BTM_TERM_DUR_LEN - 1)/'
+mutant "the candidates are placed inside the termination duration" rtw_wnm_btm.h \
+	's/\t\toff \+= RTW_WNM_BTM_TERM_DUR_LEN;\n//'
+mutant "the candidates are placed twice the fixed part behind the termination duration" rtw_wnm_btm.h \
+	's/\t\toff \+= RTW_WNM_BTM_TERM_DUR_LEN;\n/\t\toff += off + RTW_WNM_BTM_TERM_DUR_LEN;\n/'
+mutant "a URL's length byte is read behind the frame" rtw_wnm_btm.h \
+	's/if \(len - off < 1 \|\| len - off - 1 < body\[off\]\)/if (len - off - 1 < body[off])/'
+mutant "a URL longer than the frame is taken" rtw_wnm_btm.h \
+	's/if \(len - off < 1 \|\| len - off - 1 < body\[off\]\)/if (len - off < 1)/'
+mutant "a URL may end one byte behind the frame" rtw_wnm_btm.h \
+	's/len - off - 1 < body\[off\]\)/len - off < body[off])/'
+mutant "the URL's length byte is not skipped" rtw_wnm_btm.h \
+	's/\t\toff \+= 1 \+ \(u32\)body\[off\];/\t\toff += (u32)body[off];/'
+mutant "the URL is not skipped" rtw_wnm_btm.h \
+	's/\t\toff \+= 1 \+ \(u32\)body\[off\];/\t\toff += 1;/'
+mutant "a request refused at its URL keeps the termination fields" rtw_wnm_btm.h \
+	's/(body\[off\]\) \{\n)\t\t\trtw_wnm_btm_req_clear\(req\);\n/$1/'
+mutant "the mode bits name each other's field" rtw_wnm_btm.h \
+	's/(#define RTW_WNM_BTM_MODE_TERM_INCLUDED\t)0x08/${1}0x10/; s/(#define RTW_WNM_BTM_MODE_ESS_DISASSOC\t)0x10/${1}0x08/'
+mutant "the disassociation timer is read big endian" rtw_wnm_btm.h \
+	's/\(u16\)\(body\[4\] \| \(body\[5\] << 8\)\)/(u16)(body[5] | (body[4] << 8))/'
+mutant "the termination TSF is read big endian" rtw_wnm_btm.h \
+	's/\(u64\)body\[off \+ 2 \+ i\] << \(8 \* i\)/(u64)body[off + 2 + i] << (8 * (7 - i))/'
+mutant "the termination duration is read from the TSF" rtw_wnm_btm.h \
+	's/body\[off \+ 10\] \| \(body\[off \+ 11\] << 8\)/body[off + 8] | (body[off + 9] << 8)/'
+mutant "the header needs its user to include a kernel-types header first" rtw_wnm_btm.h \
+	's/#else\n#include "rxparse_host.h"\n//'
+
+# the source
+mutant "the handler goes on with a request the reader refused" rtw_mlme_ext.c \
+	's/(\tif \(rtw_wnm_btm_req_parse\(pframe, frame_len, &req\)\)\n)\t\treturn;\n/$1\t\tRTW_INFO("WNM: short BTM request\\n");\n/'
+mutant "the handler does not ask the reader" rtw_mlme_ext.c \
+	's/\tif \(rtw_wnm_btm_req_parse\(pframe, frame_len, &req\)\)\n\t\treturn;\n//'
+mutant "the handler reads the request mode from the frame itself" rtw_mlme_ext.c \
+	's/rtw_wmn_btm_rsp_reason_decision\(padapter, &req\.req_mode\)/rtw_wmn_btm_rsp_reason_decision(padapter, &pframe[3])/'
+mutant "a fixed-offset macro without a length is back" rtw_mlme.h \
+	's/(\/\* a BTM request is read by)/#define wnm_btm_req_mode(p) (*((u8 *)((p)+3)))\n\n$1/'
+
+rm -rf "$tmp"
+echo "$((total - fail)) of $total mutants killed"
+[ "$fail" -eq 0 ]

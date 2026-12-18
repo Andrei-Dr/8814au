@@ -7542,59 +7542,6 @@ candidate_remove:
 	return reason;
 }
 
-static u32 rtw_wnm_btm_candidates_offset_get(u8* pframe)
-{
-	u8 *pos = pframe;
-	u32 offset = 0;
-
-	if (!pframe)
-		return 0;
-
-	offset += 7;
-	pos += offset;
-
-	/* BSS Termination Duration check */
-	if (wnm_btm_bss_term_inc(pframe)) {
-		offset += 12;
-		pos += offset;	
-	}	
-
-	/* Session Information URL check*/
-	if (wnm_btm_ess_disassoc_im(pframe)) {
-		/*URL length field + URL variable length*/
-		offset = 1 + *(pframe + offset);
-		pos += offset;	
-	}
-
-	offset = (pos - pframe);
-	return offset;
-}
-
-static void rtw_wnm_btm_req_hdr_parsing(u8* pframe, struct btm_req_hdr *phdr)
-{
-	u8 *pos = pframe;
-	u32 offset = 0;
-
-	if (!pframe || !phdr)
-		return;
-
-	_rtw_memset(phdr, 0, sizeof(struct btm_req_hdr));
-	phdr->req_mode  = wnm_btm_req_mode(pframe);
-	phdr->disassoc_timer = wnm_btm_disassoc_timer(pframe);
-	phdr->validity_interval = wnm_btm_valid_interval(pframe);
-	if (wnm_btm_bss_term_inc(pframe)) {
-		_rtw_memcpy(&phdr->term_duration, 
-			wnm_btm_term_duration_offset(pframe), 
-			sizeof(struct btm_term_duration));
-	}
-
-	RTW_DBG("WNM: req_mode(%1x), disassoc_timer(%02x), interval(%x)\n",
-		phdr->req_mode, phdr->disassoc_timer, phdr->validity_interval);
-	if (wnm_btm_bss_term_inc(pframe))
-		RTW_INFO("WNM: tsf(%llx), duration(%2x)\n",
-			phdr->term_duration.tsf, phdr->term_duration.duration);
-}
-
 void rtw_wnm_roam_scan_hdl(void *ctx)
 {
 	_adapter *padapter = (_adapter *)ctx;
@@ -7620,20 +7567,28 @@ static void rtw_wnm_roam_scan(_adapter *padapter)
 
 void rtw_wnm_process_btm_req(_adapter *padapter, u8* pframe, u32 frame_len)
 {
-	struct roam_nb_info *pnb = &(padapter->mlmepriv.nb_info);
-	struct btm_req_hdr req_hdr;
-	u8 *ptr, reason;
-	u32 elem_len, offset;
+	struct rtw_wnm_btm_req req;
+	u8 reason;
 
-	rtw_wnm_btm_req_hdr_parsing(pframe, &req_hdr);
-	offset = rtw_wnm_btm_candidates_offset_get(pframe);
-	if ((offset == 0) || ((frame_len - offset) <= 15))
+	/*
+	 * Shorter than the fields its request mode announces: nothing of it
+	 * is read, and it gets no answer (rtw_wnm_btm.h).
+	 */
+	if (rtw_wnm_btm_req_parse(pframe, frame_len, &req))
 		return;
 
-	ptr = (pframe + offset);
-	elem_len = (frame_len - offset);
-	rtw_wnm_btm_candidates_survey(padapter, ptr, elem_len, _TRUE);
-	reason = rtw_wmn_btm_rsp_reason_decision(padapter, &pframe[3]);
+	RTW_DBG("WNM: req_mode(%1x), disassoc_timer(%02x), interval(%x)\n",
+		req.req_mode, req.disassoc_timer, req.validity_interval);
+	if (req.term_included)
+		RTW_INFO("WNM: tsf(%llx), duration(%2x)\n",
+			(unsigned long long)req.term_tsf, req.term_duration);
+
+	/* a candidate list worth a look: one neighbor report element and more */
+	if (frame_len - req.cand_off <= RTW_NB_RPT_FIXED_LEN)
+		return;
+
+	rtw_wnm_btm_candidates_survey(padapter, pframe + req.cand_off, frame_len - req.cand_off, _TRUE);
+	reason = rtw_wmn_btm_rsp_reason_decision(padapter, &req.req_mode);
 	rtw_wnm_issue_action(padapter, 
 		RTW_WLAN_ACTION_WNM_BTM_RSP, reason);
 
