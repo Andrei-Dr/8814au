@@ -160,8 +160,16 @@ count 1 set_channel_bwmode\(
 
 rule the fallback of a channel switch is a channel the plan in force has, lets us transmit on first and is no radar channel
 in core/rtw_cmd.c rtw_dfs_ch_switch_fallback_ch under CONFIG_DFS
-need ^u8 d_flags = RTW_CHF_DFS \| RTW_CHF_NON_OCP \| \(has_2g \? 0 : RTW_CHF_2G\);$
+need ^u8 d_flags = RTW_CHF_DFS \| RTW_CHF_NON_OCP \| RTW_CHF_NO_IR \| \(has_2g \? 0 : RTW_CHF_2G\);$
 guard if \(rtw_choose_shortest_waiting_ch\(rfctl, pref, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0\) && rtw_rfctl_chset_can_beacon\(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\) => return ch;
 guard if \(rtw_choose_shortest_waiting_ch\(rfctl, 0, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0\) && rtw_rfctl_chset_can_beacon\(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\) => return ch;
 count 2 return ch;
 call return 0;
+
+# The fallback's second choice was the first one again when 36 (or 1) was in
+# the set but passive: the choice did not know passive channels, so a plan
+# with a passive 36 and an active 149 left the chip where it was. The choice
+# passes over a channel we may not transmit on first when it is asked to.
+rule the choice of a channel passes over one we may not transmit on first when asked to
+in core/rtw_mlme_ext.c rtw_choose_shortest_waiting_ch
+guard if \(\(d_flags & RTW_CHF_NO_IR\) && !rtw_chset_chbw_can_beacon\(dvobj, chset, ch, bw, offset\)\) => continue;

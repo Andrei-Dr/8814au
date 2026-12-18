@@ -4512,11 +4512,15 @@ void rtw_csa_ch_clear(_adapter *adapter)
 /*
  * Where a switch goes that cannot follow the announced channel when no AP
  * interface picks one: a channel the plan in force has and lets us transmit
- * on first (rtw_rfctl_chset_can_beacon(): no passive channel), no radar
- * channel and none in its non-occupancy time, found as the choice of an AP's
- * channel finds them (rtw_choose_shortest_waiting_ch()). 36 on a 5 GHz-only
+ * on first (RTW_CHF_NO_IR, rtw_rfctl_chset_can_beacon(): no passive
+ * channel), no radar channel and none in its non-occupancy time, found as
+ * the choice of an AP's channel finds them (rtw_choose_shortest_waiting_ch(),
+ * which passes over every channel that fails one of these). 36 on a 5 GHz-only
  * device or after a radar detection, else 1, when the plan has it so; else
- * the first such channel, of that band first. 0 when the plan has none: the
+ * the first such channel, of that band first, so a passive 36 does not keep
+ * the switch from an active 149. The live set is asked again for the one
+ * chosen (rtw_rfctl_chset_can_beacon()): the choice works on a copy, and the
+ * plan can change after it. 0 when the plan has none: the
  * chip is not retuned, as a station whose channel a change of the plan takes
  * away is not (rtw_chplan_end_users()). A frame still held for a sleeping
  * MAC ID then leaves on the channel this returns or on the one the chip is
@@ -4526,7 +4530,7 @@ static u8 rtw_dfs_ch_switch_fallback_ch(struct dvobj_priv *dvobj)
 {
 	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
 	bool has_2g = IsSupported24G(dvobj_to_regsty(dvobj)->wireless_mode);
-	u8 d_flags = RTW_CHF_DFS | RTW_CHF_NON_OCP | (has_2g ? 0 : RTW_CHF_2G);
+	u8 d_flags = RTW_CHF_DFS | RTW_CHF_NON_OCP | RTW_CHF_NO_IR | (has_2g ? 0 : RTW_CHF_2G);
 	u8 pref = 1;
 	u8 ch = 0, bw, offset;
 

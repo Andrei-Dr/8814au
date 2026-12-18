@@ -24,7 +24,8 @@ run() {
 }
 
 fresh() {
-	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h "$inc/$hdr" "$inc/rtw_cmd_rules.h" "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h fallback_test.c fallback_shim.h \
+		"$inc/$hdr" "$inc/rtw_cmd_rules.h" "$inc/rtw_mlme_ext.h" "$tmp"/ || exit 2
 	cp "$core"/rtw_mlme_ext.c "$core"/rtw_cmd.c "$tmp/core"/ || exit 2
 }
 
@@ -71,10 +72,43 @@ dmutant() {
 	esac
 }
 
+# the fallback channel of a channel switch on the driver's own functions: the
+# file given (core/<file>, or the flags' header) is mutated
+frun() {
+	make -s -C "$tmp" INC=. CORE=core WARN=-w fallback_test >"$tmp/build.log" 2>&1 || return 2
+	sh -c '"$0" >"$1" 2>&1' "$tmp/fallback_test" "$tmp/run.log" 2>/dev/null
+}
+
+fmutant() {
+	name=$1 file=$2 subst=$3
+	total=$((total + 1))
+	fresh
+	case $file in
+	*.h) orig=$inc/$file f=$tmp/$file ;;
+	*) orig=$core/$file f=$tmp/core/$file ;;
+	esac
+	perl -0pi -e "$subst" "$f"
+	if cmp -s "$orig" "$f"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	frun
+	case $? in
+	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
+	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
+	*) echo "killed   $name" ;;
+	esac
+}
+
 # the scratch copy itself must pass, or every mutant would look killed
 fresh
 if ! run; then
 	echo "the unchanged scratch copy fails (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+if ! frun; then
+	echo "the unchanged scratch copy fails the fallback test (see $tmp/build.log, $tmp/run.log)"
 	exit 2
 fi
 
@@ -213,6 +247,22 @@ dmutant "a plan command nobody runs is not asked for again" rtw_cmd.c \
 	's/\t\tif \(next == RTW_CMD_NOT_RUN\) \{/\t\tif (0) {/'
 dmutant "a scan step does not pass over a channel the set lost" $M \
 	's/(\t+step = rtw_scan_step\(ch_set_idx >= 0,)/\tch_set_idx = 0;\n$1/'
+
+C=rtw_cmd.c
+fmutant "the fallback of a channel switch takes a passive channel again" $C \
+	's/ \| RTW_CHF_NO_IR \| \(has_2g/ | (has_2g/'
+fmutant "the fallback of a channel switch takes a channel in its non-occupancy time" $C \
+	's/u8 d_flags = RTW_CHF_DFS \| RTW_CHF_NON_OCP \| /u8 d_flags = RTW_CHF_DFS | /'
+fmutant "the fallback of a channel switch takes 2.4 GHz on a 5 GHz-only device" $C \
+	's/\(has_2g \? 0 : RTW_CHF_2G\)/0/'
+fmutant "the fallback of a channel switch stops at its first pick" $C \
+	's/\tif \(rtw_choose_shortest_waiting_ch\(rfctl, 0, CHANNEL_WIDTH_20,[^\n]*\n[^\n]*\n\t\treturn ch;\n//'
+fmutant "the choice of a channel ignores RTW_CHF_NO_IR" $M \
+	's/\t\t\tif \(\(d_flags & RTW_CHF_NO_IR\) && !rtw_chset_chbw_can_beacon\(dvobj, chset, ch, bw, offset\)\)\n\t\t\t\tcontinue;\n//'
+fmutant "the rule of the set on a copy lets a passive channel through" $M \
+	's/(\t\tif \(idx < 0 \|\| \(rtw_chset_ch_rule\(dvobj, op_chs\[i\], true, chset\[idx\]\.ScanType == SCAN_PASSIVE\)\n)\t\t\t& \(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR\)\)\)/$1\t\t\t\& RTW_REGD_CH_DISABLED))/'
+fmutant "RTW_CHF_NO_IR shares a bit with another flag" rtw_mlme_ext.h \
+	's/RTW_CHF_NO_IR = BIT7,/RTW_CHF_NO_IR = BIT2,/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

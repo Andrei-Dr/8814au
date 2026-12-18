@@ -8,7 +8,8 @@
 # set, are held by audit.sh.
 #
 #   make check          the rules over every case and over sessions of an
-#                       unload and a suspend, under ASan and UBSan; the audit
+#                       unload and a suspend, under ASan and UBSan; the
+#                       fallback channel of a channel switch; the audit
 #                       of the source; the audit's negative tests
 #   make mutants        break a rule one way at a time in a scratch copy;
 #                       every one must fail the test
@@ -25,12 +26,15 @@ SCAN := scan_test
 # the cut-out functions are the vendor code as it stands: its warnings are not this test's
 SCAN_WARN := -Wno-shadow -Wno-unused
 EXTRACTS := pick_extract.h survey_extract.h chplancmd_extract.h
+FALLBACK := fallback_test
+FB_EXTRACTS := chf_extract.h choose_extract.h switchfb_extract.h
 
 .PHONY: check mutants clean
 
-check: $(OUT) $(SCAN)
+check: $(OUT) $(SCAN) $(FALLBACK)
 	./$(OUT)
 	./$(SCAN)
+	./$(FALLBACK)
 	sh ./audit.sh
 	sh ./audit.sh --selftest
 
@@ -53,6 +57,25 @@ survey_extract.h: $(CORE)/rtw_mlme_ext.c
 	@grep -q '^void site_survey(' $@ && grep -q '^}' $@ || \
 		{ echo "$@: site_survey() not found in $<"; rm -f $@; exit 1; }
 
+$(FALLBACK): fallback_test.c fallback_shim.h $(FB_EXTRACTS) $(INC)/rtw_chplan_rules.h
+	$(CC) $(CFLAGS) $(SCAN_WARN) -Wno-unused-parameter -o $@ fallback_test.c
+
+# the choice of a channel and the rule of the set, in the order of the file
+choose_extract.h: $(CORE)/rtw_mlme_ext.c
+	awk '/^(int rtw_chset_search_ch|unsigned int rtw_chset_ch_rule|static bool rtw_chset_chbw_can_beacon|bool rtw_rfctl_chset_can_beacon|bool rtw_choose_shortest_waiting_ch)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@test "$$(grep -cE '^(int rtw_chset_search_ch|unsigned int rtw_chset_ch_rule|static bool rtw_chset_chbw_can_beacon|bool rtw_rfctl_chset_can_beacon|bool rtw_choose_shortest_waiting_ch)\(' $@)" = 5 || \
+		{ echo "$@: not all five functions found in $<"; rm -f $@; exit 1; }
+
+switchfb_extract.h: $(CORE)/rtw_cmd.c
+	awk '/^static u8 rtw_dfs_ch_switch_fallback_ch\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^static u8 rtw_dfs_ch_switch_fallback_ch(' $@ && grep -q '^}' $@ || \
+		{ echo "$@: rtw_dfs_ch_switch_fallback_ch() not found in $<"; rm -f $@; exit 1; }
+
+# the RTW_CHF_ flags of the choice
+chf_extract.h: $(INC)/rtw_mlme_ext.h
+	awk '/^enum \{$$/ { b = $$0; e = 1; next } e { b = b "\n" $$0 } e && /^\};/ { if (b ~ /RTW_CHF_2G = BIT0/) print b; e = 0 }' $< > $@
+	@grep -q 'RTW_CHF_NO_IR' $@ || { echo "$@: the RTW_CHF_ flags not found in $<"; rm -f $@; exit 1; }
+
 chplancmd_extract.h: $(CORE)/rtw_cmd.c
 	awk '/^u8 _rtw_set_chplan_cmd\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
 	@grep -q '^u8 _rtw_set_chplan_cmd(' $@ && grep -q '^}' $@ || \
@@ -62,4 +85,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(SCAN) $(EXTRACTS) *.dSYM mutant.* audit.tmp scan.tmp fence.tmp mk.tmp mkall.tmp
+	rm -rf $(OUT) $(SCAN) $(EXTRACTS) $(FALLBACK) $(FB_EXTRACTS) *.dSYM mutant.* audit.tmp scan.tmp fence.tmp mk.tmp mkall.tmp

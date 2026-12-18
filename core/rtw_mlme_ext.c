@@ -653,6 +653,31 @@ u32 rtw_force_stop_cac(struct rf_ctl_t *rfctl, u32 timeout_ms)
 }
 #endif /* CONFIG_DFS_MASTER */
 
+/*
+ * rtw_rfctl_chset_can_beacon() on a set the caller holds: the device's
+ * (under chset_lock) or a copy of it (rtw_rfctl_chset_snapshot()). Every
+ * channel @ch, @bw and @offset cover is in @chset and lets us transmit on it
+ * first, by the rule of rtw_chset_ch_rule().
+ */
+static bool rtw_chset_chbw_can_beacon(struct dvobj_priv *dvobj, RT_CHANNEL_INFO *chset, u8 ch, u8 bw, u8 offset)
+{
+	u8 *op_chs;
+	u8 op_ch_num;
+	int i, idx;
+
+	if (!rtw_get_op_chs_by_cch_bw(rtw_get_center_ch(ch, bw, offset), bw, &op_chs, &op_ch_num) || !op_ch_num)
+		return false;
+
+	for (i = 0; i < op_ch_num; i++) {
+		idx = rtw_chset_search_ch(chset, op_chs[i]);
+		if (idx < 0 || (rtw_chset_ch_rule(dvobj, op_chs[i], true, chset[idx].ScanType == SCAN_PASSIVE)
+			& (RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR)))
+			return false;
+	}
+
+	return true;
+}
+
 /* choose channel with shortest waiting (non ocp + cac) time */
 bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 	, u8 *dec_ch, u8 *dec_bw, u8 *dec_offset
@@ -733,6 +758,9 @@ bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw
 				continue;
 
 			if ((d_flags & RTW_CHF_NON_LONG_CAC) && !rtw_is_long_cac_ch(ch, bw, offset, rtw_odm_get_dfs_domain(dvobj)))
+				continue;
+
+			if ((d_flags & RTW_CHF_NO_IR) && !rtw_chset_chbw_can_beacon(dvobj, chset, ch, bw, offset))
 				continue;
 
 			#ifdef CONFIG_DFS_MASTER
@@ -1016,24 +1044,11 @@ unsigned int rtw_chset_ch_rule(struct dvobj_priv *dvobj, u8 ch, bool in_set, boo
  */
 bool rtw_rfctl_chset_can_beacon(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
 {
-	struct dvobj_priv *dvobj = rfctl_to_dvobj(rfctl);
 	_irqL irqL;
-	u8 *op_chs;
-	u8 op_ch_num;
-	int i, idx;
 	bool can;
 
-	if (!rtw_get_op_chs_by_cch_bw(rtw_get_center_ch(ch, bw, offset), bw, &op_chs, &op_ch_num) || !op_ch_num)
-		return false;
-
 	_enter_critical_bh(&rfctl->chset_lock, &irqL);
-	for (i = 0; i < op_ch_num; i++) {
-		idx = rtw_chset_search_ch(rfctl->channel_set, op_chs[i]);
-		if (idx < 0 || (rtw_chset_ch_rule(dvobj, op_chs[i], true, rfctl->channel_set[idx].ScanType == SCAN_PASSIVE)
-			& (RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR)))
-			break;
-	}
-	can = i == op_ch_num;
+	can = rtw_chset_chbw_can_beacon(rfctl_to_dvobj(rfctl), rfctl->channel_set, ch, bw, offset);
 	_exit_critical_bh(&rfctl->chset_lock, &irqL);
 
 	return can;

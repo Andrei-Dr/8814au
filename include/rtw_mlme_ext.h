@@ -436,6 +436,8 @@ enum {
 	RTW_CHF_NON_DFS = BIT4,
 	RTW_CHF_NON_LONG_CAC = BIT5,
 	RTW_CHF_NON_OCP = BIT6,
+	/* a channel we may not transmit on first: passive, or radar detection we do not do (rtw_rfctl_chset_can_beacon()) */
+	RTW_CHF_NO_IR = BIT7,
 };
 
 bool rtw_choose_shortest_waiting_ch(struct rf_ctl_t *rfctl, u8 sel_ch, u8 max_bw

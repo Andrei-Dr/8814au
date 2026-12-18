@@ -480,16 +480,22 @@ audit() {
 		echo "rtw_ap.c: rtw_ap_ch_specific_chk() must narrow the width until the set lets the AP beacon on every channel it covers, and refuse the channel where it does not"
 		bad=1
 	}
-	body "$mlme" '^bool rtw_rfctl_chset_can_beacon\(struct rf_ctl_t \*rfctl, u8 ch, u8 bw, u8 offset\)$' | code | awk '
+	# the rule on a set the caller holds (rtw_chset_chbw_can_beacon(), which the choice of a channel also asks
+	# with RTW_CHF_NO_IR, on its copy), and the live set's answer under its lock
+	{ body "$mlme" '^static bool rtw_chset_chbw_can_beacon\(struct dvobj_priv \*dvobj, RT_CHANNEL_INFO \*chset, u8 ch, u8 bw, u8 offset\)$' | code | awk '
 		/^\tif \(!rtw_get_op_chs_by_cch_bw\(rtw_get_center_ch\(ch, bw, offset\), bw, &op_chs, &op_ch_num\) \|\| !op_ch_num\)$/ { o = NR }
 		o && NR == o + 1 && /^\t\treturn false;$/ { of = NR }
-		/^\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { l = NR }
-		/^\t\tidx = rtw_chset_search_ch\(rfctl->channel_set, op_chs\[i\]\);$/ { s = NR }
-		/^\t\tif \(idx < 0 \|\| \(rtw_chset_ch_rule\(dvobj, op_chs\[i\], true, rfctl->channel_set\[idx\]\.ScanType == SCAN_PASSIVE\)$/ { r = NR }
+		/^\t\tidx = rtw_chset_search_ch\(chset, op_chs\[i\]\);$/ { s = NR }
+		/^\t\tif \(idx < 0 \|\| \(rtw_chset_ch_rule\(dvobj, op_chs\[i\], true, chset\[idx\]\.ScanType == SCAN_PASSIVE\)$/ { r = NR }
 		r && NR == r + 1 && /^\t\t\t& \(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR\)\)\)$/ { m = NR }
-		/^\tcan = i == op_ch_num;$/ { c = NR }
+		m && NR == m + 1 && /^\t\t\treturn false;$/ { mf = NR }
+		/^\treturn true;$/ { t = NR }
+		END { exit !(of && s > of && r == s + 1 && m && mf && t > mf) }' &&
+	body "$mlme" '^bool rtw_rfctl_chset_can_beacon\(struct rf_ctl_t \*rfctl, u8 ch, u8 bw, u8 offset\)$' | code | awk '
+		/^\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { l = NR }
+		/^\tcan = rtw_chset_chbw_can_beacon\(rfctl_to_dvobj\(rfctl\), rfctl->channel_set, ch, bw, offset\);$/ { c = NR }
 		/^\t_exit_critical_bh\(&rfctl->chset_lock, &irqL\);$/ { u = NR }
-		END { exit !(of && l > of && s > l && r == s + 1 && m && c > m && u == c + 1) }' || {
+		END { exit !(l && c == l + 1 && u == c + 1) }'; } || {
 		echo "rtw_mlme_ext.c: rtw_rfctl_chset_can_beacon() must find, under the lock, every channel the width around its center covers in the set, and refuse one that the rule of the set (rtw_chset_ch_rule()) disables or keeps from transmitting first"
 		bad=1
 	}
@@ -1037,7 +1043,9 @@ selftest() {
 	neg "an AP starts where the set does not let it beacon" $a 's/\tif \(!rtw_rfctl_chset_can_beacon\(rfctl, ch, \*bw, \*offset\)\) \{\n\t\tRTW_WARN\([^\n]*\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
 	neg "an AP is only warned where the set does not let it beacon" $a 's/(\tif \(!rtw_rfctl_chset_can_beacon\(rfctl, ch, \*bw, \*offset\)\) \{\n\t\tRTW_WARN\([^\n]*\n)\t\tret = _FAIL;\n/$1/'
 	m=core/rtw_mlme_ext.c
-	neg "the beacon check reads the set without the lock" $m 's/(\t\treturn false;\n\n)\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tfor \(i = 0; i < op_ch_num; i\+\+\) \{\n)/$1$2/'
+	neg "the beacon check reads the set without the lock" $m 's/\t_enter_critical_bh\(&rfctl->chset_lock, &irqL\);\n(\tcan = rtw_chset_chbw_can_beacon\()/$1/'
+	neg "the beacon check asks the rule of the set on another set" $m 's/(\tcan = rtw_chset_chbw_can_beacon\(rfctl_to_dvobj\(rfctl\), )rfctl->channel_set,/$1rfctl->choose_chset,/'
+	neg "the beacon check passes a channel past the first it refuses" $m 's/(\t\t\t& \(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR\)\)\)\n)\t\t\treturn false;\n/$1\t\t\tcontinue;\n/'
 	neg "the beacon check lets a passive channel beacon" $m 's/\t\t\t& \(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR\)\)\)/\t\t\t& RTW_REGD_CH_DISABLED))/'
 	neg "the beacon check passes a width channel the set lacks" $m 's/\t\tif \(idx < 0 \|\| \(rtw_chset_ch_rule/\t\tif ((rtw_chset_ch_rule/'
 	neg "the beacon check asks only the control channel" $m 's/rtw_get_op_chs_by_cch_bw\(rtw_get_center_ch\(ch, bw, offset\), bw, &op_chs, &op_ch_num\)/rtw_get_op_chs_by_cch_bw(ch, CHANNEL_WIDTH_20, \&op_chs, \&op_ch_num)/'

@@ -8,3 +8,4 @@ mk.tmp
 mkall.tmp
 scan_test
 *_extract.h
+fallback_test
