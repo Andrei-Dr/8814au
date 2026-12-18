@@ -3246,6 +3246,7 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 	u8 change = _FALSE;
 	bool mntr_given = false;
 	u32 mntr = 0;
+	unsigned short old_arphrd;
 
 	RTW_INFO(FUNC_NDEV_FMT" type=%d, hw_port:%d\n", FUNC_NDEV_ARG(ndev), type, padapter->hw_port);
 
@@ -3306,27 +3307,12 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 	RTW_INFO(FUNC_NDEV_FMT" old_iftype=%d, new_iftype=%d\n",
 		FUNC_NDEV_ARG(ndev), old_type, type);
 
-	if (old_type != type) {
-		change = _TRUE;
-		pmlmeext->action_public_rxseq = 0xffff;
-		pmlmeext->action_public_dialog_token = 0xff;
-	}
-
-	/* initial default type */
-	ndev->type = ARPHRD_ETHER;
-
 	/*
-	 * Disable Power Save in moniter mode,
-	 * and enable it after leaving moniter mode.
+	 * What the request asks for. Nothing of the interface changes until
+	 * the last refusal below is behind it: a request that is refused
+	 * leaves the netdev's type, the power-save hold of monitor mode and
+	 * the P2P role as they were.
 	 */
-	if (type == NL80211_IFTYPE_MONITOR) {
-		rtw_ps_deny(padapter, PS_DENY_MONITOR_MODE);
-		LeaveAllPowerSaveMode(padapter);
-	} else if (old_type == NL80211_IFTYPE_MONITOR) {
-		/* driver in moniter mode in last time */
-		rtw_ps_deny_cancel(padapter, PS_DENY_MONITOR_MODE);
-	}
-
 	switch (type) {
 	case NL80211_IFTYPE_ADHOC:
 		networkType = Ndis802_11IBSS;
@@ -3334,45 +3320,19 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 
 	case NL80211_IFTYPE_STATION:
 		networkType = Ndis802_11Infrastructure;
-		#ifdef CONFIG_P2P
-		if (change && pwdinfo->driver_interface == DRIVER_CFG80211) {
-			#if !RTW_P2P_GROUP_INTERFACE
-			if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_CLIENT)
-				|| rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO)
-			) {
-				/* it means remove GC/GO and change mode from GC/GO to station(P2P DEVICE) */
-				rtw_p2p_set_role(pwdinfo, P2P_ROLE_DEVICE);
-			}
-			#endif
-		}
-		#endif /* CONFIG_P2P */
 		break;
 
 	case NL80211_IFTYPE_AP:
 		networkType = Ndis802_11APMode;
-		#ifdef CONFIG_P2P
-		if (change && pwdinfo->driver_interface == DRIVER_CFG80211) {
-			#if !RTW_P2P_GROUP_INTERFACE
-			if (!rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
-				/* it means P2P Group created, we will be GO and change mode from  P2P DEVICE to AP(GO) */
-				rtw_p2p_set_role(pwdinfo, P2P_ROLE_GO);
-			}
-			#endif
-		}
-		#endif /* CONFIG_P2P */
 		break;
 
 #if defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE))
 	case NL80211_IFTYPE_P2P_CLIENT:
 		networkType = Ndis802_11Infrastructure;
-		if (change && pwdinfo->driver_interface == DRIVER_CFG80211)
-			rtw_p2p_enable(padapter, P2P_ROLE_CLIENT);
 		break;
 
 	case NL80211_IFTYPE_P2P_GO:
 		networkType = Ndis802_11APMode;
-		if (change && pwdinfo->driver_interface == DRIVER_CFG80211)
-			rtw_p2p_enable(padapter, P2P_ROLE_GO);
 		break;
 #endif /* defined(CONFIG_P2P) && ((LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)) */
 
@@ -3384,10 +3344,6 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 
 	case NL80211_IFTYPE_MONITOR:
 		networkType = Ndis802_11Monitor;
-#if 0
-		ndev->type = ARPHRD_IEEE80211; /* IEEE 802.11 : 801 */
-#endif
-		ndev->type = ARPHRD_IEEE80211_RADIOTAP; /* IEEE 802.11 + radiotap header : 803 */
 		break;
 	default:
 		ret = -EOPNOTSUPP;
@@ -3405,10 +3361,79 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 		goto exit;
 	}
 
+	if (old_type != type) {
+		change = _TRUE;
+		pmlmeext->action_public_rxseq = 0xffff;
+		pmlmeext->action_public_dialog_token = 0xff;
+	}
+
+	/* IEEE 802.11 + radiotap header (803) for a monitor interface, Ethernet for every other */
+	old_arphrd = ndev->type;
+	ndev->type = type == NL80211_IFTYPE_MONITOR ? ARPHRD_IEEE80211_RADIOTAP : ARPHRD_ETHER;
+
+	/*
+	 * Disable Power Save in moniter mode,
+	 * and enable it after leaving moniter mode.
+	 */
+	if (type == NL80211_IFTYPE_MONITOR) {
+		rtw_ps_deny(padapter, PS_DENY_MONITOR_MODE);
+		LeaveAllPowerSaveMode(padapter);
+	} else if (old_type == NL80211_IFTYPE_MONITOR) {
+		/* driver in moniter mode in last time */
+		rtw_ps_deny_cancel(padapter, PS_DENY_MONITOR_MODE);
+	}
+
+#ifdef CONFIG_P2P
+	if (change && pwdinfo->driver_interface == DRIVER_CFG80211) {
+		switch (type) {
+		#if !RTW_P2P_GROUP_INTERFACE
+		case NL80211_IFTYPE_STATION:
+			if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_CLIENT)
+				|| rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO)
+			) {
+				/* it means remove GC/GO and change mode from GC/GO to station(P2P DEVICE) */
+				rtw_p2p_set_role(pwdinfo, P2P_ROLE_DEVICE);
+			}
+			break;
+
+		case NL80211_IFTYPE_AP:
+			if (!rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE)) {
+				/* it means P2P Group created, we will be GO and change mode from  P2P DEVICE to AP(GO) */
+				rtw_p2p_set_role(pwdinfo, P2P_ROLE_GO);
+			}
+			break;
+		#endif
+
+		#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
+		case NL80211_IFTYPE_P2P_CLIENT:
+			rtw_p2p_enable(padapter, P2P_ROLE_CLIENT);
+			break;
+
+		case NL80211_IFTYPE_P2P_GO:
+			rtw_p2p_enable(padapter, P2P_ROLE_GO);
+			break;
+		#endif
+
+		default:
+			break;
+		}
+	}
+#endif /* CONFIG_P2P */
+
 	rtw_wdev->iftype = type;
 
 	if (rtw_set_802_11_infrastructure_mode(padapter, networkType, 0) == _FALSE) {
+		/*
+		 * Not reached after the stop above (the mode call refuses
+		 * only an AP or mesh still up, and a mode this switch does
+		 * not ask for): what was changed here goes back all the same.
+		 */
 		rtw_wdev->iftype = old_type;
+		ndev->type = old_arphrd;
+		if (type == NL80211_IFTYPE_MONITOR && old_type != NL80211_IFTYPE_MONITOR)
+			rtw_ps_deny_cancel(padapter, PS_DENY_MONITOR_MODE);
+		else if (type != NL80211_IFTYPE_MONITOR && old_type == NL80211_IFTYPE_MONITOR)
+			rtw_ps_deny(padapter, PS_DENY_MONITOR_MODE);
 		ret = -EPERM;
 		goto exit;
 	}
