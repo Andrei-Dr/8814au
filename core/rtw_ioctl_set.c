@@ -638,8 +638,11 @@ u8 rtw_leave_ap_mode(_adapter *padapter, NDIS_802_11_NETWORK_INFRASTRUCTURE netw
 	if ((*mode != Ndis802_11APMode && *mode != Ndis802_11_mesh) || *mode == networktype)
 		return _TRUE;
 
+#ifdef CONFIG_AP_MODE
 	rtw_stop_ap_cmd(padapter, RTW_CMDF_WAIT_ACK);
+#endif
 
+	/* a build with no AP mode has no stop command, and nothing that puts the interface in these modes */
 	return *mode != Ndis802_11APMode && *mode != Ndis802_11_mesh;
 }
 
