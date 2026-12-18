@@ -4248,11 +4248,17 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame)
  * user space, which do not fit behind every frame a builder can make (an
  * association request carries the AP's elements and those user space set
  * too), so every builder appends them last, with nothing behind them.
+ * A beacon's room ends earlier: issue_beacon() refuses one whose frame and
+ * TX descriptor pass MAX_BEACON_LEN, so a slot that does not fit there is
+ * left out and the beacon goes out without it.
  */
 u32 rtw_build_vendor_ie(_adapter *padapter, struct xmit_frame *pmgntframe, unsigned char **pframe, u8 mgmt_frame_tyte)
 {
-	return rtw_vendor_ie_append(&padapter->mlmepriv, pframe,
-				    (u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ, mgmt_frame_tyte);
+	u8 *end = (u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ;
+
+	if (mgmt_frame_tyte == WIFI_BEACON_VENDOR_IE_BIT)
+		end = (u8 *)pmgntframe->buf_addr + TXDESC_OFFSET + MAX_BEACON_LEN - TXDESC_SIZE;
+	return rtw_vendor_ie_append(&padapter->mlmepriv, pframe, end, mgmt_frame_tyte);
 }
 #endif
 

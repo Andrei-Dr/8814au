@@ -94,12 +94,16 @@ static void _enter_critical(_lock *plock, _irqL *pirqL) { (void)pirqL; pthread_m
 static void _exit_critical(_lock *plock, _irqL *pirqL) { (void)pirqL; pthread_mutex_unlock(plock); }
 
 /*
- * As include/rtw_xmit.h has them: the room a frame has in its management
- * xmit buffer from buf_addr, its TX descriptor included, and that buffer.
- * A USB build's frame starts T_TXDESC_OFFSET bytes in.
+ * As include/rtw_xmit.h has them for an RTL8814A USB build: the room a frame
+ * has in its management xmit buffer from buf_addr, its TX descriptor
+ * included, and that buffer; the frame starts TXDESC_OFFSET bytes in (the
+ * descriptor and the USB packet offset); a beacon and its descriptor
+ * (TXDESC_SIZE) must fit in MAX_BEACON_LEN.
  */
 #define XMIT_EXTBUF_ALLOC_SZ	(2048)
-#define T_TXDESC_OFFSET		48
+#define TXDESC_SIZE		40
+#define TXDESC_OFFSET		(TXDESC_SIZE + 8)
+#define MAX_BEACON_LEN		512
 struct xmit_frame {
 	u8 *buf_addr;
 };
@@ -927,7 +931,7 @@ static void test_vendor_ie_frames(void)
 	xf.buf_addr = malloc(XMIT_EXTBUF_ALLOC_SZ);
 	if (!xf.buf_addr)
 		abort();
-	frame = xf.buf_addr + T_TXDESC_OFFSET;
+	frame = xf.buf_addr + TXDESC_OFFSET;
 	vie_reset();
 	CHECK(vie_set("1,2,dd0400e04c01") == 0);	/* probe requests */
 	CHECK(vie_set("3,5,dd0300e04c") == 0);		/* beacons, probe responses */
@@ -1041,6 +1045,59 @@ static void test_vendor_ie_room(void)
 }
 
 /*
+ * A beacon's room ends where issue_beacon() refuses it, at MAX_BEACON_LEN
+ * with its TX descriptor, not at its xmit buffer's end: a slot that would
+ * push it past is left out, so the beacon still goes out, without it.
+ */
+static void test_vendor_ie_beacon_room(void)
+{
+	u8 ie[WLAN_MAX_VENDOR_IE_NUM][127], *frame, *end, *p;
+	char cmd[16 + 2 * 127];
+	struct xmit_frame xf;
+	unsigned int n, i;
+	u32 len;
+
+	vie_reset();
+	for (n = 0; n < WLAN_MAX_VENDOR_IE_NUM; n++) {
+		i = sprintf(cmd, "%u,1,", n);			/* beacons */
+		vie_long(n, ie[n], cmd + i);
+		CHECK(vie_set(cmd) == 0);
+	}
+	xf.buf_addr = malloc(XMIT_EXTBUF_ALLOC_SZ);
+	if (!xf.buf_addr)
+		abort();
+	frame = xf.buf_addr + TXDESC_OFFSET;
+	end = frame + MAX_BEACON_LEN - TXDESC_SIZE;
+
+	/* 300 bytes of beacon left: the first two slots, whole */
+	p = end - 300;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_BEACON_VENDOR_IE_BIT);
+	CHECK(len == 2 * 127 && p == end - 300 + len &&
+	      !memcmp(end - 300, ie[0], 127) && !memcmp(end - 300 + 127, ie[1], 127));
+	/* exactly 3 x 127 left: three, up to the beacon's last byte */
+	p = end - 3 * 127;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_BEACON_VENDOR_IE_BIT);
+	CHECK(len == 3 * 127 && p == end && !memcmp(end - 127, ie[2], 127));
+	/* one byte short of a slot, and at the end: none */
+	p = end - 126;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_BEACON_VENDOR_IE_BIT);
+	CHECK(len == 0 && p == end - 126);
+	p = end;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_BEACON_VENDOR_IE_BIT);
+	CHECK(len == 0 && p == end);
+	/* the same slots for probe responses: those have the whole buffer */
+	for (n = 0; n < WLAN_MAX_VENDOR_IE_NUM; n++) {
+		i = sprintf(cmd, "%u,5,", n);			/* beacons, probe responses */
+		vie_long(n, ie[n], cmd + i);
+		CHECK(vie_set(cmd) == 0);
+	}
+	p = end - 126;
+	len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_PROBERESP_VENDOR_IE_BIT);
+	CHECK(len == 5 * 127 && p == end - 126 + len && !memcmp(end - 126 + 4 * 127, ie[4], 127));
+	free(xf.buf_addr);
+}
+
+/*
  * A slot rewritten while it is read: one thread sets slot 0 to one element,
  * another, then clears it, over and over, while one thread builds beacons
  * from the slots (rtw_build_vendor_ie()) and one reads slot 0 back as text
@@ -1082,7 +1139,7 @@ static void *race_frame(void *arg)
 	xf.buf_addr = malloc(XMIT_EXTBUF_ALLOC_SZ);
 	if (!xf.buf_addr)
 		abort();
-	frame = xf.buf_addr + T_TXDESC_OFFSET;
+	frame = xf.buf_addr + TXDESC_OFFSET;
 	for (i = 0; i < T_RACE_ROUNDS; i++) {
 		p = frame;
 		len = rtw_build_vendor_ie(&ndev.priv, &xf, &p, WIFI_BEACON_VENDOR_IE_BIT);
@@ -1162,6 +1219,7 @@ int main(void)
 	test_vendor_ie_unended();
 	test_vendor_ie_frames();
 	test_vendor_ie_room();
+	test_vendor_ie_beacon_room();
 	test_vendor_ie_race();
 	CHECK(t_leaked == 0);
 
