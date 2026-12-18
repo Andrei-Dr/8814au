@@ -747,9 +747,8 @@
     },
     {
       "function": "cfg80211_connect_result",
-      "sites": 2,
+      "sites": 1,
       "guards": [
-        ["CONFIG_IOCTL_CFG80211", "!(LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0) || defined(COMPAT_KERNEL_RELEASE))"],
         []
       ]
     },
