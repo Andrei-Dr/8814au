@@ -3628,6 +3628,57 @@ static void phy_txpwr_lmt_cross_ref_ht_vht(_adapter *adapter)
 }
 #endif /* CONFIG_IEEE80211_BAND_5GHZ */
 
+/*
+ * A VHT rate on 2.4 GHz (an injected frame, where the injection parameter
+ * allows it) looks up the 2.4 GHz VHT limit (phy_get_txpwr_lmt()), and the
+ * 8814A's tables have no 2.4 GHz VHT rows: every slot stayed at txgi_max,
+ * "no limit", while the HT
+ * rate of the same streams and width was held to its row. The chip writes the
+ * VHT power registers on 2.4 GHz from the same PG power as HT
+ * (phy_get_pg_txpwr_idx()), so VHT there is held to HT's limit, as 5 GHz
+ * VHT and HT refer to each other (phy_txpwr_lmt_cross_ref_ht_vht()).
+ *
+ * A VHT slot is left as it is only where it is a value of its own no higher
+ * than HT's, or where HT has no limit. Otherwise it takes HT's: also HT's
+ * "the lowest of all regulations" (ww_lmt_val), so that the lookup takes the
+ * lowest of the VHT slots, each no higher than its HT one.
+ */
+static void phy_txpwr_lmt_2g_vht_from_ht(_adapter *adapter)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	struct hal_spec_t *hal_spec = GET_HAL_SPEC(adapter);
+	s8 ww_lmt_val = phy_txpwr_ww_lmt_value(adapter);
+	struct txpwr_lmt_ent *ent;
+	_list *cur, *head;
+	u8 bw, channel, ntx_idx;
+	s8 ht, vht;
+
+	head = &rfctl->txpwr_lmt_list;
+	cur = get_next(head);
+
+	while ((rtw_end_of_queue_search(head, cur)) == _FALSE) {
+		ent = LIST_CONTAINOR(cur, struct txpwr_lmt_ent, list);
+		cur = get_next(cur);
+
+		for (bw = 0; bw < MAX_2_4G_BANDWIDTH_NUM; ++bw) {
+			for (channel = 0; channel < CENTER_CH_2G_NUM; ++channel) {
+				for (ntx_idx = RF_1TX; ntx_idx < MAX_TX_COUNT; ntx_idx++) {
+					ht = ent->lmt_2g[bw][TXPWR_LMT_RS_HT][channel][ntx_idx];
+					vht = ent->lmt_2g[bw][TXPWR_LMT_RS_VHT][channel][ntx_idx];
+
+					if (ht == hal_spec->txgi_max)
+						continue;
+					/* an HT that follows WW (ww_lmt_val) is below every value: VHT takes it */
+					if (vht != hal_spec->txgi_max && vht != ww_lmt_val && vht <= ht)
+						continue;
+
+					ent->lmt_2g[bw][TXPWR_LMT_RS_VHT][channel][ntx_idx] = ht;
+				}
+			}
+		}
+	}
+}
+
 #ifndef DBG_TXPWR_LMT_BAND_CHK
 #define DBG_TXPWR_LMT_BAND_CHK 0
 #endif
@@ -3828,6 +3879,7 @@ static void phy_txpwr_lmt_post_hdl(_adapter *adapter)
 	if (IS_HARDWARE_TYPE_JAGUAR_ALL(adapter))
 		phy_txpwr_lmt_cross_ref_ht_vht(adapter);
 #endif
+	phy_txpwr_lmt_2g_vht_from_ht(adapter);
 	phy_txpwr_lmt_cck_ofdm_mt_chk(adapter);
 
 #if DBG_TXPWR_LMT_BAND_CHK
