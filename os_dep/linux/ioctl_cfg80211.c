@@ -3436,7 +3436,9 @@ static int cfg80211_rtw_change_iface(struct wiphy *wiphy,
 		/*
 		 * Not reached after the stop above (the mode call refuses
 		 * only an AP or mesh still up, and a mode this switch does
-		 * not ask for): what was changed here goes back all the same.
+		 * not ask for): the netdev's type and the power-save hold go
+		 * back all the same. The P2P role does not: it has no way
+		 * back from here.
 		 */
 		rtw_wdev->iftype = old_type;
 		ndev->type = old_arphrd;
