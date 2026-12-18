@@ -91,3 +91,11 @@ in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_wpa_ie
 guard if \(rtw_rcr_am_off_cmd\(padapter\) != _SUCCESS\) => ret = -ENOMEM;
 in core/rtw_cmd.c rtw_rcr_am_off_cmd
 guard if \(rtw_run_in_thread_cmd\(adapter, rtw_rcr_am_off_hdl, adapter\) == _SUCCESS\) => return _SUCCESS;
+
+# The thread raises start_cmdthread_sema once, when it takes commands. A
+# wait that a signal ends (_rtw_down_sema() is down_interruptible()) returns
+# before that and leaves the count raised for the next start.
+rule the start of the command thread is waited for whole, whatever signal its starter has pending
+in os_dep/linux/os_intfs.c rtw_start_drv_threads
+need ^down\(&padapter->cmdpriv\.start_cmdthread_sema\);$
+never _rtw_down_sema\(&padapter->cmdpriv\.start_cmdthread_sema\)
