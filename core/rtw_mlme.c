@@ -3540,11 +3540,21 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 				 * beaconing it. The settings are not given up here: a
 				 * join the user asked for since is not this one, and
 				 * the reset the disconnect queues ends this link's.
+				 * An IBSS we had started ourselves leaves master mode
+				 * with its BSS, as the user's join to another IBSS
+				 * leaves it (rtw_set_802_11_ssid()): kept, the next
+				 * request for this SSID on that network's settings
+				 * took the stopped BSS for started (rtw_is_same_ibss())
+				 * and joined nothing.
 				 */
 				if (check_fwstate(pmlmepriv, _FW_LINKED)) {
 					rtw_disassoc_cmd(adapter, 0, 0);
 					rtw_indicate_disconnect(adapter, 0, _FALSE);
 					rtw_free_assoc_resources_cmd(adapter, _TRUE, 0);
+					if (check_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE)) {
+						_clr_fwstate_(pmlmepriv, WIFI_ADHOC_MASTER_STATE);
+						set_fwstate(pmlmepriv, WIFI_ADHOC_STATE);
+					}
 				}
 			}
 

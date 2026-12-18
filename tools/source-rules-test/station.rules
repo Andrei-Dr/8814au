@@ -128,3 +128,12 @@ in core/rtw_mlme.c rtw_stadel_event_callback
 call rtw_disassoc_cmd\(adapter, 0, 0\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
 call rtw_indicate_disconnect\(adapter, 0, _FALSE\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
 call rtw_free_assoc_resources_cmd\(adapter, _TRUE, 0\); inside if \(check_fwstate\(pmlmepriv, _FW_LINKED\)\) \{
+
+# An IBSS we had started leaves master mode with the BSS that link ended (as
+# a join to another IBSS leaves it, rtw_set_802_11_ssid()): kept, the next
+# request for the SSID on the same settings took the stopped BSS for started.
+rule an IBSS of ours whose last peer left and whose restart is refused leaves master mode with its link
+in core/rtw_mlme.c rtw_stadel_event_callback
+order rtw_free_assoc_resources_cmd\(adapter, _TRUE, 0\); => if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
+call _clr_fwstate_\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\); inside if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
+call set_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\); inside if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
