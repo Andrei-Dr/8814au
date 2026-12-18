@@ -1,0 +1,21 @@
+# Two checks in code that no default build compiles (a repeater's choice of
+# its upstream AP; two interfaces on one adapter that scan through each
+# other), held here because no host test builds either.
+
+rule a repeater's roam candidate is tested for NULL before anything reads it
+in core/rtw_rson.c rtw_rson_choose under CONFIG_RTW_REPEATER_SON
+guard if \(competitor == NULL\) => return _FALSE; before if \(is_match_bssid\(competitor->network\.MacAddress, .*
+count 1 .*competitor == NULL.*
+
+# rtw_cfg80211_scan_via_buddy() holds this interface's scan_req_lock and the
+# buddy's together. The buddy can be in there for this interface at the same
+# time, so the two are taken in the order of the interfaces' ids whoever
+# asks, the second with the nesting annotation of one more lock of its class.
+rule two interfaces that scan through each other take both scan locks in the order of their ids
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_scan_via_buddy under CONFIG_CONCURRENT_MODE
+guard if \(padapter->iface_id < iface->iface_id\) => first = pwdev_priv; => second = buddy_wdev_priv;
+order spin_lock_bh\(&first->scan_req_lock\); => spin_lock_nested\(&second->scan_req_lock, SINGLE_DEPTH_NESTING\); => rtw_cfg80211_set_scan_req\(pwdev_priv, request\); => spin_unlock\(&second->scan_req_lock\); => spin_unlock_bh\(&first->scan_req_lock\);
+count 1 first = buddy_wdev_priv;
+count 1 second = pwdev_priv;
+never _enter_critical_bh\(&(pwdev_priv|buddy_wdev_priv)->scan_req_lock
+never spin_lock(_bh|_nested)?\(&(pwdev_priv|buddy_wdev_priv)->scan_req_lock

@@ -1,0 +1,18 @@
+# The interface's statistics (ndo_get_stats64 from kernel 4.11 on). The
+# received side is atomic64 and is reported whole. The sent counters are
+# plain 64-bit fields their writers update with no lock or sequence: a 32-bit
+# host reads only the low word of one in one piece, so they are reported at
+# the size of a long until the writers are atomic. A cast dropped here turns
+# a wrap at 4 GiB into a value that jumps by 4 GiB for one reading.
+
+rule the interface's 64-bit statistics take the received counters whole and the sent ones at the size of a long
+in os_dep/linux/os_intfs.c rtw_net_get_stats64
+need ^stats->rx_packets = atomic64_read\(&precvpriv->rx_stack_pkts\);$
+need ^stats->rx_bytes = atomic64_read\(&precvpriv->rx_stack_bytes\);$
+need ^stats->rx_dropped = rtw_rx_dropped\(precvpriv\);$
+need ^stats->tx_packets = \(unsigned long\)pxmitpriv->tx_pkts;$
+need ^stats->tx_bytes = \(unsigned long\)pxmitpriv->tx_bytes;$
+need ^stats->tx_dropped = \(unsigned long\)pxmitpriv->tx_drop;$
+never stats->tx_[a-z]+ = pxmitpriv
+in os_dep/linux/os_intfs.c
+count 2 \.ndo_get_stats64 = rtw_net_get_stats64,
