@@ -763,14 +763,14 @@ perl s/(adapter->registrypriv\.mp_mode != 0, )sniff,/$1RTW_MON_SNIFF_RX_DRAIN,/
 
 # a stack array sized by the caller's length, of a type the rule's list had
 # no word for: a C99 fixed-width name, a structure, an array of pointers
-mutant regression 350 (private-ioctls.rules)
+mutant regression 351 (private-ioctls.rules)
 file os_dep/linux/ioctl_mp.c
 perl s/(\tu32 len = wrqu->length;\n)/$1\tuint8_t stk[len];\n/
 
-mutant regression 351 (private-ioctls.rules)
+mutant regression 352 (private-ioctls.rules)
 file os_dep/linux/ioctl_mp.c
 perl s/(\tu32 len = wrqu->length;\n)/$1\tstruct iw_point stk[len + 1];\n/
 
-mutant regression 352 (private-ioctls.rules)
+mutant regression 353 (private-ioctls.rules)
 file os_dep/linux/ioctl_mp.c
 perl s/(\tu32 len = wrqu->length;\n)/$1\tunsigned char *stk[len];\n/
