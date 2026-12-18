@@ -1055,7 +1055,7 @@
       "read_after_load": true,
       "pattern": null,
       "max_len": null,
-      "doc": "Monitor injection, for testing: send frames the driver refuses as invalid, one bit per relaxed rule; 1 = frames of 1 to 9 bytes, 2 = VHT rates on 2.4 GHz (see above)"
+      "doc": "Monitor injection, for testing: send frames the driver refuses as invalid, one bit per relaxed rule; 1 = frames of 1 to 9 bytes, 2 = VHT rates on 2.4 GHz, 4 = undefined VHT MCS and width combinations (see above)"
     },
     {
       "name": "rtw_ips_mode",

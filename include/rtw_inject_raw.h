@@ -35,6 +35,14 @@
 #define RTW_INJECT_RAW_VHT_2G		0x2
 
 /*
+ * The VHT combinations of MCS, width and streams the standard's rate tables
+ * leave out: MCS 9 at 20 MHz with 1, 2 or 4 streams (4 is still refused on
+ * the 8814A: three TX chains), MCS 6 at 80 MHz with 3.
+ * The descriptor names them like any other VHT rate.
+ */
+#define RTW_INJECT_RAW_VHT_MCS		0x4
+
+/*
  * Shortest valid frame: frame control, duration and the receiver address
  * (an ACK or a CTS without its FCS).
  */

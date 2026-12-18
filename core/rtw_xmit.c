@@ -5209,9 +5209,14 @@ static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_r
 				return -EINVAL;
 			}
 		}
-		/* VHT leaves MCS 9 undefined at 20 MHz for 1, 2 and 4 streams, MCS 6 at 80 MHz for 3 */
-		if ((mcs == 9 && r->bw == CHANNEL_WIDTH_20 && r->nss != 3) ||
-		    (mcs == 6 && r->bw == CHANNEL_WIDTH_80 && r->nss == 3))
+		/*
+		 * VHT leaves MCS 9 undefined at 20 MHz for 1, 2 and 4 streams,
+		 * MCS 6 at 80 MHz for 3: refused, unless the parameter asks for
+		 * them
+		 */
+		if (!(raw & RTW_INJECT_RAW_VHT_MCS) &&
+		    ((mcs == 9 && r->bw == CHANNEL_WIDTH_20 && r->nss != 3) ||
+		     (mcs == 6 && r->bw == CHANNEL_WIDTH_80 && r->nss == 3)))
 			return -EINVAL;
 		r->sgi = (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GI) &&
 			 (req->vht_flags & IEEE80211_RADIOTAP_VHT_FLAG_SGI);

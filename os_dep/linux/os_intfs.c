@@ -658,7 +658,7 @@ module_param(rtw_wifi_spec, int, 0644);
 module_param(rtw_inject_hold_us, uint, 0644);
 MODULE_PARM_DESC(rtw_inject_hold_us, "Monitor injection: keep a frame up to this many microseconds so that the frames behind it share its USB transfer (0 = off, default; max 5000)");
 module_param(rtw_inject_raw, uint, 0644);
-MODULE_PARM_DESC(rtw_inject_raw, "Monitor injection, for testing: send frames the driver refuses as invalid, one bit per relaxed rule (0 = none, default; bit 0 = frames of 1 to 9 bytes, bit 1 = VHT rates on 2.4 GHz)");
+MODULE_PARM_DESC(rtw_inject_raw, "Monitor injection, for testing: send frames the driver refuses as invalid, one bit per relaxed rule (0 = none, default; bit 0 = frames of 1 to 9 bytes, bit 1 = VHT rates on 2.4 GHz, bit 2 = VHT MCS, width and stream combinations the standard leaves undefined)");
 
 module_param(rtw_full_ch_in_p2p_handshake, int, 0644);
 module_param(rtw_antdiv_cfg, int, 0644);
