@@ -4509,6 +4509,43 @@ void rtw_csa_ch_clear(_adapter *adapter)
 	rtw_mi_os_xmit_schedule(adapter);
 }
 
+/*
+ * Where a switch goes that cannot follow the announced channel when no AP
+ * interface picks one: a channel the plan in force has and lets us transmit
+ * on first (rtw_rfctl_chset_can_beacon(): no passive channel), no radar
+ * channel and none in its non-occupancy time, found as the choice of an AP's
+ * channel finds them (rtw_choose_shortest_waiting_ch()). 36 on a 5 GHz-only
+ * device or after a radar detection, else 1, when the plan has it so; else
+ * the first such channel, of that band first. 0 when the plan has none: the
+ * chip is not retuned, as a station whose channel a change of the plan takes
+ * away is not (rtw_chplan_end_users()). A frame still held for a sleeping
+ * MAC ID then leaves on the channel this returns or on the one the chip is
+ * on, never on a channel the plan lacks.
+ */
+static u8 rtw_dfs_ch_switch_fallback_ch(struct dvobj_priv *dvobj)
+{
+	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
+	bool has_2g = IsSupported24G(dvobj_to_regsty(dvobj)->wireless_mode);
+	u8 d_flags = RTW_CHF_DFS | RTW_CHF_NON_OCP | (has_2g ? 0 : RTW_CHF_2G);
+	u8 pref = 1;
+	u8 ch = 0, bw, offset;
+
+	if (!has_2g
+		#ifdef CONFIG_DFS_MASTER
+		|| rfctl->radar_detected
+		#endif
+	)
+		pref = 36;
+
+	if (rtw_choose_shortest_waiting_ch(rfctl, pref, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0)
+		&& rtw_rfctl_chset_can_beacon(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE))
+		return ch;
+	if (rtw_choose_shortest_waiting_ch(rfctl, 0, CHANNEL_WIDTH_20, &ch, &bw, &offset, d_flags, pref, 1, 0)
+		&& rtw_rfctl_chset_can_beacon(rfctl, ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE))
+		return ch;
+	return 0;
+}
+
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 {
 	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
@@ -4531,15 +4568,12 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 		RTW_INFO("%s ch sel by AP/MESH ifaces\n", __func__);
 	} else {
 		/* no available or valid CSA channel and no AP/MESH ifaces */
-		if (!IsSupported24G(dvobj_to_regsty(dvobj)->wireless_mode)
-			#ifdef CONFIG_DFS_MASTER
-			|| rfctl->radar_detected
-			#endif
-		)
-			req_ch = 36;
+		req_ch = rtw_dfs_ch_switch_fallback_ch(dvobj);
+		if (req_ch == 0)
+			RTW_WARN("%s no channel of the plan in force to switch to: the chip stays on ch%u\n"
+				, __func__, rtw_get_oper_ch(pri_adapter));
 		else
-			req_ch = 1;
-		RTW_INFO("%s switch to ch%d\n", __func__, req_ch);
+			RTW_INFO("%s switch to ch%d\n", __func__, req_ch);
 	}
 
 	/*
@@ -4547,13 +4581,15 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 	 * their APs: nothing would make it leave before the retune below (the
 	 * MAC IDs sleep from above until the end, and the frame may still be
 	 * in a transfer or in the chip), so it went out on the new channel,
-	 * which for the fallback above (36 or 1) the plan may lack. The
-	 * disconnect below sends none either while a switch is pending
-	 * (disconnect_hdl()); the AP that announced it is leaving the channel.
-	 * With it, the fallback tune only receives: the stations' links end
-	 * with their queued frames (rtw_free_assoc_resources()), a monitor
-	 * injects nothing on a channel the plan lacks (oper_ch_in_set), and an
-	 * AP interface takes the channel its own selection finds in the plan.
+	 * where that AP is not. The disconnect below sends none either while
+	 * a switch is pending (disconnect_hdl()); the AP that announced it is
+	 * leaving the channel. The stations' links end with their queued
+	 * frames (rtw_free_assoc_resources()). A frame already in a transfer
+	 * or in the chip is not recalled and can leave after the retune, so
+	 * every retune here goes to a channel the plan has: the announced one
+	 * (checked above), the one an AP interface selects in the plan, or the
+	 * fallback (rtw_dfs_ch_switch_fallback_ch()); with no fallback the chip
+	 * stays where it is.
 	 */
 	if (ifbmp_s) {
 		_adapter *iface;
@@ -4576,11 +4612,12 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 #endif
 	{
 		/* no AP/MESH iface, switch DFS status and channel directly */
-		rtw_warn_on(req_ch <= 0);
 		#ifdef CONFIG_DFS_MASTER
 		rtw_dfs_rd_en_decision(pri_adapter, MLME_OPCH_SWITCH, ifbmp_s);
 		#endif
-		set_channel_bwmode(pri_adapter, req_ch, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
+		/* no fallback: the plan has no channel to go to, the chip stays */
+		if (req_ch > 0)
+			set_channel_bwmode(pri_adapter, req_ch, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
 	}
 
 	/* make asoc STA ifaces disconnect */
