@@ -1688,6 +1688,29 @@ static int rtw_net_set_mac_address(struct net_device *pnetdev, void *addr)
 	return ret;
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0))
+/*
+ * The interface's statistics, 64 bits wide where that can be read whole.
+ * Received: what was handed to the stack and what was dropped, atomic64
+ * counters, so a 32-bit host no longer wraps its received bytes at 4 GiB.
+ * Sent: 64-bit counters their writers update with no lock or sequence; a
+ * 32-bit host reads only the low word of one in one piece, so these stay at
+ * the size of a long, as before, until the writers are atomic too.
+ */
+static void rtw_net_get_stats64(struct net_device *pnetdev, struct rtnl_link_stats64 *stats)
+{
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(pnetdev);
+	struct xmit_priv *pxmitpriv = &(padapter->xmitpriv);
+	struct recv_priv *precvpriv = &(padapter->recvpriv);
+
+	stats->rx_packets = atomic64_read(&precvpriv->rx_stack_pkts);
+	stats->rx_bytes = atomic64_read(&precvpriv->rx_stack_bytes);
+	stats->rx_dropped = rtw_rx_dropped(precvpriv);
+	stats->tx_packets = (unsigned long)pxmitpriv->tx_pkts;
+	stats->tx_bytes = (unsigned long)pxmitpriv->tx_bytes;
+	stats->tx_dropped = (unsigned long)pxmitpriv->tx_drop;
+}
+#else
 static struct net_device_stats *rtw_net_get_stats(struct net_device *pnetdev)
 {
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(pnetdev);
@@ -1703,6 +1726,7 @@ static struct net_device_stats *rtw_net_get_stats(struct net_device *pnetdev)
 
 	return &padapter->stats;
 }
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 35))
 /*
@@ -1893,7 +1917,11 @@ static const struct net_device_ops rtw_netdev_ops = {
 	.ndo_select_queue	= rtw_select_queue,
 #endif
 	.ndo_set_mac_address = rtw_net_set_mac_address,
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0))
+	.ndo_get_stats64 = rtw_net_get_stats64,
+#else
 	.ndo_get_stats = rtw_net_get_stats,
+#endif
 #ifdef CONFIG_RTW_LEGACY_IOCTL
 	.ndo_do_ioctl = rtw_ioctl,
 #endif
@@ -3621,7 +3649,11 @@ static const struct net_device_ops rtw_netdev_vir_if_ops = {
 	#endif
 	.ndo_start_xmit = rtw_xmit_entry,
 	.ndo_set_mac_address = rtw_net_set_mac_address,
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0))
+	.ndo_get_stats64 = rtw_net_get_stats64,
+#else
 	.ndo_get_stats = rtw_net_get_stats,
+#endif
 #ifdef CONFIG_RTW_LEGACY_IOCTL
 	.ndo_do_ioctl = rtw_ioctl,
 #endif
