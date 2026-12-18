@@ -4655,6 +4655,14 @@ exit:
  * being written. With CONFIG_CONCURRENT_MODE a BSS of our own sends its
  * group-addressed frames with one CAM entry, which holds the WEP key of the
  * TX key ID alone (setkey_hdl()): the key that key ID holds goes there now.
+ * A key ID that holds no key has none to put there, and the entry kept the
+ * key of the TX key ID before, still taken as the key the hardware sends
+ * these frames with (group_key_in_hw). That key leaves the entry instead,
+ * whichever key ID it was written under (setkey_remove(), which ends
+ * group_key_in_hw with it): the entry holds the key of the TX key ID or
+ * none. Nothing is sent meanwhile from a key ID without a key
+ * (update_attrib_sec_info()). A removal that cannot be queued leaves the
+ * entry as it was; the next key written to the TX key ID replaces it.
  * A station's WEP keys each have their entry already.
  */
 void rtw_wep_tx_key_refresh(_adapter *adapter)
@@ -4663,11 +4671,16 @@ void rtw_wep_tx_key_refresh(_adapter *adapter)
 	struct security_priv *sec = &adapter->securitypriv;
 	struct mlme_ext_info *pmlmeinfo = &adapter->mlmeextpriv.mlmext_info;
 	u32 idx = sec->dot11PrivacyKeyIndex;
+	sint keyid;
 
 	if (((pmlmeinfo->state & 0x03) != WIFI_FW_AP_STATE) && ((pmlmeinfo->state & 0x03) != WIFI_FW_ADHOC_STATE))
 		return;
-	if (idx < WEP_KEYS && is_wep_enc(rtw_shared_key_cam_cipher(sec, idx)))
+	if (idx < WEP_KEYS && is_wep_enc(rtw_shared_key_cam_cipher(sec, idx))) {
 		rtw_set_key(adapter, sec, idx, 1, _TRUE);
+		return;
+	}
+	for (keyid = 0; keyid < WEP_KEYS; keyid++)
+		rtw_shared_key_cam_remove_cmd(adapter, keyid, _NO_PRIVACY_, true);
 #endif
 }
 

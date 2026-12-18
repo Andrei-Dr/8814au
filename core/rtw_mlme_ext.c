@@ -16809,6 +16809,16 @@ static void setkey_remove(_adapter *padapter, struct setkey_parm *pparm)
 		RTW_PRINT("clear WEP key camid:%d, kid:%u\n", cam_id, pparm->keyid);
 		clear_cam_entry(padapter, cam_id);
 		rtw_camid_free(padapter, cam_id);
+#ifdef CONFIG_CONCURRENT_MODE
+		/*
+		 * The one entry a BSS of our own sends its group-addressed
+		 * frames with (setkey_hdl()) held this key: the interface has
+		 * no key in the hardware for them now, and what it sends them
+		 * with is encrypted in software until a key is written there.
+		 */
+		if (own && cam_id == rtw_iface_bcmc_id_get(padapter))
+			sec->group_key_in_hw = _FALSE;
+#endif
 	}
 
 	if (!own) {
