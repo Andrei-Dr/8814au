@@ -6531,7 +6531,16 @@ static int	cfg80211_rtw_del_beacon(struct wiphy *wiphy, struct net_device *ndev)
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
-	rtw_stop_ap_cmd(adapter, RTW_CMDF_WAIT_ACK);
+	/*
+	 * The stop is the command thread's, waited for (rtw_leave_ap_mode()).
+	 * One that was not made (not queued, or its turn did not come in time
+	 * and it was taken back: it never runs later) is answered as not made:
+	 * cfg80211 keeps the AP it could not stop, and the next stop or mode
+	 * change finds it. Answered as made, the BSS went on beaconing and
+	 * serving its stations under its keys with nobody knowing of it.
+	 */
+	if (!rtw_leave_ap_mode(adapter, Ndis802_11Infrastructure))
+		return -EBUSY;
 	return 0;
 }
 #else
@@ -6673,7 +6682,16 @@ static int cfg80211_rtw_stop_ap(struct wiphy *wiphy, struct net_device *ndev)
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
 
-	rtw_stop_ap_cmd(adapter, RTW_CMDF_WAIT_ACK);
+	/*
+	 * The stop is the command thread's, waited for (rtw_leave_ap_mode()).
+	 * One that was not made (not queued, or its turn did not come in time
+	 * and it was taken back: it never runs later) is answered as not made:
+	 * cfg80211 keeps the AP it could not stop, and the next stop or mode
+	 * change finds it. Answered as made, the BSS went on beaconing and
+	 * serving its stations under its keys with nobody knowing of it.
+	 */
+	if (!rtw_leave_ap_mode(adapter, Ndis802_11Infrastructure))
+		return -EBUSY;
 	return 0;
 }
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)) */

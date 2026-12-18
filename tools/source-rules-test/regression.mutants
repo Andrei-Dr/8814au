@@ -756,6 +756,11 @@ mutant regression 360 (station.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\t\t\tpwdev_priv->cfg_link_up = false;\n)(\t\t\}\n\t\t#endif\n)/$1\t\t\tcfg80211_connect_result(padapter->pnetdev, NULL, NULL, 0, NULL, 0, WLAN_STATUS_UNSPECIFIED_FAILURE, GFP_ATOMIC);\n$2/
 
+# the AP stop op answers a stop that was not made as made again
+mutant regression 361 (commands.rules)
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(static int cfg80211_rtw_stop_ap\(.*?)\tif \(!rtw_leave_ap_mode\(adapter, Ndis802_11Infrastructure\)\)\n\t\treturn -EBUSY;\n/$1\trtw_leave_ap_mode(adapter, Ndis802_11Infrastructure);\n/s
+
 # the station's frames go through its window while a monitor vif beside it
 # takes a copy of each one: the vif's radiotap loses three of four signals
 mutant regression 348 (rx.rules)

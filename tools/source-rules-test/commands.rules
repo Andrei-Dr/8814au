@@ -34,6 +34,11 @@ guard if \(!rtw_leave_ap_mode\(adapter, network_type\)\) => return _FAIL; before
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_leave_mesh under CONFIG_RTW_MESH
 guard if \(!rtw_leave_ap_mode\(adapter, Ndis802_11Infrastructure\)\) => return -EBUSY; before rtw_set_802_11_infrastructure_mode\(
 
+rule an AP stop that the command thread did not make is answered as not made, not as a stopped AP
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_stop_ap
+guard if \(!rtw_leave_ap_mode\(adapter, Ndis802_11Infrastructure\)\) => return -EBUSY;
+never rtw_stop_ap_cmd\(
+
 rule a mode change that is refused leaves the netdev's type, the monitor power-save hold and the P2P role as they were
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_change_iface
 guard if \(!rtw_leave_ap_mode\(padapter, networkType\)\) \{ => ret = -EBUSY; => goto exit; before ndev->type =
