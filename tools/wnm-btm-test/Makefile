@@ -8,7 +8,10 @@
 #   make check          the reader case by case and against the layout, each
 #                       frame in a buffer of exactly its length, under ASan
 #                       and UBSan; the header compiled on its own; the
-#                       source checks below
+#                       source checks below; the walk over a list of
+#                       neighbor report elements (rtw_wnm_nb_elem_parsing()
+#                       with rtw_get_ie(), cut out of their source files),
+#                       case by case and against a model of every cut
 #   make mutants        break the reader, then the source, one way at a
 #                       time in a scratch copy; every one must fail
 #
@@ -29,11 +32,13 @@ SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC) -iquote $(HOST)
 OUT := wnm_btm_test
+NB := wnm_nb_test
 
 .PHONY: check alone source mutants clean
 
-check: alone source $(OUT)
+check: alone source $(OUT) $(NB)
 	./$(OUT)
+	./$(NB)
 
 # the header needs nothing its user did not include: compiled first, alone
 alone:
@@ -41,6 +46,26 @@ alone:
 
 $(OUT): main.c $(INC)/rtw_wnm_btm.h $(HOST)/rxparse_host.h
 	$(CC) $(CFLAGS) -o $@ main.c
+
+# The kernel builds without -Wpointer-sign (op_len is a u32 handed to
+# rtw_get_ie() as a sint) and without -Wmaybe-uninitialized (op is set and
+# read only for a candidate list).
+$(NB): nb.c nb_types.h nb_walk.h $(INC)/rtw_wnm_btm.h $(INC)/rtw_rx_ie.h $(HOST)/rxparse_host.h
+	$(CC) $(CFLAGS) -Wno-pointer-sign -Wno-uninitialized -o $@ nb.c
+
+# The neighbor report structures and their bounds, cut out of rtw_mlme.h
+nb_types.h: $(INC)/rtw_mlme.h
+	grep -E '^#define[[:space:]]+(RTW_MAX_NB_RPT_NUM|WNM_BTM_CAND_PREF_SUBEID)[[:space:]]' $< > $@
+	awk '/^struct (nb_rpt_hdr|wnm_btm_cant) \{/ { p = 1 } p { print } p && /^\};/ { p = 0 }' $< >> $@
+	@[ "$$(grep -c -E '^#define|^struct' $@)" = 4 ] || \
+		{ echo "nb_types.h: the two bounds and the two structures not all found in $<"; rm -f $@; exit 1; }
+
+# rtw_get_ie() and the walk, cut out of their source files whole
+nb_walk.h: $(CORE)/rtw_ieee80211.c $(CORE)/rtw_mlme_ext.c
+	awk '/^u8 \*rtw_get_ie\(/ { p = 1 } p { print } p && /^}/ { exit }' $(CORE)/rtw_ieee80211.c > $@
+	awk '/^static u8 rtw_wnm_nb_elem_parsing\(/ { p = 1 } p { print } p && /^}/ { exit }' $(CORE)/rtw_mlme_ext.c >> $@
+	@grep -q '^u8 \*rtw_get_ie(' $@ && grep -q '^static u8 rtw_wnm_nb_elem_parsing(' $@ || \
+		{ echo "nb_walk.h: rtw_get_ie() or rtw_wnm_nb_elem_parsing() not found"; rm -f $@; exit 1; }
 
 source:
 	@awk '/^void rtw_wnm_process_btm_req\(/ { p = 1; next } \
@@ -63,4 +88,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) *.dSYM mutant.*
+	rm -rf $(OUT) $(NB) nb_types.h nb_walk.h *.dSYM mutant.*

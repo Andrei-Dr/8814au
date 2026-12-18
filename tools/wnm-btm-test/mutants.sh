@@ -25,8 +25,8 @@ run() {
 
 fresh() {
 	rm -rf "$tmp" && mkdir -p "$tmp" &&
-		cp Makefile main.c "$inc"/rtw_wnm_btm.h "$inc"/rtw_mlme.h "$host"/rxparse_host.h \
-			"$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_rm.c "$tmp"/ || exit 2
+		cp Makefile main.c nb.c "$inc"/rtw_wnm_btm.h "$inc"/rtw_mlme.h "$inc"/rtw_rx_ie.h "$host"/rxparse_host.h \
+			"$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_rm.c "$core"/rtw_ieee80211.c "$tmp"/ || exit 2
 }
 
 mutant() {
@@ -108,6 +108,32 @@ mutant "a neighbor report is compared with the byte behind its element" rtw_mlme
 	's/_rtw_memcmp\(&pnb->nb_rpt\[i\], pie, RTW_NB_RPT_FIXED_LEN\)/_rtw_memcmp(&pnb->nb_rpt[i], pie, sizeof(struct nb_rpt_hdr))/'
 mutant "a neighbor report is copied by a length nobody named" rtw_mlme_ext.c \
 	's/_rtw_memcpy\(&pnb->nb_rpt\[i\], pie, RTW_NB_RPT_FIXED_LEN\);/_rtw_memcpy(&pnb->nb_rpt[i], pie, 16);/'
+
+# the walk over the list (nb.c)
+mutant "an element of 12 fixed bytes is taken" rtw_mlme_ext.c \
+	's/\(subelem_len < 13\) \|\| \(elem_len < subelem_len \+ 2\)/(subelem_len < 12) || (elem_len < subelem_len + 2)/'
+mutant "an element that runs past the list is taken" rtw_mlme_ext.c \
+	's/\(elem_len < subelem_len \+ 2\)\)\n\t\t\tbreak;/(elem_len < subelem_len))\n\t\t\tbreak;/'
+mutant "the walk does not count down what is left of the list" rtw_mlme_ext.c \
+	's/\t\telem_len -= \(subelem_len \+2\);\n//'
+mutant "the walk steps one byte short of the next element" rtw_mlme_ext.c \
+	's/ptr = \(u8 \*\)\(ptr \+ subelem_len \+ 2\);/ptr = (u8 *)(ptr + subelem_len + 1);/'
+mutant "the walk fills one candidate more than the table holds" rtw_mlme_ext.c \
+	's/for \(i=0; i < RTW_MAX_NB_RPT_NUM; i\+\+\) \{\n(\t\t\/\* a whole neighbor report)/for (i=0; i <= RTW_MAX_NB_RPT_NUM; i++) {\n$1/'
+mutant "an element that is not a neighbor report is taken" rtw_mlme_ext.c \
+	's/if \(\*ptr != 0x34\) \{/if (0) {/'
+mutant "the subelements are looked for inside the fixed part" rtw_mlme_ext.c \
+	's/op = rtw_get_ie\(\(u8 \*\)\(ptr\+15\),/op = rtw_get_ie((u8 *)(ptr+13),/'
+mutant "the subelements are looked for past their element" rtw_mlme_ext.c \
+	's/&op_len, \(subelem_len - 13\)\);/&op_len, subelem_len);/'
+mutant "the preference is read from the subelement's length" rtw_mlme_ext.c \
+	's/pcandidate->preference = \*\(op \+ 2\);/pcandidate->preference = *(op + 1);/'
+mutant "an empty preference subelement counts as a preference" rtw_mlme_ext.c \
+	's/if \(op && \(op_len !=0\)\) \{/if (op) {/'
+mutant "a changed report reads as the same" rtw_mlme_ext.c \
+	's/\t\t\t\t\*nb_rpt_is_same = _FALSE;\n/\t\t\t\t;\n/'
+mutant "rtw_get_ie() takes an element that runs past its limit" rtw_ieee80211.c \
+	's/!rtw_ie_find\(pbuf, limit, \(u8\)index, NULL, 0, &ie\)/!rtw_ie_find(pbuf, limit + 2, (u8)index, NULL, 0, &ie)/'
 
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

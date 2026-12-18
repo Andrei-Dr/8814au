@@ -1,3 +1,6 @@
 wnm_btm_test
 *.dSYM
 mutant.*
+wnm_nb_test
+nb_types.h
+nb_walk.h
