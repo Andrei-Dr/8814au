@@ -919,6 +919,23 @@ exit:
 }
 
 /*
+ * Whether the set in force has each width whole around a station's primary
+ * channel, for rtw_sta_bw_in_plan() (rtw_chplan_rules.h). A width above the
+ * link's is not asked about. The command thread asks, which is also where
+ * the set changes: both answers are of one set.
+ */
+static void rtw_rfctl_chset_sta_widths(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset, bool whole[RTW_STA_BW_MAX + 1])
+{
+	BUILD_BUG_ON(CHANNEL_WIDTH_20 != 0 || CHANNEL_WIDTH_40 != 1 || CHANNEL_WIDTH_80 != RTW_STA_BW_MAX);
+
+	whole[CHANNEL_WIDTH_20] = true;
+	whole[CHANNEL_WIDTH_40] = bw >= CHANNEL_WIDTH_40
+		&& rtw_rfctl_chset_is_chbw_valid(rfctl, ch, CHANNEL_WIDTH_40, offset);
+	whole[CHANNEL_WIDTH_80] = bw >= CHANNEL_WIDTH_80
+		&& rtw_rfctl_chset_is_chbw_valid(rfctl, ch, CHANNEL_WIDTH_80, offset);
+}
+
+/*
  * The channel set in force, for whoever can run outside the command thread
  * (drv_types.h, chset_lock). Each call answers from one generation of the
  * set, and what it returns is true of that generation. None hands out an
@@ -15158,6 +15175,29 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 
 	rtw_adjust_chbw(padapter, pmlmeext->cur_channel, &pmlmeext->cur_bwmode, &pmlmeext->cur_ch_offset);
 
+	/*
+	 * And no wider than the channel set in force has whole
+	 * (rtw_sta_bw_in_plan()): the options and the chip's widths above say
+	 * nothing of the plan, and a BSS 40 or 80 MHz wide whose other
+	 * channels the set lacks was joined, tuned and transmitted over at the
+	 * BSS's width. Everything below takes the link's width from here.
+	 */
+	{
+		bool whole[RTW_STA_BW_MAX + 1];
+		u8 bw;
+
+		rtw_rfctl_chset_sta_widths(adapter_to_rfctl(padapter), pmlmeext->cur_channel
+			, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset, whole);
+		bw = rtw_sta_bw_in_plan(pmlmeext->cur_bwmode, whole);
+		if (bw != pmlmeext->cur_bwmode) {
+			RTW_INFO(FUNC_ADPT_FMT" ch%u: joined %s wide, the channel plan in force lacks a channel of the BSS's %s\n"
+				, FUNC_ADPT_ARG(padapter), pmlmeext->cur_channel, ch_width_str(bw), ch_width_str(pmlmeext->cur_bwmode));
+			pmlmeext->cur_bwmode = bw;
+			if (bw == CHANNEL_WIDTH_20)
+				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+		}
+	}
+
 #if 0
 	if (padapter->registrypriv.wifi_spec) {
 		/* for WiFi test, follow WMM test plan spec */
@@ -17976,10 +18016,10 @@ static void rtw_chplan_iface_leave(_adapter *iface, enum rtw_ch_user user)
  *
  * A BSS of ours (an AP, a mesh, an IBSS) is asked about over the width it
  * has: it stops when the new set lacks, or no longer lets it beacon on, any
- * channel that width covers. A station is asked about its primary channel
- * only: on a BSS 40 or 80 MHz wide it stays, and goes on transmitting over
- * the BSS's width, also when the new set lacks one of the other channels
- * the width covers.
+ * channel that width covers. A station is asked about the width its link
+ * has too: it leaves when the new set lacks its primary channel or any
+ * other channel that width covers, and the join that follows takes the width
+ * the new set has (rtw_chplan_rules.h, rtw_sta_width_in_plan()).
  */
 static void rtw_chplan_end_users(_adapter *padapter)
 {
@@ -18019,9 +18059,19 @@ static void rtw_chplan_end_users(_adapter *padapter)
 		 * width by this test (rtw_ap_ch_specific_chk()), and the primary
 		 * channel alone says nothing of the others the width covers.
 		 */
-		in_set = (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS)
-			? rtw_rfctl_chset_can_beacon(rfctl, ch, iface->mlmeextpriv.cur_bwmode, iface->mlmeextpriv.cur_ch_offset)
-			: rtw_rfctl_chset_has_ch(rfctl, ch);
+		if (user == RTW_CH_USER_AP || user == RTW_CH_USER_IBSS) {
+			in_set = rtw_rfctl_chset_can_beacon(rfctl, ch, iface->mlmeextpriv.cur_bwmode, iface->mlmeextpriv.cur_ch_offset);
+		} else {
+			/*
+			 * A station stays where the new set has the width its
+			 * link has, whole (rtw_sta_width_in_plan()): the width its
+			 * join took by the same rule (join_cmd_hdl()).
+			 */
+			bool whole[RTW_STA_BW_MAX + 1];
+
+			rtw_rfctl_chset_sta_widths(rfctl, ch, iface->mlmeextpriv.cur_bwmode, iface->mlmeextpriv.cur_ch_offset, whole);
+			in_set = rtw_sta_width_in_plan(rtw_rfctl_chset_has_ch(rfctl, ch), iface->mlmeextpriv.cur_bwmode, whole);
+		}
 		if (rtw_ch_user_after_plan(user, in_set) == RTW_CH_USER_LEAVES) {
 			RTW_WARN(FUNC_ADPT_FMT" ch%u left the channel plan in force: the interface stops\n", FUNC_ADPT_ARG(iface), ch);
 			rtw_chplan_iface_leave(iface, user);

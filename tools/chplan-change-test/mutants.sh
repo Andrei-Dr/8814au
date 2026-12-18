@@ -179,6 +179,16 @@ mutant "an AP stays on a removed channel" \
 	's/\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_LEAVES;/\t\treturn RTW_CH_USER_LEAVES;\n\tcase RTW_CH_USER_AP:\n\t\treturn RTW_CH_USER_STAYS;/'
 mutant "a listen stays on a removed channel" \
 	's/\t\treturn RTW_CH_USER_ROC_ENDS;/\t\treturn RTW_CH_USER_STAYS;/'
+mutant "a station joins as wide as the BSS whatever the set has" \
+	's/\twhile \(bw > 0 && !whole\[bw\]\)\n\t\tbw--;\n//'
+mutant "a station joins 20 MHz wide whenever the widest width is out of the set" \
+	's/\twhile \(bw > 0 && !whole\[bw\]\)\n\t\tbw--;/\tif (bw > 0 \&\& !whole[bw])\n\t\tbw = 0;/'
+mutant "a BSS wider than 80 MHz is asked about past the answers" \
+	's/\tif \(bw > RTW_STA_BW_MAX\)\n\t\tbw = RTW_STA_BW_MAX;\n//'
+mutant "a station stays on its primary channel whatever its width" \
+	's/\treturn primary && bw <= RTW_STA_BW_MAX && rtw_sta_bw_in_plan\(bw, whole\) == bw;/\treturn primary;/'
+mutant "a station stays where the set has its width without its primary channel" \
+	's/\treturn primary && bw <= RTW_STA_BW_MAX && /\treturn bw <= RTW_STA_BW_MAX \&\& /'
 mutant "a monitor on a removed channel stops receiving" \
 	's/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_TX_OFF;/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_LEAVES;/'
 mutant "a monitor on a removed channel keeps injecting" \
