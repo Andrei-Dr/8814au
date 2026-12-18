@@ -238,7 +238,9 @@ static inline enum rtw_ch_user_end rtw_ch_user_after_plan(enum rtw_ch_user user,
  * wider than the BSS's (@bw), of which the set has every 20 MHz channel.
  * @bw and the result count as the driver counts widths (0: 20 MHz, 1: 40,
  * 2: 80); @whole[w] says whether the set has width w whole around the
- * link's primary channel. 20 MHz is the primary channel alone, which is not
+ * link's primary channel (and, in a build that detects radar as a DFS
+ * slave, no channel of it in its non-occupancy time:
+ * rtw_rfctl_chset_sta_chbw()). 20 MHz is the primary channel alone, which is not
  * asked about here: a station whose primary channel the set lacks does not
  * join, and leaves (rtw_ch_user_after_plan()). A BSS wider than 80 MHz is
  * joined 80 MHz wide at most.

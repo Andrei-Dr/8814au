@@ -813,11 +813,23 @@ EOF
 	body "$mlme" '^static void rtw_rfctl_chset_sta_widths\(struct rf_ctl_t \*rfctl, u8 ch, u8 bw, u8 offset, bool whole\[RTW_STA_BW_MAX \+ 1\]\)$' | code | awk '
 		/^\twhole\[CHANNEL_WIDTH_20\] = true;$/ { a = 1 }
 		/^\twhole\[CHANNEL_WIDTH_40\] = bw >= CHANNEL_WIDTH_40$/ { b = NR }
-		b && NR == b + 1 && /^\t\t&& rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, CHANNEL_WIDTH_40, offset\);$/ { b2 = 1 }
+		b && NR == b + 1 && /^\t\t&& rtw_rfctl_chset_sta_chbw\(rfctl, ch, CHANNEL_WIDTH_40, offset\);$/ { b2 = 1 }
 		/^\twhole\[CHANNEL_WIDTH_80\] = bw >= CHANNEL_WIDTH_80$/ { c = NR }
-		c && NR == c + 1 && /^\t\t&& rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, CHANNEL_WIDTH_80, offset\);$/ { c2 = 1 }
+		c && NR == c + 1 && /^\t\t&& rtw_rfctl_chset_sta_chbw\(rfctl, ch, CHANNEL_WIDTH_80, offset\);$/ { c2 = 1 }
 		END { exit !(a && b2 && c2) }' || {
-		echo "rtw_mlme_ext.c: rtw_rfctl_chset_sta_widths() must ask the channel set in force about the 40 and the 80 MHz width around the link's primary channel (rtw_rfctl_chset_is_chbw_valid())"
+		echo "rtw_mlme_ext.c: rtw_rfctl_chset_sta_widths() must ask about the 40 and the 80 MHz width around the link's primary channel (rtw_rfctl_chset_sta_chbw())"
+		bad=1
+	}
+	body "$mlme" '^static bool rtw_rfctl_chset_sta_chbw\(struct rf_ctl_t \*rfctl, u8 ch, u8 bw, u8 offset\)$' | code | awk '
+		/^\tif \(!rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, bw, offset\)\)$/ { v = NR }
+		v && NR == v + 1 && /^\t\treturn false;$/ { v2 = 1 }
+		/^\tif \(IS_DFS_SLAVE_WITH_RD\(rfctl\)$/ { d = NR }
+		d && NR == d + 1 && /^\t    && !rtw_odm_dfs_domain_unknown\(rfctl_to_dvobj\(rfctl\)\)$/ { d2 = NR }
+		d2 && NR == d2 + 1 && /^\t    && rtw_chset_is_chbw_non_ocp\(rfctl->channel_set, ch, bw, offset\)\)$/ { d3 = NR }
+		d3 && NR == d3 + 1 && /^\t\treturn false;$/ { d4 = 1 }
+		/^\treturn true;$/ { t = 1 }
+		END { exit !(v2 && d4 && d > v && t) }' || {
+		echo "rtw_mlme_ext.c: rtw_rfctl_chset_sta_chbw() must refuse a width the channel set in force does not have whole (rtw_rfctl_chset_is_chbw_valid()), and one with a channel in its non-occupancy time where the build detects radar as a DFS slave, as the capabilities of the association request do"
 		bad=1
 	}
 	body "$mlme" '^static void rtw_chplan_iface_leave\(_adapter \*iface, enum rtw_ch_user user\)$' | code | awk '
@@ -1060,8 +1072,10 @@ selftest() {
 	neg "a join takes the width of the BSS whatever the set has" core/rtw_mlme_ext.c 's/\t\t\tpmlmeext->cur_bwmode = bw;\n//'
 	neg "a join narrowed to 20 MHz keeps the offset of the wider link" core/rtw_mlme_ext.c 's/\t\t\tif \(bw == CHANNEL_WIDTH_20\)\n\t\t\t\tpmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;\n//'
 	neg "a join works its channel out before its width is narrowed" core/rtw_mlme_ext.c 's/(\trtw_adjust_chbw\(padapter, pmlmeext->cur_channel, &pmlmeext->cur_bwmode, &pmlmeext->cur_ch_offset\);\n)/$1\trtw_chk_start_clnt_join(padapter, \&u_ch, \&u_bw, \&u_offset);\n/'
-	neg "the 80 MHz width is not asked about" core/rtw_mlme_ext.c 's/(\twhole\[CHANNEL_WIDTH_80\] = bw >= CHANNEL_WIDTH_80)\n\t\t&& rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, CHANNEL_WIDTH_80, offset\);\n/$1;\n/'
-	neg "the 40 MHz width is asked about as the 80 MHz one" core/rtw_mlme_ext.c 's/(&& rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, )CHANNEL_WIDTH_40(, offset\);\n)/$1CHANNEL_WIDTH_80$2/'
+	neg "the 80 MHz width is not asked about" core/rtw_mlme_ext.c 's/(\twhole\[CHANNEL_WIDTH_80\] = bw >= CHANNEL_WIDTH_80)\n\t\t&& rtw_rfctl_chset_sta_chbw\(rfctl, ch, CHANNEL_WIDTH_80, offset\);\n/$1;\n/'
+	neg "the 40 MHz width is asked about as the 80 MHz one" core/rtw_mlme_ext.c 's/(&& rtw_rfctl_chset_sta_chbw\(rfctl, ch, )CHANNEL_WIDTH_40(, offset\);\n)/$1CHANNEL_WIDTH_80$2/'
+	neg "a station's width is not asked of the channel set" core/rtw_mlme_ext.c 's/\tif \(!rtw_rfctl_chset_is_chbw_valid\(rfctl, ch, bw, offset\)\)\n\t\treturn false;\n(\tif \(IS_DFS_SLAVE_WITH_RD)/$1/'
+	neg "a station's width in its non-occupancy time is taken" core/rtw_mlme_ext.c 's/\tif \(IS_DFS_SLAVE_WITH_RD\(rfctl\)\n[^\n]*\n[^\n]*\n\t\treturn false;\n(\treturn true;)/$1/'
 	neg "a listen starts without a second look at the set" core/rtw_p2p.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(adapter\), remain_ch\)\) \{\n\t\tret = H2C_PARAMETERS_ERROR;\n\t\tgoto exit;\n\t\}\n//'
 	neg "a frame is sent without a second look at the set" os_dep/linux/ioctl_cfg80211.c 's/\tif \(!rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(adapter\), mgnt_parm->tx_ch\)\)\n\t\treturn H2C_PARAMETERS_ERROR;\n//'
 	neg "a monitor channel the handler refused is reported as set" os_dep/linux/ioctl_cfg80211.c 's/\tif \(rtw_set_chbw_cmd\(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK\) != _SUCCESS\)\n\t\treturn -EINVAL;\n/\trtw_set_chbw_cmd(padapter, target_channal, target_width, target_offset, RTW_CMDF_WAIT_ACK);\n/'

@@ -919,10 +919,30 @@ exit:
 }
 
 /*
- * Whether the set in force has each width whole around a station's primary
- * channel, for rtw_sta_bw_in_plan() (rtw_chplan_rules.h). A width above the
- * link's is not asked about. The command thread asks, which is also where
- * the set changes: both answers are of one set.
+ * Whether a station may have a width around its primary channel: the set in
+ * force has every channel of it, and, in a build that detects radar as a DFS
+ * slave, none of them is in its non-occupancy time. The capabilities of an
+ * association request leave a width out by the same two tests
+ * (rtw_restructure_ht_ie(), rtw_restructure_vht_ie()), so the link is as
+ * wide as the station said it can be, in every build.
+ */
+static bool rtw_rfctl_chset_sta_chbw(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
+{
+	if (!rtw_rfctl_chset_is_chbw_valid(rfctl, ch, bw, offset))
+		return false;
+	if (IS_DFS_SLAVE_WITH_RD(rfctl)
+	    && !rtw_odm_dfs_domain_unknown(rfctl_to_dvobj(rfctl))
+	    && rtw_chset_is_chbw_non_ocp(rfctl->channel_set, ch, bw, offset))
+		return false;
+	return true;
+}
+
+/*
+ * Whether a station may have each width around its primary channel
+ * (rtw_rfctl_chset_sta_chbw()), for rtw_sta_bw_in_plan()
+ * (rtw_chplan_rules.h). A width above the link's is not asked about. The
+ * command thread asks, which is also where the set changes: both answers
+ * are of one set.
  */
 static void rtw_rfctl_chset_sta_widths(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset, bool whole[RTW_STA_BW_MAX + 1])
 {
@@ -930,9 +950,9 @@ static void rtw_rfctl_chset_sta_widths(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 
 
 	whole[CHANNEL_WIDTH_20] = true;
 	whole[CHANNEL_WIDTH_40] = bw >= CHANNEL_WIDTH_40
-		&& rtw_rfctl_chset_is_chbw_valid(rfctl, ch, CHANNEL_WIDTH_40, offset);
+		&& rtw_rfctl_chset_sta_chbw(rfctl, ch, CHANNEL_WIDTH_40, offset);
 	whole[CHANNEL_WIDTH_80] = bw >= CHANNEL_WIDTH_80
-		&& rtw_rfctl_chset_is_chbw_valid(rfctl, ch, CHANNEL_WIDTH_80, offset);
+		&& rtw_rfctl_chset_sta_chbw(rfctl, ch, CHANNEL_WIDTH_80, offset);
 }
 
 /*
