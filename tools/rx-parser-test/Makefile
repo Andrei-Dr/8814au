@@ -243,18 +243,18 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	 b=$$(grep -c 'sinfo->rx_packets = sta_rx_data_pkts' $(OSDEP)/ioctl_cfg80211.c); \
 	 [ "$$n" = 1 ] && [ "$$b" = 0 ] || \
 		{ echo "wiring: the station dump reports as received something else than the MSDUs handed to the stack (sta_rx_delivered_pkts())"; exit 1; }
-	@awk '/^void rtw_sta_stats_reset\(/ { p = 1 } \
+	@awk '$(NORM) /^void rtw_sta_stats_reset\(/ { p = 1 } \
 	     p && /^\t_rtw_memset\(&sta->sta_stats, 0, sizeof\(sta->sta_stats\)\);$$/ { m = 1 } \
 	     p && m && /^\tatomic64_set\(&sta->sta_stats\.rx_delivered_pkts, 0\);$$/ { ok = 1 } \
 	     p && /^}/ { exit } END { exit !ok }' $(HALCOM)/hal_com.c || \
 		{ echo "wiring: rtw_sta_stats_reset() does not clear a station's received count with an atomic store after its memset (sta_rx_delivered() counts it without a lock)"; exit 1; }
-	@awk '/^void usb_rx_walk_release\(/ { p = 1 } \
+	@awk '$(NORM) /^void usb_rx_walk_release\(/ { p = 1 } \
 	     p && /^\tclear_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\);$$/ { h = 1 } \
 	     p && h && /^\tsmp_mb__after_atomic\(\);$$/ { m = 1 } \
 	     p && /skb_queue_empty\(&precvpriv->rx_skb_queue\)/ { n++; if (m) ok = 1 } \
 	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
 		{ echo "wiring: usb_rx_walk_release() does not order its read of the buffer queue behind its clear of the hold bit (smp_mb__after_atomic())"; exit 1; }
-	@awk '/^#define RTW_RX_URB_HOLD/ { d = 1 } d && /^void usb_recv_tasklet\(/ { p = 1 } \
+	@awk '$(NORM) /^#define RTW_RX_URB_HOLD/ { d = 1 } d && /^void usb_recv_tasklet\(/ { p = 1 } \
 	     p && /skb_dequeue\(&precvpriv->rx_skb_queue\)/ { n++; if (prev ~ /^\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)$$/) ok = 1 } \
 	     p { prev = $$0 } \
 	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
