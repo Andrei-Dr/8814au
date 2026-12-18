@@ -179,7 +179,7 @@ mutant "remove: the group key's entry stays" $E \
 mutant "remove: every group key of the interface is cleared" $E \
 	's/rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, grp_wep\)/rtw_camid_search_cipher(padapter, addr, -1, 1, grp_wep)/'
 mutant "remove: the WEP key's group entry stays" $E \
-	's/\twhile \(\(cam_id = rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, _TRUE\)\) >= 0\) \{\n\t\tRTW_PRINT\("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid\);\n\t\tclear_cam_entry\(padapter, cam_id\);\n/\twhile ((cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, _TRUE)) >= 0) {\n\t\tRTW_PRINT("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid);\n\t\tbreak;\n/'
+	's/(\twhile \(\(cam_id = rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, _TRUE\)\) >= 0\) \{\n(?:#ifdef CONFIG_CONCURRENT_MODE\n(?:.*\n)*?#endif\n)?\t\tRTW_PRINT\("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid\);\n)\t\tclear_cam_entry\(padapter, cam_id\);\n/$1\t\tbreak;\n/'
 mutant "remove: the WEP key's group entry is found by the search key alone" $E \
 	's/rtw_camid_search_cipher\(padapter, addr, pparm->keyid, 1, _TRUE\)/rtw_camid_search(padapter, addr, pparm->keyid, 1)/'
 mutant "remove: a station's second WEP entry stays" $E \
