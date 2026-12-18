@@ -66,6 +66,8 @@ mutant "a walk's end wakes before it gives up the walker bit" \
 	"s/(\t$W)(\tsmp_mb\(\);\n)($Q)/\$2\$3\$1/"
 mutant "a walk's end wakes only with the hold bit set (a release clears it under a sleeper)" \
 	's/\tif \(waitqueue_active\(&precvpriv->rx_walk_wq\)\)\n/\tif (test_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags))\n/'
+mutant "a walk's end never wakes a sleeper (it wakes only an empty queue)" \
+	's/\tif \(waitqueue_active\(&precvpriv->rx_walk_wq\)\)\n/\tif (!waitqueue_active(&precvpriv->rx_walk_wq))\n/'
 mutant "the poll ends its walk without the wake" \
 	's/(\trtw_recv_poll_frame_flush\(precvpriv\);\n)\tusb_rx_walk_end\(precvpriv\);\n/$1\tclear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);\n/'
 mutant "the tasklet ends its walk without the wake" \

@@ -21,7 +21,8 @@
 # BND for (N * NSEC_PER_MSEC) or (N * NSEC_PER_USEC) from above 0 up to 2 ms, BNDL for a
 # longer one, BNDX for MAX_SCHEDULE_TIMEOUT or KTIME_MAX, BND? for anything else, nothing
 # if the define is gone.
-#   WQA          waitqueue_active(&precvpriv->rx_walk_wq) (wq_has_sleeper(): MB WQA)   WQX: another queue
+#   WQA NWQA     waitqueue_active(&precvpriv->rx_walk_wq), without and with "!"
+#                (wq_has_sleeper(): MB WQA, MB NWQA)   WQX: another queue
 #   END          usb_rx_walk_end()
 #   DQ QE KK RET skb_dequeue / skb_queue_empty of rx_skb_queue, a kick, return
 #   BD BE        local_bh_disable / local_bh_enable
@@ -57,7 +58,7 @@ function step(id, s, after, neg,    a, b) {
 	else if (id == "smp_mb" || id == "smp_mb__after_atomic") emit("MB")
 	else if (id == "smp_mb__before_atomic") emit("MBB")
 	else if (id == "wake_up" || id == "wake_up_all") emit(a ~ /^&precvpriv->rx_walk_wq$/ ? "WK" : "WKX")
-	else if (id == "waitqueue_active" || id == "wq_has_sleeper") emit(a ~ /^&precvpriv->rx_walk_wq$/ ? (id == "wq_has_sleeper" ? "MB WQA" : "WQA") : "WQX")
+	else if (id == "waitqueue_active" || id == "wq_has_sleeper") emit(a ~ /^&precvpriv->rx_walk_wq$/ ? (id == "wq_has_sleeper" ? "MB " : "") (neg ? "N" : "") "WQA" : "WQX")
 	else if (id == "wait_event_hrtimeout") emit(a ~ /^precvpriv->rx_walk_wq$/ ? "WH" : "WTX")
 	else if (id == "wait_event_timeout") emit(a ~ /^precvpriv->rx_walk_wq$/ ? "WT" : "WTX")
 	else if (id == "wait_event") emit(a ~ /^precvpriv->rx_walk_wq$/ ? "WTU" : "WTX")
