@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 89,
+  "count": 90,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -658,6 +658,15 @@
       "unit": "frames",
       "domain": "policy",
       "doc": "data frames, not EAPOL, refused to a station whose 802.1X port is closed (no key yet, or its key was removed)"
+    },
+    {
+      "name": "tx_drop_frag",
+      "guard": [],
+      "kind": "counter",
+      "scope": "interface",
+      "unit": "frames",
+      "domain": "host",
+      "doc": "frames dropped for coming in more than one fragment, which the transfer path does not send (rtw_dump_xframe())"
     },
     {
       "name": "bf_su_bfee",
