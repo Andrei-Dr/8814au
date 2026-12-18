@@ -11,8 +11,9 @@
 #   (b) a check moved behind what it protects: held for a check that names
 #       what it protects ("before", "ahead", an order, a guard's "before"); a
 #       bare call says only that it stands on the function's unconditional
-#       path, so it has no "behind" to move to (give it a "before" when
-#       something must follow it);
+#       path, behind no return or goto that always leaves the function, so
+#       it has no "behind" to move to (give it a "before" when something
+#       must follow it);
 #   (c) a check wrapped in dead or configured-off code (#if 0, an #ifdef that
 #       no build sets, an #if of a kernel older than the ones shipped, if (0)),
 #       or put inside an unrelated block or under an unrelated if that does
