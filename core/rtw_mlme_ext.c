@@ -16806,19 +16806,28 @@ static void setkey_remove(_adapter *padapter, struct setkey_parm *pparm)
 		return;
 
 	while ((cam_id = rtw_camid_search_cipher(padapter, addr, pparm->keyid, 1, _TRUE)) >= 0) {
-		RTW_PRINT("clear WEP key camid:%d, kid:%u\n", cam_id, pparm->keyid);
-		clear_cam_entry(padapter, cam_id);
-		rtw_camid_free(padapter, cam_id);
 #ifdef CONFIG_CONCURRENT_MODE
 		/*
 		 * The one entry a BSS of our own sends its group-addressed
-		 * frames with (setkey_hdl()) held this key: the interface has
-		 * no key in the hardware for them now, and what it sends them
-		 * with is encrypted in software until a key is written there.
+		 * frames with (setkey_hdl()) holds this key: the key leaves the
+		 * MAC for TX before the entry empties, as the group key's does
+		 * above. What the interface sends from here on is encrypted in
+		 * software until a key is written there, and what is still
+		 * queued marked for the MAC is dropped where it would be
+		 * serialized (rtw_tx_key_group_leave_hw()) instead of going
+		 * out against the empty entry.
 		 */
-		if (own && cam_id == rtw_iface_bcmc_id_get(padapter))
+		if (own && cam_id == rtw_iface_bcmc_id_get(padapter) && sec->group_key_in_hw == _TRUE) {
+			struct sta_info *bcmc_sta = rtw_get_bcmc_stainfo(padapter);
+
 			sec->group_key_in_hw = _FALSE;
+			if (bcmc_sta)
+				rtw_tx_key_group_leave_hw(bcmc_sta);
+		}
 #endif
+		RTW_PRINT("clear WEP key camid:%d, kid:%u\n", cam_id, pparm->keyid);
+		clear_cam_entry(padapter, cam_id);
+		rtw_camid_free(padapter, cam_id);
 	}
 
 	if (!own) {

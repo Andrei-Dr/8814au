@@ -315,6 +315,7 @@ static void test_no_slot(void)
 static void test_wep_tx_key(void)
 {
 	u8 w0[16], w1[16], w2[16], c0[16], c2[16];
+	unsigned int clears;
 	s16 s;
 
 	fresh(STA_STATE);
@@ -357,11 +358,23 @@ static void test_wep_tx_key(void)
 	 */
 	t_if[0].securitypriv.dot11PrivacyKeyIndex = 3;
 	t_adapter = &t_if[0];
+	t_if[0].group_leaves = 0;
+	clears = t_if[0].cam_clears;
 	rtw_wep_tx_key_refresh(&t_if[0]);
 	CHECK(t_cmd_run(&t_if[0]) == WEP_KEYS, "the key of the TX key ID before is not taken out of the broadcast entry");
 	CHECK(cam_empty(s), "the broadcast entry keeps the key of the TX key ID before");
 	CHECK(camid_used(s), "the broadcast entry's slot was given up with its key");
 	CHECK(!t_if[0].securitypriv.group_key_in_hw, "an empty broadcast entry is taken as the key the hardware sends with");
+	/*
+	 * Group-addressed frames bound before, marked for the MAC, are dropped
+	 * where they would be serialized (the broadcast station's count moves),
+	 * and that happens while the entry still holds the key: none goes out
+	 * against the empty entry.
+	 */
+	CHECK(t_if[0].group_leaves == 1,
+	      "the broadcast entry's key went without the frames queued for the MAC (%u leaves)", t_if[0].group_leaves);
+	CHECK(t_if[0].cam_clears == clears + 1 && t_if[0].group_leave_clears == clears,
+	      "the frames queued for the MAC are let go after the broadcast entry emptied");
 	CHECK(t_cam_oob == 0, "a CAM entry was written past the table");
 
 	/* a key written to that key ID: the entry holds it, in the same slot */
@@ -377,6 +390,7 @@ static void test_wep_tx_key(void)
 	      "the WEP key of key ID 2 is not taken away");
 	CHECK(cam_is(s, ap0_addr, 3, true, _WEP40_, c0) && t_if[0].securitypriv.group_key_in_hw,
 	      "taking another key ID's WEP key away ended the hardware's key for the group's frames");
+	CHECK(t_if[0].group_leaves == 1, "taking another key ID's WEP key away dropped the group's queued frames");
 
 	/* a station's TX key ID is no AP's: nothing to write */
 	fresh(STA_STATE);
