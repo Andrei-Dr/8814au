@@ -17,7 +17,8 @@
  * reordering the protocol has to hold against: a store and a later load of
  * another bit.
  *
- * wait_event_timeout() is the kernel's: a look at the condition, then
+ * wait_event_hrtimeout() is the kernel's (the same ___wait_event() loop as
+ * wait_event_timeout(), with an hrtimer for the bound): a look at the condition, then
  * prepare (on the queue, full barrier), a look, and a sleep that a wake_up()
  * after the prepare ends; it prepares and looks again after a wake. A
  * wake_up() takes every waiter off the queue and wakes it. A timeout is a
@@ -141,7 +142,7 @@ static void compile_holder(struct prog *p)
 	int i, tas = -1, ret = -1, fix;
 
 	if (b->n != 1 || strcmp(b->tok[0], "BND"))
-		bad("RTW_RX_WALK_WAIT_JIFFIES is not a positive msecs_to_jiffies()", b->name, b->n ? b->tok[0] : "-");
+		bad("RTW_RX_WALK_WAIT_NS is not a time from above 0 up to 2 ms", b->name, b->n ? b->tok[0] : "-");
 
 	for (i = 0; i < h->n; i++)
 		if (!strcmp(h->tok[i], "NTW")) {
@@ -200,14 +201,16 @@ static void compile_holder(struct prog *p)
 
 		if (!strcmp(t, "BE") || !strcmp(t, "BD"))
 			;
-		else if (!strcmp(t, "WT")) {
+		else if (!strcmp(t, "WT"))
+			bad("waits with a bound in jiffies (a tick or two, 20 ms at HZ=100), not in real time", h->name, t);
+		else if (!strcmp(t, "WH")) {
 			if (i + 1 < h->n && !strcmp(h->tok[i + 1], "NTWK")) {
 				/* the timeout is the protocol's fallback: it must be a bounded one */
 				if (i + 2 < h->n && !strcmp(h->tok[i + 2], "BND")) {
 					emit(p, OP_WAIT, 0, 0);
 					i += 2;
 				} else {
-					bad("waits with no bound, or one that is not RTW_RX_WALK_WAIT_JIFFIES", h->name, t);
+					bad("waits with no bound, or one that is not RTW_RX_WALK_WAIT_NS", h->name, t);
 					i++;
 				}
 			} else

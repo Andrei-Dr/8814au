@@ -953,8 +953,15 @@ u32 usb_read_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *rmem)
 
 static void usb_rx_kick(_adapter *padapter);
 
-/* how long a holder sleeps at most before it looks at the walker bit again: what msleep(1) slept */
-#define RTW_RX_WALK_WAIT_JIFFIES	(msecs_to_jiffies(1) + 1)
+/*
+ * How long a holder waits at most before it looks at the walker bit again:
+ * 2 ms, the longest the sleep it replaced slept (rtw_msleep_os(1), which is
+ * usleep_range(1000, 2000)). It is bounded in real time, by an hrtimer with
+ * the task's timer slack, as that sleep was: a bound in jiffies would be a
+ * whole tick or two, 20 ms at HZ=100. Without high-resolution timers both
+ * round up to the tick.
+ */
+#define RTW_RX_WALK_WAIT_NS	(2 * NSEC_PER_MSEC)
 
 /*
  * A walk (the tasklet's, the poll's) gives up the walker bit, with
@@ -1015,11 +1022,12 @@ static void usb_rx_walk_end(struct recv_priv *precvpriv)
  * A caller that finds the walker bit taken sleeps on rx_walk_wq until it
  * is given up: the walk that ends wakes it (usb_rx_walk_end()), and so
  * does the release of another holder. It does
- * not poll with a sleep: msleep(1) is at least two jiffies (20 ms at
- * HZ=100), and for all that time the tasklet and the poll, which see the
+ * not poll with a sleep: each sleep (1-2 ms) runs on after the walker bit
+ * is free, and for all that time the tasklet and the poll, which see the
  * hold bit, walk nothing while the bulk-in completions keep filling
- * rx_skb_queue up to its bound. The timeout of the wait is what that sleep
- * was, so a wake that does not come costs no more than the poll did.
+ * rx_skb_queue. The timeout of the wait is the longest that sleep was
+ * (RTW_RX_WALK_WAIT_NS), so a wake that does not come costs no more than
+ * one turn of the poll did.
  */
 void usb_rx_walk_hold(_adapter *padapter)
 {
@@ -1043,9 +1051,9 @@ void usb_rx_walk_hold(_adapter *padapter)
 		 * here or this task on the queue there, and the wake is not
 		 * lost. Either way the next turn takes the bit again.
 		 */
-		wait_event_timeout(precvpriv->rx_walk_wq,
-				   !test_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags),
-				   RTW_RX_WALK_WAIT_JIFFIES);
+		wait_event_hrtimeout(precvpriv->rx_walk_wq,
+				     !test_bit(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags),
+				     ktime_set(0, RTW_RX_WALK_WAIT_NS));
 	}
 }
 

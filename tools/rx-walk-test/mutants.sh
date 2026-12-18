@@ -75,17 +75,23 @@ mutant "the tasklet ends its walk without the wake" \
 mutant "a release does not wake a holder that waits" \
 	's/\twake_up\(&precvpriv->rx_walk_wq\);\n(\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'
 mutant "a holder polls with a sleep again" \
-	's/\t\twait_event_timeout\(precvpriv->rx_walk_wq,\n[^\n]*\n[^\n]*RTW_RX_WALK_WAIT_JIFFIES\);\n/\t\trtw_msleep_os(1);\n/'
+	's/\t\twait_event_hrtimeout\(precvpriv->rx_walk_wq,\n[^\n]*\n[^\n]*RTW_RX_WALK_WAIT_NS\)\);\n/\t\trtw_msleep_os(1);\n/'
 mutant "a holder waits for the hold bit clear" \
-	's/(wait_event_timeout\(precvpriv->rx_walk_wq,\n\t+   )!test_bit\(RTW_RX_URB_WALKING,/$1!test_bit(RTW_RX_URB_HOLD,/'
+	's/(wait_event_hrtimeout\(precvpriv->rx_walk_wq,\n\t+ +)!test_bit\(RTW_RX_URB_WALKING,/$1!test_bit(RTW_RX_URB_HOLD,/'
 mutant "a holder waits for the walker bit set" \
-	's/(wait_event_timeout\(precvpriv->rx_walk_wq,\n\t+   )!test_bit\(RTW_RX_URB_WALKING,/$1test_bit(RTW_RX_URB_WALKING,/'
+	's/(wait_event_hrtimeout\(precvpriv->rx_walk_wq,\n\t+ +)!test_bit\(RTW_RX_URB_WALKING,/$1test_bit(RTW_RX_URB_WALKING,/'
 
-# the bound of the wait
+# the bound of the wait: in real time, at most what the sleep it replaced slept
 mutant "a holder waits with no timeout at all" \
-	's/wait_event_timeout\(precvpriv->rx_walk_wq,/wait_event(precvpriv->rx_walk_wq,/'
+	's/wait_event_hrtimeout\(precvpriv->rx_walk_wq,/wait_event(precvpriv->rx_walk_wq,/'
+mutant "the wait arms no timer (KTIME_MAX)" \
+	's/ktime_set\(0, RTW_RX_WALK_WAIT_NS\)/KTIME_MAX/'
 mutant "the wait's bound is MAX_SCHEDULE_TIMEOUT" \
-	's/(#define RTW_RX_WALK_WAIT_JIFFIES\t+)\(msecs_to_jiffies\(1\) \+ 1\)/$1MAX_SCHEDULE_TIMEOUT/'
+	's/(#define RTW_RX_WALK_WAIT_NS\t+)\(2 \* NSEC_PER_MSEC\)/$1MAX_SCHEDULE_TIMEOUT/'
+mutant "the wait is bounded in jiffies again" \
+	's/wait_event_hrtimeout\((precvpriv->rx_walk_wq,\n[^\n]*\n\t+ +)ktime_set\(0, RTW_RX_WALK_WAIT_NS\)\)/wait_event_timeout($1msecs_to_jiffies(1) + 1)/'
+mutant "the wait's bound is 20 ms" \
+	's/(#define RTW_RX_WALK_WAIT_NS\t+)\(2 \* NSEC_PER_MSEC\)/$1(20 * NSEC_PER_MSEC)/'
 
 echo "mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ]
