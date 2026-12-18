@@ -15,6 +15,11 @@
 #   MBB          smp_mb__before_atomic(): orders what comes before the next atomic
 #   WK           wake_up(&precvpriv->rx_walk_wq)   WKX: a wake of another queue
 #   WT           wait_event_timeout(precvpriv->rx_walk_wq, ...)   WTX: another queue
+#                WTU: wait_event() of it, with no timeout
+#   BND BNDX     the bound of a wait: RTW_RX_WALK_WAIT_JIFFIES, MAX_SCHEDULE_TIMEOUT
+# One more line, "usb_rx_walk_bound:", for the #define of RTW_RX_WALK_WAIT_JIFFIES:
+# BND for a positive msecs_to_jiffies() (plus slack), BNDX for MAX_SCHEDULE_TIMEOUT,
+# BND? for anything else, nothing if the define is gone.
 #   WQA          waitqueue_active(&precvpriv->rx_walk_wq) (wq_has_sleeper(): MB WQA)   WQX: another queue
 #   END          usb_rx_walk_end()
 #   DQ QE KK RET skb_dequeue / skb_queue_empty of rx_skb_queue, a kick, return
@@ -52,7 +57,8 @@ function step(id, s, after, neg,    a, b) {
 	else if (id == "smp_mb__before_atomic") emit("MBB")
 	else if (id == "wake_up" || id == "wake_up_all") emit(a ~ /^&precvpriv->rx_walk_wq$/ ? "WK" : "WKX")
 	else if (id == "waitqueue_active" || id == "wq_has_sleeper") emit(a ~ /^&precvpriv->rx_walk_wq$/ ? (id == "wq_has_sleeper" ? "MB WQA" : "WQA") : "WQX")
-	else if (id == "wait_event_timeout" || id == "wait_event") emit(a ~ /^precvpriv->rx_walk_wq$/ ? "WT" : "WTX")
+	else if (id == "wait_event_timeout") emit(a ~ /^precvpriv->rx_walk_wq$/ ? "WT" : "WTX")
+	else if (id == "wait_event") emit(a ~ /^precvpriv->rx_walk_wq$/ ? "WTU" : "WTX")
 	else if (id == "usb_rx_walk_end") emit("END")
 	else if (id == "skb_dequeue" && a ~ /rx_skb_queue/) emit("DQ")
 	else if (id == "skb_queue_empty" && a ~ /rx_skb_queue/) emit("QE")
@@ -62,6 +68,11 @@ function step(id, s, after, neg,    a, b) {
 	else if (id == "rtw_msleep_os" || id == "msleep" || id == "usleep_range" || id == "rtw_usleep_os") emit("SLP")
 }
 
+/^#define[ \t]+RTW_RX_WALK_WAIT_JIFFIES[ \t]/ {
+	e = $0
+	sub(/^#define[ \t]+[A-Za-z_0-9]+[ \t]+/, "", e)
+	bound = e ~ /MAX_SCHEDULE_TIMEOUT/ ? "BNDX" : e ~ /msecs_to_jiffies[ \t]*\([ \t]*[1-9][0-9]*[ \t]*\)/ ? "BND" : "BND?"
+}
 /^#define RTW_RX_URB_HOLD/ { d = 1 }
 d && fn == "" && match($0, /^(static )?(void|int|bool) [a-z_]+\(/) {
 	name = substr($0, 1, RLENGTH - 1)
@@ -80,10 +91,15 @@ fn != "" {
 			emit("RET")
 		else if (match(rest, /^[ \t]*\(/))
 			step(id, rest, RLENGTH + 1, neg)
+		else if (id == "RTW_RX_WALK_WAIT_JIFFIES")
+			emit("BND")
+		else if (id == "MAX_SCHEDULE_TIMEOUT")
+			emit("BNDX")
 		s = rest
 	}
 }
 # usb_rx_walk_end() is a step of the walks only where they call it (END)
-END { for (f in want) if (!(f in seen)) { if (f == "usb_rx_walk_end") { print f ":"; continue }
+END { print "usb_rx_walk_bound: " bound
+      for (f in want) if (!(f in seen)) { if (f == "usb_rx_walk_end") { print f ":"; continue }
 		print "extract: no function " f > "/dev/stderr"; bad = 1 }
       exit bad }

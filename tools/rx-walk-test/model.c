@@ -10,8 +10,10 @@
  * buffer of its own and reach memory later, in program order, at any step
  * of the run; the CPU itself reads its own latest one. A full barrier
  * (smp_mb(), smp_mb__after_atomic(), test_and_set_bit(), the
- * set_current_state() of a wait) empties the buffer first, and so does a
- * wake_up() that takes the queue's lock (its unlock is a release). That is the
+ * set_current_state() of a wait) empties the buffer first, and so does the
+ * wake_up() step. That is stronger than the kernel's (a lock release only
+ * orders the earlier stores); the source puts a barrier before every wake, so
+ * nothing rests on the difference. That is the
  * reordering the protocol has to hold against: a store and a later load of
  * another bit.
  *
@@ -135,7 +137,11 @@ static void compile_holder(struct prog *p)
 {
 	const struct fn *h = fn_get("usb_rx_walk_hold");
 	const struct fn *r = fn_get("usb_rx_walk_release");
+	const struct fn *b = fn_get("usb_rx_walk_bound");
 	int i, tas = -1, ret = -1, fix;
+
+	if (b->n != 1 || strcmp(b->tok[0], "BND"))
+		bad("RTW_RX_WALK_WAIT_JIFFIES is not a positive msecs_to_jiffies()", b->name, b->n ? b->tok[0] : "-");
 
 	for (i = 0; i < h->n; i++)
 		if (!strcmp(h->tok[i], "NTW")) {
@@ -196,8 +202,14 @@ static void compile_holder(struct prog *p)
 			;
 		else if (!strcmp(t, "WT")) {
 			if (i + 1 < h->n && !strcmp(h->tok[i + 1], "NTWK")) {
-				emit(p, OP_WAIT, 0, 0);
-				i++;
+				/* the timeout is the protocol's fallback: it must be a bounded one */
+				if (i + 2 < h->n && !strcmp(h->tok[i + 2], "BND")) {
+					emit(p, OP_WAIT, 0, 0);
+					i += 2;
+				} else {
+					bad("waits with no bound, or one that is not RTW_RX_WALK_WAIT_JIFFIES", h->name, t);
+					i++;
+				}
 			} else
 				bad("waits for something else than the walker bit clear", h->name, t);
 		} else if (!strcmp(t, "SLP"))
@@ -696,13 +708,21 @@ static void read_steps(FILE *f)
 			continue;
 		*c = 0;
 		fn = &fns[nfns++];
-		snprintf(fn->name, sizeof(fn->name), "%s", line);
+		if (strlen(line) >= sizeof(fn->name)) {
+			fprintf(stderr, "model: function name too long\n");
+			exit(2);
+		}
+		memcpy(fn->name, line, strlen(line) + 1);
 		for (tok = strtok(c + 1, " \t\n"); tok; tok = strtok(NULL, " \t\n")) {
 			if (fn->n == MAX_TOK) {
 				fprintf(stderr, "model: %s: too many steps\n", fn->name);
 				exit(2);
 			}
-			snprintf(fn->tok[fn->n++], sizeof(fn->tok[0]), "%s", tok);
+			if (strlen(tok) >= sizeof(fn->tok[0])) {
+				fprintf(stderr, "model: %s: step %s too long\n", fn->name, tok);
+				exit(2);
+			}
+			memcpy(fn->tok[fn->n++], tok, strlen(tok) + 1);
 		}
 	}
 }

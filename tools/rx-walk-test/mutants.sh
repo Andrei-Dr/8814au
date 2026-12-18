@@ -81,5 +81,11 @@ mutant "a holder waits for the hold bit clear" \
 mutant "a holder waits for the walker bit set" \
 	's/(wait_event_timeout\(precvpriv->rx_walk_wq,\n\t+   )!test_bit\(RTW_RX_URB_WALKING,/$1test_bit(RTW_RX_URB_WALKING,/'
 
+# the bound of the wait
+mutant "a holder waits with no timeout at all" \
+	's/wait_event_timeout\(precvpriv->rx_walk_wq,/wait_event(precvpriv->rx_walk_wq,/'
+mutant "the wait's bound is MAX_SCHEDULE_TIMEOUT" \
+	's/(#define RTW_RX_WALK_WAIT_JIFFIES\t+)\(msecs_to_jiffies\(1\) \+ 1\)/$1MAX_SCHEDULE_TIMEOUT/'
+
 echo "mutants: $((total - fail)) of $total killed"
 [ "$fail" -eq 0 ]
