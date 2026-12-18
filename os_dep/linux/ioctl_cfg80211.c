@@ -3814,6 +3814,7 @@ u8 rtw_cfg80211_scan_via_buddy(_adapter *padapter, struct cfg80211_scan_request 
 	for (i = 0; i < dvobj->iface_nums; i++) {
 		struct mlme_priv *buddy_mlmepriv;
 		struct rtw_wdev_priv *buddy_wdev_priv;
+		struct rtw_wdev_priv *first, *second;
 
 		iface = dvobj->padapters[i];
 		if (iface == NULL)
@@ -3830,8 +3831,23 @@ u8 rtw_cfg80211_scan_via_buddy(_adapter *padapter, struct cfg80211_scan_request 
 			continue;
 
 		buddy_wdev_priv = adapter_wdev_data(iface);
-		_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
-		_enter_critical_bh(&buddy_wdev_priv->scan_req_lock, &irqL);
+		/*
+		 * Both interfaces' scan_req_lock: this one's request is set only
+		 * while the buddy's is still there, or the buddy's completion
+		 * (rtw_cfg80211_indicate_scan_done_for_buddy()) would miss it.
+		 * The buddy can be in here for this interface at the same time,
+		 * so the two are taken in the order of the interfaces' ids,
+		 * whoever asks; the second is one more of the same class.
+		 */
+		if (padapter->iface_id < iface->iface_id) {
+			first = pwdev_priv;
+			second = buddy_wdev_priv;
+		} else {
+			first = buddy_wdev_priv;
+			second = pwdev_priv;
+		}
+		spin_lock_bh(&first->scan_req_lock);
+		spin_lock_nested(&second->scan_req_lock, SINGLE_DEPTH_NESTING);
 		if (buddy_wdev_priv->scan_request) {
 			pmlmepriv->scanning_via_buddy_intf = _TRUE;
 			_enter_critical_bh(&pmlmepriv->lock, &irqL);
@@ -3840,8 +3856,8 @@ u8 rtw_cfg80211_scan_via_buddy(_adapter *padapter, struct cfg80211_scan_request 
 			rtw_cfg80211_set_scan_req(pwdev_priv, request);
 			ret = _TRUE;
 		}
-		_exit_critical_bh(&buddy_wdev_priv->scan_req_lock, &irqL);
-		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
+		spin_unlock(&second->scan_req_lock);
+		spin_unlock_bh(&first->scan_req_lock);
 
 		if (ret == _TRUE)
 			goto exit;
