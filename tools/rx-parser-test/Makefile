@@ -196,6 +196,10 @@ mode-sites:
 # clear_bit_unlock() at its three places, the holder's release, the NAPI
 # poll and the tasklet: what was written during a walk or a hold is ordered
 # before the next one sees the bit clear.
+# The holder's release puts a full barrier between its clear of the hold bit
+# and its look at the buffer queue
+# (a completion queues, then has the bit read: without the barrier each side
+# can miss the other's write).
 # rtw_tdls_install_key() (CONFIG_TDLS) copies the peer's TPK-TK into the
 # entry's pairwise key, under tx_key_lock, before rtw_rx_key_install() takes
 # that key over for software decryption: never the zeroes of a new entry.
@@ -222,6 +226,12 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	 b=$$(grep -c 'clear_bit(RTW_RX_URB_WALKING' $(OSDEP)/usb_ops_linux.c); \
 	 [ "$$n" = 3 ] && [ "$$b" = 0 ] || \
 		{ echo "wiring: the RX walk is given up $$n times with clear_bit_unlock() (3 expected: the holder, the poll, the tasklet) and $$b times with a clear_bit() that orders nothing"; exit 1; }
+	@awk '/^void usb_rx_walk_release\(/ { p = 1 } \
+	     p && /^\tclear_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\);$$/ { h = 1 } \
+	     p && h && /^\tsmp_mb__after_atomic\(\);$$/ { m = 1 } \
+	     p && /skb_queue_empty\(&precvpriv->rx_skb_queue\)/ { n++; if (m) ok = 1 } \
+	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
+		{ echo "wiring: usb_rx_walk_release() does not order its read of the buffer queue behind its clear of the hold bit (smp_mb__after_atomic())"; exit 1; }
 	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \
 	 w=$$(grep -c 'if (goes_on) {[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \

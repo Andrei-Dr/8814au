@@ -1008,7 +1008,16 @@ void usb_rx_walk_release(_adapter *padapter)
 
 	clear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);
 	clear_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags);
-	/* walkers that stepped aside left their buffers on the queue */
+	/*
+	 * Walkers that stepped aside left their buffers on the queue. A
+	 * completion that queues one more now has the hold bit read after it
+	 * queued, by the walk it schedules; this side reads the queue after
+	 * it cleared the bit, and clear_bit() alone does not order that read
+	 * behind the clear. Without the barrier both sides could read the
+	 * old state on a weakly ordered CPU: no walk, no kick, and the buffer
+	 * would wait for the next transfer.
+	 */
+	smp_mb__after_atomic();
 	if (!RTW_CANNOT_RX(padapter) && !skb_queue_empty(&precvpriv->rx_skb_queue))
 		usb_rx_kick(padapter);
 	local_bh_enable();
