@@ -407,8 +407,10 @@ int rtw_wifi_spec = 0;
  * Injection by a sender that the CPU limits: keep a frame that follows the
  * one before it within this many microseconds for at most that long, so
  * that the next ones share its USB transfer. 0: never keep a frame. Read by
- * rtw_monitor_xmit_entry() for every frame, not copied at probe: a write to
- * the parameter in sysfs applies to the next frame.
+ * rtw_monitor_xmit_one() for every frame as it is placed, not copied at
+ * probe: a write to the parameter in sysfs applies to the frames placed
+ * after it, among them frames handed over before it that waited for a
+ * buffer (mon_pend) and leave the queue after it.
  */
 unsigned int rtw_inject_hold_us;
 /*

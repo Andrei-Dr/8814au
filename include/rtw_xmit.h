@@ -28,7 +28,7 @@
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0))
 #include <linux/hrtimer.h>
 #define RTW_MON_AGG_HOLD
-/* microseconds; the injection entry reads it for every frame, so a write applies at once */
+/* microseconds; read for every injected frame as it is placed (rtw_monitor_xmit_one()) */
 extern unsigned int rtw_inject_hold_us;
 #endif
 #endif

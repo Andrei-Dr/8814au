@@ -5510,11 +5510,12 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 	/*
 	 * Should this frame, if it would go out alone, be kept for company
 	 * (rtw_mgnt_agg_hold())? The module parameter is read here, for every
-	 * frame, so a write to it applies at once. Only where frames share
-	 * transfers at all, and only with high-resolution timers: one that
-	 * fires on the tick would end the hold up to a tick late. The primary
-	 * interface and a monitor vif may get here at the same time: the
-	 * arrival time is a hint, a lost update of it costs one decision.
+	 * frame as it is placed, so a write to it applies to the frames placed
+	 * after it, a frame that waited on mon_pend included. Only where
+	 * frames share transfers at all, and only with high-resolution timers:
+	 * one that fires on the tick would end the hold up to a tick late. The
+	 * primary interface and a monitor vif may get here at the same time:
+	 * the arrival time is a hint, a lost update of it costs one decision.
 	 */
 	hold_ns = READ_ONCE(rtw_inject_hold_us);
 	if (hold_ns && pxmitpriv->mon_agg_inflight) {
