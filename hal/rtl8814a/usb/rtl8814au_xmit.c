@@ -464,7 +464,8 @@ static s32 rtw_dump_xframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 
 	if (pattrib->nr_frags != 1) {
-		rtw_warn_on(1);
+		/* once: the test runs for every frame, in softirq context; each such frame counts in tx_drop */
+		rtw_warn_on_once(1);
 		rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
 		rtw_free_xmitframe(pxmitpriv, pxmitframe);
 		pxmitpriv->tx_drop++;

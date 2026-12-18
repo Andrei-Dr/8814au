@@ -6243,7 +6243,8 @@ inline bool xmitframe_hiq_filter(struct xmit_frame *xmitframe)
 	else if (registry->hiq_filter == RTW_HIQ_FILTER_DENY_ALL)
 		allow = _FALSE;
 	else
-		rtw_warn_on(1);
+		/* a value the module parameter rtw_hiq_filter does not define: denied, and said once, not per frame */
+		rtw_warn_on_once(1);
 
 	return allow;
 }
