@@ -151,11 +151,13 @@ int rtw_rson_choose(struct wlan_network **candidate, struct wlan_network *compet
 	s16 comp_score = 0, cand_score = 0;
 	struct rtw_rson_struct rson_cand, rson_comp;
 
+	if (competitor == NULL)
+		return _FALSE;
+
 	if (is_match_bssid(competitor->network.MacAddress, rtw_rson_block_bssid, rtw_rson_block_bssid_idx) == _TRUE)
 		return _FALSE;
 
-	if ((competitor == NULL)
-		|| (rtw_get_rson_struct(&(competitor->network), &rson_comp) != _TRUE)
+	if ((rtw_get_rson_struct(&(competitor->network), &rson_comp) != _TRUE)
 		|| (rson_comp.id != CONFIG_RTW_REPEATER_SON_ID))
 		return _FALSE;
 
