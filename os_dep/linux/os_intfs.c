@@ -2501,7 +2501,7 @@ u32 rtw_start_drv_threads(_adapter *padapter)
 				 * Until the command thread runs, and not less: the thread
 				 * raises the semaphore once, as the first thing it does. A
 				 * wait a signal could end went on before the thread took
-				 * commands (the country queued below was refused), and left
+				 * commands (the country owed below stayed owed), and left
 				 * the count raised for the start after the next stop, which
 				 * then did not wait at all.
 				 */
