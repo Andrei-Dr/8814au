@@ -254,6 +254,12 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /skb_queue_empty\(&precvpriv->rx_skb_queue\)/ { n++; if (m) ok = 1 } \
 	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
 		{ echo "wiring: usb_rx_walk_release() does not order its read of the buffer queue behind its clear of the hold bit (smp_mb__after_atomic())"; exit 1; }
+	@awk '$(NORM) /^#define RTW_RX_URB_HOLD/ { d = 1 } d && /^void usb_read_port_complete\(.*\)$$/ { p = 1 } \
+	     p && /skb_queue_tail\(&precvpriv->rx_skb_queue, precvbuf->pskb\);/ { q = 1 } \
+	     p && /usb_rx_kick\(padapter\);/ { n++; if (q && prev ~ /^\t\t\tsmp_mb\(\);$$/) ok = 1 } \
+	     p { prev = $$0 } \
+	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
+		{ echo "wiring: usb_read_port_complete() kicks the walk without a full barrier between the buffer it queued and the kick (smp_mb(), the pair of usb_rx_walk_release()'s)"; exit 1; }
 	@awk '$(NORM) /^#define RTW_RX_URB_HOLD/ { d = 1 } d && /^void usb_recv_tasklet\(/ { p = 1 } \
 	     p && /skb_dequeue\(&precvpriv->rx_skb_queue\)/ { n++; if (prev ~ /^\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)$$/) ok = 1 } \
 	     p { prev = $$0 } \

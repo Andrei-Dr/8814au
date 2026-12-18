@@ -1678,7 +1678,19 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			 * The queue is not empty: make sure it gets walked. Kicking
 			 * only on the first buffer left leftovers from a walk that
 			 * quit under RTW_CANNOT_RUN unprocessed for good.
+			 *
+			 * The barrier pairs with the one in usb_rx_walk_release():
+			 * the buffer queued above is seen before the walk this
+			 * kick asks for reads the hold bit. When the tasklet is
+			 * already pending, tasklet_schedule() can return on a
+			 * plain read of its state bit with no ordering (the
+			 * generic test_and_set_bit(), arm64 for one), and the queue's
+			 * unlock only orders what came before it; a releaser
+			 * could then find the queue empty while the pending walk
+			 * still sees the hold bit set, and nobody would walk the
+			 * buffer until the next transfer.
 			 */
+			smp_mb();
 			usb_rx_kick(padapter);
 
 			usb_rx_urb_submit(padapter, precvbuf, GFP_ATOMIC);

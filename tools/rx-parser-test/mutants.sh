@@ -1246,6 +1246,12 @@ mutant "walk: the release reads the queue with nothing that orders it behind the
 	's/\tsmp_mb__after_atomic\(\);\n(\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'
 mutant "walk: the release's barrier is ahead of the hold bit's clear" usb_ops_linux.c \
 	's/(\tclear_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\);\n)((?:\t[\/ ]\*.*\n)+)\tsmp_mb__after_atomic\(\);\n/\tsmp_mb__after_atomic();\n$1$2/'
+mutant "walk: a completion kicks with nothing that orders its queued buffer before the kick" usb_ops_linux.c \
+	's/\t\t\tsmp_mb\(\);\n(\t\t\tusb_rx_kick\(padapter\);)/$1/'
+mutant "walk: a completion's barrier orders only stores" usb_ops_linux.c \
+	's/\t\t\tsmp_mb\(\);\n(\t\t\tusb_rx_kick\(padapter\);)/\t\t\tsmp_wmb();\n$1/'
+mutant "walk: a completion's barrier comes after its kick" usb_ops_linux.c \
+	's/\t\t\tsmp_mb\(\);\n(\t\t\tusb_rx_kick\(padapter\);\n)/$1\t\t\tsmp_mb();\n/'
 mutant "walk: the tasklet empties the queue without a look at the hold bit" usb_ops_linux.c \
 	's/\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)\n\t       && NULL != /\twhile (NULL != /'
 mutant "walk: the tasklet looks at the hold bit after the buffer it takes" usb_ops_linux.c \
