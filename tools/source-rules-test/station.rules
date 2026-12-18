@@ -84,3 +84,11 @@ never rtw_mfree\(psta->pauth_frame
 rule an AP records SAE on the entry of a station whose SAE exchange hostapd reports done
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_external_auth_status
 guard if \(buf && \(params->status == WLAN_STATUS_SUCCESS\)\) => psta->authalg = WLAN_AUTH_SAE;
+
+# The width a peer's entry has is what the rate adaptation is told; the
+# link's width (cur_bwmode) is what the join took, for a station no wider
+# than the channel plan in force has whole. A notification that names more
+# is the peer's receive width, not the link's.
+rule an operating mode notification gives the peer's entry no width above the link's
+in core/rtw_vht.c rtw_process_vht_op_mode_notify
+guard if \(target_bw > padapter->mlmeextpriv\.cur_bwmode\) => target_bw = padapter->mlmeextpriv\.cur_bwmode; before psta->cmn\.bw_mode = target_bw;
