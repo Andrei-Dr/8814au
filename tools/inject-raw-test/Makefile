@@ -141,4 +141,4 @@ mutants:
 	sh mutants.sh
 
 clean:
-	rm -rf $(OUT) gen *.dSYM mutant.tmp
+	rm -rf $(OUT) gen *.dSYM mutant.*
