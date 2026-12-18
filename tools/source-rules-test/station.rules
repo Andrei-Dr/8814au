@@ -109,6 +109,16 @@ in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_indicate_disconnect
 never cfg80211_connect_result\(
 guard if \(pwdev_priv->connect_req\) \{ => rtw_cfg80211_connect_failed\(padapter, reason, join_timeout, join_timeout_bssid\); => rtw_cfg80211_link_lost\(padapter, true\);
 
+# cfg80211 keeps the SSID and the keys of a connect the driver took until a
+# connect result or a disconnect event (cfg80211_connect(), sme.c): no join
+# starts without the connect_req that answers it, and the disconnect event
+# held back for the old link's end is not held once the join can end.
+rule a connect's join is answered however it ends, also while the connect operation runs
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
+guard if \(!have_req\) \{ => ret = -ENOMEM; => goto cancel_ps_deny; before rtw_set_802_11_connect\(
+call rtw_wdev_set_not_indic_disco\(pwdev_priv, 0\); inside if \(have_req\) \{
+order have_req = pwdev_priv->connect_req != NULL; => if \(!have_req\) \{
+
 # The last peer of an IBSS leaves and ours cannot start again (the start is
 # refused, on settings less than the join was asked for on): the link ends
 # as the user's leave ends it. Left up, the interface reported a link to an

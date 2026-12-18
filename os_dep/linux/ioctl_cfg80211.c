@@ -5022,6 +5022,7 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	bool link_ended = false;
 	bool sec_begun = false;
 	bool called_off = false;
+	bool have_req;
 	_irqL irqL;
 
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
@@ -5251,12 +5252,21 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 
 	/* rtw_set_802_11_encryption_mode(padapter, padapter->securitypriv.ndisencryptstatus); */
 
-	if (rtw_set_802_11_connect(padapter, (u8 *)sme->bssid, &ndis_ssid) == _FALSE) {
-		ret = -1;
-		goto cancel_ps_deny;
-	}
-
-
+	/*
+	 * cfg80211 set the SSID and the connect's keys before it called this
+	 * operation (cfg80211_connect(), net/wireless/sme.c), and keeps them
+	 * until a connect result or a disconnect event comes: until then it
+	 * answers a connect to another SSID with -EALREADY and a WEP connect
+	 * with -EINPROGRESS, without calling the driver. So the join started
+	 * below is answered however it ends, on the command thread perhaps
+	 * before this operation returns. connect_req, which
+	 * rtw_cfg80211_indicate_disconnect() answers with a failed connect
+	 * result, is in place before the join starts, and no join starts
+	 * without it. The disconnect event held back for the old link's end
+	 * above (RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT) is not held from here
+	 * on: what ends now is this connect, and a join that failed while it
+	 * was held went unanswered, its connect_req freed with nothing sent.
+	 */
 	_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
 
 	if (pwdev_priv->connect_req) {
@@ -5265,12 +5275,26 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	}
 
 	pwdev_priv->connect_req = (struct cfg80211_connect_params *)rtw_malloc(sizeof(*pwdev_priv->connect_req));
-	if (pwdev_priv->connect_req)
+	have_req = pwdev_priv->connect_req != NULL;
+	if (have_req) {
 		_rtw_memcpy(pwdev_priv->connect_req, sme, sizeof(*pwdev_priv->connect_req));
-	else
-		RTW_WARN(FUNC_NDEV_FMT" alloc connect_req fail\n", FUNC_NDEV_ARG(ndev));
+#if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
+		rtw_wdev_set_not_indic_disco(pwdev_priv, 0);
+#endif
+	}
 
 	_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+
+	if (!have_req) {
+		RTW_WARN(FUNC_NDEV_FMT" alloc connect_req fail\n", FUNC_NDEV_ARG(ndev));
+		ret = -ENOMEM;
+		goto cancel_ps_deny;
+	}
+
+	if (rtw_set_802_11_connect(padapter, (u8 *)sme->bssid, &ndis_ssid) == _FALSE) {
+		ret = -1;
+		goto cancel_ps_deny;
+	}
 
 	RTW_INFO("set ssid:dot11AuthAlgrthm=%d, dot11PrivacyAlgrthm=%d, dot118021XGrpPrivacy=%d\n", psecuritypriv->dot11AuthAlgrthm, psecuritypriv->dot11PrivacyAlgrthm,
 		psecuritypriv->dot118021XGrpPrivacy);
