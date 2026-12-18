@@ -7124,6 +7124,9 @@ static u8 rtw_wnm_nb_elem_parsing(
 	if ((from_btm) && (!pcandidates))
 		return _FAIL;
 
+	/* the structure takes an element's fixed part byte for byte, and nothing behind it */
+	BUILD_BUG_ON(offsetof(struct nb_rpt_hdr, phy_type) != RTW_NB_RPT_FIXED_LEN - 1);
+
 	ptr = pdata;
 	pend = ptr + data_len;
 	elem_len = data_len;
@@ -7152,7 +7155,7 @@ static u8 rtw_wnm_nb_elem_parsing(
 		subelem_len = (elem_len >= 2) ? *(ptr+1) : 0;
 		if (from_btm) {
 			pcandidate = (pcandidates + i);
-			_rtw_memcpy(&pcandidate->nb_rpt, pie, sizeof(struct nb_rpt_hdr));
+			_rtw_memcpy(&pcandidate->nb_rpt, pie, RTW_NB_RPT_FIXED_LEN);
 			if (op && (op_len !=0)) {
 				pcandidate->preference = *(op + 2);
 				bfound = _TRUE;
@@ -7166,9 +7169,9 @@ static u8 rtw_wnm_nb_elem_parsing(
 				pcandidate->nb_rpt.reg_class, pcandidate->nb_rpt.ch_num, 
 				pcandidate->nb_rpt.phy_type, pcandidate->preference);
 		} else {
-			if (_rtw_memcmp(&pnb->nb_rpt[i], pie, sizeof(struct nb_rpt_hdr)) == _FALSE)
+			if (_rtw_memcmp(&pnb->nb_rpt[i], pie, RTW_NB_RPT_FIXED_LEN) == _FALSE)
 				*nb_rpt_is_same = _FALSE;
-			_rtw_memcpy(&pnb->nb_rpt[i], pie, sizeof(struct nb_rpt_hdr));
+			_rtw_memcpy(&pnb->nb_rpt[i], pie, RTW_NB_RPT_FIXED_LEN);
 		}
 		nb_rpt_entries++;			
 	} 
@@ -7233,9 +7236,9 @@ static void rtw_wnm_nb_info_update(
 		if (from_btm) {
 			pcand = (pcandidates+i);
 			if (_rtw_memcmp(&pnb->nb_rpt[i], &pcand->nb_rpt,
-					sizeof(struct nb_rpt_hdr)) == _FALSE)
+					RTW_NB_RPT_FIXED_LEN) == _FALSE)
 				*nb_rpt_is_same = _FALSE;
-			_rtw_memcpy(&pnb->nb_rpt[i], &pcand->nb_rpt, sizeof(struct nb_rpt_hdr));
+			_rtw_memcpy(&pnb->nb_rpt[i], &pcand->nb_rpt, RTW_NB_RPT_FIXED_LEN);
 		}
 
 		RTW_DBG("WNM: bssid(" MAC_FMT 

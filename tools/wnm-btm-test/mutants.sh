@@ -101,6 +101,14 @@ mutant "the handler reads the request mode from the frame itself" rtw_mlme_ext.c
 mutant "a fixed-offset macro without a length is back" rtw_mlme.h \
 	's/(\/\* a BTM request is read by)/#define wnm_btm_req_mode(p) (*((u8 *)((p)+3)))\n\n$1/'
 
+# a neighbor report element, by its 15 bytes
+mutant "a candidate is copied from the frame with the byte behind its element" rtw_mlme_ext.c \
+	's/_rtw_memcpy\(&pcandidate->nb_rpt, pie, RTW_NB_RPT_FIXED_LEN\);/_rtw_memcpy(&pcandidate->nb_rpt, pie, sizeof(struct nb_rpt_hdr));/'
+mutant "a neighbor report is compared with the byte behind its element" rtw_mlme_ext.c \
+	's/_rtw_memcmp\(&pnb->nb_rpt\[i\], pie, RTW_NB_RPT_FIXED_LEN\)/_rtw_memcmp(&pnb->nb_rpt[i], pie, sizeof(struct nb_rpt_hdr))/'
+mutant "a neighbor report is copied by a length nobody named" rtw_mlme_ext.c \
+	's/_rtw_memcpy\(&pnb->nb_rpt\[i\], pie, RTW_NB_RPT_FIXED_LEN\);/_rtw_memcpy(&pnb->nb_rpt[i], pie, 16);/'
+
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

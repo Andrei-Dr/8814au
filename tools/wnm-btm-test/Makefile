@@ -16,6 +16,9 @@
 # - rtw_wnm_process_btm_req() asks rtw_wnm_btm_req_parse() first and leaves
 #   on a refusal, and reads no byte of the frame itself; the macros that
 #   read fixed offsets without a length (wnm_btm_*) stay gone.
+# - a neighbor report element is copied and compared by its 15 bytes
+#   (RTW_NB_RPT_FIXED_LEN), never by sizeof(struct nb_rpt_hdr), which is one
+#   byte more: the byte behind an element without subelements.
 #
 CC ?= cc
 INC ?= ../../include
@@ -51,6 +54,10 @@ source:
 	@! grep -n -E 'wnm_btm_(bss_term_inc|ess_disassoc_im|req_mode|disassoc_timer|valid_interval|term_duration_offset)' \
 		$(INC)/rtw_mlme.h $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_rm.c || \
 		{ echo "source: a macro that reads a BTM request at a fixed offset, without its length, is back"; exit 1; }
+	@! grep -n -E 'sizeof\(struct nb_rpt_hdr\)' $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_rm.c || \
+		{ echo "source: a neighbor report element is copied or compared by sizeof(struct nb_rpt_hdr), one byte more than its fixed part (RTW_NB_RPT_FIXED_LEN)"; exit 1; }
+	@n=$$(grep -c 'RTW_NB_RPT_FIXED_LEN' $(CORE)/rtw_mlme_ext.c); [ "$$n" = 7 ] || \
+		{ echo "source: rtw_mlme_ext.c names RTW_NB_RPT_FIXED_LEN $$n times (7 expected: three copies, two compares, the shortest candidate list, the layout assertion)"; exit 1; }
 
 mutants:
 	sh ./mutants.sh
