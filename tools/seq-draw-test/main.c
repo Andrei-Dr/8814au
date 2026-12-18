@@ -56,7 +56,12 @@ static void test_from_start(void)
 	memset(&ctr, 0, sizeof(ctr));
 	CHECK(rtw_seq_last(&ctr) == 0);
 	for (i = 1; i <= 3 * SEQ_SPACE; i++) {
-		u16 seq = rtw_seq_next(&ctr);
+		u16 seq;
+
+		/* a block-ack request names the number the next draw gives, and takes none */
+		CHECK(rtw_seq_peek(&ctr) == i % SEQ_SPACE);
+		CHECK(rtw_seq_peek(&ctr) == i % SEQ_SPACE);
+		seq = rtw_seq_next(&ctr);
 
 		CHECK(seq == i % SEQ_SPACE);
 		CHECK(seq <= 0xFFF);
@@ -77,9 +82,12 @@ static void test_wrap(void)
 		u16 prev = rtw_seq_last(&ctr);
 
 		for (i = 0; i < 3 * SEQ_SPACE; i++) {
+			u16 peek = rtw_seq_peek(&ctr);
 			u16 seq = rtw_seq_next(&ctr);
 
 			CHECK(seq == ((unsigned int)prev + 1) % SEQ_SPACE);
+			/* after 4095 the peek gives 0, never 4096 */
+			CHECK(peek == seq);
 			prev = seq;
 		}
 	}

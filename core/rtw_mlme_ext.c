@@ -10775,7 +10775,7 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 			BA_timeout_value = cpu_to_le16(BA_timeout_value);
 			pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)(&(BA_timeout_value)), &(pattrib->pktlen));
 
-			start_seq = rtw_seq_last(&psta->sta_xmitpriv.txseq_tid[tid & 0x07]) + 1;
+			start_seq = rtw_seq_peek(&psta->sta_xmitpriv.txseq_tid[tid & 0x07]);
 
 			RTW_INFO("BA_starting_seqctrl = %d for TID=%d\n", start_seq, tid & 0x07);
 

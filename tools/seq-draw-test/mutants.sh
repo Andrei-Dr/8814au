@@ -104,8 +104,14 @@ mutant "TDLS frame through the AP numbered by a look" $X \
 	's/(\t\} else if \(psta\) \{\n\t\tpattrib->seqnum = )rtw_seq_next\(/$1rtw_seq_last(/'
 mutant "data frame numbered from another TID's counter" $X \
 	's/(\t\t\t\tpattrib->seqnum = rtw_seq_next\(&psta->sta_xmitpriv\.txseq_tid\[)pattrib->priority\]/${1}0]/'
+mutant "a peek takes a number" $H \
+	's/return \(u16\)\(\(\(unsigned int\)ATOMIC_READ\(ctr\) \+ 1u\) & RTW_SEQ_MASK\);/return rtw_seq_next(ctr);/'
+mutant "a peek past 4095 not cut to its bits" $H \
+	's/return \(u16\)\(\(\(unsigned int\)ATOMIC_READ\(ctr\) \+ 1u\) & RTW_SEQ_MASK\);/return (u16)(rtw_seq_last(ctr) + 1);/'
 mutant "block-ack request reads the counter as a plain number" $M \
-	's/start_seq = rtw_seq_last\(&psta->sta_xmitpriv\.txseq_tid\[tid & 0x07\]\) \+ 1;/start_seq = (psta->sta_xmitpriv.txseq_tid[tid \& 0x07].counter \& 0xfff) + 1;/'
+	's/start_seq = rtw_seq_peek\(&psta->sta_xmitpriv\.txseq_tid\[tid & 0x07\]\);/start_seq = (psta->sta_xmitpriv.txseq_tid[tid \& 0x07].counter \& 0xfff) + 1;/'
+mutant "block-ack request starts at the last number plus one, uncut" $M \
+	's/start_seq = rtw_seq_peek\(&psta->sta_xmitpriv\.txseq_tid\[tid & 0x07\]\);/start_seq = rtw_seq_last(\&psta->sta_xmitpriv.txseq_tid[tid \& 0x07]) + 1;/'
 mutant "counter of a type the draw is not atomic on" $S \
 	's/\tATOMIC_T txseq_tid\[16\];/\tu16 txseq_tid[16];/'
 

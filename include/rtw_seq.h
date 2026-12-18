@@ -46,4 +46,17 @@ static inline u16 rtw_seq_last(ATOMIC_T *ctr)
 	return (u16)((unsigned int)ATOMIC_READ(ctr) & RTW_SEQ_MASK);
 }
 
+/*
+ * rtw_seq_peek - the number the next draw gives, if no other sender draws
+ * first; it takes none
+ *
+ * For the starting sequence number of a block-ack request: after 4095
+ * comes 0, never 4096, which has no place in the 12 bits the peer reads
+ * and which the data path's window check would compare against.
+ */
+static inline u16 rtw_seq_peek(ATOMIC_T *ctr)
+{
+	return (u16)(((unsigned int)ATOMIC_READ(ctr) + 1u) & RTW_SEQ_MASK);
+}
+
 #endif /* __RTW_SEQ_H_ */
