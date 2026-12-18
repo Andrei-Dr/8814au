@@ -7586,7 +7586,11 @@ void rtw_wnm_process_btm_req(_adapter *padapter, u8* pframe, u32 frame_len)
 		RTW_INFO("WNM: tsf(%llx), duration(%2x)\n",
 			(unsigned long long)req.term_tsf, req.term_duration);
 
-	/* a candidate list worth a look: one neighbor report element and more */
+	/*
+	 * Only a candidate list longer than one neighbor report's fixed 15
+	 * bytes is surveyed and answered: a request with no list, or with a
+	 * single element that has no subelements, gets no response at all.
+	 */
 	if (frame_len - req.cand_off <= RTW_NB_RPT_FIXED_LEN)
 		return;
 
