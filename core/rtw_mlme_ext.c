@@ -10688,6 +10688,7 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 	int ret = _FAIL;
 	u8	category = RTW_WLAN_CATEGORY_BACK;
 	u16	start_seq;
+	unsigned int ba_start;
 	u16	BA_para_set;
 	u16	BA_timeout_value;
 	u16	BA_starting_seqctrl;
@@ -10775,11 +10776,12 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 			BA_timeout_value = cpu_to_le16(BA_timeout_value);
 			pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)(&(BA_timeout_value)), &(pattrib->pktlen));
 
-			start_seq = rtw_seq_peek(&psta->sta_xmitpriv.txseq_tid[tid & 0x07]);
+			ba_start = rtw_seq_mark(&psta->sta_xmitpriv.txseq_tid[tid & 0x07]);
+			start_seq = rtw_seq_of(ba_start);
 
 			RTW_INFO("BA_starting_seqctrl = %d for TID=%d\n", start_seq, tid & 0x07);
 
-			psta->BA_starting_seqctrl[tid & 0x07] = start_seq;
+			ATOMIC_SET(&psta->BA_starting_seqctrl[tid & 0x07], (int)ba_start);
 
 			BA_starting_seqctrl = start_seq << 4;
 			BA_starting_seqctrl = cpu_to_le16(BA_starting_seqctrl);

@@ -2244,8 +2244,11 @@ s32 rtw_make_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattrib)
 
 
 			if (psta) {
+				unsigned int draw;
+
 				/* one atomic draw: senders of this station and TID get here without a common lock (rtw_seq.h) */
-				pattrib->seqnum = rtw_seq_next(&psta->sta_xmitpriv.txseq_tid[pattrib->priority]);
+				draw = rtw_seq_draw(&psta->sta_xmitpriv.txseq_tid[pattrib->priority]);
+				pattrib->seqnum = rtw_seq_of(draw);
 
 				SetSeqNum(hdr, pattrib->seqnum);
 
@@ -2257,27 +2260,14 @@ s32 rtw_make_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattrib)
 						pattrib->ampdu_en = _TRUE;
 				}
 #endif
-				/* re-check if enable ampdu by BA_starting_seqctrl */
-				if (pattrib->ampdu_en == _TRUE) {
-					u16 tx_seq;
-
-					tx_seq = psta->BA_starting_seqctrl[pattrib->priority & 0x0f];
-
-					/* check BA_starting_seqctrl */
-					if (SN_LESS(pattrib->seqnum, tx_seq)) {
-						/* RTW_INFO("tx ampdu seqnum(%d) < tx_seq(%d)\n", pattrib->seqnum, tx_seq); */
-						pattrib->ampdu_en = _FALSE;/* AGG BK */
-					} else if (SN_EQUAL(pattrib->seqnum, tx_seq)) {
-						psta->BA_starting_seqctrl[pattrib->priority & 0x0f] = (tx_seq + 1) & 0xfff;
-
-						pattrib->ampdu_en = _TRUE;/* AGG EN */
-					} else {
-						/* RTW_INFO("tx ampdu over run\n"); */
-						psta->BA_starting_seqctrl[pattrib->priority & 0x0f] = (pattrib->seqnum + 1) & 0xfff;
-						pattrib->ampdu_en = _TRUE;/* AGG EN */
-					}
-
-				}
+				/*
+				 * a frame drawn before the block-ack session's start leaves
+				 * outside an aggregate; decided from this frame's own draw,
+				 * the start moved forward only (rtw_seq.h)
+				 */
+				if (pattrib->ampdu_en == _TRUE
+				    && !rtw_ba_start_admit(&psta->BA_starting_seqctrl[pattrib->priority & 0x0f], draw))
+					pattrib->ampdu_en = _FALSE;
 #endif /* CONFIG_80211N_HT */
 			}
 		}

@@ -2111,6 +2111,16 @@ inline bool ATOMIC_INC_UNLESS(ATOMIC_T *v, int u)
 #endif
 }
 
+/* stores new_val if *v holds old, in one atomic step; returns what *v held */
+inline int ATOMIC_CMPXCHG(ATOMIC_T *v, int old, int new_val)
+{
+#ifdef PLATFORM_LINUX
+	return atomic_cmpxchg(v, old, new_val);
+#else
+	#error "TBD\n"
+#endif
+}
+
 #ifdef PLATFORM_LINUX
 /*
 * Open a file with the specific @param path, @param flag, @param mode

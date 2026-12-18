@@ -789,6 +789,7 @@ extern int ATOMIC_SUB_RETURN(ATOMIC_T *v, int i);
 extern int ATOMIC_INC_RETURN(ATOMIC_T *v);
 extern int ATOMIC_DEC_RETURN(ATOMIC_T *v);
 extern bool ATOMIC_INC_UNLESS(ATOMIC_T *v, int u);
+extern int ATOMIC_CMPXCHG(ATOMIC_T *v, int old, int new_val);
 
 /* File operation APIs, just for linux now */
 extern int rtw_is_dir_readable(const char *path);

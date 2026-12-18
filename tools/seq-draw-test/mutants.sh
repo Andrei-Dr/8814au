@@ -23,7 +23,7 @@ fail=0 total=0
 
 # the files the Makefile reads, in a scratch tree of the driver's layout; the source check reads every .c
 # file of core, hal and os_dep, of which the scratch tree holds the ones that name the counter
-FILES="include/rtw_seq.h include/rtw_xmit.h core/rtw_xmit.c core/rtw_mlme_ext.c"
+FILES="include/rtw_seq.h include/rtw_xmit.h include/sta_info.h core/rtw_xmit.c core/rtw_mlme_ext.c"
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/include" "$tmp/core" "$tmp/hal" "$tmp/os_dep/linux" || exit 2
@@ -76,6 +76,7 @@ H=include/rtw_seq.h
 X=core/rtw_xmit.c
 M=core/rtw_mlme_ext.c
 S=include/rtw_xmit.h
+I=include/sta_info.h
 
 # the draw
 mutant "draw in two steps, a read and a write" $H \
@@ -95,25 +96,63 @@ mutant "a look sees the number to come" $H \
 
 # the driver's draws
 mutant "data frame numbered in three steps" $X \
-	's/(\t\t\t\t)pattrib->seqnum = rtw_seq_next\(&psta->sta_xmitpriv\.txseq_tid\[pattrib->priority\]\);/$1psta->sta_xmitpriv.txseq_tid[pattrib->priority].counter++;\n$1pattrib->seqnum = psta->sta_xmitpriv.txseq_tid[pattrib->priority].counter \& 0xFFF;/'
+	's/(\t\t\t\t)draw = rtw_seq_draw\(&psta->sta_xmitpriv\.txseq_tid\[pattrib->priority\]\);/$1psta->sta_xmitpriv.txseq_tid[pattrib->priority].counter++;\n$1draw = psta->sta_xmitpriv.txseq_tid[pattrib->priority].counter;/'
 mutant "data frame not numbered" $X \
-	's/\t\t\t\tpattrib->seqnum = rtw_seq_next\(&psta->sta_xmitpriv\.txseq_tid\[pattrib->priority\]\);\n//'
+	's/\t\t\t\tdraw = rtw_seq_draw\(&psta->sta_xmitpriv\.txseq_tid\[pattrib->priority\]\);\n\t\t\t\tpattrib->seqnum = rtw_seq_of\(draw\);\n/\t\t\t\tdraw = 0;\n/'
+mutant "data frame numbered by a second draw" $X \
+	's/\t\t\t\tpattrib->seqnum = rtw_seq_of\(draw\);/\t\t\t\tpattrib->seqnum = rtw_seq_next(\&psta->sta_xmitpriv.txseq_tid[pattrib->priority]);/'
 mutant "TDLS frame to the peer not numbered from the peer's counter" $X \
 	's/pattrib->seqnum = rtw_seq_next\(&ptdls_sta->sta_xmitpriv\.txseq_tid\[pattrib->priority\]\);/pattrib->seqnum = 0;/'
 mutant "TDLS frame through the AP numbered by a look" $X \
 	's/(\t\} else if \(psta\) \{\n\t\tpattrib->seqnum = )rtw_seq_next\(/$1rtw_seq_last(/'
 mutant "data frame numbered from another TID's counter" $X \
-	's/(\t\t\t\tpattrib->seqnum = rtw_seq_next\(&psta->sta_xmitpriv\.txseq_tid\[)pattrib->priority\]/${1}0]/'
+	's/(\t\t\t\tdraw = rtw_seq_draw\(&psta->sta_xmitpriv\.txseq_tid\[)pattrib->priority\]/${1}0]/'
 mutant "a peek takes a number" $H \
 	's/return \(u16\)\(\(\(unsigned int\)ATOMIC_READ\(ctr\) \+ 1u\) & RTW_SEQ_MASK\);/return rtw_seq_next(ctr);/'
 mutant "a peek past 4095 not cut to its bits" $H \
 	's/return \(u16\)\(\(\(unsigned int\)ATOMIC_READ\(ctr\) \+ 1u\) & RTW_SEQ_MASK\);/return (u16)(rtw_seq_last(ctr) + 1);/'
+mutant "a draw is the counter before its increment" $H \
+	's/\treturn \(unsigned int\)ATOMIC_INC_RETURN\(ctr\);/\treturn (unsigned int)ATOMIC_INC_RETURN(ctr) - 1u;/'
+mutant "the number of a draw not cut to its bits" $H \
+	's/\treturn \(u16\)\(draw & RTW_SEQ_MASK\);/\treturn (u16)draw;/'
+mutant "a mark takes a draw" $H \
+	's/\treturn \(unsigned int\)ATOMIC_READ\(ctr\) \+ 1u;/\treturn rtw_seq_draw(ctr);/'
+mutant "a mark is the last draw" $H \
+	's/\treturn \(unsigned int\)ATOMIC_READ\(ctr\) \+ 1u;/\treturn (unsigned int)ATOMIC_READ(ctr);/'
 mutant "block-ack request reads the counter as a plain number" $M \
-	's/start_seq = rtw_seq_peek\(&psta->sta_xmitpriv\.txseq_tid\[tid & 0x07\]\);/start_seq = (psta->sta_xmitpriv.txseq_tid[tid \& 0x07].counter \& 0xfff) + 1;/'
-mutant "block-ack request starts at the last number plus one, uncut" $M \
-	's/start_seq = rtw_seq_peek\(&psta->sta_xmitpriv\.txseq_tid\[tid & 0x07\]\);/start_seq = rtw_seq_last(\&psta->sta_xmitpriv.txseq_tid[tid \& 0x07]) + 1;/'
+	's/ba_start = rtw_seq_mark\(&psta->sta_xmitpriv\.txseq_tid\[tid & 0x07\]\);/ba_start = psta->sta_xmitpriv.txseq_tid[tid \& 0x07].counter + 1;/'
+mutant "block-ack request names its draw uncut" $M \
+	's/start_seq = rtw_seq_of\(ba_start\);/start_seq = ba_start;/'
 mutant "counter of a type the draw is not atomic on" $S \
 	's/\tATOMIC_T txseq_tid\[16\];/\tu16 txseq_tid[16];/'
+
+# the start of a TX block-ack session
+mutant "the start moves to the draw after the frame" $H \
+	's/\tunsigned int to = draw - RTW_BA_START_LAG;/\tunsigned int to = draw + 1u;/'
+mutant "the start never moves" $H \
+	's/\twhile \(\(int\)\(to - \(unsigned int\)cur\) > 0\) \{/\twhile (0) {/'
+mutant "the start moves backward too" $H \
+	's/\twhile \(\(int\)\(to - \(unsigned int\)cur\) > 0\) \{/\twhile (to != (unsigned int)cur) {/'
+mutant "the start is stored, not swapped" $H \
+	's/\t\tprev = ATOMIC_CMPXCHG\(start, cur, \(int\)to\);/\t\tATOMIC_SET(start, (int)to);\n\t\tprev = cur;/'
+mutant "the frame at the start is refused" $H \
+	's/\tif \(\(int\)\(draw - \(unsigned int\)cur\) < 0\)/\tif ((int)(draw - (unsigned int)cur) <= 0)/'
+mutant "every frame is admitted" $H \
+	's/\tif \(\(int\)\(draw - \(unsigned int\)cur\) < 0\)\n\t\treturn 0;\n//'
+mutant "draws compared by 12 bits" $H \
+	's/\tif \(\(int\)\(draw - \(unsigned int\)cur\) < 0\)/\tif (((draw - (unsigned int)cur) \& 0x800) != 0)/'
+mutant "a lag of half the 12-bit numbers" $H \
+	's/#define RTW_BA_START_LAG\t0x40000000u/#define RTW_BA_START_LAG\t2048u/'
+mutant "the data path does not ask before it aggregates" $X \
+	's/\t\t\t\tif \(pattrib->ampdu_en == _TRUE\n\t\t\t\t    && !rtw_ba_start_admit\(&psta->BA_starting_seqctrl\[pattrib->priority & 0x0f\], draw\)\)\n\t\t\t\t\tpattrib->ampdu_en = _FALSE;\n//'
+mutant "the data path asks with the 12-bit number" $X \
+	's/rtw_ba_start_admit\(&psta->BA_starting_seqctrl\[pattrib->priority & 0x0f\], draw\)/rtw_ba_start_admit(\&psta->BA_starting_seqctrl[pattrib->priority \& 0x0f], pattrib->seqnum)/'
+mutant "the data path writes the start itself" $X \
+	's/(\t\t\t\t\tpattrib->ampdu_en = _FALSE;\n)/$1\t\t\t\tATOMIC_SET(\&psta->BA_starting_seqctrl[pattrib->priority \& 0x0f], (int)draw);\n/'
+mutant "the block-ack request leaves the start" $M \
+	's/\t\t\tATOMIC_SET\(&psta->BA_starting_seqctrl\[tid & 0x07\], \(int\)ba_start\);\n//'
+mutant "the start is a plain 16-bit number" $I \
+	's/\tATOMIC_T BA_starting_seqctrl\[16\];/\tu16\tBA_starting_seqctrl[16];/'
 
 echo "mutants: $total run, $fail not killed"
 [ "$fail" -eq 0 ]

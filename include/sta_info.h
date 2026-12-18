@@ -404,7 +404,8 @@ struct sta_info {
 	ATOMIC_T continual_no_rx_packet[TID_NUM];
 	/* for A-MPDU Tx */
 	/* unsigned char		ampdu_txen_bitmap; */
-	u16	BA_starting_seqctrl[16];
+	/* the start of each TID's TX block-ack session, as a draw of its counter (rtw_ba_start_admit()) */
+	ATOMIC_T BA_starting_seqctrl[16];
 
 
 #ifdef CONFIG_80211N_HT
