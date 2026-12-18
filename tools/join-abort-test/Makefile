@@ -161,6 +161,13 @@ wiring: $(INC)/rtw_mlme_ext.h $(CORE)/rtw_mlme.c $(CORE)/rtw_cmd.c $(CORE)/rtw_m
 	     p && /^}/ { exit } \
 	     END { exit !(g && !bad) }' $(CORE)/rtw_mlme.c || \
 		{ echo "wiring: rtw_join_timeout_handler() does not clear the owed answer under the lock, after its stale check and before it answers"; exit 1; }
+	@awk '/^void rtw_join_timeout_handler\(/ { p = 1 } \
+	     p && /^#if 0$$/ { z = 1 } p && z { if (/^#endif/) z = 0; next } \
+	     p && !g && /^\t+return;$$/ { n++ } \
+	     p && /^\trtw_join_answer_given\(&pmlmepriv->join_answer_owed\);$$/ { g = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(g && n == 1) }' $(CORE)/rtw_mlme.c || \
+		{ echo "wiring: rtw_join_timeout_handler() returns before it clears the owed answer other than on its stale check (a run with the driver stopped leaves it owed)"; exit 1; }
 	@awk '/^void rtw_joinbss_event_prehandle\(/ { p = 1 } \
 	     p && /^\t\t\tpmlmepriv->assoc_timer_canceling = _TRUE;$$/ { c = NR } \
 	     p && c && NR == c + 1 && /^\t\t\tcancel_seq = pmlmepriv->assoc_timer_seq;$$/ { s = 1 } \

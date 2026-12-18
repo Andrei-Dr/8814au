@@ -3574,10 +3574,6 @@ void rtw_join_timeout_handler(void *ctx)
 
 	RTW_INFO("%s, fw_state=%x\n", __FUNCTION__, get_fwstate(pmlmepriv));
 
-	if (RTW_CANNOT_RUN(adapter))
-		return;
-
-
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
 
 	/*
@@ -3592,6 +3588,19 @@ void rtw_join_timeout_handler(void *ctx)
 
 	/* this run answers the join: rtw_indicate_disconnect() below, or a roam's next join */
 	rtw_join_answer_given(&pmlmepriv->join_answer_owed);
+
+	/*
+	 * The driver is stopped: no answer goes out, and none is owed any
+	 * more. Left owed, with no timer to clear it, the abort's next wait
+	 * after the driver runs again would wait to its limit. An arm can
+	 * come after the stop's rtw_join_timer_stop() where the command thread
+	 * outlives it (a suspend with wake on WLAN stops the thread after the
+	 * timers; USB autosuspend does not stop it).
+	 */
+	if (RTW_CANNOT_RUN(adapter)) {
+		_exit_critical_bh(&pmlmepriv->lock, &irqL);
+		return;
+	}
 
 	/*
 	 * The join timer ran out before any join result (e.g. an SAE join):
