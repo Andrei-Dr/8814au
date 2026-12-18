@@ -5137,10 +5137,13 @@ static bool rtw_inject_legacy_rate(u8 rate)
 /*
  * Check the requested rate against the band, the tuned width and the TX
  * chains. A request the 8814 cannot send exactly is refused: sending it at
- * another rate would misreport what went on air.
+ * another rate would misreport what went on air. raw is the module
+ * parameter as the entry read it for the frame (rtw_inject_raw.h): each of
+ * its bits for rates lifts one refusal of a rate the standard does not
+ * define and the descriptor can still name.
  */
 static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_req *req,
-				   struct rtw_inject_rate *r)
+				   struct rtw_inject_rate *r, unsigned int raw)
 {
 	HAL_DATA_TYPE *hal = GET_HAL_DATA(padapter);
 	bool band_5g = hal->current_band_type == BAND_ON_5G;
@@ -5184,7 +5187,11 @@ static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_r
 	case RTW_INJECT_RATE_VHT:
 		mcs = req->vht_mcs_nss >> 4;
 		r->nss = req->vht_mcs_nss & 0x0f;
-		if (!band_5g || !r->nss || r->nss > 4 || mcs > 9)
+		/* no VHT on 2.4 GHz, unless the parameter asks for it */
+		if (!band_5g && !(raw & RTW_INJECT_RAW_VHT_2G))
+			return -EINVAL;
+		/* what the rate code and the rate identifier tables are indexed by: never relaxed */
+		if (!r->nss || r->nss > 4 || mcs > 9)
 			return -EINVAL;
 		r->rate = MGN_VHT1SS_MCS0 + (r->nss - 1) * 10 + mcs;
 		if (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_BANDWIDTH) {
@@ -5470,7 +5477,7 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 		goto fail;
 	if (unlikely(rtw_inject_parse_radiotap(skb->data, rtap_len, &req)))
 		goto fail;
-	if (unlikely(rtw_inject_resolve_rate(padapter, &req, &rate)))
+	if (unlikely(rtw_inject_resolve_rate(padapter, &req, &rate, raw)))
 		goto fail;
 #endif /* CONFIG_CUSTOMER_ALIBABA_GENERAL */
 	len = skb->len - rtap_len;

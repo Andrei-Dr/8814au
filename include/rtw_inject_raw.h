@@ -10,11 +10,15 @@
  * keeps the driver inside its buffers: a radiotap header the parser cannot
  * walk, a frame cut off inside the FCS it says it carries, a frame of no
  * bytes at all and a frame longer than the room one frame has in a
- * management buffer are refused whatever the parameter says. Nor does it
- * relax where and when the radio transmits: every frame is refused while
- * the radio is on a channel the channel plan in force lacks (the entry
- * tests that before it reads the parameter's bits), and nothing here
- * touches the chip's carrier sense.
+ * management buffer are refused whatever the parameter says. So is a rate
+ * the descriptor has no code for, a stream count the rate identifier
+ * tables have no entry for, more streams than the adapter has TX chains
+ * and a frame wider than the channel the radio is tuned to: the bits for
+ * rates are read by rtw_inject_resolve_rate(), each at the one refusal
+ * it lifts. Nor does it relax where and when the radio transmits: every
+ * frame is refused while the radio is on a channel the channel plan in
+ * force lacks (the entry tests that before it reads the parameter's bits),
+ * and nothing here touches the chip's carrier sense.
  *
  * Needs bool from the includer.
  */
@@ -23,6 +27,12 @@
 
 /* frames shorter than the shortest valid one, down to RTW_INJECT_RAW_MIN_FRAME_LEN */
 #define RTW_INJECT_RAW_SHORT		0x1
+
+/*
+ * VHT rates on the 2.4 GHz band, where the standard defines none. The chip
+ * has a descriptor code and a TX power for them on either band.
+ */
+#define RTW_INJECT_RAW_VHT_2G		0x2
 
 /*
  * Shortest valid frame: frame control, duration and the receiver address
