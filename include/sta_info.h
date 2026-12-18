@@ -130,6 +130,17 @@ struct	stainfo_stats	{
 	u64 last_rx_tdls_disc_rsp_pkts;
 #endif
 
+	/*
+	 * MSDUs of this station that left the driver for the network stack
+	 * (or, on an AP, for another station): counted where the interface
+	 * counts its own (rtw_os_recv_indicate_pkt()), behind the reorder
+	 * window, the replay check and the 802.1X gate, one for every MSDU of
+	 * an A-MSDU. What the station dump reports as received. rx_data_pkts
+	 * above counts MPDUs as they arrive, dropped later or not, and is what
+	 * the link decisions go by (keep-alive, power save, roaming).
+	 */
+	atomic64_t rx_delivered_pkts;
+
 	u64	rx_bytes;
 	u64	rx_bc_bytes;
 	u64	rx_mc_bytes;
@@ -596,6 +607,14 @@ struct sta_info {
 
 #define sta_rx_data_pkts(sta) (sta->sta_stats.rx_data_pkts)
 #define sta_last_rx_data_pkts(sta) (sta->sta_stats.last_rx_data_pkts)
+
+/* one MSDU of sta (none for a frame without a station entry) left the driver for the stack */
+#define sta_rx_delivered(sta) \
+	do { \
+		if (sta) \
+			atomic64_inc(&(sta)->sta_stats.rx_delivered_pkts); \
+	} while (0)
+#define sta_rx_delivered_pkts(sta) ((u64)atomic64_read(&(sta)->sta_stats.rx_delivered_pkts))
 
 #define sta_rx_data_uc_pkts(sta) (sta->sta_stats.rx_data_pkts - sta->sta_stats.rx_data_bc_pkts - sta->sta_stats.rx_data_mc_pkts)
 #define sta_last_rx_data_uc_pkts(sta) (sta->sta_stats.last_rx_data_pkts - sta->sta_stats.last_rx_data_bc_pkts - sta->sta_stats.last_rx_data_mc_pkts)

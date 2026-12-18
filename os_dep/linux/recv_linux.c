@@ -561,6 +561,7 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 					} else {
 						/* received, and sent on to its station: no copy goes up */
 						rtw_rx_stack_add(precvpriv, 1, len);
+						sta_rx_delivered(rframe->u.hdr.psta);
 						DBG_COUNTER(padapter->rx_logs.os_indicate_ap_forward);
 						return;
 					}
@@ -625,6 +626,13 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 			#endif
 		) {
 			/*
+			 * The poll hands it over, here or on its next run: the
+			 * station's count is taken now, while the frame still
+			 * names its station (the interface's own, per batch,
+			 * where the poll delivers).
+			 */
+			sta_rx_delivered(rframe->u.hdr.psta);
+			/*
 			 * Indicated by the poll's own walk of a USB aggregate: no
 			 * locked queue, no napi_schedule(); the walk delivers it.
 			 * Only while no other context has frames waiting for the
@@ -659,6 +667,7 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 		ret = rtw_netif_rx(padapter->pnetdev, pkt);
 		if (ret == NET_RX_SUCCESS) {
 			rtw_rx_stack_add(precvpriv, 1, len);
+			sta_rx_delivered(rframe->u.hdr.psta);
 			DBG_COUNTER(padapter->rx_logs.os_netif_ok);
 		} else
 			DBG_COUNTER(padapter->rx_logs.os_netif_err);

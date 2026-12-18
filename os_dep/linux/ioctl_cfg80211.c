@@ -3048,8 +3048,13 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	rtw_cfg80211_fill_chain_signal(psta, sinfo);
 	sinfo->filled |= STATION_INFO_INACTIVE_TIME;
 	sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
+	/*
+	 * Received: the MSDUs handed to the stack, as the interface counts
+	 * its own, not the MPDUs that arrived (those include what the reorder
+	 * window, the replay check and the 802.1X gate dropped afterwards).
+	 */
 	sinfo->filled |= STATION_INFO_RX_PACKETS;
-	sinfo->rx_packets = sta_rx_data_pkts(psta);
+	sinfo->rx_packets = sta_rx_delivered_pkts(psta);
 	sinfo->filled |= STATION_INFO_TX_PACKETS;
 	sinfo->tx_packets = psta->sta_stats.tx_pkts;
 

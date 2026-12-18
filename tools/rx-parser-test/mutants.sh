@@ -57,7 +57,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|ioctl_linux.c|mlme_linux.c|recv_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
+	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|ioctl_linux.c|mlme_linux.c|recv_linux.c|usb_ops_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -1225,6 +1225,17 @@ mutant "walk: the poll gives the walk up without ordering what it wrote" usb_ops
 	's/(\trtw_recv_poll_frame_flush\(precvpriv\);\n\tclear_bit)_unlock\(/$1(/'
 mutant "walk: the tasklet gives the walk up without ordering what it wrote" usb_ops_linux.c \
 	's/(#endif\n\t\}\n\tclear_bit)_unlock\((RTW_RX_URB_WALKING)/$1($2/'
+# a station's received count, taken where a frame leaves for the stack (make wiring)
+mutant "station count: a frame handed straight to the stack is not counted for its station" recv_linux.c \
+	's/(\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n)\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n/$1/'
+mutant "station count: a frame an AP sends on to another station is not counted for its sender" recv_linux.c \
+	's/(\t\t\t\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n)\t\t\t\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n/$1/'
+mutant "station count: a frame queued for the poll is not counted for its station" recv_linux.c \
+	's/\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n(\t\t\t\/\*\n\t\t\t \* Indicated by the poll)/$1/'
+mutant "station count: a frame for the poll is counted only on its locked queue" recv_linux.c \
+	's/\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n(\t\t\t\/\*\n\t\t\t \* Indicated by the poll.*?)(\t\t\tskb_queue_tail\(&precvpriv->rx_napi_skb_queue, pkt\);\n)/$1$2\t\t\tsta_rx_delivered(rframe->u.hdr.psta);\n/s'
+mutant "station count: the station dump reports the MPDUs that arrived" ioctl_cfg80211.c \
+	's/sinfo->rx_packets = sta_rx_delivered_pkts\(psta\);/sinfo->rx_packets = sta_rx_data_pkts(psta);/'
 # a holder's release and the tasklet's walk against the hold bit (make wiring)
 mutant "walk: the release reads the queue with nothing that orders it behind the hold bit's clear" usb_ops_linux.c \
 	's/\tsmp_mb__after_atomic\(\);\n(\tif \(!RTW_CANNOT_RX\(padapter\) && !skb_queue_empty)/$1/'

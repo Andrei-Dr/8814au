@@ -196,6 +196,10 @@ mode-sites:
 # clear_bit_unlock() at its three places, the holder's release, the NAPI
 # poll and the tasklet: what was written during a walk or a hold is ordered
 # before the next one sees the bit clear.
+# A station's received count (the station dump) is taken where a frame
+# leaves for the stack, beside the interface's own: at both
+# rtw_rx_stack_add() of rtw_os_recv_indicate_pkt() and ahead of the two
+# queues the poll delivers from, never where the MPDU arrives.
 # The holder's release puts a full barrier between its clear of the hold bit
 # and its look at the buffer queue (a completion queues, then has the bit
 # read: without the barrier each side can miss the other's write), and the
@@ -227,6 +231,17 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	 b=$$(grep -c 'clear_bit(RTW_RX_URB_WALKING' $(OSDEP)/usb_ops_linux.c); \
 	 [ "$$n" = 3 ] && [ "$$b" = 0 ] || \
 		{ echo "wiring: the RX walk is given up $$n times with clear_bit_unlock() (3 expected: the holder, the poll, the tasklet) and $$b times with a clear_bit() that orders nothing"; exit 1; }
+	@awk '/^void rtw_os_recv_indicate_pkt\(/ { p = 1 } \
+	     p && /sta_rx_delivered\(rframe->u\.hdr\.psta\);/ { n++; if (prev ~ /rtw_rx_stack_add\(precvpriv, 1, len\);/) a++; else if (!q) b++ } \
+	     p && /rtw_rx_stack_add\(/ { s++ } \
+	     p && /skb_queue_tail\(&precvpriv->rx_(poll_skbs|napi_skb_queue), pkt\);/ { q++ } \
+	     p { prev = $$0 } \
+	     p && /^}/ { exit } END { exit !(n == 3 && s == 2 && a == 2 && b == 1 && q == 2) }' $(OSDEP)/recv_linux.c || \
+		{ echo "wiring: rtw_os_recv_indicate_pkt() does not count a frame for its station at each of its three ways out to the stack (beside both rtw_rx_stack_add(), and ahead of the two queues of the poll)"; exit 1; }
+	@n=$$(grep -c 'sinfo->rx_packets = sta_rx_delivered_pkts(psta);' $(OSDEP)/ioctl_cfg80211.c); \
+	 b=$$(grep -c 'sinfo->rx_packets = sta_rx_data_pkts' $(OSDEP)/ioctl_cfg80211.c); \
+	 [ "$$n" = 1 ] && [ "$$b" = 0 ] || \
+		{ echo "wiring: the station dump reports as received something else than the MSDUs handed to the stack (sta_rx_delivered_pkts())"; exit 1; }
 	@awk '/^void usb_rx_walk_release\(/ { p = 1 } \
 	     p && /^\tclear_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\);$$/ { h = 1 } \
 	     p && h && /^\tsmp_mb__after_atomic\(\);$$/ { m = 1 } \
