@@ -1,0 +1,4 @@
+inject_raw_test
+gen/
+mutant.tmp/
+*.dSYM/
