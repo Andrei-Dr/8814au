@@ -1682,13 +1682,16 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			 * The barrier pairs with the one in usb_rx_walk_release():
 			 * the buffer queued above is seen before the walk this
 			 * kick asks for reads the hold bit. When the tasklet is
-			 * already pending, tasklet_schedule() can return on a
-			 * plain read of its state bit with no ordering (the
-			 * generic test_and_set_bit(), arm64 for one), and the queue's
-			 * unlock only orders what came before it; a releaser
-			 * could then find the queue empty while the pending walk
-			 * still sees the hold bit set, and nobody would walk the
-			 * buffer until the next transfer.
+			 * already pending, the test_and_set_bit() of
+			 * tasklet_schedule() fails. Kernels from 6.0 on, and the
+			 * stable trees that took the same change, order a failed
+			 * one fully; the generic one of the kernels before (arm64
+			 * among its users) returned on a plain read of the bit,
+			 * with no ordering, and the queue's unlock only orders
+			 * what came before it. There, a releaser could find the
+			 * queue empty while the pending walk still sees the hold
+			 * bit set, and nobody would walk the buffer until the
+			 * next transfer.
 			 */
 			smp_mb();
 			usb_rx_kick(padapter);
