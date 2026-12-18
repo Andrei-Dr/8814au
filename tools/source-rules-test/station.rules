@@ -137,3 +137,11 @@ in core/rtw_mlme.c rtw_stadel_event_callback
 order rtw_free_assoc_resources_cmd\(adapter, _TRUE, 0\); => if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
 call _clr_fwstate_\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\); inside if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
 call set_fwstate\(pmlmepriv, WIFI_ADHOC_STATE\); inside if \(check_fwstate\(pmlmepriv, WIFI_ADHOC_MASTER_STATE\)\) \{
+
+# A channel switch retunes the chip with the MAC IDs asleep: a frame queued
+# for the AP before the retune left after it, on the new channel, which the
+# fallback (36 or 1) may not have in the plan. The switch sends none; the
+# disconnect it makes sends none while a switch is pending (disconnect_hdl()).
+rule a channel switch sends no deauthentication that could leave on the new channel
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl under CONFIG_DFS
+never issue_deauth(_ex)?\(

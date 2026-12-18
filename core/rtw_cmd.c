@@ -4542,7 +4542,19 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 		RTW_INFO("%s switch to ch%d\n", __func__, req_ch);
 	}
 
-	/*  issue deauth for all asoc STA ifaces */
+	/*
+	 * The associated stations are switching. No deauthentication goes to
+	 * their APs: nothing would make it leave before the retune below (the
+	 * MAC IDs sleep from above until the end, and the frame may still be
+	 * in a transfer or in the chip), so it went out on the new channel,
+	 * which for the fallback above (36 or 1) the plan may lack. The
+	 * disconnect below sends none either while a switch is pending
+	 * (disconnect_hdl()); the AP that announced it is leaving the channel.
+	 * With it, the fallback tune only receives: the stations' links end
+	 * with their queued frames (rtw_free_assoc_resources()), a monitor
+	 * injects nothing on a channel the plan lacks (oper_ch_in_set), and an
+	 * AP interface takes the channel its own selection finds in the plan.
+	 */
 	if (ifbmp_s) {
 		_adapter *iface;
 		int i;
@@ -4552,9 +4564,6 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 			if (!iface || !(ifbmp_s & BIT(iface->iface_id)))
 				continue;
 			set_fwstate(&iface->mlmepriv, WIFI_OP_CH_SWITCHING);
-
-			/* TODO: true op ch switching */
-			issue_deauth(iface, get_bssid(&iface->mlmepriv), WLAN_REASON_DEAUTH_LEAVING);
 		}
 	}
 
