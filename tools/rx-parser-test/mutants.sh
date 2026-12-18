@@ -1793,7 +1793,7 @@ mutant "site: an answer to a shared key challenge taken as decrypted" rtw_mlme_e
 mutant "site: a frame netif_rx() took not counted" recv_linux.c \
 	's/(\t\tif \(ret == NET_RX_SUCCESS\) \{\n)\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n/$1/'
 mutant "site: a frame an AP forwards not counted" recv_linux.c \
-	's/\t\t\t\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n(\t\t\t\t\t\tDBG_COUNTER\(padapter->rx_logs\.os_indicate_ap_forward\);)/$1/'
+	's/\t\t\t\t\t\trtw_rx_stack_add\(precvpriv, 1, len\);\n(\t\t\t\t\t\tsta_rx_delivered\(rframe->u\.hdr\.psta\);\n\t\t\t\t\t\tDBG_COUNTER\(padapter->rx_logs\.os_indicate_ap_forward\);)/$1/'
 mutant "site: a NAPI batch not counted" recv_linux.c \
 	's/\tif \(pkts\)\n\t\trtw_rx_stack_add\(precvpriv, pkts, bytes\);\n//'
 mutant "site: a monitor frame counted whether netif_rx() took it or not" recv_linux.c \
