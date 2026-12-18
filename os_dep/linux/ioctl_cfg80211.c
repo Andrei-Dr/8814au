@@ -1555,9 +1555,10 @@ void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally
 			 * so. A failed connect result sent behind it reached
 			 * user space as an AP refusing a connect nobody had
 			 * asked for, and cfg80211 took it for the answer of the
-			 * connect asked for next. A connect whose connect_req
-			 * could not be allocated ends here too: the disconnect
-			 * event ends cfg80211's wait for it as well.
+			 * connect asked for next. No join of a connect starts
+			 * without its connect_req (cfg80211_rtw_connect()
+			 * returns -ENOMEM when it cannot be allocated), so no
+			 * connect is owed an answer here.
 			 */
 			RTW_INFO(FUNC_ADPT_FMT" call cfg80211_disconnected, reason:%d\n", FUNC_ADPT_ARG(padapter), reason);
 			rtw_cfg80211_disconnected(pwdev, reason, NULL, 0, locally_generated, GFP_ATOMIC);
