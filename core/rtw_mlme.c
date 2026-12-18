@@ -5657,20 +5657,26 @@ void rtw_update_ht_cap(_adapter *padapter, u8 *pie, uint ie_len, u8 channel)
 			RTW_WARN("tx_nss:%u is not expected\n", tx_nss);
 		}
 
-		/* switch to the 40M Hz mode accoring to the AP */
-		/* pmlmeext->cur_bwmode = CHANNEL_WIDTH_40; */
-		switch ((pmlmeinfo->HT_info.infos[0] & 0x3)) {
-		case EXTCHNL_OFFSET_UPPER:
-			pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
-			break;
+		/*
+		 * The offset of the AP's secondary channel, for a link 40 MHz
+		 * wide or more. One the join made 20 MHz wide (the options, or
+		 * the channel plan in force lacks the secondary channel:
+		 * join_cmd_hdl()) has none, and does not get the AP's back here.
+		 */
+		if (pmlmeext->cur_bwmode != CHANNEL_WIDTH_20) {
+			switch ((pmlmeinfo->HT_info.infos[0] & 0x3)) {
+			case EXTCHNL_OFFSET_UPPER:
+				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
+				break;
 
-		case EXTCHNL_OFFSET_LOWER:
-			pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
-			break;
+			case EXTCHNL_OFFSET_LOWER:
+				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
+				break;
 
-		default:
-			pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
-			break;
+			default:
+				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+				break;
+			}
 		}
 	}
 

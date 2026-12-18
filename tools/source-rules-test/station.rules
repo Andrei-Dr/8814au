@@ -92,3 +92,10 @@ guard if \(buf && \(params->status == WLAN_STATUS_SUCCESS\)\) => psta->authalg =
 rule an operating mode notification gives the peer's entry no width above the link's
 in core/rtw_vht.c rtw_process_vht_op_mode_notify
 guard if \(target_bw > padapter->mlmeextpriv\.cur_bwmode\) => target_bw = padapter->mlmeextpriv\.cur_bwmode; before psta->cmn\.bw_mode = target_bw;
+
+# A join the channel plan (or the options) made 20 MHz wide carries no
+# offset (join_cmd_hdl()); the AP's HT operation element names its own
+# secondary channel, which is not this link's.
+rule a link 20 MHz wide does not take the offset of the AP's secondary channel when the join succeeds
+in core/rtw_mlme.c rtw_update_ht_cap
+each pmlmeext->cur_ch_offset = => if \(pmlmeext->cur_bwmode != CHANNEL_WIDTH_20\) \{
