@@ -17,8 +17,10 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 fail=0 total=0
 
+# the binaries by a path from here: the Makefile runs them as ./$(OUT)
 runs() {
-	make -s OSDEP="$tmp/os_dep/linux" CORE="$tmp/core" GEN="$tmp/gen" OUT="$tmp/t" OUT_MP="$tmp/m" OUT_TSAN="$tmp/s" \
+	rel=${tmp#"$PWD"/}
+	make -s OSDEP="$tmp/os_dep/linux" CORE="$tmp/core" GEN="$tmp/gen" OUT="$rel/t" OUT_MP="$rel/m" OUT_TSAN="$rel/s" \
 		check >"$tmp/run.log" 2>&1
 }
 
