@@ -1,0 +1,4 @@
+dump_xframe_test
+gen/
+mutant.*/
+*.dSYM/

@@ -3,7 +3,7 @@
     "name": "8814au",
     "override": "USER_MODULE_NAME"
   },
-  "count": 174,
+  "count": 175,
   "params": [
     {
       "name": "gpio_wlan_reg_on",
@@ -1041,6 +1041,21 @@
       "pattern": null,
       "max_len": null,
       "doc": "Monitor injection: hold a frame up to this many us so that the next ones share its USB transfer (see above)"
+    },
+    {
+      "name": "rtw_inject_raw",
+      "type": "uint",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "0",
+      "build_option": null,
+      "live": true,
+      "read_after_load": true,
+      "pattern": null,
+      "max_len": null,
+      "doc": "Monitor injection, for testing: send frames the driver refuses as invalid, one bit per relaxed rule; 1 = frames of 1 to 9 bytes, 2 = VHT rates on 2.4 GHz, 4 = undefined VHT MCS and width combinations (see above)"
     },
     {
       "name": "rtw_ips_mode",

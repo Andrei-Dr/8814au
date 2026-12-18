@@ -407,10 +407,21 @@ int rtw_wifi_spec = 0;
  * Injection by a sender that the CPU limits: keep a frame that follows the
  * one before it within this many microseconds for at most that long, so
  * that the next ones share its USB transfer. 0: never keep a frame. Read by
- * rtw_monitor_xmit_entry() for every frame, not copied at probe: a write to
- * the parameter in sysfs applies to the next frame.
+ * rtw_monitor_xmit_one() for every frame as it is placed, not copied at
+ * probe: a write to the parameter in sysfs applies to the frames placed
+ * after it, among them frames handed over before it that waited for a
+ * buffer (mon_pend) and leave the queue after it.
  */
 unsigned int rtw_inject_hold_us;
+/*
+ * Injection for testing: frames the injection entry refuses as invalid are
+ * sent, one bit for each rule that is relaxed (rtw_inject_raw.h). 0: every
+ * rule holds. Read by rtw_monitor_xmit_one() once for every frame, as it
+ * is placed: a frame that waited for a buffer (mon_pend) is judged by the
+ * value at the time it leaves the queue. No bit lifts the refusal of a
+ * frame while the radio is on a channel the channel plan in force lacks.
+ */
+unsigned int rtw_inject_raw;
 
 #ifdef CONFIG_SPECIAL_RF_PATH /* configure Nss/xTxR IC to 1ss/1T1R */
 int rtw_rf_path = RF_1T1R;
@@ -648,6 +659,8 @@ module_param(rtw_low_power, int, 0644);
 module_param(rtw_wifi_spec, int, 0644);
 module_param(rtw_inject_hold_us, uint, 0644);
 MODULE_PARM_DESC(rtw_inject_hold_us, "Monitor injection: keep a frame up to this many microseconds so that the frames behind it share its USB transfer (0 = off, default; max 5000)");
+module_param(rtw_inject_raw, uint, 0644);
+MODULE_PARM_DESC(rtw_inject_raw, "Monitor injection, for testing: send frames the driver refuses as invalid, one bit per relaxed rule (0 = none, default; bit 0 = frames of 1 to 9 bytes, bit 1 = VHT rates on 2.4 GHz, bit 2 = VHT MCS, width and stream combinations the standard leaves undefined)");
 
 module_param(rtw_full_ch_in_p2p_handshake, int, 0644);
 module_param(rtw_antdiv_cfg, int, 0644);

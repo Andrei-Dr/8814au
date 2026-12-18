@@ -1,0 +1,7 @@
+txpwr_lmt_test
+consts.h
+extract.h
+tables.h
+*.tmp
+mutant.*/
+*.dSYM

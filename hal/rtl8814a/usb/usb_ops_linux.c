@@ -252,12 +252,48 @@ void rtl8814au_xmit_tasklet(unsigned long priv)
 	int ret = _FALSE;
 	_adapter *padapter = (_adapter *)priv;
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	_irqL irqL;
+	s32 pending;
 
 #ifdef CONFIG_USB_TX_AGGREGATION
 	rtl8814au_mgnt_agg_flush(padapter);
 #endif
 	/* then the injected frames that waited for a management buffer: behind the ones that collected */
 	rtw_mon_pend_drain(padapter);
+
+	/*
+	 * The rest is for data frames. A run that was started for injected
+	 * frames alone (a management buffer came back: rtw_free_xmitbuf_ext())
+	 * finds none on an interface that only injects, and the loop below
+	 * would take a data xmit buffer, find no frame and give the buffer
+	 * back, once per run. The loop takes its frames from the four queues
+	 * this test reads and nowhere else (rtw_dequeue_xframe()).
+	 *
+	 * A frame that is queued behind this test is where a frame queued
+	 * just behind the loop's last pass has always been. It is sent by the
+	 * run its queuing starts: pre_xmitframe() starts one for a frame it
+	 * holds for the tasklet or queues behind a run in progress, and tests
+	 * the count of free buffers for one it queues for want of a buffer.
+	 * Or by the run that is owed to what it was queued behind: frames of
+	 * its station that already wait, a pending channel switch, a station
+	 * that is linking.
+	 *
+	 * Those runs are started without a look at the queues
+	 * (rtw_mi_linking_done_xmit()), after the change of state that ends the
+	 * wait, and pre_xmitframe() reads that state and queues its frame under
+	 * the xmit lock. So the queues are tested here under that lock: a frame
+	 * queued in a critical section ahead of this test is seen, and a sender
+	 * whose critical section comes after it reads the state the run was
+	 * started for and does not queue behind it. Read without the lock, the
+	 * test could run ahead of a frame queued by a sender that had read the
+	 * old state, and the frame stayed in its queue until something else
+	 * started the tasklet.
+	 */
+	_enter_critical_bh(&pxmitpriv->lock, &irqL);
+	pending = rtw_txframes_pending(padapter);
+	_exit_critical_bh(&pxmitpriv->lock, &irqL);
+	if (!pending)
+		return;
 
 	/*
 	 * A data frame got its PN at the transmit entry; it gets its sequence

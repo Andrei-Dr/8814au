@@ -8,6 +8,6 @@
 #ifndef __RTW_API_ID_H__
 #define __RTW_API_ID_H__
 
-#define RTW_API_ID "1.1+cd90d8da454f"
+#define RTW_API_ID "1.2+6b0d501644bb"
 
 #endif /* __RTW_API_ID_H__ */

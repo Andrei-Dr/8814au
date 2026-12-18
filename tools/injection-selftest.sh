@@ -11,6 +11,8 @@
 #   sudo ./tools/injection-selftest.sh --iface wlanX [--channel N] [--width 20|40|80] [--malformed yes|no] [--vif yes|no]
 #   --malformed no skips the malformed-frame phase: drivers without the radiotap length checks spin in the
 #   transmit path on it (long enough to trip a hardware watchdog).
+#   The malformed-frame phase needs the module parameter rtw_inject_raw at 0 (its default): the test
+#   stops before sending anything when it is set.
 #   --vif yes repeats both phases through a monitor vif (iw ... interface add ... type monitor) and checks
 #   that interface's own counters.
 #   (40 sets HT40+; 80 needs a 5 GHz channel inside a standard 80 MHz block)
@@ -65,6 +67,16 @@ fi
 
 if [ -z "$IFACE" ]; then
 	echo "Missing --iface" >&2
+	exit 1
+fi
+
+# The malformed-frame phase expects the driver to refuse every frame of it. With the module
+# parameter rtw_inject_raw set the driver sends some of them on purpose (frames shorter than
+# 10 bytes, VHT rates it otherwise refuses), and the counts below do not hold.
+RAW_PARAM=/sys/module/8814au/parameters/rtw_inject_raw
+if [ "$MALFORMED" = yes ] && [ -r "$RAW_PARAM" ] && [ "$(cat "$RAW_PARAM")" != 0 ]; then
+	echo "rtw_inject_raw is $(cat "$RAW_PARAM"): the malformed-frame phase holds only at 0." >&2
+	echo "Write 0 to $RAW_PARAM, or pass --malformed no." >&2
 	exit 1
 fi
 

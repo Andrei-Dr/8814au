@@ -213,6 +213,9 @@ RTW_STAT(tx_drop_key_stale, counter, interface, frames, policy, ATOMIC_READ(&tx-
 RTW_STAT(tx_key_drain_timeout, counter, interface, events, host, ATOMIC_READ(&tx->tx_key_drain_timeout))	/* hand-overs, clears and table wipes that went on with frames of the old key still on their way */
 RTW_STAT(tx_drop_port, counter, interface, frames, policy, ATOMIC_READ(&tx->tx_drop_port))	/* data frames, not EAPOL, refused to a station whose 802.1X port is closed (no key yet, or its key was removed) */
 
+/* the bus side of transmit */
+RTW_STAT(tx_drop_frag, counter, interface, frames, host, ATOMIC_READ(&tx->tx_frag_drop))	/* frames dropped for coming in more than one fragment, which the transfer path does not send (rtw_dump_xframe()) */
+
 /* the beamformee state */
 RTW_STAT(bf_su_bfee, gauge, device, stations, policy, rtw_phydm_su_bfee_peers(self))	/* beamformer peers that have an entry (we are their beamformee) */
 RTW_STAT(bf_ndpa_rx, counter, interface, frames, air, self->mlmeextpriv.ndpa_rx_cnt)	/* sounding announcements linked stations addressed to us */

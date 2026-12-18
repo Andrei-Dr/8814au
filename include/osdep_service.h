@@ -626,8 +626,11 @@ __inline static void rtw_dump_stack(void)
 
 #ifdef PLATFORM_LINUX
 #define rtw_warn_on(condition) WARN_ON(condition)
+/* for a test that runs once per frame: one backtrace, not one per frame */
+#define rtw_warn_on_once(condition) WARN_ON_ONCE(condition)
 #else
 #define rtw_warn_on(condition) do {} while (0)
+#define rtw_warn_on_once(condition) do {} while (0)
 #endif
 
 __inline static int rtw_bug_check(void *parg1, void *parg2, void *parg3, void *parg4)
@@ -786,6 +789,7 @@ extern int ATOMIC_SUB_RETURN(ATOMIC_T *v, int i);
 extern int ATOMIC_INC_RETURN(ATOMIC_T *v);
 extern int ATOMIC_DEC_RETURN(ATOMIC_T *v);
 extern bool ATOMIC_INC_UNLESS(ATOMIC_T *v, int u);
+extern int ATOMIC_CMPXCHG(ATOMIC_T *v, int old, int new_val);
 
 /* File operation APIs, just for linux now */
 extern int rtw_is_dir_readable(const char *path);

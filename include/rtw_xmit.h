@@ -16,6 +16,8 @@
 #define _RTW_XMIT_H_
 
 #include <rtw_mgnt_agg.h>
+#include <rtw_inject_raw.h>
+#include <rtw_seq.h>
 
 /*
  * A frame injected by a sender that the CPU limits can be kept for a moment
@@ -27,10 +29,12 @@
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0))
 #include <linux/hrtimer.h>
 #define RTW_MON_AGG_HOLD
-/* microseconds; the injection entry reads it for every frame, so a write applies at once */
+/* microseconds; read for every injected frame as it is placed (rtw_monitor_xmit_one()) */
 extern unsigned int rtw_inject_hold_us;
 #endif
 #endif
+/* RTW_INJECT_RAW_* bits; read once for every injected frame as it is placed (rtw_monitor_xmit_one()) */
+extern unsigned int rtw_inject_raw;
 /* the longest hold the module parameter can ask for, in microseconds */
 #define RTW_INJECT_HOLD_US_MAX	5000
 
@@ -814,7 +818,12 @@ struct sta_xmit_priv {
 	 * Written under tx_key_lock; read without it where a frame is serialized.
 	 */
 	u8	tx_key_gen;
-	u16 txseq_tid[16];
+	/*
+	 * The last sequence number drawn for each TID, in the low 12 bits.
+	 * Drawn with rtw_seq_next() only: the senders share no lock where they
+	 * draw (rtw_seq.h).
+	 */
+	ATOMIC_T txseq_tid[16];
 
 	/* uint	sta_tx_bytes; */
 	/* u64	sta_tx_pkts; */
@@ -906,6 +915,7 @@ struct	xmit_priv	{
 	ATOMIC_T tx_drop_key_stale;	/* frames marked for the MAC whose key had left the security CAM */
 	ATOMIC_T tx_key_drain_timeout;	/* hand-overs that went on with frames of the old key still on their way */
 	ATOMIC_T tx_drop_port;		/* data frames, not EAPOL, to a station whose 802.1X port is closed */
+	ATOMIC_T tx_frag_drop;		/* frames rtw_dump_xframe() dropped for coming in more than one fragment */
 	u64	last_tx_pkts;
 
 	struct hw_xmit *hwxmits;

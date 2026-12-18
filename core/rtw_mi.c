@@ -382,10 +382,14 @@ void dump_dvobj_mi_status(void *sel, const char *fun_name, _adapter *adapter)
  * other interfaces queued. The event is not left to do it alone because it
  * is a command that may fail to be queued.
  *
- * The tasklet is started without the xmit lock, since the state changes in
- * any context and under the locks of its callers; it takes that lock to
- * dequeue, as pre_xmitframe() does to read the state and queue, so it sees
- * every frame that was queued for this.
+ * The tasklet is started without the xmit lock and without a look at the
+ * queues, since the state changes in any context and under the locks of its
+ * callers: beacon updates hold bcn_update_lock here, and the xmit lock is
+ * held where a beacon's TIM is updated, so taking it here (as
+ * rtw_os_xmit_schedule() does) would order the two locks both ways. The
+ * tasklet takes that lock for its first test of the queues and to dequeue,
+ * as pre_xmitframe() does to read the state and queue, so it sees every
+ * frame that was queued for this.
  */
 static void rtw_mi_linking_done_xmit(struct dvobj_priv *dvobj)
 {

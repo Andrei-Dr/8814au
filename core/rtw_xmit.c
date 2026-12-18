@@ -134,6 +134,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	pxmitpriv->mon_agg_inflight = 0;
 	ATOMIC_SET(&pxmitpriv->mon_ext_inflight, 0);
 	ATOMIC_SET(&pxmitpriv->mon_agg_over, 0);
+	ATOMIC_SET(&pxmitpriv->tx_frag_drop, 0);
 #ifdef PLATFORM_LINUX
 	skb_queue_head_init(&pxmitpriv->mon_pend);
 #endif
@@ -2243,9 +2244,11 @@ s32 rtw_make_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattrib)
 
 
 			if (psta) {
-				psta->sta_xmitpriv.txseq_tid[pattrib->priority]++;
-				psta->sta_xmitpriv.txseq_tid[pattrib->priority] &= 0xFFF;
-				pattrib->seqnum = psta->sta_xmitpriv.txseq_tid[pattrib->priority];
+				unsigned int draw;
+
+				/* one atomic draw: senders of this station and TID get here without a common lock (rtw_seq.h) */
+				draw = rtw_seq_draw(&psta->sta_xmitpriv.txseq_tid[pattrib->priority]);
+				pattrib->seqnum = rtw_seq_of(draw);
 
 				SetSeqNum(hdr, pattrib->seqnum);
 
@@ -2257,27 +2260,14 @@ s32 rtw_make_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattrib)
 						pattrib->ampdu_en = _TRUE;
 				}
 #endif
-				/* re-check if enable ampdu by BA_starting_seqctrl */
-				if (pattrib->ampdu_en == _TRUE) {
-					u16 tx_seq;
-
-					tx_seq = psta->BA_starting_seqctrl[pattrib->priority & 0x0f];
-
-					/* check BA_starting_seqctrl */
-					if (SN_LESS(pattrib->seqnum, tx_seq)) {
-						/* RTW_INFO("tx ampdu seqnum(%d) < tx_seq(%d)\n", pattrib->seqnum, tx_seq); */
-						pattrib->ampdu_en = _FALSE;/* AGG BK */
-					} else if (SN_EQUAL(pattrib->seqnum, tx_seq)) {
-						psta->BA_starting_seqctrl[pattrib->priority & 0x0f] = (tx_seq + 1) & 0xfff;
-
-						pattrib->ampdu_en = _TRUE;/* AGG EN */
-					} else {
-						/* RTW_INFO("tx ampdu over run\n"); */
-						psta->BA_starting_seqctrl[pattrib->priority & 0x0f] = (pattrib->seqnum + 1) & 0xfff;
-						pattrib->ampdu_en = _TRUE;/* AGG EN */
-					}
-
-				}
+				/*
+				 * a frame drawn before the block-ack session's start leaves
+				 * outside an aggregate; decided from this frame's own draw,
+				 * the start moved forward only (rtw_seq.h)
+				 */
+				if (pattrib->ampdu_en == _TRUE
+				    && !rtw_ba_start_admit(&psta->BA_starting_seqctrl[pattrib->priority & 0x0f], draw))
+					pattrib->ampdu_en = _FALSE;
 #endif /* CONFIG_80211N_HT */
 			}
 		}
@@ -2503,9 +2493,7 @@ s32 rtw_make_tdls_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattr
 	if (tdls_seq == 1) {
 		ptdls_sta = rtw_get_stainfo(pstapriv, pattrib->dst);
 		if (ptdls_sta) {
-			ptdls_sta->sta_xmitpriv.txseq_tid[pattrib->priority]++;
-			ptdls_sta->sta_xmitpriv.txseq_tid[pattrib->priority] &= 0xFFF;
-			pattrib->seqnum = ptdls_sta->sta_xmitpriv.txseq_tid[pattrib->priority];
+			pattrib->seqnum = rtw_seq_next(&ptdls_sta->sta_xmitpriv.txseq_tid[pattrib->priority]);
 			SetSeqNum(hdr, pattrib->seqnum);
 
 			if (pattrib->encrypt) {
@@ -2520,9 +2508,7 @@ s32 rtw_make_tdls_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattr
 			goto exit;
 		}
 	} else if (psta) {
-		psta->sta_xmitpriv.txseq_tid[pattrib->priority]++;
-		psta->sta_xmitpriv.txseq_tid[pattrib->priority] &= 0xFFF;
-		pattrib->seqnum = psta->sta_xmitpriv.txseq_tid[pattrib->priority];
+		pattrib->seqnum = rtw_seq_next(&psta->sta_xmitpriv.txseq_tid[pattrib->priority]);
 		SetSeqNum(hdr, pattrib->seqnum);
 	}
 
@@ -5007,11 +4993,6 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 }
 
  #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
-/*
- * Shortest frame worth sending: frame control, duration and the receiver
- * address (an ACK or a CTS without its FCS).
- */
-#define RTW_INJECT_MIN_FRAME_LEN	10
 /* frame control through sequence control */
 #define RTW_INJECT_SEQ_END		24
 /* the FCS a sender may leave on the frame (radiotap FLAGS F_FCS) */
@@ -5142,10 +5123,13 @@ static bool rtw_inject_legacy_rate(u8 rate)
 /*
  * Check the requested rate against the band, the tuned width and the TX
  * chains. A request the 8814 cannot send exactly is refused: sending it at
- * another rate would misreport what went on air.
+ * another rate would misreport what went on air. raw is the module
+ * parameter as the entry read it for the frame (rtw_inject_raw.h): each of
+ * its bits for rates lifts one refusal of a rate the standard does not
+ * define and the descriptor can still name.
  */
 static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_req *req,
-				   struct rtw_inject_rate *r)
+				   struct rtw_inject_rate *r, unsigned int raw)
 {
 	HAL_DATA_TYPE *hal = GET_HAL_DATA(padapter);
 	bool band_5g = hal->current_band_type == BAND_ON_5G;
@@ -5189,7 +5173,11 @@ static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_r
 	case RTW_INJECT_RATE_VHT:
 		mcs = req->vht_mcs_nss >> 4;
 		r->nss = req->vht_mcs_nss & 0x0f;
-		if (!band_5g || !r->nss || r->nss > 4 || mcs > 9)
+		/* no VHT on 2.4 GHz, unless the parameter asks for it */
+		if (!band_5g && !(raw & RTW_INJECT_RAW_VHT_2G))
+			return -EINVAL;
+		/* what the rate code and the rate identifier tables are indexed by: never relaxed */
+		if (!r->nss || r->nss > 4 || mcs > 9)
 			return -EINVAL;
 		r->rate = MGN_VHT1SS_MCS0 + (r->nss - 1) * 10 + mcs;
 		if (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_BANDWIDTH) {
@@ -5207,9 +5195,14 @@ static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_r
 				return -EINVAL;
 			}
 		}
-		/* VHT leaves MCS 9 undefined at 20 MHz for 1, 2 and 4 streams, MCS 6 at 80 MHz for 3 */
-		if ((mcs == 9 && r->bw == CHANNEL_WIDTH_20 && r->nss != 3) ||
-		    (mcs == 6 && r->bw == CHANNEL_WIDTH_80 && r->nss == 3))
+		/*
+		 * VHT leaves MCS 9 undefined at 20 MHz for 1, 2 and 4 streams,
+		 * MCS 6 at 80 MHz for 3: refused, unless the parameter asks for
+		 * them
+		 */
+		if (!(raw & RTW_INJECT_RAW_VHT_MCS) &&
+		    ((mcs == 9 && r->bw == CHANNEL_WIDTH_20 && r->nss != 3) ||
+		     (mcs == 6 && r->bw == CHANNEL_WIDTH_80 && r->nss == 3)))
 			return -EINVAL;
 		r->sgi = (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GI) &&
 			 (req->vht_flags & IEEE80211_RADIOTAP_VHT_FLAG_SGI);
@@ -5428,6 +5421,12 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	unsigned char	*pframe;
 	unsigned int len, rtap_len = 0;
+	/*
+	 * The module parameter, read once for the frame, as it is placed: a
+	 * frame that waited for a buffer (mon_pend) is judged by the value at
+	 * the time it leaves the queue, not at the time it was handed over.
+	 */
+	unsigned int raw = READ_ONCE(rtw_inject_raw);
 	struct rtw_inject_req req = { 0 };
 	struct rtw_inject_rate rate = { 0 };
 	bool inflight;
@@ -5444,7 +5443,10 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 	if (unlikely(!padapter->bup || !rtw_is_hw_init_completed(padapter)))
 		goto fail;
 
-	/* nothing is sent on a channel the plan in force lacks; receive stays up (drv_types.h, oper_ch_in_set) */
+	/*
+	 * nothing is sent on a channel the plan in force lacks; receive stays up (drv_types.h, oper_ch_in_set).
+	 * No bit of the raw-injection parameter lifts this (rtw_inject_raw.h): raw is used below it only.
+	 */
 	if (unlikely(!READ_ONCE(adapter_to_rfctl(padapter)->oper_ch_in_set)))
 		goto fail;
 
@@ -5466,7 +5468,7 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 		goto fail;
 	if (unlikely(rtw_inject_parse_radiotap(skb->data, rtap_len, &req)))
 		goto fail;
-	if (unlikely(rtw_inject_resolve_rate(padapter, &req, &rate)))
+	if (unlikely(rtw_inject_resolve_rate(padapter, &req, &rate, raw)))
 		goto fail;
 #endif /* CONFIG_CUSTOMER_ALIBABA_GENERAL */
 	len = skb->len - rtap_len;
@@ -5481,20 +5483,25 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 	/*
 	 * The frame is copied after the TX descriptor into a management xmit
 	 * buffer, where one frame has XMIT_EXTBUF_ALLOC_SZ bytes. Anything
-	 * shorter than an ACK is not a valid 802.11 frame.
+	 * shorter than an ACK is not a valid 802.11 frame: refused, unless the
+	 * module parameter asks for such frames (rtw_inject_raw.h). A shorter
+	 * frame is safe to place: nothing below reads the skb beyond len, and
+	 * the header fields the frame does not carry are read from buffer
+	 * room that is cleared first, on both ways it is placed.
 	 */
-	if (unlikely(len < RTW_INJECT_MIN_FRAME_LEN || len > XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET))
+	if (unlikely(!rtw_inject_len_ok(len, XMIT_EXTBUF_ALLOC_SZ - TXDESC_OFFSET, raw)))
 		goto fail;
 
 #ifdef RTW_MON_AGG_HOLD
 	/*
 	 * Should this frame, if it would go out alone, be kept for company
 	 * (rtw_mgnt_agg_hold())? The module parameter is read here, for every
-	 * frame, so a write to it applies at once. Only where frames share
-	 * transfers at all, and only with high-resolution timers: one that
-	 * fires on the tick would end the hold up to a tick late. The primary
-	 * interface and a monitor vif may get here at the same time: the
-	 * arrival time is a hint, a lost update of it costs one decision.
+	 * frame as it is placed, so a write to it applies to the frames placed
+	 * after it, a frame that waited on mon_pend included. Only where
+	 * frames share transfers at all, and only with high-resolution timers:
+	 * one that fires on the tick would end the hold up to a tick late. The
+	 * primary interface and a monitor vif may get here at the same time:
+	 * the arrival time is a hint, a lost update of it costs one decision.
 	 */
 	hold_ns = READ_ONCE(rtw_inject_hold_us);
 	if (hold_ns && pxmitpriv->mon_agg_inflight) {
@@ -6223,7 +6230,8 @@ inline bool xmitframe_hiq_filter(struct xmit_frame *xmitframe)
 	else if (registry->hiq_filter == RTW_HIQ_FILTER_DENY_ALL)
 		allow = _FALSE;
 	else
-		rtw_warn_on(1);
+		/* a value the module parameter rtw_hiq_filter does not define: denied, and said once, not per frame */
+		rtw_warn_on_once(1);
 
 	return allow;
 }

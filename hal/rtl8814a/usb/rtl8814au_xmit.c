@@ -440,6 +440,32 @@ s32 rtl8814au_xmit_buf_handler(PADAPTER padapter)
 
 
 /*
+ * A frame rtw_dump_xframe() drops for coming in more than one fragment. The
+ * test runs for every frame, in softirq context, so the log gets the first
+ * such frame of each adapter as a backtrace and every later one as a line,
+ * as many as the rate limit of this site lets through. Each line has the
+ * fragment count and the adapter's total (xmit_priv.tx_frag_drop): a later
+ * frame of another cause, or of another adapter, still shows.
+ */
+static void rtw_dump_xframe_frag_drop(_adapter *padapter, unsigned int nr_frags)
+{
+	int n = ATOMIC_INC_RETURN(&padapter->xmitpriv.tx_frag_drop);
+#ifdef PLATFORM_LINUX
+	static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 10);
+
+	if (WARN(n == 1, DRIVER_PREFIX FUNC_ADPT_FMT " drop a frame of %u fragments\n",
+		 FUNC_ADPT_ARG(padapter), nr_frags))
+		return;
+	if (__ratelimit(&rs))
+		pr_warn(DRIVER_PREFIX FUNC_ADPT_FMT " drop a frame of %u fragments, %d on this interface\n",
+			FUNC_ADPT_ARG(padapter), nr_frags, n);
+#else
+	(void)n;
+	(void)nr_frags;
+#endif
+}
+
+/*
  * For a data frame sent alone or a management frame: one MPDU, one transfer.
  *
  * An xmit buffer has one URB in use (usb_write_port() takes pxmit_urb[0]) and
@@ -464,7 +490,8 @@ static s32 rtw_dump_xframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 
 	if (pattrib->nr_frags != 1) {
-		rtw_warn_on(1);
+		/* counted per adapter and logged so that a later one still shows; each counts in tx_drop too */
+		rtw_dump_xframe_frag_drop(padapter, pattrib->nr_frags);
 		rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
 		rtw_free_xmitframe(pxmitpriv, pxmitframe);
 		pxmitpriv->tx_drop++;
