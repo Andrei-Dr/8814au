@@ -1409,14 +1409,13 @@ exit:
 	return count;
 }
 
-#if defined(CONFIG_DFS) && defined(CONFIG_IPS)
+#ifdef CONFIG_DFS
 /*
- * Run the drop of what the chip holds for ended links on demand
- * (rtw_csa_tx_drop_run()), the way the channel switch that has no channel to
- * go to runs it: echo 1 to this file, root only, powers the chip down and up
- * again for this adapter's device. It skips a chip already powered down or in
- * a power transition, as the switch does; unlike the switch it does not ask
- * whether another interface still uses the chip, it is a debug trigger.
+ * Run the tail of a channel switch that has no channel to go to, on demand
+ * (rtw_csa_tx_drop_trigger()): the links end, what the chip holds for them
+ * ends with them, the MAC IDs wake -- the shipped sequence, so a write
+ * proves it with the frames of live links in the chip. Root only. The links
+ * do not survive the write, as they do not survive the switch.
  */
 static ssize_t proc_set_csa_tx_drop(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data)
 {
@@ -1435,12 +1434,12 @@ static ssize_t proc_set_csa_tx_drop(struct file *file, const char __user *buffer
 
 	if (rtw_proc_write_str(tmp, buffer, count)) {
 		if (sscanf(tmp, "%d", &v) == 1 && v == 1)
-			rtw_csa_tx_drop_run(padapter);
+			rtw_csa_tx_drop_trigger(padapter);
 	}
 
 	return count;
 }
-#endif /* CONFIG_DFS && CONFIG_IPS */
+#endif /* CONFIG_DFS */
 
 #if CONFIG_RTW_MACADDR_ACL
 static int proc_get_macaddr_acl(struct seq_file *m, void *v)
@@ -4409,7 +4408,7 @@ const struct rtw_proc_hdl adapter_proc_hdls[] = {
 	RTW_PROC_HDL_SSEQ("lck", proc_get_lck_info, proc_set_lck),
 #endif
 
-#if defined(CONFIG_DFS) && defined(CONFIG_IPS)
+#ifdef CONFIG_DFS
 	RTW_PROC_HDL_SSEQ("csa_tx_drop", NULL, proc_set_csa_tx_drop),
 #endif
 

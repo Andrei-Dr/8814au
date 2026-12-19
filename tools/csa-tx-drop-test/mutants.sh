@@ -75,10 +75,32 @@ mutant switched-iface-counts \
 mutant no-already-down-check \
 	's/pwrpriv->bips_processing \|\| pwrpriv->rf_pwrstate == rf_off/pwrpriv->bips_processing/'
 
-# the instruction _ips_enter() works on is not given, and the chip is not
-# powered down at all
-mutant no-power-down-request \
-	's/\tpwrpriv->change_rfpwrstate = rf_off;/\t;/'
+# the chip is never powered down: what it holds is never cleared, the wake
+# finds it all there
+mutant no-power-down \
+	's/\trtw_ips_pwr_down\(pri\);/\t;/'
+
+# the up that failed leaves TX enabled for a device whose chip stayed down:
+# a later path can transmit from a powered-down adapter
+mutant failed-up-leaves-tx-on \
+	's/\t\tRTW_DISABLE_FUNC\(pri, DF_TX_BIT\);//'
+
+# the up that failed leaves the interface marked open on a closed adapter
+mutant failed-up-forgets-net-closed \
+	's/\t\tpri->net_closed = _TRUE;//'
+
+# the pair runs outside the lock the power save transitions take
+mutant cycle-without-the-power-lock \
+	's/\t_enter_pwrlock\(&pwrpriv->lock\);(\n\n\tif \(pwrpriv->bips_processing)/\t;$1/'
+
+# the debug trigger skips the shipped tail's first step: the links are not
+# ended, so the write does not prove what the switch does with them
+mutant trigger-skips-the-disconnect \
+	's/\trtw_dfs_end_links\(pri, ifbmp_s\);//'
+
+# the debug trigger ends the links and cycles without ever waking the MAC IDs
+mutant trigger-never-wakes \
+	's/\trtw_hal_macid_wakeup_all_used\(pri\);//'
 
 # the decision to skip for another interface is not taken: the cycle runs
 # with a monitor or a second BSS on the chip
@@ -87,7 +109,7 @@ mutant stay-ignores-the-predicate \
 
 # the cycle runs without saying that it ran
 mutant no-duration-log \
-	's/\tRTW_INFO\("%s dropped what the chip held[^\n]*\n\t\t __func__, rtw_get_passing_time_ms\(start\)\);//'
+	's/\t\tRTW_INFO\("%s dropped what the chip held[^\n]*\n\s+__func__, rtw_get_passing_time_ms\(start\)\);/\t\t;/'
 
 echo "mutants: $total run, $fail survived or stale"
 [ "$fail" -eq 0 ] || exit 1

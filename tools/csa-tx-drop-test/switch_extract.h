@@ -54,11 +54,12 @@ static _adapter *rtw_csa_tx_drop_other(struct dvobj_priv *dvobj, u8 switched_ifb
 
 	return NULL;
 }
-void rtw_csa_tx_drop_run(_adapter *adapter)
+static void rtw_csa_tx_drop_run(_adapter *adapter)
 {
 	_adapter *pri = GET_PRIMARY_ADAPTER(adapter);
 	struct pwrctrl_priv *pwrpriv = adapter_to_pwrctl(pri);
 	systime start = rtw_get_current_time();
+	int up;
 
 	_enter_pwrlock(&pwrpriv->lock);
 
@@ -68,15 +69,20 @@ void rtw_csa_tx_drop_run(_adapter *adapter)
 		return;
 	}
 
-	pwrpriv->change_rfpwrstate = rf_off;
-	_ips_enter(pri);
-	if (_ips_leave(pri) != _SUCCESS)
-		RTW_ERR("%s the chip did not come back: it stays powered down until the next power state check leaves power save\n", __func__);
+	rtw_ips_pwr_down(pri);
+	up = rtw_ips_pwr_up(pri);
+	if (up != _SUCCESS) {
+		pri->net_closed = _TRUE;
+		RTW_DISABLE_FUNC(pri, DF_TX_BIT);
+	}
 
 	_exit_pwrlock(&pwrpriv->lock);
 
-	RTW_INFO("%s dropped what the chip held for the ended links: power cycled in %d ms\n",
-		 __func__, rtw_get_passing_time_ms(start));
+	if (up == _SUCCESS)
+		RTW_INFO("%s dropped what the chip held for the ended links: power cycled in %d ms\n",
+			 __func__, rtw_get_passing_time_ms(start));
+	else
+		RTW_ERR("%s the chip did not come back: it stays powered down, TX off, until the interface goes down and up\n", __func__);
 }
 static void rtw_csa_tx_drop_stay(_adapter *pri, u8 switched_ifbmp)
 {
@@ -89,6 +95,35 @@ static void rtw_csa_tx_drop_stay(_adapter *pri, u8 switched_ifbmp)
 	}
 
 	rtw_csa_tx_drop_run(pri);
+}
+static void rtw_dfs_end_links(_adapter *pri, u8 switched_ifbmp)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(pri);
+	int i;
+
+	if (!switched_ifbmp)
+		return;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		_adapter *iface = dvobj->padapters[i];
+
+		if (!iface || !(switched_ifbmp & BIT(iface->iface_id)))
+			continue;
+		rtw_disassoc_cmd(iface, 0, RTW_CMDF_DIRECTLY);
+		rtw_indicate_disconnect(iface, 0, _FALSE);
+		rtw_free_assoc_resources(iface, _TRUE);
+		rtw_free_network_queue(iface, _TRUE);
+	}
+}
+void rtw_csa_tx_drop_trigger(_adapter *adapter)
+{
+	_adapter *pri = GET_PRIMARY_ADAPTER(adapter);
+	u8 ifbmp_s = rtw_mi_get_ld_sta_ifbmp(pri);
+
+	rtw_dfs_end_links(pri, ifbmp_s);
+	rtw_csa_tx_drop_stay(pri, ifbmp_s);
+	rtw_hal_macid_wakeup_all_used(pri);
+	rtw_mi_os_xmit_schedule(pri);
 }
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 {
@@ -166,20 +201,7 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 
 	/* make asoc STA ifaces disconnect */
 	/* TODO: true op ch switching */
-	if (ifbmp_s) {
-		_adapter *iface;
-		int i;
-	
-		for (i = 0; i < dvobj->iface_nums; i++) {
-			iface = dvobj->padapters[i];
-			if (!iface || !(ifbmp_s & BIT(iface->iface_id)))
-				continue;
-			rtw_disassoc_cmd(iface, 0, RTW_CMDF_DIRECTLY);
-			rtw_indicate_disconnect(iface, 0, _FALSE);
-			rtw_free_assoc_resources(iface, _TRUE);
-			rtw_free_network_queue(iface, _TRUE);
-		}
-	}
+	rtw_dfs_end_links(pri_adapter, ifbmp_s);
 
 	rfctl->csa_ch = 0;
 
@@ -189,9 +211,9 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 	 * the MAC IDs wake. End it with the links, after the disconnect loop
 	 * and before the wake, so nothing wakes a MAC ID between the two. The
 	 * choice is read once, here, where it is made (rtw_csa_tx_drop):
-	 * 0 = those frames leave as they always did. Without CONFIG_IPS the
-	 * tail is there and does nothing: without power save there is no path
-	 * that empties the chip without sending.
+	 * 0 = those frames leave as they always did. The tail is in every
+	 * build: the power down/up pair it runs does not need power save to
+	 * be configured, only to not be mid-transition when it runs.
 	 */
 	if (req_ch == 0 && READ_ONCE(rtw_csa_tx_drop))
 		rtw_csa_tx_drop_stay(pri_adapter, ifbmp_s);

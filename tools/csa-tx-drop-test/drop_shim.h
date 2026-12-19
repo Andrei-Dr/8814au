@@ -8,18 +8,20 @@
  * of core/rtw_cmd.c whole (see the Makefile), not copied, and the choice of
  * a channel out of core/rtw_mlme_ext.c.
  *
- * Configuration as the default build has it: CONFIG_DFS, CONFIG_IPS,
- * CONFIG_AP_MODE and CONFIG_IOCTL_CFG80211 (the Makefile sets it), no
- * CONFIG_DFS_MASTER (no channel waits, no radar detection of our own).
+ * Configuration as the default build has it (CONFIG_POWER_SAVING=n, so no
+ * CONFIG_IPS either): CONFIG_DFS, CONFIG_AP_MODE and CONFIG_IOCTL_CFG80211,
+ * no CONFIG_DFS_MASTER (no channel waits, no radar detection of our own).
+ * The same code is what a CONFIG_POWER_SAVING=y build compiles: the model
+ * does not depend on power save, only the two fields the run reads before
+ * it start (bips_processing, rf_pwrstate) are power save's.
  *
- * The power save cycle is modeled on what _ips_enter() and _ips_leave()
- * (core/rtw_pwrctrl.c) actually key on: _ips_enter() powers the chip down
- * only when change_rfpwrstate says rf_off -- the instruction the caller sets
- * -- and it does that whatever the current state is; _ips_leave() comes up
- * only from rf_off and not while a transition is in flight, and it is the
- * leave's rtw_reset_drv_sw() that enables TX again before the re-init that
- * can fail (os_dep/linux/os_intfs.c). The events the model books
- * (urb_cancel, ips_enter, ips_leave) are what the test orders.
+ * The cycle is modeled on the pair the run calls (rtw_ips_pwr_down(),
+ * rtw_ips_pwr_up(), os_dep/linux/os_intfs.c): the down clears the chip and
+ * cancels the bulk-out transfers, which keeps TX off for the device until
+ * the up's rtw_reset_drv_sw() enables it again, and the up's rtw_hal_init()
+ * can fail. The events the model books (pwr_down, urb_cancel, pwr_up,
+ * chip_up, up_fail) and the states it carries (tx_enabled, net_closed,
+ * hw_init) are what the test orders and proves.
  */
 #ifndef DROP_SHIM_H
 #define DROP_SHIM_H
@@ -32,7 +34,6 @@
 #include "rtw_chplan_rules.h"
 
 #define CONFIG_DFS 1
-#define CONFIG_IPS 1
 #define CONFIG_AP_MODE 1
 #define CONFIG_IOCTL_CFG80211 1
 
@@ -131,7 +132,11 @@ struct _adapter {
 	struct mlmepriv mlmepriv;
 	struct dvobj_priv *dvobj;
 	bool mon_vif_running;	/* the cfg80211 monitor vif of this interface, up */
+	bool net_closed;	/* the interface is closed: the down marks it, the up clears it */
 };
+
+#define DF_TX_BIT BIT0
+#define RTW_DISABLE_FUNC(a, bit) (tx_enabled = 0)
 
 #define REGSTY_BW_2G(regsty) CHANNEL_WIDTH_20
 #define REGSTY_BW_5G(regsty) CHANNEL_WIDTH_20
@@ -411,15 +416,15 @@ static void set_channel_bwmode(_adapter *a, u8 ch, u8 off, u8 bw)
 	a->dvobj->oper_ch = ch;
 }
 
-/* ---- the power save cycle: the model, and its proofs ---- */
+/* ---- the power down/up pair: the model, and its proofs ---- */
 
 /* what the model saw that a correct caller never causes */
-static int enter_without_request;	/* _ips_enter without change_rfpwrstate == rf_off: no power down */
-static int enter_on_down;	/* _ips_enter while the chip was already powered down */
+static int down_on_down;	/* the down on a chip already down: only a caller that never checked could do it */
 static int cycle_outside_lock;	/* the pair outside the lock the power paths take */
-static int tx_enabled;		/* DF_TX_BIT: off with the canceled URBs, back on the leave's rtw_reset_drv_sw */
+static int tx_enabled;		/* DF_TX_BIT of the device: off with the canceled URBs, back on the up's rtw_reset_drv_sw */
+static int hw_init;		/* the MAC: cleared by the down's rtw_hal_deinit, set again by the up's rtw_hal_init */
 static int pwr_depth;
-static int fail_next_leave;	/* the leave's re-init fails once */
+static int fail_next_up;	/* the up's rtw_hal_init fails once */
 static int tick;
 
 static systime rtw_get_current_time(void) { return (systime)tick; }
@@ -437,41 +442,38 @@ static void _exit_pwrlock(int *l)
 	pwr_depth--;
 }
 
-static void _ips_enter(_adapter *a)
+/* rtw_ips_pwr_down(): HW_VAR_FIFO_CLEARN_UP, usb_intf_stop() with the
+ * rtw_write_port_cancel() that keeps TX off for the device, rtw_hal_deinit
+ */
+static void rtw_ips_pwr_down(_adapter *a)
 {
-	struct pwrctrl_priv *pwrpriv = adapter_to_pwrctl(a);
-
-	ev("ips_enter");
+	ev("pwr_down");
 	if (pwr_depth != 1)
 		cycle_outside_lock++;
-	if (pwrpriv->rf_pwrstate == rf_off)
-		enter_on_down++;
-	if (pwrpriv->change_rfpwrstate != rf_off) {/* what _ips_enter() really keys on: no power down */
-		enter_without_request++;
-		return;
-	}
-	pwrpriv->rf_pwrstate = rf_off;
-	ev("urb_cancel");	/* rtw_write_port_cancel(): the bulk-out URBs, and TX off until the leave */
+	if (!hw_init)
+		down_on_down++;
+	hw_init = 0;
 	tx_enabled = 0;
+	ev("urb_cancel");
+	a->net_closed = true;
 }
 
-static int _ips_leave(_adapter *a)
+/* rtw_ips_pwr_up(): rtw_reset_drv_sw() (TX enable) and ips_netdrv_open():
+ * the interface marked open again, then the rtw_hal_init() that can fail
+ */
+static int rtw_ips_pwr_up(_adapter *a)
 {
-	struct pwrctrl_priv *pwrpriv = adapter_to_pwrctl(a);
-
-	ev("ips_leave");
+	ev("pwr_up");
 	if (pwr_depth != 1)
 		cycle_outside_lock++;
-	if (pwrpriv->rf_pwrstate != rf_off || pwrpriv->bips_processing)
-		return _SUCCESS;	/* nothing to do, as in the real _ips_leave() */
-	pwrpriv->change_rfpwrstate = rf_on;
 	tx_enabled = 1;	/* rtw_reset_drv_sw() enables TX before the re-init */
-	if (fail_next_leave) {
-		fail_next_leave = 0;
-		ev("leave_fail");
-		return _FAIL;	/* the re-init failed: rf_pwrstate stays rf_off, as in rtw_ips_pwr_up() */
+	a->net_closed = false;	/* ips_netdrv_open() marks the interface open first */
+	if (fail_next_up) {
+		fail_next_up = 0;
+		ev("up_fail");	/* rtw_hal_init failed: the MAC stays uninitialized */
+		return _FAIL;
 	}
-	pwrpriv->rf_pwrstate = rf_on;
+	hw_init = 1;
 	ev("chip_up");
 	return _SUCCESS;
 }
@@ -489,7 +491,7 @@ static void env_reset(const RT_CHANNEL_INFO *set, int n, u8 wireless_mode, u8 cs
 	memcpy(env_dvobj.rfctl.channel_set, set, n * sizeof(*set));
 	env_dvobj.regsty.wireless_mode = wireless_mode;
 	env_dvobj.rfctl.csa_ch = csa_ch;
-	env_dvobj.iface_nums = 0;
+	env_dvobj.iface_nums = 0;	/* env_iface() brings them up, the loop below wires them */
 	env_dvobj.oper_ch = 44;
 	env_dvobj.pwr.rf_pwrstate = rf_on;
 	env_dvobj.pwr.change_rfpwrstate = rf_on;
@@ -497,12 +499,15 @@ static void env_reset(const RT_CHANNEL_INFO *set, int n, u8 wireless_mode, u8 cs
 		memset(&env_ifaces[i], 0, sizeof(env_ifaces[i]));
 		env_ifaces[i].iface_id = i;
 		env_ifaces[i].dvobj = &env_dvobj;
+		env_dvobj.padapters[i] = &env_ifaces[i];
 	}
+	env_dvobj.iface_nums = 1;	/* the primary is always there */
 	nev = nlog = 0;
 	param_reads = 0;
-	enter_without_request = enter_on_down = cycle_outside_lock = 0;
+	down_on_down = cycle_outside_lock = 0;
 	tx_enabled = 1;
-	fail_next_leave = 0;
+	hw_init = 1;
+	fail_next_up = 0;
 	pwr_depth = 0;
 	tick = 0;
 	test_dvobj = &env_dvobj;

@@ -4536,7 +4536,18 @@ unsigned int rtw_os_mon_ifaces_up(_adapter *adapter)
 	return up;
 }
 
-#ifdef CONFIG_IPS
+/*
+ * The power down/up pair of this interface: the down half ends the chip
+ * without transmitting (the queues of the chip are cleared, the bulk-out
+ * transfers are canceled and released, the MAC is de-initialized), the up
+ * half brings it back (driver TX enable, the MAC, the interface). They are
+ * the whole of what the power save cycle does; the power save bookkeeping
+ * around them (_ips_enter(), _ips_leave(), core/rtw_pwrctrl.c) stays with
+ * power save. These four compile whatever CONFIG_POWER_SAVING says: the
+ * channel switch that has no channel to go to runs the pair directly
+ * (rtw_csa_tx_drop_run(), core/rtw_cmd.c) to end what the chip holds for
+ * the links it ended.
+ */
 int  ips_netdrv_open(_adapter *padapter)
 {
 	int status = _SUCCESS;
@@ -4622,7 +4633,7 @@ void rtw_ips_pwr_down(_adapter *padapter)
 	rtw_ips_dev_unload(padapter);
 	RTW_INFO("<=== rtw_ips_pwr_down..................... in %dms\n", rtw_get_passing_time_ms(start_time));
 }
-#endif
+
 void rtw_ips_dev_unload(_adapter *padapter)
 {
 #if defined(CONFIG_SWLPS_IN_IPS) || defined(CONFIG_FWLPS_IN_IPS)

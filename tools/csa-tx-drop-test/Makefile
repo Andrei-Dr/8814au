@@ -4,8 +4,9 @@
 # does with the frames the chip still holds for the links it ended. The tail
 # of the switch, the drop it runs and the choice of a channel are cut out of
 # core/rtw_cmd.c and core/rtw_mlme_ext.c whole (see the extract rules below),
-# not copied; the power save cycle they call is modeled on what
-# _ips_enter()/_ips_leave() key on (drop_shim.h).
+# not copied; the power down/up pair they call is modeled on what
+# rtw_ips_pwr_down()/rtw_ips_pwr_up() do (drop_shim.h), which is why the
+# whole thing is in the default build: CONFIG_POWER_SAVING=n.
 #
 #   make check          the cases of the tail: the order of the cycle against
 #                       the disconnect and the wake, the parameter, every
@@ -34,12 +35,13 @@ check: $(OUT)
 $(OUT): drop_test.c drop_shim.h $(EXTRACTS) $(INC)/rtw_chplan_rules.h
 	$(CC) $(CFLAGS) $(DROP_WARN) -o $@ drop_test.c
 
-# the tail of the switch, its drop, its predicate, its decision and the
-# fallback of the choice, in the order of the file
+# the tail of the switch, its drop, its predicate, its shared disconnect,
+# its trigger, its decision and the fallback of the choice, in the order of
+# the file
 switch_extract.h: $(CORE)/rtw_cmd.c
-	awk '/^(static _adapter \*rtw_csa_tx_drop_other|void rtw_csa_tx_drop_run|static void rtw_csa_tx_drop_stay|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
-	@test "$$(grep -cE '^(static _adapter \*rtw_csa_tx_drop_other|void rtw_csa_tx_drop_run|static void rtw_csa_tx_drop_stay|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(' $@)" = 5 || \
-		{ echo "$@: not all five functions found in $<"; rm -f $@; exit 1; }
+	awk '/^(static _adapter \*rtw_csa_tx_drop_other|static void rtw_csa_tx_drop_run|static void rtw_csa_tx_drop_stay|static void rtw_dfs_end_links|void rtw_csa_tx_drop_trigger|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@test "$$(grep -cE '^(static _adapter \*rtw_csa_tx_drop_other|static void rtw_csa_tx_drop_run|static void rtw_csa_tx_drop_stay|static void rtw_dfs_end_links|void rtw_csa_tx_drop_trigger|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(' $@)" = 7 || \
+		{ echo "$@: not all seven functions found in $<"; rm -f $@; exit 1; }
 
 # the choice of a channel and the rule of the set, in the order of the file
 choose_extract.h: $(CORE)/rtw_mlme_ext.c
