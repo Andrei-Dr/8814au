@@ -1104,6 +1104,10 @@ extern u8 rtw_ps_cmd(_adapter *padapter);
 
 #ifdef CONFIG_DFS
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj);
+#if defined(CONFIG_IPS)
+extern int rtw_csa_tx_drop;
+void rtw_csa_tx_drop_run(_adapter *adapter);
+#endif
 #endif
 
 #ifdef CONFIG_AP_MODE

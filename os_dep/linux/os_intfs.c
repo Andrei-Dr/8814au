@@ -470,6 +470,10 @@ static const struct kernel_param_ops rtw_regd_user_hint_ops = {
 module_param_cb(rtw_regd_user_hint, &rtw_regd_user_hint_ops, &rtw_regd_user_hint, 0644);
 MODULE_PARM_DESC(rtw_regd_user_hint, "1 (default): a user regulatory hint (iw reg set, a supplicant's country=) selects the adapter's channel plan, and 00 brings back the one it was loaded with; 0: hints leave the plan alone");
 
+int rtw_csa_tx_drop = 1;
+module_param(rtw_csa_tx_drop, int, 0644);
+MODULE_PARM_DESC(rtw_csa_tx_drop, "1 (default): when a channel switch finds no channel of the plan in force to go to, what the chip still holds for the ended links is dropped before the MAC IDs wake, by one power cycle; 0: those frames leave on the channel the chip stayed on (the vendor behavior)");
+
 static uint rtw_excl_chs[MAX_CHANNEL_NUM] = CONFIG_RTW_EXCL_CHS;
 static int rtw_excl_chs_num = 0;
 module_param_array(rtw_excl_chs, uint, &rtw_excl_chs_num, 0644);

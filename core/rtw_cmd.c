@@ -4550,6 +4550,114 @@ static u8 rtw_dfs_ch_switch_fallback_ch(struct dvobj_priv *dvobj)
 	return 0;
 }
 
+#if defined(CONFIG_IPS)
+/*
+ * The first interface of @dvobj the switch does not end that still has use of
+ * the chip: a link (a station, an ad hoc BSS), a BSS of ours (an AP, a mesh),
+ * a link being made, a scan on its way, a monitor in either of its two forms
+ * (the interface in monitor mode, and the monitor vif added through cfg80211,
+ * which sets no fwstate on the adapter it sends through), or one of ours while
+ * WPS runs. @switched_ifbmp holds the stations the switch ends with their
+ * frames, so they are not a reason to skip. An interface that is up and idle
+ * is none of these: the power cycle is what an idle chip goes through by
+ * itself (rtw_pwr_unassociated_idle()).
+ */
+static _adapter *rtw_csa_tx_drop_other(struct dvobj_priv *dvobj, u8 switched_ifbmp)
+{
+	int i;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		_adapter *iface = dvobj->padapters[i];
+
+		if (!iface)
+			continue;
+
+		/*
+		 * The monitor vif sets no fwstate on the adapter it sends through,
+		 * and it is another interface than the station it hangs off: it
+		 * holds here even on an interface the switch ends, so a monitor is
+		 * never held off injection by the cycle.
+		 */
+#ifdef CONFIG_IOCTL_CFG80211
+		if (rtw_cfg80211_mon_vif_running(iface))
+			return iface;
+#endif
+
+		if (switched_ifbmp & BIT(iface->iface_id))
+			continue;
+
+		if (CHK_MLME_STATE(iface, WIFI_ASOC_STATE | WIFI_UNDER_LINKING |
+				   WIFI_UNDER_WPS | WIFI_SITE_MONITOR | WIFI_MONITOR_STATE |
+				   WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE |
+				   WIFI_AP_STATE | WIFI_MESH_STATE))
+			return iface;
+	}
+
+	return NULL;
+}
+
+/*
+ * End what the chip holds for links the switch ended, without sending it.
+ *
+ * A switch that found no channel of the plan in force left the chip on the
+ * channel of the links it just freed. A frame already in a USB transfer or in
+ * the chip for those links is not recalled by the disconnect: the MAC does not
+ * age it out (the station TX lifetime is off by default), so it leaves on that
+ * channel the moment the MAC IDs wake, where the AP that announced the switch
+ * no longer is, and on a channel that may be a radar channel in its waiting
+ * time or one we may not transmit on first. A pause would only delay them:
+ * every later release of a pause sends them wherever the chip is then.
+ *
+ * The only thing this HAL does that empties every queue of the chip, the
+ * management and high queues included, without transmitting is the power save
+ * cycle: its leave cancels the bulk-out URBs still on their way in
+ * (rtw_write_port_cancel(), with TX kept off until the leave's
+ * rtw_reset_drv_sw() enables it again), takes every reserved TX page away from
+ * the queues (HW_VAR_FIFO_CLEARN_UP) and ends the chip (rtw_hal_deinit); its
+ * enter brings it back the way an idle adapter's does, TX enable and all.
+ * Nothing of a disconnected link is lost that was not lost by the disconnect
+ * itself: the plan in force, the radar waits and the MAC live in the driver,
+ * not in the chip, and the link's keys went with it (rtw_free_assoc_resources()).
+ *
+ * Runs on the primary adapter of @adapter, under the lock the power save
+ * paths take, held across the pair as the silent reset holds it
+ * (sreset_reset()): no other power transition starts midway, and the leave's
+ * re-init taking the channel lock inside it is the same order every normal
+ * IPS leave has (ips_leave() -> rtw_ips_pwr_up() -> rtw_hal_init() ->
+ * init_hw_mlme_ext()), so no lock order is added here. change_rfpwrstate is
+ * set to rf_off first for the same reason sreset sets it: it is what
+ * _ips_enter() takes as its instruction to power down. An adapter already
+ * powered down holds nothing, and one whose transition is in flight is left
+ * to it. A leave that fails leaves the chip powered down with the flag that
+ * makes the next power state check try to leave again, as a normal failing
+ * leave does; it says so.
+ */
+void rtw_csa_tx_drop_run(_adapter *adapter)
+{
+	_adapter *pri = GET_PRIMARY_ADAPTER(adapter);
+	struct pwrctrl_priv *pwrpriv = adapter_to_pwrctl(pri);
+	systime start = rtw_get_current_time();
+
+	_enter_pwrlock(&pwrpriv->lock);
+
+	if (pwrpriv->bips_processing || pwrpriv->rf_pwrstate == rf_off) {
+		_exit_pwrlock(&pwrpriv->lock);
+		RTW_INFO("%s chip already powered down or in a power transition: nothing held for it to send\n", __func__);
+		return;
+	}
+
+	pwrpriv->change_rfpwrstate = rf_off;
+	_ips_enter(pri);
+	if (_ips_leave(pri) != _SUCCESS)
+		RTW_ERR("%s the chip did not come back: it stays powered down until the next power state check leaves power save\n", __func__);
+
+	_exit_pwrlock(&pwrpriv->lock);
+
+	RTW_INFO("%s dropped what the chip held for the ended links: power cycled in %d ms\n",
+		 __func__, rtw_get_passing_time_ms(start));
+}
+#endif /* CONFIG_IPS */
+
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 {
 	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
@@ -4642,6 +4750,26 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 	}
 
 	rfctl->csa_ch = 0;
+
+#if defined(CONFIG_IPS)
+	/*
+	 * The chip stayed on the ended links' channel (the fallback had none):
+	 * what it still holds for them would leave on that channel the moment
+	 * the MAC IDs wake. End it with the links, after the disconnect loop
+	 * and before the wake, so nothing wakes a MAC ID between the two. The
+	 * choice is read once, here, where it is made (rtw_csa_tx_drop):
+	 * 0 = those frames leave as they always did.
+	 */
+	if (req_ch == 0 && READ_ONCE(rtw_csa_tx_drop)) {
+		_adapter *other = rtw_csa_tx_drop_other(dvobj, ifbmp_s);
+
+		if (other)
+			RTW_INFO("%s iface %u still uses the chip: what it holds for the ended links leaves on ch%u\n",
+				 __func__, other->iface_id, rtw_get_oper_ch(pri_adapter));
+		else
+			rtw_csa_tx_drop_run(pri_adapter);
+	}
+#endif
 
 	rtw_hal_macid_wakeup_all_used(pri_adapter);
 	rtw_mi_os_xmit_schedule(pri_adapter);
