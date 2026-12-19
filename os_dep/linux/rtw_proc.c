@@ -1409,6 +1409,39 @@ exit:
 	return count;
 }
 
+#if defined(CONFIG_DFS) && defined(CONFIG_IPS)
+/*
+ * Run the drop of what the chip holds for ended links on demand
+ * (rtw_csa_tx_drop_run()), the way the channel switch that has no channel to
+ * go to runs it: echo 1 to this file, root only, powers the chip down and up
+ * again for this adapter's device. It skips a chip already powered down or in
+ * a power transition, as the switch does; unlike the switch it does not ask
+ * whether another interface still uses the chip, it is a debug trigger.
+ */
+static ssize_t proc_set_csa_tx_drop(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data)
+{
+	struct net_device *dev = data;
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
+	char tmp[16];
+	int v;
+
+	if (count < 1)
+		return -EFAULT;
+
+	if (count >= sizeof(tmp)) {
+		rtw_warn_on(1);
+		return -EFAULT;
+	}
+
+	if (rtw_proc_write_str(tmp, buffer, count)) {
+		if (sscanf(tmp, "%d", &v) == 1 && v == 1)
+			rtw_csa_tx_drop_run(padapter);
+	}
+
+	return count;
+}
+#endif /* CONFIG_DFS && CONFIG_IPS */
+
 #if CONFIG_RTW_MACADDR_ACL
 static int proc_get_macaddr_acl(struct seq_file *m, void *v)
 {
@@ -4374,6 +4407,10 @@ const struct rtw_proc_hdl adapter_proc_hdls[] = {
 #ifdef CONFIG_DBG_RF_CAL
 	RTW_PROC_HDL_SSEQ("iqk", proc_get_iqk_info, proc_set_iqk),
 	RTW_PROC_HDL_SSEQ("lck", proc_get_lck_info, proc_set_lck),
+#endif
+
+#if defined(CONFIG_DFS) && defined(CONFIG_IPS)
+	RTW_PROC_HDL_SSEQ("csa_tx_drop", NULL, proc_set_csa_tx_drop),
 #endif
 
 #ifdef CONFIG_PCI_HCI
