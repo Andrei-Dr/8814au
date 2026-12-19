@@ -830,3 +830,19 @@ perl s/(\tu32 len = wrqu->length;\n)/$1\tstruct iw_point stk[len + 1];\n/
 mutant regression 353 (private-ioctls.rules)
 file os_dep/linux/ioctl_mp.c
 perl s/(\tu32 len = wrqu->length;\n)/$1\tunsigned char *stk[len];\n/
+
+mutant regression 354 (csa-drop.rules): the wake copied ahead of the drop
+file core/rtw_cmd.c
+perl s/(\t\/\*\n\t \* The chip stayed on the ended)/\trtw_hal_macid_wakeup_all_used(pri_adapter);\n\n$1/
+
+mutant regression 355 (csa-drop.rules): the wake is gone, nothing wakes after the drop
+file core/rtw_cmd.c
+perl s/\n\trtw_hal_macid_wakeup_all_used\(pri_adapter\);//
+
+mutant regression 356 (csa-drop.rules): the monitor vif is asked after the interface's own switching, not before
+file core/rtw_cmd.c
+perl s/(\n#ifdef CONFIG_IOCTL_CFG80211\n\t\tif \(rtw_cfg80211_mon_vif_running\(iface\)\)\n\t\t\treturn iface;\n#endif\n\n)(\t\tif \(switched_ifbmp & BIT\(iface->iface_id\)\)\n\t\t\tcontinue;\n)/$2$1/
+
+mutant regression 357 (csa-drop.rules): the cycle asks the choice a second time
+file core/rtw_cmd.c
+perl s/(\n\trtw_csa_tx_drop_run\(pri\);)/\n\tif (READ_ONCE(rtw_csa_tx_drop))\n\t\trtw_csa_tx_drop_run(pri);/

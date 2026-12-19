@@ -1,0 +1,42 @@
+# The drop at the tail of a channel switch that has no channel of the plan in
+# force to go to: the switch ends the links and then runs the power save
+# cycle, so the frames the chip holds for those links end with them instead
+# of leaving on the channel they were left. tools/csa-tx-drop-test runs the
+# tail and its rules on the host; these rules hold the source shape that
+# decision has to keep: the tail sits between the disconnect and the wake,
+# the choice of whether to run it is read once and only there, both forms of
+# monitor mode are reasons to skip it, and the cycle asks _ips_enter() for
+# the power down and runs under the power lock.
+
+rule the switch runs the drop on the decision, once, and before the MAC IDs wake
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
+guard if \(req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)\) => rtw_csa_tx_drop_stay\(pri_adapter, ifbmp_s\); before rtw_hal_macid_wakeup_all_used\(pri_adapter\);
+count 1 ^rtw_csa_tx_drop_stay\(pri_adapter, ifbmp_s\);$
+count 1 ^rtw_hal_macid_wakeup_all_used\(pri_adapter\);$
+
+rule the decision reads rtw_csa_tx_drop once, in the switch alone, and nothing it calls reads it again
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
+count 1 READ_ONCE\(rtw_csa_tx_drop\)
+in core/rtw_cmd.c rtw_csa_tx_drop_stay
+never READ_ONCE\(rtw_csa_tx_drop\)
+in core/rtw_cmd.c rtw_csa_tx_drop_other
+never READ_ONCE\(rtw_csa_tx_drop\)
+in core/rtw_cmd.c rtw_csa_tx_drop_run
+never READ_ONCE\(rtw_csa_tx_drop\)
+
+rule who still uses the chip: the monitor vif opened through cfg80211 is asked of every interface before its own switching is, and the states the chip is busy with hold every one of them
+in core/rtw_cmd.c rtw_csa_tx_drop_other
+guard if \(rtw_cfg80211_mon_vif_running\(iface\)\) => return iface;
+then if \(rtw_cfg80211_mon_vif_running\(iface\)\) => if \(switched_ifbmp & BIT\(iface->iface_id\)\)
+need CHK_MLME_STATE\(iface, WIFI_ASOC_STATE \| WIFI_UNDER_LINKING \| WIFI_UNDER_WPS \| WIFI_SITE_MONITOR \| WIFI_MONITOR_STATE \| WIFI_ADHOC_STATE \| WIFI_ADHOC_MASTER_STATE \| WIFI_AP_STATE \| WIFI_MESH_STATE\)
+
+rule the switch's tail runs the cycle when no interface holds the chip, and says which one does when it skips
+in core/rtw_cmd.c rtw_csa_tx_drop_stay
+guard if \(other\) \{ => RTW_INFO\("%s iface %u still uses the chip[^\n]*\); => return;
+call rtw_csa_tx_drop_run\(pri\);
+
+rule the cycle asks _ips_enter() for the power down it works on, and the pair runs under the power lock
+in core/rtw_cmd.c rtw_csa_tx_drop_run
+order _enter_pwrlock\(&pwrpriv\->lock\); => pwrpriv->change_rfpwrstate = rf_off; => _ips_enter\(pri\);
+order _ips_enter\(pri\); => if \(_ips_leave\(pri\) != _SUCCESS\) => _exit_pwrlock\(&pwrpriv\->lock\);
+count 2 ^_exit_pwrlock\(&pwrpriv\->lock\);$
