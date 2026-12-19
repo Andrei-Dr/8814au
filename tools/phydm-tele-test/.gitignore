@@ -1,0 +1,5 @@
+# built by make check
+phydm_tele_test
+tele_extract.h
+mutant.*
+*.dSYM
