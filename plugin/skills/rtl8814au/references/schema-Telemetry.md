@@ -11,14 +11,30 @@ Parent skill: rtl8814au
 {
   "additionalProperties": false,
   "properties": {
+    "age": {
+      "additionalProperties": false,
+      "description": "how long ago the tick that filled these values ran: the stamp is CLOCK_BOOTTIME and /proc/uptime counts in the same clock; null when the stamp or the clock is unavailable",
+      "properties": {
+        "ms": {"minimum": 0, "type": "integer"},
+        "stale": {"description": "more than three nominal periods ago: the tick stopped and these are the values it left behind; null when this module reports no nominal period", "type": ["boolean", "null"]}
+      },
+      "required": [
+        "ms",
+        "stale"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "derived": {
       "additionalProperties": false,
       "description": "what the SDK computes from raw and period_ms with no other input; each part null when its rows are missing (an older module) rather than guessed",
       "properties": {
         "cca_per_s": {"additionalProperties": false, "description": "carrier-detection counts of the last tick period per second", "properties": {"cck": {"type": ["number", "null"]}, "ofdm": {"type": ["number", "null"]}}, "required": ["cck", "ofdm"], "type": ["object", "null"]},
-        "cfo": {"additionalProperties": false, "description": "each path's tracked offset averaged over its reports, in kHz: tail times 2.5 kHz over the report count, the driver's own arithmetic; a path with no report is null", "properties": {"khz": {"description": "one entry per RF path, path A first", "items": {"type": ["number", "null"]}, "type": "array"}}, "required": ["khz"], "type": ["object", "null"]},
+        "cfo": {"additionalProperties": false, "description": "the offset phydm itself averaged over its reports, in signed kHz (the sign names the side of the carrier), with the crystal cap that average produced and whether it took hold", "properties": {"adjusted": {"type": ["boolean", "null"]}, "crystal_cap": {"type": ["integer", "null"]}, "khz": {"type": ["number", "null"]}}, "required": ["khz", "crystal_cap", "adjusted"], "type": ["object", "null"]},
         "clm": {"additionalProperties": false, "description": "channel load: the percentage of the report's period the channel was busy, and the same time two other ways", "properties": {"busy_ms": {"type": ["number", "null"]}, "busy_pct": {"type": ["number", "null"]}, "period_ms": {"type": ["number", "null"]}}, "required": ["busy_pct", "busy_ms", "period_ms"], "type": ["object", "null"]},
-        "crc": {"additionalProperties": false, "description": "per PHY type (all: every PHY type together), the CRC32 verdicts of the last tick period", "properties": {"all": {"$ref": "#/components/schemas/CrcShare"}, "cck": {"$ref": "#/components/schemas/CrcShare"}, "ht": {"$ref": "#/components/schemas/CrcShare"}, "ht_agg": {"$ref": "#/components/schemas/CrcShare"}, "ofdm": {"$ref": "#/components/schemas/CrcShare"}, "vht": {"$ref": "#/components/schemas/CrcShare"}}, "required": ["cck", "ofdm", "ht", "ht_agg", "vht", "all"], "type": ["object", "null"]},
+        "crc": {"additionalProperties": false, "description": "per PHY type (all: every PHY type together), the CRC32 verdicts of the last tick period", "properties": {"all": {"$ref": "#/components/schemas/CrcShare"}, "cck": {"$ref": "#/components/schemas/CrcShare"}, "ht": {"$ref": "#/components/schemas/CrcShare"}, "ofdm": {"$ref": "#/components/schemas/CrcShare"}, "vht": {"$ref": "#/components/schemas/CrcShare"}}, "required": ["cck", "ofdm", "ht", "vht", "all"], "type": ["object", "null"]},
         "edcca_on": {"description": "the baseband's own energy-detect threshold flag as a verdict", "type": ["boolean", "null"]},
         "fa_per_s": {"additionalProperties": false, "description": "false-alarm counts of the last tick period per second", "properties": {"cck": {"type": ["number", "null"]}, "ofdm": {"type": ["number", "null"]}}, "required": ["cck", "ofdm"], "type": ["object", "null"]},
         "nhm": {"additionalProperties": false, "description": "the noise histogram: the share above the floor, each bin on a percent scale (255 is 100 %), the period, and the receive gain it was measured at", "properties": {"bins_pct": {"items": {"type": ["number", "null"]}, "type": ["array", "null"]}, "igi": {"type": ["integer", "null"]}, "noise_pct": {"type": ["number", "null"]}, "period_ms": {"type": ["number", "null"]}}, "required": ["noise_pct", "bins_pct", "period_ms", "igi"], "type": ["object", "null"]}
@@ -41,20 +57,22 @@ Parent skill: rtl8814au
       "additionalProperties": false,
       "description": "the state these values were computed in",
       "properties": {
-        "adaptivity_en": {"description": "the rtw_adaptivity_en parameter as /sys shows it; null when unreadable", "type": ["integer", "null"]},
+        "adaptivity_en_requested": {"description": "the rtw_adaptivity_en module parameter as /sys shows it: what adaptivity was asked for (2 lets the driver decide), one value for every adapter, not the mode resolved to; null when unreadable", "type": ["integer", "null"]},
+        "associated": {"description": "whether cfg80211 says the interface carries a link (its operstate is up); null when unreadable", "type": ["boolean", "null"]},
         "freq_mhz": {"description": "the channel in force when cfg80211 reports one", "type": ["integer", "null"]},
         "iftype": {"type": "string"},
-        "phydm_hold": {"description": "the rtw_phydm_hold parameter as /sys shows it; null when unreadable", "type": ["integer", "null"]},
+        "phydm_hold_requested": {"description": "the rtw_phydm_hold module parameter as /sys shows it, one value for every adapter; null when unreadable", "type": ["integer", "null"]},
         "up": {"type": ["boolean", "null"]},
         "width": {"description": "as iface.info names it; null with no channel in force", "type": ["string", "null"], "x-live": "the channel width iface.info reports"}
       },
       "required": [
         "iftype",
         "up",
+        "associated",
         "freq_mhz",
         "width",
-        "adaptivity_en",
-        "phydm_hold"
+        "adaptivity_en_requested",
+        "phydm_hold_requested"
       ],
       "type": "object"
     },
@@ -64,11 +82,11 @@ Parent skill: rtl8814au
     },
     "period_ms": {
       "additionalProperties": false,
-      "description": "the window the per-second rates divide by: the tick's period, measured between two consecutive ticks when previous names one, else the nominal the tick is built for",
+      "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick, the measured span between the two ticks instead",
       "properties": {
-        "nominal": {"minimum": 1, "type": "integer"},
-        "observed": {"type": ["integer", "null"]},
-        "used": {"minimum": 1, "type": "integer"}
+        "nominal": {"description": "the period the module says the tick runs on; null when it reports none", "minimum": 1, "type": ["integer", "null"]},
+        "observed": {"description": "ms between the two ticks when the reads name consecutive ticks, else null: the rates then divide by the nominal period and the envelope warns", "type": ["integer", "null"]},
+        "used": {"minimum": 1, "type": ["integer", "null"]}
       },
       "required": [
         "nominal",
@@ -81,7 +99,7 @@ Parent skill: rtl8814au
       "additionalProperties": {
         "type": "integer"
       },
-      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the module reports it, unit as its row documents it (nothing converted)",
+      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted)",
       "type": "object"
     },
     "read_from": {
@@ -94,7 +112,7 @@ Parent skill: rtl8814au
       "properties": {
         "comparable": {"type": "boolean"},
         "lowered": {"description": "raw rows whose value went down between the reads; the per-tick gauges are replaced, not summed, so a drop names a new period, not a wrap", "items": {"type": "string"}, "type": ["array", "null"]},
-        "ms_delta": {"description": "ms between the two ticks", "type": ["integer", "null"]},
+        "ms_delta": {"description": "ms between the two ticks' stamps (CLOCK_BOOTTIME)", "type": ["integer", "null"]},
         "reason": {"description": "why not comparable (an epoch change: the module reloaded or the interface was recreated)", "type": ["string", "null"]},
         "reset": {"description": "the tick went backwards: the analysis restarted (module reload or phydm re-init)", "type": ["boolean", "null"]},
         "tick_delta": {"description": "ticks between the two reads; negative means the record restarted", "type": ["integer", "null"]},
@@ -115,8 +133,8 @@ Parent skill: rtl8814au
         "null"
       ]
     },
-    "tick_ms": {
-      "description": "that tick's stamp in ms (phydm_tick_ms)",
+    "tick_ns": {
+      "description": "that tick's stamp, ns on CLOCK_BOOTTIME (phydm_tick_ns); null when the module answers no stamp",
       "type": [
         "integer",
         "null"
@@ -126,7 +144,7 @@ Parent skill: rtl8814au
       "additionalProperties": {
         "type": "string"
       },
-      "description": "a field group whose value means nothing in this state, keyed by group (cfo), the reason: carrier frequency offset is tracked only while a station interface is linked",
+      "description": "a field group whose value means nothing in this state, keyed by group (cfo), the reason: carrier frequency offset is tracked only while a station interface is associated",
       "type": "object"
     },
     "unsupported": {
@@ -141,7 +159,8 @@ Parent skill: rtl8814au
     "read_from",
     "labeled",
     "tick",
-    "tick_ms",
+    "tick_ns",
+    "age",
     "period_ms",
     "raw",
     "derived",

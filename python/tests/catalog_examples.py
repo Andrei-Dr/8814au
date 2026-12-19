@@ -166,23 +166,25 @@ def this_module(w):
 
 def tele(w):
     """W as the module of this tree answers while its phydm tick runs: the ethtool telemetry rows, with one
-    tick's computed values (a busy channel: some false alarms, a few bad CRCs, a tracked offset on two paths)."""
+    tick's computed values (a busy channel: some false alarms, a few bad CRCs, an offset the driver averaged
+    under -3 kHz, handed over as ethtool hands a signed row over: two's complement in a u64)."""
     from rtl8814au.op_counters import TELE_ORDER
     tick, vals = 41, {}
     for i, n in enumerate(TELE_ORDER):
         vals[n] = 100 * tick + i
     vals.update({'fa_cck': 800, 'fa_ofdm': 400, 'cca_cck': 200, 'cca_ofdm': 100,
                  'crc_ok_cck': 900, 'crc_err_cck': 100, 'crc_ok_ofdm': 950, 'crc_err_ofdm': 50,
-                 'crc_ok_ht': 90, 'crc_err_ht': 10, 'crc_ok_ht_agg': 45, 'crc_err_ht_agg': 5,
-                 'crc_ok_vht': 80, 'crc_err_vht': 20, 'crc_ok_all': 2065, 'crc_err_all': 185,
+                 'crc_ok_ht': 90, 'crc_err_ht': 10, 'crc_ok_vht': 80, 'crc_err_vht': 20,
+                 'crc_ok_all': 2065, 'crc_err_all': 185,
                  'edcca_on': 1, 'nhm_ratio': 7, 'nhm_period': 500, 'clm_ratio': 23,
-                 'clm_result': 2500, 'clm_period': 10000, 'phydm_tick': tick, 'phydm_tick_ms': 1000 * tick,
-                 'cfo_tail_a': -3000, 'cfo_tail_b': 1200, 'cfo_frames': 77,
-                 'cfo_cnt_a': 12, 'cfo_cnt_b': 8})
+                 'clm_result': 2500, 'clm_period': 10000, 'phydm_tick': tick,
+                 'phydm_tick_ns': 2000000000 * tick, 'phydm_period_ms': 2000,
+                 'cfo_khz': (1 << 64) - 3000, 'cfo_crystal_cap': 126, 'cfo_adjusted': 1})
     for k in range(12):
         vals['nhm_bin_%02d' % k] = 12 - k
     w['ethtool']['names'] += list(TELE_ORDER)
     w['ethtool']['values'] += [vals[n] for n in TELE_ORDER]
+    w['files']['/proc/uptime'] = '84.00 66.00\n'  # two seconds after that tick: fresh
     return w
 
 

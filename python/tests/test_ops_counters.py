@@ -128,7 +128,8 @@ def test_the_limitations_say_the_phy_crc32_counters_are_not_exposed():
 
 # ---- counters.telemetry ----
 # the tele rows in the module's answer: every manifest tele row, value = 100*tick + index, with the
-# values the derived checks below name.
+# values the derived checks below name. ethtool carries every row as a u64, so the signed cfo_khz row is
+# handed over as the negative two's complement the kernel actually reports.
 
 def tele_world(tick=41, **kw):
     from rtl8814au.op_counters import TELE_ORDER
@@ -136,20 +137,24 @@ def tele_world(tick=41, **kw):
     vals = {n: tick * 100 + i for i, n in enumerate(TELE_ORDER)}
     vals.update({'fa_cck': 800, 'fa_ofdm': 400, 'cca_cck': 200, 'cca_ofdm': 100,
                  'crc_ok_cck': 900, 'crc_err_cck': 100, 'crc_ok_ofdm': 950, 'crc_err_ofdm': 50,
-                 'crc_ok_ht': 90, 'crc_err_ht': 10, 'crc_ok_ht_agg': 45, 'crc_err_ht_agg': 5,
-                 'crc_ok_vht': 80, 'crc_err_vht': 20, 'crc_ok_all': 2065, 'crc_err_all': 185,
+                 'crc_ok_ht': 90, 'crc_err_ht': 10, 'crc_ok_vht': 80, 'crc_err_vht': 20,
+                 'crc_ok_all': 2065, 'crc_err_all': 185,
                  'edcca_on': 1, 'nhm_ratio': 7, 'nhm_igi': 94, 'nhm_period': 500,
                  'clm_ratio': 23, 'clm_result': 2500, 'clm_period': 10000,
-                 'phydm_tick': tick, 'phydm_tick_ms': tick * 2000,
-                 'cfo_tail_a': -3000, 'cfo_tail_b': 1200, 'cfo_tail_c': 0, 'cfo_tail_d': 0,
-                 'cfo_frames': 77, 'cfo_cnt_a': 12, 'cfo_cnt_b': 8, 'cfo_cnt_c': 0, 'cfo_cnt_d': 0})
+                 'phydm_tick': tick, 'phydm_tick_ns': tick * 2000000000, 'phydm_period_ms': 2000,
+                 'cfo_khz': (1 << 64) - 3000, 'cfo_crystal_cap': 126, 'cfo_adjusted': 1})
     for k in range(12):
         vals['nhm_bin_%02d' % k] = k * 10
     for k in range(11):
         vals['nhm_th_%02d' % k] = 60 + k
     w['ethtool']['names'] += list(TELE_ORDER)
     w['ethtool']['values'] += [vals[n] for n in TELE_ORDER]
+    w['files']['/proc/uptime'] = '%.2f 66.00\n' % (tick * 2 + 1.0)  # one second after that tick
     return w
+
+
+def set_row(w, name, value):
+    w['ethtool']['values'][w['ethtool']['names'].index(name)] = value
 
 
 def test_the_telemetry_names_are_the_manifests_tele_rows_in_its_order():
@@ -164,19 +169,31 @@ def test_telemetry_gathers_raw_and_derives_from_it():
     from rtl8814au.op_counters import TELE_ORDER
     assert r['read_from'] == 'wlan0' and r['labeled'] is True and r['unsupported'] == []
     assert list(r['raw']) == list(TELE_ORDER)  # manifest order, nothing else in it
-    assert r['tick'] == 41 and r['tick_ms'] == 82000
+    assert r['tick'] == 41 and r['tick_ns'] == 82000000000
+    assert r['raw']['cfo_khz'] == -3000  # the manifest says signed: the u64 decodes back to the negative
+    assert r['age'] == {'ms': 1000, 'stale': False}  # uptime minus the tick stamp, same CLOCK_BOOTTIME
     d = r['derived']
-    assert d['fa_per_s'] == {'cck': 400.0, 'ofdm': 200.0}      # per 2 s tick divided by the nominal period
+    assert d['fa_per_s'] == {'cck': 400.0, 'ofdm': 200.0}      # per 2 s tick divided by the period it reports
     assert d['cca_per_s'] == {'cck': 100.0, 'ofdm': 50.0}
     assert d['crc']['cck'] == {'total_ppdus': 1000, 'err_pct': 10.0}
     assert d['crc']['all'] == {'total_ppdus': 2250, 'err_pct': 8.22}
+    assert set(d['crc']) == {'cck', 'ofdm', 'ht', 'vht', 'all'}  # the ht_agg row is gone: nothing derived from it
     assert d['clm'] == {'busy_pct': 23, 'busy_ms': 10.0, 'period_ms': 40.0}  # 4 us units to ms
     assert d['nhm']['noise_pct'] == 7 and d['nhm']['igi'] == 94 and d['nhm']['period_ms'] == 2.0
     assert d['nhm']['bins_pct'][1] == 3.92 and d['nhm']['bins_pct'][0] == 0.0  # /255 on a percent scale
-    assert d['cfo']['khz'] == [-625.0, 375.0, None, None]      # tail * 2.5 kHz / reports; no reports: null
+    assert d['cfo'] == {'khz': -3000, 'crystal_cap': 126, 'adjusted': True}  # phydm's own average, signed
     assert d['edcca_on'] is True
     assert r['epoch'] == {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': fake.IFINDEX,
                           'srcversion': '0123456789ABCDEF0123456', 'rtw_api': M.rtw_api, 'usb_devnum': 3}
+
+
+def test_telemetry_age_says_when_the_tick_stopped():
+    w = tele_world()
+    w['files']['/proc/uptime'] = '99.00 80.00\n'  # 17 s after the last tick: more than three periods
+    r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
+    assert r['age'] == {'ms': 17000, 'stale': True}
+    del w['files']['/proc/uptime']  # no clock to compare against: age says nothing rather than guessing
+    assert valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))['age'] is None
 
 
 def test_telemetry_names_the_state_the_values_were_computed_in():
@@ -184,45 +201,65 @@ def test_telemetry_names_the_state_the_values_were_computed_in():
     w['files'][fake.SYS_MODULE + '/parameters/rtw_adaptivity_en'] = '0\n'
     w['files'][fake.SYS_MODULE + '/parameters/rtw_phydm_hold'] = '5\n'
     r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
-    assert r['in_force'] == {'iftype': 'monitor', 'up': True, 'freq_mhz': 2437, 'width': '20_noht',
-                             'adaptivity_en': 0, 'phydm_hold': 5}
+    assert r['in_force'] == {'iftype': 'monitor', 'up': True, 'associated': None,
+                             'freq_mhz': 2437, 'width': '20_noht',
+                             'adaptivity_en_requested': 0, 'phydm_hold_requested': 5}
     # CFO means nothing on an interface that cannot hold a link: the reason says so, raw still shows the numbers
-    assert 'station interface is linked' in r['unavailable']['cfo']
-    assert r['raw']['cfo_tail_a'] == -3000
+    assert 'station interface is associated' in r['unavailable']['cfo']
+    assert r['raw']['cfo_khz'] == -3000
 
 
-def test_telemetry_cfo_is_available_on_a_linked_station():
-    r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=tele_world(iftype='station')))
-    assert r['in_force']['iftype'] == 'station' and r['unavailable'] == {}
+def test_telemetry_cfo_is_available_on_an_associated_station():
+    w = tele_world(iftype='station')
+    w['files']['/sys/class/net/wlan0/operstate'] = 'up\n'
+    r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
+    assert r['in_force']['iftype'] == 'station' and r['in_force']['associated'] is True
+    assert r['unavailable'] == {}
     assert r['in_force']['freq_mhz'] is None and r['in_force']['width'] is None  # a station holds no channel
+
+
+def test_telemetry_cfo_is_unavailable_on_a_station_without_a_link():
+    w = tele_world(iftype='station')
+    w['files']['/sys/class/net/wlan0/operstate'] = 'down\n'
+    r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
+    assert r['in_force']['associated'] is False
+    assert 'not associated' in r['unavailable']['cfo']
+    assert r['derived']['cfo']['khz'] == -3000  # the number is still reported; unavailable says it means nothing
 
 
 def test_telemetry_previous_measures_the_period_and_says_what_changed():
     w = tele_world(tick=41)
     r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
     assert r['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000} and r['since'] is None
-    prev = {k: r[k] for k in ('tick', 'tick_ms', 'raw', 'epoch')}
-    # the tick advances 3 in 6100 ms; cfo_frames falls (the tracking restarted on phydm's own terms)
-    at = {n: w['ethtool']['names'].index(n) for n in ('phydm_tick', 'phydm_tick_ms', 'cfo_frames')}
-    w['ethtool']['values'][at['phydm_tick']] = 44
-    w['ethtool']['values'][at['phydm_tick_ms']] = 44 * 2000 + 100
-    w['ethtool']['values'][at['cfo_frames']] = 5
+    prev = {k: r[k] for k in ('tick', 'tick_ns', 'raw', 'epoch')}
+    # the very next tick, 2100 ms after the last one; cfo_crystal_cap falls (the tracking restarted)
+    set_row(w, 'phydm_tick', 42)
+    set_row(w, 'phydm_tick_ns', 84100000000)
+    set_row(w, 'cfo_crystal_cap', 5)
     r2 = valid(call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev}, w=w))
-    assert r2['period_ms'] == {'nominal': 2000, 'observed': 6100, 'used': 6100}
-    assert r2['derived']['fa_per_s'] == {'cck': 131.1, 'ofdm': 65.6}  # 800 over 6.1 s, not over 2
-    assert r2['since'] == {'comparable': True, 'reason': None, 'tick_delta': 3, 'ticks_between': 2,
-                           'ms_delta': 6100, 'reset': False, 'lowered': ['cfo_frames']}
+    assert r2['period_ms'] == {'nominal': 2000, 'observed': 2100, 'used': 2100}
+    assert r2['derived']['fa_per_s'] == {'cck': 381.0, 'ofdm': 190.5}  # 800 over 2.1 s, not over 2
+    assert r2['since'] == {'comparable': True, 'reason': None, 'tick_delta': 1, 'ticks_between': 0,
+                           'ms_delta': 2100, 'reset': False, 'lowered': ['cfo_crystal_cap']}
+    # a gap of ticks: the gauges hold one tick's counts, so the span between the reads measures no period (H3)
+    set_row(w, 'phydm_tick', 44)
+    set_row(w, 'phydm_tick_ns', 88000000000)
+    env = call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev}, w=w)
+    r3 = valid(env)
+    assert r3['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000}
+    assert r3['since']['tick_delta'] == 3 and r3['since']['ticks_between'] == 2
+    assert any('nominal period' in x for x in env['warnings'])
     # a tick that went backwards names a restart of the analysis
     prev2 = dict(prev, tick=90)
-    r3 = valid(call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev2}, w=w))
-    assert r3['since']['reset'] is True and r3['since']['tick_delta'] == -46
-    assert r3['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000}
+    r4 = valid(call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev2}, w=w))
+    assert r4['since']['reset'] is True and r4['since']['tick_delta'] == -46
+    assert r4['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000}
 
 
 def test_telemetry_previous_from_another_epoch_is_incomparable():
     w = tele_world()
     r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
-    prev = {k: r[k] for k in ('tick', 'tick_ms', 'raw', 'epoch')}
+    prev = {k: r[k] for k in ('tick', 'tick_ns', 'raw', 'epoch')}
     prev['epoch'] = dict(prev['epoch'], boot_id='11111111-1111-4000-8000-000000000000')
     r2 = valid(call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev}, w=w))
     assert r2['since']['comparable'] is False and 'epoch' in r2['since']['reason']
@@ -231,16 +268,18 @@ def test_telemetry_previous_from_another_epoch_is_incomparable():
 
 def test_telemetry_rows_the_module_does_not_answer_are_unsupported():
     w = tele_world()
-    drop = ['fa_cck', 'phydm_tick', 'cfo_tail_a', 'cfo_cnt_a']  # unsupported answers in manifest order
+    drop = ['fa_cck', 'phydm_tick', 'phydm_tick_ns', 'phydm_period_ms',
+            'cfo_khz', 'cfo_crystal_cap', 'cfo_adjusted']  # unsupported answers in manifest order
     keep = [i for i, n in enumerate(w['ethtool']['names']) if n not in drop]
     w['ethtool']['names'] = [w['ethtool']['names'][i] for i in keep]
     w['ethtool']['values'] = [w['ethtool']['values'][i] for i in keep]
     r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
     assert r['unsupported'] == drop
     assert 'phydm_tick' not in r['raw'] and 'fa_cck' not in r['raw']
-    assert r['derived']['fa_per_s'] == {'cck': None, 'ofdm': 200.0}  # the part stands with its other row
-    assert r['tick'] is None
-    prev = {'tick': 1, 'tick_ms': 2000, 'raw': {}, 'epoch': r['epoch']}
+    assert r['derived']['fa_per_s'] == {'cck': None, 'ofdm': None}  # with no period the rates cannot be derived
+    assert r['derived']['cfo'] is None and r['tick'] is None and r['tick_ns'] is None and r['age'] is None
+    assert r['period_ms'] == {'nominal': None, 'observed': None, 'used': None}
+    prev = {'tick': 1, 'tick_ns': 2000000000, 'raw': {}, 'epoch': r['epoch']}
     assert valid(call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev},
                       w=w))['since'] == {'comparable': False, 'reason': ('this module answers no phydm_tick: '
                                                                           'there is nothing to compare'),
@@ -260,6 +299,10 @@ def test_telemetry_a_bad_previous_is_invalid_and_a_vif_reads_the_adapter():
     assert r['read_from'] == 'wlan0'
     env = call('counters.telemetry', {'ifname': 'wlan0', 'previous': {'tick': 'x'}}, w=tele_world())
     assert env['error']['code'] == 'invalid_argument'
+    # a previous that answers no tick is not invalid, it is the nothing-to-compare case
+    prev = {'tick': None, 'tick_ns': None, 'raw': {}, 'epoch': r['epoch']}
+    env2 = call('counters.telemetry', {'ifname': 'mon0', 'previous': prev}, w=tele_world(with_vif=True))
+    assert valid(env2)['since']['comparable'] is False
 
 
 def test_telemetry_errors_match_counters_read():

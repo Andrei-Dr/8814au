@@ -137,7 +137,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.2+825b1956f469",
+    "rtw_api": "1.2+8c0271a2cc59",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -186,7 +186,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.2+825b1956f469"
+    "rtw_api": "1.2+8c0271a2cc59"
   },
   "ops": {
     "adapter.capabilities": {
@@ -587,7 +587,7 @@ Its `result`:
   "major": 1,
   "minor": 2,
   "package": "1.1.0",
-  "rtw_api": "1.2+825b1956f469"
+  "rtw_api": "1.2+8c0271a2cc59"
 }
 ```
 
@@ -969,7 +969,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+825b1956f469",
+    "rtw_api": "1.2+8c0271a2cc59",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1152,7 +1152,7 @@ Its `result`:
 
 The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read.
 
-The driver's periodic analysis tick (phydm) computes these every ~2 s from the baseband's own reports; it copies them into a per-device record the reader reads without waiting, so a read never makes the chip do anything: it is the ethtool -S telemetry rows (the rows the manifest names fa_*, cca_*, crc_*, nhm_*, clm_*, cfo_*, phydm_tick*, edcca_on), gathered and made readable. raw is those rows only, values and units exactly as the table documents them; derived is what the SDK computes from raw with no other input: per-second rates (fa and cca counts over the tick period, observed between two reads when previous is given, else the 2 s the tick is built for), CRC pass/fail shares per PHY type, busy and noise percentages, the histogram bins on a percent scale, and each path's average offset in kHz (its tail times 2.5 kHz over the reports summed into it, the driver's own arithmetic). The rows are per-tick gauges: two reads see different values even with no traffic change, and a gauge that went down between reads is not a counter wrap (derived.since says what the difference means). cfo is tracked only while a station interface is linked: unavailable says when it means nothing. in_force names the state the values were computed in (interface type, link, channel, the baseband's energy-detect flag, the hold) so a reader can tell a telemetry value from a measurement of the live channel.
+The driver's periodic analysis tick (phydm) computes these every tick (the tick's own period, the phydm_period_ms row) from the baseband's own reports; it copies them into a per-device record the reader reads without waiting, so a read never makes the chip do anything: it is the ethtool -S telemetry rows (the rows the manifest names fa_*, cca_*, crc_*, nhm_*, clm_*, cfo_*, phydm_tick*, edcca_on), gathered and made readable. raw is those rows only, named and scaled as the table documents them (a row the manifest marks signed comes back signed, not as ethtool's u64); derived is what the SDK computes from raw with no other input: per-second rates (fa and cca counts over the tick's period: the span between two reads only when previous names the immediately preceding tick, else the nominal period, which the answer flags when the reads are further apart), CRC pass/fail shares per PHY type, busy and noise percentages, the histogram bins on a percent scale, and the offset phydm itself averaged, in signed kHz, with the crystal cap it produced. age says how long ago the tick that filled these values ran (the tick stamps CLOCK_BOOTTIME, /proc/uptime counts in the same clock): a stopped tick keeps its last values, and age.stale says when that is what you are reading. The rows are per-tick gauges: two reads see different values even with no traffic change, and a gauge that went down between reads is not a counter wrap (since says what the difference means). cfo is tracked only while a station interface is associated: unavailable says when it means nothing. in_force names the state the values were computed in (interface type, link, association, channel, the baseband's energy-detect flag, what the module parameters asked for) so a reader can tell a telemetry value from a measurement of the live channel.
 
 | | |
 |:---|:---|
@@ -1166,10 +1166,10 @@ The driver's periodic analysis tick (phydm) computes these every ~2 s from the b
 | Tool | `rtl8814au_counters_telemetry`; options: timeout_ms |
 | Transport | ethtool `{"requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
 | Transport | rtnetlink |
-| Transport | sysfs `{"paths": ["/sys/module/MODULE/srcversion", "/sys/module/MODULE/parameters/rtw_adaptivity_en", "/sys/module/MODULE/parameters/rtw_phydm_hold", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}` |
+| Transport | sysfs `{"paths": ["/sys/module/MODULE/srcversion", "/sys/module/MODULE/parameters/rtw_adaptivity_en", "/sys/module/MODULE/parameters/rtw_phydm_hold", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum", "/sys/class/net/*/operstate"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
-| Transport | procfs `{"paths": ["/proc/sys/kernel/random/boot_id"]}` |
+| Transport | procfs `{"paths": ["/proc/sys/kernel/random/boot_id", "/proc/uptime"]}` |
 | Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
 
 Parameters:
@@ -1177,7 +1177,7 @@ Parameters:
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
 | `ifname` | yes | [Ifname](#ifname) | - |
-| `previous` | no | `{"additionalProperties": false, "properties": {"epoch": {"$ref": "#/components/schemas/Epoch"}, "raw": {"additionalProperties": {"type": "integer"}, "type": "object"}, "tick": {"type": "integer"}, "tick_ms": {"type": "integer"}}, "required": ["tick", "tick_ms", "raw", "epoch"], "type": "object"}` | - |
+| `previous` | no | `{"additionalProperties": false, "properties": {"epoch": {"$ref": "#/components/schemas/Epoch"}, "raw": {"additionalProperties": {"type": "integer"}, "type": "object"}, "tick": {"type": ["integer", "null"]}, "tick_ns": {"type": ["integer", "null"]}}, "required": ["tick", "tick_ns", "raw", "epoch"], "type": "object"}` | - |
 
 Result `telemetry`: [Telemetry](#telemetry)
 
@@ -1193,18 +1193,19 @@ Its `result`:
 
 ```json
 {
+  "age": {
+    "ms": 2000,
+    "stale": false
+  },
   "derived": {
     "cca_per_s": {
       "cck": 100.0,
       "ofdm": 50.0
     },
     "cfo": {
-      "khz": [
-        -625.0,
-        375.0,
-        2.5,
-        2.5
-      ]
+      "adjusted": true,
+      "crystal_cap": 126,
+      "khz": -3000
     },
     "clm": {
       "busy_ms": 10.0,
@@ -1223,10 +1224,6 @@ Its `result`:
       "ht": {
         "err_pct": 10.0,
         "total_ppdus": 100
-      },
-      "ht_agg": {
-        "err_pct": 10.0,
-        "total_ppdus": 50
       },
       "ofdm": {
         "err_pct": 5.0,
@@ -1257,7 +1254,7 @@ Its `result`:
         0.78,
         0.39
       ],
-      "igi": 4118,
+      "igi": 4116,
       "noise_pct": 7,
       "period_ms": 2.0
     }
@@ -1265,15 +1262,16 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+825b1956f469",
+    "rtw_api": "1.2+8c0271a2cc59",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
   "in_force": {
-    "adaptivity_en": null,
+    "adaptivity_en_requested": null,
+    "associated": null,
     "freq_mhz": 2437,
     "iftype": "monitor",
-    "phydm_hold": null,
+    "phydm_hold_requested": null,
     "up": true,
     "width": "20_noht"
   },
@@ -1286,29 +1284,21 @@ Its `result`:
   "raw": {
     "cca_cck": 200,
     "cca_ofdm": 100,
-    "cfo_cnt_a": 12,
-    "cfo_cnt_b": 8,
-    "cfo_cnt_c": 4161,
-    "cfo_cnt_d": 4162,
-    "cfo_frames": 77,
-    "cfo_tail_a": -3000,
-    "cfo_tail_b": 1200,
-    "cfo_tail_c": 4156,
-    "cfo_tail_d": 4157,
+    "cfo_adjusted": 1,
+    "cfo_crystal_cap": 126,
+    "cfo_khz": -3000,
     "clm_period": 10000,
     "clm_ratio": 23,
     "clm_result": 2500,
-    "clm_stamp": 4151,
+    "clm_stamp": 4149,
     "crc_err_all": 185,
     "crc_err_cck": 100,
     "crc_err_ht": 10,
-    "crc_err_ht_agg": 5,
     "crc_err_ofdm": 50,
     "crc_err_vht": 20,
     "crc_ok_all": 2065,
     "crc_ok_cck": 900,
     "crc_ok_ht": 90,
-    "crc_ok_ht_agg": 45,
     "crc_ok_ofdm": 950,
     "crc_ok_vht": 80,
     "edcca_on": 1,
@@ -1326,34 +1316,35 @@ Its `result`:
     "nhm_bin_09": 3,
     "nhm_bin_10": 2,
     "nhm_bin_11": 1,
-    "nhm_divider": 4124,
-    "nhm_igi": 4118,
-    "nhm_incl_cca": 4122,
-    "nhm_incl_txon": 4123,
+    "nhm_divider": 4122,
+    "nhm_igi": 4116,
+    "nhm_incl_cca": 4120,
+    "nhm_incl_txon": 4121,
     "nhm_period": 500,
     "nhm_ratio": 7,
-    "nhm_stamp": 4121,
-    "nhm_sum": 4120,
-    "nhm_th_00": 4137,
-    "nhm_th_01": 4138,
-    "nhm_th_02": 4139,
-    "nhm_th_03": 4140,
-    "nhm_th_04": 4141,
-    "nhm_th_05": 4142,
-    "nhm_th_06": 4143,
-    "nhm_th_07": 4144,
-    "nhm_th_08": 4145,
-    "nhm_th_09": 4146,
-    "nhm_th_10": 4147,
+    "nhm_stamp": 4119,
+    "nhm_sum": 4118,
+    "nhm_th_00": 4135,
+    "nhm_th_01": 4136,
+    "nhm_th_02": 4137,
+    "nhm_th_03": 4138,
+    "nhm_th_04": 4139,
+    "nhm_th_05": 4140,
+    "nhm_th_06": 4141,
+    "nhm_th_07": 4142,
+    "nhm_th_08": 4143,
+    "nhm_th_09": 4144,
+    "nhm_th_10": 4145,
+    "phydm_period_ms": 2000,
     "phydm_tick": 41,
-    "phydm_tick_ms": 41000
+    "phydm_tick_ns": 82000000000
   },
   "read_from": "wlan0",
   "since": null,
   "tick": 41,
-  "tick_ms": 41000,
+  "tick_ns": 82000000000,
   "unavailable": {
-    "cfo": "the carrier frequency offset is tracked only while a station interface is linked; wlan0 is a monitor interface"
+    "cfo": "the carrier frequency offset is tracked only while a station interface is associated; wlan0 is a monitor interface"
   },
   "unsupported": []
 }
@@ -8090,6 +8081,31 @@ Refused, nothing sent; the error envelope (abridged):
 {
   "additionalProperties": false,
   "properties": {
+    "age": {
+      "additionalProperties": false,
+      "description": "how long ago the tick that filled these values ran: the stamp is CLOCK_BOOTTIME and /proc/uptime counts in the same clock; null when the stamp or the clock is unavailable",
+      "properties": {
+        "ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stale": {
+          "description": "more than three nominal periods ago: the tick stopped and these are the values it left behind; null when this module reports no nominal period",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ms",
+        "stale"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
     "derived": {
       "additionalProperties": false,
       "description": "what the SDK computes from raw and period_ms with no other input; each part null when its rows are missing (an older module) rather than guessed",
@@ -8122,21 +8138,31 @@ Refused, nothing sent; the error envelope (abridged):
         },
         "cfo": {
           "additionalProperties": false,
-          "description": "each path's tracked offset averaged over its reports, in kHz: tail times 2.5 kHz over the report count, the driver's own arithmetic; a path with no report is null",
+          "description": "the offset phydm itself averaged over its reports, in signed kHz (the sign names the side of the carrier), with the crystal cap that average produced and whether it took hold",
           "properties": {
+            "adjusted": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "crystal_cap": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "khz": {
-              "description": "one entry per RF path, path A first",
-              "items": {
-                "type": [
-                  "number",
-                  "null"
-                ]
-              },
-              "type": "array"
+              "type": [
+                "number",
+                "null"
+              ]
             }
           },
           "required": [
-            "khz"
+            "khz",
+            "crystal_cap",
+            "adjusted"
           ],
           "type": [
             "object",
@@ -8189,9 +8215,6 @@ Refused, nothing sent; the error envelope (abridged):
             "ht": {
               "$ref": "#/components/schemas/CrcShare"
             },
-            "ht_agg": {
-              "$ref": "#/components/schemas/CrcShare"
-            },
             "ofdm": {
               "$ref": "#/components/schemas/CrcShare"
             },
@@ -8203,7 +8226,6 @@ Refused, nothing sent; the error envelope (abridged):
             "cck",
             "ofdm",
             "ht",
-            "ht_agg",
             "vht",
             "all"
           ],
@@ -8310,10 +8332,17 @@ Refused, nothing sent; the error envelope (abridged):
       "additionalProperties": false,
       "description": "the state these values were computed in",
       "properties": {
-        "adaptivity_en": {
-          "description": "the rtw_adaptivity_en parameter as /sys shows it; null when unreadable",
+        "adaptivity_en_requested": {
+          "description": "the rtw_adaptivity_en module parameter as /sys shows it: what adaptivity was asked for (2 lets the driver decide), one value for every adapter, not the mode resolved to; null when unreadable",
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "associated": {
+          "description": "whether cfg80211 says the interface carries a link (its operstate is up); null when unreadable",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -8327,8 +8356,8 @@ Refused, nothing sent; the error envelope (abridged):
         "iftype": {
           "type": "string"
         },
-        "phydm_hold": {
-          "description": "the rtw_phydm_hold parameter as /sys shows it; null when unreadable",
+        "phydm_hold_requested": {
+          "description": "the rtw_phydm_hold module parameter as /sys shows it, one value for every adapter; null when unreadable",
           "type": [
             "integer",
             "null"
@@ -8352,10 +8381,11 @@ Refused, nothing sent; the error envelope (abridged):
       "required": [
         "iftype",
         "up",
+        "associated",
         "freq_mhz",
         "width",
-        "adaptivity_en",
-        "phydm_hold"
+        "adaptivity_en_requested",
+        "phydm_hold_requested"
       ],
       "type": "object"
     },
@@ -8365,13 +8395,18 @@ Refused, nothing sent; the error envelope (abridged):
     },
     "period_ms": {
       "additionalProperties": false,
-      "description": "the window the per-second rates divide by: the tick's period, measured between two consecutive ticks when previous names one, else the nominal the tick is built for",
+      "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick, the measured span between the two ticks instead",
       "properties": {
         "nominal": {
+          "description": "the period the module says the tick runs on; null when it reports none",
           "minimum": 1,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "observed": {
+          "description": "ms between the two ticks when the reads name consecutive ticks, else null: the rates then divide by the nominal period and the envelope warns",
           "type": [
             "integer",
             "null"
@@ -8379,7 +8414,10 @@ Refused, nothing sent; the error envelope (abridged):
         },
         "used": {
           "minimum": 1,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -8393,7 +8431,7 @@ Refused, nothing sent; the error envelope (abridged):
       "additionalProperties": {
         "type": "integer"
       },
-      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the module reports it, unit as its row documents it (nothing converted)",
+      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted)",
       "type": "object"
     },
     "read_from": {
@@ -8418,7 +8456,7 @@ Refused, nothing sent; the error envelope (abridged):
           ]
         },
         "ms_delta": {
-          "description": "ms between the two ticks",
+          "description": "ms between the two ticks' stamps (CLOCK_BOOTTIME)",
           "type": [
             "integer",
             "null"
@@ -8468,8 +8506,8 @@ Refused, nothing sent; the error envelope (abridged):
         "null"
       ]
     },
-    "tick_ms": {
-      "description": "that tick's stamp in ms (phydm_tick_ms)",
+    "tick_ns": {
+      "description": "that tick's stamp, ns on CLOCK_BOOTTIME (phydm_tick_ns); null when the module answers no stamp",
       "type": [
         "integer",
         "null"
@@ -8479,7 +8517,7 @@ Refused, nothing sent; the error envelope (abridged):
       "additionalProperties": {
         "type": "string"
       },
-      "description": "a field group whose value means nothing in this state, keyed by group (cfo), the reason: carrier frequency offset is tracked only while a station interface is linked",
+      "description": "a field group whose value means nothing in this state, keyed by group (cfo), the reason: carrier frequency offset is tracked only while a station interface is associated",
       "type": "object"
     },
     "unsupported": {
@@ -8494,7 +8532,8 @@ Refused, nothing sent; the error envelope (abridged):
     "read_from",
     "labeled",
     "tick",
-    "tick_ms",
+    "tick_ns",
+    "age",
     "period_ms",
     "raw",
     "derived",

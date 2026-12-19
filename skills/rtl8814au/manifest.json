@@ -85,28 +85,28 @@
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.read.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
-      "version": "3c0b6deb0264cfcf"
+      "updated_at": "2026-12-19T22:30:53Z",
+      "version": "d2e0a4ea958d0deb"
     },
     "references/op-counters.telemetry-examples.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
-      "version": "a815a8be1edf5563"
+      "updated_at": "2026-12-19T22:30:53Z",
+      "version": "27da769e9994bfdc"
     },
     "references/op-counters.telemetry.md": {
-      "updated_at": "2026-12-19T20:54:27Z",
-      "version": "51698a5ddf740386"
+      "updated_at": "2026-12-19T22:30:53Z",
+      "version": "d2e8b6dd3beac804"
     },
     "references/op-driver.doctor-examples.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
-      "version": "40b1a6277f5ad251"
+      "updated_at": "2026-12-19T22:30:53Z",
+      "version": "cb869bf22421edda"
     },
     "references/op-driver.doctor.md": {
       "updated_at": "2026-12-19T20:10:59Z",
       "version": "6fc355be0c7b9492"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
-      "version": "979b710a0a2043e2"
+      "updated_at": "2026-12-19T22:30:53Z",
+      "version": "f0f403cc28c86196"
     },
     "references/op-events.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -157,8 +157,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
-      "version": "600f94fc7782f618"
+      "updated_at": "2026-12-19T22:30:53Z",
+      "version": "93bbd2ef38ba57a4"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -601,8 +601,8 @@
       "version": "57e73eb8f95ebcdf"
     },
     "references/schema-Telemetry.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
-      "version": "5b0ce6f0ed496f39"
+      "updated_at": "2026-12-19T22:30:53Z",
+      "version": "d25886189feb4f1e"
     },
     "references/schema-TxPower.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -618,5 +618,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "7b4ee0d6539a284f"
+  "version": "9dd331b41b538518"
 }

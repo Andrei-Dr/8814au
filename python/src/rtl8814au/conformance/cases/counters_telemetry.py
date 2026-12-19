@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """counters.telemetry: the tick's copy answers with rows ethtool -S also answers; derived says only what raw
-says; two reads and the diff between them agree; the epoch is the kernel's; cfo is missing exactly where a link
-is missing."""
+says; two reads and the diff between them agree; the epoch is the kernel's; cfo is missing exactly where an
+association is missing; a signed row comes back signed."""
 from ..kernel import SYS_MOD, net_iface
 
 OP = 'counters.telemetry'
@@ -10,7 +10,7 @@ TELE_PREFIX = ('fa_', 'cca_', 'crc_', 'nhm_', 'clm_', 'cfo_', 'phydm_', 'edcca')
 
 
 def _prev(r):
-    return {k: r[k] for k in ('tick', 'tick_ms', 'raw', 'epoch')}
+    return {k: r[k] for k in ('tick', 'tick_ns', 'raw', 'epoch')}
 
 
 def case_raw_is_a_cut_of_the_ethtool_answer(ctx):
@@ -37,11 +37,18 @@ def case_raw_is_a_cut_of_the_ethtool_answer(ctx):
     if d['clm']:
         ctx.expect(d['clm']['busy_ms'] is None or d['clm']['busy_ms'] == raw['clm_result'] * 4 / 1000.0,
                    'busy_ms is not clm_result in ms')
-    if d['cfo']:
-        for k, p in enumerate('abcd'):
-            if d['cfo']['khz'][k] is not None:
-                ctx.expect(d['cfo']['khz'][k] == round(raw['cfo_tail_%s' % p] * 2.5 / raw['cfo_cnt_%s' % p], 1),
-                           'cfo khz for path %s is not tail*2.5/cnt' % p)
+    if d['cfo'] and d['cfo']['khz'] is not None and raw.get('cfo_khz') is not None:
+        ctx.expect(d['cfo']['khz'] == raw['cfo_khz'], 'derived khz %s is not the raw row %s'
+                   % (d['cfo']['khz'], raw['cfo_khz']))
+    # ethtool carries every row as a u64: a signed row of a module that tracks an offset reads signed or null,
+    # never the astronomical positive of an undecoded two's complement
+    if 'cfo_khz' in raw:
+        ctx.expect(-100000 <= raw['cfo_khz'] <= 100000, 'cfo_khz %s is not a decoded kHz value' % raw['cfo_khz'])
+    if r['age'] is not None:
+        up = ctx.read('proc/uptime')
+        now_ms = int(float(up.split()[0]) * 1000) if up else None
+        ctx.expect(now_ms is None or r['tick_ns'] is None or 0 <= r['age']['ms'] <= now_ms - r['tick_ns'] // 1000000 + 5000,
+                   'age %s ms does not fit the tick stamp %s and /proc/uptime' % (r['age']['ms'], r['tick_ns']))
 
 
 def case_two_reads_and_the_diff_agree(ctx):
@@ -53,13 +60,18 @@ def case_two_reads_and_the_diff_agree(ctx):
     ctx.expect(s is not None and s['comparable'] is True, 'the diff says incomparable: %s' % s.get('reason'))
     ctx.expect(s['tick_delta'] == b['tick'] - a['tick'], 'tick_delta %s, ticks %s -> %s'
                % (s['tick_delta'], a['tick'], b['tick']))
-    ctx.expect(s['ms_delta'] == b['tick_ms'] - a['tick_ms'], 'ms_delta does not match the stamps')
-    if s['tick_delta'] >= 1 and s['ms_delta'] > 0:
-        ctx.expect(b['period_ms']['observed'] == s['ms_delta'], 'the period was not measured from the reads')
+    ctx.expect(s['ms_delta'] == (b['tick_ns'] - a['tick_ns']) // 1000000, 'ms_delta does not match the stamps')
+    if s['tick_delta'] == 1 and s['ms_delta'] > 0:
+        ctx.expect(b['period_ms']['observed'] == s['ms_delta'], 'the period was not measured from consecutive ticks')
+    if s['tick_delta'] != 1:
+        ctx.expect(b['period_ms']['observed'] is None, 'a period was measured across %d ticks' % s['tick_delta'])
     want = sorted(n for n in b['raw'] if isinstance(a['raw'].get(n), int) and b['raw'][n] < a['raw'][n])
     ctx.expect(s['lowered'] == want, 'lowered %s, the raw blocks give %s' % (s['lowered'], want))
     c = ctx.result(OP, {'ifname': ifname, 'previous': dict(_prev(a), tick=a['tick'] + 1000)})
     ctx.expect(c['since']['reset'] is True, 'a previous from the future did not name a restart')
+    d = ctx.result(OP, {'ifname': ifname, 'previous': dict(_prev(a), tick=None, tick_ns=None)})
+    ctx.expect(d['since']['comparable'] is False and 'nothing to compare' in d['since']['reason'],
+               'a previous answering no tick is not the nothing-to-compare case: %s' % d['since'])
 
 
 def case_epoch_is_the_kernels(ctx):
@@ -80,15 +92,17 @@ def case_cfo_is_missing_exactly_where_a_link_is(ctx):
     if i['iftype'] != 'station':
         ctx.expect('cfo' in r['unavailable'], 'a %s interface claims a tracked offset' % i['iftype'])
     else:
-        ctx.expect(r['in_force']['up'] is False or 'cfo' not in r['unavailable'],
-                   'a linked station lost its offset: %s' % r['unavailable'].get('cfo'))
+        ctx.expect(r['in_force']['associated'] is not True or 'cfo' not in r['unavailable'],
+                   'an associated station lost its offset: %s' % r['unavailable'].get('cfo'))
+        ctx.expect(r['in_force']['associated'] is not False or 'cfo' in r['unavailable'],
+                   'an unassociated station claims a tracked offset')
     # in_force is what the state is: the parameter files say what the driver was loaded with
     ctx.expect(r['in_force']['iftype'] == i['iftype'], 'in_force.iftype %s, iface.info %s'
                % (r['in_force']['iftype'], i['iftype']))
     hold = ctx.read(SYS_MOD + '/parameters/rtw_phydm_hold')
     if hold is not None:
-        ctx.expect(r['in_force']['phydm_hold'] == int(hold), 'phydm_hold %s, /sys says %s'
-                   % (r['in_force']['phydm_hold'], hold))
+        ctx.expect(r['in_force']['phydm_hold_requested'] == int(hold), 'phydm_hold_requested %s, /sys says %s'
+                   % (r['in_force']['phydm_hold_requested'], hold))
 
 
 def case_missing_interface(ctx):

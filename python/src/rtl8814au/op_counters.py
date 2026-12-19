@@ -85,30 +85,36 @@ def counters_read(ctx, ifname, names=None, domain=None):
 TELE_NAMES = (
     'fa_cck', 'fa_ofdm', 'cca_cck', 'cca_ofdm',
     'crc_ok_cck', 'crc_err_cck', 'crc_ok_ofdm', 'crc_err_ofdm', 'crc_ok_ht', 'crc_err_ht',
-    'crc_ok_ht_agg', 'crc_err_ht_agg', 'crc_ok_vht', 'crc_err_vht', 'crc_ok_all', 'crc_err_all',
+    'crc_ok_vht', 'crc_err_vht', 'crc_ok_all', 'crc_err_all',
     'edcca_on',
     'nhm_ratio', 'nhm_igi', 'nhm_period', 'nhm_sum', 'nhm_stamp', 'nhm_incl_cca', 'nhm_incl_txon', 'nhm_divider',
     tuple('nhm_bin_%02d' % n for n in range(12)), tuple('nhm_th_%02d' % n for n in range(11)),
     'clm_ratio', 'clm_result', 'clm_period', 'clm_stamp',
-    'phydm_tick', 'phydm_tick_ms',
-    'cfo_tail_a', 'cfo_tail_b', 'cfo_tail_c', 'cfo_tail_d', 'cfo_frames',
-    'cfo_cnt_a', 'cfo_cnt_b', 'cfo_cnt_c', 'cfo_cnt_d')
+    'phydm_tick', 'phydm_tick_ns', 'phydm_period_ms',
+    'cfo_khz', 'cfo_crystal_cap', 'cfo_adjusted')
 TELE_ORDER = tuple(n for g in TELE_NAMES for n in (g if isinstance(g, tuple) else (g,)))
-TELE_TICK_MS = 2000  # the phydm watchdog's period (phydm_config->tm, the tick the record is copied on)
-_TELE_CRC = ('cck', 'ofdm', 'ht', 'ht_agg', 'vht', 'all')
+_TELE_CRC = ('cck', 'ofdm', 'ht', 'vht', 'all')
+
+
+def _tele_signed(facts, name, value):
+    """ethtool carries every row as a u64; a row the manifest marks signed is the two's complement of its
+    value in that u64 (api/counters.json says which), and comes back as the number the row documents."""
+    if value is None or not facts.get(name, {}).get('signed'):
+        return value
+    return value - (1 << 64) if value >= (1 << 63) else value
 
 
 def _tele_derived(raw, period_ms):
-    """derived from raw alone: per-second rates over PERIOD_MS, CRC shares, load and noise percentages, each
-    path's offset in kHz. A part whose rows are not in raw is None, not guessed."""
+    """derived from raw alone: per-second rates over the period the answer uses, CRC shares, load and noise
+    percentages, the offset the driver averaged. A part whose rows are not in raw is None, not guessed."""
     def g(name):
         return raw.get(name)
 
-    per_s = TELE_TICK_MS / 1000.0 if period_ms is None else period_ms / 1000.0
+    per_s = None if period_ms is None else period_ms / 1000.0
 
     def rate(name):
         v = g(name)
-        return None if v is None else round(v / per_s, 1)
+        return None if v is None or per_s is None else round(v / per_s, 1)
 
     fa = None if g('fa_cck') is None and g('fa_ofdm') is None else {'cck': rate('fa_cck'), 'ofdm': rate('fa_ofdm')}
     cca = None if g('cca_cck') is None and g('cca_ofdm') is None else {'cck': rate('cca_cck'), 'ofdm': rate('cca_ofdm')}
@@ -134,12 +140,10 @@ def _tele_derived(raw, period_ms):
                'period_ms': None if g('nhm_period') is None else g('nhm_period') * 4 / 1000.0,
                'igi': g('nhm_igi')}
     cfo = None
-    if any(g('cfo_cnt_%s' % p) is not None or g('cfo_tail_%s' % p) is not None for p in 'abcd'):
-        khz = []
-        for p in 'abcd':
-            tail, cnt = g('cfo_tail_%s' % p), g('cfo_cnt_%s' % p)
-            khz.append(None if not cnt or tail is None else round(tail * 2.5 / cnt, 1))
-        cfo = {'khz': khz}
+    if any(g(n) is not None for n in ('cfo_khz', 'cfo_crystal_cap', 'cfo_adjusted')):
+        adj = g('cfo_adjusted')
+        cfo = {'khz': g('cfo_khz'), 'crystal_cap': g('cfo_crystal_cap'),
+               'adjusted': None if adj is None else bool(adj)}
     edcca = g('edcca_on')
     return {'fa_per_s': fa, 'cca_per_s': cca, 'crc': crc, 'clm': clm, 'nhm': nhm, 'cfo': cfo,
             'edcca_on': None if edcca is None else bool(edcca)}
@@ -151,10 +155,11 @@ def counters_telemetry(ctx, ifname, previous=None):
     i = live.iface(ifname)
     if previous is not None:
         if (not isinstance(previous, dict) or not isinstance(previous.get('raw'), dict)
-                or not isinstance(previous.get('tick'), int) or not isinstance(previous.get('tick_ms'), int)
-                or not isinstance(previous.get('epoch'), dict)):
+                or not isinstance(previous.get('epoch'), dict)
+                or not (previous.get('tick') is None or isinstance(previous.get('tick'), int))
+                or not (previous.get('tick_ns') is None or isinstance(previous.get('tick_ns'), int))):
             raise Rtl8814auError('invalid_argument', 'previous must be an earlier counters.telemetry answer',
-                                 hint='pass its tick, tick_ms, raw and epoch, or no previous')
+                                 hint='pass its tick, tick_ns, raw and epoch, or no previous')
     src, have, values = _stats(ctx, i)
     got = dict(zip(have, values))
     labeled = live.match() not in ('absent', 'other_major')
@@ -167,7 +172,7 @@ def counters_telemetry(ctx, ifname, previous=None):
         if not labeled:
             unsupported.append(n)
         elif n in got:
-            raw[n] = got[n]
+            raw[n] = _tele_signed(facts, n, got[n])
         else:
             unsupported.append(n)
     phy = live.wiphys().get(i['wiphy'], {}).get('NL80211_ATTR_WIPHY_NAME')
@@ -175,8 +180,19 @@ def counters_telemetry(ctx, ifname, previous=None):
     epoch = {'boot_id': boot.strip() if boot else None, 'ifindex': src['ifindex'],
              'srcversion': live.module()['srcversion'], 'rtw_api': live.module()['rtw_api'],
              'usb_devnum': _int(ctx.transport.read('/sys/class/ieee80211/%s/device/../devnum' % phy)) if phy else None}
-    tick, tick_ms = raw.get('phydm_tick'), raw.get('phydm_tick_ms')
-    period = {'nominal': TELE_TICK_MS, 'observed': None, 'used': TELE_TICK_MS}
+    tick, tick_ns, nominal = raw.get('phydm_tick'), raw.get('phydm_tick_ns'), raw.get('phydm_period_ms')
+    period = {'nominal': nominal, 'observed': None, 'used': nominal}
+    # the record's age: the tick stamps CLOCK_BOOTTIME, and /proc/uptime counts in the same clock
+    age = None
+    if tick_ns is not None:
+        uptime = ctx.transport.read('/proc/uptime')
+        try:
+            now_ms = int(float(uptime.split()[0]) * 1000)
+        except (TypeError, ValueError, AttributeError, IndexError):
+            now_ms = None
+        if now_ms is not None and now_ms >= tick_ns // 1000000:
+            ms = now_ms - tick_ns // 1000000
+            age = {'ms': ms, 'stale': None if nominal is None else ms > 3 * nominal}
     since = None
     if previous is not None:
         pe = previous['epoch']
@@ -184,35 +200,45 @@ def counters_telemetry(ctx, ifname, previous=None):
             since = {'comparable': False, 'reason': 'the epoch changed: the module reloaded, the interface was '
                     'recreated, or the machine rebooted; the two reads do not count in the same record',
                      'tick_delta': None, 'ticks_between': None, 'ms_delta': None, 'reset': None, 'lowered': None}
-        elif tick is None or tick_ms is None:
+        elif tick is None or tick_ns is None or previous.get('tick') is None or previous.get('tick_ns') is None:
             since = {'comparable': False, 'reason': 'this module answers no phydm_tick: there is nothing to compare',
                      'tick_delta': None, 'ticks_between': None, 'ms_delta': None, 'reset': None, 'lowered': None}
         else:
             td = tick - previous['tick']
-            md = tick_ms - previous['tick_ms']
+            md = (tick_ns - previous['tick_ns']) // 1000000
             prev_raw = previous['raw']
             since = {'comparable': True, 'reason': None, 'tick_delta': td,
                      'ticks_between': td - 1 if td >= 1 else None, 'ms_delta': md,
                      'reset': td < 0,
                      'lowered': sorted(n for n in raw if isinstance(prev_raw.get(n), int) and raw[n] < prev_raw[n])}
-            if since['comparable'] and td >= 1 and md > 0:
+            if td == 1 and md > 0:
+                # the two reads bracket exactly one tick: that span is the window the last tick's counts count for
                 period['observed'] = md
                 period['used'] = md
+            elif td != 0 and nominal is not None:
+                # the gauges hold one tick's counts only: across a gap of ticks dividing them by the whole span
+                # would spread one tick over ticks nobody read (H3)
+                ctx.warnings.append('the previous read is %d ticks from this one: the per-second rates divide the '
+                                    'last tick\'s counts by the nominal period, not by the time between the reads'
+                                    % td)
     attrs = i['attrs']
     link = ctx.transport.link(i['ifname'])
+    operstate = ctx.transport.read('/sys/class/net/%s/operstate' % ifname)
+    associated = None if operstate is None else operstate.strip() == 'up'
     mod = module_name(ctx.manifest)
     in_force = {'iftype': i['iftype'], 'up': None if link is None else bool(link['up']),
+                'associated': associated,
                 'freq_mhz': attrs.get('NL80211_ATTR_WIPHY_FREQ'),
                 'width': _width(ctx, attrs.get('NL80211_ATTR_CHANNEL_WIDTH'), 'width of %s' % ifname),
-                'adaptivity_en': _int(ctx.transport.read('/sys/module/%s/parameters/rtw_adaptivity_en' % mod)),
-                'phydm_hold': _int(ctx.transport.read('/sys/module/%s/parameters/rtw_phydm_hold' % mod))}
+                'adaptivity_en_requested': _int(ctx.transport.read('/sys/module/%s/parameters/rtw_adaptivity_en' % mod)),
+                'phydm_hold_requested': _int(ctx.transport.read('/sys/module/%s/parameters/rtw_phydm_hold' % mod))}
     unavailable = {}
     if i['iftype'] != 'station':
-        unavailable['cfo'] = ('the carrier frequency offset is tracked only while a station interface is linked; %s '
-                              'is a %s interface' % (ifname, i['iftype'] or 'unknown-type'))
-    elif in_force['up'] is False:
-        unavailable['cfo'] = '%s has no link: the offset is tracked only while a station interface is linked' % ifname
-    return {'read_from': src['ifname'], 'labeled': labeled, 'tick': tick, 'tick_ms': tick_ms,
+        unavailable['cfo'] = ('the carrier frequency offset is tracked only while a station interface is associated; '
+                              '%s is a %s interface' % (ifname, i['iftype'] or 'unknown-type'))
+    elif associated is False:
+        unavailable['cfo'] = '%s is not associated: the offset is tracked only while a station interface is' % ifname
+    return {'read_from': src['ifname'], 'labeled': labeled, 'tick': tick, 'tick_ns': tick_ns, 'age': age,
             'period_ms': period, 'raw': raw, 'derived': _tele_derived(raw, period['used']),
             'unsupported': unsupported, 'unavailable': unavailable, 'since': since,
             'in_force': in_force, 'epoch': epoch}

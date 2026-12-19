@@ -19,18 +19,19 @@ Its `result`:
 
 ```json
 {
+  "age": {
+    "ms": 2000,
+    "stale": false
+  },
   "derived": {
     "cca_per_s": {
       "cck": 100.0,
       "ofdm": 50.0
     },
     "cfo": {
-      "khz": [
-        -625.0,
-        375.0,
-        2.5,
-        2.5
-      ]
+      "adjusted": true,
+      "crystal_cap": 126,
+      "khz": -3000
     },
     "clm": {
       "busy_ms": 10.0,
@@ -49,10 +50,6 @@ Its `result`:
       "ht": {
         "err_pct": 10.0,
         "total_ppdus": 100
-      },
-      "ht_agg": {
-        "err_pct": 10.0,
-        "total_ppdus": 50
       },
       "ofdm": {
         "err_pct": 5.0,
@@ -83,7 +80,7 @@ Its `result`:
         0.78,
         0.39
       ],
-      "igi": 4118,
+      "igi": 4116,
       "noise_pct": 7,
       "period_ms": 2.0
     }
@@ -91,15 +88,16 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+825b1956f469",
+    "rtw_api": "1.2+8c0271a2cc59",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
   "in_force": {
-    "adaptivity_en": null,
+    "adaptivity_en_requested": null,
+    "associated": null,
     "freq_mhz": 2437,
     "iftype": "monitor",
-    "phydm_hold": null,
+    "phydm_hold_requested": null,
     "up": true,
     "width": "20_noht"
   },
@@ -112,29 +110,21 @@ Its `result`:
   "raw": {
     "cca_cck": 200,
     "cca_ofdm": 100,
-    "cfo_cnt_a": 12,
-    "cfo_cnt_b": 8,
-    "cfo_cnt_c": 4161,
-    "cfo_cnt_d": 4162,
-    "cfo_frames": 77,
-    "cfo_tail_a": -3000,
-    "cfo_tail_b": 1200,
-    "cfo_tail_c": 4156,
-    "cfo_tail_d": 4157,
+    "cfo_adjusted": 1,
+    "cfo_crystal_cap": 126,
+    "cfo_khz": -3000,
     "clm_period": 10000,
     "clm_ratio": 23,
     "clm_result": 2500,
-    "clm_stamp": 4151,
+    "clm_stamp": 4149,
     "crc_err_all": 185,
     "crc_err_cck": 100,
     "crc_err_ht": 10,
-    "crc_err_ht_agg": 5,
     "crc_err_ofdm": 50,
     "crc_err_vht": 20,
     "crc_ok_all": 2065,
     "crc_ok_cck": 900,
     "crc_ok_ht": 90,
-    "crc_ok_ht_agg": 45,
     "crc_ok_ofdm": 950,
     "crc_ok_vht": 80,
     "edcca_on": 1,
@@ -152,34 +142,35 @@ Its `result`:
     "nhm_bin_09": 3,
     "nhm_bin_10": 2,
     "nhm_bin_11": 1,
-    "nhm_divider": 4124,
-    "nhm_igi": 4118,
-    "nhm_incl_cca": 4122,
-    "nhm_incl_txon": 4123,
+    "nhm_divider": 4122,
+    "nhm_igi": 4116,
+    "nhm_incl_cca": 4120,
+    "nhm_incl_txon": 4121,
     "nhm_period": 500,
     "nhm_ratio": 7,
-    "nhm_stamp": 4121,
-    "nhm_sum": 4120,
-    "nhm_th_00": 4137,
-    "nhm_th_01": 4138,
-    "nhm_th_02": 4139,
-    "nhm_th_03": 4140,
-    "nhm_th_04": 4141,
-    "nhm_th_05": 4142,
-    "nhm_th_06": 4143,
-    "nhm_th_07": 4144,
-    "nhm_th_08": 4145,
-    "nhm_th_09": 4146,
-    "nhm_th_10": 4147,
+    "nhm_stamp": 4119,
+    "nhm_sum": 4118,
+    "nhm_th_00": 4135,
+    "nhm_th_01": 4136,
+    "nhm_th_02": 4137,
+    "nhm_th_03": 4138,
+    "nhm_th_04": 4139,
+    "nhm_th_05": 4140,
+    "nhm_th_06": 4141,
+    "nhm_th_07": 4142,
+    "nhm_th_08": 4143,
+    "nhm_th_09": 4144,
+    "nhm_th_10": 4145,
+    "phydm_period_ms": 2000,
     "phydm_tick": 41,
-    "phydm_tick_ms": 41000
+    "phydm_tick_ns": 82000000000
   },
   "read_from": "wlan0",
   "since": null,
   "tick": 41,
-  "tick_ms": 41000,
+  "tick_ns": 82000000000,
   "unavailable": {
-    "cfo": "the carrier frequency offset is tracked only while a station interface is linked; wlan0 is a monitor interface"
+    "cfo": "the carrier frequency offset is tracked only while a station interface is associated; wlan0 is a monitor interface"
   },
   "unsupported": []
 }
