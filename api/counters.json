@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 90,
+  "count": 149,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -739,6 +739,537 @@
       "unit": "events",
       "domain": "air",
       "doc": "periods the gain was dropped to its floor for that, since the device was probed"
+    },
+    {
+      "name": "fa_cck",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "events",
+      "domain": "air",
+      "doc": "false alarms on a CCK preamble per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "fa_ofdm",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "events",
+      "domain": "air",
+      "doc": "false alarms on an OFDM preamble per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "cca_cck",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "events",
+      "domain": "air",
+      "doc": "carrier detections with a CCK preamble per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "cca_ofdm",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "events",
+      "domain": "air",
+      "doc": "carrier detections with an OFDM preamble per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_ok_cck",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "CCK PHY words whose CRC32 passed per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_err_cck",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "CCK PHY words whose CRC32 failed per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_ok_ofdm",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "OFDM PHY words that were not aggregated, CRC32 passed per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_err_ofdm",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "OFDM PHY words that were not aggregated, CRC32 failed per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_ok_ht",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "HT PHY words whose CRC32 passed per 2 s, aggregated or not: the count of the tick's last period"
+    },
+    {
+      "name": "crc_err_ht",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "HT PHY words whose CRC32 failed per 2 s, aggregated or not: the count of the tick's last period"
+    },
+    {
+      "name": "crc_ok_ht_agg",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "of the HT words that passed, those that came aggregated per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_err_ht_agg",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "of the HT words that failed, those that came aggregated per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_ok_vht",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "VHT PHY words whose CRC32 passed per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_err_vht",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "VHT PHY words whose CRC32 failed per 2 s: the count of the tick's last period"
+    },
+    {
+      "name": "crc_ok_all",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "every PHY word whose CRC32 passed per 2 s, whatever PHY type: the count of the tick's last period"
+    },
+    {
+      "name": "crc_err_all",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "PPDUs",
+      "domain": "air",
+      "doc": "every PHY word whose CRC32 failed per 2 s, whatever PHY type: the count of the tick's last period"
+    },
+    {
+      "name": "edcca_on",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "flag",
+      "domain": "policy",
+      "doc": "1 while the energy-detect thresholds run, per the baseband's own flag: what is in force, not a choice of this driver's parameter alone"
+    },
+    {
+      "name": "nhm_ratio",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "share of the histogram period above the level the gain could not overcome: 1 % per unit"
+    },
+    {
+      "name": "nhm_igi",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the receive gain the histogram report was measured at"
+    },
+    {
+      "name": "nhm_period",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the histogram report's period, in units of 4 us"
+    },
+    {
+      "name": "nhm_sum",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "the histogram report's raw sum over the bins"
+    },
+    {
+      "name": "nhm_stamp",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "events",
+      "domain": "air",
+      "doc": "which histogram report the bins are: counts up, wraps at 256"
+    },
+    {
+      "name": "nhm_incl_cca",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "flag",
+      "domain": "policy",
+      "doc": "1 when the bins count carrier-detected time"
+    },
+    {
+      "name": "nhm_incl_txon",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "flag",
+      "domain": "policy",
+      "doc": "1 when the bins count our own transmit time"
+    },
+    {
+      "name": "nhm_divider",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "code",
+      "domain": "policy",
+      "doc": "how the bins were scaled: enum nhm_divider_opt_all"
+    },
+    {
+      "name": "nhm_bin_00",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 0: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_01",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 1: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_02",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 2: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_03",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 3: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_04",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 4: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_05",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 5: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_06",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 6: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_07",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 7: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_08",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 8: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_09",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 9: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_10",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 10: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_bin_11",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "noise histogram bin 11: a share of the report period, 255 is 100 %"
+    },
+    {
+      "name": "nhm_th_00",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 0 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_01",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 1 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_02",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 2 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_03",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 3 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_04",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 4 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_05",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 5 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_06",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 6 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_07",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 7 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_08",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 8 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_09",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 9 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "nhm_th_10",
+      "guard": [],
+      "kind": "threshold",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the level bin 10 was measured against, on the doubled-gain scale phydm uses"
+    },
+    {
+      "name": "clm_ratio",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "share of the load report's period the channel was busy: 1 % per unit"
+    },
+    {
+      "name": "clm_result",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "busy time of the load report, in units of 4 us"
+    },
+    {
+      "name": "clm_period",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "policy",
+      "doc": "the load report's period, in units of 4 us"
+    },
+    {
+      "name": "clm_stamp",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "events",
+      "domain": "air",
+      "doc": "which load report clm_ratio is: counts up, wraps at 256"
+    },
+    {
+      "name": "phydm_tick",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "host",
+      "doc": "dynamic ticks copied since the device's phydm init"
+    },
+    {
+      "name": "phydm_tick_ms",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "host",
+      "doc": "ms since boot at the last copy of the tick's values"
+    },
+    {
+      "name": "cfo_tail_a",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "carrier frequency offset averaged on path A: Hz, signed"
+    },
+    {
+      "name": "cfo_tail_b",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "carrier frequency offset averaged on path B: Hz, signed"
+    },
+    {
+      "name": "cfo_tail_c",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "carrier frequency offset averaged on path C: Hz, signed"
+    },
+    {
+      "name": "cfo_tail_d",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "carrier frequency offset averaged on path D: Hz, signed"
+    },
+    {
+      "name": "cfo_frames",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "frames",
+      "domain": "air",
+      "doc": "frames whose offset is averaged into cfo_tail_*: 0 while there is no link"
     },
     {
       "name": "mon_fcsfail_if",
