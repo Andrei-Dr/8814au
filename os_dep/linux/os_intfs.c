@@ -2044,6 +2044,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	struct rtw_sta_tx_report tx_rpt;
 	u32 tx_rpt_requests, tx_rpt_timeouts;
 	struct rtw_dig_stat dig;
+	/* the dynamic tick's copied values, read without touching phydm (rtw_phydm_tele.h) */
+	struct rtw_phydm_tele_read tele;
 	/* the channel plan in force and its country, read once so that the two rows are of one plan (rtw_regd_user.h) */
 	unsigned int reg = smp_load_acquire(&adapter_to_rfctl(self)->reg_applied);
 
@@ -2052,6 +2054,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 
 	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_requests, &tx_rpt_timeouts);
 	rtw_phydm_get_dig_stat(self, &dig);
+	rtw_phydm_get_tele(self, &tele);
 
 #define RTW_STAT(name, kind, scope, unit, domain, value) data[RTW_ETHTOOL_STAT_##name] = (value);
 #include <rtw_ethtool_stats.h>

@@ -229,6 +229,100 @@ RTW_STAT(dig_bcn_loss_th, threshold, device, frames, policy, dig.bcn_loss_th)	/*
 RTW_STAT(dig_bcn_loss, counter, device, events, air, dig.bcn_loss_cnt)	/* periods the gain was dropped to its floor for that, since the device was probed */
 
 /*
+ * What the dynamic tick computed, copied at its end (rtw_phydm_tele.h).
+ * The false-alarm, CCA and CRC32 rows are the last 2 s period, replaced at
+ * each one, as dig_fa and dig_cca are; the PHY type is the preamble or the
+ * modulation phydm sorted the event under. Raw counts in phydm's own
+ * units: rates, shares and dBm are what a reader works out.
+ */
+RTW_STAT(fa_cck, gauge, device, events, air, tele.fa_cck)	/* false alarms on a CCK preamble per 2 s: the count of the tick's last period */
+RTW_STAT(fa_ofdm, gauge, device, events, air, tele.fa_ofdm)	/* false alarms on an OFDM preamble per 2 s: the count of the tick's last period */
+RTW_STAT(cca_cck, gauge, device, events, air, tele.cca_cck)	/* carrier detections with a CCK preamble per 2 s: the count of the tick's last period */
+RTW_STAT(cca_ofdm, gauge, device, events, air, tele.cca_ofdm)	/* carrier detections with an OFDM preamble per 2 s: the count of the tick's last period */
+RTW_STAT(crc_ok_cck, gauge, device, PPDUs, air, tele.crc_ok_cck)	/* CCK PHY words whose CRC32 passed per 2 s: the count of the tick's last period */
+RTW_STAT(crc_err_cck, gauge, device, PPDUs, air, tele.crc_err_cck)	/* CCK PHY words whose CRC32 failed per 2 s: the count of the tick's last period */
+RTW_STAT(crc_ok_ofdm, gauge, device, PPDUs, air, tele.crc_ok_ofdm)	/* OFDM PHY words that were not aggregated, CRC32 passed per 2 s: the count of the tick's last period */
+RTW_STAT(crc_err_ofdm, gauge, device, PPDUs, air, tele.crc_err_ofdm)	/* OFDM PHY words that were not aggregated, CRC32 failed per 2 s: the count of the tick's last period */
+RTW_STAT(crc_ok_ht, gauge, device, PPDUs, air, tele.crc_ok_ht)	/* HT PHY words whose CRC32 passed per 2 s, aggregated or not: the count of the tick's last period */
+RTW_STAT(crc_err_ht, gauge, device, PPDUs, air, tele.crc_err_ht)	/* HT PHY words whose CRC32 failed per 2 s, aggregated or not: the count of the tick's last period */
+RTW_STAT(crc_ok_ht_agg, gauge, device, PPDUs, air, tele.crc_ok_ht_agg)	/* of the HT words that passed, those that came aggregated per 2 s: the count of the tick's last period */
+RTW_STAT(crc_err_ht_agg, gauge, device, PPDUs, air, tele.crc_err_ht_agg)	/* of the HT words that failed, those that came aggregated per 2 s: the count of the tick's last period */
+RTW_STAT(crc_ok_vht, gauge, device, PPDUs, air, tele.crc_ok_vht)	/* VHT PHY words whose CRC32 passed per 2 s: the count of the tick's last period */
+RTW_STAT(crc_err_vht, gauge, device, PPDUs, air, tele.crc_err_vht)	/* VHT PHY words whose CRC32 failed per 2 s: the count of the tick's last period */
+RTW_STAT(crc_ok_all, gauge, device, PPDUs, air, tele.crc_ok_all)	/* every PHY word whose CRC32 passed per 2 s, whatever PHY type: the count of the tick's last period */
+RTW_STAT(crc_err_all, gauge, device, PPDUs, air, tele.crc_err_all)	/* every PHY word whose CRC32 failed per 2 s, whatever PHY type: the count of the tick's last period */
+RTW_STAT(edcca_on, gauge, device, flag, policy, tele.edcca)	/* 1 while the energy-detect thresholds run, per the baseband's own flag: what is in force, not a choice of this driver's parameter alone */
+
+/*
+ * The noise histogram (NHM) and the channel load (CLM): the last report
+ * each holds, for its own period (nhm_period, clm_period: units of 4 us),
+ * not for the tick's. The stamps count up per report and wrap at 256: a
+ * stamp that moved says a new report; the bins and thresholds of one read
+ * are one set (rtw_phydm_tele.h). A bin is a share of the period: 255 is
+ * 100 %. nhm_th is the level each bin was measured against, on the
+ * doubled-gain scale phydm uses; nhm_igi is the receive gain of the report.
+ * What the bins counted says nhm_incl_cca and nhm_incl_txon; how they were
+ * scaled says nhm_divider (enum nhm_divider_opt_all).
+ */
+RTW_STAT(nhm_ratio, gauge, device, index, air, tele.nhm_ratio)	/* share of the histogram period above the level the gain could not overcome: 1 % per unit */
+RTW_STAT(nhm_igi, gauge, device, index, policy, tele.nhm_igi)	/* the receive gain the histogram report was measured at */
+RTW_STAT(nhm_period, gauge, device, index, policy, tele.nhm_period)	/* the histogram report's period, in units of 4 us */
+RTW_STAT(nhm_sum, gauge, device, index, air, tele.nhm_sum)	/* the histogram report's raw sum over the bins */
+RTW_STAT(nhm_stamp, gauge, device, events, air, tele.nhm_stamp)	/* which histogram report the bins are: counts up, wraps at 256 */
+RTW_STAT(nhm_incl_cca, gauge, device, flag, policy, tele.nhm_incl_cca)	/* 1 when the bins count carrier-detected time */
+RTW_STAT(nhm_incl_txon, gauge, device, flag, policy, tele.nhm_incl_txon)	/* 1 when the bins count our own transmit time */
+RTW_STAT(nhm_divider, gauge, device, code, policy, tele.nhm_divider)	/* how the bins were scaled: enum nhm_divider_opt_all */
+RTW_STAT(nhm_bin_00, gauge, device, index, air, tele.nhm_bin[0])	/* noise histogram bin 0: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_01, gauge, device, index, air, tele.nhm_bin[1])	/* noise histogram bin 1: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_02, gauge, device, index, air, tele.nhm_bin[2])	/* noise histogram bin 2: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_03, gauge, device, index, air, tele.nhm_bin[3])	/* noise histogram bin 3: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_04, gauge, device, index, air, tele.nhm_bin[4])	/* noise histogram bin 4: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_05, gauge, device, index, air, tele.nhm_bin[5])	/* noise histogram bin 5: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_06, gauge, device, index, air, tele.nhm_bin[6])	/* noise histogram bin 6: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_07, gauge, device, index, air, tele.nhm_bin[7])	/* noise histogram bin 7: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_08, gauge, device, index, air, tele.nhm_bin[8])	/* noise histogram bin 8: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_09, gauge, device, index, air, tele.nhm_bin[9])	/* noise histogram bin 9: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_10, gauge, device, index, air, tele.nhm_bin[10])	/* noise histogram bin 10: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_bin_11, gauge, device, index, air, tele.nhm_bin[11])	/* noise histogram bin 11: a share of the report period, 255 is 100 % */
+RTW_STAT(nhm_th_00, threshold, device, index, policy, tele.nhm_th[0])	/* the level bin 0 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_01, threshold, device, index, policy, tele.nhm_th[1])	/* the level bin 1 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_02, threshold, device, index, policy, tele.nhm_th[2])	/* the level bin 2 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_03, threshold, device, index, policy, tele.nhm_th[3])	/* the level bin 3 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_04, threshold, device, index, policy, tele.nhm_th[4])	/* the level bin 4 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_05, threshold, device, index, policy, tele.nhm_th[5])	/* the level bin 5 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_06, threshold, device, index, policy, tele.nhm_th[6])	/* the level bin 6 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_07, threshold, device, index, policy, tele.nhm_th[7])	/* the level bin 7 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_08, threshold, device, index, policy, tele.nhm_th[8])	/* the level bin 8 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_09, threshold, device, index, policy, tele.nhm_th[9])	/* the level bin 9 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(nhm_th_10, threshold, device, index, policy, tele.nhm_th[10])	/* the level bin 10 was measured against, on the doubled-gain scale phydm uses */
+RTW_STAT(clm_ratio, gauge, device, index, air, tele.clm_ratio)	/* share of the load report's period the channel was busy: 1 % per unit */
+RTW_STAT(clm_result, gauge, device, index, air, tele.clm_result)	/* busy time of the load report, in units of 4 us */
+RTW_STAT(clm_period, gauge, device, index, policy, tele.clm_period)	/* the load report's period, in units of 4 us */
+RTW_STAT(clm_stamp, gauge, device, events, air, tele.clm_stamp)	/* which load report clm_ratio is: counts up, wraps at 256 */
+
+/*
+ * The tick itself: phydm_tick counts the copies since this device's phydm
+ * init (it going down or restarting is a fresh phydm, not a wrap), and
+ * phydm_tick_ms is when the last copy ran, ms since boot: two reads of the
+ * pair say the tick's cadence and any gap in it.
+ */
+RTW_STAT(phydm_tick, counter, device, events, host, tele.tick)	/* dynamic ticks copied since the device's phydm init */
+RTW_STAT(phydm_tick_ms, gauge, device, index, host, tele.tick_ms)	/* ms since boot at the last copy of the tick's values */
+
+/*
+ * The carrier frequency offset tracking averaged: Hz, signed (a negative
+ * value is two's complement in the u64 the row carries), per receive path.
+ * The average comes off received frames and phydm zeroes it when the link
+ * goes: cfo_frames says how many frames are in it, 0 while there is no
+ * link.
+ */
+RTW_STAT(cfo_tail_a, gauge, device, index, air, tele.cfo[0])	/* carrier frequency offset averaged on path A: Hz, signed */
+RTW_STAT(cfo_tail_b, gauge, device, index, air, tele.cfo[1])	/* carrier frequency offset averaged on path B: Hz, signed */
+RTW_STAT(cfo_tail_c, gauge, device, index, air, tele.cfo[2])	/* carrier frequency offset averaged on path C: Hz, signed */
+RTW_STAT(cfo_tail_d, gauge, device, index, air, tele.cfo[3])	/* carrier frequency offset averaged on path D: Hz, signed */
+RTW_STAT(cfo_frames, gauge, device, frames, air, tele.cfo_frames)	/* frames whose offset is averaged into cfo_tail_*: 0 while there is no link */
+
+/*
  * Monitor mode: who asked for frames with an FCS error (the monitor flag
  * fcsfail, rtw_mon_flags.h). nl80211 does not report monitor flags back, and
  * the monitor interface added to an adapter has no statistics of its own, so

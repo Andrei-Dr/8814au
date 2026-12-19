@@ -11,7 +11,7 @@ a row with five columns	rtw_ethtool_stats.h:196: RTW_STAT(name, kind, scope, uni
 an URB row with a value of its own	rtw_ethtool_stats.h:170: RTW_STAT_RX_URB(name, unit, domain)
 a statement between the rows	rtw_ethtool_stats.h:198: not a comment, a row or a preprocessor line of the table
 another header included from the table	rtw_ethtool_stats.h:182: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
-a missing #endif	rtw_ethtool_stats.h:287: #undef under a condition
+a missing #endif	rtw_ethtool_stats.h:381: #undef under a condition
 a word defined under an option	rtw_ethtool_stats.h:90: a word defined under a condition
 a unit no row uses	rtw_ethtool_stats.h:90: the word UNIT_bytes is defined and no row uses it
 a scope no row uses	rtw_ethtool_stats.h:84: the word SCOPE_chip is defined and no row uses it
