@@ -1,0 +1,5 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     csa_tx_drop_test
+relocations:     []
+...
