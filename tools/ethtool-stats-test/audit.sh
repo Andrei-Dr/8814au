@@ -46,7 +46,7 @@ audit() {
 	/^[ \t]*$/ { next }
 	/^\/\*/ { if ($0 !~ /\*\/[ \t]*$/) incomment = 1; next }
 	/^#ifdef CONFIG_[A-Z0-9_]+$/ { depth++; kind[depth] = "option"; next }
-	/^#ifndef RTW_RECV_STAT_OPTIONS_DECIDED$/ || /^#ifndef RTW_STAT_RX_(DROP|SKIP|URB)$/ { depth++; kind[depth] = "own"; own++; next }
+	/^#ifndef RTW_RECV_STAT_OPTIONS_DECIDED$/ || /^#ifndef RTW_STAT_RX_(DROP|SKIP|URB)$/ || /^#ifndef RTW_STAT_SIGNED$/ { depth++; kind[depth] = "own"; own++; next }
 	/^#endif$/ {
 		if (depth < 1) fail("#endif without its #ifdef")
 		else { if (kind[depth] == "own") own--; depth-- }
@@ -58,16 +58,16 @@ audit() {
 		w = $2; sub(/^RTW_STAT_/, "", w); word[w] = NR
 		next
 	}
-	/^#define RTW_STAT_RX_(DROP|SKIP|URB)\([a-z, ]+\) RTW_STAT\(.+\)$/ { if (!own) fail("a row kind defined outside its #ifndef"); next }
-	/^#undef RTW_STAT(_RX_(DROP|SKIP|URB))?$/ { if (depth) fail("#undef under a condition"); next }
+	/^#define RTW_STAT_RX_(DROP|SKIP|URB)\([a-z, ]+\) RTW_STAT\(.+\)$/ || /^#define RTW_STAT_SIGNED\([a-z, ]+\) RTW_STAT\(.+\)$/ { if (!own) fail("a row kind defined outside its #ifndef"); next }
+	/^#undef RTW_STAT(_RX_(DROP|SKIP|URB)|_SIGNED)?$/ { if (depth) fail("#undef under a condition"); next }
 	/^#/ { fail("a preprocessor line the table is not made with (no #if, #elif, #else or #include here)"); next }
-	/^RTW_STAT(_RX_(DROP|SKIP|URB))?\(/ {
+	/^RTW_STAT(_RX_(DROP|SKIP|URB)|_SIGNED)?\(/ {
 		rows++
 		if (own) fail("a row inside the lines the table is made with")
 		if ($0 !~ /\)\t\/\* [^ ].* \*\/$/ || $0 ~ /\*\/.*\/\*/)
 			fail("a row is one line: the row, a tab, and its comment")
-		else if ($0 ~ /^RTW_STAT\(/ && $0 !~ /^RTW_STAT\([a-z0-9_]+, [a-z]+, [a-z]+, [A-Za-z]+, [a-z]+, [^ ].*\)\t/)
-			fail("RTW_STAT(name, kind, scope, unit, domain, value)")
+		else if ($0 ~ /^RTW_STAT(_SIGNED)?\(/ && $0 !~ /^RTW_STAT(_SIGNED)?\([a-z0-9_]+, [a-z]+, [a-z]+, [A-Za-z]+, [a-z]+, [^ ].*\)\t/)
+			fail("RTW_STAT(name, kind, scope, unit, domain, value) or RTW_STAT_SIGNED(name, kind, scope, unit, domain, value)")
 		else if ($0 ~ /^RTW_STAT_RX_(DROP|SKIP)\(/ && $0 !~ /^RTW_STAT_RX_(DROP|SKIP)\([A-Z0-9_]+, [a-z0-9_]+, [a-z]+, [A-Za-z]+, [a-z]+\)\t/)
 			fail("RTW_STAT_RX_DROP(ID, name, scope, unit, domain) or RTW_STAT_RX_SKIP(ID, name, scope, unit, domain)")
 		else if ($0 ~ /^RTW_STAT_RX_URB\(/ && $0 !~ /^RTW_STAT_RX_URB\([a-z0-9_]+, [A-Za-z]+, [a-z]+\)\t/)
@@ -76,7 +76,7 @@ audit() {
 			# the words this row uses, by column
 			s = $0; sub(/\)\t\/\*.*$/, "", s); form = s; sub(/\(.*$/, "", form); sub(/^[A-Z_]+\(/, "", s)
 			split(s, c, ", ")
-			if (form == "RTW_STAT") {
+			if (form == "RTW_STAT" || form == "RTW_STAT_SIGNED") {
 				used["KIND_" c[2]] = 1; used["SCOPE_" c[3]] = 1; used["UNIT_" c[4]] = 1; used["DOMAIN_" c[5]] = 1
 				if (c[1] ~ /^dig_(fa|cca|bcn)$/ && $0 !~ /\/\* .* per 2 s[:,; ].* \*\/$/)
 					fail("a count of a period of the gain control says its period: per 2 s")
@@ -306,6 +306,8 @@ selftest() {
 	neg "a name with a capital letter" $t 's/^RTW_STAT\(dig_igi,/RTW_STAT(dig_IGI,/m'
 	neg "a reason whose ID is not in capitals" $t 's/^RTW_STAT_RX_SKIP\(SEQ_GAP,/RTW_STAT_RX_SKIP(seq_gap,/m'
 	neg "a row with five columns" $t 's/^RTW_STAT\(tx_acked, counter, interface, frames, air, tx_rpt\.ok\)/RTW_STAT(tx_acked, counter, interface, frames, tx_rpt.ok)/m'
+	neg "a signed row with five columns" $t 's/^RTW_STAT_SIGNED\(cfo_khz, gauge, device, khz, air, tele\.cfo_khz\)/RTW_STAT_SIGNED(cfo_khz, gauge, device, khz, tele.cfo_khz)/m'
+	neg "the default of the signed row defined outside its #ifndef" $t 's/^#ifndef RTW_STAT_SIGNED\n(#define RTW_STAT_SIGNED\([^\n]*\))\n#endif$/$1\n#endif/m'
 	neg "an URB row with a value of its own" $t 's/^RTW_STAT_RX_URB\(halt, events, usb\)/RTW_STAT_RX_URB(halt, events, usb, 0)/m'
 	neg "a statement between the rows" $t 's/^(RTW_STAT\(tx_failed,)/data[0] = 0;\n$1/m'
 	neg "another header included from the table" $t 's/^(#ifdef CONFIG_PROC_DEBUG)$/#include <rtw_debug.h>\n$1/m'

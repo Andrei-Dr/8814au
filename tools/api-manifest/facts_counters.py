@@ -170,14 +170,18 @@ def _collect_table(root):
             continue
         if re.fullmatch(r'#\s*(ifn?def\s+\w+|endif|undef\s+\w+|error\b.*|define\s+RTW_STAT_RX_(DROP|SKIP|URB)\(.*)', s):
             continue
-        m = re.fullmatch(r'(RTW_STAT(?:_RX_DROP|_RX_SKIP|_RX_URB)?)\((.*)\)', s)
+        if re.fullmatch(r'#\s*(ifn?def\s+\w+|endif|undef\s+\w+|error\b.*|define\s+RTW_STAT_(?:RX_(?:DROP|SKIP|URB)|SIGNED)\(.*)', s):
+            continue
+        m = re.fullmatch(r'(RTW_STAT(?:_RX_DROP|_RX_SKIP|_RX_URB|_SIGNED)?)\((.*)\)', s)
         if not m:
             raise FactsError('%s:%d: %r is not a line this reader knows' % (TABLE, ln + 1, s))
         form, args = m.group(1), _args(m.group(2))
-        if form == 'RTW_STAT':
+        if form in ('RTW_STAT', 'RTW_STAT_SIGNED'):
             if len(args) < 6:
                 raise FactsError('%s:%d: RTW_STAT takes name, kind, scope, unit, domain, value' % (TABLE, ln + 1))
             row = dict(zip(('name',) + COLUMNS, args[:5]))
+            if form == 'RTW_STAT_SIGNED':
+                row['signed'] = True
         else:
             prefix, kind, scope, cols = TYPED[form]
             if len(args) != len(cols):
@@ -218,6 +222,7 @@ def generate(root):
     if _has_table(root):
         rows, vocab = _collect_table(root)
         counters = [dict((k, r[k]) for k in ('name', 'guard', 'kind', 'scope', 'unit', 'domain', 'doc'))
+                    | ({'signed': True} if r.get('signed') else {})
                     for r in rows]
         return {'source': 'stat-table', 'count': len(counters), 'vocabulary': vocab, 'counters': counters}
     out = _collect(root)
@@ -226,13 +231,13 @@ def generate(root):
     return {'source': 'names-initializer', 'count': len(counters), 'counters': counters}
 
 
-STRUCTURAL = ('name', 'guard', 'kind', 'scope', 'unit', 'domain')
+STRUCTURAL = ('name', 'guard', 'kind', 'scope', 'unit', 'domain', 'signed')
 
 
 def structural(facts):
     """Everything but the doc text, in ethtool order (the order is part of the interface), and the stat table's
     vocabulary when there is one."""
-    rows = [{k: c[k] for k in STRUCTURAL} for c in facts['counters']]
+    rows = [{k: c.get(k, False) for k in STRUCTURAL} for c in facts['counters']]
     if 'vocabulary' in facts:
         return {'vocabulary': facts['vocabulary'], 'counters': rows}
     return rows

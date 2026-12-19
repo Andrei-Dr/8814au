@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 153,
+  "count": 146,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -12,11 +12,13 @@
       "transfers",
       "URBs",
       "stations",
-      "reports",
       "flag",
       "index",
       "state",
-      "code"
+      "code",
+      "ns",
+      "ms",
+      "khz"
     ],
     "domain": ["air", "usb", "host", "firmware", "policy"]
   },
@@ -748,7 +750,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "air",
-      "doc": "false alarms on a CCK preamble per 2 s: the count of the tick's last period"
+      "doc": "false alarms on a CCK preamble per tick period: the count of the tick's last period"
     },
     {
       "name": "fa_ofdm",
@@ -757,7 +759,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "air",
-      "doc": "false alarms on an OFDM preamble per 2 s: the count of the tick's last period"
+      "doc": "false alarms on an OFDM preamble per tick period: the count of the tick's last period"
     },
     {
       "name": "cca_cck",
@@ -766,7 +768,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "air",
-      "doc": "carrier detections with a CCK preamble per 2 s: the count of the tick's last period"
+      "doc": "carrier detections with a CCK preamble per tick period: the count of the tick's last period"
     },
     {
       "name": "cca_ofdm",
@@ -775,7 +777,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "air",
-      "doc": "carrier detections with an OFDM preamble per 2 s: the count of the tick's last period"
+      "doc": "carrier detections with an OFDM preamble per tick period: the count of the tick's last period"
     },
     {
       "name": "crc_ok_cck",
@@ -784,7 +786,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "CCK PHY words whose CRC32 passed per 2 s: the count of the tick's last period"
+      "doc": "CCK PHY words whose CRC32 passed per tick period: the count of the tick's last period"
     },
     {
       "name": "crc_err_cck",
@@ -793,7 +795,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "CCK PHY words whose CRC32 failed per 2 s: the count of the tick's last period"
+      "doc": "CCK PHY words whose CRC32 failed per tick period: the count of the tick's last period"
     },
     {
       "name": "crc_ok_ofdm",
@@ -802,7 +804,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "OFDM PHY words that were not aggregated, CRC32 passed per 2 s: the count of the tick's last period"
+      "doc": "legacy OFDM PHY words (neither HT nor VHT) whose CRC32 passed per tick period: the count of the tick's last period"
     },
     {
       "name": "crc_err_ofdm",
@@ -811,7 +813,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "OFDM PHY words that were not aggregated, CRC32 failed per 2 s: the count of the tick's last period"
+      "doc": "legacy OFDM PHY words (neither HT nor VHT) whose CRC32 failed per tick period: the count of the tick's last period"
     },
     {
       "name": "crc_ok_ht",
@@ -820,7 +822,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "HT PHY words whose CRC32 passed per 2 s, aggregated or not: the count of the tick's last period"
+      "doc": "HT PHY words whose CRC32 passed per tick period, aggregated or not: the count of the tick's last period"
     },
     {
       "name": "crc_err_ht",
@@ -829,25 +831,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "HT PHY words whose CRC32 failed per 2 s, aggregated or not: the count of the tick's last period"
-    },
-    {
-      "name": "crc_ok_ht_agg",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "PPDUs",
-      "domain": "air",
-      "doc": "of the HT words that passed, those that came aggregated per 2 s: the count of the tick's last period"
-    },
-    {
-      "name": "crc_err_ht_agg",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "PPDUs",
-      "domain": "air",
-      "doc": "of the HT words that failed, those that came aggregated per 2 s: the count of the tick's last period"
+      "doc": "HT PHY words whose CRC32 failed per tick period, aggregated or not: the count of the tick's last period"
     },
     {
       "name": "crc_ok_vht",
@@ -856,7 +840,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "VHT PHY words whose CRC32 passed per 2 s: the count of the tick's last period"
+      "doc": "VHT PHY words whose CRC32 passed per tick period: the count of the tick's last period"
     },
     {
       "name": "crc_err_vht",
@@ -865,7 +849,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "VHT PHY words whose CRC32 failed per 2 s: the count of the tick's last period"
+      "doc": "VHT PHY words whose CRC32 failed per tick period: the count of the tick's last period"
     },
     {
       "name": "crc_ok_all",
@@ -874,7 +858,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "every PHY word whose CRC32 passed per 2 s, whatever PHY type: the count of the tick's last period"
+      "doc": "every PHY word whose CRC32 passed per tick period, whatever PHY type: the CCK, OFDM, HT and VHT counts summed, each of them counted once (the tick period)"
     },
     {
       "name": "crc_err_all",
@@ -883,7 +867,7 @@
       "scope": "device",
       "unit": "PPDUs",
       "domain": "air",
-      "doc": "every PHY word whose CRC32 failed per 2 s, whatever PHY type: the count of the tick's last period"
+      "doc": "every PHY word whose CRC32 failed per tick period, whatever PHY type: the CCK, OFDM, HT and VHT counts summed, each of them counted once (the tick period)"
     },
     {
       "name": "edcca_on",
@@ -892,7 +876,7 @@
       "scope": "device",
       "unit": "flag",
       "domain": "policy",
-      "doc": "1 while the energy-detect thresholds run, per the baseband's own flag: what is in force, not a choice of this driver's parameter alone"
+      "doc": "1 when the baseband's energy-detect indication bit stood as the tick's read of it: what the MAC deferred on at that moment, not a choice of this driver's parameter alone"
     },
     {
       "name": "nhm_ratio",
@@ -1216,97 +1200,53 @@
       "scope": "device",
       "unit": "events",
       "domain": "host",
-      "doc": "dynamic ticks copied since the device's phydm init"
+      "doc": "dynamic ticks copied since this adapter was probed: kept across phydm inits, so it never restarts"
     },
     {
-      "name": "phydm_tick_ms",
+      "name": "phydm_tick_ns",
       "guard": [],
       "kind": "gauge",
       "scope": "device",
-      "unit": "index",
+      "unit": "ns",
       "domain": "host",
-      "doc": "ms since boot at the last copy of the tick's values"
+      "doc": "CLOCK_BOOTTIME of the last copy of the tick's values, ns: a reader on that clock can tell the record's age"
     },
     {
-      "name": "cfo_tail_a",
+      "name": "phydm_period_ms",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "ms",
+      "domain": "policy",
+      "doc": "the tick's period, ms (RTW_DYNAMIC_CHECK_MS): what one period of the per-tick counts covers"
+    },
+    {
+      "name": "cfo_khz",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "khz",
+      "domain": "air",
+      "doc": "carrier frequency offset phydm averaged for its last tracked period, kHz, signed: the value its crystal tuning works from",
+      "signed": true
+    },
+    {
+      "name": "cfo_crystal_cap",
       "guard": [],
       "kind": "gauge",
       "scope": "device",
       "unit": "index",
-      "domain": "air",
-      "doc": "carrier frequency offset tracked on path A: the raw tail, 2.5 kHz per unit per report, signed"
+      "domain": "policy",
+      "doc": "the crystal capacity the CFO tracking last tuned to"
     },
     {
-      "name": "cfo_tail_b",
+      "name": "cfo_adjusted",
       "guard": [],
       "kind": "gauge",
       "scope": "device",
-      "unit": "index",
-      "domain": "air",
-      "doc": "carrier frequency offset tracked on path B: the raw tail, 2.5 kHz per unit per report, signed"
-    },
-    {
-      "name": "cfo_tail_c",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "index",
-      "domain": "air",
-      "doc": "carrier frequency offset tracked on path C: the raw tail, 2.5 kHz per unit per report, signed"
-    },
-    {
-      "name": "cfo_tail_d",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "index",
-      "domain": "air",
-      "doc": "carrier frequency offset tracked on path D: the raw tail, 2.5 kHz per unit per report, signed"
-    },
-    {
-      "name": "cfo_frames",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "frames",
-      "domain": "air",
-      "doc": "frames whose offset is averaged into cfo_tail_*: 0 while there is no link"
-    },
-    {
-      "name": "cfo_cnt_a",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "reports",
-      "domain": "air",
-      "doc": "reports summed into cfo_tail_a: its average in kHz is 2.5 times that over this"
-    },
-    {
-      "name": "cfo_cnt_b",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "reports",
-      "domain": "air",
-      "doc": "reports summed into cfo_tail_b: its average in kHz is 2.5 times that over this"
-    },
-    {
-      "name": "cfo_cnt_c",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "reports",
-      "domain": "air",
-      "doc": "reports summed into cfo_tail_c: its average in kHz is 2.5 times that over this"
-    },
-    {
-      "name": "cfo_cnt_d",
-      "guard": [],
-      "kind": "gauge",
-      "scope": "device",
-      "unit": "reports",
-      "domain": "air",
-      "doc": "reports summed into cfo_tail_d: its average in kHz is 2.5 times that over this"
+      "unit": "flag",
+      "domain": "policy",
+      "doc": "1 once the CFO tracking has begun adjusting the crystal capacity"
     },
     {
       "name": "mon_fcsfail_if",
