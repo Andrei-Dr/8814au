@@ -846,3 +846,23 @@ perl s/(\n#ifdef CONFIG_IOCTL_CFG80211\n\t\tif \(rtw_cfg80211_mon_vif_running\(i
 mutant regression 357 (csa-drop.rules): the cycle asks the choice a second time
 file core/rtw_cmd.c
 perl s/(\n\trtw_csa_tx_drop_run\(pri\);)/\n\tif (READ_ONCE(rtw_csa_tx_drop))\n\t\trtw_csa_tx_drop_run(pri);/
+
+mutant regression 358 (csa-drop.rules): the trigger's call sits behind CONFIG_IPS again, which the default build does not set
+file os_dep/linux/rtw_proc.c
+perl s/\t\t\trtw_csa_tx_drop_trigger\(padapter\);/\t\t\t\/#ifdef CONFIG_IPS\n\t\t\trtw_csa_tx_drop_trigger(padapter);\n\t\t\t#endif/
+
+mutant regression 359 (csa-drop.rules): the cycle goes back to _ips_enter(), which power save alone compiles
+file core/rtw_cmd.c
+perl s/\trtw_ips_pwr_down\(pri\);/\t_ips_enter(pri);/
+
+mutant regression 360 (csa-drop.rules): the cycle writes the power save bookkeeping it is not supposed to touch
+file core/rtw_cmd.c
+perl s/(\trtw_ips_pwr_down\(pri\);)/\tpwrpriv->change_rfpwrstate = rf_off;\n$1/
+
+mutant regression 361 (csa-drop.rules): a failed bring-up leaves TX enabled on a chip that stayed down
+file core/rtw_cmd.c
+perl s/\t\tRTW_DISABLE_FUNC\(pri, DF_TX_BIT\);//
+
+mutant regression 362 (csa-drop.rules): the trigger wakes the MAC IDs before the cycle ran
+file core/rtw_cmd.c
+perl s/(\trtw_csa_tx_drop_stay\(pri, ifbmp_s\);)\n\trtw_hal_macid_wakeup_all_used\(pri\);/\trtw_hal_macid_wakeup_all_used(pri);\n$1/

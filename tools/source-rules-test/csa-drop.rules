@@ -1,15 +1,19 @@
 # The drop at the tail of a channel switch that has no channel of the plan in
-# force to go to: the switch ends the links and then runs the power save
-# cycle, so the frames the chip holds for those links end with them instead
-# of leaving on the channel they were left. tools/csa-tx-drop-test runs the
-# tail and its rules on the host; these rules hold the source shape that
-# decision has to keep: the tail sits between the disconnect and the wake,
-# the choice of whether to run it is read once and only there, both forms of
-# monitor mode are reasons to skip it, and the cycle asks _ips_enter() for
-# the power down and runs under the power lock.
+# force to go to: the switch ends the links and then runs the power down/up
+# pair, so the frames the chip holds for those links end with them instead of
+# leaving on the channel they were left. tools/csa-tx-drop-test runs the tail
+# and its rules on the host; these rules hold the source shape that decision
+# has to keep: the tail sits between the disconnect and the wake, the choice
+# of whether to run it is read once and only there, both forms of monitor
+# mode are reasons to skip it, the cycle runs the pair under the power lock
+# without touching the power save bookkeeping (which is why it is in the
+# default build, where CONFIG_IPS is not set), a failed bring-up leaves the
+# adapter definedly down, and the debug trigger runs the same tail.
 
 rule the switch runs the drop on the decision, once, and before the MAC IDs wake
 in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
+count 1 ^rtw_dfs_end_links\(pri_adapter, ifbmp_s\);$
+order rtw_dfs_end_links\(pri_adapter, ifbmp_s\); => if \(req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)\) => rtw_hal_macid_wakeup_all_used\(pri_adapter\);
 guard if \(req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)\) => rtw_csa_tx_drop_stay\(pri_adapter, ifbmp_s\); before rtw_hal_macid_wakeup_all_used\(pri_adapter\);
 count 1 ^rtw_csa_tx_drop_stay\(pri_adapter, ifbmp_s\);$
 count 1 ^rtw_hal_macid_wakeup_all_used\(pri_adapter\);$
@@ -35,8 +39,21 @@ in core/rtw_cmd.c rtw_csa_tx_drop_stay
 guard if \(other\) \{ => RTW_INFO\("%s iface %u still uses the chip[^\n]*\); => return;
 call rtw_csa_tx_drop_run\(pri\);
 
-rule the cycle asks _ips_enter() for the power down it works on, and the pair runs under the power lock
+rule the cycle runs the power down/up pair that power save itself runs, under the power lock, touches no power save bookkeeping, and leaves a failed bring-up definedly down
 in core/rtw_cmd.c rtw_csa_tx_drop_run
-order _enter_pwrlock\(&pwrpriv\->lock\); => pwrpriv->change_rfpwrstate = rf_off; => _ips_enter\(pri\);
-order _ips_enter\(pri\); => if \(_ips_leave\(pri\) != _SUCCESS\) => _exit_pwrlock\(&pwrpriv\->lock\);
-count 2 ^_exit_pwrlock\(&pwrpriv\->lock\);$
+order _enter_pwrlock\(&pwrpriv->lock\); => rtw_ips_pwr_down\(pri\);
+order rtw_ips_pwr_down\(pri\); => up = rtw_ips_pwr_up\(pri\); => RTW_DISABLE_FUNC\(pri, DF_TX_BIT\); => _exit_pwrlock\(&pwrpriv->lock\);
+count 2 ^_exit_pwrlock\(&pwrpriv->lock\);$
+never _ips_enter\(|_ips_leave\(
+never pwrpriv->change_rfpwrstate
+never ^pwrpriv->bips_processing = 
+never ^pwrpriv->rf_pwrstate = 
+need pri->net_closed = _TRUE;
+
+rule the debug trigger runs the shipped tail: the links end, the chip is cycled, the MAC IDs wake
+in core/rtw_cmd.c rtw_csa_tx_drop_trigger
+order rtw_dfs_end_links\(pri, ifbmp_s\); => rtw_csa_tx_drop_stay\(pri, ifbmp_s\); => rtw_hal_macid_wakeup_all_used\(pri\);
+count 1 rtw_csa_tx_drop_stay\(pri, ifbmp_s\);
+count 1 ^rtw_dfs_end_links\(pri, ifbmp_s\);$
+in os_dep/linux/rtw_proc.c
+call rtw_csa_tx_drop_trigger\(padapter\); inside if \(sscanf\(tmp, "%d", &v\) == 1 && v == 1\)
