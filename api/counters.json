@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 149,
+  "count": 153,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -12,6 +12,7 @@
       "transfers",
       "URBs",
       "stations",
+      "reports",
       "flag",
       "index",
       "state",
@@ -1233,7 +1234,7 @@
       "scope": "device",
       "unit": "index",
       "domain": "air",
-      "doc": "carrier frequency offset averaged on path A: Hz, signed"
+      "doc": "carrier frequency offset tracked on path A: the raw tail, 2.5 kHz per unit per report, signed"
     },
     {
       "name": "cfo_tail_b",
@@ -1242,7 +1243,7 @@
       "scope": "device",
       "unit": "index",
       "domain": "air",
-      "doc": "carrier frequency offset averaged on path B: Hz, signed"
+      "doc": "carrier frequency offset tracked on path B: the raw tail, 2.5 kHz per unit per report, signed"
     },
     {
       "name": "cfo_tail_c",
@@ -1251,7 +1252,7 @@
       "scope": "device",
       "unit": "index",
       "domain": "air",
-      "doc": "carrier frequency offset averaged on path C: Hz, signed"
+      "doc": "carrier frequency offset tracked on path C: the raw tail, 2.5 kHz per unit per report, signed"
     },
     {
       "name": "cfo_tail_d",
@@ -1260,7 +1261,7 @@
       "scope": "device",
       "unit": "index",
       "domain": "air",
-      "doc": "carrier frequency offset averaged on path D: Hz, signed"
+      "doc": "carrier frequency offset tracked on path D: the raw tail, 2.5 kHz per unit per report, signed"
     },
     {
       "name": "cfo_frames",
@@ -1270,6 +1271,42 @@
       "unit": "frames",
       "domain": "air",
       "doc": "frames whose offset is averaged into cfo_tail_*: 0 while there is no link"
+    },
+    {
+      "name": "cfo_cnt_a",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "reports",
+      "domain": "air",
+      "doc": "reports summed into cfo_tail_a: its average in kHz is 2.5 times that over this"
+    },
+    {
+      "name": "cfo_cnt_b",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "reports",
+      "domain": "air",
+      "doc": "reports summed into cfo_tail_b: its average in kHz is 2.5 times that over this"
+    },
+    {
+      "name": "cfo_cnt_c",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "reports",
+      "domain": "air",
+      "doc": "reports summed into cfo_tail_c: its average in kHz is 2.5 times that over this"
+    },
+    {
+      "name": "cfo_cnt_d",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "reports",
+      "domain": "air",
+      "doc": "reports summed into cfo_tail_d: its average in kHz is 2.5 times that over this"
     },
     {
       "name": "mon_fcsfail_if",
