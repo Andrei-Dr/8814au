@@ -34,6 +34,7 @@
 #include "../hal/hal_dm_acs.h"
 #endif
 #include <rtw_txpwr_user.h>
+#include <rtw_phydm_tele.h>
 
 /*
  * <Roger_Notes> For RTL8723 WiFi/BT/GPS multi-function configuration. 2010.10.06.
@@ -610,6 +611,8 @@ typedef struct hal_com_data {
 	u8			INIDATA_RATE[MACID_NUM_SW_LIMIT];
 
 	struct dm_struct	 odmpriv;
+	/* the tick's values copied for readers at the end of each phydm tick: rtw_phydm_tele.h */
+	struct rtw_phydm_tele phydm_tele;
 	u64			bk_rf_ability;
 	u8			bIQKInitialized;
 	u8			bNeedIQK;
