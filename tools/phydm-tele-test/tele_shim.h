@@ -1,13 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 /*
- * What tele_extract.h needs from the driver and from phydm: the types and
- * atomics of the record, a fake dm_struct carrying the same fields under
- * the same names (the Makefile checks those names and the constants
- * against the phydm headers on every build), and a jiffies the test can
- * move. The seqcount here is the same shape as the kernel's: an odd count
- * says a writer is inside the section, and a reader retries on that; it
- * does not spin the reader the way the kernel's read_seqcount_begin does,
- * which only changes how long a racing reader waits, not what it can see.
+ * What tele_extract.h needs from the driver and from phydm: the types of
+ * the record, a fake dm_struct carrying the same fields under the same
+ * names (the Makefile checks those names and the constants against the
+ * phydm headers on every build), a CLOCK_BOOTTIME the test can move, and
+ * the tick's period as the driver names it. The seqlock here is the same
+ * shape as the kernel's: an odd count says a writer is inside the section,
+ * writers serialize and a reader retries on that; it does not spin the
+ * reader the way the kernel's reader does, which only changes how long a
+ * racing reader waits, not what it can see.
  */
 #ifndef __TELE_SHIM_H__
 #define __TELE_SHIM_H__
@@ -23,18 +24,28 @@
 
 #define BUILD_BUG_ON(e) ((void)sizeof(char[1 - 2 * !!(e)]))
 
-/* jiffies, in the model one tick of the clock per millisecond */
-extern _Atomic unsigned long long shim_jiffies;
-#define jiffies ((unsigned long long)atomic_load(&shim_jiffies))
-static inline u64 jiffies_to_msecs(unsigned long long j)
+typedef u8 boolean;
+#define true 1
+#define false 0
+
+/* CLOCK_BOOTTIME of the model, in ns; the test moves it as it fills */
+extern _Atomic unsigned long long shim_boottime;
+typedef unsigned long long ktime_t;
+static inline ktime_t ktime_get_boottime(void)
 {
-	return (u64)j;
+	return (ktime_t)atomic_load(&shim_boottime);
 }
+static inline u64 ktime_to_ns(ktime_t k)
+{
+	return (u64)k;
+}
+
+/* the tick's period, as the driver names it (the Makefile checks include/rtw_mlme.h) */
+#define RTW_DYNAMIC_CHECK_MS 2000
 
 /* the phydm constants the record sizes itself by (the Makefile checks them) */
 #define NHM_RPT_NUM 12
 #define NHM_TH_NUM 11
-#define PHYDM_MAX_RF_PATH 4
 #define NHM_SUPPORT
 #define CLM_SUPPORT
 
@@ -50,8 +61,6 @@ struct phydm_fa_struct {
 	u32 cnt_ofdm_crc32_error;
 	u32 cnt_ht_crc32_ok;
 	u32 cnt_ht_crc32_error;
-	u32 cnt_ht_crc32_ok_agg;
-	u32 cnt_ht_crc32_error_agg;
 	u32 cnt_vht_crc32_ok;
 	u32 cnt_vht_crc32_error;
 	u32 cnt_crc32_ok_all;
@@ -77,12 +86,13 @@ struct ccx_info {
 };
 
 struct phydm_cfo_track_struct {
-	s32 CFO_tail[PHYDM_MAX_RF_PATH];
-	u32 CFO_cnt[PHYDM_MAX_RF_PATH];
-	u32 packet_count;
+	boolean is_adjust;
+	u8 crystal_cap;
+	s32 CFO_ave_pre;
 };
 
 struct dm_struct {
+	u8 disable_phydm_watchdog;
 	struct phydm_fa_struct false_alm_cnt;
 	struct ccx_info dm_ccx_info;
 	struct phydm_cfo_track_struct dm_cfo_track;

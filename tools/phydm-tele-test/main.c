@@ -1,24 +1,26 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * Host test of the phydm tick's copy (include/rtw_phydm_tele.h, the three
+ * Host test of the phydm tick's copy (include/rtw_phydm_tele.h, the four
  * functions of hal/hal_dm.c that tele_extract.h cuts out). What it holds:
  *
- *   - fill and copy move every field, with the sign of CFO kept;
- *   - the tick is counted and timed, and init starts it over;
+ *   - fill and copy move every field, with the sign of the CFO kept;
+ *   - the tick is counted, timed on CLOCK_BOOTTIME and stamps its period;
+ *     setup opens the record and reset re-zeroes it keeping the tick;
+ *   - the fill stays away when phydm skipped the tick;
  *   - the rows ethtool -S shows of the record are exactly the expected
- *     ones, with the expected kind, scope, unit, domain and the expected
- *     field of the reader struct as their value, and no two of them read
- *     the same field;
- *   - a reader racing the tick never sees a mix: the scalars are always a
- *     whole generation's and the NHM set is always taken whole, once while
- *     a writer demonstrably sits inside the seq section and once again as
- *     a fill/copy race of a few million passes.
+ *     ones, with the expected kind, scope, unit, domain, signedness and the
+ *     expected field of the reader struct as their value, and no two of
+ *     them read the same field;
+ *   - a reader racing the tick never sees a mix: the whole record is one
+ *     seqlock generation, checked field against field against the
+ *     generation it names - once while a writer demonstrably sits inside
+ *     the section and once again as a fill/copy/reset race of a few
+ *     million passes.
  *
  * The torn reads model here are what the Pi cannot show: a single-core,
  * non-SMP target cannot run the reader while the writer is halfway
- * through. The record's answer is atomic64_t scalars and a seqcount over
- * the NHM set (rtw_phydm_tele.h); these tests fail if either protection
- * goes.
+ * through. The record's answer is one seqlock_t over everything
+ * (rtw_phydm_tele.h); these tests fail if that protection goes.
  */
 #include <pthread.h>
 #include <sched.h>
@@ -38,27 +40,41 @@
 #include "tele_shim.h"
 #include "rtw_phydm_tele.h"
 
-_Atomic unsigned long long shim_jiffies;
+_Atomic unsigned long long shim_boottime;
 
 #include "tele_extract.h"
 
-/* the table, stringified as tools read it */
+/* the table, stringified as tools read it; the signed rows keep that fact */
 enum tele_stat {
 #define RTW_STAT(name, kind, scope, unit, domain, value) TELE_STAT_##name,
+#define RTW_STAT_SIGNED(name, kind, scope, unit, domain, value) TELE_STAT_##name,
 #include "rtw_ethtool_stats.h"
 	TELE_STAT_NUM
 };
 
 struct row {
 	const char *name, *kind, *scope, *unit, *domain, *value;
+	int signed_;
 };
 
 static const struct row rows[] = {
-#define RTW_STAT(name, kind, scope, unit, domain, value) [TELE_STAT_##name] = { #name, #kind, #scope, #unit, #domain, #value },
+#define RTW_STAT(name, kind, scope, unit, domain, value) \
+	[TELE_STAT_##name] = { #name, #kind, #scope, #unit, #domain, #value, 0 },
+#define RTW_STAT_SIGNED(name, kind, scope, unit, domain, value) \
+	[TELE_STAT_##name] = { #name, #kind, #scope, #unit, #domain, #value, 1 },
 #include "rtw_ethtool_stats.h"
 };
 
 static int failures;
+
+/* the driver gets its record zeroed: HAL_DATA_TYPE comes from rtw_zvmalloc (hal_intf.c),
+ * and setup only opens the seq section on top of that */
+static void setup_rec(struct rtw_phydm_tele *r)
+{
+	memset(r, 0, sizeof(*r));
+	rtw_phydm_tele_setup(r);
+}
+
 
 #define CHECK(cond, ...) do { \
 	if (!(cond)) { \
@@ -87,72 +103,66 @@ static const struct row *find(const char *name)
  */
 struct tele_case {
 	const char *name, *kind, *scope, *unit, *domain, *value;
+	int signed_;
 };
 
 static const struct tele_case tele_cases[] = {
-	{ "fa_cck", "gauge", "device", "events", "air", "tele.fa_cck" },
-	{ "fa_ofdm", "gauge", "device", "events", "air", "tele.fa_ofdm" },
-	{ "cca_cck", "gauge", "device", "events", "air", "tele.cca_cck" },
-	{ "cca_ofdm", "gauge", "device", "events", "air", "tele.cca_ofdm" },
-	{ "crc_ok_cck", "gauge", "device", "PPDUs", "air", "tele.crc_ok_cck" },
-	{ "crc_err_cck", "gauge", "device", "PPDUs", "air", "tele.crc_err_cck" },
-	{ "crc_ok_ofdm", "gauge", "device", "PPDUs", "air", "tele.crc_ok_ofdm" },
-	{ "crc_err_ofdm", "gauge", "device", "PPDUs", "air", "tele.crc_err_ofdm" },
-	{ "crc_ok_ht", "gauge", "device", "PPDUs", "air", "tele.crc_ok_ht" },
-	{ "crc_err_ht", "gauge", "device", "PPDUs", "air", "tele.crc_err_ht" },
-	{ "crc_ok_ht_agg", "gauge", "device", "PPDUs", "air", "tele.crc_ok_ht_agg" },
-	{ "crc_err_ht_agg", "gauge", "device", "PPDUs", "air", "tele.crc_err_ht_agg" },
-	{ "crc_ok_vht", "gauge", "device", "PPDUs", "air", "tele.crc_ok_vht" },
-	{ "crc_err_vht", "gauge", "device", "PPDUs", "air", "tele.crc_err_vht" },
-	{ "crc_ok_all", "gauge", "device", "PPDUs", "air", "tele.crc_ok_all" },
-	{ "crc_err_all", "gauge", "device", "PPDUs", "air", "tele.crc_err_all" },
-	{ "edcca_on", "gauge", "device", "flag", "policy", "tele.edcca" },
-	{ "nhm_ratio", "gauge", "device", "index", "air", "tele.nhm_ratio" },
-	{ "nhm_igi", "gauge", "device", "index", "policy", "tele.nhm_igi" },
-	{ "nhm_period", "gauge", "device", "index", "policy", "tele.nhm_period" },
-	{ "nhm_sum", "gauge", "device", "index", "air", "tele.nhm_sum" },
-	{ "nhm_stamp", "gauge", "device", "events", "air", "tele.nhm_stamp" },
-	{ "nhm_incl_cca", "gauge", "device", "flag", "policy", "tele.nhm_incl_cca" },
-	{ "nhm_incl_txon", "gauge", "device", "flag", "policy", "tele.nhm_incl_txon" },
-	{ "nhm_divider", "gauge", "device", "code", "policy", "tele.nhm_divider" },
-	{ "nhm_bin_00", "gauge", "device", "index", "air", "tele.nhm_bin[0]" },
-	{ "nhm_bin_01", "gauge", "device", "index", "air", "tele.nhm_bin[1]" },
-	{ "nhm_bin_02", "gauge", "device", "index", "air", "tele.nhm_bin[2]" },
-	{ "nhm_bin_03", "gauge", "device", "index", "air", "tele.nhm_bin[3]" },
-	{ "nhm_bin_04", "gauge", "device", "index", "air", "tele.nhm_bin[4]" },
-	{ "nhm_bin_05", "gauge", "device", "index", "air", "tele.nhm_bin[5]" },
-	{ "nhm_bin_06", "gauge", "device", "index", "air", "tele.nhm_bin[6]" },
-	{ "nhm_bin_07", "gauge", "device", "index", "air", "tele.nhm_bin[7]" },
-	{ "nhm_bin_08", "gauge", "device", "index", "air", "tele.nhm_bin[8]" },
-	{ "nhm_bin_09", "gauge", "device", "index", "air", "tele.nhm_bin[9]" },
-	{ "nhm_bin_10", "gauge", "device", "index", "air", "tele.nhm_bin[10]" },
-	{ "nhm_bin_11", "gauge", "device", "index", "air", "tele.nhm_bin[11]" },
-	{ "nhm_th_00", "threshold", "device", "index", "policy", "tele.nhm_th[0]" },
-	{ "nhm_th_01", "threshold", "device", "index", "policy", "tele.nhm_th[1]" },
-	{ "nhm_th_02", "threshold", "device", "index", "policy", "tele.nhm_th[2]" },
-	{ "nhm_th_03", "threshold", "device", "index", "policy", "tele.nhm_th[3]" },
-	{ "nhm_th_04", "threshold", "device", "index", "policy", "tele.nhm_th[4]" },
-	{ "nhm_th_05", "threshold", "device", "index", "policy", "tele.nhm_th[5]" },
-	{ "nhm_th_06", "threshold", "device", "index", "policy", "tele.nhm_th[6]" },
-	{ "nhm_th_07", "threshold", "device", "index", "policy", "tele.nhm_th[7]" },
-	{ "nhm_th_08", "threshold", "device", "index", "policy", "tele.nhm_th[8]" },
-	{ "nhm_th_09", "threshold", "device", "index", "policy", "tele.nhm_th[9]" },
-	{ "nhm_th_10", "threshold", "device", "index", "policy", "tele.nhm_th[10]" },
-	{ "clm_ratio", "gauge", "device", "index", "air", "tele.clm_ratio" },
-	{ "clm_result", "gauge", "device", "index", "air", "tele.clm_result" },
-	{ "clm_period", "gauge", "device", "index", "policy", "tele.clm_period" },
-	{ "clm_stamp", "gauge", "device", "events", "air", "tele.clm_stamp" },
-	{ "phydm_tick", "counter", "device", "events", "host", "tele.tick" },
-	{ "phydm_tick_ms", "gauge", "device", "index", "host", "tele.tick_ms" },
-	{ "cfo_tail_a", "gauge", "device", "index", "air", "tele.cfo[0]" },
-	{ "cfo_tail_b", "gauge", "device", "index", "air", "tele.cfo[1]" },
-	{ "cfo_tail_c", "gauge", "device", "index", "air", "tele.cfo[2]" },
-	{ "cfo_tail_d", "gauge", "device", "index", "air", "tele.cfo[3]" },
-	{ "cfo_frames", "gauge", "device", "frames", "air", "tele.cfo_frames" },
-	{ "cfo_cnt_a", "gauge", "device", "reports", "air", "tele.cfo_cnt[0]" },
-	{ "cfo_cnt_b", "gauge", "device", "reports", "air", "tele.cfo_cnt[1]" },
-	{ "cfo_cnt_c", "gauge", "device", "reports", "air", "tele.cfo_cnt[2]" },
-	{ "cfo_cnt_d", "gauge", "device", "reports", "air", "tele.cfo_cnt[3]" },
+	{ "fa_cck", "gauge", "device", "events", "air", "tele.fa_cck", 0 },
+	{ "fa_ofdm", "gauge", "device", "events", "air", "tele.fa_ofdm", 0 },
+	{ "cca_cck", "gauge", "device", "events", "air", "tele.cca_cck", 0 },
+	{ "cca_ofdm", "gauge", "device", "events", "air", "tele.cca_ofdm", 0 },
+	{ "crc_ok_cck", "gauge", "device", "PPDUs", "air", "tele.crc_ok_cck", 0 },
+	{ "crc_err_cck", "gauge", "device", "PPDUs", "air", "tele.crc_err_cck", 0 },
+	{ "crc_ok_ofdm", "gauge", "device", "PPDUs", "air", "tele.crc_ok_ofdm", 0 },
+	{ "crc_err_ofdm", "gauge", "device", "PPDUs", "air", "tele.crc_err_ofdm", 0 },
+	{ "crc_ok_ht", "gauge", "device", "PPDUs", "air", "tele.crc_ok_ht", 0 },
+	{ "crc_err_ht", "gauge", "device", "PPDUs", "air", "tele.crc_err_ht", 0 },
+	{ "crc_ok_vht", "gauge", "device", "PPDUs", "air", "tele.crc_ok_vht", 0 },
+	{ "crc_err_vht", "gauge", "device", "PPDUs", "air", "tele.crc_err_vht", 0 },
+	{ "crc_ok_all", "gauge", "device", "PPDUs", "air", "tele.crc_ok_all", 0 },
+	{ "crc_err_all", "gauge", "device", "PPDUs", "air", "tele.crc_err_all", 0 },
+	{ "edcca_on", "gauge", "device", "flag", "policy", "tele.edcca", 0 },
+	{ "nhm_ratio", "gauge", "device", "index", "air", "tele.nhm_ratio", 0 },
+	{ "nhm_igi", "gauge", "device", "index", "policy", "tele.nhm_igi", 0 },
+	{ "nhm_period", "gauge", "device", "index", "policy", "tele.nhm_period", 0 },
+	{ "nhm_sum", "gauge", "device", "index", "air", "tele.nhm_sum", 0 },
+	{ "nhm_stamp", "gauge", "device", "events", "air", "tele.nhm_stamp", 0 },
+	{ "nhm_incl_cca", "gauge", "device", "flag", "policy", "tele.nhm_incl_cca", 0 },
+	{ "nhm_incl_txon", "gauge", "device", "flag", "policy", "tele.nhm_incl_txon", 0 },
+	{ "nhm_divider", "gauge", "device", "code", "policy", "tele.nhm_divider", 0 },
+	{ "nhm_bin_00", "gauge", "device", "index", "air", "tele.nhm_bin[0]", 0 },
+	{ "nhm_bin_01", "gauge", "device", "index", "air", "tele.nhm_bin[1]", 0 },
+	{ "nhm_bin_02", "gauge", "device", "index", "air", "tele.nhm_bin[2]", 0 },
+	{ "nhm_bin_03", "gauge", "device", "index", "air", "tele.nhm_bin[3]", 0 },
+	{ "nhm_bin_04", "gauge", "device", "index", "air", "tele.nhm_bin[4]", 0 },
+	{ "nhm_bin_05", "gauge", "device", "index", "air", "tele.nhm_bin[5]", 0 },
+	{ "nhm_bin_06", "gauge", "device", "index", "air", "tele.nhm_bin[6]", 0 },
+	{ "nhm_bin_07", "gauge", "device", "index", "air", "tele.nhm_bin[7]", 0 },
+	{ "nhm_bin_08", "gauge", "device", "index", "air", "tele.nhm_bin[8]", 0 },
+	{ "nhm_bin_09", "gauge", "device", "index", "air", "tele.nhm_bin[9]", 0 },
+	{ "nhm_bin_10", "gauge", "device", "index", "air", "tele.nhm_bin[10]", 0 },
+	{ "nhm_bin_11", "gauge", "device", "index", "air", "tele.nhm_bin[11]", 0 },
+	{ "nhm_th_00", "threshold", "device", "index", "policy", "tele.nhm_th[0]", 0 },
+	{ "nhm_th_01", "threshold", "device", "index", "policy", "tele.nhm_th[1]", 0 },
+	{ "nhm_th_02", "threshold", "device", "index", "policy", "tele.nhm_th[2]", 0 },
+	{ "nhm_th_03", "threshold", "device", "index", "policy", "tele.nhm_th[3]", 0 },
+	{ "nhm_th_04", "threshold", "device", "index", "policy", "tele.nhm_th[4]", 0 },
+	{ "nhm_th_05", "threshold", "device", "index", "policy", "tele.nhm_th[5]", 0 },
+	{ "nhm_th_06", "threshold", "device", "index", "policy", "tele.nhm_th[6]", 0 },
+	{ "nhm_th_07", "threshold", "device", "index", "policy", "tele.nhm_th[7]", 0 },
+	{ "nhm_th_08", "threshold", "device", "index", "policy", "tele.nhm_th[8]", 0 },
+	{ "nhm_th_09", "threshold", "device", "index", "policy", "tele.nhm_th[9]", 0 },
+	{ "nhm_th_10", "threshold", "device", "index", "policy", "tele.nhm_th[10]", 0 },
+	{ "clm_ratio", "gauge", "device", "index", "air", "tele.clm_ratio", 0 },
+	{ "clm_result", "gauge", "device", "index", "air", "tele.clm_result", 0 },
+	{ "clm_period", "gauge", "device", "index", "policy", "tele.clm_period", 0 },
+	{ "clm_stamp", "gauge", "device", "events", "air", "tele.clm_stamp", 0 },
+	{ "phydm_tick", "counter", "device", "events", "host", "tele.tick", 0 },
+	{ "phydm_tick_ns", "gauge", "device", "ns", "host", "tele.tick_ns", 0 },
+	{ "phydm_period_ms", "gauge", "device", "ms", "policy", "tele.period_ms", 0 },
+	{ "cfo_khz", "gauge", "device", "khz", "air", "tele.cfo_khz", 1 },
+	{ "cfo_crystal_cap", "gauge", "device", "index", "policy", "tele.cfo_crystal_cap", 0 },
+	{ "cfo_adjusted", "gauge", "device", "flag", "policy", "tele.cfo_adjusted", 0 },
 };
 
 /*
@@ -177,11 +187,13 @@ static u64 field_val(const struct rtw_phydm_tele_read *t, const char *value)
 	if (dot[1 + n] == '[')
 		idx = atoi(&dot[2 + n]);
 
-#define F(name) if (!strcmp(fname, #name) && idx < 0) return (u64)t->name
+#define F(name) if (!strcmp(fname, #name) && idx < 0) return (u64)(t->name)
+#define FS(name) if (!strcmp(fname, #name) && idx < 0) return (u64)(u32)(t->name)
 #define FA(name, count) \
 	if (!strcmp(fname, #name) && idx >= 0 && idx < (count)) return (u64)(t->name[idx] & 0xffffffffu)
 	F(tick);
-	F(tick_ms);
+	F(tick_ns);
+	F(period_ms);
 	F(fa_cck);
 	F(fa_ofdm);
 	F(cca_cck);
@@ -192,8 +204,6 @@ static u64 field_val(const struct rtw_phydm_tele_read *t, const char *value)
 	F(crc_err_ofdm);
 	F(crc_ok_ht);
 	F(crc_err_ht);
-	F(crc_ok_ht_agg);
-	F(crc_err_ht_agg);
 	F(crc_ok_vht);
 	F(crc_err_vht);
 	F(crc_ok_all);
@@ -202,22 +212,23 @@ static u64 field_val(const struct rtw_phydm_tele_read *t, const char *value)
 	F(clm_ratio);
 	F(clm_result);
 	F(clm_period);
-	F(cfo_frames);
+	F(clm_stamp);
+	FS(cfo_khz);
+	F(cfo_crystal_cap);
+	F(cfo_adjusted);
 	F(nhm_period);
 	F(nhm_igi);
 	F(nhm_ratio);
 	F(nhm_sum);
 	F(nhm_stamp);
-	F(clm_stamp);
 	F(nhm_incl_cca);
 	F(nhm_incl_txon);
 	F(nhm_divider);
-	FA(cfo, RTW_TELE_CFO_PATHS);
-	FA(cfo_cnt, RTW_TELE_CFO_PATHS);
 	FA(nhm_bin, RTW_TELE_NHM_BINS);
 	FA(nhm_th, RTW_TELE_NHM_THS);
 	return 0;
 #undef F
+#undef FS
 #undef FA
 }
 
@@ -236,7 +247,8 @@ static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t 
 #define PUT(v, expr) do { s->expr = (__typeof__(s->expr))(100 + 3 * (int)n); map[n].value = v; \
 	map[n].want = (u64)s->expr; n++; } while (0)
 	PUT("tele.tick", tick);
-	PUT("tele.tick_ms", tick_ms);
+	PUT("tele.tick_ns", tick_ns);
+	PUT("tele.period_ms", period_ms);
 	PUT("tele.fa_cck", fa_cck);
 	PUT("tele.fa_ofdm", fa_ofdm);
 	PUT("tele.cca_cck", cca_cck);
@@ -247,8 +259,6 @@ static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t 
 	PUT("tele.crc_err_ofdm", crc_err_ofdm);
 	PUT("tele.crc_ok_ht", crc_ok_ht);
 	PUT("tele.crc_err_ht", crc_err_ht);
-	PUT("tele.crc_ok_ht_agg", crc_ok_ht_agg);
-	PUT("tele.crc_err_ht_agg", crc_err_ht_agg);
 	PUT("tele.crc_ok_vht", crc_ok_vht);
 	PUT("tele.crc_err_vht", crc_err_vht);
 	PUT("tele.crc_ok_all", crc_ok_all);
@@ -257,31 +267,18 @@ static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t 
 	PUT("tele.clm_ratio", clm_ratio);
 	PUT("tele.clm_result", clm_result);
 	PUT("tele.clm_period", clm_period);
-	PUT("tele.cfo_frames", cfo_frames);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++) {
-		char buf[32];
-
-		snprintf(buf, sizeof(buf), "tele.cfo[%d]", i);
-		s->cfo[i] = (s32)(100 + 3 * (int)n);
-		map[n].value = strdup(buf);
-		map[n].want = (u64)(u32)s->cfo[i];
-		n++;
-	}
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++) {
-		char buf[32];
-
-		snprintf(buf, sizeof(buf), "tele.cfo_cnt[%d]", i);
-		s->cfo_cnt[i] = (u32)(100 + 3 * (int)n);
-		map[n].value = strdup(buf);
-		map[n].want = s->cfo_cnt[i];
-		n++;
-	}
+	PUT("tele.clm_stamp", clm_stamp);
+	s->cfo_khz = (s32)(100 + 3 * (int)n);	/* a negative one: the sign must survive */
+	map[n].value = "tele.cfo_khz";
+	map[n].want = (u64)(u32)s->cfo_khz;
+	n++;
+	PUT("tele.cfo_crystal_cap", cfo_crystal_cap);
+	PUT("tele.cfo_adjusted", cfo_adjusted);
 	PUT("tele.nhm_period", nhm_period);
 	PUT("tele.nhm_igi", nhm_igi);
 	PUT("tele.nhm_ratio", nhm_ratio);
 	PUT("tele.nhm_sum", nhm_sum);
 	PUT("tele.nhm_stamp", nhm_stamp);
-	PUT("tele.clm_stamp", clm_stamp);
 	PUT("tele.nhm_incl_cca", nhm_incl_cca);
 	PUT("tele.nhm_incl_txon", nhm_incl_txon);
 	PUT("tele.nhm_divider", nhm_divider);
@@ -327,10 +324,10 @@ static void test_rows(void)
 			continue;
 		CHECK(!strcmp(r->kind, c->kind) && !strcmp(r->scope, c->scope) &&
 		      !strcmp(r->unit, c->unit) && !strcmp(r->domain, c->domain) &&
-		      !strcmp(r->value, c->value),
-		      "%s is [%s, %s, %s, %s, %s], not [%s, %s, %s, %s, %s]", c->name,
-		      r->kind, r->scope, r->unit, r->domain, r->value,
-		      c->kind, c->scope, c->unit, c->domain, c->value);
+		      !strcmp(r->value, c->value) && r->signed_ == c->signed_,
+		      "%s is [%s, %s, %s, %s, %s, signed=%d], not [%s, %s, %s, %s, %s, signed=%d]", c->name,
+		      r->kind, r->scope, r->unit, r->domain, r->value, r->signed_,
+		      c->kind, c->scope, c->unit, c->domain, c->value, c->signed_);
 		/* the value names a field of the reading, and that field has its own sample */
 		for (k = 0; k < nmap; k++) {
 			if (!strcmp(map[k].value, c->value)) {
@@ -361,6 +358,11 @@ static void test_rows(void)
 	}
 }
 
+/*
+ * One coherent generation of the fake phydm state: every value a formula
+ * of g, so a reader that names a generation can be checked field against
+ * field against it. g == 1 makes the CFO negative.
+ */
 static void set_dm(struct dm_struct *dm, u32 g)
 {
 	int i;
@@ -376,8 +378,6 @@ static void set_dm(struct dm_struct *dm, u32 g)
 	dm->false_alm_cnt.cnt_ofdm_crc32_error = g * 1000 + 8;
 	dm->false_alm_cnt.cnt_ht_crc32_ok = g * 1000 + 9;
 	dm->false_alm_cnt.cnt_ht_crc32_error = g * 1000 + 10;
-	dm->false_alm_cnt.cnt_ht_crc32_ok_agg = g * 1000 + 11;
-	dm->false_alm_cnt.cnt_ht_crc32_error_agg = g * 1000 + 12;
 	dm->false_alm_cnt.cnt_vht_crc32_ok = g * 1000 + 13;
 	dm->false_alm_cnt.cnt_vht_crc32_error = g * 1000 + 14;
 	dm->false_alm_cnt.cnt_crc32_ok_all = g * 1000 + 15;
@@ -387,11 +387,9 @@ static void set_dm(struct dm_struct *dm, u32 g)
 	dm->dm_ccx_info.clm_result = (u16)(g * 100 + 21);
 	dm->dm_ccx_info.clm_period = (u16)(g * 100 + 22);
 	dm->dm_ccx_info.clm_rpt_stamp = (u8)(g + 23);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		dm->dm_cfo_track.CFO_tail[i] = (s32)(g == 1 ? -(int)(g * 1000 + i) : (int)(g * 1000 + i));
-	dm->dm_cfo_track.packet_count = g * 1000 + 30;
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		dm->dm_cfo_track.CFO_cnt[i] = g * 1000 + 50 + (u32)i;
+	dm->dm_cfo_track.CFO_ave_pre = (g == 1) ? -(int)(g * 1000 + 27) : (int)(g * 1000 + 27);
+	dm->dm_cfo_track.crystal_cap = (u8)(g + 31);
+	dm->dm_cfo_track.is_adjust = (u8)(g & 1);
 	for (i = 0; i < RTW_TELE_NHM_BINS; i++)
 		dm->dm_ccx_info.nhm_result[i] = (u8)(g * 3 + i);
 	for (i = 0; i < RTW_TELE_NHM_THS; i++)
@@ -406,10 +404,12 @@ static void set_dm(struct dm_struct *dm, u32 g)
 	dm->dm_ccx_info.nhm_divider_opt = (u8)(g % 3);
 }
 
-static void check_copy_of(struct rtw_phydm_tele_read *out, struct dm_struct *dm, u32 g)
+/* every field of the reading the fill left from generation g, checked by its formula */
+static void check_copy_of(struct rtw_phydm_tele_read *out, u32 g)
 {
 	int i;
 
+	CHECK(out->period_ms == RTW_DYNAMIC_CHECK_MS, "tick %u: period_ms is %u", g, out->period_ms);
 	CHECK(out->fa_cck == g * 1000 + 1, "tick %u: fa_cck is %u", g, out->fa_cck);
 	CHECK(out->fa_ofdm == g * 1000 + 2, "tick %u: fa_ofdm is %u", g, out->fa_ofdm);
 	CHECK(out->cca_cck == g * 1000 + 3, "tick %u: cca_cck is %u", g, out->cca_cck);
@@ -420,8 +420,6 @@ static void check_copy_of(struct rtw_phydm_tele_read *out, struct dm_struct *dm,
 	CHECK(out->crc_err_ofdm == g * 1000 + 8, "tick %u: crc_err_ofdm is %u", g, out->crc_err_ofdm);
 	CHECK(out->crc_ok_ht == g * 1000 + 9, "tick %u: crc_ok_ht is %u", g, out->crc_ok_ht);
 	CHECK(out->crc_err_ht == g * 1000 + 10, "tick %u: crc_err_ht is %u", g, out->crc_err_ht);
-	CHECK(out->crc_ok_ht_agg == g * 1000 + 11, "tick %u: crc_ok_ht_agg is %u", g, out->crc_ok_ht_agg);
-	CHECK(out->crc_err_ht_agg == g * 1000 + 12, "tick %u: crc_err_ht_agg is %u", g, out->crc_err_ht_agg);
 	CHECK(out->crc_ok_vht == g * 1000 + 13, "tick %u: crc_ok_vht is %u", g, out->crc_ok_vht);
 	CHECK(out->crc_err_vht == g * 1000 + 14, "tick %u: crc_err_vht is %u", g, out->crc_err_vht);
 	CHECK(out->crc_ok_all == g * 1000 + 15, "tick %u: crc_ok_all is %u", g, out->crc_ok_all);
@@ -431,12 +429,10 @@ static void check_copy_of(struct rtw_phydm_tele_read *out, struct dm_struct *dm,
 	CHECK(out->clm_result == g * 100 + 21, "tick %u: clm_result is %u", g, out->clm_result);
 	CHECK(out->clm_period == g * 100 + 22, "tick %u: clm_period is %u", g, out->clm_period);
 	CHECK(out->clm_stamp == g + 23, "tick %u: clm_stamp is %u", g, out->clm_stamp);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		CHECK(out->cfo[i] == dm->dm_cfo_track.CFO_tail[i], "tick %u: cfo[%d] is %d, not %d",
-		      g, i, out->cfo[i], dm->dm_cfo_track.CFO_tail[i]);
-	CHECK(out->cfo_frames == g * 1000 + 30, "tick %u: cfo_frames is %u", g, out->cfo_frames);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		CHECK(out->cfo_cnt[i] == g * 1000 + 50 + (u32)i, "tick %u: cfo_cnt[%d] is %u", g, i, out->cfo_cnt[i]);
+	CHECK(out->cfo_khz == ((g == 1) ? -(int)(g * 1000 + 27) : (int)(g * 1000 + 27)),
+	      "tick %u: cfo_khz is %d", g, out->cfo_khz);
+	CHECK(out->cfo_crystal_cap == g + 31, "tick %u: cfo_crystal_cap is %u", g, out->cfo_crystal_cap);
+	CHECK(out->cfo_adjusted == (g & 1), "tick %u: cfo_adjusted is %u", g, out->cfo_adjusted);
 	for (i = 0; i < RTW_TELE_NHM_BINS; i++)
 		CHECK(out->nhm_bin[i] == (u8)(g * 3 + i), "tick %u: nhm_bin[%d] is %u", g, i, out->nhm_bin[i]);
 	for (i = 0; i < RTW_TELE_NHM_THS; i++)
@@ -451,58 +447,80 @@ static void check_copy_of(struct rtw_phydm_tele_read *out, struct dm_struct *dm,
 	CHECK(out->nhm_divider == g % 3, "tick %u: nhm_divider is %u", g, out->nhm_divider);
 }
 
+/* every value of the reading but the tick, zero: what reset leaves */
+static int zero_but_tick(const struct rtw_phydm_tele_read *out)
+{
+	struct rtw_phydm_tele_read z;
+	u64 tick = out->tick;
+
+	memset(&z, 0, sizeof(z));
+	z.tick = tick;
+	return memcmp(out, &z, sizeof(z)) == 0;
+}
+
 static void test_fill_copy(void)
 {
 	struct rtw_phydm_tele rec;
 	struct dm_struct dm;
-	struct rtw_phydm_tele_read out;
+	struct rtw_phydm_tele_read out = {0};
 
-	rtw_phydm_tele_init(&rec);
+	setup_rec(&rec);
 	rtw_phydm_tele_copy(&rec, &out);
-	CHECK(out.tick == 0 && out.tick_ms == 0, "a fresh record reads tick %llu at %llu",
-	      (unsigned long long)out.tick, (unsigned long long)out.tick_ms);
+	CHECK(out.tick == 0 && out.tick_ns == 0 && out.period_ms == 0,
+	      "a set-up record reads tick %llu at %llu period %u", (unsigned long long)out.tick,
+	      (unsigned long long)out.tick_ns, out.period_ms);
+	CHECK((read_seqbegin(&rec.seq) & 1) == 0, "setup leaves the seq section open");
 
-	/* the tick is counted and timed, and the values are the last tick's */
-	atomic_store(&shim_jiffies, 2000);
+	/* the tick is counted and timed on CLOCK_BOOTTIME, and stamps its period */
+	atomic_store(&shim_boottime, 2000000000ULL);
 	set_dm(&dm, 7);
 	rtw_phydm_tele_fill(&rec, &dm);
 	rtw_phydm_tele_copy(&rec, &out);
 	CHECK(out.tick == 1, "one fill leaves tick %llu", (unsigned long long)out.tick);
-	CHECK(out.tick_ms == 2000, "one fill at jiffies 2000 leaves tick_ms %llu",
-	      (unsigned long long)out.tick_ms);
-	check_copy_of(&out, &dm, 7);
+	CHECK(out.tick_ns == 2000000000ULL, "one fill at boottime 2 s leaves tick_ns %llu",
+	      (unsigned long long)out.tick_ns);
+	check_copy_of(&out, 7);
 
-	atomic_store(&shim_jiffies, 4000);
+	atomic_store(&shim_boottime, 4000000000ULL);
 	set_dm(&dm, 9);
 	rtw_phydm_tele_fill(&rec, &dm);
 	rtw_phydm_tele_copy(&rec, &out);
 	CHECK(out.tick == 2, "a second fill leaves tick %llu", (unsigned long long)out.tick);
-	CHECK(out.tick_ms == 4000, "the second fill leaves tick_ms %llu", (unsigned long long)out.tick_ms);
-	check_copy_of(&out, &dm, 9);
+	CHECK(out.tick_ns == 4000000000ULL, "the second fill leaves tick_ns %llu",
+	      (unsigned long long)out.tick_ns);
+	check_copy_of(&out, 9);
 
-	/* a negative CFO comes back signed */
+	/* the average phydm averaged comes back signed */
 	set_dm(&dm, 1);
 	rtw_phydm_tele_fill(&rec, &dm);
 	rtw_phydm_tele_copy(&rec, &out);
-	check_copy_of(&out, &dm, 1);
-	CHECK(out.cfo[0] == -1000 && out.cfo[3] == -1003, "generation 1 keeps the sign: %d %d",
-	      out.cfo[0], out.cfo[3]);
+	check_copy_of(&out, 1);
+	CHECK(out.cfo_khz == -1027, "generation 1 keeps the sign: %d", out.cfo_khz);
 
-	/* init starts the record over with phydm */
-	rtw_phydm_tele_init(&rec);
+	/* phydm skipped this tick: the fill says nothing and the record keeps its age */
+	set_dm(&dm, 9);
+	dm.disable_phydm_watchdog = 1;
+	atomic_store(&shim_boottime, 6000000000ULL);
+	rtw_phydm_tele_fill(&rec, &dm);
 	rtw_phydm_tele_copy(&rec, &out);
-	CHECK(out.tick == 0 && out.tick_ms == 0 && out.fa_cck == 0 && out.cfo[0] == 0 &&
-	      out.nhm_stamp == 0 && out.clm_stamp == 0 && out.nhm_bin[5] == 0 && out.nhm_th[2] == 0,
-	      "init left a record that is not fresh");
-	/* the seq section is not left open by init */
-	CHECK((read_seqcount_begin(&rec.env_seq) & 1) == 0, "init leaves the seq section open");
+	CHECK(out.tick == 3 && out.tick_ns == 4000000000ULL, "a skipped tick advanced tick to %llu at %llu",
+	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns);
+	check_copy_of(&out, 1);
+
+	/* reset re-zeroes the values for a fresh phydm and keeps the tick */
+	rtw_phydm_tele_reset(&rec);
+	rtw_phydm_tele_copy(&rec, &out);
+	CHECK(out.tick == 3, "reset started the tick over: %llu", (unsigned long long)out.tick);
+	CHECK(zero_but_tick(&out), "reset left a record that is not fresh");
+	/* the seq section is not left open by reset */
+	CHECK((read_seqbegin(&rec.seq) & 1) == 0, "reset leaves the seq section open");
 }
 
 /*
  * The deterministic torn-read model: a writer demonstrably inside the seq
- * section holds a set whose bins and stamp disagree; a reader that starts
- * there must come out with a whole, agreeing set (it waits for the writer,
- * the way the kernel's reader waits), not the half-written one.
+ * section holds a record whose fields disagree; a reader that starts there
+ * must come out with a whole, agreeing record (it waits for the writer,
+ * the way the kernel's reader effectively does), not the half-written one.
  */
 struct win_ctx {
 	struct rtw_phydm_tele *rec;
@@ -520,14 +538,17 @@ static void *win_writer(void *arg)
 	for (round = 0; round < 20; round++) {
 		int i;
 
-		write_seqcount_begin(&c->rec->env_seq);
+		write_seqlock(&c->rec->seq);
 		for (i = 0; i < RTW_TELE_NHM_BINS; i++)
 			c->rec->nhm_bin[i] = 9;
-		c->rec->nhm_stamp = 7;	/* disagrees with the bins: the set inside the window is a lie */
+		c->rec->nhm_stamp = 7;	/* disagrees with the bins: the record inside the window is a lie */
+		c->rec->fa_cck = 999999;	/* a scalar disagrees too: the window covers the whole record now */
 		atomic_store(&c->started, 1);
 		usleep(3000);
-		c->rec->nhm_stamp = 9;	/* the set as the tick would have left it */
-		write_seqcount_end(&c->rec->env_seq);
+		c->rec->nhm_stamp = 9;	/* the record as the tick would have left it */
+		c->rec->fa_cck = 9;
+		c->rec->fa_ofdm = 10;
+		write_sequnlock(&c->rec->seq);
 		usleep(500);
 	}
 	atomic_store(&c->done, 1);
@@ -537,19 +558,25 @@ static void *win_writer(void *arg)
 static void *win_reader(void *arg)
 {
 	struct win_ctx *c = arg;
-	struct rtw_phydm_tele_read out;
-	int i, pass;
+	struct rtw_phydm_tele_read out = {0};
+	int i, pass, bad = 0;
 
 	for (pass = 0; pass < 30; pass++) {
 		rtw_phydm_tele_copy(c->rec, &out);
 		atomic_fetch_add(&c->reads, 1);
-		for (i = 0; i < RTW_TELE_NHM_BINS; i++) {
-			if (out.nhm_bin[i] != out.nhm_stamp) {
-				atomic_fetch_add(&c->bad, 1);
-				break;
-			}
-		}
+		/* the record is the fresh one (all zero but the post-state fields) or the post one */
+		if (out.nhm_stamp == 7)
+			bad++;	/* the lie inside the window */
+		for (i = 0; i < RTW_TELE_NHM_BINS; i++)
+			if (out.nhm_bin[i] != 9)
+				bad++;
+		if (out.fa_cck == 999999)
+			bad++;	/* the disagreeing scalar of the window */
+		if (out.fa_cck == 9 && out.fa_ofdm != 10)
+			bad++;	/* one half of the post-state scalar pair */
 	}
+	if (bad)
+		atomic_fetch_add(&c->bad, bad);
 	return NULL;
 }
 
@@ -559,7 +586,7 @@ static void test_window(void)
 	struct win_ctx c = { .rec = &rec };
 	pthread_t w, r;
 
-	rtw_phydm_tele_init(&rec);
+	setup_rec(&rec);
 	if (pthread_create(&w, NULL, win_writer, &c) != 0) {
 		CHECK(0, "no thread");
 		return;
@@ -573,13 +600,16 @@ static void test_window(void)
 	pthread_join(r, NULL);
 	pthread_join(w, NULL);
 	CHECK(atomic_load(&c.reads) == 30, "%d reads ran, not 30", atomic_load(&c.reads));
-	CHECK(atomic_load(&c.bad) == 0, "%d reads took a half-written NHM set", atomic_load(&c.bad));
+	CHECK(atomic_load(&c.bad) == 0, "%d reads took a half-written record", atomic_load(&c.bad));
 }
 
 /*
- * The stress model: fill and copy race without pause. Every value a reader
- * sees is a whole generation's (the writer only ever fills generations 1
- * and 2), the tick never goes backwards, and time never runs back.
+ * The stress model: fill and reset race the readers without pause (the two
+ * writers of the driver: the tick on the command thread, a phydm init from
+ * process context). Every value a reader sees is a whole record: the zero
+ * one, or a generation it can name - and then every field of it is that
+ * generation's formula, checked field against field - and the tick never
+ * goes backwards.
  */
 struct race_ctx {
 	struct rtw_phydm_tele *rec;
@@ -592,83 +622,93 @@ static void *race_writer(void *arg)
 {
 	struct race_ctx *c = arg;
 	struct dm_struct dm;
-	unsigned long long j = 100000;
+	unsigned long long bt = 1000000;
 	int i = 0;
 
 	while (!atomic_load(&c->stop)) {
 		u32 g = (i++ & 1) ? 2u : 1u;
 
 		set_dm(&dm, g);
-		atomic_store(&shim_jiffies, j += 2);
+		atomic_store(&shim_boottime, bt += 2000000);
 		rtw_phydm_tele_fill(c->rec, &dm);
+		if ((i & 4095) == 0) {	/* a phydm init meets the tick: the second writer */
+			struct dm_struct z;
+
+			set_dm(&z, 3);
+			rtw_phydm_tele_fill(c->rec, &z);
+			rtw_phydm_tele_reset(c->rec);
+		}
 	}
 	return NULL;
+}
+
+/* the record of a generation the writer ever fills, named by its fa_cck; -1 for none */
+static u32 gen_of(const struct rtw_phydm_tele_read *out)
+{
+	if (out->fa_cck == 1001)
+		return 1;
+	if (out->fa_cck == 2001)
+		return 2;
+	if (out->fa_cck == 3001)	/* the third fill of the init moment, before the reset lands */
+		return 3;
+	return 0;
 }
 
 static void *race_reader(void *arg)
 {
 	struct race_ctx *c = arg;
-	struct rtw_phydm_tele_read out, prev;
-	int have_prev = 0, i;
+	struct rtw_phydm_tele_read out = {0}, prev = {0};
+	int have_prev = 0, i, bad = 0;
 
 	for (i = 0; !atomic_load(&c->stop); i++) {
 		rtw_phydm_tele_copy(c->rec, &out);
 		atomic_fetch_add(&c->reads, 1);
-		if (have_prev && (out.tick < prev.tick || out.tick_ms < prev.tick_ms)) {
-			fprintf(stderr, "BAD mono t=%llu/%llu ms=%llu/%llu\n", (unsigned long long)prev.tick,
-				(unsigned long long)out.tick, (unsigned long long)prev.tick_ms,
-				(unsigned long long)out.tick_ms);
-			atomic_fetch_add(&c->bad, 1);
+		if (have_prev && out.tick < prev.tick) {
+			fprintf(stderr, "BAD mono t=%llu/%llu\n", (unsigned long long)prev.tick,
+				(unsigned long long)out.tick);
+			bad++;
 		}
 		prev = out;
 		have_prev = 1;
-		/* a scalar is always one tick's value: never written, or one of the two generations */
-		if (out.fa_cck != 0 && out.fa_cck != 1001 && out.fa_cck != 2001) {
-			fprintf(stderr, "BAD fa=%llu\n", (unsigned long long)out.fa_cck);
-			atomic_fetch_add(&c->bad, 1);
+		if (out.period_ms != 0 && out.period_ms != RTW_DYNAMIC_CHECK_MS) {
+			fprintf(stderr, "BAD period=%u\n", out.period_ms);
+			bad++;
 		}
 		/*
-		 * The NHM set is taken whole: it is either the fresh one or one fill's, bins,
-		 * thresholds and configuration agreeing with the stamp. The scalars may be a
-		 * tick ahead of it (fill writes them before the seq section) and that is the
-		 * design; a set mixed across fills is the bug.
+		 * The whole record is one generation: either everything zero
+		 * (setup, or a reset the reader caught whole) or one the
+		 * reader can name - and then every field is that generation's
+		 * formula, thresholds, configuration and stamps included.
 		 */
-		if (out.nhm_stamp == 0) {
-			int k;
+		{
+			struct rtw_phydm_tele_read z;
+			u32 g = gen_of(&out);
 
-			if (out.nhm_period != 0 || out.nhm_igi != 0) {
-				fprintf(stderr, "BAD stamp0 per=%u igi=%u\n", out.nhm_period, out.nhm_igi);
-				atomic_fetch_add(&c->bad, 1);
-			}
-			for (k = 0; k < RTW_TELE_NHM_BINS; k++)
-				if (out.nhm_bin[k] != 0) {
-					fprintf(stderr, "BAD stamp0bin k=%d v=%u\n", k, out.nhm_bin[k]);
-					atomic_fetch_add(&c->bad, 1);
-					break;
-				}
-		} else if (out.nhm_stamp != 45 && out.nhm_stamp != 46) {
-			fprintf(stderr, "BAD stamp=%u per=%u b0=%u b11=%u\n", out.nhm_stamp, out.nhm_period,
-				out.nhm_bin[0], out.nhm_bin[11]);
-			atomic_fetch_add(&c->bad, 1);
-		} else {
-			u32 g = out.nhm_stamp - 44;
-			int k;
+			memset(&z, 0, sizeof(z));
+			z.tick = out.tick;
+			z.period_ms = out.period_ms;
+			if (out.fa_cck == 0 && memcmp(&out, &z, sizeof(z)) != 0) {
+				fprintf(stderr, "BAD halfzero fa=%u stamp=%u per=%u\n", out.fa_cck,
+					out.nhm_stamp, out.nhm_period);
+				bad++;
+			} else if (g) {
+				struct rtw_phydm_tele_read chk = out;
 
-			if (out.nhm_period != g * 100 + 40) {
-				fprintf(stderr, "BAD period g=%u per=%u\n", g, out.nhm_period);
-				atomic_fetch_add(&c->bad, 1);
-			}
-			for (k = 0; k < RTW_TELE_NHM_BINS; k++) {
-				if (out.nhm_bin[k] != (u8)(g * 3 + k)) {
-					fprintf(stderr, "BAD bins g=%u k=%d v=%u\n", g, k, out.nhm_bin[k]);
-					atomic_fetch_add(&c->bad, 1);
-					break;
+				check_copy_of(&chk, g);
+				if (failures) {
+					failures = 0;	/* a torn record is one race failure, not 60 */
+					bad++;
 				}
+			} else if (out.fa_cck != 0) {
+				fprintf(stderr, "BAD fa=%u\n", out.fa_cck);
+				bad++;
 			}
 		}
 		if ((i & 1023) == 0)
 			usleep(100);
 	}
+	if (bad)
+		atomic_fetch_add(&c->bad, bad);
 	return NULL;
 }
 
@@ -678,7 +718,7 @@ static void test_race(void)
 	struct race_ctx c = { .rec = &rec };
 	pthread_t w, r;
 
-	rtw_phydm_tele_init(&rec);
+	setup_rec(&rec);
 	if (pthread_create(&w, NULL, race_writer, &c) != 0 || pthread_create(&r, NULL, race_reader, &c) != 0) {
 		CHECK(0, "no thread");
 		return;
@@ -688,7 +728,7 @@ static void test_race(void)
 	pthread_join(w, NULL);
 	pthread_join(r, NULL);
 	CHECK(atomic_load(&c.reads) > 1000, "the race ran only %d reads", atomic_load(&c.reads));
-	CHECK(atomic_load(&c.bad) == 0, "%d racy reads saw a torn or foreign value", atomic_load(&c.bad));
+	CHECK(atomic_load(&c.bad) == 0, "%d racy reads saw a torn or foreign record", atomic_load(&c.bad));
 	printf("phydm-tele: the race read the record %d times while the tick filled it\n",
 	       atomic_load(&c.reads));
 }
@@ -704,6 +744,6 @@ int main(void)
 		return 1;
 	}
 	printf("phydm-tele-test: the copy is exact, the rows read it field for field, and a reader "
-	       "never sees a torn value\n");
+	       "never sees a torn record\n");
 	return 0;
 }
