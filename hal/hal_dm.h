@@ -94,9 +94,9 @@ void rtw_phydm_get_dig_stat(_adapter *adapter, struct rtw_dig_stat *st);
  * The phydm tick's copy of what it computed (rtw_phydm_tele.h): the
  * per-PHY-type false-alarm, CCA and CRC32 counts of the last period, the
  * noise histogram and its configuration, the channel load, the carrier
- * frequency offset, and the tick's own count and time. Raw values in
- * phydm's units; a reader derives. A field phydm does not compute reads 0,
- * and CFO reads 0 while there is no link.
+ * frequency offset phydm averaged, and the tick's own count, time and
+ * period. Raw values in phydm's units; a reader derives. A field phydm has
+ * for another chip and not for this one is in no row at all.
  */
 void rtw_phydm_get_tele(_adapter *adapter, struct rtw_phydm_tele_read *out);
 

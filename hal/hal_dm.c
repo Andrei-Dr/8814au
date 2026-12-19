@@ -1302,40 +1302,39 @@ void rtw_phydm_get_dig_stat(_adapter *adapter, struct rtw_dig_stat *st)
 	st->bcn_loss_cnt = phydm->dm_dig_table.bcn_loss_cnt;
 }
 
-void rtw_phydm_tele_init(struct rtw_phydm_tele *t)
+void rtw_phydm_tele_setup(struct rtw_phydm_tele *t)
 {
-	int i;
+	seqlock_init(&t->seq);
+}
 
-	seqcount_init(&t->env_seq);
-	atomic64_set(&t->tick, 0);
-	atomic64_set(&t->tick_ms, 0);
-	atomic64_set(&t->fa_cck, 0);
-	atomic64_set(&t->fa_ofdm, 0);
-	atomic64_set(&t->cca_cck, 0);
-	atomic64_set(&t->cca_ofdm, 0);
-	atomic64_set(&t->crc_ok_cck, 0);
-	atomic64_set(&t->crc_err_cck, 0);
-	atomic64_set(&t->crc_ok_ofdm, 0);
-	atomic64_set(&t->crc_err_ofdm, 0);
-	atomic64_set(&t->crc_ok_ht, 0);
-	atomic64_set(&t->crc_err_ht, 0);
-	atomic64_set(&t->crc_ok_ht_agg, 0);
-	atomic64_set(&t->crc_err_ht_agg, 0);
-	atomic64_set(&t->crc_ok_vht, 0);
-	atomic64_set(&t->crc_err_vht, 0);
-	atomic64_set(&t->crc_ok_all, 0);
-	atomic64_set(&t->crc_err_all, 0);
-	atomic64_set(&t->edcca, 0);
-	atomic64_set(&t->clm_ratio, 0);
-	atomic64_set(&t->clm_result, 0);
-	atomic64_set(&t->clm_period, 0);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		atomic64_set(&t->cfo[i], 0);
-	atomic64_set(&t->cfo_frames, 0);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		atomic64_set(&t->cfo_cnt[i], 0);
-
-	write_seqcount_begin(&t->env_seq);
+/* the values of a fresh phydm, in one write section; tick keeps its value (rtw_phydm_tele.h) */
+void rtw_phydm_tele_reset(struct rtw_phydm_tele *t)
+{
+	write_seqlock(&t->seq);
+	t->tick_ns = 0;
+	t->period_ms = 0;
+	t->fa_cck = 0;
+	t->fa_ofdm = 0;
+	t->cca_cck = 0;
+	t->cca_ofdm = 0;
+	t->crc_ok_cck = 0;
+	t->crc_err_cck = 0;
+	t->crc_ok_ofdm = 0;
+	t->crc_err_ofdm = 0;
+	t->crc_ok_ht = 0;
+	t->crc_err_ht = 0;
+	t->crc_ok_vht = 0;
+	t->crc_err_vht = 0;
+	t->crc_ok_all = 0;
+	t->crc_err_all = 0;
+	t->edcca = 0;
+	t->clm_ratio = 0;
+	t->clm_result = 0;
+	t->clm_period = 0;
+	t->clm_stamp = 0;
+	t->cfo_khz = 0;
+	t->cfo_crystal_cap = 0;
+	t->cfo_adjusted = 0;
 	memset(t->nhm_bin, 0, sizeof(t->nhm_bin));
 	memset(t->nhm_th, 0, sizeof(t->nhm_th));
 	t->nhm_period = 0;
@@ -1343,11 +1342,10 @@ void rtw_phydm_tele_init(struct rtw_phydm_tele *t)
 	t->nhm_ratio = 0;
 	t->nhm_sum = 0;
 	t->nhm_stamp = 0;
-	t->clm_stamp = 0;
 	t->nhm_incl_cca = 0;
 	t->nhm_incl_txon = 0;
 	t->nhm_divider = 0;
-	write_seqcount_end(&t->env_seq);
+	write_sequnlock(&t->seq);
 }
 
 /*
@@ -1364,46 +1362,46 @@ void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
 
 	BUILD_BUG_ON(RTW_TELE_NHM_BINS != NHM_RPT_NUM);
 	BUILD_BUG_ON(RTW_TELE_NHM_THS != NHM_TH_NUM);
-	BUILD_BUG_ON(RTW_TELE_CFO_PATHS != PHYDM_MAX_RF_PATH);
 
-	atomic64_inc(&t->tick);
-	atomic64_set(&t->tick_ms, (u64)jiffies_to_msecs(jiffies));
+	if (phydm->disable_phydm_watchdog)
+		return; /* phydm skipped this tick: nothing new to publish, so the record keeps its age */
 
-	atomic64_set(&t->fa_cck, f->cnt_cck_fail);
-	atomic64_set(&t->fa_ofdm, f->cnt_ofdm_fail);
-	atomic64_set(&t->cca_cck, f->cnt_cck_cca);
-	atomic64_set(&t->cca_ofdm, f->cnt_ofdm_cca);
-	atomic64_set(&t->crc_ok_cck, f->cnt_cck_crc32_ok);
-	atomic64_set(&t->crc_err_cck, f->cnt_cck_crc32_error);
-	atomic64_set(&t->crc_ok_ofdm, f->cnt_ofdm_crc32_ok);
-	atomic64_set(&t->crc_err_ofdm, f->cnt_ofdm_crc32_error);
-	atomic64_set(&t->crc_ok_ht, f->cnt_ht_crc32_ok);
-	atomic64_set(&t->crc_err_ht, f->cnt_ht_crc32_error);
-	atomic64_set(&t->crc_ok_ht_agg, f->cnt_ht_crc32_ok_agg);
-	atomic64_set(&t->crc_err_ht_agg, f->cnt_ht_crc32_error_agg);
-	atomic64_set(&t->crc_ok_vht, f->cnt_vht_crc32_ok);
-	atomic64_set(&t->crc_err_vht, f->cnt_vht_crc32_error);
-	atomic64_set(&t->crc_ok_all, f->cnt_crc32_ok_all);
-	atomic64_set(&t->crc_err_all, f->cnt_crc32_error_all);
-	atomic64_set(&t->edcca, f->edcca_flag);
+	write_seqlock(&t->seq);
+	t->tick_ns = ktime_to_ns(ktime_get_boottime());
+	t->period_ms = RTW_DYNAMIC_CHECK_MS;
+
+	t->fa_cck = f->cnt_cck_fail;
+	t->fa_ofdm = f->cnt_ofdm_fail;
+	t->cca_cck = f->cnt_cck_cca;
+	t->cca_ofdm = f->cnt_ofdm_cca;
+	t->crc_ok_cck = f->cnt_cck_crc32_ok;
+	t->crc_err_cck = f->cnt_cck_crc32_error;
+	t->crc_ok_ofdm = f->cnt_ofdm_crc32_ok;
+	t->crc_err_ofdm = f->cnt_ofdm_crc32_error;
+	t->crc_ok_ht = f->cnt_ht_crc32_ok;
+	t->crc_err_ht = f->cnt_ht_crc32_error;
+	t->crc_ok_vht = f->cnt_vht_crc32_ok;
+	t->crc_err_vht = f->cnt_vht_crc32_error;
+	t->crc_ok_all = f->cnt_crc32_ok_all;
+	t->crc_err_all = f->cnt_crc32_error_all;
+	t->edcca = f->edcca_flag;
 
 #ifdef CLM_SUPPORT
-	atomic64_set(&t->clm_ratio, ccx->clm_ratio);
-	atomic64_set(&t->clm_result, ccx->clm_result);
-	atomic64_set(&t->clm_period, ccx->clm_period);
+	t->clm_ratio = ccx->clm_ratio;
+	t->clm_result = ccx->clm_result;
+	t->clm_period = ccx->clm_period;
+	t->clm_stamp = ccx->clm_rpt_stamp;
 #else
-	atomic64_set(&t->clm_ratio, 0);
-	atomic64_set(&t->clm_result, 0);
-	atomic64_set(&t->clm_period, 0);
+	t->clm_ratio = 0;
+	t->clm_result = 0;
+	t->clm_period = 0;
+	t->clm_stamp = 0;
 #endif
 
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		atomic64_set(&t->cfo[i], (u64)(s64)cfo->CFO_tail[i]);
-	atomic64_set(&t->cfo_frames, cfo->packet_count);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		atomic64_set(&t->cfo_cnt[i], cfo->CFO_cnt[i]);
+	t->cfo_khz = cfo->CFO_ave_pre; /* signed kHz, the average phydm itself computed */
+	t->cfo_crystal_cap = cfo->crystal_cap;
+	t->cfo_adjusted = cfo->is_adjust ? 1 : 0;
 
-	write_seqcount_begin(&t->env_seq);
 #ifdef NHM_SUPPORT
 	for (i = 0; i < RTW_TELE_NHM_BINS; i++)
 		t->nhm_bin[i] = ccx->nhm_result[i];
@@ -1429,12 +1427,9 @@ void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
 	t->nhm_incl_txon = 0;
 	t->nhm_divider = 0;
 #endif
-#ifdef CLM_SUPPORT
-	t->clm_stamp = ccx->clm_rpt_stamp;
-#else
-	t->clm_stamp = 0;
-#endif
-	write_seqcount_end(&t->env_seq);
+
+	t->tick = t->tick + 1; /* last: the newest field a straddle-free reader sees */
+	write_sequnlock(&t->seq);
 }
 
 void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_read *out)
@@ -1442,36 +1437,33 @@ void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_r
 	unsigned int seq;
 	int i;
 
-	out->tick = (u64)atomic64_read(&t->tick);
-	out->tick_ms = (u64)atomic64_read(&t->tick_ms);
-	out->fa_cck = (u32)atomic64_read(&t->fa_cck);
-	out->fa_ofdm = (u32)atomic64_read(&t->fa_ofdm);
-	out->cca_cck = (u32)atomic64_read(&t->cca_cck);
-	out->cca_ofdm = (u32)atomic64_read(&t->cca_ofdm);
-	out->crc_ok_cck = (u32)atomic64_read(&t->crc_ok_cck);
-	out->crc_err_cck = (u32)atomic64_read(&t->crc_err_cck);
-	out->crc_ok_ofdm = (u32)atomic64_read(&t->crc_ok_ofdm);
-	out->crc_err_ofdm = (u32)atomic64_read(&t->crc_err_ofdm);
-	out->crc_ok_ht = (u32)atomic64_read(&t->crc_ok_ht);
-	out->crc_err_ht = (u32)atomic64_read(&t->crc_err_ht);
-	out->crc_ok_ht_agg = (u32)atomic64_read(&t->crc_ok_ht_agg);
-	out->crc_err_ht_agg = (u32)atomic64_read(&t->crc_err_ht_agg);
-	out->crc_ok_vht = (u32)atomic64_read(&t->crc_ok_vht);
-	out->crc_err_vht = (u32)atomic64_read(&t->crc_err_vht);
-	out->crc_ok_all = (u32)atomic64_read(&t->crc_ok_all);
-	out->crc_err_all = (u32)atomic64_read(&t->crc_err_all);
-	out->edcca = (u8)atomic64_read(&t->edcca);
-	out->clm_ratio = (u32)atomic64_read(&t->clm_ratio);
-	out->clm_result = (u32)atomic64_read(&t->clm_result);
-	out->clm_period = (u32)atomic64_read(&t->clm_period);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		out->cfo[i] = (s32)(s64)atomic64_read(&t->cfo[i]);
-	out->cfo_frames = (u32)atomic64_read(&t->cfo_frames);
-	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
-		out->cfo_cnt[i] = (u32)atomic64_read(&t->cfo_cnt[i]);
-
 	do {
-		seq = read_seqcount_begin(&t->env_seq);
+		seq = read_seqbegin(&t->seq);
+		out->tick = t->tick;
+		out->tick_ns = t->tick_ns;
+		out->period_ms = t->period_ms;
+		out->fa_cck = t->fa_cck;
+		out->fa_ofdm = t->fa_ofdm;
+		out->cca_cck = t->cca_cck;
+		out->cca_ofdm = t->cca_ofdm;
+		out->crc_ok_cck = t->crc_ok_cck;
+		out->crc_err_cck = t->crc_err_cck;
+		out->crc_ok_ofdm = t->crc_ok_ofdm;
+		out->crc_err_ofdm = t->crc_err_ofdm;
+		out->crc_ok_ht = t->crc_ok_ht;
+		out->crc_err_ht = t->crc_err_ht;
+		out->crc_ok_vht = t->crc_ok_vht;
+		out->crc_err_vht = t->crc_err_vht;
+		out->crc_ok_all = t->crc_ok_all;
+		out->crc_err_all = t->crc_err_all;
+		out->edcca = t->edcca;
+		out->clm_ratio = t->clm_ratio;
+		out->clm_result = t->clm_result;
+		out->clm_period = t->clm_period;
+		out->clm_stamp = t->clm_stamp;
+		out->cfo_khz = t->cfo_khz;
+		out->cfo_crystal_cap = t->cfo_crystal_cap;
+		out->cfo_adjusted = t->cfo_adjusted;
 		for (i = 0; i < RTW_TELE_NHM_BINS; i++)
 			out->nhm_bin[i] = t->nhm_bin[i];
 		for (i = 0; i < RTW_TELE_NHM_THS; i++)
@@ -1481,17 +1473,15 @@ void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_r
 		out->nhm_ratio = t->nhm_ratio;
 		out->nhm_sum = t->nhm_sum;
 		out->nhm_stamp = t->nhm_stamp;
-		out->clm_stamp = t->clm_stamp;
 		out->nhm_incl_cca = t->nhm_incl_cca;
 		out->nhm_incl_txon = t->nhm_incl_txon;
 		out->nhm_divider = t->nhm_divider;
-	} while (read_seqcount_retry(&t->env_seq, seq));
+	} while (read_seqretry(&t->seq, seq));
 }
 
 void rtw_phydm_get_tele(_adapter *adapter, struct rtw_phydm_tele_read *out)
 {
 	rtw_phydm_tele_copy(&GET_HAL_DATA(adapter)->phydm_tele, out);
-}
 
 u32 rtw_phydm_get_phy_cnt(_adapter *adapter, enum phy_cnt cnt)
 {
@@ -2153,7 +2143,7 @@ void rtw_phydm_init(_adapter *adapter)
 	init_phydm_info(adapter);
 	odm_dm_init(phydm);
 	/* the copy of the tick's values starts fresh with phydm itself */
-	rtw_phydm_tele_init(&hal_data->phydm_tele);
+	rtw_phydm_tele_reset(&hal_data->phydm_tele);
 	/* the init wrote its own values over the held ones */
 	rtw_phydm_hold_init(adapter);
 #ifdef CONFIG_CUSTOMER01_SMART_ANTENNA

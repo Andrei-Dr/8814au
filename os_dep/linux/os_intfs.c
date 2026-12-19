@@ -4237,7 +4237,7 @@ int _netdev_open(struct net_device *pnetdev)
 			}
 	#endif /* CONFIG_BT_COEXIST_SOCKET_TRX */
 
-			_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, 2000);
+			_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, RTW_DYNAMIC_CHECK_MS);
 
 	#ifndef CONFIG_IPS_CHECK_IN_WD
 			rtw_set_pwr_state_check_timer(pwrctrlpriv);
@@ -4388,7 +4388,7 @@ int _netdev_open(struct net_device *pnetdev)
 	}
 	padapter->net_closed = _FALSE;
 
-	_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, 2000);
+	_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, RTW_DYNAMIC_CHECK_MS);
 
 #ifndef CONFIG_IPS_CHECK_IN_WD
 	rtw_set_pwr_state_check_timer(pwrctrlpriv);
@@ -4572,7 +4572,7 @@ int  ips_netdrv_open(_adapter *padapter)
 #ifndef CONFIG_IPS_CHECK_IN_WD
 	rtw_set_pwr_state_check_timer(adapter_to_pwrctl(padapter));
 #endif
-	_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, 2000);
+	_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, RTW_DYNAMIC_CHECK_MS);
 
 	return _SUCCESS;
 
@@ -4681,7 +4681,7 @@ int _pm_netdev_open(_adapter *padapter)
 		#endif /* !RTW_HALMAC */
 
 		{
-			_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, 2000);
+			_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, RTW_DYNAMIC_CHECK_MS);
 
 	#ifndef CONFIG_IPS_CHECK_IN_WD
 			rtw_set_pwr_state_check_timer(pwrctrlpriv);
@@ -5831,7 +5831,7 @@ int rtw_resume_process_wow(_adapter *padapter)
 
 	if (pwrpriv->wowlan_mode == _TRUE) {
 		pwrpriv->bips_processing = _FALSE;
-		_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, 2000);
+		_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, RTW_DYNAMIC_CHECK_MS);
 #ifndef CONFIG_IPS_CHECK_IN_WD
 		rtw_set_pwr_state_check_timer(pwrpriv);
 #endif
@@ -5964,7 +5964,7 @@ int rtw_resume_process_ap_wow(_adapter *padapter)
 #endif /* CONFIG_RESUME_IN_WORKQUEUE */
 
 	pwrpriv->bips_processing = _FALSE;
-	_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, 2000);
+	_set_timer(&adapter_to_dvobj(padapter)->dynamic_chk_timer, RTW_DYNAMIC_CHECK_MS);
 #ifndef CONFIG_IPS_CHECK_IN_WD
 	rtw_set_pwr_state_check_timer(pwrpriv);
 #endif

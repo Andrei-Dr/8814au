@@ -35,7 +35,8 @@
  *           events, transfers (bulk-in USB transfers), URBs, stations, flag
  *           (0 or 1), index (a step on a scale), state (the number of a
  *           state), code (a number that stands for a name; the row says
- *           which)
+ *           which), ns and ms (nanoseconds and milliseconds of a stated
+ *           clock), khz (kilohertz)
  *   domain  where the cause lies, in one word. A count of something the
  *           driver did goes where its trigger lies (a keep-alive because a
  *           flow went silent: air). What is in force by a choice, the
@@ -88,11 +89,13 @@
 #define RTW_STAT_UNIT_transfers 1
 #define RTW_STAT_UNIT_URBs 1
 #define RTW_STAT_UNIT_stations 1
-#define RTW_STAT_UNIT_reports 1
 #define RTW_STAT_UNIT_flag 1
 #define RTW_STAT_UNIT_index 1
 #define RTW_STAT_UNIT_state 1
 #define RTW_STAT_UNIT_code 1
+#define RTW_STAT_UNIT_ns 1
+#define RTW_STAT_UNIT_ms 1
+#define RTW_STAT_UNIT_khz 1
 #define RTW_STAT_DOMAIN_air 1
 #define RTW_STAT_DOMAIN_usb 1
 #define RTW_STAT_DOMAIN_host 1
@@ -107,6 +110,18 @@
 #endif
 #ifndef RTW_STAT_RX_URB
 #define RTW_STAT_RX_URB(name, unit, domain) RTW_STAT(rx_urb_##name, counter, device, unit, domain, ATOMIC_READ(&dev_rx->rx_urb_stats.name))
+#endif
+
+/*
+ * RTW_STAT_SIGNED(name, kind, scope, unit, domain, value): an RTW_STAT whose
+ * value is signed. ethtool carries every value in a u64, so a negative one
+ * arrives as its two's complement; the fact that a row is signed is in the
+ * manifest (api/counters.json, "signed": true) and a reader converts back.
+ * A consumer that does not define it gets it as its RTW_STAT: the read
+ * itself changes nothing, only what the tools record.
+ */
+#ifndef RTW_STAT_SIGNED
+#define RTW_STAT_SIGNED(name, kind, scope, unit, domain, value) RTW_STAT(name, kind, scope, unit, domain, value)
 #endif
 
 /*
@@ -231,28 +246,27 @@ RTW_STAT(dig_bcn_loss, counter, device, events, air, dig.bcn_loss_cnt)	/* period
 
 /*
  * What the dynamic tick computed, copied at its end (rtw_phydm_tele.h).
- * The false-alarm, CCA and CRC32 rows are the last 2 s period, replaced at
- * each one, as dig_fa and dig_cca are; the PHY type is the preamble or the
- * modulation phydm sorted the event under. Raw counts in phydm's own
- * units: rates, shares and dBm are what a reader works out.
+ * The false-alarm, CCA and CRC32 rows are the last tick period (its length:
+ * phydm_period_ms), replaced at each one, as dig_fa and dig_cca are; the
+ * PHY type is the preamble or the modulation phydm sorted the event under.
+ * Raw counts in phydm's own units: rates, shares and dBm are what a reader
+ * works out.
  */
-RTW_STAT(fa_cck, gauge, device, events, air, tele.fa_cck)	/* false alarms on a CCK preamble per 2 s: the count of the tick's last period */
-RTW_STAT(fa_ofdm, gauge, device, events, air, tele.fa_ofdm)	/* false alarms on an OFDM preamble per 2 s: the count of the tick's last period */
-RTW_STAT(cca_cck, gauge, device, events, air, tele.cca_cck)	/* carrier detections with a CCK preamble per 2 s: the count of the tick's last period */
-RTW_STAT(cca_ofdm, gauge, device, events, air, tele.cca_ofdm)	/* carrier detections with an OFDM preamble per 2 s: the count of the tick's last period */
-RTW_STAT(crc_ok_cck, gauge, device, PPDUs, air, tele.crc_ok_cck)	/* CCK PHY words whose CRC32 passed per 2 s: the count of the tick's last period */
-RTW_STAT(crc_err_cck, gauge, device, PPDUs, air, tele.crc_err_cck)	/* CCK PHY words whose CRC32 failed per 2 s: the count of the tick's last period */
-RTW_STAT(crc_ok_ofdm, gauge, device, PPDUs, air, tele.crc_ok_ofdm)	/* OFDM PHY words that were not aggregated, CRC32 passed per 2 s: the count of the tick's last period */
-RTW_STAT(crc_err_ofdm, gauge, device, PPDUs, air, tele.crc_err_ofdm)	/* OFDM PHY words that were not aggregated, CRC32 failed per 2 s: the count of the tick's last period */
-RTW_STAT(crc_ok_ht, gauge, device, PPDUs, air, tele.crc_ok_ht)	/* HT PHY words whose CRC32 passed per 2 s, aggregated or not: the count of the tick's last period */
-RTW_STAT(crc_err_ht, gauge, device, PPDUs, air, tele.crc_err_ht)	/* HT PHY words whose CRC32 failed per 2 s, aggregated or not: the count of the tick's last period */
-RTW_STAT(crc_ok_ht_agg, gauge, device, PPDUs, air, tele.crc_ok_ht_agg)	/* of the HT words that passed, those that came aggregated per 2 s: the count of the tick's last period */
-RTW_STAT(crc_err_ht_agg, gauge, device, PPDUs, air, tele.crc_err_ht_agg)	/* of the HT words that failed, those that came aggregated per 2 s: the count of the tick's last period */
-RTW_STAT(crc_ok_vht, gauge, device, PPDUs, air, tele.crc_ok_vht)	/* VHT PHY words whose CRC32 passed per 2 s: the count of the tick's last period */
-RTW_STAT(crc_err_vht, gauge, device, PPDUs, air, tele.crc_err_vht)	/* VHT PHY words whose CRC32 failed per 2 s: the count of the tick's last period */
-RTW_STAT(crc_ok_all, gauge, device, PPDUs, air, tele.crc_ok_all)	/* every PHY word whose CRC32 passed per 2 s, whatever PHY type: the count of the tick's last period */
-RTW_STAT(crc_err_all, gauge, device, PPDUs, air, tele.crc_err_all)	/* every PHY word whose CRC32 failed per 2 s, whatever PHY type: the count of the tick's last period */
-RTW_STAT(edcca_on, gauge, device, flag, policy, tele.edcca)	/* 1 while the energy-detect thresholds run, per the baseband's own flag: what is in force, not a choice of this driver's parameter alone */
+RTW_STAT(fa_cck, gauge, device, events, air, tele.fa_cck)	/* false alarms on a CCK preamble per tick period: the count of the tick's last period */
+RTW_STAT(fa_ofdm, gauge, device, events, air, tele.fa_ofdm)	/* false alarms on an OFDM preamble per tick period: the count of the tick's last period */
+RTW_STAT(cca_cck, gauge, device, events, air, tele.cca_cck)	/* carrier detections with a CCK preamble per tick period: the count of the tick's last period */
+RTW_STAT(cca_ofdm, gauge, device, events, air, tele.cca_ofdm)	/* carrier detections with an OFDM preamble per tick period: the count of the tick's last period */
+RTW_STAT(crc_ok_cck, gauge, device, PPDUs, air, tele.crc_ok_cck)	/* CCK PHY words whose CRC32 passed per tick period: the count of the tick's last period */
+RTW_STAT(crc_err_cck, gauge, device, PPDUs, air, tele.crc_err_cck)	/* CCK PHY words whose CRC32 failed per tick period: the count of the tick's last period */
+RTW_STAT(crc_ok_ofdm, gauge, device, PPDUs, air, tele.crc_ok_ofdm)	/* legacy OFDM PHY words (neither HT nor VHT) whose CRC32 passed per tick period: the count of the tick's last period */
+RTW_STAT(crc_err_ofdm, gauge, device, PPDUs, air, tele.crc_err_ofdm)	/* legacy OFDM PHY words (neither HT nor VHT) whose CRC32 failed per tick period: the count of the tick's last period */
+RTW_STAT(crc_ok_ht, gauge, device, PPDUs, air, tele.crc_ok_ht)	/* HT PHY words whose CRC32 passed per tick period, aggregated or not: the count of the tick's last period */
+RTW_STAT(crc_err_ht, gauge, device, PPDUs, air, tele.crc_err_ht)	/* HT PHY words whose CRC32 failed per tick period, aggregated or not: the count of the tick's last period */
+RTW_STAT(crc_ok_vht, gauge, device, PPDUs, air, tele.crc_ok_vht)	/* VHT PHY words whose CRC32 passed per tick period: the count of the tick's last period */
+RTW_STAT(crc_err_vht, gauge, device, PPDUs, air, tele.crc_err_vht)	/* VHT PHY words whose CRC32 failed per tick period: the count of the tick's last period */
+RTW_STAT(crc_ok_all, gauge, device, PPDUs, air, tele.crc_ok_all)	/* every PHY word whose CRC32 passed per tick period, whatever PHY type: the CCK, OFDM, HT and VHT counts summed, each of them counted once (the tick period) */
+RTW_STAT(crc_err_all, gauge, device, PPDUs, air, tele.crc_err_all)	/* every PHY word whose CRC32 failed per tick period, whatever PHY type: the CCK, OFDM, HT and VHT counts summed, each of them counted once (the tick period) */
+RTW_STAT(edcca_on, gauge, device, flag, policy, tele.edcca)	/* 1 when the baseband's energy-detect indication bit stood as the tick's read of it: what the MAC deferred on at that moment, not a choice of this driver's parameter alone */
 
 /*
  * The noise histogram (NHM) and the channel load (CLM): the last report
@@ -302,30 +316,28 @@ RTW_STAT(clm_period, gauge, device, index, policy, tele.clm_period)	/* the load 
 RTW_STAT(clm_stamp, gauge, device, events, air, tele.clm_stamp)	/* which load report clm_ratio is: counts up, wraps at 256 */
 
 /*
- * The tick itself: phydm_tick counts the copies since this device's phydm
- * init (it going down or restarting is a fresh phydm, not a wrap), and
- * phydm_tick_ms is when the last copy ran, ms since boot: two reads of the
- * pair say the tick's cadence and any gap in it.
+ * The tick itself: phydm_tick counts the copies since this adapter was
+ * probed - a phydm init re-zeroes the values but keeps the count, so it
+ * never starts over and two reads stay comparable across one - and
+ * phydm_tick_ns is when the last copy ran, ns of CLOCK_BOOTTIME: a reader
+ * with that clock says how old the record is, and two reads of the pair
+ * say the tick's cadence and any gap in it. phydm_period_ms is the tick's
+ * own period, so a reader needs no constant of its own.
  */
-RTW_STAT(phydm_tick, counter, device, events, host, tele.tick)	/* dynamic ticks copied since the device's phydm init */
-RTW_STAT(phydm_tick_ms, gauge, device, index, host, tele.tick_ms)	/* ms since boot at the last copy of the tick's values */
+RTW_STAT(phydm_tick, counter, device, events, host, tele.tick)	/* dynamic ticks copied since this adapter was probed: kept across phydm inits, so it never restarts */
+RTW_STAT(phydm_tick_ns, gauge, device, ns, host, tele.tick_ns)	/* CLOCK_BOOTTIME of the last copy of the tick's values, ns: a reader on that clock can tell the record's age */
+RTW_STAT(phydm_period_ms, gauge, device, ms, policy, tele.period_ms)	/* the tick's period, ms (RTW_DYNAMIC_CHECK_MS): what one period of the per-tick counts covers */
 
 /*
- * The carrier frequency offset tracking averaged: Hz, signed (a negative
- * value is two's complement in the u64 the row carries), per receive path.
- * The average comes off received frames and phydm zeroes it when the link
- * goes: cfo_frames says how many frames are in it, 0 while there is no
- * link.
+ * The carrier frequency offset: the average phydm itself worked out for
+ * its last tracked period, in kHz, signed (a negative value is two's
+ * complement in the u64 the row carries). It comes off received frames and
+ * stands at its last value while there is no link: cfo_adjusted and
+ * cfo_crystal_cap say what the tracking did with it.
  */
-RTW_STAT(cfo_tail_a, gauge, device, index, air, tele.cfo[0])	/* carrier frequency offset tracked on path A: the raw tail, 2.5 kHz per unit per report, signed */
-RTW_STAT(cfo_tail_b, gauge, device, index, air, tele.cfo[1])	/* carrier frequency offset tracked on path B: the raw tail, 2.5 kHz per unit per report, signed */
-RTW_STAT(cfo_tail_c, gauge, device, index, air, tele.cfo[2])	/* carrier frequency offset tracked on path C: the raw tail, 2.5 kHz per unit per report, signed */
-RTW_STAT(cfo_tail_d, gauge, device, index, air, tele.cfo[3])	/* carrier frequency offset tracked on path D: the raw tail, 2.5 kHz per unit per report, signed */
-RTW_STAT(cfo_frames, gauge, device, frames, air, tele.cfo_frames)	/* frames whose offset is averaged into cfo_tail_*: 0 while there is no link */
-RTW_STAT(cfo_cnt_a, gauge, device, reports, air, tele.cfo_cnt[0])	/* reports summed into cfo_tail_a: its average in kHz is 2.5 times that over this */
-RTW_STAT(cfo_cnt_b, gauge, device, reports, air, tele.cfo_cnt[1])	/* reports summed into cfo_tail_b: its average in kHz is 2.5 times that over this */
-RTW_STAT(cfo_cnt_c, gauge, device, reports, air, tele.cfo_cnt[2])	/* reports summed into cfo_tail_c: its average in kHz is 2.5 times that over this */
-RTW_STAT(cfo_cnt_d, gauge, device, reports, air, tele.cfo_cnt[3])	/* reports summed into cfo_tail_d: its average in kHz is 2.5 times that over this */
+RTW_STAT_SIGNED(cfo_khz, gauge, device, khz, air, tele.cfo_khz)	/* carrier frequency offset phydm averaged for its last tracked period, kHz, signed: the value its crystal tuning works from */
+RTW_STAT(cfo_crystal_cap, gauge, device, index, policy, tele.cfo_crystal_cap)	/* the crystal capacity the CFO tracking last tuned to */
+RTW_STAT(cfo_adjusted, gauge, device, flag, policy, tele.cfo_adjusted)	/* 1 once the CFO tracking has begun adjusting the crystal capacity */
 
 /*
  * Monitor mode: who asked for frames with an FCS error (the monitor flag
@@ -388,3 +400,4 @@ RTW_STAT(reg_country, gauge, device, code, policy, rtw_regd_applied_country(reg)
 #undef RTW_STAT_RX_DROP
 #undef RTW_STAT_RX_SKIP
 #undef RTW_STAT_RX_URB
+#undef RTW_STAT_SIGNED
