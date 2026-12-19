@@ -836,12 +836,25 @@ perl s/(\tu32 len = wrqu->length;\n)/$1\tunsigned char *stk[len];\n/
 # is what the rules say never, which no generated mutant can add
 mutant regression 354 (phydm-tele.rules)
 file hal/hal_dm.c
-perl s/\tatomic64_set\(&t->edcca, f->edcca_flag\);/\tatomic64_set(&t->edcca, f->edcca_flag);\n\tatomic64_set(&t->clm_ratio, f->cnt_cck_fail \/ 2);/
+perl s/\tt->edcca = f->edcca_flag;/\tt->edcca = f->edcca_flag;\n\tt->clm_ratio = f->cnt_cck_fail \/ 2;/
 
 mutant regression 355 (phydm-tele.rules)
 file hal/hal_dm.c
-perl s/\tatomic64_set\(&t->edcca, f->edcca_flag\);/\tatomic64_set(&t->edcca, odm_get_bb_reg(phydm, 0xd4, 0x1));/
+perl s/\tt->edcca = f->edcca_flag;/\tt->edcca = f->edcca_flag;\n\tt->clm_result = odm_get_bb_reg(phydm, 0xd4, 0x1);/
 
 mutant regression 356 (phydm-tele.rules)
 file hal/hal_dm.c
-perl s/\tout->tick = \(u64\)atomic64_read\(&t->tick\);/\tout->tick = (u64)atomic64_read(&t->tick);\n\tif (rtw_phydm_tele_fill)\n\t\tout->tick = 0;/
+perl s/\t\tout->tick = t->tick;/\t\tout->tick = t->tick;\n\t\tif (rtw_phydm_tele_fill)\n\t\t\tout->tick = 0;/
+
+# phydm zeroes CFO_tail the same tick it writes the average: a copy of the
+# tail is a copy of the reset value (H1, rtw_phydm_tele.h)
+mutant regression 357 (phydm-tele.rules)
+file hal/hal_dm.c
+perl s/\tt->cfo_khz = cfo->CFO_ave_pre;/\tt->cfo_khz = cfo->CFO_tail[0];/
+
+# the copy body stays with its five records: a statement reaching through
+# anything else, or making a call outside the seq section, the memset and
+# the timestamps, is out of the allow-list even when it reads no register
+mutant regression 358 (phydm-tele.rules)
+file hal/hal_dm.c
+perl s/\tt->clm_stamp = ccx->clm_rpt_stamp;/\tt->clm_stamp = ccx->clm_rpt_stamp;\n\tt->clm_period = le32_to_cpu(ccx->clm_period);/

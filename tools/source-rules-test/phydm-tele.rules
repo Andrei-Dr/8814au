@@ -5,27 +5,41 @@
 # place of the copy and the way it reads matter: after phydm's tick and
 # behind the holds, so the copy is the state phydm decided with; from
 # phydm's own records only, no register and no division, so it costs a
-# tick nothing and a 32-bit build no helper call. tools/phydm-tele-test
-# holds the copy's fields, the reader's seq section and the torn reads.
+# tick nothing and a 32-bit build no helper call. The CFO comes from
+# CFO_ave_pre: what phydm averaged, because phydm zeroes the raw per-path
+# tails the same tick it writes the average (phydm_cfotracking.c), so the
+# tails a copy took would read as the reset value. The copy body keeps to
+# the five records it reads and its own record: nothing else may appear in
+# a statement of it. tools/phydm-tele-test holds the copy's fields, the
+# reader's seq section and the torn reads.
 
 rule the tick copies phydm's state after phydm's tick, behind the holds
 in hal/hal_dm.c rtw_phydm_watchdog
 order rtw_phydm_hold_sync\(adapter\); => phydm_watchdog_lps\(&pHalData->odmpriv\); => rtw_phydm_tele_fill\(&pHalData->phydm_tele, &pHalData->odmpriv\);
 order rtw_phydm_hold_sync\(adapter\); => phydm_watchdog\(&pHalData->odmpriv\); => rtw_phydm_tele_fill\(&pHalData->phydm_tele, &pHalData->odmpriv\);
 
+rule the record is ready for readers from the allocation on
+in hal/hal_intf.c rtw_hal_data_init
+need rtw_phydm_tele_setup\(&GET_HAL_DATA\(padapter\)->phydm_tele\);
+
 rule the record starts fresh where phydm starts fresh
 in hal/hal_dm.c rtw_phydm_init
-need rtw_phydm_tele_init\(&hal_data->phydm_tele\);
+need rtw_phydm_tele_reset\(&hal_data->phydm_tele\);
 
 rule the tick's copy reads only phydm's records, no register and no division
 in hal/hal_dm.c rtw_phydm_tele_fill
 never odm_get_bb_reg|odm_set_bb_reg|odm_get_mac_reg|odm_set_mac_reg|odm_read_|odm_write_|rtw_read[0-9]+\(|rtw_write[0-9]+\(
 never [%/]
+never CFO_tail|CFO_cnt|packet_count
+only (^|[^A-Za-z0-9_])[a-z_]+-> => (^|[^A-Za-z0-9_])(t|f|cfo|ccx|phydm)->
+only [A-Za-z0-9_]+\( => (write_seqlock|write_sequnlock|memset|BUILD_BUG_ON|ktime_to_ns|ktime_get_boottime)\(|^void rtw_phydm_tele
 
 rule the reader of the record touches nothing but the record
 in hal/hal_dm.c rtw_phydm_tele_copy
 never odm_get_bb_reg|odm_set_bb_reg|odm_get_mac_reg|odm_set_mac_reg|odm_read_|odm_write_|rtw_read[0-9]+\(|rtw_write[0-9]+\(|phydm_watchdog|rtw_phydm_tele_fill
 never [%/]
+only (^|[^A-Za-z0-9_])[a-z_]+-> => (^|[^A-Za-z0-9_])(t|out)->
+only [A-Za-z0-9_]+\( => (read_seqbegin|read_seqretry)\(|^void rtw_phydm_tele
 
 rule ethtool hands the reader one fresh reading of this device's record
 in os_dep/linux/os_intfs.c rtw_ethtool_get_stats
