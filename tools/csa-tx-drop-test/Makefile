@@ -34,12 +34,12 @@ check: $(OUT)
 $(OUT): drop_test.c drop_shim.h $(EXTRACTS) $(INC)/rtw_chplan_rules.h
 	$(CC) $(CFLAGS) $(DROP_WARN) -o $@ drop_test.c
 
-# the tail of the switch, its drop, its predicate and the fallback of the
-# choice, in the order of the file
+# the tail of the switch, its drop, its predicate, its decision and the
+# fallback of the choice, in the order of the file
 switch_extract.h: $(CORE)/rtw_cmd.c
-	awk '/^(static _adapter \*rtw_csa_tx_drop_other|void rtw_csa_tx_drop_run|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
-	@test "$$(grep -cE '^(static _adapter \*rtw_csa_tx_drop_other|void rtw_csa_tx_drop_run|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(' $@)" = 4 || \
-		{ echo "$@: not all four functions found in $<"; rm -f $@; exit 1; }
+	awk '/^(static _adapter \*rtw_csa_tx_drop_other|void rtw_csa_tx_drop_run|static void rtw_csa_tx_drop_stay|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@test "$$(grep -cE '^(static _adapter \*rtw_csa_tx_drop_other|void rtw_csa_tx_drop_run|static void rtw_csa_tx_drop_stay|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(' $@)" = 5 || \
+		{ echo "$@: not all five functions found in $<"; rm -f $@; exit 1; }
 
 # the choice of a channel and the rule of the set, in the order of the file
 choose_extract.h: $(CORE)/rtw_mlme_ext.c

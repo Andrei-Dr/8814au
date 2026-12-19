@@ -50,7 +50,7 @@ mutant() {
 
 # the wake in front of the drop: the frames leave while the cycle still runs
 mutant wake-before-drop \
-	's/(\tif \(req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)\) \{)/\trtw_hal_macid_wakeup_all_used(pri_adapter);\n$1/'
+	's/(\tif \(req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)\))/\trtw_hal_macid_wakeup_all_used(pri_adapter);\n$1/'
 
 # the drop can never run
 mutant drop-never \
@@ -79,6 +79,11 @@ mutant no-already-down-check \
 # powered down at all
 mutant no-power-down-request \
 	's/\tpwrpriv->change_rfpwrstate = rf_off;/\t;/'
+
+# the decision to skip for another interface is not taken: the cycle runs
+# with a monitor or a second BSS on the chip
+mutant stay-ignores-the-predicate \
+	's/\tif \(other\) \{/\tif (false) {/'
 
 # the cycle runs without saying that it ran
 mutant no-duration-log \

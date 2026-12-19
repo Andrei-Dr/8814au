@@ -4656,6 +4656,31 @@ void rtw_csa_tx_drop_run(_adapter *adapter)
 	RTW_INFO("%s dropped what the chip held for the ended links: power cycled in %d ms\n",
 		 __func__, rtw_get_passing_time_ms(start));
 }
+
+/*
+ * The tail of a switch the chip could not go away with: end what it holds
+ * for the links it ended, unless an interface the switch does not end still
+ * has use of the chip -- then the skip is reported with the interface that
+ * holds it, so the log says what those frames will do instead.
+ */
+static void rtw_csa_tx_drop_stay(_adapter *pri, u8 switched_ifbmp)
+{
+	_adapter *other = rtw_csa_tx_drop_other(adapter_to_dvobj(pri), switched_ifbmp);
+
+	if (other) {
+		RTW_INFO("%s iface %u still uses the chip: what it holds for the ended links leaves on ch%u\n",
+			 __func__, other->iface_id, rtw_get_oper_ch(pri));
+		return;
+	}
+
+	rtw_csa_tx_drop_run(pri);
+}
+#else /* !CONFIG_IPS */
+static inline void rtw_csa_tx_drop_stay(_adapter *pri, u8 switched_ifbmp)
+{
+	(void)pri;
+	(void)switched_ifbmp;
+}
 #endif /* CONFIG_IPS */
 
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
@@ -4751,25 +4776,18 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 
 	rfctl->csa_ch = 0;
 
-#if defined(CONFIG_IPS)
 	/*
 	 * The chip stayed on the ended links' channel (the fallback had none):
 	 * what it still holds for them would leave on that channel the moment
 	 * the MAC IDs wake. End it with the links, after the disconnect loop
 	 * and before the wake, so nothing wakes a MAC ID between the two. The
 	 * choice is read once, here, where it is made (rtw_csa_tx_drop):
-	 * 0 = those frames leave as they always did.
+	 * 0 = those frames leave as they always did. Without CONFIG_IPS the
+	 * tail is there and does nothing: without power save there is no path
+	 * that empties the chip without sending.
 	 */
-	if (req_ch == 0 && READ_ONCE(rtw_csa_tx_drop)) {
-		_adapter *other = rtw_csa_tx_drop_other(dvobj, ifbmp_s);
-
-		if (other)
-			RTW_INFO("%s iface %u still uses the chip: what it holds for the ended links leaves on ch%u\n",
-				 __func__, other->iface_id, rtw_get_oper_ch(pri_adapter));
-		else
-			rtw_csa_tx_drop_run(pri_adapter);
-	}
-#endif
+	if (req_ch == 0 && READ_ONCE(rtw_csa_tx_drop))
+		rtw_csa_tx_drop_stay(pri_adapter, ifbmp_s);
 
 	rtw_hal_macid_wakeup_all_used(pri_adapter);
 	rtw_mi_os_xmit_schedule(pri_adapter);
