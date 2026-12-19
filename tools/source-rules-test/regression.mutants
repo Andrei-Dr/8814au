@@ -830,3 +830,18 @@ perl s/(\tu32 len = wrqu->length;\n)/$1\tstruct iw_point stk[len + 1];\n/
 mutant regression 353 (private-ioctls.rules)
 file os_dep/linux/ioctl_mp.c
 perl s/(\tu32 len = wrqu->length;\n)/$1\tunsigned char *stk[len];\n/
+
+# the tick's copy is paid for by the tick: a register read or a division of a
+# 64-bit count added to it (the second costs a helper call on a 32-bit build)
+# is what the rules say never, which no generated mutant can add
+mutant regression 354 (phydm-tele.rules)
+file hal/hal_dm.c
+perl s/\tatomic64_set\(&t->edcca, f->edcca_flag\);/\tatomic64_set(&t->edcca, f->edcca_flag);\n\tatomic64_set(&t->clm_ratio, f->cnt_cck_fail \/ 2);/
+
+mutant regression 355 (phydm-tele.rules)
+file hal/hal_dm.c
+perl s/\tatomic64_set\(&t->edcca, f->edcca_flag\);/\tatomic64_set(&t->edcca, odm_get_bb_reg(phydm, 0xd4, 0x1));/
+
+mutant regression 356 (phydm-tele.rules)
+file hal/hal_dm.c
+perl s/\tout->tick = \(u64\)atomic64_read\(&t->tick\);/\tout->tick = (u64)atomic64_read(&t->tick);\n\tif (rtw_phydm_tele_fill)\n\t\tout->tick = 0;/

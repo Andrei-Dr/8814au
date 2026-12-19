@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The 2 s tick copies what phydm computed into a per-device record
+# (include/rtw_phydm_tele.h) that ethtool -S shows and the SDK reads. The
+# place of the copy and the way it reads matter: after phydm's tick and
+# behind the holds, so the copy is the state phydm decided with; from
+# phydm's own records only, no register and no division, so it costs a
+# tick nothing and a 32-bit build no helper call. tools/phydm-tele-test
+# holds the copy's fields, the reader's seq section and the torn reads.
+
+rule the tick copies phydm's state after phydm's tick, behind the holds
+in hal/hal_dm.c rtw_phydm_watchdog
+order rtw_phydm_hold_sync\(adapter\); => phydm_watchdog(_lps)?\(&pHalData->odmpriv\); => rtw_phydm_tele_fill\(&pHalData->phydm_tele, &pHalData->odmpriv\);
+
+rule the record starts fresh where phydm starts fresh
+in hal/hal_dm.c rtw_phydm_init
+need rtw_phydm_tele_init\(&hal_data->phydm_tele\);
+
+rule the tick's copy reads only phydm's records, no register and no division
+in hal/hal_dm.c rtw_phydm_tele_fill
+never odm_get_bb_reg|odm_set_bb_reg|odm_get_mac_reg|odm_set_mac_reg|odm_read_|odm_write_|rtw_read[0-9]+\(|rtw_write[0-9]+\(
+never [%/]
+
+rule the reader of the record touches nothing but the record
+in hal/hal_dm.c rtw_phydm_tele_copy
+never odm_get_bb_reg|odm_set_bb_reg|odm_get_mac_reg|odm_set_mac_reg|odm_read_|odm_write_|rtw_read[0-9]+\(|rtw_write[0-9]+\(|phydm_watchdog|rtw_phydm_tele_fill
+never [%/]
+
+rule ethtool hands the reader one fresh reading of this device's record
+in os_dep/linux/os_intfs.c rtw_ethtool_get_stats
+need rtw_phydm_get_tele\(self, &tele\);
