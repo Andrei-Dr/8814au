@@ -93,8 +93,8 @@
       "version": "a815a8be1edf5563"
     },
     "references/op-counters.telemetry.md": {
-      "updated_at": "2026-12-19T20:46:48Z",
-      "version": "3f47e0bb52f22ae2"
+      "updated_at": "2026-12-19T20:54:27Z",
+      "version": "51698a5ddf740386"
     },
     "references/op-driver.doctor-examples.md": {
       "updated_at": "2026-12-19T20:10:59Z",
@@ -618,5 +618,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "74d1d6692c5ffcb5"
+  "version": "7b4ee0d6539a284f"
 }

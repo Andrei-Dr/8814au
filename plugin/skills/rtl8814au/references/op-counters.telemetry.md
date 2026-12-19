@@ -32,7 +32,7 @@ Parameters:
 | Name | Required | Schema | Values |
 |:---|:---|:---|:---|
 | `ifname` | yes | [Ifname](schema-Ifname.md) | - |
-| `previous` | no | `{"additionalProperties": false, "properties": {"epoch": {"$ref": "#/components/schemas/Epoch"}, "raw": {"additionalProperties": {"type": "integer"}, "type": "object"}, "tick": {"minimum": 0, "type": "integer"}, "tick_ms": {"minimum": 0, "type": "integer"}}, "required": ["tick", "tick_ms", "raw", "epoch"], "type": "object"}` | - |
+| `previous` | no | `{"additionalProperties": false, "properties": {"epoch": {"$ref": "#/components/schemas/Epoch"}, "raw": {"additionalProperties": {"type": "integer"}, "type": "object"}, "tick": {"type": "integer"}, "tick_ms": {"type": "integer"}}, "required": ["tick", "tick_ms", "raw", "epoch"], "type": "object"}` | - |
 
 Result `telemetry`: [Telemetry](schema-Telemetry.md)
 

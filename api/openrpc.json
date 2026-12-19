@@ -267,7 +267,7 @@
         {"name": "previous", "required": false,
          "schema": {"type": "object", "additionalProperties": false,
                     "required": ["tick", "tick_ms", "raw", "epoch"],
-                    "properties": {"tick": {"type": "integer", "minimum": 0}, "tick_ms": {"type": "integer", "minimum": 0},
+                    "properties": {"tick": {"type": "integer"}, "tick_ms": {"type": "integer"},
                                    "raw": {"type": "object", "additionalProperties": {"type": "integer"}},
                                    "epoch": {"$ref": "#/components/schemas/Epoch"}}},
          "description": "The answer of an earlier counters.telemetry of this interface: its tick and stamp, its raw block and its epoch. With it the answer says what changed between the two reads and measures the tick period from them; a previous whose epoch differs from this read's is reported incomparable."}
