@@ -31,8 +31,8 @@ CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '21db82ee9a14b03158c363deee521c7a8e21336ce8d26f2256e3885c528bc82a'
-OPENAI_SHA256 = 'c96842ae99ee8d67da2c37244d82d980e494e5d299ede228fb73873f5927e0e2'
+ANTHROPIC_SHA256 = 'ccc126d847fe6754403377d308652b7e355a01c44248f9f16636bb0c82d4c198'
+OPENAI_SHA256 = 'c9b526ea1b99158a8e061729bdbf234dd1871ee9701266167af160cc20500a50'
 
 
 class Stub(object):
@@ -362,6 +362,7 @@ INTENTS = {
     'iface.list': 'list the network interfaces with their MAC addresses',
     'iface.info': 'current frequency and tx power of wlan0',
     'counters.read': 'read the ethtool statistics counters of an interface',
+    'counters.telemetry': 'the radio measurements the driver computes every two seconds: false alarms, channel load, noise, offset',
     'params.read': 'show the module parameters and their defaults',
     'monitor.profile': 'which radiotap fields and monitor flags does the interface deliver',
     'monitor.sample': 'grab some frames from the monitor interface and parse their radiotap',

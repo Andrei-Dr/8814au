@@ -56,45 +56,7 @@ Parent skill: rtl8814au
       "type": "array"
     },
     "epoch": {
-      "additionalProperties": false,
-      "description": "what the counters count from: a changed epoch means they restarted",
-      "properties": {
-        "boot_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "ifindex": {
-          "type": "integer"
-        },
-        "rtw_api": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "srcversion": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "usb_devnum": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "boot_id",
-        "ifindex",
-        "srcversion",
-        "rtw_api",
-        "usb_devnum"
-      ],
-      "type": "object"
+      "$ref": "#/components/schemas/Epoch"
     },
     "labeled": {
       "type": "boolean"

@@ -10,7 +10,8 @@
 
 rule the tick copies phydm's state after phydm's tick, behind the holds
 in hal/hal_dm.c rtw_phydm_watchdog
-order rtw_phydm_hold_sync\(adapter\); => phydm_watchdog(_lps)?\(&pHalData->odmpriv\); => rtw_phydm_tele_fill\(&pHalData->phydm_tele, &pHalData->odmpriv\);
+order rtw_phydm_hold_sync\(adapter\); => phydm_watchdog_lps\(&pHalData->odmpriv\); => rtw_phydm_tele_fill\(&pHalData->phydm_tele, &pHalData->odmpriv\);
+order rtw_phydm_hold_sync\(adapter\); => phydm_watchdog\(&pHalData->odmpriv\); => rtw_phydm_tele_fill\(&pHalData->phydm_tele, &pHalData->odmpriv\);
 
 rule the record starts fresh where phydm starts fresh
 in hal/hal_dm.c rtw_phydm_init

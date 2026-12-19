@@ -30,7 +30,10 @@ Parent skill: rtl8814au
 - [op-adapter.capabilities.md](op-adapter.capabilities.md): What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.
 - [op-adapter.list.md](op-adapter.list.md): The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.
 - [op-ap.md](op-ap.md): The ops of the `ap` namespace: `ap.status`.
-- [op-counters.md](op-counters.md): The ops of the `counters` namespace: `counters.read`.
+- [op-counters.read.md](op-counters.read.md): The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.
+- [op-counters.telemetry-examples.md](op-counters.telemetry-examples.md): The catalog's examples of `counters.telemetry`: each call and its answer.
+- [op-counters.telemetry.md](op-counters.telemetry.md): The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read.
+- [op-driver.doctor-examples.md](op-driver.doctor-examples.md): The catalog's examples of `driver.doctor`: each call and its answer.
 - [op-driver.doctor.md](op-driver.doctor.md): What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.
 - [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.
 - [op-events.md](op-events.md): The ops of the `events` namespace: `events.watch`.
@@ -51,6 +54,7 @@ Parent skill: rtl8814au
 - [op-monitor.inject.md](op-monitor.inject.md): Send frames out of a monitor interface: every one behind a radiotap header carrying the transmit vector this driver honors (a legacy rate, an HT MCS or a VHT vector, no-ACK, a retry count), a plan of frames sent once or count times, paced or flat out, from a list of frames or a capture file; the answer counts what the kernel accepted.
 - [op-monitor.profile.md](op-monitor.profile.md): The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.
 - [op-monitor.sample.md](op-monitor.sample.md): Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.
+- [op-ops.list-examples.md](op-ops.list-examples.md): The catalog's examples of `ops.list`: each call and its answer.
 - [op-ops.list.md](op-ops.list.md): Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.
 - [op-params.md](op-params.md): The ops of the `params` namespace: `params.read`, `params.set`.
 - [op-reg.get-examples.md](op-reg.get-examples.md): The catalog's examples of `reg.get`: each call and its answer.
@@ -85,6 +89,7 @@ Parent skill: rtl8814au
 - [schema-ChanWidthResult.md](schema-ChanWidthResult.md): ChanWidth as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Channel.md](schema-Channel.md): The `Channel` schema of the catalog.
 - [schema-Counters.md](schema-Counters.md): The `Counters` schema of the catalog.
+- [schema-CrcShare.md](schema-CrcShare.md): a PHY type's CRC32 verdicts of the last tick period; null when its rows are missing
 - [schema-CtrlDir.md](schema-CtrlDir.md): An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds
 - [schema-DfsRegion.md](schema-DfsRegion.md): nl80211's DFS regions
 - [schema-DfsRegionResult.md](schema-DfsRegionResult.md): DfsRegion as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
@@ -93,6 +98,7 @@ Parent skill: rtl8814au
 - [schema-Doctor.md](schema-Doctor.md): The `Doctor` schema of the catalog.
 - [schema-Element.md](schema-Element.md): one information element of ies: its id, the length its header declares (null for a stray last byte), the bytes there (len, hex); len < declared_len when the bytes end first
 - [schema-Envelope.md](schema-Envelope.md): what every call returns (call(), the CLI, a tool call): ok with the result, or an error; nothing else
+- [schema-Epoch.md](schema-Epoch.md): what the counters count from: a changed epoch means they restarted
 - [schema-ErrorEnvelope.md](schema-ErrorEnvelope.md): The `ErrorEnvelope` schema of the catalog.
 - [schema-Event.md](schema-Event.md): The `Event` schema of the catalog.
 - [schema-EventData.md](schema-EventData.md): What the event's message carried, per kind: a field the kernel did not send is null and its name is in the event's absent, and a field of another kind is not present at all.
@@ -152,6 +158,7 @@ Parent skill: rtl8814au
 - [schema-StaStatus.md](schema-StaStatus.md): A station as wpa_supplicant reports it (STATUS); null where the daemon reports nothing
 - [schema-Station.md](schema-Station.md): one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0
 - [schema-Stations.md](schema-Stations.md): The `Stations` schema of the catalog.
+- [schema-Telemetry.md](schema-Telemetry.md): The `Telemetry` schema of the catalog.
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.
 - [schema-TxPowerMode.md](schema-TxPowerMode.md): nl80211's TX power settings (iw's auto, limit, fixed)
 - [schema-TxPowerModeResult.md](schema-TxPowerModeResult.md): TxPowerMode as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
