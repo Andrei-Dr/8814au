@@ -1332,6 +1332,8 @@ void rtw_phydm_tele_init(struct rtw_phydm_tele *t)
 	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
 		atomic64_set(&t->cfo[i], 0);
 	atomic64_set(&t->cfo_frames, 0);
+	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
+		atomic64_set(&t->cfo_cnt[i], 0);
 
 	write_seqcount_begin(&t->env_seq);
 	memset(t->nhm_bin, 0, sizeof(t->nhm_bin));
@@ -1398,6 +1400,8 @@ void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
 	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
 		atomic64_set(&t->cfo[i], (u64)(s64)cfo->CFO_tail[i]);
 	atomic64_set(&t->cfo_frames, cfo->packet_count);
+	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
+		atomic64_set(&t->cfo_cnt[i], cfo->CFO_cnt[i]);
 
 	write_seqcount_begin(&t->env_seq);
 #ifdef NHM_SUPPORT
@@ -1463,6 +1467,8 @@ void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_r
 	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
 		out->cfo[i] = (s32)(s64)atomic64_read(&t->cfo[i]);
 	out->cfo_frames = (u32)atomic64_read(&t->cfo_frames);
+	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
+		out->cfo_cnt[i] = (u32)atomic64_read(&t->cfo_cnt[i]);
 
 	do {
 		seq = read_seqcount_begin(&t->env_seq);

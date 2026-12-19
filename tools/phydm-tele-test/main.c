@@ -149,6 +149,10 @@ static const struct tele_case tele_cases[] = {
 	{ "cfo_tail_c", "gauge", "device", "index", "air", "tele.cfo[2]" },
 	{ "cfo_tail_d", "gauge", "device", "index", "air", "tele.cfo[3]" },
 	{ "cfo_frames", "gauge", "device", "frames", "air", "tele.cfo_frames" },
+	{ "cfo_cnt_a", "gauge", "device", "reports", "air", "tele.cfo_cnt[0]" },
+	{ "cfo_cnt_b", "gauge", "device", "reports", "air", "tele.cfo_cnt[1]" },
+	{ "cfo_cnt_c", "gauge", "device", "reports", "air", "tele.cfo_cnt[2]" },
+	{ "cfo_cnt_d", "gauge", "device", "reports", "air", "tele.cfo_cnt[3]" },
 };
 
 /*
@@ -209,6 +213,7 @@ static u64 field_val(const struct rtw_phydm_tele_read *t, const char *value)
 	F(nhm_incl_txon);
 	F(nhm_divider);
 	FA(cfo, RTW_TELE_CFO_PATHS);
+	FA(cfo_cnt, RTW_TELE_CFO_PATHS);
 	FA(nhm_bin, RTW_TELE_NHM_BINS);
 	FA(nhm_th, RTW_TELE_NHM_THS);
 	return 0;
@@ -260,6 +265,15 @@ static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t 
 		s->cfo[i] = (s32)(100 + 3 * (int)n);
 		map[n].value = strdup(buf);
 		map[n].want = (u64)(u32)s->cfo[i];
+		n++;
+	}
+	for (i = 0; i < RTW_TELE_CFO_PATHS; i++) {
+		char buf[32];
+
+		snprintf(buf, sizeof(buf), "tele.cfo_cnt[%d]", i);
+		s->cfo_cnt[i] = (u32)(100 + 3 * (int)n);
+		map[n].value = strdup(buf);
+		map[n].want = s->cfo_cnt[i];
 		n++;
 	}
 	PUT("tele.nhm_period", nhm_period);
@@ -376,6 +390,8 @@ static void set_dm(struct dm_struct *dm, u32 g)
 	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
 		dm->dm_cfo_track.CFO_tail[i] = (s32)(g == 1 ? -(int)(g * 1000 + i) : (int)(g * 1000 + i));
 	dm->dm_cfo_track.packet_count = g * 1000 + 30;
+	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
+		dm->dm_cfo_track.CFO_cnt[i] = g * 1000 + 50 + (u32)i;
 	for (i = 0; i < RTW_TELE_NHM_BINS; i++)
 		dm->dm_ccx_info.nhm_result[i] = (u8)(g * 3 + i);
 	for (i = 0; i < RTW_TELE_NHM_THS; i++)
@@ -419,6 +435,8 @@ static void check_copy_of(struct rtw_phydm_tele_read *out, struct dm_struct *dm,
 		CHECK(out->cfo[i] == dm->dm_cfo_track.CFO_tail[i], "tick %u: cfo[%d] is %d, not %d",
 		      g, i, out->cfo[i], dm->dm_cfo_track.CFO_tail[i]);
 	CHECK(out->cfo_frames == g * 1000 + 30, "tick %u: cfo_frames is %u", g, out->cfo_frames);
+	for (i = 0; i < RTW_TELE_CFO_PATHS; i++)
+		CHECK(out->cfo_cnt[i] == g * 1000 + 50 + (u32)i, "tick %u: cfo_cnt[%d] is %u", g, i, out->cfo_cnt[i]);
 	for (i = 0; i < RTW_TELE_NHM_BINS; i++)
 		CHECK(out->nhm_bin[i] == (u8)(g * 3 + i), "tick %u: nhm_bin[%d] is %u", g, i, out->nhm_bin[i]);
 	for (i = 0; i < RTW_TELE_NHM_THS; i++)

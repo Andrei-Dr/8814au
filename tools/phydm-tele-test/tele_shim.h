@@ -78,6 +78,7 @@ struct ccx_info {
 
 struct phydm_cfo_track_struct {
 	s32 CFO_tail[PHYDM_MAX_RF_PATH];
+	u32 CFO_cnt[PHYDM_MAX_RF_PATH];
 	u32 packet_count;
 };
 

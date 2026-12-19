@@ -54,7 +54,7 @@ tele_extract.h: $(HAL)/hal_dm.c $(PHYDM)/phydm_dig.h $(PHYDM)/phydm_ccx.h $(PHYD
 		 nhm_include_txon nhm_divider_opt clm_ratio clm_result clm_period clm_rpt_stamp; do \
 		grep -Eq "[[:space:]](u8|u16|u32|boolean|enum [a-z_]+)[[:space:]]+$$f(;|\[)" $(PHYDM)/phydm_ccx.h || \
 			{ echo "tele_extract: phydm_ccx.h has no field $$f the fill reads"; exit 1; }; done
-	@for f in CFO_tail packet_count; do \
+	@for f in CFO_tail CFO_cnt packet_count; do \
 		grep -Eq "[[:space:]](s32|u32)[[:space:]]+$$f" $(PHYDM)/phydm_cfotracking.h || \
 			{ echo "tele_extract: phydm_cfotracking.h has no field $$f the fill reads"; exit 1; }; done
 	@awk '/^void rtw_phydm_watchdog\(/ { p = 1 } \

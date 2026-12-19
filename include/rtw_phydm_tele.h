@@ -79,9 +79,10 @@ struct rtw_phydm_tele {
 	atomic64_t	clm_result;	/* busy time of that report, in units of 4 us */
 	atomic64_t	clm_period;	/* that report's period, in units of 4 us */
 
-	/* the carrier frequency offset: what CFO tracking averaged last */
-	atomic64_t	cfo[RTW_TELE_CFO_PATHS];	/* Hz, signed: a whole path with no link reads 0 */
+	/* the carrier frequency offset: what CFO tracking accumulated last */
+	atomic64_t	cfo[RTW_TELE_CFO_PATHS];	/* the tracking tail, signed: 2.5 kHz per unit per report, a whole path with no link reads 0 */
 	atomic64_t	cfo_frames;	/* frames whose CFO was averaged into that value; 0 while unlinked */
+	atomic64_t	cfo_cnt[RTW_TELE_CFO_PATHS];	/* reports summed into cfo[path]: the average of one path is cfo*2.5 kHz over this */
 
 	/* the noise histogram (NHM): the last report, one set read together under env_seq */
 	seqcount_t	env_seq;	/* writer: the tick; reader: retries until a set is stable */
@@ -125,8 +126,9 @@ struct rtw_phydm_tele_read {
 	u32	clm_result;
 	u32	clm_period;
 
-	s32	cfo[RTW_TELE_CFO_PATHS];	/* Hz, signed */
+	s32	cfo[RTW_TELE_CFO_PATHS];	/* the tracking tail, signed: 2.5 kHz per unit per report */
 	u32	cfo_frames;
+	u32	cfo_cnt[RTW_TELE_CFO_PATHS];	/* reports summed into cfo[]: the average is cfo*2.5 kHz over this */
 
 	u8	nhm_bin[RTW_TELE_NHM_BINS];
 	u8	nhm_th[RTW_TELE_NHM_THS];

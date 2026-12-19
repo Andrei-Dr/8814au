@@ -88,6 +88,7 @@
 #define RTW_STAT_UNIT_transfers 1
 #define RTW_STAT_UNIT_URBs 1
 #define RTW_STAT_UNIT_stations 1
+#define RTW_STAT_UNIT_reports 1
 #define RTW_STAT_UNIT_flag 1
 #define RTW_STAT_UNIT_index 1
 #define RTW_STAT_UNIT_state 1
@@ -316,11 +317,15 @@ RTW_STAT(phydm_tick_ms, gauge, device, index, host, tele.tick_ms)	/* ms since bo
  * goes: cfo_frames says how many frames are in it, 0 while there is no
  * link.
  */
-RTW_STAT(cfo_tail_a, gauge, device, index, air, tele.cfo[0])	/* carrier frequency offset averaged on path A: Hz, signed */
-RTW_STAT(cfo_tail_b, gauge, device, index, air, tele.cfo[1])	/* carrier frequency offset averaged on path B: Hz, signed */
-RTW_STAT(cfo_tail_c, gauge, device, index, air, tele.cfo[2])	/* carrier frequency offset averaged on path C: Hz, signed */
-RTW_STAT(cfo_tail_d, gauge, device, index, air, tele.cfo[3])	/* carrier frequency offset averaged on path D: Hz, signed */
+RTW_STAT(cfo_tail_a, gauge, device, index, air, tele.cfo[0])	/* carrier frequency offset tracked on path A: the raw tail, 2.5 kHz per unit per report, signed */
+RTW_STAT(cfo_tail_b, gauge, device, index, air, tele.cfo[1])	/* carrier frequency offset tracked on path B: the raw tail, 2.5 kHz per unit per report, signed */
+RTW_STAT(cfo_tail_c, gauge, device, index, air, tele.cfo[2])	/* carrier frequency offset tracked on path C: the raw tail, 2.5 kHz per unit per report, signed */
+RTW_STAT(cfo_tail_d, gauge, device, index, air, tele.cfo[3])	/* carrier frequency offset tracked on path D: the raw tail, 2.5 kHz per unit per report, signed */
 RTW_STAT(cfo_frames, gauge, device, frames, air, tele.cfo_frames)	/* frames whose offset is averaged into cfo_tail_*: 0 while there is no link */
+RTW_STAT(cfo_cnt_a, gauge, device, reports, air, tele.cfo_cnt[0])	/* reports summed into cfo_tail_a: its average in kHz is 2.5 times that over this */
+RTW_STAT(cfo_cnt_b, gauge, device, reports, air, tele.cfo_cnt[1])	/* reports summed into cfo_tail_b: its average in kHz is 2.5 times that over this */
+RTW_STAT(cfo_cnt_c, gauge, device, reports, air, tele.cfo_cnt[2])	/* reports summed into cfo_tail_c: its average in kHz is 2.5 times that over this */
+RTW_STAT(cfo_cnt_d, gauge, device, reports, air, tele.cfo_cnt[3])	/* reports summed into cfo_tail_d: its average in kHz is 2.5 times that over this */
 
 /*
  * Monitor mode: who asked for frames with an FCS error (the monitor flag
