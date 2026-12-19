@@ -1482,6 +1482,7 @@ void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_r
 void rtw_phydm_get_tele(_adapter *adapter, struct rtw_phydm_tele_read *out)
 {
 	rtw_phydm_tele_copy(&GET_HAL_DATA(adapter)->phydm_tele, out);
+}
 
 u32 rtw_phydm_get_phy_cnt(_adapter *adapter, enum phy_cnt cnt)
 {
