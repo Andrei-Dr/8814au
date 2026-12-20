@@ -1305,14 +1305,15 @@ void rtw_phydm_get_dig_stat(_adapter *adapter, struct rtw_dig_stat *st)
 void rtw_phydm_tele_setup(struct rtw_phydm_tele *t)
 {
 	seqlock_init(&t->seq);
+	t->period_ms = RTW_DYNAMIC_CHECK_MS; /* the constant the tick is rearmed with: written once, never re-zeroed */
 }
 
-/* the values of a fresh phydm, in one write section; tick keeps its value (rtw_phydm_tele.h) */
+/* the values of a fresh phydm, in one write section; tick and tick_ns keep their values (rtw_phydm_tele.h) */
 void rtw_phydm_tele_reset(struct rtw_phydm_tele *t)
 {
 	write_seqlock(&t->seq);
-	t->tick_ns = 0;
-	t->period_ms = 0;
+	t->inits = t->inits + 1;
+	t->ticked = 0;
 	t->fa_cck = 0;
 	t->fa_ofdm = 0;
 	t->cca_cck = 0;
@@ -1349,6 +1350,28 @@ void rtw_phydm_tele_reset(struct rtw_phydm_tele *t)
 }
 
 /*
+ * Now, in ns of CLOCK_BOOTTIME, the clock tick_ns is stamped with: the
+ * same version walk the tree's other boottime caller uses
+ * (rtw_get_systime_us, os_dep/linux/ioctl_cfg80211.c).
+ */
+static u64 rtw_phydm_tele_boottime_ns(void)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
+	return ktime_to_ns(ktime_get_boottime());
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39))
+	struct timespec ts;
+
+	get_monotonic_boottime(&ts);
+	return (u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+#else
+	struct timeval tv;
+
+	do_gettimeofday(&tv);
+	return (u64)tv.tv_sec * 1000000000ULL + tv.tv_usec * 1000;
+#endif
+}
+
+/*
  * The tick's last act: copy what phydm computed on this tick (rtw_phydm_tele.h
  * says what the fields are and how a reader uses them). Field by field, not
  * the whole dm_struct: only what a reader is shown, and only from memory.
@@ -1363,12 +1386,18 @@ void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
 	BUILD_BUG_ON(RTW_TELE_NHM_BINS != NHM_RPT_NUM);
 	BUILD_BUG_ON(RTW_TELE_NHM_THS != NHM_TH_NUM);
 
-	if (phydm->disable_phydm_watchdog)
-		return; /* phydm skipped this tick: nothing new to publish, so the record keeps its age */
+	/*
+	 * Nothing new was computed this tick: the watchdog was disabled, or
+	 * the false-alarm statistics - the one phydm function that refreshes
+	 * the count rows - return without touching them (phydm_dig.c, off in
+	 * the ability mask). Publishing then would republish last period's
+	 * numbers under a stamp this tick never earned.
+	 */
+	if (phydm->disable_phydm_watchdog || !(phydm->support_ability & ODM_BB_FA_CNT))
+		return; /* phydm skipped this tick: the record keeps its age */
 
 	write_seqlock(&t->seq);
-	t->tick_ns = ktime_to_ns(ktime_get_boottime());
-	t->period_ms = RTW_DYNAMIC_CHECK_MS;
+	t->tick_ns = rtw_phydm_tele_boottime_ns();
 
 	t->fa_cck = f->cnt_cck_fail;
 	t->fa_ofdm = f->cnt_ofdm_fail;
@@ -1428,6 +1457,7 @@ void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
 	t->nhm_divider = 0;
 #endif
 
+	t->ticked = 1; /* the values are a tick's numbers again: nothing but this fill clears it */
 	t->tick = t->tick + 1; /* last: the newest field a straddle-free reader sees */
 	write_sequnlock(&t->seq);
 }
@@ -1441,6 +1471,8 @@ void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_r
 		seq = read_seqbegin(&t->seq);
 		out->tick = t->tick;
 		out->tick_ns = t->tick_ns;
+		out->inits = t->inits;
+		out->ticked = t->ticked;
 		out->period_ms = t->period_ms;
 		out->fa_cck = t->fa_cck;
 		out->fa_ofdm = t->fa_ofdm;
@@ -2143,7 +2175,7 @@ void rtw_phydm_init(_adapter *adapter)
 	rtw_phydm_config_trx_path(adapter);
 	init_phydm_info(adapter);
 	odm_dm_init(phydm);
-	/* the copy of the tick's values starts fresh with phydm itself */
+	/* the values start at phydm's zeroes; tick, stamp and period carry over, inits counts up (rtw_phydm_tele.h) */
 	rtw_phydm_tele_reset(&hal_data->phydm_tele);
 	/* the init wrote its own values over the held ones */
 	rtw_phydm_hold_init(adapter);

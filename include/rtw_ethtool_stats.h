@@ -322,22 +322,28 @@ RTW_STAT(clm_stamp, gauge, device, events, air, tele.clm_stamp)	/* which load re
  * phydm_tick_ns is when the last copy ran, ns of CLOCK_BOOTTIME: a reader
  * with that clock says how old the record is, and two reads of the pair
  * say the tick's cadence and any gap in it. phydm_period_ms is the tick's
- * own period, so a reader needs no constant of its own.
+ * own period, so a reader needs no constant of its own. phydm_inits counts
+ * the phydm re-inits (every ifup, IPS leave, resume): each one re-zeroes
+ * the value rows; phydm_ticked says whether a copy has run since the last
+ * of them, so a reader can tell the init's zeroes from a tick's numbers.
  */
 RTW_STAT(phydm_tick, counter, device, events, host, tele.tick)	/* dynamic ticks copied since this adapter was probed: kept across phydm inits, so it never restarts */
-RTW_STAT(phydm_tick_ns, gauge, device, ns, host, tele.tick_ns)	/* CLOCK_BOOTTIME of the last copy of the tick's values, ns: a reader on that clock can tell the record's age */
-RTW_STAT(phydm_period_ms, gauge, device, ms, policy, tele.period_ms)	/* the tick's period, ms (RTW_DYNAMIC_CHECK_MS): what one period of the per-tick counts covers */
+RTW_STAT(phydm_tick_ns, gauge, device, ns, host, tele.tick_ns)	/* CLOCK_BOOTTIME of the last copy of the tick's values, ns: a reader on that clock can tell the record's age; a phydm init keeps it, so the numbers a re-init zeroed keep aging until the next copy */
+RTW_STAT(phydm_period_ms, gauge, device, ms, policy, tele.period_ms)	/* the tick's period, ms (RTW_DYNAMIC_CHECK_MS): what one period of the per-tick counts covers; written when the record is set up, so it is never 0 */
+RTW_STAT(phydm_inits, counter, device, events, host, tele.inits)	/* phydm re-inits since this record was set up - every ifup, IPS leave and resume: each one re-zeroes the value rows while tick and stamp carry over */
+RTW_STAT(phydm_ticked, gauge, device, flag, host, tele.ticked)	/* 1 once the tick has copied again since the last phydm re-init: 0 means the value rows are that re-init's zeroes, not some tick's numbers */
 
 /*
  * The carrier frequency offset: the average phydm itself worked out for
  * its last tracked period, in kHz, signed (a negative value is two's
  * complement in the u64 the row carries). It comes off received frames and
- * stands at its last value while there is no link: cfo_adjusted and
- * cfo_crystal_cap say what the tracking did with it.
+ * stands at its last value whenever the tracking skips an update - no
+ * link, no frames since the last look, or the tracking paused:
+ * cfo_adjusted and cfo_crystal_cap say what the tracking did with it.
  */
 RTW_STAT_SIGNED(cfo_khz, gauge, device, khz, air, tele.cfo_khz)	/* carrier frequency offset phydm averaged for its last tracked period, kHz, signed: the value its crystal tuning works from */
 RTW_STAT(cfo_crystal_cap, gauge, device, index, policy, tele.cfo_crystal_cap)	/* the crystal capacity the CFO tracking last tuned to */
-RTW_STAT(cfo_adjusted, gauge, device, flag, policy, tele.cfo_adjusted)	/* 1 once the CFO tracking has begun adjusting the crystal capacity */
+RTW_STAT(cfo_adjusted, gauge, device, flag, policy, tele.cfo_adjusted)	/* the CFO tracking's adjust state now: 1 while it is adjusting the crystal capacity, 0 while the offset sits at or under its stop threshold, back to 1 at every phydm init - not a latch */
 
 /*
  * Monitor mode: who asked for frames with an FCS error (the monitor flag

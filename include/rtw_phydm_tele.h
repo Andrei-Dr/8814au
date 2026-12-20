@@ -18,8 +18,9 @@
  * a share or a kHz is what a reader works out. tick says which tick a
  * reading came after and tick_ns when that tick ran, in nanoseconds of
  * CLOCK_BOOTTIME so a reader holding its own CLOCK_BOOTTIME clock can tell
- * how old the record is; period_ms is the tick's own period, so a reader
- * needs no compile-time constant.
+ * how old the record is; period_ms is the tick's own period, written once
+ * at setup and never re-zeroed, so a reader needs no compile-time constant
+ * and never reads it as 0.
  *
  * The whole record is one seqlock section. The writer is the tick, on the
  * command thread; the re-zero at every phydm init runs from process
@@ -32,11 +33,22 @@
  * last, so a reader that straddles nothing reads the newest thing last.
  *
  * The record is set up once, where the device's HAL data is allocated
- * (rtw_hal_data_init): a reader before the first ifup reads a zeroed
- * record, not an uninitialized seqlock. A phydm init re-zeroes the values
- * inside a normal write section and keeps tick: a fresh phydm starts
- * counting periods again where the old one left off, so tick never jumps
- * back and a reader's two reads stay comparable across an IPS resume.
+ * (rtw_hal_data_init): it gets its seqlock and its period there, so a
+ * reader before the first ifup reads a zeroed record, never an
+ * uninitialized seqlock or a period of 0. A phydm init (every ifup, IPS
+ * leave, resume) re-zeroes the values inside a normal write section, bumps
+ * inits and clears ticked, and keeps tick and tick_ns: a fresh phydm
+ * starts counting periods where the old one left off, so tick never jumps
+ * back, and a reader tells the re-init from the inits change and the
+ * cleared ticked. Until the next tick fills them in, the value fields are
+ * the zeroes of a phydm that has not measured yet, not some tick's
+ * numbers: ticked says which of the two a reading is, and age still names
+ * the tick that last wrote.
+ *
+ * The fill skips the whole copy when phydm skipped this tick - watchdog
+ * disabled, or the false-alarm statistics off in the ability mask, which
+ * is what refreshes those counts - so the record never republishes last
+ * period's numbers under a fresh stamp.
  *
  * The false-alarm, CCA and CRC32 counts are of the last period and are
  * replaced at every tick, as dig_fa, dig_cca and dig_bcn already are. The
@@ -64,8 +76,10 @@
 struct rtw_phydm_tele {
 	seqlock_t	seq;	/* one section over every field below */
 
-	u64		tick_ns;	/* CLOCK_BOOTTIME of the last copy, ns */
-	u32		period_ms;	/* the tick's period: RTW_DYNAMIC_CHECK_MS */
+	u64		tick_ns;	/* CLOCK_BOOTTIME of the last copy, ns; kept across phydm inits */
+	u32		period_ms;	/* the tick's period: RTW_DYNAMIC_CHECK_MS, written at setup, never re-zeroed */
+	u64		inits;		/* phydm re-inits since setup: bumped by the reset, never cleared */
+	u8		ticked;		/* 0 between a phydm init and the next fill: the value fields are the init's zeroes, not a tick's numbers */
 
 	/* the false-alarm counters of the last period, per PHY type */
 	u32		fa_cck;		/* false alarms on a CCK preamble */
@@ -93,7 +107,7 @@ struct rtw_phydm_tele {
 	/* the carrier frequency offset: what phydm averaged for its last tracked period */
 	s32		cfo_khz;	/* signed: the kHz average of phydm's own last computation */
 	u8		cfo_crystal_cap;	/* the crystal capacity CFO tracking last tuned to */
-	u8		cfo_adjusted;	/* 1 once CFO tracking has begun adjusting it */
+	u8		cfo_adjusted;	/* CFO tracking's adjust state now: 1 while it adjusts, 0 when the offset sits at or under its stop threshold, 1 again at init: not a latch */
 
 	/* the noise histogram (NHM): the last report, one set read together */
 	u8		nhm_bin[RTW_TELE_NHM_BINS];	/* noise share per bin: 255 is 100 % */
@@ -115,6 +129,8 @@ struct rtw_phydm_tele_read {
 	u64	tick;
 	u64	tick_ns;
 	u32	period_ms;
+	u64	inits;
+	u8	ticked;
 
 	u32	fa_cck;
 	u32	fa_ofdm;
@@ -157,23 +173,27 @@ struct dm_struct;
 
 /*
  * One-time setup of the record, where the device's HAL data is allocated:
- * the record itself arrives zeroed with it, this only sets the seqlock up.
+ * the record itself arrives zeroed with it; this sets the seqlock up and
+ * writes the period the tick runs on, which nothing ever re-zeroes.
  */
 void rtw_phydm_tele_setup(struct rtw_phydm_tele *t);
 
 /*
- * Re-zero the values for a fresh phydm, inside a write section so a reader
- * takes either the old record or the zeroed one whole; tick keeps its
- * value. Called at every phydm init, which can meet the tick's writer.
+ * Fresh-zero the values for a new phydm, inside a write section so a
+ * reader takes either the old record or the zeroed one whole: tick and
+ * tick_ns keep their values, inits counts up, ticked clears. Called at
+ * every phydm init, which can meet the tick's writer.
  */
 void rtw_phydm_tele_reset(struct rtw_phydm_tele *t);
 
 /*
  * Copy what phydm holds now into the record, as the tick's last act: no
  * register read, no division, nothing that waits. Call it only after
- * phydm_watchdog(), where phydm has just finished computing for this tick,
- * and skip it when phydm skipped this tick (a record published without new
- * numbers would claim an age it does not have).
+ * phydm_watchdog(), where phydm has just finished computing for this tick;
+ * it returns without publishing when phydm skipped this tick - watchdog
+ * disabled, or the false-alarm statistics off, which is what recomputes
+ * the count rows (a record published without new numbers would claim an
+ * age it does not have).
  */
 void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm);
 
