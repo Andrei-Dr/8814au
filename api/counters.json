@@ -876,7 +876,7 @@
       "scope": "device",
       "unit": "flag",
       "domain": "policy",
-      "doc": "1 when the baseband's energy-detect indication bit stood as the tick's read of it: what the MAC deferred on at that moment, not a choice of this driver's parameter alone"
+      "doc": "1 when the baseband's energy-detect indication bit stood as the last fresh read of it showed it: what the MAC deferred on at that moment, not a choice of this driver's parameter alone; the read runs only inside the false-alarm statistics function, so phydm_fa_fresh 0 says this is that function's last fresh answer, not this tick's"
     },
     {
       "name": "nhm_ratio",
@@ -1245,7 +1245,7 @@
       "scope": "device",
       "unit": "flag",
       "domain": "host",
-      "doc": "1 when the last copy refreshed the fa_*, cca_* and crc_* counts: 0 means ODM_BB_FA_CNT is off in the ability mask, so those counts hold their values from the last copy that refreshed them while the other rows keep updating"
+      "doc": "1 when the last copy refreshed the fa_*, cca_* and crc_* counts and the edcca_on flag: 0 means ODM_BB_FA_CNT is off in the ability mask, so they hold their values from the last copy that refreshed them while the other rows keep updating"
     },
     {
       "name": "cfo_khz",
