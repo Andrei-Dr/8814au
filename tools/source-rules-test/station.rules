@@ -150,10 +150,13 @@ never issue_deauth(_ex)?\(
 # to sleep is not recalled: it leaves after the retune. A switch that cannot
 # follow the announced channel, with no AP interface to pick one, went to 36
 # or 1 whether the plan in force had it or not. It goes to a channel the plan
-# has and lets it transmit on first, or does not retune at all.
+# has and lets it transmit on first, or does not retune at all. No hand-picked
+# number for req_ch: the debug one-shot of the drop takes the switch to the
+# no-channel tail by assigning the 0 sentinel -- taking a channel away, which
+# is the "does not retune at all" this rule allows -- never by naming one.
 rule a channel switch with no channel to follow retunes only to one the plan in force has
 in core/rtw_cmd.c rtw_dfs_ch_switch_hdl under CONFIG_DFS
-never req_ch = [0-9]+;
+never req_ch = [1-9][0-9]*;
 need ^req_ch = rtw_dfs_ch_switch_fallback_ch\(dvobj\);$
 guard if \(req_ch > 0\) => set_channel_bwmode\(pri_adapter, req_ch, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20\);
 count 1 set_channel_bwmode\(

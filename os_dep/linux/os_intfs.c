@@ -470,6 +470,10 @@ static const struct kernel_param_ops rtw_regd_user_hint_ops = {
 module_param_cb(rtw_regd_user_hint, &rtw_regd_user_hint_ops, &rtw_regd_user_hint, 0644);
 MODULE_PARM_DESC(rtw_regd_user_hint, "1 (default): a user regulatory hint (iw reg set, a supplicant's country=) selects the adapter's channel plan, and 00 brings back the one it was loaded with; 0: hints leave the plan alone");
 
+int rtw_csa_tx_drop = 1;
+module_param(rtw_csa_tx_drop, int, 0644);
+MODULE_PARM_DESC(rtw_csa_tx_drop, "1 (default): when a channel switch finds no channel of the plan in force to go to, what the chip still holds for the ended links is dropped before the MAC IDs wake, by one power cycle; 0: those frames leave on the channel the chip stayed on (the vendor behavior)");
+
 static uint rtw_excl_chs[MAX_CHANNEL_NUM] = CONFIG_RTW_EXCL_CHS;
 static int rtw_excl_chs_num = 0;
 module_param_array(rtw_excl_chs, uint, &rtw_excl_chs_num, 0644);
@@ -4379,12 +4383,48 @@ int _netdev_open(struct net_device *pnetdev)
 
 		padapter->bup = _TRUE;
 		pwrctrlpriv->bips_processing = _FALSE;
+		/* a full bring-up of a closed adapter leaves no failed
+		 * channel-switch drop owed its recovery
+		 */
+		WRITE_ONCE(pwrctrlpriv->csa_tx_drop_down, 0);
 
 #ifdef CONFIG_PLATFORM_INTEL_BYT
 #ifdef CONFIG_BT_COEXIST
 		rtw_btcoex_IpsNotify(padapter, IPS_NONE);
 #endif /* CONFIG_BT_COEXIST */
 #endif /* CONFIG_PLATFORM_INTEL_BYT		 */
+	} else if (READ_ONCE(pwrctrlpriv->csa_tx_drop_down) && !rtw_is_hw_init_completed(padapter)) {
+		/*
+		 * An adapter up on a chip that is not initialized, named by
+		 * the one failure that owns this recovery: the channel-switch
+		 * drop's bring-up failed (rtw_csa_tx_drop_run()) and set the
+		 * flag, leaving TX off for the device. The flag is what keeps
+		 * this branch off a chip that power save has turned off: in a
+		 * power save build IPS leaves the same two fields (rf_off,
+		 * not initialized, adapter up), and that chip belongs to the
+		 * next power save leave, not to an open. This is the recovery
+		 * the failure's log names -- bringing the interface down and
+		 * up again -- and it runs the same bring-up a power save
+		 * leave runs, rtw_reset_drv_sw() (the driver side, TX enabled
+		 * for the device again) and ips_netdrv_open() (the chip):
+		 * what the failed bring-up was itself running. The block
+		 * above is a first bring-up for a closed adapter; this
+		 * adapter never came down, its threads and wiphy are up.
+		 */
+		rtw_reset_drv_sw(padapter);
+		status = ips_netdrv_open(padapter);
+		if (status == _FAIL)
+			/* this branch gives up on the bring-up; the error
+			 * path below clears bup, so the next open does not
+			 * come through here again: it takes the full
+			 * bring-up of a closed adapter above, which runs
+			 * the same chip bring-up (and the driver-side one
+			 * again) and clears the flag when it succeeds. The
+			 * flag stays set until then, and the TX hold with
+			 * the chip
+			 */
+			goto netdev_open_error;
+		WRITE_ONCE(pwrctrlpriv->csa_tx_drop_down, 0);
 	}
 	padapter->net_closed = _FALSE;
 
@@ -4535,7 +4575,18 @@ unsigned int rtw_os_mon_ifaces_up(_adapter *adapter)
 	return up;
 }
 
-#ifdef CONFIG_IPS
+/*
+ * The power down/up pair of this interface: the down half ends the chip
+ * without transmitting (the queues of the chip are cleared, the bulk-out
+ * transfers are canceled and released, the MAC is de-initialized), the up
+ * half brings it back (driver TX enable, the MAC, the interface). They are
+ * the whole of what the power save cycle does; the power save bookkeeping
+ * around them (_ips_enter(), _ips_leave(), core/rtw_pwrctrl.c) stays with
+ * power save. These four compile whatever CONFIG_POWER_SAVING says: the
+ * channel switch that has no channel to go to runs the pair directly
+ * (rtw_csa_tx_drop_run(), core/rtw_cmd.c) to end what the chip holds for
+ * the links it ended.
+ */
 int  ips_netdrv_open(_adapter *padapter)
 {
 	int status = _SUCCESS;
@@ -4621,7 +4672,7 @@ void rtw_ips_pwr_down(_adapter *padapter)
 	rtw_ips_dev_unload(padapter);
 	RTW_INFO("<=== rtw_ips_pwr_down..................... in %dms\n", rtw_get_passing_time_ms(start_time));
 }
-#endif
+
 void rtw_ips_dev_unload(_adapter *padapter)
 {
 #if defined(CONFIG_SWLPS_IN_IPS) || defined(CONFIG_FWLPS_IN_IPS)

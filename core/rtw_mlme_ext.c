@@ -18252,9 +18252,14 @@ u8 set_csa_hdl(_adapter *adapter, unsigned char *pbuf)
 {
 #ifdef CONFIG_DFS
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	/* every _SetChannelSwitch is made by rtw_set_csa_cmd() with its
+	 * parameter (rtw_cmd.h): the csa_tx_drop request rides on that
+	 * parameter, so a command dropped instead of run forced nothing
+	 */
+	struct csa_tx_drop_param *param = (struct csa_tx_drop_param *)pbuf;
 
-	if (rfctl->csa_ch)
-		rtw_dfs_ch_switch_hdl(adapter_to_dvobj(adapter));
+	if (rfctl->csa_ch || param->force)
+		rtw_dfs_ch_switch_hdl(adapter_to_dvobj(adapter), param->force);
 #endif
 	return	H2C_SUCCESS;
 }

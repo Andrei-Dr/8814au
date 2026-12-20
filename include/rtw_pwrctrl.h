@@ -376,6 +376,14 @@ struct pwrctrl_priv {
 	systime ips_deny_time; /* will deny IPS when system time is smaller than this */
 	u8 pre_ips_type;/* 0: default flow, 1: carddisbale flow */
 
+	/* the channel-switch drop's bring-up failed (rtw_csa_tx_drop_run()):
+	 * the chip stays powered down with TX off, and only the interface's
+	 * open owns this one recovery -- _netdev_open() clears it when the
+	 * chip comes back. Power save leaves it alone, so an open never
+	 * takes a chip up that a power save leave owns (rtw_pwrctrl.c)
+	 */
+	u8 csa_tx_drop_down;
+
 	/* ps_deny: if 0, power save is free to go; otherwise deny all kinds of power save. */
 	/* Use PS_DENY_REASON to decide reason. */
 	/* Don't access this variable directly without control function, */

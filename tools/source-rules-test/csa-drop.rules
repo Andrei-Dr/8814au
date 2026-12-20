@@ -1,0 +1,108 @@
+# The drop at the tail of a channel switch that has no channel of the plan in
+# force to go to: the switch decides on it and holds the chip's TX before the
+# first link ends (the disconnect of a link wakes that link's MAC ID, and a
+# wake with the chip unpause sends what it holds on the channel the chip
+# stayed on), then ends the links and runs the power down/up pair, which
+# releases the pause with its power-on. tools/csa-tx-drop-test runs the tail
+# and its rules on the host; these rules hold the source shape that decision
+# has to keep: pause before the disconnect before the cycle before the wake,
+# the choice read once and only at the decision, every interface that keeps
+# the chip off the cycle named (both monitor forms and the P2P listen state
+# included), the cycle on the pair under the power lock with no power save
+# bookkeeping and the skip releasing the pause, the force of the debug request
+# taken from the command it rode in, consumed by the handler that acts on it,
+# forcing the tail only by taking the channel away and marking the switch
+# announced so the forced run is as quiet as the radar run, the request only
+# gating and enqueuing (nothing it arms that a dropped command could leave
+# behind), its proc file refusing a write that has no chip or no link under
+# it, and the open this build compiles bringing back an adapter whose
+# bring-up failed -- only the one that failure NAMED with its flag, never a
+# chip power save left in the same two fields.
+
+rule the switch decides on the drop, holds the chip's TX before the first link ends, and wakes only after the cycle
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
+count 1 ^rtw_dfs_end_links\(pri_adapter, ifbmp_s\);$
+count 1 rtw_hal_set_hwreg\(pri_adapter, HW_VAR_TXPAUSE, &pause\);
+count 1 ^rtw_hal_macid_wakeup_all_used\(pri_adapter\);$
+count 1 ^if \(drop\) \{$
+guard if \(other\) \{ => RTW_INFO\("%s iface %u still uses the chip[^\n]*\);
+guard if \(drop\) \{ => rtw_hal_set_hwreg\(pri_adapter, HW_VAR_TXPAUSE, &pause\);
+order if \(drop\) \{ => rtw_dfs_end_links\(pri_adapter, ifbmp_s\); => if \(drop && rtw_csa_tx_drop_run\(pri_adapter\) != _SUCCESS\) => rtw_hal_macid_wakeup_all_used\(pri_adapter\);
+order rfctl->csa_ch = 0; => rtw_hal_macid_wakeup_all_used\(pri_adapter\); => rtw_mi_os_xmit_schedule\(pri_adapter\);
+
+rule the decision reads rtw_csa_tx_drop once, in the switch alone, and nothing it calls or the write that asks for the switch reads it again
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
+count 1 READ_ONCE\(rtw_csa_tx_drop\)
+in core/rtw_cmd.c rtw_csa_tx_drop_other
+never READ_ONCE\(rtw_csa_tx_drop\)
+in core/rtw_cmd.c rtw_csa_tx_drop_run
+never READ_ONCE\(rtw_csa_tx_drop\)
+in core/rtw_cmd.c rtw_csa_tx_drop_request
+never READ_ONCE\(rtw_csa_tx_drop\)
+
+rule who still uses the chip: the monitor vif opened through cfg80211 is asked of every interface before its own switching is, the states the chip is busy with hold every one of them, and a P2P device listening -- no fwstate bit for it -- is asked apart
+in core/rtw_cmd.c rtw_csa_tx_drop_other
+guard if \(rtw_cfg80211_mon_vif_running\(iface\)\) => return iface;
+then if \(rtw_cfg80211_mon_vif_running\(iface\)\) => if \(switched_ifbmp & BIT\(iface->iface_id\)\)
+need CHK_MLME_STATE\(iface, WIFI_ASOC_STATE \| WIFI_UNDER_LINKING \| WIFI_UNDER_WPS \| WIFI_SITE_MONITOR \| WIFI_MONITOR_STATE \| WIFI_ADHOC_STATE \| WIFI_ADHOC_MASTER_STATE \| WIFI_AP_STATE \| WIFI_MESH_STATE\)
+guard if \(rtw_p2p_chk_state\(&iface->wdinfo, P2P_STATE_LISTEN\)\) => return iface;
+
+rule a bring-up that failed wakes nothing -- the MAC IDs went with the chip
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
+guard if \(drop && rtw_csa_tx_drop_run\(pri_adapter\) != _SUCCESS\) => return;
+
+rule the cycle runs the power down/up pair that power save itself runs, under the power lock, touches no power save bookkeeping, releases the pause the switch put on when it skips, and hands its result to the caller
+in core/rtw_cmd.c rtw_csa_tx_drop_run
+order _enter_pwrlock\(&pwrpriv->lock\); => rtw_ips_pwr_down\(pri\);
+order rtw_ips_pwr_down\(pri\); => up = rtw_ips_pwr_up\(pri\); => RTW_DISABLE_FUNC\(pri, DF_TX_BIT\); => _exit_pwrlock\(&pwrpriv->lock\);
+order _exit_pwrlock\(&pwrpriv->lock\); => rtw_hal_set_hwreg\(pri, HW_VAR_TXPAUSE, &go\);
+count 2 ^_exit_pwrlock\(&pwrpriv->lock\);$
+never _ips_enter\(|_ips_leave\(
+never pwrpriv->change_rfpwrstate
+never ^pwrpriv->bips_processing = 
+never ^pwrpriv->rf_pwrstate = 
+need pri->net_closed = _TRUE;
+need rtw_hal_set_hwreg\(pri, HW_VAR_TXPAUSE, &go\);
+need return up;
+order if \(up != _SUCCESS\) \{ => RTW_DISABLE_FUNC\(pri, DF_TX_BIT\); => WRITE_ONCE\(pwrpriv->csa_tx_drop_down, 1\);
+
+rule the handler takes the force that rode in the command, before the decision acts on the channel, marks the switch it forces as announced so its ending loop is quiet, and forces the tail by taking the channel away, never by picking one
+in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
+count 1 rfctl->csa_ch = CSA_TX_DROP_CH;
+count 1 ^rfctl->csa_ch = 0;$
+guard if \(drop_force && !rfctl->csa_ch\) => rfctl->csa_ch = CSA_TX_DROP_CH;
+guard if \(drop_force && req_ch != 0\) => req_ch = 0;
+order if \(drop_force && req_ch != 0\) \{ => if \(req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)\) \{
+only req_ch = .*; => req_ch = 0;|req_ch = rtw_[a-z_]*\(|req_ch = RTW_CH_[A-Z_]*;|req_ch = rfctl->csa_ch;|req_ch = REQ_CH_NONE;
+never dbg_csa_tx_drop_once
+
+rule the debug request gates, marks the announced channel before enqueueing so a second write while its command waits is refused too, and un-marks only when the queue refused, through the clear that starts the frames that queued behind the mark -- nothing outlives the command, and the tail runs where the shipped command runs
+in core/rtw_cmd.c rtw_csa_tx_drop_request
+guard if \(rfctl->csa_ch\) => return _FAIL;
+count 1 rfctl->csa_ch = CSA_TX_DROP_CH;
+never rfctl->csa_ch = 0
+order rfctl->csa_ch = CSA_TX_DROP_CH; => if \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\) \{
+guard if \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\) => rtw_csa_ch_clear\(adapter\);
+never rtw_mi_os_xmit_schedule
+never dbg_csa_tx_drop_once|csa_tx_drop_down
+never rtw_dfs_end_links|rtw_ips_pwr_|rtw_hal_macid_wakeup|rtw_csa_tx_drop_run\(
+in core/rtw_cmd.c rtw_set_csa_cmd
+need param->force = force;
+need init_h2fwcmd_w_parm_no_rsp\(cmdobj, param, GEN_CMD_CODE\(_SetChannelSwitch\)\);
+never init_h2fwcmd_w_parm_no_parm_rsp
+in core/rtw_mlme_ext.c set_csa_hdl
+guard if \(rfctl->csa_ch \|\| param->force\) => rtw_dfs_ch_switch_hdl\(adapter_to_dvobj\(adapter\), param->force\);
+
+rule the csa_tx_drop file asks for the switch and runs no part of the tail itself, refusing what cannot carry it
+in os_dep/linux/rtw_proc.c proc_set_csa_tx_drop
+never rtw_csa_tx_drop_trigger|rtw_dfs_end_links|rtw_ips_pwr_|rtw_hal_macid_wakeup
+guard if \(!padapter->bup \|\| padapter->net_closed \|\| !rtw_is_hw_init_completed\(padapter\)\) => return -ENETDOWN;
+guard if \(!check_fwstate\(&padapter->mlmepriv, WIFI_ASOC_STATE\)\) => return -EINVAL;
+guard if \(rtw_csa_tx_drop_request\(padapter\) != _SUCCESS\) => return -EBUSY;
+
+rule an adapter up on a chip that is not initialized is brought back by the open this build compiles only when the failed bring-up named it: the flag, not the two fields -- a chip power save left off belongs to the next power save leave, and an open that took it up behind power save's back made the next leave bring it up a second time
+in os_dep/linux/os_intfs.c _netdev_open
+need rtw_reset_drv_sw\(padapter\);
+order rtw_reset_drv_sw\(padapter\); => status = ips_netdrv_open\(padapter\); => goto netdev_open_error;
+guard if \(READ_ONCE\(pwrctrlpriv->csa_tx_drop_down\) && !rtw_is_hw_init_completed\(padapter\)\) => WRITE_ONCE\(pwrctrlpriv->csa_tx_drop_down, 0\);
+count 2 WRITE_ONCE\(pwrctrlpriv->csa_tx_drop_down, 0\);

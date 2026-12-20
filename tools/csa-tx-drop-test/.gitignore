@@ -1,0 +1,4 @@
+csa_tx_drop_test
+*.dSYM
+mutant.*
+*_extract.h

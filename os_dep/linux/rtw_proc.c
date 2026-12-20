@@ -1409,6 +1409,55 @@ exit:
 	return count;
 }
 
+#ifdef CONFIG_DFS
+/*
+ * Ask for a channel switch with no channel of the plan in force to go to
+ * (rtw_csa_tx_drop_request()): the write enqueues the shipped
+ * channel-switch command carrying the force that takes the switch to the
+ * no-channel tail in its own parameter -- the force dies with the command,
+ * so a switch that is dropped forces nothing later -- so the whole tail --
+ * MAC IDs to sleep, the switching state, the TX hold, the links ending,
+ * the cycle, the wake -- runs on the command thread exactly as a radar
+ * switch that found no fallback runs it, as quiet as that one. Nothing of it
+ * runs in this write's context. Refused while the interface is not up with
+ * its chip running (-ENETDOWN), not linked (-EINVAL), or a switch is
+ * already on its way, one just asked for included (-EBUSY). Root only. The
+ * links do not survive the
+ * switch this asks for, and that is the point: the write proves the tail
+ * with the frames of live links in the chip.
+ */
+static ssize_t proc_set_csa_tx_drop(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data)
+{
+	struct net_device *dev = data;
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
+	char tmp[16];
+	int v;
+
+	if (count < 1)
+		return -EFAULT;
+
+	if (count >= sizeof(tmp)) {
+		rtw_warn_on(1);
+		return -EFAULT;
+	}
+
+	if (rtw_proc_write_str(tmp, buffer, count)) {
+		if (sscanf(tmp, "%d", &v) == 1 && v == 1) {
+			if (!padapter->bup || padapter->net_closed || !rtw_is_hw_init_completed(padapter))
+				return -ENETDOWN;
+
+			if (!check_fwstate(&padapter->mlmepriv, WIFI_ASOC_STATE))
+				return -EINVAL;
+
+			if (rtw_csa_tx_drop_request(padapter) != _SUCCESS)
+				return -EBUSY;
+		}
+	}
+
+	return count;
+}
+#endif /* CONFIG_DFS */
+
 #if CONFIG_RTW_MACADDR_ACL
 static int proc_get_macaddr_acl(struct seq_file *m, void *v)
 {
@@ -4374,6 +4423,10 @@ const struct rtw_proc_hdl adapter_proc_hdls[] = {
 #ifdef CONFIG_DBG_RF_CAL
 	RTW_PROC_HDL_SSEQ("iqk", proc_get_iqk_info, proc_set_iqk),
 	RTW_PROC_HDL_SSEQ("lck", proc_get_lck_info, proc_set_lck),
+#endif
+
+#ifdef CONFIG_DFS
+	RTW_PROC_HDL_SSEQ("csa_tx_drop", NULL, proc_set_csa_tx_drop),
 #endif
 
 #ifdef CONFIG_PCI_HCI

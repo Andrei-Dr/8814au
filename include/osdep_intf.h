@@ -65,6 +65,7 @@ void devobj_deinit(struct dvobj_priv *pdvobj);
 u8 rtw_init_drv_sw(_adapter *padapter);
 u8 rtw_free_drv_sw(_adapter *padapter);
 u8 rtw_reset_drv_sw(_adapter *padapter);
+int ips_netdrv_open(_adapter *padapter);
 void rtw_dev_unload(PADAPTER padapter);
 
 u32 rtw_start_drv_threads(_adapter *padapter);
@@ -120,10 +121,12 @@ extern int rtw_ioctl(struct ifnet *ifp, u_long cmd, caddr_t data);
 
 void rtw_ips_dev_unload(_adapter *padapter);
 
-#ifdef CONFIG_IPS
+/* the power down/up pair: power save runs it through _ips_enter()/_ips_leave()
+ * (CONFIG_IPS), the channel-switch drop of what the chip holds runs it
+ * directly (rtw_csa_tx_drop_run(), core/rtw_cmd.c): it compiles and is used
+ * whatever CONFIG_POWER_SAVING says */
 int rtw_ips_pwr_up(_adapter *padapter);
 void rtw_ips_pwr_down(_adapter *padapter);
-#endif
 
 #ifdef CONFIG_CONCURRENT_MODE
 struct _io_ops;

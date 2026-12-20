@@ -858,3 +858,112 @@ perl s/\tt->cfo_khz = cfo->CFO_ave_pre;/\tt->cfo_khz = cfo->CFO_tail[0];/
 mutant regression 358 (phydm-tele.rules)
 file hal/hal_dm.c
 perl s/\tt->clm_stamp = ccx->clm_rpt_stamp;/\tt->clm_stamp = ccx->clm_rpt_stamp;\n\tt->clm_period = le32_to_cpu(ccx->clm_period);/
+
+mutant regression 371 (csa-drop.rules): the wake copied ahead of the decision and the pause
+file core/rtw_cmd.c
+perl s/(\t\/\*\n\t \* The chip stayed on the ended)/\trtw_hal_macid_wakeup_all_used(pri_adapter);\n\n$1/
+
+mutant regression 372 (csa-drop.rules): the wake is gone, nothing wakes after the cycle
+file core/rtw_cmd.c
+perl s/\n\trtw_hal_macid_wakeup_all_used\(pri_adapter\);//
+
+mutant regression 373 (csa-drop.rules): the monitor vif is asked after the interface's own switching, not before
+file core/rtw_cmd.c
+perl s/(\n#ifdef CONFIG_IOCTL_CFG80211\n\t\tif \(rtw_cfg80211_mon_vif_running\(iface\)\)\n\t\t\treturn iface;\n#endif\n\n)(\t\tif \(switched_ifbmp & BIT\(iface->iface_id\)\)\n\t\t\tcontinue;\n)/$2$1/
+
+mutant regression 374 (csa-drop.rules): the cycle asks the choice a second time
+file core/rtw_cmd.c
+perl s/(\trtw_ips_pwr_down\(pri\);)/\tif (!READ_ONCE(rtw_csa_tx_drop))\n\t\treturn _SUCCESS;\n$1/
+
+mutant regression 375 (csa-drop.rules): the csa_tx_drop file runs the tail itself again instead of asking for the switch
+file os_dep/linux/rtw_proc.c
+perl s/if \(rtw_csa_tx_drop_request\(padapter\) != _SUCCESS\)/if (rtw_csa_tx_drop_trigger(padapter), 0)/
+
+mutant regression 376 (csa-drop.rules): the cycle goes back to _ips_enter(), which power save alone compiles
+file core/rtw_cmd.c
+perl s/\trtw_ips_pwr_down\(pri\);/\t_ips_enter(pri);/
+
+mutant regression 377 (csa-drop.rules): the cycle writes the power save bookkeeping it is not supposed to touch
+file core/rtw_cmd.c
+perl s/(\trtw_ips_pwr_down\(pri\);)/\tpwrpriv->change_rfpwrstate = rf_off;\n$1/
+
+mutant regression 378 (csa-drop.rules): a failed bring-up leaves TX enabled on a chip that stayed down
+file core/rtw_cmd.c
+perl s/\t\tRTW_DISABLE_FUNC\(pri, DF_TX_BIT\);//
+
+mutant regression 379 (csa-drop.rules): the wake runs before the disconnect loop, so the cycle cannot clear what it sends
+file core/rtw_cmd.c
+perl s/(\n\t\/\* make asoc STA ifaces disconnect \*)/\trtw_hal_macid_wakeup_all_used(pri_adapter);$1/
+
+mutant regression 380 (csa-drop.rules): the pause is put on after the disconnect loop, where the wakes inside it send first
+file core/rtw_cmd.c
+perl s/\t\trtw_hal_set_hwreg\(pri_adapter, HW_VAR_TXPAUSE, &pause\);/\t\t;/; s/(\trtw_dfs_end_links\(pri_adapter, ifbmp_s\);)/$1\n\tif (drop) {\n\t\tu8 p2 = 0xff;\n\n\t\trtw_hal_set_hwreg(pri_adapter, HW_VAR_TXPAUSE, \&p2);\n\t}/
+
+mutant regression 381 (csa-drop.rules): the skip of a chip already down leaves the pause held by nobody
+file core/rtw_cmd.c
+perl s/\t\trtw_hal_set_hwreg\(pri, HW_VAR_TXPAUSE, &go\);//
+
+mutant regression 382 (csa-drop.rules): a failed bring-up wakes the MAC IDs of a powered-down MAC
+file core/rtw_cmd.c
+perl s/\t\treturn;(\n\n\trtw_hal_macid_wakeup_all_used\(pri_adapter\);)/$1/
+
+mutant regression 383 (csa-drop.rules): the handler forces every switch, not only the one whose command carried the force
+file core/rtw_cmd.c
+perl s/if \(drop_force && req_ch != 0\)/if (req_ch != 0)/
+
+mutant regression 384 (csa-drop.rules): the forced switch picks a channel instead of taking the channel away
+file core/rtw_cmd.c
+perl s/\t\treq_ch = 0;/\t\treq_ch = 36;/
+
+mutant regression 385 (csa-drop.rules): the P2P listen state stops being a reason to skip the cycle
+file core/rtw_cmd.c
+perl s/if \(rtw_p2p_chk_state\(&iface->wdinfo, P2P_STATE_LISTEN\)\)/if (false)/
+
+mutant regression 386 (csa-drop.rules): the open's branch keys on the two fields alone, not on the flag the failure set -- a chip power save left off is brought up behind power save's back
+file os_dep/linux/os_intfs.c
+perl s/\} else if \(READ_ONCE\(pwrctrlpriv->csa_tx_drop_down\) && !rtw_is_hw_init_completed\(padapter\)\) \{/} else if (!rtw_is_hw_init_completed(padapter)) {/
+
+mutant regression 387 (csa-drop.rules): the shipped command's handler stops running the tail for a requested switch
+file core/rtw_mlme_ext.c
+perl s/if \(rfctl->csa_ch \|\| param->force\)/if (rfctl->csa_ch)/
+
+mutant regression 388 (csa-drop.rules): the debug request stops gating on a switch already on its way
+file core/rtw_cmd.c
+perl s/return _FAIL;\t\/\* a switch is already on its way or requested \*\//\t;\t\/\* a switch is already on its way or requested *\//
+
+mutant regression 389 (csa-drop.rules): the csa_tx_drop file stops refusing a write whose interface is not up with its chip running
+file os_dep/linux/rtw_proc.c
+perl s/return -ENETDOWN;/;/
+
+
+mutant regression 390 (csa-drop.rules): the request queues without marking its switch -- a second write while the command waits queues a second forced switch, and a real CSA is announced over it
+file core/rtw_cmd.c
+perl s/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\n\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/
+
+mutant regression 391 (csa-drop.rules): the forced run is not marked announced -- its ending loop sends deauthentications and waits for each acknowledgement
+file core/rtw_cmd.c
+perl s/\t\trfctl->csa_ch = CSA_TX_DROP_CH;/\t\trfctl->csa_ch = 0;/
+
+mutant regression 392 (csa-drop.rules): the command forgets the force it was built with -- the write asks and the switch tunes as usual
+file core/rtw_cmd.c
+perl s/\tparam->force = force;//
+
+mutant regression 393 (csa-drop.rules): a failed bring-up does not name its recovery -- the open's branch can never fire and the chip has no way back
+file core/rtw_cmd.c
+perl s/\t\tWRITE_ONCE\(pwrpriv->csa_tx_drop_down, 1\);//
+
+mutant regression 394 (csa-drop.rules): the recovery branch resets the driver but never brings the chip up
+file os_dep/linux/os_intfs.c
+perl s/\t\tstatus = ips_netdrv_open\(padapter\);/\t\tstatus = _SUCCESS;/
+
+mutant regression 395 (csa-drop.rules): the full bring-up of a closed adapter leaves the flag armed for a failure long since recovered
+file os_dep/linux/os_intfs.c
+perl s/\t\tWRITE_ONCE\(pwrctrlpriv->csa_tx_drop_down, 0\);(\n\n#ifdef CONFIG_PLATFORM_INTEL_BYT)/$1/
+
+mutant regression 396 (csa-drop.rules): a refused enqueue leaves the mark set and nothing restarts -- every later write is -EBUSY for a command that was never queued, and the frames that queued behind the mark stay stranded
+file core/rtw_cmd.c
+perl s/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could not be queued)/$1/
+
+mutant regression 397 (csa-drop.rules): the refused enqueue goes back to the bare clear -- the mark is gone but the frames that queued behind it start only when something else kicks the queues
+file core/rtw_cmd.c
+perl s/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could not be queued)/rfctl->csa_ch = 0;\t\/\* bare *\/$1/
