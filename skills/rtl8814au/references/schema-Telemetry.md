@@ -58,7 +58,7 @@ Parent skill: rtl8814au
       "description": "the state these values were computed in",
       "properties": {
         "adaptivity_en_requested": {"description": "the rtw_adaptivity_en module parameter as /sys shows it: what adaptivity was asked for (2 lets the driver decide), one value for every adapter, not the mode resolved to; null when unreadable", "type": ["integer", "null"]},
-        "associated": {"description": "whether cfg80211 says the interface carries a link (its operstate is up); null when unreadable", "type": ["boolean", "null"]},
+        "associated": {"description": "whether the interface carries a link, as the kernel's station dump answers it (NL80211_CMD_GET_STATION: for a station interface the one entry IS its AP); null when the interface is no station or the dump did not answer. The netdev carrier this driver puts up at open says nothing here: it is on before and without any association, and operstate follows it", "type": ["boolean", "null"]},
         "freq_mhz": {"description": "the channel in force when cfg80211 reports one", "type": ["integer", "null"]},
         "iftype": {"type": "string"},
         "phydm_hold_requested": {"description": "the rtw_phydm_hold module parameter as /sys shows it, one value for every adapter; null when unreadable", "type": ["integer", "null"]},
@@ -84,7 +84,7 @@ Parent skill: rtl8814au
       "additionalProperties": false,
       "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick, the measured span between the two ticks instead",
       "properties": {
-        "nominal": {"description": "the period the module says the tick runs on; null when it reports none", "minimum": 1, "type": ["integer", "null"]},
+        "nominal": {"description": "the period the module says the tick runs on (a module with the row carries it from the record's setup, before the first tick and across every phydm re-init); null when it reports none, and a 0 read is none", "minimum": 1, "type": ["integer", "null"]},
         "observed": {"description": "ms between the two ticks when the reads name consecutive ticks, else null: the rates then divide by the nominal period and the envelope warns", "type": ["integer", "null"]},
         "used": {"minimum": 1, "type": ["integer", "null"]}
       },
@@ -97,9 +97,9 @@ Parent skill: rtl8814au
     },
     "raw": {
       "additionalProperties": {
-        "type": "integer"
+        "type": ["integer", "null"]
       },
-      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted)",
+      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them)",
       "type": "object"
     },
     "read_from": {
@@ -114,7 +114,7 @@ Parent skill: rtl8814au
         "lowered": {"description": "raw rows whose value went down between the reads; the per-tick gauges are replaced, not summed, so a drop names a new period, not a wrap", "items": {"type": "string"}, "type": ["array", "null"]},
         "ms_delta": {"description": "ms between the two ticks' stamps (CLOCK_BOOTTIME)", "type": ["integer", "null"]},
         "reason": {"description": "why not comparable (an epoch change: the module reloaded or the interface was recreated)", "type": ["string", "null"]},
-        "reset": {"description": "the tick went backwards: the analysis restarted (module reload or phydm re-init)", "type": ["boolean", "null"]},
+        "reset": {"description": "phydm was re-initialized between the reads: phydm_inits went up (every ifup, IPS leave and resume does), or the tick went backwards, which only a module without the inits row can show", "type": ["boolean", "null"]},
         "tick_delta": {"description": "ticks between the two reads; negative means the record restarted", "type": ["integer", "null"]},
         "ticks_between": {"description": "ticks seen by neither read (tick_delta - 1)", "type": ["integer", "null"]}
       },
@@ -144,7 +144,7 @@ Parent skill: rtl8814au
       "additionalProperties": {
         "type": "string"
       },
-      "description": "a field group whose value means nothing in this state, keyed by group (cfo), the reason: carrier frequency offset is tracked only while a station interface is associated",
+      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), rates (the record answers no period to divide a tick's counts by)",
       "type": "object"
     },
     "unsupported": {

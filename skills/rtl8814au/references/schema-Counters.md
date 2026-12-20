@@ -43,7 +43,7 @@ Parent skill: rtl8814au
             ]
           },
           "value": {
-            "minimum": 0,
+            "description": "the row's number as the row documents it: a row the manifest marks signed is decoded from ethtool's u64 back to its sign, so it can be negative",
             "type": "integer"
           }
         },

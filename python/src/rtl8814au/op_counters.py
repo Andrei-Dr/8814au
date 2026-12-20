@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""counters.read: ethtool -S of the adapter, labeled from api/counters.json, with the epoch they count from.
-counters.telemetry: the phydm tick's computed values, the same rows gathered with what the SDK derives from them."""
+"""counters.read: ethtool -S of the adapter, labeled from api/counters.json, with the epoch they count from and
+the signed rows decoded. counters.telemetry: the phydm tick's computed values, the same rows gathered with what the
+SDK derives from them."""
 import errno
 
 from .discovery import module_name
@@ -37,6 +38,15 @@ def _int(text):
         return None
 
 
+def _tele_signed(facts, name, value):
+    """ethtool carries every row as a u64; a row the manifest marks signed is the two's complement of its
+    value in that u64 (api/counters.json says which), and comes back as the number the row documents. Both ops
+    read the rows through this one decode, so they cannot disagree on what a row says."""
+    if value is None or not facts.get(name, {}).get('signed'):
+        return value
+    return value - (1 << 64) if value >= (1 << 63) else value
+
+
 @op('counters.read')
 def counters_read(ctx, ifname, names=None, domain=None):
     live = ctx.live
@@ -63,7 +73,7 @@ def counters_read(ctx, ifname, names=None, domain=None):
     for n, v in zip(have, values):
         if names is not None and n not in names:
             continue
-        entry = {'name': n, 'value': v}
+        entry = {'name': n, 'value': _tele_signed(facts, n, v)}
         c = facts.get(n) if labeled else None
         if c is not None:
             entry.update((k, c.get(k)) for k in LABELS)
@@ -90,18 +100,13 @@ TELE_NAMES = (
     'nhm_ratio', 'nhm_igi', 'nhm_period', 'nhm_sum', 'nhm_stamp', 'nhm_incl_cca', 'nhm_incl_txon', 'nhm_divider',
     tuple('nhm_bin_%02d' % n for n in range(12)), tuple('nhm_th_%02d' % n for n in range(11)),
     'clm_ratio', 'clm_result', 'clm_period', 'clm_stamp',
-    'phydm_tick', 'phydm_tick_ns', 'phydm_period_ms',
+    'phydm_tick', 'phydm_tick_ns', 'phydm_period_ms', 'phydm_inits', 'phydm_ticked',
     'cfo_khz', 'cfo_crystal_cap', 'cfo_adjusted')
 TELE_ORDER = tuple(n for g in TELE_NAMES for n in (g if isinstance(g, tuple) else (g,)))
 _TELE_CRC = ('cck', 'ofdm', 'ht', 'vht', 'all')
-
-
-def _tele_signed(facts, name, value):
-    """ethtool carries every row as a u64; a row the manifest marks signed is the two's complement of its
-    value in that u64 (api/counters.json says which), and comes back as the number the row documents."""
-    if value is None or not facts.get(name, {}).get('signed'):
-        return value
-    return value - (1 << 64) if value >= (1 << 63) else value
+# the rows that describe the record itself, not one tick's measurements: they keep their value when the
+# record holds a phydm re-init's zeroes (phydm_ticked 0) instead of a tick's numbers
+_TELE_META = ('phydm_tick', 'phydm_tick_ns', 'phydm_period_ms', 'phydm_inits', 'phydm_ticked')
 
 
 def _tele_derived(raw, period_ms):
@@ -116,8 +121,10 @@ def _tele_derived(raw, period_ms):
         v = g(name)
         return None if v is None or per_s is None else round(v / per_s, 1)
 
-    fa = None if g('fa_cck') is None and g('fa_ofdm') is None else {'cck': rate('fa_cck'), 'ofdm': rate('fa_ofdm')}
-    cca = None if g('cca_cck') is None and g('cca_ofdm') is None else {'cck': rate('cca_cck'), 'ofdm': rate('cca_ofdm')}
+    fa = None if per_s is None or (g('fa_cck') is None and g('fa_ofdm') is None) else {'cck': rate('fa_cck'),
+                                                                                        'ofdm': rate('fa_ofdm')}
+    cca = None if per_s is None or (g('cca_cck') is None and g('cca_ofdm') is None) else {'cck': rate('cca_cck'),
+                                                                                          'ofdm': rate('cca_ofdm')}
     crc = {}
     for t in _TELE_CRC:
         ok, err = g('crc_ok_' + t), g('crc_err_' + t)
@@ -180,16 +187,32 @@ def counters_telemetry(ctx, ifname, previous=None):
     epoch = {'boot_id': boot.strip() if boot else None, 'ifindex': src['ifindex'],
              'srcversion': live.module()['srcversion'], 'rtw_api': live.module()['rtw_api'],
              'usb_devnum': _int(ctx.transport.read('/sys/class/ieee80211/%s/device/../devnum' % phy)) if phy else None}
-    tick, tick_ns, nominal = raw.get('phydm_tick'), raw.get('phydm_tick_ns'), raw.get('phydm_period_ms')
+    tick, tick_ns = raw.get('phydm_tick'), raw.get('phydm_tick_ns')
+    # a period of 0 is no period: dividing a tick's counts by 0 is not a rate. Unknown stays unknown: the parts
+    # that need a period answer null, never a guess, and staleness is not decided without one.
+    nominal = raw.get('phydm_period_ms') or None
     period = {'nominal': nominal, 'observed': None, 'used': nominal}
-    # the record's age: the tick stamps CLOCK_BOOTTIME, and /proc/uptime counts in the same clock
+    # phydm was re-initialized (ifup, IPS leave, resume) and the tick has not run since: the value rows are the
+    # re-init's zeroes, not some tick's numbers. Null before anything compares two reads, so a re-init's zeroes
+    # never read as values that "lowered" (unavailable.values says why).
+    no_tick = raw.get('phydm_ticked') == 0
+    if no_tick:
+        for n in TELE_ORDER:
+            if n not in _TELE_META:
+                raw[n] = None
+    # the record's age, on the clock the tick stamps: CLOCK_BOOTTIME itself where the platform reads it,
+    # /proc/uptime (the same clock, 10 ms granularity) where it does not
     age = None
     if tick_ns is not None:
-        uptime = ctx.transport.read('/proc/uptime')
-        try:
-            now_ms = int(float(uptime.split()[0]) * 1000)
-        except (TypeError, ValueError, AttributeError, IndexError):
-            now_ms = None
+        boot = ctx.transport.boottime_ns()
+        if boot is not None:
+            now_ms = boot // 1000000
+        else:
+            uptime = ctx.transport.read('/proc/uptime')
+            try:
+                now_ms = int(float(uptime.split()[0]) * 1000)
+            except (TypeError, ValueError, AttributeError, IndexError):
+                now_ms = None
         if now_ms is not None and now_ms >= tick_ns // 1000000:
             ms = now_ms - tick_ns // 1000000
             age = {'ms': ms, 'stale': None if nominal is None else ms > 3 * nominal}
@@ -207,24 +230,38 @@ def counters_telemetry(ctx, ifname, previous=None):
             td = tick - previous['tick']
             md = (tick_ns - previous['tick_ns']) // 1000000
             prev_raw = previous['raw']
+            # a phydm re-init counts itself in phydm_inits and keeps the tick and the stamp, so it reads as the
+            # inits going up; a tick that went backwards is a restart too (an older module's only sign of one)
+            pi, ri = prev_raw.get('phydm_inits'), raw.get('phydm_inits')
             since = {'comparable': True, 'reason': None, 'tick_delta': td,
                      'ticks_between': td - 1 if td >= 1 else None, 'ms_delta': md,
-                     'reset': td < 0,
-                     'lowered': sorted(n for n in raw if isinstance(prev_raw.get(n), int) and raw[n] < prev_raw[n])}
+                     'reset': td < 0 or (ri is not None and pi is not None and ri > pi),
+                     'lowered': sorted(n for n in raw if isinstance(prev_raw.get(n), int) and isinstance(raw[n], int)
+                                     and raw[n] < prev_raw[n])}
             if td == 1 and md > 0:
                 # the two reads bracket exactly one tick: that span is the window the last tick's counts count for
                 period['observed'] = md
                 period['used'] = md
             elif td != 0 and nominal is not None:
                 # the gauges hold one tick's counts only: across a gap of ticks dividing them by the whole span
-                # would spread one tick over ticks nobody read (H3)
+                # would spread one tick over ticks nobody read
                 ctx.warnings.append('the previous read is %d ticks from this one: the per-second rates divide the '
                                     'last tick\'s counts by the nominal period, not by the time between the reads'
                                     % td)
     attrs = i['attrs']
     link = ctx.transport.link(i['ifname'])
-    operstate = ctx.transport.read('/sys/class/net/%s/operstate' % ifname)
-    associated = None if operstate is None else operstate.strip() == 'up'
+    # association as nl80211 answers it: the station dump of the interface IS its link (the one entry is the AP
+    # it is connected to, none is not associated). The carrier this driver puts up at open, with or without a
+    # link, is what operstate reports, so operstate cannot answer this question.
+    associated = None
+    if i['iftype'] == 'station':
+        try:
+            associated = bool(ctx.transport.nl80211('NL80211_CMD_GET_STATION',
+                                                    {'NL80211_ATTR_IFINDEX': i['ifindex']}, dump=True))
+        except TransportError as e:
+            if e.errno != errno.ENOENT:
+                raise
+            associated = None  # the interface went away under the read: unknown, not false
     mod = module_name(ctx.manifest)
     in_force = {'iftype': i['iftype'], 'up': None if link is None else bool(link['up']),
                 'associated': associated,
@@ -237,8 +274,18 @@ def counters_telemetry(ctx, ifname, previous=None):
         unavailable['cfo'] = ('the carrier frequency offset is tracked only while a station interface is associated; '
                               '%s is a %s interface' % (ifname, i['iftype'] or 'unknown-type'))
     elif associated is False:
-        unavailable['cfo'] = '%s is not associated: the offset is tracked only while a station interface is' % ifname
+        unavailable['cfo'] = ('%s is not associated: the offset is tracked only while a station interface is'
+                              % ifname)
+    if no_tick:
+        unavailable['values'] = ('no_tick_since_init: phydm was re-initialized since its last tick (phydm_inits '
+                                 'counts them, phydm_ticked 0 says none has run since); its value rows are its '
+                                 'zeroes until the next tick fills them, so they answer null')
+    if nominal is None and raw.get('fa_cck') is not None:
+        unavailable['rates'] = ('the record answers no phydm_period_ms: the per-second rates would divide the '
+                                'tick\'s counts by an unknown period, so derived.fa_per_s and derived.cca_per_s '
+                                'answer null')
+    derived = _tele_derived(raw, period['used'])
     return {'read_from': src['ifname'], 'labeled': labeled, 'tick': tick, 'tick_ns': tick_ns, 'age': age,
-            'period_ms': period, 'raw': raw, 'derived': _tele_derived(raw, period['used']),
+            'period_ms': period, 'raw': raw, 'derived': derived,
             'unsupported': unsupported, 'unavailable': unavailable, 'since': since,
             'in_force': in_force, 'epoch': epoch}

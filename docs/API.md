@@ -137,7 +137,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.2+8c0271a2cc59",
+    "rtw_api": "1.2+6b57a50f6f62",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -186,7 +186,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.2+8c0271a2cc59"
+    "rtw_api": "1.2+6b57a50f6f62"
   },
   "ops": {
     "adapter.capabilities": {
@@ -587,7 +587,7 @@ Its `result`:
   "major": 1,
   "minor": 2,
   "package": "1.1.0",
-  "rtw_api": "1.2+8c0271a2cc59"
+  "rtw_api": "1.2+6b57a50f6f62"
 }
 ```
 
@@ -969,7 +969,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+8c0271a2cc59",
+    "rtw_api": "1.2+6b57a50f6f62",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1152,7 +1152,7 @@ Its `result`:
 
 The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read.
 
-The driver's periodic analysis tick (phydm) computes these every tick (the tick's own period, the phydm_period_ms row) from the baseband's own reports; it copies them into a per-device record the reader reads without waiting, so a read never makes the chip do anything: it is the ethtool -S telemetry rows (the rows the manifest names fa_*, cca_*, crc_*, nhm_*, clm_*, cfo_*, phydm_tick*, edcca_on), gathered and made readable. raw is those rows only, named and scaled as the table documents them (a row the manifest marks signed comes back signed, not as ethtool's u64); derived is what the SDK computes from raw with no other input: per-second rates (fa and cca counts over the tick's period: the span between two reads only when previous names the immediately preceding tick, else the nominal period, which the answer flags when the reads are further apart), CRC pass/fail shares per PHY type, busy and noise percentages, the histogram bins on a percent scale, and the offset phydm itself averaged, in signed kHz, with the crystal cap it produced. age says how long ago the tick that filled these values ran (the tick stamps CLOCK_BOOTTIME, /proc/uptime counts in the same clock): a stopped tick keeps its last values, and age.stale says when that is what you are reading. The rows are per-tick gauges: two reads see different values even with no traffic change, and a gauge that went down between reads is not a counter wrap (since says what the difference means). cfo is tracked only while a station interface is associated: unavailable says when it means nothing. in_force names the state the values were computed in (interface type, link, association, channel, the baseband's energy-detect flag, what the module parameters asked for) so a reader can tell a telemetry value from a measurement of the live channel.
+The driver's periodic analysis tick (phydm) computes these every tick (the tick's own period, the phydm_period_ms row) from the baseband's own reports; it copies them into a per-device record the reader reads without waiting, so a read never makes the chip do anything: it is the ethtool -S telemetry rows (the rows the manifest names fa_*, cca_*, crc_*, nhm_*, clm_*, cfo_*, phydm_*, edcca_on), gathered and made readable. raw is those rows only, named and scaled as the table documents them (a row the manifest marks signed comes back signed, not as ethtool's u64); derived is what the SDK computes from raw with no other input: per-second rates (fa and cca counts over the tick's period: the span between two reads only when previous names the immediately preceding tick, else the nominal period, which the answer flags when the reads are further apart), CRC pass/fail shares per PHY type, busy and noise percentages, the histogram bins on a percent scale, and the offset phydm itself averaged, in signed kHz, with the crystal cap it produced. age says how long ago the tick that filled these values ran (the tick stamps CLOCK_BOOTTIME, /proc/uptime counts in the same clock): a stopped tick keeps its last values, and age.stale says when that is what you are reading. The rows are per-tick gauges: two reads see different values even with no traffic change, and a gauge that went down between reads is not a counter wrap (since says what the difference means). cfo is tracked only while a station interface is associated: unavailable says when it means nothing. in_force names the state the values were computed in (interface type, link, association, channel, the baseband's energy-detect flag, what the module parameters asked for) so a reader can tell a telemetry value from a measurement of the live channel.
 
 | | |
 |:---|:---|
@@ -1166,8 +1166,10 @@ The driver's periodic analysis tick (phydm) computes these every tick (the tick'
 | Tool | `rtl8814au_counters_telemetry`; options: timeout_ms |
 | Transport | ethtool `{"requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
 | Transport | rtnetlink |
-| Transport | sysfs `{"paths": ["/sys/module/MODULE/srcversion", "/sys/module/MODULE/parameters/rtw_adaptivity_en", "/sys/module/MODULE/parameters/rtw_phydm_hold", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum", "/sys/class/net/*/operstate"]}` |
+| Transport | sysfs `{"paths": ["/sys/module/MODULE/srcversion", "/sys/module/MODULE/parameters/rtw_adaptivity_en", "/sys/module/MODULE/parameters/rtw_phydm_hold", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_STATION"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_STATION"}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | procfs `{"paths": ["/proc/sys/kernel/random/boot_id", "/proc/uptime"]}` |
 | Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
@@ -1254,7 +1256,7 @@ Its `result`:
         0.78,
         0.39
       ],
-      "igi": 4116,
+      "igi": 94,
       "noise_pct": 7,
       "period_ms": 2.0
     }
@@ -1262,7 +1264,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+8c0271a2cc59",
+    "rtw_api": "1.2+6b57a50f6f62",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1290,7 +1292,7 @@ Its `result`:
     "clm_period": 10000,
     "clm_ratio": 23,
     "clm_result": 2500,
-    "clm_stamp": 4149,
+    "clm_stamp": 44,
     "crc_err_all": 185,
     "crc_err_cck": 100,
     "crc_err_ht": 10,
@@ -1316,28 +1318,30 @@ Its `result`:
     "nhm_bin_09": 3,
     "nhm_bin_10": 2,
     "nhm_bin_11": 1,
-    "nhm_divider": 4122,
-    "nhm_igi": 4116,
-    "nhm_incl_cca": 4120,
-    "nhm_incl_txon": 4121,
+    "nhm_divider": 2,
+    "nhm_igi": 94,
+    "nhm_incl_cca": 1,
+    "nhm_incl_txon": 0,
     "nhm_period": 500,
     "nhm_ratio": 7,
-    "nhm_stamp": 4119,
-    "nhm_sum": 4118,
-    "nhm_th_00": 4135,
-    "nhm_th_01": 4136,
-    "nhm_th_02": 4137,
-    "nhm_th_03": 4138,
-    "nhm_th_04": 4139,
-    "nhm_th_05": 4140,
-    "nhm_th_06": 4141,
-    "nhm_th_07": 4142,
-    "nhm_th_08": 4143,
-    "nhm_th_09": 4144,
-    "nhm_th_10": 4145,
+    "nhm_stamp": 33,
+    "nhm_sum": 118,
+    "nhm_th_00": 90,
+    "nhm_th_01": 87,
+    "nhm_th_02": 84,
+    "nhm_th_03": 81,
+    "nhm_th_04": 78,
+    "nhm_th_05": 75,
+    "nhm_th_06": 72,
+    "nhm_th_07": 69,
+    "nhm_th_08": 66,
+    "nhm_th_09": 63,
+    "nhm_th_10": 60,
+    "phydm_inits": 0,
     "phydm_period_ms": 2000,
     "phydm_tick": 41,
-    "phydm_tick_ns": 82000000000
+    "phydm_tick_ns": 82000000000,
+    "phydm_ticked": 1
   },
   "read_from": "wlan0",
   "since": null,
@@ -5091,7 +5095,7 @@ Refused, nothing sent; the error envelope (abridged):
             ]
           },
           "value": {
-            "minimum": 0,
+            "description": "the row's number as the row documents it: a row the manifest marks signed is decoded from ethtool's u64 back to its sign, so it can be negative",
             "type": "integer"
           }
         },
@@ -8340,7 +8344,7 @@ Refused, nothing sent; the error envelope (abridged):
           ]
         },
         "associated": {
-          "description": "whether cfg80211 says the interface carries a link (its operstate is up); null when unreadable",
+          "description": "whether the interface carries a link, as the kernel's station dump answers it (NL80211_CMD_GET_STATION: for a station interface the one entry IS its AP); null when the interface is no station or the dump did not answer. The netdev carrier this driver puts up at open says nothing here: it is on before and without any association, and operstate follows it",
           "type": [
             "boolean",
             "null"
@@ -8398,7 +8402,7 @@ Refused, nothing sent; the error envelope (abridged):
       "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick, the measured span between the two ticks instead",
       "properties": {
         "nominal": {
-          "description": "the period the module says the tick runs on; null when it reports none",
+          "description": "the period the module says the tick runs on (a module with the row carries it from the record's setup, before the first tick and across every phydm re-init); null when it reports none, and a 0 read is none",
           "minimum": 1,
           "type": [
             "integer",
@@ -8429,9 +8433,12 @@ Refused, nothing sent; the error envelope (abridged):
     },
     "raw": {
       "additionalProperties": {
-        "type": "integer"
+        "type": [
+          "integer",
+          "null"
+        ]
       },
-      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted)",
+      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them)",
       "type": "object"
     },
     "read_from": {
@@ -8470,7 +8477,7 @@ Refused, nothing sent; the error envelope (abridged):
           ]
         },
         "reset": {
-          "description": "the tick went backwards: the analysis restarted (module reload or phydm re-init)",
+          "description": "phydm was re-initialized between the reads: phydm_inits went up (every ifup, IPS leave and resume does), or the tick went backwards, which only a module without the inits row can show",
           "type": [
             "boolean",
             "null"
@@ -8517,7 +8524,7 @@ Refused, nothing sent; the error envelope (abridged):
       "additionalProperties": {
         "type": "string"
       },
-      "description": "a field group whose value means nothing in this state, keyed by group (cfo), the reason: carrier frequency offset is tracked only while a station interface is associated",
+      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), rates (the record answers no period to divide a tick's counts by)",
       "type": "object"
     },
     "unsupported": {

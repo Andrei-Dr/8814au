@@ -42,7 +42,7 @@ def case_raw_is_a_cut_of_the_ethtool_answer(ctx):
                    % (d['cfo']['khz'], raw['cfo_khz']))
     # ethtool carries every row as a u64: a signed row of a module that tracks an offset reads signed or null,
     # never the astronomical positive of an undecoded two's complement
-    if 'cfo_khz' in raw:
+    if raw.get('cfo_khz') is not None:
         ctx.expect(-100000 <= raw['cfo_khz'] <= 100000, 'cfo_khz %s is not a decoded kHz value' % raw['cfo_khz'])
     if r['age'] is not None:
         up = ctx.read('proc/uptime')
@@ -65,7 +65,9 @@ def case_two_reads_and_the_diff_agree(ctx):
         ctx.expect(b['period_ms']['observed'] == s['ms_delta'], 'the period was not measured from consecutive ticks')
     if s['tick_delta'] != 1:
         ctx.expect(b['period_ms']['observed'] is None, 'a period was measured across %d ticks' % s['tick_delta'])
-    want = sorted(n for n in b['raw'] if isinstance(a['raw'].get(n), int) and b['raw'][n] < a['raw'][n])
+    want = sorted(n for n in b['raw']
+                  if isinstance(a['raw'].get(n), int) and isinstance(b['raw'][n], int)
+                  and b['raw'][n] < a['raw'][n])
     ctx.expect(s['lowered'] == want, 'lowered %s, the raw blocks give %s' % (s['lowered'], want))
     c = ctx.result(OP, {'ifname': ifname, 'previous': dict(_prev(a), tick=a['tick'] + 1000)})
     ctx.expect(c['since']['reset'] is True, 'a previous from the future did not name a restart')
@@ -92,6 +94,12 @@ def case_cfo_is_missing_exactly_where_a_link_is(ctx):
     if i['iftype'] != 'station':
         ctx.expect('cfo' in r['unavailable'], 'a %s interface claims a tracked offset' % i['iftype'])
     else:
+        # the kernel's own answer to "is there a link" is the station dump: its one entry is the AP. The
+        # driver's carrier and operstate say nothing here - they are up at open, linked or not.
+        linked = bool(ctx.result('station.list', {'ifname': ifname})['stations'])
+        ctx.expect(r['in_force']['associated'] is linked,
+                   'in_force.associated %s, the station dump says %s'
+                   % (r['in_force']['associated'], linked))
         ctx.expect(r['in_force']['associated'] is not True or 'cfo' not in r['unavailable'],
                    'an associated station lost its offset: %s' % r['unavailable'].get('cfo'))
         ctx.expect(r['in_force']['associated'] is not False or 'cfo' in r['unavailable'],
@@ -103,6 +111,32 @@ def case_cfo_is_missing_exactly_where_a_link_is(ctx):
     if hold is not None:
         ctx.expect(r['in_force']['phydm_hold_requested'] == int(hold), 'phydm_hold_requested %s, /sys says %s'
                    % (r['in_force']['phydm_hold_requested'], hold))
+
+
+def case_both_ops_read_the_same_record(ctx):
+    # counters.read and counters.telemetry decode through one function: on one record they cannot disagree,
+    # signed rows included; and between a phydm re-init and the tick after it telemetry answers its value
+    # rows null while ethtool still carries the re-init's zeroes
+    ifname = ctx.need_iface()
+    r = ctx.result(OP, {'ifname': ifname})
+    stats = dict((c['name'], c['value']) for c in ctx.result('counters.read', {'ifname': ifname})['counters'])
+    ctx.only_when(r['labeled'] and 'phydm_ticked' in r['raw'] and 'phydm_ticked' in stats,
+                  'this module answers no phydm_ticked: nothing to read back')
+    ctx.only_when(r['raw']['phydm_tick'] == stats.get('phydm_tick'),
+                  'the tick advanced between the two reads: they are not the same record')
+    if stats['phydm_ticked'] == 0:
+        for n, v in r['raw'].items():
+            if n.startswith('phydm_'):
+                ctx.expect(v == stats.get(n), 'the re-init rows disagree with ethtool: %s' % n)
+            else:
+                ctx.expect(v is None, 'the tick has not run since the re-init, yet %s answers %s' % (n, v))
+                ctx.expect(stats.get(n) in (0, None), 'ethtool answers %s = %s after a re-init zeroed it'
+                           % (n, stats.get(n)))
+        ctx.expect('no_tick_since_init' in r['unavailable'].get('values', ''),
+                   'a record no tick has filled answers without saying so: %s' % r['unavailable'])
+    else:
+        diff = [n for n in r['raw'] if n in stats and r['raw'][n] != stats[n]]
+        ctx.expect(not diff, 'counters.read and counters.telemetry disagree on one record: %s' % diff)
 
 
 def case_missing_interface(ctx):

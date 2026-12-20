@@ -179,9 +179,15 @@ def tele(w):
                  'edcca_on': 1, 'nhm_ratio': 7, 'nhm_period': 500, 'clm_ratio': 23,
                  'clm_result': 2500, 'clm_period': 10000, 'phydm_tick': tick,
                  'phydm_tick_ns': 2000000000 * tick, 'phydm_period_ms': 2000,
+                 'phydm_inits': 0, 'phydm_ticked': 1,
                  'cfo_khz': (1 << 64) - 3000, 'cfo_crystal_cap': 126, 'cfo_adjusted': 1})
+    # the rows the record keeps narrow (u8, one tick's small state): their example values are possible ones
+    vals.update({'nhm_igi': 94, 'nhm_sum': 118, 'nhm_stamp': 33, 'nhm_incl_cca': 1, 'nhm_incl_txon': 0,
+                 'nhm_divider': 2, 'clm_stamp': 44})
     for k in range(12):
         vals['nhm_bin_%02d' % k] = 12 - k
+    for k in range(11):
+        vals['nhm_th_%02d' % k] = 90 - 3 * k
     w['ethtool']['names'] += list(TELE_ORDER)
     w['ethtool']['values'] += [vals[n] for n in TELE_ORDER]
     w['files']['/proc/uptime'] = '84.00 66.00\n'  # two seconds after that tick: fresh
