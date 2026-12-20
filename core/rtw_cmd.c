@@ -4754,6 +4754,22 @@ static void rtw_dfs_end_links(_adapter *pri, u8 switched_ifbmp)
 }
 
 /*
+ * The channel a switch announced but no plan holds: the debug request
+ * marks its switch with this (rtw_csa_tx_drop_request()), where a real
+ * announcement would sit, before its command is even queued, and the
+ * handler leaves the mark alone. No plan has channel 255, so the switch
+ * decides as one with no announced channel decides, while everything that
+ * asks "is a switch on its way" (rtw_xmit_ac_blocked(), disconnect_hdl(),
+ * process_csa_ie()) sees one -- the forced run is as quiet as the radar
+ * run it otherwise matches, a second write is refused while its command
+ * waits, and a real CSA announcement is ignored until the forced run
+ * ends. The handler clears the mark as it clears a real announcement, a
+ * command dropped at the queue filter clears it in rtw_cmd_not_run(), and
+ * the request itself clears it back when the queue refuses the command.
+ */
+#define CSA_TX_DROP_CH 0xFF
+
+/*
  * The debug request of the tail (a root write of 1 to the csa_tx_drop file
  * of an interface): ask for a channel switch with no channel of the plan in
  * force to go to and enqueue the shipped channel-switch command, so the
@@ -4779,21 +4795,19 @@ u8 rtw_csa_tx_drop_request(_adapter *adapter)
 	if (rfctl->csa_ch)
 		return _FAIL;	/* a switch is already on its way or requested */
 
-	if (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)
+	/* mark the switch on its way now, not when its command runs: a second
+	 * write while this one waits in the queue is refused too, and only one
+	 * forced switch is ever queued
+	 */
+	rfctl->csa_ch = CSA_TX_DROP_CH;
+
+	if (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS) {
+		rfctl->csa_ch = 0;	/* nothing was queued: nothing is on its way */
 		return _FAIL;	/* the command could not be queued: the write says so */
+	}
 
 	return _SUCCESS;
 }
-
-/*
- * The channel a switch announced but no plan holds: the debug request
- * marks its switch with this (rtw_dfs_ch_switch_hdl()), where a real
- * announcement would sit. No plan has channel 255, so the switch decides as
- * one with no announced channel decides, while everything that asks "is a
- * switch on its way" (rtw_xmit_ac_blocked(), disconnect_hdl()) sees one --
- * the forced run is as quiet as the radar run it otherwise matches.
- */
-#define CSA_TX_DROP_CH 0xFF
 
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj, u8 drop_force)
 {
@@ -4806,8 +4820,11 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj, u8 drop_force)
 
 	rtw_hal_macid_sleep_all_used(pri_adapter);
 
-	/* the forced run keeps the announcement's quiet without a radar
-	 * behind it: a real announcement that arrived first is left alone
+	/* the request marked this switch announced before queueing; the mark
+	 * was cleared while the command waited (an interface went down, say):
+	 * restore it, so the forced run keeps the announcement's quiet without
+	 * a radar behind it. A real announcement that arrived first is left
+	 * alone
 	 */
 	if (drop_force && !rfctl->csa_ch)
 		rfctl->csa_ch = CSA_TX_DROP_CH;

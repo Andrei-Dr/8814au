@@ -4411,7 +4411,16 @@ int _netdev_open(struct net_device *pnetdev)
 		rtw_reset_drv_sw(padapter);
 		status = ips_netdrv_open(padapter);
 		if (status == _FAIL)
-			goto netdev_open_error;	/* the flag stays set: up again retries */
+			/* this branch gives up on the bring-up; the error
+			 * path below clears bup, so the next open does not
+			 * come through here again: it takes the full
+			 * bring-up of a closed adapter above, which runs
+			 * the same chip bring-up (and the driver-side one
+			 * again) and clears the flag when it succeeds. The
+			 * flag stays set until then, and the TX hold with
+			 * the chip
+			 */
+			goto netdev_open_error;
 		WRITE_ONCE(pwrctrlpriv->csa_tx_drop_down, 0);
 	}
 	padapter->net_closed = _FALSE;

@@ -1421,7 +1421,8 @@ exit:
  * switch that found no fallback runs it, as quiet as that one. Nothing of it
  * runs in this write's context. Refused while the interface is not up with
  * its chip running (-ENETDOWN), not linked (-EINVAL), or a switch is
- * already on its way (-EBUSY). Root only. The links do not survive the
+ * already on its way, one just asked for included (-EBUSY). Root only. The
+ * links do not survive the
  * switch this asks for, and that is the point: the write proves the tail
  * with the frames of live links in the chip.
  */
