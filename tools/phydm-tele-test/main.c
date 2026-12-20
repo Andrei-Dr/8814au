@@ -248,6 +248,7 @@ struct sample {
 
 static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t *nmap)
 {
+	static char names[RTW_TELE_NHM_BINS + RTW_TELE_NHM_THS][32];	/* the bin and threshold row names, alive for the whole run */
 	size_t n = 0;
 	int i;
 
@@ -294,20 +295,20 @@ static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t 
 	PUT("tele.nhm_incl_txon", nhm_incl_txon);
 	PUT("tele.nhm_divider", nhm_divider);
 	for (i = 0; i < RTW_TELE_NHM_BINS; i++) {
-		char buf[32];
+		char *buf = names[i];
 
-		snprintf(buf, sizeof(buf), "tele.nhm_bin[%d]", i);
+		snprintf(buf, sizeof(names[i]), "tele.nhm_bin[%d]", i);
 		s->nhm_bin[i] = (u8)(100 + 3 * (int)n);
-		map[n].value = strdup(buf);
+		map[n].value = buf;
 		map[n].want = s->nhm_bin[i];
 		n++;
 	}
 	for (i = 0; i < RTW_TELE_NHM_THS; i++) {
-		char buf[32];
+		char *buf = names[RTW_TELE_NHM_BINS + i];
 
-		snprintf(buf, sizeof(buf), "tele.nhm_th[%d]", i);
+		snprintf(buf, sizeof(names[0]), "tele.nhm_th[%d]", i);
 		s->nhm_th[i] = (u8)(100 + 3 * (int)n);
-		map[n].value = strdup(buf);
+		map[n].value = buf;
 		map[n].want = s->nhm_th[i];
 		n++;
 	}
