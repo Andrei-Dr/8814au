@@ -15,6 +15,8 @@
 #ifndef __HAL_DM_H__
 #define __HAL_DM_H__
 
+#include <rtw_phydm_tele.h>
+
 #define adapter_to_phydm(adapter) (&(GET_HAL_DATA(adapter)->odmpriv))
 #define dvobj_to_phydm(dvobj) adapter_to_phydm(dvobj_get_primary_adapter(dvobj))
 #ifdef CONFIG_TDMADIG
@@ -87,6 +89,16 @@ struct rtw_dig_stat {
 	u32 bcn_loss_cnt;	/* periods the gain was dropped to its floor for that, since the probe */
 };
 void rtw_phydm_get_dig_stat(_adapter *adapter, struct rtw_dig_stat *st);
+
+/*
+ * The phydm tick's copy of what it computed (rtw_phydm_tele.h): the
+ * per-PHY-type false-alarm, CCA and CRC32 counts of the last period, the
+ * noise histogram and its configuration, the channel load, the carrier
+ * frequency offset phydm averaged, and the tick's own count, time and
+ * period. Raw values in phydm's units; a reader derives. A field phydm has
+ * for another chip and not for this one is in no row at all.
+ */
+void rtw_phydm_get_tele(_adapter *adapter, struct rtw_phydm_tele_read *out);
 
 /* os_intfs.c: share of the due beacons below which DIG drops to its floor gain */
 extern int rtw_dig_bcn_loss_pct;

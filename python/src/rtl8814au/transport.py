@@ -36,6 +36,14 @@ class Transport(object):
         """Where the symlink PATH points (resolved), or None."""
         raise NotImplementedError
 
+    def boottime_ns(self):
+        """Nanoseconds of CLOCK_BOOTTIME right now, or None when this platform has no such clock (a macOS test
+        host): the same clock the phydm tick stamps its record with, so its reader asks this one how old the
+        record is. Inside a time namespace the kernel offsets a userspace CLOCK_BOOTTIME from the host's; the
+        stamp comes from the kernel side, so a container's age reads shifted by that offset."""
+        clock = getattr(time, 'CLOCK_BOOTTIME', None)
+        return None if clock is None else time.clock_gettime_ns(clock)
+
     def listdir(self, path):
         """The sorted names in directory PATH, or None."""
         raise NotImplementedError

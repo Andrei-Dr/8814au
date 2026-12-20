@@ -147,7 +147,7 @@ CALL_PATH = (fake.SYS_MODULE + '/version', fake.SYS_MODULE + '/srcversion', fake
              '/proc/self/status')
 READS = [('driver.identity', {}), ('driver.doctor', {}), ('ops.list', {}), ('manifest.get', {}), ('adapter.list', {}),
          ('adapter.capabilities', {'adapter': 'phy0'}), ('iface.list', {}), ('iface.info', {'ifname': 'wlan0'}),
-         ('counters.read', {'ifname': 'wlan0'}), ('params.read', {}), ('monitor.profile', {'ifname': 'wlan0'}),
+         ('counters.read', {'ifname': 'wlan0'}), ('counters.telemetry', {'ifname': 'wlan0'}), ('params.read', {}), ('monitor.profile', {'ifname': 'wlan0'}),
          ('reg.get', {}), ('station.list', {'ifname': 'wlan0'}),
          ('scan.results', {'ifname': 'wlan0'}),
          ('sta.status', {'ifname': 'wlan0'}), ('ap.status', {'ifname': 'wlan0'})]

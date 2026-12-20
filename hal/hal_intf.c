@@ -145,6 +145,8 @@ u8 rtw_hal_data_init(_adapter *padapter)
 			return _FAIL;
 		}
 		rtw_phydm_priv_init(padapter);
+		/* the tick's record is ready for readers from here, before any phydm init (rtw_phydm_tele.h) */
+		rtw_phydm_tele_setup(&GET_HAL_DATA(padapter)->phydm_tele);
 	}
 	return _SUCCESS;
 }

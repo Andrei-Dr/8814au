@@ -1220,6 +1220,8 @@ void rtw_join_timer_cancel(_adapter *adapter, u32 seq);
 void rtw_join_timer_stop(_adapter *adapter);
 extern void rtw_scan_timeout_handler(void *ctx);
 
+/* the period of the dynamic check the command thread runs: the tick the phydm values are copied on (rtw_phydm_tele.h) */
+#define RTW_DYNAMIC_CHECK_MS 2000
 extern void rtw_dynamic_check_timer_handlder(void *ctx);
 extern void rtw_iface_dynamic_check_timer_handlder(_adapter *adapter);
 

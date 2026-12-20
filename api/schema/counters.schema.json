@@ -31,6 +31,7 @@
         "scope": {"type": ["string", "null"], "description": "a word of vocabulary.scope"},
         "unit": {"type": ["string", "null"], "description": "a word of vocabulary.unit"},
         "domain": {"type": ["string", "null"], "description": "a word of vocabulary.domain"},
+        "signed": {"type": "boolean", "description": "stat-table rows only, present when true: the value is signed; ethtool carries it as its two's complement in the u64 (an RTW_STAT_SIGNED row)"},
         "doc": {"type": "string"}
       }
     }

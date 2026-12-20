@@ -323,6 +323,11 @@ class FakeTransport(Transport):
         v = self.w['files'].get(path)
         return v if v is None or not v.startswith('/sys/') else None
 
+    def boottime_ns(self):
+        # the world's clock, never the host's: an age test pins it (tests run on hosts with and
+        # without CLOCK_BOOTTIME and must answer the same on both); absent: the op falls back to /proc/uptime
+        return self.w.get('boottime_ns')
+
     def realpath(self, path):
         self._file(path)
         self.model('files')

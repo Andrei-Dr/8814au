@@ -69,9 +69,14 @@ def _station(m, a):
             'flags': _flags(m, raw) if raw is not None else None}
 
 
+def station_dump(ctx, ifindex):
+    """The nl80211 GET_STATION dump of the interface, entries of this ifindex only: for a station interface
+    the one entry IS its AP, none means no link. The one call station.list and counters.telemetry share."""
+    msgs = ctx.transport.nl80211('NL80211_CMD_GET_STATION', {'NL80211_ATTR_IFINDEX': ifindex}, dump=True)
+    return [x for x in msgs if x['attrs'].get('NL80211_ATTR_IFINDEX', ifindex) == ifindex]
+
+
 @op('station.list')
 def station_list(ctx, ifname):
     i = ctx.live.iface(ifname)
-    msgs = ctx.transport.nl80211('NL80211_CMD_GET_STATION', {'NL80211_ATTR_IFINDEX': i['ifindex']}, dump=True)
-    return {'ifname': ifname, 'stations': [_station(ctx.manifest, x['attrs']) for x in msgs
-                                           if x['attrs'].get('NL80211_ATTR_IFINDEX', i['ifindex']) == i['ifindex']]}
+    return {'ifname': ifname, 'stations': [_station(ctx.manifest, x['attrs']) for x in station_dump(ctx, i['ifindex'])]}

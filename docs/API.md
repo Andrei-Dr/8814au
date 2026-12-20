@@ -46,6 +46,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `counters.read` | `Interface.counters.read` | read | none | yes | 1.0 | The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in. |
 | `station.list` | `Interface.station.list` | read | none | yes | 1.0 | The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it. |
 | `scan.results` | `Interface.scan.results` | read | none | yes | 1.0 | The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh. |
+| `counters.telemetry` | `Interface.counters.telemetry` | read | none | yes | 1.2 | The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read. |
 | `params.read` | `client().params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
 | `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
 | `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
@@ -136,7 +137,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.2+ac137aeaaa7c",
+    "rtw_api": "1.2+222fe1c38811",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -185,7 +186,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.2+ac137aeaaa7c"
+    "rtw_api": "1.2+222fe1c38811"
   },
   "ops": {
     "adapter.capabilities": {
@@ -201,6 +202,10 @@ Its `result`:
       "reason": null
     },
     "counters.read": {
+      "may_run": true,
+      "reason": null
+    },
+    "counters.telemetry": {
       "may_run": true,
       "reason": null
     },
@@ -466,6 +471,14 @@ Its `result`:
     },
     {
       "available": true,
+      "name": "counters.telemetry",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read."
+    },
+    {
+      "available": true,
       "name": "params.read",
       "privilege": "none",
       "reason": null,
@@ -574,7 +587,7 @@ Its `result`:
   "major": 1,
   "minor": 2,
   "package": "1.1.0",
-  "rtw_api": "1.2+ac137aeaaa7c"
+  "rtw_api": "1.2+222fe1c38811"
 }
 ```
 
@@ -956,7 +969,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+ac137aeaaa7c",
+    "rtw_api": "1.2+222fe1c38811",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1132,6 +1145,213 @@ Its `result`:
   ],
   "ifname": "wlan0",
   "max_age_ms": 30000
+}
+```
+
+### counters.telemetry
+
+The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read.
+
+The driver's periodic analysis tick (phydm) computes these every tick (the tick's own period, the phydm_period_ms row) from the baseband's own reports; it copies them into a per-device record the reader reads without waiting, so a read never makes the chip do anything: it is the ethtool -S telemetry rows (the rows the manifest names fa_*, cca_*, crc_*, nhm_*, clm_*, cfo_*, phydm_*, edcca_on), gathered and made readable. raw is those rows only, named and scaled as the table documents them (a row the manifest marks signed comes back signed, not as ethtool's u64); derived is what the SDK computes from raw with no other input: per-second rates (fa and cca counts over the tick's period: the span between two reads only when previous names the immediately preceding tick, else the nominal period, which the answer flags when the reads are further apart), CRC pass/fail shares per PHY type, busy and noise percentages, the histogram bins on a percent scale, and the offset phydm itself averaged, in signed kHz, with the crystal cap it produced. age says how long ago the tick that filled these values ran (the tick stamps CLOCK_BOOTTIME, /proc/uptime counts in the same clock): a stopped tick keeps its last values, and age.stale says when that is what you are reading. The rows are per-tick gauges: two reads see different values even with no traffic change, and a gauge that went down between reads is not a counter wrap (since says what the difference means). cfo is tracked only while a station interface is associated: unavailable says when it means nothing. in_force names the state the values were computed in (interface type, link, association, channel, the baseband's energy-detect flag, what the module parameters asked for) so a reader can tell a telemetry value from a measurement of the live channel.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.2 |
+| Conformance case | `counters_telemetry` |
+| Python | `Interface(ifname).counters.telemetry(*, previous=None, timeout_ms=None)` |
+| Python, client | `client().counters.telemetry(ifname, *, previous=None, timeout_ms=None)` |
+| Tool | `rtl8814au_counters_telemetry`; options: timeout_ms |
+| Transport | ethtool `{"requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
+| Transport | rtnetlink |
+| Transport | sysfs `{"paths": ["/sys/module/MODULE/srcversion", "/sys/module/MODULE/parameters/rtw_adaptivity_en", "/sys/module/MODULE/parameters/rtw_phydm_hold", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_STATION"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_STATION"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | procfs `{"paths": ["/proc/sys/kernel/random/boot_id", "/proc/uptime"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `previous` | no | `{"additionalProperties": false, "properties": {"epoch": {"$ref": "#/components/schemas/Epoch"}, "raw": {"additionalProperties": {"type": "integer"}, "type": "object"}, "tick": {"type": ["integer", "null"]}, "tick_ns": {"type": ["integer", "null"]}}, "required": ["tick", "tick_ns", "raw", "epoch"], "type": "object"}` | - |
+
+Result `telemetry`: [Telemetry](#telemetry)
+
+Example: one tick's telemetry of an interface
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files, link_state (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `counters.telemetry`, args `{"ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au counters.telemetry --args '{"ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "age": {
+    "ms": 2000,
+    "stale": false
+  },
+  "derived": {
+    "cca_per_s": {
+      "cck": 100.0,
+      "ofdm": 50.0
+    },
+    "cfo": {
+      "adjusted": true,
+      "crystal_cap": 126,
+      "khz": -3000
+    },
+    "clm": {
+      "busy_ms": 10.0,
+      "busy_pct": 23,
+      "period_ms": 40.0
+    },
+    "crc": {
+      "all": {
+        "err_pct": 8.22,
+        "total_ppdus": 2250
+      },
+      "cck": {
+        "err_pct": 10.0,
+        "total_ppdus": 1000
+      },
+      "ht": {
+        "err_pct": 10.0,
+        "total_ppdus": 100
+      },
+      "ofdm": {
+        "err_pct": 5.0,
+        "total_ppdus": 1000
+      },
+      "vht": {
+        "err_pct": 20.0,
+        "total_ppdus": 100
+      }
+    },
+    "edcca_on": true,
+    "fa_per_s": {
+      "cck": 400.0,
+      "ofdm": 200.0
+    },
+    "nhm": {
+      "bins_pct": [
+        4.71,
+        4.31,
+        3.92,
+        3.53,
+        3.14,
+        2.75,
+        2.35,
+        1.96,
+        1.57,
+        1.18,
+        0.78,
+        0.39
+      ],
+      "igi": 94,
+      "noise_pct": 7,
+      "period_ms": 2.0
+    }
+  },
+  "epoch": {
+    "boot_id": "00000000-0000-4000-8000-000000000000",
+    "ifindex": 319,
+    "rtw_api": "1.2+222fe1c38811",
+    "srcversion": "0123456789ABCDEF0123456",
+    "usb_devnum": 3
+  },
+  "in_force": {
+    "adaptivity_en_requested": null,
+    "associated": null,
+    "freq_mhz": 2437,
+    "iftype": "monitor",
+    "phydm_hold_requested": null,
+    "up": true,
+    "width": "20_noht"
+  },
+  "labeled": true,
+  "period_ms": {
+    "nominal": 2000,
+    "observed": null,
+    "used": 2000
+  },
+  "raw": {
+    "cca_cck": 200,
+    "cca_ofdm": 100,
+    "cfo_adjusted": 1,
+    "cfo_crystal_cap": 126,
+    "cfo_khz": -3000,
+    "clm_period": 10000,
+    "clm_ratio": 23,
+    "clm_result": 2500,
+    "clm_stamp": 44,
+    "crc_err_all": 185,
+    "crc_err_cck": 100,
+    "crc_err_ht": 10,
+    "crc_err_ofdm": 50,
+    "crc_err_vht": 20,
+    "crc_ok_all": 2065,
+    "crc_ok_cck": 900,
+    "crc_ok_ht": 90,
+    "crc_ok_ofdm": 950,
+    "crc_ok_vht": 80,
+    "edcca_on": 1,
+    "fa_cck": 800,
+    "fa_ofdm": 400,
+    "nhm_bin_00": 12,
+    "nhm_bin_01": 11,
+    "nhm_bin_02": 10,
+    "nhm_bin_03": 9,
+    "nhm_bin_04": 8,
+    "nhm_bin_05": 7,
+    "nhm_bin_06": 6,
+    "nhm_bin_07": 5,
+    "nhm_bin_08": 4,
+    "nhm_bin_09": 3,
+    "nhm_bin_10": 2,
+    "nhm_bin_11": 1,
+    "nhm_divider": 2,
+    "nhm_igi": 94,
+    "nhm_incl_cca": 1,
+    "nhm_incl_txon": 0,
+    "nhm_period": 500,
+    "nhm_ratio": 7,
+    "nhm_stamp": 33,
+    "nhm_sum": 118,
+    "nhm_th_00": 90,
+    "nhm_th_01": 87,
+    "nhm_th_02": 84,
+    "nhm_th_03": 81,
+    "nhm_th_04": 78,
+    "nhm_th_05": 75,
+    "nhm_th_06": 72,
+    "nhm_th_07": 69,
+    "nhm_th_08": 66,
+    "nhm_th_09": 63,
+    "nhm_th_10": 60,
+    "phydm_fa_fresh": 1,
+    "phydm_inits": 0,
+    "phydm_period_ms": 2000,
+    "phydm_tick": 41,
+    "phydm_tick_ns": 82000000000,
+    "phydm_ticked": 1
+  },
+  "read_from": "wlan0",
+  "since": null,
+  "tick": 41,
+  "tick_ns": 82000000000,
+  "unavailable": {
+    "cfo": "the carrier frequency offset is tracked only while a station interface is associated; wlan0 is a monitor interface"
+  },
+  "unsupported": []
 }
 ```
 
@@ -4876,7 +5096,7 @@ Refused, nothing sent; the error envelope (abridged):
             ]
           },
           "value": {
-            "minimum": 0,
+            "description": "the row's number as the row documents it: a row the manifest marks signed is decoded from ethtool's u64 back to its sign, so it can be negative",
             "type": "integer"
           }
         },
@@ -4889,45 +5109,7 @@ Refused, nothing sent; the error envelope (abridged):
       "type": "array"
     },
     "epoch": {
-      "additionalProperties": false,
-      "description": "what the counters count from: a changed epoch means they restarted",
-      "properties": {
-        "boot_id": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "ifindex": {
-          "type": "integer"
-        },
-        "rtw_api": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "srcversion": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "usb_devnum": {
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "boot_id",
-        "ifindex",
-        "srcversion",
-        "rtw_api",
-        "usb_devnum"
-      ],
-      "type": "object"
+      "$ref": "#/components/schemas/Epoch"
     },
     "labeled": {
       "type": "boolean"
@@ -4943,6 +5125,39 @@ Refused, nothing sent; the error envelope (abridged):
     "epoch"
   ],
   "type": "object"
+}
+```
+
+### CrcShare
+
+```json
+{
+  "additionalProperties": false,
+  "description": "a PHY type's CRC32 verdicts of the last tick period; null when its rows are missing",
+  "properties": {
+    "err_pct": {
+      "description": "the failing share of the verdicts, null when there were none",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "total_ppdus": {
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "total_ppdus",
+    "err_pct"
+  ],
+  "type": [
+    "object",
+    "null"
+  ]
 }
 ```
 
@@ -5155,6 +5370,52 @@ Refused, nothing sent; the error envelope (abridged):
     }
   ],
   "description": "what every call returns (call(), the CLI, a tool call): ok with the result, or an error; nothing else"
+}
+```
+
+### Epoch
+
+```json
+{
+  "additionalProperties": false,
+  "description": "what the counters count from: a changed epoch means they restarted",
+  "properties": {
+    "boot_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ifindex": {
+      "type": "integer"
+    },
+    "rtw_api": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "srcversion": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "usb_devnum": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "boot_id",
+    "ifindex",
+    "srcversion",
+    "rtw_api",
+    "usb_devnum"
+  ],
+  "type": "object"
 }
 ```
 
@@ -7814,6 +8075,481 @@ Refused, nothing sent; the error envelope (abridged):
   "required": [
     "ifname",
     "stations"
+  ],
+  "type": "object"
+}
+```
+
+### Telemetry
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "age": {
+      "additionalProperties": false,
+      "description": "how long ago the tick that filled these values ran: the stamp is CLOCK_BOOTTIME and /proc/uptime counts in the same clock; null when the stamp or the clock is unavailable",
+      "properties": {
+        "ms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stale": {
+          "description": "more than three nominal periods ago: the tick stopped and these are the values it left behind; null when this module reports no nominal period",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ms",
+        "stale"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "derived": {
+      "additionalProperties": false,
+      "description": "what the SDK computes from raw and period_ms with no other input; each part null when its rows are missing (an older module) rather than guessed",
+      "properties": {
+        "cca_per_s": {
+          "additionalProperties": false,
+          "description": "carrier-detection counts of the last tick period per second",
+          "properties": {
+            "cck": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "ofdm": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cck",
+            "ofdm"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "cfo": {
+          "additionalProperties": false,
+          "description": "the offset phydm itself averaged over its reports, in signed kHz (the sign names the side of the carrier), with the crystal cap that average produced and whether it took hold",
+          "properties": {
+            "adjusted": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "crystal_cap": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "khz": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "khz",
+            "crystal_cap",
+            "adjusted"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "clm": {
+          "additionalProperties": false,
+          "description": "channel load: the percentage of the report's period the channel was busy, and the same time two other ways",
+          "properties": {
+            "busy_ms": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "busy_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "period_ms": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "busy_pct",
+            "busy_ms",
+            "period_ms"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "crc": {
+          "additionalProperties": false,
+          "description": "per PHY type (all: every PHY type together), the CRC32 verdicts of the last tick period",
+          "properties": {
+            "all": {
+              "$ref": "#/components/schemas/CrcShare"
+            },
+            "cck": {
+              "$ref": "#/components/schemas/CrcShare"
+            },
+            "ht": {
+              "$ref": "#/components/schemas/CrcShare"
+            },
+            "ofdm": {
+              "$ref": "#/components/schemas/CrcShare"
+            },
+            "vht": {
+              "$ref": "#/components/schemas/CrcShare"
+            }
+          },
+          "required": [
+            "cck",
+            "ofdm",
+            "ht",
+            "vht",
+            "all"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "edcca_on": {
+          "description": "the baseband's own energy-detect threshold flag as a verdict",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "fa_per_s": {
+          "additionalProperties": false,
+          "description": "false-alarm counts of the last tick period per second",
+          "properties": {
+            "cck": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "ofdm": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "cck",
+            "ofdm"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "nhm": {
+          "additionalProperties": false,
+          "description": "the noise histogram: the share above the floor, each bin on a percent scale (255 is 100 %), the period, and the receive gain it was measured at",
+          "properties": {
+            "bins_pct": {
+              "items": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "igi": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "noise_pct": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "period_ms": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "noise_pct",
+            "bins_pct",
+            "period_ms",
+            "igi"
+          ],
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "fa_per_s",
+        "cca_per_s",
+        "crc",
+        "clm",
+        "nhm",
+        "cfo",
+        "edcca_on"
+      ],
+      "type": "object"
+    },
+    "epoch": {
+      "$ref": "#/components/schemas/Epoch"
+    },
+    "in_force": {
+      "additionalProperties": false,
+      "description": "the state these values were computed in",
+      "properties": {
+        "adaptivity_en_requested": {
+          "description": "the rtw_adaptivity_en module parameter as /sys shows it: what adaptivity was asked for (2 lets the driver decide), one value for every adapter, not the mode resolved to; null when unreadable",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "associated": {
+          "description": "whether the interface carries a link, as the kernel's station dump answers it (NL80211_CMD_GET_STATION: for a station interface the one entry IS its AP); null when the interface is no station or the dump did not answer. The netdev carrier this driver puts up at open says nothing here: it is on before and without any association, and operstate follows it",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "freq_mhz": {
+          "description": "the channel in force when cfg80211 reports one",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "iftype": {
+          "type": "string"
+        },
+        "phydm_hold_requested": {
+          "description": "the rtw_phydm_hold module parameter as /sys shows it, one value for every adapter; null when unreadable",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "up": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "width": {
+          "description": "as iface.info names it; null with no channel in force",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-live": "the channel width iface.info reports"
+        }
+      },
+      "required": [
+        "iftype",
+        "up",
+        "associated",
+        "freq_mhz",
+        "width",
+        "adaptivity_en_requested",
+        "phydm_hold_requested"
+      ],
+      "type": "object"
+    },
+    "labeled": {
+      "description": "false when the module's table is not this SDK's manifest: every manifest-named row is then in unsupported, raw is empty, with a warning",
+      "type": "boolean"
+    },
+    "period_ms": {
+      "additionalProperties": false,
+      "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick and nothing broke the tick's run between them, the measured span between the two ticks instead",
+      "properties": {
+        "nominal": {
+          "description": "the period the module says the tick runs on (a module with the row carries it from the record's setup, before the first tick and across every phydm re-init); null when it reports none, and a 0 read is none",
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "observed": {
+          "description": "ms between the two ticks when the reads name consecutive ticks AND nothing else moves: no phydm re-init between them (since.reset) and the span within half a period of the nominal one (a tick that paused leaves a span its counts do not cover); else null: the rates then divide by the nominal period and the envelope warning says which of these it was",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "used": {
+          "minimum": 1,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "nominal",
+        "observed",
+        "used"
+      ],
+      "type": "object"
+    },
+    "raw": {
+      "additionalProperties": {
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them); with phydm_fa_fresh 0 the fa_*, cca_* and crc_* rows and the edcca_on flag answer null too: the tick ran, but the false-alarm statistics it gates - and the dbg-port read behind the EDCCA flag, which runs only inside them - did not refresh them",
+      "type": "object"
+    },
+    "read_from": {
+      "description": "the interface the counters were read from: the adapter's own when the given interface is a virtual one",
+      "type": "string"
+    },
+    "since": {
+      "additionalProperties": false,
+      "description": "what changed between previous and this read; null when previous was not given",
+      "properties": {
+        "comparable": {
+          "type": "boolean"
+        },
+        "lowered": {
+          "description": "raw rows whose value went down between the reads; the per-tick gauges are replaced, not summed, so a drop names a new period, not a wrap",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "ms_delta": {
+          "description": "ms between the two ticks' stamps (CLOCK_BOOTTIME)",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reason": {
+          "description": "why not comparable (an epoch change: the module reloaded or the interface was recreated)",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reset": {
+          "description": "phydm was re-initialized between the reads: phydm_inits went up (every ifup, IPS leave and resume does), or the tick went backwards, which only a module without the inits row can show",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "tick_delta": {
+          "description": "ticks between the two reads; negative means the record restarted",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "ticks_between": {
+          "description": "ticks seen by neither read (tick_delta - 1)",
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "comparable"
+      ],
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "tick": {
+      "description": "the tick these values were copied on (phydm_tick); null when the module answers no phydm_tick",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "tick_ns": {
+      "description": "that tick's stamp, ns on CLOCK_BOOTTIME (phydm_tick_ns); null when the module answers no stamp",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "unavailable": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), counts (fa_counter_disabled: the false-alarm ability is masked in the module, so the tick copied the record without refreshing the fa_*, cca_* and crc_* counts and the edcca_on flag, whose dbg-port read runs only inside the masked function: phydm_fa_fresh 0 says so and those rows answer null while the rest stays current), rates (the record answers no period to divide a tick's counts by)",
+      "type": "object"
+    },
+    "unsupported": {
+      "description": "telemetry rows this SDK's manifest names that this module did not answer (a module older than the rows, or built without them); the derived parts that need them are null",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "read_from",
+    "labeled",
+    "tick",
+    "tick_ns",
+    "age",
+    "period_ms",
+    "raw",
+    "derived",
+    "unsupported",
+    "unavailable",
+    "since",
+    "in_force",
+    "epoch"
   ],
   "type": "object"
 }

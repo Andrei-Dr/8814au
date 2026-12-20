@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The 2 s tick copies what phydm computed into a per-device record
+# (include/rtw_phydm_tele.h) that ethtool -S shows and the SDK reads. The
+# place of the copy and the way it reads matter: after phydm's tick and
+# behind the holds, so the copy is the state phydm decided with; from
+# phydm's own records only, no register and no division, so it costs a
+# tick nothing and a 32-bit build no helper call; it publishes nothing
+# when the phydm watchdog is off, and when only the false-alarm ability is
+# masked it freezes exactly what that mask gates - the counts and the
+# dbg-port EDCCA flag, whose read runs only inside the gated function,
+# while NHM, CLM and CFO are other functions' work - flagging the frozen
+# set fa_fresh, so a stamp always names a tick that computed what it
+# copied. The period belongs to setup and the tick, never to the re-init reset, so a
+# reader never sees 0; reset keeps tick and stamp, counts itself in inits
+# and clears ticked. The CFO comes from
+# CFO_ave_pre: what phydm averaged, because phydm zeroes the raw per-path
+# tails the same tick it writes the average (phydm_cfotracking.c), so the
+# tails a copy took would read as the reset value. The copy body keeps to
+# the five records it reads and its own record: nothing else may appear in
+# a statement of it. tools/phydm-tele-test holds the copy's fields, the
+# reader's seq section and the torn reads.
+
+rule the tick copies phydm's state after phydm's tick, behind the holds
+in hal/hal_dm.c rtw_phydm_watchdog
+order rtw_phydm_hold_sync\(adapter\); => phydm_watchdog_lps\(&pHalData->odmpriv\); => rtw_phydm_tele_fill\(&pHalData->phydm_tele, &pHalData->odmpriv\);
+order rtw_phydm_hold_sync\(adapter\); => phydm_watchdog\(&pHalData->odmpriv\); => rtw_phydm_tele_fill\(&pHalData->phydm_tele, &pHalData->odmpriv\);
+
+rule the record is ready for readers from the allocation on
+in hal/hal_intf.c rtw_hal_data_init
+need rtw_phydm_tele_setup\(&GET_HAL_DATA\(padapter\)->phydm_tele\);
+
+rule the record starts fresh where phydm starts fresh
+in hal/hal_dm.c rtw_phydm_init
+need rtw_phydm_tele_reset\(&hal_data->phydm_tele\);
+
+rule the record gets its period where it is set up, once
+in hal/hal_dm.c rtw_phydm_tele_setup
+need t->period_ms = RTW_DYNAMIC_CHECK_MS;
+
+rule a phydm re-init keeps the tick, the stamp and the period, counts itself and clears ticked and the fresh flag
+in hal/hal_dm.c rtw_phydm_tele_reset
+need t->inits = t->inits \+ 1;
+need t->ticked = 0;
+need t->fa_fresh = 0;
+never t->tick = |t->tick_ns = |t->period_ms = 
+
+rule the fill freezes only the counts the false-alarm ability gates, flags them, and runs the tick otherwise
+in hal/hal_dm.c rtw_phydm_tele_fill
+need if \(phydm->disable_phydm_watchdog\)
+need fa_fresh = \(phydm->support_ability & ODM_BB_FA_CNT\) \? 1 : 0;
+need t->fa_fresh = fa_fresh;
+order if \(phydm->disable_phydm_watchdog\) => fa_fresh = \(phydm->support_ability & ODM_BB_FA_CNT\) \? 1 : 0;
+order fa_fresh = \(phydm->support_ability & ODM_BB_FA_CNT\) \? 1 : 0; => t->fa_fresh = fa_fresh;
+order if \(fa_fresh\) \{ => t->fa_cck = f->cnt_cck_fail;
+order if \(fa_fresh\) \{ => t->edcca = f->edcca_flag;
+
+rule the tick's copy reads only phydm's records, no register and no division
+in hal/hal_dm.c rtw_phydm_tele_fill
+never odm_get_bb_reg|odm_set_bb_reg|odm_get_mac_reg|odm_set_mac_reg|odm_read_|odm_write_|rtw_read[0-9]+\(|rtw_write[0-9]+\(
+never [%/]
+never CFO_tail|CFO_cnt|packet_count
+only (^|[^A-Za-z0-9_])[a-z_]+-> => (^|[^A-Za-z0-9_])(t|f|cfo|ccx|phydm)->
+only [A-Za-z0-9_]+\( => (write_seqlock|write_sequnlock|memset|BUILD_BUG_ON|rtw_phydm_tele_boottime_ns)\(|^void rtw_phydm_tele
+need t->ticked = 1;
+
+rule the clock the copy stamps is the boot clock, read the way the tree reads it
+in hal/hal_dm.c rtw_phydm_tele_boottime_ns
+never [%/]
+only [A-Za-z0-9_]+\( => (ktime_to_ns|ktime_get_boottime|get_monotonic_boottime|do_gettimeofday)\(|^static u64 rtw_phydm_tele
+
+rule the reader of the record touches nothing but the record
+in hal/hal_dm.c rtw_phydm_tele_copy
+never odm_get_bb_reg|odm_set_bb_reg|odm_get_mac_reg|odm_set_mac_reg|odm_read_|odm_write_|rtw_read[0-9]+\(|rtw_write[0-9]+\(|phydm_watchdog|rtw_phydm_tele_fill
+never [%/]
+only (^|[^A-Za-z0-9_])[a-z_]+-> => (^|[^A-Za-z0-9_])(t|out)->
+only [A-Za-z0-9_]+\( => (read_seqbegin|read_seqretry)\(|^void rtw_phydm_tele
+
+rule ethtool hands the reader one fresh reading of this device's record
+in os_dep/linux/os_intfs.c rtw_ethtool_get_stats
+need rtw_phydm_get_tele\(self, &tele\);

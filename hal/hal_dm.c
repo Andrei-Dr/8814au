@@ -17,6 +17,7 @@
 #include <hal_data.h>
 #include <rtw_dig_bcn.h>
 #include <rtw_edcca_mode.h>
+#include <rtw_phydm_tele.h>
 
 /* A mapping from HalData to ODM. */
 enum odm_board_type boardType(u8 InterfaceSel)
@@ -1301,6 +1302,235 @@ void rtw_phydm_get_dig_stat(_adapter *adapter, struct rtw_dig_stat *st)
 	st->bcn_loss_cnt = phydm->dm_dig_table.bcn_loss_cnt;
 }
 
+void rtw_phydm_tele_setup(struct rtw_phydm_tele *t)
+{
+	seqlock_init(&t->seq);
+	t->period_ms = RTW_DYNAMIC_CHECK_MS; /* the constant the tick is rearmed with: written once, never re-zeroed */
+}
+
+/* the values of a fresh phydm, in one write section; tick and tick_ns keep their values (rtw_phydm_tele.h) */
+void rtw_phydm_tele_reset(struct rtw_phydm_tele *t)
+{
+	write_seqlock(&t->seq);
+	t->inits = t->inits + 1;
+	t->ticked = 0;
+	t->fa_fresh = 0;
+	t->fa_cck = 0;
+	t->fa_ofdm = 0;
+	t->cca_cck = 0;
+	t->cca_ofdm = 0;
+	t->crc_ok_cck = 0;
+	t->crc_err_cck = 0;
+	t->crc_ok_ofdm = 0;
+	t->crc_err_ofdm = 0;
+	t->crc_ok_ht = 0;
+	t->crc_err_ht = 0;
+	t->crc_ok_vht = 0;
+	t->crc_err_vht = 0;
+	t->crc_ok_all = 0;
+	t->crc_err_all = 0;
+	t->edcca = 0;
+	t->clm_ratio = 0;
+	t->clm_result = 0;
+	t->clm_period = 0;
+	t->clm_stamp = 0;
+	t->cfo_khz = 0;
+	t->cfo_crystal_cap = 0;
+	t->cfo_adjusted = 0;
+	memset(t->nhm_bin, 0, sizeof(t->nhm_bin));
+	memset(t->nhm_th, 0, sizeof(t->nhm_th));
+	t->nhm_period = 0;
+	t->nhm_igi = 0;
+	t->nhm_ratio = 0;
+	t->nhm_sum = 0;
+	t->nhm_stamp = 0;
+	t->nhm_incl_cca = 0;
+	t->nhm_incl_txon = 0;
+	t->nhm_divider = 0;
+	write_sequnlock(&t->seq);
+}
+
+/*
+ * Now, in ns of CLOCK_BOOTTIME, the clock tick_ns is stamped with: the
+ * same version walk the tree's other boottime caller uses
+ * (rtw_get_systime_us, os_dep/linux/ioctl_cfg80211.c).
+ */
+static u64 rtw_phydm_tele_boottime_ns(void)
+{
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 0))
+	return ktime_to_ns(ktime_get_boottime());
+#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39))
+	struct timespec ts;
+
+	get_monotonic_boottime(&ts);
+	return (u64)ts.tv_sec * 1000000000ULL + ts.tv_nsec;
+#else
+	struct timeval tv;
+
+	do_gettimeofday(&tv);
+	return (u64)tv.tv_sec * 1000000000ULL + tv.tv_usec * 1000;
+#endif
+}
+
+/*
+ * The tick's last act: copy what phydm computed on this tick (rtw_phydm_tele.h
+ * says what the fields are and how a reader uses them). Field by field, not
+ * the whole dm_struct: only what a reader is shown, and only from memory.
+ */
+void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
+{
+	struct phydm_fa_struct *f = &phydm->false_alm_cnt;
+	struct phydm_cfo_track_struct *cfo = &phydm->dm_cfo_track;
+	struct ccx_info *ccx = &phydm->dm_ccx_info;
+	u8 fa_fresh;
+	int i;
+
+	BUILD_BUG_ON(RTW_TELE_NHM_BINS != NHM_RPT_NUM);
+	BUILD_BUG_ON(RTW_TELE_NHM_THS != NHM_TH_NUM);
+
+	/*
+	 * Nothing was computed this tick: the phydm watchdog was disabled.
+	 * Publishing would republish last period's numbers under a stamp
+	 * this tick never earned.
+	 */
+	if (phydm->disable_phydm_watchdog)
+		return; /* phydm skipped this tick: the record keeps its age */
+
+	/*
+	 * The false-alarm statistics - the one phydm function that refreshes
+	 * the FA/CCA/CRC counts and the only caller of the dbg-port read of
+	 * the EDCCA flag - return without touching them when ODM_BB_FA_CNT
+	 * is off in the ability mask (phydm_dig.c): the dbg-port read behind
+	 * the flag runs nowhere else, so it is frozen with them. NHM, CLM and
+	 * CFO are other functions' work, so the mask freezes exactly what it
+	 * gates, flagged by fa_fresh, not the whole tick.
+	 */
+	fa_fresh = (phydm->support_ability & ODM_BB_FA_CNT) ? 1 : 0;
+
+	write_seqlock(&t->seq);
+	t->tick_ns = rtw_phydm_tele_boottime_ns();
+	t->fa_fresh = fa_fresh;
+
+	if (fa_fresh) {
+		t->fa_cck = f->cnt_cck_fail;
+		t->fa_ofdm = f->cnt_ofdm_fail;
+		t->cca_cck = f->cnt_cck_cca;
+		t->cca_ofdm = f->cnt_ofdm_cca;
+		t->crc_ok_cck = f->cnt_cck_crc32_ok;
+		t->crc_err_cck = f->cnt_cck_crc32_error;
+		t->crc_ok_ofdm = f->cnt_ofdm_crc32_ok;
+		t->crc_err_ofdm = f->cnt_ofdm_crc32_error;
+		t->crc_ok_ht = f->cnt_ht_crc32_ok;
+		t->crc_err_ht = f->cnt_ht_crc32_error;
+		t->crc_ok_vht = f->cnt_vht_crc32_ok;
+		t->crc_err_vht = f->cnt_vht_crc32_error;
+		t->crc_ok_all = f->cnt_crc32_ok_all;
+		t->crc_err_all = f->cnt_crc32_error_all;
+		t->edcca = f->edcca_flag;
+	}
+
+#ifdef CLM_SUPPORT
+	t->clm_ratio = ccx->clm_ratio;
+	t->clm_result = ccx->clm_result;
+	t->clm_period = ccx->clm_period;
+	t->clm_stamp = ccx->clm_rpt_stamp;
+#else
+	t->clm_ratio = 0;
+	t->clm_result = 0;
+	t->clm_period = 0;
+	t->clm_stamp = 0;
+#endif
+
+	t->cfo_khz = cfo->CFO_ave_pre; /* signed kHz, the average phydm itself computed */
+	t->cfo_crystal_cap = cfo->crystal_cap;
+	t->cfo_adjusted = cfo->is_adjust ? 1 : 0;
+
+#ifdef NHM_SUPPORT
+	for (i = 0; i < RTW_TELE_NHM_BINS; i++)
+		t->nhm_bin[i] = ccx->nhm_result[i];
+	for (i = 0; i < RTW_TELE_NHM_THS; i++)
+		t->nhm_th[i] = ccx->nhm_th[i];
+	t->nhm_period = ccx->nhm_period;
+	t->nhm_igi = ccx->nhm_igi;
+	t->nhm_ratio = ccx->nhm_ratio;
+	t->nhm_sum = ccx->nhm_rpt_sum;
+	t->nhm_stamp = ccx->nhm_rpt_stamp;
+	t->nhm_incl_cca = ccx->nhm_include_cca;
+	t->nhm_incl_txon = ccx->nhm_include_txon;
+	t->nhm_divider = ccx->nhm_divider_opt;
+#else
+	memset(t->nhm_bin, 0, sizeof(t->nhm_bin));
+	memset(t->nhm_th, 0, sizeof(t->nhm_th));
+	t->nhm_period = 0;
+	t->nhm_igi = 0;
+	t->nhm_ratio = 0;
+	t->nhm_sum = 0;
+	t->nhm_stamp = 0;
+	t->nhm_incl_cca = 0;
+	t->nhm_incl_txon = 0;
+	t->nhm_divider = 0;
+#endif
+
+	t->ticked = 1; /* the values are a tick's numbers again: nothing but this fill clears it */
+	t->tick = t->tick + 1; /* last: the newest field a straddle-free reader sees */
+	write_sequnlock(&t->seq);
+}
+
+void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_read *out)
+{
+	unsigned int seq;
+	int i;
+
+	do {
+		seq = read_seqbegin(&t->seq);
+		out->tick = t->tick;
+		out->tick_ns = t->tick_ns;
+		out->inits = t->inits;
+		out->ticked = t->ticked;
+		out->fa_fresh = t->fa_fresh;
+		out->period_ms = t->period_ms;
+		out->fa_cck = t->fa_cck;
+		out->fa_ofdm = t->fa_ofdm;
+		out->cca_cck = t->cca_cck;
+		out->cca_ofdm = t->cca_ofdm;
+		out->crc_ok_cck = t->crc_ok_cck;
+		out->crc_err_cck = t->crc_err_cck;
+		out->crc_ok_ofdm = t->crc_ok_ofdm;
+		out->crc_err_ofdm = t->crc_err_ofdm;
+		out->crc_ok_ht = t->crc_ok_ht;
+		out->crc_err_ht = t->crc_err_ht;
+		out->crc_ok_vht = t->crc_ok_vht;
+		out->crc_err_vht = t->crc_err_vht;
+		out->crc_ok_all = t->crc_ok_all;
+		out->crc_err_all = t->crc_err_all;
+		out->edcca = t->edcca;
+		out->clm_ratio = t->clm_ratio;
+		out->clm_result = t->clm_result;
+		out->clm_period = t->clm_period;
+		out->clm_stamp = t->clm_stamp;
+		out->cfo_khz = t->cfo_khz;
+		out->cfo_crystal_cap = t->cfo_crystal_cap;
+		out->cfo_adjusted = t->cfo_adjusted;
+		for (i = 0; i < RTW_TELE_NHM_BINS; i++)
+			out->nhm_bin[i] = t->nhm_bin[i];
+		for (i = 0; i < RTW_TELE_NHM_THS; i++)
+			out->nhm_th[i] = t->nhm_th[i];
+		out->nhm_period = t->nhm_period;
+		out->nhm_igi = t->nhm_igi;
+		out->nhm_ratio = t->nhm_ratio;
+		out->nhm_sum = t->nhm_sum;
+		out->nhm_stamp = t->nhm_stamp;
+		out->nhm_incl_cca = t->nhm_incl_cca;
+		out->nhm_incl_txon = t->nhm_incl_txon;
+		out->nhm_divider = t->nhm_divider;
+	} while (read_seqretry(&t->seq, seq));
+}
+
+void rtw_phydm_get_tele(_adapter *adapter, struct rtw_phydm_tele_read *out)
+{
+	rtw_phydm_tele_copy(&GET_HAL_DATA(adapter)->phydm_tele, out);
+}
+
 u32 rtw_phydm_get_phy_cnt(_adapter *adapter, enum phy_cnt cnt)
 {
 	struct dm_struct *phydm = adapter_to_phydm(adapter);
@@ -1960,6 +2190,8 @@ void rtw_phydm_init(_adapter *adapter)
 	rtw_phydm_config_trx_path(adapter);
 	init_phydm_info(adapter);
 	odm_dm_init(phydm);
+	/* the values start at phydm's zeroes; tick, stamp and period carry over, inits counts up (rtw_phydm_tele.h) */
+	rtw_phydm_tele_reset(&hal_data->phydm_tele);
 	/* the init wrote its own values over the held ones */
 	rtw_phydm_hold_init(adapter);
 #ifdef CONFIG_CUSTOMER01_SMART_ANTENNA
@@ -2297,6 +2529,9 @@ void rtw_phydm_watchdog(_adapter *adapter, bool in_lps)
 		phydm_watchdog_lps(&pHalData->odmpriv);
 	else
 		phydm_watchdog(&pHalData->odmpriv);
+
+	/* the tick is over: one copy of what phydm computed, for readers (rtw_phydm_tele.h) */
+	rtw_phydm_tele_fill(&pHalData->phydm_tele, &pHalData->odmpriv);
 
 	#ifdef CONFIG_RTW_ACS
 	rtw_acs_update_current_info(adapter);

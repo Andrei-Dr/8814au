@@ -41,8 +41,8 @@
       "version": "acc5a5214e6fd219"
     },
     "references/index.md": {
-      "updated_at": "2026-12-14T03:08:47Z",
-      "version": "3dad06707fe951d5"
+      "updated_at": "2026-12-19T20:10:59Z",
+      "version": "38046b1f93a649dd"
     },
     "references/limits.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -64,17 +64,29 @@
       "updated_at": "2026-12-12T01:34:47Z",
       "version": "6f70399f71d22c23"
     },
-    "references/op-counters.md": {
-      "updated_at": "2026-12-18T19:00:33Z",
-      "version": "5b96fcd8a3eb1a66"
+    "references/op-counters.read.md": {
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "a3a81f98272b944d"
+    },
+    "references/op-counters.telemetry-examples.md": {
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "b57dfbc8e1fb6597"
+    },
+    "references/op-counters.telemetry.md": {
+      "updated_at": "2026-12-20T01:59:00Z",
+      "version": "79624c362c97614a"
+    },
+    "references/op-driver.doctor-examples.md": {
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "8e33a65d64d0d085"
     },
     "references/op-driver.doctor.md": {
-      "updated_at": "2026-12-18T19:00:33Z",
-      "version": "1c0bd35973e313ad"
+      "updated_at": "2026-12-19T20:10:59Z",
+      "version": "6fc355be0c7b9492"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-18T19:00:33Z",
-      "version": "e48b2685291536c4"
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "18f59315f57b28f3"
     },
     "references/op-events.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -125,8 +137,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-19T02:14:35Z",
-      "version": "1eb6a03484ee35a3"
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "bb05e9383a6107b5"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -148,9 +160,13 @@
       "updated_at": "2026-12-11T05:04:02Z",
       "version": "8d2212a82c0efac0"
     },
+    "references/op-ops.list-examples.md": {
+      "updated_at": "2026-12-19T20:10:59Z",
+      "version": "096c1751a34ea159"
+    },
     "references/op-ops.list.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "1bfce80528576e1b"
+      "updated_at": "2026-12-19T20:10:59Z",
+      "version": "f865062ad4eacb30"
     },
     "references/op-params.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -193,8 +209,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-14T03:08:47Z",
-      "version": "7c709466637cf1f4"
+      "updated_at": "2026-12-19T20:10:59Z",
+      "version": "060a6d29d9e9d13e"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -285,8 +301,12 @@
       "version": "a226848e372d8dd1"
     },
     "references/schema-Counters.md": {
-      "updated_at": "2026-12-11T02:52:26Z",
-      "version": "868943e67ce17326"
+      "updated_at": "2026-12-20T01:59:00Z",
+      "version": "e6a68b59d1bf3cdf"
+    },
+    "references/schema-CrcShare.md": {
+      "updated_at": "2026-12-19T20:10:59Z",
+      "version": "b55da2703bde0d1e"
     },
     "references/schema-CtrlDir.md": {
       "updated_at": "2026-12-12T01:28:05Z",
@@ -319,6 +339,10 @@
     "references/schema-Envelope.md": {
       "updated_at": "2026-12-11T02:52:26Z",
       "version": "13c85bad80cb300f"
+    },
+    "references/schema-Epoch.md": {
+      "updated_at": "2026-12-19T20:10:59Z",
+      "version": "288addcae7f65b7d"
     },
     "references/schema-ErrorEnvelope.md": {
       "updated_at": "2026-12-12T01:54:06Z",
@@ -556,6 +580,10 @@
       "updated_at": "2026-12-12T05:04:15Z",
       "version": "57e73eb8f95ebcdf"
     },
+    "references/schema-Telemetry.md": {
+      "updated_at": "2026-12-20T02:37:20Z",
+      "version": "79e43cd3123a202c"
+    },
     "references/schema-TxPower.md": {
       "updated_at": "2026-12-12T09:23:29Z",
       "version": "02010fe80d6e2b79"
@@ -570,5 +598,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "6bd3318c99f7a716"
+  "version": "e2bacda8fbea4ab2"
 }
