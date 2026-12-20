@@ -8,6 +8,7 @@ import errno
 from .discovery import module_name
 from .errors import Rtl8814auError
 from .op_iface import _width
+from .op_station import station_dump
 from .ops import op
 from .transport import TransportError
 
@@ -73,7 +74,9 @@ def counters_read(ctx, ifname, names=None, domain=None):
     for n, v in zip(have, values):
         if names is not None and n not in names:
             continue
-        entry = {'name': n, 'value': _tele_signed(facts, n, v)}
+        # the signed decode is this SDK's manifest speaking: an other-major module's row keeps the number
+        # ethtool carried until a manifest that knows it says otherwise (labeled False says so too)
+        entry = {'name': n, 'value': _tele_signed(facts, n, v) if labeled else v}
         c = facts.get(n) if labeled else None
         if c is not None:
             entry.update((k, c.get(k)) for k in LABELS)
@@ -100,13 +103,17 @@ TELE_NAMES = (
     'nhm_ratio', 'nhm_igi', 'nhm_period', 'nhm_sum', 'nhm_stamp', 'nhm_incl_cca', 'nhm_incl_txon', 'nhm_divider',
     tuple('nhm_bin_%02d' % n for n in range(12)), tuple('nhm_th_%02d' % n for n in range(11)),
     'clm_ratio', 'clm_result', 'clm_period', 'clm_stamp',
-    'phydm_tick', 'phydm_tick_ns', 'phydm_period_ms', 'phydm_inits', 'phydm_ticked',
+    'phydm_tick', 'phydm_tick_ns', 'phydm_period_ms', 'phydm_inits', 'phydm_ticked', 'phydm_fa_fresh',
     'cfo_khz', 'cfo_crystal_cap', 'cfo_adjusted')
 TELE_ORDER = tuple(n for g in TELE_NAMES for n in (g if isinstance(g, tuple) else (g,)))
 _TELE_CRC = ('cck', 'ofdm', 'ht', 'vht', 'all')
 # the rows that describe the record itself, not one tick's measurements: they keep their value when the
 # record holds a phydm re-init's zeroes (phydm_ticked 0) instead of a tick's numbers
-_TELE_META = ('phydm_tick', 'phydm_tick_ns', 'phydm_period_ms', 'phydm_inits', 'phydm_ticked')
+_TELE_META = ('phydm_tick', 'phydm_tick_ns', 'phydm_period_ms', 'phydm_inits', 'phydm_ticked',
+              'phydm_fa_fresh')
+# the rows the module's false-alarm ability gates: with phydm_fa_fresh 0 they hold their values from the
+# last tick that refreshed them, so the answer nulls them and says so while every other row stays fresh
+_TELE_FA = tuple(n for n in TELE_ORDER if n.startswith(('fa_', 'cca_', 'crc_')))
 
 
 def _tele_derived(raw, period_ms):
@@ -200,6 +207,12 @@ def counters_telemetry(ctx, ifname, previous=None):
         for n in TELE_ORDER:
             if n not in _TELE_META:
                 raw[n] = None
+    # the tick ran but the false-alarm ability is off, so the tick did not refresh the counts it gates
+    # (phydm_fa_fresh 0): those rows hold numbers from the last fresh tick and answer null; the rest is current
+    no_fa = not no_tick and raw.get('phydm_fa_fresh') == 0
+    if no_fa:
+        for n in _TELE_FA:
+            raw[n] = None
     # the record's age, on the clock the tick stamps: CLOCK_BOOTTIME itself where the platform reads it,
     # /proc/uptime (the same clock, 10 ms granularity) where it does not
     age = None
@@ -238,16 +251,26 @@ def counters_telemetry(ctx, ifname, previous=None):
                      'reset': td < 0 or (ri is not None and pi is not None and ri > pi),
                      'lowered': sorted(n for n in raw if isinstance(prev_raw.get(n), int) and isinstance(raw[n], int)
                                      and raw[n] < prev_raw[n])}
-            if td == 1 and md > 0:
-                # the two reads bracket exactly one tick: that span is the window the last tick's counts count for
+            if (td == 1 and md > 0 and not since['reset'] and nominal is not None
+                    and 0.5 * nominal <= md <= 1.5 * nominal):
+                # the two reads bracket exactly one tick, and one tick's span at most: that window is what the
+                # last tick's counts count for
                 period['observed'] = md
                 period['used'] = md
             elif td != 0 and nominal is not None:
-                # the gauges hold one tick's counts only: across a gap of ticks dividing them by the whole span
-                # would spread one tick over ticks nobody read
-                ctx.warnings.append('the previous read is %d ticks from this one: the per-second rates divide the '
-                                    'last tick\'s counts by the nominal period, not by the time between the reads'
-                                    % td)
+                # the gauges hold one tick's counts only: dividing them by anything but that tick's window - a
+                # gap of ticks, a re-init's idle span, a tick that stopped - spreads them over time they did not
+                # count; the nominal period is used and the answer says why
+                if td != 1:
+                    why = ('the previous read is %d ticks from this one' % td)
+                elif since['reset']:
+                    why = ('phydm was re-initialized between the two reads: the %d ms between the stamps cover '
+                           'the time phydm was not ticking, not only the window the last tick counted' % md)
+                else:
+                    why = ('the %d ms between the two stamps is not within half a period of the %d ms the tick '
+                           'runs on: the tick paused, and the span covers time its counts did not' % (md, nominal))
+                ctx.warnings.append('%s: the per-second rates divide the last tick\'s counts by the nominal '
+                                    'period, not by the time between the reads' % why)
     attrs = i['attrs']
     link = ctx.transport.link(i['ifname'])
     # association as nl80211 answers it: the station dump of the interface IS its link (the one entry is the AP
@@ -256,8 +279,7 @@ def counters_telemetry(ctx, ifname, previous=None):
     associated = None
     if i['iftype'] == 'station':
         try:
-            associated = bool(ctx.transport.nl80211('NL80211_CMD_GET_STATION',
-                                                    {'NL80211_ATTR_IFINDEX': i['ifindex']}, dump=True))
+            associated = bool(station_dump(ctx, i['ifindex']))
         except TransportError as e:
             if e.errno != errno.ENOENT:
                 raise
@@ -280,6 +302,11 @@ def counters_telemetry(ctx, ifname, previous=None):
         unavailable['values'] = ('no_tick_since_init: phydm was re-initialized since its last tick (phydm_inits '
                                  'counts them, phydm_ticked 0 says none has run since); its value rows are its '
                                  'zeroes until the next tick fills them, so they answer null')
+    if no_fa:
+        unavailable['counts'] = ('fa_counter_disabled: ODM_BB_FA_CNT is off in the module\'s ability mask, so the '
+                                 'tick copied the record without refreshing the fa_*, cca_* and crc_* counts '
+                                 '(phydm_fa_fresh 0 says so); the numbers they hold are from the last tick that '
+                                 'refreshed them, so they answer null while every other row stays current')
     if nominal is None and raw.get('fa_cck') is not None:
         unavailable['rates'] = ('the record answers no phydm_period_ms: the per-second rates would divide the '
                                 'tick\'s counts by an unknown period, so derived.fa_per_s and derived.cca_per_s '

@@ -65,28 +65,28 @@
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.read.md": {
-      "updated_at": "2026-12-20T01:59:51Z",
-      "version": "2aea2d4d061b4500"
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "a3a81f98272b944d"
     },
     "references/op-counters.telemetry-examples.md": {
-      "updated_at": "2026-12-20T01:59:51Z",
-      "version": "a5c716f9965b4310"
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "b57dfbc8e1fb6597"
     },
     "references/op-counters.telemetry.md": {
       "updated_at": "2026-12-20T01:59:00Z",
       "version": "79624c362c97614a"
     },
     "references/op-driver.doctor-examples.md": {
-      "updated_at": "2026-12-20T01:59:51Z",
-      "version": "adecb85bf2e8d962"
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "8e33a65d64d0d085"
     },
     "references/op-driver.doctor.md": {
       "updated_at": "2026-12-19T20:10:59Z",
       "version": "6fc355be0c7b9492"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-20T01:59:51Z",
-      "version": "22dd8893e0faf2e9"
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "18f59315f57b28f3"
     },
     "references/op-events.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -137,8 +137,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-20T01:59:51Z",
-      "version": "e8801250a488087a"
+      "updated_at": "2026-12-20T02:24:04Z",
+      "version": "bb05e9383a6107b5"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -581,8 +581,8 @@
       "version": "57e73eb8f95ebcdf"
     },
     "references/schema-Telemetry.md": {
-      "updated_at": "2026-12-20T01:59:00Z",
-      "version": "19d82e4bc1da4f84"
+      "updated_at": "2026-12-20T02:23:29Z",
+      "version": "26268e89ebc07cdd"
     },
     "references/schema-TxPower.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -598,5 +598,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "372352a4bc230475"
+  "version": "4c3b1ae01a3678c0"
 }

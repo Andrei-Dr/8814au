@@ -82,10 +82,10 @@ Parent skill: rtl8814au
     },
     "period_ms": {
       "additionalProperties": false,
-      "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick, the measured span between the two ticks instead",
+      "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick and nothing broke the tick's run between them, the measured span between the two ticks instead",
       "properties": {
         "nominal": {"description": "the period the module says the tick runs on (a module with the row carries it from the record's setup, before the first tick and across every phydm re-init); null when it reports none, and a 0 read is none", "minimum": 1, "type": ["integer", "null"]},
-        "observed": {"description": "ms between the two ticks when the reads name consecutive ticks, else null: the rates then divide by the nominal period and the envelope warns", "type": ["integer", "null"]},
+        "observed": {"description": "ms between the two ticks when the reads name consecutive ticks AND nothing else moves: no phydm re-init between them (since.reset) and the span within half a period of the nominal one (a tick that paused leaves a span its counts do not cover); else null: the rates then divide by the nominal period and the envelope warning says which of these it was", "type": ["integer", "null"]},
         "used": {"minimum": 1, "type": ["integer", "null"]}
       },
       "required": [
@@ -99,7 +99,7 @@ Parent skill: rtl8814au
       "additionalProperties": {
         "type": ["integer", "null"]
       },
-      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them)",
+      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them); with phydm_fa_fresh 0 the fa_*, cca_* and crc_* rows answer null too: the tick ran but the ability-masked false-alarm statistics did not refresh them",
       "type": "object"
     },
     "read_from": {
@@ -144,7 +144,7 @@ Parent skill: rtl8814au
       "additionalProperties": {
         "type": "string"
       },
-      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), rates (the record answers no period to divide a tick's counts by)",
+      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), counts (fa_counter_disabled: the false-alarm ability is masked in the module, so the tick copied the record without refreshing the fa_*, cca_* and crc_* counts: phydm_fa_fresh 0 says so and those rows answer null while the rest stays current), rates (the record answers no period to divide a tick's counts by)",
       "type": "object"
     },
     "unsupported": {

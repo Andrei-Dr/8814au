@@ -136,6 +136,15 @@ def case_both_ops_read_the_same_record(ctx):
                    'a record no tick has filled answers without saying so: %s' % r['unavailable'])
     else:
         diff = [n for n in r['raw'] if n in stats and r['raw'][n] != stats[n]]
+        if stats.get('phydm_fa_fresh') == 0:
+            # the tick ran but the ability mask froze the counts: telemetry nulls them while ethtool still
+            # carries their last fresh numbers, and says why
+            frozen = [n for n in diff if n.startswith(('fa_', 'cca_', 'crc_'))]
+            ctx.expect(all(r['raw'][n] is None for n in frozen),
+                       'frozen counts answered a number: %s' % frozen)
+            ctx.expect('fa_counter_disabled' in r['unavailable'].get('counts', ''),
+                       'counts frozen without a reason: %s' % r['unavailable'])
+            diff = [n for n in diff if n not in frozen]
         ctx.expect(not diff, 'counters.read and counters.telemetry disagree on one record: %s' % diff)
 
 

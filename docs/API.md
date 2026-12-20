@@ -137,7 +137,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.2+6b57a50f6f62",
+    "rtw_api": "1.2+222fe1c38811",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -186,7 +186,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.2+6b57a50f6f62"
+    "rtw_api": "1.2+222fe1c38811"
   },
   "ops": {
     "adapter.capabilities": {
@@ -587,7 +587,7 @@ Its `result`:
   "major": 1,
   "minor": 2,
   "package": "1.1.0",
-  "rtw_api": "1.2+6b57a50f6f62"
+  "rtw_api": "1.2+222fe1c38811"
 }
 ```
 
@@ -969,7 +969,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+6b57a50f6f62",
+    "rtw_api": "1.2+222fe1c38811",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1264,7 +1264,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+6b57a50f6f62",
+    "rtw_api": "1.2+222fe1c38811",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1337,6 +1337,7 @@ Its `result`:
     "nhm_th_08": 66,
     "nhm_th_09": 63,
     "nhm_th_10": 60,
+    "phydm_fa_fresh": 1,
     "phydm_inits": 0,
     "phydm_period_ms": 2000,
     "phydm_tick": 41,
@@ -8399,7 +8400,7 @@ Refused, nothing sent; the error envelope (abridged):
     },
     "period_ms": {
       "additionalProperties": false,
-      "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick, the measured span between the two ticks instead",
+      "description": "the window the per-second rates divide by: the tick's own period as the module reports it (phydm_period_ms); when previous names the immediately preceding tick and nothing broke the tick's run between them, the measured span between the two ticks instead",
       "properties": {
         "nominal": {
           "description": "the period the module says the tick runs on (a module with the row carries it from the record's setup, before the first tick and across every phydm re-init); null when it reports none, and a 0 read is none",
@@ -8410,7 +8411,7 @@ Refused, nothing sent; the error envelope (abridged):
           ]
         },
         "observed": {
-          "description": "ms between the two ticks when the reads name consecutive ticks, else null: the rates then divide by the nominal period and the envelope warns",
+          "description": "ms between the two ticks when the reads name consecutive ticks AND nothing else moves: no phydm re-init between them (since.reset) and the span within half a period of the nominal one (a tick that paused leaves a span its counts do not cover); else null: the rates then divide by the nominal period and the envelope warning says which of these it was",
           "type": [
             "integer",
             "null"
@@ -8438,7 +8439,7 @@ Refused, nothing sent; the error envelope (abridged):
           "null"
         ]
       },
-      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them)",
+      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them); with phydm_fa_fresh 0 the fa_*, cca_* and crc_* rows answer null too: the tick ran but the ability-masked false-alarm statistics did not refresh them",
       "type": "object"
     },
     "read_from": {
@@ -8524,7 +8525,7 @@ Refused, nothing sent; the error envelope (abridged):
       "additionalProperties": {
         "type": "string"
       },
-      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), rates (the record answers no period to divide a tick's counts by)",
+      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), counts (fa_counter_disabled: the false-alarm ability is masked in the module, so the tick copied the record without refreshing the fa_*, cca_* and crc_* counts: phydm_fa_fresh 0 says so and those rows answer null while the rest stays current), rates (the record answers no period to divide a tick's counts by)",
       "type": "object"
     },
     "unsupported": {

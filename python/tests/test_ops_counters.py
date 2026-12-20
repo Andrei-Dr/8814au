@@ -311,25 +311,93 @@ def test_counters_read_decodes_the_signed_row_exactly_like_telemetry_does():
     assert r['counters'][0]['value'] == t['raw']['cfo_khz']  # one decode, both ops: they cannot disagree
 
 
-def test_the_ethtool_decode_hands_over_the_full_unsigned_u64(monkeypatch):
-    # the transport's real decode path (pyroute2's ioctl statistics): it must deliver the row's u64 as the
-    # kernel wrote it - unsigned, wide - for the op-level decode above to be the only sign interpretation
+def test_the_real_pyroute2_decode_of_a_negative_row_reaches_both_ops_as_a_negative_number(monkeypatch):
+    # through pyroute2's own ctypes path, not a stub of it: the gstats buffer as the kernel fills it - the
+    # raw u64 of -3000 - decoded by pyroute2's own struct, and the number IT hands over is what both ops
+    # must answer as -3000
+    import struct as _struct
+
     import pyroute2.ethtool.ioctl as pio
+
     from rtl8814au import _ethtool
+    from rtl8814au.op_counters import TELE_ORDER
+
+    u64 = (1 << 64) - 3000
+    rows = list(TELE_ORDER)
+    raw = _struct.pack('<II', pio.ETHTOOL_GSTATS, len(rows)) + b''.join(
+        _struct.pack('<Q', u64 if n == 'cfo_khz' else 0) for n in rows)
+    g = pio.generate_EthtoolGStats(len(rows)).from_buffer_copy(raw)  # pyroute2's own c_uint64 array
+    at = rows.index('cfo_khz')
+    assert g.data[at] == u64  # unsigned, wide: no sign interpretation before the SDK's
 
     class Stub:
         def __init__(self, ifname):
-            pass
+            self.stat_names = rows
 
         def get_statistics(self):
-            return [('cfo_khz', str((1 << 64) - 3000)), ('rx_bytes', '12')]
+            return list(zip(rows, g.data))  # what pyroute2's own get_statistics returns
 
         def close(self):
             pass
 
     monkeypatch.setattr(pio, 'IoctlEthtool', Stub)
     names, values = _ethtool.stats('wlan0')
-    assert names == ['cfo_khz', 'rx_bytes'] and values == [(1 << 64) - 3000, 12]
+    assert names == rows and values[at] == u64  # the SDK's transport path reads the same number
+
+    w = tele_world()
+    set_row(w, 'cfo_khz', values[at])
+    r = valid(call('counters.read', {'ifname': 'wlan0', 'names': ['cfo_khz']}, w=w))
+    t = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
+    assert r['counters'][0]['value'] == -3000 == t['raw']['cfo_khz']  # one u64 in, the same -3000 out, twice
+
+
+def test_counters_read_decodes_nothing_of_a_module_it_cannot_label():
+    # another module's row named cfo_khz is not necessarily this manifest's signed khz row: the signed
+    # decode is that manifest speaking, and an unlabeled answer passes the kernel's number through
+    w = tele_world(rtw_api='2.0+1234567890ab')
+    r = valid(call('counters.read', {'ifname': 'wlan0', 'names': ['cfo_khz']}, w=w))
+    assert r['labeled'] is False
+    assert r['counters'][0] == {'name': 'cfo_khz', 'value': (1 << 64) - 3000}
+
+
+def test_telemetry_counts_the_ability_mask_froze_answer_null_and_say_so():
+    # ODM_BB_FA_CNT off freezes the false-alarm statistics inside phydm; the tick still runs (NHM, CLM and
+    # CFO are other functions' work) and flags the counts it did not refresh
+    from rtl8814au.op_counters import _TELE_FA
+    w = tele_world()
+    set_row(w, 'phydm_fa_fresh', 0)
+    r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
+    assert r['raw']['phydm_fa_fresh'] == 0 and r['unsupported'] == []  # the flag itself answers
+    assert all(r['raw'][n] is None for n in _TELE_FA)  # every frozen row, none of the others
+    assert r['raw']['cfo_khz'] == -3000 and r['raw']['nhm_ratio'] == 7 and r['raw']['phydm_tick'] == 41
+    assert r['unavailable']['counts'].startswith('fa_counter_disabled')
+    assert r['derived']['fa_per_s'] is None and r['derived']['cca_per_s'] is None
+    assert r['derived']['crc'] is None
+    assert r['derived']['clm'] is not None and r['derived']['cfo']['khz'] == -3000
+
+
+def test_telemetry_the_rate_window_is_not_measured_across_a_reinit_or_a_pause():
+    # tick N+1's counts cover at most one period even when the stamps are far apart: a re-init's idle span
+    # and a paused tick's gap are not the window the counts counted
+    w = tele_world()
+    r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
+    prev = {k: r[k] for k in ('tick', 'tick_ns', 'raw', 'epoch')}
+    set_row(w, 'phydm_tick', 42)
+    set_row(w, 'phydm_tick_ns', 82000000000 + 30000000000)
+    set_row(w, 'phydm_inits', 1)
+    env = call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev}, w=w)
+    r2 = valid(env)
+    assert r2['since']['reset'] is True and r2['since']['tick_delta'] == 1
+    assert r2['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000}
+    assert any('re-initialized' in x for x in env['warnings'])
+    assert r2['derived']['fa_per_s'] == {'cck': 400.0, 'ofdm': 200.0}  # 800 over the nominal 2 s, not over 30
+    # the same 30 s apart with no re-init: the tick paused without phydm starting over
+    set_row(w, 'phydm_inits', 0)
+    env = call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev}, w=w)
+    r3 = valid(env)
+    assert r3['since']['reset'] is False and r3['since']['tick_delta'] == 1
+    assert r3['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000}
+    assert any('paused' in x for x in env['warnings'])
 
 
 def test_telemetry_previous_from_another_epoch_is_incomparable():

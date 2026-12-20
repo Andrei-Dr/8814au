@@ -179,7 +179,7 @@ def tele(w):
                  'edcca_on': 1, 'nhm_ratio': 7, 'nhm_period': 500, 'clm_ratio': 23,
                  'clm_result': 2500, 'clm_period': 10000, 'phydm_tick': tick,
                  'phydm_tick_ns': 2000000000 * tick, 'phydm_period_ms': 2000,
-                 'phydm_inits': 0, 'phydm_ticked': 1,
+                 'phydm_inits': 0, 'phydm_ticked': 1, 'phydm_fa_fresh': 1,
                  'cfo_khz': (1 << 64) - 3000, 'cfo_crystal_cap': 126, 'cfo_adjusted': 1})
     # the rows the record keeps narrow (u8, one tick's small state): their example values are possible ones
     vals.update({'nhm_igi': 94, 'nhm_sum': 118, 'nhm_stamp': 33, 'nhm_incl_cca': 1, 'nhm_incl_txon': 0,

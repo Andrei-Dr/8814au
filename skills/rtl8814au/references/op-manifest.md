@@ -49,6 +49,6 @@ Its `result`:
   "major": 1,
   "minor": 2,
   "package": "1.1.0",
-  "rtw_api": "1.2+6b57a50f6f62"
+  "rtw_api": "1.2+222fe1c38811"
 }
 ```
