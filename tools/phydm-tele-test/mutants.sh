@@ -93,6 +93,8 @@ mutant "fill takes the VHT count for the HT one" $H \
 	's/\tt->crc_ok_ht = f->cnt_ht_crc32_ok;/\tt->crc_ok_ht = f->cnt_vht_crc32_ok;/'
 mutant "fill skips the energy-detect flag" $H \
 	's/\tt->edcca = f->edcca_flag;\n//'
+mutant "the energy-detect flag is copied outside the fresh-counts block, though its read runs only inside the gated function" $H \
+	's/\t\tt->edcca = f->edcca_flag;\n\t}/\t}\n\tt->edcca = f->edcca_flag;/'
 mutant "fill skips the NHM gain in force" $H \
 	's/\tt->nhm_igi = ccx->nhm_igi;\n//'
 mutant "fill skips the NHM report stamp" $H \

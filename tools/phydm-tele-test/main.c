@@ -394,7 +394,7 @@ static void set_dm(struct dm_struct *dm, u32 g)
 	dm->false_alm_cnt.cnt_vht_crc32_error = g * 1000 + 14;
 	dm->false_alm_cnt.cnt_crc32_ok_all = g * 1000 + 15;
 	dm->false_alm_cnt.cnt_crc32_error_all = g * 1000 + 16;
-	dm->false_alm_cnt.edcca_flag = (u8)(g & 1);
+	dm->false_alm_cnt.edcca_flag = (u8)(g % 3); /* odd and even generations share g & 1; % 3 tells 1 from 9 */
 	dm->dm_ccx_info.clm_ratio = (u8)(g + 20);
 	dm->dm_ccx_info.clm_result = (u16)(g * 100 + 21);
 	dm->dm_ccx_info.clm_period = (u16)(g * 100 + 22);
@@ -416,7 +416,8 @@ static void set_dm(struct dm_struct *dm, u32 g)
 	dm->dm_ccx_info.nhm_divider_opt = (u8)(g % 3);
 }
 
-/* the fourteen count rows the FA_CNT ability gates, checked by their generation formula */
+/* the rows the FA_CNT ability gates - fourteen counts and the dbg-port energy-detect
+ * flag, whose read runs only inside the gated function - by their generation formula */
 static void check_counts_of(struct rtw_phydm_tele_read *out, u32 g)
 {
 	CHECK(out->fa_cck == g * 1000 + 1, "tick %u: fa_cck is %u", g, out->fa_cck);
@@ -433,6 +434,7 @@ static void check_counts_of(struct rtw_phydm_tele_read *out, u32 g)
 	CHECK(out->crc_err_vht == g * 1000 + 14, "tick %u: crc_err_vht is %u", g, out->crc_err_vht);
 	CHECK(out->crc_ok_all == g * 1000 + 15, "tick %u: crc_ok_all is %u", g, out->crc_ok_all);
 	CHECK(out->crc_err_all == g * 1000 + 16, "tick %u: crc_err_all is %u", g, out->crc_err_all);
+	CHECK(out->edcca == (u8)(g % 3), "tick %u: edcca is %u", g, out->edcca);
 }
 
 /* every row the ability mask does not gate, checked by its generation formula */
@@ -440,7 +442,6 @@ static void check_rest_of(struct rtw_phydm_tele_read *out, u32 g)
 {
 	int i;
 
-	CHECK(out->edcca == (g & 1), "tick %u: edcca is %u", g, out->edcca);
 	CHECK(out->clm_ratio == g + 20, "tick %u: clm_ratio is %u", g, out->clm_ratio);
 	CHECK(out->clm_result == g * 100 + 21, "tick %u: clm_result is %u", g, out->clm_result);
 	CHECK(out->clm_period == g * 100 + 22, "tick %u: clm_period is %u", g, out->clm_period);
@@ -544,9 +545,10 @@ static void test_fill_copy(void)
 
 	/* phydm skipped the counts this tick: the false-alarm statistics are off in the
 	 * ability mask. The tick still runs - NHM, CLM and CFO are other functions' work -
-	 * but it freezes exactly the counts the mask gates, flagged fa_fresh 0: they hold
-	 * the last fresh fill's numbers (generation 1) while everything else is this
-	 * tick's (generation 9) */
+	 * but it freezes exactly what the mask gates - the counts and the
+	 * dbg-port EDCCA flag - flagged fa_fresh 0: they hold the last fresh
+	 * fill's numbers (generation 1) while everything else is this tick's
+	 * (generation 9) */
 	set_dm(&dm, 9);
 	dm.support_ability = 0;
 	atomic_store(&shim_boottime, 8000000000ULL);

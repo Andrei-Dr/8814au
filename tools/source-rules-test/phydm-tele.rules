@@ -7,9 +7,11 @@
 # phydm's own records only, no register and no division, so it costs a
 # tick nothing and a 32-bit build no helper call; it publishes nothing
 # when the phydm watchdog is off, and when only the false-alarm ability is
-# masked it freezes exactly the counts that mask gates - NHM, CLM and CFO
-# are other functions' work - flagging them fa_fresh, so a stamp always
-# names a tick that computed what it copied. The period belongs to setup and the tick, never to the re-init reset, so a
+# masked it freezes exactly what that mask gates - the counts and the
+# dbg-port EDCCA flag, whose read runs only inside the gated function,
+# while NHM, CLM and CFO are other functions' work - flagging the frozen
+# set fa_fresh, so a stamp always names a tick that computed what it
+# copied. The period belongs to setup and the tick, never to the re-init reset, so a
 # reader never sees 0; reset keeps tick and stamp, counts itself in inits
 # and clears ticked. The CFO comes from
 # CFO_ave_pre: what phydm averaged, because phydm zeroes the raw per-path
@@ -51,6 +53,7 @@ need t->fa_fresh = fa_fresh;
 order if \(phydm->disable_phydm_watchdog\) => fa_fresh = \(phydm->support_ability & ODM_BB_FA_CNT\) \? 1 : 0;
 order fa_fresh = \(phydm->support_ability & ODM_BB_FA_CNT\) \? 1 : 0; => t->fa_fresh = fa_fresh;
 order if \(fa_fresh\) \{ => t->fa_cck = f->cnt_cck_fail;
+order if \(fa_fresh\) \{ => t->edcca = f->edcca_flag;
 
 rule the tick's copy reads only phydm's records, no register and no division
 in hal/hal_dm.c rtw_phydm_tele_fill
