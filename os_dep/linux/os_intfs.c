@@ -4380,28 +4380,39 @@ int _netdev_open(struct net_device *pnetdev)
 
 		padapter->bup = _TRUE;
 		pwrctrlpriv->bips_processing = _FALSE;
+		/* a full bring-up of a closed adapter leaves no failed
+		 * channel-switch drop owed its recovery
+		 */
+		WRITE_ONCE(pwrctrlpriv->csa_tx_drop_down, 0);
 
 #ifdef CONFIG_PLATFORM_INTEL_BYT
 #ifdef CONFIG_BT_COEXIST
 		rtw_btcoex_IpsNotify(padapter, IPS_NONE);
 #endif /* CONFIG_BT_COEXIST */
 #endif /* CONFIG_PLATFORM_INTEL_BYT		 */
-	} else if (!rtw_is_hw_init_completed(padapter)) {
+	} else if (READ_ONCE(pwrctrlpriv->csa_tx_drop_down) && !rtw_is_hw_init_completed(padapter)) {
 		/*
-		 * An adapter up on a chip that is not initialized: the
-		 * channel-switch drop's bring-up failed (rtw_csa_tx_drop_run())
-		 * and left it this way, with TX taken off for the device. This is
-		 * the recovery its log names -- bringing the interface down and
-		 * up again -- and it runs the same bring-up a power save leave
-		 * runs, rtw_reset_drv_sw() (the driver side, TX enabled for the
-		 * device again) and ips_netdrv_open() (the chip), because the
-		 * block above cannot be taken here: the driver threads are still
-		 * running and it would start them a second time.
+		 * An adapter up on a chip that is not initialized, named by
+		 * the one failure that owns this recovery: the channel-switch
+		 * drop's bring-up failed (rtw_csa_tx_drop_run()) and set the
+		 * flag, leaving TX off for the device. The flag is what keeps
+		 * this branch off a chip that power save has turned off: in a
+		 * power save build IPS leaves the same two fields (rf_off,
+		 * not initialized, adapter up), and that chip belongs to the
+		 * next power save leave, not to an open. This is the recovery
+		 * the failure's log names -- bringing the interface down and
+		 * up again -- and it runs the same bring-up a power save
+		 * leave runs, rtw_reset_drv_sw() (the driver side, TX enabled
+		 * for the device again) and ips_netdrv_open() (the chip):
+		 * what the failed bring-up was itself running. The block
+		 * above is a first bring-up for a closed adapter; this
+		 * adapter never came down, its threads and wiphy are up.
 		 */
 		rtw_reset_drv_sw(padapter);
 		status = ips_netdrv_open(padapter);
 		if (status == _FAIL)
-			goto netdev_open_error;
+			goto netdev_open_error;	/* the flag stays set: up again retries */
+		WRITE_ONCE(pwrctrlpriv->csa_tx_drop_down, 0);
 	}
 	padapter->net_closed = _FALSE;
 

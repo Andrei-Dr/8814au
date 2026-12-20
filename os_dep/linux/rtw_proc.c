@@ -1413,10 +1413,12 @@ exit:
 /*
  * Ask for a channel switch with no channel of the plan in force to go to
  * (rtw_csa_tx_drop_request()): the write enqueues the shipped
- * channel-switch command with a one-shot that forces the no-channel tail,
- * so the whole tail -- MAC IDs to sleep, the switching state, the TX hold,
- * the links ending, the cycle, the wake -- runs on the command thread
- * exactly as a radar switch that found no fallback runs it. Nothing of it
+ * channel-switch command carrying the force that takes the switch to the
+ * no-channel tail in its own parameter -- the force dies with the command,
+ * so a switch that is dropped forces nothing later -- so the whole tail --
+ * MAC IDs to sleep, the switching state, the TX hold, the links ending,
+ * the cycle, the wake -- runs on the command thread exactly as a radar
+ * switch that found no fallback runs it, as quiet as that one. Nothing of it
  * runs in this write's context. Refused while the interface is not up with
  * its chip running (-ENETDOWN), not linked (-EINVAL), or a switch is
  * already on its way (-EBUSY). Root only. The links do not survive the

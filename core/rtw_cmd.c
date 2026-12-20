@@ -416,7 +416,9 @@ static void rtw_cmd_not_run(struct cmd_obj *pcmd)
 	_adapter *adapter = pcmd->padapter;
 
 #ifdef CONFIG_DFS
-	/* the channel switch it was to make is not made (it has no parameters) */
+	/* the channel switch it was to make is not made; the force a
+	 * csa_tx_drop request put in its parameter dies with it
+	 */
 	if (pcmd->cmdcode == GEN_CMD_CODE(_SetChannelSwitch)) {
 		rtw_csa_ch_clear(adapter);
 		return;
@@ -2863,19 +2865,29 @@ exit:
 	return res;
 }
 
-u8 rtw_set_csa_cmd(_adapter *adapter)
+u8 rtw_set_csa_cmd(_adapter *adapter, u8 force)
 {
 	struct cmd_obj *cmdobj;
+	struct csa_tx_drop_param *param;
 	struct cmd_priv *cmdpriv = &adapter->cmdpriv;
-	u8	res = _SUCCESS;
+	u8	res = _FAIL;
 
 	cmdobj = rtw_zmalloc(sizeof(struct cmd_obj));
-	if (cmdobj == NULL) {
-		res = _FAIL;
+	if (cmdobj == NULL)
+		goto exit;
+
+	param = rtw_zmalloc(sizeof(*param));
+	if (param == NULL) {
+		rtw_mfree(cmdobj, sizeof(*cmdobj));
 		goto exit;
 	}
+	param->force = force;
 
-	init_h2fwcmd_w_parm_no_parm_rsp(cmdobj, GEN_CMD_CODE(_SetChannelSwitch));
+	init_h2fwcmd_w_parm_no_rsp(cmdobj, param, GEN_CMD_CODE(_SetChannelSwitch));
+	/* a command the queue rejects is freed whole, its parameter with it
+	 * (rtw_enqueue_cmd()); the force lives in the parameter either way,
+	 * so nothing outlives the command
+	 */
 	res = rtw_enqueue_cmd(cmdpriv, cmdobj);
 
 exit:
@@ -4675,7 +4687,11 @@ static int rtw_csa_tx_drop_run(_adapter *adapter)
 		/*
 		 * The switch paused the chip's TX for a cycle that now does not
 		 * run: release the pause, those frames leave as they would have
-		 * without the drop at all.
+		 * without the drop at all. The hold set every bit this driver
+		 * pauses with (0xff), so clearing them all gives back exactly
+		 * the bits the hold claimed; the only other holders of the
+		 * pause, the CAC paths, live under CONFIG_DFS_MASTER and do not
+		 * hold it against a linked station's running chip.
 		 */
 		rtw_hal_set_hwreg(pri, HW_VAR_TXPAUSE, &go);
 		RTW_INFO("%s chip already powered down or in a power transition: nothing held for it to send\n", __func__);
@@ -4687,6 +4703,12 @@ static int rtw_csa_tx_drop_run(_adapter *adapter)
 	if (up != _SUCCESS) {
 		pri->net_closed = _TRUE;
 		RTW_DISABLE_FUNC(pri, DF_TX_BIT);
+		/* name the state the interface's open owns as the one recovery
+		 * (os_intfs.c, _netdev_open): with power save configured, an
+		 * IPS chip left this way without the flag belongs to the next
+		 * power save leave, not to an open
+		 */
+		WRITE_ONCE(pwrpriv->csa_tx_drop_down, 1);
 	}
 
 	_exit_pwrlock(&pwrpriv->lock);
@@ -4703,12 +4725,13 @@ static int rtw_csa_tx_drop_run(_adapter *adapter)
 /*
  * End the links of the interfaces @switched_ifbmp names: the disconnect of a
  * channel switch the chip could not go away with. The disconnect handler
- * sends no deauthentication while a radar detection holds the switch quiet;
- * the debug request runs the same tail without a radar behind it, and its
- * deauthentications are held by the pause the switch put on the chip's TX
- * before this loop and discarded by the cycle. It ends the link and frees
- * its frames; what the chip already holds is not freed here, that is what
- * rtw_csa_tx_drop_run() is for.
+ * sends no deauthentication while a switch is announced or a radar
+ * detection holds the switch quiet (disconnect_hdl()), and the debug
+ * request marks its switch as announced (the sentinel channel in
+ * rtw_dfs_ch_switch_hdl()), so this loop sends none on either run and the
+ * command thread waits no acknowledgement for one. It ends the link and
+ * frees its frames; what the chip already holds is not freed here, that is
+ * what rtw_csa_tx_drop_run() is for.
  */
 static void rtw_dfs_end_links(_adapter *pri, u8 switched_ifbmp)
 {
@@ -4736,32 +4759,43 @@ static void rtw_dfs_end_links(_adapter *pri, u8 switched_ifbmp)
  * force to go to and enqueue the shipped channel-switch command, so the
  * whole tail runs on the command thread exactly as a radar switch that
  * found no fallback runs it -- the MAC IDs to sleep, the switching state,
- * the TX hold, the links ending, the cycle, the wake. The one-shot is
- * consumed by the handler once and selects no channel of its own: it only
- * ever takes the switch toward the tail a switch has when the plan has
- * nothing to go to, so it cannot make the chip transmit on a channel the
- * plan lacks. The links do not survive it, as they do not survive the
- * switch: that is the point, the request proves the sequence with the
- * frames of live links in the chip.
+ * the TX hold, the links ending, the cycle, the wake. The force rides in
+ * the command's own parameter (rtw_cmd.h, struct csa_tx_drop_param) and
+ * dies with the command object: a command dropped at the queue filter
+ * instead of run forced nothing -- no lingering refusal of the write, no
+ * later real switch taken to the tail. The handler consumes the force
+ * before anything acts on the channel, and it selects no channel of its
+ * own: it only ever takes the switch toward the tail a switch has when the
+ * plan has nothing to go to, so it cannot make the chip transmit on a
+ * channel the plan lacks. The links do not survive it, as they do not
+ * survive the switch: that is the point, the request proves the sequence
+ * with the frames of live links in the chip.
  */
 u8 rtw_csa_tx_drop_request(_adapter *adapter)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	_adapter *pri = GET_PRIMARY_ADAPTER(adapter);
 
-	if (rfctl->csa_ch || READ_ONCE(rfctl->dbg_csa_tx_drop_once))
+	if (rfctl->csa_ch)
 		return _FAIL;	/* a switch is already on its way or requested */
 
-	WRITE_ONCE(rfctl->dbg_csa_tx_drop_once, 1);
-	if (rtw_set_csa_cmd(pri) != _SUCCESS) {
-		WRITE_ONCE(rfctl->dbg_csa_tx_drop_once, 0);
+	if (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)
 		return _FAIL;	/* the command could not be queued: the write says so */
-	}
 
 	return _SUCCESS;
 }
 
-void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
+/*
+ * The channel a switch announced but no plan holds: the debug request
+ * marks its switch with this (rtw_dfs_ch_switch_hdl()), where a real
+ * announcement would sit. No plan has channel 255, so the switch decides as
+ * one with no announced channel decides, while everything that asks "is a
+ * switch on its way" (rtw_xmit_ac_blocked(), disconnect_hdl()) sees one --
+ * the forced run is as quiet as the radar run it otherwise matches.
+ */
+#define CSA_TX_DROP_CH 0xFF
+
+void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj, u8 drop_force)
 {
 	struct rf_ctl_t *rfctl = dvobj_to_rfctl(dvobj);
 	_adapter *pri_adapter = dvobj_get_primary_adapter(dvobj);
@@ -4771,6 +4805,12 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 	s16 req_ch;
 
 	rtw_hal_macid_sleep_all_used(pri_adapter);
+
+	/* the forced run keeps the announcement's quiet without a radar
+	 * behind it: a real announcement that arrived first is left alone
+	 */
+	if (drop_force && !rfctl->csa_ch)
+		rfctl->csa_ch = CSA_TX_DROP_CH;
 
 	if (rtw_rfctl_chset_has_ch(rfctl, rfctl->csa_ch)
 		&& !rtw_chset_is_ch_non_ocp(rfctl->channel_set, rfctl->csa_ch)
@@ -4795,15 +4835,13 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 	/*
 	 * The debug request (rtw_csa_tx_drop_request()) asks for the tail a
 	 * switch has when the plan in force has no channel to go to: the
-	 * one-shot is consumed here, once, before anything acts on req_ch,
-	 * and it selects no channel of its own.
+	 * force the request put in the command's parameter is taken here,
+	 * once, before anything acts on req_ch, and it selects no channel of
+	 * its own.
 	 */
-	if (READ_ONCE(rfctl->dbg_csa_tx_drop_once)) {
-		if (req_ch != 0) {
-			RTW_INFO("%s asked for a switch with no channel to go to\n", __func__);
-			req_ch = 0;
-		}
-		WRITE_ONCE(rfctl->dbg_csa_tx_drop_once, 0);
+	if (drop_force && req_ch != 0) {
+		RTW_INFO("%s asked for a switch with no channel to go to\n", __func__);
+		req_ch = 0;
 	}
 
 	/*
@@ -4859,19 +4897,24 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 	 * is made and the chip's TX held before the first link ends, not after
 	 * the loop. The pause holds the deauthentications of the loop too --
 	 * the cycle discards them, intended. Nothing releases the pause by
-	 * hand on the way out: the up's power-on sequence resets the MAC
-	 * domain the pause register lives in (rtw_ips_pwr_up() ->
-	 * ips_netdrv_open() -> rtw_hal_init() -> rtw_hal_power_on(),
-	 * hal/rtl8814a/usb/usb_halinit.c:1236, whose _InitPowerOn_8814AU()
-	 * takes REG_CR_8814A to 0x00 and back, usb_halinit.c:348-352), the
-	 * same release every power save leave of this chip has always leaned
-	 * on after HW_VAR_FIFO_CLEARN_UP paused the same register
-	 * (hal/rtl8814a/rtl8814a_hal_init.c:3760); on a bring-up that fails
-	 * the chip stays down and the pause with it. A skip is reported with
-	 * the interface that holds the chip, so the log says what those frames
-	 * will do instead; on a skip and with the choice off, nothing is
-	 * paused and the order is the vendor's. The choice is read once, here,
-	 * where it is made (rtw_csa_tx_drop).
+	 * hand on the way out: the NIC disable/enable power flows reset the
+	 * MAC register block the pause register lives in -- the disable flow
+	 * inside the down's rtw_hal_deinit (rtl8814A_card_disable_flow,
+	 * hal/rtl8814a/usb/usb_halinit.c:1539) and the enable flow at the
+	 * head of the up's power-on (rtl8814A_card_enable_flow, rtw_ips_pwr_up()
+	 * -> ips_netdrv_open() -> rtw_hal_init() -> rtw_hal_power_on() ->
+	 * _InitPowerOn_8814AU(), usb_halinit.c:342). It is not the REG_CR_8814A
+	 * toggle beside that enable flow (usb_halinit.c:348-352): it toggles
+	 * the DMA and protocol enables, not REG_TXPAUSE -- what the chip is
+	 * silent about the register, the run on the Pi settles: TX works again
+	 * after the drop. This is the same release every power save leave of
+	 * this chip has always leaned on after HW_VAR_FIFO_CLEARN_UP paused the
+	 * same register (hal/rtl8814a/rtl8814a_hal_init.c:3760); on a bring-up
+	 * that fails the chip stays down and the pause with it. A skip is
+	 * reported with the interface that holds the chip, so the log says what
+	 * those frames will do instead; on a skip and with the choice off,
+	 * nothing is paused and the order is the vendor's. The choice is read
+	 * once, here, where it is made (rtw_csa_tx_drop).
 	 */
 	if (req_ch == 0 && READ_ONCE(rtw_csa_tx_drop)) {
 		_adapter *other = rtw_csa_tx_drop_other(dvobj, ifbmp_s);
@@ -5026,7 +5069,7 @@ u8 rtw_dfs_rd_hdl(_adapter *adapter)
 	rtw_chset_update_non_ocp(rfctl->channel_set
 		, rfctl->radar_detect_ch, rfctl->radar_detect_bw, rfctl->radar_detect_offset);
 
-	rtw_dfs_ch_switch_hdl(dvobj);
+	rtw_dfs_ch_switch_hdl(dvobj, _FALSE);
 
 	if (rfctl->radar_detect_enabled)
 		goto set_timer;

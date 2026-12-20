@@ -1103,7 +1103,7 @@ u8 rtw_dm_ra_mask_wk_cmd(_adapter *padapter, u8 *psta);
 extern u8 rtw_ps_cmd(_adapter *padapter);
 
 #ifdef CONFIG_DFS
-void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj);
+void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj, u8 drop_force);
 extern int rtw_csa_tx_drop;
 u8 rtw_csa_tx_drop_request(_adapter *adapter);
 #endif
@@ -1135,7 +1135,15 @@ u8 rtw_set_chplan_cmd(_adapter *adapter, int flags, u8 chplan, u8 swconfig);
 u8 rtw_set_country_cmd(_adapter *adapter, int flags, const char *country_code, u8 swconfig);
 
 extern u8 rtw_led_blink_cmd(_adapter *padapter, void *pLed);
-extern u8 rtw_set_csa_cmd(_adapter *adapter);
+
+/* the parameter of the _SetChannelSwitch command: the csa_tx_drop debug
+ * request puts its force in it, and the command object carries it -- a
+ * command dropped instead of run forced nothing, and its force dies with it
+ */
+struct csa_tx_drop_param {
+	u8 force;
+};
+extern u8 rtw_set_csa_cmd(_adapter *adapter, u8 force);
 #ifdef CONFIG_DFS
 void rtw_csa_ch_clear(_adapter *adapter);
 #endif
