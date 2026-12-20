@@ -19,9 +19,23 @@
  * rtw_ips_pwr_up(), os_dep/linux/os_intfs.c): the down clears the chip and
  * cancels the bulk-out transfers, which keeps TX off for the device until
  * the up's rtw_reset_drv_sw() enables it again, and the up's rtw_hal_init()
- * can fail. The events the model books (pwr_down, urb_cancel, pwr_up,
- * chip_up, up_fail) and the states it carries (tx_enabled, net_closed,
- * hw_init) are what the test orders and proves.
+ * can fail. The chip's TX pause (REG_TXPAUSE, written through
+ * rtw_hal_set_hwreg(HW_VAR_TXPAUSE)) is held by the switch's decision and
+ * released by the up's power-on (_InitPowerOn_8814AU resets the MAC domain,
+ * usb_halinit.c:348-352); the down's HW_VAR_FIFO_CLEARN_UP holds it too.
+ * MAC IDs are modeled per interface (macid_awake[]): the handler sleeps them
+ * all, the disconnect of a link wakes its own (rtw_sta_mstatus_disc_rpt() ->
+ * rtw_sta_mstatus_report() -> rtw_hal_macid_wakeup()), and a MAC ID awake
+ * with the pause off while the chip still holds that link's frames sends
+ * them on the channel the chip stayed on -- booked in frames_leaked, the
+ * exact bug the pause before the loop prevents. mock_netdev_open() models
+ * the _netdev_open this build compiles (CONFIG_NEW_NETDEV_HDL is not set
+ * for 8814A): the full init only when the adapter is down, and the recovery
+ * branch for an adapter up on an uninitialized chip.
+ * The events the model books (pwr_down, urb_cancel, pwr_up, chip_up,
+ * up_fail, txpauseff, txpause00, leakN, recover_open) and the states it
+ * carries (tx_enabled, tx_paused, net_closed, hw_init, macid_awake,
+ * thread_starts) are what the test orders and proves.
  */
 #ifndef DROP_SHIM_H
 #define DROP_SHIM_H
@@ -36,6 +50,7 @@
 #define CONFIG_DFS 1
 #define CONFIG_AP_MODE 1
 #define CONFIG_IOCTL_CFG80211 1
+#define CONFIG_P2P 1
 
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -90,6 +105,10 @@ typedef unsigned long systime;
 #define WIFI_OP_CH_SWITCHING 0x0200
 #define SHIM_STA 0x8000
 
+/* the P2P states rtw_p2p_chk_state() compares against, of the listen one only */
+#define P2P_STATE_NONE 0
+#define P2P_STATE_LISTEN 2
+
 typedef enum { SCAN_PASSIVE = 0, SCAN_ACTIVE } RT_SCAN_TYPE;
 typedef struct { u8 ChannelNum; RT_SCAN_TYPE ScanType; } RT_CHANNEL_INFO;
 
@@ -102,6 +121,7 @@ struct rf_ctl_t {
 	int choose_chset_mutex;
 	u8 non_ocp[MAX_CHANNEL_NUM];	/* by index of channel_set: in its non-occupancy time */
 	u8 csa_ch;
+	u8 dbg_csa_tx_drop_once;
 };
 
 struct registry_priv { u8 wireless_mode; };
@@ -127,13 +147,19 @@ struct dvobj_priv {
 };
 
 typedef struct _adapter _adapter;
+struct wifidirect_info { int state; };
+
 struct _adapter {
 	int iface_id;
 	struct mlmepriv mlmepriv;
 	struct dvobj_priv *dvobj;
 	bool mon_vif_running;	/* the cfg80211 monitor vif of this interface, up */
 	bool net_closed;	/* the interface is closed: the down marks it, the up clears it */
+	bool bup;		/* the adapter's driver side is up: the full open sets it, nothing of the drop touches it */
+	struct wifidirect_info wdinfo;
 };
+
+#define rtw_p2p_chk_state(w, s) ((w)->state == (s))
 
 #define DF_TX_BIT BIT0
 #define RTW_DISABLE_FUNC(a, bit) (tx_enabled = 0)
@@ -248,7 +274,14 @@ static int log_count(const char *needle)
 int rtw_csa_tx_drop = 1;
 static int param_reads;
 
-#define READ_ONCE(v) (param_reads++, (v))
+/* only reads of the parameter are counted: the test proves it is read once,
+ * at the decision; the one-shot flag rides the same macros uncounted */
+static inline bool is_param_read(const volatile void *a, const volatile void *b)
+{
+	return a == b;
+}
+
+#define READ_ONCE(v) (is_param_read(&(v), &rtw_csa_tx_drop) ? (param_reads++, (v)) : (v))
 #define WRITE_ONCE(v, x) ((v) = (x))
 
 /* ---- the channel plan: the real choice of a channel is extracted ---- */
@@ -362,6 +395,49 @@ static inline u8 rtw_rfctl_chset_snapshot(struct rf_ctl_t *rfctl, RT_CHANNEL_INF
 	return n;
 }
 
+/* ---- the chip's TX pause (REG_TXPAUSE) and the MAC IDs ---- */
+
+#define HW_VAR_TXPAUSE 0x09
+
+static int tx_paused;		/* 0xff: the chip sends nothing; the power-on of an up resets the MAC domain and releases it */
+static int macid_awake[8];	/* per interface: sleep_all sleeps them, a disconnect wakes its own, wake_all wakes all */
+static int frames_leaked;	/* frames of an ended link sent on the stay channel: a MAC ID woke with the pause off */
+
+static void rtw_hal_set_hwreg(_adapter *a, int var, u8 *val)
+{
+	(void)a;
+	if (var == HW_VAR_TXPAUSE) {
+		tx_paused = *val;
+		ev("txpause%02x", *val);
+	}
+}
+
+/* ---- the power down/up pair: the model, and its proofs ---- */
+
+/* what the model saw that a correct caller never causes */
+static int down_on_down;	/* the down on a chip already down: only a caller that never checked could do it */
+static int cycle_outside_lock;	/* the pair outside the lock the power paths take */
+static int tx_enabled;		/* DF_TX_BIT of the device: off with the canceled URBs, back on the up's rtw_reset_drv_sw */
+static int hw_init;		/* the MAC: cleared by the down's rtw_hal_deinit, set again by the up's rtw_hal_init */
+static int pwr_depth;
+static int fail_next_up;	/* the up's rtw_hal_init fails once */
+static int tick;
+
+static systime rtw_get_current_time(void) { return (systime)tick; }
+static unsigned int rtw_get_passing_time_ms(systime from) { return (unsigned int)(tick - from); }
+
+static void _enter_pwrlock(int *l)
+{
+	(void)l;
+	pwr_depth++;
+}
+
+static void _exit_pwrlock(int *l)
+{
+	(void)l;
+	pwr_depth--;
+}
+
 /* ---- the calls of the switch: who was told, and when ---- */
 
 static inline u8 rtw_mi_get_ld_sta_ifbmp(_adapter *adapter)
@@ -394,8 +470,25 @@ static inline u8 rtw_mi_get_ap_mesh_ifbmp(_adapter *adapter)
 	return ifbmp;
 }
 
-static void rtw_hal_macid_sleep_all_used(_adapter *a) { (void)a; ev("sleep_all"); }
-static void rtw_hal_macid_wakeup_all_used(_adapter *a) { (void)a; ev("wake_all"); }
+static void rtw_hal_macid_sleep_all_used(_adapter *a)
+{
+	int i;
+
+	(void)a;
+	for (i = 0; i < 8; i++)
+		macid_awake[i] = 0;
+	ev("sleep_all");
+}
+
+static void rtw_hal_macid_wakeup_all_used(_adapter *a)
+{
+	int i;
+
+	(void)a;
+	for (i = 0; i < 8; i++)
+		macid_awake[i] = 1;
+	ev("wake_all");
+}
 static void rtw_mi_os_xmit_schedule(_adapter *a) { (void)a; }
 static u8 rtw_get_oper_ch(_adapter *a) { return a->dvobj->oper_ch; }
 static void rtw_change_bss_chbw_cmd(_adapter *a, u8 d, u8 m, u8 s, s16 ch, s16 bw, s16 off)
@@ -403,7 +496,21 @@ static void rtw_change_bss_chbw_cmd(_adapter *a, u8 d, u8 m, u8 s, s16 ch, s16 b
 	(void)a; (void)d; (void)m; (void)s; (void)bw; (void)off;
 	ev("ap_sel%d", (int)ch);
 }
-static void rtw_disassoc_cmd(_adapter *a, u32 r, u8 d) { (void)r; (void)d; ev("dis%d", a->iface_id); }
+static void rtw_disassoc_cmd(_adapter *a, u32 r, u8 d)
+{
+	(void)r; (void)d;
+	/* rtw_sta_mstatus_disc_rpt() -> rtw_sta_mstatus_report() ->
+	 * rtw_hal_macid_wakeup(): the disconnect wakes this link's MAC ID;
+	 * with the chip's pause not on, what the chip holds for the link
+	 * leaves on the channel the chip stayed on -- the order that must
+	 * not happen (the pause belongs before the first disconnect) */
+	macid_awake[a->iface_id] = 1;
+	if (!tx_paused) {
+		frames_leaked++;
+		ev("leak%d", a->iface_id);
+	}
+	ev("dis%d", a->iface_id);
+}
 static void rtw_indicate_disconnect(_adapter *a, u16 t, bool e) { (void)t; (void)e; ev("ind%d", a->iface_id); }
 static void rtw_free_assoc_resources(_adapter *a, bool d) { (void)d; ev("free%d", a->iface_id); }
 static void rtw_free_network_queue(_adapter *a, bool d) { (void)d; (void)a; }
@@ -416,30 +523,54 @@ static void set_channel_bwmode(_adapter *a, u8 ch, u8 off, u8 bw)
 	a->dvobj->oper_ch = ch;
 }
 
-/* ---- the power down/up pair: the model, and its proofs ---- */
+/* ---- the debug request's enqueue, and the open this build compiles ---- */
 
-/* what the model saw that a correct caller never causes */
-static int down_on_down;	/* the down on a chip already down: only a caller that never checked could do it */
-static int cycle_outside_lock;	/* the pair outside the lock the power paths take */
-static int tx_enabled;		/* DF_TX_BIT of the device: off with the canceled URBs, back on the up's rtw_reset_drv_sw */
-static int hw_init;		/* the MAC: cleared by the down's rtw_hal_deinit, set again by the up's rtw_hal_init */
-static int pwr_depth;
-static int fail_next_up;	/* the up's rtw_hal_init fails once */
-static int tick;
+static int csa_cmd_fail;	/* the enqueue of the channel-switch command fails once */
 
-static systime rtw_get_current_time(void) { return (systime)tick; }
-static unsigned int rtw_get_passing_time_ms(systime from) { return (unsigned int)(tick - from); }
-
-static void _enter_pwrlock(int *l)
+static u8 rtw_set_csa_cmd(_adapter *a)
 {
-	(void)l;
-	pwr_depth++;
+	(void)a;
+	ev("csa_cmd");
+	if (csa_cmd_fail) {
+		csa_cmd_fail = 0;
+		return _FAIL;
+	}
+	return _SUCCESS;
 }
 
-static void _exit_pwrlock(int *l)
+/* the _netdev_open of this build (CONFIG_NEW_NETDEV_HDL is not set for
+ * 8814A): the full init -- with the thread starts -- only when the adapter
+ * is down; the branch the drop's failed bring-up is recovered by runs
+ * rtw_reset_drv_sw() and ips_netdrv_open() and starts no thread again */
+static int thread_starts;	/* must not grow when a still-running adapter is reopened */
+static int open_rc;
+static int fail_next_recover;
+
+static void mock_netdev_open(_adapter *a)
 {
-	(void)l;
-	pwr_depth--;
+	open_rc = 0;
+	if (!a->bup) {
+		hw_init = 1;
+		tx_enabled = 1;
+		tx_paused = 0;
+		thread_starts++;
+		a->bup = true;
+		ev("full_open");
+	} else if (!hw_init) {
+		tx_enabled = 1;		/* rtw_reset_drv_sw(): DF_TX_BIT on for the device */
+		a->net_closed = false;	/* ips_netdrv_open marks the interface open before the re-init */
+		if (fail_next_recover) {
+			fail_next_recover = 0;
+			open_rc = -1;	/* rtw_hal_init failed: goto netdev_open_error, the chip stays down */
+			ev("recover_fail");
+			return;
+		}
+		hw_init = 1;		/* ips_netdrv_open()'s rtw_hal_init */
+		tx_paused = 0;		/* its power-on resets the MAC domain, pause released */
+		ev("recover_open");
+	}
+	a->net_closed = false;
+	ev("open_done");
 }
 
 /* rtw_ips_pwr_down(): HW_VAR_FIFO_CLEARN_UP, usb_intf_stop() with the
@@ -452,6 +583,7 @@ static void rtw_ips_pwr_down(_adapter *a)
 		cycle_outside_lock++;
 	if (!hw_init)
 		down_on_down++;
+	tx_paused = 0xff;	/* HW_VAR_FIFO_CLEARN_UP holds the pause the switch already put on */
 	hw_init = 0;
 	tx_enabled = 0;
 	ev("urb_cancel");
@@ -470,10 +602,11 @@ static int rtw_ips_pwr_up(_adapter *a)
 	a->net_closed = false;	/* ips_netdrv_open() marks the interface open first */
 	if (fail_next_up) {
 		fail_next_up = 0;
-		ev("up_fail");	/* rtw_hal_init failed: the MAC stays uninitialized */
+		ev("up_fail");	/* rtw_hal_init failed: the MAC stays uninitialized, the pause stays held with the chip down */
 		return _FAIL;
 	}
 	hw_init = 1;
+	tx_paused = 0;		/* rtw_hal_power_on's _InitPowerOn_8814AU resets the MAC domain the pause register lives in */
 	ev("chip_up");
 	return _SUCCESS;
 }
@@ -501,13 +634,20 @@ static void env_reset(const RT_CHANNEL_INFO *set, int n, u8 wireless_mode, u8 cs
 		env_ifaces[i].dvobj = &env_dvobj;
 		env_dvobj.padapters[i] = &env_ifaces[i];
 	}
+	env_ifaces[0].bup = true;	/* the primary's driver side is up; env_iface() brings the rest up too */
 	env_dvobj.iface_nums = 1;	/* the primary is always there */
 	nev = nlog = 0;
 	param_reads = 0;
 	down_on_down = cycle_outside_lock = 0;
+	thread_starts = 1;	/* the driver threads of an open adapter are already running */
 	tx_enabled = 1;
+	tx_paused = 0;
 	hw_init = 1;
 	fail_next_up = 0;
+	fail_next_recover = 0;
+	csa_cmd_fail = 0;
+	frames_leaked = 0;
+	memset(macid_awake, 0, sizeof(macid_awake));
 	pwr_depth = 0;
 	tick = 0;
 	test_dvobj = &env_dvobj;
@@ -522,7 +662,14 @@ static _adapter *env_iface(int i)
 		env_dvobj.padapters[k] = &env_ifaces[k];
 		env_dvobj.iface_nums++;
 	}
+	env_ifaces[i].bup = true;	/* an interface the test brings up is open */
 	return &env_ifaces[i];
+}
+
+/* a P2P device listening on the social channel: no fwstate bit, present all the same */
+static void iface_p2p_listen(int i)
+{
+	env_iface(i)->wdinfo.state = P2P_STATE_LISTEN;
 }
 
 /* a station with a link: counted by rtw_mi_get_ld_sta_ifbmp(), ended by the switch */

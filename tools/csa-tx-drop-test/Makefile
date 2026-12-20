@@ -4,14 +4,18 @@
 # does with the frames the chip still holds for the links it ended. The tail
 # of the switch, the drop it runs and the choice of a channel are cut out of
 # core/rtw_cmd.c and core/rtw_mlme_ext.c whole (see the extract rules below),
-# not copied; the power down/up pair they call is modeled on what
-# rtw_ips_pwr_down()/rtw_ips_pwr_up() do (drop_shim.h), which is why the
-# whole thing is in the default build: CONFIG_POWER_SAVING=n.
+# not copied; the power down/up pair they call, the chip's TX pause, the MAC
+# IDs through the disconnect and the _netdev_open this build compiles are
+# modeled on the driver (drop_shim.h), which is why the whole thing is in the
+# default build: CONFIG_POWER_SAVING=n.
 #
-#   make check          the cases of the tail: the order of the cycle against
-#                       the disconnect and the wake, the parameter, every
-#                       interface that keeps the chip off the cycle, the chip
-#                       already down, the leave that fails -- under ASan and UBSan
+#   make check          the cases of the tail: the pause and the decision
+#                       before the first disconnect, the cycle after the loop
+#                       and before the wake, no wake on a failed up, the
+#                       recovery through the compiled open, the parameter,
+#                       every interface that keeps the chip off the cycle,
+#                       the debug request and its one-shot -- under ASan and
+#                       UBSan
 #   make mutants        break the cut-out code one way at a time in a scratch
 #                       copy; every one must fail the test
 #
@@ -36,12 +40,12 @@ $(OUT): drop_test.c drop_shim.h $(EXTRACTS) $(INC)/rtw_chplan_rules.h
 	$(CC) $(CFLAGS) $(DROP_WARN) -o $@ drop_test.c
 
 # the tail of the switch, its drop, its predicate, its shared disconnect,
-# its trigger, its decision and the fallback of the choice, in the order of
-# the file
+# its debug request, its decision and the fallback of the choice, in the
+# order of the file
 switch_extract.h: $(CORE)/rtw_cmd.c
-	awk '/^(static _adapter \*rtw_csa_tx_drop_other|static void rtw_csa_tx_drop_run|static void rtw_csa_tx_drop_stay|static void rtw_dfs_end_links|void rtw_csa_tx_drop_trigger|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
-	@test "$$(grep -cE '^(static _adapter \*rtw_csa_tx_drop_other|static void rtw_csa_tx_drop_run|static void rtw_csa_tx_drop_stay|static void rtw_dfs_end_links|void rtw_csa_tx_drop_trigger|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(' $@)" = 7 || \
-		{ echo "$@: not all seven functions found in $<"; rm -f $@; exit 1; }
+	awk '/^(static _adapter \*rtw_csa_tx_drop_other|static int rtw_csa_tx_drop_run|static void rtw_dfs_end_links|u8 rtw_csa_tx_drop_request|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@test "$$(grep -cE '^(static _adapter \*rtw_csa_tx_drop_other|static int rtw_csa_tx_drop_run|static void rtw_dfs_end_links|u8 rtw_csa_tx_drop_request|static u8 rtw_dfs_ch_switch_fallback_ch|void rtw_dfs_ch_switch_hdl)\(' $@)" = 6 || \
+		{ echo "$@: not all six functions found in $<"; rm -f $@; exit 1; }
 
 # the choice of a channel and the rule of the set, in the order of the file
 choose_extract.h: $(CORE)/rtw_mlme_ext.c

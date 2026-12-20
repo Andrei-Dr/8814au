@@ -93,14 +93,55 @@ mutant failed-up-forgets-net-closed \
 mutant cycle-without-the-power-lock \
 	's/\t_enter_pwrlock\(&pwrpriv->lock\);(\n\n\tif \(pwrpriv->bips_processing)/\t;$1/'
 
-# the debug trigger skips the shipped tail's first step: the links are not
-# ended, so the write does not prove what the switch does with them
-mutant trigger-skips-the-disconnect \
-	's/\trtw_dfs_end_links\(pri, ifbmp_s\);//'
+# the debug request enqueues nothing: the write reports success and the
+# shipped command never runs, so no tail ever happens
+mutant request-no-enqueue \
+	's/if \(rtw_set_csa_cmd\(pri\) != _SUCCESS\)/if (false)/'
 
-# the debug trigger ends the links and cycles without ever waking the MAC IDs
-mutant trigger-never-wakes \
-	's/\trtw_hal_macid_wakeup_all_used\(pri\);//'
+# the debug request is not gated: two writes enqueue two switches and the
+# second overwrites the one-shot of the first
+mutant request-no-busy-check \
+	's/if \(rfctl->csa_ch \|\| READ_ONCE\(rfctl->dbg_csa_tx_drop_once\)\)/if (false)/'
+
+# a failed enqueue leaves the one-shot standing: the NEXT real switch is
+# forced by a write whose command was never queued
+mutant request-keeps-flag-on-enqueue-fail \
+	's/!= _SUCCESS\) \{\n\t\tWRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 0\);/!= _SUCCESS) {\n\t\t;/'
+
+# the handler never consumes the one-shot: every later switch is forced too
+mutant force-not-consumed \
+	's/\t\tWRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 0\);(\n\t\})/\t\t;$1/'
+
+# the one-shot is consumed but forces nothing: the switch keeps the channel
+# the fallback found and the drop never runs for the write that asked
+mutant force-never-forces \
+	's/\t\tif \(req_ch != 0\) \{/\t\tif (false) {/'
+
+# the pause is put on after the disconnect loop (the H1 order): every wake
+# inside the loop -- the disconnect wakes its own MAC ID -- sends the frames
+# held for the link on the channel the chip stayed on
+mutant pause-after-the-loop \
+	's/\t\trtw_hal_set_hwreg\(pri_adapter, HW_VAR_TXPAUSE, &pause\);/\t\t;/; s/\trtw_dfs_end_links\(pri_adapter, ifbmp_s\);/\trtw_dfs_end_links(pri_adapter, ifbmp_s);\n\tif (drop) {\n\t\tu8 p2 = 0xff;\n\n\t\trtw_hal_set_hwreg(pri_adapter, HW_VAR_TXPAUSE, \&p2);\n\t}/'
+
+# the decision never holds the chip's TX: the cycle clears the frames, but
+# the disconnects before it already sent what they could
+mutant pause-never-held \
+	's/\t\trtw_hal_set_hwreg\(pri_adapter, HW_VAR_TXPAUSE, &pause\);/\t\t;/'
+
+# the skip of a chip already down leaves the pause on: frames the chip holds
+# are never sent and the next transition finds the pause held by nobody
+mutant skip-leaves-the-pause-held \
+	's/\t\trtw_hal_set_hwreg\(pri, HW_VAR_TXPAUSE, &go\);//'
+
+# the wake runs after a failed bring-up: it writes the MAC ID registers of a
+# powered-down MAC -- the IDs went down with the chip
+mutant wake-on-failed-up \
+	's/\t\treturn;(\n\n\trtw_hal_macid_wakeup_all_used\(pri_adapter\);)/$1/'
+
+# the P2P listen state (no fwstate bit) stops being a reason to skip: the
+# cycle takes the social-channel presence away from a listening device (L2)
+mutant p2p-listen-not-checked \
+	's/if \(rtw_p2p_chk_state\(&iface->wdinfo, P2P_STATE_LISTEN\)\)/if (false)/'
 
 # the decision to skip for another interface is not taken: the cycle runs
 # with a monitor or a second BSS on the chip

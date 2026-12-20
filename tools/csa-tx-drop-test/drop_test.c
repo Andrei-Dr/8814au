@@ -3,22 +3,26 @@
  * The tail of a channel switch that cannot follow the announced channel and
  * has no channel of the plan in force to go to (rtw_dfs_ch_switch_hdl(),
  * core/rtw_cmd.c), with the drop it runs there (rtw_csa_tx_drop_other(),
- * rtw_csa_tx_drop_run(), rtw_dfs_end_links()), its debug trigger
- * (rtw_csa_tx_drop_trigger()) and the choice of a channel with it -- all cut
- * out of the driver's own files (see the Makefile). What must hold: the drop
- * runs after the links were freed and before the MAC IDs wake, once; it is
- * not read again anywhere; with rtw_csa_tx_drop=0 nothing of the tail
- * changes; an interface that still uses the chip -- a monitor in either of
- * its two forms, another link, a BSS of ours, a scan, a link being made --
- * skips it with one log line and the switch ends as it always did; an
- * interface the switch itself ends is not a reason to skip, and neither is
- * the station's own link; a chip already powered down is left alone; the
- * cycle runs on the power down/up pair alone, touching no power save
- * bookkeeping, which is why it is in the default build; and a bring-up that
- * fails leaves the adapter definedly down (chip off, TX off, interface
- * closed, MAC uninitialized) with the wake still running. The trigger runs
- * the same tail on demand: the links end, the chip is cycled, the MAC IDs
- * wake.
+ * rtw_csa_tx_drop_run(), rtw_dfs_end_links()), its debug request
+ * (rtw_csa_tx_drop_request()) and the choice of a channel with it -- all cut
+ * out of the driver's own files (see the Makefile). What must hold: the
+ * decision and the chip's TX pause come before the first disconnect (the
+ * disconnect wakes the link's MAC ID -- a wake with the pause off sends the
+ * held frames on the stay channel, which is the whole bug this ordering
+ * prevents); the cycle runs after the links were freed and before the MAC
+ * IDs wake, once; the pause is released by the up's power-on and no release
+ * is by hand; with rtw_csa_tx_drop=0 nothing of the tail changes and those
+ * frames leave as they always did; an interface that still uses the chip --
+ * a monitor in either form, another link, a BSS of ours, a scan, a link
+ * being made, a P2P device listening -- skips the cycle with one log line
+ * and no pause; the parameter is read once, at the decision; a chip already
+ * powered down is left alone (its skip releases the pause the switch put
+ * on); a bring-up that fails leaves the adapter definedly down, runs no
+ * wake (the MAC IDs went with the chip), and is recovered by the
+ * _netdev_open this build compiles without starting the driver threads
+ * again; and the debug request only enqueues the shipped command with a
+ * one-shot the handler consumes once, forcing the no-channel tail without
+ * ever selecting a channel.
  */
 #include "drop_shim.h"
 #include "chf_extract.h"
@@ -40,9 +44,10 @@ static void expect(const char *what, int ok)
 	CHECK(ok, "%s", what);
 }
 
-/* the frames the chip holds end before the MAC IDs wake: down, cancel, up,
- * up -- and the wake after them, with one cycle and one wake, and no power
- * save field the cycle changed */
+/* the frames the chip holds end before the MAC IDs wake: pause, disconnect
+ * under the pause (nothing leaks), down, cancel, up (which releases the
+ * pause), wake -- one cycle, one wake, no power save field the cycle
+ * changed */
 static void expect_cycle_after_disc_before_wake(const char *what)
 {
 	int down = ev_at("pwr_down"), up = ev_at("pwr_up"), wake = ev_at("wake_all");
@@ -56,6 +61,12 @@ static void expect_cycle_after_disc_before_wake(const char *what)
 	expect(what, ev_at("urb_cancel") > disc && ev_at("urb_cancel") < ev_at("pwr_up"));
 	expect(what, ev_count("tune44") + ev_count("tune0") + ev_count("ap_sel-1") == 0);
 	expect(what, tx_enabled == 1 && hw_init == 1 && env_ifaces[0].net_closed == false);
+	/* the decision holds the pause before the first disconnect, and the
+	 * disconnects run under it: nothing left on the stay channel */
+	expect(what, ev_at("txpauseff") >= 0 && ev_at("txpauseff") < ev_at("dis0"));
+	expect(what, frames_leaked == 0);
+	/* the up's power-on released the pause; nothing released it by hand */
+	expect(what, tx_paused == 0 && ev_count("txpause00") == 0);
 	/* no power save bookkeeping: the pair leaves nothing of it changed */
 	expect(what, env_dvobj.pwr.change_rfpwrstate == rf_on && env_dvobj.pwr.rf_pwrstate == rf_on);
 	expect(what, env_dvobj.pwr.bips_processing == false);
@@ -79,26 +90,31 @@ int main(void)
 		expect("stay, param 1: no powered-down skip log", log_count("already powered down") == 0);
 	}
 
-	/* 2. the parameter off: today's behavior exactly */
+	/* 2. the parameter off: today's behavior exactly -- no pause, and the
+	 * frames of the ended link leave on the stay channel as they always did */
 	{
 		STAY_PLAN();
 		iface_linked_sta(0);
 		rtw_csa_tx_drop = 0;
 		rtw_dfs_ch_switch_hdl(&env_dvobj);
 		expect("param 0: no cycle", ev_count("pwr_down") == 0 && ev_count("pwr_up") == 0);
+		expect("param 0: no pause written", ev_count("txpauseff") == 0);
+		expect("param 0: the link's frames leave as they always did", frames_leaked == 1);
 		expect("param 0: the switch ends as it did", ev_at("wake_all") > ev_at("free0"));
 		expect("param 0: the choice was still read once", param_reads == 1);
 		expect("param 0: one line about it, the warning of the stay", log_count("no channel of the plan") == 1);
 		expect("param 0: no power-cycled log", log_count("power cycled in") == 0);
 	}
 
-	/* 3. an interface in monitor mode is not one the switch ends: no cycle, one log */
+	/* 3. an interface in monitor mode is not one the switch ends: no cycle,
+	 * no pause, one log */
 	{
 		STAY_PLAN();
 		iface_linked_sta(0);
 		env_iface(1)->mlmepriv.state = WIFI_MONITOR_STATE;
 		rtw_dfs_ch_switch_hdl(&env_dvobj);
 		expect("monitor iface: no cycle", ev_count("pwr_down") == 0);
+		expect("monitor iface: no pause on a skip", ev_count("txpauseff") == 0);
 		expect("monitor iface: one log naming the skip", log_count("still uses the chip") == 1);
 		expect("monitor iface: the switch ends as before", ev_at("wake_all") > ev_at("free0"));
 	}
@@ -157,6 +173,19 @@ int main(void)
 		expect("WPS: one log", log_count("still uses the chip") == 1);
 	}
 
+	/* 8b. a P2P device listening (L2: the listen state carries no fwstate
+	 * bit, and its social-channel presence is what the cycle would take
+	 * away from it): no cycle */
+	{
+		STAY_PLAN();
+		iface_linked_sta(0);
+		iface_p2p_listen(1);
+		rtw_dfs_ch_switch_hdl(&env_dvobj);
+		expect("P2P listen: no cycle", ev_count("pwr_down") == 0);
+		expect("P2P listen: no pause", ev_count("txpauseff") == 0);
+		expect("P2P listen: one log", log_count("still uses the chip") == 1);
+	}
+
 	/* 9. two stations: the switch ends both, so neither is a reason to skip */
 	{
 		STAY_PLAN();
@@ -164,6 +193,9 @@ int main(void)
 		iface_linked_sta(1);
 		rtw_dfs_ch_switch_hdl(&env_dvobj);
 		expect("two ended stations: both links end", ev_at("free1") >= 0);
+		expect("two ended stations: the pause precedes both disconnects",
+		       ev_at("txpauseff") < ev_at("dis0") && ev_at("txpauseff") < ev_at("dis1"));
+		expect("two ended stations: nothing leaked under the pause", frames_leaked == 0);
 		expect("two ended stations: the cycle runs after both end",
 		       ev_at("pwr_down") > ev_at_last("free1"));
 		expect("two ended stations: before the wake", ev_at("pwr_up") < ev_at("wake_all"));
@@ -189,6 +221,7 @@ int main(void)
 		rtw_dfs_ch_switch_hdl(&env_dvobj);
 		expect("going: retuned", ev_count("tune44") == 1);
 		expect("going: no cycle", ev_count("pwr_down") == 0);
+		expect("going: no pause", ev_count("txpauseff") == 0);
 		expect("going: the choice was not read", param_reads == 0);
 		expect("going: the chip moved", env_dvobj.oper_ch == 44);
 	}
@@ -206,7 +239,8 @@ int main(void)
 	}
 
 	/* 13. the chip already powered down (the power save of a build that has
-	 * it left it down): nothing is held, the cycle is skipped with one log */
+	 * it left it down): nothing is held, the cycle is skipped with one log,
+	 * and the skip releases the pause the switch put on before the loop */
 	{
 		STAY_PLAN();
 		iface_linked_sta(0);
@@ -214,12 +248,15 @@ int main(void)
 		rtw_dfs_ch_switch_hdl(&env_dvobj);
 		expect("already down: no cycle booked", ev_count("pwr_down") == 0);
 		expect("already down: one log", log_count("already powered down") == 1);
+		expect("already down: the pause was held for the loop and released by the skip",
+		       ev_at("txpauseff") >= 0 && ev_at("txpauseff") < ev_at("dis0") &&
+		       ev_at("txpause00") >= 0 && ev_at("txpause00") < ev_at("wake_all"));
 		expect("already down: the switch ends as before", ev_at("wake_all") > ev_at("free0"));
 		expect("already down: TX enable untouched", tx_enabled == 1);
 		expect("already down: no second power down", down_on_down == 0);
 	}
 
-	/* 14. a power transition in flight: left to it */
+	/* 14. a power transition in flight: left to it, pause released the same */
 	{
 		STAY_PLAN();
 		iface_linked_sta(0);
@@ -227,11 +264,13 @@ int main(void)
 		rtw_dfs_ch_switch_hdl(&env_dvobj);
 		expect("transition in flight: no cycle booked", ev_count("pwr_down") == 0);
 		expect("transition in flight: one log", log_count("already powered down") == 1);
+		expect("transition in flight: the skip released the pause", ev_at("txpause00") >= 0);
 	}
 
 	/* 15. the bring-up fails: the failure is said once, the adapter is left
 	 * down in the defined way -- chip powered down (MAC uninitialized), TX
-	 * off for the device, interface closed -- and the wake still runs */
+	 * off for the device, interface closed -- and NO wake runs: the MAC IDs
+	 * went with the chip. The pause stays held with the chip down. */
 	{
 		STAY_PLAN();
 		iface_linked_sta(0);
@@ -240,54 +279,99 @@ int main(void)
 		expect("up fails: the cycle was tried", ev_at("pwr_up") > ev_at("free0"));
 		expect("up fails: it is said", log_count("did not come back") == 1);
 		expect("up fails: once", log_count("did not come back") == 1);
-		expect("up fails: the wake still runs", ev_at("wake_all") > ev_at("up_fail"));
+		expect("up fails: no wake on a chip that is down", ev_count("wake_all") == 0);
 		expect("up fails: definedly down: MAC uninitialized", hw_init == 0);
 		expect("up fails: definedly down: TX off for the device", tx_enabled == 0);
 		expect("up fails: definedly down: the interface closed again", env_ifaces[0].net_closed == true);
+		expect("up fails: the pause stays held with the chip", tx_paused == 0xff);
 		expect("up fails: no success log", log_count("power cycled in") == 0);
 		expect("up fails: the pair ran under the lock and left it", pwr_depth == 0 && cycle_outside_lock == 0);
+
+		/* H2: the recovery the failure names -- bringing the interface
+		 * down and up again -- runs the _netdev_open this build
+		 * compiles: the adapter is up (bup stayed true), the chip is
+		 * not, and the new branch of the open brings both back without
+		 * starting the driver threads a second time */
+		expect("up fails: the adapter is still marked up", env_ifaces[0].bup == true);
+		mock_netdev_open(&env_ifaces[0]);
+		expect("recovery: the open took the recovery branch, not the full init",
+		       ev_at("recover_open") >= 0 && ev_count("full_open") == 0);
+		expect("recovery: no second start of the driver threads", thread_starts == 1);
+		expect("recovery: the chip is back, TX on, pause released, interface open",
+		       hw_init == 1 && tx_enabled == 1 && tx_paused == 0 && env_ifaces[0].net_closed == false);
+		expect("recovery: the open succeeds", open_rc == 0);
+
+		/* and if the recovery's own bring-up fails, the adapter stays
+		 * as it was: still recoverable by the same open */
+		STAY_PLAN();
+		iface_linked_sta(0);
+		fail_next_up = 1;
+		rtw_dfs_ch_switch_hdl(&env_dvobj);
+		fail_next_recover = 1;
+		mock_netdev_open(&env_ifaces[0]);
+		expect("recovery fail: the open said so", open_rc == -1 && ev_at("recover_fail") >= 0);
+		expect("recovery fail: the chip stays down, the open can be retried", hw_init == 0);
+		fail_next_recover = 0;
+		mock_netdev_open(&env_ifaces[0]);
+		expect("recovery retry after a failed one works", hw_init == 1 && open_rc == 0);
 	}
 
-	/* 16. the trigger on a linked adapter: the shipped tail, on demand --
-	 * the links end with the frames the chip holds, the cycle runs (an
-	 * ended link is not a reason to skip), and the MAC IDs wake */
+	/* 16. the debug request: it enqueues the shipped channel-switch command
+	 * with the one-shot and runs nothing of the tail itself; the parameter
+	 * is not its gate (the write asked); a second request while one is on
+	 * its way is refused; a failed enqueue clears the one-shot */
 	{
 		STAY_PLAN();
 		iface_linked_sta(0);
-		rtw_csa_tx_drop = 0;	/* the explicit write is not gated by the choice */
-		rtw_csa_tx_drop_trigger(&env_ifaces[0]);
-		expect("trigger: the link ends first", ev_at("free0") >= 0 && ev_at("pwr_down") > ev_at("free0"));
-		expect("trigger: the cycle runs once", ev_count("pwr_down") == 1 && ev_count("pwr_up") == 1);
-		expect("trigger: and the wake is the last of the tail",
-		       ev_at("wake_all") > ev_at("pwr_up") && ev_at("wake_all") == nev - 1);
-		expect("trigger: no skip log", log_count("still uses the chip") == 0);
-		expect("trigger: the choice is not read: the write asks for the tail", param_reads == 0);
-		expect("trigger: the chip ends up", hw_init == 1 && tx_enabled == 1);
+		env_dvobj.rfctl.csa_ch = 0;	/* no switch on its way: the request is what creates one */
+		rtw_csa_tx_drop = 0;
+		expect("request: accepted", rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS);
+		expect("request: it enqueued the command", ev_count("csa_cmd") == 1);
+		expect("request: nothing of the tail ran", nev == 1);
+		expect("request: the one-shot stands set", env_dvobj.rfctl.dbg_csa_tx_drop_once == 1);
+		expect("request: a second one while one is on its way is refused",
+		       rtw_csa_tx_drop_request(&env_ifaces[0]) == _FAIL && ev_count("csa_cmd") == 1);
+		expect("request: the refusal left the one-shot standing", env_dvobj.rfctl.dbg_csa_tx_drop_once == 1);
 	}
-
-	/* 17. the trigger with a monitor vif up: the links still end and the
-	 * wake still runs, but the interface that uses the chip keeps the cycle
-	 * off, exactly as it keeps the switch's own tail off */
 	{
 		STAY_PLAN();
+		env_dvobj.rfctl.csa_ch = 149;	/* a real switch is already on its way */
+		expect("request: refused while a switch is on its way",
+		       rtw_csa_tx_drop_request(&env_ifaces[0]) == _FAIL && ev_count("csa_cmd") == 0);
+		expect("request: the refusal set no one-shot", env_dvobj.rfctl.dbg_csa_tx_drop_once == 0);
+	}
+	{
+		STAY_PLAN();
+		env_dvobj.rfctl.csa_ch = 0;	/* reach the enqueue: no switch on its way */
+		csa_cmd_fail = 1;
+		expect("request: a failed enqueue is reported", rtw_csa_tx_drop_request(&env_ifaces[0]) == _FAIL);
+		expect("request: a failed enqueue clears the one-shot", env_dvobj.rfctl.dbg_csa_tx_drop_once == 0);
+	}
+
+	/* 17. the one-shot consumed by the handler: it forces the no-channel
+	 * tail on a switch that HAD a channel to go to -- no retune, the full
+	 * drop tail -- and is consumed once, selecting no channel itself */
+	{
+		GO_PLAN();
 		iface_linked_sta(0);
-		env_iface(1)->mon_vif_running = true;
-		rtw_csa_tx_drop_trigger(&env_ifaces[0]);
-		expect("trigger, monitor up: the link ends", ev_at("free0") >= 0);
-		expect("trigger, monitor up: no cycle", ev_count("pwr_down") == 0);
-		expect("trigger, monitor up: one skip log", log_count("still uses the chip") == 1);
-		expect("trigger, monitor up: the wake still runs", ev_at("wake_all") > ev_at("free0"));
-	}
+		env_dvobj.rfctl.csa_ch = 0;	/* the request creates the switch; the fallback will find 44 */
+		expect("forced: request accepted", rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS);
+		rtw_dfs_ch_switch_hdl(&env_dvobj);
+		expect("forced: the announced channel was dropped, no retune", ev_count("tune44") == 0);
+		expect("forced: the full tail ran: pause before the disconnects, cycle, wake",
+		       ev_at("txpauseff") < ev_at("dis0") && ev_at("pwr_down") > ev_at("free0") &&
+		       ev_at("wake_all") > ev_at("pwr_up") && frames_leaked == 0);
+		expect("forced: the chip never left the stay channel", env_dvobj.oper_ch == 44);
+		expect("forced: the handler said it once", log_count("no channel to go to") == 1);
+		expect("forced: the one-shot is consumed", env_dvobj.rfctl.dbg_csa_tx_drop_once == 0);
+		expect("forced: the parameter read once at the decision", param_reads == 1);
 
-	/* 18. the trigger with no link at all: the chip of an idle device is
-	 * cycled (this is the debug trigger's own path: nothing to end, the
-	 * pair runs, the wake runs) */
-	{
-		STAY_PLAN();
-		rtw_csa_tx_drop_trigger(&env_ifaces[0]);
-		expect("trigger, idle: no disconnects", ev_count("dis0") == 0);
-		expect("trigger, idle: the cycle runs", ev_count("pwr_down") == 1);
-		expect("trigger, idle: the wake runs", ev_at("wake_all") > ev_at("pwr_up"));
+		/* the next switch behaves normally again: the one-shot forced nothing */
+		env_dvobj.rfctl.csa_ch = 44;
+		rtw_dfs_ch_switch_hdl(&env_dvobj);
+		expect("forced: the next switch goes as usual", ev_count("tune44") == 1);
+		expect("forced: no second forced log", log_count("no channel to go to") == 1);
+		expect("forced: no second cycle", ev_count("pwr_down") == 1);
 	}
 
 	printf("csa tx drop: %d checks, %d failures\n", checks, failures);
