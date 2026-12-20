@@ -7,12 +7,13 @@
  * writer is done first, and the lock is an atomic flag instead of a
  * spinlock. Neither difference changes what a reader can see.
  *
- * The ordering is a pair of seq_cst fences: the strongest the model has.
- * The writer's plain stores of the section must not sink past the even
- * count and the reader's loads must not hoist past its first look at the
- * count; a release on one side alone leaves the other side's plain
- * accesses to the compiler's taste, and the race this test runs is exactly
- * the one that would then go unseen.
+ * The ordering is a pair of seq_cst fences around each store of the count:
+ * the strongest the model has. The writer's plain stores of the section
+ * must not sink past the even count or rise over the odd one, and the
+ * reader's loads must not hoist past its first look at the count; a
+ * release on one side alone leaves the other side's plain accesses to the
+ * compiler's taste, and the race this test runs is exactly the one that
+ * would then go unseen.
  */
 #ifndef __SHIM_LINUX_SEQLOCK_H__
 #define __SHIM_LINUX_SEQLOCK_H__
@@ -38,6 +39,8 @@ static inline void write_seqlock(seqlock_t *l)
 		sched_yield();
 	atomic_thread_fence(memory_order_seq_cst);
 	atomic_store(&l->seq, atomic_load(&l->seq) + 1);	/* odd: a writer is inside */
+	/* like the kernel's smp_wmb after the odd store: the data stores of the section must not precede it */
+	atomic_thread_fence(memory_order_seq_cst);
 }
 
 static inline void write_sequnlock(seqlock_t *l)

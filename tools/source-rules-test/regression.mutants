@@ -847,7 +847,7 @@ file hal/hal_dm.c
 perl s/\t\tout->tick = t->tick;/\t\tout->tick = t->tick;\n\t\tif (rtw_phydm_tele_fill)\n\t\t\tout->tick = 0;/
 
 # phydm zeroes CFO_tail the same tick it writes the average: a copy of the
-# tail is a copy of the reset value (H1, rtw_phydm_tele.h)
+# tail is a copy of the reset value (rtw_phydm_tele.h)
 mutant regression 357 (phydm-tele.rules)
 file hal/hal_dm.c
 perl s/\tt->cfo_khz = cfo->CFO_ave_pre;/\tt->cfo_khz = cfo->CFO_tail[0];/
