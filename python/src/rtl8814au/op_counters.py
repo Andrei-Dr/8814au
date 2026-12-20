@@ -200,9 +200,11 @@ def counters_telemetry(ctx, ifname, previous=None):
     # that need a period answer null, never a guess, and staleness is not decided without one.
     nominal = raw.get('phydm_period_ms') or None
     period = {'nominal': nominal, 'observed': None, 'used': nominal}
-    # phydm was re-initialized (ifup, IPS leave, resume) and the tick has not run since: the value rows are the
-    # re-init's zeroes, not some tick's numbers. Null before anything compares two reads, so a re-init's zeroes
-    # never read as values that "lowered" (unavailable.values says why).
+    # phydm was re-initialized - it starts with the hardware, on an open, IPS leave or resume that runs
+    # after the chip was powered down (not on an open that leaves the chip powered) - and the tick has not
+    # run since: the value rows are the re-init's zeroes, not some tick's numbers. Null before anything
+    # compares two reads, so a re-init's zeroes never read as values that "lowered"
+    # (unavailable.values says why).
     no_tick = raw.get('phydm_ticked') == 0
     if no_tick:
         for n in TELE_ORDER:

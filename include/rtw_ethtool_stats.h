@@ -323,8 +323,10 @@ RTW_STAT(clm_stamp, gauge, device, events, air, tele.clm_stamp)	/* which load re
  * with that clock says how old the record is, and two reads of the pair
  * say the tick's cadence and any gap in it. phydm_period_ms is the tick's
  * own period, so a reader needs no constant of its own. phydm_inits counts
- * the phydm re-inits (every ifup, IPS leave, resume): each one re-zeroes
- * the value rows; phydm_ticked says whether a copy has run since the last
+ * the phydm re-inits: phydm starts with the hardware, on the first open
+ * and on every open, IPS leave or resume that runs after the chip was
+ * powered down - an open that leaves the chip powered does not re-init it.
+ * Each re-init re-zeroes the value rows; phydm_ticked says whether a copy has run since the last
  * of them, so a reader can tell the init's zeroes from a tick's numbers.
  * phydm_fa_fresh says whether the last copy refreshed the false-alarm,
  * CCA and CRC counts: with ODM_BB_FA_CNT off in the ability mask those
@@ -333,7 +335,7 @@ RTW_STAT(clm_stamp, gauge, device, events, air, tele.clm_stamp)	/* which load re
 RTW_STAT(phydm_tick, counter, device, events, host, tele.tick)	/* dynamic ticks copied since this adapter was probed: kept across phydm inits, so it never restarts */
 RTW_STAT(phydm_tick_ns, gauge, device, ns, host, tele.tick_ns)	/* CLOCK_BOOTTIME of the last copy of the tick's values, ns: a reader on that clock can tell the record's age; a phydm init keeps it, so the numbers a re-init zeroed keep aging until the next copy */
 RTW_STAT(phydm_period_ms, gauge, device, ms, policy, tele.period_ms)	/* the tick's period, ms (RTW_DYNAMIC_CHECK_MS): what one period of the per-tick counts covers; written when the record is set up, so it is never 0 */
-RTW_STAT(phydm_inits, counter, device, events, host, tele.inits)	/* phydm re-inits since this record was set up - every ifup, IPS leave and resume: each one re-zeroes the value rows while tick and stamp carry over */
+RTW_STAT(phydm_inits, counter, device, events, host, tele.inits)	/* phydm re-inits since this record was set up: phydm starts with the hardware, on the first open and on every open, IPS leave or resume that runs after the chip was powered down, not on an open that leaves the chip powered; each re-init re-zeroes the value rows while tick and stamp carry over */
 RTW_STAT(phydm_ticked, gauge, device, flag, host, tele.ticked)	/* 1 once the tick has copied again since the last phydm re-init: 0 means the value rows are that re-init's zeroes, not some tick's numbers */
 RTW_STAT(phydm_fa_fresh, gauge, device, flag, host, tele.fa_fresh)	/* 1 when the last copy refreshed the fa_*, cca_* and crc_* counts and the edcca_on flag: 0 means ODM_BB_FA_CNT is off in the ability mask, so they hold their values from the last copy that refreshed them while the other rows keep updating */
 

@@ -34,10 +34,13 @@
  *
  * The record is set up once, where the device's HAL data is allocated
  * (rtw_hal_data_init): it gets its seqlock and its period there, so a
- * reader before the first ifup reads a zeroed record, never an
- * uninitialized seqlock or a period of 0. A phydm init (every ifup, IPS
- * leave, resume) re-zeroes the values inside a normal write section, bumps
- * inits and clears ticked, and keeps tick and tick_ns: a fresh phydm
+ * reader before the first hardware init reads a zeroed record, never an
+ * uninitialized seqlock or a period of 0. phydm starts with the hardware:
+ * on the first open, and on every open, IPS leave or resume that runs
+ * after the chip was powered down - an open that leaves the chip powered
+ * does not re-init it. A phydm init re-zeroes the values inside a normal
+ * write section, bumps inits and clears ticked, and keeps tick and
+ * tick_ns: a fresh phydm
  * starts counting periods where the old one left off, so tick never jumps
  * back, and a reader tells the re-init from the inits change and the
  * cleared ticked. Until the next tick fills them in, the value fields are

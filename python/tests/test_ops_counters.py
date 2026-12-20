@@ -281,8 +281,9 @@ def test_telemetry_a_record_without_a_period_or_a_tick_answers_instead_of_dividi
 
 
 def test_telemetry_a_phydm_reinit_shows_itself_instead_of_zeroes_under_the_old_tick():
-    # phydm re-inits on every ifup, IPS leave and resume; its record keeps tick and stamp, counts the re-init
-    # and clears ticked until the next tick fills the values in again
+    # phydm re-inits with the hardware: on the first open and on every open, IPS leave or resume that
+    # runs after the chip was powered down, not on an open that leaves the chip powered; its record keeps
+    # tick and stamp, counts the re-init and clears ticked until the next tick fills the values in again
     w = tele_world()
     r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
     prev = {k: r[k] for k in ('tick', 'tick_ns', 'raw', 'epoch')}
@@ -399,7 +400,7 @@ def test_telemetry_the_rate_window_is_not_measured_across_a_reinit_or_a_pause():
     assert r3['since']['reset'] is False and r3['since']['tick_delta'] == 1
     assert r3['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000}
     assert any('paused' in x for x in env['warnings'])
-    # a quick ifdown/ifup between consecutive ticks: the span is in bound, so ONLY the re-init
+    # a power-down and open again between consecutive ticks, quick: the span is in bound, so ONLY the re-init
     # condition keeps observed null here - drop it and this read measures 2000 ms as the window
     set_row(w, 'phydm_tick_ns', 84000000000)  # one nominal period after the previous read's tick
     set_row(w, 'phydm_inits', 1)
