@@ -1075,6 +1075,10 @@ struct rf_ctl_t {
 
 #ifdef CONFIG_DFS
 	u8 csa_ch;
+	/* the csa_tx_drop proc file asks the next switch for the no-channel
+	 * tail; consumed by rtw_dfs_ch_switch_hdl() once, selects no channel
+	 */
+	u8 dbg_csa_tx_drop_once;
 
 #ifdef CONFIG_DFS_MASTER
 	_timer radar_detect_timer;

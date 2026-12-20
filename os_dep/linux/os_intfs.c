@@ -4386,6 +4386,22 @@ int _netdev_open(struct net_device *pnetdev)
 		rtw_btcoex_IpsNotify(padapter, IPS_NONE);
 #endif /* CONFIG_BT_COEXIST */
 #endif /* CONFIG_PLATFORM_INTEL_BYT		 */
+	} else if (!rtw_is_hw_init_completed(padapter)) {
+		/*
+		 * An adapter up on a chip that is not initialized: the
+		 * channel-switch drop's bring-up failed (rtw_csa_tx_drop_run())
+		 * and left it this way, with TX taken off for the device. This is
+		 * the recovery its log names -- bringing the interface down and
+		 * up again -- and it runs the same bring-up a power save leave
+		 * runs, rtw_reset_drv_sw() (the driver side, TX enabled for the
+		 * device again) and ips_netdrv_open() (the chip), because the
+		 * block above cannot be taken here: the driver threads are still
+		 * running and it would start them a second time.
+		 */
+		rtw_reset_drv_sw(padapter);
+		status = ips_netdrv_open(padapter);
+		if (status == _FAIL)
+			goto netdev_open_error;
 	}
 	padapter->net_closed = _FALSE;
 

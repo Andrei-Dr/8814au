@@ -18253,7 +18253,7 @@ u8 set_csa_hdl(_adapter *adapter, unsigned char *pbuf)
 #ifdef CONFIG_DFS
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 
-	if (rfctl->csa_ch)
+	if (rfctl->csa_ch || READ_ONCE(rfctl->dbg_csa_tx_drop_once))
 		rtw_dfs_ch_switch_hdl(adapter_to_dvobj(adapter));
 #endif
 	return	H2C_SUCCESS;

@@ -1411,11 +1411,17 @@ exit:
 
 #ifdef CONFIG_DFS
 /*
- * Run the tail of a channel switch that has no channel to go to, on demand
- * (rtw_csa_tx_drop_trigger()): the links end, what the chip holds for them
- * ends with them, the MAC IDs wake -- the shipped sequence, so a write
- * proves it with the frames of live links in the chip. Root only. The links
- * do not survive the write, as they do not survive the switch.
+ * Ask for a channel switch with no channel of the plan in force to go to
+ * (rtw_csa_tx_drop_request()): the write enqueues the shipped
+ * channel-switch command with a one-shot that forces the no-channel tail,
+ * so the whole tail -- MAC IDs to sleep, the switching state, the TX hold,
+ * the links ending, the cycle, the wake -- runs on the command thread
+ * exactly as a radar switch that found no fallback runs it. Nothing of it
+ * runs in this write's context. Refused while the interface is not up with
+ * its chip running (-ENETDOWN), not linked (-EINVAL), or a switch is
+ * already on its way (-EBUSY). Root only. The links do not survive the
+ * switch this asks for, and that is the point: the write proves the tail
+ * with the frames of live links in the chip.
  */
 static ssize_t proc_set_csa_tx_drop(struct file *file, const char __user *buffer, size_t count, loff_t *pos, void *data)
 {
@@ -1433,8 +1439,16 @@ static ssize_t proc_set_csa_tx_drop(struct file *file, const char __user *buffer
 	}
 
 	if (rtw_proc_write_str(tmp, buffer, count)) {
-		if (sscanf(tmp, "%d", &v) == 1 && v == 1)
-			rtw_csa_tx_drop_trigger(padapter);
+		if (sscanf(tmp, "%d", &v) == 1 && v == 1) {
+			if (!padapter->bup || padapter->net_closed || !rtw_is_hw_init_completed(padapter))
+				return -ENETDOWN;
+
+			if (!check_fwstate(&padapter->mlmepriv, WIFI_ASOC_STATE))
+				return -EINVAL;
+
+			if (rtw_csa_tx_drop_request(padapter) != _SUCCESS)
+				return -EBUSY;
+		}
 	}
 
 	return count;

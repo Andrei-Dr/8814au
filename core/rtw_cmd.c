@@ -4555,11 +4555,13 @@ static u8 rtw_dfs_ch_switch_fallback_ch(struct dvobj_priv *dvobj)
  * the chip: a link (a station, an ad hoc BSS), a BSS of ours (an AP, a mesh),
  * a link being made, a scan on its way, a monitor in either of its two forms
  * (the interface in monitor mode, and the monitor vif added through cfg80211,
- * which sets no fwstate on the adapter it sends through), or one of ours while
- * WPS runs. @switched_ifbmp holds the stations the switch ends with their
- * frames, so they are not a reason to skip. An interface that is up and idle
- * is none of these: the power cycle is what an idle chip goes through by
- * itself (rtw_pwr_unassociated_idle()).
+ * which sets no fwstate on the adapter it sends through), one of ours while
+ * WPS runs, or a P2P device listening: the listen state carries no bit in the
+ * states below and its social-channel presence is exactly what the cycle
+ * would take away from it. @switched_ifbmp holds the stations the switch ends
+ * with their frames, so they are not a reason to skip. An interface that is
+ * up and idle is none of these: the power cycle is what an idle chip goes
+ * through by itself (rtw_pwr_unassociated_idle()).
  */
 static _adapter *rtw_csa_tx_drop_other(struct dvobj_priv *dvobj, u8 switched_ifbmp)
 {
@@ -4590,6 +4592,12 @@ static _adapter *rtw_csa_tx_drop_other(struct dvobj_priv *dvobj, u8 switched_ifb
 				   WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE |
 				   WIFI_AP_STATE | WIFI_MESH_STATE))
 			return iface;
+
+		/* the P2P device listening on the social channel holds no bit above */
+#ifdef CONFIG_P2P
+		if (rtw_p2p_chk_state(&iface->wdinfo, P2P_STATE_LISTEN))
+			return iface;
+#endif
 	}
 
 	return NULL;
@@ -4640,11 +4648,18 @@ static _adapter *rtw_csa_tx_drop_other(struct dvobj_priv *dvobj, u8 switched_ifb
  * powered down, TX off for the device (the enable rtw_reset_drv_sw() made is
  * taken back), the interface marked closed, the MAC not initialized. No
  * transmit path runs from it: TX is off for the device, its queues were
- * stopped by the down and none wakes them, and the recovery is bringing the
- * interface down and up again, which takes the path that initializes a chip
- * not yet initialized (rtw_is_hw_init_completed() is false).
+ * stopped by the down and none wakes them. The recovery is bringing the
+ * interface down and up again: the _netdev_open() this build compiles sees
+ * an adapter up on a chip that is not initialized and runs this same bring-
+ * up (rtw_reset_drv_sw() and ips_netdrv_open()), without starting the driver
+ * threads a second time.
+ *
+ * It returns _SUCCESS when the chip is left running -- the cycle ran, or
+ * there was nothing held for it to send -- and _FAIL when the chip did not
+ * come back, which is how the caller knows not to wake MAC IDs that went
+ * with the chip.
  */
-static void rtw_csa_tx_drop_run(_adapter *adapter)
+static int rtw_csa_tx_drop_run(_adapter *adapter)
 {
 	_adapter *pri = GET_PRIMARY_ADAPTER(adapter);
 	struct pwrctrl_priv *pwrpriv = adapter_to_pwrctl(pri);
@@ -4654,9 +4669,17 @@ static void rtw_csa_tx_drop_run(_adapter *adapter)
 	_enter_pwrlock(&pwrpriv->lock);
 
 	if (pwrpriv->bips_processing || pwrpriv->rf_pwrstate == rf_off) {
+		u8 go = 0x00;
+
 		_exit_pwrlock(&pwrpriv->lock);
+		/*
+		 * The switch paused the chip's TX for a cycle that now does not
+		 * run: release the pause, those frames leave as they would have
+		 * without the drop at all.
+		 */
+		rtw_hal_set_hwreg(pri, HW_VAR_TXPAUSE, &go);
 		RTW_INFO("%s chip already powered down or in a power transition: nothing held for it to send\n", __func__);
-		return;
+		return _SUCCESS;
 	}
 
 	rtw_ips_pwr_down(pri);
@@ -4672,34 +4695,20 @@ static void rtw_csa_tx_drop_run(_adapter *adapter)
 		RTW_INFO("%s dropped what the chip held for the ended links: power cycled in %d ms\n",
 			 __func__, rtw_get_passing_time_ms(start));
 	else
-		RTW_ERR("%s the chip did not come back: it stays powered down, TX off, until the interface goes down and up\n", __func__);
-}
+		RTW_ERR("%s the chip did not come back: it stays powered down, TX off; bringing the interface down and up again brings it back\n", __func__);
 
-/*
- * The tail of a switch the chip could not go away with: end what it holds
- * for the links it ended, unless an interface the switch does not end still
- * has use of the chip -- then the skip is reported with the interface that
- * holds it, so the log says what those frames will do instead.
- */
-static void rtw_csa_tx_drop_stay(_adapter *pri, u8 switched_ifbmp)
-{
-	_adapter *other = rtw_csa_tx_drop_other(adapter_to_dvobj(pri), switched_ifbmp);
-
-	if (other) {
-		RTW_INFO("%s iface %u still uses the chip: what it holds for the ended links leaves on ch%u\n",
-			 __func__, other->iface_id, rtw_get_oper_ch(pri));
-		return;
-	}
-
-	rtw_csa_tx_drop_run(pri);
+	return up;
 }
 
 /*
  * End the links of the interfaces @switched_ifbmp names: the disconnect of a
- * channel switch the chip could not go away with. It sends no deauthentication
- * (the disconnect handler keeps quiet while a switch is pending), it ends the
- * link and frees its frames; what the chip already holds is not freed here,
- * that is what rtw_csa_tx_drop_run() is for.
+ * channel switch the chip could not go away with. The disconnect handler
+ * sends no deauthentication while a radar detection holds the switch quiet;
+ * the debug request runs the same tail without a radar behind it, and its
+ * deauthentications are held by the pause the switch put on the chip's TX
+ * before this loop and discarded by the cycle. It ends the link and frees
+ * its frames; what the chip already holds is not freed here, that is what
+ * rtw_csa_tx_drop_run() is for.
  */
 static void rtw_dfs_end_links(_adapter *pri, u8 switched_ifbmp)
 {
@@ -4722,24 +4731,34 @@ static void rtw_dfs_end_links(_adapter *pri, u8 switched_ifbmp)
 }
 
 /*
- * The debug trigger of the tail (a root write of 1 to the csa_tx_drop file of
- * an interface): the shipped sequence of a switch that has no channel to go
- * to, on demand -- the links end, what the chip holds for them ends with
- * them, and the MAC IDs wake. The links do not survive it, as they do not
- * survive the switch: that is the point, the write proves the sequence the
- * switch runs with the frames of live links in the chip. The interface that
- * still uses the chip once the ended links are gone -- a monitor vif among
- * them -- keeps the cycle off exactly as it does the switch's own tail.
+ * The debug request of the tail (a root write of 1 to the csa_tx_drop file
+ * of an interface): ask for a channel switch with no channel of the plan in
+ * force to go to and enqueue the shipped channel-switch command, so the
+ * whole tail runs on the command thread exactly as a radar switch that
+ * found no fallback runs it -- the MAC IDs to sleep, the switching state,
+ * the TX hold, the links ending, the cycle, the wake. The one-shot is
+ * consumed by the handler once and selects no channel of its own: it only
+ * ever takes the switch toward the tail a switch has when the plan has
+ * nothing to go to, so it cannot make the chip transmit on a channel the
+ * plan lacks. The links do not survive it, as they do not survive the
+ * switch: that is the point, the request proves the sequence with the
+ * frames of live links in the chip.
  */
-void rtw_csa_tx_drop_trigger(_adapter *adapter)
+u8 rtw_csa_tx_drop_request(_adapter *adapter)
 {
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	_adapter *pri = GET_PRIMARY_ADAPTER(adapter);
-	u8 ifbmp_s = rtw_mi_get_ld_sta_ifbmp(pri);
 
-	rtw_dfs_end_links(pri, ifbmp_s);
-	rtw_csa_tx_drop_stay(pri, ifbmp_s);
-	rtw_hal_macid_wakeup_all_used(pri);
-	rtw_mi_os_xmit_schedule(pri);
+	if (rfctl->csa_ch || READ_ONCE(rfctl->dbg_csa_tx_drop_once))
+		return _FAIL;	/* a switch is already on its way or requested */
+
+	WRITE_ONCE(rfctl->dbg_csa_tx_drop_once, 1);
+	if (rtw_set_csa_cmd(pri) != _SUCCESS) {
+		WRITE_ONCE(rfctl->dbg_csa_tx_drop_once, 0);
+		return _FAIL;	/* the command could not be queued: the write says so */
+	}
+
+	return _SUCCESS;
 }
 
 void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
@@ -4748,6 +4767,7 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 	_adapter *pri_adapter = dvobj_get_primary_adapter(dvobj);
 	u8 ifbmp_m = rtw_mi_get_ap_mesh_ifbmp(pri_adapter);
 	u8 ifbmp_s = rtw_mi_get_ld_sta_ifbmp(pri_adapter);
+	u8 drop = _FALSE;
 	s16 req_ch;
 
 	rtw_hal_macid_sleep_all_used(pri_adapter);
@@ -4770,6 +4790,20 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 				, __func__, rtw_get_oper_ch(pri_adapter));
 		else
 			RTW_INFO("%s switch to ch%d\n", __func__, req_ch);
+	}
+
+	/*
+	 * The debug request (rtw_csa_tx_drop_request()) asks for the tail a
+	 * switch has when the plan in force has no channel to go to: the
+	 * one-shot is consumed here, once, before anything acts on req_ch,
+	 * and it selects no channel of its own.
+	 */
+	if (READ_ONCE(rfctl->dbg_csa_tx_drop_once)) {
+		if (req_ch != 0) {
+			RTW_INFO("%s asked for a switch with no channel to go to\n", __func__);
+			req_ch = 0;
+		}
+		WRITE_ONCE(rfctl->dbg_csa_tx_drop_once, 0);
 	}
 
 	/*
@@ -4816,24 +4850,57 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj)
 			set_channel_bwmode(pri_adapter, req_ch, HAL_PRIME_CHNL_OFFSET_DONT_CARE, CHANNEL_WIDTH_20);
 	}
 
+	/*
+	 * The chip stayed on the ended links' channel (no channel to go to):
+	 * what it still holds for them would leave on that channel the moment
+	 * a MAC ID wakes. That moment is not the wake below: ending a link
+	 * wakes its MAC ID (the disconnect handler reports the station down,
+	 * rtw_sta_mstatus_report() -> rtw_hal_macid_wakeup()), so the decision
+	 * is made and the chip's TX held before the first link ends, not after
+	 * the loop. The pause holds the deauthentications of the loop too --
+	 * the cycle discards them, intended. Nothing releases the pause by
+	 * hand on the way out: the up's power-on sequence resets the MAC
+	 * domain the pause register lives in (rtw_ips_pwr_up() ->
+	 * ips_netdrv_open() -> rtw_hal_init() -> rtw_hal_power_on(),
+	 * hal/rtl8814a/usb/usb_halinit.c:1236, whose _InitPowerOn_8814AU()
+	 * takes REG_CR_8814A to 0x00 and back, usb_halinit.c:348-352), the
+	 * same release every power save leave of this chip has always leaned
+	 * on after HW_VAR_FIFO_CLEARN_UP paused the same register
+	 * (hal/rtl8814a/rtl8814a_hal_init.c:3760); on a bring-up that fails
+	 * the chip stays down and the pause with it. A skip is reported with
+	 * the interface that holds the chip, so the log says what those frames
+	 * will do instead; on a skip and with the choice off, nothing is
+	 * paused and the order is the vendor's. The choice is read once, here,
+	 * where it is made (rtw_csa_tx_drop).
+	 */
+	if (req_ch == 0 && READ_ONCE(rtw_csa_tx_drop)) {
+		_adapter *other = rtw_csa_tx_drop_other(dvobj, ifbmp_s);
+
+		if (other) {
+			RTW_INFO("%s iface %u still uses the chip: what it holds for the ended links leaves on ch%u\n",
+				 __func__, other->iface_id, rtw_get_oper_ch(pri_adapter));
+		} else
+			drop = _TRUE;
+	}
+
+	if (drop) {
+		u8 pause = 0xff;
+
+		rtw_hal_set_hwreg(pri_adapter, HW_VAR_TXPAUSE, &pause);
+	}
+
 	/* make asoc STA ifaces disconnect */
 	/* TODO: true op ch switching */
 	rtw_dfs_end_links(pri_adapter, ifbmp_s);
 
 	rfctl->csa_ch = 0;
 
-	/*
-	 * The chip stayed on the ended links' channel (the fallback had none):
-	 * what it still holds for them would leave on that channel the moment
-	 * the MAC IDs wake. End it with the links, after the disconnect loop
-	 * and before the wake, so nothing wakes a MAC ID between the two. The
-	 * choice is read once, here, where it is made (rtw_csa_tx_drop):
-	 * 0 = those frames leave as they always did. The tail is in every
-	 * build: the power down/up pair it runs does not need power save to
-	 * be configured, only to not be mid-transition when it runs.
-	 */
-	if (req_ch == 0 && READ_ONCE(rtw_csa_tx_drop))
-		rtw_csa_tx_drop_stay(pri_adapter, ifbmp_s);
+	if (drop && rtw_csa_tx_drop_run(pri_adapter) != _SUCCESS)
+		/* The MAC IDs went with the chip; waking them would write the
+		 * registers of a powered-down MAC. Bringing the interface down
+		 * and up again brings the chip back.
+		 */
+		return;
 
 	rtw_hal_macid_wakeup_all_used(pri_adapter);
 	rtw_mi_os_xmit_schedule(pri_adapter);
