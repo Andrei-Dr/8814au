@@ -9,12 +9,15 @@
 # the choice read once and only at the decision, every interface that keeps
 # the chip off the cycle named (both monitor forms and the P2P listen state
 # included), the cycle on the pair under the power lock with no power save
-# bookkeeping and the skip releasing the pause, the one-shot of the debug
-# request consumed by the handler that acts on it and forcing the tail only
-# by taking the channel away, the request only enqueuing the shipped command,
-# its proc file refusing a write that has no chip or no link under it, and
-# the open this build compiles bringing back an adapter whose bring-up
-# failed.
+# bookkeeping and the skip releasing the pause, the force of the debug request
+# taken from the command it rode in, consumed by the handler that acts on it,
+# forcing the tail only by taking the channel away and marking the switch
+# announced so the forced run is as quiet as the radar run, the request only
+# gating and enqueuing (nothing it arms that a dropped command could leave
+# behind), its proc file refusing a write that has no chip or no link under
+# it, and the open this build compiles bringing back an adapter whose
+# bring-up failed -- only the one that failure NAMED with its flag, never a
+# chip power save left in the same two fields.
 
 rule the switch decides on the drop, holds the chip's TX before the first link ends, and wakes only after the cycle
 in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
@@ -60,23 +63,31 @@ never ^pwrpriv->rf_pwrstate =
 need pri->net_closed = _TRUE;
 need rtw_hal_set_hwreg\(pri, HW_VAR_TXPAUSE, &go\);
 need return up;
+order if \(up != _SUCCESS\) \{ => RTW_DISABLE_FUNC\(pri, DF_TX_BIT\); => WRITE_ONCE\(pwrpriv->csa_tx_drop_down, 1\);
 
-rule the handler consumes the one-shot once, before the decision acts on it, and forces the tail by taking the channel away, never by picking one
+rule the handler takes the force that rode in the command, before the decision acts on the channel, marks the switch it forces as announced so its ending loop is quiet, and forces the tail by taking the channel away, never by picking one
 in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
-count 1 WRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 0\);
-order if \(READ_ONCE\(rfctl->dbg_csa_tx_drop_once\)\) \{ => if \(req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)\) \{
-guard if \(READ_ONCE\(rfctl->dbg_csa_tx_drop_once\)\) \{ => WRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 0\);
-guard if \(req_ch != 0\) \{ => req_ch = 0;
+count 1 rfctl->csa_ch = CSA_TX_DROP_CH;
+count 1 ^rfctl->csa_ch = 0;$
+guard if \(drop_force && !rfctl->csa_ch\) => rfctl->csa_ch = CSA_TX_DROP_CH;
+guard if \(drop_force && req_ch != 0\) => req_ch = 0;
+order if \(drop_force && req_ch != 0\) \{ => if \(req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)\) \{
 only req_ch = .*; => req_ch = 0;|req_ch = rtw_[a-z_]*\(|req_ch = RTW_CH_[A-Z_]*;|req_ch = rfctl->csa_ch;|req_ch = REQ_CH_NONE;
+never dbg_csa_tx_drop_once
 
-rule the debug request gates, arms and enqueues, and nothing else: the tail runs where the shipped command runs
+rule the debug request only gates and enqueues the shipped command with the force in its parameter -- nothing it arms that a dropped command could leave behind -- and the tail runs where the shipped command runs
 in core/rtw_cmd.c rtw_csa_tx_drop_request
-guard if \(rfctl->csa_ch \|\| READ_ONCE\(rfctl->dbg_csa_tx_drop_once\)\) => return _FAIL;
-order WRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 1\); => if \(rtw_set_csa_cmd\(pri\) != _SUCCESS\) \{
-count 1 rtw_set_csa_cmd\(pri\)
+guard if \(rfctl->csa_ch\) => return _FAIL;
+count 1 rtw_set_csa_cmd\(pri, _TRUE\)
+never dbg_csa_tx_drop_once|csa_tx_drop_down
+never rfctl->csa_ch = 
 never rtw_dfs_end_links|rtw_ips_pwr_|rtw_hal_macid_wakeup|rtw_csa_tx_drop_run\(
+in core/rtw_cmd.c rtw_set_csa_cmd
+need param->force = force;
+need init_h2fwcmd_w_parm_no_rsp\(cmdobj, param, GEN_CMD_CODE\(_SetChannelSwitch\)\);
+never init_h2fwcmd_w_parm_no_parm_rsp
 in core/rtw_mlme_ext.c set_csa_hdl
-guard if \(rfctl->csa_ch \|\| READ_ONCE\(rfctl->dbg_csa_tx_drop_once\)\) => rtw_dfs_ch_switch_hdl\(adapter_to_dvobj\(adapter\)\);
+guard if \(rfctl->csa_ch \|\| param->force\) => rtw_dfs_ch_switch_hdl\(adapter_to_dvobj\(adapter\), param->force\);
 
 rule the csa_tx_drop file asks for the switch and runs no part of the tail itself, refusing what cannot carry it
 in os_dep/linux/rtw_proc.c proc_set_csa_tx_drop
@@ -85,7 +96,9 @@ guard if \(!padapter->bup \|\| padapter->net_closed \|\| !rtw_is_hw_init_complet
 guard if \(!check_fwstate\(&padapter->mlmepriv, WIFI_ASOC_STATE\)\) => return -EINVAL;
 guard if \(rtw_csa_tx_drop_request\(padapter\) != _SUCCESS\) => return -EBUSY;
 
-rule an adapter up on a chip that is not initialized is brought back by the open this build compiles -- the recovery a failed bring-up names
+rule an adapter up on a chip that is not initialized is brought back by the open this build compiles only when the failed bring-up named it: the flag, not the two fields -- a chip power save left off belongs to the next power save leave, and an open that took it up behind power save's back made the next leave bring it up a second time
 in os_dep/linux/os_intfs.c _netdev_open
 need rtw_reset_drv_sw\(padapter\);
 order rtw_reset_drv_sw\(padapter\); => status = ips_netdrv_open\(padapter\); => goto netdev_open_error;
+guard if \(READ_ONCE\(pwrctrlpriv->csa_tx_drop_down\) && !rtw_is_hw_init_completed\(padapter\)\) => WRITE_ONCE\(pwrctrlpriv->csa_tx_drop_down, 0\);
+count 2 WRITE_ONCE\(pwrctrlpriv->csa_tx_drop_down, 0\);

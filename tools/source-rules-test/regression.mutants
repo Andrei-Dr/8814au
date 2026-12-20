@@ -879,25 +879,25 @@ mutant regression 365 (csa-drop.rules): a failed bring-up wakes the MAC IDs of a
 file core/rtw_cmd.c
 perl s/\t\treturn;(\n\n\trtw_hal_macid_wakeup_all_used\(pri_adapter\);)/$1/
 
-mutant regression 366 (csa-drop.rules): the handler never consumes the one-shot -- every later switch is forced
+mutant regression 366 (csa-drop.rules): the handler forces every switch, not only the one whose command carried the force
 file core/rtw_cmd.c
-perl s/\t\tWRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 0\);(\n\t\})/\t\t;$1/
+perl s/if \(drop_force && req_ch != 0\)/if (req_ch != 0)/
 
-mutant regression 367 (csa-drop.rules): the one-shot picks a channel instead of taking the channel away
+mutant regression 367 (csa-drop.rules): the forced switch picks a channel instead of taking the channel away
 file core/rtw_cmd.c
-perl s/\t\t\treq_ch = 0;/\t\t\treq_ch = 36;/
+perl s/\t\treq_ch = 0;/\t\treq_ch = 36;/
 
 mutant regression 368 (csa-drop.rules): the P2P listen state stops being a reason to skip the cycle
 file core/rtw_cmd.c
 perl s/if \(rtw_p2p_chk_state\(&iface->wdinfo, P2P_STATE_LISTEN\)\)/if (false)/
 
-mutant regression 369 (csa-drop.rules): the open this build compiles loses the branch that brings a failed bring-up back
+mutant regression 369 (csa-drop.rules): the open's branch keys on the two fields alone, not on the flag the failure set -- a chip power save left off is brought up behind power save's back
 file os_dep/linux/os_intfs.c
-perl s/\} else if \(!rtw_is_hw_init_completed\(padapter\)\) \{[^{}]*\}/}/
+perl s/\} else if \(READ_ONCE\(pwrctrlpriv->csa_tx_drop_down\) && !rtw_is_hw_init_completed\(padapter\)\) \{/} else if (!rtw_is_hw_init_completed(padapter)) {/
 
 mutant regression 370 (csa-drop.rules): the shipped command's handler stops running the tail for a requested switch
 file core/rtw_mlme_ext.c
-perl s/if \(rfctl->csa_ch \|\| READ_ONCE\(rfctl->dbg_csa_tx_drop_once\)\)/if (rfctl->csa_ch)/
+perl s/if \(rfctl->csa_ch \|\| param->force\)/if (rfctl->csa_ch)/
 
 mutant regression 371 (csa-drop.rules): the debug request stops gating on a switch already on its way
 file core/rtw_cmd.c
@@ -907,3 +907,27 @@ mutant regression 372 (csa-drop.rules): the csa_tx_drop file stops refusing a wr
 file os_dep/linux/rtw_proc.c
 perl s/return -ENETDOWN;/;/
 
+
+mutant regression 373 (csa-drop.rules): the debug request arms a global again -- a command dropped at the queue filter would leave every later write refused and the next real switch forced
+file core/rtw_cmd.c
+perl s/\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/
+
+mutant regression 374 (csa-drop.rules): the forced run is not marked announced -- its ending loop sends deauthentications and waits for each acknowledgement
+file core/rtw_cmd.c
+perl s/\t\trfctl->csa_ch = CSA_TX_DROP_CH;/\t\trfctl->csa_ch = 0;/
+
+mutant regression 375 (csa-drop.rules): the command forgets the force it was built with -- the write asks and the switch tunes as usual
+file core/rtw_cmd.c
+perl s/\tparam->force = force;//
+
+mutant regression 376 (csa-drop.rules): a failed bring-up does not name its recovery -- the open's branch can never fire and the chip has no way back
+file core/rtw_cmd.c
+perl s/\t\tWRITE_ONCE\(pwrpriv->csa_tx_drop_down, 1\);//
+
+mutant regression 377 (csa-drop.rules): the recovery branch resets the driver but never brings the chip up
+file os_dep/linux/os_intfs.c
+perl s/\t\tstatus = ips_netdrv_open\(padapter\);/\t\tstatus = _SUCCESS;/
+
+mutant regression 378 (csa-drop.rules): the full bring-up of a closed adapter leaves the flag armed for a failure long since recovered
+file os_dep/linux/os_intfs.c
+perl s/\t\tWRITE_ONCE\(pwrctrlpriv->csa_tx_drop_down, 0\);(\n\n#ifdef CONFIG_PLATFORM_INTEL_BYT)/$1/
