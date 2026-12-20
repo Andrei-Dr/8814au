@@ -6,14 +6,14 @@
   },
   "metadata": {
     "description": "The rtl8814au plugin: the SDK's MCP server and its skill.",
-    "version": "1.1.0"
+    "version": "1.2.0"
   },
   "plugins": [
     {
       "name": "rtl8814au",
       "source": "./",
       "description": "The rtl8814au SDK's MCP server and its skill.",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "license": "MIT"
     }
   ]

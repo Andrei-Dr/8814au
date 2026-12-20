@@ -586,7 +586,7 @@ Its `result`:
   "catalog": "1.3",
   "major": 1,
   "minor": 3,
-  "package": "1.1.0",
+  "package": "1.2.0",
   "rtw_api": "1.3+fad1a26c800b"
 }
 ```
