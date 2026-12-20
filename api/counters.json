@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 146,
+  "count": 148,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -1209,7 +1209,7 @@
       "scope": "device",
       "unit": "ns",
       "domain": "host",
-      "doc": "CLOCK_BOOTTIME of the last copy of the tick's values, ns: a reader on that clock can tell the record's age"
+      "doc": "CLOCK_BOOTTIME of the last copy of the tick's values, ns: a reader on that clock can tell the record's age; a phydm init keeps it, so the numbers a re-init zeroed keep aging until the next copy"
     },
     {
       "name": "phydm_period_ms",
@@ -1218,7 +1218,25 @@
       "scope": "device",
       "unit": "ms",
       "domain": "policy",
-      "doc": "the tick's period, ms (RTW_DYNAMIC_CHECK_MS): what one period of the per-tick counts covers"
+      "doc": "the tick's period, ms (RTW_DYNAMIC_CHECK_MS): what one period of the per-tick counts covers; written when the record is set up, so it is never 0"
+    },
+    {
+      "name": "phydm_inits",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "host",
+      "doc": "phydm re-inits since this record was set up - every ifup, IPS leave and resume: each one re-zeroes the value rows while tick and stamp carry over"
+    },
+    {
+      "name": "phydm_ticked",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "flag",
+      "domain": "host",
+      "doc": "1 once the tick has copied again since the last phydm re-init: 0 means the value rows are that re-init's zeroes, not some tick's numbers"
     },
     {
       "name": "cfo_khz",
@@ -1246,7 +1264,7 @@
       "scope": "device",
       "unit": "flag",
       "domain": "policy",
-      "doc": "1 once the CFO tracking has begun adjusting the crystal capacity"
+      "doc": "the CFO tracking's adjust state now: 1 while it is adjusting the crystal capacity, 0 while the offset sits at or under its stop threshold, back to 1 at every phydm init - not a latch"
     },
     {
       "name": "mon_fcsfail_if",
