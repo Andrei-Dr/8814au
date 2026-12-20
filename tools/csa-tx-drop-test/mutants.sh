@@ -1,14 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# Proof that the test can fail: break the cut-out code of core/rtw_cmd.c one
-# way at a time in a scratch copy, rebuild, and require the test run to fail.
-# A mutant that survives means the tail's rule it breaks is not tested; a
-# pattern that no longer matches the source is an error too, so this list
-# cannot silently rot.
+# Proof that the test can fail: break the cut-out code of core/rtw_cmd.c --
+# or, for the two facts that live in the modeled open, the model in
+# drop_shim.h -- one way at a time in a scratch copy, rebuild, and require
+# the test run to fail. A mutant that survives means the tail's rule it
+# breaks is not tested; a pattern that no longer matches the source is an
+# error too, so this list cannot silently rot.
 #
-# Each entry: name | perl substitution applied to the whole scratch copy of
-# core/rtw_cmd.c.
+# Each entry: name [file] | perl substitution applied to the whole scratch
+# copy of that file (default core/rtw_cmd.c).
 set -u
 cd "$(dirname "$0")" || exit 2
 inc=${INC:-../../include}
@@ -31,12 +32,19 @@ fresh() {
 }
 
 mutant() {
-	name=$1 subst=$2
+	name=$1
+	file=core/rtw_cmd.c
+	if [ "$2" = "-f" ]; then file=$3; shift 2; fi
+	subst=$2
 	total=$((total + 1))
 	fresh
-	perl -0pi -e "$subst" "$tmp/core/rtw_cmd.c"
-	if cmp -s "$core/rtw_cmd.c" "$tmp/core/rtw_cmd.c"; then
-		echo "STALE    $name: the pattern does not match core/rtw_cmd.c"
+	perl -0pi -e "$subst" "$tmp/$file"
+	case $file in
+	core/*) orig="$core/${file#core/}" ;;
+	*) orig="$PWD/$file" ;;
+	esac
+	if cmp -s "$orig" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
 		return
 	fi
@@ -96,26 +104,44 @@ mutant cycle-without-the-power-lock \
 # the debug request enqueues nothing: the write reports success and the
 # shipped command never runs, so no tail ever happens
 mutant request-no-enqueue \
-	's/if \(rtw_set_csa_cmd\(pri\) != _SUCCESS\)/if (false)/'
+	's/if \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/if (false)/'
 
-# the debug request is not gated: two writes enqueue two switches and the
-# second overwrites the one-shot of the first
+# the debug request is not gated: a write lands while a real switch is on
+# its way and its forced tail would take that switch from its channel
 mutant request-no-busy-check \
-	's/if \(rfctl->csa_ch \|\| READ_ONCE\(rfctl->dbg_csa_tx_drop_once\)\)/if (false)/'
+	's/\tif \(rfctl->csa_ch\)\n\t\treturn _FAIL;/\tif (false)\n\t\treturn _FAIL;/'
 
-# a failed enqueue leaves the one-shot standing: the NEXT real switch is
-# forced by a write whose command was never queued
-mutant request-keeps-flag-on-enqueue-fail \
-	's/!= _SUCCESS\) \{\n\t\tWRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 0\);/!= _SUCCESS) {\n\t\t;/'
+# L3: the request arms a global again -- a command dropped instead of run
+# would leave every later write refused (-EBUSY) and the next real switch
+# forced: the request must only enqueue, the force rides in the command
+mutant request-arms-a-global-again \
+	's/\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/'
 
-# the handler never consumes the one-shot: every later switch is forced too
-mutant force-not-consumed \
-	's/\t\tWRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 0\);(\n\t\})/\t\t;$1/'
+# the force is not taken from the command but worn by every switch: a switch
+# that has a channel to go to is forced to the tail and the drop runs
+mutant force-for-every-switch \
+	's/if \(drop_force && req_ch != 0\)/if (req_ch != 0)/'
 
-# the one-shot is consumed but forces nothing: the switch keeps the channel
-# the fallback found and the drop never runs for the write that asked
+# the force is taken and forces nothing: the switch keeps the channel the
+# fallback found and the drop never runs for the write that asked
 mutant force-never-forces \
-	's/\t\tif \(req_ch != 0\) \{/\t\tif (false) {/'
+	's/\tif \(drop_force && req_ch != 0\) \{/\tif (false) {/'
+
+# L4: the forced run is not marked announced: its ending loop sends the
+# deauthentications and the command thread waits an acknowledgement for
+# each -- the radar run it otherwise matches sends none
+mutant force-not-marked-announced \
+	's/\tif \(drop_force && !rfctl->csa_ch\)\n\t\trfctl->csa_ch = CSA_TX_DROP_CH;/\tif (false)\n\t\trfctl->csa_ch = CSA_TX_DROP_CH;/'
+
+# the sentinel outlives the loop: the "switch on its way" quiet would stay
+# armed on the chip after the forced switch ended
+mutant sentinel-outlives-the-loop \
+	's/\trfctl->csa_ch = 0;\n/\tif (rfctl->csa_ch != CSA_TX_DROP_CH) rfctl->csa_ch = 0;\n/'
+
+# the failed bring-up does not name its recovery to the open: the open's
+# branch (its flag) can never fire and the chip has no way back
+mutant failed-up-does-not-name-it \
+	's/\t\tWRITE_ONCE\(pwrpriv->csa_tx_drop_down, 1\);//'
 
 # the pause is put on after the disconnect loop (the H1 order): every wake
 # inside the loop -- the disconnect wakes its own MAC ID -- sends the frames
@@ -142,6 +168,18 @@ mutant wake-on-failed-up \
 # cycle takes the social-channel presence away from a listening device (L2)
 mutant p2p-listen-not-checked \
 	's/if \(rtw_p2p_chk_state\(&iface->wdinfo, P2P_STATE_LISTEN\)\)/if (false)/'
+
+# the modeled open takes its branch on the bare two fields, as the round-2
+# code did: in a power save build an IPS-off chip (adapter up, chip not
+# initialized) is brought up behind power save's back, and the next leave
+# brings it up a second time
+mutant open-branch-ignores-the-flag -f drop_shim.h \
+	's/\} else if \(pwr->csa_tx_drop_down && !hw_init\) \{/} else if (!hw_init) {/'
+
+# the modeled open recovers without clearing the flag: a later IPS-off chip
+# would find the branch armed for a failure long since recovered
+mutant open-branch-forgets-to-clear-the-flag -f drop_shim.h \
+	's/\t\tpwr->csa_tx_drop_down = 0;\n\t\tev\("recover_open"\);/\t\tev("recover_open");/'
 
 # the decision to skip for another interface is not taken: the cycle runs
 # with a monitor or a second BSS on the chip

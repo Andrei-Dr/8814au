@@ -109,6 +109,12 @@ typedef unsigned long systime;
 #define P2P_STATE_NONE 0
 #define P2P_STATE_LISTEN 2
 
+/* the channel the forced switch marks itself with (mirrors rtw_cmd.c): no
+ * plan has it, so the switch decides as one with no announced channel, while
+ * everything asking "is a switch on its way" sees one -- the quiet run
+ */
+#define CSA_TX_DROP_CH 0xFF
+
 typedef enum { SCAN_PASSIVE = 0, SCAN_ACTIVE } RT_SCAN_TYPE;
 typedef struct { u8 ChannelNum; RT_SCAN_TYPE ScanType; } RT_CHANNEL_INFO;
 
@@ -121,7 +127,6 @@ struct rf_ctl_t {
 	int choose_chset_mutex;
 	u8 non_ocp[MAX_CHANNEL_NUM];	/* by index of channel_set: in its non-occupancy time */
 	u8 csa_ch;
-	u8 dbg_csa_tx_drop_once;
 };
 
 struct registry_priv { u8 wireless_mode; };
@@ -133,6 +138,11 @@ struct pwrctrl_priv {
 	bool bips_processing;
 	enum rt_rf_power_state rf_pwrstate;
 	enum rt_rf_power_state change_rfpwrstate;
+	/* mirrors the driver: only the drop's failed bring-up sets it, only
+	 * the open's recovery branch reads and clears it -- an IPS-off chip
+	 * (rf_off, not initialized, adapter up) must not take that branch
+	 */
+	u8 csa_tx_drop_down;
 };
 
 struct _adapter;
@@ -440,6 +450,8 @@ static void _exit_pwrlock(int *l)
 
 /* ---- the calls of the switch: who was told, and when ---- */
 
+static u8 csa_ch_at_disc = 0xff;	/* csa_ch as the last disconnect saw it: the quiet gate of disconnect_hdl */
+
 static inline u8 rtw_mi_get_ld_sta_ifbmp(_adapter *adapter)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
@@ -504,6 +516,7 @@ static void rtw_disassoc_cmd(_adapter *a, u32 r, u8 d)
 	 * with the chip's pause not on, what the chip holds for the link
 	 * leaves on the channel the chip stayed on -- the order that must
 	 * not happen (the pause belongs before the first disconnect) */
+	csa_ch_at_disc = a->dvobj->rfctl.csa_ch;	/* what the disconnect handler sees as announced: the quiet gate */
 	macid_awake[a->iface_id] = 1;
 	if (!tx_paused) {
 		frames_leaked++;
@@ -526,11 +539,15 @@ static void set_channel_bwmode(_adapter *a, u8 ch, u8 off, u8 bw)
 /* ---- the debug request's enqueue, and the open this build compiles ---- */
 
 static int csa_cmd_fail;	/* the enqueue of the channel-switch command fails once */
+static int csa_cmd_force;	/* what the last enqueued command carries in its parameter */
+static int csa_cmd_enq;		/* how many channel-switch commands were enqueued */
 
-static u8 rtw_set_csa_cmd(_adapter *a)
+static u8 rtw_set_csa_cmd(_adapter *a, u8 force)
 {
 	(void)a;
 	ev("csa_cmd");
+	csa_cmd_force = force;
+	csa_cmd_enq++;
 	if (csa_cmd_fail) {
 		csa_cmd_fail = 0;
 		return _FAIL;
@@ -540,14 +557,21 @@ static u8 rtw_set_csa_cmd(_adapter *a)
 
 /* the _netdev_open of this build (CONFIG_NEW_NETDEV_HDL is not set for
  * 8814A): the full init -- with the thread starts -- only when the adapter
- * is down; the branch the drop's failed bring-up is recovered by runs
- * rtw_reset_drv_sw() and ips_netdrv_open() and starts no thread again */
+ * is down; the branch the drop's failed bring-up is NAMED into (its flag,
+ * not the bare two fields an IPS chip shows too) runs rtw_reset_drv_sw()
+ * and ips_netdrv_open(), what the failed bring-up was itself running; the
+ * thread-start count stays a characterization check: the full block is the
+ * first bring-up of a closed adapter, and rtw_start_drv_threads would in
+ * fact skip threads that run -- the claim this lane first made was wrong,
+ * the branch is taken because it is the bring-up that fits this state */
 static int thread_starts;	/* must not grow when a still-running adapter is reopened */
 static int open_rc;
 static int fail_next_recover;
 
 static void mock_netdev_open(_adapter *a)
 {
+	struct pwrctrl_priv *pwr = &a->dvobj->pwr;
+
 	open_rc = 0;
 	if (!a->bup) {
 		hw_init = 1;
@@ -555,18 +579,23 @@ static void mock_netdev_open(_adapter *a)
 		tx_paused = 0;
 		thread_starts++;
 		a->bup = true;
+		pwr->csa_tx_drop_down = 0;	/* a full bring-up owes no failed drop its recovery */
 		ev("full_open");
-	} else if (!hw_init) {
+	} else if (pwr->csa_tx_drop_down && !hw_init) {
+		/* the branch the drop's failed bring-up is named into: without
+		 * the flag an IPS-off chip takes neither branch, as the vendor's
+		 * open does, and the next power save leave brings it up */
 		tx_enabled = 1;		/* rtw_reset_drv_sw(): DF_TX_BIT on for the device */
 		a->net_closed = false;	/* ips_netdrv_open marks the interface open before the re-init */
 		if (fail_next_recover) {
 			fail_next_recover = 0;
-			open_rc = -1;	/* rtw_hal_init failed: goto netdev_open_error, the chip stays down */
+			open_rc = -1;	/* rtw_hal_init failed: goto netdev_open_error, the chip stays down, the flag stays: up again retries */
 			ev("recover_fail");
 			return;
 		}
 		hw_init = 1;		/* ips_netdrv_open()'s rtw_hal_init */
-		tx_paused = 0;		/* its power-on resets the MAC domain, pause released */
+		tx_paused = 0;		/* its power-on resets the MAC register block, pause released */
+		pwr->csa_tx_drop_down = 0;
 		ev("recover_open");
 	}
 	a->net_closed = false;
@@ -646,6 +675,9 @@ static void env_reset(const RT_CHANNEL_INFO *set, int n, u8 wireless_mode, u8 cs
 	fail_next_up = 0;
 	fail_next_recover = 0;
 	csa_cmd_fail = 0;
+	csa_cmd_force = 0;
+	csa_cmd_enq = 0;
+	csa_ch_at_disc = 0xff;
 	frames_leaked = 0;
 	memset(macid_awake, 0, sizeof(macid_awake));
 	pwr_depth = 0;
