@@ -1314,6 +1314,7 @@ void rtw_phydm_tele_reset(struct rtw_phydm_tele *t)
 	write_seqlock(&t->seq);
 	t->inits = t->inits + 1;
 	t->ticked = 0;
+	t->fa_fresh = 0;
 	t->fa_cck = 0;
 	t->fa_ofdm = 0;
 	t->cca_cck = 0;
@@ -1381,38 +1382,49 @@ void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
 	struct phydm_fa_struct *f = &phydm->false_alm_cnt;
 	struct phydm_cfo_track_struct *cfo = &phydm->dm_cfo_track;
 	struct ccx_info *ccx = &phydm->dm_ccx_info;
+	u8 fa_fresh;
 	int i;
 
 	BUILD_BUG_ON(RTW_TELE_NHM_BINS != NHM_RPT_NUM);
 	BUILD_BUG_ON(RTW_TELE_NHM_THS != NHM_TH_NUM);
 
 	/*
-	 * Nothing new was computed this tick: the watchdog was disabled, or
-	 * the false-alarm statistics - the one phydm function that refreshes
-	 * the count rows - return without touching them (phydm_dig.c, off in
-	 * the ability mask). Publishing then would republish last period's
-	 * numbers under a stamp this tick never earned.
+	 * Nothing was computed this tick: the phydm watchdog was disabled.
+	 * Publishing would republish last period's numbers under a stamp
+	 * this tick never earned.
 	 */
-	if (phydm->disable_phydm_watchdog || !(phydm->support_ability & ODM_BB_FA_CNT))
+	if (phydm->disable_phydm_watchdog)
 		return; /* phydm skipped this tick: the record keeps its age */
+
+	/*
+	 * The false-alarm statistics - the one phydm function that refreshes
+	 * the FA/CCA/CRC counts - return without touching them when
+	 * ODM_BB_FA_CNT is off in the ability mask (phydm_dig.c). NHM, CLM
+	 * and CFO are other functions' work, so the mask freezes exactly the
+	 * counts it gates, flagged by fa_fresh, not the whole tick.
+	 */
+	fa_fresh = (phydm->support_ability & ODM_BB_FA_CNT) ? 1 : 0;
 
 	write_seqlock(&t->seq);
 	t->tick_ns = rtw_phydm_tele_boottime_ns();
+	t->fa_fresh = fa_fresh;
 
-	t->fa_cck = f->cnt_cck_fail;
-	t->fa_ofdm = f->cnt_ofdm_fail;
-	t->cca_cck = f->cnt_cck_cca;
-	t->cca_ofdm = f->cnt_ofdm_cca;
-	t->crc_ok_cck = f->cnt_cck_crc32_ok;
-	t->crc_err_cck = f->cnt_cck_crc32_error;
-	t->crc_ok_ofdm = f->cnt_ofdm_crc32_ok;
-	t->crc_err_ofdm = f->cnt_ofdm_crc32_error;
-	t->crc_ok_ht = f->cnt_ht_crc32_ok;
-	t->crc_err_ht = f->cnt_ht_crc32_error;
-	t->crc_ok_vht = f->cnt_vht_crc32_ok;
-	t->crc_err_vht = f->cnt_vht_crc32_error;
-	t->crc_ok_all = f->cnt_crc32_ok_all;
-	t->crc_err_all = f->cnt_crc32_error_all;
+	if (fa_fresh) {
+		t->fa_cck = f->cnt_cck_fail;
+		t->fa_ofdm = f->cnt_ofdm_fail;
+		t->cca_cck = f->cnt_cck_cca;
+		t->cca_ofdm = f->cnt_ofdm_cca;
+		t->crc_ok_cck = f->cnt_cck_crc32_ok;
+		t->crc_err_cck = f->cnt_cck_crc32_error;
+		t->crc_ok_ofdm = f->cnt_ofdm_crc32_ok;
+		t->crc_err_ofdm = f->cnt_ofdm_crc32_error;
+		t->crc_ok_ht = f->cnt_ht_crc32_ok;
+		t->crc_err_ht = f->cnt_ht_crc32_error;
+		t->crc_ok_vht = f->cnt_vht_crc32_ok;
+		t->crc_err_vht = f->cnt_vht_crc32_error;
+		t->crc_ok_all = f->cnt_crc32_ok_all;
+		t->crc_err_all = f->cnt_crc32_error_all;
+	}
 	t->edcca = f->edcca_flag;
 
 #ifdef CLM_SUPPORT
@@ -1473,6 +1485,7 @@ void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_r
 		out->tick_ns = t->tick_ns;
 		out->inits = t->inits;
 		out->ticked = t->ticked;
+	out->fa_fresh = t->fa_fresh;
 		out->period_ms = t->period_ms;
 		out->fa_cck = t->fa_cck;
 		out->fa_ofdm = t->fa_ofdm;

@@ -45,10 +45,14 @@
  * numbers: ticked says which of the two a reading is, and age still names
  * the tick that last wrote.
  *
- * The fill skips the whole copy when phydm skipped this tick - watchdog
- * disabled, or the false-alarm statistics off in the ability mask, which
- * is what refreshes those counts - so the record never republishes last
- * period's numbers under a fresh stamp.
+ * The fill skips the whole copy when the phydm watchdog is disabled: it
+ * computed nothing this tick. When only the false-alarm statistics are
+ * off in the ability mask, the freeze is narrower than the tick:
+ * phydm_false_alarm_counter_statistics is the one function that refreshes
+ * the FA/CCA/CRC counts, so exactly those rows stay at their last fresh
+ * values - flagged so by fa_fresh, which every fill writes - while NHM,
+ * CLM, CFO and the EDCCA flag, computed by functions the mask does not
+ * gate, keep updating and the tick still runs.
  *
  * The false-alarm, CCA and CRC32 counts are of the last period and are
  * replaced at every tick, as dig_fa, dig_cca and dig_bcn already are. The
@@ -80,6 +84,7 @@ struct rtw_phydm_tele {
 	u32		period_ms;	/* the tick's period: RTW_DYNAMIC_CHECK_MS, written at setup, never re-zeroed */
 	u64		inits;		/* phydm re-inits since setup: bumped by the reset, never cleared */
 	u8		ticked;		/* 0 between a phydm init and the next fill: the value fields are the init's zeroes, not a tick's numbers */
+	u8		fa_fresh;	/* 1 when the last fill copied the FA/CCA/CRC counts: ODM_BB_FA_CNT off keeps them at their last fresh values while the other rows keep updating */
 
 	/* the false-alarm counters of the last period, per PHY type */
 	u32		fa_cck;		/* false alarms on a CCK preamble */
@@ -131,6 +136,7 @@ struct rtw_phydm_tele_read {
 	u32	period_ms;
 	u64	inits;
 	u8	ticked;
+	u8	fa_fresh;
 
 	u32	fa_cck;
 	u32	fa_ofdm;
@@ -181,8 +187,8 @@ void rtw_phydm_tele_setup(struct rtw_phydm_tele *t);
 /*
  * Fresh-zero the values for a new phydm, inside a write section so a
  * reader takes either the old record or the zeroed one whole: tick and
- * tick_ns keep their values, inits counts up, ticked clears. Called at
- * every phydm init, which can meet the tick's writer.
+ * tick_ns keep their values, inits counts up, ticked and fa_fresh clear.
+ * Called at every phydm init, which can meet the tick's writer.
  */
 void rtw_phydm_tele_reset(struct rtw_phydm_tele *t);
 
