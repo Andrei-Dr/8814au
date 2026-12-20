@@ -39,7 +39,7 @@ fresh() {
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp Makefile main.c tele_shim.h "$inc"/rtw_phydm_tele.h "$inc"/rtw_ethtool_stats.h \
 		"$inc"/rtw_mlme.h "$hal"/hal_dm.c "$hal"/hal_intf.c "$core"/rtw_mlme.c "$core"/rtw_sreset.c \
-		"$phydm"/phydm.h "$phydm"/phydm_dig.h "$phydm"/phydm_ccx.h \
+		"$phydm"/phydm.h "$phydm"/phydm_dig.h "$phydm"/phydm_dig.c "$phydm"/phydm_ccx.h \
 		"$phydm"/phydm_cfotracking.h "$phydm"/phydm_pre_define.h "$tmp"/ &&
 	cp -r linux "$tmp"/ &&
 	mkdir -p "$tmp/os_dep/linux" && cp "$osdir"/linux/os_intfs.c "$tmp/os_dep/linux/" || exit 2
@@ -102,7 +102,9 @@ mutant "fill skips the CLM report stamp" $H \
 mutant "the ticks are not counted" $H \
 	's/\tt->tick = t->tick \+ 1;[^\n]*\n//'
 mutant "the fill runs even when phydm skipped the tick" $H \
-	's/\tif \(phydm->disable_phydm_watchdog\)\n\t\treturn;[^\n]*\n//'
+	's/\tif \(phydm->disable_phydm_watchdog[^\n]*\n\t\treturn;[^\n]*\n//'
+mutant "the fill republishes the FA counts a disabled FA_CNT left where they were" $H \
+	's/phydm->disable_phydm_watchdog \|\| !\(phydm->support_ability & ODM_BB_FA_CNT\)/phydm->disable_phydm_watchdog/'
 mutant "the fill publishes a scalar outside the section" $H \
 	's/\twrite_seqlock\(&t->seq\);\n/\tt->fa_cck = f->cnt_cck_fail;\n\twrite_seqlock(&t->seq);\n/; s/\tt->fa_cck = f->cnt_cck_fail;\n\tt->fa_ofdm/\tt->fa_ofdm/'
 mutant "the fill takes the CFO without its sign" $H \
@@ -112,7 +114,7 @@ mutant "the fill stamps a hand-written period" $H \
 mutant "the reader keeps a record taken across two fills" $H \
 	's/\} while \(read_seqretry\(&t->seq, seq\)\);/} while (0);/'
 mutant "init starts the tick over" $H \
-	's/\tt->tick_ns = 0;/\tt->tick = 0;\n\tt->tick_ns = 0;/'
+	's/\tt->inits = t->inits \+ 1;/\tt->tick = 0;\n\tt->tick_ns = 0;\n\tt->inits = t->inits + 1;/'
 
 M=rtw_mlme.c
 mutant "the timer rearms with a hand-written number" $M \
