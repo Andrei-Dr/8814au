@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 148,
+  "count": 149,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -1237,6 +1237,15 @@
       "unit": "flag",
       "domain": "host",
       "doc": "1 once the tick has copied again since the last phydm re-init: 0 means the value rows are that re-init's zeroes, not some tick's numbers"
+    },
+    {
+      "name": "phydm_fa_fresh",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "flag",
+      "domain": "host",
+      "doc": "1 when the last copy refreshed the fa_*, cca_* and crc_* counts: 0 means ODM_BB_FA_CNT is off in the ability mask, so those counts hold their values from the last copy that refreshed them while the other rows keep updating"
     },
     {
       "name": "cfo_khz",
