@@ -111,11 +111,16 @@ mutant request-no-enqueue \
 mutant request-no-busy-check \
 	's/\tif \(rfctl->csa_ch\)\n\t\treturn _FAIL;/\tif (false)\n\t\treturn _FAIL;/'
 
-# L3: the request arms a global again -- a command dropped instead of run
-# would leave every later write refused (-EBUSY) and the next real switch
-# forced: the request must only enqueue, the force rides in the command
-mutant request-arms-a-global-again \
-	's/\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/'
+# L1: the request queues without marking -- two quick writes queue two
+# forced switches, and a real CSA announces itself over the waiting forced
+# command: the write that asks is what puts the switch on its way
+mutant request-forgets-the-mark \
+	's/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\n\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/'
+
+# L1's other half: the refused enqueue leaves the mark standing -- every
+# later write is -EBUSY for a command that was never queued
+mutant request-leaves-the-mark-on-refused-enqueue \
+	's/\t\trfctl->csa_ch = 0;\t\/\* nothing was queued: nothing is on its way \*\//\t\t;/'
 
 # the force is not taken from the command but worn by every switch: a switch
 # that has a channel to go to is forced to the tail and the drop runs

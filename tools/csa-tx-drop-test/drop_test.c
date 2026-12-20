@@ -358,11 +358,12 @@ int main(void)
 
 	/* 16. the debug request: it enqueues the shipped channel-switch command
 	 * with the force in the command's own parameter and runs nothing of the
-	 * tail itself; the parameter is not its gate (the write asked); nothing
-	 * it does outlives the command -- no armed global that a dropped command
-	 * would leave behind to refuse every later write and hijack the next
-	 * real switch; a real switch on its way refuses it; a failed enqueue is
-	 * reported */
+	 * tail itself; the parameter is not its gate (the write asked); it marks
+	 * the switch announced at the write, so a second write while the command
+	 * waits in the queue is refused too -- and the mark lives exactly as
+	 * long as the command does: the run clears it, a command dropped at the
+	 * queue filter clears it, a refused enqueue never leaves it; a real
+	 * switch on its way refuses the write; a failed enqueue is reported */
 	{
 		STAY_PLAN();
 		iface_linked_sta(0);
@@ -372,8 +373,10 @@ int main(void)
 		expect("request: it enqueued the command, carrying the force",
 		       ev_count("csa_cmd") == 1 && csa_cmd_force == 1);
 		expect("request: nothing of the tail ran", nev == 1);
-		expect("request: it armed nothing that outlives the command: a second write enqueues its own",
-		       rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS && csa_cmd_enq == 2);
+		expect("request: it marks the switch on its way at the write, not at the run",
+		       env_dvobj.rfctl.csa_ch == CSA_TX_DROP_CH);
+		expect("request: a second write while the command waits in the queue is refused",
+		       rtw_csa_tx_drop_request(&env_ifaces[0]) == _FAIL && csa_cmd_enq == 1);
 	}
 	{
 		/* the L3 regression, in the round-2 shape: the command was dropped
@@ -384,6 +387,8 @@ int main(void)
 		STAY_PLAN();
 		env_dvobj.rfctl.csa_ch = 0;
 		expect("dropped: a request was made", rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS);
+		expect("dropped: the request had marked the switch",
+		       env_dvobj.rfctl.csa_ch == CSA_TX_DROP_CH);
 		env_dvobj.rfctl.csa_ch = 0;	/* rtw_csa_ch_clear() of the dropped command */
 		GO_PLAN();			/* the next, real switch: it has a channel to go to */
 		iface_linked_sta(0);
@@ -391,6 +396,10 @@ int main(void)
 		expect("dropped: the next real switch tunes as usual", ev_count("tune44") == 1);
 		expect("dropped: it was not forced", log_count("no channel to go to") == 0);
 		expect("dropped: no cycle came with it", ev_count("pwr_down") == 0);
+		/* the request enqueued before GO_PLAN reset the counts: one
+		 * command since -- the mark of the dropped one is gone */
+		expect("dropped: with the mark cleared by the dropped command, the write works again",
+		       rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS && csa_cmd_enq == 1);
 	}
 	{
 		STAY_PLAN();
@@ -403,6 +412,7 @@ int main(void)
 		env_dvobj.rfctl.csa_ch = 0;	/* reach the enqueue: no switch on its way */
 		csa_cmd_fail = 1;
 		expect("request: a failed enqueue is reported", rtw_csa_tx_drop_request(&env_ifaces[0]) == _FAIL);
+		expect("request: a failed enqueue un-marks the switch", env_dvobj.rfctl.csa_ch == 0);
 		expect("request: a failed enqueue armed nothing to linger: up again works",
 		       rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS);
 	}
@@ -439,6 +449,21 @@ int main(void)
 		expect("forced: the next switch tunes as usual", ev_count("tune44") == 1);
 		expect("forced: no second forced log", log_count("no channel to go to") == 1);
 		expect("forced: no second cycle", ev_count("pwr_down") == 1);
+
+		/* the defensive half: the mark was cleared while the command
+		 * waited (an interface went down and rtw_csa_ch_clear() went
+		 * through) -- the handler restores it before the ending loop,
+		 * so the forced run keeps the announcement's quiet */
+		env_dvobj.rfctl.csa_ch = 0;
+		iface_linked_sta(0);
+		expect("re-marked: request accepted", rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS);
+		env_dvobj.rfctl.csa_ch = 0;	/* cleared while the command waited */
+		csa_ch_at_disc = 0;
+		rtw_dfs_ch_switch_hdl(&env_dvobj, csa_cmd_force);
+		expect("re-marked: the handler restored the sentinel before the ending loop",
+		       csa_ch_at_disc == CSA_TX_DROP_CH);
+		expect("re-marked: forced again and cleared after, as ever",
+		       log_count("no channel to go to") == 2 && env_dvobj.rfctl.csa_ch == 0);
 	}
 
 	printf("csa tx drop: %d checks, %d failures\n", checks, failures);
