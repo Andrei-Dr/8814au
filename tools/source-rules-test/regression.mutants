@@ -908,9 +908,9 @@ file os_dep/linux/rtw_proc.c
 perl s/return -ENETDOWN;/;/
 
 
-mutant regression 373 (csa-drop.rules): the debug request arms a global again -- a command dropped at the queue filter would leave every later write refused and the next real switch forced
+mutant regression 373 (csa-drop.rules): the request queues without marking its switch -- a second write while the command waits queues a second forced switch, and a real CSA is announced over it
 file core/rtw_cmd.c
-perl s/\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/
+perl s/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\n\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/
 
 mutant regression 374 (csa-drop.rules): the forced run is not marked announced -- its ending loop sends deauthentications and waits for each acknowledgement
 file core/rtw_cmd.c
@@ -931,3 +931,7 @@ perl s/\t\tstatus = ips_netdrv_open\(padapter\);/\t\tstatus = _SUCCESS;/
 mutant regression 378 (csa-drop.rules): the full bring-up of a closed adapter leaves the flag armed for a failure long since recovered
 file os_dep/linux/os_intfs.c
 perl s/\t\tWRITE_ONCE\(pwrctrlpriv->csa_tx_drop_down, 0\);(\n\n#ifdef CONFIG_PLATFORM_INTEL_BYT)/$1/
+
+mutant regression 379 (csa-drop.rules): a refused enqueue leaves the mark set -- every later write is -EBUSY for a command that was never queued
+file core/rtw_cmd.c
+perl s/\t\trfctl->csa_ch = 0;\t\/\* nothing was queued: nothing is on its way \*\//\t\t;/

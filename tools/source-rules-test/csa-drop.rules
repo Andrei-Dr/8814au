@@ -75,12 +75,14 @@ order if \(drop_force && req_ch != 0\) \{ => if \(req_ch == 0 && READ_ONCE\(rtw_
 only req_ch = .*; => req_ch = 0;|req_ch = rtw_[a-z_]*\(|req_ch = RTW_CH_[A-Z_]*;|req_ch = rfctl->csa_ch;|req_ch = REQ_CH_NONE;
 never dbg_csa_tx_drop_once
 
-rule the debug request only gates and enqueues the shipped command with the force in its parameter -- nothing it arms that a dropped command could leave behind -- and the tail runs where the shipped command runs
+rule the debug request gates, marks the announced channel before enqueueing so a second write while its command waits is refused too, and un-marks only when the queue refused -- nothing outlives the command, and the tail runs where the shipped command runs
 in core/rtw_cmd.c rtw_csa_tx_drop_request
 guard if \(rfctl->csa_ch\) => return _FAIL;
-count 1 rtw_set_csa_cmd\(pri, _TRUE\)
+count 1 rfctl->csa_ch = CSA_TX_DROP_CH;
+count 1 rfctl->csa_ch = 0;
+order rfctl->csa_ch = CSA_TX_DROP_CH; => if \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\) \{
+guard if \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\) => rfctl->csa_ch = 0;
 never dbg_csa_tx_drop_once|csa_tx_drop_down
-never rfctl->csa_ch = 
 never rtw_dfs_end_links|rtw_ips_pwr_|rtw_hal_macid_wakeup|rtw_csa_tx_drop_run\(
 in core/rtw_cmd.c rtw_set_csa_cmd
 need param->force = force;
