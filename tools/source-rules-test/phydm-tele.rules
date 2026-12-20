@@ -5,7 +5,11 @@
 # place of the copy and the way it reads matter: after phydm's tick and
 # behind the holds, so the copy is the state phydm decided with; from
 # phydm's own records only, no register and no division, so it costs a
-# tick nothing and a 32-bit build no helper call. The CFO comes from
+# tick nothing and a 32-bit build no helper call; and it publishes nothing
+# when phydm skipped the tick, so a stamp always names a tick that computed.
+# The period belongs to setup and the tick, never to the re-init reset, so a
+# reader never sees 0; reset keeps tick and stamp, counts itself in inits
+# and clears ticked. The CFO comes from
 # CFO_ave_pre: what phydm averaged, because phydm zeroes the raw per-path
 # tails the same tick it writes the average (phydm_cfotracking.c), so the
 # tails a copy took would read as the reset value. The copy body keeps to
@@ -26,13 +30,29 @@ rule the record starts fresh where phydm starts fresh
 in hal/hal_dm.c rtw_phydm_init
 need rtw_phydm_tele_reset\(&hal_data->phydm_tele\);
 
+rule the record gets its period where it is set up, once
+in hal/hal_dm.c rtw_phydm_tele_setup
+need t->period_ms = RTW_DYNAMIC_CHECK_MS;
+
+rule a phydm re-init keeps the tick, the stamp and the period, counts itself and clears ticked
+in hal/hal_dm.c rtw_phydm_tele_reset
+need t->inits = t->inits \+ 1;
+need t->ticked = 0;
+never t->tick = |t->tick_ns = |t->period_ms = 
+
 rule the tick's copy reads only phydm's records, no register and no division
 in hal/hal_dm.c rtw_phydm_tele_fill
 never odm_get_bb_reg|odm_set_bb_reg|odm_get_mac_reg|odm_set_mac_reg|odm_read_|odm_write_|rtw_read[0-9]+\(|rtw_write[0-9]+\(
 never [%/]
 never CFO_tail|CFO_cnt|packet_count
 only (^|[^A-Za-z0-9_])[a-z_]+-> => (^|[^A-Za-z0-9_])(t|f|cfo|ccx|phydm)->
-only [A-Za-z0-9_]+\( => (write_seqlock|write_sequnlock|memset|BUILD_BUG_ON|ktime_to_ns|ktime_get_boottime)\(|^void rtw_phydm_tele
+only [A-Za-z0-9_]+\( => (write_seqlock|write_sequnlock|memset|BUILD_BUG_ON|rtw_phydm_tele_boottime_ns)\(|^void rtw_phydm_tele
+need t->ticked = 1;
+
+rule the clock the copy stamps is the boot clock, read the way the tree reads it
+in hal/hal_dm.c rtw_phydm_tele_boottime_ns
+never [%/]
+only [A-Za-z0-9_]+\( => (ktime_to_ns|ktime_get_boottime|get_monotonic_boottime|do_gettimeofday)\(|^static u64 rtw_phydm_tele
 
 rule the reader of the record touches nothing but the record
 in hal/hal_dm.c rtw_phydm_tele_copy

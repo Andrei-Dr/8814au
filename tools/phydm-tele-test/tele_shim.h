@@ -28,6 +28,11 @@ typedef u8 boolean;
 #define true 1
 #define false 0
 
+/* enough of a kernel for the fill's boottime helper: the branch the module
+ * takes on any host this builds against today (the Makefile checks it) */
+#define KERNEL_VERSION(a, b, c) (((a) << 16) + ((b) << 8) + (c))
+#define LINUX_VERSION_CODE KERNEL_VERSION(6, 6, 0)
+
 /* CLOCK_BOOTTIME of the model, in ns; the test moves it as it fills */
 extern _Atomic unsigned long long shim_boottime;
 typedef unsigned long long ktime_t;
@@ -42,6 +47,10 @@ static inline u64 ktime_to_ns(ktime_t k)
 
 /* the tick's period, as the driver names it (the Makefile checks include/rtw_mlme.h) */
 #define RTW_DYNAMIC_CHECK_MS 2000
+
+/* the ability bit whose off state makes phydm's statistics return untouched
+ * (the Makefile checks phydm.h and phydm_dig.c say this bit at this place) */
+#define ODM_BB_FA_CNT (1ULL << 3)
 
 /* the phydm constants the record sizes itself by (the Makefile checks them) */
 #define NHM_RPT_NUM 12
@@ -93,6 +102,7 @@ struct phydm_cfo_track_struct {
 
 struct dm_struct {
 	u8 disable_phydm_watchdog;
+	u64 support_ability;
 	struct phydm_fa_struct false_alm_cnt;
 	struct ccx_info dm_ccx_info;
 	struct phydm_cfo_track_struct dm_cfo_track;

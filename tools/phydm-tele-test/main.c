@@ -4,8 +4,10 @@
  * functions of hal/hal_dm.c that tele_extract.h cuts out). What it holds:
  *
  *   - fill and copy move every field, with the sign of the CFO kept;
- *   - the tick is counted, timed on CLOCK_BOOTTIME and stamps its period;
- *     setup opens the record and reset re-zeroes it keeping the tick;
+ *   - the tick is counted and timed on CLOCK_BOOTTIME; setup opens the
+ *     record and writes its period, reset re-zeroes the values keeping
+ *     tick, stamp and period, and both show in inits and ticked; the fill
+ *     publishes nothing when phydm skipped the tick;
  *   - the fill stays away when phydm skipped the tick;
  *   - the rows ethtool -S shows of the record are exactly the expected
  *     ones, with the expected kind, scope, unit, domain, signedness and the
@@ -160,6 +162,8 @@ static const struct tele_case tele_cases[] = {
 	{ "phydm_tick", "counter", "device", "events", "host", "tele.tick", 0 },
 	{ "phydm_tick_ns", "gauge", "device", "ns", "host", "tele.tick_ns", 0 },
 	{ "phydm_period_ms", "gauge", "device", "ms", "policy", "tele.period_ms", 0 },
+	{ "phydm_inits", "counter", "device", "events", "host", "tele.inits", 0 },
+	{ "phydm_ticked", "gauge", "device", "flag", "host", "tele.ticked", 0 },
 	{ "cfo_khz", "gauge", "device", "khz", "air", "tele.cfo_khz", 1 },
 	{ "cfo_crystal_cap", "gauge", "device", "index", "policy", "tele.cfo_crystal_cap", 0 },
 	{ "cfo_adjusted", "gauge", "device", "flag", "policy", "tele.cfo_adjusted", 0 },
@@ -188,12 +192,14 @@ static u64 field_val(const struct rtw_phydm_tele_read *t, const char *value)
 		idx = atoi(&dot[2 + n]);
 
 #define F(name) if (!strcmp(fname, #name) && idx < 0) return (u64)(t->name)
-#define FS(name) if (!strcmp(fname, #name) && idx < 0) return (u64)(u32)(t->name)
+#define FS(name) if (!strcmp(fname, #name) && idx < 0) return (u64)(s64)(t->name) /* the row carries the sign extension */
 #define FA(name, count) \
 	if (!strcmp(fname, #name) && idx >= 0 && idx < (count)) return (u64)(t->name[idx] & 0xffffffffu)
 	F(tick);
 	F(tick_ns);
 	F(period_ms);
+	F(inits);
+	F(ticked);
 	F(fa_cck);
 	F(fa_ofdm);
 	F(cca_cck);
@@ -249,6 +255,8 @@ static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t 
 	PUT("tele.tick", tick);
 	PUT("tele.tick_ns", tick_ns);
 	PUT("tele.period_ms", period_ms);
+	PUT("tele.inits", inits);
+	PUT("tele.ticked", ticked);
 	PUT("tele.fa_cck", fa_cck);
 	PUT("tele.fa_ofdm", fa_ofdm);
 	PUT("tele.cca_cck", cca_cck);
@@ -268,9 +276,9 @@ static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t 
 	PUT("tele.clm_result", clm_result);
 	PUT("tele.clm_period", clm_period);
 	PUT("tele.clm_stamp", clm_stamp);
-	s->cfo_khz = (s32)(100 + 3 * (int)n);	/* a negative one: the sign must survive */
+	s->cfo_khz = -(s32)(100 + 3 * (int)n);	/* negative: the row carries the sign, in two's complement */
 	map[n].value = "tele.cfo_khz";
-	map[n].want = (u64)(u32)s->cfo_khz;
+	map[n].want = (u64)(s64)s->cfo_khz;
 	n++;
 	PUT("tele.cfo_crystal_cap", cfo_crystal_cap);
 	PUT("tele.cfo_adjusted", cfo_adjusted);
@@ -368,6 +376,7 @@ static void set_dm(struct dm_struct *dm, u32 g)
 	int i;
 
 	memset(dm, 0, sizeof(*dm));
+	dm->support_ability = ODM_BB_FA_CNT; /* the gate of phydm_false_alarm_counter_statistics: on */
 	dm->false_alm_cnt.cnt_cck_fail = g * 1000 + 1;
 	dm->false_alm_cnt.cnt_ofdm_fail = g * 1000 + 2;
 	dm->false_alm_cnt.cnt_cck_cca = g * 1000 + 3;
@@ -410,6 +419,7 @@ static void check_copy_of(struct rtw_phydm_tele_read *out, u32 g)
 	int i;
 
 	CHECK(out->period_ms == RTW_DYNAMIC_CHECK_MS, "tick %u: period_ms is %u", g, out->period_ms);
+	CHECK(out->ticked == 1, "tick %u: a filled record reads ticked %u", g, out->ticked);
 	CHECK(out->fa_cck == g * 1000 + 1, "tick %u: fa_cck is %u", g, out->fa_cck);
 	CHECK(out->fa_ofdm == g * 1000 + 2, "tick %u: fa_ofdm is %u", g, out->fa_ofdm);
 	CHECK(out->cca_cck == g * 1000 + 3, "tick %u: cca_cck is %u", g, out->cca_cck);
@@ -447,14 +457,20 @@ static void check_copy_of(struct rtw_phydm_tele_read *out, u32 g)
 	CHECK(out->nhm_divider == g % 3, "tick %u: nhm_divider is %u", g, out->nhm_divider);
 }
 
-/* every value of the reading but the tick, zero: what reset leaves */
-static int zero_but_tick(const struct rtw_phydm_tele_read *out)
+/*
+ * Every value of the reading zero but the ones a reset keeps or writes:
+ * tick and tick_ns carry over, period_ms is setup's, inits counts the
+ * reset, ticked is 0 until the next fill.
+ */
+static int zero_after_reset(const struct rtw_phydm_tele_read *out)
 {
 	struct rtw_phydm_tele_read z;
-	u64 tick = out->tick;
 
 	memset(&z, 0, sizeof(z));
-	z.tick = tick;
+	z.tick = out->tick;
+	z.tick_ns = out->tick_ns;
+	z.period_ms = out->period_ms;
+	z.inits = out->inits;
 	return memcmp(out, &z, sizeof(z)) == 0;
 }
 
@@ -466,9 +482,12 @@ static void test_fill_copy(void)
 
 	setup_rec(&rec);
 	rtw_phydm_tele_copy(&rec, &out);
-	CHECK(out.tick == 0 && out.tick_ns == 0 && out.period_ms == 0,
-	      "a set-up record reads tick %llu at %llu period %u", (unsigned long long)out.tick,
-	      (unsigned long long)out.tick_ns, out.period_ms);
+	CHECK(out.tick == 0 && out.tick_ns == 0 && out.inits == 0 && out.ticked == 0,
+	      "a set-up record reads tick %llu at %llu inits %llu ticked %u",
+	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns,
+	      (unsigned long long)out.inits, out.ticked);
+	/* the period is setup's, not the fill's: a record before any tick already carries it */
+	CHECK(out.period_ms == RTW_DYNAMIC_CHECK_MS, "a set-up record reads period %u", out.period_ms);
 	CHECK((read_seqbegin(&rec.seq) & 1) == 0, "setup leaves the seq section open");
 
 	/* the tick is counted and timed on CLOCK_BOOTTIME, and stamps its period */
@@ -497,7 +516,7 @@ static void test_fill_copy(void)
 	check_copy_of(&out, 1);
 	CHECK(out.cfo_khz == -1027, "generation 1 keeps the sign: %d", out.cfo_khz);
 
-	/* phydm skipped this tick: the fill says nothing and the record keeps its age */
+	/* phydm skipped this tick (watchdog off): the fill says nothing and the record keeps its age */
 	set_dm(&dm, 9);
 	dm.disable_phydm_watchdog = 1;
 	atomic_store(&shim_boottime, 6000000000ULL);
@@ -507,13 +526,40 @@ static void test_fill_copy(void)
 	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns);
 	check_copy_of(&out, 1);
 
-	/* reset re-zeroes the values for a fresh phydm and keeps the tick */
+	/* phydm skipped this tick the other way: its statistics are off in the ability mask,
+	 * so the count rows would be last period's - the fill publishes nothing either */
+	set_dm(&dm, 9);
+	dm.support_ability = 0;
+	atomic_store(&shim_boottime, 8000000000ULL);
+	rtw_phydm_tele_fill(&rec, &dm);
+	rtw_phydm_tele_copy(&rec, &out);
+	CHECK(out.tick == 3 && out.tick_ns == 4000000000ULL,
+	      "a tick with the statistics off advanced tick to %llu at %llu",
+	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns);
+	check_copy_of(&out, 1);
+
+	/* reset re-zeroes the values for a fresh phydm: it keeps tick, stamp and period,
+	 * counts itself in inits, and clears ticked until the next fill */
 	rtw_phydm_tele_reset(&rec);
 	rtw_phydm_tele_copy(&rec, &out);
 	CHECK(out.tick == 3, "reset started the tick over: %llu", (unsigned long long)out.tick);
-	CHECK(zero_but_tick(&out), "reset left a record that is not fresh");
+	CHECK(out.tick_ns == 4000000000ULL, "reset dropped the stamp: %llu", (unsigned long long)out.tick_ns);
+	CHECK(out.period_ms == RTW_DYNAMIC_CHECK_MS, "reset zeroed the period: %u", out.period_ms);
+	CHECK(out.inits == 1 && out.ticked == 0, "reset left inits %llu ticked %u",
+	      (unsigned long long)out.inits, out.ticked);
+	CHECK(zero_after_reset(&out), "reset left a record that is not fresh");
 	/* the seq section is not left open by reset */
 	CHECK((read_seqbegin(&rec.seq) & 1) == 0, "reset leaves the seq section open");
+
+	/* the first fill after a reset says the values are a tick's numbers again; inits keeps counting */
+	set_dm(&dm, 5);
+	atomic_store(&shim_boottime, 10000000000ULL);
+	rtw_phydm_tele_fill(&rec, &dm);
+	rtw_phydm_tele_copy(&rec, &out);
+	CHECK(out.tick == 4 && out.tick_ns == 10000000000ULL, "the fill after reset left tick %llu at %llu",
+	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns);
+	CHECK(out.inits == 1, "a fill changed inits: %llu", (unsigned long long)out.inits);
+	check_copy_of(&out, 5);
 }
 
 /*
@@ -663,34 +709,42 @@ static void *race_reader(void *arg)
 	for (i = 0; !atomic_load(&c->stop); i++) {
 		rtw_phydm_tele_copy(c->rec, &out);
 		atomic_fetch_add(&c->reads, 1);
-		if (have_prev && out.tick < prev.tick) {
-			fprintf(stderr, "BAD mono t=%llu/%llu\n", (unsigned long long)prev.tick,
-				(unsigned long long)out.tick);
+		if (have_prev && (out.tick < prev.tick || out.inits < prev.inits ||
+				  out.tick_ns < prev.tick_ns)) {
+			fprintf(stderr, "BAD mono t=%llu/%llu i=%llu/%llu ns=%llu/%llu\n",
+				(unsigned long long)prev.tick, (unsigned long long)out.tick,
+				(unsigned long long)prev.inits, (unsigned long long)out.inits,
+				(unsigned long long)prev.tick_ns, (unsigned long long)out.tick_ns);
 			bad++;
 		}
 		prev = out;
 		have_prev = 1;
-		if (out.period_ms != 0 && out.period_ms != RTW_DYNAMIC_CHECK_MS) {
+		if (out.period_ms != RTW_DYNAMIC_CHECK_MS) {
 			fprintf(stderr, "BAD period=%u\n", out.period_ms);
 			bad++;
 		}
 		/*
-		 * The whole record is one generation: either everything zero
-		 * (setup, or a reset the reader caught whole) or one the
-		 * reader can name - and then every field is that generation's
-		 * formula, thresholds, configuration and stamps included.
+		 * The whole record is one state: ticked 0 means setup or a
+		 * reset the reader caught whole, and every value field is
+		 * then zero; ticked 1 means a generation the reader can name,
+		 * and every field is that generation's formula - thresholds,
+		 * configuration and stamps included.
 		 */
 		{
 			struct rtw_phydm_tele_read z;
 			u32 g = gen_of(&out);
 
-			memset(&z, 0, sizeof(z));
-			z.tick = out.tick;
-			z.period_ms = out.period_ms;
-			if (out.fa_cck == 0 && memcmp(&out, &z, sizeof(z)) != 0) {
-				fprintf(stderr, "BAD halfzero fa=%u stamp=%u per=%u\n", out.fa_cck,
-					out.nhm_stamp, out.nhm_period);
-				bad++;
+			if (!out.ticked) {
+				memset(&z, 0, sizeof(z));
+				z.tick = out.tick;
+				z.tick_ns = out.tick_ns;
+				z.period_ms = out.period_ms;
+				z.inits = out.inits;
+				if (memcmp(&out, &z, sizeof(z)) != 0) {
+					fprintf(stderr, "BAD halfreset fa=%u stamp=%u per=%u\n", out.fa_cck,
+						out.nhm_stamp, out.nhm_period);
+					bad++;
+				}
 			} else if (g) {
 				struct rtw_phydm_tele_read chk = out;
 
