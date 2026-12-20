@@ -104,9 +104,15 @@ mutant "the ticks are not counted" $H \
 mutant "the fill runs even when phydm skipped the tick" $H \
 	's/\tif \(phydm->disable_phydm_watchdog[^\n]*\n\t\treturn;[^\n]*\n//'
 mutant "the fill republishes the FA counts a disabled FA_CNT left where they were" $H \
-	's/phydm->disable_phydm_watchdog \|\| !\(phydm->support_ability & ODM_BB_FA_CNT\)/phydm->disable_phydm_watchdog/'
+	's/fa_fresh = \(phydm->support_ability & ODM_BB_FA_CNT\) \? 1 : 0;/fa_fresh = 1;/'
+mutant "the fill refreshes the counts the ability mask froze" $H \
+	's/\tif \(fa_fresh\) \{/\tif (1) {/'
+mutant "the fill never says the counts are fresh" $H \
+	's/\tt->fa_fresh = fa_fresh;/\tt->fa_fresh = 0;/'
+mutant "the re-init claims fresh counts after zeroing them" $H \
+	's/\tt->fa_fresh = 0;\n//'
 mutant "the fill publishes a scalar outside the section" $H \
-	's/\twrite_seqlock\(&t->seq\);\n/\tt->fa_cck = f->cnt_cck_fail;\n\twrite_seqlock(&t->seq);\n/; s/\tt->fa_cck = f->cnt_cck_fail;\n\tt->fa_ofdm/\tt->fa_ofdm/'
+	's/\twrite_seqlock\(&t->seq\);\n\tt->tick_ns/\tt->fa_cck = f->cnt_cck_fail;\n\twrite_seqlock(&t->seq);\n\tt->tick_ns/; s/\n\t\tt->fa_cck = f->cnt_cck_fail;//'
 mutant "the fill takes the CFO without its sign" $H \
 	's/\tt->cfo_khz = cfo->CFO_ave_pre;/\tt->cfo_khz = cfo->CFO_ave_pre < 0 ? -cfo->CFO_ave_pre : cfo->CFO_ave_pre;/'
 mutant "the fill stamps a hand-written period" $H \

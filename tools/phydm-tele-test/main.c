@@ -164,6 +164,7 @@ static const struct tele_case tele_cases[] = {
 	{ "phydm_period_ms", "gauge", "device", "ms", "policy", "tele.period_ms", 0 },
 	{ "phydm_inits", "counter", "device", "events", "host", "tele.inits", 0 },
 	{ "phydm_ticked", "gauge", "device", "flag", "host", "tele.ticked", 0 },
+	{ "phydm_fa_fresh", "gauge", "device", "flag", "host", "tele.fa_fresh", 0 },
 	{ "cfo_khz", "gauge", "device", "khz", "air", "tele.cfo_khz", 1 },
 	{ "cfo_crystal_cap", "gauge", "device", "index", "policy", "tele.cfo_crystal_cap", 0 },
 	{ "cfo_adjusted", "gauge", "device", "flag", "policy", "tele.cfo_adjusted", 0 },
@@ -200,6 +201,7 @@ static u64 field_val(const struct rtw_phydm_tele_read *t, const char *value)
 	F(period_ms);
 	F(inits);
 	F(ticked);
+	F(fa_fresh);
 	F(fa_cck);
 	F(fa_ofdm);
 	F(cca_cck);
@@ -257,6 +259,7 @@ static void mk_sample(struct rtw_phydm_tele_read *s, struct sample *map, size_t 
 	PUT("tele.period_ms", period_ms);
 	PUT("tele.inits", inits);
 	PUT("tele.ticked", ticked);
+	PUT("tele.fa_fresh", fa_fresh);
 	PUT("tele.fa_cck", fa_cck);
 	PUT("tele.fa_ofdm", fa_ofdm);
 	PUT("tele.cca_cck", cca_cck);
@@ -413,13 +416,9 @@ static void set_dm(struct dm_struct *dm, u32 g)
 	dm->dm_ccx_info.nhm_divider_opt = (u8)(g % 3);
 }
 
-/* every field of the reading the fill left from generation g, checked by its formula */
-static void check_copy_of(struct rtw_phydm_tele_read *out, u32 g)
+/* the fourteen count rows the FA_CNT ability gates, checked by their generation formula */
+static void check_counts_of(struct rtw_phydm_tele_read *out, u32 g)
 {
-	int i;
-
-	CHECK(out->period_ms == RTW_DYNAMIC_CHECK_MS, "tick %u: period_ms is %u", g, out->period_ms);
-	CHECK(out->ticked == 1, "tick %u: a filled record reads ticked %u", g, out->ticked);
 	CHECK(out->fa_cck == g * 1000 + 1, "tick %u: fa_cck is %u", g, out->fa_cck);
 	CHECK(out->fa_ofdm == g * 1000 + 2, "tick %u: fa_ofdm is %u", g, out->fa_ofdm);
 	CHECK(out->cca_cck == g * 1000 + 3, "tick %u: cca_cck is %u", g, out->cca_cck);
@@ -434,6 +433,13 @@ static void check_copy_of(struct rtw_phydm_tele_read *out, u32 g)
 	CHECK(out->crc_err_vht == g * 1000 + 14, "tick %u: crc_err_vht is %u", g, out->crc_err_vht);
 	CHECK(out->crc_ok_all == g * 1000 + 15, "tick %u: crc_ok_all is %u", g, out->crc_ok_all);
 	CHECK(out->crc_err_all == g * 1000 + 16, "tick %u: crc_err_all is %u", g, out->crc_err_all);
+}
+
+/* every row the ability mask does not gate, checked by its generation formula */
+static void check_rest_of(struct rtw_phydm_tele_read *out, u32 g)
+{
+	int i;
+
 	CHECK(out->edcca == (g & 1), "tick %u: edcca is %u", g, out->edcca);
 	CHECK(out->clm_ratio == g + 20, "tick %u: clm_ratio is %u", g, out->clm_ratio);
 	CHECK(out->clm_result == g * 100 + 21, "tick %u: clm_result is %u", g, out->clm_result);
@@ -455,6 +461,16 @@ static void check_copy_of(struct rtw_phydm_tele_read *out, u32 g)
 	CHECK(out->nhm_incl_cca == (g & 1), "tick %u: nhm_incl_cca is %u", g, out->nhm_incl_cca);
 	CHECK(out->nhm_incl_txon == (u8)(1 - (g & 1)), "tick %u: nhm_incl_txon is %u", g, out->nhm_incl_txon);
 	CHECK(out->nhm_divider == g % 3, "tick %u: nhm_divider is %u", g, out->nhm_divider);
+}
+
+/* every field of the reading the fill left from generation g, checked by its formula */
+static void check_copy_of(struct rtw_phydm_tele_read *out, u32 g)
+{
+	CHECK(out->period_ms == RTW_DYNAMIC_CHECK_MS, "tick %u: period_ms is %u", g, out->period_ms);
+	CHECK(out->ticked == 1, "tick %u: a filled record reads ticked %u", g, out->ticked);
+	CHECK(out->fa_fresh == 1, "tick %u: a fill with the ability on reads fa_fresh %u", g, out->fa_fresh);
+	check_counts_of(out, g);
+	check_rest_of(out, g);
 }
 
 /*
@@ -482,10 +498,10 @@ static void test_fill_copy(void)
 
 	setup_rec(&rec);
 	rtw_phydm_tele_copy(&rec, &out);
-	CHECK(out.tick == 0 && out.tick_ns == 0 && out.inits == 0 && out.ticked == 0,
-	      "a set-up record reads tick %llu at %llu inits %llu ticked %u",
+	CHECK(out.tick == 0 && out.tick_ns == 0 && out.inits == 0 && out.ticked == 0 && out.fa_fresh == 0,
+	      "a set-up record reads tick %llu at %llu inits %llu ticked %u fresh %u",
 	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns,
-	      (unsigned long long)out.inits, out.ticked);
+	      (unsigned long long)out.inits, out.ticked, out.fa_fresh);
 	/* the period is setup's, not the fill's: a record before any tick already carries it */
 	CHECK(out.period_ms == RTW_DYNAMIC_CHECK_MS, "a set-up record reads period %u", out.period_ms);
 	CHECK((read_seqbegin(&rec.seq) & 1) == 0, "setup leaves the seq section open");
@@ -526,27 +542,32 @@ static void test_fill_copy(void)
 	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns);
 	check_copy_of(&out, 1);
 
-	/* phydm skipped this tick the other way: its statistics are off in the ability mask,
-	 * so the count rows would be last period's - the fill publishes nothing either */
+	/* phydm skipped the counts this tick: the false-alarm statistics are off in the
+	 * ability mask. The tick still runs - NHM, CLM and CFO are other functions' work -
+	 * but it freezes exactly the counts the mask gates, flagged fa_fresh 0: they hold
+	 * the last fresh fill's numbers (generation 1) while everything else is this
+	 * tick's (generation 9) */
 	set_dm(&dm, 9);
 	dm.support_ability = 0;
 	atomic_store(&shim_boottime, 8000000000ULL);
 	rtw_phydm_tele_fill(&rec, &dm);
 	rtw_phydm_tele_copy(&rec, &out);
-	CHECK(out.tick == 3 && out.tick_ns == 4000000000ULL,
-	      "a tick with the statistics off advanced tick to %llu at %llu",
-	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns);
-	check_copy_of(&out, 1);
+	CHECK(out.tick == 4 && out.tick_ns == 8000000000ULL && out.ticked == 1,
+	      "a tick with the statistics off left tick %llu at %llu ticked %u",
+	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns, out.ticked);
+	CHECK(out.fa_fresh == 0, "a tick with the statistics off claimed fresh counts");
+	check_counts_of(&out, 1);
+	check_rest_of(&out, 9);
 
 	/* reset re-zeroes the values for a fresh phydm: it keeps tick, stamp and period,
-	 * counts itself in inits, and clears ticked until the next fill */
+	 * counts itself in inits, and clears ticked and fa_fresh until the next fill */
 	rtw_phydm_tele_reset(&rec);
 	rtw_phydm_tele_copy(&rec, &out);
-	CHECK(out.tick == 3, "reset started the tick over: %llu", (unsigned long long)out.tick);
-	CHECK(out.tick_ns == 4000000000ULL, "reset dropped the stamp: %llu", (unsigned long long)out.tick_ns);
+	CHECK(out.tick == 4, "reset started the tick over: %llu", (unsigned long long)out.tick);
+	CHECK(out.tick_ns == 8000000000ULL, "reset dropped the stamp: %llu", (unsigned long long)out.tick_ns);
 	CHECK(out.period_ms == RTW_DYNAMIC_CHECK_MS, "reset zeroed the period: %u", out.period_ms);
-	CHECK(out.inits == 1 && out.ticked == 0, "reset left inits %llu ticked %u",
-	      (unsigned long long)out.inits, out.ticked);
+	CHECK(out.inits == 1 && out.ticked == 0 && out.fa_fresh == 0, "reset left inits %llu ticked %u fresh %u",
+	      (unsigned long long)out.inits, out.ticked, out.fa_fresh);
 	CHECK(zero_after_reset(&out), "reset left a record that is not fresh");
 	/* the seq section is not left open by reset */
 	CHECK((read_seqbegin(&rec.seq) & 1) == 0, "reset leaves the seq section open");
@@ -556,7 +577,7 @@ static void test_fill_copy(void)
 	atomic_store(&shim_boottime, 10000000000ULL);
 	rtw_phydm_tele_fill(&rec, &dm);
 	rtw_phydm_tele_copy(&rec, &out);
-	CHECK(out.tick == 4 && out.tick_ns == 10000000000ULL, "the fill after reset left tick %llu at %llu",
+	CHECK(out.tick == 5 && out.tick_ns == 10000000000ULL, "the fill after reset left tick %llu at %llu",
 	      (unsigned long long)out.tick, (unsigned long long)out.tick_ns);
 	CHECK(out.inits == 1, "a fill changed inits: %llu", (unsigned long long)out.inits);
 	check_copy_of(&out, 5);
