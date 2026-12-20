@@ -562,8 +562,8 @@ static u8 rtw_set_csa_cmd(_adapter *a, u8 force)
  * and ips_netdrv_open(), what the failed bring-up was itself running; the
  * thread-start count stays a characterization check: the full block is the
  * first bring-up of a closed adapter, and rtw_start_drv_threads would in
- * fact skip threads that run -- the claim this lane first made was wrong,
- * the branch is taken because it is the bring-up that fits this state */
+ * fact skip threads that run -- the branch is not taken to avoid thread
+ * restarts, it is taken because it is the bring-up that fits the state */
 static int thread_starts;	/* must not grow when a still-running adapter is reopened */
 static int open_rc;
 static int fail_next_recover;

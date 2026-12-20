@@ -867,7 +867,7 @@ mutant regression 362 (csa-drop.rules): the wake runs before the disconnect loop
 file core/rtw_cmd.c
 perl s/(\n\t\/\* make asoc STA ifaces disconnect \*)/\trtw_hal_macid_wakeup_all_used(pri_adapter);$1/
 
-mutant regression 363 (csa-drop.rules): the pause is put on after the disconnect loop -- the H1 order, where the wakes inside it send first
+mutant regression 363 (csa-drop.rules): the pause is put on after the disconnect loop, where the wakes inside it send first
 file core/rtw_cmd.c
 perl s/\t\trtw_hal_set_hwreg\(pri_adapter, HW_VAR_TXPAUSE, &pause\);/\t\t;/; s/(\trtw_dfs_end_links\(pri_adapter, ifbmp_s\);)/$1\n\tif (drop) {\n\t\tu8 p2 = 0xff;\n\n\t\trtw_hal_set_hwreg(pri_adapter, HW_VAR_TXPAUSE, \&p2);\n\t}/
 

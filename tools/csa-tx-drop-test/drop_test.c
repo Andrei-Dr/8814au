@@ -128,8 +128,8 @@ int main(void)
 
 	/* 4. a monitor vif opened beside the station the switch ends (the shape a
 	 * sniffer setup has: mon0 over the station's interface): no cycle --
-	 * injection is never blocked, and the vif is not the station (the case
-	 * the dfs review's H2 caught) */
+	 * injection is never blocked, and the vif is not the station: the
+	 * switch asks about it apart from the station it ends */
 	{
 		STAY_PLAN();
 		iface_linked_sta(0);
@@ -180,7 +180,7 @@ int main(void)
 		expect("WPS: one log", log_count("still uses the chip") == 1);
 	}
 
-	/* 8b. a P2P device listening (L2: the listen state carries no fwstate
+	/* 8b. a P2P device listening (the listen state carries no fwstate
 	 * bit, and its social-channel presence is what the cycle would take
 	 * away from it): no cycle */
 	{
@@ -296,7 +296,7 @@ int main(void)
 		expect("up fails: the failure names its recovery to the open (the flag)",
 		       env_dvobj.pwr.csa_tx_drop_down == 1);
 
-		/* H2: the recovery the failure names -- bringing the interface
+		/* the recovery the failure names -- bringing the interface
 		 * down and up again -- runs the _netdev_open this build
 		 * compiles: the adapter is up (bup stayed true), the chip is
 		 * not, and the new branch of the open brings both back without
@@ -331,9 +331,9 @@ int main(void)
 	/* 15b. the two fields alone, without the flag: a power save build has
 	 * IPS leave the chip in exactly this state -- adapter up, chip not
 	 * initialized, rf_off -- and that chip belongs to the next power save
-	 * leave, not to the open: the branch must not fire (the round-2 code
-	 * brought it up behind power save's back, and the next leave brought
-	 * it up a second time) */
+	 * leave, not to the open: the branch must not fire (a branch keyed on
+	 * the bare two fields brings that chip up behind power save's back,
+	 * and the next leave brings it up a second time) */
 	{
 		STAY_PLAN();
 		env_ifaces[0].mlmepriv.state = 0;	/* association ended, idle: IPS took the chip down */
@@ -379,11 +379,12 @@ int main(void)
 		       rtw_csa_tx_drop_request(&env_ifaces[0]) == _FAIL && csa_cmd_enq == 1);
 	}
 	{
-		/* the L3 regression, in the round-2 shape: the command was dropped
-		 * at the queue filter instead of run (rtw_cmd_not_run(): it clears
-		 * the announcement it had stamped and nothing else). The round-2
-		 * one-shot stood set: every write -EBUSY, the next real switch
-		 * forced to the tail. The force rides in the command now */
+		/* the regression this guards: the command was dropped at the
+		 * queue filter instead of run (rtw_cmd_not_run(): it clears the
+		 * announcement it had stamped and nothing else). A force armed
+		 * when the write is made would have stood set through it: every
+		 * later write -EBUSY, the next real switch forced to the tail.
+		 * The force rides in the command, which the filter freed */
 		STAY_PLAN();
 		env_dvobj.rfctl.csa_ch = 0;
 		expect("dropped: a request was made", rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS);

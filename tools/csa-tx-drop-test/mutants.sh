@@ -68,8 +68,9 @@ mutant drop-never \
 mutant param-ignored \
 	's/req_ch == 0 && READ_ONCE\(rtw_csa_tx_drop\)/req_ch == 0/'
 
-# the monitor vif opened through cfg80211 stops being a reason to skip (the
-# dfs review's H2: only the fwstate monitor was seen)
+# the monitor vif opened through cfg80211 stops being a reason to skip: only
+# the fwstate monitor is seen, and a sniffer vif over the station the switch
+# ends no longer holds the cycle off
 mutant no-monitor-vif-check \
 	's/if \(rtw_cfg80211_mon_vif_running\(iface\)\)/if (false)/'
 
@@ -111,13 +112,13 @@ mutant request-no-enqueue \
 mutant request-no-busy-check \
 	's/\tif \(rfctl->csa_ch\)\n\t\treturn _FAIL;/\tif (false)\n\t\treturn _FAIL;/'
 
-# L1: the request queues without marking -- two quick writes queue two
+# the request queues without marking -- two quick writes queue two
 # forced switches, and a real CSA announces itself over the waiting forced
 # command: the write that asks is what puts the switch on its way
 mutant request-forgets-the-mark \
 	's/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\n\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/'
 
-# L1's other half: the refused enqueue leaves the mark standing -- every
+# the other half: the refused enqueue leaves the mark standing -- every
 # later write is -EBUSY for a command that was never queued
 mutant request-leaves-the-mark-on-refused-enqueue \
 	's/\t\trfctl->csa_ch = 0;\t\/\* nothing was queued: nothing is on its way \*\//\t\t;/'
@@ -132,7 +133,7 @@ mutant force-for-every-switch \
 mutant force-never-forces \
 	's/\tif \(drop_force && req_ch != 0\) \{/\tif (false) {/'
 
-# L4: the forced run is not marked announced: its ending loop sends the
+# the forced run is not marked announced: its ending loop sends the
 # deauthentications and the command thread waits an acknowledgement for
 # each -- the radar run it otherwise matches sends none
 mutant force-not-marked-announced \
@@ -148,7 +149,7 @@ mutant sentinel-outlives-the-loop \
 mutant failed-up-does-not-name-it \
 	's/\t\tWRITE_ONCE\(pwrpriv->csa_tx_drop_down, 1\);//'
 
-# the pause is put on after the disconnect loop (the H1 order): every wake
+# the pause is put on only after the disconnect loop: every wake
 # inside the loop -- the disconnect wakes its own MAC ID -- sends the frames
 # held for the link on the channel the chip stayed on
 mutant pause-after-the-loop \
@@ -170,12 +171,12 @@ mutant wake-on-failed-up \
 	's/\t\treturn;(\n\n\trtw_hal_macid_wakeup_all_used\(pri_adapter\);)/$1/'
 
 # the P2P listen state (no fwstate bit) stops being a reason to skip: the
-# cycle takes the social-channel presence away from a listening device (L2)
+# cycle takes the social-channel presence away from a listening device
 mutant p2p-listen-not-checked \
 	's/if \(rtw_p2p_chk_state\(&iface->wdinfo, P2P_STATE_LISTEN\)\)/if (false)/'
 
-# the modeled open takes its branch on the bare two fields, as the round-2
-# code did: in a power save build an IPS-off chip (adapter up, chip not
+# the modeled open takes its branch on the bare two fields instead of the
+# flag: in a power save build an IPS-off chip (adapter up, chip not
 # initialized) is brought up behind power save's back, and the next leave
 # brings it up a second time
 mutant open-branch-ignores-the-flag -f drop_shim.h \
