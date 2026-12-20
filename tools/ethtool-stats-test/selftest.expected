@@ -8,12 +8,12 @@ a row under an option that is not a CONFIG_ one	rtw_ethtool_stats.h:198: a prepr
 a name with a capital letter	rtw_ethtool_stats.h:240: RTW_STAT(name, kind, scope, unit, domain, value) or RTW_STAT_SIGNED(name, kind, scope, unit, domain, value)
 a reason whose ID is not in capitals	rtw_ethtool_stats.h:162: RTW_STAT_RX_DROP(ID, name, scope, unit, domain) or RTW_STAT_RX_SKIP(ID, name, scope, unit, domain)
 a row with five columns	rtw_ethtool_stats.h:212: RTW_STAT(name, kind, scope, unit, domain, value) or RTW_STAT_SIGNED(name, kind, scope, unit, domain, value)
-a signed row with five columns	rtw_ethtool_stats.h:348: RTW_STAT(name, kind, scope, unit, domain, value) or RTW_STAT_SIGNED(name, kind, scope, unit, domain, value)
+a signed row with five columns	rtw_ethtool_stats.h:350: RTW_STAT(name, kind, scope, unit, domain, value) or RTW_STAT_SIGNED(name, kind, scope, unit, domain, value)
 the default of the signed row defined outside its #ifndef	rtw_ethtool_stats.h:123: a row kind defined outside its #ifndef
 an URB row with a value of its own	rtw_ethtool_stats.h:186: RTW_STAT_RX_URB(name, unit, domain)
 a statement between the rows	rtw_ethtool_stats.h:214: not a comment, a row or a preprocessor line of the table
 another header included from the table	rtw_ethtool_stats.h:198: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
-a missing #endif	rtw_ethtool_stats.h:408: #undef under a condition
+a missing #endif	rtw_ethtool_stats.h:410: #undef under a condition
 a word defined under an option	rtw_ethtool_stats.h:91: a word defined under a condition
 a unit no row uses	rtw_ethtool_stats.h:91: the word UNIT_bytes is defined and no row uses it
 a scope no row uses	rtw_ethtool_stats.h:85: the word SCOPE_chip is defined and no row uses it
