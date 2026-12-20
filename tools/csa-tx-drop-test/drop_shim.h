@@ -501,7 +501,15 @@ static void rtw_hal_macid_wakeup_all_used(_adapter *a)
 		macid_awake[i] = 1;
 	ev("wake_all");
 }
-static void rtw_mi_os_xmit_schedule(_adapter *a) { (void)a; }
+static int xmit_scheds;	/* the kick for frames queued behind a pending switch */
+static int csa_clears;	/* rtw_csa_ch_clear(): the one clear of a pending switch that kicks */
+static void rtw_mi_os_xmit_schedule(_adapter *a) { (void)a; xmit_scheds++; }
+static void rtw_csa_ch_clear(_adapter *a)
+{
+	csa_clears++;
+	a->dvobj->rfctl.csa_ch = 0;	/* rtw_csa_ch_clear() of the dropped command */
+	rtw_mi_os_xmit_schedule(a);
+}
 static u8 rtw_get_oper_ch(_adapter *a) { return a->dvobj->oper_ch; }
 static void rtw_change_bss_chbw_cmd(_adapter *a, u8 d, u8 m, u8 s, s16 ch, s16 bw, s16 off)
 {
@@ -550,6 +558,8 @@ static u8 rtw_set_csa_cmd(_adapter *a, u8 force)
 	csa_cmd_enq++;
 	if (csa_cmd_fail) {
 		csa_cmd_fail = 0;
+	xmit_scheds = 0;
+	csa_clears = 0;
 		return _FAIL;
 	}
 	return _SUCCESS;
@@ -675,6 +685,8 @@ static void env_reset(const RT_CHANNEL_INFO *set, int n, u8 wireless_mode, u8 cs
 	fail_next_up = 0;
 	fail_next_recover = 0;
 	csa_cmd_fail = 0;
+	xmit_scheds = 0;
+	csa_clears = 0;
 	csa_cmd_force = 0;
 	csa_cmd_enq = 0;
 	csa_ch_at_disc = 0xff;

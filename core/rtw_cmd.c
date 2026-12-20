@@ -4765,7 +4765,9 @@ static void rtw_dfs_end_links(_adapter *pri, u8 switched_ifbmp)
  * waits, and a real CSA announcement is ignored until the forced run
  * ends. The handler clears the mark as it clears a real announcement, a
  * command dropped at the queue filter clears it in rtw_cmd_not_run(), and
- * the request itself clears it back when the queue refuses the command.
+ * the request itself clears it back when the queue refuses the command --
+ * with rtw_csa_ch_clear(), the repo's one clear that also starts the
+ * frames that queued behind the mark.
  */
 #define CSA_TX_DROP_CH 0xFF
 
@@ -4802,7 +4804,11 @@ u8 rtw_csa_tx_drop_request(_adapter *adapter)
 	rfctl->csa_ch = CSA_TX_DROP_CH;
 
 	if (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS) {
-		rfctl->csa_ch = 0;	/* nothing was queued: nothing is on its way */
+		/* nothing was queued: the mark goes and the data frames that
+		 * queued behind it (rtw_xmit_ac_blocked()) start again --
+		 * rtw_csa_ch_clear() is the only clear that knows to kick
+		 */
+		rtw_csa_ch_clear(adapter);
 		return _FAIL;	/* the command could not be queued: the write says so */
 	}
 

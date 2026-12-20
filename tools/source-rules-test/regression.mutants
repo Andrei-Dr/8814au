@@ -932,6 +932,10 @@ mutant regression 378 (csa-drop.rules): the full bring-up of a closed adapter le
 file os_dep/linux/os_intfs.c
 perl s/\t\tWRITE_ONCE\(pwrctrlpriv->csa_tx_drop_down, 0\);(\n\n#ifdef CONFIG_PLATFORM_INTEL_BYT)/$1/
 
-mutant regression 379 (csa-drop.rules): a refused enqueue leaves the mark set -- every later write is -EBUSY for a command that was never queued
+mutant regression 379 (csa-drop.rules): a refused enqueue leaves the mark set and nothing restarts -- every later write is -EBUSY for a command that was never queued, and the frames that queued behind the mark stay stranded
 file core/rtw_cmd.c
-perl s/\t\trfctl->csa_ch = 0;\t\/\* nothing was queued: nothing is on its way \*\//\t\t;/
+perl s/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could not be queued)/$1/
+
+mutant regression 380 (csa-drop.rules): the refused enqueue goes back to the bare clear -- the mark is gone but the frames that queued behind it start only when something else kicks the queues
+file core/rtw_cmd.c
+perl s/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could not be queued)/rfctl->csa_ch = 0;\t\/\* bare *\/$1/

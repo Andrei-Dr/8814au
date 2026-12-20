@@ -28,6 +28,7 @@ count 1 ^if \(drop\) \{$
 guard if \(other\) \{ => RTW_INFO\("%s iface %u still uses the chip[^\n]*\);
 guard if \(drop\) \{ => rtw_hal_set_hwreg\(pri_adapter, HW_VAR_TXPAUSE, &pause\);
 order if \(drop\) \{ => rtw_dfs_end_links\(pri_adapter, ifbmp_s\); => if \(drop && rtw_csa_tx_drop_run\(pri_adapter\) != _SUCCESS\) => rtw_hal_macid_wakeup_all_used\(pri_adapter\);
+order rfctl->csa_ch = 0; => rtw_hal_macid_wakeup_all_used\(pri_adapter\); => rtw_mi_os_xmit_schedule\(pri_adapter\);
 
 rule the decision reads rtw_csa_tx_drop once, in the switch alone, and nothing it calls or the write that asks for the switch reads it again
 in core/rtw_cmd.c rtw_dfs_ch_switch_hdl
@@ -75,13 +76,14 @@ order if \(drop_force && req_ch != 0\) \{ => if \(req_ch == 0 && READ_ONCE\(rtw_
 only req_ch = .*; => req_ch = 0;|req_ch = rtw_[a-z_]*\(|req_ch = RTW_CH_[A-Z_]*;|req_ch = rfctl->csa_ch;|req_ch = REQ_CH_NONE;
 never dbg_csa_tx_drop_once
 
-rule the debug request gates, marks the announced channel before enqueueing so a second write while its command waits is refused too, and un-marks only when the queue refused -- nothing outlives the command, and the tail runs where the shipped command runs
+rule the debug request gates, marks the announced channel before enqueueing so a second write while its command waits is refused too, and un-marks only when the queue refused, through the clear that starts the frames that queued behind the mark -- nothing outlives the command, and the tail runs where the shipped command runs
 in core/rtw_cmd.c rtw_csa_tx_drop_request
 guard if \(rfctl->csa_ch\) => return _FAIL;
 count 1 rfctl->csa_ch = CSA_TX_DROP_CH;
-count 1 rfctl->csa_ch = 0;
+never rfctl->csa_ch = 0
 order rfctl->csa_ch = CSA_TX_DROP_CH; => if \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\) \{
-guard if \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\) => rfctl->csa_ch = 0;
+guard if \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\) => rtw_csa_ch_clear\(adapter\);
+never rtw_mi_os_xmit_schedule
 never dbg_csa_tx_drop_once|csa_tx_drop_down
 never rtw_dfs_end_links|rtw_ips_pwr_|rtw_hal_macid_wakeup|rtw_csa_tx_drop_run\(
 in core/rtw_cmd.c rtw_set_csa_cmd

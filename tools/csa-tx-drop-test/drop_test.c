@@ -414,6 +414,8 @@ int main(void)
 		csa_cmd_fail = 1;
 		expect("request: a failed enqueue is reported", rtw_csa_tx_drop_request(&env_ifaces[0]) == _FAIL);
 		expect("request: a failed enqueue un-marks the switch", env_dvobj.rfctl.csa_ch == 0);
+		expect("request: a failed enqueue starts the frames that queued behind the mark",
+		       csa_clears == 1 && xmit_scheds == 1);
 		expect("request: a failed enqueue armed nothing to linger: up again works",
 		       rtw_csa_tx_drop_request(&env_ifaces[0]) == _SUCCESS);
 	}

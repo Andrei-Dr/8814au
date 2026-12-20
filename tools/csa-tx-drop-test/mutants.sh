@@ -118,10 +118,17 @@ mutant request-no-busy-check \
 mutant request-forgets-the-mark \
 	's/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\n\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/'
 
-# the other half: the refused enqueue leaves the mark standing -- every
-# later write is -EBUSY for a command that was never queued
+# the other half: the refused enqueue leaves the mark standing and kicks
+# nothing -- every later write is -EBUSY for a command that was never
+# queued, and the frames that queued behind the mark stay stranded
 mutant request-leaves-the-mark-on-refused-enqueue \
-	's/\t\trfctl->csa_ch = 0;\t\/\* nothing was queued: nothing is on its way \*\//\t\t;/'
+	's/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could not be queued)/$1/'
+
+# the refused enqueue goes back to the bare clear: the mark is gone but
+# the frames that queued behind it start only when something else kicks
+# the queues
+mutant request-bare-clear-no-kick \
+	's/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could not be queued)/rfctl->csa_ch = 0;$1/'
 
 # the force is not taken from the command but worn by every switch: a switch
 # that has a channel to go to is forced to the tail and the drop runs
