@@ -111,9 +111,10 @@ _TELE_CRC = ('cck', 'ofdm', 'ht', 'vht', 'all')
 # record holds a phydm re-init's zeroes (phydm_ticked 0) instead of a tick's numbers
 _TELE_META = ('phydm_tick', 'phydm_tick_ns', 'phydm_period_ms', 'phydm_inits', 'phydm_ticked',
               'phydm_fa_fresh')
-# the rows the module's false-alarm ability gates: with phydm_fa_fresh 0 they hold their values from the
-# last tick that refreshed them, so the answer nulls them and says so while every other row stays fresh
-_TELE_FA = tuple(n for n in TELE_ORDER if n.startswith(('fa_', 'cca_', 'crc_')))
+# the rows the module's false-alarm ability gates - the counts and the EDCCA flag, whose dbg-port read
+# runs only inside the gated function: with phydm_fa_fresh 0 they hold their values from the last tick
+# that refreshed them, so the answer nulls them and says so while every other row stays fresh
+_TELE_FA = tuple(n for n in TELE_ORDER if n.startswith(('fa_', 'cca_', 'crc_')) or n == 'edcca_on')
 
 
 def _tele_derived(raw, period_ms):
@@ -304,7 +305,8 @@ def counters_telemetry(ctx, ifname, previous=None):
                                  'zeroes until the next tick fills them, so they answer null')
     if no_fa:
         unavailable['counts'] = ('fa_counter_disabled: ODM_BB_FA_CNT is off in the module\'s ability mask, so the '
-                                 'tick copied the record without refreshing the fa_*, cca_* and crc_* counts '
+                                 'tick copied the record without refreshing the fa_*, cca_* and crc_* counts or '
+                                 'the edcca_on flag, whose dbg-port read runs only inside that masked function '
                                  '(phydm_fa_fresh 0 says so); the numbers they hold are from the last tick that '
                                  'refreshed them, so they answer null while every other row stays current')
     if nominal is None and raw.get('fa_cck') is not None:

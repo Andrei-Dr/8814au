@@ -99,7 +99,7 @@ Parent skill: rtl8814au
       "additionalProperties": {
         "type": ["integer", "null"]
       },
-      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them); with phydm_fa_fresh 0 the fa_*, cca_* and crc_* rows answer null too: the tick ran but the ability-masked false-alarm statistics did not refresh them",
+      "description": "every telemetry counter of this SDK's manifest that the module answered, named as ethtool -S names it, value as the row documents it (a row the manifest marks signed is decoded from ethtool's u64 back to its sign; nothing else is converted); between a phydm re-init and the tick after it the value rows answer null: the record then holds the re-init's zeroes, not some tick's numbers (phydm_ticked 0 says so, phydm_inits counts them); with phydm_fa_fresh 0 the fa_*, cca_* and crc_* rows and the edcca_on flag answer null too: the tick ran, but the false-alarm statistics it gates - and the dbg-port read behind the EDCCA flag, which runs only inside them - did not refresh them",
       "type": "object"
     },
     "read_from": {
@@ -144,7 +144,7 @@ Parent skill: rtl8814au
       "additionalProperties": {
         "type": "string"
       },
-      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), counts (fa_counter_disabled: the false-alarm ability is masked in the module, so the tick copied the record without refreshing the fa_*, cca_* and crc_* counts: phydm_fa_fresh 0 says so and those rows answer null while the rest stays current), rates (the record answers no period to divide a tick's counts by)",
+      "description": "a field group whose value means nothing in this state, keyed by group, the reason: cfo (the carrier frequency offset is tracked only while a station interface is associated), values (no_tick_since_init: a phydm re-init zeroed the values and the tick has not filled them again), counts (fa_counter_disabled: the false-alarm ability is masked in the module, so the tick copied the record without refreshing the fa_*, cca_* and crc_* counts and the edcca_on flag, whose dbg-port read runs only inside the masked function: phydm_fa_fresh 0 says so and those rows answer null while the rest stays current), rates (the record answers no period to divide a tick's counts by)",
       "type": "object"
     },
     "unsupported": {

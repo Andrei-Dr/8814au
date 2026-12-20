@@ -369,6 +369,7 @@ def test_telemetry_counts_the_ability_mask_froze_answer_null_and_say_so():
     r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
     assert r['raw']['phydm_fa_fresh'] == 0 and r['unsupported'] == []  # the flag itself answers
     assert all(r['raw'][n] is None for n in _TELE_FA)  # every frozen row, none of the others
+    assert r['raw']['edcca_on'] is None  # the dbg-port flag is frozen by the same gate: its read lives inside it
     assert r['raw']['cfo_khz'] == -3000 and r['raw']['nhm_ratio'] == 7 and r['raw']['phydm_tick'] == 41
     assert r['unavailable']['counts'].startswith('fa_counter_disabled')
     assert r['derived']['fa_per_s'] is None and r['derived']['cca_per_s'] is None
@@ -398,6 +399,15 @@ def test_telemetry_the_rate_window_is_not_measured_across_a_reinit_or_a_pause():
     assert r3['since']['reset'] is False and r3['since']['tick_delta'] == 1
     assert r3['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000}
     assert any('paused' in x for x in env['warnings'])
+    # a quick ifdown/ifup between consecutive ticks: the span is in bound, so ONLY the re-init
+    # condition keeps observed null here - drop it and this read measures 2000 ms as the window
+    set_row(w, 'phydm_tick_ns', 84000000000)  # one nominal period after the previous read's tick
+    set_row(w, 'phydm_inits', 1)
+    env = call('counters.telemetry', {'ifname': 'wlan0', 'previous': prev}, w=w)
+    r4 = valid(env)
+    assert r4['since']['reset'] is True and r4['since']['tick_delta'] == 1 and r4['since']['ms_delta'] == 2000
+    assert r4['period_ms'] == {'nominal': 2000, 'observed': None, 'used': 2000}
+    assert any('re-initialized' in x for x in env['warnings'])
 
 
 def test_telemetry_previous_from_another_epoch_is_incomparable():

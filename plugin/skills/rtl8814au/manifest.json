@@ -601,8 +601,8 @@
       "version": "57e73eb8f95ebcdf"
     },
     "references/schema-Telemetry.md": {
-      "updated_at": "2026-12-20T02:23:29Z",
-      "version": "26268e89ebc07cdd"
+      "updated_at": "2026-12-20T02:37:20Z",
+      "version": "79e43cd3123a202c"
     },
     "references/schema-TxPower.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -618,5 +618,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "9eac11f0caa116d0"
+  "version": "1df8119c0452e2ed"
 }
