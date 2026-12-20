@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-# rtl8814au control API 1.2
+# rtl8814au control API 1.3
 
 The low-level operations of the rtl8814au driver (this repository) as one catalog: generic nl80211, rtnetlink, ethtool, sysfs and AF_PACKET calls, each with what it needs from the loaded module (x-requires), its privilege, its safety class and its conformance case. The Python package rtl8814au implements exactly these methods (rule C4); every call returns the envelope of x-envelope. Hand-written; rule C3 keeps it closed over the generated facts of api/.
 
@@ -46,7 +46,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `counters.read` | `Interface.counters.read` | read | none | yes | 1.0 | The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in. |
 | `station.list` | `Interface.station.list` | read | none | yes | 1.0 | The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it. |
 | `scan.results` | `Interface.scan.results` | read | none | yes | 1.0 | The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh. |
-| `counters.telemetry` | `Interface.counters.telemetry` | read | none | yes | 1.2 | The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read. |
+| `counters.telemetry` | `Interface.counters.telemetry` | read | none | yes | 1.3 | The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read. |
 | `params.read` | `client().params.read` | read | none | yes | 1.0 | The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest. |
 | `monitor.profile` | `Monitor.profile` | read | none | yes | 1.0 | The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection. |
 | `monitor.sample` | `Monitor.sample` | read | CAP_NET_RAW | yes | 1.0 | Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran. |
@@ -137,7 +137,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.2+222fe1c38811",
+    "rtw_api": "1.3+fad1a26c800b",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -186,7 +186,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.2+222fe1c38811"
+    "rtw_api": "1.3+fad1a26c800b"
   },
   "ops": {
     "adapter.capabilities": {
@@ -583,11 +583,11 @@ Its `result`:
 
 ```json
 {
-  "catalog": "1.2",
+  "catalog": "1.3",
   "major": 1,
-  "minor": 2,
+  "minor": 3,
   "package": "1.1.0",
-  "rtw_api": "1.2+222fe1c38811"
+  "rtw_api": "1.3+fad1a26c800b"
 }
 ```
 
@@ -969,7 +969,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+222fe1c38811",
+    "rtw_api": "1.3+fad1a26c800b",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1159,7 +1159,7 @@ The driver's periodic analysis tick (phydm) computes these every tick (the tick'
 | Safety | read |
 | Privilege | none |
 | Idempotent | yes |
-| Since | 1.2 |
+| Since | 1.3 |
 | Conformance case | `counters_telemetry` |
 | Python | `Interface(ifname).counters.telemetry(*, previous=None, timeout_ms=None)` |
 | Python, client | `client().counters.telemetry(ifname, *, previous=None, timeout_ms=None)` |
@@ -1264,7 +1264,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.2+222fe1c38811",
+    "rtw_api": "1.3+fad1a26c800b",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -8478,7 +8478,7 @@ Refused, nothing sent; the error envelope (abridged):
           ]
         },
         "reset": {
-          "description": "phydm was re-initialized between the reads: phydm_inits went up (every ifup, IPS leave and resume does), or the tick went backwards, which only a module without the inits row can show",
+          "description": "phydm was re-initialized between the reads: phydm_inits went up (phydm starts with the hardware, on the first open and on every open, IPS leave or resume that runs after the chip was powered down, not on an open that leaves the chip powered), or the tick went backwards, which only a module without the inits row can show",
           "type": [
             "boolean",
             "null"

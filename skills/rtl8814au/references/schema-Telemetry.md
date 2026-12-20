@@ -114,7 +114,7 @@ Parent skill: rtl8814au
         "lowered": {"description": "raw rows whose value went down between the reads; the per-tick gauges are replaced, not summed, so a drop names a new period, not a wrap", "items": {"type": "string"}, "type": ["array", "null"]},
         "ms_delta": {"description": "ms between the two ticks' stamps (CLOCK_BOOTTIME)", "type": ["integer", "null"]},
         "reason": {"description": "why not comparable (an epoch change: the module reloaded or the interface was recreated)", "type": ["string", "null"]},
-        "reset": {"description": "phydm was re-initialized between the reads: phydm_inits went up (every ifup, IPS leave and resume does), or the tick went backwards, which only a module without the inits row can show", "type": ["boolean", "null"]},
+        "reset": {"description": "phydm was re-initialized between the reads: phydm_inits went up (phydm starts with the hardware, on the first open and on every open, IPS leave or resume that runs after the chip was powered down, not on an open that leaves the chip powered), or the tick went backwards, which only a module without the inits row can show", "type": ["boolean", "null"]},
         "tick_delta": {"description": "ticks between the two reads; negative means the record restarted", "type": ["integer", "null"]},
         "ticks_between": {"description": "ticks seen by neither read (tick_delta - 1)", "type": ["integer", "null"]}
       },

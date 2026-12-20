@@ -85,28 +85,28 @@
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.read.md": {
-      "updated_at": "2026-12-20T02:24:04Z",
-      "version": "a3a81f98272b944d"
+      "updated_at": "2026-12-20T04:07:11Z",
+      "version": "d8d4f84f5ee5ebbb"
     },
     "references/op-counters.telemetry-examples.md": {
-      "updated_at": "2026-12-20T02:24:04Z",
-      "version": "b57dfbc8e1fb6597"
+      "updated_at": "2026-12-20T04:07:11Z",
+      "version": "564023e17b9496ee"
     },
     "references/op-counters.telemetry.md": {
-      "updated_at": "2026-12-20T01:59:00Z",
-      "version": "79624c362c97614a"
+      "updated_at": "2026-12-20T04:07:08Z",
+      "version": "0cb0b20dafa72b25"
     },
     "references/op-driver.doctor-examples.md": {
-      "updated_at": "2026-12-20T02:24:04Z",
-      "version": "8e33a65d64d0d085"
+      "updated_at": "2026-12-20T04:07:11Z",
+      "version": "5a2ef696e0e0b604"
     },
     "references/op-driver.doctor.md": {
       "updated_at": "2026-12-19T20:10:59Z",
       "version": "6fc355be0c7b9492"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-20T02:24:04Z",
-      "version": "18f59315f57b28f3"
+      "updated_at": "2026-12-20T04:07:11Z",
+      "version": "e7612fb5f3151a2f"
     },
     "references/op-events.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -157,8 +157,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-20T02:24:04Z",
-      "version": "bb05e9383a6107b5"
+      "updated_at": "2026-12-20T04:07:11Z",
+      "version": "1d517660d8717ebf"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -229,8 +229,8 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-19T20:10:59Z",
-      "version": "060a6d29d9e9d13e"
+      "updated_at": "2026-12-20T04:07:08Z",
+      "version": "c5dd80009bebc548"
     },
     "references/ownership.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -601,8 +601,8 @@
       "version": "57e73eb8f95ebcdf"
     },
     "references/schema-Telemetry.md": {
-      "updated_at": "2026-12-20T02:37:20Z",
-      "version": "79e43cd3123a202c"
+      "updated_at": "2026-12-20T04:07:08Z",
+      "version": "0dbc4c27401b16de"
     },
     "references/schema-TxPower.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -618,5 +618,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "1df8119c0452e2ed"
+  "version": "80c5c4d33734d03a"
 }

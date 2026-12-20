@@ -14,7 +14,7 @@ The driver's periodic analysis tick (phydm) computes these every tick (the tick'
 | Safety | read |
 | Privilege | none |
 | Idempotent | yes |
-| Since | 1.2 |
+| Since | 1.3 |
 | Conformance case | `counters_telemetry` |
 | Python | `Interface(ifname).counters.telemetry(*, previous=None, timeout_ms=None)` |
 | Python, client | `client().counters.telemetry(ifname, *, previous=None, timeout_ms=None)` |

@@ -3,7 +3,7 @@
     "name": "8814au",
     "override": "USER_MODULE_NAME"
   },
-  "count": 175,
+  "count": 176,
   "params": [
     {
       "name": "gpio_wlan_reg_on",
@@ -529,6 +529,21 @@
       "pattern": null,
       "max_len": null,
       "doc": "Two-letter country code that selects the channel plan, for example US (see above)"
+    },
+    {
+      "name": "rtw_csa_tx_drop",
+      "type": "int",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "1",
+      "build_option": null,
+      "live": true,
+      "read_after_load": true,
+      "pattern": null,
+      "max_len": null,
+      "doc": "A channel switch with no channel of the plan in force to go to ends what the chip holds for the links it ended: 1 = power cycle the chip after the disconnect and before the MAC IDs wake (USB transfers on their way are canceled, the TX queues are taken away, nothing is sent), 0 = those frames go out on the channel the switch left; the chip's transmit is held before the first disconnect and released by the bring-up's power-on; a monitor interface (either form), another link, a scan, WPS or a P2P device listening on an interface the switch does not end skips the cycle; takes effect at the next such switch; runs with power save configured or not, skipped once (logged) if a power save transition is in flight; a failed bring-up leaves the chip down and off and ip link down/up brings it back"
     },
     {
       "name": "rtw_decrypt_phy_file",
