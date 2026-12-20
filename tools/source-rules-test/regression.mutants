@@ -831,11 +831,11 @@ mutant regression 353 (private-ioctls.rules)
 file os_dep/linux/ioctl_mp.c
 perl s/(\tu32 len = wrqu->length;\n)/$1\tunsigned char *stk[len];\n/
 
-mutant regression 354 (csa-drop.rules): the wake copied ahead of the drop
+mutant regression 354 (csa-drop.rules): the wake copied ahead of the decision and the pause
 file core/rtw_cmd.c
 perl s/(\t\/\*\n\t \* The chip stayed on the ended)/\trtw_hal_macid_wakeup_all_used(pri_adapter);\n\n$1/
 
-mutant regression 355 (csa-drop.rules): the wake is gone, nothing wakes after the drop
+mutant regression 355 (csa-drop.rules): the wake is gone, nothing wakes after the cycle
 file core/rtw_cmd.c
 perl s/\n\trtw_hal_macid_wakeup_all_used\(pri_adapter\);//
 
@@ -845,11 +845,11 @@ perl s/(\n#ifdef CONFIG_IOCTL_CFG80211\n\t\tif \(rtw_cfg80211_mon_vif_running\(i
 
 mutant regression 357 (csa-drop.rules): the cycle asks the choice a second time
 file core/rtw_cmd.c
-perl s/(\n\trtw_csa_tx_drop_run\(pri\);)/\n\tif (READ_ONCE(rtw_csa_tx_drop))\n\t\trtw_csa_tx_drop_run(pri);/
+perl s/(\trtw_ips_pwr_down\(pri\);)/\tif (!READ_ONCE(rtw_csa_tx_drop))\n\t\treturn _SUCCESS;\n$1/
 
-mutant regression 358 (csa-drop.rules): the trigger's call sits behind CONFIG_IPS again, which the default build does not set
+mutant regression 358 (csa-drop.rules): the csa_tx_drop file runs the tail itself again instead of asking for the switch
 file os_dep/linux/rtw_proc.c
-perl s/\t\t\trtw_csa_tx_drop_trigger\(padapter\);/\t\t\t\/#ifdef CONFIG_IPS\n\t\t\trtw_csa_tx_drop_trigger(padapter);\n\t\t\t#endif/
+perl s/if \(rtw_csa_tx_drop_request\(padapter\) != _SUCCESS\)/if (rtw_csa_tx_drop_trigger(padapter), 0)/
 
 mutant regression 359 (csa-drop.rules): the cycle goes back to _ips_enter(), which power save alone compiles
 file core/rtw_cmd.c
@@ -863,6 +863,47 @@ mutant regression 361 (csa-drop.rules): a failed bring-up leaves TX enabled on a
 file core/rtw_cmd.c
 perl s/\t\tRTW_DISABLE_FUNC\(pri, DF_TX_BIT\);//
 
-mutant regression 362 (csa-drop.rules): the trigger wakes the MAC IDs before the cycle ran
+mutant regression 362 (csa-drop.rules): the wake runs before the disconnect loop, so the cycle cannot clear what it sends
 file core/rtw_cmd.c
-perl s/(\trtw_csa_tx_drop_stay\(pri, ifbmp_s\);)\n\trtw_hal_macid_wakeup_all_used\(pri\);/\trtw_hal_macid_wakeup_all_used(pri);\n$1/
+perl s/(\n\t\/\* make asoc STA ifaces disconnect \*)/\trtw_hal_macid_wakeup_all_used(pri_adapter);$1/
+
+mutant regression 363 (csa-drop.rules): the pause is put on after the disconnect loop -- the H1 order, where the wakes inside it send first
+file core/rtw_cmd.c
+perl s/\t\trtw_hal_set_hwreg\(pri_adapter, HW_VAR_TXPAUSE, &pause\);/\t\t;/; s/(\trtw_dfs_end_links\(pri_adapter, ifbmp_s\);)/$1\n\tif (drop) {\n\t\tu8 p2 = 0xff;\n\n\t\trtw_hal_set_hwreg(pri_adapter, HW_VAR_TXPAUSE, \&p2);\n\t}/
+
+mutant regression 364 (csa-drop.rules): the skip of a chip already down leaves the pause held by nobody
+file core/rtw_cmd.c
+perl s/\t\trtw_hal_set_hwreg\(pri, HW_VAR_TXPAUSE, &go\);//
+
+mutant regression 365 (csa-drop.rules): a failed bring-up wakes the MAC IDs of a powered-down MAC
+file core/rtw_cmd.c
+perl s/\t\treturn;(\n\n\trtw_hal_macid_wakeup_all_used\(pri_adapter\);)/$1/
+
+mutant regression 366 (csa-drop.rules): the handler never consumes the one-shot -- every later switch is forced
+file core/rtw_cmd.c
+perl s/\t\tWRITE_ONCE\(rfctl->dbg_csa_tx_drop_once, 0\);(\n\t\})/\t\t;$1/
+
+mutant regression 367 (csa-drop.rules): the one-shot picks a channel instead of taking the channel away
+file core/rtw_cmd.c
+perl s/\t\t\treq_ch = 0;/\t\t\treq_ch = 36;/
+
+mutant regression 368 (csa-drop.rules): the P2P listen state stops being a reason to skip the cycle
+file core/rtw_cmd.c
+perl s/if \(rtw_p2p_chk_state\(&iface->wdinfo, P2P_STATE_LISTEN\)\)/if (false)/
+
+mutant regression 369 (csa-drop.rules): the open this build compiles loses the branch that brings a failed bring-up back
+file os_dep/linux/os_intfs.c
+perl s/\} else if \(!rtw_is_hw_init_completed\(padapter\)\) \{[^{}]*\}/}/
+
+mutant regression 370 (csa-drop.rules): the shipped command's handler stops running the tail for a requested switch
+file core/rtw_mlme_ext.c
+perl s/if \(rfctl->csa_ch \|\| READ_ONCE\(rfctl->dbg_csa_tx_drop_once\)\)/if (rfctl->csa_ch)/
+
+mutant regression 371 (csa-drop.rules): the debug request stops gating on a switch already on its way
+file core/rtw_cmd.c
+perl s/return _FAIL;\t\/\* a switch is already on its way or requested \*\//\t;\t\/\* a switch is already on its way or requested *\//
+
+mutant regression 372 (csa-drop.rules): the csa_tx_drop file stops refusing a write whose interface is not up with its chip running
+file os_dep/linux/rtw_proc.c
+perl s/return -ENETDOWN;/;/
+
