@@ -1398,10 +1398,12 @@ void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
 
 	/*
 	 * The false-alarm statistics - the one phydm function that refreshes
-	 * the FA/CCA/CRC counts - return without touching them when
-	 * ODM_BB_FA_CNT is off in the ability mask (phydm_dig.c). NHM, CLM
-	 * and CFO are other functions' work, so the mask freezes exactly the
-	 * counts it gates, flagged by fa_fresh, not the whole tick.
+	 * the FA/CCA/CRC counts and the only caller of the dbg-port read of
+	 * the EDCCA flag - return without touching them when ODM_BB_FA_CNT
+	 * is off in the ability mask (phydm_dig.c): the dbg-port read behind
+	 * the flag runs nowhere else, so it is frozen with them. NHM, CLM and
+	 * CFO are other functions' work, so the mask freezes exactly what it
+	 * gates, flagged by fa_fresh, not the whole tick.
 	 */
 	fa_fresh = (phydm->support_ability & ODM_BB_FA_CNT) ? 1 : 0;
 
@@ -1424,8 +1426,8 @@ void rtw_phydm_tele_fill(struct rtw_phydm_tele *t, struct dm_struct *phydm)
 		t->crc_err_vht = f->cnt_vht_crc32_error;
 		t->crc_ok_all = f->cnt_crc32_ok_all;
 		t->crc_err_all = f->cnt_crc32_error_all;
+		t->edcca = f->edcca_flag;
 	}
-	t->edcca = f->edcca_flag;
 
 #ifdef CLM_SUPPORT
 	t->clm_ratio = ccx->clm_ratio;
@@ -1485,7 +1487,7 @@ void rtw_phydm_tele_copy(const struct rtw_phydm_tele *t, struct rtw_phydm_tele_r
 		out->tick_ns = t->tick_ns;
 		out->inits = t->inits;
 		out->ticked = t->ticked;
-	out->fa_fresh = t->fa_fresh;
+		out->fa_fresh = t->fa_fresh;
 		out->period_ms = t->period_ms;
 		out->fa_cck = t->fa_cck;
 		out->fa_ofdm = t->fa_ofdm;

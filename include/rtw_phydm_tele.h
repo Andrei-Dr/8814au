@@ -49,10 +49,11 @@
  * computed nothing this tick. When only the false-alarm statistics are
  * off in the ability mask, the freeze is narrower than the tick:
  * phydm_false_alarm_counter_statistics is the one function that refreshes
- * the FA/CCA/CRC counts, so exactly those rows stay at their last fresh
- * values - flagged so by fa_fresh, which every fill writes - while NHM,
- * CLM, CFO and the EDCCA flag, computed by functions the mask does not
- * gate, keep updating and the tick still runs.
+ * the FA/CCA/CRC counts and the only caller of the dbg-port read behind
+ * the EDCCA flag, so exactly those rows stay at their last fresh values -
+ * flagged so by fa_fresh, which every fill writes - while NHM, CLM and
+ * CFO, computed by functions the mask does not gate, keep updating and
+ * the tick still runs.
  *
  * The false-alarm, CCA and CRC32 counts are of the last period and are
  * replaced at every tick, as dig_fa, dig_cca and dig_bcn already are. The
@@ -84,7 +85,7 @@ struct rtw_phydm_tele {
 	u32		period_ms;	/* the tick's period: RTW_DYNAMIC_CHECK_MS, written at setup, never re-zeroed */
 	u64		inits;		/* phydm re-inits since setup: bumped by the reset, never cleared */
 	u8		ticked;		/* 0 between a phydm init and the next fill: the value fields are the init's zeroes, not a tick's numbers */
-	u8		fa_fresh;	/* 1 when the last fill copied the FA/CCA/CRC counts: ODM_BB_FA_CNT off keeps them at their last fresh values while the other rows keep updating */
+	u8		fa_fresh;	/* 1 when the last fill copied the FA/CCA/CRC counts and the EDCCA flag: ODM_BB_FA_CNT off keeps them at their last fresh values while the other rows keep updating */
 
 	/* the false-alarm counters of the last period, per PHY type */
 	u32		fa_cck;		/* false alarms on a CCK preamble */
@@ -101,7 +102,7 @@ struct rtw_phydm_tele {
 	u32		crc_err_vht;	/* VHT PHY words, CRC32 failed */
 	u32		crc_ok_all;	/* every PHY word, CRC32 passed: the sum of the four types */
 	u32		crc_err_all;	/* every PHY word, CRC32 failed: the sum of the four types */
-	u8		edcca;		/* the baseband's energy-detect indication bit as the tick's read of it showed it */
+	u8		edcca;		/* the baseband's energy-detect indication bit as the last fresh read of it showed it: the dbg-port read runs only inside the false-alarm statistics function */
 
 	/* the channel load (CLM): the last report CLM holds */
 	u32		clm_ratio;	/* 1 % per unit: the share of the period the channel was busy */

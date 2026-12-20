@@ -266,7 +266,7 @@ RTW_STAT(crc_ok_vht, gauge, device, PPDUs, air, tele.crc_ok_vht)	/* VHT PHY word
 RTW_STAT(crc_err_vht, gauge, device, PPDUs, air, tele.crc_err_vht)	/* VHT PHY words whose CRC32 failed per tick period: the count of the tick's last period */
 RTW_STAT(crc_ok_all, gauge, device, PPDUs, air, tele.crc_ok_all)	/* every PHY word whose CRC32 passed per tick period, whatever PHY type: the CCK, OFDM, HT and VHT counts summed, each of them counted once (the tick period) */
 RTW_STAT(crc_err_all, gauge, device, PPDUs, air, tele.crc_err_all)	/* every PHY word whose CRC32 failed per tick period, whatever PHY type: the CCK, OFDM, HT and VHT counts summed, each of them counted once (the tick period) */
-RTW_STAT(edcca_on, gauge, device, flag, policy, tele.edcca)	/* 1 when the baseband's energy-detect indication bit stood as the tick's read of it: what the MAC deferred on at that moment, not a choice of this driver's parameter alone */
+RTW_STAT(edcca_on, gauge, device, flag, policy, tele.edcca)	/* 1 when the baseband's energy-detect indication bit stood as the last fresh read of it showed it: what the MAC deferred on at that moment, not a choice of this driver's parameter alone; the read runs only inside the false-alarm statistics function, so phydm_fa_fresh 0 says this is that function's last fresh answer, not this tick's */
 
 /*
  * The noise histogram (NHM) and the channel load (CLM): the last report
@@ -335,7 +335,7 @@ RTW_STAT(phydm_tick_ns, gauge, device, ns, host, tele.tick_ns)	/* CLOCK_BOOTTIME
 RTW_STAT(phydm_period_ms, gauge, device, ms, policy, tele.period_ms)	/* the tick's period, ms (RTW_DYNAMIC_CHECK_MS): what one period of the per-tick counts covers; written when the record is set up, so it is never 0 */
 RTW_STAT(phydm_inits, counter, device, events, host, tele.inits)	/* phydm re-inits since this record was set up - every ifup, IPS leave and resume: each one re-zeroes the value rows while tick and stamp carry over */
 RTW_STAT(phydm_ticked, gauge, device, flag, host, tele.ticked)	/* 1 once the tick has copied again since the last phydm re-init: 0 means the value rows are that re-init's zeroes, not some tick's numbers */
-RTW_STAT(phydm_fa_fresh, gauge, device, flag, host, tele.fa_fresh)	/* 1 when the last copy refreshed the fa_*, cca_* and crc_* counts: 0 means ODM_BB_FA_CNT is off in the ability mask, so those counts hold their values from the last copy that refreshed them while the other rows keep updating */
+RTW_STAT(phydm_fa_fresh, gauge, device, flag, host, tele.fa_fresh)	/* 1 when the last copy refreshed the fa_*, cca_* and crc_* counts and the edcca_on flag: 0 means ODM_BB_FA_CNT is off in the ability mask, so they hold their values from the last copy that refreshed them while the other rows keep updating */
 
 /*
  * The carrier frequency offset: the average phydm itself worked out for
