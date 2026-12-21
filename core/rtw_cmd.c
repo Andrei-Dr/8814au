@@ -1812,6 +1812,21 @@ u8 rtw_disassoc_cmd(_adapter *padapter, u32 deauth_timeout_ms, int flags) /* for
 	struct submit_ctx sctx;
 	u8 res = _SUCCESS;
 
+	if (flags & RTW_CMDF_DIRECTLY) {
+		/*
+		 * Run here, on a parameter of this frame: with nothing to
+		 * allocate the disconnect cannot fail to run. Its callers free
+		 * the AP's station entry next (rtw_free_assoc_resources()), and
+		 * a disconnect skipped for want of memory left the MLME state
+		 * "associated" behind that entry (free_assoc_resources_hdl()).
+		 */
+		struct disconnect_parm direct = { .deauth_timeout_ms = deauth_timeout_ms };
+
+		if (disconnect_hdl(padapter, (u8 *)&direct) != H2C_SUCCESS)
+			res = _FAIL;
+		goto exit;
+	}
+
 	/* prepare cmd parameter */
 	param = (struct disconnect_parm *)rtw_zmalloc(sizeof(*param));
 	if (param == NULL) {
@@ -1820,28 +1835,20 @@ u8 rtw_disassoc_cmd(_adapter *padapter, u32 deauth_timeout_ms, int flags) /* for
 	}
 	param->deauth_timeout_ms = deauth_timeout_ms;
 
-	if (flags & RTW_CMDF_DIRECTLY) {
-		/* no need to enqueue, do the cmd hdl directly and free cmd parameter */
-		if (disconnect_hdl(padapter, (u8 *)param) != H2C_SUCCESS)
-			res = _FAIL;
+	cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
+	if (cmdobj == NULL) {
+		res = _FAIL;
 		rtw_mfree((u8 *)param, sizeof(*param));
-
-	} else {
-		cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(*cmdobj));
-		if (cmdobj == NULL) {
-			res = _FAIL;
-			rtw_mfree((u8 *)param, sizeof(*param));
-			goto exit;
-		}
-		init_h2fwcmd_w_parm_no_rsp(cmdobj, param, _DisConnect_CMD_);
-		if (flags & RTW_CMDF_WAIT_ACK) {
-			cmdobj->sctx = &sctx;
-			rtw_sctx_init(&sctx, 2000);
-		}
-		res = rtw_enqueue_cmd(cmdpriv, cmdobj);
-		if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
-			res = rtw_cmd_wait(padapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
+		goto exit;
 	}
+	init_h2fwcmd_w_parm_no_rsp(cmdobj, param, _DisConnect_CMD_);
+	if (flags & RTW_CMDF_WAIT_ACK) {
+		cmdobj->sctx = &sctx;
+		rtw_sctx_init(&sctx, 2000);
+	}
+	res = rtw_enqueue_cmd(cmdpriv, cmdobj);
+	if (res == _SUCCESS && (flags & RTW_CMDF_WAIT_ACK))
+		res = rtw_cmd_wait(padapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 
 exit:
 
@@ -2464,8 +2471,32 @@ exit:
 
 }
 
+/*
+ * The release of a link's resources frees the AP's station entry, and a
+ * deauthentication to the AP is protected with what that entry holds
+ * (rtw_mgmt_xmitframe_coalesce()). The disconnect command queued ahead of
+ * this one sends that frame and ends the association in the MLME state. It
+ * may never have run: taken back from a command thread that was late
+ * (rtw_cmd_wait()), or not allocated (rtw_disassoc_cmd()). The state then
+ * said "associated" past the entry, and the next join sent the old link's
+ * deauthentication with no entry: in the clear, on a link with management
+ * frame protection too (join_cmd_hdl()).
+ *
+ * So a station that is still associated here is disconnected first, while
+ * the entry is there: disconnect_hdl() as the command would have run it,
+ * with what keeps it quiet (radar, a channel switch pending), and the frame
+ * sent once, since a caller may be waiting for this command: that one send
+ * waits up to 500 ms for its acknowledgment (dump_mgntframe_and_wait_ack()).
+ * Only a station's link: an AP and an IBSS end through their own paths, and
+ * their state is not this command's to end.
+ */
 void free_assoc_resources_hdl(_adapter *padapter, u8 lock_scanned_queue)
 {
+	if (is_client_associated_to_ap(padapter)) {
+		struct disconnect_parm parm = { .deauth_timeout_ms = 100 };
+
+		disconnect_hdl(padapter, (u8 *)&parm);
+	}
 	rtw_free_assoc_resources(padapter, lock_scanned_queue);
 }
 
@@ -6658,7 +6689,11 @@ void rtw_survey_cmd_callback(_adapter	*padapter ,  struct cmd_obj *pcmd)
  * stopping). Every caller that queues it indicates the disconnect itself
  * (rtw_indicate_disconnect() clears _FW_LINKED), so the association is over
  * either way: the bridge table of that association goes, nothing puts the
- * link back, and the command is freed on every path.
+ * link back, and the command is freed on every path. What a command that
+ * did not run (or was taken back, rtw_cmd_wait()) left of a station's
+ * association in the MLME state ends with the release queued behind it
+ * (free_assoc_resources_hdl()); what it left of an IBSS's is not ended
+ * there.
  */
 void rtw_disassoc_cmd_callback(_adapter	*padapter,  struct cmd_obj *pcmd)
 {

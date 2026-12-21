@@ -3885,20 +3885,38 @@ int rtw_ap_inform_ch_switch(_adapter *padapter, u8 new_ch, u8 ch_offset)
 	return ret;
 }
 
-int rtw_sta_flush(_adapter *padapter, bool enqueue)
+/*
+ * The deauthentication an AP sends to all its stations at once. On a BSS
+ * with management frame protection it is signed with the management group
+ * key as that key is when the frame is built (rtw_mgmt_xmitframe_coalesce()),
+ * and a station with that protection drops it unsigned: so it is built while
+ * the BSS's key is there.
+ */
+static void rtw_ap_deauth_all(_adapter *padapter)
+{
+	u8 bc_addr[ETH_ALEN] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+
+	issue_deauth(padapter, bc_addr, WLAN_REASON_DEAUTH_LEAVING);
+}
+
+/*
+ * Every associated station leaves, each with a deauthentication of its own,
+ * protected from its own entry. Not the one to all: its callers send that
+ * (rtw_sta_flush(), stop_ap_mode()). Returns _FALSE on what is neither an AP
+ * nor a mesh point, with nothing done.
+ */
+static bool rtw_sta_flush_each(_adapter *padapter, bool enqueue)
 {
 	_irqL irqL;
 	_list	*phead, *plist;
-	int ret = 0;
 	struct sta_info *psta = NULL;
 	struct sta_priv *pstapriv = &padapter->stapriv;
-	u8 bc_addr[ETH_ALEN] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 	u8 flush_num = 0;
 	char flush_list[NUM_STA];
 	int i;
 
 	if (!MLME_IS_AP(padapter) && !MLME_IS_MESH(padapter))
-		return ret;
+		return _FALSE;
 
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(padapter->pnetdev));
 
@@ -3938,12 +3956,20 @@ int rtw_sta_flush(_adapter *padapter, bool enqueue)
 		#endif
 	}
 
+	return _TRUE;
+}
+
+int rtw_sta_flush(_adapter *padapter, bool enqueue)
+{
+	if (!rtw_sta_flush_each(padapter, enqueue))
+		return 0;
+
 	if (!MLME_IS_MESH(padapter))
-		issue_deauth(padapter, bc_addr, WLAN_REASON_DEAUTH_LEAVING);
+		rtw_ap_deauth_all(padapter);
 
 	associated_clients_update(padapter, _TRUE, STA_INFO_UPDATE_ALL);
 
-	return ret;
+	return 0;
 }
 
 /* called > TSR LEVEL for USB or SDIO Interface*/
@@ -4221,6 +4247,15 @@ void stop_ap_mode(_adapter *padapter)
 	rtw_ap_close_all_ports(padapter);
 
 	/*
+	 * The deauthentication to all stations goes here, ahead of the clear:
+	 * built after it, it found no management group key and left unsigned,
+	 * and the stations of a BSS with management frame protection dropped
+	 * it. The flush below sends each station its own and this one no more.
+	 */
+	if (MLME_IS_AP(padapter))
+		rtw_ap_deauth_all(padapter);
+
+	/*
 	 * The replay state of the group keys is written by a key install and
 	 * read by the RX walk under the RX key mutex with the walk held, a
 	 * sleeping lock that cannot be taken inside security_key_mutex below:
@@ -4255,7 +4290,8 @@ void stop_ap_mode(_adapter *padapter)
 	 * management group key where it is built, under security_key_mutex
 	 * (rtw_mgmt_xmitframe_coalesce()): the state is zeroed under the same
 	 * lock, so such a frame is signed with the key before or finds none
-	 * after, never zeroes.
+	 * after, never zeroes. The stop's own such frame, the deauthentication
+	 * to all stations, is built above, with the key.
 	 *
 	 * The settings are whose the epoch says (rtw_sec_epoch.h), and they
 	 * are cleared under its lock, as every reset is. A start whose
@@ -4303,7 +4339,9 @@ void stop_ap_mode(_adapter *padapter)
 	rtw_macaddr_acl_clear(padapter, RTW_ACL_PERIOD_BSS);
 #endif
 
-	rtw_sta_flush(padapter, _TRUE);
+	/* the deauthentication to all went out above, signed while the key was there */
+	if (rtw_sta_flush_each(padapter, _TRUE))
+		associated_clients_update(padapter, _TRUE, STA_INFO_UPDATE_ALL);
 	rtw_ap_bcmc_sta_flush(padapter);
 
 	/* free_assoc_sta_resources	 */
