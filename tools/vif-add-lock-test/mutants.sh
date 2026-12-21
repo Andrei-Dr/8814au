@@ -35,8 +35,9 @@ passes() {
 	case $? in
 	0) return 0 ;;
 	esac
-	# a variant that does not compile is not a kill
-	grep -q 'error:' "$tmp/run.log" && return 2
+	# a variant that does not compile is not a kill; one that a sanitizer stops
+	# ("runtime error:") is
+	grep -v 'runtime error:' "$tmp/run.log" | grep -q 'error:' && return 2
 	return 1
 }
 
