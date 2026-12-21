@@ -36,7 +36,7 @@ struct dm_struct {
 };
 
 /* the calls the capture makes around itself */
-static char *sh_prev_run;
+static unsigned long sh_prev_run;
 
 static void phydm_la_set_mac_trigger_time(void *dm_void, u32 time_us)
 {
@@ -47,14 +47,15 @@ static void phydm_la_set_mac_trigger_time(void *dm_void, u32 time_us)
 	/* one entry per capture run: a repeat that nests another run inside
 	 * the outer phydm_la_adc_smp_start begins one frame deeper every
 	 * time, a repeat that loops begins each run at the same depth; the
-	 * stack address is what tells the two apart */
-	if (sh_prev_run && (char *)&stack_mark < sh_prev_run)
+	 * stack address is what tells the two apart (kept as an integer:
+	 * a file-scope pointer to it is a dangling pointer to gcc) */
+	if (sh_prev_run && (unsigned long)&stack_mark < sh_prev_run)
 		shim_depth++;
 	else
 		shim_depth = 1;
 	if (shim_depth > shim_max_depth)
 		shim_max_depth = shim_depth;
-	sh_prev_run = &stack_mark;
+	sh_prev_run = (unsigned long)&stack_mark;
 	shim_runs++;
 }
 
@@ -190,7 +191,7 @@ static void rig(u32 length, u32 smp_max)
 	free(g_octet);
 	memset(&g_dm, 0, sizeof(g_dm));
 	shim_reset();
-	sh_prev_run = NULL;
+	sh_prev_run = 0;
 	g_dm.support_ic_type = ODM_RTL8814A;
 	g_octet = calloc(length / 4, 4);
 	if (!g_octet) {
