@@ -28,11 +28,12 @@ run() {
 
 fresh() {
 	rm -rf "$tmp" && mkdir "$tmp" && \
-	cp Makefile main.c la_shim.h "$phydm"/phydm_adc_sampling.c \
-		"$phydm"/phydm_adc_sampling.h "$phydm"/phydm_la_bound.h \
-		"$phydm"/phydm_pre_define.h "$phydm"/phydm_types.h \
-		"$phydm"/phydm_regtable.h "$phydm"/phydm.h "$topmk" "$tmp"/Makefile.top \
-		"$tmp"/ || exit 2
+	cp Makefile main.c la_shim.h "$tmp"/ && \
+	cp "$phydm"/phydm_adc_sampling.c "$phydm"/phydm_adc_sampling.h \
+		"$phydm"/phydm_la_bound.h "$phydm"/phydm_pre_define.h \
+		"$phydm"/phydm_types.h "$phydm"/phydm_regtable.h "$phydm"/phydm.h \
+		"$phydm"/phydm_features_ce.h "$tmp"/ && \
+	cp "$topmk" "$tmp"/Makefile.top || exit 2
 }
 
 mutant() {
@@ -82,7 +83,7 @@ mutant "the repeat cap is one above the maximum" $T \
 
 C=phydm_adc_sampling.c
 mutant "the capture calls itself back for the next one" $C \
-	's/\t\tsmp->la_count--;\n\t\tpr_debug\("LA Dump more ----------&gt;\\n\\n\\n"\);/\t\tsmp->la_count--;\n\t\tpr_debug("LA Dump more ---------->\\n\\n\\n");\n\t\tphydm_la_set(dm);/; s/\t\tfor \(i = 0; i < repeats; i\+\+\) \{\n\t\t\tphydm_la_adc_smp_start\(dm\);\n\t\t\tsmp->adc_smp_state = ADCSMP_STATE_SET;\n\t\t\}\n\t\tsmp->la_count = 0;\n\t\tphydm_la_adc_smp_start\(dm\);/\t\tphydm_la_adc_smp_start(dm);/'
+	's/\t\tsmp->la_count--;\n\t\tpr_debug\("LA Dump more ---------->\\n\\n\\n"\);/\t\tsmp->la_count--;\n\t\tpr_debug("LA Dump more ---------->\\n\\n\\n");\n\t\tphydm_la_set(dm);/; s/\t\tfor \(i = 0; i < repeats; i\+\+\) \{\n\t\t\tphydm_la_adc_smp_start\(dm\);\n\t\t\tsmp->adc_smp_state = ADCSMP_STATE_SET;\n\t\t\}\n\t\t\/\* the last run sees no repeat left, and ends the dump \*\/\n\t\tsmp->la_count = 0;\n\t\tphydm_la_adc_smp_start\(dm\);/\t\tphydm_la_adc_smp_start(dm);/'
 mutant "the last run is not marked as the last" $C \
 	's/\t\tsmp->la_count = 0;\n\t\tphydm_la_adc_smp_start\(dm\);/\t\tphydm_la_adc_smp_start(dm);/'
 

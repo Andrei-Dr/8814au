@@ -26,9 +26,9 @@
 #ifndef __PHYDM_FEATURES_CE_H__
 #define __PHYDM_FEATURES_CE_H__
 
-/* The LA capture is compiled out for the 8814A by default: its debug-build
- * hazards (a copy that can overrun the buffer on a failed USB read, an
- * unbounded repeat, overwriting reserved TX FIFO pages) are not fixed yet.
+/* The LA capture is compiled out for the 8814A by default: it still
+ * writes its samples over reserved TX FIFO pages the firmware uses, and
+ * that remains the reason after the copy and the repeat were bounded.
  * Defining CONFIG_RTW_LA_CAPTURE_UNSAFE
  * (make USER_ccflags-y=-DCONFIG_RTW_LA_CAPTURE_UNSAFE, Makefile:1) builds it
  * anyway, for a dedicated rig only.

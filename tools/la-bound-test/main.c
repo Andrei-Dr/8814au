@@ -370,6 +370,42 @@ static void test_short_buffer(void)
 	phydm_la_get_tx_pkt_buf(&g_dm);
 	expect_copied(0x1000, GEOM_START + 8, GEOM_BUFSIZE);
 	rig_done();
+
+	/* a plain report whose span is wider than the ring can hold: the
+	 * bound must cut it to smp_number_max, not only to the buffer */
+	rig(GEOM_BUFSIZE, 0x1000);
+	shim_reg7c0 = RAW_REPORT(0x7fff, 0);
+	phydm_la_get_tx_pkt_buf(&g_dm);
+	expect_copied(0x1000, GEOM_START, GEOM_BUFSIZE);
+	rig_done();
+}
+
+/* a report on end_pos itself is outside the half-open ring: at the 8814A
+ * geometry the 15-bit report cannot reach it, so the ring is narrowed to
+ * [0x30000, 0x38000) where slot 0x7000 reports exactly end_pos */
+static void test_ring_end(void)
+{
+	size_t ru;
+
+	for (ru = 0; ru <= 1; ru++) {
+		rig(GEOM_BUFSIZE, GEOM_SMPMAX);
+		g_dm.adcsmp.adc_smp_buf.end_pos = 0x38000;
+		shim_reg7c0 = RAW_REPORT(0x7000, (u32)ru);
+		phydm_la_get_tx_pkt_buf(&g_dm);
+		expect_refused(GEOM_BUFSIZE);
+		rig_done();
+	}
+
+	rig(GEOM_BUFSIZE, GEOM_SMPMAX);
+	g_dm.adcsmp.adc_smp_buf.end_pos = 0x38000;
+	shim_reg7c0 = RAW_REPORT(0x6fff, 0);	/* the last slot inside */
+	phydm_la_get_tx_pkt_buf(&g_dm);
+	CHECK(g_dm.adcsmp.smp_number == 0xfff, "smp_number = %u, want 0xfff",
+	      g_dm.adcsmp.smp_number);
+	CHECK(shim_tx_reads == 2 * 0xfff, "%u reads, want %u", shim_tx_reads,
+	      2 * 0xfff);
+	CHECK(sh_pr_seen[0] == 0, "the last slot inside the ring was refused");
+	rig_done();
 }
 
 /* the print guard compares samples with samples: more samples than the
@@ -455,6 +491,7 @@ int main(void)
 	run_case("in_ring", test_in_ring);
 	run_case("round_up_wrap", test_round_up_wrap);
 	run_case("short_buffer", test_short_buffer);
+	run_case("ring_end", test_ring_end);
 	run_case("print_guard", test_print_guard);
 	run_case("repeat_0", case_repeat_0);
 	run_case("repeat_3", case_repeat_3);
