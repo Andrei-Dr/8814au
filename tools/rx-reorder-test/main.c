@@ -199,7 +199,9 @@ static void link_give_up(struct link *l)
 static enum rtw_rx_pn_verdict link_pn(struct link *l, u16 seq, u8 key, u64 pn, u16 span)
 {
 	enum rtw_rx_copy copy = RTW_RX_COPY_NONE;
-	struct rtw_rx_copy_walk w;
+	/* the walk's neighbor payloads are only meaningful when its has_below and
+	 * has_above say so; the zeroing gives the ones that stay unused a defined value */
+	struct rtw_rx_copy_walk w = { 0 };
 	u16 twin = 0;
 	int found = 0;
 	unsigned q;
@@ -814,7 +816,9 @@ static void test_copy_walk_model(void)
 		struct m_frame q[8], f;
 		unsigned n = t_rand(&seed) % 8, order[8], i, j, twins = 0, twin = 0, where;
 		u16 start = (u16)(t_rand(&seed) & 0xfff), twin_seq = 0xffff;
-		struct rtw_rx_copy_walk w;
+		/* the walk's neighbor payloads are only meaningful when its has_below and
+		 * has_above say so; the zeroing gives the ones that stay unused a defined value */
+		struct rtw_rx_copy_walk w = { 0 };
 		enum rtw_rx_copy want, got;
 		enum rtw_rx_pn_verdict want_pnv;
 		int below = 0;

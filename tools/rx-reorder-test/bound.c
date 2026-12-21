@@ -146,7 +146,9 @@ static void tick(void)
 static enum rtw_rx_pn_verdict frame_pn(const struct fr *f)
 {
 	enum rtw_rx_copy copy = RTW_RX_COPY_NONE;
-	struct rtw_rx_copy_walk w;
+	/* the walk's neighbor payloads are only meaningful when its has_below and
+	 * has_above say so; the zeroing gives the ones that stay unused a defined value */
+	struct rtw_rx_copy_walk w = { 0 };
 	int twin = -1, i;
 
 	if (!f->prot)
