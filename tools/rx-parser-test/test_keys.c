@@ -53,9 +53,12 @@ static void group_store(struct security_priv *sec, u32 idx, u8 cipher, const u8 
 		sec->grp_key_in_place |= (u8)BIT(idx);
 }
 
+/* the pointer is volatile so that the compiler's analysis of the call cannot follow it back into
+ * t_exact's empty frame, a pointer past the end that no writer ever touched: a reinstall guard
+ * that reads an empty key must still trip the sanitizer, and the volatile changes no call */
 static bool pairwise_same(struct sta_info *sta, u8 cipher, const u8 *k, u32 len)
 {
-	u8 *b = t_exact(k, len);
+	u8 * volatile b = t_exact(k, len);
 	bool r = rtw_pairwise_key_reinstall(sta, cipher, b, len);
 
 	t_exact_free(b, len);
@@ -64,7 +67,7 @@ static bool pairwise_same(struct sta_info *sta, u8 cipher, const u8 *k, u32 len)
 
 static bool group_same(struct security_priv *sec, u32 idx, u8 cipher, const u8 *k, u32 len)
 {
-	u8 *b = t_exact(k, len);
+	u8 * volatile b = t_exact(k, len);	/* opaque into t_exact's empty frame, as above */
 	bool r = rtw_group_key_reinstall(sec, idx, cipher, b, len);
 
 	t_exact_free(b, len);
@@ -287,7 +290,7 @@ static void test_group(void)
 
 static bool bip_same(struct security_priv *sec, u32 idx, const u8 *k, u32 len)
 {
-	u8 *b = t_exact(k, len);
+	u8 * volatile b = t_exact(k, len);	/* opaque into t_exact's empty frame, as above */
 	bool r = rtw_bip_key_reinstall(sec, idx, b, len);
 
 	t_exact_free(b, len);

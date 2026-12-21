@@ -376,10 +376,13 @@ static void test_chbw(void)
 	CHECK(ch == 0 && bw == CHANNEL_WIDTH_20, "empty, no DSSS parameter set: %u %u", ch, bw);
 }
 
-/* the answer of rtw_action_frame_parse() for the first n bytes of src, from a buffer of exactly n bytes */
+/* the answer of rtw_action_frame_parse() for the first n bytes of src, from a buffer of exactly n bytes.
+ * The pointer is volatile so that the compiler's analysis of the call cannot follow it back into
+ * t_exact's empty frame, a pointer past the end of a one-byte block that no writer ever touched:
+ * a parser that reads an empty frame must still trip the sanitizer, and the same call is made. */
 static int action_parse(const u8 *src, u32 n, u8 *category, u8 *action)
 {
-	u8 *b = t_exact(src, n);
+	u8 * volatile b = t_exact(src, n);
 	int r;
 
 	*category = *action = 0xee;

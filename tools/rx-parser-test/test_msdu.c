@@ -152,6 +152,7 @@ static void test_amsdu_fixed(void)
 	int n;
 	unsigned int i;
 
+	memset(buf, 0x5a, sizeof(buf));
 	/* nothing in it */
 	CHECK(walk(buf, 0, sf, 8, NULL) == 0, "an empty A-MSDU is not empty");
 
