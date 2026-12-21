@@ -202,7 +202,9 @@ static void test_urb(void)
 			continue;
 		CHECK(!strcmp(s->kind, "counter") && !strcmp(s->scope, "device"), "%s is a %s of the %s, not a counter of the device",
 		      s->name, s->kind, s->scope);
-		CHECK(!strcmp(s->value, urb_fields[i].value), "%s is read by %s, not by %s", s->name, s->value, urb_fields[i].value);
+		/* the table's terminator has no value: guard strcmp with it so the
+		 * comparison only runs where the row is a real one */
+		CHECK(urb_fields[i].value && !strcmp(s->value, urb_fields[i].value), "%s is read by %s, not by %s", s->name, s->value, urb_fields[i].value);
 	}
 }
 
