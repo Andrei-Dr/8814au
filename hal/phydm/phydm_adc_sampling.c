@@ -1354,7 +1354,6 @@ void phydm_la_adc_smp_start(void *dm_void)
 	} else {
 		smp->la_count--;
 		pr_debug("LA Dump more ---------->\n\n\n");
-		phydm_la_set(dm);
 	}
 }
 
@@ -1390,7 +1389,21 @@ void phydm_la_set(void *dm_void)
 		smp->la_work_item_index = 1;
 	}
 #else
-	phydm_la_adc_smp_start(dm);
+	/* the first run plus the repeats the request asked for, in a loop:
+	 * at most PHYDM_LA_COUNT_MAX repeats run whatever la_count holds,
+	 * and no run calls back into phydm_la_set() */
+	{
+		u32 repeats = phydm_la_count_bound(smp->la_count);
+		u32 i;
+
+		for (i = 0; i < repeats; i++) {
+			phydm_la_adc_smp_start(dm);
+			smp->adc_smp_state = ADCSMP_STATE_SET;
+		}
+		/* the last run sees no repeat left, and ends the dump */
+		smp->la_count = 0;
+		phydm_la_adc_smp_start(dm);
+	}
 #endif
 }
 
