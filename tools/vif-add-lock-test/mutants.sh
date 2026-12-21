@@ -29,7 +29,9 @@ scratch() {
 passes() {
 	rm -rf vif_extract.h vif_add_lock_test-*
 	make -s OSDEP="$tmp" vif_extract.h >"$tmp/build.log" 2>&1 || return 2
-	make -s OSDEP="$tmp" check >"$tmp/run.log" 2>&1
+	# a broken rule may leave a case falling into the next one or a variable
+	# unused, which gcc's -Werror refuses to build: warnings are not the point here
+	make -s OSDEP="$tmp" WARN=-w check >"$tmp/run.log" 2>&1
 	case $? in
 	0) return 0 ;;
 	esac
