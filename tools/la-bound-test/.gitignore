@@ -1,0 +1,4 @@
+la_bound_test
+la_extract.h
+mutant.*
+*.dSYM

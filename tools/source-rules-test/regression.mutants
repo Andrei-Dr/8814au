@@ -968,6 +968,26 @@ mutant regression 397 (csa-drop.rules): the refused enqueue goes back to the bar
 file core/rtw_cmd.c
 perl s/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could not be queued)/rfctl->csa_ch = 0;\t\/\* bare *\/$1/
 
+mutant regression 398 (la.rules): the print guard compares the buffer's bytes with a count of samples again, the vendor form that printed up to eight times what the buffer held past its end
+file hal/phydm/phydm_adc_sampling.c
+perl s/buf->length == 0 \|\|\s+\(buf->length >> 3\) < smp->smp_number\)/buf->length == 0 || buf->length < smp->smp_number)/
+
+mutant regression 399 (la.rules): the repeat calls phydm_la_set() again from the tail of phydm_la_adc_smp_start(), the vendor's nesting repeat back in
+file hal/phydm/phydm_adc_sampling.c
+perl s/pr_debug\("LA Dump more ---------->\\n\\n\\n"\);\n\t\}\n\}/pr_debug("LA Dump more ---------->\\n\\n\\n");\n\t\tphydm_la_set(dm);\n\t}\n}/
+
+mutant regression 400 (la.rules): the ring check counts end_pos itself as a slot, so a report one past the ring is let through instead of refused
+file hal/phydm/phydm_la_bound.h
+perl s/byte_addr >= start_pos && byte_addr < end_pos;/byte_addr >= start_pos \&\& byte_addr <= end_pos;/
+
+mutant regression 401 (la.rules): the repeat bound becomes a floor instead of a cap, and a request of 0 runs sixteen repeats
+file hal/phydm/phydm_la_bound.h
+perl s/return la_count > PHYDM_LA_COUNT_MAX \? PHYDM_LA_COUNT_MAX : la_count;/return la_count < PHYDM_LA_COUNT_MAX ? PHYDM_LA_COUNT_MAX : la_count;/
+
+mutant regression 402 (la.rules): the parse clamp trips one late, on equality with the cap: a request of exactly the cap is spoken of as clamped
+file hal/phydm/phydm_adc_sampling.c
+perl s/if \(var1\[9\] > PHYDM_LA_COUNT_MAX\)/if (var1[9] >= PHYDM_LA_COUNT_MAX)/
+
 mutant regression 410 (security-state.rules): the AP stop sends the deauthentication to all stations from its flush again, behind the clear -- built with no management group key, it leaves unsigned and the stations of a BSS with management frame protection drop it
 file core/rtw_ap.c
 perl s/\tif \(MLME_IS_AP\(padapter\)\)\n\t\trtw_ap_deauth_all\(padapter\);\n(.*?)\tif \(rtw_sta_flush_each\(padapter, _TRUE\)\)\n\t\tassociated_clients_update\(padapter, _TRUE, STA_INFO_UPDATE_ALL\);\n/$1\trtw_sta_flush(padapter, _TRUE);\n/s

@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The phydm LA capture copies the chip's ADC samples into a heap buffer at
+# the word the chip reports, and a repeat request re-runs the capture. Both
+# were unchecked against the buffer and the ring, and the repeat ran by
+# calling itself: a report of 0 from a read that failed set the count to
+# 0x6000 and ran 0x30000 bytes into a 0x10000 buffer, and a request of
+# 0xffffffff nested the capture until the stack died.
+# tools/la-bound-test holds both behaviors with a scripted register and
+# a heap buffer of the exact size; these rules hold the shape the test
+# cannot: that the check stays ahead of the copy, that the bound stays
+# shared by every path to the buffer, that the repeat stays a bounded loop,
+# and the numbers the bound is made of. The bounds live in
+# hal/phydm/phydm_la_bound.h so the host test compiles the same functions
+# the module runs; a second copy of any of them, somewhere else, is the
+# regression these rules are for.
+
+rule the copy runs only for a report the capture ring holds
+in hal/phydm/phydm_adc_sampling.c phydm_la_get_tx_pkt_buf
+guard if \(!phydm_la_ring_has\(buf->start_pos, buf->end_pos, finish_addr << 3\)\) \{ => smp->smp_number = 0; => return; before for \(i = 0; i < smp->smp_number; i\+\+\) \{
+count 1 pr_debug\("LA report out of range
+
+rule the round-up read of the last two slots wraps into the ring
+in hal/phydm/phydm_adc_sampling.c phydm_la_get_tx_pkt_buf
+call addr = phydm_la_ring_wrap\(buf->start_pos, buf->end_pos, addr\); inside if \(is_round_up\) \{
+
+rule the copy never passes the buffer it was given
+in hal/phydm/phydm_adc_sampling.c
+call smp->smp_number = phydm_la_smp_bound\(smp->smp_number_max, buf->length, smp->smp_number\); before phydm_la_access_tx_pkt_buf\(dm, addr, i << 1\);
+each phydm_la_access_tx_pkt_buf\(dm, addr, i << 1\); => smp->smp_number = phydm_la_smp_bound\(smp->smp_number_max, buf->length, smp->smp_number\);
+
+rule the bound is the smallest of the three numbers it reads
+in hal/phydm/phydm_la_bound.h phydm_la_smp_bound
+need u32 cap = buf_length >> 3;
+need if \(smp_number_max < cap\)
+need return want < cap \? want : cap;
+
+rule the ring is the half-open interval [start_pos, end_pos)
+in hal/phydm/phydm_la_bound.h phydm_la_ring_has
+need return byte_addr >= start_pos .* byte_addr < end_pos;
+
+rule the wrap maps only what the ring does not hold
+in hal/phydm/phydm_la_bound.h phydm_la_ring_wrap
+need if \(byte_addr < end_pos\)
+need return start_pos \+ \(byte_addr - end_pos\);
+
+rule a repeat request runs at most PHYDM_LA_COUNT_MAX extra captures
+in hal/phydm/phydm_la_bound.h phydm_la_count_bound
+need return la_count > PHYDM_LA_COUNT_MAX \? PHYDM_LA_COUNT_MAX : la_count;
+
+rule sixteen is the repeat cap
+in hal/phydm/phydm_la_bound.h
+need #define PHYDM_LA_COUNT_MAX 16
+
+rule the repeat is a loop, not a call back
+in hal/phydm/phydm_adc_sampling.c phydm_la_adc_smp_start
+never phydm_la_set\(
+
+rule the repeat loop bounds itself and the last run ends the dump
+in hal/phydm/phydm_adc_sampling.c phydm_la_set
+call u32 repeats = phydm_la_count_bound\(smp->la_count\); before for \(i = 0; i < repeats; i\+\+\) \{
+order for \(i = 0; i < repeats; i\+\+\) \{ => phydm_la_adc_smp_start\(dm\); => smp->adc_smp_state = ADCSMP_STATE_SET;
+order smp->la_count = 0; => phydm_la_adc_smp_start\(dm\);
+
+rule the lamode command clamps the repeat count where it stores it and says so
+in hal/phydm/phydm_adc_sampling.c phydm_la_cmd
+guard if \(var1\[9\] > PHYDM_LA_COUNT_MAX\) \{ => pr_debug\("LA repeat count .* repeats will run\\n", var1\[9\], PHYDM_LA_COUNT_MAX, PHYDM_LA_COUNT_MAX\); => var1\[9\] = PHYDM_LA_COUNT_MAX; before smp->la_count = var1\[9\];
+need smp->la_count = var1\[9\];
+
+rule the print guard reads the buffer by samples like everything else
+in hal/phydm/phydm_adc_sampling.c phydm_la_buffer_print
+need if \(!buf->octet .* >> 3\) < smp->smp_number\)
+never buf->length < smp->smp_number
