@@ -102,6 +102,24 @@ rule an AP or mesh stop clears its settings inside security_key_mutex and ends t
 in core/rtw_ap.c stop_ap_mode
 order _enter_critical_bh\(&padapter->security_key_mutex, &irqL\); => padapter->securitypriv\.binstallGrpkey = _FALSE; => rtw_zero_keep\(&padapter->securitypriv, sizeof\(struct security_priv\), keep, ARRAY_SIZE\(keep\)\); => rtw_sec_connect_abandoned\(&padapter->sec_epoch\); => _exit_critical_bh\(&padapter->security_key_mutex, &irqL\);
 
+rule an AP stop builds the deauthentication to all stations ahead of the clear, while the management group key signs it, and its flush sends that frame no more
+in core/rtw_ap.c stop_ap_mode
+call rtw_ap_deauth_all\(padapter\); inside if \(MLME_IS_AP\(padapter\)\) before _enter_critical_bh\(&padapter->security_key_mutex, &irqL\);
+never rtw_sta_flush\(|issue_deauth
+in core/rtw_ap.c rtw_sta_flush_each
+never issue_deauth|rtw_ap_deauth_all
+in core/rtw_ap.c rtw_sta_flush
+call rtw_ap_deauth_all\(padapter\); inside if \(!MLME_IS_MESH\(padapter\)\)
+
+rule the deauthentication to all stations is one to the broadcast address, and an AP stop that flushed its stations updates what the BSS says of them, as every flush does
+in core/rtw_ap.c rtw_ap_deauth_all
+call issue_deauth\(padapter, bc_addr, WLAN_REASON_DEAUTH_LEAVING\);
+need u8 bc_addr\[ETH_ALEN\] = \{0xff, 0xff, 0xff, 0xff, 0xff, 0xff\};
+in core/rtw_ap.c stop_ap_mode
+call associated_clients_update\(padapter, _TRUE, STA_INFO_UPDATE_ALL\); inside if \(rtw_sta_flush_each\(padapter, _TRUE\)\)
+in core/rtw_ap.c rtw_sta_flush
+order if \(!rtw_sta_flush_each\(padapter, enqueue\)\) => rtw_ap_deauth_all\(padapter\); => associated_clients_update\(padapter, _TRUE, STA_INFO_UPDATE_ALL\);
+
 rule IW_AUTH_DROP_UNENCRYPTED writes nothing into the settings of a live link
 in os_dep/linux/ioctl_linux.c rtw_wx_drop_unencrypted
 guard if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED\)\) => return; before psecuritypriv->[a-zA-Z0-9_]+ =

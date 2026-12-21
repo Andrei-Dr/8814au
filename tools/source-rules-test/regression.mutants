@@ -967,3 +967,23 @@ perl s/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could 
 mutant regression 397 (csa-drop.rules): the refused enqueue goes back to the bare clear -- the mark is gone but the frames that queued behind it start only when something else kicks the queues
 file core/rtw_cmd.c
 perl s/rtw_csa_ch_clear\(adapter\);(\n\t\treturn _FAIL;\t\/\* the command could not be queued)/rfctl->csa_ch = 0;\t\/\* bare *\/$1/
+
+mutant regression 410 (security-state.rules): the AP stop sends the deauthentication to all stations from its flush again, behind the clear -- built with no management group key, it leaves unsigned and the stations of a BSS with management frame protection drop it
+file core/rtw_ap.c
+perl s/\tif \(MLME_IS_AP\(padapter\)\)\n\t\trtw_ap_deauth_all\(padapter\);\n(.*?)\tif \(rtw_sta_flush_each\(padapter, _TRUE\)\)\n\t\tassociated_clients_update\(padapter, _TRUE, STA_INFO_UPDATE_ALL\);\n/$1\trtw_sta_flush(padapter, _TRUE);\n/s
+
+mutant regression 411 (security-state.rules): the deauthentication to all stations moves behind the clear on its own -- unsigned again, while the flush still leaves it out
+file core/rtw_ap.c
+perl s/\tif \(MLME_IS_AP\(padapter\)\)\n\t\trtw_ap_deauth_all\(padapter\);\n(.*?\t_exit_critical_bh\(&padapter->security_key_mutex, &irqL\);\n)(\n#ifdef CONFIG_DFS_MASTER\n\trtw_dfs_rd_en_decision\(padapter, self_action, 0\);)/$1\tif (MLME_IS_AP(padapter))\n\t\trtw_ap_deauth_all(padapter);\n$2/s
+
+mutant regression 412 (security-state.rules): the flush of each station sends the deauthentication to all too -- the stop sends it twice, the second one unsigned
+file core/rtw_ap.c
+perl s/(\t\t#endif\n\t\}\n)(\n\treturn _TRUE;\n\}\n\nint rtw_sta_flush\()/$1\n\tif (!MLME_IS_MESH(padapter))\n\t\trtw_ap_deauth_all(padapter);\n$2/
+
+mutant regression 413 (security-state.rules): the deauthentication to all stations sends nothing -- an AP stop and every flush leave the stations without it
+file core/rtw_ap.c
+perl s/(static void rtw_ap_deauth_all\(_adapter \*padapter\)\n\{\n\tu8 bc_addr\[ETH_ALEN\] = \{0xff, 0xff, 0xff, 0xff, 0xff, 0xff\};\n\n)\tissue_deauth\(padapter, bc_addr, WLAN_REASON_DEAUTH_LEAVING\);\n/$1\t(void)bc_addr;\n/
+
+mutant regression 414 (security-state.rules): an AP stop flushes its stations and no longer updates what the BSS says of them
+file core/rtw_ap.c
+perl s/(\tif \(rtw_sta_flush_each\(padapter, _TRUE\)\))\n\t\tassociated_clients_update\(padapter, _TRUE, STA_INFO_UPDATE_ALL\);\n/$1\n\t\t;\n/
