@@ -103,9 +103,8 @@ static _adapter ads[CONFIG_IFACE_NUMBER];
  */
 static struct {
 	struct net_device *nd;
-	unsigned int id;
 	bool live, graced;
-} nds[256];
+} nds[64];
 static unsigned int nnd, nd_seq;
 static unsigned long bad_frees, freed_published, freed_ungraced, publishes, published_part, rcu_depth, read_outside_rcu,
 	read_freed, grace_periods, fail_res_for = ~0UL, fail_ndev;
@@ -123,11 +122,16 @@ static bool published(const struct net_device *nd)
 
 static int rec(const struct net_device *nd)
 {
-	unsigned int i;
+	int i;
 
-	for (i = 0; i < nnd; i++)
-		if (nds[i].id == nd->id)
-			return (int)i;
+	/* by pointer, newest first: the allocator may hand a freed netdev's
+	 * address to the next one, and the newest record holding a pointer is
+	 * the one that can still be live. The pointer is compared and never
+	 * dereferenced: a stand-in read after its free must still reach this
+	 * book without touching its memory. */
+	for (i = (int)nnd - 1; i >= 0; i--)
+		if (nds[i].nd == nd)
+			return i;
 	return -1;
 }
 
@@ -146,9 +150,8 @@ static struct net_device *rtw_alloc_etherdev_with_old_priv(size_t sz, void *old)
 	if (!nd)
 		exit(2);
 	nd->priv = old;
-	nd->id = nd_seq;
+	nd->id = nd_seq++;
 	nds[nnd].nd = nd;
-	nds[nnd].id = nd_seq++;
 	nds[nnd].live = true;
 	nds[nnd].graced = false;
 	nnd++;
@@ -171,9 +174,7 @@ static void rtw_free_netdev(struct net_device *nd)
 	if (!nds[r].graced)
 		freed_ungraced++;
 	nds[r].live = false;
-	/* the block stays: what stands in for a freed netdev must be readable
-	 * after the free, and the allocator is free to hand the same address
-	 * to the next one */
+	free(nd);
 }
 
 static void synchronize_net(void)
@@ -285,7 +286,8 @@ static void device(int n)
 	int k;
 
 	for (i = 0; i < nnd; i++)
-		nds[i].live = false;
+		if (nds[i].live)
+			free(nds[i].nd);
 	nnd = 0;
 	memset(ads, 0, sizeof(ads));
 	memset(&t_dvobj, 0, sizeof(t_dvobj));
