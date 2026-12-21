@@ -9,11 +9,13 @@
  * Every buffer is a heap object of its exact length so the address sanitizer
  * sees any overrun.
  */
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef uint8_t u8;
 typedef uint16_t u16;
@@ -34,15 +36,26 @@ struct dm_struct {
 };
 
 /* the calls the capture makes around itself */
+static char *sh_prev_run;
+
 static void phydm_la_set_mac_trigger_time(void *dm_void, u32 time_us)
 {
+	char stack_mark;
+
 	(void)dm_void;
 	(void)time_us;
-	/* one entry per capture run: opens the depth the test measures */
-	shim_runs++;
-	shim_depth++;
+	/* one entry per capture run: a repeat that nests another run inside
+	 * the outer phydm_la_adc_smp_start begins one frame deeper every
+	 * time, a repeat that loops begins each run at the same depth; the
+	 * stack address is what tells the two apart */
+	if (sh_prev_run && (char *)&stack_mark < sh_prev_run)
+		shim_depth++;
+	else
+		shim_depth = 1;
 	if (shim_depth > shim_max_depth)
 		shim_max_depth = shim_depth;
+	sh_prev_run = &stack_mark;
+	shim_runs++;
 }
 
 static void phydm_la_set_bb(void *dm_void)
@@ -80,7 +93,6 @@ void phydm_la_stop(void *dm_void)
 	struct dm_struct *dm = (struct dm_struct *)dm_void;
 
 	dm->adcsmp.adc_smp_state = ADCSMP_STATE_IDLE;
-	shim_depth--;
 }
 
 static boolean phydm_la_buffer_allocate(void *dm_void)
@@ -100,6 +112,32 @@ static boolean phydm_la_buffer_allocate(void *dm_void)
 #include "la_extract.h"
 
 static unsigned long t_checks, t_failures;
+
+/* no case may run the test into a spin: a hung run is a red run, and the
+ * alarm names the case that hung (a broken vendor repeat really can run
+ * for hours) */
+static const char *g_case = "startup";
+
+static void on_alarm(int sig)
+{
+	char msg[128];
+	int n = snprintf(msg, sizeof(msg), "HUNG: case '%s' did not finish\n",
+			 g_case);
+
+	(void)sig;
+	if (n > 0)
+		(void)!write(STDERR_FILENO, msg, (size_t)n);
+	_exit(1);
+}
+
+static void run_case(const char *name, void (*fn)(void))
+{
+	g_case = name;
+	printf("== %s\n", name);
+	fflush(stdout);
+	fn();
+	g_case = "between cases";
+}
 
 #define CHECK(cond, ...) \
 	do { \
@@ -125,9 +163,11 @@ static unsigned long t_checks, t_failures;
 #define RAW_REPORT(finish, round_up) \
 	((u32)((((u32)(finish) & 0x7fffu) << 16) | ((round_up) ? 0x80000000u : 0u)))
 
-/* what phydm_la_access_tx_pkt_buf stores for a sample read from ring slot s */
-#define SLOT_HIGH(s)	(0xc0000000u + (u32)(s))
-#define SLOT_LOW(s)	(0xd0000000u + (u32)(s))
+/* what phydm_la_access_tx_pkt_buf stores for a sample read from ring slot
+ * s: octet[idx] gets data_h, read at addr + 4, octet[idx + 1] data_l read
+ * at addr + 0 (the shim answers +4 with the 0xd000 word, +0 with 0xc000) */
+#define SLOT_HIGH(s)	(0xd0000000u + (u32)(s))
+#define SLOT_LOW(s)	(0xc0000000u + (u32)(s))
 
 /* the ring slot of the i-th sample of a copy that starts at byte address a0 */
 static u32 slot_at(u32 a0, u32 i)
@@ -150,6 +190,7 @@ static void rig(u32 length, u32 smp_max)
 	free(g_octet);
 	memset(&g_dm, 0, sizeof(g_dm));
 	shim_reset();
+	sh_prev_run = NULL;
 	g_dm.support_ic_type = ODM_RTL8814A;
 	g_octet = calloc(length / 4, 4);
 	if (!g_octet) {
@@ -392,20 +433,33 @@ static void test_repeat(u32 la_count, u32 want_runs)
 	rig_done();
 }
 
+static void case_repeat_0(void) { test_repeat(0, 1); }
+static void case_repeat_3(void) { test_repeat(3, 4); }
+static void case_repeat_max(void)
+{
+	test_repeat(PHYDM_LA_COUNT_MAX, PHYDM_LA_COUNT_MAX + 1);
+}
+static void case_repeat_overflow(void)
+{
+	test_repeat(0xffffffffu, PHYDM_LA_COUNT_MAX + 1);
+}
+
 int main(void)
 {
 	CHECK(PHYDM_LA_COUNT_MAX == 16, "PHYDM_LA_COUNT_MAX = %d",
 	      PHYDM_LA_COUNT_MAX);
-	test_failed_read();
-	test_out_of_ring();
-	test_in_ring();
-	test_round_up_wrap();
-	test_short_buffer();
-	test_print_guard();
-	test_repeat(0, 1);
-	test_repeat(3, 4);
-	test_repeat(PHYDM_LA_COUNT_MAX, PHYDM_LA_COUNT_MAX + 1);
-	test_repeat(0xffffffffu, PHYDM_LA_COUNT_MAX + 1);
+	signal(SIGALRM, on_alarm);
+	alarm(120);
+	run_case("failed_read", test_failed_read);
+	run_case("out_of_ring", test_out_of_ring);
+	run_case("in_ring", test_in_ring);
+	run_case("round_up_wrap", test_round_up_wrap);
+	run_case("short_buffer", test_short_buffer);
+	run_case("print_guard", test_print_guard);
+	run_case("repeat_0", case_repeat_0);
+	run_case("repeat_3", case_repeat_3);
+	run_case("repeat_max", case_repeat_max);
+	run_case("repeat_overflow", case_repeat_overflow);
 	rig_done();
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures != 0;
