@@ -6,7 +6,7 @@
 # calling itself: a report of 0 from a read that failed set the count to
 # 0x6000 and ran 0x30000 bytes into a 0x10000 buffer, and a request of
 # 0xffffffff nested the capture until the stack died.
-# hal/tools/la-bound-test holds both behaviors with a scripted register and
+# tools/la-bound-test holds both behaviors with a scripted register and
 # a heap buffer of the exact size; these rules hold the shape the test
 # cannot: that the check stays ahead of the copy, that the bound stays
 # shared by every path to the buffer, that the repeat stays a bounded loop,
