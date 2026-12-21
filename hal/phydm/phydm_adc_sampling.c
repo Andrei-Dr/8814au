@@ -1547,6 +1547,13 @@ void phydm_la_cmd(void *dm_void, char input[][16], u32 *_used, char *output,
 		smp->la_dbg_port = var1[6];
 		smp->la_trigger_edge = (u8)var1[7];
 		smp->la_smp_rate = (u8)(var1[8] & 0x7);
+		/* what is printed back is what will run: a count above the
+		 * cap is clamped here, to what phydm_la_set()'s loop runs */
+		if (var1[9] > PHYDM_LA_COUNT_MAX) {
+			pr_debug("LA repeat count %d is above %d: %d repeats will run\n",
+				 var1[9], PHYDM_LA_COUNT_MAX, PHYDM_LA_COUNT_MAX);
+			var1[9] = PHYDM_LA_COUNT_MAX;
+		}
 		smp->la_count = var1[9];
 
 		pr_debug("echo lamode %d %d %d %d %d %d %x %d %d %d\n",
