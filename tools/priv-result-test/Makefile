@@ -40,6 +40,13 @@ CORE ?= ../../core
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 TSAN := -fsanitize=thread
+# ThreadSanitizer knows the address ranges a process may use. A kernel that
+# randomizes mappings by more bits than the runtime expects puts the binary or
+# a library outside them, and the run stops before main() ("unexpected memory
+# mapping", or a segmentation fault): in most runs, not in all. Where setarch
+# can turn the randomization off for one process (Linux, where it is allowed)
+# the run starts that way; what the sanitizer checks is the same.
+NOASLR := $(shell setarch "$$(uname -m)" -R true 2>/dev/null && echo "setarch $$(uname -m) -R")
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function \
 	-Wno-pointer-sign -Wno-format -Wno-sign-compare \
 	-Wno-deprecated-declarations -Wno-unused-but-set-variable
@@ -58,7 +65,9 @@ VIE_COUNT := 4
 check: $(OUT) $(OUT_MP) $(OUT_TSAN)
 	./$(OUT)
 	./$(OUT_MP)
-	TSAN_OPTIONS=halt_on_error=1:exitcode=66 ./$(OUT_TSAN)
+	@[ -n "$(NOASLR)" ] || [ "$$(uname -s)" != Linux ] || \
+		echo "note: setarch -R does not work here, so the next run starts with address randomization on; if it stops before main(), that is why (NOASLR in this Makefile)"
+	TSAN_OPTIONS=halt_on_error=1:exitcode=66 $(NOASLR) ./$(OUT_TSAN)
 
 $(GEN)/vendor_ie_extract.h: $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c
 	@mkdir -p $(GEN)

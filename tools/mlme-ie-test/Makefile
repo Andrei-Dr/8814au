@@ -24,6 +24,13 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter
 BASE := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) -iquote . -pthread
 ASAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 TSAN := -fsanitize=thread
+# ThreadSanitizer knows the address ranges a process may use. A kernel that
+# randomizes mappings by more bits than the runtime expects puts the binary or
+# a library outside them, and the run stops before main() ("unexpected memory
+# mapping", or a segmentation fault): in most runs, not in all. Where setarch
+# can turn the randomization off for one process (Linux, where it is allowed)
+# the run starts that way; what the sanitizer checks is the same.
+NOASLR := $(shell setarch "$$(uname -m)" -R true 2>/dev/null && echo "setarch $$(uname -m) -R")
 OUT := mlme_ie_test_asan mlme_ie_test_tsan
 FNS := 'int rtw_mlme_set_ie(' 'struct rtw_mlme_ie \*rtw_mlme_get_ie(' 'void rtw_mlme_put_ie(' 'u32 rtw_mlme_copy_ies('
 
@@ -32,7 +39,9 @@ FNS := 'int rtw_mlme_set_ie(' 'struct rtw_mlme_ie \*rtw_mlme_get_ie(' 'void rtw_
 
 check: $(OUT)
 	./mlme_ie_test_asan
-	TSAN_OPTIONS=halt_on_error=1:exitcode=66 ./mlme_ie_test_tsan
+	@[ -n "$(NOASLR)" ] || [ "$$(uname -s)" != Linux ] || \
+		echo "note: setarch -R does not work here, so the next run starts with address randomization on; if it stops before main(), that is why (NOASLR in this Makefile)"
+	TSAN_OPTIONS=halt_on_error=1:exitcode=66 $(NOASLR) ./mlme_ie_test_tsan
 
 mlme_ie_test_asan: main.c mlme_ie_extract.h
 	$(CC) $(BASE) $(ASAN) -o $@ main.c
