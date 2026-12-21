@@ -346,7 +346,7 @@ static u32 wmm_old_limit(u32 len, u32 prev_ie_len)
 static void test_ie_wmm_last(void)
 {
 	u8 buf[128], *b;
-	struct rtw_ie ie;
+	struct rtw_ie ie = { NULL, NULL, 0, 0 };
 	u32 len, left;
 
 	/* the WMM element is the first vendor element and the last element */
@@ -486,7 +486,7 @@ static void test_attr_u8(void)
 {
 	static const u8 with[] = { 0x00, 0x01, 0x00, 0x07 };	/* status 7 */
 	static const u8 empty[] = { 0x00, 0x00, 0x00 };		/* status, no content */
-	struct rtw_attr a;
+	struct rtw_attr a = { NULL, NULL, 0, 0, 0 };
 	u8 *b;
 
 	b = t_exact(with, sizeof(with));
@@ -690,6 +690,8 @@ static void test_bcn_ie_min_len(void)
 			else if (ie.id == 199)
 				sum += ie.data[0];		/* rtw_process_vht_op_mode_notify() */
 		}
+		(void)sum;		/* the reads above are the point: they are what a
+				 * sanitizer would trip on; the sum itself is not checked */
 		CHECK(handed == el[i].handed, "ID %u of %u bytes: handed on %d", el[i].id, el[i].len, handed);
 		t_exact_free(b, n);
 	}

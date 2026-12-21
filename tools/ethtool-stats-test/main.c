@@ -202,7 +202,12 @@ static void test_urb(void)
 			continue;
 		CHECK(!strcmp(s->kind, "counter") && !strcmp(s->scope, "device"), "%s is a %s of the %s, not a counter of the device",
 		      s->name, s->kind, s->scope);
-		CHECK(!strcmp(s->value, urb_fields[i].value), "%s is read by %s, not by %s", s->name, s->value, urb_fields[i].value);
+		/* the loop stops at the table's terminator, so every row it names is a
+		 * real one; what the compiler cannot see is that a named row also
+		 * carries its read expression, which strcmp refuses to take as
+		 * NULL. a row without one is the failure, not a comparison */
+		CHECK(urb_fields[i].value && !strcmp(s->value, urb_fields[i].value), "%s is read by %s, not by %s", s->name, s->value,
+		      urb_fields[i].value ? urb_fields[i].value : "(no read expression)");
 	}
 }
 

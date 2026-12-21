@@ -446,7 +446,7 @@ static void test_ranges(void)
 	}
 	CHECK(rtw_phydm_hold_nval(RTW_PHYDM_HOLD_EDCCA) == 2 && rtw_phydm_hold_nval(RTW_PHYDM_HOLD_RA) == 0);
 	CHECK(rtw_phydm_hold_nval(RTW_PHYDM_HOLD_DTP) == 0 && rtw_phydm_hold_nval(RTW_PHYDM_HOLD_IGI) == 1);
-	CHECK(RTW_PHYDM_HOLD_NUM == NUM && RTW_PHYDM_HOLD_ALL == 0x3f);
+	CHECK((int)RTW_PHYDM_HOLD_NUM == (int)NUM && RTW_PHYDM_HOLD_ALL == 0x3f);
 	for (id = 0; id < NUM; id++)
 		CHECK(!strcmp(rtw_phydm_hold_name(id), m_name[id]));
 }

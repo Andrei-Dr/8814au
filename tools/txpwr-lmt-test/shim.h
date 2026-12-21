@@ -68,7 +68,7 @@ static inline void rtw_list_insert_tail(_list *n, _list *head)
 
 typedef int _irqL;
 typedef int _mutex;
-#define _enter_critical_mutex_lock(m, i)	((void)(m), (void)(i), 0)
+#define _enter_critical_mutex_lock(m, i)		do { (void)(m); (void)(i); } while (0)
 #define _exit_critical_mutex(m, i)		do { (void)(m); (void)(i); } while (0)
 
 #define rtw_zvmalloc(sz)		calloc(1, (sz))

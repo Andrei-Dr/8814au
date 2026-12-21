@@ -252,7 +252,7 @@ static void test_mgmt_htc(void)
 		{ action, sizeof(action), 1 }, { deauth, sizeof(deauth), 2 },
 	};
 	static const u8 htc[4] = { 0xde, 0xad, 0xbe, 0xef };
-	struct rtw_rx_hdr h;
+	struct rtw_rx_hdr h = { 0 };
 	u8 raw[64];
 	unsigned int i, n;
 	u8 *f;

@@ -128,7 +128,10 @@ extern _lock *enter_hook_at;
 		if (hook) \
 			hook(); \
 	} \
-	if ((*(l))++) shim_lock_errors++; (void)(i); } while (0)
+	if ((*(l))++) \
+		shim_lock_errors++; \
+	(void)(i); \
+} while (0)
 #define _exit_critical_bh(l, i) do { if (!(*(l))--) shim_lock_errors++; (void)(i); } while (0)
 #define _rtw_spinlock_free(l) do { (void)(l); } while (0)
 
