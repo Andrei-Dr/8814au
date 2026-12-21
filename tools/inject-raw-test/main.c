@@ -308,7 +308,8 @@ static void req_rate(_adapter *ad, struct rtw_inject_req *req, struct rtw_inject
 		CHECK(rate->nss >= 1 && rate->nss <= 3);
 		memset(&attrib, 0, sizeof(attrib));
 		rtw_inject_set_rate(ad, rate, &attrib);
-		CHECK(attrib.raid == (req->rate_kind == RTW_INJECT_RATE_HT ? ht_raid : vht_raid)[rate->nss - 1]);
+		/* each table indexed by itself: gcc 13's object-size check takes a table picked by ?: for one with no room */
+		CHECK(attrib.raid == (req->rate_kind == RTW_INJECT_RATE_HT ? ht_raid[rate->nss - 1] : vht_raid[rate->nss - 1]));
 	}
 }
 
