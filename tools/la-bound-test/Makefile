@@ -35,7 +35,9 @@ $(OUT): main.c la_shim.h la_extract.h $(PHYDM)/phydm_adc_sampling.h $(PHYDM)/phy
 # reads through its shim. Every constant the shim hardcodes is checked here;
 # every premise a case rests on is checked against the cut source, so the
 # test cannot silently rot when the driver moves.
-la_extract.h: $(PHYDM)/phydm_adc_sampling.c $(PHYDM)/phydm_adc_sampling.h la_shim.h
+la_extract.h: $(PHYDM)/phydm_adc_sampling.c $(PHYDM)/phydm_adc_sampling.h la_shim.h \
+	$(TOPMK) $(PHYDM)/phydm_features_ce.h $(PHYDM)/phydm_types.h \
+	$(PHYDM)/phydm_pre_define.h $(PHYDM)/phydm_regtable.h $(PHYDM)/phydm.h
 	@# the module builds for the CE host, the 8814A alone, and takes the
 	@# capture only through CONFIG_RTW_LA_CAPTURE_UNSAFE
 	@grep -Fq 'DM_ODM_SUPPORT_TYPE=0x04' $(TOPMK) || \
