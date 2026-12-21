@@ -87,7 +87,7 @@ H=hal_dm.c
 mutant "watchdog does not hand the count to DIG" $H \
 	's/\n\trtw_phydm_dig_bcn_loss_update\(adapter\);\n//'
 mutant "watchdog hands the count over after DIG ran" $H \
-	's/\n(\trtw_phydm_dig_bcn_loss_update\(adapter\);\n)(\n\tif \(in_lps\)\n(?:.*\n){3})/\n$2$1/'
+	's/\n(\trtw_phydm_dig_bcn_loss_update\(adapter\);\n)(\n\trtw_phydm_hold_sync\(adapter\);\n\n\tif \(in_lps\)\n(?:.*\n){3})/\n$2$1/'
 mutant "interval taken from an interface that is not linked" $H \
 	's/if \(iface && is_client_associated_to_ap\(iface\) == _TRUE\)/if (iface)/'
 mutant "module parameter not read" $H \
