@@ -228,7 +228,7 @@ class ClientManifest(Namespace):
 
         Examples:
             the versions: rtl8814au.client().manifest.get()
-                -> {'rtw_api': '1.3+fad1a26c800b', 'major': 1, 'minor': 3, 'catalog': '1.3', 'package': '1.2.0'}
+                -> {'rtw_api': '1.3+fad1a26c800b', 'major': 1, 'minor': 3, 'catalog': '1.3', 'package': '1.2.1'}
         """
         return self._run('manifest.get', {'part': part}, timeout_ms=timeout_ms)
 
