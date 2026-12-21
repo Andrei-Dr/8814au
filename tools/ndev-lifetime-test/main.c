@@ -62,6 +62,8 @@ typedef struct adapter _adapter;
 
 struct net_device {
 	_adapter *priv;
+	unsigned int id;		/* unique here, for all time: an address can come back
+				 * from the allocator, an identity cannot */
 	unsigned long features, hw_features;
 	int watchdog_timeo;
 	bool running;
@@ -101,9 +103,10 @@ static _adapter ads[CONFIG_IFACE_NUMBER];
  */
 static struct {
 	struct net_device *nd;
+	unsigned int id;
 	bool live, graced;
-} nds[64];
-static unsigned int nnd;
+} nds[256];
+static unsigned int nnd, nd_seq;
 static unsigned long bad_frees, freed_published, freed_ungraced, publishes, published_part, rcu_depth, read_outside_rcu,
 	read_freed, grace_periods, fail_res_for = ~0UL, fail_ndev;
 static int wdevs;
@@ -123,7 +126,7 @@ static int rec(const struct net_device *nd)
 	unsigned int i;
 
 	for (i = 0; i < nnd; i++)
-		if (nds[i].nd == nd)
+		if (nds[i].id == nd->id)
 			return (int)i;
 	return -1;
 }
@@ -143,7 +146,9 @@ static struct net_device *rtw_alloc_etherdev_with_old_priv(size_t sz, void *old)
 	if (!nd)
 		exit(2);
 	nd->priv = old;
+	nd->id = nd_seq;
 	nds[nnd].nd = nd;
+	nds[nnd].id = nd_seq++;
 	nds[nnd].live = true;
 	nds[nnd].graced = false;
 	nnd++;
@@ -166,7 +171,9 @@ static void rtw_free_netdev(struct net_device *nd)
 	if (!nds[r].graced)
 		freed_ungraced++;
 	nds[r].live = false;
-	free(nd);
+	/* the block stays: what stands in for a freed netdev must be readable
+	 * after the free, and the allocator is free to hand the same address
+	 * to the next one */
 }
 
 static void synchronize_net(void)
@@ -278,8 +285,7 @@ static void device(int n)
 	int k;
 
 	for (i = 0; i < nnd; i++)
-		if (nds[i].live)
-			free(nds[i].nd);
+		nds[i].live = false;
 	nnd = 0;
 	memset(ads, 0, sizeof(ads));
 	memset(&t_dvobj, 0, sizeof(t_dvobj));
@@ -337,14 +343,19 @@ static void test_probe(void)
 static void test_new_netdev(void)
 {
 	struct net_device *old;
+	unsigned int old_id = 0;
 	const char *scene;
 
 	scene = "a new netdev for an adapter that has one";
 	device(2);
 	CHECK(rtw_os_ndevs_alloc(&t_dvobj) == _SUCCESS, "%s: the probe fails", scene);
 	old = ads[1].pnetdev;
+	if (old)
+		old_id = old->id;	/* the old one is freed by the new one: what stays of it
+					 * is its identity, and the allocator may well hand its
+					 * address to the new netdev */
 	CHECK(rtw_os_ndev_alloc(&ads[1]) == _SUCCESS, "%s: it fails", scene);
-	CHECK(ads[1].pnetdev && ads[1].pnetdev != old && ads[1].pnetdev->priv == &ads[1], "%s: the adapter has no new netdev", scene);
+	CHECK(ads[1].pnetdev && ads[1].pnetdev->id != old_id && ads[1].pnetdev->priv == &ads[1], "%s: the adapter has no new netdev", scene);
 	CHECK(live_ndevs() == 2 && wdevs == 2, "%s: %u netdevs and %d wdevs for 2 adapters", scene, live_ndevs(), wdevs);
 	sound(scene);
 
