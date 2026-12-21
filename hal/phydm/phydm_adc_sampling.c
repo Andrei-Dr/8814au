@@ -41,6 +41,8 @@
 	#endif
 #endif
 
+#include "phydm_la_bound.h"
+
 #if RTL8814B_SUPPORT
 boolean phydm_la_finish_addr_recover_8814B(void *dm_void, u32 *finish_addr)
 {
@@ -658,7 +660,8 @@ phydm_la_buffer_print(void *dm_void, char input[][16], u32 *_used,
 	u32 idx;
 	u32 var[10] = {0};
 
-	if (!buf->octet || buf->length == 0 || buf->length < smp->smp_number)
+	if (!buf->octet || buf->length == 0 ||
+		    (buf->length >> 3) < smp->smp_number)
 		return;
 
 	PHYDM_SSCANF(input[2], DCMD_DECIMAL, &var[0]);
@@ -851,11 +854,28 @@ void phydm_la_get_tx_pkt_buf(void *dm_void)
 
 	pr_debug("start_addr = ((0x%x)), end_addr = ((0x%x)), buffer_size = ((0x%x))\n",
 		 buf->start_pos, buf->end_pos, buf->buffer_size);
+	/* the reported address may be anything the chip put in 0x7c0, zero
+	 * from a read that failed included: only a report inside the capture
+	 * ring says where the samples are, anything else copies nothing */
+	if (!phydm_la_ring_has(buf->start_pos, buf->end_pos,
+			       finish_addr << 3)) {
+		smp->smp_number = 0;
+		pr_debug("LA report out of range: finish_addr(0x%x) not in the ring [0x%x,0x%x), nothing copied\n",
+			 finish_addr << 3, buf->start_pos, buf->end_pos);
+		#if (RTL8197F_SUPPORT)
+		phydm_la_stop_dma_8197f(dm, PHYDM_RESTORE);
+		#endif
+		pr_debug("Dump_End\n");
+		return;
+	}
 	if (is_round_up) {
 		pr_debug("buf_start(0x%x)|----2---->|finish_addr(0x%x)|----1---->|buf_end(0x%x)\n",
 			 buf->start_pos, finish_addr << 3, buf->end_pos);
 		addr = (finish_addr + 2) << 3; /*+1 or +2 ??*/
 		round_up_point = (buf->end_pos - addr) >> 3; /*@Byte to 8Byte*/
+		/* the round-up start of the last two slots lands at the
+		 * ring's end or past it: the ring holds it again there */
+		addr = phydm_la_ring_wrap(buf->start_pos, buf->end_pos, addr);
 		smp->smp_number = smp->smp_number_max;
 		pr_debug("is_round_up=(%d), round_up_point=(%d), 0x7c0/0x7F0=(0x%x), smp_number=(%d)\n",
 			 is_round_up, round_up_point, value32, smp->smp_number);
@@ -882,6 +902,11 @@ void phydm_la_get_tx_pkt_buf(void *dm_void)
 		smp->smp_number = smp->smp_number_max;
 	}
 	#endif
+
+	/* no path writes past the buffer: no more than the ring holds, no
+	 * more than the buffer holds, whatever the branch above decided */
+	smp->smp_number = phydm_la_smp_bound(smp->smp_number_max,
+					    buf->length, smp->smp_number);
 
 	for (i = 0; i < smp->smp_number; i++) {
 		phydm_la_access_tx_pkt_buf(dm, addr, i << 1);
@@ -1316,6 +1341,9 @@ void phydm_la_adc_smp_start(void *dm_void)
 
 	phydm_la_stop(dm);
 
+	/* a repeat request is consumed here: nothing on this path may call
+	 * back into phydm_la_set(), that recursion was one stack frame deep
+	 * per repeat; phydm_la_set() runs the repeats in a loop */
 	if (smp->la_count == 0) {
 		pr_debug("LA Dump finished ---------->\n\n\n");
 		phydm_release_bb_dbg_port(dm);
