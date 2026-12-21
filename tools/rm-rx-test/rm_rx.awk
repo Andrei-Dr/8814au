@@ -18,7 +18,11 @@
 #     a beacon report frame takes reports only while its extension xmit
 #     buffer holds them behind the TX descriptor, header and action fields,
 #     and only as many frames as the measurement has buffers for; the site
-#     survey of a beacon request takes the requested SSID whole
+#     survey of a beacon request takes the requested SSID whole;
+#     core/rtw_rm.c casts no pointer to a pointer to a 16-, 32- or 64-bit
+#     type by any of its fixed-width names, or to a short (a field of a
+#     frame read through one needs an alignment the frame does not give
+#     it; pointers to int and long are left alone: locals are cast to them)
 
 function fname(line) {
 	if (line ~ /^static int rm_s_elem_ok\(/ || line ~ /^static int rm_parse_(ch_load|noise_histo|bcn_req)_s_elem\(/ ||
@@ -71,18 +75,21 @@ file == "rtw_rm.c" && /^\t\t\tif \(my_len \+ len <= RM_BCN_REP_PKT_MAX\) \{$/ { 
 file == "rtw_rm.c" && /^\t\t\t\tif \(buf_idx \+ 1 >= MAX_BUF_NUM\)/ { frames++ }
 file == "rtw_rm.c" && /MAX_XMIT_EXTBUF_SZ - \(my_len/ { raw = raw "\n" file ":" FNR ": " $0 }
 file == "rtw_rm.c" && /^\t_rtw_memcpy\(&parm\.ssid\[0\], &prm->q\.opt\.bcn\.ssid, sizeof\(parm\.ssid\[0\]\)\);$/ { ssid++ }
+file == "rtw_rm.c" && /\(((const|volatile)[ \t]+)*((__)?[us](16|32|64)|__(le|be)(16|32|64)|u?int(16|32|64)_t|unsigned[ \t]+short|short)([ \t]+(const|volatile))*[ \t]*\*[ \t]*\)/ { cast = cast "\n" file ":" FNR ": " $0 }
 
 END {
 	if (check) {
-		if (raw != "" || sized != 3 || pkt != 2 || fits != 1 || frames != 1 || ssid != 1) {
+		if (raw != "" || cast != "" || sized != 3 || pkt != 2 || fits != 1 || frames != 1 || ssid != 1) {
 			print "rm_rx: an RM Enabled Capabilities element is copied without rtw_rm_copy_field() and sizeof its" \
 			      " destination, a beacon report frame is filled past its xmit buffer or its measurement's" \
-			      " buffers, or a site survey takes part of the requested SSID: sized " sized + 0 \
-			      ", frame size " pkt + 0 ", fit " fits + 0 ", frames " frames + 0 ", SSID " ssid + 0 raw
+			      " buffers, a site survey takes part of the requested SSID, or a pointer is cast to a pointer" \
+			      " to a wider type: sized " sized + 0 \
+			      ", frame size " pkt + 0 ", fit " fits + 0 ", frames " frames + 0 ", SSID " ssid + 0 raw cast
 			exit 1
 		}
 		print "rm_rx: every RM Enabled Capabilities copy is bounded by its destination; a beacon report frame" \
-		      " fits its xmit buffer; a site survey takes the requested SSID whole"
+		      " fits its xmit buffer; a site survey takes the requested SSID whole; no pointer is cast to a" \
+		      " pointer to a wider type"
 		exit 0
 	}
 	if ((seen["rtw_rm_fsm.h"] && heads != 1) || (seen["rtw_rm.c"] && fns != 9) || (seen["rtw_mlme_ext.c"] && bss != 1)) {

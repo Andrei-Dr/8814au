@@ -8,7 +8,8 @@
 #                  source rule (awk -v check=1 -f rm_rx.awk): every RM Enabled
 #                  Capabilities copy is bounded by its destination, and a
 #                  beacon report frame is filled only while it fits its
-#                  extension xmit buffer and its measurement's buffers
+#                  extension xmit buffer and its measurement's buffers, and
+#                  core/rtw_rm.c casts no pointer to a pointer to a wider type
 #                  and rm_clock_test: a measurement past the RM_TIMER_NUM clocks is
 #                  refused, and no clock is shared
 #   make mutants   take each bound out of a scratch copy of the source in

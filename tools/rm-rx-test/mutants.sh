@@ -95,6 +95,10 @@ mutant "request: a request without its fields taken" $M \
 	's/\tif \(rm_parse_meas_req\(prm, pmeas_body\) == _FAIL\) \{\n\t\trm_free_rmobj\(prm\);\n\t\treturn _FALSE;\n\t\}/\trm_parse_meas_req(prm, pmeas_body);/'
 mutant "request: a dropped request not freed" $M \
 	's/(\tif \(rm_parse_meas_req\(prm, pmeas_body\) == _FAIL\) \{\n)\t\trm_free_rmobj\(prm\);\n/$1/'
+# The run stops this one under clang only: gcc's alignment check (13.3) looks at
+# the pointer before the constant offset of &pdiag_body[3] is added, and the
+# body of the test's frame starts aligned. rm_rx.awk's rule (no cast to a pointer
+# to a wider type) stops it everywhere.
 mutant "request: the repetitions read as an aligned u16" $M \
 	's/prm->q\.rpt = RTW_GET_LE16\(&pdiag_body\[3\]\);/prm->q.rpt = le16_to_cpu(*(u16*)(&pdiag_body[3]));/'
 mutant "subelement: a header cut by the end read" $M \
