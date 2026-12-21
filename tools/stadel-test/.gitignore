@@ -1,4 +1,6 @@
 *.dSYM/
 stadel_test
 stadel_extract.h
+assoc_end_test
+assoc_end_extract.h
 mutant.*/

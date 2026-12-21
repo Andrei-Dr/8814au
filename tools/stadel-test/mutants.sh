@@ -20,8 +20,8 @@ only=${MUTANT_ONLY:-}
 scratch() {
 	case "$tmp" in "$PWD"/mutant.*) ;; *) exit 2 ;; esac
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/include" || exit 2
-	cp Makefile main.c "$tmp/t/" || exit 2
-	cp "$drv"/core/rtw_mlme.c "$tmp/src/core/" || exit 2
+	cp Makefile main.c assoc_end.c "$tmp/t/" || exit 2
+	cp "$drv"/core/rtw_mlme.c "$drv"/core/rtw_cmd.c "$drv"/core/rtw_mlme_ext.c "$drv"/core/rtw_wlan_util.c "$tmp/src/core/" || exit 2
 	cp "$drv"/include/rtw_event.h "$tmp/src/include/" || exit 2
 }
 passes() {
@@ -83,6 +83,35 @@ mutant "sta: the link is torn down for another AP than its network's" $C \
 	's/(\t    && check_fwstate\(pmlmepriv, _FW_LINKED\))\n\t    && _rtw_memcmp\(pstadel->macaddr, tgt_network->network\.MacAddress, ETH_ALEN\)\) \{/$1) {/'
 mutant "sta: the link's teardown is never run" $C \
 	"s/${LINK}/\tif (0) {\n/"
+
+# the end of a link the driver asks for itself (assoc_end.c)
+K=core/rtw_cmd.c
+X=core/rtw_mlme_ext.c
+STEP='\tif \(is_client_associated_to_ap\(padapter\)\) \{\n\t\tstruct disconnect_parm parm = \{ \.deauth_timeout_ms = 100 \};\n\n\t\tdisconnect_hdl\(padapter, \(u8 \*\)&parm\);\n\t\}\n'
+mutant "release: a station still associated is not disconnected first" $K \
+	"s/${STEP}//"
+mutant "release: the disconnect runs after the AP's entry is freed" $K \
+	"s/(${STEP})(\trtw_free_assoc_resources\(padapter, lock_scanned_queue\);\n)/\$2\$1/"
+mutant "release: the disconnect runs whatever the state says" $K \
+	's/\tif \(is_client_associated_to_ap\(padapter\)\) (\{\n\t\tstruct disconnect_parm parm)/\t$1/'
+mutant "release: the frame is retried while a caller waits" $K \
+	's/(struct disconnect_parm parm = \{ \.deauth_timeout_ms = )100/${1}500/'
+mutant "direct disconnect: its parameter is allocated again" $K \
+	's/\t\tstruct disconnect_parm direct = \{ \.deauth_timeout_ms = deauth_timeout_ms \};\n\n\t\tif \(disconnect_hdl\(padapter, \(u8 \*\)&direct\) != H2C_SUCCESS\)\n\t\t\tres = _FAIL;\n/\t\tstruct disconnect_parm *direct = (struct disconnect_parm *)rtw_zmalloc(sizeof(*direct));\n\n\t\tif (direct == NULL)\n\t\t\treturn _FAIL;\n\t\tdirect->deauth_timeout_ms = deauth_timeout_ms;\n\t\tdisconnect_hdl(padapter, (u8 *)direct);\n\t\trtw_mfree((u8 *)direct, sizeof(*direct));\n/'
+mutant "direct disconnect: the caller's timeout is dropped" $K \
+	's/(struct disconnect_parm direct = \{ \.deauth_timeout_ms = )deauth_timeout_ms/${1}0/'
+mutant "disconnect: the association outlives the step" $X \
+	's/(#endif\n\n)\trtw_mlmeext_disconnect\(padapter\);\n(\n\trtw_free_uc_swdec_pending_queue\(padapter\);\n\n\trtw_sta_mstatus_report)/$1$2/'
+mutant "disconnect: the frame is sent with a channel switch pending" $X \
+	's/(#ifdef CONFIG_DFS\n\t\t&& !IS_RADAR_DETECTED\(rfctl\)) && !rfctl->csa_ch/$1/'
+mutant "disconnect: the frame is sent with radar detected" $X \
+	's/(#ifdef CONFIG_DFS\n\t\t&& )!IS_RADAR_DETECTED\(rfctl\) && (!rfctl->csa_ch)/$1$2/'
+mutant "release: an AP's state counts as a station's link" core/rtw_wlan_util.c \
+	's/(int is_client_associated_to_ap\(.*?if \(\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\)) && \(\(pmlmeinfo->state & 0x03\) == WIFI_FW_STATION_STATE\)\)/$1)/s'
+mutant "release: a station that is not associated counts as linked" core/rtw_wlan_util.c \
+	's/(int is_client_associated_to_ap\(.*?if \()\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) && (\(\(pmlmeinfo->state & 0x03\) == WIFI_FW_STATION_STATE\)\))/$1$2/s'
+mutant "queued disconnect: a command taken back is answered as run" $K \
+	's/(res = rtw_cmd_wait\(padapter, cmdobj, &sctx, NULL\) == RTW_CMD_MADE \? _SUCCESS : )_FAIL;/${1}_SUCCESS;/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
