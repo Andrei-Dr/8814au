@@ -202,7 +202,7 @@ a higher MB/s is also less CPU work per byte. The charts of this fork's download
 |:---|:---|:---|
 | This fork | this repository, v1.0.1 | `v1.0.1` |
 | Baseline | morrownr/8814au, the commit this fork branched from | `1840d7b` |
-| rtw88 | lwfinger/rtw88, the out-of-tree mac80211 driver (rtw88_8814au) | `f1dd7c3` |
+| rtw88 | lwfinger/rtw88, the out-of-tree mac80211 driver (rtw88_8814au) | `f1dd7c3a5b87` |
 | aircrack-ng | aircrack-ng/rtl8812au, branch v5.6.4.2 | no numbers, see below |
 
 Four rounds with the driver order rotated and a reboot before every driver. Round 1 ran all four; rounds 2-4 ran the
