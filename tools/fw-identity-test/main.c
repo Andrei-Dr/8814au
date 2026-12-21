@@ -33,6 +33,14 @@ static const char *shown(char *buf, size_t len, int ready, u16 ver, u16 sub)
 	return buf;
 }
 
+/* one call whose arguments the compiler cannot fold into the header: this test's
+ * short field is truncated on purpose, and a folded version of that call is what
+ * a format analysis reads as an overflow of the field */
+static __attribute__((noinline)) void into_short_field(char *buf, size_t len, u16 ver, u16 sub)
+{
+	rtw_fw_version_str(buf, len, 1, ver, sub);
+}
+
 int main(void)
 {
 	char buf[FWVERS], guard[8];
@@ -54,7 +62,7 @@ int main(void)
 
 	/* a field too short: what fits, terminated, and not a byte past it */
 	memset(guard, 'x', sizeof(guard));
-	rtw_fw_version_str(guard, 4, 1, 65535, 65535);
+	into_short_field(guard, 4, 65535, 65535);
 	CHECK(!memcmp(guard, "655\0xxxx", sizeof(guard)));
 
 	/* no field at all: nothing is written */
