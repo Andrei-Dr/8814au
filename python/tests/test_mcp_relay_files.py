@@ -155,6 +155,44 @@ def test_a_second_create_and_a_remove_of_the_begun_file_are_refused(tmp_path, mo
     assert env['ok'] is False and env['error']['code'] == 'permission'
 
 
+def test_a_second_create_of_the_calls_own_path_is_refused_as_a_second_create(tmp_path, monkeypatch):
+    mine = tmp_path / 'mine.pcapng'
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(mine)),
+                            [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())},
+                             {'do': 'create', 'path': str(mine), 'header': b64(honest_header())}])
+    assert got[0] == {} and got[1]['error']['errno'] == errno.EPERM
+    assert listing(tmp_path) == [('mine.pcapng', honest_header())]
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+    assert 'a second time' in env['error']['message'] and 'not this call' not in env['error']['message']
+
+
+@pytest.mark.parametrize('steps,said', [
+    ([{'do': 'close'}], 'before the call\'s file was made'),
+    ([{'do': 'create', 'header': b64(honest_header())}, {'do': 'close'}, {'do': 'close'}],
+     'after the call\'s file was closed'),
+    ([{'do': 'create', 'header': b64(honest_header())}, {'do': 'remove'}], 'after its header was in'),
+    ([{'do': 'remove'}], 'a file this call did not make'),
+    ([{'do': 'heard', 'frames': []}], 'not this call\'s own exchange window')])
+def test_a_refusal_says_which_rule_refused_the_step(tmp_path, monkeypatch, steps, said):
+    mine = str(tmp_path / 'mine.pcapng')
+    steps = [dict(s, path=mine) if s['do'] in ('create', 'remove') else s for s in steps]
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(mine), steps)
+    assert got[-1]['error']['errno'] == errno.EPERM
+    assert said in env['error']['message'], env['error']['message']
+
+
+def test_a_create_that_fails_removes_only_a_file_it_made_itself(tmp_path):
+    # the cleanup of a create that fails takes away the file that very create made, never one made before it
+    from rtl8814au._capture import session
+    path = str(tmp_path / 'mine.pcapng')
+    here = session.CaptureFiles(path=path, ifname='wlan0')
+    assert here.answer({'do': 'create', 'path': path, 'header': honest_header()}) == {}
+    here.created = False        # as if the create-once rule let a second create through
+    got = here.answer({'do': 'create', 'path': path, 'header': honest_header()})
+    assert got['error']['errno'] == errno.EEXIST
+    assert listing(tmp_path) == [('mine.pcapng', honest_header())]
+
+
 def test_a_relative_path_is_refused_even_when_it_is_the_clients_own(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args('rel.pcapng'),

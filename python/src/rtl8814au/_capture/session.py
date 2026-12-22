@@ -411,28 +411,50 @@ class CaptureFiles(object):
         named = req.get('path') if isinstance(req, dict) else None
         if self.refused is not None:
             return self.refused
-        if do == 'pcap':
-            ok = _own(named, self.pcap, absolute=False) and not self.read   # read where direct mode would
-        elif do in ('exists', 'create', 'remove'):
-            ok = _own(named, self.path) and {'exists': not self.created,
-                                             'create': not self.created,
-                                             'remove': bool(self.files.made) and not self.begun}[do]
-        elif do in ('write', 'truncate', 'close'):
-            ok = self.begun and not self.closed
-        elif do == 'window':
-            ok = (self.exchange is not None and self.window is None and not self.opened
-                  and req.get('max_answers') == self.exchange)
-        elif do == 'heard':
-            ok = self.window is not None
-        else:
-            ok = False
-        if ok:
+        rule = self._rule(do, named, req)
+        if rule is None:
             return None
         if do in ('window', 'heard'):
-            return ('the radio host asked the step %s, which is not this call\'s own exchange window: refused, '
-                    'nothing was done' % quoted(do))
-        return ('the radio host asked the file step %s of %s, which is not this call\'s own %s: refused, nothing '
-                'was done' % (quoted(do), quoted(named), 'pcap' if do == 'pcap' else 'path'))
+            return 'the radio host asked the step %s, %s: refused, nothing was done' % (quoted(do), rule)
+        if do in ('write', 'truncate', 'close'):
+            return 'the radio host asked the file step %s %s: refused, nothing was done' % (quoted(do), rule)
+        return ('the radio host asked the file step %s of %s, %s: refused, nothing was done'
+                % (quoted(do), quoted(named), rule))
+
+    def _rule(self, do, named, req):
+        """The rule of the call's own file that the step DO (of the path NAMED) breaks, in words, or None."""
+        if do == 'pcap':
+            if not _own(named, self.pcap, absolute=False):      # read where direct mode would
+                return 'which is not this call\'s own pcap'
+            return 'a second time: the call reads its pcap once' if self.read else None
+        if do in ('exists', 'create', 'remove'):
+            if not _own(named, self.path):
+                return 'which is not this call\'s own path'
+            if do == 'create' and self.created:
+                return 'a second time: the call creates its file once'
+            if do == 'exists' and self.created:
+                return 'after the call\'s create'
+            if do == 'remove' and self.begun:
+                return 'after its header was in: the call removes only a file it made whose header is not in'
+            if do == 'remove' and not self.files.made:
+                return 'a file this call did not make'
+            return None
+        if do in ('write', 'truncate', 'close'):
+            if not self.begun:
+                return 'before the call\'s file was made'
+            return 'after the call\'s file was closed' if self.closed else None
+        if do == 'window':
+            if self.exchange is None:
+                return 'which is not this call\'s own exchange window'
+            if self.window is not None or self.opened:
+                return 'a second time: the call opens its exchange window once'
+            if req.get('max_answers') != self.exchange:
+                return 'with max_answers %s, not the client\'s %s' % (quoted(req.get('max_answers')),
+                                                                       quoted(self.exchange))
+            return None
+        if do == 'heard':
+            return None if self.window is not None else 'which is not this call\'s own exchange window'
+        return 'which is not a step of this call\'s own file'
 
     def _window_why(self, req):
         """Why the window step REQ does not tell frames apart by the client's own match rule and sent frames
@@ -506,16 +528,18 @@ class CaptureFiles(object):
             if do == 'exists':
                 return {'exists': self.files.exists(req['path']), 'engine': _impl.engine_info()}
             if do == 'create':
+                before = len(self.files.made)
                 try:
                     self.files.create(self.path, bytes(req['header']))
                 except BaseException:
-                    # made but its header not in: the file is this call's own (mode "x" made it), so it is taken
-                    # away here, as direct mode's unwind does (the radio host never learns it was made), and
-                    # with it the call's one remove
-                    if self.files.made:
-                        _quietly(self.files.made[0].close)
+                    # made by THIS create but its header not in: the file is this call's own (mode "x" made it),
+                    # so it is taken away here, as direct mode's unwind does (the radio host never learns it was
+                    # made), and with it the call's one remove. A create that made nothing (the path was
+                    # taken) takes nothing away: never a file made before it
+                    if len(self.files.made) > before:
+                        _quietly(self.files.made[before].close)
                         _quietly(self.files.remove, self.path)
-                        del self.files.made[:]
+                        del self.files.made[before:]
                     raise
                 self.begun = True
                 self.size, self.frames = len(req['header']), 0
