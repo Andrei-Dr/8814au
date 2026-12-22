@@ -1516,7 +1516,7 @@ struct rxd_res {
 	struct sta_info *sta;
 };
 
-static struct rxd_res rx_data(const u8 *ta, const u8 *a3, u8 fc0, int to_ds, int pm)
+static struct rxd_res rx_data_to(const u8 *a1, const u8 *ta, const u8 *a3, u8 fc0, int to_ds, int pm)
 {
 	u8 f[26] = { 0 };
 	union recv_frame rf;
@@ -1525,7 +1525,7 @@ static struct rxd_res rx_data(const u8 *ta, const u8 *a3, u8 fc0, int to_ds, int
 
 	f[0] = fc0;
 	f[1] = (to_ds ? 0x01 : 0) | (pm ? 0x10 : 0);
-	memcpy(f + 4, AP, ETH_ALEN);
+	memcpy(f + 4, a1, ETH_ALEN);
 	memcpy(f + 10, ta, ETH_ALEN);
 	memcpy(f + 16, a3, ETH_ALEN);
 	memset(&rf, 0, sizeof(rf));
@@ -1544,6 +1544,12 @@ static struct rxd_res rx_data(const u8 *ta, const u8 *a3, u8 fc0, int to_ds, int
 		r.ret = sta2sta_data_frame(&ad, &rf, &r.sta);
 	}
 	return r;
+}
+
+/* the same, to the adapter's own address */
+static struct rxd_res rx_data(const u8 *ta, const u8 *a3, u8 fc0, int to_ds, int pm)
+{
+	return rx_data_to(AP, ta, a3, fc0, to_ds, pm);
 }
 
 #define GROUP_SLEEPS (sp->sta_dz_bitmap[0] & 1)
@@ -2017,8 +2023,99 @@ static void test_handshake_before_the_key(void)
 	table_ok("WEP");
 }
 
+/*
+ * What an AP takes without DS bits. Its stations send to the DS: a frame to
+ * a group address arrives with the AP's BSSID as its receiver, under the
+ * sender's pairwise key, and the AP sends it on. A frame without DS bits to
+ * a group address would be decrypted with the AP's own group key, which
+ * every station of the BSS holds and which names no sender: whoever holds
+ * it could send in the name of any associated station. An AP takes no such
+ * frame, and none whose third address is not its own BSSID. What is left:
+ * a frame to the AP's own address with the BSSID as the third address,
+ * which is under the sender's pairwise key as a frame to the DS is.
+ */
+static void test_no_ds_bits_to_an_ap(void)
+{
+	static const u8 MCAST[ETH_ALEN] = { 0x01, 0x00, 0x5e, 0, 0, 0x01 };
+	struct sta_info *c;
+	struct rxd_res r;
+
+	world();
+	rx_auth(STA_C, 0, 1);
+	rx_assoc(STA_C, 0);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && rtw_ap_sta_associated(c), "without DS bits: the station is not associated");
+	if (!c)
+		return;
+	rxd_reset();
+
+	/* to a group address, in an associated station's name: refused, whatever the third address */
+	r = rx_data_to(BCAST, STA_C, BCAST, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL, "AP, without DS bits: a broadcast frame with a broadcast BSSID taken (%d)", r.ret);
+	r = rx_data_to(MCAST, STA_C, MCAST, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL, "AP, without DS bits: a multicast frame with a group BSSID taken (%d)", r.ret);
+	r = rx_data_to(MCAST, STA_C, BCAST, 0x88, 0, 0);
+	CHECK(r.ret == _FAIL, "AP, without DS bits: a multicast QoS frame with a broadcast BSSID taken (%d)", r.ret);
+	r = rx_data_to(BCAST, STA_C, AP, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL, "AP, without DS bits: a broadcast frame with the AP's BSSID taken (%d)", r.ret);
+	r = rx_data_to(BCAST, STA_C, BCAST, 0x48, 0, 1);
+	CHECK(r.ret == _FAIL && rxd.counted == 0 && rxd.pwrbit == 0,
+	      "AP, without DS bits: a broadcast null frame counted as the station's (%d, %d)", r.ret, rxd.counted);
+
+	/* to one address: only to the AP's own, and only with the AP's BSSID as the third address */
+	r = rx_data_to(STA_A, STA_C, STA_A, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL, "AP, without DS bits: a frame to another address that names it as the BSSID taken (%d)", r.ret);
+	r = rx_data_to(STA_A, STA_C, AP, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL, "AP, without DS bits: a frame to another address taken (%d)", r.ret);
+	r = rx_data_to(AP, STA_C, STA_A, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL, "AP, without DS bits: a frame of another BSSID taken (%d)", r.ret);
+	r = rx_data_to(AP, STA_C, BCAST, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL, "AP, without DS bits: a frame with a broadcast BSSID taken (%d)", r.ret);
+	CHECK(asoc.deauth == 0, "AP, without DS bits: a refused frame answered (%d)", asoc.deauth);
+
+	/* what an AP still takes: its own address, its own BSSID, an associated sender */
+	r = rx_data_to(AP, STA_C, AP, 0x08, 0, 0);
+	CHECK(r.ret == _SUCCESS && r.sta == c, "AP, without DS bits: a frame to the AP in its own BSS refused (%d)", r.ret);
+	r = rx_data_to(AP, STA_C, AP, 0x48, 0, 0);
+	CHECK(r.ret == RTW_RX_HANDLED && rxd.counted == 1, "AP, without DS bits: a null frame to the AP not counted (%d)", r.ret);
+
+	/* to the DS nothing changed: a station's broadcast and multicast reach the AP, which sends them on */
+	r = rx_data(STA_C, BCAST, 0x08, 1, 0);
+	CHECK(r.ret == _SUCCESS && r.sta == c, "AP, to the DS: a station's broadcast refused (%d)", r.ret);
+	r = rx_data(STA_C, MCAST, 0x88, 1, 0);
+	CHECK(r.ret == _SUCCESS && r.sta == c, "AP, to the DS: a station's multicast refused (%d)", r.ret);
+	table_ok("without DS bits to an AP");
+
+	/* a station side takes its AP's group-addressed frame without DS bits as before */
+	world();
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
+	memcpy(ad.mlmepriv.bssid, STA_A, ETH_ALEN);
+	c = rtw_alloc_stainfo(sp, STA_A);
+	CHECK(c != NULL, "station side: the AP's entry");
+	if (c) {
+		c->state = _FW_LINKED;
+		r = rx_data_to(BCAST, STA_A, STA_A, 0x08, 0, 0);
+		CHECK(r.ret == _SUCCESS && r.sta == c, "station side: a broadcast frame of its AP without DS bits refused (%d)", r.ret);
+	}
+
+	/* an IBSS peer's broadcast, and its frame to this adapter: as before */
+	world();
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_ADHOC_STATE;
+	memcpy(ad.mlmepriv.bssid, STA_B, ETH_ALEN);
+	c = rtw_alloc_stainfo(sp, STA_A);
+	CHECK(c != NULL, "IBSS: the peer's entry");
+	if (c) {
+		c->state = _FW_LINKED;
+		r = rx_data_to(BCAST, STA_A, STA_B, 0x08, 0, 0);
+		CHECK(r.ret == _SUCCESS && r.sta == c, "IBSS: a peer's broadcast refused (%d)", r.ret);
+		r = rx_data_to(AP, STA_A, STA_B, 0x08, 0, 0);
+		CHECK(r.ret == _SUCCESS && r.sta == c, "IBSS: a peer's frame to this adapter refused (%d)", r.ret);
+	}
+}
+
 int main(void)
 {
+	test_no_ds_bits_to_an_ap();
 	test_action_needs_an_association();
 	test_coexistence_report_of_every_entry();
 	test_handshake_before_the_key();
