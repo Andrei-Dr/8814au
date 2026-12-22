@@ -225,12 +225,34 @@ guard if \(cur_scanned\) => cur_scanned->network\.Rssi = precv_frame->u\.hdr\.at
 count 1 .*cur_network_scanned.*
 in core/rtw_mlme.c rtw_indicate_disconnect
 call cur_scanned = READ_ONCE\(pmlmepriv->cur_network_scanned\);
+guard if \(cur_scanned\) \{ => WLAN_BSSID_EX \*current_joined_bss = &\(cur_scanned->network\);
+count 1 cur_scanned->
 count 1 .*cur_network_scanned.*
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ibss_indicate_connect
 guard if \(scanned == NULL\) => scanned = cur_network; before scanned->network\.
 count 1 .*cur_network_scanned.*
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_indicate_connect
+guard if \(scanned == NULL\) \{ => rtw_warn_on\(1\); => goto check_bss; before scanned->network\.
+count 1 .*cur_network_scanned.*
+in core/rtw_rson.c rtw_rson_join_done under CONFIG_RTW_REPEATER_SON
+call cur_scanned = READ_ONCE\(padapter->mlmepriv\.cur_network_scanned\); before cur_scanned->network
+guard if \(!cur_scanned\) => return; before cur_scanned->network
+# a reader in a function no line above names is one more statement that
+# holds the name: these counts are every one there is (in core/rtw_mlme.c the
+# hook, the two writers, the disconnect report, and the roam's choice with
+# its candidate check, whose three more are a repeater build's)
+in core/rtw_mlme.c
+count 11 cur_network_scanned
+in core/rtw_mlme_ext.c
+count 1 cur_network_scanned
+in os_dep/linux/ioctl_cfg80211.c
+count 2 cur_network_scanned
 
 rule the roam's choice tests the joined network's scan entry under the lock the entry is freed under
 in core/rtw_mlme.c rtw_select_roaming_candidate
 order _enter_critical_bh\(&\(mlme->scanned_queue\.lock\), &irqL\); => if \(mlme->cur_network_scanned == NULL\).* => phead = get_list_head\(queue\);
 guard if \(mlme->cur_network_scanned == NULL\) \{ => rtw_warn_on\(1\); => goto exit; before rtw_check_roaming_candidate\(mlme, &candidate, pnetwork\);
+# the name is read through in rtw_check_roaming_candidate(): its definition
+# and the one call above, inside the hold
+in core/rtw_mlme.c
+count 2 rtw_check_roaming_candidate\(

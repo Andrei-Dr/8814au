@@ -1243,3 +1243,19 @@ perl s/\t\t\/\* every entry goes back to the pool[^\n]*\n\t\trtw_scan_entry_gone
 mutant regression 637 (station.rules): a function written later puts a scan entry back into the pool without taking its name away
 file core/rtw_mlme.c
 perl s/(static void free_scanqueue\(struct\tmlme_priv \*pmlmepriv\)\n)/static void rtw_drop_scan_entry(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork)\n{\n\t_queue *free_queue = &pmlmepriv->free_bss_pool;\n\n\trtw_list_delete(&pnetwork->list);\n\trtw_list_insert_tail(&pnetwork->list, &free_queue->queue);\n\tpmlmepriv->num_of_scanned--;\n}\n\n$1/
+
+mutant regression 638 (station.rules): the disconnect report reads the scan entry through a name it does not test, and no name is the ordinary case once the entry was freed
+file core/rtw_mlme.c
+perl s/\tif \(cur_scanned\) \{\n(\t\tWLAN_BSSID_EX\t\*current_joined_bss = &\(cur_scanned->network\);\n)/\t{\n$1/
+
+mutant regression 639 (station.rules): the connect indication reads the scan entry without the test for no name
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\tif \(scanned == NULL\) \{\n\t\t\trtw_warn_on\(1\);\n\t\t\tgoto check_bss;\n\t\t\}\n\n//
+
+mutant regression 640 (station.rules): a function none of the rules names reads the scan entry through the name, untested and outside the lock
+file core/rtw_mlme.c
+perl s/(void rtw_indicate_connect\(_adapter \*padapter\)\n\{\n\tstruct mlme_priv\t\*pmlmepriv = &padapter->mlmepriv;\n\n)/$1\tpmlmepriv->cur_network_scanned->last_scanned = rtw_get_current_time();\n/
+
+mutant regression 641 (station.rules): the roam's candidate check, which reads the scan entry through the name, is called once more, ahead of the lock and of the test
+file core/rtw_mlme.c
+perl s/(\t_enter_critical_bh\(&\(mlme->scanned_queue\.lock\), &irqL\);\n\t\/\* tested under the lock)/\trtw_check_roaming_candidate(mlme, &candidate, NULL);\n$1/
