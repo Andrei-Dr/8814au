@@ -283,7 +283,7 @@ struct ADDBA_request {
 	unsigned short BA_starting_seqctrl;
 } __attribute__((packed));
 struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; u8 HT_enable; struct ADDBA_request ADDBA_req; };
-struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; };
+struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; u8 ap_stopping; };
 struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; int num_sta_40mhz_intolerant; u8 ht_20mhz_width_req, ht_intolerant_ch_reported; };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };

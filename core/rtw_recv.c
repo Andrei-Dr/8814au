@@ -3232,6 +3232,15 @@ static int rtw_rx_gate(_adapter *adapter, union recv_frame *rframe, const u8 *eh
 		key_set = rtw_rx_key_expected(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed(adapter));
 	}
 
+	/*
+	 * An AP that stops has closed every port, and the settings read above
+	 * no longer say so once the stop has cleared them. Read behind them:
+	 * the stop sets its mark first, so a frame that found the settings
+	 * cleared finds the mark.
+	 */
+	if (rtw_ap_stopping(adapter))
+		port_open = 0;
+
 	switch (rtw_rx_msdu_gate(ehdr, adapter_mac_addr(adapter), port_open, pattrib->encrypt != _NO_PRIVACY_, key_set)) {
 	case RTW_RX_GATE_PASS:
 		return _SUCCESS;

@@ -108,6 +108,28 @@ rule an AP or mesh stop clears its settings inside security_key_mutex and ends t
 in core/rtw_ap.c stop_ap_mode
 order _enter_critical_bh\(&padapter->security_key_mutex, &irqL\); => padapter->securitypriv\.binstallGrpkey = _FALSE; => rtw_zero_keep\(&padapter->securitypriv, sizeof\(struct security_priv\), keep, ARRAY_SIZE\(keep\)\); => rtw_sec_connect_abandoned\(&padapter->sec_epoch\); => _exit_critical_bh\(&padapter->security_key_mutex, &irqL\);
 
+rule an AP stop closes its BSS first, for what it receives as well: the mark the receive side reads is set ahead of the ports, the RX walk is held between it and the clear of the settings, and only a start takes the mark back
+in core/rtw_ap.c rtw_ap_close_all_ports
+call padapter->mlmeextpriv\.ap_stopping = _TRUE; before _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+in core/rtw_ap.c stop_ap_mode
+order rtw_ap_close_all_ports\(padapter\); => rtw_rx_group_keys_reset\(padapter\); => _enter_critical_bh\(&padapter->security_key_mutex, &irqL\);
+call rtw_ap_close_all_ports\(padapter\); before (rtw_ap_deauth_all\(|rtw_rx_group_keys_reset\(|rtw_zero_keep\(|rtw_sta_flush_each\()
+never ap_stopping
+in core/rtw_ap.c start_ap_mode
+call pmlmeext->ap_stopping = _FALSE;
+in core/rtw_ap.c
+count 2 ap_stopping *=[^=]
+in include/rtw_security.h
+need ^#define rtw_ap_stopping\(adapter\) \(MLME_IS_AP\(adapter\) && \(adapter\)->mlmeextpriv\.ap_stopping\)$
+in core/rtw_recv.c rtw_rx_gate
+guard if \(rtw_ap_stopping\(adapter\)\) => port_open = 0; before switch \(rtw_rx_msdu_gate\(
+order port_open = !\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked\); => if \(rtw_ap_stopping\(adapter\)\)
+count 1 port_open = 0;
+in core/rtw_mlme_ext.c OnAuth
+guard if \(rtw_ap_stopping\(padapter\)\) => return _FAIL; ahead (rtw_get_stainfo|rtw_alloc_stainfo|issue_auth\(|rtw_cfg80211_rx_mframe\()
+in core/rtw_mlme_ext.c OnAssocReq
+guard if \(rtw_ap_stopping\(padapter\)\) => return _FAIL; ahead (rtw_get_stainfo\(|sta_info_update\(|issue_asocrsp\()
+
 rule an AP stop builds the deauthentication to all stations ahead of the clear, while the management group key signs it, and its flush sends that frame no more
 in core/rtw_ap.c stop_ap_mode
 call rtw_ap_deauth_all\(padapter\); inside if \(MLME_IS_AP\(padapter\)\) before _enter_critical_bh\(&padapter->security_key_mutex, &irqL\);

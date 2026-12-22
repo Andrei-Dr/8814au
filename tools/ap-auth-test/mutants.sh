@@ -253,6 +253,22 @@ mutant "without DS bits: a group receiver address refused in every state, a stat
 mutant "without DS bits: an AP refuses the frame to its own address in its own BSS as well" $R \
 	's/(\t\tif \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\)) \{/\t\tif (1) {/'
 
+# an AP that stops (rtw_ap_close_all_ports(), rtw_ap_stopping() and its three readers)
+mutant "AP stop: the first step sets no mark" rtw_ap.c \
+	's/\tpadapter->mlmeextpriv\.ap_stopping = _TRUE;\n\n//'
+mutant "AP stop: the gate does not read the mark" rtw_recv.c \
+	's/\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tport_open = 0;\n//'
+mutant "AP stop: the gate closes the port only while the settings still say key management" rtw_recv.c \
+	's/\tif \(rtw_ap_stopping\(adapter\)\)\n(\t\tport_open = 0;\n)/\tif (rtw_ap_stopping(adapter) && rtw_ap_bss_keyed(adapter))\n$1/'
+mutant "AP stop: the gate refuses the EAPOL frame to the AP as well" rtw_recv.c \
+	's/(\tif \(rtw_ap_stopping\(adapter\)\)\n)\t\tport_open = 0;\n/$1\t\treturn _FAIL;\n/'
+mutant "AP stop: the mark holds back a station link after the stop" inc/rtw_security.h \
+	's/(#define rtw_ap_stopping\(adapter\) )\(.*/$1((adapter)->mlmeextpriv.ap_stopping)/'
+mutant "AP stop: an authentication is taken" rtw_mlme_ext.c \
+	's/(\t\/\* an AP that stops takes no station any more \*\/\n)\tif \(rtw_ap_stopping\(padapter\)\)\n\t\treturn _FAIL;\n/$1/'
+mutant "AP stop: an association request is taken" rtw_mlme_ext.c \
+	's/(\t \* port of its entry again, on settings the stop has cleared\.\n\t \*\/\n)\tif \(rtw_ap_stopping\(padapter\)\)\n\t\treturn _FAIL;\n/$1/'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

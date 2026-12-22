@@ -2529,6 +2529,10 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	if (!MLME_IS_ASOC(padapter))
 		return _SUCCESS;
 
+	/* an AP that stops takes no station any more */
+	if (rtw_ap_stopping(padapter))
+		return _FAIL;
+
 #if defined(CONFIG_IOCTL_CFG80211) && defined(CONFIG_RTW_MESH)
 	if (MLME_IS_MESH(padapter))
 		return rtw_mesh_on_auth(padapter, precv_frame);
@@ -3001,6 +3005,13 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 #endif /* CONFIG_CONCURRENT_MODE */
 
 	if ((pmlmeinfo->state & 0x03) != WIFI_FW_AP_STATE)
+		return _FAIL;
+
+	/*
+	 * An AP that stops takes no association: the request would open the
+	 * port of its entry again, on settings the stop has cleared.
+	 */
+	if (rtw_ap_stopping(padapter))
 		return _FAIL;
 
 	frame_type = get_frame_sub_type(pframe);

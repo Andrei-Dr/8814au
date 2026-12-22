@@ -1767,3 +1767,31 @@ perl s/\tif \(sec\.rsn\) \{\n(\t\tpsecuritypriv->dot11AuthAlgrthm = dot11AuthAlg
 mutant regression 887 (ap-beacon-data.rules): the WPA element is searched once more in the staged copy, behind the copy, with the loop that ends at an empty vendor element -- its answer replaces what the read of the caller's data said
 file core/rtw_ap.c
 perl s/\tif \(sec\.wpa\) \{\n/\tfor (p = ie + _BEACON_IE_OFFSET_; ; p += (ie_len + 2)) {\n\t\tp = rtw_get_ie(p, _SSN_IE_1_, &ie_len, ie + pbss_network->IELength - p);\n\t\tif (p == NULL || ie_len == 0)\n\t\t\tbreak;\n\t\tif (rtw_parse_wpa_ie(p, ie_len + 2, &sec.wpa_group_cipher, &sec.wpa_pairwise_cipher, NULL) == _SUCCESS) {\n\t\t\tsec.wpa = 1;\n\t\t\tbreak;\n\t\t}\n\t}\n\tif (sec.wpa) {\n/
+
+mutant regression 888 (security-state.rules): an AP stop closes its BSS only behind the hold of the RX walk: a data frame or an association request that is in the receive path when the stop begins is not waited for, and reaches the gate or the entry's port after the settings were cleared
+file core/rtw_ap.c
+perl s/(\trtw_ap_close_all_ports\(padapter\);\n)(.*?\trtw_rx_group_keys_reset\(padapter\);\n)/$2$1/s
+
+mutant regression 889 (security-state.rules): an AP stop takes its mark back at its own end, while the interface is still an AP with cleared settings: an authentication and an association are taken again there, on what reads as an open network
+file core/rtw_ap.c
+perl s/(\tpmlmeext->bstart_bss = _FALSE;\n\n\trtw_hal_rcr_set_chk_bssid\(padapter, self_action\);\n)/\tpmlmeext->ap_stopping = _FALSE;\n$1/
+
+mutant regression 890 (security-state.rules): the mark of a stopped AP is read without the interface's state: it stays set behind every stop, and the station the interface becomes gets no data frame through its gate
+file include/rtw_security.h
+perl s/#define rtw_ap_stopping\(adapter\) \(MLME_IS_AP\(adapter\) && \(adapter\)->mlmeextpriv\.ap_stopping\)/#define rtw_ap_stopping(adapter) ((adapter)->mlmeextpriv.ap_stopping)/
+
+mutant regression 891 (security-state.rules): the gate reads the stop's mark ahead of the settings: a frame that read the mark before the stop began and the settings after their clear passes with an open port
+file core/rtw_recv.c
+perl s/\tport_open = (!\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked\));\n(.*?)\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tport_open = 0;\n\n/\tport_open = !rtw_ap_stopping(adapter) \&\& $1;\n$2/s
+
+mutant regression 892 (security-state.rules): the gate closes a stopping AP's port only for a frame that came unprotected: what waited in a reorder queue under a key is delivered while the BSS is torn down
+file core/rtw_recv.c
+perl s/(\t\tkey_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\);\n)\t\}\n\n(\t\/\*\n\t \* An AP that stops has closed every port.*?\*\/\n)\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tport_open = 0;\n/$1\t\tif (rtw_ap_stopping(adapter))\n\t\t\tport_open = 0;\n\t}\n/s
+
+mutant regression 893 (security-state.rules): a stopping AP refuses an authentication only while its settings still say key management, which they no longer do behind the clear: the refusal is void exactly where it is needed
+file core/rtw_mlme_ext.c
+perl s/(\t\/\* an AP that stops takes no station any more \*\/\n)\tif \(rtw_ap_stopping\(padapter\)\)\n/$1\tif (rtw_ap_stopping(padapter) \&\& rtw_ap_bss_keyed(padapter))\n/
+
+mutant regression 894 (security-state.rules): a stopping AP refuses an association request only behind the lookup of its sender and only for an address without an entry: a request in an associated station's name is taken and opens that station's port on the cleared settings
+file core/rtw_mlme_ext.c
+perl s/(\t \* port of its entry again, on settings the stop has cleared\.\n\t \*\/\n)\tif \(rtw_ap_stopping\(padapter\)\)\n\t\treturn _FAIL;\n\n(.*?\tpstat = rtw_get_stainfo\(pstapriv, get_addr2_ptr\(pframe\)\);\n)/$1$2\tif (rtw_ap_stopping(padapter) \&\& pstat == NULL)\n\t\treturn _FAIL;\n/s

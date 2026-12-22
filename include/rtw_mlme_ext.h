@@ -598,6 +598,13 @@ struct mlme_ext_priv {
 #ifdef CONFIG_AP_MODE
 	unsigned char bstart_bss;
 #endif
+	/*
+	 * The BSS this interface runs as an AP or a mesh point is being stopped:
+	 * set by the stop's first step (rtw_ap_close_all_ports()) and cleared
+	 * only when the interface is made an AP or a mesh point again
+	 * (start_ap_mode()), so it outlives the stop. rtw_ap_stopping() reads it.
+	 */
+	u8 ap_stopping;
 
 #ifdef CONFIG_80211D
 	u8 update_channel_plan_by_ap_done;

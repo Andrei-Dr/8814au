@@ -354,6 +354,21 @@ struct _sha256_state {
  */
 #define rtw_ap_bss_keyed(adapter) (MLME_IS_AP(adapter) && (adapter)->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
 
+/*
+ * This interface is an AP whose BSS is being stopped (stop_ap_mode()), from
+ * the stop's first step on. The stop clears the security state before it
+ * flushes the stations, and the interface leaves AP state later still.
+ * Cleared settings read as an open network's: until the flush every port
+ * read open to the receive side, an association request in a station's name
+ * opened that station's port for the frames sent to it as well, which then
+ * left without a cipher, and an authentication made an entry of a network
+ * without keys. So from that first step the BSS takes no data frame
+ * (rtw_rx_gate()), no authentication and no association (OnAuth(),
+ * OnAssocReq()). The mark stays set behind the stop, until the interface is
+ * made an AP again: it says nothing about an interface in another state.
+ */
+#define rtw_ap_stopping(adapter) (MLME_IS_AP(adapter) && (adapter)->mlmeextpriv.ap_stopping)
+
 #define _AES_IV_LEN_ 8
 
 #define SET_ICE_IV_LEN(iv_len, icv_len, encrypt)\

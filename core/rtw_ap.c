@@ -4045,6 +4045,9 @@ void start_ap_mode(_adapter *padapter)
 
 	pmlmeext->bstart_bss = _FALSE;
 
+	/* the interface is an AP or a mesh point again: what the last stop closed is open (rtw_ap_stopping()) */
+	pmlmeext->ap_stopping = _FALSE;
+
 	pmlmepriv->num_sta_non_erp = 0;
 
 	pmlmepriv->num_sta_no_short_slot_time = 0;
@@ -4117,7 +4120,16 @@ void rtw_ap_bcmc_sta_flush(_adapter *padapter)
 }
 
 /*
- * Close the 802.1X port of every station of the AP, the broadcast station's
+ * The first step of an AP's or a mesh point's stop: the BSS is closed, for
+ * what it receives and for what it sends.
+ *
+ * First the mark that the receive side reads (rtw_ap_stopping()): from here
+ * an AP takes no data frame, no authentication and no association, whatever
+ * the security settings say once the stop has cleared them. A frame that
+ * was in the receive path before the mark is waited for by the stop, ahead
+ * of the clear (rtw_rx_group_keys_reset() holds the RX walk).
+ *
+ * Then the 802.1X port of every station of the AP, the broadcast station's
  * included (group-addressed frames are bound through it). Each under the
  * station's tx_key_lock, the lock a frame's cipher is decided under, so a
  * frame is bound either before this, with the keys still in place, or
@@ -4129,6 +4141,8 @@ static void rtw_ap_close_all_ports(_adapter *padapter)
 	_list *phead, *plist;
 	_irqL irqL;
 	int i;
+
+	padapter->mlmeextpriv.ap_stopping = _TRUE;
 
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	for (i = 0; i < NUM_STA; i++) {
@@ -4174,8 +4188,11 @@ void stop_ap_mode(_adapter *padapter)
 	/*
 	 * The security state is cleared next and the stations are flushed
 	 * only after it. In between an authorized station would still be
-	 * sent to, with the cipher read from the cleared state: none. So no
-	 * data frame is bound for any of them from here on.
+	 * sent to, with the cipher read from the cleared state: none, and
+	 * what came in its name would pass as on an open network. So the
+	 * BSS is closed first, both ways: no data frame is bound for any
+	 * station from here on, and none is taken, nor an authentication
+	 * or an association, which would open a port again.
 	 */
 	rtw_ap_close_all_ports(padapter);
 
