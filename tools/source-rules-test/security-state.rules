@@ -150,3 +150,13 @@ in core/rtw_cmd.c rtw_setstakey_cmd_session
 only check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) => && !sta->sec_bound\)$
 in core/rtw_sta_mgt.c rtw_sta_session_restart
 call psta->sec_bound = 0;
+
+rule on an AP whose BSS uses key management a data frame is expected protected whatever the cipher of its station entry: the delivery gate and the frame's trust ask the BSS as well
+in include/rtw_rx_msdu.h rtw_rx_key_expected
+need ^return cipher_set \|\| ap_bss_keyed;$
+in include/rtw_security.h
+need ^#define rtw_ap_bss_keyed\(adapter\) \(MLME_IS_AP\(adapter\) && \(adapter\)->securitypriv\.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\)$
+in core/rtw_recv.c rtw_rx_gate
+call key_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\); inside if \(!pattrib->encrypt\)
+in core/rtw_recv.c rtw_rx_frame_trust
+call return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\); inside if \(pattrib->encrypt == _NO_PRIVACY_\)

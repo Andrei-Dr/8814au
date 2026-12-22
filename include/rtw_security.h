@@ -345,6 +345,15 @@ struct _sha256_state {
 		} \
 	} while (0)
 
+/*
+ * This interface runs a BSS as an AP, and the BSS uses key management (WPA,
+ * WPA2, WPA3: rtw_check_beacon_data() reads it from the beacon's elements).
+ * A station of such a BSS has its 802.1X port closed from its authentication
+ * until its pairwise key is set, and no data frame of the BSS comes
+ * unprotected but the key handshake (rtw_rx_key_expected()).
+ */
+#define rtw_ap_bss_keyed(adapter) (MLME_IS_AP(adapter) && (adapter)->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
+
 #define _AES_IV_LEN_ 8
 
 #define SET_ICE_IV_LEN(iv_len, icv_len, encrypt)\

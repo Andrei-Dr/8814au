@@ -81,6 +81,26 @@ static inline enum rtw_rx_gate rtw_rx_msdu_gate(const u8 *eth, const u8 *own, in
 	return RTW_RX_GATE_PASS;
 }
 
+/*
+ * key_set of rtw_rx_msdu_gate() and of rtw_rx_trust(): whether there is a key
+ * that should have protected a frame of this kind. cipher_set: the
+ * transmitter's entry has a cipher for it (or the interface, for an entry
+ * that follows the interface's settings). ap_bss_keyed: this interface runs
+ * the BSS, as an AP, and the BSS uses key management (WPA, WPA2, WPA3).
+ *
+ * In such a BSS every data frame is protected but the key handshake,
+ * whatever the entry says. A station's entry gets its pairwise cipher there
+ * with its key, so an entry without one has no key yet, lost it, or never
+ * associated (one made by an authentication alone, the AP's own): asked
+ * alone, it answered "no cipher" for all of them, which read as "an open
+ * link", and with a port flag that an association had never closed the
+ * frame went up and was forwarded.
+ */
+static inline int rtw_rx_key_expected(int cipher_set, int ap_bss_keyed)
+{
+	return cipher_set || ap_bss_keyed;
+}
+
 /* an A-MSDU: the body of a data frame, behind the 802.11 header and IV, without the ICV */
 struct rtw_rx_amsdu {
 	const u8 *pos;

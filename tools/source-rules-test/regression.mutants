@@ -1291,3 +1291,15 @@ perl s/\t\t\t\/\* the entry becomes the new IBSS's where it lies \*\/\n\t\t\trtw
 mutant regression 649 (station.rules): the disconnect report clears the byte behind a "selected registrar" attribute whose body is empty -- behind elements that fill their buffer that is the first byte behind the scan entry
 file core/rtw_mlme.c
 perl s/\t\t\t\tif \(attr && attr_len > 4\)\n(\t\t\t\t\t\*\(attr \+ 4\) = 0;\n)/\t\t\t\tif (attr)\n$1/
+
+mutant regression 720 (security-state.rules): the delivery gate asks only the station entry for a cipher, and on an AP with WPA2 an entry that never associated passes plaintext
+file core/rtw_recv.c
+perl s/key_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\);/key_set = cipher != _NO_PRIVACY_;/
+
+mutant regression 721 (security-state.rules): the trust of an unprotected frame asks only the station entry for a cipher, and anyone's frame in a station's name counts as the station's until its key is set
+file core/rtw_recv.c
+perl s/return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/return rtw_rx_trust(0, cipher != _NO_PRIVACY_, 0);/
+
+mutant regression 722 (security-state.rules): every interface with key management counts as an AP's BSS, and a station side's link is asked the AP's question
+file include/rtw_security.h
+perl s/#define rtw_ap_bss_keyed\(adapter\) \(MLME_IS_AP\(adapter\) && /#define rtw_ap_bss_keyed(adapter) (/

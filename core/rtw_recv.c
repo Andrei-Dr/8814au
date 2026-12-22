@@ -3191,7 +3191,7 @@ static int rtw_rx_gate(_adapter *adapter, union recv_frame *rframe, const u8 *eh
 		u8 cipher = _NO_PRIVACY_;
 
 		GET_ENCRY_ALGO(psecuritypriv, psta, cipher, IS_MCAST(pattrib->ra));
-		key_set = cipher != _NO_PRIVACY_;
+		key_set = rtw_rx_key_expected(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed(adapter));
 	}
 
 	switch (rtw_rx_msdu_gate(ehdr, adapter_mac_addr(adapter), port_open, pattrib->encrypt != _NO_PRIVACY_, key_set)) {
@@ -5436,7 +5436,7 @@ static enum rtw_rx_trust rtw_rx_frame_trust(_adapter *adapter, union recv_frame 
 	/* not protected: is there a key that should have protected it? */
 	if (pattrib->encrypt == _NO_PRIVACY_) {
 		GET_ENCRY_ALGO((&adapter->securitypriv), prframe->u.hdr.psta, cipher, IS_MCAST(pattrib->ra));
-		return rtw_rx_trust(0, cipher != _NO_PRIVACY_, 0);
+		return rtw_rx_trust(0, rtw_rx_key_expected(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed(adapter)), 0);
 	}
 
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)

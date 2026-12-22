@@ -78,6 +78,81 @@ static void test_gate(struct t_rng *r)
 	}
 }
 
+/*
+ * The gate as the driver asks it for a frame from one station entry: the
+ * port from the entry's flag where the link uses key management, the key
+ * from rtw_rx_key_expected().
+ */
+struct link {
+	int ap_keyed;	/* this interface runs the BSS, with key management */
+	int keyed;	/* the link's authentication is key management */
+	int blocked;	/* the entry's 802.1X port flag */
+	int cipher;	/* the entry (or the interface it follows) has a cipher for the frame */
+};
+
+static enum rtw_rx_gate gate_link(const struct link *l, const u8 *da, u16 proto, int prot)
+{
+	return gate(da, proto, !(l->keyed && l->blocked), prot, rtw_rx_key_expected(l->cipher, l->ap_keyed));
+}
+
+static void test_gate_link(void)
+{
+	/* an AP with WPA2: entries as they stand at each step of a station's way in */
+	static const struct link never_assoc = { 1, 1, 0, 0 };	/* authenticated only, or made by anything but an association: flag and cipher as allocated */
+	static const struct link never_assoc_closed = { 1, 1, 1, 0 };	/* the same with its port closed at the authentication */
+	static const struct link own_entry = { 1, 1, 0, 0 };	/* the AP's own entry: no association, no key, ever */
+	static const struct link assoc_no_key = { 1, 1, 1, 0 };	/* associated, the handshake runs (and a WPS enrollee, which gets no key) */
+	static const struct link assoc_key = { 1, 1, 0, 1 };	/* the pairwise key is in place */
+	static const struct link key_removed = { 1, 1, 1, 0 };	/* the key taken out again */
+	/* the others */
+	static const struct link ap_open = { 0, 0, 0, 0 };
+	static const struct link ap_wep = { 0, 0, 0, 1 };	/* the interface's cipher */
+	static const struct link sta_open = { 0, 0, 0, 0 };
+	static const struct link sta_wpa_no_key = { 0, 1, 1, 1 };
+	static const struct link sta_wpa_key = { 0, 1, 0, 1 };
+	static const struct link sta_keyed_no_cipher = { 0, 1, 0, 0 };	/* a station side's link follows its own settings, as before */
+
+	/* no key and no association: nothing but the handshake, whatever the entry's flag says */
+	CHECK(gate_link(&never_assoc, other, 0x0806, 0) == RTW_RX_GATE_PLAIN, "plaintext ARP of an entry that never associated was forwarded on a WPA2 AP");
+	CHECK(gate_link(&never_assoc, own, 0x0800, 0) == RTW_RX_GATE_PLAIN, "plaintext data of an entry that never associated passed on a WPA2 AP");
+	CHECK(gate_link(&never_assoc, bcast, 0x0806, 0) == RTW_RX_GATE_PLAIN, "plaintext broadcast of an entry that never associated passed on a WPA2 AP");
+	CHECK(gate_link(&never_assoc_closed, other, 0x0806, 0) == RTW_RX_GATE_PORT, "data passed the port closed at the authentication");
+	CHECK(gate_link(&own_entry, other, 0x0800, 0) == RTW_RX_GATE_PLAIN, "plaintext data in the name of the AP's own entry passed on a WPA2 AP");
+	CHECK(gate_link(&own_entry, own, 0x86dd, 0) == RTW_RX_GATE_PLAIN, "plaintext data in the name of the AP's own entry reached the AP's stack");
+
+	/* associated, before the key: the handshake and nothing else */
+	CHECK(gate_link(&assoc_no_key, own, 0x888e, 0) == RTW_RX_GATE_PASS, "EAPOL of the first handshake (or of WPS) refused");
+	CHECK(gate_link(&assoc_no_key, pae, 0x888e, 0) == RTW_RX_GATE_PASS, "EAPOL to the PAE group address refused before the key");
+	CHECK(gate_link(&assoc_no_key, other, 0x888e, 0) == RTW_RX_GATE_EAPOL_DA, "EAPOL to another station forwarded before the key");
+	CHECK(gate_link(&assoc_no_key, own, 0x0800, 0) == RTW_RX_GATE_PORT, "data passed before the key");
+	CHECK(gate_link(&assoc_no_key, other, 0x0806, 0) == RTW_RX_GATE_PORT, "data forwarded before the key");
+
+	/* with the key: protected data, and EAPOL either way (a rekey is protected, a station that starts over is not) */
+	CHECK(gate_link(&assoc_key, other, 0x0800, 1) == RTW_RX_GATE_PASS, "protected data of a station with its key refused");
+	CHECK(gate_link(&assoc_key, own, 0x0800, 0) == RTW_RX_GATE_PLAIN, "plaintext data passed behind the key");
+	CHECK(gate_link(&assoc_key, own, 0x888e, 1) == RTW_RX_GATE_PASS, "EAPOL of a rekey refused");
+	CHECK(gate_link(&assoc_key, own, 0x888e, 0) == RTW_RX_GATE_PASS, "unprotected EAPOL refused behind the key");
+	CHECK(gate_link(&key_removed, own, 0x0800, 0) == RTW_RX_GATE_PORT, "data passed after the key was taken out");
+
+	/* an open AP and a WEP AP, as they were */
+	CHECK(gate_link(&ap_open, other, 0x0800, 0) == RTW_RX_GATE_PASS, "data refused on an open AP");
+	CHECK(gate_link(&ap_open, own, 0x0806, 0) == RTW_RX_GATE_PASS, "data to the AP refused on an open AP");
+	CHECK(gate_link(&ap_wep, other, 0x0800, 0) == RTW_RX_GATE_PLAIN, "plaintext data passed on a WEP AP");
+	CHECK(gate_link(&ap_wep, other, 0x0800, 1) == RTW_RX_GATE_PASS, "WEP data refused on a WEP AP");
+
+	/* station mode, as it was */
+	CHECK(gate_link(&sta_open, own, 0x0800, 0) == RTW_RX_GATE_PASS, "data refused on an open link");
+	CHECK(gate_link(&sta_wpa_no_key, own, 0x888e, 0) == RTW_RX_GATE_PASS, "the AP's EAPOL refused before the key");
+	CHECK(gate_link(&sta_wpa_no_key, own, 0x0800, 0) == RTW_RX_GATE_PORT, "data passed a station's closed port");
+	CHECK(gate_link(&sta_wpa_key, own, 0x0800, 1) == RTW_RX_GATE_PASS, "protected data from the AP refused");
+	CHECK(gate_link(&sta_wpa_key, bcast, 0x0806, 0) == RTW_RX_GATE_PLAIN, "plaintext broadcast passed on a station's link with a key");
+	CHECK(gate_link(&sta_keyed_no_cipher, own, 0x0800, 0) == RTW_RX_GATE_PASS, "a station side's link was asked an AP's question");
+
+	/* the question itself: a cipher, or an AP's BSS with key management */
+	CHECK(rtw_rx_key_expected(0, 0) == 0 && rtw_rx_key_expected(1, 0) == 1
+	      && rtw_rx_key_expected(0, 1) == 1 && rtw_rx_key_expected(1, 1) == 1, "rtw_rx_key_expected()");
+}
+
 /* --- A-MSDU --- */
 
 struct sub {
@@ -323,6 +398,7 @@ void test_msdu(unsigned long iters, u64 seed)
 	struct t_rng r = { seed ? seed : 0x9e3779b97f4a7c15ULL };
 
 	test_gate(&r);
+	test_gate_link();
 	test_amsdu_fixed();
 	test_subframe_addr();
 	test_amsdu_random(iters / 4 + 2000, &r);

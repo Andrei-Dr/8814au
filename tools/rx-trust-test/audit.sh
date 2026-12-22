@@ -17,9 +17,12 @@
 #      runs before decryption, does not look for duplicates, and the trust is
 #      noted nowhere else;
 #   3. the trust noted is rtw_rx_frame_trust() of the frame:
-#      rtw_rx_trust() with, for a frame that was not protected, whether the
-#      link has a cipher for the frame's kind (pairwise or group, by its
-#      receiver address); for a protected one, rtw_rx_frame_stale(), read
+#      rtw_rx_trust() with, for a frame that was not protected, whether a
+#      key is expected for it (rtw_rx_key_expected()): the link has a cipher
+#      for the frame's kind (pairwise or group, by its receiver address), or
+#      this is an AP's BSS with key management, where a station's entry has
+#      no cipher until its key is set and one that never associated has
+#      none at all; for a protected one, rtw_rx_frame_stale(), read
 #      under the TID's queue lock while a block ack session runs;
 #   4. recv_indicatepkt_reorder() asks rtw_rx_in_session() of that trust
 #      before it takes the queue lock or lets the window judge the frame,
@@ -129,10 +132,10 @@ audit() {
 	echo "$b" | awk '
 		/if \(pattrib->encrypt == _NO_PRIVACY_\) \{/ { u = NR; in_u = 1 }
 		in_u && /GET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);/ { a = 1 }
-		in_u && /return rtw_rx_trust\(0, cipher != _NO_PRIVACY_, 0\);/ { t = 1 }
+		in_u && /return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/ { t = 1 }
 		in_u && /^\t\}/ { in_u = 0 }
 		END { exit !(u && a && t) }' || {
-		echo "rtw_rx_frame_trust(): a frame that was not protected must be judged by the link's cipher for its kind"
+		echo "rtw_rx_frame_trust(): a frame that was not protected must be judged by the link's cipher for its kind and, on an AP, by the BSS's key management"
 		bad=1
 	}
 	echo "$b" | grep -Fq 'u8 cipher = _NO_PRIVACY_;' || {
@@ -312,7 +315,9 @@ negative "a new station'\''s per-TID memories are left as allocated" \
 negative "group frames share the memory of unicast ones" \
 	's/prxseq = &psta->sta_recvpriv.bmc_tid_rxseq\[pattrib->priority\];/prxseq = \&psta->sta_recvpriv.rxcache.tid_rxseq[pattrib->priority];/'
 negative "an unprotected frame is trusted whatever the link" \
-	's/return rtw_rx_trust\(0, cipher != _NO_PRIVACY_, 0\);/return RTW_RX_TRUSTED;/'
+	's/return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/return RTW_RX_TRUSTED;/'
+negative "an unprotected frame is judged by its station entry'\''s cipher alone, which an AP'\''s station has only with its key" \
+	's/return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/return rtw_rx_trust(0, cipher != _NO_PRIVACY_, 0);/'
 negative "the link's cipher is not asked" \
 	's/\t\tGET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);\n//'
 negative "the cipher asked is always the pairwise one" \

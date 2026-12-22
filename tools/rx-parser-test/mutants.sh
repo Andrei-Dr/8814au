@@ -472,6 +472,12 @@ mutant "gate: plaintext refused on an open link" $M \
 	's/if \(!is_protected && key_set\)/if (!is_protected)/'
 mutant "gate: protected frames refused on a link with a key" $M \
 	's/if \(!is_protected && key_set\)/if (key_set)/'
+mutant "gate: an AP's BSS with key management is not asked, only the entry's cipher" $M \
+	's/return cipher_set \|\| ap_bss_keyed;/return cipher_set;/'
+mutant "gate: only an AP's BSS with key management is asked, and a cipher alone expects no key" $M \
+	's/return cipher_set \|\| ap_bss_keyed;/return ap_bss_keyed;/'
+mutant "gate: a key is expected only where the entry's cipher and an AP's BSS both say so" $M \
+	's/return cipher_set \|\| ap_bss_keyed;/return cipher_set && ap_bss_keyed;/'
 mutant "A-MSDU: subframe header not required" $M \
 	's/\tif \(it->remain < RTW_RX_ETH_HLEN\)\n\t\treturn RTW_RX_AMSDU_BAD;\n//'
 mutant "A-MSDU: subframe longer than what is left" $M \
