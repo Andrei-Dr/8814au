@@ -954,6 +954,45 @@ def test_a_busy_window_crosses_in_blocks_while_it_is_heard_and_the_relay_keeps_m
     assert json.dumps(relayed, separators=(',', ':')) == json.dumps(direct, separators=(',', ':'))
 
 
+# A radio-host endpoint process whose radio hears itself and BUSY answers to each frame it sends, on the stepped
+# clock exchange_env gives direct mode: the same exchange reads the same times in both.
+EXCHANGE_ENDPOINT = '''import os, sys
+sys.path.insert(0, %r)
+import fake
+from test_mcp_relay import RESP, SteppedClock
+from rtl8814au import op_monitor, ops, serve
+from rtl8814au.manifest import load
+op_monitor.time = ops.time = fake._time = SteppedClock()
+busy = [(RESP, 1000000 + 1000 * n) for n in range(int(os.environ['RELAY_TEST_REPLIES']))]
+w = fake.with_exchange_replies(fake.with_self_rx(fake.world()), busy)
+out = os.fdopen(os.dup(1), 'wb')
+os.dup2(2, 1)
+sys.exit(serve.Endpoint(ops.Caller(load(), ops.REGISTRY, fake.FakeTransport(w)), out).serve(sys.stdin.buffer))
+''' % os.path.dirname(os.path.abspath(__file__))
+
+
+def test_an_exchange_relayed_through_an_endpoint_process_equals_direct_mode_with_max_answers_left_out(child_env):
+    # the whole wire: the relay's default max_answers (the catalog's), the window and heard steps through
+    # Session.request and serve.py, and the answer finished here; more answers than the default keeps
+    params = M.methods['monitor.exchange']['params']
+    default = next(p['schema']['default'] for p in params if p['name'] == 'max_answers')
+    busy = [(RESP, 1000000 + 1000 * n) for n in range(default + 50)]
+    direct = exchange_env(child_env, {}, replies=busy)
+    child_env.undo()
+    child_env.setenv('PYTHONPATH', SRC)
+    child_env.setenv('PYTHONDONTWRITEBYTECODE', '1')
+    child_env.setenv('RELAY_TEST_REPLIES', str(len(busy)))
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', EXCHANGE_ENDPOINT])
+    try:
+        relayed = caller.call('monitor.exchange', {'ifname': 'wlan0', 'frames': [PROBE.hex()], 'window_ms': 50},
+                              allow=('transmit',))
+    finally:
+        caller.close(0)
+    assert direct['ok'] is True and len(direct['result']['answers']) == default
+    assert any('more frames after max_answers' in w for w in direct['warnings']), direct['warnings']
+    assert json.dumps(relayed, separators=(',', ':')) == json.dumps(direct, separators=(',', ':'))
+
+
 def test_a_window_step_is_refused_outside_the_exchange_and_bound_to_the_clients_max_answers():
     from rtl8814au._capture import session
     opened = {'do': 'window', 'rule': {}, 'dot11': [PROBE], 'listen_epoch': 1, 't0_epoch': 1, 'window_end': 2,
