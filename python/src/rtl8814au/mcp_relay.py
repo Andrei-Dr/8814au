@@ -17,7 +17,8 @@ envelope; the tools, resources and prompts are still this host's.
 A session that ends while an op is in flight (an ssh drop, the endpoint exiting, no answer within the op's
 timeout_ms / 1000 + 5 s) is discarded and the op answers an unavailable envelope saying its outcome is unknown: a
 write is never resent, because running an op that may already have run is the caller's call. A read (safety class
-read, side-effect free) is retried once on a fresh session. The next op opens a new session.
+read, side-effect free) is retried once on a fresh session, unless it names a file (a path or a pcap argument): a
+resent capture would meet the file the first one made. The next op opens a new session.
 
 The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test seam
 that lets the endpoint be a local process with no network.
@@ -85,6 +86,19 @@ def _finish(env):
         from ._capture import session
         env['result'] = session.finish_sample(result).to_json()
     return env
+
+
+# The parameters that name a file: an op that takes one makes or reads a file, which a resend would meet again
+# (a capture's second run finds the file its first one made), whatever its safety class says about the radio.
+FILE_PARAMS = ('path', 'pcap')
+
+
+def _resendable(method):
+    """Whether an op may be sent again on a fresh session after a drop: side-effect free by its safety class
+    (read) and naming no file."""
+    if method is None or method.get('x-safety') != 'read':
+        return False
+    return not any(p.get('name') in FILE_PARAMS for p in method.get('params', ()))
 
 
 class Gone(Exception):
@@ -255,7 +269,7 @@ class RemoteCaller(object):
         wait = close_grace(timeout_ms if isinstance(timeout_ms, int) and not isinstance(timeout_ms, bool)
                            and timeout_ms > 0 else DEFAULT_TIMEOUT_MS)
         method = self.m.methods.get(op) if isinstance(op, str) else None
-        tries = 2 if method is not None and method.get('x-safety') == 'read' else 1
+        tries = 2 if _resendable(method) else 1
         for n in range(tries):
             try:
                 if op in HARVESTED:

@@ -277,6 +277,21 @@ def test_a_read_dropped_once_is_retried_once_on_a_fresh_session(child_env, tmp_p
     assert records(rec) == ['RUN', 'hello', 'iface.list', 'RUN', 'hello', 'iface.list']
 
 
+def test_a_read_that_names_a_file_is_never_resent_after_a_drop(child_env, tmp_path):
+    # monitor.capture is side-effect free on the radio (safety class read) but makes a file: a resent capture
+    # would meet the file the first one made, so a drop answers outcome unknown, as a write's does
+    rec = str(tmp_path / 'rec')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    child_env.setenv('RELAY_TEST_DIE_ON', 'monitor.capture')
+    child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
+    args = {'ifname': 'mon0', 'path': str(tmp_path / 'c.pcapng'), 'duration_ms': 10}
+    code, got, _ = relay_bytes([INIT, INITED, call('rtl8814au_monitor_capture', args, i=1)])
+    env = json.loads(answers(got)[1]['result']['content'][0]['text'])
+    assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert 'outcome is unknown' in env['error']['message']
+    assert records(rec) == ['RUN', 'hello', 'monitor.capture']
+
+
 def test_a_read_dropped_twice_answers_unavailable_after_one_retry(child_env, tmp_path):
     rec = str(tmp_path / 'rec')
     child_env.setenv('RELAY_TEST_RECORD', rec)
