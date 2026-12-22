@@ -7511,9 +7511,9 @@ static int rtw_add_sta(struct net_device *dev, struct ieee_param *param)
 		return -EINVAL;
 
 	/*
-	 * The entry's power-save map bits are numbered by its association id
-	 * through a u8: an id outside the table (above 0, up to its size)
-	 * would land on another id's bit or the group's.
+	 * The caller's association id is never stored (the entry keeps the
+	 * one its association took, below); one outside the table (0, or
+	 * above its size) is refused all the same.
 	 */
 	if (param->u.add_sta.aid == 0 || param->u.add_sta.aid > pstapriv->max_aid)
 		return -EINVAL;
@@ -7536,7 +7536,20 @@ static int rtw_add_sta(struct net_device *dev, struct ieee_param *param)
 
 		/* RTW_INFO("rtw_add_sta(), init sta's variables, psta=%p\n", psta); */
 
-		psta->cmn.aid = param->u.add_sta.aid;/* aid=1~2007 */
+		/*
+		 * The entry's id is the one OnAssocReq() took from the id table
+		 * and told the station in the association response: its TIM and
+		 * power-save bits, PS-Poll and its slot in the table go by it. An
+		 * entry without an id of its own (authenticated only, or a slot
+		 * that is not its own) is refused, and a caller's id that differs
+		 * is ignored, so a hostapd that counts ids itself keeps working.
+		 */
+		if (psta->cmn.aid == 0 || psta->cmn.aid > pstapriv->max_aid ||
+		    pstapriv->sta_aid[psta->cmn.aid - 1] != psta)
+			return -EINVAL;
+		if (param->u.add_sta.aid != psta->cmn.aid)
+			RTW_INFO("rtw_add_sta(): the entry keeps its own aid=%u, not %u\n",
+				 psta->cmn.aid, param->u.add_sta.aid);
 
 		_rtw_memcpy(psta->bssrateset, param->u.add_sta.tx_supp_rates, 16);
 
