@@ -14,7 +14,10 @@
  *   cfg80211_register_netdevice()  wants RTNL and the wiphy mutex held
  *
  * The monitor interface is added by the driver's own
- * rtw_cfg80211_add_monitor_if(), against pools of netdevs and wdevs.
+ * rtw_cfg80211_add_monitor_if(), against pools of netdevs and wdevs. Every
+ * netdev the model registers has an address by then, and the model counts
+ * any that is registered without one: a vif's netdev allocated in the driver
+ * starts at zero and keeps it unless the driver sets it before the add.
  *
  * The teardown (rtw_os_ndevs_unregister(), the driver's own) holds no lock
  * between its steps, so another request can run there: the test runs one
@@ -75,6 +78,7 @@ struct wireless_dev {
 };
 struct net_device {
 	char name[16];
+	u8 addr[ETH_ALEN];
 	int registered;
 	int type;
 	unsigned int priv_flags;
@@ -239,8 +243,15 @@ static int wiphy_register(struct wiphy *w)
 	return 0;
 }
 
+/* netdevs registered with an all-zero address: a vif the driver added without setting one */
+static int no_address;
+
 static void ndev_registered(struct net_device *ndev)
 {
+	static const u8 zero[ETH_ALEN];
+
+	if (memcmp(ndev->addr, zero, ETH_ALEN) == 0)
+		no_address++;
 	ndev->registered = 1;
 }
 
@@ -385,6 +396,7 @@ static struct net_device *model_ndev(_adapter *adapter)
 	struct net_device *n = &ndev_pool[ndev_used++];
 
 	snprintf(n->name, sizeof(n->name), "wlan%d", adapter->iface_id);
+	memcpy(n->addr, adapter->mac, ETH_ALEN); /* as the probe leaves it: rtw_os_ndev_init() set it */
 	n->wdev.wiphy = adapter_to_wiphy(adapter);
 	n->wdev.netdev = n;
 	n->wdev.iftype = NL80211_IFTYPE_STATION;
@@ -416,6 +428,7 @@ static void rtw_init_netdev_name(struct net_device *ndev, const char *name)
 
 static void eth_hw_addr_set(struct net_device *ndev, const u8 *addr)
 {
+	memcpy(ndev->addr, addr, ETH_ALEN);
 }
 
 static void rtw_cfg80211_ch_switch_notify_start(_adapter *adapter)
@@ -533,6 +546,9 @@ static void setup(const int *registered)
 		a->iface_id = i;
 		a->dvobj = &dvobj;
 		dvobj.padapters[i] = a;
+		/* a burned-in address, different per adapter: an all-zero netdev is the bug state */
+		a->mac[0] = 0x02;
+		a->mac[5] = (u8)(0x10 + i);
 #if !defined(RTW_SINGLE_WIPHY)
 		a->wiphy = model_wiphy(&dvobj, a);
 		/* the probe registers the wiphy before the netdev and the flag */
@@ -549,7 +565,7 @@ static void setup(const int *registered)
 		a->rtw_wdev = a->pnetdev->ieee80211_ptr;
 	}
 	model_dvobj = &dvobj;
-	deadlocks = misuse = warns = unregistered_twice = 0;
+	deadlocks = misuse = warns = unregistered_twice = no_address = 0;
 	hook_step = TD_NONE;
 	hook_adapter = NULL;
 	hook_request = NULL;
@@ -628,6 +644,7 @@ static void run_teardown(const char *scene, int armed)
 	CHECK(rtnl_depth == 0, "%s: the teardown left RTNL at depth %d", scene, rtnl_depth);
 	CHECK(deadlocks == 0 && misuse == 0 && warns == 0, "%s: %d lock(s) taken again, %d missing, %d warning(s)", scene,
 	      deadlocks, misuse, warns);
+	CHECK(no_address == 0, "%s: %d netdev(s) registered with no address", scene, no_address);
 	CHECK(unregistered_twice == 0, "%s: %d netdev(s) unregistered twice", scene, unregistered_twice);
 	for (i = 0; i < CONFIG_IFACE_NUMBER; i++) {
 		CHECK(!adapters[i].registered, "%s: adapter %d left registered", scene, i);
@@ -727,6 +744,9 @@ static void monitor_twice(const char *scene, const int *registered, struct wiphy
 	      "%s: the first monitor interface not added (%ld)", scene, IS_ERR(wdev) ? PTR_ERR(wdev) : 0L);
 	CHECK(first && wdev == first->ieee80211_ptr && wdev->wiphy == op_wiphy() &&
 	      wdev->iftype == NL80211_IFTYPE_MONITOR, "%s: the monitor interface not on the op's wiphy", scene);
+	CHECK(first && memcmp(first->addr, a->mac, ETH_ALEN) == 0,
+	      "%s: the monitor interface's netdev not the adapter's address", scene);
+	CHECK(no_address == 0, "%s: %d netdev(s) registered with no address", scene, no_address);
 	CHECK(deadlocks == 0 && misuse == 0 && warns == 0,
 	      "%s: first monitor add: %d lock(s) taken again, %d missing, %d warning(s)", scene, deadlocks, misuse,
 	      warns);

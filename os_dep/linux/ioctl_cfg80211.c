@@ -6047,6 +6047,18 @@ static int rtw_cfg80211_add_monitor_if(_adapter *padapter, char *name, struct ne
 	strscpy(mon_ndev->name, name, sizeof(mon_ndev->name));
 
 	/*
+	 * mac80211 gives its monitor interfaces the wiphy's address; a netdev
+	 * allocated here has none until one is set. The monitor interface takes
+	 * the adapter's address, set the way rtw_os_ndev_init() sets it on the
+	 * adapter's other netdevs (os_dep/linux/os_intfs.c).
+	 */
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 17, 0))
+	eth_hw_addr_set(mon_ndev, adapter_mac_addr(padapter));
+#else
+	_rtw_memcpy(mon_ndev->dev_addr, adapter_mac_addr(padapter), ETH_ALEN);
+#endif
+
+	/*
 	 * No qdisc, as on a mac80211 interface: the transmit entry never
 	 * stops this queue or hands a frame back, it keeps the frames it has
 	 * no room for (rtw_mon_pend_add()), so a qdisc would have nothing to
