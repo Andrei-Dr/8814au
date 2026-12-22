@@ -288,7 +288,10 @@ sudo ./install-driver.sh
 - **The driver** (everything outside the SDK's files below) is licensed under the GNU General Public License,
   version 2; see [LICENSE](LICENSE). It is Realtek's driver, carried by
   [@morrownr](https://github.com/morrownr)'s [8814au](https://github.com/morrownr/8814au), with earlier fork work
-  by [@joseguzman1337](https://github.com/joseguzman1337).
+  by [@joseguzman1337](https://github.com/joseguzman1337). The driver work of this fork (the fixes and hardening
+  across the driver, monitor mode and packet injection, the performance work, the tests under `tools/` and the
+  documentation) is Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors, under the same
+  license.
 - **The Python SDK** (`python/`, `api/`, `tools/api-manifest/`, `skills/rtl8814au/`, AGENTS.md and docs/API.md) is
   licensed under the MIT License, Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors; see
   [python/LICENSE](python/LICENSE).
@@ -302,6 +305,7 @@ sudo ./install-driver.sh
 ---
 
 <p align="center">
+  This fork's driver work and Python SDK by <a href="https://github.com/Andrei-Dr">@Andrei-Dr</a><br>
   Original project by <a href="https://github.com/morrownr">@morrownr</a><br>
   Includes earlier fork work by <a href="https://github.com/joseguzman1337">@joseguzman1337</a>
 </p>
