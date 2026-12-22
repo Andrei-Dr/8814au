@@ -597,6 +597,35 @@ def test_after_the_calls_truncate_only_the_same_cut_and_the_close_are_taken(tmp_
         assert len(f.read()) == here.size == h + one
 
 
+@pytest.mark.parametrize('then', ['close', 'abandon', 'write'])
+def test_a_write_that_fails_part_way_leaves_no_record_the_relay_did_not_count(tmp_path, then):
+    # a block goes out in several batches: a disk error after the first leaves records the relay does not count.
+    # Direct mode cuts them off as it unwinds; the relay does too when the file closes or its session ends,
+    # whether or not the radio host asks that cut, and it takes no write after the failed one
+    from rtl8814au._capture import session
+    path = str(tmp_path / 'mine.pcapng')
+    here = session.CaptureFiles(path=path, ifname='wlan0')
+    write = honest_write(tmp_path)
+    assert here.answer({'do': 'create', 'path': path, 'header': honest_header()}) == {}
+    assert 'wrote' in here.answer(mcp_relay.decode_step(dict(write)))
+    counted = here.size
+
+    def torn(fd, block, base, block_bytes, kind, limit, room):
+        os.write(fd, bytes(block[:1000]))
+        raise OSError(errno.ENOSPC, 'No space left on device')
+    real, here.writer = here.writer, torn
+    assert here.answer(mcp_relay.decode_step(dict(write)))['error']['errno'] == errno.ENOSPC
+    here.writer = real
+    if then == 'write':
+        again = here.answer(mcp_relay.decode_step(dict(write)))
+        assert again['error']['errno'] == errno.EPERM and 'after a write that failed' in again['error']['strerror']
+    if then == 'close':
+        assert here.answer({'do': 'close'}) == {}
+    here.abandon()
+    with open(path, 'rb') as f:
+        assert len(f.read()) == here.size == counted
+
+
 def test_records_of_the_other_format_are_refused(tmp_path, monkeypatch):
     mine = tmp_path / 'mine.pcapng'
     write = dict(honest_write(tmp_path), kind=0)        # pcap records into the client's pcapng file

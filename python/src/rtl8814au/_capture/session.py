@@ -369,6 +369,7 @@ class CaptureFiles(object):
         self.begun = False          # its header is in the file
         self.closed = False
         self.cut = None             # the size this call's truncate cut its file to, once one was asked
+        self.torn = False           # a write failed: the file may hold records past self.size
         self.read = False           # this call's one pcap read was asked
         self.opened = False         # this call's one window was asked
         self.size = self.frames = 0     # what this host wrote of the file: its bytes and its frames
@@ -455,6 +456,8 @@ class CaptureFiles(object):
                 return 'after the call\'s truncate: a capture writes nothing once it cut its file back'
             if self.cut is not None and do == 'truncate' and req.get('size') != self.cut:
                 return 'to another size after the call\'s truncate: a capture cuts its file back to one size'
+            if self.torn and do == 'write':
+                return 'after a write that failed: a capture stops at a write that fails'
             return None
         if do == 'window':
             if self.exchange is None:
@@ -569,9 +572,12 @@ class CaptureFiles(object):
                     limit = min(limit, self.max_frames - self.frames)
                 if self.max_bytes is not None:
                     room = min(room, self.max_bytes - self.size)
+                # a block goes out in several batches: until it is counted, a failure may leave part of it in
+                self.torn = True
                 wrote = list(self.writer(self.files.fileno(), block, 0, len(block), req['kind'], limit, room))
                 self.size, self.frames = self.size + wrote[1], self.frames + wrote[0]
                 self.marks.append((self.size, self.frames))
+                self.torn = False
                 return {'wrote': wrote}
             elif do == 'pcap':
                 from ..op_monitor import pcap_frames
@@ -588,6 +594,9 @@ class CaptureFiles(object):
                     self.marks.pop()
                 self.size, self.frames = self.marks[-1]
             elif do == 'close':
+                # the file ends at this host's count, as direct mode's unwind leaves it, also when the radio host
+                # did not cut off what a failed write left
+                self.files.truncate(self.size)
                 self.files.close()
                 self.closed = True      # a close that failed is asked again as the capture unwinds
             else:                       # remove: the file this call made, its header not in
@@ -602,9 +611,11 @@ class CaptureFiles(object):
         return {}
 
     def abandon(self):
-        """The session ended with the capture in flight: the file, if it was made, is closed as it is (it holds
-        its header and the whole blocks of records written until then)."""
+        """The session ended with the capture in flight: the file, if it was made, is cut back to this host's
+        count and closed (it holds its header and the whole blocks of records written until then)."""
         if self.files.made:
+            if not self.closed:
+                _quietly(self.files.truncate, self.size)
             _quietly(self.files.made[0].close)
 
 
