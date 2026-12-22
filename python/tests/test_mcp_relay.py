@@ -163,6 +163,11 @@ def every_line(path):
             i += 1
     out += [call('rtl8814au_find', {'q': 'channel'}, i=i), call('rtl8814au_describe', {'op': 'iface.list'}, i=i + 1),
             call('rtl8814au_do', {'op': 'iface.list', 'args': {}}, i=i + 2)]
+    # malformed calls: the caller judges them in both modes, so their refusals are the same bytes too
+    out += [call('rtl8814au_do', {'op': 'iface.list', 'args': ['x']}, i=i + 3),
+            call('rtl8814au_iface_list', {'timeout_ms': 0}, i=i + 4),
+            call('rtl8814au_iface_set_power_save', dict(WRITE_ARGS, allow=['nope']), i=i + 5),
+            call('rtl8814au_do', {'op': 'no.such_op', 'args': {}}, i=i + 6)]
     return out
 
 
@@ -431,12 +436,26 @@ def test_the_endpoint_call_answers_the_local_callers_envelope_unchanged():
     assert answers[0]['result']['ok'] is True
 
 
+@pytest.mark.parametrize('op,args,opts', [
+    ('iface.list', ['x'], {}), ('iface.list', 'x', {}), ('iface.list', {}, {'timeout_ms': 0}),
+    ('iface.set_power_save', WRITE_ARGS, {'allow': ['nope']}), ('no.such_op', {}, {}),
+    ('iface.list', {}, {'timeout_ms': True}), ('iface.list', {}, {'dry_run': 'yes'})])
+def test_a_malformed_call_through_the_relay_answers_what_the_local_caller_answers(child_env, op, args, opts):
+    # the caller judges every call's arguments, in both modes: the relay never answers a wire failure for them
+    want = ops.Caller(M, ops.REGISTRY, fake.FakeTransport()).call(op, args, **opts)
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        got = caller.call(op, args, **opts)
+    finally:
+        caller.close()
+    assert json.dumps(got, separators=(',', ':')) == json.dumps(want, separators=(',', ':'))
+
+
 @pytest.mark.parametrize('line,code', [
     (b'{not json', -32700),
     (json.dumps(req(1, 'nope', {})).encode(), -32601),
     (json.dumps(req(1, 'call', {'args': {}})).encode(), -32602),                       # no op
     (json.dumps(req(1, 'call', {'op': 'iface.list', 'opts': {'bogus': 1}})).encode(), -32602),
-    (json.dumps(req(1, 'call', {'op': 'iface.list', 'args': []})).encode(), -32602),
     (json.dumps([req(1, 'hello', {})]).encode(), -32600),                              # a batch
 ])
 def test_a_transport_level_failure_is_a_jsonrpc_error_object(line, code):

@@ -10,8 +10,9 @@ The wire: JSON-RPC 2.0 over stdin and stdout, one compact UTF-8 object per line,
   hello {}                        -> {"sdk_version", "api_id", "rtw_api", "python"}: this SDK's version, the
                                      catalog identity it carries (its rtw_api), the loaded module's rtw_api
                                      (null when no module of this tree reports one) and this Python's version
-  call {op, args, opts}           -> the op's Envelope, exactly what the local caller answers; opts are the
-                                     caller's keyword options by name (dry_run, strict, timeout_ms, allow)
+  call {op, args, opts}           -> the op's Envelope, exactly what the local caller answers (args of any
+                                     shape included: the caller judges them); opts are the caller's keyword
+                                     options by name (dry_run, strict, timeout_ms, allow)
   listdir {path}                  -> {"names": [...] or null} or {"error": {"errno", "message"}}: a directory
                                      listing through the transport (the session prime reads who controls an
                                      interface from it)
@@ -41,14 +42,12 @@ class WireError(Exception):
 
 
 def call_params(params):
-    """(op, args, opts) of a call's params, or a WireError naming what is wrong."""
+    """(op, args, opts) of a call's params, or a WireError naming what is wrong. The op's arguments are the
+    caller's to judge, whatever they are: arguments that are not an object answer the caller's own envelope,
+    exactly as a local call of them does."""
     op, args, opts = params.get('op'), params.get('args', {}), params.get('opts', {})
     if not isinstance(op, str):
         raise WireError(INVALID_PARAMS, 'params.op must be the op name (text)')
-    if args is None:
-        args = {}
-    if not isinstance(args, dict):
-        raise WireError(INVALID_PARAMS, 'params.args must be an object (the op\'s arguments)')
     if opts is None:
         opts = {}
     if not isinstance(opts, dict):
