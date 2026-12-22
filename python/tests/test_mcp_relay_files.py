@@ -330,6 +330,56 @@ def test_a_line_longer_than_the_bound_ends_the_session_with_an_error_at_once(mon
     assert took < 5
 
 
+# An endpoint that answers the hello as the real one does and every request with the line in RELAY_TEST_LINE (a
+# file): what a buggy or hostile radio host may send.
+LINE = '''import json, os, sys
+sys.path.insert(0, %r)
+from rtl8814au import __version__
+from rtl8814au.manifest import load
+for line in sys.stdin.buffer:
+    msg = json.loads(line)
+    if msg['method'] == 'hello':
+        sys.stdout.buffer.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {
+            'sdk_version': __version__, 'api_id': load().rtw_api, 'rtw_api': None, 'python': '3'}}).encode() + b'\\n')
+    else:
+        with open(os.environ['RELAY_TEST_LINE'], 'rb') as f:
+            sys.stdout.buffer.write(f.read().replace(b'ID', str(msg['id']).encode()) + b'\\n')
+    sys.stdout.buffer.flush()
+''' % SRC
+
+
+@pytest.mark.parametrize('line', [b'[' * 100000, b'[' + b'{},' * 300000 + b'{}]',
+                                  b'{"jsonrpc":"2.0","id":ID,"result":{"ok":true,"result":{"$harvest":"sample",'
+                                  b'"frames":[]},"warnings":[]}}'])
+def test_a_line_nested_too_deep_too_many_containers_or_of_the_wrong_shape_drops_the_session(tmp_path, monkeypatch,
+                                                                                            line):
+    (tmp_path / 'line').write_bytes(line)
+    monkeypatch.setenv('RELAY_TEST_LINE', str(tmp_path / 'line'))
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', LINE])
+    try:
+        caller.open()
+        t0 = time.monotonic()
+        env = caller.call('monitor.sample', {'ifname': 'wlan0'}, timeout_ms=5000)
+        took = time.monotonic() - t0
+        kept = caller.session is not None
+    finally:
+        caller.close(1)
+    assert env['ok'] is False and env['error']['code'] == 'unavailable' and not kept
+    assert took < 3                 # at once, not at the call's deadline
+
+
+def test_the_line_bound_is_the_largest_honest_line_with_a_margin_not_a_multiple_of_it():
+    # monitor.sample at its most frames (the catalog's maximum), each an 802.11 frame of its largest size (11454
+    # bytes) behind a radiotap header, stored whole
+    from rtl8814au import serve
+    from rtl8814au.manifest import load
+    most = load().methods['monitor.sample']['params'][1]['schema']['maximum']
+    rows = [[1 << 62, 11454 + 64, 11454 + 64, bytes(11454 + 64)]] * most
+    honest = len(json.dumps({'jsonrpc': '2.0', 'id': 1, 'result': {'ok': True, 'result': {'frames': rows}}},
+                            separators=(',', ':'), default=serve.encode))
+    assert honest < mcp_relay.MAX_LINE_BYTES < 2 * honest
+
+
 def test_after_one_refused_step_every_later_step_of_the_call_is_refused(tmp_path, monkeypatch):
     mine = tmp_path / 'mine.pcapng'
     env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(mine)),

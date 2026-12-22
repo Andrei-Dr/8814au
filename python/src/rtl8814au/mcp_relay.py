@@ -53,10 +53,19 @@ LATE = ('the radio host gave no answer to %s within its timeout_ms + 5 s: the se
         'unknown (it may or may not have run) and it was not resent')
 OVERLONG = ('the radio host sent a line longer than %s bytes while %s was in flight: the session was closed; the '
             'outcome is unknown (it may or may not have run) and it was not resent')
-# The longest line the relay takes from the endpoint. The longest legitimate ones: a monitor.sample harvest of
-# 1000 frames stored whole (about 16 MB as base64), a capture block or an exchange's heard block (about 350 kB).
-# A longer line ends the session: the radio host cannot make this host's memory grow without bound.
-MAX_LINE_BYTES = 64 << 20
+MALFORMED = ('the radio host sent a line this relay does not take (%s) while %s was in flight: the session was '
+             'closed; the outcome is unknown (it may or may not have run) and it was not resent')
+UNTAKEN = ('the radio host\'s answer to %s could not be taken here (%s): the session was closed; the outcome is '
+           'unknown (it may or may not have run) and it was not resent')
+# The longest line the relay takes from the endpoint. The longest legitimate one is a monitor.sample harvest of
+# its most frames (1000, the catalog's maximum) stored whole: 802.11 frames of at most 11454 bytes plus their
+# radiotap header, about 16 MB as base64; a capture block or an exchange's heard block is about 350 kB. A longer
+# line ends the session. A line of many small containers decodes to far more memory than its bytes (a line of
+# "{}," to about 24 times), so a line of more than MAX_LINE_CONTAINERS objects and arrays is not decoded either:
+# the worst a line within both bounds costs this host is then about a dozen times MAX_LINE_BYTES (a line of
+# short distinct strings), not the 24 times plus unbounded nesting a line of containers would.
+MAX_LINE_BYTES = 24 << 20
+MAX_LINE_CONTAINERS = 1 << 18       # an honest line holds a few per frame row: at most about 6000 rows a line
 SKEW = ('the radio host runs another SDK or catalog: there sdk %s, catalog %s; here sdk %s, catalog %s. Install the '
         'same rtl8814au on both hosts')
 
@@ -203,6 +212,11 @@ class Overlong(Late):
     """The endpoint sent a line longer than MAX_LINE_BYTES: the session is discarded, the request not resent."""
 
 
+class Malformed(Late):
+    """The endpoint sent a line nested or counted past what this host decodes: the session is discarded, the
+    request not resent."""
+
+
 class Unsent(Gone):
     """The retry of a dropped read was not sent: no fresh session in the call's time, or too little of it left."""
 
@@ -290,10 +304,14 @@ class Session(object):
                 line = bytes(self._buf[:at])
                 del self._buf[:at + 1]
                 self._scan = 0
+                if line.count(b'[') + line.count(b'{') > MAX_LINE_CONTAINERS:
+                    raise Malformed('more than %d objects and arrays' % MAX_LINE_CONTAINERS)
                 try:
                     return json.loads(line.decode('utf-8'))
                 except (UnicodeDecodeError, ValueError):
                     return None
+                except RecursionError:
+                    raise Malformed('nested deeper than this host decodes')
             self._scan = len(self._buf)     # the next look starts where this one ended
             if len(self._buf) > MAX_LINE_BYTES:
                 raise Overlong('a line longer than %d bytes' % MAX_LINE_BYTES)
@@ -481,7 +499,8 @@ class RemoteCaller(object):
                 return self._request('call', params, deadline - time.monotonic())
             except Late as e:
                 # no answer in time is not a drop: the op may still be running there, so it is never resent
-                why = OVERLONG % (MAX_LINE_BYTES, op) if isinstance(e, Overlong) else LATE % op
+                why = (OVERLONG % (MAX_LINE_BYTES, op) if isinstance(e, Overlong)
+                       else MALFORMED % (e, op) if isinstance(e, Malformed) else LATE % op)
                 return self._envelope(op, 'unavailable', why, retryable=tries > 1,
                                       hint='read the state the op changes before you run it again; the next '
                                            'call opens a new session')
@@ -505,6 +524,13 @@ class RemoteCaller(object):
                 return self._envelope(op, 'unavailable', GONE % op,
                                       hint='read the state the op changes before you run it again; the next '
                                            'call opens a new session')
+            except Exception as e:
+                # an answer of a shape the op cannot have (a harvest missing its keys, values of the wrong type):
+                # the session is not used again, and the call answers, never an internal error
+                self._drop()
+                return self._envelope(op, 'unavailable', UNTAKEN % (op, type(e).__name__),
+                                      hint='read the state the op changes before you run it again; the next '
+                                           'call opens a new session; check what runs on the radio host')
 
     def close(self, grace=CLOSE_WAIT_SECONDS):
         s, self.session = self.session, None
