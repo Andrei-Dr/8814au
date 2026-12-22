@@ -15,6 +15,9 @@ The wire: JSON-RPC 2.0 over stdin and stdout, one compact UTF-8 object per line,
   listdir {path}                  -> {"names": [...] or null} or {"error": {"errno", "message"}}: a directory
                                      listing through the transport (the session prime reads who controls an
                                      interface from it)
+  harvest {op, args, opts}        -> as call, but a sample (monitor.sample) is not decoded here: its result is
+                                     the frames as the ring delivered them and the ring's numbers, which the
+                                     relay decodes into the result itself (_capture.session.finish_sample)
 A failure of the wire itself (not JSON, an unknown method, params of the wrong shape) is a JSON-RPC error
 object; an op that fails answers an Envelope with ok false inside a result. A notification gets no answer.
 The endpoint blocks on its stdin between calls (no polling) and exits 0 at its end, after the call in flight.
@@ -62,7 +65,7 @@ class Endpoint(object):
     def __init__(self, caller, out):
         self.caller = caller
         self.out = out
-        self.methods = {'hello': self.hello, 'call': self.call, 'listdir': self.listdir}
+        self.methods = {'hello': self.hello, 'call': self.call, 'listdir': self.listdir, 'harvest': self.harvest}
 
     def _write(self, msg):
         self.out.write(json.dumps(msg, separators=(',', ':')).encode('utf-8') + b'\n')
@@ -89,6 +92,12 @@ class Endpoint(object):
             return {'names': self.caller.t.listdir(path)}
         except TransportError as e:
             return {'error': {'errno': e.errno, 'message': str(e)}}
+
+    def harvest(self, params):
+        from ._capture import session
+        op, args, opts = call_params(params)
+        with session.harvesting():
+            return self.caller.call(op, args, **opts)
 
     # JSON-RPC
 

@@ -182,6 +182,76 @@ def test_every_answer_of_every_op_and_resource_is_byte_for_byte_the_direct_serve
     assert len(answers(got)) == len(lines) - 1  # every request answered, the notification not
 
 
+def sample_script(fk):
+    """Frames for a sample: decodable ones with and without a signal field, one cut, two that cannot be
+    followed, over two blocks."""
+    ofdm = bytes.fromhex('00001200' '2e480000' '10' '6c' '6414' '4001' 'c9' '00' '0000')
+    body = bytes.fromhex('80000000' 'ffffffffffff' '020000000002' '020000000002' '0000') + bytes(16)
+    bare = bytes.fromhex('00000800' '00000000')  # a header that names no field: no signal
+
+    def first():
+        for i in range(4):
+            fk.deliver(ofdm[:14] + bytes([200 + i]) + ofdm[15:] + body, sec=1765238400, nsec=i)
+        fk.deliver(ofdm, len(ofdm) + len(body), sec=1765238400, nsec=7)            # cut
+        fk.tick()
+
+    def second():
+        fk.deliver(b'\x01' + ofdm[1:], 58, sec=1765238401, nsec=1)                   # fails the shape check
+        fk.deliver(bytes.fromhex('00000c00' '00000040' '00000000'), 40, sec=1765238401, nsec=2)
+        fk.deliver(bare + body, sec=1765238401, nsec=3)
+        fk.tick()
+    fk.script.extend([first, second])
+    return fk
+
+
+@pytest.mark.parametrize('payload', [False, True])
+def test_a_sample_decoded_on_the_relays_host_equals_the_radio_hosts_frame_for_frame(payload):
+    from fakekernel import FakeKernel
+    from rtl8814au._capture import session
+    fk = sample_script(FakeKernel())
+    direct = session._sample(fk, 16, 2000, payload, fk.clock)
+    fk = sample_script(FakeKernel())
+    with session.harvesting():
+        harvested = session._sample(fk, 16, 2000, payload, fk.clock)
+    value = json.loads(json.dumps(harvested.to_json(), separators=(',', ':')))  # the wire, both ways
+    done = session.finish_sample(value)
+    assert done.to_json() == direct.to_json()
+    assert json.dumps(done.to_json(), sort_keys=True) == json.dumps(direct.to_json(), sort_keys=True)
+    assert len(done.frames) == len(direct.frames) == 8
+    for a, b in zip(done.frames, direct.frames):
+        assert (a.ts_ns, a.len, a.cap_len, bytes(a.data)) == (b.ts_ns, b.len, b.cap_len, bytes(b.data))
+        assert a.rtap_error == b.rtap_error
+        assert (a.rtap.to_dict() if a.rtap is not None else None) == (b.rtap.to_dict() if b.rtap is not None else None)
+    assert direct.capture.malformed == 2 and direct.capture.cut >= 1  # the vectors reach every count
+
+
+def test_the_radio_host_decodes_no_frame_of_a_harvested_sample(monkeypatch):
+    from fakekernel import FakeKernel
+    from rtl8814au import radiotap
+    from rtl8814au._capture import _py, frame, session
+
+    def never(*a, **kw):
+        raise AssertionError('the radio host decoded a frame')
+    for mod, name in ((radiotap, 'parse_rx'), (radiotap, 'length'), (_py, 'no_signal'), (frame, 'no_signal')):
+        monkeypatch.setattr(mod, name, never)
+    fk = sample_script(FakeKernel())
+    with session.harvesting():
+        value = session._sample(fk, 16, 2000, True, fk.clock).to_json()
+    assert value['$harvest'] == 'sample' and len(value['frames']) == 8
+
+
+def test_the_relay_takes_a_sample_as_a_harvest_and_the_rest_as_calls(child_env, tmp_path):
+    rec = str(tmp_path / 'rec')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    lines = [INIT, INITED, call('rtl8814au_monitor_sample', {'ifname': 'mon0', 'wait_ms': 10}, i=1),
+             call('rtl8814au_iface_list', {}, i=2)]
+    code, got, _ = relay_bytes(lines)
+    assert got == direct_bytes(lines)
+    with open(rec) as f:
+        methods = [json.loads(x)['method'] for x in f.read().splitlines() if x != 'RUN']
+    assert methods == ['hello', 'harvest', 'call']
+
+
 def test_a_dropped_session_mid_write_answers_outcome_unknown_and_never_resends(child_env, tmp_path):
     rec = str(tmp_path / 'rec')
     child_env.setenv('RELAY_TEST_RECORD', rec)

@@ -74,6 +74,19 @@ def _seam(command):
     return list(command)
 
 
+# The ops whose frames are decoded here: the radio host only harvests them (serve.py harvest).
+HARVESTED = ('monitor.sample',)
+
+
+def _finish(env):
+    """ENV with a harvested result decoded here into the result the op answers in direct mode."""
+    result = env.get('result') if isinstance(env, dict) else None
+    if isinstance(result, dict) and result.get('$harvest') == 'sample':
+        from ._capture import session
+        env['result'] = session.finish_sample(result).to_json()
+    return env
+
+
 class Gone(Exception):
     """The session ended (or gave no answer in time) with a request in flight."""
 
@@ -245,6 +258,8 @@ class RemoteCaller(object):
         tries = 2 if method is not None and method.get('x-safety') == 'read' else 1
         for n in range(tries):
             try:
+                if op in HARVESTED:
+                    return _finish(self._request('harvest', params, wait))
                 return self._request('call', params, wait)
             except Skew as e:
                 return self._envelope(op, 'drift', str(e), hint='the relay serves one catalog: the same SDK on '

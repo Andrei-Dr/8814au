@@ -26,7 +26,7 @@ from operator import length_hint
 
 from . import _impl, _py, bpf
 from .backend import PacketBackend
-from .frame import CaptureFile, CaptureReport, SampleResult, no_signal_count, no_signal_of
+from .frame import CaptureFile, CaptureReport, PyFrame, SampleResult, Tally, no_signal_count, no_signal_of
 from .ring import Ring, ViewHeld
 from .. import pcap
 from ..errors import CaptureError
@@ -76,7 +76,65 @@ def sample(ifname, max_frames=16, timeout_ms=2000, payload=False):
     return _sample(PacketBackend(ifname), max_frames, timeout_ms, bool(payload), time.monotonic_ns)
 
 
+class harvesting(object):
+    """Inside `with harvesting():` a sample is not decoded: _sample() answers a Harvest, the frames as the ring
+    delivered them and the ring's numbers, which finish_sample() turns into the SampleResult on another host.
+    The radio host's half of a sample the MCP relay decodes on its own host (serve.py)."""
+
+    def __enter__(self):
+        _HARVEST.on = True
+        return self
+
+    def __exit__(self, kind, error, trace):
+        _HARVEST.on = False
+
+
+_HARVEST = threading.local()
+
+
+class Harvest(object):
+    """A sample's frames, undecoded, and what the report needs: to_json() is its wire form."""
+    __slots__ = ('frames', 'tally', 'ended', 'ran_ms', 'store', 'engine', 'payload')
+
+    def __init__(self, frames, tally, ended, ran_ms, store, engine, payload):
+        self.frames, self.tally, self.ended, self.ran_ms = frames, tally, ended, ran_ms
+        self.store, self.engine, self.payload = store, engine, payload
+
+    def to_json(self):
+        return {'$harvest': 'sample', 'frames': [[f.ts_ns, f.len, f.cap_len, bytes(f.data).hex()] for f in self.frames],
+                'tally': self.tally.to_json(), 'ended': self.ended, 'ran_ms': self.ran_ms, 'store': self.store,
+                'engine': self.engine, 'payload': self.payload}
+
+
+def finish_sample(doc):
+    """The SampleResult of a Harvest's wire form DOC: its frames decoded here, the report counted here from the
+    radio host's numbers, exactly as _sample() builds it from the ring."""
+    frames = []
+    for ts_ns, wire, cap, data in doc['frames']:
+        f = PyFrame.__new__(PyFrame)
+        f.ts_ns, f.len, f.cap_len, f.data = ts_ns, wire, cap, bytes.fromhex(data)
+        frames.append(f)
+    return sample_result(frames, Tally.from_json(doc['tally']), doc['ended'], doc['ran_ms'], doc['store'],
+                         doc['engine'], doc['payload'])
+
+
+def sample_result(frames, tally, ended, ran_ms, store, engine, payload):
+    """The SampleResult of harvested FRAMES: the decoding half of a sample."""
+    return SampleResult(frames, CaptureReport.of(tally, ended, ran_ms,
+                                                 sum(1 for frame in frames if frame.cap_len < frame.len),
+                                                 sum(1 for frame in frames if frame.rtap is None),
+                                                 None, store, engine, no_signal_count(frames)), payload)
+
+
 def _sample(backend, max_frames, timeout_ms, payload, clock):
+    got = _harvest_sample(backend, max_frames, timeout_ms, payload, clock)
+    if getattr(_HARVEST, 'on', False):
+        return Harvest(*got, payload=payload)
+    return sample_result(*got, payload=payload)
+
+
+def _harvest_sample(backend, max_frames, timeout_ms, payload, clock):
+    """The frames of a sample as the ring delivered them, undecoded, and what its report needs."""
     store = 'full' if payload else 'radiotap'
     engine = _impl.engine_info()                # what serves this capture, as it is when the capture opens
     make, cls = _impl.frame_maker()
@@ -98,10 +156,7 @@ def _sample(backend, max_frames, timeout_ms, payload, clock):
         if isinstance(error, OSError) and not isinstance(error, CaptureError):
             raise _kernel(error) from None
         raise
-    return SampleResult(frames, CaptureReport.of(ring, ended, ran_ms,
-                                                 sum(1 for frame in frames if frame.cap_len < frame.len),
-                                                 sum(1 for frame in frames if frame.rtap is None),
-                                                 None, store, engine, no_signal_count(frames)), payload)
+    return frames, Tally.of(ring), ended, ran_ms, store, engine
 
 
 def capture(ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_frames=None, max_bytes=None,
