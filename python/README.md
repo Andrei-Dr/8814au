@@ -73,8 +73,11 @@ radio host sends each frame over once, as it came off the ring, and the relay's 
   same error.
 - If the ssh session drops while an op runs, that op answers an `unavailable` error. For a write the outcome is
   unknown and the relay does not send it again: read the state before you retry. A read is retried once on a new
-  session, unless it names a file (a resent capture would meet the file the first one made). A capture cut off
-  this way keeps the records written until then. The next op opens a new session.
+  session, unless it names a file (a resent capture would meet the file the first one made) or less than its
+  own `timeout_ms` is left. An op with no answer within its `timeout_ms` plus 5 seconds answers `unavailable`
+  and is never sent again, read or write: it may still be running on the radio host. That bound covers the
+  whole call, a new session's start and the retry included. A capture cut off this way keeps the records
+  written until then. The next op opens a new session.
 
 To build your own tool on the SDK, see the
 [adapter guide](https://github.com/Andrei-Dr/8814au/blob/main/docs/sdk/adapters.md) and the

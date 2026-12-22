@@ -14,11 +14,13 @@ this one is refused, naming both (at the start the relay exits 1 with the reason
 session, the op answers a drift envelope). A radio host that cannot be reached answers each op an unavailable
 envelope; the tools, resources and prompts are still this host's.
 
-A session that ends while an op is in flight (an ssh drop, the endpoint exiting, no answer within the op's
-timeout_ms / 1000 + 5 s) is discarded and the op answers an unavailable envelope saying its outcome is unknown: a
-write is never resent, because running an op that may already have run is the caller's call. A read (safety class
-read, side-effect free) is retried once on a fresh session, unless it names a file (a path or a pcap argument): a
-resent capture would meet the file the first one made. The next op opens a new session.
+A session that ends while an op is in flight (an ssh drop, the endpoint exiting) or gives no answer within the
+op's timeout_ms / 1000 + 5 s is discarded and the op answers an unavailable envelope saying its outcome is
+unknown: a write is never resent, because running an op that may already have run is the caller's call. A read
+(safety class read, side-effect free) is retried once on a fresh session after a drop, unless it names a file (a
+path or a pcap argument: a resent capture would meet the file the first one made) or less than its own timeout_ms
+is left; never after no answer in time, when it may still be running there. That one bound, timeout_ms / 1000 +
+5 s, covers the whole call: a new session's hello, the answer and the retry. The next op opens a new session.
 
 The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test seam
 that lets the endpoint be a local process with no network.
@@ -45,6 +47,8 @@ UNREACHABLE = 'the radio host is unreachable: no session to its endpoint could b
 GONE = ('the radio host connection ended while %s was in flight: the outcome is unknown (it may or may not have '
         'run) and it was not resent')
 GONE_READ = 'the radio host connection ended while %s was in flight, and again on the one retry of this read'
+LATE = ('the radio host gave no answer to %s within its timeout_ms + 5 s: the session was closed; the outcome is '
+        'unknown (it may or may not have run) and it was not resent')
 SKEW = ('the radio host runs another SDK or catalog: there sdk %s, catalog %s; here sdk %s, catalog %s. Install the '
         'same rtl8814au on both hosts')
 
@@ -135,6 +139,11 @@ class Gone(Exception):
     """The session ended (or gave no answer in time) with a request in flight."""
 
 
+class Late(Gone):
+    """No answer in time: the session is discarded as a dropped one is, but the request may still be running
+    there, so it is never resent."""
+
+
 class Refused(Exception):
     """The endpoint answered a JSON-RPC error: the wire, not the op, failed."""
 
@@ -206,7 +215,7 @@ class Session(object):
                     return None
             left = deadline - time.monotonic()
             if left <= 0:
-                raise Gone('no answer in time')
+                raise Late('no answer in time')
             ready, _, _ = select.select([fd], [], [], left)
             if not ready:
                 continue
@@ -271,15 +280,17 @@ class RemoteCaller(object):
         self.command = list(command)
         self.session = None
 
-    def open(self):
-        """A session checked by its hello: the current one, or a new one. OSError when none can be started or
-        it ends before its hello is answered; Skew when the radio host's SDK or catalog is another."""
+    def open(self, deadline=None):
+        """A session checked by its hello: the current one, or a new one whose hello is answered within
+        HELLO_SECONDS and before DEADLINE (time.monotonic()). OSError when none can be started or it ends
+        before its hello is answered; Skew when the radio host's SDK or catalog is another."""
         if self.session is not None:
             return self.session
         from . import __version__
+        wait = HELLO_SECONDS if deadline is None else min(HELLO_SECONDS, deadline - time.monotonic())
         s = Session(self.command)
         try:
-            hello = s.request('hello', {}, HELLO_SECONDS)
+            hello = s.request('hello', {}, wait)
         except (Gone, Refused) as e:
             s.close(0)
             raise OSError('no hello from the endpoint: %s' % e)
@@ -337,15 +348,32 @@ class RemoteCaller(object):
         params = {'op': op, 'args': {} if args is None else args,
                   'opts': {'dry_run': dry_run, 'strict': strict, 'timeout_ms': timeout_ms,
                            'allow': list(allow) if isinstance(allow, (list, tuple)) else allow}}
-        wait = close_grace(timeout_ms if isinstance(timeout_ms, int) and not isinstance(timeout_ms, bool)
-                           and timeout_ms > 0 else DEFAULT_TIMEOUT_MS)
+        own_ms = (timeout_ms if isinstance(timeout_ms, int) and not isinstance(timeout_ms, bool) and timeout_ms > 0
+                  else DEFAULT_TIMEOUT_MS)
+        # one deadline for the whole call: a new session's hello, the answer and the one retry all fit in it
+        deadline = time.monotonic() + close_grace(own_ms)
         method = self.m.methods.get(op) if isinstance(op, str) else None
         tries = 2 if _resendable(method) else 1
         for n in range(tries):
             try:
+                if n:
+                    # the retry: a fresh session, and the op sent again only if its own timeout still fits
+                    try:
+                        self.open(deadline)
+                    except (OSError, Skew):
+                        raise Gone('no fresh session for the retry')
+                    if deadline - time.monotonic() < own_ms / 1000.0:
+                        raise Gone('too little of the call\'s time left for the retry')
+                else:
+                    self.open(deadline)
                 if op in HARVESTED:
-                    return self._harvest(op, params, wait)
-                return self._request('call', params, wait)
+                    return self._harvest(op, params, deadline - time.monotonic())
+                return self._request('call', params, deadline - time.monotonic())
+            except Late:
+                # no answer in time is not a drop: the op may still be running there, so it is never resent
+                return self._envelope(op, 'unavailable', LATE % op, retryable=tries > 1,
+                                      hint='read the state the op changes before you run it again; the next '
+                                           'call opens a new session')
             except Skew as e:
                 return self._envelope(op, 'drift', str(e), hint='the relay serves one catalog: the same SDK on '
                                                                  'both hosts')

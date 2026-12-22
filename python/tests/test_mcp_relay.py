@@ -62,6 +62,8 @@ from rtl8814au.manifest import load
 rec = os.environ.get('RELAY_TEST_RECORD')
 die_on = os.environ.get('RELAY_TEST_DIE_ON', '').split(',')
 once = os.environ.get('RELAY_TEST_DIE_ONCE')
+slow_on = os.environ.get('RELAY_TEST_SLOW_ON', '').split(',')     # these ops answer late
+slow_hello = os.environ.get('RELAY_TEST_SLOW_HELLO')              # a hello is late once this file exists
 api = os.environ.get('RELAY_TEST_API_ID')
 no_open = os.environ.get('RELAY_TEST_NO_OPEN')
 if no_open:
@@ -82,6 +84,10 @@ class E(serve.Endpoint):
         if rec:
             with open(rec, 'a') as f:
                 f.write(line.decode())
+        if msg.get('method') in ('call', 'harvest') and msg['params'].get('op') in slow_on:
+            time.sleep(float(os.environ.get('RELAY_TEST_SLOW_SECONDS', '3')))
+        if msg.get('method') == 'hello' and slow_hello and os.path.exists(slow_hello):
+            time.sleep(3)
         if msg.get('method') in ('call', 'harvest') and msg['params'].get('op') in die_on:
             if not once or not os.path.exists(once):
                 if once:
@@ -334,6 +340,47 @@ def test_a_read_dropped_twice_answers_unavailable_after_one_retry(child_env, tmp
     env = json.loads(answers(got)[1]['result']['content'][0]['text'])
     assert env['ok'] is False and env['error']['code'] == 'unavailable'
     assert records(rec) == ['RUN', 'hello', 'iface.list', 'RUN', 'hello', 'iface.list']  # one retry, no more
+
+
+def test_a_read_that_answers_late_is_not_resent_and_the_call_ends_within_its_grace(child_env, tmp_path):
+    # no answer in time is not a drop: the op may still be running there, so it is never sent a second time
+    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.5)
+    rec = str(tmp_path / 'rec')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    child_env.setenv('RELAY_TEST_SLOW_ON', 'iface.list')
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        caller.open()
+        t0 = time.monotonic()
+        env = caller.call('iface.list', {}, timeout_ms=100)
+        took = time.monotonic() - t0
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert 'outcome is unknown' in env['error']['message']
+    assert records(rec) == ['RUN', 'hello', 'iface.list']          # sent once
+    assert took < mcp_relay.close_grace(100) + 0.5
+
+
+def test_a_retry_after_a_drop_is_bounded_by_the_calls_own_grace_hello_included(child_env, tmp_path):
+    # the read drops once; the fresh session's hello is slow: the call still ends within one grace
+    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.5)
+    rec = str(tmp_path / 'rec')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    child_env.setenv('RELAY_TEST_DIE_ON', 'iface.list')
+    child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
+    child_env.setenv('RELAY_TEST_SLOW_HELLO', str(tmp_path / 'once'))
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        caller.open()
+        t0 = time.monotonic()
+        env = caller.call('iface.list', {}, timeout_ms=100)
+        took = time.monotonic() - t0
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert records(rec).count('iface.list') == 1
+    assert took < mcp_relay.close_grace(100) + 0.5
 
 
 def test_a_radio_host_with_another_catalog_is_refused_naming_both(child_env):
