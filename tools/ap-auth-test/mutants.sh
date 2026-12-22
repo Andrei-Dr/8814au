@@ -20,13 +20,14 @@ trap 'exit 130' HUP INT TERM
 fail=0 total=0
 
 scratch() {
-	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" || exit 2
-	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$tmp/core"/ || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" "$tmp/inc" || exit 2
+	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$tmp/core"/ || exit 2
+	cp "$inc"/sta_info.h "$tmp/inc"/ || exit 2
 	cp "$osdep"/ioctl_cfg80211.c "$tmp/os_dep"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
-	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
+	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" STAH=inc/sta_info.h WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
 	"$tmp/ap_auth_test" >"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
@@ -46,7 +47,7 @@ mutant() {
 	rel=$file
 	case $file in */*) ;; *) rel=core/$file ;; esac
 	orig=$rel
-	case $file in os_dep/*) orig=$osdep/${file#os_dep/} ;; esac
+	case $file in os_dep/*) orig=$osdep/${file#os_dep/} ;; inc/*) orig=$inc/${file#inc/} ;; esac
 	perl -0pi -e "$subst" "$tmp/$rel"
 	if cmp -s "$orig" "$tmp/$rel"; then
 		echo "STALE    $name: the pattern does not match $rel"
@@ -182,6 +183,27 @@ mutant "an authentication frame closes the port of an associated station" $M \
 	's/(\t\tif \(pstat->auth_seq == 0\)\n\t\t\tpstat->expire_to = pstapriv->auth_to;\n)(.*?)\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n\t\}\n/$1\t}\n\tif (rtw_ap_bss_keyed(padapter))\n\t\tpstat->ieee8021x_blocked = _TRUE;\n/s'
 mutant "the port is closed at the authentication without key management too" $M \
 	's/\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/\t\tif (MLME_IS_AP(padapter))\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/'
+
+# data frames by the sender's association (sta2ap_data_frame(), sta2sta_data_frame(), rtw_ap_sta_associated())
+R=rtw_recv.c
+mutant "to the DS: only a sender without an entry is answered, an entry that never associated sends data" $R \
+	's/if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{/if (*psta == NULL) {/'
+mutant "to the DS: an entry that is not associated is dropped without the class 3 answer" $R \
+	's/(if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{\n\t\t\tif \()!IS_RADAR_DETECTED/$1*psta == NULL \&\& !IS_RADAR_DETECTED/'
+mutant "to the DS: the association asked behind the power-save processing" $R \
+	's/if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{/if (*psta == NULL || (process_pwrbit_data(adapter, precv_frame, *psta), !rtw_ap_sta_associated(*psta))) {/'
+mutant "without DS bits: an entry that is not associated sends data to the AP" $R \
+	's/\tif \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE && !rtw_ap_sta_associated\(\*psta\)\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
+mutant "without DS bits: an AP's association asked in every state" $R \
+	's/if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE && !rtw_ap_sta_associated\(\*psta\)\) \{/if (!rtw_ap_sta_associated(*psta)) {/'
+mutant "without DS bits: the association asked behind the count of a null frame" $R \
+	's/(\tif \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE && !rtw_ap_sta_associated\(\*psta\)\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n\n)(.*?\t\tret = RTW_RX_HANDLED;\n\t\}\n\n)(exit:)/$2$1$3/s'
+mutant "associated: one of the two marks is enough" inc/sta_info.h \
+	's/(#define rtw_ap_sta_associated\(psta\) .*?) == \(WIFI_FW_ASSOC_SUCCESS \| _FW_LINKED\)\)/$1 != 0)/'
+mutant "associated: the accepted request alone, an ended association included" inc/sta_info.h \
+	's/(#define rtw_ap_sta_associated\(psta\) )\(.*/$1(((psta)->state \& WIFI_FW_ASSOC_SUCCESS) != 0)/'
+mutant "associated: the second mark alone, the group address included" inc/sta_info.h \
+	's/(#define rtw_ap_sta_associated\(psta\) )\(.*/$1(((psta)->state \& _FW_LINKED) != 0)/'
 
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"

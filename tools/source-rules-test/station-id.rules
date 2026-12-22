@@ -129,3 +129,26 @@ in core/rtw_recv.c sta2sta_data_frame
 guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE && !rtw_ap_sta_associated\(\*psta\)\) \{ => ret = _FAIL; => goto exit; before count_rx_stats\(
 in core/rtw_recv.c validate_recv_ctrl_frame
 guard if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\) => return _FAIL; ahead (psta->sta_stats|GetAid\(|rtw_process_bar_frame\(|rtw_beamforming_get_ndpa_frame\()
+
+rule both marks of an AP's association stand before the association response goes out, and nothing an AP runs on a station's entry assigns the linked state plainly: the station-add event leaves in AP state ahead of the tail that does, and a join updates its entry only on a station side
+in core/rtw_mlme_ext.c OnAssocReq
+order pstat->state \|= WIFI_FW_ASSOC_SUCCESS; => sta_info_update\(padapter, pstat\); => issue_asocrsp\(padapter, status, pstat, WIFI_ASSOCRSP\);
+in core/rtw_ap.c sta_info_update
+call update_sta_info_apmode\(padapter, psta\);
+in core/rtw_ap.c update_sta_info_apmode
+call psta->state \|= _FW_LINKED;
+in core/rtw_mlme.c rtw_stassoc_event_callback
+call goto exit; inside if \(MLME_IS_AP\(adapter\) \|\| MLME_IS_MESH\(adapter\)\) \{
+in core/rtw_mlme.c rtw_joinbss_event_prehandle
+call ptarget_sta = rtw_joinbss_update_stainfo\(adapter, pnetwork\); inside if \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) == _TRUE\) \{
+in core/rtw_mlme.c
+count 1 ^mlmeext_sta_add_event_callback\(
+count 1 = rtw_joinbss_update_stainfo\(
+count 1 ^update_sta_info\(
+in core/rtw_mlme_ext.c
+count 1 ^update_sta_info\(
+count 1 ->state = _FW_LINKED;
+in core/rtw_ap.c update_bmc_sta
+need ^psta->state = _FW_LINKED;$
+in core/rtw_ap.c
+count 1 ->state = _FW_LINKED;

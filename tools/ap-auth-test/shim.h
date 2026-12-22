@@ -265,7 +265,7 @@ struct security_priv {
 typedef struct { u8 MacAddress[ETH_ALEN]; struct { u32 SsidLength; u8 Ssid[32]; } Ssid; } WLAN_BSSID_EX;
 struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; };
 struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; };
-struct mlme_priv { u32 fw_state; };
+struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };
 struct wireless_dev { struct wiphy *wiphy; };
@@ -278,6 +278,7 @@ typedef struct _ADAPTER {
 	struct mlme_priv mlmepriv;
 	struct xmit_priv xmitpriv;
 	struct recv_priv recvpriv;
+	u8 mac_addr[ETH_ALEN];
 	struct { u32 report_mgmt; } wdev_data;
 	struct wireless_dev *rtw_wdev;
 	struct net_device *pnetdev;
@@ -286,6 +287,8 @@ typedef struct _ADAPTER {
 struct rx_pkt_attrib {
 	u8 hdrlen, encrypt, key_index, iv_len, icv_len;
 	u16 pkt_len;
+	/* the addresses of a data frame, as validate_recv_data_frame() takes them out by the DS bits */
+	u8 ra[ETH_ALEN], ta[ETH_ALEN], dst[ETH_ALEN], src[ETH_ALEN], bssid[ETH_ALEN];
 };
 struct recv_frame_hdr {
 	_list list;
@@ -293,6 +296,7 @@ struct recv_frame_hdr {
 	uint len;
 	struct rx_pkt_attrib attrib;
 	struct sta_info *psta;
+	u32 sta_session;
 };
 union recv_frame {
 	union {
@@ -480,5 +484,34 @@ u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t
 void _rtw_set_pmksa(struct net_device *ndev, u8 *bssid, u8 *pmkid);
 void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter);
 void rtw_cfg80211_sae_fail_when_done(_adapter *padapter, u16 status);
+
+/*
+ * sta2ap_data_frame() and sta2sta_data_frame(): the two ways a data frame
+ * finds its sender's entry on an AP. The states and values they read, as the
+ * driver has them (checked by the Makefile); the adapter's own address and
+ * the address of its BSS; and what they call with the entry they found, as
+ * recorders (main.c).
+ */
+#define WIFI_ADHOC_STATE 0x00000020
+#define WIFI_ADHOC_MASTER_STATE 0x00000040
+#define WIFI_MP_STATE 0x00010000
+#define RTW_RX_HANDLED 2
+#define WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA 7
+#define WIFI_QOS_DATA_TYPE 0x88
+#define BIT(n) (1u << (n))
+#define GetAddr3Ptr(f) ((u8 *)(f) + 16)
+#define get_bssid(m) ((m)->bssid)
+#define adapter_mac_addr(a) ((a)->mac_addr)
+#define adapter_to_rfctl(a) (a)
+#define IS_RADAR_DETECTED(r) ((void)(r), 0)
+static inline sint check_fwstate(struct mlme_priv *pmlmepriv, sint state)
+{
+	return (pmlmepriv->fw_state & state) ? _TRUE : _FALSE;
+}
+void process_pwrbit_data(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *psta);
+void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *psta);
+void count_rx_stats(_adapter *padapter, union recv_frame *prframe, struct sta_info *sta);
+sint sta2sta_data_frame(_adapter *adapter, union recv_frame *precv_frame, struct sta_info **psta);
+sint sta2ap_data_frame(_adapter *adapter, union recv_frame *precv_frame, struct sta_info **psta);
 
 #endif /* __AP_AUTH_SHIM_H__ */

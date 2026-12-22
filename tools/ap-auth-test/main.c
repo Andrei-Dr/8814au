@@ -97,6 +97,29 @@ static struct wireless_dev wdev_world = { &wiphy_world };
 static struct sta_info pool[POOL];
 static struct sta_priv *sp = &ad.stapriv;
 
+/*
+ * What sta2ap_data_frame() and sta2sta_data_frame() do with the entry they
+ * found. The power-save processing as far as the map of sleeping stations
+ * goes: stop_sta_xmit() sets the bit of the entry's association id there,
+ * wakeup_sta_to_xmit() clears it. Bit 0 is the group's.
+ */
+static struct {
+	int pwrbit, wmmps, counted;
+	const struct sta_info *sta;
+} rxd;
+
+void process_pwrbit_data(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *psta)
+{
+	rxd.pwrbit++;
+	rxd.sta = psta;
+	if (precv_frame->u.hdr.rx_data[1] & 0x10)
+		sp->sta_dz_bitmap[psta->cmn.aid >> 3] |= 1 << (psta->cmn.aid & 7);
+	else
+		sp->sta_dz_bitmap[psta->cmn.aid >> 3] &= ~(1 << (psta->cmn.aid & 7));
+}
+void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *psta) { rxd.wmmps++; }
+void count_rx_stats(_adapter *padapter, union recv_frame *prframe, struct sta_info *sta) { rxd.counted++; }
+
 static const u8 AP[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0xa1 };
 static const u8 STA_A[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x11 };
 static const u8 STA_B[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x12 };
@@ -112,7 +135,8 @@ static const u8 BCAST[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 /* what OnAssocReq() sent and called; what the element parsers of rtw_ap.c answer */
 static struct {
 	int rsp, rsp_type, deauth, parsed, added, updated;
-	unsigned short rsp_status;
+	unsigned short rsp_status, deauth_reason;
+	u8 deauth_da[ETH_ALEN];
 	u16 sec_status;
 	int sec_sets_mfp;
 } asoc;
@@ -123,10 +147,21 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 	asoc.rsp_status = status;
 	asoc.rsp_type = pkt_type;
 }
-int issue_deauth(_adapter *padapter, unsigned char *da, unsigned short reason) { asoc.deauth++; return _SUCCESS; }
+int issue_deauth(_adapter *padapter, unsigned char *da, unsigned short reason)
+{
+	asoc.deauth++;
+	asoc.deauth_reason = reason;
+	memcpy(asoc.deauth_da, da, ETH_ALEN);
+	return _SUCCESS;
+}
 void report_add_sta_event(_adapter *padapter, unsigned char *MacAddr) { asoc.added++; }
 void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta) { }
-void sta_info_update(_adapter *padapter, struct sta_info *psta) { asoc.updated++; }
+/* update_sta_info_apmode(), as far as the entry's state goes: the second mark of an association */
+void sta_info_update(_adapter *padapter, struct sta_info *psta)
+{
+	asoc.updated++;
+	psta->state |= _FW_LINKED;
+}
 u16 rtw_ap_linking_test_force_asoc_fail(void) { return 0; }
 /* the module's allocations that are not freed yet */
 static long live;
@@ -294,6 +329,9 @@ static void world(void)
 	ad.securitypriv.dot11PrivacyAlgrthm = _AES_;
 	ad.mlmeextpriv.mlmext_info.state = WIFI_FW_AP_STATE;
 	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_AP_STATE;
+	memcpy(ad.mac_addr, AP, ETH_ALEN);
+	memcpy(ad.mlmepriv.bssid, AP, ETH_ALEN);
+	memset(&rxd, 0, sizeof(rxd));
 	shim_lock_errors = 0;
 	CHECK(rtw_alloc_stainfo(sp, BCAST) != NULL, "broadcast entry");
 }
@@ -1461,9 +1499,199 @@ static void test_port_at_authentication(void)
 	CHECK(rtw_ap_bss_keyed(&ad) == 0, "a station side counted as an AP's BSS");
 }
 
+/*
+ * A data frame to this adapter, through the function its DS bits lead to in
+ * validate_recv_data_frame(): to the DS, sta2ap_data_frame(); without DS
+ * bits, sta2sta_data_frame(). The addresses as that function takes them out
+ * of the header. fc0: the frame's first byte (0x08 data, 0x48 null, 0x88 QoS
+ * data); a3: the third address (to the DS the destination, without DS bits
+ * the BSSID); pm: the power management bit.
+ */
+struct rxd_res {
+	sint ret;
+	struct sta_info *sta;
+};
+
+static struct rxd_res rx_data(const u8 *ta, const u8 *a3, u8 fc0, int to_ds, int pm)
+{
+	u8 f[26] = { 0 };
+	union recv_frame rf;
+	struct rx_pkt_attrib *a = &rf.u.hdr.attrib;
+	struct rxd_res r = { _FAIL, NULL };
+
+	f[0] = fc0;
+	f[1] = (to_ds ? 0x01 : 0) | (pm ? 0x10 : 0);
+	memcpy(f + 4, AP, ETH_ALEN);
+	memcpy(f + 10, ta, ETH_ALEN);
+	memcpy(f + 16, a3, ETH_ALEN);
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = f;
+	rf.u.hdr.len = sizeof(f);
+	memcpy(a->ra, f + 4, ETH_ALEN);
+	memcpy(a->ta, f + 10, ETH_ALEN);
+	memcpy(a->src, f + 10, ETH_ALEN);
+	if (to_ds) {
+		memcpy(a->dst, f + 16, ETH_ALEN);
+		memcpy(a->bssid, f + 4, ETH_ALEN);
+		r.ret = sta2ap_data_frame(&ad, &rf, &r.sta);
+	} else {
+		memcpy(a->dst, f + 4, ETH_ALEN);
+		memcpy(a->bssid, f + 16, ETH_ALEN);
+		r.ret = sta2sta_data_frame(&ad, &rf, &r.sta);
+	}
+	return r;
+}
+
+#define GROUP_SLEEPS (sp->sta_dz_bitmap[0] & 1)
+
+/* the next frames are counted from zero, with nobody asleep */
+static void rxd_reset(void)
+{
+	memset(&rxd, 0, sizeof(rxd));
+	memset(sp->sta_dz_bitmap, 0, sizeof(sp->sta_dz_bitmap));
+	asoc.deauth = 0;
+}
+
+/*
+ * An AP takes data frames only from an entry that is associated. One
+ * open-system Authentication frame makes an entry on an AP with WPA2; it
+ * has no association id, so its power-save state is the group's bit in the
+ * map of sleeping stations, and its frames were taken as a station's.
+ */
+static void test_data_needs_an_association(void)
+{
+	struct sta_info *c, *g;
+	struct rxd_res r;
+
+	world();
+	rx_auth(STA_C, 0, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && ON_AUTH(c) && !ON_ASOC(c) && c->cmn.aid == 0 && (c->state & WIFI_FW_AUTH_SUCCESS),
+	      "authenticated station: no entry on the authentication list");
+	if (!c)
+		return;
+
+	/* a null frame with the power management bit: a class 3 frame, answered, and no power-save state */
+	r = rx_data(STA_C, AP, 0x48, 1, 1);
+	CHECK(rxd.pwrbit == 0 && !GROUP_SLEEPS,
+	      "authenticated, not associated: a null frame reached the power-save processing (%d), group bit %d", rxd.pwrbit, GROUP_SLEEPS);
+	CHECK(r.ret == RTW_RX_HANDLED && rxd.counted == 0, "authenticated, not associated: a null frame counted as a station's (%d)", r.ret);
+	CHECK(asoc.deauth == 1 && asoc.deauth_reason == WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA && !memcmp(asoc.deauth_da, STA_C, ETH_ALEN),
+	      "authenticated, not associated: a null frame not answered as a class 3 frame (%d, reason %u)", asoc.deauth, asoc.deauth_reason);
+
+	/* data to the DS, plain and QoS: not taken */
+	r = rx_data(STA_C, STA_A, 0x08, 1, 0);
+	CHECK(r.ret == RTW_RX_HANDLED && asoc.deauth == 2 && rxd.pwrbit == 0, "authenticated, not associated: a data frame taken (%d)", r.ret);
+	r = rx_data(STA_C, BCAST, 0x88, 1, 0);
+	CHECK(r.ret == RTW_RX_HANDLED && asoc.deauth == 3 && rxd.wmmps == 0, "authenticated, not associated: a QoS data frame taken (%d)", r.ret);
+
+	/* without DS bits, to the AP's address and with it as the BSSID: dropped, and no answer (no class 3 frame) */
+	r = rx_data(STA_C, AP, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL && asoc.deauth == 3, "authenticated, not associated: a data frame without DS bits taken (%d)", r.ret);
+	r = rx_data(STA_C, AP, 0x48, 0, 1);
+	CHECK(r.ret == _FAIL && rxd.counted == 0 && asoc.deauth == 3, "authenticated, not associated: a null frame without DS bits counted (%d)", r.ret);
+
+	/* the answer ends nothing here: the entry is still the station's, and its association request is taken */
+	CHECK(rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c), "authenticated, not associated: the entry went with the class 3 frame");
+	rx_assoc(STA_C, 0);
+	CHECK(asoc.rsp == 1 && asoc.rsp_status == _STATS_SUCCESSFUL_ && ON_ASOC(c) && !ON_AUTH(c) && c->cmn.aid == 1
+	      && (c->state & (WIFI_FW_ASSOC_SUCCESS | _FW_LINKED)) == (WIFI_FW_ASSOC_SUCCESS | _FW_LINKED),
+	      "association: not taken (status %u, state %#x)", asoc.rsp_status, c->state);
+
+	/* associated: the power-save state is its own (the bit of its association id), its frames are taken */
+	rxd_reset();
+	r = rx_data(STA_C, AP, 0x48, 1, 1);
+	CHECK(r.ret == RTW_RX_HANDLED && r.sta == c && rxd.pwrbit == 1 && rxd.sta == c && rxd.counted == 1
+	      && (sp->sta_dz_bitmap[0] & 2) && !GROUP_SLEEPS && asoc.deauth == 0,
+	      "associated: a null frame with the power management bit not processed (%d, %d)", r.ret, rxd.pwrbit);
+	r = rx_data(STA_C, AP, 0x48, 1, 0);
+	CHECK(rxd.pwrbit == 2 && !(sp->sta_dz_bitmap[0] & 2), "associated: a null frame without the bit did not wake the station");
+	r = rx_data(STA_C, STA_A, 0x08, 1, 0);
+	CHECK(r.ret == _SUCCESS && r.sta == c && rxd.pwrbit == 3 && asoc.deauth == 0, "associated: a data frame refused (%d)", r.ret);
+	r = rx_data(STA_C, STA_A, 0x88, 1, 0);
+	CHECK(r.ret == _SUCCESS && r.sta == c && rxd.wmmps == 1, "associated: a QoS data frame refused (%d)", r.ret);
+	r = rx_data(STA_C, AP, 0x08, 0, 0);
+	CHECK(r.ret == _SUCCESS && r.sta == c && asoc.deauth == 0, "associated: a data frame without DS bits refused (%d)", r.ret);
+
+	/*
+	 * Nothing a station's later frames do to its entry takes a mark back:
+	 * an Authentication frame in its name (the entry is kept as it is) and
+	 * a second association request (accepted again) leave it associated,
+	 * and its data is taken.
+	 */
+	rx_auth(STA_C, 0, 1);
+	CHECK(rtw_ap_sta_associated(c) && ON_ASOC(c), "associated: an authentication frame took the association back (state %#x)", c->state);
+	r = rx_data(STA_C, STA_A, 0x08, 1, 0);
+	CHECK(r.ret == _SUCCESS && r.sta == c && asoc.deauth == 0, "associated, after an authentication frame: a data frame refused (%d)", r.ret);
+	rx_assoc(STA_C, 0);
+	CHECK(rtw_ap_sta_associated(c) && ON_ASOC(c), "associated: a second association request took the association back (state %#x)", c->state);
+	r = rx_data(STA_C, STA_A, 0x08, 1, 0);
+	CHECK(r.ret == _SUCCESS && r.sta == c && asoc.deauth == 0, "associated, after a second association request: a data frame refused (%d)", r.ret);
+
+	/* the association ends: ap_free_sta() takes _FW_LINKED back, and the entry waits to be freed */
+	c->state &= ~_FW_LINKED;
+	rxd_reset();
+	r = rx_data(STA_C, AP, 0x48, 1, 1);
+	CHECK(r.ret == RTW_RX_HANDLED && rxd.pwrbit == 0 && asoc.deauth == 1, "association ended: a null frame processed (%d)", rxd.pwrbit);
+	r = rx_data(STA_C, AP, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL && asoc.deauth == 1, "association ended: a data frame without DS bits taken (%d)", r.ret);
+
+	/* a sender without an entry: answered to the DS, dropped without, as it was */
+	rxd_reset();
+	r = rx_data(STA_D, AP, 0x08, 1, 0);
+	CHECK(r.ret == RTW_RX_HANDLED && asoc.deauth == 1 && !memcmp(asoc.deauth_da, STA_D, ETH_ALEN), "no entry: a data frame not answered (%d)", r.ret);
+	r = rx_data(STA_D, AP, 0x08, 0, 0);
+	CHECK(r.ret == _FAIL && asoc.deauth == 1, "no entry: a data frame without DS bits not dropped (%d)", r.ret);
+
+	/*
+	 * The entry of the group address has one of the two marks (update_bmc_sta()
+	 * sets _FW_LINKED) and no association: never a sender. (A group address
+	 * as transmitter is refused ahead of every lookup, validate_recv_frame();
+	 * here the entry itself is asked.)
+	 */
+	g = rtw_get_stainfo(sp, BCAST);
+	CHECK(g != NULL, "the entry of the group address");
+	if (g) {
+		g->state = _FW_LINKED;
+		rxd_reset();
+		r = rx_data(BCAST, AP, 0x48, 1, 1);
+		CHECK(r.ret == RTW_RX_HANDLED && rxd.pwrbit == 0 && !GROUP_SLEEPS, "the group address's entry: a null frame in its name processed (%d)", rxd.pwrbit);
+		r = rx_data(BCAST, AP, 0x08, 0, 0);
+		CHECK(r.ret == _FAIL, "the group address's entry: a data frame in its name taken (%d)", r.ret);
+	}
+	table_ok("data frames by association");
+
+	/*
+	 * A station side's link and an IBSS are not asked an AP's question: the
+	 * entry of the AP a station is linked to, and of an IBSS peer, has
+	 * _FW_LINKED alone (update_sta_info()).
+	 */
+	world();
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
+	memcpy(ad.mlmepriv.bssid, STA_A, ETH_ALEN);
+	c = rtw_alloc_stainfo(sp, STA_A);
+	CHECK(c != NULL, "station side: the AP's entry");
+	if (c) {
+		c->state = _FW_LINKED;
+		r = rx_data(STA_A, STA_A, 0x08, 0, 0);
+		CHECK(r.ret == _SUCCESS && r.sta == c, "station side: a frame of its AP without DS bits refused (%d)", r.ret);
+	}
+	world();
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_ADHOC_STATE;
+	memcpy(ad.mlmepriv.bssid, STA_B, ETH_ALEN);
+	c = rtw_alloc_stainfo(sp, STA_A);
+	CHECK(c != NULL, "IBSS: the peer's entry");
+	if (c) {
+		c->state = _FW_LINKED;
+		r = rx_data(STA_A, STA_B, 0x08, 0, 0);
+		CHECK(r.ret == _SUCCESS && r.sta == c, "IBSS: a peer's frame refused (%d)", r.ret);
+	}
+}
+
 int main(void)
 {
 	test_port_at_authentication();
+	test_data_needs_an_association();
 	test_pmf_forged_seq2();
 	test_pmf_seq1();
 	test_pmf_alg_and_sae();

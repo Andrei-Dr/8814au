@@ -2,7 +2,9 @@
 #
 # User-space test of what a received Authentication frame may do to an AP's
 # station table, and of whom an SA Query request is answered: the module's
-# own OnAuth(), OnAction_sa_query(), OnAssocReq(), the expiry of the
+# own OnAuth(), OnAction_sa_query(), OnAssocReq(), the two functions by which
+# a data frame finds its sender's entry (sta2ap_data_frame(),
+# sta2sta_data_frame()), the expiry of the
 # authentication list, the hold of an SAE frame (rtw_sae_preprocess()) and
 # the station table functions they call (allocation, lookup, free), cut out
 # of the source whole and run against frames, with the rest of the driver
@@ -16,6 +18,8 @@ CC ?= cc
 INC ?= ../../include
 CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
+# the header that says which entry of an AP is associated (the mutants hand in a scratch copy)
+STAH ?= $(INC)/sta_info.h
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 # -Wno-sign-compare: the driver code extract.h cuts out compares a uint length with int offsets, as the kernel build
@@ -36,7 +40,7 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_s
 
 # The constants of shim.h, as the driver's headers have them; then the
 # module's functions, cut out whole.
-extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(OSDEP)/ioctl_cfg80211.c shim.h
+extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(OSDEP)/ioctl_cfg80211.c $(STAH) shim.h
 	@for c in 'include/wifi.h:_STATS_NO_SUPP_ALG_[[:space:]]+= 13,' 'include/wifi.h:_STATS_OUT_OF_AUTH_SEQ_[[:space:]]+= 14,' \
 		'include/wifi.h:_STATS_CHALLENGE_FAIL_[[:space:]]+= 15,' 'include/wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' \
 		'include/wifi.h:#define WLAN_HDR_A3_LEN[[:space:]]+24$$' 'include/ieee80211.h:#define WLAN_STA_MFP BIT\(10\)$$' \
@@ -56,7 +60,11 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(OSDEP
 		'include/rtw_mlme.h:#define WIFI_AP_STATE[[:space:]]+0x00000010$$' 'include/rtw_mlme.h:#define WIFI_STATION_STATE[[:space:]]+0x00000008$$' \
 		'include/wifi.h:#define WLAN_STATUS_SUCCESS 0$$' 'include/wifi.h:#define WLAN_STATUS_UNSPECIFIED_FAILURE 1$$' \
 		'include/ieee80211.h:#define PMKID_LEN 16$$' 'include/wifi.h:#define WLAN_SSID_MAXLEN[[:space:]]+32$$' \
-		'include/rtw_cmd.h:RTW_CMDF_DIRECTLY = BIT0,$$'; do \
+		'include/rtw_cmd.h:RTW_CMDF_DIRECTLY = BIT0,$$' \
+		'include/rtw_mlme.h:#define WIFI_ADHOC_STATE[[:space:]]+0x00000020$$' 'include/rtw_mlme.h:#define WIFI_ADHOC_MASTER_STATE[[:space:]]+0x00000040$$' \
+		'include/rtw_mlme.h:#define WIFI_MP_STATE[[:space:]]+0x00010000$$' 'include/osdep_service.h:#define RTW_RX_HANDLED[[:space:]]+2$$' \
+		'include/wifi.h:#define WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA 7$$' \
+		'include/wifi.h:WIFI_QOS_DATA_TYPE[[:space:]]+= \(BIT\(7\) \| BIT\(3\)\),' 'include/rtw_mlme.h:#define _FW_LINKED[[:space:]]+WIFI_ASOC_STATE$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 	@# the shim's PS_DENY_MGNT_TX: the value the enum in rtw_pwrctrl.h gives it, by position
 	@[ "$$(awk 'BEGIN{p=0;n=0} /typedef enum _PS_DENY_REASON \{/{p=1;next} p&&/^\}/{p=0} p&&/^\tPS_DENY_/{if(index($$0,"PS_DENY_MGNT_TX,")==2){print n;exit} n++}' $(INC)/rtw_pwrctrl.h)" = 6 ] \
@@ -65,6 +73,8 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(OSDEP
 	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAction_sa_query\(/ || /^unsigned int OnAssocReq\(/ || \
 	     /^int rtw_sae_preprocess\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c > $@
 	awk '/^static void expire_auth_list\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
+	grep -E '^#define rtw_ap_sta_associated\(psta\) ' $(STAH) >> $@
+	awk '/^sint sta2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
 	awk '/^#define RTW_EXT_AUTH_STATUS_CMD_LEN/ || /^void rtw_set_external_auth_status\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(OSDEP)/ioctl_cfg80211.c >> $@
 	awk '/^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ || \
@@ -73,7 +83,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(OSDEP
 	     /^struct sta_info \*rtw_get_stainfo\(/ || /^struct sta_info \*rtw_get_stainfo_session\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
 	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
-		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' \
+		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' \
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done

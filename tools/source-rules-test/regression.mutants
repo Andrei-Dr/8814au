@@ -1331,3 +1331,19 @@ perl s/(\t\tif \(pstat->auth_seq == 0\)\n\t\t\tpstat->expire_to = pstapriv->auth
 mutant regression 729 (security-state.rules): the port is closed at the authentication on every AP, and a station of an open network sends nothing until a key that never comes
 file core/rtw_mlme_ext.c
 perl s/\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/\t\tif (MLME_IS_AP(padapter))\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/
+
+mutant regression 666 (station-id.rules): the association response goes out before the entry has the second mark of its association, and the station's first frame is answered as a class 3 frame
+file core/rtw_mlme_ext.c
+perl s/(\t\tbss_cap_update_on_sta_join\(padapter, pstat\);\n)\t\tsta_info_update\(padapter, pstat\);\n(.*?\t\t\tissue_asocrsp\(padapter, status, pstat, WIFI_REASSOCRSP\);\n)/$1$2\t\tsta_info_update(padapter, pstat);\n/s
+
+mutant regression 667 (station-id.rules): the station-add event of an AP falls through into the ad-hoc tail, which assigns the linked state plainly, and every station loses the mark of its accepted request
+file core/rtw_mlme.c
+perl s/(\t\t\t\trtw_ap_wep_pk_setting\(adapter, psta\);\n\t\t\}\n)\t\tgoto exit;\n/$1/
+
+mutant regression 668 (station-id.rules): a join updates its station entry in every state, an AP's included
+file core/rtw_mlme.c
+perl s/\t\t\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) == _TRUE\) \{\n(\t\t\t\tptarget_sta = rtw_joinbss_update_stainfo\(adapter, pnetwork\);\n)/\t\t\t{\n$1/
+
+mutant regression 669 (station-id.rules): the association no longer sets the linked state, and no station of an AP is ever associated
+file core/rtw_ap.c
+perl s/\tpsta->state \|= _FW_LINKED;\n\n(\t_exit_critical_bh\(&psta->lock, &irqL\);)/$1/
