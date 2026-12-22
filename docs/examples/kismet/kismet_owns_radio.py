@@ -15,7 +15,8 @@ Order, so a refusal never leaves a half change:
   3. owner check: a running, hopping Kismet source on the interface stops the script (exit 3) unless --lock-kismet
   4. REST: lock the source to the channel, read it back and require hopping to be off
   5. SDK: iface.set_channel, then iface.set_monitor_flags when --flags names some
-  6. with --hand-back: let Kismet hop again
+  6. with --hand-back: let Kismet hop again, only when step 4 locked it in this run (a source that was not hopping
+     when the script began stays as it was)
 
 This script never adds a monitor vif: the driver takes one monitor vif per adapter, and iface.add_monitor answers
 `busy` when one exists. For this driver's name Kismet makes no vif of its own, so the interface it captures on is
@@ -78,6 +79,7 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
         say('sdk refused: %s: %s' % (e.code, e))
         return 4
 
+    locked = False  # whether this run locked Kismet's source: only then is it this run's to hand back
     if src is not None and hopping(src):
         if not a.lock_kismet:
             say('Kismet owns the channel of %s: its source %s is hopping. Nothing was written. Lock it with '
@@ -92,6 +94,7 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
         if src is None or hopping(src):
             say('kismet is still hopping after the lock: the radio was not touched')
             return 4
+        locked = True
         say('kismet locked %s at %s hopping=no' % (field(src, 'name'), a.freq))
 
     try:
@@ -104,7 +107,10 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
         say('sdk refused: %s: %s' % (e.code, e))
         return 4
 
-    if a.hand_back and src is not None:
+    if a.hand_back and src is not None and not locked:
+        # its source was not hopping when this run began: someone else stopped it, and it stays as it was
+        say('kismet: %s not handed back: this run did not lock it' % field(src, 'name'))
+    elif a.hand_back and locked:
         try:
             rest.hop(field(src, 'uuid'))
         except KismetError as e:

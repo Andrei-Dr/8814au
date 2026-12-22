@@ -402,3 +402,15 @@ def test_handing_back_lets_kismet_hop_again():
     assert code == 0, text
     assert [r['path'].rsplit('/', 1)[1] for r in fk.writes()] == ['set_channel.cmd', 'set_hop.cmd']
     assert text.index('sdk set_channel') < text.index('kismet hopping again')
+
+
+def test_handing_back_leaves_a_source_this_run_did_not_lock_as_it_was():
+    """A source that was locked before the script ran is not this run's to hand back: no hop write."""
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source(hopping=0, channel='2437')]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412', '--hand-back'], fk)
+        assert fk.sources[0]['kismet.datasource.hopping'] == 0
+    assert code == 0, text
+    assert fk.writes() == [] and 'kismet hopping again' not in text
+    assert 'not handed back' in text
+
