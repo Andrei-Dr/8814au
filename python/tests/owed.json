@@ -63,8 +63,8 @@
     },
     {
       "id": "ethtool_values",
-      "models": "ethtool -S names and values of the adapter's interface (the golden records the names only)",
-      "record": "ethtool -S values beside the golden"
+      "models": "ethtool -S names and values of the adapter's interface (the golden records the names only), and values that move between two reads of one call (fake.with_counter_reads: counters.watch's start and end reads)",
+      "record": "ethtool -S values beside the golden, and two reads of a monitor interface receiving A-MPDUs a window apart"
     },
     {
       "id": "ethtool_drvinfo",
