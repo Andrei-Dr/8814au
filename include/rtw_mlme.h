@@ -782,7 +782,12 @@ struct mlme_priv {
 	u8 join_timeout_bssid[ETH_ALEN];
 #ifdef CONFIG_LAYER2_ROAMING
 	u8 to_roam; /* roaming trying times */
-	struct wlan_network *roam_network; /* the target of active roam */
+	/*
+	 * the target of active roam: an entry of the scanned queue, set, taken
+	 * by the join and taken away under scanned_queue.lock
+	 * (rtw_roam_target_forget())
+	 */
+	struct wlan_network *roam_network;
 	u8 roam_flags;
 	u8 roam_rssi_diff_th; /* rssi difference threshold for active scan candidate selection */
 	u32 roam_scan_int; 		/* scan interval for active roam (Unit:2 second)*/
@@ -1341,6 +1346,8 @@ void rtw_roaming(_adapter *adapter, struct wlan_network *tgt_network);
 void rtw_set_to_roam(_adapter *adapter, u8 to_roam);
 u8 rtw_dec_to_roam(_adapter *adapter);
 u8 rtw_to_roam(_adapter *adapter);
+void rtw_roam_target_forget(struct mlme_priv *pmlmepriv);
+bool rtw_roam_target_addr(struct mlme_priv *pmlmepriv, u8 *addr);
 int rtw_select_roaming_candidate(struct mlme_priv *pmlmepriv);
 #else
 #define rtw_roam_flags(adapter) 0
@@ -1353,6 +1360,8 @@ int rtw_select_roaming_candidate(struct mlme_priv *pmlmepriv);
 #define rtw_set_to_roam(adapter, to_roam) do {} while (0)
 #define rtw_dec_to_roam(adapter) 0
 #define rtw_to_roam(adapter) 0
+#define rtw_roam_target_forget(mlme) do {} while (0)
+#define rtw_roam_target_addr(mlme, addr) _FALSE
 #define rtw_select_roaming_candidate(mlme) _FAIL
 #endif /* CONFIG_LAYER2_ROAMING */
 

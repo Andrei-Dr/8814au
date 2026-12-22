@@ -14727,8 +14727,12 @@ void rtw_ft_link_timer_hdl(void *ctx)
 
 	if (rtw_ft_chk_status(padapter, RTW_FT_REQUESTING_STA)) {
 		if (pft_roam->ft_req_retry_cnt < RTW_FT_ACTION_REQ_LMT) {
+			u8 roam_addr[ETH_ALEN];
+
 			pft_roam->ft_req_retry_cnt++;
-			rtw_ft_issue_action_req(padapter, (u8 *)pmlmepriv->roam_network->network.MacAddress);
+			/* no request without a target: the entry may have left the scan queue */
+			if (rtw_roam_target_addr(pmlmepriv, roam_addr))
+				rtw_ft_issue_action_req(padapter, roam_addr);
 			_set_timer(&pmlmeext->ft_link_timer, REASSOC_TO);
 		} else {
 			pft_roam->ft_req_retry_cnt = 0;	

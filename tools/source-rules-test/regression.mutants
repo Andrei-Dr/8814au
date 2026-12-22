@@ -1587,3 +1587,51 @@ perl s/\t\tif \(pwlan->fixed != _TRUE\) \{\n(\t\t\tif \(oldest == NULL \|\| rtw_
 mutant regression 757 (station.rules): an IBSS created over the oldest entry lets go of the queue's lock ahead of the copy into that entry
 file core/rtw_cmd.c
 perl s/(\t\tpdev_network->Length = get_WLAN_BSSID_EX_sz\(pdev_network\);\n)(.*?)\t\t_exit_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);\n(\t\t\/\* we will set _FW_LINKED)/\t\t_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);\n$1$2$3/s
+
+mutant regression 758 (station.rules): a scan entry that is freed or reused stays the target of a roam, and the next join takes whatever BSS the entry holds by then
+file core/rtw_mlme.c
+perl s/#ifdef CONFIG_LAYER2_ROAMING\n\tif \(pmlmepriv->roam_network == pnetwork\)\n\t\tpmlmepriv->roam_network = NULL;\n#endif\n//
+
+mutant regression 759 (station.rules): the fast transition's timer passes the stored roam target's address on with no test and outside the queue's lock
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(rtw_roam_target_addr\(pmlmepriv, roam_addr\)\)\n\t\t\t\trtw_ft_issue_action_req\(padapter, roam_addr\);/\t\t\trtw_ft_issue_action_req(padapter, (u8 *)pmlmepriv->roam_network->network.MacAddress);/
+
+mutant regression 940 (station.rules): the end of a link that no roam follows leaves the roam target stored, and the next join takes it
+file core/rtw_mlme.c
+perl s/\tif \(rtw_to_roam\(adapter\) == 0\)\n\t\tpmlmepriv->roam_network = NULL;\n//
+
+mutant regression 941 (station.rules): every end of a link forgets the roam target, the roam's own too, whose join then finds none
+file core/rtw_mlme.c
+perl s/\tif \(rtw_to_roam\(adapter\) == 0\)\n\t\tpmlmepriv->roam_network = NULL;\n/\tpmlmepriv->roam_network = NULL;\n/
+
+mutant regression 942 (station.rules): the end of a link forgets the roam target ahead of the queue's lock
+file core/rtw_mlme.c
+perl s/(\tif \(lock_scanned_queue\)\n\t\t_enter_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);\n\n)(#ifdef CONFIG_LAYER2_ROAMING\n\t\/\*\n\t \* The link ends and no roam is on.*?#endif\n\n)/$2$1/s
+
+mutant regression 943 (station.rules): a roam that is given up has its target forgotten outside the queue's lock
+file core/rtw_mlme.c
+perl s/(void rtw_roam_target_forget\(struct mlme_priv \*pmlmepriv\)\n\{\n\t_irqL irqL;\n\n)\t_enter_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);\n(\tpmlmepriv->roam_network = NULL;\n)\t_exit_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);\n/$1$2/
+
+mutant regression 944 (station.rules): a join that user space calls off ends the roam and leaves its target stored
+file core/rtw_mlme.c
+perl s/(\t\trtw_set_to_roam\(adapter, 0\);\n)\t\trtw_roam_target_forget\(pmlmepriv\);\n/$1/
+
+mutant regression 945 (station.rules): a roam whose last try could not be issued leaves its target stored
+file core/rtw_mlme.c
+perl s/\t\t\t\t\trtw_roam_target_forget\(pmlmepriv\);\n(\t\t\t\t\trtw_indicate_disconnect\(padapter, 0, _FALSE\);)/$1/
+
+mutant regression 946 (station.rules): a roam whose last join timed out leaves its target stored
+file core/rtw_mlme.c
+perl s/\t\t\t\trtw_roam_target_forget\(pmlmepriv\);\n(\t\t\t\trtw_indicate_disconnect\(adapter, pmlmepriv->join_status, _FALSE\);)/$1/
+
+mutant regression 947 (station.rules): the address of the roam target is copied with no test that one is stored
+file core/rtw_mlme.c
+perl s/\tif \(pmlmepriv->roam_network\) \{\n(\t\t_rtw_memcpy\(addr, pmlmepriv->roam_network->network\.MacAddress, ETH_ALEN\);\n\t\tstored = _TRUE;\n)\t\}\n/\t{\n$1\t}\n/
+
+mutant regression 948 (station.rules): the address of the roam target is copied outside the queue's lock, where its entry may be another BSS's by then
+file core/rtw_mlme.c
+perl s/(\tbool stored = _FALSE;\n\n)\t_enter_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);\n(.*?)\t_exit_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);\n(\n\treturn stored;)/$1$2$3/s
+
+mutant regression 949 (station.rules): the end of a roam scan reads the address through the stored roam target, untested and outside the queue's lock
+file core/rtw_mlme.c
+perl s/\t\t\t\t\tif \(rtw_roam_target_addr\(pmlmepriv, roam_addr\)\)\n\t\t\t\t\t\trtw_ft_start_roam\(adapter, roam_addr\);/\t\t\t\t\trtw_ft_start_roam(adapter, (u8 *)pmlmepriv->roam_network->network.MacAddress);/

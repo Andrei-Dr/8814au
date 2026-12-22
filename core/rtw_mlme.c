@@ -578,11 +578,18 @@ exit:
  * (it takes the length once and tests it), at a place worked out from old
  * and new bytes mixed, until the next beacon or probe response writes the
  * elements again. Hosts with more than one core only.
+ * The target an active roam chose (roam_network) is a second name of a scan
+ * entry, and goes here too: it is set, and taken by the join, under this
+ * lock, so the join never takes an entry that left or became another BSS's.
  */
 void rtw_scan_entry_gone(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork)
 {
 	if (pmlmepriv->cur_network_scanned == pnetwork)
 		WRITE_ONCE(pmlmepriv->cur_network_scanned, NULL);
+#ifdef CONFIG_LAYER2_ROAMING
+	if (pmlmepriv->roam_network == pnetwork)
+		pmlmepriv->roam_network = NULL;
+#endif
 }
 
 void _rtw_free_network(struct	mlme_priv *pmlmepriv , struct wlan_network *pnetwork, u8 isfreeall)
@@ -1629,8 +1636,10 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 			    && check_fwstate(pmlmepriv, _FW_LINKED)) {
 				if (rtw_select_roaming_candidate(pmlmepriv) == _SUCCESS) {
 #ifdef CONFIG_RTW_80211R
-					rtw_ft_start_roam(adapter,
-						(u8 *)pmlmepriv->roam_network->network.MacAddress);
+					u8 roam_addr[ETH_ALEN];
+
+					if (rtw_roam_target_addr(pmlmepriv, roam_addr))
+						rtw_ft_start_roam(adapter, roam_addr);
 #else
 					receive_disconnect(adapter, pmlmepriv->cur_network.network.MacAddress
 						, WLAN_REASON_ACTIVE_ROAM, _FALSE);
@@ -1954,6 +1963,17 @@ void rtw_free_assoc_resources(_adapter *adapter, u8 lock_scanned_queue)
 
 	if (lock_scanned_queue)
 		_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
+
+#ifdef CONFIG_LAYER2_ROAMING
+	/*
+	 * The link ends and no roam is on: the target an active roam chose on
+	 * it is no one's, and the next join must not take it. The roam's own
+	 * end of the link has counted its tries by now and keeps the target
+	 * for the join that follows.
+	 */
+	if (rtw_to_roam(adapter) == 0)
+		pmlmepriv->roam_network = NULL;
+#endif
 
 	if (check_fwstate(pmlmepriv, WIFI_UNDER_WPS) || (pmlmepriv->wpa_phase == _TRUE)){
 		RTW_INFO("Dont free disconnecting network of scanned_queue due to uner %s %s phase\n\n",
@@ -2386,6 +2406,7 @@ bool rtw_join_call_off(_adapter *adapter, bool end_roam)
 	if (end_roam) {
 		roamed = rtw_to_roam(adapter) > 0;
 		rtw_set_to_roam(adapter, 0);
+		rtw_roam_target_forget(pmlmepriv);
 	}
 	_exit_critical_bh(&pmlmepriv->lock, &irqL);
 
@@ -3759,6 +3780,7 @@ void rtw_join_timeout_handler(void *ctx)
 				rtw_ft_clr_flags(adapter, RTW_FT_PEER_EN|RTW_FT_PEER_OTD_EN);
 				rtw_ft_reset_status(adapter);
 #endif
+				rtw_roam_target_forget(pmlmepriv);
 				rtw_indicate_disconnect(adapter, pmlmepriv->join_status, _FALSE);
 				break;
 			}
@@ -6052,6 +6074,45 @@ inline u8 rtw_to_roam(_adapter *adapter)
 	return adapter->mlmepriv.to_roam;
 }
 
+/*
+ * The target an active roam chose (roam_network) names an entry of the
+ * scanned queue, for the join that follows. It is set, taken by that join
+ * and taken away under scanned_queue.lock: with its entry
+ * (rtw_scan_entry_gone()), with a link that ends while no roam is on
+ * (rtw_free_assoc_resources()), and here, where a roam is given up with no
+ * link left to end. A target that outlived its roam was the candidate of the
+ * next join of any kind. Not with scanned_queue.lock held.
+ */
+void rtw_roam_target_forget(struct mlme_priv *pmlmepriv)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
+	pmlmepriv->roam_network = NULL;
+	_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
+}
+
+/*
+ * The address of the roam target, for a reader outside the queue's lock:
+ * copied under the lock, where the entry is still the one that was chosen.
+ * _FALSE, and addr untouched, when no target is stored. Not with
+ * scanned_queue.lock held.
+ */
+bool rtw_roam_target_addr(struct mlme_priv *pmlmepriv, u8 *addr)
+{
+	_irqL irqL;
+	bool stored = _FALSE;
+
+	_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
+	if (pmlmepriv->roam_network) {
+		_rtw_memcpy(addr, pmlmepriv->roam_network->network.MacAddress, ETH_ALEN);
+		stored = _TRUE;
+	}
+	_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
+
+	return stored;
+}
+
 void rtw_roaming(_adapter *padapter, struct wlan_network *tgt_network)
 {
 	_irqL irqL;
@@ -6095,6 +6156,7 @@ void _rtw_roaming(_adapter *padapter, struct wlan_network *tgt_network)
 					rtw_ft_clr_flags(padapter, RTW_FT_PEER_EN|RTW_FT_PEER_OTD_EN);
 					rtw_ft_reset_status(padapter);
 #endif
+					rtw_roam_target_forget(pmlmepriv);
 					rtw_indicate_disconnect(padapter, 0, _FALSE);
 					break;
 				}

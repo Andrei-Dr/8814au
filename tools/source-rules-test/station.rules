@@ -351,3 +351,65 @@ guard if \(ies_len >= _FIXED_IE_LENGTH_ && ies_len <= MAX_IE_SZ\) \{ => wps_ie =
 count 1 current_joined_bss->IELength
 count 2 current_joined_bss->
 count 1 rtw_get_wps_ie\(
+
+# mlmepriv.roam_network names the entry of the scanned queue an active roam
+# chose at the end of its scan. The join that follows takes it as its
+# candidate. It is set and taken under scanned_queue.lock, and it was taken
+# away nowhere else: an entry that aged out, went back to the pool with the
+# link or with the whole queue, or was written over by another BSS's scan
+# result stayed the target, and so did the target of a roam that never ran
+# (the link went down first, or no try was left). The next join of any kind,
+# a connect from user space too, then took whatever BSS that entry held.
+# So the name goes with the entry (rtw_scan_entry_gone()), with a link that
+# ends while no roam is on, and with a roam that is given up; every one of
+# those under the queue's lock, as the take is.
+rule a scan entry that is freed or reused is no longer kept as the target of a roam
+in core/rtw_mlme.c rtw_scan_entry_gone
+guard if \(pmlmepriv->roam_network == pnetwork\) => pmlmepriv->roam_network = NULL;
+count 2 roam_network
+
+rule the end of a link forgets the roam target under the queue's lock unless a roam is on, whose join takes it
+in core/rtw_mlme.c rtw_free_assoc_resources
+guard if \(rtw_to_roam\(adapter\) == 0\) => pmlmepriv->roam_network = NULL;
+# the lock is taken and let go under "if (lock_scanned_queue)" (a caller that
+# holds it says so): the statement stands between the two
+order if \(lock_scanned_queue\) => pmlmepriv->roam_network = NULL; => if \(lock_scanned_queue\)
+count 2 ^if \(lock_scanned_queue\)$
+count 1 roam_network
+
+rule a roam given up with no link left to end forgets its target, under the queue's lock
+in core/rtw_mlme.c rtw_roam_target_forget
+held pmlmepriv->roam_network = NULL; => _enter_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\); => _exit_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);
+count 1 roam_network
+in core/rtw_mlme.c rtw_join_call_off
+order rtw_set_to_roam\(adapter, 0\); => rtw_roam_target_forget\(pmlmepriv\);
+call rtw_roam_target_forget\(pmlmepriv\); inside if \(end_roam\) \{
+in core/rtw_mlme.c _rtw_roaming
+order rtw_dec_to_roam\(padapter\); => rtw_roam_target_forget\(pmlmepriv\); => rtw_indicate_disconnect\(padapter, 0, _FALSE\);
+in core/rtw_mlme.c rtw_join_timeout_handler
+order rtw_dec_to_roam\(adapter\); => rtw_roam_target_forget\(pmlmepriv\); => rtw_indicate_disconnect\(adapter, pmlmepriv->join_status, _FALSE\);
+in core/rtw_mlme.c
+count 3 ^rtw_roam_target_forget\(pmlmepriv\);$
+
+rule a reader of the roam target outside the queue's lock gets its address copied under the lock, and only when one is stored
+in core/rtw_mlme.c rtw_roam_target_addr
+guard if \(pmlmepriv->roam_network\) \{ => _rtw_memcpy\(addr, pmlmepriv->roam_network->network\.MacAddress, ETH_ALEN\); => stored = _TRUE;
+held _rtw_memcpy\(addr, pmlmepriv->roam_network->network\.MacAddress, ETH_ALEN\); => _enter_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\); => _exit_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);
+count 2 roam_network
+# every statement that names the target: the hook, the end of a link, the
+# two functions above, the roam's choice that stores it, the join that takes
+# it (three), and the copy the station-delete event hands on unread. None of
+# them but the address copy reads through it
+in core/rtw_mlme.c
+count 11 roam_network
+only roam_network-> => ^_rtw_memcpy\(addr, pmlmepriv->roam_network->network\.MacAddress, ETH_ALEN\);$
+# the fast-transition build's readers: one compares under the lock and tests
+# the name first, the others ask for the address
+in core/rtw_mlme_ext.c under CONFIG_RTW_80211R
+count 1 roam_network
+in core/rtw_mlme_ext.c rtw_ft_link_timer_hdl under CONFIG_RTW_80211R
+guard if \(rtw_roam_target_addr\(pmlmepriv, roam_addr\)\) => rtw_ft_issue_action_req\(padapter, roam_addr\);
+in core/rtw_mlme.c rtw_surveydone_event_callback under CONFIG_RTW_80211R
+guard if \(rtw_roam_target_addr\(pmlmepriv, roam_addr\)\) => rtw_ft_start_roam\(adapter, roam_addr\);
+in core/rtw_rson.c
+never roam_network
