@@ -1203,3 +1203,11 @@ perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEA
 mutant regression 632 (ap-beacon-data.rules): a jump from behind the copy to the function's return: the BSS is not started and the staged data stays
 file core/rtw_ap.c
 perl s/(\tpbss_network->IELength = len;\n)(.*?\n)(\treturn ret;\n\})/$1\tif (pbss_network->IELength < _BEACON_IE_OFFSET_)\n\t\tgoto out;\n$2out:\n$3/s
+
+mutant regression 633 (ap-beacon-data.rules): the ERP removal of an 11b-only AP takes the first element's size off the staged length by hand again -- beacon data with two ERP elements loses both and stays too long by the second, a stale copy of its tail goes on air
+file core/rtw_ap.c
+perl s/\t\t\tuint network_ielen = pbss_network->IELength;\n\n\t\t\tret_rm = rtw_ies_remove_ie\(ie, &network_ielen, ([^;]*)\);\n\t\t\tpbss_network->IELength = network_ielen;\n/\t\t\tpbss_network->IELength = pbss_network->IELength - *(p+1) - 2;\n\t\t\tret_rm = rtw_ies_remove_ie(ie, &len, $1);\n/
+
+mutant regression 634 (ap-beacon-data.rules): the removal counts down a copy of the length and the staged length keeps the count from before it -- every removed ERP element leaves a stale tail of its size
+file core/rtw_ap.c
+perl s/\t\t\tpbss_network->IELength = network_ielen;\n//
