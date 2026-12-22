@@ -124,6 +124,25 @@ void process_pwrbit_data(_adapter *padapter, union recv_frame *precv_frame, stru
 void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *psta) { rxd.wmmps++; }
 void count_rx_stats(_adapter *padapter, union recv_frame *prframe, struct sta_info *sta) { rxd.counted++; }
 
+/*
+ * The two power-save maps of an AP (stations asleep; frames buffered), one
+ * bit for each association id and bit 0 for the group. rtw_tim_map_clear()
+ * with the driver's signature (the id is a u8 there): it clears the bit, and
+ * counts a clear made while the transmit lock is not held, the lock the
+ * writers of the maps hold.
+ */
+#define MAX_AID (NUM_STA - 2)
+static struct { int clears, unlocked; } tim;
+
+void rtw_tim_map_clear(_adapter *padapter, u8 *map, u8 id)
+{
+	tim.clears++;
+	if (!padapter->xmitpriv.lock)
+		tim.unlocked++;
+	if (id / 8 < (int)sizeof(padapter->stapriv.tim_bitmap))
+		map[id / 8] &= ~(1 << (id % 8));
+}
+
 static const u8 AP[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0xa1 };
 static const u8 STA_A[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x11 };
 static const u8 STA_B[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x12 };
@@ -235,7 +254,7 @@ u16 rtw_aid_alloc(_adapter *adapter, struct sta_info *sta)
 {
 	int i;
 
-	for (i = 0; i < NUM_STA; i++)
+	for (i = 0; i < sp->max_aid; i++)
 		if (!sp->sta_aid[i]) {
 			sp->sta_aid[i] = sta;
 			sta->cmn.aid = i + 1;
@@ -329,6 +348,8 @@ static void world(void)
 	sp->auth_to = AUTH_TO;
 	sp->assoc_to = ASSOC_TO;
 	sp->expire_to = EXPIRE_TO;
+	sp->max_aid = MAX_AID;
+	memset(&tim, 0, sizeof(tim));
 	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
 	ad.securitypriv.dot11PrivacyAlgrthm = _AES_;
 	ad.mlmeextpriv.mlmext_info.state = WIFI_FW_AP_STATE;
@@ -1301,6 +1322,131 @@ static void test_free_unlinks(void)
 	CHECK(rtw_alloc_stainfo(sp, STA_C) && rtw_alloc_stainfo(sp, STA_D) && rtw_alloc_stainfo(sp, STA_A),
 	      "free: the pool lost entries");
 	table_ok("free of an associated entry, the pool handed out again");
+}
+
+/*
+ * The free and an AP's two power-save maps. Bit 0 of both is the group's: set
+ * while group-addressed frames wait on the group's sleep queue, and the bit
+ * of the TIM map is what announces them and what their release at the DTIM
+ * asks for. An entry made by an Authentication frame alone has association
+ * id 0 and no bit of its own: its free (the expiry of the authentication
+ * list, a frame out of sequence) leaves the group's bits as they are, or one
+ * frame from anybody in range takes the announcement of the buffered group
+ * frames away. A station's own bits go with it, for an id inside the table;
+ * the group's go with the group's own entry; and each of these writes is
+ * made under the transmit lock, as the other writers of the maps make theirs.
+ */
+static int map_bit(const u8 *map, unsigned int id) { return (map[id >> 3] >> (id & 7)) & 1; }
+static void map_set(u8 *map, unsigned int id) { map[id >> 3] |= 1 << (id & 7); }
+#define IN_BOTH(id) (map_bit(sp->sta_dz_bitmap, (id)) && map_bit(sp->tim_bitmap, (id)))
+#define IN_NONE(id) (!map_bit(sp->sta_dz_bitmap, (id)) && !map_bit(sp->tim_bitmap, (id)))
+
+/* a station with association id @id, asleep with a frame buffered for it, and group frames buffered behind it */
+static struct sta_info *asleep(const u8 *mac, u16 id)
+{
+	struct sta_info *s = associated(mac, 0, 0);
+
+	if (!s)
+		return NULL;
+	s->cmn.aid = id;
+	sp->sta_aid[id - 1] = s;
+	map_set(sp->sta_dz_bitmap, id);
+	map_set(sp->tim_bitmap, id);
+	map_set(sp->sta_dz_bitmap, 0);
+	map_set(sp->tim_bitmap, 0);
+	return s;
+}
+
+static void test_free_and_the_power_save_maps(void)
+{
+	struct sta_info *b, *c, *g;
+	int clears;
+
+	/* an Authentication frame and then nothing: the expiry of the authentication list frees the entry */
+	world();
+	b = asleep(STA_B, 1);
+	CHECK(b && IN_BOTH(1) && IN_BOTH(0), "maps: a sleeping station and buffered group frames");
+	rx_auth(STA_C, 0, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && c->cmn.aid == 0 && ON_AUTH(c), "maps: an authenticated entry has no association id");
+	expire_auth(AUTH_TO + ASSOC_TO + 1);
+	CHECK(rtw_get_stainfo(sp, STA_C) == NULL, "maps: the authenticated entry outlived the expiry");
+	CHECK(IN_BOTH(0), "expiry of an authenticated entry: the group's bits cleared (asleep %d, buffered %d)",
+	      map_bit(sp->sta_dz_bitmap, 0), map_bit(sp->tim_bitmap, 0));
+	CHECK(IN_BOTH(1), "expiry of an authenticated entry: a station's bits cleared");
+	CHECK(tim.clears == 0, "expiry of an authenticated entry: %d writes to the maps (%d outside the transmit lock)",
+	      tim.clears, tim.unlocked);
+	table_ok("expiry of an authenticated entry, group frames buffered");
+
+	/* the same entry, freed by a frame out of sequence */
+	world();
+	b = asleep(STA_B, 1);
+	rx_auth(STA_C, 0, 1);
+	rx_auth(STA_C, 0, 2);
+	CHECK(rtw_get_stainfo(sp, STA_C) == NULL, "maps: the authenticated entry outlived a frame out of sequence");
+	CHECK(IN_BOTH(0), "refused authentication: the group's bits cleared (asleep %d, buffered %d)",
+	      map_bit(sp->sta_dz_bitmap, 0), map_bit(sp->tim_bitmap, 0));
+	CHECK(IN_BOTH(1), "refused authentication: a station's bits cleared");
+	CHECK(tim.clears == 0, "refused authentication: %d writes to the maps (%d outside the transmit lock)",
+	      tim.clears, tim.unlocked);
+
+	/* the sleeping station goes: its own bits with it, the group's stay for the DTIM */
+	rtw_free_stainfo(&ad, b);
+	CHECK(IN_NONE(1), "free of a sleeping station: its bits stay (asleep %d, buffered %d)",
+	      map_bit(sp->sta_dz_bitmap, 1), map_bit(sp->tim_bitmap, 1));
+	CHECK(IN_BOTH(0), "free of a sleeping station: the group's bits cleared");
+	CHECK(tim.clears == 2 && tim.unlocked == 0, "free of a sleeping station: %d writes to the maps, %d outside the transmit lock",
+	      tim.clears, tim.unlocked);
+	CHECK(sp->sta_aid[0] == NULL && b->cmn.aid == 0, "free of a sleeping station: it keeps its association id");
+	table_ok("free of a sleeping station, group frames buffered");
+
+	/* the last id of the table is a station's own; one past it is no id of the table: nothing of it is touched */
+	world();
+	b = asleep(STA_B, MAX_AID);
+	c = asleep(STA_C, MAX_AID + 1);
+	rtw_free_stainfo(&ad, b);
+	CHECK(IN_NONE(MAX_AID) && sp->sta_aid[MAX_AID - 1] == NULL && b->cmn.aid == 0,
+	      "free of the station with the table's last id: its bits or its id stay");
+	CHECK(tim.clears == 2 && tim.unlocked == 0, "free of the station with the table's last id: %d writes to the maps, %d outside the transmit lock",
+	      tim.clears, tim.unlocked);
+	clears = tim.clears;
+	rtw_free_stainfo(&ad, c);
+	CHECK(IN_BOTH(MAX_AID + 1), "free of an entry with an id past the table: bits of that number cleared");
+	CHECK(sp->sta_aid[MAX_AID] == c, "free of an entry with an id past the table: the table read and written past its end");
+	CHECK(tim.clears == clears, "free of an entry with an id past the table: %d writes to the maps", tim.clears - clears);
+	CHECK(IN_BOTH(0), "free of an entry with an id past the table: the group's bits cleared");
+	sp->sta_aid[MAX_AID] = NULL;
+	table_ok("free of entries with the last id and with one past it");
+
+	/*
+	 * The group's own entry goes (the AP stops, or starts again): its
+	 * sleep queue is emptied and its bits go with it, in the same hold.
+	 * The entry is told by the table's bcmc_entry, as the pool tells it,
+	 * not by its address: the fixture's own broadcast entry is made as a
+	 * station's and takes nothing with it.
+	 */
+	world();
+	b = asleep(STA_B, 1);
+	rtw_free_stainfo(&ad, rtw_get_stainfo(sp, BCAST));
+	CHECK(IN_BOTH(0) && tim.clears == 0, "free of an entry that is not the group's: the group's bits cleared");
+	g = rtw_alloc_stainfo_entry(sp, BCAST, true);
+	CHECK(g && sp->bcmc_entry == g && g->cmn.aid == 0, "maps: the group's entry");
+	rtw_free_stainfo(&ad, g);
+	CHECK(IN_NONE(0), "free of the group's entry: its bits stay over an emptied queue (asleep %d, buffered %d)",
+	      map_bit(sp->sta_dz_bitmap, 0), map_bit(sp->tim_bitmap, 0));
+	CHECK(IN_BOTH(1), "free of the group's entry: a station's bits cleared");
+	CHECK(tim.clears == 2 && tim.unlocked == 0, "free of the group's entry: %d writes to the maps, %d outside the transmit lock",
+	      tim.clears, tim.unlocked);
+	CHECK(sp->bcmc_entry == NULL, "free of the group's entry: the table still names it");
+	table_ok("free of the group's entry");
+
+	/* not an AP: the free leaves the maps and the id table alone, as it did */
+	world();
+	b = asleep(STA_B, 1);
+	ad.mlmeextpriv.mlmext_info.state = 0x02 | WIFI_FW_ASSOC_SUCCESS; /* _HW_STATE_STATION_ */
+	rtw_free_stainfo(&ad, b);
+	CHECK(tim.clears == 0 && IN_BOTH(1) && IN_BOTH(0) && sp->sta_aid[0] == b, "free in station mode: the maps or the id table written");
+	table_ok("free in station mode");
 }
 
 /*
@@ -2424,6 +2570,7 @@ int main(void)
 	test_refused_assoc_request();
 	test_new_station();
 	test_free_unlinks();
+	test_free_and_the_power_save_maps();
 	test_sa_query_request();
 	test_pmf_assoc_request();
 	test_refused_assoc_keeps_state();

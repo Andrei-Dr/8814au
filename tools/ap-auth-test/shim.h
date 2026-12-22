@@ -268,6 +268,8 @@ struct sta_priv {
 	int auth_list_cnt;
 	int auth_to, assoc_to, expire_to;
 	u8 sta_dz_bitmap[8], tim_bitmap[8];
+	/* the association ids of the table: 1..max_aid (the table and the maps of the shim are longer, so that a case can hold an id past it) */
+	u16 max_aid;
 	struct sta_info *sta_aid[NUM_STA];
 };
 struct hw_xmit { int accnt; };
@@ -389,7 +391,8 @@ u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr);
 #define rtw_hal_set_odm_var(a, v, p, s) do { (void)(a); (void)(p); } while (0)
 #define rtw_release_macid(a, p) do { (void)(a); (void)(p); } while (0)
 #define rtw_alloc_macid(a, p) do { (void)(a); (void)(p); } while (0)
-#define rtw_tim_map_clear(a, m, id) do { (void)(a); (void)(m); (void)(id); } while (0)
+/* rtw_tim_map_clear() (core/rtw_wlan_util.c): clears the bit, and says whether the transmit lock was held (main.c) */
+void rtw_tim_map_clear(_adapter *padapter, u8 *map, u8 id);
 #define rtw_st_ctl_deinit(c) do { (void)(c); } while (0)
 #define rtw_st_ctl_init(c) do { (void)(c); } while (0)
 #define rtw_sta_stats_reset(a, p) do { (void)(a); (void)(p); } while (0)
