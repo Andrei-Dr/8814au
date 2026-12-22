@@ -630,8 +630,8 @@ s32 rtw_alibaba_mesh_xmit_entry(_pkt *pkt, struct net_device *ndev)
 	pattrib->raid =  rtw_get_mgntframe_raid(padapter, WIRELESS_11G);
 	pattrib->rate = MGN_24M;
 	pattrib->pktlen = len;
-	SetSeqNum(pwlanhdr, pmlmeext->mgnt_seq);
-	pmlmeext->mgnt_seq++;
+	pattrib->seqnum = rtw_seq_next(&pmlmeext->mgnt_seq);
+	SetSeqNum(pwlanhdr, pattrib->seqnum);
 
 	RTW_DBG_DUMP("rtw_alibaba_mesh_xmit_entry payload:", skb->data, len);
 
