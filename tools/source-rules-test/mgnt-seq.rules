@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Management frames take their sequence number from the per-interface
+# counter pmlmeext->mgnt_seq. Its builders run in more than one context (the
+# command thread, timers, the cfg80211 callers), so a plain read, a plain
+# write or a plain increment of the counter can hand two frames one number
+# or lose an increment. The counter is an ATOMIC_T and the only use of it
+# outside its reset is one draw, rtw_seq_next() (include/rtw_seq.h); the
+# drawn number is what the frame's header and the xmit attribute carry.
+# tools/seq-draw-test holds the draw's arithmetic on the build host; these
+# rules hold the shape the test cannot: that nothing reads, writes or
+# increments the counter itself, that the reset seeds the counter one below
+# the first number, and that the frame a caller hands in keeps its own
+# number while seeding the counter so the next draw continues after it.
+
+rule the counter is an ATOMIC_T and every reset seeds it one below the first number a frame carries
+in include/rtw_mlme_ext.h
+need ATOMIC_T mgnt_seq;
+in core/rtw_mlme_ext.c init_mlme_ext_priv_value
+need ATOMIC_SET\(&pmlmeext->mgnt_seq, -1\);
+
+rule management frames draw their sequence number with rtw_seq_next() and never read, write or increment the counter themselves
+in core/rtw_mlme_ext.c
+never pmlmeext->mgnt_seq\+\+
+never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
+never pmlmeext->mgnt_seq =
+never = pmlmeext->mgnt_seq
+never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
+count 23 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+in core/rtw_p2p.c
+never pmlmeext->mgnt_seq\+\+
+never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
+never pmlmeext->mgnt_seq =
+never = pmlmeext->mgnt_seq
+never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
+count 4 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+in core/rtw_tdls.c
+never pmlmeext->mgnt_seq\+\+
+never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
+never pmlmeext->mgnt_seq =
+never = pmlmeext->mgnt_seq
+never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
+count 2 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+in core/rtw_rm.c
+never pmlmeext->mgnt_seq\+\+
+never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
+never pmlmeext->mgnt_seq =
+never = pmlmeext->mgnt_seq
+never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
+count 1 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+in core/mesh/rtw_mesh_hwmp.c
+never pmlmeext->mgnt_seq\+\+
+never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
+never pmlmeext->mgnt_seq =
+never = pmlmeext->mgnt_seq
+never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
+count 2 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+in os_dep/linux/ioctl_cfg80211.c
+never pmlmeext->mgnt_seq\+\+
+never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
+never pmlmeext->mgnt_seq =
+never = pmlmeext->mgnt_seq
+never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
+count 2 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+need ATOMIC_SET\(&pmlmeext->mgnt_seq, pattrib->seqnum\);
+in os_dep/linux/xmit_linux.c
+never pmlmeext->mgnt_seq\+\+
+never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
+never pmlmeext->mgnt_seq =
+never = pmlmeext->mgnt_seq
+never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
+count 1 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+in hal/hal_com.c
+never pmlmeext->mgnt_seq\+\+
+never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
+never pmlmeext->mgnt_seq =
+never = pmlmeext->mgnt_seq
+never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
+count 0 rtw_seq_next\(&pmlmeext->mgnt_seq\)

@@ -1007,3 +1007,23 @@ perl s/(static void rtw_ap_deauth_all\(_adapter \*padapter\)\n\{\n\tu8 bc_addr\[
 mutant regression 414 (security-state.rules): an AP stop flushes its stations and no longer updates what the BSS says of them
 file core/rtw_ap.c
 perl s/(\tif \(rtw_sta_flush_each\(padapter, _TRUE\)\))\n\t\tassociated_clients_update\(padapter, _TRUE, STA_INFO_UPDATE_ALL\);\n/$1\n\t\t;\n/
+
+mutant regression 415 (mgnt-seq.rules): a builder increments the counter again after its draw -- two builders can read the same value between their draws and lose one, which is the duplicate sequence number on the air
+file core/rtw_mlme_ext.c
+perl s/\tpattrib->seqnum = rtw_seq_next\(&pmlmeext->mgnt_seq\);\n\tSetSeqNum\(pwlanhdr, pattrib->seqnum\);/\tpattrib->seqnum = rtw_seq_next(&pmlmeext->mgnt_seq);\n\tSetSeqNum(pwlanhdr, pattrib->seqnum);\n\tpmlmeext->mgnt_seq++;/
+
+mutant regression 416 (mgnt-seq.rules): a builder numbers its frame from a plain read of the counter again -- the draw and the increment are two steps once more
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tpattrib->seqnum = rtw_seq_next\(&pmlmeext->mgnt_seq\);\n\tSetSeqNum\(pwlanhdr, pattrib->seqnum\);/\tSetSeqNum(pwlanhdr, pmlmeext->mgnt_seq);\n\tpmlmeext->mgnt_seq++;/
+
+mutant regression 417 (mgnt-seq.rules): a frame sent with a fixed number starts incrementing the shared counter again -- it loses no number of its own but moves the draw of every other builder
+file hal/hal_com.c
+perl s/\tSetSeqNum\(pwlanhdr, 0\/\*pmlmeext->mgnt_seq\*\/\);/\tSetSeqNum(pwlanhdr, 0\/*pmlmeext->mgnt_seq*\/);\n\tpmlmeext->mgnt_seq++;/
+
+mutant regression 418 (mgnt-seq.rules): the attributes read the counter a second time for the number the frame will carry -- between that read and the draw another sender can draw, and the xmit descriptor then numbers the frame one behind its header
+file core/rtw_mlme_ext.c
+perl s/(void update_mgntframe_attrib\(_adapter \*padapter, struct pkt_attrib \*pattrib\)\n\{\n\tu8\twireless_mode;\n)/$1\tpattrib->seqnum = pmlmeext->mgnt_seq;\n/
+
+mutant regression 419 (mgnt-seq.rules): the management transmit entry writes the caller's number into the counter with a plain store again -- a reader of the atomic counter can see the number torn on a 32-bit split of the write
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tATOMIC_SET\(&pmlmeext->mgnt_seq, pattrib->seqnum\);/\tpmlmeext->mgnt_seq = pattrib->seqnum;/
