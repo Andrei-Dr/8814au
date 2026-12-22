@@ -102,13 +102,13 @@ def case_the_same_kind_twice_is_refused(ctx):
 
 
 def case_a_monitor_retune_is_recorded(ctx):
-    """Recorded, not judged: the events a watch of every kind delivers when a monitor interface is retuned. The
-    watch runs in a second thread; after SETTLE_S the case takes the link down and up (the pre-control: its two
-    link events prove the watch was listening before the channel is set), sets another channel the adapter
-    offers, then takes the link down and up again (the post-control). The recorded retune count covers only the
-    events between the second link event of the pre-control and the first of the post-control - the window in
-    which the watch was listening and nothing but the retune could have moved. Skip without both controls (the
-    watch was not listening, or stopped before the post-control). It fails only on an error envelope."""
+    """Recorded, not judged: the events a watch of the default kinds (every kind but channel) delivers when a monitor
+    interface is retuned. The watch runs in a second thread; after SETTLE_S the case takes the link down and up (the
+    pre-control: its two link events prove the watch was listening before the channel is set), sets another channel the
+    adapter offers, then takes the link down and up again (the post-control). The recorded retune count covers only the
+    events between the second link event of the pre-control and the first of the post-control - the window in which the
+    watch was listening and nothing but the retune could have moved. Skip without both controls (the watch was not
+    listening, or stopped before the post-control). It fails only on an error envelope."""
     orig = monitor(ctx)
     ifname = ctx.need_iface()
     here = ctx.result('iface.info', {'ifname': ifname}).get('freq')
