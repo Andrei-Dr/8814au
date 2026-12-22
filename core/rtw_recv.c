@@ -935,6 +935,19 @@ static sint rtw_rx_replay_check(_adapter *adapter, union recv_frame *prframe)
 	return _SUCCESS;
 }
 
+/*
+ * An adapter does not hear itself: a frame whose transmitter address is the
+ * adapter's own did not come from a peer. The station table can hold an
+ * entry at that address that is no station (an AP's own entry: no station
+ * id, no association), so each receive path asks this ahead of looking the
+ * sender up. ta: six bytes; of a control frame, the address with the
+ * bandwidth-signaling bit taken out (rtw_rx_ctrl_frame_peer()).
+ */
+bool rtw_rx_from_own_addr(_adapter *adapter, const u8 *ta)
+{
+	return _rtw_memcmp(ta, adapter_mac_addr(adapter), ETH_ALEN) == _TRUE;
+}
+
 void process_pwrbit_data(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *psta)
 {
 #ifdef CONFIG_AP_MODE
@@ -1710,6 +1723,8 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 
 	/* without the bandwidth signaling bit, or the station is not found */
 	rtw_rx_ctrl_frame_peer(pframe, peer);
+	if (rtw_rx_from_own_addr(padapter, peer))
+		return _FAIL;
 	psta = rtw_get_stainfo(pstapriv, peer);
 	if (psta == NULL)
 		return _FAIL;
@@ -2234,6 +2249,18 @@ sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 		goto pre_validate_status_chk;
 	}
 #endif
+
+	/*
+	 * No station is looked up for a data frame sent with the adapter's
+	 * own address (rtw_rx_from_own_addr()): in AP state the lookups below
+	 * would find the AP's own entry and give it a station's power-save
+	 * state. The MP state is left as it was: its lookups go by the BSSID.
+	 */
+	if (rtw_rx_from_own_addr(adapter, get_addr2_ptr(ptr))
+	    && check_fwstate(&adapter->mlmepriv, WIFI_MP_STATE) != _TRUE) {
+		ret = _FAIL;
+		goto exit;
+	}
 
 	switch (pattrib->to_fr_ds) {
 	case 0:

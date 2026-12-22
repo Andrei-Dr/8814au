@@ -1113,6 +1113,7 @@ struct sta_info;
 extern void _rtw_init_sta_recv_priv(struct sta_recv_priv *psta_recvpriv);
 
 extern void  mgt_dispatcher(_adapter *padapter, union recv_frame *precv_frame);
+bool rtw_rx_from_own_addr(_adapter *adapter, const u8 *ta);
 
 u8 adapter_allow_bmc_data_rx(_adapter *adapter);
 

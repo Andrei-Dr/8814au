@@ -1130,12 +1130,20 @@ perl s/if \(staIdx >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\t\tbreak;/if (staIdx > ODM_A
 
 mutant regression 466 (station-id.rules): only an AP drops a management frame sent with its own address, and a station still scans and joins a BSS at the adapter's own address
 file core/rtw_mlme_ext.c
-perl s/\tif \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\)\n\t\treturn;\n/\tif (MLME_IS_AP(padapter) && _rtw_memcmp(get_addr2_ptr(pframe), adapter_mac_addr(padapter), ETH_ALEN))\n\t\treturn;\n/
+perl s/\tif \(rtw_rx_from_own_addr\(padapter, get_addr2_ptr\(pframe\)\)\)\n\t\treturn;\n/\tif (MLME_IS_AP(padapter) && rtw_rx_from_own_addr(padapter, get_addr2_ptr(pframe)))\n\t\treturn;\n/
 
 mutant regression 467 (station-id.rules): the drop of a management frame sent with the adapter's own address comes behind the duplicate test, which has written the frame's sequence number into the entry at that address
 file core/rtw_mlme_ext.c
-perl s/(\tif \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\)\n\t\treturn;\n)\n(.*?\n)(#ifdef CONFIG_AP_MODE\n\tswitch \(get_frame_sub_type\(pframe\)\) \{\n)/$2$1\n$3/s
+perl s/(\tif \(rtw_rx_from_own_addr\(padapter, get_addr2_ptr\(pframe\)\)\)\n\t\treturn;\n)\n(.*?\n)(#ifdef CONFIG_AP_MODE\n\tswitch \(get_frame_sub_type\(pframe\)\) \{\n)/$2$1\n$3/s
 
 mutant regression 468 (station-id.rules): the association indication reads the slot in front of the table of association ids for an entry whose id is still zero
 file os_dep/linux/mlme_linux.c
 perl s/if \(psta->cmn\.aid == 0 \|\| psta->cmn\.aid > pstapriv->max_aid\)/if (psta->cmn.aid > pstapriv->max_aid)/
+
+mutant regression 469 (station-id.rules): the data path asks whether the frame came from the adapter's own address with the attribute's transmitter field, ahead of the direction switch that fills it
+file core/rtw_recv.c
+perl s/rtw_rx_from_own_addr\(adapter, get_addr2_ptr\(ptr\)\)/rtw_rx_from_own_addr(adapter, pattrib->ta)/
+
+mutant regression 470 (station-id.rules): the control path asks with the frame's second address as sent, so a frame from the adapter's own address with the bandwidth-signaling bit set still finds the entry
+file core/rtw_recv.c
+perl s/if \(rtw_rx_from_own_addr\(padapter, peer\)\)/if (rtw_rx_from_own_addr(padapter, get_addr2_ptr(pframe)))/

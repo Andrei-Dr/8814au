@@ -1613,7 +1613,7 @@ void mgt_dispatcher(_adapter *padapter, union recv_frame *precv_frame)
 	 * at the adapter's own address that is no station (an AP's own entry,
 	 * which has no station id). No handler sees such a frame.
 	 */
-	if (_rtw_memcmp(get_addr2_ptr(pframe), adapter_mac_addr(padapter), ETH_ALEN))
+	if (rtw_rx_from_own_addr(padapter, get_addr2_ptr(pframe)))
 		return;
 
 	/* receive the frames that ra(a1) is my address or ra(a1) is bc address. */
