@@ -246,6 +246,39 @@ class Cases(unittest.TestCase):
         row, = [r for r in rows if r['case'] == 'cfo_is_missing_exactly_where_a_link_is']
         self.assertEqual((row['verdict'], row['detail']), ('pass', ''), err)
 
+    def test_setup_puts_a_monitor_channel_back_when_only_the_width_changed(self):
+        """What a station round trip can leave behind: the monitor back on its own frequency at another width
+        and center (a station holds no channel; coming back, the driver tunes its own). The setup compares
+        frequency, width and center frequency and puts the channel back when any of them differs."""
+        mod = [m for m in runner.discover() if m.OP == 'iface.set_power_save'][0]
+        w = build_world()
+        orig = dict(w['ifaces']['wlan0'])
+        t = fake.FakeTransport(w)
+        caller = ops.Caller(M, ops.REGISTRY, t)
+        channels = []
+
+        def look(op, args, **kw):
+            env = caller.call(op, args, **kw)
+            if op == 'iface.set_type' and env.get('ok') and args.get('iftype') == 'monitor' \
+                    and w['ifaces']['wlan0']['iftype'] == fake.IFTYPE['monitor']:
+                # the rig's answer to the type change back: the frequency stayed, the width did not
+                w['ifaces']['wlan0'].update(freq=orig['freq'], width=2, center_freq1=orig['freq'] + 5)
+            if op == 'iface.set_channel' and env.get('ok'):
+                channels.append(dict(args))
+            return env
+
+        srcv = w['files']['/sys/module/8814au/srcversion'].strip()
+        out, errout = io.StringIO(), io.StringIO()
+        runner.main(['--json', '--srcversion', srcv, '--ifname', 'wlan0'], call=look, modules=[mod],
+                    stdout=out, stderr=errout, fs=FakeFS(t), ops=sorted(M.methods))
+        rows = [json.loads(x) for x in out.getvalue().splitlines()]
+        self.assertEqual([r['case'] for r in rows if r['verdict'] in ('fail', 'error')], [], errout.getvalue())
+        self.assertEqual(channels, [{'ifname': 'wlan0', 'freq': orig['freq'], 'width': '20_noht',
+                                     'center_freq1': orig['center_freq1']}])  # the recorded channel is 20 MHz no-HT
+        now = w['ifaces']['wlan0']
+        self.assertEqual((now['freq'], now['width'], now['center_freq1']),
+                         (orig['freq'], orig['width'], orig['center_freq1']))
+
     def test_set_mac_on_a_vif_that_has_the_all_zero_address(self):
         """A vif the driver never gave an address reads 00:00:00:00:00:00, which the op refuses: the case's cleanup
         must not try to put that back (it read the address live; the op takes no all-zero one)."""
