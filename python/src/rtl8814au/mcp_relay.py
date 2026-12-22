@@ -301,7 +301,7 @@ class RemoteCaller(object):
             files = session.CaptureFiles(pcap=args.get('pcap'))
         try:
             env = self._request('harvest', params, wait, lambda step: files.answer(decode_step(step)))
-        except Gone:
+        except (Gone, Refused):
             if files.refused is None:
                 raise
             env = None

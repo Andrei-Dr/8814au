@@ -40,6 +40,9 @@ for line in inp:
         got.append(json.loads(inp.readline())['result'])
     with open(rec, 'w') as f:
         json.dump(got, f)
+    if os.environ.get('RELAY_TEST_REPLY_ERROR'):
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32603, 'message': 'no'}})
+        continue
     send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'ok': True, 'op': msg['params']['op'], 'result': {},
                                                         'warnings': []}})
 ''' % SRC
@@ -133,6 +136,48 @@ def test_a_step_before_this_calls_create_or_of_no_known_kind_is_refused(tmp_path
     env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(tmp_path / 'mine.pcapng')),
                             [step])
     assert 'error' in got[0] and listing(tmp_path) == []
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def test_the_clients_own_relative_pcap_is_read_as_direct_mode_reads_it(tmp_path, monkeypatch):
+    # direct mode reads a relative pcap where it runs; the relay reads the client's own one where the relay runs
+    from rtl8814au._capture import session
+    from rtl8814au.op_monitor import pcap_frames
+    from rtl8814au.errors import Rtl8814auError
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'mine.pcap').write_bytes(b'not even a pcap')
+    with pytest.raises(Rtl8814auError) as direct:
+        pcap_frames('mine.pcap')
+    here = session.CaptureFiles(pcap='mine.pcap')
+    assert here.answer({'do': 'pcap', 'path': 'mine.pcap'}) == {'refused': direct.value.to_json()}
+    assert here.refused is None
+
+
+def test_a_close_that_fails_lets_the_capture_unwind_as_it_does_in_direct_mode(tmp_path):
+    from rtl8814au._capture import session
+    path = str(tmp_path / 'mine.pcap')
+    here = session.CaptureFiles(path=path)
+    assert here.answer({'do': 'create', 'path': path, 'header': b'HEAD'}) == {}
+    real, calls = here.files.close, []
+
+    def close_once_failing():
+        calls.append(1)
+        if len(calls) == 1:
+            raise OSError(28, 'No space left on device')
+        real()
+    here.files.close = close_once_failing
+    assert here.answer({'do': 'close'}) == {'error': {'errno': 28, 'strerror': 'No space left on device'}}
+    # the radio host's capture unwinds as direct mode does: it cuts the file back and closes it again
+    assert 'error' not in here.answer({'do': 'truncate', 'size': 4})
+    assert here.answer({'do': 'close'}) == {}
+    assert here.refused is None
+
+
+def test_a_refused_step_wins_over_a_jsonrpc_error_the_radio_host_answers(tmp_path, monkeypatch):
+    monkeypatch.setenv('RELAY_TEST_REPLY_ERROR', '1')
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(tmp_path / 'mine.pcapng')),
+                            [{'do': 'exists', 'path': '/etc/hosts'}])
+    assert 'error' in got[0]
     assert env['ok'] is False and env['error']['code'] == 'permission'
 
 

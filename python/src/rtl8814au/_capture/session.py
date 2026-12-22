@@ -265,9 +265,9 @@ class RemoteFiles(object):
         self._step('remove', {'path': path})
 
 
-def _own(named, own):
-    """Whether the path a step NAMED is exactly the call's OWN one, and that one an absolute path."""
-    return isinstance(own, str) and os.path.isabs(own) and '\0' not in own and named == own
+def _own(named, own, absolute=True):
+    """Whether the path a step NAMED is exactly the call's OWN one (and that one absolute, when ABSOLUTE)."""
+    return isinstance(own, str) and (os.path.isabs(own) or not absolute) and '\0' not in own and named == own
 
 
 class CaptureFiles(object):
@@ -277,8 +277,8 @@ class CaptureFiles(object):
     Every step is bound to the client's own op, never to what the radio host names: PATH is the call's own
     `path` argument (monitor.capture), PCAP its own `pcap` argument (monitor.inject, monitor.exchange). A probe
     only of PATH, one create of PATH, its writes, truncation and close only after that create, a remove only of
-    the file this call made before its header was in, one read of PCAP; a path that is not absolute is never
-    used. Any other step is refused unexecuted (an error answer, so the radio host's op fails as a file error),
+    the file this call made before its header was in, one read of PCAP (as given: direct mode reads a relative
+    one where it runs); a PATH that is not absolute is never used. Any other step is refused unexecuted (an error answer, so the radio host's op fails as a file error),
     `refused` says why, and every later step of the call is refused too: the relay answers the call with an
     error envelope of its own."""
 
@@ -299,7 +299,7 @@ class CaptureFiles(object):
         if self.refused is not None:
             return self.refused
         if do == 'pcap':
-            ok = _own(named, self.pcap) and not self.read
+            ok = _own(named, self.pcap, absolute=False) and not self.read   # read where direct mode would
         elif do in ('exists', 'create', 'remove'):
             ok = _own(named, self.path) and {'exists': not self.created,
                                              'create': not self.created,
@@ -342,8 +342,8 @@ class CaptureFiles(object):
             elif do == 'truncate':
                 self.files.truncate(req['size'])
             elif do == 'close':
-                self.closed = True
                 self.files.close()
+                self.closed = True      # a close that failed is asked again as the capture unwinds
             else:                       # remove: the file this call made, its header not in
                 self.files.remove(self.path)
         except RingCorrupt as error:
