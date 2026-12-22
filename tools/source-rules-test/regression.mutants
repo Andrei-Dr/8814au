@@ -1635,3 +1635,15 @@ perl s/(\tbool stored = _FALSE;\n\n)\t_enter_critical_bh\(&\(pmlmepriv->scanned_
 mutant regression 949 (station.rules): the end of a roam scan reads the address through the stored roam target, untested and outside the queue's lock
 file core/rtw_mlme.c
 perl s/\t\t\t\t\tif \(rtw_roam_target_addr\(pmlmepriv, roam_addr\)\)\n\t\t\t\t\t\trtw_ft_start_roam\(adapter, roam_addr\);/\t\t\t\t\trtw_ft_start_roam(adapter, (u8 *)pmlmepriv->roam_network->network.MacAddress);/
+
+mutant regression 950 (station.rules): a scan result takes its channel from a DS element with an empty body, the byte behind the element
+file core/rtw_mlme_ext.c
+perl s/\tif \(p && len >= 1\)\n(\t\tbssid->Configuration\.DSConfig = \*\(p \+ 2\);)/\tif (p)\n$1/
+
+mutant regression 951 (station.rules): a scan result takes its channel from an HT operation element with an empty body, the byte behind the element
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(p && len >= 1\) \{\n(\t\t\tstruct HT_info_element \*HT_info)/\t\tif (p) {\n$1/
+
+mutant regression 952 (station.rules): with wifi_spec set a scan result reads two bytes of HT capabilities from an element that has one
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(p && len >= 2\) \{\n(\t\t\tstruct HT_caps_element\t\*pHT_caps;)/\t\tif (p && len > 0) {\n$1/

@@ -413,3 +413,20 @@ in core/rtw_mlme.c rtw_surveydone_event_callback under CONFIG_RTW_80211R
 guard if \(rtw_roam_target_addr\(pmlmepriv, roam_addr\)\) => rtw_ft_start_roam\(adapter, roam_addr\);
 in core/rtw_rson.c
 never roam_network
+
+# A scan result's channel is the DS element's one byte or, without one, the
+# primary channel of the HT operation element; with wifi_spec set the HT
+# capabilities' first two bytes are read for the 40 MHz intolerant bit. The
+# search for an element tests that its body lies inside the frame, not that
+# it has the byte read: an element with an empty body (or one byte of HT
+# capabilities) from any beacon or probe response gave the byte behind it,
+# the next element's or, at the end of a frame that fills the 768 bytes, the
+# byte behind the buffer. One too short counts as missing.
+rule a scan result reads its channel and the HT capabilities only from an element long enough for the field, and one too short counts as missing
+in core/rtw_mlme_ext.c collect_bss_info
+call bssid->Configuration\.DSConfig = \*\(p \+ 2\); inside if \(p && len >= 1\)
+guard if \(p && len >= 1\) \{ => struct HT_info_element \*HT_info = \(struct HT_info_element \*\)\(p \+ 2\); => bssid->Configuration\.DSConfig = HT_info->primary_channel;
+guard if \(p && len >= 2\) \{ => pHT_caps = \(struct HT_caps_element \*\)\(p \+ 2\);
+count 1 Configuration\.DSConfig = \*\(p \+ 2\)
+count 1 HT_info->primary_channel
+count 1 HT_caps_info
