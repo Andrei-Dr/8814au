@@ -2036,9 +2036,19 @@ void rtw_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generate
 	cur_scanned = READ_ONCE(pmlmepriv->cur_network_scanned);
 	if (cur_scanned) {
 		WLAN_BSSID_EX	*current_joined_bss = &(cur_scanned->network);
-		if (current_joined_bss) {
+		/*
+		 * The length of the entry's cached elements, taken once: this
+		 * runs outside scanned_queue.lock, where a scan result of the
+		 * same BSS may be rewriting the entry. A length no entry can
+		 * have (below the fixed fields, above the buffer) is not
+		 * searched: the search clamps its window to the buffer's size
+		 * from where it starts, 12 bytes behind the entry.
+		 */
+		u32 ies_len = READ_ONCE(current_joined_bss->IELength);
+
+		if (ies_len >= _FIXED_IE_LENGTH_ && ies_len <= MAX_IE_SZ) {
 			wps_ie = rtw_get_wps_ie(current_joined_bss->IEs + _FIXED_IE_LENGTH_,
-				current_joined_bss->IELength - _FIXED_IE_LENGTH_, NULL, &wpsie_len);
+				ies_len - _FIXED_IE_LENGTH_, NULL, &wpsie_len);
 			if (wps_ie && wpsie_len > 0) {
 				u8 *attr = NULL;
 				u32 attr_len;

@@ -280,3 +280,18 @@ in core/rtw_mlme.c rtw_indicate_disconnect
 guard if \(attr && attr_len > 4\) => \*\(attr \+ 4\) = 0;
 count 1 \*\(attr \+ 4\) = 0;
 count 1 ^if \(attr
+
+# The window that search walks is the entry's cached elements behind the 12
+# fixed bytes, by the entry's own length. The report runs outside the queue's
+# lock, where a scan result of the same BSS may be rewriting the entry: the
+# length is taken once, and one that no entry can have (below the fixed bytes,
+# where the subtraction wraps, or above the buffer) is not searched. The
+# search clamps a window to the buffer's size counted from where it starts,
+# so such a length reached 12 bytes behind the entry.
+rule the disconnect report searches the joined network's cached elements only by a length that lies inside the entry
+in core/rtw_mlme.c rtw_indicate_disconnect
+call u32 ies_len = READ_ONCE\(current_joined_bss->IELength\); inside if \(cur_scanned\) \{
+guard if \(ies_len >= _FIXED_IE_LENGTH_ && ies_len <= MAX_IE_SZ\) \{ => wps_ie = rtw_get_wps_ie\(current_joined_bss->IEs \+ _FIXED_IE_LENGTH_, ies_len - _FIXED_IE_LENGTH_, NULL, &wpsie_len\);
+count 1 current_joined_bss->IELength
+count 2 current_joined_bss->
+count 1 rtw_get_wps_ie\(

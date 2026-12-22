@@ -1543,3 +1543,19 @@ perl s/(\t\t\/\* update vht op ie: [^\n]*\n)/\t\tif (vht_op_ie)\n\t\t\tSET_VHT_O
 mutant regression 746 (ap-beacon-data.rules): the offset written into the HT operation element once more, ahead of the test of its length
 file core/rtw_ap.c
 perl s/(\t\t\/\* update ht op ie: [^\n]*\n)/\t\tif (ht_op_ie)\n\t\t\tSET_HT_OP_ELE_2ND_CHL_OFFSET(ht_op_ie + 2, SCN);\n$1/
+
+mutant regression 747 (station.rules): the disconnect report searches the cached elements by a length below the fixed bytes -- the subtraction wraps and the window ends 12 bytes behind the scan entry
+file core/rtw_mlme.c
+perl s/if \(ies_len >= _FIXED_IE_LENGTH_ && ies_len <= MAX_IE_SZ\) \{/if (ies_len <= MAX_IE_SZ) {/
+
+mutant regression 748 (station.rules): the disconnect report searches the cached elements by a length above their buffer
+file core/rtw_mlme.c
+perl s/if \(ies_len >= _FIXED_IE_LENGTH_ && ies_len <= MAX_IE_SZ\) \{/if (ies_len >= _FIXED_IE_LENGTH_) {/
+
+mutant regression 749 (station.rules): the disconnect report tests one read of the entry's element length and searches by another -- a scan result may have rewritten the entry in between
+file core/rtw_mlme.c
+perl s/(current_joined_bss->IEs \+ _FIXED_IE_LENGTH_,\n\t+)ies_len - _FIXED_IE_LENGTH_/$1current_joined_bss->IELength - _FIXED_IE_LENGTH_/
+
+mutant regression 750 (station.rules): the disconnect report takes the entry's element length by a plain read, which the compiler may make again behind the test
+file core/rtw_mlme.c
+perl s/u32 ies_len = READ_ONCE\(current_joined_bss->IELength\);/u32 ies_len = current_joined_bss->IELength;/
