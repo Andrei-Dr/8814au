@@ -10,7 +10,8 @@ the interface itself into monitor mode and sets its flags (its `fcsfail` source 
   iface.info        the channel the interface is on right now, against the channel Kismet reports over REST
   counters.read     the receive counters, once per sample: the change of each against the interval and Kismet's
                     packet rate, so a hop shows up as a burst of rx_urb_* or rx_drop_* movement; only the rows
-                    the manifest labels kind counter (a gauge's difference is no movement)
+                    the manifest labels kind counter (a gauge's difference is no movement); a module of another
+                    API answers unlabeled rows, and the script says once why the moved column stays empty
 
 No write op is called on either side: Kismet owns the channel, the type and the flags of the phy, and a second
 writer would race it.
@@ -32,10 +33,12 @@ from kismet_rest import Kismet, KismetError, field, hopping, source_on
 
 
 def rx_counters(iface):
-    """{name: value} of the interface's receive rows of kind counter: gauges and thresholds (rx_urb_in_flight,
-    rx_skbq_len, ...) go up and down, so their difference between two samples is no movement."""
-    return dict((c['name'], c['value']) for c in iface.counters.read()['counters']
-                if c['name'].startswith('rx_') and c.get('kind') == 'counter')
+    """(labeled, {name: value} of the interface's receive rows of kind counter): gauges and thresholds
+    (rx_urb_in_flight, rx_skbq_len, ...) go up and down, so their difference between two samples is no movement.
+    Unlabeled (a module of another API) no row carries its kind, so none is known to be a counter."""
+    got = iface.counters.read()
+    return got['labeled'], dict((c['name'], c['value']) for c in got['counters']
+                                if c['name'].startswith('rx_') and c.get('kind') == 'counter')
 
 
 def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
@@ -72,7 +75,10 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
 
         info = iface.info()
         say('sdk %s iftype=%s freq=%s width=%s' % (a.ifname, info['iftype'], info['freq'], info['width']))
-        previous = rx_counters(iface)
+        labeled, previous = rx_counters(iface)
+        if not labeled:
+            say('sdk counters.read is unlabeled (the module\'s rtw_api %s is not this SDK\'s catalog): no row is '
+                'known to be a counter, so the moved column stays empty' % module['rtw_api'])
         packets = field(src, 'num_packets', 0)
         seen = set([info['freq']])
         for n in range(1, a.samples + 1):
@@ -80,7 +86,7 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
             src = source_on(rest.sources(), a.ifname) or src
             info = iface.info()
             seen.add(info['freq'])
-            now = rx_counters(iface)
+            now = rx_counters(iface)[1]
             moved = ' '.join('%s %+d' % (k, now[k] - previous.get(k, 0)) for k in sorted(now))
             rate = (field(src, 'num_packets', 0) - packets) / a.interval
             packets = field(src, 'num_packets', 0)

@@ -425,6 +425,20 @@ def test_observing_an_interface_the_sdk_cannot_read_is_exit_3_with_the_error_not
     assert t.sent == []
 
 
+@pytest.mark.parametrize('rtw_api', [None, '9.0+000000000000'])   # a module with no rtw_api; another MAJOR
+def test_unlabeled_counters_say_once_why_the_moved_line_is_empty(rtw_api):
+    """counters.read answers labeled false: no row carries its kind, so none is known to be a counter and the
+    moved line is empty; the example says why, once, instead of printing empty lines."""
+    mod = load_example('kismet_observe')
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--samples', '3'], fk, w=fake.world(rtw_api=rtw_api))
+    assert code == 0, text
+    why = [line for line in text.splitlines() if 'unlabeled' in line]
+    assert len(why) == 1 and 'moved' in why[0] and str(rtw_api) in why[0], text
+    assert text.count('sample ') == 3 and 'rx_skip_crc_err' not in text
+    assert t.sent == []
+
+
 def test_the_moved_line_counts_counters_only_never_gauges():
     """A gauge's difference between two samples is no movement: only rows of kind counter are counted."""
     gauges = [c['name'] for c in M.counters['counters'] if c['name'].startswith('rx_') and c['kind'] != 'counter']
