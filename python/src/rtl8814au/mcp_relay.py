@@ -430,7 +430,8 @@ class RemoteCaller(object):
                 for name in ('format', 'snaplen', 'ifname', 'max_frames', 'max_bytes')))
         elif op == 'monitor.exchange':
             # the window keeps the client's max_answers (the catalog's default when it gave none), never a step's
-            files = session.CaptureFiles(pcap=args.get('pcap'),
+            # and tells frames apart by the client's own match rule and sent frames, never the step's
+            files = session.CaptureFiles(pcap=args.get('pcap'), match=args.get('match'), frames=args.get('frames'),
                                          exchange=args.get('max_answers', default['max_answers']))
         else:
             files = session.CaptureFiles(pcap=args.get('pcap'))

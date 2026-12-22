@@ -342,7 +342,8 @@ class CaptureFiles(object):
     no create."""
 
     def __init__(self, path=None, pcap=None, exchange=None, format='pcapng', snaplen=None, ifname=None,
-                 max_frames=None, max_bytes=None):
+                 max_frames=None, max_bytes=None, match=None, frames=None):
+        self.match, self.sent = match, frames     # the client's exchange rule and frames (hex), or its pcap's
         self.files = LocalFiles()
         self.writer = None
         self.path, self.pcap, self.exchange = path, pcap, exchange
@@ -357,6 +358,7 @@ class CaptureFiles(object):
         self.opened = False         # this call's one window was asked
         self.size = self.frames = 0     # what this host wrote of the file: its bytes and its frames
         self.marks = []             # (size, frames) after the header and after each counted write
+        self.sent_pcap = None       # the frames of the client's pcap, once this host read them for the call
 
     def _bounds(self):
         """(record kind, stored snap length) of the client's arguments, or None when the capture itself refuses
@@ -422,6 +424,21 @@ class CaptureFiles(object):
         return ('the radio host asked the file step %r of %r, which is not this call\'s own %s: refused, nothing '
                 'was done' % (do, named, 'pcap' if do == 'pcap' else 'path'))
 
+    def _window_why(self, req):
+        """Why the window step REQ does not tell frames apart by the client's own match rule and sent frames
+        (its `frames`, or the pcap frames this host read for the call), or None."""
+        from .. import _exchange, _inject
+        try:
+            rule = _exchange.check_rule({} if self.match is None else self.match)
+            sent = _inject.parse_frames(self.sent) if self.sent is not None else self.sent_pcap
+        except Exception:
+            return 'the client\'s match or frames allow no window'
+        if req.get('rule') != rule:
+            return 'its match rule is not the client\'s'
+        if sent is None or req.get('dot11') != list(sent):
+            return 'its sent frames are not the client\'s'
+        return None
+
     def _deny(self, why):
         self.refused = why
         return {'error': {'errno': errno.EPERM, 'strerror': why}}
@@ -431,7 +448,12 @@ class CaptureFiles(object):
         if why is not None:
             return self._deny(why)
         do = req.get('do')
-        if do == 'create':
+        if do == 'window':
+            why = self._window_why(req)
+            if why is not None:
+                return self._deny('the radio host asked a window that is not the client\'s exchange: %s: refused, '
+                                  'nothing was done' % why)
+        elif do == 'create':
             why = self._header_why(req.get('header'))
             if why is not None:
                 return self._deny('the radio host asked to create the call\'s file with a header it does not '
@@ -498,7 +520,8 @@ class CaptureFiles(object):
             elif do == 'pcap':
                 from ..op_monitor import pcap_frames
                 try:
-                    return {'frames': list(pcap_frames(self.pcap))}
+                    self.sent_pcap = list(pcap_frames(self.pcap))
+                    return {'frames': self.sent_pcap}
                 except Rtl8814auError as error:
                     return {'refused': error.to_json()}
             elif do == 'truncate':

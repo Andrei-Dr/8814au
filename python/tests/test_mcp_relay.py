@@ -920,7 +920,8 @@ def test_an_exchange_finished_on_the_relays_host_equals_the_direct_answer_frame_
                                                                                           scenario, warning):
     direct = exchange_env(monkeypatch, args, scenario=scenario, **opts)
     monkeypatch.undo()
-    here, there, _ = relay_files(exchange=args.get('max_answers', 64))
+    here, there, _ = relay_files(exchange=args.get('max_answers', 64), match=args.get('match'),
+                                 frames=[PROBE.hex()])
     harvested = over_the_wire(exchange_env(monkeypatch, args, files=there, scenario=scenario, **opts))
     assert harvested['result']['$harvest'] == 'exchange'
     relayed = mcp_relay._finish(harvested, here)
@@ -940,7 +941,7 @@ def test_a_busy_window_crosses_in_blocks_while_it_is_heard_and_the_relay_keeps_m
     direct = exchange_env(monkeypatch, args, replies=busy)
     monkeypatch.undo()
     monkeypatch.setattr(op_monitor, 'HEARD_BLOCK_BYTES', 2048)
-    here = session.CaptureFiles(exchange=4)
+    here = session.CaptureFiles(exchange=4, frames=[PROBE.hex()])
     held = []
 
     def ask(do, params):
@@ -965,7 +966,7 @@ def test_a_cut_windows_cut_ms_does_not_count_the_last_heard_steps_round_trip(mon
     args, opts = {'window_ms': 5000}, {'timeout_ms': 300}
     direct = exchange_env(monkeypatch, args, **opts)
     monkeypatch.undo()
-    here = session.CaptureFiles(exchange=64)
+    here = session.CaptureFiles(exchange=64, frames=[PROBE.hex()])
 
     def ask(do, params):
         if do == 'heard':
@@ -1039,7 +1040,7 @@ def test_the_radio_host_decodes_no_frame_of_a_relayed_exchange(monkeypatch):
     from rtl8814au import _exchange, radiotap
     from rtl8814au._capture import frame, session
     # both hosts run in this process: the relay takes the window's steps once the decoders are back
-    here, steps = session.CaptureFiles(exchange=64), []
+    here, steps = session.CaptureFiles(exchange=64, frames=[PROBE.hex()]), []
 
     def ask(do, params):
         steps.append(json.loads(json.dumps(dict(params, do=do), separators=(',', ':'), default=serve.encode)))
