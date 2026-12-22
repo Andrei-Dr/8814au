@@ -1287,3 +1287,7 @@ perl s/(\t\tstruct wlan_network \*scanned = )READ_ONCE\((pmlmepriv->cur_network_
 mutant regression 648 (station.rules): an IBSS created over the oldest scan entry, the pool being empty, leaves that entry named as the network joined before
 file core/rtw_cmd.c
 perl s/\t\t\t\/\* the entry becomes the new IBSS's where it lies \*\/\n\t\t\trtw_scan_entry_gone\(pmlmepriv, pwlan\);\n//
+
+mutant regression 649 (station.rules): the disconnect report clears the byte behind a "selected registrar" attribute whose body is empty -- behind elements that fill their buffer that is the first byte behind the scan entry
+file core/rtw_mlme.c
+perl s/\t\t\t\tif \(attr && attr_len > 4\)\n(\t\t\t\t\t\*\(attr \+ 4\) = 0;\n)/\t\t\t\tif (attr)\n$1/

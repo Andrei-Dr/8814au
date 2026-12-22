@@ -2041,7 +2041,15 @@ void rtw_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generate
 				u32 attr_len;
 				attr = rtw_get_wps_attr(wps_ie, wpsie_len, WPS_ATTR_SELECTED_REGISTRAR,
 							NULL, &attr_len);
-				if (attr)
+				/*
+				 * The attribute whole: 4 bytes of id and length,
+				 * then the body. One with an empty body has no
+				 * byte to clear: what follows it is the next
+				 * attribute, the next element, or the end of the
+				 * elements (and of the scan entry, when they fill
+				 * their buffer).
+				 */
+				if (attr && attr_len > 4)
 					*(attr + 4) = 0;
 			}
 		}

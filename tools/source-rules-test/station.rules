@@ -269,3 +269,14 @@ guard if \(mlme->cur_network_scanned == NULL\) \{ => rtw_warn_on\(1\); => goto e
 # and the one call above, inside the hold
 in core/rtw_mlme.c
 count 2 rtw_check_roaming_candidate\(
+
+# The disconnect report clears the WPS "selected registrar" byte in the cached
+# elements of the network joined. The search hands back the attribute whole (4
+# bytes of id and length, then its body) and the length of that: an attribute
+# with an empty body has no byte to clear, and the byte behind it is the next
+# attribute's, the next element's, or the first one behind the elements.
+rule the disconnect report clears the "selected registrar" byte only in an attribute that has one
+in core/rtw_mlme.c rtw_indicate_disconnect
+guard if \(attr && attr_len > 4\) => \*\(attr \+ 4\) = 0;
+count 1 \*\(attr \+ 4\) = 0;
+count 1 ^if \(attr
