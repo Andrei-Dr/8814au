@@ -9,6 +9,7 @@
   rtl8814au tools --format anthropic|openai|mcp [--safety CLASS]
   rtl8814au mcp [--profile core|full] [--timeout-ms N] [--remote TARGET] [--remote-python PATH]
   rtl8814au prime
+  rtl8814au serve
   rtl8814au skill --path | --install DIR
   rtl8814au --version
 
@@ -16,6 +17,8 @@ mcp serves the ops as an MCP server on stdin and stdout (mcp.py) until stdin end
 lists the discovery ops plus find, describe and do, which reach every op; full lists one tool per op as well.
 With --remote TARGET it is instead the relay (mcp_relay.py): a plain forwarder to one long-lived
 `ssh TARGET PATH -m rtl8814au mcp` server on the radio host, the profile and timeout passed through to it.
+serve is the radio-host endpoint the relay sends ops to (serve.py): JSON-RPC over stdin and stdout until stdin
+ends; it serves no MCP itself.
 prime prints the session prime (prime.py): the discovery calls in one plain-text block, exit 0 even when one of
 them answered an error (the block names it). skill --path prints the directory of the skill this install carries;
 skill --install DIR copies it into DIR/rtl8814au for a host without MCP, never overwriting (skill.py).
@@ -220,6 +223,11 @@ def main(argv=None, caller=None, stdout=None):
                 return mcp_relay.run(remote, remote_python or mcp_relay.DEFAULT_REMOTE_PYTHON, profile,
                                      timeout_ms)
             return mcp.run(caller, timeout_ms, profile)
+        if cmd == 'serve':
+            if len(argv) != 1:
+                raise Usage('serve takes no argument')
+            from . import serve
+            return serve.run(caller)
         if cmd == 'skill':
             from . import skill
             rest = argv[1:]

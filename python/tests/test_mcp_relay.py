@@ -481,3 +481,74 @@ def test_the_close_grace_follows_the_op_timeout_with_the_five_second_floor():
     assert mcp_relay.close_grace(30000) == 35
     assert mcp_relay.close_grace(1000) == 6
     assert mcp_relay.close_grace(0) == mcp_relay.CLOSE_WAIT_SECONDS
+
+
+# the radio-host endpoint: python -m rtl8814au serve (line-delimited JSON-RPC 2.0, one object per line)
+
+
+def endpoint_lines(lines, caller=None):
+    """LINES (dicts or raw bytes) through an Endpoint over CALLER (a fake by default): its exit code, the
+    answers it wrote, parsed, and the raw bytes."""
+    from rtl8814au import serve
+    caller = caller or ops.Caller(M, ops.REGISTRY, fake.FakeTransport())
+    out = io.BytesIO()
+    inp = io.BytesIO(b''.join((x if isinstance(x, bytes) else json.dumps(x).encode()) + b'\n' for x in lines))
+    code = serve.Endpoint(caller, out).serve(inp)
+    raw = out.getvalue()
+    assert raw.endswith(b'\n') or not raw
+    return code, [json.loads(x) for x in raw.splitlines()], raw
+
+
+def test_the_endpoint_hello_names_the_sdk_the_catalog_and_the_loaded_module():
+    from rtl8814au import __version__
+    code, answers, _ = endpoint_lines([req(1, 'hello', {})])
+    assert code == 0
+    r = answers[0]['result']
+    assert answers[0]['id'] == 1 and answers[0]['jsonrpc'] == '2.0'
+    assert sorted(r) == ['api_id', 'python', 'rtw_api', 'sdk_version']
+    assert r['sdk_version'] == __version__ and r['api_id'] == M.rtw_api
+    assert r['rtw_api'] == M.rtw_api  # the fake world's module is a build of this tree
+    assert r['python'] == '%d.%d.%d' % sys.version_info[:3]
+    _, answers, _ = endpoint_lines([req(2, 'hello', {})], ops.Caller(M, ops.REGISTRY, fake.FakeTransport(
+        fake.world(rtw_api=None))))
+    assert answers[0]['result']['rtw_api'] is None  # a module that reports none
+
+
+def test_the_endpoint_call_answers_the_local_callers_envelope_unchanged():
+    want = ops.Caller(M, ops.REGISTRY, fake.FakeTransport()).call('iface.list', {}, timeout_ms=5000)
+    _, answers, raw = endpoint_lines([req(3, 'call', {'op': 'iface.list', 'args': {}, 'opts': {'timeout_ms': 5000}})])
+    assert answers[0]['result'] == want
+    assert raw == json.dumps({'jsonrpc': '2.0', 'id': 3, 'result': want}, separators=(',', ':')).encode() + b'\n'
+    # an op's failure is an Envelope inside a result, never a JSON-RPC error
+    _, answers, _ = endpoint_lines([req(4, 'call', {'op': 'iface.info', 'args': {'ifname': 'nope0'}})])
+    assert 'error' not in answers[0] and answers[0]['result']['ok'] is False
+    # every keyword option of the local caller passes by its own name
+    _, answers, _ = endpoint_lines([req(5, 'call', {'op': 'iface.list', 'args': {},
+                                                    'opts': {'dry_run': False, 'strict': True, 'timeout_ms': 900,
+                                                             'allow': []}})])
+    assert answers[0]['result']['ok'] is True
+
+
+@pytest.mark.parametrize('line,code', [
+    (b'{not json', -32700),
+    (json.dumps(req(1, 'nope', {})).encode(), -32601),
+    (json.dumps(req(1, 'call', {'args': {}})).encode(), -32602),                       # no op
+    (json.dumps(req(1, 'call', {'op': 'iface.list', 'opts': {'bogus': 1}})).encode(), -32602),
+    (json.dumps(req(1, 'call', {'op': 'iface.list', 'args': []})).encode(), -32602),
+    (json.dumps([req(1, 'hello', {})]).encode(), -32600),                              # a batch
+])
+def test_a_transport_level_failure_is_a_jsonrpc_error_object(line, code):
+    _, answers, _ = endpoint_lines([line])
+    assert answers[0]['error']['code'] == code and 'result' not in answers[0]
+
+
+def test_the_endpoint_answers_in_order_and_exits_zero_at_eof_after_the_last_call():
+    code, answers, _ = endpoint_lines([req(1, 'hello', {}), {'jsonrpc': '2.0', 'method': 'note'},
+                                       req(2, 'call', {'op': 'iface.list'})])
+    assert code == 0 and [a['id'] for a in answers] == [1, 2]  # a notification gets no answer
+
+
+def test_the_endpoint_runs_as_python_m_rtl8814au_serve_and_ends_at_eof():
+    p = subprocess.run([sys.executable, '-m', 'rtl8814au', 'serve'], input=b'', capture_output=True,
+                       env=env_for(), cwd=ROOT, timeout=60)
+    assert p.returncode == 0 and p.stdout == b''
