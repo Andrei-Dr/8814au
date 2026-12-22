@@ -66,7 +66,8 @@ Parent skill: rtl8814au
 - [op-sta.connect.md](op-sta.connect.md): Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it).
 - [op-sta.disconnect.md](op-sta.disconnect.md): Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it).
 - [op-sta.status.md](op-sta.status.md): The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.
-- [op-station.md](op-station.md): The ops of the `station` namespace: `station.list`.
+- [op-station.link.md](op-station.link.md): What `iw dev IF link` prints, from nl80211 alone: the BSS the interface is linked to (BSSID, SSID, frequency, beacon interval) and that AP's own entry (signal, rates, counts); not linked is a normal answer.
+- [op-station.list.md](op-station.list.md): The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.
 
 ## Schemas
 
@@ -162,6 +163,7 @@ Parent skill: rtl8814au
 - [schema-StaSecurity.md](schema-StaSecurity.md): open: key_mgmt NONE; wpa2-psk: WPA-PSK, PMF optional; sae: SAE (WPA3-Personal), PMF required; wpa2-psk+sae: both (WPA3 transition), PMF optional
 - [schema-StaStatus.md](schema-StaStatus.md): A station as wpa_supplicant reports it (STATUS); null where the daemon reports nothing
 - [schema-Station.md](schema-Station.md): one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0
+- [schema-StationLink.md](schema-StationLink.md): The `StationLink` schema of the catalog.
 - [schema-Stations.md](schema-Stations.md): The `Stations` schema of the catalog.
 - [schema-Telemetry.md](schema-Telemetry.md): The `Telemetry` schema of the catalog.
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.

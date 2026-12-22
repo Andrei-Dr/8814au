@@ -1,15 +1,11 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
-# station ops
-
-The ops of the `station` namespace: `station.list`.
-
-Parent skill: rtl8814au
-
-## station.list
+# station.list
 
 The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.
+
+Parent skill: rtl8814au
 
 | | |
 |:---|:---|

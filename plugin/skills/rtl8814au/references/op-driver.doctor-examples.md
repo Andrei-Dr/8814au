@@ -173,6 +173,10 @@ Its `result`:
       "may_run": true,
       "reason": null
     },
+    "station.link": {
+      "may_run": true,
+      "reason": null
+    },
     "station.list": {
       "may_run": true,
       "reason": null

@@ -127,6 +127,11 @@
       "record": "a GET_STATION dump of the adapter's interface as a station joined to an AP and as an AP with a client; no station was linked when the fixtures were recorded"
     },
     {
+      "id": "station_get",
+      "models": "GET_STATION of one peer by NL80211_ATTR_MAC (station.link asks for its AP so): that peer's entry as fake.with_stations gives it, ENOENT for a peer the interface does not have and on the monitor vif (cfg80211_rtw_get_station answers -ENOENT for both)",
+      "record": "GET_STATION of the AP's BSSID on the adapter's interface joined to an AP, and of a MAC it has no entry for; no station was linked when the fixtures were recorded"
+    },
+    {
       "id": "scan_dump",
       "models": "the GET_SCAN dump of an interface (fake.with_bsses): one NEW_SCAN_RESULTS message per BSS with the nested NL80211_BSS_* attributes a test gives (the ones nl80211_send_bss puts for an entry the driver informed with a beacon or probe response frame)",
       "record": "a GET_SCAN dump of the adapter's interface after a scan near an AP of the test SSID; no scan had run when the fixtures were recorded"

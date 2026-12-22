@@ -186,7 +186,12 @@ def test_every_call_an_op_makes_is_one_its_x_transport_declares():
             ('reg.set', {'alpha2': 'DE'}, F.world()),
             ('params.set', {'name': 'rtw_inject_hold_us', 'value': 250}, F.world()),
             ('sta.connect', CONNECT, F.world()),
-            ('sta.disconnect', {'ifname': 'wlan0'}, F.with_connection(F.world()))]
+            ('sta.disconnect', {'ifname': 'wlan0'}, F.with_connection(F.world())),
+            # linked, so the AP's own entry is read too (GET_STATION by the BSSID)
+            ('station.link', {'ifname': 'wlan0'}, F.with_stations(F.with_bsses(F.world(iftype='station'), 'wlan0', [
+                {'NL80211_BSS_BSSID': '02:00:00:00:02:01', 'NL80211_BSS_FREQUENCY': 5180,
+                 'NL80211_BSS_STATUS': M.value('nl80211_bss_status', 'NL80211_BSS_STATUS_ASSOCIATED')}]),
+                'wlan0', {'02:00:00:00:02:01': {'NL80211_STA_INFO_SIGNAL': -41}}))]
         assert set(op for op, _, _ in runs) == set(ops.REGISTRY.ops)
         for op, args, w in runs:
             t = F.FakeTransport(w)

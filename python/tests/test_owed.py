@@ -24,6 +24,9 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'foreign_wiphy', 'write_ack_set_interface', 'write_ack_set_channel', 'write_ack_new_interface',
           'write_ack_del_interface', 'write_eperm', 'files', 'link_state', 'ethtool_values', 'fcsfail_gauges',
           'packet_ring',
+          # station.link: GET_STATION of the AP by its BSSID, the doit `iw link` sends (the driver registers its
+          # dump only with CONFIG_AP_MODE); no station was linked when the fixtures were recorded
+          'station_get',
           # the recorder reads no driver information (ETHTOOL_GDRVINFO), and the recorded module reported no
           # firmware in it: driver.identity's firmware is tested over the answer fake.py models
           'ethtool_drvinfo',

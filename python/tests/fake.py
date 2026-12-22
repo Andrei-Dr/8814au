@@ -647,7 +647,7 @@ class FakeTransport(Transport):
         it (with_stations), in its order, each with the STA_INFO attributes as given (a test gives exactly what the
         driver fills). The monitor vif's dump ends at once: cfg80211_rtw_dump_station answers -ENOENT for it."""
         if not dump:
-            raise AssertionError('fake: no recording of a GET_STATION of one peer and no model of it')
+            return self._get_one_station(attrs)
         n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
         self.model('station_dump')
         if i.get('vif'):
@@ -656,6 +656,19 @@ class FakeTransport(Transport):
                  'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_MAC': mac,
                            'NL80211_ATTR_GENERATION': 1, 'NL80211_ATTR_STA_INFO': copy.deepcopy(info)}}
                 for mac, info in self.w.get('stations', {}).get(n, {}).items()]
+
+    def _get_one_station(self, attrs):
+        """GET_STATION of one peer, NL80211_ATTR_MAC (owed: station_get): that peer's entry as the world gives it
+        (with_stations); ENOENT for a peer the interface does not have and on the monitor vif, as
+        cfg80211_rtw_get_station answers both."""
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        self.model('station_get')
+        info = self.w.get('stations', {}).get(n, {}).get(attrs.get('NL80211_ATTR_MAC'))
+        if i.get('vif') or info is None:
+            raise TransportError(errno.ENOENT, 'No such file or directory')
+        return [{'cmd': 'NL80211_CMD_NEW_STATION',
+                 'attrs': {'NL80211_ATTR_IFINDEX': i['ifindex'], 'NL80211_ATTR_MAC': attrs['NL80211_ATTR_MAC'],
+                           'NL80211_ATTR_GENERATION': 1, 'NL80211_ATTR_STA_INFO': copy.deepcopy(info)}}]
 
     def _trigger_scan(self, attrs):
         """TRIGGER_SCAN (owed: scan_run) as nl80211_trigger_scan and cfg80211_rtw_scan answer it for the adapter's
