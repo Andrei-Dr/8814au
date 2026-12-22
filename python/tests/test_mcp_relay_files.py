@@ -745,8 +745,10 @@ def test_a_call_refused_for_its_arguments_alone_takes_no_step_on_the_relay(tmp_p
 
 
 @pytest.mark.parametrize('op,args,opts,first,said', ARGS_ONLY, ids=ARGS_ONLY_IDS)
-def test_direct_mode_answers_a_call_refused_for_its_arguments_alone_as_before(tmp_path, op, args, opts, first,
-                                                                               said):
+def test_direct_mode_answers_a_call_refused_for_its_arguments_alone_in_its_words(tmp_path, op, args, opts, first,
+                                                                                 said):
+    # the words of every row whose comment names no change are the ones direct mode answered when these
+    # refusals ran inside the op: the binder runs the op's own check of its args, so only when it answers is moved
     import fake
     from rtl8814au import ops
     from rtl8814au.manifest import load
