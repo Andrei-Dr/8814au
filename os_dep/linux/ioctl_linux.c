@@ -1922,6 +1922,8 @@ static int rtw_wx_set_wap(struct net_device *dev,
 	_queue	*queue	= &(pmlmepriv->scanned_queue);
 	struct	wlan_network	*pnetwork = NULL;
 	NDIS_802_11_AUTHENTICATION_MODE	authmode;
+	NDIS_802_11_NETWORK_INFRASTRUCTURE mode = Ndis802_11AutoUnknown;
+	bool found = false;
 
 	/*
 	#ifdef CONFIG_CONCURRENT_MODE
@@ -1963,11 +1965,11 @@ static int rtw_wx_set_wap(struct net_device *dev,
 	/*
 	 * An AP joins no BSS, as rtw_wx_set_essid() says too. The mode
 	 * change below, for the kind of network the BSSID was last seen as,
-	 * would otherwise take the interface out of AP mode from here: with
-	 * the scan queue's spinlock held, and with stop_ap_mode() wiping the
-	 * key table beside the command thread, which is the one place that
-	 * writes it (the AP stop command; rtw_wx_set_mode() goes through it).
-	 * A mesh point is the same case: the mode change stops it through
+	 * would otherwise be asked to take the interface out of AP mode from
+	 * here, and leaving AP mode wipes the key table (stop_ap_mode()):
+	 * that is the command thread's alone, the one place that writes the
+	 * table (the AP stop command; rtw_wx_set_mode() goes through it).
+	 * A mesh point is the same case: it is stopped through
 	 * stop_ap_mode() too.
 	 */
 	if (check_fwstate(pmlmepriv, WIFI_AP_STATE | WIFI_MESH_STATE) == _TRUE) {
@@ -2016,17 +2018,25 @@ static int rtw_wx_set_wap(struct net_device *dev,
 		src_bssid = temp->sa_data;
 
 		if ((_rtw_memcmp(dst_bssid, src_bssid, ETH_ALEN)) == _TRUE) {
-			if (!rtw_set_802_11_infrastructure_mode(padapter, pnetwork->network.InfrastructureMode, 0)) {
-				ret = -1;
-				_exit_critical_bh(&queue->lock, &irqL);
-				goto cancel_ps_deny;
-			}
-
+			/* the entry is the scan queue's: only its kind of network leaves the lock */
+			mode = pnetwork->network.InfrastructureMode;
+			found = true;
 			break;
 		}
 
 	}
 	_exit_critical_bh(&queue->lock, &irqL);
+
+	/*
+	 * The mode change comes after the scan queue's lock, not under it: it
+	 * takes the MLME lock, which the join report holds when it takes the
+	 * scan queue's (rtw_joinbss_event_prehandle()), and it queues commands
+	 * and reports the end of a link.
+	 */
+	if (found && !rtw_set_802_11_infrastructure_mode(padapter, mode, 0)) {
+		ret = -1;
+		goto cancel_ps_deny;
+	}
 
 	rtw_set_802_11_authentication_mode(padapter, authmode);
 	/* set_802_11_encryption_mode(padapter, padapter->securitypriv.ndisencryptstatus); */
@@ -2485,6 +2495,8 @@ static int rtw_wx_set_essid(struct net_device *dev,
 	_list *phead;
 	struct wlan_network *pnetwork = NULL;
 	NDIS_802_11_AUTHENTICATION_MODE authmode;
+	NDIS_802_11_NETWORK_INFRASTRUCTURE mode = Ndis802_11AutoUnknown;
+	bool found = false;
 	NDIS_802_11_SSID ndis_ssid;
 	u8 *dst_ssid, *src_ssid;
 
@@ -2524,8 +2536,8 @@ static int rtw_wx_set_essid(struct net_device *dev,
 	/*
 	 * An AP joins no BSS. Nor does a mesh point from here: the mode
 	 * change below, for the kind of network the SSID was last seen as,
-	 * runs with the scan queue's spinlock held, and it cannot wait there
-	 * for the command thread to stop the mesh (rtw_leave_ap_mode()).
+	 * does not stop a mesh: that is the command thread's alone
+	 * (rtw_leave_ap_mode()), and a join request does not ask it to.
 	 */
 	if (check_fwstate(pmlmepriv, WIFI_AP_STATE | WIFI_MESH_STATE)) {
 		ret = -1;
@@ -2602,16 +2614,20 @@ static int rtw_wx_set_essid(struct net_device *dev,
 						continue;
 				}
 
-				if (rtw_set_802_11_infrastructure_mode(padapter, pnetwork->network.InfrastructureMode, 0) == _FALSE) {
-					ret = -1;
-					_exit_critical_bh(&queue->lock, &irqL);
-					goto cancel_ps_deny;
-				}
-
+				/* as in rtw_wx_set_wap(): only the kind of network leaves the lock */
+				mode = pnetwork->network.InfrastructureMode;
+				found = true;
 				break;
 			}
 		}
 		_exit_critical_bh(&queue->lock, &irqL);
+
+		/* as in rtw_wx_set_wap(): the mode change comes after the scan queue's lock */
+		if (found && !rtw_set_802_11_infrastructure_mode(padapter, mode, 0)) {
+			ret = -1;
+			goto cancel_ps_deny;
+		}
+
 		rtw_set_802_11_authentication_mode(padapter, authmode);
 		/* set_802_11_encryption_mode(padapter, padapter->securitypriv.ndisencryptstatus); */
 		if (rtw_set_802_11_ssid(padapter, &ndis_ssid) == _FALSE) {

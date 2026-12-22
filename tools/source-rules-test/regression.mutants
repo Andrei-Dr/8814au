@@ -1027,3 +1027,15 @@ perl s/(void update_mgntframe_attrib\(_adapter \*padapter, struct pkt_attrib \*p
 mutant regression 419 (mgnt-seq.rules): the management transmit entry writes the caller's number into the counter with a plain store again -- the store is no longer an atomic access and races every builder's draw of the counter
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\tATOMIC_SET\(&pmlmeext->mgnt_seq, pattrib->seqnum\);/\tpmlmeext->mgnt_seq = pattrib->seqnum;/
+
+mutant regression 439 (commands.rules): the set-BSSID request changes the mode for the network it found while it still holds the scan queue's lock -- the mode change takes the MLME lock under it, the order the join report takes the two in reversed
+file os_dep/linux/ioctl_linux.c
+perl s/(\n\t\t\tmode = pnetwork->network\.InfrastructureMode;\n\t\t\tfound = true;\n)/$1\t\t\trtw_set_802_11_infrastructure_mode(padapter, mode, 0);\n/
+
+mutant regression 440 (commands.rules): the set-SSID request changes the mode for the network it found while it still holds the scan queue's lock
+file os_dep/linux/ioctl_linux.c
+perl s/(\n\t\t\t\tmode = pnetwork->network\.InfrastructureMode;\n\t\t\t\tfound = true;\n)/$1\t\t\t\trtw_set_802_11_infrastructure_mode(padapter, mode, 0);\n/
+
+mutant regression 441 (commands.rules): the set-BSSID request takes the scan queue's lock again around the mode change it moved behind the lock
+file os_dep/linux/ioctl_linux.c
+perl s/(\n)(\tif \(found && !rtw_set_802_11_infrastructure_mode\(padapter, mode, 0\)\) \{\n\t\tret = -1;\n)(\t\tgoto cancel_ps_deny;\n\t\}\n)/$1\t_enter_critical_bh(&queue->lock, &irqL);\n$2\t\t_exit_critical_bh(&queue->lock, &irqL);\n$3\t_exit_critical_bh(&queue->lock, &irqL);\n/
