@@ -2935,7 +2935,12 @@ static void update_bcn_htinfo_ie(_adapter *padapter)
 
 	/*parsing HT_INFO_IE, currently only update ht_op_mode - pht_info->infos[1] & pht_info->infos[2] for wifi logo test*/
 	p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _HT_ADD_INFO_IE_, &len, (pnetwork->IELength - _BEACON_IE_OFFSET_));
-	if (p && len > 0) {
+	/*
+	 * The element is user space's and of any length: what follows changes
+	 * body bytes 1 to 3 (the width and the offset, then the operation mode),
+	 * so only in an element that has them.
+	 */
+	if (p && len >= 4) {
 		struct HT_info_element *pht_info = NULL;
 
 		pht_info = (struct HT_info_element *)(p + 2);
@@ -4439,8 +4444,8 @@ void rtw_ap_update_bss_chbw(_adapter *adapter, WLAN_BSSID_EX *bss, u8 ch, u8 bw,
 			#endif
 		}
 
-		/* update vht op ie */
-		if (vht_op_ie && vht_op_ielen) {
+		/* update vht op ie: the width and both center frequencies, body bytes 0 to 2 */
+		if (vht_op_ie && vht_op_ielen >= 3) {
 			if (bw < CHANNEL_WIDTH_80) {
 				SET_VHT_OPERATION_ELE_CHL_WIDTH(vht_op_ie + 2, 0);
 				SET_VHT_OPERATION_ELE_CHL_CENTER_FREQ1(vht_op_ie + 2, 0);
@@ -4485,8 +4490,8 @@ void rtw_ap_update_bss_chbw(_adapter *adapter, WLAN_BSSID_EX *bss, u8 ch, u8 bw,
 			#endif
 		}
 
-		/* update ht op ie */
-		if (ht_op_ie && ht_op_ielen) {
+		/* update ht op ie: the primary channel, then the offset and the width in body byte 1 */
+		if (ht_op_ie && ht_op_ielen >= 2) {
 			SET_HT_OP_ELE_PRI_CHL(ht_op_ie + 2, ch);
 			switch (offset) {
 			case HAL_PRIME_CHNL_OFFSET_LOWER:

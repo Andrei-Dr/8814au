@@ -53,3 +53,27 @@ call _rtw_memcpy\(pbss_network_ext->Ssid\.Ssid, \(void \*\)settings->ssid, setti
 call pbss_network_ext->Ssid\.SsidLength = settings->ssid_len; inside if \(ret == 0 && settings->ssid && settings->ssid_len\)
 count 2 ->Ssid\.SsidLength = settings->ssid_len;
 count 2 _rtw_memcpy\(pbss_network(_ext)?->Ssid\.Ssid,
+
+# The AP patches its own beacon data in place: the HT operation element when a
+# 40 MHz intolerant station comes or goes, the HT and VHT operation elements
+# at a change of channel or width. The data came from user space, and the
+# check of beacon data keeps an operation element of any length. So each
+# writer tests the body's length against the last byte it changes: the HT
+# operation mode is body bytes 2 and 3, the secondary channel offset and the
+# width are in body byte 1, the VHT center frequencies are body bytes 1 and 2.
+rule the AP changes bytes of the HT and VHT operation elements of its beacon data only in an element long enough to hold them
+in core/rtw_ap.c update_bcn_htinfo_ie
+guard if \(p && len >= 4\) \{ => pht_info = \(struct HT_info_element \*\)\(p \+ 2\); => \*\(u16 \*\)\(pht_info->infos \+ 1\) = cpu_to_le16\(pmlmepriv->ht_op_mode\);
+count 1 pht_info->
+count 1 ^if \(p( |\))
+in core/rtw_ap.c rtw_ap_update_bss_chbw
+count 1 ^if \(vht_op_ie( |\))
+count 1 ^if \(ht_op_ie( |\))
+# every writer of a field of these elements in this file, one in a function
+# written later too, stands under the test of its function (four of the HT
+# operation element in the update, six of each element at a change of width)
+in core/rtw_ap.c
+each SET_VHT_OPERATION_ELE_ => if \(vht_op_ie && vht_op_ielen >= 3\) \{
+each SET_HT_OP_ELE_ => if \((p && len >= 4|ht_op_ie && ht_op_ielen >= 2)\) \{
+count 6 SET_VHT_OPERATION_ELE_
+count 10 SET_HT_OP_ELE_

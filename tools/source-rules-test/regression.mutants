@@ -1515,3 +1515,31 @@ perl s/(static int rtw_check_join_candidate\([\s\S]*?)\tu8 ch = competitor->netw
 mutant regression 789 (station-id.rules): the roam's candidate check asks its channel tests of the channel the radio is on, not of the scan entry's
 file core/rtw_mlme.c
 perl s/(static int rtw_check_roaming_candidate\([\s\S]*?)\tu8 ch = competitor->network\.Configuration\.DSConfig;/$1\tu8 ch = rtw_get_oper_ch(adapter);/
+
+mutant regression 740 (ap-beacon-data.rules): the update of the HT operation element in the beacon data asks only that the element has a body, and writes the width, the offset and the operation mode behind its first byte
+file core/rtw_ap.c
+perl s/\tif \(p && len >= 4\) \{\n(\t\tstruct HT_info_element \*pht_info = NULL;\n)/\tif (p && len > 0) {\n$1/
+
+mutant regression 741 (ap-beacon-data.rules): a change of channel or width writes the center frequencies into a VHT operation element that only has a body
+file core/rtw_ap.c
+perl s/if \(vht_op_ie && vht_op_ielen >= 3\) \{/if (vht_op_ie && vht_op_ielen) {/
+
+mutant regression 742 (ap-beacon-data.rules): a change of channel or width writes the offset and the width into an HT operation element that only has a body
+file core/rtw_ap.c
+perl s/if \(ht_op_ie && ht_op_ielen >= 2\) \{/if (ht_op_ie && ht_op_ielen) {/
+
+mutant regression 743 (ap-beacon-data.rules): the update of the HT operation element tests for the byte of the width and the offset only -- the operation mode it writes next is body bytes 2 and 3
+file core/rtw_ap.c
+perl s/\tif \(p && len >= 4\) \{\n(\t\tstruct HT_info_element \*pht_info = NULL;\n)/\tif (p && len >= 2) {\n$1/
+
+mutant regression 744 (ap-beacon-data.rules): the test ahead of the VHT operation element's three bytes is one short
+file core/rtw_ap.c
+perl s/if \(vht_op_ie && vht_op_ielen >= 3\) \{/if (vht_op_ie && vht_op_ielen >= 2) {/
+
+mutant regression 745 (ap-beacon-data.rules): a center frequency written into the VHT operation element once more, ahead of the test of its length
+file core/rtw_ap.c
+perl s/(\t\t\/\* update vht op ie: [^\n]*\n)/\t\tif (vht_op_ie)\n\t\t\tSET_VHT_OPERATION_ELE_CHL_CENTER_FREQ1(vht_op_ie + 2, center_freq);\n$1/
+
+mutant regression 746 (ap-beacon-data.rules): the offset written into the HT operation element once more, ahead of the test of its length
+file core/rtw_ap.c
+perl s/(\t\t\/\* update ht op ie: [^\n]*\n)/\t\tif (ht_op_ie)\n\t\t\tSET_HT_OP_ELE_2ND_CHL_OFFSET(ht_op_ie + 2, SCN);\n$1/
