@@ -411,8 +411,15 @@ in core/rtw_mlme_ext.c rtw_ft_link_timer_hdl under CONFIG_RTW_80211R
 guard if \(rtw_roam_target_addr\(pmlmepriv, roam_addr\)\) => rtw_ft_issue_action_req\(padapter, roam_addr\);
 in core/rtw_mlme.c rtw_surveydone_event_callback under CONFIG_RTW_80211R
 guard if \(rtw_roam_target_addr\(pmlmepriv, roam_addr\)\) => rtw_ft_start_roam\(adapter, roam_addr\);
-in core/rtw_rson.c
-never roam_network
+# the repeater names the target in one statement, in an arm no build
+# compiles: it stands under CONFIG_RTW_REPEATER_SON and CONFIG_RTW_80211R,
+# and with both set the file does not build (the arm calls functions the
+# tree does not define). It keeps its vendor text. Whoever makes that arm
+# build changes this statement: it then asks for the address through
+# rtw_roam_target_addr(), as the other readers outside the lock do
+in core/rtw_rson.c under CONFIG_RTW_REPEATER_SON CONFIG_RTW_80211R
+count 1 roam_network
+need ^start_clnt_ft_action\(adapter, \(u8 \*\)pmlmepriv->roam_network->network\.MacAddress\);$
 
 # A scan result's channel is the DS element's one byte or, without one, the
 # primary channel of the HT operation element; with wifi_spec set the HT

@@ -582,10 +582,7 @@ void rtw_rson_scan_cmd_hdl(_adapter *padapter, int op)
 					if (rtw_select_roaming_candidate(pmlmepriv) == _SUCCESS) {
 #ifdef CONFIG_RTW_80211R
 						if (rtw_chk_ft_flags(padapter, RTW_FT_OVER_DS_SUPPORTED)) {
-							u8 roam_addr[ETH_ALEN];
-
-							if (rtw_roam_target_addr(pmlmepriv, roam_addr))
-								start_clnt_ft_action(adapter, roam_addr);
+							start_clnt_ft_action(adapter, (u8 *)pmlmepriv->roam_network->network.MacAddress);
 						} else {
 							/*wait a little time to retrieve packets buffered in the current ap while scan*/
 							_set_timer(&pmlmeext->ft_roam_timer, 30);
