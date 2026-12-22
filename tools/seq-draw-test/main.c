@@ -108,6 +108,31 @@ static void test_wrap(void)
 	}
 }
 
+/*
+ * The counter of the management frames, whose builders used the counter's
+ * value before the increment: it is seeded one below the first number, so
+ * the first frame after a reset carries 0; and a frame a caller hands in
+ * with a number of its own sets the counter so the next draw continues
+ * after that number.
+ */
+static void test_mgmt_seed(void)
+{
+	static const unsigned int caller[] = { 0, 1, 4094, 4095 };
+	unsigned int i;
+	ATOMIC_T ctr = { -1 };
+
+	CHECK(rtw_seq_next(&ctr) == 0);
+	CHECK(rtw_seq_next(&ctr) == 1);
+
+	for (i = 0; i < sizeof(caller) / sizeof(caller[0]); i++) {
+		/* the frame keeps its own number: the counter is set to it, and
+		 * the next draw gives the number after it */
+		ATOMIC_SET(&ctr, (int)caller[i]);
+		CHECK(rtw_seq_next(&ctr) == (u16)((caller[i] + 1) % SEQ_SPACE));
+		CHECK(rtw_seq_next(&ctr) == (u16)((caller[i] + 2) % SEQ_SPACE));
+	}
+}
+
 struct drawer {
 	ATOMIC_T *ctr;
 	unsigned long rounds;
@@ -373,6 +398,7 @@ int main(int argc, char **argv)
 
 	test_from_start();
 	test_wrap();
+	test_mgmt_seed();
 	test_threads(threads, rounds);
 	test_draw();
 	test_ba_start_race();
