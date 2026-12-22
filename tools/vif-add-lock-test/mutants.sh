@@ -94,6 +94,10 @@ mutant "monitor: a second monitor interface added over the first" ioctl_cfg80211
 	's/\tif \(rcu_access_pointer\(pwdev_priv->pmon_ndev\)\) \{\n\t\tRTW_INFO\(FUNC_ADPT_FMT" monitor interface exist: %s\\n",\n\t\t\tFUNC_ADPT_ARG\(padapter\), pwdev_priv->ifname_mon\);\n\t\tret = -EBUSY;\n\t\tgoto out;\n\t\}\n//'
 mutant "monitor: registered with plain register_netdevice() under the wiphy mutex" ioctl_cfg80211.c \
 	's/(#if \(LINUX_VERSION_CODE >= KERNEL_VERSION\(5, 12, 0\)\)\n\t\/\*\n\t \* nl80211 calls add_virtual_intf with the wiphy mutex held; plain\n(?:\t \*[^\n]*\n)*\t \*\/\n\t)ret = cfg80211_register_netdevice\(mon_ndev\);/${1}ret = register_netdevice(mon_ndev);/'
+mutant "monitor: added with no address" ioctl_cfg80211.c \
+	's/\teth_hw_addr_set\(mon_ndev, adapter_mac_addr\(padapter\)\);\n//'
+mutant "monitor: the interface name taken as the address" ioctl_cfg80211.c \
+	's/eth_hw_addr_set\(mon_ndev, adapter_mac_addr\(padapter\)\)/eth_hw_addr_set(mon_ndev, (const u8 *)pwdev_priv->ifname_mon)/'
 mutant "holder: the thread inside the op not seen as the RTNL holder" os_intfs.c \
 	's/(inline u8 rtw_rtnl_lock_needed\(struct dvobj_priv \*dvobj\)\n\{\n\tif \()dvobj->rtnl_lock_holder && dvobj->rtnl_lock_holder == current\)/${1}0)/'
 mutant "register: the netdev registered with plain register_netdevice() under the wiphy mutex" os_intfs.c \

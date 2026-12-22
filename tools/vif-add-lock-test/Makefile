@@ -31,7 +31,9 @@
 #                       its loop reads the adapters without it, so an add
 #                       or a delete that comes during the teardown is
 #                       refused with -ENODEV, and every netdev ends
-#                       unregistered, once
+#                       unregistered, once; in every build every netdev is
+#                       registered with an address and the monitor interface's
+#                       netdev has the adapter's address
 #   make mutants        break the op, the monitor interface, the RTNL holder,
 #                       the netdev registration and the teardown's closing
 #                       of the interfaces one way at a time in a
