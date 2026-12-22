@@ -258,6 +258,14 @@ class RemoteFiles(object):
     def truncate(self, size):
         self._step('truncate', {'size': size})
 
+    def window(self, spec):
+        """Open the relay's window of the exchange in flight: SPEC is what it needs to tell the frames apart."""
+        self._step('window', spec)
+
+    def heard(self, frames):
+        """FRAMES of the exchange's window, as the ring delivered them, told apart on the relay as they come."""
+        self._step('heard', {'frames': raw_rows(frames)})
+
     def close(self):
         self._step('close', {})
 
@@ -280,17 +288,23 @@ class CaptureFiles(object):
     the file this call made before its header was in, one read of PCAP (as given: direct mode reads a relative
     one where it runs); a PATH that is not absolute is never used. Any other step is refused unexecuted (an error answer, so the radio host's op fails as a file error),
     `refused` says why, and every later step of the call is refused too: the relay answers the call with an
-    error envelope of its own."""
+    error envelope of its own.
 
-    def __init__(self, path=None, pcap=None):
+    EXCHANGE is the client's max_answers when the op is monitor.exchange: its window opens once (a `window` step
+    whose max_answers is that one) and its frames cross in `heard` steps after it, told apart here as they come
+    (self.window, an op_monitor._Window keeping at most EXCHANGE answers)."""
+
+    def __init__(self, path=None, pcap=None, exchange=None):
         self.files = LocalFiles()
         self.writer = None
-        self.path, self.pcap = path, pcap
+        self.path, self.pcap, self.exchange = path, pcap, exchange
+        self.window = None
         self.refused = None         # why the first refused step was refused
         self.created = False        # this call's one create was asked
         self.begun = False          # its header is in the file
         self.closed = False
         self.read = False           # this call's one pcap read was asked
+        self.opened = False         # this call's one window was asked
 
     def _refuse(self, req):
         """Why the step REQ is outside this call's own file, or None when it is the call's to take."""
@@ -306,10 +320,18 @@ class CaptureFiles(object):
                                              'remove': bool(self.files.made) and not self.begun}[do]
         elif do in ('write', 'truncate', 'close'):
             ok = self.begun and not self.closed
+        elif do == 'window':
+            ok = (self.exchange is not None and self.window is None and not self.opened
+                  and req.get('max_answers') == self.exchange)
+        elif do == 'heard':
+            ok = self.window is not None
         else:
             ok = False
         if ok:
             return None
+        if do in ('window', 'heard'):
+            return ('the radio host asked the step %r, which is not this call\'s own exchange window: refused, '
+                    'nothing was done' % (do,))
         return ('the radio host asked the file step %r of %r, which is not this call\'s own %s: refused, nothing '
                 'was done' % (do, named, 'pcap' if do == 'pcap' else 'path'))
 
@@ -321,7 +343,16 @@ class CaptureFiles(object):
         do = req.get('do')
         self.created = self.created or do == 'create'
         self.read = self.read or do == 'pcap'
+        self.opened = self.opened or do == 'window'
         try:
+            if do == 'window':
+                from ..op_monitor import open_window
+                self.window = open_window(req, self.exchange)
+                return {}
+            if do == 'heard':
+                for frame in frames_of(req['frames']):
+                    self.window.feed(frame)
+                return {}
             if do == 'exists':
                 return {'exists': self.files.exists(req['path']), 'engine': _impl.engine_info()}
             if do == 'create':

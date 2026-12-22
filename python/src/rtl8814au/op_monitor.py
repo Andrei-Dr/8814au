@@ -294,17 +294,32 @@ class _Window(object):
                 self.overflow += 1
 
 
+# The most of an exchange window the radio host holds in a relay harvest before it crosses: one ring block. A
+# frame's row costs about _HEARD_ROW_BYTES on the line beside its own bytes.
+HEARD_BLOCK_BYTES = _capture.session._CAPTURE_RING['block_bytes']
+_HEARD_ROW_BYTES = 64
+
+
 class _Heard(object):
     """The radio host's half of a window the MCP relay decodes: every frame stamped where it can count (from the
-    earlier of the capture opening and the first send to the window's end), kept as the ring delivered it. Only
-    a frame's stamp is read here."""
+    earlier of the capture opening and the first send to the window's end), as the ring delivered it, crossing
+    to the relay with SEND (a `heard` step) each time about one block of them is held, so the radio host never
+    holds more. Only a frame's stamp and length are read here."""
 
-    def __init__(self, lo, hi):
-        self.lo, self.hi, self.frames = lo, hi, []
+    def __init__(self, lo, hi, send):
+        self.lo, self.hi, self.send, self.frames, self.held = lo, hi, send, [], 0
 
     def feed(self, frame):
         if self.lo <= frame.ts_ns <= self.hi:
             self.frames.append(frame)
+            self.held += len(frame.data) + _HEARD_ROW_BYTES
+            if self.held >= HEARD_BLOCK_BYTES:
+                self.flush()
+
+    def flush(self):
+        if self.frames:
+            frames, self.frames, self.held = self.frames, [], 0
+            self.send(frames)
 
 
 @op('monitor.exchange')
@@ -348,7 +363,12 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
             t0_epoch = last_send = listen_epoch
         window_end = last_send + window_ms * 1000000
         if harvest:
-            window = _Heard(min(listen_epoch, t0_epoch), window_end)
+            # the relay opens its own window with all it needs to tell the frames apart, then hears them
+            files = _capture.session.harvest_files()
+            files.window({'rule': rule, 'dot11': list(dot11), 'listen_epoch': listen_epoch, 't0_epoch': t0_epoch,
+                          'window_end': window_end, 'interval_ns': interval_ns, 'sent': res['sent'],
+                          'max_answers': max_answers})
+            window = _Heard(min(listen_epoch, t0_epoch), window_end, files.heard)
         else:
             window = _Window(rule, dot11, listen_epoch, t0_epoch, window_end, interval_ns, res['sent'], max_answers)
         stopped = None
@@ -371,6 +391,8 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
                 break                # max_frames cannot end this read (no frame cap); interrupted ends it too
         if stopped is None:
             stopped = not down and time.time_ns() < window_end     # the call's deadline got there first
+        if harvest:
+            window.flush()                         # the rest of the window crosses before the end is told
     finally:
         if cap is not None:                        # the dry run opens no ears; every other call closes
             cap.close()                            #   them here, error or not
@@ -379,10 +401,8 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
            'stopped': stopped, 'window_ms': window_ms,
            'cut_ms': max(0, int((time.monotonic() - listen_mono) * 1000)) if stopped else None}
     if harvest:
-        # the window as heard, and all the relay's host needs to tell it apart and to word the warnings
-        end.update({'$harvest': 'exchange', 'frames': _capture.session.raw_rows(window.frames), 'rule': rule,
-                    'dot11': list(dot11), 'listen_epoch': listen_epoch, 't0_epoch': t0_epoch,
-                    'window_end': window_end, 'interval_ns': interval_ns, 'max_answers': max_answers})
+        # how the send and the window ended: the relay words the warnings over the window it was told
+        end['$harvest'] = 'exchange'
         return Result(end, changed=res['sent'] > 0, previous=None)
     value, warnings = _exchange_end(end, window)
     ctx.warnings.extend(warnings)
@@ -413,11 +433,15 @@ def _exchange_end(end, window):
              'window_ms': end['window_ms'], 'stopped_at_deadline': end['stopped']}, warnings)
 
 
-def finish_exchange(doc):
-    """(the result, the warnings that follow the radio host's) of the window DOC the radio host harvested
-    ({"$harvest": "exchange"}): its frames decoded on this host one by one, exactly as direct mode decodes them."""
-    window = _Window(doc['rule'], doc['dot11'], doc['listen_epoch'], doc['t0_epoch'],
-                     doc['window_end'], doc['interval_ns'], doc['res']['sent'], doc['max_answers'])
-    for frame in _capture.session.frames_of(doc['frames']):
-        window.feed(frame)
+def open_window(spec, max_answers):
+    """The window (a _Window) the relay's host tells the frames of a harvested exchange apart in, as the radio
+    host's `window` step SPEC describes it, keeping at most MAX_ANSWERS (the client's own)."""
+    return _Window(spec['rule'], spec['dot11'], spec['listen_epoch'], spec['t0_epoch'], spec['window_end'],
+                   spec['interval_ns'], spec['sent'], max_answers)
+
+
+def finish_exchange(doc, window):
+    """(the result, the warnings that follow the radio host's) of the exchange the radio host harvested
+    ({"$harvest": "exchange"}, how its send and window ended): WINDOW the _Window its frames were told apart in
+    on this host as they crossed, exactly as direct mode tells them apart."""
     return _exchange_end(doc, window)

@@ -6,6 +6,7 @@ resources, prompts and every envelope are byte for byte the direct server's; a s
 in flight answers outcome unknown and never resends it; a read is retried once on a fresh session; a radio host
 with another catalog is refused naming both. The endpoint here is a process over the fake kernel, so these
 tests need no network and no kernel."""
+import base64
 import io
 import json
 import os
@@ -571,10 +572,10 @@ def many_script(fk, blocks=3, per_block=40):
     return fk
 
 
-def relay_files(path=None, pcap=None):
+def relay_files(path=None, pcap=None, exchange=None):
     """The relay's side of a capture's file and the radio host's asker of it, over the wire's JSON both ways."""
     from rtl8814au._capture import session
-    here = session.CaptureFiles(path=path, pcap=pcap)
+    here = session.CaptureFiles(path=path, pcap=pcap, exchange=exchange)
     sent = []
 
     def ask(do, params):
@@ -882,14 +883,51 @@ def test_an_exchange_finished_on_the_relays_host_equals_the_direct_answer_frame_
                                                                                           scenario, warning):
     direct = exchange_env(monkeypatch, args, scenario=scenario, **opts)
     monkeypatch.undo()
-    _, there, _ = relay_files()
+    here, there, _ = relay_files(exchange=args.get('max_answers', 64))
     harvested = over_the_wire(exchange_env(monkeypatch, args, files=there, scenario=scenario, **opts))
     assert harvested['result']['$harvest'] == 'exchange'
-    relayed = mcp_relay._finish(harvested)
+    relayed = mcp_relay._finish(harvested, here)
     assert json.dumps(relayed, separators=(',', ':')) == json.dumps(direct, separators=(',', ':'))
     assert direct['ok'] is True and direct['result']['self_rx']['count'] >= 1
     assert direct['result']['answers'] or args.get('match')
     assert warning is None or any(warning in w for w in direct['warnings']), direct['warnings']
+
+
+def test_a_busy_window_crosses_in_blocks_while_it_is_heard_and_the_relay_keeps_max_answers(monkeypatch):
+    # the radio host holds at most one block of the window: each crosses as a `heard` step while the window
+    # runs, the relay tells the frames apart as they come and keeps max_answers of them, as direct mode does
+    from rtl8814au import op_monitor
+    from rtl8814au._capture import session
+    busy = [(RESP, 1000000 + 1000 * n) for n in range(300)]
+    args = {'max_answers': 4}
+    direct = exchange_env(monkeypatch, args, replies=busy)
+    monkeypatch.undo()
+    monkeypatch.setattr(op_monitor, 'HEARD_BLOCK_BYTES', 2048)
+    here = session.CaptureFiles(exchange=4)
+    held = []
+
+    def ask(do, params):
+        step = json.loads(json.dumps(dict(params, do=do), separators=(',', ':'), default=serve.encode))
+        if do == 'heard':
+            held.append(sum(len(base64.b64decode(row[3])) for row in step['frames']))
+        got = here.answer(mcp_relay.decode_step(step))
+        return serve.decode_answer(do, json.loads(json.dumps(got, separators=(',', ':'), default=serve.encode)))
+    harvested = over_the_wire(exchange_env(monkeypatch, args, files=session.RemoteFiles(ask), replies=busy))
+    assert 'frames' not in harvested['result']                   # nothing of the window waits for the end
+    assert len(held) > 2 and max(held) <= 2048 + 256 and sum(held) > 3 * 2048
+    assert len(here.window.answers) == 4 and here.window.overflow > 200
+    relayed = mcp_relay._finish(harvested, here)
+    assert json.dumps(relayed, separators=(',', ':')) == json.dumps(direct, separators=(',', ':'))
+
+
+def test_a_window_step_is_refused_outside_the_exchange_and_bound_to_the_clients_max_answers():
+    from rtl8814au._capture import session
+    opened = {'do': 'window', 'rule': {}, 'dot11': [PROBE], 'listen_epoch': 1, 't0_epoch': 1, 'window_end': 2,
+              'interval_ns': 0, 'sent': 1, 'max_answers': 1024}
+    for files in (session.CaptureFiles(path='/x.pcap'), session.CaptureFiles(exchange=4)):
+        assert 'error' in files.answer(dict(opened)) and files.refused
+    early = session.CaptureFiles(exchange=4)
+    assert 'error' in early.answer({'do': 'heard', 'frames': []}) and early.refused
 
 
 def test_the_equality_cases_reach_all_five_window_warnings():
@@ -900,17 +938,25 @@ def test_the_equality_cases_reach_all_five_window_warnings():
 
 def test_the_radio_host_decodes_no_frame_of_a_relayed_exchange(monkeypatch):
     from rtl8814au import _exchange, radiotap
-    from rtl8814au._capture import frame
-    _, there, _ = relay_files()
+    from rtl8814au._capture import frame, session
+    # both hosts run in this process: the relay takes the window's steps once the decoders are back
+    here, steps = session.CaptureFiles(exchange=64), []
+
+    def ask(do, params):
+        steps.append(json.loads(json.dumps(dict(params, do=do), separators=(',', ':'), default=serve.encode)))
+        return {}
 
     def never(*a, **kw):
         raise AssertionError('the radio host decoded a frame of the window')
     for mod, name in ((radiotap, 'parse_rx'), (radiotap, 'length'), (_exchange, 'match'),
                       (frame.Frame, 'to_json')):
         monkeypatch.setattr(mod, name, never)
-    harvested = over_the_wire(exchange_env(monkeypatch, {}, files=there))
+    harvested = over_the_wire(exchange_env(monkeypatch, {}, files=session.RemoteFiles(ask)))
     monkeypatch.undo()
     assert harvested['ok'] is True, harvested
-    assert harvested['result']['$harvest'] == 'exchange' and len(harvested['result']['frames']) >= 4
-    finished = mcp_relay._finish(harvested)
+    assert harvested['result']['$harvest'] == 'exchange' and 'frames' not in harvested['result']
+    assert [s['do'] for s in steps][:1] == ['window'] and sum(len(s.get('frames', ())) for s in steps) >= 4
+    for step in steps:
+        assert here.answer(mcp_relay.decode_step(step)) == {}
+    finished = mcp_relay._finish(harvested, here)
     assert len(finished['result']['answers']) == 2

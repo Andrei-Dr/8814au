@@ -89,24 +89,31 @@ FILE_OPS = ('monitor.capture', 'monitor.inject', 'monitor.exchange')
 
 def decode_harvest(doc):
     """A harvest's result DOC as it came off the line, its captured bytes (base64 there) back to bytes."""
-    kind = doc.get('$harvest')
-    if kind in ('sample', 'exchange'):
-        doc['frames'] = [[ts_ns, wire, cap, binascii.a2b_base64(data)] for ts_ns, wire, cap, data in doc['frames']]
-    if kind == 'exchange':
-        doc['dot11'] = [binascii.a2b_base64(f) for f in doc['dot11']]
+    if doc.get('$harvest') == 'sample':
+        doc['frames'] = _rows(doc['frames'])
     return doc
 
 
+def _rows(rows):
+    return [[ts_ns, wire, cap, binascii.a2b_base64(data)] for ts_ns, wire, cap, data in rows]
+
+
 def decode_step(step):
-    """A file step the endpoint asked, as it came off the line: its header or block (base64 there) to bytes."""
+    """A file step the endpoint asked, as it came off the line: its captured bytes (base64 there) to bytes: a
+    capture's header or block, an exchange window's sent frames (dot11) or heard frames."""
     for key in ('header', 'block'):
         if key in step:
             step[key] = binascii.a2b_base64(step[key])
+    if step.get('do') == 'window':
+        step['dot11'] = [binascii.a2b_base64(f) for f in step['dot11']]
+    elif step.get('do') == 'heard':
+        step['frames'] = _rows(step['frames'])
     return step
 
 
-def _finish(env):
-    """ENV with a harvested result decoded here into the result the op answers in direct mode."""
+def _finish(env, files=None):
+    """ENV with a harvested result decoded here into the result the op answers in direct mode; FILES the
+    CaptureFiles of the call (an exchange's window was told apart in files.window as it crossed)."""
     result = env.get('result') if isinstance(env, dict) else None
     kind = result.get('$harvest') if isinstance(result, dict) else None
     if kind is not None:
@@ -117,7 +124,7 @@ def _finish(env):
     elif kind == 'exchange':
         # the radio host's warnings come first: the window's own (iface down, window cut, overflow) follow
         from .op_monitor import finish_exchange
-        env['result'], more = finish_exchange(result)
+        env['result'], more = finish_exchange(result, files.window)
         env['warnings'] = env['warnings'] + more
     return env
 
@@ -314,6 +321,11 @@ class RemoteCaller(object):
         args = params['args'] if isinstance(params['args'], dict) else {}
         if op == 'monitor.capture':
             files = session.CaptureFiles(path=args.get('path'))
+        elif op == 'monitor.exchange':
+            # the window keeps the client's max_answers (the catalog's default when it gave none), never a step's
+            default = dict((p['name'], p['schema'].get('default')) for p in self.m.methods[op]['params'])
+            files = session.CaptureFiles(pcap=args.get('pcap'),
+                                         exchange=args.get('max_answers', default['max_answers']))
         else:
             files = session.CaptureFiles(pcap=args.get('pcap'))
         try:
@@ -324,6 +336,10 @@ class RemoteCaller(object):
             env = None
         finally:
             files.abandon()     # a session that ended mid-capture leaves the file closed with what it holds
+        result = env.get('result') if isinstance(env, dict) else None
+        if (files.refused is None and isinstance(result, dict) and result.get('$harvest') == 'exchange'
+                and files.window is None):
+            files.refused = 'the radio host ended the exchange without opening its window: nothing was told apart'
         if files.refused is not None:
             # a radio host that asks a step outside the call's own file is not trusted for the call: whatever
             # it answers, the call answers this, and its session is not used again
@@ -331,7 +347,7 @@ class RemoteCaller(object):
             return self._envelope(op, 'permission', files.refused,
                                   hint='the relay answers only the file steps of the call\'s own path or pcap; '
                                        'check what runs on the radio host')
-        return _finish(env)
+        return _finish(env, files)
 
     def _request(self, method, params, timeout_s, on_file=None):
         s = self.open()
