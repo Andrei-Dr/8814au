@@ -1005,6 +1005,19 @@ void update_sta_info_apmode(_adapter *padapter, struct sta_info *psta)
 
 	/*alloc macid when call rtw_alloc_stainfo(),release macid when call rtw_free_stainfo()*/
 
+	/*
+	 * The port of the entry: one store of one word. It is not made under
+	 * the entry's tx_key_lock, the lock a frame's port and cipher are read
+	 * under on the way out, and neither is the one OnAuth() makes for an
+	 * entry of its own: no store of a key or a cipher stands beside either
+	 * (an association writes neither; the key set does, under the lock),
+	 * so a frame bound beside the store reads the port before it or after
+	 * it, with the same cipher both times. The store that would matter, a
+	 * port opened on settings the stop of the BSS has cleared, cannot
+	 * happen here: an AP that stops takes no association
+	 * (rtw_ap_stopping()), and the stop waits for a request it found on
+	 * its way before it clears anything.
+	 */
 	if (!MLME_IS_MESH(padapter) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
 		psta->ieee8021x_blocked = _TRUE;
 	else
