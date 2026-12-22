@@ -2113,8 +2113,137 @@ static void test_no_ds_bits_to_an_ap(void)
 	}
 }
 
+/* the gate alone, for an entry in hand: a link whose frames do not come through sta2ap_data_frame() */
+static int gate_of(struct sta_info *sta, u16 ethertype, u8 encrypt)
+{
+	union recv_frame rf;
+	u8 eth[14];
+
+	memset(&rf, 0, sizeof(rf));
+	memcpy(rf.u.hdr.attrib.ra, ad.mac_addr, ETH_ALEN);
+	rf.u.hdr.attrib.encrypt = encrypt;
+	rf.u.hdr.psta = sta;
+	memcpy(eth, ad.mac_addr, ETH_ALEN);
+	memcpy(eth + 6, sta->cmn.mac_addr, ETH_ALEN);
+	eth[12] = ethertype >> 8;
+	eth[13] = ethertype & 0xff;
+	memset(&dropped, 0, sizeof(dropped));
+	return rtw_rx_gate(&ad, &rf, eth);
+}
+
+/*
+ * An AP that stops. The stop's first step (rtw_ap_close_all_ports(), the
+ * module's own) closes the BSS; the security state is cleared after it and
+ * the stations are flushed later still, and all the while the interface is
+ * an AP and its entries are associated. From that first step the BSS takes
+ * nothing: no data frame in a station's name, whatever the cleared settings
+ * say about ports and keys; no (re)association, which would open the entry's
+ * port again, for the frames the AP sends to it as well; no authentication,
+ * which would make an entry on what now reads as an open network. What says
+ * so is the AP's: an interface that has left AP state is not held back by it.
+ */
+static void test_ap_stop_takes_nothing(void)
+{
+	struct sta_info *c, *s;
+	struct dlv r;
+	int rsp, upd, added, auth, g;
+
+	/* a BSS with key management, a station with its key and its port open */
+	world();
+	rx_auth(STA_C, 0, 1);
+	rx_assoc(STA_C, 0);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && rtw_ap_sta_associated(c), "AP stop: no associated station to begin with");
+	if (!c)
+		return;
+	c->ieee8021x_blocked = 0;
+	c->dot118021XPrivacy = _AES_;
+	r = deliver(STA_C, T_IP, _AES_);
+	CHECK(DELIVERED(r, RTW_RX_TRUSTED), "running AP: a protected data frame not delivered (lookup %d, trust %d, gate %d)", r.lookup, r.trust, r.gate);
+
+	/* the stop's first step; the security state still whole */
+	rtw_ap_close_all_ports(&ad);
+	CHECK(c->ieee8021x_blocked && shim_lock_errors == 0, "AP stop: the station's port not closed, or a lock left taken (%d)", shim_lock_errors);
+	r = deliver(STA_C, T_IP, _AES_);
+	CHECK(REFUSED_AS(r, RTW_RX_DROP_PORT), "AP stop, settings whole: a data frame delivered (gate %d, reason %d)", r.gate, dropped.reason);
+
+	/* the clear: the settings as rtw_zero_keep() leaves them, the entry still associated */
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	CHECK(rtw_ap_sta_associated(c), "AP stop: the entry is not associated any more");
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(REFUSED_AS(r, RTW_RX_DROP_PORT),
+	      "AP stop, settings cleared: an unprotected data frame in an associated station's name delivered (gate %d, reason %d)", r.gate, dropped.reason);
+	r = deliver(STA_C, T_IP, _AES_);
+	CHECK(REFUSED_AS(r, RTW_RX_DROP_PORT), "AP stop, settings cleared: a protected data frame delivered (gate %d, reason %d)", r.gate, dropped.reason);
+	/* EAPOL to the AP: as at any closed port (it goes to the authenticator and is never sent on) */
+	r = deliver(STA_C, T_EAPOL, _NO_PRIVACY_);
+	CHECK(r.lookup == _SUCCESS && r.gate == _SUCCESS && dropped.n == 0, "AP stop: an EAPOL frame to the AP held back (gate %d)", r.gate);
+	/* the entry's own flag opened again opens nothing: what is closed is the BSS */
+	c->ieee8021x_blocked = 0;
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(REFUSED_AS(r, RTW_RX_DROP_PORT),
+	      "AP stop, settings cleared, the entry's port flag open: an unprotected data frame delivered (gate %d, reason %d)", r.gate, dropped.reason);
+	c->ieee8021x_blocked = 1;
+
+	/* a (re)association in the station's name: no answer, the entry not touched */
+	rsp = asoc.rsp;
+	upd = asoc.updated;
+	added = asoc.added;
+	rx_assoc(STA_C, 1);
+	CHECK(asoc.rsp == rsp && asoc.updated == upd && asoc.added == added,
+	      "AP stop: a reassociation request taken (answers %d, updates %d, events %d)", asoc.rsp - rsp, asoc.updated - upd, asoc.added - added);
+	rx_assoc(STA_C, 0);
+	CHECK(asoc.rsp == rsp && asoc.updated == upd && asoc.added == added,
+	      "AP stop: an association request taken (answers %d, updates %d, events %d)", asoc.rsp - rsp, asoc.updated - upd, asoc.added - added);
+	CHECK(c->ieee8021x_blocked, "AP stop: a request opened the station's port");
+
+	/* an authentication: no entry, no answer */
+	auth = out.auth;
+	rx_auth(STA_D, 0, 1);
+	CHECK(rtw_get_stainfo(sp, STA_D) == NULL && out.auth == auth,
+	      "AP stop: an authentication taken (entry %d, answers %d)", rtw_get_stainfo(sp, STA_D) != NULL, out.auth - auth);
+	table_ok("AP stop");
+
+	/* an open BSS that stops: its stations' ports were never a matter, and it takes no data either */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	rx_auth(STA_C, 0, 1);
+	rx_assoc(STA_C, 0);
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(DELIVERED(r, RTW_RX_TRUSTED), "running open AP: a data frame not delivered (lookup %d, trust %d, gate %d)", r.lookup, r.trust, r.gate);
+	rtw_ap_close_all_ports(&ad);
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(REFUSED_AS(r, RTW_RX_DROP_PORT), "open AP that stops: a data frame delivered (gate %d, reason %d)", r.gate, dropped.reason);
+	auth = out.auth;
+	rx_auth(STA_D, 0, 1);
+	CHECK(rtw_get_stainfo(sp, STA_D) == NULL && out.auth == auth, "open AP that stops: an authentication taken");
+	table_ok("open AP stop");
+
+	/*
+	 * The stop's end: the interface is a station again, with whatever the
+	 * stop left behind, and joins an open network. Its frames from the
+	 * AP there pass as any station's do.
+	 */
+	world();
+	rtw_ap_close_all_ports(&ad);
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	ad.mlmeextpriv.mlmext_info.state = 0x02 | WIFI_FW_ASSOC_SUCCESS; /* _HW_STATE_STATION_ */
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
+	s = rtw_alloc_stainfo(sp, STA_A);
+	CHECK(s != NULL, "station after an AP stop: no entry for its AP");
+	if (!s)
+		return;
+	s->state = _FW_LINKED;
+	g = gate_of(s, T_IP, _NO_PRIVACY_);
+	CHECK(g == _SUCCESS && dropped.n == 0, "station after an AP stop: a data frame of its open link held back (gate %d, reason %d)", g, dropped.reason);
+}
+
 int main(void)
 {
+	test_ap_stop_takes_nothing();
 	test_no_ds_bits_to_an_ap();
 	test_action_needs_an_association();
 	test_coexistence_report_of_every_entry();

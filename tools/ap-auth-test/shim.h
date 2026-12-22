@@ -136,6 +136,9 @@ extern _lock *enter_hook_at;
 } while (0)
 #define _exit_critical_bh(l, i) do { if (!(*(l))--) shim_lock_errors++; (void)(i); } while (0)
 #define _rtw_spinlock_free(l) do { (void)(l); } while (0)
+/* a plain spinlock (the port of an entry is written under one), counted as the others are */
+#define spin_lock(l) do { if ((*(l))++) shim_lock_errors++; } while (0)
+#define spin_unlock(l) do { if (!(*(l))--) shim_lock_errors++; } while (0)
 
 #define WRITE_ONCE(x, v) ((x) = (v))
 #define READ_ONCE(x) (x)
@@ -218,6 +221,7 @@ struct sta_info {
 	} sta_recvpriv;
 	struct sta_xmit_priv {
 		struct sta_xmit_q vo_q, vi_q, be_q, bk_q;
+		_lock tx_key_lock;
 	} sta_xmitpriv;
 	_queue tx_queue;
 	_queue sleep_q;
