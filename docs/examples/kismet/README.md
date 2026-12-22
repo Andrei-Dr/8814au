@@ -75,7 +75,8 @@ must already be in monitor mode; the script does not change its type.
 Kismet's REST has two routes for hopping, and they are not opposites: `set_channel` with a `channel` locks the source
 and turns hopping off; `set_hop` turns hopping on again over the channel list the source already holds. Hence
 `--hand-back` calls `set_hop`, and only for a source this run locked: one that was not hopping when the script began
-stays as it was.
+stays as it was. When the SDK refuses the channel or the flags after this run locked the source, the script hands the
+lock back the same way, with or without `--hand-back`, and exits 4.
 
 ## 3. REST only
 
