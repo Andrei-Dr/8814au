@@ -439,13 +439,18 @@ def test_a_slow_hello_finishes_for_the_next_call(child_env, tmp_path):
     caller = mcp_relay.RemoteCaller(ENDPOINT)
     try:
         first = caller.call('iface.list', {}, timeout_ms=100)
-        time.sleep(2.0)
-        second = caller.call('iface.list', {}, timeout_ms=100)
+        # the hello comes 1.5 s after the endpoint's start-up, however long that takes on this host: later short
+        # calls are made until one is answered (each reads on the kept session), within a bound far past both
+        until = time.monotonic() + 15
+        while True:
+            later = caller.call('iface.list', {}, timeout_ms=100)
+            if later['ok'] is True or time.monotonic() > until:
+                break
     finally:
         caller.close(0)
     assert first['ok'] is False and first['error']['code'] == 'unavailable'
-    assert second['ok'] is True
-    assert records(rec) == ['RUN', 'hello', 'iface.list']
+    assert later['ok'] is True
+    assert records(rec) == ['RUN', 'hello', 'iface.list']   # one endpoint start, its hello read by a later call
 
 
 def test_a_kept_session_whose_hello_never_came_ends_with_the_relay(child_env, tmp_path):
