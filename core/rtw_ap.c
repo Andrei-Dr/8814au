@@ -5448,6 +5448,7 @@ void rtw_ap_parse_sta_wmm_ie(_adapter *adapter, struct sta_info *sta, u8 *tlv_ie
 {
 	struct mlme_priv *mlme = &adapter->mlmepriv;
 	unsigned char WMM_IE[] = {0x00, 0x50, 0xf2, 0x02, 0x00, 0x01};
+	uint wmm_ielen = 0;
 	u8 *p;
 
 	sta->flags &= ~WLAN_STA_WME;
@@ -5469,8 +5470,13 @@ void rtw_ap_parse_sta_wmm_ie(_adapter *adapter, struct sta_info *sta, u8 *tlv_ie
 	}
 #endif
 
-	p = rtw_get_ie_ex(tlv_ies, tlv_ies_len, WLAN_EID_VENDOR_SPECIFIC, WMM_IE, 6, NULL, NULL);
-	if (!p)
+	p = rtw_get_ie_ex(tlv_ies, tlv_ies_len, WLAN_EID_VENDOR_SPECIFIC, WMM_IE, 6, NULL, &wmm_ielen);
+	/*
+	 * The QoS info field is the seventh byte of the body, behind the six
+	 * the search compared: an element that ends ahead of it is no WMM
+	 * element (wmm_ielen counts the two bytes of id and length too).
+	 */
+	if (!p || wmm_ielen < 2 + 7)
 		goto exit;
 
 	sta->flags |= WLAN_STA_WME;

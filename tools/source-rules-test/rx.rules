@@ -47,6 +47,23 @@ need ^pframe = rtw_set_ie\(pframe, EID_HTCapability, ht_len, \(u8 \*\)\(&\(pmlme
 never EID_HTCapability, pIE->Length
 never _rtw_memcpy\(&\(pmlmeinfo->HT_caps\), pIE->data, sizeof
 
+# An AP reads the QoS info of a station from the WMM element of its
+# association request: the seventh byte of the element's body. The search
+# holds the six bytes it compares (OUI, type, subtype, version) and no more,
+# so an element that ends there had the byte behind it read: the next
+# element's id, or the byte behind the frame when it is the last one. A
+# station sends this frame after authentication. An element without the
+# byte is no WMM element; the length the search returns counts the two bytes
+# of id and length too.
+rule an AP reads a station's QoS info only from a WMM element long enough to hold it
+in core/rtw_ap.c rtw_ap_parse_sta_wmm_ie
+call p = rtw_get_ie_ex\(tlv_ies, tlv_ies_len, WLAN_EID_VENDOR_SPECIFIC, WMM_IE, 6, NULL, &wmm_ielen\); before sta->qos_info = \*\(p \+ 8\);
+guard if \(!p \|\| wmm_ielen < 2 \+ 7\) => goto exit; before sta->qos_info = \*\(p \+ 8\);
+count 1 ^sta->qos_info = \*\(p \+ 8\);$
+# no other byte is read through the pointer
+count 1 \*\(p \+
+never p\[
+
 # A monitor vif beside a station (include/rtw_mon_sniff.h, tested by
 # tools/mon-sniff-test): the receive filter is opened for the vif, and the
 # station's own filter is applied in software. These hold the places that
