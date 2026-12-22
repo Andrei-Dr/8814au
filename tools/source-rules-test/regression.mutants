@@ -1795,3 +1795,19 @@ perl s/(\t\/\* an AP that stops takes no station any more \*\/\n)\tif \(rtw_ap_s
 mutant regression 894 (security-state.rules): a stopping AP refuses an association request only behind the lookup of its sender and only for an address without an entry: a request in an associated station's name is taken and opens that station's port on the cleared settings
 file core/rtw_mlme_ext.c
 perl s/(\t \* port of its entry again, on settings the stop has cleared\.\n\t \*\/\n)\tif \(rtw_ap_stopping\(padapter\)\)\n\t\treturn _FAIL;\n\n(.*?\tpstat = rtw_get_stainfo\(pstapriv, get_addr2_ptr\(pframe\)\);\n)/$1$2\tif (rtw_ap_stopping(padapter) \&\& pstat == NULL)\n\t\treturn _FAIL;\n/s
+
+mutant regression 895 (security-state.rules): an association stores its entry's port by the settings alone and does not read the mark of the stop: a request that was on its way when the AP stopped opens the port the stop has just closed
+file core/rtw_ap.c
+perl s/\tif \(rtw_ap_stopping\(padapter\)\)\n\t\tblocked = _TRUE;\n//
+
+mutant regression 896 (security-state.rules): an association reads the mark of the stop ahead of the entry's transmit key lock: the stop sets its mark and closes the port between that read and the store, and the store opens it again
+file core/rtw_ap.c
+perl s/(\tspin_lock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);\n)(\tblocked = [^\n]*\n\tif \(rtw_ap_stopping\(padapter\)\)\n\t\tblocked = _TRUE;\n)/$2$1/
+
+mutant regression 897 (security-state.rules): an association stores its entry's port behind the release of the transmit key lock: the stop's close of that port can come between the read of the mark and the store
+file core/rtw_ap.c
+perl s/(\tpsta->ieee8021x_blocked = blocked;\n)(\tspin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);\n)/$2$1/
+
+mutant regression 898 (security-state.rules): the association's update stores the port once more itself, by the settings, behind the function that reads the mark of the stop
+file core/rtw_ap.c
+perl s/(\trtw_ap_assoc_port_set\(padapter, psta\);\n)/$1\tpsta->ieee8021x_blocked = (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X);\n/

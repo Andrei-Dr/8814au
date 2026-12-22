@@ -139,6 +139,8 @@ extern _lock *enter_hook_at;
 /* a plain spinlock (the port of an entry is written under one), counted as the others are */
 #define spin_lock(l) do { if ((*(l))++) shim_lock_errors++; } while (0)
 #define spin_unlock(l) do { if (!(*(l))--) shim_lock_errors++; } while (0)
+#define spin_lock_bh(l) spin_lock(l)
+#define spin_unlock_bh(l) spin_unlock(l)
 
 #define WRITE_ONCE(x, v) ((x) = (v))
 #define READ_ONCE(x) (x)

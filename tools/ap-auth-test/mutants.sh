@@ -269,6 +269,18 @@ mutant "AP stop: an authentication is taken" rtw_mlme_ext.c \
 mutant "AP stop: an association request is taken" rtw_mlme_ext.c \
 	's/(\t \* port of its entry again, on settings the stop has cleared\.\n\t \*\/\n)\tif \(rtw_ap_stopping\(padapter\)\)\n\t\treturn _FAIL;\n/$1/'
 
+# an AP that stops: the port an association stores for its entry (rtw_ap_assoc_port_set())
+mutant "AP stop: an association stores the port without reading the mark" rtw_ap.c \
+	's/\tif \(rtw_ap_stopping\(padapter\)\)\n\t\tblocked = _TRUE;\n//'
+mutant "AP stop: an association closes the port only while the settings still say key management" rtw_ap.c \
+	's/\tif \(rtw_ap_stopping\(padapter\)\)\n(\t\tblocked = _TRUE;\n)/\tif (rtw_ap_stopping(padapter) && rtw_ap_bss_keyed(padapter))\n$1/'
+mutant "AP stop: an association stores the port ahead of its look at the mark" rtw_ap.c \
+	's/(\tif \(rtw_ap_stopping\(padapter\)\)\n\t\tblocked = _TRUE;\n)(\tpsta->ieee8021x_blocked = blocked;\n)/$2$1/'
+mutant "AP stop: an association leaves every port of a running AP closed" rtw_ap.c \
+	's/\tif \(rtw_ap_stopping\(padapter\)\)\n(\t\tblocked = _TRUE;\n)/\tif (MLME_IS_AP(padapter))\n$1/'
+mutant "AP stop: an association keeps the entry's transmit key lock" rtw_ap.c \
+	's/(\tpsta->ieee8021x_blocked = blocked;\n)\tspin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);\n/$1/'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

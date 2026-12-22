@@ -196,7 +196,18 @@ call pstat->ieee8021x_blocked = _TRUE; inside if \(rtw_ap_bss_keyed\(padapter\)\
 order if \(pstat->auth_seq == 0\) => if \(rtw_ap_bss_keyed\(padapter\)\)
 count 1 ieee8021x_blocked
 in core/rtw_ap.c rtw_ap_assoc_port_set
-call psta->ieee8021x_blocked = _TRUE; inside if \(!MLME_IS_MESH\(padapter\) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\)
+call blocked = !MLME_IS_MESH\(padapter\) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X;
 in core/rtw_ap.c update_sta_info_apmode
 call rtw_ap_assoc_port_set\(padapter, psta\); before psta->state \|= _FW_LINKED;
 never ieee8021x_blocked
+
+rule an AP that stops opens no port at an association: the mark of the stop is read and the entry's port stored under the entry's transmit key lock, the lock the stop's close takes for each entry behind its mark, so a request that was on its way when the stop began cannot open what the stop closed
+in core/rtw_ap.c rtw_ap_assoc_port_set
+guard if \(rtw_ap_stopping\(padapter\)\) => blocked = _TRUE; before psta->ieee8021x_blocked = blocked;
+order spin_lock_bh\(&psta->sta_xmitpriv\.tx_key_lock\); => blocked = !MLME_IS_MESH\(padapter\) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X; => if \(rtw_ap_stopping\(padapter\)\) => psta->ieee8021x_blocked = blocked; => spin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);
+count 1 ieee8021x_blocked
+count 1 blocked = _TRUE;
+in core/rtw_ap.c
+held psta->ieee8021x_blocked = blocked; => spin_lock_bh\(&psta->sta_xmitpriv\.tx_key_lock\); => spin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);
+in core/rtw_ap.c rtw_ap_close_all_ports
+order padapter->mlmeextpriv\.ap_stopping = _TRUE; => spin_lock\(&psta->sta_xmitpriv\.tx_key_lock\); => psta->ieee8021x_blocked = _TRUE; => spin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);

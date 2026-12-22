@@ -987,27 +987,40 @@ void update_sta_info_apmode_ht_bf_cap(_adapter *padapter, struct sta_info *psta)
 
 /*
  * The 802.1X port of an AP's or a mesh point's entry at its association:
- * closed where key management opens it later, open where there is none.
+ * closed where key management opens it later, open where there is none,
+ * and closed whatever the settings say on an AP that stops.
  *
- * One store of one word. It is not made under the entry's tx_key_lock, the
- * lock a frame's port and cipher are read under on the way out, and neither
- * is the one OnAuth() makes for an entry of its own: no store of a key or a
- * cipher stands beside either (an association writes neither; the key set
- * does, under the lock), so a frame bound beside the store reads the port
- * before it or after it, with the same cipher both times. The store that
- * would matter, a port opened on settings the stop of the BSS has cleared,
- * cannot happen here: an AP that stops takes no association
- * (rtw_ap_stopping()), and the stop waits for a request it found on its way
- * before it clears anything.
+ * The stop closes every port in its first step (rtw_ap_close_all_ports())
+ * and waits for the receive path before it clears the settings. But an
+ * association request that passed its handler's test ahead of the stop's
+ * mark is still on its way here, on another CPU, and the station-add
+ * command of the legacy hostapd interface comes from outside the receive
+ * path and is not waited for at all. A port stored by the settings alone
+ * would stand open behind the stop's close: on a BSS that is keyed without
+ * 802.1X the settings say "open" while they are whole, and the cleared
+ * ones say it for every BSS, and the frames for that station would leave
+ * without a cipher until the stop frees the entry.
+ *
+ * So the mark is read and the port stored under the entry's tx_key_lock:
+ * the lock the stop's close takes for each entry, behind its mark, and the
+ * lock a frame's port and cipher are read under on the way out. The store
+ * here is either ahead of the stop's store for this entry, and the stop
+ * closes the port after it, or behind it, and then it finds the mark. An
+ * entry made behind the stop's walk of the station table went into the
+ * table under sta_hash_lock after the walk gave that lock up, and its port
+ * is stored later still: it finds the mark as well.
  */
 static void rtw_ap_assoc_port_set(_adapter *padapter, struct sta_info *psta)
 {
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
+	u8 blocked;
 
-	if (!MLME_IS_MESH(padapter) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
-		psta->ieee8021x_blocked = _TRUE;
-	else
-		psta->ieee8021x_blocked = _FALSE;
+	spin_lock_bh(&psta->sta_xmitpriv.tx_key_lock);
+	blocked = !MLME_IS_MESH(padapter) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X;
+	if (rtw_ap_stopping(padapter))
+		blocked = _TRUE;
+	psta->ieee8021x_blocked = blocked;
+	spin_unlock_bh(&psta->sta_xmitpriv.tx_key_lock);
 }
 
 /* notes:
@@ -4150,6 +4163,9 @@ void rtw_ap_bcmc_sta_flush(_adapter *padapter)
  * the security settings say once the stop has cleared them. A frame that
  * was in the receive path before the mark is waited for by the stop, ahead
  * of the clear (rtw_rx_group_keys_reset() holds the RX walk).
+ * An association among them stores its entry's port beside this step or
+ * behind it, and stores it closed: it reads the mark under the lock taken
+ * below (rtw_ap_assoc_port_set()).
  *
  * Then the 802.1X port of every station of the AP, the broadcast station's
  * included (group-addressed frames are bound through it). Each under the
