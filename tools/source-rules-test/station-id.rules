@@ -55,3 +55,12 @@ rule a management frame whose transmitter is the adapter's own address is droppe
 in core/rtw_mlme_ext.c mgt_dispatcher
 guard if \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\) => return; before ptable = mlme_sta_tbl;
 guard if \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\) => return; ahead (_mgt_dispatcher\(|On_TDLS_Dis_Rsp\(|rtw_hostapd_mlme_rx\(|psta->RxMgmtFrameSeqNum)
+
+rule the association indications look a station up in the table of association ids only by an id above zero and inside it
+in os_dep/linux/mlme_linux.c rtw_indicate_sta_assoc_event
+guard if \(psta->cmn\.aid == 0 \|\| psta->cmn\.aid > pstapriv->max_aid\) => return; before sta_aid\[
+in os_dep/linux/mlme_linux.c rtw_indicate_sta_disassoc_event
+guard if \(psta->cmn\.aid == 0 \|\| psta->cmn\.aid > pstapriv->max_aid\) => return; before sta_aid\[
+in os_dep/linux/mlme_linux.c
+count 2 sta_aid\[psta->cmn\.aid - 1\]
+count 2 sta_aid\[

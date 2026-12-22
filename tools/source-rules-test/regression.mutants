@@ -1135,3 +1135,7 @@ perl s/\tif \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\)
 mutant regression 467 (station-id.rules): the drop of a management frame sent with the adapter's own address comes behind the duplicate test, which has written the frame's sequence number into the entry at that address
 file core/rtw_mlme_ext.c
 perl s/(\tif \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\)\n\t\treturn;\n)\n(.*?\n)(#ifdef CONFIG_AP_MODE\n\tswitch \(get_frame_sub_type\(pframe\)\) \{\n)/$2$1\n$3/s
+
+mutant regression 468 (station-id.rules): the association indication reads the slot in front of the table of association ids for an entry whose id is still zero
+file os_dep/linux/mlme_linux.c
+perl s/if \(psta->cmn\.aid == 0 \|\| psta->cmn\.aid > pstapriv->max_aid\)/if (psta->cmn.aid > pstapriv->max_aid)/

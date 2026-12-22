@@ -495,7 +495,8 @@ void rtw_indicate_sta_assoc_event(_adapter *padapter, struct sta_info *psta)
 	if (psta == NULL)
 		return;
 
-	if (psta->cmn.aid > pstapriv->max_aid)
+	/* the row of an association id is at the id minus one: none for 0 */
+	if (psta->cmn.aid == 0 || psta->cmn.aid > pstapriv->max_aid)
 		return;
 
 	if (pstapriv->sta_aid[psta->cmn.aid - 1] != psta)
@@ -522,7 +523,8 @@ void rtw_indicate_sta_disassoc_event(_adapter *padapter, struct sta_info *psta)
 	if (psta == NULL)
 		return;
 
-	if (psta->cmn.aid > pstapriv->max_aid)
+	/* the row of an association id is at the id minus one: none for 0 */
+	if (psta->cmn.aid == 0 || psta->cmn.aid > pstapriv->max_aid)
 		return;
 
 	if (pstapriv->sta_aid[psta->cmn.aid - 1] != psta)
