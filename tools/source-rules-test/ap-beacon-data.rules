@@ -6,18 +6,19 @@ in core/rtw_ap.c rtw_check_beacon_data
 guard if \(!MLME_IS_AP\(padapter\) && !MLME_IS_MESH\(padapter\)\) => return _FAIL; before pbss_network->IELength = len;
 guard if \(!rtw_bcn_data_ok\(pbuf, len, MAX_IE_SZ, sizeof\(pbss_network->Ssid\.Ssid\)\)\) \{ => return _FAIL; before pbss_network->IELength = len;
 guard if \(pbss_network->InfrastructureMode != Ndis802_11APMode && pbss_network->InfrastructureMode != Ndis802_11_mesh\) \{ => return _FAIL; before pbss_network->IELength = len;
+guard if \(rtw_bcn_sec_parse\(pbuf \+ _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec\) != _SUCCESS\) \{ => return _FAIL; before pbss_network->IELength = len;
 guard if \(!MLME_IS_MESH\(padapter\) && sec\.mfp_opt == MFP_INVALID\) \{ => return _FAIL; before pbss_network->IELength = len;
 guard if \(!rtw_get_stainfo\(&padapter->stapriv, adapter_mac_addr\(padapter\)\) && !rtw_alloc_stainfo\(&padapter->stapriv, adapter_mac_addr\(padapter\)\)\) => return _FAIL; before pbss_network->IELength = len;
-count 6 ^return _FAIL;$
+count 7 ^return _FAIL;$
 count 1 ^pbss_network->IELength = len;$
 need ^return ret;$
 # behind the copy the function has one way out and its result is _SUCCESS:
-# the returns are the six refusals ahead of the copy and the one at the end,
-# however a seventh refusal is spelled; the result is set where it is
+# the returns are the seven refusals ahead of the copy and the one at the end,
+# however an eighth refusal is spelled; the result is set where it is
 # declared and nowhere else (by no operator, with a blank ahead of it or
 # without, by no count up or down, and nothing takes its address); and
 # nothing jumps
-count 7 ^return([^A-Za-z0-9_]|$)
+count 8 ^return([^A-Za-z0-9_]|$)
 need ^int ret = _SUCCESS;$
 count 1 (^|[^A-Za-z0-9_])ret ?([-+*/%|&^]|<<|>>)?=[^=]
 never (^|[^A-Za-z0-9_])ret ?(\+\+|--)
@@ -25,15 +26,21 @@ never (\+\+|--) ?ret([^A-Za-z0-9_]|$)
 never &ret([^A-Za-z0-9_]|$)
 never (^|[^A-Za-z0-9_])goto [A-Za-z_]
 
-rule the RSN and WPA elements of beacon data are parsed once, in the caller's data, and what they said is what gets staged
+rule the RSN and WPA elements of beacon data are parsed once, in the caller's data, and what they said is what gets staged: a BSS whose data holds one uses key management, or the data was refused
 in core/rtw_ap.c rtw_check_beacon_data
+# the one call is the refusal of the rule above: its result is looked at
 count 1 rtw_bcn_sec_parse\(
-call rtw_bcn_sec_parse\(pbuf \+ _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec\); before pbss_network->IELength = len;
+need ^if \(rtw_bcn_sec_parse\(pbuf \+ _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec\) != _SUCCESS\) \{$
 # the staged copy is searched for neither element, and neither parser runs here
 never rtw_parse_wpa2?_ie\(
 never _RSN_IE_2_|_SSN_IE_1_|_WPA2?_IE_ID_|rtw_get_wpa2?_ie\(|rtw_ies_have_wpa\(
-guard if \(sec\.rsn\) \{ => psecuritypriv->wpa2_group_cipher = sec\.rsn_group_cipher; => psecuritypriv->wpa2_pairwise_cipher = sec\.rsn_pairwise_cipher;
-guard if \(sec\.wpa\) \{ => psecuritypriv->wpa_group_cipher = sec\.wpa_group_cipher; => psecuritypriv->wpa_pairwise_cipher = sec\.wpa_pairwise_cipher;
+# each element that was read makes the BSS one with key management (what
+# rtw_ap_bss_keyed() asks) and hands on its ciphers; the function writes the
+# field in these two places and to nothing else
+guard if \(sec\.rsn\) \{ => psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X; => psecuritypriv->wpa2_group_cipher = sec\.rsn_group_cipher; => psecuritypriv->wpa2_pairwise_cipher = sec\.rsn_pairwise_cipher;
+guard if \(sec\.wpa\) \{ => psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X; => psecuritypriv->wpa_group_cipher = sec\.wpa_group_cipher; => psecuritypriv->wpa_pairwise_cipher = sec\.wpa_pairwise_cipher;
+count 2 dot11AuthAlgrthm ?=[^=]
+only dot11AuthAlgrthm ?=[^=] => ^psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;$
 # with both elements the WPA settings are written behind the RSN ones, as they always were
 order if \(sec\.rsn\) \{ => if \(sec\.wpa\) \{
 in core/rtw_ieee80211.c rtw_bcn_sec_parse

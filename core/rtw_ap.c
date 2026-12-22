@@ -1898,8 +1898,17 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	}
 #endif
 
-	/* the RSN and WPA elements are parsed once, here; the settings below take what they said */
-	rtw_bcn_sec_parse(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec);
+	/*
+	 * The RSN and WPA elements are parsed once, here; the settings below
+	 * take what they said. One that cannot be read refuses the data: taken
+	 * as absent, it would start the BSS (or leave it running) without key
+	 * management, every station admitted and every unprotected frame
+	 * delivered, under a beacon that advertises WPA.
+	 */
+	if (rtw_bcn_sec_parse(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec) != _SUCCESS) {
+		RTW_WARN(FUNC_ADPT_FMT" beacon data refused: its RSN or WPA element cannot be read\n", FUNC_ADPT_ARG(padapter));
+		return _FAIL;
+	}
 	if (!MLME_IS_MESH(padapter) && sec.mfp_opt == MFP_INVALID) {
 		RTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\n", FUNC_ADPT_ARG(padapter));
 		return _FAIL;

@@ -935,6 +935,33 @@ mutant "action frame: action code read from a body of one byte" $G \
 	's/\t\tif \(frame_len < sizeof\(struct rtw_ieee80211_hdr_3addr\) \+ 2\)\n\t\t\treturn _FALSE;\n//'
 mutant "action frame: a Wi-Fi Direct frame needs an action code" $G \
 	's/\tcase RTW_WLAN_CATEGORY_P2P: \/\* vendor-specific \*\/\n\t\tbreak;\n//'
+# rtw_bcn_sec_parse(): the security elements of an AP's beacon data
+mutant "beacon security: an RSN element that does not parse counts as absent" $G \
+	's/(&sec->akm, &sec->mfp_opt\)) != _SUCCESS\)\n\t\t\t\treturn _FAIL;\n\t\t\tsec->rsn = 1;/$1 == _SUCCESS)\n\t\t\t\tsec->rsn = 1;/'
+mutant "beacon security: a WPA element that does not parse counts as absent" $G \
+	's/(&group, &pairwise, NULL\)) != _SUCCESS\)\n\t\t\t\treturn _FAIL;\n\t\t\tsec->wpa = 1;\n(\t\t\tsec->wpa_group_cipher = group;\n\t\t\tsec->wpa_pairwise_cipher = pairwise;\n)/$1 == _SUCCESS) {\n\t\t\tsec->wpa = 1;\n$2\t\t\t}\n/'
+mutant "beacon security: an empty vendor element ends the search for the WPA element" $G \
+	's/(\t\t\tsec->wpa_pairwise_cipher = pairwise;\n\t\t\})\n/$1 else if (ie.id == _WPA_IE_ID_ && ie.len == 0) {\n\t\t\treturn _SUCCESS;\n\t\t}\n/'
+mutant "beacon security: the start of a cut element at the end is not looked at" $G \
+	's/\tif \(it\.remain && \(it\.pos\[0\] == _WPA2_IE_ID_ \|\| it\.pos\[0\] == _WPA_IE_ID_\)\)\n\t\treturn _FAIL;\n//'
+mutant "beacon security: the start of a cut RSN element at the end is taken" $G \
+	's/if \(it\.remain && \(it\.pos\[0\] == _WPA2_IE_ID_ \|\| (it\.pos\[0\] == _WPA_IE_ID_)\)\)/if (it.remain && $1)/'
+mutant "beacon security: the start of a cut vendor element at the end is taken" $G \
+	's/if \(it\.remain && \((it\.pos\[0\] == _WPA2_IE_ID_) \|\| it\.pos\[0\] == _WPA_IE_ID_\)\)/if (it.remain && $1)/'
+mutant "beacon security: every vendor element is read as the WPA element" $G \
+	's/ && !sec->wpa\n\t\t\t   && rtw_ie_body_starts\(ie\.data, ie\.len, RTW_WPA_OUI_TYPE, WPA_SELECTOR_LEN\)\) \{/ && !sec->wpa) {/'
+mutant "beacon security: a second RSN element is parsed over the first" $G \
+	's/if \(ie\.id == _WPA2_IE_ID_ && !sec->rsn\) \{/if (ie.id == _WPA2_IE_ID_) {/'
+mutant "beacon security: an RSN element that was read is not reported" $G \
+	's/\t\t\tsec->rsn = 1;\n//'
+mutant "beacon security: a WPA element that was read is not reported" $G \
+	's/\t\t\tsec->wpa = 1;\n//'
+mutant "beacon security: the WPA group cipher is not handed on" $G \
+	's/\t\t\tsec->wpa_group_cipher = group;\n//'
+mutant "beacon security: the WPA pairwise ciphers are not handed on" $G \
+	's/\t\t\tsec->wpa_pairwise_cipher = pairwise;\n//'
+mutant "beacon security: the answer of an earlier call is left in place" $G \
+	's/\t_rtw_memset\(sec, 0, sizeof\(\*sec\)\);\n\tsec->mfp_opt = MFP_NO;\n//'
 
 mutant "control frame sender keeps the bandwidth signaling bit" rtw_rx_frame.h \
 	's/\tpeer\[0\] &= 0xfe;\n//'

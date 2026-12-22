@@ -1755,3 +1755,15 @@ perl s/if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_me
 mutant regression 884 (station-id.rules): the refusal of a group receiver address stands behind the station lookup, in every state: a station side and an IBSS lose their broadcast frames, and the AP's test is no longer where its addresses are tested
 file core/rtw_recv.c
 perl s/(\t\tif \(bmcast\) \{\n\t\t\tret = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n)(.*?\n)(\t\/\*\n\t \* An AP takes data only from a station that is associated)/$2\tif (bmcast) {\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t}\n$3/s
+
+mutant regression 885 (ap-beacon-data.rules): the security elements of beacon data are read and the result is not looked at -- data whose RSN or WPA element cannot be read starts the BSS, or leaves it running, without key management: every station is admitted and every unprotected frame delivered while the beacon advertises WPA
+file core/rtw_ap.c
+perl s/\tif \(rtw_bcn_sec_parse\(pbuf \+ _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec\) != _SUCCESS\) \{\n[^\n]*\n\t\treturn _FAIL;\n\t\}\n/\trtw_bcn_sec_parse(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec);\n/
+
+mutant regression 886 (ap-beacon-data.rules): the BSS takes its key management from an RSN element found in the staged copy, whatever the read of the caller's data said -- the fact the receive path asks and the ciphers staged with it come from two reads that can disagree
+file core/rtw_ap.c
+perl s/\tif \(sec\.rsn\) \{\n(\t\tpsecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;\n)/\tif (rtw_ies_have_wpa(ie + _BEACON_IE_OFFSET_, pbss_network->IELength - _BEACON_IE_OFFSET_))\n\t$1\tif (sec.rsn) {\n/
+
+mutant regression 887 (ap-beacon-data.rules): the WPA element is searched once more in the staged copy, behind the copy, with the loop that ends at an empty vendor element -- its answer replaces what the read of the caller's data said
+file core/rtw_ap.c
+perl s/\tif \(sec\.wpa\) \{\n/\tfor (p = ie + _BEACON_IE_OFFSET_; ; p += (ie_len + 2)) {\n\t\tp = rtw_get_ie(p, _SSN_IE_1_, &ie_len, ie + pbss_network->IELength - p);\n\t\tif (p == NULL || ie_len == 0)\n\t\t\tbreak;\n\t\tif (rtw_parse_wpa_ie(p, ie_len + 2, &sec.wpa_group_cipher, &sec.wpa_pairwise_cipher, NULL) == _SUCCESS) {\n\t\t\tsec.wpa = 1;\n\t\t\tbreak;\n\t\t}\n\t}\n\tif (sec.wpa) {\n/

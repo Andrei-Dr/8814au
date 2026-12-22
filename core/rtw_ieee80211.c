@@ -921,44 +921,44 @@ exit:
  * every update of its beacon take from *sec whether the BSS uses key
  * management, and with which ciphers.
  *
- * What the two searches this stands for did, unchanged: an element that does
- * not parse counts as absent, an RSN element with an empty body too, and a
- * vendor element with an empty body ends the search for the WPA element.
- * Nothing is refused: the result is _SUCCESS.
+ * Data with an RSN element or a WPA element is the data of a network with
+ * key management: the element is read here, or the result is _FAIL and the
+ * caller refuses the data. An element that cannot be read never counts as
+ * absent: the BSS would run as an open one, taking every station and every
+ * unprotected frame, under a beacon that advertises WPA. The same holds for
+ * what cannot be searched: bytes behind the last whole element that start
+ * like an RSN element or a vendor element may be the security element cut
+ * short. (nl80211 hands over whole elements only.) An empty vendor element
+ * is one more element to walk past. *sec is not for use after _FAIL.
  */
 int rtw_bcn_sec_parse(const u8 *ies, int ies_len, struct rtw_bcn_sec *sec)
 {
 	struct rtw_ie_iter it;
 	struct rtw_ie ie;
-	int group, pairwise;
-	u8 rsn_done = 0, wpa_done = 0;
+	int group = 0, pairwise = 0;
 
 	_rtw_memset(sec, 0, sizeof(*sec));
 	sec->mfp_opt = MFP_NO;
 
 	rtw_ie_iter_init(&it, ies, ies_len > 0 ? ies_len : 0);
 	while (rtw_ie_next(&it, &ie)) {
-		if (ie.id == _WPA2_IE_ID_ && !rsn_done) {
-			rsn_done = 1;
-			if (ie.len > 0
-			    && rtw_parse_wpa2_ie((u8 *)ie.start, ie.len + 2, &sec->rsn_group_cipher, &sec->rsn_pairwise_cipher
-						 , &sec->akm, &sec->mfp_opt) == _SUCCESS)
-				sec->rsn = 1;
-		} else if (ie.id == _WPA_IE_ID_ && !wpa_done) {
+		if (ie.id == _WPA2_IE_ID_ && !sec->rsn) {
+			if (rtw_parse_wpa2_ie((u8 *)ie.start, ie.len + 2, &sec->rsn_group_cipher, &sec->rsn_pairwise_cipher,
+					      &sec->akm, &sec->mfp_opt) != _SUCCESS)
+				return _FAIL;
+			sec->rsn = 1;
+		} else if (ie.id == _WPA_IE_ID_ && !sec->wpa
+			   && rtw_ie_body_starts(ie.data, ie.len, RTW_WPA_OUI_TYPE, WPA_SELECTOR_LEN)) {
 			/* the OUI and type are compared only in an element that has them */
-			if (rtw_ie_body_starts(ie.data, ie.len, RTW_WPA_OUI_TYPE, WPA_SELECTOR_LEN)) {
-				wpa_done = 1;
-				group = 0;
-				pairwise = 0;
-				if (rtw_parse_wpa_ie((u8 *)ie.start, ie.len + 2, &group, &pairwise, NULL) == _SUCCESS) {
-					sec->wpa = 1;
-					sec->wpa_group_cipher = group;
-					sec->wpa_pairwise_cipher = pairwise;
-				}
-			} else if (ie.len == 0)
-				wpa_done = 1;
+			if (rtw_parse_wpa_ie((u8 *)ie.start, ie.len + 2, &group, &pairwise, NULL) != _SUCCESS)
+				return _FAIL;
+			sec->wpa = 1;
+			sec->wpa_group_cipher = group;
+			sec->wpa_pairwise_cipher = pairwise;
 		}
 	}
+	if (it.remain && (it.pos[0] == _WPA2_IE_ID_ || it.pos[0] == _WPA_IE_ID_))
+		return _FAIL;
 
 	return _SUCCESS;
 }
