@@ -229,8 +229,8 @@ def test_a_capture_slower_to_open_than_the_timeout_answers_timeout_with_nothing_
     assert t.calls.count(('packet', 'wlan0')) == 1          # the capture opened; no send followed it
 
 
-def test_a_window_fitting_the_timeout_says_nothing_about_the_deadline():
-    env, _ = one({'window_ms': 50}, timeout_ms=1000)
+def test_a_window_fitting_the_timeout_says_nothing_about_the_deadline(monkeypatch):
+    env, _ = on_run_clock(monkeypatch, params={'window_ms': 50}, timeout_ms=1000)
     assert valid(env)['stopped_at_deadline'] is False and env['warnings'] == []
 
 
