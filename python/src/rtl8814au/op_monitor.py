@@ -15,7 +15,7 @@ from . import pcap as _pcap
 from .errors import Rtl8814auError
 from .op_iface import _width
 from .op_write import _gauges
-from .ops import Result, op
+from .ops import Result, args_check, op
 
 def _flag_names(m):
     """nl80211's monitor flags (the vendored nl80211_mntr_flags), as the catalog's MonitorFlag writes them."""
@@ -106,6 +106,14 @@ def _module_identity(ctx):
     return named
 
 
+@args_check('monitor.capture')
+def _capture_args(what, args):
+    """monitor.capture's refusal that reads nothing but its args and that the catalog's schema cannot state: a
+    path no file can have (a NUL in it). The capture engine's own check, made before the op runs (ops.bind_call),
+    so the relay takes no step for such a call either."""
+    _capture.session.check_path(args['path'])
+
+
 @op('monitor.capture')
 def monitor_capture(ctx, ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_frames=None,
                     max_bytes=None):
@@ -182,15 +190,29 @@ def _band_of(ctx, wiphy, freq):
     return ('2ghz' if freq < 3000 else '5ghz'), set()
 
 
-def _tx_plan(ctx, what, ifname, frames, pcap, tx):
-    """Everything monitor.inject and monitor.exchange share before a byte goes out: the channel the interface
-    is tuned to and its flags, the checked rate vector, the radiotap TX header, the whole buffers and their
-    802.11 payload. Every refusal names op WHAT and sends nothing."""
-    i = ctx.live.iface(ifname)
+@args_check('monitor.inject', 'monitor.exchange')
+def _tx_args(what, args):
+    """The refusals of monitor.inject and monitor.exchange (WHAT) that read nothing but their bound ARGS: exactly
+    one source of frames, frames that are the hex of 802.11 frames, and an exchange's match rule. ops.bind_call
+    runs them before the op, so the radio host refuses such a call before its first file step (the read of the
+    pcap, the window), and the relay holds the call to the same words: it takes no step for it."""
+    frames, pcap = args['frames'], args['pcap']
     if (frames is None) == (pcap is None):
         raise Rtl8814auError('invalid_argument', '%s takes exactly one of frames and pcap and got '
                              '%s; nothing was sent' % (what, 'both' if frames is not None else 'neither'))
-    dot11 = _inject.parse_frames(frames) if frames is not None else _pcap_frames(ctx, pcap)
+    if frames is not None:
+        _inject.parse_frames(frames)
+    if what == 'monitor.exchange':
+        _exchange.check_rule({} if args['match'] is None else args['match'])
+
+
+def _tx_plan(ctx, what, ifname, frames, pcap, tx):
+    """Everything monitor.inject and monitor.exchange share before a byte goes out: the channel the interface
+    is tuned to and its flags, the checked rate vector, the radiotap TX header, the whole buffers and their
+    802.11 payload. Every refusal names op WHAT and sends nothing; the refusals of the args alone (_tx_args)
+    were made before the op ran, so exactly one of FRAMES and PCAP is given."""
+    i = ctx.live.iface(ifname)
+    dot11 =_inject.parse_frames(frames) if frames is not None else _pcap_frames(ctx, pcap)
     a = i['attrs']
     freq = a.get('NL80211_ATTR_WIPHY_FREQ')
     if freq is None:

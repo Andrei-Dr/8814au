@@ -667,6 +667,74 @@ def test_a_transmit_the_client_did_not_allow_reads_no_pcap(tmp_path, monkeypatch
         assert set(got[0]) == {'refused'}, got[0]      # allowed: the pcap is read (this one is not a pcap)
 
 
+FRAME = DATA_FRAME[:24].hex()       # a frame direct mode sends
+SHORT = 'ff' * 9                    # nine bytes: shorter than an ACK
+NUL_PATH = '/nonexistent/a\0b.pcapng'
+
+# Calls the radio host refuses for their arguments alone, before its op runs: (op, args, the call's options, the
+# first step a hostile radio host would ask of the relay for it, the error message direct mode answers). An honest
+# radio host asks no step for any of them; {pcap} is a capture file of FRAME the client owns.
+ARGS_ONLY = [
+    ('monitor.inject', {'frames': [FRAME], 'pcap': '{pcap}'}, {}, 'pcap',
+     'monitor.inject takes exactly one of frames and pcap and got both; nothing was sent'),
+    ('monitor.exchange', {'frames': [FRAME], 'pcap': '{pcap}'}, {}, 'pcap',
+     'monitor.exchange takes exactly one of frames and pcap and got both; nothing was sent'),
+    ('monitor.inject', {'frames': [FRAME], 'pcap': '{pcap}'}, {'dry_run': True, 'allow': ()}, 'pcap',
+     'monitor.inject takes exactly one of frames and pcap and got both; nothing was sent'),
+    ('monitor.exchange', {'frames': [FRAME], 'pcap': '{pcap}'}, {'dry_run': True, 'allow': ()}, 'pcap',
+     'monitor.exchange takes exactly one of frames and pcap and got both; nothing was sent'),
+    ('monitor.exchange', {'pcap': '{pcap}', 'match': {'bogus': 1}}, {}, 'pcap',
+     'match.bogus is not a rule key (the 7 keys it takes: addr1, addr2, addr3, type, subtype, seq, dialog_token)'),
+    ('monitor.exchange', {'frames': [SHORT]}, {}, 'window',
+     '%s is 9 bytes: the shortest frame that can be sent is an ACK of 10' % SHORT),
+    ('monitor.capture', {'path': NUL_PATH, 'max_frames': 1}, {}, 'exists',
+     'path must be an absolute path, not %r' % NUL_PATH),
+]
+ARGS_ONLY_IDS = ['inject-both', 'exchange-both', 'inject-both-dry', 'exchange-both-dry', 'exchange-bad-match',
+                 'exchange-short-frame', 'capture-nul-path']
+
+
+def frame_pcap(path):
+    """A pcap file (802.11, link type 105) of FRAME at PATH: one direct mode sends."""
+    frame = bytes.fromhex(FRAME)
+    path.write_bytes(struct.pack('<IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 105)
+                     + struct.pack('<IIII', 0, 0, len(frame), len(frame)) + frame)
+    return str(path)
+
+
+def args_only_call(tmp_path, op, args):
+    pcap = frame_pcap(tmp_path / 'mine.pcap')
+    return dict(dict((k, pcap if v == '{pcap}' else v) for k, v in args.items()), ifname='wlan0')
+
+
+@pytest.mark.parametrize('op,args,opts,first,said', ARGS_ONLY, ids=ARGS_ONLY_IDS)
+def test_a_call_refused_for_its_arguments_alone_takes_no_step_on_the_relay(tmp_path, monkeypatch, op, args, opts,
+                                                                            first, said):
+    # the radio host refuses these before its op runs, so an honest one asks no step: the relay takes none either,
+    # not the read of the client's own pcap (whose frames, or the first bytes of a file that is no capture, would
+    # reach the radio host), not the probe of the client's own path, not the window
+    call = args_only_call(tmp_path, op, args)
+    step = {'pcap': {'do': 'pcap', 'path': call.get('pcap')}, 'exists': {'do': 'exists', 'path': call.get('path')},
+            'window': {'do': 'window', 'rule': {}, 'dot11': [b64(bytes.fromhex(SHORT))], 'listen_epoch': 1,
+                       't0_epoch': 1, 'window_end': 2, 'interval_ns': 0, 'sent': 1, 'max_answers': 64}}[first]
+    env, got = hostile_call(tmp_path, monkeypatch, op, call, [step], **opts)
+    assert set(got[0]) == {'error'}, got[0]
+    assert got[0]['error']['errno'] == errno.EPERM and 'refuses before' in got[0]['error']['strerror'], got[0]
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+@pytest.mark.parametrize('op,args,opts,first,said', ARGS_ONLY, ids=ARGS_ONLY_IDS)
+def test_direct_mode_answers_a_call_refused_for_its_arguments_alone_as_before(tmp_path, op, args, opts, first,
+                                                                               said):
+    import fake
+    from rtl8814au import ops
+    from rtl8814au.manifest import load
+    env = ops.Caller(load(), ops.REGISTRY, fake.FakeTransport()).call(
+        op, args_only_call(tmp_path, op, args), **dict({'timeout_ms': 5000, 'allow': ('transmit',)}, **opts))
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    assert env['error']['message'] == said
+
+
 @pytest.mark.parametrize('steps', [['create', 'close'], ['exists']])
 def test_a_dry_run_of_a_capture_takes_no_file_step(tmp_path, monkeypatch, steps):
     # an honest dry run of monitor.capture returns before the op runs: it asks no file step at all, and a dry-run

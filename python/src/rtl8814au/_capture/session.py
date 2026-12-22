@@ -59,6 +59,14 @@ def _new_file(made, path):
     _impl.land(made, open, path, 'xb', 0, None, None, None, True, _PRIVATE)
 
 
+def check_path(path):
+    """CaptureError invalid_argument unless PATH can name a new capture file: an absolute path with no NUL in it.
+    capture() checks it first; op_monitor's check of monitor.capture's args makes the same check before the op
+    runs (the catalog's pattern lets a NUL through), so the relay takes no step for such a path either."""
+    if not isinstance(path, str) or not os.path.isabs(path) or '\0' in path:
+        raise CaptureError('invalid_argument', 'path must be an absolute path, not %r' % (path,))
+
+
 def _whole(name, value, least):
     if type(value) is not int or value < least:
         raise CaptureError('invalid_argument', '%s must be a whole number of at least %d, not %r'
@@ -686,8 +694,7 @@ def capture(ifname, path, format='pcapng', snaplen=None, duration_ms=None, max_f
     because the socket or a write to the file failed: the file then holds the whole records written until
     then. Once the file's header is written, an interface that goes down and an interrupt (Ctrl-C) end the
     capture normally: it returns, and .capture.ended says why."""
-    if not isinstance(path, str) or not os.path.isabs(path) or '\0' in path:
-        raise CaptureError('invalid_argument', 'path must be an absolute path, not %r' % (path,))
+    check_path(path)
     if format not in pcap.FORMATS:
         raise CaptureError('invalid_argument', 'format must be one of %s, not %r'
                            % (', '.join(pcap.FORMATS), format))

@@ -80,6 +80,24 @@ def op(name):
     return REGISTRY.op(name)
 
 
+# op name -> the check of its bound args that the catalog's schema cannot state (args_check)
+ARGS_CHECKS = {}
+
+
+def args_check(*names):
+    """Register the decorated function, f(op, bound args), as the check of catalog methods NAMES that reads
+    nothing but the args: it raises Rtl8814auError for args the op refuses. bind_call runs it, so every caller
+    (Caller.call, and the relay on the args it sends) refuses those args before the op runs and before any file
+    step, in the same words. One check per op: an op's refusals that read only its args belong in it."""
+    def deco(fn):
+        for name in names:
+            if name in ARGS_CHECKS:
+                raise ValueError('args check of %s registered twice' % name)
+            ARGS_CHECKS[name] = fn
+        return fn
+    return deco
+
+
 def allow_clause(manifest, name):
     """', which is SAFETY: allow it (...)' when op NAME is guarded, else '': the tail of a hint that names it."""
     safety = manifest.methods[name]['x-safety']
@@ -180,7 +198,8 @@ def _target(live, args):
 def bind_call(m, op, method, args, *, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS, allow=()):
     """The checks of a call of OP (METHOD, of the catalog M) that read nothing but its ARGS and options, in the
     order Caller.call makes them, before its op runs: the bound args (a null for an optional param is the param
-    left out, the catalog's defaults filled in), or Rtl8814auError invalid_argument. The relay makes the same
+    left out, the catalog's defaults filled in), or Rtl8814auError invalid_argument; the op's own check of its args
+    (args_check) runs last. The relay makes the same
     checks with this same function on the args and options it sends, so it holds a radio host to the arguments
     that host binds, and takes no file step for a call that host refuses here."""
     bound, errs = _schema.bind_params(method, args, m.schemas)
@@ -207,6 +226,9 @@ def bind_call(m, op, method, args, *, dry_run=False, strict=True, timeout_ms=DEF
                              % (op, safety, safety),
                              hint='allow it (%s), or try it first as a dry run (%s)'
                              % (allow_spellings(safety), DRY_RUN_SPELLINGS))
+    check = ARGS_CHECKS.get(op)
+    if check is not None:
+        check(op, bound)        # last: every check above keeps the words it answered before
     return bound
 
 
