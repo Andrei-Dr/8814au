@@ -300,6 +300,11 @@ static inline struct sta_info *rtw_get_bcmc_stainfo(_adapter *a)
 	(void)a;
 	return NULL;
 }
+static inline void rtw_ap_group_port_open(_adapter *a, struct sta_info *sta)
+{
+	(void)a;
+	sta->ieee8021x_blocked = _FALSE;
+}
 /*
  * core/rtw_mlme.c: the command for the key key ID keyid holds, in its own
  * cipher (rtw_shared_key_cam_cipher(), the driver's, setters_extract.h); a

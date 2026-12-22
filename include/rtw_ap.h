@@ -93,6 +93,7 @@ void rtw_ap_parse_sta_wmm_ie(_adapter *adapter, struct sta_info *sta, u8 *tlv_ie
 void rtw_ap_parse_sta_ht_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems);
 void rtw_ap_parse_sta_vht_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems);
 
+void rtw_ap_group_port_open(_adapter *padapter, struct sta_info *psta);
 void update_bmc_sta(_adapter *padapter);
 
 #ifdef CONFIG_BMC_TX_RATE_SELECT

@@ -898,6 +898,16 @@ void rtw_init_bmc_sta_tx_rate(_adapter *padapter, struct sta_info *psta)
 	RTW_INFO(ADPT_FMT" BMC Init Tx rate - %s\n", ADPT_ARG(padapter), MGN_RATE_STR(psta->init_rate));
 }
 
+/*
+ * The 802.1X port of the group entry, through which the group-addressed
+ * frames of an AP, a mesh point or an IBSS are bound, is opened: at the
+ * start of a BSS (update_bmc_sta()) and when an AP is handed a group key.
+ */
+void rtw_ap_group_port_open(_adapter *padapter, struct sta_info *psta)
+{
+	psta->ieee8021x_blocked = _FALSE;
+}
+
 void update_bmc_sta(_adapter *padapter)
 {
 	_irqL	irqL;
@@ -919,7 +929,7 @@ void update_bmc_sta(_adapter *padapter)
 		psta->htpriv.ht_option = _FALSE;
 #endif /* CONFIG_80211N_HT */
 
-		psta->ieee8021x_blocked = 0;
+		rtw_ap_group_port_open(padapter, psta);
 
 		rtw_sta_stats_reset(padapter, psta);
 		rtw_txrpt_poll_kick(adapter_to_dvobj(padapter), RTW_TXRPT_POLL_MS);

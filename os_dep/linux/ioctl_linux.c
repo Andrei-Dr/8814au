@@ -7309,7 +7309,7 @@ static int rtw_set_encryption(struct net_device *dev, struct ieee_param *param, 
 			pbcmc_sta = rtw_get_bcmc_stainfo(padapter);
 			if (pbcmc_sta) {
 				pbcmc_sta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
-				pbcmc_sta->ieee8021x_blocked = _FALSE;
+				rtw_ap_group_port_open(padapter, pbcmc_sta);
 				pbcmc_sta->dot118021XPrivacy = psecuritypriv->dot118021XGrpPrivacy; /* rx will use bmc_sta's dot118021XPrivacy			 */
 			}
 			psecuritypriv->binstallGrpkey = _TRUE;
