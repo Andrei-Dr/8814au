@@ -53,3 +53,7 @@ call for \(i = 0; i < ie_orilen && idx < NDIS_802_11_LENGTH_RATES_EX; i\+\+\) \{
 rule a beacon refused past MAX_BEACON_LEN gives its xmit buffer and frame back before it returns
 in core/rtw_mlme_ext.c issue_beacon
 guard if \(\(pattrib->pktlen \+ TXDESC_SIZE\) > MAX_BEACON_LEN\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => return; before dump_mgntframe
+
+rule the beacon wrapper for the other interfaces hands them to the beacon handler
+in core/rtw_mi.c rtw_mi_buddy_tx_beacon_hdl
+need ^return _rtw_mi_process\(padapter, _TRUE, NULL, _rtw_mi_tx_beacon_hdl\);$
