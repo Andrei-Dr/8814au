@@ -33,7 +33,9 @@
 #       catalog makes now, no other op-*.md or schema-*.md exists, every
 #       reference is a flat references/<name>.md, skills/rtl8814au/manifest.json
 #       lists every file of the skill with its content hash and nothing else
-#       lies there, and every op call written in AGENTS.md, README.md,
+#       lies there, every reference name either entry served at the last
+#       release (tools/api-manifest/released-refs.json) is still served, and
+#       every op call written in AGENTS.md, README.md,
 #       python/README.md and the skill's hand-written files names an op of the
 #       catalog with parameters its schemas accept
 #   C11 the object API (python/src/rtl8814au/_objects.py) is what

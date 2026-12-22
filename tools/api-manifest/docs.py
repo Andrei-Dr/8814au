@@ -14,6 +14,8 @@ tools/api-manifest/entries.json (standard library only).
                                  what the catalog makes now, and each op-*.md or schema-*.md
                                  that it does not make (rule C6); the same for plugin/skills, and for a
                                  symbolic link anywhere in plugin/
+  docs.py --released TAG         write tools/api-manifest/released-refs.json: the reference names each entry's
+                                 manifest.json lists at release TAG (git show; run it after each release)
 
 The skill's references are flat, references/<name>.md (REF_NAME), at most CAP lines each. The
 ops of a namespace share one file, op-<namespace>.md, when it fits; else each op has its own,
@@ -31,7 +33,8 @@ SHA-256 of its bytes) and updated_at, carried from the committed manifest while 
 so a check of an unchanged tree is deterministic; the skill's version hashes every path with its
 version. skills/rtl8814au-mcp/manifest.json lists the MCP entry's SKILL.md and the shared
 references the same way; the MCP server serves exactly the files it lists. Any other file in
-either entry is an error.
+either entry is an error. A reference name an entry served at the last release (RELEASED_REFS) that it no longer
+serves is an error in both modes, whatever --write did to the files: a client reads a reference by its name.
 
 entries.json is the one source of what both entries say alike: the surfaces table (written into
 both SKILL.md, AGENTS.md and README.md: its lead-in line, a "| Surface |" header row and the
@@ -64,6 +67,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -108,6 +112,9 @@ CAP = 200                              # the most lines a reference file holds
 # the ops each released op-<namespace>.md served, kept there when the namespace outgrows its file (a served name
 # never goes away in an additive bump)
 KEPT_REFS = 'tools/api-manifest/kept-refs.json'
+# the reference names each entry served at the last release (from that tag's manifests: docs.py --released TAG);
+# every one must still be made, so no name a client reads goes away unseen
+RELEASED_REFS = 'tools/api-manifest/released-refs.json'
 PARENT = 'Parent skill: %s' % SKILL
 X_REQUIRED = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 METHOD_KEYS = frozenset(('name', 'summary', 'x-signature', 'description', 'params', 'result', 'errors', 'examples',
@@ -563,6 +570,43 @@ def kept_refs(root):
         return {}
     with open(path, encoding='utf-8') as f:
         return json.load(f)['kept']
+
+
+def released_problems(root, served):
+    """A problem for each reference name RELEASED_REFS says an entry served at the last release that the entry
+    does not serve now (SERVED: {skill: set of paths inside it}); none when the tree has no RELEASED_REFS. A name
+    only still on disk counts as gone: --write would delete it."""
+    path = os.path.join(root, RELEASED_REFS)
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        base = json.load(f)
+    out = []
+    for skill, names in sorted(base['names'].items()):
+        for name in sorted(set(names) - served.get(skill, set())):
+            out.append('skills/%s/%s: served by release %s and made no more; a client reads it by that name, so it '
+                       'stays (a namespace file over the cap keeps its released ops: %s), or a major bump retires it '
+                       'from %s' % (skill, name, base['release'], KEPT_REFS, RELEASED_REFS))
+    return out
+
+
+def released_json(root, tag):
+    """RELEASED_REFS's text for release TAG: the references/*.md names each entry's manifest.json lists at TAG."""
+    def at(rel):
+        return subprocess.run(['git', '-C', root, 'show', '%s:%s' % (tag, rel)], check=True, capture_output=True,
+                              text=True).stdout
+    commit = subprocess.run(['git', '-C', root, 'rev-parse', '%s^{commit}' % tag], check=True, capture_output=True,
+                            text=True).stdout.strip()
+    names = {}
+    for skill, rel in ((SKILL, MANIFEST), (MCP_SKILL, MCP_MANIFEST)):
+        names[skill] = sorted(p for p in json.loads(at(rel))['files'] if p.startswith('references/'))
+    about = ('The reference names each entry of the skill served at release %s (commit %s): the references/*.md '
+             'files its manifest.json lists there. A client reads a reference by its name, so docs.py fails while one '
+             'of them is made no more. Regenerate after each release: tools/api-manifest/docs.py --released <tag>. '
+             'Only a major bump of the catalog retires a name, by taking it out here.' % (tag, commit))
+    return json.dumps({'about': about, 'release': tag, 'commit': commit,
+                       'catalog': json.loads(at(CATALOG))['info']['version'], 'names': names},
+                      indent=2, sort_keys=True) + '\n'
 
 
 def skill_outputs(cat, held, cap=CAP, hand=(), kept=None):
@@ -1462,8 +1506,9 @@ def outputs(root, now=None):
     files, unlisted = skill_files(root, outs)
     now = now or utc_now()
     mcp, misplaced = mcp_outputs(root, files, now, dict(entry_texts).get(MCP_SKILL_MD))
+    served = {SKILL: set(files), MCP_SKILL: set(json.loads(mcp[0][1])['files']) if mcp else set()}
     return outs + [(MANIFEST, manifest_json(files, committed_manifest(root), now))] + mcp, \
-        problems + unlisted + misplaced
+        problems + unlisted + misplaced + released_problems(root, served)
 
 
 def strays(root, outs):
@@ -1523,9 +1568,20 @@ def main(argv=None):
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument('--write', action='store_true')
     g.add_argument('--check', action='store_true')
+    g.add_argument('--released', metavar='TAG')
     ap.add_argument('--root', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
     a = ap.parse_args(argv)
     root = os.path.abspath(a.root)
+    if a.released:
+        try:
+            text = released_json(root, a.released)
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as e:
+            print('api-docs: %s: %s' % (a.released, getattr(e, 'stderr', None) or e))
+            return 1
+        with open(os.path.join(root, RELEASED_REFS), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        print('api-docs: %s holds the reference names of %s' % (RELEASED_REFS, a.released))
+        return 0
     try:
         outs, problems = outputs(root)
         gone = strays(root, outs)
