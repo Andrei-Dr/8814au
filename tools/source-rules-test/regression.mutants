@@ -1491,3 +1491,27 @@ perl s/\t{4}\/\* as the first beacon of a join: only a beacon of the network hel
 mutant regression 797 (station-id.rules): a scan report is copied over the current network of a linked interface when its address alone fits, whatever its capability says of ESS and IBSS
 file core/rtw_mlme.c
 perl s/\(is_same_network\(&\(pmlmepriv->cur_network\.network\), pnetwork, 0\)\)\) \{/(is_same_network(&(pmlmepriv->cur_network.network), pnetwork, 1))) {/
+
+mutant regression 784 (station-id.rules): the join's candidate check does not ask the non-occupancy time of a radar channel, so a scan entry, or a stored roam target, on a channel where radar was seen is joined
+file core/rtw_mlme.c
+perl s/(static int rtw_check_join_candidate\([\s\S]*?\tif \(!rtw_rfctl_chset_has_ch\(rfctl, ch\)\)\n\t\tgoto exit;\n)\tif \(IS_DFS_SLAVE_WITH_RD\(rfctl\)\n\t\t&& !rtw_odm_dfs_domain_unknown\(rfctl_to_dvobj\(rfctl\)\)\n\t\t&& rtw_chset_is_ch_non_ocp\(rfctl->channel_set, ch\)\)\n\t\tgoto exit;\n/$1/
+
+mutant regression 785 (station-id.rules): the roam's candidate check does not ask the non-occupancy time of a radar channel
+file core/rtw_mlme.c
+perl s/(static int rtw_check_roaming_candidate\([\s\S]*?\tif \(!rtw_rfctl_chset_has_ch\(rfctl, ch\)\)\n\t\tgoto exit;\n)\tif \(IS_DFS_SLAVE_WITH_RD\(rfctl\)\n\t\t&& !rtw_odm_dfs_domain_unknown\(rfctl_to_dvobj\(rfctl\)\)\n\t\t&& rtw_chset_is_ch_non_ocp\(rfctl->channel_set, ch\)\)\n\t\tgoto exit;\n/$1/
+
+mutant regression 786 (station-id.rules): the join's candidate check takes a scan entry on a channel the channel set in force lacks
+file core/rtw_mlme.c
+perl s/(static int rtw_check_join_candidate\([\s\S]*?)\tif \(!rtw_rfctl_chset_has_ch\(rfctl, ch\)\)\n\t\tgoto exit;\n/$1/
+
+mutant regression 787 (station-id.rules): the roam's candidate check takes a scan entry on a channel the channel set in force lacks
+file core/rtw_mlme.c
+perl s/(static int rtw_check_roaming_candidate\([\s\S]*?)\tif \(!rtw_rfctl_chset_has_ch\(rfctl, ch\)\)\n\t\tgoto exit;\n/$1/
+
+mutant regression 788 (station-id.rules): the join's candidate check asks its channel tests of the channel the radio is on, not of the scan entry's
+file core/rtw_mlme.c
+perl s/(static int rtw_check_join_candidate\([\s\S]*?)\tu8 ch = competitor->network\.Configuration\.DSConfig;/$1\tu8 ch = rtw_get_oper_ch(adapter);/
+
+mutant regression 789 (station-id.rules): the roam's candidate check asks its channel tests of the channel the radio is on, not of the scan entry's
+file core/rtw_mlme.c
+perl s/(static int rtw_check_roaming_candidate\([\s\S]*?)\tu8 ch = competitor->network\.Configuration\.DSConfig;/$1\tu8 ch = rtw_get_oper_ch(adapter);/

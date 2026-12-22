@@ -229,3 +229,13 @@ order pnetwork = pmlmepriv->roam_network; => pmlmepriv->roam_network = NULL; => 
 only roam_network => ^(if \(pmlmepriv->roam_network\)( \{)?|pnetwork = pmlmepriv->roam_network;|pmlmepriv->roam_network = NULL;)$
 count 2 goto candidate_exist;
 count 2 rtw_check_join_candidate\(
+
+rule a scan entry on a channel the channel set in force lacks, or on a radar channel in its non-occupancy time, is no candidate of a join or of a roam, and both are asked of the entry's own channel; a stored roam target is asked both when it is taken, through the join's candidate check
+in core/rtw_mlme.c rtw_check_join_candidate
+need ^u8 ch = competitor->network\.Configuration\.DSConfig;$
+guard if \(!rtw_rfctl_chset_has_ch\(rfctl, ch\)\) => goto exit; ahead (\*candidate = competitor|rtw_rson_choose\()
+guard if \(IS_DFS_SLAVE_WITH_RD\(rfctl\) && !rtw_odm_dfs_domain_unknown\(rfctl_to_dvobj\(rfctl\)\) && rtw_chset_is_ch_non_ocp\(rfctl->channel_set, ch\)\) => goto exit; ahead (\*candidate = competitor|rtw_rson_choose\()
+in core/rtw_mlme.c rtw_check_roaming_candidate
+need ^u8 ch = competitor->network\.Configuration\.DSConfig;$
+guard if \(!rtw_rfctl_chset_has_ch\(rfctl, ch\)\) => goto exit; ahead (\*candidate = competitor|goto update|rtw_rson_isupdate_roamcan\()
+guard if \(IS_DFS_SLAVE_WITH_RD\(rfctl\) && !rtw_odm_dfs_domain_unknown\(rfctl_to_dvobj\(rfctl\)\) && rtw_chset_is_ch_non_ocp\(rfctl->channel_set, ch\)\) => goto exit; ahead (\*candidate = competitor|goto update|rtw_rson_isupdate_roamcan\()
