@@ -80,15 +80,19 @@ def mode(ctx, iftype):
             if cur['up']:
                 ctx.ok('link.set_state', {'ifname': ifname, 'up': False})
             ctx.ok('iface.set_type', {'ifname': ifname, 'iftype': orig['iftype']})
-        if orig['iftype'] == 'monitor' and orig.get('freq') and orig.get('width') \
-                and ctx.result('iface.info', {'ifname': ifname}).get('freq') != orig['freq']:
-            ctx.ok('link.set_state', {'ifname': ifname, 'up': True})  # a monitor takes a channel only while up
-            # iface.set_channel takes what iface.info reports, MHz or a width word ('20_noht'), so the channel
-            # comes back as it was
-            args = {'ifname': ifname, 'freq': orig['freq'], 'width': orig['width']}
-            if orig.get('center_freq1'):
-                args['center_freq1'] = orig['center_freq1']
-            ctx.ok('iface.set_channel', args)
+        if orig['iftype'] == 'monitor' and orig.get('freq') and orig.get('width'):
+            cur = ctx.result('iface.info', {'ifname': ifname})
+            # a round trip can leave the monitor on its own frequency at the width and center the way back
+            # picked (a station holds no channel): the channel goes back when any of the three is not as found
+            if (cur.get('freq') != orig['freq'] or cur.get('width') != orig['width']
+                    or cur.get('center_freq1') != orig.get('center_freq1')):
+                ctx.ok('link.set_state', {'ifname': ifname, 'up': True})  # a monitor takes a channel only while up
+                # iface.set_channel takes what iface.info reports, MHz or a width word ('20_noht'), so the
+                # channel comes back as it was
+                args = {'ifname': ifname, 'freq': orig['freq'], 'width': orig['width']}
+                if orig.get('center_freq1'):
+                    args['center_freq1'] = orig['center_freq1']
+                ctx.ok('iface.set_channel', args)
         ctx.ok('link.set_state', {'ifname': ifname, 'up': orig['up']})
 
     ctx.defer(restore)
