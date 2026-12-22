@@ -1195,3 +1195,11 @@ perl s/\tif \(bssid && rtw_bssid_is_own_addr\(padapter, bssid\)\) \{\n\t\tstatus
 mutant regression 662 (station-id.rules): a connect request that names the adapter's own address as its BSSID fails only when it has no valid SSID, and is joined by its SSID otherwise
 file core/rtw_ioctl_set.c
 perl s/\tif \(bssid && rtw_bssid_is_own_addr\(padapter, bssid\)\) \{\n\t\tstatus = _FAIL;/\tif (bssid && ssid_valid == _FALSE && rtw_bssid_is_own_addr(padapter, bssid)) {\n\t\tstatus = _FAIL;/
+
+mutant regression 631 (ap-beacon-data.rules): a refusal behind the copy that sets the result and runs on to the function's one return -- no "return _FAIL" is added, the staged data stays
+file core/rtw_ap.c
+perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEACON_IE_OFFSET_)\n\t\tret = _FAIL;\n/
+
+mutant regression 632 (ap-beacon-data.rules): a jump from behind the copy to the function's return: the BSS is not started and the staged data stays
+file core/rtw_ap.c
+perl s/(\tpbss_network->IELength = len;\n)(.*?\n)(\treturn ret;\n\})/$1\tif (pbss_network->IELength < _BEACON_IE_OFFSET_)\n\t\tgoto out;\n$2out:\n$3/s

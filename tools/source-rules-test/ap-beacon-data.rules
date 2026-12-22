@@ -11,6 +11,11 @@ guard if \(!rtw_get_stainfo\(&padapter->stapriv, adapter_mac_addr\(padapter\)\) 
 count 6 ^return _FAIL;$
 count 1 ^pbss_network->IELength = len;$
 need ^return ret;$
+# behind the copy the function has one way out and its result is _SUCCESS:
+# the result is set where it is declared and nowhere else, and nothing jumps
+need ^int ret = _SUCCESS;$
+count 1 (^|[^A-Za-z0-9_])ret [-+|&^]?=[^=]
+never (^|[^A-Za-z0-9_])goto [A-Za-z_]
 
 rule the RSN element of beacon data is parsed once, in the caller's data, and its result is what gets staged
 in core/rtw_ap.c rtw_check_beacon_data
