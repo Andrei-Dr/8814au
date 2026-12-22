@@ -1250,6 +1250,18 @@ static int bcn_sec_same(const struct rtw_bcn_sec *a, const struct rtw_bcn_sec *b
 	       && a->wpa_group_cipher == b->wpa_group_cipher && a->wpa_pairwise_cipher == b->wpa_pairwise_cipher;
 }
 
+/* 1 when the bytes behind the last whole element start like an RSN element or a vendor element */
+static int bcn_sec_cut_tail(const u8 *ies, u32 len)
+{
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
+
+	rtw_ie_iter_init(&it, ies, len);
+	while (rtw_ie_next(&it, &ie))
+		;
+	return it.remain && (it.pos[0] == _WPA2_IE_ID_ || it.pos[0] == _WPA_IE_ID_);
+}
+
 static void test_bcn_sec(void)
 {
 	static u8 gcmp256[] = { 0x00, 0x0f, 0xac, 0x09 };
@@ -1310,10 +1322,30 @@ static void test_bcn_sec(void)
 		CHECK(bcn_sec_same(&sec, &before), "%s: the answer of the two searches this function stands for", c->name);
 		t_exact_free(b, n);
 
-		/* cut anywhere, nothing behind the cut is read (the buffer ends there) */
+		/*
+		 * Cut anywhere, nothing behind the cut is read (the buffer ends
+		 * there). A cut inside an RSN element or a vendor element
+		 * leaves the start of one at the end, which may be the
+		 * network's security element: such data is refused. Any other
+		 * cut is taken, with the answer of the two searches, and never
+		 * as a network without key management while its elements hold
+		 * an RSN or a WPA element.
+		 */
 		for (cut = 0; cut < n; cut++) {
+			int tail = bcn_sec_cut_tail(buf, cut);
+			int ret;
+
 			b = t_exact(buf, cut);
-			rtw_bcn_sec_parse(b, (int)cut, &sec);
+			memset(&sec, 0xa5, sizeof(sec));
+			ret = rtw_bcn_sec_parse(b, (int)cut, &sec);
+			CHECK(ret == (tail ? _FAIL : _SUCCESS), "%s cut after %u bytes: %s", c->name, cut,
+			      tail ? "the start of an RSN or vendor element at the end, not refused" : "refused");
+			if (ret == _SUCCESS) {
+				bcn_sec_before(b, (int)cut, &before);
+				CHECK(bcn_sec_same(&sec, &before), "%s cut after %u bytes: the answer of the two searches", c->name, cut);
+				CHECK(!rtw_ies_have_wpa(b, cut) || sec.rsn || sec.wpa,
+				      "%s cut after %u bytes: a security element in the data, and no key management", c->name, cut);
+			}
 			t_exact_free(b, cut);
 		}
 	}
@@ -1325,6 +1357,116 @@ static void test_bcn_sec(void)
 	memset(&sec, 0xa5, sizeof(sec));
 	CHECK(rtw_bcn_sec_parse(b, -1, &sec) == _SUCCESS && !sec.rsn && !sec.wpa && sec.mfp_opt == MFP_NO, "a negative length");
 	t_exact_free(b, 0);
+}
+
+/* beacon data with the element elem at the place hostapd puts an RSN element (rsn) or the WPA one; the length */
+static u32 bcn_sec_with(u8 *buf, const u8 *elem, int rsn, int empty_vendor_first)
+{
+	u32 n = 0;
+
+	memcpy(buf + n, bcn_head, sizeof(bcn_head));
+	n += sizeof(bcn_head);
+	if (rsn)
+		n = put_ie(buf, n, elem[0], elem + 2, elem[1]);
+	n = put_ie(buf, n, 0x2d, bcn_zeros, 26);
+	n = put_ie(buf, n, 0x3d, bcn_zeros, 22);
+	if (empty_vendor_first)
+		n = put_ie(buf, n, 0xdd, NULL, 0);
+	if (!rsn)
+		n = put_ie(buf, n, elem[0], elem + 2, elem[1]);
+	memcpy(buf + n, bcn_wmm, sizeof(bcn_wmm));
+	n += sizeof(bcn_wmm);
+	return n;
+}
+
+/*
+ * A security element the driver cannot read. Beacon data that holds an RSN
+ * element or a WPA element is the data of a network with key management:
+ * the element is read, or the data is refused. It is never taken as the
+ * data of an open network, which is what the BSS would then run as while
+ * its beacon says otherwise. What "cannot be read" means is the parsers'
+ * own answer on the element (test_parse_rsn(), test_parse_wpa()).
+ */
+static void test_bcn_sec_unreadable(void)
+{
+	struct rtw_bcn_sec sec;
+	u8 buf[256], elem[40];
+	int group, pairwise, ret, want, is_wpa;
+	u32 n, cut, refused = 0;
+	u8 *b;
+
+	/* an RSN element of cut bytes (its length byte says so), from the empty body up to the whole element */
+	for (cut = 2; cut <= sizeof(rsn_wpa3_sae); cut++) {
+		memcpy(elem, rsn_wpa3_sae, cut);
+		elem[1] = (u8)(cut - 2);
+		want = rtw_parse_wpa2_ie(elem, (int)cut, NULL, NULL, NULL, NULL);
+		refused += want != _SUCCESS;
+		n = bcn_sec_with(buf, elem, 1, 0);
+		b = t_exact(buf, n);
+		memset(&sec, 0xa5, sizeof(sec));
+		ret = rtw_bcn_sec_parse(b, (int)n, &sec);
+		CHECK(ret == want, "an RSN element of %u bytes that %s", cut,
+		      want == _SUCCESS ? "parses: refused" : "does not parse: the data is taken");
+		if (ret == _SUCCESS)
+			CHECK(sec.rsn == 1 && !sec.wpa, "an RSN element of %u bytes: RSN %u WPA %u", cut, sec.rsn, sec.wpa);
+		t_exact_free(b, n);
+	}
+	CHECK(refused >= 8, "the cuts of the RSN element hold ones that do not parse: %u", refused);
+
+	/*
+	 * A WPA element the same way. Without the OUI and the type (less
+	 * than 6 bytes) a vendor element is not the WPA element, and no
+	 * security element at all.
+	 */
+	refused = 0;
+	for (cut = 2; cut <= sizeof(wpa_tkip); cut++) {
+		memcpy(elem, wpa_tkip, cut);
+		elem[1] = (u8)(cut - 2);
+		is_wpa = cut >= 6;
+		group = 0;
+		pairwise = 0;
+		want = is_wpa ? rtw_parse_wpa_ie(elem, (int)cut, &group, &pairwise, NULL) : _SUCCESS;
+		refused += want != _SUCCESS;
+		n = bcn_sec_with(buf, elem, 0, 0);
+		b = t_exact(buf, n);
+		memset(&sec, 0xa5, sizeof(sec));
+		ret = rtw_bcn_sec_parse(b, (int)n, &sec);
+		CHECK(ret == want, "a WPA element of %u bytes that %s", cut,
+		      want == _SUCCESS ? "parses, or is none: refused" : "does not parse: the data is taken");
+		if (ret == _SUCCESS)
+			CHECK(sec.wpa == is_wpa && !sec.rsn, "a vendor element of %u bytes: WPA %u RSN %u", cut, sec.wpa, sec.rsn);
+		t_exact_free(b, n);
+	}
+	CHECK(refused >= 8, "the cuts of the WPA element hold ones that do not parse: %u", refused);
+
+	/* a WPA element whose pairwise list is empty */
+	memcpy(elem, wpa_tkip, sizeof(wpa_tkip));
+	elem[12] = 0;
+	n = bcn_sec_with(buf, elem, 0, 0);
+	b = t_exact(buf, n);
+	CHECK(rtw_bcn_sec_parse(b, (int)n, &sec) == _FAIL, "a WPA element with a pairwise count of 0");
+	t_exact_free(b, n);
+
+	/* a vendor element with an empty body ahead of the WPA element does not hide it */
+	n = bcn_sec_with(buf, wpa_tkip, 0, 1);
+	b = t_exact(buf, n);
+	memset(&sec, 0xa5, sizeof(sec));
+	ret = rtw_bcn_sec_parse(b, (int)n, &sec);
+	CHECK(ret == _SUCCESS && sec.wpa == 1 && sec.wpa_group_cipher == WPA_CIPHER_TKIP && sec.wpa_pairwise_cipher == WPA_CIPHER_TKIP,
+	      "the WPA element behind an empty vendor element: %d, WPA %u, ciphers %#x %#x", ret, sec.wpa,
+	      sec.wpa_group_cipher, sec.wpa_pairwise_cipher);
+	t_exact_free(b, n);
+
+	/* the first RSN element is the network's; a second one behind it is not looked at, as before */
+	n = bcn_sec_with(buf, rsn_wpa2_psk, 1, 0);
+	buf[n++] = 0x30;
+	buf[n++] = 0x00;
+	b = t_exact(buf, n);
+	memset(&sec, 0xa5, sizeof(sec));
+	ret = rtw_bcn_sec_parse(b, (int)n, &sec);
+	CHECK(ret == _SUCCESS && sec.rsn == 1 && sec.rsn_pairwise_cipher == WPA_CIPHER_CCMP && sec.akm == WLAN_AKM_TYPE_PSK,
+	      "a second RSN element behind the one that was read: %d, RSN %u", ret, sec.rsn);
+	t_exact_free(b, n);
 }
 
 void test_getters(void)
@@ -1341,5 +1483,6 @@ void test_getters(void)
 	test_parse_rsn();
 	test_rsn_mfp_negotiated();
 	test_rsne_set_pmkid();
+	test_bcn_sec_unreadable();
 	test_bcn_sec();
 }
