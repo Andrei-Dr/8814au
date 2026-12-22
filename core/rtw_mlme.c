@@ -568,7 +568,7 @@ exit:
  * interface exists, so a reader that took the pointer just before never
  * touches freed memory.
  */
-static void rtw_scan_entry_gone(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork)
+void rtw_scan_entry_gone(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork)
 {
 	if (pmlmepriv->cur_network_scanned == pnetwork)
 		WRITE_ONCE(pmlmepriv->cur_network_scanned, NULL);

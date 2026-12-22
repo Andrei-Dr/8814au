@@ -205,6 +205,15 @@ call rtw_scan_entry_gone\(pmlmepriv, pnetwork\); inside if \(_rtw_queue_empty\(&
 # pool, the fixed entries too: the entry a WPS exchange left named goes with it
 in core/rtw_mlme.c free_scanqueue
 call rtw_scan_entry_gone\(pmlmepriv, LIST_CONTAINOR\(plist, struct wlan_network, list\)\); inside while \(plist != phead\) \{ before rtw_list_delete\(plist\);
+# an IBSS created while the pool is empty is written over the oldest entry
+# of the queue that is not fixed, where it lies: the hook stands right behind
+# the take, and nothing else in that file takes the oldest entry
+in core/rtw_cmd.c rtw_create_ibss_post_hdl
+order pwlan = rtw_get_oldest_wlan_network\(&pmlmepriv->scanned_queue\); => rtw_scan_entry_gone\(pmlmepriv, pwlan\); => pwlan->last_scanned = rtw_get_current_time\(\);
+call rtw_scan_entry_gone\(pmlmepriv, pwlan\); inside if \(pwlan == NULL\) \{
+in core/rtw_cmd.c
+count 1 rtw_get_oldest_wlan_network\(
+count 1 rtw_scan_entry_gone\(
 # that call of the hook stands inside a hold of the queue's lock wherever it
 # is written; whatever puts an entry back into the pool does it behind the
 # hook, a function written later too; and the pool and the list deletes of

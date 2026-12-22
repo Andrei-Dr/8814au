@@ -6769,6 +6769,8 @@ void rtw_create_ibss_post_hdl(_adapter *padapter, int status)
 				_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
 				goto createbss_cmd_fail;
 			}
+			/* the entry becomes the new IBSS's where it lies */
+			rtw_scan_entry_gone(pmlmepriv, pwlan);
 			pwlan->last_scanned = rtw_get_current_time();
 		} else
 			rtw_list_insert_tail(&(pwlan->list), &pmlmepriv->scanned_queue.queue);

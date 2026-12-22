@@ -1283,3 +1283,7 @@ perl s/\tif \(p\) \{\n(\t\tif \(padapter->registrypriv\.wireless_mode == WIRELES
 mutant regression 647 (station.rules): the connect indication loads the name of the scan entry by a plain read again, where the header says a reader outside the lock takes it once
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\t\tstruct wlan_network \*scanned = )READ_ONCE\((pmlmepriv->cur_network_scanned)\);(\n\n\t\t\/\* RTW_INFO\(FUNC_ADPT_FMT" BSS not found)/$1$2;$3/
+
+mutant regression 648 (station.rules): an IBSS created over the oldest scan entry, the pool being empty, leaves that entry named as the network joined before
+file core/rtw_cmd.c
+perl s/\t\t\t\/\* the entry becomes the new IBSS's where it lies \*\/\n\t\t\trtw_scan_entry_gone\(pmlmepriv, pwlan\);\n//

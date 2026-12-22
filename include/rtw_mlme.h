@@ -1289,6 +1289,8 @@ extern struct wlan_network *_rtw_alloc_network(struct mlme_priv *pmlmepriv);
 
 extern void _rtw_free_network(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork, u8 isfreeall);
 extern void _rtw_free_network_nolock(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork);
+/* for whatever takes a scan entry out of the scanned queue or writes another BSS over it: under scanned_queue.lock */
+void rtw_scan_entry_gone(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork);
 
 extern void _rtw_free_network_queue(_adapter *padapter, u8 isfreeall);
 
