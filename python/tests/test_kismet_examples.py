@@ -232,7 +232,7 @@ def _calls_of(path):
     return names
 
 
-@pytest.mark.parametrize('name', ['kismet_rest', 'kismet_observe', 'kismet_owns_radio'])
+@pytest.mark.parametrize('name', ['kismet_rest', 'kismet_observe', 'kismet_owns_radio', 'kismet_rest_tour'])
 def test_no_example_starts_a_process_or_touches_netlink(name):
     names = _calls_of(os.path.join(EXAMPLES, name + '.py'))
     assert not names & {'subprocess', 'shlex', 'pyroute2', 'os.system', 'os.popen', 'os.execv', 'os.spawnv'}
@@ -349,6 +349,49 @@ def test_a_lock_kismet_refuses_leaves_the_radio_alone():
         fk.refuse_writes = True
         code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412', '--lock-kismet'], fk)
     assert code == 2 and '500' in text and t.sent == []
+
+
+def test_the_tour_lists_sources_and_reads_a_packet_rate_without_writing(tmp_path):
+    mod = load_example('kismet_rest_tour')
+    other = source(uuid='99999999-2222-4333-8444-555555555555', name='other', interface='wlan9', running=0)
+    with FakeKismet([source(), other]) as fk:
+        code, text, _ = run(mod, ['--seconds', '2'], fk)
+    assert code == 0, text
+    assert UUID in text and 'name=wlan0' in text and 'interface=wlan0' in text and 'running=yes' in text
+    assert 'name=other' in text and 'running=no' in text
+    assert 'packets/s 50.0' in text and 'source wlan0' in text    # the first running source, 100 packets per 2 s
+    assert fk.writes() == []
+
+
+def test_the_tour_locks_a_channel_only_when_asked():
+    mod = load_example('kismet_rest_tour')
+    with FakeKismet([source()]) as fk:
+        code, text, _ = run(mod, ['--seconds', '1', '--lock-channel', '2437'], fk)
+        assert fk.sources[0]['kismet.datasource.channel'] == '2437'
+        assert fk.sources[0]['kismet.datasource.hopping'] == 0
+    assert code == 0, text
+    lock, = fk.writes()
+    assert lock['path'] == '/datasource/by-uuid/%s/set_channel.cmd' % UUID
+    assert json.loads(urllib.parse.parse_qs(lock['body'])['json'][0]) == {'channel': '2437'}
+    assert 'locked wlan0 at 2437' in text
+
+
+def test_the_tour_fetches_the_pcap_stream_and_checks_its_magic(tmp_path):
+    mod = load_example('kismet_rest_tour')
+    target = tmp_path / 'kismet.pcapng'
+    with FakeKismet([source()]) as fk:
+        code, text, _ = run(mod, ['--seconds', '1', '--pcap-out', str(target), '--pcap-bytes', '24'], fk)
+    assert code == 0, text
+    assert target.read_bytes().startswith(SHB) and len(target.read_bytes()) == 24
+    assert fk.requests[-1]['path'] == '/datasource/pcap/by-uuid/%s/packets.pcapng' % UUID
+    assert 'pcapng section header' in text
+
+
+def test_the_tour_with_no_running_source_has_nothing_to_read():
+    mod = load_example('kismet_rest_tour')
+    with FakeKismet([source(running=0)]) as fk:
+        code, text, _ = run(mod, ['--seconds', '1', '--lock-channel', '2437'], fk)
+    assert code == 1 and 'no running source' in text and fk.writes() == []
 
 
 def test_handing_back_lets_kismet_hop_again():
