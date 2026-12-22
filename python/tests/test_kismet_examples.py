@@ -414,3 +414,13 @@ def test_handing_back_leaves_a_source_this_run_did_not_lock_as_it_was():
     assert fk.writes() == [] and 'kismet hopping again' not in text
     assert 'not handed back' in text
 
+
+def test_observing_an_interface_the_sdk_cannot_read_is_exit_3_with_the_error_not_a_traceback():
+    mod = load_example('kismet_observe')
+    w = fake.world()
+    del w['ifaces']['wlan0']
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0'], fk, w=w)
+    assert code == 3 and 'sdk: not_found' in text, text
+    assert t.sent == []
+

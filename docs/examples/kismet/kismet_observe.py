@@ -16,7 +16,8 @@ writer would race it.
 
   KISMET_TOKEN=... python kismet_observe.py --ifname wlan0 --samples 10 --interval 1
 
-Exit codes: 0 done, 1 no running Kismet source on the interface, 2 Kismet unreachable or the login refused.
+Exit codes: 0 done, 1 no running Kismet source on the interface, 2 Kismet unreachable or the login refused,
+3 the SDK could not read (the module not loaded, the interface gone: its error code is printed).
 """
 import argparse
 import os
@@ -24,6 +25,7 @@ import sys
 import time
 
 import rtl8814au
+from rtl8814au import Rtl8814auError
 
 from kismet_rest import Kismet, KismetError, field, hopping, source_on
 
@@ -51,32 +53,39 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
         say('kismet: no running Kismet source on %s: nothing to observe' % a.ifname)
         return 1
 
-    iface = rtl8814au.Interface(a.ifname, client=client)
-    module = client.driver.identity()['module']
-    say('driver module %s rtw_api %s' % (module['version'], module['rtw_api']))
-    say('kismet source %s uuid=%s hopping=%s channel=%r' % (
-        field(src, 'name'), field(src, 'uuid'), 'yes' if hopping(src) else 'no', field(src, 'channel')))
-    active = rtl8814au.Monitor(a.ifname, client=client).profile()['active']
-    say('sdk monitor.profile fcsfail_if=%s fcsfail_vif=%s' % (active['fcsfail_if'], active['fcsfail_vif']))
+    try:
+        iface = rtl8814au.Interface(a.ifname, client=client)
+        module = client.driver.identity()['module']
+        say('driver module %s rtw_api %s' % (module['version'], module['rtw_api']))
+        say('kismet source %s uuid=%s hopping=%s channel=%r' % (
+            field(src, 'name'), field(src, 'uuid'), 'yes' if hopping(src) else 'no', field(src, 'channel')))
+        active = rtl8814au.Monitor(a.ifname, client=client).profile()['active']
+        say('sdk monitor.profile fcsfail_if=%s fcsfail_vif=%s' % (active['fcsfail_if'], active['fcsfail_vif']))
 
-    info = iface.info()
-    say('sdk %s iftype=%s freq=%s width=%s' % (a.ifname, info['iftype'], info['freq'], info['width']))
-    previous = dict((c['name'], c['value']) for c in iface.counters.read()['counters'] if c['name'].startswith('rx_'))
-    packets = field(src, 'num_packets', 0)
-    seen = set([info['freq']])
-    for n in range(1, a.samples + 1):
-        sleep(a.interval)
-        src = source_on(rest.sources(), a.ifname) or src
         info = iface.info()
-        seen.add(info['freq'])
-        now = dict((c['name'], c['value']) for c in iface.counters.read()['counters'] if c['name'].startswith('rx_'))
-        moved = ' '.join('%s %+d' % (k, now[k] - previous.get(k, 0)) for k in sorted(now))
-        rate = (field(src, 'num_packets', 0) - packets) / a.interval
+        say('sdk %s iftype=%s freq=%s width=%s' % (a.ifname, info['iftype'], info['freq'], info['width']))
+        previous = dict((c['name'], c['value']) for c in iface.counters.read()['counters']
+                        if c['name'].startswith('rx_'))
         packets = field(src, 'num_packets', 0)
-        say('sample %d: sdk %s iftype=%s freq=%s width=%s | kismet channel=%r hopping=%s packets/s %.1f | %s' % (
-            n, a.ifname, info['iftype'], info['freq'], info['width'], field(src, 'channel'),
-            'yes' if hopping(src) else 'no', rate, moved))
-        previous = now
+        seen = set([info['freq']])
+        for n in range(1, a.samples + 1):
+            sleep(a.interval)
+            src = source_on(rest.sources(), a.ifname) or src
+            info = iface.info()
+            seen.add(info['freq'])
+            now = dict((c['name'], c['value']) for c in iface.counters.read()['counters']
+                       if c['name'].startswith('rx_'))
+            moved = ' '.join('%s %+d' % (k, now[k] - previous.get(k, 0)) for k in sorted(now))
+            rate = (field(src, 'num_packets', 0) - packets) / a.interval
+            packets = field(src, 'num_packets', 0)
+            say('sample %d: sdk %s iftype=%s freq=%s width=%s | kismet channel=%r hopping=%s packets/s %.1f | %s' % (
+                n, a.ifname, info['iftype'], info['freq'], info['width'], field(src, 'channel'),
+                'yes' if hopping(src) else 'no', rate, moved))
+            previous = now
+    except Rtl8814auError as e:
+        # the module not loaded, the interface gone: the error, not a traceback
+        say('sdk: %s: %s' % (e.code, e))
+        return 3
     say('%d distinct frequencies over %d samples' % (len(seen), a.samples))
     return 0
 
