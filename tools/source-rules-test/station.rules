@@ -87,14 +87,15 @@ rule the free of an AP's station entry clears power-save map bits under the tran
 in core/rtw_sta_mgt.c rtw_free_stainfo
 guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid\) \{ => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\);
 guard if \(psta == pstapriv->bcmc_entry\) \{ => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\);
+guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta\) \{ => pstapriv->sta_aid\[psta->cmn\.aid - 1\] = NULL; => psta->cmn\.aid = 0;
+count 2 sta_aid\[
+count 2 psta->cmn\.aid <= pstapriv->max_aid
+in core/rtw_sta_mgt.c
 held rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
 held rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
 held rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
 held rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
 count 4 rtw_tim_map_clear\(
-guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta\) \{ => pstapriv->sta_aid\[psta->cmn\.aid - 1\] = NULL; => psta->cmn\.aid = 0;
-count 2 sta_aid\[
-count 2 psta->cmn\.aid <= pstapriv->max_aid
 
 # An entry kept on the association list (OnAuth()) keeps the algorithm of
 # its association, as a forged Authentication frame must not change it.
