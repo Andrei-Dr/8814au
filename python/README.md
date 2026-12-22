@@ -73,14 +73,17 @@ radio host sends each frame over once, as it came off the ring, and the relay's 
   same error.
 - If the ssh session drops while an op runs, that op answers an `unavailable` error. For a write the outcome is
   unknown and the relay does not send it again: read the state before you retry. A read is retried once on a new
-  session, unless it names a file (a resent capture would meet the file the first one made) or less than its
-  own `timeout_ms` is left. An op with no answer within its `timeout_ms` plus 5 seconds answers `unavailable`
-  and is never sent again, read or write: it may still be running on the radio host. That bound covers the
-  whole call, a new session's start and the retry included. A capture cut off this way keeps the records
-  written until then. The next op opens a new session.
-- The relay takes lines of at most 64 MiB from the radio host (the longest real one, a `monitor.sample` of
-  1000 whole frames, is about 16 MB). A longer line ends the session and the op answers `unavailable`, never
-  sent again.
+  session, unless it names a file (a resent capture would meet the file the first one made). The retry waits
+  until the first run's own `timeout_ms` has passed since the drop, so two runs never overlap, and is sent only
+  if its `timeout_ms` still fits in the call after that: only a read whose `timeout_ms` is well under 5 seconds
+  is retried. An op with no answer within its `timeout_ms` plus 5 seconds answers `unavailable` and is never
+  sent again, read or write: it may still be running on the radio host. That bound covers the whole call, a new
+  session's start and the retry included. A capture cut off this way keeps the records written until then. The
+  next op opens a new session; a new session whose start the call's bound cut short is kept instead, and the
+  next op reads its hello (within 30 seconds of its start).
+- The relay takes lines of at most 24 MiB from the radio host (the longest real one, a `monitor.sample` of
+  1000 whole frames, is about 16 MB), and does not decode a line of more than 262144 objects and arrays. Such a
+  line ends the session and the op answers `unavailable`, never sent again.
 - The relay trusts the radio host with the op only, not with its own files: it answers a file step of an op
   only for the `path` or `pcap` the caller gave that op. Any other step is refused without being run, and the
   op answers a `permission` error.
