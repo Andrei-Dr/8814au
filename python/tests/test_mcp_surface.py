@@ -166,7 +166,8 @@ def test_no_tool_text_names_a_value_of_this_build_or_host():
     for profile in mcp.PROFILES:
         h = head(server(profile=profile)[0])
         for v in (__version__, M.rtw_api, M.catalog['info']['version'], 'Default 30000'):
-            assert v.encode() not in h, (profile, v)
+            # a whole token, not a piece of a longer number: catalog 2.1 is not the 2.1 inside 802.11
+            assert not re.search(rb'(?<![\d.])' + re.escape(v.encode()) + rb'(?![\d])', h), (profile, v)
         # the tools come from the catalog alone: a host with other interfaces and capabilities gets the same head
         assert head(server(fake.world(caps=()), profile=profile)[0]) == h
 
