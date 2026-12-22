@@ -4573,10 +4573,24 @@ int rtw_select_and_join_from_scanned_queue(struct mlme_priv *pmlmepriv)
 	_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
 
 #ifdef CONFIG_LAYER2_ROAMING
+	/*
+	 * A stored roam target is a scan entry that a scan's end chose
+	 * (rtw_select_roaming_candidate()). It is taken here at a later time:
+	 * by the join of its roam, or, when that roam never took it, by the
+	 * next join of any request. So it becomes the candidate only through
+	 * the candidate check, which asks of it, as it stands now, all that it
+	 * asks of an entry of the walk below for the request in place: its
+	 * address and type, the channel set in force, the BSSID and the SSID
+	 * asked for, the security settings, and for a roam its age and the
+	 * network of the link. One function decides for both, so a test added
+	 * to it holds for a roam target too. A target it refuses is forgotten
+	 * and the walk chooses.
+	 */
 	if (pmlmepriv->roam_network) {
-		candidate = pmlmepriv->roam_network;
+		pnetwork = pmlmepriv->roam_network;
 		pmlmepriv->roam_network = NULL;
-		goto candidate_exist;
+		if (rtw_check_join_candidate(pmlmepriv, &candidate, pnetwork))
+			goto candidate_exist;
 	}
 #endif
 
@@ -4622,13 +4636,11 @@ candidate_exist:
 
 	/*
 	 * The last look at the candidate, however it was chosen, ahead of the
-	 * end of a link in place and of the join. The walk above has just
-	 * asked the candidate check. A roam target was asked when a scan's end
-	 * chose it (rtw_select_roaming_candidate()) and is taken above at a
-	 * later time, as its entry in the scan queue stands now, without that
-	 * check: the entry may have been rewritten since, and the mode of the
-	 * interface changed. Refused, the selection found no BSS; the target
-	 * is forgotten by then, so the next selection walks the scan queue.
+	 * end of a link in place and of the join. The candidate check has just
+	 * asked the same of it, for an entry of the walk and for a stored roam
+	 * target alike, under this hold of the scan queue's lock: this stands
+	 * for a way to the label that does not come through that check.
+	 * Refused, the selection found no BSS.
 	 */
 	if (!rtw_bss_is_join_target(adapter, &candidate->network)) {
 		ret = _FAIL;

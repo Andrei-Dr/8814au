@@ -21,7 +21,9 @@
 #   by the type of its network, and that of an IBSS network is done with no
 #   frame from a peer and leaves the interface in ad hoc state. Both are
 #   asked once more where a join is issued: a roam target is chosen at one
-#   time and joined at a later one, as its scan entry stands then.
+#   time and joined at a later one, as its scan entry stands then. A stored
+#   roam target becomes a candidate only through the join's candidate check,
+#   so it is asked everything an entry of the scan queue is asked.
 
 rule the chip's sequence numbers are kept and put back only in the row of a station id inside the table, and the table is cleared whole first
 in hal/rtl8814a/rtl8814a_hal_init.c rtw_store_all_sta_hwseq
@@ -100,10 +102,10 @@ in core/rtw_mlme.c rtw_check_roaming_candidate
 guard if \(rtw_bssid_is_own_addr\(adapter, competitor->network\.MacAddress\)\) => goto exit; ahead (\*candidate = competitor|goto update|rtw_rson_isupdate_roamcan\()
 in core/rtw_mlme.c rtw_select_and_join_from_scanned_queue
 need ^rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\);$
-only \bcandidate = => candidate = (NULL|pmlmepriv->roam_network);
+only (^|[^A-Za-z0-9_>.])candidate =[^=] => (^|[^A-Za-z0-9_>.])candidate = NULL;
 in core/rtw_mlme.c rtw_select_roaming_candidate
 need ^rtw_check_roaming_candidate\(mlme, &candidate, pnetwork\);$
-only \bcandidate = => candidate = (NULL|candidate);
+only (^|[^A-Za-z0-9_>.])candidate =[^=] => (^|[^A-Za-z0-9_>.])candidate = NULL;
 in core/rtw_mlme.c
 count 1 roam_network = candidate
 count 1 rtw_joinbss_cmd\(
@@ -181,3 +183,11 @@ in core/rtw_cmd.c rtw_joinbss_cmd
 guard if \(!rtw_bss_is_join_target\(padapter, &pnetwork->network\)\) \{ => res = _FAIL; => goto exit; before (rtw_sec_join_issue_now\(|set_fwstate\(|_rtw_memcpy\(psecnetwork|rtw_enqueue_cmd\()
 in core/rtw_cmd.c
 count 1 _JoinBss_CMD_
+
+rule a stored roam target becomes the candidate of a join only through the join's candidate check, asked of it as it stands when it is taken, as of every entry of the scan queue: one function decides for both, and a target it refuses is forgotten
+in core/rtw_mlme.c rtw_select_and_join_from_scanned_queue
+guard if \(rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\)\) => goto candidate_exist;
+order pnetwork = pmlmepriv->roam_network; => pmlmepriv->roam_network = NULL; => if \(rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\)\)
+only roam_network => ^(if \(pmlmepriv->roam_network\)( \{)?|pnetwork = pmlmepriv->roam_network;|pmlmepriv->roam_network = NULL;)$
+count 2 goto candidate_exist;
+count 2 rtw_check_join_candidate\(

@@ -1415,3 +1415,15 @@ perl s/(\t\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\t\/\* 
 mutant regression 712 (security-state.rules): the set-BSSID request says that the settings written on the link are the next join's before the join request, which refuses the adapter's own address and leaves the link up
 file os_dep/linux/ioctl_linux.c
 perl s/(\tauthmode = padapter->securitypriv\.ndisauthtype;\n\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\/\* set_802_11_encryption_mode)/\trtw_sec_leave_link(padapter);\n$1/
+
+mutant regression 713 (station-id.rules): a stored roam target is the candidate of the next join as it is, without the join's candidate check, so a connect to another network joins a target that outlived its roam
+file core/rtw_mlme.c
+perl s/\t\tpnetwork = pmlmepriv->roam_network;\n\t\tpmlmepriv->roam_network = NULL;\n\t\tif \(rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\)\)\n\t\t\tgoto candidate_exist;\n/\t\tcandidate = pmlmepriv->roam_network;\n\t\tpmlmepriv->roam_network = NULL;\n\t\tgoto candidate_exist;\n/
+
+mutant regression 714 (station-id.rules): a stored roam target is asked for its address and its type only where it is taken, not the whole candidate check, so one on another network or channel than the request allows is still joined
+file core/rtw_mlme.c
+perl s/\t\tif \(rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\)\)\n\t\t\tgoto candidate_exist;\n/\t\tif (rtw_bss_is_join_target(adapter, &pnetwork->network)) {\n\t\t\tcandidate = pnetwork;\n\t\t\tgoto candidate_exist;\n\t\t}\n/
+
+mutant regression 715 (station-id.rules): the candidate check is asked of a stored roam target and its answer is not read: the target is the candidate whatever the check said
+file core/rtw_mlme.c
+perl s/\t\tif \(rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\)\)\n\t\t\tgoto candidate_exist;\n/\t\trtw_check_join_candidate(pmlmepriv, &candidate, pnetwork);\n\t\tcandidate = pnetwork;\n\t\tgoto candidate_exist;\n/
