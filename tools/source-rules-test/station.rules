@@ -465,3 +465,33 @@ in core/rtw_mlme.c rtw_restruct_wmm_ie
 guard if \(i \+ 2 > in_len \|\| in_ie\[i \+ 1\] > in_len - i - 2\) => break; ahead in_ie\[i\] == 0xDD
 need ^if \(in_ie\[i\] == 0xDD && in_ie\[i \+ 1\] >= 7 && in_ie\[i \+ 2\] == 0x00 && in_ie\[i \+ 3\] == 0x50 && in_ie\[i \+ 4\] == 0xF2 && in_ie\[i \+ 5\] == 0x02\) \{$
 count 1 in_ie\[i\] == 0xDD
+
+# Three more reads of the joined AP's elements, each of bytes a beacon or
+# probe response gives, which any AP can send before authentication.
+# The MU beamformer bit of a Broadcom AP (get_vht_mu_bfer_cap(), at a join,
+# from the scan entry): a walk written out by hand with "i < len" as its only
+# bound, which read the third byte of a VHT capabilities element whatever
+# its length: up to four bytes behind the elements, behind the scan entry
+# when they fill it. The A-MPDU parameters of the HT capabilities
+# (rtw_update_ht_cap(), when the join completes): the third byte, under a
+# test for one. The protection bit of the ERP element
+# (rtw_update_protection(), at a join and at every scan result of the joined
+# network): the first byte, under no test, so an empty element had the byte
+# behind it read. An element too short for the byte counts as missing.
+rule the MU beamformer bit of an AP is read by a walk that stays inside the scan entry's elements, from a VHT capabilities element that has the byte
+in core/rtw_wlan_util.c get_vht_mu_bfer_cap
+need ^for \(i = sizeof\(NDIS_802_11_FIXED_IEs\); i \+ 2 <= len; ?\)
+guard if \(pIE->Length > len - i - 2\) => break; ahead switch \(pIE->ElementID\)
+guard if \(pIE->Length >= 3\) => mu_bfer = GET_VHT_CAPABILITY_ELE_MU_BFER\(pIE->data\);
+count 1 pIE->data
+
+rule a join reads the A-MPDU parameters of the AP's HT capabilities only from an element that has the byte
+in core/rtw_mlme.c rtw_update_ht_cap
+guard if \(p && len >= 3\) \{ => pht_capie = \(struct rtw_ieee80211_ht_cap \*\)\(p \+ 2\); => max_ampdu_sz = \(pht_capie->ampdu_params_info & IEEE80211_HT_CAP_AMPDU_FACTOR\);
+count 1 pht_capie->
+never pht_addtinfo->
+
+rule the protection mode of a link is read from an ERP element that has its byte: an empty one counts as none
+in core/rtw_xmit.c rtw_update_protection
+guard if \(perp == NULL \|\| erp_len < 1\) => pxmitpriv->vcs = NONE_VCS; before \*\(perp \+ 2\)
+count 1 \*\(perp \+

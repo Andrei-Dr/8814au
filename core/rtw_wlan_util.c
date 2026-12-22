@@ -3428,13 +3428,19 @@ unsigned char get_vht_mu_bfer_cap(u8 *pframe, uint len)
 	unsigned int mu_bfer=0;
 	PNDIS_802_11_VARIABLE_IEs pIE;
 
-	for (i = sizeof(NDIS_802_11_FIXED_IEs); i < len;) {
+	for (i = sizeof(NDIS_802_11_FIXED_IEs); i + 2 <= len;) {
 		pIE = (PNDIS_802_11_VARIABLE_IEs)(pframe + i);
+
+		/* an element that ends behind the elements ends the walk */
+		if (pIE->Length > len - i - 2)
+			break;
 
 		switch (pIE->ElementID) {
 
 		case EID_VHTCapability:
-			mu_bfer = GET_VHT_CAPABILITY_ELE_MU_BFER(pIE->data);
+			/* the bit is in the third byte of the body */
+			if (pIE->Length >= 3)
+				mu_bfer = GET_VHT_CAPABILITY_ELE_MU_BFER(pIE->data);
 			break;
 		default:
 			break;

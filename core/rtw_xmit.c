@@ -3583,7 +3583,8 @@ void rtw_update_protection(_adapter *padapter, u8 *ie, uint ie_len)
 	case AUTO_VCS:
 	default:
 		perp = rtw_get_ie(ie, _ERPINFO_IE_, &erp_len, ie_len);
-		if (perp == NULL)
+		/* an ERP element with an empty body has no protection bit to read */
+		if (perp == NULL || erp_len < 1)
 			pxmitpriv->vcs = NONE_VCS;
 		else {
 			protection = (*(perp + 2)) & BIT(1);

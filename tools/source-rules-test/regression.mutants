@@ -1715,3 +1715,23 @@ perl s/if \(pIE->Length >= 16 && \(_rtw_memcmp\(pIE->data, RTW_WPA_OUI, 4\)\)/if
 mutant regression 969 (rx.rules): the cipher walk reads the pairwise cipher of an RSN element shorter than 12 bytes
 file core/rtw_wlan_util.c
 perl s/if \(pIE->Length >= 12 && _rtw_memcmp\(\(pIE->data \+ 8\), RSN_TKIP_CIPHER, 4\)\)/if (_rtw_memcmp((pIE->data + 8), RSN_TKIP_CIPHER, 4))/
+
+mutant regression 980 (station.rules): the walk for an AP's MU beamformer bit steps by "i < len" again, and reads a length byte behind the scan entry's elements
+file core/rtw_wlan_util.c
+perl s/(unsigned char get_vht_mu_bfer_cap\(u8 \*pframe, uint len\)\n.*?)for \(i = sizeof\(NDIS_802_11_FIXED_IEs\); i \+ 2 <= len;\) \{/$1for (i = sizeof(NDIS_802_11_FIXED_IEs); i < len;) {/s
+
+mutant regression 981 (station.rules): the walk for an AP's MU beamformer bit reads an element that ends behind the scan entry's elements
+file core/rtw_wlan_util.c
+perl s/(unsigned char get_vht_mu_bfer_cap\(u8 \*pframe, uint len\)\n.*?)\t\tif \(pIE->Length > len - i - 2\)\n\t\t\tbreak;\n\n/$1/s
+
+mutant regression 982 (station.rules): the MU beamformer bit is read from a VHT capabilities element shorter than three bytes
+file core/rtw_wlan_util.c
+perl s/\t\t\tif \(pIE->Length >= 3\)\n\t\t\t\tmu_bfer = /\t\t\tmu_bfer = /
+
+mutant regression 983 (station.rules): a join reads the A-MPDU parameters from HT capabilities of one or two bytes
+file core/rtw_mlme.c
+perl s/\tif \(p && len >= 3\) \{\n(\t\tpht_capie = )/\tif (p \&\& len > 0) {\n$1/
+
+mutant regression 984 (station.rules): the protection bit is read behind an empty ERP element
+file core/rtw_xmit.c
+perl s/if \(perp == NULL \|\| erp_len < 1\)/if (perp == NULL)/
