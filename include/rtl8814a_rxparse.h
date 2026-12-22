@@ -197,10 +197,13 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
  * The PHY status is read right behind the descriptor, whatever the shift
  * (phy_status above); mainline rtw88 reads it behind the shift. Both places
  * lie inside the packet. Which one this chip uses when it shifts a frame
- * that has a PHY status is not known, because no such frame has been counted
- * yet. A build with CONFIG_PROC_DEBUG counts every frame handed on here
- * (ethtool -S: rx_physt, rx_shift, rx_physt_shift); the default build does
- * not, so its RX walk pays nothing for it.
+ * that has a PHY status is not known. On the 8814AU a nonzero shift was not
+ * observed on any of 454768 received frames across a download, an upload and
+ * a monitor capture (33974 of them with a PHY status), so the position with
+ * a shift is unexercised on this chip. A build with CONFIG_PROC_DEBUG counts
+ * every frame handed on here (ethtool -S: rx_physt, rx_shift,
+ * rx_physt_shift); the default build does not, so its RX walk pays nothing
+ * for it.
  */
 struct rtl8814a_rx_physt_stat {
 	u32 physt;		/* frames with a PHY status */
