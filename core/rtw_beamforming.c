@@ -2035,6 +2035,14 @@ void	beamforming_wk_hdl(_adapter *padapter, u8 type, u8 *pbuf)
 		struct sta_info	*psta = (void *)pbuf;
 		u16			staIdx = psta->cmn.mac_id;
 
+		/*
+		 * phydm reads its row of the station by this id. An entry
+		 * without an id of its own carries the row behind the last
+		 * one (rtw_alloc_macid()): it has no row and no entry here.
+		 */
+		if (staIdx >= ODM_ASSOCIATE_ENTRY_NUM)
+			break;
+
 		beamforming_enter(pDM_Odm, staIdx, adapter_mac_addr(psta->padapter));
 		break;
 	}

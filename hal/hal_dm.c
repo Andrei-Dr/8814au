@@ -2034,6 +2034,14 @@ void rtw_phydm_ra_registed(_adapter *adapter, struct sta_info *psta)
 		return;
 	}
 
+	/*
+	 * phydm reads its row of the station by the id. An entry without an
+	 * id of its own carries macid_ctl->num (rtw_alloc_macid()), the row
+	 * behind the last one: it has no row and no rate to register.
+	 */
+	if (psta->cmn.mac_id >= ODM_ASSOCIATE_ENTRY_NUM)
+		return;
+
 	phydm_ra_registed(&hal_data->odmpriv, psta->cmn.mac_id, psta->cmn.rssi_stat.rssi);
 	dump_sta_info(RTW_DBGDUMP, psta);
 }

@@ -32,3 +32,21 @@ count 1 INIDATA_RATE\[
 in hal/hal_com.c
 need ^switch \(rtw_tx_rate_source\(padapter->fix_rate != 0xff, hal_data->fw_ractrl != _FALSE, psta->cmn\.mac_id < MACID_NUM_SW_LIMIT, ra_info->curr_tx_rate_valid\)\) \{$
 count 1 INIDATA_RATE\[
+
+rule phydm's row of a station is set, cleared and read for the rate registration and the beamforming entry only by a station id inside its tables
+in hal/phydm/phydm_interface.c phydm_cmn_sta_info_hook
+guard if \(mac_id >= ODM_ASSOCIATE_ENTRY_NUM\) => return; before phydm_sta_info\[
+guard if \(is_sta_active\(pcmn_sta_info\) && pcmn_sta_info->mac_id < ODM_ASSOCIATE_ENTRY_NUM\) => dm->phydm_macid_table\[pcmn_sta_info->mac_id\] = mac_id;
+in hal/phydm/phydm_interface.c phydm_macid2sta_idx_table
+guard if \(is_sta_active\(pcmn_sta_info\) && pcmn_sta_info->mac_id < ODM_ASSOCIATE_ENTRY_NUM\) => dm->phydm_macid_table\[pcmn_sta_info->mac_id\] = entry_idx;
+in hal/phydm/phydm_interface.c
+count 1 phydm_sta_info\[
+count 2 phydm_macid_table\[
+in hal/hal_dm.c rtw_phydm_ra_registed
+guard if \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\) => return; before ^phydm_ra_registed\(
+in hal/hal_dm.c
+count 1 ^phydm_ra_registed\(
+in core/rtw_beamforming.c beamforming_wk_hdl
+guard if \(staIdx >= ODM_ASSOCIATE_ENTRY_NUM\) => break; before beamforming_enter\(
+in core/rtw_beamforming.c
+count 1 ^beamforming_enter\(

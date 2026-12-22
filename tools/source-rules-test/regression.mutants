@@ -1115,3 +1115,15 @@ perl s/(\tif \(psta->cmn\.mac_id < MACID_NUM_SW_LIMIT\)\n\t\thal_data->INIDATA_R
 mutant regression 462 (station-id.rules): the TX descriptor takes the initial rate from the row of the frame's station id whatever the id
 file hal/rtl8814a/usb/rtl8814au_xmit.c
 perl s/pattrib->mac_id < MACID_NUM_SW_LIMIT \? pHalData->INIDATA_RATE\[pattrib->mac_id\] : 0;/pHalData->INIDATA_RATE[pattrib->mac_id];/
+
+mutant regression 463 (station-id.rules): phydm's hook takes the row behind its last one again, for the entry that carries the number of ids
+file hal/phydm/phydm_interface.c
+perl s/if \(mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;/if (mac_id > ODM_ASSOCIATE_ENTRY_NUM)\n\t\treturn;/
+
+mutant regression 464 (station-id.rules): the rate registration hands phydm the id of an entry without one, and phydm reads the row behind its table as a station
+file hal/hal_dm.c
+perl s/if \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;\n\n(\tphydm_ra_registed)/if (psta->cmn.mac_id > ODM_ASSOCIATE_ENTRY_NUM)\n\t\treturn;\n\n$1/
+
+mutant regression 465 (station-id.rules): the beamforming entry is made for the entry that carries the number of ids, and phydm reads the row behind its table as a station
+file core/rtw_beamforming.c
+perl s/if \(staIdx >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\t\tbreak;/if (staIdx > ODM_ASSOCIATE_ENTRY_NUM)\n\t\t\tbreak;/

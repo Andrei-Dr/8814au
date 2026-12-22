@@ -1285,16 +1285,24 @@ odm_dpk_by_fw(struct dm_struct *dm)
 void phydm_cmn_sta_info_hook(struct dm_struct *dm, u8 mac_id,
 			     struct cmn_sta_info *pcmn_sta_info)
 {
+	/*
+	 * One row per station id, in both tables. The driver gives an entry
+	 * without an id of its own the number of ids, which is the row behind
+	 * the last one: such an entry has no row here.
+	 */
+	if (mac_id >= ODM_ASSOCIATE_ENTRY_NUM)
+		return;
+
 	dm->phydm_sta_info[mac_id] = pcmn_sta_info;
 
-	if (is_sta_active(pcmn_sta_info))
+	if (is_sta_active(pcmn_sta_info) && pcmn_sta_info->mac_id < ODM_ASSOCIATE_ENTRY_NUM)
 		dm->phydm_macid_table[pcmn_sta_info->mac_id] = mac_id;
 }
 
 void phydm_macid2sta_idx_table(struct dm_struct *dm, u8 entry_idx,
 			       struct cmn_sta_info *pcmn_sta_info)
 {
-	if (is_sta_active(pcmn_sta_info))
+	if (is_sta_active(pcmn_sta_info) && pcmn_sta_info->mac_id < ODM_ASSOCIATE_ENTRY_NUM)
 		dm->phydm_macid_table[pcmn_sta_info->mac_id] = entry_idx;
 }
 
