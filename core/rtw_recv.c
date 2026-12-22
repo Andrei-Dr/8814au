@@ -2147,6 +2147,16 @@ sint validate_recv_mgnt_frame(PADAPTER padapter, union recv_frame *precv_frame)
 	struct sta_info *psta;
 
 	/*
+	 * No station sent a frame whose transmitter address is this adapter's
+	 * own (rtw_rx_from_own_addr()). It is refused ahead of the lookup, so
+	 * that nothing is counted on the entry the station table may hold at
+	 * that address (an AP's own), and nothing is decided by that entry's
+	 * protection state. mgt_dispatcher() keeps the same test for itself.
+	 */
+	if (rtw_rx_from_own_addr(padapter, get_addr2_ptr(precv_frame->u.hdr.rx_data)))
+		return _FAIL;
+
+	/*
 	 * +HTC: validate_recv_frame() made sure the 4 bytes of HT Control and
 	 * the fixed fields behind them are there. Take the field out before
 	 * anything reads the body (rtw_rx_mgmt_strip_htc()).
@@ -2232,6 +2242,20 @@ sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 	a4_shift = (pattrib->to_fr_ds == 3) ? ETH_ALEN : 0;
 
 	/*
+	 * No station is looked up for a data frame sent with the adapter's
+	 * own address (rtw_rx_from_own_addr()): in AP state the lookups below
+	 * would find the AP's own entry and give it a station's power-save
+	 * state. Ahead of everything else here, the mesh branch too: it looks
+	 * the sender up by the same address. The MP state is left as it was:
+	 * its lookups go by the BSSID.
+	 */
+	if (rtw_rx_from_own_addr(adapter, get_addr2_ptr(ptr))
+	    && check_fwstate(&adapter->mlmepriv, WIFI_MP_STATE) != _TRUE) {
+		ret = _FAIL;
+		goto exit;
+	}
+
+	/*
 	 * validate_recv_frame() set pattrib->hdrlen and made sure the frame
 	 * holds that header, plus the smallest IV + ICV of any cipher if it is
 	 * protected.
@@ -2249,18 +2273,6 @@ sint validate_recv_data_frame(_adapter *adapter, union recv_frame *precv_frame)
 		goto pre_validate_status_chk;
 	}
 #endif
-
-	/*
-	 * No station is looked up for a data frame sent with the adapter's
-	 * own address (rtw_rx_from_own_addr()): in AP state the lookups below
-	 * would find the AP's own entry and give it a station's power-save
-	 * state. The MP state is left as it was: its lookups go by the BSSID.
-	 */
-	if (rtw_rx_from_own_addr(adapter, get_addr2_ptr(ptr))
-	    && check_fwstate(&adapter->mlmepriv, WIFI_MP_STATE) != _TRUE) {
-		ret = _FAIL;
-		goto exit;
-	}
 
 	switch (pattrib->to_fr_ds) {
 	case 0:

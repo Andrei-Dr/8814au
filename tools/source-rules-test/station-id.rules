@@ -51,10 +51,14 @@ guard if \(staIdx >= ODM_ASSOCIATE_ENTRY_NUM\) => break; before beamforming_ente
 in core/rtw_beamforming.c
 count 1 ^beamforming_enter\(
 
-rule a management frame whose transmitter is the adapter's own address is dropped ahead of the duplicate test and of every handler
+rule a management frame whose transmitter is the adapter's own address is refused ahead of the station lookup, and dropped ahead of the duplicate test and of every handler
 in core/rtw_mlme_ext.c mgt_dispatcher
 guard if \(rtw_rx_from_own_addr\(padapter, get_addr2_ptr\(pframe\)\)\) => return; before ptable = mlme_sta_tbl;
 guard if \(rtw_rx_from_own_addr\(padapter, get_addr2_ptr\(pframe\)\)\) => return; ahead (_mgt_dispatcher\(|On_TDLS_Dis_Rsp\(|rtw_hostapd_mlme_rx\(|psta->RxMgmtFrameSeqNum)
+in core/rtw_recv.c validate_recv_mgnt_frame
+guard if \(rtw_rx_from_own_addr\(padapter, get_addr2_ptr\(precv_frame->u\.hdr\.rx_data\)\)\) => return _FAIL; ahead (rtw_get_stainfo_session\(|validate_mgmt_protect\(|sta_stats|mgt_dispatcher\(|rtw_rx_mgmt_strip_htc\()
+in core/rtw_recv.c
+count 1 mgt_dispatcher\(
 
 rule the association indications look a station up in the table of association ids only by an id above zero and inside it
 in os_dep/linux/mlme_linux.c rtw_indicate_sta_assoc_event
@@ -69,7 +73,7 @@ rule a data or control frame whose transmitter is the adapter's own address is r
 in core/rtw_recv.c rtw_rx_from_own_addr
 need ^return _rtw_memcmp\(ta, adapter_mac_addr\(adapter\), ETH_ALEN\) == _TRUE;$
 in core/rtw_recv.c validate_recv_data_frame
-guard if \(rtw_rx_from_own_addr\(adapter, get_addr2_ptr\(ptr\)\) && check_fwstate\(&adapter->mlmepriv, WIFI_MP_STATE\) != _TRUE\) \{ => ret = _FAIL; => goto exit; before switch \(pattrib->to_fr_ds\)
+guard if \(rtw_rx_from_own_addr\(adapter, get_addr2_ptr\(ptr\)\) && check_fwstate\(&adapter->mlmepriv, WIFI_MP_STATE\) != _TRUE\) \{ => ret = _FAIL; => goto exit; ahead (switch \(pattrib->to_fr_ds\)|rtw_mesh_rx_data_validate_hdr\(|pattrib->amsdu = )
 in core/rtw_recv.c validate_recv_ctrl_frame
 guard if \(rtw_rx_from_own_addr\(padapter, peer\)\) => return _FAIL; before rtw_get_stainfo\(
 
