@@ -792,6 +792,88 @@ def test_direct_mode_answers_a_call_refused_for_its_arguments_alone_in_its_words
     assert env['error']['message'] == said
 
 
+# The fields of an MCS or VHT rate that the driver cannot send at any channel, with direct mode's words for each
+# on an interface tuned to 80 MHz at 5 GHz (where nothing else of the call is at fault)
+TX_RATE_SHAPE = [
+    ({'mcs': {'bogus': 1}}, "'bogus' is not a field of tx.mcs (the 5 it takes: index, bw, sgi, ldpc, stbc)"),
+    ({'mcs': {}}, "tx.mcs: 'index' is missing"),
+    ({'mcs': {'index': 'x'}}, "tx.mcs.index 'x' is not an integer"),
+    ({'mcs': {'index': 32}}, 'tx.mcs.index 32: an HT MCS is 0 to 31'),
+    ({'mcs': {'index': 0, 'bw': 30}}, 'tx.mcs.bw 30: HT MCS is sent at 20 or 40 MHz'),
+    ({'mcs': {'index': 0, 'stbc': 4}}, 'tx.mcs.stbc 4: STBC is 0 to 3'),
+    ({'mcs': {'index': 9, 'stbc': 1}},
+     'tx.mcs.stbc 1: STBC carries the frame on all its streams (2 for MCS 9), or 0 to say none'),
+    ({'mcs': {'index': 0, 'sgi': 1}}, 'tx.mcs.sgi 1 is not True or False'),
+    ({'mcs': {'index': 0, 'ldpc': 1}}, 'tx.mcs.ldpc 1 is not True or False'),
+    ({'vht': {'bogus': 1}}, "'bogus' is not a field of tx.vht (the 6 it takes: mcs, nss, bw, sgi, ldpc, stbc)"),
+    ({'vht': {'nss': 1}}, "tx.vht: 'mcs' is missing"),
+    ({'vht': {'mcs': 1}}, "tx.vht: 'nss' is missing"),
+    ({'vht': {'mcs': 10, 'nss': 1}}, 'tx.vht.mcs 10: a VHT MCS is 0 to 9'),
+    ({'vht': {'mcs': 1, 'nss': 5}}, 'tx.vht.nss 5: a VHT frame carries 1 to 4 streams'),
+    ({'vht': {'mcs': 1, 'nss': 1, 'bw': 160}}, 'tx.vht.bw 160: VHT is injected at 20, 40 or 80 MHz'),
+    ({'vht': {'mcs': 9, 'nss': 1}}, 'tx.vht: VHT MCS 9 at 20 MHz is defined for 3 streams only, not 1'),
+    ({'vht': {'mcs': 6, 'nss': 3, 'bw': 80}}, 'tx.vht: VHT MCS 6 at 80 MHz is not defined for 3 streams'),
+    ({'vht': {'mcs': 1, 'nss': 1, 'sgi': 1}}, 'tx.vht.sgi 1 is not True or False'),
+    ({'vht': {'mcs': 1, 'nss': 1, 'ldpc': 1}}, 'tx.vht.ldpc 1 is not True or False'),
+    ({'vht': {'mcs': 1, 'nss': 1, 'stbc': 1}}, 'tx.vht.stbc 1 is not True or False'),
+]
+
+
+def tuned_5ghz_80():
+    import fake
+    w = fake.world()
+    w['ifaces']['wlan0'].update(freq=5180, width=3, center_freq1=5210)     # NL80211_CHAN_WIDTH_80
+    return fake.FakeTransport(w)
+
+
+@pytest.mark.parametrize('tx,said', TX_RATE_SHAPE)
+def test_a_rate_the_driver_sends_at_no_channel_takes_no_step_on_the_relay(tmp_path, monkeypatch, tx, said):
+    # read from the vector alone, so the radio host refuses it before its op runs: no window of the client's frames
+    window = {'do': 'window', 'rule': {}, 'dot11': [b64(bytes.fromhex(FRAME))], 'listen_epoch': 1, 't0_epoch': 1,
+              'window_end': 2, 'interval_ns': 0, 'sent': 1, 'max_answers': 64}
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.exchange', {'ifname': 'wlan0', 'frames': [FRAME],
+                                                                        'tx': tx}, [window])
+    assert set(got[0]) == {'error'}, got[0]
+    assert got[0]['error']['errno'] == errno.EPERM and 'refuses before' in got[0]['error']['strerror'], got[0]
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+@pytest.mark.parametrize('op', ['monitor.inject', 'monitor.exchange'])
+@pytest.mark.parametrize('tx,said', TX_RATE_SHAPE)
+def test_direct_mode_answers_a_rate_the_driver_sends_at_no_channel_in_its_words(op, tx, said):
+    from rtl8814au import ops
+    from rtl8814au.manifest import load
+    env = ops.Caller(load(), ops.REGISTRY, tuned_5ghz_80()).call(
+        op, {'ifname': 'wlan0', 'frames': [FRAME], 'tx': tx}, timeout_ms=5000, allow=('transmit',))
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    assert env['error']['message'] == said
+
+
+def test_a_vht_field_fault_on_a_2ghz_interface_answers_the_field_first():
+    # the field is wrong at every channel and is answered before the op reads the band (it said "tx.vht on a
+    # 2.4 GHz interface: VHT is 5 GHz only" when the whole vector was judged inside the op)
+    import fake
+    from rtl8814au import ops
+    from rtl8814au.manifest import load
+    env = ops.Caller(load(), ops.REGISTRY, fake.FakeTransport()).call(
+        'monitor.inject', {'ifname': 'wlan0', 'frames': [FRAME], 'tx': {'vht': {'mcs': 10, 'nss': 1}}},
+        timeout_ms=5000, allow=('transmit',))
+    assert env['error']['message'] == 'tx.vht.mcs 10: a VHT MCS is 0 to 9', env
+
+
+@pytest.mark.parametrize('tx', [{'rate_kbps': 1000}, {'mcs': {'index': 0, 'bw': 40}},
+                                {'vht': {'mcs': 1, 'nss': 1, 'bw': 40}}, {'vht': {'mcs': 1, 'nss': 1}}])
+def test_a_rate_judged_against_the_tuned_channel_is_left_to_the_op(tx):
+    # CCK on 5 GHz, a width past the tuned channel and VHT at 2.4 GHz need the interface's live state: the binder
+    # lets them through (the relay holds no window rule for them), and direct mode refuses them inside the op
+    from rtl8814au import mcp_relay
+    from rtl8814au.manifest import load
+    files = mcp_relay.call_files(load(), 'monitor.exchange', {
+        'args': {'ifname': 'wlan0', 'frames': [FRAME], 'tx': tx},
+        'opts': {'dry_run': False, 'allow': ['transmit'], 'timeout_ms': 5000}})
+    assert files.barred is None
+
+
 @pytest.mark.parametrize('steps', [['create', 'close'], ['exists']])
 def test_a_dry_run_of_a_capture_takes_no_file_step(tmp_path, monkeypatch, steps):
     # an honest dry run of monitor.capture returns before the op runs: it asks no file step at all, and a dry-run
