@@ -813,17 +813,49 @@ class SteppedClock(object):
         return getattr(time, name)
 
 
-def exchange_env(monkeypatch, args, files=None, replies=WINDOW_REPLIES, **opts):
+class _GoesDown(object):
+    """A capture whose interface goes down during the window: its first read hands what it has, then ends."""
+
+    def __init__(self, cap):
+        self._cap, self.ended = cap, None
+
+    def frames(self, timeout_ms=None):
+        self.ended = 'iface_down'
+        return self._cap.frames(timeout_ms=timeout_ms)
+
+    def __getattr__(self, name):
+        return getattr(self._cap, name)
+
+
+def _scenario(name, t):
+    """The fake transport T changed for the window scenario NAME."""
+    if name == 'down':
+        stream = t.stream
+        t.stream = lambda ifname, store='full': _GoesDown(stream(ifname, store))
+    elif name == 'stopped':      # the send loop met the call's deadline before its last send
+        inject = t.inject
+        t.inject = lambda *a: dict(inject(*a), stopped_at_deadline=True)
+
+
+def exchange_env(monkeypatch, args, files=None, replies=WINDOW_REPLIES, scenario=None, **opts):
     """The envelope of one monitor.exchange over the fake (a radio that hears itself and REPLIES) on a stepped
-    clock, OPTS the call's options; with FILES, run as the endpoint runs it inside a relay harvest."""
+    clock, OPTS the call's options; with FILES, run as the endpoint runs it inside a relay harvest. SCENARIO:
+    'radar' (a radar channel), 'down' (the interface goes down in the window), 'stopped' (the sends stop at the
+    deadline)."""
     from rtl8814au import op_monitor
     from rtl8814au._capture import session
     clock = SteppedClock()
     for mod in (op_monitor, ops):
         monkeypatch.setattr(mod, 'time', clock)
     monkeypatch.setattr(fake, '_time', clock)
-    w = fake.with_exchange_replies(fake.with_self_rx(fake.world()), replies)
-    c = ops.Caller(M, ops.REGISTRY, fake.FakeTransport(w))
+    w = fake.world()
+    if scenario == 'radar':
+        w = fake.synthetic_channels()
+        w['ifaces']['wlan0'].update(freq=5260, width=0, center_freq1=5260)
+    w = fake.with_exchange_replies(fake.with_self_rx(w), replies)
+    t = fake.FakeTransport(w)
+    _scenario(scenario, t)
+    c = ops.Caller(M, ops.REGISTRY, t)
     a = dict({'ifname': 'wlan0', 'frames': [PROBE.hex()], 'window_ms': 50}, **args)
     if files is None:
         return c.call('monitor.exchange', a, allow=('transmit',), **opts)
@@ -836,27 +868,34 @@ def over_the_wire(env):
     return json.loads(json.dumps(env, separators=(',', ':'), default=serve.encode))
 
 
-@pytest.mark.parametrize('args,opts', [
-    ({}, {}), ({'max_answers': 1}, {}), ({'count': 3, 'interval_ms': 10}, {}),
-    ({'match': {'addr2': '02:00:00:00:00:03'}}, {}), ({'window_ms': 5000}, {'timeout_ms': 300})])
-def test_an_exchange_finished_on_the_relays_host_equals_the_direct_answer_frame_for_frame(monkeypatch, args, opts):
-    direct = exchange_env(monkeypatch, args, **opts)
+WINDOW_CASES = [  # (args, opts, scenario, the warning direct mode answers in it)
+    ({}, {}, None, None), ({'max_answers': 1}, {}, None, 'more frames after max_answers'),
+    ({'count': 3, 'interval_ms': 10}, {}, None, None), ({'match': {'addr2': '02:00:00:00:00:03'}}, {}, None, None),
+    ({'window_ms': 5000}, {'timeout_ms': 300}, None, 'is cut to'),
+    ({}, {}, 'down', 'went down during the window: 2 answers so far'),
+    ({}, {}, 'radar', 'is a radar or no-IR channel here'),
+    ({}, {}, 'stopped', 'stopped at timeout_ms: 1 of 1 frames sent')]
+
+
+@pytest.mark.parametrize('args,opts,scenario,warning', WINDOW_CASES)
+def test_an_exchange_finished_on_the_relays_host_equals_the_direct_answer_frame_for_frame(monkeypatch, args, opts,
+                                                                                          scenario, warning):
+    direct = exchange_env(monkeypatch, args, scenario=scenario, **opts)
     monkeypatch.undo()
     _, there, _ = relay_files()
-    harvested = over_the_wire(exchange_env(monkeypatch, args, files=there, **opts))
+    harvested = over_the_wire(exchange_env(monkeypatch, args, files=there, scenario=scenario, **opts))
     assert harvested['result']['$harvest'] == 'exchange'
     relayed = mcp_relay._finish(harvested)
     assert json.dumps(relayed, separators=(',', ':')) == json.dumps(direct, separators=(',', ':'))
     assert direct['ok'] is True and direct['result']['self_rx']['count'] >= 1
     assert direct['result']['answers'] or args.get('match')
+    assert warning is None or any(warning in w for w in direct['warnings']), direct['warnings']
 
 
-def test_the_scenarios_of_the_window_reach_every_warning_and_answer_kind(monkeypatch):
-    many = exchange_env(monkeypatch, {'max_answers': 1})
-    monkeypatch.undo()
-    cut = exchange_env(monkeypatch, {'window_ms': 5000}, replies=[(RESP, 1000000)], timeout_ms=300)
-    assert any('more frames after max_answers' in w for w in many['warnings'])
-    assert any('is cut to' in w for w in cut['warnings'])
+def test_the_equality_cases_reach_all_five_window_warnings():
+    assert {w for _, _, _, w in WINDOW_CASES if w} == {
+        'more frames after max_answers', 'is cut to', 'went down during the window: 2 answers so far',
+        'is a radar or no-IR channel here', 'stopped at timeout_ms: 1 of 1 frames sent'}
 
 
 def test_the_radio_host_decodes_no_frame_of_a_relayed_exchange(monkeypatch):
