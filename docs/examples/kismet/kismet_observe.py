@@ -98,6 +98,10 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
         # the module not loaded, the interface gone: the error, not a traceback
         say('sdk: %s: %s' % (e.code, e))
         return 3
+    except KismetError as e:
+        # Kismet stopped (or refused) while it was being sampled
+        say('kismet: %s' % e)
+        return 2
     say('%d distinct frequencies over %d samples' % (len(seen), a.samples))
     return 0
 

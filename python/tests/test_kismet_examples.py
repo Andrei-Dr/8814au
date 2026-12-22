@@ -56,6 +56,7 @@ class FakeKismet(object):
         self.step = step
         self.requests = []
         self.refuse_writes = False
+        self.source_reads = None  # a number: Kismet stops after serving that many source lists (503 from then on)
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -91,6 +92,10 @@ class FakeKismet(object):
 
     def route(self, h, method, path, body):
         if method == 'GET' and path in ('/datasource/all_sources', '/datasource/all_sources.json'):
+            if self.source_reads is not None:
+                if self.source_reads <= 0:
+                    return h._reply(503, b'kismet is shutting down')
+                self.source_reads -= 1
             for s in self.sources:
                 if s['kismet.datasource.running']:
                     s['kismet.datasource.num_packets'] += self.step
@@ -413,6 +418,15 @@ def test_handing_back_leaves_a_source_this_run_did_not_lock_as_it_was():
     assert code == 0, text
     assert fk.writes() == [] and 'kismet hopping again' not in text
     assert 'not handed back' in text
+
+
+def test_kismet_stopping_while_it_is_observed_is_exit_2_not_a_traceback():
+    mod = load_example('kismet_observe')
+    with FakeKismet([source()]) as fk:
+        fk.source_reads = 1   # the first read is served, then Kismet stops
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--samples', '3'], fk)
+    assert code == 2 and 'kismet: ' in text and '503' in text, text
+    assert t.sent == []
 
 
 def test_observing_an_interface_the_sdk_cannot_read_is_exit_3_with_the_error_not_a_traceback():
