@@ -1024,6 +1024,6 @@ mutant regression 418 (mgnt-seq.rules): the attributes read the counter a second
 file core/rtw_mlme_ext.c
 perl s/(void update_mgntframe_attrib\(_adapter \*padapter, struct pkt_attrib \*pattrib\)\n\{\n\tu8\twireless_mode;\n)/$1\tpattrib->seqnum = pmlmeext->mgnt_seq;\n/
 
-mutant regression 419 (mgnt-seq.rules): the management transmit entry writes the caller's number into the counter with a plain store again -- a reader of the atomic counter can see the number torn on a 32-bit split of the write
+mutant regression 419 (mgnt-seq.rules): the management transmit entry writes the caller's number into the counter with a plain store again -- the store is no longer an atomic access and races every builder's draw of the counter
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\tATOMIC_SET\(&pmlmeext->mgnt_seq, pattrib->seqnum\);/\tpmlmeext->mgnt_seq = pattrib->seqnum;/
