@@ -58,19 +58,27 @@ python -m rtl8814au mcp --remote user@radio-host [--remote-python /path/to/venv/
 ```
 
 The relay runs the MCP server on the machine you start it on. It keeps one ssh session open to
-`python -m rtl8814au serve` on the radio host, a small endpoint that runs each op on the kernel there and answers
-its envelope. Everything else is done on the relay's machine: the tool list, the skill resources and their search,
-the prompts and the session prime, and the decoding of the frames of `monitor.sample` (the radio host only reads
-them from the capture ring and sends them over once). A client cannot tell the two modes apart: every answer is
-the same, byte for byte.
+`python -m rtl8814au serve` on the radio host, a small endpoint that runs only the ops on the kernel there and
+reads the captured frames off the capture ring. Everything else is done on the relay's machine: the tool list,
+the skill resources and their search, the prompts and the session prime, and all work on captured frames. The
+radio host sends each frame over once, as it came off the ring, and the relay's machine decodes the frames of
+`monitor.sample`, tells the echo from the answers in the window of `monitor.exchange`, and writes the file of
+`monitor.capture`. A client cannot tell the two modes apart: every answer is the same, byte for byte.
 
 - Install the same rtl8814au version on both machines. The relay checks this at every session start and refuses
   a radio host with another SDK version or catalog, naming both.
+- An op that names a file works on the relay's machine: `monitor.capture` writes its `path` there, and
+  `monitor.inject` and `monitor.exchange` read their `pcap` there. The radio host never opens the file; the
+  same checks as in direct mode run in the same order, so a missing directory or an existing file answers the
+  same error.
 - If the ssh session drops while an op runs, that op answers an `unavailable` error. For a write the outcome is
   unknown and the relay does not send it again: read the state before you retry. A read is retried once on a new
-  session. The next op opens a new session.
-- An op that names a file (`monitor.capture`, and `monitor.inject` or `monitor.exchange` with `pcap`) still runs
-  whole on the radio host, so its path names a file there.
+  session, unless it names a file (a resent capture would meet the file the first one made). A capture cut off
+  this way keeps the records written until then. The next op opens a new session.
+
+To build your own tool on the SDK, see the
+[adapter guide](https://github.com/Andrei-Dr/8814au/blob/main/docs/sdk/adapters.md) and the
+[Kismet examples](https://github.com/Andrei-Dr/8814au/tree/main/docs/examples/kismet).
 
 ## Using scapy or dpkt
 
