@@ -439,13 +439,9 @@ def test_a_slow_hello_finishes_for_the_next_call(child_env, tmp_path):
     caller = mcp_relay.RemoteCaller(ENDPOINT)
     try:
         first = caller.call('iface.list', {}, timeout_ms=100)
-        # the hello comes 1.5 s after the endpoint's start-up, however long that takes on this host: later short
-        # calls are made until one is answered (each reads on the kept session), within a bound far past both
-        until = time.monotonic() + 15
-        while True:
-            later = caller.call('iface.list', {}, timeout_ms=100)
-            if later['ok'] is True or time.monotonic() > until:
-                break
+        # the hello comes 1.5 s after the endpoint's start-up, however long that takes on this host: the next
+        # call's time is far past both, and it reads that hello on the kept session
+        later = caller.call('iface.list', {}, timeout_ms=10000)
     finally:
         caller.close(0)
     assert first['ok'] is False and first['error']['code'] == 'unavailable'
@@ -486,8 +482,9 @@ time.sleep(30)
 
 def test_a_hello_wait_whose_answer_line_the_call_cut_keeps_no_session(child_env):
     # only a session whose lines went out whole may be kept for the next call: one with part of a line on the
-    # wire would carry the next call's request glued to it
-    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.5)
+    # wire would carry the next call's request glued to it. The endpoint never reads, so the cut comes at any
+    # deadline: the call's 2.1 s leave its start-up and the lines that fill the pipe room on a loaded host
+    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 2.0)
     made, real = [], mcp_relay.Session
     child_env.setattr(mcp_relay, 'Session', lambda command: made.append(real(command)) or made[-1])
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', FLOOD])
