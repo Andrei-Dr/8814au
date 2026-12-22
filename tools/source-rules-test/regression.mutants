@@ -1363,3 +1363,31 @@ perl s/if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\t\tbr
 mutant regression 673 (station-id.rules): the power save handler of an AP's stations runs in every state, where the entry of a station's AP is never associated
 file core/rtw_mlme_ext.c
 perl s/\t\tif \(check_fwstate\(&padapter->mlmepriv, WIFI_AP_STATE\) == _TRUE\)\n\t\t\trtw_process_ht_action_smps\(/\t\t\trtw_process_ht_action_smps(/
+
+mutant regression 700 (station-id.rules): the last look at the candidate stands with the choice of the scan queue's walk only, and a roam target chosen at an earlier scan's end is joined without it
+file core/rtw_mlme.c
+perl s/(\t\tgoto candidate_exist;\n\t\}\n\ncandidate_exist:\n\n\t\/\*.*?\*\/\n)\tif \(!rtw_bss_is_join_target\(adapter, &candidate->network\)\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n/\t\tif (!rtw_bss_is_join_target(adapter, &candidate->network)) {\n\t\t\tret = _FAIL;\n\t\t\tgoto exit;\n\t\t}\n$1/s
+
+mutant regression 701 (station-id.rules): where a join is issued the candidate is asked for its address only, and a roam target whose scan entry was rewritten as one of the IBSS type is still joined
+file core/rtw_mlme.c
+perl s/return !rtw_bssid_is_own_addr\(adapter, bss->MacAddress\)\n\t       && rtw_bss_type_fits_mode\(adapter, bss\);/return !rtw_bssid_is_own_addr(adapter, bss->MacAddress);/
+
+mutant regression 702 (station-id.rules): where a join is issued the candidate is asked for its type only, and a roam target whose scan entry was rewritten as one at the adapter's own address is still joined
+file core/rtw_mlme.c
+perl s/return !rtw_bssid_is_own_addr\(adapter, bss->MacAddress\)\n\t       && rtw_bss_type_fits_mode\(adapter, bss\);/return rtw_bss_type_fits_mode(adapter, bss);/
+
+mutant regression 703 (station-id.rules): the last look at the candidate stands behind the end of the link in place, so a roam target that is refused has ended the link by then
+file core/rtw_mlme.c
+perl s/(\tif \(!rtw_bss_is_join_target\(adapter, &candidate->network\)\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n\n)(\t\/\* check for situation of  _FW_LINKED \*\/\n.*?\n\t\t\trtw_free_assoc_resources_cmd\(adapter, _TRUE, 0\);\n\t\t\}\n\t\}\n\n)/$2$1/s
+
+mutant regression 704 (station-id.rules): the join command is made without a look of its own at the network, so a caller that does not come through the selection goes around both tests
+file core/rtw_cmd.c
+perl s/\tif \(!rtw_bss_is_join_target\(padapter, &pnetwork->network\)\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n\n//
+
+mutant regression 705 (station-id.rules): the join command looks at the network only behind its look at the security settings, which has taken them for a join that is then refused
+file core/rtw_cmd.c
+perl s/(\tif \(!rtw_bss_is_join_target\(padapter, &pnetwork->network\)\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n\n)(\t\/\*\n\t \* The join takes the security settings in place.*?\tif \(!rtw_sec_join_issue_now\(padapter\)\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n\n)/$2$1/s
+
+mutant regression 706 (station-id.rules): the last look at the candidate is taken only while a link is in place, and a roam target is joined without it once its link has ended
+file core/rtw_mlme.c
+perl s/\tif \(!rtw_bss_is_join_target\(adapter, &candidate->network\)\) \{\n\t\tret = _FAIL;/\tif (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE && !rtw_bss_is_join_target(adapter, &candidate->network)) {\n\t\tret = _FAIL;/

@@ -1610,6 +1610,21 @@ u8 rtw_joinbss_cmd(_adapter  *padapter, struct wlan_network *pnetwork)
 	u8 *ptmp = NULL;
 
 	/*
+	 * Every join is issued here, so no caller goes around this: a network
+	 * at this interface's own address, or of a type its mode does not
+	 * join, is not joined (rtw_bss_is_join_target()). The selection has
+	 * asked already, ahead of the end of a link in place; this stands for
+	 * any other caller. Ahead of the look at the security settings below,
+	 * which takes them for the join, and of the state that a join by an
+	 * interface in no mode takes further down. A join refused here ends
+	 * as one that could not be queued, with no BSS.
+	 */
+	if (!rtw_bss_is_join_target(padapter, &pnetwork->network)) {
+		res = _FAIL;
+		goto exit;
+	}
+
+	/*
 	 * The join takes the security settings in place: no reset queued before
 	 * this clears them. Unless they are less than what the join was asked
 	 * for on (rtw_sec_epoch.h): the scan's end looked before it chose the

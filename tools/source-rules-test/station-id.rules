@@ -19,7 +19,9 @@
 #   join or of a roam, so station mode makes no entry at that address. Nor
 #   is a network of a type the interface's mode does not join: a join goes
 #   by the type of its network, and that of an IBSS network is done with no
-#   frame from a peer and leaves the interface in ad hoc state.
+#   frame from a peer and leaves the interface in ad hoc state. Both are
+#   asked once more where a join is issued: a roam target is chosen at one
+#   time and joined at a later one, as its scan entry stands then.
 
 rule the chip's sequence numbers are kept and put back only in the row of a station id inside the table, and the table is cleared whole first
 in hal/rtl8814a/rtl8814a_hal_init.c rtw_store_all_sta_hwseq
@@ -166,3 +168,14 @@ count 1 rtw_process_ht_action_smps\(
 count 1 ^rtw_process_vht_op_mode_notify\(
 in core/rtw_ap.c rtw_process_ht_action_smps
 guard if \(!rtw_ap_sta_associated\(psta\)\) => return; before (psta->htpriv\.smps_cap =|rtw_ssmps_wk_cmd\()
+
+rule a join is issued only for a network that is not at the adapter's own address and whose type the interface's mode joins: asked once more of the candidate as it stands where the join is issued, whoever chose it and whenever
+in core/rtw_mlme.c rtw_bss_is_join_target
+need ^return !rtw_bssid_is_own_addr\(adapter, bss->MacAddress\) && rtw_bss_type_fits_mode\(adapter, bss\);$
+count 1 ^return
+in core/rtw_mlme.c rtw_select_and_join_from_scanned_queue
+guard if \(!rtw_bss_is_join_target\(adapter, &candidate->network\)\) \{ => ret = _FAIL; => goto exit; before (rtw_disassoc_cmd\(|rtw_indicate_disconnect\(|rtw_free_assoc_resources_cmd\(|set_fwstate\(pmlmepriv, _FW_UNDER_LINKING\)|rtw_joinbss_cmd\()
+in core/rtw_cmd.c rtw_joinbss_cmd
+guard if \(!rtw_bss_is_join_target\(padapter, &pnetwork->network\)\) \{ => res = _FAIL; => goto exit; before (rtw_sec_join_issue_now\(|set_fwstate\(|_rtw_memcpy\(psecnetwork|rtw_enqueue_cmd\()
+in core/rtw_cmd.c
+count 1 _JoinBss_CMD_

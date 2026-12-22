@@ -4249,6 +4249,21 @@ static bool rtw_bss_type_fits_mode(_adapter *adapter, const WLAN_BSSID_EX *bss)
 	return bss->InfrastructureMode == Ndis802_11Infrastructure;
 }
 
+/*
+ * May this interface join this network at all? Not one at its own address
+ * (rtw_bssid_is_own_addr()), and not one of a type its mode does not join
+ * (rtw_bss_type_fits_mode()). The candidate checks ask both of every scan
+ * entry they look at. Where a join is issued the same is asked once more, of
+ * the entry as it stands then: a roam target is chosen at one scan's end and
+ * taken at a later time, a scan entry is rewritten in place meanwhile
+ * (rtw_update_scanned_network()), and the mode of the interface can change.
+ */
+bool rtw_bss_is_join_target(_adapter *adapter, const WLAN_BSSID_EX *bss)
+{
+	return !rtw_bssid_is_own_addr(adapter, bss->MacAddress)
+	       && rtw_bss_type_fits_mode(adapter, bss);
+}
+
 #ifdef CONFIG_LAYER2_ROAMING
 /*
 * Select a new roaming candidate from the original @param candidate and @param competitor
@@ -4604,6 +4619,21 @@ int rtw_select_and_join_from_scanned_queue(struct mlme_priv *pmlmepriv)
 	}
 
 candidate_exist:
+
+	/*
+	 * The last look at the candidate, however it was chosen, ahead of the
+	 * end of a link in place and of the join. The walk above has just
+	 * asked the candidate check. A roam target was asked when a scan's end
+	 * chose it (rtw_select_roaming_candidate()) and is taken above at a
+	 * later time, as its entry in the scan queue stands now, without that
+	 * check: the entry may have been rewritten since, and the mode of the
+	 * interface changed. Refused, the selection found no BSS; the target
+	 * is forgotten by then, so the next selection walks the scan queue.
+	 */
+	if (!rtw_bss_is_join_target(adapter, &candidate->network)) {
+		ret = _FAIL;
+		goto exit;
+	}
 
 	/* check for situation of  _FW_LINKED */
 	if (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE) {
