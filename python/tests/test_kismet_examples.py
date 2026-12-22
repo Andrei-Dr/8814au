@@ -55,6 +55,7 @@ class FakeKismet(object):
         self.sources = sources
         self.step = step
         self.requests = []
+        self.refuse_writes = False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -100,7 +101,7 @@ class FakeKismet(object):
         if method == 'POST' and len(parts) == 5 and parts[:3] == ['', 'datasource', 'by-uuid'] \
                 and parts[4].endswith('.cmd'):
             found = [s for s in self.sources if s['kismet.datasource.uuid'] == parts[3]]
-            if not found:
+            if not found or self.refuse_writes:
                 return h._reply(500, b'no such datasource')
             args = outer_json(h.headers.get('Content-Type'), body)
             s = found[0]
@@ -231,7 +232,7 @@ def _calls_of(path):
     return names
 
 
-@pytest.mark.parametrize('name', ['kismet_rest', 'kismet_observe'])
+@pytest.mark.parametrize('name', ['kismet_rest', 'kismet_observe', 'kismet_owns_radio'])
 def test_no_example_starts_a_process_or_touches_netlink(name):
     names = _calls_of(os.path.join(EXAMPLES, name + '.py'))
     assert not names & {'subprocess', 'shlex', 'pyroute2', 'os.system', 'os.popen', 'os.execv', 'os.spawnv'}
@@ -277,3 +278,84 @@ def test_a_kismet_that_cannot_be_reached_is_exit_2_with_its_reason():
     with FakeKismet([source()]) as fk:
         code, text, t = run(mod, ['--ifname', 'wlan0'], fk, env={'KISMET_TOKEN': 'wrong'})
     assert code == 2 and '401' in text and t.sent == []
+
+
+# ---- scenario 2: the SDK owns the radio, Kismet captures --------------------------------------------------------
+
+
+def sdk_writes(t):
+    return [(m['cmd'], m['attrs'].get('NL80211_ATTR_WIPHY_FREQ'), m['attrs'].get('NL80211_ATTR_MNTR_FLAGS'))
+            for m in t.sent]
+
+
+def test_a_hopping_source_on_our_interface_stops_the_example_before_any_write():
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412'], fk)
+    assert code == 3 and 'Kismet owns the channel of wlan0' in text and '--lock-kismet' in text
+    assert t.sent == [] and fk.writes() == []
+
+
+def test_locking_kismet_first_leaves_the_sdk_the_only_channel_writer():
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412', '--flags', 'fcsfail', '--lock-kismet'], fk)
+        assert fk.sources[0]['kismet.datasource.hopping'] == 0
+    assert code == 0, text
+    lock, = fk.writes()
+    assert lock['path'] == '/datasource/by-uuid/%s/set_channel.cmd' % UUID
+    assert json.loads(urllib.parse.parse_qs(lock['body'])['json'][0]) == {'channel': '2412'}
+    assert text.index('kismet locked') < text.index('sdk set_channel')
+    assert sdk_writes(t) == [('NL80211_CMD_SET_CHANNEL', 2412, None),
+                             ('NL80211_CMD_SET_INTERFACE', None, ['NL80211_MNTR_FLAG_FCSFAIL'])]
+
+
+def test_a_source_that_is_not_hopping_needs_no_lock_and_gets_no_rest_write():
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source(hopping=0, channel='2437')]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412'], fk)
+    assert code == 0, text
+    assert fk.writes() == [] and sdk_writes(t) == [('NL80211_CMD_SET_CHANNEL', 2412, None)]
+
+
+def test_an_interface_kismet_does_not_hold_is_the_sdks_without_asking():
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source(interface='wlan9', capture_interface='wlan9')]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412'], fk)
+    assert code == 0 and 'no running Kismet source on wlan0' in text
+    assert fk.writes() == [] and sdk_writes(t) == [('NL80211_CMD_SET_CHANNEL', 2412, None)]
+
+
+def test_a_frequency_the_adapter_refuses_is_found_before_kismet_is_touched():
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '1234', '--lock-kismet'], fk)
+        assert fk.sources[0]['kismet.datasource.hopping'] == 1
+    assert code == 4 and 'invalid_argument' in text
+    assert fk.writes() == [] and t.sent == []
+
+
+def test_an_interface_that_is_not_in_monitor_mode_is_not_changed_here():
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source(hopping=0)]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412'], fk, w=fake.world(iftype='station'))
+    assert code == 5 and 'iftype=station' in text
+    assert fk.writes() == [] and t.sent == []
+
+
+def test_a_lock_kismet_refuses_leaves_the_radio_alone():
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source()]) as fk:
+        fk.refuse_writes = True
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412', '--lock-kismet'], fk)
+    assert code == 2 and '500' in text and t.sent == []
+
+
+def test_handing_back_lets_kismet_hop_again():
+    mod = load_example('kismet_owns_radio')
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--freq', '2412', '--lock-kismet', '--hand-back'], fk)
+        assert fk.sources[0]['kismet.datasource.hopping'] == 1
+    assert code == 0, text
+    assert [r['path'].rsplit('/', 1)[1] for r in fk.writes()] == ['set_channel.cmd', 'set_hop.cmd']
+    assert text.index('sdk set_channel') < text.index('kismet hopping again')
