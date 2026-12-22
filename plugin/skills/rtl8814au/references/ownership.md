@@ -18,6 +18,9 @@ radio.
 - **The SDK owns it.** Stop the other tool's control first (Kismet: lock its source to one channel and turn
   hopping off; NetworkManager: mark the interface unmanaged), then use the write ops. Another program may still
   capture from the interface: capturing does not control the radio.
+- Both with Kismet, worked: the [Kismet examples](https://github.com/Andrei-Dr/8814au/tree/main/docs/examples/kismet)
+  (Kismet owns the interface and the SDK only reads; the SDK locks Kismet's source over its REST API, then
+  owns the radio, and refuses while Kismet hops).
 - How many monitor vifs an adapter takes is a fact of the build (`monitor_vif` in its manifest's
   api/nl80211.json, generated from the driver source): `iface.add_monitor` returns `busy`, nothing sent, for
   one more.
