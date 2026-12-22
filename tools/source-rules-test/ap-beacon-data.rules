@@ -37,6 +37,13 @@ in core/rtw_ap.c rtw_check_beacon_data
 order uint network_ielen = pbss_network->IELength; => ret_rm = rtw_ies_remove_ie\(ie, &network_ielen, _BEACON_IE_OFFSET_, _ERPINFO_IE_, NULL, 0\); => pbss_network->IELength = network_ielen;
 count 1 rtw_ies_remove_ie\(
 never IELength -?= .*\*\(p ?\+ ?1\)
+# an ERP element with an empty body is one too: the 11b arm stands under the
+# test that the search found one, not under a test of its length. The other
+# arm keeps that test (ERP_IE_handler() reads the first byte of the body)
+call if \(padapter->registrypriv\.wireless_mode == WIRELESS_11B\) \{ inside if \(p\) \{
+call ERP_IE_handler\(padapter, \(PNDIS_802_11_VARIABLE_IEs\)p\); inside (else )?if \(ie_len > 0\)
+count 1 ERP_IE_handler\(
+count 3 ^if \(p && ie_len > 0\)
 
 rule an AP start that is refused leaves the SSID of the interface's network as it was
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_start_ap

@@ -1275,3 +1275,7 @@ perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEA
 mutant regression 645 (ap-beacon-data.rules): a refusal behind the copy that returns the value of _FAIL under another name -- the staged data stays
 file core/rtw_ap.c
 perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEACON_IE_OFFSET_)\n\t\treturn 0;\n/
+
+mutant regression 646 (ap-beacon-data.rules): an 11b-only AP takes the ERP elements out only when the first one has a body -- behind an empty one a second ERP element stays in the beacon
+file core/rtw_ap.c
+perl s/\tif \(p\) \{\n(\t\tif \(padapter->registrypriv\.wireless_mode == WIRELESS_11B\) \{\n)/\tif (p && ie_len > 0) {\n$1/

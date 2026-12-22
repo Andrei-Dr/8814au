@@ -1985,21 +1985,24 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 
 	/* parsing ERP_IE */
 	p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _ERPINFO_IE_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
-	if (p && ie_len > 0)  {
-		if(padapter->registrypriv.wireless_mode == WIRELESS_11B ) {
+	if (p) {
+		if (padapter->registrypriv.wireless_mode == WIRELESS_11B) {
 			/*
-			 * 11b only: no ERP element stays. The removal takes
-			 * out every one the staged data holds and counts the
-			 * length down itself; the staged length is that
-			 * count, and the search ends where the staged data
-			 * ends (the rate filter above may have shortened it).
+			 * 11b only: no ERP element stays, whatever the
+			 * length of the first one (an empty one is found
+			 * too, and must not keep the ones behind it in).
+			 * The removal takes out every one the staged data
+			 * holds and counts the length down itself; the
+			 * staged length is that count, and the search ends
+			 * where the staged data ends (the rate filter above
+			 * may have shortened it).
 			 */
 			uint network_ielen = pbss_network->IELength;
 
 			ret_rm = rtw_ies_remove_ie(ie, &network_ielen, _BEACON_IE_OFFSET_, _ERPINFO_IE_, NULL, 0);
 			pbss_network->IELength = network_ielen;
 			RTW_DBG("%s, remove_ie of ERP_IE=%d\n", __FUNCTION__, ret_rm);
-		} else 
+		} else if (ie_len > 0)
 			ERP_IE_handler(padapter, (PNDIS_802_11_VARIABLE_IEs)p);
 
 	}
