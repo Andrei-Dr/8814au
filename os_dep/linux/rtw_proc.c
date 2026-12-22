@@ -85,12 +85,15 @@ inline struct proc_dir_entry *get_rtw_drv_proc(void)
  * The data of a proc entry: PDE_DATA() until 5.17 renamed it pde_data(). A
  * distro kernel can carry the rename under an older version number, so the
  * name comes from the target's proc_fs.h (RTW_HAS_LOWERCASE_PDE_DATA, which
- * the Makefile probes), not from the version alone.
+ * the Makefile probes), not from the version alone. From 5.17 on the version
+ * is enough: no kernel there has PDE_DATA(), so a probe that reads the text
+ * of a later header and does not find the declaration it knows must not send
+ * the build back to a name that is gone.
  */
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0))
 #define rtw_pde_data(inode) (PDE((inode))->data)
 #define proc_get_parent_data(inode) PDE((inode))->parent->data
-#elif RTW_HAS_LOWERCASE_PDE_DATA
+#elif RTW_HAS_LOWERCASE_PDE_DATA || (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 17, 0))
 #define rtw_pde_data(inode) pde_data(inode)
 #else
 #define rtw_pde_data(inode) PDE_DATA(inode)

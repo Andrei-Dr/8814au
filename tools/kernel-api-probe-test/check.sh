@@ -163,14 +163,39 @@ else
 	echo "FAIL Makefile: RTW_HAS_LOWERCASE_PDE_DATA is not probed from the target's proc_fs.h with fn-has"
 	fail=$((fail + 1))
 fi
-n=$((n + 1))
+# Which name the accessor takes is asked of its own preprocessor block, cut
+# out of the source and expanded for a kernel version and a probe answer (the
+# file's other version tests are not this check's business). Below 5.17 the
+# probe decides; from 5.17 on no kernel has PDE_DATA(), so the version is
+# enough and a probe that could not make sense of a later header's text does
+# not send the build to a name that is gone.
 src=$(dirname "$mk")/os_dep/linux/rtw_proc.c
-if /usr/bin/grep -q '^#elif RTW_HAS_LOWERCASE_PDE_DATA$' "$src" && ! /usr/bin/grep -q 'KERNEL_VERSION(5, 17, 0)' "$src"; then
-	echo "ok   rtw_proc.c: the name of the proc data reader follows the probe, not the version"
-else
-	echo "FAIL rtw_proc.c: the name of the proc data reader is chosen by a version test"
-	fail=$((fail + 1))
-fi
+awk '/^#if/ { buf = ""; open = 1 }
+	open { buf = buf $0 "\n" }
+	/^#define rtw_pde_data\(/ { hit = 1 }
+	/^#endif/ { if (hit) { printf "%s", buf; exit } open = 0 }' "$src" > "$tmp/pde_block.h"
+[ -s "$tmp/pde_block.h" ] || { echo "FAIL rtw_proc.c has no rtw_pde_data block"; exit 1; }
+expect_pde() { # expect_pde <want> <a, b, c of the kernel version> <probe answer> <description>
+	want=$1 ver=$2 has=$3 what=$4
+	n=$((n + 1))
+	got=$({ cat "$tmp/pde_block.h"; echo 'rtw_pde_data(i)'; } |
+		${CC:-cc} -E -P -x c -D'KERNEL_VERSION(a,b,c)=(((a)<<16)+((b)<<8)+(c))' \
+			-D"LINUX_VERSION_CODE=KERNEL_VERSION($ver)" -D"RTW_HAS_LOWERCASE_PDE_DATA=$has" - 2>/dev/null |
+		tr -d ' \t\n')
+	if [ "$got" = "$want" ]; then
+		echo "ok   $what"
+	else
+		echo "FAIL $what: got '$got', want '$want'"
+		fail=$((fail + 1))
+	fi
+}
+expect_pde 'pde_data(i)' '5, 14, 0' 1 "rtw_proc.c: 5.14 with pde_data() in its header (the early rename) reads through pde_data()"
+expect_pde 'PDE_DATA(i)' '5, 14, 0' 0 "rtw_proc.c: 5.14 without it reads through PDE_DATA()"
+expect_pde 'PDE_DATA(i)' '5, 16, 0' 0 "rtw_proc.c: 5.16 without it reads through PDE_DATA()"
+expect_pde 'pde_data(i)' '6, 1, 0' 1 "rtw_proc.c: 6.1 with pde_data() in its header reads through pde_data()"
+expect_pde 'pde_data(i)' '5, 17, 0' 0 "rtw_proc.c: from 5.17 on the version is enough, whatever the probe answered"
+expect_pde 'pde_data(i)' '7, 3, 0' 0 "rtw_proc.c: ...on a later kernel too"
+expect_pde '(PDE((i))->data)' '3, 9, 0' 0 "rtw_proc.c: below 3.10 the entry itself is read"
 expect_mk() { # expect_mk <want> <description> <probe args...>: what make prints for the macro value
 	want=$1 what=$2; shift 2
 	n=$((n + 1))
