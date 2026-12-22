@@ -1071,3 +1071,15 @@ perl s/\tif \(!rtw_proc_write_str\(tmp, buffer, count\)\)\n\t\treturn -EFAULT;\n
 mutant regression 451 (debug-writes.rules): another debug writer sends a frame without a copy it checked first
 file core/rtw_debug.c
 perl s/(\tu32 is_signal_dbg, signal_strength = 0;\n)/$1\tissue_auth(padapter, NULL, 0);\n/
+
+mutant regression 452 (debug-writes.rules): the station address table takes the row behind its last one -- the AP's own entry carries that id and its address lands on the stack behind the table
+file core/rtw_debug.c
+perl s/if \(psta->cmn\.mac_id < NUM_STA\)\n/if (psta->cmn.mac_id <= NUM_STA)\n/
+
+mutant regression 453 (debug-writes.rules): a test writer fills a row of its table by the station's id again, beside the bounded copy
+file core/rtw_debug.c
+perl s/(\tRTW_INFO\("key_type=%d\\n", key_type\);\n)/$1\tpsta = rtw_get_stainfo(pstapriv, bc_addr);\n\tif (psta)\n\t\t_rtw_memcpy(&mac_addr[psta->cmn.mac_id][0], psta->cmn.mac_addr, ETH_ALEN);\n/
+
+mutant regression 454 (debug-writes.rules): the deauth test writer sends to a row of its table that no station filled
+file core/rtw_debug.c
+perl s/if \(!is_zero_mac_addr\(&mac_addr\[index\]\[0\]\)\n\t+    && (!_rtw_memcmp\(get_my_bssid\(&\(pmlmeinfo->network\)\), &mac_addr\[index\]\[0\], ETH_ALEN\)\) \{\n\t+if \(key_type != 3\))/if ($1/

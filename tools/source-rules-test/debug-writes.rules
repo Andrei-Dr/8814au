@@ -101,6 +101,15 @@ in os_dep/linux/rtw_proc.c proc_set_udpport
 guard if \(!rtw_proc_write_str\(tmp, buffer, count\)\) => return -EFAULT; before (sscanf\(|precvpriv->sink_udpport = )
 guard if \(sscanf\(tmp, "%d", &sink_udpport\) != 1\) \{ => return count; before precvpriv->sink_udpport =
 
+rule the test writers that send to every station take each address from a row of their table that a station filled
+in core/rtw_debug.c proc_sta_addr_by_id
+call _rtw_memset\(mac_addr, 0, NUM_STA \* ETH_ALEN\); before _rtw_memcpy\(
+guard if \(psta->cmn\.mac_id < NUM_STA\) => _rtw_memcpy\(&mac_addr\[psta->cmn\.mac_id\]\[0\], psta->cmn\.mac_addr, ETH_ALEN\);
+in core/rtw_debug.c
+count 1 mac_addr\[psta->cmn\.mac_id\]
+only mac_addr\[[^i] => mac_addr\[(psta->cmn\.mac_id|NUM_STA)\]
+each issue_(deauth_11w|action_SA_Query)\(padapter, &mac_addr\[index\]\[0\] => if \(!is_zero_mac_addr\(&mac_addr\[index\]\[0\]\) && .*\) \{
+
 rule the signal test writer stores a strength it scanned, or 0
 in core/rtw_debug.c proc_set_rx_signal
 need ^u32 is_signal_dbg, signal_strength = 0;$
