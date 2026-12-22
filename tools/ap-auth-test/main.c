@@ -86,7 +86,11 @@ u16 rtw_ap_linking_test_force_auth_fail(void) { return 0; }
 /* a challenge of its own for each attempt */
 static u8 chg_byte = 0x5a;
 void get_random_bytes(void *buf, int n) { memset(buf, chg_byte++, n); }
-void rtw_rx_drop(void *recvpriv, int reason) { }
+/* the frames the receive path dropped, and the reason of the last */
+static struct { int n, reason; } dropped;
+void rtw_rx_drop(void *recvpriv, int reason) { dropped.n++; dropped.reason = reason; }
+/* a packet number that is ahead: the replay check has cases of its own (tools/rx-parser-test) */
+int rtw_rx_frame_stale(const union recv_frame *prframe) { return 0; }
 u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr) { return _FALSE; }
 
 #define POOL 5
@@ -1861,10 +1865,163 @@ static void test_coexistence_report_of_every_entry(void)
 	table_ok("coexistence report");
 }
 
+/*
+ * A data frame to the AP on its way to the stack, through the module's own
+ * functions in the order the receive walk has them: the sender's entry by
+ * its association (sta2ap_data_frame(), from validate_recv_data_frame());
+ * what the link's key says about the frame once it passed decryption
+ * (rtw_rx_frame_trust()); the gate its MSDU passes with its Ethernet header
+ * (rtw_rx_gate()). A frame that is refused at one does not reach the next.
+ */
+struct dlv {
+	sint lookup;	/* of sta2ap_data_frame() */
+	int trust;	/* of rtw_rx_frame_trust(); -1: not reached */
+	int gate;	/* of rtw_rx_gate(); -1: not reached */
+};
+
+/* encrypt: the cipher the frame was protected with and passed decryption under, or _NO_PRIVACY_ */
+static struct dlv deliver(const u8 *ta, u16 ethertype, u8 encrypt)
+{
+	u8 f[26] = { 0x08, 0x01 };
+	u8 eth[14];
+	union recv_frame rf;
+	struct rx_pkt_attrib *a = &rf.u.hdr.attrib;
+	struct dlv r = { _FAIL, -1, -1 };
+	struct sta_info *sta = NULL;
+
+	memcpy(f + 4, AP, ETH_ALEN);
+	memcpy(f + 10, ta, ETH_ALEN);
+	memcpy(f + 16, AP, ETH_ALEN);
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = f;
+	rf.u.hdr.len = sizeof(f);
+	memcpy(a->ra, AP, ETH_ALEN);
+	memcpy(a->ta, ta, ETH_ALEN);
+	memcpy(a->src, ta, ETH_ALEN);
+	memcpy(a->dst, AP, ETH_ALEN);
+	memcpy(a->bssid, AP, ETH_ALEN);
+	a->encrypt = encrypt;
+	memset(&dropped, 0, sizeof(dropped));
+	r.lookup = sta2ap_data_frame(&ad, &rf, &sta);
+	if (r.lookup != _SUCCESS)
+		return r;
+	rf.u.hdr.psta = sta;
+	r.trust = rtw_rx_frame_trust(&ad, &rf);
+	memcpy(eth, AP, ETH_ALEN);
+	memcpy(eth + 6, ta, ETH_ALEN);
+	eth[12] = ethertype >> 8;
+	eth[13] = ethertype & 0xff;
+	r.gate = rtw_rx_gate(&ad, &rf, eth);
+	return r;
+}
+
+#define T_EAPOL 0x888e
+#define T_IP 0x0800
+#define REFUSED_AS(r, why) ((r).lookup == _SUCCESS && (r).gate == _FAIL && dropped.n == 1 && dropped.reason == (why))
+#define DELIVERED(r, how) ((r).lookup == _SUCCESS && (r).trust == (how) && (r).gate == _SUCCESS && dropped.n == 0)
+
+/*
+ * The key handshake runs before there is a key: on a BSS with key management
+ * the unprotected EAPOL frame of an associated station is delivered (to the
+ * 802.1X port, for the authenticator), although no key vouches for it, and
+ * nothing else of that station is. The same frame from an entry that is not
+ * associated ends where its sender is looked up. An open network and one
+ * with WEP beside it, as they were.
+ */
+static void test_handshake_before_the_key(void)
+{
+	struct sta_info *c, *d;
+	struct dlv r;
+	int n;
+
+	world();
+	rx_auth(STA_C, 0, 1);
+	rx_assoc(STA_C, 0);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && rtw_ap_sta_associated(c) && c->ieee8021x_blocked && c->dot118021XPrivacy == _NO_PRIVACY_,
+	      "associated station before its key: not associated, its port open or a cipher in its entry");
+	if (!c)
+		return;
+
+	/* the first handshake (and WPS, which is EAPOL too) */
+	r = deliver(STA_C, T_EAPOL, _NO_PRIVACY_);
+	CHECK(DELIVERED(r, RTW_RX_UNVOUCHED),
+	      "associated, no key yet: the handshake's EAPOL frame not delivered (lookup %d, trust %d, gate %d)", r.lookup, r.trust, r.gate);
+	/* nothing else: the port is closed */
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(r.trust == RTW_RX_UNVOUCHED && REFUSED_AS(r, RTW_RX_DROP_PORT),
+	      "associated, no key yet: a data frame passed the closed port (trust %d, gate %d, reason %d)", r.trust, r.gate, dropped.reason);
+	/* nor through an open port while the entry has no cipher: not protected, on a BSS with key management */
+	c->ieee8021x_blocked = 0;
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(r.trust == RTW_RX_UNVOUCHED && REFUSED_AS(r, RTW_RX_DROP_PLAINTEXT),
+	      "associated, no cipher in the entry: an unprotected data frame delivered (trust %d, gate %d, reason %d)", r.trust, r.gate, dropped.reason);
+
+	/* the key set: what it protects is the station's, a later handshake (a rekey) included; what it does not is anyone's */
+	c->dot118021XPrivacy = _AES_;
+	r = deliver(STA_C, T_EAPOL, _AES_);
+	CHECK(DELIVERED(r, RTW_RX_TRUSTED), "key set: a protected EAPOL frame not delivered (trust %d, gate %d)", r.trust, r.gate);
+	r = deliver(STA_C, T_IP, _AES_);
+	CHECK(DELIVERED(r, RTW_RX_TRUSTED), "key set: a protected data frame not delivered (trust %d, gate %d)", r.trust, r.gate);
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(r.trust == RTW_RX_UNVOUCHED && REFUSED_AS(r, RTW_RX_DROP_PLAINTEXT),
+	      "key set: an unprotected data frame delivered (trust %d, gate %d, reason %d)", r.trust, r.gate, dropped.reason);
+
+	/* the handshake's frame from an entry that is not associated: a class 3 frame, and neither the key nor the gate is asked */
+	rx_auth(STA_D, 0, 1);
+	d = rtw_get_stainfo(sp, STA_D);
+	CHECK(d && ON_AUTH(d) && !rtw_ap_sta_associated(d), "authenticated station: no entry on the authentication list");
+	n = asoc.deauth;
+	r = deliver(STA_D, T_EAPOL, _NO_PRIVACY_);
+	CHECK(r.lookup == RTW_RX_HANDLED && r.trust == -1 && r.gate == -1,
+	      "authenticated, not associated: the handshake's EAPOL frame taken (lookup %d, trust %d, gate %d)", r.lookup, r.trust, r.gate);
+	CHECK(asoc.deauth == n + 1 && asoc.deauth_reason == WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA && !memcmp(asoc.deauth_da, STA_D, ETH_ALEN),
+	      "authenticated, not associated: the EAPOL frame not answered as a class 3 frame (%d, reason %u)", asoc.deauth - n, asoc.deauth_reason);
+	/* and from an address without an entry */
+	r = deliver(STA_B, T_EAPOL, _NO_PRIVACY_);
+	CHECK(r.lookup == RTW_RX_HANDLED && r.gate == -1, "no entry: the handshake's EAPOL frame taken (lookup %d)", r.lookup);
+	table_ok("handshake before the key");
+
+	/* an open network: no key to tell a frame by, no port */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	rx_auth(STA_C, 0, 1);
+	rx_assoc(STA_C, 0);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && rtw_ap_sta_associated(c) && !c->ieee8021x_blocked, "open network: no associated station with an open port");
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(DELIVERED(r, RTW_RX_TRUSTED), "open network: an associated station's data frame not delivered (lookup %d, trust %d, gate %d)", r.lookup, r.trust, r.gate);
+	/* the port is a matter of key management: a flag left in the entry closes nothing here */
+	c->ieee8021x_blocked = 1;
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(DELIVERED(r, RTW_RX_TRUSTED), "open network: a port flag kept a data frame back (trust %d, gate %d)", r.trust, r.gate);
+	rx_auth(STA_D, 0, 1);
+	r = deliver(STA_D, T_IP, _NO_PRIVACY_);
+	CHECK(r.lookup == RTW_RX_HANDLED && r.gate == -1, "open network: a data frame of an entry that is not associated taken (lookup %d)", r.lookup);
+	table_ok("open network");
+
+	/* WEP with open system authentication: the interface's key is every station's, and there is no port */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+	rx_auth(STA_C, 0, 1);
+	rx_assoc(STA_C, 0);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && rtw_ap_sta_associated(c) && !c->ieee8021x_blocked, "WEP: no associated station with an open port");
+	r = deliver(STA_C, T_IP, _WEP40_);
+	CHECK(DELIVERED(r, RTW_RX_TRUSTED), "WEP: an associated station's protected data frame not delivered (lookup %d, trust %d, gate %d)", r.lookup, r.trust, r.gate);
+	r = deliver(STA_C, T_IP, _NO_PRIVACY_);
+	CHECK(r.trust == RTW_RX_UNVOUCHED && REFUSED_AS(r, RTW_RX_DROP_PLAINTEXT),
+	      "WEP: an unprotected data frame delivered (trust %d, gate %d, reason %d)", r.trust, r.gate, dropped.reason);
+	table_ok("WEP");
+}
+
 int main(void)
 {
 	test_action_needs_an_association();
 	test_coexistence_report_of_every_entry();
+	test_handshake_before_the_key();
 	test_port_at_authentication();
 	test_data_needs_an_association();
 	test_pmf_forged_seq2();

@@ -22,12 +22,12 @@ fail=0 total=0
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" "$tmp/inc" || exit 2
 	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$tmp/core"/ || exit 2
-	cp "$inc"/sta_info.h "$tmp/inc"/ || exit 2
+	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$tmp/inc"/ || exit 2
 	cp "$osdep"/ioctl_cfg80211.c "$tmp/os_dep"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
-	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" STAH=inc/sta_info.h WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
+	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" STAH=inc/sta_info.h SECH=inc/rtw_security.h WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
 	"$tmp/ap_auth_test" >"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
@@ -215,6 +215,28 @@ mutant "coexistence report: taken from an associated station only" rtw_ap.c \
 	's/(\tif \(psta == NULL\)\n\t\treturn;\n)(\n\n\tcategory = frame_body\[0\];)/$1\tif (!rtw_ap_sta_associated(psta))\n\t\treturn;\n$2/'
 mutant "coexistence report: a station counted with every report" rtw_ap.c \
 	's/if \(psta->ht_40mhz_intolerant == 0\) \{\n(\t\t\t\t\tpsta->ht_40mhz_intolerant = 1;)/{\n$1/'
+
+# the handshake before the key (rtw_rx_frame_trust(), rtw_rx_gate(), rtw_ap_bss_keyed())
+mutant "trust: a BSS with key management expects no key of an entry without a cipher" rtw_recv.c \
+	's/(return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, )rtw_ap_bss_keyed\(adapter\)(\), 0\);)/${1}0$2/'
+mutant "trust: a key expected of every frame, an open network's too" rtw_recv.c \
+	's/(return rtw_rx_trust\(0, rtw_rx_key_expected\()cipher != _NO_PRIVACY_(, rtw_ap_bss_keyed\(adapter\)\), 0\);)/${1}1$2/'
+mutant "gate: an entry without a cipher is an open link on a BSS with key management" rtw_recv.c \
+	's/(key_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, )rtw_ap_bss_keyed\(adapter\)\);/${1}0);/'
+mutant "gate: the 802.1X port of every station open" rtw_recv.c \
+	's/port_open = !\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked\);/port_open = 1;/'
+mutant "gate: the port closed for every station that is still blocked, without key management too" rtw_recv.c \
+	's/port_open = !\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && (psta->ieee8021x_blocked)\);/port_open = !$1;/'
+mutant "gate: what passes is not delivered" rtw_recv.c \
+	's/(\tcase RTW_RX_GATE_PASS:\n\t\treturn )_SUCCESS;/${1}_FAIL;/'
+mutant "gate: a frame refused for its port is delivered" rtw_recv.c \
+	's/(\tcase RTW_RX_GATE_PORT:\n\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_PORT\);\n\t\t)break;/${1}return _SUCCESS;/'
+mutant "gate: an unprotected frame on a link with a key is delivered" rtw_recv.c \
+	's/(\tcase RTW_RX_GATE_PLAIN:\n\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_PLAINTEXT\);\n\t\t)break;/${1}return _SUCCESS;/'
+mutant "key management: no BSS has it" inc/rtw_security.h \
+	's/(#define rtw_ap_bss_keyed\(adapter\) )\(.*/$1(0)/'
+mutant "key management: every AP has it, an open one too" inc/rtw_security.h \
+	's/(#define rtw_ap_bss_keyed\(adapter\) )\(.*/$1(MLME_IS_AP(adapter))/'
 
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"

@@ -5,7 +5,9 @@
 # own OnAuth(), OnAction_sa_query(), OnAssocReq(), the two functions by which
 # a data frame finds its sender's entry (sta2ap_data_frame(),
 # sta2sta_data_frame()), two action handlers that go on with the sender's entry
-# (OnAction_back(), rtw_process_public_act_bsscoex()), the expiry of the
+# (OnAction_back(), rtw_process_public_act_bsscoex()), what the link's key says
+# about a data frame and the gate its MSDU passes (rtw_rx_frame_trust(),
+# rtw_rx_gate()), the expiry of the
 # authentication list, the hold of an SAE frame (rtw_sae_preprocess()) and
 # the station table functions they call (allocation, lookup, free), cut out
 # of the source whole and run against frames, with the rest of the driver
@@ -21,6 +23,8 @@ CORE ?= ../../core
 OSDEP ?= ../../os_dep/linux
 # the header that says which entry of an AP is associated (the mutants hand in a scratch copy)
 STAH ?= $(INC)/sta_info.h
+# the header of the security macros, taken as they are (a scratch copy too)
+SECH ?= $(INC)/rtw_security.h
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 # -Wno-sign-compare: the driver code extract.h cuts out compares a uint length with int offsets, as the kernel build
@@ -41,7 +45,7 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_s
 
 # The constants of shim.h, as the driver's headers have them; then the
 # module's functions, cut out whole.
-extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(OSDEP)/ioctl_cfg80211.c $(STAH) shim.h
+extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) shim.h
 	@for c in 'include/wifi.h:_STATS_NO_SUPP_ALG_[[:space:]]+= 13,' 'include/wifi.h:_STATS_OUT_OF_AUTH_SEQ_[[:space:]]+= 14,' \
 		'include/wifi.h:_STATS_CHALLENGE_FAIL_[[:space:]]+= 15,' 'include/wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' \
 		'include/wifi.h:#define WLAN_HDR_A3_LEN[[:space:]]+24$$' 'include/ieee80211.h:#define WLAN_STA_MFP BIT\(10\)$$' \
@@ -73,17 +77,24 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)
 		'include/ieee80211.h:#define RTW_WLAN_20_40_BSS_COEX_40MHZ_INTOL[[:space:]]+BIT\(1\)$$' \
 		'include/ieee80211.h:#define RTW_WLAN_20_40_BSS_COEX_20MHZ_WIDTH_REQ[[:space:]]+BIT\(2\)$$' \
 		'include/wifi.h:#define _HT_ADD_INFO_IE_[[:space:]]+61[[:space:]]' 'include/sta_info.h:STA_INFO_UPDATE_BW = BIT\(0\),' \
-		'include/rtw_mlme_ext.h:#define _HW_STATE_STATION_[[:space:]]+0x02$$' 'include/autoconf.h:^#define CONFIG_80211N_HT'; do \
+		'include/rtw_mlme_ext.h:#define _HW_STATE_STATION_[[:space:]]+0x02$$' 'include/autoconf.h:^#define CONFIG_80211N_HT' \
+		'include/rtw_security.h:#define _NO_PRIVACY_[[:space:]]+0x0$$' 'include/rtw_security.h:#define _WEP40_[[:space:]]+0x1$$' 'include/rtw_security.h:#define _AES_[[:space:]]+0x4$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 	@# the shim's PS_DENY_MGNT_TX: the value the enum in rtw_pwrctrl.h gives it, by position
 	@[ "$$(awk 'BEGIN{p=0;n=0} /typedef enum _PS_DENY_REASON \{/{p=1;next} p&&/^\}/{p=0} p&&/^\tPS_DENY_/{if(index($$0,"PS_DENY_MGNT_TX,")==2){print n;exit} n++}' $(INC)/rtw_pwrctrl.h)" = 6 ] \
 		|| { echo "shim.h: PS_DENY_MGNT_TX is not 6 in the driver's enum"; exit 1; }
 	@grep -q '^	dot11AuthAlgrthm_Open = 0,$$' $(INC)/rtw_mlme.h || { echo "shim.h: dot11AuthAlgrthmNum differs"; exit 1; }
+	@[ "$$(awk '/dot11AuthAlgrthm_Open = 0,/ { p = 1 } p { printf "%s", $$1 } /dot11AuthAlgrthm_WAPI,/ { exit }' $(INC)/rtw_mlme.h)" = 'dot11AuthAlgrthm_Opendot11AuthAlgrthm_Shared,dot11AuthAlgrthm_8021X,dot11AuthAlgrthm_Auto,dot11AuthAlgrthm_WAPI,' ] \
+		|| { echo "shim.h: dot11AuthAlgrthmNum differs up to WAPI"; exit 1; }
+	@# the security macros first: the functions below use them
+	awk '/^#define (RTW_STA_AUTH_ALGO|GET_ENCRY_ALGO|rtw_ap_bss_keyed)\(/ { p = 1 } p { print } p && !/\\$$/ { p = 0; print "" }' $(SECH) > $@
 	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAction_sa_query\(/ || /^unsigned int OnAssocReq\(/ || \
-	     /^int rtw_sae_preprocess\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c > $@
+	     /^int rtw_sae_preprocess\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	awk '/^static void expire_auth_list\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
 	grep -E '^#define rtw_ap_sta_associated\(psta\) ' $(STAH) >> $@
 	awk '/^sint sta2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
+	@# what the link's key says about a data frame, and the delivery gate (without block ack sessions: the frames of the test have none)
+	awk '/^static enum rtw_rx_trust rtw_rx_frame_trust\(/ || /^static int rtw_rx_gate\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
 	@# the two action handlers, with the driver's CONFIG_80211N_HT (the body of the first stands under it)
 	echo '#define CONFIG_80211N_HT' >> $@
 	awk '/^unsigned int OnAction_back\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
@@ -98,6 +109,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
 	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
 		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' \
+		'static enum rtw_rx_trust rtw_rx_frame_trust\(' 'static int rtw_rx_gate\(' '#define RTW_STA_AUTH_ALGO\(' '#define GET_ENCRY_ALGO\(' '#define rtw_ap_bss_keyed\(adapter\) ' \
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done

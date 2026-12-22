@@ -64,10 +64,12 @@ enum dot11AuthAlgrthmNum {
 	dot11AuthAlgrthm_Shared,
 	dot11AuthAlgrthm_8021X,
 	dot11AuthAlgrthm_Auto,
+	dot11AuthAlgrthm_WAPI,
 };
 /* ieee80211.h, wifi.h, rtw_security.h */
 #define WLAN_STA_MFP (1 << 10)
 #define WLAN_AUTH_SAE 3
+#define _NO_PRIVACY_ 0x0
 #define _WEP40_ 0x1
 #define _AES_ 0x4
 #define _WEP104_ 0x5
@@ -158,6 +160,7 @@ extern _lock *enter_hook_at;
 
 #include "rtw_pmf.h"
 #include "rtw_rx_trust.h"
+#include "rtw_rx_msdu.h"	/* the delivery gate, and what key a frame is expected under */
 #include "rtw_sta_session.h"	/* the module's own session numbers: live, ended, same */
 
 struct sta_xmit_q {
@@ -192,6 +195,9 @@ struct sta_info {
 	u32 state;
 	u32 flags;
 	u32 ieee8021x_blocked;
+	/* the ciphers of an entry, and whether its association is bound to them (never so for an AP's station) */
+	u32 dot118021XPrivacy;
+	u8 sec_bound, sec_auth_algo, sec_grp_privacy;
 	u8 bpairwise_key_installed;
 	unsigned int auth_seq;
 	int expire_to;
@@ -258,7 +264,7 @@ struct sta_priv {
 };
 struct hw_xmit { int accnt; };
 struct security_priv {
-	u32 dot11AuthAlgrthm, dot11PrivacyAlgrthm;
+	u32 dot11AuthAlgrthm, dot11PrivacyAlgrthm, dot118021XGrpPrivacy;
 	/* what the join side of rtw_cfg80211_external_auth_status() stores */
 	u8 extauth_bssid[ETH_ALEN];
 	u16 extauth_status;
@@ -317,8 +323,8 @@ union recv_frame {
 
 #define MLME_IS_ASOC(a) (((a)->mlmepriv.fw_state & WIFI_ASOC_STATE) != 0)
 #define MLME_IS_AP(a) (((a)->mlmepriv.fw_state & WIFI_AP_STATE) != 0)
-/* include/rtw_security.h */
-#define rtw_ap_bss_keyed(adapter) (MLME_IS_AP(adapter) && (adapter)->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
+/* rtw_ap_bss_keyed(), RTW_STA_AUTH_ALGO() and GET_ENCRY_ALGO() are the driver's own: the Makefile takes them out of include/rtw_security.h */
+#define MLME_IS_MESH(a) 0
 #define get_my_bssid(n) ((u8 *)(n)->MacAddress)
 #define rtw_netdev_priv(d) ((d)->padapter)
 #define adapter_to_wiphy(a) ((a)->rtw_wdev->wiphy)
@@ -351,6 +357,13 @@ u8 rtw_access_ctrl(_adapter *adapter, const u8 *mac_addr);
 u16 rtw_ap_linking_test_force_auth_fail(void);
 void get_random_bytes(void *buf, int n);
 void rtw_rx_drop(void *recvpriv, int reason);
+/*
+ * rtw_rx_frame_trust() and rtw_rx_gate() (core/rtw_recv.c): what the link's key
+ * says about a data frame, and the gate its MSDU passes. The drop reasons are
+ * names only here: the recorder (main.c) tells them apart.
+ */
+enum { RTW_RX_DROP_EAPOL_DA = 1, RTW_RX_DROP_PORT, RTW_RX_DROP_PLAINTEXT };
+int rtw_rx_frame_stale(const union recv_frame *prframe);
 u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr);
 
 #define rtw_mi_update_iface_status(m, s) do { (void)(m); (void)(s); } while (0)
