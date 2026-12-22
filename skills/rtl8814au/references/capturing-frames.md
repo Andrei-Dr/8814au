@@ -11,9 +11,12 @@ behind it), as a bounded read from an AF_PACKET socket. It needs `CAP_NET_RAW` a
 `iface.set_type` or `link.set_state`), and returns a few frames in the result, to look at fields, bounded by
 `max_frames` and `wait_ms`. Setting an interface up for monitoring: [examples-monitor.md](examples-monitor.md).
 
-`monitor.capture` (frames written to a new pcap or pcapng file) is in the catalog as pending: this release has
-no method or tool for it, and a call answers `unavailable` with nothing opened. Its catalog entry is the contract
-it will keep. The SDK has no public API that streams frames to a program.
+`monitor.capture` writes frames to a new pcap or pcapng file, its `path` (an existing file is refused);
+`monitor.inject` and `monitor.exchange` send the frames of a `pcap` file when given one. Through a relay
+(CLI: `python -m rtl8814au mcp --remote user@host`) the server runs on the relay's machine and only the ops run
+on the radio host; every answer is the same. A path in an op's arguments names a file on the relay's machine:
+`monitor.capture` writes its file there, and `monitor.inject` and `monitor.exchange` read their pcap there.
+The SDK has no public API that streams frames to a program.
 
 ## Declared equals delivered
 

@@ -9,8 +9,8 @@
       "version": "8de0e759436165ad"
     },
     "references/capturing-frames.md": {
-      "updated_at": "2026-12-13T07:29:51Z",
-      "version": "42d043b6af649810"
+      "updated_at": "2026-12-22T15:16:00Z",
+      "version": "7800b14619040711"
     },
     "references/cli.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -646,5 +646,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "d06bfa42b085450e"
+  "version": "6a6f7c4797c61a5c"
 }
