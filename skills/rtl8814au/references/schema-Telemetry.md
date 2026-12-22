@@ -61,7 +61,7 @@ Parent skill: rtl8814au
         "associated": {"description": "whether the interface carries a link, as the kernel's station dump answers it (NL80211_CMD_GET_STATION: for a station interface the one entry IS its AP); null when the interface is no station or the dump did not answer. The netdev carrier this driver puts up at open says nothing here: it is on before and without any association, and operstate follows it", "type": ["boolean", "null"]},
         "freq_mhz": {"description": "the channel in force when cfg80211 reports one", "type": ["integer", "null"]},
         "iftype": {"type": "string"},
-        "phydm_hold_requested": {"description": "the rtw_phydm_hold module parameter as /sys shows it, one value for every adapter; null when unreadable", "type": ["integer", "null"]},
+        "phydm_hold_requested": {"description": "the rtw_phydm_hold module parameter as /sys shows it: the word none, or NAME=value items separated by commas (the grammar of include/rtw_phydm_hold.h); one value for every adapter; null when unreadable", "type": ["string", "null"]},
         "up": {"type": ["boolean", "null"]},
         "width": {"description": "as iface.info names it; null with no channel in force", "type": ["string", "null"], "x-live": "the channel width iface.info reports"}
       },

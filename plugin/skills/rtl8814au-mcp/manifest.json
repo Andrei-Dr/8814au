@@ -137,8 +137,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-21T20:37:06Z",
-      "version": "d20995b7454733d6"
+      "updated_at": "2026-12-22T03:47:32Z",
+      "version": "6780a3697881c438"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -581,8 +581,8 @@
       "version": "57e73eb8f95ebcdf"
     },
     "references/schema-Telemetry.md": {
-      "updated_at": "2026-12-20T04:07:08Z",
-      "version": "0dbc4c27401b16de"
+      "updated_at": "2026-12-22T03:45:21Z",
+      "version": "3fb04f6487d9c3c5"
     },
     "references/schema-TxPower.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -598,5 +598,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "f9e819a333aa7bf5"
+  "version": "31c539e1a8c3c563"
 }

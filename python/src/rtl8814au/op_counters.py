@@ -39,6 +39,12 @@ def _int(text):
         return None
 
 
+def _text(text):
+    """The content of a parameter that is text rather than a number, as /sys shows it without the trailing
+    newline; None when the file could not be read."""
+    return None if text is None else text.strip()
+
+
 def _tele_signed(facts, name, value):
     """ethtool carries every row as a u64; a row the manifest marks signed is the two's complement of its
     value in that u64 (api/counters.json says which), and comes back as the number the row documents. Both ops
@@ -293,7 +299,7 @@ def counters_telemetry(ctx, ifname, previous=None):
                 'freq_mhz': attrs.get('NL80211_ATTR_WIPHY_FREQ'),
                 'width': _width(ctx, attrs.get('NL80211_ATTR_CHANNEL_WIDTH'), 'width of %s' % ifname),
                 'adaptivity_en_requested': _int(ctx.transport.read('/sys/module/%s/parameters/rtw_adaptivity_en' % mod)),
-                'phydm_hold_requested': _int(ctx.transport.read('/sys/module/%s/parameters/rtw_phydm_hold' % mod))}
+                'phydm_hold_requested': _text(ctx.transport.read('/sys/module/%s/parameters/rtw_phydm_hold' % mod))}
     unavailable = {}
     if i['iftype'] != 'station':
         unavailable['cfo'] = ('the carrier frequency offset is tracked only while a station interface is associated; '

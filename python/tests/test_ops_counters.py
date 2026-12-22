@@ -201,14 +201,30 @@ def test_telemetry_age_says_when_the_tick_stopped():
 def test_telemetry_names_the_state_the_values_were_computed_in():
     w = tele_world()
     w['files'][fake.SYS_MODULE + '/parameters/rtw_adaptivity_en'] = '0\n'
-    w['files'][fake.SYS_MODULE + '/parameters/rtw_phydm_hold'] = '5\n'
+    w['files'][fake.SYS_MODULE + '/parameters/rtw_phydm_hold'] = 'none\n'
     r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
     assert r['in_force'] == {'iftype': 'monitor', 'up': True, 'associated': None,
                              'freq_mhz': 2437, 'width': '20_noht',
-                             'adaptivity_en_requested': 0, 'phydm_hold_requested': 5}
+                             'adaptivity_en_requested': 0, 'phydm_hold_requested': 'none'}
     # CFO means nothing on an interface that cannot hold a link: the reason says so, raw still shows the numbers
     assert 'station interface is associated' in r['unavailable']['cfo']
     assert r['raw']['cfo_khz'] == -3000
+
+
+def test_telemetry_phydm_hold_requested_carries_the_parameters_text():
+    # rtw_phydm_hold is a text parameter (include/rtw_phydm_hold.h): the word `none`, or NAME=value items
+    # separated by commas. The field carries that text as /sys shows it, without the trailing newline;
+    # adaptivity_en above it is a real integer parameter and stays a number.
+    for text in ('none', 'edcca=7f:7f,igi=40,cfo=08,dtp=hold'):
+        w = tele_world()
+        w['files'][fake.SYS_MODULE + '/parameters/rtw_adaptivity_en'] = '2\n'
+        w['files'][fake.SYS_MODULE + '/parameters/rtw_phydm_hold'] = text + '\n'
+        r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=w))
+        assert r['in_force']['phydm_hold_requested'] == text, text
+        assert r['in_force']['adaptivity_en_requested'] == 2
+    # no file to read: null (the same answer as for a number parameter that cannot be read)
+    r = valid(call('counters.telemetry', {'ifname': 'wlan0'}, w=tele_world()))
+    assert r['in_force']['phydm_hold_requested'] is None
 
 
 # the AP entry of an associated station's GET_STATION dump (the dump is the link: one entry per peer, the
