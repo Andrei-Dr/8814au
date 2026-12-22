@@ -48,8 +48,9 @@
 #       rig data: every netlink message in them is decoded attribute by
 #       attribute; MACs are 02:00:00:xx:xx:xx, SSIDs allowlisted, binary or
 #       untyped attributes only on the reviewed opaque list, strings and the
-#       rest of the text free of addresses, host names and home paths
-#       (tools/api-manifest/leakscan.py, its policy leakscan.json)
+#       rest of the text free of addresses, host names and home paths; the
+#       hand-written docs (docs/, skills/, the READMEs) get the same text scan
+#       line by line (tools/api-manifest/leakscan.py, its policy leakscan.json)
 #   C12 every reference file of the skill (skills/rtl8814au/references/**/*.md)
 #       holds at most 200 lines (tools/api-manifest/skill.py, read from disk)
 #   C13 every op of the catalog heads exactly one op reference of the skill

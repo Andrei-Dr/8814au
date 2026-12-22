@@ -279,5 +279,58 @@ class Text(unittest.TestCase):
         self.assertTrue(self.s.scan_json({'replies': [{'cmd': 'NL80211_CMD_NEW_WIPHY', 'attrs': 'zz'}]}, 'f.json'))
 
 
+class Docs(unittest.TestCase):
+    """The hand-written docs (the trees and files named by "docs" in leakscan.json) get the text scan line by
+    line: no address, host or home path from the machine a doc was written on. A doc quotes hashes and element
+    hex on purpose, so the bare hex rule of the fixtures does not apply to them."""
+    REPO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
+
+    def tree(self, files):
+        import shutil
+        import tempfile
+        root = tempfile.mkdtemp(prefix='leakscan-docs-')
+        self.addCleanup(shutil.rmtree, root)
+        for rel in ('api/vendor/nl80211.names.json', 'api/nl80211.map.json'):
+            os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+            shutil.copy(os.path.join(self.REPO, rel), os.path.join(root, rel))
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(root, rel)) or root, exist_ok=True)
+            with open(os.path.join(root, rel), 'w', encoding='utf-8') as f:
+                f.write(text)
+        return root
+
+    def test_the_shipped_policy_names_the_doc_trees(self):
+        p = leakscan.load(os.path.join(os.path.dirname(os.path.abspath(leakscan.__file__)), 'leakscan.json'))
+        self.assertEqual(p['docs'], ['docs', 'skills', 'README.md', 'python/README.md'])
+
+    def test_a_planted_address_in_a_doc_is_caught(self):
+        octets = ['00', '11', '22', '33', '44', '55']
+        root = self.tree({
+            'docs/sdk/howto.md': 'join the AP at %s\n' % ':'.join(octets),
+            'docs/examples/kismet/source.py': 'HOST = "%s"\n' % '.'.join(['192', '168', '1', '20']),
+            'skills/rtl8814au/SKILL.md': 'copy it from /' 'home/someone/x\n',
+            'README.md': 'ssh into the box' '.local\n'})
+        out, _ = leakscan.scan_tree(root)
+        for where in ('docs/sdk/howto.md:1: a MAC address', 'docs/examples/kismet/source.py:1: an IPv4 address',
+                      'skills/rtl8814au/SKILL.md:1: a home or root path', 'README.md:1: a .local host name'):
+            self.assertTrue(any(o.startswith(where) for o in out), (where, out))
+
+    def test_hashes_and_element_hex_in_a_doc_pass_and_absent_trees_are_skipped(self):
+        # the IPv4 blocks RFC 5737 reserves for documentation are no machine's address
+        root = self.tree({'docs/API.md': 'rtw_api 1.3+fad1a26c800b, ies 000e72746c383831346175, ip_address '
+                                         '192.0.2.10 198.51.100.7 203.0.113.255\n'})
+        out, summary = leakscan.scan_tree(root)
+        self.assertEqual(out, [])
+        self.assertIn('1 doc file', summary)
+
+    def test_a_binary_file_in_a_doc_tree_is_named(self):
+        root = self.tree({})
+        os.makedirs(os.path.join(root, 'docs'))
+        with open(os.path.join(root, 'docs', 'shot.png'), 'wb') as f:
+            f.write(b'\x89PNG\r\n\x1a\n\xff\xfe')
+        out, _ = leakscan.scan_tree(root)
+        self.assertTrue(any(o.startswith('docs/shot.png: a binary file') for o in out), out)
+
+
 if __name__ == '__main__':
     unittest.main()
