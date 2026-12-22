@@ -2206,6 +2206,25 @@ static void sta_answer_tim(_adapter *padapter, u8 *pframe, uint len)
 
 static void rtw_join_widen_hdl(void *ctx);
 
+/*
+ * Whether a beacon is one of the network a join goes to. A beacon reaches a
+ * join by its third address alone (OnBeacon()), and the entry that
+ * collect_bss_info() makes of it is copied whole over the interface's current
+ * network (update_network()): with its address, which for an ESS capability
+ * is the frame's second address, and with its type, which is what the frame's
+ * capability and mesh elements say. The type of the current network is the
+ * driver's record of the interface's mode, which every mode request reads
+ * (rtw_set_802_11_infrastructure_mode(), rtw_leave_ap_mode()), and its
+ * address is the BSSID of the interface (get_bssid()). Both are the ones the
+ * join's candidate check passed and the join command carries: a beacon that
+ * says another address or another type is not a beacon of that network.
+ */
+static bool rtw_join_bcn_is_joined_bss(const WLAN_BSSID_EX *joined, const WLAN_BSSID_EX *bcn)
+{
+	return bcn->InfrastructureMode == joined->InfrastructureMode
+	       && _rtw_memcmp(bcn->MacAddress, joined->MacAddress, ETH_ALEN);
+}
+
 unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 {
 	struct sta_info	*psta;
@@ -2262,6 +2281,19 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 			if (pbss) {
 				if (collect_bss_info(padapter, precv_frame, pbss) == _SUCCESS) {
 					struct beacon_keys recv_beacon;
+
+					/*
+					 * Not a beacon of the network being joined
+					 * (rtw_join_bcn_is_joined_bss()): passed over
+					 * whole. Nothing is taken from it and no
+					 * authentication starts on it; the join goes
+					 * on waiting for its beacon, under the link
+					 * timer as before.
+					 */
+					if (!rtw_join_bcn_is_joined_bss(&pmlmeinfo->network, pbss)) {
+						rtw_mfree((u8 *)pbss, sizeof(WLAN_BSSID_EX));
+						return _SUCCESS;
+					}
 
 					update_network(&(pmlmepriv->cur_network.network), pbss, padapter, _TRUE);
 
@@ -14303,8 +14335,14 @@ void rtw_ft_update_bcn(_adapter *padapter, union recv_frame *precv_frame)
 			if (collect_bss_info(padapter, precv_frame, pbss) == _SUCCESS) {
 				struct beacon_keys recv_beacon;
 
+				/* as the first beacon of a join: only a beacon of the network held (OnBeacon()) */
+				if (!rtw_join_bcn_is_joined_bss(&pmlmeinfo->network, pbss)) {
+					rtw_mfree((u8 *)pbss, sizeof(WLAN_BSSID_EX));
+					return;
+				}
+
 				update_network(&(pmlmepriv->cur_network.network), pbss, padapter, _TRUE);
-				
+
 				/* update bcn keys */
 				if (rtw_get_bcn_keys(padapter, pframe, len, &recv_beacon) == _TRUE) {
 					RTW_INFO("%s: beacon keys ready\n", __func__);

@@ -201,6 +201,27 @@ count 1 InfrastructureMode
 never rtw_get_capability\(
 never cap_(ESS|IBSS)
 
+rule a beacon received during a join is copied over the interface's current network only when the entry made of it has the type and the address of the network being joined, the ones the join's candidate check passed; another beacon is passed over whole: nothing is taken from it and no authentication starts on it. The type of the current network is the driver's record of the interface's mode, and no received frame writes another type or another address into it: a scan report is copied over it only as a report of the same network
+in core/rtw_mlme_ext.c rtw_join_bcn_is_joined_bss
+need ^return bcn->InfrastructureMode == joined->InfrastructureMode && _rtw_memcmp\(bcn->MacAddress, joined->MacAddress, ETH_ALEN\);$
+count 1 ^return
+in core/rtw_mlme_ext.c OnBeacon
+guard if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{ => rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\); => return _SUCCESS; before (update_network\(|rtw_get_bcn_keys\()
+guard if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{ => rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\); => return _SUCCESS; ahead (check_assoc_AP\(|update_TSF\(|start_clnt_auth\(|rtw_join_on_beacon\()
+count 1 update_network\(
+count 1 cur_network\.network
+in core/rtw_mlme_ext.c rtw_ft_update_bcn
+guard if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{ => rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\); => return; before (update_network\(|rtw_get_bcn_keys\()
+count 1 update_network\(
+in core/rtw_mlme_ext.c
+count 2 ^update_network\(&\(pmlmepriv->cur_network\.network\), pbss, padapter, _TRUE\);$
+count 2 update_network\(
+in core/rtw_mlme.c update_current_network
+need ^if \(\(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE\) && \(is_same_network\(&\(pmlmepriv->cur_network\.network\), pnetwork, 0\)\)\) \{$
+count 1 update_network\(
+in core/rtw_mlme.c
+count 1 update_network\(&\(pmlmepriv->cur_network\.network\)
+
 rule a stored roam target becomes the candidate of a join only through the join's candidate check, asked of it as it stands when it is taken, as of every entry of the scan queue: one function decides for both, and a target it refuses is forgotten
 in core/rtw_mlme.c rtw_select_and_join_from_scanned_queue
 guard if \(rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\)\) => goto candidate_exist;

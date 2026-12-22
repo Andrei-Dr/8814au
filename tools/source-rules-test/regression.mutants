@@ -1459,3 +1459,35 @@ perl s/(\tif \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{\n\t
 mutant regression 783 (station-id.rules): a join also runs as a station's when the capability bytes, read once more from the entry's elements, have their first bit set
 file core/rtw_mlme_ext.c
 perl s/\tif \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{\n\t\tSet_MSR\(padapter, WIFI_FW_STATION_STATE\);/\tif (pnetwork->InfrastructureMode == Ndis802_11Infrastructure || (rtw_get_capability(pnetwork) & BIT(0))) {\n\t\tSet_MSR(padapter, WIFI_FW_STATION_STATE);/
+
+mutant regression 790 (station-id.rules): the first beacon of a join is copied over the interface's current network whatever address and type the entry made of it has: a beacon matched by its third address alone rewrites the driver's record of the interface's mode
+file core/rtw_mlme_ext.c
+perl s/\t{5}if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{\n\t{6}rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\);\n\t{6}return _SUCCESS;\n\t{5}\}\n\n//
+
+mutant regression 791 (station-id.rules): a beacon is taken for one of the network being joined by its address alone, so one that says IBSS or mesh at that address still writes its type over the current network's
+file core/rtw_mlme_ext.c
+perl s/\treturn bcn->InfrastructureMode == joined->InfrastructureMode\n\t       && _rtw_memcmp\(bcn->MacAddress, joined->MacAddress, ETH_ALEN\);/\treturn _rtw_memcmp(bcn->MacAddress, joined->MacAddress, ETH_ALEN);/
+
+mutant regression 792 (station-id.rules): a beacon is taken for one of the network being joined by its type alone, so one sent from another address writes that address over the current network's
+file core/rtw_mlme_ext.c
+perl s/\treturn bcn->InfrastructureMode == joined->InfrastructureMode\n\t       && _rtw_memcmp\(bcn->MacAddress, joined->MacAddress, ETH_ALEN\);/\treturn bcn->InfrastructureMode == joined->InfrastructureMode;/
+
+mutant regression 793 (station-id.rules): the first beacon of a join is asked whether it is one of the network being joined only behind its copy over the current network
+file core/rtw_mlme_ext.c
+perl s/(\t{5}if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{\n\t{6}rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\);\n\t{6}return _SUCCESS;\n\t{5}\}\n\n)(\t{5}update_network\(&\(pmlmepriv->cur_network\.network\), pbss, padapter, _TRUE\);\n\n)/$2$1/
+
+mutant regression 794 (station-id.rules): the first beacon of a join is compared with the network the interface last held, not with the one being joined
+file core/rtw_mlme_ext.c
+perl s/\t{5}if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{/\t\t\t\t\tif (!rtw_join_bcn_is_joined_bss(&pmlmepriv->cur_network.network, pbss)) {/
+
+mutant regression 795 (station-id.rules): a beacon of another network is not copied over the current network, but the beacon keys are taken from it and the authentication of the join starts on it
+file core/rtw_mlme_ext.c
+perl s/\t{5}if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{\n\t{6}rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\);\n\t{6}return _SUCCESS;\n\t{5}\}\n\n\t{5}update_network\(/\t\t\t\t\tif (rtw_join_bcn_is_joined_bss(&pmlmeinfo->network, pbss))\n\t\t\t\t\t\tupdate_network(/
+
+mutant regression 796 (station-id.rules): the beacon a station takes in after a fast transition is copied over the current network whatever address and type the entry made of it has
+file core/rtw_mlme_ext.c
+perl s/\t{4}\/\* as the first beacon of a join: only a beacon of the network held \(OnBeacon\(\)\) \*\/\n\t{4}if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{\n\t{5}rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\);\n\t{5}return;\n\t{4}\}\n\n//
+
+mutant regression 797 (station-id.rules): a scan report is copied over the current network of a linked interface when its address alone fits, whatever its capability says of ESS and IBSS
+file core/rtw_mlme.c
+perl s/\(is_same_network\(&\(pmlmepriv->cur_network\.network\), pnetwork, 0\)\)\) \{/(is_same_network(&(pmlmepriv->cur_network.network), pnetwork, 1))) {/
