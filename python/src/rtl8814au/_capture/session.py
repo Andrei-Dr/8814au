@@ -118,10 +118,26 @@ def raw_rows(frames):
     return [[f.ts_ns, f.len, f.cap_len, bytes(f.data)] for f in frames]
 
 
+class BadRow(ValueError):
+    """A frame row that came from the radio host is not one the ring delivers."""
+
+
 def frames_of(rows):
-    """The frames of ROWS (raw_rows()) rebuilt on this host, to be decoded here."""
+    """The frames of ROWS (raw_rows()) rebuilt on this host, to be decoded here. Every row is checked as the
+    ring delivers it: ts_ns, len and cap_len whole numbers, 0 <= ts_ns < 2^64, and cap_len exactly the bytes
+    stored, at most len < 2^32; anything else raises BadRow."""
+    if not isinstance(rows, list):
+        raise BadRow('the frames are not a list')
     frames = []
-    for ts_ns, wire, cap, data in rows:
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) != 4:
+            raise BadRow('a frame row is not [ts_ns, len, cap_len, bytes]')
+        ts_ns, wire, cap, data = row
+        if not (all(type(v) is int for v in (ts_ns, wire, cap)) and isinstance(data, (bytes, bytearray))
+                and 0 <= ts_ns < 1 << 64 and cap == len(data) <= wire < 1 << 32):
+            raise BadRow('a frame row of ts_ns %.24r, len %.24r, cap_len %.24r holds %s'
+                         % (ts_ns, wire, cap, '%d bytes' % len(data) if isinstance(data, (bytes, bytearray))
+                            else 'no bytes'))
         f = PyFrame.__new__(PyFrame)
         f.ts_ns, f.len, f.cap_len, f.data = ts_ns, wire, cap, bytes(data)
         frames.append(f)
@@ -440,7 +456,12 @@ class CaptureFiles(object):
                 self.window = open_window(req, self.exchange)
                 return {}
             if do == 'heard':
-                for frame in frames_of(req['frames']):
+                try:
+                    frames = frames_of(req.get('frames'))
+                except BadRow as error:
+                    return self._deny('the radio host sent a heard frame the ring never delivers (%s): refused'
+                                      % error)
+                for frame in frames:
                     self.window.feed(frame)
                 return {}
             if do == 'exists':

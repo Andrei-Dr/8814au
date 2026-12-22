@@ -103,7 +103,16 @@ def decode_harvest(doc):
 
 
 def _rows(rows):
-    return [[ts_ns, wire, cap, binascii.a2b_base64(data)] for ts_ns, wire, cap, data in rows]
+    """Frame rows as they came off the line, each row's bytes (base64 there) back to bytes. A row of another
+    shape is left as it is: session.frames_of refuses it where the frames are taken."""
+    def take(row):
+        if isinstance(row, list) and len(row) == 4 and isinstance(row[3], str):
+            try:
+                return [row[0], row[1], row[2], binascii.a2b_base64(row[3])]
+            except (binascii.Error, ValueError):
+                pass
+        return row
+    return [take(row) for row in rows] if isinstance(rows, list) else rows
 
 
 def decode_step(step):
@@ -385,7 +394,13 @@ class RemoteCaller(object):
         if op not in FILE_OPS:
             env = self._request('harvest', params, wait)
             why = _result_why(op, params, env, None)
-            return self._refused(op, why) if why is not None else _finish(env)
+            if why is None:
+                from ._capture import session
+                try:
+                    return _finish(env)
+                except session.BadRow as e:
+                    why = 'the radio host sent a sampled frame the ring never delivers (%s)' % e
+            return self._refused(op, why)
         from ._capture import session
         # the file steps are bound to the client's own arguments, taken from this host's params, never a step's
         args = params['args'] if isinstance(params['args'], dict) else {}

@@ -441,3 +441,52 @@ def test_records_of_the_other_format_are_refused(tmp_path, monkeypatch):
     assert got[1]['error']['errno'] == errno.EPERM
     assert mine.stat().st_size == len(honest_header())
     assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def sample_doc(rows):
+    """A monitor.sample harvest as an honest radio host answers it (over the fake), its frames replaced by ROWS."""
+    import io
+    import fake
+    from rtl8814au import ops, serve
+    from rtl8814au.manifest import load
+    there = serve.Endpoint(ops.Caller(load(), ops.REGISTRY, fake.FakeTransport()), io.BytesIO())
+    doc = json.loads(json.dumps(there.harvest({'op': 'monitor.sample', 'args': {'ifname': 'wlan0'}, 'opts': {}}),
+                                default=serve.encode))['result']
+    assert doc['$harvest'] == 'sample'
+    return dict(doc, frames=rows)
+
+
+def sampled(tmp_path, monkeypatch, rows):
+    """monitor.sample through a radio host that answers ROWS: (the envelope, whether the session was kept)."""
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(sample_doc(rows)))
+    monkeypatch.setenv('RELAY_TEST_STEPS', '[]')
+    monkeypatch.setenv('RELAY_TEST_RECORD', str(tmp_path / 'answers.json'))
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
+    try:
+        return caller.call('monitor.sample', {'ifname': 'wlan0'}, timeout_ms=5000), caller.session is not None
+    finally:
+        caller.close(1)
+
+
+@pytest.mark.parametrize('row', [[1, 200, 100, b64(bytes(8))], [1, 200, 'x', b64(bytes(8))], [1, 4, 8, b64(bytes(8))],
+                                 [True, 8, 8, b64(bytes(8))], [-1, 8, 8, b64(bytes(8))], [1, 8, 8, 8],
+                                 [1, 8, 8, '%%%'], [1, 1 << 32, 8, b64(bytes(8))], [1, 8, 8]])
+def test_a_sampled_frame_row_the_ring_never_delivers_is_refused(tmp_path, monkeypatch, row):
+    env, kept = sampled(tmp_path, monkeypatch, [row])
+    assert env['ok'] is False and env['error']['code'] == 'permission' and not kept
+    assert len(env['error']['message']) < 300
+
+
+def test_a_sampled_frame_row_as_the_ring_delivers_it_is_taken(tmp_path, monkeypatch):
+    env, kept = sampled(tmp_path, monkeypatch, [[1, 200, 8, b64(bytes(8))]])
+    assert env['ok'] is True and kept
+    assert [(f['len'], f['cap_len']) for f in env['result']['frames']] == [(200, 8)]
+
+
+def test_a_heard_frame_row_the_ring_never_delivers_is_refused():
+    from rtl8814au._capture import session
+    here = session.CaptureFiles(exchange=4)
+    assert here.answer({'do': 'window', 'rule': {}, 'dot11': [DATA_FRAME], 'listen_epoch': 1, 't0_epoch': 1,
+                        'window_end': 2, 'interval_ns': 0, 'sent': 1, 'max_answers': 4}) == {}
+    assert here.answer({'do': 'heard', 'frames': [[1, 200, 100, bytes(8)]]})['error']['errno'] == errno.EPERM
+    assert here.refused
