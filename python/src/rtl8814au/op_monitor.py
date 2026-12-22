@@ -127,6 +127,15 @@ def monitor_capture(ctx, ifname, path, format='pcapng', snaplen=None, duration_m
 
 
 def _pcap_frames(ctx, path):
+    """The frames of the capture file at PATH (pcap_frames()), read where the file is: on this host, or, when
+    the MCP relay runs the op here, on the relay's host, which answers the frames or the refusal."""
+    files = _capture.session.harvest_files()
+    if files is not None:
+        return files.pcap_frames(path)
+    return pcap_frames(path)
+
+
+def pcap_frames(path):
     """The 802.11 frames of the capture file at PATH, for injection: a radiotap file (link type 127) has its
     header stepped over and its FCS removed where the flags announce one, a plain 802.11 file (105) gives its
     frames as stored. Anything else the file is, the op refuses it naming what it holds."""

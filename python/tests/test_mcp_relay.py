@@ -63,6 +63,15 @@ rec = os.environ.get('RELAY_TEST_RECORD')
 die_on = os.environ.get('RELAY_TEST_DIE_ON', '').split(',')
 once = os.environ.get('RELAY_TEST_DIE_ONCE')
 api = os.environ.get('RELAY_TEST_API_ID')
+no_open = os.environ.get('RELAY_TEST_NO_OPEN')
+if no_open:
+    import builtins, io
+    real_open = builtins.open
+    def guarded(file, *a, **kw):
+        if isinstance(file, str) and file.startswith(no_open):
+            raise AssertionError('the radio host opened ' + file)
+        return real_open(file, *a, **kw)
+    builtins.open = io.open = guarded
 if rec:
     with open(rec, 'a') as f:
         f.write('RUN\\n')
@@ -545,6 +554,58 @@ def test_the_radio_host_writes_and_decodes_no_frame_of_a_relayed_capture(tmp_pat
     with session.harvesting(files=there):
         got = session._capture(fk, str(tmp_path / 'c.cap'), 'pcapng', None, 2000, None, None, None, fk.clock)
     assert got.frames_written == 123
+
+
+def pcap_rows(tmp_path):
+    """monitor.inject and monitor.exchange with pcap: (name, op, arguments, the code direct mode answers)."""
+    import struct
+    probe = bytes.fromhex('40003c00ffffffffffff02000000000102000000000100000000')
+
+    def write(name, linktype, frames, cut=0):
+        data = struct.pack('=IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 262144, linktype)
+        for f in frames:
+            data += struct.pack('=IIII', 0, 0, len(f), len(f)) + f
+        path = tmp_path / name
+        path.write_bytes(data[:len(data) - cut])
+        return str(path)
+    good = write('good.pcap', 105, [probe, probe])
+    rows = [('good', good, 'ok'), ('missing', str(tmp_path / 'none.pcap'), 'invalid_argument'),
+            ('not a capture', write('junk.pcap', 105, []), None),
+            ('truncated', write('cut.pcap', 105, [probe], cut=3), 'invalid_argument'),
+            ('other link type', write('eth.pcap', 1, [probe]), 'invalid_argument'),
+            ('a short frame', write('short.pcap', 105, [b'\x40\x00']), 'invalid_argument'),
+            ('no frames', write('empty.pcap', 105, []), 'invalid_argument')]
+    with open(rows[2][1], 'wb') as f:
+        f.write(b'not a capture file at all')
+    out = []
+    for op in ('monitor.inject', 'monitor.exchange'):
+        for name, path, code in rows:
+            out.append(('%s %s' % (op, name), op, {'ifname': 'wlan0', 'pcap': path, 'allow': ['transmit']}, code))
+    out.append(('both', 'monitor.inject', {'ifname': 'wlan0', 'pcap': good, 'frames': [probe.hex()], 'allow': ['transmit']},
+                'invalid_argument'))
+    out.append(('bad interface', 'monitor.inject', {'ifname': 'nope0', 'pcap': str(tmp_path / 'none.pcap'), 'allow': ['transmit']},
+                'not_found'))
+    return out
+
+
+def test_every_pcap_answer_through_the_relay_is_the_direct_one_and_the_file_is_read_on_the_relays_host(
+        child_env, tmp_path):
+    child_env.setenv('RELAY_TEST_FROZEN', '1')
+    child_env.setattr(time, 'monotonic', lambda: 1000.0)
+    child_env.setenv('RELAY_TEST_NO_OPEN', str(tmp_path))  # the radio host opens no file under tmp_path
+    rows = pcap_rows(tmp_path)
+    lines = [INIT, INITED] + [call(export.tool_name(op), args, i=n + 1) for n, (_, op, args, _) in enumerate(rows)]
+    want = direct_bytes(lines)
+    code, got, err = relay_bytes(lines)
+    assert code == 0, err
+    for (name, _, _, expect), w, g in zip(rows, answers(want)[1:], answers(got)[1:]):
+        env = json.loads(w['result']['content'][0]['text'])
+        if expect == 'ok':
+            assert env['ok'] is True, (name, env.get('error'))
+        elif expect is not None:
+            assert env['ok'] is False and env['error']['code'] == expect, (name, env['error'])
+        assert g == w, name
+    assert got == want
 
 
 def test_a_capture_whose_session_drops_leaves_its_file_closed_with_the_records_written(tmp_path):

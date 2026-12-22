@@ -33,7 +33,7 @@ PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR =
 # The keyword options of ops.Caller.call, by the names it takes them under.
 CALL_OPTS = ('dry_run', 'strict', 'timeout_ms', 'allow')
 # The ops whose file is the relay's: their harvest asks it each step of the file (_capture.session.RemoteFiles).
-FILE_OPS = ('monitor.capture',)
+FILE_OPS = ('monitor.capture', 'monitor.inject', 'monitor.exchange')
 
 
 class WireError(Exception):

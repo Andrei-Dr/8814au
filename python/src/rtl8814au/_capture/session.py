@@ -31,7 +31,7 @@ from ._py import RingCorrupt
 from .frame import CaptureFile, CaptureReport, PyFrame, SampleResult, Tally, no_signal_count, no_signal_of
 from .ring import Ring, ViewHeld
 from .. import pcap
-from ..errors import CaptureError
+from ..errors import CaptureError, Rtl8814auError
 
 __all__ = ['sample', 'capture', 'stream', 'Capture']
 
@@ -100,6 +100,11 @@ class harvesting(object):
 
 
 _HARVEST = threading.local()
+
+
+def harvest_files():
+    """The files object of the harvest running on this thread (a RemoteFiles), or None."""
+    return getattr(_HARVEST, 'files', None)
 
 
 class Harvest(object):
@@ -222,6 +227,17 @@ class RemoteFiles(object):
         got = self._step('write', {'block': data, 'kind': kind, 'limit': limit, 'room': room})
         return tuple(got['wrote'])
 
+    def pcap_frames(self, path):
+        """The frames to send of the capture file at PATH on the relay's host (op_monitor.pcap_frames there),
+        or its refusal raised here as it was raised there."""
+        got = self._step('pcap', {'path': path})
+        refused = got.get('refused')
+        if refused is not None:
+            raise Rtl8814auError(refused['code'], refused['message'], errno=refused['errno'],
+                                 extack=refused['extack'], hint=refused['hint'], retryable=refused['retryable'],
+                                 transport=refused['transport'])
+        return [bytes.fromhex(f) for f in got['frames']]
+
     def truncate(self, size):
         self._step('truncate', {'size': size})
 
@@ -253,6 +269,12 @@ class CaptureFiles(object):
                 block = bytearray.fromhex(req['block'])
                 return {'wrote': list(self.writer(self.files.fileno(), block, 0, len(block), req['kind'],
                                                   req['limit'], req['room']))}
+            elif do == 'pcap':
+                from ..op_monitor import pcap_frames
+                try:
+                    return {'frames': [f.hex() for f in pcap_frames(req['path'])]}
+                except Rtl8814auError as error:
+                    return {'refused': error.to_json()}
             elif do == 'truncate':
                 self.files.truncate(req['size'])
             elif do == 'close':

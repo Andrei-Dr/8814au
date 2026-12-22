@@ -77,8 +77,8 @@ def _seam(command):
 
 # The ops whose frames are decoded or written here: the radio host only harvests them (serve.py harvest). A
 # capture's file is this host's: the radio host asks each step of it (session.CaptureFiles answers them).
-HARVESTED = ('monitor.sample', 'monitor.capture')
-FILE_OPS = ('monitor.capture',)
+HARVESTED = ('monitor.sample', 'monitor.capture', 'monitor.inject', 'monitor.exchange')
+FILE_OPS = ('monitor.capture', 'monitor.inject', 'monitor.exchange')
 
 
 def _finish(env):
