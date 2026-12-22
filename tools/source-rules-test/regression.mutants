@@ -1883,3 +1883,11 @@ perl s/(if \(psta->cmn\.aid > 0) && psta->cmn\.aid <= pstapriv->max_aid( && psta
 mutant regression 977 (station.rules): the legacy hostapd ioctl's add-station request lets an association id of 0, the group's bit, through
 file os_dep/linux/ioctl_linux.c
 perl s/if \(param->u\.add_sta\.aid == 0 \|\| (param->u\.add_sta\.aid > pstapriv->max_aid\))/if ($1/
+
+mutant regression 978 (station.rules): the legacy hostapd ioctl's add-station request stores the caller's association id in the entry again
+file os_dep/linux/ioctl_linux.c
+perl s/(\t\t_rtw_memcpy\(psta->bssrateset, param->u\.add_sta\.tx_supp_rates, 16\);)/\t\tpsta->cmn.aid = param->u.add_sta.aid;\n$1/
+
+mutant regression 979 (station.rules): the legacy hostapd ioctl's add-station request takes an entry whose id names another entry's slot in the id table
+file os_dep/linux/ioctl_linux.c
+perl s/(psta->cmn\.aid > pstapriv->max_aid) \|\|\n\t\t    pstapriv->sta_aid\[psta->cmn\.aid - 1\] != psta\)/$1)/

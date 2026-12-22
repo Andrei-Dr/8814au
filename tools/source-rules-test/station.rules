@@ -98,15 +98,17 @@ held rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\); => _enter_critical_
 count 4 rtw_tim_map_clear\(
 
 # The legacy hostapd ioctl's add-station request (builds with the legacy
-# ioctl option) names the association id of an entry from user space. The
-# entry's power-save map bits are numbered by it through a u8, so an id past
-# the table lands on another id's bit or, at 256, on the group's.
-rule the legacy hostapd ioctl's add-station request refuses an association id outside the table (0, or above its size) ahead of storing it
+# ioctl option) names an association id from user space. The entry's id is
+# the one its association took from the id table and told the station: its
+# power-save map bits, PS-Poll and its table slot go by it. A caller's id
+# stored there put the entry on another station's bits (through a u8, an id
+# past 255 too) and left the entry's own slot pointing at it after the free.
+rule the legacy hostapd ioctl's add-station request refuses a caller's association id outside the table (0, or above its size) and an entry without an id of its own in the table, and never stores the caller's id
 in os_dep/linux/ioctl_linux.c rtw_add_sta
-guard if \(param->u\.add_sta\.aid == 0 \|\| param->u\.add_sta\.aid > pstapriv->max_aid\) => return -EINVAL; before psta->cmn\.aid = param->u\.add_sta\.aid;
-count 1 cmn\.aid = param->u\.add_sta\.aid
+guard if \(param->u\.add_sta\.aid == 0 \|\| param->u\.add_sta\.aid > pstapriv->max_aid\) => return -EINVAL; before psta = rtw_get_stainfo\(pstapriv, param->sta_addr\);
+guard if \(psta->cmn\.aid == 0 \|\| psta->cmn\.aid > pstapriv->max_aid \|\| pstapriv->sta_aid\[psta->cmn\.aid - 1\] != psta\) => return -EINVAL; before psta->(bssrateset|qos_option|htpriv)|update_sta_info_apmode\(
 in os_dep/linux/ioctl_linux.c
-count 1 cmn\.aid = param->
+never cmn\.aid = param->
 
 # An entry kept on the association list (OnAuth()) keeps the algorithm of
 # its association, as a forged Authentication frame must not change it.
