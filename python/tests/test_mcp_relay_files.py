@@ -34,12 +34,14 @@ for line in inp:
         send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'sdk_version': __version__, 'api_id': load().rtw_api,
                                                             'rtw_api': None, 'python': '3'}})
         continue
-    got = []
-    for n, step in enumerate(steps):
-        send({'jsonrpc': '2.0', 'id': 'f%%d' %% n, 'method': 'file', 'params': dict(step, call=msg['id'])})
-        got.append(json.loads(inp.readline())['result'])
-    with open(rec, 'w') as f:
-        json.dump(got, f)
+    if steps:
+        got = []
+        for n, step in enumerate(steps):
+            send({'jsonrpc': '2.0', 'id': 'f%%d' %% n, 'method': 'file', 'params': dict(step, call=msg['id'])})
+            got.append(json.loads(inp.readline())['result'])
+        with open(rec, 'w') as f:
+            json.dump(got, f)
+        steps = []      # later requests of this session ask no step
     if os.environ.get('RELAY_TEST_REPLY_ERROR'):
         send({'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32603, 'message': 'no'}})
         continue
@@ -179,6 +181,31 @@ def test_a_refused_step_wins_over_a_jsonrpc_error_the_radio_host_answers(tmp_pat
                             [{'do': 'exists', 'path': '/etc/hosts'}])
     assert 'error' in got[0]
     assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def test_a_step_that_raises_no_oserror_is_answered_and_the_session_stays_in_step(tmp_path, monkeypatch):
+    # a block that is not base64 fails before the file is touched (binascii.Error), a write whose kind is not a
+    # record kind fails in the writer (TypeError): both are answered, and the next op runs on the same session
+    mine = tmp_path / 'mine.pcapng'
+    rec = tmp_path / 'answers.json'
+    monkeypatch.setenv('RELAY_TEST_STEPS', json.dumps(
+        [{'do': 'create', 'path': str(mine), 'header': b64(b'HEAD')},
+         {'do': 'write', 'block': 'not base64 at all!', 'kind': 1, 'limit': None, 'room': None},
+         {'do': 'write', 'block': b64(b'\0' * 64), 'kind': 'no kind', 'limit': None, 'room': None},
+         {'do': 'close'}]))
+    monkeypatch.setenv('RELAY_TEST_RECORD', str(rec))
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
+    try:
+        first = caller.call('monitor.capture', capture_args(str(mine)), timeout_ms=5000)
+        session = caller.session
+        second = caller.call('monitor.capture', capture_args(str(mine)), timeout_ms=5000)
+        assert caller.session is session
+    finally:
+        caller.close(1)
+    got = json.loads(rec.read_text())
+    assert got[0] == {} and got[3] == {}
+    assert got[1]['error']['strerror'] and got[2]['error']['strerror']
+    assert first['ok'] is True and second['ok'] is True
 
 
 def test_after_one_refused_step_every_later_step_of_the_call_is_refused(tmp_path, monkeypatch):

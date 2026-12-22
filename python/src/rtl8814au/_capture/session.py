@@ -350,6 +350,9 @@ class CaptureFiles(object):
             return {'error': {'reason': error.reason, 'detail': str(error.message).split('): ', 1)[-1]}}
         except OSError as error:
             return {'error': {'errno': error.errno, 'strerror': error.strerror or str(error)}}
+        except Exception as error:      # a step of the wrong shape (a missing key, a value of the wrong type)
+            return {'error': {'errno': None, 'strerror': 'the file step %r failed here: %s: %s'
+                                                         % (do, type(error).__name__, error)}}
         return {}
 
     def abandon(self):

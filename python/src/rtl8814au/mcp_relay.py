@@ -175,7 +175,13 @@ class Session(object):
                 step = msg.get('params')
                 if (msg['method'] == 'file' and on_file is not None and isinstance(step, dict)
                         and step.get('call') == mid):
-                    result = on_file(step)
+                    try:
+                        result = on_file(step)
+                    except Exception as e:
+                        # whatever the step met, it is answered: the endpoint waits for this answer, and a step
+                        # left unanswered would eat the next request as its own
+                        result = {'error': {'errno': None, 'strerror': 'the relay could not take the file step: '
+                                                                       '%s: %s' % (type(e).__name__, e)}}
                 else:
                     result = {'error': {'errno': None, 'strerror': 'no %s request is open here' % msg['method']}}
                 self._send({'jsonrpc': '2.0', 'id': msg['id'], 'result': result}, 'an answer')
