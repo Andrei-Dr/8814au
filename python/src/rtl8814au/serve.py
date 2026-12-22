@@ -240,6 +240,9 @@ class Endpoint(object):
                     msg = json.loads(line.decode('utf-8'))
                 except (UnicodeDecodeError, ValueError):
                     continue
+                # a line that is not this step's answer is passed over, not an error: when an interrupt ends the
+                # op while it waits here, the answer to the step it was waiting for may still be on the input,
+                # and passing it over is what lets the step its unwind asks next (the truncate) find its own
                 if isinstance(msg, dict) and msg.get('id') == rid:
                     got = msg.get('result')
                     if not isinstance(got, dict):
