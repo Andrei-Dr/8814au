@@ -236,6 +236,16 @@ class Cases(unittest.TestCase):
         self.assertIn('0 link events', row['detail'])
 
 
+    def test_the_phydm_hold_row_of_in_force_is_the_parameters_text(self):
+        """rtw_phydm_hold is a text parameter: nothing held reads `none`, not a number, and the case compares
+        the field with the file's text."""
+        mod = [m for m in runner.discover() if m.OP == 'counters.telemetry'][0]
+        w = build_world()
+        w['files'][PARAMS + 'rtw_phydm_hold'] = 'none\n'
+        _, rows, err, _ = run_cases(mod, w)
+        row, = [r for r in rows if r['case'] == 'cfo_is_missing_exactly_where_a_link_is']
+        self.assertEqual((row['verdict'], row['detail']), ('pass', ''), err)
+
     def test_set_mac_on_a_vif_that_has_the_all_zero_address(self):
         """A vif the driver never gave an address reads 00:00:00:00:00:00, which the op refuses: the case's cleanup
         must not try to put that back (it read the address live; the op takes no all-zero one)."""

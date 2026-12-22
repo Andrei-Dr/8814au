@@ -109,7 +109,8 @@ def case_cfo_is_missing_exactly_where_a_link_is(ctx):
                % (r['in_force']['iftype'], i['iftype']))
     hold = ctx.read(SYS_MOD + '/parameters/rtw_phydm_hold')
     if hold is not None:
-        ctx.expect(r['in_force']['phydm_hold_requested'] == int(hold), 'phydm_hold_requested %s, /sys says %s'
+        # the parameter is text (the grammar of include/rtw_phydm_hold.h): the field carries it verbatim
+        ctx.expect(r['in_force']['phydm_hold_requested'] == hold, 'phydm_hold_requested %s, /sys says %s'
                    % (r['in_force']['phydm_hold_requested'], hold))
 
 
