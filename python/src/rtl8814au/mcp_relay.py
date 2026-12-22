@@ -213,6 +213,11 @@ class Late(Gone):
     there, so it is never resent."""
 
 
+class Cut(Late):
+    """A line to the endpoint was not all written before its deadline: part of it may be on the wire, so the
+    session carries nothing more (a half-open session is never kept with it)."""
+
+
 class Overlong(Late):
     """The endpoint sent a line longer than MAX_LINE_BYTES: the session is discarded, the request not resent."""
 
@@ -250,7 +255,7 @@ class Session(object):
         self._id = 0
 
     def _send(self, msg, what, deadline):
-        """Write MSG as one line, all of it, before DEADLINE (time.monotonic()): Late when the endpoint does not
+        """Write MSG as one line, all of it, before DEADLINE (time.monotonic()): Cut when the endpoint does not
         take it in time (the line may then be cut on the wire: the session is dropped, as for a late answer),
         Gone when the session ended. A short write goes on with the rest of the line."""
         line = memoryview(json.dumps(msg, separators=(',', ':'), default=encode).encode('utf-8') + b'\n')
@@ -259,7 +264,7 @@ class Session(object):
             while line:
                 left = deadline - time.monotonic()
                 if left <= 0:
-                    raise Late('%s was not taken in time: the radio host stopped reading' % what)
+                    raise Cut('%s was not taken in time: the radio host stopped reading' % what)
                 _, ready, _ = select.select([], [fd], [], left)
                 if not ready:
                     continue
@@ -424,6 +429,8 @@ class RemoteCaller(object):
         try:
             hello = s.answer(mid, by)
         except Late as e:
+            # kept only when no answer came yet: a line this host did not get out whole (Cut), one too long
+            # (Overlong) or not decodable (Malformed) leaves a session nothing more may cross
             if type(e) is Late and by < until:
                 raise OSError('no hello from the endpoint within the call\'s time: the session is kept for the '
                               'next call')

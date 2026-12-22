@@ -465,6 +465,37 @@ def test_a_kept_session_whose_hello_never_came_ends_with_the_relay(child_env, tm
     assert kept.poll() is not None      # no endpoint process is left behind
 
 
+# An endpoint that, before it answers the hello, asks file steps with long ids (each of the relay's answers is
+# larger than a pipe takes in one write) and reads nothing: the answers fill the pipe, and the call's deadline
+# cuts one of them part way. The sleep is bounded, so a red run's child ends by itself.
+FLOOD = '''import json, sys, time
+sys.stdin.buffer.readline()
+out = sys.stdout.buffer
+for n in range(200):
+    out.write(json.dumps({'jsonrpc': '2.0', 'id': 'f%d-' % n + 'x' * 4000, 'method': 'file',
+                          'params': {'do': 'close'}}).encode() + b'\\n')
+    out.flush()
+time.sleep(30)
+'''
+
+
+def test_a_hello_wait_whose_answer_line_the_call_cut_keeps_no_session(child_env):
+    # only a session whose lines went out whole may be kept for the next call: one with part of a line on the
+    # wire would carry the next call's request glued to it
+    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.5)
+    made, real = [], mcp_relay.Session
+    child_env.setattr(mcp_relay, 'Session', lambda command: made.append(real(command)) or made[-1])
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', FLOOD])
+    try:
+        env = caller.call('iface.list', {}, timeout_ms=100)
+        kept, gone = caller._opening, made[0].p.poll()
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert kept is None
+    assert gone is not None             # its endpoint process ended with it
+
+
 def test_a_retry_with_less_than_the_ops_own_timeout_left_is_not_sent_and_says_so(child_env, tmp_path):
     # the read drops at once; the fresh session's hello outlasts the slack the call has beyond the op's timeout
     child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.01)
