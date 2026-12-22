@@ -171,6 +171,25 @@ class Cases(unittest.TestCase):
         row, _ = self.watch_row('a_bounded_watch_ends_with_its_window', nl=[(50, E.ch_switch(2462, ifindex=idx))])
         self.assertEqual((row['verdict'], row['detail']), ('pass', ''), row['detail'])
 
+    def test_the_channel_case_skips_when_the_watch_ended_before_the_channel_was_set(self):
+        """A scripted watch ends at once (the fake's clock is its script's): the channel set came after it, so the
+        case cannot judge the poll and says so; it still put the channel back."""
+        row, t = self.watch_row('a_monitor_channel_set_during_a_watch_is_reported_with_old_and_new')
+        self.assertEqual(row['verdict'], 'skip', row)
+        self.assertIn('ended before the channel was set', row['detail'])
+        self.assertIn(('nl80211', 'NL80211_CMD_SET_CHANNEL'), t.calls)
+        self.assertEqual(t.w['ifaces']['wlan0']['freq'], fake.world()['ifaces']['wlan0']['freq'])
+
+    def test_the_channel_case_finds_the_polled_change_by_its_old_and_new_channel(self):
+        from rtl8814au.conformance.cases import events_watch as ev
+
+        def e(kind='channel', ifname='wlan0', old=2412, new=5180, by='sdk_poll'):
+            return {'kind': kind, 'ifname': ifname, 'emitted_by': by, 'cmd': 'NL80211_CMD_GET_INTERFACE',
+                    'old': {'freq': old}, 'data': {'freq': new}}
+        self.assertTrue(ev.polled_change([e(kind='link'), e()], 'wlan0', 2412, 5180))
+        for wrong in (e(ifname='wlan1'), e(old=2437), e(new=5200), e(by='kernel'), e(kind='ch_switch')):
+            self.assertFalse(ev.polled_change([wrong], 'wlan0', 2412, 5180), wrong)
+
     def test_the_retune_case_records_the_control_and_what_came_between_the_controls(self):
         """The controls are a link down and up before the channel is set and one after it: the watch was
         listening when the retune happened only if it saw both pairs, and the retune window is the events
@@ -214,6 +233,10 @@ class Cases(unittest.TestCase):
         runner.main(['--json', '--srcversion', srcv, '--ifname', 'wlan0'], call=look, modules=[mod],
                     stdout=io.StringIO(), stderr=io.StringIO(), fs=FakeFS(t), ops=sorted(M.methods))
         watches = [(a, k) for op, a, k in seen if op == 'events.watch' and 'timeout_ms' in k]
+        polled = [(a, k) for a, k in watches if a.get('kinds') == ['channel']]   # the channel case's own watch
+        self.assertEqual([(a['duration_ms'], k['timeout_ms']) for a, k in polled],
+                         [(ev.POLL_WATCH_MS, ev.POLL_WATCH_MS + 10000)])
+        watches = [w for w in watches if w not in polled]
         self.assertEqual(len(watches), 1, seen)
         args, kw = watches[0]
         self.assertEqual(ev.WATCH_MS, 8000)  # a link down and up reloads the firmware: the window fits both flaps

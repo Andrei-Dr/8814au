@@ -7,7 +7,8 @@ is opened. Nothing to wait for here: the groups are quiet in a lab, so an empty 
 
 One case judges nothing and records what it saw: whether retuning a monitor interface (iface.set_channel)
 sends any event at all, with a link down and up before it and another after it as the proof that the watch was
-listening across the channel set."""
+listening across the channel set. Another judges the polled channel kind: a channel set on a monitor interface
+while a watch of channel runs is reported with the channel before it and the one set, as the SDK's poll."""
 import threading
 
 from ._setup import a_freq, monitor
@@ -16,14 +17,16 @@ OP = 'events.watch'
 WATCH_MS = 8000   # the window of the retune case: the settle time, the retune, and the two link down and up
                   # (a link down and up reloads the firmware, so the case needs room for both flaps)
 SETTLE_S = 0.5    # how long the retune case lets the watch join its groups (it cannot say when it has)
+POLL_WATCH_MS, POLL_MS = 3000, 200   # the channel case: its window and its poll interval
 # each kind and the multicast group that carries it (link: rtnetlink's, on its own socket)
 GROUP = {'connect': 'mlme', 'roam': 'mlme', 'disconnect': 'mlme', 'station_new': 'mlme', 'station_del': 'mlme',
          'ch_switch': 'mlme', 'ch_switch_started': 'mlme', 'mic_failure': 'mlme', 'iface_new': 'config',
-         'iface_del': 'config', 'iface_type': 'config', 'reg_change': 'regulatory', 'link': 'RTMGRP_LINK'}
+         'iface_del': 'config', 'iface_type': 'config', 'reg_change': 'regulatory', 'link': 'RTMGRP_LINK',
+         'channel': 'config'}   # channel: no group carries it (the SDK polls); its watch joins config
 KINDS = tuple(GROUP)
 # the kinds whose messages name the adapter only by an ifindex: a watch of any of them joins the config group
 # too, to keep the interface set that tells those messages apart current, even when no interface kind is asked
-TRACKED = {'ch_switch', 'ch_switch_started', 'station_new', 'station_del', 'link'}
+TRACKED = {'ch_switch', 'ch_switch_started', 'station_new', 'station_del', 'link', 'channel'}
 
 
 def _a_watch(ctx, args):
@@ -52,7 +55,8 @@ def _a_watch(ctx, args):
                % (r['rtnetlink'], sorted(asked)))
     for e in r['events']:
         ctx.expect(e['kind'] in args.get('kinds', KINDS), 'kind %r was not asked for' % e['kind'])
-        ctx.expect(e['emitted_by'] in ('driver', 'kernel'), 'emitted_by %r' % e['emitted_by'])
+        ctx.expect(e['emitted_by'] in (('sdk_poll',) if e['kind'] == 'channel' else ('driver', 'kernel')),
+                   'emitted_by %r of a %s event' % (e['emitted_by'], e['kind']))
         ctx.expect(0 <= e['t_ms'] <= r['elapsed_ms'], 't_ms %r past elapsed_ms %r' % (e['t_ms'], r['elapsed_ms']))
         ctx.expect(e['wiphy'] is None or e['wiphy'] == wiphy, 'event of wiphy %r' % e['wiphy'])
         if e['kind'] == 'iface_new' and e['ifindex'] is not None:
@@ -139,3 +143,50 @@ def case_a_monitor_retune_is_recorded(ctx):
     between = events[control[1] + 1:control[2]]
     return 'control: %d link events; retune: %d events (%s)' % (
         len(control), len(between), ', '.join(sorted(set(e['kind'] for e in between))))
+
+
+def polled_change(events, ifname, before, after):
+    """True when EVENTS hold the poll's report of IFNAME moving from BEFORE to AFTER MHz. Judged by the values, not
+    by the list position: a polled event's t_ms is the poll's, later than the set."""
+    return any(e['kind'] == 'channel' and e['ifname'] == ifname and e['emitted_by'] == 'sdk_poll'
+               and e['cmd'] == 'NL80211_CMD_GET_INTERFACE' and (e['old'] or {}).get('freq') == before
+               and e['data'].get('freq') == after for e in events)
+
+
+def case_a_monitor_channel_set_during_a_watch_is_reported_with_old_and_new(ctx):
+    """A watch of channel runs in a second thread (poll every POLL_MS); after SETTLE_S the case sets another
+    channel the adapter offers on the monitor interface. The watch must report it: a channel event of that
+    interface whose old freq is the channel before and whose data freq is the one set, emitted_by sdk_poll. Skip
+    when the watch ended before the channel was set (it could not have seen it)."""
+    monitor(ctx)
+    ifname = ctx.need_iface()
+    here = ctx.result('iface.info', {'ifname': ifname}).get('freq')
+    _, freq = a_freq(ctx, avoid=(here,))
+    box, ended = {}, threading.Event()
+
+    def watch():
+        try:
+            box['env'] = ctx.second_call(OP, {'adapter': ifname, 'duration_ms': POLL_WATCH_MS, 'kinds': ['channel'],
+                                              'channel_poll_ms': POLL_MS}, timeout_ms=POLL_WATCH_MS + 10000)
+        except Exception as e:  # noqa: BLE001 - reported by the case, in its own thread
+            box['error'] = e
+        finally:
+            ended.set()
+
+    thread = threading.Thread(target=watch, name='events.watch channel case', daemon=True)
+    thread.start()
+    early = ended.wait(SETTLE_S)  # a watch that already ended (a scripted one) cannot see the set
+    ctx.ok('iface.set_channel', {'ifname': ifname, 'freq': freq})
+    ctx.expect(ended.wait(POLL_WATCH_MS / 1000.0 + 10), 'the watch did not end %d s after its %d ms window'
+               % (10, POLL_WATCH_MS))
+    if 'error' in box:
+        raise box['error']
+    env = box['env']
+    ctx.expect(isinstance(env, dict) and env.get('ok') is True, 'events.watch failed: %r'
+               % (env.get('error') if isinstance(env, dict) else env))
+    ctx.require(not early, 'the watch ended before the channel was set: nothing to judge')
+    r = env['result']
+    ctx.expect(polled_change(r['events'], ifname, here, freq), 'no channel event of %s from %r to %r MHz in %d '
+               'polls: %r' % (ifname, here, freq, r['channel_polls'],
+                              [(e['kind'], e['old'], e['data']) for e in r['events']]))
+    return 'channel %r -> %r MHz seen in %d polls' % (here, freq, r['channel_polls'])

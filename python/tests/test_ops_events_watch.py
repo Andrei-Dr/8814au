@@ -234,7 +234,7 @@ def test_row18_a_window_that_heard_nothing_is_a_clean_answer():
     r = env['result']
     assert r == {'wiphy': fake.WIPHY, 'events': [], 'ended': 'duration', 'elapsed_ms': 10000,
                  'lost': False, 'overruns': 0, 'groups': ['config', 'mlme', 'regulatory'],
-                 'rtnetlink': ['RTMGRP_LINK']}
+                 'rtnetlink': ['RTMGRP_LINK'], 'channel_polls': 10}
     assert env['warnings'] == []
 
 
@@ -513,6 +513,9 @@ def test_max_events_counts_the_events_of_both_subscriptions():
 # What the fake's world answers for the adapter under test (the snapshot): wlan1 is a monitor interface, up, on
 # 2437 MHz, width 20_noht, center 2437, no second center; the kernel's domain is 00, the adapter's own is 99.
 SNAP_CHAN = {'freq': 2437, 'width': '20_noht', 'center_freq1': 2437, 'center_freq2': None}
+# every kind but the polled channel: the scripted channel-switch messages move the channel the watch remembers,
+# while the fake world (what a poll reads) stays where it was
+NO_POLL = {'kinds': [k for k in M.schemas['EventKind']['enum'] if k != 'channel']}
 TO_STATION = iface_msg('NL80211_CMD_SET_INTERFACE', fake.WIPHY, 5, 'wlan1', 2)
 
 
@@ -580,7 +583,7 @@ def test_a_type_change_of_an_interface_the_snapshot_does_not_have_has_no_old_typ
 
 
 def test_a_channel_switch_carries_the_channel_before_it_and_the_next_one_chains():
-    env, _ = watch2([(0, ch_switch(2462)), (5, ch_switch(5180))])
+    env, _ = watch2([(0, ch_switch(2462)), (5, ch_switch(5180))], params=NO_POLL)
     first, second = env['result']['events']
     assert first['old'] == SNAP_CHAN
     assert first['data'] == {'freq': 2462, 'width': 20, 'center_freq1': 2462, 'center_freq2': None}
@@ -589,7 +592,8 @@ def test_a_channel_switch_carries_the_channel_before_it_and_the_next_one_chains(
 
 
 def test_an_announced_channel_switch_does_not_move_the_channel_the_next_event_starts_from():
-    env, _ = watch2([(0, ch_switch(2462, 'NL80211_CMD_CH_SWITCH_STARTED_NOTIFY')), (5, ch_switch(2462))])
+    env, _ = watch2([(0, ch_switch(2462, 'NL80211_CMD_CH_SWITCH_STARTED_NOTIFY')), (5, ch_switch(2462))],
+                    params=NO_POLL)
     assert kinds(env) == ['ch_switch_started', 'ch_switch'] and olds(env) == [SNAP_CHAN, SNAP_CHAN]
 
 
@@ -623,7 +627,7 @@ def test_the_new_interface_message_also_keeps_the_channel_the_snapshot_read():
     w = under_test()
     w['ifaces']['mon0'] = dict(w['ifaces']['wlan1'], ifindex=6)
     env, _ = watch([(0, iface_msg('NL80211_CMD_NEW_INTERFACE', fake.WIPHY, 6, 'mon0', 6)),
-                    (5, ch_switch(2462, ifindex=6))], w=w, under=False)
+                    (5, ch_switch(2462, ifindex=6))], NO_POLL, w=w, under=False)
     (e,) = env['result']['events'][-1:]
     assert (e['kind'], e['old']) == ('ch_switch', SNAP_CHAN)
 
@@ -791,3 +795,107 @@ def test_the_link_is_read_at_open_only_for_a_roam_watch_and_only_of_station_inte
     assert ('nl80211', 'NL80211_CMD_GET_SCAN') not in t.calls
     _, t = watch([], {'kinds': ['roam']})   # the monitor interface has no link to read
     assert ('nl80211', 'NL80211_CMD_GET_SCAN') not in t.calls
+
+
+# channel: a channel set on a monitor interface, or a move by the driver, raises no nl80211 event; the watch polls
+# the interfaces' channels (one GET_INTERFACE dump per interval, and one when the window ends) and reports each
+# change it observed with the channel before it, marked as the SDK's poll
+CH36_80 = {'freq': 5180, 'width': M.value('nl80211_chan_width', 'NL80211_CHAN_WIDTH_80'), 'center_freq1': 5210}
+NEW_CHAN = {'freq': 5180, 'width': 80, 'center_freq1': 5210, 'center_freq2': None}
+GET_IFACE = ('nl80211', 'NL80211_CMD_GET_INTERFACE')
+
+
+class Retune(fake.FakeTransport):
+    """The fake world, retuned behind the watch's back: each (t_ms, ifname, fields) of CHANGES applies to the world
+    once the watch's clock has passed t_ms; nothing is sent to any multicast group."""
+
+    def __init__(self, w, changes):
+        fake.FakeTransport.__init__(self, w)
+        self.changes = list(changes)
+
+    def nl80211(self, cmd, attrs=None, dump=False):
+        box = getattr(self, '_event_box', None)
+        while cmd == 'NL80211_CMD_GET_INTERFACE' and box is not None and self.changes and \
+                box['now'] >= box['t0'] + self.changes[0][0] * 10 ** 6:
+            _, ifname, fields = self.changes.pop(0)
+            self.w['ifaces'][ifname].update(fields)
+        return fake.FakeTransport.nl80211(self, cmd, attrs, dump)
+
+
+def polled(changes=(), params=None, nl=(), w=None):
+    """One watch of the channel over W (default: the adapter under test) retuned by CHANGES."""
+    w = under_test() if w is None else w
+    fake.with_events(w, list(nl))
+    t = Retune(w, changes)
+    p = {'adapter': fake.PHY, 'duration_ms': 5000, 'kinds': ['channel'], 'channel_poll_ms': 1000}
+    p.update(params or {})
+    env = ops.Caller(M, ops.REGISTRY, t).call('events.watch', p, timeout_ms=30000)
+    if env['ok']:
+        assert _schema.validate(env['result'], M.schemas['EventWatch'], M.schemas) == []
+    return env, t
+
+
+def test_a_channel_set_behind_the_watch_is_reported_by_the_next_poll_with_the_channel_before_it():
+    env, _ = polled([(1500, 'wlan1', CH36_80)])
+    assert env['ok'] is True, env
+    (e,) = env['result']['events']
+    assert (e['kind'], e['t_ms'], e['wiphy'], e['ifindex'], e['ifname']) == ('channel', 2000, fake.WIPHY, 5, 'wlan1')
+    assert (e['cmd'], e['emitted_by']) == ('NL80211_CMD_GET_INTERFACE', 'sdk_poll')
+    assert (e['data'], e['old']) == (NEW_CHAN, SNAP_CHAN)
+    assert e['absent'] == ['center_freq2', 'old.center_freq2']
+    assert env['result']['channel_polls'] == 5 and env['result']['groups'] == ['config']
+
+
+def test_each_poll_is_one_interface_dump_and_an_unchanged_channel_is_no_event():
+    _, t0 = polled(params={'kinds': ['iface_type']})
+    env, t = polled()
+    assert env['result']['events'] == [] and env['result']['channel_polls'] == 5
+    assert t.calls.count(GET_IFACE) == t0.calls.count(GET_IFACE) + 5
+    _, t0 = polled(params={'kinds': ['iface_type'], 'duration_ms': 4500})
+    env, t = polled(params={'duration_ms': 4500})
+    assert env['result']['channel_polls'] == 5 and t.calls.count(GET_IFACE) == t0.calls.count(GET_IFACE) + 5
+
+
+def test_a_change_after_the_last_full_interval_is_read_when_the_window_ends():
+    env, _ = polled([(200, 'wlan1', CH36_80)], {'duration_ms': 500})
+    (e,) = env['result']['events']
+    assert (e['kind'], e['t_ms'], e['data'], e['old']) == ('channel', 500, NEW_CHAN, SNAP_CHAN)
+    assert env['result']['channel_polls'] == 1
+
+
+def test_the_changes_chain_and_a_channel_gone_is_a_change_with_nulls():
+    env, _ = polled([(1500, 'wlan1', CH36_80), (2500, 'wlan1', {'freq': None})])
+    first, second = env['result']['events']
+    assert (first['t_ms'], first['data'], second['t_ms'], second['old']) == (2000, NEW_CHAN, 3000, NEW_CHAN)
+    assert second['data'] == {'freq': None, 'width': None, 'center_freq1': None, 'center_freq2': None}
+    assert second['absent'] == ['center_freq1', 'center_freq2', 'freq', 'old.center_freq2', 'width']
+
+
+def test_a_switch_the_kernel_reported_moves_the_snapshot_so_the_poll_does_not_report_it_again():
+    env, _ = polled([(100, 'wlan1', {'freq': 5180, 'width': 1, 'center_freq1': 5180})],
+                    {'kinds': ['ch_switch', 'channel']}, nl=[(100, ch_switch(5180))])
+    assert kinds(env) == ['ch_switch'] and env['result']['channel_polls'] == 5
+
+
+def test_max_events_holds_when_one_poll_observes_two_changes():
+    def two():
+        w = under_test()
+        w['ifaces']['mon0'] = dict(w['ifaces']['wlan1'], ifindex=6)
+        return w
+    env, _ = polled([(1500, 'wlan1', CH36_80), (1500, 'mon0', CH36_80)], {'max_events': 1}, w=two())
+    assert len(env['result']['events']) == 1 and env['result']['ended'] == 'max_events'
+    env, _ = polled([(1500, 'wlan1', CH36_80), (1500, 'mon0', CH36_80)], w=two())
+    assert [e['ifname'] for e in env['result']['events']] == ['wlan1', 'mon0']
+
+
+def test_a_poll_interval_under_the_floor_is_refused_before_anything_is_opened():
+    env, t = polled(params={'channel_poll_ms': 99})
+    assert env['error']['code'] == 'invalid_argument'
+    assert not [c for c in t.calls if 'multicast group' in c[1]]
+
+
+def test_a_watch_of_other_kinds_does_not_poll_and_the_default_watch_does():
+    env, _ = polled(params={'kinds': ['iface_type']})
+    assert env['result']['channel_polls'] == 0
+    env, _ = polled(params={'kinds': None})
+    assert env['result']['channel_polls'] == 5

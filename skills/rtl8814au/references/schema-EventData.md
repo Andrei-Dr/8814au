@@ -35,14 +35,14 @@ Parent skill: rtl8814au
       "type": "boolean"
     },
     "center_freq1": {
-      "description": "MHz, the first center frequency of the new channel (ch_switch, ch_switch_started)",
+      "description": "MHz, the first center frequency of the new channel (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "center_freq2": {
-      "description": "MHz, the second center frequency (160 MHz and 80+80) (ch_switch, ch_switch_started)",
+      "description": "MHz, the second center frequency (160 MHz and 80+80) (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -56,7 +56,7 @@ Parent skill: rtl8814au
       ]
     },
     "freq": {
-      "description": "MHz of the channel switched to (ch_switch, ch_switch_started)",
+      "description": "MHz of the channel switched to (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -178,7 +178,7 @@ Parent skill: rtl8814au
         {"$ref": "#/components/schemas/ChanWidthResult"},
         {"type": "null"}
       ],
-      "description": "the new channel width, as iface.info writes a width (ch_switch, ch_switch_started)"
+      "description": "the new channel width, as iface.info writes a width (ch_switch, ch_switch_started, channel)"
     }
   },
   "type": "object"

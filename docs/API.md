@@ -70,7 +70,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `ap.status` | `Interface.ap.status` | read | none | yes | 1.0 | The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time. |
 | `sta.connect` | `Interface.sta.connect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it). |
 | `sta.disconnect` | `Interface.sta.disconnect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it). |
-| `events.watch` | `Adapter.events.watch` | read | none | yes | 1.0 | Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it. |
+| `events.watch` | `Adapter.events.watch` | read | none | yes | 1.0 | Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; and, by polling the interfaces' channels, a channel change no message reports; each event says whether this driver or only the kernel can have sent it, or the SDK's poll observed it. |
 | `counters.watch` | `Interface.counters.watch` | read | none | yes | 1.3 | Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU. |
 | `station.link` | `Interface.station.link` | read | none | yes | 1.3 | What `iw dev IF link` prints, from nl80211 alone: the BSS the interface is linked to (BSSID, SSID, frequency, beacon interval) and that AP's own entry (signal, rates, counts); not linked is a normal answer. |
 
@@ -549,7 +549,7 @@ Its `result`:
       "privilege": "none",
       "reason": null,
       "safety": "read",
-      "summary": "Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it."
+      "summary": "Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; and, by polling the interfaces' channels, a channel change no message reports; each event says whether this driver or only the kernel can have sent it, or the SDK's poll observed it."
     },
     {
       "available": true,
@@ -4049,9 +4049,9 @@ Its `result`:
 
 ### events.watch
 
-Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it.
+Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; and, by polling the interfaces' channels, a channel change no message reports; each event says whether this driver or only the kernel can have sent it, or the SDK's poll observed it.
 
-The watch joins the multicast groups its kinds need - nl80211's mlme, config and regulatory groups on one socket, rtnetlink's link group (RTMGRP_LINK) on a socket of its own; the result's groups and rtnetlink name every group the watch joined - and reads them for duration_ms, delivering only this adapter's messages: one whose wiphy attribute is the adapter's wiphy, or one that carries no wiphy and an ifindex of an interface of the adapter (the channel-switch, station and link messages send only an ifindex, and a watch of any of them joins the config group too, whether or not an interface kind was asked for, because the interface set is what recognizes those messages and it must stay current); every other message is dropped without a trace. The adapter's interfaces are those it had when the watch opened, plus each one an interface-added message of this wiphy names since, minus each one removed after its own event: the watch reads those naming messages whenever its kinds can be attributed by ifindex, whether or not iface_new was asked for, and a watch of other kinds keeps the set it read when it opened. A regulatory change that names another wiphy is dropped; one that names no wiphy is the kernel's own domain changing, which changes this adapter's rules too, and is delivered with wiphy null. What is visible this way: the connect result (its status code; a failed connect arrives as status code 1 with timed_out true and the timeout_reason), a roam, a disconnect (reason_code when the kernel sent one - this driver's private reasons reach the wire as none; by_ap says who ended the session), a station joining or leaving the adapter in AP mode, a channel switch (ch_switch_started when it is announced, ch_switch when it is done) and a MIC failure; an interface added to or removed from the adapter, and one changing its type (iface_type: the kernel sends it only for a type change); a link of an interface of the adapter going up or down (link: a link message whose up state differs from the one the watch knows; one that leaves it as it was is no event); and a regulatory change with its initiator, the type of the domain it set and, for a country domain only, its alpha2 (reg_change). What is not: authentication and association frames (they reach the socket registered for management frames unicast, never in the multicast groups), SAE commit and confirm, and the 4-way handshake (EAPOL travels as data). A channel or width change comes as an event only through the channel-switch notifiers; whether setting a channel (iface.set_channel) emits any event is not claimed. Old values: after joining its groups the watch reads a snapshot, only as far as the asked kinds need - each interface's type and channel, for link whether it is up, for reg_change the alpha2 of the kernel's domain and of the adapter's own, for roam the BSS each station interface is linked to (the BSS cfg80211 holds as its link, read as station.link reads it, one dump per station interface) - and an event that changes one of them carries the value before it in old: the channel for ch_switch and ch_switch_started, the type for iface_type, the link state for link, the alpha2 for reg_change (the adapter's own when the event names this wiphy, else the kernel's), the BSS the station was linked to for roam (a watch of roam also reads connect and disconnect to keep it: a successful connect links the station to its BSS, a failed or timed-out connect and a disconnect leave it linked to none); every other kind has old null. Each such event moves the snapshot, also one whose kind was not asked for when its group is joined, so the next event's old is this one's new; an announced switch (ch_switch_started) does not move it, the completed one does. The groups are joined before the snapshot is read, so no change between the two is lost: a message that arrived meanwhile is applied after the snapshot, and its old can then already equal its new. An old field the watch did not know is null and named in absent as old.<field>. Every field the kernel did not send is null with its name in the event's absent; a flag attribute reads false when absent and is never absent; req_ie, resp_ie and key_seq are hex text. emitted_by is driver when the loaded module calls a cfg80211 sender of that kind (api/nl80211.json says which it calls) and kernel when it calls none. overruns counts the times a socket buffer of the watch overran while watching, both sockets together - each loses an unknown number of events - and the watch then says lost with a warning that the list is incomplete. t_ms and elapsed_ms are counted from the opening of the first subscription; the watch ends early at max_events, and duration_ms is cut to the time the call has left with a warning.
+The watch joins the multicast groups its kinds need - nl80211's mlme, config and regulatory groups on one socket, rtnetlink's link group (RTMGRP_LINK) on a socket of its own; the result's groups and rtnetlink name every group the watch joined - and reads them for duration_ms, delivering only this adapter's messages: one whose wiphy attribute is the adapter's wiphy, or one that carries no wiphy and an ifindex of an interface of the adapter (the channel-switch, station and link messages send only an ifindex, and a watch of any of them joins the config group too, whether or not an interface kind was asked for, because the interface set is what recognizes those messages and it must stay current); every other message is dropped without a trace. The adapter's interfaces are those it had when the watch opened, plus each one an interface-added message of this wiphy names since, minus each one removed after its own event: the watch reads those naming messages whenever its kinds can be attributed by ifindex, whether or not iface_new was asked for, and a watch of other kinds keeps the set it read when it opened. A regulatory change that names another wiphy is dropped; one that names no wiphy is the kernel's own domain changing, which changes this adapter's rules too, and is delivered with wiphy null. What is visible this way: the connect result (its status code; a failed connect arrives as status code 1 with timed_out true and the timeout_reason), a roam, a disconnect (reason_code when the kernel sent one - this driver's private reasons reach the wire as none; by_ap says who ended the session), a station joining or leaving the adapter in AP mode, a channel switch (ch_switch_started when it is announced, ch_switch when it is done) and a MIC failure; an interface added to or removed from the adapter, and one changing its type (iface_type: the kernel sends it only for a type change); a link of an interface of the adapter going up or down (link: a link message whose up state differs from the one the watch knows; one that leaves it as it was is no event); and a regulatory change with its initiator, the type of the domain it set and, for a country domain only, its alpha2 (reg_change). What is not: authentication and association frames (they reach the socket registered for management frames unicast, never in the multicast groups), SAE commit and confirm, and the 4-way handshake (EAPOL travels as data). A channel or width change comes as a kernel event only through the channel-switch notifiers; setting a channel on a monitor interface (iface.set_channel), or a move by the driver, sends none, so a watch of channel polls the adapter's interfaces' channels (one GET_INTERFACE dump each channel_poll_ms, at least 100 ms, from the opening, and one more when the window ends; channel_polls counts them) and delivers each change it observed as a channel event with the new channel in data and the one before in old, emitted_by sdk_poll, cmd NL80211_CMD_GET_INTERFACE and t_ms the time of the poll: a change and its undoing between two polls is not seen, and a channel that appears or goes (an interface without a channel) is a change too. An interface the poll finds first joins the set with no event. A channel-switch message moves the channel the poll compares with, so a switch read as a message is not reported again by the next poll; a switch the kernel reports while a poll runs can be reported both ways. Old values: after joining its groups the watch reads a snapshot, only as far as the asked kinds need - each interface's type and channel, for link whether it is up, for reg_change the alpha2 of the kernel's domain and of the adapter's own, for roam the BSS each station interface is linked to (the BSS cfg80211 holds as its link, read as station.link reads it, one dump per station interface) - and an event that changes one of them carries the value before it in old: the channel for ch_switch and ch_switch_started, the type for iface_type, the link state for link, the alpha2 for reg_change (the adapter's own when the event names this wiphy, else the kernel's), the BSS the station was linked to for roam (a watch of roam also reads connect and disconnect to keep it: a successful connect links the station to its BSS, a failed or timed-out connect and a disconnect leave it linked to none); every other kind has old null. Each such event moves the snapshot, also one whose kind was not asked for when its group is joined, so the next event's old is this one's new; an announced switch (ch_switch_started) does not move it, the completed one does. The groups are joined before the snapshot is read, so no change between the two is lost: a message that arrived meanwhile is applied after the snapshot, and its old can then already equal its new. An old field the watch did not know is null and named in absent as old.<field>. Every field the kernel did not send is null with its name in the event's absent; a flag attribute reads false when absent and is never absent; req_ie, resp_ie and key_seq are hex text. emitted_by is driver when the loaded module calls a cfg80211 sender of that kind (api/nl80211.json says which it calls) and kernel when it calls none. overruns counts the times a socket buffer of the watch overran while watching, both sockets together - each loses an unknown number of events - and the watch then says lost with a warning that the list is incomplete. t_ms and elapsed_ms are counted from the opening of the first subscription; the watch ends early at max_events, and duration_ms is cut to the time the call has left with a warning.
 
 | | |
 |:---|:---|
@@ -4060,8 +4060,8 @@ The watch joins the multicast groups its kinds need - nl80211's mlme, config and
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `events_watch` |
-| Python | `Adapter(adapter).events.watch(duration_ms, *, max_events=256, kinds=None, timeout_ms=None)` |
-| Python, client | `client().events.watch(adapter, duration_ms, *, max_events=256, kinds=None, timeout_ms=None)` |
+| Python | `Adapter(adapter).events.watch(duration_ms, *, max_events=256, kinds=None, channel_poll_ms=1000, timeout_ms=None)` |
+| Python, client | `client().events.watch(adapter, duration_ms, *, max_events=256, kinds=None, channel_poll_ms=1000, timeout_ms=None)` |
 | Tool | `rtl8814au_events_watch`; options: timeout_ms |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
 | Transport | nl80211 `{"attrs": [], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
@@ -4092,6 +4092,7 @@ Parameters:
 | `duration_ms` | yes | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one watch"}` | set by the SDK (an SDK bound on one watch): >= 1 |
 | `max_events` | no | `{"default": 256, "maximum": 4096, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one watch"}` | set by the SDK (an SDK bound on one watch): 1..4096 |
 | `kinds` | no | `{"anyOf": [{"items": {"$ref": "#/components/schemas/EventKind"}, "minItems": 1, "type": "array"}, {"type": "null"}], "default": null}` | - |
+| `channel_poll_ms` | no | `{"default": 1000, "minimum": 100, "type": "integer", "x-policy": "an SDK bound on one watch"}` | set by the SDK (an SDK bound on one watch): >= 100 |
 
 Result `events`: [EventWatch](#eventwatch)
 
@@ -4107,6 +4108,7 @@ Its `result`:
 
 ```json
 {
+  "channel_polls": 0,
   "elapsed_ms": 0,
   "ended": "max_events",
   "events": [
@@ -5913,17 +5915,18 @@ Its `result`:
       "type": "array"
     },
     "cmd": {
-      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...; RTM_NEWLINK for link).",
+      "description": "The uAPI command of the message (NL80211_CMD_CONNECT, ...; RTM_NEWLINK for link; NL80211_CMD_GET_INTERFACE for channel, the dump the poll read).",
       "type": "string"
     },
     "data": {
       "$ref": "#/components/schemas/EventData"
     },
     "emitted_by": {
-      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none (the interface, link and regulatory kinds have no such sender)",
+      "description": "driver when the loaded module calls a cfg80211 sender of this kind (api/nl80211.json), kernel when it calls none (the interface, link and regulatory kinds have no such sender), sdk_poll for channel: no message was sent, the SDK observed the change by polling",
       "enum": [
         "driver",
-        "kernel"
+        "kernel",
+        "sdk_poll"
       ]
     },
     "ifindex": {
@@ -5952,10 +5955,10 @@ Its `result`:
           "type": "null"
         }
       ],
-      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change), the BSS the station was linked to (roam); null for every other kind."
+      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change), the BSS the station was linked to (roam), the channel the poll had seen last (channel); null for every other kind."
     },
     "t_ms": {
-      "description": "Milliseconds from the opening of the subscription to reading this message.",
+      "description": "Milliseconds from the opening of the subscription to reading this message (for channel: to the poll that observed it).",
       "minimum": 0,
       "type": "integer"
     },
@@ -6013,14 +6016,14 @@ Its `result`:
       "type": "boolean"
     },
     "center_freq1": {
-      "description": "MHz, the first center frequency of the new channel (ch_switch, ch_switch_started)",
+      "description": "MHz, the first center frequency of the new channel (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "center_freq2": {
-      "description": "MHz, the second center frequency (160 MHz and 80+80) (ch_switch, ch_switch_started)",
+      "description": "MHz, the second center frequency (160 MHz and 80+80) (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -6034,7 +6037,7 @@ Its `result`:
       ]
     },
     "freq": {
-      "description": "MHz of the channel switched to (ch_switch, ch_switch_started)",
+      "description": "MHz of the channel switched to (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -6178,7 +6181,7 @@ Its `result`:
           "type": "null"
         }
       ],
-      "description": "the new channel width, as iface.info writes a width (ch_switch, ch_switch_started)"
+      "description": "the new channel width, as iface.info writes a width (ch_switch, ch_switch_started, channel)"
     }
   },
   "type": "object"
@@ -6189,7 +6192,7 @@ Its `result`:
 
 ```json
 {
-  "description": "The events of one adapter that events.watch reads: from nl80211's mlme multicast group (connect to mic_failure), its config group (iface_new, iface_del, iface_type), its regulatory group (reg_change) and rtnetlink's link group (link). Event.cmd names the command behind the kind",
+  "description": "The events of one adapter that events.watch reads: from nl80211's mlme multicast group (connect to mic_failure), its config group (iface_new, iface_del, iface_type), its regulatory group (reg_change) and rtnetlink's link group (link), and the channel changes the SDK observed by polling the interfaces' channels (channel). Event.cmd names the command behind the kind",
   "enum": [
     "connect",
     "roam",
@@ -6203,9 +6206,10 @@ Its `result`:
     "iface_del",
     "iface_type",
     "link",
-    "reg_change"
+    "reg_change",
+    "channel"
   ],
-  "x-policy": "the SDK's names for the events nl80211 reports in its mlme, config and regulatory multicast groups and rtnetlink in its link group (Event.cmd names the command behind each)"
+  "x-policy": "the SDK's names for the events nl80211 reports in its mlme, config and regulatory multicast groups and rtnetlink in its link group, and for the channel changes the SDK's own poll observes (Event.cmd names the command behind each)"
 }
 ```
 
@@ -6231,21 +6235,21 @@ Its `result`:
       ]
     },
     "center_freq1": {
-      "description": "MHz, the first center frequency before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz, the first center frequency before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "center_freq2": {
-      "description": "MHz, the second center frequency before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz, the second center frequency before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
       ]
     },
     "freq": {
-      "description": "MHz of the channel before the switch (ch_switch, ch_switch_started)",
+      "description": "MHz of the channel before the switch (ch_switch, ch_switch_started, channel)",
       "type": [
         "integer",
         "null"
@@ -6281,7 +6285,7 @@ Its `result`:
           "type": "null"
         }
       ],
-      "description": "the channel width before the switch, as iface.info writes a width (ch_switch, ch_switch_started)"
+      "description": "the channel width before the switch, as iface.info writes a width (ch_switch, ch_switch_started, channel)"
     }
   },
   "type": "object"
@@ -6294,6 +6298,11 @@ Its `result`:
 {
   "additionalProperties": false,
   "properties": {
+    "channel_polls": {
+      "description": "How many interface dumps the channel poll read (one each channel_poll_ms and one when the window ends; none when channel was not asked for).",
+      "minimum": 0,
+      "type": "integer"
+    },
     "elapsed_ms": {
       "description": "Milliseconds from the opening of the subscription to the end of the watch.",
       "minimum": 0,
@@ -6314,7 +6323,7 @@ Its `result`:
       "type": "array"
     },
     "groups": {
-      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory), plus, when its kinds include one whose messages send only an ifindex, the config group too, whether or not an interface kind was asked for (the interface set is what those messages are recognized by)",
+      "description": "The nl80211 multicast groups the watch joined, sorted: those the asked kinds need (mlme, config, regulatory), plus, when its kinds include one whose messages send only an ifindex, the config group too, whether or not an interface kind was asked for (the interface set is what those messages are recognized by); a watch of channel joins the config group too",
       "items": {
         "type": "string"
       },
@@ -6349,7 +6358,8 @@ Its `result`:
     "lost",
     "overruns",
     "groups",
-    "rtnetlink"
+    "rtnetlink",
+    "channel_polls"
   ],
   "type": "object"
 }

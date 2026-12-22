@@ -12,7 +12,9 @@ the watch opens, plus each interface a NEW_INTERFACE of this wiphy adds, minus e
 regulatory change that names no wiphy changes every adapter's rules and is this adapter's too), turns each
 message into one Event of the catalog, with the old value of what it changed from the snapshot read after the
 groups were joined, and marks every field the kernel did not send null with its name in absent. The clock is the
-subscriptions'."""
+subscriptions'. A channel set on a monitor interface, or a move by the driver, sends no message: a watch of
+channel polls the interfaces' channels (one GET_INTERFACE dump each channel_poll_ms and one when the window
+ends) and reports each change it observed as an event emitted_by sdk_poll."""
 from . import _nl80211, _rtnl
 from .discovery import Live
 from .errors import Rtl8814auError
@@ -35,10 +37,15 @@ GROUP_OF_KIND = {'iface_new': 'config', 'iface_del': 'config', 'iface_type': 'co
 GROUP_OF_KIND.update((k, 'mlme') for k in KIND_OF_CMD.values() if k not in GROUP_OF_KIND)
 # the one kind rtnetlink carries: a link going up or down (RTM_NEWLINK in the RTMGRP_LINK group)
 LINK, LINK_CMD, LINK_GROUP = 'link', 'RTM_NEWLINK', 'RTMGRP_LINK'
+# the one kind no message carries: a channel change the SDK observed by polling the interfaces' channels (one
+# GET_INTERFACE dump per interval), since a channel set on a monitor interface or a move by the driver raises no
+# nl80211 event
+CHANNEL, CHANNEL_CMD, CHANNEL_BY = 'channel', 'NL80211_CMD_GET_INTERFACE', 'sdk_poll'
 # the kinds whose messages name no wiphy: only the watch's interface set tells which adapter they belong to, so
 # a watch of any of them reads the config group's interface messages (joining the group) to keep that set
-# current, whether or not an interface kind was asked for; delivery still answers only the kinds asked for
-TRACKED_KINDS = frozenset(('ch_switch', 'ch_switch_started', 'station_new', 'station_del', LINK))
+# current, whether or not an interface kind was asked for; delivery still answers only the kinds asked for. The
+# polled channel kind joins it too: the interface set its polls compare stays current, and the watch waits on it
+TRACKED_KINDS = frozenset(('ch_switch', 'ch_switch_started', 'station_new', 'station_del', LINK, CHANNEL))
 
 # the cfg80211 senders of each kind (net/wireless/nl80211.c): a kind whose sender the loaded module calls (the
 # provenance in api/nl80211.json) is emitted_by driver, one it never calls can only come from the kernel itself.
@@ -54,6 +61,8 @@ EMITTERS = {'connect': ('cfg80211_connect_result', 'cfg80211_connect_timeout'),
 
 
 def _emitted_by(m, kind):
+    if kind == CHANNEL:
+        return CHANNEL_BY  # observed by the SDK's poll: no message, neither the driver's nor the kernel's
     senders = dict((e['function'], e.get('sites', 0)) for e in m.nl80211.get('events', []))
     return 'driver' if any(senders.get(f, 0) >= 1 for f in EMITTERS.get(kind, ())) else 'kernel'
 
@@ -118,6 +127,18 @@ def _data(ctx, kind, a):
 
 
 CHAN = ('freq', 'width', 'center_freq1', 'center_freq2')
+
+
+def _chan_state(ctx, i):
+    """The channel of interface view I (discovery.Live) as the snapshot and the channel poll keep it: every field
+    None when GET_INTERFACE carried no channel."""
+    a = i['attrs']
+    return {'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
+            'width': _width(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'), 'width of %s' % i['ifname'])
+            if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
+            'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1'), 'center_freq2': a.get('NL80211_ATTR_CENTER_FREQ2')}
+
+
 # the kinds that change what the watch remembers (the snapshot): read also when not asked for, so the old value of
 # a later event that was asked for is the one before it
 STATE_KINDS = ('iface_new', 'iface_del', 'iface_type', 'ch_switch', 'reg_change')
@@ -148,12 +169,7 @@ class _Watch(object):
         for i in live.ifaces().values():
             if i['wiphy'] != idx:
                 continue
-            a = i['attrs']
-            state = {'iftype': i['iftype'], 'freq': a.get('NL80211_ATTR_WIPHY_FREQ'),
-                     'width': _width(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'), 'width of %s' % i['ifname'])
-                     if 'NL80211_ATTR_WIPHY_FREQ' in a else None,
-                     'center_freq1': a.get('NL80211_ATTR_CENTER_FREQ1'),
-                     'center_freq2': a.get('NL80211_ATTR_CENTER_FREQ2')}
+            state = dict(_chan_state(ctx, i), iftype=i['iftype'])
             if LINK in want:
                 link = ctx.transport.link(i['ifname'])
                 if link is not None:
@@ -239,6 +255,28 @@ class _Watch(object):
             self.ifaces.pop(ifindex, None)
         return event
 
+    def poll(self, t_ms):
+        """The channel events one poll observed: one fresh GET_INTERFACE dump (never the call's cached view), each
+        interface of the adapter whose channel differs from the snapshot's, in the dump's order, with the channel
+        before it; the snapshot takes the new channel. An interface the watch did not know joins the set with no
+        event (its first channel is no change)."""
+        out = []
+        for i in Live(self.ctx.transport, self.ctx.manifest, self.ctx.warnings).ifaces().values():
+            if i['wiphy'] != self.idx:
+                continue
+            new = _chan_state(self.ctx, i)
+            state = self.ifaces.get(i['ifindex'])
+            if state is None:
+                self.names.setdefault(i['ifindex'], i['ifname'])
+                self.ifaces[i['ifindex']] = dict(new, iftype=i['iftype'])
+                continue
+            if all(state.get(f) == new[f] for f in CHAN):
+                continue
+            old = dict((f, state.get(f)) for f in CHAN)
+            state.update(new)
+            out.append(self._event(CHANNEL, t_ms, self.idx, i['ifindex'], CHANNEL_CMD, new, old))
+        return out
+
     def link(self, raw, t_ms):
         ev = _rtnl.link_event(raw)
         if ev is None or ev['ifindex'] not in self.names:
@@ -252,7 +290,7 @@ class _Watch(object):
 
 
 @op('events.watch')
-def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
+def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None, channel_poll_ms=1000):
     live = ctx.live
     idx = live.adapter(adapter)
     if kinds is not None:
@@ -262,7 +300,7 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
                                  % ', '.join(twice), hint='events.watch takes a set of kind names')
         want = set(kinds)
     else:
-        want = set(GROUP_OF_KIND) | {LINK}
+        want = set(GROUP_OF_KIND) | {LINK, CHANNEL}
     groups = set(GROUP_OF_KIND[k] for k in want if k in GROUP_OF_KIND)
     if want & TRACKED_KINDS:
         groups.add('config')  # the per-adapter filter needs the interface set kept current by this group
@@ -288,18 +326,29 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
             duration_ms = left_ms
         end = start + duration_ms * 10 ** 6
         events, overruns = [], 0
+        # the channel poll: one GET_INTERFACE dump each channel_poll_ms from the opening while the window lasts,
+        # and one more when it ends (below)
+        poll_ns = channel_poll_ms * 10 ** 6 if CHANNEL in want else None
+        next_poll, polls = (start + poll_ns if poll_ns is not None else None), 0
         while len(events) < max_events:
+            due = next_poll if next_poll is not None and next_poll < end else end
             if len(subs) == 1:
-                sub, part = subs[0], subs[0].next(end)
-                if part is None:
-                    break
+                sub, part = subs[0], subs[0].next(due)
             else:
-                sub = ctx.transport.wait_events(subs, end)
-                if sub is None:
-                    break
-                part = sub.next(end)
-                if part is None:
+                sub = ctx.transport.wait_events(subs, due)
+                part = sub.next(due) if sub is not None else None
+                if sub is not None and part is None:
                     continue  # nothing to read after all: wait again, the deadline ends the watch
+            if part is None:
+                now = clock()
+                if now >= end:
+                    break
+                if next_poll is not None and now >= next_poll:
+                    polls += 1
+                    events.extend(watch.poll((now - start) // 10 ** 6)[:max_events - len(events)])
+                    while next_poll <= now:
+                        next_poll += poll_ns  # a poll that ran late skips the intervals it missed
+                continue
             if part == 'overrun':
                 overruns += 1  # an unknown number of events lost; the list may be incomplete, the warning says so
                 continue
@@ -310,6 +359,11 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
                 event = watch.link(raw, t_ms) if sub is link else watch.nl80211(sub, raw, t_ms)
                 if event is not None:
                     events.append(event)
+        if poll_ns is not None and len(events) < max_events:
+            # the window's end: one last poll, so a change after the last full interval, or in a window shorter
+            # than one interval, is read too
+            polls += 1
+            events.extend(watch.poll((clock() - start) // 10 ** 6)[:max_events - len(events)])
         elapsed_ms = (clock() - start) // 10 ** 6
     finally:
         for sub in subs:
@@ -319,4 +373,4 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None):
                             'was lost, this list of events is incomplete' % (overruns, 's' if overruns > 1 else ''))
     return {'wiphy': idx, 'events': events, 'ended': 'max_events' if len(events) >= max_events else 'duration',
             'elapsed_ms': elapsed_ms, 'lost': overruns > 0, 'overruns': overruns, 'groups': groups,
-            'rtnetlink': [LINK_GROUP] if link is not None else []}
+            'rtnetlink': [LINK_GROUP] if link is not None else [], 'channel_polls': polls}
