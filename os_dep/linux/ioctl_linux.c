@@ -4739,8 +4739,9 @@ static int rtw_p2p_get_go_device_address(struct net_device *dev,
 	struct wlan_network *pnetwork = NULL;
 	u8 blnMatch = 0;
 	u8 *p2pie;
-	uint p2pielen = 0, attr_contentlen = 0;
-	u8 attr_content[100] = { 0x00 };
+	uint p2pielen = 0;
+	u8 dev_addr[ETH_ALEN] = { 0x00 };
+	u8 *p;
 	u8 go_devadd_str[P2P_PRIVATE_IOCTL_SET_LEN] = { 0x00 };
 
 	/*	Commented by Albert 20121209 */
@@ -4772,14 +4773,14 @@ static int rtw_p2p_get_go_device_address(struct net_device *dev,
 					/*	The P2P Device ID attribute is included in the Beacon frame. */
 					/*	The P2P Device Info attribute is included in the probe response frame. */
 
-					_rtw_memset(attr_content, 0x00, 100);
-					if (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_ID, attr_content, &attr_contentlen)) {
-						/*	Handle the P2P Device ID attribute of Beacon first */
-						blnMatch = 1;
-						break;
-
-					} else if (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_INFO, attr_content, &attr_contentlen)) {
-						/*	Handle the P2P Device Info attribute of probe response */
+					/*
+					 * The Device ID attribute of a beacon, else the head of
+					 * the Device Info attribute of a probe response: the
+					 * address is copied while the lock holds the scan entry.
+					 */
+					p = rtw_get_p2p_dev_addr(p2pie, p2pielen);
+					if (p) {
+						_rtw_memcpy(dev_addr, p, ETH_ALEN);
 						blnMatch = 1;
 						break;
 					}
@@ -4800,7 +4801,7 @@ static int rtw_p2p_get_go_device_address(struct net_device *dev,
 		sprintf(go_devadd_str, "\n\ndev_add=NULL");
 	else {
 		sprintf(go_devadd_str, "\n\ndev_add=%.2X:%.2X:%.2X:%.2X:%.2X:%.2X",
-			attr_content[0], attr_content[1], attr_content[2], attr_content[3], attr_content[4], attr_content[5]);
+			dev_addr[0], dev_addr[1], dev_addr[2], dev_addr[3], dev_addr[4], dev_addr[5]);
 	}
 
 	wrqu->data.length = strlen(go_devadd_str);
@@ -5170,9 +5171,9 @@ static int rtw_p2p_invite_req(struct net_device *dev,
 	_queue					*queue	= &(pmlmepriv->scanned_queue);
 	struct	wlan_network		*pnetwork = NULL;
 	uint						uintPeerChannel = 0;
-	u8						attr_content[50] = { 0x00 };
+	u8						*dev_addr;
 	u8						*p2pie;
-	uint						p2pielen = 0, attr_contentlen = 0;
+	uint						p2pielen = 0;
 	_irqL					irqL;
 	struct tx_invite_req_info	*pinvite_req_info = &pwdinfo->invitereq_info;
 
@@ -5228,18 +5229,15 @@ static int rtw_p2p_invite_req(struct net_device *dev,
 			/*	The P2P Device ID attribute is included in the Beacon frame. */
 			/*	The P2P Device Info attribute is included in the probe response frame. */
 
-			if (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_ID, attr_content, &attr_contentlen)) {
-				/*	Handle the P2P Device ID attribute of Beacon first */
-				if (_rtw_memcmp(attr_content, pinvite_req_info->peer_macaddr, ETH_ALEN)) {
-					uintPeerChannel = pnetwork->network.Configuration.DSConfig;
-					break;
-				}
-			} else if (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_INFO, attr_content, &attr_contentlen)) {
-				/*	Handle the P2P Device Info attribute of probe response */
-				if (_rtw_memcmp(attr_content, pinvite_req_info->peer_macaddr, ETH_ALEN)) {
-					uintPeerChannel = pnetwork->network.Configuration.DSConfig;
-					break;
-				}
+			/*
+			 * The peer's device address: the Device ID attribute of a
+			 * beacon, else the head of the Device Info attribute of a
+			 * probe response, read where it lies in the scan entry.
+			 */
+			dev_addr = rtw_get_p2p_dev_addr(p2pie, p2pielen);
+			if (dev_addr && _rtw_memcmp(dev_addr, pinvite_req_info->peer_macaddr, ETH_ALEN)) {
+				uintPeerChannel = pnetwork->network.Configuration.DSConfig;
+				break;
 			}
 
 		}
@@ -5441,9 +5439,9 @@ static int rtw_p2p_set_pc(struct net_device *dev,
 	_list					*plist, *phead;
 	_queue				*queue	= &(pmlmepriv->scanned_queue);
 	struct	wlan_network	*pnetwork = NULL;
-	u8					attr_content[50] = { 0x00 };
+	u8					*dev_addr;
 	u8 *p2pie;
-	uint					p2pielen = 0, attr_contentlen = 0;
+	uint					p2pielen = 0;
 	_irqL				irqL;
 	uint					uintPeerChannel = 0;
 
@@ -5483,20 +5481,15 @@ static int rtw_p2p_set_pc(struct net_device *dev,
 			/*	The P2P Device ID attribute is included in the Beacon frame. */
 			/*	The P2P Device Info attribute is included in the probe response frame. */
 			printk("[%s] Got P2P IE\n", __FUNCTION__);
-			if (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_ID, attr_content, &attr_contentlen)) {
-				/*	Handle the P2P Device ID attribute of Beacon first */
-				printk("[%s] P2P_ATTR_DEVICE_ID\n", __FUNCTION__);
-				if (_rtw_memcmp(attr_content, peerMAC, ETH_ALEN)) {
-					uintPeerChannel = pnetwork->network.Configuration.DSConfig;
-					break;
-				}
-			} else if (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_INFO, attr_content, &attr_contentlen)) {
-				/*	Handle the P2P Device Info attribute of probe response */
-				printk("[%s] P2P_ATTR_DEVICE_INFO\n", __FUNCTION__);
-				if (_rtw_memcmp(attr_content, peerMAC, ETH_ALEN)) {
-					uintPeerChannel = pnetwork->network.Configuration.DSConfig;
-					break;
-				}
+			/*
+			 * The peer's device address: the Device ID attribute of a
+			 * beacon, else the head of the Device Info attribute of a
+			 * probe response, read where it lies in the scan entry.
+			 */
+			dev_addr = rtw_get_p2p_dev_addr(p2pie, p2pielen);
+			if (dev_addr && _rtw_memcmp(dev_addr, peerMAC, ETH_ALEN)) {
+				uintPeerChannel = pnetwork->network.Configuration.DSConfig;
+				break;
 			}
 
 		}
@@ -5653,9 +5646,9 @@ static int rtw_p2p_prov_disc(struct net_device *dev,
 	_queue				*queue	= &(pmlmepriv->scanned_queue);
 	struct	wlan_network	*pnetwork = NULL;
 	uint					uintPeerChannel = 0;
-	u8					attr_content[100] = { 0x00 };
+	u8					*dev_addr;
 	u8 *p2pie;
-	uint					p2pielen = 0, attr_contentlen = 0;
+	uint					p2pielen = 0;
 	_irqL				irqL;
 
 	/*	Commented by Albert 20110301 */
@@ -5722,18 +5715,15 @@ static int rtw_p2p_prov_disc(struct net_device *dev,
 				/*	The P2P Device ID attribute is included in the Beacon frame. */
 				/*	The P2P Device Info attribute is included in the probe response frame. */
 
-				if (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_ID, attr_content, &attr_contentlen)) {
-					/*	Handle the P2P Device ID attribute of Beacon first */
-					if (_rtw_memcmp(attr_content, peerMAC, ETH_ALEN)) {
-						uintPeerChannel = pnetwork->network.Configuration.DSConfig;
-						break;
-					}
-				} else if (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_INFO, attr_content, &attr_contentlen)) {
-					/*	Handle the P2P Device Info attribute of probe response */
-					if (_rtw_memcmp(attr_content, peerMAC, ETH_ALEN)) {
-						uintPeerChannel = pnetwork->network.Configuration.DSConfig;
-						break;
-					}
+				/*
+				 * The peer's device address: the Device ID attribute of a
+				 * beacon, else the head of the Device Info attribute of a
+				 * probe response, read where it lies in the scan entry.
+				 */
+				dev_addr = rtw_get_p2p_dev_addr(p2pie, p2pielen);
+				if (dev_addr && _rtw_memcmp(dev_addr, peerMAC, ETH_ALEN)) {
+					uintPeerChannel = pnetwork->network.Configuration.DSConfig;
+					break;
 				}
 
 				/* Get the next P2P IE */

@@ -8074,7 +8074,8 @@ void rtw_cfg80211_issue_p2p_provision_request(_adapter *padapter, const u8 *buf,
 	uint			p2p_ielen = 0;
 	uint			wpsielen = 0;
 	u32	devinfo_contentlen = 0;
-	u8	devinfo_content[64] = { 0x00 };
+	u8	*devinfo_content = NULL;
+	u8	*src_ie;
 	u16	capability = 0;
 	uint capability_len = 0;
 
@@ -8109,8 +8110,12 @@ void rtw_cfg80211_issue_p2p_provision_request(_adapter *padapter, const u8 *buf,
 
 	pwdinfo->tx_prov_disc_info.wps_config_method_request = WPS_CM_PUSH_BUTTON;
 
-	rtw_get_wps_ie(frame_body + _PUBLIC_ACTION_IE_OFFSET_, frame_body_len - _PUBLIC_ACTION_IE_OFFSET_, wpsie, &wpsielen);
-	rtw_get_wps_attr_content(wpsie, wpsielen, WPS_ATTR_DEVICE_PWID, (u8 *) &wps_devicepassword_id, &wps_devicepassword_id_len);
+	/*
+	 * The elements of the caller's frame are read where they lie:
+	 * wpsie[] and p2p_ie[] hold only what is built below.
+	 */
+	src_ie = rtw_get_wps_ie(frame_body + _PUBLIC_ACTION_IE_OFFSET_, frame_body_len - _PUBLIC_ACTION_IE_OFFSET_, NULL, &wpsielen);
+	rtw_get_wps_attr_content(src_ie, wpsielen, WPS_ATTR_DEVICE_PWID, (u8 *) &wps_devicepassword_id, &wps_devicepassword_id_len);
 	wps_devicepassword_id = be16_to_cpu(wps_devicepassword_id);
 
 	switch (wps_devicepassword_id) {
@@ -8135,11 +8140,21 @@ void rtw_cfg80211_issue_p2p_provision_request(_adapter *padapter, const u8 *buf,
 	}
 
 
-	if (rtw_get_p2p_ie(frame_body + _PUBLIC_ACTION_IE_OFFSET_, frame_body_len - _PUBLIC_ACTION_IE_OFFSET_, p2p_ie, &p2p_ielen)) {
-
-		rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_DEVICE_INFO, devinfo_content, &devinfo_contentlen);
-		rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CAPABILITY, (u8 *)&capability, &capability_len);
-
+	src_ie = rtw_get_p2p_ie(frame_body + _PUBLIC_ACTION_IE_OFFSET_, frame_body_len - _PUBLIC_ACTION_IE_OFFSET_, NULL, &p2p_ielen);
+	if (src_ie) {
+		/*
+		 * The Device Info attribute is as long as its device name
+		 * and secondary device types make it. It goes into the
+		 * request whole, or not at all when the one element built
+		 * below cannot hold it behind its OUI (4 bytes) and the
+		 * capability attribute (5), with its own header (3).
+		 */
+		devinfo_content = rtw_get_p2p_attr_content(src_ie, p2p_ielen, P2P_ATTR_DEVICE_INFO, NULL, &devinfo_contentlen);
+		if (devinfo_contentlen > sizeof(p2p_ie) - 4 - 5 - 3) {
+			devinfo_content = NULL;
+			devinfo_contentlen = 0;
+		}
+		rtw_get_p2p_attr_content(src_ie, p2p_ielen, P2P_ATTR_CAPABILITY, (u8 *)&capability, &capability_len);
 	}
 
 
@@ -8225,7 +8240,8 @@ void rtw_cfg80211_issue_p2p_provision_request(_adapter *padapter, const u8 *buf,
 	p2pielen += 2;
 
 	/*	Value: */
-	_rtw_memcpy(p2p_ie + p2pielen, devinfo_content, devinfo_contentlen);
+	if (devinfo_contentlen)
+		_rtw_memcpy(p2p_ie + p2pielen, devinfo_content, devinfo_contentlen);
 	p2pielen += devinfo_contentlen;
 
 

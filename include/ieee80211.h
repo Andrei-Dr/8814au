@@ -2022,6 +2022,7 @@ u8 *rtw_get_p2p_attr_content_n(u8 *p2p_ie, uint p2p_ielen, u8 target_attr_id, u8
 u8 *rtw_get_p2p_attr_content_from_attrs_n(const u8 *attrs, u32 attrs_len, u8 target_attr_id, u8 *buf_content, size_t buf_size, uint *len_content);
 #define rtw_get_p2p_attr_content_from_attrs(attrs, attrs_len, id, buf_content, len_content) \
 	rtw_get_p2p_attr_content_from_attrs_n(attrs, attrs_len, id, buf_content, RTW_IE_DST_SIZE(buf_content), len_content)
+u8 *rtw_get_p2p_dev_addr(u8 *p2p_ie, uint p2p_ielen);
 u32 rtw_set_p2p_attr_content(u8 *pbuf, u8 attr_id, u16 attr_len, u8 *pdata_attr);
 uint rtw_del_p2p_ie(u8 *ies, uint ies_len_ori, const char *msg);
 uint rtw_del_p2p_attr(u8 *ie, uint ielen_ori, u8 attr_id);

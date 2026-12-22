@@ -2116,6 +2116,33 @@ u8 *rtw_get_p2p_attr_content_from_attrs_n(const u8 *attrs, u32 attrs_len, u8 tar
 	return rtw_get_attr_of_run(attrs, attrs_len, RTW_ATTR_P2P, target_attr_id, 1, buf_content, buf_size, len_content);
 }
 
+/**
+ * rtw_get_p2p_dev_addr - Find the P2P device address a P2P IE carries
+ * @p2p_ie: Address of P2P IE to search
+ * @p2p_ielen: Length limit from p2p_ie
+ *
+ * A beacon has the address in its Device ID attribute, a probe response at
+ * the head of its Device Info attribute, which is as long as the device name
+ * and the secondary device types behind the address make it. The address is
+ * read where it lies: no buffer of the caller's decides whether it is found.
+ *
+ * Returns: the address of the ETH_ALEN bytes inside the IE, or NULL
+ */
+u8 *rtw_get_p2p_dev_addr(u8 *p2p_ie, uint p2p_ielen)
+{
+	uint len;
+	u8 *addr;
+
+	addr = rtw_get_p2p_attr_content_n(p2p_ie, p2p_ielen, P2P_ATTR_DEVICE_ID, NULL, 0, &len);
+	if (addr && len >= ETH_ALEN)
+		return addr;
+	addr = rtw_get_p2p_attr_content_n(p2p_ie, p2p_ielen, P2P_ATTR_DEVICE_INFO, NULL, 0, &len);
+	if (addr && len >= ETH_ALEN)
+		return addr;
+
+	return NULL;
+}
+
 u32 rtw_set_p2p_attr_content(u8 *pbuf, u8 attr_id, u16 attr_len, u8 *pdata_attr)
 {
 	u32 a_len;

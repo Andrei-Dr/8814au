@@ -1,0 +1,27 @@
+# Wi-Fi Direct attributes whose length the peer chooses: the Device Info
+# attribute (a device name and secondary device types behind the device
+# address) and the Channel List attribute. A bounded copy into a buffer of a
+# fixed size loses such an attribute when it is longer (the getters report it
+# not found), so the consumers read it where it lies. tools/rx-parser-test
+# runs the getters and rtw_get_p2p_dev_addr(); no host test compiles the
+# consumers.
+
+rule a legacy P2P command finds a peer's device address where it lies in the scan entry, never through a copy of the Device ID or Device Info attribute
+in os_dep/linux/ioctl_linux.c under CONFIG_RTW_LEGACY_IOCTL
+count 3 ^dev_addr = rtw_get_p2p_dev_addr\(p2pie, p2pielen\);$
+count 1 ^p = rtw_get_p2p_dev_addr\(p2pie, p2pielen\);$
+never rtw_get_p2p_attr_content\(.*P2P_ATTR_DEVICE_(ID|INFO)
+in os_dep/linux/ioctl_linux.c rtw_p2p_get_go_device_address under CONFIG_RTW_LEGACY_IOCTL
+order p = rtw_get_p2p_dev_addr\(p2pie, p2pielen\); => _rtw_memcpy\(dev_addr, p, ETH_ALEN\);
+
+rule the group negotiation reads the peer's Channel List attribute where it lies in the frame, as long as the peer made it
+in core/rtw_p2p.c
+count 2 ^ch_content = rtw_get_p2p_attr_content\(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, NULL, &ch_cnt\);$
+never P2P_ATTR_CH_LIST, [^N]
+never channel_list_attr
+
+rule the driver's own provision discovery request takes the Device Info attribute out of the caller's frame where it lies, and leaves out one that the element it builds cannot hold
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_issue_p2p_provision_request
+count 1 ^devinfo_content = rtw_get_p2p_attr_content\(src_ie, p2p_ielen, P2P_ATTR_DEVICE_INFO, NULL, &devinfo_contentlen\);$
+guard if \(devinfo_contentlen > sizeof\(p2p_ie\) - 4 - 5 - 3\) \{ => devinfo_content = NULL; => devinfo_contentlen = 0; ahead _rtw_memcpy\(p2p_ie \+ p2pielen, devinfo_content, devinfo_contentlen\);
+never P2P_ATTR_DEVICE_INFO, [^N]

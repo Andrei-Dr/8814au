@@ -748,7 +748,7 @@ GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wap
 	rtw_get_sec_ie_n rtw_vendor_ie_attrs rtw_get_vendor_ie rtw_get_attr_of_run rtw_get_vendor_attr \
 	rtw_get_wps_ie_n rtw_get_wps_attr_n rtw_get_wps_attr_content_n rtw_get_p2p_merged_ies_len \
 	rtw_p2p_merge_ies rtw_get_p2p_ie_n rtw_get_p2p_attr_n rtw_get_p2p_attr_content_n \
-	rtw_get_p2p_attr_content_from_attrs_n rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n \
+	rtw_get_p2p_attr_content_from_attrs_n rtw_get_p2p_dev_addr rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n \
 	rtw_ies_get_chbw rtw_action_frame_parse \
 	rtw_get_wpa_cipher_suite rtw_get_wpa2_cipher_suite rtw_get_akm_suite_bitmap \
 	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie rtw_rsn_mfp_negotiated rtw_rsne_set_pmkid
@@ -763,7 +763,8 @@ GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_
 	WLAN_AKM_TYPE_FT_OVER_SAE WLAN_AKM_TYPE_8021X_SUITE_B WLAN_AKM_TYPE_8021X_SUITE_B_192 \
 	WLAN_AKM_TYPE_FILS_SHA256 WLAN_AKM_TYPE_FILS_SHA384 WLAN_AKM_TYPE_FT_FILS_SHA256 \
 	WLAN_AKM_TYPE_FT_FILS_SHA384 BIT_LEN_MASK_16 LE_P2BYTE_TO_HOST_2BYTE LE_BITS_TO_2BYTE \
-	GET_RSN_CAP_MFP_OPTION MFP_NO MFP_INVALID MFP_OPTIONAL MFP_REQUIRED
+	GET_RSN_CAP_MFP_OPTION MFP_NO MFP_INVALID MFP_OPTIONAL MFP_REQUIRED \
+	P2P_ATTR_DEVICE_ID P2P_ATTR_DEVICE_INFO ETH_ALEN
 GETTER_MACRO_HDRS := $(addprefix $(PARSER_INC)/,basic_types.h rtw_ht.h rtw_vht.h rtw_rf.h wifi.h ieee80211.h)
 getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $(PARSER_INC)/cmn_info/rtw_sta_info.h
 	@grep -Eq '^#define[[:space:]]+_HT_EXTRA_INFO_IE_[[:space:]]+61([[:space:]]|$$)' $(PARSER_INC)/wifi.h && \

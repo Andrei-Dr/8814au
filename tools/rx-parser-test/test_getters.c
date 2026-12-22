@@ -285,6 +285,89 @@ static void test_p2p_merge(void)
 }
 
 /* channel, width and offset of the elements in src, from a buffer of exactly n bytes */
+/*
+ * The P2P device address of an element, read where it lies: the Device ID
+ * attribute (0x03) first, else the head of the Device Info attribute (0x0d),
+ * however long the device name and the secondary device types make that one.
+ */
+static void test_p2p_dev_addr(void)
+{
+	static const u8 a1[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+	static const u8 a2[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee };
+	u8 attrs[251], src[6 + 251], small[50];
+	uint clen;
+	u32 n;
+	u8 *b, *p;
+
+	/* a Device Info of 60 bytes: a device name of 30 and one secondary device type */
+	attrs[0] = 0x0d;
+	attrs[1] = 60;
+	attrs[2] = 0;
+	memset(attrs + 3, 0x5a, 248);
+	memcpy(attrs + 3, a2, 6);
+	n = put_vendor(src, 0, p2p_oui, attrs, 3 + 60);
+	b = t_exact(src, n);
+	p = rtw_get_p2p_dev_addr(b, n);
+	CHECK(p == b + 9 && memcmp(p, a2, 6) == 0, "address at the head of a 60-byte Device Info: %p", (void *)p);
+	/* the copy into 50 bytes that used to stand in front of the address reports nothing */
+	p = rtw_get_p2p_attr_content_n(b, n, 0x0d, small, sizeof(small), &clen);
+	CHECK(p == NULL && clen == 0, "60 bytes into 50: %p %u", (void *)p, clen);
+	/* the element cut 1 short: its attribute is not whole */
+	CHECK(rtw_get_p2p_dev_addr(b, n - 1) == NULL, "Device Info cut");
+	t_exact_free(b, n);
+
+	/* the largest Device Info one element holds: 248 bytes behind the OUI and the attribute's header */
+	attrs[1] = 248;
+	n = put_vendor(src, 0, p2p_oui, attrs, 3 + 248);
+	b = t_exact(src, n);
+	p = rtw_get_p2p_dev_addr(b, n);
+	CHECK(n == 257 && p == b + 9 && memcmp(p, a2, 6) == 0, "address of the largest Device Info: %p", (void *)p);
+	t_exact_free(b, n);
+
+	/* a Device ID ahead of a Device Info: the Device ID's address */
+	attrs[0] = 0x03;
+	attrs[1] = 6;
+	attrs[2] = 0;
+	memcpy(attrs + 3, a1, 6);
+	attrs[9] = 0x0d;
+	attrs[10] = 17;
+	attrs[11] = 0;
+	memcpy(attrs + 12, a2, 6);
+	n = put_vendor(src, 0, p2p_oui, attrs, 12 + 17);
+	b = t_exact(src, n);
+	p = rtw_get_p2p_dev_addr(b, n);
+	CHECK(p == b + 9 && memcmp(p, a1, 6) == 0, "Device ID first: %p", (void *)p);
+	t_exact_free(b, n);
+
+	/* a Device ID too short for an address: the Device Info's */
+	attrs[1] = 5;
+	attrs[8] = 0x0d;
+	attrs[9] = 6;
+	attrs[10] = 0;
+	memcpy(attrs + 11, a2, 6);
+	n = put_vendor(src, 0, p2p_oui, attrs, 11 + 6);
+	b = t_exact(src, n);
+	p = rtw_get_p2p_dev_addr(b, n);
+	CHECK(p == b + 6 + 11 && memcmp(p, a2, 6) == 0, "short Device ID, Device Info behind it: %p", (void *)p);
+	t_exact_free(b, n);
+
+	/* neither holds an address */
+	attrs[9] = 5;
+	n = put_vendor(src, 0, p2p_oui, attrs, 11 + 5);
+	b = t_exact(src, n);
+	CHECK(rtw_get_p2p_dev_addr(b, n) == NULL, "5 bytes of Device ID and of Device Info");
+	t_exact_free(b, n);
+
+	/* an element without either attribute, and no element */
+	attrs[0] = 0x02;
+	attrs[1] = 2;
+	n = put_vendor(src, 0, p2p_oui, attrs, 5);
+	b = t_exact(src, n);
+	CHECK(rtw_get_p2p_dev_addr(b, n) == NULL, "capability only");
+	t_exact_free(b, n);
+	CHECK(rtw_get_p2p_dev_addr(NULL, 0) == NULL, "no element");
+}
+
 static void chbw(const u8 *src, u32 n, u8 ht, u8 vht, u8 *ch, u8 *bw, u8 *offset)
 {
 	u8 *b = t_exact(src, n);
@@ -1017,6 +1100,7 @@ void test_getters(void)
 	test_wpa_sec_wapi();
 	test_vendor_attrs();
 	test_p2p_merge();
+	test_p2p_dev_addr();
 	test_chbw();
 	test_action_parse();
 	test_parse_wpa();

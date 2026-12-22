@@ -1039,3 +1039,15 @@ perl s/(\n\t\t\t\tmode = pnetwork->network\.InfrastructureMode;\n\t\t\t\tfound =
 mutant regression 441 (commands.rules): the set-BSSID request takes the scan queue's lock again around the mode change it moved behind the lock
 file os_dep/linux/ioctl_linux.c
 perl s/(\n)(\tif \(found && !rtw_set_802_11_infrastructure_mode\(padapter, mode, 0\)\) \{\n\t\tret = -1;\n)(\t\tgoto cancel_ps_deny;\n\t\}\n)/$1\t_enter_critical_bh(&queue->lock, &irqL);\n$2\t\t_exit_critical_bh(&queue->lock, &irqL);\n$3\t_exit_critical_bh(&queue->lock, &irqL);\n/
+
+mutant regression 444 (p2p-attrs.rules): a legacy P2P command copies the peer's Device Info into 50 bytes again to compare its first six -- a device name of 30 bytes makes the attribute longer, the copy reports nothing and the peer is not found
+file os_dep/linux/ioctl_linux.c
+perl s/\t\t\tdev_addr = rtw_get_p2p_dev_addr\(p2pie, p2pielen\);\n\t\t\tif \(dev_addr && _rtw_memcmp\(dev_addr, pinvite_req_info->peer_macaddr, ETH_ALEN\)\) \{/\t\t\tu8 attr_content[50];\n\t\t\tuint attr_contentlen;\n\n\t\t\tif (rtw_get_p2p_attr_content(p2pie, p2pielen, P2P_ATTR_DEVICE_INFO, attr_content, &attr_contentlen) && _rtw_memcmp(attr_content, pinvite_req_info->peer_macaddr, ETH_ALEN)) {/
+
+mutant regression 445 (p2p-attrs.rules): the group negotiation request copies the peer's Channel List attribute into 100 bytes again -- a longer list is reported as absent and the negotiation goes on without the peer's channels
+file core/rtw_p2p.c
+perl s/\t\tch_content = rtw_get_p2p_attr_content\(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, NULL, &ch_cnt\);\n\t\tif \(ch_content\) \{/\t\tu8 ch_copy[100];\n\n\t\tch_content = ch_copy;\n\t\tif (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, ch_copy, &ch_cnt)) {/
+
+mutant regression 446 (p2p-attrs.rules): the provision discovery request puts a Device Info attribute of any length into the 255 bytes of the element it builds -- one of 244 bytes or more runs past the buffer
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\tif \(devinfo_contentlen > sizeof\(p2p_ie\) - 4 - 5 - 3\) \{\n\t\t\tdevinfo_content = NULL;\n\t\t\tdevinfo_contentlen = 0;\n\t\t\}\n//

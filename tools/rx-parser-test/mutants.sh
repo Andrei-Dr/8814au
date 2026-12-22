@@ -805,6 +805,14 @@ mutant "CCMP: management frame given a QoS control" $S \
 	's/\*qc_exists = is_data && \(pframe\[0\] & 0x80\);/*qc_exists = (pframe[0] \& 0x80) != 0;/'
 
 G=rtw_ieee80211.c
+mutant "P2P device address: a Device ID shorter than an address taken" $G \
+	's/(P2P_ATTR_DEVICE_ID, NULL, 0, &len\);\n\tif \(addr) && len >= ETH_ALEN\)/$1)/'
+mutant "P2P device address: a Device Info shorter than an address taken" $G \
+	's/(P2P_ATTR_DEVICE_INFO, NULL, 0, &len\);\n\tif \(addr) && len >= ETH_ALEN\)/$1)/'
+mutant "P2P device address: the Device ID attribute not looked for" $G \
+	's/(addr = rtw_get_p2p_attr_content_n\(p2p_ie, p2p_ielen, )P2P_ATTR_DEVICE_ID, NULL/$1P2P_ATTR_DEVICE_INFO, NULL/'
+mutant "P2P device address: the Device Info attribute not looked for" $G \
+	's/(addr = rtw_get_p2p_attr_content_n\(p2p_ie, p2p_ielen, )P2P_ATTR_DEVICE_INFO, NULL/$1P2P_ATTR_DEVICE_ID, NULL/'
 mutant "getters: element search with a negative limit" $G \
 	's/if \(limit < 1 \|\| index < 0/if (index < 0/'
 mutant "getters: element length handed out without its header" $G \

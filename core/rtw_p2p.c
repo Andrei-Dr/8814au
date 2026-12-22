@@ -2505,7 +2505,7 @@ u8 process_p2p_provdisc_resp(struct wifidirect_info *pwdinfo,  u8 *pframe)
 /* how many channels of a peer the negotiation code keeps (the size of its lists) */
 #define P2P_PEER_CH_LIST_MAX	100
 
-u8 rtw_p2p_get_peer_ch_list(struct wifidirect_info *pwdinfo, u8 *ch_content, u8 ch_cnt, u8 *peer_ch_list)
+u8 rtw_p2p_get_peer_ch_list(struct wifidirect_info *pwdinfo, const u8 *ch_content, u32 ch_cnt, u8 *peer_ch_list)
 {
 	/*
 	 * A Channel List attribute: country (3 bytes), then entries of an
@@ -2610,7 +2610,7 @@ u8 process_p2p_group_negotation_req(struct wifidirect_info *pwdinfo, u8 *pframe,
 	while (p2p_ie) {
 		u8	attr_content = 0x00;
 		u32	attr_contentlen = 0;
-		u8	ch_content[100] = { 0x00 };
+		u8	*ch_content;
 		uint	ch_cnt = 0;
 		u8	peer_ch_list[P2P_PEER_CH_LIST_MAX] = { 0x00 };
 		u8	peer_ch_num = 0;
@@ -2669,7 +2669,9 @@ u8 process_p2p_group_negotation_req(struct wifidirect_info *pwdinfo, u8 *pframe,
 				_rtw_memset(pwdinfo->p2p_peer_interface_addr, 0x00, ETH_ALEN);
 		}
 
-		if (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, ch_content, &ch_cnt)) {
+		/* the peer's channel list is as long as the peer made it: read where it lies in the frame */
+		ch_content = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, NULL, &ch_cnt);
+		if (ch_content) {
 			peer_ch_num = rtw_p2p_get_peer_ch_list(pwdinfo, ch_content, ch_cnt, peer_ch_list);
 			ch_num_inclusioned = rtw_p2p_ch_inclusion(padapter, peer_ch_list, peer_ch_num, ch_list_inclusioned);
 
@@ -2772,6 +2774,8 @@ u8 process_p2p_group_negotation_resp(struct wifidirect_info *pwdinfo, u8 *pframe
 		u32	attr_contentlen = 0;
 		u8	operatingch_info[5] = { 0x00 };
 		u8	groupid[38];
+		u8	*ch_content;
+		uint	ch_cnt = 0;
 		u16	cap_attr;
 		u8	peer_ch_list[P2P_PEER_CH_LIST_MAX] = { 0x00 };
 		u8	peer_ch_num = 0;
@@ -2860,10 +2864,12 @@ u8 process_p2p_group_negotation_resp(struct wifidirect_info *pwdinfo, u8 *pframe
 			}
 
 			/*	Try to get the channel list information */
-			if (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, pwdinfo->channel_list_attr, &pwdinfo->channel_list_attr_len)) {
-				RTW_INFO("[%s] channel list attribute found, len = %d\n", __FUNCTION__,  pwdinfo->channel_list_attr_len);
+			/* read where it lies in the frame, as long as the peer made it */
+			ch_content = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_CH_LIST, NULL, &ch_cnt);
+			if (ch_content) {
+				RTW_INFO("[%s] channel list attribute found, len = %u\n", __FUNCTION__, ch_cnt);
 
-				peer_ch_num = rtw_p2p_get_peer_ch_list(pwdinfo, pwdinfo->channel_list_attr, pwdinfo->channel_list_attr_len, peer_ch_list);
+				peer_ch_num = rtw_p2p_get_peer_ch_list(pwdinfo, ch_content, ch_cnt, peer_ch_list);
 				ch_num_inclusioned = rtw_p2p_ch_inclusion(padapter, peer_ch_list, peer_ch_num, ch_list_inclusioned);
 
 				if (ch_num_inclusioned == 0) {
@@ -5151,8 +5157,6 @@ void init_wifidirect_info(_adapter *padapter, enum P2P_ROLE role)
 #else
 	pwdinfo->supported_wps_cm = WPS_CONFIG_METHOD_DISPLAY | WPS_CONFIG_METHOD_PBC | WPS_CONFIG_METHOD_KEYPAD;
 #endif /* CONFIG_WFD */
-	pwdinfo->channel_list_attr_len = 0;
-	_rtw_memset(pwdinfo->channel_list_attr, 0x00, 100);
 
 	_rtw_memset(pwdinfo->rx_prov_disc_info.strconfig_method_desc_of_prov_disc_req, 0x00, 4);
 	_rtw_memset(pwdinfo->rx_prov_disc_info.strconfig_method_desc_of_prov_disc_req, '0', 3);
