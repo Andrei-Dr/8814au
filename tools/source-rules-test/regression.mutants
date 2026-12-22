@@ -1427,3 +1427,35 @@ perl s/\t\tif \(rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\)\)\n\
 mutant regression 715 (station-id.rules): the candidate check is asked of a stored roam target and its answer is not read: the target is the candidate whatever the check said
 file core/rtw_mlme.c
 perl s/\t\tif \(rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\)\)\n\t\t\tgoto candidate_exist;\n/\t\trtw_check_join_candidate(pmlmepriv, &candidate, pnetwork);\n\t\tcandidate = pnetwork;\n\t\tgoto candidate_exist;\n/
+
+mutant regression 716 (station-id.rules): a join runs as a station's by the ESS bit of the capability bytes at the head of its entry's elements, not by the type of network the candidate checks passed
+file core/rtw_mlme_ext.c
+perl s/\tif \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{\n\t\tSet_MSR\(padapter, WIFI_FW_STATION_STATE\);/\tif (caps & cap_ESS) {\n\t\tSet_MSR(padapter, WIFI_FW_STATION_STATE);/
+
+mutant regression 717 (station-id.rules): a join runs as an ad hoc one, done at once with no frame from a peer, by the IBSS bit of the capability bytes, so a station joins that way an entry typed as infrastructure whose bytes there say IBSS
+file core/rtw_mlme_ext.c
+perl s/\t\} else if \(pnetwork->InfrastructureMode == Ndis802_11IBSS\) \{ \/\* adhoc client \*\//\t} else if (caps & cap_IBSS) { \/* adhoc client *\//
+
+mutant regression 718 (station-id.rules): the join handler asks the capability bytes whether the join is a station's, which waits for a beacon on a narrow channel, while the join itself goes by the type of the network
+file core/rtw_mlme_ext.c
+perl s/MLME_IS_STA\(padapter\) && pnetwork->InfrastructureMode == Ndis802_11Infrastructure && !rtw_join_skips_beacon/MLME_IS_STA(padapter) && (rtw_get_capability(pnetwork) & cap_ESS) && !rtw_join_skips_beacon/
+
+mutant regression 719 (station-id.rules): a scan entry made from a probe request, which has no capability field and no fixed fields, is a candidate of a join again
+file core/rtw_mlme.c
+perl s/\tif \(bss->Reserved\[0\] == BSS_TYPE_PROB_REQ\)\n\t\treturn false;\n\n//
+
+mutant regression 780 (station-id.rules): a scan entry at the all-zero address, as a frame whose capability says both ESS and IBSS makes it, is a candidate of a join again
+file core/rtw_mlme.c
+perl s/\tif \(is_zero_mac_addr\(bss->MacAddress\)\)\n\t\treturn false;\n\n//
+
+mutant regression 781 (station-id.rules): the type test reads the type of the network the interface last held, which a beacon rewrites during a join, in place of the scan entry's
+file core/rtw_mlme.c
+perl s/(static bool rtw_bss_type_fits_mode\(_adapter \*adapter, const WLAN_BSSID_EX \*bss\)\n\{\n)/$1\tbss = &adapter->mlmepriv.cur_network.network;\n\n/
+
+mutant regression 782 (station-id.rules): the join writes the type of its network once more from the capability bytes before it decides by it
+file core/rtw_mlme_ext.c
+perl s/(\tif \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{\n\t\tSet_MSR\(padapter, WIFI_FW_STATION_STATE\);)/\tif (caps & BIT(1))\n\t\tpnetwork->InfrastructureMode = Ndis802_11IBSS;\n\n$1/
+
+mutant regression 783 (station-id.rules): a join also runs as a station's when the capability bytes, read once more from the entry's elements, have their first bit set
+file core/rtw_mlme_ext.c
+perl s/\tif \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{\n\t\tSet_MSR\(padapter, WIFI_FW_STATION_STATE\);/\tif (pnetwork->InfrastructureMode == Ndis802_11Infrastructure || (rtw_get_capability(pnetwork) & BIT(0))) {\n\t\tSet_MSR(padapter, WIFI_FW_STATION_STATE);/

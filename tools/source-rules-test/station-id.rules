@@ -116,11 +116,14 @@ guard if \(rtw_bssid_is_own_addr\(padapter, bssid\)\) \{ => status = _FAIL; => g
 in os_dep/linux/ioctl_linux.c rtw_wx_set_wap
 guard if \(rtw_bssid_is_own_addr\(padapter, \(const u8 \*\)temp->sa_data\)\) \{ => ret = -EINVAL; => goto cancel_ps_deny; before (rtw_set_802_11_authentication_mode\(|rtw_set_802_11_bssid\()
 
-rule a scan entry of a type of network the interface's mode does not join is no candidate of a join or of a roam: an ad hoc interface takes IBSS networks only, an interface in any other mode infrastructure networks only
+rule a scan entry of a type of network the interface's mode does not join is no candidate of a join or of a roam: an ad hoc interface takes IBSS networks only, an interface in any other mode infrastructure networks only, and no interface takes an entry made from a probe request or one at the all-zero address, which are networks of no type; the mode is the interface's state, never the type of the network it last held
 in core/rtw_mlme.c rtw_bss_type_fits_mode
+guard if \(bss->Reserved\[0\] == BSS_TYPE_PROB_REQ\) => return false; ahead (check_fwstate\(|InfrastructureMode)
+guard if \(is_zero_mac_addr\(bss->MacAddress\)\) => return false; ahead (check_fwstate\(|InfrastructureMode)
 guard if \(check_fwstate\(&adapter->mlmepriv, WIFI_ADHOC_STATE \| WIFI_ADHOC_MASTER_STATE\)\) => return bss->InfrastructureMode == Ndis802_11IBSS;
 need ^return bss->InfrastructureMode == Ndis802_11Infrastructure;$
-count 2 ^return
+count 4 ^return
+never cur_network
 in core/rtw_mlme.c rtw_check_join_candidate
 guard if \(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\) => goto exit; ahead (\*candidate = competitor|rtw_rson_choose\()
 in core/rtw_mlme.c rtw_check_roaming_candidate
@@ -183,6 +186,20 @@ in core/rtw_cmd.c rtw_joinbss_cmd
 guard if \(!rtw_bss_is_join_target\(padapter, &pnetwork->network\)\) \{ => res = _FAIL; => goto exit; before (rtw_sec_join_issue_now\(|set_fwstate\(|_rtw_memcpy\(psecnetwork|rtw_enqueue_cmd\()
 in core/rtw_cmd.c
 count 1 _JoinBss_CMD_
+
+rule a join is run as a station's or as an ad hoc one by the type of its network, the field the candidate checks passed and the join's result sets the interface's state from, and never by capability bytes read once more from the head of the entry's elements
+in core/rtw_mlme_ext.c start_clnt_join
+need ^if \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{$
+need ^\} else if \(pnetwork->InfrastructureMode == Ndis802_11IBSS\) \{$
+count 2 InfrastructureMode
+never cap_(ESS|IBSS)
+only (^|[^A-Za-z0-9_])caps([^A-Za-z0-9_]|$) => ^(unsigned short caps;|caps = rtw_get_capability\(\(WLAN_BSSID_EX \*\)pnetwork\);|update_capinfo\(padapter, caps\);)$
+count 1 rtw_get_capability\(
+in core/rtw_mlme_ext.c join_cmd_hdl
+need MLME_IS_STA\(padapter\) && pnetwork->InfrastructureMode == Ndis802_11Infrastructure && !rtw_join_skips_beacon\(padapter\)
+count 1 InfrastructureMode
+never rtw_get_capability\(
+never cap_(ESS|IBSS)
 
 rule a stored roam target becomes the candidate of a join only through the join's candidate check, asked of it as it stands when it is taken, as of every entry of the scan queue: one function decides for both, and a target it refuses is forgotten
 in core/rtw_mlme.c rtw_select_and_join_from_scanned_queue

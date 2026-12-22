@@ -4240,9 +4240,25 @@ bool rtw_bssid_is_own_addr(_adapter *adapter, const u8 *bssid)
  * a peer (start_clnt_join()), and leaves the interface in ad hoc state
  * (rtw_joinbss_update_network()). An entry of another type is no target of a
  * join or of a roam.
+ *
+ * Two kinds of entry are a network of no type, whatever their type field
+ * says. One made from a probe request (a P2P device, reported while the P2P
+ * side is driven through the wireless extensions) is typed as infrastructure
+ * with no capability field behind it: a probe request has none of the fixed
+ * fields every reader of a join takes for the head of an entry's elements.
+ * One at the all-zero address was made from a frame whose capability says
+ * both ESS and IBSS, for which collect_bss_info() sets neither a type nor an
+ * address, so that the zero of its type field reads as IBSS; or from a frame
+ * that names that address as its BSS.
  */
 static bool rtw_bss_type_fits_mode(_adapter *adapter, const WLAN_BSSID_EX *bss)
 {
+	if (bss->Reserved[0] == BSS_TYPE_PROB_REQ)
+		return false;
+
+	if (is_zero_mac_addr(bss->MacAddress))
+		return false;
+
 	if (check_fwstate(&adapter->mlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE))
 		return bss->InfrastructureMode == Ndis802_11IBSS;
 

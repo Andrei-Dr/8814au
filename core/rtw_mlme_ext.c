@@ -12071,7 +12071,16 @@ void start_clnt_join(_adapter *padapter)
 		rtw_hal_set_hwreg(padapter, HW_VAR_ASIX_IOT, (u8 *)(&iot_flag));
 	}
 
-	if (caps & cap_ESS) {
+	/*
+	 * A station's join or an ad hoc one: by the type of the network, the
+	 * field the candidate checks passed (rtw_bss_type_fits_mode()) and
+	 * the join's result sets the interface's state from
+	 * (rtw_joinbss_update_network()). Not by the capability bytes read
+	 * once more here: a type is worked out once, where the entry is made
+	 * (collect_bss_info()), and the head of an entry's elements is not a
+	 * capability field in every entry.
+	 */
+	if (pnetwork->InfrastructureMode == Ndis802_11Infrastructure) {
 		Set_MSR(padapter, WIFI_FW_STATION_STATE);
 
 		val8 = (pmlmeinfo->auth_algo == dot11AuthAlgrthm_8021X) ? 0xcc : 0xcf;
@@ -12150,7 +12159,7 @@ void start_clnt_join(_adapter *padapter)
 		 */
 		if (rtw_join_aborted(pmlmeext->join_abort))
 			set_link_timer(pmlmeext, 1);
-	} else if (caps & cap_IBSS) { /* adhoc client */
+	} else if (pnetwork->InfrastructureMode == Ndis802_11IBSS) { /* adhoc client */
 		Set_MSR(padapter, WIFI_FW_ADHOC_STATE);
 
 		val8 = 0xcf;
@@ -15305,7 +15314,7 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	 * which the association request is built from.
 	 */
 	narrow = rtw_join_starts_narrow(adapter_to_regsty(padapter)->join_narrow
-		, MLME_IS_STA(padapter) && (rtw_get_capability(pnetwork) & cap_ESS) && !rtw_join_skips_beacon(padapter)
+		, MLME_IS_STA(padapter) && pnetwork->InfrastructureMode == Ndis802_11Infrastructure && !rtw_join_skips_beacon(padapter)
 		, rtw_mi_get_ch_setting_union_no_self(padapter, NULL, NULL, NULL) == 0
 		, u_bw);
 	pmlmeext->join_wide_ch = u_ch;
