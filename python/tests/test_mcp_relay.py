@@ -467,24 +467,54 @@ def test_a_kept_session_whose_hello_never_came_ends_with_the_relay(child_env, tm
 
 
 # An endpoint that, before it answers the hello, asks file steps with long ids (each of the relay's answers is
-# larger than a pipe takes in one write) and reads nothing: the answers fill the pipe, and the call's deadline
-# cuts one of them part way. The sleep is bounded, so a red run's child ends by itself.
-FLOOD = '''import json, sys, time
+# larger than a pipe takes in one write) and reads nothing: the answers fill the pipe to the endpoint, the relay
+# waits to write the next one and so stops reading, and the endpoint's own writes then stop going out. Only then
+# does it make the file RELAY_TEST_FULL names (the relay is waiting on a full pipe). RELAY_TEST_FLOOD_DELAY is a
+# slow start-up before its first line. The sleep is bounded, so a red run's child ends by itself.
+FLOOD = '''import json, os, sys, time
+time.sleep(float(os.environ.get('RELAY_TEST_FLOOD_DELAY', '0')))
 sys.stdin.buffer.readline()
-out = sys.stdout.buffer
+os.set_blocking(1, False)
 for n in range(200):
-    out.write(json.dumps({'jsonrpc': '2.0', 'id': 'f%d-' % n + 'x' * 4000, 'method': 'file',
-                          'params': {'do': 'close'}}).encode() + b'\\n')
-    out.flush()
+    line = json.dumps({'jsonrpc': '2.0', 'id': 'f%d-' % n + 'x' * 4000, 'method': 'file',
+                       'params': {'do': 'close'}}).encode() + b'\\n'
+    try:
+        sent = os.write(1, line)
+    except BlockingIOError:
+        sent = 0
+    if sent < len(line):
+        break
+open(os.environ['RELAY_TEST_FULL'], 'w').close()
 time.sleep(30)
 '''
 
 
-def test_a_hello_wait_whose_answer_line_the_call_cut_keeps_no_session(child_env):
+class HeldClock(object):
+    """The relay's time, held still until the file SIGNAL exists and past every deadline from then on (also after
+    60 s of real time, so a red run ends): a deadline passes only once what SIGNAL marks has happened."""
+
+    def __init__(self, signal):
+        self.signal, self.t0 = signal, time.monotonic()
+
+    def monotonic(self):
+        if os.path.exists(self.signal) or time.monotonic() - self.t0 > 60:
+            return self.t0 + 1e6
+        return self.t0
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+@pytest.mark.parametrize('delay', ['0', '2.5'])       # the endpoint's start-up: at once, or longer than the call
+def test_a_hello_wait_whose_answer_line_the_call_cut_keeps_no_session(child_env, tmp_path, delay):
     # only a session whose lines went out whole may be kept for the next call: one with part of a line on the
-    # wire would carry the next call's request glued to it. The endpoint never reads, so the cut comes at any
-    # deadline: the call's 2.1 s leave its start-up and the lines that fill the pipe room on a loaded host
-    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 2.0)
+    # wire would carry the next call's request glued to it. The call's deadline passes only once the endpoint
+    # has seen the relay stop reading (the relay is waiting to write into the full pipe), so the deadline always
+    # cuts a line part way, however long the endpoint's start-up takes
+    full = str(tmp_path / 'full')
+    child_env.setenv('RELAY_TEST_FULL', full)
+    child_env.setenv('RELAY_TEST_FLOOD_DELAY', delay)
+    child_env.setattr(mcp_relay, 'time', HeldClock(full))
     made, real = [], mcp_relay.Session
     child_env.setattr(mcp_relay, 'Session', lambda command: made.append(real(command)) or made[-1])
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', FLOOD])
@@ -493,6 +523,7 @@ def test_a_hello_wait_whose_answer_line_the_call_cut_keeps_no_session(child_env)
         kept, gone = caller._opening, made[0].p.poll()
     finally:
         caller.close(0)
+    assert os.path.exists(full)         # the deadline passed after the pipe was full, not at the 60 s bound
     assert env['ok'] is False and env['error']['code'] == 'unavailable'
     assert kept is None
     assert gone is not None             # its endpoint process ended with it
