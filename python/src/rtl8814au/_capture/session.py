@@ -200,7 +200,10 @@ class LocalFiles(object):
         return _impl.record_writer()
 
     def truncate(self, size):
-        os.ftruncate(self.made[0].fileno(), size)
+        # the position follows the cut: a write after it lands right after the kept bytes, never past a hole
+        fd = self.made[0].fileno()
+        os.ftruncate(fd, size)
+        os.lseek(fd, size, os.SEEK_SET)
 
     def close(self):
         self.made[0].close()

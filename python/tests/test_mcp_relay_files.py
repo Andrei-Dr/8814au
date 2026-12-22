@@ -543,6 +543,19 @@ def test_a_truncate_to_a_size_the_relay_never_wrote_is_refused(tmp_path, monkeyp
     assert env['ok'] is False and env['error']['code'] == 'permission'
 
 
+def test_a_file_cut_back_takes_its_next_bytes_at_the_cut(tmp_path):
+    # the cut moves the file's position with it: bytes written after it follow the kept ones, with no hole
+    from rtl8814au._capture import session
+    path = tmp_path / 'mine'
+    files = session.LocalFiles()
+    files.create(str(path), b'HEAD')
+    os.write(files.fileno(), b'x' * 100)
+    files.truncate(4)
+    os.write(files.fileno(), b'yy')
+    files.close()
+    assert path.read_bytes() == b'HEADyy'
+
+
 def test_records_of_the_other_format_are_refused(tmp_path, monkeypatch):
     mine = tmp_path / 'mine.pcapng'
     write = dict(honest_write(tmp_path), kind=0)        # pcap records into the client's pcapng file
