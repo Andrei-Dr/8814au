@@ -56,27 +56,27 @@ HTTP download with a sha256 check; the Pi's CPU is the limit in every bar. The b
 <!-- cmp:begin -->
 ### Compared with other drivers on the Raspberry Pi
 
-The same Raspberry Pi 1 (one ARMv6 core at 700 MHz, USB 2, kernel 6.1), the same ALFA AWUS1900 and the same access point, with four drivers. Four rounds with the driver order rotated and a reboot before every driver: round 1 ran all four, rounds 2-4 the three that completed, as a Latin square. Each cell is the median of the rounds (n).
+The same Raspberry Pi 1 (one ARMv6 core at 700 MHz, USB 2, kernel 6.1), the same ALFA AWUS1900 and the same access point for every driver. 3 rounds with a reboot before every driver, the driver order a Latin square (every driver once in every position).
 
-**802.11ac 4x4 router, 5 GHz, 80 MHz**
+**802.11ac router, 5 GHz channel 44, 80 MHz**
 
-| Metric | this fork (v1.0.1) | morrownr/8814au (fork point) | rtw88_8814au (lwfinger, out of tree) | aircrack-ng rtl8812au v5.6.4.2 |
-|:---|---:|---:|---:|---:|
-| Station download, 40 s over HTTP (MB/s) | 24.73 (n=4) | 16.48 (n=4) | 8.80 (n=4) | - |
-| CPU busy during that download (%) | 99.8 (n=4) | 99.6 (n=4) | 92.3 (n=4) | - |
-| 150 MB downloads that failed their sha256 check | 0 of 4 | 0 of 4 | 0 of 4 | - |
-| Upload (MB/s) | 12.36 (n=4) | 9.88 (n=4) | 9.79 (n=4) | - |
-| CPU busy during the upload (%) | 99.9 (n=4) | 100.0 (n=4) | 99.7 (n=4) | - |
-| Ping RTT idle, p50 (ms) | 2.57 (n=4) | 3.55 (n=4) | 2.74 (n=4) | - |
-| Ping RTT idle, p99 (ms) | 14.35 (n=4) | 16.35 (n=4) | 4.64 (n=4) | - |
-| Ping RTT during a download, p50 (ms) | 7.22 (n=4) | 4.60 (n=4) | 4.32 (n=4) | - |
-| Ping RTT during a download, p99 (ms) | 23.90 (n=4) | 45.45 (n=4) | 23.90 (n=4) | - |
-| Association time (s) | 5.8 (n=4) | 5.7 (n=4) | 9.3 (n=4) | - |
-| Scans that failed | 2 of 20 | 1 of 20 | 0 of 20 | - |
-| CPU busy, associated and idle (%) | 1.1 (n=4) | 2.2 (n=4) | 0.7 (n=4) | - |
-| Kernel warnings per test (lines) | 0 (n=4) | 2 (n=4) | 0 (n=4) | - |
+| Metric | this fork (v1.2.1) | morrownr/8814au (fork point) | rtw88_8814au (lwfinger, out of tree) |
+|:---|---:|---:|---:|
+| Station download, 40 s over HTTP (MB/s) | 26.28 (n=3) | 17.44 (n=3) | 13.45 (n=3) |
+| CPU busy during that download (%) | 99.7 (n=3) | 99.6 (n=3) | 97.1 (n=3) |
+| 150 MB downloads that failed their sha256 check | 0 of 3 | 0 of 3 | 0 of 3 |
+| Upload (MB/s) | 12.17 (n=3) | 8.90 (n=3) | 9.84 (n=3) |
+| CPU busy during the upload (%) | 99.8 (n=3) | 99.7 (n=3) | 99.7 (n=3) |
+| Ping RTT idle, p50 (ms) | 3.16 (n=3) | 4.16 (n=3) | 3.17 (n=3) |
+| Ping RTT idle, p99 (ms) | 18.60 (n=3) | 19.30 (n=3) | 5.65 (n=3) |
+| Ping RTT during a download, p50 (ms) | 7.94 (n=3) | 5.37 (n=3) | 5.75 (n=3) |
+| Ping RTT during a download, p99 (ms) | 78.80 (n=3) | 42.80 (n=3) | 51.00 (n=3) |
+| Association time (s) | 5.7 (n=3) | 5.7 (n=3) | 9.3 (n=3) |
+| Scans that failed | 0 of 15 | 0 of 15 | 0 of 15 |
+| CPU busy, associated and idle (%) | 0.9 (n=3) | 1.5 (n=3) | 1.4 (n=3) |
+| Kernel warnings per test (lines) | 0 (n=3) | 2 (n=3) | 0 (n=3) |
 
-Median over valid runs; * fewer than 3 runs. aircrack-ng hung the Pi in 2 of 2 runs on 2026-12-13 (hardware watchdog reset), so it has no numbers; the same build completed once on 2026-12-04, on an earlier revision of the test scripts. The CPU is the limit for this fork and morrownr/8814au (99.6-99.8 % busy in the download), so their difference is work per byte. Both ran with the test rig's load options (EDCCA/adaptivity off: rtw_adaptivity_en=0), which for morrownr/8814au is not exactly as it ships. rtw88 ran as it ships, with EDCCA on (adaptivity mode 1, ETSI rules), which may cost it throughput; it runs at 90-93 % CPU, so the CPU is not its only limit. Power save off for all; receive checksum offload and USB buffers as each driver ships them.
+Median over valid runs; * fewer than 3 runs. aircrack-ng rtl8812au v5.6.4.2 is not in this run: it hung the Pi in 2 of 2 runs on 2026-12-13 (hardware watchdog reset). This fork and morrownr/8814au ran with the test rig's load option rtw_adaptivity_en=0 (EDCCA/adaptivity off), which for morrownr/8814au is not exactly as it ships; rtw88 ran as it ships, with EDCCA on (adaptivity mode 1, ETSI rules), which may cost it throughput. Power save off for all; receive checksum offload and USB buffers as each driver ships them. Where the CPU row of the download is near fully busy, the CPU is the limit and a difference in MB/s is a difference in work per byte.
 <!-- cmp:end -->
 
 ### Four drivers in KVM guests over USB 3
