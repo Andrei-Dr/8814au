@@ -894,6 +894,56 @@ def test_a_poll_interval_under_the_floor_is_refused_before_anything_is_opened():
     assert not [c for c in t.calls if 'multicast group' in c[1]]
 
 
+class RealClock(Retune):
+    """The retuned world on a clock that runs as the real one does: a wait wakes a little after the time it was
+    given and each interface dump takes time. The call's deadline (ops.time) reads the same clock."""
+    DUMP_NS, WAKE_NS = 30 * 10 ** 6, 2 * 10 ** 6
+
+    def nl80211(self, cmd, attrs=None, dump=False):
+        out = Retune.nl80211(self, cmd, attrs, dump)
+        box = getattr(self, '_event_box', None)
+        if box is not None and cmd == 'NL80211_CMD_GET_INTERFACE':
+            box['now'] += self.DUMP_NS
+        return out
+
+    def nl80211_events(self, groups, clock=None):
+        sub = Retune.nl80211_events(self, groups)
+        wait = sub.next
+
+        def late(deadline_ns):
+            part = wait(deadline_ns)
+            if part is None:
+                sub.now_ns += self.WAKE_NS
+            return part
+        sub.next = late
+        return sub
+
+    def monotonic(self):
+        box = getattr(self, '_event_box', None)
+        return box['now'] / 1e9 if box is not None else _real_monotonic()
+
+
+def _real_monotonic():
+    import time as _time
+    return _time.monotonic()
+
+
+def test_a_watch_cut_to_the_calls_time_keeps_time_for_its_last_poll(monkeypatch):
+    """A window cut to the call's timeout_ms leaves the last channel poll time to run before the deadline: the cut
+    watch answers its events with the cut warning, not timeout."""
+    import types
+    w = under_test()
+    fake.with_events(w, [])
+    t = RealClock(w, [(1500, 'wlan1', CH36_80)])
+    monkeypatch.setattr(ops, 'time', types.SimpleNamespace(monotonic=t.monotonic))
+    env = ops.Caller(M, ops.REGISTRY, t).call(
+        'events.watch', {'adapter': fake.PHY, 'duration_ms': 10000, 'kinds': ['channel'], 'channel_poll_ms': 1000},
+        timeout_ms=3000)
+    assert env['ok'] is True, env.get('error')
+    assert [(e['kind'], e['data']) for e in env['result']['events']] == [('channel', NEW_CHAN)]
+    assert [x for x in env['warnings'] if x.startswith('duration_ms 10000 is cut to ')], env['warnings']
+
+
 def test_a_watch_of_other_kinds_does_not_poll_and_the_default_watch_does():
     env, _ = polled(params={'kinds': ['iface_type']})
     assert env['result']['channel_polls'] == 0

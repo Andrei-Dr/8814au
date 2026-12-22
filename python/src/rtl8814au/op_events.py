@@ -41,6 +41,7 @@ LINK, LINK_CMD, LINK_GROUP = 'link', 'RTM_NEWLINK', 'RTMGRP_LINK'
 # GET_INTERFACE dump per interval), since a channel set on a monitor interface or a move by the driver raises no
 # nl80211 event
 CHANNEL, CHANNEL_CMD, CHANNEL_BY = 'channel', 'NL80211_CMD_GET_INTERFACE', 'sdk_poll'
+LAST_POLL_MS = 500  # what a watch of channel leaves of the call for the poll when the window ends
 # the kinds whose messages name no wiphy: only the watch's interface set tells which adapter they belong to, so
 # a watch of any of them reads the config group's interface messages (joining the group) to keep that set
 # current, whether or not an interface kind was asked for; delivery still answers only the kinds asked for. The
@@ -318,11 +319,15 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None, channel_
         # the groups first, then the interface set and the snapshot: no change between the two is lost
         watch = _Watch(ctx, idx, want)
         # the call's timeout_ms bounds the whole op: the watch waits no longer than the time the call has
-        # left, and a call with less than a millisecond of it left watches nothing (a 0 ms window answers empty)
-        left_ms = max(0, int((ctx.deadline * 10 ** 9 - start) // 10 ** 6))
+        # left, and a call with less than a millisecond of it left watches nothing (a 0 ms window answers empty).
+        # A watch of channel keeps back the time its last poll needs (a dump after the window), or that dump would
+        # run past the deadline and the whole watch would answer timeout
+        reserve_ms = LAST_POLL_MS if CHANNEL in want else 0
+        left_ms = max(0, int((ctx.deadline * 10 ** 9 - start) // 10 ** 6) - reserve_ms)
         if left_ms < duration_ms:
-            ctx.warnings.append('duration_ms %d is cut to %d ms, the time left of the call\'s timeout_ms; give a '
-                                'larger timeout_ms to watch longer' % (duration_ms, left_ms))
+            ctx.warnings.append('duration_ms %d is cut to %d ms, the time left of the call\'s timeout_ms%s; give a '
+                                'larger timeout_ms to watch longer'
+                                % (duration_ms, left_ms, ' less what the last channel poll needs' if reserve_ms else ''))
             duration_ms = left_ms
         end = start + duration_ms * 10 ** 6
         events, overruns = [], 0
