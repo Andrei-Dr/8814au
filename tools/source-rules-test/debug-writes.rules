@@ -81,3 +81,26 @@ need ^char argv\[MAX_ARGC\]\[MAX_ARGV\];$
 guard if \(strlen\(token\) < MAX_ARGV\) => strcpy\(argv\[argc\], token\);
 count 1 strcpy\(
 call \} while \(argc < MAX_ARGC\);
+
+rule a debug write that could not be copied from user space sends no frame and changes no setting
+in core/rtw_debug.c
+each (^|[^A-Za-z0-9_])issue_[A-Za-z0-9_]+\( => if \(!rtw_proc_write_str\(tmp, buffer, count\)\)
+in core/rtw_debug.c proc_set_tx_sa_query
+guard if \(!rtw_proc_write_str\(tmp, buffer, count\)\) => return -EFAULT; before (sscanf|issue_action_SA_Query|proc_sta_addr_by_id)\(
+guard if \(sscanf\(tmp, "%x", &key_type\) != 1\) \{ => return count; before (issue_action_SA_Query|proc_sta_addr_by_id)\(
+in core/rtw_debug.c proc_set_tx_deauth
+guard if \(!rtw_proc_write_str\(tmp, buffer, count\)\) => return -EFAULT; before (sscanf|issue_deauth_11w|proc_sta_addr_by_id|ap_free_sta_locked)\(
+guard if \(sscanf\(tmp, "%x", &key_type\) != 1\) \{ => return count; before (issue_deauth_11w|proc_sta_addr_by_id|ap_free_sta_locked)\(
+in core/rtw_debug.c proc_set_tx_auth
+guard if \(!rtw_proc_write_str\(tmp, buffer, count\)\) => return -EFAULT; before (sscanf|issue_auth|issue_assocreq)\(
+guard if \(sscanf\(tmp, "%x", &tx_auth\) != 1\) \{ => return count; before (issue_auth|issue_assocreq)\(
+in os_dep/linux/rtw_proc.c proc_set_chan_plan
+guard if \(!rtw_proc_write_str\(tmp, buffer, count\)\) => return -EFAULT; before (sscanf|rtw_set_channel_plan)\(
+guard if \(sscanf\(tmp, "%hhx", &chan_plan\) != 1\) => return count; before rtw_set_channel_plan\(
+in os_dep/linux/rtw_proc.c proc_set_udpport
+guard if \(!rtw_proc_write_str\(tmp, buffer, count\)\) => return -EFAULT; before (sscanf\(|precvpriv->sink_udpport = )
+guard if \(sscanf\(tmp, "%d", &sink_udpport\) != 1\) \{ => return count; before precvpriv->sink_udpport =
+
+rule the signal test writer stores a strength it scanned, or 0
+in core/rtw_debug.c proc_set_rx_signal
+need ^u32 is_signal_dbg, signal_strength = 0;$

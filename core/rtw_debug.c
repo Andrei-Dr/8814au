@@ -2952,7 +2952,7 @@ ssize_t proc_set_rx_signal(struct file *file, const char __user *buffer, size_t 
 	struct net_device *dev = data;
 	_adapter *padapter = (_adapter *)rtw_netdev_priv(dev);
 	char tmp[32];
-	u32 is_signal_dbg, signal_strength;
+	u32 is_signal_dbg, signal_strength = 0;
 
 	if (count < 1)
 		return -EFAULT;
@@ -5976,14 +5976,12 @@ ssize_t proc_set_efuse_map(struct file *file, const char __user *buffer, size_t 
 		return -EFAULT;
 	}
 
-	if (rtw_proc_write_str(tmp, buffer, count)) {
+	if (!rtw_proc_write_str(tmp, buffer, count))
+		return -EFAULT;
 
-		int num = sscanf(tmp, "%x %d %x", &addr, &cnts, &efuse_data);
-
-		if (num != 3) {
-			RTW_INFO("invalid write_reg parameter!\n");
-			return count;
-		}
+	if (sscanf(tmp, "%x %d %x", &addr, &cnts, &efuse_data) != 3) {
+		RTW_INFO("invalid write_reg parameter!\n");
+		return count;
 	}
 	ips_mode = pwrctrlpriv->ips_mode;
 	rtw_pm_set_ips(padapter, IPS_NONE);
@@ -6018,16 +6016,14 @@ ssize_t proc_set_tx_sa_query(struct file *file, const char __user *buffer, size_
 		return -EFAULT;
 	}
 
-	if (rtw_proc_write_str(tmp, buffer, count)) {
+	if (!rtw_proc_write_str(tmp, buffer, count))
+		return -EFAULT;
 
-		int num = sscanf(tmp, "%x", &key_type);
-
-		if (num !=  1) {
-			RTW_INFO("invalid read_reg parameter!\n");
-			return count;
-		}
-		RTW_INFO("0: set sa query request , key_type=%d\n", key_type);
+	if (sscanf(tmp, "%x", &key_type) != 1) {
+		RTW_INFO("invalid read_reg parameter!\n");
+		return count;
 	}
+	RTW_INFO("0: set sa query request , key_type=%d\n", key_type);
 
 	if ((check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE)
 	    && (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE) && SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE) {
@@ -6099,16 +6095,14 @@ ssize_t proc_set_tx_deauth(struct file *file, const char __user *buffer, size_t 
 		return -EFAULT;
 	}
 
-	if (rtw_proc_write_str(tmp, buffer, count)) {
+	if (!rtw_proc_write_str(tmp, buffer, count))
+		return -EFAULT;
 
-		int num = sscanf(tmp, "%x", &key_type);
-
-		if (num !=  1) {
-			RTW_INFO("invalid read_reg parameter!\n");
-			return count;
-		}
-		RTW_INFO("key_type=%d\n", key_type);
+	if (sscanf(tmp, "%x", &key_type) != 1) {
+		RTW_INFO("invalid read_reg parameter!\n");
+		return count;
 	}
+	RTW_INFO("key_type=%d\n", key_type);
 	if (key_type < 0 || key_type > 4)
 		return count;
 
@@ -6203,16 +6197,14 @@ ssize_t proc_set_tx_auth(struct file *file, const char __user *buffer, size_t co
 		return -EFAULT;
 	}
 
-	if (rtw_proc_write_str(tmp, buffer, count)) {
+	if (!rtw_proc_write_str(tmp, buffer, count))
+		return -EFAULT;
 
-		int num = sscanf(tmp, "%x", &tx_auth);
-
-		if (num !=  1) {
-			RTW_INFO("invalid read_reg parameter!\n");
-			return count;
-		}
-		RTW_INFO("1: setnd auth, 2: send assoc request. tx_auth=%d\n", tx_auth);
+	if (sscanf(tmp, "%x", &tx_auth) != 1) {
+		RTW_INFO("invalid read_reg parameter!\n");
+		return count;
 	}
+	RTW_INFO("1: setnd auth, 2: send assoc request. tx_auth=%d\n", tx_auth);
 
 	if ((check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE)
 	    && (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)) {

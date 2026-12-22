@@ -1362,11 +1362,11 @@ static ssize_t proc_set_chan_plan(struct file *file, const char __user *buffer, 
 		return -EFAULT;
 	}
 
-	if (rtw_proc_write_str(tmp, buffer, count)) {
-		int num = sscanf(tmp, "%hhx", &chan_plan);
-		if (num !=  1)
-			return count;
-	}
+	if (!rtw_proc_write_str(tmp, buffer, count))
+		return -EFAULT;
+
+	if (sscanf(tmp, "%hhx", &chan_plan) != 1)
+		return count;
 
 	rtw_set_channel_plan(padapter, chan_plan);
 
@@ -2049,16 +2049,14 @@ static ssize_t proc_set_udpport(struct file *file, const char __user *buffer, si
 		return -EFAULT;
 	}
 
-	if (rtw_proc_write_str(tmp, buffer, count)) {
+	if (!rtw_proc_write_str(tmp, buffer, count))
+		return -EFAULT;
 
-		int num = sscanf(tmp, "%d", &sink_udpport);
-
-		if (num !=  1) {
-			RTW_INFO("invalid input parameter number!\n");
-			return count;
-		}
-
+	if (sscanf(tmp, "%d", &sink_udpport) != 1) {
+		RTW_INFO("invalid input parameter number!\n");
+		return count;
 	}
+
 	precvpriv->sink_udpport = sink_udpport;
 
 	return count;

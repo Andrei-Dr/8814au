@@ -1051,3 +1051,23 @@ perl s/\t\tch_content = rtw_get_p2p_attr_content\(p2p_ie, p2p_ielen, P2P_ATTR_CH
 mutant regression 446 (p2p-attrs.rules): the provision discovery request puts a Device Info attribute of any length into the 255 bytes of the element it builds -- one of 244 bytes or more runs past the buffer
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\t\tif \(devinfo_contentlen > sizeof\(p2p_ie\) - 4 - 5 - 3\) \{\n\t\t\tdevinfo_content = NULL;\n\t\t\tdevinfo_contentlen = 0;\n\t\t\}\n//
+
+mutant regression 447 (debug-writes.rules): the deauth test writer scans its key type inside the block of a copy that worked and goes on behind it again -- a write whose buffer cannot be read leaves the key type to the stack and a deauthentication can go out
+file core/rtw_debug.c
+perl s/\tif \(!rtw_proc_write_str\(tmp, buffer, count\)\)\n\t\treturn -EFAULT;\n\n(\tif \(sscanf\(tmp, "%x", &key_type\) != 1\) \{\n\t\tRTW_INFO\("invalid read_reg parameter!\\n"\);\n\t\treturn count;\n\t\}\n\tRTW_INFO\("key_type=%d\\n", key_type\);\n)/\tif (rtw_proc_write_str(tmp, buffer, count)) {\n$1\t}\n/
+
+mutant regression 448 (debug-writes.rules): the auth test writer sends a frame ahead of the copy of what was written
+file core/rtw_debug.c
+perl s/(\tif \(!rtw_proc_write_str\(tmp, buffer, count\)\)\n\t\treturn -EFAULT;\n\n\tif \(sscanf\(tmp, "%x", &tx_auth\) != 1\) \{)/\tissue_auth(padapter, NULL, 0);\n$1/
+
+mutant regression 449 (debug-writes.rules): the channel plan writer sets the plan its variable starts with when the copy is refused
+file os_dep/linux/rtw_proc.c
+perl s/\tif \(!rtw_proc_write_str\(tmp, buffer, count\)\)\n\t\treturn -EFAULT;\n\n\tif \(sscanf\(tmp, "%hhx", &chan_plan\) != 1\)\n\t\treturn count;\n/\tif (rtw_proc_write_str(tmp, buffer, count)) {\n\t\tif (sscanf(tmp, "%hhx", &chan_plan) != 1)\n\t\t\treturn count;\n\t}\n/
+
+mutant regression 450 (debug-writes.rules): the sink port writer stores 0 when the copy is refused
+file os_dep/linux/rtw_proc.c
+perl s/\tif \(!rtw_proc_write_str\(tmp, buffer, count\)\)\n\t\treturn -EFAULT;\n\n(\tif \(sscanf\(tmp, "%d", &sink_udpport\) != 1\) \{\n\t\tRTW_INFO\("invalid input parameter number!\\n"\);\n\t\treturn count;\n\t\}\n)/\tif (rtw_proc_write_str(tmp, buffer, count)) {\n$1\t}\n/
+
+mutant regression 451 (debug-writes.rules): another debug writer sends a frame without a copy it checked first
+file core/rtw_debug.c
+perl s/(\tu32 is_signal_dbg, signal_strength = 0;\n)/$1\tissue_auth(padapter, NULL, 0);\n/
