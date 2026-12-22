@@ -561,12 +561,15 @@ exit:
 /*
  * A scan entry leaves the scanned queue: back to the pool, or taken in place
  * for another BSS. When it was the entry of the network joined
- * (cur_network_scanned), it is that no longer, and nothing may go on reading
- * or writing it as that. Called with scanned_queue.lock held, under which
- * the pointer is set too; a reader without the lock takes the pointer once
- * and tests it (READ_ONCE()). The entries are the pool's for as long as the
- * interface exists, so a reader that took the pointer just before never
- * touches freed memory.
+ * (cur_network_scanned), it is that no longer, and the name is taken away.
+ * Called with scanned_queue.lock held, under which the pointer is set too.
+ * A reader without the lock takes the pointer once and tests it
+ * (READ_ONCE()): that orders the read behind the join, it does not hold the
+ * entry. A reader that took the pointer just before the entry left can use
+ * it once more, as the entry of whatever BSS has it by then: the beacon
+ * path writes one RSSI, the disconnect report reads the cached elements and
+ * clears one byte in them. The entries are the pool's for as long as the
+ * interface exists, so that never touches freed memory.
  */
 void rtw_scan_entry_gone(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork)
 {
@@ -2749,10 +2752,14 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 
 			/*
 			 * The scan entry of the network joined, named before the
-			 * AP's station entry exists: the beacon path writes this
-			 * entry's RSSI as soon as it finds that station entry
-			 * (OnBeacon()), on another CPU and under neither lock
-			 * held here.
+			 * join makes or takes the AP's station entry below: the
+			 * beacon path writes this entry's RSSI as soon as it
+			 * finds that station entry (OnBeacon()), on another CPU
+			 * and under neither lock held here. A fast-transition
+			 * build makes the target's station entry earlier, at
+			 * the FT response: until here the target's beacons can
+			 * write the entry still named for the network joined
+			 * before.
 			 */
 			if (MLME_IS_STA(adapter) || MLME_IS_ADHOC(adapter))
 				WRITE_ONCE(pmlmepriv->cur_network_scanned, ptarget_wlan);
