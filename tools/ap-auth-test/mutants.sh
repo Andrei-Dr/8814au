@@ -238,6 +238,21 @@ mutant "key management: no BSS has it" inc/rtw_security.h \
 mutant "key management: every AP has it, an open one too" inc/rtw_security.h \
 	's/(#define rtw_ap_bss_keyed\(adapter\) )\(.*/$1(MLME_IS_AP(adapter))/'
 
+# what an AP takes without DS bits (sta2sta_data_frame(), AP branch). The refusal of a group receiver address
+# alone is implied by the two address tests behind it (a group address is never the AP's BSSID), so removing
+# only that one changes no frame's fate: the source rules hold it (station-id.rules), and here it goes
+# together with the BSSID test, as the code was.
+mutant "without DS bits: an AP takes a group-addressed frame whose third address is a group address" $R \
+	's/\t\tif \(bmcast\) \{\n\t\t\tret = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n(.*?)if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\) \{/$1if (bmcast ? !IS_MCAST(pattrib->bssid) : !_rtw_memcmp(pattrib->bssid, pattrib->dst, ETH_ALEN)) {/s'
+mutant "without DS bits: an AP does not compare the third address with its BSSID" $R \
+	's/if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\) \{/if (!_rtw_memcmp(pattrib->bssid, pattrib->dst, ETH_ALEN)) {/'
+mutant "without DS bits: an AP does not compare the third address with the destination" $R \
+	's/if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\) \{/if (!_rtw_memcmp(pattrib->bssid, mybssid, ETH_ALEN)) {/'
+mutant "without DS bits: a group receiver address refused in every state, a station side's and an IBSS's broadcast too" $R \
+	's/(\t\tif \(bmcast\) \{\n\t\t\tret = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n)(.*?\n)(\t\/\*\n\t \* An AP takes data only from a station that is associated)/$2\tif (bmcast) {\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t}\n$3/s'
+mutant "without DS bits: an AP refuses the frame to its own address in its own BSS as well" $R \
+	's/(\t\tif \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\)) \{/\t\tif (1) {/'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

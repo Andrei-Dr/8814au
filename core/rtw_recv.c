@@ -1348,18 +1348,28 @@ sint sta2sta_data_frame(
 		}
 
 	} else if (check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE) {
+		/*
+		 * A station of an AP sends to the DS, its group-addressed
+		 * frames too: they arrive with the BSSID as the receiver, under
+		 * the sender's pairwise key. A frame without DS bits to a group
+		 * address is nothing an AP takes. It would be decrypted with
+		 * the AP's own group key, which every station of the BSS holds
+		 * (and one that left, until the key changes) and for which the
+		 * AP keeps no replay state: the key names no sender, so the
+		 * frame would count as whose address it carries.
+		 */
 		if (bmcast) {
-			/* For AP mode, if DA == MCAST, then BSSID should be also MCAST */
-			if (!IS_MCAST(pattrib->bssid)) {
-				ret = _FAIL;
-				goto exit;
-			}
-		} else { /* not mc-frame */
-			/* For AP mode, if DA is non-MCAST, then it must be BSSID, and bssid == BSSID */
-			if (!_rtw_memcmp(pattrib->bssid, pattrib->dst, ETH_ALEN)) {
-				ret = _FAIL;
-				goto exit;
-			}
+			ret = _FAIL;
+			goto exit;
+		}
+		/*
+		 * What is left is a frame to the AP itself in its own BSS: the
+		 * third address is the destination, and it is the AP's BSSID.
+		 * It is under the sender's pairwise key, as a frame to the DS.
+		 */
+		if (!_rtw_memcmp(pattrib->bssid, pattrib->dst, ETH_ALEN) || !_rtw_memcmp(pattrib->bssid, mybssid, ETH_ALEN)) {
+			ret = _FAIL;
+			goto exit;
 		}
 
 	} else if (check_fwstate(pmlmepriv, WIFI_MP_STATE) == _TRUE) {

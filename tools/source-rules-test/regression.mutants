@@ -1735,3 +1735,23 @@ perl s/\tif \(p && len >= 3\) \{\n(\t\tpht_capie = )/\tif (p \&\& len > 0) {\n$1
 mutant regression 984 (station.rules): the protection bit is read behind an empty ERP element
 file core/rtw_xmit.c
 perl s/if \(perp == NULL \|\| erp_len < 1\)/if (perp == NULL)/
+
+mutant regression 880 (station-id.rules): an AP takes a group-addressed data frame without DS bits again when its third address is a group address too, and decrypts it with its own group key in the name of whichever station the frame carries
+file core/rtw_recv.c
+perl s/\t\tif \(bmcast\) \{\n\t\t\tret = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n/\t\tif (bmcast \&\& !IS_MCAST(pattrib->bssid)) {\n\t\t\tret = _FAIL;\n\t\t\tgoto exit;\n\t\t}\n/
+
+mutant regression 881 (station-id.rules): the refusal of a group receiver address is gone from the AP's frames without DS bits, and only the address comparison behind it stands between a group-addressed frame and the AP's group key
+file core/rtw_recv.c
+perl s/\t\tif \(bmcast\) \{\n\t\t\tret = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//
+
+mutant regression 882 (station-id.rules): the third address of an AP's frame without DS bits is no longer compared with the AP's BSSID, and a frame that names any address twice is taken
+file core/rtw_recv.c
+perl s/if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\) \{/if (!_rtw_memcmp(pattrib->bssid, pattrib->dst, ETH_ALEN)) {/
+
+mutant regression 883 (station-id.rules): the third address of an AP's frame without DS bits is no longer compared with the destination, and a frame to another station is taken as one to the AP
+file core/rtw_recv.c
+perl s/if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\) \{/if (!_rtw_memcmp(pattrib->bssid, mybssid, ETH_ALEN)) {/
+
+mutant regression 884 (station-id.rules): the refusal of a group receiver address stands behind the station lookup, in every state: a station side and an IBSS lose their broadcast frames, and the AP's test is no longer where its addresses are tested
+file core/rtw_recv.c
+perl s/(\t\tif \(bmcast\) \{\n\t\t\tret = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n)(.*?\n)(\t\/\*\n\t \* An AP takes data only from a station that is associated)/$2\tif (bmcast) {\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t}\n$3/s

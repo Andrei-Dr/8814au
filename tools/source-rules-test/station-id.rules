@@ -239,3 +239,11 @@ in core/rtw_mlme.c rtw_check_roaming_candidate
 need ^u8 ch = competitor->network\.Configuration\.DSConfig;$
 guard if \(!rtw_rfctl_chset_has_ch\(rfctl, ch\)\) => goto exit; ahead (\*candidate = competitor|goto update|rtw_rson_isupdate_roamcan\()
 guard if \(IS_DFS_SLAVE_WITH_RD\(rfctl\) && !rtw_odm_dfs_domain_unknown\(rfctl_to_dvobj\(rfctl\)\) && rtw_chset_is_ch_non_ocp\(rfctl->channel_set, ch\)\) => goto exit; ahead (\*candidate = competitor|goto update|rtw_rson_isupdate_roamcan\()
+
+rule an AP takes no data frame without DS bits to a group address, and one to a single address only when the third address is that address and the AP's own BSSID: a group-addressed one would be decrypted with the AP's own group key, which names no sender
+in core/rtw_recv.c sta2sta_data_frame
+guard if \(bmcast\) \{ => ret = _FAIL; => goto exit; ahead \*psta = rtw_get_stainfo_session\(pstapriv, sta_addr
+guard if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\) \{ => ret = _FAIL; => goto exit; ahead \*psta = rtw_get_stainfo_session\(pstapriv, sta_addr
+order \} else if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE\) \{ => if \(bmcast\) \{ => if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\) \{ => \} else if \(check_fwstate\(pmlmepriv, WIFI_MP_STATE\) == _TRUE\) \{
+count 1 ^if \(bmcast\) \{$
+never IS_MCAST\(pattrib->bssid\)
