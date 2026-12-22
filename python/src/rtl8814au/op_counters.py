@@ -4,6 +4,7 @@
 the signed rows decoded. counters.telemetry: the phydm tick's computed values, the same rows gathered with what the
 SDK derives from them."""
 import errno
+import math
 
 from .discovery import module_name
 from .errors import Rtl8814auError
@@ -52,6 +53,34 @@ def _tele_signed(facts, name, value):
     if value is None or not facts.get(name, {}).get('signed'):
         return value
     return value - (1 << 64) if value >= (1 << 63) else value
+
+
+Z = 1.96  # the 95 % interval of the head-loss estimate
+
+
+def head_loss(head, hit, orphan, orphan_burst):
+    """The share of A-MPDUs that lost their first MPDU (or its PHY status), from the deltas of the four
+    rx_mon_ampdu_* counters over one window. The trials are A-MPDUs, not MPDUs (the MPDUs of one A-MPDU fare
+    together): b = orphan_burst / n over n = head + orphan_burst, with its Wilson 95 % interval; at b = 0 the
+    interval's top is z^2 / (n + z^2), the most the share can be when none was seen. m, the MPDUs without a PHY
+    status of their own among all aggregated MPDUs counted, is a point estimate only. Both are lower bounds: two
+    runs in a row with one transmitter, rate and seed count as one, and an A-MPDU whose first MPDU was lost can
+    still match the one before it. Every ratio whose denominator is 0 is None, never a division error."""
+    n = head + orphan_burst
+    mpdus = head + hit + orphan
+    out = {'n': n, 'b': None, 'b_low': None, 'b_high': None, 'm': float(orphan) / mpdus if mpdus else None,
+           'mpdus_per_burst': None, 'reason': None}
+    if n == 0:
+        out['reason'] = ('no A-MPDU was counted in the window (no first MPDU and no run of unmatched MPDUs): the '
+                         'counters count only frames monitor mode delivers to the interface')
+        return out
+    b = float(orphan_burst) / n
+    z2 = Z * Z
+    center = (b + z2 / (2 * n)) / (1 + z2 / n)
+    half = Z * math.sqrt(b * (1 - b) / n + z2 / (4.0 * n * n)) / (1 + z2 / n)
+    out.update(b=b, b_low=max(0.0, center - half), b_high=min(1.0, center + half),
+               mpdus_per_burst=float(mpdus) / n)
+    return out
 
 
 @op('counters.read')
