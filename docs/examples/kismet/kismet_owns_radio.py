@@ -14,7 +14,8 @@ Order, so a refusal never leaves a half change:
   2. check: iface.set_channel as a dry run (the adapter's own list of channels and widths decides)
   3. owner check: a running, hopping Kismet source on the interface stops the script (exit 3) unless --lock-kismet
   4. REST: lock the source to the channel, read it back and require hopping to be off
-  5. SDK: iface.set_channel, then iface.set_monitor_flags when --flags names some
+  5. SDK: iface.set_channel, then iface.set_monitor_flags when --flags names some; when the SDK refuses here after
+     step 4 locked Kismet, the lock is handed back (with or without --hand-back) and the script exits 4
   6. with --hand-back: let Kismet hop again, only when step 4 locked it in this run (a source that was not hopping
      when the script began stays as it was)
 
@@ -105,6 +106,14 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
             say('sdk set_monitor_flags %s changed=%s' % (' '.join(a.flags), r.changed))
     except Rtl8814auError as e:
         say('sdk refused: %s: %s' % (e.code, e))
+        if locked:
+            # the lock was taken for this write: hand it back, with or without --hand-back, so the refusal does not
+            # leave Kismet's source locked
+            try:
+                rest.hop(field(src, 'uuid'))
+                say('kismet hopping again on %s (the lock this run took is handed back)' % field(src, 'name'))
+            except KismetError as k:
+                say('kismet: %s: its source stays locked at %s' % (k, a.freq))
         return 4
 
     if a.hand_back and src is not None and not locked:

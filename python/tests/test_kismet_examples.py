@@ -420,6 +420,21 @@ def test_handing_back_leaves_a_source_this_run_did_not_lock_as_it_was():
     assert 'not handed back' in text
 
 
+@pytest.mark.parametrize('hand_back', [False, True])
+def test_an_sdk_refusal_after_the_lock_hands_the_lock_back(hand_back):
+    """Step 5 refused after step 4 locked Kismet: the lock this run took is handed back, with or without --hand-back,
+    so the refusal leaves Kismet hopping as it found it."""
+    mod = load_example('kismet_owns_radio')
+    argv = ['--ifname', 'wlan0', '--freq', '2412', '--flags', 'bogus', '--lock-kismet'] + (['--hand-back'] if hand_back
+                                                                                           else [])
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, argv, fk)   # the channel is set, then the SDK refuses the flags
+        assert fk.sources[0]['kismet.datasource.hopping'] == 1
+    assert code == 4 and 'sdk refused: invalid_argument' in text, text
+    assert [r['path'].rsplit('/', 1)[1] for r in fk.writes()] == ['set_channel.cmd', 'set_hop.cmd']
+    assert text.index('sdk refused') < text.index('kismet hopping again')
+
+
 def test_kismet_stopping_while_it_is_observed_is_exit_2_not_a_traceback():
     mod = load_example('kismet_observe')
     with FakeKismet([source()]) as fk:
