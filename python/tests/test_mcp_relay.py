@@ -18,7 +18,7 @@ import time
 import fake
 import pytest
 
-from rtl8814au import cli, export, mcp, mcp_relay, ops
+from rtl8814au import cli, export, mcp, mcp_relay, ops, serve
 from rtl8814au.manifest import load
 
 M = load()
@@ -227,8 +227,7 @@ def test_a_sample_decoded_on_the_relays_host_equals_the_radio_hosts_frame_for_fr
     fk = sample_script(FakeKernel())
     with session.harvesting():
         harvested = session._sample(fk, 16, 2000, payload, fk.clock)
-    value = json.loads(json.dumps(harvested.to_json(), separators=(',', ':')))  # the wire, both ways
-    done = session.finish_sample(value)
+    done = session.finish_sample(harvest_over_the_wire(harvested.to_json()))
     assert done.to_json() == direct.to_json()
     assert json.dumps(done.to_json(), sort_keys=True) == json.dumps(direct.to_json(), sort_keys=True)
     assert len(done.frames) == len(direct.frames) == 8
@@ -237,6 +236,27 @@ def test_a_sample_decoded_on_the_relays_host_equals_the_radio_hosts_frame_for_fr
         assert a.rtap_error == b.rtap_error
         assert (a.rtap.to_dict() if a.rtap is not None else None) == (b.rtap.to_dict() if b.rtap is not None else None)
     assert direct.capture.malformed == 2 and direct.capture.cut >= 1  # the vectors reach every count
+
+
+def harvest_over_the_wire(doc):
+    """A harvest DOC as the relay's host holds it after the line: encoded by the endpoint, decoded by the relay."""
+    return mcp_relay.decode_harvest(json.loads(json.dumps(doc, separators=(',', ':'), default=serve.encode)))
+
+
+def test_the_capture_engine_hands_bytes_and_the_line_carries_them_as_base64():
+    import base64
+    from fakekernel import FakeKernel
+    from rtl8814au._capture import session
+    fk = sample_script(FakeKernel())
+    with session.harvesting():
+        harvested = session._sample(fk, 16, 2000, True, fk.clock)
+    doc = harvested.to_json()
+    assert all(isinstance(row[3], bytes) for row in doc['frames'])  # the engine knows nothing of the line
+    line = json.dumps(doc, separators=(',', ':'), default=serve.encode)
+    assert [row[3] for row in json.loads(line)['frames']] == [base64.b64encode(bytes(f.data)).decode('ascii')
+                                                              for f in harvested.frames]
+    assert '\\n' not in line
+    assert [row[3] for row in harvest_over_the_wire(doc)['frames']] == [bytes(f.data) for f in harvested.frames]
 
 
 def test_the_radio_host_decodes_no_frame_of_a_harvested_sample(monkeypatch):
@@ -512,8 +532,9 @@ def relay_files():
 
     def ask(do, params):
         sent.append(do)
-        got = here.answer(json.loads(json.dumps(dict(params, do=do), separators=(',', ':'))))
-        return json.loads(json.dumps(got, separators=(',', ':')))
+        step = json.loads(json.dumps(dict(params, do=do), separators=(',', ':'), default=serve.encode))
+        got = here.answer(mcp_relay.decode_step(step))
+        return serve.decode_answer(do, json.loads(json.dumps(got, separators=(',', ':'), default=serve.encode)))
     return here, session.RemoteFiles(ask), sent
 
 
@@ -614,12 +635,12 @@ def test_a_capture_whose_session_drops_leaves_its_file_closed_with_the_records_w
     here = session.CaptureFiles()
     path = str(tmp_path / 'c.pcap')
     assert here.answer({'do': 'exists', 'path': path})['exists'] is False
-    assert here.answer({'do': 'create', 'path': path, 'header': pcap.pcap_header().hex()}) == {}
+    assert here.answer({'do': 'create', 'path': path, 'header': pcap.pcap_header()}) == {}
     here.abandon()  # the session ended here: no close step came
     assert here.files.made[0].closed
     with open(path, 'rb') as f:
         assert f.read() == pcap.pcap_header()
-    assert here.answer({'do': 'create', 'path': path, 'header': '00'})['error']['strerror']  # never overwritten
+    assert here.answer({'do': 'create', 'path': path, 'header': b'\x00'})['error']['strerror']  # never overwritten
 
 
 def test_the_engine_of_a_relayed_capture_names_the_relays_parser_and_writer(tmp_path):
@@ -647,7 +668,7 @@ def test_the_engine_of_a_relayed_sample_names_the_relays_parser(monkeypatch):
     from rtl8814au._capture import _impl, session
     fk = sample_script(FakeKernel())
     with session.harvesting():
-        value = json.loads(json.dumps(session._sample(fk, 16, 2000, True, fk.clock).to_json()))
+        value = harvest_over_the_wire(session._sample(fk, 16, 2000, True, fk.clock).to_json())
     radio = value['engine']
     monkeypatch.setattr(_impl, 'engine_info', lambda: dict(radio, parser='c', harvest='c', writer='c'))
     done = session.finish_sample(value).to_json()
@@ -764,8 +785,8 @@ def exchange_env(monkeypatch, args, files=None, replies=WINDOW_REPLIES, **opts):
 
 
 def over_the_wire(env):
-    """A harvest's envelope as the relay reads it off the endpoint's line."""
-    return json.loads(json.dumps(env, separators=(',', ':')))
+    """A harvest's envelope as the relay reads it off the endpoint's line (the relay's _finish decodes it)."""
+    return json.loads(json.dumps(env, separators=(',', ':'), default=serve.encode))
 
 
 @pytest.mark.parametrize('args,opts', [

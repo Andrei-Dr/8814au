@@ -16,13 +16,20 @@ The wire: JSON-RPC 2.0 over stdin and stdout, one compact UTF-8 object per line,
   listdir {path}                  -> {"names": [...] or null} or {"error": {"errno", "message"}}: a directory
                                      listing through the transport (the session prime reads who controls an
                                      interface from it)
-  harvest {op, args, opts}        -> as call, but a sample (monitor.sample) is not decoded here: its result is
-                                     the frames as the ring delivered them and the ring's numbers, which the
-                                     relay decodes into the result itself (_capture.session.finish_sample)
+  harvest {op, args, opts}        -> as call, but no captured frame is decoded or written here: a sample
+                                     (monitor.sample) answers the frames as the ring delivered them and the
+                                     ring's numbers ({"$harvest": "sample"}, decoded by the relay:
+                                     _capture.session.finish_sample); an exchange (monitor.exchange) answers
+                                     its window's frames and times ({"$harvest": "exchange"}, told apart by the
+                                     relay: op_monitor.finish_exchange); a capture's file and a pcap to send
+                                     are the relay's, asked step by step with `file` requests to it inside
+                                     the call (_capture.session.RemoteFiles)
+Captured bytes cross the line as base64 (encode(), decode_answer()): [ts_ns, len, cap_len, base64] per frame.
 A failure of the wire itself (not JSON, an unknown method, params of the wrong shape) is a JSON-RPC error
 object; an op that fails answers an Envelope with ok false inside a result. A notification gets no answer.
 The endpoint blocks on its stdin between calls (no polling) and exits 0 at its end, after the call in flight.
 """
+import binascii
 import json
 import os
 import sys
@@ -34,6 +41,21 @@ PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR =
 CALL_OPTS = ('dry_run', 'strict', 'timeout_ms', 'allow')
 # The ops whose file is the relay's: their harvest asks it each step of the file (_capture.session.RemoteFiles).
 FILE_OPS = ('monitor.capture', 'monitor.inject', 'monitor.exchange')
+
+
+def encode(value):
+    """json.dumps's default for the line: captured bytes (a harvest's frames, a file step's header and block, the
+    frames of a pcap) cross as base64, without a newline. No other value that is not JSON is ever sent."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return binascii.b2a_base64(value, newline=False).decode('ascii')
+    raise TypeError('%s is not sent on the line' % type(value).__name__)
+
+
+def decode_answer(do, got):
+    """The relay's answer GOT to the file step DO as it came off the line: a pcap step's frames back to bytes."""
+    if do == 'pcap' and isinstance(got.get('frames'), list):
+        got['frames'] = [binascii.a2b_base64(f) for f in got['frames']]
+    return got
 
 
 class WireError(Exception):
@@ -71,7 +93,7 @@ class Endpoint(object):
         self.methods = {'hello': self.hello, 'call': self.call, 'listdir': self.listdir, 'harvest': self.harvest}
 
     def _write(self, msg):
-        self.out.write(json.dumps(msg, separators=(',', ':')).encode('utf-8') + b'\n')
+        self.out.write(json.dumps(msg, separators=(',', ':'), default=encode).encode('utf-8') + b'\n')
         self.out.flush()
 
     # methods
@@ -122,7 +144,9 @@ class Endpoint(object):
                     continue
                 if isinstance(msg, dict) and msg.get('id') == rid:
                     got = msg.get('result')
-                    return got if isinstance(got, dict) else {'error': {'errno': None, 'strerror': 'no answer'}}
+                    if not isinstance(got, dict):
+                        return {'error': {'errno': None, 'strerror': 'no answer'}}
+                    return decode_answer(do, got)
         return ask
 
     # JSON-RPC

@@ -381,7 +381,7 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
     if harvest:
         # the window as heard, and all the relay's host needs to tell it apart and to word the warnings
         end.update({'$harvest': 'exchange', 'frames': _capture.session.raw_rows(window.frames), 'rule': rule,
-                    'dot11': [f.hex() for f in dot11], 'listen_epoch': listen_epoch, 't0_epoch': t0_epoch,
+                    'dot11': list(dot11), 'listen_epoch': listen_epoch, 't0_epoch': t0_epoch,
                     'window_end': window_end, 'interval_ns': interval_ns, 'max_answers': max_answers})
         return Result(end, changed=res['sent'] > 0, previous=None)
     value, warnings = _exchange_end(end, window)
@@ -416,7 +416,7 @@ def _exchange_end(end, window):
 def finish_exchange(doc):
     """(the result, the warnings that follow the radio host's) of the window DOC the radio host harvested
     ({"$harvest": "exchange"}): its frames decoded on this host one by one, exactly as direct mode decodes them."""
-    window = _Window(doc['rule'], [bytes.fromhex(f) for f in doc['dot11']], doc['listen_epoch'], doc['t0_epoch'],
+    window = _Window(doc['rule'], doc['dot11'], doc['listen_epoch'], doc['t0_epoch'],
                      doc['window_end'], doc['interval_ns'], doc['res']['sent'], doc['max_answers'])
     for frame in _capture.session.frames_of(doc['frames']):
         window.feed(frame)

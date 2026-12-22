@@ -115,7 +115,7 @@ def harvesting_now():
 def raw_rows(frames):
     """FRAMES undecoded, as they cross to the relay: [ts_ns, len, cap_len, the stored bytes] each. Nothing of a
     frame but these four values is read."""
-    return [[f.ts_ns, f.len, f.cap_len, bytes(f.data).hex()] for f in frames]
+    return [[f.ts_ns, f.len, f.cap_len, bytes(f.data)] for f in frames]
 
 
 def frames_of(rows):
@@ -123,7 +123,7 @@ def frames_of(rows):
     frames = []
     for ts_ns, wire, cap, data in rows:
         f = PyFrame.__new__(PyFrame)
-        f.ts_ns, f.len, f.cap_len, f.data = ts_ns, wire, cap, bytes.fromhex(data)
+        f.ts_ns, f.len, f.cap_len, f.data = ts_ns, wire, cap, bytes(data)
         frames.append(f)
     return frames
 
@@ -228,7 +228,7 @@ class RemoteFiles(object):
         return dict(info, **dict((job, self._there[job]) for job in _FILE_JOBS if job in self._there))
 
     def create(self, path, header):
-        self._step('create', {'path': path, 'header': bytes(header).hex()})
+        self._step('create', {'path': path, 'header': bytes(header)})
         self.made.append(path)
 
     def fileno(self):
@@ -240,7 +240,7 @@ class RemoteFiles(object):
     def _write(self, fd, lease, base, block_bytes, kind, limit, room):
         with memoryview(lease) as view:
             used = _BLK_LEN.unpack_from(view, base + _BLK_LEN_AT)[0]
-            data = view[base:base + (used if 0 < used <= block_bytes else block_bytes)].hex()
+            data = bytes(view[base:base + (used if 0 < used <= block_bytes else block_bytes)])
         got = self._step('write', {'block': data, 'kind': kind, 'limit': limit, 'room': room})
         return tuple(got['wrote'])
 
@@ -253,7 +253,7 @@ class RemoteFiles(object):
             raise Rtl8814auError(refused['code'], refused['message'], errno=refused['errno'],
                                  extack=refused['extack'], hint=refused['hint'], retryable=refused['retryable'],
                                  transport=refused['transport'])
-        return [bytes.fromhex(f) for f in got['frames']]
+        return [bytes(f) for f in got['frames']]
 
     def truncate(self, size):
         self._step('truncate', {'size': size})
@@ -279,17 +279,17 @@ class CaptureFiles(object):
             if do == 'exists':
                 return {'exists': self.files.exists(req['path']), 'engine': _impl.engine_info()}
             if do == 'create':
-                self.files.create(req['path'], bytes.fromhex(req['header']))
+                self.files.create(req['path'], bytes(req['header']))
             elif do == 'write':
                 if self.writer is None:
                     self.writer = self.files.writer()
-                block = bytearray.fromhex(req['block'])
+                block = bytearray(req['block'])
                 return {'wrote': list(self.writer(self.files.fileno(), block, 0, len(block), req['kind'],
                                                   req['limit'], req['room']))}
             elif do == 'pcap':
                 from ..op_monitor import pcap_frames
                 try:
-                    return {'frames': [f.hex() for f in pcap_frames(req['path'])]}
+                    return {'frames': list(pcap_frames(req['path']))}
                 except Rtl8814auError as error:
                     return {'refused': error.to_json()}
             elif do == 'truncate':

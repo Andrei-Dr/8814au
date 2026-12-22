@@ -23,6 +23,7 @@ resent capture would meet the file the first one made. The next op opens a new s
 The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test seam
 that lets the endpoint be a local process with no network.
 """
+import binascii
 import json
 import os
 import select
@@ -33,6 +34,7 @@ import time
 
 from .errors import Rtl8814auError
 from .ops import DEFAULT_TIMEOUT_MS, error_envelope
+from .serve import encode    # the line's encoding of captured bytes (a pcap's frames, sent to the endpoint)
 from .transport import TransportError
 
 COMMAND_ENV = 'RTL8814AU_RELAY_COMMAND'
@@ -81,10 +83,30 @@ HARVESTED = ('monitor.sample', 'monitor.capture', 'monitor.inject', 'monitor.exc
 FILE_OPS = ('monitor.capture', 'monitor.inject', 'monitor.exchange')
 
 
+def decode_harvest(doc):
+    """A harvest's result DOC as it came off the line, its captured bytes (base64 there) back to bytes."""
+    kind = doc.get('$harvest')
+    if kind in ('sample', 'exchange'):
+        doc['frames'] = [[ts_ns, wire, cap, binascii.a2b_base64(data)] for ts_ns, wire, cap, data in doc['frames']]
+    if kind == 'exchange':
+        doc['dot11'] = [binascii.a2b_base64(f) for f in doc['dot11']]
+    return doc
+
+
+def decode_step(step):
+    """A file step the endpoint asked, as it came off the line: its header or block (base64 there) to bytes."""
+    for key in ('header', 'block'):
+        if key in step:
+            step[key] = binascii.a2b_base64(step[key])
+    return step
+
+
 def _finish(env):
     """ENV with a harvested result decoded here into the result the op answers in direct mode."""
     result = env.get('result') if isinstance(env, dict) else None
     kind = result.get('$harvest') if isinstance(result, dict) else None
+    if kind is not None:
+        decode_harvest(result)
     if kind == 'sample':
         from ._capture import session
         env['result'] = session.finish_sample(result).to_json()
@@ -133,7 +155,7 @@ class Session(object):
         self._id = 0
 
     def _send(self, msg, what):
-        line = json.dumps(msg, separators=(',', ':')).encode('utf-8') + b'\n'
+        line = json.dumps(msg, separators=(',', ':'), default=encode).encode('utf-8') + b'\n'
         try:
             self.p.stdin.write(line)
             self.p.stdin.flush()
@@ -273,7 +295,7 @@ class RemoteCaller(object):
         from ._capture import session
         files = session.CaptureFiles()
         try:
-            return _finish(self._request('harvest', params, wait, files.answer))
+            return _finish(self._request('harvest', params, wait, lambda step: files.answer(decode_step(step))))
         finally:
             files.abandon()     # a session that ended mid-capture leaves the file closed with what it holds
 
