@@ -727,3 +727,67 @@ def test_an_interface_that_appeared_between_the_call_and_the_join_is_in_the_set(
     env = ops.Caller(M, ops.REGISTRY, t).call('events.watch', {'adapter': fake.PHY, 'duration_ms': 100})
     (e,) = env['result']['events']
     assert (e['kind'], e['ifindex'], e['ifname'], e['old']) == ('link', 6, 'mon0', {'up': False})
+
+
+# roam: the BSS the station was linked to before it, from the snapshot's link (the GET_SCAN entry with a status,
+# as station.link reads it) and each connect and disconnect since
+BSS_A, BSS_B, BSS_C = '02:00:00:00:0a:01', '02:00:00:00:0b:01', '02:00:00:00:0c:01'
+ASSOCIATED = M.value('nl80211_bss_status', 'NL80211_BSS_STATUS_ASSOCIATED')
+
+
+def linked(bssid=None, iftype='station'):
+    """The adapter under test as a station (wlan1, ifindex 5), linked to BSSID when one is given."""
+    w = under_test(fake.world(iftype=iftype))
+    if bssid is not None:
+        fake.with_bsses(w, 'wlan1', [{'NL80211_BSS_BSSID': bssid, 'NL80211_BSS_FREQUENCY': 2437,
+                                      'NL80211_BSS_BEACON_INTERVAL': 100, 'NL80211_BSS_STATUS': ASSOCIATED,
+                                      'NL80211_BSS_INFORMATION_ELEMENTS': b'\x00\x04test'}])
+    return w
+
+
+def roam(bssid, ifindex=5):
+    return msg('NL80211_CMD_ROAM', u32('NL80211_ATTR_WIPHY', fake.WIPHY) + u32('NL80211_ATTR_IFINDEX', ifindex)
+               + mac('NL80211_ATTR_MAC', bssid))
+
+
+def connect(bssid, status=0, timed_out=False):
+    return msg('NL80211_CMD_CONNECT', u32('NL80211_ATTR_WIPHY', fake.WIPHY) + u32('NL80211_ATTR_IFINDEX', 5)
+               + mac('NL80211_ATTR_MAC', bssid) + u16('NL80211_ATTR_STATUS_CODE', status)
+               + (flag('NL80211_ATTR_TIMED_OUT') if timed_out else b''))
+
+
+def roams(env):
+    assert env['ok'] is True, env
+    return [(e['data']['bssid'], e['old'], e['absent']) for e in env['result']['events'] if e['kind'] == 'roam']
+
+
+def test_a_roam_carries_the_bss_the_station_was_linked_to_and_the_next_roam_chains():
+    env, _ = watch([(0, roam(BSS_B)), (5, roam(BSS_C))], {'kinds': ['roam']}, w=linked(BSS_A), under=False)
+    assert roams(env) == [(BSS_B, {'bssid': BSS_A}, ['req_ie', 'resp_ie']),
+                          (BSS_C, {'bssid': BSS_B}, ['req_ie', 'resp_ie'])]
+
+
+def test_a_connect_moves_the_link_a_roam_reads_also_when_only_roam_is_asked_for():
+    env, _ = watch([(0, connect(BSS_A)), (5, roam(BSS_B))], {'kinds': ['roam']}, w=linked(), under=False)
+    assert roams(env) == [(BSS_B, {'bssid': BSS_A}, ['req_ie', 'resp_ie'])]
+
+
+def test_a_failed_or_timed_out_connect_is_no_link_a_roam_comes_from():
+    for failed in (connect(BSS_C, status=17), connect(BSS_C, status=1, timed_out=True)):
+        env, _ = watch([(0, failed), (5, roam(BSS_B))], {'kinds': ['roam']}, w=linked(BSS_A), under=False)
+        assert roams(env) == [(BSS_B, {'bssid': None}, ['old.bssid', 'req_ie', 'resp_ie'])]
+
+
+def test_a_disconnect_ends_the_link_a_roam_comes_from():
+    env, _ = watch([(0, disconnect(wiphy=fake.WIPHY, ifindex=5)), (5, roam(BSS_B))], {'kinds': ['roam']},
+                   w=linked(BSS_A), under=False)
+    assert roams(env) == [(BSS_B, {'bssid': None}, ['old.bssid', 'req_ie', 'resp_ie'])]
+
+
+def test_the_link_is_read_at_open_only_for_a_roam_watch_and_only_of_station_interfaces():
+    _, t = watch([], {'kinds': ['roam']}, w=linked(BSS_A), under=False)
+    assert t.calls.count(('nl80211', 'NL80211_CMD_GET_SCAN')) == 1
+    _, t = watch([], {'kinds': ['disconnect', 'connect']}, w=linked(BSS_A), under=False)
+    assert ('nl80211', 'NL80211_CMD_GET_SCAN') not in t.calls
+    _, t = watch([], {'kinds': ['roam']})   # the monitor interface has no link to read
+    assert ('nl80211', 'NL80211_CMD_GET_SCAN') not in t.calls

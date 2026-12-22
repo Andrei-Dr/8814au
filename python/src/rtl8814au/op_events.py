@@ -17,6 +17,7 @@ from . import _nl80211, _rtnl
 from .discovery import Live
 from .errors import Rtl8814auError
 from .op_iface import _width
+from .op_link import linked_bss
 from .ops import op
 
 # the commands of the catalog's EventKind names: an nl80211 mapping, not an adapter fact
@@ -120,6 +121,11 @@ CHAN = ('freq', 'width', 'center_freq1', 'center_freq2')
 # the kinds that change what the watch remembers (the snapshot): read also when not asked for, so the old value of
 # a later event that was asked for is the one before it
 STATE_KINDS = ('iface_new', 'iface_del', 'iface_type', 'ch_switch', 'reg_change')
+# the kinds that move the BSS a station interface is linked to: remembered only by a watch of roam, whose old is
+# that BSS
+LINK_KINDS = ('connect', 'disconnect', 'roam')
+# the interface types that link to a BSS (cfg80211 keeps their link as the GET_SCAN entry with a status)
+STATION_TYPES = ('station', 'p2p_client')
 
 
 class _Watch(object):
@@ -130,8 +136,10 @@ class _Watch(object):
     The snapshot is read once, after the groups are joined (so no change between the two is lost; a message that
     arrived meanwhile is applied after it), and only as far as the asked kinds need: per interface of the adapter
     its type and channel (one GET_INTERFACE dump, which is also the interface set) and, for link, whether it is
-    up; for reg_change the alpha2 of the kernel's domain and of the adapter's own (one GET_REG dump). Each event
-    that changes one of them moves it, so the next event's old is this one's new."""
+    up; for reg_change the alpha2 of the kernel's domain and of the adapter's own (one GET_REG dump); for roam the
+    BSS each station interface is linked to (one GET_SCAN dump per station interface), which a successful connect,
+    a failed one, a disconnect and a roam move. Each event that changes one of them moves it, so the next event's
+    old is this one's new."""
 
     def __init__(self, ctx, idx, want):
         self.ctx, self.idx, self.want = ctx, idx, want
@@ -150,6 +158,9 @@ class _Watch(object):
                 link = ctx.transport.link(i['ifname'])
                 if link is not None:
                     state['up'] = link['up']
+            if 'roam' in want and i['iftype'] in STATION_TYPES:
+                b = linked_bss(ctx, i['ifindex'])
+                state['bssid'] = b['bssid'] if b is not None else None
             self.names[i['ifindex']] = i['ifname']
             self.ifaces[i['ifindex']] = state
         if 'reg_change' in want:
@@ -177,6 +188,12 @@ class _Watch(object):
         if kind == 'iface_type':
             old = {'iftype': state.get('iftype')}
             self.ifaces.setdefault(ifindex, state)['iftype'] = data['iftype']
+            return old
+        if kind in LINK_KINDS:
+            # a connect links the station only when it succeeded; a roam moves the link and says where from
+            old = {'bssid': state.get('bssid')} if kind == 'roam' else None
+            ok = kind == 'roam' or (kind == 'connect' and data['status_code'] == 0 and not data['timed_out'])
+            self.ifaces.setdefault(ifindex, state)['bssid'] = data['bssid'] if ok else None
             return old
         if kind == 'reg_change':
             scope = 'own' if wiphy == self.idx else 'global'
@@ -212,7 +229,7 @@ class _Watch(object):
             # the new interface is the adapter's from here on, whether or not its own event was asked for
             self.names[ifindex] = a.get('NL80211_ATTR_IFNAME')
         event = None
-        if kind in self.want or kind in STATE_KINDS:
+        if kind in self.want or kind in STATE_KINDS or (kind in LINK_KINDS and 'roam' in self.want):
             data = _data(self.ctx, kind, a)
             old = self._old(kind, wiphy, ifindex, data, a)
             if kind in self.want:

@@ -19,6 +19,13 @@ Parent skill: rtl8814au
         "null"
       ]
     },
+    "bssid": {
+      "description": "the BSS the station was linked to before the roam: the one it was linked to when the watch opened, or the one a successful connect or the roam before named since; null when it was linked to none (a disconnect or a failed connect since) (roam)",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "center_freq1": {
       "description": "MHz, the first center frequency before the switch (ch_switch, ch_switch_started)",
       "type": [

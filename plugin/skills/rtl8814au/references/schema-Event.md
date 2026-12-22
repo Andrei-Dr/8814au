@@ -58,7 +58,7 @@ Parent skill: rtl8814au
           "type": "null"
         }
       ],
-      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change); null for every other kind."
+      "description": "What the event changed, as it was before: the channel (ch_switch, ch_switch_started), the interface type (iface_type), the link state (link), the alpha2 (reg_change), the BSS the station was linked to (roam); null for every other kind."
     },
     "t_ms": {
       "description": "Milliseconds from the opening of the subscription to reading this message.",
