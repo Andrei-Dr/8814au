@@ -61,8 +61,8 @@
       "version": "ac16d1562a72dd56"
     },
     "references/mcp.md": {
-      "updated_at": "2026-12-13T14:38:25Z",
-      "version": "fc9662c4951f20d5"
+      "updated_at": "2026-12-22T15:16:31Z",
+      "version": "ecb0690f01ece459"
     },
     "references/monitor-flags.md": {
       "updated_at": "2026-12-13T20:12:05Z",
@@ -241,7 +241,7 @@
       "version": "d18d2b907233e28d"
     },
     "references/ownership.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
+      "updated_at": "2026-12-22T15:17:00Z",
       "version": "e5b8f4e875ca09a2"
     },
     "references/privileges.md": {
@@ -646,5 +646,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "6a6f7c4797c61a5c"
+  "version": "b811f068ec20760c"
 }
