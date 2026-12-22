@@ -1,0 +1,34 @@
+# A table with one row per station id (NUM_STA or MACID_NUM_SW_LIMIT rows) and
+# the station entries that index it. rtw_alloc_macid() gives an entry without
+# an id of its own -- the AP's own entry, one the allocator had no id left for
+# -- macid_ctl->num, and on this chip that number is the row behind the last
+# one. Every statement that takes a row by an entry's id stands behind a test
+# of the id; the test writers of core/rtw_debug.c have theirs in
+# debug-writes.rules.
+#
+# The checks name each file that indexes such a table today: a new file that
+# does is not seen by them.
+
+rule the chip's sequence numbers are kept and put back only in the row of a station id inside the table, and the table is cleared whole first
+in hal/rtl8814a/rtl8814a_hal_init.c rtw_store_all_sta_hwseq
+call _rtw_memset\(hw_seq, 0, sizeof\(hw_seq\)\); before hw_seq\[(index|psta)
+guard if \(psta->cmn\.mac_id < NUM_STA\) => psta->hwseq = hw_seq\[psta->cmn\.mac_id\];
+in hal/rtl8814a/rtl8814a_hal_init.c rtw_restore_all_sta_hwseq
+call _rtw_memset\(hw_seq, 0, sizeof\(hw_seq\)\); before hw_seq\[(index|psta)
+guard if \(psta->cmn\.mac_id < NUM_STA\) => hw_seq\[psta->cmn\.mac_id\] = psta->hwseq;
+in hal/rtl8814a/rtl8814a_hal_init.c
+count 2 hw_seq\[psta->cmn\.mac_id\]
+only hw_seq\[[^i] => hw_seq\[(psta->cmn\.mac_id|NUM_STA)\]
+never _rtw_memset\(hw_seq, 0, NUM_STA\)
+
+rule the initial rate of a station is stored and read only in the row of a station id inside the table
+in hal/hal_intf.c rtw_sta_ra_registed
+guard if \(psta->cmn\.mac_id < MACID_NUM_SW_LIMIT\) => hal_data->INIDATA_RATE\[psta->cmn\.mac_id\] = psta->init_rate;
+in hal/hal_intf.c
+count 1 INIDATA_RATE\[
+in hal/rtl8814a/usb/rtl8814au_xmit.c
+need ^u8 ini_rate = pattrib->mac_id < MACID_NUM_SW_LIMIT \? pHalData->INIDATA_RATE\[pattrib->mac_id\] : 0;$
+count 1 INIDATA_RATE\[
+in hal/hal_com.c
+need ^switch \(rtw_tx_rate_source\(padapter->fix_rate != 0xff, hal_data->fw_ractrl != _FALSE, psta->cmn\.mac_id < MACID_NUM_SW_LIMIT, ra_info->curr_tx_rate_valid\)\) \{$
+count 1 INIDATA_RATE\[

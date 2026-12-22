@@ -3493,6 +3493,15 @@ static void hw_var_set_opmode_mon_vif(PADAPTER Adapter, u8 variable, u8 *val)
 	rtw_hal_mon_sniff_update(Adapter);
 }
 
+/*
+ * The chip's sequence number of every station id, kept in the station's entry
+ * across a power cycle of the chip (the store) and written back (the restore).
+ * Both go through a table on the stack with one row per station id, because
+ * the registers are read and written outside sta_hash_lock. An entry without
+ * an id of its own (the AP's own entry, one the allocator had no id left for)
+ * carries macid_ctl->num, which is the row behind the last one when the chip
+ * has NUM_STA ids or more: it has no row, and nothing of the chip to keep.
+ */
 static void rtw_store_all_sta_hwseq(_adapter *padapter)
 {
 	_irqL	 irqL;
@@ -3505,7 +3514,7 @@ static void rtw_store_all_sta_hwseq(_adapter *padapter)
 	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
 	struct macid_ctl_t *macid_ctl = dvobj_to_macidctl(dvobj);
 
-	_rtw_memset(hw_seq, 0, NUM_STA);
+	_rtw_memset(hw_seq, 0, sizeof(hw_seq));
 
 	/* save each HW sequence of mac id from report fifo */
 	for (index = 0; index < macid_ctl->num && index < NUM_STA; index++) {
@@ -3534,7 +3543,8 @@ static void rtw_store_all_sta_hwseq(_adapter *padapter)
 			psta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
 			plist = get_next(plist);
 
-			psta->hwseq = hw_seq[psta->cmn.mac_id];
+			if (psta->cmn.mac_id < NUM_STA)
+				psta->hwseq = hw_seq[psta->cmn.mac_id];
 			/* RTW_INFO(" psta->mac_id=%d, psta->hwseq=%d\n" , psta->cmn.mac_id, psta->hwseq); */
 		}
 
@@ -3556,7 +3566,7 @@ static void rtw_restore_all_sta_hwseq(_adapter *padapter)
 	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
 	struct macid_ctl_t *macid_ctl = dvobj_to_macidctl(dvobj);
 
-	_rtw_memset(hw_seq, 0, NUM_STA);
+	_rtw_memset(hw_seq, 0, sizeof(hw_seq));
 
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 	for (index = 0; index < NUM_STA; index++) {
@@ -3569,7 +3579,8 @@ static void rtw_restore_all_sta_hwseq(_adapter *padapter)
 			psta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
 			plist = get_next(plist);
 
-			hw_seq[psta->cmn.mac_id] = psta->hwseq;
+			if (psta->cmn.mac_id < NUM_STA)
+				hw_seq[psta->cmn.mac_id] = psta->hwseq;
 			/* RTW_INFO(" psta->mac_id=%d, psta->hwseq=%d\n", psta->mac_id, psta->hwseq); */
 		}
 

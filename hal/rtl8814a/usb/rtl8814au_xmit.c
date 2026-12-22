@@ -232,13 +232,20 @@ static s32 update_txdesc(struct xmit_frame *pxmitframe, u8 *pmem, s32 sz , u8 ba
 				SET_TX_DESC_DATA_RATE_FB_LIMIT_8814A(ptxdesc, 0);
 
 			if (pHalData->fw_ractrl == _FALSE) {
+				/*
+				 * an id without a row in the table (macid_ctl->num,
+				 * of an entry that has no id of its own) sends as a
+				 * row that no station registered does
+				 */
+				u8 ini_rate = pattrib->mac_id < MACID_NUM_SW_LIMIT ? pHalData->INIDATA_RATE[pattrib->mac_id] : 0;
+
 				SET_TX_DESC_USE_RATE_8814A(ptxdesc, 1);
 				DriverFixedRate = 0x01;
 
-				if (pHalData->INIDATA_RATE[pattrib->mac_id] & BIT(7))
+				if (ini_rate & BIT(7))
 					SET_TX_DESC_DATA_SHORT_8814A(ptxdesc,	1);
 
-				SET_TX_DESC_TX_RATE_8814A(ptxdesc, (pHalData->INIDATA_RATE[pattrib->mac_id] & 0x7F));
+				SET_TX_DESC_TX_RATE_8814A(ptxdesc, (ini_rate & 0x7F));
 			}
 			if (bmcst) {
 				DriverFixedRate = 0x01;

@@ -1099,3 +1099,19 @@ perl s/\tif \(rsn_ok\) \{\n/\tp = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _RSN_IE_2_
 mutant regression 458 (ap-beacon-data.rules): the AP's own station entry is allocated behind the copy again, and no memory for it fails a start whose data is already staged
 file core/rtw_ap.c
 perl s/(\trtw_warn_on\(pmlmepriv->ori_ch == 0\);\n\n)(\trtw_startbss_cmd\(padapter, RTW_CMDF_WAIT_ACK\);\n)/$1\tif (!rtw_alloc_stainfo(&padapter->stapriv, pbss_network->MacAddress))\n\t\treturn _FAIL;\n\n$2/
+
+mutant regression 459 (station-id.rules): the restore of the chip's sequence numbers writes the row behind the table's last one -- an entry without an id of its own carries that id, and its number lands on the stack behind the table
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/if \(psta->cmn\.mac_id < NUM_STA\)\n(\t+hw_seq\[psta->cmn\.mac_id\] = psta->hwseq;\n)/if (psta->cmn.mac_id <= NUM_STA)\n$1/
+
+mutant regression 460 (station-id.rules): the restore clears half of its table again, and the rows no station of the interface filled go to the chip as the stack had them
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/_rtw_memset\(hw_seq, 0, sizeof\(hw_seq\)\);(\n\n\t_enter_critical_bh)/_rtw_memset(hw_seq, 0, NUM_STA);$1/
+
+mutant regression 461 (station-id.rules): the initial rate of a station is stored at the row of its id whatever the id, beside the bounded store
+file hal/hal_intf.c
+perl s/(\tif \(psta->cmn\.mac_id < MACID_NUM_SW_LIMIT\)\n\t\thal_data->INIDATA_RATE\[psta->cmn\.mac_id\] = psta->init_rate;\n)/$1\thal_data->INIDATA_RATE[psta->cmn.mac_id] = psta->init_rate;\n/
+
+mutant regression 462 (station-id.rules): the TX descriptor takes the initial rate from the row of the frame's station id whatever the id
+file hal/rtl8814a/usb/rtl8814au_xmit.c
+perl s/pattrib->mac_id < MACID_NUM_SW_LIMIT \? pHalData->INIDATA_RATE\[pattrib->mac_id\] : 0;/pHalData->INIDATA_RATE[pattrib->mac_id];/

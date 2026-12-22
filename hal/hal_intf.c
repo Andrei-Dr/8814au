@@ -951,8 +951,13 @@ void rtw_sta_ra_registed(_adapter *padapter, struct sta_info *psta)
 #endif
 
 	psta->cmn.ra_info.ra_bw_mode = rtw_get_tx_bw_mode(padapter, psta);
-	/*set correct initial date rate for each mac_id */
-	hal_data->INIDATA_RATE[psta->cmn.mac_id] = psta->init_rate;
+	/*
+	 * set correct initial date rate for each mac_id. An entry without an
+	 * id of its own carries macid_ctl->num (rtw_alloc_macid()), the row
+	 * behind the table's last one: it has no row.
+	 */
+	if (psta->cmn.mac_id < MACID_NUM_SW_LIMIT)
+		hal_data->INIDATA_RATE[psta->cmn.mac_id] = psta->init_rate;
 
 	rtw_phydm_ra_registed(padapter, psta);
 }
