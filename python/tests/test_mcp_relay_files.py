@@ -4,6 +4,7 @@
 answers the hello as the real one does) is refused every step outside the call's own path or pcap, the step is
 never executed, and the call answers an error envelope."""
 import base64
+import errno
 import json
 import os
 import struct
@@ -78,6 +79,31 @@ def capture_args(path):
     return {'ifname': 'wlan0', 'path': path, 'max_frames': 1}
 
 
+def honest_header(fmt='pcapng'):
+    """The header the radio host's capture makes for capture_args() (pcapng, the module naming nothing)."""
+    from rtl8814au import pcap
+    return pcap.pcap_header() if fmt == 'pcap' else pcap.pcapng_header(pcap.SNAP_ALL, 'wlan0')
+
+
+def honest_write(tmp_path):
+    """The first `write` step (wire form) an honest radio host asks for a capture of real ring traffic: a block
+    holding about 40 frames, more than 4096 bytes of pcapng records."""
+    from test_mcp_relay import many_script     # it puts the capture fakes on the path
+    from fakekernel import FakeKernel
+    from rtl8814au import serve
+    from rtl8814au._capture import session
+    steps = []
+    answers = {'exists': {'exists': False, 'engine': {}}, 'write': {'wrote': [0, 0, 0, 0, 0, 0]}}
+
+    def ask(do, params):
+        steps.append(json.loads(json.dumps(dict(params, do=do), default=serve.encode)))
+        return answers.get(do, {})
+    fk = many_script(FakeKernel())
+    with session.harvesting(files=session.RemoteFiles(ask)):
+        session._capture(fk, str(tmp_path / 'never.pcapng'), 'pcapng', None, 2000, None, None, None, fk.clock)
+    return [s for s in steps if s['do'] == 'write'][0]
+
+
 def test_a_radio_host_that_asks_to_remove_another_file_is_refused_and_the_file_stays(tmp_path, monkeypatch):
     victim = tmp_path / 'victim.txt'
     victim.write_bytes(b'keep me\n')
@@ -118,12 +144,12 @@ def test_a_radio_host_that_asks_for_another_pcap_gets_none_of_its_frames(tmp_pat
 def test_a_second_create_and_a_remove_of_the_begun_file_are_refused(tmp_path, monkeypatch):
     mine = tmp_path / 'mine.pcapng'
     env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(mine)),
-                            [{'do': 'create', 'path': str(mine), 'header': b64(b'HEAD')},
+                            [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())},
                              {'do': 'create', 'path': str(tmp_path / 'second.pcapng'), 'header': b64(b'X')},
                              {'do': 'remove', 'path': str(mine)}])
     assert got[0] == {}
     assert 'error' in got[1] and 'error' in got[2]
-    assert listing(tmp_path) == [('mine.pcapng', b'HEAD')]
+    assert listing(tmp_path) == [('mine.pcapng', honest_header())]
     assert env['ok'] is False and env['error']['code'] == 'permission'
 
 
@@ -161,8 +187,8 @@ def test_the_clients_own_relative_pcap_is_read_as_direct_mode_reads_it(tmp_path,
 def test_a_close_that_fails_lets_the_capture_unwind_as_it_does_in_direct_mode(tmp_path):
     from rtl8814au._capture import session
     path = str(tmp_path / 'mine.pcap')
-    here = session.CaptureFiles(path=path)
-    assert here.answer({'do': 'create', 'path': path, 'header': b'HEAD'}) == {}
+    here = session.CaptureFiles(path=path, format='pcap', ifname='wlan0')
+    assert here.answer({'do': 'create', 'path': path, 'header': honest_header('pcap')}) == {}
     real, calls = here.files.close, []
 
     def close_once_failing():
@@ -173,7 +199,7 @@ def test_a_close_that_fails_lets_the_capture_unwind_as_it_does_in_direct_mode(tm
     here.files.close = close_once_failing
     assert here.answer({'do': 'close'}) == {'error': {'errno': 28, 'strerror': 'No space left on device'}}
     # the radio host's capture unwinds as direct mode does: it cuts the file back and closes it again
-    assert 'error' not in here.answer({'do': 'truncate', 'size': 4})
+    assert 'error' not in here.answer({'do': 'truncate', 'size': len(honest_header('pcap'))})
     assert here.answer({'do': 'close'}) == {}
     assert here.refused is None
 
@@ -194,7 +220,7 @@ def test_a_header_write_that_fails_leaves_no_file_on_the_relays_host_as_in_direc
     mine = str(tmp_path / 'direct.pcapng')
     direct = c.call('monitor.capture', capture_args(mine))
     path = str(tmp_path / 'relayed.pcapng')
-    here = session.CaptureFiles(path=path)
+    here = session.CaptureFiles(path=path, ifname='wlan0', max_frames=1)
 
     def ask(do, params):
         step = json.loads(json.dumps(dict(params, do=do), default=serve.encode))
@@ -219,14 +245,14 @@ def test_a_refused_step_wins_over_a_jsonrpc_error_the_radio_host_answers(tmp_pat
 
 
 def test_a_step_that_raises_no_oserror_is_answered_and_the_session_stays_in_step(tmp_path, monkeypatch):
-    # a block that is not base64 fails before the file is touched (binascii.Error), a write whose kind is not a
-    # record kind fails in the writer (TypeError): both are answered, and the next op runs on the same session
+    # a block that is not base64 fails before the file is touched (binascii.Error), a write whose frame limit is
+    # not a number fails in the writer (TypeError): both are answered, and the next op runs on the same session
     mine = tmp_path / 'mine.pcapng'
     rec = tmp_path / 'answers.json'
     monkeypatch.setenv('RELAY_TEST_STEPS', json.dumps(
-        [{'do': 'create', 'path': str(mine), 'header': b64(b'HEAD')},
+        [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())},
          {'do': 'write', 'block': 'not base64 at all!', 'kind': 1, 'limit': None, 'room': None},
-         {'do': 'write', 'block': b64(b'\0' * 64), 'kind': 'no kind', 'limit': None, 'room': None},
+         {'do': 'write', 'block': b64(b'\0' * 64), 'kind': 1, 'limit': 'no limit', 'room': None},
          {'do': 'close'}]))
     monkeypatch.setenv('RELAY_TEST_RECORD', str(rec))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
@@ -345,3 +371,46 @@ def test_a_radio_host_that_stops_reading_cannot_hold_the_relay_past_the_calls_de
     assert not blocked, 'the relay was still writing to a radio host that reads nothing after %.1f s' % took
     assert got['env']['ok'] is False and got['env']['error']['code'] == 'unavailable'
     assert caller.session is None
+
+
+def bounded_args(path):
+    return {'ifname': 'wlan0', 'path': path, 'max_bytes': 4096}
+
+
+def test_a_header_the_radio_hosts_capture_does_not_make_is_refused_and_no_file_is_made(tmp_path, monkeypatch):
+    mine = tmp_path / 'mine.pcapng'
+    for header in (honest_header() + bytes(64 << 10), honest_header('pcap')):    # too long; the other format
+        env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', bounded_args(str(mine)),
+                                [{'do': 'create', 'path': str(mine), 'header': b64(header)}])
+        assert got[0]['error']['errno'] == errno.EPERM and listing(tmp_path) == []
+        assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def test_a_write_is_held_to_the_clients_max_bytes_whatever_room_the_radio_host_names(tmp_path, monkeypatch):
+    mine = tmp_path / 'mine.pcapng'
+    write = dict(honest_write(tmp_path), limit=1 << 62, room=1 << 62)
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', bounded_args(str(mine)),
+                            [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())}, write, write,
+                             {'do': 'close'}])
+    assert 'error' not in got[1] and got[2]['wrote'][0] == 0
+    assert len(honest_header()) < mine.stat().st_size <= 4096
+
+
+def test_a_truncate_to_a_size_the_relay_never_wrote_is_refused(tmp_path, monkeypatch):
+    mine = tmp_path / 'mine.pcapng'
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', bounded_args(str(mine)),
+                            [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())},
+                             {'do': 'truncate', 'size': 1 << 40}])
+    assert got[1]['error']['errno'] == errno.EPERM
+    assert mine.stat().st_size == len(honest_header())
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def test_records_of_the_other_format_are_refused(tmp_path, monkeypatch):
+    mine = tmp_path / 'mine.pcapng'
+    write = dict(honest_write(tmp_path), kind=0)        # pcap records into the client's pcapng file
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', bounded_args(str(mine)),
+                            [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())}, write])
+    assert got[1]['error']['errno'] == errno.EPERM
+    assert mine.stat().st_size == len(honest_header())
+    assert env['ok'] is False and env['error']['code'] == 'permission'

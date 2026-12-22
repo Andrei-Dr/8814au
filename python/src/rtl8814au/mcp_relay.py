@@ -356,11 +356,14 @@ class RemoteCaller(object):
         from ._capture import session
         # the file steps are bound to the client's own arguments, taken from this host's params, never a step's
         args = params['args'] if isinstance(params['args'], dict) else {}
+        default = dict((p['name'], p['schema'].get('default')) for p in self.m.methods[op]['params'])
         if op == 'monitor.capture':
-            files = session.CaptureFiles(path=args.get('path'))
+            # the file's format, header and bounds are the client's (the catalog's default when it gave none)
+            files = session.CaptureFiles(path=args.get('path'), **dict(
+                (name, args.get(name, default[name]))
+                for name in ('format', 'snaplen', 'ifname', 'max_frames', 'max_bytes')))
         elif op == 'monitor.exchange':
             # the window keeps the client's max_answers (the catalog's default when it gave none), never a step's
-            default = dict((p['name'], p['schema'].get('default')) for p in self.m.methods[op]['params'])
             files = session.CaptureFiles(pcap=args.get('pcap'),
                                          exchange=args.get('max_answers', default['max_answers']))
         else:

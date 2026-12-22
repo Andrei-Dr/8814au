@@ -606,10 +606,12 @@ def many_script(fk, blocks=3, per_block=40):
     return fk
 
 
-def relay_files(path=None, pcap=None, exchange=None):
-    """The relay's side of a capture's file and the radio host's asker of it, over the wire's JSON both ways."""
+def relay_files(path=None, pcap=None, exchange=None, **bounds):
+    """The relay's side of a capture's file and the radio host's asker of it, over the wire's JSON both ways;
+    BOUNDS the client's capture arguments the relay holds the file to (format, snaplen, ifname, max_frames,
+    max_bytes)."""
     from rtl8814au._capture import session
-    here = session.CaptureFiles(path=path, pcap=pcap, exchange=exchange)
+    here = session.CaptureFiles(path=path, pcap=pcap, exchange=exchange, **dict({'ifname': 'wlan0'}, **bounds))
     sent = []
 
     def ask(do, params):
@@ -631,7 +633,8 @@ def test_a_capture_written_on_the_relays_host_is_byte_for_byte_the_direct_file(t
     fk = many_script(FakeKernel())
     direct = session._capture(fk, a, fmt, None, 2000, frames_max, bytes_max, info, fk.clock)
     fk = many_script(FakeKernel())
-    here, there, sent = relay_files(b)
+    # the relay holds the file to the client's own format and bounds: an honest capture passes them unchanged
+    here, there, sent = relay_files(b, format=fmt, max_frames=frames_max, max_bytes=bytes_max)
     with session.harvesting(files=there):
         relayed = session._capture(fk, b, fmt, None, 2000, frames_max, bytes_max, info, fk.clock)
     assert dict(relayed.to_json(), path=a) == direct.to_json()
@@ -715,7 +718,7 @@ def test_a_capture_whose_session_drops_leaves_its_file_closed_with_the_records_w
     from rtl8814au import pcap
     from rtl8814au._capture import session
     path = str(tmp_path / 'c.pcap')
-    here = session.CaptureFiles(path=path)
+    here = session.CaptureFiles(path=path, format='pcap', ifname='wlan0', max_frames=1)
     assert here.answer({'do': 'exists', 'path': path})['exists'] is False
     assert here.answer({'do': 'create', 'path': path, 'header': pcap.pcap_header()}) == {}
     here.abandon()  # the session ended here: no close step came
@@ -729,7 +732,7 @@ def test_the_engine_of_a_relayed_capture_names_the_relays_parser_and_writer(tmp_
     # the parts run on two hosts: the report names the one that ran each (harvest there, parser and writer here)
     from fakekernel import FakeKernel
     from rtl8814au._capture import _impl, session
-    here, there, sent = relay_files(str(tmp_path / 'c.cap'))
+    here, there, sent = relay_files(str(tmp_path / 'c.cap'), format='pcap')
     answer = here.answer
 
     def other_kind(req):

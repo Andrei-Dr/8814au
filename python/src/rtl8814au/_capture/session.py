@@ -273,6 +273,27 @@ class RemoteFiles(object):
         self._step('remove', {'path': path})
 
 
+def _description(header):
+    """The description text of the interface block of the pcapng HEADER (a section block, then an interface
+    block), '' when it has none. A header of another shape raises (struct.error, UnicodeDecodeError)."""
+    section = _U32.unpack_from(header, 4)[0]
+    total = _U32.unpack_from(header, section + 4)[0]
+    at, end = section + 16, section + total - 4    # the options: past the block head, link type and snap length
+    while at + 4 <= end:
+        code, size = _OPTION.unpack_from(header, at)
+        if code == 0:
+            break
+        if code == _IF_DESCRIPTION:
+            return header[at + 4:at + 4 + size].decode('utf-8')
+        at += 4 + size + (-size % 4)
+    return ''
+
+
+_U32 = struct.Struct('=I')
+_OPTION = struct.Struct('=HH')          # a pcapng option: code, length
+_IF_DESCRIPTION = 3
+
+
 def _own(named, own, absolute=True):
     """Whether the path a step NAMED is exactly the call's OWN one (and that one absolute, when ABSOLUTE)."""
     return isinstance(own, str) and (os.path.isabs(own) or not absolute) and '\0' not in own and named == own
@@ -292,12 +313,25 @@ class CaptureFiles(object):
 
     EXCHANGE is the client's max_answers when the op is monitor.exchange: its window opens once (a `window` step
     whose max_answers is that one) and its frames cross in `heard` steps after it, told apart here as they come
-    (self.window, an op_monitor._Window keeping at most EXCHANGE answers)."""
+    (self.window, an op_monitor._Window keeping at most EXCHANGE answers).
 
-    def __init__(self, path=None, pcap=None, exchange=None):
+    The file's content is held to the client's own monitor.capture arguments too (FORMAT, SNAPLEN, IFNAME,
+    MAX_FRAMES, MAX_BYTES; the catalog's defaults when the client gave none), never to the radio host's word: the
+    header must be the one this host's own pcap_header()/pcapng_header() makes for them (in a pcapng header only
+    the module's rtw_api and srcversion are the radio host's to name), a write's record kind must be the format's,
+    its frame limit and byte room are cut to what MAX_FRAMES and MAX_BYTES leave of what this host wrote, and a
+    truncate may only cut the file back to a size this host counted for the call (self.size and self.frames
+    follow it). With neither MAX_FRAMES nor MAX_BYTES no byte bound exists in direct mode either: the file is
+    then bounded by the call's own deadline at the link's rate. Arguments the capture itself would refuse allow
+    no create."""
+
+    def __init__(self, path=None, pcap=None, exchange=None, format='pcapng', snaplen=None, ifname=None,
+                 max_frames=None, max_bytes=None):
         self.files = LocalFiles()
         self.writer = None
         self.path, self.pcap, self.exchange = path, pcap, exchange
+        self.format, self.snaplen, self.ifname = format, snaplen, ifname
+        self.max_frames, self.max_bytes = max_frames, max_bytes
         self.window = None
         self.refused = None         # why the first refused step was refused
         self.created = False        # this call's one create was asked
@@ -305,6 +339,43 @@ class CaptureFiles(object):
         self.closed = False
         self.read = False           # this call's one pcap read was asked
         self.opened = False         # this call's one window was asked
+        self.size = self.frames = 0     # what this host wrote of the file: its bytes and its frames
+        self.marks = []             # (size, frames) after the header and after each counted write
+
+    def _bounds(self):
+        """(record kind, stored snap length) of the client's arguments, or None when the capture itself refuses
+        them (it then makes no file)."""
+        def whole(value, least):
+            return value is None or (type(value) is int and value >= least)
+        if self.format not in pcap.FORMATS or not whole(self.snaplen, 1) or not whole(self.max_frames, 1):
+            return None
+        if not whole(self.max_bytes, _MIN_FILE_BYTES) or not isinstance(self.ifname, str):
+            return None
+        return (_py.PCAP if self.format == 'pcap' else _py.PCAPNG,
+                pcap.SNAP_ALL if self.snaplen is None else self.snaplen)
+
+    def _header_why(self, header):
+        """Why HEADER is not the one the radio host's capture makes for the client's arguments, or None."""
+        bounds = self._bounds()
+        if bounds is None:
+            return 'the client\'s arguments allow no capture file'
+        if not isinstance(header, bytes):
+            return 'the header is not bytes'
+        if self.max_bytes is not None and len(header) > self.max_bytes:
+            return 'the header of %d bytes is longer than the client\'s max_bytes %d' % (len(header), self.max_bytes)
+        try:
+            if bounds[0] == _py.PCAP:
+                honest = pcap.pcap_header(bounds[1])
+            else:
+                info = pcap.parse_description(_description(header))
+                if not set(info) <= {'rtw_api', 'srcversion'}:
+                    raise ValueError('a description of other keys')
+                honest = pcap.pcapng_header(bounds[1], self.ifname, info)
+        except (ValueError, TypeError, struct.error, UnicodeDecodeError):
+            honest = None
+        if header != honest:
+            return 'the header is not the %s header of the client\'s arguments' % self.format
+        return None
 
     def _refuse(self, req):
         """Why the step REQ is outside this call's own file, or None when it is the call's to take."""
@@ -335,12 +406,31 @@ class CaptureFiles(object):
         return ('the radio host asked the file step %r of %r, which is not this call\'s own %s: refused, nothing '
                 'was done' % (do, named, 'pcap' if do == 'pcap' else 'path'))
 
+    def _deny(self, why):
+        self.refused = why
+        return {'error': {'errno': errno.EPERM, 'strerror': why}}
+
     def answer(self, req):
         why = self._refuse(req)
         if why is not None:
-            self.refused = why
-            return {'error': {'errno': errno.EPERM, 'strerror': why}}
+            return self._deny(why)
         do = req.get('do')
+        if do == 'create':
+            why = self._header_why(req.get('header'))
+            if why is not None:
+                return self._deny('the radio host asked to create the call\'s file with a header it does not '
+                                  'make: %s: refused, nothing was done' % why)
+        elif do == 'write':
+            kind = req.get('kind')
+            if type(kind) is not int or kind != self._bounds()[0]:     # a write follows an honest header
+                return self._deny('the radio host asked to write records of kind %.40r into the call\'s %s file: '
+                                  'refused, nothing was done' % (kind, self.format))
+        elif do == 'truncate':
+            size = req.get('size')
+            mark = [m for m in self.marks if m[0] == size and type(size) is int]
+            if not mark:
+                return self._deny('the radio host asked to cut the call\'s file to %.40r bytes, not a size this '
+                                  'relay wrote for the call: refused, nothing was done' % (size,))
         self.created = self.created or do == 'create'
         self.read = self.read or do == 'pcap'
         self.opened = self.opened or do == 'window'
@@ -368,12 +458,22 @@ class CaptureFiles(object):
                         del self.files.made[:]
                     raise
                 self.begun = True
+                self.size, self.frames = len(req['header']), 0
+                self.marks = [(self.size, 0)]
             elif do == 'write':
                 if self.writer is None:
                     self.writer = self.files.writer()
                 block = bytearray(req['block'])
-                return {'wrote': list(self.writer(self.files.fileno(), block, 0, len(block), req['kind'],
-                                                  req['limit'], req['room']))}
+                limit, room = req['limit'], req['room']
+                # an honest radio host asks exactly these (_fill); a larger ask is cut, never refused
+                if self.max_frames is not None:
+                    limit = min(limit, self.max_frames - self.frames)
+                if self.max_bytes is not None:
+                    room = min(room, self.max_bytes - self.size)
+                wrote = list(self.writer(self.files.fileno(), block, 0, len(block), req['kind'], limit, room))
+                self.size, self.frames = self.size + wrote[1], self.frames + wrote[0]
+                self.marks.append((self.size, self.frames))
+                return {'wrote': wrote}
             elif do == 'pcap':
                 from ..op_monitor import pcap_frames
                 try:
@@ -381,7 +481,12 @@ class CaptureFiles(object):
                 except Rtl8814auError as error:
                     return {'refused': error.to_json()}
             elif do == 'truncate':
+                # a size this host counted: the radio host's own count, which may be one write behind when an
+                # interrupt reached it before that write's answer
                 self.files.truncate(req['size'])
+                while self.marks[-1][0] != req['size']:
+                    self.marks.pop()
+                self.size, self.frames = self.marks[-1]
             elif do == 'close':
                 self.files.close()
                 self.closed = True      # a close that failed is asked again as the capture unwinds
