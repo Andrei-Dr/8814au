@@ -9,7 +9,8 @@ the interface itself into monitor mode and sets its flags (its `fcsfail` source 
   monitor.profile   did Kismet's fcsfail request take effect (active.fcsfail_if)
   iface.info        the channel the interface is on right now, against the channel Kismet reports over REST
   counters.read     the receive counters, once per sample: the change of each against the interval and Kismet's
-                    packet rate, so a hop shows up as a burst of rx_urb_* or rx_drop_* movement
+                    packet rate, so a hop shows up as a burst of rx_urb_* or rx_drop_* movement; only the rows
+                    the manifest labels kind counter (a gauge's difference is no movement)
 
 No write op is called on either side: Kismet owns the channel, the type and the flags of the phy, and a second
 writer would race it.
@@ -28,6 +29,13 @@ import rtl8814au
 from rtl8814au import Rtl8814auError
 
 from kismet_rest import Kismet, KismetError, field, hopping, source_on
+
+
+def rx_counters(iface):
+    """{name: value} of the interface's receive rows of kind counter: gauges and thresholds (rx_urb_in_flight,
+    rx_skbq_len, ...) go up and down, so their difference between two samples is no movement."""
+    return dict((c['name'], c['value']) for c in iface.counters.read()['counters']
+                if c['name'].startswith('rx_') and c.get('kind') == 'counter')
 
 
 def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
@@ -64,8 +72,7 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
 
         info = iface.info()
         say('sdk %s iftype=%s freq=%s width=%s' % (a.ifname, info['iftype'], info['freq'], info['width']))
-        previous = dict((c['name'], c['value']) for c in iface.counters.read()['counters']
-                        if c['name'].startswith('rx_'))
+        previous = rx_counters(iface)
         packets = field(src, 'num_packets', 0)
         seen = set([info['freq']])
         for n in range(1, a.samples + 1):
@@ -73,8 +80,7 @@ def main(argv=None, env=None, client=None, out=None, sleep=time.sleep):
             src = source_on(rest.sources(), a.ifname) or src
             info = iface.info()
             seen.add(info['freq'])
-            now = dict((c['name'], c['value']) for c in iface.counters.read()['counters']
-                       if c['name'].startswith('rx_'))
+            now = rx_counters(iface)
             moved = ' '.join('%s %+d' % (k, now[k] - previous.get(k, 0)) for k in sorted(now))
             rate = (field(src, 'num_packets', 0) - packets) / a.interval
             packets = field(src, 'num_packets', 0)

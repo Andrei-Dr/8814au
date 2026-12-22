@@ -424,3 +424,17 @@ def test_observing_an_interface_the_sdk_cannot_read_is_exit_3_with_the_error_not
     assert code == 3 and 'sdk: not_found' in text, text
     assert t.sent == []
 
+
+def test_the_moved_line_counts_counters_only_never_gauges():
+    """A gauge's difference between two samples is no movement: only rows of kind counter are counted."""
+    gauges = [c['name'] for c in M.counters['counters'] if c['name'].startswith('rx_') and c['kind'] != 'counter']
+    assert gauges
+    w = fake.world()
+    w['ethtool'] = {'names': w['ethtool']['names'] + gauges, 'values': w['ethtool']['values'] + [7] * len(gauges)}
+    mod = load_example('kismet_observe')
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--samples', '2'], fk, w=w)
+    assert code == 0, text
+    assert 'rx_skip_crc_err +0' in text
+    for g in gauges:
+        assert '%s ' % g not in text, g
