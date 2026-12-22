@@ -29,3 +29,12 @@ in core/rtw_ap.c rtw_check_beacon_data
 order uint network_ielen = pbss_network->IELength; => ret_rm = rtw_ies_remove_ie\(ie, &network_ielen, _BEACON_IE_OFFSET_, _ERPINFO_IE_, NULL, 0\); => pbss_network->IELength = network_ielen;
 count 1 rtw_ies_remove_ie\(
 never IELength -?= .*\*\(p ?\+ ?1\)
+
+rule an AP start that is refused leaves the SSID of the interface's network as it was
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_start_ap
+call _rtw_memcpy\(pbss_network->Ssid\.Ssid, \(void \*\)settings->ssid, settings->ssid_len\); inside if \(ret == 0 && settings->ssid && settings->ssid_len\)
+call pbss_network->Ssid\.SsidLength = settings->ssid_len; inside if \(ret == 0 && settings->ssid && settings->ssid_len\)
+call _rtw_memcpy\(pbss_network_ext->Ssid\.Ssid, \(void \*\)settings->ssid, settings->ssid_len\); inside if \(ret == 0 && settings->ssid && settings->ssid_len\)
+call pbss_network_ext->Ssid\.SsidLength = settings->ssid_len; inside if \(ret == 0 && settings->ssid && settings->ssid_len\)
+count 2 ->Ssid\.SsidLength = settings->ssid_len;
+count 2 _rtw_memcpy\(pbss_network(_ext)?->Ssid\.Ssid,

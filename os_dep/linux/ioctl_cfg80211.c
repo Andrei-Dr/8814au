@@ -6665,7 +6665,8 @@ static int cfg80211_rtw_start_ap(struct wiphy *wiphy, struct net_device *ndev,
 		}
 	}
 
-	if (settings->ssid && settings->ssid_len) {
+	/* the SSID of a BSS that started: a refused start leaves the one that was there */
+	if (ret == 0 && settings->ssid && settings->ssid_len) {
 		WLAN_BSSID_EX *pbss_network = &adapter->mlmepriv.cur_network.network;
 		WLAN_BSSID_EX *pbss_network_ext = &adapter->mlmeextpriv.mlmext_info.network;
 

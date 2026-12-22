@@ -1211,3 +1211,7 @@ perl s/\t\t\tuint network_ielen = pbss_network->IELength;\n\n\t\t\tret_rm = rtw_
 mutant regression 634 (ap-beacon-data.rules): the removal counts down a copy of the length and the staged length keeps the count from before it -- every removed ERP element leaves a stale tail of its size
 file core/rtw_ap.c
 perl s/\t\t\tpbss_network->IELength = network_ielen;\n//
+
+mutant regression 635 (ap-beacon-data.rules): the SSID of an AP start is copied into the interface's network whatever the start answered -- beacon data that is refused leaves the SSID it came with
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(ret == 0 && settings->ssid && settings->ssid_len\) \{/if (settings->ssid && settings->ssid_len) {/
