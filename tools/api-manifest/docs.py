@@ -17,7 +17,8 @@ tools/api-manifest/entries.json (standard library only).
 
 The skill's references are flat, references/<name>.md (REF_NAME), at most CAP lines each. The
 ops of a namespace share one file, op-<namespace>.md, when it fits; else each op has its own,
-op-<op>.md; an op still over the cap moves its examples to op-<op>-examples.md; a file still
+op-<op>.md, except that a released op-<namespace>.md keeps the ops it served (KEPT_REFS names
+them) and only the namespace's other ops get their own; an op still over the cap moves its examples to op-<op>-examples.md; a file still
 over the cap prints its JSON folded (values deeper than some level on one line, the deepest
 level that fits). A file that cannot fit is an error. Each schema is schema-<Name>.md, and the
 op files link there. index.md lists every reference file both entries share (SDK_ONLY aside),
@@ -104,6 +105,9 @@ GENERATED_PREFIXES = ('op-', 'schema-')   # a reference whose name starts so is 
 # A reference's name (its file stem), as the skill's consumers address it (rtl8814au://skill/references/<name>).
 REF_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]*$')
 CAP = 200                              # the most lines a reference file holds
+# the ops each released op-<namespace>.md served, kept there when the namespace outgrows its file (a served name
+# never goes away in an additive bump)
+KEPT_REFS = 'tools/api-manifest/kept-refs.json'
 PARENT = 'Parent skill: %s' % SKILL
 X_REQUIRED = ('x-transport', 'x-privilege', 'x-safety', 'x-idempotent', 'x-requires', 'x-since', 'x-conformance')
 METHOD_KEYS = frozenset(('name', 'summary', 'x-signature', 'description', 'params', 'result', 'errors', 'examples',
@@ -456,23 +460,42 @@ def ops_link(n):
     return 'schema-%s.md' % n
 
 
-def ops_files(cat, held, cap):
+def ops_files(cat, held, cap, kept=None):
     """{rel: text} of the op-*.md files: one per namespace while it fits, else per op, else per op plus its
-    examples."""
+    examples. KEPT ({namespace: [op, ...]}, KEPT_REFS) names the ops a released op-<namespace>.md served: a
+    namespace that outgrows its file keeps that file with those ops, and only its other ops get their own."""
     binds = _binds(cat)
     comp = cat.get('components', {}).get('schemas', {})
     spaces = {}
     for m in cat['methods']:
         spaces.setdefault(m['name'].split('.')[0], []).append(m)
+    kept = kept or {}
+    for ns, names in sorted(kept.items()):
+        unknown = sorted(set(names) - set(m['name'] for m in spaces.get(ns, [])))
+        if unknown:
+            raise DocsError('%s: op-%s.md keeps %s, which the catalog has not in that namespace'
+                            % (KEPT_REFS, ns, ', '.join(unknown)))
+
+    def ns_file(ns, ms):
+        return reference('%s ops' % ns, 'The ops of the `%s` namespace: %s.' % (ns, ', '.join('`%s`' % m['name']
+                                                                                                for m in ms)),
+                         sum((method_md(m, binds[m['name']], comp, held, ops_link, '##') for m in ms), []))
     out = {}
     for ns, ms in spaces.items():
         rel = '%s/op-%s.md' % (REFS, ns)
-        text = reference('%s ops' % ns, 'The ops of the `%s` namespace: %s.' % (ns, ', '.join('`%s`' % m['name']
-                                                                                                   for m in ms)),
-                         sum((method_md(m, binds[m['name']], comp, held, ops_link, '##') for m in ms), []))
+        text = ns_file(ns, ms)
         if lines(text) <= cap:
             out[rel] = text
             continue
+        if ns in kept:
+            # a served name stays: the released namespace file keeps its ops, the ops added since get their own
+            held_here = [m for m in ms if m['name'] in kept[ns]]
+            text = ns_file(ns, held_here)
+            if lines(text) > cap:
+                raise DocsError('%s: %d lines, over the cap of %d, with the ops %s keeps in it'
+                                % (rel, lines(text), cap, KEPT_REFS))
+            out[rel] = text
+            ms = [m for m in ms if m['name'] not in kept[ns]]
         for m in ms:
             rel = '%s/op-%s.md' % (REFS, m['name'])
             text = reference(m['name'], m['summary'], method_md(m, binds[m['name']], comp, held, ops_link, None))
@@ -533,11 +556,20 @@ def index_md(refs, cap):
     return text
 
 
-def skill_outputs(cat, held, cap=CAP, hand=()):
+def kept_refs(root):
+    """{namespace: [op, ...]} of KEPT_REFS under ROOT ({} when the tree has none)."""
+    path = os.path.join(root, KEPT_REFS)
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)['kept']
+
+
+def skill_outputs(cat, held, cap=CAP, hand=(), kept=None):
     """[(rel, text)] of the skill's generated references: op-*.md, schema-*.md, then index.md over those and hand
-    (the hand-written reference files, [(rel, text)])."""
+    (the hand-written reference files, [(rel, text)]). KEPT: the ops each released namespace file keeps."""
     validate(cat)
-    gen = ops_files(cat, held, cap)
+    gen = ops_files(cat, held, cap, kept)
     gen.update(schema_files(cat, cap))
     refs = dict(gen)
     refs.update(hand)
@@ -1426,7 +1458,7 @@ def outputs(root, now=None):
     problems += layout_problems(root)
     hand = [(rel, text) for rel, text in reference_files(root) if flat(rel) and not generated(rel)]
     outs = [(API_MD, api_md(cat, held)), (AGENTS_MD, agents)] + entry_texts + block_outputs(root, cat, held) + \
-        skill_outputs(cat, held, hand=hand)
+        skill_outputs(cat, held, hand=hand, kept=kept_refs(root))
     files, unlisted = skill_files(root, outs)
     now = now or utc_now()
     mcp, misplaced = mcp_outputs(root, files, now, dict(entry_texts).get(MCP_SKILL_MD))

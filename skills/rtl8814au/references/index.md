@@ -67,7 +67,7 @@ Parent skill: rtl8814au
 - [op-sta.disconnect.md](op-sta.disconnect.md): Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it).
 - [op-sta.status.md](op-sta.status.md): The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.
 - [op-station.link.md](op-station.link.md): What `iw dev IF link` prints, from nl80211 alone: the BSS the interface is linked to (BSSID, SSID, frequency, beacon interval) and that AP's own entry (signal, rates, counts); not linked is a normal answer.
-- [op-station.list.md](op-station.list.md): The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.
+- [op-station.md](op-station.md): The ops of the `station` namespace: `station.list`.
 
 ## Schemas
 

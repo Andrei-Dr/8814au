@@ -20,8 +20,8 @@ REFS = 'skills/rtl8814au/references/'
 BIG = {'channels': [{'freq': 2412 + 5 * i, 'flags': {'disabled': False, 'no_ir': i % 2 == 0}} for i in range(40)]}
 
 
-def files(cat=CATALOG, cap=docs.CAP, hand=()):
-    return dict(docs.skill_outputs(copy.deepcopy(cat), (), cap=cap, hand=hand))
+def files(cat=CATALOG, cap=docs.CAP, hand=(), kept=None):
+    return dict(docs.skill_outputs(copy.deepcopy(cat), (), cap=cap, hand=hand, kept=kept or {}))
 
 
 def head(text):
@@ -81,6 +81,29 @@ class Layout(unittest.TestCase):
             self.assertEqual(head(text)[2], 'Summary of %s.' % op)
             self.assertEqual(text.count('Summary of %s.' % op), 1)
             self.assertNotIn('\n## %s\n' % op, text)
+
+    def test_a_released_namespace_file_keeps_the_ops_it_held_when_the_namespace_outgrows_it(self):
+        """A served reference name never goes away in an additive bump: the namespace file keeps the ops it was
+        released with and each other op of the namespace gets its own file."""
+        whole = files()[REFS + 'op-iface.md'].count('\n')
+        f = files(cap=whole - 1, kept={'iface': ['iface.info', 'iface.set_channel']})
+        text = f[REFS + 'op-iface.md']
+        self.assertEqual(head(text)[0], '# iface ops')
+        for op in ('iface.info', 'iface.set_channel'):
+            self.assertIn('\n## %s\n' % op, text)
+            self.assertNotIn(REFS + 'op-%s.md' % op, f)
+        for op in ('iface.set_type', 'iface.del'):
+            self.assertNotIn('\n## %s\n' % op, text)
+            self.assertEqual(head(f[REFS + 'op-%s.md' % op])[0], '# %s' % op)
+        self.assertEqual(files(kept={'iface': ['iface.info']})[REFS + 'op-iface.md'], files()[REFS + 'op-iface.md'])
+
+    def test_a_kept_namespace_file_that_names_an_unknown_op_or_does_not_fit_is_refused(self):
+        whole = files()[REFS + 'op-iface.md'].count('\n')
+        for kept in ({'iface': ['iface.nope']}, {'nope': ['nope.list']}):
+            with self.assertRaises(docs.DocsError):
+                files(cap=whole - 1, kept=kept)
+        with self.assertRaises(docs.DocsError):
+            files(cap=whole - 1, kept={'iface': ['iface.info', 'iface.set_channel', 'iface.set_type', 'iface.del']})
 
     def test_an_op_over_the_cap_moves_its_examples_out(self):
         f = files(cap=40)
