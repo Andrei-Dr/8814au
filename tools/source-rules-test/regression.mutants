@@ -1879,3 +1879,7 @@ perl s/(\tif \(pmlmeinfo->state == _HW_STATE_AP_\) \{\n\t\tif \(psta == pstapriv
 mutant regression 976 (station.rules): the free reads the id table by an id past its end
 file core/rtw_sta_mgt.c
 perl s/(if \(psta->cmn\.aid > 0) && psta->cmn\.aid <= pstapriv->max_aid( && pstapriv->sta_aid\[)/$1$2/
+
+mutant regression 977 (station.rules): the legacy hostapd ioctl's add-station request lets an association id of 0, the group's bit, through
+file os_dep/linux/ioctl_linux.c
+perl s/if \(param->u\.add_sta\.aid == 0 \|\| (param->u\.add_sta\.aid > pstapriv->max_aid\))/if ($1/
