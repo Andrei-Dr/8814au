@@ -211,3 +211,20 @@ in core/rtw_ap.c
 held psta->ieee8021x_blocked = blocked; => spin_lock_bh\(&psta->sta_xmitpriv\.tx_key_lock\); => spin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);
 in core/rtw_ap.c rtw_ap_close_all_ports
 order padapter->mlmeextpriv\.ap_stopping = _TRUE; => spin_lock\(&psta->sta_xmitpriv\.tx_key_lock\); => psta->ieee8021x_blocked = _TRUE; => spin_unlock\(&psta->sta_xmitpriv\.tx_key_lock\);
+
+rule an AP that stops opens no port at a key install or a BSS start that runs beside the stop: the group entry's port is opened by one function, which reads the mark of the stop and stores the port under the entry's transmit key lock, the lock the stop's close takes for each entry behind its mark, and the end of a key hand-over closes the station's port again on a stopping AP before the hand-over's locks go; no key install of an AP and no BSS start stores a group entry's port itself
+in core/rtw_ap.c rtw_ap_group_port_open
+order spin_lock_bh\(&psta->sta_xmitpriv\.tx_key_lock\); => psta->ieee8021x_blocked = rtw_ap_stopping\(padapter\) \? _TRUE : _FALSE; => spin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);
+count 1 ieee8021x_blocked
+in core/rtw_ap.c update_bmc_sta
+call rtw_ap_group_port_open\(padapter, psta\); inside if \(psta\)
+never ieee8021x_blocked
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_set_encryption
+call rtw_ap_group_port_open\(padapter, pbcmc_sta\); inside if \(pbcmc_sta\)
+count 1 ieee8021x_blocked
+in os_dep/linux/ioctl_linux.c rtw_set_encryption
+call rtw_ap_group_port_open\(padapter, pbcmc_sta\); inside if \(pbcmc_sta\)
+count 1 ieee8021x_blocked
+in core/rtw_xmit.c rtw_tx_key_handover_end
+guard if \(rtw_ap_stopping\(adapter\)\) => sta->ieee8021x_blocked = _TRUE; before spin_unlock\(&sx->tx_key_lock\);
+count 1 ieee8021x_blocked

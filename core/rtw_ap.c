@@ -902,10 +902,25 @@ void rtw_init_bmc_sta_tx_rate(_adapter *padapter, struct sta_info *psta)
  * The 802.1X port of the group entry, through which the group-addressed
  * frames of an AP, a mesh point or an IBSS are bound, is opened: at the
  * start of a BSS (update_bmc_sta()) and when an AP is handed a group key.
+ *
+ * Not on an AP that stops. The stop closes this port with the stations'
+ * (rtw_ap_close_all_ports()) and clears the settings after it. A group key
+ * install comes from outside the receive path and is not waited for, and
+ * where the stop was asked for under another lock than the one its caller
+ * holds, it runs beside the stop. A port opened behind the stop's close
+ * would stand open through the clear, and the group-addressed frames
+ * would leave without a cipher until the interface is out of AP state.
+ *
+ * So the mark is read and the port stored under the entry's tx_key_lock,
+ * as an association stores its entry's (rtw_ap_assoc_port_set()): the
+ * store is either ahead of the stop's for this entry, and the stop closes
+ * the port after it, or behind it, and then it finds the mark.
  */
 void rtw_ap_group_port_open(_adapter *padapter, struct sta_info *psta)
 {
-	psta->ieee8021x_blocked = _FALSE;
+	spin_lock_bh(&psta->sta_xmitpriv.tx_key_lock);
+	psta->ieee8021x_blocked = rtw_ap_stopping(padapter) ? _TRUE : _FALSE;
+	spin_unlock_bh(&psta->sta_xmitpriv.tx_key_lock);
 }
 
 void update_bmc_sta(_adapter *padapter)
@@ -4176,6 +4191,10 @@ void rtw_ap_bcmc_sta_flush(_adapter *padapter)
  * An association among them stores its entry's port beside this step or
  * behind it, and stores it closed: it reads the mark under the lock taken
  * below (rtw_ap_assoc_port_set()).
+ * A key install is not waited for, and can run beside this step or behind
+ * it as well: the end of its hand-over and the open of the group entry's
+ * port read the mark under that lock too, and leave the port closed
+ * (rtw_tx_key_handover_end(), rtw_ap_group_port_open()).
  *
  * Then the 802.1X port of every station of the AP, the broadcast station's
  * included (group-addressed frames are bound through it). Each under the

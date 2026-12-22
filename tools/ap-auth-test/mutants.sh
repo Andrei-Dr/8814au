@@ -281,6 +281,22 @@ mutant "AP stop: an association leaves every port of a running AP closed" rtw_ap
 mutant "AP stop: an association keeps the entry's transmit key lock" rtw_ap.c \
 	's/(\tpsta->ieee8021x_blocked = blocked;\n)\tspin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);\n/$1/'
 
+# an AP that stops: the port a key install opens (rtw_ap_group_port_open(), rtw_tx_key_handover_end())
+mutant "AP stop: a group key install opens the group entry's port without reading the mark" rtw_ap.c \
+	's/psta->ieee8021x_blocked = rtw_ap_stopping\(padapter\) \? _TRUE : _FALSE;/psta->ieee8021x_blocked = _FALSE;/'
+mutant "AP stop: the group entry's port stays closed only while the settings still say key management" rtw_ap.c \
+	's/psta->ieee8021x_blocked = rtw_ap_stopping\(padapter\) \? _TRUE : _FALSE;/psta->ieee8021x_blocked = (rtw_ap_stopping(padapter) \&\& rtw_ap_bss_keyed(padapter)) ? _TRUE : _FALSE;/'
+mutant "AP stop: a group key leaves the group entry's port of a running AP closed" rtw_ap.c \
+	's/psta->ieee8021x_blocked = rtw_ap_stopping\(padapter\) \? _TRUE : _FALSE;/psta->ieee8021x_blocked = MLME_IS_AP(padapter) ? _TRUE : _FALSE;/'
+mutant "AP stop: the open of the group entry's port keeps the entry's transmit key lock" rtw_ap.c \
+	's/(\tpsta->ieee8021x_blocked = rtw_ap_stopping\(padapter\) \? _TRUE : _FALSE;\n)\tspin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);\n/$1/'
+mutant "AP stop: the end of a key hand-over leaves the port as its caller stored it" rtw_xmit.c \
+	's/\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tsta->ieee8021x_blocked = _TRUE;\n//'
+mutant "AP stop: the end of a key hand-over closes the port only while the settings still say key management" rtw_xmit.c \
+	's/\tif \(rtw_ap_stopping\(adapter\)\)\n(\t\tsta->ieee8021x_blocked = _TRUE;\n)/\tif (rtw_ap_stopping(adapter) \&\& rtw_ap_bss_keyed(adapter))\n$1/'
+mutant "AP stop: the end of a key hand-over closes every port of a running AP" rtw_xmit.c \
+	's/\tif \(rtw_ap_stopping\(adapter\)\)\n(\t\tsta->ieee8021x_blocked = _TRUE;\n)/\tif (MLME_IS_AP(adapter))\n$1/'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

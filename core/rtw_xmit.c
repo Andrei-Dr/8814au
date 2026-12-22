@@ -7292,12 +7292,25 @@ struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *s
 /*
  * The key and the number are written: the MAC does not have this key, frames
  * are taken again. Releases what rtw_tx_key_handover_begin() returned with.
+ *
+ * On an AP that stops, the port the caller stored inside the hand-over is
+ * closed again before the locks go. The stop closes every port and clears
+ * the settings after it (rtw_ap_close_all_ports()); it does not wait for a
+ * key install, which can run beside it where the stop was asked for under
+ * another lock than the one the install's caller holds. The port such an
+ * install opens for a station with a key would stand open behind the
+ * stop's close, and that station's frames would leave without a cipher
+ * once the settings are cleared. Under tx_key_lock, the lock the stop's
+ * close takes for each entry behind its mark: the hand-over is either
+ * ahead of that close, or it finds the mark (rtw_ap_stopping()).
  */
 void rtw_tx_key_handover_end(_adapter *adapter, struct sta_info *sta)
 {
 	struct sta_xmit_priv *sx = &sta->sta_xmitpriv;
 
 	sta->pairwise_key_in_hw = _FALSE;
+	if (rtw_ap_stopping(adapter))
+		sta->ieee8021x_blocked = _TRUE;
 	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_switch(sx->tx_key_gen));
 	spin_unlock(&sx->tx_key_lock);
 	spin_unlock_bh(&adapter->stapriv.sta_hash_lock);

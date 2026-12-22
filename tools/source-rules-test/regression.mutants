@@ -1811,3 +1811,43 @@ perl s/(\tpsta->ieee8021x_blocked = blocked;\n)(\tspin_unlock_bh\(&psta->sta_xmi
 mutant regression 898 (security-state.rules): the association's update stores the port once more itself, by the settings, behind the function that reads the mark of the stop
 file core/rtw_ap.c
 perl s/(\trtw_ap_assoc_port_set\(padapter, psta\);\n)/$1\tpsta->ieee8021x_blocked = (psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X);\n/
+
+mutant regression 899 (security-state.rules): the open of the group entry's port does not read the mark of the stop: a group key install or a BSS start that runs beside the stop opens the port the stop has just closed
+file core/rtw_ap.c
+perl s/psta->ieee8021x_blocked = rtw_ap_stopping\(padapter\) \? _TRUE : _FALSE;/psta->ieee8021x_blocked = _FALSE;/
+
+mutant regression 1000 (security-state.rules): the group entry's port is stored behind the release of its transmit key lock: the stop's close of that port can come between the read of the mark and the store
+file core/rtw_ap.c
+perl s/(\tpsta->ieee8021x_blocked = rtw_ap_stopping\(padapter\) \? _TRUE : _FALSE;\n)(\tspin_unlock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);\n)/$2$1/
+
+mutant regression 1001 (security-state.rules): the group entry's port is stored, with the mark read, ahead of its transmit key lock: the stop sets its mark and closes the port between that store and the lock, or the store lands on the stop's own
+file core/rtw_ap.c
+perl s/(\tspin_lock_bh\(&psta->sta_xmitpriv\.tx_key_lock\);\n)(\tpsta->ieee8021x_blocked = rtw_ap_stopping\(padapter\) \? _TRUE : _FALSE;\n)/$2$1/
+
+mutant regression 1002 (security-state.rules): the start of a BSS opens the group entry's port itself again, with no look at the mark of the stop
+file core/rtw_ap.c
+perl s/\t\trtw_ap_group_port_open\(padapter, psta\);\n/\t\tpsta->ieee8021x_blocked = 0;\n/
+
+mutant regression 1003 (security-state.rules): the group key install of an AP opens the group entry's port itself again, with no look at the mark of the stop
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\t\t\trtw_ap_group_port_open\(padapter, pbcmc_sta\);\n/\t\t\t\tpbcmc_sta->ieee8021x_blocked = _FALSE;\n/
+
+mutant regression 1004 (security-state.rules): the group key install of the legacy hostapd interface opens the group entry's port itself again, with no look at the mark of the stop
+file os_dep/linux/ioctl_linux.c
+perl s/\t\t\t\trtw_ap_group_port_open\(padapter, pbcmc_sta\);\n/\t\t\t\tpbcmc_sta->ieee8021x_blocked = _FALSE;\n/
+
+mutant regression 1005 (security-state.rules): the end of a key hand-over leaves the port as its caller stored it on a stopping AP: a pairwise key install that runs beside the stop opens the station's port the stop has just closed
+file core/rtw_xmit.c
+perl s/\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tsta->ieee8021x_blocked = _TRUE;\n//
+
+mutant regression 1006 (security-state.rules): the end of a key hand-over reads the mark of the stop behind the release of the station's transmit key lock: a frame is bound to the open port in between, and the stop's close can come between the read and the store
+file core/rtw_xmit.c
+perl s/(\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tsta->ieee8021x_blocked = _TRUE;\n)(\tWRITE_ONCE\(sx->tx_key_gen, rtw_tx_key_switch\(sx->tx_key_gen\)\);\n\tspin_unlock\(&sx->tx_key_lock\);\n)/$2$1/
+
+mutant regression 1007 (security-state.rules): the pairwise key install of an AP opens the station's port once more behind the end of its hand-over, where the mark of the stop is no longer looked at
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\n\t\t\trtw_tx_key_handover_end\(padapter, psta\);\n)/$1\t\t\tpsta->ieee8021x_blocked = _FALSE;\n/
+
+mutant regression 1008 (security-state.rules): the pairwise key install of the legacy hostapd interface opens the station's port once more behind the end of its hand-over, where the mark of the stop is no longer looked at
+file os_dep/linux/ioctl_linux.c
+perl s/(\n\t\t\t\trtw_tx_key_handover_end\(padapter, psta\);\n)/$1\t\t\t\tpsta->ieee8021x_blocked = _FALSE;\n/
