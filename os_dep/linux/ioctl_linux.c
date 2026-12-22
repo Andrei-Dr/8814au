@@ -7510,6 +7510,14 @@ static int rtw_add_sta(struct net_device *dev, struct ieee_param *param)
 	    param->sta_addr[4] == 0xff && param->sta_addr[5] == 0xff)
 		return -EINVAL;
 
+	/*
+	 * The entry's power-save map bits are numbered by its association id
+	 * through a u8: an id outside the table (above 0, up to its size)
+	 * would land on another id's bit or the group's.
+	 */
+	if (param->u.add_sta.aid == 0 || param->u.add_sta.aid > pstapriv->max_aid)
+		return -EINVAL;
+
 #if 0
 	psta = rtw_get_stainfo(pstapriv, param->sta_addr);
 	if (psta) {
