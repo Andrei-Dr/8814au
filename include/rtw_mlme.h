@@ -434,7 +434,6 @@ struct wifidirect_info {
 														/*	The value should be the combination of config method defined in page104 of WPS v2.0 spec.	 */
 	u8						external_uuid;				/* UUID flag */
 	u8						uuid[16];					/* UUID */
-														/*	We will use the channel_cnt and channel_list fields when constructing the group negotitation confirm frame. */
 	u8						driver_interface;			/*	Indicate DRIVER_WEXT or DRIVER_CFG80211 */
 
 #ifdef CONFIG_CONCURRENT_MODE
