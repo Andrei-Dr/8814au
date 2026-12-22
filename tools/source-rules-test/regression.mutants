@@ -1235,3 +1235,11 @@ perl s/\t\t\tif \(scanned == NULL\)\n\t\t\t\tscanned = cur_network;\n/\t\t\tif (
 mutant regression 595 (station.rules): the roam's choice tests the name of the scan entry ahead of the lock again, and its exit lets go of a lock it never took
 file core/rtw_mlme.c
 perl s/(\t_enter_critical_bh\(&\(mlme->scanned_queue\.lock\), &irqL\);\n)\t\/\* tested under the lock[^\n]*\n(\tif \(mlme->cur_network_scanned == NULL\) \{\n\t\trtw_warn_on\(1\);\n\t\tgoto exit;\n\t\}\n)/$2\n$1/
+
+mutant regression 636 (station.rules): the whole-queue free after a join that timed out puts the joined network's entry back into the pool with its name still on it
+file core/rtw_mlme.c
+perl s/\t\t\/\* every entry goes back to the pool[^\n]*\n\t\trtw_scan_entry_gone\(pmlmepriv, LIST_CONTAINOR\(plist, struct wlan_network, list\)\);\n//
+
+mutant regression 637 (station.rules): a function written later puts a scan entry back into the pool without taking its name away
+file core/rtw_mlme.c
+perl s/(static void free_scanqueue\(struct\tmlme_priv \*pmlmepriv\)\n)/static void rtw_drop_scan_entry(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork)\n{\n\t_queue *free_queue = &pmlmepriv->free_bss_pool;\n\n\trtw_list_delete(&pnetwork->list);\n\trtw_list_insert_tail(&pnetwork->list, &free_queue->queue);\n\tpmlmepriv->num_of_scanned--;\n}\n\n$1/

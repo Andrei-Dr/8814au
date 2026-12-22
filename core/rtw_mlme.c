@@ -1828,6 +1828,8 @@ static void free_scanqueue(struct	mlme_priv *pmlmepriv)
 
 	while (plist != phead) {
 		ptemp = get_next(plist);
+		/* every entry goes back to the pool, a fixed one too: the joined network's among them */
+		rtw_scan_entry_gone(pmlmepriv, LIST_CONTAINOR(plist, struct wlan_network, list));
 		rtw_list_delete(plist);
 		rtw_list_insert_tail(plist, &free_queue->queue);
 		plist = ptemp;

@@ -201,6 +201,22 @@ in core/rtw_mlme.c _rtw_free_network_nolock
 call rtw_scan_entry_gone\(pmlmepriv, pnetwork\); before rtw_list_delete\(&\(pnetwork->list\)\);
 in core/rtw_mlme.c rtw_update_scanned_network
 call rtw_scan_entry_gone\(pmlmepriv, pnetwork\); inside if \(_rtw_queue_empty\(&\(pmlmepriv->free_bss_pool\)\) == _TRUE\) \{ before _rtw_memcpy\(&\(pnetwork->network\), target, get_WLAN_BSSID_EX_sz\(target\)\);
+# a join that timed out with no roam pending empties the whole queue into the
+# pool, the fixed entries too: the entry a WPS exchange left named goes with it
+in core/rtw_mlme.c free_scanqueue
+call rtw_scan_entry_gone\(pmlmepriv, LIST_CONTAINOR\(plist, struct wlan_network, list\)\); inside while \(plist != phead\) \{ before rtw_list_delete\(plist\);
+# that call of the hook stands inside a hold of the queue's lock wherever it
+# is written; whatever puts an entry back into the pool does it behind the
+# hook, a function written later too; and the pool and the list deletes of
+# this file are
+# reached from the places counted here (the pool: its set-up and end, the
+# take, the two frees, the reuse in place, the whole-queue free; the deletes:
+# the take, the two frees, the whole-queue free, and one of a station list)
+in core/rtw_mlme.c
+held rtw_scan_entry_gone\(pmlmepriv, LIST_CONTAINOR\(plist, struct wlan_network, list\)\); => _enter_critical_bh\(&scan_queue->lock, &irqL0\); => _exit_critical_bh\(&scan_queue->lock, &irqL0\);
+each rtw_list_insert_tail\(.*free_queue => rtw_scan_entry_gone\(pmlmepriv, .*\);
+count 8 free_bss_pool
+count 5 rtw_list_delete\(
 
 rule a reader of the joined network's scan entry outside the queue's lock takes the name once and tests it
 in core/rtw_mlme_ext.c OnBeacon
