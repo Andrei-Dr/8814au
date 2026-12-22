@@ -231,7 +231,49 @@ def _calls_of(path):
     return names
 
 
-@pytest.mark.parametrize('name', ['kismet_rest'])
+@pytest.mark.parametrize('name', ['kismet_rest', 'kismet_observe'])
 def test_no_example_starts_a_process_or_touches_netlink(name):
     names = _calls_of(os.path.join(EXAMPLES, name + '.py'))
     assert not names & {'subprocess', 'shlex', 'pyroute2', 'os.system', 'os.popen', 'os.execv', 'os.spawnv'}
+
+
+# ---- scenario 1: Kismet owns the interface, the SDK observes ----------------------------------------------------
+
+
+def run(mod, argv, fk, w=None, env=None):
+    client, t = sdk(w)
+    out = io.StringIO()
+    code = mod.main(argv, env=dict(env if env is not None else ENV, KISMET_URL=fk.url), client=client, out=out,
+                    sleep=lambda s: None)
+    return code, out.getvalue(), t
+
+
+def test_observing_reads_both_sides_and_writes_nothing():
+    mod = load_example('kismet_observe')
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0', '--samples', '3', '--interval', '2'], fk)
+    assert code == 0, text
+    assert 'rtw_api ' + M.rtw_api in text                    # driver.identity
+    assert 'kismet source wlan0' in text and 'hopping=yes' in text
+    assert 'sdk wlan0 iftype=monitor freq=2437' in text           # iface.info
+    assert 'fcsfail_if=unknown' in text                           # monitor.profile: did its request take effect
+    assert text.count('sample ') == 3 and 'rx_skip_crc_err +0' in text and 'tx_acked' not in text
+    assert 'packets/s 50.0' in text                               # 100 packets per 2 s
+    assert t.sent == []                                           # the SDK only read
+    assert fk.writes() == []                                      # and so did the REST side
+    assert fk.requests[0]['cookie'] == 'KISMET=' + TOKEN
+
+
+def test_observing_an_interface_kismet_does_not_hold_says_so_and_stops():
+    mod = load_example('kismet_observe')
+    with FakeKismet([source(interface='wlan9', capture_interface='wlan9')]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0'], fk)
+    assert code == 1 and 'no running Kismet source on wlan0' in text
+    assert t.sent == []
+
+
+def test_a_kismet_that_cannot_be_reached_is_exit_2_with_its_reason():
+    mod = load_example('kismet_observe')
+    with FakeKismet([source()]) as fk:
+        code, text, t = run(mod, ['--ifname', 'wlan0'], fk, env={'KISMET_TOKEN': 'wrong'})
+    assert code == 2 and '401' in text and t.sent == []
