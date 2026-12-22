@@ -160,12 +160,14 @@ class SpoolWriter(object):
             _py._send(fd, iov, total)
         except BaseException as error:
             del iov[:]
-            # A block whose write did not finish is cut off again: the spool holds whole blocks only. Until the
-            # cut is done the spool takes no block (an interrupt or a failure in the cut leaves it so), since a
-            # block written behind torn bytes could never be read back.
+            # A block whose write did not finish is cut off again: the spool holds whole blocks only, and the
+            # file's offset goes back to the cut, where the next block is written (left at the torn end, the next
+            # block would land behind a hole of NULs). Until both are done the spool takes no block (an interrupt
+            # or a failure in either leaves it so), since a block written behind torn bytes could never be read back.
             self._broken = 'a write did not finish and the spool could not be cut back to its last whole block'
             try:
                 os.ftruncate(fd, size)
+                os.lseek(fd, size, os.SEEK_SET)
                 self._broken = None
             except OSError:
                 pass

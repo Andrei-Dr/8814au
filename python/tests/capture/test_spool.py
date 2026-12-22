@@ -335,6 +335,32 @@ class Failing(Base):
         got = spool.read(self.path)
         self.assertEqual(([seq for seq, _ in got.blocks], got.ended), ([1], 'end_of_file'))
 
+    def test_a_spool_cut_back_takes_its_next_block_at_the_cut(self):
+        # a recording that goes on after a failed write (disk space freed) keeps every whole block: the next one
+        # is written where the cut left the file, not behind the torn bytes' hole
+        fk = self.fk
+        fk.script.extend([arrive(fk, 3), arrive(fk, 4, start=3), arrive(fk, 2, start=7)])
+        cap = session._open(fk, 'full', 65536, 4, 100, fk.clock)
+        real = os.writev
+
+        def full(fd, buffers):
+            os.write(fd, bytes(buffers[0])[:5] + b'Z' * 300)      # a part of the record reaches the file, then:
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        out = spool.create(self.path)
+        it = cap.blocks(timeout_ms=300)
+        out.write_block(next(it))
+        spool.os.writev = full
+        try:
+            with self.assertRaises(CaptureError):
+                out.write_block(next(it))
+        finally:
+            spool.os.writev = real
+        out.write_block(next(it))
+        out.close()
+        cap.close()
+        got = spool.read(self.path)
+        self.assertEqual(([seq for seq, _ in got.blocks], got.ended), ([1, 3], 'end_of_file'))
+
 
 class CutFails(Base):
     def test_a_spool_that_cannot_be_cut_back_takes_no_more_blocks(self):
@@ -367,6 +393,38 @@ class CutFails(Base):
         cap.close()
         got = spool.read(self.path)
         self.assertEqual(([seq for seq, _ in got.blocks], got.ended), ([1], 'file_truncated'))
+
+    def test_a_spool_whose_offset_cannot_follow_the_cut_takes_no_more_blocks(self):
+        # the file was cut back, but its offset stayed behind the torn bytes: a block written there would sit
+        # behind a hole, so none is taken
+        fk = self.fk
+        fk.script.extend([arrive(fk, 3), arrive(fk, 4, start=3), arrive(fk, 2, start=7)])
+        cap = session._open(fk, 'full', 65536, 4, 100, fk.clock)
+        it = cap.blocks(timeout_ms=300)
+        out = spool.create(self.path)
+        out.write_block(next(it))
+        real_writev, real_lseek = os.writev, os.lseek
+
+        def torn(fd, buffers):
+            os.write(fd, bytes(buffers[0])[:5])
+            raise OSError(errno.EIO, 'Input/output error')
+
+        def refused(fd, pos, how):
+            raise OSError(errno.EIO, 'Input/output error')
+        spool.os.writev, spool.os.lseek = torn, refused
+        try:
+            with self.assertRaises(CaptureError):
+                out.write_block(next(it))
+        finally:
+            spool.os.writev, spool.os.lseek = real_writev, real_lseek
+        with self.assertRaises(CaptureError) as caught:
+            out.write_block(next(it))
+        self.assertEqual(caught.exception.code, 'kernel')
+        self.assertIn('takes no more blocks', caught.exception.message)
+        out.close()
+        cap.close()
+        got = spool.read(self.path)
+        self.assertEqual(([seq for seq, _ in got.blocks], got.ended), ([1], 'end_of_file'))
 
 
 class EveryWayOut(Base):
