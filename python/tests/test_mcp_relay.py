@@ -737,6 +737,13 @@ def relay_files(path=None, pcap=None, exchange=None, **bounds):
     max_bytes)."""
     from rtl8814au._capture import session
     here = session.CaptureFiles(path=path, pcap=pcap, exchange=exchange, **dict({'ifname': 'wlan0'}, **bounds))
+    return (here,) + wired(here)
+
+
+def wired(here):
+    """The radio host's asker of the relay's CaptureFiles HERE over the wire's JSON both ways, and the list of the
+    steps it asked."""
+    from rtl8814au._capture import session
     sent = []
 
     def ask(do, params):
@@ -744,7 +751,7 @@ def relay_files(path=None, pcap=None, exchange=None, **bounds):
         step = json.loads(json.dumps(dict(params, do=do), separators=(',', ':'), default=serve.encode))
         got = here.answer(mcp_relay.decode_step(step))
         return serve.decode_answer(do, json.loads(json.dumps(got, separators=(',', ':'), default=serve.encode)))
-    return here, session.RemoteFiles(ask), sent
+    return session.RemoteFiles(ask), sent
 
 
 @pytest.mark.parametrize('fmt,frames_max,bytes_max', [
@@ -893,6 +900,7 @@ def capture_rows(tmp_path):
     with open(there, 'wb') as f:
         f.write(b'x')
     new = str(tmp_path / 'new.pcapng')
+    null = str(tmp_path / 'null.pcapng')
     return [
         ('bad interface', {'ifname': 'nope0', 'path': new, 'duration_ms': 10}, 'not_found'),
         ('existing path', {'ifname': 'wlan0', 'path': there, 'duration_ms': 10}, 'invalid_argument'),
@@ -902,6 +910,8 @@ def capture_rows(tmp_path):
         ('relative path', {'ifname': 'wlan0', 'path': 'rel.pcapng', 'duration_ms': 10}, 'invalid_argument'),
         ('no directory', {'ifname': 'wlan0', 'path': str(tmp_path / 'no' / 'c.pcapng'), 'duration_ms': 10},
          'invalid_argument'),
+        # a null for an optional param is the param left out (tool-calling models send them): the default format
+        ('null format', {'ifname': 'wlan0', 'path': null, 'duration_ms': 10, 'format': None}, 'ok'),
         ('dry run', {'ifname': 'wlan0', 'path': new, 'duration_ms': 10, 'dry_run': True}, 'ok'),   # makes no file
         ('made', {'ifname': 'wlan0', 'path': new, 'duration_ms': 10}, 'ok'),
     ]
@@ -914,11 +924,13 @@ def test_every_capture_answer_and_file_through_the_relay_is_the_direct_ones(chil
     child_env.setenv('RELAY_TEST_RECORD', rec)
     rows = capture_rows(tmp_path)
     lines = [INIT, INITED] + [call('rtl8814au_monitor_capture', a, i=n + 1) for n, (_, a, _) in enumerate(rows)]
-    new = rows[-1][1]['path']
+    made = [a['path'] for _, a, expect in rows if expect == 'ok' and not a.get('dry_run')]
     want = direct_bytes(lines)
-    with open(new, 'rb') as f:
-        direct_file = f.read()
-    os.unlink(new)
+    direct_files = {}
+    for new in made:
+        with open(new, 'rb') as f:
+            direct_files[new] = f.read()
+        os.unlink(new)
     code, got, err = relay_bytes(lines)
     assert code == 0, err
     for (name, _, expect), w, g in zip(rows, answers(want)[1:], answers(got)[1:]):
@@ -929,9 +941,10 @@ def test_every_capture_answer_and_file_through_the_relay_is_the_direct_ones(chil
             assert env['ok'] is False and env['error']['code'] == expect, (name, env['error'])
         assert g == w, name
     assert got == want
-    with open(new, 'rb') as f:
-        assert f.read() == direct_file
-    assert os.stat(new).st_mode & 0o777 == 0o600
+    for new in made:
+        with open(new, 'rb') as f:
+            assert f.read() == direct_files[new], new
+        assert os.stat(new).st_mode & 0o777 == 0o600
     assert not os.path.exists(str(tmp_path / 'no'))
     with open(rec) as f:
         methods = [json.loads(x)['method'] for x in f.read().splitlines() if x != 'RUN']
@@ -1048,8 +1061,11 @@ def test_an_exchange_finished_on_the_relays_host_equals_the_direct_answer_frame_
                                                                                           scenario, warning):
     direct = exchange_env(monkeypatch, args, scenario=scenario, **opts)
     monkeypatch.undo()
-    here, there, _ = relay_files(exchange=args.get('max_answers', 64), match=args.get('match'),
-                                 frames=[PROBE.hex()])
+    # the relay's own CaptureFiles of the call, as its harvest makes them from the args and options it sends
+    a = dict({'ifname': 'wlan0', 'frames': [PROBE.hex()], 'window_ms': 50}, **args)
+    sent = dict({'dry_run': False, 'strict': True, 'timeout_ms': ops.DEFAULT_TIMEOUT_MS, 'allow': ['transmit']}, **opts)
+    here = mcp_relay.call_files(M, 'monitor.exchange', {'op': 'monitor.exchange', 'args': a, 'opts': sent})
+    there, _ = wired(here)
     harvested = over_the_wire(exchange_env(monkeypatch, args, files=there, scenario=scenario, **opts))
     assert harvested['result']['$harvest'] == 'exchange'
     relayed = mcp_relay._finish(harvested, here)
@@ -1126,21 +1142,23 @@ sys.exit(serve.Endpoint(ops.Caller(load(), ops.REGISTRY, fake.FakeTransport(w)),
 ''' % os.path.dirname(os.path.abspath(__file__))
 
 
-def test_an_exchange_relayed_through_an_endpoint_process_equals_direct_mode_with_max_answers_left_out(child_env):
+@pytest.mark.parametrize('left_out', [{}, {'max_answers': None}])     # absent, or a null (a tool-calling model's)
+def test_an_exchange_relayed_through_an_endpoint_process_equals_direct_mode_with_max_answers_left_out(child_env,
+                                                                                                    left_out):
     # the whole wire: the relay's default max_answers (the catalog's), the window and heard steps through
     # Session.request and serve.py, and the answer finished here; more answers than the default keeps
     params = M.methods['monitor.exchange']['params']
     default = next(p['schema']['default'] for p in params if p['name'] == 'max_answers')
     busy = [(RESP, 1000000 + 1000 * n) for n in range(default + 50)]
-    direct = exchange_env(child_env, {}, replies=busy)
+    direct = exchange_env(child_env, left_out, replies=busy)
     child_env.undo()
     child_env.setenv('PYTHONPATH', SRC)
     child_env.setenv('PYTHONDONTWRITEBYTECODE', '1')
     child_env.setenv('RELAY_TEST_REPLIES', str(len(busy)))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', EXCHANGE_ENDPOINT])
     try:
-        relayed = caller.call('monitor.exchange', {'ifname': 'wlan0', 'frames': [PROBE.hex()], 'window_ms': 50},
-                              allow=('transmit',))
+        relayed = caller.call('monitor.exchange', dict({'ifname': 'wlan0', 'frames': [PROBE.hex()], 'window_ms': 50},
+                                                       **left_out), allow=('transmit',))
     finally:
         caller.close(0)
     assert direct['ok'] is True and len(direct['result']['answers']) == default

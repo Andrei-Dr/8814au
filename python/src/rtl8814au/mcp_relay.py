@@ -39,7 +39,7 @@ import sys
 import time
 
 from .errors import Rtl8814auError
-from .ops import DEFAULT_TIMEOUT_MS, error_envelope
+from .ops import DEFAULT_TIMEOUT_MS, bind_call, error_envelope
 from .serve import encode    # the line's encoding of captured bytes (a pcap's frames, sent to the endpoint)
 from .transport import TransportError
 
@@ -175,6 +175,7 @@ def _result_why(op, params, env, files):
     kind = result.get('$harvest') if isinstance(result, dict) else None
     if env.get('ok') is not True:
         return None if kind is None else 'the radio host answered %s with an error that carries a harvest' % op
+    # the client's dry_run as sent: an ok answer means the radio host took it, so it was a bool there and here
     if result is None and params['opts'].get('dry_run') is True:
         return None
     if kind != HARVEST_KINDS.get(op):
@@ -189,6 +190,34 @@ def _result_why(op, params, env, files):
         return ('the radio host answered monitor.capture with a file other than the one written here (%d frames, '
                 '%d bytes)' % (files.frames, files.size))
     return None
+
+
+def call_files(m, op, params):
+    """The CaptureFiles of the file op OP's call PARAMS (as this host sends them): every step is bound to the
+    client's own arguments, never to a step's. They are taken as the radio host binds them: the args and options
+    after the line's JSON round trip, through ops.bind_call with the catalog M, which the hello proved is the radio
+    host's (an explicit null is the param left out, a default filled in, a tuple a list); one call the radio host
+    refuses before its op runs (an argument or option that does not pass) takes no step at all."""
+    from ._capture import session
+    try:
+        wire = json.loads(json.dumps({'args': params['args'], 'opts': params['opts']}, separators=(',', ':'),
+                                     default=encode))
+        bound = bind_call(m, op, m.methods[op], wire['args'], **wire['opts'])
+    except Rtl8814auError as e:
+        return session.CaptureFiles(barred='it answers %s: %s' % (e.code, session.quoted(e.message, 80)))
+    except (TypeError, ValueError, RecursionError):     # the line cannot carry them: never sent to the radio host
+        return session.CaptureFiles(barred='its arguments do not cross the line')
+    dry = wire['opts']['dry_run']       # a bool here: a dry run takes no step but the pcap read
+    if op == 'monitor.capture':
+        # the file's format, header and bounds are the client's (the catalog's default when it gave none)
+        return session.CaptureFiles(path=bound['path'], dry_run=dry, **dict(
+            (name, bound[name]) for name in ('format', 'snaplen', 'ifname', 'max_frames', 'max_bytes')))
+    if op == 'monitor.exchange':
+        # the window keeps the client's max_answers (the catalog's default when it gave none), never a step's, and
+        # tells frames apart by the client's own match rule and sent frames, never the step's
+        return session.CaptureFiles(pcap=bound['pcap'], match=bound['match'], frames=bound['frames'],
+                                    exchange=bound['max_answers'], dry_run=dry)
+    return session.CaptureFiles(pcap=bound['pcap'], dry_run=dry)
 
 
 # The parameters that name a file: an op that takes one makes or reads a file, which a resend would meet again
@@ -469,23 +498,7 @@ class RemoteCaller(object):
                 except session.BadRow as e:
                     why = 'the radio host sent a sampled frame the ring never delivers (%s)' % e
             return self._refused(op, why)
-        from ._capture import session
-        # the file steps are bound to the client's own arguments, taken from this host's params, never a step's
-        args = params['args'] if isinstance(params['args'], dict) else {}
-        default = dict((p['name'], p['schema'].get('default')) for p in self.m.methods[op]['params'])
-        dry = params['opts'].get('dry_run') is True     # the client's: a dry run takes no step but the pcap read
-        if op == 'monitor.capture':
-            # the file's format, header and bounds are the client's (the catalog's default when it gave none)
-            files = session.CaptureFiles(path=args.get('path'), dry_run=dry, **dict(
-                (name, args.get(name, default[name]))
-                for name in ('format', 'snaplen', 'ifname', 'max_frames', 'max_bytes')))
-        elif op == 'monitor.exchange':
-            # the window keeps the client's max_answers (the catalog's default when it gave none), never a step's
-            # and tells frames apart by the client's own match rule and sent frames, never the step's
-            files = session.CaptureFiles(pcap=args.get('pcap'), match=args.get('match'), frames=args.get('frames'),
-                                         exchange=args.get('max_answers', default['max_answers']), dry_run=dry)
-        else:
-            files = session.CaptureFiles(pcap=args.get('pcap'), dry_run=dry)
+        files = call_files(self.m, op, params)
 
         def take(step):
             # a step outside the call is refused before anything of it is decoded; a step of the call's own that
@@ -540,6 +553,8 @@ class RemoteCaller(object):
         params = {'op': op, 'args': {} if args is None else args,
                   'opts': {'dry_run': dry_run, 'strict': strict, 'timeout_ms': timeout_ms,
                            'allow': list(allow) if isinstance(allow, (list, tuple)) else allow}}
+        # a timeout_ms the radio host refuses (ops.bind_call) sets only how long this host waits for that refusal;
+        # a file op of such a call takes no step (call_files)
         own_ms = (timeout_ms if isinstance(timeout_ms, int) and not isinstance(timeout_ms, bool) and timeout_ms > 0
                   else DEFAULT_TIMEOUT_MS)
         # one deadline for the whole call: a new session's hello, the answer and the one retry all fit in it

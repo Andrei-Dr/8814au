@@ -356,10 +356,14 @@ class CaptureFiles(object):
     refuse allow no create.
 
     DRY_RUN is the client's dry_run: a dry run takes only the read of PCAP (an inject or exchange plans its
-    frames from it) and refuses every other step."""
+    frames from it) and refuses every other step.
+
+    BARRED, when not None, says why the call takes no step at all: its arguments or options are ones the radio
+    host refuses before the op runs, so an honest one asks none."""
 
     def __init__(self, path=None, pcap=None, exchange=None, format='pcapng', snaplen=None, ifname=None,
-                 max_frames=None, max_bytes=None, match=None, frames=None, dry_run=False):
+                 max_frames=None, max_bytes=None, match=None, frames=None, dry_run=False, barred=None):
+        self.barred = barred
         self.dry_run = dry_run      # the client asked a dry run: it makes, writes and opens nothing
         self.match, self.sent = match, frames     # the client's exchange rule and frames (hex), or its pcap's
         self.files = LocalFiles()
@@ -433,6 +437,8 @@ class CaptureFiles(object):
 
     def _rule(self, do, named, req):
         """The rule of the call's own file that the step DO (of the path NAMED) breaks, in words, or None."""
+        if self.barred is not None:
+            return 'in a call the radio host refuses before its op runs (%s)' % self.barred
         if self.dry_run and do != 'pcap':
             # a dry run of monitor.capture returns before the op runs (no file step at all); one of monitor.inject
             # or monitor.exchange plans its frames, reading the client's pcap, and returns before it sends

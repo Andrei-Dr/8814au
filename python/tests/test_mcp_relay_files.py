@@ -67,7 +67,7 @@ def hostile_call(tmp_path, monkeypatch, op, args, steps, **opts):
     monkeypatch.setenv('RELAY_TEST_RECORD', str(rec))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
     try:
-        env = caller.call(op, args, timeout_ms=5000, **opts)
+        env = caller.call(op, args, **dict({'timeout_ms': 5000}, **opts))
     finally:
         caller.close(1)
     return env, json.loads(rec.read_text())
@@ -498,8 +498,9 @@ def test_a_radio_host_that_stops_reading_cannot_hold_the_relay_past_the_calls_de
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', STALL])
     caller.open()
     child, got = caller.session.p, {}
-    t = threading.Thread(target=lambda: got.update(env=caller.call('monitor.inject', args, timeout_ms=500)),
-                         daemon=True)
+    # allowed to transmit: the radio host refuses an inject that is not before it plans its frames (no pcap read)
+    t = threading.Thread(target=lambda: got.update(env=caller.call('monitor.inject', args, timeout_ms=500,
+                                                                   allow=('transmit',))), daemon=True)
     t0 = time.monotonic()
     t.start()
     t.join(mcp_relay.close_grace(500) + 1)
@@ -628,6 +629,40 @@ def test_a_write_that_fails_part_way_leaves_no_record_the_relay_did_not_count(tm
     here.abandon()
     with open(path, 'rb') as f:
         assert len(f.read()) == here.size == counted
+
+
+@pytest.mark.parametrize('extra,opts', [
+    ({'snapshot': 1}, {}),                  # a param monitor.capture does not have
+    ({'snaplen': 0}, {}),                   # a value its schema refuses
+    ({'format': 7}, {}),                    # a value of another type
+    ({}, {'dry_run': 1}),                   # options the radio host refuses before the op runs
+    ({}, {'timeout_ms': 0}),
+    ({}, {'allow': 'transmit'})])
+def test_a_call_the_radio_host_refuses_before_its_op_runs_takes_no_file_step(tmp_path, monkeypatch, extra, opts):
+    # the radio host binds the call's arguments and checks its options before the op runs, and refuses one that
+    # does not pass with no file step asked: the relay takes none either, also the create an honest capture of
+    # the arguments it does bind would ask
+    mine = tmp_path / 'mine.pcapng'
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', dict(capture_args(str(mine)), **extra),
+                            [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())}, {'do': 'close'}],
+                            **opts)
+    assert got[0]['error']['errno'] == errno.EPERM and listing(tmp_path) == []
+    assert 'refuses before' in got[0]['error']['strerror'], got[0]
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def test_a_transmit_the_client_did_not_allow_reads_no_pcap(tmp_path, monkeypatch):
+    # monitor.inject and monitor.exchange transmit: without allow transmit (and not a dry run) the radio host
+    # refuses them before they plan their frames, so the client's own pcap is not read for them either
+    (tmp_path / 'mine.pcap').write_bytes(b'not even a pcap')
+    args = {'ifname': 'wlan0', 'pcap': str(tmp_path / 'mine.pcap')}
+    for op in ('monitor.inject', 'monitor.exchange'):
+        env, got = hostile_call(tmp_path, monkeypatch, op, args, [{'do': 'pcap', 'path': args['pcap']}])
+        assert got[0]['error']['errno'] == errno.EPERM and 'refuses before' in got[0]['error']['strerror']
+        assert env['ok'] is False and env['error']['code'] == 'permission'
+        env, got = hostile_call(tmp_path, monkeypatch, op, args, [{'do': 'pcap', 'path': args['pcap']}],
+                                allow=('transmit',))
+        assert set(got[0]) == {'refused'}, got[0]      # allowed: the pcap is read (this one is not a pcap)
 
 
 @pytest.mark.parametrize('steps', [['create', 'close'], ['exists']])
