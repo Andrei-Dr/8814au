@@ -49,6 +49,12 @@ call rtw_sec_join_by_user\(padapter\); before rtw_do_join\(|->to_join = _TRUE
 in core/rtw_ioctl_set.c rtw_set_802_11_connect
 call rtw_sec_join_by_user\(padapter\); before rtw_do_join\(|->to_join = _TRUE
 
+# The two wireless-extension join requests end no link themselves: the
+# set-BSSID and set-SSID requests they call do, and say it first. They once
+# said it ahead of a mode change of their own, which ended the link before
+# the join request was reached; they change no mode now (commands.rules). Said
+# by a request that is then refused, it would leave a link up whose settings
+# are taken for a next join's.
 rule a join request that ends the link in place says first that the settings written on that link are the join's
 in core/rtw_ioctl_set.c rtw_set_802_11_bssid
 call rtw_sec_leave_link\(padapter\); before rtw_disassoc_cmd\(
@@ -57,9 +63,9 @@ call rtw_sec_leave_link\(padapter\); before rtw_disassoc_cmd\(
 in os_dep/linux/ioctl_linux.c rtw_wx_set_auth
 call rtw_sec_leave_link\(padapter\); inside if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED\)\) \{ before rtw_disassoc_cmd\(
 in os_dep/linux/ioctl_linux.c rtw_wx_set_wap
-call rtw_sec_leave_link\(padapter\); before rtw_set_802_11_infrastructure_mode\(
+never rtw_sec_leave_link\(|rtw_disassoc_cmd\(|rtw_indicate_disconnect\(|rtw_free_assoc_resources
 in os_dep/linux/ioctl_linux.c rtw_wx_set_essid
-call rtw_sec_leave_link\(padapter\); inside if \(wrqu->essid\.flags && wrqu->essid\.length\) \{ before rtw_set_802_11_infrastructure_mode\(
+never rtw_sec_leave_link\(|rtw_disassoc_cmd\(|rtw_indicate_disconnect\(|rtw_free_assoc_resources
 in os_dep/linux/ioctl_linux.c rtw_wx_set_mode
 guard if \(networkType != pmlmepriv->cur_network\.network\.InfrastructureMode\) => rtw_sec_leave_link\(padapter\); before rtw_set_802_11_infrastructure_mode\(
 

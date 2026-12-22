@@ -1030,15 +1030,15 @@ perl s/\tATOMIC_SET\(&pmlmeext->mgnt_seq, pattrib->seqnum\);/\tpmlmeext->mgnt_se
 
 mutant regression 439 (commands.rules): the set-BSSID request changes the mode for the network it found while it still holds the scan queue's lock -- the mode change takes the MLME lock under it, the order the join report takes the two in reversed
 file os_dep/linux/ioctl_linux.c
-perl s/(\n\t\t\tmode = pnetwork->network\.InfrastructureMode;\n\t\t\tfound = true;\n)/$1\t\t\trtw_set_802_11_infrastructure_mode(padapter, mode, 0);\n/
+perl s/(\tauthmode = padapter->securitypriv\.ndisauthtype;\n)(\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\/\* set_802_11_encryption_mode)/$1\t_enter_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n\tpnetwork = _rtw_find_network(&pmlmepriv->scanned_queue, (u8 *)temp->sa_data);\n\tif (pnetwork)\n\t\trtw_set_802_11_infrastructure_mode(padapter, pnetwork->network.InfrastructureMode, 0);\n\t_exit_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n$2/
 
 mutant regression 440 (commands.rules): the set-SSID request changes the mode for the network it found while it still holds the scan queue's lock
 file os_dep/linux/ioctl_linux.c
-perl s/(\n\t\t\t\tmode = pnetwork->network\.InfrastructureMode;\n\t\t\t\tfound = true;\n)/$1\t\t\t\trtw_set_802_11_infrastructure_mode(padapter, mode, 0);\n/
+perl s/(\t\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\t\/\* set_802_11_encryption_mode)/\t\t_enter_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n\t\tpnetwork = _rtw_find_same_network(&pmlmepriv->scanned_queue, &pmlmepriv->cur_network);\n\t\tif (pnetwork)\n\t\t\trtw_set_802_11_infrastructure_mode(padapter, pnetwork->network.InfrastructureMode, 0);\n\t\t_exit_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n$1/
 
 mutant regression 441 (commands.rules): the set-BSSID request takes the scan queue's lock again around the mode change it moved behind the lock
 file os_dep/linux/ioctl_linux.c
-perl s/(\n)(\tif \(found && !rtw_set_802_11_infrastructure_mode\(padapter, mode, 0\)\) \{\n\t\tret = -1;\n)(\t\tgoto cancel_ps_deny;\n\t\}\n)/$1\t_enter_critical_bh(&queue->lock, &irqL);\n$2\t\t_exit_critical_bh(&queue->lock, &irqL);\n$3\t_exit_critical_bh(&queue->lock, &irqL);\n/
+perl s/(\tauthmode = padapter->securitypriv\.ndisauthtype;\n)(\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\/\* set_802_11_encryption_mode)/$1\t_enter_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n\tpnetwork = _rtw_find_network(&pmlmepriv->scanned_queue, (u8 *)temp->sa_data);\n\tfound = pnetwork != NULL;\n\tif (found)\n\t\tmode = pnetwork->network.InfrastructureMode;\n\t_exit_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n\t_enter_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n\tif (found && !rtw_set_802_11_infrastructure_mode(padapter, mode, 0)) {\n\t\tret = -1;\n\t\t_exit_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n\t\tgoto cancel_ps_deny;\n\t}\n\t_exit_critical_bh(&pmlmepriv->scanned_queue.lock, &irqL);\n$2/
 
 mutant regression 444 (p2p-attrs.rules): a legacy P2P command copies the peer's Device Info into 50 bytes again to compare its first six -- a device name of 30 bytes makes the attribute longer, the copy reports nothing and the peer is not found
 file os_dep/linux/ioctl_linux.c
@@ -1391,3 +1391,27 @@ perl s/(\tif \(!rtw_bss_is_join_target\(padapter, &pnetwork->network\)\) \{\n\t\
 mutant regression 706 (station-id.rules): the last look at the candidate is taken only while a link is in place, and a roam target is joined without it once its link has ended
 file core/rtw_mlme.c
 perl s/\tif \(!rtw_bss_is_join_target\(adapter, &candidate->network\)\) \{\n\t\tret = _FAIL;/\tif (check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE && !rtw_bss_is_join_target(adapter, &candidate->network)) {\n\t\tret = _FAIL;/
+
+mutant regression 707 (station-id.rules): the set-BSSID request of the wireless extensions refuses the adapter's own address only in the join request it makes, behind the authentication mode the handler writes
+file os_dep/linux/ioctl_linux.c
+perl s/\tif \(rtw_bssid_is_own_addr\(padapter, \(const u8 \*\)temp->sa_data\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto cancel_ps_deny;\n\t\}\n\n//
+
+mutant regression 708 (station-id.rules): the set-BSSID request of the wireless extensions refuses the adapter's own address behind the authentication mode it writes for the join
+file os_dep/linux/ioctl_linux.c
+perl s/(\tif \(rtw_bssid_is_own_addr\(padapter, \(const u8 \*\)temp->sa_data\)\) \{\n\t\tret = -EINVAL;\n\t\tgoto cancel_ps_deny;\n\t\}\n\n)(.*?\n\tauthmode = padapter->securitypriv\.ndisauthtype;\n\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n)/$2$1/s
+
+mutant regression 709 (commands.rules): the set-BSSID request sets the mode of the interface to the type of the scan entry at the address asked for, so one beacon that says IBSS turns a station into an ad hoc interface
+file os_dep/linux/ioctl_linux.c
+perl s/(\tauthmode = padapter->securitypriv\.ndisauthtype;\n\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\/\* set_802_11_encryption_mode)/\t{\n\t\tstruct wlan_network *found = rtw_find_network(&pmlmepriv->scanned_queue, (u8 *)temp->sa_data);\n\n\t\tif (found && !rtw_set_802_11_infrastructure_mode(padapter, found->network.InfrastructureMode, 0)) {\n\t\t\tret = -1;\n\t\t\tgoto cancel_ps_deny;\n\t\t}\n\t}\n$1/
+
+mutant regression 710 (commands.rules): the set-SSID request sets the mode of a station to ad hoc when the name asked for is that of the network in use and its type is IBSS, the type a join of a forged entry left there
+file os_dep/linux/ioctl_linux.c
+perl s/(\t\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\t\/\* set_802_11_encryption_mode)/\t\tif (pmlmepriv->cur_network.network.InfrastructureMode == Ndis802_11IBSS)\n\t\t\tset_fwstate(pmlmepriv, WIFI_ADHOC_STATE);\n$1/
+
+mutant regression 711 (security-state.rules): the set-SSID request says that the settings written on the link are the next join's before the join request, which can still refuse and leave the link up
+file os_dep/linux/ioctl_linux.c
+perl s/(\t\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\t\/\* set_802_11_encryption_mode)/\t\trtw_sec_leave_link(padapter);\n$1/
+
+mutant regression 712 (security-state.rules): the set-BSSID request says that the settings written on the link are the next join's before the join request, which refuses the adapter's own address and leaves the link up
+file os_dep/linux/ioctl_linux.c
+perl s/(\tauthmode = padapter->securitypriv\.ndisauthtype;\n\trtw_set_802_11_authentication_mode\(padapter, authmode\);\n\t\/\* set_802_11_encryption_mode)/\trtw_sec_leave_link(padapter);\n$1/

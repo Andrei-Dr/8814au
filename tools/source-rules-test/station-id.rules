@@ -111,6 +111,8 @@ in core/rtw_ioctl_set.c rtw_set_802_11_connect
 guard if \(bssid && rtw_bssid_is_own_addr\(padapter, bssid\)\) \{ => status = _FAIL; => goto exit; before (pmlmepriv->assoc_by_bssid = _TRUE|bssid_valid = _FALSE|_enter_critical_bh\()
 in core/rtw_ioctl_set.c rtw_set_802_11_bssid
 guard if \(rtw_bssid_is_own_addr\(padapter, bssid\)\) \{ => status = _FAIL; => goto exit; before (pmlmepriv->assoc_by_bssid = _TRUE|_enter_critical_bh\()
+in os_dep/linux/ioctl_linux.c rtw_wx_set_wap
+guard if \(rtw_bssid_is_own_addr\(padapter, \(const u8 \*\)temp->sa_data\)\) \{ => ret = -EINVAL; => goto cancel_ps_deny; before (rtw_set_802_11_authentication_mode\(|rtw_set_802_11_bssid\()
 
 rule a scan entry of a type of network the interface's mode does not join is no candidate of a join or of a roam: an ad hoc interface takes IBSS networks only, an interface in any other mode infrastructure networks only
 in core/rtw_mlme.c rtw_bss_type_fits_mode

@@ -56,26 +56,36 @@ guard if \(!rtw_leave_ap_mode\(padapter, networkType\)\) \{ => ret = -EBUSY; => 
 guard if \(!rtw_leave_ap_mode\(padapter, networkType\)\) \{ => ret = -EBUSY; => goto exit; before rtw_ps_deny(_cancel)?\(padapter, PS_DENY_MONITOR_MODE\);
 guard if \(!rtw_leave_ap_mode\(padapter, networkType\)\) \{ => ret = -EBUSY; => goto exit; before rtw_p2p_(set_role|enable)\(
 
-rule a wireless-extension join request refuses for an AP or a mesh point: neither joins a BSS, and the request does not stop one to change the mode
+rule a wireless-extension join request refuses for an AP or a mesh point: neither joins a BSS
 in os_dep/linux/ioctl_linux.c rtw_wx_set_essid
-guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE [|] WIFI_MESH_STATE\)\) \{ => ret = -1; => goto cancel_ps_deny; before rtw_set_802_11_infrastructure_mode\(
+guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE [|] WIFI_MESH_STATE\)\) \{ => ret = -1; => goto cancel_ps_deny; before (rtw_set_802_11_infrastructure_mode\(|rtw_set_802_11_authentication_mode\(|rtw_set_802_11_ssid\()
 in os_dep/linux/ioctl_linux.c rtw_wx_set_wap
-guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE [|] WIFI_MESH_STATE\) == _TRUE\) \{ => ret = -1; => goto cancel_ps_deny; before rtw_set_802_11_infrastructure_mode\(
+guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE [|] WIFI_MESH_STATE\) == _TRUE\) \{ => ret = -1; => goto cancel_ps_deny; before (rtw_set_802_11_infrastructure_mode\(|rtw_set_802_11_authentication_mode\(|rtw_set_802_11_bssid\()
 
-# The mode change takes the MLME lock, and the join report takes the scan
-# queue's lock while it holds that one (rtw_joinbss_event_prehandle()): a
-# request that changed the mode with the scan queue's lock held took the two
-# in the other order. It also queues commands and reports the link's end,
-# which is no work for a spinlock that every scan result waits on.
-rule a wireless-extension join request takes the kind of network out of the scan queue under its lock and changes the mode after it let the lock go
+# These two requests once looked the network up in the scan queue and set
+# the mode of the interface to the type its entry had, first with the scan
+# queue's lock held (the mode change takes the MLME lock, and the join report
+# takes the two in the other order), then behind it. The type of a scan entry
+# is what one beacon or probe response said, and its sender is free to say
+# IBSS: a station asked to join a name or an address became an ad hoc
+# interface that way. A scan entry never sets the mode of an interface; only
+# a request for a mode does (rtw_wx_set_mode()). So the requests read no scan
+# entry, take no lock of the scan queue and change no mode: the join they ask
+# for is made in the mode the interface is in, and its candidate check passes
+# an entry of another type over.
+rule a wireless-extension join request changes no mode and reads no scan entry: it joins in the mode the interface is in
 in os_dep/linux/ioctl_linux.c rtw_wx_set_wap
-order _enter_critical_bh\(&queue->lock, &irqL\); => mode = pnetwork->network\.InfrastructureMode; => _exit_critical_bh\(&queue->lock, &irqL\); => if \(found && !rtw_set_802_11_infrastructure_mode\(padapter, mode, 0\)\) \{
-count 1 _exit_critical_bh\(&queue->lock, &irqL\);
-count 1 rtw_set_802_11_infrastructure_mode\(
+never rtw_set_802_11_infrastructure_mode\(
+never InfrastructureMode
+never (init_fwstate|set_fwstate|_clr_fwstate_)\(
+never scanned_queue|queue->lock
+need ^if \(rtw_set_802_11_bssid\(padapter, temp->sa_data\) == _FALSE\) \{$
 in os_dep/linux/ioctl_linux.c rtw_wx_set_essid
-order _enter_critical_bh\(&queue->lock, &irqL\); => mode = pnetwork->network\.InfrastructureMode; => _exit_critical_bh\(&queue->lock, &irqL\); => if \(found && !rtw_set_802_11_infrastructure_mode\(padapter, mode, 0\)\) \{
-count 1 _exit_critical_bh\(&queue->lock, &irqL\);
-count 1 rtw_set_802_11_infrastructure_mode\(
+never rtw_set_802_11_infrastructure_mode\(
+never InfrastructureMode
+never (init_fwstate|set_fwstate|_clr_fwstate_)\(
+never scanned_queue|queue->lock
+need ^if \(rtw_set_802_11_ssid\(padapter, &ndis_ssid\) == _FALSE\) \{$
 
 rule an AP or mesh stop leaves the key-table flag to the table wipe, which reads it to make the group frames the MAC was to encrypt stale
 in core/rtw_ap.c stop_ap_mode
