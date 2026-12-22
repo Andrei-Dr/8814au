@@ -310,6 +310,16 @@ _OPTION = struct.Struct('=HH')          # a pcapng option: code, length
 _IF_DESCRIPTION = 3
 
 
+def quoted(value, most=40):
+    """VALUE, something the radio host sent, as a refusal of this host names it: text or a number by its repr
+    cut to about MOST characters (marked when cut), an object or an array by its JSON type alone (never its
+    repr, which may be megabytes long or nested past what repr takes)."""
+    if isinstance(value, (dict, list, tuple)):
+        return 'a JSON %s' % ('object' if isinstance(value, dict) else 'array')
+    text = repr(value[:most] if isinstance(value, str) else value)
+    return text if len(text) <= most + 2 else text[:most] + '... (cut)'
+
+
 def _own(named, own, absolute=True):
     """Whether the path a step NAMED is exactly the call's OWN one (and that one absolute, when ABSOLUTE)."""
     return isinstance(own, str) and (os.path.isabs(own) or not absolute) and '\0' not in own and named == own
@@ -419,10 +429,10 @@ class CaptureFiles(object):
         if ok:
             return None
         if do in ('window', 'heard'):
-            return ('the radio host asked the step %r, which is not this call\'s own exchange window: refused, '
-                    'nothing was done' % (do,))
-        return ('the radio host asked the file step %r of %r, which is not this call\'s own %s: refused, nothing '
-                'was done' % (do, named, 'pcap' if do == 'pcap' else 'path'))
+            return ('the radio host asked the step %s, which is not this call\'s own exchange window: refused, '
+                    'nothing was done' % quoted(do))
+        return ('the radio host asked the file step %s of %s, which is not this call\'s own %s: refused, nothing '
+                'was done' % (quoted(do), quoted(named), 'pcap' if do == 'pcap' else 'path'))
 
     def _window_why(self, req):
         """Why the window step REQ does not tell frames apart by the client's own match rule and sent frames
@@ -468,14 +478,14 @@ class CaptureFiles(object):
         elif do == 'write':
             kind = req.get('kind')
             if type(kind) is not int or kind != self._bounds()[0]:     # a write follows an honest header
-                return self._deny('the radio host asked to write records of kind %.40r into the call\'s %s file: '
-                                  'refused, nothing was done' % (kind, self.format))
+                return self._deny('the radio host asked to write records of kind %s into the call\'s %s file: '
+                                  'refused, nothing was done' % (quoted(kind), self.format))
         elif do == 'truncate':
             size = req.get('size')
             mark = [m for m in self.marks if m[0] == size and type(size) is int]
             if not mark:
-                return self._deny('the radio host asked to cut the call\'s file to %.40r bytes, not a size this '
-                                  'relay wrote for the call: refused, nothing was done' % (size,))
+                return self._deny('the radio host asked to cut the call\'s file to %s bytes, not a size this '
+                                  'relay wrote for the call: refused, nothing was done' % quoted(size))
         self.created = self.created or do == 'create'
         self.read = self.read or do == 'pcap'
         self.opened = self.opened or do == 'window'

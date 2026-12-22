@@ -418,6 +418,18 @@ def test_another_catalog_met_on_the_retrys_new_session_answers_drift_naming_both
     assert '9.9+000000000000' in env['error']['message'] and M.rtw_api in env['error']['message']
 
 
+def test_another_catalog_is_named_cut_short(child_env):
+    # the radio host's hello names its catalog: the drift answer names it bounded, whatever it sent
+    child_env.setenv('RELAY_TEST_API_ID', '9.9+' + 'x' * 100000)
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        env = caller.call('iface.list', {})
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'drift'
+    assert '9.9+x' in env['error']['message'] and len(env['error']['message']) < 400
+
+
 def test_a_radio_host_with_another_catalog_is_refused_naming_both(child_env):
     child_env.setenv('RELAY_TEST_API_ID', '9.9+000000000000')
     code, got, err = relay_bytes([INIT, INITED, req(1, 'tools/list')])

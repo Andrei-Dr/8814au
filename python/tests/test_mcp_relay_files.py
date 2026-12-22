@@ -47,7 +47,8 @@ for line in inp:
             json.dump(got, f)
         steps = []      # later requests of this session ask no step
     if os.environ.get('RELAY_TEST_REPLY_ERROR'):
-        send({'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32603, 'message': 'no'}})
+        said = os.environ.get('RELAY_TEST_ERROR_MESSAGE', 'no')
+        send({'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32603, 'message': said}})
         continue
     result = json.loads(os.environ.get('RELAY_TEST_RESULT', '{}'))
     send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'ok': True, 'op': msg['params']['op'], 'result': result,
@@ -589,3 +590,35 @@ def test_a_relayed_exchange_window_with_another_rule_answers_permission(tmp_path
                             [window])
     assert got[0]['error']['errno'] == errno.EPERM
     assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+LONG = 'x' * 100000
+
+
+@pytest.mark.parametrize('steps', [
+    [{'do': LONG}], [{'do': 'exists', 'path': LONG}], [{'do': [[0] * 10] * 10000}],
+    [{'do': 'create', 'path': '{mine}', 'header': b64(honest_header())},
+     {'do': 'write', 'block': b64(b'\0' * 32), 'kind': LONG, 'limit': 1, 'room': 1}],
+    [{'do': 'create', 'path': '{mine}', 'header': b64(honest_header())}, {'do': 'truncate', 'size': LONG}]])
+def test_a_refusal_names_the_radio_hosts_words_cut_short(tmp_path, monkeypatch, steps):
+    # the client (often a model) reads the refusal: the radio host's text in it is bounded and called its own
+    mine = str(tmp_path / 'mine.pcapng')
+    steps = [dict(s, path=mine) if s.get('path') == '{mine}' else s for s in steps]
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(mine), steps)
+    message = env['error']['message']
+    assert env['error']['code'] == 'permission'
+    assert len(message) < 300 and message.startswith('the radio host'), message[:400]
+
+
+def test_a_jsonrpc_error_of_the_radio_host_is_named_cut_short(tmp_path, monkeypatch):
+    monkeypatch.setenv('RELAY_TEST_STEPS', '[]')
+    monkeypatch.setenv('RELAY_TEST_RECORD', str(tmp_path / 'answers.json'))
+    monkeypatch.setenv('RELAY_TEST_REPLY_ERROR', '1')
+    monkeypatch.setenv('RELAY_TEST_ERROR_MESSAGE', LONG)
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
+    try:
+        env = caller.call('iface.list', {}, timeout_ms=5000)
+    finally:
+        caller.close(1)
+    assert env['error']['code'] == 'kernel'
+    assert len(env['error']['message']) < 400 and 'radio host' in env['error']['message']

@@ -174,7 +174,8 @@ def _result_why(op, params, env, files):
     if result is None and params['opts'].get('dry_run') is True:
         return None
     if kind != HARVEST_KINDS.get(op):
-        return 'the radio host answered %s with a result of another op (harvest %.40r)' % (op, kind)
+        from ._capture.session import quoted
+        return 'the radio host answered %s with a result of another op (harvest %s)' % (op, quoted(kind))
     if op != 'monitor.capture':
         return None
     if not (files.begun and files.closed):
@@ -292,8 +293,9 @@ class Session(object):
             if msg.get('id') != mid:
                 continue
             if 'error' in msg:
+                from ._capture.session import quoted
                 e = msg['error'] if isinstance(msg['error'], dict) else {}
-                raise Refused('%s (%s)' % (e.get('message'), e.get('code')))
+                raise Refused('%s (%s)' % (quoted(e.get('message'), 200), quoted(e.get('code'))))
             return msg.get('result')
 
     def _next(self, deadline):
@@ -398,8 +400,9 @@ class RemoteCaller(object):
             raise OSError('no hello from the endpoint: %s' % e)
         there = (hello.get('sdk_version'), hello.get('api_id')) if isinstance(hello, dict) else (None, None)
         if there != (__version__, self.m.rtw_api):
+            from ._capture.session import quoted
             s.close(0)
-            raise Skew(SKEW % (there[0], there[1], __version__, self.m.rtw_api))
+            raise Skew(SKEW % (quoted(there[0]), quoted(there[1]), __version__, self.m.rtw_api))
         self.session = s
         return s
 
