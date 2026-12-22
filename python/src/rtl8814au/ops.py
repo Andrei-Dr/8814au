@@ -177,6 +177,39 @@ def _target(live, args):
     return None, None
 
 
+def bind_call(m, op, method, args, *, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS, allow=()):
+    """The checks of a call of OP (METHOD, of the catalog M) that read nothing but its ARGS and options, in the
+    order Caller.call makes them, before its op runs: the bound args (a null for an optional param is the param
+    left out, the catalog's defaults filled in), or Rtl8814auError invalid_argument. The relay makes the same
+    checks with this same function on the args and options it sends, so it holds a radio host to the arguments
+    that host binds, and takes no file step for a call that host refuses here."""
+    bound, errs = _schema.bind_params(method, args, m.schemas)
+    if errs:
+        raise Rtl8814auError('invalid_argument', '; '.join(errs),
+                             hint='describe %s shows its parameters' % op)
+    if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms < 1:
+        raise Rtl8814auError('invalid_argument', 'timeout_ms must be an integer of 1 or more, not %r'
+                             % (timeout_ms,), hint='the default is %d' % DEFAULT_TIMEOUT_MS)
+    if not isinstance(dry_run, bool):
+        raise Rtl8814auError('invalid_argument', 'dry_run must be True or False, not %r' % (dry_run,),
+                             hint='dry_run=True records the requests and sends none')
+    if not isinstance(allow, (list, tuple)) or not all(isinstance(a, str) for a in allow):
+        raise Rtl8814auError('invalid_argument', 'allow must be a list of safety class names, not %r'
+                             % (allow,), hint='allow takes %s' % ', '.join(GUARDED))
+    bad = [a for a in allow if a not in GUARDED]
+    if bad:
+        raise Rtl8814auError('invalid_argument', 'allow names no safety class that needs it: %s' % ', '.join(bad),
+                             hint='allow takes %s' % ', '.join(GUARDED))
+    safety = method['x-safety']
+    if safety in GUARDED and safety not in allow and not dry_run:
+        raise Rtl8814auError('invalid_argument',
+                             '%s is %s: it runs only when the call allows %s (nothing was sent)'
+                             % (op, safety, safety),
+                             hint='allow it (%s), or try it first as a dry run (%s)'
+                             % (allow_spellings(safety), DRY_RUN_SPELLINGS))
+    return bound
+
+
 class Caller(object):
     def __init__(self, manifest, registry, transport):
         self.m = manifest
@@ -192,30 +225,8 @@ class Caller(object):
             if op not in self.reg.ops:
                 raise Rtl8814auError('unavailable', '%s is %s' % (op, NOT_BUILT),
                                      hint='ops.list shows which ops this build runs')
-            bound, errs = _schema.bind_params(method, args, self.m.schemas)
-            if errs:
-                raise Rtl8814auError('invalid_argument', '; '.join(errs),
-                                     hint='describe %s shows its parameters' % op)
-            if isinstance(timeout_ms, bool) or not isinstance(timeout_ms, int) or timeout_ms < 1:
-                raise Rtl8814auError('invalid_argument', 'timeout_ms must be an integer of 1 or more, not %r'
-                                     % (timeout_ms,), hint='the default is %d' % DEFAULT_TIMEOUT_MS)
-            if not isinstance(dry_run, bool):
-                raise Rtl8814auError('invalid_argument', 'dry_run must be True or False, not %r' % (dry_run,),
-                                     hint='dry_run=True records the requests and sends none')
-            if not isinstance(allow, (list, tuple)) or not all(isinstance(a, str) for a in allow):
-                raise Rtl8814auError('invalid_argument', 'allow must be a list of safety class names, not %r'
-                                     % (allow,), hint='allow takes %s' % ', '.join(GUARDED))
-            bad = [a for a in allow if a not in GUARDED]
-            if bad:
-                raise Rtl8814auError('invalid_argument', 'allow names no safety class that needs it: %s' % ', '.join(bad),
-                                     hint='allow takes %s' % ', '.join(GUARDED))
+            bound = bind_call(self.m, op, method, args, dry_run=dry_run, timeout_ms=timeout_ms, allow=allow)
             safety = method['x-safety']
-            if safety in GUARDED and safety not in allow and not dry_run:
-                raise Rtl8814auError('invalid_argument',
-                                     '%s is %s: it runs only when the call allows %s (nothing was sent)'
-                                     % (op, safety, safety),
-                                     hint='allow it (%s), or try it first as a dry run (%s)'
-                                     % (allow_spellings(safety), DRY_RUN_SPELLINGS))
             ctx = Context(self.m, self.t, dry_run, timeout_ms, self.reg)
             writes = safety != 'read'
             need = method['x-privilege']
