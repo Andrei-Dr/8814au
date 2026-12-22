@@ -47,6 +47,31 @@ report `changed` and `previous`; disruptive ops need `--allow disruptive` (`allo
 repository's skill, `skills/rtl8814au/SKILL.md` and its references, is the full contract for scripts and LLM
 agents (`AGENTS.md` points coding agents at it), and `docs/API.md` the reference of every op on one page.
 
+## MCP, here or through a relay
+
+`python -m rtl8814au mcp` is an MCP server on stdin and stdout, run on the machine the adapter is plugged into.
+When that machine is small (a single-board computer whose CPU you also want to measure), run the server on a
+faster machine instead and let it reach the adapter's machine over ssh:
+
+```sh
+python -m rtl8814au mcp --remote user@radio-host [--remote-python /path/to/venv/bin/python]
+```
+
+The relay runs the MCP server on the machine you start it on. It keeps one ssh session open to
+`python -m rtl8814au serve` on the radio host, a small endpoint that runs each op on the kernel there and answers
+its envelope. Everything else is done on the relay's machine: the tool list, the skill resources and their search,
+the prompts and the session prime, and the decoding of the frames of `monitor.sample` (the radio host only reads
+them from the capture ring and sends them over once). A client cannot tell the two modes apart: every answer is
+the same, byte for byte.
+
+- Install the same rtl8814au version on both machines. The relay checks this at every session start and refuses
+  a radio host with another SDK version or catalog, naming both.
+- If the ssh session drops while an op runs, that op answers an `unavailable` error. For a write the outcome is
+  unknown and the relay does not send it again: read the state before you retry. A read is retried once on a new
+  session. The next op opens a new session.
+- An op that names a file (`monitor.capture`, and `monitor.inject` or `monitor.exchange` with `pcap`) still runs
+  whole on the radio host, so its path names a file there.
+
 ## Using scapy or dpkt
 
 The core reads radiotap and 802.11 headers itself and imports nothing beyond the standard library and pyroute2.
