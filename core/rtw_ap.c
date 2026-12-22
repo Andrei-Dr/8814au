@@ -1834,7 +1834,9 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	u16 cap, ht_cap = _FALSE;
 	uint ie_len = 0;
 	int group_cipher, pairwise_cipher;
-	u32 akm;
+	int rsn_group_cipher = 0, rsn_pairwise_cipher = 0;
+	u8 rsn_ok = _FALSE;
+	u32 akm = 0;
 	u8 mfp_opt = MFP_NO;
 	u8	channel, network_type;
 	u8 OUI1[] = {0x00, 0x50, 0xf2, 0x01};
@@ -1881,19 +1883,46 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 		return _FAIL;
 	}
 
+	/*
+	 * Every other refusal stands here as well, decided on the caller's
+	 * data before any of it replaces what is staged: a start or a beacon
+	 * update that is refused leaves the network, the security settings and
+	 * the station table as they were. Nothing behind the copy fails.
+	 */
+	if (pbss_network->InfrastructureMode != Ndis802_11APMode
+	    && pbss_network->InfrastructureMode != Ndis802_11_mesh) {
+		rtw_warn_on(1);
+		return _FAIL;
+	}
+
+#ifdef CONFIG_RTW_MESH
+	if (MLME_IS_MESH(padapter)) {
+		p = rtw_get_ie(pbuf + _BEACON_IE_OFFSET_, WLAN_EID_MESH_ID, &ie_len, len - _BEACON_IE_OFFSET_);
+		if (p && ie_len > (sint)sizeof(pbss_network->mesh_id.Ssid))
+			return _FAIL;
+	}
+#endif
+
+	/* the RSN element is parsed once, here; the wpa2 settings below take what it said */
+	p = rtw_get_ie(pbuf + _BEACON_IE_OFFSET_, _RSN_IE_2_, &ie_len, len - _BEACON_IE_OFFSET_);
+	if (p && ie_len > 0
+	    && rtw_parse_wpa2_ie(p, ie_len + 2, &rsn_group_cipher, &rsn_pairwise_cipher, &akm, &mfp_opt) == _SUCCESS)
+		rsn_ok = _TRUE;
+	if (!MLME_IS_MESH(padapter) && mfp_opt == MFP_INVALID) {
+		RTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\n", FUNC_ADPT_ARG(padapter));
+		return _FAIL;
+	}
+
+	/* the AP's own entry in the station table: the one that is there, or a new one */
+	if (!rtw_get_stainfo(&padapter->stapriv, adapter_mac_addr(padapter))
+	    && !rtw_alloc_stainfo(&padapter->stapriv, adapter_mac_addr(padapter)))
+		return _FAIL;
+
 	pbss_network->IELength = len;
 
 	_rtw_memset(ie, 0, MAX_IE_SZ);
 
 	_rtw_memcpy(ie, pbuf, pbss_network->IELength);
-
-
-	if (pbss_network->InfrastructureMode != Ndis802_11APMode
-		&& pbss_network->InfrastructureMode != Ndis802_11_mesh
-	) {
-		rtw_warn_on(1);
-		return _FAIL;
-	}
 
 
 	rtw_ap_check_scan(padapter);
@@ -1919,9 +1948,7 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	/* SSID */
 	p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _SSID_IE_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
 	/* an SSID is 32 bytes at most: rtw_bcn_data_ok() above let no longer element through */
-	if (p && ie_len > (sint)sizeof(pbss_network->Ssid.Ssid))
-		return _FAIL;
-	if (p && ie_len > 0) {
+	if (p && ie_len > 0 && ie_len <= (sint)sizeof(pbss_network->Ssid.Ssid)) {
 		_rtw_memset(&pbss_network->Ssid, 0, sizeof(NDIS_802_11_SSID));
 		_rtw_memcpy(pbss_network->Ssid.Ssid, (p + 2), ie_len);
 		pbss_network->Ssid.SsidLength = ie_len;
@@ -1935,9 +1962,8 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	/* Mesh ID */
 	if (MLME_IS_MESH(padapter)) {
 		p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, WLAN_EID_MESH_ID, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
-		if (p && ie_len > (sint)sizeof(pbss_network->mesh_id.Ssid))
-			return _FAIL;
-		if (p && ie_len > 0) {
+		/* a Mesh ID longer than its field was refused ahead of the copy */
+		if (p && ie_len > 0 && ie_len <= (sint)sizeof(pbss_network->mesh_id.Ssid)) {
 			_rtw_memset(&pbss_network->mesh_id, 0, sizeof(NDIS_802_11_SSID));
 			_rtw_memcpy(pbss_network->mesh_id.Ssid, (p + 2), ie_len);
 			pbss_network->mesh_id.SsidLength = ie_len;
@@ -1978,70 +2004,26 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 
 	psecuritypriv->wpa_psk = 0;
 
-	/* wpa2 */
-	akm = 0;
-	group_cipher = 0;
-	pairwise_cipher = 0;
+	/* wpa2: what the RSN element said when it was parsed ahead of the copy */
 	psecuritypriv->wpa2_group_cipher = _NO_PRIVACY_;
 	psecuritypriv->wpa2_pairwise_cipher = _NO_PRIVACY_;
-	p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _RSN_IE_2_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));
-	if (p && ie_len > 0) {
-		if (rtw_parse_wpa2_ie(p, ie_len + 2, &group_cipher, &pairwise_cipher, &akm, &mfp_opt) == _SUCCESS) {
-			psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
-			psecuritypriv->ndisauthtype = Ndis802_11AuthModeWPA2PSK;
-			psecuritypriv->dot8021xalg = 1;/* psk,  todo:802.1x */
-			psecuritypriv->wpa_psk |= BIT(1);
+	if (rsn_ok) {
+		psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+		psecuritypriv->ndisauthtype = Ndis802_11AuthModeWPA2PSK;
+		psecuritypriv->dot8021xalg = 1;/* psk,  todo:802.1x */
+		psecuritypriv->wpa_psk |= BIT(1);
 
-			psecuritypriv->wpa2_group_cipher = group_cipher;
-			psecuritypriv->wpa2_pairwise_cipher = pairwise_cipher;
+		psecuritypriv->wpa2_group_cipher = rsn_group_cipher;
+		psecuritypriv->wpa2_pairwise_cipher = rsn_pairwise_cipher;
 
-			/*
-			Kernel < v5.1, the auth_type set as NL80211_AUTHTYPE_AUTOMATIC 
-			in cfg80211_rtw_start_ap().
-			if the AKM SAE in the RSN IE, we have to update the auth_type for SAE
-			in rtw_check_beacon_data().
-			*/
-			if (CHECK_BIT(WLAN_AKM_TYPE_SAE, akm))
-				psecuritypriv->auth_type = NL80211_AUTHTYPE_SAE;
-#if 0
-			switch (group_cipher) {
-			case WPA_CIPHER_NONE:
-				psecuritypriv->wpa2_group_cipher = _NO_PRIVACY_;
-				break;
-			case WPA_CIPHER_WEP40:
-				psecuritypriv->wpa2_group_cipher = _WEP40_;
-				break;
-			case WPA_CIPHER_TKIP:
-				psecuritypriv->wpa2_group_cipher = _TKIP_;
-				break;
-			case WPA_CIPHER_CCMP:
-				psecuritypriv->wpa2_group_cipher = _AES_;
-				break;
-			case WPA_CIPHER_WEP104:
-				psecuritypriv->wpa2_group_cipher = _WEP104_;
-				break;
-			}
-
-			switch (pairwise_cipher) {
-			case WPA_CIPHER_NONE:
-				psecuritypriv->wpa2_pairwise_cipher = _NO_PRIVACY_;
-				break;
-			case WPA_CIPHER_WEP40:
-				psecuritypriv->wpa2_pairwise_cipher = _WEP40_;
-				break;
-			case WPA_CIPHER_TKIP:
-				psecuritypriv->wpa2_pairwise_cipher = _TKIP_;
-				break;
-			case WPA_CIPHER_CCMP:
-				psecuritypriv->wpa2_pairwise_cipher = _AES_;
-				break;
-			case WPA_CIPHER_WEP104:
-				psecuritypriv->wpa2_pairwise_cipher = _WEP104_;
-				break;
-			}
-#endif
-		}
-
+		/*
+		Kernel < v5.1, the auth_type set as NL80211_AUTHTYPE_AUTOMATIC 
+		in cfg80211_rtw_start_ap().
+		if the AKM SAE in the RSN IE, we have to update the auth_type for SAE
+		in rtw_check_beacon_data().
+		*/
+		if (CHECK_BIT(WLAN_AKM_TYPE_SAE, akm))
+			psecuritypriv->auth_type = NL80211_AUTHTYPE_SAE;
 	}
 
 	/* wpa */
@@ -2117,12 +2099,9 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 		/* MFP is mandatory for secure mesh */
 		if (padapter->mesh_info.mesh_auth_id)
 			mfp_opt = MFP_REQUIRED;
-	} else
-#endif
-	if (mfp_opt == MFP_INVALID) {
-		RTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\n", FUNC_ADPT_ARG(padapter));
-		return _FAIL;
 	}
+#endif
+	/* an MFP setting that is not valid was refused ahead of the copy */
 	psecuritypriv->mfp_opt = mfp_opt;
 
 	/* wmm */
@@ -2372,19 +2351,6 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	rtw_ies_get_chbw(pbss_network->IEs + _BEACON_IE_OFFSET_, pbss_network->IELength - _BEACON_IE_OFFSET_
 		, &pmlmepriv->ori_ch, &pmlmepriv->ori_bw, &pmlmepriv->ori_offset, 1, 1);
 	rtw_warn_on(pmlmepriv->ori_ch == 0);
-
-	{
-		/* alloc sta_info for ap itself */
-
-		struct sta_info *sta;
-
-		sta = rtw_get_stainfo(&padapter->stapriv, pbss_network->MacAddress);
-		if (!sta) {
-			sta = rtw_alloc_stainfo(&padapter->stapriv, pbss_network->MacAddress);
-			if (sta == NULL)
-				return _FAIL;
-		}
-	}
 
 	rtw_startbss_cmd(padapter, RTW_CMDF_WAIT_ACK);
 	{

@@ -1,0 +1,20 @@
+# Beacon data from user space (an AP start, a beacon update): checked whole
+# before any of it is staged, so that data which is refused replaces nothing.
+
+rule beacon data that is refused replaces nothing: every refusal stands ahead of the copy into the staged network
+in core/rtw_ap.c rtw_check_beacon_data
+guard if \(!MLME_IS_AP\(padapter\) && !MLME_IS_MESH\(padapter\)\) => return _FAIL; before pbss_network->IELength = len;
+guard if \(!rtw_bcn_data_ok\(pbuf, len, MAX_IE_SZ, sizeof\(pbss_network->Ssid\.Ssid\)\)\) \{ => return _FAIL; before pbss_network->IELength = len;
+guard if \(pbss_network->InfrastructureMode != Ndis802_11APMode && pbss_network->InfrastructureMode != Ndis802_11_mesh\) \{ => return _FAIL; before pbss_network->IELength = len;
+guard if \(!MLME_IS_MESH\(padapter\) && mfp_opt == MFP_INVALID\) \{ => return _FAIL; before pbss_network->IELength = len;
+guard if \(!rtw_get_stainfo\(&padapter->stapriv, adapter_mac_addr\(padapter\)\) && !rtw_alloc_stainfo\(&padapter->stapriv, adapter_mac_addr\(padapter\)\)\) => return _FAIL; before pbss_network->IELength = len;
+count 6 ^return _FAIL;$
+count 1 ^pbss_network->IELength = len;$
+need ^return ret;$
+
+rule the RSN element of beacon data is parsed once, in the caller's data, and its result is what gets staged
+in core/rtw_ap.c rtw_check_beacon_data
+count 1 rtw_parse_wpa2_ie\(
+count 1 _RSN_IE_2_
+call p = rtw_get_ie\(pbuf \+ _BEACON_IE_OFFSET_, _RSN_IE_2_, &ie_len, len - _BEACON_IE_OFFSET_\); before pbss_network->IELength = len;
+guard if \(rsn_ok\) \{ => psecuritypriv->wpa2_group_cipher = rsn_group_cipher; => psecuritypriv->wpa2_pairwise_cipher = rsn_pairwise_cipher;
