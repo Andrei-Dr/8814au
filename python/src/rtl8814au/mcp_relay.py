@@ -47,6 +47,8 @@ UNREACHABLE = 'the radio host is unreachable: no session to its endpoint could b
 GONE = ('the radio host connection ended while %s was in flight: the outcome is unknown (it may or may not have '
         'run) and it was not resent')
 GONE_READ = 'the radio host connection ended while %s was in flight, and again on the one retry of this read'
+GONE_UNSENT = ('the radio host connection ended while %s was in flight, and the one retry of this read was not sent: '
+               '%s')
 LATE = ('the radio host gave no answer to %s within its timeout_ms + 5 s: the session was closed; the outcome is '
         'unknown (it may or may not have run) and it was not resent')
 OVERLONG = ('the radio host sent a line longer than %s bytes while %s was in flight: the session was closed; the '
@@ -159,6 +161,10 @@ class Late(Gone):
 
 class Overlong(Late):
     """The endpoint sent a line longer than MAX_LINE_BYTES: the session is discarded, the request not resent."""
+
+
+class Unsent(Gone):
+    """The retry of a dropped read was not sent: no fresh session in the call's time, or too little of it left."""
 
 
 class Refused(Exception):
@@ -388,13 +394,14 @@ class RemoteCaller(object):
         for n in range(tries):
             try:
                 if n:
-                    # the retry: a fresh session, and the op sent again only if its own timeout still fits
+                    # the retry: a fresh session, and the op sent again only if its own timeout still fits; a
+                    # fresh session with another catalog answers drift, as at the start
                     try:
                         self.open(deadline)
-                    except (OSError, Skew):
-                        raise Gone('no fresh session for the retry')
+                    except OSError:
+                        raise Unsent('no fresh session to the radio host could be opened within the call\'s time')
                     if deadline - time.monotonic() < own_ms / 1000.0:
-                        raise Gone('too little of the call\'s time left for the retry')
+                        raise Unsent('less than its own timeout_ms of the call\'s time was left')
                 else:
                     self.open(deadline)
                 if op in HARVESTED:
@@ -414,9 +421,12 @@ class RemoteCaller(object):
                                       hint='check the ssh target and that rtl8814au is installed there')
             except Refused as e:
                 return self._envelope(op, 'kernel', 'the radio host\'s endpoint refused the call: %s' % e)
-            except Gone:
+            except Gone as e:
                 if n + 1 < tries:
                     continue
+                if isinstance(e, Unsent):
+                    return self._envelope(op, 'unavailable', GONE_UNSENT % (op, e), retryable=True,
+                                          hint='the next call opens a new session')
                 if tries > 1:
                     return self._envelope(op, 'unavailable', GONE_READ % op, retryable=True,
                                           hint='the next call opens a new session')

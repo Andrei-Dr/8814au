@@ -360,7 +360,7 @@ def test_a_read_that_answers_late_is_not_resent_and_the_call_ends_within_its_gra
     assert env['ok'] is False and env['error']['code'] == 'unavailable'
     assert 'outcome is unknown' in env['error']['message']
     assert records(rec) == ['RUN', 'hello', 'iface.list']          # sent once
-    assert took < mcp_relay.close_grace(100) + 0.5
+    assert took < 2.5               # the fake answers after 3 s: the call did not wait for it
 
 
 def test_a_retry_after_a_drop_is_bounded_by_the_calls_own_grace_hello_included(child_env, tmp_path):
@@ -380,8 +380,42 @@ def test_a_retry_after_a_drop_is_bounded_by_the_calls_own_grace_hello_included(c
     finally:
         caller.close(0)
     assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert 'again' not in env['error']['message'] and 'retry of this read was not sent' in env['error']['message']
     assert records(rec).count('iface.list') == 1
-    assert took < mcp_relay.close_grace(100) + 0.5
+    assert took < 2.5               # the slow hello takes 3 s: the call did not wait for it
+
+
+def test_a_retry_with_less_than_the_ops_own_timeout_left_is_not_sent_and_says_so(child_env, tmp_path):
+    # the read drops at once; the fresh session's hello outlasts the slack the call has beyond the op's timeout
+    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.01)
+    rec = str(tmp_path / 'rec')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    child_env.setenv('RELAY_TEST_DIE_ON', 'iface.list')
+    child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        caller.open()
+        env = caller.call('iface.list', {}, timeout_ms=2000)
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert 'again' not in env['error']['message'] and 'retry of this read was not sent' in env['error']['message']
+    assert records(rec).count('iface.list') == 1
+
+
+def test_another_catalog_met_on_the_retrys_new_session_answers_drift_naming_both(child_env, tmp_path):
+    # the read drops once and the radio host the retry reaches runs another catalog: drift, as at the start
+    child_env.setenv('RELAY_TEST_DIE_ON', 'iface.list')
+    child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        caller.open()
+        child_env.setenv('RELAY_TEST_API_ID', '9.9+000000000000')     # read by the next endpoint started
+        env = caller.call('iface.list', {})
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'drift'
+    assert '9.9+000000000000' in env['error']['message'] and M.rtw_api in env['error']['message']
 
 
 def test_a_radio_host_with_another_catalog_is_refused_naming_both(child_env):
