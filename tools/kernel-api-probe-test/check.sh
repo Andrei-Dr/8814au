@@ -94,6 +94,21 @@ void synchronize_rcu_expedited(void);
 void synchronize_sched_expedited_wait(void);	/* decoy: a longer name */
 void asynchronize_sched(void);			/* decoy: a longer name */
 H
+# fn-has fixtures: the shape the Makefile's proc-data probe reads. proc_fs.h
+# declared PDE_DATA() until mainline 5.17 renamed it pde_data(); RHEL 9 carries
+# the rename in its 5.14 headers.
+cat > "$tmp/linux/proc_fs-upper.h" <<'H'
+/* the data of a proc entry; later kernels call this pde_data() */
+extern void *PDE_DATA(const struct inode *);
+extern void *proc_get_parent_data(const struct inode *);
+H
+cat > "$tmp/linux/proc_fs-lower.h" <<'H'
+static inline void *pde_data(const struct inode *inode)
+{
+	return inode->i_private;
+}
+extern void *proc_get_parent_data(const struct inode *);
+H
 cp "$tmp/net/cfg80211.h" "$tmp/other/mac80211.h"
 
 c=$tmp/net/cfg80211.h d=$tmp/linux/netdevice.h
@@ -118,6 +133,11 @@ expect 0 "fn-has: its name in a comment and in longer names does not declare it"
 expect 1 "fn-has: the same header still declares synchronize_rcu" fn-has "$u3" synchronize_rcu 'synchronize_rcu(void)'
 expect 0 "fn-has: a header that does not exist keeps the fallback" fn-has "$tmp/linux/none.h" synchronize_sched 'synchronize_sched(void)'
 
+p1=$tmp/linux/proc_fs-upper.h p2=$tmp/linux/proc_fs-lower.h
+expect 0 "fn-has: proc_fs.h with PDE_DATA() alone does not declare pde_data" fn-has "$p1" pde_data 'const struct inode'
+expect 1 "fn-has: proc_fs.h after the rename declares pde_data, its body on the next line" fn-has "$p2" pde_data 'const struct inode'
+expect 0 "fn-has: a header that does not exist keeps the fallback" fn-has "$tmp/linux/none.h" pde_data 'const struct inode'
+
 # The Makefile calls the probe through rtw_kapi, which must stop the build on a failed probe
 # rather than define the macro from nothing. The definition is taken from the Makefile itself.
 mk=$(cd "$(dirname "$0")/../.." && pwd)/Makefile
@@ -131,6 +151,24 @@ if /usr/bin/grep -qF -- '-DRTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED=$(call rtw_kapi,fn
 	echo "ok   Makefile: RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED is probed from the target's rcupdate.h"
 else
 	echo "FAIL Makefile: RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED is not probed from the target's rcupdate.h with fn-has"
+	fail=$((fail + 1))
+fi
+# The proc files read their entry's data through the name the target's
+# proc_fs.h declares (os_dep/linux/rtw_proc.c rtw_pde_data): a kernel that
+# took the rename under an older version number has no PDE_DATA() to call.
+n=$((n + 1))
+if /usr/bin/grep -qF -- '-DRTW_HAS_LOWERCASE_PDE_DATA=$(call rtw_kapi,fn-has $(srctree)/include/linux/proc_fs.h pde_data' "$mk"; then
+	echo "ok   Makefile: RTW_HAS_LOWERCASE_PDE_DATA is probed from the target's proc_fs.h"
+else
+	echo "FAIL Makefile: RTW_HAS_LOWERCASE_PDE_DATA is not probed from the target's proc_fs.h with fn-has"
+	fail=$((fail + 1))
+fi
+n=$((n + 1))
+src=$(dirname "$mk")/os_dep/linux/rtw_proc.c
+if /usr/bin/grep -q '^#elif RTW_HAS_LOWERCASE_PDE_DATA$' "$src" && ! /usr/bin/grep -q 'KERNEL_VERSION(5, 17, 0)' "$src"; then
+	echo "ok   rtw_proc.c: the name of the proc data reader follows the probe, not the version"
+else
+	echo "FAIL rtw_proc.c: the name of the proc data reader is chosen by a version test"
 	fail=$((fail + 1))
 fi
 expect_mk() { # expect_mk <want> <description> <probe args...>: what make prints for the macro value
@@ -153,6 +191,8 @@ expect_mk() { # expect_mk <want> <description> <probe args...>: what make prints
 expect_mk "X=1" "Makefile: a probe that answers gives its answer" op-has "$c" add_key link_id
 expect_mk "X=1" "Makefile: the rcupdate probe through rtw_kapi says the declaration is there" fn-has "$u1" synchronize_sched void
 expect_mk "X=0" "Makefile: ...and 0 on the consolidated header" fn-has "$u3" synchronize_sched void
+expect_mk "X=1" "Makefile: the proc_fs probe through rtw_kapi says pde_data is there" fn-has "$p2" pde_data 'const struct inode'
+expect_mk "X=0" "Makefile: ...and 0 on the header with PDE_DATA() alone" fn-has "$p1" pde_data 'const struct inode'
 expect_mk "X=0" "Makefile: a probe that finds nothing gives 0" op-has "$c" no_such_op wiphy
 expect_mk "" "Makefile: a failed probe stops the build" op-has "$tmp/other/mac80211.h" add_key link_id
 

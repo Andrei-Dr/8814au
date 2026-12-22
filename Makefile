@@ -2407,6 +2407,12 @@ endif
 ifneq ($(wildcard $(srctree)/include/linux/usb.h),)
 ccflags-y += -DRTW_USB_DRIVER_HAS_DRVWRAP=$(call rtw_kapi,struct-has $(srctree)/include/linux/usb.h usb_driver drvwrap)
 endif
+ifneq ($(wildcard $(srctree)/include/linux/proc_fs.h),)
+# which name reads the data of a proc entry (os_dep/linux/rtw_proc.c
+# rtw_pde_data): RHEL 9 took the rename of PDE_DATA() to pde_data() into its
+# 5.14 headers, so the header is asked and not the version
+ccflags-y += -DRTW_HAS_LOWERCASE_PDE_DATA=$(call rtw_kapi,fn-has $(srctree)/include/linux/proc_fs.h pde_data 'const struct inode')
+endif
 ifneq ($(wildcard $(srctree)/include/linux/rcupdate.h),)
 # whose grace period the transmit key hand-over waits for (core/rtw_xmit.c
 # rtw_tx_key_sync): RHEL 8.10 backported the RCU flavor consolidation to its
