@@ -171,6 +171,27 @@ def test_a_step_before_this_calls_create_or_of_no_known_kind_is_refused(tmp_path
     assert env['ok'] is False and env['error']['code'] == 'permission'
 
 
+@pytest.mark.parametrize('step', [{'do': 'window', 'max_answers': 4}, {'do': 'heard'},
+                                  {'do': 'remove', 'path': '/etc/hosts', 'header': 5}])
+@pytest.mark.parametrize('op', ['monitor.capture', 'monitor.inject'])
+def test_a_step_outside_the_call_is_refused_also_when_it_does_not_decode(tmp_path, monkeypatch, op, step):
+    # nothing of a step is decoded before it is known to be the call's: a step of a shape no honest radio host
+    # sends is refused like any other step outside the call, and the radio host's own answer does not pass
+    args = (capture_args(str(tmp_path / 'c.pcapng')) if op == 'monitor.capture'
+            else {'ifname': 'wlan0', 'pcap': str(tmp_path / 'p.pcap')})
+    env, got = hostile_call(tmp_path, monkeypatch, op, args, [step])
+    assert got[0]['error']['errno'] == errno.EPERM
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def test_a_step_outside_the_call_that_does_not_decode_wins_over_a_jsonrpc_error(tmp_path, monkeypatch):
+    monkeypatch.setenv('RELAY_TEST_REPLY_ERROR', '1')
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(tmp_path / 'c.pcapng')),
+                            [{'do': 'heard'}])
+    assert got[0]['error']['errno'] == errno.EPERM
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
 def test_the_clients_own_relative_pcap_is_read_as_direct_mode_reads_it(tmp_path, monkeypatch):
     # direct mode reads a relative pcap where it runs; the relay reads the client's own one where the relay runs
     from rtl8814au._capture import session

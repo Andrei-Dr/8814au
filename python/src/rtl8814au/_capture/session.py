@@ -443,6 +443,13 @@ class CaptureFiles(object):
         self.refused = why
         return {'error': {'errno': errno.EPERM, 'strerror': why}}
 
+    def screen(self, req):
+        """The refusal answer of the step REQ as it came off the line (nothing of it decoded yet), or None when
+        it is the call's to take: a step outside the call is refused whatever its fields hold, also a field no
+        honest radio host sends and that would not decode."""
+        why = self._refuse(req)
+        return None if why is None else self._deny(why)
+
     def answer(self, req):
         why = self._refuse(req)
         if why is not None:

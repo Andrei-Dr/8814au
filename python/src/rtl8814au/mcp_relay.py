@@ -435,8 +435,21 @@ class RemoteCaller(object):
                                          exchange=args.get('max_answers', default['max_answers']))
         else:
             files = session.CaptureFiles(pcap=args.get('pcap'))
+
+        def take(step):
+            # a step outside the call is refused before anything of it is decoded; a step of the call's own that
+            # does not decode (a block that is not base64) is answered an error, as any failed step is
+            refused = files.screen(step)
+            if refused is not None:
+                return refused
+            try:
+                step = decode_step(step)
+            except Exception as e:
+                return {'error': {'errno': None, 'strerror': 'the file step does not decode here: %s'
+                                                             % type(e).__name__}}
+            return files.answer(step)
         try:
-            env = self._request('harvest', params, wait, lambda step: files.answer(decode_step(step)))
+            env = self._request('harvest', params, wait, take)
         except (Gone, Refused):
             if files.refused is None:
                 raise
