@@ -144,7 +144,9 @@ def test_frames_the_kernel_refused_are_reported_and_nothing_is_heard():
 # ---- the deadline ----
 
 def test_the_window_cut_by_the_calls_deadline_warns_and_says_so():
-    env, _ = one({'window_ms': 5000}, timeout_ms=150)
+    # the deadline runs on the real clock: it must leave the send room on a loaded host (150 ms did not, and the
+    # inject met the deadline before the window opened), and still cut the window well short
+    env, _ = one({'window_ms': 5000}, timeout_ms=1000)
     res = valid(env)
     assert res['stopped_at_deadline'] is True
     assert any('window_ms 5000 is cut to' in w and 'timeout_ms' in w for w in env['warnings'])
