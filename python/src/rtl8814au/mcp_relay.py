@@ -84,9 +84,15 @@ FILE_OPS = ('monitor.capture', 'monitor.inject', 'monitor.exchange')
 def _finish(env):
     """ENV with a harvested result decoded here into the result the op answers in direct mode."""
     result = env.get('result') if isinstance(env, dict) else None
-    if isinstance(result, dict) and result.get('$harvest') == 'sample':
+    kind = result.get('$harvest') if isinstance(result, dict) else None
+    if kind == 'sample':
         from ._capture import session
         env['result'] = session.finish_sample(result).to_json()
+    elif kind == 'exchange':
+        # the radio host's warnings come first: the window's own (iface down, window cut, overflow) follow
+        from .op_monitor import finish_exchange
+        env['result'], more = finish_exchange(result)
+        env['warnings'] = env['warnings'] + more
     return env
 
 
@@ -267,7 +273,7 @@ class RemoteCaller(object):
         from ._capture import session
         files = session.CaptureFiles()
         try:
-            return self._request('harvest', params, wait, files.answer)
+            return _finish(self._request('harvest', params, wait, files.answer))
         finally:
             files.abandon()     # a session that ended mid-capture leaves the file closed with what it holds
 

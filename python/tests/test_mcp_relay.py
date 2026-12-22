@@ -702,3 +702,108 @@ def test_every_capture_answer_and_file_through_the_relay_is_the_direct_ones(chil
     with open(rec) as f:
         methods = [json.loads(x)['method'] for x in f.read().splitlines() if x != 'RUN']
     assert set(methods) == {'hello', 'harvest'}  # every capture is a harvest: its file is the relay's
+
+
+# monitor.exchange in relay mode: the radio host sends and harvests the answer window (the frames as the ring
+# delivered them, the window's times and how it ended); the relay's host tells the echo from the answers, applies
+# the rule and writes the warnings (op_monitor.finish_exchange).
+
+PROBE = bytes.fromhex('40003c00ffffffffffff020000000001020000000001' '0000')
+RESP = bytes.fromhex('50000000020000000001020000000002020000000002' '4006')
+BEACON = bytes.fromhex('80000000ffffffffffff020000000003020000000003' '0000')
+WINDOW_REPLIES = [(RESP, 1000000), (BEACON, 2000000), (RESP, 3000000), (RESP, 400000000), (RESP, -5000000)]
+
+
+class SteppedClock(object):
+    """The host's clocks for one run: they move only by each read and each sleep, so two runs of the same op
+    read the same times in the same order and their answers can be compared byte for byte."""
+    EPOCH_NS = 1765238400 * 10 ** 9
+
+    def __init__(self):
+        self.t = 10 ** 12
+
+    def _read(self):
+        self.t += 1000
+        return self.t
+
+    def monotonic(self):
+        return self._read() / 1e9
+
+    def monotonic_ns(self):
+        return self._read()
+
+    def time_ns(self):
+        return self.EPOCH_NS + self._read()
+
+    def time(self):
+        return self.time_ns() / 1e9
+
+    def sleep(self, seconds):
+        self.t += int(seconds * 1e9)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def exchange_env(monkeypatch, args, files=None, replies=WINDOW_REPLIES, **opts):
+    """The envelope of one monitor.exchange over the fake (a radio that hears itself and REPLIES) on a stepped
+    clock, OPTS the call's options; with FILES, run as the endpoint runs it inside a relay harvest."""
+    from rtl8814au import op_monitor
+    from rtl8814au._capture import session
+    clock = SteppedClock()
+    for mod in (op_monitor, ops):
+        monkeypatch.setattr(mod, 'time', clock)
+    monkeypatch.setattr(fake, '_time', clock)
+    w = fake.with_exchange_replies(fake.with_self_rx(fake.world()), replies)
+    c = ops.Caller(M, ops.REGISTRY, fake.FakeTransport(w))
+    a = dict({'ifname': 'wlan0', 'frames': [PROBE.hex()], 'window_ms': 50}, **args)
+    if files is None:
+        return c.call('monitor.exchange', a, allow=('transmit',), **opts)
+    with session.harvesting(files=files):
+        return c.call('monitor.exchange', a, allow=('transmit',), **opts)
+
+
+def over_the_wire(env):
+    """A harvest's envelope as the relay reads it off the endpoint's line."""
+    return json.loads(json.dumps(env, separators=(',', ':')))
+
+
+@pytest.mark.parametrize('args,opts', [
+    ({}, {}), ({'max_answers': 1}, {}), ({'count': 3, 'interval_ms': 10}, {}),
+    ({'match': {'addr2': '02:00:00:00:00:03'}}, {}), ({'window_ms': 5000}, {'timeout_ms': 300})])
+def test_an_exchange_finished_on_the_relays_host_equals_the_direct_answer_frame_for_frame(monkeypatch, args, opts):
+    direct = exchange_env(monkeypatch, args, **opts)
+    monkeypatch.undo()
+    _, there, _ = relay_files()
+    harvested = over_the_wire(exchange_env(monkeypatch, args, files=there, **opts))
+    assert harvested['result']['$harvest'] == 'exchange'
+    relayed = mcp_relay._finish(harvested)
+    assert json.dumps(relayed, separators=(',', ':')) == json.dumps(direct, separators=(',', ':'))
+    assert direct['ok'] is True and direct['result']['self_rx']['count'] >= 1
+    assert direct['result']['answers'] or args.get('match')
+
+
+def test_the_scenarios_of_the_window_reach_every_warning_and_answer_kind(monkeypatch):
+    many = exchange_env(monkeypatch, {'max_answers': 1})
+    monkeypatch.undo()
+    cut = exchange_env(monkeypatch, {'window_ms': 5000}, replies=[(RESP, 1000000)], timeout_ms=300)
+    assert any('more frames after max_answers' in w for w in many['warnings'])
+    assert any('is cut to' in w for w in cut['warnings'])
+
+
+def test_the_radio_host_decodes_no_frame_of_a_relayed_exchange(monkeypatch):
+    from rtl8814au import _exchange, radiotap
+    from rtl8814au._capture import frame
+    _, there, _ = relay_files()
+
+    def never(*a, **kw):
+        raise AssertionError('the radio host decoded a frame of the window')
+    for mod, name in ((radiotap, 'parse_rx'), (radiotap, 'length'), (_exchange, 'match'),
+                      (frame.Frame, 'to_json')):
+        monkeypatch.setattr(mod, name, never)
+    harvested = over_the_wire(exchange_env(monkeypatch, {}, files=there))
+    monkeypatch.undo()
+    assert harvested['ok'] is True, harvested
+    assert harvested['result']['$harvest'] == 'exchange' and len(harvested['result']['frames']) >= 4
+    finished = mcp_relay._finish(harvested)
+    assert len(finished['result']['answers']) == 2

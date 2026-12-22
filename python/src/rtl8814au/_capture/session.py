@@ -107,6 +107,27 @@ def harvest_files():
     return getattr(_HARVEST, 'files', None)
 
 
+def harvesting_now():
+    """Whether an op on this thread runs inside a relay harvest (its frames are decoded on the relay's host)."""
+    return getattr(_HARVEST, 'on', False)
+
+
+def raw_rows(frames):
+    """FRAMES undecoded, as they cross to the relay: [ts_ns, len, cap_len, the stored bytes] each. Nothing of a
+    frame but these four values is read."""
+    return [[f.ts_ns, f.len, f.cap_len, bytes(f.data).hex()] for f in frames]
+
+
+def frames_of(rows):
+    """The frames of ROWS (raw_rows()) rebuilt on this host, to be decoded here."""
+    frames = []
+    for ts_ns, wire, cap, data in rows:
+        f = PyFrame.__new__(PyFrame)
+        f.ts_ns, f.len, f.cap_len, f.data = ts_ns, wire, cap, bytes.fromhex(data)
+        frames.append(f)
+    return frames
+
+
 class Harvest(object):
     """A sample's frames, undecoded, and what the report needs: to_json() is its wire form."""
     __slots__ = ('frames', 'tally', 'ended', 'ran_ms', 'store', 'engine', 'payload')
@@ -116,7 +137,7 @@ class Harvest(object):
         self.store, self.engine, self.payload = store, engine, payload
 
     def to_json(self):
-        return {'$harvest': 'sample', 'frames': [[f.ts_ns, f.len, f.cap_len, bytes(f.data).hex()] for f in self.frames],
+        return {'$harvest': 'sample', 'frames': raw_rows(self.frames),
                 'tally': self.tally.to_json(), 'ended': self.ended, 'ran_ms': self.ran_ms, 'store': self.store,
                 'engine': self.engine, 'payload': self.payload}
 
@@ -124,11 +145,7 @@ class Harvest(object):
 def finish_sample(doc):
     """The SampleResult of a Harvest's wire form DOC: its frames decoded here, the report counted here from the
     radio host's numbers, exactly as _sample() builds it from the ring."""
-    frames = []
-    for ts_ns, wire, cap, data in doc['frames']:
-        f = PyFrame.__new__(PyFrame)
-        f.ts_ns, f.len, f.cap_len, f.data = ts_ns, wire, cap, bytes.fromhex(data)
-        frames.append(f)
+    frames = frames_of(doc['frames'])
     # the engine names the host that ran each part: the harvest the radio host's, the parser this one's
     engine = dict(doc['engine'], parser=_impl.engine_info()['parser'])
     return sample_result(frames, Tally.from_json(doc['tally']), doc['ended'], doc['ran_ms'], doc['store'],
