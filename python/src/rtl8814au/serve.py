@@ -32,6 +32,8 @@ from . import __version__
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 # The keyword options of ops.Caller.call, by the names it takes them under.
 CALL_OPTS = ('dry_run', 'strict', 'timeout_ms', 'allow')
+# The ops whose file is the relay's: their harvest asks it each step of the file (_capture.session.RemoteFiles).
+FILE_OPS = ('monitor.capture',)
 
 
 class WireError(Exception):
@@ -64,6 +66,8 @@ class Endpoint(object):
     def __init__(self, caller, out):
         self.caller = caller
         self.out = out
+        self.inp = None             # the input serve() reads: a file step's answer is its next line
+        self._mid = None            # the id of the request being answered
         self.methods = {'hello': self.hello, 'call': self.call, 'listdir': self.listdir, 'harvest': self.harvest}
 
     def _write(self, msg):
@@ -95,8 +99,31 @@ class Endpoint(object):
     def harvest(self, params):
         from ._capture import session
         op, args, opts = call_params(params)
-        with session.harvesting():
+        files = session.RemoteFiles(self._asker(self._mid)) if op in FILE_OPS else None
+        with session.harvesting(files):
             return self.caller.call(op, args, **opts)
+
+    def _asker(self, mid):
+        """ask(do, params) for the call MID: a `file` request to the relay (params.call names the call), and
+        the relay's answer to it, the next line of the input."""
+        sent = [0]
+
+        def ask(do, params):
+            sent[0] += 1
+            rid = 'file-%s-%d' % (mid, sent[0])
+            self._write({'jsonrpc': '2.0', 'id': rid, 'method': 'file', 'params': dict(params, do=do, call=mid)})
+            while True:
+                line = self.inp.readline()
+                if not line:
+                    raise BrokenPipeError('the relay ended before it answered the file step %s' % do)
+                try:
+                    msg = json.loads(line.decode('utf-8'))
+                except (UnicodeDecodeError, ValueError):
+                    continue
+                if isinstance(msg, dict) and msg.get('id') == rid:
+                    got = msg.get('result')
+                    return got if isinstance(got, dict) else {'error': {'errno': None, 'strerror': 'no answer'}}
+        return ask
 
     # JSON-RPC
 
@@ -127,6 +154,7 @@ class Endpoint(object):
         if not isinstance(params, dict):
             return self._error(mid, INVALID_PARAMS, 'params must be an object')
         fn = self.methods.get(method)
+        self._mid = mid
         if fn is None:
             return self._error(mid, METHOD_NOT_FOUND, 'no method %s; the methods: %s'
                                % (method, ', '.join(sorted(self.methods))))
@@ -141,6 +169,7 @@ class Endpoint(object):
     def serve(self, inp):
         """Answer the lines of INP until it ends or OUT closes; 0. sys.stdout is sys.stderr while it runs, so
         text printed inside an op never reaches OUT."""
+        self.inp = inp
         saved, sys.stdout = sys.stdout, sys.stderr
         try:
             while True:

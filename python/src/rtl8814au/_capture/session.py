@@ -16,6 +16,7 @@ once or counted unread, in order; a reader that stops in the middle of a block, 
 where it stopped at its next call.
 """
 import errno
+import struct
 import os
 import threading
 import time
@@ -26,6 +27,7 @@ from operator import length_hint
 
 from . import _impl, _py, bpf
 from .backend import PacketBackend
+from ._py import RingCorrupt
 from .frame import CaptureFile, CaptureReport, PyFrame, SampleResult, Tally, no_signal_count, no_signal_of
 from .ring import Ring, ViewHeld
 from .. import pcap
@@ -79,14 +81,22 @@ def sample(ifname, max_frames=16, timeout_ms=2000, payload=False):
 class harvesting(object):
     """Inside `with harvesting():` a sample is not decoded: _sample() answers a Harvest, the frames as the ring
     delivered them and the ring's numbers, which finish_sample() turns into the SampleResult on another host.
-    The radio host's half of a sample the MCP relay decodes on its own host (serve.py)."""
+    With files (a RemoteFiles), a capture's file is that host's: _capture() runs here in its own order, and
+    every step of its file (is it there, make it, write a block's records, cut it back, close it, take it away)
+    is asked of the other host, which writes and counts the records (CaptureFiles). The radio host's half of
+    the ops the MCP relay finishes on its own host (serve.py)."""
+
+    def __init__(self, files=None):
+        self.files = files
 
     def __enter__(self):
         _HARVEST.on = True
+        _HARVEST.files = self.files
         return self
 
     def __exit__(self, kind, error, trace):
         _HARVEST.on = False
+        _HARVEST.files = None
 
 
 _HARVEST = threading.local()
@@ -114,8 +124,10 @@ def finish_sample(doc):
         f = PyFrame.__new__(PyFrame)
         f.ts_ns, f.len, f.cap_len, f.data = ts_ns, wire, cap, bytes.fromhex(data)
         frames.append(f)
+    # the engine names the host that ran each part: the harvest the radio host's, the parser this one's
+    engine = dict(doc['engine'], parser=_impl.engine_info()['parser'])
     return sample_result(frames, Tally.from_json(doc['tally']), doc['ended'], doc['ran_ms'], doc['store'],
-                         doc['engine'], doc['payload'])
+                         engine, doc['payload'])
 
 
 def sample_result(frames, tally, ended, ran_ms, store, engine, payload):
@@ -124,6 +136,142 @@ def sample_result(frames, tally, ended, ran_ms, store, engine, payload):
                                                  sum(1 for frame in frames if frame.cap_len < frame.len),
                                                  sum(1 for frame in frames if frame.rtap is None),
                                                  None, store, engine, no_signal_count(frames)), payload)
+
+
+class LocalFiles(object):
+    """A capture's file on this host, step by step as _capture() takes it: made with mode "x" and 0600 (landed
+    in made inside the call that makes it), its records written by this host's record writer."""
+
+    def __init__(self):
+        self.made = []
+
+    def exists(self, path):
+        return os.path.lexists(path)
+
+    def engine(self, info):
+        return info
+
+    def create(self, path, header):
+        _new_file(self.made, path)
+        _write_all(self.made[0].fileno(), header)
+
+    def fileno(self):
+        return self.made[0].fileno()
+
+    def writer(self):
+        return _impl.record_writer()
+
+    def truncate(self, size):
+        os.ftruncate(self.made[0].fileno(), size)
+
+    def close(self):
+        self.made[0].close()
+
+    def remove(self, path):
+        os.unlink(path)
+
+
+# The jobs of a capture the host that writes its file runs: its engine fields name that host's implementation.
+_FILE_JOBS = ('parser', 'writer')
+_BLK_LEN = struct.Struct('=I')                  # blk_len of struct tpacket_block_desc, at byte 20 of a block
+_BLK_LEN_AT = 20
+
+
+class RemoteFiles(object):
+    """A capture's file on the host that asked for the op (the MCP relay): each step of LocalFiles is asked of
+    it with ask(do, params), which returns its answer; an answer {"error": ...} is raised here as the error the
+    step met there, so _capture() answers it exactly as it answers its own. A block's records are written
+    there: the block crosses as the ring delivered it, and the counts come back."""
+
+    def __init__(self, ask):
+        self._ask = ask
+        self._there = {}
+        self.made = []
+
+    def _step(self, do, params):
+        got = self._ask(do, params)
+        error = got.get('error') if isinstance(got, dict) else {'errno': None, 'strerror': 'no answer'}
+        if error is None:
+            return got
+        if 'reason' in error:
+            raise RingCorrupt(error['reason'], error['detail'])
+        raise OSError(error.get('errno'), error.get('strerror'))
+
+    def exists(self, path):
+        got = self._step('exists', {'path': path})
+        self._there = got.get('engine') or {}
+        return got['exists']
+
+    def engine(self, info):
+        return dict(info, **dict((job, self._there[job]) for job in _FILE_JOBS if job in self._there))
+
+    def create(self, path, header):
+        self._step('create', {'path': path, 'header': bytes(header).hex()})
+        self.made.append(path)
+
+    def fileno(self):
+        return None
+
+    def writer(self):
+        return self._write
+
+    def _write(self, fd, lease, base, block_bytes, kind, limit, room):
+        with memoryview(lease) as view:
+            used = _BLK_LEN.unpack_from(view, base + _BLK_LEN_AT)[0]
+            data = view[base:base + (used if 0 < used <= block_bytes else block_bytes)].hex()
+        got = self._step('write', {'block': data, 'kind': kind, 'limit': limit, 'room': room})
+        return tuple(got['wrote'])
+
+    def truncate(self, size):
+        self._step('truncate', {'size': size})
+
+    def close(self):
+        self._step('close', {})
+
+    def remove(self, path):
+        self._step('remove', {'path': path})
+
+
+class CaptureFiles(object):
+    """The relay's half of a capture whose op runs on the radio host: answer() takes each step RemoteFiles asks
+    on this host's file, the records written and counted by this host's record writer."""
+
+    def __init__(self):
+        self.files = LocalFiles()
+        self.writer = None
+
+    def answer(self, req):
+        do = req.get('do')
+        try:
+            if do == 'exists':
+                return {'exists': self.files.exists(req['path']), 'engine': _impl.engine_info()}
+            if do == 'create':
+                self.files.create(req['path'], bytes.fromhex(req['header']))
+            elif do == 'write':
+                if self.writer is None:
+                    self.writer = self.files.writer()
+                block = bytearray.fromhex(req['block'])
+                return {'wrote': list(self.writer(self.files.fileno(), block, 0, len(block), req['kind'],
+                                                  req['limit'], req['room']))}
+            elif do == 'truncate':
+                self.files.truncate(req['size'])
+            elif do == 'close':
+                self.files.close()
+            elif do == 'remove':
+                self.files.remove(req['path'])
+            else:
+                return {'error': {'errno': None, 'strerror': 'no file step %r' % (do,)}}
+        except RingCorrupt as error:
+            return {'error': {'reason': error.reason, 'detail': str(error.message).split('): ', 1)[-1]}}
+        except OSError as error:
+            return {'error': {'errno': error.errno, 'strerror': error.strerror or str(error)}}
+        return {}
+
+    def abandon(self):
+        """The session ended with the capture in flight: the file, if it was made, is closed as it is (it holds
+        its header and the whole blocks of records written until then)."""
+        if self.files.made:
+            _quietly(self.files.made[0].close)
 
 
 def _sample(backend, max_frames, timeout_ms, payload, clock):
@@ -212,14 +360,16 @@ def _capture(backend, path, format, snaplen, duration_ms, max_frames, max_bytes,
     if max_bytes is not None and len(header) > max_bytes:
         raise CaptureError('invalid_argument', 'max_bytes %d does not hold the file\'s own header of %d bytes'
                            % (max_bytes, len(header)))
-    if os.path.lexists(path):
+    # The file's steps: this host's own, or (harvesting with files) the relay's, asked in this same order
+    files = getattr(_HARVEST, 'files', None) or LocalFiles()
+    if files.exists(path):
         raise _exists(path)
-    engine = _impl.engine_info()                # what serves this capture, as it is when the capture opens
-    write = _impl.record_writer()
+    engine = files.engine(_impl.engine_info())  # what serves this capture, as it is when the capture opens
+    write = files.writer()
     # Everything this call opens is known to the handler below from the instruction it exists: the ring by
-    # its name, the file by being in `made` (it lands there inside the call that creates it).
+    # its name, the file by being in `files.made` (it lands there inside the call that creates it).
     ring = None
-    made = []
+    made = files.made
     begun = False                               # the header is in the file: from here on the file is kept
     # What the file holds, replaced in one store when a block's records are in it: its size, its frames, how
     # many of them are cut or malformed, which block the last store was for and how many of its frames it took,
@@ -234,31 +384,30 @@ def _capture(backend, path, format, snaplen, duration_ms, max_frames, max_bytes,
         # The file is made only now, with the ring open: a capture that cannot start leaves no file behind.
         # Mode "x": the call fails if anything is at that path.
         try:
-            _new_file(made, path)
-            _write_all(made[0].fileno(), header)
+            files.create(path, header)
         except OSError as error:
             raise _file_error(error, path) from None
         begun = True
         started = clock()
         deadline = None if duration_ms is None else started + duration_ms * _NS_PER_MS
         try:
-            ended = _fill(ring, made[0].fileno(), write, kind, max_frames, max_bytes, deadline, clock, path, held)
+            ended = _fill(ring, files.fileno(), write, kind, max_frames, max_bytes, deadline, clock, path, held)
         except KeyboardInterrupt:
             ended = 'interrupted'
-        _settle(made[0], ring, held[0])
+        _settle(files, ring, held[0])
         ring.close()
         ran_ms = (clock() - started) // _NS_PER_MS
         try:
-            made[0].close()
+            files.close()
         except OSError as error:
             raise _write_failed(error, path, held[0][1], held[0][0]) from None
     except BaseException as error:
         if made:
             if begun:
-                _quietly(_settle, made[0], ring, held[0])
-            _quietly(made[0].close)
+                _quietly(_settle, files, ring, held[0])
+            _quietly(files.close)
             if not begun:                       # the file is this call's own (mode "x" made it): take it away
-                _quietly(os.unlink, path)
+                _quietly(files.remove, path)
         if ring is not None:
             _abandon(ring)
         if isinstance(error, OSError) and not isinstance(error, CaptureError):
@@ -592,10 +741,10 @@ def _fill(ring, fd, write, kind, max_frames, max_bytes, deadline, clock, path, h
             return 'max_frames'
 
 
-def _settle(out, ring, state):
+def _settle(files, ring, state):
     """Make the file and the ring say what `state` says: cut the file back to the records that were counted,
     and count of the held block the frames that are in the file."""
-    os.ftruncate(out.fileno(), state[0])
+    files.truncate(state[0])
     held = ring.held
     if held is not None:
         ring.release(taken=state[5] if held.seq == state[4] else 0)

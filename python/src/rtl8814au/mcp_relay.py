@@ -75,8 +75,10 @@ def _seam(command):
     return list(command)
 
 
-# The ops whose frames are decoded here: the radio host only harvests them (serve.py harvest).
-HARVESTED = ('monitor.sample',)
+# The ops whose frames are decoded or written here: the radio host only harvests them (serve.py harvest). A
+# capture's file is this host's: the radio host asks each step of it (session.CaptureFiles answers them).
+HARVESTED = ('monitor.sample', 'monitor.capture')
+FILE_OPS = ('monitor.capture',)
 
 
 def _finish(env):
@@ -115,7 +117,8 @@ class Skew(Exception):
 
 class Session(object):
     """One endpoint process (the ssh session): requests written one line each, answers read until the one with
-    the request's id. Frames notifications in between go to the request's on_note."""
+    the request's id. A `file` request the endpoint makes in between (a step of the file of the capture in
+    flight, params.call naming the request) is answered with on_file(params); any other gets an error."""
 
     def __init__(self, command):
         self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
@@ -123,24 +126,31 @@ class Session(object):
         self._buf = bytearray()
         self._id = 0
 
-    def request(self, method, params, timeout_s, on_note=None):
-        self._id += 1
-        mid = self._id
-        line = json.dumps({'jsonrpc': '2.0', 'id': mid, 'method': method, 'params': params},
-                          separators=(',', ':')).encode('utf-8') + b'\n'
+    def _send(self, msg, what):
+        line = json.dumps(msg, separators=(',', ':')).encode('utf-8') + b'\n'
         try:
             self.p.stdin.write(line)
             self.p.stdin.flush()
         except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
-            raise Gone('the session ended before the request was written')
+            raise Gone('the session ended before %s was written' % what)
+
+    def request(self, method, params, timeout_s, on_file=None):
+        self._id += 1
+        mid = self._id
+        self._send({'jsonrpc': '2.0', 'id': mid, 'method': method, 'params': params}, 'the request')
         deadline = time.monotonic() + timeout_s
         while True:
             msg = self._next(deadline)
             if not isinstance(msg, dict):
                 continue
-            if msg.get('method') == 'frames' and 'id' not in msg:
-                if on_note is not None and isinstance(msg.get('params'), dict) and msg['params'].get('id') == mid:
-                    on_note(msg['params'])
+            if 'method' in msg and 'id' in msg:
+                step = msg.get('params')
+                if (msg['method'] == 'file' and on_file is not None and isinstance(step, dict)
+                        and step.get('call') == mid):
+                    result = on_file(step)
+                else:
+                    result = {'error': {'errno': None, 'strerror': 'no %s request is open here' % msg['method']}}
+                self._send({'jsonrpc': '2.0', 'id': msg['id'], 'result': result}, 'an answer')
                 continue
             if msg.get('id') != mid:
                 continue
@@ -251,10 +261,20 @@ class RemoteCaller(object):
         if s is not None:
             s.close(0)
 
-    def _request(self, method, params, timeout_s, on_note=None):
+    def _harvest(self, op, params, wait):
+        if op not in FILE_OPS:
+            return _finish(self._request('harvest', params, wait))
+        from ._capture import session
+        files = session.CaptureFiles()
+        try:
+            return self._request('harvest', params, wait, files.answer)
+        finally:
+            files.abandon()     # a session that ended mid-capture leaves the file closed with what it holds
+
+    def _request(self, method, params, timeout_s, on_file=None):
         s = self.open()
         try:
-            return s.request(method, params, timeout_s, on_note)
+            return s.request(method, params, timeout_s, on_file)
         except Gone:
             self._drop()
             raise
@@ -273,7 +293,7 @@ class RemoteCaller(object):
         for n in range(tries):
             try:
                 if op in HARVESTED:
-                    return _finish(self._request('harvest', params, wait))
+                    return self._harvest(op, params, wait)
                 return self._request('call', params, wait)
             except Skew as e:
                 return self._envelope(op, 'drift', str(e), hint='the relay serves one catalog: the same SDK on '

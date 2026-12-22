@@ -73,7 +73,7 @@ class E(serve.Endpoint):
         if rec:
             with open(rec, 'a') as f:
                 f.write(line.decode())
-        if msg.get('method') == 'call' and msg['params'].get('op') in die_on:
+        if msg.get('method') in ('call', 'harvest') and msg['params'].get('op') in die_on:
             if not once or not os.path.exists(once):
                 if once:
                     open(once, 'w').close()
@@ -289,7 +289,7 @@ def test_a_read_that_names_a_file_is_never_resent_after_a_drop(child_env, tmp_pa
     child_env.setenv('RELAY_TEST_RECORD', rec)
     child_env.setenv('RELAY_TEST_DIE_ON', 'monitor.capture')
     child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
-    args = {'ifname': 'mon0', 'path': str(tmp_path / 'c.pcapng'), 'duration_ms': 10}
+    args = {'ifname': 'wlan0', 'path': str(tmp_path / 'c.pcapng'), 'duration_ms': 10}
     code, got, _ = relay_bytes([INIT, INITED, call('rtl8814au_monitor_capture', args, i=1)])
     env = json.loads(answers(got)[1]['result']['content'][0]['text'])
     assert env['ok'] is False and env['error']['code'] == 'unavailable'
@@ -473,3 +473,171 @@ def test_the_endpoint_runs_as_python_m_rtl8814au_serve_and_ends_at_eof():
     p = subprocess.run([sys.executable, '-m', 'rtl8814au', 'serve'], input=b'', capture_output=True,
                        env=env_for(), cwd=ROOT, timeout=60)
     assert p.returncode == 0 and p.stdout == b''
+
+
+# monitor.capture in relay mode: the radio host runs the op and the harvest; the file is made, written and
+# counted on the relay's host (session.CaptureFiles), asked over the session (session.RemoteFiles).
+
+def many_script(fk, blocks=3, per_block=40):
+    """Enough frames that a max_bytes of 4096 is reached inside a block, in BLOCKS ring blocks."""
+    ofdm = bytes.fromhex('00001200' '2e480000' '10' '6c' '6414' '4001' 'c9' '00' '0000')
+    body = bytes.fromhex('80000000' 'ffffffffffff' '020000000002' '020000000002' '0000') + bytes(40)
+    bare = bytes.fromhex('00000800' '00000000')
+
+    def block(k):
+        def run():
+            for i in range(per_block):
+                fk.deliver((bare if i % 7 == 3 else ofdm) + body, sec=1765238400 + k, nsec=i)
+            fk.deliver(ofdm, len(ofdm) + len(body), sec=1765238400 + k, nsec=999)  # cut
+            fk.tick()
+        return run
+    fk.script.extend(block(k) for k in range(blocks))
+    return fk
+
+
+def relay_files():
+    """The relay's side of a capture's file and the radio host's asker of it, over the wire's JSON both ways."""
+    from rtl8814au._capture import session
+    here = session.CaptureFiles()
+    sent = []
+
+    def ask(do, params):
+        sent.append(do)
+        got = here.answer(json.loads(json.dumps(dict(params, do=do), separators=(',', ':'))))
+        return json.loads(json.dumps(got, separators=(',', ':')))
+    return here, session.RemoteFiles(ask), sent
+
+
+@pytest.mark.parametrize('fmt,frames_max,bytes_max', [
+    ('pcapng', None, None), ('pcap', None, None), ('pcapng', 50, None), ('pcap', None, 4096),
+    ('pcapng', None, 4096)])
+def test_a_capture_written_on_the_relays_host_is_byte_for_byte_the_direct_file(tmp_path, fmt, frames_max, bytes_max):
+    from fakekernel import FakeKernel
+    from rtl8814au._capture import session
+    info = {'rtw_api': M.rtw_api}
+    a, b = str(tmp_path / 'a.cap'), str(tmp_path / 'b.cap')
+    fk = many_script(FakeKernel())
+    direct = session._capture(fk, a, fmt, None, 2000, frames_max, bytes_max, info, fk.clock)
+    fk = many_script(FakeKernel())
+    here, there, sent = relay_files()
+    with session.harvesting(files=there):
+        relayed = session._capture(fk, b, fmt, None, 2000, frames_max, bytes_max, info, fk.clock)
+    assert dict(relayed.to_json(), path=a) == direct.to_json()
+    with open(a, 'rb') as f, open(b, 'rb') as g:
+        assert g.read() == f.read()
+    assert os.stat(b).st_mode & 0o777 == 0o600
+    assert direct.frames_written > 0 and (direct.capture.cut > 0 or bytes_max)
+    assert sent[:2] == ['exists', 'create'] and sent[-1] == 'close' and 'write' in sent
+
+
+def test_the_radio_host_writes_and_decodes_no_frame_of_a_relayed_capture(tmp_path, monkeypatch):
+    from fakekernel import FakeKernel
+    from rtl8814au._capture import _impl, _py, frame, session
+    here, there, sent = relay_files()
+    here.writer = _impl.record_writer()  # the relay's writer, taken before the radio host's is broken
+
+    def never(*a, **kw):
+        raise AssertionError('the radio host wrote or decoded a frame')
+    # (the relay's writer counts with _py.no_signal in this same process: it stays)
+    for mod, name in ((_impl, 'record_writer'), (_py, 'write_records'), (frame, 'no_signal')):
+        monkeypatch.setattr(mod, name, never)
+    fk = many_script(FakeKernel())
+    with session.harvesting(files=there):
+        got = session._capture(fk, str(tmp_path / 'c.cap'), 'pcapng', None, 2000, None, None, None, fk.clock)
+    assert got.frames_written == 123
+
+
+def test_a_capture_whose_session_drops_leaves_its_file_closed_with_the_records_written(tmp_path):
+    from rtl8814au import pcap
+    from rtl8814au._capture import session
+    here = session.CaptureFiles()
+    path = str(tmp_path / 'c.pcap')
+    assert here.answer({'do': 'exists', 'path': path})['exists'] is False
+    assert here.answer({'do': 'create', 'path': path, 'header': pcap.pcap_header().hex()}) == {}
+    here.abandon()  # the session ended here: no close step came
+    assert here.files.made[0].closed
+    with open(path, 'rb') as f:
+        assert f.read() == pcap.pcap_header()
+    assert here.answer({'do': 'create', 'path': path, 'header': '00'})['error']['strerror']  # never overwritten
+
+
+def test_the_engine_of_a_relayed_capture_names_the_relays_parser_and_writer(tmp_path):
+    # the parts run on two hosts: the report names the one that ran each (harvest there, parser and writer here)
+    from fakekernel import FakeKernel
+    from rtl8814au._capture import _impl, session
+    here, there, sent = relay_files()
+    answer = here.answer
+
+    def other_kind(req):
+        got = answer(req)
+        if req['do'] == 'exists':
+            got['engine'] = dict(got['engine'], parser='c', writer='c', harvest='c')
+        return got
+    here.answer = other_kind
+    fk = many_script(FakeKernel())
+    with session.harvesting(files=session.RemoteFiles(lambda do, p: here.answer(dict(p, do=do)))):
+        got = session._capture(fk, str(tmp_path / 'c.cap'), 'pcap', None, 2000, None, None, None, fk.clock)
+    local = _impl.engine_info()
+    assert got.capture.engine == dict(local, parser='c', writer='c')  # harvest stays the radio host's own
+
+
+def test_the_engine_of_a_relayed_sample_names_the_relays_parser(monkeypatch):
+    from fakekernel import FakeKernel
+    from rtl8814au._capture import _impl, session
+    fk = sample_script(FakeKernel())
+    with session.harvesting():
+        value = json.loads(json.dumps(session._sample(fk, 16, 2000, True, fk.clock).to_json()))
+    radio = value['engine']
+    monkeypatch.setattr(_impl, 'engine_info', lambda: dict(radio, parser='c', harvest='c', writer='c'))
+    done = session.finish_sample(value).to_json()
+    assert done['capture']['engine'] == dict(radio, parser='c')
+
+
+def capture_rows(tmp_path):
+    """The error matrix of monitor.capture: (name, arguments, the code direct mode answers, None: any)."""
+    there = str(tmp_path / 'there.pcapng')
+    with open(there, 'wb') as f:
+        f.write(b'x')
+    new = str(tmp_path / 'new.pcapng')
+    return [
+        ('bad interface', {'ifname': 'nope0', 'path': new, 'duration_ms': 10}, 'not_found'),
+        ('existing path', {'ifname': 'wlan0', 'path': there, 'duration_ms': 10}, 'invalid_argument'),
+        ('both', {'ifname': 'nope0', 'path': there, 'duration_ms': 10}, 'not_found'),
+        ('not monitor and existing path', {'ifname': 'wlan9', 'path': there, 'duration_ms': 10}, None),
+        ('bad args', {'ifname': 'wlan0', 'path': new, 'duration_ms': 10, 'format': 'x'}, 'invalid_argument'),
+        ('relative path', {'ifname': 'wlan0', 'path': 'rel.pcapng', 'duration_ms': 10}, 'invalid_argument'),
+        ('no directory', {'ifname': 'wlan0', 'path': str(tmp_path / 'no' / 'c.pcapng'), 'duration_ms': 10},
+         'invalid_argument'),
+        ('made', {'ifname': 'wlan0', 'path': new, 'duration_ms': 10}, 'ok'),
+    ]
+
+
+def test_every_capture_answer_and_file_through_the_relay_is_the_direct_ones(child_env, tmp_path):
+    child_env.setenv('RELAY_TEST_FROZEN', '1')
+    child_env.setattr(time, 'monotonic', lambda: 1000.0)
+    rec = str(tmp_path / 'rec')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    rows = capture_rows(tmp_path)
+    lines = [INIT, INITED] + [call('rtl8814au_monitor_capture', a, i=n + 1) for n, (_, a, _) in enumerate(rows)]
+    new = rows[-1][1]['path']
+    want = direct_bytes(lines)
+    with open(new, 'rb') as f:
+        direct_file = f.read()
+    os.unlink(new)
+    code, got, err = relay_bytes(lines)
+    assert code == 0, err
+    for (name, _, expect), w, g in zip(rows, answers(want)[1:], answers(got)[1:]):
+        env = json.loads(w['result']['content'][0]['text'])
+        if expect == 'ok':
+            assert env['ok'] is True, name
+        elif expect is not None:
+            assert env['ok'] is False and env['error']['code'] == expect, (name, env['error'])
+        assert g == w, name
+    assert got == want
+    with open(new, 'rb') as f:
+        assert f.read() == direct_file
+    assert os.stat(new).st_mode & 0o777 == 0o600
+    assert not os.path.exists(str(tmp_path / 'no'))
+    with open(rec) as f:
+        methods = [json.loads(x)['method'] for x in f.read().splitlines() if x != 'RUN']
+    assert set(methods) == {'hello', 'harvest'}  # every capture is a harvest: its file is the relay's
