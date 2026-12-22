@@ -132,7 +132,8 @@ guard if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\) => return 
 
 rule both marks of an AP's association stand before the association response goes out, and nothing an AP runs on a station's entry assigns the linked state plainly: the station-add event leaves in AP state ahead of the tail that does, and a join updates its entry only on a station side
 in core/rtw_mlme_ext.c OnAssocReq
-order pstat->state \|= WIFI_FW_ASSOC_SUCCESS; => sta_info_update\(padapter, pstat\); => issue_asocrsp\(padapter, status, pstat, WIFI_ASSOCRSP\);
+order pstat->state \|= WIFI_FW_ASSOC_SUCCESS; => sta_info_update\(padapter, pstat\);
+order sta_info_update\(padapter, pstat\); => issue_asocrsp\(padapter, status, pstat, WIFI_ASSOCRSP\); => issue_asocrsp\(padapter, status, pstat, WIFI_REASSOCRSP\); => report_add_sta_event\(padapter, pstat->cmn\.mac_addr\);
 in core/rtw_ap.c sta_info_update
 call update_sta_info_apmode\(padapter, psta\);
 in core/rtw_ap.c update_sta_info_apmode
