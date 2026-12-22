@@ -1127,3 +1127,11 @@ perl s/if \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;\n\n(\tph
 mutant regression 465 (station-id.rules): the beamforming entry is made for the entry that carries the number of ids, and phydm reads the row behind its table as a station
 file core/rtw_beamforming.c
 perl s/if \(staIdx >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\t\tbreak;/if (staIdx > ODM_ASSOCIATE_ENTRY_NUM)\n\t\t\tbreak;/
+
+mutant regression 466 (station-id.rules): only an AP drops a management frame sent with its own address, and a station still scans and joins a BSS at the adapter's own address
+file core/rtw_mlme_ext.c
+perl s/\tif \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\)\n\t\treturn;\n/\tif (MLME_IS_AP(padapter) && _rtw_memcmp(get_addr2_ptr(pframe), adapter_mac_addr(padapter), ETH_ALEN))\n\t\treturn;\n/
+
+mutant regression 467 (station-id.rules): the drop of a management frame sent with the adapter's own address comes behind the duplicate test, which has written the frame's sequence number into the entry at that address
+file core/rtw_mlme_ext.c
+perl s/(\tif \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\)\n\t\treturn;\n)\n(.*?\n)(#ifdef CONFIG_AP_MODE\n\tswitch \(get_frame_sub_type\(pframe\)\) \{\n)/$2$1\n$3/s

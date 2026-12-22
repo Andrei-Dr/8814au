@@ -50,3 +50,8 @@ in core/rtw_beamforming.c beamforming_wk_hdl
 guard if \(staIdx >= ODM_ASSOCIATE_ENTRY_NUM\) => break; before beamforming_enter\(
 in core/rtw_beamforming.c
 count 1 ^beamforming_enter\(
+
+rule a management frame whose transmitter is the adapter's own address is dropped ahead of the duplicate test and of every handler
+in core/rtw_mlme_ext.c mgt_dispatcher
+guard if \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\) => return; before ptable = mlme_sta_tbl;
+guard if \(_rtw_memcmp\(get_addr2_ptr\(pframe\), adapter_mac_addr\(padapter\), ETH_ALEN\)\) => return; ahead (_mgt_dispatcher\(|On_TDLS_Dis_Rsp\(|rtw_hostapd_mlme_rx\(|psta->RxMgmtFrameSeqNum)

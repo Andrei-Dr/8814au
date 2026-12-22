@@ -1606,6 +1606,16 @@ void mgt_dispatcher(_adapter *padapter, union recv_frame *precv_frame)
 		return;
 	}
 
+	/*
+	 * An adapter does not hear itself: a frame whose transmitter is this
+	 * adapter's own address did not come from a peer. The handlers look
+	 * the sender up by that address, and the station table holds an entry
+	 * at the adapter's own address that is no station (an AP's own entry,
+	 * which has no station id). No handler sees such a frame.
+	 */
+	if (_rtw_memcmp(get_addr2_ptr(pframe), adapter_mac_addr(padapter), ETH_ALEN))
+		return;
+
 	/* receive the frames that ra(a1) is my address or ra(a1) is bc address. */
 	if (!_rtw_memcmp(GetAddr1Ptr(pframe), adapter_mac_addr(padapter), ETH_ALEN) &&
 	    !_rtw_memcmp(GetAddr1Ptr(pframe), bc_addr, ETH_ALEN))
