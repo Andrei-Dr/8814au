@@ -331,6 +331,16 @@ class Docs(unittest.TestCase):
         out, _ = leakscan.scan_tree(root)
         self.assertTrue(any(o.startswith('docs/shot.png: a binary file') for o in out), out)
 
+    def test_loopback_passes_and_python_bytecode_is_not_a_doc(self):
+        # an example talks to a local service at the loopback address; running it leaves __pycache__ behind
+        root = self.tree({'docs/examples/kismet/rest.py': 'URL = "http://127.0.0.1:2501"\n'})
+        os.makedirs(os.path.join(root, 'docs/examples/kismet/__pycache__'))
+        with open(os.path.join(root, 'docs/examples/kismet/__pycache__/rest.cpython-312.pyc'), 'wb') as f:
+            f.write(b'\xcb\r\r\n\xff\xfe')
+        out, summary = leakscan.scan_tree(root)
+        self.assertEqual(out, [])
+        self.assertIn('1 doc file', summary)
+
 
 if __name__ == '__main__':
     unittest.main()

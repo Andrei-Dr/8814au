@@ -63,8 +63,9 @@ COUNTRY = re.compile(r'^[A-Za-z]{2}$')
 HEX_RUN = re.compile(r'(?<![0-9A-Fa-f])[0-9A-Fa-f]{12,}(?![0-9A-Fa-f])')
 MAC_OK = re.compile(r'^(?:02[:-]00[:-]00[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}[:-][0-9A-Fa-f]{2}'
                     r'|(?:ff[:-]){5}ff|(?:00[:-]){5}00)$', re.I)
-# in a doc only: the IPv4 blocks RFC 5737 reserves for documentation (TEST-NET-1, -2, -3), no machine's address
-DOC_IP_OK = re.compile(r'^(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}$')
+# in a doc only: the IPv4 blocks RFC 5737 reserves for documentation (TEST-NET-1, -2, -3) and loopback (an example
+# talking to a local service), no machine's address
+DOC_IP_OK = re.compile(r'^(?:(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}|127\.\d{1,3}\.\d{1,3}\.\d{1,3})$')
 
 
 class PolicyError(Exception):
@@ -400,8 +401,10 @@ def scan_tree(root):
     docs = 0
     for top in policy.get('docs', ()):
         base = os.path.join(root, top)
+        # __pycache__: the bytecode running an example leaves behind, never a doc and never committed
         paths = [base] if os.path.isfile(base) else sorted(
-            os.path.join(d, n) for d, _, names in os.walk(base) for n in names)
+            os.path.join(d, n) for d, _, names in os.walk(base) for n in names
+            if '__pycache__' not in os.path.relpath(d, base).split(os.sep))
         for p in paths:
             rel = os.path.relpath(p, root)
             docs += 1
