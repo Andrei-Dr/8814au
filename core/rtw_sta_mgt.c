@@ -1166,6 +1166,37 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	rtw_free_xmitframe_queue(pxmitpriv, &psta->sleep_q);
 	psta->sleepq_len = 0;
 
+#if defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)
+	/*
+	 * What an AP's two power-save maps (stations asleep; frames buffered)
+	 * say of the entry goes here, with its sleep queue, under the lock
+	 * the writers of the maps hold. Bit 0 of both is the group's: frames
+	 * to a group address are buffered, the bit announces them and their
+	 * release at the DTIM asks for it. An entry that never associated has
+	 * association id 0, and the bit numbered by the id used to be cleared
+	 * for every entry, with no lock: an Authentication frame from anybody
+	 * in range and nothing more (the entry is freed when the
+	 * authentication list expires, or when a frame is refused) took the
+	 * group's bits, and the buffered group frames stayed on the queue,
+	 * unannounced, until the next one was buffered. So a station's bits
+	 * go only for an id of its own, above 0 and inside the table
+	 * (rtw_tim_map_clear() takes a u8: an id past the table would come
+	 * round to a low bit), and the group's only with the group's own
+	 * entry, whose queue the line above emptied. bcmc_entry names that
+	 * entry until rtw_sta_entry_put() below.
+	 */
+	if (pmlmeinfo->state == _HW_STATE_AP_) {
+		if (psta == pstapriv->bcmc_entry) {
+			rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, 0);
+			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, 0);
+		}
+		if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid) {
+			rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid);
+			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
+		}
+	}
+#endif
+
 	/* vo */
 	/* _enter_critical_bh(&(pxmitpriv->vo_pending.lock), &irqL0); */
 	rtw_free_xmitframe_queue(pxmitpriv, &pstaxmitpriv->vo_q.sta_pending);
@@ -1323,12 +1354,10 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 #ifdef CONFIG_NATIVEAP_MLME
 
 	if (pmlmeinfo->state == _HW_STATE_AP_) {
-		rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid);
-		rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
-
 		/* rtw_indicate_sta_disassoc_event(padapter, psta); */
 
-		if ((psta->cmn.aid > 0) && (pstapriv->sta_aid[psta->cmn.aid - 1] == psta)) {
+		/* the entry's slot in the id table, for an id inside it (its bits in the power-save maps went above, under the transmit lock) */
+		if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid && pstapriv->sta_aid[psta->cmn.aid - 1] == psta) {
 			pstapriv->sta_aid[psta->cmn.aid - 1] = NULL;
 			psta->cmn.aid = 0;
 		}

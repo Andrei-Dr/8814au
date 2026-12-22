@@ -76,6 +76,26 @@ in core/rtw_sta_mgt.c rtw_free_stainfo
 call rtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC\); inside if \(held_auth\) \{
 never rtw_mfree\(psta->pauth_frame
 
+# An AP's two power-save maps (stations asleep; frames buffered) keep bit 0
+# for the group. An entry that never associated has association id 0, and the
+# free cleared the bit numbered by the entry's id for every entry, outside
+# the transmit lock: one Authentication frame from anybody in range, then
+# silence, took the group's bits and left the buffered group frames
+# unannounced. rtw_tim_map_clear() takes a u8, so an id past the table comes
+# round to a low bit: the id is held to the table at both uses.
+rule the free of an AP's station entry clears power-save map bits under the transmit lock only, a station's for an association id of its own (above 0 and inside the table) and the group's with the group's own entry
+in core/rtw_sta_mgt.c rtw_free_stainfo
+guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid\) \{ => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\);
+guard if \(psta == pstapriv->bcmc_entry\) \{ => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\);
+held rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
+held rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
+held rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
+held rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
+count 4 rtw_tim_map_clear\(
+guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta\) \{ => pstapriv->sta_aid\[psta->cmn\.aid - 1\] = NULL; => psta->cmn\.aid = 0;
+count 2 sta_aid\[
+count 2 psta->cmn\.aid <= pstapriv->max_aid
+
 # An entry kept on the association list (OnAuth()) keeps the algorithm of
 # its association, as a forged Authentication frame must not change it.
 # hostapd's status for a completed SAE exchange is what records SAE on it:
