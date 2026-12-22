@@ -6,7 +6,10 @@ never executed, and the call answers an error envelope."""
 import base64
 import json
 import os
+import struct
 import sys
+import threading
+import time
 
 import pytest
 
@@ -282,3 +285,63 @@ def test_after_one_refused_step_every_later_step_of_the_call_is_refused(tmp_path
     assert 'error' in got[0] and 'error' in got[1]
     assert listing(tmp_path) == []
     assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+# An endpoint that answers the hello as the real one does and then stops reading. RELAY_TEST_STALL=pcap: it reads
+# the request and asks the call's own pcap step (the client's own path, so the relay takes it), then reads no
+# answer; RELAY_TEST_STALL=request: it reads nothing after the hello. The sleep is bounded, so a red run's child
+# ends by itself.
+STALL = '''import json, os, sys, time
+sys.path.insert(0, %r)
+from rtl8814au import __version__
+from rtl8814au.manifest import load
+inp, out = sys.stdin.buffer, sys.stdout.buffer
+def send(msg):
+    out.write(json.dumps(msg).encode() + b'\\n')
+    out.flush()
+msg = json.loads(inp.readline())
+send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'sdk_version': __version__, 'api_id': load().rtw_api,
+                                                    'rtw_api': None, 'python': '3'}})
+if os.environ['RELAY_TEST_STALL'] == 'pcap':
+    msg = json.loads(inp.readline())
+    send({'jsonrpc': '2.0', 'id': 'f0', 'method': 'file',
+          'params': {'do': 'pcap', 'path': msg['params']['args']['pcap'], 'call': msg['id']}})
+time.sleep(60)
+''' % SRC
+DATA_FRAME = bytes.fromhex('08020000' 'ffffffffffff' '020000000001' '020000000001' '0000') + bytes(1476)
+
+
+def big_pcap(path, size=4 << 20):
+    """A capture file of link type 105 holding SIZE bytes of 1500-byte frames."""
+    record = struct.pack('=IIII', 0, 0, len(DATA_FRAME), len(DATA_FRAME)) + DATA_FRAME
+    path.write_bytes(struct.pack('=IHHiIII', 0xa1b2c3d4, 2, 4, 0, 0, 262144, 105)
+                     + record * (size // len(record) + 1))
+    return str(path)
+
+
+@pytest.mark.parametrize('mode', ['pcap', 'request'])
+def test_a_radio_host_that_stops_reading_cannot_hold_the_relay_past_the_calls_deadline(tmp_path, monkeypatch, mode):
+    # a write larger than the pipe holds waits for the far end to read: it is bounded by the call's deadline too
+    monkeypatch.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 1)
+    monkeypatch.setenv('RELAY_TEST_STALL', mode)
+    if mode == 'pcap':
+        args = {'ifname': 'wlan0', 'pcap': big_pcap(tmp_path / 'big.pcap')}
+    else:
+        args = {'ifname': 'wlan0', 'frames': [DATA_FRAME.hex()] * ((4 << 20) // len(DATA_FRAME))}
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', STALL])
+    caller.open()
+    child, got = caller.session.p, {}
+    t = threading.Thread(target=lambda: got.update(env=caller.call('monitor.inject', args, timeout_ms=500)),
+                         daemon=True)
+    t0 = time.monotonic()
+    t.start()
+    t.join(mcp_relay.close_grace(500) + 1)
+    took = time.monotonic() - t0
+    blocked = t.is_alive()
+    if blocked:
+        child.kill()        # the write then fails and the thread ends
+        t.join(10)
+    caller.close(0)
+    assert not blocked, 'the relay was still writing to a radio host that reads nothing after %.1f s' % took
+    assert got['env']['ok'] is False and got['env']['error']['code'] == 'unavailable'
+    assert caller.session is None

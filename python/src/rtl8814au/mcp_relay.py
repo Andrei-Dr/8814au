@@ -183,23 +183,39 @@ class Session(object):
     def __init__(self, command):
         self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
                                   start_new_session=True)
+        # a write waits for room in select, never in the kernel: a radio host that stops reading holds a write
+        # only until the call's deadline
+        os.set_blocking(self.p.stdin.fileno(), False)
         self._buf = bytearray()
         self._scan = 0                  # how much of _buf is known to hold no newline
         self._id = 0
 
-    def _send(self, msg, what):
-        line = json.dumps(msg, separators=(',', ':'), default=encode).encode('utf-8') + b'\n'
+    def _send(self, msg, what, deadline):
+        """Write MSG as one line, all of it, before DEADLINE (time.monotonic()): Late when the endpoint does not
+        take it in time (the line may then be cut on the wire: the session is dropped, as for a late answer),
+        Gone when the session ended. A short write goes on with the rest of the line."""
+        line = memoryview(json.dumps(msg, separators=(',', ':'), default=encode).encode('utf-8') + b'\n')
         try:
-            self.p.stdin.write(line)
-            self.p.stdin.flush()
+            fd = self.p.stdin.fileno()
+            while line:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise Late('%s was not taken in time: the radio host stopped reading' % what)
+                _, ready, _ = select.select([], [fd], [], left)
+                if not ready:
+                    continue
+                try:
+                    line = line[os.write(fd, line):]
+                except BlockingIOError:
+                    continue
         except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
             raise Gone('the session ended before %s was written' % what)
 
     def request(self, method, params, timeout_s, on_file=None):
         self._id += 1
         mid = self._id
-        self._send({'jsonrpc': '2.0', 'id': mid, 'method': method, 'params': params}, 'the request')
-        deadline = time.monotonic() + timeout_s
+        deadline = time.monotonic() + timeout_s     # the request's own write is inside it too
+        self._send({'jsonrpc': '2.0', 'id': mid, 'method': method, 'params': params}, 'the request', deadline)
         while True:
             msg = self._next(deadline)
             if not isinstance(msg, dict):
@@ -217,7 +233,7 @@ class Session(object):
                                                                        '%s: %s' % (type(e).__name__, e)}}
                 else:
                     result = {'error': {'errno': None, 'strerror': 'no %s request is open here' % msg['method']}}
-                self._send({'jsonrpc': '2.0', 'id': msg['id'], 'result': result}, 'an answer')
+                self._send({'jsonrpc': '2.0', 'id': msg['id'], 'result': result}, 'an answer', deadline)
                 continue
             if msg.get('id') != mid:
                 continue
