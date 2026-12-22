@@ -15,8 +15,8 @@
 
 mcp serves the ops as an MCP server on stdin and stdout (mcp.py) until stdin ends: profile core (the default)
 lists the discovery ops plus find, describe and do, which reach every op; full lists one tool per op as well.
-With --remote TARGET it is instead the relay (mcp_relay.py): a plain forwarder to one long-lived
-`ssh TARGET PATH -m rtl8814au mcp` server on the radio host, the profile and timeout passed through to it.
+With --remote TARGET it is the relay (mcp_relay.py): the same server runs here and sends each op over one
+long-lived `ssh TARGET PATH -m rtl8814au serve` session to the radio host, which runs only the ops.
 serve is the radio-host endpoint the relay sends ops to (serve.py): JSON-RPC over stdin and stdout until stdin
 ends; it serves no MCP itself.
 prime prints the session prime (prime.py): the discovery calls in one plain-text block, exit 0 even when one of

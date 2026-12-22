@@ -2,295 +2,305 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The MCP relay: python -m rtl8814au mcp --remote TARGET [--remote-python PATH] [--profile core|full] [--timeout-ms N].
 
-A plain forwarder between this process's stdin and stdout and ONE long-lived `python -m rtl8814au mcp` server on
-a radio host, spawned lazily over ssh: `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o
-ServerAliveCountMax=4 TARGET PATH -m rtl8814au mcp --profile P --timeout-ms N`. Every client line goes to the
-child unchanged, every child line comes back unchanged, in order: the relay looks in a message only to track
-which ids are in flight, and never rewrites an id or a payload. The child's stderr goes to the relay's stderr.
+The MCP server (mcp.Server) runs here, on the host the relay runs on, and only the ops run on the radio host: the
+server's caller is a RemoteCaller, which sends each op over ONE long-lived ssh session to the radio host's
+endpoint (serve.py): `ssh -T -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 TARGET PATH -m
+rtl8814au serve`. The tools, the resources and their search, the prompts and the session prime are this host's
+own code over the same catalog, so every answer is byte for byte the one the server gives on the radio host; the
+radio host runs no MCP server and keeps its CPU for the ops.
 
-When the child dies (an ssh drop, the server exiting), every request still in flight gets a JSON-RPC error with
-its own id (-32000, retryable false): a tools/call is never resent, because running an op that may already have
-run is the caller's call. The next client request starts a new child: the relay replays ONLY the client's own
-initialize and notifications/initialized to it (swallowing the replayed initialize's answer, which the client
-already has), then forwards that request. A child that cannot start answers that request with the same error
-shape, "the radio host is unreachable". When the client's stdin closes, the child's stdin closes, the child is
-given timeout_ms / 1000 + 5 s to end (the server's own bound on any op it may still be answering, with a 5 s
-floor), and it is terminated if it does not; whatever answers the child already produced are still
-forwarded, every request still in flight gets its -32000 error, and the relay exits 0: a request the client
-sent never leaves this relay unanswered.
+Every session starts with the endpoint's hello: a radio host whose SDK version or catalog identity differs from
+this one is refused, naming both (at the start the relay exits 1 with the reason on stderr; met on a later
+session, the op answers a drift envelope). A radio host that cannot be reached answers each op an unavailable
+envelope; the tools, resources and prompts are still this host's.
 
-The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test
-seam that lets the child be the same server, or a recorder, with no network. Standard library only.
+A session that ends while an op is in flight (an ssh drop, the endpoint exiting, no answer within the op's
+timeout_ms / 1000 + 5 s) is discarded and the op answers an unavailable envelope saying its outcome is unknown: a
+write is never resent, because running an op that may already have run is the caller's call. A read (safety class
+read, side-effect free) is retried once on a fresh session. The next op opens a new session.
+
+The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test seam
+that lets the endpoint be a local process with no network.
 """
 import json
 import os
+import select
 import shlex
 import subprocess
 import sys
-import threading
+import time
 
-from .ops import DEFAULT_TIMEOUT_MS
+from .errors import Rtl8814auError
+from .ops import DEFAULT_TIMEOUT_MS, error_envelope
+from .transport import TransportError
 
 COMMAND_ENV = 'RTL8814AU_RELAY_COMMAND'
 DEFAULT_REMOTE_PYTHON = 'python3'
-GONE = 'the radio host connection ended; the request may or may not have run'
-UNREACHABLE = 'the radio host is unreachable'
-CLOSE_WAIT_SECONDS = 5  # the floor of the close grace, and what the shutdown of a relay without ops waits
+CLOSE_WAIT_SECONDS = 5  # the floor of the close grace, and the slack an answer gets past the op's timeout
+HELLO_SECONDS = 30      # a session's hello: ssh's own connect and the endpoint's start on a slow radio host
+UNREACHABLE = 'the radio host is unreachable: no session to its endpoint could be opened; nothing was sent'
+GONE = ('the radio host connection ended while %s was in flight: the outcome is unknown (it may or may not have '
+        'run) and it was not resent')
+GONE_READ = 'the radio host connection ended while %s was in flight, and again on the one retry of this read'
+SKEW = ('the radio host runs another SDK or catalog: there sdk %s, catalog %s; here sdk %s, catalog %s. Install the '
+        'same rtl8814au on both hosts')
 
 
 def close_grace(timeout_ms):
-    """The seconds _shutdown gives the child to end before it terminates it. The server bounds every op by
-    timeout_ms, so a request in flight when the client's stdin closes can still be answered within
-    timeout_ms / 1000 + CLOSE_WAIT_SECONDS; never less than CLOSE_WAIT_SECONDS."""
+    """The seconds the relay waits for an op's answer, and for the endpoint to end at the close: the endpoint
+    bounds every op by timeout_ms, so its answer comes within timeout_ms / 1000 + CLOSE_WAIT_SECONDS; never less
+    than CLOSE_WAIT_SECONDS."""
     return max(CLOSE_WAIT_SECONDS, timeout_ms / 1000.0 + CLOSE_WAIT_SECONDS)
 
 
-def child_command(target, remote_python, profile, timeout_ms):
-    """The child's command line: one ssh session running the server with the same options. --profile and
-    --timeout-ms pass through unchanged (their effective values, the defaults included). ssh joins the remote
+def endpoint_command(target, remote_python):
+    """The endpoint's command line: one ssh session running `PATH -m rtl8814au serve`. ssh joins the remote
     words into one string its shell parses, so every remote word is quoted: a path with a space or a shell
-    character reaches the server literally. The target is not quoted: ssh parses it itself."""
-    remote = [remote_python, '-m', 'rtl8814au', 'mcp', '--profile', profile, '--timeout-ms', str(timeout_ms)]
+    character reaches the shell literally. The target is not quoted: ssh parses it itself."""
+    remote = [remote_python, '-m', 'rtl8814au', 'serve']
     return ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4',
             target] + [shlex.quote(word) for word in remote]
 
 
-def _request_ids(msg):
-    """The ids of the requests in a client message: a request has a method and an id (a notification has no id,
-    so a dead child owes it nothing). A batch contributes every request id it holds."""
-    out = []
-    for m in (msg if isinstance(msg, list) else [msg]):
-        if (isinstance(m, dict) and 'method' in m and 'id' in m
-                and isinstance(m['id'], (str, int)) and not isinstance(m['id'], bool)):
-            out.append(m['id'])
-    return out
-
-
-def _response_ids(msg):
-    """The ids a child message answers: a response holds result or error and an id; an array answers each of
-    its elements."""
-    out = []
-    for m in (msg if isinstance(msg, list) else [msg]):
-        if isinstance(m, dict) and ('result' in m or 'error' in m) and 'id' in m:
-            out.append(m['id'])
-    return out
-
-
-def _error_line(mid, message):
-    return json.dumps({'jsonrpc': '2.0', 'id': mid,
-                       'error': {'code': -32000, 'message': message, 'data': {'retryable': False}}},
-                      separators=(',', ':')).encode('utf-8') + b'\n'
-
-
-class Relay(object):
-    """Forwards the client's stdin to the child and the child's stdout to the client; see the module docstring.
-    The client loop runs in this thread; the child's stdout is read in another, so a slow call never blocks a
-    client line."""
-
-    def __init__(self, command, out, grace_seconds=CLOSE_WAIT_SECONDS):
-        self.command = list(command)
-        self.out = out                    # the binary stream to the client (fd 1's copy, as in mcp.run)
-        self.grace = grace_seconds        # what _shutdown waits for the child, from run()'s timeout_ms
-        self._out_lock = threading.Lock()
-        self._lock = threading.Lock()     # guards: child, _inflight, _swallow, _replay, the two saved lines
-        self.child = None
-        self._inflight = []               # ids forwarded and not yet answered, in arrival order
-        self._init_line = None            # the client's initialize line, replayed to every new child
-        self._inited_line = None          # the client's notifications/initialized line, likewise
-        self._replay = False              # the child that starts next is a respawn: replay the handshake to it
-        self._swallow = None              # the id whose next answer is the replayed initialize's: not forwarded
-        self._reader = None               # the thread reading the current child's stdout
-
-    # to the client
-
-    def _to_client(self, line):
-        with self._out_lock:
-            try:
-                self.out.write(line)
-                self.out.flush()
-            except (BrokenPipeError, ConnectionResetError, OSError):
-                pass  # the client is gone: the read loop ends on its own
-
-    # the child (only this thread writes its stdin; the reader thread only reads)
-
-    @staticmethod
-    def _to_child(child, line):
+def _seam(command):
+    argv = os.environ.get(COMMAND_ENV)
+    if argv:
         try:
-            child.stdin.write(line)
-            child.stdin.flush()
-            return True
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            return False
+            seam = json.loads(argv)
+        except ValueError:
+            seam = None
+        if isinstance(seam, list) and seam and all(isinstance(x, str) for x in seam):
+            return seam
+    return list(command)
 
-    def _start_child(self):
-        """With _lock held: spawn the child; False if it cannot start. A respawn replays the handshake and
-        arms the swallowing of the replayed initialize's answer."""
-        argv = os.environ.get(COMMAND_ENV)
-        cmd = self.command
-        if argv:
-            try:
-                seam = json.loads(argv)
-            except ValueError:
-                seam = None
-            if isinstance(seam, list) and seam and all(isinstance(x, str) for x in seam):
-                cmd = seam
+
+class Gone(Exception):
+    """The session ended (or gave no answer in time) with a request in flight."""
+
+
+class Refused(Exception):
+    """The endpoint answered a JSON-RPC error: the wire, not the op, failed."""
+
+
+class Skew(Exception):
+    """The radio host's SDK or catalog is not this one's."""
+
+
+class Session(object):
+    """One endpoint process (the ssh session): requests written one line each, answers read until the one with
+    the request's id. Frames notifications in between go to the request's on_note."""
+
+    def __init__(self, command):
+        self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
+                                  start_new_session=True)
+        self._buf = bytearray()
+        self._id = 0
+
+    def request(self, method, params, timeout_s, on_note=None):
+        self._id += 1
+        mid = self._id
+        line = json.dumps({'jsonrpc': '2.0', 'id': mid, 'method': method, 'params': params},
+                          separators=(',', ':')).encode('utf-8') + b'\n'
         try:
-            child = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     start_new_session=True)
-        except OSError:
-            return False
-        self.child = child
-        self._swallow = None
-        self._reader = threading.Thread(target=self._read_child, args=(child,), daemon=True)
-        self._reader.start()
-        if self._replay:
-            self._replay = False
-            if self._init_line is not None:
-                self._swallow = json.loads(self._init_line).get('id')
-                self._to_child(child, self._init_line)
-            if self._inited_line is not None:
-                self._to_child(child, self._inited_line)
-        return True
-
-    def _read_child(self, child):
-        """The child's stdout, line by line, until it ends: answer the client, then settle the in-flight."""
-        try:
-            for line in child.stdout:
-                self._from_child(line)
-        except (OSError, ValueError):
-            pass
-        self._child_gone(child)
-
-    def _from_child(self, line):
-        try:
-            msg = json.loads(line.decode('utf-8'))
-        except (UnicodeDecodeError, ValueError):
-            self._to_client(line)  # not JSON: forward it anyway, the relay does not judge the child
-            return
-        forward = True
-        with self._lock:
-            if (self._swallow is not None and isinstance(msg, dict) and ('result' in msg or 'error' in msg)
-                    and msg.get('id') == self._swallow):
-                self._swallow = None  # the answer to the replayed initialize: the client already has it
-                forward = False
-            else:
-                for mid in _response_ids(msg):
-                    if mid in self._inflight:
-                        self._inflight.remove(mid)
-        if forward:
-            self._to_client(line)
-
-    def _child_gone(self, child):
-        """The child's stdout ended: the in-flight requests get their error, and the next request starts a new
-        child. Only the current child's reader settles (a newer child may already be running)."""
-        with self._lock:
-            if self.child is not child:
-                return
-            self.child = None
-            ids, self._inflight = self._inflight, []
-            self._swallow = None
-            self._replay = True
-        try:
-            child.stdout.close()
-        except OSError:
-            pass
-        try:
-            child.wait(10)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
-        for mid in ids:
-            self._to_client(_error_line(mid, GONE))
-
-    # the client loop
-
-    def _process(self, line):
-        try:
-            msg = json.loads(line.decode('utf-8'))
-        except (UnicodeDecodeError, ValueError):
-            msg = None  # forwarded unchanged; the child answers the parse error
-        ids = _request_ids(msg)
-        if isinstance(msg, dict) and msg.get('method') == 'initialize' and 'id' in msg \
-                and self._init_line is None:
-            self._init_line = line
-        if isinstance(msg, dict) and msg.get('method') == 'notifications/initialized' and 'id' not in msg \
-                and self._inited_line is None:
-            self._inited_line = line
-        with self._lock:
-            if self.child is None:
-                started = self._start_child()
-            else:
-                started = True
-            child = self.child if started else None
-            if started:
-                self._inflight.extend(mid for mid in ids if mid not in self._inflight)
-        if child is None:
-            for mid in ids:
-                self._to_client(_error_line(mid, UNREACHABLE))
-            return
-        if not self._to_child(child, line):
-            self._child_gone(child)  # includes the ids just registered
-
-    def serve(self, inp):
-        """Forward INP's lines to the child, and the child's lines to self.out, until INP ends; then leave no
-        child behind. 0."""
+            self.p.stdin.write(line)
+            self.p.stdin.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError, ValueError):
+            raise Gone('the session ended before the request was written')
+        deadline = time.monotonic() + timeout_s
         while True:
-            line = inp.readline()
-            if not line:
-                break
-            if not line.endswith(b'\n'):
-                line += b'\n'  # the last line before EOF, without its newline: the child reads lines
-            self._process(line)
-        self._shutdown()
-        return 0
+            msg = self._next(deadline)
+            if not isinstance(msg, dict):
+                continue
+            if msg.get('method') == 'frames' and 'id' not in msg:
+                if on_note is not None and isinstance(msg.get('params'), dict) and msg['params'].get('id') == mid:
+                    on_note(msg['params'])
+                continue
+            if msg.get('id') != mid:
+                continue
+            if 'error' in msg:
+                e = msg['error'] if isinstance(msg['error'], dict) else {}
+                raise Refused('%s (%s)' % (e.get('message'), e.get('code')))
+            return msg.get('result')
 
-    def _shutdown(self):
-        """Close the child's stdin (the server answers EOF by exiting, and ssh follows), wait up to the grace
-        for it to end, terminate it if it does not, then give the reader thread the answers the child already
-        produced (they sit in the pipe and belong to the client: a daemon thread dies with the interpreter if
-        this returns first), and answer every request that is still in flight with its error: a request the
-        client sent never leaves this relay unanswered, and one the terminate cut short is exactly the case the
-        -32000 message describes."""
-        with self._lock:
-            child, reader, self.child = self.child, self._reader, None
-        if child is None:
-            return
+    def _next(self, deadline):
+        fd = self.p.stdout.fileno()
+        while True:
+            at = self._buf.find(b'\n')
+            if at >= 0:
+                line = bytes(self._buf[:at])
+                del self._buf[:at + 1]
+                try:
+                    return json.loads(line.decode('utf-8'))
+                except (UnicodeDecodeError, ValueError):
+                    return None
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Gone('no answer in time')
+            ready, _, _ = select.select([fd], [], [], left)
+            if not ready:
+                continue
+            chunk = os.read(fd, 1 << 16)
+            if not chunk:
+                raise Gone('the session ended')
+            self._buf += chunk
+
+    def close(self, grace):
+        """Close the endpoint's stdin (it exits at its end, after the call in flight), wait up to GRACE seconds,
+        then terminate and kill it: no process is left behind."""
         try:
-            child.stdin.close()
+            self.p.stdin.close()
         except OSError:
             pass
         try:
-            child.wait(self.grace)
+            self.p.wait(grace)
         except subprocess.TimeoutExpired:
-            child.terminate()
+            self.p.terminate()
             try:
-                child.wait(2)
+                self.p.wait(2)
             except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
-        if reader is not None and reader is not threading.current_thread():
-            reader.join(self.grace)  # the child is dead: its stdout is at EOF, the drain ends by itself
-        with self._lock:
-            ids, self._inflight = self._inflight, []
-            self._swallow = None
-        for mid in ids:
-            self._to_client(_error_line(mid, GONE))
+                self.p.kill()
+                self.p.wait()
+        try:
+            self.p.stdout.close()
+        except OSError:
+            pass
+
+
+class _RemoteFiles(object):
+    """The part of the transport the session prime reads directly (who controls an interface): listdir, on the
+    radio host."""
+
+    def __init__(self, caller):
+        self._caller = caller
+
+    def listdir(self, path):
+        try:
+            got = self._caller._request('listdir', {'path': path}, HELLO_SECONDS)
+        except (Gone, Refused, Skew, OSError) as e:
+            raise TransportError(None, 'the radio host could not list %s: %s' % (path, e))
+        if isinstance(got, dict) and isinstance(got.get('error'), dict):
+            raise TransportError(got['error'].get('errno'), str(got['error'].get('message')))
+        return got.get('names') if isinstance(got, dict) else None
+
+
+class RemoteCaller(object):
+    """An ops.Caller whose ops run on the radio host: m and reg are this host's catalog and registry (the same as
+    the radio host's, which every session's hello checks), call() sends the op over the session."""
+
+    def __init__(self, command, manifest=None, registry=None):
+        if manifest is None:
+            from .manifest import load
+            manifest = load()
+        if registry is None:
+            from .ops import REGISTRY
+            registry = REGISTRY
+        self.m = manifest
+        self.reg = registry
+        self.t = _RemoteFiles(self)
+        self.command = list(command)
+        self.session = None
+
+    def open(self):
+        """A session checked by its hello: the current one, or a new one. OSError when none can be started or
+        it ends before its hello is answered; Skew when the radio host's SDK or catalog is another."""
+        if self.session is not None:
+            return self.session
+        from . import __version__
+        s = Session(self.command)
+        try:
+            hello = s.request('hello', {}, HELLO_SECONDS)
+        except (Gone, Refused) as e:
+            s.close(0)
+            raise OSError('no hello from the endpoint: %s' % e)
+        there = (hello.get('sdk_version'), hello.get('api_id')) if isinstance(hello, dict) else (None, None)
+        if there != (__version__, self.m.rtw_api):
+            s.close(0)
+            raise Skew(SKEW % (there[0], there[1], __version__, self.m.rtw_api))
+        self.session = s
+        return s
+
+    def _drop(self):
+        s, self.session = self.session, None
+        if s is not None:
+            s.close(0)
+
+    def _request(self, method, params, timeout_s, on_note=None):
+        s = self.open()
+        try:
+            return s.request(method, params, timeout_s, on_note)
+        except Gone:
+            self._drop()
+            raise
+
+    def _envelope(self, op, code, message, retryable=False, hint=None):
+        return error_envelope(self.m, op, Rtl8814auError(code, message, retryable=retryable, hint=hint))
+
+    def call(self, op, args=None, *, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS, allow=()):
+        params = {'op': op, 'args': {} if args is None else args,
+                  'opts': {'dry_run': dry_run, 'strict': strict, 'timeout_ms': timeout_ms,
+                           'allow': list(allow) if isinstance(allow, (list, tuple)) else allow}}
+        wait = close_grace(timeout_ms if isinstance(timeout_ms, int) and not isinstance(timeout_ms, bool)
+                           and timeout_ms > 0 else DEFAULT_TIMEOUT_MS)
+        method = self.m.methods.get(op) if isinstance(op, str) else None
+        tries = 2 if method is not None and method.get('x-safety') == 'read' else 1
+        for n in range(tries):
+            try:
+                return self._request('call', params, wait)
+            except Skew as e:
+                return self._envelope(op, 'drift', str(e), hint='the relay serves one catalog: the same SDK on '
+                                                                 'both hosts')
+            except OSError:
+                return self._envelope(op, 'unavailable', UNREACHABLE, retryable=True,
+                                      hint='check the ssh target and that rtl8814au is installed there')
+            except Refused as e:
+                return self._envelope(op, 'kernel', 'the radio host\'s endpoint refused the call: %s' % e)
+            except Gone:
+                if n + 1 < tries:
+                    continue
+                if tries > 1:
+                    return self._envelope(op, 'unavailable', GONE_READ % op, retryable=True,
+                                          hint='the next call opens a new session')
+                return self._envelope(op, 'unavailable', GONE % op,
+                                      hint='read the state the op changes before you run it again; the next '
+                                           'call opens a new session')
+
+    def close(self, grace=CLOSE_WAIT_SECONDS):
+        s, self.session = self.session, None
+        if s is not None:
+            s.close(grace)
+
+
+def serve(command, inp, out, profile='core', timeout_ms=DEFAULT_TIMEOUT_MS, err=None):
+    """The MCP server on the binary streams INP and OUT, its ops run by the endpoint COMMAND starts; 0, or 1
+    when the radio host's catalog is another (the reason on ERR)."""
+    from . import mcp
+    err = err if err is not None else sys.stderr
+    caller = RemoteCaller(command)
+    try:
+        caller.open()
+    except Skew as e:
+        err.write('rtl8814au mcp --remote: refused: %s\n' % e)
+        return 1
+    except OSError as e:
+        err.write('rtl8814au mcp --remote: %s; each op answers unavailable until it is reachable\n' % e)
+    try:
+        return mcp.Server(caller, timeout_ms=timeout_ms, profile=profile).serve(inp, out)
+    finally:
+        caller.close(close_grace(timeout_ms))
 
 
 def run(target, remote_python=DEFAULT_REMOTE_PYTHON, profile='core', timeout_ms=DEFAULT_TIMEOUT_MS):
-    """Relay this process's stdin and stdout to a server on TARGET (an ssh destination). The protocol keeps
-    file descriptor 1 to itself: anything else that writes there (print, a C extension) goes to stderr, and the
-    child's stderr comes to stderr too."""
+    """The relay on this process's stdin and stdout, its ops run on TARGET (an ssh destination). File descriptor
+    1 is the protocol's alone: anything else that writes there (print, a C extension) goes to stderr, and the
+    endpoint's stderr comes to stderr too."""
     out = os.fdopen(os.dup(sys.stdout.fileno()), 'wb')
     sys.stdout.flush()
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-    relay = Relay(child_command(target, remote_python, profile, timeout_ms), out, close_grace(timeout_ms))
     try:
-        return relay.serve(sys.stdin.buffer)
+        return serve(_seam(endpoint_command(target, remote_python)), sys.stdin.buffer, out, profile, timeout_ms)
     except KeyboardInterrupt:
         return 0
     finally:
-        relay._shutdown()
         try:
             out.close()
         except OSError:
