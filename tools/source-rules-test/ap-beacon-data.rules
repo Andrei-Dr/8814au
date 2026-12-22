@@ -12,9 +12,17 @@ count 6 ^return _FAIL;$
 count 1 ^pbss_network->IELength = len;$
 need ^return ret;$
 # behind the copy the function has one way out and its result is _SUCCESS:
-# the result is set where it is declared and nowhere else, and nothing jumps
+# the returns are the six refusals ahead of the copy and the one at the end,
+# however a seventh refusal is spelled; the result is set where it is
+# declared and nowhere else (by no operator, with a blank ahead of it or
+# without, by no count up or down, and nothing takes its address); and
+# nothing jumps
+count 7 ^return([^A-Za-z0-9_]|$)
 need ^int ret = _SUCCESS;$
-count 1 (^|[^A-Za-z0-9_])ret [-+|&^]?=[^=]
+count 1 (^|[^A-Za-z0-9_])ret ?([-+*/%|&^]|<<|>>)?=[^=]
+never (^|[^A-Za-z0-9_])ret ?(\+\+|--)
+never (\+\+|--) ?ret([^A-Za-z0-9_]|$)
+never &ret([^A-Za-z0-9_]|$)
 never (^|[^A-Za-z0-9_])goto [A-Za-z_]
 
 rule the RSN element of beacon data is parsed once, in the caller's data, and its result is what gets staged

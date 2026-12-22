@@ -1259,3 +1259,19 @@ perl s/(void rtw_indicate_connect\(_adapter \*padapter\)\n\{\n\tstruct mlme_priv
 mutant regression 641 (station.rules): the roam's candidate check, which reads the scan entry through the name, is called once more, ahead of the lock and of the test
 file core/rtw_mlme.c
 perl s/(\t_enter_critical_bh\(&\(mlme->scanned_queue\.lock\), &irqL\);\n\t\/\* tested under the lock)/\trtw_check_roaming_candidate(mlme, &candidate, NULL);\n$1/
+
+mutant regression 642 (ap-beacon-data.rules): a refusal behind the copy that sets the result with no blank ahead of the "=", as the vendor's lines of this function are written
+file core/rtw_ap.c
+perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEACON_IE_OFFSET_)\n\t\tret=_FAIL;\n/
+
+mutant regression 643 (ap-beacon-data.rules): a refusal behind the copy that sets the result by an operator: times zero is _FAIL
+file core/rtw_ap.c
+perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEACON_IE_OFFSET_)\n\t\tret *= 0;\n/
+
+mutant regression 644 (ap-beacon-data.rules): a refusal behind the copy that counts the result down: _SUCCESS less one is _FAIL
+file core/rtw_ap.c
+perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEACON_IE_OFFSET_)\n\t\tret--;\n/
+
+mutant regression 645 (ap-beacon-data.rules): a refusal behind the copy that returns the value of _FAIL under another name -- the staged data stays
+file core/rtw_ap.c
+perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEACON_IE_OFFSET_)\n\t\treturn 0;\n/
