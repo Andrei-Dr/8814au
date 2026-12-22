@@ -1222,8 +1222,9 @@ void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter)
 				return ;
 			}
 		} else {
+			/* no scan entry is named for the IBSS (it left the queue): cfg80211 is told from the copy the join keeps */
 			if (scanned == NULL)
-				rtw_warn_on(1);
+				scanned = cur_network;
 
 			if (_rtw_memcmp(&(scanned->network.Ssid), &(pnetwork->Ssid), sizeof(NDIS_802_11_SSID)) == _TRUE
 				&& _rtw_memcmp(scanned->network.MacAddress, pnetwork->MacAddress, sizeof(NDIS_802_11_MAC_ADDRESS)) == _TRUE

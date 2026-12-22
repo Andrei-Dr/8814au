@@ -1215,3 +1215,23 @@ perl s/\t\t\tpbss_network->IELength = network_ielen;\n//
 mutant regression 635 (ap-beacon-data.rules): the SSID of an AP start is copied into the interface's network whatever the start answered -- beacon data that is refused leaves the SSID it came with
 file os_dep/linux/ioctl_cfg80211.c
 perl s/if \(ret == 0 && settings->ssid && settings->ssid_len\) \{/if (settings->ssid && settings->ssid_len) {/
+
+mutant regression 591 (station.rules): the scan entry of the network joined is named after the AP's station entry again, so a beacon in between finds no name on the first join
+file core/rtw_mlme.c
+perl s/\t\t\tif \(MLME_IS_STA\(adapter\) \|\| MLME_IS_ADHOC\(adapter\)\)\n\t\t\t\tWRITE_ONCE\(pmlmepriv->cur_network_scanned, ptarget_wlan\);\n//; s/(\t\t\tif \(MLME_IS_STA\(adapter\) \|\| MLME_IS_ADHOC\(adapter\)\))\n(\t\t\t\trtw_indicate_connect\(adapter\);\n)/$1 {\n\t\t\t\tWRITE_ONCE(pmlmepriv->cur_network_scanned, ptarget_wlan);\n$2\t\t\t}\n/
+
+mutant regression 592 (station.rules): the beacon path writes the RSSI through the name of the scan entry without testing it
+file core/rtw_mlme_ext.c
+perl s/(\t\t\t\tcur_scanned = READ_ONCE\(pmlmepriv->cur_network_scanned\);\n)\t\t\t\tif \(cur_scanned\)\n\t(\t\t\t\tcur_scanned->network\.Rssi = )/$1$2/
+
+mutant regression 593 (station.rules): a scan entry taken in place for another BSS keeps the name of the joined network's
+file core/rtw_mlme.c
+perl s/\t\t\t\/\* the entry becomes another BSS's where it lies \*\/\n\t\t\trtw_scan_entry_gone\(pmlmepriv, pnetwork\);\n//
+
+mutant regression 594 (station.rules): the IBSS indication warns that no scan entry is named and reads it all the same
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\t\tif \(scanned == NULL\)\n\t\t\t\tscanned = cur_network;\n/\t\t\tif (scanned == NULL)\n\t\t\t\trtw_warn_on(1);\n/
+
+mutant regression 595 (station.rules): the roam's choice tests the name of the scan entry ahead of the lock again, and its exit lets go of a lock it never took
+file core/rtw_mlme.c
+perl s/(\t_enter_critical_bh\(&\(mlme->scanned_queue\.lock\), &irqL\);\n)\t\/\* tested under the lock[^\n]*\n(\tif \(mlme->cur_network_scanned == NULL\) \{\n\t\trtw_warn_on\(1\);\n\t\tgoto exit;\n\t\}\n)/$2\n$1/

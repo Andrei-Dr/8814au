@@ -2213,6 +2213,7 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	struct sta_priv	*pstapriv = &padapter->stapriv;
+	struct wlan_network *cur_scanned;
 	u8 *pframe = precv_frame->u.hdr.rx_data;
 	uint len = precv_frame->u.hdr.len;
 	WLAN_BSSID_EX *pbss;
@@ -2363,7 +2364,15 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 					update_beacon_info(padapter, pframe, len, psta);
 				}
 
-				pmlmepriv->cur_network_scanned->network.Rssi = precv_frame->u.hdr.attrib.phy_info.recv_signal_power;
+				/*
+				 * The scan entry of the network joined, when one is
+				 * named: the join names it before this AP's station
+				 * entry exists, and takes the name away when the
+				 * entry leaves the scanned queue (rtw_mlme.c).
+				 */
+				cur_scanned = READ_ONCE(pmlmepriv->cur_network_scanned);
+				if (cur_scanned)
+					cur_scanned->network.Rssi = precv_frame->u.hdr.attrib.phy_info.recv_signal_power;
 				pmlmeext->bcn_cnt++;
 				sta_answer_tim(padapter, pframe, len);
 #ifdef CONFIG_BCN_RECV_TIME

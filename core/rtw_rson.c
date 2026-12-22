@@ -303,12 +303,15 @@ void rtw_rson_join_done(_adapter *padapter)
 {
 	struct dvobj_priv *pdvobj = adapter_to_dvobj(padapter);
 	WLAN_BSSID_EX	*cur_network = NULL;
+	struct wlan_network *cur_scanned;
 	struct rtw_rson_struct  rson_data;
 
 	RTW_INFO(FUNC_ADPT_FMT"\n", FUNC_ADPT_ARG(padapter));
-	if (!padapter->mlmepriv.cur_network_scanned)
+	/* read once: the name is taken away when the entry leaves the scanned queue */
+	cur_scanned = READ_ONCE(padapter->mlmepriv.cur_network_scanned);
+	if (!cur_scanned)
 		return;
-	cur_network = &(padapter->mlmepriv.cur_network_scanned->network);
+	cur_network = &(cur_scanned->network);
 	if (rtw_get_rson_struct(cur_network, &rson_data) != _TRUE) {
 		RTW_ERR("%s: try to join a improper network(%.*s)\n", __func__, (int)cur_network->Ssid.SsidLength, cur_network->Ssid.Ssid);
 		return;

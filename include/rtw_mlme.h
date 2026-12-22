@@ -807,6 +807,12 @@ struct mlme_priv {
 	struct rtw_pmksa_snap	join_pmksa;
 
 	struct wlan_network	cur_network;
+	/*
+	 * The entry of the scanned queue the network joined was found in, or
+	 * NULL: set by the join under scanned_queue.lock, and taken away under
+	 * it when the entry is freed or reused (rtw_scan_entry_gone()). Read
+	 * under that lock, or once and tested (READ_ONCE()).
+	 */
 	struct wlan_network *cur_network_scanned;
 
 	/* bcn check info */

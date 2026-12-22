@@ -558,6 +558,22 @@ exit:
 	return pnetwork;
 }
 
+/*
+ * A scan entry leaves the scanned queue: back to the pool, or taken in place
+ * for another BSS. When it was the entry of the network joined
+ * (cur_network_scanned), it is that no longer, and nothing may go on reading
+ * or writing it as that. Called with scanned_queue.lock held, under which
+ * the pointer is set too; a reader without the lock takes the pointer once
+ * and tests it (READ_ONCE()). The entries are the pool's for as long as the
+ * interface exists, so a reader that took the pointer just before never
+ * touches freed memory.
+ */
+static void rtw_scan_entry_gone(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork)
+{
+	if (pmlmepriv->cur_network_scanned == pnetwork)
+		WRITE_ONCE(pmlmepriv->cur_network_scanned, NULL);
+}
+
 void _rtw_free_network(struct	mlme_priv *pmlmepriv , struct wlan_network *pnetwork, u8 isfreeall)
 {
 	u32 delta_time;
@@ -581,6 +597,8 @@ void _rtw_free_network(struct	mlme_priv *pmlmepriv , struct wlan_network *pnetwo
 		if (delta_time < lifetime) /* unit:msec */
 			goto exit;
 	}
+
+	rtw_scan_entry_gone(pmlmepriv, pnetwork);
 
 	_enter_critical_bh(&free_queue->lock, &irqL);
 
@@ -610,6 +628,8 @@ void _rtw_free_network_nolock(struct	mlme_priv *pmlmepriv, struct wlan_network *
 
 	if (pnetwork->fixed == _TRUE)
 		goto exit;
+
+	rtw_scan_entry_gone(pmlmepriv, pnetwork);
 
 	/* _enter_critical(&free_queue->lock, &irqL); */
 
@@ -1180,6 +1200,8 @@ bool rtw_update_scanned_network(_adapter *adapter, WLAN_BSSID_EX *target)
 			pnetwork = choice;
 			if (pnetwork == NULL)
 				goto unlock_scan_queue;
+			/* the entry becomes another BSS's where it lies */
+			rtw_scan_entry_gone(pmlmepriv, pnetwork);
 
 #ifdef CONFIG_RSSI_PRIORITY
 		RTW_DBG("%s => ssid:%.*s ,bssid:"MAC_FMT"  will be deleted from scanned_queue (rssi:%ld , ss:%d)\n",
@@ -1998,6 +2020,7 @@ void rtw_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generate
 #endif
 	u8 *wps_ie = NULL;
 	uint wpsie_len = 0;
+	struct wlan_network *cur_scanned;
 
 	if (check_fwstate(pmlmepriv, WIFI_UNDER_WPS))
 		pmlmepriv->wpa_phase = _TRUE;
@@ -2005,8 +2028,9 @@ void rtw_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generate
 	_clr_fwstate_(pmlmepriv, _FW_UNDER_LINKING | WIFI_UNDER_WPS | WIFI_OP_CH_SWITCHING | WIFI_UNDER_KEY_HANDSHAKE);
 
 	/* force to clear cur_network_scanned's SELECTED REGISTRAR */
-	if (pmlmepriv->cur_network_scanned) {
-		WLAN_BSSID_EX	*current_joined_bss = &(pmlmepriv->cur_network_scanned->network);
+	cur_scanned = READ_ONCE(pmlmepriv->cur_network_scanned);
+	if (cur_scanned) {
+		WLAN_BSSID_EX	*current_joined_bss = &(cur_scanned->network);
 		if (current_joined_bss) {
 			wps_ie = rtw_get_wps_ie(current_joined_bss->IEs + _FIXED_IE_LENGTH_,
 				current_joined_bss->IELength - _FIXED_IE_LENGTH_, NULL, &wpsie_len);
@@ -2713,6 +2737,16 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 			}
 
 
+			/*
+			 * The scan entry of the network joined, named before the
+			 * AP's station entry exists: the beacon path writes this
+			 * entry's RSSI as soon as it finds that station entry
+			 * (OnBeacon()), on another CPU and under neither lock
+			 * held here.
+			 */
+			if (MLME_IS_STA(adapter) || MLME_IS_ADHOC(adapter))
+				WRITE_ONCE(pmlmepriv->cur_network_scanned, ptarget_wlan);
+
 			/* s3. find ptarget_sta & update ptarget_sta after update cur_network only for station mode */
 			if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE) {
 				ptarget_sta = rtw_joinbss_update_stainfo(adapter, pnetwork);
@@ -2730,10 +2764,8 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 			}
 
 			/* s4. indicate connect			 */
-			if (MLME_IS_STA(adapter) || MLME_IS_ADHOC(adapter)) {
-				pmlmepriv->cur_network_scanned = ptarget_wlan;
+			if (MLME_IS_STA(adapter) || MLME_IS_ADHOC(adapter))
 				rtw_indicate_connect(adapter);
-			}
 
 			/*
 			 * s5. Cancel assoc_timer, after both locks are dropped:
@@ -3035,7 +3067,8 @@ void rtw_stassoc_event_callback(_adapter *adapter, u8 *pbuf)
 		if (adapter->stapriv.asoc_sta_count == 2) {
 			_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
 			ptarget_wlan = _rtw_find_network(&pmlmepriv->scanned_queue, cur_network->network.MacAddress);
-			pmlmepriv->cur_network_scanned = ptarget_wlan;
+			/* NULL when the IBSS has no entry in the queue (aged out): the readers test it */
+			WRITE_ONCE(pmlmepriv->cur_network_scanned, ptarget_wlan);
 			if (ptarget_wlan)
 				ptarget_wlan->fixed = _TRUE;
 			_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
@@ -4306,12 +4339,12 @@ int rtw_select_roaming_candidate(struct mlme_priv *mlme)
 	struct	wlan_network	*pnetwork = NULL;
 	struct	wlan_network	*candidate = NULL;
 
+	_enter_critical_bh(&(mlme->scanned_queue.lock), &irqL);
+	/* tested under the lock the entry is freed under: it stays the joined network's for the walk */
 	if (mlme->cur_network_scanned == NULL) {
 		rtw_warn_on(1);
 		goto exit;
 	}
-
-	_enter_critical_bh(&(mlme->scanned_queue.lock), &irqL);
 	phead = get_list_head(queue);
 	adapter = (_adapter *)mlme->nic_hdl;
 

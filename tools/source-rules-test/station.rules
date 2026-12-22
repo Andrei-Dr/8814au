@@ -176,3 +176,45 @@ call return 0;
 rule the choice of a channel passes over one we may not transmit on first when asked to
 in core/rtw_mlme_ext.c rtw_choose_shortest_waiting_ch
 guard if \(\(d_flags & RTW_CHF_NO_IR\) && !rtw_chset_chbw_can_beacon\(dvobj, chset, ch, bw, offset\)\) => continue;
+
+# mlmepriv.cur_network_scanned names the entry of the scanned queue the network
+# joined was found in. The beacon path writes that entry's RSSI on every
+# beacon of the AP, under no lock, from the moment the AP's station entry
+# exists; the entries go back to the pool and are reused under
+# scanned_queue.lock. So the name is set before the station entry exists, it
+# is taken away when the entry leaves the queue, and a reader outside the lock
+# takes it once and tests it. It was set after the station entry (a beacon in
+# between found NULL on the first join), never taken away (the end of a link
+# cleared the "selected registrar" of whatever BSS had the entry by then), and
+# the IBSS indication warned of NULL and read it all the same.
+rule the scan entry of the network joined is named before the AP's station entry exists
+in core/rtw_mlme.c rtw_joinbss_event_prehandle
+call WRITE_ONCE\(pmlmepriv->cur_network_scanned, ptarget_wlan\); inside if \(MLME_IS_STA\(adapter\) \|\| MLME_IS_ADHOC\(adapter\)\) before rtw_joinbss_update_stainfo\(adapter, pnetwork\)
+count 1 .*cur_network_scanned.*
+
+rule a scan entry that is freed or reused is no longer named as the joined network's
+in core/rtw_mlme.c rtw_scan_entry_gone
+guard if \(pmlmepriv->cur_network_scanned == pnetwork\) => WRITE_ONCE\(pmlmepriv->cur_network_scanned, NULL\);
+in core/rtw_mlme.c _rtw_free_network
+call rtw_scan_entry_gone\(pmlmepriv, pnetwork\); before rtw_list_delete\(&\(pnetwork->list\)\);
+in core/rtw_mlme.c _rtw_free_network_nolock
+call rtw_scan_entry_gone\(pmlmepriv, pnetwork\); before rtw_list_delete\(&\(pnetwork->list\)\);
+in core/rtw_mlme.c rtw_update_scanned_network
+call rtw_scan_entry_gone\(pmlmepriv, pnetwork\); inside if \(_rtw_queue_empty\(&\(pmlmepriv->free_bss_pool\)\) == _TRUE\) \{ before _rtw_memcpy\(&\(pnetwork->network\), target, get_WLAN_BSSID_EX_sz\(target\)\);
+
+rule a reader of the joined network's scan entry outside the queue's lock takes the name once and tests it
+in core/rtw_mlme_ext.c OnBeacon
+call cur_scanned = READ_ONCE\(pmlmepriv->cur_network_scanned\); inside if \(psta != NULL\) \{
+guard if \(cur_scanned\) => cur_scanned->network\.Rssi = precv_frame->u\.hdr\.attrib\.phy_info\.recv_signal_power;
+count 1 .*cur_network_scanned.*
+in core/rtw_mlme.c rtw_indicate_disconnect
+call cur_scanned = READ_ONCE\(pmlmepriv->cur_network_scanned\);
+count 1 .*cur_network_scanned.*
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ibss_indicate_connect
+guard if \(scanned == NULL\) => scanned = cur_network; before scanned->network\.
+count 1 .*cur_network_scanned.*
+
+rule the roam's choice tests the joined network's scan entry under the lock the entry is freed under
+in core/rtw_mlme.c rtw_select_roaming_candidate
+order _enter_critical_bh\(&\(mlme->scanned_queue\.lock\), &irqL\); => if \(mlme->cur_network_scanned == NULL\).* => phead = get_list_head\(queue\);
+guard if \(mlme->cur_network_scanned == NULL\) \{ => rtw_warn_on\(1\); => goto exit; before rtw_check_roaming_candidate\(mlme, &candidate, pnetwork\);
