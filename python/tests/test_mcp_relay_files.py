@@ -175,6 +175,38 @@ def test_a_close_that_fails_lets_the_capture_unwind_as_it_does_in_direct_mode(tm
     assert here.refused is None
 
 
+def test_a_header_write_that_fails_leaves_no_file_on_the_relays_host_as_in_direct_mode(tmp_path, monkeypatch):
+    # the create made the file and its header write failed: direct mode takes the file away (the call made it),
+    # and the relay does the same with the file it made for this call
+    import errno
+    import fake
+    from rtl8814au import ops, serve
+    from rtl8814au._capture import session
+    from rtl8814au.manifest import load
+
+    def no_room(fd, data):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+    monkeypatch.setattr(session, '_write_all', no_room)
+    c = ops.Caller(load(), ops.REGISTRY, fake.FakeTransport())
+    mine = str(tmp_path / 'direct.pcapng')
+    direct = c.call('monitor.capture', capture_args(mine))
+    path = str(tmp_path / 'relayed.pcapng')
+    here = session.CaptureFiles(path=path)
+
+    def ask(do, params):
+        step = json.loads(json.dumps(dict(params, do=do), default=serve.encode))
+        got = here.answer(mcp_relay.decode_step(step))
+        return serve.decode_answer(do, json.loads(json.dumps(got, default=serve.encode)))
+    with session.harvesting(files=session.RemoteFiles(ask)):
+        relayed = c.call('monitor.capture', capture_args(path))
+    assert direct['ok'] is False and not os.path.exists(mine), direct
+    assert relayed['ok'] is False and relayed['error'] == dict(direct['error'], message=relayed['error']['message'])
+    assert here.refused is None
+    assert not os.path.exists(path)
+    # the file is gone, and so is the call's right to remove it: a later remove of that path is refused
+    assert here.answer({'do': 'remove', 'path': path})['error']['errno'] == errno.EPERM
+
+
 def test_a_refused_step_wins_over_a_jsonrpc_error_the_radio_host_answers(tmp_path, monkeypatch):
     monkeypatch.setenv('RELAY_TEST_REPLY_ERROR', '1')
     env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(tmp_path / 'mine.pcapng')),

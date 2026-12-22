@@ -356,7 +356,17 @@ class CaptureFiles(object):
             if do == 'exists':
                 return {'exists': self.files.exists(req['path']), 'engine': _impl.engine_info()}
             if do == 'create':
-                self.files.create(self.path, bytes(req['header']))
+                try:
+                    self.files.create(self.path, bytes(req['header']))
+                except BaseException:
+                    # made but its header not in: the file is this call's own (mode "x" made it), so it is taken
+                    # away here, as direct mode's unwind does (the radio host never learns it was made), and
+                    # with it the call's one remove
+                    if self.files.made:
+                        _quietly(self.files.made[0].close)
+                        _quietly(self.files.remove, self.path)
+                        del self.files.made[:]
+                    raise
                 self.begun = True
             elif do == 'write':
                 if self.writer is None:
