@@ -350,7 +350,8 @@ class CaptureFiles(object):
     the module's rtw_api and srcversion are the radio host's to name), a write's record kind must be the format's,
     its frame limit and byte room are cut to what MAX_FRAMES and MAX_BYTES leave of what this host wrote, and a
     truncate may only cut the file back to a size this host counted for the call (self.size and self.frames
-    follow it). With neither MAX_FRAMES nor MAX_BYTES no byte bound exists in direct mode either: the file is
+    follow it), and after it only the same cut again and the close are taken: an honest capture writes nothing
+    once it cut its file back. With neither MAX_FRAMES nor MAX_BYTES no byte bound exists in direct mode either: the file is
     then bounded by the call's own deadline at the link's rate. Arguments the capture itself would refuse allow
     no create."""
 
@@ -367,6 +368,7 @@ class CaptureFiles(object):
         self.created = False        # this call's one create was asked
         self.begun = False          # its header is in the file
         self.closed = False
+        self.cut = None             # the size this call's truncate cut its file to, once one was asked
         self.read = False           # this call's one pcap read was asked
         self.opened = False         # this call's one window was asked
         self.size = self.frames = 0     # what this host wrote of the file: its bytes and its frames
@@ -445,7 +447,15 @@ class CaptureFiles(object):
         if do in ('write', 'truncate', 'close'):
             if not self.begun:
                 return 'before the call\'s file was made'
-            return 'after the call\'s file was closed' if self.closed else None
+            if self.closed:
+                return 'after the call\'s file was closed'
+            # an honest capture cuts its file back once, right before it closes it (_settle), and writes nothing
+            # after that; its unwind may ask the same cut again (after a close that failed), never another size
+            if self.cut is not None and do == 'write':
+                return 'after the call\'s truncate: a capture writes nothing once it cut its file back'
+            if self.cut is not None and do == 'truncate' and req.get('size') != self.cut:
+                return 'to another size after the call\'s truncate: a capture cuts its file back to one size'
+            return None
         if do == 'window':
             if self.exchange is None:
                 return 'which is not this call\'s own exchange window'
@@ -514,6 +524,8 @@ class CaptureFiles(object):
         self.created = self.created or do == 'create'
         self.read = self.read or do == 'pcap'
         self.opened = self.opened or do == 'window'
+        if do == 'truncate':
+            self.cut = req.get('size')
         try:
             if do == 'window':
                 from ..op_monitor import open_window

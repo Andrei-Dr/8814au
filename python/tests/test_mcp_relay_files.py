@@ -556,6 +556,47 @@ def test_a_file_cut_back_takes_its_next_bytes_at_the_cut(tmp_path):
     assert path.read_bytes() == b'HEADyy'
 
 
+def test_a_write_after_the_calls_truncate_is_refused_and_the_file_holds_the_relays_count(tmp_path, monkeypatch):
+    # an honest capture cuts its file back once, right before it closes it, and writes nothing after that: a
+    # write after the cut would grow the file past the relay's count and past the client's max_bytes
+    mine = tmp_path / 'mine.pcapng'
+    write = honest_write(tmp_path)
+    h = len(honest_header())
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture',
+                            {'ifname': 'wlan0', 'path': str(mine), 'max_bytes': 1 << 20},
+                            [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())}, write,
+                             {'do': 'truncate', 'size': h}, write, {'do': 'truncate', 'size': h}, write,
+                             {'do': 'close'}])
+    assert 'wrote' in got[1] and got[2] == {}
+    assert got[3]['error']['errno'] == errno.EPERM and 'error' in got[4] and 'error' in got[5]
+    assert mine.read_bytes() == honest_header()         # the relay's count: the header, the write cut off again
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+@pytest.mark.parametrize('then, taken', [('write', False), ('the header', False), ('the same cut', True),
+                                         ('close', True)])
+def test_after_the_calls_truncate_only_the_same_cut_and_the_close_are_taken(tmp_path, then, taken):
+    # a close that fails is followed by the same cut again (direct mode's unwind), never by another size
+    from rtl8814au._capture import session
+    path = str(tmp_path / 'mine.pcapng')
+    here = session.CaptureFiles(path=path, ifname='wlan0')
+    write = honest_write(tmp_path)
+    h = len(honest_header())
+    assert here.answer({'do': 'create', 'path': path, 'header': honest_header()}) == {}
+    one = here.answer(mcp_relay.decode_step(dict(write)))['wrote'][1]
+    assert 'wrote' in here.answer(mcp_relay.decode_step(dict(write)))
+    assert here.answer({'do': 'truncate', 'size': h + one}) == {}
+    step = {'write': mcp_relay.decode_step(dict(write)), 'the header': {'do': 'truncate', 'size': h},
+            'the same cut': {'do': 'truncate', 'size': h + one}, 'close': {'do': 'close'}}[then]
+    got = here.answer(step)
+    assert ('error' not in got) is taken, got
+    if not taken:
+        assert got['error']['errno'] == errno.EPERM and 'after the call\'s truncate' in got['error']['strerror']
+    here.abandon()
+    with open(path, 'rb') as f:
+        assert len(f.read()) == here.size == h + one
+
+
 def test_records_of_the_other_format_are_refused(tmp_path, monkeypatch):
     mine = tmp_path / 'mine.pcapng'
     write = dict(honest_write(tmp_path), kind=0)        # pcap records into the client's pcapng file
