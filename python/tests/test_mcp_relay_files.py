@@ -687,6 +687,9 @@ def test_a_transmit_the_client_did_not_allow_reads_no_pcap(tmp_path, monkeypatch
 FRAME = DATA_FRAME[:24].hex()       # a frame direct mode sends
 SHORT = 'ff' * 9                    # nine bytes: shorter than an ACK
 NUL_PATH = '/nonexistent/a\0b.pcapng'
+RATES = '1000 2000 5500 11000 6000 9000 12000 18000 24000 36000 48000 54000'
+EXCLUDE = ('tx.no_ack and tx.retries exclude each other: no_ack is one attempt that expects no ACK, retries counts '
+           'attempts up to one')
 
 # Calls the radio host refuses for their arguments alone, before its op runs: (op, args, the call's options, the
 # first step a hostile radio host would ask of the relay for it, the error message direct mode answers). An honest
@@ -714,10 +717,34 @@ ARGS_ONLY = [
     # ValueError: embedded null byte", and the relay refused an honest radio host's read of it)
     ('monitor.inject', {'pcap': NUL_PATH}, {}, 'pcap', 'pcap must be a path with no NUL in it, not %r' % NUL_PATH),
     ('monitor.exchange', {'pcap': NUL_PATH}, {}, 'pcap', 'pcap must be a path with no NUL in it, not %r' % NUL_PATH),
+    # a transmit vector the driver cannot send as asked, whatever the interface is tuned to: refused before the
+    # window opens on the client's own frames, and before the client's pcap is read
+    ('monitor.exchange', {'frames': [FRAME], 'tx': {'bogus': 1}}, {}, 'window',
+     "'bogus' is not a field of tx (the 5 it takes: rate_kbps, mcs, vht, no_ack, retries)"),
+    ('monitor.exchange', {'frames': [FRAME], 'tx': {'rate_kbps': 1000, 'mcs': {}}}, {}, 'window',
+     'tx asks 2 rates (rate_kbps and mcs): a frame goes out at one rate'),
+    ('monitor.exchange', {'frames': [FRAME], 'tx': {'rate_kbps': 7}}, {}, 'window',
+     'tx.rate_kbps 7: the rates the driver sends are %s' % RATES),
+    ('monitor.exchange', {'frames': [FRAME], 'tx': {'rate_kbps': 7000}}, {}, 'window',
+     'tx.rate_kbps 7000 is not a rate the driver sends (%s)' % RATES),
+    ('monitor.exchange', {'frames': [FRAME], 'tx': {'retries': 64}}, {}, 'window',
+     "tx.retries 64: the descriptor's retry limit is 0 to 63"),
+    ('monitor.exchange', {'frames': [FRAME], 'tx': {'no_ack': True, 'retries': 1}}, {}, 'window', EXCLUDE),
+    ('monitor.inject', {'pcap': '{pcap}', 'tx': {'no_ack': True, 'retries': 1}}, {}, 'pcap', EXCLUDE),
+    ('monitor.exchange', {'pcap': '{pcap}', 'tx': {'no_ack': True, 'retries': 1}}, {}, 'pcap', EXCLUDE),
+    ('monitor.inject', {'pcap': '{pcap}', 'tx': {'retries': -1}}, {'dry_run': True, 'allow': ()}, 'pcap',
+     "tx.retries -1: the descriptor's retry limit is 0 to 63"),
+    # the catalog's schema answers a tx that is no object and a no_ack that is no boolean
+    ('monitor.exchange', {'frames': [FRAME], 'tx': 7}, {}, 'window', '$.tx: 7 is not of type object'),
+    ('monitor.exchange', {'frames': [FRAME], 'tx': {'no_ack': 1}}, {}, 'window',
+     '$.tx.no_ack: 1 is not of type boolean'),
 ]
 ARGS_ONLY_IDS = ['inject-both', 'exchange-both', 'inject-both-dry', 'exchange-both-dry', 'exchange-bad-match',
                  'exchange-short-frame', 'capture-nul-path', 'capture-snaplen-past-32-bits', 'inject-nul-pcap',
-                 'exchange-nul-pcap']
+                 'exchange-nul-pcap', 'exchange-tx-unknown-key', 'exchange-tx-two-rates', 'exchange-tx-rate-range',
+                 'exchange-tx-rate-off-the-twelve', 'exchange-tx-retries-range', 'exchange-tx-no-ack-and-retries',
+                 'inject-pcap-tx-no-ack-and-retries', 'exchange-pcap-tx-no-ack-and-retries',
+                 'inject-pcap-tx-retries-range-dry', 'exchange-tx-not-an-object', 'exchange-tx-no-ack-type']
 
 
 def frame_pcap(path):
@@ -741,8 +768,10 @@ def test_a_call_refused_for_its_arguments_alone_takes_no_step_on_the_relay(tmp_p
     # reach the radio host), not the probe of the client's own path, not the window
     call = args_only_call(tmp_path, op, args)
     step = {'pcap': {'do': 'pcap', 'path': call.get('pcap')}, 'exists': {'do': 'exists', 'path': call.get('path')},
-            'window': {'do': 'window', 'rule': {}, 'dot11': [b64(bytes.fromhex(SHORT))], 'listen_epoch': 1,
-                       't0_epoch': 1, 'window_end': 2, 'interval_ns': 0, 'sent': 1, 'max_answers': 64}}[first]
+            # the window of the client's own frames and rule, the one an honest radio host would open
+            'window': {'do': 'window', 'rule': {}, 'dot11': [b64(bytes.fromhex(f)) for f in call.get('frames', ())],
+                       'listen_epoch': 1, 't0_epoch': 1, 'window_end': 2, 'interval_ns': 0, 'sent': 1,
+                       'max_answers': 64}}[first]
     env, got = hostile_call(tmp_path, monkeypatch, op, call, [step], **opts)
     assert set(got[0]) == {'error'}, got[0]
     assert got[0]['error']['errno'] == errno.EPERM and 'refuses before' in got[0]['error']['strerror'], got[0]

@@ -193,8 +193,8 @@ def _band_of(ctx, wiphy, freq):
 @args_check('monitor.inject', 'monitor.exchange')
 def _tx_args(what, args):
     """The refusals of monitor.inject and monitor.exchange (WHAT) that read nothing but their bound ARGS: exactly
-    one source of frames, a pcap path that can name a file, frames that are the hex of 802.11 frames, and an
-    exchange's match rule. ops.bind_call
+    one source of frames, a pcap path that can name a file, frames that are the hex of 802.11 frames, a transmit
+    vector the driver can send whatever the interface is tuned to, and an exchange's match rule. ops.bind_call
     runs them before the op, so the radio host refuses such a call before its first file step (the read of the
     pcap, the window), and the relay holds the call to the same words: it takes no step for it."""
     frames, pcap = args['frames'], args['pcap']
@@ -206,6 +206,7 @@ def _tx_args(what, args):
         raise Rtl8814auError('invalid_argument', 'pcap must be a path with no NUL in it, not %r' % (pcap,))
     if frames is not None:
         _inject.parse_frames(frames)
+    _inject.check_tx_shape({} if args['tx'] is None else args['tx'])
     if what == 'monitor.exchange':
         _exchange.check_rule({} if args['match'] is None else args['match'])
 

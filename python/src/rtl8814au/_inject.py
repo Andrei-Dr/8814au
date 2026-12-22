@@ -145,13 +145,11 @@ def _check_vht(vht, band, width_mhz):
             'ldpc': _flag(vht.get('ldpc', False), 'vht.ldpc'), 'stbc': _flag(vht.get('stbc', False), 'vht.stbc')}
 
 
-def check_tx(tx, band, width_mhz):
-    """TX (the asked transmit vector) normalized for build_tx_header against the interface's BAND ('2ghz',
-    '5ghz') and its tuned WIDTH_MHZ: every key present, each sub-field filled with its default. Anything the
-    driver cannot send as asked is invalid_argument naming the bad part: an unknown key, two rate kinds, a
-    rate off the twelve, CCK on 5 GHz, an MCS or VHT value out of range or wider than the tuned channel, the
-    VHT combinations IEEE leaves undefined, no_ack together with retries, a retry count past the 6-bit
-    descriptor field."""
+def check_tx_shape(tx):
+    """The refusals of TX (the asked transmit vector) that read nothing but TX, in check_tx's order and words:
+    not an object, an unknown key, two rate kinds, a rate off the twelve, a no_ack that is not True or False, a
+    retry count past the 6-bit descriptor field, no_ack together with retries. Answers the rate, no_ack and
+    retries it checked (the defaults filled in); the band and the tuned width are check_tx's to judge."""
     if not isinstance(tx, dict):
         raise _bad('tx %r is not an object of the fields it takes (%s)' % (tx, ', '.join(TX_KEYS)))
     _unknown(tx, TX_KEYS, 'tx')
@@ -165,14 +163,25 @@ def check_tx(tx, band, width_mhz):
         if rate not in LEGACY_RATES:
             raise _bad('tx.rate_kbps %d is not a rate the driver sends (%s)'
                        % (rate, ' '.join(str(r) for r in LEGACY_RATES)))
-        if band == '5ghz' and rate in CCK_RATES:
-            raise _bad('tx.rate_kbps %d is a CCK rate and 5 GHz has no CCK (the driver refuses it)' % (rate,))
     no_ack = _flag(tx['no_ack'], 'no_ack') if 'no_ack' in tx else False
     retries = _whole(tx['retries'], 0, MAX_RETRIES, 'retries',
                      'the descriptor\'s retry limit is %d to %d' % (0, MAX_RETRIES)) if 'retries' in tx else None
     if no_ack and retries is not None:
         raise _bad('tx.no_ack and tx.retries exclude each other: no_ack is one attempt that expects no ACK, '
                    'retries counts attempts up to one')
+    return {'rate_kbps': rate, 'no_ack': no_ack, 'retries': retries}
+
+
+def check_tx(tx, band, width_mhz):
+    """TX (the asked transmit vector) normalized for build_tx_header against the interface's BAND ('2ghz',
+    '5ghz') and its tuned WIDTH_MHZ: every key present, each sub-field filled with its default. Anything the
+    driver cannot send as asked is invalid_argument naming the bad part: first what TX alone shows
+    (check_tx_shape), then CCK on 5 GHz, an MCS or VHT value out of range or wider than the tuned channel, the
+    VHT combinations IEEE leaves undefined."""
+    shape = check_tx_shape(tx)
+    rate, no_ack, retries = shape['rate_kbps'], shape['no_ack'], shape['retries']
+    if band == '5ghz' and rate in CCK_RATES:
+        raise _bad('tx.rate_kbps %d is a CCK rate and 5 GHz has no CCK (the driver refuses it)' % (rate,))
     return {'rate_kbps': rate,
             'mcs': _check_mcs(tx['mcs'], width_mhz) if 'mcs' in tx else None,
             'vht': _check_vht(tx['vht'], band, width_mhz) if 'vht' in tx else None,
