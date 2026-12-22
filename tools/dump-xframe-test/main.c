@@ -12,6 +12,12 @@
  * The kernel's WARN(), WARN_ON_ONCE() and __ratelimit() are modeled here:
  * WARN_ON_ONCE() as one flag per call site for the whole module, as the
  * kernel has it.
+ *
+ * rtw_hal_mgnt_xmit() (hal/hal_intf.c) is cut out of the driver the same
+ * way: a management frame that needed protection and could not get it is
+ * dropped with its buffer and counted in tx_drop, and its log line is held
+ * by the same kind of site rate limit; an injected frame and a mesh link's
+ * frames never reach that rule.
  */
 #include <stdarg.h>
 #include <stdbool.h>
@@ -31,9 +37,10 @@ typedef int ATOMIC_T;
 #define _FAIL		0
 #define _FALSE		0
 
-/* the build the module is: Linux, with HT */
+/* the build the module is: Linux, with HT and management frame protection */
 #define PLATFORM_LINUX
 #define CONFIG_80211N_HT
+#define CONFIG_IEEE80211W
 
 #define DATA_FRAMETAG		0x01
 #define TXDESC_SIZE		40
@@ -42,6 +49,15 @@ typedef int ATOMIC_T;
 #define DRIVER_PREFIX		"RTW: "
 #define FUNC_ADPT_FMT		"%s(%s)"
 #define FUNC_ADPT_ARG(a)	__func__, (a)->name
+
+/* what management frame protection did with a frame (include/rtw_xmit.h) */
+enum rtw_mgmt_protect {
+	RTW_MGMT_PROTECTED,
+	RTW_MGMT_UNPROTECTED,
+	RTW_MGMT_REFUSED,
+};
+#define MLME_IS_MESH(a)		((a)->mesh)
+#define RTW_WARN(fmt, ...)	shim_line(fmt, ##__VA_ARGS__)
 
 struct xmit_buf {
 	int id;
@@ -53,11 +69,16 @@ struct pkt_attrib {
 	u8 dhcp_pkt;
 	u32 last_txcmdsz;
 	u8 qsel;
+	u32 pktlen;
+	struct {
+		u8 injected;
+	} inject;
 };
 
 struct xmit_frame {
 	int frame_tag;
 	u8 *buf_addr;
+	void *pkt;
 	struct xmit_buf *pxmitbuf;
 	struct pkt_attrib attrib;
 };
@@ -67,9 +88,13 @@ struct xmit_priv {
 	ATOMIC_T tx_frag_drop;
 };
 
-typedef struct {
+typedef struct adapter_model {
 	const char *name;
 	struct xmit_priv xmitpriv;
+	int mesh;		/* MLME_IS_MESH() */
+	struct {
+		s32 (*mgnt_xmit)(struct adapter_model *a, struct xmit_frame *f);
+	} hal_func;
 } _adapter;
 
 static unsigned long t_checks, t_failures;
@@ -91,6 +116,8 @@ static struct {
 	unsigned int lines;	/* log lines without a backtrace */
 	char line[256];
 	unsigned int writes, stats, addba, bufs_freed, frames_freed;
+	unsigned int coalesce, mgnt_sends;	/* rtw_hal_mgnt_xmit()'s calls */
+	int coalesce_res;			/* what the coalesce answers */
 } t;
 
 static int shim_warn(int cond, const char *fmt, ...)
@@ -175,7 +202,25 @@ static void rtw_free_xmitframe(struct xmit_priv *p, struct xmit_frame *f)
 	t.frames_freed++;
 }
 
+/* rtw_hal_mgnt_xmit()'s calls */
+static void update_mgntframe_attrib_addr(_adapter *a, struct xmit_frame *f)
+{
+}
+
+static s32 rtw_mgmt_xmitframe_coalesce(_adapter *a, void *pkt, struct xmit_frame *f)
+{
+	t.coalesce++;
+	return t.coalesce_res;
+}
+
+static s32 model_mgnt_xmit(_adapter *a, struct xmit_frame *f)
+{
+	t.mgnt_sends++;
+	return _SUCCESS;
+}
+
 #include "dump_extract.h"
+#include "mgmt_extract.h"
 
 static s32 send(_adapter *a, u8 nr_frags)
 {
@@ -189,6 +234,19 @@ static s32 send(_adapter *a, u8 nr_frags)
 	};
 
 	return rtw_dump_xframe(a, &f);
+}
+
+/* one management frame through rtw_hal_mgnt_xmit() */
+static s32 mgnt_send(_adapter *a, u8 injected)
+{
+	struct xmit_buf buf = { 2 };
+	struct xmit_frame f = {
+		.pkt = &buf,
+		.pxmitbuf = &buf,
+		.attrib = { .pktlen = 100, .inject = { .injected = injected } },
+	};
+
+	return rtw_hal_mgnt_xmit(a, &f);
 }
 
 static bool has(const char *s, const char *what)
@@ -242,6 +300,53 @@ int main(void)
 	CHECK(a.xmitpriv.tx_frag_drop == 8 && b.xmitpriv.tx_frag_drop == 1);
 	CHECK(a.xmitpriv.tx_drop == 8 && b.xmitpriv.tx_drop == 1);
 	CHECK(t.frames_freed == 10 && t.bufs_freed == 9 && t.writes == 1);
+
+	/*
+	 * rtw_hal_mgnt_xmit(): a management frame that needed protection and
+	 * could not get it. Checks after this point count from here on.
+	 */
+	{
+		_adapter m = { .name = "wlan9" };
+		unsigned int lines0 = t.lines, asks0 = t.asked, frees0 = t.frames_freed,
+			     bufs0 = t.bufs_freed, coalesce0 = t.coalesce, sends0 = t.mgnt_sends;
+
+		m.hal_func.mgnt_xmit = model_mgnt_xmit;
+		t.allow = true;
+		t.coalesce_res = RTW_MGMT_REFUSED;
+
+		/* refused: dropped with its buffer, counted, a line the rate limit let through */
+		CHECK(mgnt_send(&m, 0) == _FAIL);
+		CHECK(t.coalesce == coalesce0 + 1 && t.mgnt_sends == sends0);
+		CHECK(m.xmitpriv.tx_drop == 1 && t.frames_freed == frees0 + 1 && t.bufs_freed == bufs0 + 1);
+		CHECK(t.asked == asks0 + 1);
+		CHECK(t.lines == lines0 + 1 && has(t.line, "wlan9") && has(t.line, "100-byte") &&
+		      has(t.line, "could not be protected"));
+
+		/* a later one the rate limit holds back: still dropped, counted and freed */
+		t.allow = false;
+		CHECK(mgnt_send(&m, 0) == _FAIL);
+		CHECK(m.xmitpriv.tx_drop == 2 && t.frames_freed == frees0 + 2 && t.bufs_freed == bufs0 + 2);
+		CHECK(t.asked == asks0 + 2 && t.lines == lines0 + 1);
+		t.allow = true;
+
+		/* an injected frame goes out as given: the protection rule is not asked */
+		CHECK(mgnt_send(&m, 1) == _SUCCESS);
+		CHECK(t.coalesce == coalesce0 + 2 && t.mgnt_sends == sends0 + 1 && m.xmitpriv.tx_drop == 2);
+
+		/* a mesh link protects with its group key elsewhere: not asked either */
+		m.mesh = 1;
+		CHECK(mgnt_send(&m, 0) == _SUCCESS);
+		CHECK(t.coalesce == coalesce0 + 2 && t.mgnt_sends == sends0 + 2);
+		m.mesh = 0;
+
+		/* a frame the protection rule sent: to the hal, not dropped */
+		t.coalesce_res = RTW_MGMT_PROTECTED;
+		CHECK(mgnt_send(&m, 0) == _SUCCESS);
+		CHECK(t.coalesce == coalesce0 + 3 && t.mgnt_sends == sends0 + 3 && m.xmitpriv.tx_drop == 2);
+		t.coalesce_res = RTW_MGMT_UNPROTECTED;
+		CHECK(mgnt_send(&m, 0) == _SUCCESS);
+		CHECK(t.coalesce == coalesce0 + 4 && t.mgnt_sends == sends0 + 4 && m.xmitpriv.tx_drop == 2);
+	}
 
 	printf("dump_xframe_test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures != 0;

@@ -20,7 +20,7 @@ trap 'exit 130' HUP INT TERM
 only=${MUTANT_ONLY:-}
 fail=0 total=0
 
-FILES="hal/rtl8814a/usb/rtl8814au_xmit.c"
+FILES="hal/rtl8814a/usb/rtl8814au_xmit.c hal/hal_intf.c"
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/hal/rtl8814a/usb" "$tmp/gen" || exit 2
@@ -30,7 +30,7 @@ scratch() {
 }
 
 mk() {
-	make -s USB="$tmp/hal/rtl8814a/usb" GEN="$tmp/gen" OUT="$tmp/t" "$@"
+	make -s USB="$tmp/hal/rtl8814a/usb" HAL="$tmp/hal" GEN="$tmp/gen" OUT="$tmp/t" "$@"
 }
 
 mutant() {
@@ -86,6 +86,25 @@ mutant "dropped frame not in tx_drop" $U \
 	's/(\t\trtw_free_xmitframe\(pxmitpriv, pxmitframe\);\n)\t\tpxmitpriv->tx_drop\+\+;\n(\t\treturn _FAIL;)/$1$2/'
 mutant "frame of one fragment dropped" $U \
 	's/if \(pattrib->nr_frags != 1\) \{/if (pattrib->nr_frags != 2) {/'
+
+H=hal/hal_intf.c
+
+mutant "a refused management frame logged without the rate limit" $H \
+	's/\t\t\tif \(__ratelimit\(&rs\)\)/\t\t\tif (1)/'
+mutant "a refused management frame sent after the drop" $H \
+	's/\t\t\trtw_free_xmitframe\(&padapter->xmitpriv, pmgntframe\);\n\t\t\treturn _FAIL;\n/\t\t\trtw_free_xmitframe(&padapter->xmitpriv, pmgntframe);\n/'
+mutant "a refused management frame not counted in tx_drop" $H \
+	's/\t\t\tpadapter->xmitpriv\.tx_drop\+\+;\n//'
+mutant "a refused management frame kept, not freed with its buffer" $H \
+	's/\t\t\trtw_free_xmitbuf\(&padapter->xmitpriv, pmgntframe->pxmitbuf\);\n//'
+mutant "a refused management frame's buffer not freed" $H \
+	's/\t\t\trtw_free_xmitframe\(&padapter->xmitpriv, pmgntframe\);\n//'
+mutant "an injected management frame asked of the protection rule" $H \
+	's/\tif \(!pmgntframe->attrib\.inject\.injected &&/\tif (1 \&\&/'
+mutant "a mesh link asked of the protection rule" $H \
+	's/\(!MLME_IS_MESH\(padapter\)/(!0/'
+mutant "the refused frame's length missing from the line" $H \
+	's/FUNC_ADPT_ARG\(padapter\), pmgntframe->attrib\.pktlen\);/FUNC_ADPT_ARG(padapter), 0u);/'
 
 echo "mutants: $total run, $fail not killed"
 [ "$fail" -eq 0 ]

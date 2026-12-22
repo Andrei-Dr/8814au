@@ -885,8 +885,20 @@ s32	rtw_hal_mgnt_xmit(_adapter *padapter, struct xmit_frame *pmgntframe)
 		 */
 		if (rtw_mgmt_xmitframe_coalesce(padapter, pmgntframe->pkt, pmgntframe)
 		    == RTW_MGMT_REFUSED) {
-			RTW_WARN(FUNC_ADPT_FMT" drop a %u-byte management frame that could not be protected\n"
-				, FUNC_ADPT_ARG(padapter), pmgntframe->attrib.pktlen);
+#ifdef PLATFORM_LINUX
+			/*
+			 * The log is rate limited, as the fragments drop of
+			 * rtw_dump_xframe() is: a peer that does not protect this
+			 * link can keep frames coming, and one line per frame is
+			 * noise. The drop, the frees and the count are not held
+			 * back by it.
+			 */
+			static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 10);
+
+			if (__ratelimit(&rs))
+#endif
+				RTW_WARN(FUNC_ADPT_FMT" drop a %u-byte management frame that could not be protected\n"
+					, FUNC_ADPT_ARG(padapter), pmgntframe->attrib.pktlen);
 			padapter->xmitpriv.tx_drop++;
 			rtw_free_xmitbuf(&padapter->xmitpriv, pmgntframe->pxmitbuf);
 			rtw_free_xmitframe(&padapter->xmitpriv, pmgntframe);
