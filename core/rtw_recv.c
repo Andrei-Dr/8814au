@@ -1390,6 +1390,16 @@ sint sta2sta_data_frame(
 	}
 
 	/*
+	 * An AP takes data only from a station that is associated with it, on
+	 * this path as in sta2ap_data_frame(). A frame without DS bits is no
+	 * class 3 frame: it is dropped without an answer.
+	 */
+	if (check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE && !rtw_ap_sta_associated(*psta)) {
+		ret = _FAIL;
+		goto exit;
+	}
+
+	/*
 	 * A frame without a body (null, QoS null): nothing to hand up, as in
 	 * the AP and station paths below. An IBSS peer sends them for power
 	 * save; they are not drops.
@@ -1638,7 +1648,15 @@ sint sta2ap_data_frame(
 		}
 
 		*psta = rtw_get_stainfo_session(pstapriv, pattrib->ta, &precv_frame->u.hdr.sta_session);
-		if (*psta == NULL) {
+		/*
+		 * A class 3 frame from a station that is not associated: there
+		 * is no entry, or the entry is not associated
+		 * (rtw_ap_sta_associated(): made by an authentication alone, or
+		 * its association ended). Answered and dropped here, ahead of
+		 * everything a frame does to its sender's entry: such an entry
+		 * takes no power-save state, and nothing of it is delivered.
+		 */
+		if (*psta == NULL || !rtw_ap_sta_associated(*psta)) {
 			if (!IS_RADAR_DETECTED(adapter_to_rfctl(adapter))) {
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
 				RTW_INFO("issue_deauth to sta=" MAC_FMT " for the reason(7)\n", MAC_ARG(pattrib->src));
@@ -1727,6 +1745,16 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 		return _FAIL;
 	psta = rtw_get_stainfo(pstapriv, peer);
 	if (psta == NULL)
+		return _FAIL;
+
+	/*
+	 * An AP serves a control frame (a PS-Poll, a block ack request, the
+	 * announcement of a sounding) only for a station that is associated
+	 * with it. An entry made by an authentication alone has the
+	 * association id 0, which is the group's bit in the maps of sleeping
+	 * stations and of buffered traffic.
+	 */
+	if (MLME_IS_AP(padapter) && !rtw_ap_sta_associated(psta))
 		return _FAIL;
 
 	/* for rx pkt statistics */

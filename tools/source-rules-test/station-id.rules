@@ -119,3 +119,13 @@ in core/rtw_mlme.c rtw_check_join_candidate
 guard if \(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\) => goto exit; ahead (\*candidate = competitor|rtw_rson_choose\()
 in core/rtw_mlme.c rtw_check_roaming_candidate
 guard if \(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\) => goto exit; ahead (\*candidate = competitor|goto update|rtw_rson_isupdate_roamcan\()
+
+rule an AP takes data and control frames only from a station entry that is associated: a class 3 frame of any other is answered and dropped ahead of the power-save processing
+in include/sta_info.h
+need ^#define rtw_ap_sta_associated\(psta\) \(\(\(psta\)->state & \(WIFI_FW_ASSOC_SUCCESS \| _FW_LINKED\)\) == \(WIFI_FW_ASSOC_SUCCESS \| _FW_LINKED\)\)$
+in core/rtw_recv.c sta2ap_data_frame
+guard if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{ => ret = RTW_RX_HANDLED; => goto exit; before (process_pwrbit_data\(|process_wmmps_data\(|count_rx_stats\()
+in core/rtw_recv.c sta2sta_data_frame
+guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE && !rtw_ap_sta_associated\(\*psta\)\) \{ => ret = _FAIL; => goto exit; before count_rx_stats\(
+in core/rtw_recv.c validate_recv_ctrl_frame
+guard if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\) => return _FAIL; ahead (psta->sta_stats|GetAid\(|rtw_process_bar_frame\(|rtw_beamforming_get_ndpa_frame\()

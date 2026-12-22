@@ -1303,3 +1303,19 @@ perl s/return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_
 mutant regression 722 (security-state.rules): every interface with key management counts as an AP's BSS, and a station side's link is asked the AP's question
 file include/rtw_security.h
 perl s/#define rtw_ap_bss_keyed\(adapter\) \(MLME_IS_AP\(adapter\) && /#define rtw_ap_bss_keyed(adapter) (/
+
+mutant regression 723 (station-id.rules): the AP answers only a sender without an entry, and an entry made by one authentication frame sends data and takes a power-save state again
+file core/rtw_recv.c
+perl s/if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{/if (*psta == NULL) {/
+
+mutant regression 724 (station-id.rules): one of the two marks of an association is enough, and the entry of the group address or one whose association ended counts as associated
+file include/sta_info.h
+perl s/#define rtw_ap_sta_associated\(psta\) \(\(\(psta\)->state & \(WIFI_FW_ASSOC_SUCCESS \| _FW_LINKED\)\) == \(WIFI_FW_ASSOC_SUCCESS \| _FW_LINKED\)\)/#define rtw_ap_sta_associated(psta) (((psta)->state & (WIFI_FW_ASSOC_SUCCESS | _FW_LINKED)) != 0)/
+
+mutant regression 725 (station-id.rules): the control path asks for an AP's association in every role, and a station no longer takes the block ack requests of its AP
+file core/rtw_recv.c
+perl s/if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\treturn _FAIL;/if (!rtw_ap_sta_associated(psta))\n\t\treturn _FAIL;/
+
+mutant regression 726 (station-id.rules): a frame without DS bits is asked for an AP's association in every state, and an IBSS peer or a TDLS peer sends no data
+file core/rtw_recv.c
+perl s/if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE && !rtw_ap_sta_associated\(\*psta\)\) \{/if (!rtw_ap_sta_associated(*psta)) {/

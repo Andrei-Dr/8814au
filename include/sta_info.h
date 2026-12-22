@@ -873,6 +873,17 @@ void dump_macaddr_acl(void *sel, _adapter *adapter);
 #endif
 
 bool rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr);
+/*
+ * An AP's station entry is associated: its association request was accepted
+ * (OnAssocReq() sets WIFI_FW_ASSOC_SUCCESS, update_sta_info_apmode()
+ * _FW_LINKED) and the association has not ended (ap_free_sta() takes
+ * _FW_LINKED back). Not so: an entry made by an authentication alone, one
+ * that waits to be freed after its association ended, the AP's own entry and
+ * the entry of the group address. Only such an entry sends data and control
+ * frames to the AP (the receive paths ask this in the AP state).
+ */
+#define rtw_ap_sta_associated(psta) (((psta)->state & (WIFI_FW_ASSOC_SUCCESS | _FW_LINKED)) == (WIFI_FW_ASSOC_SUCCESS | _FW_LINKED))
+
 #if CONFIG_RTW_PRE_LINK_STA
 struct sta_info *rtw_pre_link_sta_add(struct sta_priv *stapriv, u8 *hwaddr);
 void rtw_pre_link_sta_del(struct sta_priv *stapriv, u8 *hwaddr);
