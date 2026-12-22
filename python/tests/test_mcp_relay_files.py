@@ -689,9 +689,13 @@ ARGS_ONLY = [
      '%s is 9 bytes: the shortest frame that can be sent is an ACK of 10' % SHORT),
     ('monitor.capture', {'path': NUL_PATH, 'max_frames': 1}, {}, 'exists',
      'path must be an absolute path, not %r' % NUL_PATH),
+    # a capture file stores a snap length in 32 bits: the catalog bounds snaplen there, so the binder answers it
+    # (the capture engine said "a byte count to store must be 1 to 4294967295, not 4294967296")
+    ('monitor.capture', {'path': '/nonexistent/s.pcapng', 'snaplen': 2 ** 32, 'max_frames': 1}, {}, 'exists',
+     '$.snaplen: 4294967296 is above 4294967295'),
 ]
 ARGS_ONLY_IDS = ['inject-both', 'exchange-both', 'inject-both-dry', 'exchange-both-dry', 'exchange-bad-match',
-                 'exchange-short-frame', 'capture-nul-path']
+                 'exchange-short-frame', 'capture-nul-path', 'capture-snaplen-past-32-bits']
 
 
 def frame_pcap(path):

@@ -30,9 +30,10 @@ PENDING = [m['name'] for m in M.catalog['methods'] if m['name'] not in ops.REGIS
 CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422956a'
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
-# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '81f187a518c935829c7f5af004a27fb6fe6c859978e01b2f2dbcaf3162bb4d3b'
-OPENAI_SHA256 = '5d8b29be2c60a6abe4c98beaebe4243565442bc676195cc49968d894a3f8b4a6'
+# guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them;
+# so did monitor.capture's snaplen bound (the 32-bit snap length a capture file stores).
+ANTHROPIC_SHA256 = 'cb57140e49bd3c06ab52ae33bac3fbe3d045a63f87f12789791b8250b7328483'
+OPENAI_SHA256 = '4f6718c8540e307fb96d2343af29be4d0261e6bd086e852d509d1f6fb43f8cf6'
 
 
 class Stub(object):

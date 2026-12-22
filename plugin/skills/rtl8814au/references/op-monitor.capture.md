@@ -35,7 +35,7 @@ Parameters:
 | `ifname` | yes | [Ifname](schema-Ifname.md) | - |
 | `path` | yes | `{"pattern": "^/", "type": "string"}` | - |
 | `format` | no | `{"default": "pcapng", "enum": ["pcapng", "pcap"], "x-policy": "the file formats the engine writes"}` | set by the SDK (the file formats the engine writes): one of "pcapng", "pcap" |
-| `snaplen` | no | `{"minimum": 1, "type": "integer", "x-policy": "a byte count of at least one"}` | set by the SDK (a byte count of at least one): >= 1 |
+| `snaplen` | no | `{"maximum": 4294967295, "minimum": 1, "type": "integer", "x-policy": "a byte count a capture file's 32-bit snap length holds"}` | set by the SDK (a byte count a capture file's 32-bit snap length holds): 1..4294967295 |
 | `duration_ms` | no | `{"maximum": 3600000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one capture's length"}` | set by the SDK (an SDK bound on one capture's length): 1..3600000 |
 | `max_frames` | no | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): >= 1 |
 | `max_bytes` | no | `{"minimum": 4096, "type": "integer", "x-policy": "a file must hold its headers"}` | set by the SDK (a file must hold its headers): >= 4096 |

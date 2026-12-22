@@ -1031,7 +1031,7 @@ class ClientMonitor(Namespace):
             ifname: Ifname, string.
             path: Absolute path of the file to create. An existing file is never overwritten (invalid_argument). string.
             format: set by the SDK (the file formats the engine writes): one of \"pcapng\", \"pcap\"; default \"pcapng\".
-            snaplen: Bytes stored per frame, cut in the kernel; absent = whole frames. integer; set by the SDK (a byte count of at least one): >= 1.
+            snaplen: Bytes stored per frame, cut in the kernel; absent = whole frames. integer; set by the SDK (a byte count a capture file's 32-bit snap length holds): 1..4294967295.
             duration_ms: Checked once per ring block, so the capture may run one block retire time past it; capture.duration_ms is the time it ran. integer; set by the SDK (an SDK bound on one capture's length): 1..3600000.
             max_frames: Exact: the file holds at most this many frames. integer; set by the SDK (an SDK bound on one call's work): >= 1.
             max_bytes: Bounds the file size, headers included; the record that would cross it is not written. integer; set by the SDK (a file must hold its headers): >= 4096.
@@ -1522,7 +1522,7 @@ class Monitor(MonitorBase):
         Args:
             path: Absolute path of the file to create. An existing file is never overwritten (invalid_argument). string.
             format: set by the SDK (the file formats the engine writes): one of \"pcapng\", \"pcap\"; default \"pcapng\".
-            snaplen: Bytes stored per frame, cut in the kernel; absent = whole frames. integer; set by the SDK (a byte count of at least one): >= 1.
+            snaplen: Bytes stored per frame, cut in the kernel; absent = whole frames. integer; set by the SDK (a byte count a capture file's 32-bit snap length holds): 1..4294967295.
             duration_ms: Checked once per ring block, so the capture may run one block retire time past it; capture.duration_ms is the time it ran. integer; set by the SDK (an SDK bound on one capture's length): 1..3600000.
             max_frames: Exact: the file holds at most this many frames. integer; set by the SDK (an SDK bound on one call's work): >= 1.
             max_bytes: Bounds the file size, headers included; the record that would cross it is not written. integer; set by the SDK (a file must hold its headers): >= 4096.

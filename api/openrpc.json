@@ -402,7 +402,7 @@
         {"name": "path", "required": true, "schema": {"type": "string", "pattern": "^/"},
          "description": "Absolute path of the file to create. An existing file is never overwritten (invalid_argument)."},
         {"name": "format", "required": false, "schema": {"x-policy": "the file formats the engine writes", "enum": ["pcapng", "pcap"], "default": "pcapng"}},
-        {"name": "snaplen", "required": false, "schema": {"x-policy": "a byte count of at least one", "type": "integer", "minimum": 1},
+        {"name": "snaplen", "required": false, "schema": {"x-policy": "a byte count a capture file's 32-bit snap length holds", "type": "integer", "minimum": 1, "maximum": 4294967295},
          "description": "Bytes stored per frame, cut in the kernel; absent = whole frames."},
         {"name": "duration_ms", "required": false, "schema": {"x-policy": "an SDK bound on one capture's length", "type": "integer", "minimum": 1, "maximum": 3600000},
          "description": "Checked once per ring block, so the capture may run one block retire time past it; capture.duration_ms is the time it ran."},
