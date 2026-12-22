@@ -160,3 +160,12 @@ in core/rtw_recv.c rtw_rx_gate
 call key_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\); inside if \(!pattrib->encrypt\)
 in core/rtw_recv.c rtw_rx_frame_trust
 call return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\); inside if \(pattrib->encrypt == _NO_PRIVACY_\)
+
+rule on an AP whose BSS uses key management the 802.1X port of a station entry is closed from its authentication on, ahead of every answer, and at its association as before
+in core/rtw_mlme_ext.c OnAuth
+guard if \(rtw_ap_bss_keyed\(padapter\)\) => pstat->ieee8021x_blocked = _TRUE; ahead (rtw_cfg80211_rx_mframe\(|issue_auth\(padapter, pstat, \(unsigned short\)\(_STATS_SUCCESSFUL_\)\);|pstat->state \|= WIFI_FW_AUTH_SUCCESS;)
+call pstat->ieee8021x_blocked = _TRUE; inside if \(rtw_ap_bss_keyed\(padapter\)\)
+order if \(pstat->auth_seq == 0\) => if \(rtw_ap_bss_keyed\(padapter\)\)
+count 1 ieee8021x_blocked
+in core/rtw_ap.c update_sta_info_apmode
+call psta->ieee8021x_blocked = _TRUE; inside if \(!MLME_IS_MESH\(padapter\) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\) before psta->state \|= _FW_LINKED;

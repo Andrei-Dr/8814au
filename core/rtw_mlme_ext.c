@@ -2673,6 +2673,17 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 
 		if (pstat->auth_seq == 0)
 			pstat->expire_to = pstapriv->auth_to;
+
+		/*
+		 * An entry that authenticates has no key. In a BSS with key
+		 * management its 802.1X port is closed from here on, as its
+		 * association closes it (update_sta_info_apmode()): the entry
+		 * this frame made, and one that was there and is not
+		 * associated. Until then "no key yet" read as "open", for an
+		 * association that may never come.
+		 */
+		if (rtw_ap_bss_keyed(padapter))
+			pstat->ieee8021x_blocked = _TRUE;
 	}
 
 #ifdef CONFIG_IOCTL_CFG80211

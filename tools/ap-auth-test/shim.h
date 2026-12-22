@@ -191,6 +191,7 @@ struct sta_info {
 	_list auth_list;
 	u32 state;
 	u32 flags;
+	u32 ieee8021x_blocked;
 	u8 bpairwise_key_installed;
 	unsigned int auth_seq;
 	int expire_to;
@@ -302,6 +303,8 @@ union recv_frame {
 
 #define MLME_IS_ASOC(a) (((a)->mlmepriv.fw_state & WIFI_ASOC_STATE) != 0)
 #define MLME_IS_AP(a) (((a)->mlmepriv.fw_state & WIFI_AP_STATE) != 0)
+/* include/rtw_security.h */
+#define rtw_ap_bss_keyed(adapter) (MLME_IS_AP(adapter) && (adapter)->securitypriv.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X)
 #define get_my_bssid(n) ((u8 *)(n)->MacAddress)
 #define rtw_netdev_priv(d) ((d)->padapter)
 #define adapter_to_wiphy(a) ((a)->rtw_wdev->wiphy)

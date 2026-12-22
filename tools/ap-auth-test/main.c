@@ -1397,8 +1397,73 @@ static void test_unprotected_keyed_reassoc(void)
 	table_ok("PMF station without its key, reassociation");
 }
 
+/*
+ * The 802.1X port of an entry that authenticates. In a BSS with key
+ * management it is closed from the authentication on, as the association
+ * closes it: an entry made by one authentication frame has no key, and its
+ * port must not read as open until an association that may never come. An
+ * entry that is associated keeps its port whatever comes in its name.
+ */
+static void test_port_at_authentication(void)
+{
+	struct sta_info *b, *c;
+
+	world();	/* WPA2 */
+	rx_auth(STA_C, 0, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && ON_AUTH(c) && c->ieee8021x_blocked == _TRUE, "WPA2: the port of an entry made by an authentication is open");
+
+	/* authenticated before the BSS asked for keys (or made by anything else): its next authentication closes it */
+	c->ieee8021x_blocked = _FALSE;
+	rx_auth(STA_C, 0, 1);
+	CHECK(rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c) && c->ieee8021x_blocked == _TRUE,
+	      "WPA2: the port of an entry that authenticates again is open");
+
+	/* an associated station with its key: the port is open and stays open */
+	b = associated(STA_B, 0, 1);
+	rtw_aid_alloc(&ad, b);
+	rx_auth(STA_B, 0, 1);
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && ON_ASOC(b) && b->ieee8021x_blocked == _FALSE,
+	      "WPA2: a frame in an associated station's name closed its port");
+	rx_auth(STA_B, 0, 2);
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && ON_ASOC(b) && b->ieee8021x_blocked == _FALSE,
+	      "WPA2: a refused frame in an associated station's name closed its port");
+	table_ok("port, WPA2");
+
+	/* a refused first frame leaves no entry, closed or not */
+	rx_auth(STA_D, 0, 2);
+	CHECK(rtw_get_stainfo(sp, STA_D) == NULL, "WPA2: a refused frame left an entry");
+
+	/* an open AP: no key management, nothing to close */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = 0;
+	rx_auth(STA_C, 0, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && ON_AUTH(c) && (c->state & WIFI_FW_AUTH_SUCCESS) && c->ieee8021x_blocked == _FALSE,
+	      "open AP: the port of an authenticated entry is closed");
+	table_ok("port, open AP");
+
+	/* shared key: no key management either */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Shared;
+	ad.securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+	rx_auth(STA_C, 1, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && ON_AUTH(c) && c->ieee8021x_blocked == _FALSE, "shared key: the port of an entry that authenticates is closed");
+	table_ok("port, shared key");
+
+	/* not an AP's BSS: the question is the AP's */
+	CHECK(rtw_ap_bss_keyed(&ad) == 0, "shared key counted as key management");
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+	CHECK(rtw_ap_bss_keyed(&ad) != 0, "an AP with 802.1X keys not counted as key management");
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE;
+	CHECK(rtw_ap_bss_keyed(&ad) == 0, "a station side counted as an AP's BSS");
+}
+
 int main(void)
 {
+	test_port_at_authentication();
 	test_pmf_forged_seq2();
 	test_pmf_seq1();
 	test_pmf_alg_and_sae();

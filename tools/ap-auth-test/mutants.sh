@@ -174,6 +174,14 @@ mutant "the class 2 check moves the station to ASSOC_STATE" $M \
 	's/\tif \(!\(pstat->state & \(WIFI_FW_AUTH_SUCCESS \| WIFI_FW_ASSOC_SUCCESS\)\)\) \{\n\t\tstatus = _RSON_CLS2_;\n\t\tgoto asoc_class2_error;\n\t\}\n/\tif (!(pstat->state \& WIFI_FW_AUTH_SUCCESS)) {\n\t\tif (!(pstat->state \& WIFI_FW_ASSOC_SUCCESS)) {\n\t\t\tstatus = _RSON_CLS2_;\n\t\t\tgoto asoc_class2_error;\n\t\t}\n\t\tpstat->state \&= ~WIFI_FW_ASSOC_SUCCESS;\n\t\tpstat->state |= WIFI_FW_ASSOC_STATE;\n\t} else {\n\t\tpstat->state \&= ~WIFI_FW_AUTH_SUCCESS;\n\t\tpstat->state |= WIFI_FW_ASSOC_STATE;\n\t}\n/'
 mutant "a refusal zeroes the AID" $M \
 	's/(OnAssocReqFail:\n.*?)(\tif \(frame_type == WIFI_ASSOCREQ\)\n\t\tissue_asocrsp\(padapter, status, pstat, WIFI_ASSOCRSP\);)/$1\tpstat->cmn.aid = 0;\n$2/s'
+mutant "an entry that authenticates keeps an open port in a BSS with key management" $M \
+	's/\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n//'
+mutant "the port is closed only for the entry the frame made" $M \
+	's/(\t\tpstat->state = WIFI_FW_AUTH_NULL;\n\t\tpstat->auth_seq = 0;\n)(.*?)\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/$1\t\tif (rtw_ap_bss_keyed(padapter))\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n$2/s'
+mutant "an authentication frame closes the port of an associated station" $M \
+	's/(\t\tif \(pstat->auth_seq == 0\)\n\t\t\tpstat->expire_to = pstapriv->auth_to;\n)(.*?)\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n\t\}\n/$1\t}\n\tif (rtw_ap_bss_keyed(padapter))\n\t\tpstat->ieee8021x_blocked = _TRUE;\n/s'
+mutant "the port is closed at the authentication without key management too" $M \
+	's/\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/\t\tif (MLME_IS_AP(padapter))\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/'
 
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"

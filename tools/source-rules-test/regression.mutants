@@ -1319,3 +1319,15 @@ perl s/if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\tretu
 mutant regression 726 (station-id.rules): a frame without DS bits is asked for an AP's association in every state, and an IBSS peer or a TDLS peer sends no data
 file core/rtw_recv.c
 perl s/if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE && !rtw_ap_sta_associated\(\*psta\)\) \{/if (!rtw_ap_sta_associated(*psta)) {/
+
+mutant regression 727 (security-state.rules): the port is closed only for an entry the authentication frame made, and one that was there without an association keeps an open port
+file core/rtw_mlme_ext.c
+perl s/(\t\tpstat->state = WIFI_FW_AUTH_NULL;\n\t\tpstat->auth_seq = 0;\n)(.*?)\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/$1\t\tif (rtw_ap_bss_keyed(padapter))\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n$2/s
+
+mutant regression 728 (security-state.rules): every authentication frame closes the port, and one forged frame in an associated station's name stops its data
+file core/rtw_mlme_ext.c
+perl s/(\t\tif \(pstat->auth_seq == 0\)\n\t\t\tpstat->expire_to = pstapriv->auth_to;\n)(.*?)\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n\t\}\n/$1\t}\n\tif (rtw_ap_bss_keyed(padapter))\n\t\tpstat->ieee8021x_blocked = _TRUE;\n/s
+
+mutant regression 729 (security-state.rules): the port is closed at the authentication on every AP, and a station of an open network sends nothing until a key that never comes
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(rtw_ap_bss_keyed\(padapter\)\)\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/\t\tif (MLME_IS_AP(padapter))\n\t\t\tpstat->ieee8021x_blocked = _TRUE;\n/
