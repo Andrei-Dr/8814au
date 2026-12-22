@@ -23,7 +23,8 @@ when it may still be running there. Two runs of one read never overlap: the firs
 own timeout_ms after the drop, so the retry is sent only then, and only if its own timeout_ms still fits in the
 call after that. That one bound, timeout_ms / 1000 + 5 s, covers the whole call: a new session's hello, the
 answer and the retry; so only a read whose timeout_ms is well under 5 s is ever retried. The next op opens a new
-session.
+session. A new session whose hello the call's bound cut short is kept, not killed, and the next op reads its
+hello (within 30 s of its start), so a radio host whose endpoint starts slower than a short call is still reached.
 
 The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test seam
 that lets the endpoint be a local process with no network.
@@ -270,10 +271,18 @@ class Session(object):
             raise Gone('the session ended before %s was written' % what)
 
     def request(self, method, params, timeout_s, on_file=None):
-        self._id += 1
-        mid = self._id
         deadline = time.monotonic() + timeout_s     # the request's own write is inside it too
-        self._send({'jsonrpc': '2.0', 'id': mid, 'method': method, 'params': params}, 'the request', deadline)
+        return self.answer(self.start(method, params, deadline), deadline, on_file)
+
+    def start(self, method, params, deadline):
+        """Write the request METHOD with PARAMS before DEADLINE; its id."""
+        self._id += 1
+        self._send({'jsonrpc': '2.0', 'id': self._id, 'method': method, 'params': params}, 'the request', deadline)
+        return self._id
+
+    def answer(self, mid, deadline, on_file=None):
+        """The result of the request MID, read before DEADLINE (Late when none came: the request stays in
+        flight, and a later answer() may still read it)."""
         while True:
             msg = self._next(deadline)
             if not isinstance(msg, dict):
@@ -386,21 +395,44 @@ class RemoteCaller(object):
         self.t = _RemoteFiles(self)
         self.command = list(command)
         self.session = None
+        self._opening = None        # (a session, its hello's id, when its hello must be answered by)
 
     def open(self, deadline=None):
         """A session checked by its hello: the current one, or a new one whose hello is answered within
-        HELLO_SECONDS and before DEADLINE (time.monotonic()). OSError when none can be started or it ends
-        before its hello is answered; Skew when the radio host's SDK or catalog is another."""
+        HELLO_SECONDS of its start and before DEADLINE (time.monotonic()). A session whose hello the call's
+        DEADLINE cut short is kept, half open, and the next call reads its hello (a slow radio host's endpoint
+        start is never killed by a short call); one whose HELLO_SECONDS passed is closed. OSError when none can be
+        started, it ends before its hello is answered or no hello came in time; Skew when the radio host's SDK or
+        catalog is another."""
         if self.session is not None:
             return self.session
         from . import __version__
-        wait = HELLO_SECONDS if deadline is None else min(HELLO_SECONDS, deadline - time.monotonic())
-        s = Session(self.command)
+        now = time.monotonic()
+        if self._opening is not None and self._opening[2] <= now:
+            self._close_opening()
+        if self._opening is None:
+            s = Session(self.command)
+            until = now + HELLO_SECONDS
+            try:
+                mid = s.start('hello', {}, until if deadline is None else min(until, deadline))
+            except Gone as e:
+                s.close(0)
+                raise OSError('no hello from the endpoint: %s' % e)
+            self._opening = (s, mid, until)
+        s, mid, until = self._opening
+        by = until if deadline is None else min(until, deadline)
         try:
-            hello = s.request('hello', {}, wait)
-        except (Gone, Refused) as e:
-            s.close(0)
+            hello = s.answer(mid, by)
+        except Late as e:
+            if type(e) is Late and by < until:
+                raise OSError('no hello from the endpoint within the call\'s time: the session is kept for the '
+                              'next call')
+            self._close_opening()
             raise OSError('no hello from the endpoint: %s' % e)
+        except (Gone, Refused) as e:
+            self._close_opening()
+            raise OSError('no hello from the endpoint: %s' % e)
+        self._opening = None
         there = (hello.get('sdk_version'), hello.get('api_id')) if isinstance(hello, dict) else (None, None)
         if there != (__version__, self.m.rtw_api):
             from ._capture.session import quoted
@@ -408,6 +440,11 @@ class RemoteCaller(object):
             raise Skew(SKEW % (quoted(there[0]), quoted(there[1]), __version__, self.m.rtw_api))
         self.session = s
         return s
+
+    def _close_opening(self):
+        opening, self._opening = self._opening, None
+        if opening is not None:
+            opening[0].close(0)
 
     def _drop(self):
         s, self.session = self.session, None
@@ -564,6 +601,7 @@ class RemoteCaller(object):
                                            'call opens a new session; check what runs on the radio host')
 
     def close(self, grace=CLOSE_WAIT_SECONDS):
+        self._close_opening()       # a half-open session has no call in flight: it ends at once
         s, self.session = self.session, None
         if s is not None:
             s.close(grace)

@@ -426,6 +426,45 @@ def test_a_retry_after_a_drop_is_bounded_by_the_calls_own_grace_hello_included(c
     assert took < 4.0               # the slow hello takes 10 s: the call did not wait for it
 
 
+def test_a_slow_hello_finishes_for_the_next_call(child_env, tmp_path):
+    # a radio host whose endpoint starts slower than a short call's time: the session is kept, its hello is
+    # read by the next call, and no second session is started
+    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.5)
+    rec = str(tmp_path / 'rec')
+    slow = tmp_path / 'slow'
+    slow.write_text('')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    child_env.setenv('RELAY_TEST_SLOW_HELLO', str(slow))
+    child_env.setenv('RELAY_TEST_SLOW_HELLO_SECONDS', '1.5')
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        first = caller.call('iface.list', {}, timeout_ms=100)
+        time.sleep(2.0)
+        second = caller.call('iface.list', {}, timeout_ms=100)
+    finally:
+        caller.close(0)
+    assert first['ok'] is False and first['error']['code'] == 'unavailable'
+    assert second['ok'] is True
+    assert records(rec) == ['RUN', 'hello', 'iface.list']
+
+
+def test_a_kept_session_whose_hello_never_came_ends_with_the_relay(child_env, tmp_path):
+    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.5)
+    slow = tmp_path / 'slow'
+    slow.write_text('')
+    child_env.setenv('RELAY_TEST_SLOW_HELLO', str(slow))
+    child_env.setenv('RELAY_TEST_SLOW_HELLO_SECONDS', '30')
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        env = caller.call('iface.list', {}, timeout_ms=100)
+        kept = caller._opening[0].p
+        assert kept.poll() is None
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert kept.poll() is not None      # no endpoint process is left behind
+
+
 def test_a_retry_with_less_than_the_ops_own_timeout_left_is_not_sent_and_says_so(child_env, tmp_path):
     # the read drops at once; the fresh session's hello outlasts the slack the call has beyond the op's timeout
     child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.01)
