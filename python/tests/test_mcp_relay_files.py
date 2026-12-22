@@ -710,9 +710,14 @@ ARGS_ONLY = [
     # (the capture engine said "a byte count to store must be 1 to 4294967295, not 4294967296")
     ('monitor.capture', {'path': '/nonexistent/s.pcapng', 'snaplen': 2 ** 32, 'max_frames': 1}, {}, 'exists',
      '$.snaplen: 4294967296 is above 4294967295'),
+    # a pcap path with a NUL in it names no file (direct mode answered kernel, "internal error in the SDK:
+    # ValueError: embedded null byte", and the relay refused an honest radio host's read of it)
+    ('monitor.inject', {'pcap': NUL_PATH}, {}, 'pcap', 'pcap must be a path with no NUL in it, not %r' % NUL_PATH),
+    ('monitor.exchange', {'pcap': NUL_PATH}, {}, 'pcap', 'pcap must be a path with no NUL in it, not %r' % NUL_PATH),
 ]
 ARGS_ONLY_IDS = ['inject-both', 'exchange-both', 'inject-both-dry', 'exchange-both-dry', 'exchange-bad-match',
-                 'exchange-short-frame', 'capture-nul-path', 'capture-snaplen-past-32-bits']
+                 'exchange-short-frame', 'capture-nul-path', 'capture-snaplen-past-32-bits', 'inject-nul-pcap',
+                 'exchange-nul-pcap']
 
 
 def frame_pcap(path):
