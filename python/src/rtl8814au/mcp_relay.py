@@ -18,9 +18,12 @@ A session that ends while an op is in flight (an ssh drop, the endpoint exiting)
 op's timeout_ms / 1000 + 5 s is discarded and the op answers an unavailable envelope saying its outcome is
 unknown: a write is never resent, because running an op that may already have run is the caller's call. A read
 (safety class read, side-effect free) is retried once on a fresh session after a drop, unless it names a file (a
-path or a pcap argument: a resent capture would meet the file the first one made) or less than its own timeout_ms
-is left; never after no answer in time, when it may still be running there. That one bound, timeout_ms / 1000 +
-5 s, covers the whole call: a new session's hello, the answer and the retry. The next op opens a new session.
+path or a pcap argument: a resent capture would meet the file the first one made); never after no answer in time,
+when it may still be running there. Two runs of one read never overlap: the first may still run there until its
+own timeout_ms after the drop, so the retry is sent only then, and only if its own timeout_ms still fits in the
+call after that. That one bound, timeout_ms / 1000 + 5 s, covers the whole call: a new session's hello, the
+answer and the retry; so only a read whose timeout_ms is well under 5 s is ever retried. The next op opens a new
+session.
 
 The environment variable RTL8814AU_RELAY_COMMAND (a JSON list) replaces the whole ssh command line: the test seam
 that lets the endpoint be a local process with no network.
@@ -498,15 +501,25 @@ class RemoteCaller(object):
         deadline = time.monotonic() + close_grace(own_ms)
         method = self.m.methods.get(op) if isinstance(op, str) else None
         tries = 2 if _resendable(method) else 1
+        dropped = None
         for n in range(tries):
             try:
                 if n:
-                    # the retry: a fresh session, and the op sent again only if its own timeout still fits; a
-                    # fresh session with another catalog answers drift, as at the start
+                    # the retry: never while the first run may still be running there (up to its own timeout_ms
+                    # after the drop was seen here), so it is sent only once that has passed, on a fresh session,
+                    # and only if its own timeout_ms then still fits in the call; a fresh session with another
+                    # catalog answers drift, as at the start
+                    start = dropped + own_ms / 1000.0
+                    if start + own_ms / 1000.0 > deadline:
+                        raise Unsent('the first run may run until its own timeout_ms has passed, and the call\'s '
+                                     'time has no room for a second run after it')
                     try:
                         self.open(deadline)
                     except OSError:
                         raise Unsent('no fresh session to the radio host could be opened within the call\'s time')
+                    wait = start - time.monotonic()
+                    if wait > 0:
+                        time.sleep(wait)
                     if deadline - time.monotonic() < own_ms / 1000.0:
                         raise Unsent('less than its own timeout_ms of the call\'s time was left')
                 else:
@@ -531,6 +544,7 @@ class RemoteCaller(object):
                 return self._envelope(op, 'kernel', 'the radio host\'s endpoint refused the call: %s' % e)
             except Gone as e:
                 if n + 1 < tries:
+                    dropped = time.monotonic()
                     continue
                 if isinstance(e, Unsent):
                     return self._envelope(op, 'unavailable', GONE_UNSENT % (op, e), retryable=True,

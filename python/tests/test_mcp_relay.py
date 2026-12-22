@@ -313,9 +313,48 @@ def test_a_read_dropped_once_is_retried_once_on_a_fresh_session(child_env, tmp_p
     child_env.setenv('RELAY_TEST_RECORD', rec)
     child_env.setenv('RELAY_TEST_DIE_ON', 'iface.list')
     child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
-    code, got, _ = relay_bytes([INIT, INITED, call('rtl8814au_iface_list', {}, i=1)])
+    code, got, _ = relay_bytes([INIT, INITED, call('rtl8814au_iface_list', {}, i=1)], timeout_ms=1000)
     assert json.loads(answers(got)[1]['result']['content'][0]['text'])['ok'] is True
     assert records(rec) == ['RUN', 'hello', 'iface.list', 'RUN', 'hello', 'iface.list']
+
+
+def test_the_retry_of_a_dropped_read_waits_out_the_first_run(child_env, tmp_path):
+    # the first run may still be running on the radio host until its own timeout_ms after the drop: the retry
+    # is never sent before that, so two runs of one read never overlap
+    rec = str(tmp_path / 'rec')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    child_env.setenv('RELAY_TEST_DIE_ON', 'iface.list')
+    child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        caller.open()
+        t0 = time.monotonic()
+        env = caller.call('iface.list', {}, timeout_ms=1000)
+        took = time.monotonic() - t0
+    finally:
+        caller.close(0)
+    assert env['ok'] is True and records(rec).count('iface.list') == 2
+    assert took >= 1.0
+
+
+def test_a_read_whose_own_timeout_does_not_fit_twice_is_never_retried(child_env, tmp_path):
+    # a 10 s read: waiting out its first run leaves less than its own timeout_ms of the call's 15 s
+    rec = str(tmp_path / 'rec')
+    child_env.setenv('RELAY_TEST_RECORD', rec)
+    child_env.setenv('RELAY_TEST_DIE_ON', 'iface.list')
+    child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
+    caller = mcp_relay.RemoteCaller(ENDPOINT)
+    try:
+        caller.open()
+        t0 = time.monotonic()
+        env = caller.call('iface.list', {}, timeout_ms=10000)
+        took = time.monotonic() - t0
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert 'retry of this read was not sent' in env['error']['message']
+    assert records(rec).count('iface.list') == 1
+    assert took < 2.0               # nothing was waited for: the retry could never fit
 
 
 def test_a_read_that_names_a_file_is_never_resent_after_a_drop(child_env, tmp_path):
@@ -337,7 +376,7 @@ def test_a_read_dropped_twice_answers_unavailable_after_one_retry(child_env, tmp
     rec = str(tmp_path / 'rec')
     child_env.setenv('RELAY_TEST_RECORD', rec)
     child_env.setenv('RELAY_TEST_DIE_ON', 'iface.list')
-    code, got, _ = relay_bytes([INIT, INITED, call('rtl8814au_iface_list', {}, i=1)])
+    code, got, _ = relay_bytes([INIT, INITED, call('rtl8814au_iface_list', {}, i=1)], timeout_ms=1000)
     env = json.loads(answers(got)[1]['result']['content'][0]['text'])
     assert env['ok'] is False and env['error']['code'] == 'unavailable'
     assert records(rec) == ['RUN', 'hello', 'iface.list', 'RUN', 'hello', 'iface.list']  # one retry, no more
@@ -413,7 +452,7 @@ def test_another_catalog_met_on_the_retrys_new_session_answers_drift_naming_both
     try:
         caller.open()
         child_env.setenv('RELAY_TEST_API_ID', '9.9+000000000000')     # read by the next endpoint started
-        env = caller.call('iface.list', {})
+        env = caller.call('iface.list', {}, timeout_ms=1000)
     finally:
         caller.close(0)
     assert env['ok'] is False and env['error']['code'] == 'drift'
