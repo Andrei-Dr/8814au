@@ -3261,11 +3261,18 @@ unsigned char check_assoc_AP(u8 *pframe, uint len)
 	unsigned int	i;
 	PNDIS_802_11_VARIABLE_IEs	pIE;
 
-	for (i = sizeof(NDIS_802_11_FIXED_IEs); i < len;) {
+	for (i = sizeof(NDIS_802_11_FIXED_IEs); i + 2 <= len;) {
 		pIE = (PNDIS_802_11_VARIABLE_IEs)(pframe + i);
+
+		/* an element that ends behind the elements is none: no byte of it is read */
+		if (pIE->Length > len - i - 2)
+			break;
 
 		switch (pIE->ElementID) {
 		case _VENDOR_SPECIFIC_IE_:
+			/* fewer than three bytes hold no OUI to compare */
+			if (pIE->Length < 3)
+				break;
 			if ((_rtw_memcmp(pIE->data, ARTHEROS_OUI1, 3)) || (_rtw_memcmp(pIE->data, ARTHEROS_OUI2, 3))) {
 				RTW_INFO("link to Artheros AP\n");
 				return HT_IOT_PEER_ATHEROS;
@@ -3286,7 +3293,8 @@ unsigned char check_assoc_AP(u8 *pframe, uint len)
 			} else if (_rtw_memcmp(pIE->data, REALTEK_OUI, 3)) {
 				u32	Vender = HT_IOT_PEER_REALTEK;
 
-				if (pIE->Length >= 5) {
+				/* bytes 4 and 5 are read: six at least; byte 6 only in seven */
+				if (pIE->Length >= 6) {
 					if (pIE->data[4] == 1) {
 						/* if(pIE->data[5] & RT_HT_CAP_USE_LONG_PREAMBLE) */
 						/*	bssDesc->BssHT.RT2RT_HT_Mode |= RT_HT_CAP_USE_LONG_PREAMBLE; */
@@ -3300,7 +3308,7 @@ unsigned char check_assoc_AP(u8 *pframe, uint len)
 					if (pIE->data[5] & RT_HT_CAP_USE_SOFTAP)
 						Vender = HT_IOT_PEER_REALTEK_SOFTAP;
 
-					if (pIE->data[4] == 2) {
+					if (pIE->Length >= 7 && pIE->data[4] == 2) {
 						if (pIE->data[6] & RT_HT_CAP_USE_JAGUAR_BCUT) {
 							Vender = HT_IOT_PEER_REALTEK_JAGUAR_BCUTAP;
 							RTW_INFO("link to Realtek JAGUAR_BCUTAP\n");

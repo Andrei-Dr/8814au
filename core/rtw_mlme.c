@@ -5114,7 +5114,12 @@ int rtw_restruct_wmm_ie(_adapter *adapter, u8 *in_ie, u8 *out_ie, uint in_len, u
 	while (i < in_len) {
 		ielength = initial_out_len;
 
-		if (in_ie[i] == 0xDD && in_ie[i + 2] == 0x00 && in_ie[i + 3] == 0x50  && in_ie[i + 4] == 0xF2 && in_ie[i + 5] == 0x02 && i + 5 < in_len) { /* WMM element ID and OUI */
+		/* an element that ends behind the elements is none: no byte of it is read */
+		if (i + 2 > in_len || in_ie[i + 1] > in_len - i - 2)
+			break;
+
+		/* a WMM element has seven bytes at least: the nine copied below are its own */
+		if (in_ie[i] == 0xDD && in_ie[i + 1] >= 7 && in_ie[i + 2] == 0x00 && in_ie[i + 3] == 0x50  && in_ie[i + 4] == 0xF2 && in_ie[i + 5] == 0x02) { /* WMM element ID and OUI */
 
 			/* Append WMM IE to the last index of out_ie */
 #if 0

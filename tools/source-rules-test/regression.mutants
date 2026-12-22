@@ -1647,3 +1647,31 @@ perl s/\t\tif \(p && len >= 1\) \{\n(\t\t\tstruct HT_info_element \*HT_info)/\t\
 mutant regression 952 (station.rules): with wifi_spec set a scan result reads two bytes of HT capabilities from an element that has one
 file core/rtw_mlme_ext.c
 perl s/\t\tif \(p && len >= 2\) \{\n(\t\t\tstruct HT_caps_element\t\*pHT_caps;)/\t\tif (p && len > 0) {\n$1/
+
+mutant regression 953 (station.rules): the vendor walk of a join steps by "i < len" again, and reads a length byte behind the elements
+file core/rtw_wlan_util.c
+perl s/for \(i = sizeof\(NDIS_802_11_FIXED_IEs\); i \+ 2 <= len;\) \{/for (i = sizeof(NDIS_802_11_FIXED_IEs); i < len;) {/
+
+mutant regression 954 (station.rules): the vendor walk of a join reads an element that ends behind the elements
+file core/rtw_wlan_util.c
+perl s/\t\tif \(pIE->Length > len - i - 2\)\n\t\t\tbreak;\n\n//
+
+mutant regression 955 (station.rules): the vendor walk of a join compares the OUI of a vendor element shorter than three bytes
+file core/rtw_wlan_util.c
+perl s/\t\t\tif \(pIE->Length < 3\)\n\t\t\t\tbreak;\n//
+
+mutant regression 956 (station.rules): the Realtek element's byte 5 is read from an element of five bytes
+file core/rtw_wlan_util.c
+perl s/\t\t\t\tif \(pIE->Length >= 6\) \{/\t\t\t\tif (pIE->Length >= 5) {/
+
+mutant regression 957 (station.rules): the Realtek element's byte 6 is read from an element of six bytes
+file core/rtw_wlan_util.c
+perl s/if \(pIE->Length >= 7 && pIE->data\[4\] == 2\) \{/if (pIE->data[4] == 2) {/
+
+mutant regression 958 (station.rules): the walk for the WMM element of a join reads an element that ends behind the scan entry's elements
+file core/rtw_mlme.c
+perl s/\t\tif \(i \+ 2 > in_len \|\| in_ie\[i \+ 1\] > in_len - i - 2\)\n\t\t\tbreak;\n\n//
+
+mutant regression 959 (station.rules): a WMM element shorter than seven bytes is copied into the association request with the bytes behind it
+file core/rtw_mlme.c
+perl s/in_ie\[i\] == 0xDD && in_ie\[i \+ 1\] >= 7 && /in_ie[i] == 0xDD \&\& /
