@@ -88,7 +88,7 @@ class E(serve.Endpoint):
         if msg.get('method') in ('call', 'harvest') and msg['params'].get('op') in slow_on:
             time.sleep(float(os.environ.get('RELAY_TEST_SLOW_SECONDS', '3')))
         if msg.get('method') == 'hello' and slow_hello and os.path.exists(slow_hello):
-            time.sleep(3)
+            time.sleep(float(os.environ.get('RELAY_TEST_SLOW_HELLO_SECONDS', '3')))
         if msg.get('method') in ('call', 'harvest') and msg['params'].get('op') in die_on:
             if not once or not os.path.exists(once):
                 if once:
@@ -364,13 +364,15 @@ def test_a_read_that_answers_late_is_not_resent_and_the_call_ends_within_its_gra
 
 
 def test_a_retry_after_a_drop_is_bounded_by_the_calls_own_grace_hello_included(child_env, tmp_path):
-    # the read drops once; the fresh session's hello is slow: the call still ends within one grace
-    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 0.5)
+    # the read drops once; the fresh session's hello is slow: the call still ends within one grace. The grace
+    # (2.1 s) leaves the first session's end time to be seen on a loaded host; the hello (10 s) is far past it
+    child_env.setattr(mcp_relay, 'CLOSE_WAIT_SECONDS', 2.0)
     rec = str(tmp_path / 'rec')
     child_env.setenv('RELAY_TEST_RECORD', rec)
     child_env.setenv('RELAY_TEST_DIE_ON', 'iface.list')
     child_env.setenv('RELAY_TEST_DIE_ONCE', str(tmp_path / 'once'))
     child_env.setenv('RELAY_TEST_SLOW_HELLO', str(tmp_path / 'once'))
+    child_env.setenv('RELAY_TEST_SLOW_HELLO_SECONDS', '10')
     caller = mcp_relay.RemoteCaller(ENDPOINT)
     try:
         caller.open()
@@ -382,7 +384,7 @@ def test_a_retry_after_a_drop_is_bounded_by_the_calls_own_grace_hello_included(c
     assert env['ok'] is False and env['error']['code'] == 'unavailable'
     assert 'again' not in env['error']['message'] and 'retry of this read was not sent' in env['error']['message']
     assert records(rec).count('iface.list') == 1
-    assert took < 2.5               # the slow hello takes 3 s: the call did not wait for it
+    assert took < 4.0               # the slow hello takes 10 s: the call did not wait for it
 
 
 def test_a_retry_with_less_than_the_ops_own_timeout_left_is_not_sent_and_says_so(child_env, tmp_path):
