@@ -391,8 +391,6 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
                 break                # max_frames cannot end this read (no frame cap); interrupted ends it too
         if stopped is None:
             stopped = not down and time.time_ns() < window_end     # the call's deadline got there first
-        if harvest:
-            window.flush()                         # the rest of the window crosses before the end is told
     finally:
         if cap is not None:                        # the dry run opens no ears; every other call closes
             cap.close()                            #   them here, error or not
@@ -401,6 +399,9 @@ def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0
            'stopped': stopped, 'window_ms': window_ms,
            'cut_ms': max(0, int((time.monotonic() - listen_mono) * 1000)) if stopped else None}
     if harvest:
+        # the rest of the window crosses before the end is told, and after cut_ms is read: its round trip is
+        # no part of the window (the frames are copies, so the closed capture does not matter)
+        window.flush()
         # how the send and the window ended: the relay words the warnings over the window it was told
         end['$harvest'] = 'exchange'
         return Result(end, changed=res['sent'] > 0, previous=None)

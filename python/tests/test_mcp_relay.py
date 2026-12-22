@@ -954,6 +954,29 @@ def test_a_busy_window_crosses_in_blocks_while_it_is_heard_and_the_relay_keeps_m
     assert json.dumps(relayed, separators=(',', ':')) == json.dumps(direct, separators=(',', ':'))
 
 
+def test_a_cut_windows_cut_ms_does_not_count_the_last_heard_steps_round_trip(monkeypatch):
+    # cut_ms is the time the window had before the call's deadline cut it, as direct mode reports it: the
+    # crossing of the last heard block, after the window, is no part of it
+    from rtl8814au import op_monitor
+    from rtl8814au._capture import session
+    args, opts = {'window_ms': 5000}, {'timeout_ms': 300}
+    direct = exchange_env(monkeypatch, args, **opts)
+    monkeypatch.undo()
+    here = session.CaptureFiles(exchange=64)
+
+    def ask(do, params):
+        if do == 'heard':
+            op_monitor.time.sleep(0.2)        # the step's round trip, on the run's own clock
+        step = json.loads(json.dumps(dict(params, do=do), separators=(',', ':'), default=serve.encode))
+        got = here.answer(mcp_relay.decode_step(step))
+        return serve.decode_answer(do, json.loads(json.dumps(got, separators=(',', ':'), default=serve.encode)))
+    harvested = over_the_wire(exchange_env(monkeypatch, args, files=session.RemoteFiles(ask), **opts))
+    cut = [w for w in direct['warnings'] if 'is cut to' in w]
+    assert cut and ('is cut to %d ms' % harvested['result']['cut_ms']) in cut[0], (cut, harvested['result'])
+    relayed = mcp_relay._finish(harvested, here)
+    assert json.dumps(relayed, separators=(',', ':')) == json.dumps(direct, separators=(',', ':'))
+
+
 # A radio-host endpoint process whose radio hears itself and BUSY answers to each frame it sends, on the stepped
 # clock exchange_env gives direct mode: the same exchange reads the same times in both.
 EXCHANGE_ENDPOINT = '''import os, sys
