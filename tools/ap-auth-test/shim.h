@@ -219,6 +219,8 @@ struct sta_info {
 	struct recv_reorder_ctrl recvreorder_ctrl[16];
 	u16 RxMgmtFrameSeqNum;
 	u8 tx_q_enable;
+	struct { u16 agg_enable_bitmap, candidate_tid_bitmap; u8 tx_amsdu_enable; } htpriv;
+	u8 ht_40mhz_intolerant;
 	_timer dot11w_expire_timer;
 	_timer addba_retry_timer;
 	u8 sleepq_ac_len, qos_info, max_sp_len, uapsd_bk, uapsd_be, uapsd_vi, uapsd_vo, has_legacy_ac;
@@ -263,9 +265,16 @@ struct security_priv {
 	u8 extauth_asked;
 };
 typedef struct { u8 MacAddress[ETH_ALEN]; struct { u32 SsidLength; u8 Ssid[32]; } Ssid; } WLAN_BSSID_EX;
-struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; };
+/* the fixed fields of an ADDBA request, as include/wifi.h has them */
+struct ADDBA_request {
+	unsigned char dialog_token;
+	unsigned short BA_para_set;
+	unsigned short BA_timeout_value;
+	unsigned short BA_starting_seqctrl;
+} __attribute__((packed));
+struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; u8 HT_enable; struct ADDBA_request ADDBA_req; };
 struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; };
-struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; };
+struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; int num_sta_40mhz_intolerant; u8 ht_20mhz_width_req, ht_intolerant_ch_reported; };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };
 struct wireless_dev { struct wiphy *wiphy; };
@@ -280,6 +289,7 @@ typedef struct _ADAPTER {
 	struct recv_priv recvpriv;
 	u8 mac_addr[ETH_ALEN];
 	struct { u32 report_mgmt; } wdev_data;
+	struct registry_priv { u8 tx_ampdu_amsdu; } registrypriv;
 	struct wireless_dev *rtw_wdev;
 	struct net_device *pnetdev;
 	_lock security_key_mutex;
@@ -513,5 +523,29 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 void count_rx_stats(_adapter *padapter, union recv_frame *prframe, struct sta_info *sta);
 sint sta2sta_data_frame(_adapter *adapter, union recv_frame *precv_frame, struct sta_info **psta);
 sint sta2ap_data_frame(_adapter *adapter, union recv_frame *precv_frame, struct sta_info **psta);
+
+/*
+ * OnAction_back() and rtw_process_public_act_bsscoex(): two action handlers
+ * that go on with the entry of a frame's sender. The values
+ * they read, as the driver has them (checked by the Makefile), and what they
+ * call with the entry, as recorders (main.c).
+ */
+#define RTW_WLAN_CATEGORY_BACK 3
+#define RTW_WLAN_ACTION_ADDBA_REQ 0
+#define RTW_WLAN_ACTION_ADDBA_RESP 1
+#define RTW_WLAN_ACTION_DELBA 2
+#define WIFI_STA_ALIVE_CHK_STATE 0x00000400
+#define EID_BSSCoexistence 72
+#define EID_BSSIntolerantChlReport 73
+#define RTW_WLAN_20_40_BSS_COEX_40MHZ_INTOL BIT(1)
+#define RTW_WLAN_20_40_BSS_COEX_20MHZ_WIDTH_REQ BIT(2)
+#define _HT_ADD_INFO_IE_ 61
+#define STA_INFO_UPDATE_BW BIT(0)
+void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr);
+void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
+void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags);
+void associated_stainfo_update(_adapter *padapter, struct sta_info *psta, u32 sta_info_type);
+unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame);
+void rtw_process_public_act_bsscoex(_adapter *padapter, u8 *pframe, uint frame_len);
 
 #endif /* __AP_AUTH_SHIM_H__ */

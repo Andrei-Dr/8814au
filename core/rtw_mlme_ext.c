@@ -4234,6 +4234,20 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame)
 	if (psta == NULL)
 		return _SUCCESS;
 
+	/*
+	 * An AP takes a block ack action only from a station that is
+	 * associated with it (rtw_ap_sta_associated()). An entry made by an
+	 * authentication alone got a reordering window and an answer to its
+	 * ADDBA request; and an ADDBA response in its name met the test of a
+	 * station that is being checked for life, below: in such an entry
+	 * that bit of the state is the mark of its authentication
+	 * (WIFI_STA_ALIVE_CHK_STATE and WIFI_FW_AUTH_SUCCESS have one value),
+	 * so the response took the authentication back and gave the entry
+	 * the expiry of an associated station.
+	 */
+	if (MLME_IS_AP(padapter) && !rtw_ap_sta_associated(psta))
+		return _SUCCESS;
+
 	frame_body = (unsigned char *)(pframe + sizeof(struct rtw_ieee80211_hdr_3addr));
 
 	category = frame_body[0];
@@ -7939,8 +7953,12 @@ unsigned int OnAction_vht(_adapter *padapter, union recv_frame *precv_frame)
 		/* CategoryCode(1) + ActionCode(1) + OpModeNotification(1) */
 		/* RTW_INFO("RTW_WLAN_ACTION_VHT_OPMODE_NOTIFICATION\n"); */
 		psta = rtw_get_stainfo(&padapter->stapriv, whdr->addr2);
-		if (psta)
-			rtw_process_vht_op_mode_notify(padapter, &frame_body[2], psta);
+		if (psta == NULL)
+			break;
+		/* on an AP, only of a station that is associated with it */
+		if (MLME_IS_AP(padapter) && !rtw_ap_sta_associated(psta))
+			break;
+		rtw_process_vht_op_mode_notify(padapter, &frame_body[2], psta);
 		break;
 	case RTW_WLAN_ACTION_VHT_GROUPID_MANAGEMENT:
 #ifdef CONFIG_BEAMFORMING

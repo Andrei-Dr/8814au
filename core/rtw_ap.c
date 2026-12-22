@@ -3267,6 +3267,10 @@ void rtw_process_ht_action_smps(_adapter *padapter, u8 *ta, u8 ctrl_field)
 	if (psta == NULL)
 		return;
 
+	/* only a station that is associated sets its power save here (this runs in the AP state only) */
+	if (!rtw_ap_sta_associated(psta))
+		return;
+
 	e_field = (ctrl_field & BIT(0)) ? 1 : 0; /*SM Power Save Enabled*/
 	m_field = (ctrl_field & BIT(1)) ? 1 : 0; /*SM Mode, 0:static SMPS, 1:dynamic SMPS*/
 

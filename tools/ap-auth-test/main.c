@@ -1688,8 +1688,183 @@ static void test_data_needs_an_association(void)
 	}
 }
 
+/*
+ * Two action handlers that go on with the entry of a frame's sender: the block
+ * ack actions (OnAction_back()), which an AP takes from an associated station
+ * only, and the 20/40 coexistence report (rtw_process_public_act_bsscoex()), a
+ * public action, which it takes from every sender that has an entry. What
+ * they call, as recorders.
+ */
+static struct {
+	int addba_req, reorder_stop, beacon, sta_update;
+	u8 addba_addr[ETH_ALEN];
+} act;
+
+void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr)
+{
+	act.addba_req++;
+	memcpy(act.addba_addr, addr, ETH_ALEN);
+}
+void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl) { act.reorder_stop++; }
+void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags) { act.beacon++; }
+void associated_stainfo_update(_adapter *padapter, struct sta_info *psta, u32 sta_info_type) { act.sta_update++; }
+
+/*
+ * A block ack action to this adapter: category 3, the action, and two of the
+ * bytes the handler reads behind it. b3: the low byte of an ADDBA response's
+ * status, or the byte of a DELBA that holds its initiator bit (0x08) and
+ * TID. b5: the byte of an ADDBA response that holds its TID.
+ */
+static void rx_back(const u8 *ta, u8 action, u8 b3, u8 b5)
+{
+	u8 f[24 + 9] = { 0xd0 };
+	union recv_frame rf;
+
+	memcpy(f + 4, ad.mac_addr, ETH_ALEN);
+	memcpy(f + 10, ta, ETH_ALEN);
+	memcpy(f + 16, ad.mlmepriv.bssid, ETH_ALEN);
+	f[24] = RTW_WLAN_CATEGORY_BACK;
+	f[25] = action;
+	f[24 + 3] = b3;
+	f[24 + 5] = b5;
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = f;
+	rf.u.hdr.len = sizeof(f);
+	OnAction_back(&ad, &rf);
+}
+
+/* a 20/40 coexistence report (a public action) whose sender does not tolerate 40 MHz */
+static void rx_bsscoex(const u8 *ta)
+{
+	u8 f[24 + 5] = { 0xd0 };
+
+	memcpy(f + 4, ad.mac_addr, ETH_ALEN);
+	memcpy(f + 10, ta, ETH_ALEN);
+	memcpy(f + 16, ad.mlmepriv.bssid, ETH_ALEN);
+	f[24] = 4;
+	f[26] = EID_BSSCoexistence;
+	f[27] = 1;
+	f[28] = RTW_WLAN_20_40_BSS_COEX_40MHZ_INTOL;
+	rtw_process_public_act_bsscoex(&ad, f, sizeof(f));
+}
+
+/*
+ * An AP takes these action frames only from an entry that is associated.
+ * One open-system Authentication frame makes an entry. An ADDBA response in
+ * its name met the test of a station that is being checked for life, whose
+ * bit of the state is, in such an entry, the mark of its authentication: the
+ * response took the authentication back, and the station's association
+ * request was then answered as a class 2 frame.
+ */
+static void test_action_needs_an_association(void)
+{
+	struct sta_info *c;
+
+	world();
+	ad.mlmeextpriv.mlmext_info.HT_enable = 1;
+	memset(&act, 0, sizeof(act));
+	rx_auth(STA_C, 0, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && ON_AUTH(c) && (c->state & WIFI_FW_AUTH_SUCCESS) && c->expire_to == sp->assoc_to,
+	      "authenticated station: no entry on the authentication list with its expiry");
+	if (!c)
+		return;
+
+	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_RESP, 0, 0);
+	CHECK((c->state & WIFI_FW_AUTH_SUCCESS) && c->expire_to == sp->assoc_to,
+	      "authenticated, not associated: an ADDBA response took the authentication back (state %#x, expiry %d)", c->state, c->expire_to);
+	CHECK(c->htpriv.agg_enable_bitmap == 0, "authenticated, not associated: an ADDBA response enabled aggregation (%#x)", c->htpriv.agg_enable_bitmap);
+	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_REQ, 0, 0);
+	CHECK(act.addba_req == 0, "authenticated, not associated: an ADDBA request processed (%d)", act.addba_req);
+	rx_back(STA_C, RTW_WLAN_ACTION_DELBA, 0x08, 0);
+	CHECK(act.reorder_stop == 0, "authenticated, not associated: a DELBA stopped a reordering window (%d)", act.reorder_stop);
+
+	/* and its association request is taken, as it is without those frames */
+	rx_assoc(STA_C, 0);
+	CHECK(asoc.rsp == 1 && asoc.rsp_status == _STATS_SUCCESSFUL_ && asoc.deauth == 0 && rtw_ap_sta_associated(c),
+	      "association after the action frames: not taken (status %u, deauth %d, state %#x)", asoc.rsp_status, asoc.deauth, c->state);
+
+	/* associated: the same frames are the station's */
+	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_REQ, 0, 0);
+	CHECK(act.addba_req == 1 && !memcmp(act.addba_addr, STA_C, ETH_ALEN), "associated: an ADDBA request not processed (%d)", act.addba_req);
+	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_RESP, 0, 0);
+	CHECK(c->htpriv.agg_enable_bitmap == 1, "associated: an ADDBA response not taken (%#x)", c->htpriv.agg_enable_bitmap);
+	rx_back(STA_C, RTW_WLAN_ACTION_DELBA, 0x08, 0);
+	CHECK(act.reorder_stop == 1, "associated: a DELBA not taken (%d)", act.reorder_stop);
+
+	/* the association ended and the entry waits to be freed: no station any more */
+	c->state &= ~_FW_LINKED;
+	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_REQ, 0, 0);
+	CHECK(act.addba_req == 1, "association ended: an ADDBA request processed (%d)", act.addba_req);
+	table_ok("action frames by association");
+
+	/* a station side is not asked an AP's question: the entry of its AP has _FW_LINKED alone (update_sta_info()) */
+	world();
+	ad.mlmeextpriv.mlmext_info.HT_enable = 1;
+	ad.mlmeextpriv.mlmext_info.state = 0x02 | WIFI_FW_ASSOC_SUCCESS; /* _HW_STATE_STATION_ */
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
+	memcpy(ad.mlmepriv.bssid, STA_A, ETH_ALEN);
+	memset(&act, 0, sizeof(act));
+	c = rtw_alloc_stainfo(sp, STA_A);
+	CHECK(c != NULL, "station side: the AP's entry");
+	if (c) {
+		c->state = _FW_LINKED;
+		rx_back(STA_A, RTW_WLAN_ACTION_ADDBA_REQ, 0, 0);
+		CHECK(act.addba_req == 1, "station side: an ADDBA request of its AP not processed (%d)", act.addba_req);
+	}
+}
+
+/*
+ * The 20/40 coexistence report is a public action, and the association is
+ * not asked of its sender: an AP counts the report of every sender that has
+ * an entry, of one that only authenticated as of an associated station, each
+ * station once, and takes none from a sender without an entry.
+ */
+static void test_coexistence_report_of_every_entry(void)
+{
+	struct sta_info *c, *d;
+
+	world();
+	memset(&act, 0, sizeof(act));
+
+	/* no entry: nothing, and none is made */
+	rx_bsscoex(STA_D);
+	CHECK(ad.mlmepriv.num_sta_40mhz_intolerant == 0 && act.beacon == 0 && act.sta_update == 0 && rtw_get_stainfo(sp, STA_D) == NULL,
+	      "no entry: a coexistence report counted (%d, beacon %d)", ad.mlmepriv.num_sta_40mhz_intolerant, act.beacon);
+
+	/* an entry made by an authentication alone */
+	rx_auth(STA_C, 0, 1);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && ON_AUTH(c) && !rtw_ap_sta_associated(c), "authenticated station: no entry on the authentication list");
+	if (!c)
+		return;
+	rx_bsscoex(STA_C);
+	CHECK(ad.mlmepriv.num_sta_40mhz_intolerant == 1 && c->ht_40mhz_intolerant == 1 && act.beacon == 1 && act.sta_update == 1,
+	      "authenticated, not associated: a coexistence report not counted (%d, beacon %d)", ad.mlmepriv.num_sta_40mhz_intolerant, act.beacon);
+
+	/* an associated station: counted beside it */
+	rx_auth(STA_D, 0, 1);
+	rx_assoc(STA_D, 0);
+	d = rtw_get_stainfo(sp, STA_D);
+	CHECK(d && rtw_ap_sta_associated(d), "associated station: no associated entry");
+	if (!d)
+		return;
+	rx_bsscoex(STA_D);
+	CHECK(ad.mlmepriv.num_sta_40mhz_intolerant == 2 && d->ht_40mhz_intolerant == 1 && act.beacon == 2 && act.sta_update == 2,
+	      "associated: a coexistence report not counted (%d, beacon %d)", ad.mlmepriv.num_sta_40mhz_intolerant, act.beacon);
+
+	/* each station once */
+	rx_bsscoex(STA_D);
+	rx_bsscoex(STA_C);
+	CHECK(ad.mlmepriv.num_sta_40mhz_intolerant == 2 && act.beacon == 2 && act.sta_update == 2,
+	      "a second report of a station counted again (%d, beacon %d)", ad.mlmepriv.num_sta_40mhz_intolerant, act.beacon);
+	table_ok("coexistence report");
+}
+
 int main(void)
 {
+	test_action_needs_an_association();
+	test_coexistence_report_of_every_entry();
 	test_port_at_authentication();
 	test_data_needs_an_association();
 	test_pmf_forged_seq2();

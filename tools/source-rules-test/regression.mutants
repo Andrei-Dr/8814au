@@ -1347,3 +1347,19 @@ perl s/\t\t\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\) == _TRUE\) \{\n
 mutant regression 669 (station-id.rules): the association no longer sets the linked state, and no station of an AP is ever associated
 file core/rtw_ap.c
 perl s/\tpsta->state \|= _FW_LINKED;\n\n(\t_exit_critical_bh\(&psta->lock, &irqL\);)/$1/
+
+mutant regression 670 (station-id.rules): the block ack handler asks for an AP's association in every role, and a station no longer takes the ADDBA requests of its AP
+file core/rtw_mlme_ext.c
+perl s/if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\treturn _SUCCESS;/if (!rtw_ap_sta_associated(psta))\n\t\treturn _SUCCESS;/
+
+mutant regression 671 (station-id.rules): the block ack handler asks for the association behind the ADDBA request, and an entry made by one authentication frame gets its reordering window and its answer
+file core/rtw_mlme_ext.c
+perl s/\tif \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\treturn _SUCCESS;\n\n(.*?\t\t\tprocess_addba_req\(padapter, \(u8 \*\)&\(pmlmeinfo->ADDBA_req\), addr\);\n)/$1\t\t\tif (MLME_IS_AP(padapter) && !rtw_ap_sta_associated(psta))\n\t\t\t\treturn _SUCCESS;\n/s
+
+mutant regression 672 (station-id.rules): the operating mode notification is asked for an AP's association in every role, and a station ignores the notification of its AP
+file core/rtw_mlme_ext.c
+perl s/if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\t\tbreak;/if (!rtw_ap_sta_associated(psta))\n\t\t\tbreak;/
+
+mutant regression 673 (station-id.rules): the power save handler of an AP's stations runs in every state, where the entry of a station's AP is never associated
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(check_fwstate\(&padapter->mlmepriv, WIFI_AP_STATE\) == _TRUE\)\n\t\t\trtw_process_ht_action_smps\(/\t\t\trtw_process_ht_action_smps(/

@@ -205,6 +205,17 @@ mutant "associated: the accepted request alone, an ended association included" i
 mutant "associated: the second mark alone, the group address included" inc/sta_info.h \
 	's/(#define rtw_ap_sta_associated\(psta\) )\(.*/$1(((psta)->state \& _FW_LINKED) != 0)/'
 
+# block ack actions by the sender's association (OnAction_back())
+mutant "block ack: an entry that is not associated is a block ack peer" $M \
+	's/\tif \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\treturn _SUCCESS;\n\n(\tframe_body = )/$1/'
+mutant "block ack: the association of an AP asked in every role" $M \
+	's/if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\treturn _SUCCESS;/if (!rtw_ap_sta_associated(psta))\n\t\treturn _SUCCESS;/'
+# the 20/40 coexistence report (rtw_process_public_act_bsscoex()): a public action, of every sender with an entry
+mutant "coexistence report: taken from an associated station only" rtw_ap.c \
+	's/(\tif \(psta == NULL\)\n\t\treturn;\n)(\n\n\tcategory = frame_body\[0\];)/$1\tif (!rtw_ap_sta_associated(psta))\n\t\treturn;\n$2/'
+mutant "coexistence report: a station counted with every report" rtw_ap.c \
+	's/if \(psta->ht_40mhz_intolerant == 0\) \{\n(\t\t\t\t\tpsta->ht_40mhz_intolerant = 1;)/{\n$1/'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]
