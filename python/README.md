@@ -85,10 +85,6 @@ radio host sends each frame over once, as it came off the ring, and the relay's 
   only for the `path` or `pcap` the caller gave that op. Any other step is refused without being run, and the
   op answers a `permission` error.
 
-To build your own tool on the SDK, see the
-[adapter guide](https://github.com/Andrei-Dr/8814au/blob/main/docs/sdk/adapters.md) and the
-[Kismet examples](https://github.com/Andrei-Dr/8814au/tree/main/docs/examples/kismet).
-
 ## Using scapy or dpkt
 
 The core reads radiotap and 802.11 headers itself and imports nothing beyond the standard library and pyroute2.
@@ -115,6 +111,8 @@ hexes = to_inject(packets[:1])         # radiotap and FCS removed: what monitor.
 you inject. dpkt cannot serialize a frame faithfully (it drops radiotap fields and 802.11 bodies it does not
 model), so `to_dpkt` keeps the captured bytes as `.raw` and `to_inject` sends those: editing a dpkt field does not
 change what is injected; use scapy to build or alter frames.
+The [adapter guide](https://github.com/Andrei-Dr/8814au/blob/main/docs/sdk/adapters.md) shows both
+adapters end to end.
 
 ### Kismet and Wireshark
 
@@ -122,6 +120,8 @@ change what is injected; use scapy to build or alter frames.
 `pcapfile` data source: `kismet -c capture.pcapng`. A running Kismet
 capturing from the same interface takes the channel, so let one controller own the radio
 (`skills/rtl8814au/references/ownership.md`).
+The [Kismet examples](https://github.com/Andrei-Dr/8814au/tree/main/docs/examples/kismet) run Kismet beside
+the SDK on one adapter.
 
 ## License
 
