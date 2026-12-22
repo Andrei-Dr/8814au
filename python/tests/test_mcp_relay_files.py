@@ -199,12 +199,29 @@ def test_a_create_that_fails_removes_only_a_file_it_made_itself(tmp_path):
     assert listing(tmp_path) == [('mine.pcapng', honest_header())]
 
 
-def test_a_relative_path_is_refused_even_when_it_is_the_clients_own(tmp_path, monkeypatch):
+def test_a_relayed_capture_to_a_relative_path_is_a_call_refused_before_its_op_runs(tmp_path, monkeypatch):
+    # the catalog's pattern makes a capture's path absolute: the radio host refuses a relative one before the op
+    # runs, so the relay takes no step for it (its own rule against a relative path is not reached here)
     monkeypatch.chdir(tmp_path)
     env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args('rel.pcapng'),
-                            [{'do': 'create', 'path': 'rel.pcapng', 'header': b64(b'HEAD')}])
-    assert 'error' in got[0] and listing(tmp_path) == []
+                            [{'do': 'create', 'path': 'rel.pcapng', 'header': b64(honest_header())}])
+    assert got[0]['error']['errno'] == errno.EPERM and listing(tmp_path) == []
+    assert 'refuses before' in got[0]['error']['strerror'] and "does not match '^/'" in got[0]['error']['strerror']
     assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+@pytest.mark.parametrize('do', ['exists', 'create'])
+def test_the_relay_takes_no_step_of_a_relative_path_even_when_it_is_the_clients_own(tmp_path, monkeypatch, do):
+    # behind the call's bar: a capture's own path is used only when it is absolute, so a relative one (which the
+    # relay's working directory would resolve, not the client's) is neither probed nor made
+    from rtl8814au._capture import session
+    monkeypatch.chdir(tmp_path)
+    here = session.CaptureFiles(path='rel.pcapng', ifname='wlan0', max_frames=1)
+    step = {'exists': {'do': 'exists', 'path': 'rel.pcapng'},
+            'create': {'do': 'create', 'path': 'rel.pcapng', 'header': honest_header()}}[do]
+    got = here.answer(step)
+    assert set(got) == {'error'} and got['error']['errno'] == errno.EPERM, got
+    assert 'not this call\'s own path' in got['error']['strerror'] and listing(tmp_path) == []
 
 
 @pytest.mark.parametrize('step', [{'do': 'write', 'block': b64(b'\0' * 32), 'kind': 1, 'limit': None, 'room': None},
