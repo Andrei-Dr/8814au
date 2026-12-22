@@ -243,8 +243,8 @@ static int rtw_mesh_path_sel_frame_tx(enum rtw_mpath_frame_type mpath_action, u8
 	_rtw_memcpy(pwlanhdr->addr2, adapter_mac_addr(adapter), ETH_ALEN);
 	_rtw_memcpy(pwlanhdr->addr3, adapter_mac_addr(adapter), ETH_ALEN);
 
-	SetSeqNum(pwlanhdr, pmlmeext->mgnt_seq);
-	pmlmeext->mgnt_seq++;
+	pattrib->seqnum = rtw_seq_next(&pmlmeext->mgnt_seq);
+	SetSeqNum(pwlanhdr, pattrib->seqnum);
 	set_frame_sub_type(pos, WIFI_ACTION);
 
 	pos += sizeof(struct rtw_ieee80211_hdr_3addr);
@@ -356,8 +356,8 @@ int rtw_mesh_path_error_tx(_adapter *adapter,
 	_rtw_memcpy(pwlanhdr->addr2, adapter_mac_addr(adapter), ETH_ALEN);
 	_rtw_memcpy(pwlanhdr->addr3, adapter_mac_addr(adapter), ETH_ALEN);
 
-	SetSeqNum(pwlanhdr, pmlmeext->mgnt_seq);
-	pmlmeext->mgnt_seq++;
+	pattrib->seqnum = rtw_seq_next(&pmlmeext->mgnt_seq);
+	SetSeqNum(pwlanhdr, pattrib->seqnum);
 	set_frame_sub_type(pos, WIFI_ACTION);
 
 	pos += sizeof(struct rtw_ieee80211_hdr_3addr);

@@ -5811,8 +5811,8 @@ void rtw_cfg80211_indicate_sta_disassoc(_adapter *padapter, const u8 *da, unsign
 	_rtw_memcpy(pwlanhdr->addr2, da, ETH_ALEN);
 	_rtw_memcpy(pwlanhdr->addr3, get_my_bssid(&(pmlmeinfo->network)), ETH_ALEN);
 
-	SetSeqNum(pwlanhdr, pmlmeext->mgnt_seq);
-	pmlmeext->mgnt_seq++;
+	/* the frame goes to cfg80211, not to the xmit path: no attribute to number */
+	SetSeqNum(pwlanhdr, rtw_seq_next(&pmlmeext->mgnt_seq));
 	set_frame_sub_type(pmgmt_frame, WIFI_DEAUTH);
 
 	pmgmt_frame += sizeof(struct rtw_ieee80211_hdr_3addr);
@@ -8169,8 +8169,8 @@ void rtw_cfg80211_issue_p2p_provision_request(_adapter *padapter, const u8 *buf,
 	_rtw_memcpy(pwlanhdr->addr2, adapter_mac_addr(padapter), ETH_ALEN);
 	_rtw_memcpy(pwlanhdr->addr3, pwdinfo->tx_prov_disc_info.peerDevAddr, ETH_ALEN);
 
-	SetSeqNum(pwlanhdr, pmlmeext->mgnt_seq);
-	pmlmeext->mgnt_seq++;
+	pattrib->seqnum = rtw_seq_next(&pmlmeext->mgnt_seq);
+	SetSeqNum(pwlanhdr, pattrib->seqnum);
 	set_frame_sub_type(pframe, WIFI_ACTION);
 
 	pframe += sizeof(struct rtw_ieee80211_hdr_3addr);
@@ -8954,9 +8954,10 @@ issue_mgmt_frame:
 
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
 	/* update seq number */
-	pmlmeext->mgnt_seq = GetSequence(pwlanhdr);
-	pattrib->seqnum = pmlmeext->mgnt_seq;
-	pmlmeext->mgnt_seq++;
+	/* the frame keeps the number the caller put into it; the counter is
+	 * seeded with it, so the next draw continues after this frame */
+	pattrib->seqnum = GetSequence(pwlanhdr);
+	ATOMIC_SET(&pmlmeext->mgnt_seq, pattrib->seqnum);
 
 #ifdef CONFIG_P2P
 	rtw_xframe_chk_wfd_ie(pmgntframe);
