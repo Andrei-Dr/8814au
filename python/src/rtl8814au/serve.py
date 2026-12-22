@@ -32,13 +32,18 @@ The endpoint blocks on its stdin between calls (no polling) and exits 0 at its e
 import binascii
 import json
 import os
+import select
 import sys
+import time
 
 from . import __version__
 
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS, INTERNAL_ERROR = -32700, -32600, -32601, -32602, -32603
 # The keyword options of ops.Caller.call, by the names it takes them under.
 CALL_OPTS = ('dry_run', 'strict', 'timeout_ms', 'allow')
+# The seconds past an op's timeout_ms its last file steps and its answer get (the relay's own slack is the same:
+# it waits that long for the answer). A request without a timeout_ms (hello, listdir) gets the default one's.
+CLOSE_WAIT_SECONDS = 5
 # The ops whose file is the relay's: their harvest asks it each step of the file (_capture.session.RemoteFiles).
 FILE_OPS = ('monitor.capture', 'monitor.inject', 'monitor.exchange')
 
@@ -82,19 +87,109 @@ def call_params(params):
     return op, args, opts
 
 
+def _fileno(stream):
+    """The file descriptor of STREAM, or None for a stream with none (one in memory, which never blocks)."""
+    try:
+        return stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+class Lines(object):
+    """The lines of the binary stream INP. With a file descriptor (a pipe or a socket: the ssh channel) its bytes
+    are read through select as they come, so a wait for a line can end at a deadline (the stream's own buffer,
+    which select cannot see, is never used); a stream with none is read as it is."""
+
+    def __init__(self, inp):
+        self.inp, self.fd = inp, _fileno(inp)
+        self._buf = bytearray()
+
+    def readline(self, deadline=None):
+        """The next line (b'' at the end, the last one without its newline), waiting at most until DEADLINE
+        (time.monotonic()) when one is given: TimeoutError then."""
+        if self.fd is None:
+            return self.inp.readline()
+        while True:
+            at = self._buf.find(b'\n')
+            if at >= 0:
+                line = bytes(self._buf[:at + 1])
+                del self._buf[:at + 1]
+                return line
+            left = None if deadline is None else deadline - time.monotonic()
+            if left is not None and left <= 0:
+                raise TimeoutError('no line in time')
+            if not select.select([self.fd], [], [], left)[0]:
+                continue
+            try:
+                chunk = os.read(self.fd, 1 << 16)
+            except BlockingIOError:     # the descriptor is shared and was left non-blocking: wait in select
+                continue
+            if not chunk:
+                line = bytes(self._buf)
+                del self._buf[:]
+                return line
+            self._buf += chunk
+
+
 class Endpoint(object):
-    """Answers the lines of a binary stream on the binary stream OUT, over CALLER (an ops.Caller)."""
+    """Answers the lines of a binary stream on the binary stream OUT, over CALLER (an ops.Caller).
+
+    Inside a request, its writes and its waits for a file step's answer end at the request's deadline (an op's
+    timeout_ms / 1000 + CLOSE_WAIT_SECONDS from when the request was read; the relay gives up on the op no
+    later): a relay that stops reading or answering without closing the link (it died half-open) makes the
+    step raise BrokenPipeError, so the op unwinds as it does on a closed relay (its ring and interface freed),
+    every later step fails at once, and the endpoint ends after the request."""
 
     def __init__(self, caller, out):
         self.caller = caller
         self.out = out
-        self.inp = None             # the input serve() reads: a file step's answer is its next line
+        self.inp = None             # the input serve() reads (Lines): a file step's answer is its next line
         self._mid = None            # the id of the request being answered
+        self._deadline = None       # the time.monotonic() its writes and waits end by
+        self.gone = False           # a write or a wait met the deadline: the link is no longer used
         self.methods = {'hello': self.hello, 'call': self.call, 'listdir': self.listdir, 'harvest': self.harvest}
 
+    @staticmethod
+    def _deadline_of(msg):
+        """The deadline of the request MSG: its op's timeout_ms (the default one for any other request or a
+        timeout_ms the op refuses, as the relay counts it) plus CLOSE_WAIT_SECONDS."""
+        from .ops import DEFAULT_TIMEOUT_MS
+        params = msg.get('params') if isinstance(msg, dict) else None
+        opts = params.get('opts') if isinstance(params, dict) else None
+        ms = opts.get('timeout_ms') if isinstance(opts, dict) else None
+        own = ms if type(ms) is int and ms > 0 else DEFAULT_TIMEOUT_MS
+        return time.monotonic() + own / 1000.0 + CLOSE_WAIT_SECONDS
+
+    def _late(self, what):
+        self.gone = True
+        return BrokenPipeError('the relay %s within the op\'s timeout_ms + %s s: the link is taken as dropped'
+                               % (what, CLOSE_WAIT_SECONDS))
+
     def _write(self, msg):
-        self.out.write(json.dumps(msg, separators=(',', ':'), default=encode).encode('utf-8') + b'\n')
-        self.out.flush()
+        data = json.dumps(msg, separators=(',', ':'), default=encode).encode('utf-8') + b'\n'
+        fd = _fileno(self.out)
+        if fd is None:
+            self.out.write(data)
+            self.out.flush()
+            return
+        if self.gone:
+            raise self._late('took nothing more')
+        line = memoryview(data)
+        blocking = os.get_blocking(fd)
+        os.set_blocking(fd, False)      # a write waits for room in select, never in the kernel
+        try:
+            while line:
+                left = self._deadline - time.monotonic()
+                if left <= 0:
+                    raise self._late('took no more of a line')
+                if not select.select([], [fd], [], left)[1]:
+                    continue
+                try:
+                    line = line[os.write(fd, line):]
+                except BlockingIOError:
+                    continue
+        finally:
+            os.set_blocking(fd, blocking)   # the descriptor may be shared (a terminal): left as it was
 
     # methods
 
@@ -135,7 +230,10 @@ class Endpoint(object):
             rid = 'file-%s-%d' % (mid, sent[0])
             self._write({'jsonrpc': '2.0', 'id': rid, 'method': 'file', 'params': dict(params, do=do, call=mid)})
             while True:
-                line = self.inp.readline()
+                try:
+                    line = self.inp.readline(self._deadline)
+                except TimeoutError:
+                    raise self._late('answered no file step %s' % do)
                 if not line:
                     raise BrokenPipeError('the relay ended before it answered the file step %s' % do)
                 try:
@@ -157,12 +255,14 @@ class Endpoint(object):
 
     def handle(self, line):
         """The answer to one line, or None (a notification)."""
+        self._deadline = self._deadline_of(None)
         try:
             msg = json.loads(line.decode('utf-8'))
         except (UnicodeDecodeError, ValueError) as e:
             return self._error(None, PARSE_ERROR, 'parse error: %s' % e)
         if not isinstance(msg, dict):
             return self._error(None, INVALID_REQUEST, 'invalid request: one JSON object per line')
+        self._deadline = self._deadline_of(msg)
         mid = msg.get('id')
         id_ok = isinstance(mid, (str, int)) and not isinstance(mid, bool)
         method, params = msg.get('method'), msg.get('params', {})
@@ -193,11 +293,11 @@ class Endpoint(object):
     def serve(self, inp):
         """Answer the lines of INP until it ends or OUT closes; 0. sys.stdout is sys.stderr while it runs, so
         text printed inside an op never reaches OUT."""
-        self.inp = inp
+        self.inp = Lines(inp)
         saved, sys.stdout = sys.stdout, sys.stderr
         try:
             while True:
-                line = inp.readline()
+                line = self.inp.readline()      # between requests the endpoint waits on the relay, unbounded
                 if not line:
                     return 0
                 if not line.strip():
@@ -209,6 +309,8 @@ class Endpoint(object):
                     self._write(reply)
                 except (BrokenPipeError, ConnectionResetError):
                     return 0  # the relay is gone: nothing to answer to
+                if self.gone:
+                    return 0  # the relay went silent inside the request: the link is not used again
         finally:
             sys.stdout = saved
 

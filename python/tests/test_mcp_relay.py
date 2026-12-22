@@ -1072,3 +1072,86 @@ def test_the_radio_host_decodes_no_frame_of_a_relayed_exchange(monkeypatch):
         assert here.answer(mcp_relay.decode_step(step)) == {}
     finished = mcp_relay._finish(harvested, here)
     assert len(finished['result']['answers']) == 2
+
+
+# the endpoint's writes and its wait for a file step's answer end at the op's own deadline: on a link that dies
+# half-open (the relay neither reads nor answers, nor closes) the op unwinds as on a closed relay, which frees
+# its ring and its interface, and the endpoint ends
+
+
+class AskingCaller(object):
+    """An ops.Caller whose op asks one file step of the relay (a create whose header is BIG bytes) and answers
+    what that step met."""
+
+    def __init__(self, big):
+        self.big, self.met = big, []
+
+    def call(self, op, args, **opts):
+        from rtl8814au._capture import session
+        try:
+            session.harvest_files().create('/never.pcapng', b'H' * self.big)
+        except BaseException as e:
+            self.met.append(type(e).__name__)
+            return {'ok': False, 'op': op, 'met': type(e).__name__}
+        return {'ok': True, 'op': op}
+
+
+def endpoint_link(kind):
+    """(the endpoint's input and output streams, the relay's end to write, the relay's end to read, close all)."""
+    import socket
+    if kind == 'socket':
+        relay, there = socket.socketpair()
+        inp, out = there.makefile('rb'), there.makefile('wb')
+        return inp, out, relay.sendall, relay.recv, [relay, inp, out, there]
+    r1, w1 = os.pipe()
+    r2, w2 = os.pipe()
+    inp, out = os.fdopen(r1, 'rb'), os.fdopen(w2, 'wb')
+    w, r = os.fdopen(w1, 'wb', 0), os.fdopen(r2, 'rb', 0)
+    return inp, out, w.write, r.read, [Both(w, r), inp, out]
+
+
+class Both(object):
+    """The relay's two pipe ends, closed together."""
+
+    def __init__(self, *ends):
+        self.ends = ends
+
+    def close(self):
+        for end in self.ends:
+            end.close()
+
+
+@pytest.mark.parametrize('kind', ['socket', 'pipes'])
+@pytest.mark.parametrize('relay_reads', [False, True])
+def test_the_endpoint_gives_up_on_a_silent_relay_at_the_ops_own_deadline(monkeypatch, kind, relay_reads):
+    # relay_reads False: the relay reads nothing (a step larger than any buffer cannot be written); True: it
+    # reads the step but never answers it
+    monkeypatch.setattr(serve, 'CLOSE_WAIT_SECONDS', 0.5, raising=False)
+    inp, out, send, recv, ends = endpoint_link(kind)
+    caller = AskingCaller(8 << 20 if not relay_reads else 16)
+    done = []
+    there = threading.Thread(target=lambda: done.append(serve.Endpoint(caller, out).serve(inp)), daemon=True)
+    send(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'harvest',
+                     'params': {'op': 'monitor.capture', 'args': {}, 'opts': {'timeout_ms': 500}}}).encode() + b'\n')
+    if relay_reads:
+        def drain():
+            try:
+                while recv(1 << 16):
+                    pass
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=drain, daemon=True).start()
+    t0 = time.monotonic()
+    there.start()
+    there.join(0.5 + 0.5 + 1.5)
+    took = time.monotonic() - t0
+    alive = there.is_alive()
+    for n, f in enumerate(ends):    # the relay's end first: an endpoint still stuck then meets a closed relay
+        try:
+            f.close()
+        except OSError:
+            pass
+        if n == 0:
+            there.join(5)
+    assert not alive, 'the endpoint was still waiting on a silent relay after %.1f s' % took
+    assert caller.met == ['BrokenPipeError'] and done == [0]
