@@ -2980,17 +2980,26 @@ unsigned int is_ap_in_tkip(_adapter *padapter)
 	WLAN_BSSID_EX		*cur_network = &(pmlmeinfo->network);
 
 	if (rtw_get_capability((WLAN_BSSID_EX *)cur_network) & WLAN_CAPABILITY_PRIVACY) {
-		for (i = sizeof(NDIS_802_11_FIXED_IEs); i < pmlmeinfo->network.IELength;) {
+		for (i = sizeof(NDIS_802_11_FIXED_IEs); i + 2 <= pmlmeinfo->network.IELength;) {
 			pIE = (PNDIS_802_11_VARIABLE_IEs)(pmlmeinfo->network.IEs + i);
 
+			/* an element that ends behind the join's elements ends the walk */
+			if (pIE->Length > pmlmeinfo->network.IELength - i - 2)
+				break;
+
+			/*
+			 * The first pairwise cipher is bytes 12 to 15 of a WPA
+			 * element's body and 8 to 11 of an RSN element's: one
+			 * that ends ahead of it names none.
+			 */
 			switch (pIE->ElementID) {
 			case _VENDOR_SPECIFIC_IE_:
-				if ((_rtw_memcmp(pIE->data, RTW_WPA_OUI, 4)) && (_rtw_memcmp((pIE->data + 12), WPA_TKIP_CIPHER, 4)))
+				if (pIE->Length >= 16 && (_rtw_memcmp(pIE->data, RTW_WPA_OUI, 4)) && (_rtw_memcmp((pIE->data + 12), WPA_TKIP_CIPHER, 4)))
 					return _TRUE;
 				break;
 
 			case _RSN_IE_2_:
-				if (_rtw_memcmp((pIE->data + 8), RSN_TKIP_CIPHER, 4))
+				if (pIE->Length >= 12 && _rtw_memcmp((pIE->data + 8), RSN_TKIP_CIPHER, 4))
 					return _TRUE;
 
 			default:

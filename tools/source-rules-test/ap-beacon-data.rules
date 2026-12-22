@@ -77,3 +77,15 @@ each SET_VHT_OPERATION_ELE_ => if \(vht_op_ie && vht_op_ielen >= 3\) \{
 each SET_HT_OP_ELE_ => if \((p && len >= 4|ht_op_ie && ht_op_ielen >= 2)\) \{
 count 6 SET_VHT_OPERATION_ELE_
 count 10 SET_HT_OP_ELE_
+
+# An association response carries the WMM parameter element of the AP's
+# beacon data: the vendor elements are searched one by one and the first six
+# bytes of each body compared with the element's header. The search returns
+# a vendor element of any length, so the compare of one shorter than six
+# bytes read behind it: the next element, or up to six bytes behind the
+# beacon data when it was the last one. The bytes were only compared; what
+# is copied into the frame is the element by its own length.
+rule an association response compares a vendor element of the beacon data with the WMM parameter header only when the element has those six bytes
+in core/rtw_mlme_ext.c issue_asocrsp
+need ^if \(pbuf && ie_len >= 6 && _rtw_memcmp\(pbuf \+ 2, WMM_PARA_IE, 6\)\) \{$
+count 1 _rtw_memcmp\(pbuf \+ 2

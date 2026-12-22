@@ -9577,7 +9577,8 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 
 		for (pbuf = ie + _BEACON_IE_OFFSET_; ; pbuf += (ie_len + 2)) {
 			pbuf = rtw_get_ie(pbuf, _VENDOR_SPECIFIC_IE_, &ie_len, ie + pnetwork->IELength - pbuf);
-			if (pbuf && _rtw_memcmp(pbuf + 2, WMM_PARA_IE, 6)) {
+			/* a vendor element with fewer than the six bytes compared is not the one */
+			if (pbuf && ie_len >= 6 && _rtw_memcmp(pbuf + 2, WMM_PARA_IE, 6)) {
 				_rtw_memcpy(pframe, pbuf, ie_len + 2);
 				pframe += (ie_len + 2);
 				pattrib->pktlen += (ie_len + 2);
@@ -9843,11 +9844,18 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 #endif /* CONFIG_RTW_80211K */
 
 	/* vendor specific IE, such as WPA, WMM, WPS */
-	for (i = sizeof(NDIS_802_11_FIXED_IEs); i < pmlmeinfo->network.IELength;) {
+	for (i = sizeof(NDIS_802_11_FIXED_IEs); i + 2 <= pmlmeinfo->network.IELength;) {
 		pIE = (PNDIS_802_11_VARIABLE_IEs)(pmlmeinfo->network.IEs + i);
+
+		/* an element that ends behind the join's elements ends the walk */
+		if (pIE->Length > pmlmeinfo->network.IELength - i - 2)
+			break;
 
 		switch (pIE->ElementID) {
 		case _VENDOR_SPECIFIC_IE_:
+			/* the four bytes compared are the element's own */
+			if (pIE->Length < 4)
+				break;
 			if ((_rtw_memcmp(pIE->data, RTW_WPA_OUI, 4)) ||
 			    (_rtw_memcmp(pIE->data, WMM_OUI, 4)) ||
 			    (_rtw_memcmp(pIE->data, WPS_OUI, 4))) {
@@ -9857,7 +9865,9 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 					/* In some older APs, WPS handshake */
 					/* would be fail if we append vender extensions informations to AP */
 
-					vs_ie_length = 14;
+					/* the first 14 bytes of an element that has more: never bytes behind it */
+					if (vs_ie_length > 14)
+						vs_ie_length = 14;
 				}
 
 				pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, vs_ie_length, pIE->data, &(pattrib->pktlen));

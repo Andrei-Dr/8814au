@@ -1683,3 +1683,35 @@ perl s/\tif \(!p \|\| wmm_ielen < 2 \+ 7\)\n\t\tgoto exit;/\tif (!p)\n\t\tgoto e
 mutant regression 961 (rx.rules): the test of a station's WMM element counts its length without the two bytes of id and length
 file core/rtw_ap.c
 perl s/\tif \(!p \|\| wmm_ielen < 2 \+ 7\)\n/\tif (!p || wmm_ielen < 7)\n/
+
+mutant regression 962 (ap-beacon-data.rules): an association response compares six bytes of a vendor element of the beacon data that has fewer
+file core/rtw_mlme_ext.c
+perl s/if \(pbuf && ie_len >= 6 && _rtw_memcmp\(pbuf \+ 2, WMM_PARA_IE, 6\)\) \{/if (pbuf \&\& _rtw_memcmp(pbuf + 2, WMM_PARA_IE, 6)) {/
+
+mutant regression 963 (rx.rules): the walk of an association request steps by "i < IELength" again, and reads a length byte behind the join's elements
+file core/rtw_mlme_ext.c
+perl s/for \(i = sizeof\(NDIS_802_11_FIXED_IEs\); i \+ 2 <= pmlmeinfo->network\.IELength;\) \{/for (i = sizeof(NDIS_802_11_FIXED_IEs); i < pmlmeinfo->network.IELength;) {/
+
+mutant regression 964 (rx.rules): an association request copies an element that ends behind the join's elements
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(pIE->Length > pmlmeinfo->network\.IELength - i - 2\)\n\t\t\tbreak;\n\n//
+
+mutant regression 965 (rx.rules): an association request compares four bytes of a vendor element that has fewer
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(pIE->Length < 4\)\n\t\t\t\tbreak;\n//
+
+mutant regression 966 (rx.rules): an association request sends 14 bytes of a WPS element that has fewer, with the bytes behind it
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\t\tif \(vs_ie_length > 14\)\n\t\t\t\t\t\tvs_ie_length = 14;/\t\t\t\t\tvs_ie_length = 14;/
+
+mutant regression 967 (rx.rules): the cipher walk of an association request reads an element that ends behind the join's elements
+file core/rtw_wlan_util.c
+perl s/\t\t\tif \(pIE->Length > pmlmeinfo->network\.IELength - i - 2\)\n\t\t\t\tbreak;\n\n//
+
+mutant regression 968 (rx.rules): the cipher walk reads the pairwise cipher of a WPA element shorter than 16 bytes
+file core/rtw_wlan_util.c
+perl s/if \(pIE->Length >= 16 && \(_rtw_memcmp\(pIE->data, RTW_WPA_OUI, 4\)\)/if ((_rtw_memcmp(pIE->data, RTW_WPA_OUI, 4))/
+
+mutant regression 969 (rx.rules): the cipher walk reads the pairwise cipher of an RSN element shorter than 12 bytes
+file core/rtw_wlan_util.c
+perl s/if \(pIE->Length >= 12 && _rtw_memcmp\(\(pIE->data \+ 8\), RSN_TKIP_CIPHER, 4\)\)/if (_rtw_memcmp((pIE->data + 8), RSN_TKIP_CIPHER, 4))/

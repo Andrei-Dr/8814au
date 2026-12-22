@@ -47,6 +47,35 @@ need ^pframe = rtw_set_ie\(pframe, EID_HTCapability, ht_len, \(u8 \*\)\(&\(pmlme
 never EID_HTCapability, pIE->Length
 never _rtw_memcpy\(&\(pmlmeinfo->HT_caps\), pIE->data, sizeof
 
+# The association request is built by a walk, written out by hand, over the
+# elements of the join: the WPA, RSN or WPS element user space gave for this
+# connect, and the WMM, HT and VHT elements the driver put behind it. The
+# walk stepped by each length byte with "i < IELength" as its only bound,
+# compared four bytes of every vendor element whatever its length, and sent
+# 14 bytes of a WPS element whatever its length: a WPS element with a body
+# of 4 to 13 bytes went out with up to 10 of the bytes that follow it in the
+# buffer, the elements behind it or what an earlier join left there. The
+# walk it calls to learn whether the pair uses TKIP (is_ap_in_tkip()) read
+# the pairwise cipher of a WPA or RSN element at a fixed offset the same way.
+rule an association request sends of the join's elements only bytes that lie inside them: the walk stops at an element that ends behind them, a vendor element is compared in four bytes of its own, and the WPS element is cut to 14 bytes only when it has more
+in core/rtw_mlme_ext.c _issue_assocreq
+need ^for \(i = sizeof\(NDIS_802_11_FIXED_IEs\); i \+ 2 <= pmlmeinfo->network\.IELength; ?\)
+guard if \(pIE->Length > pmlmeinfo->network\.IELength - i - 2\) => break; ahead switch \(pIE->ElementID\)
+guard if \(pIE->Length < 4\) => break; before _rtw_memcmp\(pIE->data
+guard if \(vs_ie_length > 14\) => vs_ie_length = 14;
+count 1 vs_ie_length = 14
+count 1 ^vs_ie_length = pIE->Length;$
+count 1 ^pframe = rtw_set_ie\(pframe, _VENDOR_SPECIFIC_IE_, vs_ie_length, pIE->data, &\(pattrib->pktlen\)\);$
+never _VENDOR_SPECIFIC_IE_, ?14
+
+rule the cipher walk of an association request stops at an element that ends behind the join's elements and reads the pairwise cipher of a WPA or RSN element only from one long enough to hold it
+in core/rtw_wlan_util.c is_ap_in_tkip
+need ^for \(i = sizeof\(NDIS_802_11_FIXED_IEs\); i \+ 2 <= pmlmeinfo->network\.IELength; ?\)
+guard if \(pIE->Length > pmlmeinfo->network\.IELength - i - 2\) => break; ahead switch \(pIE->ElementID\)
+need ^if \(pIE->Length >= 16 && \(_rtw_memcmp\(pIE->data, RTW_WPA_OUI, 4\)\) && \(_rtw_memcmp\(\(pIE->data \+ 12\), WPA_TKIP_CIPHER, 4\)\)\)$
+need ^if \(pIE->Length >= 12 && _rtw_memcmp\(\(pIE->data \+ 8\), RSN_TKIP_CIPHER, 4\)\)$
+count 2 ^if \(.*_rtw_memcmp\(
+
 # An AP reads the QoS info of a station from the WMM element of its
 # association request: the seventh byte of the element's body. The search
 # holds the six bytes it compares (OUI, type, subtype, version) and no more,
