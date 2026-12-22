@@ -19,8 +19,9 @@ radio.
   hopping off; NetworkManager: mark the interface unmanaged), then use the write ops. Another program may still
   capture from the interface: capturing does not control the radio.
 - Both with Kismet, worked: the [Kismet examples](https://github.com/Andrei-Dr/8814au/tree/main/docs/examples/kismet)
-  (Kismet owns the interface and the SDK only reads; the SDK locks Kismet's source over its REST API, then
-  owns the radio, and refuses while Kismet hops).
+  (Kismet owns the interface and the SDK only reads; the example script `kismet_owns_radio.py`, told to lock
+  Kismet, locks Kismet's source over Kismet's REST API, then the SDK owns the radio; not told to, the script
+  stops while Kismet hops).
 - How many monitor vifs an adapter takes is a fact of the build (`monitor_vif` in its manifest's
   api/nl80211.json, generated from the driver source): `iface.add_monitor` returns `busy`, nothing sent, for
   one more.
