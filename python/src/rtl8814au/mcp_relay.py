@@ -293,11 +293,28 @@ class RemoteCaller(object):
         if op not in FILE_OPS:
             return _finish(self._request('harvest', params, wait))
         from ._capture import session
-        files = session.CaptureFiles()
+        # the file steps are bound to the client's own arguments, taken from this host's params, never a step's
+        args = params['args'] if isinstance(params['args'], dict) else {}
+        if op == 'monitor.capture':
+            files = session.CaptureFiles(path=args.get('path'))
+        else:
+            files = session.CaptureFiles(pcap=args.get('pcap'))
         try:
-            return _finish(self._request('harvest', params, wait, lambda step: files.answer(decode_step(step))))
+            env = self._request('harvest', params, wait, lambda step: files.answer(decode_step(step)))
+        except Gone:
+            if files.refused is None:
+                raise
+            env = None
         finally:
             files.abandon()     # a session that ended mid-capture leaves the file closed with what it holds
+        if files.refused is not None:
+            # a radio host that asks a step outside the call's own file is not trusted for the call: whatever
+            # it answers, the call answers this, and its session is not used again
+            self._drop()
+            return self._envelope(op, 'permission', files.refused,
+                                  hint='the relay answers only the file steps of the call\'s own path or pcap; '
+                                       'check what runs on the radio host')
+        return _finish(env)
 
     def _request(self, method, params, timeout_s, on_file=None):
         s = self.open()

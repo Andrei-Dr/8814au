@@ -265,21 +265,68 @@ class RemoteFiles(object):
         self._step('remove', {'path': path})
 
 
+def _own(named, own):
+    """Whether the path a step NAMED is exactly the call's OWN one, and that one an absolute path."""
+    return isinstance(own, str) and os.path.isabs(own) and '\0' not in own and named == own
+
+
 class CaptureFiles(object):
     """The relay's half of a capture whose op runs on the radio host: answer() takes each step RemoteFiles asks
-    on this host's file, the records written and counted by this host's record writer."""
+    on this host's file, the records written and counted by this host's record writer.
 
-    def __init__(self):
+    Every step is bound to the client's own op, never to what the radio host names: PATH is the call's own
+    `path` argument (monitor.capture), PCAP its own `pcap` argument (monitor.inject, monitor.exchange). A probe
+    only of PATH, one create of PATH, its writes, truncation and close only after that create, a remove only of
+    the file this call made before its header was in, one read of PCAP; a path that is not absolute is never
+    used. Any other step is refused unexecuted (an error answer, so the radio host's op fails as a file error),
+    `refused` says why, and every later step of the call is refused too: the relay answers the call with an
+    error envelope of its own."""
+
+    def __init__(self, path=None, pcap=None):
         self.files = LocalFiles()
         self.writer = None
+        self.path, self.pcap = path, pcap
+        self.refused = None         # why the first refused step was refused
+        self.created = False        # this call's one create was asked
+        self.begun = False          # its header is in the file
+        self.closed = False
+        self.read = False           # this call's one pcap read was asked
+
+    def _refuse(self, req):
+        """Why the step REQ is outside this call's own file, or None when it is the call's to take."""
+        do = req.get('do') if isinstance(req, dict) else None
+        named = req.get('path') if isinstance(req, dict) else None
+        if self.refused is not None:
+            return self.refused
+        if do == 'pcap':
+            ok = _own(named, self.pcap) and not self.read
+        elif do in ('exists', 'create', 'remove'):
+            ok = _own(named, self.path) and {'exists': not self.created,
+                                             'create': not self.created,
+                                             'remove': bool(self.files.made) and not self.begun}[do]
+        elif do in ('write', 'truncate', 'close'):
+            ok = self.begun and not self.closed
+        else:
+            ok = False
+        if ok:
+            return None
+        return ('the radio host asked the file step %r of %r, which is not this call\'s own %s: refused, nothing '
+                'was done' % (do, named, 'pcap' if do == 'pcap' else 'path'))
 
     def answer(self, req):
+        why = self._refuse(req)
+        if why is not None:
+            self.refused = why
+            return {'error': {'errno': errno.EPERM, 'strerror': why}}
         do = req.get('do')
+        self.created = self.created or do == 'create'
+        self.read = self.read or do == 'pcap'
         try:
             if do == 'exists':
                 return {'exists': self.files.exists(req['path']), 'engine': _impl.engine_info()}
             if do == 'create':
-                self.files.create(req['path'], bytes(req['header']))
+                self.files.create(self.path, bytes(req['header']))
+                self.begun = True
             elif do == 'write':
                 if self.writer is None:
                     self.writer = self.files.writer()
@@ -289,17 +336,16 @@ class CaptureFiles(object):
             elif do == 'pcap':
                 from ..op_monitor import pcap_frames
                 try:
-                    return {'frames': list(pcap_frames(req['path']))}
+                    return {'frames': list(pcap_frames(self.pcap))}
                 except Rtl8814auError as error:
                     return {'refused': error.to_json()}
             elif do == 'truncate':
                 self.files.truncate(req['size'])
             elif do == 'close':
+                self.closed = True
                 self.files.close()
-            elif do == 'remove':
-                self.files.remove(req['path'])
-            else:
-                return {'error': {'errno': None, 'strerror': 'no file step %r' % (do,)}}
+            else:                       # remove: the file this call made, its header not in
+                self.files.remove(self.path)
         except RingCorrupt as error:
             return {'error': {'reason': error.reason, 'detail': str(error.message).split('): ', 1)[-1]}}
         except OSError as error:
