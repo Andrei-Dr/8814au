@@ -205,7 +205,9 @@ expect_mk() { # expect_mk <want> <description> <probe args...>: what make prints
 		echo "X := \$(call rtw_kapi,$*)"
 		echo 'all: ; @echo X=$(X)'
 	} > "$tmp/t.mk"
-	got=$(make -s -f "$tmp/t.mk" 2>/dev/null)
+	# t.mk holds all it needs: what the make that runs this check passes down
+	# (-w from its -C, a command-line X=, a jobserver) is not this make's
+	got=$(unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKELEVEL; make -s -f "$tmp/t.mk" 2>/dev/null)
 	if [ "$got" = "$want" ]; then
 		echo "ok   $what"
 	else
