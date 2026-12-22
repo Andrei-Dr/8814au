@@ -49,6 +49,12 @@ GONE = ('the radio host connection ended while %s was in flight: the outcome is 
 GONE_READ = 'the radio host connection ended while %s was in flight, and again on the one retry of this read'
 LATE = ('the radio host gave no answer to %s within its timeout_ms + 5 s: the session was closed; the outcome is '
         'unknown (it may or may not have run) and it was not resent')
+OVERLONG = ('the radio host sent a line longer than %s bytes while %s was in flight: the session was closed; the '
+            'outcome is unknown (it may or may not have run) and it was not resent')
+# The longest line the relay takes from the endpoint. The longest legitimate ones: a monitor.sample harvest of
+# 1000 frames stored whole (about 16 MB as base64), a capture block or an exchange's heard block (about 350 kB).
+# A longer line ends the session: the radio host cannot make this host's memory grow without bound.
+MAX_LINE_BYTES = 64 << 20
 SKEW = ('the radio host runs another SDK or catalog: there sdk %s, catalog %s; here sdk %s, catalog %s. Install the '
         'same rtl8814au on both hosts')
 
@@ -151,6 +157,10 @@ class Late(Gone):
     there, so it is never resent."""
 
 
+class Overlong(Late):
+    """The endpoint sent a line longer than MAX_LINE_BYTES: the session is discarded, the request not resent."""
+
+
 class Refused(Exception):
     """The endpoint answered a JSON-RPC error: the wire, not the op, failed."""
 
@@ -168,6 +178,7 @@ class Session(object):
         self.p = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0,
                                   start_new_session=True)
         self._buf = bytearray()
+        self._scan = 0                  # how much of _buf is known to hold no newline
         self._id = 0
 
     def _send(self, msg, what):
@@ -212,14 +223,18 @@ class Session(object):
     def _next(self, deadline):
         fd = self.p.stdout.fileno()
         while True:
-            at = self._buf.find(b'\n')
+            at = self._buf.find(b'\n', self._scan)
             if at >= 0:
                 line = bytes(self._buf[:at])
                 del self._buf[:at + 1]
+                self._scan = 0
                 try:
                     return json.loads(line.decode('utf-8'))
                 except (UnicodeDecodeError, ValueError):
                     return None
+            self._scan = len(self._buf)     # the next look starts where this one ended
+            if len(self._buf) > MAX_LINE_BYTES:
+                raise Overlong('a line longer than %d bytes' % MAX_LINE_BYTES)
             left = deadline - time.monotonic()
             if left <= 0:
                 raise Late('no answer in time')
@@ -385,9 +400,10 @@ class RemoteCaller(object):
                 if op in HARVESTED:
                     return self._harvest(op, params, deadline - time.monotonic())
                 return self._request('call', params, deadline - time.monotonic())
-            except Late:
+            except Late as e:
                 # no answer in time is not a drop: the op may still be running there, so it is never resent
-                return self._envelope(op, 'unavailable', LATE % op, retryable=tries > 1,
+                why = OVERLONG % (MAX_LINE_BYTES, op) if isinstance(e, Overlong) else LATE % op
+                return self._envelope(op, 'unavailable', why, retryable=tries > 1,
                                       hint='read the state the op changes before you run it again; the next '
                                            'call opens a new session')
             except Skew as e:

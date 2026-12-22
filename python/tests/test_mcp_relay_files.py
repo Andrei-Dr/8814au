@@ -208,6 +208,40 @@ def test_a_step_that_raises_no_oserror_is_answered_and_the_session_stays_in_step
     assert first['ok'] is True and second['ok'] is True
 
 
+ENDLESS = '''import json, sys, time
+sys.path.insert(0, %r)
+from rtl8814au import __version__
+from rtl8814au.manifest import load
+for line in sys.stdin.buffer:
+    msg = json.loads(line)
+    if msg['method'] == 'hello':
+        sys.stdout.buffer.write(json.dumps({'jsonrpc': '2.0', 'id': msg['id'], 'result': {
+            'sdk_version': __version__, 'api_id': load().rtw_api, 'rtw_api': None, 'python': '3'}}).encode() + b'\\n')
+        sys.stdout.buffer.flush()
+        continue
+    sys.stdout.buffer.write(b'x' * 200000)      # a line that never ends
+    sys.stdout.buffer.flush()
+    time.sleep(30)
+''' % SRC
+
+
+def test_a_line_longer_than_the_bound_ends_the_session_with_an_error_at_once(monkeypatch):
+    import time
+    monkeypatch.setattr(mcp_relay, 'MAX_LINE_BYTES', 65536)
+    caller = mcp_relay.RemoteCaller([sys.executable, '-c', ENDLESS])
+    try:
+        caller.open()
+        t0 = time.monotonic()
+        env = caller.call('iface.list', {}, timeout_ms=10000)
+        took = time.monotonic() - t0
+        assert caller.session is None
+    finally:
+        caller.close(0)
+    assert env['ok'] is False and env['error']['code'] == 'unavailable'
+    assert 'longer than 65536 bytes' in env['error']['message']
+    assert took < 5
+
+
 def test_after_one_refused_step_every_later_step_of_the_call_is_refused(tmp_path, monkeypatch):
     mine = tmp_path / 'mine.pcapng'
     env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(mine)),

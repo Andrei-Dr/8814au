@@ -78,6 +78,12 @@ radio host sends each frame over once, as it came off the ring, and the relay's 
   and is never sent again, read or write: it may still be running on the radio host. That bound covers the
   whole call, a new session's start and the retry included. A capture cut off this way keeps the records
   written until then. The next op opens a new session.
+- The relay takes lines of at most 64 MiB from the radio host (the longest real one, a `monitor.sample` of
+  1000 whole frames, is about 16 MB). A longer line ends the session and the op answers `unavailable`, never
+  sent again.
+- The relay trusts the radio host with the op only, not with its own files: it answers a file step of an op
+  only for the `path` or `pcap` the caller gave that op. Any other step is refused without being run, and the
+  op answers a `permission` error.
 
 To build your own tool on the SDK, see the
 [adapter guide](https://github.com/Andrei-Dr/8814au/blob/main/docs/sdk/adapters.md) and the
