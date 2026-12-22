@@ -33,6 +33,7 @@ Parent skill: rtl8814au
 - [op-counters.read.md](op-counters.read.md): The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.
 - [op-counters.telemetry-examples.md](op-counters.telemetry-examples.md): The catalog's examples of `counters.telemetry`: each call and its answer.
 - [op-counters.telemetry.md](op-counters.telemetry.md): The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read.
+- [op-counters.watch.md](op-counters.watch.md): Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU.
 - [op-driver.doctor-examples.md](op-driver.doctor-examples.md): The catalog's examples of `driver.doctor`: each call and its answer.
 - [op-driver.doctor.md](op-driver.doctor.md): What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.
 - [op-driver.identity.md](op-driver.identity.md): Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.
@@ -88,7 +89,9 @@ Parent skill: rtl8814au
 - [schema-ChanWidth.md](schema-ChanWidth.md): nl80211's channel widths as iface.info writes a word (MHz where the name is a number); which ones an adapter offers is its own to say (adapter.capabilities bands.<band>.widths)
 - [schema-ChanWidthResult.md](schema-ChanWidthResult.md): ChanWidth as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
 - [schema-Channel.md](schema-Channel.md): The `Channel` schema of the catalog.
+- [schema-CounterDelta.md](schema-CounterDelta.md): The `CounterDelta` schema of the catalog.
 - [schema-Counters.md](schema-Counters.md): The `Counters` schema of the catalog.
+- [schema-CountersWatch.md](schema-CountersWatch.md): The `CountersWatch` schema of the catalog.
 - [schema-CrcShare.md](schema-CrcShare.md): a PHY type's CRC32 verdicts of the last tick period; null when its rows are missing
 - [schema-CtrlDir.md](schema-CtrlDir.md): An absolute directory of a daemon's control sockets (its ctrl_interface), printable ASCII without spaces; the socket path stays inside the 104 bytes a unix socket address holds
 - [schema-DfsRegion.md](schema-DfsRegion.md): nl80211's DFS regions
@@ -110,6 +113,7 @@ Parent skill: rtl8814au
 - [schema-FlagVerdict.md](schema-FlagVerdict.md): The `FlagVerdict` schema of the catalog.
 - [schema-Frame.md](schema-Frame.md): One received frame. len = bytes on the interface (radiotap + 802.11, FCS included when rtap.fcs_included); cap_len = bytes stored (cap_len < len: cut on purpose, e.g. payload=false keeps the radiotap header only). rtap is null when the header does not parse, and rtap_error says why; such a frame is still returned. rtap_raw, dot11 (hex) and fcs_len only with payload=true.
 - [schema-Freq.md](schema-Freq.md): MHz
+- [schema-HeadLoss.md](schema-HeadLoss.md): the share of A-MPDUs the interface received whose first MPDU did not arrive or came without its PHY status, from the deltas of rx_mon_ampdu_head, _hit, _orphan and _orphan_burst
 - [schema-Identity.md](schema-Identity.md): The `Identity` schema of the catalog.
 - [schema-IfaceDeleted.md](schema-IfaceDeleted.md): The `IfaceDeleted` schema of the catalog.
 - [schema-IfaceInfo.md](schema-IfaceInfo.md): The `IfaceInfo` schema of the catalog.
@@ -137,6 +141,7 @@ Parent skill: rtl8814au
 - [schema-Params.md](schema-Params.md): The `Params` schema of the catalog.
 - [schema-Passphrase.md](schema-Passphrase.md): text with no control characters (the SDK's guard: 1 to 8192 characters, one control command's worth, any script); the bounds that bite are the daemon's, measured in bytes, which the op checks against the security: a WPA2 passphrase is 8 to 63 bytes of it, an SAE password 1 to 8192 bytes
 - [schema-PowerSave.md](schema-PowerSave.md): The `PowerSave` schema of the catalog.
+- [schema-ReceiveFilter.md](schema-ReceiveFilter.md): whether the interface read takes frames with an FCS error (the gauges mon_fcsfail_if and mon_fcsfail_vif, read with each read of the counters), which changes what head and orphan count
 - [schema-RegAdapter.md](schema-RegAdapter.md): The `RegAdapter` schema of the catalog.
 - [schema-RegChannel.md](schema-RegChannel.md): The `RegChannel` schema of the catalog.
 - [schema-RegDomain.md](schema-RegDomain.md): The `RegDomain` schema of the catalog.

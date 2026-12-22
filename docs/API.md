@@ -71,6 +71,7 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `sta.connect` | `Interface.sta.connect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it). |
 | `sta.disconnect` | `Interface.sta.disconnect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it). |
 | `events.watch` | `Adapter.events.watch` | read | none | yes | 1.0 | Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it. |
+| `counters.watch` | `Interface.counters.watch` | read | none | yes | 1.3 | Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU. |
 
 ### driver.identity
 
@@ -206,6 +207,10 @@ Its `result`:
       "reason": null
     },
     "counters.telemetry": {
+      "may_run": true,
+      "reason": null
+    },
+    "counters.watch": {
       "may_run": true,
       "reason": null
     },
@@ -540,6 +545,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it."
+    },
+    {
+      "available": true,
+      "name": "counters.watch",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU."
     }
   ]
 }
@@ -4136,6 +4149,153 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### counters.watch
+
+Two reads of an interface's counters a window apart: their deltas, and the share of A-MPDUs that lost their first MPDU.
+
+The counters are read, the op waits duration_ms, and they are read again; each counter (kind counter in api/counters.json) comes with both values and the delta. A window is not valid when the two reads do not count in one record: the epoch changed, or a counter went backward; deltas and the estimate are then null, never negative. head_loss estimates, from the four monitor A-MPDU counters, the share of A-MPDUs the interface received whose first MPDU did not arrive or came without its PHY status: b = orphan_burst / (orphan_burst + head), with its Wilson 95 % interval, and m, the share of aggregated MPDUs that had neither a PHY status of their own nor a match. Both are lower bounds: two such A-MPDUs in a row with one transmitter, rate and scrambler seed count as one, and an MPDU behind a lost first MPDU can match the A-MPDU before it. The counters move only for frames monitor mode delivers to the adapter interface (read_from), also when the op is called on a vif. Their meaning depends on the receive filter: with fcsfail (mon_fcsfail_if 1) a first MPDU with a bad FCS counts as head; without it such an MPDU is not taken, and its A-MPDU counts as one whose first MPDU did not arrive. A counter this module does not have is named in head_loss.absent, never read as 0.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.3 |
+| Conformance case | `counters_watch` |
+| Python | `Interface(ifname).counters.watch(duration_ms, *, names=None, timeout_ms=None)` |
+| Python, client | `client().counters.watch(ifname, duration_ms, *, names=None, timeout_ms=None)` |
+| Tool | `rtl8814au_counters_watch`; options: timeout_ms |
+| Transport | ethtool `{"requests": ["ETHTOOL_GDRVINFO", "ETHTOOL_GSSET_INFO", "ETHTOOL_GSTRINGS", "ETHTOOL_GSTATS"]}` |
+| Transport | sysfs `{"paths": ["/sys/module/MODULE/srcversion", "/sys/class/ieee80211/*/device/driver/module", "/sys/class/ieee80211/*/device/../devnum"]}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | procfs `{"paths": ["/proc/sys/kernel/random/boot_id"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `duration_ms` | yes | `{"minimum": 1, "type": "integer", "x-policy": "an SDK bound on one watch"}` | set by the SDK (an SDK bound on one watch): >= 1 |
+| `names` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
+
+Result `watch`: [CountersWatch](#counterswatch)
+
+Example: two seconds of a monitor interface receiving A-MPDUs
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `counters.watch`, args `{"duration_ms": 2000, "ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au counters.watch --args '{"duration_ms": 2000, "ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "counters": [
+    {
+      "delta": 0,
+      "end": 1,
+      "name": "rx_drop_agg_chain",
+      "start": 1,
+      "unit": "transfers"
+    },
+    {
+      "delta": 0,
+      "end": 2,
+      "name": "rx_skip_crc_err",
+      "start": 2,
+      "unit": "frames"
+    },
+    {
+      "delta": 0,
+      "end": 3,
+      "name": "tx_acked",
+      "start": 3,
+      "unit": "frames"
+    },
+    {
+      "delta": 1000,
+      "end": 6000,
+      "name": "rx_mon_ampdu_head",
+      "start": 5000,
+      "unit": "PPDUs"
+    },
+    {
+      "delta": 3000,
+      "end": 18000,
+      "name": "rx_mon_ampdu_hit",
+      "start": 15000,
+      "unit": "MPDUs"
+    },
+    {
+      "delta": 30,
+      "end": 70,
+      "name": "rx_mon_ampdu_orphan",
+      "start": 40,
+      "unit": "MPDUs"
+    },
+    {
+      "delta": 12,
+      "end": 16,
+      "name": "rx_mon_ampdu_orphan_burst",
+      "start": 4,
+      "unit": "PPDUs"
+    }
+  ],
+  "elapsed_ms": 2000,
+  "epoch": {
+    "boot_id": "00000000-0000-4000-8000-000000000000",
+    "ifindex": 319,
+    "rtw_api": "1.3+fad1a26c800b",
+    "srcversion": "0123456789ABCDEF0123456",
+    "usb_devnum": 3
+  },
+  "head_loss": {
+    "absent": [],
+    "b": 0.011857707509881422,
+    "b_high": 0.020611547512268392,
+    "b_low": 0.006795875062274724,
+    "m": 0.007444168734491315,
+    "mpdus_per_burst": 3.9822134387351777,
+    "n": 1012,
+    "reason": null
+  },
+  "invalid_reason": null,
+  "read_from": "wlan0",
+  "receive_filter": {
+    "changed": false,
+    "mon_fcsfail_if": 0,
+    "mon_fcsfail_vif": 0,
+    "state": "default"
+  },
+  "valid": true
+}
+```
+
+Example: a gauge named as a counter
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: ethtool_values, fcsfail_gauges, files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `counters.watch`, args `{"duration_ms": 10, "ifname": "wlan0", "names": ["mon_fcsfail_if"]}`.
+
+CLI: `python -m rtl8814au counters.watch --args '{"duration_ms": 10, "ifname": "wlan0", "names": ["mon_fcsfail_if"]}'`
+
+Refused, nothing sent; the error envelope (abridged):
+
+```json
+{
+  "error": {
+    "code": "invalid_argument",
+    "hint": "counters.read reads gauges and thresholds as they are now"
+  },
+  "ok": false,
+  "op": "counters.watch"
+}
+```
+
 ## Schemas
 
 ### AdapterIdentity
@@ -5058,6 +5218,51 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### CounterDelta
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "delta": {
+      "description": "end - start; null when the window is not valid, never negative",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "end": {
+      "description": "null when the end read lacks the counter",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "name": {
+      "type": "string"
+    },
+    "start": {
+      "type": "integer"
+    },
+    "unit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "name",
+    "unit",
+    "start",
+    "end",
+    "delta"
+  ],
+  "type": "object"
+}
+```
+
 ### Counters
 
 ```json
@@ -5122,6 +5327,61 @@ Refused, nothing sent; the error envelope (abridged):
     "read_from",
     "labeled",
     "counters",
+    "epoch"
+  ],
+  "type": "object"
+}
+```
+
+### CountersWatch
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "counters": {
+      "items": {
+        "$ref": "#/components/schemas/CounterDelta"
+      },
+      "type": "array"
+    },
+    "elapsed_ms": {
+      "description": "the time between the two reads, on the monotonic clock",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "epoch": {
+      "$ref": "#/components/schemas/Epoch"
+    },
+    "head_loss": {
+      "$ref": "#/components/schemas/HeadLoss"
+    },
+    "invalid_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "read_from": {
+      "description": "the interface whose counters were read: the one named, or for a monitor vif (no ethtool statistics of its own) the adapter interface on its wiphy",
+      "type": "string"
+    },
+    "receive_filter": {
+      "$ref": "#/components/schemas/ReceiveFilter"
+    },
+    "valid": {
+      "description": "false when the two reads do not count in one record: the epoch changed (the module reloaded, the interface was recreated, the machine rebooted) or a counter went backward; every delta and estimate is then null",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "read_from",
+    "elapsed_ms",
+    "valid",
+    "invalid_reason",
+    "counters",
+    "head_loss",
+    "receive_filter",
     "epoch"
   ],
   "type": "object"
@@ -6134,6 +6394,85 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### HeadLoss
+
+```json
+{
+  "additionalProperties": false,
+  "description": "the share of A-MPDUs the interface received whose first MPDU did not arrive or came without its PHY status, from the deltas of rx_mon_ampdu_head, _hit, _orphan and _orphan_burst",
+  "properties": {
+    "absent": {
+      "description": "the four counters this module does not have (its live string set); the estimate is null while any is absent",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "b": {
+      "description": "orphan_burst / n, a lower bound on the share",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "b_high": {
+      "description": "its high end; with no burst seen (b = 0) the most the share can be, z^2 / (n + z^2)",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "b_low": {
+      "description": "the Wilson 95 % interval of b (z = 1.96), low end",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "m": {
+      "description": "orphan / (head + hit + orphan): the MPDUs without a PHY status of their own and without a match, among the aggregated MPDUs counted; a point estimate",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "mpdus_per_burst": {
+      "description": "(head + hit + orphan) / n",
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "n": {
+      "description": "the A-MPDUs counted: head + orphan_burst",
+      "minimum": 0,
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "reason": {
+      "description": "why b is null; null when it is not",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "absent",
+    "n",
+    "b",
+    "b_low",
+    "b_high",
+    "m",
+    "mpdus_per_burst",
+    "reason"
+  ],
+  "type": "object"
+}
+```
+
 ### Identity
 
 ```json
@@ -7025,6 +7364,51 @@ Refused, nothing sent; the error envelope (abridged):
   "required": [
     "ifname",
     "enabled"
+  ],
+  "type": "object"
+}
+```
+
+### ReceiveFilter
+
+```json
+{
+  "additionalProperties": false,
+  "description": "whether the interface read takes frames with an FCS error (the gauges mon_fcsfail_if and mon_fcsfail_vif, read with each read of the counters), which changes what head and orphan count",
+  "properties": {
+    "changed": {
+      "description": "a gauge differed between the two reads: the estimate is then null",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "mon_fcsfail_if": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "mon_fcsfail_vif": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "state": {
+      "description": "fcsfail when mon_fcsfail_if is 1 at the end read, default when it is 0, null when the module reports no such gauge",
+      "enum": [
+        "default",
+        "fcsfail",
+        null
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "changed",
+    "mon_fcsfail_if",
+    "mon_fcsfail_vif"
   ],
   "type": "object"
 }

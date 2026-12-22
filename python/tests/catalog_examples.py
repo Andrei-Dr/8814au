@@ -164,6 +164,16 @@ def this_module(w):
     return fake.with_live_gauges(w) if set(M.catalog['x-gauges'].values()) <= have else w
 
 
+def ampdu(w):
+    """W whose monitor interface counts A-MPDUs between two reads (the rx_mon_ampdu rows and the fcsfail
+    gauges): 1,000 first MPDUs with 3,000 matches behind them, and 30 MPDUs in 12 runs that matched none."""
+    zero = {'rx_mon_ampdu_head': 5000, 'rx_mon_ampdu_hit': 15000, 'rx_mon_ampdu_orphan': 40,
+            'rx_mon_ampdu_orphan_burst': 4, 'mon_fcsfail_if': 0, 'mon_fcsfail_vif': 0}
+    later = dict(zero, rx_mon_ampdu_head=6000, rx_mon_ampdu_hit=18000, rx_mon_ampdu_orphan=70,
+                 rx_mon_ampdu_orphan_burst=16)
+    return fake.with_counter_reads(w, zero, later)
+
+
 def tele(w):
     """W as the module of this tree answers while its phydm tick runs: the ethtool telemetry rows, with one
     tick's computed values (a busy channel: some false alarms, a few bad CRCs, an offset the driver averaged
@@ -310,6 +320,11 @@ def recipes():
         ('iface.info', 'a monitor interface', lone(), {'ifname': IF}, (), OK),
         ('counters.read', 'the counters of an interface', lone(), {'ifname': IF}, (), OK),
         ('counters.telemetry', "one tick's telemetry of an interface", tele(lone()), {'ifname': IF}, (), OK),
+        ('counters.watch', 'two seconds of a monitor interface receiving A-MPDUs', ampdu(lone()),
+         {'ifname': IF, 'duration_ms': 2000}, (), OK),
+        ('counters.watch', 'a gauge named as a counter', this_module(lone()), {'ifname': IF, 'duration_ms': 10,
+                                                               'names': ['mon_fcsfail_if']},
+         (), 'invalid_argument'),
         ('station.list', 'a station joined to an AP', joined(lone()), {'ifname': IF}, (), OK),
         ('scan.results', 'one AP a scan found', scanned(lone()), {'ifname': IF}, (), OK),
         # the time a scan takes is the machine's, so an answer would differ on each run: the example is a refusal

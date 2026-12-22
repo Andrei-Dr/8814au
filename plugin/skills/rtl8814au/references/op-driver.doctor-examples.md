@@ -49,6 +49,10 @@ Its `result`:
       "may_run": true,
       "reason": null
     },
+    "counters.watch": {
+      "may_run": true,
+      "reason": null
+    },
     "driver.doctor": {
       "may_run": true,
       "reason": null

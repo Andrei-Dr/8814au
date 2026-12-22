@@ -907,6 +907,16 @@ class FakeTransport(Transport):
             names += ['mon_fcsfail_if', 'mon_fcsfail_vif']
             values += [int(any(i['fcsfail'] for i in on if not i.get('vif'))),
                        int(any(i['fcsfail'] for i in on if i.get('vif')))]
+        reads = self.w.get('ethtool_reads')
+        if reads:
+            # read k of the module's counters answers reads[k] over the base rows (the last one from then on)
+            k = self.w['ethtool_read_count'] = self.w.get('ethtool_read_count', -1) + 1
+            for n, v in reads[min(k, len(reads) - 1)].items():
+                if n in names:
+                    values[names.index(n)] = v
+                else:
+                    names.append(n)
+                    values.append(v)
         return names, values
 
     def ethtool_drvinfo(self, ifname):
@@ -1237,6 +1247,13 @@ def with_bsses(w, ifname, bsses):
     """W whose IFNAME has BSSES (a list of NL80211_BSS_* attributes, as the codec decodes them) in its scan dump
     (owed: scan_dump): no scan dump was recorded yet."""
     w.setdefault('bsses', {})[ifname] = list(bsses)
+    return w
+
+
+def with_counter_reads(w, *reads):
+    """W whose ethtool -S answers READS in turn ({name: value} over the base rows; the last one from then on):
+    counters that move between two reads."""
+    w['ethtool_reads'] = list(reads)
     return w
 
 
