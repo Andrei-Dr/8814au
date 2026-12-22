@@ -9,6 +9,7 @@
 # about a data frame and the gate its MSDU passes (rtw_rx_frame_trust(),
 # rtw_rx_gate()), the expiry of the
 # authentication list, the first step of an AP's stop (rtw_ap_close_all_ports()),
+# the port an association stores for its entry (rtw_ap_assoc_port_set()),
 # the hold of an SAE frame (rtw_sae_preprocess()) and
 # the station table functions they call (allocation, lookup, free), cut out
 # of the source whole and run against frames, with the rest of the driver
@@ -91,7 +92,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)
 	awk '/^#define (RTW_STA_AUTH_ALGO|GET_ENCRY_ALGO|rtw_ap_bss_keyed|rtw_ap_stopping)\(/ { p = 1 } p { print } p && !/\\$$/ { p = 0; print "" }' $(SECH) > $@
 	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAction_sa_query\(/ || /^unsigned int OnAssocReq\(/ || \
 	     /^int rtw_sae_preprocess\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
-	awk '/^static void expire_auth_list\(/ || /^static void rtw_ap_close_all_ports\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
+	awk '/^static void expire_auth_list\(/ || /^static void rtw_ap_assoc_port_set\(/ || /^static void rtw_ap_close_all_ports\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
 	grep -E '^#define rtw_ap_sta_associated\(psta\) ' $(STAH) >> $@
 	awk '/^sint sta2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
 	@# what the link's key says about a data frame, and the delivery gate (without block ack sessions: the frames of the test have none)
@@ -109,7 +110,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)
 	     /^struct sta_info \*rtw_get_stainfo\(/ || /^struct sta_info \*rtw_get_stainfo_session\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
 	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' \
-		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' \
+		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_assoc_port_set\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' \
 		'static enum rtw_rx_trust rtw_rx_frame_trust\(' 'static int rtw_rx_gate\(' '#define RTW_STA_AUTH_ALGO\(' '#define GET_ENCRY_ALGO\(' '#define rtw_ap_bss_keyed\(adapter\) ' '#define rtw_ap_stopping\(adapter\) ' \
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\('; do \

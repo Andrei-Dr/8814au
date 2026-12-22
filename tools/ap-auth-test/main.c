@@ -2241,8 +2241,77 @@ static void test_ap_stop_takes_nothing(void)
 	CHECK(g == _SUCCESS && dropped.n == 0, "station after an AP stop: a data frame of its open link held back (gate %d, reason %d)", g, dropped.reason);
 }
 
+/*
+ * A request that was in the receive path when the stop began. It passed its
+ * handler's test before the stop set the mark, so the rest of it runs beside
+ * the stop's first step or behind it, on another CPU: the association's
+ * update, which stores the entry's port by the settings
+ * (rtw_ap_assoc_port_set(), the module's own). The stop waits for that
+ * request before it clears anything, so the settings are still whole when
+ * the port is stored, and on a BSS that is keyed without 802.1X (WEP) they
+ * say "open": the port the stop has just closed would stand open when the
+ * settings go, and the AP would send that station's frames without a cipher
+ * until the flush. A caller outside the receive path (the station-add
+ * command of the legacy hostapd interface) is not waited for at all and can
+ * store behind the clear. An AP that stops opens no port, whoever asks.
+ */
+static void test_ap_stop_request_in_flight(void)
+{
+	struct sta_info *c;
+
+	/* a running AP: the association opens the port where there is no 802.1X, and closes it where there is */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Auto;
+	ad.securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+	rx_auth(STA_C, 0, 1);
+	rx_assoc(STA_C, 0);
+	c = rtw_get_stainfo(sp, STA_C);
+	CHECK(c && rtw_ap_sta_associated(c), "request in flight: no associated station to begin with");
+	if (!c)
+		return;
+	c->ieee8021x_blocked = 1;
+	rtw_ap_assoc_port_set(&ad, c);
+	CHECK(!c->ieee8021x_blocked, "running WEP AP: an association left the station's port closed");
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+	rtw_ap_assoc_port_set(&ad, c);
+	CHECK(c->ieee8021x_blocked, "running AP with 802.1X: an association opened the station's port");
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Auto;
+	rtw_ap_assoc_port_set(&ad, c);
+	CHECK(!c->ieee8021x_blocked && shim_lock_errors == 0, "running WEP AP: the port not open again, or a lock left taken (%d)", shim_lock_errors);
+
+	/* the stop's first step, then the rest of the request, the settings whole */
+	rtw_ap_close_all_ports(&ad);
+	CHECK(c->ieee8021x_blocked, "AP stop: the station's port not closed");
+	rtw_ap_assoc_port_set(&ad, c);
+	CHECK(c->ieee8021x_blocked, "AP stop, settings whole: a request in flight opened the station's port again");
+
+	/* the clear; a store behind it */
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	c->ieee8021x_blocked = 1;
+	rtw_ap_assoc_port_set(&ad, c);
+	CHECK(c->ieee8021x_blocked, "AP stop, settings cleared: an association's update opened the station's port");
+	CHECK(shim_lock_errors == 0, "AP stop: a lock taken twice or let go untaken (%d)", shim_lock_errors);
+
+	/* what says so is the AP's: behind the stop, in another state, the mark left set holds no store back */
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
+	rtw_ap_assoc_port_set(&ad, c);
+	CHECK(!c->ieee8021x_blocked, "after an AP stop, not an AP: the mark left set closed a port");
+
+	/* an AP again: the start takes the mark back (start_ap_mode()), and the port follows the settings */
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_AP_STATE;
+	ad.mlmeextpriv.ap_stopping = 0;
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Auto;
+	ad.securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+	c->ieee8021x_blocked = 1;
+	rtw_ap_assoc_port_set(&ad, c);
+	CHECK(!c->ieee8021x_blocked, "AP started again: an association left the station's port closed");
+	table_ok("request in flight");
+}
+
 int main(void)
 {
+	test_ap_stop_request_in_flight();
 	test_ap_stop_takes_nothing();
 	test_no_ds_bits_to_an_ap();
 	test_action_needs_an_association();
