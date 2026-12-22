@@ -1440,6 +1440,19 @@ static void test_free_and_the_power_save_maps(void)
 	CHECK(sp->bcmc_entry == NULL, "free of the group's entry: the table still names it");
 	table_ok("free of the group's entry");
 
+	/* two sleeping stations: each free takes that station's bits and no other's, and the group's stay to the end */
+	world();
+	b = asleep(STA_B, 1);
+	c = asleep(STA_C, 2);
+	rtw_free_stainfo(&ad, b);
+	CHECK(IN_NONE(1) && IN_BOTH(2) && IN_BOTH(0), "two sleeping stations, the first freed: maps %02x %02x",
+	      sp->sta_dz_bitmap[0], sp->tim_bitmap[0]);
+	rtw_free_stainfo(&ad, c);
+	CHECK(IN_NONE(2) && IN_BOTH(0), "two sleeping stations, both freed: maps %02x %02x", sp->sta_dz_bitmap[0], sp->tim_bitmap[0]);
+	CHECK(tim.clears == 4 && tim.unlocked == 0, "two sleeping stations: %d writes to the maps, %d outside the transmit lock",
+	      tim.clears, tim.unlocked);
+	table_ok("free of two sleeping stations");
+
 	/* not an AP: the free leaves the maps and the id table alone, as it did */
 	world();
 	b = asleep(STA_B, 1);
