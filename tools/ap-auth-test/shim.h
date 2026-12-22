@@ -224,7 +224,9 @@ struct sta_info {
 	struct sta_xmit_priv {
 		struct sta_xmit_q vo_q, vi_q, be_q, bk_q;
 		_lock tx_key_lock;
+		u8 tx_key_gen;
 	} sta_xmitpriv;
+	u8 pairwise_key_in_hw;
 	_queue tx_queue;
 	_queue sleep_q;
 	int sleepq_len;
@@ -341,6 +343,8 @@ union recv_frame {
 
 static inline u32 wifi_mac_hash(const u8 *mac) { return mac[5] & (NUM_STA - 1); }
 static inline u64 rtw_tx_key_pn_floor(u64 a, u64 b) { return a > b ? a : b; }
+/* the end of a key hand-over counts the key's generation on: the frames of the test carry none */
+static inline u8 rtw_tx_key_switch(u8 gen) { return gen + 1; }
 static inline u64 rtw_tx_key_sta_end(struct sta_info *p) { return p->dot11txpn.val; }
 static inline int rtw_sta_timer_due(struct sta_info *p, u32 s) { (void)p; (void)s; return 1; }
 

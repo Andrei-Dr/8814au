@@ -2309,9 +2309,99 @@ static void test_ap_stop_request_in_flight(void)
 	table_ok("request in flight");
 }
 
+/*
+ * A key install that was under way when the stop began. A set-key call
+ * comes from outside the receive path, so the stop does not wait for it,
+ * and where the stop was asked for under another lock than the one the
+ * call holds (the wireless-extensions set-mode beside an nl80211 key
+ * install; an nl80211 stop beside the legacy hostapd interface's), the
+ * install runs beside the stop's first step or behind it. A pairwise key
+ * opens its station's port inside the hand-over, a group key the group
+ * entry's, and either would stand open behind the stop's close: once the
+ * settings are cleared, that station's frames, or the group-addressed ones,
+ * leave without a cipher until the stop is through. The module's own two
+ * functions: what a key install ends its hand-over with
+ * (rtw_tx_key_handover_end()), and the open of the group entry's port
+ * (rtw_ap_group_port_open()).
+ */
+
+/* a key install's hand-over as its caller runs it: both locks (rtw_tx_key_handover_begin()), the caller's store of the port, the end */
+static void key_handover(struct sta_info *sta, int blocked)
+{
+	spin_lock_bh(&sp->sta_hash_lock);
+	spin_lock(&sta->sta_xmitpriv.tx_key_lock);
+	sta->ieee8021x_blocked = blocked;
+	rtw_tx_key_handover_end(&ad, sta);
+}
+
+static void test_ap_stop_key_install_in_flight(void)
+{
+	struct sta_info *c, *g;
+
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Auto;
+	ad.securitypriv.dot11PrivacyAlgrthm = _WEP40_;
+	rx_auth(STA_C, 0, 1);
+	rx_assoc(STA_C, 0);
+	c = rtw_get_stainfo(sp, STA_C);
+	g = rtw_get_stainfo(sp, BCAST);
+	CHECK(c && g && rtw_ap_sta_associated(c), "key install in flight: no associated station or no group entry to begin with");
+	if (!c || !g)
+		return;
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+	ad.securitypriv.dot11PrivacyAlgrthm = _AES_;
+
+	/* a running AP: the port is as the key install stored it, and a group key opens the group entry's */
+	key_handover(c, 1);
+	CHECK(c->ieee8021x_blocked, "running AP: the end of a hand-over opened a port its caller stored closed");
+	key_handover(c, 0);
+	CHECK(!c->ieee8021x_blocked, "running AP: a pairwise key install left the station's port closed");
+	g->ieee8021x_blocked = 1;
+	rtw_ap_group_port_open(&ad, g);
+	CHECK(!g->ieee8021x_blocked, "running AP: a group key install left the group entry's port closed");
+	CHECK(shim_lock_errors == 0, "running AP: a lock taken twice or let go untaken (%d)", shim_lock_errors);
+
+	/* the stop's first step, then the rest of each install, the settings whole */
+	rtw_ap_close_all_ports(&ad);
+	CHECK(c->ieee8021x_blocked && g->ieee8021x_blocked, "AP stop: the station's port or the group entry's not closed");
+	key_handover(c, 0);
+	CHECK(c->ieee8021x_blocked, "AP stop, settings whole: a pairwise key install in flight opened the station's port again");
+	rtw_ap_group_port_open(&ad, g);
+	CHECK(g->ieee8021x_blocked, "AP stop, settings whole: a group key install in flight opened the group entry's port again");
+
+	/* the clear; an install behind it */
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	c->ieee8021x_blocked = 1;
+	g->ieee8021x_blocked = 1;
+	key_handover(c, 0);
+	CHECK(c->ieee8021x_blocked, "AP stop, settings cleared: a pairwise key install opened the station's port");
+	rtw_ap_group_port_open(&ad, g);
+	CHECK(g->ieee8021x_blocked, "AP stop, settings cleared: a group key install opened the group entry's port");
+	CHECK(shim_lock_errors == 0, "AP stop: a lock taken twice or let go untaken (%d)", shim_lock_errors);
+
+	/* what says so is the AP's: behind the stop, in another state, the mark left set holds no store back */
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
+	key_handover(c, 0);
+	rtw_ap_group_port_open(&ad, g);
+	CHECK(!c->ieee8021x_blocked && !g->ieee8021x_blocked, "after an AP stop, not an AP: the mark left set closed a port");
+
+	/* an AP again: the start takes the mark back (start_ap_mode()) and opens the group entry's port (update_bmc_sta()) */
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_AP_STATE;
+	ad.mlmeextpriv.ap_stopping = 0;
+	c->ieee8021x_blocked = 1;
+	g->ieee8021x_blocked = 1;
+	key_handover(c, 0);
+	rtw_ap_group_port_open(&ad, g);
+	CHECK(!c->ieee8021x_blocked && !g->ieee8021x_blocked, "AP started again: a key install or the start left a port closed");
+	CHECK(shim_lock_errors == 0, "AP started again: a lock taken twice or let go untaken (%d)", shim_lock_errors);
+	table_ok("key install in flight");
+}
+
 int main(void)
 {
 	test_ap_stop_request_in_flight();
+	test_ap_stop_key_install_in_flight();
 	test_ap_stop_takes_nothing();
 	test_no_ds_bits_to_an_ap();
 	test_action_needs_an_association();
