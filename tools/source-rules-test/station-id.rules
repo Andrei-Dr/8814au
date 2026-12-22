@@ -16,7 +16,10 @@
 #   came from no station: it is refused ahead of every lookup of its sender,
 #   so the entry at that address is never found as a peer.
 # - The join. A network at the adapter's own address is no candidate of a
-#   join or of a roam, so station mode makes no entry at that address.
+#   join or of a roam, so station mode makes no entry at that address. Nor
+#   is a network of a type the interface's mode does not join: a join goes
+#   by the type of its network, and that of an IBSS network is done with no
+#   frame from a peer and leaves the interface in ad hoc state.
 
 rule the chip's sequence numbers are kept and put back only in the row of a station id inside the table, and the table is cleared whole first
 in hal/rtl8814a/rtl8814a_hal_init.c rtw_store_all_sta_hwseq
@@ -106,3 +109,13 @@ in core/rtw_ioctl_set.c rtw_set_802_11_connect
 guard if \(!bssid \|\| rtw_validate_bssid\(bssid\) == _FALSE \|\| rtw_bssid_is_own_addr\(padapter, bssid\)\) => bssid_valid = _FALSE; before pmlmepriv->assoc_by_bssid = _TRUE
 in core/rtw_ioctl_set.c rtw_set_802_11_bssid
 guard if \(rtw_bssid_is_own_addr\(padapter, bssid\)\) \{ => status = _FAIL; => goto exit; before (pmlmepriv->assoc_by_bssid = _TRUE|_enter_critical_bh\()
+
+rule a scan entry of a type of network the interface's mode does not join is no candidate of a join or of a roam: an ad hoc interface takes IBSS networks only, an interface in any other mode infrastructure networks only
+in core/rtw_mlme.c rtw_bss_type_fits_mode
+guard if \(check_fwstate\(&adapter->mlmepriv, WIFI_ADHOC_STATE \| WIFI_ADHOC_MASTER_STATE\)\) => return bss->InfrastructureMode == Ndis802_11IBSS;
+need ^return bss->InfrastructureMode == Ndis802_11Infrastructure;$
+count 2 ^return
+in core/rtw_mlme.c rtw_check_join_candidate
+guard if \(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\) => goto exit; ahead (\*candidate = competitor|rtw_rson_choose\()
+in core/rtw_mlme.c rtw_check_roaming_candidate
+guard if \(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\) => goto exit; ahead (\*candidate = competitor|goto update|rtw_rson_isupdate_roamcan\()

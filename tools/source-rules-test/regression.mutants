@@ -1171,3 +1171,19 @@ perl s/(\t\/\*\n\t \* No station is looked up for a data frame sent with the ada
 mutant regression 656 (station-id.rules): the management path looks the sender of a frame from the adapter's own address up ahead of its refusal
 file core/rtw_recv.c
 perl s/(\tif \(rtw_rx_from_own_addr\(padapter, get_addr2_ptr\(precv_frame->u\.hdr\.rx_data\)\)\)\n\t\treturn _FAIL;\n\n)(.*?&precv_frame->u\.hdr\.sta_session\);\n)/$2$1/s
+
+mutant regression 657 (station-id.rules): only a station interface is held to infrastructure networks, and an interface in no mode still takes a scan entry of any type, whose join then sets the mode from the entry
+file core/rtw_mlme.c
+perl s/\treturn bss->InfrastructureMode == Ndis802_11Infrastructure;/\treturn !check_fwstate(&adapter->mlmepriv, WIFI_STATION_STATE) || bss->InfrastructureMode == Ndis802_11Infrastructure;/
+
+mutant regression 658 (station-id.rules): a station passes over scan entries of the IBSS type only, and still takes one of the mesh type as a join candidate
+file core/rtw_mlme.c
+perl s/\treturn bss->InfrastructureMode == Ndis802_11Infrastructure;/\treturn bss->InfrastructureMode != Ndis802_11IBSS;/
+
+mutant regression 659 (station-id.rules): only the join candidate check passes over a scan entry of a type the interface's mode does not join, and a roam still takes one as its target
+file core/rtw_mlme.c
+perl s/(none to roam to \*\/\n\tif \(rtw_bssid_is_own_addr\(adapter, competitor->network\.MacAddress\)\)\n\t\tgoto exit;\n\n)\t\/\* nor is one of a type this interface's mode does not join \*\/\n\tif \(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\)\n\t\tgoto exit;\n\n/$1/
+
+mutant regression 660 (station-id.rules): the join candidate check tests the type of a scan entry only for an interface in station state, so one in no mode still takes an entry of any type
+file core/rtw_mlme.c
+perl s/(none to join \*\/\n\tif \(rtw_bssid_is_own_addr\(adapter, competitor->network\.MacAddress\)\)\n\t\tgoto exit;\n\n\t\/\* nor is one of a type this interface's mode does not join \*\/\n\tif \()(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\))/$1MLME_IS_STA(adapter) && $2/
