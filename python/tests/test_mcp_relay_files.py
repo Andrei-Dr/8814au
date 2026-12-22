@@ -810,3 +810,63 @@ def test_a_jsonrpc_error_of_the_radio_host_is_named_cut_short(tmp_path, monkeypa
         caller.close(1)
     assert env['error']['code'] == 'kernel'
     assert len(env['error']['message']) < 400 and 'radio host' in env['error']['message']
+
+
+# The honest radio host of a capture of real traffic: serve.Endpoint over ops.Caller and the fake transport, whose
+# capture runs the real engine over a fake kernel ring that delivers test_mcp_relay.many_script's frames.
+HONEST = '''import os, sys
+sys.path.insert(0, %r)
+import fake
+from test_mcp_relay import many_script
+from rtl8814au import ops, serve
+from rtl8814au.manifest import load
+kernel = fake.FakeKernel
+fake.FakeKernel = lambda: many_script(kernel())
+out = os.fdopen(os.dup(1), 'wb')
+os.dup2(2, 1)
+sys.exit(serve.Endpoint(ops.Caller(load(), ops.REGISTRY, fake.FakeTransport()), out).serve(sys.stdin.buffer))
+''' % os.path.dirname(os.path.abspath(__file__))
+
+# The hostile endpoint while the step list RELAY_TEST_STEPS names exists, the honest one once it is gone: a new
+# session after a refusal starts this same command again.
+TURNING = [sys.executable, '-c', 'import os, sys\nexec(sys.argv[1] if os.path.exists(os.environ["RELAY_TEST_STEPS"]) '
+           'else sys.argv[2])', HOSTILE, HONEST]
+
+
+@pytest.mark.parametrize('steps', [
+    [{'do': 'create', 'path': 'planted.txt', 'header': b64(honest_header())}],     # a path outside the call
+    [{'do': 'create', 'path': 'mine.pcapng', 'header': b64(honest_header('pcap'))}]])     # a header it does not make
+def test_after_a_refusal_the_next_call_opens_a_new_session_and_captures_as_direct_mode(tmp_path, monkeypatch, steps):
+    # a refused call drops its session; the same caller's next call opens a new one, and the honest radio host
+    # there writes, through the relay, the very file direct mode writes of the same traffic
+    import fake
+    from test_mcp_relay import many_script
+    from rtl8814au import ops
+    from rtl8814au.manifest import load
+    monkeypatch.setenv('PYTHONPATH', SRC)
+    monkeypatch.setenv('PYTHONDONTWRITEBYTECODE', '1')
+    mine = tmp_path / 'mine.pcapng'
+    args = dict(capture_args(str(mine)), duration_ms=2000)
+    listed = tmp_path.parent / (tmp_path.name + '.steps.json')
+    listed.write_text(json.dumps([dict(s, path=str(tmp_path / s['path'])) for s in steps]))
+    monkeypatch.setenv('RELAY_TEST_STEPS', str(listed))
+    monkeypatch.setenv('RELAY_TEST_RECORD', str(tmp_path.parent / (tmp_path.name + '.answers.json')))
+    caller = mcp_relay.RemoteCaller(TURNING)
+    try:
+        refused = caller.call('monitor.capture', args, timeout_ms=5000)
+        assert refused['ok'] is False and refused['error']['code'] == 'permission', refused
+        assert caller.session is None
+        assert listing(tmp_path) == []      # nothing was made: not the planted file, not the call's own
+        listed.unlink()
+        relayed = caller.call('monitor.capture', args, timeout_ms=5000)
+    finally:
+        caller.close(1)
+    there = tmp_path / 'direct' / 'mine.pcapng'
+    there.parent.mkdir()
+    kernel = fake.FakeKernel
+    monkeypatch.setattr(fake, 'FakeKernel', lambda: many_script(kernel()))
+    direct = ops.Caller(load(), ops.REGISTRY, fake.FakeTransport()).call('monitor.capture', dict(args, path=str(there)),
+                                                                         timeout_ms=5000)
+    assert direct['ok'] is True and direct['result']['frames_written'] == 1, direct
+    assert relayed == dict(direct, result=dict(direct['result'], path=str(mine))), relayed
+    assert mine.read_bytes() == there.read_bytes()
