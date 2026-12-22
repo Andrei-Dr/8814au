@@ -301,7 +301,9 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None, channel_
                                  % ', '.join(twice), hint='events.watch takes a set of kind names')
         want = set(kinds)
     else:
-        want = set(GROUP_OF_KIND) | {LINK, CHANNEL}
+        # the default watch is the watch of catalog 2.0: every message kind, and no channel poll (a cost on the
+        # radio host and a kind a 2.0 client does not know) unless the caller names channel
+        want = set(GROUP_OF_KIND) | {LINK}
     groups = set(GROUP_OF_KIND[k] for k in want if k in GROUP_OF_KIND)
     if want & TRACKED_KINDS:
         groups.add('config')  # the per-adapter filter needs the interface set kept current by this group

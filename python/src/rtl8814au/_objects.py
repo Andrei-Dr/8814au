@@ -1357,8 +1357,8 @@ class ClientEvents(Namespace):
             adapter: The adapter to watch: its wiphy, and the interfaces it has when the watch opens and gains or loses while it runs. AdapterRef: A wiphy name (phy0) or the name of any interface on the adapter, string.
             duration_ms: How long to watch, in milliseconds; more than the call has left is cut to it with a warning. integer; set by the SDK (an SDK bound on one watch): >= 1.
             max_events: Stop once this many events have been delivered (ended max_events). integer; set by the SDK (an SDK bound on one watch): 1..4096; default 256.
-            kinds: Deliver only these kinds (default: all of them). Name each kind once. default null.
-            channel_poll_ms: How often a watch of channel reads the interfaces' channels, in milliseconds (one interface dump each time, and one more when the window ends); not read by a watch of other kinds. integer; set by the SDK (an SDK bound on one watch): >= 100; default 1000.
+            kinds: Deliver only these kinds (default: every kind but channel, which only a watch that names it polls for). Name each kind once. default null.
+            channel_poll_ms: How often a watch of channel reads the interfaces' channels, in milliseconds (one interface dump each time, and one more when the window ends); not read by a watch whose kinds do not name channel, the default watch included. integer; set by the SDK (an SDK bound on one watch): >= 100; default 1000.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
         Returns:
@@ -2370,8 +2370,8 @@ class AdapterEvents(Namespace):
         Args:
             duration_ms: How long to watch, in milliseconds; more than the call has left is cut to it with a warning. integer; set by the SDK (an SDK bound on one watch): >= 1.
             max_events: Stop once this many events have been delivered (ended max_events). integer; set by the SDK (an SDK bound on one watch): 1..4096; default 256.
-            kinds: Deliver only these kinds (default: all of them). Name each kind once. default null.
-            channel_poll_ms: How often a watch of channel reads the interfaces' channels, in milliseconds (one interface dump each time, and one more when the window ends); not read by a watch of other kinds. integer; set by the SDK (an SDK bound on one watch): >= 100; default 1000.
+            kinds: Deliver only these kinds (default: every kind but channel, which only a watch that names it polls for). Name each kind once. default null.
+            channel_poll_ms: How often a watch of channel reads the interfaces' channels, in milliseconds (one interface dump each time, and one more when the window ends); not read by a watch whose kinds do not name channel, the default watch included. integer; set by the SDK (an SDK bound on one watch): >= 100; default 1000.
             timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
 
         Returns:

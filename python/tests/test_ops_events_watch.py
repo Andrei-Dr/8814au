@@ -234,7 +234,7 @@ def test_row18_a_window_that_heard_nothing_is_a_clean_answer():
     r = env['result']
     assert r == {'wiphy': fake.WIPHY, 'events': [], 'ended': 'duration', 'elapsed_ms': 10000,
                  'lost': False, 'overruns': 0, 'groups': ['config', 'mlme', 'regulatory'],
-                 'rtnetlink': ['RTMGRP_LINK'], 'channel_polls': 10}
+                 'rtnetlink': ['RTMGRP_LINK'], 'channel_polls': 0}
     assert env['warnings'] == []
 
 
@@ -944,8 +944,15 @@ def test_a_watch_cut_to_the_calls_time_keeps_time_for_its_last_poll(monkeypatch)
     assert [x for x in env['warnings'] if x.startswith('duration_ms 10000 is cut to ')], env['warnings']
 
 
-def test_a_watch_of_other_kinds_does_not_poll_and_the_default_watch_does():
+def test_only_a_watch_that_names_channel_polls_and_the_default_watch_neither_polls_nor_delivers_it():
+    """The default watch (kinds null) is the watch of catalog 2.0: no channel poll the caller did not ask for, and
+    no event of a kind a 2.0 client does not know."""
     env, _ = polled(params={'kinds': ['iface_type']})
     assert env['result']['channel_polls'] == 0
-    env, _ = polled(params={'kinds': None})
-    assert env['result']['channel_polls'] == 5
+    _, t0 = polled(params={'kinds': ['iface_type']})
+    env, t = polled([(1500, 'wlan1', CH36_80)], params={'kinds': None})
+    assert env['ok'] is True, env
+    assert env['result']['channel_polls'] == 0 and env['result']['events'] == []
+    assert t.calls.count(GET_IFACE) == t0.calls.count(GET_IFACE)
+    env, _ = polled([(1500, 'wlan1', CH36_80)])
+    assert env['result']['channel_polls'] == 5 and kinds(env) == ['channel']
