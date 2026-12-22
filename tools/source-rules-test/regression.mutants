@@ -1559,3 +1559,31 @@ perl s/(current_joined_bss->IEs \+ _FIXED_IE_LENGTH_,\n\t+)ies_len - _FIXED_IE_L
 mutant regression 750 (station.rules): the disconnect report takes the entry's element length by a plain read, which the compiler may make again behind the test
 file core/rtw_mlme.c
 perl s/u32 ies_len = READ_ONCE\(current_joined_bss->IELength\);/u32 ies_len = current_joined_bss->IELength;/
+
+mutant regression 751 (station.rules): a scan result written over the oldest entry lets go of the queue's lock around the call that takes the joined network's name off it
+file core/rtw_mlme.c
+perl s/(\t\t\t\/\* the entry becomes another BSS's where it lies \*\/\n)(\t\t\trtw_scan_entry_gone\(pmlmepriv, pnetwork\);\n)/$1\t\t\t_exit_critical_bh(&queue->lock, &irqL);\n$2\t\t\t_enter_critical_bh(&queue->lock, &irqL);\n/
+
+mutant regression 752 (station.rules): an IBSS created over the oldest entry lets go of the queue's lock around the call that takes the joined network's name off it
+file core/rtw_cmd.c
+perl s/(\t\t\t\/\* the entry becomes the new IBSS's where it lies \*\/\n)(\t\t\trtw_scan_entry_gone\(pmlmepriv, pwlan\);\n)/$1\t\t\t_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);\n$2\t\t\t_enter_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);\n/
+
+mutant regression 753 (station.rules): the call that takes the name off the oldest entry moved into the failure block right behind the take, where no entry was found and it does nothing
+file core/rtw_cmd.c
+perl s/(\t\t\tif \(pwlan == NULL\) \{\n)(\t\t\t\t_exit_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);\n\t\t\t\tgoto createbss_cmd_fail;\n\t\t\t\}\n)\t\t\t\/\* the entry becomes the new IBSS's where it lies \*\/\n\t\t\trtw_scan_entry_gone\(pmlmepriv, pwlan\);\n/$1\t\t\t\trtw_scan_entry_gone(pmlmepriv, pwlan);\n$2/
+
+mutant regression 754 (station.rules): a file none of the rules counts reads the joined network's scan entry through the name, untested and outside the lock
+file core/rtw_wlan_util.c
+perl s/(\n\t\/\* where the stored entry's elements start: its own frame type decides[^\n]*\n)/\n\tpadapter->mlmepriv.cur_network_scanned->last_scanned = rtw_get_current_time();$1/
+
+mutant regression 755 (station.rules): the choice of the entry a scan result is written over no longer passes over a fixed entry -- the entry of a linked station's network is taken in place and its name goes away under the link
+file core/rtw_mlme.c
+perl s/\t\tif \(pnetwork->fixed\) \{\n\t\t\tplist = get_next\(plist\);\n\t\t\tcontinue;\n\t\t\}\n//
+
+mutant regression 756 (station.rules): the oldest entry an IBSS is created over may be a fixed one
+file core/rtw_mlme.c
+perl s/\t\tif \(pwlan->fixed != _TRUE\) \{\n(\t\t\tif \(oldest == NULL \|\| rtw_time_after\(oldest->last_scanned, pwlan->last_scanned\)\)\n\t\t\t\toldest = pwlan;\n)\t\t\}\n/\t\t{\n$1\t\t}\n/
+
+mutant regression 757 (station.rules): an IBSS created over the oldest entry lets go of the queue's lock ahead of the copy into that entry
+file core/rtw_cmd.c
+perl s/(\t\tpdev_network->Length = get_WLAN_BSSID_EX_sz\(pdev_network\);\n)(.*?)\t\t_exit_critical_bh\(&\(pmlmepriv->scanned_queue\.lock\), &irqL\);\n(\t\t\/\* we will set _FW_LINKED)/\t\t_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);\n$1$2$3/s
