@@ -570,6 +570,14 @@ exit:
  * path writes one RSSI, the disconnect report reads the cached elements and
  * clears one byte in them. The entries are the pool's for as long as the
  * interface exists, so that never touches freed memory.
+ * The same reader also meets an entry that did not leave: the one that is
+ * still the joined network's, while a scan result of the same BSS, or the
+ * SSID of a hidden AP put in place from the receive path, rewrites its
+ * elements under the lock. The disconnect report then walks elements that
+ * are being moved: the byte it clears lies inside the bytes it searched
+ * (it takes the length once and tests it), at a place worked out from old
+ * and new bytes mixed, until the next beacon or probe response writes the
+ * elements again. Hosts with more than one core only.
  */
 void rtw_scan_entry_gone(struct mlme_priv *pmlmepriv, struct wlan_network *pnetwork)
 {
