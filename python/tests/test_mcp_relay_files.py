@@ -59,7 +59,8 @@ for line in inp:
 
 def hostile_call(tmp_path, monkeypatch, op, args, steps, **opts):
     """OP with ARGS (and the call's OPTS) through a RemoteCaller whose endpoint asks STEPS: (the envelope, the
-    answers it got)."""
+    answers it got). The call allows transmit unless OPTS say otherwise: the radio host runs no inject or exchange
+    that is not allowed, so a step asked for one is refused before any rule of the call's own file is met."""
     rec = tmp_path / 'answers.json'
     listed = tmp_path.parent / (tmp_path.name + '.steps.json')     # beside tmp_path: tests count what is in it
     listed.write_text(json.dumps(steps))
@@ -67,7 +68,7 @@ def hostile_call(tmp_path, monkeypatch, op, args, steps, **opts):
     monkeypatch.setenv('RELAY_TEST_RECORD', str(rec))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
     try:
-        env = caller.call(op, args, **dict({'timeout_ms': 5000}, **opts))
+        env = caller.call(op, args, **dict({'timeout_ms': 5000, 'allow': ('transmit',)}, **opts))
     finally:
         caller.close(1)
     return env, json.loads(rec.read_text())
@@ -145,6 +146,7 @@ def test_a_radio_host_that_asks_for_another_pcap_gets_none_of_its_frames(tmp_pat
         env, got = hostile_call(tmp_path, monkeypatch, op, args, [{'do': 'pcap', 'path': str(other)}])
         assert set(got[0]) == {'error'}, got[0]     # no frames, and no word on what the other file is
         assert env['ok'] is False and env['error']['code'] == 'permission'
+        assert 'not this call\'s own pcap' in env['error']['message'], env['error']['message']
 
 
 def test_a_second_create_and_a_remove_of_the_begun_file_are_refused(tmp_path, monkeypatch):
@@ -225,6 +227,7 @@ def test_a_step_outside_the_call_is_refused_also_when_it_does_not_decode(tmp_pat
     env, got = hostile_call(tmp_path, monkeypatch, op, args, [step])
     assert got[0]['error']['errno'] == errno.EPERM
     assert env['ok'] is False and env['error']['code'] == 'permission'
+    assert 'not this call\'s own' in env['error']['message'], env['error']['message']
 
 
 def test_a_step_outside_the_call_that_does_not_decode_wins_over_a_jsonrpc_error(tmp_path, monkeypatch):
@@ -657,11 +660,10 @@ def test_a_transmit_the_client_did_not_allow_reads_no_pcap(tmp_path, monkeypatch
     (tmp_path / 'mine.pcap').write_bytes(b'not even a pcap')
     args = {'ifname': 'wlan0', 'pcap': str(tmp_path / 'mine.pcap')}
     for op in ('monitor.inject', 'monitor.exchange'):
-        env, got = hostile_call(tmp_path, monkeypatch, op, args, [{'do': 'pcap', 'path': args['pcap']}])
+        env, got = hostile_call(tmp_path, monkeypatch, op, args, [{'do': 'pcap', 'path': args['pcap']}], allow=())
         assert got[0]['error']['errno'] == errno.EPERM and 'refuses before' in got[0]['error']['strerror']
         assert env['ok'] is False and env['error']['code'] == 'permission'
-        env, got = hostile_call(tmp_path, monkeypatch, op, args, [{'do': 'pcap', 'path': args['pcap']}],
-                                allow=('transmit',))
+        env, got = hostile_call(tmp_path, monkeypatch, op, args, [{'do': 'pcap', 'path': args['pcap']}])
         assert set(got[0]) == {'refused'}, got[0]      # allowed: the pcap is read (this one is not a pcap)
 
 
@@ -775,6 +777,7 @@ def test_a_relayed_exchange_window_with_another_rule_answers_permission(tmp_path
                             [window])
     assert got[0]['error']['errno'] == errno.EPERM
     assert env['ok'] is False and env['error']['code'] == 'permission'
+    assert 'match rule is not the client\'s' in env['error']['message'], env['error']['message']
 
 
 LONG = 'x' * 100000
