@@ -779,6 +779,8 @@ def pcap_rows(tmp_path):
     for op in ('monitor.inject', 'monitor.exchange'):
         for name, path, code in rows:
             out.append(('%s %s' % (op, name), op, {'ifname': 'wlan0', 'pcap': path, 'allow': ['transmit']}, code))
+        # a dry run reads the pcap to plan its frames (the one file step it asks) and sends nothing
+        out.append(('%s dry run' % op, op, {'ifname': 'wlan0', 'pcap': good, 'dry_run': True}, 'ok'))
     out.append(('both', 'monitor.inject', {'ifname': 'wlan0', 'pcap': good, 'frames': [probe.hex()], 'allow': ['transmit']},
                 'invalid_argument'))
     out.append(('bad interface', 'monitor.inject', {'ifname': 'nope0', 'pcap': str(tmp_path / 'none.pcap'), 'allow': ['transmit']},
@@ -867,6 +869,7 @@ def capture_rows(tmp_path):
         ('relative path', {'ifname': 'wlan0', 'path': 'rel.pcapng', 'duration_ms': 10}, 'invalid_argument'),
         ('no directory', {'ifname': 'wlan0', 'path': str(tmp_path / 'no' / 'c.pcapng'), 'duration_ms': 10},
          'invalid_argument'),
+        ('dry run', {'ifname': 'wlan0', 'path': new, 'duration_ms': 10, 'dry_run': True}, 'ok'),   # makes no file
         ('made', {'ifname': 'wlan0', 'path': new, 'duration_ms': 10}, 'ok'),
     ]
 

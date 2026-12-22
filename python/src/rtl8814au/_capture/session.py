@@ -351,12 +351,16 @@ class CaptureFiles(object):
     its frame limit and byte room are cut to what MAX_FRAMES and MAX_BYTES leave of what this host wrote, and a
     truncate may only cut the file back to a size this host counted for the call (self.size and self.frames
     follow it), and after it only the same cut again and the close are taken: an honest capture writes nothing
-    once it cut its file back. With neither MAX_FRAMES nor MAX_BYTES no byte bound exists in direct mode either: the file is
-    then bounded by the call's own deadline at the link's rate. Arguments the capture itself would refuse allow
-    no create."""
+    once it cut its file back. With neither MAX_FRAMES nor MAX_BYTES no byte bound exists in direct mode either:
+    the file is then bounded by the call's own deadline at the link's rate. Arguments the capture itself would
+    refuse allow no create.
+
+    DRY_RUN is the client's dry_run: a dry run takes only the read of PCAP (an inject or exchange plans its
+    frames from it) and refuses every other step."""
 
     def __init__(self, path=None, pcap=None, exchange=None, format='pcapng', snaplen=None, ifname=None,
-                 max_frames=None, max_bytes=None, match=None, frames=None):
+                 max_frames=None, max_bytes=None, match=None, frames=None, dry_run=False):
+        self.dry_run = dry_run      # the client asked a dry run: it makes, writes and opens nothing
         self.match, self.sent = match, frames     # the client's exchange rule and frames (hex), or its pcap's
         self.files = LocalFiles()
         self.writer = None
@@ -429,6 +433,10 @@ class CaptureFiles(object):
 
     def _rule(self, do, named, req):
         """The rule of the call's own file that the step DO (of the path NAMED) breaks, in words, or None."""
+        if self.dry_run and do != 'pcap':
+            # a dry run of monitor.capture returns before the op runs (no file step at all); one of monitor.inject
+            # or monitor.exchange plans its frames, reading the client's pcap, and returns before it sends
+            return 'in a dry run: a dry run makes, writes and opens nothing'
         if do == 'pcap':
             if not _own(named, self.pcap, absolute=False):      # read where direct mode would
                 return 'which is not this call\'s own pcap'

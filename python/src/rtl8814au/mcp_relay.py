@@ -466,18 +466,19 @@ class RemoteCaller(object):
         # the file steps are bound to the client's own arguments, taken from this host's params, never a step's
         args = params['args'] if isinstance(params['args'], dict) else {}
         default = dict((p['name'], p['schema'].get('default')) for p in self.m.methods[op]['params'])
+        dry = params['opts'].get('dry_run') is True     # the client's: a dry run takes no step but the pcap read
         if op == 'monitor.capture':
             # the file's format, header and bounds are the client's (the catalog's default when it gave none)
-            files = session.CaptureFiles(path=args.get('path'), **dict(
+            files = session.CaptureFiles(path=args.get('path'), dry_run=dry, **dict(
                 (name, args.get(name, default[name]))
                 for name in ('format', 'snaplen', 'ifname', 'max_frames', 'max_bytes')))
         elif op == 'monitor.exchange':
             # the window keeps the client's max_answers (the catalog's default when it gave none), never a step's
             # and tells frames apart by the client's own match rule and sent frames, never the step's
             files = session.CaptureFiles(pcap=args.get('pcap'), match=args.get('match'), frames=args.get('frames'),
-                                         exchange=args.get('max_answers', default['max_answers']))
+                                         exchange=args.get('max_answers', default['max_answers']), dry_run=dry)
         else:
-            files = session.CaptureFiles(pcap=args.get('pcap'))
+            files = session.CaptureFiles(pcap=args.get('pcap'), dry_run=dry)
 
         def take(step):
             # a step outside the call is refused before anything of it is decoded; a step of the call's own that

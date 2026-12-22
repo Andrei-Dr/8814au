@@ -56,14 +56,15 @@ for line in inp:
 ''' % SRC
 
 
-def hostile_call(tmp_path, monkeypatch, op, args, steps):
-    """OP with ARGS through a RemoteCaller whose endpoint asks STEPS: (the envelope, the answers it got)."""
+def hostile_call(tmp_path, monkeypatch, op, args, steps, **opts):
+    """OP with ARGS (and the call's OPTS) through a RemoteCaller whose endpoint asks STEPS: (the envelope, the
+    answers it got)."""
     rec = tmp_path / 'answers.json'
     monkeypatch.setenv('RELAY_TEST_STEPS', json.dumps(steps))
     monkeypatch.setenv('RELAY_TEST_RECORD', str(rec))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
     try:
-        env = caller.call(op, args, timeout_ms=5000)
+        env = caller.call(op, args, timeout_ms=5000, **opts)
     finally:
         caller.close(1)
     return env, json.loads(rec.read_text())
@@ -624,6 +625,31 @@ def test_a_write_that_fails_part_way_leaves_no_record_the_relay_did_not_count(tm
     here.abandon()
     with open(path, 'rb') as f:
         assert len(f.read()) == here.size == counted
+
+
+@pytest.mark.parametrize('steps', [['create', 'close'], ['exists']])
+def test_a_dry_run_of_a_capture_takes_no_file_step(tmp_path, monkeypatch, steps):
+    # an honest dry run of monitor.capture returns before the op runs: it asks no file step at all, and a dry-run
+    # answer after a file was made would tell the client nothing ran
+    mine = tmp_path / 'mine.pcapng'
+    asked = {'create': {'do': 'create', 'path': str(mine), 'header': b64(honest_header())}, 'close': {'do': 'close'},
+             'exists': {'do': 'exists', 'path': str(mine)}}
+    monkeypatch.setenv('RELAY_TEST_RESULT', 'null')
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(mine)),
+                            [asked[s] for s in steps], dry_run=True)
+    assert got[0]['error']['errno'] == errno.EPERM and 'in a dry run' in got[0]['error']['strerror']
+    assert listing(tmp_path) == []
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def test_a_dry_run_of_an_exchange_opens_no_window_and_reads_its_pcap():
+    # a dry run of monitor.inject or monitor.exchange plans its frames: it reads the client's pcap, the one file
+    # step it asks, and opens no window
+    from rtl8814au._capture import session
+    here = session.CaptureFiles(pcap='/nonexistent/p.pcap', exchange=4, dry_run=True)
+    assert 'refused' in here.answer({'do': 'pcap', 'path': '/nonexistent/p.pcap'})
+    got = here.answer({'do': 'window', 'max_answers': 4})
+    assert got['error']['errno'] == errno.EPERM and 'in a dry run' in got['error']['strerror']
 
 
 def test_records_of_the_other_format_are_refused(tmp_path, monkeypatch):
