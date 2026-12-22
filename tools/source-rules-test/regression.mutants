@@ -1158,7 +1158,7 @@ perl s/\t\/\* a network at this adapter's own address is none to roam to \*\/\n\
 
 mutant regression 653 (station-id.rules): a connect request that names the adapter's own address as its BSSID pins the join to that address
 file core/rtw_ioctl_set.c
-perl s/ \|\| rtw_bssid_is_own_addr\(padapter, bssid\)\)\n\t\tbssid_valid = _FALSE;/)\n\t\tbssid_valid = _FALSE;/
+perl s/\tif \(bssid && rtw_bssid_is_own_addr\(padapter, bssid\)\) \{\n\t\tstatus = _FAIL;\n\t\tgoto exit;\n\t\}\n\n//
 
 mutant regression 654 (station-id.rules): the test of a BSS address against the adapter's own compares it with the address of the network in use
 file core/rtw_mlme.c
@@ -1187,3 +1187,11 @@ perl s/(none to roam to \*\/\n\tif \(rtw_bssid_is_own_addr\(adapter, competitor-
 mutant regression 660 (station-id.rules): the join candidate check tests the type of a scan entry only for an interface in station state, so one in no mode still takes an entry of any type
 file core/rtw_mlme.c
 perl s/(none to join \*\/\n\tif \(rtw_bssid_is_own_addr\(adapter, competitor->network\.MacAddress\)\)\n\t\tgoto exit;\n\n\t\/\* nor is one of a type this interface's mode does not join \*\/\n\tif \()(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\))/$1MLME_IS_STA(adapter) && $2/
+
+mutant regression 661 (station-id.rules): a connect request that names the adapter's own address as its BSSID drops the pin and joins by the SSID alone, at another address than the one asked for
+file core/rtw_ioctl_set.c
+perl s/\tif \(bssid && rtw_bssid_is_own_addr\(padapter, bssid\)\) \{\n\t\tstatus = _FAIL;\n\t\tgoto exit;\n\t\}\n/\tif (bssid && rtw_bssid_is_own_addr(padapter, bssid))\n\t\tbssid_valid = _FALSE;\n/
+
+mutant regression 662 (station-id.rules): a connect request that names the adapter's own address as its BSSID fails only when it has no valid SSID, and is joined by its SSID otherwise
+file core/rtw_ioctl_set.c
+perl s/\tif \(bssid && rtw_bssid_is_own_addr\(padapter, bssid\)\) \{\n\t\tstatus = _FAIL;/\tif (bssid && ssid_valid == _FALSE && rtw_bssid_is_own_addr(padapter, bssid)) {\n\t\tstatus = _FAIL;/

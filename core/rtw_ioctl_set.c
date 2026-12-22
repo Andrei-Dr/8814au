@@ -438,11 +438,21 @@ u8 rtw_set_802_11_connect(_adapter *padapter, u8 *bssid, NDIS_802_11_SSID *ssid)
 		ssid_valid = _FALSE;
 
 	/*
-	 * A BSSID that is no address of a BSS, or that is this adapter's own
-	 * (rtw_bssid_is_own_addr()), names no network: the join goes by the
-	 * SSID alone, or fails with no SSID either.
+	 * A BSSID that is this adapter's own address is that of no network
+	 * that is ever joined (rtw_bssid_is_own_addr()): a request pinned to
+	 * it fails. It does not go on by its SSID alone, to another network
+	 * than the one asked for.
 	 */
-	if (!bssid || rtw_validate_bssid(bssid) == _FALSE || rtw_bssid_is_own_addr(padapter, bssid))
+	if (bssid && rtw_bssid_is_own_addr(padapter, bssid)) {
+		status = _FAIL;
+		goto exit;
+	}
+
+	/*
+	 * A BSSID that is no address of a BSS pins nothing: the join goes by
+	 * the SSID alone, or fails with no SSID either.
+	 */
+	if (!bssid || rtw_validate_bssid(bssid) == _FALSE)
 		bssid_valid = _FALSE;
 
 	if (ssid_valid == _FALSE && bssid_valid == _FALSE) {
