@@ -4166,6 +4166,20 @@ void rtw_set_scan_deny(_adapter *adapter, u32 ms)
 }
 #endif
 
+/*
+ * Is this BSS address the adapter's own? No other station has that address,
+ * so a scan entry there was made by a frame that only named it: a beacon or
+ * a probe response of an IBSS or a mesh carries the address of its BSS in
+ * its third address, which its sender is free to set. Such a network is no
+ * target of a join or of a roam: the station entry of the network joined
+ * would be one at the adapter's own address, which gets no station id
+ * (rtw_alloc_macid()).
+ */
+bool rtw_bssid_is_own_addr(_adapter *adapter, const u8 *bssid)
+{
+	return _rtw_memcmp(bssid, adapter_mac_addr(adapter), ETH_ALEN) == _TRUE;
+}
+
 #ifdef CONFIG_LAYER2_ROAMING
 /*
 * Select a new roaming candidate from the original @param candidate and @param competitor
@@ -4179,6 +4193,10 @@ static int rtw_check_roaming_candidate(struct mlme_priv *mlme
 	_adapter *adapter = container_of(mlme, _adapter, mlmepriv);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	u8 ch = competitor->network.Configuration.DSConfig;
+
+	/* a network at this adapter's own address is none to roam to */
+	if (rtw_bssid_is_own_addr(adapter, competitor->network.MacAddress))
+		goto exit;
 
 	if (!rtw_rfctl_chset_has_ch(rfctl, ch))
 		goto exit;
@@ -4355,6 +4373,10 @@ static int rtw_check_join_candidate(struct mlme_priv *mlme
 	_adapter *adapter = container_of(mlme, _adapter, mlmepriv);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	u8 ch = competitor->network.Configuration.DSConfig;
+
+	/* a network at this adapter's own address is none to join */
+	if (rtw_bssid_is_own_addr(adapter, competitor->network.MacAddress))
+		goto exit;
 
 	if (!rtw_rfctl_chset_has_ch(rfctl, ch))
 		goto exit;

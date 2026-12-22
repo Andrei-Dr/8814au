@@ -1147,3 +1147,19 @@ perl s/rtw_rx_from_own_addr\(adapter, get_addr2_ptr\(ptr\)\)/rtw_rx_from_own_add
 mutant regression 470 (station-id.rules): the control path asks with the frame's second address as sent, so a frame from the adapter's own address with the bandwidth-signaling bit set still finds the entry
 file core/rtw_recv.c
 perl s/if \(rtw_rx_from_own_addr\(padapter, peer\)\)/if (rtw_rx_from_own_addr(padapter, get_addr2_ptr(pframe)))/
+
+mutant regression 651 (station-id.rules): the join candidate check passes over a network at the adapter's own address only when the join names a BSSID, and a join by SSID still takes one
+file core/rtw_mlme.c
+perl s/(none to join \*\/\n\tif \()(rtw_bssid_is_own_addr\(adapter, competitor->network\.MacAddress\)\))/$1mlme->assoc_by_bssid == _TRUE && $2/
+
+mutant regression 652 (station-id.rules): only the join candidate check passes over a network at the adapter's own address, and a roam still takes one as its target
+file core/rtw_mlme.c
+perl s/\t\/\* a network at this adapter's own address is none to roam to \*\/\n\tif \(rtw_bssid_is_own_addr\(adapter, competitor->network\.MacAddress\)\)\n\t\tgoto exit;\n\n//
+
+mutant regression 653 (station-id.rules): a connect request that names the adapter's own address as its BSSID pins the join to that address
+file core/rtw_ioctl_set.c
+perl s/ \|\| rtw_bssid_is_own_addr\(padapter, bssid\)\)\n\t\tbssid_valid = _FALSE;/)\n\t\tbssid_valid = _FALSE;/
+
+mutant regression 654 (station-id.rules): the test of a BSS address against the adapter's own compares it with the address of the network in use
+file core/rtw_mlme.c
+perl s/return _rtw_memcmp\(bssid, adapter_mac_addr\(adapter\), ETH_ALEN\) == _TRUE;/return _rtw_memcmp(bssid, get_bssid(&adapter->mlmepriv), ETH_ALEN) == _TRUE;/

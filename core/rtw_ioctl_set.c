@@ -248,6 +248,12 @@ u8 rtw_set_802_11_bssid(_adapter *padapter, u8 *bssid)
 		goto exit;
 	}
 
+	/* nor is this adapter's own address a network's (rtw_bssid_is_own_addr()) */
+	if (rtw_bssid_is_own_addr(padapter, bssid)) {
+		status = _FAIL;
+		goto exit;
+	}
+
 	if (rtw_adhoc_wpa(padapter)) {
 		status = _FAIL;
 		goto exit;
@@ -431,7 +437,12 @@ u8 rtw_set_802_11_connect(_adapter *padapter, u8 *bssid, NDIS_802_11_SSID *ssid)
 	if (!ssid || rtw_validate_ssid(ssid) == _FALSE)
 		ssid_valid = _FALSE;
 
-	if (!bssid || rtw_validate_bssid(bssid) == _FALSE)
+	/*
+	 * A BSSID that is no address of a BSS, or that is this adapter's own
+	 * (rtw_bssid_is_own_addr()), names no network: the join goes by the
+	 * SSID alone, or fails with no SSID either.
+	 */
+	if (!bssid || rtw_validate_bssid(bssid) == _FALSE || rtw_bssid_is_own_addr(padapter, bssid))
 		bssid_valid = _FALSE;
 
 	if (ssid_valid == _FALSE && bssid_valid == _FALSE) {

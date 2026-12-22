@@ -72,3 +72,24 @@ in core/rtw_recv.c validate_recv_data_frame
 guard if \(rtw_rx_from_own_addr\(adapter, get_addr2_ptr\(ptr\)\) && check_fwstate\(&adapter->mlmepriv, WIFI_MP_STATE\) != _TRUE\) \{ => ret = _FAIL; => goto exit; before switch \(pattrib->to_fr_ds\)
 in core/rtw_recv.c validate_recv_ctrl_frame
 guard if \(rtw_rx_from_own_addr\(padapter, peer\)\) => return _FAIL; before rtw_get_stainfo\(
+
+rule a network at the adapter's own address is no candidate of a join or of a roam, and a request that names that address as its BSSID is answered as one that names no network
+in core/rtw_mlme.c rtw_bssid_is_own_addr
+need ^return _rtw_memcmp\(bssid, adapter_mac_addr\(adapter\), ETH_ALEN\) == _TRUE;$
+in core/rtw_mlme.c rtw_check_join_candidate
+guard if \(rtw_bssid_is_own_addr\(adapter, competitor->network\.MacAddress\)\) => goto exit; ahead (\*candidate = competitor|rtw_rson_choose\()
+in core/rtw_mlme.c rtw_check_roaming_candidate
+guard if \(rtw_bssid_is_own_addr\(adapter, competitor->network\.MacAddress\)\) => goto exit; ahead (\*candidate = competitor|goto update|rtw_rson_isupdate_roamcan\()
+in core/rtw_mlme.c rtw_select_and_join_from_scanned_queue
+need ^rtw_check_join_candidate\(pmlmepriv, &candidate, pnetwork\);$
+only \bcandidate = => candidate = (NULL|pmlmepriv->roam_network);
+in core/rtw_mlme.c rtw_select_roaming_candidate
+need ^rtw_check_roaming_candidate\(mlme, &candidate, pnetwork\);$
+only \bcandidate = => candidate = (NULL|candidate);
+in core/rtw_mlme.c
+count 1 roam_network = candidate
+count 1 rtw_joinbss_cmd\(
+in core/rtw_ioctl_set.c rtw_set_802_11_connect
+guard if \(!bssid \|\| rtw_validate_bssid\(bssid\) == _FALSE \|\| rtw_bssid_is_own_addr\(padapter, bssid\)\) => bssid_valid = _FALSE; before pmlmepriv->assoc_by_bssid = _TRUE
+in core/rtw_ioctl_set.c rtw_set_802_11_bssid
+guard if \(rtw_bssid_is_own_addr\(padapter, bssid\)\) \{ => status = _FAIL; => goto exit; before (pmlmepriv->assoc_by_bssid = _TRUE|_enter_critical_bh\()
