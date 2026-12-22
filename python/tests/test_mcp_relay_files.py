@@ -20,13 +20,14 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 SRC = os.path.join(ROOT, 'python', 'src')
 
 # An endpoint that answers the hello as the real one does, then, inside the first harvest, asks the file steps
-# of RELAY_TEST_STEPS (a JSON list), records each answer to RELAY_TEST_RECORD, and answers the harvest with an
+# of the JSON list in the file RELAY_TEST_STEPS names (a file, not the value: Linux caps one environment string at
+# 128 KiB and a step list can be larger), records each answer to RELAY_TEST_RECORD, and answers the harvest with an
 # envelope of its own choosing.
 HOSTILE = '''import json, os, sys
 sys.path.insert(0, %r)
 from rtl8814au import __version__
 from rtl8814au.manifest import load
-steps = json.loads(os.environ['RELAY_TEST_STEPS'])
+steps = json.load(open(os.environ['RELAY_TEST_STEPS'])) if os.environ.get('RELAY_TEST_STEPS') else []
 rec = os.environ['RELAY_TEST_RECORD']
 inp, out = sys.stdin.buffer, sys.stdout.buffer
 def send(msg):
@@ -60,7 +61,9 @@ def hostile_call(tmp_path, monkeypatch, op, args, steps, **opts):
     """OP with ARGS (and the call's OPTS) through a RemoteCaller whose endpoint asks STEPS: (the envelope, the
     answers it got)."""
     rec = tmp_path / 'answers.json'
-    monkeypatch.setenv('RELAY_TEST_STEPS', json.dumps(steps))
+    listed = tmp_path.parent / (tmp_path.name + '.steps.json')     # beside tmp_path: tests count what is in it
+    listed.write_text(json.dumps(steps))
+    monkeypatch.setenv('RELAY_TEST_STEPS', str(listed))
     monkeypatch.setenv('RELAY_TEST_RECORD', str(rec))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
     try:
@@ -678,7 +681,7 @@ def sample_doc(rows):
 def sampled(tmp_path, monkeypatch, rows):
     """monitor.sample through a radio host that answers ROWS: (the envelope, whether the session was kept)."""
     monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(sample_doc(rows)))
-    monkeypatch.setenv('RELAY_TEST_STEPS', '[]')
+    monkeypatch.delenv('RELAY_TEST_STEPS', raising=False)
     monkeypatch.setenv('RELAY_TEST_RECORD', str(tmp_path / 'answers.json'))
     caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
     try:
@@ -758,7 +761,7 @@ def test_a_refusal_names_the_radio_hosts_words_cut_short(tmp_path, monkeypatch, 
 
 
 def test_a_jsonrpc_error_of_the_radio_host_is_named_cut_short(tmp_path, monkeypatch):
-    monkeypatch.setenv('RELAY_TEST_STEPS', '[]')
+    monkeypatch.delenv('RELAY_TEST_STEPS', raising=False)
     monkeypatch.setenv('RELAY_TEST_RECORD', str(tmp_path / 'answers.json'))
     monkeypatch.setenv('RELAY_TEST_REPLY_ERROR', '1')
     monkeypatch.setenv('RELAY_TEST_ERROR_MESSAGE', LONG)
