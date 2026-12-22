@@ -877,6 +877,39 @@ def test_a_switch_the_kernel_reported_moves_the_snapshot_so_the_poll_does_not_re
     assert kinds(env) == ['ch_switch'] and env['result']['channel_polls'] == 5
 
 
+CH5180 = {'freq': 5180, 'width': 1, 'center_freq1': 5180}
+
+
+def test_a_poll_that_ran_before_the_switch_message_gives_one_event_with_the_channel_before_the_switch():
+    """The switch lands, a poll sees it, then its CH_SWITCH_NOTIFY is read: one change is one event, the kernel's,
+    and its old is the channel before the switch, not the one the poll moved the snapshot to."""
+    env, _ = polled([(900, 'wlan1', CH5180)], {'kinds': ['ch_switch', 'channel']}, nl=[(1100, ch_switch(5180))])
+    assert env['ok'] is True, env
+    (e,) = env['result']['events']
+    assert (e['kind'], e['t_ms']) == ('ch_switch', 1100) and e['emitted_by'] != 'sdk_poll'
+    assert e['old'] == SNAP_CHAN and e['old'] != dict((f, e['data'][f]) for f in CHAN_FIELDS)
+
+
+def test_a_poll_before_the_switch_message_keeps_its_event_when_the_watch_does_not_deliver_ch_switch():
+    """A watch that reads the switch message only to keep its snapshot (channel and connect: the mlme group is
+    joined) has the poll's event as the one report of the change."""
+    env, _ = polled([(900, 'wlan1', CH5180)], {'kinds': ['connect', 'channel']}, nl=[(1100, ch_switch(5180))])
+    (e,) = env['result']['events']
+    assert (e['kind'], e['t_ms'], e['old']) == ('channel', 1000, SNAP_CHAN)
+
+
+def test_a_switch_to_another_channel_than_the_poll_saw_keeps_both_events_and_chains():
+    """The poll saw one change, the message reports a further one: two changes, two events, chained."""
+    env, _ = polled([(900, 'wlan1', CH36_80), (1100, 'wlan1', dict(CH5180, center_freq2=None))],
+                    {'kinds': ['ch_switch', 'channel']}, nl=[(1100, ch_switch(5180))])
+    first, second = env['result']['events']
+    assert (first['kind'], first['old'], second['kind'], second['old']) == ('channel', SNAP_CHAN, 'ch_switch',
+                                                                             NEW_CHAN)
+
+
+CHAN_FIELDS = ('freq', 'width', 'center_freq1', 'center_freq2')
+
+
 def test_max_events_holds_when_one_poll_observes_two_changes():
     def two():
         w = under_test()

@@ -166,6 +166,9 @@ class _Watch(object):
     def __init__(self, ctx, idx, want):
         self.ctx, self.idx, self.want = ctx, idx, want
         self.names, self.ifaces, self.alpha2 = {}, {}, {}
+        # per interface a poll moved since the last message that set its channel: (the channel before that poll,
+        # the poll's event); and the poll events a switch message has reported since, which the op drops
+        self.polled, self.superseded = {}, []
         live = Live(ctx.transport, ctx.manifest, ctx.warnings)  # not the call's: read now, after the join
         for i in live.ifaces().values():
             if i['wiphy'] != idx:
@@ -200,6 +203,13 @@ class _Watch(object):
         if kind in ('ch_switch', 'ch_switch_started'):
             old = dict((f, state.get(f)) for f in CHAN)
             if kind == 'ch_switch':  # the announced switch has not moved the interface yet: only the done one does
+                polled = self.polled.pop(ifindex, None)
+                if polled is not None and old == dict((f, data[f]) for f in CHAN):
+                    # a poll saw this very switch before its message was read: the message is the one report of
+                    # it, with the channel before the poll moved the snapshot; the poll's event goes
+                    old = polled[0]
+                    if kind in self.want:
+                        self.superseded.append(polled[1])
                 self.ifaces.setdefault(ifindex, state).update((f, data[f]) for f in CHAN)
             return old
         if kind == 'iface_type':
@@ -223,6 +233,7 @@ class _Watch(object):
             state = self.ifaces.setdefault(ifindex, {})
             state['iftype'] = data['iftype']
             if 'NL80211_ATTR_WIPHY_FREQ' in a:
+                self.polled.pop(ifindex, None)  # the message sets the channel: a poll's move before it is settled
                 # the kernel sends the interface's chandef with it when it has one (nl80211_send_iface)
                 state.update(_chan(a), width=_width(self.ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'),
                                                     'width of a new interface'))
@@ -254,7 +265,14 @@ class _Watch(object):
         if kind == 'iface_del':
             self.names.pop(ifindex, None)  # after its event, which still names it
             self.ifaces.pop(ifindex, None)
+            self.polled.pop(ifindex, None)
         return event
+
+    def drop_superseded(self, events):
+        """EVENTS without the poll events a switch message has since reported (the message's event replaces
+        each one: one change, one event)."""
+        gone, self.superseded = self.superseded, []
+        return [e for e in events if not any(e is g for g in gone)] if gone else events
 
     def poll(self, t_ms):
         """The channel events one poll observed: one fresh GET_INTERFACE dump (never the call's cached view), each
@@ -275,7 +293,10 @@ class _Watch(object):
                 continue
             old = dict((f, state.get(f)) for f in CHAN)
             state.update(new)
-            out.append(self._event(CHANNEL, t_ms, self.idx, i['ifindex'], CHANNEL_CMD, new, old))
+            event = self._event(CHANNEL, t_ms, self.idx, i['ifindex'], CHANNEL_CMD, new, old)
+            # until a message sets this interface's channel: the channel before this poll's move, and its event
+            self.polled[i['ifindex']] = (old, event)
+            out.append(event)
         return out
 
     def link(self, raw, t_ms):
@@ -364,6 +385,7 @@ def events_watch(ctx, adapter, duration_ms, max_events=256, kinds=None, channel_
                 if len(events) >= max_events:
                     break  # the rest of this batch is not delivered: the watch ended at max_events
                 event = watch.link(raw, t_ms) if sub is link else watch.nl80211(sub, raw, t_ms)
+                events = watch.drop_superseded(events)
                 if event is not None:
                     events.append(event)
         if poll_ns is not None and len(events) < max_events:
