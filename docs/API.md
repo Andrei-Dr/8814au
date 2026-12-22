@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-# rtl8814au control API 1.3
+# rtl8814au control API 2.0
 
 The low-level operations of the rtl8814au driver (this repository) as one catalog: generic nl80211, rtnetlink, ethtool, sysfs and AF_PACKET calls, each with what it needs from the loaded module (x-requires), its privilege, its safety class and its conformance case. The Python package rtl8814au implements exactly these methods (rule C4); every call returns the envelope of x-envelope. Hand-written; rule C3 keeps it closed over the generated facts of api/.
 
@@ -583,7 +583,7 @@ Its `result`:
 
 ```json
 {
-  "catalog": "1.3",
+  "catalog": "2.0",
   "major": 1,
   "minor": 3,
   "package": "1.2.1",
@@ -8362,9 +8362,9 @@ Refused, nothing sent; the error envelope (abridged):
           "type": "string"
         },
         "phydm_hold_requested": {
-          "description": "the rtw_phydm_hold module parameter as /sys shows it, one value for every adapter; null when unreadable",
+          "description": "the rtw_phydm_hold module parameter as /sys shows it: the word none, or NAME=value items separated by commas (the grammar of include/rtw_phydm_hold.h); one value for every adapter; null when unreadable",
           "type": [
-            "integer",
+            "string",
             "null"
           ]
         },
