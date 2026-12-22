@@ -115,7 +115,12 @@ def match(rule, dot11, request=None):
     rule holds at once or it is False. With no keys at all the rule is addr1 == the request's addr2, and
     with no request to take that from it matches nothing. The rule is checked first: an unknown key or an
     out-of-range value is invalid_argument naming it, whatever the frame is."""
-    check_rule(rule)
+    return matches(check_rule(rule), dot11, request)
+
+
+def matches(rule, dot11, request=None):
+    """match() of a RULE check_rule already passed: a window tells every frame it hears apart by the rule its
+    call checked once."""
     if not rule:
         ta = request_addr2(request)
         return ta is not None and _addr(dot11, 0) == ta

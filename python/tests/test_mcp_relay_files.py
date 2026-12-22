@@ -951,7 +951,7 @@ def test_a_sampled_frame_row_as_the_ring_delivers_it_is_taken(tmp_path, monkeypa
 
 def test_a_heard_frame_row_the_ring_never_delivers_is_refused():
     from rtl8814au._capture import session
-    here = session.CaptureFiles(exchange=4, frames=[DATA_FRAME.hex()])
+    here = session.CaptureFiles(exchange=4, dot11=[DATA_FRAME])
     assert here.answer({'do': 'window', 'rule': {}, 'dot11': [DATA_FRAME], 'listen_epoch': 1, 't0_epoch': 1,
                         'window_end': 2, 'interval_ns': 0, 'sent': 1, 'max_answers': 4}) == {}
     assert here.answer({'do': 'heard', 'frames': [[1, 200, 100, bytes(8)]]})['error']['errno'] == errno.EPERM
@@ -961,7 +961,7 @@ def test_a_heard_frame_row_the_ring_never_delivers_is_refused():
 @pytest.mark.parametrize('rule,dot11', [({}, [DATA_FRAME]), ({'addr2': '02:00:00:00:00:01'}, [DATA_FRAME[:24]])])
 def test_a_window_is_held_to_the_clients_match_rule_and_sent_frames(rule, dot11):
     from rtl8814au._capture import session
-    here = session.CaptureFiles(exchange=4, match={'addr2': '02:00:00:00:00:01'}, frames=[DATA_FRAME.hex()])
+    here = session.CaptureFiles(exchange=4, rule={'addr2': '02:00:00:00:00:01'}, dot11=[DATA_FRAME])
     window = {'do': 'window', 'rule': rule, 'dot11': dot11, 'listen_epoch': 1, 't0_epoch': 1, 'window_end': 2,
               'interval_ns': 0, 'sent': 1, 'max_answers': 4}
     assert here.answer(window)['error']['errno'] == errno.EPERM and here.refused
@@ -969,7 +969,7 @@ def test_a_window_is_held_to_the_clients_match_rule_and_sent_frames(rule, dot11)
 
 def test_a_window_with_the_clients_rule_and_frames_opens():
     from rtl8814au._capture import session
-    here = session.CaptureFiles(exchange=4, match={'addr2': '02:00:00:00:00:01'}, frames=[DATA_FRAME.hex()])
+    here = session.CaptureFiles(exchange=4, rule={'addr2': '02:00:00:00:00:01'}, dot11=[DATA_FRAME])
     assert here.answer({'do': 'window', 'rule': {'addr2': '02:00:00:00:00:01'}, 'dot11': [DATA_FRAME],
                         'listen_epoch': 1, 't0_epoch': 1, 'window_end': 2, 'interval_ns': 0, 'sent': 1,
                         'max_answers': 4}) == {}

@@ -1116,6 +1116,55 @@ def test_an_exchange_finished_on_the_relays_host_equals_the_direct_answer_frame_
     assert warning is None or any(warning in w for w in direct['warnings']), direct['warnings']
 
 
+PARSERS = ('parse_frames', 'check_tx_shape', 'check_rule')
+
+
+def count_parsers(monkeypatch):
+    """Counts of each run of the frames parser, the transmit-vector check and the match-rule check, by the host
+    that ran it: 'relay' inside the relay's own steps (call_files, a step its CaptureFiles answers, _finish), else
+    'host' (direct mode, or the radio host)."""
+    from collections import Counter
+    from rtl8814au import _exchange, _inject
+    from rtl8814au._capture import session
+    counts, side = Counter(), ['host']
+    for mod, name in ((_inject, 'parse_frames'), (_inject, 'check_tx_shape'), (_exchange, 'check_rule')):
+        def counted(*a, _real=getattr(mod, name), _name=name, **kw):
+            counts[side[0], _name] += 1
+            return _real(*a, **kw)
+        monkeypatch.setattr(mod, name, counted)
+
+    def on_the_relay(fn):
+        def run(*a, **kw):
+            side[0] = 'relay'
+            try:
+                return fn(*a, **kw)
+            finally:
+                side[0] = 'host'
+        return run
+    monkeypatch.setattr(session.CaptureFiles, 'answer', on_the_relay(session.CaptureFiles.answer))
+    return counts, on_the_relay
+
+
+def test_each_input_of_an_exchange_is_parsed_once_per_call_on_each_host(monkeypatch):
+    # the binder's check of the args computes the frames, the transmit vector and the rule; the op, and the relay's
+    # window and the frames it tells apart, take them from there, never parsing them again
+    args = {'tx': {'rate_kbps': 6000, 'retries': 2}, 'match': {'addr2': '02:00:00:00:00:02'}}
+    a = dict({'ifname': 'wlan0', 'frames': [PROBE.hex()], 'window_ms': 50}, **args)
+    sent = {'dry_run': False, 'strict': True, 'timeout_ms': ops.DEFAULT_TIMEOUT_MS, 'allow': ['transmit']}
+    counts, on_the_relay = count_parsers(monkeypatch)
+    direct = exchange_env(monkeypatch, args)
+    assert direct['ok'] is True and direct['result']['answers'], direct
+    assert dict(counts) == dict((('host', name), 1) for name in PARSERS)
+    counts.clear()
+    here = on_the_relay(mcp_relay.call_files)(M, 'monitor.exchange', {'op': 'monitor.exchange', 'args': a,
+                                                                      'opts': sent})
+    there, steps = wired(here)
+    harvested = over_the_wire(exchange_env(monkeypatch, args, files=there))
+    relayed = on_the_relay(mcp_relay._finish)(harvested, here)
+    assert 'heard' in steps and relayed['result'] == direct['result'], relayed
+    assert dict(counts) == dict(((side, name), 1) for side in ('host', 'relay') for name in PARSERS)
+
+
 def test_a_busy_window_crosses_in_blocks_while_it_is_heard_and_the_relay_keeps_max_answers(monkeypatch):
     # the radio host holds at most one block of the window: each crosses as a `heard` step while the window
     # runs, the relay tells the frames apart as they come and keeps max_answers of them, as direct mode does
@@ -1126,7 +1175,7 @@ def test_a_busy_window_crosses_in_blocks_while_it_is_heard_and_the_relay_keeps_m
     direct = exchange_env(monkeypatch, args, replies=busy)
     monkeypatch.undo()
     monkeypatch.setattr(op_monitor, 'HEARD_BLOCK_BYTES', 2048)
-    here = session.CaptureFiles(exchange=4, frames=[PROBE.hex()])
+    here = session.CaptureFiles(exchange=4, dot11=[PROBE])
     held = []
 
     def ask(do, params):
@@ -1151,7 +1200,7 @@ def test_a_cut_windows_cut_ms_does_not_count_the_last_heard_steps_round_trip(mon
     args, opts = {'window_ms': 5000}, {'timeout_ms': 300}
     direct = exchange_env(monkeypatch, args, **opts)
     monkeypatch.undo()
-    here = session.CaptureFiles(exchange=64, frames=[PROBE.hex()])
+    here = session.CaptureFiles(exchange=64, dot11=[PROBE])
 
     def ask(do, params):
         if do == 'heard':
@@ -1227,7 +1276,7 @@ def test_the_radio_host_decodes_no_frame_of_a_relayed_exchange(monkeypatch):
     from rtl8814au import _exchange, radiotap
     from rtl8814au._capture import frame, session
     # both hosts run in this process: the relay takes the window's steps once the decoders are back
-    here, steps = session.CaptureFiles(exchange=64, frames=[PROBE.hex()]), []
+    here, steps = session.CaptureFiles(exchange=64, dot11=[PROBE]), []
 
     def ask(do, params):
         steps.append(json.loads(json.dumps(dict(params, do=do), separators=(',', ':'), default=serve.encode)))

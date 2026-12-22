@@ -349,8 +349,10 @@ class CaptureFiles(object):
     error envelope of its own.
 
     EXCHANGE is the client's max_answers when the op is monitor.exchange: its window opens once (a `window` step
-    whose max_answers is that one) and its frames cross in `heard` steps after it, told apart here as they come
-    (self.window, an op_monitor._Window keeping at most EXCHANGE answers).
+    whose max_answers is that one, whose rule is RULE and whose sent frames are DOT11, or the frames this host
+    read from PCAP for the call) and its frames cross in `heard` steps after it, told apart here as they come
+    (self.window, an op_monitor._Window keeping at most EXCHANGE answers). RULE and DOT11 are the client's match
+    rule ({} when it gave none) and the 802.11 bytes of its frames as the binder checked them (ops.bind_call).
 
     The file's content is held to the client's own monitor.capture arguments too (FORMAT, SNAPLEN, IFNAME,
     MAX_FRAMES, MAX_BYTES; the catalog's defaults when the client gave none), never to the radio host's word: the
@@ -370,10 +372,11 @@ class CaptureFiles(object):
     host refuses before the op runs, so an honest one asks none."""
 
     def __init__(self, path=None, pcap=None, exchange=None, format='pcapng', snaplen=None, ifname=None,
-                 max_frames=None, max_bytes=None, match=None, frames=None, dry_run=False, barred=None):
+                 max_frames=None, max_bytes=None, rule=None, dot11=None, dry_run=False, barred=None):
         self.barred = barred
         self.dry_run = dry_run      # the client asked a dry run: it makes, writes and opens nothing
-        self.match, self.sent = match, frames     # the client's exchange rule and frames (hex), or its pcap's
+        # the client's checked exchange rule and frames (bytes); with a pcap, its frames are read for the call
+        self.rule, self.dot11 = ({} if rule is None else rule), dot11
         self.files = LocalFiles()
         self.writer = None
         self.path, self.pcap, self.exchange = path, pcap, exchange
@@ -497,13 +500,8 @@ class CaptureFiles(object):
     def _window_why(self, req):
         """Why the window step REQ does not tell frames apart by the client's own match rule and sent frames
         (its `frames`, or the pcap frames this host read for the call), or None."""
-        from .. import _exchange, _inject
-        try:
-            rule = _exchange.check_rule({} if self.match is None else self.match)
-            sent = _inject.parse_frames(self.sent) if self.sent is not None else self.sent_pcap
-        except Exception:
-            return 'the client\'s match or frames allow no window'
-        if req.get('rule') != rule:
+        sent = self.dot11 if self.dot11 is not None else self.sent_pcap
+        if req.get('rule') != self.rule:
             return 'its match rule is not the client\'s'
         if sent is None or req.get('dot11') != list(sent):
             return 'its sent frames are not the client\'s'

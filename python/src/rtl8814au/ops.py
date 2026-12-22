@@ -86,9 +86,11 @@ ARGS_CHECKS = {}
 
 def args_check(*names):
     """Register the decorated function, f(op, bound args), as the check of catalog methods NAMES that reads
-    nothing but the args: it raises Rtl8814auError for args the op refuses. bind_call runs it, so every caller
-    (Caller.call, and the relay on the args it sends) refuses those args before the op runs and before any file
-    step, in the same words. One check per op: an op's refusals that read only its args belong in it."""
+    nothing but the args: it raises Rtl8814auError for args the op refuses, and answers what it computed from
+    them (or None). bind_call runs it, so every caller (Caller.call, and the relay on the args it sends) refuses
+    those args before the op runs and before any file step, in the same words, and takes what it computed from
+    there: the op reads it as ctx.checked, so no input is parsed twice. One check per op: an op's refusals that
+    read only its args belong in it."""
     def deco(fn):
         for name in names:
             if name in ARGS_CHECKS:
@@ -142,8 +144,9 @@ def error_envelope(manifest, op, err):
 
 
 class Context(object):
-    def __init__(self, manifest, transport, dry_run, timeout_ms, registry=None):
+    def __init__(self, manifest, transport, dry_run, timeout_ms, registry=None, checked=None):
         self.manifest = manifest
+        self.checked = checked  # what the op's own check of its args computed from them (args_check), or None
         self.registry = registry if registry is not None else REGISTRY
         self.deadline = time.monotonic() + timeout_ms / 1000.0
         self.sent = []          # the writes sent so far (a timeout names them)
@@ -197,11 +200,11 @@ def _target(live, args):
 
 def bind_call(m, op, method, args, *, dry_run=False, strict=True, timeout_ms=DEFAULT_TIMEOUT_MS, allow=()):
     """The checks of a call of OP (METHOD, of the catalog M) that read nothing but its ARGS and options, in the
-    order Caller.call makes them, before its op runs: the bound args (a null for an optional param is the param
-    left out, the catalog's defaults filled in), or Rtl8814auError invalid_argument; the op's own check of its args
-    (args_check) runs last. The relay makes the same
-    checks with this same function on the args and options it sends, so it holds a radio host to the arguments
-    that host binds, and takes no file step for a call that host refuses here."""
+    order Caller.call makes them, before its op runs: (the bound args (a null for an optional param is the param
+    left out, the catalog's defaults filled in), what the op's own check of its args computed from them), or
+    Rtl8814auError invalid_argument; the op's own check of its args (args_check) runs last. The relay makes the
+    same checks with this same function on the args and options it sends, so it holds a radio host to the
+    arguments that host binds, and takes no file step for a call that host refuses here."""
     bound, errs = _schema.bind_params(method, args, m.schemas)
     if errs:
         raise Rtl8814auError('invalid_argument', '; '.join(errs),
@@ -227,9 +230,8 @@ def bind_call(m, op, method, args, *, dry_run=False, strict=True, timeout_ms=DEF
                              hint='allow it (%s), or try it first as a dry run (%s)'
                              % (allow_spellings(safety), DRY_RUN_SPELLINGS))
     check = ARGS_CHECKS.get(op)
-    if check is not None:
-        check(op, bound)        # last: every check above keeps the words it answered before
-    return bound
+    # last: every check above keeps the words it answered before
+    return bound, (check(op, bound) if check is not None else None)
 
 
 class Caller(object):
@@ -247,9 +249,10 @@ class Caller(object):
             if op not in self.reg.ops:
                 raise Rtl8814auError('unavailable', '%s is %s' % (op, NOT_BUILT),
                                      hint='ops.list shows which ops this build runs')
-            bound = bind_call(self.m, op, method, args, dry_run=dry_run, timeout_ms=timeout_ms, allow=allow)
+            bound, checked = bind_call(self.m, op, method, args, dry_run=dry_run, timeout_ms=timeout_ms,
+                                       allow=allow)
             safety = method['x-safety']
-            ctx = Context(self.m, self.t, dry_run, timeout_ms, self.reg)
+            ctx = Context(self.m, self.t, dry_run, timeout_ms, self.reg, checked)
             writes = safety != 'read'
             need = method['x-privilege']
             if need in CAPS and need not in self.t.caps():

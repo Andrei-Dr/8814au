@@ -202,7 +202,7 @@ def call_files(m, op, params):
     try:
         wire = json.loads(json.dumps({'args': params['args'], 'opts': params['opts']}, separators=(',', ':'),
                                      default=encode))
-        bound = bind_call(m, op, m.methods[op], wire['args'], **wire['opts'])
+        bound, checked = bind_call(m, op, m.methods[op], wire['args'], **wire['opts'])
     except Rtl8814auError as e:
         return session.CaptureFiles(barred='it answers %s: %s' % (e.code, session.quoted(e.message, 80)))
     except (TypeError, ValueError, RecursionError):     # the line cannot carry them: never sent to the radio host
@@ -214,8 +214,9 @@ def call_files(m, op, params):
             (name, bound[name]) for name in ('format', 'snaplen', 'ifname', 'max_frames', 'max_bytes')))
     if op == 'monitor.exchange':
         # the window keeps the client's max_answers (the catalog's default when it gave none), never a step's, and
-        # tells frames apart by the client's own match rule and sent frames, never the step's
-        return session.CaptureFiles(pcap=bound['pcap'], match=bound['match'], frames=bound['frames'],
+        # tells frames apart by the client's own match rule and sent frames, never the step's: as the binder
+        # checked them above, parsed once
+        return session.CaptureFiles(pcap=bound['pcap'], rule=checked['rule'], dot11=checked['frames'],
                                     exchange=bound['max_answers'], dry_run=dry)
     return session.CaptureFiles(pcap=bound['pcap'], dry_run=dry)
 

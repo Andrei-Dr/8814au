@@ -196,7 +196,10 @@ def _tx_args(what, args):
     one source of frames, a pcap path that can name a file, frames that are the hex of 802.11 frames, a transmit
     vector the driver can send whatever the interface is tuned to, and an exchange's match rule. ops.bind_call
     runs them before the op, so the radio host refuses such a call before its first file step (the read of the
-    pcap, the window), and the relay holds the call to the same words: it takes no step for it."""
+    pcap, the window), and the relay holds the call to the same words: it takes no step for it. Answers what they
+    computed, for the op (ctx.checked) and the relay to take as it is: {'frames': the 802.11 bytes of each frame
+    (None for a pcap), 'tx': the vector as far as it alone tells (check_tx_shape), 'rule': an exchange's match
+    rule (None for monitor.inject)}."""
     frames, pcap = args['frames'], args['pcap']
     if (frames is None) == (pcap is None):
         raise Rtl8814auError('invalid_argument', '%s takes exactly one of frames and pcap and got '
@@ -204,20 +207,22 @@ def _tx_args(what, args):
     if pcap is not None and '\0' in pcap:
         # no file has such a path (the catalog's pattern lets a NUL through; open() would raise ValueError)
         raise Rtl8814auError('invalid_argument', 'pcap must be a path with no NUL in it, not %r' % (pcap,))
-    if frames is not None:
-        _inject.parse_frames(frames)
-    _inject.check_tx_shape({} if args['tx'] is None else args['tx'])
+    dot11 = _inject.parse_frames(frames) if frames is not None else None
+    ntx = _inject.check_tx_shape({} if args['tx'] is None else args['tx'])
+    rule = None
     if what == 'monitor.exchange':
-        _exchange.check_rule({} if args['match'] is None else args['match'])
+        rule = _exchange.check_rule({} if args['match'] is None else args['match'])
+    return {'frames': dot11, 'tx': ntx, 'rule': rule}
 
 
-def _tx_plan(ctx, what, ifname, frames, pcap, tx):
+def _tx_plan(ctx, what, ifname, pcap):
     """Everything monitor.inject and monitor.exchange share before a byte goes out: the channel the interface
     is tuned to and its flags, the checked rate vector, the radiotap TX header, the whole buffers and their
     802.11 payload. Every refusal names op WHAT and sends nothing; the refusals of the args alone (_tx_args)
-    were made before the op ran, so exactly one of FRAMES and PCAP is given."""
+    were made before the op ran, and what they computed is ctx.checked: its frames, or else PCAP to read."""
+    checked = ctx.checked
     i = ctx.live.iface(ifname)
-    dot11 =_inject.parse_frames(frames) if frames is not None else _pcap_frames(ctx, pcap)
+    dot11 = checked['frames'] if checked['frames'] is not None else _pcap_frames(ctx, pcap)
     a = i['attrs']
     freq = a.get('NL80211_ATTR_WIPHY_FREQ')
     if freq is None:
@@ -226,8 +231,8 @@ def _tx_plan(ctx, what, ifname, frames, pcap, tx):
                              hint='tune it first with iface.set_channel {"ifname": "%s", "freq": <MHz>, "width": '
                                   '<MHz>}' % ifname)
     band, flags = _band_of(ctx, i['wiphy'], freq)
-    ntx = _inject.check_tx(tx if tx is not None else {}, band, _width_mhz(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'),
-                                                                          ifname, what))
+    ntx = _inject.check_tx_channel(checked['tx'], band, _width_mhz(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'),
+                                                                   ifname, what))
     header = _inject.build_tx_header(ntx)
     buffers = [header + f for f in dot11]
     _check_mtu(ctx, what, ifname, max(len(b) for b in buffers), len(header))
@@ -260,7 +265,7 @@ def _check_mtu(ctx, what, ifname, longest, header_len):
 
 @op('monitor.inject')
 def monitor_inject(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, tx=None):
-    freq, flags, ntx, header, buffers, dot11 = _tx_plan(ctx, 'monitor.inject', ifname, frames, pcap, tx)
+    freq, flags, ntx, header, buffers, dot11 = _tx_plan(ctx, 'monitor.inject', ifname, pcap)
     request = {'msg': 'inject', 'ifname': ifname, 'radiotap_hex': header.hex(), 'frame_hex': dot11[0].hex(),
                'tx': ntx, 'count': count, 'interval_ms': interval_ms, 'frames': len(dot11)}
     res = ctx.write('packet', request,
@@ -311,7 +316,7 @@ class _Window(object):
                 if self.self_first is None:
                     self.self_first = frame.ts_ns
         elif (self.t0_epoch <= frame.ts_ns <= self.window_end
-              and _exchange.match(self.rule, payload, self.request)):
+              and _exchange.matches(self.rule, payload, self.request)):
             if len(self.answers) < self.max_answers:
                 self.answers.append({'ts_ns': frame.ts_ns,
                                      'delta_ns': frame.ts_ns - _send_time(self.t0_epoch, self.interval_ns,
@@ -352,8 +357,8 @@ class _Heard(object):
 @op('monitor.exchange')
 def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, tx=None, window_ms=200,
                      match=None, max_answers=64):
-    freq, flags, ntx, header, buffers, dot11 = _tx_plan(ctx, 'monitor.exchange', ifname, frames, pcap, tx)
-    rule = _exchange.check_rule({} if match is None else match)
+    freq, flags, ntx, header, buffers, dot11 = _tx_plan(ctx, 'monitor.exchange', ifname, pcap)
+    rule = ctx.checked['rule']
     request = {'msg': 'inject', 'ifname': ifname, 'radiotap_hex': header.hex(), 'frame_hex': dot11[0].hex(),
                'tx': ntx, 'count': count, 'interval_ms': interval_ms, 'frames': len(dot11),
                'window_ms': window_ms, 'match': rule, 'max_answers': max_answers}
