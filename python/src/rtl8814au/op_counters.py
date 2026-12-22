@@ -7,7 +7,7 @@ import errno
 import math
 import time
 
-from .discovery import module_name
+from .discovery import Live, module_name
 from .errors import Rtl8814auError
 from .op_iface import _width
 from .op_station import station_dump
@@ -17,10 +17,10 @@ from .transport import TransportError
 LABELS = ('kind', 'scope', 'unit', 'domain')
 
 
-def _stats(ctx, i):
+def _stats(ctx, i, live=None):
     """(interface read, names, values): IFACE itself, or for a monitor vif (no ethtool ops of its own) the
-    adapter interface on the same wiphy that has them."""
-    live = ctx.live
+    adapter interface on the same wiphy that has them, as LIVE (default the call's view) lists them."""
+    live = live or ctx.live
     same = sorted((x for x in live.ifaces().values() if x['wiphy'] == i['wiphy']),
                   key=lambda x: (x['ifname'] != i['ifname'], x['ifindex']))
     for x in same:
@@ -124,10 +124,11 @@ def counters_read(ctx, ifname, names=None, domain=None):
     return {'read_from': src['ifname'], 'labeled': labeled, 'counters': out, 'epoch': _epoch(ctx, i, src)}
 
 
-def _epoch(ctx, i, src):
+def _epoch(ctx, i, src, live=None):
     """The record the counters of SRC (the interface read for I) count in: the boot, the interface, the module and
-    the adapter's USB device. Two reads with one epoch count in one record."""
-    live = ctx.live
+    the adapter's USB device, as LIVE (default the call's view) reports them. Two reads with one epoch count in one
+    record."""
+    live = live or ctx.live
     phy = live.wiphys().get(i['wiphy'], {}).get('NL80211_ATTR_WIPHY_NAME')
     boot = ctx.transport.read('/proc/sys/kernel/random/boot_id')
     return {'boot_id': boot.strip() if boot else None, 'ifindex': src['ifindex'],
@@ -172,9 +173,13 @@ def counters_watch(ctx, ifname, duration_ms, names=None):
         duration_ms = left_ms
     time.sleep(duration_ms / 1000.0)
     t1 = time.monotonic()
-    src1, have1, values1 = _stats(ctx, i)
+    # the end read takes a fresh view, not the call's: that one caches the module and the interfaces, so a reload or
+    # a recreated interface inside the window would not show in the epoch
+    live1 = Live(ctx.transport, ctx.manifest, ctx.warnings)
+    i1 = live1.iface(ifname)
+    src1, have1, values1 = _stats(ctx, i1, live1)
     end = dict(zip(have1, values1))
-    epoch1 = _epoch(ctx, i, src1)
+    epoch1 = _epoch(ctx, i1, src1, live1)
     why = None
     if epoch1 != epoch0:
         why = ('the epoch changed between the two reads (%s): the module reloaded, the interface was recreated or '

@@ -77,6 +77,22 @@ def test_a_counter_that_went_backward_makes_the_window_invalid(clock):
     assert r['head_loss']['b'] is None and r['head_loss']['m'] is None and r['head_loss']['reason']
 
 
+@pytest.mark.parametrize('what, change', [
+    ('ifindex', lambda w: w['ifaces']['wlan0'].update(ifindex=w['ifaces']['wlan0']['ifindex'] + 100)),
+    ('srcversion', lambda w: w['files'].update({fake.SYS_MODULE + '/srcversion': 'FEDCBA9876543210FEDCBA9\n'})),
+])
+def test_a_reload_inside_the_window_makes_it_invalid_even_when_every_counter_grew(clock, monkeypatch, what, change):
+    w = fake.with_counter_reads(fake.world(), *reads((100, 400, 5, 1), (190, 700, 20, 10)))
+
+    def sleep(s):  # the module reloads (or the interface is recreated) while the call waits
+        clock.sleep(s)
+        change(w)
+    monkeypatch.setattr(time, 'sleep', sleep)
+    r = valid(call({'ifname': 'wlan0', 'duration_ms': 10}, w=w))
+    assert r['valid'] is False and what in r['invalid_reason']
+    assert all(c['delta'] is None for c in r['counters']) and r['head_loss']['b'] is None
+
+
 def test_counters_this_module_lacks_are_named_never_read_as_zero(clock):
     r = valid(call({'ifname': 'wlan0', 'duration_ms': 10}, w=fake.world()))
     h = r['head_loss']
