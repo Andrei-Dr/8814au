@@ -6,7 +6,7 @@ in core/rtw_ap.c rtw_check_beacon_data
 guard if \(!MLME_IS_AP\(padapter\) && !MLME_IS_MESH\(padapter\)\) => return _FAIL; before pbss_network->IELength = len;
 guard if \(!rtw_bcn_data_ok\(pbuf, len, MAX_IE_SZ, sizeof\(pbss_network->Ssid\.Ssid\)\)\) \{ => return _FAIL; before pbss_network->IELength = len;
 guard if \(pbss_network->InfrastructureMode != Ndis802_11APMode && pbss_network->InfrastructureMode != Ndis802_11_mesh\) \{ => return _FAIL; before pbss_network->IELength = len;
-guard if \(!MLME_IS_MESH\(padapter\) && mfp_opt == MFP_INVALID\) \{ => return _FAIL; before pbss_network->IELength = len;
+guard if \(!MLME_IS_MESH\(padapter\) && sec\.mfp_opt == MFP_INVALID\) \{ => return _FAIL; before pbss_network->IELength = len;
 guard if \(!rtw_get_stainfo\(&padapter->stapriv, adapter_mac_addr\(padapter\)\) && !rtw_alloc_stainfo\(&padapter->stapriv, adapter_mac_addr\(padapter\)\)\) => return _FAIL; before pbss_network->IELength = len;
 count 6 ^return _FAIL;$
 count 1 ^pbss_network->IELength = len;$
@@ -25,12 +25,20 @@ never (\+\+|--) ?ret([^A-Za-z0-9_]|$)
 never &ret([^A-Za-z0-9_]|$)
 never (^|[^A-Za-z0-9_])goto [A-Za-z_]
 
-rule the RSN element of beacon data is parsed once, in the caller's data, and its result is what gets staged
+rule the RSN and WPA elements of beacon data are parsed once, in the caller's data, and what they said is what gets staged
 in core/rtw_ap.c rtw_check_beacon_data
+count 1 rtw_bcn_sec_parse\(
+call rtw_bcn_sec_parse\(pbuf \+ _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec\); before pbss_network->IELength = len;
+# the staged copy is searched for neither element, and neither parser runs here
+never rtw_parse_wpa2?_ie\(
+never _RSN_IE_2_|_SSN_IE_1_|_WPA2?_IE_ID_|rtw_get_wpa2?_ie\(|rtw_ies_have_wpa\(
+guard if \(sec\.rsn\) \{ => psecuritypriv->wpa2_group_cipher = sec\.rsn_group_cipher; => psecuritypriv->wpa2_pairwise_cipher = sec\.rsn_pairwise_cipher;
+guard if \(sec\.wpa\) \{ => psecuritypriv->wpa_group_cipher = sec\.wpa_group_cipher; => psecuritypriv->wpa_pairwise_cipher = sec\.wpa_pairwise_cipher;
+# with both elements the WPA settings are written behind the RSN ones, as they always were
+order if \(sec\.rsn\) \{ => if \(sec\.wpa\) \{
+in core/rtw_ieee80211.c rtw_bcn_sec_parse
 count 1 rtw_parse_wpa2_ie\(
-count 1 _RSN_IE_2_
-call p = rtw_get_ie\(pbuf \+ _BEACON_IE_OFFSET_, _RSN_IE_2_, &ie_len, len - _BEACON_IE_OFFSET_\); before pbss_network->IELength = len;
-guard if \(rsn_ok\) \{ => psecuritypriv->wpa2_group_cipher = rsn_group_cipher; => psecuritypriv->wpa2_pairwise_cipher = rsn_pairwise_cipher;
+count 1 rtw_parse_wpa_ie\(
 
 rule an 11b-only AP takes every ERP element out of the staged beacon data, and the staged length is the one the removal counted
 in core/rtw_ap.c rtw_check_beacon_data

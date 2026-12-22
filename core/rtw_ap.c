@@ -1833,13 +1833,8 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	u8 *pHT_info_ie = NULL;
 	u16 cap, ht_cap = _FALSE;
 	uint ie_len = 0;
-	int group_cipher, pairwise_cipher;
-	int rsn_group_cipher = 0, rsn_pairwise_cipher = 0;
-	u8 rsn_ok = _FALSE;
-	u32 akm = 0;
-	u8 mfp_opt = MFP_NO;
+	struct rtw_bcn_sec sec;
 	u8	channel, network_type;
-	u8 OUI1[] = {0x00, 0x50, 0xf2, 0x01};
 	u8 WMM_PARA_IE[] = {0x00, 0x50, 0xf2, 0x02, 0x01, 0x01};
 	HT_CAP_AMPDU_DENSITY best_ampdu_density;
 	struct registry_priv *pregistrypriv = &padapter->registrypriv;
@@ -1903,12 +1898,9 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	}
 #endif
 
-	/* the RSN element is parsed once, here; the wpa2 settings below take what it said */
-	p = rtw_get_ie(pbuf + _BEACON_IE_OFFSET_, _RSN_IE_2_, &ie_len, len - _BEACON_IE_OFFSET_);
-	if (p && ie_len > 0
-	    && rtw_parse_wpa2_ie(p, ie_len + 2, &rsn_group_cipher, &rsn_pairwise_cipher, &akm, &mfp_opt) == _SUCCESS)
-		rsn_ok = _TRUE;
-	if (!MLME_IS_MESH(padapter) && mfp_opt == MFP_INVALID) {
+	/* the RSN and WPA elements are parsed once, here; the settings below take what they said */
+	rtw_bcn_sec_parse(pbuf + _BEACON_IE_OFFSET_, len - _BEACON_IE_OFFSET_, &sec);
+	if (!MLME_IS_MESH(padapter) && sec.mfp_opt == MFP_INVALID) {
 		RTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\n", FUNC_ADPT_ARG(padapter));
 		return _FAIL;
 	}
@@ -2018,14 +2010,14 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 	/* wpa2: what the RSN element said when it was parsed ahead of the copy */
 	psecuritypriv->wpa2_group_cipher = _NO_PRIVACY_;
 	psecuritypriv->wpa2_pairwise_cipher = _NO_PRIVACY_;
-	if (rsn_ok) {
+	if (sec.rsn) {
 		psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
 		psecuritypriv->ndisauthtype = Ndis802_11AuthModeWPA2PSK;
 		psecuritypriv->dot8021xalg = 1;/* psk,  todo:802.1x */
 		psecuritypriv->wpa_psk |= BIT(1);
 
-		psecuritypriv->wpa2_group_cipher = rsn_group_cipher;
-		psecuritypriv->wpa2_pairwise_cipher = rsn_pairwise_cipher;
+		psecuritypriv->wpa2_group_cipher = sec.rsn_group_cipher;
+		psecuritypriv->wpa2_pairwise_cipher = sec.rsn_pairwise_cipher;
 
 		/*
 		Kernel < v5.1, the auth_type set as NL80211_AUTHTYPE_AUTOMATIC 
@@ -2033,87 +2025,33 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 		if the AKM SAE in the RSN IE, we have to update the auth_type for SAE
 		in rtw_check_beacon_data().
 		*/
-		if (CHECK_BIT(WLAN_AKM_TYPE_SAE, akm))
+		if (CHECK_BIT(WLAN_AKM_TYPE_SAE, sec.akm))
 			psecuritypriv->auth_type = NL80211_AUTHTYPE_SAE;
 	}
 
-	/* wpa */
-	ie_len = 0;
-	group_cipher = 0;
-	pairwise_cipher = 0;
+	/* wpa: what the WPA element said, parsed ahead of the copy as well */
 	psecuritypriv->wpa_group_cipher = _NO_PRIVACY_;
 	psecuritypriv->wpa_pairwise_cipher = _NO_PRIVACY_;
-	for (p = ie + _BEACON_IE_OFFSET_; ; p += (ie_len + 2)) {
-		p = rtw_get_ie(p, _SSN_IE_1_, &ie_len, ie + pbss_network->IELength - p);
-		/* the OUI and type are compared only in an element that has them */
-		if ((p) && rtw_ie_body_starts(p + 2, ie_len, OUI1, 4)) {
-			if (rtw_parse_wpa_ie(p, ie_len + 2, &group_cipher, &pairwise_cipher, NULL) == _SUCCESS) {
-				psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
-				psecuritypriv->ndisauthtype = Ndis802_11AuthModeWPAPSK;
-				psecuritypriv->dot8021xalg = 1;/* psk,  todo:802.1x */
+	if (sec.wpa) {
+		psecuritypriv->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+		psecuritypriv->ndisauthtype = Ndis802_11AuthModeWPAPSK;
+		psecuritypriv->dot8021xalg = 1;/* psk,  todo:802.1x */
 
-				psecuritypriv->wpa_psk |= BIT(0);
+		psecuritypriv->wpa_psk |= BIT(0);
 
-				psecuritypriv->wpa_group_cipher = group_cipher;
-				psecuritypriv->wpa_pairwise_cipher = pairwise_cipher;
-
-#if 0
-				switch (group_cipher) {
-				case WPA_CIPHER_NONE:
-					psecuritypriv->wpa_group_cipher = _NO_PRIVACY_;
-					break;
-				case WPA_CIPHER_WEP40:
-					psecuritypriv->wpa_group_cipher = _WEP40_;
-					break;
-				case WPA_CIPHER_TKIP:
-					psecuritypriv->wpa_group_cipher = _TKIP_;
-					break;
-				case WPA_CIPHER_CCMP:
-					psecuritypriv->wpa_group_cipher = _AES_;
-					break;
-				case WPA_CIPHER_WEP104:
-					psecuritypriv->wpa_group_cipher = _WEP104_;
-					break;
-				}
-
-				switch (pairwise_cipher) {
-				case WPA_CIPHER_NONE:
-					psecuritypriv->wpa_pairwise_cipher = _NO_PRIVACY_;
-					break;
-				case WPA_CIPHER_WEP40:
-					psecuritypriv->wpa_pairwise_cipher = _WEP40_;
-					break;
-				case WPA_CIPHER_TKIP:
-					psecuritypriv->wpa_pairwise_cipher = _TKIP_;
-					break;
-				case WPA_CIPHER_CCMP:
-					psecuritypriv->wpa_pairwise_cipher = _AES_;
-					break;
-				case WPA_CIPHER_WEP104:
-					psecuritypriv->wpa_pairwise_cipher = _WEP104_;
-					break;
-				}
-#endif
-			}
-
-			break;
-
-		}
-
-		if ((p == NULL) || (ie_len == 0))
-			break;
-
+		psecuritypriv->wpa_group_cipher = sec.wpa_group_cipher;
+		psecuritypriv->wpa_pairwise_cipher = sec.wpa_pairwise_cipher;
 	}
 
 #ifdef CONFIG_RTW_MESH
 	if (MLME_IS_MESH(padapter)) {
 		/* MFP is mandatory for secure mesh */
 		if (padapter->mesh_info.mesh_auth_id)
-			mfp_opt = MFP_REQUIRED;
+			sec.mfp_opt = MFP_REQUIRED;
 	}
 #endif
 	/* an MFP setting that is not valid was refused ahead of the copy */
-	psecuritypriv->mfp_opt = mfp_opt;
+	psecuritypriv->mfp_opt = sec.mfp_opt;
 
 	/* wmm */
 	ie_len = 0;

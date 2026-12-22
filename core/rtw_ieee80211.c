@@ -915,6 +915,55 @@ exit:
 }
 
 /*
+ * The security elements of beacon data: ies are the elements behind the 12
+ * bytes of timestamp, beacon interval and capability. The first RSN element
+ * and the first WPA element are parsed, once each, and an AP's start and
+ * every update of its beacon take from *sec whether the BSS uses key
+ * management, and with which ciphers.
+ *
+ * What the two searches this stands for did, unchanged: an element that does
+ * not parse counts as absent, an RSN element with an empty body too, and a
+ * vendor element with an empty body ends the search for the WPA element.
+ * Nothing is refused: the result is _SUCCESS.
+ */
+int rtw_bcn_sec_parse(const u8 *ies, int ies_len, struct rtw_bcn_sec *sec)
+{
+	struct rtw_ie_iter it;
+	struct rtw_ie ie;
+	int group, pairwise;
+	u8 rsn_done = 0, wpa_done = 0;
+
+	_rtw_memset(sec, 0, sizeof(*sec));
+	sec->mfp_opt = MFP_NO;
+
+	rtw_ie_iter_init(&it, ies, ies_len > 0 ? ies_len : 0);
+	while (rtw_ie_next(&it, &ie)) {
+		if (ie.id == _WPA2_IE_ID_ && !rsn_done) {
+			rsn_done = 1;
+			if (ie.len > 0
+			    && rtw_parse_wpa2_ie((u8 *)ie.start, ie.len + 2, &sec->rsn_group_cipher, &sec->rsn_pairwise_cipher
+						 , &sec->akm, &sec->mfp_opt) == _SUCCESS)
+				sec->rsn = 1;
+		} else if (ie.id == _WPA_IE_ID_ && !wpa_done) {
+			/* the OUI and type are compared only in an element that has them */
+			if (rtw_ie_body_starts(ie.data, ie.len, RTW_WPA_OUI_TYPE, WPA_SELECTOR_LEN)) {
+				wpa_done = 1;
+				group = 0;
+				pairwise = 0;
+				if (rtw_parse_wpa_ie((u8 *)ie.start, ie.len + 2, &group, &pairwise, NULL) == _SUCCESS) {
+					sec->wpa = 1;
+					sec->wpa_group_cipher = group;
+					sec->wpa_pairwise_cipher = pairwise;
+				}
+			} else if (ie.len == 0)
+				wpa_done = 1;
+		}
+	}
+
+	return _SUCCESS;
+}
+
+/*
  * Whether an association protects its management frames: both ends
  * advertise MFPC (802.11-2020 12.6.3). own_mfp_opt is this station's, from
  * the RSN element it associates with (MFP_*); ies, ies_len are the AP's

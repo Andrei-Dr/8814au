@@ -753,7 +753,8 @@ GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wap
 	rtw_get_p2p_attr_content_from_attrs_n rtw_get_p2p_dev_addr rtw_get_wfd_ie_n rtw_get_wfd_attr_n rtw_get_wfd_attr_content_n \
 	rtw_ies_get_chbw rtw_action_frame_parse \
 	rtw_get_wpa_cipher_suite rtw_get_wpa2_cipher_suite rtw_get_akm_suite_bitmap \
-	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie rtw_rsn_mfp_negotiated rtw_rsne_set_pmkid
+	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie rtw_rsn_mfp_negotiated rtw_rsne_set_pmkid \
+	rtw_bcn_sec_parse
 GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_CAP_ELE_CHL_WIDTH \
 	GET_HT_OP_ELE_PRI_CHL GET_HT_OP_ELE_2ND_CHL_OFFSET GET_HT_OP_ELE_STA_CHL_WIDTH \
 	GET_VHT_OPERATION_ELE_CHL_WIDTH HAL_PRIME_CHNL_OFFSET_DONT_CARE HAL_PRIME_CHNL_OFFSET_LOWER \
@@ -793,8 +794,8 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 	     /^#define[ \t]/ { s = $$2; sub(/\(.*/, "", s); if ((s in want) && !(s in got)) { print; got[s] = 1; c = /\\$$/ } } \
 	     END { for (k in want) if (!(k in got)) { print "getters_extract.h: macro " k " not found" > "/dev/stderr"; bad = 1 } \
 	           exit bad }' $(GETTER_MACRO_HDRS) > $@ || { rm -f $@; exit 1; }
-	awk '/^struct rsne_info \{/ { p = 1 } p { print } p && /^\};/ { p = 0; ok = 1 } \
-	     END { if (!ok) { print "getters_extract.h: struct rsne_info not found" > "/dev/stderr"; exit 1 } }' \
+	awk '/^struct (rsne_info|rtw_bcn_sec) \{/ { p = 1 } p { print } p && /^\};/ { p = 0; ok++ } \
+	     END { if (ok != 2) { print "getters_extract.h: struct rsne_info and struct rtw_bcn_sec not found once each" > "/dev/stderr"; exit 1 } }' \
 		$(PARSER_INC)/ieee80211.h >> $@ || { rm -f $@; exit 1; }
 	awk -v names="$(GETTERS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
 	     /^static const u8 rtw_(wps|p2p|wfd)_oui\[4\]/ { print; next } \

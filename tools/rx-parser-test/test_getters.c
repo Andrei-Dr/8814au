@@ -1093,6 +1093,240 @@ static void test_rsne_set_pmkid(void)
 	t_set_pmkid("three bytes of an element", in, 3, 3, b, NULL, 0);
 }
 
+/*
+ * rtw_bcn_sec_parse(): the security elements of the beacon data an AP is
+ * started with. The elements are the ones hostapd writes for its usual
+ * configurations, in its order: SSID, rates and DS parameter set (the head),
+ * then ERP, extended rates, the RSN element, HT, extended capabilities, and
+ * the vendor elements with the WPA one first.
+ */
+static const u8 bcn_head[] = {
+	0x00, 0x04, 't', 'e', 's', 't',
+	0x01, 0x08, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24,
+	0x03, 0x01, 0x06,
+	0x2a, 0x01, 0x04,				/* ERP */
+	0x32, 0x04, 0x30, 0x48, 0x60, 0x6c,		/* extended rates */
+};
+static const u8 bcn_zeros[26];
+static const u8 bcn_wmm[] = {
+	0xdd, 0x18, 0x00, 0x50, 0xf2, 0x02, 0x01, 0x01, 0x01, 0x00,
+	0x03, 0xa4, 0x00, 0x00, 0x27, 0xa4, 0x00, 0x00, 0x42, 0x43, 0x5e, 0x00, 0x62, 0x32, 0x2f, 0x00,
+};
+static const u8 bcn_wps[] = {
+	0xdd, 0x0e, 0x00, 0x50, 0xf2, 0x04, 0x10, 0x4a, 0x00, 0x01, 0x10, 0x10, 0x44, 0x00, 0x01, 0x02,
+};
+
+#define T_RSN_CCMP	0x00, 0x0f, 0xac, 0x04
+#define T_RSN_TKIP	0x00, 0x0f, 0xac, 0x02
+#define T_RSN_BIP		0x00, 0x0f, 0xac, 0x06
+#define T_WPA_CCMP	0x00, 0x50, 0xf2, 0x04
+#define T_WPA_TKIP	0x00, 0x50, 0xf2, 0x02
+
+/* wpa=2, wpa_key_mgmt=WPA-PSK, rsn_pairwise=CCMP */
+static const u8 rsn_wpa2_psk[] = {
+	0x30, 0x14, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x0c, 0x00,
+};
+/* the same with ieee80211w=1: MFP capable, and the group management cipher behind an empty PMKID list */
+static const u8 rsn_wpa2_psk_mfpc[] = {
+	0x30, 0x1a, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x8c, 0x00,
+	0x00, 0x00, T_RSN_BIP,
+};
+/* wpa_key_mgmt=WPA-EAP */
+static const u8 rsn_wpa2_eap[] = {
+	0x30, 0x14, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x01, 0x0c, 0x00,
+};
+/* wpa_key_mgmt=SAE, ieee80211w=2 */
+static const u8 rsn_wpa3_sae[] = {
+	0x30, 0x1a, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x08, 0xcc, 0x00,
+	0x00, 0x00, T_RSN_BIP,
+};
+/* wpa_key_mgmt=WPA-PSK SAE, ieee80211w=1 */
+static const u8 rsn_wpa3_transition[] = {
+	0x30, 0x1e, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, T_RSN_CCMP,
+	0x02, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x00, 0x0f, 0xac, 0x08, 0x8c, 0x00, 0x00, 0x00, T_RSN_BIP,
+};
+/* wpa=3, wpa_pairwise=TKIP CCMP: both elements, the group cipher TKIP */
+static const u8 rsn_mixed[] = {
+	0x30, 0x18, 0x01, 0x00, T_RSN_TKIP, 0x02, 0x00, T_RSN_CCMP, T_RSN_TKIP, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x02, 0x0c, 0x00,
+};
+static const u8 wpa_mixed[] = {
+	0xdd, 0x1a, 0x00, 0x50, 0xf2, 0x01, 0x01, 0x00, T_WPA_TKIP, 0x02, 0x00, T_WPA_CCMP, T_WPA_TKIP,
+	0x01, 0x00, 0x00, 0x50, 0xf2, 0x02,
+};
+/* wpa=1, wpa_pairwise=TKIP */
+static const u8 wpa_tkip[] = {
+	0xdd, 0x16, 0x00, 0x50, 0xf2, 0x01, 0x01, 0x00, T_WPA_TKIP, 0x01, 0x00, T_WPA_TKIP, 0x01, 0x00, 0x00, 0x50, 0xf2, 0x02,
+};
+/* wpa_key_mgmt=OWE, ieee80211w=2: an AKM the parser has no name for */
+static const u8 rsn_owe[] = {
+	0x30, 0x1a, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, T_RSN_CCMP, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x12, 0xcc, 0x00,
+	0x00, 0x00, T_RSN_BIP,
+};
+/* wpa_key_mgmt=WPA-EAP-SUITE-B-192, GCMP-256 and BIP-GMAC-256 */
+static const u8 rsn_suite_b_192[] = {
+	0x30, 0x1a, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x09, 0x01, 0x00, 0x00, 0x0f, 0xac, 0x09,
+	0x01, 0x00, 0x00, 0x0f, 0xac, 0x0c, 0xcc, 0x00, 0x00, 0x00, 0x00, 0x0f, 0xac, 0x0c,
+};
+
+struct bcn_sec_case {
+	const char *name;
+	const u8 *rsn, *wpa;	/* the whole elements, or NULL */
+	u8 wps;			/* a WPS element behind the WMM one */
+	/* what the BSS must start with */
+	u8 want_rsn, want_wpa, mfp;
+	int rsn_group, rsn_pairwise;
+	u32 akm;
+	int wpa_group, wpa_pairwise;
+};
+
+/* the beacon data of a case: the elements as hostapd orders them; the length */
+static u32 bcn_sec_build(const struct bcn_sec_case *c, u8 *buf)
+{
+	u32 n = 0;
+
+	memcpy(buf + n, bcn_head, sizeof(bcn_head));
+	n += sizeof(bcn_head);
+	if (c->rsn) {
+		memcpy(buf + n, c->rsn, 2 + c->rsn[1]);
+		n += 2 + c->rsn[1];
+	}
+	n = put_ie(buf, n, 0x2d, bcn_zeros, 26);	/* HT capabilities */
+	n = put_ie(buf, n, 0x3d, bcn_zeros, 22);	/* HT operation */
+	n = put_ie(buf, n, 0x7f, bcn_zeros, 8);		/* extended capabilities */
+	if (c->wpa) {
+		memcpy(buf + n, c->wpa, 2 + c->wpa[1]);
+		n += 2 + c->wpa[1];
+	}
+	memcpy(buf + n, bcn_wmm, sizeof(bcn_wmm));
+	n += sizeof(bcn_wmm);
+	if (c->wps) {
+		memcpy(buf + n, bcn_wps, sizeof(bcn_wps));
+		n += sizeof(bcn_wps);
+	}
+	return n;
+}
+
+/*
+ * The two searches rtw_check_beacon_data() made itself before it had
+ * rtw_bcn_sec_parse(), statement for statement: the first RSN element, if
+ * its body is not empty and it parses; then the vendor elements in turn up
+ * to the first one with the WPA OUI and type, or an empty one.
+ */
+static void bcn_sec_before(u8 *ies, int len, struct rtw_bcn_sec *sec)
+{
+	static const u8 oui1[] = { 0x00, 0x50, 0xf2, 0x01 };
+	int group = 0, pairwise = 0;
+	sint ie_len = 0;
+	u8 *p;
+
+	memset(sec, 0, sizeof(*sec));
+	sec->mfp_opt = MFP_NO;
+	p = rtw_get_ie(ies, _WPA2_IE_ID_, &ie_len, len);
+	if (p && ie_len > 0
+	    && rtw_parse_wpa2_ie(p, ie_len + 2, &sec->rsn_group_cipher, &sec->rsn_pairwise_cipher, &sec->akm, &sec->mfp_opt) == _SUCCESS)
+		sec->rsn = 1;
+
+	ie_len = 0;
+	for (p = ies; ; p += (ie_len + 2)) {
+		p = rtw_get_ie(p, _VENDOR_SPECIFIC_IE_, &ie_len, (sint)(ies + len - p));
+		if (p && rtw_ie_body_starts(p + 2, ie_len, oui1, 4)) {
+			if (rtw_parse_wpa_ie(p, ie_len + 2, &group, &pairwise, NULL) == _SUCCESS) {
+				sec->wpa = 1;
+				sec->wpa_group_cipher = group;
+				sec->wpa_pairwise_cipher = pairwise;
+			}
+			break;
+		}
+		if (p == NULL || ie_len == 0)
+			break;
+	}
+}
+
+static int bcn_sec_same(const struct rtw_bcn_sec *a, const struct rtw_bcn_sec *b)
+{
+	return a->rsn == b->rsn && a->wpa == b->wpa && a->mfp_opt == b->mfp_opt
+	       && a->rsn_group_cipher == b->rsn_group_cipher && a->rsn_pairwise_cipher == b->rsn_pairwise_cipher
+	       && a->akm == b->akm
+	       && a->wpa_group_cipher == b->wpa_group_cipher && a->wpa_pairwise_cipher == b->wpa_pairwise_cipher;
+}
+
+static void test_bcn_sec(void)
+{
+	static u8 gcmp256[] = { 0x00, 0x0f, 0xac, 0x09 };
+	static u8 akm_owe[] = { 0x00, 0x0f, 0xac, 0x12 };
+	static u8 akm_suite_b_192[] = { 0x00, 0x0f, 0xac, 0x0c };
+	struct bcn_sec_case cases[] = {
+		{ .name = "open" },
+		{ .name = "open with WPS", .wps = 1 },
+		{ .name = "WPA2-PSK", .rsn = rsn_wpa2_psk, .want_rsn = 1, .mfp = MFP_NO,
+		  .rsn_group = WPA_CIPHER_CCMP, .rsn_pairwise = WPA_CIPHER_CCMP, .akm = WLAN_AKM_TYPE_PSK },
+		{ .name = "WPA2-PSK with WPS", .rsn = rsn_wpa2_psk, .wps = 1, .want_rsn = 1, .mfp = MFP_NO,
+		  .rsn_group = WPA_CIPHER_CCMP, .rsn_pairwise = WPA_CIPHER_CCMP, .akm = WLAN_AKM_TYPE_PSK },
+		{ .name = "WPA2-PSK, MFP capable", .rsn = rsn_wpa2_psk_mfpc, .want_rsn = 1, .mfp = MFP_OPTIONAL,
+		  .rsn_group = WPA_CIPHER_CCMP, .rsn_pairwise = WPA_CIPHER_CCMP, .akm = WLAN_AKM_TYPE_PSK },
+		{ .name = "WPA2-EAP", .rsn = rsn_wpa2_eap, .want_rsn = 1, .mfp = MFP_NO,
+		  .rsn_group = WPA_CIPHER_CCMP, .rsn_pairwise = WPA_CIPHER_CCMP, .akm = WLAN_AKM_TYPE_8021X },
+		{ .name = "WPA3-SAE", .rsn = rsn_wpa3_sae, .want_rsn = 1, .mfp = MFP_REQUIRED,
+		  .rsn_group = WPA_CIPHER_CCMP, .rsn_pairwise = WPA_CIPHER_CCMP, .akm = WLAN_AKM_TYPE_SAE },
+		{ .name = "WPA3 transition", .rsn = rsn_wpa3_transition, .want_rsn = 1, .mfp = MFP_OPTIONAL,
+		  .rsn_group = WPA_CIPHER_CCMP, .rsn_pairwise = WPA_CIPHER_CCMP, .akm = WLAN_AKM_TYPE_PSK | WLAN_AKM_TYPE_SAE },
+		{ .name = "WPA and WPA2 mixed", .rsn = rsn_mixed, .wpa = wpa_mixed, .want_rsn = 1, .want_wpa = 1, .mfp = MFP_NO,
+		  .rsn_group = WPA_CIPHER_TKIP, .rsn_pairwise = WPA_CIPHER_CCMP | WPA_CIPHER_TKIP, .akm = WLAN_AKM_TYPE_PSK,
+		  .wpa_group = WPA_CIPHER_TKIP, .wpa_pairwise = WPA_CIPHER_CCMP | WPA_CIPHER_TKIP },
+		{ .name = "WPA and WPA2 mixed with WPS", .rsn = rsn_mixed, .wpa = wpa_mixed, .wps = 1, .want_rsn = 1, .want_wpa = 1,
+		  .mfp = MFP_NO, .rsn_group = WPA_CIPHER_TKIP, .rsn_pairwise = WPA_CIPHER_CCMP | WPA_CIPHER_TKIP,
+		  .akm = WLAN_AKM_TYPE_PSK, .wpa_group = WPA_CIPHER_TKIP, .wpa_pairwise = WPA_CIPHER_CCMP | WPA_CIPHER_TKIP },
+		{ .name = "WPA with TKIP", .wpa = wpa_tkip, .want_wpa = 1, .mfp = MFP_NO,
+		  .wpa_group = WPA_CIPHER_TKIP, .wpa_pairwise = WPA_CIPHER_TKIP },
+		/* suites the parser may have no name for: the element is read all the same */
+		{ .name = "OWE", .rsn = rsn_owe, .want_rsn = 1, .mfp = MFP_REQUIRED,
+		  .rsn_group = WPA_CIPHER_CCMP, .rsn_pairwise = WPA_CIPHER_CCMP, .akm = rtw_get_akm_suite_bitmap(akm_owe) },
+		{ .name = "WPA3 192-bit", .rsn = rsn_suite_b_192, .want_rsn = 1, .mfp = MFP_REQUIRED,
+		  .rsn_group = rtw_get_wpa2_cipher_suite(gcmp256), .rsn_pairwise = rtw_get_wpa2_cipher_suite(gcmp256),
+		  .akm = rtw_get_akm_suite_bitmap(akm_suite_b_192) },
+	};
+	struct rtw_bcn_sec sec, before;
+	u8 buf[256];
+	u32 i, n, cut;
+	u8 *b;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct bcn_sec_case *c = &cases[i];
+
+		n = bcn_sec_build(c, buf);
+		CHECK(rtw_ies_whole(buf, n), "%s: the test's own data is whole elements", c->name);
+		b = t_exact(buf, n);
+		memset(&sec, 0xa5, sizeof(sec));
+		CHECK(rtw_bcn_sec_parse(b, (int)n, &sec) == _SUCCESS, "%s: the beacon data is taken", c->name);
+		CHECK(sec.rsn == c->want_rsn && sec.wpa == c->want_wpa, "%s: RSN %u WPA %u", c->name, sec.rsn, sec.wpa);
+		CHECK(sec.mfp_opt == c->mfp, "%s: MFP %u", c->name, sec.mfp_opt);
+		CHECK(sec.rsn_group_cipher == c->rsn_group && sec.rsn_pairwise_cipher == c->rsn_pairwise,
+		      "%s: RSN ciphers %#x %#x", c->name, sec.rsn_group_cipher, sec.rsn_pairwise_cipher);
+		CHECK(sec.akm == c->akm, "%s: AKMs %#x", c->name, sec.akm);
+		CHECK(sec.wpa_group_cipher == c->wpa_group && sec.wpa_pairwise_cipher == c->wpa_pairwise,
+		      "%s: WPA ciphers %#x %#x", c->name, sec.wpa_group_cipher, sec.wpa_pairwise_cipher);
+		/* exactly what the BSS started with before this function was there */
+		bcn_sec_before(b, (int)n, &before);
+		CHECK(bcn_sec_same(&sec, &before), "%s: the answer of the two searches this function stands for", c->name);
+		t_exact_free(b, n);
+
+		/* cut anywhere, nothing behind the cut is read (the buffer ends there) */
+		for (cut = 0; cut < n; cut++) {
+			b = t_exact(buf, cut);
+			rtw_bcn_sec_parse(b, (int)cut, &sec);
+			t_exact_free(b, cut);
+		}
+	}
+
+	/* no elements at all, and a length a caller got wrong */
+	b = t_exact(buf, 0);
+	memset(&sec, 0xa5, sizeof(sec));
+	CHECK(rtw_bcn_sec_parse(b, 0, &sec) == _SUCCESS && !sec.rsn && !sec.wpa && sec.mfp_opt == MFP_NO, "no elements");
+	memset(&sec, 0xa5, sizeof(sec));
+	CHECK(rtw_bcn_sec_parse(b, -1, &sec) == _SUCCESS && !sec.rsn && !sec.wpa && sec.mfp_opt == MFP_NO, "a negative length");
+	t_exact_free(b, 0);
+}
+
 void test_getters(void)
 {
 	test_get_ie();
@@ -1107,4 +1341,5 @@ void test_getters(void)
 	test_parse_rsn();
 	test_rsn_mfp_negotiated();
 	test_rsne_set_pmkid();
+	test_bcn_sec();
 }

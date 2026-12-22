@@ -1959,6 +1959,23 @@ int rtw_get_wapi_ie_n(u8 *in_ie, uint in_len, u8 *wapi_ie, size_t wapi_ie_size, 
 	rtw_get_wapi_ie_n(in_ie, in_len, wapi_ie, RTW_IE_DST_SIZE(wapi_ie), wapi_len)
 int rtw_parse_wpa_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher, int *pairwise_cipher, u32 *akm);
 int rtw_parse_wpa2_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher, int *pairwise_cipher, u32 *akm, u8 *mfp_opt);
+
+/*
+ * What the beacon data of a BSS says about its key management: its RSN
+ * element and its WPA element (the vendor element 00-50-F2 of type 1), each
+ * read once, in the data as it was handed over (rtw_bcn_sec_parse()).
+ */
+struct rtw_bcn_sec {
+	u8 rsn;			/* an RSN element was read: the RSN ciphers, the AKMs and the MFP setting are its */
+	u8 wpa;			/* a WPA element was read: the WPA ciphers are its */
+	u8 mfp_opt;		/* MFP_NO without an RSN element */
+	int rsn_group_cipher;
+	int rsn_pairwise_cipher;
+	u32 akm;
+	int wpa_group_cipher;
+	int wpa_pairwise_cipher;
+};
+int rtw_bcn_sec_parse(const u8 *ies, int ies_len, struct rtw_bcn_sec *sec);
 int rtw_rsn_mfp_negotiated(u8 own_mfp_opt, const u8 *ies, uint ies_len);
 
 int rtw_get_sec_ie_n(u8 *in_ie, uint in_len, u8 *rsn_ie, size_t rsn_ie_size, u16 *rsn_len,

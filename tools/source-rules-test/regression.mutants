@@ -1086,7 +1086,7 @@ perl s/if \(!is_zero_mac_addr\(&mac_addr\[index\]\[0\]\)\n\t+    && (!_rtw_memcm
 
 mutant regression 455 (ap-beacon-data.rules): the MFP refusal stands behind the copy again -- beacon data with "MFP required" and without "MFP capable" is refused after the elements, the SSID and the cipher settings of the running AP were replaced by it
 file core/rtw_ap.c
-perl s/\tif \(!MLME_IS_MESH\(padapter\) && mfp_opt == MFP_INVALID\) \{\n\t\tRTW_INFO\(FUNC_ADPT_FMT" invalid MFP setting\\n", FUNC_ADPT_ARG\(padapter\)\);\n\t\treturn _FAIL;\n\t\}\n(.*?)(\t\/\* an MFP setting that is not valid was refused ahead of the copy \*\/\n)/$1\tif (!MLME_IS_MESH(padapter) && mfp_opt == MFP_INVALID) {\n\t\tRTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\\n", FUNC_ADPT_ARG(padapter));\n\t\treturn _FAIL;\n\t}\n/s
+perl s/\tif \(!MLME_IS_MESH\(padapter\) && sec\.mfp_opt == MFP_INVALID\) \{\n\t\tRTW_INFO\(FUNC_ADPT_FMT" invalid MFP setting\\n", FUNC_ADPT_ARG\(padapter\)\);\n\t\treturn _FAIL;\n\t\}\n(.*?)(\t\/\* an MFP setting that is not valid was refused ahead of the copy \*\/\n)/$1\tif (!MLME_IS_MESH(padapter) && sec.mfp_opt == MFP_INVALID) {\n\t\tRTW_INFO(FUNC_ADPT_FMT" invalid MFP setting\\n", FUNC_ADPT_ARG(padapter));\n\t\treturn _FAIL;\n\t}\n/s
 
 mutant regression 456 (ap-beacon-data.rules): a refusal of its own behind the copy: the SSID length test fails the call there again
 file core/rtw_ap.c
@@ -1094,7 +1094,7 @@ perl s/(\tif \(p && ie_len > 0 && ie_len <= \(sint\)sizeof\(pbss_network->Ssid\.
 
 mutant regression 457 (ap-beacon-data.rules): the cipher settings come from a second parse of the RSN element, in the staged copy
 file core/rtw_ap.c
-perl s/\tif \(rsn_ok\) \{\n/\tp = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _RSN_IE_2_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));\n\tif (p && ie_len > 0 && rtw_parse_wpa2_ie(p, ie_len + 2, &rsn_group_cipher, &rsn_pairwise_cipher, &akm, &mfp_opt) == _SUCCESS) {\n/
+perl s/\tif \(sec\.rsn\) \{\n/\tp = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _RSN_IE_2_, &ie_len, (pbss_network->IELength - _BEACON_IE_OFFSET_));\n\tif (p && ie_len > 0 && rtw_parse_wpa2_ie(p, ie_len + 2, &sec.rsn_group_cipher, &sec.rsn_pairwise_cipher, &sec.akm, &sec.mfp_opt) == _SUCCESS) {\n/
 
 mutant regression 458 (ap-beacon-data.rules): the AP's own station entry is allocated behind the copy again, and no memory for it fails a start whose data is already staged
 file core/rtw_ap.c
