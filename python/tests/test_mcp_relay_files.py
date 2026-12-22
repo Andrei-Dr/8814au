@@ -49,7 +49,8 @@ for line in inp:
     if os.environ.get('RELAY_TEST_REPLY_ERROR'):
         send({'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32603, 'message': 'no'}})
         continue
-    send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'ok': True, 'op': msg['params']['op'], 'result': {},
+    result = json.loads(os.environ.get('RELAY_TEST_RESULT', '{}'))
+    send({'jsonrpc': '2.0', 'id': msg['id'], 'result': {'ok': True, 'op': msg['params']['op'], 'result': result,
                                                         'warnings': []}})
 ''' % SRC
 
@@ -246,27 +247,53 @@ def test_a_refused_step_wins_over_a_jsonrpc_error_the_radio_host_answers(tmp_pat
 
 def test_a_step_that_raises_no_oserror_is_answered_and_the_session_stays_in_step(tmp_path, monkeypatch):
     # a block that is not base64 fails before the file is touched (binascii.Error), a write whose frame limit is
-    # not a number fails in the writer (TypeError): both are answered, and the next op runs on the same session
+    # not a number fails in the writer (TypeError): both are answered with an error, never left waiting, and the
+    # close after them is taken. The radio host then answers ok for a file of no records with a result that is
+    # not that file: the call answers permission and the session is not used again.
     mine = tmp_path / 'mine.pcapng'
-    rec = tmp_path / 'answers.json'
-    monkeypatch.setenv('RELAY_TEST_STEPS', json.dumps(
-        [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())},
-         {'do': 'write', 'block': 'not base64 at all!', 'kind': 1, 'limit': None, 'room': None},
-         {'do': 'write', 'block': b64(b'\0' * 64), 'kind': 1, 'limit': 'no limit', 'room': None},
-         {'do': 'close'}]))
-    monkeypatch.setenv('RELAY_TEST_RECORD', str(rec))
-    caller = mcp_relay.RemoteCaller([sys.executable, '-c', HOSTILE])
-    try:
-        first = caller.call('monitor.capture', capture_args(str(mine)), timeout_ms=5000)
-        session = caller.session
-        second = caller.call('monitor.capture', capture_args(str(mine)), timeout_ms=5000)
-        assert caller.session is session
-    finally:
-        caller.close(1)
-    got = json.loads(rec.read_text())
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(str(mine)),
+                            [{'do': 'create', 'path': str(mine), 'header': b64(honest_header())},
+                             {'do': 'write', 'block': 'not base64 at all!', 'kind': 1, 'limit': None, 'room': None},
+                             {'do': 'write', 'block': b64(b'\0' * 64), 'kind': 1, 'limit': 'no', 'room': None},
+                             {'do': 'close'}])
     assert got[0] == {} and got[3] == {}
     assert got[1]['error']['strerror'] and got[2]['error']['strerror']
-    assert first['ok'] is True and second['ok'] is True
+    assert got[1]['error']['errno'] != errno.EPERM and got[2]['error']['errno'] != errno.EPERM
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+def capture_result(path, frames, size):
+    return {'path': path, 'format': 'pcapng', 'frames_written': frames, 'bytes_written': size, 'capture': {}}
+
+
+def test_ok_for_a_capture_whose_file_the_relay_never_made_is_refused(tmp_path, monkeypatch):
+    mine = str(tmp_path / 'mine.pcapng')
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(capture_result(mine, 0, len(honest_header()))))
+    rec = tmp_path / 'answers.json'
+    rec.write_text('[]')
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(mine), [])
+    assert env['ok'] is False and env['error']['code'] == 'permission'
+
+
+@pytest.mark.parametrize('frames,size,ok', [(0, 0, True), (1, 0, False), (0, 1, False)])
+def test_a_capture_result_must_be_the_relays_own_count_of_what_it_wrote(tmp_path, monkeypatch, frames, size, ok):
+    mine = str(tmp_path / 'mine.pcapng')
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps(capture_result(mine, frames, len(honest_header()) + size)))
+    env, got = hostile_call(tmp_path, monkeypatch, 'monitor.capture', capture_args(mine),
+                            [{'do': 'create', 'path': mine, 'header': b64(honest_header())}, {'do': 'close'}])
+    assert got == [{}, {}]
+    assert env['ok'] is ok and (ok or env['error']['code'] == 'permission')
+
+
+@pytest.mark.parametrize('op,args', [('monitor.capture', capture_args('/x.pcapng')),
+                                     ('monitor.inject', {'ifname': 'wlan0',
+                                                         'frames': ['40003c00' + 'ff' * 6 + '02' * 14]})])
+def test_a_harvest_of_another_op_is_not_decoded_for_this_one(tmp_path, monkeypatch, op, args):
+    monkeypatch.setenv('RELAY_TEST_RESULT', json.dumps({'$harvest': 'sample', 'frames': [], 'tally': {}}))
+    rec = tmp_path / 'answers.json'
+    rec.write_text('[]')
+    env, got = hostile_call(tmp_path, monkeypatch, op, args, [])
+    assert env['ok'] is False and env['error']['code'] == 'permission'
 
 
 ENDLESS = '''import json, sys, time

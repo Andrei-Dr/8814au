@@ -137,6 +137,37 @@ def _finish(env, files=None):
     return env
 
 
+# The harvest each op answers ok with ($harvest of its result): the others answer a plain result.
+HARVEST_KINDS = {'monitor.sample': 'sample', 'monitor.exchange': 'exchange'}
+
+
+def _result_why(op, params, env, files):
+    """Why the radio host's envelope ENV of the harvested OP is not one this call can answer, or None. A harvest
+    is decoded only for the op that has one; a capture's result is a fact about the file on this host, so it
+    must be what this host wrote (FILES, the call's CaptureFiles): the file made and closed, its path and format
+    the client's, its frames and bytes this host's own counts. A dry run answers no result and touches no
+    file."""
+    if not isinstance(env, dict):
+        return 'the radio host answered %s with something that is not an envelope' % op
+    result = env.get('result')
+    kind = result.get('$harvest') if isinstance(result, dict) else None
+    if env.get('ok') is not True:
+        return None if kind is None else 'the radio host answered %s with an error that carries a harvest' % op
+    if result is None and params['opts'].get('dry_run') is True:
+        return None
+    if kind != HARVEST_KINDS.get(op):
+        return 'the radio host answered %s with a result of another op (harvest %.40r)' % (op, kind)
+    if op != 'monitor.capture':
+        return None
+    if not (files.begun and files.closed):
+        return 'the radio host answered monitor.capture ok for a file it did not make and close here'
+    wrote = {'path': files.path, 'format': files.format, 'frames_written': files.frames, 'bytes_written': files.size}
+    if any(type(result.get(k)) is not type(v) or result.get(k) != v for k, v in wrote.items()):
+        return ('the radio host answered monitor.capture with a file other than the one written here (%d frames, '
+                '%d bytes)' % (files.frames, files.size))
+    return None
+
+
 # The parameters that name a file: an op that takes one makes or reads a file, which a resend would meet again
 # (a capture's second run finds the file its first one made), whatever its safety class says about the radio.
 FILE_PARAMS = ('path', 'pcap')
@@ -352,7 +383,9 @@ class RemoteCaller(object):
 
     def _harvest(self, op, params, wait):
         if op not in FILE_OPS:
-            return _finish(self._request('harvest', params, wait))
+            env = self._request('harvest', params, wait)
+            why = _result_why(op, params, env, None)
+            return self._refused(op, why) if why is not None else _finish(env)
         from ._capture import session
         # the file steps are bound to the client's own arguments, taken from this host's params, never a step's
         args = params['args'] if isinstance(params['args'], dict) else {}
@@ -380,14 +413,19 @@ class RemoteCaller(object):
         if (files.refused is None and isinstance(result, dict) and result.get('$harvest') == 'exchange'
                 and files.window is None):
             files.refused = 'the radio host ended the exchange without opening its window: nothing was told apart'
-        if files.refused is not None:
-            # a radio host that asks a step outside the call's own file is not trusted for the call: whatever
-            # it answers, the call answers this, and its session is not used again
-            self._drop()
-            return self._envelope(op, 'permission', files.refused,
-                                  hint='the relay answers only the file steps of the call\'s own path or pcap; '
-                                       'check what runs on the radio host')
+        why = files.refused if files.refused is not None else _result_why(op, params, env, files)
+        if why is not None:
+            return self._refused(op, why)
         return _finish(env, files)
+
+    def _refused(self, op, why):
+        """A radio host that asked a step outside the call's own file, or answered what the call cannot have
+        given, is not trusted for the call: whatever it answered, the call answers this, and its session is not
+        used again."""
+        self._drop()
+        return self._envelope(op, 'permission', why,
+                              hint='the relay takes from the radio host only what the call\'s own arguments allow; '
+                                   'check what runs on the radio host')
 
     def _request(self, method, params, timeout_s, on_file=None):
         s = self.open()
