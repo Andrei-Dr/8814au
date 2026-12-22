@@ -1207,7 +1207,7 @@ void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter)
 
 	if (!rtw_cfg80211_check_bss(padapter)) {
 		WLAN_BSSID_EX  *pnetwork = &(padapter->mlmeextpriv.mlmext_info.network);
-		struct wlan_network *scanned = pmlmepriv->cur_network_scanned;
+		struct wlan_network *scanned = READ_ONCE(pmlmepriv->cur_network_scanned);
 
 		if (check_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE) == _TRUE) {
 
@@ -1295,7 +1295,7 @@ void rtw_cfg80211_indicate_connect(_adapter *padapter)
 
 	if (check_fwstate(pmlmepriv, WIFI_MONITOR_STATE) != _TRUE) {
 		WLAN_BSSID_EX  *pnetwork = &(padapter->mlmeextpriv.mlmext_info.network);
-		struct wlan_network *scanned = pmlmepriv->cur_network_scanned;
+		struct wlan_network *scanned = READ_ONCE(pmlmepriv->cur_network_scanned);
 
 		/* RTW_INFO(FUNC_ADPT_FMT" BSS not found\n", FUNC_ADPT_ARG(padapter)); */
 

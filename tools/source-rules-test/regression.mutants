@@ -1279,3 +1279,7 @@ perl s/(\tpbss_network->IELength = len;\n)/$1\tif (pbss_network->IELength < _BEA
 mutant regression 646 (ap-beacon-data.rules): an 11b-only AP takes the ERP elements out only when the first one has a body -- behind an empty one a second ERP element stays in the beacon
 file core/rtw_ap.c
 perl s/\tif \(p\) \{\n(\t\tif \(padapter->registrypriv\.wireless_mode == WIRELESS_11B\) \{\n)/\tif (p && ie_len > 0) {\n$1/
+
+mutant regression 647 (station.rules): the connect indication loads the name of the scan entry by a plain read again, where the header says a reader outside the lock takes it once
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\tstruct wlan_network \*scanned = )READ_ONCE\((pmlmepriv->cur_network_scanned)\);(\n\n\t\t\/\* RTW_INFO\(FUNC_ADPT_FMT" BSS not found)/$1$2;$3/

@@ -243,10 +243,14 @@ guard if \(!cur_scanned\) => return; before cur_scanned->network
 # its candidate check, whose three more are a repeater build's)
 in core/rtw_mlme.c
 count 11 cur_network_scanned
+# and outside core/rtw_mlme.c, where some readers hold the lock, every one
+# of them is a read taken once
 in core/rtw_mlme_ext.c
 count 1 cur_network_scanned
+only cur_network_scanned => READ_ONCE\(pmlmepriv->cur_network_scanned\)
 in os_dep/linux/ioctl_cfg80211.c
 count 2 cur_network_scanned
+only cur_network_scanned => READ_ONCE\(pmlmepriv->cur_network_scanned\)
 
 rule the roam's choice tests the joined network's scan entry under the lock the entry is freed under
 in core/rtw_mlme.c rtw_select_roaming_candidate
