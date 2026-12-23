@@ -9,6 +9,8 @@ set -u
 cd "$(dirname "$0")" || exit 1
 # The scratch directory holds the copied sources, the generated extract.h and
 # the test binary, so two runs in one tree never judge each other's build.
+# the headers, by a path that holds from the scratch directory the build runs in
+inc=$(cd ../../include && pwd) || exit 2
 tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps it for a look after the run.
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
@@ -30,7 +32,7 @@ mutant() {
 	if cmp -s "$tmp/core/$file" "../../core/$file"; then
 		echo "NOT APPLIED: $desc"; alive=$((alive + 1)); return
 	fi
-	if ! make -s -C "$tmp" CORE=core rx_answer_test > "$tmp/build.log" 2>&1; then
+	if ! make -s -C "$tmp" CORE=core INC="$inc" rx_answer_test > "$tmp/build.log" 2>&1; then
 		echo "DOES NOT COMPILE: $desc"; alive=$((alive + 1)); return
 	fi
 	if "$tmp/rx_answer_test" > "$tmp/run.log" 2>&1; then
