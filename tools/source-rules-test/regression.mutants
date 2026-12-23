@@ -5510,3 +5510,19 @@ perl s/\tif \(rtw_rx_key_switch_due\(key, gen\)\) \{\n\t\trtw_rx_walker_hold\(ad
 mutant regression 2082 (station.rules): the receive key switch's end takes the entry by its address alone
 file core/rtw_recv.c
 perl s/ == psta\n\t\t\t      && rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\)\) \{/ == psta)) {/
+
+mutant regression 2515 (station.rules): a leave of an ad hoc interface asks for the link alone again, and a master without a peer goes on beaconing
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| WIFI_ADHOC_MASTER_STATE\)\) \{\n\t\trtw_scan_abort/if (check_fwstate(&padapter->mlmepriv, _FW_LINKED)) {\n\t\trtw_scan_abort/
+
+mutant regression 2516 (station.rules): a leave also ends a member that joined another's network and has no link yet
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| WIFI_ADHOC_MASTER_STATE\)\) \{\n\t\trtw_scan_abort/if (check_fwstate(&padapter->mlmepriv, _FW_LINKED | WIFI_ADHOC_MASTER_STATE | WIFI_ADHOC_STATE)) {\n\t\trtw_scan_abort/
+
+mutant regression 2517 (station.rules): the half fix: a master without a peer only disconnects, its beacon stops and its mode stays ad hoc
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\tif \(check_fwstate\(&padapter->mlmepriv, )_FW_LINKED \| WIFI_ADHOC_MASTER_STATE(\)\) \{\n\t\trtw_scan_abort)/\tif (!check_fwstate(&padapter->mlmepriv, _FW_LINKED) && check_fwstate(&padapter->mlmepriv, WIFI_ADHOC_MASTER_STATE))\n\t\trtw_disassoc_cmd(padapter, 0, 0);\n$1_FW_LINKED$2/
+
+mutant regression 2518 (station.rules): a master without a peer is let out of the leave ahead of the test
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\tif \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| WIFI_ADHOC_MASTER_STATE\)\) \{\n\t\trtw_scan_abort)/\tif (!check_fwstate(&padapter->mlmepriv, _FW_LINKED))\n\t\tgoto leave_ibss;\n$1/

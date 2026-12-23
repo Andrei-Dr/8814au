@@ -5041,7 +5041,12 @@ static int cfg80211_rtw_leave_ibss(struct wiphy *wiphy, struct net_device *ndev)
 
 	rtw_join_call_off(padapter, true);
 
-	if (check_fwstate(&padapter->mlmepriv, _FW_LINKED)) {
+	/*
+	 * A master has no link until its first peer joins, and it beacons
+	 * from the start: it leaves as a linked interface does, or it stays
+	 * in ad hoc mode and goes on beaconing the IBSS the user left.
+	 */
+	if (check_fwstate(&padapter->mlmepriv, _FW_LINKED | WIFI_ADHOC_MASTER_STATE)) {
 		rtw_scan_abort(padapter);
 		LeaveAllPowerSaveMode(padapter);
 
