@@ -1218,14 +1218,14 @@ static u8 *rtw_get_vendor_attr(const u8 *ie, uint ielen, const u8 *oui4, enum rt
  */
 u8 *rtw_get_wps_ie_n(const u8 *in_ie, uint in_len, u8 *wps_ie, size_t wps_ie_size, uint *wps_ielen)
 {
-	if (!in_ie) {
+	if (!in_ie || in_len > INT_MAX) {
 		rtw_warn_on(1);
 		if (wps_ielen)
 			*wps_ielen = 0;
 		return NULL;
 	}
 
-	return rtw_get_vendor_ie(in_ie, in_len > INT_MAX ? INT_MAX : (int)in_len, rtw_wps_oui, wps_ie, wps_ie_size, wps_ielen);
+	return rtw_get_vendor_ie(in_ie, (int)in_len, rtw_wps_oui, wps_ie, wps_ie_size, wps_ielen);
 }
 
 /**
