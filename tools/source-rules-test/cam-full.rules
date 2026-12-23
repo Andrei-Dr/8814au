@@ -1,0 +1,15 @@
+# The security CAM holds a fixed number of keys, fewer than the stations an
+# AP admits. When no entry is free, rtw_get_camid() refuses the key and the
+# caller keeps it off the hardware (set_stakey_hdl(): rtw_tx_key_leave_hw()).
+# Each station keyed past the CAM's size asks again, so the refusal prints
+# at most one line per 5 s and no kernel warning. The warning left in the
+# function is the one on a NULL address, which no caller passes.
+
+rule a security CAM with no room left refuses the key with at most one line per 5 s and no kernel warning
+in core/rtw_wlan_util.c rtw_get_camid
+guard if \(i == cam_ctl->num\) \{ => goto _exit;
+need if \(rtw_cam_full_log_ok\(\)\)
+count 1 rtw_warn_on\(
+rule the line about a full security CAM is rate limited
+in core/rtw_wlan_util.c rtw_cam_full_log_ok
+need __ratelimit\(&rs\)
