@@ -5458,3 +5458,15 @@ perl s/(\t_enter_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);\n
 mutant regression 2510 (bw-follow.rules): an operating mode notification holds the lock of the link's width over the rate adaptation's update and the rate mask command
 file core/rtw_vht.c
 perl s/(\t_exit_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);\n)(.*?)(\tif \(update_ra\)\n\t\trtw_dm_ra_mask_wk_cmd\(padapter, \(u8 \*\)psta\);\n)/$2$3$1/s
+
+mutant regression 2070 (station.rules): the clear of a station's phydm row takes the row of its id whatever entry it names
+file hal/hal_dm.c
+perl s/\t\t\tif \(psta->cmn\.mac_id < ODM_ASSOCIATE_ENTRY_NUM\n\t\t\t    && podmpriv->phydm_sta_info\[psta->cmn\.mac_id\] == &psta->cmn\) \{\n/\t\t\tif (psta->cmn.mac_id < ODM_ASSOCIATE_ENTRY_NUM) {\n/
+
+mutant regression 2071 (station.rules): the clear of a station's phydm row tests the row past the end of the table
+file hal/hal_dm.c
+perl s/\t\t\tif \(psta->cmn\.mac_id < ODM_ASSOCIATE_ENTRY_NUM\n\t\t\t    && (podmpriv->phydm_sta_info\[psta->cmn\.mac_id\] == &psta->cmn\) \{)\n/\t\t\tif ($1\n/
+
+mutant regression 2072 (station.rules): a second clear of a station's phydm row, outside the test
+file hal/hal_dm.c
+perl s/(\t\t\t\tphydm_cmn_sta_info_hook\(podmpriv, psta->cmn\.mac_id, NULL\);\n\t\t\t\}\n)/$1\t\t\tphydm_cmn_sta_info_hook(podmpriv, psta->cmn.mac_id, NULL);\n/

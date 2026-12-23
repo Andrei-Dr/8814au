@@ -996,3 +996,12 @@ order _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => if \(!removed\) 
 count 1 removed = true;
 count 1 removed = rtw_cfg80211_del_authed_sta\(
 count 1 ret = -ENOENT;
+
+# phydm keeps one row per HAL id naming the station's common info. A free
+# clears the row of the entry's id in both of its halves, and the id may be
+# another entry's by a late clear; the clear takes the row only where it
+# still names this entry, inside the table.
+rule the clear of a station's phydm row takes the row of its id only where it still names the entry, inside the table: a second clear, or one for an id another entry holds, leaves the row
+in hal/hal_dm.c SetHalODMVar
+guard if \(psta->cmn\.mac_id < ODM_ASSOCIATE_ENTRY_NUM && podmpriv->phydm_sta_info\[psta->cmn\.mac_id\] == &psta->cmn\) \{ => phydm_cmn_sta_info_hook\(podmpriv, psta->cmn\.mac_id, NULL\);
+count 1 phydm_cmn_sta_info_hook\(podmpriv, psta->cmn\.mac_id, NULL\);
