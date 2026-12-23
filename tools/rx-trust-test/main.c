@@ -370,6 +370,77 @@ static void test_fragment_copy(void)
 	CHECK(!rtw_rx_frag_copy(1, 1001, 5000, 0, 0));
 }
 
+/*
+ * rtw_rx_action_sender_ok(): on an infrastructure station, spectrum
+ * management, block ack, HT, SA Query and VHT action frames go to their
+ * handlers only from the BSSID of the link (or the link being made), or the
+ * block ack, HT and VHT ones from a TDLS peer; a station with no link takes
+ * them from nobody. Every other
+ * category, and every frame of a vif that is no infrastructure station (an
+ * ad hoc member, an AP, a P2P group owner), goes on as before.
+ */
+static void test_action_sender_every_input(void)
+{
+	int sta, linked, from, tdls;
+	unsigned int cat;
+
+	for (sta = 0; sta < 2; sta++) {
+		for (linked = 0; linked < 2; linked++) {
+			for (from = 0; from < 2; from++) {
+				for (tdls = 0; tdls < 2; tdls++) {
+					for (cat = 0; cat < 256; cat++) {
+						int one_sender = cat == 0 || cat == 3 || cat == 7 || cat == 8 || cat == 21;
+						int direct_link = cat == 3 || cat == 7 || cat == 21;
+						int want = !sta || !one_sender || (tdls && direct_link) || (linked && from);
+
+						CHECK(!!rtw_rx_action_sender_ok(sta, linked, (u8)cat, from, tdls) == want);
+					}
+				}
+			}
+		}
+	}
+}
+
+static void test_action_sender_cases(void)
+{
+	/* a linked station, a transmitter that is not the BSSID of the link: none of the five */
+	CHECK(!rtw_rx_action_sender_ok(1, 1, 0, 0, 0));	/* a channel switch announcement */
+	CHECK(!rtw_rx_action_sender_ok(1, 1, 3, 0, 0));	/* block ack */
+	CHECK(!rtw_rx_action_sender_ok(1, 1, 7, 0, 0));	/* HT */
+	CHECK(!rtw_rx_action_sender_ok(1, 1, 8, 0, 0));	/* SA Query */
+	CHECK(!rtw_rx_action_sender_ok(1, 1, 21, 0, 0));	/* VHT */
+	/* the same from the AP of the link: every one of them, as before */
+	CHECK(rtw_rx_action_sender_ok(1, 1, 0, 1, 0));
+	CHECK(rtw_rx_action_sender_ok(1, 1, 3, 1, 0));
+	CHECK(rtw_rx_action_sender_ok(1, 1, 7, 1, 0));
+	CHECK(rtw_rx_action_sender_ok(1, 1, 8, 1, 0));
+	CHECK(rtw_rx_action_sender_ok(1, 1, 21, 1, 0));
+	/* a station without a link, making none: from nobody, the last BSSID included */
+	CHECK(!rtw_rx_action_sender_ok(1, 0, 0, 1, 0));
+	CHECK(!rtw_rx_action_sender_ok(1, 0, 3, 1, 0));
+	CHECK(!rtw_rx_action_sender_ok(1, 0, 21, 0, 0));
+	/* an ad hoc member, an AP, a P2P group owner: every member's or station's frames, as before */
+	CHECK(rtw_rx_action_sender_ok(0, 1, 0, 0, 0));
+	CHECK(rtw_rx_action_sender_ok(0, 1, 3, 0, 0));
+	CHECK(rtw_rx_action_sender_ok(0, 1, 21, 0, 0));
+	CHECK(rtw_rx_action_sender_ok(0, 0, 3, 0, 0));
+	/* public, radio measurement, Wi-Fi Direct and vendor categories: anyone's */
+	CHECK(rtw_rx_action_sender_ok(1, 1, 4, 0, 0));
+	CHECK(rtw_rx_action_sender_ok(1, 1, 5, 0, 0));
+	CHECK(rtw_rx_action_sender_ok(1, 1, 0x7f, 0, 0));
+	CHECK(rtw_rx_action_sender_ok(1, 0, 4, 0, 0));
+	/* a TDLS peer: the block ack, HT and VHT frames of its direct link */
+	CHECK(rtw_rx_action_sender_ok(1, 1, 3, 0, 1));
+	CHECK(rtw_rx_action_sender_ok(1, 1, 7, 0, 1));
+	CHECK(rtw_rx_action_sender_ok(1, 1, 21, 0, 1));
+	/* but no channel switch announcement or SA Query frame: a TDLS peer sends none */
+	CHECK(!rtw_rx_action_sender_ok(1, 1, 0, 0, 1));
+	CHECK(!rtw_rx_action_sender_ok(1, 1, 8, 0, 1));
+	/* the callers hand over truth values of flag tests */
+	CHECK(!rtw_rx_action_sender_ok(0x8, 0x81, 3, 0, 0));
+	CHECK(rtw_rx_action_sender_ok(0x8, 0x80, 3, 1, 0));
+}
+
 int main(void)
 {
 	int a, b;
@@ -391,6 +462,8 @@ int main(void)
 	test_first_transmission();
 	test_fragments();
 	test_handshake_retransmissions();
+	test_action_sender_every_input();
+	test_action_sender_cases();
 	printf("rx-trust-test: %lu checks, %lu failed\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }

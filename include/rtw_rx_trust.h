@@ -155,4 +155,43 @@ static inline int rtw_rx_frag_copy(int ccmp, u64 tail_pn, u64 pn, int first, int
 	return ccmp && !first && pn == tail_pn + 1 && !continues;
 }
 
+/*
+ * Whether a received action frame goes to the handler of its category, by
+ * who sent it (OnAction()). The transmitter address proves as little here as
+ * it does for data frames, and the handlers of these categories looked the
+ * transmitter up in the station table and acted on whatever entry they found
+ * there.
+ *
+ * On an infrastructure station (a P2P client included) five categories have
+ * one sender, the AP of the link or of the link being made: spectrum
+ * management (0: a channel switch announcement moves the station to another
+ * channel), block ack (3: the reordering window and the aggregation kept for
+ * a peer), HT (7), SA Query (8) and VHT (21: the operating mode kept for a
+ * peer). A frame of these from any other station that had an entry was taken
+ * as the AP's would have been. The station takes them only from the BSSID of
+ * its link, and while it has no link and is making none, from nobody. A TDLS
+ * peer, which sends the block ack, HT and VHT frames of its direct link
+ * itself, is the exception for those three; a channel switch announcement or
+ * an SA Query frame is no TDLS peer's to send.
+ *
+ * Every other category, and every other role, is as it was: an ad hoc member
+ * hears these frames from every member of its network and an AP from each of
+ * its stations, and the public, Wi-Fi Direct and vendor categories are
+ * anyone's to send.
+ *
+ * infra_sta: the vif is an infrastructure station. linked: it has a link or
+ * is making one. category: the first byte of the frame's body. from_bssid:
+ * the transmitter is the BSSID of that link. tdls_peer: the transmitter is a
+ * TDLS peer. 1: the frame goes on to its handler; 0: it is dropped.
+ */
+static inline int rtw_rx_action_sender_ok(int infra_sta, int linked, u8 category, int from_bssid, int tdls_peer)
+{
+	(void)infra_sta;
+	(void)linked;
+	(void)category;
+	(void)from_bssid;
+	(void)tdls_peer;
+	return 1;
+}
+
 #endif /* __RTW_RX_TRUST_H__ */

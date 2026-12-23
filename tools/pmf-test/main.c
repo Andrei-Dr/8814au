@@ -331,6 +331,55 @@ static void test_sa_query_on_unprot_leave(void)
 }
 
 /*
+ * rtw_pmf_rx_stranger_refused(): on a station whose link protects its
+ * management frames, an unprotected robust unicast action frame from a
+ * transmitter that is neither the AP of the link nor a TDLS peer is refused,
+ * whatever that transmitter's own entry says. The AP's own frames are left
+ * to the rules behind (which refuse them by the AP's entry), and so are
+ * protected and group-addressed frames, frames of the categories anyone may
+ * send unprotected, a link without protection, and every vif that is no
+ * station.
+ */
+static void test_rx_stranger_refused(void)
+{
+	int sta, uc, unprot, robust, from_ap, tdls, link;
+
+	/* an entry with no protection of its own, or none, on a protected link: refused */
+	CHECK(rtw_pmf_rx_stranger_refused(1, 1, 1, 1, 0, 0, 1), "a robust frame of another transmitter");
+	/* the AP of the link: the rules behind judge it by its entry, as before */
+	CHECK(!rtw_pmf_rx_stranger_refused(1, 1, 1, 1, 1, 0, 1), "the AP's own frame");
+	/* a link without protection: every frame as before */
+	CHECK(!rtw_pmf_rx_stranger_refused(1, 1, 1, 1, 0, 0, 0), "a link without protection");
+	/* public, HT, VHT, Wi-Fi Direct: anyone may send them unprotected */
+	CHECK(!rtw_pmf_rx_stranger_refused(1, 1, 1, 0, 0, 0, 1), "a frame of a category that is not robust");
+	/* protected, or group-addressed: not this rule's */
+	CHECK(!rtw_pmf_rx_stranger_refused(1, 1, 0, 1, 0, 0, 1), "a protected frame");
+	CHECK(!rtw_pmf_rx_stranger_refused(1, 0, 1, 1, 0, 0, 1), "a group-addressed frame");
+	/* an AP, an ad hoc member, a P2P group owner: not a station */
+	CHECK(!rtw_pmf_rx_stranger_refused(0, 1, 1, 1, 0, 0, 1), "a vif that is not a station");
+	/* a TDLS peer: its direct link protects no management frame */
+	CHECK(!rtw_pmf_rx_stranger_refused(1, 1, 1, 1, 0, 1, 1), "a TDLS peer");
+	/* the callers hand over truth values of flag tests */
+	CHECK(rtw_pmf_rx_stranger_refused(0x8, 1, 1, 1, 0, 0, 1), "flags given as bits");
+
+	for (sta = 0; sta <= 1; sta++)
+		for (uc = 0; uc <= 1; uc++)
+			for (unprot = 0; unprot <= 1; unprot++)
+				for (robust = 0; robust <= 1; robust++)
+					for (from_ap = 0; from_ap <= 1; from_ap++)
+						for (tdls = 0; tdls <= 1; tdls++)
+							for (link = 0; link <= 1; link++) {
+								int want = sta && uc && unprot && robust && !from_ap && !tdls && link;
+
+								CHECK(!!rtw_pmf_rx_stranger_refused(sta, uc, unprot, robust, from_ap,
+												    tdls, link) == want,
+								      "sta %d unicast %d unprotected %d robust %d from_ap %d tdls %d link %d: %s",
+								      sta, uc, unprot, robust, from_ap, tdls, link,
+								      want ? "taken" : "refused");
+							}
+}
+
+/*
  * rtw_ft_mfp_rsp(): the reassociation response settles a fast transition's
  * management frame protection, and fails closed. Every input, against a
  * table written out by hand: a station that does not take part is never
@@ -446,6 +495,7 @@ int main(void)
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();
 	test_sa_query_on_unprot_leave();
+	test_rx_stranger_refused();
 	test_ft_mfp();
 	test_ft_rsp_check();
 

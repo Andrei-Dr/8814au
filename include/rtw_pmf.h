@@ -228,6 +228,39 @@ static inline int rtw_sa_query_on_unprot_leave(int sta, int linked, int from_ap,
 	return reason == 6 || reason == 7;
 }
 
+/*
+ * Whether validate_mgmt_protect() refuses an unprotected robust action frame
+ * on a station because it does not come from the AP of the link. The
+ * protection rules are read off the station entry of the frame's
+ * transmitter: an entry that negotiated protection and has its pairwise key
+ * gets its unprotected robust frames refused, any other entry, or none, gets
+ * them through. On a station the AP's entry is the one entry of that kind,
+ * so a frame naming another transmitter (an entry without protection of its
+ * own, or no entry at all) went to its handler unprotected on a link that
+ * protects its management frames. Such a frame is judged by the link
+ * instead, and refused as an unprotected robust frame of the AP is.
+ *
+ * sta: the vif is an infrastructure station. unicast: the receiver address
+ * is an individual one (a group-addressed frame is judged as before).
+ * unprotected: the Protected bit is clear. robust_action: an Action frame of
+ * a robust category (CATEGORY_IS_ROBUST()). from_ap: the transmitter is the
+ * BSSID of the link. tdls_peer: the transmitter is a TDLS peer, whose direct
+ * link has no management frame protection. link_checked: the protection
+ * rules hold for the AP's entry (rtw_pmf_rx_checked()).
+ */
+static inline int rtw_pmf_rx_stranger_refused(int sta, int unicast, int unprotected, int robust_action,
+					      int from_ap, int tdls_peer, int link_checked)
+{
+	(void)sta;
+	(void)unicast;
+	(void)unprotected;
+	(void)robust_action;
+	(void)from_ap;
+	(void)tdls_peer;
+	(void)link_checked;
+	return 0;
+}
+
 #ifdef CONFIG_RTW_80211R
 /*
  * Fast BSS transition (CONFIG_RTW_80211R, built by no default

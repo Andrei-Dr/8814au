@@ -588,6 +588,55 @@ count 1 rtw_sa_query_start\(
 count 1 rtw_sa_query_on_unprot_leave\(
 never reason == [0-9]
 
+# The handlers of spectrum management, block ack, HT, SA Query and VHT
+# action frames look the transmitter up in the station table and act on the
+# entry they find: a channel switch announcement moves the station, a block
+# ack request opens a reordering window. On an infrastructure station these
+# have one sender, the AP of the link, and OnAction() asks
+# rtw_rx_action_sender_ok() (include/rtw_rx_trust.h, tested in
+# tools/rx-trust-test) before the table hands the frame to any of them, with
+# the station state, the link state (a link, or one being made: the join
+# takes block ack requests from its AP before the link is reported), the
+# frame's transmitter compared with the BSSID of the link, and in a TDLS
+# build whether it is a TDLS peer, who may send the block ack, HT and VHT
+# frames of its direct link (no channel switch announcement or SA Query
+# frame). An ad hoc member is no infrastructure
+# station and hears these frames from every member, as before.
+rule on an infrastructure station the spectrum management, block ack, HT, SA Query and VHT action frames reach their handlers only from the BSSID of the link (block ack, HT and VHT from a TDLS peer too), asked ahead of the table, and an ad hoc member, an AP and every other category go on as before
+in core/rtw_mlme_ext.c OnAction
+guard if \(!rtw_rx_action_sender_ok\(check_fwstate\(&padapter->mlmepriv, WIFI_STATION_STATE\) == _TRUE, check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE \|\| \(padapter->mlmeextpriv\.mlmext_info\.state & WIFI_FW_ASSOC_SUCCESS\), category, _rtw_memcmp\(get_addr2_ptr\(pframe\), get_my_bssid\(&padapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\), tdls_peer\)\) => return _SUCCESS; before ptable->func\(padapter, precv_frame\);
+call tdls_peer = 0; before if \(!rtw_rx_action_sender_ok\(
+count 1 rtw_rx_action_sender_ok\(
+count 1 ptable->func\(
+in core/rtw_mlme_ext.c OnAction under CONFIG_TDLS
+call tdls_peer = precv_frame->u\.hdr\.psta && \(precv_frame->u\.hdr\.psta->tdls_sta_state & TDLS_LINKED_STATE\);
+in include/rtw_rx_trust.h rtw_rx_action_sender_ok
+need ^case 0: case 8: tdls_peer = 0;$
+need ^case 3: case 7: case 21: break;$
+
+# The protection rules of validate_mgmt_protect() are read off the station
+# entry of a frame's transmitter. On a station only the AP's entry has
+# protection and a pairwise key, so an unprotected robust action frame that
+# named another transmitter (an entry without protection of its own, or no
+# entry) left the function at one of the tests that ask that entry and went
+# to its handler on a protected link. Ahead of those tests, the frame is
+# judged by the link (rtw_pmf_rx_stranger_refused(), include/rtw_pmf.h,
+# tested in tools/pmf-test): with the station state, the receiver address,
+# the Protected bit, the robust category test, the transmitter compared with
+# the BSSID of the link, whether it is a TDLS peer, and
+# rtw_pmf_rx_checked() of the AP's entry, which is looked up only for an
+# action frame of another transmitter on a station.
+rule on a station whose link protects its management frames an unprotected robust unicast action frame from a transmitter other than the AP of the link is refused, judged by the AP's entry and not by its own, ahead of every test that judges by its own
+in core/rtw_recv.c validate_mgmt_protect
+guard if \(rtw_pmf_rx_stranger_refused\(check_fwstate\(&adapter->mlmepriv, WIFI_STATION_STATE\) == _TRUE, !is_bmc, !pattrib->privacy, subtype == WIFI_ACTION && CATEGORY_IS_ROBUST\(ptr\[sizeof\(struct rtw_ieee80211_hdr_3addr\)\]\), from_ap, tdls_peer, ap_sta && rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE, ap_sta->flags & WLAN_STA_MFP, ap_sta->bpairwise_key_installed == _TRUE\)\)\) => goto fail; ahead (rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE, psta|goto exit;|goto bip_verify;)
+guard if \(subtype == WIFI_ACTION && !from_ap && check_fwstate\(&adapter->mlmepriv, WIFI_STATION_STATE\) == _TRUE\) => ap_sta = rtw_get_stainfo\(&adapter->stapriv, get_my_bssid\(&adapter->mlmeextpriv\.mlmext_info\.network\)\); before if \(rtw_pmf_rx_stranger_refused\(
+call from_ap = _rtw_memcmp\(get_addr2_ptr\(ptr\), get_my_bssid\(&adapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\); before if \(subtype == WIFI_ACTION && !from_ap
+call ap_sta = NULL; before if \(subtype == WIFI_ACTION && !from_ap
+call tdls_peer = 0; before if \(rtw_pmf_rx_stranger_refused\(
+count 1 rtw_pmf_rx_stranger_refused\(
+in core/rtw_recv.c validate_mgmt_protect under CONFIG_TDLS
+call tdls_peer = psta && \(psta->tdls_sta_state & TDLS_LINKED_STATE\);
+
 # Two holders can come to free one entry of an AP's station table: a refused
 # Authentication frame, the expiry of the authentication list and the delete
 # event each look the entry up and free it later, with no lock across. The
