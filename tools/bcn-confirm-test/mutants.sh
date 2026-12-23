@@ -53,19 +53,19 @@ mutant "another target goes on with the first one's time" \
 mutant "another target keeps the first one's channel" \
 	's/if \(!p->active \|\| p->ch != ch\) \{/if (!p->active) { p->ch = p->ch;/; s/\t\t\tp->ch = ch;\n//'
 mutant "no floor: the second frame acts at once" \
-	's/\tif \(elapsed < bi_ms\)\n\t\treturn 0;\n//'
+	's/\tif \(elapsed < rtw_csa_floor_ms\(bi_tu\)\)\n\t\treturn 0;\n//'
 mutant "the floor is half an interval" \
-	's/\tif \(elapsed < bi_ms\)\n/\tif (elapsed < bi_ms \/ 2)\n/'
+	's/\tif \(elapsed < rtw_csa_floor_ms\(bi_tu\)\)\n/\tif (elapsed < bi_ms \/ 2)\n/'
 mutant "the floor is one millisecond short" \
-	's/\tif \(elapsed < bi_ms\)\n/\tif (elapsed + 1 < bi_ms)\n/'
+	's/\tif \(elapsed < rtw_csa_floor_ms\(bi_tu\)\)\n/\tif (elapsed + 1 < rtw_csa_floor_ms(bi_tu))\n/'
 mutant "the floor is checked against the announced time instead" \
-	's/\tif \(elapsed < bi_ms\)\n/\tif (elapsed < p->due_ms)\n/'
+	's/\tif \(elapsed < rtw_csa_floor_ms\(bi_tu\)\)\n/\tif (elapsed < p->due_ms)\n/'
 mutant "the announced time is ignored: every pending switch acts after the floor" \
-	's/\tif \(left > bi_ms\)\n\t\treturn 0;\n//'
+	's/\tif \(left > bi_ms \+ RTW_CSA_CLOCK_STEP_MS\)\n\t\treturn 0;\n//'
 mutant "it waits for the announced time itself" \
-	's/\tif \(left > bi_ms\)\n/\tif (left > 0)\n/'
+	's/\tif \(left > bi_ms \+ RTW_CSA_CLOCK_STEP_MS\)\n/\tif (left > 0)\n/'
 mutant "it acts one millisecond late" \
-	's/\tif \(left > bi_ms\)\n/\tif (left >= bi_ms)\n/'
+	's/\tif \(left > bi_ms \+ RTW_CSA_CLOCK_STEP_MS\)\n/\tif (left >= bi_ms + RTW_CSA_CLOCK_STEP_MS)\n/'
 mutant "a later announcement delays the switch" \
 	's/if \(elapsed < p->due_ms && due < p->due_ms - elapsed\)/if (elapsed < p->due_ms)/'
 mutant "a repeated element never moves the time" \
@@ -81,7 +81,7 @@ mutant "the time is counted in TU as milliseconds" \
 mutant "the count is read as one less" \
 	's/\(u32\)count \* rtw_csa_bi_tu\(bi_tu\)/(u32)(count ? count - 1 : 0) * rtw_csa_bi_tu(bi_tu)/'
 mutant "times compared absolutely, not as differences (wrap)" \
-	's/\telapsed = now_ms - p->first_ms;\n\tif \(elapsed < bi_ms\)/\telapsed = now_ms > p->first_ms ? now_ms - p->first_ms : 0;\n\tif (elapsed < bi_ms)/'
+	's/\telapsed = now_ms - p->first_ms;\n\tif \(elapsed < rtw_csa_floor_ms\(bi_tu\)\)/\telapsed = now_ms > p->first_ms ? now_ms - p->first_ms : 0;\n\tif (elapsed < rtw_csa_floor_ms(bi_tu))/'
 mutant "the watchdog acts on nothing pending" \
 	's/\tif \(!p->active\)\n\t\treturn 0;\n\n\telapsed/\telapsed/'
 
@@ -109,15 +109,22 @@ mutant "a failure for another channel drops this switch's hold" \
 mutant "a beacon on the link's setting does not cancel a moved secondary" \
 	's/\tif \(!changed\) \{\n\t\tp->active = 0;\n/\tif (!changed) {\n/'
 mutant "a moved secondary ends the link at its second beacon however close" \
-	's/\tif \(now_ms - p->first_ms < rtw_csa_tu_ms\(rtw_csa_bi_tu\(bi_tu\)\)\)\n/\tif (0)\n/'
+	's/\tif \(now_ms - p->first_ms < rtw_csa_floor_ms\(bi_tu\)\)\n/\tif (0)\n/'
 mutant "a moved secondary waits more than one full interval" \
-	's/\tif \(now_ms - p->first_ms < rtw_csa_tu_ms\(rtw_csa_bi_tu\(bi_tu\)\)\)\n/\tif (now_ms - p->first_ms <= rtw_csa_tu_ms(rtw_csa_bi_tu(bi_tu)))\n/'
+	's/\tif \(now_ms - p->first_ms < rtw_csa_floor_ms\(bi_tu\)\)\n/\tif (now_ms - p->first_ms <= rtw_csa_floor_ms(bi_tu))\n/'
 mutant "every beacon of a moved secondary starts the interval over" \
 	's/\tif \(!p->active\) \{\n\t\tp->active = 1;\n\t\tp->first_ms = now_ms;\n\t\treturn 0;\n\t\}\n/\tif (!p->active || 1) {\n\t\tp->active = 1;\n\t\tp->first_ms = now_ms;\n\t\treturn 0;\n\t}\n/'
 mutant "the end of the link leaves the run pending" \
-	's/(rtw_csa_bi_tu\(bi_tu\)\)\)\n\t\treturn 0;\n)\tp->active = 0;\n\treturn 1;\n/$1\treturn 1;\n/'
+	's/(rtw_csa_floor_ms\(bi_tu\)\)\n\t\treturn 0;\n)\tp->active = 0;\n\treturn 1;\n/$1\treturn 1;\n/'
 mutant "a moved secondary counts by the default interval, not the link's" \
-	's/\tif \(now_ms - p->first_ms < rtw_csa_tu_ms\(rtw_csa_bi_tu\(bi_tu\)\)\)\n/\tif (now_ms - p->first_ms < rtw_csa_tu_ms(RTW_CSA_DFT_BI_TU))\n/'
+	's/\tif \(now_ms - p->first_ms < rtw_csa_floor_ms\(bi_tu\)\)\n/\tif (now_ms - p->first_ms < rtw_csa_floor_ms(RTW_CSA_DFT_BI_TU))\n/'
+
+mutant "the floor rounds the interval down" \
+	's/\(rtw_csa_bi_tu\(bi_tu\) \* 128 \+ 124\) \/ 125 \+ RTW_CSA_CLOCK_STEP_MS;/rtw_csa_bi_tu(bi_tu) * 128 \/ 125 + RTW_CSA_CLOCK_STEP_MS;/'
+mutant "the floor leaves out the clock step" \
+	's/ \/ 125 \+ RTW_CSA_CLOCK_STEP_MS;/ \/ 125;/'
+mutant "the time left loses its clock step: an honest count-1 beacon a step early falls to the watchdog" \
+	's/\tif \(left > bi_ms \+ RTW_CSA_CLOCK_STEP_MS\)\n/\tif (left > bi_ms)\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

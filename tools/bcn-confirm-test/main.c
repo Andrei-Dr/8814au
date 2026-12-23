@@ -32,6 +32,9 @@ static unsigned long t_checks, t_failures;
 /* 100 TU in ms, as the header counts it */
 #define BI100 102u
 
+/* the floor at 100 TU: the interval rounded up plus one clock step (rtw_csa_floor_ms()) */
+#define FL100 (103u + RTW_CSA_CLOCK_STEP_MS)
+
 static u8 step(struct rtw_csa_pend *p, enum rtw_csa_ev ev, u8 ch, u8 count, u32 now, u16 bi)
 {
 	return rtw_csa_pend_step(p, ev, ch, count, now, bi);
@@ -59,12 +62,12 @@ static void fixed_cases(void)
 	CHECK(step(&p, EL, 149, 1, 410, 100) == 149);
 	CHECK(!p.active);
 
-	/* the watchdog alone, when the count-1 beacon is lost: acts once the time is one interval away */
+	/* the watchdog alone, when the count-1 beacon is lost: acts once the time is one interval (and a clock step) away */
 	memset(&p, 0, sizeof(p));
 	CHECK(step(&p, EL, 149, 5, 0, 100) == 0);
 	CHECK(step(&p, TK, 0, 0, 300, 100) == 0);
-	CHECK(step(&p, TK, 0, 0, 409, 100) == 0);
-	CHECK(step(&p, TK, 0, 0, 410, 100) == 149);
+	CHECK(step(&p, TK, 0, 0, 399, 100) == 0);
+	CHECK(step(&p, TK, 0, 0, 400, 100) == 149);
 
 	/* a beacon without the element cancels; the watchdog then does nothing */
 	memset(&p, 0, sizeof(p));
@@ -80,18 +83,74 @@ static void fixed_cases(void)
 	CHECK(!p.active);
 	CHECK(step(&p, TK, 0, 0, 5000, 100) == 0);
 
-	/* two frames inside one interval: the second does not act */
+	/* two frames inside one interval, or the floor: the second does not act */
 	memset(&p, 0, sizeof(p));
 	CHECK(step(&p, EL, 36, 0, 0, 100) == 0);
 	CHECK(step(&p, EL, 36, 0, 1, 100) == 0);
-	CHECK(step(&p, EL, 36, 0, BI100 - 1, 100) == 0);
-	CHECK(step(&p, EL, 36, 0, BI100, 100) == 36);
+	CHECK(step(&p, EL, 36, 0, BI100, 100) == 0);
+	CHECK(step(&p, EL, 36, 0, FL100 - 1, 100) == 0);
+	CHECK(step(&p, EL, 36, 0, FL100, 100) == 36);
 
-	/* count 0 and the AP gone: the watchdog acts after one full interval, not before */
+	/*
+	 * A coarse clock (HZ 100) reads 110 ms between two frames sent 100.1 ms
+	 * apart, inside one 102.4 ms interval with no real beacon between them:
+	 * the second does not act
+	 */
+	memset(&p, 0, sizeof(p));
+	CHECK(step(&p, EL, 36, 0, 0, 100) == 0);
+	CHECK(step(&p, EL, 36, 0, 110, 100) == 0);
+	CHECK(step(&p, EL, 36, 0, 112, 100) == 0);
+
+	/*
+	 * A stranger's pair one tick short of the interval: two frames 102.3 ms
+	 * apart (no real beacon between them) read one 10 ms tick long, 112 ms:
+	 * the second does not act
+	 */
+	memset(&p, 0, sizeof(p));
+	CHECK(step(&p, EL, 36, 0, 0, 100) == 0);
+	CHECK(step(&p, EL, 36, 0, 112, 100) == 0);
+	CHECK(p.active);
+
+	/*
+	 * An honest count-3 announcement read one tick early: first sight read a
+	 * tick late, the count-2 beacon on time, the count-1 beacon (204.8 ms
+	 * after first sight) read as 195 ms: it acts at that count-1 beacon
+	 */
+	memset(&p, 0, sizeof(p));
+	CHECK(step(&p, EL, 36, 3, 10, 100) == 0);
+	CHECK(step(&p, EL, 36, 2, 112, 100) == 0);
+	CHECK(step(&p, EL, 36, 1, 205, 100) == 36);
+	CHECK(!p.active);
+
+	/*
+	 * An honest count-2 announcement: its count-1 beacon, 102.4 ms after
+	 * first sight and read a tick long (110 ms), is under the floor and does
+	 * not act; a count-0 beacon acts
+	 */
+	memset(&p, 0, sizeof(p));
+	CHECK(step(&p, EL, 36, 2, 0, 100) == 0);
+	CHECK(step(&p, EL, 36, 1, 110, 100) == 0);
+	CHECK(p.active);
+	CHECK(step(&p, EL, 36, 0, 205, 100) == 36);
+	CHECK(!p.active);
+	/* without a count-0 beacon: the watchdog acts once past the floor, inside floor + one watchdog period */
+	memset(&p, 0, sizeof(p));
+	CHECK(step(&p, EL, 36, 2, 0, 100) == 0);
+	CHECK(step(&p, EL, 36, 1, 110, 100) == 0);
+	CHECK(step(&p, TK, 0, 0, FL100 - 1, 100) == 0);
+	CHECK(step(&p, TK, 0, 0, FL100, 100) == 36);
+	CHECK(!p.active);
+	/* the watchdog's own period: a tick 2 s after the floor still finds it pending if none came before */
+	memset(&p, 0, sizeof(p));
+	CHECK(step(&p, EL, 36, 2, 0, 100) == 0);
+	CHECK(step(&p, EL, 36, 1, 110, 100) == 0);
+	CHECK(step(&p, TK, 0, 0, FL100 + 2000, 100) == 36);
+
+	/* count 0 and the AP gone: the watchdog acts after the floor, not before */
 	memset(&p, 0, sizeof(p));
 	CHECK(step(&p, EL, 52, 0, 7, 100) == 0);
-	CHECK(step(&p, TK, 0, 0, 7 + BI100 - 1, 100) == 0);
-	CHECK(step(&p, TK, 0, 0, 7 + BI100, 100) == 52);
+	CHECK(step(&p, TK, 0, 0, 7 + FL100 - 1, 100) == 0);
+	CHECK(step(&p, TK, 0, 0, 7 + FL100, 100) == 52);
 	CHECK(step(&p, TK, 0, 0, 7 + 4000, 100) == 0);
 
 	/* another target cancels the first and is a first sight of its own */
@@ -100,42 +159,43 @@ static void fixed_cases(void)
 	CHECK(step(&p, EL, 40, 0, 102, 100) == 0);
 	CHECK(p.ch == 40 && p.first_ms == 102);
 	CHECK(step(&p, TK, 0, 0, 150, 100) == 0);
-	CHECK(step(&p, TK, 0, 0, 204, 100) == 40);
+	CHECK(step(&p, TK, 0, 0, 102 + FL100 - 1, 100) == 0);
+	CHECK(step(&p, TK, 0, 0, 102 + FL100, 100) == 40);
 
 	/* the same target again takes the earlier time, never a later one */
 	memset(&p, 0, sizeof(p));
 	CHECK(step(&p, EL, 36, 10, 0, 100) == 0);
-	CHECK(step(&p, EL, 36, 1, 102, 100) == 36);
+	CHECK(step(&p, EL, 36, 1, FL100, 100) == 36);
 	memset(&p, 0, sizeof(p));
 	CHECK(step(&p, EL, 36, 1, 0, 100) == 0);
-	CHECK(step(&p, EL, 36, 200, 102, 100) == 36);
+	CHECK(step(&p, EL, 36, 200, FL100, 100) == 36);
 
 	/* the target may be the channel in use: it is a switch like any other */
 	memset(&p, 0, sizeof(p));
 	CHECK(step(&p, EL, 6, 0, 0, 100) == 0);
-	CHECK(step(&p, TK, 0, 0, BI100, 100) == 6);
+	CHECK(step(&p, TK, 0, 0, FL100, 100) == 6);
 
 	/* no interval on the link: the floor is 100 TU, never 0 */
 	memset(&p, 0, sizeof(p));
 	CHECK(step(&p, EL, 36, 0, 0, 0) == 0);
 	CHECK(step(&p, TK, 0, 0, 0, 0) == 0);
-	CHECK(step(&p, TK, 0, 0, BI100 - 1, 0) == 0);
-	CHECK(step(&p, TK, 0, 0, BI100, 0) == 36);
+	CHECK(step(&p, TK, 0, 0, FL100 - 1, 0) == 0);
+	CHECK(step(&p, TK, 0, 0, FL100, 0) == 36);
 
 	/* the largest count and interval: no overflow, the time is far */
 	memset(&p, 0, sizeof(p));
 	CHECK(step(&p, EL, 36, 255, 0, 65535) == 0);
 	CHECK(p.due_ms == (u32)((uint64_t)255 * 65535 * 128 / 125));
 	CHECK(step(&p, TK, 0, 0, 70000, 65535) == 0);
-	CHECK(step(&p, TK, 0, 0, p.due_ms - 67108, 65535) == 0);
-	CHECK(step(&p, TK, 0, 0, p.due_ms - 67107, 65535) == 36);
+	CHECK(step(&p, TK, 0, 0, p.due_ms - 67118, 65535) == 0);
+	CHECK(step(&p, TK, 0, 0, p.due_ms - 67117, 65535) == 36);
 
 	/* the clock wraps */
 	memset(&p, 0, sizeof(p));
 	t0 = 0xfffffff0u;
 	CHECK(step(&p, EL, 36, 0, t0, 100) == 0);
-	CHECK(step(&p, TK, 0, 0, t0 + BI100 - 1, 100) == 0);
-	CHECK(step(&p, TK, 0, 0, t0 + BI100, 100) == 36);
+	CHECK(step(&p, TK, 0, 0, t0 + FL100 - 1, 100) == 0);
+	CHECK(step(&p, TK, 0, 0, t0 + FL100, 100) == 36);
 
 	/* nothing pending: the watchdog and a beacon without the element do nothing */
 	memset(&p, 0, sizeof(p));
@@ -181,9 +241,9 @@ static u8 model_step(struct model *m, enum rtw_csa_ev ev, u8 ch, u8 count, uint6
 	}
 	if (!m->active)
 		return 0;
-	if (now - m->first < bims)
+	if (now - m->first < (b * 128 + 124) / 125 + RTW_CSA_CLOCK_STEP_MS)
 		return 0;
-	if (m->due > now && m->due - now > bims)
+	if (m->due > now && m->due - now > bims + RTW_CSA_CLOCK_STEP_MS)
 		return 0;
 	m->active = 0;
 	return m->ch;
@@ -257,6 +317,18 @@ static void hold_cases(void)
 	/* nothing pending: a beacon without the element lets nothing go */
 	CHECK(op_is(ev1(&p, NO, 0, 0, 0, 0, 160), 0, 0, 0, 0));
 
+	/*
+	 * An element arriving after the link ended is fed as a cancel with its
+	 * channel, mode and plan still given (rtw_csa_pend_feed()): it lets the
+	 * hold go and takes none
+	 */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 149, 5, 1, 1, 0), 0, 149, 0, 0));
+	CHECK(op_is(ev1(&p, NO, 149, 5, 1, 1, 50), 149, 0, 0, 0));
+	CHECK(!p.held && !p.active && !p.quiet);
+	CHECK(op_is(ev1(&p, NO, 149, 5, 1, 1, 5000), 0, 0, 0, 0));
+	CHECK(!p.held && !p.active);
+
 	/* way out 1b, cancel by another target: the old one goes, the new one is held */
 	memset(&p, 0, sizeof(p));
 	CHECK(op_is(ev1(&p, EL, 36, 5, 1, 1, 0), 0, 36, 0, 0));
@@ -273,7 +345,7 @@ static void hold_cases(void)
 	/* way out 2, confirm on a beacon: the hold goes with the switch */
 	memset(&p, 0, sizeof(p));
 	CHECK(op_is(ev1(&p, EL, 149, 2, 1, 1, 0), 0, 149, 0, 0));
-	CHECK(op_is(ev1(&p, EL, 149, 1, 1, 1, BI100), 0, 0, 149, 149));
+	CHECK(op_is(ev1(&p, EL, 149, 1, 1, 1, FL100), 0, 0, 149, 149));
 	CHECK(!p.held && !p.active);
 	/* way out 2b, confirm on the watchdog (the AP left with count 1) */
 	memset(&p, 0, sizeof(p));
@@ -306,7 +378,7 @@ static void hold_cases(void)
 	/* mode 0: nothing is held, and the switch acts with no hold of its own */
 	memset(&p, 0, sizeof(p));
 	CHECK(op_is(ev1(&p, EL, 149, 2, 0, 1, 0), 0, 0, 0, 0));
-	CHECK(op_is(ev1(&p, EL, 149, 1, 0, 1, BI100), 0, 0, 149, 0));
+	CHECK(op_is(ev1(&p, EL, 149, 1, 0, 1, FL100), 0, 0, 149, 0));
 	/* mode 0 first, mode 1 later for the same target: held from the mode-1 frame */
 	memset(&p, 0, sizeof(p));
 	CHECK(op_is(ev1(&p, EL, 149, 9, 0, 1, 0), 0, 0, 0, 0));
@@ -320,7 +392,7 @@ static void hold_cases(void)
 		memset(&p, 0, sizeof(p));
 		CHECK(op_is(ev1(&p, EL, 165, 2, 1, 0, 0), 0, 0, 0, 0));
 		CHECK(!p.held);
-		CHECK(op_is(ev1(&p, EL, 165, 1, 1, 0, BI100), 0, 0, 165, 0));
+		CHECK(op_is(ev1(&p, EL, 165, 1, 1, 0, FL100), 0, 0, 165, 0));
 	}
 
 	/* the hold could not be taken (another switch holds): never let go as ours */
@@ -427,42 +499,49 @@ static void chbw_cases(void)
 	CHECK(!p.active);
 	/* a new run starts over: one full interval from its own first sight */
 	CHECK(rtw_bcn_chbw_step(&p, 1, base + 2 * BI100, 100) == 0);
-	CHECK(rtw_bcn_chbw_step(&p, 1, base + 3 * BI100 - 1, 100) == 0);
-	CHECK(rtw_bcn_chbw_step(&p, 1, base + 3 * BI100, 100) == 1);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + 2 * BI100 + FL100 - 1, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + 2 * BI100 + FL100, 100) == 1);
 
-	/* two forged beacons inside one interval end nothing; the real one cancels */
+	/* two forged beacons inside one interval end nothing, nor one interval apart; the real one cancels */
 	memset(&p, 0, sizeof(p));
 	CHECK(rtw_bcn_chbw_step(&p, 1, base, 100) == 0);
 	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100 / 2, 100) == 0);
 	CHECK(rtw_bcn_chbw_step(&p, 0, base + BI100 - 1, 100) == 0);
 	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100 + 1, 100) == 0);
 
-	/* an AP that moved its secondary: its beacon one full interval later ends the link, once */
+	/* the same coarse-clock pair of forged beacons ends nothing */
+	memset(&p, 0, sizeof(p));
+	CHECK(rtw_bcn_chbw_step(&p, 1, 0, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, 110, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, 112, 100) == 0);
+
+	/* an AP that moved its secondary: its first beacon past the floor ends the link, once */
 	memset(&p, 0, sizeof(p));
 	CHECK(rtw_bcn_chbw_step(&p, 1, base, 100) == 0);
-	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100 - 1, 100) == 0);
-	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100, 100) == 1);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + FL100 - 1, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + FL100, 100) == 1);
 	CHECK(!p.active);
-	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100 + 1, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + FL100 + 1, 100) == 0);
 
 	/* the link's own interval counts; none known: 100 TU */
 	memset(&p, 0, sizeof(p));
 	CHECK(rtw_bcn_chbw_step(&p, 1, 0, 1000) == 0);
-	CHECK(rtw_bcn_chbw_step(&p, 1, 1023, 1000) == 0);
-	CHECK(rtw_bcn_chbw_step(&p, 1, 1024, 1000) == 1);
+	CHECK(rtw_bcn_chbw_step(&p, 1, 1024 + RTW_CSA_CLOCK_STEP_MS - 1, 1000) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, 1024 + RTW_CSA_CLOCK_STEP_MS, 1000) == 1);
 	memset(&p, 0, sizeof(p));
 	CHECK(rtw_bcn_chbw_step(&p, 1, 0, 0) == 0);
-	CHECK(rtw_bcn_chbw_step(&p, 1, BI100 - 1, 0) == 0);
-	CHECK(rtw_bcn_chbw_step(&p, 1, BI100, 0) == 1);
+	CHECK(rtw_bcn_chbw_step(&p, 1, FL100 - 1, 0) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, FL100, 0) == 1);
 
-	/* random histories: it ends the link exactly at the first beacon of a run of such beacons one interval long */
+	/* random histories: it ends the link exactly at the first beacon of a run of such beacons as long as the floor */
 	srand(7);
 	for (i = 0; i < 20000; i++) {
 		u32 now = base + (u32)(rand() % 64);
 		u32 run_first = 0;
 		int in_run = 0, n;
 		u16 bi = (rand() % 4) ? 100 : (u16)(rand() % 300);
-		u32 bi_ms = bi ? (u32)bi * 128 / 125 : BI100;
+		u32 bi_ms = rtw_csa_floor_ms(bi);
 
 		memset(&p, 0, sizeof(p));
 		for (n = 0; n < 40; n++) {

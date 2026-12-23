@@ -76,6 +76,14 @@ static inline u32 rtw_csa_bi_tu(u16 bi_tu)
 	return bi_tu ? bi_tu : RTW_CSA_DFT_BI_TU;
 }
 
+/* the floor as it is before the margin: one interval, rounded down, no clock step */
+#define RTW_CSA_CLOCK_STEP_MS 10
+
+static inline u32 rtw_csa_floor_ms(u16 bi_tu)
+{
+	return rtw_csa_tu_ms(rtw_csa_bi_tu(bi_tu));
+}
+
 /*
  * Feed one event; returns the channel to switch to when the pending switch
  * acts now (the state is then cleared), else 0.
