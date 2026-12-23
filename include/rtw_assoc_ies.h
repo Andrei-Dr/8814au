@@ -31,10 +31,16 @@
 
 /*
  * The elements of the stored frame of len bytes, behind its header and skip
- * more bytes, and how many bytes they are (*ies_len).
+ * more bytes, and how many bytes they are (*ies_len). A frame that is not
+ * there, or that is shorter than its header and those bytes, has none: NULL
+ * and a length of 0, never a length with the header taken off below zero.
  */
 static inline const u8 *rtw_stored_frame_ies(const u8 *frame, u32 len, u32 skip, u32 *ies_len)
 {
+	*ies_len = 0;
+	if (!frame || len < RTW_STORED_HDR_LEN + skip)
+		return NULL;
+
 	*ies_len = len - RTW_STORED_HDR_LEN - skip;
 	return frame + RTW_STORED_HDR_LEN + skip;
 }

@@ -1979,3 +1979,23 @@ perl s/(\t+)(if \(rtw_rx_ap_may_forward\([^\n]*\n)(.*?)\t+pskb2 = rtw_skb_clone\
 mutant regression 1319 (rx.rules): the receive path hands a frame to the transmit side from a second place, which asks nothing
 file core/rtw_recv.c
 perl s/(\t+)(ret = rtw_recv_indicatepkt\(padapter, prframe\);)/$1rtw_xmit(padapter, &prframe->u.hdr.pkt);\n$1$2/
+
+mutant regression 1330 (assoc-frames.rules): the roam report takes the header off the stored request's length by itself again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/roam_info\.req_ie_len = req_ie_len;/roam_info.req_ie_len = pmlmepriv->assoc_req_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 2;/
+
+mutant regression 1331 (assoc-frames.rules): the link report reads the response's elements from the stored frame by itself, with no look at its length
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\t\t, req_ie_len\n)\t\t\t\t, resp_ie\n/$1\t\t\t\t, pmlmepriv->assoc_rsp + sizeof(struct rtw_ieee80211_hdr_3addr) + 6\n/
+
+mutant regression 1332 (assoc-frames.rules): the request's elements are measured with the response's length
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_stored_frame_ies\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len,/rtw_stored_frame_ies(pmlmepriv->assoc_req, pmlmepriv->assoc_rsp_len,/
+
+mutant regression 1333 (assoc-frames.rules): the response's report steps over the request's two bytes instead of its own six
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(pmlmepriv->assoc_rsp_len, )RTW_STORED_ASSOC_RSP_SKIP/$1RTW_STORED_ASSOC_REQ_SKIP/
+
+mutant regression 1334 (assoc-frames.rules): one more report in the file hands the stored request on with the length as it stands, unmeasured
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\nvoid rtw_cfg80211_indicate_connect\(_adapter \*padapter\)\n)/\nstatic void rtw_cfg80211_report_req_again(_adapter *padapter)\n{\n\tstruct mlme_priv *pmlmepriv = &padapter->mlmepriv;\n\n\tcfg80211_connect_result(padapter->pnetdev, NULL, pmlmepriv->assoc_req, pmlmepriv->assoc_req_len, NULL, 0, 0, GFP_ATOMIC);\n}\n$1/

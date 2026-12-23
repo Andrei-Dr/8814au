@@ -1262,6 +1262,8 @@ void rtw_cfg80211_indicate_connect(_adapter *padapter)
 	struct wireless_dev *pwdev = padapter->rtw_wdev;
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
 	_irqL irqL;
+	const u8 *req_ie, *resp_ie;
+	u32 req_ie_len, resp_ie_len;
 #ifdef CONFIG_P2P
 	struct wifidirect_info *pwdinfo = &(padapter->wdinfo);
 #endif
@@ -1327,6 +1329,15 @@ check_bss:
 
 	_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
 
+	/*
+	 * The elements of the request this station built and of the response
+	 * it took. Either copy can be missing here (a request that was never
+	 * built, a copy that found no memory): then there are none, and no
+	 * length with a header taken off nothing (rtw_assoc_ies.h).
+	 */
+	req_ie = rtw_stored_frame_ies(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len, RTW_STORED_ASSOC_REQ_SKIP, &req_ie_len);
+	resp_ie = rtw_stored_frame_ies(pmlmepriv->assoc_rsp, pmlmepriv->assoc_rsp_len, RTW_STORED_ASSOC_RSP_SKIP, &resp_ie_len);
+
 	if (rtw_to_roam(padapter) > 0) {
 		#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 39) || defined(COMPAT_KERNEL_RELEASE)
 		struct wiphy *wiphy = pwdev->wiphy;
@@ -1344,10 +1355,10 @@ check_bss:
 #else
 		roam_info.bssid = cur_network->network.MacAddress;
 #endif
-		roam_info.req_ie = pmlmepriv->assoc_req + sizeof(struct rtw_ieee80211_hdr_3addr) + 2;
-		roam_info.req_ie_len = pmlmepriv->assoc_req_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 2;
-		roam_info.resp_ie = pmlmepriv->assoc_rsp + sizeof(struct rtw_ieee80211_hdr_3addr) + 6;
-		roam_info.resp_ie_len = pmlmepriv->assoc_rsp_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 6;
+		roam_info.req_ie = req_ie;
+		roam_info.req_ie_len = req_ie_len;
+		roam_info.resp_ie = resp_ie;
+		roam_info.resp_ie_len = resp_ie_len;
 
 		cfg80211_roamed(padapter->pnetdev, &roam_info, GFP_ATOMIC);
 		pwdev_priv->cfg_link_up = true;
@@ -1357,10 +1368,10 @@ check_bss:
 			, notify_channel
 			#endif
 			, cur_network->network.MacAddress
-			, pmlmepriv->assoc_req + sizeof(struct rtw_ieee80211_hdr_3addr) + 2
-			, pmlmepriv->assoc_req_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 2
-			, pmlmepriv->assoc_rsp + sizeof(struct rtw_ieee80211_hdr_3addr) + 6
-			, pmlmepriv->assoc_rsp_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 6
+			, req_ie
+			, req_ie_len
+			, resp_ie
+			, resp_ie_len
 			, GFP_ATOMIC);
 		pwdev_priv->cfg_link_up = true;
 		#endif /*LINUX_VERSION_CODE >= KERNEL_VERSION(4, 12, 0)*/
@@ -1378,10 +1389,10 @@ check_bss:
 
 		if (check_fwstate(pmlmepriv, WIFI_MONITOR_STATE) != _TRUE) {
 			rtw_cfg80211_connect_result(pwdev, cur_network->network.MacAddress
-				, pmlmepriv->assoc_req + sizeof(struct rtw_ieee80211_hdr_3addr) + 2
-				, pmlmepriv->assoc_req_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 2
-				, pmlmepriv->assoc_rsp + sizeof(struct rtw_ieee80211_hdr_3addr) + 6
-				, pmlmepriv->assoc_rsp_len - sizeof(struct rtw_ieee80211_hdr_3addr) - 6
+				, req_ie
+				, req_ie_len
+				, resp_ie
+				, resp_ie_len
 				, WLAN_STATUS_SUCCESS, GFP_ATOMIC);
 			pwdev_priv->cfg_link_up = true;
 		}

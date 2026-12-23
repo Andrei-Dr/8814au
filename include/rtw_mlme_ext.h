@@ -18,6 +18,7 @@
 #include <rtw_sta_liveness.h>
 #include <rtw_join_width.h>
 #include <rtw_join_abort.h>
+#include <rtw_assoc_ies.h>
 
 
 /*	Commented by Albert 20101105
