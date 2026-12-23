@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# A management frame is built in a frame and a buffer that
+# alloc_mgtxmitframe() takes from two small pools of their own. Handing the
+# frame over (dump_mgntframe() and its variants) gives both to the transmit
+# path, which returns them to the pools. A builder that leaves between the
+# allocation and the hand-over has to give both back itself:
+# rtw_free_xmitbuf() for the buffer, which is read from the frame, then
+# rtw_free_xmitframe() for the frame. One that leaves without doing so takes
+# a frame and a buffer out of the pools, and they do not come back; with a
+# pool empty the interface builds no management frame at all (the same flaw
+# in the Linux kernel's staging rtl8723bs: CVE-2026-100076).
+#
+# These rules hold the two builders of the module's build that have such an
+# exit: what the exit gives back and in which order, and that between the
+# allocation and the hand-over the builder leaves at no other place than the
+# failed allocation and that exit. The conditions of the exits are the ones
+# the builders had, so neither builds a frame less than before.
+
+rule a probe response that is not built gives its buffer and its frame back to the pools before the builder leaves, and the builder has no other exit between the allocation and the hand-over
+in core/rtw_mlme_ext.c issue_probersp
+guard if \(cur_network->IELength > MAX_IE_SZ\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => return; before dump_mgntframe\(
+order pmgntframe = alloc_mgtxmitframe\(pxmitpriv\); => return; => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => return; => dump_mgntframe\(padapter, pmgntframe\);
+never ^goto
+count 1 alloc_mgtxmitframe\(
+count 1 dump_mgntframe\(
+
+rule an association response that is not built gives its buffer and its frame back to the pools before the builder leaves, and the builder has no other exit between the allocation and the hand-over
+in core/rtw_mlme_ext.c issue_asocrsp
+then if \(\(pkt_type == WIFI_ASSOCRSP\) \|\| \(pkt_type == WIFI_REASSOCRSP\)\) => else \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => return;
+order pmgntframe = alloc_mgtxmitframe\(pxmitpriv\); => return; => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => return; => dump_mgntframe\(padapter, pmgntframe\);
+need ^set_frame_sub_type\(pwlanhdr, pkt_type\);$
+never ^goto
+count 1 alloc_mgtxmitframe\(
+count 1 dump_mgntframe\(
