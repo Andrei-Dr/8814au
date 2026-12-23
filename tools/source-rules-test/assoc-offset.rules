@@ -1,0 +1,32 @@
+# The side of a station's secondary channel when its association response is
+# in. The join takes the side from the scan entry and asks the channel set in
+# force whether it has the link's width whole on that side (join_cmd_hdl()).
+# The HT operation element of the response names a side again, and
+# rtw_update_ht_cap() used to put the link on it for every width above
+# 20 MHz, with no question: a response that names the other side, from the AP
+# or from whoever answers the request first with the AP's address, moved a
+# 40 MHz link onto a pair of channels nothing had asked the set about, and
+# one that names no side left a wide link with none.
+#
+# What a response's side means is the rule's to say (rtw_ht_op_sta_offset(),
+# rtw_sta_assoc_offset(), rtw_sta_side_in_plan(), include/rtw_chplan_rules.h,
+# tested in tools/chplan-change-test); these rules hold the places that use
+# it. The width is not written there at all: the association request has
+# told the AP how wide the station receives.
+
+rule the side an association response names replaces the join's only when rtw_sta_assoc_offset() says to ask and the channel set in force has the link whole on that side
+in core/rtw_mlme.c rtw_update_ht_cap
+need ^u8 rsp_offset = rtw_ht_op_sta_offset\(pmlmeinfo->HT_info\.infos\[0\]\);$
+need ^enum rtw_assoc_offset take = rtw_sta_assoc_offset\(pmlmeext->cur_ch_offset, rsp_offset\);$
+guard if \(take == RTW_ASSOC_OFFSET_ASK && rtw_rfctl_chset_sta_side_whole\(adapter_to_rfctl\(padapter\), pmlmeext->cur_channel, pmlmeext->cur_bwmode, rsp_offset\)\) => pmlmeext->cur_ch_offset = rsp_offset;
+count 1 pmlmeext->cur_ch_offset = [^=]
+count 1 rsp_offset = [^=]
+count 1 take = [^=]
+never pmlmeext->cur_bwmode = [^=]
+never infos\[0\] & 0x3
+
+rule the channel set is asked about a side with the helper the join asks with, and the answer is rtw_sta_side_in_plan()'s
+in core/rtw_mlme_ext.c rtw_rfctl_chset_sta_side_whole
+call rtw_rfctl_chset_sta_widths\(rfctl, ch, bw, offset, whole\);
+need ^return rtw_sta_side_in_plan\(bw, whole\);$
+count 1 ^return

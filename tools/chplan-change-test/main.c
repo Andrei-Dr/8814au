@@ -1248,9 +1248,123 @@ static void test_sta_width(void)
 			}
 }
 
+/*
+ * The side of a station's secondary channel after its association response.
+ * Two worlds. The block: the four 20 MHz channels of above; a primary channel
+ * has one partner for 40 MHz (the lower channel of a pair has it above), so
+ * the other side names a pair that is none, as on 5 GHz. The line: a primary
+ * channel with a partner on either side, as on 2.4 GHz, 40 MHz wide at most.
+ * What the set says of the widths is worked out as
+ * rtw_rfctl_chset_sta_widths() gives it for a side: the 40 MHz pair of that
+ * side ("no side" is asked about as the upper one), the 80 MHz width
+ * whatever the side.
+ */
+static bool side_fits(unsigned int side, unsigned int primary)
+{
+	return side == RTW_STA_OFFSET_LOWER ? !(primary & 1) : (primary & 1);
+}
+
+/* the block: the channels a 40 MHz width covers on a side, none when the primary channel has no such pair */
+static unsigned int block_pair(unsigned int side, unsigned int primary)
+{
+	return side_fits(side, primary) ? 3u << (primary & ~1u) : 0;
+}
+
+/* the line: bit 0 the channel below the primary, bit 1 the primary, bit 2 the one above */
+static unsigned int line_pair(unsigned int side)
+{
+	return side == RTW_STA_OFFSET_LOWER ? 6u : 3u;
+}
+
+/* the side of the link after the response, put together as rtw_update_ht_cap() does; @asked: whether the set was asked */
+static unsigned int assoc_offset_run(unsigned int bw, unsigned int join, unsigned int field,
+				     const bool whole[RTW_STA_BW_MAX + 1], bool *asked)
+{
+	unsigned int rsp = rtw_ht_op_sta_offset(field);
+	enum rtw_assoc_offset take = rtw_sta_assoc_offset(join, rsp);
+
+	*asked = take == RTW_ASSOC_OFFSET_ASK;
+	return take == RTW_ASSOC_OFFSET_ASK && rtw_sta_side_in_plan(bw, whole) ? rsp : join;
+}
+
+static void test_assoc_offset(void)
+{
+	static const char *const side[] = { "no", "the lower", "the upper" };
+	unsigned int set, primary, bw, join, field, rsp, got, pair;
+	bool whole[RTW_STA_BW_MAX + 1], asked;
+
+	/* the field is two bits of its byte */
+	for (field = 0; field < 256; field++) {
+		rsp = rtw_ht_op_sta_offset(field);
+		CHECK(rsp == ((field & 3) == 1 ? RTW_STA_OFFSET_LOWER : (field & 3) == 3 ? RTW_STA_OFFSET_UPPER : RTW_STA_OFFSET_NONE),
+		      "an offset field of %#x names side %u", field, rsp);
+	}
+
+	/* a width that has no secondary channel, or that no link has, has no side whole */
+	whole[0] = whole[1] = whole[2] = true;
+	CHECK(!rtw_sta_side_in_plan(0, whole), "a 20 MHz width has a side whole");
+	CHECK(!rtw_sta_side_in_plan(RTW_STA_BW_MAX + 1, whole), "a width above 80 MHz has a side whole");
+
+	for (set = 0; set < 16; set++)
+		for (primary = 0; primary < 4; primary++)
+			for (bw = 1; bw <= RTW_STA_BW_MAX; bw++)
+				for (join = 0; join <= 2; join++)
+					for (field = 0; field < 4; field++) {
+						rsp = rtw_ht_op_sta_offset(field);
+						pair = block_pair(rsp, primary);
+						whole[0] = true;
+						whole[1] = pair && (pair & ~set) == 0;
+						whole[2] = bw >= 2 && (0xfu & ~set) == 0;
+						got = assoc_offset_run(bw, join, field, whole, &asked);
+
+						CHECK(got == join || got == rsp,
+						      "block, set %x, primary %u, width %u, joined on %s side, the response names %s: side %u out of nowhere",
+						      set, primary, bw, side[join], side[rsp], got);
+						CHECK(asked == (rsp != RTW_STA_OFFSET_NONE && rsp != join),
+						      "block, set %x, primary %u, width %u, joined on %s side, the response names %s: the set %s asked",
+						      set, primary, bw, side[join], side[rsp], asked ? "is" : "is not");
+						if (join != RTW_STA_OFFSET_NONE)
+							CHECK(got != RTW_STA_OFFSET_NONE,
+							      "block, set %x, primary %u, width %u, joined on %s side: a response that names none leaves the link without one",
+							      set, primary, bw, side[join]);
+						if (got != join) {
+							CHECK(rsp != RTW_STA_OFFSET_NONE && side_fits(rsp, primary),
+							      "block, set %x, primary %u, width %u, joined on %s side: %s side taken, which the primary channel does not have",
+							      set, primary, bw, side[join], side[rsp]);
+							CHECK((sta_covered(primary, bw) & ~set) == 0,
+							      "block, set %x, primary %u, width %u, joined on %s side: %s side taken with a channel of the link outside the set",
+							      set, primary, bw, side[join], side[rsp]);
+						} else if (rsp != RTW_STA_OFFSET_NONE && rsp != join) {
+							CHECK(!side_fits(rsp, primary) || (sta_covered(primary, bw) & ~set) != 0,
+							      "block, set %x, primary %u, width %u, joined on %s side: %s side refused though the set has the link whole on it",
+							      set, primary, bw, side[join], side[rsp]);
+						}
+					}
+
+	for (set = 0; set < 8; set++)
+		for (join = 0; join <= 2; join++)
+			for (field = 0; field < 4; field++) {
+				rsp = rtw_ht_op_sta_offset(field);
+				whole[0] = true;
+				whole[1] = (line_pair(rsp) & ~set) == 0;
+				whole[2] = false;
+				got = assoc_offset_run(1, join, field, whole, &asked);
+
+				if (rsp != RTW_STA_OFFSET_NONE && rsp != join)
+					CHECK(got == ((line_pair(rsp) & ~set) == 0 ? rsp : join),
+					      "line, set %x, joined on %s side, the response names %s: the link is on side %u",
+					      set, side[join], side[rsp], got);
+				else
+					CHECK(got == join && !asked,
+					      "line, set %x, joined on %s side, the response names %s: the link is on side %u, the set %s asked",
+					      set, side[join], side[rsp], got, asked ? "is" : "is not");
+			}
+}
+
 int main(void)
 {
 	test_sta_width();
+	test_assoc_offset();
 	test_ch_rule();
 	test_narrow();
 	test_ht40();

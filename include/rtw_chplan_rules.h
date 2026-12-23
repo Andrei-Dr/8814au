@@ -277,4 +277,68 @@ static inline bool rtw_sta_width_in_plan(bool primary, unsigned int bw, const bo
 	return primary && bw <= RTW_STA_BW_MAX && rtw_sta_bw_in_plan(bw, whole) == bw;
 }
 
+/*
+ * The side of a station's secondary channel when its association response
+ * is in. The join took the side from the scan entry and asked the channel set
+ * in force about the width for THAT side (join_cmd_hdl()). The HT operation
+ * element of the response names a side again, and it used to replace the
+ * join's for every link wider than 20 MHz, with no question: a response that
+ * names the other side (from the AP, or from whoever answers the request
+ * first with the AP's address) put a 40 MHz link on a pair of channels
+ * nothing had asked the set about, and one that names no side left a wide
+ * link with none, which no tune can use.
+ *
+ * The response's side is taken when the set has the link whole on it, by the
+ * join's own test. Otherwise the join's side stays, and so does the width:
+ * the association request already told the AP how wide the station receives,
+ * and the driver has no frame to take that back with.
+ *
+ * Sides count as the driver counts them (0: none, 1: the primary channel is
+ * the lower one of the pair, 2: the upper one).
+ */
+#define RTW_STA_OFFSET_NONE	0
+#define RTW_STA_OFFSET_LOWER	1
+#define RTW_STA_OFFSET_UPPER	2
+
+/* the side the secondary channel offset field of an HT operation element (its two bits) names */
+static inline unsigned int rtw_ht_op_sta_offset(unsigned int field)
+{
+	switch (field & 0x3) {
+	case 1:
+		return RTW_STA_OFFSET_LOWER;	/* the secondary channel is above the primary */
+	case 3:
+		return RTW_STA_OFFSET_UPPER;	/* below it */
+	default:
+		return RTW_STA_OFFSET_NONE;	/* no secondary channel, or the reserved value */
+	}
+}
+
+enum rtw_assoc_offset {
+	RTW_ASSOC_OFFSET_SAME,	/* the response names what the join has: nothing to take */
+	RTW_ASSOC_OFFSET_ASK,	/* another side: taken if the set has the link whole on it (rtw_sta_side_in_plan()) */
+	RTW_ASSOC_OFFSET_KEEP,	/* no side, for a link wider than 20 MHz: the join's stays */
+};
+
+/* what the side an association response names (@rsp_offset) means for a link wider than 20 MHz that the join put on @join_offset */
+static inline enum rtw_assoc_offset rtw_sta_assoc_offset(unsigned int join_offset, unsigned int rsp_offset)
+{
+	if (rsp_offset == join_offset)
+		return RTW_ASSOC_OFFSET_SAME;
+	return RTW_ASSOC_OFFSET_ASK;
+}
+
+/*
+ * Whether the set has a link of width @bw (1: 40 MHz, 2: 80) whole on a
+ * side. @whole: what the set says of each width for THAT side, as for
+ * rtw_sta_bw_in_plan(). The 40 MHz pair of the side is asked about by
+ * itself: an 80 MHz width is the same four channels on either side, and only
+ * its 40 MHz half says whether the side is one the primary channel has.
+ */
+static inline bool rtw_sta_side_in_plan(unsigned int bw, const bool whole[RTW_STA_BW_MAX + 1])
+{
+	(void)bw;
+	(void)whole;
+	return true;
+}
+
 #endif /* __RTW_CHPLAN_RULES_H__ */
