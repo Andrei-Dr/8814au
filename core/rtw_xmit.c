@@ -6284,6 +6284,128 @@ inline bool xmitframe_hiq_filter(struct xmit_frame *xmitframe)
 
 #if defined(CONFIG_AP_MODE) || defined(CONFIG_TDLS)
 
+/*
+ * What an AP parks for stations in power save comes out of the one pool of
+ * transmit frames that every station shares (NR_XMITFRAME), and a station is
+ * taken to be asleep on a bit of a frame header that nothing authenticates.
+ * Parked frames used to have no bound: frames for one station that stayed
+ * asleep took the whole pool, and the AP sent nothing to anybody. Two bounds
+ * now:
+ *
+ * - One station's sleep queue holds RTW_SLEEPQ_STA_MAX frames, half the pool.
+ *   At the bound the oldest parked frame goes back to the pool and the new
+ *   one is parked.
+ * - The sleep queues of all stations together hold RTW_SLEEPQ_ALL_MAX frames:
+ *   RTW_SLEEPQ_RESERVE frames, a quarter of the pool, are left to the
+ *   stations that are awake whatever is parked. At that point a station's
+ *   new frame takes the place of its own oldest one, or is dropped when the
+ *   station has none parked.
+ *
+ * A station in power save with the traffic of one (some frames a beacon
+ * interval) meets neither; one that stays asleep through more than half the
+ * pool of traffic loses the oldest of it. The frames for group addresses, on
+ * the queue of the broadcast entry, are not counted and not bounded here:
+ * every one of them asks for the queue's release.
+ *
+ * No queue, list, timer or work is added. The bounds are kept where a frame
+ * is parked, under pxmitpriv->lock and the queue's lock: the two locks
+ * rtw_free_stainfo() empties a sleep queue under, and pxmitpriv->lock is the
+ * one every site that parks or releases a frame holds.
+ */
+#define RTW_SLEEPQ_RESERVE	(NR_XMITFRAME / 4)
+#define RTW_SLEEPQ_STA_MAX	(NR_XMITFRAME / 2)
+#define RTW_SLEEPQ_ALL_MAX	(NR_XMITFRAME - RTW_SLEEPQ_RESERVE)
+
+/* Is the access category of a frame of this priority trigger-enabled for the station: what sleepq_ac_len counts. */
+static u8 rtw_sleepq_wmmps_ac(struct sta_info *psta, u8 priority)
+{
+	switch (priority) {
+	case 1:
+	case 2:
+		return psta->uapsd_bk & BIT(0);
+	case 4:
+	case 5:
+		return psta->uapsd_vi & BIT(0);
+	case 6:
+	case 7:
+		return psta->uapsd_vo & BIT(0);
+	case 0:
+	case 3:
+	default:
+		return psta->uapsd_be & BIT(0);
+	}
+}
+
+/*
+ * _TRUE when the sleep queues of all stations hold what they may. Parked
+ * frames are counted, not free ones: the pool also runs low on traffic to
+ * stations that are awake, and that is no reason to drop the frames of one in
+ * power save. They are counted over the adapter's station entries (a fixed
+ * array; an entry that is not in use holds none, rtw_free_stainfo() sees to
+ * it), and only when fewer frames than the reserve are free: a parked frame is
+ * not a free one, so with the reserve free the queues cannot be full. Every
+ * writer of sleepq_len holds pxmitpriv->lock, as the caller does.
+ */
+static bool rtw_sleepq_all_full(_adapter *padapter)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	u32 parked = 0;
+	int i;
+
+	if (pxmitpriv->free_xmitframe_cnt >= RTW_SLEEPQ_RESERVE)
+		return _FALSE;
+
+	for (i = 0; i < NUM_STA; i++) {
+		struct sta_info *psta = rtw_get_stainfo_by_offset(pstapriv, i);
+
+		if (psta != pstapriv->bcmc_entry)
+			parked += psta->sleepq_len;
+	}
+
+	return parked >= RTW_SLEEPQ_ALL_MAX;
+}
+
+/*
+ * Gives the oldest frame of a station's sleep queue back to the pool, with
+ * its packet. A parked frame holds no transmit buffer yet (the bus code
+ * attaches one when it sends). _FALSE when the queue holds no frame.
+ */
+static bool rtw_sleepq_drop_oldest(_adapter *padapter, struct sta_info *psta)
+{
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	_list *phead = get_list_head(&psta->sleep_q);
+	_list *plist = get_next(phead);
+	struct xmit_frame *poldest;
+
+	if (rtw_end_of_queue_search(phead, plist) == _TRUE)
+		return _FALSE;
+
+	poldest = LIST_CONTAINOR(plist, struct xmit_frame, list);
+	rtw_list_delete(&poldest->list);
+	psta->sleepq_len--;
+	if (rtw_sleepq_wmmps_ac(psta, poldest->attrib.priority))
+		psta->sleepq_ac_len--;
+	rtw_free_xmitframe(pxmitpriv, poldest);
+	pxmitpriv->tx_drop++;
+
+	return _TRUE;
+}
+
+/*
+ * Room for one more frame on the sleep queue of a station that is asleep:
+ * there is room, or the station's oldest parked frame makes it. _FALSE when
+ * the frame cannot be parked (the queues of all stations are full and this
+ * one holds nothing to give back).
+ */
+static bool rtw_sleepq_make_room(_adapter *padapter, struct sta_info *psta)
+{
+	if (psta->sleepq_len < RTW_SLEEPQ_STA_MAX && !rtw_sleepq_all_full(padapter))
+		return _TRUE;
+
+	return rtw_sleepq_drop_oldest(padapter, psta);
+}
+
 sint xmitframe_enqueue_for_sleeping_sta(_adapter *padapter, struct xmit_frame *pxmitframe)
 {
 	_irqL irqL;
@@ -6395,6 +6517,19 @@ sint xmitframe_enqueue_for_sleeping_sta(_adapter *padapter, struct xmit_frame *p
 		u8 wmmps_ac = 0;
 
 		if (rtw_tim_map_is_set(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid)) {
+			/*
+			 * The bounds of the sleep queues (RTW_SLEEPQ_STA_MAX
+			 * above). A frame that cannot be parked is dropped
+			 * here, and taken as far as the caller goes: the
+			 * station is asleep, it is not sent.
+			 */
+			if (!rtw_sleepq_make_room(padapter, psta)) {
+				rtw_free_xmitframe(&padapter->xmitpriv, pxmitframe);
+				padapter->xmitpriv.tx_drop++;
+				ret = _TRUE;
+				goto exit;
+			}
+
 			rtw_list_delete(&pxmitframe->list);
 
 			/* _enter_critical_bh(&psta->sleep_q.lock, &irqL);	 */
@@ -6403,25 +6538,7 @@ sint xmitframe_enqueue_for_sleeping_sta(_adapter *padapter, struct xmit_frame *p
 
 			psta->sleepq_len++;
 
-			switch (pattrib->priority) {
-			case 1:
-			case 2:
-				wmmps_ac = psta->uapsd_bk & BIT(0);
-				break;
-			case 4:
-			case 5:
-				wmmps_ac = psta->uapsd_vi & BIT(0);
-				break;
-			case 6:
-			case 7:
-				wmmps_ac = psta->uapsd_vo & BIT(0);
-				break;
-			case 0:
-			case 3:
-			default:
-				wmmps_ac = psta->uapsd_be & BIT(0);
-				break;
-			}
+			wmmps_ac = rtw_sleepq_wmmps_ac(psta, pattrib->priority);
 
 			if (wmmps_ac)
 				psta->sleepq_ac_len++;
@@ -6456,6 +6573,7 @@ sint xmitframe_enqueue_for_sleeping_sta(_adapter *padapter, struct xmit_frame *p
 
 	}
 
+exit:
 	_exit_critical_bh(&psta->sleep_q.lock, &irqL);
 
 	return ret;

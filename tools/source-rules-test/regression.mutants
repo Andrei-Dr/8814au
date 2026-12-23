@@ -2604,3 +2604,63 @@ perl s/\ttokens\[tid\] = 0;\n(\t\*waiting \|= \(u8\)\(1 << tid\);\n\}\n)/$1/
 mutant regression 2023 (block-ack.rules): a request the data path could not queue leaves its class marked
 file core/rtw_mlme.c
 perl s/(\t\t\tif \(rtw_addbareq_cmd\(padapter, \(u8\) priority, pattrib->ra\) != _SUCCESS\)\n)\t\t\t\tpsta->htpriv\.candidate_tid_bitmap &= ~BIT\(\(u8\)priority\);/$1\t\t\t\t;/
+
+mutant regression 1490 (ap-sleep-queue.rules): the bound of one station's sleep queue is gone, the frames for one sleeper take the pool again
+file core/rtw_xmit.c
+perl s/psta->sleepq_len < RTW_SLEEPQ_STA_MAX && //
+
+mutant regression 1491 (ap-sleep-queue.rules): one station's sleep queue takes one frame more than its bound
+file core/rtw_xmit.c
+perl s/psta->sleepq_len < RTW_SLEEPQ_STA_MAX/psta->sleepq_len <= RTW_SLEEPQ_STA_MAX/
+
+mutant regression 1492 (ap-sleep-queue.rules): the oldest parked frame is unlinked and not given back, a slot of the pool and a packet leak at every drop
+file core/rtw_xmit.c
+perl s/\trtw_free_xmitframe\(pxmitpriv, poldest\);\n//
+
+mutant regression 1493 (ap-sleep-queue.rules): the count of parked frames is not stepped back when the oldest one gives way
+file core/rtw_xmit.c
+perl s/(rtw_list_delete\(&poldest->list\);\n)\tpsta->sleepq_len--;\n/$1/
+
+mutant regression 1494 (ap-sleep-queue.rules): the test of all sleep queues against the reserve is gone, sleepers together take the pool
+file core/rtw_xmit.c
+perl s/ && !rtw_sleepq_all_full\(padapter\)//
+
+mutant regression 1495 (ap-sleep-queue.rules): room is made, and a frame dropped, ahead of the test that the station is asleep: for a station that is awake too
+file core/rtw_xmit.c
+perl s/(\tif \(psta->state & WIFI_SLEEP_STATE\) \{\n\t\tu8 wmmps_ac = 0;\n\n\t\tif \(rtw_tim_map_is_set\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\)\) \{\n)((?:\t\t\t\/\*.*?\*\/\n)?\t\t\tif \(!rtw_sleepq_make_room\(padapter, psta\)\) \{\n.*?\n\t\t\t\}\n\n)/$2$1/s
+
+mutant regression 1496 (ap-sleep-queue.rules): the count of parked delivery-enabled frames is not stepped back when the oldest one gives way
+file core/rtw_xmit.c
+perl s/\tif \(rtw_sleepq_wmmps_ac\(psta, poldest->attrib\.priority\)\)\n\t\tpsta->sleepq_ac_len--;\n//
+
+mutant regression 1497 (ap-sleep-queue.rules): the newest parked frame gives way instead of the oldest
+file core/rtw_xmit.c
+perl s/_list \*plist = get_next\(phead\);(\n\tstruct xmit_frame \*poldest;)/_list *plist = phead->prev;$1/
+
+mutant regression 1498 (ap-sleep-queue.rules): parked frames are not counted: a pool that is low on traffic to stations that are awake drops the frames of every station in power save
+file core/rtw_xmit.c
+perl s/\treturn parked >= RTW_SLEEPQ_ALL_MAX;/\treturn _TRUE;/
+
+mutant regression 1499 (ap-sleep-queue.rules): the group's queue is counted with the stations' queues
+file core/rtw_xmit.c
+perl s/\t\tif \(psta != pstapriv->bcmc_entry\)\n\t\t\tparked \+= /\t\tparked += /
+
+mutant regression 1500 (ap-sleep-queue.rules): a frame that finds no room is taken and not given back to the pool
+file core/rtw_xmit.c
+perl s/\t\t\t\trtw_free_xmitframe\(&padapter->xmitpriv, pxmitframe\);\n//
+
+mutant regression 1501 (ap-sleep-queue.rules): a frame that finds no room is given back and not taken: the caller sends a frame it no longer owns
+file core/rtw_xmit.c
+perl s/(padapter->xmitpriv\.tx_drop\+\+;\n)\t\t\t\tret = _TRUE;\n/$1/
+
+mutant regression 1502 (ap-sleep-queue.rules): all sleep queues together take one frame of the reserve
+file core/rtw_xmit.c
+perl s/return parked >= RTW_SLEEPQ_ALL_MAX;/return parked > RTW_SLEEPQ_ALL_MAX;/
+
+mutant regression 1503 (ap-sleep-queue.rules): the reserve for the stations that are awake is halved
+file core/rtw_xmit.c
+perl s/#define RTW_SLEEPQ_RESERVE\t\(NR_XMITFRAME \/ 4\)/#define RTW_SLEEPQ_RESERVE\t(NR_XMITFRAME \/ 8)/
+
+mutant regression 1504 (ap-sleep-queue.rules): a frame is counted as parked once more, ahead of the bounds
+file core/rtw_xmit.c
+perl s/(\t\t\tif \(!rtw_sleepq_make_room\(padapter, psta\)\) \{\n)/\t\t\tpsta->sleepq_len++;\n$1/
