@@ -55,6 +55,7 @@ int shim_lock_errors;
 int shim_warnings;
 void (*enter_hook)(void);
 _lock *enter_hook_at;
+int enter_hook_skip;
 long shim_live_allocs;
 int shim_section_depth[CTX_NUM];
 int shim_section_errors;
@@ -76,6 +77,8 @@ int shim_cmdq_n;
 int shim_hal_calls;
 int shim_auth_sent, shim_auth_status;
 int shim_hal_xmits;
+int shim_del_events;
+u8 shim_del_addr[ETH_ALEN];
 int shim_asocrsp_sent, shim_add_events;
 struct sta_info shim_assoc_req_sta;
 static void rtw_sta_session_restart(_adapter *a, struct sta_info *psta, bool asoc) { (void)a; (void)psta; (void)asoc; }
@@ -282,7 +285,7 @@ static void table_check_and_free(void)
 
 /* ------------------------------------------------------------------ helpers */
 
-static u8 sta_addr[NUM_STA][ETH_ALEN];
+static u8 sta_addr[NUM_STA + 8][ETH_ALEN];
 
 static struct sta_info *sta_new(int n, u32 *session)
 {
@@ -331,6 +334,7 @@ static void arm_retire(_lock *at, enum shim_ctx ctx, struct sta_info *psta, u32 
 {
 	enter_hook_at = at;
 	enter_hook = hook_retire;
+	enter_hook_skip = 0;
 	hook_ctx = ctx;
 	hook_sta = psta;
 	hook_session = session;
@@ -534,6 +538,103 @@ static void case_queue_work_after_free(void)
 	rtw_free_all_stainfo(ad);
 }
 
+/*
+ * The expiry walks the associated stations under the list's lock and keeps
+ * the ones gone quiet by their offset in the table; after the unlock it
+ * takes each back by that offset alone (rtw_get_stainfo_by_offset()), takes
+ * it off the list, and has it deauthenticated and deleted. The station's
+ * own leaving frees the entry between the walk and the delete loop, on the
+ * command thread. The hook lets the walk's own acquisition of the list's
+ * lock pass and fires on the delete loop's.
+ */
+static struct sta_info *expiry_quiet_station(u32 *session)
+{
+	struct sta_info *psta = sta_assoc(1, session);
+
+	/* nothing received since the last pass, one pass left, awake, no aggregation */
+	ad->stapriv.expire_to = 5;
+	psta->expire_to = 1;
+	return psta;
+}
+
+/* fails today as a late access to the slot */
+static void case_expiry_after_free(void)
+{
+	u32 session;
+	struct sta_info *psta = expiry_quiet_station(&session);
+
+	shim_ctx_now = CTX_TIMER;
+	arm_retire(&ad->stapriv.asoc_list_lock, CTX_CMD, psta, session);
+	enter_hook_skip = 1;
+	expire_timeout_chk(ad);
+	shim_ctx_now = CTX_PROC;
+	sta_life_reap_pending(ad);
+	rtw_free_all_stainfo(ad);
+}
+
+/*
+ * The same, with the slot handed to a new station, associated, before the
+ * delete loop: fails today as the expiry taking the new station off the
+ * list and deleting it, a station that did nothing to expire.
+ */
+/* the number of the station the freed slot went to */
+static int reuse_n;
+
+static void hook_retire_and_reuse(void)
+{
+	struct sta_info *slot = hook_sta, *got[NUM_STA + 8];
+	int n, k = 0;
+
+	hook_retire();
+	shim_ctx_now = CTX_CMD;
+	sta_life_reap_pending(ad);
+	for (n = 2; n < NUM_STA + 8; n++) {
+		u32 s;
+		struct sta_info *p = sta_new(n, &s);
+
+		if (!p)
+			break;
+		if (p == slot) {
+			p->state |= _FW_LINKED;
+			rtw_list_insert_tail(&p->asoc_list, &ad->stapriv.asoc_list);
+			ad->stapriv.asoc_list_cnt++;
+			reuse_n = n;
+			break;
+		}
+		got[k++] = p;
+	}
+	if (reuse_n != n)
+		FAIL("the freed slot was not handed out again");
+	while (k--)
+		rtw_free_stainfo_session(ad, got[k], got[k]->session);
+	sta_life_reap_pending(ad);
+	shim_ctx_now = CTX_TIMER;
+}
+
+static void case_expiry_after_reuse(void)
+{
+	u32 session;
+	struct sta_info *psta = expiry_quiet_station(&session);
+	int n;
+
+	shim_ctx_now = CTX_TIMER;
+	arm_retire(&ad->stapriv.asoc_list_lock, CTX_CMD, psta, session);
+	enter_hook = hook_retire_and_reuse;
+	enter_hook_skip = 1;
+	expire_timeout_chk(ad);
+	shim_ctx_now = CTX_PROC;
+	n = reuse_n;
+	if (n) {
+		struct sta_info *next = rtw_get_stainfo(&ad->stapriv, sta_addr[n]);
+
+		if (shim_del_events && !memcmp(shim_del_addr, sta_addr[n], ETH_ALEN))
+			FAIL("the expiry deleted the slot's next station");
+		else if (!next || rtw_is_list_empty(&next->asoc_list))
+			FAIL("the expiry took the slot's next station off the association list");
+	}
+	rtw_free_all_stainfo(ad);
+}
+
 static void case_smps_command_after_free(void) { queued_command_after_free(SSMPS_WK_CID); }
 static void case_rate_mask_command_after_free(void) { queued_command_after_free(DM_RA_MSK_WK_CID); }
 static void case_media_status_command_after_free(void) { queued_command_after_free(STA_MSTATUS_RPT_WK_CID); }
@@ -659,7 +760,8 @@ static const struct sta_case cases[] = {
 	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer", NULL },
 	{ "a frame queued after the free", case_frame_queued_after_free, "sanitizer", NULL },
 	{ "the queue's work run after the free", case_queue_work_after_free, "sanitizer", NULL },
-	{ "the expiry's teardown by offset after the free", NULL, "sanitizer", "not built yet: expire_timeout_chk() cut out" },
+	{ "the expiry's teardown by offset after the free", case_expiry_after_free, "sanitizer", NULL },
+	{ "the expiry's teardown by offset after the slot is handed out", case_expiry_after_reuse, "the expiry", NULL },
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
 	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },
 	{ "the add event's handler on an entry freed under it", NULL, "sanitizer", "not built yet: rtw_stassoc_event_callback() cut out" },

@@ -118,8 +118,9 @@ static inline u32 _rtw_queue_empty(_queue *q) { return rtw_is_list_empty(&q->que
 extern int shim_lock_errors;
 extern void (*enter_hook)(void);
 extern _lock *enter_hook_at;
+extern int enter_hook_skip;
 #define _enter_critical_bh(l, i) do { \
-	if (enter_hook_at && (void *)(l) == (void *)enter_hook_at) { \
+	if (enter_hook_at && (void *)(l) == (void *)enter_hook_at && enter_hook_skip-- <= 0) { \
 		void (*hook_)(void) = enter_hook; \
 		enter_hook_at = NULL; \
 		enter_hook = NULL; \
@@ -202,6 +203,10 @@ struct sta_info {
 	u32 flags;
 	int wpa_pairwise_cipher, wpa2_pairwise_cipher;
 	u16 listen_interval;
+	struct { u64 rx_data_pkts, rx_ctrl_pkts, last_rx_data_pkts, last_rx_ctrl_pkts; } sta_stats;
+	u8 keep_alive_trycnt;
+	struct { u8 ht_option, ampdu_enable, agg_enable_bitmap, candidate_tid_bitmap; u8 addba_req_token[8]; } htpriv;
+	int addba_session;
 	int expire_to;
 	unsigned int auth_seq;
 	int authalg;
@@ -267,12 +272,13 @@ struct sta_priv {
 	u8 *tim_bitmap;
 };
 struct hw_xmit { int accnt; };
-struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
+struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; uint free_xmitframe_cnt; };
 struct recv_priv { _queue free_recv_queue; };
 typedef struct { u32 SsidLength; u8 Ssid[32]; } NDIS_802_11_SSID;
 typedef struct { u8 MacAddress[ETH_ALEN]; NDIS_802_11_SSID Ssid; } WLAN_BSSID_EX;
 struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; };
-struct mlme_ext_priv { struct mlme_ext_info mlmext_info; };
+struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 active_keep_alive_check; };
+struct registry_priv { u8 wifi_spec; };
 struct security_priv { u32 dot11AuthAlgrthm, dot11PrivacyAlgrthm; };
 struct mlme_priv { u32 fw_state; };
 struct wireless_dev { int unused; };
@@ -285,6 +291,7 @@ typedef struct _ADAPTER {
 	struct security_priv securitypriv;
 	struct mlme_priv mlmepriv;
 	struct xmit_priv xmitpriv;
+	struct registry_priv registrypriv;
 	struct recv_priv recvpriv;
 	struct wireless_dev *rtw_wdev;
 	struct shim_macid_ctl macid_ctl;
@@ -428,6 +435,38 @@ static inline void rtw_ap_assoc_req_sta_commit(struct sta_info *sta, const struc
 extern int shim_asocrsp_sent, shim_add_events;
 static inline void issue_asocrsp(_adapter *a, unsigned short status, struct sta_info *s, int t) { (void)a; (void)status; (void)s; (void)t; shim_asocrsp_sent++; }
 static inline void report_add_sta_event(_adapter *a, u8 *addr) { (void)a; (void)addr; shim_add_events++; }
+
+/*
+ * What expire_timeout_chk() reads besides the table, for a station that has
+ * gone quiet: no keep-alive check by frames (the driver's default), no
+ * aggregation, not the Wi-Fi test mode. ap_free_sta() stands in by
+ * recording whom it would deauthenticate and delete: it does that by the
+ * address, and the delete event frees the entry at that address.
+ */
+#define WIFI_STA_ALIVE_CHK_STATE 0x00080000
+/* the two counters chk_sta_is_alive() compares, of the many the driver's macro moves */
+#define sta_update_last_rx_pkts(sta) do { (sta)->sta_stats.last_rx_data_pkts = (sta)->sta_stats.rx_data_pkts; (sta)->sta_stats.last_rx_ctrl_pkts = (sta)->sta_stats.rx_ctrl_pkts; } while (0)
+#define NR_XMITFRAME 256
+#define _TIM_IE_ 5
+#define WLAN_REASON_DEAUTH_LEAVING 3
+#define ADDBA_TO 2000
+#define STA_SET_MESH_PLINK(sta, link) do { } while (0)
+#define update_beacon(a, ie, oui, tx, flags) do { (void)(a); } while (0)
+#define wakeup_sta_to_xmit(a, s) do { (void)(s); } while (0)
+#define associated_clients_update(a, u, t) do { (void)(u); } while (0)
+#define send_delba_tx(a, addr) do { (void)(addr); } while (0)
+#define issue_addba_req(a, ra, tid) do { (void)(ra); } while (0)
+#define rtw_sta_set_timer(a, s, addr, t, sess, ms) _TRUE
+static inline void rtw_addba_req_queued(u8 *waiting, u8 *tokens, u8 tid) { (void)waiting; (void)tokens; (void)tid; }
+extern int shim_del_events;
+extern u8 shim_del_addr[ETH_ALEN];
+static inline u8 ap_free_sta(_adapter *a, struct sta_info *psta, bool active, u16 reason, bool enqueue)
+{
+	(void)a; (void)active; (void)reason; (void)enqueue;
+	shim_del_events++;
+	memcpy(shim_del_addr, psta->cmn.mac_addr, ETH_ALEN);
+	return _FALSE;
+}
 
 /* the answers sent: the status of the last, and to whom */
 extern int shim_auth_sent, shim_auth_status;
