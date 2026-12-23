@@ -1,0 +1,4 @@
+bcn_interval_test
+bcn_cut.h
+*.dSYM
+mutant.*

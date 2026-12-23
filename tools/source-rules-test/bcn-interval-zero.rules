@@ -1,0 +1,21 @@
+# A BSS's beacon interval is the 2-byte field its beacon or probe response
+# carries, kept as received (collect_bss_info()). The join keeps it for the
+# link (pmlmeinfo->bcn_interval), and the station's and the ad hoc
+# interface's TSF is set modulo it (hw_var_set_correct_tsf()). An interval
+# of 0 is refused at the join, before anything keeps it; the TSF function
+# and the 64-bit helpers never divide by zero (tools/bcn-interval-test runs
+# the rule and the helpers).
+
+rule a join to a BSS whose beacon interval is 0 is refused before the link keeps the interval
+in core/rtw_mlme_ext.c join_cmd_hdl
+guard if \(!rtw_bcn_interval_joinable\(get_beacon_interval\(pnetwork\)\)\) \{ => report_join_res\(padapter, \(-4\), WLAN_STATUS_UNSPECIFIED_FAILURE\); => return H2C_SUCCESS; before pmlmeinfo->bcn_interval = get_beacon_interval\(pnetwork\);
+count 1 pmlmeinfo->bcn_interval =
+rule the station's TSF is aligned to its beacon interval only when there is one
+in hal/hal_com.c hw_var_set_correct_tsf
+guard if \(itv\) => tsf -= rtw_modular64\(mlmeext->TSFValue, itv\);
+count 1 rtw_modular64\(
+rule the 64-bit remainder and quotient helpers answer 0 for a divisor of 0
+in os_dep/osdep_service.c rtw_modular64
+guard if \(y == 0\) => return 0; before return do_div\(x, y\);
+in os_dep/osdep_service.c rtw_division64
+guard if \(y == 0\) => return 0; before do_div\(x, y\);
