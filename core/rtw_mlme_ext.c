@@ -4564,6 +4564,32 @@ static inline u8 *rtw_mgnt_frame_end(struct xmit_frame *pmgntframe)
 	return (u8 *)pmgntframe->buf_addr + pmgntframe->padapter->xmitpriv.mgnt_frame_room;
 }
 
+/*
+ * An element of a management frame the driver builds found no room in its
+ * frame, which then goes out without it. One line a minute at most for each
+ * element ID on each adapter.
+ */
+static inline void rtw_mgnt_no_room(_adapter *padapter, u8 eid)
+{
+#ifdef CONFIG_RTW_DEBUG
+	if (rtw_drv_log_level >= _DRV_ALWAYS_
+	    && rtw_bcn_log_due(&padapter->stapriv.mgnt_no_room, eid, (u32)jiffies, 60 * HZ))
+		RTW_PRINT(ADPT_FMT" no room in a management frame for element %u: left out\n"
+			, ADPT_ARG(padapter), eid);
+#endif
+}
+
+/* One whole element of n bytes at src, put at *pframe if it fits before end (pktlen grows by it), else left out. */
+static inline void rtw_mgnt_put_ie(_adapter *padapter, u8 **pframe, const u8 *end, uint *pktlen, const u8 *src, u32 n)
+{
+	u32 put = rtw_ie_put_room(pframe, end, src, n);
+
+	if (put)
+		*pktlen += put;
+	else
+		rtw_mgnt_no_room(padapter, src[0]);
+}
+
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 /*
  * The vendor IEs of the frame mgmt_frame_tyte names, appended under their lock
@@ -9675,34 +9701,6 @@ void issue_auth(_adapter *padapter, struct sta_info *psta, unsigned short status
 }
 
 
-#ifdef CONFIG_AP_MODE
-/*
- * An element of an association response found no room in its frame, which
- * then goes out without it. One line a minute at most for each element ID on
- * each adapter.
- */
-static void rtw_asocrsp_no_room(_adapter *padapter, u8 eid)
-{
-#ifdef CONFIG_RTW_DEBUG
-	if (rtw_drv_log_level >= _DRV_ALWAYS_
-	    && rtw_bcn_log_due(&padapter->stapriv.asocrsp_no_room, eid, (u32)jiffies, 60 * HZ))
-		RTW_PRINT(ADPT_FMT" no room in the association response for element %u: left out\n"
-			, ADPT_ARG(padapter), eid);
-#endif
-}
-
-/* One whole element of n bytes at src, put at *pframe if it fits before end (pktlen grows by it), else left out. */
-static void rtw_asocrsp_put_ie(_adapter *padapter, u8 **pframe, const u8 *end, uint *pktlen, const u8 *src, u32 n)
-{
-	u32 put = rtw_ie_put_room(pframe, end, src, n);
-
-	if (put)
-		*pktlen += put;
-	else
-		rtw_asocrsp_no_room(padapter, src[0]);
-}
-#endif /* CONFIG_AP_MODE */
-
 /*
  * The association (or reassociation) response to pstat. Nothing is written at
  * or past the end of the room the frame has (rtw_mgnt_frame_end()): the
@@ -9815,13 +9813,13 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 		/* p = hostapd_eid_ht_capabilities_info(hapd, p); */
 		pbuf = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _HT_CAPABILITY_IE_, &ie_len, (pnetwork->IELength - _BEACON_IE_OFFSET_));
 		if (pbuf && ie_len > 0)
-			rtw_asocrsp_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
+			rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
 
 		/* FILL HT ADD INFO IE */
 		/* p = hostapd_eid_ht_operation(hapd, p); */
 		pbuf = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _HT_ADD_INFO_IE_, &ie_len, (pnetwork->IELength - _BEACON_IE_OFFSET_));
 		if (pbuf && ie_len > 0)
-			rtw_asocrsp_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
+			rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
 
 	}
 #endif
@@ -9832,7 +9830,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 
 		pbuf = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _EXT_CAP_IE_, &ie_len, (pnetwork->IELength - _BEACON_IE_OFFSET_));
 		if (pbuf && ie_len > 0)
-			rtw_asocrsp_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
+			rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
 	}
 
 #ifdef CONFIG_80211AC_VHT
@@ -9844,12 +9842,12 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 		/* FILL VHT CAP IE */
 		pbuf = rtw_get_ie(ie + _BEACON_IE_OFFSET_, EID_VHTCapability, &ie_len, (pnetwork->IELength - _BEACON_IE_OFFSET_));
 		if (pbuf && ie_len > 0)
-			rtw_asocrsp_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
+			rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
 
 		/* FILL VHT OPERATION IE */
 		pbuf = rtw_get_ie(ie + _BEACON_IE_OFFSET_, EID_VHTOperation, &ie_len, (pnetwork->IELength - _BEACON_IE_OFFSET_));
 		if (pbuf && ie_len > 0)
-			rtw_asocrsp_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
+			rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
 	}
 #endif /* CONFIG_80211AC_VHT */
 
@@ -9862,7 +9860,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 			pbuf = rtw_get_ie(pbuf, _VENDOR_SPECIFIC_IE_, &ie_len, ie + pnetwork->IELength - pbuf);
 			/* a vendor element with fewer than the six bytes compared is not the one */
 			if (pbuf && ie_len >= 6 && _rtw_memcmp(pbuf + 2, WMM_PARA_IE, 6)) {
-				rtw_asocrsp_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
+				rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len + 2);
 
 				break;
 			}
@@ -9878,7 +9876,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 		u8 realtek_ie[2 + 6];
 
 		rtw_set_ie(realtek_ie, _VENDOR_SPECIFIC_IE_, 6, REALTEK_96B_IE, NULL);
-		rtw_asocrsp_put_ie(padapter, &pframe, end, &pattrib->pktlen, realtek_ie, sizeof(realtek_ie));
+		rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, realtek_ie, sizeof(realtek_ie));
 	}
 
 	/* add WPS IE ie for wps 2.0 */
@@ -9887,7 +9885,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 		u32 wps_len = rtw_mlme_copy_ies_room(pmlmepriv, BIT(RTW_MLME_IE_WPS_ASSOC_RESP), pframe, rtw_frame_room(pframe, end), &no_room);
 
 		if (no_room)
-			rtw_asocrsp_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 		pframe += wps_len;
 		pattrib->pktlen += wps_len;
 	}
@@ -9906,7 +9904,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 				no_room = true;
 		}
 		if (no_room)
-			rtw_asocrsp_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 		pframe += len;
 		pattrib->pktlen += len;
 	}
@@ -9917,7 +9915,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 
 		wfdielen = rtw_append_assoc_resp_wfd_ie(padapter, pframe, rtw_frame_room(pframe, end), &no_room);
 		if (no_room)
-			rtw_asocrsp_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 		pframe += wfdielen;
 		pattrib->pktlen += wfdielen;
 	}
@@ -9928,7 +9926,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 	if (rtw_frame_room(pframe, end) >= 2 + 7)
 		pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );
 	else
-		rtw_asocrsp_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+		rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 #endif/*CONFIG_RTL8812A*/
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 	pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_ASSOCRESP_VENDOR_IE_BIT);

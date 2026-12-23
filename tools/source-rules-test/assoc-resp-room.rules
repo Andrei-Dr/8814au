@@ -13,8 +13,8 @@
 rule an association response is built against the end of the room its frame has, and nothing is copied into it without a test of that room
 in core/rtw_mlme_ext.c issue_asocrsp
 call end = rtw_mgnt_frame_end\(pmgntframe\);
-count 6 ^rtw_asocrsp_put_ie\(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len \+ 2\);$
-count 1 ^rtw_asocrsp_put_ie\(padapter, &pframe, end, &pattrib->pktlen, realtek_ie, sizeof\(realtek_ie\)\);$
+count 6 ^rtw_mgnt_put_ie\(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len \+ 2\);$
+count 1 ^rtw_mgnt_put_ie\(padapter, &pframe, end, &pattrib->pktlen, realtek_ie, sizeof\(realtek_ie\)\);$
 never _rtw_memcpy\(pframe,
 never rtw_mlme_copy_ies\(
 need wps_len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_WPS_ASSOC_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
