@@ -3271,3 +3271,23 @@ perl s/if \(IS_MCAST\(bss->MacAddress\)\)/if (is_multicast_mac_addr(bss->MacAddr
 mutant regression 2463 (station-id.rules): the group address test is made for an interface that is not in ad hoc mode only, so an ad hoc interface still joins it
 file core/rtw_mlme.c
 perl s/if \(IS_MCAST\(bss->MacAddress\)\)/if (!check_fwstate(&adapter->mlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE) && IS_MCAST(bss->MacAddress))/
+
+mutant regression 2465 (station-id.rules): a frame whose transmitter address has the group bit is accounted to the group entry again, as the lookup runs ahead of the validation that refuses it
+file core/rtw_recv.c
+perl s/\t\} else if \(IS_MCAST\(ta\)\) \{\n\t\t\/\*.*?\*\/\n\t\tpsta = NULL;\n//s
+
+mutant regression 2466 (station-id.rules): the group test of the transmitter address leaves out broadcast
+file core/rtw_recv.c
+perl s/\} else if \(IS_MCAST\(ta\)\) \{/} else if (is_multicast_mac_addr(ta)) {/
+
+mutant regression 2467 (station-id.rules): the group test reads the receiver address, which is a group address on every frame sent to a group, in place of the transmitter's
+file core/rtw_recv.c
+perl s/\} else if \(IS_MCAST\(ta\)\) \{/} else if (IS_MCAST(ra)) {/
+
+mutant regression 2468 (station-id.rules): the group test reads the BSSID, not the transmitter address
+file core/rtw_recv.c
+perl s/\} else if \(IS_MCAST\(ta\)\) \{/} else if (bssid && IS_MCAST(bssid)) {/
+
+mutant regression 2469 (station-id.rules): the group test is made for data frames only
+file core/rtw_recv.c
+perl s/\} else if \(IS_MCAST\(ta\)\) \{/} else if (IS_MCAST(ta) \&\& IsFrameTypeData(wlanhdr)) {/

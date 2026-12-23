@@ -6142,6 +6142,14 @@ static void rx_query_phy_status_of(
 
 	if (!ta || foreign) {
 		/* no transmitter, or not a frame of this station: no station to account the frame to */
+	} else if (IS_MCAST(ta)) {
+		/*
+		 * A group transmitter address is nobody's: every lookup of one
+		 * finds the one entry the interface keeps for all group
+		 * addresses, which is no station to account a frame to. The
+		 * validation that follows refuses such a frame.
+		 */
+		psta = NULL;
 	} else if (_rtw_memcmp(adapter_mac_addr(padapter), ta, ETH_ALEN) == _TRUE) {
 		static systime start_time = 0;
 
