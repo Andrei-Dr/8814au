@@ -288,8 +288,10 @@ static inline bool rtw_sta_width_in_plan(bool primary, unsigned int bw, const bo
  * nothing had asked the set about, and one that names no side left a wide
  * link with none, which no tune can use.
  *
- * The response's side is taken when the set has the link whole on it, by the
- * join's own test. Otherwise the join's side stays, and so does the width:
+ * The response's side is taken when the set has the link whole on it: the
+ * join's own test, and with it the 40 MHz pair of that side, which the join's
+ * test does not look at for an 80 MHz link (rtw_sta_side_in_plan()).
+ * Otherwise the join's side stays, and so does the width:
  * the association request already told the AP how wide the station receives,
  * and the driver has no frame to take that back with.
  *
@@ -330,15 +332,17 @@ static inline enum rtw_assoc_offset rtw_sta_assoc_offset(unsigned int join_offse
 }
 
 /*
- * Whether the set has a link of width @bw (1: 40 MHz, 2: 80) whole on a
- * side. @whole: what the set says of each width for THAT side, as for
- * rtw_sta_bw_in_plan(). The 40 MHz pair of the side is asked about by
+ * Whether the set has a link of width @bw (1: 40 MHz, 2: 80) whole on the
+ * side @offset. @whole: what the set says of each width for THAT side, as
+ * for rtw_sta_bw_in_plan(). The 40 MHz pair of the side is asked about by
  * itself: an 80 MHz width is the same four channels on either side, and only
- * its 40 MHz half says whether the side is one the primary channel has.
+ * its 40 MHz half says whether the side is one the primary channel has. No
+ * side is none the set has: what the set says of a 40 MHz width with no side
+ * is its answer for the upper one.
  */
-static inline bool rtw_sta_side_in_plan(unsigned int bw, const bool whole[RTW_STA_BW_MAX + 1])
+static inline bool rtw_sta_side_in_plan(unsigned int bw, unsigned int offset, const bool whole[RTW_STA_BW_MAX + 1])
 {
-	return bw >= 1 && whole[1] && rtw_sta_bw_in_plan(bw, whole) == bw;
+	return offset != RTW_STA_OFFSET_NONE && bw >= 1 && whole[1] && rtw_sta_bw_in_plan(bw, whole) == bw;
 }
 
 #endif /* __RTW_CHPLAN_RULES_H__ */

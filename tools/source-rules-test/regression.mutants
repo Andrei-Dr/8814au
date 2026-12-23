@@ -4410,7 +4410,7 @@ perl s/u8 rsp_offset = rtw_ht_op_sta_offset\(pmlmeinfo->HT_info\.infos\[0\]\);/u
 
 mutant regression 1915 (assoc-offset.rules): the channel set's answer for a side is the join's answer for a width, which takes either side of an 80 MHz link
 file core/rtw_mlme_ext.c
-perl s/\treturn rtw_sta_side_in_plan\(bw, whole\);/\treturn rtw_sta_bw_in_plan(bw, whole) == bw;/
+perl s/\treturn rtw_sta_side_in_plan\(bw, offset, whole\);/\treturn rtw_sta_bw_in_plan(bw, whole) == bw;/
 
 mutant regression 1916 (assoc-offset.rules): what rtw_sta_assoc_offset() said is overruled before it is used
 file core/rtw_mlme.c

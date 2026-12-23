@@ -19,21 +19,27 @@ in core/rtw_mlme.c rtw_update_ht_cap
 need ^u8 rsp_offset = rtw_ht_op_sta_offset\(pmlmeinfo->HT_info\.infos\[0\]\);$
 need ^enum rtw_assoc_offset take = rtw_sta_assoc_offset\(pmlmeext->cur_ch_offset, rsp_offset\);$
 guard if \(take == RTW_ASSOC_OFFSET_ASK && rtw_rfctl_chset_sta_side_whole\(adapter_to_rfctl\(padapter\), pmlmeext->cur_channel, pmlmeext->cur_bwmode, rsp_offset\)\) => pmlmeext->cur_ch_offset = rsp_offset;
-count 1 pmlmeext->cur_ch_offset = [^=]
+count 1 cur_ch_offset ?[-+|&^]?=[^=]
 count 1 rsp_offset = [^=]
 count 1 take = [^=]
-never pmlmeext->cur_bwmode = [^=]
+never cur_bwmode ?[-+|&^]?=[^=]
 never infos\[0\] & 0x3
 
 rule the channel set is asked about a side with the helper the join asks with, and the answer is rtw_sta_side_in_plan()'s
 in core/rtw_mlme_ext.c rtw_rfctl_chset_sta_side_whole
 call rtw_rfctl_chset_sta_widths\(rfctl, ch, bw, offset, whole\);
-need ^return rtw_sta_side_in_plan\(bw, whole\);$
+need ^return rtw_sta_side_in_plan\(bw, offset, whole\);$
 count 1 ^return
+count 1 whole\[
+
+rule the end of a join writes the link's width and side in no second place: the older copy of the block in HTOnAssocRsp() stays out of the build
+in core/rtw_wlan_util.c HTOnAssocRsp
+never cur_ch_offset ?[-+|&^]?=[^=]
+never cur_bwmode ?[-+|&^]?=[^=]
 
 # The HT operation element rtw_update_ht_cap() reads is a stored copy
-# (pmlmeinfo->HT_info) with one writer, HT_info_handler(), which copies as
-# many bytes as the element it is handed has. A join cleared the mark that
+# (pmlmeinfo->HT_info) whose bytes one function writes, HT_info_handler(), which copies
+# as many bytes as the element it is handed has. A join cleared the mark that
 # one is stored and not the bytes: after an association response with no HT
 # operation element, or with one shorter than the copy, the bytes of an
 # earlier association (or of a beacon that narrowed it) were read as this
@@ -47,7 +53,7 @@ count 1 &pmlmeinfo->HT_info,
 
 rule the stored HT operation element holds nothing of the one before: a shorter element leaves no tail, and one too long for the copy is not stored
 in core/rtw_wlan_util.c HT_info_handler
-guard if \(pIE->Length > sizeof\(struct HT_info_element\)\) => return; before _rtw_memcpy\(
+guard if \(pIE->Length > sizeof\(struct HT_info_element\)\) => return; before _rtw_mem(set|cpy)\(
 order _rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\); => _rtw_memcpy\(&\(pmlmeinfo->HT_info\), pIE->data, pIE->Length\);
 count 1 _rtw_memcpy\(
 count 1 _rtw_memset\(

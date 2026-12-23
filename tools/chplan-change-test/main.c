@@ -1284,7 +1284,7 @@ static unsigned int assoc_offset_run(unsigned int bw, unsigned int join, unsigne
 	enum rtw_assoc_offset take = rtw_sta_assoc_offset(join, rsp);
 
 	*asked = take == RTW_ASSOC_OFFSET_ASK;
-	return take == RTW_ASSOC_OFFSET_ASK && rtw_sta_side_in_plan(bw, whole) ? rsp : join;
+	return take == RTW_ASSOC_OFFSET_ASK && rtw_sta_side_in_plan(bw, rsp, whole) ? rsp : join;
 }
 
 static void test_assoc_offset(void)
@@ -1302,8 +1302,14 @@ static void test_assoc_offset(void)
 
 	/* a width that has no secondary channel, or that no link has, has no side whole */
 	whole[0] = whole[1] = whole[2] = true;
-	CHECK(!rtw_sta_side_in_plan(0, whole), "a 20 MHz width has a side whole");
-	CHECK(!rtw_sta_side_in_plan(RTW_STA_BW_MAX + 1, whole), "a width above 80 MHz has a side whole");
+	CHECK(!rtw_sta_side_in_plan(0, RTW_STA_OFFSET_LOWER, whole), "a 20 MHz width has a side whole");
+	CHECK(!rtw_sta_side_in_plan(RTW_STA_BW_MAX + 1, RTW_STA_OFFSET_LOWER, whole), "a width above 80 MHz has a side whole");
+	/* nor is "no side" one the set has, whatever the set says of the pair it is asked about for it */
+	for (bw = 1; bw <= RTW_STA_BW_MAX; bw++) {
+		CHECK(!rtw_sta_side_in_plan(bw, RTW_STA_OFFSET_NONE, whole), "width %u: the set has no side whole", bw);
+		CHECK(rtw_sta_side_in_plan(bw, RTW_STA_OFFSET_LOWER, whole) && rtw_sta_side_in_plan(bw, RTW_STA_OFFSET_UPPER, whole),
+		      "width %u: a side the set has whole is refused", bw);
+	}
 
 	for (set = 0; set < 16; set++)
 		for (primary = 0; primary < 4; primary++)

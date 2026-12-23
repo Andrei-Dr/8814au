@@ -5966,10 +5966,12 @@ void rtw_update_ht_cap(_adapter *padapter, u8 *pie, uint ie_len, u8 channel)
 		 * the channel plan in force lacks the secondary channel:
 		 * join_cmd_hdl()) has none, and does not get the AP's back here.
 		 *
-		 * A wider one has the side the join asked the channel set
-		 * about. The response names a side again: another one is taken
-		 * only when the set has the link whole on it, by the join's own
-		 * test, and a response that names none leaves the join's
+		 * A wider one has what the join settled: the side it asked the
+		 * channel set about, or none when the scan entry named none.
+		 * The response names a side again: another one is taken only
+		 * when the set has the link whole on it (the join's own test,
+		 * and the 40 MHz pair of that side: rtw_sta_side_in_plan()),
+		 * and a response that names none leaves the join's
 		 * (rtw_sta_assoc_offset(), rtw_chplan_rules.h). The width stays
 		 * as the join made it in every case: the association request
 		 * has told the AP how wide this station receives.
