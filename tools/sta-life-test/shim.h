@@ -298,10 +298,27 @@ typedef struct _ADAPTER {
 	struct shim_macid_ctl macid_ctl;
 	/* phydm's station table: one row per HAL id, naming the entry's cmn */
 	void *phydm_sta_info[SHIM_MACID_NUM];
-	/* the command thread, as far as its stop reads it */
+	/* the command thread, as far as its stop and its requests read it */
 	void *cmdThread;
-	struct cmd_priv { int cmd_queue_sema; } cmdpriv;
+	struct cmd_priv { int cmd_queue_sema; unsigned long requests; } cmdpriv;
 } _adapter, *PADAPTER;
+
+/*
+ * The command thread's requests (rtw_cmd_request(), rtw_cmd_run_requests()):
+ * one interface, so the primary is the adapter itself. A case runs the
+ * requests where the thread would, before its next command.
+ */
+enum rtw_cmd_req { RTW_CMD_REQ_MON_CRC_ERR };
+#define GET_PRIMARY_ADAPTER(a) (a)
+static inline void rtw_set_bit(int nr, unsigned long *addr) { *addr |= 1UL << nr; }
+static inline int rtw_test_and_clear_bit(int nr, unsigned long *addr)
+{
+	int was = (*addr >> nr) & 1;
+
+	*addr &= ~(1UL << nr);
+	return was;
+}
+#define rtw_hal_mon_crc_err_update(a) do { (void)(a); } while (0)
 
 /*
  * Commands: what the makers queue, kept in order; a case runs them as the

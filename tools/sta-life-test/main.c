@@ -159,9 +159,30 @@ static bool sta_life_retire(_adapter *padapter, struct sta_info *psta, u32 sessi
 	return rtw_free_stainfo_session(padapter, psta, session);
 }
 
-static void sta_life_reap_pending(_adapter *padapter)
+/*
+ * What runs after a free on its own, in order: the work queue gets to the
+ * table's work (sta_life_work_run()), then the command thread, before its
+ * next command, runs the requests made meanwhile (rtw_cmd_run_requests()).
+ * On this source the free asks for neither.
+ */
+static void sta_life_work_run(_adapter *padapter)
 {
 	(void)padapter;
+}
+
+static void sta_life_requests_run(_adapter *padapter)
+{
+	enum shim_ctx was = shim_ctx_now;
+
+	shim_ctx_now = CTX_CMD;
+	rtw_cmd_run_requests(padapter, &padapter->cmdpriv);
+	shim_ctx_now = was;
+}
+
+static void sta_life_reap_pending(_adapter *padapter)
+{
+	sta_life_work_run(padapter);
+	sta_life_requests_run(padapter);
 }
 
 /*
@@ -464,6 +485,7 @@ static void case_auth_linked_after_free(void)
 	sta_life_reap_pending(ad);
 	/* the station's entry, if the walk kept one, goes as an AP's stop frees it */
 	rtw_free_all_stainfo(ad);
+	sta_life_reap_pending(ad);
 }
 
 /*
@@ -508,6 +530,7 @@ static void case_assoc_linked_after_free(void)
 	shim_ctx_now = CTX_PROC;
 	sta_life_reap_pending(ad);
 	rtw_free_all_stainfo(ad);
+	sta_life_reap_pending(ad);
 }
 
 /*
@@ -535,6 +558,7 @@ static void case_frame_queued_after_free(void)
 	shim_section_exit(CTX_PROC);
 	sta_life_reap_pending(ad);
 	rtw_free_all_stainfo(ad);
+	sta_life_reap_pending(ad);
 }
 
 /*
@@ -561,6 +585,7 @@ static void case_queue_work_after_free(void)
 	shim_ctx_now = CTX_PROC;
 	shim_work_run(&psta->tx_q_work);
 	rtw_free_all_stainfo(ad);
+	sta_life_reap_pending(ad);
 }
 
 /*
@@ -595,6 +620,7 @@ static void case_expiry_after_free(void)
 	shim_ctx_now = CTX_PROC;
 	sta_life_reap_pending(ad);
 	rtw_free_all_stainfo(ad);
+	sta_life_reap_pending(ad);
 }
 
 /*
@@ -658,6 +684,7 @@ static void case_expiry_after_reuse(void)
 			FAIL("the expiry took the slot's next station off the association list");
 	}
 	rtw_free_all_stainfo(ad);
+	sta_life_reap_pending(ad);
 }
 
 static void case_smps_command_after_free(void) { queued_command_after_free(SSMPS_WK_CID); }
@@ -757,7 +784,9 @@ static void case_thread_stop_with_retired(void)
 /*
  * The removal path: the command thread stops for the last time, and the AP's
  * stop frees every entry after that (in process context). Those entries are
- * back in the pool before the block goes, though no thread runs a reap.
+ * back in the pool before the block goes, though no thread runs a reap: by
+ * the first step of the adapter's free (rtw_stainfo_shutdown_all(), from
+ * rtw_free_drv_sw()), which the case runs before it counts the pool.
  */
 static void case_retire_after_last_stop(void)
 {
@@ -768,6 +797,7 @@ static void case_retire_after_last_stop(void)
 	rtw_stop_cmd_thread(ad);
 	rtw_stop_cmd_thread(ad);
 	rtw_free_all_stainfo(ad);
+	rtw_stainfo_shutdown_all(&ad->stapriv);
 }
 
 /*
@@ -796,6 +826,139 @@ static void case_init_error_path(void)
 	rtw_stainfo_shutdown_all(empty);
 	_rtw_free_sta_priv(empty);
 	free(empty);
+}
+
+/*
+ * A join's result through the entry the join's prehandle looked up, after
+ * the free (rtw_joinbss_event_prehandle(), rtw_xmit_queue_set()): the queue
+ * of an entry going back to the pool is never enabled, so no frame is held
+ * on it. Fails today as a late access to the slot.
+ */
+static void case_queue_set_after_free(void)
+{
+	u32 session;
+	struct sta_info *psta = sta_new(1, &session);
+
+	sta_life_retire(ad, psta, session);
+	rtw_xmit_queue_set(psta);
+	if (psta->tx_q_enable)
+		FAIL("the transmit queue of a freed entry was enabled");
+	sta_life_reap_pending(ad);
+}
+
+/*
+ * The join event through the entry it looked up, after the free
+ * (mlmeext_joinbss_event_callback(), rtw_xmit_queue_clear()): no work is
+ * armed on an entry going back to the pool, and its queue is left as the
+ * free left it. Fails today as a late access to the slot.
+ */
+static void case_queue_clear_after_free(void)
+{
+	u32 session;
+	struct sta_info *psta = sta_new(1, &session);
+
+	rtw_xmit_queue_set(psta);
+	sta_life_retire(ad, psta, session);
+	rtw_xmit_queue_clear(psta);
+	if (psta->tx_q_work.pending)
+		FAIL("the queue's work was armed on a freed entry");
+	else if (!psta->tx_q_enable)
+		FAIL("the transmit queue of a freed entry was switched");
+	sta_life_reap_pending(ad);
+}
+
+/*
+ * phydm's row of an AP's station is set by a setter that looked the entry
+ * up before its free (OnAssocReq()'s sta_info_update(), the join event's
+ * callback): after the free, no row names the entry, wherever the setter
+ * fell. Fails today as a late access to the slot.
+ */
+static void case_hal_row_set_after_free(void)
+{
+	u32 session;
+	struct sta_info *psta = sta_assoc(3, &session);
+	u8 id = psta->cmn.mac_id;
+	void *row = &psta->cmn;
+	int i;
+
+	sta_life_retire(ad, psta, session);
+	rtw_hal_set_odm_var(ad, HAL_ODM_STA_INFO, psta, _TRUE);
+	sta_life_reap_pending(ad);
+	for (i = 0; i < SHIM_MACID_NUM; i++)
+		if (ad->phydm_sta_info[i] == row)
+			FAIL("phydm's row %d names the entry after its free (its id was %d)", i, id);
+}
+
+/*
+ * Every slot taken, then freed one by one while the command thread is busy
+ * (the work queue gets to the table's work once in between). A station's
+ * frame in the meantime finds no slot, as with a full table: the frees do
+ * not give their slots back before the command thread's next turn. That
+ * turn gives back every one in one run of the requests, and leaves no
+ * request standing.
+ */
+static void case_frees_while_thread_busy(void)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	struct sta_info *p[NUM_STA], *late;
+	u32 s[NUM_STA];
+	int n = 0, i;
+
+	while (n < NUM_STA && (p[n] = sta_new(n + 1, &s[n])) != NULL)
+		n++;
+	shim_ctx_now = CTX_CMD;
+	for (i = 0; i < n; i++) {
+		sta_life_retire(ad, p[i], s[i]);
+		if (i == n / 2)
+			sta_life_work_run(ad);
+	}
+	shim_ctx_now = CTX_PROC;
+	late = sta_new(n + 1, NULL);
+	if (late) {
+		FAIL("a station took a slot before the command thread's turn, %d frees in", n);
+		rtw_free_stainfo(ad, late);
+	}
+	sta_life_work_run(ad);
+	sta_life_requests_run(ad);
+	if (walk_len(get_list_head(&pstapriv->free_sta_queue)) != baseline.pool)
+		FAIL("%d slots in the pool after one run of the requests, %d before",
+		     walk_len(get_list_head(&pstapriv->free_sta_queue)), baseline.pool);
+	if (ad->cmdpriv.requests)
+		FAIL("a request still set after the run: %#lx", ad->cmdpriv.requests);
+}
+
+/*
+ * An AP stops (its group entry is freed) and starts again (the group entry
+ * is taken again). Stations' frames in between take what the pool gives
+ * them; the pool keeps its last slot for the group entry while the table
+ * has none, so the start finds one. The new group entry's bits in the
+ * power-save maps (buffered group frames) are its own: nothing of the old
+ * entry's free takes them.
+ */
+static void case_group_entry_stop_start(void)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	struct sta_info *p[NUM_STA], *bcmc;
+	int n = 0;
+
+	rtw_free_stainfo(ad, rtw_get_bcmc_stainfo(ad));
+	while (n < NUM_STA && (p[n] = sta_new(n + 1, NULL)) != NULL)
+		n++;
+	bcmc = rtw_alloc_stainfo_entry(pstapriv, bc_addr, true);
+	if (!bcmc) {
+		FAIL("the AP's start found no slot for its group entry, %d stations in", n);
+	} else {
+		rtw_tim_map_set(ad, pstapriv->tim_bitmap, 0);
+		rtw_tim_map_set(ad, pstapriv->sta_dz_bitmap, 0);
+		sta_life_reap_pending(ad);
+		if (!(pstapriv->tim_bitmap[0] & 1) || !(pstapriv->sta_dz_bitmap[0] & 1))
+			FAIL("the old group entry's free took the new group entry's bits");
+		rtw_tim_map_clear(ad, pstapriv->tim_bitmap, 0);
+		rtw_tim_map_clear(ad, pstapriv->sta_dz_bitmap, 0);
+	}
+	while (n--)
+		rtw_free_stainfo(ad, p[n]);
+	sta_life_reap_pending(ad);
 }
 
 struct sta_case {
@@ -827,13 +990,17 @@ static const struct sta_case cases[] = {
 	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer in OnAssocReq()", NULL },
 	{ "a frame queued after the free", case_frame_queued_after_free, "sanitizer in xmit_enqueue()", NULL },
 	{ "the queue's work run after the free", case_queue_work_after_free, "sanitizer in xmit_dequeue()", NULL },
+	{ "the transmit queue enabled after the free", case_queue_set_after_free, "sanitizer in rtw_xmit_queue_set()", NULL },
+	{ "the transmit queue switched off after the free", case_queue_clear_after_free, "sanitizer in rtw_xmit_queue_clear()", NULL },
+	{ "phydm's row set after the free", case_hal_row_set_after_free, "sanitizer in rtw_hal_set_odm_var()", NULL },
+	{ "frees while the command thread is busy", case_frees_while_thread_busy,
+	  "a station took a slot before the command thread's turn", NULL },
 	{ "the expiry's teardown by offset after the free", case_expiry_after_free, "sanitizer in expire_timeout_chk()", NULL },
 	{ "the expiry's teardown by offset after the slot is handed out", case_expiry_after_reuse, "the expiry", NULL },
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
 	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },
 	{ "the add event's handler on an entry freed under it", NULL, "sanitizer", "not built yet: rtw_stassoc_event_callback() cut out" },
-	{ "the group entry through an AP's stop and start", NULL, NULL,
-	  "comes with the group entry's restart in place" },
+	{ "guard: the group entry through an AP's stop and start", case_group_entry_stop_start, NULL, NULL },
 	{ "a role change with entries of the old role", NULL, NULL,
 	  "comes with the change to a role change" },
 };

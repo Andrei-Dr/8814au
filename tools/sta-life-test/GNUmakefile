@@ -83,8 +83,8 @@ extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
 	awk '/^void stop_sta_xmit\(/ || /^static u8 xmit_enqueue\(/ || /^static void xmit_dequeue\(/ || \
 	     /^void rtw_xmit_dequeue_callback\(/ || /^void rtw_xmit_queue_set\(/ || /^void rtw_xmit_queue_clear\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_xmit.c >> $@
-	@# the three queued commands that carry an entry's pointer: their makers and handlers
-	awk '/^void rtw_stop_cmd_thread\(/ || /^u8 rtw_ssmps_wk_hdl\(/ || /^u8 rtw_ssmps_wk_cmd\(/ || \
+	@# the command thread's stop and its requests (rtw_cmd_request()), and the three queued commands that carry an entry's pointer: their makers and handlers
+	awk '/^void rtw_stop_cmd_thread\(/ || /^void rtw_cmd_request\(/ || /^static void rtw_cmd_run_requests\(/ || /^u8 rtw_ssmps_wk_hdl\(/ || /^u8 rtw_ssmps_wk_cmd\(/ || \
 	     /^u8 rtw_dm_ra_mask_wk_cmd\(/ || /^void rtw_dm_ra_mask_hdl\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_cmd.c >> $@
 	awk '/^u8 rtw_sta_media_status_rpt_cmd\(/ || /^inline void rtw_sta_media_status_rpt_cmd_hdl\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme.c >> $@
@@ -100,7 +100,7 @@ extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)
 		'u32	rtw_free_stainfo\(' 'bool rtw_free_stainfo_session\(' 'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' \
 		'struct sta_info \*rtw_get_stainfo_session\(' 'struct sta_info \*rtw_get_bcmc_stainfo\(' 'void rtw_free_all_stainfo\(' \
 		'void rtw_stainfo_shutdown_all\(' 'u32	_rtw_free_sta_priv\(' 'void stop_sta_xmit\(' 'static u8 xmit_enqueue\(' 'static void xmit_dequeue\(' 'void rtw_xmit_dequeue_callback\(' \
-		'void rtw_xmit_queue_set\(' 'void rtw_xmit_queue_clear\(' 'void rtw_stop_cmd_thread\('; do \
+		'void rtw_xmit_queue_set\(' 'void rtw_xmit_queue_clear\(' 'void rtw_stop_cmd_thread\(' 'void rtw_cmd_request\(' 'static void rtw_cmd_run_requests\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 clean:
