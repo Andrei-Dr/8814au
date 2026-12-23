@@ -14296,7 +14296,14 @@ void addba_timer_hdl(void *ctx)
 }
 
 #ifdef CONFIG_IEEE80211W
-void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason)
+/*
+ * The timeout event of a station's SA Query (sa_query_timer_hdl()). @session
+ * is the association the query timed out on, the one its timer was armed
+ * for: the event names its station by address, and it ends that association
+ * only, whatever the address holds when its turn comes
+ * (rtw_sta_timeout_event_callback()).
+ */
+void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session)
 {
 	struct cmd_obj *pcmd_obj;
 	u8	*pevtcmd;
@@ -14345,6 +14352,7 @@ void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short re
 		mac_id = (-1);
 
 	pdel_sta_evt->mac_id = mac_id;
+	pdel_sta_evt->session = session;
 
 	RTW_INFO("report_del_sta_event: delete STA, mac_id=%d\n", mac_id);
 
@@ -14372,6 +14380,7 @@ void sa_query_timer_hdl(void *ctx)
 	u8 addr[ETH_ALEN];
 	enum rtw_sa_query_due due;
 	u8 sent;
+	u32 session;
 
 	/*
 	 * rtw_free_stainfo() does not wait for this callback, so the entry may
@@ -14396,6 +14405,8 @@ void sa_query_timer_hdl(void *ctx)
 	_enter_critical_bh(&psta->lock, &irqL);
 	/* asked again under the lock: the entry may have changed hands since the look above */
 	due = rtw_sa_query_expired(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));
+	/* the association the query runs on: the one a timeout ends (report_sta_timeout_event()) */
+	session = psta->sa_query_session;
 	sent = psta->sa_query.sent;
 	_exit_critical_bh(&psta->lock, &irqL);
 
@@ -14424,7 +14435,7 @@ void sa_query_timer_hdl(void *ctx)
 	    check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE)
 		clnt_sa_query_timeout(padapter);
 	else if (check_fwstate(pmlmepriv, WIFI_AP_STATE) == _TRUE)
-		report_sta_timeout_event(padapter, addr, WLAN_REASON_PREV_AUTH_NOT_VALID);
+		report_sta_timeout_event(padapter, addr, WLAN_REASON_PREV_AUTH_NOT_VALID, session);
 }
 
 #endif /* CONFIG_IEEE80211W */

@@ -3160,8 +3160,22 @@ void rtw_sta_timeout_event_callback(_adapter *adapter, u8 *pbuf)
 		u8 updated = _FALSE;
 		struct ap_sta_rx_end rx_end = { NULL, 0, 0 };
 
+		/*
+		 * The event ends the association its SA Query timed out on, by
+		 * the session the query's timer was armed for
+		 * (report_sta_timeout_event()). It names its station by address,
+		 * and by its turn that address may hold another association: a
+		 * station that restarted does not answer the query, and it can
+		 * have left and associated again behind the timer. Ended by
+		 * address, that new association got a deauthentication no query
+		 * ever ran on. Asked under the list's lock, with the entry on
+		 * the list: an AP moves the session of such an entry only under
+		 * this lock (rtw_sta_session_restart()), so it is the event's
+		 * association from here to the entry's step off the list.
+		 */
 		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
-		if (rtw_is_list_empty(&psta->asoc_list) == _FALSE) {
+		if (rtw_is_list_empty(&psta->asoc_list) == _FALSE
+		    && rtw_sta_session_same(READ_ONCE(psta->session), pstadel->session)) {
 			rtw_list_delete(&psta->asoc_list);
 			pstapriv->asoc_list_cnt--;
 			updated = ap_free_sta_locked(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end);

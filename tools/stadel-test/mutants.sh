@@ -22,7 +22,7 @@ scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/include" || exit 2
 	cp Makefile main.c assoc_end.c "$tmp/t/" || exit 2
 	cp "$drv"/core/rtw_mlme.c "$drv"/core/rtw_cmd.c "$drv"/core/rtw_mlme_ext.c "$drv"/core/rtw_wlan_util.c "$tmp/src/core/" || exit 2
-	cp "$drv"/include/rtw_event.h "$tmp/src/include/" || exit 2
+	cp "$drv"/include/rtw_event.h "$drv"/include/rtw_sta_session.h "$tmp/src/include/" || exit 2
 }
 passes() {
 	make -s -C "$tmp/t" INC=../src/include CORE=../src/core check >"$tmp/run.log" 2>&1
@@ -112,6 +112,14 @@ mutant "release: a station that is not associated counts as linked" core/rtw_wla
 	's/(int is_client_associated_to_ap\(.*?if \()\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) && (\(\(pmlmeinfo->state & 0x03\) == WIFI_FW_STATION_STATE\)\))/$1$2/s'
 mutant "queued disconnect: a command taken back is answered as run" $K \
 	's/(res = rtw_cmd_wait\(padapter, cmdobj, &sctx, NULL\) == RTW_CMD_MADE \? _SUCCESS : )_FAIL;/${1}_SUCCESS;/'
+
+# the timeout event of an SA Query (rtw_sta_timeout_event_callback())
+mutant "ap timeout: the event ends whatever association its address holds" $C \
+	's/(\t\tif \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE)\n\t\t    && rtw_sta_session_same\(READ_ONCE\(psta->session\), pstadel->session\)\) \{\n/$1) {\n/'
+mutant "ap timeout: the event ends a client that is off the association list" $C \
+	's/(\t\tif \()rtw_is_list_empty\(&psta->asoc_list\) == _FALSE\n\t\t    && (rtw_sta_session_same\(READ_ONCE\(psta->session\), pstadel->session\)\) \{\n)/$1$2/'
+mutant "ap timeout: the association ends with the list lock let go" $C \
+	's/(\t\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)(\t\tif \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE\n\t\t    && rtw_sta_session_same.*?\n\t\t\}\n)(\t\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)/$1$3$2/s'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"

@@ -2047,3 +2047,19 @@ perl s/(\t\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\)\n)(\t\t\trtw_sta_sessi
 mutant regression 1282 (station.rules): a station's join that keeps the AP's entry moves its session only if the entry is on an AP's association list
 file core/rtw_mlme.c
 perl s/rtw_sta_session_restart\(padapter, psta, false\);/rtw_sta_session_restart(padapter, psta, true);/
+
+mutant regression 1283 (station.rules): the SA Query timer reads the session for its timeout event after it let the station's lock go
+file core/rtw_mlme_ext.c
+perl s/(\t\/\* the association the query runs on[^\n]*\n\tsession = psta->sa_query_session;\n)(\tsent = psta->sa_query\.sent;\n\t_exit_critical_bh\(&psta->lock, &irqL\);\n)/$2$1/
+
+mutant regression 1284 (station.rules): the timeout event of an SA Query carries the session of whatever entry its address has when the event is made
+file core/rtw_mlme_ext.c
+perl s/\tpdel_sta_evt->session = session;\n/\tpdel_sta_evt->session = psta ? READ_ONCE(psta->session) : 0;\n/
+
+mutant regression 1285 (station.rules): the timeout event of an SA Query is made with no session
+file core/rtw_mlme_ext.c
+perl s/(report_sta_timeout_event\(padapter, addr, WLAN_REASON_PREV_AUTH_NOT_VALID, )session\);/${1}0);/
+
+mutant regression 1286 (station.rules): the timeout event of an SA Query compares its session before it takes the association list's lock
+file core/rtw_mlme.c
+perl s/(\t\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)(\t\tif \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE)\n\t\t    && rtw_sta_session_same\(READ_ONCE\(psta->session\), pstadel->session\)\) \{\n/\t\tif (!rtw_sta_session_same(READ_ONCE(psta->session), pstadel->session))\n\t\t\treturn;\n$1$2) {\n/
