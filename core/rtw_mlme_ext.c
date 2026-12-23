@@ -14559,7 +14559,13 @@ bypass_active_keep_alive:
 
 		} /* end of if ((psta = rtw_get_stainfo(pstapriv, passoc_res->network.MacAddress)) != NULL) */
 
-	} else if (is_client_associated_to_ibss(padapter)) {
+	} else if (is_client_associated_to_ibss(padapter) && rtw_radio_on_oper_ch(padapter) == _TRUE) {
+		/*
+		 * An ad hoc member: away from the operating channel, as above, no
+		 * peer could be heard. The walk waits for the channel: no peer
+		 * counted as missed, and the marks of what was received stay for
+		 * the next round.
+		 */
 		_irqL irqL;
 		_list *phead, *plist, dlist;
 
