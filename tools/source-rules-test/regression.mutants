@@ -3895,3 +3895,15 @@ perl s/if \(trusted && untrusted_waits\)/if (untrusted_waits)/
 mutant regression 1989 (rx.rules): the reclaim walks the station table with the fragment's own queue lock held
 file core/rtw_recv.c
 perl s/(\tif \(ismfrag == 1 && defrag_parked_full\(padapter\)\)\n\t\trtw_rx_defrag_reclaim\([^\n]*\n)\n(\t_enter_critical_bh\(&pdefrag_q->lock, &irqL\);\n)/$2$1/
+
+mutant regression 1810 (rx.rules): a fragment of the station's new session joins the fragments of the session that ended
+file core/rtw_recv.c
+perl s/\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?\t\treturn NULL;\n(\t\} else if \(!recvframe_defrag_continues)/$1/s
+
+mutant regression 1811 (rx.rules): the queue does not keep the session its MSDU began in
+file core/rtw_recv.c
+perl s/\t\tpsta->sta_recvpriv\.defrag_session = session;\n//
+
+mutant regression 1812 (rx.rules): the queue's session is compared only once the fragment was found to continue it
+file core/rtw_recv.c
+perl s/(\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?\t\treturn NULL;\n)(\t\} else if \(!recvframe_defrag_continues.*?\t\treturn NULL;\n)/$2$1/s

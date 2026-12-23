@@ -3338,6 +3338,20 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 		/* a first fragment abandons any unfinished MSDU */
 		recvframe_defrag_q_drop(padapter, pdefrag_q);
 		psta->sta_recvpriv.defrag_start = rtw_get_current_time();
+		psta->sta_recvpriv.defrag_session = session;
+	} else if (psta->sta_recvpriv.defrag_session != session) {
+		/*
+		 * The fragment is in the station's present session and the MSDU
+		 * that waits here began in another: between the session's move
+		 * and the emptying of this queue the fragments of the association
+		 * that ended still wait. They go now, counted once as the emptying
+		 * would have, and the fragment, which continues nothing of its
+		 * own session, is freed uncounted.
+		 */
+		recvframe_defrag_q_drop(padapter, pdefrag_q);
+		_exit_critical_bh(&pdefrag_q->lock, &irqL);
+		rtw_free_recvframe(precv_frame, pfree_recv_queue);
+		return NULL;
 	} else if (!recvframe_defrag_continues(pdefrag_q, pfhdr, psta->sta_recvpriv.defrag_start)) {
 		/*
 		 * Not the next fragment of the queued MSDU: drop both. A fragment
