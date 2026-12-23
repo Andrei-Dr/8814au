@@ -1,0 +1,101 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the tests can fail: remove one test at a time from a scratch
+# copy of the functions the Makefile cuts out of the driver, rebuild, and
+# require the run to fail. A mutant that survives means that test is not
+# tested; a pattern that no longer matches the source is an error too, so
+# this list cannot silently rot.
+#
+# Each entry: name | file | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=${INC:-../../include}
+core=${CORE:-../../core}
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
+# MUTANT_ONLY=<text>: run only the entries whose name holds it
+only=${MUTANT_ONLY:-}
+fail=0 total=0
+
+# every file the build reads from the tree: the headers it includes and
+# the files the Makefile cuts out of
+scratch() {
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_ie.h "$inc"/ethernet.h \
+		"$inc"/ieee80211.h "$inc"/rtw_security.h "$inc"/osdep_service.h "$inc"/rtw_mlme.h \
+		"$inc"/rtw_mlme_ext.h "$core"/rtw_tdls.c "$core"/rtw_recv.c "$tmp"/ || exit 2
+}
+# a removed test may leave a variable unused: warnings are not the point here
+passes() {
+	make -s OUT="$tmp/t" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 || return 2
+	# a sanitizer abort is a failed run; the shell's report of it is not output
+	sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null || return 1
+	return 0
+}
+
+# The scratch copy must pass before any test is removed: a harness that
+# fails by itself would report every mutant killed.
+scratch
+if ! passes; then
+	echo "the scratch copy fails with no test removed (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
+mutant() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	scratch
+	perl -0pi -e "$subst" "$tmp/$file"
+	orig=$inc/$file
+	case $file in *.c) orig=$core/$file ;; esac
+	if cmp -s "$orig" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	passes
+	case $? in
+	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
+	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
+	*) echo "killed   $name" ;;
+	esac
+}
+
+T=rtw_tdls.c
+R=rtw_recv.c
+
+mutant "teardown: a frame without its reason taken" $T \
+	's/(\t\/\* a frame that does not hold its reason code is ignored \*\/\n)\tif \(parsing_length < 3\)\n\t\treturn _SUCCESS;\n/$1/'
+mutant "teardown: a frame one byte short of its reason taken" $T \
+	's/(\t\/\* a frame that does not hold its reason code is ignored \*\/\n\tif \(parsing_length < )3\)/${1}2)/'
+mutant "teardown: the ICV counted as body" $T \
+	's/(int On_TDLS_Teardown\(.*?)\t\t\t - prx_pkt_attrib->icv_len\n/$1/s'
+mutant "indication: a frame without its token answered" $T \
+	's/(\t\/\* a frame that does not hold its dialog token is ignored \*\/\n)\tif \(parsing_length < 3\)\n\t\treturn _SUCCESS;\n/$1/'
+mutant "indication: a frame one byte short of its token answered" $T \
+	's/(\t\/\* a frame that does not hold its dialog token is ignored \*\/\n\tif \(parsing_length < )3\)/${1}2)/'
+mutant "indication: the ICV counted as body" $T \
+	's/(int On_TDLS_Peer_Traffic_Indication\(.*?)\t\t\t - pattrib->icv_len\n/$1/s'
+
+# OnTDLS(), the dispatcher
+mutant "dispatch: the action read without its length test" $R \
+	's/\tif \(body_len < 2\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
+mutant "dispatch: the action one byte short" $R \
+	's/if \(body_len < 2\) \{/if (body_len < 1) {/'
+mutant "dispatch: the ICV counted as body" $R \
+	's/(sint OnTDLS\(.*?)\t\t   - pattrib->icv_len\n/$1/s'
+mutant "dispatch: the vendor case read without its length test" $R \
+	's/\t\tif \(body_len < 5\) \{\n\t\t\tret = _FAIL;\n\t\t\tbreak;\n\t\t\}\n//'
+mutant "dispatch: the vendor case one byte short" $R \
+	's/if \(body_len < 5\) \{/if (body_len < 4) {/'
+mutant "dispatch: the vendor case tested after its compare" $R \
+	's/(\t\tif \(body_len < 5\) \{\n\t\t\tret = _FAIL;\n\t\t\tbreak;\n\t\t\}\n)(\t\tif \(_rtw_memcmp\(WFA_OUI, paction, 3\)\) \{\n.*?\n\t\t\}\n)/$2$1/s'
+mutant "dispatch: a short vendor frame not refused" $R \
+	's/(\t\tif \(body_len < 5\) \{\n)\t\t\tret = _FAIL;\n/$1/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]
