@@ -9839,6 +9839,9 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 			RTW_INFO("%s(): the rate[%d]=%02X is not supported by STA!\n", __FUNCTION__, i, pmlmeinfo->network.SupportedRates[i]);
 		} else {
 			/* the rate is supported by STA */
+			/* the network's list can hold more of them than this array */
+			if (index >= ARRAY_SIZE(bssrate))
+				break;
 			bssrate[index++] = pmlmeinfo->network.SupportedRates[i];
 		}
 	}

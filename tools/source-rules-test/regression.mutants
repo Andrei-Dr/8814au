@@ -2140,3 +2140,35 @@ perl s/(\nstatic int _cfg80211_rtw_mgmt_tx\(_adapter \*padapter, u8 tx_ch, u8 no
 mutant regression 1370 (rx.rules): the sender of every management frame asks the test of the driver's own answers
 file core/rtw_mlme_ext.c
 perl s/(\nvoid dump_mgntframe\(_adapter \*padapter, struct xmit_frame \*pmgntframe\)\n\{\n)/$1\tif (rtw_rx_may_answer(padapter) != _TRUE)\n\t\treturn;\n/
+
+mutant regression 1348 (assoc-rates.rules): a shared rate is stored with no look at the room left in the builder's array
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(index >= ARRAY_SIZE\(bssrate\)\)\n\t\t\t\tbreak;\n//
+
+mutant regression 1349 (assoc-rates.rules): the store is let through once more when the array is already full
+file core/rtw_mlme_ext.c
+perl s/if \(index >= ARRAY_SIZE\(bssrate\)\)/if (index > ARRAY_SIZE(bssrate))/
+
+mutant regression 1350 (assoc-rates.rules): the room is taken from the network's list, which holds more values than the builder's array
+file core/rtw_mlme_ext.c
+perl s/if \(index >= ARRAY_SIZE\(bssrate\)\)/if (index >= ARRAY_SIZE(pmlmeinfo->network.SupportedRates))/
+
+mutant regression 1351 (assoc-rates.rules): the room is taken from the station's own set, another array than the one stored into
+file core/rtw_mlme_ext.c
+perl s/if \(index >= ARRAY_SIZE\(bssrate\)\)/if (index >= ARRAY_SIZE(sta_bssrate))/
+
+mutant regression 1352 (assoc-rates.rules): the room is a constant of the network's list instead of the array's own size
+file core/rtw_mlme_ext.c
+perl s/if \(index >= ARRAY_SIZE\(bssrate\)\)/if (index >= NDIS_802_11_LENGTH_RATES_EX)/
+
+mutant regression 1353 (assoc-rates.rules): the bound looks at the walk's place in the network's list, not at the number of values stored
+file core/rtw_mlme_ext.c
+perl s/if \(index >= ARRAY_SIZE\(bssrate\)\)/if (i >= ARRAY_SIZE(bssrate))/
+
+mutant regression 1354 (assoc-rates.rules): one more value is stored behind the walk, where no bound stands
+file core/rtw_mlme_ext.c
+perl s/(\tbssrate_len = index;\n)/\tbssrate[index++] = pmlmeinfo->network.SupportedRates[0];\n$1/
+
+mutant regression 1355 (assoc-rates.rules): a value the station does not support is stored at the walk's place in the network's list, past the bound
+file core/rtw_mlme_ext.c
+perl s/(\t\t\t\/\* the rate is not supported by STA \*\/\n)/$1\t\t\tbssrate[i] = pmlmeinfo->network.SupportedRates[i];\n/

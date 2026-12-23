@@ -154,6 +154,7 @@ What this fork changes against its upstream, each change with its commit and how
 | AP mode: the delete event queued at the end of an association ends that association only; it used to end whatever association its address held when its turn came, a new one included (host tests of the module's own handler, failing first, with mutants; a source rule with mutants; not run on hardware) | |
 | AP mode: the timeout of an SA Query ends only the association the query was started on, not one the station began while the timeout waited for its turn (host tests of the module's own handler, failing first, with mutants; a source rule with mutants; not run on hardware) | |
 | A data frame from a device the interface has no association with is no longer answered while a scan has the radio or from an interface with no link and no running AP, where anyone in range could make the adapter transmit a deauthentication on the channel a scan was listening on, and on the operating channel the answer is limited to one in 10 s per station interface and one in 100 ms per AP (host tests, code review; not yet run on hardware) | d4425b7 |
+| Station mode: an association request carries no more shared rates than the array it is built from holds, where a network whose rate list held more values the station supports than that, repeats counted, made the builder write behind the array on its stack (source rules with mutants; not run on hardware) | |
 
 </details>
 
