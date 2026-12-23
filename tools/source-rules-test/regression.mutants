@@ -4011,3 +4011,11 @@ perl s/if \(pattrib->for_monitor && rtw_hal_rcr_check\(padapter, RCR_APPFCS\)\)/
 mutant regression 1839 (rx-mon-walk.rules): radiotap says the FCS is there for a marked frame without the MAC appending one
 file core/rtw_recv.c
 perl s/if \(pattrib->for_monitor && rtw_hal_rcr_check\(padapter, RCR_APPFCS\)\)/if (pattrib->for_monitor)/
+
+mutant regression 1888 (p2p-ie-setters.rules): built with one channel under concurrency, the P2P look and its rewrite run on the caller's frame again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\);/type = rtw_p2p_check_frames(padapter, (u8 *)buf, len, _TRUE);/
+
+mutant regression 1889 (p2p-ie-setters.rules): the copy is made in every build, the module's included
+file os_dep/linux/ioctl_cfg80211.c
+perl s/#if \(defined\(CONFIG_CONCURRENT_MODE\) && defined\(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT\)\) \|\| defined\(CONFIG_P2P_INVITE_IOT\)\n/#ifdef CONFIG_P2P\n/
