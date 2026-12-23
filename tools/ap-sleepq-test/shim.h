@@ -212,5 +212,7 @@ void _update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags, cons
 void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags);
 u8 chk_bmc_sleepq_cmd(_adapter *padapter);
 int issue_nulldata(_adapter *padapter, unsigned char *da, unsigned int power_mode, int try_cnt, int wait_ms);
+/* whether the radio is on the operating channel (rtw_radio_on_oper_ch(), core/rtw_xmit.c): a switch in main.c */
+bool rtw_radio_on_oper_ch(_adapter *adapter);
 
 #endif

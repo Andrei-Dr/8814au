@@ -139,6 +139,14 @@ int issue_nulldata(_adapter *padapter, unsigned char *da, unsigned int power_mod
 	return _SUCCESS;
 }
 
+/* while a scan has the radio away from the operating channel */
+static bool radio_away;
+bool rtw_radio_on_oper_ch(_adapter *adapter)
+{
+	(void)adapter;
+	return radio_away ? _FALSE : _TRUE;
+}
+
 #include "xmit_extract.h"
 
 /* the PS-Poll branch of validate_recv_ctrl_frame(), with the names it uses there */
@@ -360,6 +368,30 @@ static void keep_pspoll(void)
 	}
 	CHECK(dozing(s) && (s->state & WIFI_SLEEP_STATE), "a poll woke the station");
 	CHECK(ad.xmitpriv.free_xmitframe_cnt == NR_XMITFRAME && ad.xmitpriv.tx_drop == 0, "after the polls: %u free", ad.xmitpriv.free_xmitframe_cnt);
+}
+
+/*
+ * A PS-Poll of a station with nothing parked whose TIM bit is still on is
+ * answered with a null frame without more data, on the operating channel
+ * only: one taken while a scan has the radio away gets none (the station
+ * polls again or reads the next beacon's TIM). The TIM bit goes either way.
+ */
+static void pspoll_away(void)
+{
+	struct sta_info *s;
+
+	reset();
+	s = station(3, 0);
+	stop_sta_xmit(&ad, s);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	radio_away = 1;
+	pspoll(s);
+	radio_away = 0;
+	CHECK(nulls == 0 && nsent == 0 && !tim(s), "away: %d null frames, %d sent, TIM %d", nulls, nsent, tim(s));
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	pspoll(s);
+	CHECK(nulls == 1 && nsent == 0 && !tim(s), "on the channel: %d null frames, %d sent, TIM %d", nulls, nsent, tim(s));
+	invariant("poll away");
 }
 
 static void keep_trigger(void)
@@ -610,6 +642,7 @@ int main(void)
 {
 	keep_wake();
 	keep_pspoll();
+	pspoll_away();
 	keep_trigger();
 	keep_pending();
 	bound_station(0);
