@@ -97,6 +97,28 @@ static void t_skip(u32 skip)
 	CHECK(ies_len == 0);
 }
 
+/* a request is kept when it is there and holds its header and what the report steps over */
+static void t_stored(void)
+{
+	const u32 need = 24 + RTW_STORED_ASSOC_REQ_SKIP;
+	u32 len;
+	u8 *f;
+
+	CHECK(!rtw_assoc_req_stored(NULL, 0));
+	CHECK(!rtw_assoc_req_stored(NULL, need));
+	CHECK(!rtw_assoc_req_stored(NULL, 200));
+	for (len = 0; len < need; len++) {
+		f = frame_of(len);
+		CHECK(!rtw_assoc_req_stored(f, len));
+		free(f);
+	}
+	for (len = need; len <= need + 200; len += len < need + 4 ? 1 : 49) {
+		f = frame_of(len);
+		CHECK(rtw_assoc_req_stored(f, len));
+		free(f);
+	}
+}
+
 int main(void)
 {
 	/* what the reports step over */
@@ -109,6 +131,8 @@ int main(void)
 	t_skip(0);
 	t_skip(4);
 	t_skip(10);
+
+	t_stored();
 
 	printf("assoc-ies-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

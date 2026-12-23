@@ -45,4 +45,15 @@ static inline const u8 *rtw_stored_frame_ies(const u8 *frame, u32 len, u32 skip,
 	return frame + RTW_STORED_HDR_LEN + skip;
 }
 
+/*
+ * Whether an association request is kept: the response to a request that was
+ * not built is not taken (OnAssocRsp()).
+ */
+static inline int rtw_assoc_req_stored(const u8 *frame, u32 len)
+{
+	(void)frame;
+	(void)len;
+	return 1;
+}
+
 #endif /* __RTW_ASSOC_IES_H__ */

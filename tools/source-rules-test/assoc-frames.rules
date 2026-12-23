@@ -33,3 +33,22 @@ guard if \(!pmlmepriv->assoc_req\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe
 count 1 rtw_buf_update\(
 count 1 dump_mgntframe\(
 count 2 assoc_req_len
+
+# A response is taken only for a request this join built. The builder sends
+# and keeps nothing when the station and the network share no rate, when
+# transmission is held and when no management frame is free, yet the join
+# waits for a response all the same; and a join starts with none kept, the
+# one of the association before it dropped before the join's state lets a
+# response in (the start of the join, ahead of a fast transition's early
+# state too). The look comes after the link timer is stopped: the timer's
+# retry is what replaces or drops the copy. A response passed over puts the
+# link timer back, which builds the request again and ends the join at its
+# limit.
+rule an association response is taken only while a request of this join is kept, looked at once the link timer is stopped, and a join starts with none kept
+in core/rtw_mlme_ext.c OnAssocRsp
+guard if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{ => set_link_timer\(pmlmeext, REASSOC_TO\); => return _SUCCESS; before (status = le16_to_cpu\(|report_join_res\(|rtw_buf_update\()
+order _cancel_timer_ex\(&pmlmeext->link_timer\); => if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{
+in core/rtw_mlme_ext.c start_clnt_join
+call rtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\); inside if \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{ before (pmlmeinfo->state = |rtw_ft_start_clnt_join\(|set_link_timer\()
+in core/rtw_mlme_ext.c
+count 5 mlmepriv(->|\.)assoc_req
