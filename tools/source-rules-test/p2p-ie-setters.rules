@@ -23,3 +23,14 @@ in include/rtw_rx_ie.h rtw_wps_ie_copy_clear_cm
 guard if \(!cm \|\| cm_len != 2 \|\| ie_len < 2 \|\| ie_len > dst_size\) => return 0;
 guard if \(cm < ie \|\| \(u32\)\(cm - ie\) > ie_len - 2\) => return 0;
 order memcpy\(dst, ie, ie_len\); => dst\[off\] &= ~\(u8\)\(clear >> 8\); => dst\[off \+ 1\] &= ~\(u8\)clear;
+
+# The Listen Channel attribute of the P2P element a scan request carries is
+# where the driver later tunes by itself to listen and answer. A channel the
+# channel set in force does not have is not stored, the test remain-on-channel
+# makes (cfg80211_rtw_remain_on_channel()); the earlier listen channel stays,
+# and the scan itself, its return value and everything else the element sets
+# are as before.
+rule a listen channel from a scan request's P2P element is stored only when the channel set in force has it
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_probe_req_wpsp2pie
+guard if \(wdinfo->listen_channel != listen_ch_attr\[4\] && rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), listen_ch_attr\[4\]\)\) \{ => wdinfo->listen_channel = listen_ch_attr\[4\];
+count 1 listen_channel =
