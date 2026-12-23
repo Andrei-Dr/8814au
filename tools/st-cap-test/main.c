@@ -119,17 +119,18 @@ static struct sta_info sta;
 #define LOCAL_PORT 0x441cu
 #define REMOTE_NADDR 0x0201a8c0u
 
-static void cmd(u8 c, u16 remote_port)
+static void cmd4(u8 c, u32 local_naddr, u16 local_port, u32 remote_naddr, u16 remote_port)
 {
 	struct st_cmd_parm parm = {
 		.cmd = c, .sta = &sta,
-		.local_naddr = LOCAL_NADDR, .local_port = LOCAL_PORT,
-		.remote_naddr = REMOTE_NADDR, .remote_port = remote_port,
+		.local_naddr = local_naddr, .local_port = local_port,
+		.remote_naddr = remote_naddr, .remote_port = remote_port,
 	};
 
 	session_tracker_cmd_hdl(&adapter, &parm);
 	CHECK(locks_held == 0);
 }
+#define cmd(c, p) cmd4(c, LOCAL_NADDR, LOCAL_PORT, REMOTE_NADDR, p)
 #define add(p) cmd(ST_CMD_ADD, p)
 #define del(p) cmd(ST_CMD_DEL, p)
 
@@ -327,6 +328,33 @@ static void test_del_then_add(void)
 	CHECK(holds(after, WANT_CAP));
 }
 
+/* the taken tracker holds the whole new tuple: every field the mode report and a FIN read */
+static void test_take_rewrites_the_tuple(void)
+{
+	const u16 fill[WANT_CAP] = { 1, 2, 3, 4 };
+	struct session_tracker *oldest, *st;
+	unsigned i;
+
+	start();
+	for (i = 0; i < WANT_CAP; i++)
+		add(fill[i]);
+	oldest = nth(0);
+
+	cmd4(ST_CMD_ADD, 0x0301a8c0u, 0x1f90u, 0x0401a8c0u, 0x2a2au);
+	CHECK(count() == WANT_CAP);
+	st = nth(WANT_CAP - 1);
+	CHECK(st == oldest);
+	CHECK(st->local_naddr == 0x0301a8c0u);
+	CHECK(st->local_port == 0x1f90u);
+	CHECK(st->remote_naddr == 0x0401a8c0u);
+	CHECK(st->remote_port == 0x2a2au);
+
+	/* and a FIN with that tuple frees it */
+	cmd4(ST_CMD_DEL, 0x0301a8c0u, 0x1f90u, 0x0401a8c0u, 0x2a2au);
+	CHECK(count() == WANT_CAP - 1);
+	CHECK(live == WANT_CAP - 1);
+}
+
 /* a station that is not linked: nothing is tracked, as before */
 static void test_not_linked(void)
 {
@@ -344,6 +372,7 @@ int main(void)
 	test_seen_at_cap();
 	test_flood();
 	test_del_then_add();
+	test_take_rewrites_the_tuple();
 	test_not_linked();
 	start();
 

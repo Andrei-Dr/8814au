@@ -71,6 +71,12 @@ mutant "at the cap the newest tracker is taken, not the oldest" $C \
 	's/st = LIST_CONTAINOR\(get_next\(phead\), struct session_tracker, list\);/st = LIST_CONTAINOR(phead->prev, struct session_tracker, list);/'
 mutant "the taken tracker stays where it was in the queue" $C \
 	's/\t\t\trtw_list_delete\(&st->list\);\n(\t\t\tst->local_naddr = local_naddr;\n(?:[^\n]*\n){5})\t\t\trtw_list_insert_tail\(&st->list, phead\);\n\t\t\}\n/$1\t\t}\n/'
+mutant "the taken tracker keeps the old session's local address" $C \
+	's/(\t\t\trtw_list_delete\(&st->list\);\n)\t\t\tst->local_naddr = local_naddr;\n/$1/'
+mutant "the taken tracker keeps the old session's local port" $C \
+	's/(\t\t\trtw_list_delete\(&st->list\);\n\t\t\tst->local_naddr = local_naddr;\n)\t\t\tst->local_port = local_port;\n/$1/'
+mutant "the taken tracker keeps the old session's remote address" $C \
+	's/(\t\t\trtw_list_delete\(&st->list\);\n(?:[^\n]*\n){2})\t\t\tst->remote_naddr = remote_naddr;\n/$1/'
 mutant "the taken tracker keeps the old session's remote port" $C \
 	"s/\\t\\t\\tst->remote_port = remote_port;\\n(\\t\\t\\tst->set_time = rtw_get_current_time\\(\\);\\n)${TAIL}/\$1\$2/"
 mutant "the taken tracker keeps the old session's time" $C \
