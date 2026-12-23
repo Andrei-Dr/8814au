@@ -3369,7 +3369,7 @@ perl s/(\nint On_TDLS_Dis_Req\(.*?)\t+if \(pIE->Length < TDLS_LINKID_END\)\n\t+g
 
 mutant regression 2419 (mgnt-seq.rules): the channel switch handlers read the switch timing out of an element shorter than four bytes
 file core/rtw_tdls.c
-perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)\t+if \(pIE->Length < 4\)\n\t+return _FAIL;\n(\t+ptdls_sta->ch_switch_time)/$1$2/s; s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?)\t+if \(pIE->Length < 4\)\n\t+goto bad_ie;\n/$1/s
+perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)\t+if \(pIE->Length < 4\)\n\t+return _FAIL;\n(\t+switch_time = \(RTW_GET_LE16)/$1$2/s; s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?)\t+if \(pIE->Length < 4\)\n\t+goto bad_ie;\n/$1/s
 
 mutant regression 2440 (mgnt-seq.rules): the setup request makes the entry of a sender before it tests whether the frame holds its dialog token
 file core/rtw_tdls.c
@@ -3405,7 +3405,7 @@ perl s/(\nint On_TDLS_Teardown\(.*?)\t\t\t - prx_pkt_attrib->icv_len\n/$1/s; s/(
 
 mutant regression 2448 (mgnt-seq.rules): the channel switch handlers read the target channel and the status code before they test whether the frame holds them
 file core/rtw_tdls.c
-perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)(\tif \(parsing_length < 3\)\n\t\treturn _FAIL;\n\n)(\tpchsw_info->off_ch_num = \*\(ptr \+ 2\);\n)/$1$3$2/s; s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?)(\tif \(parsing_length < 4\)\n\t\tgoto bad_ie;\n\n)(\t_rtw_memcpy\(&status_code, ptr \+ 2, 2\);\n)/$1$3$2/s
+perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)(\tif \(parsing_length < 3\)\n\t\treturn _FAIL;\n\n)(\toff_ch = \*\(ptr \+ 2\);\n)/$1$3$2/s; s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?)(\tif \(parsing_length < 4\)\n\t\tgoto bad_ie;\n\n)(\t_rtw_memcpy\(&status_code, ptr \+ 2, 2\);\n)/$1$3$2/s
 
 mutant regression 2449 (mgnt-seq.rules): the dispatcher lets a frame through that stops one byte short of the action code or of the vendor type
 file core/rtw_recv.c
@@ -5062,3 +5062,19 @@ perl s/(\t\t\t\t\trtw_sta_flush\(iface, _FALSE\);\n\n\t\t\t\t\trtw_hal_set_hwreg
 mutant regression 2302 (spct-ch-switch.rules): an AP interface whose channel is decided anew announces a switch where every build drops its stations
 file core/rtw_ap.c
 perl s/(\t\t\tif \(rtw_linked_check\(iface\) == _TRUE\) {\n)(\t\t\t\trtw_sta_flush\(iface, _FALSE\);\n)/$1\t\t\t\tif (1)\n\t\t\t\t\trtw_ap_inform_ch_switch(iface, dec_ch[i], dec_offset[i]);\n\t\t\t\telse\n$2/
+
+mutant regression 2303 (tdls-ch-switch.rules): a TDLS channel switch request is stored whatever the channel set says of its channel, width and side
+file core/rtw_tdls.c
+perl s/\tif \(!rtw_rfctl_chset_is_chbw_valid\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{\n[^\n]*\n\t\treturn _FAIL;\n\t\}\n\n//
+
+mutant regression 2304 (tdls-ch-switch.rules): a TDLS channel switch request's channel is stored ahead of the question to the channel set, and a refused request leaves it there
+file core/rtw_tdls.c
+perl s/(\tbw = ch_offset \? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20;\n)/\tpchsw_info->off_ch_num = off_ch;\n$1/
+
+mutant regression 2305 (tdls-ch-switch.rules): the channel set is asked about a TDLS channel switch request's channel alone, and the side the request names is stored unasked
+file core/rtw_tdls.c
+perl s/(\tif \(!rtw_rfctl_chset_is_chbw_valid\(adapter_to_rfctl\(padapter\), off_ch, )bw, ch_offset\)\) \{/$1CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)) {/
+
+mutant regression 2306 (tdls-ch-switch.rules): the side of a TDLS channel switch request is taken from the frame once more behind the question to the channel set
+file core/rtw_tdls.c
+perl s/(\tpchsw_info->off_ch_num = off_ch;\n)(\tpchsw_info->ch_offset = ch_offset;\n)/$1\tch_offset = secondary_ch_offset_to_hal_ch_offset(*(ptr + FIXED_IE + 2));\n$2/

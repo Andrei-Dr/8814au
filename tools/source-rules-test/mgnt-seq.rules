@@ -159,7 +159,7 @@ need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
 never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
 guard if \(pIE == NULL\) => return _FAIL; before switch \(pIE->ElementID\)
 guard if \(pIE->Length < 1\) => return _FAIL; before switch \(\*\(pIE->data\)\)
-guard if \(pIE->Length < 4\) => return _FAIL; before ptdls_sta->ch_switch_time = \(RTW_GET_LE16
+guard if \(pIE->Length < 4\) => return _FAIL; before ^switch_time = \(RTW_GET_LE16
 
 rule a TDLS channel switch response reads only whole elements and reads in them only what their length holds, and ends the switch when one is not
 in core/rtw_tdls.c On_TDLS_Ch_Switch_Rsp under CONFIG_TDLS CONFIG_TDLS_CH_SW
@@ -204,7 +204,7 @@ guard if \(parsing_length < 3\) => return _SUCCESS; before txmgmt\.dialog_token 
 
 rule a TDLS channel switch request and response read their target channel or status code only when the frame holds it, and fail when it does not
 in core/rtw_tdls.c On_TDLS_Ch_Switch_Req under CONFIG_TDLS CONFIG_TDLS_CH_SW
-guard if \(parsing_length < 3\) => return _FAIL; before pchsw_info->off_ch_num = \*\(ptr \+ 2\);
+guard if \(parsing_length < 3\) => return _FAIL; before ^off_ch = \*\(ptr \+ 2\);
 in core/rtw_tdls.c On_TDLS_Ch_Switch_Rsp under CONFIG_TDLS CONFIG_TDLS_CH_SW
 guard if \(parsing_length < 4\) => goto bad_ie; before _rtw_memcpy\(&status_code, ptr \+ 2, 2\);
 

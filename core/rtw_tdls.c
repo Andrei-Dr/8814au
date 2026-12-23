@@ -2712,14 +2712,12 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 	u8 zaddr[ETH_ALEN] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
 	u16 switch_time = TDLS_CH_SWITCH_TIME * 1000, switch_timeout = TDLS_CH_SWITCH_TIMEOUT * 1000;
 	u8 take_care_iqk;
+	u8 off_ch, ch_offset, bw;
 
 	if (rtw_tdls_is_chsw_allowed(padapter) == _FALSE) {
 		RTW_INFO("[TDLS] Ignore %s since channel switch is not allowed\n", __func__);
 		return _FAIL;
 	}
-
-	ptdls_sta->ch_switch_time = switch_time;
-	ptdls_sta->ch_switch_timeout = switch_timeout;
 
 	ptr += prx_pkt_attrib->hdrlen + prx_pkt_attrib->iv_len + LLC_HEADER_SIZE + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN;
 	parsing_length = ((union recv_frame *)precv_frame)->u.hdr.len
@@ -2730,17 +2728,25 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 			 - ETH_TYPE_LEN
 			 - PAYLOAD_TYPE_LEN;
 
+	/*
+	 * The request is the peer's. It is read into values of this function's
+	 * own, and nothing of it is stored before the channel set in force has
+	 * been asked about the channel at the width and on the side the request
+	 * names; a request that names no side has none. So a request that is
+	 * refused, by that question or below for how its frame ends, leaves
+	 * what an earlier one stored. The command that follows tunes to what
+	 * is stored here and transmits there with no further question.
+	 */
 	/* a frame that does not hold its target channel fails like a switch that is not allowed */
 	if (parsing_length < 3)
 		return _FAIL;
 
-	pchsw_info->off_ch_num = *(ptr + 2);
+	off_ch = *(ptr + 2);
 
-	if ((*(ptr + 2) == 2) && (hal_is_band_support(padapter, BAND_ON_5G)))
-		pchsw_info->off_ch_num = 44;
+	if ((off_ch == 2) && (hal_is_band_support(padapter, BAND_ON_5G)))
+		off_ch = 44;
 
-	if (pchsw_info->off_ch_num != pmlmeext->cur_channel)
-		pchsw_info->delay_switch_back = _FALSE;
+	ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
 
 	/* Parsing information element */
 	for (j = FIXED_IE; j < parsing_length;) {
@@ -2755,15 +2761,15 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 				return _FAIL;
 			switch (*(pIE->data)) {
 			case EXTCHNL_OFFSET_UPPER:
-				pchsw_info->ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
+				ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
 				break;
 
 			case EXTCHNL_OFFSET_LOWER:
-				pchsw_info->ch_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
+				ch_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
 				break;
 
 			default:
-				pchsw_info->ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+				ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
 				break;
 			}
 			break;
@@ -2772,9 +2778,9 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 		case _CH_SWITCH_TIMING_:
 			if (pIE->Length < 4)
 				return _FAIL;
-			ptdls_sta->ch_switch_time = (RTW_GET_LE16(pIE->data) >= TDLS_CH_SWITCH_TIME * 1000) ?
+			switch_time = (RTW_GET_LE16(pIE->data) >= TDLS_CH_SWITCH_TIME * 1000) ?
 				RTW_GET_LE16(pIE->data) : TDLS_CH_SWITCH_TIME * 1000;
-			ptdls_sta->ch_switch_timeout = (RTW_GET_LE16(pIE->data + 2) >= TDLS_CH_SWITCH_TIMEOUT * 1000) ?
+			switch_timeout = (RTW_GET_LE16(pIE->data + 2) >= TDLS_CH_SWITCH_TIMEOUT * 1000) ?
 				RTW_GET_LE16(pIE->data + 2) : TDLS_CH_SWITCH_TIMEOUT * 1000;
 			RTW_INFO("[TDLS] %s ch_switch_time:%d, ch_switch_timeout:%d\n"
 				, __FUNCTION__, RTW_GET_LE16(pIE->data), RTW_GET_LE16(pIE->data + 2));
@@ -2784,6 +2790,20 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 
 		j += (pIE->Length + 2);
 	}
+
+	bw = ch_offset ? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20;
+	if (!rtw_rfctl_chset_is_chbw_valid(adapter_to_rfctl(padapter), off_ch, bw, ch_offset)) {
+		RTW_INFO("[TDLS] Ignore %s since the channel set has no ch%u at width %u on side %u\n", __func__, off_ch, bw, ch_offset);
+		return _FAIL;
+	}
+
+	ptdls_sta->ch_switch_time = switch_time;
+	ptdls_sta->ch_switch_timeout = switch_timeout;
+	pchsw_info->off_ch_num = off_ch;
+	pchsw_info->ch_offset = ch_offset;
+
+	if (pchsw_info->off_ch_num != pmlmeext->cur_channel)
+		pchsw_info->delay_switch_back = _FALSE;
 
 	rtw_hal_get_hwreg(padapter, HW_VAR_CH_SW_NEED_TO_TAKE_CARE_IQK_INFO, &take_care_iqk);
 	if (take_care_iqk == _TRUE) {
