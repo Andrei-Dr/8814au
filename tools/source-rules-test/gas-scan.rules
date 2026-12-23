@@ -1,0 +1,23 @@
+# A GAS initial request can come from any station in range. The driver holds
+# off scans for the answer (a short scan deny and an abort of a running scan,
+# on every interface of the adapter) only where an exchange of user space
+# that the request can belong to is open, as include/rtw_gas_req.h decides
+# (tools/gas-req-test tests the decision), and hands the frame to cfg80211 in
+# every case.
+
+rule a received GAS initial request holds off scans only where rtw_gas_req_holds_scan() says an exchange of user space is open, and goes up to cfg80211 in every case
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_rx_action
+guard if \(category == RTW_WLAN_CATEGORY_PUBLIC && action == ACT_PUBLIC_GAS_INITIAL_REQ && rtw_gas_req_holds_scan\(DEV_ROCH_NUM\(adapter_to_dvobj\(adapter\)\) > 0, MLME_IS_AP\(adapter\), wdev->iftype == NL80211_IFTYPE_P2P_CLIENT\)\) \{ => rtw_mi_set_scan_deny\(adapter, 200\); => rtw_mi_scan_abort\(adapter, _FALSE\);
+count 1 rtw_mi_set_scan_deny\(
+count 1 rtw_mi_scan_abort\(
+call rtw_cfg80211_rx_mgmt\(wdev, freq, 0, frame, frame_len, GFP_ATOMIC\);
+
+rule the other scan holds stay as they are: a frame user space sends holds off scans and aborts them before it is handed to transmit, the negotiation and invitation frames it sends set their own holds, and the join keeps its holds
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_mgmt_tx
+order rtw_mi_set_scan_deny\(padapter, 1000\); => rtw_mi_scan_abort\(padapter, _TRUE\); => tx_ret = rtw_mgnt_tx_cmd\(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, RTW_CMDF_WAIT_ACK\);
+order rtw_mi_set_scan_deny\(padapter, 2000\); => rtw_clear_scan_deny\(intended_iface\);
+count 1 rtw_mi_buddy_set_scan_deny\(padapter, 5000\);
+in core/rtw_mlme.c rtw_free_assoc_resources
+guard if \(!rtw_p2p_chk_state\(&adapter->wdinfo, P2P_STATE_NONE\)\) \{ => rtw_set_scan_deny\(adapter, 2000\);
+in core/rtw_mlme.c rtw_indicate_connect
+guard if \(!MLME_IS_AP\(padapter\) && !MLME_IS_MESH\(padapter\)\) => rtw_mi_set_scan_deny\(padapter, 3000\);
