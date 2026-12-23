@@ -297,6 +297,18 @@ static void rtw_check_restore_rf18(_adapter *padapter)
  * The authentication list: an entry that authenticated, or is in the middle
  * of it, and did not associate before its timeout went down to 0 goes. Its
  * own function, so that a host test can run it (tools/ap-auth-test).
+ *
+ * The list is the station table's (struct sta_priv), linked through entries
+ * of the table's own buffer, and every writer of it holds auth_list_lock:
+ * OnAuth() puts an entry on it, OnAssocReq() and the free of an entry
+ * (rtw_free_stainfo()) take one off. A node taken off points at itself, so
+ * a walk that let the lock go and went on from a node it had saved never
+ * came back to the head once that node had left the list. The walk
+ * therefore reads every node in ONE hold of the lock. What expired leaves
+ * the list in that hold and is freed after the lock was let go (the free
+ * takes this lock itself, and the table's and the entry's before it), by
+ * the entry and the session recorded in the hold: nothing of the list is
+ * read after the unlock.
  */
 static void expire_auth_list(_adapter *padapter)
 {
@@ -304,7 +316,11 @@ static void expire_auth_list(_adapter *padapter)
 	_list	*phead, *plist;
 	struct sta_info *psta = NULL;
 	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct sta_info *expired_sta[NUM_STA];
+	u32 expired_session[NUM_STA];
+	u8 expired_num = 0;
 	u32 session;
+	int i;
 
 	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
 
@@ -330,6 +346,16 @@ static void expire_auth_list(_adapter *padapter)
 		if (psta->flag_atmel_rc)
 			continue;
 #endif
+		/*
+		 * No room to record one more entry: the rest of the list
+		 * keeps its count for the next pass. A list in order never
+		 * comes here, it holds an entry of the table once; the test
+		 * stands ahead of the count down, since an entry at 0 that
+		 * was not recorded would stay on the list for good.
+		 */
+		if (expired_num >= NUM_STA)
+			break;
+
 		if (psta->expire_to > 0) {
 			psta->expire_to--;
 			if (psta->expire_to == 0) {
@@ -351,17 +377,21 @@ static void expire_auth_list(_adapter *padapter)
 				RTW_INFO(FUNC_ADPT_FMT" auth expire "MAC_FMT"\n"
 					, FUNC_ADPT_ARG(padapter), MAC_ARG(psta->cmn.mac_addr));
 
-				_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
-
-				rtw_free_stainfo_session(padapter, psta, session);
-
-				_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
+				expired_sta[expired_num] = psta;
+				expired_session[expired_num] = session;
+				expired_num++;
 			}
 		}
 
 	}
 
 	_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
+
+	for (i = 0; i < expired_num; i++) {
+		psta = expired_sta[i];
+		session = expired_session[i];
+		rtw_free_stainfo_session(padapter, psta, session);
+	}
 }
 
 void	expire_timeout_chk(_adapter *padapter)

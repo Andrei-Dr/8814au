@@ -346,6 +346,14 @@ mutant "a refused Authentication frame frees by the pointer of its lookup" $M \
 mutant "the expiry of the authentication list frees by pointer" rtw_ap.c \
 	's/rtw_free_stainfo_session\(padapter, psta, session\);/rtw_free_stainfo(padapter, psta);/'
 
+# the expiry of the authentication list reads the list in one hold of its lock, and frees each entry it recorded
+mutant "the expiry lets the list's lock go around each free and walks on from the node it saved" rtw_ap.c \
+	's/\t\t\t\texpired_sta\[expired_num\] = psta;\n\t\t\t\texpired_session\[expired_num\] = session;\n\t\t\t\texpired_num\+\+;\n/\t\t\t\t_exit_critical_bh(\&pstapriv->auth_list_lock, \&irqL);\n\t\t\t\trtw_free_stainfo_session(padapter, psta, session);\n\t\t\t\t_enter_critical_bh(\&pstapriv->auth_list_lock, \&irqL);\n/'
+mutant "the expiry frees only the first entry that expired" rtw_ap.c \
+	's/for \(i = 0; i < expired_num; i\+\+\) \{\n(\t\tpsta = expired_sta\[i\];)/for (i = 0; i < expired_num \&\& i < 1; i++) {\n$1/'
+mutant "the expiry frees every entry by the session of the last one it recorded" rtw_ap.c \
+	's/\t\tsession = expired_session\[i\];\n//'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

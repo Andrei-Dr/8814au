@@ -589,7 +589,10 @@ never pstat = rtw_get_stainfo\(
 never pstat = rtw_alloc_stainfo\(
 need ^rtw_free_stainfo_session\(padapter, pstat, session\);$
 in core/rtw_ap.c expire_auth_list
-order session = READ_ONCE\(psta->session\); => rtw_list_delete\(&psta->auth_list\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_free_stainfo_session\(padapter, psta, session\);
+call session = READ_ONCE\(psta->session\); inside if \(psta->expire_to == 0\) \{ before rtw_list_delete\(&psta->auth_list\);
+order session = READ_ONCE\(psta->session\); => rtw_list_delete\(&psta->auth_list\); => expired_session\[expired_num\] = session;
+call session = expired_session\[i\]; inside for \(i = 0; i < expired_num; i\+\+\) \{ before rtw_free_stainfo_session\(padapter, psta, session\);
+count 1 session = READ_ONCE\(
 never rtw_free_stainfo\(
 in core/rtw_mlme_ext.c report_del_sta_event
 call psta = rtw_get_stainfo_session\(&padapter->stapriv, MacAddr, &session\);
@@ -612,3 +615,21 @@ rule the expiry of an AP's authentication list walks the list in one hold of the
 in core/rtw_ap.c expire_auth_list
 count 1 _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
 count 1 _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+order _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => while \(\(rtw_end_of_queue_search\(phead, plist\)\) == _FALSE\) \{ => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => for \(i = 0; i < expired_num; i\+\+\) \{
+call _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); before while \(\(rtw_end_of_queue_search\(phead, plist\)\) == _FALSE\) \{
+call _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); before for \(i = 0; i < expired_num; i\+\+\) \{
+call plist = get_next\(plist\); inside while \(\(rtw_end_of_queue_search\(phead, plist\)\) == _FALSE\) \{
+call psta->expire_to--; inside if \(psta->expire_to > 0\) \{
+call rtw_list_delete\(&psta->auth_list\); inside if \(psta->expire_to == 0\) \{
+call pstapriv->auth_list_cnt--; inside if \(psta->expire_to == 0\) \{
+count 1 plist = get_next\(phead\);
+count 1 plist = get_next\(plist\);
+guard if \(expired_num >= NUM_STA\) => break; before psta->expire_to--;
+order psta->expire_to--; => rtw_list_delete\(&psta->auth_list\); => pstapriv->auth_list_cnt--; => expired_sta\[expired_num\] = psta; => expired_session\[expired_num\] = session; => expired_num\+\+;
+call psta = expired_sta\[i\]; inside for \(i = 0; i < expired_num; i\+\+\) \{ before rtw_free_stainfo_session\(padapter, psta, session\);
+call rtw_free_stainfo_session\(padapter, psta, session\); inside for \(i = 0; i < expired_num; i\+\+\) \{
+count 1 rtw_free_stainfo_session\(
+count 1 expired_num\+\+;
+in core/rtw_ap.c
+held rtw_list_delete\(&psta->auth_list\); => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+held pstapriv->auth_list_cnt--; => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);

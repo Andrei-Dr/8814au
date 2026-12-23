@@ -2248,3 +2248,43 @@ perl s/(set_frame_sub_type\(pwlanhdr, pkt_type\);\n\telse \{\n(?:\t\t[^\n]*\n){4
 mutant regression 1385 (mgnt-free.rules): the association response builder takes its exit for a reassociation response too, which is then never built
 file core/rtw_mlme_ext.c
 perl s/if \(\(pkt_type == WIFI_ASSOCRSP\) \|\| \(pkt_type == WIFI_REASSOCRSP\)\)\n(\t+set_frame_sub_type\(pwlanhdr, pkt_type\);)/if (pkt_type == WIFI_ASSOCRSP)\n$1/
+
+mutant regression 1440 (station.rules): the expiry of the authentication list lets the lock go around the free of each expired entry and walks on from the node it saved
+file core/rtw_ap.c
+perl s/\t\t\t\texpired_sta\[expired_num\] = psta;\n\t\t\t\texpired_session\[expired_num\] = session;\n\t\t\t\texpired_num\+\+;\n/\t\t\t\t_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);\n\t\t\t\trtw_free_stainfo_session(padapter, psta, session);\n\t\t\t\t_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);\n/
+
+mutant regression 1441 (station.rules): the expiry of the authentication list lets the lock go and takes it again inside the walk, with no free in between
+file core/rtw_ap.c
+perl s/(\t\t\t\texpired_num\+\+;\n)/$1\t\t\t\t_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);\n\t\t\t\t_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);\n/
+
+mutant regression 1442 (station.rules): the expiry of the authentication list frees an expired entry inside the hold of the list's lock, which the free takes itself
+file core/rtw_ap.c
+perl s/(\t\t\t\texpired_num\+\+;\n)/$1\t\t\t\trtw_free_stainfo_session(padapter, psta, session);\n/
+
+mutant regression 1443 (station.rules): the expiry of the authentication list starts again from the head after an expired entry, and counts the entries ahead down twice in one pass
+file core/rtw_ap.c
+perl s/(\t\t\t\texpired_num\+\+;\n)/$1\t\t\t\tplist = get_next(phead);\n/
+
+mutant regression 1444 (station.rules): the expiry of the authentication list records expired entries with no bound
+file core/rtw_ap.c
+perl s/\t\tif \(expired_num >= NUM_STA\)\n\t\t\tbreak;\n\n//
+
+mutant regression 1445 (station.rules): the expiry of the authentication list tests the bound of its record behind the count down, and leaves an entry at 0 on the list
+file core/rtw_ap.c
+perl s/\t\tif \(expired_num >= NUM_STA\)\n\t\t\tbreak;\n\n(\t\tif \(psta->expire_to > 0\) \{\n\t\t\tpsta->expire_to--;\n)/$1\t\t\tif (expired_num >= NUM_STA)\n\t\t\t\tbreak;\n/
+
+mutant regression 1446 (station.rules): the expiry of the authentication list records one entry more than its record holds
+file core/rtw_ap.c
+perl s/if \(expired_num >= NUM_STA\)/if (expired_num > NUM_STA)/
+
+mutant regression 1447 (station.rules): the expiry of the authentication list leaves an expired entry on the list when it lets the lock go
+file core/rtw_ap.c
+perl s/\t\t\t\trtw_list_delete\(&psta->auth_list\);\n(\t\t\t\tpstapriv->auth_list_cnt--;\n\n\t\t\t\tRTW_INFO\(FUNC_ADPT_FMT" auth expire ")/$1/
+
+mutant regression 1448 (station.rules): the expiry of the authentication list frees every expired entry by the session of the last one it recorded
+file core/rtw_ap.c
+perl s/\t\tsession = expired_session\[i\];\n//
+
+mutant regression 1449 (station.rules): the expiry of the authentication list frees the expired entries before it lets the list's lock go
+file core/rtw_ap.c
+perl s/(\t_exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);\n\n)(\tfor \(i = 0; i < expired_num; i\+\+\) \{\n\t\tpsta = expired_sta\[i\];\n\t\tsession = expired_session\[i\];\n\t\trtw_free_stainfo_session\(padapter, psta, session\);\n\t\}\n)/$2$1/

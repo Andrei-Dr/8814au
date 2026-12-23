@@ -8,6 +8,7 @@
  * authentication lists, and what went out. After every case the lists must
  * walk back to their heads with the counts the table keeps.
  */
+#include <unistd.h>
 #include "shim.h"
 #include "rtw_rx_ie.h"
 
@@ -2818,6 +2819,87 @@ static void test_an_association_again_and_the_end_of_the_one_before(void)
 	table_ok("a request, then the end of the association");
 }
 
+/*
+ * The expiry of the authentication list reads the list in one hold of its
+ * lock. It used to let the lock go around the free of each entry that
+ * expired and to walk on from the node it had saved before: a frame handled
+ * meanwhile (the receive path of another CPU) that took that node off the
+ * list left it pointing at itself, and the walk never came back to the head.
+ * The frame comes here at the first lock the free takes.
+ */
+static void b_is_refused(void)
+{
+	rx_auth(STA_B, 0, 2);
+}
+
+static void b_associates(void)
+{
+	rx_assoc(STA_B, 0);
+}
+
+/* A, B and C authenticated, on the list in that order; A in its last period */
+static void three_on_the_list(struct sta_info **a, struct sta_info **b, struct sta_info **c)
+{
+	world();
+	rx_auth(STA_A, 0, 1);
+	rx_auth(STA_B, 0, 1);
+	rx_auth(STA_C, 0, 1);
+	*a = rtw_get_stainfo(sp, STA_A);
+	*b = rtw_get_stainfo(sp, STA_B);
+	*c = rtw_get_stainfo(sp, STA_C);
+	CHECK(*a && *b && *c && sp->auth_list_cnt == 3 && sp->auth_list.next == &(*a)->auth_list
+	      && (*a)->auth_list.next == &(*b)->auth_list && (*b)->auth_list.next == &(*c)->auth_list,
+	      "expiry walk: the three stations are not on the list in order");
+	if (*a)
+		(*a)->expire_to = 1;
+}
+
+static void test_the_expiry_walks_in_one_hold(void)
+{
+	struct sta_info *a, *b, *c;
+
+	/* a walk that never ends is a failed run, not a hung one */
+	alarm(20);
+
+	/* A expires; while it is freed, a frame out of sequence from B, the next on the list, is refused */
+	three_on_the_list(&a, &b, &c);
+	enter_hook_at = &sp->sta_hash_lock;
+	enter_hook = b_is_refused;
+	expire_auth(1);
+	CHECK(enter_hook == NULL && enter_hook_at == NULL, "expiry, the next refused: the frame did not come at the free");
+	CHECK(rtw_get_stainfo(sp, STA_A) == NULL && rtw_get_stainfo(sp, STA_B) == NULL, "expiry, the next refused: A or B is still there");
+	CHECK(rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c) && c->expire_to == ASSOC_TO - 1 && sp->auth_list_cnt == 1,
+	      "expiry, the next refused: C at %u of %u periods, %u on the list", c->expire_to, ASSOC_TO, sp->auth_list_cnt);
+	CHECK(sp->asoc_sta_count == 2 && pool_len() == POOL - 2, "expiry, the next refused: %d counted, %d free", sp->asoc_sta_count, pool_len());
+	table_ok("an expiry, the next entry refused meanwhile");
+
+	/* the same, and B associates meanwhile: off the list, it is not the walk's to count down or to free */
+	three_on_the_list(&a, &b, &c);
+	enter_hook_at = &sp->sta_hash_lock;
+	enter_hook = b_associates;
+	expire_auth(1);
+	CHECK(enter_hook == NULL && enter_hook_at == NULL, "expiry, the next associates: the frame did not come at the free");
+	CHECK(rtw_get_stainfo(sp, STA_A) == NULL, "expiry, the next associates: A is still there");
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && ON_ASOC(b) && !ON_AUTH(b) && rtw_sta_session_live(b->session) && b->expire_to == EXPIRE_TO,
+	      "expiry, the next associates: B is not associated (%u periods)", b->expire_to);
+	CHECK(rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c) && c->expire_to == ASSOC_TO - 1 && sp->auth_list_cnt == 1 && sp->asoc_list_cnt == 1,
+	      "expiry, the next associates: C at %u of %u periods, %u on the list", c->expire_to, ASSOC_TO, sp->auth_list_cnt);
+	table_ok("an expiry, the next entry associated meanwhile");
+
+	/* every entry of a full table expires in one pass: each is freed, once */
+	three_on_the_list(&a, &b, &c);
+	CHECK(pool_len() == 1 && sp->asoc_sta_count == POOL - 1, "expiry of a full list: the table is not full");
+	b->expire_to = c->expire_to = 1;
+	expire_auth(1);
+	CHECK(!rtw_get_stainfo(sp, STA_A) && !rtw_get_stainfo(sp, STA_B) && !rtw_get_stainfo(sp, STA_C),
+	      "expiry of a full list: an entry is still there");
+	CHECK(sp->auth_list_cnt == 0 && sp->asoc_sta_count == 1 && pool_len() == POOL - 1,
+	      "expiry of a full list: %u on the list, %d counted, %d free", sp->auth_list_cnt, sp->asoc_sta_count, pool_len());
+	table_ok("the expiry of a full list");
+
+	alarm(0);
+}
+
 int main(void)
 {
 	test_ap_stop_request_in_flight();
@@ -2845,6 +2927,7 @@ int main(void)
 	test_new_station();
 	test_free_unlinks();
 	test_an_entry_is_given_back_once();
+	test_the_expiry_walks_in_one_hold();
 	test_an_association_again_and_the_end_of_the_one_before();
 	test_free_and_the_power_save_maps();
 	test_sa_query_request();
