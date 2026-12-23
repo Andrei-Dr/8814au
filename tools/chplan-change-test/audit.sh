@@ -501,11 +501,11 @@ audit() {
 	}
 	body "$mlme" '^unsigned int rtw_chset_ch_rule\(struct dvobj_priv \*dvobj, u8 ch, bool in_set, bool passive\)$' | code | awk '
 		/^\tdfs = rtw_is_dfs_ch\(ch\);$/ { d++ }
-		/^\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)$/ { k = NR }
+		/^\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)$/ { k = NR }
 		k && NR == k + 1 && /^\t\tpassive = dfs = false;$/ { km++ }
 		/^\treturn rtw_regd_ch_rule\(in_set, passive, dfs\);$/ { r++ }
 		END { exit !(d == 1 && km == 1 && r == 1) }' || {
-		echo "rtw_mlme_ext.c: rtw_chset_ch_rule() must give rtw_regd_ch_rule() what the set says of the channel, with radar detection on a DFS channel unless a DFS master knows its region"
+		echo "rtw_mlme_ext.c: rtw_chset_ch_rule() must give rtw_regd_ch_rule() what the set says of the channel, with radar detection on a DFS channel unless a DFS master knows its region, and with a passive channel that is no DFS channel passive in every build"
 		bad=1
 	}
 
@@ -1049,9 +1049,10 @@ selftest() {
 	neg "the beacon check lets a passive channel beacon" $m 's/\t\t\t& \(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR\)\)\)/\t\t\t& RTW_REGD_CH_DISABLED))/'
 	neg "the beacon check passes a width channel the set lacks" $m 's/\t\tif \(idx < 0 \|\| \(rtw_chset_ch_rule/\t\tif ((rtw_chset_ch_rule/'
 	neg "the beacon check asks only the control channel" $m 's/rtw_get_op_chs_by_cch_bw\(rtw_get_center_ch\(ch, bw, offset\), bw, &op_chs, &op_ch_num\)/rtw_get_op_chs_by_cch_bw(ch, CHANNEL_WIDTH_20, \&op_chs, \&op_ch_num)/'
-	neg "the rule of the set drops radar detection" $m 's/(#ifdef CONFIG_DFS\n)\tdfs = rtw_is_dfs_ch\(ch\);\n(#endif\n#if defined\(CONFIG_DFS_MASTER\)\n\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)\n)/$1$2/'
-	neg "the rule of the set ignores the DFS master" $m 's/(\tdfs = rtw_is_dfs_ch\(ch\);\n#endif\n#if defined\(CONFIG_DFS_MASTER\)\n)\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)\n\t\tpassive = dfs = false;\n/$1/'
-	neg "the rule of the set clears radar detection with the DFS region unknown" $m 's/(\tdfs = rtw_is_dfs_ch\(ch\);\n#endif\n#if defined\(CONFIG_DFS_MASTER\)\n)\tif \(!rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/$1\tif (1)\n/'
+	neg "the rule of the set drops radar detection" $m 's/(#ifdef CONFIG_DFS\n)\tdfs = rtw_is_dfs_ch\(ch\);\n(#endif\n#if defined\(CONFIG_DFS_MASTER\)\n\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)\n)/$1$2/'
+	neg "the rule of the set ignores the DFS master" $m 's/(\tdfs = rtw_is_dfs_ch\(ch\);\n#endif\n#if defined\(CONFIG_DFS_MASTER\)\n)\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)\n\t\tpassive = dfs = false;\n/$1/'
+	neg "the rule of the set clears radar detection with the DFS region unknown" $m 's/(\tdfs = rtw_is_dfs_ch\(ch\);\n#endif\n#if defined\(CONFIG_DFS_MASTER\)\n)\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/$1\tif (1)\n/'
+	neg "the rule of the set drops the passive mark of every channel once the DFS region is known" $m 's/\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/\tif (!rtw_odm_dfs_domain_unknown(dvobj))\n/'
 
 	d=core/rtw_cmd.c
 	neg "the handler runs the change outside chplan_mutex" $m 's/(\tu8 res;\n\n)\t_enter_critical_mutex_lock\(&rfctl->chplan_mutex, NULL\);\n/$1/'

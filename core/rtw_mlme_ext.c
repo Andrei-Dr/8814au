@@ -1040,8 +1040,11 @@ u8 rtw_rfctl_chset_is_chbw_valid(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset
  * What the channel set says of @ch (rtw_regd_ch_rule()): @in_set, the set
  * has it; @passive, the set scans it passively. A DFS channel needs radar
  * detection, unless a build with DFS master support knows its DFS region and
- * does that itself. The wiphy's flags (os_dep/linux/wifi_regd.c) and the
- * driver's own refusals (rtw_rfctl_chset_can_beacon()) go by this one rule.
+ * does that itself: the device may then transmit first there. That is said
+ * of a DFS channel only: any other channel the set scans passively stays
+ * passive in every build. The wiphy's flags (os_dep/linux/wifi_regd.c) and
+ * the driver's own refusals (rtw_rfctl_chset_can_beacon()) go by this one
+ * rule.
  */
 unsigned int rtw_chset_ch_rule(struct dvobj_priv *dvobj, u8 ch, bool in_set, bool passive)
 {
@@ -1051,7 +1054,7 @@ unsigned int rtw_chset_ch_rule(struct dvobj_priv *dvobj, u8 ch, bool in_set, boo
 	dfs = rtw_is_dfs_ch(ch);
 #endif
 #if defined(CONFIG_DFS_MASTER)
-	if (!rtw_odm_dfs_domain_unknown(dvobj))
+	if (dfs && !rtw_odm_dfs_domain_unknown(dvobj))
 		passive = dfs = false;
 #endif
 	return rtw_regd_ch_rule(in_set, passive, dfs);

@@ -18,7 +18,7 @@
 /*
  * @in_set: the channel set in force has the channel. @passive: the set scans
  * it passively. @dfs: it is a DFS channel. (A build with DFS master support
- * passes @passive and @dfs as false once it knows its DFS region.)
+ * passes both as false for a DFS channel once it knows its DFS region.)
  */
 static inline unsigned int rtw_regd_ch_rule(bool in_set, bool passive, bool dfs)
 {

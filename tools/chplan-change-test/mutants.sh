@@ -283,6 +283,14 @@ fmutant "the choice of a channel ignores RTW_CHF_NO_IR" $M \
 	's/\t\t\tif \(\(d_flags & RTW_CHF_NO_IR\) && !rtw_chset_chbw_can_beacon\(dvobj, chset, ch, bw, offset\)\)\n\t\t\t\tcontinue;\n//'
 fmutant "the rule of the set on a copy lets a passive channel through" $M \
 	's/(\t\tif \(idx < 0 \|\| \(rtw_chset_ch_rule\(dvobj, op_chs\[i\], true, chset\[idx\]\.ScanType == SCAN_PASSIVE\)\n)\t\t\t& \(RTW_REGD_CH_DISABLED \| RTW_REGD_CH_NO_IR\)\)\)/$1\t\t\t\& RTW_REGD_CH_DISABLED))/'
+fmutant "the rule of the set drops the passive mark of every channel once the DFS region is known" $M \
+	's/\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/\tif (!rtw_odm_dfs_domain_unknown(dvobj))\n/'
+fmutant "the rule of the set lets the device transmit first on a radar channel with the DFS region unknown" $M \
+	's/\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/\tif (dfs)\n/'
+fmutant "the rule of the set keeps a radar channel passive where the build does radar detection itself" $M \
+	's/\t\tpassive = dfs = false;\n/\t\tdfs = false;\n/'
+fmutant "the rule of the set still asks for radar detection where the build does it itself" $M \
+	's/\t\tpassive = dfs = false;\n/\t\tpassive = false;\n/'
 fmutant "RTW_CHF_NO_IR shares a bit with another flag" rtw_mlme_ext.h \
 	's/RTW_CHF_NO_IR = BIT7,/RTW_CHF_NO_IR = BIT2,/'
 

@@ -5098,3 +5098,19 @@ perl s/(\tif \(!\(off_ch == pmlmeext->cur_channel\n)/\tptdls_sta->ch_switch_time
 mutant regression 2386 (tdls-ch-switch.rules): a TDLS channel switch request moves the link to a radar channel where the rule lets an AP of ours onto one
 file core/rtw_tdls.c
 perl s/\(rtw_is_dfs_chbw\(off_ch, bw, ch_offset\)\n\t\t\|\| /(/
+
+mutant regression 2390 (chset-rule.rules): a known DFS region drops the passive mark of every channel of the set, not only of a radar channel
+file core/rtw_mlme_ext.c
+perl s/\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/\tif (!rtw_odm_dfs_domain_unknown(dvobj))\n/
+
+mutant regression 2391 (chset-rule.rules): a radar channel is one the device may transmit on first while the DFS region is unknown
+file core/rtw_mlme_ext.c
+perl s/\tif \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\)\n/\tif (dfs)\n/
+
+mutant regression 2392 (chset-rule.rules): a radar channel stays passive in a build that does radar detection itself and knows its DFS region
+file core/rtw_mlme_ext.c
+perl s/\t\tpassive = dfs = false;\n/\t\tdfs = false;\n/
+
+mutant regression 2393 (chset-rule.rules): the rule of the channel set no longer hands on that the set scans a channel passively
+file core/rtw_mlme_ext.c
+perl s/return rtw_regd_ch_rule\(in_set, passive, dfs\);/return rtw_regd_ch_rule(in_set, false, dfs);/
