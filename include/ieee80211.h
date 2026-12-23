@@ -1959,6 +1959,7 @@ int rtw_get_wapi_ie_n(u8 *in_ie, uint in_len, u8 *wapi_ie, size_t wapi_ie_size, 
 	rtw_get_wapi_ie_n(in_ie, in_len, wapi_ie, RTW_IE_DST_SIZE(wapi_ie), wapi_len)
 int rtw_parse_wpa_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher, int *pairwise_cipher, u32 *akm);
 int rtw_parse_wpa2_ie(u8 *wpa_ie, int wpa_ie_len, int *group_cipher, int *pairwise_cipher, u32 *akm, u8 *mfp_opt);
+bool rtw_rsn_names_mgmt_group_cipher(const u8 *ies, uint ies_len);
 
 /*
  * What the beacon data of a BSS says about its key management: its RSN

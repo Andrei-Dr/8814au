@@ -104,7 +104,7 @@ call _rtw_memcpy\(bssid, sme->bssid, ETH_ALEN\); inside if \(sme->mfp == NL80211
 in os_dep/linux/ioctl_cfg80211.c
 count 1 connect_mfp_required =
 
-rule a station marks its AP by the pairwise key of an association whose connect request required protection: for a key that is in place, for the association the entry was looked up in, with the station's own part
+rule a station marks its AP by the pairwise key of an association whose connect request required protection and whose own side shows it negotiated: for a key that is in place, for the association the entry was looked up in, with the station's own part
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_encryption
 call rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\); inside if \(sta_open\)
 count 1 RTW_PMF_STA_PTK
@@ -125,7 +125,7 @@ count 1 RTW_PMF_STA_PTK
 # it, moves nothing. tools/rx-parser-test runs the reader on elements as a
 # supplicant builds them.
 
-rule a connect request's own RSN element is read for a management group cipher once, in the connect operation and from the request, and recorded with the request only beside its word
+rule a connect request's own RSN element is read for a management group cipher in the connect operation alone, from the request, and recorded with the request only beside its word
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
 call pwdev_priv->connect_mfp_cipher = pwdev_priv->connect_mfp_required && rtw_rsn_names_mgmt_group_cipher\(sme->ie, sme->ie_len\); inside if \(have_req\) \{
 order pwdev_priv->connect_mfp_required = rtw_connect_mfp_bound\(sme, pwdev_priv->connect_mfp_bssid\); => pwdev_priv->connect_mfp_cipher = pwdev_priv->connect_mfp_required && rtw_rsn_names_mgmt_group_cipher\(sme->ie, sme->ie_len\);
@@ -135,6 +135,8 @@ count 1 rtw_rsn_names_mgmt_group_cipher\(
 in core/rtw_mlme.c
 never rtw_rsn_names_mgmt_group_cipher\(
 in core/rtw_sta_mgt.c
+never rtw_rsn_names_mgmt_group_cipher\(
+in core/rtw_mlme_ext.c
 never rtw_rsn_names_mgmt_group_cipher\(
 
 rule what a connect request's element named is read for the join it waits for: under the lock the request is kept under, for the BSS it names, not on a roam of the driver

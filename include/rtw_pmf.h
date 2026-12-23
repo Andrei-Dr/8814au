@@ -19,8 +19,9 @@
  * AP marks a station by the association request it accepted, a station
  * marks its AP by a key of the association: the management group key, or
  * the pairwise key where the connect request required protection of the
- * BSS it names (rtw_pmf_sta_mark(), below). peer_keyed: that entry's
- * pairwise key is installed.
+ * BSS it names and user space's own side shows it negotiated
+ * (rtw_pmf_sta_mark(), below). peer_keyed: that entry's pairwise key is
+ * installed.
  *
  * The rules hold from the BIP key on, and also for a marked peer with its
  * pairwise key when no BIP key is in: an AP's station is marked before any
@@ -138,7 +139,9 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
  * handed over.
  *
  * A limit: a management group key handed over for the association before
- * once this one has its pairwise key cannot be told from this one's.
+ * once this one has its pairwise key cannot be told from this one's. Nor
+ * can one handed over between this one's join and its pairwise key: it
+ * counts as showing that protection was negotiated for this one.
  */
 enum rtw_pmf_sta_event {
 	RTW_PMF_STA_ASSOC,
@@ -183,12 +186,17 @@ static inline int rtw_pmf_sta_required(int kept, enum rtw_pmf_sta_event event)
  * Whether user space's own side shows that management frame protection was
  * negotiated for an association, kept with the AP's entry beside what the
  * connect request said and moved by the same events. Two things show it,
- * neither of them an element a scan picked up: the RSN element of the
+ * neither of them an element the driver's scan holds (what user space took
+ * from scan results of its own is its to verify before it hands the
+ * pairwise key over): the RSN element of the
  * connect request, which user space built for this association, names a
  * management group cipher (RTW_PMF_STA_CIPHER); or user space handed a
  * management group key over in this association (RTW_PMF_STA_IGTK), which
  * a supplicant that hands that key over ahead of the pairwise key has done
- * by the time the pairwise key comes. Every join forgets it.
+ * by the time the pairwise key comes. The join forgets it with the mark it
+ * clears (RTW_PMF_STA_ASSOC); a fast transition, whose reassociation
+ * response settles the mark, leaves it and what the request said as they
+ * are.
  */
 static inline int rtw_pmf_sta_negotiated(int kept, enum rtw_pmf_sta_event event)
 {

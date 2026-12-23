@@ -875,6 +875,28 @@ err:
 	return _FAIL;
 }
 
+/*
+ * Whether elements hold an RSN element that names a management group
+ * cipher, the last field of the element. Asked of the elements of a
+ * connect request, which user space built for the association it asks
+ * for: there the field is the cipher user space selected for it. An
+ * element that does not parse names none.
+ */
+bool rtw_rsn_names_mgmt_group_cipher(const u8 *ies, uint ies_len)
+{
+	struct rsne_info info;
+	const u8 *rsn;
+	sint rsn_len;
+
+	if (!ies)
+		return false;
+	rsn = rtw_get_ie(ies, WLAN_EID_RSN, &rsn_len, (sint)ies_len);
+	if (!rsn)
+		return false;
+
+	return rtw_rsne_info_parse(rsn, rsn_len + 2, &info) == _SUCCESS && info.gmcs != NULL;
+}
+
 int rtw_parse_wpa2_ie(u8 *rsn_ie, int rsn_ie_len, int *group_cipher,
 	int *pairwise_cipher, u32 *akm, u8 *mfp_opt)
 {

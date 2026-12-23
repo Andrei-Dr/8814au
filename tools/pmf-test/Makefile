@@ -121,8 +121,9 @@ ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 # Sent only with the BIP key in, the link of a peer marked as protecting that
 # has its pairwise key and no BIP key sent its robust frames in the clear
 # while it refused the peer's. (For a station that is a link marked by its
-# pairwise key at a connect request's word, ahead of the BIP key or with
-# none to come, or one whose BIP key was taken away; an AP marks its station
+# pairwise key at a connect request's word and its element's cipher, ahead
+# of the BIP key or with none to come, or one whose BIP key was taken away;
+# an AP marks its station
 # by the association request.) A group-addressed frame that goes as given
 # (rtw_pmf_tx_group_protected()) is told so before
 # the function allocates or takes the key lock: a frame without an IGTK that
@@ -253,6 +254,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	 [ "$$(grep -c 'flags.*WLAN_STA_MFP' $(CORE)/rtw_sta_mgt.c)" = 3 ] && \
 	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'mfp_by_connect *=[^=]')" = 1 ] && \
 	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'mfp_negotiated *=[^=]')" = 1 ] && \
+	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'connect_mfp_cipher *=[^=]')" = 1 ] && \
 	 [ "$$(cat $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c | grep -c 'rtw_rsn_names_mgmt_group_cipher(')" = 1 ] && \
 	 awk '/^static int rtw_cfg80211_set_encryption\(/ { p = 1 } \
 	     p && /^\t\t\t\t\trtw_tx_key_handover_end\(padapter, psta\);$$/ { h = 1 } \

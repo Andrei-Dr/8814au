@@ -2458,6 +2458,19 @@ static bool rtw_joinbss_mfp_by_connect(_adapter *padapter, const u8 *bssid)
 #endif
 }
 
+/*
+ * Whether, for that join, the request's own RSN element named a management
+ * group cipher (rtw_cfg80211_connect_mfp_cipher()).
+ */
+static bool rtw_joinbss_mfp_cipher_by_connect(_adapter *padapter, const u8 *bssid)
+{
+#ifdef CONFIG_IOCTL_CFG80211
+	return rtw_cfg80211_connect_mfp_cipher(padapter, bssid);
+#else
+	return false;
+#endif
+}
+
 static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wlan_network *pnetwork)
 {
 	int i;
@@ -2550,14 +2563,23 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 			rtw_sta_mfp_event(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false);
 		/*
 		 * What the connect request said of this association, if this
-		 * is the join it asked for: then the pairwise key marks the
-		 * AP (rtw_pmf_sta_mark()). Behind the line above, which
+		 * is the join it asked for: the pairwise key marks the AP
+		 * only with it (rtw_pmf_sta_mark()). Behind the line above, which
 		 * forgets what was said of the association before. A join
 		 * the driver starts by itself has no request and takes
 		 * nothing over from an earlier one.
 		 */
 		if (rtw_joinbss_mfp_by_connect(padapter, pnetwork->network.MacAddress))
 			rtw_sta_mfp_event(pstapriv, psta, psta->session, RTW_PMF_STA_REQUIRED, false);
+		/*
+		 * And whether that request's own RSN element named a
+		 * management group cipher: the word alone does not mark, the
+		 * pairwise key marks only where user space's own side shows
+		 * that protection was negotiated (rtw_pmf_sta_negotiated()).
+		 * What the scan holds for the AP is not asked.
+		 */
+		if (rtw_joinbss_mfp_cipher_by_connect(padapter, pnetwork->network.MacAddress))
+			rtw_sta_mfp_event(pstapriv, psta, psta->session, RTW_PMF_STA_CIPHER, false);
 
 		/*
 		 * security related. Before update_sta_info() marks the entry as

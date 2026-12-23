@@ -495,6 +495,12 @@ struct sta_info {
 	 */
 	u8 mfp_by_connect;
 	/*
+	 * Station mode, the AP's entry: user space's own side shows that
+	 * management frame protection was negotiated for this association
+	 * (rtw_pmf_sta_negotiated()). Written by rtw_sta_mfp_event() alone.
+	 */
+	u8 mfp_negotiated;
+	/*
 	 * This station's pairwise key is in the security CAM: set after the key
 	 * handler writes it, cleared before its entry is cleared or the table is
 	 * wiped. TX encrypts unicast frames to the station in software while it is

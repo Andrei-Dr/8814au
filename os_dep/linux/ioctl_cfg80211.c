@@ -1269,6 +1269,28 @@ bool rtw_cfg80211_connect_mfp_required(_adapter *padapter, const u8 *bssid)
 	return required;
 }
 
+/*
+ * Whether that request's own RSN element names a management group cipher:
+ * recorded by the connect operation from the elements user space handed
+ * it, only beside the word above, and read here as the word is, for the
+ * same join. It is user space's own side of what was negotiated for the
+ * association; no element a scan holds for the AP is asked.
+ */
+bool rtw_cfg80211_connect_mfp_cipher(_adapter *padapter, const u8 *bssid)
+{
+	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
+	bool named;
+	_irqL irqL;
+
+	_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+	named = rtw_pmf_connect_required(pwdev_priv->connect_req != NULL, pwdev_priv->connect_mfp_cipher,
+					 _rtw_memcmp(pwdev_priv->connect_mfp_bssid, bssid, ETH_ALEN) == _TRUE,
+					 rtw_to_roam(padapter) > 0);
+	_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+
+	return named;
+}
+
 void rtw_cfg80211_indicate_connect(_adapter *padapter)
 {
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
@@ -2151,7 +2173,8 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					/*
 					 * The pairwise key of an association whose connect
 					 * request required management frame protection of
-					 * this BSS: the AP's entry says from here on that
+					 * this BSS, where user space's own side shows it
+					 * negotiated: the AP's entry says from here on that
 					 * the association protects its management frames
 					 * (rtw_pmf_sta_mark()). For a key that is in place,
 					 * not one that was taken away; for the association
@@ -5407,6 +5430,12 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 		_rtw_memset(pwdev_priv->connect_req, 0, sizeof(*pwdev_priv->connect_req));
 		/* what the request says of the association its join makes: rtw_cfg80211_connect_mfp_required() */
 		pwdev_priv->connect_mfp_required = rtw_connect_mfp_bound(sme, pwdev_priv->connect_mfp_bssid);
+		/*
+		 * and, beside that word, whether the request's own RSN element
+		 * names a management group cipher, read from the caller's
+		 * elements while they are here: rtw_cfg80211_connect_mfp_cipher()
+		 */
+		pwdev_priv->connect_mfp_cipher = pwdev_priv->connect_mfp_required && rtw_rsn_names_mgmt_group_cipher(sme->ie, sme->ie_len);
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
 		rtw_wdev_set_not_indic_disco(pwdev_priv, 0);
 #endif
