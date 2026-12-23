@@ -195,6 +195,23 @@ static void test_vendor_attrs(void)
 	CHECK(t_getter_warnings == alen + 1, "negative length warns");
 	t_exact_free(b, n);
 
+	/* a length above INT_MAX is a caller's mistake too: refused, as the siblings refuse theirs */
+	{
+		u8 run[MAX_IE_SZ];
+
+		n = put_vendor(run, 0, wps_oui, wps_attrs, sizeof(wps_attrs));
+		memset(run + n, 0, MAX_IE_SZ - n);	/* zero-length elements to the end of the run */
+		b = t_exact(run, MAX_IE_SZ);
+		alen = t_getter_warnings;
+		CHECK(rtw_get_wps_ie_n(b, (u32)INT_MAX + 1, NULL, 0, &clen) == NULL && clen == 0,
+		      "length above INT_MAX");
+		CHECK(t_getter_warnings == alen + 1, "length above INT_MAX warns");
+		/* the largest legal length still walks the whole run: the element at its start is found */
+		CHECK(rtw_get_wps_ie_n(b, INT_MAX, NULL, 0, &clen) == b && clen == 16,
+		      "largest legal length");
+		t_exact_free(b, MAX_IE_SZ);
+	}
+
 	/* the length handed in is larger than the element: the attributes behind it are not its own */
 	n = put_vendor(src, 0, p2p_oui, p2p_attrs, 4);
 	memcpy(src + n, p2p_attrs + 4, 8);

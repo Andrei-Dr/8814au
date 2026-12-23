@@ -1,0 +1,18 @@
+# The refusals a run of elements hands its lookups: a length that cannot
+# be the length of a real run — above INT_MAX, or below the fixed part of
+# the record it counts — is refused or floored where it is made, not clamped
+# and walked. tools/rx-parser-test runs the WPS and P2P getters on buffers
+# exactly as long as the length they are handed; these rules hold the two
+# refusals no buffer shows: a length too large for an int, and the length an
+# element run keeps behind the fixed part of a WLAN_BSSID_EX.
+
+rule the WPS element lookup refuses a run longer than an int instead of walking the first 768 bytes of it
+in core/rtw_ieee80211.c rtw_get_wps_ie_n
+guard if \(!in_ie \|\| in_len > INT_MAX\) \{ => rtw_warn_on\(1\); => return NULL; before return rtw_get_vendor_ie\(
+need \*wps_ielen = 0;
+never in_len > INT_MAX \? INT_MAX
+
+rule the length an element run keeps behind the fixed part of a BSS entry is 0 when the entry is shorter than that fixed part
+in include/wlan_bssdef.h
+need ^#define BSS_EX_TLV_IES_LEN\(bss_ex\) .*BSS_EX_IES_LEN\(\(bss_ex\)\) < BSS_EX_FIXED_IE_OFFSET\(\(bss_ex\)\) \? 0 :
+never ^#define BSS_EX_TLV_IES_LEN\(bss_ex\) \(BSS_EX_IES_LEN\(\(bss_ex\)\) - BSS_EX_FIXED_IE_OFFSET\(\(bss_ex\)\)\)$

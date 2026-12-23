@@ -2340,3 +2340,19 @@ perl s/(\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n\n)(\tdump_mgntframe\(pad
 mutant regression 1412 (assoc-frames.rules): a response that comes while no request is kept puts a whole period of the link timer back, ahead of the stop
 file core/rtw_mlme_ext.c
 perl s/(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\))\n\t\treturn _SUCCESS;\n/$1 {\n\t\tset_link_timer(pmlmeext, REASSOC_TO);\n\t\treturn _SUCCESS;\n\t}\n/
+
+mutant regression 1510 (ie-length-bounds.rules): the WPS lookup's refusal of a length above INT_MAX is gone
+file core/rtw_ieee80211.c
+perl s/if \(!in_ie \|\| in_len > INT_MAX\) \{/if (!in_ie) {/
+
+mutant regression 1511 (ie-length-bounds.rules): the WPS lookup's refusal is turned back into the clamp to INT_MAX
+file core/rtw_ieee80211.c
+perl s/if \(!in_ie \|\| in_len > INT_MAX\) \{/if (!in_ie) {/; s/rtw_get_vendor_ie\(in_ie, \(int\)in_len,/rtw_get_vendor_ie(in_ie, in_len > INT_MAX ? INT_MAX : (int)in_len,/
+
+mutant regression 1512 (ie-length-bounds.rules): the WPS lookup's bound is moved by one
+file core/rtw_ieee80211.c
+perl s/in_len > INT_MAX\) \{/in_len >= INT_MAX) {/
+
+mutant regression 1513 (ie-length-bounds.rules): the length behind the fixed part of a BSS entry is the bare subtraction again
+file include/wlan_bssdef.h
+perl s/#define BSS_EX_TLV_IES_LEN\(bss_ex\) .*\n/#define BSS_EX_TLV_IES_LEN(bss_ex) (BSS_EX_IES_LEN((bss_ex)) - BSS_EX_FIXED_IE_OFFSET((bss_ex)))\n/
