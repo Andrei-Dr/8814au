@@ -176,6 +176,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Station mode: the kept association response is now replaced under the same lock, so the link's report cannot read a response the receive path is replacing (source rules with mutants; not run on hardware) | |
 | AP mode: an unprotected deauthentication or disassociation in the name of a station with a protected link no longer makes the access point question that station and remove it when no answer comes, as only a station with a link now starts that check, for such a frame from its own access point (host test and source rule with mutants; not run on hardware) | |
 | A scan request that arrives while a scan hold-off runs is reported as aborted, where it was answered from the list of the last scan and reported as a complete scan (source rules with mutants; not run on hardware) | |
+| The USB probe refuses a device that declares more endpoints than the adapter has room for: each endpoint is stored only while its place is inside the driver's own array, and past it the probe names the counts and fails the probe instead of writing past the arrays inside its device object; a genuine adapter declares exactly what the arrays hold and probes as before (source rules with mutants; not run on hardware) | |
 
 </details>
 
