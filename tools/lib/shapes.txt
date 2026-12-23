@@ -113,3 +113,17 @@ st-cap-test	none	st-cap-test: 88 checks, 4 failures
 st-cap-test	none	st_cap_hdl.h: no session_tracker_cmd_hdl() body
 ap-auth-test	kill	ap-auth-test: no end within the clock: the daemon removes a station that only authenticated
 ap-auth-test	none	ap-auth-test: no end within the clock: 
+# the six runners other branches add, from their harnesses' formats
+vht-peer-test	kill	FAIL test_notify:120: rx nss 2 after the notification: got 1
+vht-peer-test	none	FAIL undefined behavior: rtw_vht.c:40:9: runtime error: shift exponent 32 is too large
+ht-op-test	kill	FAIL run_case:70: the second channel offset is kept: got 1
+ht-op-test	kill	FAILED case: an AP's operation element with no side
+ht-op-test	none	ht-op-test: 1 of 4 cases FAILED
+tdls-rx-test	kill	FAIL test_rx.c:423: rx_test_OnTDLS(&adapter, &f) == _FAIL: a direct vendor frame of 3 bytes is not refused
+tdls-rx-test	kill	==4242==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000011
+usb-probe-test	kill	main.c:88: the bulk-in endpoint count is 2
+usb-probe-test	none	usb_probe_test: 40 checks, 1 failures
+tdls-chsw-test	kill	FAIL test_request:183: a request for a channel the set lacks is taken
+tdls-chsw-test	kill	FAILED case: a request for a pair the set lacks
+bcn-confirm-test	kill	FAIL main.c:60: rtw_bcn_confirm_due(&c, 100) == 0
+bcn-confirm-test	none	FAIL hz-refusal: the header compiles at HZ 24

@@ -18,8 +18,13 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the log the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
 only=${MUTANT_ONLY:-}
+# a kill counts only with the test's failure line (main.c:60 prints
+# "FAIL <function>:<line>: ") or the line that names the failed case
+# (main.c:198 prints "FAILED case: <name>"); the count line is not one
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: |^FAILED case: '
+. ../lib/mutant-verdict.sh
+mv_init
 F=core/rtw_wlan_util.c
 
 scratch() {
@@ -43,25 +48,16 @@ fi
 mutant() {
 	name=$1 subst=$2
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	SUB="$subst" perl -0pi -e 'my $sub = $ENV{SUB};
 		s/^(void HT_info_handler\(.*?^\}\n)/my $f = $1; eval "\$f =~ $sub; 1" or die $@; $f/mse' "$tmp/src/$F" || exit 2
 	if cmp -s "$drv/$F" "$tmp/src/$F"; then
-		echo "STALE    $name: the pattern does not match HT_info_handler() in $F"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match HT_info_handler() in $F"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	elif line=$(grep -m 1 -E '^FAILED case: ' "$tmp/run.log"); then
-		echo "killed   $name [$line]"
-	else
-		echo "ABORTED  $name: the run failed and named no failed case; its last lines:"
-		tail -n 3 "$tmp/run.log"
-		fail=$((fail + 1))
-	fi
+	# one make builds and runs: a build that fails has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 mutant "a short element leaves the rest of the one stored before" \
@@ -82,5 +78,4 @@ mutant "an element is stored on an interface that does not use HT" \
 	's/\tif \(phtpriv->ht_option == _FALSE\)\n\t\treturn;\n//'
 
 rm -rf "$tmp"
-echo "mutants: $((total - fail)) of $total killed"
-[ "$fail" -eq 0 ]
+mv_summary

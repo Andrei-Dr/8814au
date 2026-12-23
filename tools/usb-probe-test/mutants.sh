@@ -16,31 +16,39 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/usb-probe-mut.XXXXXX") || exit 2
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 only=${MUTANT_ONLY:-}
-fail=0 total=0 killed=0 aborted=0
+cd "$here" || exit 2
+# a kill counts only with the test's failure line ("main.c:<line>: <check>"),
+# on an exit of 1 with the test's count line ("usb_probe_test: N checks, M
+# failures"); any other end is ABORTED
+MV_FAIL='^main\.c:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
+
+# the unchanged header must pass, or every mutant would look killed
+if ! make -s -C "$here" INC="$here/../../include" OUT="$tmp/t" "$tmp/t" > "$tmp/build.log" 2>&1 ||
+	! "$tmp/t" > "$tmp/run.log" 2>&1; then
+	echo "the unchanged header fails (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+rm -f "$tmp/t"
 
 mutant() {
 	name=$1 subst=$2
 	case "$name" in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	perl -0pe "$subst" "$hdr" > "$tmp/rtw_usb_ep_layout.h" || exit 2
 	if cmp -s "$hdr" "$tmp/rtw_usb_ep_layout.h"; then
-		echo "STALE: $name"; fail=$((fail + 1)); return
+		mv_abort "$name" "STALE: the pattern does not match rtw_usb_ep_layout.h"; return
 	fi
 	if ! make -s -C "$here" INC="$tmp" OUT="$tmp/t" "$tmp/t" > "$tmp/build.log" 2>&1; then
-		echo "ABORTED: $name: no build"; sed 's/^/  | /' "$tmp/build.log"
-		aborted=$((aborted + 1)); fail=$((fail + 1)); return
+		mv_abort "$name" "the build failed" "$tmp/build.log"; return
 	fi
 	"$tmp/t" > "$tmp/run.log" 2>&1
 	rc=$?
-	line=$(grep -m 1 -E '^main\.c:[0-9]+: ' "$tmp/run.log")
-	if [ "$rc" = 0 ]; then
-		echo "SURVIVED: $name"; fail=$((fail + 1))
-	elif [ "$rc" = 1 ] && [ -n "$line" ] &&
-	     grep -qE '^usb_probe_test: [0-9]+ checks, [1-9][0-9]* failures$' "$tmp/run.log"; then
-		echo "killed: $name: $line"; killed=$((killed + 1))
+	if [ "$rc" = 0 ] || { [ "$rc" = 1 ] &&
+	     grep -qE '^usb_probe_test: [0-9]+ checks, [1-9][0-9]* failures$' "$tmp/run.log"; }; then
+		mv_judge "$name" "$rc" "$tmp/run.log"
 	else
-		echo "ABORTED: $name: exit $rc"; sed 's/^/  | /' "$tmp/run.log"
-		aborted=$((aborted + 1)); fail=$((fail + 1))
+		mv_abort "$name" "exit $rc without the test's count line" "$tmp/run.log"
 	fi
 	rm -f "$tmp/t"
 }
@@ -62,5 +70,4 @@ mutant "room for bulk-outs taken one short" \
 mutant "two or three bulk-outs beside two in-endpoints refused" \
 	's/return num_out != 1 \|\|/return num_out == 4 ||/'
 
-echo "usb-probe-test mutants: $killed of $total killed, with a FAIL line $killed, ABORTED $aborted"
-[ "$fail" = 0 ]
+mv_summary

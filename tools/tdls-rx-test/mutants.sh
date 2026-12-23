@@ -18,7 +18,14 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 # MUTANT_ONLY=<text>: run only the entries whose name holds it
 only=${MUTANT_ONLY:-}
-fail=0 total=0
+# a kill counts only with the test's failure line (t.h:17 prints "FAIL
+# <file>:<line>: <check>: "), or a sanitizer report, which names the fault
+# (the test is built with -fsanitize, Makefile:21) where a mutant takes a
+# length test out of the walk of an element
+MV_FAIL='^FAIL [^ :]+:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # every file the build reads from the tree: the headers it includes and
 # the files the Makefile cuts out of
@@ -46,21 +53,19 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	case $file in *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	passes
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
-	*) echo "killed   $name" ;;
+	rc=$?
+	case $rc in
+	2) mv_abort "$name" "the build failed" "$tmp/build.log" ;;
+	*) mv_judge "$name" "$rc" "$tmp/run.log" ;;
 	esac
 }
 
@@ -116,6 +121,5 @@ mutant "dispatch: the vendor case tested after its compare" $R \
 mutant "dispatch: a short vendor frame not refused" $R \
 	's/(\t\tif \(body_len < 5\) \{\n)\t\t\tret = _FAIL;\n/$1/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

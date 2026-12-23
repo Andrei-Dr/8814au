@@ -19,8 +19,13 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the log the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
 only=${MUTANT_ONLY:-}
+# a kill counts only with the test's failure line (main.c:39 prints
+# "FAIL <function>:<line>: ") or the line that names the failed case
+# (main.c:479 prints "FAILED case: <name>"); the count line is not one
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: |^FAILED case: '
+. ../lib/mutant-verdict.sh
+mv_init
 F=core/rtw_tdls.c
 
 scratch() {
@@ -44,25 +49,16 @@ fi
 mutant() {
 	name=$1 fn=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	FN="$fn" SUB="$subst" perl -0pi -e 'my ($fn, $sub) = @ENV{qw(FN SUB)};
 		s/^(sint \Q$fn\E\(.*?^\}\n)/my $f = $1; eval "\$f =~ $sub; 1" or die $@; $f/mse' "$tmp/src/$F" || exit 2
 	if cmp -s "$drv/$F" "$tmp/src/$F"; then
-		echo "STALE    $name: the pattern does not match $fn() in $F"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $fn() in $F"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	elif line=$(grep -m 1 -E '^FAILED case: ' "$tmp/run.log"); then
-		echo "killed   $name [$line]"
-	else
-		echo "ABORTED  $name: the run failed and named no failed case; its last lines:"
-		tail -n 3 "$tmp/run.log"
-		fail=$((fail + 1))
-	fi
+	# one make builds and runs: a build that fails has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 Q=On_TDLS_Ch_Switch_Req
@@ -116,5 +112,4 @@ mutant "request: the channel stored between the two questions" $Q \
 	's/\tif \(!\(off_ch == pmlmeext->cur_channel\n/\tpchsw_info->off_ch_num = off_ch;\n\tif (!(off_ch == pmlmeext->cur_channel\n/'
 
 rm -rf "$tmp"
-echo "mutants: $((total - fail)) of $total killed"
-[ "$fail" -eq 0 ]
+mv_summary
