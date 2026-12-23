@@ -1,0 +1,5 @@
+st_cap_test
+st_cap_types.h
+st_cap_hdl.h
+*.dSYM
+mutant.*
