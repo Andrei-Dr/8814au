@@ -35,8 +35,10 @@ scratch() {
 	cp "$drv"/include/rtw_cmd.h "$drv"/include/wlan_bssdef.h "$drv"/include/wifi.h "$drv"/include/rtw_pwrctrl.h \
 		"$tmp/src/include/" || exit 2
 }
+# warnings do not stop the scratch build (WARN=-w, as band-record-test and
+# rx-rearm-test build theirs): a mutant has to meet a check, not -Werror
 passes() {
-	make -s -C "$tmp/t" INC=../src/include OSDEP=../src/os_dep/linux CORE=../src/core check >"$tmp/run.log" 2>&1
+	make -s -C "$tmp/t" INC=../src/include OSDEP=../src/os_dep/linux CORE=../src/core WARN=-w check >"$tmp/run.log" 2>&1
 }
 
 # The scratch copy must pass before anything is taken out of it.
