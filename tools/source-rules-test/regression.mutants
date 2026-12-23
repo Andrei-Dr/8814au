@@ -2245,6 +2245,10 @@ mutant regression 2125 (rx.rules): a sounding round asks where the radio is only
 file hal/phydm/phydm_beamforming.c
 perl s/(\tif \(rtw_radio_on_oper_ch\(dm->adapter\) != _TRUE\)\n\t\treturn false;\n)\n(.*?\t\tret = beamforming_send_vht_ndpa_packet\(dm, ra, entry->aid, BW, NORMAL_QUEUE\);\n)/$2\n$1/s
 
+mutant regression 2126 (rx.rules): an AP's expiry round with active keep-alive checks runs wherever the radio is
+file core/rtw_cmd.c
+perl s/\t\tif \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)\n\t\t\t(expire_timeout_chk\(padapter\);)/\t\t$1/
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s

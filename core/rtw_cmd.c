@@ -3849,7 +3849,16 @@ void rtw_iface_dynamic_chk_wk_hdl(_adapter *padapter)
 	#ifdef CONFIG_ACTIVE_KEEP_ALIVE_CHECK
 	#ifdef CONFIG_AP_MODE
 	if (MLME_IS_AP(padapter) || MLME_IS_MESH(padapter)) {
-		expire_timeout_chk(padapter);
+		/*
+		 * Not while the radio is away from the operating channel
+		 * (rtw_radio_on_oper_ch()), as the round of
+		 * rtw_iface_dynamic_check_timer_handlder() in a build without
+		 * this option: the active keep-alive frames would go out where
+		 * the stations are not, and what they did not answer there
+		 * would age them out. A skipped round only delays the next.
+		 */
+		if (rtw_radio_on_oper_ch(padapter) == _TRUE)
+			expire_timeout_chk(padapter);
 		#ifdef CONFIG_RTW_MESH
 		if (MLME_IS_MESH(padapter) && MLME_IS_ASOC(padapter))
 			rtw_mesh_peer_status_chk(padapter);
