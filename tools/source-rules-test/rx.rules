@@ -473,7 +473,7 @@ rule a linked station's keep-alive round is skipped while the radio is away from
 in core/rtw_mlme_ext.c linked_status_chk
 guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return; before (chk_ap_is_alive\(|pmlmeext->retry\+\+;)
 
-rule an AP's expiry round of its stations (the keep-alive probes, the ageing, the alive checks) is skipped while the radio is away from the operating channel
+rule an AP's expiry round of its stations (the keep-alive probes, the aging, the alive checks) is skipped while the radio is away from the operating channel
 in core/rtw_mlme.c rtw_iface_dynamic_check_timer_handlder
 call expire_timeout_chk\(adapter\); inside if \(rtw_radio_on_oper_ch\(adapter\) == _TRUE\)
 
