@@ -554,6 +554,14 @@ rule an AP takes an association request only while the radio is on its operating
 in core/rtw_mlme_ext.c OnAssocReq
 guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return _FAIL; before (rtw_get_stainfo|rtw_sa_query_start|issue_asocrsp|issue_deauth|report_add_sta_event)\(
 
+# The answer to a peer's ADDBA request goes out from a command, which runs
+# between the steps of a scan too: only while the radio is on the operating
+# channel. Away from it the command takes the answer and does nothing else,
+# so that the peer's next request queues a command again.
+rule the answer to a peer's ADDBA request goes out only while the radio is on the operating channel
+in core/rtw_mlme_ext.c add_ba_rsp_hdl
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) \{ => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => goto exit; before (rtw_rx_reorder_begin|issue_addba_rsp|issue_addba_rsp_wait_ack|rtw_rx_reorder_stop_ba)\(
+
 # What the driver does by its own decision on a link, every few seconds,
 # waits while the radio is away from the operating channel: a probe request
 # or a keep-alive toward a peer there would go out on a channel the peer is

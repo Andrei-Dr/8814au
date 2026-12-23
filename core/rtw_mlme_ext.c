@@ -18289,6 +18289,19 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 		goto exit;
 	}
+	/*
+	 * Only on the operating channel (rtw_radio_on_oper_ch()): the command
+	 * runs between the steps of a scan too, and the answer would go out on
+	 * the channel the scan dwells on. The answer is taken and nothing else
+	 * happens: no window armed, no frame, no session ended. The peer gets
+	 * no answer and asks again (its request times out, and its traffic
+	 * asks for the agreement once more), and that request queues a command
+	 * again now that the mark is taken.
+	 */
+	if (rtw_radio_on_oper_ch(padapter) != _TRUE) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+		goto exit;
+	}
 	if (ans.status == 0) {
 		/* a new agreement, or one asked for again: a DELBA sent for the one before does not end it */
 		preorder_ctrl->ba_gen++;

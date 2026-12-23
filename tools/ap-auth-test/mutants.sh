@@ -88,6 +88,10 @@ mutant "an association request taken while the radio is away from the operating 
 	's/(\t \* operating channel\.\n\t \*\/\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/'
 mutant "the refusal of a station that has not authenticated sent around the limit" $M \
 	's/rtw_rx_answer_deauth\(padapter, get_addr2_ptr\(pframe\), status\);/issue_deauth(padapter, (void *)get_addr2_ptr(pframe), status);/'
+mutant "an ADDBA answer sent while the radio is away from the operating channel" $M \
+	's/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) \{\n\t\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n\t\tgoto exit;\n\t\}\n//'
+mutant "away from the operating channel the ADDBA answer is left waiting" $M \
+	's/(\tif \(!rtw_addba_answer_take\(&preorder_ctrl->addba_rsp, &ans\)\) \{\n\t\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n\t\tgoto exit;\n\t\}\n)(\t\/\*\n(?:\t \*[^\n]*\n)*?\t \*\/\n\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) \{\n\t\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n\t\tgoto exit;\n\t\}\n)/$2$1/'
 mutant "an associated station without PMF not kept" $M \
 	's/\tkeep = associated;\n/\tkeep = _FALSE;\n/'
 mutant "the end of an exchange read from the state" $M \
