@@ -1,0 +1,5 @@
+*.dSYM/
+vht_peer_test
+vht_extract.h
+ubsan.log
+mutant.*/
