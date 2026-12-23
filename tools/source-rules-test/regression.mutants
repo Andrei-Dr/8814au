@@ -1444,7 +1444,7 @@ mutant regression 719 (station-id.rules): a scan entry made from a probe request
 file core/rtw_mlme.c
 perl s/\tif \(bss->Reserved\[0\] == BSS_TYPE_PROB_REQ\)\n\t\treturn false;\n\n//
 
-mutant regression 780 (station-id.rules): a scan entry at the all-zero address, as a frame whose capability says both ESS and IBSS makes it, is a candidate of a join again
+mutant regression 780 (station-id.rules): a scan entry at the all-zero address, as a frame that names that address as its BSS makes it, is a candidate of a join again
 file core/rtw_mlme.c
 perl s/\tif \(is_zero_mac_addr\(bss->MacAddress\)\)\n\t\treturn false;\n\n//
 

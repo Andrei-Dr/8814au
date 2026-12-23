@@ -12690,6 +12690,22 @@ void report_survey_event(_adapter *padapter, union recv_frame *precv_frame)
 		return;
 	}
 
+	/*
+	 * ESS and IBSS exclude each other: no network sets both. To a beacon or
+	 * probe response that does, collect_bss_info() gives neither a type nor
+	 * an address, so its entry would stand in the scan results as an IBSS
+	 * network at the all-zero address. No scan entry is made of it. The
+	 * capability is read from the fixed fields at the head of the entry's
+	 * elements, which an entry made from a probe request does not have
+	 * (collect_bss_info() types that one without reading a capability).
+	 */
+	if (psurvey_evt->bss.Reserved[0] != BSS_TYPE_PROB_REQ
+	    && (rtw_get_capability(&psurvey_evt->bss) & (cap_ESS | cap_IBSS)) == (cap_ESS | cap_IBSS)) {
+		rtw_mfree((u8 *)pcmd_obj, sizeof(struct cmd_obj));
+		rtw_mfree((u8 *)pevtcmd, cmdsz);
+		return;
+	}
+
 #ifdef CONFIG_80211D
 	process_80211d(padapter, &psurvey_evt->bss);
 #endif

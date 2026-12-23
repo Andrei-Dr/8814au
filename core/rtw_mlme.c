@@ -4286,10 +4286,11 @@ bool rtw_bssid_is_own_addr(_adapter *adapter, const u8 *bssid)
  * side is driven through the wireless extensions) is typed as infrastructure
  * with no capability field behind it: a probe request has none of the fixed
  * fields every reader of a join takes for the head of an entry's elements.
- * One at the all-zero address was made from a frame whose capability says
- * both ESS and IBSS, for which collect_bss_info() sets neither a type nor an
- * address, so that the zero of its type field reads as IBSS; or from a frame
- * that names that address as its BSS.
+ * One at the all-zero address was made from a frame that names that address
+ * as its BSS. A frame whose capability says both ESS and IBSS, for which
+ * collect_bss_info() sets neither a type nor an address, so that the zero of
+ * its type field reads as IBSS, would make one too: the survey makes no
+ * entry of it (report_survey_event()), and this test does not rest on that.
  */
 static bool rtw_bss_type_fits_mode(_adapter *adapter, const WLAN_BSSID_EX *bss)
 {
