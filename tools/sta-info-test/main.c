@@ -622,6 +622,157 @@ static void test_txrpt_random(unsigned int rounds)
 	CHECK(late > 100);	/* the path was walked */
 }
 
+/* a reader that finds the request lock taken waits for it only to ask */
+static void test_txrpt_reader_waits(void)
+{
+	CHECK(rtw_txrpt_reader_waits(true, true));
+	CHECK(!rtw_txrpt_reader_waits(true, false));
+	CHECK(!rtw_txrpt_reader_waits(false, true));
+	CHECK(!rtw_txrpt_reader_waits(false, false));
+}
+
+/*
+ * Readers against the driver's round, in a model of rtw_sta_tx_report()
+ * over a table of @n stations (milliseconds from 0). Every request takes
+ * @answer_ms (at most RTW_TXRPT_WAIT_MS, the slowest answer that still
+ * brings both reports). The round asks about station 0 every @round_every
+ * ms (0: never), as a station due by its frames, and holds the request lock
+ * meanwhile. A reader queries the stations one after the other, back to
+ * back, and pauses @pause_ms after each pass (0: a dump in a loop). A
+ * reader that finds the lock free decides at once; one that finds it taken
+ * waits for it if rtw_txrpt_reader_waits() says so, and then decides with
+ * the lock held; otherwise it reads the kept totals. The station's own
+ * rules (rtw_txrpt_may_ask()) are the driver's.
+ */
+#define RW_MAX 31
+
+struct rw_out {
+	u32 calls;
+	u32 asks;		/* requests the reader handed over */
+	u32 kept;		/* reads of the kept totals without waiting for the lock */
+	u32 in_gap_slept_ms;	/* slept by calls for a station they could not ask */
+	u32 waited_then_kept;	/* waited to ask, and the holder had just asked about it */
+	bool asked_iff_may;	/* every call asked exactly when the station's rules let it */
+};
+
+/* a request of the round's counts once it closed */
+static void rw_round_closed(bool *asked, u32 *t_ask, u32 *round_close, u32 now)
+{
+	if (*round_close && *round_close <= now) {
+		asked[0] = true;
+		t_ask[0] = *round_close;
+		*round_close = 0;
+	}
+}
+
+static struct rw_out txrpt_readers(u32 n, u32 seconds, u32 round_every, u32 answer_ms,
+	u32 pause_ms)
+{
+	u32 t_ask[RW_MAX];
+	bool asked[RW_MAX];
+	u32 t = 0, end = seconds * 1000, busy_until = 0, next_round = round_every;
+	u32 i = 0, round_close = 0;
+	struct rw_out o;
+
+	memset(t_ask, 0, sizeof(t_ask));
+	memset(asked, 0, sizeof(asked));
+	memset(&o, 0, sizeof(o));
+	o.asked_iff_may = true;
+	while (t < end) {
+		u32 start = t;
+		bool may;
+
+		/* the round's requests up to now */
+		while (round_every && next_round <= t) {
+			rw_round_closed(asked, t_ask, &round_close, next_round);
+			if (next_round >= busy_until) {
+				busy_until = next_round + answer_ms;
+				round_close = busy_until;
+			}
+			next_round += round_every;
+		}
+		rw_round_closed(asked, t_ask, &round_close, t);
+
+		o.calls++;
+		may = rtw_txrpt_may_ask(asked[i], false, false, false, t - t_ask[i], false, 0);
+		if (busy_until > t) {
+			if (!rtw_txrpt_reader_waits(true, may)) {
+				/* the kept totals, at once */
+				if (may)
+					o.asked_iff_may = false;
+				o.kept++;
+				goto next;
+			}
+			t = busy_until;
+			if (!may)
+				o.in_gap_slept_ms += t - start;
+			/* the decision again, with the lock: the holder's request has closed */
+			rw_round_closed(asked, t_ask, &round_close, t);
+			if (may && !rtw_txrpt_may_ask(asked[i], false, false, false,
+						      t - t_ask[i], false, 0))
+				o.waited_then_kept++;
+			may = rtw_txrpt_may_ask(asked[i], false, false, false, t - t_ask[i], false, 0);
+		}
+		if (may) {
+			t += answer_ms;
+			asked[i] = true;
+			t_ask[i] = t;
+			busy_until = t;
+			o.asks++;
+		} else if (!asked[i] || t - t_ask[i] >= RTW_TXRPT_MIN_GAP_MS) {
+			o.asked_iff_may = false;
+		}
+next:
+		if (++i == n) {
+			i = 0;
+			t += pause_ms;
+		}
+		t++;
+	}
+	return o;
+}
+
+static void test_txrpt_reader_load(void)
+{
+	static const u32 answer[] = { 2, 20, RTW_TXRPT_WAIT_MS };
+	struct rw_out o;
+	u32 a;
+
+	for (a = 0; a < sizeof(answer) / sizeof(answer[0]); a++) {
+		/*
+		 * A dump of a full table in a loop beside the round: no call
+		 * sleeps for a station it may not ask, and every call asks
+		 * exactly when the station's own rules let it.
+		 */
+		o = txrpt_readers(RW_MAX, 30, RTW_TXRPT_POLL_MS, answer[a], 0);
+		CHECK(o.in_gap_slept_ms == 0);
+		CHECK(o.asked_iff_may && o.asks > 0);
+		o = txrpt_readers(RW_MAX, 30, 700, answer[a], 0);
+		CHECK(o.in_gap_slept_ms == 0);
+		CHECK(o.asked_iff_may);
+
+		/*
+		 * One station asked alone: with nobody else in a request it is
+		 * asked exactly when its own rules let it, as before; beside the
+		 * round too. A reader that may ask waits for the round's request
+		 * in flight, as before, and when that request was about its own
+		 * station reads the totals it brought (a round slower than the
+		 * station's second walks that path).
+		 */
+		o = txrpt_readers(1, 20, 0, answer[a], 0);
+		CHECK(o.asked_iff_may && o.asks >= 19 && o.kept == 0);
+		o = txrpt_readers(1, 20, 700, answer[a], 0);
+		CHECK(o.asked_iff_may && o.in_gap_slept_ms == 0);
+		o = txrpt_readers(1, 60, 1500, answer[a], 700);
+		CHECK(o.asked_iff_may && o.in_gap_slept_ms == 0);
+	}
+	/* the paths the checks above rest on were walked */
+	o = txrpt_readers(RW_MAX, 30, RTW_TXRPT_POLL_MS, 2, 0);
+	CHECK(o.calls > 10000 && o.asks > 800 && o.kept > 100);
+	o = txrpt_readers(1, 60, 1500, RTW_TXRPT_WAIT_MS, 700);
+	CHECK(o.waited_then_kept > 0);
+}
+
 static void test_chain_fixed(void)
 {
 	const s8 pwr[4] = { -40, -55, -70, -90 };
@@ -1399,6 +1550,8 @@ int main(void)
 	test_txrpt_sta();
 	test_txrpt_poll();
 	test_txrpt_random(2000000);
+	test_txrpt_reader_waits();
+	test_txrpt_reader_load();
 	test_chain_fixed();
 	test_chain_all();
 	test_zero_keep_fixed();

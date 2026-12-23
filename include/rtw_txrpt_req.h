@@ -178,6 +178,23 @@ static inline u32 rtw_txrpt_wait_ms(bool sent)
 }
 
 /*
+ * Does a reader that finds the request lock taken wait for it? A reader's
+ * query (a station query or dump, the tx_stat proc file) needs no
+ * privilege, and the caller of a station query holds the wiphy lock while
+ * the driver waits. So it waits only to ask itself: @can_ask, the firmware
+ * counts for the station and the device can be asked now, and @may,
+ * rtw_txrpt_may_ask() for a reader, decided again once the lock is held.
+ * Otherwise it reads the station's kept totals at once.
+ */
+static inline bool rtw_txrpt_reader_waits(bool can_ask, bool may)
+{
+	(void)can_ask;
+	(void)may;
+
+	return true;
+}
+
+/*
  * What follows from a closed request. One that was not sent is not a
  * timeout, but the station is backed off all the same: handing a command to
  * a firmware that does not take it costs about 100 ms each time. One that

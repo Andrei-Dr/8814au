@@ -1,0 +1,32 @@
+# A station's TX counters are asked from the firmware by a reader's query
+# (a station query or dump, the tx_stat proc file), which needs no privilege
+# and whose caller holds the wiphy lock while the driver waits for the
+# firmware; ethtool -S, as free to call, runs under RTNL. Each station is
+# asked by readers at most once a second (rtw_txrpt_may_ask()); a reader
+# that may not ask reads the kept totals without waiting for the request
+# lock, and ethtool -S reads the interface totals without asking and
+# without waiting. The decision is include/rtw_txrpt_req.h's, whose rules
+# tools/sta-info-test checks.
+
+rule a reader waits for the request lock only when it is to ask itself, and otherwise reads the kept totals at once
+in hal/hal_com.c rtw_sta_tx_report
+call locked = !poll && mutex_trylock\(&ctl->mutex\); before mutex_lock\(&ctl->mutex\);
+guard if \(!locked && !poll && !rtw_txrpt_kept_or_wait\(adapter, mac, rpt, &valid\)\) => return valid; before mutex_lock\(&ctl->mutex\);
+guard if \(!locked\) => mutex_lock\(&ctl->mutex\); before rtw_txrpt_fold_late\(dvobj\);
+count 1 mutex_lock\(&ctl->mutex\)
+never (mutex_lock_|_enter_critical_mutex)
+in hal/hal_com.c rtw_txrpt_kept_or_wait
+never (mutex_|_enter_critical_mutex)
+never wait_for_completion
+call return wait;
+call can_ask = rtw_txrpt_sta_counted\(adapter, sta\) && rtw_txrpt_dev_ready\(adapter\); before spin_lock_irqsave\(&ctl->lock, flags\);
+call wait = rtw_txrpt_reader_waits\(can_ask, rtw_txrpt_may_ask\(stats->tx_rpt_asked, stats->tx_rpt_gave_up, stats->tx_rpt_dead, false, rtw_get_passing_time_ms\(stats->tx_rpt_time\), ctl->settling, rtw_get_passing_time_ms\(ctl->settle_time\)\)\); before spin_unlock_irqrestore\(&ctl->lock, flags\);
+order spin_lock_irqsave\(&ctl->lock, flags\); => wait = rtw_txrpt_reader_waits\(.*\); => \*valid = rtw_txrpt_totals\(stats, rpt\); => spin_unlock_irqrestore\(&ctl->lock, flags\);
+guard if \(!wait\) => \*valid = rtw_txrpt_totals\(stats, rpt\);
+
+rule the interface totals of ethtool -S ask the firmware about no station and wait for nobody's request
+in hal/hal_com.c rtw_adapter_tx_report
+never rtw_sta_tx_report\(
+never (mutex_lock|_enter_critical_mutex)
+never wait_for_completion
+guard if \(mutex_trylock\(&ctl->mutex\)\) \{ => rtw_txrpt_fold_late\(dvobj\); => mutex_unlock\(&ctl->mutex\);
