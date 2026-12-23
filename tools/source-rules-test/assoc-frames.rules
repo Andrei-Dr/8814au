@@ -18,3 +18,18 @@ count 1 mlmepriv(->|\.)assoc_req
 count 1 mlmepriv(->|\.)assoc_rsp
 never assoc_r(eq|sp)_len -
 never assoc_r(eq|sp) \+
+
+# The request's copy is taken from the frame while the builder still owns
+# it: handing the frame down gives it and its buffer to the transmit path,
+# which returns both to their pools (the frame before the call is back, the
+# buffer when the USB transfer completes). A copy read from there after the
+# call is a read of memory the next frame may be in already, and a length of
+# zero read there leaves no request kept. A request whose copy finds no
+# memory is not sent.
+rule an association request is copied for the link's report before the frame is handed to the transmit path, and one that cannot be kept is not sent
+in core/rtw_mlme_ext.c _issue_assocreq
+order rtw_buf_update\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len, \(u8 \*\)pwlanhdr, pattrib->pktlen\); => dump_mgntframe\(padapter, pmgntframe\);
+guard if \(!pmlmepriv->assoc_req\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => goto exit; before dump_mgntframe\(
+count 1 rtw_buf_update\(
+count 1 dump_mgntframe\(
+count 1 pattrib->pktlen\);$
