@@ -4075,3 +4075,31 @@ perl s/\tpmlmepriv->num_sta_intolerant_ch_report = 0;\n//
 mutant regression 1649 (ap-coex.rules): the question of the narrowing leaves the overlapping legacy BSS out, so the way back is taken while one is still seen
 file core/rtw_ap.c
 perl s/ \|\| ATOMIC_READ\(&pmlmepriv->olbc\) == _TRUE;\n/;\n/
+
+mutant regression 1650 (ap-olbc.rules): a sighting of a legacy BSS sets olbc and nothing lets it go, as before
+file core/rtw_ap.c
+perl s/\tATOMIC_SET\(&pmlmepriv->olbc, held \? _TRUE : _FALSE\);\n/\tif (held)\n\t\tATOMIC_SET(&pmlmepriv->olbc, _TRUE);\n/
+
+mutant regression 1651 (ap-olbc.rules): the hold is refreshed from the time of the check, not from the entry's own scan, so a stale entry holds it
+file core/rtw_ap.c
+perl s/rtw_legacy_bss_sighted\(&pmlmepriv->legacy_bss_hold, pnetwork->last_scanned\);/rtw_legacy_bss_sighted(&pmlmepriv->legacy_bss_hold, rtw_get_current_time());/
+
+mutant regression 1652 (ap-olbc.rules): the flags let go and the HT operation mode keeps the legacy BSS
+file core/rtw_ap.c
+perl s/\tif \(released\)\n\t\trtw_ht_operation_update\(padapter\);\n//
+
+mutant regression 1653 (ap-olbc.rules): with wifi_spec the hold overwrites the vendor's own tracking
+file core/rtw_ap.c
+perl s/\tif \(padapter->registrypriv.wifi_spec\) \{\n\t\tif \(sighted\) \{/\tif (0) {\n\t\tif (sighted) {/
+
+mutant regression 1654 (ap-olbc.rules): a start keeps the sighting of the last run
+file core/rtw_ap.c
+perl s/\trtw_legacy_bss_hold_clear\(&pmlmepriv->legacy_bss_hold\);\n//
+
+mutant regression 1655 (ap-olbc.rules): the release is told from the flags after they were overwritten, so it is never seen
+file core/rtw_ap.c
+perl s/(\treleased = !held && ATOMIC_READ\(&pmlmepriv->olbc_ht\) == _TRUE;\n)(#endif\n\tATOMIC_SET\(&pmlmepriv->olbc, held \? _TRUE : _FALSE\);\n\tATOMIC_SET\(&pmlmepriv->olbc_ht, held \? _TRUE : _FALSE\);\n)/#endif\n\tATOMIC_SET(&pmlmepriv->olbc, held ? _TRUE : _FALSE);\n\tATOMIC_SET(&pmlmepriv->olbc_ht, held ? _TRUE : _FALSE);\n#ifdef CONFIG_80211N_HT\n$1/
+
+mutant regression 1656 (ap-olbc.rules): the check sets the flags itself again beside the hold
+file core/rtw_ap.c
+perl s/(\t\t\t\t\tlegacy_bss = _TRUE;\n)/$1\t\t\t\t\tATOMIC_SET(&pmlmepriv->olbc, _TRUE);\n/

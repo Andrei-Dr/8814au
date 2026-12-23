@@ -1485,6 +1485,44 @@ static void update_hw_ht_param(_adapter *padapter)
 
 }
 #endif /* CONFIG_80211N_HT */
+
+/*
+ * olbc and olbc_ht after a check's walk of the scan results, sighted when
+ * the walk counted a legacy BSS. With wifi_spec they are the vendor's
+ * tracking, as before: set by a sighting here and by received beacons,
+ * cleared by its watchdog. Otherwise both are whether the newest sighting
+ * is younger than the hold (include/rtw_ap_olbc.h), and when they let go
+ * the HT operation mode is worked out again without the legacy BSS; the
+ * beacon takes its way back to 40 MHz in update_bcn_htinfo_ie().
+ */
+static void rtw_ap_legacy_bss_update(_adapter *padapter, u8 sighted)
+{
+	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
+	u8 held;
+#ifdef CONFIG_80211N_HT
+	u8 released;
+#endif
+
+	if (padapter->registrypriv.wifi_spec) {
+		if (sighted) {
+			ATOMIC_SET(&pmlmepriv->olbc, _TRUE);
+			ATOMIC_SET(&pmlmepriv->olbc_ht, _TRUE);
+		}
+		return;
+	}
+
+	held = rtw_legacy_bss_held(&pmlmepriv->legacy_bss_hold);
+#ifdef CONFIG_80211N_HT
+	released = !held && ATOMIC_READ(&pmlmepriv->olbc_ht) == _TRUE;
+#endif
+	ATOMIC_SET(&pmlmepriv->olbc, held ? _TRUE : _FALSE);
+	ATOMIC_SET(&pmlmepriv->olbc_ht, held ? _TRUE : _FALSE);
+#ifdef CONFIG_80211N_HT
+	if (released)
+		rtw_ht_operation_update(padapter);
+#endif
+}
+
 static void rtw_ap_check_scan(_adapter *padapter)
 {
 	_irqL	irqL;
@@ -1496,6 +1534,7 @@ static void rtw_ap_check_scan(_adapter *padapter)
 	_queue	*queue	= &(pmlmepriv->scanned_queue);
 	u8 do_scan = _FALSE;
 	u8 reason = RTW_AUTO_SCAN_REASON_UNSPECIFIED;
+	u8 legacy_bss = _FALSE;
 
 	lifetime = SCANQUEUE_LIFETIME; /* 20 sec */
 
@@ -1557,13 +1596,9 @@ static void rtw_ap_check_scan(_adapter *padapter)
 				pbuf = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _HT_CAPABILITY_IE_, &ie_len, (pbss->IELength - _BEACON_IE_OFFSET_));
 				if (pbuf == NULL) {
 					/* HT CAP INFO IE don't exist, it is b/g mode bss.*/
+					legacy_bss = _TRUE;
+					rtw_legacy_bss_sighted(&pmlmepriv->legacy_bss_hold, pnetwork->last_scanned);
 
-					if (_FALSE == ATOMIC_READ(&pmlmepriv->olbc))
-						ATOMIC_SET(&pmlmepriv->olbc, _TRUE);
-
-					if (_FALSE == ATOMIC_READ(&pmlmepriv->olbc_ht))
-						ATOMIC_SET(&pmlmepriv->olbc_ht, _TRUE);
-					
 					if (padapter->registrypriv.wifi_spec)
 						RTW_INFO("%s: %.*s is a/b/g ap\n", __func__, (int)pnetwork->network.Ssid.SsidLength, pnetwork->network.Ssid.Ssid);
 				}
@@ -1575,6 +1610,7 @@ static void rtw_ap_check_scan(_adapter *padapter)
 	}
 
 	_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
+	rtw_ap_legacy_bss_update(padapter, legacy_bss);
 #ifdef CONFIG_80211N_HT
 	pmlmepriv->num_sta_no_ht = 0; /* reset to 0 after ap do scanning*/
 #endif
@@ -4451,6 +4487,7 @@ void start_ap_mode(_adapter *padapter)
 
 	pmlmepriv->num_sta_ht_20mhz = 0;
 	pmlmepriv->num_sta_40mhz_intolerant = 0;
+	rtw_legacy_bss_hold_clear(&pmlmepriv->legacy_bss_hold);
 	ATOMIC_SET(&pmlmepriv->olbc, _FALSE);
 	ATOMIC_SET(&pmlmepriv->olbc_ht, _FALSE);
 

@@ -32,6 +32,38 @@ static __attribute__((unused)) u32 rtw_get_passing_time_ms(systime start)
 
 #include "rtw_ap_olbc.h"
 
+/*
+ * What rtw_ap_legacy_bss_update() reads of the driver: the flags, the hold,
+ * wifi_spec, and the HT operation mode worked out again (counted, with the
+ * olbc_ht it saw).
+ */
+#define _TRUE 1
+#define _FALSE 0
+#define CONFIG_80211N_HT
+typedef struct { int counter; } ATOMIC_T;
+#define ATOMIC_READ(v) ((v)->counter)
+#define ATOMIC_SET(v, i) ((v)->counter = (i))
+struct registry_priv { u8 wifi_spec; };
+struct mlme_priv {
+	ATOMIC_T olbc, olbc_ht;
+	struct rtw_legacy_bss_hold legacy_bss_hold;
+};
+typedef struct _adapter {
+	struct registry_priv registrypriv;
+	struct mlme_priv mlmepriv;
+} _adapter;
+
+static int op_updates, op_saw_olbc_ht;
+
+static int rtw_ht_operation_update(_adapter *padapter)
+{
+	op_updates++;
+	op_saw_olbc_ht = ATOMIC_READ(&padapter->mlmepriv.olbc_ht);
+	return 1;
+}
+
+#include RTW_EXTRACT
+
 static unsigned long t_checks, t_failures;
 
 #define CHECK(cond) \
@@ -148,6 +180,84 @@ static void test_clear(void)
 	CHECK(check(&h, 0, NULL) == 0);
 }
 
+/* one check of the driver: the walk's sightings, then the flags */
+static void drv_check(_adapter *ad, int n, const systime *scanned)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		rtw_legacy_bss_sighted(&ad->mlmepriv.legacy_bss_hold, scanned[i]);
+	rtw_ap_legacy_bss_update(ad, n > 0);
+}
+
+/* the flags a check leaves: the hold's answer, and wifi_spec's own tracking */
+static void test_flags(void)
+{
+	_adapter ad;
+	struct mlme_priv *m = &ad.mlmepriv;
+	systime s;
+	int a, b;
+
+	memset(&ad, 0, sizeof(ad));
+	rtw_legacy_bss_hold_clear(&m->legacy_bss_hold);
+	op_updates = 0;
+	now = 100000;
+
+	drv_check(&ad, 0, NULL);
+	a = ATOMIC_READ(&m->olbc), b = ATOMIC_READ(&m->olbc_ht);
+	CHECK(a == _FALSE && b == _FALSE && op_updates == 0);
+
+	/* a legacy BSS sighted at the start sets both flags, as before */
+	s = now - ms(2000);
+	drv_check(&ad, 1, &s);
+	CHECK(ATOMIC_READ(&m->olbc) == _TRUE && ATOMIC_READ(&m->olbc_ht) == _TRUE && op_updates == 0);
+
+	/* a check inside the hold with no fresh entry keeps them */
+	now = s + ms(HOLD) - 1;
+	drv_check(&ad, 0, NULL);
+	CHECK(ATOMIC_READ(&m->olbc) == _TRUE && ATOMIC_READ(&m->olbc_ht) == _TRUE && op_updates == 0);
+
+	/* after the hold the next check lets both go, and the operation mode follows without them */
+	now = s + ms(HOLD);
+	drv_check(&ad, 0, NULL);
+	CHECK(ATOMIC_READ(&m->olbc) == _FALSE && ATOMIC_READ(&m->olbc_ht) == _FALSE);
+	CHECK(op_updates == 1 && op_saw_olbc_ht == _FALSE);
+	drv_check(&ad, 0, NULL);
+	CHECK(ATOMIC_READ(&m->olbc) == _FALSE && op_updates == 1);	/* let go once */
+
+	/* a sighting holds again */
+	s = now;
+	drv_check(&ad, 1, &s);
+	CHECK(ATOMIC_READ(&m->olbc) == _TRUE && ATOMIC_READ(&m->olbc_ht) == _TRUE && op_updates == 1);
+
+	/*
+	 * wifi_spec: the vendor's tracking. A sighting sets both flags; a check
+	 * clears nothing, past the hold or not, whoever set them (its beacon
+	 * handler, here by hand); the operation mode is left to its watchdog.
+	 */
+	memset(&ad, 0, sizeof(ad));
+	ad.registrypriv.wifi_spec = 1;
+	rtw_legacy_bss_hold_clear(&m->legacy_bss_hold);
+	op_updates = 0;
+	now = 100000;
+	drv_check(&ad, 0, NULL);
+	CHECK(ATOMIC_READ(&m->olbc) == _FALSE && ATOMIC_READ(&m->olbc_ht) == _FALSE);
+	s = now;
+	drv_check(&ad, 1, &s);
+	CHECK(ATOMIC_READ(&m->olbc) == _TRUE && ATOMIC_READ(&m->olbc_ht) == _TRUE);
+	now = s + 2 * ms(HOLD);
+	drv_check(&ad, 0, NULL);
+	CHECK(ATOMIC_READ(&m->olbc) == _TRUE && ATOMIC_READ(&m->olbc_ht) == _TRUE && op_updates == 0);
+	ATOMIC_SET(&m->olbc, _FALSE);
+	ATOMIC_SET(&m->olbc_ht, _FALSE);		/* the watchdog cleared them */
+	drv_check(&ad, 0, NULL);
+	CHECK(ATOMIC_READ(&m->olbc) == _FALSE && ATOMIC_READ(&m->olbc_ht) == _FALSE);
+	ATOMIC_SET(&m->olbc, _TRUE);
+	ATOMIC_SET(&m->olbc_ht, _TRUE);			/* a received beacon set them */
+	drv_check(&ad, 0, NULL);
+	CHECK(ATOMIC_READ(&m->olbc) == _TRUE && ATOMIC_READ(&m->olbc_ht) == _TRUE && op_updates == 0);
+}
+
 /* the hold is the factor times the interval, in milliseconds: 5 times 300 s */
 static void test_hold(void)
 {
@@ -169,6 +279,7 @@ int main(void)
 		test_keep_through(ULONG_MAX - ms(HOLD / 4));
 		test_newest_of_a_walk();
 		test_clear();
+		test_flags();
 	}
 
 	printf("ap-olbc-test: %lu checks, %lu failures\n", t_checks, t_failures);

@@ -15,6 +15,9 @@
 #ifndef __RTW_MLME_H_
 #define __RTW_MLME_H_
 
+/* how long a legacy BSS seen in a scan holds olbc and olbc_ht (struct mlme_priv) */
+#include <rtw_ap_olbc.h>
+
 
 #define	MAX_BSS_CNT	128
 /* #define   MAX_JOIN_TIMEOUT	2000 */
@@ -931,6 +934,8 @@ struct mlme_priv {
 	int num_sta_no_short_preamble;
 
 	ATOMIC_T olbc; /* Overlapping Legacy BSS Condition (Legacy b/g)*/
+	/* the newest sighting of a legacy BSS, which olbc and olbc_ht are held from (rtw_ap_check_scan()) */
+	struct rtw_legacy_bss_hold legacy_bss_hold;
 
 	/* Number of HT associated stations that do not support greenfield */
 	int num_sta_ht_no_gf;

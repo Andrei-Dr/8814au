@@ -67,7 +67,8 @@ static inline void rtw_legacy_bss_hold_clear(struct rtw_legacy_bss_hold *h)
 /* a check counts a legacy BSS whose entry was last scanned at last_scanned */
 static inline void rtw_legacy_bss_sighted(struct rtw_legacy_bss_hold *h, systime last_scanned)
 {
-	(void)last_scanned;
+	if (!h->seen || rtw_time_after(last_scanned, h->newest))
+		h->newest = last_scanned;
 	h->seen = 1;
 }
 
@@ -81,6 +82,8 @@ static inline void rtw_legacy_bss_sighted(struct rtw_legacy_bss_hold *h, systime
  */
 static inline u8 rtw_legacy_bss_held(struct rtw_legacy_bss_hold *h)
 {
+	if (h->seen && rtw_get_passing_time_ms(h->newest) >= RTW_AP_LEGACY_BSS_HOLD_MS)
+		h->seen = 0;
 	return h->seen;
 }
 
