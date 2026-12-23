@@ -2269,6 +2269,8 @@ void HT_info_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE)
 		return;
 
 	pmlmeinfo->HT_info_enable = 1;
+	/* an element shorter than the copy leaves no bytes of the one stored before */
+	_rtw_memset(&pmlmeinfo->HT_info, 0, sizeof(pmlmeinfo->HT_info));
 	_rtw_memcpy(&(pmlmeinfo->HT_info), pIE->data, pIE->Length);
 #endif /* CONFIG_80211N_HT */
 	return;

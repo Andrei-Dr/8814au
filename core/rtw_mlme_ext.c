@@ -15730,6 +15730,13 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	pmlmeinfo->HT_enable = 0;
 	pmlmeinfo->HT_caps_enable = 0;
 	pmlmeinfo->HT_info_enable = 0;
+	/*
+	 * No HT operation element is stored for this join yet: the bytes of
+	 * an earlier association are not this AP's (rtw_update_ht_cap() reads
+	 * them when the association response is in, whether or not that
+	 * response had the element).
+	 */
+	_rtw_memset(&pmlmeinfo->HT_info, 0, sizeof(pmlmeinfo->HT_info));
 	pmlmeinfo->agg_enable_bitmap = 0;
 	pmlmeinfo->candidate_tid_bitmap = 0;
 	pmlmeinfo->bwmode_updated = _FALSE;

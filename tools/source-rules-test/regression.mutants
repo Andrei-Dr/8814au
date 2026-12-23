@@ -4415,3 +4415,15 @@ perl s/\treturn rtw_sta_side_in_plan\(bw, whole\);/\treturn rtw_sta_bw_in_plan(b
 mutant regression 1916 (assoc-offset.rules): what rtw_sta_assoc_offset() said is overruled before it is used
 file core/rtw_mlme.c
 perl s/(\n\t\t\tBUILD_BUG_ON\(RTW_STA_OFFSET_NONE != )/\n\t\t\ttake = RTW_ASSOC_OFFSET_ASK;$1/
+
+mutant regression 1917 (assoc-offset.rules): a join keeps the HT operation element of the association before it, and reads it as the new AP's when the response has none
+file core/rtw_mlme_ext.c
+perl s/\t_rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\);\n(\tpmlmeinfo->agg_enable_bitmap = 0;\n)/$1/
+
+mutant regression 1918 (assoc-offset.rules): an HT operation element shorter than the stored copy keeps the tail of the one stored before
+file core/rtw_wlan_util.c
+perl s/\t_rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\);\n(\t_rtw_memcpy\(&\(pmlmeinfo->HT_info\), pIE->data, pIE->Length\);\n)/$1/
+
+mutant regression 1919 (assoc-offset.rules): the stored HT operation element is cleared behind the copy, and every association reads none
+file core/rtw_wlan_util.c
+perl s/(\t_rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\);\n)(\t_rtw_memcpy\(&\(pmlmeinfo->HT_info\), pIE->data, pIE->Length\);\n)/$2$1/
