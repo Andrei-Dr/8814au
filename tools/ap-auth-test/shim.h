@@ -141,6 +141,8 @@ extern _lock *enter_hook_at;
 #define spin_unlock(l) do { if (!(*(l))--) shim_lock_errors++; } while (0)
 #define spin_lock_bh(l) spin_lock(l)
 #define spin_unlock_bh(l) spin_unlock(l)
+#define spin_lock_irqsave(l, f) do { (void)(f); spin_lock(l); } while (0)
+#define spin_unlock_irqrestore(l, f) do { (void)(f); spin_unlock(l); } while (0)
 
 #define WRITE_ONCE(x, v) ((x) = (v))
 #define READ_ONCE(x) (x)
@@ -212,6 +214,7 @@ struct sta_info {
 		u8 mac_addr[ETH_ALEN];
 		u16 aid;
 		struct { s8 rssi, rssi_cck, rssi_ofdm; } rssi_stat;
+		struct { u8 curr_tx_rate_valid; } ra_info;
 	} cmn;
 	struct { u64 val; } dot11txpn;
 	struct {
@@ -380,7 +383,8 @@ int rtw_rx_frame_stale(const union recv_frame *prframe);
 u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr);
 
 #define rtw_mi_update_iface_status(m, s) do { (void)(m); (void)(s); } while (0)
-#define rtw_sta_session_restart(a, p) do { (void)(a); (void)(p); } while (0)
+void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta);
+#define rtw_rx_defrag_flush(a, p) do { (void)(a); (void)(p); } while (0)
 #define rtw_free_xmitframe_queue(x, q) do { (void)(x); (void)(q); } while (0)
 #define _rtw_deinit_queue(q) do { (void)(q); } while (0)
 #define rtw_os_wake_queue_at_free_stainfo(a, c) do { (void)(a); (void)(c); } while (0)

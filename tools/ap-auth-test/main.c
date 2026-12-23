@@ -179,11 +179,27 @@ int issue_deauth(_adapter *padapter, unsigned char *da, unsigned short reason)
 }
 void report_add_sta_event(_adapter *padapter, unsigned char *MacAddr) { asoc.added++; }
 void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta) { }
-/* update_sta_info_apmode(), as far as the entry's state goes: the second mark of an association */
+/*
+ * What another context does to the station while OnAssocReq() is between its
+ * step on the association list and the restart of the entry's session: run
+ * once, by the next sta_info_update().
+ */
+static void (*assoc_hook)(void);
+
+/*
+ * update_sta_info_apmode(), as far as the entry's state goes: the second mark
+ * of an association, and its session, which the module's own restart moves.
+ */
 void sta_info_update(_adapter *padapter, struct sta_info *psta)
 {
+	void (*hook)(void) = assoc_hook;
+
+	assoc_hook = NULL;
+	if (hook)
+		hook();
 	asoc.updated++;
 	psta->state |= _FW_LINKED;
+	rtw_sta_session_restart(padapter, psta);
 }
 u16 rtw_ap_linking_test_force_asoc_fail(void) { return 0; }
 /* the module's allocations that are not freed yet */
@@ -2730,6 +2746,78 @@ static void test_an_entry_is_given_back_once(void)
 	table_ok("the frees by session");
 }
 
+/*
+ * The end of B's association from another context (hostapd deletes the
+ * station, its SA Query times out): the entry off the association list and
+ * its delete event queued, in one hold of the list's lock.
+ */
+static void b_is_ended(void)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&sp->asoc_list_lock, &irqL);
+	event_queued(rtw_get_stainfo(sp, STA_B));
+	_exit_critical_bh(&sp->asoc_list_lock, &irqL);
+}
+
+/*
+ * An association request from a station that is associated begins a new
+ * association in its entry, and the entry's session moves on. The end of the
+ * association before, from another context, can fall anywhere around that
+ * request, and its delete event ends the session the entry held when it left
+ * the association list. In every order the entry ends freed, or on the
+ * association list with the new session: never in the table on no list with
+ * a session no event names, where nothing would end it until the AP stops.
+ */
+static void test_an_association_again_and_the_end_of_the_one_before(void)
+{
+	struct sta_info *b;
+	u32 was;
+
+	/* the end, then the request: the entry is back on the list, and the event of the association before leaves it */
+	world();
+	b = associated(STA_B, 0, 0);
+	rtw_aid_alloc(&ad, b);
+	was = b->session;
+	enter_hook_at = &sp->asoc_list_lock;
+	enter_hook = b_is_ended;
+	rx_assoc(STA_B, 1);
+	CHECK(asoc.rsp_status == _STATS_SUCCESSFUL_ && ON_ASOC(b) && rtw_sta_session_live(b->session) && b->session != was,
+	      "end, then request: status %u, session %u after %u", asoc.rsp_status, b->session, was);
+	event_frees();
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && ON_ASOC(b) && sp->asoc_sta_count == 2,
+	      "end, then request: the event of the association before ended the new one");
+	table_ok("the end of an association, then a request");
+
+	/* the end between the request's step on the list and its restart: the event's session is still the entry's, and it frees */
+	world();
+	b = associated(STA_B, 0, 0);
+	rtw_aid_alloc(&ad, b);
+	was = b->session;
+	assoc_hook = b_is_ended;
+	rx_assoc(STA_B, 1);
+	CHECK(!ON_ASOC(b) && b->session == was,
+	      "end inside the request: the session of an entry on no list moved (%u after %u)", b->session, was);
+	event_frees();
+	CHECK(rtw_get_stainfo(sp, STA_B) == NULL && sp->asoc_sta_count == 1 && pool_len() == POOL - 1,
+	      "end inside the request: the entry stays in the table on no list (%d counted, %d free)", sp->asoc_sta_count, pool_len());
+	table_ok("the end of an association inside a request");
+
+	/* the request, then the end: the event carries the new session and frees */
+	world();
+	b = associated(STA_B, 0, 0);
+	rtw_aid_alloc(&ad, b);
+	was = b->session;
+	rx_assoc(STA_B, 1);
+	CHECK(ON_ASOC(b) && rtw_sta_session_live(b->session) && b->session != was,
+	      "request, then end: session %u after %u", b->session, was);
+	b_is_ended();
+	event_frees();
+	CHECK(rtw_get_stainfo(sp, STA_B) == NULL && sp->asoc_sta_count == 1 && pool_len() == POOL - 1,
+	      "request, then end: the entry is still there (%d counted, %d free)", sp->asoc_sta_count, pool_len());
+	table_ok("a request, then the end of the association");
+}
+
 int main(void)
 {
 	test_ap_stop_request_in_flight();
@@ -2757,6 +2845,7 @@ int main(void)
 	test_new_station();
 	test_free_unlinks();
 	test_an_entry_is_given_back_once();
+	test_an_association_again_and_the_end_of_the_one_before();
 	test_free_and_the_power_save_maps();
 	test_sa_query_request();
 	test_pmf_assoc_request();
