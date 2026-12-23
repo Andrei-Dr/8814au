@@ -541,6 +541,42 @@ mutant "full table: an association accepted again counts its turn from the one b
 mutant "full table: the time of an association is not started with the entry" $S \
 	's/\t\t\/\* no association yet:[^\n]*\n\t\tpsta->asoc_seen = psta->first_seen;\n//'
 
+# The daemon's removal of a station (cfg80211_rtw_del_station()): the address
+# alone decides, and the association ends by the teardown every removal takes,
+# in the hold of the list's lock that takes the entry off the list.
+mutant "removal: a station of a network with key management is left alone while it has no pairwise key" $X \
+	's/(\t\t\trtw_list_delete\(&psta->asoc_list\);\n\t\t\tpstapriv->asoc_list_cnt--;\n\t\t\tSTA_SET_MESH_PLINK\(psta, NULL\);\n)/\t\t\tif (psta->dot8021xalg == 1 \&\& psta->bpairwise_key_installed == _FALSE)\n\t\t\t\tbreak;\n$1/'
+mutant "removal: a station without its pairwise key is passed over" $X \
+	's/(\t\t\trtw_list_delete\(&psta->asoc_list\);\n\t\t\tpstapriv->asoc_list_cnt--;\n\t\t\tSTA_SET_MESH_PLINK\(psta, NULL\);\n)/\t\t\tif (psta->bpairwise_key_installed == _FALSE)\n\t\t\t\tcontinue;\n$1/'
+mutant "removal: the entry stays on the association list at its teardown" $X \
+	's/\t\t\trtw_list_delete\(&psta->asoc_list\);\n(\t\t\tpstapriv->asoc_list_cnt--;\n\t\t\tSTA_SET_MESH_PLINK\(psta, NULL\);\n)/$1/'
+mutant "removal: the association is not counted off the list" $X \
+	's/(\t\t\trtw_list_delete\(&psta->asoc_list\);\n)\t\t\tpstapriv->asoc_list_cnt--;\n(\t\t\tSTA_SET_MESH_PLINK\(psta, NULL\);\n)/$1$2/'
+mutant "removal: the station is sent no deauthentication" $X \
+	's/ap_free_sta_locked\(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\)/ap_free_sta_locked(padapter, psta, _FALSE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, \&rx_end)/'
+mutant "removal: the deauthentication of an AP carries the reason of a station that leaves" $X \
+	's/ap_free_sta_locked\(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\)/ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, \&rx_end)/'
+mutant "removal: the first association of the list ends, not the one named" $X \
+	's/if \(_rtw_memcmp\(\(u8 \*\)target_mac, psta->cmn.mac_addr, ETH_ALEN\)\) \{\n(\t\t\t\/\*\n\t\t\t \* The address alone decides)/if (1) {\n$1/'
+mutant "removal: a station whose port is closed is left alone" $X \
+	's/(\t\t\trtw_list_delete\(&psta->asoc_list\);\n\t\t\tpstapriv->asoc_list_cnt--;\n\t\t\tSTA_SET_MESH_PLINK\(psta, NULL\);\n)/\t\t\tif (psta->ieee8021x_blocked)\n\t\t\t\tbreak;\n$1/'
+mutant "removal: an entry whose session is over is ended a second time" $X \
+	's/\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n\n(\t\tif \(_rtw_memcmp\(\(u8 \*\)target_mac)/$1/'
+mutant "removal: the walk stops at an entry whose session is over" $X \
+	's/(\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\t)continue;(\n\n\t\tif \(_rtw_memcmp\(\(u8 \*\)target_mac)/${1}break;${2}/'
+mutant "removal: an entry whose session is over is passed over before the walk has stepped on" $X \
+	's/(\t\tplist = get_next\(plist\);\n\n)((?:\t\t\/\*\n)(?:\t\t \*[^\n]*\n)+)(\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n\n)(\t\tif \(_rtw_memcmp\(\(u8 \*\)target_mac)/$2$3$1$4/'
+
+# The operation is an AP's and a mesh's: the role decides, not the link.
+mutant "removal: a linked interface that is no AP passes the state test" $X \
+	's/if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{\n(\t\tRTW_INFO\("%s, fw_state is neither)/if (check_fwstate(pmlmepriv, (_FW_LINKED | WIFI_AP_STATE | WIFI_MESH_STATE)) != _TRUE) {\n$1/'
+mutant "removal: the state test is gone" $X \
+	's/if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{\n(\t\tRTW_INFO\("%s, fw_state is neither)/if (0) {\n$1/'
+mutant "removal: an AP whose BSS does not run yet is refused" $X \
+	's/if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{\n(\t\tRTW_INFO\("%s, fw_state is neither)/if (check_fwstate(pmlmepriv, _FW_LINKED) != _TRUE || check_fwstate(pmlmepriv, (WIFI_AP_STATE | WIFI_MESH_STATE)) != _TRUE) {\n$1/'
+mutant "removal: a mesh is refused" $X \
+	's/if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{\n(\t\tRTW_INFO\("%s, fw_state is neither)/if (check_fwstate(pmlmepriv, WIFI_AP_STATE) != _TRUE) {\n$1/'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

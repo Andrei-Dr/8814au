@@ -3623,3 +3623,35 @@ perl s/(\tnow = rtw_get_current_time\(\);\n)(\tphead = &pstapriv->auth_list;\n)/
 mutant regression 1789 (station.rules): the clock is read ahead of the association list's lock, so an association accepted in between is of an age that wrapped
 file core/rtw_ap.c
 perl s/(\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)(\t\/\* again in this hold:[^\n]*\n\tnow = rtw_get_current_time\(\);\n)/$2$1/
+
+mutant regression 1780 (station.rules): the daemon's removal leaves a station of a network with key management alone while its pairwise key is not installed
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\trtw_list_delete\(&psta->asoc_list\);\n\t\t\tpstapriv->asoc_list_cnt--;\n\t\t\tSTA_SET_MESH_PLINK\(psta, NULL\);\n)/\t\t\tif (psta->dot8021xalg == 1 && psta->bpairwise_key_installed == _FALSE)\n\t\t\t\tbreak;\n$1/
+
+mutant regression 1781 (station.rules): the daemon's removal passes over a station whose pairwise key is not installed
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\trtw_list_delete\(&psta->asoc_list\);\n\t\t\tpstapriv->asoc_list_cnt--;\n\t\t\tSTA_SET_MESH_PLINK\(psta, NULL\);\n)/\t\t\tif (psta->bpairwise_key_installed == _FALSE)\n\t\t\t\tcontinue;\n$1/
+
+mutant regression 1782 (station.rules): the daemon's removal takes a station without its pairwise key off the association list and ends nothing
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\tif \(MLME_IS_AP\(padapter\)\)\n\t\t\t\tupdated = ap_free_sta_locked\(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);\n)/\t\t\tif (psta->bpairwise_key_installed == _FALSE)\n\t\t\t\tbreak;\n$1/
+
+mutant regression 1783 (station.rules): the daemon's removal of a station passes its state test on a linked interface that is no AP
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{\n(\t\tRTW_INFO\("%s, fw_state is neither)/if (check_fwstate(pmlmepriv, (_FW_LINKED | WIFI_AP_STATE | WIFI_MESH_STATE)) != _TRUE) {\n$1/
+
+mutant regression 1784 (station.rules): the daemon's removal of a station has no test of the interface's role
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{\n(\t\tRTW_INFO\("%s, fw_state is neither)/if (0) {\n$1/
+
+mutant regression 1785 (station.rules): the daemon's removal ends an entry whose session is over, on its way out of the table, a second time
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n\n(\t\tif \(_rtw_memcmp\(\(u8 \*\)target_mac)/$1/
+
+mutant regression 1786 (station.rules): the daemon's removal leaves a station alone while its 802.1X port is closed
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\trtw_list_delete\(&psta->asoc_list\);\n\t\t\tpstapriv->asoc_list_cnt--;\n\t\t\tSTA_SET_MESH_PLINK\(psta, NULL\);\n)/\t\t\tif (psta->ieee8021x_blocked)\n\t\t\t\tbreak;\n$1/
+
+mutant regression 1788 (station.rules): the daemon's removal passes over an entry whose session is over before the walk has stepped to the next entry, and meets it again without end
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\tplist = get_next\(plist\);\n\n)((?:\t\t\/\*\n)(?:\t\t \*[^\n]*\n)+)(\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n\n)(\t\tif \(_rtw_memcmp\(\(u8 \*\)target_mac)/$2$3$1$4/

@@ -7195,8 +7195,13 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 
 	RTW_INFO("+"FUNC_NDEV_FMT" mac=%pM\n", FUNC_NDEV_ARG(ndev), target_mac);
 
-	if (check_fwstate(pmlmepriv, (_FW_LINKED | WIFI_AP_STATE | WIFI_MESH_STATE)) != _TRUE) {
-		RTW_INFO("%s, fw_state != FW_LINKED|WIFI_AP_STATE|WIFI_MESH_STATE\n", __func__);
+	/*
+	 * The operation is an AP's, and a mesh's: the role decides, not the link.
+	 * check_fwstate() is true when any bit it is given is set, so a test that
+	 * also named the link bit let a linked station or IBSS interface through.
+	 */
+	if (check_fwstate(pmlmepriv, (WIFI_AP_STATE | WIFI_MESH_STATE)) != _TRUE) {
+		RTW_INFO("%s, fw_state is neither WIFI_AP_STATE nor WIFI_MESH_STATE\n", __func__);
 		return -EINVAL;
 	}
 
@@ -7233,27 +7238,37 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 
 		plist = get_next(plist);
 
+		/*
+		 * An entry whose session is over is on its way out: rtw_free_stainfo()
+		 * unhashed it and takes it off this list next. It is not ended a
+		 * second time; the walk goes on to the entry the station has now.
+		 */
+		if (!rtw_sta_session_live(READ_ONCE(psta->session)))
+			continue;
+
 		if (_rtw_memcmp((u8 *)target_mac, psta->cmn.mac_addr, ETH_ALEN)) {
-			if (psta->dot8021xalg == 1 && psta->bpairwise_key_installed == _FALSE)
-				RTW_INFO("%s, sta's dot8021xalg = 1 and key_installed = _FALSE\n", __func__);
-			else {
-				RTW_INFO("free psta=%p, aid=%d\n", psta, psta->cmn.aid);
+			/*
+			 * The address alone decides. A station whose pairwise key is not
+			 * installed yet is removed like any other: left alone, a station in
+			 * its handshake could not be ended by the daemon, which was told the
+			 * removal was done. Whatever the entry holds, its association ends
+			 * here, in the hold of the list's lock that takes it off the list.
+			 */
+			RTW_INFO("free psta=%p, aid=%d\n", psta, psta->cmn.aid);
 
-				rtw_list_delete(&psta->asoc_list);
-				pstapriv->asoc_list_cnt--;
-				STA_SET_MESH_PLINK(psta, NULL);
+			rtw_list_delete(&psta->asoc_list);
+			pstapriv->asoc_list_cnt--;
+			STA_SET_MESH_PLINK(psta, NULL);
 
-				/* the end of its receive reordering after the lock (ap_free_sta_locked()) */
-				if (MLME_IS_AP(padapter))
-					updated = ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end);
-				else
-					updated = ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end);
+			/* the end of its receive reordering after the lock (ap_free_sta_locked()) */
+			if (MLME_IS_AP(padapter))
+				updated = ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end);
+			else
+				updated = ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end);
 
-				psta = NULL;
+			psta = NULL;
 
-				break;
-			}
-
+			break;
 		}
 
 	}
