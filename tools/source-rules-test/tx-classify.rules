@@ -61,3 +61,13 @@ rule a station's WPA key handshake ends when its own group 2/2 arrives, never on
 in core/rtw_wlan_util.c parsing_eapol_packet
 count 1 WIFI_UNDER_KEY_HANDSHAKE
 call psta->state &= \(~WIFI_UNDER_KEY_HANDSHAKE\); inside if \(psta && !trx_type && psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK\)
+
+rule a frame on its way out changes the scan state in one place only, and never ends a scan
+in core/rtw_xmit.c
+count 1 scan_deny
+never scan_abort
+
+rule the transmit classifier holds a scan off only for a sent 802.1X or DHCP frame: a sent ARP frame changes no scan state
+in core/rtw_xmit.c update_attrib
+count 1 rtw_mi_set_scan_deny\(
+call rtw_mi_set_scan_deny\(padapter, 3000\); inside if \(\(pattrib->ether_type == 0x888e\) \|\| \(pattrib->dhcp_pkt == 1\)\)
