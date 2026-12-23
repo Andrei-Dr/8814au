@@ -2802,14 +2802,19 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 	 * transmit on, and off the AP's channel there is no AP to follow. The
 	 * question is the one an AP of ours is asked
 	 * (rtw_rfctl_chset_can_beacon()), and the answer is that rule's
-	 * (rtw_chset_ch_rule()): nothing here reads a mark of the set. A
-	 * channel it refuses is taken only as the way back: the link's own
-	 * channel, at a width and on a side the link has.
+	 * (rtw_chset_ch_rule()): nothing here reads a mark of the set. It is
+	 * not the whole question for a direct link: where the rule lets an AP of
+	 * ours onto a radar channel, the AP first checks that the channel is
+	 * free, and a channel switch checks nothing. So a radar channel is
+	 * refused whatever the rule says. A channel refused here is taken only
+	 * as the way back: the link's own channel, at a width and on a side the
+	 * link has.
 	 */
 	if (!(off_ch == pmlmeext->cur_channel
 	      && (bw == CHANNEL_WIDTH_20
 		  || (pmlmeext->cur_bwmode >= CHANNEL_WIDTH_40 && ch_offset == pmlmeext->cur_ch_offset)))
-	    && !rtw_rfctl_chset_can_beacon(adapter_to_rfctl(padapter), off_ch, bw, ch_offset)) {
+	    && (rtw_is_dfs_chbw(off_ch, bw, ch_offset)
+		|| !rtw_rfctl_chset_can_beacon(adapter_to_rfctl(padapter), off_ch, bw, ch_offset))) {
 		RTW_INFO("[TDLS] Ignore %s since the station may not transmit first on ch%u at width %u on side %u\n", __func__, off_ch, bw, ch_offset);
 		return _FAIL;
 	}

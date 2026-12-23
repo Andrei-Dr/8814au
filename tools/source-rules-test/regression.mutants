@@ -5085,7 +5085,7 @@ perl s/(may not transmit first on ch%u at width %u on side %u\\n", __func__, off
 
 mutant regression 2367 (tdls-ch-switch.rules): a TDLS channel switch request is no longer asked whether the station may transmit first on its channel
 file core/rtw_tdls.c
-perl s/&& !rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{/\&\& 0) {/
+perl s/\n\t\t\|\| !rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\)\) \{/)) {/
 
 mutant regression 2368 (tdls-ch-switch.rules): the link's channel is taken as the way back at any width and on any side a TDLS channel switch request names
 file core/rtw_tdls.c
@@ -5094,3 +5094,7 @@ perl s/\n\t      && \(bw == CHANNEL_WIDTH_20\n\t\t  \|\| \(pmlmeext->cur_bwmode 
 mutant regression 2369 (tdls-ch-switch.rules): the switch times of a TDLS channel switch request are stored ahead of the question whether the station may transmit first there
 file core/rtw_tdls.c
 perl s/(\tif \(!\(off_ch == pmlmeext->cur_channel\n)/\tptdls_sta->ch_switch_time = switch_time;\n$1/
+
+mutant regression 2386 (tdls-ch-switch.rules): a TDLS channel switch request moves the link to a radar channel where the rule lets an AP of ours onto one
+file core/rtw_tdls.c
+perl s/\(rtw_is_dfs_chbw\(off_ch, bw, ch_offset\)\n\t\t\|\| /(/
