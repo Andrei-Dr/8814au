@@ -958,6 +958,50 @@ static void test_a_refusal_sets_no_flag(void)
 	world(AP_OPEN, 0);
 }
 
+/* ---- what the entry says of its keys ---------------------------------------- */
+
+/*
+ * Whoever tells an entry that holds keys from one that never finished its
+ * handshake reads the key management of the entry (dot8021xalg, wpa_psk) and
+ * the mark of an installed pairwise key. The security parser clears the first
+ * two before it reads a request: after a request that is refused each of them
+ * is what the entry had. And no request, refused or accepted, moves the mark
+ * of the key: only the key operations do.
+ */
+static void test_a_request_leaves_the_key_state(void)
+{
+	struct sta_info *s;
+	size_t i;
+	int refused = 0, accepted = 0;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct tcase *c = &cases[i];
+
+		if (c->only == 1)
+			continue;
+		s = arrange(c, 1);
+		/* a keyed association without management frame protection: its requests reach the parsers */
+		s->flags = 0;
+		s->bpairwise_key_installed = _TRUE;
+		s->dot8021xalg = 1;
+		s->wpa_psk = BIT(1);
+		rx();
+		CHECK(rec.rsp.n == 1 && rec.rsp.status == c->status, "%s; keyed: %d answers, status %u", c->name, rec.rsp.n, rec.rsp.status);
+		CHECK(s->bpairwise_key_installed == _TRUE, "%s; keyed: the request took the mark of the pairwise key off the entry", c->name);
+		if (!c->status) {
+			accepted++;
+			continue;
+		}
+		refused++;
+		CHECK(s->dot8021xalg == 1, "%s; keyed: a refused request left dot8021xalg %d in the entry of its station, not 1", c->name,
+		      (int)s->dot8021xalg);
+		CHECK(s->wpa_psk == BIT(1), "%s; keyed: a refused request left wpa_psk %#x in the entry of its station, not %#x", c->name,
+		      (unsigned int)s->wpa_psk, BIT(1));
+	}
+	CHECK(refused >= 10 && accepted >= 20, "only %d refused and %d accepted requests met a keyed station", refused, accepted);
+	world(AP_OPEN, 0);
+}
+
 /* ---- the list --------------------------------------------------------------- */
 
 /*
@@ -1001,6 +1045,7 @@ int main(int argc, char **argv)
 	test_exits_ahead_of_the_request();
 	test_no_memory();
 	test_a_refusal_sets_no_flag();
+	test_a_request_leaves_the_key_state();
 	test_every_parsed_member_is_taken();
 	printf("assoc-req-test: %lu checks, %lu failures\n", checks, failures);
 	return failures ? 1 : 0;
