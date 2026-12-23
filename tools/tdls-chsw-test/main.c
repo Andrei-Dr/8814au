@@ -12,8 +12,10 @@
  *   station may be the first to transmit on, by the rule an AP of ours is
  *   held to (rtw_rfctl_chset_can_beacon()): not one the set scans
  *   passively, not a radar channel, and in a build where that rule answers
- *   otherwise, what it answers; a channel it refuses is taken only as the
- *   way back, the link's own channel at a width and on a side the link has;
+ *   otherwise, what it answers, but for a radar channel, which stays
+ *   refused (nothing checks that it is free for a direct link); a channel
+ *   refused so is taken only as the way back, the link's own channel at a
+ *   width and on a side the link has;
  * - a request that is refused stores nothing and starts nothing;
  * - a request that names no side has none, whatever was stored before;
  * - a request the handler refuses for how its frame ends stores nothing
@@ -273,12 +275,12 @@ static void req_rule_answers(void)
 	CHECK(request(one, sizeof(one), 0) == _SUCCESS, "a request the rule lets through is refused");
 	CHECK_STORED("what the rule lets through", 36, HAL_PRIME_CHNL_OFFSET_DONT_CARE, DEF_TIME, DEF_TIMEOUT);
 
-	/* a radar channel there (the set scans it passively, as every radar channel): the rule's answer again */
+	/* a radar channel stays refused there: the AP the rule lets onto it checks first that it is free, a channel switch checks nothing */
 	setup();
 	shim.detects_radar = true;
 	set_has_as(52, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, true, true);
-	CHECK(request(radar, sizeof(radar), 0) == _SUCCESS, "a request the rule lets through is refused");
-	CHECK_STORED("what the rule lets through", 52, HAL_PRIME_CHNL_OFFSET_DONT_CARE, DEF_TIME, DEF_TIMEOUT);
+	CHECK(request(radar, sizeof(radar), 0) == _FAIL, "a request for a radar channel is taken where the rule lets an AP of ours onto it");
+	CHECK_NOTHING_STORED("a radar channel, where the rule lets an AP of ours onto it");
 
 	/* the set is still asked first: a channel it lacks is refused there too */
 	setup();

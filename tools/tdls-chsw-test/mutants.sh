@@ -97,7 +97,9 @@ mutant "request: the side stored as its element is read" $Q \
 mutant "request: the switch times stored as their element is read" $Q \
 	's/\t\t\tswitch_time = \(RTW_GET_LE16/\t\t\tptdls_sta->ch_switch_time = switch_time = (RTW_GET_LE16/'
 mutant "request: a channel the station may not transmit first on taken" $Q \
-	's/&& !rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{/\&\& 0) {/'
+	's/\n\t\t\|\| !rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\)\) \{/)) {/'
+mutant "request: a radar channel taken where the rule lets an AP of ours onto it" $Q \
+	's/\(rtw_is_dfs_chbw\(off_ch, bw, ch_offset\)\n\t\t\|\| /(/'
 mutant "request: the pair asked about as its channel alone" $Q \
 	's/!rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)/!rtw_rfctl_chset_can_beacon(adapter_to_rfctl(padapter), off_ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)/'
 mutant "request: the way back refused" $Q \

@@ -163,6 +163,16 @@ static bool rtw_rfctl_chset_can_beacon(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 
 	return false;
 }
 
+static u8 rtw_is_dfs_chbw(u8 ch, u8 bw, u8 offset)
+{
+	int i;
+
+	for (i = 0; i < shim.n_has; i++)
+		if (shim.has[i].ch == ch && shim.has[i].bw == bw && shim.has[i].offset == offset)
+			return shim.has[i].radar;
+	return 0;
+}
+
 static void rtw_hal_get_hwreg(_adapter *padapter, u8 variable, u8 *val)
 {
 	*val = shim.take_care_iqk;
