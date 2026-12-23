@@ -7,3 +7,5 @@ Module.symvers
 *.o
 /dist/
 __pycache__/
+# the kept logs of a mutant run (tools/lib/mutant-verdict.sh)
+tools/*/mutant.logs.*/
