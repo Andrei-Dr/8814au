@@ -4346,7 +4346,7 @@ perl s/(\tif \(ask && rtw_sta_bw_widen_cmd\(padapter\) != _SUCCESS\) \{\n\t\t_en
 
 mutant regression 1874 (bw-follow.rules): the offset of the association response is taken for what the join settled
 file core/rtw_mlme.c
-perl s/(\t\t\tdefault:\n\t\t\t\tpmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;\n\t\t\t\tbreak;\n\t\t\t\}\n)/$1\t\t\tpmlmeext->assoc_ch_offset = pmlmeext->cur_ch_offset;\n/
+perl s/(\t\t\t\t\t, FUNC_ADPT_ARG\(padapter\), pmlmeext->cur_channel, rsp_offset, pmlmeext->cur_ch_offset\);\n)/$1\t\t\tpmlmeext->assoc_ch_offset = pmlmeext->cur_ch_offset;\n/
 
 mutant regression 1875 (bw-follow.rules): the step widens a link without asking the channel set in force for the pair
 file core/rtw_mlme_ext.c
