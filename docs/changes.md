@@ -184,6 +184,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Scan: a beacon or probe response the scan refuses no longer writes the name of a hidden network into the scan list (source rules with mutants; not run on hardware) | |
 | AP mode: an association request that the AP refuses leaves what the AP holds of the station it names as it was, where the request used to be read into that station's entry before the AP decided (host tests of the module's own handler and parsers, failing first, with mutants; source rules with mutants; not run on hardware) | |
 | Non-default build (legacy ioctl interface only): the four private requests that add, remove and read the stations of an AP are refused with -EINVAL on every interface that is not an AP; a linked station used to pass their test, which asked for "linked or AP" and so was true for either bit (source rules with mutants; not compiled, not run on hardware) | |
+| Non-default build (TDLS only): the two parsers of a TDLS setup request and a setup response store no more of a peer's supported-rates, extended-rates and (request) RSN elements than the 16-byte rate array and the 20-byte RSN field hold, count only what they stored, and stop at an element whose header or body reaches past the frame; a longer element used to write past the rate array on the stack (source rules with mutants; not compiled, not run on hardware) | |
 
 </details>
 

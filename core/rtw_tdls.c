@@ -1860,6 +1860,7 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 	u8 FIXED_IE = 5;
 	unsigned char		supportRate[16];
 	int				supportRateNum = 0;
+	u8 copy_len;
 	struct tdls_txmgmt txmgmt;
 
 	if (rtw_tdls_is_setup_allowed(padapter) == _FALSE)
@@ -1925,19 +1926,27 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 		/* Parsing information element */
 		for (j = FIXED_IE; j < parsing_length;) {
 
+			/* an element whose header or body reaches past the frame ends the walk */
+			if (j + 2 > parsing_length)
+				break;
+
 			pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
+			if (j + 2 + pIE->Length > parsing_length)
+				break;
 
 			switch (pIE->ElementID) {
 			case _SUPPORTEDRATES_IE_:
-				_rtw_memcpy(supportRate, pIE->data, pIE->Length);
-				supportRateNum = pIE->Length;
+				copy_len = (pIE->Length < sizeof(supportRate)) ? pIE->Length : sizeof(supportRate);
+				_rtw_memcpy(supportRate, pIE->data, copy_len);
+				supportRateNum = copy_len;
 				break;
 			case _COUNTRY_IE_:
 				break;
 			case _EXT_SUPPORTEDRATES_IE_:
 				if (supportRateNum < sizeof(supportRate)) {
-					_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length);
-					supportRateNum += pIE->Length;
+					copy_len = (pIE->Length < sizeof(supportRate) - supportRateNum) ? pIE->Length : sizeof(supportRate) - supportRateNum;
+					_rtw_memcpy(supportRate + supportRateNum, pIE->data, copy_len);
+					supportRateNum += copy_len;
 				}
 				break;
 			case _SUPPORTED_CH_IE_:
@@ -1948,7 +1957,8 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 					prsnie = (u8 *)pIE;
 					/* Check CCMP pairwise_cipher presence. */
 					ppairwise_cipher = prsnie + 10;
-					_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, pIE->Length);
+					copy_len = (pIE->Length < sizeof(ptdls_sta->TDLS_RSNIE)) ? pIE->Length : sizeof(ptdls_sta->TDLS_RSNIE);
+					_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len);
 					pairwise_count = *(u16 *)(ppairwise_cipher - 2);
 					for (k = 0; k < pairwise_count; k++) {
 						if (_rtw_memcmp(ppairwise_cipher + 4 * k, RSN_CIPHER_SUITE_CCMP, 4) == _TRUE)
@@ -2078,6 +2088,7 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 	u8 verify_ccmp = 0;
 	unsigned char		supportRate[16];
 	int				supportRateNum = 0;
+	u8 copy_len;
 	struct tdls_txmgmt txmgmt;
 	int ret = _SUCCESS;
 	u32 timeout_interval = TDLS_TPK_RESEND_COUNT;
@@ -2108,19 +2119,27 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 	/* parsing information element */
 	for (j = FIXED_IE; j < parsing_length;) {
+		/* an element whose header or body reaches past the frame ends the walk */
+		if (j + 2 > parsing_length)
+			break;
+
 		pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
+		if (j + 2 + pIE->Length > parsing_length)
+			break;
 
 		switch (pIE->ElementID) {
 		case _SUPPORTEDRATES_IE_:
-			_rtw_memcpy(supportRate, pIE->data, pIE->Length);
-			supportRateNum = pIE->Length;
+			copy_len = (pIE->Length < sizeof(supportRate)) ? pIE->Length : sizeof(supportRate);
+			_rtw_memcpy(supportRate, pIE->data, copy_len);
+			supportRateNum = copy_len;
 			break;
 		case _COUNTRY_IE_:
 			break;
 		case _EXT_SUPPORTEDRATES_IE_:
 			if (supportRateNum < sizeof(supportRate)) {
-				_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length);
-				supportRateNum += pIE->Length;
+				copy_len = (pIE->Length < sizeof(supportRate) - supportRateNum) ? pIE->Length : sizeof(supportRate) - supportRateNum;
+				_rtw_memcpy(supportRate + supportRateNum, pIE->data, copy_len);
+				supportRateNum += copy_len;
 			}
 			break;
 		case _SUPPORTED_CH_IE_:
