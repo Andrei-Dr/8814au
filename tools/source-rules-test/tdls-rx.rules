@@ -9,7 +9,8 @@
 #
 # The nonces a station sends in a protected setup come from the kernel's
 # random source, and the answer to a peer's setup echoes only what was kept
-# of the peer's request.
+# of the peer's request. What a setup keeps of a peer's vendor attributes
+# is copied only when the attribute holds it.
 
 rule a data frame is handed to the TDLS handlers only once the reassembly and the integrity check have given it back, and is read through its own attributes
 in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
@@ -45,3 +46,8 @@ order ptdls_sta->TDLS_RSNIE_len = 0; => for \(j = FIXED_IE; j < parsing_length;\
 guard if \(ccmp_included == 0\) => txmgmt\.status_code = _STATS_INVALID_RSNIE_;
 then if \(ccmp_included == 0\) => else => ptdls_sta->TDLS_RSNIE_len = copy_len;
 count 1 ptdls_sta->TDLS_RSNIE_len = copy_len;
+
+rule what a TDLS setup keeps of a peer's vendor attribute is copied only when the attribute holds it, by the size of its place
+in core/rtw_tdls.c rtw_tdls_process_wfd_ie under CONFIG_TDLS CONFIG_WFD
+guard if \(attr_content && attr_contentlen >= 1 \+ sizeof\(ptdlsinfo->wfd_info->peer_ip_address\)\) \{ => _rtw_memcpy\(ptdlsinfo->wfd_info->peer_ip_address, \(attr_content \+ 1\), sizeof\(ptdlsinfo->wfd_info->peer_ip_address\)\);
+count 1 _rtw_memcpy\(ptdlsinfo->wfd_info->peer_ip_address,
