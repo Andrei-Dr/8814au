@@ -427,7 +427,9 @@ static void test_sa_query_role(u32 state)
 	/*
 	 * Away from the start: the first request goes out (the timer does not
 	 * send it); then no request, no verdict and no try spent until the
-	 * return, and on the channel the four others and the verdict.
+	 * return, and on the channel the four others and the verdict. (A
+	 * procedure begun as sq_start() begins one; whether the module's own
+	 * start sends while away is test_sa_query_start()'s.)
 	 */
 	sq_init(&r, state);
 	sq_where(&r, 1);
@@ -494,10 +496,47 @@ static void test_sa_query_role(u32 state)
 	CHECK(sq.requests == RTW_SA_QUERY_TRIES && sq.verdicts == 1, "held away: as on the channel after the bound");
 }
 
+/*
+ * The module's start of a procedure (rtw_sa_query_start()): on the operating
+ * channel, its own turn in a scan included, the first request goes out at
+ * once and the procedure is open; away from it nothing starts, no request,
+ * no procedure, no timer, and a later start on the channel begins as ever.
+ */
+static void test_sa_query_start_role(u32 state)
+{
+	struct rig r;
+
+	sq_init(&r, state);
+	rtw_sa_query_start(sq_sta.padapter, &sq_sta);
+	CHECK(sq.requests == 1 && sq_sta.sa_query.sent == 1 && sq_sta.dot11w_expire_timer.armed,
+	      "start on the channel: the first request, the procedure open");
+	CHECK(sq_sta.lock == 0, "start: the station's lock let go");
+	sq_finish("start on the channel", RTW_SA_QUERY_TRIES);
+
+	sq_init(&r, state);
+	sq_where(&r, 2);
+	rtw_sa_query_start(sq_sta.padapter, &sq_sta);
+	CHECK(sq.requests == 1 && sq_sta.sa_query.sent == 1, "start in the operating channel's turn: the first request");
+
+	sq_init(&r, state);
+	sq_where(&r, 1);
+	rtw_sa_query_start(sq_sta.padapter, &sq_sta);
+	CHECK(sq.requests == 0 && sq.away == 0, "start away: a request went out");
+	CHECK(sq_sta.sa_query.sent == 0 && !sq_sta.dot11w_expire_timer.armed,
+	      "start away: a procedure opened");
+	CHECK(sq_sta.lock == 0, "start away: the station's lock let go");
+	sq_where(&r, 0);
+	rtw_sa_query_start(sq_sta.padapter, &sq_sta);
+	CHECK(sq.requests == 1 && sq_sta.sa_query.sent == 1, "start back on the channel: the first request");
+	sq_finish("start back on the channel", RTW_SA_QUERY_TRIES);
+}
+
 static void test_sa_query(void)
 {
 	test_sa_query_role(WIFI_STATION_STATE | _FW_LINKED);
 	test_sa_query_role(WIFI_AP_STATE | _FW_LINKED);
+	test_sa_query_start_role(WIFI_STATION_STATE | _FW_LINKED);
+	test_sa_query_start_role(WIFI_AP_STATE | _FW_LINKED);
 }
 
 int main(void)

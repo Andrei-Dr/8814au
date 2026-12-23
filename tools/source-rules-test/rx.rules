@@ -456,3 +456,11 @@ rule the null frame that answers a PS-Poll with nothing buffered goes out only w
 in core/rtw_recv.c validate_recv_ctrl_frame
 call issue_nulldata\(padapter, psta->cmn.mac_addr, 0, 0, 0\); inside if \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)
 count 1 issue_nulldata\(
+
+# An SA Query procedure starts only while the radio is on the operating
+# channel: what claims the association is over and arrives where a scan
+# dwells was not sent on the link's channel, and the first request would go
+# out there. Nothing starts; no request, no procedure, no timer.
+rule an SA Query procedure starts only while the radio is on the operating channel
+in core/rtw_mlme_ext.c rtw_sa_query_start
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return; before (_enter_critical_bh|rtw_sa_query_begin|issue_action_SA_Query)\(
