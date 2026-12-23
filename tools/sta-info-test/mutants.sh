@@ -21,8 +21,9 @@ mutant() {
 	name=$1 file=$2 subst=$3
 	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
-	for h in rtw_zero_keep.h rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h rtw_rx_bar.h rtw_sta_flags.h; do
-		[ -f "$inc/$h" ] && cp "$inc/$h" "$tmp"/
+	for h in rtw_zero_keep.h rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h rtw_rx_bar.h rtw_sta_flags.h rtw_sta_nss.h cmn_info/rtw_sta_info.h; do
+		mkdir -p "$tmp/$(dirname "$h")" || exit 2
+		[ -f "$inc/$h" ] && cp "$inc/$h" "$tmp/$h"
 	done
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then

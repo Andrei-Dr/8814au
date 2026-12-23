@@ -16,6 +16,8 @@ typedef int8_t s8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
+typedef int16_t s16;	/* include/cmn_info/rtw_sta_info.h */
+typedef bool boolean;
 
 #include "rtw_zero_keep.h"
 #include "rtw_tx_rate_info.h"
@@ -24,6 +26,8 @@ typedef uint64_t u64;
 #include "rtw_sta_session.h"
 #include "rtw_rx_bar.h"
 #include "rtw_sta_flags.h"
+#include "cmn_info/rtw_sta_info.h"
+#include "rtw_sta_nss.h"
 
 static unsigned long t_checks, t_failures;
 
@@ -1538,6 +1542,111 @@ static void test_sta_port_keyed(void)
 	CHECK(!port_dump_authorized(blocked));
 }
 
+/* rtw_min() of the getters */
+static int nss_min(int a, int b)
+{
+	return a < b ? a : b;
+}
+
+/*
+ * The streams of an entry: the HAL's bounded by the peer's count, never fewer
+ * than one, and exactly the bounded count whenever both are at least one.
+ */
+static void test_sta_nss_floor(void)
+{
+	int hal, peer, n;
+
+	for (n = -128; n <= 127; n++)
+		CHECK(rtw_sta_nss_floor((s8)n) == (n < 1 ? 1 : n));
+
+	for (hal = 1; hal <= 4; hal++) {
+		/* a map that names no stream counts 0: the entry still has one */
+		CHECK(rtw_sta_nss_floor((s8)nss_min(hal, 0)) == 1);
+		for (peer = 1; peer <= 8; peer++) {
+			int m = nss_min(hal, peer);
+
+			CHECK(rtw_sta_nss_floor((s8)m) == m);
+		}
+	}
+	/* a HAL setup of no stream (it is not refused at init) gives one too */
+	CHECK(rtw_sta_nss_floor(0) == 1);
+}
+
+/* the pairs with a type of their own, stated apart from the header */
+static const struct {
+	int tx, rx;
+	enum rf_type type;
+} nss_pairs[] = {
+	{ 1, 1, RF_1T1R }, { 1, 2, RF_1T2R }, { 2, 2, RF_2T2R }, { 2, 3, RF_2T3R },
+	{ 2, 4, RF_2T4R }, { 3, 3, RF_3T3R }, { 3, 4, RF_3T4R }, { 4, 4, RF_4T4R },
+};
+
+static void test_sta_mimo_type_all(void)
+{
+	int tx, rx;
+	size_t i;
+
+	for (tx = -2; tx <= 9; tx++) {
+		for (rx = -2; rx <= 9; rx++) {
+			enum rf_type t = RF_TYPE_MAX, want = RF_1T1R;
+			bool listed = false, got;
+
+			for (i = 0; i < sizeof(nss_pairs) / sizeof(nss_pairs[0]); i++) {
+				if (nss_pairs[i].tx == tx && nss_pairs[i].rx == rx) {
+					listed = true;
+					want = nss_pairs[i].type;
+				}
+			}
+			got = rtw_sta_mimo_type((s8)tx, (s8)rx, &t);
+			/* a listed pair keeps its type; any other is 1T1R, said by the result */
+			CHECK(got == listed);
+			CHECK(t == want);
+		}
+	}
+}
+
+static void test_sta_mimo_type_fixed(void)
+{
+	enum rf_type t;
+	int hal;
+
+	/*
+	 * A peer whose map names no stream: each side floors at one, the pair
+	 * is 1T1R and has a type, whatever the HAL's streams.
+	 */
+	for (hal = 1; hal <= 4; hal++) {
+		s8 n = rtw_sta_nss_floor((s8)nss_min(hal, 0));
+
+		t = RF_4T4R;
+		CHECK(rtw_sta_mimo_type(n, n, &t));
+		CHECK(t == RF_1T1R);
+	}
+
+	/* the unfloored pair of no streams has no type: 1T1R, never the old value */
+	t = RF_3T3R;
+	CHECK(!rtw_sta_mimo_type(0, 0, &t));
+	CHECK(t == RF_1T1R);
+
+	/*
+	 * The pairs of uneven stream parameters on a three-stream chip:
+	 * fewer receive than transmit streams, or one transmit stream with
+	 * three receive streams, have no type and are 1T1R.
+	 */
+	t = RF_3T3R;
+	CHECK(!rtw_sta_mimo_type(1, 3, &t) && t == RF_1T1R);
+	t = RF_3T3R;
+	CHECK(!rtw_sta_mimo_type(2, 1, &t) && t == RF_1T1R);
+	t = RF_3T3R;
+	CHECK(!rtw_sta_mimo_type(3, 1, &t) && t == RF_1T1R);
+	t = RF_3T3R;
+	CHECK(!rtw_sta_mimo_type(3, 2, &t) && t == RF_1T1R);
+
+	/* the three-stream chip's own pairs keep their types */
+	CHECK(rtw_sta_mimo_type(1, 1, &t) && t == RF_1T1R);
+	CHECK(rtw_sta_mimo_type(2, 2, &t) && t == RF_2T2R);
+	CHECK(rtw_sta_mimo_type(3, 3, &t) && t == RF_3T3R);
+}
+
 int main(void)
 {
 	test_rate_fixed();
@@ -1570,6 +1679,9 @@ int main(void)
 	test_sta_port_after_fixed();
 	test_sta_port_wps_open();
 	test_sta_port_keyed();
+	test_sta_nss_floor();
+	test_sta_mimo_type_all();
+	test_sta_mimo_type_fixed();
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
