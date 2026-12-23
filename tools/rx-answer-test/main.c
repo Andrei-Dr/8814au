@@ -90,6 +90,12 @@ bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr
 	*session = psta->session;
 	return _TRUE;
 }
+/* the wake arms a station's timer itself (rtw_sa_query_wake()) */
+void _set_timer(_timer *ptimer, u32 delay_time)
+{
+	ptimer->armed = 1;
+	ptimer->ms = delay_time;
+}
 void clnt_sa_query_timeout(_adapter *padapter) { (void)padapter; sq.verdicts++; }
 void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session)
 {
@@ -348,10 +354,18 @@ static void test_oper_ch(void)
 
 static void sq_init(struct rig *r, u32 state)
 {
+	int i, j;
+
 	rig_init(r, state);
 	r->a[0].mlmeextpriv.cur_channel = 6;
 	r->dv.oper_channel = 6;
 	memset(&sq_sta, 0, sizeof(sq_sta));
+	/* the station is the one entry of the first interface's table, which the wake walks */
+	for (i = 0; i < 2; i++)
+		for (j = 0; j < NUM_STA; j++)
+			r->a[i].stapriv.sta_hash[j].next = r->a[i].stapriv.sta_hash[j].prev = &r->a[i].stapriv.sta_hash[j];
+	sq_sta.hash_list.next = sq_sta.hash_list.prev = &r->a[0].stapriv.sta_hash[1];
+	r->a[0].stapriv.sta_hash[1].next = r->a[0].stapriv.sta_hash[1].prev = &sq_sta.hash_list;
 	sq_sta.padapter = &r->a[0];
 	memcpy(sq_sta.cmn.mac_addr, PEER, ETH_ALEN);
 	sq_sta.session = 7;
@@ -393,6 +407,25 @@ static int sq_fire(void)
 	return 1;
 }
 
+/*
+ * The return to the operating channel as the driver makes it: the time of
+ * the hand-back recorded (rf_ctl_t.opch_back_time), the hold ended, then
+ * the wake (rtw_sa_query_wake()). The wake fires the timer at once, and
+ * that firing gives the request out a full retry interval on the channel
+ * before the next request or the verdict.
+ */
+static void sq_back(struct rig *r)
+{
+	int requests = sq.requests;
+
+	r->dv.rf_ctl.opch_back_time = clock_ms;
+	sq_where(r, 0);
+	rtw_sa_query_wake(&r->a[0]);
+	CHECK(sq_sta.dot11w_expire_timer.armed && sq_sta.dot11w_expire_timer.ms == 0, "the wake fires the timer at once");
+	CHECK(sq_fire() == 1 && sq.requests == requests && sq.verdicts == 0 && sq_sta.dot11w_expire_timer.armed
+	      && sq_sta.dot11w_expire_timer.ms == RTW_SA_QUERY_RETRY_MS, "the wake's firing: a full retry interval on the channel first");
+}
+
 /* the procedure on the channel, from where it is now: the requests left, then the verdict at the next firing */
 static void sq_finish(const char *what, int requests)
 {
@@ -408,8 +441,8 @@ static void sq_finish(const char *what, int requests)
 static void test_sa_query_role(u32 state)
 {
 	struct rig r;
-	unsigned long start, first;
-	int i;
+	unsigned long start, back;
+	int i, n;
 
 	/* on the channel: five requests, the verdict at the timer's fifth firing */
 	sq_init(&r, state);
@@ -418,11 +451,20 @@ static void test_sa_query_role(u32 state)
 	sq_finish("on the channel", RTW_SA_QUERY_TRIES);
 	CHECK(sq.away == 0, "on the channel");
 
-	/* the operating channel's own turn in a scan is on the channel */
+	/*
+	 * The operating channel's own turn in a scan: the first request may go
+	 * out there (rtw_sa_query_start()), but the timer waits as it does away:
+	 * the station announced power save before the scan left, and the AP
+	 * holds the answer until the return. Back, the procedure goes on.
+	 */
 	sq_init(&r, state);
 	sq_where(&r, 2);
 	sq_start();
-	sq_finish("the operating channel's turn in a scan", RTW_SA_QUERY_TRIES);
+	for (i = 0; i < 5; i++)
+		CHECK(sq_fire() == 1, "the operating channel's turn: the timer asks again");
+	CHECK(sq.requests == 1 && sq.verdicts == 0 && sq_sta.sa_query.sent == 1, "the operating channel's turn: no request, no verdict");
+	sq_back(&r);
+	sq_finish("back from the operating channel's turn", RTW_SA_QUERY_TRIES);
 
 	/*
 	 * Away from the start: the first request goes out (the timer does not
@@ -482,18 +524,90 @@ static void test_sa_query_role(u32 state)
 	sq_sta.dot11w_expire_timer.armed = 1;
 	CHECK(sq_fire() == 1 && !sq_sta.dot11w_expire_timer.armed && sq.verdicts == 0, "no procedure open: nothing armed");
 
-	/* held away past the bound from the first request: the procedure goes on as on the channel */
+	/*
+	 * The wake at the return: the timer of the open procedure fires at
+	 * once, its firing grants the request out a full retry interval on the
+	 * channel, and the next firing sends the next request.
+	 */
 	sq_init(&r, state);
+	sq_start();
+	sq_where(&r, 1);
+	sq_fire();
+	sq_fire();
+	sq_back(&r);
+	CHECK(sq_fire() == 1 && sq.requests == 2 && sq.verdicts == 0, "after the wake's interval: the next request");
+	sq_finish("after the wake", RTW_SA_QUERY_TRIES);
+
+	/* the wake leaves a timer armed for an earlier association alone */
+	sq_init(&r, state);
+	sq_start();
+	sq_sta.dot11w_expire_timer.armed = 0;
+	sq_sta.session++;
+	rtw_sa_query_wake(&r.a[0]);
+	CHECK(!sq_sta.dot11w_expire_timer.armed, "the wake arms the timer of an earlier association");
+
+	/*
+	 * Away longer than the procedure's whole timeout, within its last retry
+	 * interval: the time away is not charged. Back on the channel, the last
+	 * request still has a full retry interval before the verdict, and an
+	 * answer in it completes the procedure; with none, the verdict comes at
+	 * the end of that interval.
+	 */
+	for (n = 0; n < 3; n++) {
+		sq_init(&r, state);
+		sq_start();
+		for (i = 1; i < RTW_SA_QUERY_TRIES; i++)
+			sq_fire();
+		CHECK(sq.requests == RTW_SA_QUERY_TRIES && sq.verdicts == 0, "the last interval: every request out");
+		sq_where(&r, 1);
+		for (i = 0; i < 15; i++)
+			CHECK(sq_fire() == 1 && sq.verdicts == 0, "away in the last interval: no verdict");
+		if (n == 2) {
+			/* a return with no wake, mid-interval: the first firing on the channel gives the rest of a full interval from the hand-back */
+			clock_ms += 100;
+			sq_sta.dot11w_expire_timer.ms -= 100;
+			r.dv.rf_ctl.opch_back_time = clock_ms;
+			back = clock_ms;
+			sq_where(&r, 0);
+			CHECK(sq_fire() == 1 && sq.verdicts == 0 && sq_sta.dot11w_expire_timer.ms == RTW_SA_QUERY_RETRY_MS - 101,
+			      "a return with no wake: the rest of a full interval from the hand-back");
+		} else {
+			sq_back(&r);
+			back = clock_ms;
+		}
+		CHECK(sq.verdicts == 0 && sq_sta.sa_query.sent == RTW_SA_QUERY_TRIES, "back in the last interval: no verdict at the return");
+		if (n == 0) {
+			clock_ms += RTW_SA_QUERY_RETRY_MS - 50;
+			sq_answer();
+			CHECK(sq.verdicts == 0 && sq_sta.sa_query.sent == 0, "an answer after the return completes the procedure");
+			continue;
+		}
+		CHECK(sq_fire() == 1 && sq.verdicts == 1 && clock_ms - back == RTW_SA_QUERY_RETRY_MS,
+		      "no answer: the verdict a full retry interval after the return");
+		CHECK(sq.requests == RTW_SA_QUERY_TRIES && sq.away == 0, "the last interval: no request away");
+	}
+
+	/*
+	 * Held away past the bound from the first request: the procedure is
+	 * abandoned. No request goes out away, also not then, and there is no
+	 * verdict: the peer was never asked. The timer is not armed again and the
+	 * link stays as it was; back on the channel, the next cause starts a new
+	 * procedure.
+	 */
+	sq_init(&r, state);
+	sq_start();
 	sq_where(&r, 1);
 	start = clock_ms;
-	sq_start();
-	first = 0;
 	for (i = 0; i < 200 && sq_fire(); i++)
-		if (!first && (sq.requests > 1 || sq.verdicts))
-			first = clock_ms - start;
-	CHECK(first >= RTW_SA_QUERY_DEFER_MAX_MS && first < RTW_SA_QUERY_DEFER_MAX_MS + 2 * RTW_SA_QUERY_RETRY_MS,
-	      "held away: the procedure goes on at its bound, not before");
-	CHECK(sq.requests == RTW_SA_QUERY_TRIES && sq.verdicts == 1, "held away: as on the channel after the bound");
+		;
+	CHECK(sq.requests == 1 && sq.away == 0 && sq.verdicts == 0, "held away past the bound: no request away, no verdict");
+	CHECK(sq_sta.sa_query.sent == 0 && !sq_sta.dot11w_expire_timer.armed, "held away past the bound: abandoned, the timer not armed");
+	CHECK(clock_ms - start >= RTW_SA_QUERY_DEFER_MAX_MS && clock_ms - start < RTW_SA_QUERY_DEFER_MAX_MS + RTW_SA_QUERY_RETRY_MS,
+	      "held away: abandoned at its bound, not before");
+	sq_where(&r, 0);
+	sq_start();
+	CHECK(sq.requests == 2 && sq_sta.sa_query.sent == 1, "back after the abandonment: a new procedure with its first request");
+	sq_finish("a new procedure after the abandoned one", RTW_SA_QUERY_TRIES + 1);
 }
 
 /*

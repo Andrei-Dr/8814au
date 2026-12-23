@@ -13,7 +13,8 @@
 #                       limit per interface; the hold on the data queues
 #                       and the operating channel's test against a model,
 #                       for every input; the SA Query procedure on the
-#                       channel, away from it, and held away past its bound.
+#                       channel, away from it, woken at the return, and
+#                       abandoned when held away past its bound.
 #                       ASan and UBSan
 #   make mutants        remove each test from a scratch copy of the sources in
 #                       turn; every such build must fail the tests
@@ -37,10 +38,10 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_pmf.h
 extract.h: $(CORE)/rtw_xmit.c $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c Makefile
 	awk '/^static bool rtw_xmit_radio_held\(/ || /^bool rtw_radio_on_oper_ch\(/ || /^bool rtw_xmit_ac_blocked\(/ || /^bool rtw_rx_may_answer\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_xmit.c > $@
 	awk '/^static void recv_answer_class3\(/ || /^sint ap2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
-	awk '/^static bool rtw_sa_query_waits\(/ || /^void sa_query_timer_hdl\(/ || /^void rtw_sa_query_start\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
+	awk '/^static bool rtw_sa_query_waits\(/ || /^void sa_query_timer_hdl\(/ || /^void rtw_sa_query_start\(/ || /^void rtw_sa_query_wake\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	@for f in 'static bool rtw_xmit_radio_held\(' 'bool rtw_radio_on_oper_ch\(' 'bool rtw_xmit_ac_blocked\(' 'bool rtw_rx_may_answer\(' \
 		'static void recv_answer_class3\(' 'sint ap2sta_data_frame\(' 'sint sta2ap_data_frame\(' \
-		'static bool rtw_sa_query_waits\(' 'void sa_query_timer_hdl\(' 'void rtw_sa_query_start\('; do \
+		'static bool rtw_sa_query_waits\(' 'void sa_query_timer_hdl\(' 'void rtw_sa_query_start\(' 'void rtw_sa_query_wake\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 mutants:

@@ -360,22 +360,59 @@ in core/rtw_xmit.c rtw_radio_on_oper_ch
 guard if \(rtw_xmit_radio_held\(adapter\) != _TRUE\) => return _TRUE;
 call return MLME_IS_ASOC\(adapter\) && rtw_get_oper_ch\(adapter\) == adapter->mlmeextpriv.cur_channel;
 
-# The SA Query procedure: while the radio is away, its retry timer sends no
-# request, ends no association and spends no try; it asks again a retry
-# interval later. For at most RTW_SA_QUERY_DEFER_MAX_MS from the procedure's
-# own first request: the first request of each procedure sets the time.
-rule the retry timer of an SA Query waits while the radio is away from the operating channel: no request, no verdict, no try spent, for at most a bound counted from the procedure's first request
+# The SA Query procedure's retry timer acts only while transmission is
+# handed back to the operating channel. Away, and in the operating channel's
+# own turn in a scan, it sends no request, ends no association and spends no
+# try, and asks again a retry interval later. Back, the request out has a
+# full retry interval from the hand-back: the time away is not charged. Held
+# for RTW_SA_QUERY_DEFER_MAX_MS from the procedure's own first request, the
+# procedure is abandoned: no request and no verdict. The first request of
+# each procedure sets that time.
+rule the retry timer of an SA Query acts only with transmission handed back to the operating channel: away it waits with no request, no verdict and no try spent; a request's interval counts from the hand-back; held past a bound from the first request, the procedure is abandoned with no verdict
 in core/rtw_mlme_ext.c sa_query_timer_hdl
-guard if \(rtw_sa_query_waits\(padapter, psta\)\) \{ => rtw_sta_set_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\); => return; before (due = rtw_sa_query_expired|issue_action_SA_Query|clnt_sa_query_timeout|report_sta_timeout_event)\(
+guard if \(rtw_sa_query_waits\(padapter, psta, addr\)\) => return; before (due = rtw_sa_query_expired|issue_action_SA_Query|clnt_sa_query_timeout|report_sta_timeout_event)\(
 count 1 rtw_sa_query_missed\(
 in core/rtw_mlme_ext.c rtw_sa_query_waits
-guard if \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\) => return _FALSE; before _enter_critical_bh\(
 order _enter_critical_bh\(&psta->lock, &irqL\); => open = psta->sa_query.sent != 0; => since = psta->sa_query_since; => _exit_critical_bh\(&psta->lock, &irqL\);
-call return open && rtw_get_passing_time_ms\(since\) < RTW_SA_QUERY_DEFER_MAX_MS;
+guard if \(!open\) => return _FALSE; before rtw_rx_may_answer\(
+guard if \(rtw_rx_may_answer\(padapter\) == _TRUE\) \{ => ms = rtw_get_passing_time_ms\(adapter_to_rfctl\(padapter\)->opch_back_time\); => ms = RTW_SA_QUERY_RETRY_MS - ms;
+guard if \(ms < 0 \|\| ms >= RTW_SA_QUERY_RETRY_MS\) => return _FALSE;
+guard if \(ms < 0 \|\| ms >= RTW_SA_QUERY_DEFER_MAX_MS\) \{ => return _TRUE;
+call rtw_sa_query_settled\(&psta->sa_query\); inside if \(psta->sa_query_since == since && rtw_sta_timer_due\(psta, psta->sa_query_session\)\)
+call rtw_sta_set_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, &psta->sa_query_session, ms\);
+count 1 rtw_sta_set_timer\(
+count 2 return _TRUE;
+never (issue_action_SA_Query|clnt_sa_query_timeout|report_sta_timeout_event|rtw_sa_query_missed)\(
 in core/rtw_mlme_ext.c issue_action_SA_Query
 order rtw_sa_query_sent\(&psta->sa_query , rtw_sta_timer_due\(psta, psta->sa_query_session\), req_tid\); => if \(psta->sa_query.sent == 1\) => _exit_critical_bh\(&psta->lock, &irqL\);
 guard if \(psta->sa_query.sent == 1\) => psta->sa_query_since = rtw_get_current_time\(\);
 count 1 sa_query_since =
+
+# The return to the operating channel. Each write that ends an absence
+# (offch_state back to OFFCHS_NONE: _rtw_back_opch() for remain-on-channel
+# and an RF calibration, sitesurvey_set_offch_state() for a scan's return
+# between steps and its end) records the time first; a new one without it
+# fails here. The places that hand transmission back then wake the SA Query
+# timers: the end of an absence, a scan's return between steps when it
+# resumes transmission, the end of a scan. The wake fires every station's
+# timer armed for its present association, under the table's lock, and
+# leaves the session the timer was armed for alone.
+rule each hand-back to the operating channel records its time before the hold ends, and the end of an absence, a scan's resumed return between steps and the end of a scan wake every station's SA Query timer at once
+in core/rtw_mlme_ext.c
+each rfctl->offch_state = OFFCHS_NONE; => rfctl->opch_back_time = rtw_get_current_time\(\);
+count 2 rfctl->offch_state = OFFCHS_NONE;
+count 2 rfctl->opch_back_time = rtw_get_current_time\(\);
+count 3 rtw_sa_query_wake\((adapter|padapter)\);
+in core/rtw_mlme_ext.c _rtw_back_opch
+order rfctl->opch_back_time = rtw_get_current_time\(\); => rfctl->offch_state = OFFCHS_NONE; => rtw_sa_query_wake\(adapter\);
+in core/rtw_mlme_ext.c sitesurvey_cmd_hdl
+order mlmeext_set_scan_state\(pmlmeext, SCAN_DISABLE\); => rtw_sa_query_wake\(padapter\);
+call rtw_sa_query_wake\(padapter\); inside if \(mlmeext_chk_scan_backop_flags\(pmlmeext, SS_BACKOP_TX_RESUME\)\) \{
+in core/rtw_mlme_ext.c rtw_sa_query_wake
+need ^pstapriv = &dvobj->padapters\[i\]->stapriv;$
+held _set_timer\(&psta->dot11w_expire_timer, 0\); => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+call _set_timer\(&psta->dot11w_expire_timer, 0\); inside if \(rtw_sta_timer_due\(psta, psta->sa_query_session\)\)
+never (rtw_sta_set_timer\(|sa_query_session =)
 
 # The end of an association whose SA Query timed out goes to the station
 # with its frames (the DELBAs, the deauthentication) only while the radio is

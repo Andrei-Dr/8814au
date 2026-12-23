@@ -2159,19 +2159,19 @@ perl s/(\nvoid site_survey\(_adapter \*padapter, u8 survey_channel, RT_SCAN_TYPE
 
 mutant regression 2104 (rx.rules): the SA Query retry timer spends a try while it waits away from the channel
 file core/rtw_mlme_ext.c
-perl s/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n)/$1\t\trtw_sa_query_missed(&psta->sa_query);\n/
+perl s/(\t\tms = RTW_SA_QUERY_RETRY_MS;\n)/\t\trtw_sa_query_missed(&psta->sa_query);\n$1/
 
 mutant regression 2105 (rx.rules): the SA Query retry timer asks whether to wait only after it has taken the timeout
 file core/rtw_mlme_ext.c
-perl s/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n.*?\n\t\}\n)(.*?)(\tif \(due == RTW_SA_QUERY_IDLE\)\n)/$2$1$3/s
+perl s/(\tif \(rtw_sa_query_waits\(padapter, psta, addr\)\)\n\t\treturn;\n)(.*?)(\tif \(due == RTW_SA_QUERY_IDLE\)\n)/$2$1$3/s
 
-mutant regression 2106 (rx.rules): the SA Query waits without asking where the radio is
+mutant regression 2106 (rx.rules): the SA Query waits without asking whether transmission is handed back
 file core/rtw_mlme_ext.c
-perl s/\tif \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)\n\t\treturn _FALSE;\n\n//
+perl s/\tif \(rtw_rx_may_answer\(padapter\) == _TRUE\) \{/\tif (_TRUE) {/
 
 mutant regression 2107 (rx.rules): the SA Query waits away from the channel with no bound
 file core/rtw_mlme_ext.c
-perl s/return open && rtw_get_passing_time_ms\(since\) < RTW_SA_QUERY_DEFER_MAX_MS;/return open;/
+perl s/\t\tif \(ms < 0 \|\| ms >= RTW_SA_QUERY_DEFER_MAX_MS\) \{/\t\tif (0) {/
 
 mutant regression 2108 (rx.rules): every SA Query request sets the time the wait is counted from, not the procedure's first
 file core/rtw_mlme_ext.c
@@ -2235,7 +2235,7 @@ perl s/\t\t&& rtw_radio_on_oper_ch\(padapter\) == _TRUE\n(\t\) \{\n\t\t#ifdef CO
 
 mutant regression 2123 (rx.rules): the SA Query retry timer never waits for the radio: the wait block is gone
 file core/rtw_mlme_ext.c
-perl s/\t\/\* the procedure waits: no request, no verdict, no try spent; asked again later \*\/\n\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n.*?\n\t\}\n\n//s
+perl s/\t\/\* the procedure waits or was abandoned \(rtw_sa_query_waits\(\)\): no request, no verdict, no try spent \*\/\n\tif \(rtw_sa_query_waits\(padapter, psta, addr\)\)\n\t\treturn;\n\n//
 
 mutant regression 2124 (rx.rules): a sounding round of the beamformer starts wherever the radio is
 file hal/phydm/phydm_beamforming.c
@@ -2248,6 +2248,54 @@ perl s/(\tif \(rtw_radio_on_oper_ch\(dm->adapter\) != _TRUE\)\n\t\treturn false;
 mutant regression 2126 (rx.rules): an AP's expiry round with active keep-alive checks runs wherever the radio is
 file core/rtw_cmd.c
 perl s/\t\tif \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)\n\t\t\t(expire_timeout_chk\(padapter\);)/\t\t$1/
+
+mutant regression 2127 (rx.rules): the end of an absence from the operating channel does not wake the SA Query timers
+file core/rtw_mlme_ext.c
+perl s/(\t\trtw_mi_os_xmit_schedule\(adapter\);\n)\t\trtw_sa_query_wake\(adapter\);\n/$1/
+
+mutant regression 2128 (rx.rules): the end of a scan does not wake the SA Query timers
+file core/rtw_mlme_ext.c
+perl s/(\t\tmlmeext_set_scan_state\(pmlmeext, SCAN_DISABLE\);\n)\t\trtw_sa_query_wake\(padapter\);\n/$1/
+
+mutant regression 2129 (rx.rules): a scan's return between steps that resumes transmission does not wake the SA Query timers
+file core/rtw_mlme_ext.c
+perl s/\t\t\trtw_sa_query_wake\(padapter\);\n(\t\t\}\n)/$1/
+
+mutant regression 2420 (rx.rules): the end of an absence ends the hold before it records the time of the hand-back
+file core/rtw_mlme_ext.c
+perl s/(\t\trfctl->opch_back_time = rtw_get_current_time\(\);\n)(\t\trfctl->offch_state = OFFCHS_NONE;\n\t\trtw_mi_os_xmit_schedule\(adapter\);\n)/$2$1/
+
+mutant regression 2421 (rx.rules): a scan's return to the operating channel records no time of the hand-back
+file core/rtw_mlme_ext.c
+perl s/\t\trfctl->opch_back_time = rtw_get_current_time\(\);\n(\t\trfctl->offch_state = OFFCHS_NONE;\n\t\tbreak;\n)/$1/
+
+mutant regression 2422 (rx.rules): the wake arms the SA Query timers outside the station table's lock
+file core/rtw_mlme_ext.c
+perl s/(\t\tpstapriv = &dvobj->padapters\[i\]->stapriv;\n)\t\t_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);\n(.*?)\t\t_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);\n/$1$2/s
+
+mutant regression 2423 (rx.rules): the wake fires a timer armed for an earlier association
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\tif \(rtw_sta_timer_due\(psta, psta->sa_query_session\)\)\n\t\t\t\t\t(_set_timer\(&psta->dot11w_expire_timer, 0\);)/\t\t\t\t$1/
+
+mutant regression 2424 (rx.rules): the SA Query retry timer goes on in the operating channel's own turn in a scan
+file core/rtw_mlme_ext.c
+perl s/\tif \(rtw_rx_may_answer\(padapter\) == _TRUE\) \{/\tif (rtw_radio_on_oper_ch(padapter) == _TRUE) {/
+
+mutant regression 2425 (rx.rules): back on the operating channel, the SA Query request out is charged the time away
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(ms < 0 \|\| ms >= RTW_SA_QUERY_RETRY_MS\)\n\t\t\treturn _FALSE;\n\t\tms = RTW_SA_QUERY_RETRY_MS - ms;\n/\t\treturn _FALSE;\n/
+
+mutant regression 2426 (rx.rules): an SA Query held away past its bound goes on as on the channel: a request away, a verdict
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n\t\t\t_exit_critical_bh\(&psta->lock, &irqL\);\n\t\t\treturn _TRUE;/\t\t\t\t;\n\t\t\t_exit_critical_bh(\&psta->lock, \&irqL);\n\t\t\treturn _FALSE;/
+
+mutant regression 2427 (rx.rules): an SA Query abandoned away stays open with no timer behind it
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(psta->sa_query_since == since && rtw_sta_timer_due\(psta, psta->sa_query_session\)\)\n\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n//
+
+mutant regression 2428 (rx.rules): the abandonment of an SA Query settles a procedure begun since
+file core/rtw_mlme_ext.c
+perl s/if \(psta->sa_query_since == since && rtw_sta_timer_due/if (rtw_sta_timer_due/
 
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c

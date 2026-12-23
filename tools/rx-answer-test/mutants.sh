@@ -67,14 +67,22 @@ mutant "a frame of the link's own goes out wherever the radio is" $XMIT "s/$HELD
 mutant "a frame of the link's own does not ask whether the radio is held" $XMIT "s/$HELD(\treturn MLME_IS_ASOC)/\$1/"
 mutant "a frame of the link's own does not compare the radio's channel" $XMIT 's/return MLME_IS_ASOC\(adapter\) && rtw_get_oper_ch\(adapter\) == adapter->mlmeextpriv.cur_channel;/return MLME_IS_ASOC(adapter);/'
 mutant "an interface without a link sends a link's frame on the radio's channel" $XMIT 's/return MLME_IS_ASOC\(adapter\) && (rtw_get_oper_ch)/return $1/'
-ON='\tif \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)\n\t\treturn _FALSE;\n'
-mutant "the SA Query never waits" $MLME "s/$ON/\treturn _FALSE;\n/"
-mutant "the SA Query waits without asking where the radio is" $MLME "s/$ON\n//"
-mutant "the SA Query waits away without a bound" $MLME 's/return open && rtw_get_passing_time_ms\(since\) < RTW_SA_QUERY_DEFER_MAX_MS;/return open \&\& rtw_get_passing_time_ms(since) < 0xffffffffU;/'
+HANDED='\tif \(rtw_rx_may_answer\(padapter\) == _TRUE\) \{'
+mutant "the SA Query never waits" $MLME 's/(\tif \(!open\)\n\t\treturn _FALSE;\n)/$1\treturn _FALSE;\n/'
+mutant "the SA Query waits without asking whether transmission is handed back" $MLME "s/$HANDED/\tif (_TRUE) {/"
+mutant "the SA Query timer goes on in the operating channel's own turn in a scan" $MLME "s/$HANDED/\tif (rtw_radio_on_oper_ch(padapter) == _TRUE) {/"
+mutant "the SA Query waits away without a bound" $MLME 's/\t\tif \(ms < 0 \|\| ms >= RTW_SA_QUERY_DEFER_MAX_MS\) \{/\t\tif (0) {/'
+mutant "the SA Query held past its bound goes on as on the channel" $MLME 's/\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n\t\t\t_exit_critical_bh\(&psta->lock, &irqL\);\n\t\t\treturn _TRUE;/\t\t\t\t;\n\t\t\t_exit_critical_bh(\&psta->lock, \&irqL);\n\t\t\treturn _FALSE;/'
+mutant "the SA Query abandoned away stays open" $MLME 's/\t\t\tif \(psta->sa_query_since == since && rtw_sta_timer_due\(psta, psta->sa_query_session\)\)\n\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n//'
 mutant "the SA Query waits with no procedure open" $MLME 's/open = psta->sa_query.sent != 0;/open = 1;/'
-mutant "the wait spends a try" $MLME 's/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n)/$1\t\trtw_sa_query_missed(\&psta->sa_query);\n/'
-mutant "the wait does not ask again" $MLME 's/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n)\t\trtw_sta_set_timer\(padapter, psta, addr,\n\t\t\t&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);\n/$1/'
-mutant "the timer does not ask whether the procedure waits" $MLME 's/\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{/\tif (0 \&\& rtw_sa_query_waits(padapter, psta)) {/'
+mutant "the wait spends a try" $MLME 's/(\t\tms = RTW_SA_QUERY_RETRY_MS;\n)/\t\trtw_sa_query_missed(\&psta->sa_query);\n$1/'
+mutant "the wait does not ask again" $MLME 's/\trtw_sta_set_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, &psta->sa_query_session, ms\);\n//'
+mutant "the timer does not ask whether the procedure waits" $MLME 's/\tif \(rtw_sa_query_waits\(padapter, psta, addr\)\)\n/\tif (0 \&\& rtw_sa_query_waits(padapter, psta, addr))\n/'
+mutant "the time away is charged to the request out" $MLME 's/\t\tif \(ms < 0 \|\| ms >= RTW_SA_QUERY_RETRY_MS\)\n/\t\tif (1)\n/'
+mutant "back on the channel, a whole interval more instead of the rest of one" $MLME 's/ms = RTW_SA_QUERY_RETRY_MS - ms;/ms = RTW_SA_QUERY_RETRY_MS;/'
+mutant "the wake does not fire the timer at once" $MLME 's/_set_timer\(&psta->dot11w_expire_timer, 0\);/_set_timer(\&psta->dot11w_expire_timer, RTW_SA_QUERY_RETRY_MS);/'
+mutant "the wake fires a timer armed for an earlier association" $MLME 's/if \(rtw_sta_timer_due\(psta, psta->sa_query_session\)\)\n(\t+_set_timer)/if (1)\n$1/'
+mutant "the wake skips the first interface" $MLME 's/for \(i = 0; (i < dvobj->iface_nums; i\+\+\) \{\n\t\tpstapriv = &dvobj->padapters\[i\]->stapriv;)/for (i = 1; $1/'
 mutant "a procedure starts wherever the radio is" $MLME 's/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n\n//'
 mutant "a procedure starts only away from the channel" $MLME 's/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n/\tif (rtw_radio_on_oper_ch(padapter) == _TRUE)\n\t\treturn;\n/'
 

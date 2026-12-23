@@ -9,6 +9,7 @@
 #define RX_ANSWER_SHIM_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,6 +18,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef int sint;
+typedef int32_t s32;
 typedef unsigned long systime;
 
 /* the SA Query procedure's own steps: the driver's header as it is */
@@ -61,7 +63,7 @@ typedef struct { int v; } atomic_t;
 
 /* the build with the radar and channel-switch holds, so that the tests can set them */
 #define CONFIG_DFS
-struct rf_ctl_t { u8 offch_state; atomic_t tx_key_drain; u8 radar_detected; u8 csa_ch; };
+struct rf_ctl_t { u8 offch_state; atomic_t tx_key_drain; u8 radar_detected; u8 csa_ch; systime opch_back_time; };
 #define IS_RADAR_DETECTED(rfctl) ((rfctl)->radar_detected)
 
 struct ss_res { u8 state; u8 backop_flags; };
@@ -71,9 +73,13 @@ struct mlme_ext_priv { struct ss_res sitesurvey_res; u8 cur_channel; };
 
 struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; };
 struct recv_priv { unsigned long class3_answer_time; };
-struct sta_priv { int unused; };
 typedef int _irqL;
 typedef int _lock;
+typedef struct list_head { struct list_head *next, *prev; } _list;
+#define get_next(plist) ((plist)->next)
+#define rtw_end_of_queue_search(head, plist) ((head) == (plist))
+#define LIST_CONTAINOR(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+#define NUM_STA 4
 typedef struct { int armed; u32 ms; } _timer;
 struct sta_cmn { u8 mac_addr[ETH_ALEN]; };
 struct _ADAPTER;
@@ -87,7 +93,9 @@ struct sta_info {
 	u32 sa_query_session;
 	struct rtw_sa_query sa_query;
 	systime sa_query_since;
+	_list hash_list;
 };
+struct sta_priv { _lock sta_hash_lock; _list sta_hash[NUM_STA]; };
 #define rtw_ap_sta_associated(psta) ((psta)->associated)
 
 struct dvobj_priv;
@@ -142,6 +150,7 @@ void _enter_critical_bh(_lock *plock, _irqL *pirqL);
 void _exit_critical_bh(_lock *plock, _irqL *pirqL);
 void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned char action, unsigned short tid, u8 key_type);
 bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 *session, u32 ms);
+void _set_timer(_timer *ptimer, u32 delay_time);
 void clnt_sa_query_timeout(_adapter *padapter);
 void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session);
 

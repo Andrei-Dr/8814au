@@ -14944,6 +14944,15 @@ void sa_query_timer_hdl(void *ctx)
 		report_sta_timeout_event(padapter, addr, WLAN_REASON_PREV_AUTH_NOT_VALID, session);
 }
 
+/*
+ * Transmission is handed back to the operating channel: the end of a scan,
+ * its return between steps, the end of an absence (rtw_back_opch()).
+ * Today: nothing is done.
+ */
+void rtw_sa_query_wake(_adapter *adapter)
+{
+}
+
 #endif /* CONFIG_IEEE80211W */
 
 #ifdef CONFIG_RTW_80211R
