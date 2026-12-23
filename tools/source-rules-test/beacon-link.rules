@@ -74,3 +74,21 @@ in core/rtw_mlme_ext.c linked_status_chk
 call rtw_csa_pend_tick\(padapter\); inside if \(is_client_associated_to_ap\(padapter\)\) \{
 in core/rtw_wlan_util.c rtw_csa_pend_tick
 call rtw_csa_pend_feed\(padapter, RTW_CSA_EV_TICK, 0, 0\);
+
+rule a join's beacon keys come from the beacon the join starts on, taken or refused: its own keys or none, never an earlier link's; the link's beacon state starts over there
+in core/rtw_mlme_ext.c OnBeacon
+guard if \(\(pmlmeinfo->state & WIFI_FW_AUTH_NULL\) && \(rtw_sta_linking_test_wait_done\(\) \|\| pmlmeext->join_abort\) ?\) \{ => rtw_join_bcn_keys_take\(padapter, pframe, len\);
+order pbss = \(WLAN_BSSID_EX \*\)rtw_malloc\(sizeof\(WLAN_BSSID_EX\)\); => rtw_join_bcn_keys_take\(padapter, pframe, len\); => pmlmeinfo->assoc_AP_vendor = check_assoc_AP\(.* => update_TSF\(pmlmeext, pframe, len\);
+never rtw_get_bcn_keys\(|cur_beacon_keys
+in core/rtw_mlme_ext.c rtw_join_bcn_keys_take
+guard if \(rtw_get_bcn_keys\(padapter, pframe, len, &recv_beacon\) == _TRUE\) \{ => RTW_INFO\("%s: beacon keys ready\\n", __func__\); => _rtw_memcpy\(&pmlmepriv->cur_beacon_keys, &recv_beacon, sizeof\(recv_beacon\)\);
+need ^_rtw_memset\(&pmlmepriv->cur_beacon_keys, 0, sizeof\(recv_beacon\)\);$
+call pmlmepriv->bcn_keys_differ_told = _FALSE;
+order _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => _rtw_memset\(&pmlmepriv->csa_pend, 0, sizeof\(pmlmepriv->csa_pend\)\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\);
+in core/rtw_mlme_ext.c rtw_ft_update_bcn under CONFIG_RTW_80211R
+need ^rtw_join_bcn_keys_take\(padapter, pframe, len\);$
+never rtw_get_bcn_keys\(|cur_beacon_keys
+in core/rtw_mlme_ext.c
+count 1 ^_rtw_memcpy\(&pmlmepriv->cur_beacon_keys
+count 1 ^pmlmepriv->bcn_keys_differ_told = _FALSE;$
+count 1 ^_rtw_memset\(&pmlmepriv->csa_pend
