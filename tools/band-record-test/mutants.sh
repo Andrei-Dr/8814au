@@ -20,10 +20,10 @@ trap 'exit 130' HUP INT TERM
 # a kill counts only with a failure line: the test's (main.c:44 prints
 # "FAIL <case>: ..."), one of the extract's checks of the power tracking
 # (Makefile:72 and :74, in build.log), or a sanitizer report, which names the
-# fault (the test is built with -fsanitize, Makefile:29 and :31). The writer
-# check at the end of run() prints nothing: a mutant only it stops comes out
-# ABORTED
-MV_FAIL='^FAIL |^halrf_powertracking_ce\.c: the (power tracking no longer takes|flag that keeps the base index has a writer)'
+# fault (the test is built with -fsanitize, Makefile:29 and :31), or the line
+# of the writer check at the end of run(), the words of "make check"'s own
+# writer rule (Makefile:49)
+MV_FAIL='^FAIL |^halrf_powertracking_ce\.c: the (power tracking no longer takes|flag that keeps the base index has a writer)|^the HAL.s record of the band has a writer other than the band switch: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
 mv_init
@@ -33,7 +33,8 @@ mv_init
 run() {
 	make -s -C "$tmp" INC=. CORE=. HAL=. PTCE=halrf_powertracking_ce.c WARN=-w band_record_test >"$tmp/build.log" 2>&1 &&
 		sh -c '"$0" >"$1" 2>&1' "$tmp/band_record_test" "$tmp/run.log" 2>/dev/null &&
-		! grep -qE 'current_band_type[[:space:]]*=[^=]' "$tmp/rtw_mlme_ext.c"	# the writer rule of "make check"
+		! { grep -qE 'current_band_type[[:space:]]*=[^=]' "$tmp/rtw_mlme_ext.c" &&
+			echo "the HAL's record of the band has a writer other than the band switch: rtw_mlme_ext.c" >>"$tmp/run.log"; }	# the writer rule of "make check"
 }
 
 fresh() {

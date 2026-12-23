@@ -21,8 +21,7 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"; make -s clean >/dev/null 2>&1' EXIT
 trap 'exit 130' HUP INT TERM
 # a kill counts only with the lock model's failure line (main.c:514 prints
-# "FAIL <variant>: <what>"); no mutant here takes out a bound or a free, so
-# a sanitizer stop without that line is not one
+# "FAIL <variant>: <what>")
 MV_FAIL='^FAIL [^ :]+: '
 # or a sanitizer report, which names the fault (the tests are built with
 # -fsanitize, Makefile:47)

@@ -52,10 +52,10 @@ mutant() {
 			mv_abort "$name" "failed without the expected line: $want" "$tmp/check.log"
 		else
 			# the line shown beside a kill is the expected one
-			mv_fail=$MV_FAIL
+			pd_fail=$MV_FAIL
 			MV_FAIL="^param-docs: .*$(printf '%s' "$want" | sed 's/[][\.*^$(){}?+|]/\\&/g')"
 			mv_judge "$name" "$rc" "$tmp/check.log"
-			MV_FAIL=$mv_fail
+			MV_FAIL=$pd_fail
 		fi
 	fi
 	cp "$tmp/orig" "$tmp/tree/$file" || exit 2
