@@ -5397,7 +5397,14 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	pwdev_priv->connect_req = (struct cfg80211_connect_params *)rtw_malloc(sizeof(*pwdev_priv->connect_req));
 	have_req = pwdev_priv->connect_req != NULL;
 	if (have_req) {
-		_rtw_memcpy(pwdev_priv->connect_req, sme, sizeof(*pwdev_priv->connect_req));
+		/*
+		 * Kept only as the sign that a connect waits for its answer.
+		 * The request is the caller's, and what it points to (the
+		 * SSID, the elements, the keys) is gone when this operation
+		 * returns: nothing of it is copied, so no pointer into it is
+		 * kept. What a later step needs of it is taken by value here.
+		 */
+		_rtw_memset(pwdev_priv->connect_req, 0, sizeof(*pwdev_priv->connect_req));
 		/* what the request says of the association its join makes: rtw_cfg80211_connect_mfp_required() */
 		pwdev_priv->connect_mfp_required = rtw_connect_mfp_bound(sme, pwdev_priv->connect_mfp_bssid);
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
