@@ -91,7 +91,7 @@ mutant "notification: a width the registry does not allow" \
 mutant "notification: the width is not stored" \
 	's/\t\t\tpsta->cmn.bw_mode = target_bw;\n//'
 mutant "notification: more streams than we send" \
-	's/\ttx_nss = GET_HAL_TX_NSS\(padapter\);/\ttx_nss = 8;/'
+	's/\ttx_nss = GET_HAL_TX_NSS\(padapter\);\n(\ttarget_rxss = rtw_min\(tx_nss, )/\ttx_nss = 8;\n$1/'
 mutant "notification: the map rebuilt from the stored one" \
 	's/rtw_vht_nss_to_mcsmap\(target_rxss, new_map, psta->vhtpriv.vht_mcs_map_cap\);/rtw_vht_nss_to_mcsmap(target_rxss, new_map, psta->vhtpriv.vht_mcs_map);/'
 mutant "notification: the rate table is not updated" \
