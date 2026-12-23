@@ -9,7 +9,7 @@
 
 rule a data frame is handed to the TDLS handlers only once the reassembly and the integrity check have given it back, and is read through its own attributes
 in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
-order prframe = recvframe_chk_defrag\(padapter, prframe\); => pattrib = &prframe->u\.hdr\.attrib; => psnap_type = get_recvframe_data\(prframe\) \+ pattrib->hdrlen \+ pattrib->iv_len \+ SNAP_SIZE; => pcategory = psnap_type \+ ETH_TYPE_LEN \+ PAYLOAD_TYPE_LEN; => ret = OnTDLS\(padapter, prframe\);
+order prframe = recvframe_chk_defrag\(padapter, prframe\); => pattrib = &prframe->u\.hdr\.attrib; => psnap_type = get_recvframe_data\(prframe\) \+ pattrib->hdrlen \+ pattrib->iv_len \+ SNAP_SIZE; => pcategory = psnap_type \+ ETH_TYPE_LEN \+ PAYLOAD_TYPE_LEN; => if \(OnTDLS\(padapter, prframe\) == _FAIL\) \{
 count 1 psnap_type = [^=]
 count 1 pcategory = [^=]
 count 1 OnTDLS\(

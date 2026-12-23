@@ -5882,9 +5882,11 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 			+ ETH_TYPE_LEN + PAYLOAD_TYPE_LEN + 1 + pattrib->icv_len &&
 	    (_rtw_memcmp(psnap_type, SNAP_ETH_TYPE_TDLS, ETH_TYPE_LEN)) &&
 	    ((*pcategory == RTW_WLAN_CATEGORY_TDLS) || (*pcategory == RTW_WLAN_CATEGORY_P2P))) {
-		ret = OnTDLS(padapter, prframe);
-		if (ret == _FAIL)
+		if (OnTDLS(padapter, prframe) == _FAIL) {
+			rtw_free_recvframe(prframe, pfree_recv_queue);
+			ret = _FAIL;
 			goto _exit_recv_func;
+		}
 	}
 #endif /* CONFIG_TDLS */
 
