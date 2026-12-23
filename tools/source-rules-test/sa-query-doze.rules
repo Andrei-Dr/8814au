@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# An AP's SA Query request to a station in power save. Each request used to
+# go out at once, whether the station dozed or not: a dozing station missed
+# them, and five of them, one retry interval apart, ended its association.
+# Now a request to a station that dozes is put on record and owed: the
+# station is told in the TIM, and the request goes out when the station
+# polls (PS-Poll), triggers a service period (U-APSD) or wakes, with the
+# identifier of the newest request on record. While it is owed, its wait
+# is the station's own: a fifth of the time it may doze, at least the retry
+# interval (rtw_sa_query_wait(), include/rtw_pmf.h). tools/pmf-test holds the
+# helpers and the clock, tools/rx-answer-test the timer's wait at a return
+# to the operating channel; these rules hold the call sites no host test
+# compiles.
+
+rule an AP's request asks first whether its station dozes, before it draws an identifier, takes a frame or sends one
+in core/rtw_mlme_ext.c issue_action_SA_Query
+guard if \(action == 0 && key_type == IEEE80211W_RIGHT_KEY && rtw_sa_query_owed\(padapter, raddr\)\) => return; before (alloc_mgtxmitframe\(|req_tid = pmlmeext->sa_query_seq\+\+|dump_mgntframe\()
+count 1 rtw_sa_query_owed\(
+
+rule a request owed to a dozing station is put on record in the entry's lock hold, the station told in the TIM and the timer armed for the station's wait; nothing is sent
+in core/rtw_mlme_ext.c
+held rtw_sa_query_park\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\), req_tid\); => _enter_critical_bh\(&psta->lock, &irqL\); => _exit_critical_bh\(&psta->lock, &irqL\);
+in core/rtw_mlme_ext.c rtw_sa_query_owed
+need ^if \(!raddr \|\| !MLME_IS_AP\(padapter\)\)$
+call rtw_sa_query_park\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\), req_tid\); inside if \(dozing\) \{
+need ^psta->sa_query\.owed = 0;$
+guard if \(!dozing\) => return 0; before (rtw_tim_map_set|rtw_sta_set_timer)\(
+call rtw_tim_map_set\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\);
+call rtw_sta_set_timer\(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, wait\);
+never (alloc_mgtxmitframe|dump_mgntframe|issue_sa_query_req|RTW_SA_QUERY_RETRY_MS)
+
+rule an owed request goes out at a poll, a trigger or a wake on the operating channel only, with the newest identifier taken in the entry's lock hold; a request that could not be sent stays owed; once sent, the answer is waited for as from an awake station
+in core/rtw_mlme_ext.c
+held owed = rtw_sa_query_take\(&psta->sa_query, rtw_sta_timer_due\(psta, session\), &tid\); => _enter_critical_bh\(&psta->lock, &irqL\); => _exit_critical_bh\(&psta->lock, &irqL\);
+held rtw_sa_query_owe_again\(&psta->sa_query\); => _enter_critical_bh\(&psta->lock, &irqL\); => _exit_critical_bh\(&psta->lock, &irqL\);
+in core/rtw_mlme_ext.c rtw_sa_query_release
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return 0; before (rtw_sa_query_take|issue_sa_query_req)\(
+guard if \(!owed\) => return 0; before issue_sa_query_req\(
+call rtw_sa_query_owe_again\(&psta->sa_query\); inside if \(rtw_sta_timer_due\(psta, session\)\)
+call rtw_sta_rearm_timer\(padapter, psta, psta->cmn.mac_addr, &psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS\);
+never rtw_sta_set_timer\(
+
+rule a station that wakes gets its owed request once it is awake
+in core/rtw_recv.c process_pwrbit_data
+order wakeup_sta_to_xmit\(padapter, psta\); => rtw_sa_query_release\(padapter, psta\);
+count 1 rtw_sa_query_release\(
+
+rule a delivery-enabled trigger gets the owed request ahead of the frames or the QoS null that answer it
+in core/rtw_recv.c process_wmmps_data
+call rtw_sa_query_release\(padapter, psta\); inside if \(wmmps_ac\) \{ before (xmit_delivery_enabled_frames|issue_qos_nulldata)\(
+count 1 rtw_sa_query_release\(
+
+rule a PS-Poll with nothing buffered gets the owed request ahead of the null frame that answers it
+in core/rtw_recv.c validate_recv_ctrl_frame
+call rtw_sa_query_release\(padapter, psta\); inside if \(psta->sleepq_len == 0\) \{ before issue_nulldata\(
+count 1 rtw_sa_query_release\(
+
+rule the retry timer's wait after a return to the operating channel is the entry's, read once in the hold that reads the procedure
+in core/rtw_mlme_ext.c
+held wait = rtw_sa_query_wait_ms\(padapter, psta\); => _enter_critical_bh\(&psta->lock, &irqL\); => _exit_critical_bh\(&psta->lock, &irqL\);
+in core/rtw_mlme_ext.c rtw_sa_query_waits
+count 1 rtw_sa_query_wait_ms\(
+never RTW_SA_QUERY_RETRY_MS
+
+rule an AP keeps the listen interval of the association request it accepts, through the scratch entry the request is parsed into
+in core/rtw_mlme_ext.c OnAssocReq
+order listen_interval = RTW_GET_LE16\(pframe \+ WLAN_HDR_A3_LEN \+ 2\); => req->listen_interval = listen_interval;
+never pstat->listen_interval
+in core/rtw_ap.c rtw_ap_assoc_req_sta_copy
+call dst->listen_interval = src->listen_interval;
+
+rule every end of an SA Query procedure clears the mark with the record, in one helper; the clock has no 64-bit arithmetic (the build of a 32-bit kernel has no 64-bit division)
+in include/rtw_pmf.h
+count 1 q->sent = 0;
+in include/rtw_pmf.h rtw_sa_query_end
+need ^q->owed = 0;$
+in include/rtw_pmf.h rtw_sa_query_wait
+never (u64|s64|long long|div_u64|do_div)

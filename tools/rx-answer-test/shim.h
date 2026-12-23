@@ -38,6 +38,7 @@ typedef unsigned long systime;
 #define WIFI_AP_STATE 0x00000010
 #define WIFI_ADHOC_STATE 0x00000020
 #define _FW_UNDER_LINKING 0x00000080
+#define WIFI_SLEEP_STATE 0x00000004
 #define WIFI_MP_STATE 0x00010000
 
 #define OFFCHS_NONE 0
@@ -68,7 +69,9 @@ struct rf_ctl_t { u8 offch_state; atomic_t tx_key_drain; u8 radar_detected; u8 c
 #define IS_RADAR_DETECTED(rfctl) ((rfctl)->radar_detected)
 
 struct ss_res { u8 state; u8 backop_flags; };
-struct mlme_ext_priv { struct ss_res sitesurvey_res; u8 cur_channel; };
+/* the beacon interval the AP's SA Query wait reads (rtw_sa_query_wait_ms()) */
+struct mlme_ext_info { struct { struct { u32 BeaconPeriod; } Configuration; } network; };
+struct mlme_ext_priv { struct ss_res sitesurvey_res; u8 cur_channel; struct mlme_ext_info mlmext_info; u16 sa_query_seq; };
 #define mlmeext_scan_state(mlmeext) ((mlmeext)->sitesurvey_res.state)
 #define mlmeext_chk_scan_backop_flags(mlmeext, flags) ((mlmeext)->sitesurvey_res.backop_flags & (flags))
 
@@ -82,10 +85,11 @@ typedef struct list_head { struct list_head *next, *prev; } _list;
 #define LIST_CONTAINOR(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
 #define NUM_STA 4
 typedef struct { int armed; u32 ms; } _timer;
-struct sta_cmn { u8 mac_addr[ETH_ALEN]; };
+struct sta_cmn { u8 mac_addr[ETH_ALEN]; u16 aid; };
 struct _ADAPTER;
 struct sta_info {
 	int associated;
+	u32 state;
 	struct _ADAPTER *padapter;
 	struct sta_cmn cmn;
 	_lock lock;
@@ -94,9 +98,11 @@ struct sta_info {
 	u32 sa_query_session;
 	struct rtw_sa_query sa_query;
 	systime sa_query_since;
+	u16 listen_interval;
 	_list hash_list;
 };
-struct sta_priv { _lock sta_hash_lock; _list sta_hash[NUM_STA]; };
+struct sta_priv { _lock sta_hash_lock; _list sta_hash[NUM_STA]; u8 tim_bitmap[8]; };
+struct xmit_priv { _lock lock; };
 #define rtw_ap_sta_associated(psta) ((psta)->associated)
 
 struct dvobj_priv;
@@ -106,6 +112,7 @@ typedef struct _ADAPTER {
 	struct mlme_ext_priv mlmeextpriv;
 	struct recv_priv recvpriv;
 	struct sta_priv stapriv;
+	struct xmit_priv xmitpriv;
 	u8 mac_addr[ETH_ALEN];
 } _adapter;
 struct dvobj_priv { struct rf_ctl_t rf_ctl; int iface_nums; _adapter *padapters[2]; u8 oper_channel; };
@@ -156,5 +163,13 @@ bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *ad
 void _set_timer(_timer *ptimer, u32 delay_time);
 void clnt_sa_query_timeout(_adapter *padapter);
 void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session);
+
+/* an AP's request owed to a dozing station (rtw_sa_query_owed(), rtw_sa_query_release()) */
+#define CONFIG_AP_MODE
+#define _TIM_IE_ 5
+static inline bool rtw_tim_map_is_set(_adapter *a, const u8 *map, u8 id) { (void)a; return (map[id >> 3] >> (id & 7)) & 1; }
+static inline void rtw_tim_map_set(_adapter *a, u8 *map, u8 id) { (void)a; map[id >> 3] |= 1 << (id & 7); }
+void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags);
+struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
 
 #endif

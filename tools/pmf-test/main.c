@@ -859,6 +859,143 @@ static void test_ft_rsp_check(void)
 	CHECK(rtw_ft_rsp_check(1, 1, 1, 1, 1, 256, 256) == RTW_FT_RSP_TAKE, "a response that fits its copy is refused");
 }
 
+/*
+ * An AP's request to a dozing station (rtw_sa_query_park()): on record as
+ * one that went out, and owed until the station polls, triggers or wakes
+ * (rtw_sa_query_take()), which hands over the identifier of the newest
+ * request; every end of the procedure clears the mark.
+ */
+static void test_sa_query_owed(void)
+{
+	struct rtw_sa_query q;
+	u16 tid;
+
+	/* nothing asked: nothing owed */
+	memset(&q, 0, sizeof(q));
+	tid = 0xaaaa;
+	CHECK(!rtw_sa_query_take(&q, 1, &tid) && tid == 0xaaaa, "a request owed with no procedure");
+
+	/* one parked request: on record, owed once, its identifier handed over */
+	rtw_sa_query_park(&q, 1, 0x900);
+	CHECK(q.sent == 1 && q.owed, "a parked request is not on record and owed");
+	CHECK(rtw_sa_query_take(&q, 1, &tid) && tid == 0x900, "the parked request is not handed over");
+	CHECK(!q.owed && q.sent == 1, "the request handed over is still owed, or taken off the record");
+	CHECK(!rtw_sa_query_take(&q, 1, &tid), "a request handed over twice");
+	CHECK(rtw_sa_query_answer(&q, 1, 0x900), "the answer to a released request");
+
+	/* parked at every try: the newest identifier goes out, and any of them answers */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_park(&q, 1, 0x910);
+	rtw_sa_query_park(&q, 1, 0x911);
+	rtw_sa_query_park(&q, 1, 0x912);
+	CHECK(q.sent == 3, "three parked requests are %u", q.sent);
+	CHECK(rtw_sa_query_take(&q, 1, &tid) && tid == 0x912, "the newest identifier not handed over (%04x)", tid);
+	CHECK(rtw_sa_query_answer(&q, 1, 0x910), "an older parked request is no answer");
+
+	/* a request sent at once to an awake station is not owed */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_sent(&q, 1, 0x920);
+	CHECK(!q.owed && !rtw_sa_query_take(&q, 1, &tid), "a request sent at once is owed");
+
+	/* the request taken could not be sent: owed again while the procedure runs, not after it */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_park(&q, 1, 0x930);
+	rtw_sa_query_take(&q, 1, &tid);
+	rtw_sa_query_owe_again(&q);
+	CHECK(q.owed && rtw_sa_query_take(&q, 1, &tid) && tid == 0x930, "a request that could not be sent is not owed again");
+	rtw_sa_query_settled(&q);
+	rtw_sa_query_owe_again(&q);
+	CHECK(!q.owed, "a request owed again after its procedure ended");
+
+	/* every end clears the mark: the answer, the timeout, the settling, a new association */
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_park(&q, 1, 0x940);
+	CHECK(rtw_sa_query_answer(&q, 1, 0x940) && !q.owed, "an answered procedure still owes its request");
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_park(&q, 1, 0x941);
+	rtw_sa_query_settled(&q);
+	CHECK(!q.owed && !rtw_sa_query_take(&q, 1, &tid), "a settled procedure still owes its request");
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_park(&q, 1, 0x942);
+	while (q.sent < RTW_SA_QUERY_TRIES)
+		rtw_sa_query_park(&q, 1, (u16)(0x943 + q.sent));
+	CHECK(rtw_sa_query_expired(&q, 1) == RTW_SA_QUERY_TIMEOUT && !q.owed, "a timed-out procedure still owes its request");
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_park(&q, 1, 0x950);
+	tid = 0xaaaa;
+	CHECK(!rtw_sa_query_take(&q, 0, &tid) && tid == 0xaaaa && q.sent == 0 && !q.owed,
+	      "a request owed to an earlier association goes to the present one");
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_park(&q, 1, 0x951);
+	CHECK(rtw_sa_query_begin(&q, 0) && q.sent == 0 && !q.owed, "a new association's procedure inherits an earlier one's mark");
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_park(&q, 1, 0x952);
+	CHECK(rtw_sa_query_expired(&q, 0) == RTW_SA_QUERY_IDLE && !q.owed, "the timer of an earlier association leaves its mark");
+}
+
+/* what the clock gives, the long way (the test runs on a 64-bit host; the module must not) */
+static u32 wait_ref(int owed, u32 li, u32 bi)
+{
+	unsigned long long tu, ms;
+
+	if (!owed)
+		return RTW_SA_QUERY_RETRY_MS;
+	tu = (unsigned long long)(li ? li : 1) * (bi ? bi : 1);
+	if (tu > 2000)
+		tu = 2000;
+	ms = (tu * 1024 + 4999) / 5000;
+	return ms > RTW_SA_QUERY_RETRY_MS ? (u32)ms : RTW_SA_QUERY_RETRY_MS;
+}
+
+/*
+ * rtw_sa_query_wait(): the retry interval, and for a request owed to a
+ * dozing station a fifth of its listen interval in beacon intervals, rounded
+ * up, at least the retry interval and at most a fifth of 2000 TU.
+ */
+static void test_sa_query_wait(void)
+{
+	static const u16 bis[] = { 0, 1, 2, 50, 100, 102, 1000, 2000, 2001, 65535 };
+	unsigned int li, i;
+	u32 w, prev;
+
+	/* an awake station's request: the retry interval, whatever the station's intervals */
+	CHECK(rtw_sa_query_wait(0, 0, 0) == RTW_SA_QUERY_RETRY_MS, "an awake station's wait");
+	CHECK(rtw_sa_query_wait(0, 20, 100) == RTW_SA_QUERY_RETRY_MS, "an awake station waits on its listen interval");
+	CHECK(rtw_sa_query_wait(0, 65535, 65535) == RTW_SA_QUERY_RETRY_MS, "an awake station waits on its listen interval");
+
+	/* the common intervals: 10 and 20 beacons of 100 TU */
+	CHECK(rtw_sa_query_wait(1, 10, 100) == 205, "listen interval 10 at 100 TU: %u", rtw_sa_query_wait(1, 10, 100));
+	CHECK(rtw_sa_query_wait(1, 20, 100) == 410, "listen interval 20 at 100 TU: %u", rtw_sa_query_wait(1, 20, 100));
+	CHECK(rtw_sa_query_wait(1, 1, 100) == RTW_SA_QUERY_RETRY_MS, "a short doze waits less than the retry interval");
+
+	/* the low end: an interval of 0 is read as 1 */
+	CHECK(rtw_sa_query_wait(1, 0, 1000) == 205, "a listen interval of 0 read as 0: %u", rtw_sa_query_wait(1, 0, 1000));
+	CHECK(rtw_sa_query_wait(1, 1000, 0) == 205, "a beacon interval of 0 read as 0: %u", rtw_sa_query_wait(1, 1000, 0));
+	CHECK(rtw_sa_query_wait(1, 0, 0) == RTW_SA_QUERY_RETRY_MS, "both intervals 0");
+
+	/* the high end: a fifth of 2000 TU, however long the station says it dozes */
+	CHECK(rtw_sa_query_wait(1, 65535, 65535) == 410, "the longest intervals: %u", rtw_sa_query_wait(1, 65535, 65535));
+	CHECK(rtw_sa_query_wait(1, 20, 1000) == 410, "20 beacons of 1000 TU: %u", rtw_sa_query_wait(1, 20, 1000));
+	CHECK(rtw_sa_query_wait(1, 2000, 1) == 410 && rtw_sa_query_wait(1, 2001, 1) == 410, "2000 TU is the cap");
+
+	/* rounded up: 981 TU is a fifth just under 201 ms, 982 TU just over */
+	CHECK(rtw_sa_query_wait(1, 981, 1) == RTW_SA_QUERY_RETRY_MS, "981 TU: %u", rtw_sa_query_wait(1, 981, 1));
+	CHECK(rtw_sa_query_wait(1, 982, 1) == 202, "982 TU rounded down: %u", rtw_sa_query_wait(1, 982, 1));
+
+	/* every interval: as the long way, between the retry interval and the cap, never shorter for a longer doze */
+	for (i = 0; i < sizeof(bis) / sizeof(bis[0]); i++) {
+		prev = 0;
+		for (li = 0; li <= 2100; li++) {
+			w = rtw_sa_query_wait(1, (u16)li, bis[i]);
+			CHECK(w == wait_ref(1, li, bis[i]), "listen interval %u at %u TU: %u, not %u", li, bis[i], w, wait_ref(1, li, bis[i]));
+			CHECK(w >= RTW_SA_QUERY_RETRY_MS && w <= 410 && w >= prev, "listen interval %u at %u TU: %u", li, bis[i], w);
+			prev = w;
+		}
+	}
+	/* five tries of the longest wait: about two seconds */
+	CHECK(RTW_SA_QUERY_TRIES * rtw_sa_query_wait(1, 65535, 65535) <= 2100, "five of the longest waits are more than about two seconds");
+}
+
 int main(void)
 {
 	test_rx_checked();
@@ -869,6 +1006,8 @@ int main(void)
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();
 	test_sa_query_on_unprot_leave();
+	test_sa_query_owed();
+	test_sa_query_wait();
 	test_rx_stranger_refused();
 	test_ft_mfp();
 	test_ft_rsp_check();

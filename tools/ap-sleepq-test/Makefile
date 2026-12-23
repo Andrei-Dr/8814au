@@ -16,7 +16,10 @@
 #                       together leave the reserve of the pool; a station in
 #                       power save still parks while traffic to stations that
 #                       are awake holds the pool; nothing is dropped for a
-#                       station that is awake -- under ASan and UBSan
+#                       station that is awake; an SA Query request owed to a
+#                       dozing station goes out at its wake, a trigger or a
+#                       PS-Poll with nothing parked, ahead of their answers
+#                       -- under ASan and UBSan
 #   make mutants        break the cut-out code one way at a time in a scratch
 #                       copy; every one must fail the test
 #
@@ -30,7 +33,7 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN)
 # the cut-out functions are the vendor code as it stands: its warnings are not this test's
 VENDOR_WARN := -Wno-shadow -Wno-unused -Wno-unused-parameter -Wno-sign-compare
 OUT := ap_sleepq_test
-EXTRACTS := xmit_extract.h pspoll_extract.h
+EXTRACTS := xmit_extract.h pspoll_extract.h ps_extract.h
 
 .PHONY: check mutants clean
 
@@ -60,6 +63,12 @@ pspoll_extract.h: $(CORE)/rtw_recv.c
 	awk '/^\tif \(get_frame_sub_type\(pframe\) == WIFI_PSPOLL\) \{$$/ { p = 1; next } /^\t\} else if \(get_frame_sub_type\(pframe\) == WIFI_NDPA\) \{$$/ { p = 0 } p { print }' $< > $@
 	@test "$$(grep -c 'psta->sleepq_len--;' $@)" = 1 && test "$$(grep -c 'GetAid(pframe)' $@)" = 1 || \
 		{ echo "$@: the PS-Poll branch not found in $<"; rm -f $@; exit 1; }
+
+# a station's power-management bit and its trigger frames (process_pwrbit_data(), process_wmmps_data())
+ps_extract.h: $(CORE)/rtw_recv.c
+	awk '/^void process_pwrbit_data\(/ || /^void process_wmmps_data\(/ { p = 1 } p { print } p && /^}$$/ { p = 0; print "" }' $< > $@
+	@test "$$(grep -cE '^void (process_pwrbit_data|process_wmmps_data)\(' $@)" = 2 || \
+		{ echo "$@: the power-save receive functions not found in $<"; rm -f $@; exit 1; }
 
 mutants:
 	@sh mutants.sh

@@ -295,6 +295,12 @@ static void seq_bytes(u8 *b, uint n, u8 first)
 		b[i] = (u8)(first + i);
 }
 
+/* the listen interval a request carries: varied with the capability field, both bytes, so that a stale value shows */
+static u16 listen_of(const struct spec *q)
+{
+	return (u16)(10 + (q->cap & 7) * 0x101);
+}
+
 static void build(const struct spec *q)
 {
 	u8 b[200];
@@ -309,8 +315,8 @@ static void build(const struct spec *q)
 	flen = 24;
 	frame[flen++] = q->cap & 0xff;
 	frame[flen++] = q->cap >> 8;
-	frame[flen++] = 10;     /* listen interval */
-	frame[flen++] = 0;
+	frame[flen++] = listen_of(q) & 0xff;     /* listen interval */
+	frame[flen++] = listen_of(q) >> 8;
 	if (q->re)
 		put(bssid, ETH_ALEN);
 
@@ -879,6 +885,9 @@ static void run(const struct tcase *c, int associated)
 	CHECK(s->expire_to == (associated ? 7 : 30), "%s: expiry %u", name, s->expire_to);
 	CHECK(s->cmn.aid == (associated ? 3 : 1) && sp->sta_aid[s->cmn.aid - 1] == s, "%s: AID %u", name, s->cmn.aid);
 	CHECK(s->passoc_req && s->assoc_req_len == flen && !memcmp(s->passoc_req, frame, flen), "%s: the request is not kept", name);
+	/* the listen interval it gave, which an AP's SA Query wait reads (rtw_sa_query_wait()), there when the BSS took the station in */
+	CHECK(s->listen_interval == listen_of(&c->q) && rec.joined.listen_interval == listen_of(&c->q),
+	      "%s: listen interval %u kept (%u at the join), not %u", name, s->listen_interval, rec.joined.listen_interval, listen_of(&c->q));
 	CHECK(live == held + !associated, "%s: %ld allocations more held, not the kept request alone", name, live - held);
 	CHECK(allocs == 1 + p2p_buf, "%s: memory asked for %d times, not for the kept request alone", name, allocs);
 	CHECK(links_own_kept(&before, s), "%s: the request moved a member that is the link's own", name);

@@ -163,6 +163,7 @@ struct sta_info {
 	unsigned int authalg;
 
 	u16 capability;
+	u16 listen_interval;
 	int flags;
 
 	int dot8021xalg;

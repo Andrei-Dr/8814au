@@ -20,6 +20,16 @@ static struct sta_info *stas;	/* NUM_STA entries; entry 0 is the group's */
 static struct xmit_frame frames[NR_XMITFRAME];
 static u8 frame_free[NR_XMITFRAME];
 static int pkts_freed, beacons, bmc_cmds, nulls, seq_no, held;
+/* what went out, in order: F a parked frame, N a null, Q a QoS null, R an owed SA Query request (rtw_sa_query_release()) */
+static char tx_log[64];
+static unsigned int tx_logged;
+static int released_awake;
+
+static void tx_log_add(char what)
+{
+	if (tx_logged < sizeof(tx_log) - 1)
+		tx_log[tx_logged++] = what;
+}
 static struct {
 	int seq;
 	u8 mdata, eosp, triggered;
@@ -104,6 +114,7 @@ int rtw_hal_xmitframe_enqueue(_adapter *padapter, struct xmit_frame *f)
 	sent[nsent].eosp = f->attrib.eosp;
 	sent[nsent].triggered = f->attrib.triggered;
 	nsent++;
+	tx_log_add('F');
 	rtw_free_xmitframe(&padapter->xmitpriv, f);
 	return _TRUE;
 }
@@ -136,7 +147,24 @@ int issue_nulldata(_adapter *padapter, unsigned char *da, unsigned int power_mod
 {
 	(void)padapter; (void)da; (void)power_mode; (void)try_cnt; (void)wait_ms;
 	nulls++;
+	tx_log_add('N');
 	return _SUCCESS;
+}
+
+int issue_qos_nulldata(_adapter *padapter, unsigned char *da, u16 tid, u8 ps, int try_cnt, int wait_ms)
+{
+	(void)padapter; (void)da; (void)tid; (void)ps; (void)try_cnt; (void)wait_ms;
+	tx_log_add('Q');
+	return _SUCCESS;
+}
+
+/* the module's release sends an owed request now; here it is logged, with whether the station was awake then */
+int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta)
+{
+	(void)padapter;
+	tx_log_add('R');
+	released_awake = !(psta->state & WIFI_SLEEP_STATE);
+	return 1;
 }
 
 /* while a scan has the radio away from the operating channel */
@@ -148,6 +176,7 @@ bool rtw_radio_on_oper_ch(_adapter *adapter)
 }
 
 #include "xmit_extract.h"
+#include "ps_extract.h"
 
 /* the PS-Poll branch of validate_recv_ctrl_frame(), with the names it uses there */
 static sint pspoll_branch(_adapter *padapter, struct sta_info *psta, u8 *pframe)
@@ -197,6 +226,9 @@ static void reset(void)
 	}
 	ad.xmitpriv.free_xmitframe_cnt = NR_XMITFRAME;
 	pkts_freed = beacons = bmc_cmds = nulls = seq_no = held = nsent = 0;
+	memset(tx_log, 0, sizeof(tx_log));
+	tx_logged = 0;
+	released_awake = 0;
 }
 
 /* an associated station; uapsd: its delivery-enabled categories (bit 0 vo, 1 vi, 2 bk, 3 be) */
@@ -638,6 +670,146 @@ static void group(void)
 	invariant("group");
 }
 
+/* a frame of s with its power-management bit, or a QoS data frame of priority prio as a trigger */
+static void rx_pwrbit(struct sta_info *s, int pwrbit)
+{
+	u8 frame[32] = { 0 };
+	union recv_frame rf;
+
+	frame[1] = pwrbit ? 0x10 : 0;
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = frame;
+	process_pwrbit_data(&ad, &rf, s);
+}
+
+static void rx_trigger(struct sta_info *s, u8 prio)
+{
+	u8 frame[32] = { 0 };
+	union recv_frame rf;
+
+	frame[WLAN_HDR_A3_LEN] = prio;
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = frame;
+	process_wmmps_data(&ad, &rf, s);
+}
+
+static void log_clear(void)
+{
+	memset(tx_log, 0, sizeof(tx_log));
+	tx_logged = 0;
+	nsent = 0;
+}
+
+/*
+ * An SA Query request owed to a dozing station (rtw_sa_query_release())
+ * goes out at the three places the station shows it listens: when it wakes,
+ * after the wake; at a trigger of a delivery-enabled category, ahead of the
+ * frames or the QoS null that answer it; at a PS-Poll with nothing parked,
+ * ahead of the null. Nowhere else: not to a station that stays dozing or is
+ * awake, not at a trigger of a category that is not delivery-enabled, and
+ * a PS-Poll with frames parked gets its frame.
+ */
+static void owed_release(void)
+{
+	struct sta_info *s;
+
+	/* the wake: the parked frames, then the request, to the station awake */
+	reset();
+	s = station(1, 0);
+	stop_sta_xmit(&ad, s);
+	tx(s, 0);
+	tx(s, 0);
+	log_clear();
+	rx_pwrbit(s, 0);
+	CHECK(!strcmp(tx_log, "FFR") && released_awake, "the wake: sent %s, the station awake %d", tx_log, released_awake);
+	invariant("the wake");
+
+	/* the wake with nothing parked: the request alone */
+	reset();
+	s = station(1, 0);
+	stop_sta_xmit(&ad, s);
+	log_clear();
+	rx_pwrbit(s, 0);
+	CHECK(!strcmp(tx_log, "R") && released_awake, "the wake, nothing parked: sent %s", tx_log);
+
+	/* a station that stays dozing, or that is awake: nothing */
+	reset();
+	s = station(1, 0);
+	stop_sta_xmit(&ad, s);
+	log_clear();
+	rx_pwrbit(s, 1);
+	CHECK(tx_logged == 0, "a frame of a dozing station that dozes on: sent %s", tx_log);
+	reset();
+	s = station(1, 0);
+	log_clear();
+	rx_pwrbit(s, 0);
+	rx_pwrbit(s, 1);
+	stop_sta_xmit(&ad, s);
+	CHECK(tx_logged == 0, "a frame of an awake station: sent %s", tx_log);
+
+	/* a trigger of a delivery-enabled category: the request, then the frames */
+	reset();
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	tx(s, 6);
+	tx(s, 0);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "RFF"), "a trigger with frames parked: sent %s", tx_log);
+	invariant("a trigger");
+
+	/* a trigger with nothing parked: the request, then the QoS null */
+	log_clear();
+	rx_trigger(s, 0);
+	CHECK(!strcmp(tx_log, "RQ"), "a trigger with nothing parked: sent %s", tx_log);
+
+	/* a trigger of a category that is not delivery-enabled, or of a station without U-APSD: nothing */
+	reset();
+	s = station(3, 1);
+	s->qos_option = 1;
+	s->qos_info = 0x1;
+	stop_sta_xmit(&ad, s);
+	log_clear();
+	rx_trigger(s, 0);
+	CHECK(tx_logged == 0, "a frame of a category that is not delivery-enabled: sent %s", tx_log);
+	s->qos_info = 0;
+	rx_trigger(s, 6);
+	CHECK(tx_logged == 0, "a trigger of a station without U-APSD: sent %s", tx_log);
+
+	/* a PS-Poll with nothing parked, the station told in the TIM (rtw_sa_query_owed()): the request, then the null */
+	reset();
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "RN") && !tim(s), "a PS-Poll with nothing parked: sent %s, TIM %d", tx_log, tim(s));
+
+	/*
+	 * A PS-Poll with a frame parked: the frame. The poll that takes the
+	 * last one clears the TIM bit, so the next poll is answered with
+	 * nothing and the request waits for the next try, which tells the
+	 * station again (the limit with data parked: one try per drain).
+	 */
+	reset();
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	tx(s, 0);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "F") && !tim(s), "a PS-Poll with a frame parked: sent %s, TIM %d", tx_log, tim(s));
+	log_clear();
+	pspoll(s);
+	CHECK(tx_logged == 0, "a PS-Poll after the drain, the TIM bit clear: sent %s", tx_log);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "RN"), "the next PS-Poll, nothing parked: sent %s", tx_log);
+	invariant("polls");
+}
+
 int main(void)
 {
 	keep_wake();
@@ -654,6 +826,7 @@ int main(void)
 	flags_changed();
 	busy_pool();
 	group();
+	owed_release();
 	reset();
 	free(stas);
 	printf("ap-sleepq-test: %d checks, %d failed\n", checks, fails);

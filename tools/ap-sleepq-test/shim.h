@@ -128,6 +128,7 @@ struct sta_info {
 		u8 mac_addr[ETH_ALEN];
 	} cmn;
 	u8 uapsd_bk, uapsd_be, uapsd_vi, uapsd_vo, has_legacy_ac;
+	u8 qos_option, qos_info;
 	struct sta_xmit_priv sta_xmitpriv;
 	int expire_to;
 };
@@ -150,6 +151,14 @@ struct _ADAPTER {
 #define DBG_COUNTER(x) do { } while (0)
 #define RTW_INFO(...) do { } while (0)
 #define GetAid(p) ((u16)(((p)[2] | ((p)[3] << 8)) & 0x3fff))
+#define GetPwrMgt(p) (((p)[1] >> 4) & 1)
+#define GetPriority(p) ((p)[0] & 0xf)
+#define WLAN_HDR_A3_LEN 24
+
+/* the received frame as process_pwrbit_data() and process_wmmps_data() read it */
+struct rx_pkt_attrib { u8 to_fr_ds; };
+struct recv_frame_hdr { u8 *rx_data; struct rx_pkt_attrib attrib; };
+union recv_frame { struct { struct recv_frame_hdr hdr; } u; };
 
 static inline bool is_broadcast_mac_addr(const u8 *a)
 {
@@ -214,5 +223,7 @@ u8 chk_bmc_sleepq_cmd(_adapter *padapter);
 int issue_nulldata(_adapter *padapter, unsigned char *da, unsigned int power_mode, int try_cnt, int wait_ms);
 /* whether the radio is on the operating channel (rtw_radio_on_oper_ch(), core/rtw_xmit.c): a switch in main.c */
 bool rtw_radio_on_oper_ch(_adapter *adapter);
+int issue_qos_nulldata(_adapter *padapter, unsigned char *da, u16 tid, u8 ps, int try_cnt, int wait_ms);
+int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta);
 
 #endif

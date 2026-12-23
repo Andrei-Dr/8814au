@@ -122,6 +122,31 @@ bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *ad
 	return _TRUE;
 }
 void clnt_sa_query_timeout(_adapter *padapter) { (void)padapter; sq.verdicts++; }
+/* the release's frame (issue_sa_query_req()): counted with its identifier, or refused as a frame that could not be had */
+static struct { int sent, refuse, beacons; u16 tid; } rel;
+static int issue_sa_query_req(_adapter *padapter, const u8 *raddr, u16 req_tid)
+{
+	(void)padapter;
+	if (memcmp(raddr, sq_sta.cmn.mac_addr, ETH_ALEN))
+		failures++, printf("FAIL a released request to another station\n");
+	if (sq_sta.lock)
+		failures++, printf("FAIL a released request sent in the station's lock hold\n");
+	if (rel.refuse)
+		return _FAIL;
+	rel.sent++;
+	rel.tid = req_tid;
+	return _SUCCESS;
+}
+void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx_, u8 flags)
+{
+	(void)padapter; (void)ie_id; (void)oui; (void)tx_; (void)flags;
+	rel.beacons++;
+}
+struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr)
+{
+	(void)pstapriv;
+	return memcmp(hwaddr, sq_sta.cmn.mac_addr, ETH_ALEN) ? NULL : &sq_sta;
+}
 void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session)
 {
 	(void)padapter; (void)reason;
@@ -707,12 +732,182 @@ static void test_sa_query_start_role(u32 state)
 	sq_finish("start back on the channel", RTW_SA_QUERY_TRIES);
 }
 
+/*
+ * An AP's request owed to a dozing station (rtw_sa_query_owed()): the timer
+ * waits the station's own wait (rtw_sa_query_wait()), here 20 beacons of
+ * 100 TU, 410 ms. Away from the channel, nothing is charged; back, the try
+ * is charged only after that wait from the return, not after the retry
+ * interval. Once the station is seen awake (the mark taken), the wait is
+ * the retry interval again.
+ */
+static void test_sa_query_owed_role(u32 state)
+{
+	struct rig r;
+	unsigned long back;
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		sq_init(&r, state);
+		r.a[0].mlmeextpriv.mlmext_info.network.Configuration.BeaconPeriod = 100;
+		sq_sta.listen_interval = 20;
+		sq_start();
+		sq_sta.sa_query.owed = 1;
+		sq_where(&r, 1);
+		sq_fire();
+		sq_fire();
+		CHECK(sq.requests == 1 && sq.verdicts == 0 && sq_sta.sa_query.sent == 1, "owed, away: no request, no try spent");
+		if (i == 0) {
+			r.dv.rf_ctl.opch_back_time = clock_ms;
+			back = clock_ms;
+			sq_where(&r, 0);
+			rtw_sa_query_wake(&r.a[0]);
+			CHECK(sq_fire() == 1 && sq.requests == 1 && sq_sta.dot11w_expire_timer.armed
+			      && sq_sta.dot11w_expire_timer.ms == 410, "owed, the wake's firing: the station's wait on the channel first");
+		} else {
+			/* a return with no wake, mid-interval: the rest of the station's wait from the hand-back */
+			clock_ms += 100;
+			sq_sta.dot11w_expire_timer.ms -= 100;
+			r.dv.rf_ctl.opch_back_time = clock_ms;
+			back = clock_ms;
+			sq_where(&r, 0);
+			CHECK(sq_fire() == 1 && sq.requests == 1 && sq_sta.dot11w_expire_timer.ms == 100,
+			      "owed, a return with no wake: the rest of the station's wait from the hand-back");
+		}
+		CHECK(sq_fire() == 1 && sq.requests == 2 && sq.verdicts == 0 && clock_ms - back == 410,
+		      "owed: the try charged only after the station's wait from the return");
+	}
+
+	/* the station seen awake: the mark taken, the next return waits the retry interval */
+	sq_init(&r, state);
+	r.a[0].mlmeextpriv.mlmext_info.network.Configuration.BeaconPeriod = 100;
+	sq_sta.listen_interval = 20;
+	sq_start();
+	sq_sta.sa_query.owed = 1;
+	sq_where(&r, 1);
+	sq_fire();
+	sq_sta.sa_query.owed = 0;
+	sq_back(&r);
+	sq_finish("the station seen awake", RTW_SA_QUERY_TRIES);
+}
+
+/*
+ * The module's own mark and release (rtw_sa_query_owed(),
+ * rtw_sa_query_release()). A request to a station that dozes is put on
+ * record, owed, the station told in the TIM (one beacon update) and the
+ * timer armed for the station's wait; nothing is sent. To an awake
+ * station, as a station, or to an address with no entry, nothing of that
+ * runs. At the release: on the operating channel only, the newest
+ * identifier sent outside the station's lock, the mark taken and the
+ * timer armed again for the retry interval; a frame that could not be had
+ * leaves the request owed, and a procedure that ended, or an entry handed
+ * to another association, sends nothing.
+ */
+static int owe(void)
+{
+	return rtw_sa_query_owed(sq_sta.padapter, sq_sta.cmn.mac_addr);
+}
+
+static void park_init(struct rig *r, u32 state)
+{
+	sq_init(r, state);
+	r->a[0].mlmeextpriv.mlmext_info.network.Configuration.BeaconPeriod = 100;
+	r->a[0].mlmeextpriv.sa_query_seq = 0x40;
+	sq_sta.listen_interval = 20;
+	sq_sta.cmn.aid = 5;
+	sq_sta.state = WIFI_SLEEP_STATE;
+	memset(&rel, 0, sizeof(rel));
+}
+
+static void test_sa_query_park_role(void)
+{
+	static const u8 nobody[ETH_ALEN] = { 2, 0, 0, 0, 9, 0 };
+	struct rig r;
+	u32 session;
+
+	/* an awake station: nothing owed, a mark of an earlier doze taken away, nothing armed or told */
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	sq_sta.state = 0;
+	sq_sta.sa_query.owed = 1;
+	CHECK(owe() == 0 && !sq_sta.sa_query.owed && sq_sta.sa_query.sent == 0, "an awake station: its request is owed");
+	CHECK(!sq_sta.dot11w_expire_timer.armed && !rtw_tim_map_is_set(&r.a[0], r.a[0].stapriv.tim_bitmap, 5) && rel.beacons == 0,
+	      "an awake station: armed or told");
+	CHECK(r.a[0].mlmeextpriv.sa_query_seq == 0x40, "an awake station: an identifier drawn for the owed path");
+	CHECK(sq_sta.lock == 0 && r.a[0].xmitpriv.lock == 0, "an awake station: a lock left held");
+
+	/* a station, or an address with no entry: not an AP's request to a station it serves */
+	park_init(&r, WIFI_STATION_STATE | _FW_LINKED);
+	CHECK(owe() == 0 && sq_sta.sa_query.sent == 0 && !sq_sta.sa_query.owed, "as a station: a request owed to its AP");
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	CHECK(rtw_sa_query_owed(&r.a[0], nobody) == 0 && rtw_sa_query_owed(&r.a[0], NULL) == 0 && sq_sta.sa_query.sent == 0,
+	      "an address with no entry: a request owed");
+
+	/* a dozing station: on record and owed, told once, the station's wait armed, nothing sent */
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	clock_ms = 7000;
+	CHECK(owe() == 1, "a dozing station: its request goes out at once");
+	CHECK(sq_sta.sa_query.sent == 1 && sq_sta.sa_query.owed && sq_sta.sa_query.tid[0] == 0x40 && sq_sta.sa_query_since == 7000,
+	      "a dozing station: the request not on record as the procedure's first");
+	CHECK(rtw_tim_map_is_set(&r.a[0], r.a[0].stapriv.tim_bitmap, 5) && rel.beacons == 1, "a dozing station: not told in the TIM");
+	CHECK(sq_sta.dot11w_expire_timer.armed && sq_sta.dot11w_expire_timer.ms == 410 && sq_sta.sa_query_session == sq_sta.session,
+	      "a dozing station: its wait not armed");
+	CHECK(rel.sent == 0 && sq.requests == 0, "a dozing station: a request sent while it dozes");
+	CHECK(sq_sta.lock == 0 && r.a[0].xmitpriv.lock == 0, "a dozing station: a lock left held");
+
+	/* a retry while it dozes: a new identifier on record, the bit already set, no beacon update, the mark kept */
+	clock_ms += 410;
+	CHECK(owe() == 1 && sq_sta.sa_query.sent == 2 && sq_sta.sa_query.owed && sq_sta.sa_query_since == 7000,
+	      "a retry while it dozes: not on record as the second try");
+	CHECK(rel.beacons == 1 && sq_sta.dot11w_expire_timer.ms == 410 && rel.sent == 0, "a retry while it dozes: told again or sent");
+
+	/* the release away from the operating channel: nothing sent, still owed */
+	sq_where(&r, 1);
+	CHECK(rtw_sa_query_release(&r.a[0], &sq_sta) == 0 && rel.sent == 0 && sq_sta.sa_query.owed, "released away from the channel");
+	sq_where(&r, 0);
+
+	/* no frame to be had: still owed, the timer left as it was */
+	rel.refuse = 1;
+	sq_sta.dot11w_expire_timer.ms = 410;
+	CHECK(rtw_sa_query_release(&r.a[0], &sq_sta) == 0 && sq_sta.sa_query.owed && sq_sta.dot11w_expire_timer.ms == 410,
+	      "a release with no frame: the request dropped, or the timer moved");
+	CHECK(sq_sta.lock == 0, "a release with no frame: the station's lock left held");
+	rel.refuse = 0;
+
+	/* the release: the newest identifier, the mark taken, the retry interval armed */
+	CHECK(rtw_sa_query_release(&r.a[0], &sq_sta) == 1 && rel.sent == 1 && rel.tid == 0x41, "the release: not sent, or not the newest identifier");
+	CHECK(!sq_sta.sa_query.owed && sq_sta.sa_query.sent == 2 && sq_sta.dot11w_expire_timer.armed
+	      && sq_sta.dot11w_expire_timer.ms == RTW_SA_QUERY_RETRY_MS, "the release: still owed, or not the retry interval armed");
+	CHECK(rtw_sa_query_release(&r.a[0], &sq_sta) == 0 && rel.sent == 1, "the release twice");
+	CHECK(rtw_sa_query_answer(&sq_sta.sa_query, 1, 0x40) && sq_sta.sa_query.sent == 0, "the answer to an older owed try");
+
+	/* an owed request whose procedure ended before the release: nothing sent, the mark gone */
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	owe();
+	rtw_sa_query_settled(&sq_sta.sa_query);
+	sq_sta.sa_query.owed = 1;
+	CHECK(rtw_sa_query_release(&r.a[0], &sq_sta) == 0 && rel.sent == 0 && !sq_sta.sa_query.owed, "a release after the procedure ended");
+
+	/* the entry handed to another association before the release: nothing sent, the new one's record clean */
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	owe();
+	session = sq_sta.session;
+	sq_sta.session = session + 2;
+	CHECK(rtw_sa_query_release(&r.a[0], &sq_sta) == 0 && rel.sent == 0 && !sq_sta.sa_query.owed && sq_sta.sa_query.sent == 0,
+	      "a release for an earlier association");
+
+	/* a request that went out at once to an awake station is not released again */
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	sq_start();
+	CHECK(sq.requests == 1 && rtw_sa_query_release(&r.a[0], &sq_sta) == 0 && rel.sent == 0, "an awake station's request released again");
+}
+
 static void test_sa_query(void)
 {
 	test_sa_query_role(WIFI_STATION_STATE | _FW_LINKED);
 	test_sa_query_role(WIFI_AP_STATE | _FW_LINKED);
 	test_sa_query_start_role(WIFI_STATION_STATE | _FW_LINKED);
 	test_sa_query_start_role(WIFI_AP_STATE | _FW_LINKED);
+	test_sa_query_owed_role(WIFI_AP_STATE | _FW_LINKED);
+	test_sa_query_park_role();
 }
 
 /*
