@@ -207,6 +207,29 @@ void associated_clients_update(_adapter *padapter, u8 updated, u32 sta_info_type
 	left.update_type = sta_info_type;
 }
 
+/*
+ * A removal without an address ends every station: the handler hands that
+ * to the flush of the key table and of the station table. Recorded here.
+ */
+static struct {
+	int cam, sta, enqueue;
+	u8 cam_flags;
+} flushed;
+
+u8 rtw_flush_all_cam_cmd(_adapter *adapter, u8 flags)
+{
+	flushed.cam++;
+	flushed.cam_flags = flags;
+	return _SUCCESS;
+}
+
+int rtw_sta_flush(_adapter *padapter, bool enqueue)
+{
+	flushed.sta++;
+	flushed.enqueue = enqueue;
+	return 0;
+}
+
 #define AUTH_TO 3
 #define ASSOC_TO 5
 #define EXPIRE_TO 60
@@ -4475,6 +4498,185 @@ static void test_room_in_a_full_table(void)
 	table_ok("two stations that join a full table one after the other");
 }
 
+/*
+ * The daemon ends a station by its address: the del_station operation of
+ * cfg80211, which hostapd uses for a deauthentication or a disassociation it
+ * decides on, for an operator's kick and for its timers. The handler looked
+ * at what the entry held first. A station of a network with WPA, WPA2 or WPA3
+ * whose pairwise key was not installed yet was left where it was, with a line
+ * in the log, and the daemon was told the removal was done: the daemon could
+ * not end a station in its handshake, and one that failed the handshake, or
+ * never finished it, kept its association and its place in the table. Now
+ * the address alone decides, and every removal takes the same teardown.
+ */
+static int daemon_removes(const u8 *mac)
+{
+	struct net_device ndev = { &ad };
+	struct station_del_parameters p;
+
+	memset(&p, 0, sizeof(p));
+	p.mac = mac;
+	memset(&left, 0, sizeof(left));
+	memset(&flushed, 0, sizeof(flushed));
+	return cfg80211_rtw_del_station(&wiphy_world, &ndev, &p);
+}
+
+static void test_the_daemon_removes_a_station(void)
+{
+	struct sta_info *a, *b, *c, *d;
+	u32 sb;
+	int r;
+
+	/*
+	 * Three stations of a network with key management. A and C have their
+	 * keys; B is in its handshake: associated, no pairwise key yet.
+	 */
+	world();
+	a = associated(STA_A, 0, 1);
+	b = associated(STA_B, 0, 0);
+	c = associated(STA_C, 0, 1);
+	a->dot8021xalg = b->dot8021xalg = c->dot8021xalg = 1;
+	/* as update_sta_info_apmode() leaves it: the port of a station without its key is closed */
+	b->ieee8021x_blocked = _TRUE;
+	sb = b->session;
+	r = daemon_removes(STA_B);
+	CHECK(r == 0 && left.n == 1 && left.sta[0] == b && left.session[0] == sb,
+	      "handshake: the removal of the station without its key ended %d associations (returned %d)", left.n, r);
+	CHECK(left.active && left.enqueue && left.rx_end && left.reason == WLAN_REASON_PREV_AUTH_NOT_VALID,
+	      "handshake: the teardown sends %s deauthentication, %s, reason %u", left.active ? "a" : "no", left.enqueue ? "queued" : "at once", left.reason);
+	CHECK(left.locked == 1 && !left.linked, "handshake: the teardown ran %s the list's lock, the entry %s the list", left.locked ? "under" : "outside",
+	      left.linked ? "on" : "off");
+	CHECK(left.rx_ends == 1 && !left.rx_end_locked && left.updates == 1 && !left.update_locked && left.update_type == STA_INFO_UPDATE_ALL,
+	      "handshake: what follows the lock ran %d and %d times", left.rx_ends, left.updates);
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && !ON_ASOC(b) && sp->asoc_list_cnt == 2 && ON_ASOC(a) && ON_ASOC(c),
+	      "handshake: the station is still associated, or another association moved (%u on the list)", sp->asoc_list_cnt);
+	CHECK(flushed.cam == 0 && flushed.sta == 0, "handshake: the removal of one station flushed the table");
+	table_ok("the daemon's removal of a station in its handshake");
+	/* the command thread's turn: the delete event frees the entry, by the session the teardown read */
+	if (left.n == 1)
+		left_event_runs(0);
+	CHECK(!rtw_get_stainfo(sp, STA_B), "handshake: the entry is still in the table after its delete event");
+	/* asked again, the removal finds no association: nothing ends twice */
+	r = daemon_removes(STA_B);
+	CHECK(r == 0 && left.n == 0 && sp->asoc_list_cnt == 2 && ON_ASOC(a) && ON_ASOC(c), "handshake: a second removal ended %d associations, %u on the list",
+	      left.n, sp->asoc_list_cnt);
+	table_ok("a second removal of that station");
+
+	/* a station with its key is removed as before, by the same teardown */
+	r = daemon_removes(STA_C);
+	CHECK(r == 0 && left.n == 1 && left.sta[0] == c && left.active && left.enqueue && left.rx_end && left.reason == WLAN_REASON_PREV_AUTH_NOT_VALID,
+	      "keyed: the removal ended %d associations (returned %d)", left.n, r);
+	CHECK(left.locked == 1 && !left.linked && !ON_ASOC(c) && ON_ASOC(a), "keyed: the entry is %s the list at its teardown", left.linked ? "on" : "off");
+
+	/* a station that named no key management (an open network): no pairwise key either, and removed as before */
+	world();
+	a = associated(STA_A, 0, 0);
+	b = associated(STA_B, 0, 0);
+	r = daemon_removes(STA_A);
+	CHECK(r == 0 && left.n == 1 && left.sta[0] == a && !ON_ASOC(a) && ON_ASOC(b) && sp->asoc_list_cnt == 1,
+	      "open: the removal ended %d associations, %u on the list", left.n, sp->asoc_list_cnt);
+	table_ok("the daemon's removal of a station of an open network");
+
+	/*
+	 * An entry on its way out: rtw_free_stainfo() unhashed it and ended its
+	 * session, and it is on the association list until that free takes it
+	 * off. The removal leaves it to the free. The walk has stepped to the
+	 * next entry before it passes over this one; a walk that had not would
+	 * never leave it, so the removal runs under a clock that ends the run.
+	 */
+	world();
+	a = associated(STA_A, 0, 1);
+	b = associated(STA_B, 0, 1);
+	rtw_list_delete(&b->hash_list);
+	b->session = rtw_sta_session_end(b->session);
+	alarm(20);
+	r = daemon_removes(STA_B);
+	alarm(0);
+	CHECK(r == 0 && left.n == 0 && ON_ASOC(b) && ON_ASOC(a) && sp->asoc_list_cnt == 2,
+	      "on its way out: the removal ended %d associations, %u on the list", left.n, sp->asoc_list_cnt);
+
+	/*
+	 * The same entry, and the station back in another one behind it on the
+	 * list by then: that association is the one that ends, not the entry
+	 * on its way out that the walk meets first.
+	 */
+	world();
+	a = associated(STA_A, 0, 1);
+	b = associated(STA_B, 0, 1);
+	rtw_list_delete(&b->hash_list);
+	b->session = rtw_sta_session_end(b->session);
+	c = associated(STA_B, 0, 1);
+	sb = c ? c->session : 0;
+	alarm(20);
+	r = daemon_removes(STA_B);
+	alarm(0);
+	CHECK(r == 0 && c && c != b && left.n == 1 && left.sta[0] == c && left.session[0] == sb && ON_ASOC(b) && !ON_ASOC(c) && ON_ASOC(a),
+	      "on its way out, the station back: the removal ended %d associations, the new entry is %s the list", left.n, c && ON_ASOC(c) ? "on" : "off");
+
+	/* what a removal leaves alone: an address the table does not hold, a station that only authenticated, the group's */
+	world();
+	a = associated(STA_A, 0, 1);
+	b = associated(STA_B, 0, 1);
+	a->dot8021xalg = b->dot8021xalg = 1;
+	rx_auth(STA_D, 0, 1);
+	d = rtw_get_stainfo(sp, STA_D);
+	r = daemon_removes(STA_C);
+	CHECK(r == 0 && left.n == 0 && ON_ASOC(a) && ON_ASOC(b) && sp->asoc_list_cnt == 2, "another address: %d associations ended", left.n);
+	r = daemon_removes(STA_D);
+	CHECK(r == 0 && left.n == 0 && d && rtw_get_stainfo(sp, STA_D) == d && ON_AUTH(d) && sp->auth_list_cnt == 1 && sp->asoc_list_cnt == 2,
+	      "authenticated only: the removal ended %d associations, %u on the authentication list", left.n, sp->auth_list_cnt);
+	r = daemon_removes(BCAST);
+	CHECK(r == -EINVAL && left.n == 0 && left.rx_ends == 0 && sp->asoc_list_cnt == 2, "group address: returned %d, %d associations ended", r, left.n);
+	table_ok("removals that name no association");
+
+	/* not an AP: refused */
+	ad.mlmepriv.fw_state = 0;
+	r = daemon_removes(STA_A);
+	CHECK(r == -EINVAL && left.n == 0 && ON_ASOC(a), "not an AP: returned %d, %d associations ended", r, left.n);
+
+	/*
+	 * The role decides, not the link. A station interface and an IBSS one
+	 * are refused when they are linked too, with an address and without
+	 * one: the test used to name the link bit beside the two roles, and
+	 * was true for any of the three.
+	 */
+	ad.mlmepriv.fw_state = WIFI_STATION_STATE | WIFI_ASOC_STATE;
+	r = daemon_removes(STA_A);
+	CHECK(r == -EINVAL && left.n == 0 && left.rx_ends == 0 && left.updates == 0 && ON_ASOC(a) && sp->asoc_list_cnt == 2,
+	      "linked station: returned %d, %d associations ended, %u on the list", r, left.n, sp->asoc_list_cnt);
+	r = daemon_removes(NULL);
+	CHECK(r == -EINVAL && flushed.cam == 0 && flushed.sta == 0, "linked station, no address: returned %d, %d and %d flushes", r, flushed.cam,
+	      flushed.sta);
+	ad.mlmepriv.fw_state = WIFI_ADHOC_STATE | WIFI_ASOC_STATE;
+	r = daemon_removes(STA_A);
+	CHECK(r == -EINVAL && left.n == 0 && ON_ASOC(a), "linked IBSS: returned %d, %d associations ended", r, left.n);
+	ad.mlmepriv.fw_state = WIFI_ADHOC_MASTER_STATE | WIFI_ASOC_STATE;
+	r = daemon_removes(NULL);
+	CHECK(r == -EINVAL && flushed.cam == 0 && flushed.sta == 0, "linked IBSS that started the network, no address: returned %d, %d flushes", r,
+	      flushed.cam + flushed.sta);
+	table_ok("removals asked of an interface that is no AP");
+
+	/* an AP passes by its role alone, whether or not its BSS runs yet; so does a mesh, with the reason of a station that leaves */
+	world();
+	a = associated(STA_A, 0, 1);
+	b = associated(STA_B, 0, 1);
+	ad.mlmepriv.fw_state = WIFI_AP_STATE;
+	r = daemon_removes(STA_B);
+	CHECK(r == 0 && left.n == 1 && left.sta[0] == b && left.reason == WLAN_REASON_PREV_AUTH_NOT_VALID && !ON_ASOC(b) && ON_ASOC(a),
+	      "AP, BSS not up: returned %d, %d associations ended", r, left.n);
+	ad.mlmepriv.fw_state = WIFI_MESH_STATE;
+	r = daemon_removes(STA_A);
+	CHECK(r == 0 && left.n == 1 && left.sta[0] == a && left.active && left.reason == WLAN_REASON_DEAUTH_LEAVING && !ON_ASOC(a) && sp->asoc_list_cnt == 0,
+	      "mesh: returned %d, %d associations ended, reason %u", r, left.n, left.reason);
+	table_ok("removals by the role alone");
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_AP_STATE;
+
+	/* no address: every station, by the flush of the key table and of the station table */
+	r = daemon_removes(NULL);
+	CHECK(r == 0 && flushed.cam == 1 && flushed.cam_flags == RTW_CMDF_WAIT_ACK && flushed.sta == 1 && flushed.enqueue && left.n == 0,
+	      "no address: %d and %d flushes (returned %d)", flushed.cam, flushed.sta, r);
+}
+
 int main(void)
 {
 	test_ap_stop_request_in_flight();
@@ -4508,6 +4710,7 @@ int main(void)
 	test_the_expiry_walks_in_one_hold();
 	test_which_entry_gives_way();
 	test_room_in_a_full_table();
+	test_the_daemon_removes_a_station();
 	test_an_association_again_and_the_end_of_the_one_before();
 	test_free_and_the_power_save_maps();
 	test_sa_query_request();

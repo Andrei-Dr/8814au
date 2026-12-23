@@ -15,6 +15,7 @@
 # the port an association stores for its entry (rtw_ap_assoc_port_set()),
 # the port of the group entry and the end of a key hand-over
 # (rtw_ap_group_port_open(), rtw_tx_key_handover_end()),
+# the daemon's removal of a station (cfg80211_rtw_del_station()),
 # the hold of an SAE frame (rtw_sae_preprocess()) and
 # the station table functions they call (allocation, lookup, free), cut out
 # of the source whole and run against frames, with the rest of the driver
@@ -113,7 +114,8 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 		'include/autoconf.h:^#define CONFIG_RECV_REORDERING_CTRL' 'include/autoconf.h:^/\* #define CONFIG_XMIT_ACK \*/$$' \
 		'include/rtw_cmd.h:#define H2C_SUCCESS[[:space:]]+0x00$$' 'include/ieee80211.h:#define TID_NUM[[:space:]]+16$$' \
 		'include/sta_info.h:^	struct recv_reorder_ctrl recvreorder_ctrl\[TID_NUM\];$$' \
-		'include/rtw_mlme.h:#define RTW_DYNAMIC_CHECK_MS 2000$$' 'include/rtw_security.h:#define _NO_PRIVACY_[[:space:]]+0x0$$' 'include/rtw_security.h:#define _WEP40_[[:space:]]+0x1$$' 'include/rtw_security.h:#define _AES_[[:space:]]+0x4$$'; do \
+		'include/rtw_mlme.h:#define RTW_DYNAMIC_CHECK_MS 2000$$' 'include/rtw_security.h:#define _NO_PRIVACY_[[:space:]]+0x0$$' 'include/rtw_security.h:#define _WEP40_[[:space:]]+0x1$$' 'include/rtw_security.h:#define _AES_[[:space:]]+0x4$$' \
+		'include/wifi.h:#define WLAN_REASON_PREV_AUTH_NOT_VALID 2$$' 'include/wifi.h:#define WLAN_REASON_DEAUTH_LEAVING[[:space:]]+3$$' 'include/rtw_mlme.h:#define WIFI_MESH_STATE[[:space:]]+0x00000200$$' 'include/rtw_cmd.h:RTW_CMDF_WAIT_ACK = BIT1,$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 	@# the shim's PS_DENY_MGNT_TX: the value the enum in rtw_pwrctrl.h gives it, by position
 	@[ "$$(awk 'BEGIN{p=0;n=0} /typedef enum _PS_DENY_REASON \{/{p=1;next} p&&/^\}/{p=0} p&&/^\tPS_DENY_/{if(index($$0,"PS_DENY_MGNT_TX,")==2){print n;exit} n++}' $(INC)/rtw_pwrctrl.h)" = 6 ] \
@@ -152,6 +154,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	echo '#undef CONFIG_80211N_HT' >> $@
 	awk '/^#define RTW_EXT_AUTH_STATUS_CMD_LEN/ || /^void rtw_set_external_auth_status\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(OSDEP)/ioctl_cfg80211.c >> $@
+	awk '/^static int\tcfg80211_rtw_del_station\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(OSDEP)/ioctl_cfg80211.c >> $@
 	awk '/^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ || \
 	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
 	     /^static bool rtw_sta_entry_free\(/ || /^u32\trtw_free_stainfo\(/ || /^bool rtw_free_stainfo_session\(/ || \
@@ -165,7 +168,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' 'static bool rtw_sta_entry_free\(' 'bool rtw_free_stainfo_session\(' 'static void rtw_sta_session_move\(' 'void rtw_sta_session_restart\(' \
 		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_assoc_port_set\(' 'void rtw_ap_group_port_open\(' 'void rtw_tx_key_handover_end\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' \
 		'static enum rtw_rx_trust rtw_rx_frame_trust\(' 'static int rtw_rx_gate\(' '#define RTW_STA_AUTH_ALGO\(' '#define GET_ENCRY_ALGO\(' '#define rtw_ap_bss_keyed\(adapter\) ' '#define rtw_ap_stopping\(adapter\) ' \
-		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' \
+		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' 'static int[[:space:]]cfg80211_rtw_del_station\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\(' \
 		'#define RTW_ADDBA_TIDS[[:space:]]' 'static inline void rtw_addba_req_sent\(' 'static inline void rtw_addba_req_queued\(' 'static inline int rtw_addba_rsp_awaited\(' \
 		'void rtw_issue_addbareq_cmd\(' 'void process_addba_req\(' 'u8 add_ba_rsp_hdl\(' 'void rtw_rx_reorder_end_drop\(' \

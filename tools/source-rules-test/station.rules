@@ -827,3 +827,45 @@ guard if \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE\) \{ => rtw_list_dele
 count 1 del_asoc_list\[i\] =
 in core/rtw_ap.c
 held del_asoc_list\[i\] = chk_alive_list\[i\]; => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
+
+# The daemon ends a station by its address (the del_station operation of
+# cfg80211: a deauthentication or disassociation it decides on, an operator's
+# kick, its timers). The handler tested what the entry held first and left a
+# station of a network with key management alone while its pairwise key was
+# not installed, reporting the removal as done: a station in its handshake
+# could not be ended by the daemon, and kept its association and its entry.
+# The address alone decides now. The teardown is the one every removal takes,
+# in the hold of the association list's lock that takes the entry off the
+# list. One entry the walk passes over, ahead of the address: one whose
+# session is over. rtw_free_stainfo() unhashed it and takes it off the list
+# next; a teardown of it would be a second one, and its delete event would
+# carry the session of whatever entry the address leads to by then. The walk
+# has stepped to the next entry before it passes over one: a pass ahead of
+# that step would meet the same entry again, without end, under the lock.
+rule the daemon's removal of a station ends its association whatever the entry holds: no test of its key or of its key management stands between the address and the teardown, which runs in the hold of the association list's lock that takes the entry off the list
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_del_station
+guard if \(_rtw_memcmp\(\(u8 \*\)target_mac, psta->cmn.mac_addr, ETH_ALEN\)\) \{ => rtw_list_delete\(&psta->asoc_list\); => pstapriv->asoc_list_cnt--; => break;
+call updated = ap_free_sta_locked\(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\); inside if \(MLME_IS_AP\(padapter\)\)
+never dot8021xalg
+never bpairwise_key_installed
+never ieee8021x_blocked
+guard if \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\) => continue; before if \(_rtw_memcmp\(\(u8 \*\)target_mac, psta->cmn.mac_addr, ETH_ALEN\)\) \{
+order plist = get_next\(plist\); => if \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)
+count 1 rtw_sta_session_live\(
+count 2 updated = ap_free_sta_locked\(
+in os_dep/linux/ioctl_cfg80211.c
+held updated = ap_free_sta_locked\(padapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\); => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
+
+# The del_station operation is an AP's, and a mesh's. The handler's test of
+# the interface's state named the link bit beside the two roles, and
+# check_fwstate() is true when any bit it is given is set: a station or an
+# IBSS interface that was linked passed, and the handler went on to the flush
+# of the key table or to the walk of the association list on an interface
+# that is no AP. nl80211 refuses the request for those interface types before
+# the driver's operation runs (kernels 6.1 and 6.12 read), so the line is the
+# driver's own, behind the kernel's. The role alone decides.
+rule the daemon's removal of a station is refused on an interface that is neither an AP nor a mesh: the handler's state test names the two roles and not the link, and stands before the flush and before the walk
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_del_station
+guard if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{ => return -EINVAL; before (rtw_flush_all_cam_cmd\(|_enter_critical_bh\()
+never _FW_LINKED
+count 1 check_fwstate\(
