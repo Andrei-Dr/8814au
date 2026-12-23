@@ -17,8 +17,8 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-# a kill counts only with a failure line the harness prints: check.sh:56
-# report(), :61, :70; rules.pl:93
+# a kill counts only with a failure line the harness prints: check.sh:53
+# report(), :59, :69; rules.pl:93
 MV_FAIL='^param-docs: '
 . ../lib/mutant-verdict.sh
 mv_init
@@ -48,7 +48,7 @@ mutant() {
 		mv_abort "$name" "STALE: the pattern does not match $file"
 	else
 		run_check; rc=$?
-		if [ "$rc" != 0 ] && ! grep -q -- "$want" "$tmp/check.log"; then
+		if [ "$rc" != 0 ] && ! grep -qF -- "$want" "$tmp/check.log"; then
 			mv_abort "$name" "failed without the expected line: $want" "$tmp/check.log"
 		else
 			# the line shown beside a kill is the expected one

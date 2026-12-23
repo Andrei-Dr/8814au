@@ -19,7 +19,7 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 # a kill counts only with the test's failure line (main.c:39 prints
 # "FAIL main.c:<line>: <check>: ..."), or a sanitizer report, which names the
-# fault (the test is built with -fsanitize, Makefile:43 and :49), or the
+# fault (the test is built with -fsanitize, Makefile:45), or the
 # clock of a removal, which names its case (main.c:4664 prints "ap-auth-test:
 # no end within the clock: <case>"); the bare alarm(20) of main.c:3944 prints
 # nothing, so a hang of the expiry comes out ABORTED
