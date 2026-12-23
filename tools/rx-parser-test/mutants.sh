@@ -496,6 +496,14 @@ mutant "A-MSDU: group-addressed subframe refused" $M \
 	's/if \(check_da && !rtw_rx_addr_is_group\(sf->da\) && !rtw_rx_addr_equal\(sf->da, check_da\)\)/if (check_da \&\& !rtw_rx_addr_equal(sf->da, check_da))/'
 mutant "A-MSDU: subframe source not checked" $M \
 	's/\tif \(check_sa && !rtw_rx_addr_equal\(sf->sa, check_sa\)\)\n\t\treturn 0;\n//'
+mutant "forward: a frame for the AP itself goes back to the air" $M \
+	's/\tif \(rtw_rx_addr_equal\(eth, own\)\)\n\t\treturn 0;\n\treturn 1;\n/\treturn 1;\n/'
+mutant "forward: only a frame for the AP itself goes back to the air" $M \
+	's/\tif \(rtw_rx_addr_equal\(eth, own\)\)\n\t\treturn 0;\n\treturn 1;\n/\tif (!rtw_rx_addr_equal(eth, own))\n\t\treturn 0;\n\treturn 1;\n/'
+mutant "forward: a frame too short for an Ethernet header goes back to the air" $M \
+	's/(rtw_rx_ap_may_forward\(const u8 \*eth, u32 len, const u8 \*own\)\n\{\n)\tif \(len < RTW_RX_ETH_HLEN\)\n\t\treturn 0;\n/$1/'
+mutant "forward: a frame one byte short of an Ethernet header goes back to the air" $M \
+	's/(rtw_rx_ap_may_forward\(const u8 \*eth, u32 len, const u8 \*own\)\n\{\n\tif \(len < RTW_RX_ETH_HLEN)\)/$1 - 1)/'
 
 I=rtw_rx_ie.h
 mutant "elements: header not required" $I \

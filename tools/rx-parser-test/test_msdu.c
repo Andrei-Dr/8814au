@@ -2,7 +2,8 @@
 /*
  * What may be handed to the stack (include/rtw_rx_msdu.h): the gate every
  * MSDU passes (802.1X port, protection, the EAPOL exception and its
- * limits) and the walk over the subframes of an A-MSDU.
+ * limits), what an access point sends back to the air, and the walk over
+ * the subframes of an A-MSDU.
  */
 #include "t.h"
 #include "rtw_rx_msdu.h"
@@ -393,12 +394,82 @@ static void test_subframe_addr(void)
 	      && !rtw_rx_subframe_addr_ok(&sf, other, other), "both address rules not applied together");
 }
 
+/*
+ * What an access point sends back to the air (rtw_rx_ap_may_forward()), for
+ * the frame of len bytes that starts with this Ethernet header. The frame is
+ * all the function is given: a buffer that ends where the frame ends.
+ */
+static int fwd(const u8 *da, u16 proto, u32 len)
+{
+	static const u8 sender[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x05 };
+	u8 e[48], *h;
+	int f;
+
+	memset(e, 0, sizeof(e));
+	memcpy(e, da, 6);
+	memcpy(e + 6, sender, 6);
+	e[12] = (u8)(proto >> 8);
+	e[13] = (u8)proto;
+	h = t_exact(e, len);
+	f = rtw_rx_ap_may_forward(h, len, own);
+	t_exact_free(h, len);
+	return f;
+}
+
+static void test_ap_forward(u64 seed)
+{
+	static const u8 *const das[] = { own, other, bcast, pae };
+	static const char *const da_names[] = { "the AP itself", "another station", "broadcast", "the PAE group address" };
+	static const u16 protos[] = { 0x0800, 0x0806, 0x86dd, 0x0040 };
+	struct t_rng r = { (seed ? seed : 0x9e3779b97f4a7c15ULL) ^ 0x5851f42d4c957f2dULL };
+	u8 e[14];
+	unsigned int i, j;
+	u32 len;
+
+	if (!r.s)
+		r.s = 1;
+
+	/* a frame for another station or for a group goes back to the air, one for the AP itself does not */
+	for (i = 0; i < ARRAY_SIZE(protos); i++) {
+		for (len = 14; len <= 46; len += 32) {
+			CHECK(!fwd(own, protos[i], len), "a frame for the AP itself forwarded (type %04x, %u bytes)", protos[i], len);
+			CHECK(fwd(other, protos[i], len), "a frame for another station not forwarded (type %04x, %u bytes)", protos[i], len);
+			CHECK(fwd(bcast, protos[i], len), "a broadcast frame not forwarded (type %04x, %u bytes)", protos[i], len);
+			CHECK(fwd(pae, protos[i], len), "a frame for a group address not forwarded (type %04x, %u bytes)", protos[i], len);
+		}
+	}
+
+	/* too short to hold an Ethernet header: for nobody, and nothing behind its end is read */
+	for (len = 0; len < 14; len++)
+		for (j = 0; j < ARRAY_SIZE(das); j++)
+			CHECK(!fwd(das[j], 0x0800, len), "a frame of %u bytes for %s forwarded", len, da_names[j]);
+	/* the length given decides, not the bytes that happen to stand behind it */
+	memcpy(e, other, 6);
+	memcpy(e + 6, own, 6);
+	e[12] = 0x08;
+	e[13] = 0x00;
+	CHECK(!rtw_rx_ap_may_forward(e, 13, own), "a frame one byte short of an Ethernet header forwarded");
+	CHECK(rtw_rx_ap_may_forward(e, 14, own), "a frame of an Ethernet header and nothing more not forwarded");
+
+	/* against the rule written out once more */
+	for (i = 0; i < 20000; i++) {
+		u16 proto = protos[t_below(&r, ARRAY_SIZE(protos))];
+		int want;
+
+		j = t_below(&r, ARRAY_SIZE(das));
+		len = t_below(&r, 48);
+		want = len >= 14 && das[j] != own;
+		CHECK(fwd(das[j], proto, len) == want, "forward: type %04x, %u bytes, for %s", proto, len, da_names[j]);
+	}
+}
+
 void test_msdu(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x9e3779b97f4a7c15ULL };
 
 	test_gate(&r);
 	test_gate_link();
+	test_ap_forward(seed);
 	test_amsdu_fixed();
 	test_subframe_addr();
 	test_amsdu_random(iters / 4 + 2000, &r);

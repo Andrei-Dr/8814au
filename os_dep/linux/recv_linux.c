@@ -532,7 +532,12 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 
 			/* RTW_INFO("bmcast=%d\n", bmcast); */
 
-			if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {
+			/*
+			 * What goes back to the air, to its station or to the
+			 * BSS, is rtw_rx_ap_may_forward()'s to say, ahead of the
+			 * lookup and of the copy made for the BSS.
+			 */
+			if (rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter))) {
 				/* RTW_INFO("not ap psta=%p, addr=%pM\n", psta, ehdr->h_dest); */
 
 				if (bmcast) {

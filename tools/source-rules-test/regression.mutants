@@ -1939,3 +1939,43 @@ perl s/\tif \(psurvey_evt->bss\.Reserved\[0\] != BSS_TYPE_PROB_REQ\n\t    && \(r
 mutant regression 1261 (station-id.rules): the survey's refusal stands ahead of the read of the frame, where the entry is still empty: it refuses nothing
 file core/rtw_mlme_ext.c
 perl s/(\tif \(collect_bss_info\(padapter, precv_frame, \(WLAN_BSSID_EX \*\)&psurvey_evt->bss\) == _FAIL\) \{\n\t\trtw_mfree\(\(u8 \*\)pcmd_obj, sizeof\(struct cmd_obj\)\);\n\t\trtw_mfree\(\(u8 \*\)pevtcmd, cmdsz\);\n\t\treturn;\n\t\}\n\n)(\t\/\*\n\t \* ESS and IBSS exclude each other.*?\n\t \*\/\n\tif \(psurvey_evt->bss\.Reserved\[0\] != BSS_TYPE_PROB_REQ\n.*?\n\t\treturn;\n\t\}\n\n)/$2$1/s
+
+mutant regression 1310 (rx.rules): an AP forwards by the destination address alone again, without asking rtw_rx_ap_may_forward()
+file os_dep/linux/recv_linux.c
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {/
+
+mutant regression 1311 (rx.rules): an AP asks rtw_rx_ap_may_forward() behind the lookup and the copy for the BSS
+file os_dep/linux/recv_linux.c
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{(.*?\n\t+)if \(psta\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {$1if (psta && rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter))) {/s
+
+mutant regression 1312 (rx.rules): an AP asks rtw_rx_ap_may_forward() behind the hand-over to the transmit side
+file os_dep/linux/recv_linux.c
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{(.*?_rtw_xmit_entry\(pkt, pnetdev\);\n\n\t+)if \(bmcast && \(pskb2 != NULL\)\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {$1if (bmcast && (pskb2 != NULL) && rtw_rx_ap_may_forward(pskb2->data, pskb2->len, adapter_mac_addr(padapter))) {/s
+
+mutant regression 1313 (rx.rules): an AP forwards the frames rtw_rx_ap_may_forward() refuses, and only those
+file os_dep/linux/recv_linux.c
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{/if (!rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter))) {/
+
+mutant regression 1314 (rx.rules): an AP forwards a group-addressed frame whatever rtw_rx_ap_may_forward() says
+file os_dep/linux/recv_linux.c
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{/if (rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter)) || bmcast) {/
+
+mutant regression 1315 (rx.rules): an AP asks rtw_rx_ap_may_forward() with a length that is not the frame's
+file os_dep/linux/recv_linux.c
+perl s/rtw_rx_ap_may_forward\(pkt->data, pkt->len, /rtw_rx_ap_may_forward(pkt->data, ETH_HLEN, /
+
+mutant regression 1316 (rx.rules): an AP asks rtw_rx_ap_may_forward() with another address than the interface's
+file os_dep/linux/recv_linux.c
+perl s/rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)/rtw_rx_ap_may_forward(pkt->data, pkt->len, ehdr->h_source)/
+
+mutant regression 1317 (rx.rules): the branch of the frames an AP does not forward hands a group-addressed one to the transmit side all the same
+file os_dep/linux/recv_linux.c
+perl s/(\t+)(DBG_COUNTER\(padapter->rx_logs\.os_indicate_ap_self\);)/$1if (bmcast)\n$1\t_rtw_xmit_entry(pkt, padapter->pnetdev);\n$1$2/
+
+mutant regression 1318 (rx.rules): an AP makes the copy for the BSS ahead of rtw_rx_ap_may_forward()'s answer
+file os_dep/linux/recv_linux.c
+perl s/(\t+)(if \(rtw_rx_ap_may_forward\([^\n]*\n)(.*?)\t+pskb2 = rtw_skb_clone\(pkt\);\n/$1if (bmcast)\n$1\tpskb2 = rtw_skb_clone(pkt);\n$1$2$3/s
+
+mutant regression 1319 (rx.rules): the receive path hands a frame to the transmit side from a second place, which asks nothing
+file core/rtw_recv.c
+perl s/(\t+)(ret = rtw_recv_indicatepkt\(padapter, prframe\);)/$1rtw_xmit(padapter, &prframe->u.hdr.pkt);\n$1$2/

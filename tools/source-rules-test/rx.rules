@@ -145,3 +145,23 @@ in hal/rtl8814a/rtl8814a_hal_init.c
 never hw_var_set_opmode\(padapter, variable, pval\);
 in hal/hal_com.c rtw_hal_mon_crc_err_update
 call rtw_hal_mon_sniff_update\(adapter\); before if \(!hal->monitor_iface
+
+# An AP sends a frame it received back to the air from one place, the
+# hand-over in rtw_os_recv_indicate_pkt(): to the station the frame is for,
+# or to the BSS, with a copy for the stack. Whether a frame may go that way
+# is rtw_rx_ap_may_forward()'s answer (include/rtw_rx_msdu.h, tested by
+# tools/rx-parser-test), asked with the frame's own length and the
+# interface's address; the copy and the hand-over stand inside it. Nothing
+# else of the receive side calls the transmit entry (rtw_xmit(),
+# _rtw_xmit_entry()): what it sends otherwise it did not receive (a frame
+# parked for a station that sleeps, an answer of its own).
+rule an AP hands a received frame to the transmit side, and copies one for its BSS, only where rtw_rx_ap_may_forward() said it may, and nothing else of the receive side calls the transmit entry
+in os_dep/linux/recv_linux.c rtw_os_recv_indicate_pkt
+call _rtw_xmit_entry\(pkt, pnetdev\); inside if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{
+call pskb2 = rtw_skb_clone\(pkt\); inside if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{
+in os_dep/linux/recv_linux.c
+count 1 rtw_rx_ap_may_forward\(
+count 1 rtw_xmit(_entry)?\(
+count 1 rtw_skb_clone\(pkt\)
+in core/rtw_recv.c
+never rtw_xmit(_entry)?\(
