@@ -11,9 +11,11 @@
 #   a clock that ends the run and names no case      ABORTED
 #   a clock line the test itself prints, naming it   killed
 #   a failure line on a run that exited 0            SURVIVED
-# Then the count line, the exit of the run, and the kept logs.
+# Then the count line, the exit of the run, and the kept logs; and the tree
+# check (tree-check.sh) on made-up runners that go around the verdict.
 cd "$(dirname "$0")" || exit 2
-lib=$PWD/mutant-verdict.sh
+here=$PWD
+lib=$here/mutant-verdict.sh
 fails=0 checks=0
 w=$(mktemp -d) || exit 2
 trap 'rm -rf "$w"' EXIT
@@ -102,6 +104,36 @@ printf 'FAIL a\n' > k.log
 printf 'MV_FAIL="^FAIL "\n. "%s"\nmv_init\nmv_judge one 1 k.log\nmv_summary ", 3 skipped (Python < 3.11)"\n' "$lib" > run.sh
 sh run.sh > out.txt 2>&1
 expect "the suffix is not on the count line" [ "$(tail -n 1 out.txt)" = "1 of 1 mutants killed, 0 survived, 0 aborted, 3 skipped (Python < 3.11)" ]
+
+# the tree check on made-up runners: the good ones pass, every way around the
+# verdict fails
+t=$w/tree
+mkr() { mkdir -p "$t/$1" && printf '%b' "$2" > "$t/$1/mutants.sh"; }
+H='. ../lib/mutant-verdict.sh\n'
+mkr good "MV_FAIL='^FAIL '\n${H}mv_init\nmv_judge a 1 x.log\nmv_summary\n"
+mkr suffix "MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary \"\$(echo , 1 skipped)\"\n"
+mkr and "MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary && [ \"\$bad\" = 0 ]\n"
+for bad in "nosource:MV_FAIL='^FAIL '\nmv_init\nmv_summary\n" \
+	"nofail:${H}mv_init\nmv_summary\n" \
+	"dot:MV_FAIL='.'\n${H}mv_init\nmv_summary\n" \
+	"dotstar:MV_FAIL='.*'\n${H}mv_init\nmv_summary\n" \
+	"empty:MV_FAIL=''\n${H}mv_init\nmv_summary\n" \
+	"noinit:MV_FAIL='^FAIL '\n${H}mv_summary\n" \
+	"exit0:MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary; exit 0\n" \
+	"ortrue:MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary || true\n" \
+	"later:MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary\nexit 0\n" \
+	"echo:MV_FAIL='^FAIL '\n${H}mv_init\necho \"killed   a\"\nmv_summary\n" \
+	"printf:MV_FAIL='^FAIL '\n${H}mv_init\nprintf 'SURVIVED %%s\\n' a\nmv_summary\n" \
+	"aborted:MV_FAIL='^FAIL '\n${H}mv_init\necho \"ABORTED  a\"\nmv_summary\n"; do
+	mkr "${bad%%:*}" "${bad#*:}"
+done
+sh "$here/tree-check.sh" "$t" > "$w/tree.txt" 2>&1
+expect "the tree check passes made-up runners that go around the verdict" [ "$?" != 0 ]
+for d in nosource nofail dot dotstar empty noinit exit0 ortrue later echo printf aborted; do
+	expect "the tree check does not refuse the made-up runner \"$d\"" grep -q "^FAIL $d/mutants.sh: " "$w/tree.txt"
+done
+expect "the tree check refuses a good made-up runner" sh -c '! grep -qE "^FAIL (good|suffix|and)/" "$1"' sh "$w/tree.txt"
+expect "the tree check's count is not \"3 of 15\"" grep -qx '3 of 15 mutants.sh take their verdicts from lib/mutant-verdict.sh' "$w/tree.txt"
 
 if [ "$fails" != 0 ]; then
 	echo "mutant-verdict selftest: $fails of $checks checks failed"
