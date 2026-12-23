@@ -18212,6 +18212,19 @@ u8 add_ba_hdl(_adapter *padapter, unsigned char *pbuf)
 		return	H2C_SUCCESS;
 
 #ifdef CONFIG_80211N_HT
+	/*
+	 * Only on the operating channel (rtw_radio_on_oper_ch()): the command
+	 * runs between the steps of a scan too, and the request would go out
+	 * on the channel the scan dwells on. Not sent, and the class waits for
+	 * no answer, as below when the link cannot ask: the data path asks
+	 * again with its next frame of the class. No retry timer is armed, and
+	 * nothing else would give the mark up (addba_timer_hdl()).
+	 */
+	if (rtw_radio_on_oper_ch(padapter) != _TRUE) {
+		psta->htpriv.candidate_tid_bitmap &= ~BIT(pparm->tid);
+		return H2C_SUCCESS;
+	}
+
 	if (((pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS) && (pmlmeinfo->HT_enable)) ||
 	    ((pmlmeinfo->state & 0x03) == WIFI_FW_AP_STATE)) {
 		/* pmlmeinfo->ADDBA_retry_count = 0; */

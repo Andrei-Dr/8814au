@@ -2325,6 +2325,10 @@ mutant regression 2435 (rx.rules): the answer to a peer's ADDBA request goes out
 file core/rtw_mlme_ext.c
 perl s/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) \{\n\t\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n\t\tgoto exit;\n\t\}\n//
 
+mutant regression 2436 (rx.rules): our own ADDBA request goes out wherever the radio is
+file core/rtw_mlme_ext.c
+perl s/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) \{\n\t\tpsta->htpriv.candidate_tid_bitmap &= ~BIT\(pparm->tid\);\n\t\treturn H2C_SUCCESS;\n\t\}\n//
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s

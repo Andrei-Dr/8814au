@@ -562,6 +562,14 @@ rule the answer to a peer's ADDBA request goes out only while the radio is on th
 in core/rtw_mlme_ext.c add_ba_rsp_hdl
 guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) \{ => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => goto exit; before (rtw_rx_reorder_begin|issue_addba_rsp|issue_addba_rsp_wait_ack|rtw_rx_reorder_stop_ba)\(
 
+# Our own ADDBA request goes out from a command the data path queued, which
+# runs between the steps of a scan too: only while the radio is on the
+# operating channel. Away from it the class waits for no answer (no retry
+# timer is armed to give the mark up), so the data path asks again.
+rule our own ADDBA request goes out only while the radio is on the operating channel, and the class waits for no answer when it does not
+in core/rtw_mlme_ext.c add_ba_hdl
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) \{ => psta->htpriv.candidate_tid_bitmap &= ~BIT\(pparm->tid\); => return H2C_SUCCESS; before (issue_addba_req|rtw_sta_set_timer)\(
+
 # What the driver does by its own decision on a link, every few seconds,
 # waits while the radio is away from the operating channel: a probe request
 # or a keep-alive toward a peer there would go out on a channel the peer is
