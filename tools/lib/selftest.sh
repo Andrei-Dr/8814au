@@ -1,0 +1,110 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# The test of mutant-verdict.sh, the verdict every tools/*/mutants.sh takes
+# on its mutants: made-up runs, each with the verdict it must get.
+#   a check that fails, with its failure line       killed, the line beside it
+#   a run that passes                                SURVIVED
+#   a build that fails                               ABORTED
+#   a crash with no failure line (exit 134)          ABORTED
+#   a pattern that no longer matches its file        ABORTED
+#   a clock that ends the run and names no case      ABORTED
+#   a clock line the test itself prints, naming it   killed
+#   a failure line on a run that exited 0            SURVIVED
+# Then the count line, the exit of the run, and the kept logs.
+cd "$(dirname "$0")" || exit 2
+lib=$PWD/mutant-verdict.sh
+fails=0 checks=0
+w=$(mktemp -d) || exit 2
+trap 'rm -rf "$w"' EXIT
+
+# expect <what> <test command...>
+expect() {
+	what=$1; shift
+	checks=$((checks + 1))
+	if ! "$@"; then
+		echo "FAIL selftest: $what"
+		fails=$((fails + 1))
+	fi
+}
+
+mkdir "$w/tool" && cd "$w/tool" || exit 2
+printf 'FAIL t.c:12: key_ok: want 1, got 0\nrest of the run\n' > kill.log
+printf 'all 40 checks pass\n' > pass.log
+printf 'cc: error: t.c:3: expected ;\n' > build.log
+printf 'case 3\ncase 4\n' > crash.log
+: > clock0.log
+printf 'case 7\nFAIL clock: case join_retry ran past 5 s\n' > clock1.log
+printf 'FAIL t.c:9: printed but the run passed\n' > zero.log
+
+cat > run.sh <<EOF
+set -u
+MV_FAIL='^FAIL '
+. "$lib"
+mv_init
+mv_judge "m1 a check fails" 1 kill.log
+mv_judge "m2 the run passes" 0 pass.log
+mv_abort "m3 the build fails" "the build failed" build.log
+mv_judge "m4 a crash" 134 crash.log
+mv_abort "m5 stale" "STALE: the pattern does not match t.c"
+mv_judge "m6 the clock, no line" 142 clock0.log
+mv_judge "m7 the clock names its case" 1 clock1.log
+mv_judge "m8 a line on a pass" 0 zero.log
+mv_summary
+EOF
+sh run.sh > out.txt 2>&1
+rc=$?
+expect "the run exits 0 with survivors and aborted mutants" [ "$rc" != 0 ]
+expect "m1 is not killed with its failure line beside it" grep -qx 'killed   m1 a check fails :: FAIL t.c:12: key_ok: want 1, got 0' out.txt
+expect "m2 is not SURVIVED" grep -qx 'SURVIVED m2 the run passes' out.txt
+expect "m3 (build) is not ABORTED" grep -q '^ABORTED  m3 the build fails (the build failed; log: ' out.txt
+expect "m4 (crash) is not ABORTED with its exit" grep -q '^ABORTED  m4 a crash (exit 134, no failure line; log: ' out.txt
+expect "m5 (stale) is not ABORTED" grep -q '^ABORTED  m5 stale (STALE: the pattern does not match t.c; log: ' out.txt
+expect "m6 (clock, no line) is not ABORTED" grep -q '^ABORTED  m6 the clock, no line (exit 142, no failure line; log: ' out.txt
+expect "m7 (named clock) is not killed with its line" grep -qx 'killed   m7 the clock names its case :: FAIL clock: case join_retry ran past 5 s' out.txt
+expect "m8 (line on a pass) is not SURVIVED" grep -qx 'SURVIVED m8 a line on a pass' out.txt
+expect "no killed line for m3-m6" sh -c '! grep -qE "^killed   m[3-6] " "$1"' sh out.txt
+expect "the last line is not \"2 of 8 mutants killed, 2 survived, 4 aborted\"" [ "$(tail -n 1 out.txt)" = "2 of 8 mutants killed, 2 survived, 4 aborted" ]
+log=$(sed -n 's/^ABORTED  m4 a crash (exit 134, no failure line; log: \(.*\))$/\1/p' out.txt)
+expect "the crash's log is not kept with its name and exit" sh -c 'grep -qx "mutant m4 a crash" "$1" && grep -qx "exit 134" "$1" && grep -qx "case 4" "$1"' sh "${log:-/nonexistent}"
+klog=$(sed -n 's/^mutant logs: //p' out.txt)
+expect "the logs directory is not named, or is not beside the runner" [ -n "$klog" ] && [ "$(dirname "${klog:-/}")" = "$w/tool" ]
+expect "not every judged mutant has its log kept" [ "$(ls "${klog:-/nonexistent}" 2>/dev/null | wc -l | tr -d ' ')" = 8 ]
+
+# a clean run: every mutant killed with its line; exit 0
+mkdir "$w/clean" && cd "$w/clean" || exit 2
+printf 'FAIL a.c:1: x\n' > k.log
+cat > run.sh <<EOF
+MV_FAIL='^FAIL '
+. "$lib"
+mv_init
+mv_judge one 1 k.log
+mv_judge two 2 k.log
+mv_summary
+EOF
+sh run.sh > out.txt 2>&1
+rc=$?
+expect "a clean run does not exit 0" [ "$rc" = 0 ]
+expect "a clean run's last line is not \"2 of 2 mutants killed, 0 survived, 0 aborted\"" [ "$(tail -n 1 out.txt)" = "2 of 2 mutants killed, 0 survived, 0 aborted" ]
+
+# no mutant at all: the run fails; no MV_FAIL: the runner is refused
+mkdir "$w/none" && cd "$w/none" || exit 2
+printf 'MV_FAIL=x\n. "%s"\nmv_init\nmv_summary\n' "$lib" > run.sh
+sh run.sh > out.txt 2>&1
+expect "a run of no mutant exits 0" [ "$?" != 0 ]
+printf '. "%s"\nmv_init\necho reached\n' "$lib" > run2.sh
+sh run2.sh > out2.txt 2>&1
+expect "mv_init without MV_FAIL does not stop the run" sh -c '[ "$1" != 0 ] && ! grep -q reached "$2"' sh "$?" out2.txt
+
+# a suffix for the count line (a runner's own extra count)
+mkdir "$w/suffix" && cd "$w/suffix" || exit 2
+printf 'FAIL a\n' > k.log
+printf 'MV_FAIL="^FAIL "\n. "%s"\nmv_init\nmv_judge one 1 k.log\nmv_summary ", 3 skipped (Python < 3.11)"\n' "$lib" > run.sh
+sh run.sh > out.txt 2>&1
+expect "the suffix is not on the count line" [ "$(tail -n 1 out.txt)" = "1 of 1 mutants killed, 0 survived, 0 aborted, 3 skipped (Python < 3.11)" ]
+
+if [ "$fails" != 0 ]; then
+	echo "mutant-verdict selftest: $fails of $checks checks failed"
+	exit 1
+fi
+echo "mutant-verdict selftest: $checks of $checks checks passed"
