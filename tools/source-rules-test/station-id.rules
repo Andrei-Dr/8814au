@@ -278,3 +278,19 @@ count 1 hidden_bss_cnt
 count 1 ^if \(hidden\)$
 count 4 channel_set
 only channel_set\[ => channel_set\[ch_set_idx\]
+
+# ESS and IBSS exclude each other, and collect_bss_info() gives a beacon or
+# probe response that sets both neither a type nor an address: the zero of
+# its type field reads as IBSS, at the all-zero address. One such frame from
+# anyone in range stood in the scan results as an ad hoc network nobody
+# runs. The survey makes no entry of it. It asks the capability of the entry
+# it was just handed, behind the read of the frame, and not of an entry made
+# from a probe request, whose first bytes are elements the sender chose.
+rule a beacon or probe response whose capability says both ESS and IBSS makes no scan entry: the survey refuses it whole, behind the read of the frame and ahead of everything the entry is used for, and an entry made from a probe request, which has no capability field, is not asked
+in core/rtw_mlme_ext.c report_survey_event
+guard if \(collect_bss_info\(padapter, precv_frame, \(WLAN_BSSID_EX \*\)&psurvey_evt->bss\) == _FAIL\) \{ => rtw_mfree\(\(u8 \*\)pcmd_obj, sizeof\(struct cmd_obj\)\); => rtw_mfree\(\(u8 \*\)pevtcmd, cmdsz\); => return; before rtw_get_capability\(
+guard if \(psurvey_evt->bss\.Reserved\[0\] != BSS_TYPE_PROB_REQ && \(rtw_get_capability\(&psurvey_evt->bss\) & \(cap_ESS \| cap_IBSS\)\) == \(cap_ESS \| cap_IBSS\)\) \{ => rtw_mfree\(\(u8 \*\)pcmd_obj, sizeof\(struct cmd_obj\)\); => rtw_mfree\(\(u8 \*\)pevtcmd, cmdsz\); => return; before (psurvey_evt->bss\.InfrastructureMode|channel_set|rtw_enqueue_cmd\(|sitesurvey_res\.bss_cnt\+\+)
+count 1 rtw_get_capability\(
+count 1 collect_bss_info\(
+count 1 rtw_enqueue_cmd\(
+count 1 sitesurvey_res\.bss_cnt\+\+

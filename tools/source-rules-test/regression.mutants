@@ -1919,3 +1919,23 @@ perl s/\n\t    && (psurvey_evt->bss\.Configuration\.DSConfig == rtw_get_oper_ch\
 mutant regression 1256 (station-id.rules): the channel a scan entry names is compared with the channel of the interface's link, which stays where it was while a scan moves the radio, not with the channel the radio is on
 file core/rtw_mlme_ext.c
 perl s/(psurvey_evt->bss\.Configuration\.DSConfig == )rtw_get_oper_ch\(padapter\)/$1padapter->mlmeextpriv.cur_channel/
+
+mutant regression 1257 (station-id.rules): a beacon or probe response whose capability says both ESS and IBSS makes a scan entry again: the survey's refusal is gone
+file core/rtw_mlme_ext.c
+perl s/\tif \(psurvey_evt->bss\.Reserved\[0\] != BSS_TYPE_PROB_REQ\n\t    && \(rtw_get_capability\(&psurvey_evt->bss\) & \(cap_ESS \| cap_IBSS\)\) == \(cap_ESS \| cap_IBSS\)\) \{\n\t\trtw_mfree\(\(u8 \*\)pcmd_obj, sizeof\(struct cmd_obj\)\);\n\t\trtw_mfree\(\(u8 \*\)pevtcmd, cmdsz\);\n\t\treturn;\n\t\}\n\n//
+
+mutant regression 1258 (station-id.rules): the survey refuses every frame whose capability has the IBSS bit, an ad hoc network's beacon included, where it is to refuse only one that says both ESS and IBSS
+file core/rtw_mlme_ext.c
+perl s/\(rtw_get_capability\(&psurvey_evt->bss\) & \(cap_ESS \| cap_IBSS\)\) == \(cap_ESS \| cap_IBSS\)\) \{/(rtw_get_capability(&psurvey_evt->bss) & cap_IBSS)) {/
+
+mutant regression 1259 (station-id.rules): the survey's refusal of a frame that says both ESS and IBSS stands behind the hand-over of the entry to the command thread: the scan entry is made, and its buffers are freed under it
+file core/rtw_mlme_ext.c
+perl s/(\tif \(psurvey_evt->bss\.Reserved\[0\] != BSS_TYPE_PROB_REQ\n\t    && \(rtw_get_capability\(&psurvey_evt->bss\) & \(cap_ESS \| cap_IBSS\)\) == \(cap_ESS \| cap_IBSS\)\) \{\n\t\trtw_mfree\(\(u8 \*\)pcmd_obj, sizeof\(struct cmd_obj\)\);\n\t\trtw_mfree\(\(u8 \*\)pevtcmd, cmdsz\);\n\t\treturn;\n\t\}\n\n)(.*?\trtw_enqueue_cmd\(pcmdpriv, pcmd_obj\);\n\n)/$2$1/s
+
+mutant regression 1260 (station-id.rules): the survey asks an entry made from a probe request for a capability too, which it does not have: two bits of an element its sender chose decide whether the entry is made
+file core/rtw_mlme_ext.c
+perl s/\tif \(psurvey_evt->bss\.Reserved\[0\] != BSS_TYPE_PROB_REQ\n\t    && \(rtw_get_capability\(/\tif ((rtw_get_capability(/
+
+mutant regression 1261 (station-id.rules): the survey's refusal stands ahead of the read of the frame, where the entry is still empty: it refuses nothing
+file core/rtw_mlme_ext.c
+perl s/(\tif \(collect_bss_info\(padapter, precv_frame, \(WLAN_BSSID_EX \*\)&psurvey_evt->bss\) == _FAIL\) \{\n\t\trtw_mfree\(\(u8 \*\)pcmd_obj, sizeof\(struct cmd_obj\)\);\n\t\trtw_mfree\(\(u8 \*\)pevtcmd, cmdsz\);\n\t\treturn;\n\t\}\n\n)(\t\/\*\n\t \* ESS and IBSS exclude each other.*?\n\t \*\/\n\tif \(psurvey_evt->bss\.Reserved\[0\] != BSS_TYPE_PROB_REQ\n.*?\n\t\treturn;\n\t\}\n\n)/$2$1/s
