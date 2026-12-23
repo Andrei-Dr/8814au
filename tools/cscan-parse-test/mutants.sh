@@ -15,11 +15,12 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 # a kill counts only with a failure line: the tests' (main.c:52 and pno.c:40
-# print "<file>:<line>: <check>"), the clock's (the alarm handler prints
-# "cscan_parse_test: a parse did not end", main.c:59), the source check's
-# (Makefile:82), or a sanitizer report, which names the fault (the tests are
-# built with -fsanitize, Makefile:23 and :25)
-MV_FAIL='^(main|pno)\.c:[0-9]+: |^cscan_parse_test: a parse did not end$|^sources: rtw_wx_set_scan\(\) prints the requested SSID without a bound'
+# print "<file>:<line>: <check>"), the source check's (Makefile:82), or a
+# sanitizer report, which names the fault (the tests are built with
+# -fsanitize, Makefile:23 and :25); the clock's line ("cscan_parse_test: a
+# parse did not end", main.c:59) names no case, so a parse that hangs comes
+# out ABORTED
+MV_FAIL='^(main|pno)\.c:[0-9]+: |^sources: rtw_wx_set_scan\(\) prints the requested SSID without a bound'
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
 mv_init

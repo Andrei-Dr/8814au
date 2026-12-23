@@ -18,10 +18,11 @@ trap 'exit 130' HUP INT TERM
 # a kill counts only with the model's failure line: a scenario that fails
 # (model.c:655 and :684 print "FAIL <scenario> (timeouts <n>, wakes lost
 # <n>): ...", model.c:770 "FAIL self-check: ...") or steps the model refuses
-# (model.c:87 prints "model: <function>: <what> (step <step>)", model.c:79
-# "model: the steps of <function> are missing"); its silent exit(3) on a
-# state space that does not fit (model.c:351, :369, :637, :663) is not one
-MV_FAIL='^FAIL [^:]+ \(timeouts [0-9]+, wakes lost [0-9]+\): |^FAIL self-check: |^model: '
+# (model.c:87 prints "model: <function>: <what> (step <step>)"); its other
+# messages (model.c:79, steps not found; :94 and :715-725, the model's
+# capacity) and its silent exit(3) on a state space that does not fit
+# (model.c:351, :369, :637, :663) are not kills
+MV_FAIL='^FAIL [^:]+ \(timeouts [0-9]+, wakes lost [0-9]+\): |^FAIL self-check: |^model: [^ ]+: .* \(step [^)]*\)$'
 . ../lib/mutant-verdict.sh
 mv_init
 

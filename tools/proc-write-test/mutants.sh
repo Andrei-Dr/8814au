@@ -27,7 +27,7 @@ trap 'exit 130' HUP INT TERM
 # efuse_raw.awk:75-94; wext_args.awk:103,112; rrm_dbg.awk:47,57
 # a sanitizer report counts too: the test is built with -fsanitize, and
 # mutants here remove a bound, a check or a free
-MV_FAIL='^FAIL |^set_priv: (a second block|a block freed|[0-9]+ bytes copied)|^[a-z_0-9]+_(extract|names)\.h: |^wow_pattern_test: the sizes|^reject: (the control|REJECT=)|^sources: (.* missing$|a copy_from_user|a bound above)|^efuse_raw: (rtw_mp_efuse_get\(\) frees [a-z_]+(, | blocks, not 2)|[0-9]+ of the 5 |a pointer of )|^wext_args: the argument block of |^rrm_dbg: the reply block is not |^#error the (debug commands of rrm|parse of a private command) '
+MV_FAIL='^FAIL |^set_priv: (a second block|a block freed|[0-9]+ bytes copied)|^[a-z_0-9]+_(extract|names)\.h: |^wow_pattern_test: the sizes|^reject: (the control|REJECT=)|^sources: (a copy_from_user|a bound above)|^efuse_raw: (rtw_mp_efuse_get\(\) frees [a-z_]+(, | blocks, not 2)|[0-9]+ of the 5 |a pointer of )|^wext_args: the argument block of |^rrm_dbg: the reply block is not '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
 mv_init
