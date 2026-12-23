@@ -5221,7 +5221,7 @@ perl s/(\t{5}sta_rx_beacon_uncount\(precv_frame->u\.hdr\.psta\);\n)\t{5}return _
 
 mutant regression 2159 (beacon-link.rules): the link's beacon is told by the join's keys instead of the channel the link runs on, so a wrong reference silences every honest beacon
 file core/rtw_wlan_util.c
-perl s/rtw_is_chbw_grouped\(pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset/rtw_is_chbw_grouped(cur_beacon->ch, cur_beacon->bw, cur_beacon->offset/
+perl s/recv_beacon\.offset != pmlmeext->cur_ch_offset;/recv_beacon.offset != cur_beacon->offset;/
 
 mutant regression 2160 (beacon-link.rules): a beacon whose keys name a channel outside the join's group ends the link again
 file core/rtw_wlan_util.c
@@ -5273,11 +5273,11 @@ perl s/\t\trtw_csa_pend_tick\(padapter\);\n//
 
 mutant regression 2172 (beacon-link.rules): the pending switch is stepped before the lock is taken
 file core/rtw_wlan_util.c
-perl s/(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\top = rtw_csa_pend_event\([^\n]*\n)/$2$1/
+perl s/(\tu8 kick;\n\t_irqL irqL;\n\n)(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)((?:[^\n]*\n){4})/$1$3$2/
 
 mutant regression 2173 (beacon-link.rules): the switch is queued with the link's lock held
 file core/rtw_wlan_util.c
-perl s/(\top = rtw_csa_pend_event\([^\n]*\n)\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n(.*?\t\trtw_csa_act\(padapter, op\.act, op\.act_owned\);\n)/$1$2\t_exit_critical_bh(&pmlmepriv->lock, &irqL);\n/s
+perl s/\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\n\tif \(kick\)\n\t\trtw_mi_os_xmit_schedule\(padapter\);\n\tif \(op\.act\)\n\t\trtw_csa_act\(padapter, op\.act, op\.act_owned\);\n)/$1\t_exit_critical_bh(&pmlmepriv->lock, &irqL);\n/
 
 mutant regression 2174 (beacon-link.rules): an action frame that names no channel cancels a pending switch
 file core/rtw_wlan_util.c
@@ -5285,7 +5285,7 @@ perl s/\t\tif \(is_beacon\)\n/\t\tif (1)\n/
 
 mutant regression 2175 (beacon-link.rules): the pending switch outlives its end at a join or with the link
 file core/rtw_wlan_util.c
-perl s/\theld = rtw_csa_pend_reset\(&pmlmepriv->csa_pend\);/\theld = 0;/
+perl s/rtw_csa_pend_reset\(&pmlmepriv->csa_pend\)\);/0);/
 
 mutant regression 2176 (beacon-link.rules): a beacon without the element no longer cancels a pending switch
 file core/rtw_wlan_util.c
@@ -5313,7 +5313,7 @@ perl s/\tpmlmepriv->bcn_keys_differ_told = _FALSE;\n//
 
 mutant regression 2182 (beacon-link.rules): the pending switch is cleared without the lock its stepper holds
 file core/rtw_wlan_util.c
-perl s/\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\theld = rtw_csa_pend_reset)/$1/
+perl s/\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\tkick = rtw_csa_hold_release\(adapter_to_rfctl)/$1/
 
 mutant regression 2183 (beacon-link.rules): the fast transition twin no longer takes the keys of the beacon it starts on
 file core/rtw_mlme_ext.c
@@ -5341,7 +5341,7 @@ perl s/u8 plan_has = ch && rtw_rfctl_chset_has_ch\(rfctl, ch\);/u8 plan_has = 1;
 
 mutant regression 2484 (beacon-link.rules): a canceled switch keeps the station silent
 file core/rtw_wlan_util.c
-perl s/\trtw_csa_hold_release\(padapter, op\.release\);\n//
+perl s/\tkick = rtw_csa_hold_release\(rfctl, op\.release\);\n/\tkick = 0;\n/
 
 mutant regression 2485 (beacon-link.rules): a pending switch takes over the hold of another switch on its way
 file core/rtw_wlan_util.c
@@ -5361,7 +5361,7 @@ perl s/if \(ch && rfctl->csa_ch == ch\)/if (ch)/
 
 mutant regression 2489 (beacon-link.rules): the hold outlives a lost link or an interface taken down
 file core/rtw_mlme_ext.c
-perl s/\trtw_csa_pend_end\(padapter\);\n#endif\n\n\tif \(MLME_IS_AP\(padapter\)\)/#endif\n\n\tif (MLME_IS_AP(padapter))/
+perl s/\trtw_csa_pend_end\(padapter\);\n#endif\n\n#ifdef CONFIG_MCC_MODE/#endif\n\n#ifdef CONFIG_MCC_MODE/
 
 mutant regression 2490 (beacon-link.rules): a new link starts silent under the hold of the link before
 file core/rtw_mlme_ext.c
