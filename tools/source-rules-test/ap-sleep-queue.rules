@@ -1,0 +1,43 @@
+# What an access point parks for stations in power save comes out of the one
+# pool of transmit frames every station shares, and a station is taken to be
+# asleep on a header bit nothing authenticates. tools/ap-sleepq-test runs the
+# code that parks and releases the frames; these rules hold the shape of the
+# two bounds: where they stand, what they compare, what a dropped frame is
+# given back with.
+
+rule a frame is parked for a station only once room was made under the bounds, inside the test that the station is asleep; a frame that finds no room goes back to the pool and is taken
+in core/rtw_xmit.c xmitframe_enqueue_for_sleeping_sta
+guard if \(!rtw_sleepq_make_room\(padapter, psta\)\) \{ => rtw_free_xmitframe\(&padapter->xmitpriv, pxmitframe\); => ret = _TRUE; => goto exit; before wmmps_ac = rtw_sleepq_wmmps_ac\(psta, pattrib->priority\);
+order if \(psta->state & WIFI_SLEEP_STATE\) \{ => if \(rtw_tim_map_is_set\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\)\) \{ => if \(!rtw_sleepq_make_room\(padapter, psta\)\) \{ => psta->sleepq_ac_len\+\+;
+count 1 rtw_sleepq_make_room\(
+count 1 rtw_free_xmitframe\(
+count 2 psta->sleepq_len\+\+;
+
+rule one station's sleep queue holds half the pool at most and all of them leave a quarter of it; at either bound the station's oldest parked frame makes the room
+in core/rtw_xmit.c rtw_sleepq_make_room
+guard if \(psta->sleepq_len < RTW_SLEEPQ_STA_MAX && !rtw_sleepq_all_full\(padapter\)\) => return _TRUE;
+call return rtw_sleepq_drop_oldest\(padapter, psta\);
+in core/rtw_xmit.c
+need ^#define RTW_SLEEPQ_RESERVE \(NR_XMITFRAME / 4\)$
+need ^#define RTW_SLEEPQ_STA_MAX \(NR_XMITFRAME / 2\)$
+need ^#define RTW_SLEEPQ_ALL_MAX \(NR_XMITFRAME - RTW_SLEEPQ_RESERVE\)$
+
+rule the parked frame that gives way is the head of the queue: unlinked, taken off both counts and given back to the pool
+in core/rtw_xmit.c rtw_sleepq_drop_oldest
+guard if \(rtw_end_of_queue_search\(phead, plist\) == _TRUE\) => return _FALSE; before LIST_CONTAINOR
+order rtw_list_delete\(&poldest->list\); => psta->sleepq_len--; => rtw_free_xmitframe\(pxmitpriv, poldest\);
+guard if \(rtw_sleepq_wmmps_ac\(psta, poldest->attrib\.priority\)\) => psta->sleepq_ac_len--;
+need ^_list \*plist = get_next\(phead\);$
+
+rule the frames parked for all stations are counted over the station table, the group's queue left out, and only a pool with fewer free frames than the reserve asks for the count
+in core/rtw_xmit.c rtw_sleepq_all_full
+guard if \(pxmitpriv->free_xmitframe_cnt >= RTW_SLEEPQ_RESERVE\) => return _FALSE;
+guard if \(psta != pstapriv->bcmc_entry\) => parked \+= psta->sleepq_len;
+call return parked >= RTW_SLEEPQ_ALL_MAX;
+need ^for \(i = 0; i < NUM_STA; i\+\+\)
+
+rule the release of parked frames on wake and on a trigger frame drops none
+in core/rtw_xmit.c wakeup_sta_to_xmit
+never rtw_sleepq_|rtw_free_xmitframe
+in core/rtw_xmit.c xmit_delivery_enabled_frames
+never rtw_sleepq_|rtw_free_xmitframe
