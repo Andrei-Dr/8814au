@@ -32,21 +32,22 @@ call sta->dot8021xalg = 0; before sta->flags &= ~WLAN_STA_MFP;
 rule a station's join starts the entry of its AP without the mark of management frame protection, for the entry's own session, and reads no element and no setting for it
 in core/rtw_mlme.c rtw_joinbss_update_stainfo
 need ^rtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);$
-count 1 rtw_sta_mfp_event\(
+count 2 rtw_sta_mfp_event\(
 never flags.*WLAN_STA_MFP
 never rtw_parse_wpa2_ie\(
 
 rule a station marks its AP as protecting management frames when the management group key of the association is handed over: behind the key lock, for the association the entry was looked up in, with the station's own part
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_encryption
 order _enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => _exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);
-count 1 rtw_sta_mfp_event\(
+count 1 rtw_sta_mfp_event\(.*RTW_PMF_STA_IGTK
+count 2 rtw_sta_mfp_event\(
 in os_dep/linux/ioctl_linux.c wpa_set_encryption
 order _enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => _exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);
 count 1 rtw_sta_mfp_event\(
 
 rule the mark of a station's AP is written in one place: under the lock a session ends under, for the session its caller holds, as rtw_pmf_sta_mark() decides with this association's pairwise key
 in core/rtw_sta_mgt.c rtw_sta_mfp_event
-order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => there = rtw_get_stainfo_locked\(pstapriv, addr\) == psta && rtw_sta_session_same\(psta->session, session\); => if \(there\) \{ => if \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp, psta->bpairwise_key_installed == _TRUE\)\) => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => there = rtw_get_stainfo_locked\(pstapriv, addr\) == psta && rtw_sta_session_same\(psta->session, session\); => if \(there\) \{ => if \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp, psta->bpairwise_key_installed == _TRUE, psta->mfp_by_connect\)\) => psta->mfp_by_connect = rtw_pmf_sta_required\(psta->mfp_by_connect, event\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
 need ^psta->flags \|= WLAN_STA_MFP;$
 need ^psta->flags &= ~WLAN_STA_MFP;$
 in core/rtw_sta_mgt.c
@@ -70,4 +71,41 @@ count 1 rtw_bip_keys_forget\(
 in core/rtw_security.c rtw_bip_keys_forget
 order sec->binstallBIPkey = _FALSE; => _rtw_memset\(sec->dot11wBIPKey, 0, sizeof\(sec->dot11wBIPKey\)\);
 need ^sec->dot11wBIPrxpn.val = 0;$
+
+# What a connect request says of the association it asks for. A request
+# that requires management frame protection and names a BSS is user space's
+# own decision for that BSS, and the pairwise key is its proof: then the
+# pairwise key marks the AP, on a link whose handshake hands no management
+# group key over as well. The word is of one association. It is kept beside
+# the mark, forgotten by every join, and taken only by the join the request
+# asked for: while the request waits for its answer, for the BSS it names,
+# and not on a roam of the driver (rtw_pmf_connect_required(), which
+# tools/pmf-test checks over every input). A join the driver starts by
+# itself has no request. Kept from the AP that was left, the word would mark
+# the next AP by its pairwise key whether it protects or not.
+
+rule a station's join takes what the connect request said of the association only where the join is the request's, for the entry's own session
+in core/rtw_mlme.c rtw_joinbss_update_stainfo
+call rtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_REQUIRED, false\); inside if \(rtw_joinbss_mfp_by_connect\(padapter, pnetwork->network.MacAddress\)\)
+count 1 RTW_PMF_STA_REQUIRED
+in core/rtw_mlme.c rtw_joinbss_mfp_by_connect
+need ^return rtw_cfg80211_connect_mfp_required\(padapter, bssid\);$
+
+rule what a connect request said is read for the join it waits for: under the lock the request is kept under, for the BSS it names, not on a roam of the driver
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_connect_mfp_required
+order _enter_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\); => required = rtw_pmf_connect_required\(pwdev_priv->connect_req != NULL, pwdev_priv->connect_mfp_required, _rtw_memcmp\(pwdev_priv->connect_mfp_bssid, bssid, ETH_ALEN\) == _TRUE, rtw_to_roam\(padapter\) > 0\); => _exit_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\);
+
+rule a connect request's word on management frame protection is recorded with the request, and only for a request that requires it of a BSS it names
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
+call pwdev_priv->connect_mfp_required = rtw_connect_mfp_bound\(sme, pwdev_priv->connect_mfp_bssid\); inside if \(have_req\) \{
+in os_dep/linux/ioctl_cfg80211.c rtw_connect_mfp_bound
+need ^if \(sme->mfp == NL80211_MFP_REQUIRED && sme->bssid && rtw_validate_bssid\(\(u8 \*\)sme->bssid\) == _TRUE\) \{$
+call _rtw_memcpy\(bssid, sme->bssid, ETH_ALEN\); inside if \(sme->mfp == NL80211_MFP_REQUIRED && sme->bssid && rtw_validate_bssid\(\(u8 \*\)sme->bssid\) == _TRUE\) \{
+in os_dep/linux/ioctl_cfg80211.c
+count 1 connect_mfp_required =
+
+rule a station marks its AP by the pairwise key of an association whose connect request required protection: for a key that is in place, for the association the entry was looked up in, with the station's own part
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_encryption
+call rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\); inside if \(sta_open\)
+count 1 RTW_PMF_STA_PTK
 

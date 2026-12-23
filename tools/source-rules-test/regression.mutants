@@ -5154,3 +5154,24 @@ perl s/(\tthere = rtw_get_stainfo_locked\(pstapriv, addr\) == psta\n\t\t&& rtw_s
 mutant regression 1949 (mfp-mark.rules): the set-key path of the wireless extensions marks the AP for a station that does not take part
 file os_dep/linux/ioctl_linux.c
 perl s/RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);/RTW_PMF_STA_IGTK, true);/
+
+mutant regression 2280 (mfp-mark.rules): every join takes the connect request at its word -- a roam the driver makes by itself keeps the word of the request before, and the pairwise key marks an AP that does not protect
+file core/rtw_mlme.c
+perl s/\t\tif \(rtw_joinbss_mfp_by_connect\(padapter, pnetwork->network\.MacAddress\)\)\n\t(\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_REQUIRED)/$1/
+
+mutant regression 2281 (mfp-mark.rules): what a connect request said is read whether or not one waits for its answer -- the word of a request that was answered long ago marks a later join
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_pmf_connect_required\(pwdev_priv->connect_req != NULL, /rtw_pmf_connect_required(1, /
+
+mutant regression 2282 (mfp-mark.rules): what a connect request said is taken for whatever BSS was joined -- another BSS than the one user space decided on is marked by its pairwise key
+file os_dep/linux/ioctl_cfg80211.c
+perl s/_rtw_memcmp\(pwdev_priv->connect_mfp_bssid, bssid, ETH_ALEN\) == _TRUE,/1,/
+
+mutant regression 2283 (mfp-mark.rules): a connect request that names no BSS is recorded as requiring protection -- the driver picks the BSS and the word of the request goes with it
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(sme->mfp == NL80211_MFP_REQUIRED && sme->bssid && rtw_validate_bssid\(\(u8 \*\)sme->bssid\) == _TRUE\) \{\n\t\t_rtw_memcpy\(bssid, sme->bssid, ETH_ALEN\);\n/if (sme->mfp == NL80211_MFP_REQUIRED) {\n/
+
+mutant regression 2284 (mfp-mark.rules): a pairwise key that is taken away marks the AP -- the mark is set with no key behind it
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t{5}if \(sta_open\)\n\t(\t{5}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK)/$1/
+

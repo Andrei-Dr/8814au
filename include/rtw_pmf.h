@@ -17,16 +17,18 @@
  * bip_key: a BIP key (IGTK) is installed. mfp_peer: the frame comes from a
  * station entry marked as protecting management frames (WLAN_STA_MFP): an
  * AP marks a station by the association request it accepted, a station
- * marks its AP by the management group key of the association
- * (rtw_pmf_sta_mark(), below). peer_keyed: that entry's pairwise key is
- * installed.
+ * marks its AP by a key of the association: the management group key, or
+ * the pairwise key where the connect request required protection of the
+ * BSS it names (rtw_pmf_sta_mark(), below). peer_keyed: that entry's
+ * pairwise key is installed.
  *
  * The rules hold from the BIP key on, and also for a marked peer with its
  * pairwise key when no BIP key is in: an AP's station is marked before any
- * BIP key need be there, and a station's BIP key can be taken away while
- * the association it marked goes on. Asking for the BIP key alone left
- * such a link without any of the rules, its unicast frames included, which
- * the pairwise key protects.
+ * BIP key need be there, a station's AP can be marked by its pairwise key
+ * ahead of the BIP key or with none to come, and a station's BIP key can
+ * be taken away while the association it marked goes on. Asking for the
+ * BIP key alone left such a link without any of the rules, its unicast
+ * frames included, which the pairwise key protects.
  *
  * With neither, nothing is checked, as before: a frame with the Protected
  * bit can be a shared-key authentication frame of a network without
@@ -85,11 +87,24 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
  *
  * mark: the record as it is. own_mfp: this station takes part (the RSN
  * element it associates with says so). peer_keyed: the pairwise key of this
- * association is installed.
+ * association is installed. required: the connect request that asked for
+ * this association required protection of the BSS it named
+ * (rtw_pmf_sta_required()).
  *
  * RTW_PMF_STA_ASSOC, an association begins (a first join, a reassociation,
  * a roam the driver makes by itself): clear, whatever the association
  * before left, and whatever keys of it are still in their slots.
+ * RTW_PMF_STA_REQUIRED, the join is the one a connect request asked for
+ * with protection required, to the BSS it named
+ * (rtw_pmf_connect_required()): the mark does not move, the word is kept.
+ * RTW_PMF_STA_PTK, user space hands the pairwise key of the association
+ * over: set, if this station takes part and the request required
+ * protection. The request is user space's own decision for one BSS, and
+ * the pairwise key is its proof: a supplicant that requires protection
+ * installs that key only once a message the key verified has confirmed the
+ * RSN element it decided on. So a link whose handshake hands no management
+ * group key over is marked as well, and no frame passes between the two
+ * keys.
  * RTW_PMF_STA_IGTK, user space hands a management group key over: set, if
  * this station takes part and the association has its pairwise key. A
  * set-key request names no association; the pairwise key is what ties it to
@@ -103,27 +118,69 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
  * is taken away clears it.
  *
  * Where the mark is clear the AP's management frames are taken as those of
- * a link without protection: between the pairwise key and the management
- * group key of a first handshake; for good on a link whose handshake
- * delivers no management group key the driver takes; and, with a supplicant
- * that hands the management group key over ahead of the pairwise key, until
- * the first group rekey of the link.
+ * a link without protection. That is so on an association no connect
+ * request required protection of (a roam the driver makes by itself, a
+ * request that names no BSS, user space that does not say): between the
+ * pairwise key and the management group key of a first handshake; for good
+ * on a link whose handshake delivers no management group key the driver
+ * takes; and, with a supplicant that hands the management group key over
+ * ahead of the pairwise key, until the first group rekey of the link.
  *
  * A limit: a management group key handed over for the association before
  * once this one has its pairwise key cannot be told from this one's.
  */
 enum rtw_pmf_sta_event {
 	RTW_PMF_STA_ASSOC,
+	RTW_PMF_STA_REQUIRED,
 	RTW_PMF_STA_IGTK,
+	RTW_PMF_STA_PTK,
 };
 
-static inline int rtw_pmf_sta_mark(int mark, enum rtw_pmf_sta_event event, int own_mfp, int peer_keyed)
+static inline int rtw_pmf_sta_mark(int mark, enum rtw_pmf_sta_event event, int own_mfp, int peer_keyed, int required)
 {
 	if (event == RTW_PMF_STA_ASSOC)
 		return 0;
 	if (event == RTW_PMF_STA_IGTK && own_mfp && peer_keyed)
 		return 1;
+	if (event == RTW_PMF_STA_PTK && own_mfp && peer_keyed && required)
+		return 1;
 	return mark != 0;
+}
+
+/*
+ * What the connect request said of an association, kept with the AP's entry
+ * beside the mark and moved by the same events. It is of one association:
+ * every join forgets it, and only the event of a request's own join sets it
+ * again. Kept from the AP that was left, it would mark the next AP by its
+ * pairwise key whether that AP protects or not, and the frames of an honest
+ * link would be refused.
+ */
+static inline int rtw_pmf_sta_required(int kept, enum rtw_pmf_sta_event event)
+{
+	switch (event) {
+	case RTW_PMF_STA_ASSOC:
+		return 0;
+	case RTW_PMF_STA_REQUIRED:
+		return 1;
+	default:
+		return kept != 0;
+	}
+}
+
+/*
+ * Whether a join that completed is the one a connect request asked for with
+ * protection required. req_waits: a connect request waits for its answer;
+ * it is in place from the connect operation until the result of its join is
+ * reported, so a join the driver starts later by itself finds none.
+ * req_required: that request required protection and named a BSS; one that
+ * names none leaves the choice of the BSS to the driver, and what user
+ * space knew of another BSS says nothing of the one chosen. bssid_same: the
+ * BSS that was joined is the one it named. roaming: the driver is on a roam
+ * of its own.
+ */
+static inline int rtw_pmf_connect_required(int req_waits, int req_required, int bssid_same, int roaming)
+{
+	return req_waits && req_required && bssid_same && !roaming;
 }
 
 /*

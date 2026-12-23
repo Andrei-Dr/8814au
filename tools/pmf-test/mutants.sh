@@ -336,6 +336,32 @@ mutant "sta mark: a management group key that does not mark clears" $H \
 	's/\treturn mark != 0;\n\}/\treturn event == RTW_PMF_STA_IGTK ? 0 : mark != 0;\n}/'
 mutant "sta mark: the mark answered as the bit it was given as" $H \
 	's/\treturn mark != 0;\n\}/\treturn mark;\n}/'
+mutant "sta mark: the pairwise key marks whatever the request said" $H \
+	's/if \(event == RTW_PMF_STA_PTK && own_mfp && peer_keyed && required\)/if (event == RTW_PMF_STA_PTK \&\& own_mfp \&\& peer_keyed)/'
+mutant "sta mark: the pairwise key marks for a station that does not take part" $H \
+	's/if \(event == RTW_PMF_STA_PTK && own_mfp && peer_keyed && required\)/if (event == RTW_PMF_STA_PTK \&\& peer_keyed \&\& required)/'
+mutant "sta mark: the pairwise key event marks with no pairwise key in" $H \
+	's/if \(event == RTW_PMF_STA_PTK && own_mfp && peer_keyed && required\)/if (event == RTW_PMF_STA_PTK \&\& own_mfp \&\& required)/'
+mutant "sta mark: the pairwise key of a required association never marks" $H \
+	's/(own_mfp && peer_keyed && required\)\n\t\treturn) 1;/$1 mark != 0;/'
+mutant "sta mark: what the request said marks by itself" $H \
+	's/\treturn mark != 0;\n\}/\treturn event == RTW_PMF_STA_REQUIRED ? 1 : mark != 0;\n}/'
+mutant "sta required: a join keeps what was said of the association before" $H \
+	's/(\tcase RTW_PMF_STA_ASSOC:\n\t\treturn) 0;/$1 kept != 0;/'
+mutant "sta required: the request is never taken at its word" $H \
+	's/(\tcase RTW_PMF_STA_REQUIRED:\n\t\treturn) 1;/$1 kept != 0;/'
+mutant "sta required: a key forgets what the request said" $H \
+	's/(\tdefault:\n\t\treturn) kept != 0;/$1 0;/'
+mutant "sta required: what the request said answered as the bit it was kept as" $H \
+	's/(\tdefault:\n\t\treturn) kept != 0;/$1 kept;/'
+mutant "connect: the word of a request that does not wait" $H \
+	's/return req_waits && req_required && bssid_same && !roaming;/return req_required \&\& bssid_same \&\& !roaming;/'
+mutant "connect: every request that waits is one that required protection" $H \
+	's/return req_waits && req_required && bssid_same && !roaming;/return req_waits \&\& bssid_same \&\& !roaming;/'
+mutant "connect: the word taken for another BSS than the request names" $H \
+	's/return req_waits && req_required && bssid_same && !roaming;/return req_waits \&\& req_required \&\& !roaming;/'
+mutant "connect: the word taken on a roam of the driver" $H \
+	's/return req_waits && req_required && bssid_same && !roaming;/return req_waits \&\& req_required \&\& bssid_same;/'
 
 mutant "join: the mark of the association before kept" rtw_mlme.c \
 	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);\n//'
@@ -353,6 +379,16 @@ mutant "join: the mark set by the station's own part" rtw_mlme.c \
 	's/(RTW_PMF_STA_ASSOC, false\);\n)/$1\t\tif (padapter->securitypriv.mfp_opt >= MFP_OPTIONAL)\n\t\t\tpsta->flags |= WLAN_STA_MFP;\n/'
 mutant "join: the mark cleared for another session than the entry's" rtw_mlme.c \
 	's/psta->session, RTW_PMF_STA_ASSOC/0, RTW_PMF_STA_ASSOC/'
+mutant "join: the request's word taken by every join" rtw_mlme.c \
+	's/\t\tif \(rtw_joinbss_mfp_by_connect\(padapter, pnetwork->network\.MacAddress\)\)\n\t(\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_REQUIRED)/$1/'
+mutant "join: the request's word never taken" rtw_mlme.c \
+	's/\t\tif \(rtw_joinbss_mfp_by_connect\(padapter, pnetwork->network\.MacAddress\)\)\n\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_REQUIRED, false\);\n//'
+mutant "join: the request's word taken ahead of the start of the mark" rtw_mlme.c \
+	's/(#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);\n)(.*?)(\t\tif \(rtw_joinbss_mfp_by_connect\([^\n]*\n[^\n]*RTW_PMF_STA_REQUIRED, false\);\n)/$3$1$2/s'
+mutant "join: the request's word taken for another session than the entry's" rtw_mlme.c \
+	's/psta->session, RTW_PMF_STA_REQUIRED/0, RTW_PMF_STA_REQUIRED/'
+mutant "join: the request asked about another BSS than the one joined" rtw_mlme.c \
+	's/rtw_joinbss_mfp_by_connect\(padapter, pnetwork->network\.MacAddress\)\)/rtw_joinbss_mfp_by_connect(padapter, padapter->mlmepriv.assoc_bssid))/'
 
 mutant "mark: written without the lock a session ends under" rtw_sta_mgt.c \
 	's/\t_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);\n(\tthere = rtw_get_stainfo_locked\(pstapriv, addr\) == psta\n\t\t&& rtw_sta_session_same\(psta->session, session\);\n\tif \(there\) \{\n\t\tif \(rtw_pmf_sta_mark)/$1/'
@@ -361,11 +397,17 @@ mutant "mark: written for an association that is over" rtw_sta_mgt.c \
 mutant "mark: written whatever entry the address has now" rtw_sta_mgt.c \
 	's/\tthere = rtw_get_stainfo_locked\(pstapriv, addr\) == psta\n(\t\t&& rtw_sta_session_same\(psta->session, session\);\n\tif \(there\) \{\n\t\tif \(rtw_pmf_sta_mark)/\tthere = 1\n$1/'
 mutant "mark: set without the pairwise key asked" rtw_sta_mgt.c \
-	's/(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp,\n\t\t\t\t     )psta->bpairwise_key_installed == _TRUE\)\)/${1}1))/'
+	's/(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp,\n\t\t\t\t     )psta->bpairwise_key_installed == _TRUE, /${1}1, /'
+mutant "mark: every association taken as one that was required to protect" rtw_sta_mgt.c \
+	's/(psta->bpairwise_key_installed == _TRUE, )psta->mfp_by_connect\)\)/${1}1))/'
+mutant "mark: what the request said is never kept" rtw_sta_mgt.c \
+	's/\t\tpsta->mfp_by_connect = rtw_pmf_sta_required\(psta->mfp_by_connect, event\);\n//'
+mutant "mark: what the request said is kept ahead of the mark it decides" rtw_sta_mgt.c \
+	's/(\t\tif \(rtw_pmf_sta_mark\(.*?\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n)(\t\tpsta->mfp_by_connect = rtw_pmf_sta_required\([^\n]*\n)/$2$1/s'
 mutant "mark: never cleared" rtw_sta_mgt.c \
-	's/(\t\t\tpsta->flags \|= WLAN_STA_MFP;\n)\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n(\t\}\n\t_exit_critical_bh\(&pstapriv->sta_hash_lock)/$1$2/'
+	's/(\t\t\tpsta->flags \|= WLAN_STA_MFP;\n)\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n(\t\tpsta->mfp_by_connect = [^\n]*\n\t\}\n\t_exit_critical_bh\(&pstapriv->sta_hash_lock)/$1$2/'
 mutant "mark: not decided by the rule" rtw_sta_mgt.c \
-	's/if \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp,\n\t\t\t\t     psta->bpairwise_key_installed == _TRUE\)\)/if (event == RTW_PMF_STA_IGTK)/'
+	's/if \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp,\n\t\t\t\t     psta->bpairwise_key_installed == _TRUE, psta->mfp_by_connect\)\)/if (event == RTW_PMF_STA_IGTK)/'
 mutant "mark: the lock let go ahead of the write" rtw_sta_mgt.c \
 	's/(\tif \(there\) \{\n\t\tif \(rtw_pmf_sta_mark)/\t_exit_critical_bh(\&pstapriv->sta_hash_lock, \&irqL);\n$1/'
 
@@ -383,6 +425,17 @@ for F in ioctl_cfg80211.c ioctl_linux.c; do
 	mutant "set-key ($F): any group key marks the AP" $F \
 		's/(\t{6}rtw_set_key\(padapter, &padapter->securitypriv, param->u\.crypt\.idx, 1, _TRUE\);\n)/$1\t\t\t\t\t\trtw_sta_mfp_event(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, true);\n/'
 done
+
+mutant "set-key: the pairwise key of a required association does not mark the AP" ioctl_cfg80211.c \
+	's/\t{5}if \(sta_open\)\n\t{6}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK[^\n]*\n//'
+mutant "set-key: a pairwise key that is taken away marks the AP" ioctl_cfg80211.c \
+	's/\t{5}if \(sta_open\)\n\t(\t{5}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK)/$1/'
+mutant "set-key: the AP marked by the pairwise key ahead of its hand-over" ioctl_cfg80211.c \
+	's/(\t{5}rtw_tx_key_handover_end\(padapter, psta\);\n)(.*?)(\t{5}if \(sta_open\)\n\t{6}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK[^\n]*\n)/$3$1$2/s'
+mutant "set-key: the pairwise key marks for a station that does not take part" ioctl_cfg80211.c \
+	's/RTW_PMF_STA_PTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);/RTW_PMF_STA_PTK, true);/'
+mutant "set-key: the AP marked by the pairwise key for whatever association its entry has now" ioctl_cfg80211.c \
+	's/rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK/rtw_sta_mfp_event(pstapriv, psta, psta->session, RTW_PMF_STA_PTK/'
 
 mutant "tx: management frames protected only with the BIP key in" hal_intf.c \
 	's/\t    \(!MLME_IS_MESH\(padapter\)\n/\t    ((!MLME_IS_MESH(padapter) && SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE)\n/'

@@ -923,7 +923,7 @@ bool rtw_sta_mfp_event(struct sta_priv *pstapriv, struct sta_info *psta, u32 ses
 		&& rtw_sta_session_same(psta->session, session);
 	if (there) {
 		if (rtw_pmf_sta_mark(psta->flags & WLAN_STA_MFP, event, own_mfp,
-				     psta->bpairwise_key_installed == _TRUE))
+				     psta->bpairwise_key_installed == _TRUE, 0))
 			psta->flags |= WLAN_STA_MFP;
 		else
 			psta->flags &= ~WLAN_STA_MFP;

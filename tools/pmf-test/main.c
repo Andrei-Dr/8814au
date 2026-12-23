@@ -95,56 +95,101 @@ static void test_tx_group(void)
 /*
  * rtw_pmf_sta_mark(): a station's record that the association with its AP
  * protects management frames. What the driver holds for an AP's entry is
- * modeled here: the mark, whether this association's pairwise key is in, and
+ * modeled here: the mark, whether this association's pairwise key is in,
  * whether a management group key sits in its slot (which the join empties,
- * and which the rule is not asked about).
+ * and which the rule is not asked about), and what the connect request said
+ * of the association (rtw_pmf_sta_required()).
  */
 struct sta_model {
-	int mark, keyed, bip_slot;
+	int mark, keyed, bip_slot, required;
 };
+
+/* the one writer: the mark by the rule, with what the request said as it stands, then that */
+static void m_event(struct sta_model *m, enum rtw_pmf_sta_event event, int own_mfp)
+{
+	m->mark = rtw_pmf_sta_mark(m->mark, event, own_mfp, m->keyed, m->required);
+	m->required = rtw_pmf_sta_required(m->required, event);
+}
 
 /* the driver's steps, as it takes them */
 static void m_assoc(struct sta_model *m)
 {
-	/* the join: the keys of the last association are forgotten, then the mark settled */
+	/* a join with no connect request behind it: the keys of the last association are forgotten, then the mark settled */
 	m->keyed = 0;
 	m->bip_slot = 0;
-	m->mark = rtw_pmf_sta_mark(m->mark, RTW_PMF_STA_ASSOC, 0, m->keyed);
+	m_event(m, RTW_PMF_STA_ASSOC, 0);
+}
+
+/* a join while a connect request may wait: what the request said, for the BSS that was joined */
+static void m_assoc_connect(struct sta_model *m, int req_waits, int req_required, int bssid_same, int roaming)
+{
+	m_assoc(m);
+	if (rtw_pmf_connect_required(req_waits, req_required, bssid_same, roaming))
+		m_event(m, RTW_PMF_STA_REQUIRED, 0);
+}
+
+static void m_pairwise_own(struct sta_model *m, int own_mfp)
+{
+	m->keyed = 1;
+	m_event(m, RTW_PMF_STA_PTK, own_mfp);
 }
 
 static void m_pairwise(struct sta_model *m)
 {
-	m->keyed = 1;
+	m_pairwise_own(m, 1);
 }
 
 static void m_igtk(struct sta_model *m, int own_mfp)
 {
 	m->bip_slot = 1;
-	m->mark = rtw_pmf_sta_mark(m->mark, RTW_PMF_STA_IGTK, own_mfp, m->keyed);
+	m_event(m, RTW_PMF_STA_IGTK, own_mfp);
 }
 
 static void test_sta_mark(void)
 {
 	struct sta_model m;
-	int mark, own, keyed, i;
+	int mark, own, keyed, req, i;
+	int waits, same, roaming;
 
-	/* clear at every association: whatever the mark was, whoever takes part, whatever key is in */
+	/* every event, every input, against the rule written out */
 	for (mark = 0; mark <= 1; mark++)
 		for (own = 0; own <= 1; own++)
 			for (keyed = 0; keyed <= 1; keyed++)
-				CHECK(!rtw_pmf_sta_mark(mark, RTW_PMF_STA_ASSOC, own, keyed),
-				      "an association begins with the mark set (was %d, own %d, keyed %d)", mark, own, keyed);
-	CHECK(!rtw_pmf_sta_mark(0x400, RTW_PMF_STA_ASSOC, 1, 1), "the mark given as a bit of the flags");
-
-	/* the management group key: every input, against the rule written out */
-	for (mark = 0; mark <= 1; mark++)
-		for (own = 0; own <= 1; own++)
-			for (keyed = 0; keyed <= 1; keyed++)
-				CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_IGTK, own, keyed) == (mark || (own && keyed)),
-				      "a management group key: mark %d, own %d, keyed %d", mark, own, keyed);
+				for (req = 0; req <= 1; req++) {
+					/* clear at every association: whatever the mark was, whoever takes part, whatever was kept */
+					CHECK(!rtw_pmf_sta_mark(mark, RTW_PMF_STA_ASSOC, own, keyed, req),
+					      "an association begins with the mark set (was %d, own %d, keyed %d, required %d)", mark, own, keyed, req);
+					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_REQUIRED, own, keyed, req) == mark,
+					      "what the request said moves the mark: mark %d, own %d, keyed %d, required %d", mark, own, keyed, req);
+					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_IGTK, own, keyed, req) == (mark || (own && keyed)),
+					      "a management group key: mark %d, own %d, keyed %d, required %d", mark, own, keyed, req);
+					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_PTK, own, keyed, req) == (mark || (own && keyed && req)),
+					      "a pairwise key: mark %d, own %d, keyed %d, required %d", mark, own, keyed, req);
+				}
+	CHECK(!rtw_pmf_sta_mark(0x400, RTW_PMF_STA_ASSOC, 1, 1, 1), "the mark given as a bit of the flags");
 	/* the callers hand over bits of flag words; the answer is 0 or 1 */
-	CHECK(rtw_pmf_sta_mark(0x400, RTW_PMF_STA_IGTK, 0, 0) == 1, "a mark given as a bit is not kept as 1");
-	CHECK(rtw_pmf_sta_mark(0, RTW_PMF_STA_IGTK, 2, 0x80) == 1, "the inputs given as bits");
+	CHECK(rtw_pmf_sta_mark(0x400, RTW_PMF_STA_IGTK, 0, 0, 0) == 1, "a mark given as a bit is not kept as 1");
+	CHECK(rtw_pmf_sta_mark(0x400, RTW_PMF_STA_REQUIRED, 0, 0, 0) == 1, "a mark given as a bit is not kept as 1 by the request's event");
+	CHECK(rtw_pmf_sta_mark(0, RTW_PMF_STA_IGTK, 2, 0x80, 0) == 1, "the inputs given as bits");
+	CHECK(rtw_pmf_sta_mark(0, RTW_PMF_STA_PTK, 2, 0x80, 0x10) == 1, "the inputs of the pairwise key given as bits");
+
+	/* what the request said: taken by its event, forgotten by every join, kept through the keys */
+	for (req = 0; req <= 1; req++) {
+		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_ASSOC) == 0, "a join keeps what was said of the association before (%d)", req);
+		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_REQUIRED) == 1, "the request's word is not taken (%d)", req);
+		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_IGTK) == req, "a management group key moves what the request said (%d)", req);
+		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_PTK) == req, "a pairwise key moves what the request said (%d)", req);
+	}
+	CHECK(rtw_pmf_sta_required(0x10, RTW_PMF_STA_PTK) == 1, "what the request said, kept as a bit");
+
+	/* the join a request asked for: one that waits, that required protection of a BSS, that BSS, no roam */
+	for (waits = 0; waits <= 1; waits++)
+		for (req = 0; req <= 1; req++)
+			for (same = 0; same <= 1; same++)
+				for (roaming = 0; roaming <= 1; roaming++)
+					CHECK(rtw_pmf_connect_required(waits, req, same, roaming) == (waits && req && same && !roaming),
+					      "the join of a request: waits %d, required %d, same BSS %d, roaming %d", waits, req, same, roaming);
+	CHECK(rtw_pmf_connect_required(2, 4, 8, 0) == 1, "the inputs of the request given as bits");
 
 	/* a first handshake with an AP that protects: pairwise key, group key, management group key */
 	memset(&m, 0, sizeof(m));
@@ -166,7 +211,7 @@ static void test_sta_mark(void)
 	}
 	for (own = 0; own <= 1; own++)
 		for (keyed = 0; keyed <= 1; keyed++)
-			CHECK(rtw_pmf_sta_mark(1, RTW_PMF_STA_IGTK, own, keyed) == 1,
+			CHECK(rtw_pmf_sta_mark(1, RTW_PMF_STA_IGTK, own, keyed, 0) == 1,
 			      "a mark that is set is cleared by a management group key (own %d, keyed %d)", own, keyed);
 
 	/*
@@ -222,10 +267,68 @@ static void test_sta_mark(void)
 	m_igtk(&m, 1);					/* the first group rekey */
 	CHECK(m.mark, "the first group rekey does not mark the association");
 
-	/* a station that does not take part is never marked, whatever key is handed to it */
+	/*
+	 * A connect request that requires protection and names the BSS: the
+	 * pairwise key marks the association, with no wait for the management
+	 * group key, and on a link whose handshake hands none over.
+	 */
 	memset(&m, 0, sizeof(m));
-	m_assoc(&m);
+	m_assoc_connect(&m, 1, 1, 1, 0);
+	CHECK(!m.mark && m.required, "the request's word marks before any key, or is not kept");
 	m_pairwise(&m);
+	CHECK(m.mark, "the pairwise key of an association that was required to protect does not mark it");
+	CHECK(rtw_pmf_rx_checked(m.bip_slot, m.mark, m.keyed), "such a link without a management group key is not held to the rules");
+	m_igtk(&m, 1);
+	CHECK(m.mark && m.required, "the management group key behind it moved the mark or the word");
+	/* the same with the keys in the other order: the pairwise key settles it, no group rekey is waited for */
+	memset(&m, 0, sizeof(m));
+	m_assoc_connect(&m, 1, 1, 1, 0);
+	m_igtk(&m, 1);
+	CHECK(!m.mark, "a management group key ahead of the pairwise key marks a required association");
+	m_pairwise(&m);
+	CHECK(m.mark, "the pairwise key behind the management group key does not mark a required association");
+
+	/*
+	 * The word is of one association. From that AP the driver roams by
+	 * itself to one that does not protect: no request waits, so nothing
+	 * is taken over, and the pairwise key of the new handshake marks
+	 * nothing. Kept, the word would hold an honest AP to the rules.
+	 */
+	m_assoc_connect(&m, 0, 1, 1, 1);
+	CHECK(!m.mark && !m.required, "a roam keeps the mark or the word of the request before");
+	m_pairwise(&m);
+	CHECK(!m.mark, "the pairwise key of a roam's handshake marks by the word of the request before");
+	CHECK(!rtw_pmf_rx_checked(m.bip_slot, m.mark, m.keyed), "an AP without protection is held to the rules after a roam");
+	/* and to one that protects: marked by its management group key, as any association without a request */
+	m_assoc_connect(&m, 0, 1, 1, 1);
+	m_pairwise(&m);
+	CHECK(!m.mark, "the pairwise key of a roam's handshake marks");
+	m_igtk(&m, 1);
+	CHECK(m.mark, "the management group key of a roam's handshake does not mark");
+
+	/* a request that names another BSS than the one joined, one without the word, a roam under a request that waits */
+	memset(&m, 0, sizeof(m));
+	m_assoc_connect(&m, 1, 1, 0, 0);
+	m_pairwise(&m);
+	CHECK(!m.mark && !m.required, "a request marks another BSS than the one it names");
+	m_assoc_connect(&m, 1, 0, 1, 0);
+	m_pairwise(&m);
+	CHECK(!m.mark && !m.required, "a request that does not require protection marks");
+	m_assoc_connect(&m, 1, 1, 1, 1);
+	m_pairwise(&m);
+	CHECK(!m.mark && !m.required, "a roam takes the word of a request");
+	/* a reassociation by a new request starts over: forgotten, then taken again */
+	m_assoc_connect(&m, 1, 1, 1, 0);
+	m_pairwise(&m);
+	CHECK(m.mark, "a second required association is not marked");
+	m_assoc_connect(&m, 1, 0, 1, 0);
+	m_pairwise(&m);
+	CHECK(!m.mark, "the word of the request before marks the next association");
+
+	/* a station that does not take part is never marked, whatever is asked of it and whatever key is handed to it */
+	memset(&m, 0, sizeof(m));
+	m_assoc_connect(&m, 1, 1, 1, 0);
+	m_pairwise_own(&m, 0);
 	m_igtk(&m, 0);
 	CHECK(!m.mark, "a station that does not take part marks its AP");
 
