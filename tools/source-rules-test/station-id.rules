@@ -220,11 +220,12 @@ need ^return bcn->InfrastructureMode == joined->InfrastructureMode && _rtw_memcm
 count 1 ^return
 in core/rtw_mlme_ext.c OnBeacon
 guard if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{ => rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\); => return _SUCCESS; before (update_network\(|rtw_get_bcn_keys\()
-guard if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{ => rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\); => return _SUCCESS; ahead (check_assoc_AP\(|update_TSF\(|start_clnt_auth\(|rtw_join_on_beacon\()
+guard if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{ => rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\); => return _SUCCESS; ahead (check_assoc_AP\(|update_TSF\(|start_clnt_auth\(|rtw_join_on_beacon\(|rtw_join_bcn_keys_take\()
 count 1 update_network\(
 count 1 cur_network\.network
 in core/rtw_mlme_ext.c rtw_ft_update_bcn
 guard if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{ => rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\); => return; before (update_network\(|rtw_get_bcn_keys\()
+guard if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{ => rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\); => return; ahead rtw_join_bcn_keys_take\(
 count 1 update_network\(
 in core/rtw_mlme_ext.c
 count 2 ^update_network\(&\(pmlmepriv->cur_network\.network\), pbss, padapter, _TRUE\);$

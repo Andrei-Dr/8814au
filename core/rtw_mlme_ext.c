@@ -2261,6 +2261,36 @@ static bool rtw_join_bcn_is_joined_bss(const WLAN_BSSID_EX *joined, const WLAN_B
 	       && _rtw_memcmp(bcn->MacAddress, joined->MacAddress, ETH_ALEN);
 }
 
+/*
+ * A join starts on a beacon of its network: the link's beacon state starts
+ * over from it. The beacon keys rtw_check_bcn_info() compares with are this
+ * beacon's own (rtw_get_bcn_keys()), or none when they cannot be read; the
+ * difference message is due again, and no channel switch of an earlier link
+ * is pending (cleared under the lock rtw_csa_pend_feed() steps it with:
+ * after a fast transition the station is associated while this runs).
+ */
+static void rtw_join_bcn_keys_take(_adapter *padapter, u8 *pframe, uint len)
+{
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	struct beacon_keys recv_beacon;
+	_irqL irqL;
+
+	if (rtw_get_bcn_keys(padapter, pframe, len, &recv_beacon) == _TRUE) {
+		RTW_INFO("%s: beacon keys ready\n", __func__);
+		_rtw_memcpy(&pmlmepriv->cur_beacon_keys, &recv_beacon, sizeof(recv_beacon));
+	} else {
+		RTW_ERR("%s: get beacon keys failed\n", __func__);
+		_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
+	}
+	pmlmepriv->bcn_keys_differ_told = _FALSE;
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	_rtw_memset(&pmlmepriv->csa_pend, 0, sizeof(pmlmepriv->csa_pend));
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+#ifdef CONFIG_BCN_CNT_CONFIRM_HDL
+	pmlmepriv->new_beacon_cnts = 0;
+#endif
+}
+
 unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 {
 	struct sta_info	*psta;
@@ -2316,8 +2346,6 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 			pbss = (WLAN_BSSID_EX *)rtw_malloc(sizeof(WLAN_BSSID_EX));
 			if (pbss) {
 				if (collect_bss_info(padapter, precv_frame, pbss) == _SUCCESS) {
-					struct beacon_keys recv_beacon;
-
 					/*
 					 * Not a beacon of the network being joined
 					 * (rtw_join_bcn_is_joined_bss()): passed over
@@ -2332,24 +2360,17 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 					}
 
 					update_network(&(pmlmepriv->cur_network.network), pbss, padapter, _TRUE);
-
-					/* update bcn keys */
-					if (rtw_get_bcn_keys(padapter, pframe, len, &recv_beacon) == _TRUE) {
-						RTW_INFO("%s: beacon keys ready\n", __func__);
-						_rtw_memcpy(&pmlmepriv->cur_beacon_keys,
-							&recv_beacon, sizeof(recv_beacon));
-					} else {
-						RTW_ERR("%s: get beacon keys failed\n", __func__);
-						_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
-					}
-					pmlmepriv->bcn_keys_differ_told = _FALSE;
-					_rtw_memset(&pmlmepriv->csa_pend, 0, sizeof(pmlmepriv->csa_pend));
-					#ifdef CONFIG_BCN_CNT_CONFIRM_HDL
-					pmlmepriv->new_beacon_cnts = 0;
-					#endif
 				}
 				rtw_mfree((u8 *)pbss, sizeof(WLAN_BSSID_EX));
 			}
+
+			/*
+			 * The join starts on this beacon whether collect_bss_info()
+			 * took it or refused it (or no entry could be made of it),
+			 * so its beacon keys are this beacon's in every case, never
+			 * the ones an earlier link left.
+			 */
+			rtw_join_bcn_keys_take(padapter, pframe, len);
 
 			/* check the vendor of the assoc AP */
 			pmlmeinfo->assoc_AP_vendor = check_assoc_AP(pframe + sizeof(struct rtw_ieee80211_hdr_3addr), len - sizeof(struct rtw_ieee80211_hdr_3addr));
@@ -15049,8 +15070,6 @@ void rtw_ft_update_bcn(_adapter *padapter, union recv_frame *precv_frame)
 		pbss = (WLAN_BSSID_EX*)rtw_malloc(sizeof(WLAN_BSSID_EX));
 		if (pbss) {
 			if (collect_bss_info(padapter, precv_frame, pbss) == _SUCCESS) {
-				struct beacon_keys recv_beacon;
-
 				/* as the first beacon of a join: only a beacon of the network held (OnBeacon()) */
 				if (!rtw_join_bcn_is_joined_bss(&pmlmeinfo->network, pbss)) {
 					rtw_mfree((u8 *)pbss, sizeof(WLAN_BSSID_EX));
@@ -15058,23 +15077,12 @@ void rtw_ft_update_bcn(_adapter *padapter, union recv_frame *precv_frame)
 				}
 
 				update_network(&(pmlmepriv->cur_network.network), pbss, padapter, _TRUE);
-
-				/* update bcn keys */
-				if (rtw_get_bcn_keys(padapter, pframe, len, &recv_beacon) == _TRUE) {
-					RTW_INFO("%s: beacon keys ready\n", __func__);
-					_rtw_memcpy(&pmlmepriv->cur_beacon_keys,
-						&recv_beacon, sizeof(recv_beacon));
-				} else {
-					RTW_ERR("%s: get beacon keys failed\n", __func__);
-					_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
-				}
-				pmlmepriv->bcn_keys_differ_told = _FALSE;
-				#ifdef CONFIG_BCN_CNT_CONFIRM_HDL
-				pmlmepriv->new_beacon_cnts = 0;
-				#endif
 			}
 			rtw_mfree((u8*)pbss, sizeof(WLAN_BSSID_EX));
 		}
+
+		/* taken or refused, as at the join (OnBeacon()) */
+		rtw_join_bcn_keys_take(padapter, pframe, len);
 
 		/* check the vendor of the assoc AP */
 		pmlmeinfo->assoc_AP_vendor = 	

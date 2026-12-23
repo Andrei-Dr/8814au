@@ -28,10 +28,10 @@ guard if \(!pmlmepriv->bcn_keys_differ_told\) \{ => pmlmepriv->bcn_keys_differ_t
 count 1 new beacon occur
 count 1 ^rtw_dump_bcn_keys\(RTW_DBGDUMP, cur_beacon\);$
 count 1 ^rtw_dump_bcn_keys\(RTW_DBGDUMP, &recv_beacon\);$
-in core/rtw_mlme_ext.c OnBeacon
+in core/rtw_mlme_ext.c rtw_join_bcn_keys_take
 need ^pmlmepriv->bcn_keys_differ_told = _FALSE;$
 in core/rtw_mlme_ext.c rtw_ft_update_bcn under CONFIG_RTW_80211R
-need ^pmlmepriv->bcn_keys_differ_told = _FALSE;$
+need ^rtw_join_bcn_keys_take\(padapter, pframe, len\);$
 
 rule the join's beacon keys are read by the compare of rtw_check_bcn_info() and the proc dump alone, so a wrong reference can neither end nor move a link
 in core/rtw_wlan_util.c
@@ -45,7 +45,7 @@ rule a channel switch announced by a beacon of the joined network acts only by t
 in core/rtw_mlme_ext.c OnBeacon
 call rtw_csa_pend_frame\(padapter ?, ?pframe \+ WLAN_HDR_A3_LEN \+ _BEACON_IE_OFFSET_ ?, ?len - \(WLAN_HDR_A3_LEN \+ _BEACON_IE_OFFSET_\) ?, ?_TRUE\); inside if \(psta != NULL\) \{
 never process_csa_ie\(
-need ^_rtw_memset\(&pmlmepriv->csa_pend, 0, sizeof\(pmlmepriv->csa_pend\)\);$
+need ^rtw_join_bcn_keys_take\(padapter, pframe, len\);$
 in core/rtw_wlan_util.c rtw_csa_pend_frame
 guard if \(!ch\) \{ => return; before rtw_csa_pend_feed\(padapter, RTW_CSA_EV_ELEM, ch, count\);
 guard if \(is_beacon\) => rtw_csa_pend_feed\(padapter, RTW_CSA_EV_NO_ELEM, 0, 0\);

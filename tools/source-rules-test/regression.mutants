@@ -1474,7 +1474,7 @@ perl s/\treturn bcn->InfrastructureMode == joined->InfrastructureMode\n\t       
 
 mutant regression 793 (station-id.rules): the first beacon of a join is asked whether it is one of the network being joined only behind its copy over the current network
 file core/rtw_mlme_ext.c
-perl s/(\t{5}if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{\n\t{6}rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\);\n\t{6}return _SUCCESS;\n\t{5}\}\n\n)(\t{5}update_network\(&\(pmlmepriv->cur_network\.network\), pbss, padapter, _TRUE\);\n\n)/$2$1/
+perl s/(\t{5}if \(!rtw_join_bcn_is_joined_bss\(&pmlmeinfo->network, pbss\)\) \{\n\t{6}rtw_mfree\(\(u8 \*\)pbss, sizeof\(WLAN_BSSID_EX\)\);\n\t{6}return _SUCCESS;\n\t{5}\}\n\n)(\t{5}update_network\(&\(pmlmepriv->cur_network\.network\), pbss, padapter, _TRUE\);\n)/$2$1/
 
 mutant regression 794 (station-id.rules): the first beacon of a join is compared with the network the interface last held, not with the one being joined
 file core/rtw_mlme_ext.c
@@ -5241,7 +5241,7 @@ perl s/\t\t\tpmlmepriv->bcn_keys_differ_told = _TRUE;\n//
 
 mutant regression 2164 (beacon-link.rules): a new link starts with the flag of the link before, so its difference is never told
 file core/rtw_mlme_ext.c
-perl s/(\t{5}\}\n)\t{5}pmlmepriv->bcn_keys_differ_told = _FALSE;\n/$1/
+perl s/\tpmlmepriv->bcn_keys_differ_told = _FALSE;/\tpmlmepriv->bcn_keys_differ_told = _TRUE;/
 
 mutant regression 2165 (beacon-link.rules): the join's keys are written from a beacon of the link, outside the join
 file core/rtw_mlme_ext.c
@@ -5285,7 +5285,7 @@ perl s/\t\tif \(is_beacon\)\n/\t\tif (1)\n/
 
 mutant regression 2175 (beacon-link.rules): a new link starts with the pending switch of the link before
 file core/rtw_mlme_ext.c
-perl s/\t{5}_rtw_memset\(&pmlmepriv->csa_pend, 0, sizeof\(pmlmepriv->csa_pend\)\);\n//
+perl s/\t_rtw_memset\(&pmlmepriv->csa_pend, 0, sizeof\(pmlmepriv->csa_pend\)\);\n//
 
 mutant regression 2176 (beacon-link.rules): a beacon without the element no longer cancels a pending switch
 file core/rtw_wlan_util.c
@@ -5298,3 +5298,27 @@ perl s/\*count = ie\.data\[2\];/*count = ie.data[0];/
 mutant regression 2178 (beacon-link.rules): an element of two bytes is read for a count it does not have
 file core/rtw_wlan_util.c
 perl s/ie\.id == _CH_SWTICH_ANNOUNCE_ && ie\.len >= 3\) \{/ie.id == _CH_SWTICH_ANNOUNCE_ \&\& ie.len >= 2) {/
+
+mutant regression 2179 (beacon-link.rules): a join beacon that collect_bss_info() refused keeps the keys an earlier link left
+file core/rtw_mlme_ext.c
+perl s/(\t{5}update_network\(&\(pmlmepriv->cur_network\.network\), pbss, padapter, _TRUE\);\n)(.*?)\t{3}rtw_join_bcn_keys_take\(padapter, pframe, len\);\n/$1\t\t\t\t\trtw_join_bcn_keys_take(padapter, pframe, len);\n$2/s
+
+mutant regression 2180 (beacon-link.rules): a join beacon whose keys cannot be read keeps the keys an earlier link left
+file core/rtw_mlme_ext.c
+perl s/\t_rtw_memset\(&pmlmepriv->cur_beacon_keys, 0, sizeof\(recv_beacon\)\);\n//
+
+mutant regression 2181 (beacon-link.rules): a new link stays silent about a key difference because the link before told one
+file core/rtw_mlme_ext.c
+perl s/\tpmlmepriv->bcn_keys_differ_told = _FALSE;\n//
+
+mutant regression 2182 (beacon-link.rules): the pending switch is cleared without the lock its stepper holds
+file core/rtw_mlme_ext.c
+perl s/\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\t_rtw_memset\(&pmlmepriv->csa_pend)/$1/
+
+mutant regression 2183 (beacon-link.rules): the fast transition twin no longer takes the keys of the beacon it starts on
+file core/rtw_mlme_ext.c
+perl s/\t\trtw_join_bcn_keys_take\(padapter, pframe, len\);\n//
+
+mutant regression 2184 (beacon-link.rules): the keys are taken before the beacon is known to be of the joined network
+file core/rtw_mlme_ext.c
+perl s/(\t{3}pbss = \(WLAN_BSSID_EX \*\)rtw_malloc\(sizeof\(WLAN_BSSID_EX\)\);\n)(.*?)\t{3}rtw_join_bcn_keys_take\(padapter, pframe, len\);\n/\t\t\trtw_join_bcn_keys_take(padapter, pframe, len);\n$1$2/s
