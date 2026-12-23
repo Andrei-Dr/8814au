@@ -46,6 +46,15 @@ mutant() {
 	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
+# the unchanged scratch copy must pass, or every mutant would look killed
+rm -rf "$tmp" && mkdir "$tmp" || exit 2
+cp "$core"/rtw_mlme_ext.c "$core"/rtw_ieee80211.c "$core"/rtw_mlme.c "$core"/rtw_wlan_util.c "$tmp"/ || exit 2
+if ! make -s OUT="$tmp/t" INC="$inc" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 ||
+	! "$tmp/t" >"$tmp/run.log" 2>&1; then
+	echo "the unchanged scratch copy fails (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
 mutant "an AP's scan counts a 40 MHz intolerant BSS, as before" \
 	's/\(\(pHT_caps->u\.HT_cap_element\.HT_caps_info & BIT\(14\)\) && !MLME_IS_AP\(padapter\)\)/(pHT_caps->u.HT_cap_element.HT_caps_info \& BIT(14))/'
 mutant "only an AP's scan counts a 40 MHz intolerant BSS" \

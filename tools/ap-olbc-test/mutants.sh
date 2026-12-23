@@ -45,6 +45,15 @@ mutant() {
 	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
+# the unchanged scratch copy must pass, or every mutant would look killed
+rm -rf "$tmp" && mkdir "$tmp" || exit 2
+cp "$inc"/rtw_ap_olbc.h "$core"/rtw_ap.c "$tmp"/ || exit 2
+if ! make -s OUT="$tmp/t" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 ||
+	! "$tmp/t" >"$tmp/run.log" 2>&1; then
+	echo "the unchanged scratch copy fails (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
 mutant "the hold never runs out" \
 	's/if \(h->seen && rtw_get_passing_time_ms/if (0 && h->seen && rtw_get_passing_time_ms/'
 mutant "the hold runs one millisecond longer" \

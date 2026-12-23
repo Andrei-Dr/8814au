@@ -33,8 +33,9 @@ scratch() {
 	cp "$drv"/core/rtw_cmd.c "$tmp/src/core/" || exit 2
 	cp "$drv"/include/sta_info.h "$tmp/src/include/" || exit 2
 }
+# a removed rule may leave a variable set and unused: warnings are not the point here
 passes() {
-	make -s -C "$tmp/t" INC=../src/include CORE=../src/core check >"$tmp/run.log" 2>&1
+	make -s -C "$tmp/t" INC=../src/include CORE=../src/core WARN=-w check >"$tmp/run.log" 2>&1
 }
 
 # The scratch copy must pass before anything is taken out of it.

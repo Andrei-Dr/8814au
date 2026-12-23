@@ -44,6 +44,15 @@ mutant() {
 	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
+# the unchanged scratch copy must pass, or every mutant would look killed
+rm -rf "$tmp" && mkdir "$tmp" || exit 2
+cp "$core"/rtw_mlme_ext.c "$core"/rtw_ieee80211.c "$tmp"/ || exit 2
+if ! make -s OUT="$tmp/t" INC="$inc" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 ||
+	! "$tmp/t" >"$tmp/run.log" 2>&1; then
+	echo "the unchanged scratch copy fails (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
 mutant "every interface sends the report, as before" \
 	's/\tif \(!MLME_IS_STA\(padapter\) \|\| !MLME_IS_ASOC\(padapter\)\)\n\t\treturn;\n//'
 mutant "the role is not asked: a linked AP or ad hoc interface sends it" \

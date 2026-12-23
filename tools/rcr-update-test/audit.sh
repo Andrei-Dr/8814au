@@ -77,6 +77,9 @@ neg() {
 		echo "ABORTED  $1 (rc $rc, no failure line of the audit: $(printf '%s\n' "$out" | head -1))"; fail=$((fail + 1))
 	fi
 }
+# the unchanged scratch copy must pass, or every negative test would look caught
+rm -rf "$t" && mkdir -p "$t" && (cd "$src" && tar cf - core os_dep hal include) | (cd "$t" && tar xf -) || exit 2
+audit "$t" >/dev/null 2>&1 || { echo "the unchanged scratch copy fails the audit"; rm -rf "$t"; exit 2; }
 neg "a write of REG_RCR beside HW_VAR_RCR" hal/hal_intf.c 's/(\nuint rtw_hal_init\(_adapter \*padapter\)\n\{\n)/$1\trtw_write32(padapter, REG_RCR, 0);\n/'
 neg "a write of 0x608 by its number" core/rtw_cmd.c 's/(\nu8 rtw_setopmode_cmd\(_adapter  \*adapter, NDIS_802_11_NETWORK_INFRASTRUCTURE networktype, u8 flags\)\n\{\n)/$1\trtw_write16(adapter, 0x608, 0);\n/'
 neg "a write of the copy outside hw_var_rcr_config()" hal/hal_com.c 's/(\tif \(rcr\)\n\t\t\*rcr = v32;\n)/$1\tGET_HAL_DATA(adapter)->ReceiveConfig = v32;\n/'
