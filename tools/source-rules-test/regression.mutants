@@ -3907,3 +3907,11 @@ perl s/\t\tpsta->sta_recvpriv\.defrag_session = session;\n//
 mutant regression 1812 (rx.rules): the queue's session is compared only once the fragment was found to continue it
 file core/rtw_recv.c
 perl s/(\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?\t\treturn NULL;\n)(\t\} else if \(!recvframe_defrag_continues.*?\t\treturn NULL;\n)/$2$1/s
+
+mutant regression 1815 (rx.rules): a TKIP frame that fails the replay test has its MIC checked and its failure reported
+file core/rtw_recv.c
+perl s/\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\);\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//
+
+mutant regression 1816 (rx.rules): the replay test of a TKIP frame comes after its MIC failure is reported
+file core/rtw_recv.c
+perl s/(\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\);\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n)(.*?)(\t\t\/\* mic checked ok \*\/\n)/$2$1$3/s

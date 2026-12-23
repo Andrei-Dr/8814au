@@ -602,6 +602,19 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 
 	if (prxattrib->encrypt == _TKIP_) {
 		/*
+		 * A packet number its key already took (rtw_rx_frame_trust(), the
+		 * test rtw_rx_replay_check() makes again when the frame is
+		 * delivered): a copy, dropped as a replay before its MIC is
+		 * computed. A copy sent again changed would otherwise count as a
+		 * MIC failure toward TKIP countermeasures, which close the link.
+		 */
+		if (precvframe->u.hdr.trust == RTW_RX_STALE) {
+			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_REPLAY);
+			res = _FAIL;
+			goto exit;
+		}
+
+		/*
 		 * The station the frame was validated with, not one looked up
 		 * again: the session recorded with it says whether its entry is
 		 * still that association (rtw_rx_tkip_mic_verdict()). Every data
