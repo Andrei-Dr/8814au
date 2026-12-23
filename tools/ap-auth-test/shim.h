@@ -270,6 +270,7 @@ struct sta_info {
 	u8 no_short_preamble_set, nonerp_set, no_short_slot_time_set, no_ht_gf_set, no_ht_set, ht_20mhz_set;
 	_timer dot11w_expire_timer;
 	_timer addba_retry_timer;
+	u32 addba_session;
 	u8 sleepq_ac_len, qos_info, max_sp_len, uapsd_bk, uapsd_be, uapsd_vi, uapsd_vo, has_legacy_ac;
 	u8 under_exist_checking;
 	int st_ctl;
@@ -654,6 +655,11 @@ void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr);
 #define H2C_SUCCESS 0x00
 #define rtw_min(a, b) ((a > b) ? b : a)
 u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf);
+/* our own ADDBA request (add_ba_hdl()): its frame and its retry timer are recorders (main.c); ADDBA_TO as the driver has it */
+#define ADDBA_TO (2000)
+u8 add_ba_hdl(_adapter *padapter, unsigned char *pbuf);
+void issue_addba_req(_adapter *adapter, unsigned char *ra, u8 tid);
+bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 *session, u32 ms);
 u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid);
 bool rtw_rx_ampdu_is_accept(_adapter *adapter);
 u8 rtw_rx_ampdu_size(_adapter *adapter);

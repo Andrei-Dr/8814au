@@ -103,6 +103,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 		'include/rtw_mlme.h:#define WIFI_MP_STATE[[:space:]]+0x00010000$$' 'include/osdep_service.h:#define RTW_RX_HANDLED[[:space:]]+2$$' \
 		'include/wifi.h:#define WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA 7$$' \
 		'include/wifi.h:#define WLAN_REASON_DEAUTH_LEAVING[[:space:]]+3$$' \
+		'include/rtw_mlme_ext.h:#define ADDBA_TO[[:space:]]+\(2000\)$$' \
 		'include/wifi.h:WIFI_QOS_DATA_TYPE[[:space:]]+= \(BIT\(7\) \| BIT\(3\)\),' 'include/rtw_mlme.h:#define _FW_LINKED[[:space:]]+WIFI_ASOC_STATE$$' \
 		'include/ieee80211.h:RTW_WLAN_CATEGORY_BACK = 3,' 'include/ieee80211.h:RTW_WLAN_ACTION_ADDBA_REQ = 0,' \
 		'include/ieee80211.h:RTW_WLAN_ACTION_ADDBA_RESP = 1,' 'include/ieee80211.h:RTW_WLAN_ACTION_DELBA = 2,' \
@@ -151,6 +152,8 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	@# module's build has it, without CONFIG_XMIT_ACK; with it for the second binary), and the end of a TID's
 	@# reordering, which ends the answer too
 	awk '/^void process_addba_req\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_wlan_util.c >> $@
+	@# our own ADDBA request's command, under the same CONFIG_80211N_HT
+	awk '/^u8 add_ba_hdl\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	printf '#ifdef SHIM_XMIT_ACK\n#define CONFIG_XMIT_ACK\n#endif\n' >> $@
 	awk '/^u8 add_ba_rsp_hdl\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	printf '#undef CONFIG_XMIT_ACK\n#define CONFIG_RECV_REORDERING_CTRL\n' >> $@
@@ -179,7 +182,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' 'static int[[:space:]]cfg80211_rtw_del_station\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\(' \
 		'#define RTW_ADDBA_TIDS[[:space:]]' 'static inline void rtw_addba_req_sent\(' 'static inline void rtw_addba_req_queued\(' 'static inline int rtw_addba_rsp_awaited\(' \
-		'void rtw_issue_addbareq_cmd\(' 'void process_addba_req\(' 'u8 add_ba_rsp_hdl\(' 'void rtw_rx_reorder_end_drop\(' \
+		'void rtw_issue_addbareq_cmd\(' 'void process_addba_req\(' 'u8 add_ba_rsp_hdl\(' 'u8 add_ba_hdl\(' 'void rtw_rx_reorder_end_drop\(' \
 		'static void rtw_addbarsp_cmd_not_run\(' 'static void rtw_addbareq_cmd_not_run\(' \
 		'#define RTW_AP_EVICT_AUTH_PASSES ' '#define RTW_AP_EVICT_AUTH_FLOOR_MS ' '#define RTW_AP_EVICT_NOKEY_FLOOR_MS\(' 'enum rtw_ap_evict \{' 'static enum rtw_sta_evict_tier rtw_ap_sta_evict_tier\(' 'static enum rtw_ap_evict rtw_ap_sta_evict\(' 'struct sta_info \*rtw_ap_sta_alloc\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done

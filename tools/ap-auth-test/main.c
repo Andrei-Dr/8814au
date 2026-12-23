@@ -2676,6 +2676,57 @@ static void test_addba_answer_away_from_the_channel(void)
 }
 
 /*
+ * The ADDBA request of our own goes out from a command the data path queued
+ * (add_ba_hdl()), which runs between the steps of a scan too. While the
+ * radio is away from the operating channel it sends no request and arms no
+ * retry timer, and the class is no longer marked as waiting, as when the
+ * command finds no link to ask on: the data path asks again with its next
+ * frame. Back on the channel the command sends the request and arms the
+ * timer, as before.
+ */
+static struct { int req, timer; u8 tid; } own;
+void issue_addba_req(_adapter *adapter, unsigned char *ra, u8 tid) { own.req++; own.tid = tid; }
+bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 *session, u32 ms)
+{
+	own.timer++;
+	return _TRUE;
+}
+
+static void test_addba_own_request_away_from_the_channel(void)
+{
+	static const char *const who[] = { "AP", "station" };
+	struct addBaReq_parm parm;
+	struct sta_info *c;
+	const u8 *peer;
+	int role;
+
+	for (role = 0; role < 2; role++) {
+		c = ba_world(role, &peer);
+		if (!c)
+			continue;
+		memset(&own, 0, sizeof(own));
+		memset(&parm, 0, sizeof(parm));
+		memcpy(parm.addr, peer, ETH_ALEN);
+		parm.tid = 3;
+		rtw_addba_req_queued(&c->htpriv.candidate_tid_bitmap, c->htpriv.addba_req_token, 3);
+
+		radio_away = 1;
+		CHECK(add_ba_hdl(&ad, (unsigned char *)&parm) == H2C_SUCCESS, "%s: the command failed away", who[role]);
+		radio_away = 0;
+		CHECK(own.req == 0 && own.timer == 0 && !(c->htpriv.candidate_tid_bitmap & BIT(3)),
+		      "%s: away from the channel: request sent (%d), timer armed (%d) or the class left waiting (%#x)",
+		      who[role], own.req, own.timer, c->htpriv.candidate_tid_bitmap);
+
+		rtw_addba_req_queued(&c->htpriv.candidate_tid_bitmap, c->htpriv.addba_req_token, 3);
+		CHECK(add_ba_hdl(&ad, (unsigned char *)&parm) == H2C_SUCCESS, "%s: the command failed", who[role]);
+		CHECK(own.req == 1 && own.tid == 3 && own.timer == 1 && (c->htpriv.candidate_tid_bitmap & BIT(3)),
+		      "%s: back on the channel: request not sent (%d), timer not armed (%d) or the class not waiting (%#x)",
+		      who[role], own.req, own.timer, c->htpriv.candidate_tid_bitmap);
+		table_ok("own ADDBA request away");
+	}
+}
+
+/*
  * One answer waits per peer and class, and one command sends it. Every ADDBA
  * request of a peer queued a command of its own before, with no look at
  * whether the answer for that peer and class waited already, and each command
@@ -5119,6 +5170,7 @@ int main(void)
 	test_addba_data_path_request();
 	test_addba_request_one_answer_pending();
 	test_addba_answer_away_from_the_channel();
+	test_addba_own_request_away_from_the_channel();
 	test_coexistence_report_of_associated_stations();
 	test_handshake_before_the_key();
 	test_port_at_authentication();
