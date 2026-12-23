@@ -1079,6 +1079,10 @@ mutant "RSN parser: PMKID list not checked against the element" $G \
 	's/if \(ie \+ ie_len < pos \+ 16 \* cnt\) \{/if (0) {/'
 mutant "RSN parser: group management suite taken from an element that ends before it" $G \
 	's/(\/\* Group Mgmt CS \*\/\n\t)if \(ie \+ ie_len < pos \+ 4\) \{/$1if (0) {/'
+mutant "RSN cipher named: an element without the field names one" $G \
+	's/ == _SUCCESS && info\.gmcs != NULL;/ == _SUCCESS;/'
+mutant "RSN cipher named: another element than the RSN element read" $G \
+	's/rtw_get_ie\(ies, WLAN_EID_RSN, &rsn_len, \(sint\)ies_len\)/rtw_get_ie(ies, _VENDOR_SPECIFIC_IE_, \&rsn_len, (sint)ies_len)/'
 mutant "PMKID rewrite: an element that does not parse rewritten" $G \
 	's/\tif \(rtw_rsne_info_parse\(ie, ie_len, &info\) != _SUCCESS\)\n\t\treturn 0;\n/\trtw_rsne_info_parse(ie, ie_len, \&info);\n/'
 # Without the guard the place of the count is two bytes behind a null

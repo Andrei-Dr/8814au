@@ -5179,3 +5179,27 @@ mutant regression 2285 (station.rules): the connect request is copied whole into
 file os_dep/linux/ioctl_cfg80211.c
 perl s/_rtw_memset\(pwdev_priv->connect_req, 0, sizeof\(\*pwdev_priv->connect_req\)\);/_rtw_memcpy(pwdev_priv->connect_req, sme, sizeof(*pwdev_priv->connect_req));/
 
+mutant regression 2348 (mfp-mark.rules): every join counts the element of a connect request as naming a management group cipher -- a roam the driver makes by itself is taken as one user space negotiated protection for
+file core/rtw_mlme.c
+perl s/\t\tif \(rtw_joinbss_mfp_cipher_by_connect\(padapter, pnetwork->network\.MacAddress\)\)\n\t(\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_CIPHER)/$1/
+
+mutant regression 2349 (mfp-mark.rules): the word of a connect request is read as its element naming a management group cipher -- the pairwise key marks an AP user space negotiated no protection with, and that AP's unprotected frames are refused
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(named = rtw_pmf_connect_required\(pwdev_priv->connect_req != NULL, pwdev_priv->)connect_mfp_cipher,/$1connect_mfp_required,/
+
+mutant regression 2350 (mfp-mark.rules): a connect request that requires protection is recorded as naming a management group cipher without its element being read -- the word marks by itself again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(pwdev_priv->connect_mfp_cipher = pwdev_priv->connect_mfp_required) && rtw_rsn_names_mgmt_group_cipher\(sme->ie, sme->ie_len\);/$1;/
+
+mutant regression 2351 (mfp-mark.rules): the pairwise key marks at the word of the connect request alone -- an AP whose element requires protection without the capability is held to rules it does not keep
+file core/rtw_sta_mgt.c
+perl s/(psta->mfp_by_connect,\n\t\t\t\t     )psta->mfp_negotiated\)\)/${1}1))/
+
+mutant regression 2352 (mfp-mark.rules): the join reads the element the scan holds for the AP for a management group cipher -- a beacon or a probe response anyone can send in the AP's name decides again whether the association is marked
+file core/rtw_mlme.c
+perl s/if \(rtw_joinbss_mfp_cipher_by_connect\(padapter, pnetwork->network\.MacAddress\)\)/if (rtw_rsn_names_mgmt_group_cipher(pnetwork->network.IEs + _FIXED_IE_LENGTH_, pnetwork->network.IELength - _FIXED_IE_LENGTH_))/
+
+mutant regression 2353 (mfp-mark.rules): what user space's side showed of an association is never kept -- no connect request's word marks at the pairwise key, and a link whose handshake hands no management group key over runs unprotected
+file core/rtw_sta_mgt.c
+perl s/\t\tpsta->mfp_negotiated = rtw_pmf_sta_negotiated\(psta->mfp_negotiated, event\);\n//
+

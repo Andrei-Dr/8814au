@@ -105,6 +105,10 @@ ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 # the mark, only where rtw_joinbss_mfp_by_connect() says the join is the
 # request's, and cfg80211's set-key path marks the AP by the pairwise key of
 # such an association, for a key that is in place, behind the hand-over.
+# Whether user space's own side shows that protection was negotiated is kept
+# the same way (rtw_pmf_sta_negotiated()): the join takes what the request's
+# own RSN element named, which the connect operation read from the request,
+# and the pairwise key marks only with it or behind a management group key.
 # Nothing the AP's beacon or probe response advertises is asked. A fast
 # transition's join is left out: the reassociation response settled the flag
 # (OnAssocRsp()).
@@ -221,9 +225,11 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && g == 3 { g = 0; if (/^\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);$$/) { if (k && f) n++; else bad = 1; next } } \
 	     p && r == 1 { r = /^\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_REQUIRED, false\);$$/ ? 2 : 3; next } \
 	     p && /rtw_joinbss_mfp_by_connect\(/ { if (n == 1 && !r && /^\t\tif \(rtw_joinbss_mfp_by_connect\(padapter, pnetwork->network\.MacAddress\)\)$$/) r = 1; else bad = 1; next } \
-	     p && /rtw_sta_mfp_event\(|rtw_parse_wpa2_ie\(|flags.*WLAN_STA_MFP|mfp_by_connect/ { bad = 1 } \
+	     p && c == 1 { c = /^\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_CIPHER, false\);$$/ ? 2 : 3; next } \
+	     p && /rtw_joinbss_mfp_cipher_by_connect\(/ { if (r == 2 && !c && /^\t\tif \(rtw_joinbss_mfp_cipher_by_connect\(padapter, pnetwork->network\.MacAddress\)\)$$/) c = 1; else bad = 1; next } \
+	     p && /rtw_sta_mfp_event\(|rtw_parse_wpa2_ie\(|rtw_rsn_names_mgmt_group_cipher\(|flags.*WLAN_STA_MFP|mfp_by_connect|mfp_negotiated/ { bad = 1 } \
 	     p && /^}/ { exit } \
-	     END { exit !(n == 1 && r == 2 && !bad) }' $(CORE)/rtw_mlme.c && \
+	     END { exit !(n == 1 && r == 2 && c == 2 && !bad) }' $(CORE)/rtw_mlme.c && \
 	 awk '/^[a-z].*\(/ && !/;$$/ { fn = $$0 } \
 	     /flags.*WLAN_STA_MFP/ { if (fn ~ /^bool rtw_ft_update_stainfo\(/) b++; else x++ } \
 	     END { exit !(b == 2 && !x) }' $(CORE)/rtw_mlme.c && \
@@ -233,17 +239,21 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && l == 2 { l = /^\t\t&& rtw_sta_session_same\(psta->session, session\);$$/ ? 3 : 0; next } \
 	     p && l == 3 { l = /^\tif \(there\) \{$$/ ? 4 : 0; next } \
 	     p && l == 4 { l = /^\t\tif \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp,$$/ ? 5 : 0; next } \
-	     p && l == 5 { l = /^\t\t\t\t     psta->bpairwise_key_installed == _TRUE, psta->mfp_by_connect\)\)$$/ ? 6 : 0; next } \
-	     p && l == 6 { l = /^\t\t\tpsta->flags \|= WLAN_STA_MFP;$$/ ? 7 : 0; next } \
-	     p && l == 7 { l = /^\t\telse$$/ ? 8 : 0; next } \
-	     p && l == 8 { l = /^\t\t\tpsta->flags &= ~WLAN_STA_MFP;$$/ ? 9 : 0; next } \
-	     p && l == 9 { l = /^\t\tpsta->mfp_by_connect = rtw_pmf_sta_required\(psta->mfp_by_connect, event\);$$/ ? 10 : 0; next } \
-	     p && l == 10 { l = /^\t}$$/ ? 11 : 0; next } \
-	     p && l == 11 { if (/^\t_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);$$/) ok = 1; l = 0 } \
+	     p && l == 5 { l = /^\t\t\t\t     psta->bpairwise_key_installed == _TRUE, psta->mfp_by_connect,$$/ ? 6 : 0; next } \
+	     p && l == 6 { l = /^\t\t\t\t     psta->mfp_negotiated\)\)$$/ ? 7 : 0; next } \
+	     p && l == 7 { l = /^\t\t\tpsta->flags \|= WLAN_STA_MFP;$$/ ? 8 : 0; next } \
+	     p && l == 8 { l = /^\t\telse$$/ ? 9 : 0; next } \
+	     p && l == 9 { l = /^\t\t\tpsta->flags &= ~WLAN_STA_MFP;$$/ ? 10 : 0; next } \
+	     p && l == 10 { l = /^\t\tpsta->mfp_by_connect = rtw_pmf_sta_required\(psta->mfp_by_connect, event\);$$/ ? 11 : 0; next } \
+	     p && l == 11 { l = /^\t\tpsta->mfp_negotiated = rtw_pmf_sta_negotiated\(psta->mfp_negotiated, event\);$$/ ? 12 : 0; next } \
+	     p && l == 12 { l = /^\t}$$/ ? 13 : 0; next } \
+	     p && l == 13 { if (/^\t_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);$$/) ok = 1; l = 0 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_sta_mgt.c && \
 	 [ "$$(grep -c 'flags.*WLAN_STA_MFP' $(CORE)/rtw_sta_mgt.c)" = 3 ] && \
 	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'mfp_by_connect *=[^=]')" = 1 ] && \
+	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'mfp_negotiated *=[^=]')" = 1 ] && \
+	 [ "$$(cat $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c | grep -c 'rtw_rsn_names_mgmt_group_cipher(')" = 1 ] && \
 	 awk '/^static int rtw_cfg80211_set_encryption\(/ { p = 1 } \
 	     p && /^\t\t\t\t\trtw_tx_key_handover_end\(padapter, psta\);$$/ { h = 1 } \
 	     p && /^\t\t\t\t\tif \(sta_open\)$$/ { so = NR } \
@@ -264,8 +274,8 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && !bad) }' $(OSDEP)/ioctl_linux.c && \
 	 ! grep -q 'flags *[|&]= *~*WLAN_STA_MFP' $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c && \
-	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'rtw_sta_mfp_event(')" = 6 ] || \
-		{ echo "wiring: a station takes its AP for a protecting peer by anything but a key of the association (rtw_pmf_sta_mark(): cleared at the join; set in the set-key paths by the management group key, or by the pairwise key where the connect request required protection of the BSS it names; under sta_hash_lock and for the caller's session), keeps the mark of an earlier association, or overrides the verdict of a fast transition's reassociation response"; exit 1; }
+	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'rtw_sta_mfp_event(')" = 7 ] || \
+		{ echo "wiring: a station takes its AP for a protecting peer by anything but a key of the association (rtw_pmf_sta_mark(): cleared at the join; set in the set-key paths by the management group key, or by the pairwise key where the connect request required protection of the BSS it names and user space's own side shows it was negotiated (the request's own RSN element names a management group cipher, read in the connect operation and by no join, or a management group key was handed over); under sta_hash_lock and for the caller's session), keeps the mark of an earlier association, or overrides the verdict of a fast transition's reassociation response"; exit 1; }
 	@awk '/^s32\trtw_hal_mgnt_xmit\(/ { p = 1 } \
 	     p && /SEC_IS_BIP_KEY_INSTALLED/ { bad = 1 } \
 	     p && /^\tif \(!pmgntframe->attrib\.inject\.injected &&$$/ { g = 1; next } \

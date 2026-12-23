@@ -9,6 +9,7 @@
 #define __GETTERS_SHIM_H__
 
 #include <limits.h>
+#include <stdbool.h>
 #include <string.h>
 #include "rxparse_host.h"
 #include "rtw_rx_ie.h"

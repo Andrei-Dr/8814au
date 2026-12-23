@@ -89,7 +89,9 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
  * element it associates with says so). peer_keyed: the pairwise key of this
  * association is installed. required: the connect request that asked for
  * this association required protection of the BSS it named
- * (rtw_pmf_sta_required()).
+ * (rtw_pmf_sta_required()). negotiated: user space's own side shows that
+ * protection was negotiated for this association
+ * (rtw_pmf_sta_negotiated()).
  *
  * RTW_PMF_STA_ASSOC, an association begins (a first join, a reassociation,
  * a roam the driver makes by itself): clear, whatever the association
@@ -97,14 +99,20 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
  * RTW_PMF_STA_REQUIRED, the join is the one a connect request asked for
  * with protection required, to the BSS it named
  * (rtw_pmf_connect_required()): the mark does not move, the word is kept.
+ * RTW_PMF_STA_CIPHER, the RSN element of that request names a management
+ * group cipher: the mark does not move, that is kept.
  * RTW_PMF_STA_PTK, user space hands the pairwise key of the association
- * over: set, if this station takes part and the request required
- * protection. The request is user space's own decision for one BSS, and
- * the pairwise key is its proof: a supplicant that requires protection
- * installs that key only once a message the key verified has confirmed the
- * RSN element it decided on. So a link whose handshake hands no management
- * group key over is marked as well, and no frame passes between the two
- * keys.
+ * over: set, if this station takes part, the request required protection
+ * and user space's own side shows that protection was negotiated. The
+ * request is user space's own decision for one BSS, and the pairwise key
+ * is its proof: a supplicant that requires protection installs that key
+ * only once a message the key verified has confirmed the RSN element it
+ * decided on. So a link whose handshake hands no management group key over
+ * is marked as well, and no frame passes between the two keys. The word
+ * alone does not mark: a supplicant may say "required" of an AP it
+ * negotiated no protection with (one whose element sets the required bit
+ * without the capable bit), and such a link runs without protection, as
+ * its AP does.
  * RTW_PMF_STA_IGTK, user space hands a management group key over: set, if
  * this station takes part and the association has its pairwise key. A
  * set-key request names no association; the pairwise key is what ties it to
@@ -125,6 +133,9 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
  * on a link whose handshake delivers no management group key the driver
  * takes; and, with a supplicant that hands the management group key over
  * ahead of the pairwise key, until the first group rekey of the link.
+ * And on one a request did require protection of: for good where its RSN
+ * element names no management group cipher and no management group key is
+ * handed over.
  *
  * A limit: a management group key handed over for the association before
  * once this one has its pairwise key cannot be told from this one's.
@@ -132,17 +143,18 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
 enum rtw_pmf_sta_event {
 	RTW_PMF_STA_ASSOC,
 	RTW_PMF_STA_REQUIRED,
+	RTW_PMF_STA_CIPHER,
 	RTW_PMF_STA_IGTK,
 	RTW_PMF_STA_PTK,
 };
 
-static inline int rtw_pmf_sta_mark(int mark, enum rtw_pmf_sta_event event, int own_mfp, int peer_keyed, int required)
+static inline int rtw_pmf_sta_mark(int mark, enum rtw_pmf_sta_event event, int own_mfp, int peer_keyed, int required, int negotiated)
 {
 	if (event == RTW_PMF_STA_ASSOC)
 		return 0;
 	if (event == RTW_PMF_STA_IGTK && own_mfp && peer_keyed)
 		return 1;
-	if (event == RTW_PMF_STA_PTK && own_mfp && peer_keyed && required)
+	if (event == RTW_PMF_STA_PTK && own_mfp && peer_keyed && required && negotiated)
 		return 1;
 	return mark != 0;
 }
@@ -161,6 +173,30 @@ static inline int rtw_pmf_sta_required(int kept, enum rtw_pmf_sta_event event)
 	case RTW_PMF_STA_ASSOC:
 		return 0;
 	case RTW_PMF_STA_REQUIRED:
+		return 1;
+	default:
+		return kept != 0;
+	}
+}
+
+/*
+ * Whether user space's own side shows that management frame protection was
+ * negotiated for an association, kept with the AP's entry beside what the
+ * connect request said and moved by the same events. Two things show it,
+ * neither of them an element a scan picked up: the RSN element of the
+ * connect request, which user space built for this association, names a
+ * management group cipher (RTW_PMF_STA_CIPHER); or user space handed a
+ * management group key over in this association (RTW_PMF_STA_IGTK), which
+ * a supplicant that hands that key over ahead of the pairwise key has done
+ * by the time the pairwise key comes. Every join forgets it.
+ */
+static inline int rtw_pmf_sta_negotiated(int kept, enum rtw_pmf_sta_event event)
+{
+	switch (event) {
+	case RTW_PMF_STA_ASSOC:
+		return 0;
+	case RTW_PMF_STA_CIPHER:
+	case RTW_PMF_STA_IGTK:
 		return 1;
 	default:
 		return kept != 0;

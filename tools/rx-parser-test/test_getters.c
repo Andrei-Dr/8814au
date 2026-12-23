@@ -1095,6 +1095,80 @@ static void t_set_pmkid(const char *what, const u8 *in, uint in_len, uint room, 
 	t_exact_free(b, room);
 }
 
+/*
+ * rtw_rsn_names_mgmt_group_cipher(): whether elements hold an RSN element
+ * that names a management group cipher. It is asked of the elements of a
+ * connect request, user space's own, built for the association it asks for.
+ * The elements here are shaped as a supplicant builds its RSN element:
+ * version, group cipher, pairwise ciphers, AKMs, capabilities, and a PMKID
+ * count and the management group cipher only where it selected one.
+ */
+static void test_rsn_names_cipher(void)
+{
+	static const struct {
+		u16 cap;
+		int len;
+		int want;
+		const char *what;
+	} c[] = {
+		{ 0x0080, 28, 1, "capable, the cipher named (protection negotiated with an AP that is capable)" },
+		{ 0x00c0, 28, 1, "required, the cipher named" },
+		{ 0x0080, 22, 0, "capable, the element ends with its capabilities (no cipher selected)" },
+		{ 0x0080, 24, 0, "capable, a PMKID count of 0 and no cipher" },
+		{ 0x0080, 26, 0, "capable, half a cipher behind the PMKID count" },
+		{ 0x0000, 22, 0, "no protection" },
+		{ 0x0000, 28, 1, "the cipher named without the capability (the capability is asked apart)" },
+		{ 0x0080, 20, 0, "the element ends before its capabilities" },
+		{ 0x0080, 0, 0, "no RSN element" },
+	};
+	/* with one PMKID (a cached association): the count, the PMKID, then the cipher */
+	static const u8 cached[] = {
+		0x30, 42, 0x01, 0x00,
+		0x00, 0x0f, 0xac, 0x04,
+		0x01, 0x00, 0x00, 0x0f, 0xac, 0x04,
+		0x01, 0x00, 0x00, 0x0f, 0xac, 0x02,
+		0x80, 0x00,
+		0x01, 0x00,
+		0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+		0x00, 0x0f, 0xac, 0x06,
+	};
+	u8 buf[96];
+	unsigned int j;
+	u32 n;
+	u8 *b;
+
+	for (j = 0; j < sizeof(c) / sizeof(c[0]); j++) {
+		n = t_ap_ies(buf, c[j].cap, c[j].len);
+		b = t_exact(buf, n);
+		CHECK(rtw_rsn_names_mgmt_group_cipher(b, n) == c[j].want, "%s: %d, want %d", c[j].what,
+		      rtw_rsn_names_mgmt_group_cipher(b, n), c[j].want);
+		t_exact_free(b, n);
+	}
+
+	b = t_exact(cached, sizeof(cached));
+	CHECK(rtw_rsn_names_mgmt_group_cipher(b, sizeof(cached)) == 1, "the cipher behind a PMKID");
+	t_exact_free(b, sizeof(cached));
+	memcpy(buf, cached, sizeof(cached) - 4);
+	buf[1] = 38;
+	b = t_exact(buf, sizeof(cached) - 4);
+	CHECK(rtw_rsn_names_mgmt_group_cipher(b, sizeof(cached) - 4) == 0, "a PMKID and no cipher behind it");
+	t_exact_free(b, sizeof(cached) - 4);
+
+	/* an element that does not parse names none: a pairwise count of 2 with one suite */
+	n = t_ap_ies(buf, 0x0080, 28);
+	buf[4 + 8] = 2;
+	b = t_exact(buf, n);
+	CHECK(rtw_rsn_names_mgmt_group_cipher(b, n) == 0, "an RSN element that does not parse");
+	t_exact_free(b, n);
+	/* the elements end inside the RSN element: nothing behind them is read */
+	n = t_ap_ies(buf, 0x0080, 28);
+	b = t_exact(buf, 4 + 27);
+	CHECK(rtw_rsn_names_mgmt_group_cipher(b, 4 + 27) == 0, "elements that end inside the RSN element");
+	t_exact_free(b, 4 + 27);
+	CHECK(rtw_rsn_names_mgmt_group_cipher(buf, 0) == 0, "no elements");
+	CHECK(rtw_rsn_names_mgmt_group_cipher(NULL, 0) == 0, "no elements at all");
+}
+
 static void test_rsne_set_pmkid(void)
 {
 	u8 in[2 * T_RSNE_MAX], want[2 * T_RSNE_MAX], a[16], b[16];
@@ -1658,6 +1732,7 @@ void test_getters(void)
 	test_parse_wpa();
 	test_parse_rsn();
 	test_rsn_ap_mfp();
+	test_rsn_names_cipher();
 	test_rsne_set_pmkid();
 	test_bcn_sec_unreadable();
 	test_bcn_sec();

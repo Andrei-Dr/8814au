@@ -32,7 +32,7 @@ call sta->dot8021xalg = 0; before sta->flags &= ~WLAN_STA_MFP;
 rule a station's join starts the entry of its AP without the mark of management frame protection, for the entry's own session, and reads no element and no setting for it
 in core/rtw_mlme.c rtw_joinbss_update_stainfo
 need ^rtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);$
-count 2 rtw_sta_mfp_event\(
+count 3 rtw_sta_mfp_event\(
 never flags.*WLAN_STA_MFP
 never rtw_parse_wpa2_ie\(
 
@@ -47,7 +47,7 @@ count 1 rtw_sta_mfp_event\(
 
 rule the mark of a station's AP is written in one place: under the lock a session ends under, for the session its caller holds, as rtw_pmf_sta_mark() decides with this association's pairwise key
 in core/rtw_sta_mgt.c rtw_sta_mfp_event
-order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => there = rtw_get_stainfo_locked\(pstapriv, addr\) == psta && rtw_sta_session_same\(psta->session, session\); => if \(there\) \{ => if \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp, psta->bpairwise_key_installed == _TRUE, psta->mfp_by_connect\)\) => psta->mfp_by_connect = rtw_pmf_sta_required\(psta->mfp_by_connect, event\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => there = rtw_get_stainfo_locked\(pstapriv, addr\) == psta && rtw_sta_session_same\(psta->session, session\); => if \(there\) \{ => if \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp, psta->bpairwise_key_installed == _TRUE, psta->mfp_by_connect, psta->mfp_negotiated\)\) => psta->mfp_by_connect = rtw_pmf_sta_required\(psta->mfp_by_connect, event\); => psta->mfp_negotiated = rtw_pmf_sta_negotiated\(psta->mfp_negotiated, event\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
 need ^psta->flags \|= WLAN_STA_MFP;$
 need ^psta->flags &= ~WLAN_STA_MFP;$
 in core/rtw_sta_mgt.c
@@ -109,3 +109,42 @@ in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_encryption
 call rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\); inside if \(sta_open\)
 count 1 RTW_PMF_STA_PTK
 
+
+# The word alone does not mark. A supplicant may say "required" of an AP it
+# negotiated no protection with (one whose RSN element sets the required bit
+# without the capable bit): that link runs without protection, as its AP
+# does. So the pairwise key marks only where user space's own side shows
+# that protection was negotiated (rtw_pmf_sta_negotiated(), which
+# tools/pmf-test checks over every input): the RSN element of the connect
+# request, which user space built for this association, names a management
+# group cipher, or a management group key was handed over in it. Neither is
+# an element a scan picked up. The request's element is read once, in the
+# connect operation, from the request, and recorded only beside its word;
+# the join takes what was recorded and reads no element, so what a beacon or
+# a probe response in the AP's name holds, with the capability or without
+# it, moves nothing. tools/rx-parser-test runs the reader on elements as a
+# supplicant builds them.
+
+rule a connect request's own RSN element is read for a management group cipher once, in the connect operation and from the request, and recorded with the request only beside its word
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
+call pwdev_priv->connect_mfp_cipher = pwdev_priv->connect_mfp_required && rtw_rsn_names_mgmt_group_cipher\(sme->ie, sme->ie_len\); inside if \(have_req\) \{
+order pwdev_priv->connect_mfp_required = rtw_connect_mfp_bound\(sme, pwdev_priv->connect_mfp_bssid\); => pwdev_priv->connect_mfp_cipher = pwdev_priv->connect_mfp_required && rtw_rsn_names_mgmt_group_cipher\(sme->ie, sme->ie_len\);
+in os_dep/linux/ioctl_cfg80211.c
+count 1 connect_mfp_cipher =
+count 1 rtw_rsn_names_mgmt_group_cipher\(
+in core/rtw_mlme.c
+never rtw_rsn_names_mgmt_group_cipher\(
+in core/rtw_sta_mgt.c
+never rtw_rsn_names_mgmt_group_cipher\(
+
+rule what a connect request's element named is read for the join it waits for: under the lock the request is kept under, for the BSS it names, not on a roam of the driver
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_connect_mfp_cipher
+order _enter_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\); => named = rtw_pmf_connect_required\(pwdev_priv->connect_req != NULL, pwdev_priv->connect_mfp_cipher, _rtw_memcmp\(pwdev_priv->connect_mfp_bssid, bssid, ETH_ALEN\) == _TRUE, rtw_to_roam\(padapter\) > 0\); => _exit_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\);
+
+rule a station's join takes what the connect request's element named only where the join is the request's, for the entry's own session, and reads no element for it
+in core/rtw_mlme.c rtw_joinbss_update_stainfo
+call rtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_CIPHER, false\); inside if \(rtw_joinbss_mfp_cipher_by_connect\(padapter, pnetwork->network.MacAddress\)\)
+count 1 RTW_PMF_STA_CIPHER
+never rtw_rsn_names_mgmt_group_cipher\(
+in core/rtw_mlme.c rtw_joinbss_mfp_cipher_by_connect
+need ^return rtw_cfg80211_connect_mfp_cipher\(padapter, bssid\);$

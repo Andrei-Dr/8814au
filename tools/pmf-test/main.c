@@ -97,18 +97,21 @@ static void test_tx_group(void)
  * protects management frames. What the driver holds for an AP's entry is
  * modeled here: the mark, whether this association's pairwise key is in,
  * whether a management group key sits in its slot (which the join empties,
- * and which the rule is not asked about), and what the connect request said
- * of the association (rtw_pmf_sta_required()).
+ * and which the rule is not asked about), what the connect request said of
+ * the association (rtw_pmf_sta_required()), and whether user space's own
+ * side showed that protection was negotiated for it
+ * (rtw_pmf_sta_negotiated()).
  */
 struct sta_model {
-	int mark, keyed, bip_slot, required;
+	int mark, keyed, bip_slot, required, negotiated;
 };
 
 /* the one writer: the mark by the rule, with what the request said as it stands, then that */
 static void m_event(struct sta_model *m, enum rtw_pmf_sta_event event, int own_mfp)
 {
-	m->mark = rtw_pmf_sta_mark(m->mark, event, own_mfp, m->keyed, m->required);
+	m->mark = rtw_pmf_sta_mark(m->mark, event, own_mfp, m->keyed, m->required, m->negotiated);
 	m->required = rtw_pmf_sta_required(m->required, event);
+	m->negotiated = rtw_pmf_sta_negotiated(m->negotiated, event);
 }
 
 /* the driver's steps, as it takes them */
@@ -120,12 +123,25 @@ static void m_assoc(struct sta_model *m)
 	m_event(m, RTW_PMF_STA_ASSOC, 0);
 }
 
-/* a join while a connect request may wait: what the request said, for the BSS that was joined */
-static void m_assoc_connect(struct sta_model *m, int req_waits, int req_required, int bssid_same, int roaming)
+/*
+ * A join while a connect request may wait: what the request said, and
+ * whether its own RSN element named a management group cipher (recorded
+ * only beside the word), for the BSS that was joined.
+ */
+static void m_assoc_connect_cipher(struct sta_model *m, int req_waits, int req_required, int req_cipher, int bssid_same,
+				   int roaming)
 {
 	m_assoc(m);
 	if (rtw_pmf_connect_required(req_waits, req_required, bssid_same, roaming))
 		m_event(m, RTW_PMF_STA_REQUIRED, 0);
+	if (rtw_pmf_connect_required(req_waits, req_required && req_cipher, bssid_same, roaming))
+		m_event(m, RTW_PMF_STA_CIPHER, 0);
+}
+
+/* a request whose element names the cipher, as a supplicant builds it for an AP it negotiates protection with */
+static void m_assoc_connect(struct sta_model *m, int req_waits, int req_required, int bssid_same, int roaming)
+{
+	m_assoc_connect_cipher(m, req_waits, req_required, 1, bssid_same, roaming);
 }
 
 static void m_pairwise_own(struct sta_model *m, int own_mfp)
@@ -151,36 +167,65 @@ static void test_sta_mark(void)
 	int mark, own, keyed, req, i;
 	int waits, same, roaming;
 
-	/* every event, every input, against the rule written out */
+	/* every event, every input, against the rule written out; what user space's side showed is taken as shown here, and asked below */
 	for (mark = 0; mark <= 1; mark++)
 		for (own = 0; own <= 1; own++)
 			for (keyed = 0; keyed <= 1; keyed++)
 				for (req = 0; req <= 1; req++) {
 					/* clear at every association: whatever the mark was, whoever takes part, whatever was kept */
-					CHECK(!rtw_pmf_sta_mark(mark, RTW_PMF_STA_ASSOC, own, keyed, req),
+					CHECK(!rtw_pmf_sta_mark(mark, RTW_PMF_STA_ASSOC, own, keyed, req, 1),
 					      "an association begins with the mark set (was %d, own %d, keyed %d, required %d)", mark, own, keyed, req);
-					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_REQUIRED, own, keyed, req) == mark,
+					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_REQUIRED, own, keyed, req, 1) == mark,
 					      "what the request said moves the mark: mark %d, own %d, keyed %d, required %d", mark, own, keyed, req);
-					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_IGTK, own, keyed, req) == (mark || (own && keyed)),
+					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_IGTK, own, keyed, req, 1) == (mark || (own && keyed)),
 					      "a management group key: mark %d, own %d, keyed %d, required %d", mark, own, keyed, req);
-					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_PTK, own, keyed, req) == (mark || (own && keyed && req)),
+					CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_PTK, own, keyed, req, 1) == (mark || (own && keyed && req)),
 					      "a pairwise key: mark %d, own %d, keyed %d, required %d", mark, own, keyed, req);
 				}
-	CHECK(!rtw_pmf_sta_mark(0x400, RTW_PMF_STA_ASSOC, 1, 1, 1), "the mark given as a bit of the flags");
+	CHECK(!rtw_pmf_sta_mark(0x400, RTW_PMF_STA_ASSOC, 1, 1, 1, 1), "the mark given as a bit of the flags");
 	/* the callers hand over bits of flag words; the answer is 0 or 1 */
-	CHECK(rtw_pmf_sta_mark(0x400, RTW_PMF_STA_IGTK, 0, 0, 0) == 1, "a mark given as a bit is not kept as 1");
-	CHECK(rtw_pmf_sta_mark(0x400, RTW_PMF_STA_REQUIRED, 0, 0, 0) == 1, "a mark given as a bit is not kept as 1 by the request's event");
-	CHECK(rtw_pmf_sta_mark(0, RTW_PMF_STA_IGTK, 2, 0x80, 0) == 1, "the inputs given as bits");
-	CHECK(rtw_pmf_sta_mark(0, RTW_PMF_STA_PTK, 2, 0x80, 0x10) == 1, "the inputs of the pairwise key given as bits");
+	CHECK(rtw_pmf_sta_mark(0x400, RTW_PMF_STA_IGTK, 0, 0, 0, 0) == 1, "a mark given as a bit is not kept as 1");
+	CHECK(rtw_pmf_sta_mark(0x400, RTW_PMF_STA_REQUIRED, 0, 0, 0, 0) == 1, "a mark given as a bit is not kept as 1 by the request's event");
+	CHECK(rtw_pmf_sta_mark(0, RTW_PMF_STA_IGTK, 2, 0x80, 0, 0) == 1, "the inputs given as bits");
+	CHECK(rtw_pmf_sta_mark(0, RTW_PMF_STA_PTK, 2, 0x80, 0x10, 0x20) == 1, "the inputs of the pairwise key given as bits");
+	/* and with what user space's own side showed: only the pairwise key asks it, and the element's event moves no mark */
+	for (i = 0; i < 32; i++) {
+		int neg = (i >> 4) & 1;
+
+		mark = i & 1;
+		own = (i >> 1) & 1;
+		keyed = (i >> 2) & 1;
+		req = (i >> 3) & 1;
+		CHECK(!rtw_pmf_sta_mark(mark, RTW_PMF_STA_ASSOC, own, keyed, req, neg), "an association begins with the mark set (inputs %x)", i);
+		CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_REQUIRED, own, keyed, req, neg) == mark, "what the request said moves the mark (inputs %x)", i);
+		CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_CIPHER, own, keyed, req, neg) == mark,
+		      "what the request's element named moves the mark (inputs %x)", i);
+		CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_IGTK, own, keyed, req, neg) == (mark || (own && keyed)),
+		      "a management group key (inputs %x)", i);
+		CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_PTK, own, keyed, req, neg) == (mark || (own && keyed && req && neg)),
+		      "a pairwise key (inputs %x)", i);
+	}
+	CHECK(!rtw_pmf_sta_mark(0, RTW_PMF_STA_PTK, 1, 1, 1, 0), "the word of a request marks by itself at the pairwise key");
 
 	/* what the request said: taken by its event, forgotten by every join, kept through the keys */
 	for (req = 0; req <= 1; req++) {
 		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_ASSOC) == 0, "a join keeps what was said of the association before (%d)", req);
 		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_REQUIRED) == 1, "the request's word is not taken (%d)", req);
 		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_IGTK) == req, "a management group key moves what the request said (%d)", req);
+		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_CIPHER) == req, "what the request's element named moves what the request said (%d)", req);
 		CHECK(rtw_pmf_sta_required(req, RTW_PMF_STA_PTK) == req, "a pairwise key moves what the request said (%d)", req);
 	}
 	CHECK(rtw_pmf_sta_required(0x10, RTW_PMF_STA_PTK) == 1, "what the request said, kept as a bit");
+
+	/* what user space's side showed: the element's cipher and a management group key show it, every join forgets it */
+	for (req = 0; req <= 1; req++) {
+		CHECK(rtw_pmf_sta_negotiated(req, RTW_PMF_STA_ASSOC) == 0, "a join keeps what the association before showed (%d)", req);
+		CHECK(rtw_pmf_sta_negotiated(req, RTW_PMF_STA_CIPHER) == 1, "a management group cipher in the request's element is not taken (%d)", req);
+		CHECK(rtw_pmf_sta_negotiated(req, RTW_PMF_STA_IGTK) == 1, "a management group key that was handed over is not taken (%d)", req);
+		CHECK(rtw_pmf_sta_negotiated(req, RTW_PMF_STA_REQUIRED) == req, "the word of a request shows by itself that protection was negotiated (%d)", req);
+		CHECK(rtw_pmf_sta_negotiated(req, RTW_PMF_STA_PTK) == req, "a pairwise key shows by itself that protection was negotiated (%d)", req);
+	}
+	CHECK(rtw_pmf_sta_negotiated(0x10, RTW_PMF_STA_PTK) == 1, "what user space's side showed, kept as a bit");
 
 	/* the join a request asked for: one that waits, that required protection of a BSS, that BSS, no roam */
 	for (waits = 0; waits <= 1; waits++)
@@ -211,7 +256,7 @@ static void test_sta_mark(void)
 	}
 	for (own = 0; own <= 1; own++)
 		for (keyed = 0; keyed <= 1; keyed++)
-			CHECK(rtw_pmf_sta_mark(1, RTW_PMF_STA_IGTK, own, keyed, 0) == 1,
+			CHECK(rtw_pmf_sta_mark(1, RTW_PMF_STA_IGTK, own, keyed, 0, 0) == 1,
 			      "a mark that is set is cleared by a management group key (own %d, keyed %d)", own, keyed);
 
 	/*
@@ -345,6 +390,78 @@ static void test_sta_mark(void)
 	/* and an AP that does: its unprotected deauthentication is refused from the management group key on */
 	m_igtk(&m, 1);
 	CHECK(rtw_pmf_rx_checked(0, m.mark, m.keyed) && m.mark, "an AP that protects is not held to the rules");
+}
+
+/*
+ * The word of a connect request does not mark by itself. The links a
+ * request that requires protection of its BSS makes, by what user space's
+ * own side shows of them. Nothing here is an element of the AP: the rule
+ * has no such input, so a beacon or a probe response sent in the AP's name,
+ * with the capability or without it, changes none of these rows.
+ */
+static void test_sta_links(void)
+{
+	static const struct {
+		const char *what;
+		int cipher;		/* the request's own RSN element names a management group cipher */
+		int igtk;		/* a management group key: 0 none, 1 behind the pairwise key, 2 ahead of it */
+		int at_ptk, at_end;	/* marked once the pairwise key is in; once every key is */
+	} links[] = {
+		/* a supplicant that selected a cipher for an AP whose element has the capable bit, and names it */
+		{ "an AP that protects", 1, 1, 1, 1 },
+		{ "an AP that protects and hands no management group key over", 1, 0, 1, 1 },
+		/*
+		 * a supplicant that says "required" of an AP whose element sets the
+		 * required bit without the capable bit: no cipher selected, none
+		 * named, no management group key taken
+		 */
+		{ "an AP that requires protection without the capability", 0, 0, 0, 0 },
+		/* a supplicant that hands the management group key over first, the cipher named or not */
+		{ "the management group key first, no cipher named", 0, 2, 1, 1 },
+		{ "the management group key first, the cipher named", 1, 2, 1, 1 },
+		/* no cipher named, the keys in the usual order: marked by the management group key, as without a request */
+		{ "no cipher named, the management group key behind the pairwise key", 0, 1, 0, 1 },
+	};
+	struct sta_model m;
+	unsigned int i;
+
+	for (i = 0; i < sizeof(links) / sizeof(links[0]); i++) {
+		memset(&m, 0, sizeof(m));
+		m_assoc_connect_cipher(&m, 1, 1, links[i].cipher, 1, 0);
+		CHECK(m.required && m.negotiated == links[i].cipher, "%s: the word or the element's cipher is not kept as given", links[i].what);
+		if (links[i].igtk == 2)
+			m_igtk(&m, 1);
+		CHECK(!m.mark, "%s: marked ahead of the pairwise key", links[i].what);
+		m_pairwise(&m);
+		CHECK(m.mark == links[i].at_ptk, "%s: mark %d at the pairwise key, want %d", links[i].what, m.mark, links[i].at_ptk);
+		if (links[i].igtk == 1)
+			m_igtk(&m, 1);
+		m_pairwise(&m);		/* a pairwise rekey moves nothing */
+		CHECK(m.mark == links[i].at_end, "%s: mark %d with every key in, want %d", links[i].what, m.mark, links[i].at_end);
+		/* an unmarked AP's unprotected deauthentication and Block Ack frames are taken, a marked one's refused */
+		CHECK(rtw_pmf_rx_checked(0, m.mark, m.keyed) == links[i].at_end, "%s: held to the rules %d, want %d", links[i].what,
+		      rtw_pmf_rx_checked(0, m.mark, m.keyed), links[i].at_end);
+	}
+
+	/* the cipher of a request without the word, for another BSS, or on a roam of the driver is not kept */
+	memset(&m, 0, sizeof(m));
+	m_assoc_connect_cipher(&m, 1, 0, 1, 1, 0);
+	CHECK(!m.required && !m.negotiated, "the element's cipher is kept for a request that does not require protection");
+	m_assoc_connect_cipher(&m, 1, 1, 1, 0, 0);
+	CHECK(!m.required && !m.negotiated, "the element's cipher is kept for another BSS than the request names");
+	m_assoc_connect_cipher(&m, 1, 1, 1, 1, 1);
+	CHECK(!m.required && !m.negotiated, "the element's cipher is kept on a roam of the driver");
+
+	/* what one association showed is not the next one's: a roam from an AP that protects to one that does not */
+	memset(&m, 0, sizeof(m));
+	m_assoc_connect_cipher(&m, 1, 1, 1, 1, 0);
+	m_pairwise(&m);
+	m_igtk(&m, 1);
+	CHECK(m.mark && m.negotiated, "an AP that protects is not marked");
+	m_assoc_connect_cipher(&m, 0, 1, 1, 1, 1);
+	CHECK(!m.mark && !m.required && !m.negotiated, "a roam keeps what the association before showed");
+	m_pairwise(&m);
+	CHECK(!m.mark, "the pairwise key of a roam's handshake marks by what the association before showed");
 }
 
 /*
@@ -747,6 +864,7 @@ int main(void)
 	test_rx_checked();
 	test_tx_group();
 	test_sta_mark();
+	test_sta_links();
 	test_sa_query_answer();
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();
