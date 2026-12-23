@@ -105,6 +105,14 @@ printf 'MV_FAIL="^FAIL "\n. "%s"\nmv_init\nmv_judge one 1 k.log\nmv_summary ", 3
 sh run.sh > out.txt 2>&1
 expect "the suffix is not on the count line" [ "$(tail -n 1 out.txt)" = "1 of 1 mutants killed, 0 survived, 0 aborted, 3 skipped (Python < 3.11)" ]
 
+# a link that fails: GNU ld names the source line of a debug build in the
+# shape "<file>:<line>: ", the shape of some tests' own failure line
+mkdir "$w/link" && cd "$w/link" || exit 2
+printf '/usr/bin/ld: /tmp/ccx.o: in function `main'"'"':\nmain.c:12: undefined reference to `rtw_x'"'"'\nmain.c:14: multiple definition of `rtw_y'"'"'; /tmp/ccy.o:main.c:3: first defined here\ncollect2: error: ld returned 1 exit status\n' > l.log
+printf 'MV_FAIL="^main\\\\.c:[0-9]+: "\n. "%s"\nmv_init\nmv_judge link 2 l.log\nmv_summary\n' "$lib" > run.sh
+sh run.sh > out.txt 2>&1
+expect "a failed link is not ABORTED" grep -q '^ABORTED  link (exit 2, no failure line; log: ' out.txt
+
 # the tree check on made-up runners: the good ones pass, every way around the
 # verdict fails
 t=$w/tree
