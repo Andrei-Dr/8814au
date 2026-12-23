@@ -6,6 +6,9 @@
 # the integrity check have given it back, read through that frame's own
 # attributes, and takes nothing off it again; a frame the handlers refuse
 # goes back to the receive pool.
+#
+# The nonces a station sends in a protected setup come from the kernel's
+# random source.
 
 rule a data frame is handed to the TDLS handlers only once the reassembly and the integrity check have given it back, and is read through its own attributes
 in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
@@ -21,3 +24,13 @@ never _TKIP_
 rule a data frame the TDLS handlers refuse goes back to the receive pool, once
 in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
 guard if \(OnTDLS\(padapter, prframe\) == _FAIL\) \{ => rtw_free_recvframe\(prframe, pfree_recv_queue\); => ret = _FAIL; => goto _exit_recv_func;
+
+rule the nonces a station sends in a protected TDLS setup come from the kernel's random source over the whole field
+in core/rtw_tdls.c rtw_build_tdls_setup_req_ies under CONFIG_TDLS
+call get_random_bytes\(ptdls_sta->SNonce, sizeof\(ptdls_sta->SNonce\)\); inside if \(pattrib->encrypt\) before rtw_tdls_set_ftie\(
+never rtw_get_current_time
+never SNonce\[
+in core/rtw_tdls.c rtw_build_tdls_setup_rsp_ies under CONFIG_TDLS
+call get_random_bytes\(ptdls_sta->ANonce, sizeof\(ptdls_sta->ANonce\)\); inside if \(pattrib->encrypt\) before (wpa_tdls_generate_tpk|rtw_tdls_set_ftie)\(
+never rtw_get_current_time
+never ANonce\[
