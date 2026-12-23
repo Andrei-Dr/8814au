@@ -1880,6 +1880,14 @@ _continue:
 	    check_fwstate(pmlmepriv, WIFI_ADHOC_MASTER_STATE | WIFI_AP_STATE | WIFI_MESH_STATE) == _FALSE)
 		return _SUCCESS;
 
+	/*
+	 * A probe response only on the operating channel: a request taken on a
+	 * channel a scan dwells on was not sent to this BSS on its channel, and
+	 * the answer would go out there (rtw_radio_on_oper_ch()). The prober
+	 * scans again.
+	 */
+	if (rtw_radio_on_oper_ch(padapter) != _TRUE)
+		return _SUCCESS;
 
 	/* RTW_INFO("+OnProbeReq\n"); */
 
@@ -8163,6 +8171,13 @@ unsigned int OnAction_sa_query(_adapter *padapter, union recv_frame *precv_frame
 		_rtw_memcpy(&tid, &pframe[WLAN_HDR_A3_LEN + 2], sizeof(u16));
 		RTW_INFO("OnAction_sa_query request,action=%d, tid=%04x, pframe=%02x-%02x\n"
 			, pframe[WLAN_HDR_A3_LEN + 1], tid, pframe[WLAN_HDR_A3_LEN + 2], pframe[WLAN_HDR_A3_LEN + 3]);
+		/*
+		 * Answered only on the operating channel (rtw_radio_on_oper_ch()):
+		 * a request taken where a scan dwells was not sent on the link's
+		 * channel; the peer asks again there.
+		 */
+		if (rtw_radio_on_oper_ch(padapter) != _TRUE)
+			break;
 		/*
 		 * Answered for a peer whose association is protected, as 802.11
 		 * has it: management frame protection and its pairwise key in

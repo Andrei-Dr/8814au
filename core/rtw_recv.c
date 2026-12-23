@@ -1055,8 +1055,13 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 				/* process received triggered frame */
 				xmit_delivery_enabled_frames(padapter, psta);
 			} else {
-				/* issue one qos null frame with More data bit = 0 and the EOSP bit set (=1) */
-				issue_qos_nulldata(padapter, psta->cmn.mac_addr, (u16)tid, 0, 0, 0);
+				/*
+				 * issue one qos null frame with More data bit = 0 and the EOSP bit set (=1),
+				 * only on the operating channel (rtw_radio_on_oper_ch()): a trigger taken
+				 * where a scan dwells gets none
+				 */
+				if (rtw_radio_on_oper_ch(padapter) == _TRUE)
+					issue_qos_nulldata(padapter, psta->cmn.mac_addr, (u16)tid, 0, 0, 0);
 			}
 		}
 
@@ -1922,8 +1927,13 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 					if (psta->sleepq_len == 0) {
 						RTW_INFO("no buffered packets to xmit\n");
 
-						/* issue nulldata with More data bit = 0 to indicate we have no buffered packets */
-						issue_nulldata(padapter, psta->cmn.mac_addr, 0, 0, 0);
+						/*
+						 * issue nulldata with More data bit = 0 to indicate we have no buffered packets,
+						 * only on the operating channel (rtw_radio_on_oper_ch()): a PS-Poll taken
+						 * where a scan dwells gets none
+						 */
+						if (rtw_radio_on_oper_ch(padapter) == _TRUE)
+							issue_nulldata(padapter, psta->cmn.mac_addr, 0, 0, 0);
 					} else {
 						RTW_INFO("error!psta->sleepq_len=%d\n", psta->sleepq_len);
 						psta->sleepq_len = 0;

@@ -182,6 +182,8 @@ mutant "an SA Query request answered without PMF" $M \
 	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (psta \&\& psta->bpairwise_key_installed == _TRUE)\n\t\t\tissue_action_SA_Query/'
 mutant "an SA Query request answered without the pairwise key" $M \
 	's/if \(psta && \(psta->flags & WLAN_STA_MFP\) && psta->bpairwise_key_installed == _TRUE\)\n\t\t\tissue_action_SA_Query/if (psta \&\& (psta->flags \& WLAN_STA_MFP))\n\t\t\tissue_action_SA_Query/'
+mutant "an SA Query request answered while the radio is away from the operating channel" $M \
+	's/\t\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\t\tbreak;\n//'
 
 # OnAssocReq: a protected association is refused at the top, before the entry changes.
 mutant "a request for a protected association taken" $M \
