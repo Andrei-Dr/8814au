@@ -34,3 +34,25 @@ rule a listen channel from a scan request's P2P element is stored only when the 
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_probe_req_wpsp2pie
 guard if \(wdinfo->listen_channel != listen_ch_attr\[4\] && rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), listen_ch_attr\[4\]\)\) \{ => wdinfo->listen_channel = listen_ch_attr\[4\];
 count 1 listen_channel =
+
+# A scan for P2P devices and a remain-on-channel enable the P2P function
+# when it is off, and then put it in the listen state. rtw_p2p_enable() fails
+# when the radio cannot be woken (rtw_pwr_wakeup()); the function is then
+# not set up, and the listen state is not set for it. A function that was on
+# already is put in the listen state as before; the scan and the
+# remain-on-channel themselves run as asked.
+rule a scan that enables the P2P function sets the listen state only when the enable succeeded
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_scan
+need ^int listen = 1;$
+need ^listen = rtw_p2p_enable\(padapter, P2P_ROLE_DEVICE\) == _SUCCESS;$
+guard if \(listen\) => rtw_p2p_set_state\(pwdinfo, P2P_STATE_LISTEN\);
+count 1 rtw_p2p_set_state\(pwdinfo, P2P_STATE_LISTEN\);
+count 1 rtw_p2p_enable\(
+
+rule a remain-on-channel that enables the P2P function sets the listen state only when the enable succeeded
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_remain_on_channel
+need ^int listen = 1;$
+guard if \(rtw_p2p_enable\(padapter, P2P_ROLE_DEVICE\) != _SUCCESS\) => listen = 0;
+guard if \(listen\) => rtw_p2p_set_state\(pwdinfo, P2P_STATE_LISTEN\);
+count 1 rtw_p2p_set_state\(pwdinfo, P2P_STATE_LISTEN\);
+count 1 rtw_p2p_enable\(
