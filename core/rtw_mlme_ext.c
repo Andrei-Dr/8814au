@@ -15618,6 +15618,14 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 		return H2C_SUCCESS;
 	}
 
+	/* the entry holds the interval as received: the AP's next beacon in a scan writes it anew */
+	if (!rtw_bcn_interval_joinable(get_beacon_interval(pnetwork))) {
+		RTW_INFO(FUNC_ADPT_FMT" "MAC_FMT": beacon interval 0, not joined\n"
+			, FUNC_ADPT_ARG(padapter), MAC_ARG(pnetwork->MacAddress));
+		report_join_res(padapter, (-4), WLAN_STATUS_UNSPECIFIED_FAILURE);
+		return H2C_SUCCESS;
+	}
+
 	pmlmeinfo->bcn_interval = get_beacon_interval(pnetwork);
 
 	/* Check AP vendor to move rtw_joinbss_cmd() */

@@ -12778,8 +12778,12 @@ static void hw_var_set_correct_tsf(_adapter *adapter, u8 mlme_state)
 	u64 tsf;
 	struct mlme_ext_priv *mlmeext = &adapter->mlmeextpriv;
 	struct mlme_ext_info *mlmeinfo = &(mlmeext->mlmext_info);
+	u32 itv = mlmeinfo->bcn_interval * 1024; /*us*/
 
-	tsf = mlmeext->TSFValue - rtw_modular64(mlmeext->TSFValue, (mlmeinfo->bcn_interval * 1024)) - 1024; /*us*/
+	tsf = mlmeext->TSFValue - 1024; /*us*/
+	/* the last beacon's time: with no interval there is none to align to */
+	if (itv)
+		tsf -= rtw_modular64(mlmeext->TSFValue, itv);
 
 	if ((mlmeinfo->state & 0x03) == WIFI_FW_ADHOC_STATE
 		|| (mlmeinfo->state & 0x03) == WIFI_FW_AP_STATE)

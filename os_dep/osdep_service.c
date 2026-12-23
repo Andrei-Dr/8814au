@@ -17,6 +17,9 @@
 #define _OSDEP_SERVICE_C_
 
 #include <drv_types.h>
+#ifdef PLATFORM_LINUX
+#include <linux/math64.h>	/* div64_u64() */
+#endif
 
 #define RT_TAG	'1178'
 
@@ -2629,9 +2632,18 @@ void module_init_exit_wrapper(void *arg)
 	#include <asm-generic/div64.h>
 #endif
 
+/*
+ * x mod y and x / y, and 0 for a divisor of 0. do_div() takes a 32-bit
+ * divisor: a wider one goes through div64_u64(), or its low word alone
+ * would be divided by, 0 included.
+ */
 u64 rtw_modular64(u64 x, u64 y)
 {
+	if (y == 0)
+		return 0;
 #ifdef PLATFORM_LINUX
+	if (y > 0xFFFFFFFFULL)
+		return x - div64_u64(x, y) * y;
 	return do_div(x, y);
 #elif defined(PLATFORM_WINDOWS)
 	return x % y;
@@ -2642,7 +2654,11 @@ u64 rtw_modular64(u64 x, u64 y)
 
 u64 rtw_division64(u64 x, u64 y)
 {
+	if (y == 0)
+		return 0;
 #ifdef PLATFORM_LINUX
+	if (y > 0xFFFFFFFFULL)
+		return div64_u64(x, y);
 	do_div(x, y);
 	return x;
 #elif defined(PLATFORM_WINDOWS)

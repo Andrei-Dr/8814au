@@ -4303,3 +4303,19 @@ perl s/\t\tif \(rtw_p2p_noa_parse\(noa_attr, attr_contentlen, P2P_MAX_NOA_NUM, &
 mutant regression 1899 (p2p-noa-role.rules): a group client renews its owner's schedule only when the index stays the same
 file core/rtw_p2p.c
 perl s/\(noa_index != pwdinfo->noa_index\)\)/(noa_index == pwdinfo->noa_index))/
+
+mutant regression 1930 (bcn-interval-zero.rules): a join to a BSS whose beacon interval is 0 goes on
+file core/rtw_mlme_ext.c
+perl s/\tif \(!rtw_bcn_interval_joinable\(get_beacon_interval\(pnetwork\)\)\) \{\n\t\tRTW_INFO\(FUNC_ADPT_FMT" "MAC_FMT": beacon interval 0, not joined\\n"\n\t\t\t, FUNC_ADPT_ARG\(padapter\), MAC_ARG\(pnetwork->MacAddress\)\);\n\t\treport_join_res\(padapter, \(-4\), WLAN_STATUS_UNSPECIFIED_FAILURE\);\n\t\treturn H2C_SUCCESS;\n\t\}\n\n//
+
+mutant regression 1931 (bcn-interval-zero.rules): the station's TSF is aligned to a beacon interval of 0
+file hal/hal_com.c
+perl s/\tif \(itv\)\n\t\ttsf -= rtw_modular64\(mlmeext->TSFValue, itv\);/\ttsf -= rtw_modular64(mlmeext->TSFValue, itv);/
+
+mutant regression 1932 (bcn-interval-zero.rules): the 64-bit remainder divides by a divisor of 0
+file os_dep/osdep_service.c
+perl s/(u64 rtw_modular64\(u64 x, u64 y\)\n\{\n)\tif \(y == 0\)\n\t\treturn 0;\n/$1/
+
+mutant regression 1933 (bcn-interval-zero.rules): the 64-bit quotient divides by a divisor of 0
+file os_dep/osdep_service.c
+perl s/(u64 rtw_division64\(u64 x, u64 y\)\n\{\n)\tif \(y == 0\)\n\t\treturn 0;\n/$1/

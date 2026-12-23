@@ -808,6 +808,16 @@ void update_network(WLAN_BSSID_EX *dst, WLAN_BSSID_EX *src, _adapter *padapter, 
 u8 *get_my_bssid(WLAN_BSSID_EX *pnetwork);
 u16 get_beacon_interval(WLAN_BSSID_EX *bss);
 
+/*
+ * The join's rule for a BSS's beacon interval, as its beacon or probe
+ * response carried it: 0 is no timing to join by (the link's TSF is set
+ * modulo the interval, hw_var_set_correct_tsf()); every other value joins.
+ */
+static inline bool rtw_bcn_interval_joinable(u16 bcn_interval)
+{
+	return bcn_interval != 0;
+}
+
 int is_client_associated_to_ap(_adapter *padapter);
 int is_client_associated_to_ibss(_adapter *padapter);
 int is_IBSS_empty(_adapter *padapter);
