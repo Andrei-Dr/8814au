@@ -7875,6 +7875,13 @@ void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason)
 	pframe = rtw_set_fixed_ie(pframe, 1, &(category), &(pattrib->pktlen));
 	pframe = rtw_set_fixed_ie(pframe, 1, &(action), &(pattrib->pktlen));
 
+	/*
+	 * No caller hands this builder the token of its exchange (a response
+	 * should carry its request's). The frame carries 0, which the standard
+	 * gives no request, and not whatever byte the stack held.
+	 */
+	dialog_token = 0;
+
 	switch (action) {
 		case RTW_WLAN_ACTION_WNM_BTM_QUERY:
 			pframe = rtw_set_fixed_ie(pframe, 1, &(dialog_token), &(pattrib->pktlen));

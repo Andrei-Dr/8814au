@@ -2555,12 +2555,32 @@ perl s/(\t\tdefault:\n\t\t\t\/\* not built:[^\n]*\n)(\t+rtw_free_xmitbuf\([^\n]*
 
 mutant regression 1391 (mgnt-free.rules): the WNM action builder has one more exit between the allocation and the hand-over, with nothing given back
 file core/rtw_mlme_ext.c
-perl s/(\tpframe = rtw_set_fixed_ie\(pframe, 1, &\(action\), &\(pattrib->pktlen\)\);\n\n)(\tswitch \(action\) \{\n\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:)/$1\tif (!reason)\n\t\treturn;\n$2/
+perl s/(\tswitch \(action\) \{\n\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:)/\tif (!reason)\n\t\treturn;\n$1/
 
 mutant regression 1392 (mgnt-free.rules): the WNM action builder leaves through a goto between the allocation and the hand-over
 file core/rtw_mlme_ext.c
-perl s/(\tpframe = rtw_set_fixed_ie\(pframe, 1, &\(action\), &\(pattrib->pktlen\)\);\n\n)(\tswitch \(action\) \{\n\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:)/$1\tif (!reason)\n\t\tgoto out;\n$2/
+perl s/(\tswitch \(action\) \{\n\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:)/\tif (!reason)\n\t\tgoto out;\n$1/
 
 mutant regression 1393 (mgnt-free.rules): the WNM action builder takes its exit for a BSS transition response too, which is then never sent
 file core/rtw_mlme_ext.c
 perl s/(RTW_INFO\("WNM: RTW_WLAN_ACTION_WNM_BTM_RSP sent\. reason = %d\\n", reason\);[ \t]*\n)\t+break;[ \t]*\n(\t\tdefault:\n\t\t\t\/\* not built:)/$1$2/
+
+mutant regression 1394 (wnm-action.rules): the WNM action builder writes its dialog token into the frame without ever storing one
+file core/rtw_mlme_ext.c
+perl s/(\t \* gives no request[^\n]*\n\t \*\/\n)\tdialog_token = 0;\n/$1/
+
+mutant regression 1395 (wnm-action.rules): the WNM action builder stores its dialog token behind the hand-over of the frame that carries it
+file core/rtw_mlme_ext.c
+perl s/(\tdialog_token = 0;\n)(.*?\tdump_mgntframe\(padapter, pmgntframe\);\n)(\}\n#endif\n\nunsigned int OnAction_ht)/$2$1$3/s
+
+mutant regression 1396 (wnm-action.rules): the dialog token is stored in the arm of the BSS transition response only, and the query carries a byte of the stack
+file core/rtw_mlme_ext.c
+perl s/\tdialog_token = 0;\n(.*?)(\t\t\ttermination_delay = 0;\n)/$1$2\t\t\tdialog_token = 0;\n/s
+
+mutant regression 1397 (wnm-action.rules): the dialog token is stored in the arm of the BSS transition query only, which the response jumps over
+file core/rtw_mlme_ext.c
+perl s/\tdialog_token = 0;\n(.*?\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:\n)/$1\t\t\tdialog_token = 0;\n/s
+
+mutant regression 1398 (wnm-action.rules): the dialog token is stored only when the caller gave a reason, and carries a byte of the stack otherwise
+file core/rtw_mlme_ext.c
+perl s/(\t \* gives no request[^\n]*\n\t \*\/\n)(\tdialog_token = 0;\n)/$1\tif (reason)\n\t$2/

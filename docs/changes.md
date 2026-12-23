@@ -168,6 +168,7 @@ What this fork changes against its upstream, each change with its commit and how
 | A frame from the network stack gets its priority, its queue and its DHCP and ICMP handling only from headers it holds whole, and an IPv4 frame with options from its real transport header, where a short frame or one with options was classified from bytes that were not the frame's (source rules with mutants; not run on hardware) | |
 | The EAPOL parser is handed, of a frame on its way out, only bytes read from that frame, and an access point ends a station's WPA key handshake only on the group message received from that station, where a frame forwarded to the station could end it (host test and source rules with mutants; not run on hardware) | |
 | BSS transition management (`CONFIG_RTW_WNM` builds; no default configuration has the code): a WNM action frame that its builder gives up on returns its frame and its buffer to the management transmit pools, which lost both before; this is the same flaw as CVE-2026-100076 in the Linux kernel's staging rtl8723bs, and the driver never asks the builder for such a frame (source rules with mutants; not run on hardware) | |
+| BSS transition management (`CONFIG_RTW_WNM` builds; no default configuration has the code): the dialog token of a BSS transition query or response is a value its builder set, where the frame carried a byte of the kernel stack that nothing had set; a response still does not carry the token of the request it answers, which the builder is not given (source rules with mutants; not run on hardware) | |
 
 </details>
 
