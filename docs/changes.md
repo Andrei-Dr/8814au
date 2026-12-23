@@ -169,6 +169,7 @@ What this fork changes against its upstream, each change with its commit and how
 | The EAPOL parser is handed, of a frame on its way out, only bytes read from that frame, and an access point ends a station's WPA key handshake only on the group message received from that station, where a frame forwarded to the station could end it (host test and source rules with mutants; not run on hardware) | |
 | BSS transition management (`CONFIG_RTW_WNM` builds; no default configuration has the code): a WNM action frame that its builder gives up on returns its frame and its buffer to the management transmit pools, which lost both before; this is the same flaw as CVE-2026-100076 in the Linux kernel's staging rtl8723bs, and the driver never asks the builder for such a frame (source rules with mutants; not run on hardware) | |
 | BSS transition management (`CONFIG_RTW_WNM` builds; no default configuration has the code): the dialog token of a BSS transition query or response is a value its builder set, where the frame carried a byte of the kernel stack that nothing had set; a response still does not carry the token of the request it answers, which the builder is not given (source rules with mutants; not run on hardware) | |
+| Station mode: a sent ARP frame no longer holds scans off or ends a running scan, where a host on the network that kept the station answering ARP cut every scan short and the scan was still reported as complete (source rules with a mutant; not run on hardware) | |
 
 </details>
 

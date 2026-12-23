@@ -1810,12 +1810,11 @@ classified:
 	if ((pattrib->ether_type == 0x888e) || (pattrib->dhcp_pkt == 1))
 		rtw_mi_set_scan_deny(padapter, 3000);
 
-	if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) &&
-		pattrib->ether_type == ETH_P_ARP &&
-		!IS_MCAST(pattrib->dst)) {
-		rtw_mi_set_scan_deny(padapter, 1000);
-		rtw_mi_scan_abort(padapter, _FALSE); /*rtw_scan_abort_no_wait*/
-	}
+	/*
+	 * No other frame on its way out touches the state of a scan. An ARP
+	 * frame is sent whenever a host on the network asks for one: it holds
+	 * no scan off and ends none.
+	 */
 
 #ifdef CONFIG_LPS
 	pkt_type = _rtw_lps_chk_packet_type(pattrib);
