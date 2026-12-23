@@ -7745,7 +7745,9 @@ u8 rtw_wmn_btm_rsp_reason_decision(_adapter *padapter, u8* req_mode)
 		goto candidate_remove;
 	}
 
-under_survey:	
+#ifdef CONFIG_RTW_80211R
+under_survey:
+#endif
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY)) {
 		RTW_INFO("%s reject due to _FW_UNDER_SURVEY\n", __func__);
 		reason = 1;
