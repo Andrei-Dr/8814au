@@ -1625,6 +1625,15 @@ free_if_vir:
 		/* an interface that was opened meanwhile may have started it */
 		rtw_txrpt_poll_stop(dvobj, true);
 		#ifdef CONFIG_CONCURRENT_MODE
+		/*
+		 * The primary's command thread, which such an interface's open
+		 * started, runs handlers and the frees' second halves on every
+		 * interface's table: stopped before those tables go, as
+		 * rtw_dev_remove() does (its stop reaps inline what is listed).
+		 * padapter is set on every path to this label.
+		 */
+		rtw_set_drv_stopped(padapter);
+		rtw_stop_cmd_thread(padapter);
 		rtw_drv_stop_vir_ifaces(dvobj);
 		rtw_drv_free_vir_ifaces(dvobj);
 		#endif

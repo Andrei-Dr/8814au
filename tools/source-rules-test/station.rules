@@ -1213,3 +1213,11 @@ in core/rtw_recv.c rtw_rx_key_switch_end
 order rtw_rx_walker_hold\(adapter\); => if \(!psta \|\| \(rtw_get_stainfo\(&adapter->stapriv, addr\) == psta && rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\)\) \{ => rtw_rx_reorder_release_all\(adapter, psta\); => rtw_rx_defrag_flush\(adapter, psta\); => rtw_rx_walker_release\(adapter\);
 count 1 rtw_get_stainfo\(
 count 1 session = READ_ONCE\(psta->session\);
+
+# A failed probe frees the virtual interfaces' tables. The primary's command
+# thread, started by an interface opened before a later registration
+# failed, runs handlers and the frees' second halves on every interface's
+# table: it is stopped before those tables go, as rtw_dev_remove() does.
+rule a failed probe stops the primary's command thread before it stops and frees the virtual interfaces
+in os_dep/linux/usb_intf.c rtw_drv_init under CONFIG_CONCURRENT_MODE
+order rtw_set_drv_stopped\(padapter\); => rtw_stop_cmd_thread\(padapter\); => rtw_drv_stop_vir_ifaces\(dvobj\); => rtw_drv_free_vir_ifaces\(dvobj\);
