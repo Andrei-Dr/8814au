@@ -13,6 +13,9 @@
  * - omac1_aes_128() reproduces the AES-128-CMAC answers of the kernel's own
  *   test table, and rtw_secmicsetkey() / rtw_secmicappend() /
  *   rtw_secgetmic() the Michael answers of it (mic_vectors.h).
+ * - omac1_aes_128_vector() gives the same answers from one part and from two
+ *   parts cut at every byte, and reads its lists of parts no further than
+ *   their last element.
  * - rtw_memneq(), the compare of every received MIC, ICV and tag, at each
  *   of its sites' lengths.
  *
@@ -200,6 +203,60 @@ static void test_cmac(void)
 	}
 }
 
+/* omac1_aes_128_vector() on n parts of v's message, cut at the cuts, each part and both arrays in heap
+ * buffers of their exact size: a read of addr[] or len[] past element n - 1 meets the sanitizer's redzone */
+static int cmac_parts(const struct mic_vec *v, size_t n, const size_t *cut, u8 *mac)
+{
+	const u8 **addr = malloc(n * sizeof(*addr));
+	size_t *len = malloc(n * sizeof(*len));
+	u8 *part[2] = { NULL, NULL };
+	size_t e, from = 0;
+	int r = -1;
+
+	if (!addr || !len || n > 2)
+		goto out;
+	for (e = 0; e < n; e++) {
+		size_t to = e + 1 < n ? cut[e] : v->len;
+
+		len[e] = to - from;
+		part[e] = malloc(len[e] ? len[e] : 1);
+		if (!part[e])
+			goto out;
+		memcpy(part[e], v->msg + from, len[e]);
+		addr[e] = part[e];
+		from = to;
+	}
+	r = omac1_aes_128_vector(v->key, n, addr, len, mac);
+out:
+	free(part[0]);
+	free(part[1]);
+	free(addr);
+	free(len);
+	return r;
+}
+
+/*
+ * The CMAC over a list of parts reads its list only as far as it goes: one part (what omac1_aes_128() passes) and
+ * two parts cut at every byte, each with the kernel's answer, and nothing read past the last element of addr[]
+ * or len[] (the heap buffers above). Every caller passes one part.
+ */
+static void test_cmac_parts(void)
+{
+	unsigned int i;
+	size_t c;
+	u8 mac[16];
+
+	for (i = 0; i < sizeof(cmac_vectors) / sizeof(cmac_vectors[0]); i++) {
+		const struct mic_vec *v = &cmac_vectors[i];
+
+		CHECK(cmac_parts(v, 1, NULL, mac) == 0 && !memcmp(mac, v->digest, 16),
+		      "AES-CMAC: answer %u is not reproduced from one part", i);
+		for (c = 1; c < v->len; c++)
+			CHECK(cmac_parts(v, 2, &c, mac) == 0 && !memcmp(mac, v->digest, 16),
+			      "AES-CMAC: answer %u is not reproduced from two parts cut at %zu", i, c);
+	}
+}
+
 static void test_michael(void)
 {
 	unsigned int i;
@@ -262,6 +319,8 @@ static void test_memneq(void)
 void test_mic(void)
 {
 	test_memneq();
+	/* first: a read past the list of parts is told by the case about the list */
+	test_cmac_parts();
 	test_bip_vector();
 	test_cmac();
 	test_michael();

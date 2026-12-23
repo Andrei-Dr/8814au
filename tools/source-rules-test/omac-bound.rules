@@ -1,0 +1,17 @@
+# The AES-CMAC (OMAC1) of core/rtw_security.c runs over a list of parts:
+# num_elem pointers in addr[] and as many lengths in len[]. Each of its two
+# loops steps to the next part when it reaches the end of one, and it may
+# step only while a next part is in the list; omac1_aes_128(), which every
+# caller of the driver uses, passes a list of one part. BIP checks every
+# received group-addressed robust management frame through it, and BIP,
+# TDLS and the transmit path compute through it.
+
+rule the CMAC steps to the next part of its list only while one is left, in both of its loops
+in core/rtw_security.c omac1_aes_128_vector
+count 2 ^if \(pos >= end && e \+ 1 < num_elem\) \{$
+guard if \(pos >= end && e \+ 1 < num_elem\) \{ => e\+\+; => pos = addr\[e\]; => end = pos \+ len\[e\];
+count 2 ^pos = addr\[e\];$
+count 2 ^end = pos \+ len\[e\];$
+never ^if \(pos >= end\) \{$
+in core/rtw_security.c
+each (pos = addr|end = pos \+ len)\[e\] => if \(pos >= end && e \+ 1 < num_elem\) \{
