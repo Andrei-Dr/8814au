@@ -26,13 +26,25 @@ never assoc_r(eq|sp) \+
 # call is a read of memory the next frame may be in already, and a length of
 # zero read there leaves no request kept. A request whose copy finds no
 # memory is not sent.
-rule an association request is copied for the link's report before the frame is handed to the transmit path, and one that cannot be kept is not sent
+#
+# The kept copy is the last request that left. A try that sends nothing
+# (transmission held, no management frame free, no rate in common, no memory
+# for the copy) leaves it alone: the access point may still answer the
+# request of the try before, and that answer is taken with the request it
+# answers. So the new copy is made first, and the builder's one drop of the
+# kept copy stands where the new one takes its place, ahead of the hand-down
+# and of the exit the tries that send nothing jump to; rtw_buf_update() is
+# not used here, it drops the old copy when it finds no memory for the new.
+rule an association request is copied for the link's report before the frame is handed to the transmit path, one that cannot be kept is not sent, and the kept copy of the last request that left goes only where the next one takes its place
 in core/rtw_mlme_ext.c _issue_assocreq
-order rtw_buf_update\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len, \(u8 \*\)pwlanhdr, pattrib->pktlen\); => dump_mgntframe\(padapter, pmgntframe\);
-guard if \(!pmlmepriv->assoc_req\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => goto exit; before dump_mgntframe\(
-count 1 rtw_buf_update\(
+call rtw_buf_free\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len\); before (pmlmepriv->assoc_req = req_copy;|dump_mgntframe\(|exit:)
+order req_copy = rtw_malloc\(pattrib->pktlen\); => _rtw_memcpy\(req_copy, pwlanhdr, pattrib->pktlen\); => rtw_buf_free\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len\); => pmlmepriv->assoc_req = req_copy; => pmlmepriv->assoc_req_len = pattrib->pktlen; => dump_mgntframe\(padapter, pmgntframe\); => exit: => return;
+guard if \(!req_copy\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => goto exit; before (rtw_buf_free\(|pmlmepriv->assoc_req = |dump_mgntframe\()
+never rtw_buf_update\(
+count 1 rtw_buf_free\(
 count 1 dump_mgntframe\(
 count 2 assoc_req_len
+count 4 goto exit;
 
 # A response is taken only for a request this join built. The builder sends
 # and keeps nothing when the station and the network share no rate, when
