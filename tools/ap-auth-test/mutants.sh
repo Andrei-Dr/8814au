@@ -21,7 +21,7 @@ fail=0 total=0
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" "$tmp/inc" || exit 2
-	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$core"/rtw_wlan_util.c "$tmp/core"/ || exit 2
+	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$core"/rtw_wlan_util.c "$core"/rtw_cmd.c "$tmp/core"/ || exit 2
 	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$inc"/rtw_ht.h "$inc"/rtw_recv.h "$tmp/inc"/ || exit 2
 	cp "$osdep"/ioctl_cfg80211.c "$tmp/os_dep"/ || exit 2
 }
@@ -415,6 +415,12 @@ mutant "ADDBA request: a refusal does not end the session that runs" $M \
 	's/\tif \(ans\.status == 37\)\n\t\trtw_rx_reorder_stop_ba\(padapter, psta, pparm->tid, session, gen, 0\);\n//'
 mutant "ADDBA request: a refusal ends the session ahead of its answer" $M \
 	's/(#ifdef CONFIG_XMIT_ACK\n\tissue_addba_rsp_wait_ack\([^\n]*\n#else\n\tissue_addba_rsp\([^\n]*\n#endif\n)(.*?)(\tif \(ans\.status == 37\)\n\t\trtw_rx_reorder_stop_ba\(padapter, psta, pparm->tid, session, gen, 0\);\n)/$3$1$2/s'
+mutant "ADDBA request: a command dropped unrun leaves its answer pending" rtw_cmd.c \
+	's/\trtw_addba_answer_forget\(&sta->recvreorder_ctrl\[parm->tid\]\.addba_rsp\);\n//'
+mutant "ADDBA request: a command dropped unrun forgets the answer of another class" rtw_cmd.c \
+	's/rtw_addba_answer_forget\(&sta->recvreorder_ctrl\[parm->tid\]\.addba_rsp\);/rtw_addba_answer_forget(\&sta->recvreorder_ctrl[0].addba_rsp);/'
+mutant "a request of ours whose command is dropped unrun keeps its class marked" rtw_cmd.c \
+	's/\t\tsta->htpriv\.candidate_tid_bitmap &= ~BIT\(parm->tid\);/\t\t;/'
 
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"

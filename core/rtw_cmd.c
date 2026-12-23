@@ -398,6 +398,48 @@ void rtw_free_cmd_priv(struct	cmd_priv *pcmdpriv)
 }
 
 /*
+ * A command that was to send the answer to a peer's ADDBA request will not
+ * run. The mark that says a command is queued for that peer and TID goes
+ * with it: process_addba_req() queues none while the mark stands, and
+ * without this the TID got no answer again until its session ended. The
+ * peer's next request queues a command again. A command left from the
+ * association before this one takes the mark of the one that runs: the
+ * command still queued for it then finds nothing pending, and the peer,
+ * unanswered, asks again. The TID's queue lock is taken with no other lock
+ * held (rtw_get_stainfo() has let the hash lock go).
+ */
+static void rtw_addbarsp_cmd_not_run(_adapter *adapter, struct addBaRsp_parm *parm)
+{
+	struct sta_info *sta = rtw_get_stainfo(&adapter->stapriv, parm->addr);
+	_queue *ppending_recvframe_queue;
+	_irqL irqL;
+
+	if (!sta)
+		return;
+
+	ppending_recvframe_queue = &sta->recvreorder_ctrl[parm->tid].pending_recvframe_queue;
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+	rtw_addba_answer_forget(&sta->recvreorder_ctrl[parm->tid].addba_rsp);
+	_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+}
+
+#ifdef CONFIG_80211N_HT
+/*
+ * A command that was to send an ADDBA request of ours will not run: its
+ * class waits for no answer, as add_ba_hdl() says when it does not send,
+ * so the data path can ask again. Without this the class stayed marked
+ * with no request out and no retry timer running to give it up.
+ */
+static void rtw_addbareq_cmd_not_run(_adapter *adapter, struct addBaReq_parm *parm)
+{
+	struct sta_info *sta = rtw_get_stainfo(&adapter->stapriv, parm->addr);
+
+	if (sta)
+		sta->htpriv.candidate_tid_bitmap &= ~BIT(parm->tid);
+}
+#endif
+
+/*
  * A queued command will not get to its handler: the filter refuses it at
  * its turn (the hardware is not initialized, the thread is stopping), the
  * thread empties its queue on the way out, or its waiting caller takes it
@@ -443,6 +485,18 @@ static void rtw_cmd_not_run(struct cmd_obj *pcmd)
 		}
 		return;
 	}
+
+	/* a command of the block ack setup: what waits for it waits no longer */
+	if (pcmd->cmdcode == GEN_CMD_CODE(_AddBARsp)) {
+		rtw_addbarsp_cmd_not_run(adapter, (struct addBaRsp_parm *)pcmd->parmbuf);
+		return;
+	}
+#ifdef CONFIG_80211N_HT
+	if (pcmd->cmdcode == GEN_CMD_CODE(_AddBAReq)) {
+		rtw_addbareq_cmd_not_run(adapter, (struct addBaReq_parm *)pcmd->parmbuf);
+		return;
+	}
+#endif
 
 	if (pcmd->cmdcode == _SetStaKey_CMD_) {
 		struct set_stakey_parm *parm = (struct set_stakey_parm *)pcmd->parmbuf;

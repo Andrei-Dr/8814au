@@ -154,3 +154,18 @@ need ^return _issue_action_ba\(padapter, raddr, action, tid, size, status, initi
 in core/rtw_mlme_ext.c
 only ADDBA_req => (_rtw_memcpy\(&\(pmlmeinfo->ADDBA_req\), |process_addba_req\(padapter, \(u8 \*\)&\(pmlmeinfo->ADDBA_req\), )
 count 3 [^a-z_]_issue_action_ba\(
+
+rule a command of the block ack setup that is dropped unrun takes its mark with it: the one that was to answer a peer's ADDBA request forgets the pending answer under the TID's queue lock, so the peer's next request queues a command again, and the one that was to send a request of ours clears its class, so the data path can ask again
+in core/rtw_cmd.c rtw_cmd_not_run
+guard if \(pcmd->cmdcode == GEN_CMD_CODE\(_AddBARsp\)\) \{ => rtw_addbarsp_cmd_not_run\(adapter, \(struct addBaRsp_parm \*\)pcmd->parmbuf\); => return;
+guard if \(pcmd->cmdcode == GEN_CMD_CODE\(_AddBAReq\)\) \{ => rtw_addbareq_cmd_not_run\(adapter, \(struct addBaReq_parm \*\)pcmd->parmbuf\); => return;
+order if \(!pcmd->parmbuf\) => if \(pcmd->cmdcode == GEN_CMD_CODE\(_AddBARsp\)\) \{ => if \(pcmd->cmdcode == GEN_CMD_CODE\(_AddBAReq\)\) \{
+in core/rtw_cmd.c rtw_addbarsp_cmd_not_run
+need ^struct sta_info \*sta = rtw_get_stainfo\(&adapter->stapriv, parm->addr\);$
+guard if \(!sta\) => return; before sta->recvreorder_ctrl
+call rtw_addba_answer_forget\(&sta->recvreorder_ctrl\[parm->tid\]\.addba_rsp\);
+in core/rtw_cmd.c rtw_addbareq_cmd_not_run
+need ^struct sta_info \*sta = rtw_get_stainfo\(&adapter->stapriv, parm->addr\);$
+guard if \(sta\) => sta->htpriv\.candidate_tid_bitmap &= ~BIT\(parm->tid\);
+in core/rtw_cmd.c
+held rtw_addba_answer_forget\(.*\); => _enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);

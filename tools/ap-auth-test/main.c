@@ -2504,6 +2504,30 @@ static void test_addba_request_one_answer_pending(void)
 		CHECK(bar.answers == 10 && bar.ans_tid == 0 && bar.ans.token == 0xb2, "%s: the first request of the association that began got no answer (answers %d, token %#x)",
 		      who[role], bar.answers, bar.ans.token);
 
+		/* a command is dropped unrun (the thread stops, the hardware is down): its mark goes with it, and the next request queues one */
+		rc = &c->recvreorder_ctrl[3];
+		rx_addba_req(peer, 0xc1, 3, 0, 0xc00);
+		rx_addba_req(peer, 0xc3, 9, 0, 0xc30);
+		CHECK(bar.queued == 2 && bar.q[0].tid == 3 && rc->addba_rsp.pending, "%s: a request for class 3 queued no command (%d)", who[role], bar.queued);
+		rtw_addbarsp_cmd_not_run(&ad, &bar.q[0]);
+		CHECK(!rc->addba_rsp.pending && c->recvreorder_ctrl[9].addba_rsp.pending && bar.answers == 10,
+		      "%s: a command dropped unrun left its answer pending, or took another class's (class 3 %u, class 9 %u)", who[role],
+		      rc->addba_rsp.pending, c->recvreorder_ctrl[9].addba_rsp.pending);
+		bar.q[0] = bar.q[1];
+		bar.queued = 1;
+		rx_addba_req(peer, 0xc2, 3, 0, 0xc01);
+		CHECK(bar.queued == 2 && bar.q[1].tid == 3, "%s: the request after a command was dropped unrun queued none (%d)", who[role], bar.queued);
+		ba_thread();
+		CHECK(bar.answers == 12 && bar.ans_tid == 3 && bar.ans.token == 0xc2 && bar.ans.start_seq == 0xc01,
+		      "%s: the request after a command was dropped unrun got no answer of its own (answers %d, token %#x)", who[role], bar.answers,
+		      bar.ans.token);
+		/* one for a station that has no entry does nothing */
+		memset(&left, 0, sizeof(left));
+		left.tid = 3;
+		memcpy(left.addr, STA_D, ETH_ALEN);
+		rtw_addbarsp_cmd_not_run(&ad, &left);
+		CHECK(bar.answers == 12 && bar.queued == 0, "%s: a dropped command for a station that has no entry sent or queued something", who[role]);
+
 #ifdef SHIM_XMIT_ACK
 		CHECK(bar.waits == bar.answers, "%s: a build with the ACK's report did not wait for every answer (%d of %d)", who[role], bar.waits, bar.answers);
 #else
@@ -2540,6 +2564,7 @@ static void test_addba_request_one_answer_pending(void)
 static void test_addba_data_path_request(void)
 {
 	static const char *const who[] = { "AP", "station" };
+	struct addBaReq_parm dropped;
 	struct xmit_frame xf;
 	struct sta_info *c;
 	struct ba_state was;
@@ -2587,6 +2612,23 @@ static void test_addba_data_path_request(void)
 		CHECK(addbareq.calls == 3 && (c->htpriv.candidate_tid_bitmap & BIT(6)),
 		      "%s: the class did not ask again after a request that could not be queued (queued %d, waiting %#x)", who[role],
 		      addbareq.calls, c->htpriv.candidate_tid_bitmap);
+
+		/* its command is dropped unrun (the thread stops, the hardware is down): the class waits for no answer, and the next frame asks again */
+		memset(&dropped, 0, sizeof(dropped));
+		dropped.tid = 6;
+		memcpy(dropped.addr, peer, ETH_ALEN);
+		rtw_addbareq_cmd_not_run(&ad, &dropped);
+		CHECK(!(c->htpriv.candidate_tid_bitmap & BIT(6)) && (c->htpriv.agg_enable_bitmap & BIT(3)),
+		      "%s: a request whose command was dropped unrun left its class marked, or another class changed (waiting %#x, aggregation %#x)",
+		      who[role], c->htpriv.candidate_tid_bitmap, c->htpriv.agg_enable_bitmap);
+		rtw_issue_addbareq_cmd(&ad, &xf);
+		CHECK(addbareq.calls == 4 && (c->htpriv.candidate_tid_bitmap & BIT(6)),
+		      "%s: the class did not ask again after its command was dropped unrun (queued %d, waiting %#x)", who[role], addbareq.calls,
+		      c->htpriv.candidate_tid_bitmap);
+		/* one for a station that has no entry does nothing */
+		memcpy(dropped.addr, STA_D, ETH_ALEN);
+		rtw_addbareq_cmd_not_run(&ad, &dropped);
+		CHECK(c->htpriv.candidate_tid_bitmap & BIT(6), "%s: a dropped command for a station that has no entry changed another's class", who[role]);
 		table_ok("the data path's ADDBA request");
 	}
 }

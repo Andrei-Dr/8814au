@@ -2912,3 +2912,11 @@ perl s/(\tqueue = rtw_sta_session_same\([^;]*;\n)(\t_exit_critical_bh\(&ppending
 mutant regression 2036 (block-ack.rules): an ADDBA response is built with no answer to build it from
 file core/rtw_mlme_ext.c
 perl s/\tif \(action == RTW_WLAN_ACTION_ADDBA_RESP && ans == NULL\)\n\t\tgoto exit;\n//
+
+mutant regression 2037 (block-ack.rules): a command that was to answer an ADDBA request and is dropped unrun leaves the answer pending
+file core/rtw_cmd.c
+perl s/\tif \(pcmd->cmdcode == GEN_CMD_CODE\(_AddBARsp\)\) \{\n\t\trtw_addbarsp_cmd_not_run\([^\n]*\n\t\treturn;\n\t\}\n//
+
+mutant regression 2038 (block-ack.rules): an ADDBA request of ours whose command is dropped unrun leaves its class marked
+file core/rtw_cmd.c
+perl s/\t\tsta->htpriv\.candidate_tid_bitmap &= ~BIT\(parm->tid\);/\t\t;/

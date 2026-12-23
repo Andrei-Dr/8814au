@@ -68,15 +68,15 @@ $(OUT)_ack: main.c shim.h extract.h extract_ba.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_
 extract_ba.h: $(RECVH) $(INC)/rtw_cmd.h
 	awk '/^struct rtw_addba_answer \{$$/ { p = 1 } p { print } p && /^};$$/ { p = 0; print "" } \
 	     /^static inline (void|int) rtw_addba_answer_(store|take|forget)\(/ { q = 1 } q { print } q && /^}/ { q = 0; print "" }' $(RECVH) > $@
-	awk '/^struct addBaRsp_parm \{$$/ { p = 1 } p { print } p && /^};$$/ { p = 0; print "" }' $(INC)/rtw_cmd.h >> $@
+	awk '/^struct addBa(Rsp|Req)_parm \{$$/ { p = 1 } p { print } p && /^};$$/ { p = 0; print "" }' $(INC)/rtw_cmd.h >> $@
 	@for f in 'struct rtw_addba_answer \{' 'static inline int rtw_addba_answer_store\(' 'static inline int rtw_addba_answer_take\(' \
-		'static inline void rtw_addba_answer_forget\(' 'struct addBaRsp_parm \{'; do \
+		'static inline void rtw_addba_answer_forget\(' 'struct addBaRsp_parm \{' 'struct addBaReq_parm \{'; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract_ba.h: '$$f' not found once in the headers"; rm -f $@; exit 1; }; done
 	@grep -q '^	struct rtw_addba_answer addba_rsp;' $(RECVH) || { echo "shim.h: struct recv_reorder_ctrl has no addba_rsp in $(RECVH)"; rm -f $@; exit 1; }
 
 # The constants of shim.h, as the driver's headers have them; then the
 # module's functions, cut out whole.
-extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(CORE)/rtw_wlan_util.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) $(HTH) shim.h
+extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(CORE)/rtw_wlan_util.c $(CORE)/rtw_cmd.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) $(HTH) shim.h
 	@for c in 'include/wifi.h:_STATS_NO_SUPP_ALG_[[:space:]]+= 13,' 'include/wifi.h:_STATS_OUT_OF_AUTH_SEQ_[[:space:]]+= 14,' \
 		'include/wifi.h:_STATS_CHALLENGE_FAIL_[[:space:]]+= 15,' 'include/wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' \
 		'include/wifi.h:#define WLAN_HDR_A3_LEN[[:space:]]+24$$' 'include/ieee80211.h:#define WLAN_STA_MFP BIT\(10\)$$' \
@@ -158,13 +158,15 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
 	@# the data path's request for aggregation: it marks the class and queues the request
 	awk '/^void rtw_issue_addbareq_cmd\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme.c >> $@
+	awk '/^static void rtw_addba(rsp|req)_cmd_not_run\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_cmd.c >> $@
 	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' 'static bool rtw_sta_entry_free\(' 'bool rtw_free_stainfo_session\(' 'static void rtw_sta_session_move\(' 'void rtw_sta_session_restart\(' \
 		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_assoc_port_set\(' 'void rtw_ap_group_port_open\(' 'void rtw_tx_key_handover_end\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' \
 		'static enum rtw_rx_trust rtw_rx_frame_trust\(' 'static int rtw_rx_gate\(' '#define RTW_STA_AUTH_ALGO\(' '#define GET_ENCRY_ALGO\(' '#define rtw_ap_bss_keyed\(adapter\) ' '#define rtw_ap_stopping\(adapter\) ' \
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\(' \
 		'#define RTW_ADDBA_TIDS[[:space:]]' 'static inline void rtw_addba_req_sent\(' 'static inline void rtw_addba_req_queued\(' 'static inline int rtw_addba_rsp_awaited\(' \
-		'void rtw_issue_addbareq_cmd\(' 'void process_addba_req\(' 'u8 add_ba_rsp_hdl\(' 'void rtw_rx_reorder_end_drop\('; do \
+		'void rtw_issue_addbareq_cmd\(' 'void process_addba_req\(' 'u8 add_ba_rsp_hdl\(' 'void rtw_rx_reorder_end_drop\(' \
+		'static void rtw_addbarsp_cmd_not_run\(' 'static void rtw_addbareq_cmd_not_run\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 mutants:
