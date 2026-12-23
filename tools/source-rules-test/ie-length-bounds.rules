@@ -6,10 +6,12 @@
 # refusals no buffer shows: a length too large for an int, and the length an
 # element run keeps behind the fixed part of a WLAN_BSSID_EX.
 
-rule the WPS element lookup refuses a run longer than an int instead of walking the first 768 bytes of it
+rule the WPS element lookup refuses a run longer than an int without a kernel warning, ahead of walking it
 in core/rtw_ieee80211.c rtw_get_wps_ie_n
-guard if \(!in_ie \|\| in_len > INT_MAX\) \{ => rtw_warn_on\(1\); => return NULL; before return rtw_get_vendor_ie\(
-need \*wps_ielen = 0;
+guard if \(!in_ie\) \{ => rtw_warn_on\(1\); => return NULL; before if \(in_len > INT_MAX\)
+guard if \(in_len > INT_MAX\) \{ => return NULL; before return rtw_get_vendor_ie\(
+count 2 \*wps_ielen = 0;
+count 1 rtw_warn_on\(1\);
 never in_len > INT_MAX \? INT_MAX
 
 rule the length an element run keeps behind the fixed part of a BSS entry is 0 when the entry is shorter than that fixed part

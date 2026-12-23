@@ -205,7 +205,13 @@ static void test_vendor_attrs(void)
 		alen = t_getter_warnings;
 		CHECK(rtw_get_wps_ie_n(b, (u32)INT_MAX + 1, NULL, 0, &clen) == NULL && clen == 0,
 		      "length above INT_MAX");
-		CHECK(t_getter_warnings == alen + 1, "length above INT_MAX warns");
+		/* the length is data a caller computed: its refusal warns nothing */
+		CHECK(t_getter_warnings == alen, "length above INT_MAX does not warn");
+		/* the NULL pointer is a caller's mistake: it still warns */
+		alen = t_getter_warnings;
+		CHECK(rtw_get_wps_ie_n(NULL, 16, NULL, 0, &clen) == NULL && clen == 0,
+		      "WPS null pointer");
+		CHECK(t_getter_warnings == alen + 1, "WPS null pointer warns");
 		/* the largest legal length still walks the whole run: the element at its start is found */
 		CHECK(rtw_get_wps_ie_n(b, INT_MAX, NULL, 0, &clen) == b && clen == 16,
 		      "largest legal length");

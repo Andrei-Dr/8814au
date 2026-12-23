@@ -1218,8 +1218,14 @@ static u8 *rtw_get_vendor_attr(const u8 *ie, uint ielen, const u8 *oui4, enum rt
  */
 u8 *rtw_get_wps_ie_n(const u8 *in_ie, uint in_len, u8 *wps_ie, size_t wps_ie_size, uint *wps_ielen)
 {
-	if (!in_ie || in_len > INT_MAX) {
+	if (!in_ie) {
 		rtw_warn_on(1);
+		if (wps_ielen)
+			*wps_ielen = 0;
+		return NULL;
+	}
+
+	if (in_len > INT_MAX) {
 		if (wps_ielen)
 			*wps_ielen = 0;
 		return NULL;
