@@ -3,7 +3,9 @@
  * The walks over the elements of a management frame and over the
  * attributes inside a vendor element (include/rtw_rx_ie.h): whatever the
  * lengths in the buffer say, nothing outside the buffer is read or handed
- * out, every walk ends, and what a sender builds is read back.
+ * out, every walk ends, and what a sender builds is read back. And the
+ * rules of the same header that say what a station's link does with the
+ * width its AP's beacon gives.
  */
 #include "t.h"
 #include "rtw_rx_ie.h"
@@ -1422,6 +1424,320 @@ static void test_sae_join_failed(void)
 	}
 }
 
+/* the body of an HT operation element: the primary channel, then the byte with the secondary channel and the width */
+static u8 *ht_op(u8 ch, u8 info, u32 len)
+{
+	u8 src[64];
+
+	memset(src, 0, sizeof(src));
+	src[0] = ch;
+	src[1] = info;
+	return t_exact(src, len);
+}
+
+#define HT_OP_20	0x00	/* no secondary channel, 20 MHz */
+#define HT_OP_40_ABOVE	0x05	/* 40 MHz, the secondary channel above: the primary is the lower one */
+#define HT_OP_40_BELOW	0x07	/* 40 MHz, the secondary channel below */
+
+/*
+ * What a beacon's HT operation element asks of a station's link
+ * (rtw_sta_bw_follow()): a 40 MHz link narrows when the AP says 20 MHz and
+ * goes back when the AP names the association's pair of channels again; it
+ * never gets wider than it was joined, never changes its pair, and a link
+ * 80 MHz wide or an element that is no HT operation element changes nothing.
+ */
+static void test_sta_bw_follow(void)
+{
+	static const u8 chs[] = { 1, 6 };
+	unsigned int info, can40, link_bw, assoc_bw, assoc_offset, a, b, c;
+	u32 len;
+	u8 *e;
+
+	/* a link the AP never narrows: nothing changes, whatever side the element names */
+	e = ht_op(6, HT_OP_40_ABOVE, 22);
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: a 40 MHz link whose AP says 40 MHz stays");
+	t_exact_free(e, 22);
+	e = ht_op(6, HT_OP_40_BELOW, 22);
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: a 40 MHz link whose AP names the other side stays");
+	t_exact_free(e, 22);
+
+	/* the AP narrows: 20 MHz said outright, a width bit without a secondary channel, a secondary channel without the width bit */
+	e = ht_op(6, HT_OP_20, 22);
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_NARROW,
+	      "follow: a 40 MHz link whose AP says 20 MHz narrows");
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: a narrowed link whose AP still says 20 MHz stays");
+	t_exact_free(e, 22);
+	e = ht_op(6, 0x04, 22);
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_NARROW,
+	      "follow: the width bit without a secondary channel is 20 MHz");
+	t_exact_free(e, 22);
+	e = ht_op(6, 0x01, 22);
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_NARROW,
+	      "follow: a secondary channel without the width bit is 20 MHz");
+	t_exact_free(e, 22);
+	/* an adapter that may not use 40 MHz there takes every element as 20 MHz */
+	e = ht_op(6, HT_OP_40_ABOVE, 22);
+	CHECK(rtw_sta_bw_follow(e, 22, 0, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_NARROW,
+	      "follow: 40 MHz the adapter may not use is 20 MHz");
+	CHECK(rtw_sta_bw_follow(e, 22, 0, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: no widening to 40 MHz the adapter may not use");
+
+	/* the AP widens again, to the pair the link was joined on: on either side, on either band */
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_WIDEN,
+	      "follow: a narrowed link whose AP says the association's 40 MHz again widens");
+	/* never above what the join settled */
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_20, RTW_LINK_OFFSET_NONE) == RTW_BW_FOLLOW_KEEP,
+	      "follow: a link joined 20 MHz wide never widens");
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_20, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: a link joined 20 MHz wide never widens, whatever offset is kept with it");
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_80, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: a link joined 80 MHz wide is not this element's to widen");
+	/* never to another pair of channels than the join's */
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_UPPER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: no widening to the side the join did not settle");
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_NONE) == RTW_BW_FOLLOW_KEEP,
+	      "follow: no widening when the join kept no side");
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 1, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: no widening of a link that left the channel it was joined on");
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 1, RTW_LINK_BW_20, 1, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: no widening by an element that names another primary channel");
+	t_exact_free(e, 22);
+	e = ht_op(40, HT_OP_40_BELOW, 22);
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 40, RTW_LINK_BW_20, 40, RTW_LINK_BW_40, RTW_LINK_OFFSET_UPPER) == RTW_BW_FOLLOW_WIDEN,
+	      "follow: a narrowed link widens again with the secondary channel below");
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 40, RTW_LINK_BW_20, 40, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: no widening to the side below when the join settled the side above");
+
+	/* a link 80 MHz wide or wider: its width is not this element's */
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 40, RTW_LINK_BW_80, 40, RTW_LINK_BW_80, RTW_LINK_OFFSET_UPPER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: an 80 MHz link stays at an element that says 40 MHz");
+	t_exact_free(e, 22);
+	e = ht_op(40, HT_OP_20, 22);
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 40, RTW_LINK_BW_80, 40, RTW_LINK_BW_80, RTW_LINK_OFFSET_UPPER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: an 80 MHz link stays at an element that says 20 MHz");
+	CHECK(rtw_sta_bw_follow(e, 22, 1, 40, 3, 40, 3, RTW_LINK_OFFSET_UPPER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: a 160 MHz link stays at an element that says 20 MHz");
+	t_exact_free(e, 22);
+
+	/* an element longer than an HT operation element is none: neither narrowed nor widened by */
+	e = ht_op(6, HT_OP_20, 23);
+	CHECK(rtw_sta_bw_follow(e, 23, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: an element of 23 bytes does not narrow");
+	t_exact_free(e, 23);
+	e = ht_op(6, HT_OP_40_ABOVE, 23);
+	CHECK(rtw_sta_bw_follow(e, 23, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: an element of 23 bytes does not widen");
+	t_exact_free(e, 23);
+	e = ht_op(6, HT_OP_40_ABOVE, 60);
+	CHECK(rtw_sta_bw_follow(e, 255, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+	      "follow: an element of 255 bytes does not widen");
+	t_exact_free(e, 60);
+	/* the two bytes read are all an element needs; of a shorter one nothing is read */
+	e = ht_op(6, HT_OP_20, 2);
+	CHECK(rtw_sta_bw_follow(e, 2, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_NARROW,
+	      "follow: an element of two bytes narrows");
+	t_exact_free(e, 2);
+	e = ht_op(6, HT_OP_40_ABOVE, 2);
+	CHECK(rtw_sta_bw_follow(e, 2, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_WIDEN,
+	      "follow: an element of two bytes widens");
+	t_exact_free(e, 2);
+	for (len = 0; len < 2; len++) {
+		e = ht_op(6, HT_OP_20, len);
+		CHECK(rtw_sta_bw_follow(e, len, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+		      "follow: an element of %u bytes changes nothing", len);
+		CHECK(rtw_sta_bw_follow(e, len, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_KEEP,
+		      "follow: an element of %u bytes does not widen", len);
+		t_exact_free(e, len);
+	}
+
+	/* every low nibble of the byte, against the rule written out once more */
+	for (info = 0; info < 16; info++)
+	for (can40 = 0; can40 < 2; can40++)
+	for (link_bw = 0; link_bw < 4; link_bw++)
+	for (assoc_bw = 0; assoc_bw < 4; assoc_bw++)
+	for (assoc_offset = 0; assoc_offset < 3; assoc_offset++)
+	for (a = 0; a < 2; a++)
+	for (b = 0; b < 2; b++)
+	for (c = 0; c < 2; c++) {
+		u8 el_ch = chs[a], link_ch = chs[b], assoc_ch = chs[c];
+		int el40 = can40 && (info & 4) && ((info & 3) == 1 || (info & 3) == 3);
+		unsigned int el_offset = !el40 ? 0 : (info & 3) == 1 ? 1 : 2;
+		int want = RTW_BW_FOLLOW_KEEP;
+
+		if (link_bw == 1 && !el40)
+			want = RTW_BW_FOLLOW_NARROW;
+		else if (link_bw == 0 && el40 && assoc_bw == 1 && el_offset == assoc_offset
+			 && el_ch == assoc_ch && link_ch == assoc_ch)
+			want = RTW_BW_FOLLOW_WIDEN;
+		e = ht_op(el_ch, (u8)info, 22);
+		CHECK(rtw_sta_bw_follow(e, 22, (int)can40, link_ch, (u8)link_bw, assoc_ch, (u8)assoc_bw, (u8)assoc_offset) == want,
+		      "follow: byte %#x can40 %u link ch %u bw %u, joined ch %u bw %u offset %u, element ch %u: want %d",
+		      info, can40, link_ch, link_bw, assoc_ch, assoc_bw, assoc_offset, el_ch, want);
+		t_exact_free(e, 22);
+	}
+}
+
+/*
+ * The step a widening queues, when its turn comes (rtw_sta_bw_widen_due()),
+ * and whether the radio has to be tuned for it (rtw_sta_bw_tune_due()).
+ */
+static void test_sta_bw_widen(void)
+{
+	unsigned int m, link_bw, assoc_bw, rbw, bw, roff, off;
+
+	CHECK(rtw_sta_bw_widen_due(1, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, 1) == 1,
+	      "widen: a narrowed station link the AP asked to widen, its pair in the plan");
+	CHECK(rtw_sta_bw_widen_due(0, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, 1) == 0,
+	      "widen: not when the AP said 20 MHz again meanwhile");
+	CHECK(rtw_sta_bw_widen_due(1, 0, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, 1) == 0,
+	      "widen: not when the link is over");
+	CHECK(rtw_sta_bw_widen_due(1, 1, 6, RTW_LINK_BW_40, 6, RTW_LINK_BW_40, 1) == 0,
+	      "widen: not a link that is wide already");
+	CHECK(rtw_sta_bw_widen_due(1, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_20, 1) == 0,
+	      "widen: not a link joined 20 MHz wide");
+	CHECK(rtw_sta_bw_widen_due(1, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_80, 1) == 0,
+	      "widen: not a link joined 80 MHz wide");
+	CHECK(rtw_sta_bw_widen_due(1, 1, 11, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, 1) == 0,
+	      "widen: not a link that left the channel it was joined on");
+	CHECK(rtw_sta_bw_widen_due(1, 1, 6, RTW_LINK_BW_20, 6, RTW_LINK_BW_40, 0) == 0,
+	      "widen: not to a pair the channel set in force lacks a channel of");
+
+	for (m = 0; m < 16; m++)
+	for (link_bw = 0; link_bw < 4; link_bw++)
+	for (assoc_bw = 0; assoc_bw < 4; assoc_bw++) {
+		int asked = m & 1, linked = (m >> 1) & 1, same_ch = (m >> 2) & 1, plan = (m >> 3) & 1;
+		int want = asked && linked && same_ch && plan && link_bw == 0 && assoc_bw == 1;
+
+		CHECK(!!rtw_sta_bw_widen_due(asked, linked, same_ch ? 6 : 11, (u8)link_bw, 6, (u8)assoc_bw, plan) == want,
+		      "widen: asked %d linked %d same channel %d plan %d link bw %u joined bw %u", asked, linked, same_ch, plan, link_bw, assoc_bw);
+	}
+
+	CHECK(rtw_sta_bw_tune_due(6, RTW_LINK_BW_20, RTW_LINK_OFFSET_NONE, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 1,
+	      "tune: the radio stands 20 MHz wide on the widened link's channel");
+	CHECK(rtw_sta_bw_tune_due(6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 0,
+	      "tune: the radio never left the link's 40 MHz");
+	CHECK(rtw_sta_bw_tune_due(6, RTW_LINK_BW_40, RTW_LINK_OFFSET_UPPER, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 1,
+	      "tune: the radio stands 40 MHz wide on the other side");
+	CHECK(rtw_sta_bw_tune_due(11, RTW_LINK_BW_20, RTW_LINK_OFFSET_NONE, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 0,
+	      "tune: the radio is away on another channel");
+	CHECK(rtw_sta_bw_tune_due(6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER, 6, RTW_LINK_BW_20, RTW_LINK_OFFSET_NONE) == 0,
+	      "tune: never down");
+	CHECK(rtw_sta_bw_tune_due(6, RTW_LINK_BW_80, RTW_LINK_OFFSET_LOWER, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 0,
+	      "tune: never down from 80 MHz");
+
+	for (m = 0; m < 2; m++)
+	for (rbw = 0; rbw < 3; rbw++)
+	for (bw = 0; bw < 3; bw++)
+	for (roff = 0; roff < 3; roff++)
+	for (off = 0; off < 3; off++) {
+		int want = m && (rbw < bw || (rbw == bw && roff != off));
+
+		CHECK(!!rtw_sta_bw_tune_due(m ? 6 : 11, (u8)rbw, (u8)roff, 6, (u8)bw, (u8)off) == want,
+		      "tune: radio on the channel %u, %u wide offset %u; link %u wide offset %u", m, rbw, roff, bw, off);
+	}
+}
+
+/*
+ * A link's life the way the driver runs the three rules: the beacon path
+ * narrows at once and only asks for a widening; the queued step widens the
+ * link, then tunes the radio, then the AP's entry; the end of a scan tunes
+ * the radio to the link's width. Whatever the order, the entry is never
+ * wider than the link, the entry is 40 MHz only when the radio is, and a
+ * link whose AP keeps saying one width gets radio, link and entry there.
+ */
+static void test_sta_bw_life(struct t_rng *r, unsigned long iters)
+{
+	u8 link_bw = RTW_LINK_BW_40, link_off = RTW_LINK_OFFSET_LOWER;	/* cur_bwmode, cur_ch_offset */
+	u8 sta_bw = RTW_LINK_BW_40;					/* the AP entry's width */
+	u8 radio_bw = RTW_LINK_BW_40, radio_off = RTW_LINK_OFFSET_LOWER;
+	int asked = 0, queued = 0, plan = 1;
+	u8 ap = HT_OP_40_ABOVE;						/* what the AP's beacons say */
+	unsigned long i;
+	u8 *e;
+
+	for (i = 0; i < iters; i++) {
+		switch (t_below(r, 6)) {
+		case 0:	/* the AP changes its width */
+			ap = t_below(r, 2) ? HT_OP_40_ABOVE : HT_OP_20;
+			break;
+		case 1:	/* a beacon is looked at */
+		case 2:
+			e = ht_op(6, ap, 22);
+			switch (rtw_sta_bw_follow(e, 22, 1, 6, link_bw, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER)) {
+			case RTW_BW_FOLLOW_NARROW:
+				link_bw = RTW_LINK_BW_20;
+				link_off = RTW_LINK_OFFSET_NONE;
+				sta_bw = RTW_LINK_BW_20;
+				asked = 0;
+				break;
+			case RTW_BW_FOLLOW_WIDEN:
+				if (!asked)
+					queued++;
+				asked = 1;
+				break;
+			default:
+				asked = 0;
+				break;
+			}
+			t_exact_free(e, 22);
+			break;
+		case 3:	/* a queued step runs */
+			if (!queued)
+				break;
+			queued--;
+			if (rtw_sta_bw_widen_due(asked, 1, 6, link_bw, 6, RTW_LINK_BW_40, plan)) {
+				link_bw = RTW_LINK_BW_40;
+				link_off = RTW_LINK_OFFSET_LOWER;
+				if (rtw_sta_bw_tune_due(6, radio_bw, radio_off, 6, link_bw, link_off)) {
+					radio_bw = link_bw;
+					radio_off = link_off;
+				}
+				sta_bw = link_bw;
+			}
+			asked = 0;
+			break;
+		case 4:	/* a scan ends: the radio is tuned to the link's width */
+			radio_bw = link_bw;
+			radio_off = link_off;
+			break;
+		default: /* the channel set in force loses or gets back the secondary channel */
+			plan = (int)t_below(r, 4) != 0;
+			break;
+		}
+		CHECK(sta_bw <= link_bw, "life: the entry is wider than the link at step %lu", i);
+		CHECK(sta_bw != RTW_LINK_BW_40 || (radio_bw == RTW_LINK_BW_40 && radio_off == RTW_LINK_OFFSET_LOWER),
+		      "life: the entry says 40 MHz while the radio is narrower at step %lu", i);
+		CHECK((link_bw == RTW_LINK_BW_20) == (link_off == RTW_LINK_OFFSET_NONE), "life: width %u with offset %u at step %lu", link_bw, link_off, i);
+	}
+
+	/* the AP stays at 40 MHz, the plan has the pair: two beacons and the step get all three there */
+	ap = HT_OP_40_ABOVE;
+	plan = 1;
+	for (i = 0; i < 2; i++) {
+		e = ht_op(6, ap, 22);
+		if (rtw_sta_bw_follow(e, 22, 1, 6, link_bw, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_WIDEN)
+			asked = 1;
+		else
+			asked = 0;
+		t_exact_free(e, 22);
+		if (rtw_sta_bw_widen_due(asked, 1, 6, link_bw, 6, RTW_LINK_BW_40, plan)) {
+			link_bw = RTW_LINK_BW_40;
+			link_off = RTW_LINK_OFFSET_LOWER;
+			if (rtw_sta_bw_tune_due(6, radio_bw, radio_off, 6, link_bw, link_off)) {
+				radio_bw = link_bw;
+				radio_off = link_off;
+			}
+			sta_bw = link_bw;
+		}
+	}
+	CHECK(link_bw == RTW_LINK_BW_40 && link_off == RTW_LINK_OFFSET_LOWER && sta_bw == RTW_LINK_BW_40
+	      && radio_bw == RTW_LINK_BW_40 && radio_off == RTW_LINK_OFFSET_LOWER,
+	      "life: an AP back at 40 MHz gets link %u/%u, entry %u and radio %u/%u there", link_bw, link_off, sta_bw, radio_bw, radio_off);
+}
+
 void test_ie(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x243f6a8885a308d3ULL };
@@ -1440,6 +1756,8 @@ void test_ie(unsigned long iters, u64 seed)
 	test_body_starts();
 	test_bcn_ie_min_len();
 	test_wmm_edca(iters / 8 + 2000, &r);
+	test_sta_bw_follow();
+	test_sta_bw_widen();
 	test_sec_types_kept();
 	test_bcn_data();
 	test_ie_whole();
@@ -1450,4 +1768,5 @@ void test_ie(unsigned long iters, u64 seed)
 	test_bcn_room_keep_tim();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
+	test_sta_bw_life(&r, iters / 8 + 2000);
 }

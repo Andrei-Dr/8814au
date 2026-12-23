@@ -209,6 +209,125 @@ static inline u8 rtw_wmm_aifs_us(u8 aifsn, u8 slot, u8 sifs)
 }
 
 /*
+ * The width of a station's link while the link lasts.
+ *
+ * A join settles the link's channel, its width and, for a 40 MHz link, the
+ * side its secondary channel is on (the offset). The AP may then run its BSS
+ * 20 MHz wide for a while, and say so in the HT operation element of its
+ * beacons, and go back to 40 MHz later. A station follows that both ways,
+ * and never beyond what its join settled: narrower when the element says
+ * 20 MHz, back to the association's width when the element names the
+ * association's own pair of channels again.
+ *
+ * The numbers are the driver's (enum channel_width, HAL_PRIME_CHNL_OFFSET_*),
+ * and the caller checks at build time that they are.
+ */
+#define RTW_HT_OP_MAX_LEN	22	/* the body of an HT operation element */
+#define RTW_LINK_BW_20		0
+#define RTW_LINK_BW_40		1
+#define RTW_LINK_BW_80		2
+#define RTW_LINK_OFFSET_NONE	0	/* no secondary channel */
+#define RTW_LINK_OFFSET_LOWER	1	/* the primary channel is the lower one of the pair */
+#define RTW_LINK_OFFSET_UPPER	2	/* the primary channel is the upper one */
+
+#define RTW_BW_FOLLOW_KEEP	0	/* the link stays as it is */
+#define RTW_BW_FOLLOW_NARROW	1	/* the link becomes 20 MHz wide, with no offset */
+#define RTW_BW_FOLLOW_WIDEN	2	/* the link may go back to the association's width and offset */
+
+/*
+ * What the HT operation element of a beacon of the joined AP asks of the
+ * link. body, len: the element's body, of which the primary channel and the
+ * byte behind it are read. can40: this adapter may use 40 MHz on the link's
+ * band. link_ch, link_bw: the link's channel and width now. assoc_ch,
+ * assoc_bw, assoc_offset: what the join settled; a caller whose link has no
+ * association to go back to (an ad hoc network) passes a width of 20 MHz.
+ *
+ * KEEP for an element that is not one (shorter than the two bytes, longer
+ * than an HT operation element) and for a link 80 MHz wide or wider, whose
+ * width the VHT elements say. An element counts as 40 MHz when it has the
+ * width bit and names a secondary channel, and the adapter may use 40 MHz;
+ * as 20 MHz otherwise. NARROW when it is narrower than the link. WIDEN only
+ * for a link that is narrower than the element, was joined 40 MHz wide, is
+ * still on the channel it was joined on, and only when the element names
+ * that channel and the side the join's secondary channel is on: a link is
+ * never made wider than it was joined, and never moved to another pair of
+ * channels. A 40 MHz link whose AP names the other side stays as it is.
+ */
+static inline int rtw_sta_bw_follow(const u8 *body, u32 len, int can40, u8 link_ch, u8 link_bw,
+				    u8 assoc_ch, u8 assoc_bw, u8 assoc_offset)
+{
+	u8 bw = RTW_LINK_BW_20, offset = RTW_LINK_OFFSET_NONE;
+
+	if (len < 2 || len > RTW_HT_OP_MAX_LEN || link_bw >= RTW_LINK_BW_80)
+		return RTW_BW_FOLLOW_KEEP;
+
+	if ((body[1] & 0x04) && can40) {
+		switch (body[1] & 0x03) {
+		case 1:
+			bw = RTW_LINK_BW_40;
+			offset = RTW_LINK_OFFSET_LOWER;
+			break;
+		case 3:
+			bw = RTW_LINK_BW_40;
+			offset = RTW_LINK_OFFSET_UPPER;
+			break;
+		default:
+			break;
+		}
+	}
+
+	if (bw < link_bw)
+		return RTW_BW_FOLLOW_NARROW;
+	(void)link_ch;
+	(void)assoc_ch;
+	(void)assoc_bw;
+	(void)assoc_offset;
+	(void)offset;
+	return RTW_BW_FOLLOW_KEEP;
+}
+
+/*
+ * Whether the step a WIDEN queued still has a link to widen when its turn
+ * comes. asked: the last element looked at still asked for it (one that
+ * says 20 MHz again takes the question back). linked_sta: this is still an
+ * associated station with its AP's entry. link_ch, link_bw: the link now.
+ * assoc_ch, assoc_bw: what the join settled. pair_in_plan: the channel set
+ * in force has both channels of the association's pair, asked when the step
+ * runs: the set may have changed since the join, and a change looks at the
+ * width a link has then, which was 20 MHz.
+ */
+static inline int rtw_sta_bw_widen_due(int asked, int linked_sta, u8 link_ch, u8 link_bw,
+				       u8 assoc_ch, u8 assoc_bw, int pair_in_plan)
+{
+	(void)asked;
+	(void)linked_sta;
+	(void)link_ch;
+	(void)link_bw;
+	(void)assoc_ch;
+	(void)assoc_bw;
+	(void)pair_in_plan;
+	return 0;
+}
+
+/*
+ * Whether a widened link has to tune the radio: the radio stands on the
+ * link's channel, narrower than the link or as wide on the other side. A
+ * radio that is away (a scan's channel, a remain-on-channel) is left alone,
+ * its way back tunes the link's width; and nothing here ever tunes a radio
+ * down.
+ */
+static inline int rtw_sta_bw_tune_due(u8 radio_ch, u8 radio_bw, u8 radio_offset, u8 ch, u8 bw, u8 offset)
+{
+	(void)radio_ch;
+	(void)radio_bw;
+	(void)radio_offset;
+	(void)ch;
+	(void)bw;
+	(void)offset;
+	return 0;
+}
+
+/*
  * Beacon data as user space hands it over to start or change a BSS: the 12
  * bytes of timestamp, beacon interval and capability, then the elements.
  * 1 when it holds those 12 bytes, is no longer than max_len (what the

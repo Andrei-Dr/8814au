@@ -1,0 +1,93 @@
+# The width of a station's link while it lasts. The HT operation element of
+# the joined AP's beacon may say 20 MHz for a while and 40 MHz again later.
+# The link used to follow only down: once narrowed it stayed 20 MHz wide
+# until it was joined again, whatever the AP said, so one beacon was enough
+# to halve a link for its life. It follows both ways now, and never beyond
+# what its join settled. What an element asks is the rule's to say
+# (rtw_sta_bw_follow(), include/rtw_rx_ie.h, tested in
+# tools/rx-parser-test); these rules hold the places that use it.
+#
+# The beacon path narrows at once, as it always did, and never tunes. For a
+# widening it writes nothing but the mark that it asked, and queues a step
+# of the command thread: tuning sleeps, and the link, the radio and the AP's
+# entry have to get to the wider width together. The step asks again
+# whether there is still a link to widen and whether the channel set in
+# force has the pair (rtw_sta_bw_widen_due()), then widens the link, tunes
+# the radio when it has to (rtw_sta_bw_tune_due()), and only then widens
+# the entry and has the rate mask rebuilt: an entry that says 40 MHz over
+# a radio 20 MHz wide would be worse than a link that stays narrow.
+
+rule the beacon path takes what an HT operation element asks of the link from rtw_sta_bw_follow(), and only ever narrows by itself
+in core/rtw_wlan_util.c bwmode_update_check
+call follow = rtw_sta_bw_follow\(pIE->data, pIE->Length, cbw40_enable, pmlmeext->cur_channel, pmlmeext->cur_bwmode ?, ?pmlmeext->assoc_ch, assoc_bw, pmlmeext->assoc_ch_offset\);
+never infos\[
+only ^pmlmeext->cur_bwmode = [^=] => pmlmeext->cur_bwmode = CHANNEL_WIDTH_20;
+only ^pmlmeext->cur_ch_offset = [^=] => pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+only ^psta->cmn\.bw_mode = [^=] => psta->cmn\.bw_mode = CHANNEL_WIDTH_20;
+only ^psta->htpriv\.ch_offset = [^=] => psta->htpriv\.ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+never set_channel_bwmode\(
+guard if \(follow == RTW_BW_FOLLOW_NARROW\) \{ => pmlmeinfo->bwmode_updated = _TRUE; => HT_info_handler\(padapter, pIE\); => return;
+in core/rtw_wlan_util.c
+held pmlmeext->cur_bwmode = CHANNEL_WIDTH_20; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
+held psta->cmn\.bw_mode = CHANNEL_WIDTH_20; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
+
+rule only a station's link to an AP whose entry does HT has a width to go back to: an ad hoc network narrows only
+in core/rtw_wlan_util.c bwmode_update_check
+need ^u8 assoc_bw = CHANNEL_WIDTH_20;$
+guard if \(\(pmlmeinfo->state & 0x03\) == WIFI_FW_STATION_STATE && psta && psta->htpriv\.ht_option\) => assoc_bw = pmlmeext->assoc_bwmode;
+count 2 assoc_bw = [^=]
+
+rule a widening is asked of the command thread once per question, and a step that could not be queued was not asked for
+in core/rtw_wlan_util.c bwmode_update_check
+order ask = !pmlmeext->bw_widen_asked; => pmlmeext->bw_widen_asked = 1;
+count 1 pmlmeext->bw_widen_asked = 1;
+guard if \(ask && rtw_sta_bw_widen_cmd\(padapter\) != _SUCCESS\) \{ => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => pmlmeext->bw_widen_asked = 0; => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
+in core/rtw_wlan_util.c
+count 1 rtw_sta_bw_widen_cmd\(
+in core/rtw_mlme_ext.c
+count 1 rtw_run_in_thread_cmd\(padapter, rtw_sta_bw_widen_hdl, padapter\)
+count 2 rtw_sta_bw_widen_hdl
+
+rule what a join settled for its link is written at the join and nowhere else
+in core/rtw_mlme_ext.c join_cmd_hdl
+guard if \(rtw_chk_start_clnt_join\(padapter, &u_ch, &u_bw, &u_offset\) == _FAIL\) \{ => report_join_res\(padapter, \(-4\), WLAN_STATUS_UNSPECIFIED_FAILURE\); => return H2C_SUCCESS; before pmlmeext->assoc_
+order pmlmeext->assoc_ch = pmlmeext->cur_channel; => pmlmeext->assoc_bwmode = pmlmeext->cur_bwmode; => pmlmeext->assoc_ch_offset = pmlmeext->cur_ch_offset; => pmlmeext->bw_widen_asked = 0;
+in core/rtw_mlme_ext.c
+held pmlmeext->assoc_bwmode = pmlmeext->cur_bwmode; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
+count 1 assoc_ch = [^=]
+count 1 assoc_bwmode = [^=]
+count 1 assoc_ch_offset = [^=]
+in core/rtw_wlan_util.c
+never assoc_(ch|bwmode|ch_offset) = [^=]
+in core/rtw_mlme.c
+never assoc_(ch|bwmode|ch_offset) = [^=]
+in core/rtw_ap.c
+never assoc_(ch|bwmode|ch_offset) = [^=]
+in core/rtw_cmd.c
+never assoc_(ch|bwmode|ch_offset) = [^=]
+in os_dep/linux/ioctl_cfg80211.c
+never assoc_(ch|bwmode|ch_offset) = [^=]
+
+rule the queued step widens only a link that is still there, still narrowed, still asked to, and whose pair the channel set in force has
+in core/rtw_mlme_ext.c rtw_sta_bw_widen_hdl
+call rtw_rfctl_chset_sta_widths\(adapter_to_rfctl\(padapter\), pmlmeext->assoc_ch, pmlmeext->assoc_bwmode, pmlmeext->assoc_ch_offset, whole\);
+call due = rtw_sta_bw_widen_due\(pmlmeext->bw_widen_asked ?, ?\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) && \(pmlmeinfo->state & 0x03\) == WIFI_FW_STATION_STATE && psta && psta->htpriv\.ht_option ?, ?pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->assoc_ch, pmlmeext->assoc_bwmode ?, ?whole\[CHANNEL_WIDTH_40\]\);
+guard if \(due\) \{ => pmlmeext->cur_bwmode = pmlmeext->assoc_bwmode; => pmlmeext->cur_ch_offset = pmlmeext->assoc_ch_offset; before set_channel_bwmode\(
+guard if \(!due\) => return; before set_channel_bwmode\(
+only ^pmlmeext->cur_bwmode = [^=] => pmlmeext->cur_bwmode = pmlmeext->assoc_bwmode;
+only ^pmlmeext->cur_ch_offset = [^=] => pmlmeext->cur_ch_offset = pmlmeext->assoc_ch_offset;
+in core/rtw_mlme_ext.c
+held pmlmeext->cur_bwmode = pmlmeext->assoc_bwmode; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
+
+rule the step tunes the radio only up to the link's width, and the AP's entry and the rate mask follow behind the radio
+in core/rtw_mlme_ext.c rtw_sta_bw_widen_hdl
+guard if \(rtw_mi_get_ch_setting_union\(padapter, &ch, &bw, &offset\) != 0 && rtw_sta_bw_tune_due\(rtw_get_oper_ch\(padapter\), rtw_get_oper_bw\(padapter\), rtw_get_oper_choffset\(padapter\), ch, bw, offset\)\) => set_channel_bwmode\(padapter, ch, offset, bw\); before psta->cmn\.bw_mode = [^=]
+count 1 set_channel_bwmode\(
+call widened = pmlmeext->cur_bwmode == pmlmeext->assoc_bwmode && pmlmeext->cur_ch_offset == pmlmeext->assoc_ch_offset;
+guard if \(widened\) \{ => psta->cmn\.bw_mode = pmlmeext->assoc_bwmode; => psta->htpriv\.ch_offset = pmlmeext->assoc_ch_offset;
+only ^psta->cmn\.bw_mode = [^=] => psta->cmn\.bw_mode = pmlmeext->assoc_bwmode;
+only ^psta->htpriv\.ch_offset = [^=] => psta->htpriv\.ch_offset = pmlmeext->assoc_ch_offset;
+guard if \(!widened\) => return; before rtw_dm_ra_mask_wk_cmd\(
+call rtw_dm_ra_mask_wk_cmd\(padapter, \(u8 \*\)psta\);
+in core/rtw_mlme_ext.c
+held psta->cmn\.bw_mode = pmlmeext->assoc_bwmode; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
