@@ -140,6 +140,10 @@ mutant "cut marked as a full transfer" $P \
 	's/\t\t\*prev_full = RTL8814A_RX_XFER_CUT;/\t\t*prev_full = RTL8814A_RX_XFER_FULL;/'
 mutant "one bulk-in completion handler leaves an errored transfer's state alone" usb_ops_linux.c \
 	's/\tgoes_on = usb_rx_xfer_done\(precvpriv, purb\);\n/\tgoes_on = purb->status ? 0 : rtl8814a_rx_xfer_goes_on(\&precvpriv->rx_urb_prev_full, purb->actual_length, purb->transfer_buffer_length);\n/'
+mutant "RX buffer for minimal memory use ends inside a bus packet" rtl8814a_recv.h \
+	's/#define MAX_RECVBUF_SZ \(4096\) \/\* 4K \*\//#define MAX_RECVBUF_SZ (4000)/'
+mutant "RX buffer for minimal memory use holds less than before" rtl8814a_recv.h \
+	's/#define MAX_RECVBUF_SZ \(4096\) \/\* 4K \*\//#define MAX_RECVBUF_SZ (3072)/'
 mutant "runt minimum ignores the FCS" $P \
 	's/min_len = RTL8814A_RX_MIN_FRAME_LEN \+ agg->fcs_len;/min_len = RTL8814A_RX_MIN_FRAME_LEN;/'
 mutant "runt minimum assumes an FCS" $P \

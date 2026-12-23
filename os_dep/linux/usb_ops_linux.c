@@ -815,6 +815,9 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr);
  */
 static int usb_rx_xfer_done(struct recv_priv *precvpriv, struct urb *purb)
 {
+	/* a full buffer ends on a bus packet's end: whole bulk packets in every build */
+	BUILD_BUG_ON(MAX_RECVBUF_SZ % RTL8814A_RX_BULK_MAX);
+
 	if (purb->status) {
 		rtl8814a_rx_xfer_cut(&precvpriv->rx_urb_prev_full, purb->actual_length,
 				     purb->status == -EOVERFLOW || purb->status == -ECOMM);

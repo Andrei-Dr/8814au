@@ -4559,3 +4559,11 @@ perl s/(\t\/\* ahead of every exit[^\n]*\n)\tgoes_on = usb_rx_xfer_done\(precvpr
 mutant regression 2192 (rx.rules): the cut is told that an errored transfer delivered nothing
 file os_dep/linux/usb_ops_linux.c
 perl s/rtl8814a_rx_xfer_cut\(&precvpriv->rx_urb_prev_full, purb->actual_length,/rtl8814a_rx_xfer_cut(&precvpriv->rx_urb_prev_full, 0,/
+
+mutant regression 2193 (rx.rules): no build checks that its RX buffer is a whole number of bulk packets
+file os_dep/linux/usb_ops_linux.c
+perl s/\tBUILD_BUG_ON\(MAX_RECVBUF_SZ % RTL8814A_RX_BULK_MAX\);\n//
+
+mutant regression 2194 (rx.rules): the RX buffer is checked against the bulk packet of USB 2 alone, which a USB 3 bus packet can still cut
+file os_dep/linux/usb_ops_linux.c
+perl s/BUILD_BUG_ON\(MAX_RECVBUF_SZ % RTL8814A_RX_BULK_MAX\);/BUILD_BUG_ON(MAX_RECVBUF_SZ % 512);/

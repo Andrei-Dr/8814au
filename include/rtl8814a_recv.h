@@ -38,7 +38,16 @@
 			/* #define MAX_RECVBUF_SZ (15360) */ /* 15k < 16k */
 			/* #define MAX_RECVBUF_SZ (8192+1024) */ /* 8K+1k */
 		#else
-			#define MAX_RECVBUF_SZ (4000) /* about 4K */
+			/*
+			 * A whole number of bulk packets (RTL8814A_RX_BULK_MAX): a
+			 * transfer longer than the buffer then fills it and goes on
+			 * in the next, where 4000 bytes cut it inside a bus packet,
+			 * an overflow error. 4000 bytes and their socket buffer
+			 * overhead already took more than one 4K page; a coherent
+			 * buffer (CONFIG_USE_USB_BUFFER_ALLOC_RX) is one page for
+			 * either size.
+			 */
+			#define MAX_RECVBUF_SZ (4096) /* 4K */
 		#endif
 	#endif /* !MAX_RECVBUF_SZ */
 
