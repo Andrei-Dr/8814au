@@ -16,6 +16,8 @@
 #     golden.h were printed from the handler as it was.
 #
 #   make check          the cases; ASan and UBSan
+#   make mutants        break the handler and the commit one way at a time in a
+#                       scratch copy of the source; every such run must fail
 #
 CC ?= cc
 INC ?= ../../include
@@ -31,7 +33,7 @@ WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-but-set
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iquote $(INC) -iquote $(INC)/../tools/rx-parser-test
 OUT := assoc_req_test
 
-.PHONY: check clean
+.PHONY: check mutants clean
 
 check: $(OUT)
 	./$(OUT)
@@ -156,6 +158,9 @@ members.h: extract.h
 	     END { printf "static const char *const parsed_members[] = {"; for (m in parsed) printf " \"%s\",", m; print " };"; \
 	           printf "static const char *const taken_members[] = {"; for (m in taken) printf " \"%s\",", m; print " NULL };" }' \
 	     extract.h > $@ || { rm -f $@; exit 1; }
+
+mutants:
+	sh ./mutants.sh
 
 clean:
 	rm -rf $(OUT) types.h extract.h members.h *.dSYM mutant.*

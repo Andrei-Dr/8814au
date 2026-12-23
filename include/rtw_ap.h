@@ -92,6 +92,9 @@ u16 rtw_ap_parse_sta_security_ie(_adapter *adapter, struct sta_info *sta, struct
 void rtw_ap_parse_sta_wmm_ie(_adapter *adapter, struct sta_info *sta, u8 *tlv_ies, u16 tlv_ies_len);
 void rtw_ap_parse_sta_ht_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems);
 void rtw_ap_parse_sta_vht_ie(_adapter *adapter, struct sta_info *sta, struct rtw_ieee802_11_elems *elems);
+struct sta_info *rtw_ap_assoc_req_sta_alloc(const struct sta_info *sta);
+void rtw_ap_assoc_req_sta_commit(struct sta_info *sta, const struct sta_info *req);
+void rtw_ap_assoc_req_sta_free(struct sta_info *req);
 
 void rtw_ap_group_port_open(_adapter *padapter, struct sta_info *psta);
 void update_bmc_sta(_adapter *padapter);

@@ -3010,6 +3010,8 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 	u16 listen_interval;
 	struct rtw_ieee802_11_elems elems;
 	struct sta_info	*pstat;
+	/* what this request says of its station, until the request is accepted */
+	struct sta_info	*req = NULL;
 	unsigned char		reassoc, *pos;
 	int		left;
 	unsigned short		status = _STATS_SUCCESSFUL_;
@@ -3139,7 +3141,22 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 		goto OnAssocReqFail;
 	}
 
-	rtw_ap_parse_sta_capability(padapter, pstat, pframe + WLAN_HDR_A3_LEN);
+	/*
+	 * What the request says of its station is parsed into a scratch entry,
+	 * not into the station's own: anyone can send a request in the name
+	 * of an associated station, and one that is refused below leaves that
+	 * station's entry, and so its association, as it found them. The
+	 * entry takes the scratch in one step once nothing can refuse the
+	 * request any more (rtw_ap_assoc_req_sta_commit()). A refusal is built
+	 * from the scratch: it answers the request, as it always did.
+	 */
+	req = rtw_ap_assoc_req_sta_alloc(pstat);
+	if (req == NULL) {
+		status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
+		goto OnAssocReqFail;
+	}
+
+	rtw_ap_parse_sta_capability(padapter, req, pframe + WLAN_HDR_A3_LEN);
 
 	listen_interval = RTW_GET_LE16(pframe + WLAN_HDR_A3_LEN + 2);
 #if 0/* todo: */
@@ -3168,60 +3185,57 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 	}
 
 	/* (Extended) Supported rates */
-	status = rtw_ap_parse_sta_supported_rates(padapter, pstat
+	status = rtw_ap_parse_sta_supported_rates(padapter, req
 		, pframe + WLAN_HDR_A3_LEN + ie_offset, pkt_len - WLAN_HDR_A3_LEN - ie_offset);
 	if (status != _STATS_SUCCESSFUL_)
 		goto OnAssocReqFail;
 
 	/* check RSN/WPA/WPS */
-	status = rtw_ap_parse_sta_security_ie(padapter, pstat, &elems);
+	status = rtw_ap_parse_sta_security_ie(padapter, req, &elems);
 	if (status != _STATS_SUCCESSFUL_)
 		goto OnAssocReqFail;
 
 	/* check if there is WMM IE & support WWM-PS */
-	rtw_ap_parse_sta_wmm_ie(padapter, pstat
+	rtw_ap_parse_sta_wmm_ie(padapter, req
 		, pframe + WLAN_HDR_A3_LEN + ie_offset, pkt_len - WLAN_HDR_A3_LEN - ie_offset);
 
 #ifdef CONFIG_RTS_FULL_BW
 	/*check vendor IE*/
-	rtw_parse_sta_vendor_ie_8812(padapter, pstat
+	rtw_parse_sta_vendor_ie_8812(padapter, req
 		, pframe + WLAN_HDR_A3_LEN + ie_offset, pkt_len - WLAN_HDR_A3_LEN - ie_offset);
 #endif/*CONFIG_RTS_FULL_BW*/
 
-	rtw_ap_parse_sta_ht_ie(padapter, pstat, &elems);
-	rtw_ap_parse_sta_vht_ie(padapter, pstat, &elems);
+	rtw_ap_parse_sta_ht_ie(padapter, req, &elems);
+	rtw_ap_parse_sta_vht_ie(padapter, req, &elems);
 
-	if (((pstat->flags & WLAN_STA_HT) || (pstat->flags & WLAN_STA_VHT)) &&
-	    ((pstat->wpa2_pairwise_cipher & WPA_CIPHER_TKIP) ||
-	     (pstat->wpa_pairwise_cipher & WPA_CIPHER_TKIP))) {
+	if (((req->flags & WLAN_STA_HT) || (req->flags & WLAN_STA_VHT)) &&
+	    ((req->wpa2_pairwise_cipher & WPA_CIPHER_TKIP) ||
+	     (req->wpa_pairwise_cipher & WPA_CIPHER_TKIP))) {
 
 		RTW_INFO("(V)HT: " MAC_FMT " tried to use TKIP with (V)HT association\n", MAC_ARG(pstat->cmn.mac_addr));
 
-		pstat->flags &= ~WLAN_STA_HT;
-		pstat->flags &= ~WLAN_STA_VHT;
+		req->flags &= ~WLAN_STA_HT;
+		req->flags &= ~WLAN_STA_VHT;
 		/*status = WLAN_STATUS_CIPHER_REJECTED_PER_POLICY;
 		  * goto OnAssocReqFail;
 		*/
 	}
 
 #ifdef CONFIG_P2P
-	pstat->is_p2p_device = _FALSE;
+	req->is_p2p_device = _FALSE;
 	if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO)) {
 		p2pie = rtw_get_p2p_ie(pframe + WLAN_HDR_A3_LEN + ie_offset , pkt_len - WLAN_HDR_A3_LEN - ie_offset , NULL, &p2pielen);
 		if (p2pie) {
-			pstat->is_p2p_device = _TRUE;
-			p2p_status_code = (u8)process_assoc_req_p2p_ie(pwdinfo, pframe, pkt_len, pstat);
+			req->is_p2p_device = _TRUE;
+			p2p_status_code = (u8)process_assoc_req_p2p_ie(pwdinfo, pframe, pkt_len, req);
 			if (p2p_status_code > 0) {
-				pstat->p2p_status_code = p2p_status_code;
+				req->p2p_status_code = p2p_status_code;
 				status = _STATS_CAP_FAIL_;
 				goto OnAssocReqFail;
 			}
 		}
-#ifdef CONFIG_WFD
-		rtw_process_wfd_ies(padapter, pframe + WLAN_HDR_A3_LEN + ie_offset, pkt_len - WLAN_HDR_A3_LEN - ie_offset, __func__);
-#endif
 	}
-	pstat->p2p_status_code = p2p_status_code;
+	req->p2p_status_code = p2p_status_code;
 #endif /* CONFIG_P2P */
 
 #ifdef CONFIG_RTW_REPEATER_SON
@@ -3236,7 +3250,7 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 	/* Customer proprietary IE */
 
 #ifdef CONFIG_RTW_80211K
-	rtw_ap_parse_sta_rm_en_cap(padapter, pstat, &elems);
+	rtw_ap_parse_sta_rm_en_cap(padapter, req, &elems);
 #endif
 
 	/* AID assignment */
@@ -3250,6 +3264,22 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 		}
 		RTW_INFO(FUNC_ADPT_FMT" allocate new AID=%d\n", FUNC_ADPT_ARG(padapter), pstat->cmn.aid);
 	}
+
+	/*
+	 * Accepted: nothing below refuses the request. This is the one place
+	 * where the station's entry takes what the request said of it.
+	 */
+	rtw_ap_assoc_req_sta_commit(pstat, req);
+	rtw_ap_assoc_req_sta_free(req);
+	req = NULL;
+
+#ifdef CONFIG_P2P
+#ifdef CONFIG_WFD
+	/* what the request says of the peer's display session is the interface's: taken with the request, not before */
+	if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO))
+		rtw_process_wfd_ies(padapter, pframe + WLAN_HDR_A3_LEN + ie_offset, pkt_len - WLAN_HDR_A3_LEN - ie_offset, __func__);
+#endif
+#endif /* CONFIG_P2P */
 
 	pstat->state &= ~WIFI_FW_AUTH_SUCCESS;
 	pstat->state |= WIFI_FW_ASSOC_SUCCESS;
@@ -3329,13 +3359,18 @@ OnAssocReqFail:
 	 * left the table of AIDs leading to an entry that no longer held it:
 	 * never handed out again, and still there after the entry was freed
 	 * (rtw_free_stainfo() releases the AID the entry holds).
+	 *
+	 * It answers the request: with what the request said of its station
+	 * as far as it was parsed (the scratch, which names the entry's AID),
+	 * or with the entry when nothing of the request was parsed.
 	 */
 	if (frame_type == WIFI_ASSOCREQ)
-		issue_asocrsp(padapter, status, pstat, WIFI_ASSOCRSP);
+		issue_asocrsp(padapter, status, req ? req : pstat, WIFI_ASSOCRSP);
 	else
-		issue_asocrsp(padapter, status, pstat, WIFI_REASSOCRSP);
+		issue_asocrsp(padapter, status, req ? req : pstat, WIFI_REASSOCRSP);
 #endif
 
+	rtw_ap_assoc_req_sta_free(req);
 
 #endif /* CONFIG_AP_MODE */
 

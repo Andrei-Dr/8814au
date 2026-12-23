@@ -2983,3 +2983,75 @@ perl s/(\t\t\tRTW_DBG_DUMP\("Invalidated Support Rate IE --", p, len\+2\);\n)/\t
 mutant regression 2048 (beacon.rules): the function that wrote a refused frame's name into the scan table is declared again for any caller
 file include/rtw_mlme_ext.h
 perl s/(bool hidden_ssid_ap\(WLAN_BSSID_EX \*snetwork\);\n)/$1void rtw_absorb_ssid_ifneed(_adapter *padapter, WLAN_BSSID_EX *bssid, u8 *pframe);\n/
+
+mutant regression 1600 (assoc-request.rules): the capability of an association request is parsed into the station's entry
+file core/rtw_mlme_ext.c
+perl s/rtw_ap_parse_sta_capability\(padapter, req,/rtw_ap_parse_sta_capability(padapter, pstat,/
+
+mutant regression 1601 (assoc-request.rules): the security elements of an association request are parsed into the station's entry
+file core/rtw_mlme_ext.c
+perl s/rtw_ap_parse_sta_security_ie\(padapter, req,/rtw_ap_parse_sta_security_ie(padapter, pstat,/
+
+mutant regression 1602 (assoc-request.rules): the P2P element of an association request is parsed into the station's entry
+file core/rtw_mlme_ext.c
+perl s/process_assoc_req_p2p_ie\(pwdinfo, pframe, pkt_len, req\)/process_assoc_req_p2p_ie(pwdinfo, pframe, pkt_len, pstat)/
+
+mutant regression 1603 (assoc-request.rules): the chip vendor's element of an association request is parsed into the station's entry
+file core/rtw_mlme_ext.c
+perl s/rtw_parse_sta_vendor_ie_8812\(padapter, req\n/rtw_parse_sta_vendor_ie_8812(padapter, pstat\n/
+
+mutant regression 1604 (assoc-request.rules): the handler takes the HT flag for TKIP from the station's entry while the request can still be refused
+file core/rtw_mlme_ext.c
+perl s/\t\treq->flags &= ~WLAN_STA_HT;\n/\t\tpstat->flags &= ~WLAN_STA_HT;\n/
+
+mutant regression 1605 (assoc-request.rules): the handler writes the P2P status of a request into the station's entry
+file core/rtw_mlme_ext.c
+perl s/(\t\}\n)\treq->p2p_status_code = p2p_status_code;\n/$1\tpstat->p2p_status_code = p2p_status_code;\n/
+
+mutant regression 1606 (assoc-request.rules): the entry takes the scratch entry ahead of the AID assignment, which can still refuse the request
+file core/rtw_mlme_ext.c
+perl s/\n(\t\/\* AID assignment \*\/\n.*?\n\t\}\n\n)(\t\/\*\n\t \* Accepted: nothing below.*?\treq = NULL;\n\n)/\n$2$1/s
+
+mutant regression 1607 (assoc-request.rules): the entry takes the scratch entry a second time, behind the security elements
+file core/rtw_mlme_ext.c
+perl s/(\tstatus = rtw_ap_parse_sta_security_ie\(padapter, req, &elems\);\n\tif \(status != _STATS_SUCCESSFUL_\)\n\t\tgoto OnAssocReqFail;\n)/$1\trtw_ap_assoc_req_sta_commit(pstat, req);\n/
+
+mutant regression 1608 (assoc-request.rules): the display session's elements of a request are read ahead of the AID assignment
+file core/rtw_mlme_ext.c
+perl s/\n(\t\/\* AID assignment \*\/\n.*?)(#ifdef CONFIG_P2P\n#ifdef CONFIG_WFD\n\t\/\* what the request says of the peer.s display session.*?#endif \/\* CONFIG_P2P \*\/\n\n)/\n$2$1/s
+
+mutant regression 1609 (assoc-request.rules): the station is marked associated ahead of its entry taking the request
+file core/rtw_mlme_ext.c
+perl s/(\t\/\*\n\t \* Accepted: nothing below.*?#ifdef CONFIG_P2P\n#ifdef CONFIG_WFD\n\t\/\* what the request says of the peer.s display session.*?#endif \/\* CONFIG_P2P \*\/\n\n)(\tpstat->state &= ~WIFI_FW_AUTH_SUCCESS;\n\tpstat->state \|= WIFI_FW_ASSOC_SUCCESS;\n)/$2$1/s
+
+mutant regression 1610 (assoc-request.rules): a refused association request is answered from the station's entry
+file core/rtw_mlme_ext.c
+perl s/issue_asocrsp\(padapter, status, req \? req : pstat, WIFI_ASSOCRSP\);/issue_asocrsp(padapter, status, pstat, WIFI_ASSOCRSP);/
+
+mutant regression 1611 (assoc-request.rules): the scratch entry of a refused association request is not given back
+file core/rtw_mlme_ext.c
+perl s/(issue_asocrsp\(padapter, status, req \? req : pstat, WIFI_REASSOCRSP\);\n#endif\n\n)\trtw_ap_assoc_req_sta_free\(req\);\n/$1/
+
+mutant regression 1612 (assoc-request.rules): a request for which there is no scratch entry is parsed anyway
+file core/rtw_mlme_ext.c
+perl s/(\tif \(req == NULL\) \{\n\t\tstatus = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;\n)\t\tgoto OnAssocReqFail;\n/$1/
+
+mutant regression 1613 (assoc-request.rules): the scratch entry starts empty, so what a request does not speak of is lost
+file core/rtw_ap.c
+perl s/\trtw_ap_assoc_req_sta_copy\(req, sta\);\n//
+
+mutant regression 1614 (assoc-request.rules): the scratch entry does not know how its station authenticated
+file core/rtw_ap.c
+perl s/\treq->authalg = sta->authalg;\n//
+
+mutant regression 1615 (assoc-request.rules): the entry takes the scratch entry whole, the link's own state with it
+file core/rtw_ap.c
+perl s/(void rtw_ap_assoc_req_sta_commit\([^\n]*\n\{\n)\trtw_ap_assoc_req_sta_copy\(sta, req\);/$1\t*sta = *req;/
+
+mutant regression 1616 (assoc-request.rules): the list hands the scratch entry's AID to the station's entry
+file core/rtw_ap.c
+perl s/(\tdst->capability = src->capability;\n)/$1\tdst->cmn.aid = src->cmn.aid;\n/
+
+mutant regression 1617 (assoc-request.rules): the list hands all of the scratch entry's HT state to the station's entry
+file core/rtw_ap.c
+perl s/\tdst->htpriv\.ht_cap = src->htpriv\.ht_cap;\n/\tdst->htpriv = src->htpriv;\n/

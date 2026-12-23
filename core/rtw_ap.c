@@ -5645,5 +5645,114 @@ exit:
 
 	return;
 }
+
+/*
+ * What a (re)association request says of its station: every member of the
+ * entry that the parsers above, rtw_parse_sta_vendor_ie_8812(),
+ * process_assoc_req_p2p_ie() and OnAssocReq() between them write. One list,
+ * copied both ways (rtw_ap_assoc_req_sta_alloc(),
+ * rtw_ap_assoc_req_sta_commit()). Of the HT state only what the request
+ * carries: the rest is the link's own (its aggregation sessions, its
+ * widths) and lives on while a request is parsed.
+ */
+static void rtw_ap_assoc_req_sta_copy(struct sta_info *dst, const struct sta_info *src)
+{
+	dst->capability = src->capability;
+	dst->flags = src->flags;
+
+	_rtw_memcpy(dst->bssrateset, src->bssrateset, sizeof(dst->bssrateset));
+	dst->bssratelen = src->bssratelen;
+
+	dst->dot8021xalg = src->dot8021xalg;
+	dst->wpa_psk = src->wpa_psk;
+	dst->wpa_group_cipher = src->wpa_group_cipher;
+	dst->wpa2_group_cipher = src->wpa2_group_cipher;
+	dst->wpa_pairwise_cipher = src->wpa_pairwise_cipher;
+	dst->wpa2_pairwise_cipher = src->wpa2_pairwise_cipher;
+	dst->akm_suite_type = src->akm_suite_type;
+#ifdef CONFIG_NATIVEAP_MLME
+	_rtw_memcpy(dst->wpa_ie, src->wpa_ie, sizeof(dst->wpa_ie));
+#endif
+
+	dst->qos_option = src->qos_option;
+	dst->qos_info = src->qos_info;
+	dst->max_sp_len = src->max_sp_len;
+	dst->uapsd_bk = src->uapsd_bk;
+	dst->uapsd_be = src->uapsd_be;
+	dst->uapsd_vi = src->uapsd_vi;
+	dst->uapsd_vo = src->uapsd_vo;
+	dst->has_legacy_ac = src->has_legacy_ac;
+
+#ifdef CONFIG_80211N_HT
+	dst->htpriv.ht_cap = src->htpriv.ht_cap;
+	_rtw_memcpy(dst->htpriv.ht_op, src->htpriv.ht_op, sizeof(dst->htpriv.ht_op));
+	dst->htpriv.op_present = src->htpriv.op_present;
+#endif
+#ifdef CONFIG_80211AC_VHT
+	/* whole: the parser clears all of it before it takes the request's elements */
+	dst->vhtpriv = src->vhtpriv;
+#endif
+
+#ifdef CONFIG_P2P
+	dst->is_p2p_device = src->is_p2p_device;
+	dst->p2p_status_code = src->p2p_status_code;
+	_rtw_memcpy(dst->dev_addr, src->dev_addr, sizeof(dst->dev_addr));
+	dst->dev_cap = src->dev_cap;
+	dst->config_methods = src->config_methods;
+	_rtw_memcpy(dst->primary_dev_type, src->primary_dev_type, sizeof(dst->primary_dev_type));
+	dst->num_of_secdev_type = src->num_of_secdev_type;
+	_rtw_memcpy(dst->secdev_types_list, src->secdev_types_list, sizeof(dst->secdev_types_list));
+	dst->dev_name_len = src->dev_name_len;
+	_rtw_memcpy(dst->dev_name, src->dev_name, sizeof(dst->dev_name));
+#endif
+#ifdef CONFIG_RTS_FULL_BW
+	dst->vendor_8812 = src->vendor_8812;
+#endif
+#ifdef CONFIG_RTW_80211K
+	_rtw_memcpy(dst->rm_en_cap, src->rm_en_cap, sizeof(dst->rm_en_cap));
+#endif
+}
+
+/*
+ * The scratch entry a (re)association request is parsed into: the parsers
+ * are handed it in place of the station's entry, and a refusal is answered
+ * from it (issue_asocrsp()). It starts as the station is, so that what a
+ * request leaves alone stays as the station has it (the AKM when the
+ * request has no RSN element, the protection flag, the bytes of the rate
+ * set behind its length), and it names the station: its address, its AID
+ * and how it authenticated are what the parsers and the answer read of the
+ * entry besides the list. Nothing else of it is ever read: it is no station
+ * of any table. NULL when there is no memory.
+ */
+struct sta_info *rtw_ap_assoc_req_sta_alloc(const struct sta_info *sta)
+{
+	struct sta_info *req = rtw_zmalloc(sizeof(*req));
+
+	if (req == NULL)
+		return NULL;
+
+	_rtw_memcpy(req->cmn.mac_addr, sta->cmn.mac_addr, ETH_ALEN);
+	req->cmn.aid = sta->cmn.aid;
+	req->authalg = sta->authalg;
+	rtw_ap_assoc_req_sta_copy(req, sta);
+
+	return req;
+}
+
+/*
+ * An accepted request: the station's entry takes what the request said of
+ * it. OnAssocReq() calls this in one place, behind the last test that can
+ * refuse the request.
+ */
+void rtw_ap_assoc_req_sta_commit(struct sta_info *sta, const struct sta_info *req)
+{
+	rtw_ap_assoc_req_sta_copy(sta, req);
+}
+
+void rtw_ap_assoc_req_sta_free(struct sta_info *req)
+{
+	if (req)
+		rtw_mfree(req, sizeof(*req));
+}
 #endif /* CONFIG_AP_MODE */
 

@@ -182,6 +182,7 @@ What this fork changes against its upstream, each change with its commit and how
 | A scan result whose frame carries a WAPI element is reported to cfg80211 like any other; the driver used to drop it, so anyone in range could hide a network from the scan results by adding that element to a frame with its name and address (source rules with a mutant; not run on hardware) | |
 | Station mode: a scan that hears the AP a station is linked to refreshes that AP's scan entry only, and no longer rewrites the name, channel and elements of the network the link was made with, which the driver roams on (source rules with mutants; not run on hardware) | |
 | Scan: a beacon or probe response the scan refuses no longer writes the name of a hidden network into the scan list (source rules with mutants; not run on hardware) | |
+| AP mode: an association request that the AP refuses leaves what the AP holds of the station it names as it was, where the request used to be read into that station's entry before the AP decided (host tests of the module's own handler and parsers, failing first, with mutants; source rules with mutants; not run on hardware) | |
 
 </details>
 
