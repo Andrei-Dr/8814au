@@ -886,6 +886,11 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len);
 void update_beacon_info(_adapter *padapter, u8 *pframe, uint len, struct sta_info *psta);
 #ifdef CONFIG_DFS
 void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len);
+struct sta_info;
+struct rx_pkt_attrib;
+bool rtw_csa_frame_protected(struct sta_info *psta, struct rx_pkt_attrib *attrib);
+void rtw_csa_pend_frame(_adapter *padapter, u8 *ies, uint ies_len, u8 is_beacon);
+void rtw_csa_pend_tick(_adapter *padapter);
 #endif /* CONFIG_DFS */
 void update_capinfo(PADAPTER Adapter, u16 updateCap);
 void update_wireless_mode(_adapter *padapter);

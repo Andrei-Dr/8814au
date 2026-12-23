@@ -15,6 +15,12 @@
 #ifndef __RTW_MLME_H_
 #define __RTW_MLME_H_
 
+/*
+ * The pending channel switch of struct mlme_priv (csa_pend): every build,
+ * outside any option block
+ */
+#include <rtw_bcn_confirm.h>
+
 /* how long a legacy BSS seen in a scan holds olbc and olbc_ht (struct mlme_priv) */
 #include <rtw_ap_olbc.h>
 
@@ -827,6 +833,8 @@ struct mlme_priv {
 	struct beacon_keys cur_beacon_keys; /* save current beacon keys */
 	/* a beacon whose keys differ from the join's was told (once per link) */
 	u8 bcn_keys_differ_told;
+	/* a channel switch a keyless frame announced, pending (rtw_bcn_confirm.h), under lock */
+	struct rtw_csa_pend csa_pend;
 #ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 	struct beacon_keys new_beacon_keys; /* save new beacon keys */
 	u8 new_beacon_cnts; /* if new_beacon_cnts >= threshold, ap beacon is changed */

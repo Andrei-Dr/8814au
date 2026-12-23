@@ -2915,29 +2915,106 @@ void update_beacon_info(_adapter *padapter, u8 *pframe, uint pkt_len, struct sta
 }
 
 #ifdef CONFIG_DFS
-void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
+/* the channel of the last whole channel switch element in @ies (0: none), and its count */
+static u8 rtw_csa_ie_ch(u8 *ies, uint ies_len, u8 *count)
 {
-	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	struct rtw_ie_iter it;
 	struct rtw_ie ie;
 	u8 ch = 0;
+
+	*count = 0;
+	/* only whole elements, and of a channel switch announcement the three bytes it has: mode, channel, count */
+	rtw_ie_iter_init(&it, ies, ies_len);
+	while (rtw_ie_next(&it, &ie)) {
+		if (ie.id == _CH_SWTICH_ANNOUNCE_ && ie.len >= 3) {
+			ch = ie.data[1];
+			*count = ie.data[2];
+		}
+	}
+	return ch;
+}
+
+/* the response to a switch, as before: the link ends and the radio retunes (rtw_dfs_ch_switch_hdl()) */
+static void rtw_csa_act(_adapter *padapter, u8 ch)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 
 	/* TODO: compare with scheduling CSA */
 	if (rfctl->csa_ch)
 		return;
 
-	/* only whole elements, and of a channel switch announcement the three bytes it has: mode, channel, count */
-	rtw_ie_iter_init(&it, ies, ies_len);
-	while (rtw_ie_next(&it, &ie)) {
-		if (ie.id == _CH_SWTICH_ANNOUNCE_ && ie.len >= 3)
-			ch = ie.data[1];
-	}
+	rfctl->csa_ch = ch;
+	if (rtw_set_csa_cmd(padapter, _FALSE) != _SUCCESS)
+		rtw_csa_ch_clear(padapter);
+}
 
-	if (ch != 0) {
-		rfctl->csa_ch = ch;
-		if (rtw_set_csa_cmd(padapter, _FALSE) != _SUCCESS)
-			rtw_csa_ch_clear(padapter);
+/* a channel switch action frame that came protected: acts at once */
+void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
+{
+	u8 count;
+	u8 ch = rtw_csa_ie_ch(ies, ies_len, &count);
+
+	if (ch != 0)
+		rtw_csa_act(padapter, ch);
+}
+
+/*
+ * Came protected: management frame protection on the link, and the frame
+ * received protected and decrypted (by the MAC, or by
+ * validate_mgmt_protect()); "decrypted" with no cipher is a frame the MAC
+ * left alone.
+ */
+bool rtw_csa_frame_protected(struct sta_info *psta, struct rx_pkt_attrib *attrib)
+{
+	return (psta->flags & WLAN_STA_MFP) && attrib->privacy && attrib->bdecrypted && attrib->encrypt != _NO_PRIVACY_;
+}
+
+/*
+ * One event into the link's pending switch (rtw_bcn_confirm.h). The receive
+ * path and the watchdog both step it, so under the link's lock; the switch
+ * itself queues a command and acts outside the lock. The state lives as
+ * long as the adapter, is cleared by the join, and is stepped only while
+ * the station is associated (OnBeacon(), on_action_spct(),
+ * linked_status_chk()).
+ */
+static void rtw_csa_pend_feed(_adapter *padapter, enum rtw_csa_ev ev, u8 ch, u8 count)
+{
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	u16 bi = padapter->mlmeextpriv.mlmext_info.bcn_interval;
+	u32 now = rtw_systime_to_ms(rtw_get_current_time());
+	_irqL irqL;
+	u8 act;
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	act = rtw_csa_pend_step(&pmlmepriv->csa_pend, ev, ch, count, now, bi);
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	if (act)
+		rtw_csa_act(padapter, act);
+}
+
+/*
+ * A beacon of the joined network (@is_beacon), or a channel switch action
+ * frame that came unprotected: neither carries a key.
+ */
+void rtw_csa_pend_frame(_adapter *padapter, u8 *ies, uint ies_len, u8 is_beacon)
+{
+	u8 count;
+	u8 ch = rtw_csa_ie_ch(ies, ies_len, &count);
+
+	if (!ch) {
+		/* a beacon without the element cancels; an action frame naming no channel announces nothing */
+		if (is_beacon)
+			rtw_csa_pend_feed(padapter, RTW_CSA_EV_NO_ELEM, 0, 0);
+		return;
 	}
+	rtw_csa_pend_feed(padapter, RTW_CSA_EV_ELEM, ch, count);
+}
+
+/* the watchdog: a pending switch of an AP that sends no more beacons */
+void rtw_csa_pend_tick(_adapter *padapter)
+{
+	rtw_csa_pend_feed(padapter, RTW_CSA_EV_TICK, 0, 0);
 }
 #endif /* CONFIG_DFS */
 

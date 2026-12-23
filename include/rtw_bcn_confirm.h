@@ -72,9 +72,48 @@ static inline u32 rtw_csa_bi_tu(u16 bi_tu)
 static inline u8 rtw_csa_pend_step(struct rtw_csa_pend *p, enum rtw_csa_ev ev,
 				   u8 ch, u8 count, u32 now_ms, u16 bi_tu)
 {
-	/* as before: the first element acts at once */
-	(void)p; (void)now_ms; (void)count; (void)bi_tu;
-	return ev == RTW_CSA_EV_ELEM ? ch : 0;
+	u32 bi_ms = rtw_csa_tu_ms(rtw_csa_bi_tu(bi_tu));
+	u32 elapsed, left;
+	u8 act;
+
+	/* an element naming no channel announces nothing */
+	if (ev == RTW_CSA_EV_ELEM && !ch)
+		ev = RTW_CSA_EV_NO_ELEM;
+
+	if (ev == RTW_CSA_EV_NO_ELEM) {
+		p->active = 0;
+		return 0;
+	}
+
+	if (ev == RTW_CSA_EV_ELEM) {
+		u32 due = rtw_csa_tu_ms((u32)count * rtw_csa_bi_tu(bi_tu));
+
+		if (!p->active || p->ch != ch) {
+			p->active = 1;
+			p->ch = ch;
+			p->first_ms = now_ms;
+			p->due_ms = due;
+			return 0;
+		}
+		/* the same switch again: the earlier of the two announced times */
+		elapsed = now_ms - p->first_ms;
+		if (elapsed < p->due_ms && due < p->due_ms - elapsed)
+			p->due_ms = elapsed + due;
+	}
+
+	if (!p->active)
+		return 0;
+
+	elapsed = now_ms - p->first_ms;
+	if (elapsed < bi_ms)
+		return 0;
+	left = elapsed < p->due_ms ? p->due_ms - elapsed : 0;
+	if (left > bi_ms)
+		return 0;
+
+	act = p->ch;
+	p->active = 0;
+	return act;
 }
 
 #endif /* __RTW_BCN_CONFIRM_H__ */

@@ -2343,6 +2343,7 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 						_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
 					}
 					pmlmepriv->bcn_keys_differ_told = _FALSE;
+					_rtw_memset(&pmlmepriv->csa_pend, 0, sizeof(pmlmepriv->csa_pend));
 					#ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 					pmlmepriv->new_beacon_cnts = 0;
 					#endif
@@ -2470,9 +2471,10 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 #endif /* CONFIG_TDLS */
 
 				#ifdef CONFIG_DFS
-				process_csa_ie(padapter
+				/* a switch a beacon announces acts only by the pending rule (rtw_bcn_confirm.h) */
+				rtw_csa_pend_frame(padapter
 					, pframe + WLAN_HDR_A3_LEN + _BEACON_IE_OFFSET_
-					, len - (WLAN_HDR_A3_LEN + _BEACON_IE_OFFSET_));
+					, len - (WLAN_HDR_A3_LEN + _BEACON_IE_OFFSET_), _TRUE);
 				#endif
 
 #ifdef CONFIG_P2P_PS
@@ -3984,8 +3986,14 @@ unsigned int on_action_spct(_adapter *padapter, union recv_frame *precv_frame)
 	case RTW_WLAN_ACTION_SPCT_CHL_SWITCH:
 #ifdef CONFIG_DFS
 		if (MLME_IS_STA(padapter) && MLME_IS_ASOC(padapter)) {
-			process_csa_ie(padapter
-				, frame_body + 2, frame_len - (frame_body - pframe) - 2);
+			u8 *ies = frame_body + 2;
+			uint ies_len = frame_len - (frame_body - pframe) - 2;
+
+			/* protected: at once; otherwise as a beacon's element (rtw_bcn_confirm.h) */
+			if (rtw_csa_frame_protected(psta, &precv_frame->u.hdr.attrib))
+				process_csa_ie(padapter, ies, ies_len);
+			else
+				rtw_csa_pend_frame(padapter, ies, ies_len, _FALSE);
 		}
 #endif
 		break;
@@ -14314,6 +14322,11 @@ void linked_status_chk(_adapter *padapter, u8 from_timer)
 		enum rtw_ka_action ka;
 		s64 rx_uc_now;
 		u32 rx_uc;
+
+#ifdef CONFIG_DFS
+		/* a pending channel switch of an AP that sends no more beacons (rtw_bcn_confirm.h) */
+		rtw_csa_pend_tick(padapter);
+#endif
 
 #if defined(CONFIG_RTW_REPEATER_SON)
 	rtw_rson_scan_wk_cmd(padapter, RSON_SCAN_PROCESS);

@@ -1,0 +1,90 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the tests can fail: remove one rule at a time from a scratch
+# copy of the header, rebuild, and require the test run to fail. A mutant
+# that survives means that rule is not tested; a pattern that no longer
+# matches the source is an error too, so this list cannot silently rot.
+#
+# Each entry: name | perl substitution applied to the whole file.
+set -u
+cd "$(dirname "$0")" || exit 2
+inc=${INC:-../../include}
+file=rtw_bcn_confirm.h
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
+fail=0 total=0
+
+mutant() {
+	name=$1 subst=$2
+	total=$((total + 1))
+	rm -rf "$tmp" && mkdir "$tmp" || exit 2
+	cp "$inc/$file" "$tmp"/
+	perl -0pi -e "$subst" "$tmp/$file"
+	if cmp -s "$inc/$file" "$tmp/$file"; then
+		echo "STALE    $name: the pattern does not match $file"
+		fail=$((fail + 1))
+		return
+	fi
+	# a removed rule may leave a variable unused: warnings are not the point here
+	if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
+		echo "NOBUILD  $name (see $tmp/build.log)"
+		fail=$((fail + 1))
+		return
+	fi
+	if "$tmp/t" >"$tmp/run.log" 2>&1; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+mutant "a first sight acts at once" \
+	's/\t\t\tp->due_ms = due;\n\t\t\treturn 0;/\t\t\tp->due_ms = due;\n\t\t\tp->active = 0;\n\t\t\treturn ch;/'
+mutant "a beacon without the element does not cancel" \
+	's/\tif \(ev == RTW_CSA_EV_NO_ELEM\) \{\n\t\tp->active = 0;\n\t\treturn 0;\n\t\}/\tif (ev == RTW_CSA_EV_NO_ELEM)\n\t\treturn 0;/'
+mutant "an element naming channel 0 is a target" \
+	's/\tif \(ev == RTW_CSA_EV_ELEM && !ch\)\n\t\tev = RTW_CSA_EV_NO_ELEM;\n//'
+mutant "another target goes on with the first one's time" \
+	's/if \(!p->active \|\| p->ch != ch\) \{/if (!p->active) {/'
+mutant "another target keeps the first one's channel" \
+	's/if \(!p->active \|\| p->ch != ch\) \{/if (!p->active) { p->ch = p->ch;/; s/\t\t\tp->ch = ch;\n//'
+mutant "no floor: the second frame acts at once" \
+	's/\tif \(elapsed < bi_ms\)\n\t\treturn 0;\n//'
+mutant "the floor is half an interval" \
+	's/\tif \(elapsed < bi_ms\)\n/\tif (elapsed < bi_ms \/ 2)\n/'
+mutant "the floor is one millisecond short" \
+	's/\tif \(elapsed < bi_ms\)\n/\tif (elapsed + 1 < bi_ms)\n/'
+mutant "the floor is checked against the announced time instead" \
+	's/\tif \(elapsed < bi_ms\)\n/\tif (elapsed < p->due_ms)\n/'
+mutant "the announced time is ignored: every pending switch acts after the floor" \
+	's/\tif \(left > bi_ms\)\n\t\treturn 0;\n//'
+mutant "it waits for the announced time itself" \
+	's/\tif \(left > bi_ms\)\n/\tif (left > 0)\n/'
+mutant "it acts one millisecond late" \
+	's/\tif \(left > bi_ms\)\n/\tif (left >= bi_ms)\n/'
+mutant "a later announcement delays the switch" \
+	's/if \(elapsed < p->due_ms && due < p->due_ms - elapsed\)/if (elapsed < p->due_ms)/'
+mutant "a repeated element never moves the time" \
+	's/\t\tif \(elapsed < p->due_ms && due < p->due_ms - elapsed\)\n\t\t\tp->due_ms = elapsed \+ due;\n//'
+mutant "the repeated time is taken from first sight, not from now" \
+	's/p->due_ms = elapsed \+ due;/p->due_ms = due;/'
+mutant "an acted switch stays pending and acts again" \
+	's/\tact = p->ch;\n\tp->active = 0;/\tact = p->ch;/'
+mutant "no interval on the link means no floor" \
+	's/return bi_tu \? bi_tu : RTW_CSA_DFT_BI_TU;/return bi_tu;/'
+mutant "the time is counted in TU as milliseconds" \
+	's/return tu \* 128 \/ 125;/return tu;/'
+mutant "the count is read as one less" \
+	's/\(u32\)count \* rtw_csa_bi_tu\(bi_tu\)/(u32)(count ? count - 1 : 0) * rtw_csa_bi_tu(bi_tu)/'
+mutant "times compared absolutely, not as differences (wrap)" \
+	's/\telapsed = now_ms - p->first_ms;\n\tif \(elapsed < bi_ms\)/\telapsed = now_ms > p->first_ms ? now_ms - p->first_ms : 0;\n\tif (elapsed < bi_ms)/'
+mutant "the watchdog acts on nothing pending" \
+	's/\tif \(!p->active\)\n\t\treturn 0;\n\n\telapsed/\telapsed/'
+
+echo "$((total - fail)) of $total mutants killed"
+rm -rf "$tmp"
+[ "$fail" -eq 0 ]
