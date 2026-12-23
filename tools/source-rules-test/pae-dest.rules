@@ -7,9 +7,10 @@
 # it changes is one that did not go back to the air, and it asks no role; it
 # stands ahead of eth_type_trans(), while pkt->data is still the Ethernet
 # header. The header is made the frame's own before the write (skb_cow(): an
-# A-MSDU subframe is a clone of the A-MSDU's buffer); without memory for that
-# the frame is dropped and counted, never handed up with its group
-# destination. What a monitor interface sees is the frame as received: the
+# A-MSDU subframe is a clone of the A-MSDU's buffer in a build without
+# CONFIG_SKB_COPY, or when its own copy could not be allocated); without
+# memory for that the frame is dropped and counted, never handed up with its
+# group destination. What a monitor interface sees is the frame as received: the
 # vif's copy is a buffer of its own, taken before the receive path has the
 # frame (rx_mon_sniff_copy(); rx.rules holds it ahead of rtw_recv_entry()),
 # and an adapter in monitor mode never reaches this path.

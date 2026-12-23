@@ -592,8 +592,10 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 		 * back to the air gets here (802.1X never does, above), and the
 		 * monitor's copy of it was taken before the receive path had the
 		 * frame. The header is made the frame's own first: an A-MSDU
-		 * subframe is a clone of the A-MSDU's buffer. Without memory for
-		 * that, the frame is dropped.
+		 * subframe is a copy of its own where the build copies subframes
+		 * (CONFIG_SKB_COPY, the default), and a clone of the A-MSDU's
+		 * buffer otherwise or when that copy could not be allocated.
+		 * Without memory for that, the frame is dropped.
 		 */
 		if (rtw_rx_pae_to_own(pkt->data, pkt->len, adapter_mac_addr(padapter))) {
 			if (skb_cow(pkt, 0)) {

@@ -163,7 +163,10 @@ static inline int rtw_rx_ap_may_forward(const u8 *eth, u32 len, const u8 *own, i
  * address, a frame too short to hold an Ethernet header. The gate takes
  * 802.1X only for the interface's own address or the PAE group address
  * (rtw_rx_msdu_gate()), so the PAE group address is the one destination this
- * changes on the receive path.
+ * changes on the receive path. That holds for every build that compiles:
+ * rtw_rx_gate() passes over the gate for mesh, which the build refuses, and
+ * for a frame without a station entry, which validate_recv_data_frame()
+ * drops before.
  */
 static inline int rtw_rx_pae_to_own(const u8 *eth, u32 len, const u8 *own)
 {
