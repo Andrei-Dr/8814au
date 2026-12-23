@@ -32,9 +32,9 @@ run() {
 }
 
 fresh() {
-	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h fallback_test.c fallback_shim.h \
+	rm -rf "$tmp" && mkdir -p "$tmp/core" && cp Makefile main.c scan_test.c scan_shim.h fallback_test.c fallback_shim.h appick_test.c appick_shim.h \
 		"$inc/$hdr" "$inc/rtw_cmd_rules.h" "$inc/rtw_mlme_ext.h" "$tmp"/ || exit 2
-	cp "$core"/rtw_mlme_ext.c "$core"/rtw_cmd.c "$tmp/core"/ || exit 2
+	cp "$core"/rtw_mlme_ext.c "$core"/rtw_cmd.c "$core"/rtw_ap.c "$tmp/core"/ || exit 2
 }
 
 mutant() {
@@ -291,6 +291,43 @@ fmutant "the rule of the set still asks for radar detection where the build does
 	's/\t\tpassive = dfs = false;\n/\t\tpassive = false;\n/'
 fmutant "RTW_CHF_NO_IR shares a bit with another flag" rtw_mlme_ext.h \
 	's/RTW_CHF_NO_IR = BIT7,/RTW_CHF_NO_IR = BIT2,/'
+
+# the channel an AP interface picks for itself (appick_test), on the driver's
+# own functions: core/<file> is mutated
+arun() {
+	make -s -C "$tmp" INC=. CORE=core WARN=-w appick_test >"$tmp/build.log" 2>&1 || return 2
+	sh -c '"$0" >"$1" 2>&1' "$tmp/appick_test" "$tmp/run.log" 2>/dev/null || return 1	# 2 stays the failed build's
+}
+
+amutant() {
+	name=$1 file=$2 subst=$3
+	fresh
+	perl -0pi -e "$subst" "$tmp/core/$file"
+	if cmp -s "$core/$file" "$tmp/core/$file"; then
+		mv_abort "$name" "STALE: the pattern does not match $file"
+		return
+	fi
+	arun
+	rc=$?
+	case $rc in
+	2) mv_abort "$name" "the build failed" "$tmp/build.log" ;;
+	*) mv_judge "$name" "$rc" "$tmp/run.log" ;;
+	esac
+}
+
+fresh
+if ! arun; then
+	echo "the unchanged scratch copy fails the AP pick test (see $tmp/build.log, $tmp/run.log)"
+	exit 2
+fi
+
+A=rtw_ap.c
+amutant "the channel an AP picks for itself may be one the set only listens on" $A \
+	's/\t\t\t\t\t, RTW_CHF_DFS \| RTW_CHF_NO_IR\n/\t\t\t\t\t, RTW_CHF_DFS\n/'
+amutant "the channel an AP picks for itself: the choice ignores RTW_CHF_NO_IR" $M \
+	's/\t\t\tif \(\(d_flags & RTW_CHF_NO_IR\) && !rtw_chset_chbw_can_beacon\(dvobj, chset, ch, bw, offset\)\)\n\t\t\t\tcontinue;\n//'
+amutant "the channel an AP picks for itself: the width around a named channel may cover a channel the set only listens on" $A \
+	's/\t\t\t\t\t, RTW_CHF_DFS \| RTW_CHF_NO_IR\n/\t\t\t\t\t, RTW_CHF_DFS | (sel_ch ? 0 : RTW_CHF_NO_IR)\n/'
 
 rm -rf "$tmp"
 mv_summary

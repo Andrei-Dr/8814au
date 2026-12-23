@@ -5057,6 +5057,19 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	bool ch_avail = _FALSE;
 
+	/*
+	 * What is picked here is the driver's own choice: the channel when
+	 * nobody named one, and the width around it in every case. So every
+	 * call of the choice asks for a channel the channel set in force lets
+	 * the device transmit on first, over the whole width picked
+	 * (RTW_CHF_NO_IR): the question a named channel is asked in
+	 * rtw_ap_ch_specific_chk(), through the same predicate. A named
+	 * channel (@sel_ch) comes here already asked at its narrowed width,
+	 * so of what its caller hands over the flag can refuse a wider width
+	 * that covers a passive channel and nothing else. The flag is not one
+	 * of the debug flags a proc entry sets (dfs_ch_sel_d_flags): it is
+	 * passed beside them.
+	 */
 #if defined(CONFIG_DFS_MASTER)
 	if (!rtw_odm_dfs_domain_unknown(dvobj)) {
 		if (rfctl->radar_detected
@@ -5064,7 +5077,7 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 		) {
 			ch_avail = rtw_choose_shortest_waiting_ch(rfctl, sel_ch, max_bw
 						, ch, bw, offset
-						, RTW_CHF_2G | RTW_CHF_NON_DFS
+						, RTW_CHF_2G | RTW_CHF_NON_DFS | RTW_CHF_NO_IR
 						, cur_ch
 						, rfctl->ch_sel_same_band_prefer, mesh_only);
 			if (ch_avail == _TRUE) {
@@ -5078,7 +5091,7 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 		) {
 			ch_avail = rtw_choose_shortest_waiting_ch(rfctl, sel_ch, max_bw
 						, ch, bw, offset
-						, rfctl->dfs_ch_sel_d_flags
+						, rfctl->dfs_ch_sel_d_flags | RTW_CHF_NO_IR
 						, cur_ch
 						, rfctl->ch_sel_same_band_prefer, mesh_only);
 			if (ch_avail == _TRUE) {
@@ -5090,7 +5103,7 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 
 		ch_avail = rtw_choose_shortest_waiting_ch(rfctl, sel_ch, max_bw
 					, ch, bw, offset
-					, 0
+					, RTW_CHF_NO_IR
 					, cur_ch
 					, rfctl->ch_sel_same_band_prefer, mesh_only);
 	} else
@@ -5098,7 +5111,7 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 	{
 		ch_avail = rtw_choose_shortest_waiting_ch(rfctl, sel_ch, max_bw
 					, ch, bw, offset
-					, RTW_CHF_DFS
+					, RTW_CHF_DFS | RTW_CHF_NO_IR
 					, cur_ch
 					, rfctl->ch_sel_same_band_prefer, mesh_only);
 	}
