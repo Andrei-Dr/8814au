@@ -51,6 +51,7 @@
 #include <rtw_tx_rate_info.h>
 #include <rtw_sta_flags.h>
 #include <rtw_bss_heard.h>
+#include <rtw_gas_req.h>
 
 #define RTW_MAX_MGMT_TX_CNT (8)
 #define RTW_MAX_MGMT_TX_MS_GAS (500)
@@ -8166,11 +8167,16 @@ void rtw_cfg80211_rx_action(_adapter *adapter, union recv_frame *rframe, const c
 	}
 #endif
 	rtw_action_frame_parse(frame, frame_len, &category, &action);
-	if (category == RTW_WLAN_CATEGORY_PUBLIC) {
-		if (action == ACT_PUBLIC_GAS_INITIAL_REQ) {
-			rtw_mi_set_scan_deny(adapter, 200);
-			rtw_mi_scan_abort(adapter, _FALSE); /*rtw_scan_abort_no_wait*/
-		}
+	/*
+	 * Any station in range can send this request: scans are held off for
+	 * the answer only where an exchange of user space it can belong to is
+	 * open (rtw_gas_req.h). The frame goes up below in every case.
+	 */
+	if (category == RTW_WLAN_CATEGORY_PUBLIC && action == ACT_PUBLIC_GAS_INITIAL_REQ
+		&& rtw_gas_req_holds_scan(DEV_ROCH_NUM(adapter_to_dvobj(adapter)) > 0,
+			MLME_IS_AP(adapter), wdev->iftype == NL80211_IFTYPE_P2P_CLIENT)) {
+		rtw_mi_set_scan_deny(adapter, 200);
+		rtw_mi_scan_abort(adapter, _FALSE); /*rtw_scan_abort_no_wait*/
 	}
 #ifdef CONFIG_RTW_MESH
 indicate:
