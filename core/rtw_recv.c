@@ -604,9 +604,9 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 		/*
 		 * A packet number its key already took (rtw_rx_frame_trust(), the
 		 * test rtw_rx_replay_check() makes again when the frame is
-		 * delivered): a copy, dropped as a replay before its MIC is
-		 * computed. A copy sent again changed would otherwise count as a
-		 * MIC failure toward TKIP countermeasures, which close the link.
+		 * delivered): a replay, dropped before its MIC is computed or a
+		 * wrong one reported toward TKIP countermeasures. The counters are
+		 * per traffic class: under one still behind, a wrong MIC is reported.
 		 */
 		if (precvframe->u.hdr.trust == RTW_RX_STALE) {
 			rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_REPLAY);

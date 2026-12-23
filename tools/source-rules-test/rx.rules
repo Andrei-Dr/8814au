@@ -148,6 +148,9 @@ count 1 defrag_session = session;
 # A frame whose packet number its key already took (RTW_RX_STALE, the test
 # rtw_rx_replay_check() makes when the frame is delivered) is a copy: it is
 # dropped as a replay before its MIC is computed, and reports nothing.
+# Left: the counters are per traffic class and the MIC covers the class, so
+# a frame whose own class's counter is still behind is not stale, and a
+# wrong MIC of it is reported as before (TKIP's design, as in mainline).
 rule a TKIP frame that fails the replay test is dropped before its MIC is computed and reports no MIC failure
 in core/rtw_recv.c recvframe_chkmic
 guard if \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{ => rtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\); => goto exit; before rtw_seccalctkipmic\(

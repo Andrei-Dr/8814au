@@ -155,9 +155,9 @@ enum rtw_rx_defrag_room {
  * (after the queues past the limit went), trusted: the link's key vouches
  * for it (rtw_rx_trust()), and untrusted_waits: a queue that began with a
  * fragment it does not vouch for waits. A queue that began trusted is never
- * taken away inside the limit, so with only such queues waiting even a
- * trusted fragment is refused; on a link without a key every fragment is
- * trusted, and that is all there is.
+ * given up for another fragment inside the limit, yet gets no room: while the
+ * share is held, an MSDU in progress, trusted or not, is lost at a fragment
+ * not its last; without a key every fragment is trusted and none is evicted.
  */
 static inline enum rtw_rx_defrag_room rtw_rx_defrag_room(u32 parked, u32 share, int trusted, int untrusted_waits)
 {
