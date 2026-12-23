@@ -970,9 +970,9 @@ static bool rtw_rfctl_chset_sta_chbw(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 of
  * (rtw_rfctl_chset_sta_chbw()), for rtw_sta_bw_in_plan()
  * (rtw_chplan_rules.h). A width above the link's is not asked about. The
  * join and a change of the plan ask in the command thread, which is also
- * where the set changes: both answers are of one set. The one caller
- * outside it is rtw_rfctl_chset_sta_side_whole(), which says what its
- * answer is true of.
+ * where the set changes: both answers are of one set.
+ * rtw_rfctl_chset_sta_side_whole() asks in the receive path, and says what
+ * its answer is true of.
  */
 static void rtw_rfctl_chset_sta_widths(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset, bool whole[RTW_STA_BW_MAX + 1])
 {
