@@ -41,6 +41,13 @@ printf '#include "drv_conf.h"\n' | ${CC:-cc} -E -dM -Iinclude $defs -x c - 2>/de
 	echo "known.sh: the preprocessor cannot read include/drv_conf.h" >&2; rm -f /tmp/known.$$; exit 2; }
 [ -s /tmp/known.$$ ] || { echo "known.sh: no CONFIG_ macro came out of include/drv_conf.h" >&2; rm -f /tmp/known.$$; exit 2; }
 cat /tmp/known.$$
+# - the defaults a header outside drv_conf.h's chain gives a switch of the
+#   module's own (header-defaults.awk says which; include/sta_info.h's
+#   CONFIG_RTW_MACADDR_ACL is one): a build that does not define the name
+#   itself sets it, and one that does is in the list above already
+LC_ALL=C awk -f "$here/header-defaults.awk" include/*.h | LC_ALL=C sort -u |
+	LC_ALL=C awk -v have=/tmp/known.$$ 'BEGIN { while ((getline l < have) > 0) seen[l] = 1 }
+		!($0 in seen) { print }'
 rm -f /tmp/known.$$
 # the kernel's: named twice or more as a whole word, set nowhere in the tree,
 # and not a Makefile switch set to n (the Makefile decides those)

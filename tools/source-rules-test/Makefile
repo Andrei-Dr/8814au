@@ -29,12 +29,15 @@
 # limitation, not a defect of the rules. regression.mutants is a fixed list:
 # entries are added, never dropped or loosened.
 #
-#   make check          the tool's own tests (selftest.sh), then every rule
+#   make check          the tool's own tests (selftest.sh) and the cases of
+#                       header-defaults.awk (make selftest), then every rule
 #                       of *.rules against the tree, then every
 #                       mutant: for each check, the mutants rules.awk makes
 #                       (one or more per class above), and the broken checks
 #                       of regression.mutants; the rules must fail on each
-#   make selftest       the tool's own tests alone
+#   make selftest       the tool's own tests alone, then header-defaults.awk
+#                       (known.sh reads the headers' defaults with it) on
+#                       header-defaults.test/*.h
 #   make rules          the rules alone
 #   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them)
 #
@@ -46,6 +49,9 @@ check: selftest rules mutants
 
 selftest:
 	@sh selftest.sh
+	@LC_ALL=C awk -f header-defaults.awk header-defaults.test/*.h | LC_ALL=C sort -u | \
+		diff -u header-defaults.test/expected - && \
+		echo "header-defaults: the defaults of header-defaults.test as expected"
 
 rules:
 	@SRC=$(SRC) awk -f rules.awk *.rules
