@@ -69,6 +69,8 @@ typedef uintptr_t SIZE_PTR;
 
 #define MAX_XMITBUF_SZ 64
 #define XMIT_EXTBUF_SHARE_SZ 48
+/* one frame's room in such a buffer, no more than the buffer (include/rtw_xmit.h) */
+#define XMIT_EXTBUF_ALLOC_SZ 32
 #define MAX_CMDBUF_SZ 32
 #define XMITBUF_ALIGN_SZ 8
 #define MAX_RECVBUF_SZ 64
@@ -303,6 +305,7 @@ struct xmit_priv {
 	u8 *xframe_ext_alloc_addr, *xframe_ext;
 	u8 *pallocated_xmit_extbuf, *pxmit_extbuf;
 	uint free_xmitframe_cnt, free_xmitbuf_cnt, free_xframe_ext_cnt, free_xmit_extbuf_cnt, frag_len;
+	u32 mgnt_frame_room;
 	struct xmit_buf pcmd_xmitbuf[CMDBUF_MAX];
 	struct hw_xmit *hwxmits;
 	u8 hwxmit_entry;
