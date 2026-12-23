@@ -1,0 +1,13 @@
+# With wifi_spec, a scan counts each BSS whose HT capabilities carry the
+# 40 MHz intolerant bit (num_FortyMHzIntolerant, collect_bss_info()). The
+# count is for a station's own 20/40 coexistence report, which only a
+# station linked to its AP sends; an AP's width does not read it, and on
+# an AP nothing clears it (only a station's join does). A scan an AP ran
+# raised it all the same, so an AP carried a count only a later join as a
+# station would clear. The scan now counts such a BSS only on an
+# interface that is not an AP, as it does a BSS without HT.
+
+rule a scan counts a 40 MHz intolerant BSS for a station's own coexistence report, never on an AP
+in core/rtw_mlme_ext.c collect_bss_info
+guard if \(\(pHT_caps->u.HT_cap_element.HT_caps_info & BIT\(14\)\) && !MLME_IS_AP\(padapter\)\) => pmlmepriv->num_FortyMHzIntolerant\+\+;
+count 1 num_FortyMHzIntolerant\+\+
