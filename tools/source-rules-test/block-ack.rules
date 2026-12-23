@@ -66,3 +66,91 @@ never candidate_tid_bitmap \|=
 in include/rtw_ht.h rtw_addba_req_queued
 guard if \(tid >= RTW_ADDBA_TIDS\) => return; before (tokens\[tid\] =|\*waiting \|=)
 order tokens\[tid\] = 0; => \*waiting \|= \(u8\)\(1 << tid\);
+
+# A peer's ADDBA request is answered by a command on the command thread.
+# Every request queued a command of its own (two allocations, a queue with no
+# limit), with no look at whether the answer for that peer and TID waited
+# already, and each command held the thread asleep for an ACK the module's
+# build cannot learn of: requests that came faster than the thread answered
+# them grew the queue without bound, and every other command waited behind
+# them. Now one answer waits per peer and TID (struct rtw_addba_answer on the
+# station's entry, include/rtw_recv.h, under the TID's queue lock) and one
+# command sends it; a request that comes again replaces what the answer is
+# built from and queues nothing. The cases run in tools/ap-auth-test, through
+# the handlers.
+
+rule a peer's ADDBA request leaves one answer pending per peer and TID and queues one command for it: what the answer is built from is stored under the TID's queue lock, only while the entry is still the association that was looked up, the command is queued outside the lock and only when none waits, and one that cannot be queued takes the mark back
+in core/rtw_wlan_util.c process_addba_req
+need ^psta = rtw_get_stainfo_session\(pstapriv, addr, &session\);$
+need ^queue = rtw_sta_session_same\(READ_ONCE\(psta->session\), session\) && rtw_addba_answer_store\(&preorder_ctrl->addba_rsp, accept == _TRUE \? 0 : 37, size, start_seq, preq->dialog_token, preq->BA_para_set, preq->BA_timeout_value\);$
+order queue = rtw_sta_session_same\(.*\) && rtw_addba_answer_store\(.*\); => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => if \(queue && rtw_addbarsp_cmd\(padapter, addr, tid\) != _SUCCESS\) \{
+guard if \(queue && rtw_addbarsp_cmd\(padapter, addr, tid\) != _SUCCESS\) \{ => _enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => rtw_addba_answer_forget\(&preorder_ctrl->addba_rsp\); => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);
+never rtw_get_stainfo\(
+in core/rtw_wlan_util.c
+held .*rtw_addba_answer_store\(.* => _enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);
+held rtw_addba_answer_forget\(.*\); => _enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);
+count 1 rtw_addba_answer_store\(
+count 1 rtw_addbarsp_cmd\(
+in include/rtw_recv.h rtw_addba_answer_store
+order int queue = !a->pending; => a->token = token; => a->pending = 1; => return queue;
+need ^a->status = status;$
+need ^a->size = size;$
+need ^a->start_seq = start_seq;$
+need ^a->para = para;$
+need ^a->timeout = timeout;$
+never ^(if|else|return [^q])
+in include/rtw_recv.h
+need ^struct rtw_addba_answer addba_rsp;$
+in core/rtw_cmd.c rtw_addbarsp_cmd
+never status|size = |start_seq
+
+rule the answer to a peer's ADDBA request is taken by its command under the TID's queue lock, after the session test and before anything is armed or sent, and once: a command that finds none pending lets the lock go and does nothing
+in core/rtw_mlme_ext.c add_ba_rsp_hdl
+order _enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => if \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{ => if \(!rtw_addba_answer_take\(&preorder_ctrl->addba_rsp, &ans\)\) \{ => if \(ans\.status == 0\) \{ => gen = preorder_ctrl->ba_gen;
+guard if \(!rtw_addba_answer_take\(&preorder_ctrl->addba_rsp, &ans\)\) \{ => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\); => goto exit; before (preorder_ctrl->ba_gen\+\+|preorder_ctrl->ampdu_size =|rtw_rx_reorder_begin\(|issue_addba_rsp|rtw_rx_reorder_stop_ba\(|ans\.)
+never pparm->(status|size|start_seq)
+in core/rtw_mlme_ext.c
+count 1 rtw_addba_answer_take\(
+in include/rtw_recv.h rtw_addba_answer_take
+guard if \(!a->pending\) => return 0; before (\*out = \*a;|a->pending = 0;)
+order \*out = \*a; => a->pending = 0; => return 1;
+
+rule the answer a peer's ADDBA request waits for ends with the session: the end of a TID's reordering forgets it under the queue lock, at every end of an association
+in core/rtw_recv.c rtw_rx_reorder_end_drop
+call rtw_addba_answer_forget\(&preorder_ctrl->addba_rsp\);
+in core/rtw_recv.c
+held rtw_addba_answer_forget\(.*\); => _enter_critical_bh\(&ppending_recvframe_queue->lock, &irql\); => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irql\);
+in include/rtw_recv.h rtw_addba_answer_forget
+need ^_rtw_memset\(a, 0, sizeof\(\*a\)\);$
+in core/rtw_sta_mgt.c rtw_sta_entry_free
+need ^rtw_rx_reorder_end_drop\(padapter, preorder_ctrl\);$
+in core/rtw_sta_mgt.c rtw_sta_session_restart
+need ^rtw_rx_reorder_end_drop\(padapter, &psta->recvreorder_ctrl\[tid\]\);$
+in core/rtw_mlme.c rtw_joinbss_update_stainfo
+need ^rtw_rx_reorder_end_drop\(padapter, &psta->recvreorder_ctrl\[i\]\);$
+
+rule the command thread does not sleep for the answer to an ADDBA request in a build that cannot learn of its ACK: the handler sends the answer and goes on, and that send takes no wait and no second try; a build with CONFIG_XMIT_ACK keeps its wait for the report
+in core/rtw_mlme_ext.c add_ba_rsp_hdl
+call issue_addba_rsp\(padapter, pparm->addr, pparm->tid, &ans\);
+count 1 issue_addba_rsp\(
+count 1 issue_addba_rsp_wait_ack\(
+never (sleep|delay|schedule|wait_event|wait_for_completion)[a-z_]*\(
+in core/rtw_mlme_ext.c issue_addba_rsp
+need ^_issue_action_ba\(adapter, ra, RTW_WLAN_ACTION_ADDBA_RESP ?, tid ?, ans->size ?, ans->status ?, 0 ?, _FALSE ?, ans ?\);$
+never _TRUE|sleep|delay|while|for \(
+count 1 _issue_action_ba\(
+in core/rtw_mlme_ext.c add_ba_rsp_hdl under CONFIG_XMIT_ACK
+call issue_addba_rsp_wait_ack\(padapter, pparm->addr, pparm->tid, &ans, 3, 50\);
+
+rule an ADDBA response is built from the answer its own request left on the station's entry: its dialog token, its parameter set and its timeout are that request's, not the adapter's one copy of the last request received, which nothing reads after the RX path stored the request; and no response is built without one
+in core/rtw_mlme_ext.c _issue_action_ba
+guard if \(action == RTW_WLAN_ACTION_ADDBA_RESP && ans == NULL\) => goto exit; before (alloc_mgtxmitframe\(|ans->)
+need ^pframe = rtw_set_fixed_ie\(pframe, 1, &\(ans->token\), &\(pattrib->pktlen\)\);$
+need ^BA_para_set = le16_to_cpu\(ans->para\);$
+need ^pframe = rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)\(&\(ans->timeout\)\), &\(pattrib->pktlen\)\);$
+never ADDBA_req
+in core/rtw_mlme_ext.c issue_action_ba
+need ^return _issue_action_ba\(padapter, raddr, action, tid, size, status, initiator, wait_ack, NULL\);$
+in core/rtw_mlme_ext.c
+only ADDBA_req => (_rtw_memcpy\(&\(pmlmeinfo->ADDBA_req\), |process_addba_req\(padapter, \(u8 \*\)&\(pmlmeinfo->ADDBA_req\), )
+count 3 [^a-z_]_issue_action_ba\(

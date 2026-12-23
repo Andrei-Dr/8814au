@@ -21,13 +21,13 @@ fail=0 total=0
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" "$tmp/inc" || exit 2
-	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$tmp/core"/ || exit 2
-	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$inc"/rtw_ht.h "$tmp/inc"/ || exit 2
+	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$core"/rtw_wlan_util.c "$tmp/core"/ || exit 2
+	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$inc"/rtw_ht.h "$inc"/rtw_recv.h "$tmp/inc"/ || exit 2
 	cp "$osdep"/ioctl_cfg80211.c "$tmp/os_dep"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
-	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" STAH=inc/sta_info.h SECH=inc/rtw_security.h HTH=inc/rtw_ht.h WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
+	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" STAH=inc/sta_info.h SECH=inc/rtw_security.h HTH=inc/rtw_ht.h RECVH=inc/rtw_recv.h WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
 	"$tmp/ap_auth_test" >"$tmp/run.log" 2>&1 || return 1
 	return 0
 }
@@ -386,6 +386,35 @@ mutant "the data path marks its class again with the token of a request given up
 	's/rtw_addba_req_queued\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, \(u8\)priority\);/psta->htpriv.candidate_tid_bitmap |= BIT((u8)priority);/'
 mutant "a request that could not be queued keeps its class marked" rtw_mlme.c \
 	's/(\t\t\tif \(rtw_addbareq_cmd[^\n]*\n)\t\t\t\tpsta->htpriv\.candidate_tid_bitmap &= ~BIT\(\(u8\)priority\);/$1\t\t\t\t;/'
+
+# a peer's ADDBA request: one answer waits per peer and class, one command sends it (process_addba_req(), add_ba_rsp_hdl())
+W=rtw_wlan_util.c
+mutant "ADDBA request: one for a class whose answer waits queues a command of its own" $W \
+	's/if \(queue && rtw_addbarsp_cmd\(padapter, addr, tid\) != _SUCCESS\) \{/if (rtw_addbarsp_cmd(padapter, addr, tid) != _SUCCESS) {/'
+mutant "ADDBA request: the answer that waits keeps the first request's parameters" inc/rtw_recv.h \
+	's/(\tint queue = !a->pending;\n\n)(\ta->status = status;\n.*?\ta->timeout = timeout;\n)/$1\tif (queue) {\n$2\t}\n/s'
+mutant "ADDBA request: the handler leaves the answer pending" inc/rtw_recv.h \
+	's/(\t\*out = \*a;\n)\ta->pending = 0;\n/$1/'
+mutant "ADDBA request: a command with nothing pending sends the last answer again" inc/rtw_recv.h \
+	's/\tif \(!a->pending\)\n\t\treturn 0;\n//'
+mutant "ADDBA request: the end of the association leaves the answer pending" rtw_recv.c \
+	's/\trtw_addba_answer_forget\(&preorder_ctrl->addba_rsp\);\n//'
+mutant "ADDBA request: a command that cannot be queued leaves its answer pending" $W \
+	's/(\tif \(queue && rtw_addbarsp_cmd\([^\n]*\n[^\n]*\n)\t\trtw_addba_answer_forget\(&preorder_ctrl->addba_rsp\);\n/$1/'
+mutant "ADDBA request: the answer is taken before the class's lock" $M \
+	's/(\t_enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n\tif \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{\n[^\n]*\n\t\tgoto exit;\n\t\}\n)\tif \(!rtw_addba_answer_take\(&preorder_ctrl->addba_rsp, &ans\)\) \{\n[^\n]*\n\t\tgoto exit;\n\t\}\n/\tif (!rtw_addba_answer_take(&preorder_ctrl->addba_rsp, &ans))\n\t\tgoto exit;\n$1/'
+mutant "ADDBA request: the answer is stored behind the end of its association" $W \
+	's/\tqueue = rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\n\t\t&& rtw_addba_answer_store\(/\tqueue = rtw_addba_answer_store(/'
+mutant "ADDBA request: the command thread waits for an ACK the module's build cannot learn of" $M \
+	's/#ifdef CONFIG_XMIT_ACK\n(\tissue_addba_rsp_wait_ack\(padapter, pparm->addr, pparm->tid, &ans, 3, 50\);\n)/#ifndef CONFIG_XMIT_ACK\n$1/'
+mutant "ADDBA request: an accepted one does not arm its window" $M \
+	's/\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, ans\.start_seq\);\n//'
+mutant "ADDBA request: the window of an accepted one is armed behind its answer" $M \
+	's/(\tif \(ans\.status == 0\) \{\n.*?\n\t\}\n)(\tgen = preorder_ctrl->ba_gen;\n\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)(.*?#endif\n)/$2$3\t_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);\n$1\t_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);\n/s'
+mutant "ADDBA request: a refusal does not end the session that runs" $M \
+	's/\tif \(ans\.status == 37\)\n\t\trtw_rx_reorder_stop_ba\(padapter, psta, pparm->tid, session, gen, 0\);\n//'
+mutant "ADDBA request: a refusal ends the session ahead of its answer" $M \
+	's/(#ifdef CONFIG_XMIT_ACK\n\tissue_addba_rsp_wait_ack\([^\n]*\n#else\n\tissue_addba_rsp\([^\n]*\n#endif\n)(.*?)(\tif \(ans\.status == 37\)\n\t\trtw_rx_reorder_stop_ba\(padapter, psta, pparm->tid, session, gen, 0\);\n)/$3$1$2/s'
 
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"

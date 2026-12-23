@@ -175,6 +175,9 @@ struct sta_xmit_q {
 	_list tx_pending;
 	int qcnt;
 };
+/* the answer a peer's ADDBA request waits for and its three functions, the command that sends it: the driver's own */
+#include "extract_ba.h"
+
 struct recv_reorder_ctrl {
 	void *padapter;
 	u8 tid;
@@ -184,9 +187,12 @@ struct recv_reorder_ctrl {
 	u16 plain_seq;
 	u16 trusted_seq;
 	u16 bar_reach;
+	u32 ba_gen;
 	u16 wend_b;
 	u8 wsize_b;
 	u8 ampdu_size;
+	struct rtw_addba_answer addba_rsp;
+	u8 bReorderWaiting;
 	_queue pending_recvframe_queue;
 	unsigned long rec_abba_rsp_ack;
 	_timer reordering_ctrl_timer;
@@ -311,6 +317,7 @@ typedef struct _ADAPTER {
 	u8 mac_addr[ETH_ALEN];
 	struct { u32 report_mgmt; } wdev_data;
 	struct registry_priv { u8 tx_ampdu_amsdu; } registrypriv;
+	u8 fix_rx_ampdu_size;
 	struct wireless_dev *rtw_wdev;
 	struct net_device *pnetdev;
 	_lock security_key_mutex;
@@ -380,7 +387,7 @@ void rtw_rx_drop(void *recvpriv, int reason);
  * says about a data frame, and the gate its MSDU passes. The drop reasons are
  * names only here: the recorder (main.c) tells them apart.
  */
-enum { RTW_RX_DROP_EAPOL_DA = 1, RTW_RX_DROP_PORT, RTW_RX_DROP_PLAINTEXT };
+enum { RTW_RX_DROP_EAPOL_DA = 1, RTW_RX_DROP_PORT, RTW_RX_DROP_PLAINTEXT, RTW_RX_DROP_ASSOC_END };
 int rtw_rx_frame_stale(const union recv_frame *prframe);
 u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr);
 
@@ -394,7 +401,10 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta, bool aso
 #define rtw_free_recvframe(f, q) do { (void)(f); (void)(q); } while (0)
 #define _cancel_timer_nowait(t) do { (void)(t); } while (0)
 #define _cancel_timer_ex(t) do { (void)(t); } while (0)
-#define rtw_rx_reorder_end_drop(a, c) do { (void)(a); (void)(c); } while (0)
+/* the end of a TID's reordering is the driver's own (core/rtw_recv.c): no frame waits in the tests, the answer to an ADDBA request may */
+void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
+#define smp_store_release(p, v) (*(p) = (v))
+#define rtw_rx_drop_n(r, why, n) do { (void)(r); (void)(why); (void)(n); } while (0)
 #define rtw_hal_set_odm_var(a, v, p, s) do { (void)(a); (void)(p); } while (0)
 #define rtw_release_macid(a, p) do { (void)(a); (void)(p); } while (0)
 #define rtw_alloc_macid(a, p) do { (void)(a); (void)(p); } while (0)
@@ -584,6 +594,22 @@ static inline void recv_answer_class3(_adapter *adapter, u8 *da)
 #define _HT_ADD_INFO_IE_ 61
 #define STA_INFO_UPDATE_BW BIT(0)
 void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr);
+/*
+ * process_addba_req() and add_ba_rsp_hdl(): a peer's ADDBA request, from the
+ * frame to its answer. The command queue between them, what the driver would
+ * accept, the window and the answer's frame are recorders (main.c).
+ */
+#define H2C_SUCCESS 0x00
+#define rtw_min(a, b) ((a > b) ? b : a)
+u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf);
+u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid);
+bool rtw_rx_ampdu_is_accept(_adapter *adapter);
+u8 rtw_rx_ampdu_size(_adapter *adapter);
+u8 rx_ampdu_size_sta_limit(_adapter *adapter, struct sta_info *sta);
+void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn);
+int rtw_rx_reorder_stop_ba(_adapter *adapter, struct sta_info *sta, u8 tid, u32 session, u32 gen, int forget_size);
+void issue_addba_rsp(_adapter *adapter, unsigned char *ra, u8 tid, struct rtw_addba_answer *ans);
+u8 issue_addba_rsp_wait_ack(_adapter *adapter, unsigned char *ra, u8 tid, struct rtw_addba_answer *ans, int try_cnt, int wait_ms);
 /* what the data path's request for aggregation reads of a frame going out (rtw_issue_addbareq_cmd()) */
 struct pkt_attrib { u8 priority; u8 ra[ETH_ALEN]; struct sta_info *psta; };
 struct xmit_frame { struct pkt_attrib attrib; };

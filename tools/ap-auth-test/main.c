@@ -1886,10 +1886,154 @@ static struct {
 	u8 addba_addr[ETH_ALEN];
 } act;
 
-void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr)
+/*
+ * A peer's ADDBA request, from the frame to its answer: process_addba_req()
+ * (the RX path) and add_ba_rsp_hdl() (the command thread) are the module's
+ * own, and so is the record between them (struct rtw_addba_answer, on the
+ * station's entry for the class). The command queue is this: what
+ * rtw_addbarsp_cmd() was asked to queue, in order, until a case says the
+ * thread's turn has come (ba_thread()). What the driver would accept, the
+ * window and the answer's frame are recorders; each of them says whether the
+ * class's queue lock was held where the driver's own would take it, or must
+ * not find it taken.
+ */
+#define BA_QUEUE 8
+static struct {
+	int accept;			/* rtw_rx_ampdu_is_accept() */
+	u8 size, sta_limit;		/* rtw_rx_ampdu_size(), rx_ampdu_size_sta_limit() */
+	int fail;			/* the queue takes no command */
+	int queued, lost;		/* commands that wait; commands the queue of the test had no room for */
+	struct addBaRsp_parm q[BA_QUEUE];
+	int queued_locked;		/* commands queued under the class's lock */
+	int begins, begin_unlocked;	/* rtw_rx_reorder_begin(): calls; of them, outside the class's lock */
+	u16 begin_seq;
+	int stops, stop_locked, stop_ended;	/* rtw_rx_reorder_stop_ba(): calls; of them, under the class's lock; sessions ended */
+	int stop_answers;		/* the answers that were out when the last of them came */
+	int answers, waits;		/* answers sent; of them, with a wait for the ACK */
+	int answer_locked;		/* answers sent under the class's lock */
+	int answer_armed;		/* the class's window was on when the last answer went out */
+	int tries, wait_ms;		/* what the last wait was asked for */
+	u8 ans_addr[ETH_ALEN], ans_tid;
+	struct rtw_addba_answer ans;	/* the last answer */
+} bar;
+
+static void ba_rx_reset(void)
+{
+	memset(&bar, 0, sizeof(bar));
+	bar.accept = 1;
+	bar.size = 64;
+	bar.sta_limit = 64;
+	ad.fix_rx_ampdu_size = RX_AMPDU_SIZE_INVALID;
+}
+
+/* is the queue lock of a class of @addr's entry held now? */
+static int ba_tid_locked(const u8 *addr, u8 tid)
+{
+	struct sta_info *s = rtw_get_stainfo(sp, addr);
+
+	return s && tid < TID_NUM && s->recvreorder_ctrl[tid].pending_recvframe_queue.lock != 0;
+}
+
+/* asked once by every request that reaches process_addba_req() and finds its sender's entry */
+bool rtw_rx_ampdu_is_accept(_adapter *adapter)
 {
 	act.addba_req++;
+	return bar.accept != 0;
+}
+u8 rtw_rx_ampdu_size(_adapter *adapter) { return bar.size; }
+u8 rx_ampdu_size_sta_limit(_adapter *adapter, struct sta_info *sta) { return bar.sta_limit; }
+
+u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid)
+{
+	if (ba_tid_locked(addr, (u8)tid))
+		bar.queued_locked++;
+	if (bar.fail)
+		return _FAIL;
 	memcpy(act.addba_addr, addr, ETH_ALEN);
+	if (bar.queued == BA_QUEUE) {
+		bar.lost++;
+		return _SUCCESS;
+	}
+	memset(&bar.q[bar.queued], 0, sizeof(bar.q[0]));
+	bar.q[bar.queued].tid = tid;
+	memcpy(bar.q[bar.queued].addr, addr, ETH_ALEN);
+	bar.queued++;
+	return _SUCCESS;
+}
+
+void rtw_rx_reorder_begin(struct recv_reorder_ctrl *preorder_ctrl, u16 ssn)
+{
+	bar.begins++;
+	bar.begin_seq = ssn;
+	if (!preorder_ctrl->pending_recvframe_queue.lock)
+		bar.begin_unlocked++;
+	preorder_ctrl->indicate_seq = ssn;
+	preorder_ctrl->enable = _TRUE;
+}
+
+/* as the driver's: it takes the class's lock itself, and ends only the agreement it was given */
+int rtw_rx_reorder_stop_ba(_adapter *adapter, struct sta_info *sta, u8 tid, u32 session, u32 gen, int forget_size)
+{
+	struct recv_reorder_ctrl *c = &sta->recvreorder_ctrl[tid];
+
+	bar.stops++;
+	bar.stop_answers = bar.answers;
+	if (c->pending_recvframe_queue.lock)
+		bar.stop_locked++;
+	if (!rtw_sta_session_same(sta->session, session) || c->ba_gen != gen)
+		return 0;
+	c->enable = _FALSE;
+	bar.stop_ended++;
+	return 1;
+}
+
+static void ba_answer(const u8 *ra, u8 tid, const struct rtw_addba_answer *ans)
+{
+	struct sta_info *s = rtw_get_stainfo(sp, ra);
+
+	bar.answers++;
+	if (ba_tid_locked(ra, tid))
+		bar.answer_locked++;
+	bar.answer_armed = s && tid < TID_NUM && s->recvreorder_ctrl[tid].enable == _TRUE;
+	memcpy(bar.ans_addr, ra, ETH_ALEN);
+	bar.ans_tid = tid;
+	bar.ans = *ans;
+}
+
+void issue_addba_rsp(_adapter *adapter, unsigned char *ra, u8 tid, struct rtw_addba_answer *ans)
+{
+	ba_answer(ra, tid, ans);
+}
+
+/* the answer with a wait for its ACK: the command thread sleeps in it */
+u8 issue_addba_rsp_wait_ack(_adapter *adapter, unsigned char *ra, u8 tid, struct rtw_addba_answer *ans, int try_cnt, int wait_ms)
+{
+	ba_answer(ra, tid, ans);
+	bar.waits++;
+	bar.tries = try_cnt;
+	bar.wait_ms = wait_ms;
+	return _SUCCESS;
+}
+
+/* the command thread's turn: the first @n commands that wait, in order, each through its handler */
+static void ba_thread_n(int n)
+{
+	struct addBaRsp_parm parm;
+	int i;
+
+	if (n > bar.queued)
+		n = bar.queued;
+	for (i = 0; i < n; i++) {
+		parm = bar.q[i];
+		CHECK(add_ba_rsp_hdl(&ad, (unsigned char *)&parm) == H2C_SUCCESS, "the handler of an ADDBA request's answer failed its command");
+	}
+	memmove(&bar.q[0], &bar.q[n], (size_t)(bar.queued - n) * sizeof(bar.q[0]));
+	bar.queued -= n;
+}
+
+static void ba_thread(void)
+{
+	ba_thread_n(bar.queued);
 }
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl) { act.reorder_stop++; }
 
@@ -2017,6 +2161,7 @@ static void test_action_needs_an_association(void)
 	world();
 	ad.mlmeextpriv.mlmext_info.HT_enable = 1;
 	memset(&act, 0, sizeof(act));
+	ba_rx_reset();
 	rx_auth(STA_C, 0, 1);
 	c = rtw_get_stainfo(sp, STA_C);
 	CHECK(c && ON_AUTH(c) && (c->state & WIFI_FW_AUTH_SUCCESS) && c->expire_to == sp->assoc_to,
@@ -2063,6 +2208,7 @@ static void test_action_needs_an_association(void)
 	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
 	memcpy(ad.mlmepriv.bssid, STA_A, ETH_ALEN);
 	memset(&act, 0, sizeof(act));
+	ba_rx_reset();
 	c = rtw_alloc_stainfo(sp, STA_A);
 	CHECK(c != NULL, "station side: the AP's entry");
 	if (c) {
@@ -2084,6 +2230,7 @@ static struct sta_info *ba_world(int role, const u8 **peer)
 	ad.mlmeextpriv.mlmext_info.HT_enable = 1;
 	ad.registrypriv.tx_ampdu_amsdu = 2;	/* the default: A-MSDU in an A-MPDU as the response says */
 	memset(&act, 0, sizeof(act));
+	ba_rx_reset();
 	if (role == 0) {
 		*peer = STA_C;
 		rx_auth(STA_C, 0, 1);
@@ -2101,6 +2248,272 @@ static struct sta_info *ba_world(int role, const u8 **peer)
 	if (c)
 		c->state = _FW_LINKED;
 	return c;
+}
+
+/*
+ * An ADDBA request of @ta for a class, through the handler: its dialog token,
+ * its timeout and its starting sequence number. It asks for an immediate
+ * block ack with 64 buffers (ba_req_para() is what its parameter set reads).
+ */
+static u16 ba_req_para(u8 tid)
+{
+	return (u16)(0x1002 | tid << 2);
+}
+
+static void rx_addba_req(const u8 *ta, u8 token, u8 tid, u16 timeout, u16 ssn)
+{
+	u8 f[24 + 9] = { 0xd0 };
+	union recv_frame rf;
+
+	memcpy(f + 4, ad.mac_addr, ETH_ALEN);
+	memcpy(f + 10, ta, ETH_ALEN);
+	memcpy(f + 16, ad.mlmepriv.bssid, ETH_ALEN);
+	f[24] = RTW_WLAN_CATEGORY_BACK;
+	f[25] = RTW_WLAN_ACTION_ADDBA_REQ;
+	f[26] = token;
+	f[27] = (u8)ba_req_para(tid);
+	f[28] = (u8)(ba_req_para(tid) >> 8);
+	f[29] = (u8)timeout;
+	f[30] = (u8)(timeout >> 8);
+	f[31] = (u8)(ssn << 4);
+	f[32] = (u8)(ssn >> 4);
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = f;
+	rf.u.hdr.len = sizeof(f);
+	OnAction_back(&ad, &rf);
+}
+
+/* what the handler of an answer may change in a class's reordering state */
+struct ba_win {
+	u8 enable, ampdu_size, pending;
+	u16 indicate_seq;
+	u32 ba_gen;
+};
+
+static struct ba_win ba_win_snap(const struct recv_reorder_ctrl *rc)
+{
+	struct ba_win w = { rc->enable, rc->ampdu_size, rc->addba_rsp.pending, rc->indicate_seq, rc->ba_gen };
+
+	return w;
+}
+
+static int ba_win_same(const struct recv_reorder_ctrl *rc, const struct ba_win *w)
+{
+	return rc->enable == w->enable && rc->ampdu_size == w->ampdu_size && rc->addba_rsp.pending == w->pending
+	       && rc->indicate_seq == w->indicate_seq && rc->ba_gen == w->ba_gen;
+}
+
+/* what happens at the class's lock in two of the cases below (enter_hook) */
+static const u8 *ba_hook_peer;
+static struct sta_info *ba_hook_sta;
+static int ba_hook_role;
+
+static void ba_a_request_comes_again(void)
+{
+	rx_addba_req(ba_hook_peer, 0x92, 7, 91, 0x901);
+}
+
+static void ba_the_association_ends(void)
+{
+	rtw_sta_session_restart(&ad, ba_hook_sta, ba_hook_role == 0);
+}
+
+/*
+ * One answer waits per peer and class, and one command sends it. Every ADDBA
+ * request of a peer queued a command of its own before, with no look at
+ * whether the answer for that peer and class waited already, and each command
+ * held the command thread asleep for an ACK the module's build cannot learn
+ * of: requests that came faster than the thread answered them grew its queue
+ * without bound, and everything else the thread does waited behind them.
+ *
+ * Now: a request for a class whose answer waits queues nothing and replaces
+ * what the answer is built from, so the one answer is the last request's; the
+ * handler takes the answer under the class's lock and a command that finds
+ * none does nothing; the answer ends with the association; a command that
+ * could not be queued leaves nothing behind; and the thread does not wait
+ * for the ACK in a build without CONFIG_XMIT_ACK (with it, it does: the
+ * second binary).
+ *
+ * What must stay as it is: one request gives one answer with the fields the
+ * request and the driver's limits give it, an accepted request arms its
+ * window before the answer goes out, a request for a session that runs is
+ * answered again and leaves the window where it is, and a refusal ends a
+ * running session after its answer.
+ */
+static void test_addba_request_one_answer_pending(void)
+{
+	static const char *const who[] = { "AP", "station" };
+	struct recv_reorder_ctrl *rc;
+	struct addBaRsp_parm left;
+	struct sta_info *c;
+	struct ba_win was;
+	const u8 *peer;
+	int role, n;
+
+	for (role = 0; role < 2; role++) {
+		c = ba_world(role, &peer);
+		if (!c)
+			continue;
+
+		/* one request: one command for its peer and class, nothing done on the RX path */
+		rc = &c->recvreorder_ctrl[5];
+		bar.sta_limit = 32;
+		rx_addba_req(peer, 0x31, 5, 0x1234, 0x0abc);
+		CHECK(act.addba_req == 1 && bar.queued == 1 && bar.q[0].tid == 5 && !memcmp(bar.q[0].addr, peer, ETH_ALEN) && rc->addba_rsp.pending,
+		      "%s: a request queued no command for its peer and class (processed %d, queued %d, pending %u)", who[role], act.addba_req,
+		      bar.queued, rc->addba_rsp.pending);
+		CHECK(bar.answers == 0 && bar.begins == 0 && rc->enable == _FALSE && rc->ba_gen == 0,
+		      "%s: a request was answered, or its window armed, before its command ran (answers %d, begun %d)", who[role], bar.answers, bar.begins);
+		/* the command's turn: one answer with the request's fields, the window armed before it */
+		ba_thread();
+		CHECK(bar.answers == 1 && bar.ans_tid == 5 && !memcmp(bar.ans_addr, peer, ETH_ALEN),
+		      "%s: one request did not give one answer to its peer for its class (answers %d, class %u)", who[role], bar.answers, bar.ans_tid);
+		CHECK(bar.ans.status == 0 && bar.ans.size == 32 && bar.ans.token == 0x31 && bar.ans.para == ba_req_para(5)
+		      && bar.ans.timeout == 0x1234 && bar.ans.start_seq == 0x0abc,
+		      "%s: the answer's fields are not the request's (status %u, size %u, token %#x, parameters %#x, timeout %#x, start %#x)", who[role],
+		      bar.ans.status, bar.ans.size, bar.ans.token, bar.ans.para, bar.ans.timeout, bar.ans.start_seq);
+		CHECK(bar.begins == 1 && bar.begin_seq == 0x0abc && bar.answer_armed && rc->enable == _TRUE && rc->ba_gen == 1 && rc->ampdu_size == 32,
+		      "%s: an accepted request did not arm its window before the answer (begun %d at %#x, armed at the answer %d, agreement %u)", who[role],
+		      bar.begins, bar.begin_seq, bar.answer_armed, rc->ba_gen);
+		CHECK(!rc->addba_rsp.pending && bar.stops == 0 && bar.queued == 0, "%s: an answered request left its answer pending, or stopped a window (%u, %d)",
+		      who[role], rc->addba_rsp.pending, bar.stops);
+#ifdef SHIM_XMIT_ACK
+		CHECK(bar.waits == 1 && bar.tries == 3 && bar.wait_ms == 50, "%s: a build with the ACK's report did not wait for it as before (%d waits, %d tries, %d ms)",
+		      who[role], bar.waits, bar.tries, bar.wait_ms);
+#else
+		CHECK(bar.waits == 0, "%s: the command thread waited for an ACK this build cannot learn of (%d)", who[role], bar.waits);
+#endif
+		bar.sta_limit = 64;
+
+		/* requests again while the answer waits: no command of their own, and the one answer is the last request's */
+		rc = &c->recvreorder_ctrl[2];
+		rx_addba_req(peer, 0x41, 2, 100, 0x100);
+		rx_addba_req(peer, 0x42, 2, 200, 0x200);
+		rx_addba_req(peer, 0x43, 2, 300, 0x300);
+		CHECK(act.addba_req == 4 && bar.queued == 1, "%s: requests for a class whose answer waits queued commands of their own (processed %d, queued %d)",
+		      who[role], act.addba_req, bar.queued);
+		ba_thread();
+		CHECK(bar.answers == 2 && bar.ans_tid == 2 && bar.ans.token == 0x43 && bar.ans.timeout == 300 && bar.ans.start_seq == 0x300 && bar.ans.size == 64
+		      && bar.begins == 2 && bar.begin_seq == 0x300 && rc->indicate_seq == 0x300,
+		      "%s: the answer that waited is not the last request's (answers %d, token %#x, timeout %u, start %#x, window at %#x)", who[role],
+		      bar.answers, bar.ans.token, bar.ans.timeout, bar.ans.start_seq, rc->indicate_seq);
+
+		/* a command with nothing pending, as one left from before is: nothing sent, nothing changed */
+		was = ba_win_snap(rc);
+		memset(&left, 0, sizeof(left));
+		left.tid = 2;
+		memcpy(left.addr, peer, ETH_ALEN);
+		add_ba_rsp_hdl(&ad, (unsigned char *)&left);
+		CHECK(bar.answers == 2 && bar.begins == 2 && bar.stops == 0 && ba_win_same(rc, &was),
+		      "%s: a command with nothing pending answered, or changed its class (answers %d, begun %d, stopped %d, agreement %u)", who[role],
+		      bar.answers, bar.begins, bar.stops, rc->ba_gen);
+		/* nor does one for an address that has no entry */
+		memcpy(left.addr, STA_D, ETH_ALEN);
+		add_ba_rsp_hdl(&ad, (unsigned char *)&left);
+		CHECK(bar.answers == 2 && bar.begins == 2 && bar.stops == 0, "%s: a command for a station that has no entry answered (answers %d)", who[role], bar.answers);
+
+		/* the answer went out, so the next request queues again; its session runs: answered again, the window stays */
+		rx_addba_req(peer, 0x44, 2, 301, 0x900);
+		CHECK(bar.queued == 1, "%s: the request after an answer went out queued no command (queued %d, pending %u)", who[role], bar.queued,
+		      rc->addba_rsp.pending);
+		ba_thread();
+		CHECK(bar.answers == 3 && bar.ans.token == 0x44 && bar.ans.status == 0 && bar.begins == 2 && rc->enable == _TRUE && rc->indicate_seq == 0x300
+		      && rc->ba_gen == 2,
+		      "%s: a request for a session that runs: not answered again, or its window moved (answers %d, token %#x, begun %d, window at %#x, agreement %u)",
+		      who[role], bar.answers, bar.ans.token, bar.begins, rc->indicate_seq, rc->ba_gen);
+
+		/* two classes wait at once, the last of the sixteen among them: a command and an answer each, with its own request's token */
+		rx_addba_req(peer, 0x51, 1, 11, 0x011);
+		rx_addba_req(peer, 0x52, 15, 12, 0x012);
+		CHECK(bar.queued == 2 && bar.q[0].tid == 1 && bar.q[1].tid == 15, "%s: two classes did not queue a command each (%d)", who[role], bar.queued);
+		ba_thread_n(1);
+		CHECK(bar.answers == 4 && bar.ans_tid == 1 && bar.ans.token == 0x51 && bar.ans.timeout == 11 && bar.ans.para == ba_req_para(1)
+		      && c->recvreorder_ctrl[15].addba_rsp.pending,
+		      "%s: the answer for class 1 is not its own request's (answers %d, class %u, token %#x)", who[role], bar.answers, bar.ans_tid, bar.ans.token);
+		ba_thread();
+		CHECK(bar.answers == 5 && bar.ans_tid == 15 && bar.ans.token == 0x52 && bar.ans.start_seq == 0x012 && c->recvreorder_ctrl[15].enable == _TRUE,
+		      "%s: the answer for class 15 is not its own request's (answers %d, class %u, token %#x)", who[role], bar.answers, bar.ans_tid, bar.ans.token);
+
+		/* a refused request is answered with the refusal and arms nothing; for a session that runs, it ends it, after the answer */
+		rc = &c->recvreorder_ctrl[5];
+		n = bar.begins;
+		bar.accept = 0;
+		rx_addba_req(peer, 0xa1, 5, 0, 0xa00);
+		ba_thread();
+		CHECK(bar.answers == 6 && bar.ans_tid == 5 && bar.ans.status == 37 && bar.ans.token == 0xa1 && bar.begins == n && rc->ba_gen == 1,
+		      "%s: a refused request: not answered with the refusal, or a window armed (answers %d, status %u, begun %d)", who[role], bar.answers,
+		      bar.ans.status, bar.begins - n);
+		CHECK(bar.stops == 1 && bar.stop_ended == 1 && bar.stop_answers == 6 && rc->enable == _FALSE,
+		      "%s: a refusal did not end the session that ran, after its answer (stops %d, ended %d, answers out %d)", who[role], bar.stops,
+		      bar.stop_ended, bar.stop_answers);
+		bar.accept = 1;
+
+		/* the association ends while an answer waits: the answer ends with it, and the next one's first request queues a command */
+		rc = &c->recvreorder_ctrl[6];
+		rx_addba_req(peer, 0x61, 6, 60, 0x600);
+		CHECK(bar.queued == 1 && rc->addba_rsp.pending, "%s: a request for class 6 queued no command (%d)", who[role], bar.queued);
+		rtw_sta_session_restart(&ad, c, role == 0);
+		CHECK(!rc->addba_rsp.pending, "%s: the end of the association left an answer pending", who[role]);
+		rx_addba_req(peer, 0x62, 6, 61, 0x601);
+		CHECK(bar.queued == 2 && rc->addba_rsp.pending, "%s: the first request of the next association queued no command (queued %d, pending %u)", who[role],
+		      bar.queued, rc->addba_rsp.pending);
+		/* the command left from the association before and the new one: one answer between them, the new request's */
+		ba_thread();
+		CHECK(bar.answers == 7 && bar.ans_tid == 6 && bar.ans.token == 0x62 && bar.ans.start_seq == 0x601 && !rc->addba_rsp.pending,
+		      "%s: a command left from the association before and the next one's did not give one answer, the new request's (answers %d, token %#x)",
+		      who[role], bar.answers, bar.ans.token);
+
+		/* a command that cannot be queued leaves no answer pending: the next request queues one */
+		rc = &c->recvreorder_ctrl[4];
+		bar.fail = 1;
+		rx_addba_req(peer, 0x81, 4, 80, 0x800);
+		CHECK(bar.queued == 0 && !rc->addba_rsp.pending, "%s: a command that could not be queued left its answer pending (queued %d, pending %u)",
+		      who[role], bar.queued, rc->addba_rsp.pending);
+		bar.fail = 0;
+		rx_addba_req(peer, 0x82, 4, 81, 0x801);
+		CHECK(bar.queued == 1, "%s: the request after one whose command could not be queued queued none (%d)", who[role], bar.queued);
+		ba_thread();
+		CHECK(bar.answers == 8 && bar.ans_tid == 4 && bar.ans.token == 0x82, "%s: the request after one whose command could not be queued got no answer of its own (answers %d, token %#x)",
+		      who[role], bar.answers, bar.ans.token);
+
+		/* a request comes again as the command reaches the class's lock: the answer is taken under it, so it is that request's, and no command is left */
+		rc = &c->recvreorder_ctrl[7];
+		rx_addba_req(peer, 0x91, 7, 90, 0x900);
+		ba_hook_peer = peer;
+		enter_hook_at = &rc->pending_recvframe_queue.lock;
+		enter_hook = ba_a_request_comes_again;
+		ba_thread();
+		CHECK(enter_hook == NULL && enter_hook_at == NULL && bar.answers == 9 && bar.ans.token == 0x92 && bar.ans.start_seq == 0x901 && bar.queued == 0
+		      && !rc->addba_rsp.pending,
+		      "%s: a request that came as its class's answer was taken: the answer is not its own, or a command is left (answers %d, token %#x, queued %d, pending %u)",
+		      who[role], bar.answers, bar.ans.token, bar.queued, rc->addba_rsp.pending);
+
+		/* the association ends between a request's lookup and the class's lock: nothing is stored behind the end, nothing queued */
+		rc = &c->recvreorder_ctrl[0];
+		ba_hook_sta = c;
+		ba_hook_role = role;
+		enter_hook_at = &rc->pending_recvframe_queue.lock;
+		enter_hook = ba_the_association_ends;
+		rx_addba_req(peer, 0xb1, 0, 0, 0xb00);
+		CHECK(enter_hook == NULL && enter_hook_at == NULL && bar.queued == 0 && !rc->addba_rsp.pending,
+		      "%s: a request whose association ended before its answer was stored: stored, or queued (queued %d, pending %u)", who[role], bar.queued,
+		      rc->addba_rsp.pending);
+		/* and the request after it, of the association that began, is answered */
+		rx_addba_req(peer, 0xb2, 0, 0, 0xb01);
+		ba_thread();
+		CHECK(bar.answers == 10 && bar.ans_tid == 0 && bar.ans.token == 0xb2, "%s: the first request of the association that began got no answer (answers %d, token %#x)",
+		      who[role], bar.answers, bar.ans.token);
+
+#ifdef SHIM_XMIT_ACK
+		CHECK(bar.waits == bar.answers, "%s: a build with the ACK's report did not wait for every answer (%d of %d)", who[role], bar.waits, bar.answers);
+#else
+		CHECK(bar.waits == 0, "%s: the command thread waited for an ACK this build cannot learn of (%d of %d answers)", who[role], bar.waits, bar.answers);
+#endif
+		CHECK(bar.queued_locked == 0 && bar.answer_locked == 0 && bar.stop_locked == 0 && bar.begin_unlocked == 0 && bar.lost == 0,
+		      "%s: a command queued, an answer sent or a session stopped under the class's lock, or a window begun outside it (%d, %d, %d, %d)", who[role],
+		      bar.queued_locked, bar.answer_locked, bar.stop_locked, bar.begin_unlocked);
+		table_ok("a peer's ADDBA requests");
+	}
 }
 
 /*
@@ -3265,6 +3678,7 @@ int main(void)
 	test_action_needs_an_association();
 	test_addba_response_answers_a_request();
 	test_addba_data_path_request();
+	test_addba_request_one_answer_pending();
 	test_coexistence_report_of_every_entry();
 	test_handshake_before_the_key();
 	test_port_at_authentication();

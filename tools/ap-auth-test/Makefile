@@ -7,7 +7,10 @@
 # sta2sta_data_frame()), two action handlers that go on with the sender's entry
 # (OnAction_back(), rtw_process_public_act_bsscoex()), what the link's key says
 # about a data frame and the gate its MSDU passes (rtw_rx_frame_trust(),
-# rtw_rx_gate()), the expiry of the
+# rtw_rx_gate()), a peer's ADDBA request from the frame to its answer
+# (process_addba_req(), add_ba_rsp_hdl(), the record of the answer in
+# include/rtw_recv.h and its end with the session, rtw_rx_reorder_end_drop()),
+# the expiry of the
 # authentication list, the first step of an AP's stop (rtw_ap_close_all_ports()),
 # the port an association stores for its entry (rtw_ap_assoc_port_set()),
 # the port of the group entry and the end of a key hand-over
@@ -17,7 +20,10 @@
 # of the source whole and run against frames, with the rest of the driver
 # as recorders (shim.h).
 #
-#   make check          the frames of each case through OnAuth(); ASan and UBSan
+#   make check          the frames of each case through OnAuth(); ASan and UBSan.
+#                       Twice: as the module is built, and with the handler of
+#                       an ADDBA request's answer cut as a build with
+#                       CONFIG_XMIT_ACK has it (SHIM_XMIT_ACK)
 #   make mutants        remove each rule from a scratch copy of the source in
 #                       turn; every such run must fail
 #
@@ -31,6 +37,8 @@ STAH ?= $(INC)/sta_info.h
 SECH ?= $(INC)/rtw_security.h
 # the header that says which ADDBA response answers a request of ours (a scratch copy too)
 HTH ?= $(INC)/rtw_ht.h
+# the header of the answer a peer's ADDBA request waits for (a scratch copy too)
+RECVH ?= $(INC)/rtw_recv.h
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 # -Wno-sign-compare: the driver code extract.h cuts out compares a uint length with int offsets, as the kernel build
@@ -43,15 +51,32 @@ OUT := ap_auth_test
 
 .PHONY: check mutants clean
 
-check: $(OUT)
+check: $(OUT) $(OUT)_ack
 	./$(OUT)
+	./$(OUT)_ack
 
-$(OUT): main.c shim.h extract.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_sta_session.h
+$(OUT): main.c shim.h extract.h extract_ba.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_sta_session.h
 	$(CC) $(CFLAGS) -o $@ main.c
+
+# the same cases with add_ba_rsp_hdl() as a build with CONFIG_XMIT_ACK compiles it
+$(OUT)_ack: main.c shim.h extract.h extract_ba.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_sta_session.h
+	$(CC) $(CFLAGS) -DSHIM_XMIT_ACK -o $@ main.c
+
+# The record of the answer a peer's ADDBA request waits for, with the three
+# functions that write it, and the parameters of the command that sends it:
+# the shim's station entry holds the first, so they come ahead of it.
+extract_ba.h: $(RECVH) $(INC)/rtw_cmd.h
+	awk '/^struct rtw_addba_answer \{$$/ { p = 1 } p { print } p && /^};$$/ { p = 0; print "" } \
+	     /^static inline (void|int) rtw_addba_answer_(store|take|forget)\(/ { q = 1 } q { print } q && /^}/ { q = 0; print "" }' $(RECVH) > $@
+	awk '/^struct addBaRsp_parm \{$$/ { p = 1 } p { print } p && /^};$$/ { p = 0; print "" }' $(INC)/rtw_cmd.h >> $@
+	@for f in 'struct rtw_addba_answer \{' 'static inline int rtw_addba_answer_store\(' 'static inline int rtw_addba_answer_take\(' \
+		'static inline void rtw_addba_answer_forget\(' 'struct addBaRsp_parm \{'; do \
+		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract_ba.h: '$$f' not found once in the headers"; rm -f $@; exit 1; }; done
+	@grep -q '^	struct rtw_addba_answer addba_rsp;' $(RECVH) || { echo "shim.h: struct recv_reorder_ctrl has no addba_rsp in $(RECVH)"; rm -f $@; exit 1; }
 
 # The constants of shim.h, as the driver's headers have them; then the
 # module's functions, cut out whole.
-extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) $(HTH) shim.h
+extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(CORE)/rtw_wlan_util.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) $(HTH) shim.h
 	@for c in 'include/wifi.h:_STATS_NO_SUPP_ALG_[[:space:]]+= 13,' 'include/wifi.h:_STATS_OUT_OF_AUTH_SEQ_[[:space:]]+= 14,' \
 		'include/wifi.h:_STATS_CHALLENGE_FAIL_[[:space:]]+= 15,' 'include/wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' \
 		'include/wifi.h:#define WLAN_HDR_A3_LEN[[:space:]]+24$$' 'include/ieee80211.h:#define WLAN_STA_MFP BIT\(10\)$$' \
@@ -84,6 +109,9 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 		'include/ieee80211.h:#define RTW_WLAN_20_40_BSS_COEX_20MHZ_WIDTH_REQ[[:space:]]+BIT\(2\)$$' \
 		'include/wifi.h:#define _HT_ADD_INFO_IE_[[:space:]]+61[[:space:]]' 'include/sta_info.h:STA_INFO_UPDATE_BW = BIT\(0\),' \
 		'include/rtw_mlme_ext.h:#define _HW_STATE_STATION_[[:space:]]+0x02$$' 'include/autoconf.h:^#define CONFIG_80211N_HT' \
+		'include/autoconf.h:^#define CONFIG_RECV_REORDERING_CTRL' 'include/autoconf.h:^/\* #define CONFIG_XMIT_ACK \*/$$' \
+		'include/rtw_cmd.h:#define H2C_SUCCESS[[:space:]]+0x00$$' 'include/ieee80211.h:#define TID_NUM[[:space:]]+16$$' \
+		'include/sta_info.h:^	struct recv_reorder_ctrl recvreorder_ctrl\[TID_NUM\];$$' \
 		'include/rtw_security.h:#define _NO_PRIVACY_[[:space:]]+0x0$$' 'include/rtw_security.h:#define _WEP40_[[:space:]]+0x1$$' 'include/rtw_security.h:#define _AES_[[:space:]]+0x4$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 	@# the shim's PS_DENY_MGNT_TX: the value the enum in rtw_pwrctrl.h gives it, by position
@@ -109,6 +137,15 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	echo '#define CONFIG_80211N_HT' >> $@
 	awk '/^unsigned int OnAction_back\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	awk '/^void rtw_process_public_act_bsscoex\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
+	@# a peer's ADDBA request: from the frame to the one command that answers it, the command's handler (as the
+	@# module's build has it, without CONFIG_XMIT_ACK; with it for the second binary), and the end of a TID's
+	@# reordering, which ends the answer too
+	awk '/^void process_addba_req\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_wlan_util.c >> $@
+	printf '#ifdef SHIM_XMIT_ACK\n#define CONFIG_XMIT_ACK\n#endif\n' >> $@
+	awk '/^u8 add_ba_rsp_hdl\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
+	printf '#undef CONFIG_XMIT_ACK\n#define CONFIG_RECV_REORDERING_CTRL\n' >> $@
+	awk '/^void rtw_rx_reorder_end_drop\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
+	echo '#undef CONFIG_RECV_REORDERING_CTRL' >> $@
 	echo '#undef CONFIG_80211N_HT' >> $@
 	awk '/^#define RTW_EXT_AUTH_STATUS_CMD_LEN/ || /^void rtw_set_external_auth_status\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(OSDEP)/ioctl_cfg80211.c >> $@
@@ -127,11 +164,11 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\(' \
 		'#define RTW_ADDBA_TIDS[[:space:]]' 'static inline void rtw_addba_req_sent\(' 'static inline void rtw_addba_req_queued\(' 'static inline int rtw_addba_rsp_awaited\(' \
-		'void rtw_issue_addbareq_cmd\('; do \
+		'void rtw_issue_addbareq_cmd\(' 'void process_addba_req\(' 'u8 add_ba_rsp_hdl\(' 'void rtw_rx_reorder_end_drop\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) extract.h *.dSYM mutant.tmp
+	rm -rf $(OUT) $(OUT)_ack extract.h extract_ba.h *.dSYM mutant.tmp
