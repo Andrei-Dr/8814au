@@ -101,3 +101,11 @@ rule the one writer of a management frame's room stores one frame's room, not th
 in core/rtw_xmit.c _rtw_init_xmit_priv
 need pxmitpriv->mgnt_frame_room = XMIT_EXTBUF_ALLOC_SZ;
 never mgnt_frame_room = XMIT_EXTBUF_SHARE_SZ
+
+# The log line of an element left out names its source: the vendor elements
+# of the stored and the built sources (WPS, P2P, WFD, the 8812A one) each
+# have their own tag, so one left out does not hide another for a minute.
+rule an element left out of a management frame is logged under a tag of its own source, not under the vendor element ID all of them share
+in core/rtw_mlme_ext.c
+never rtw_mgnt_no_room\(padapter, _VENDOR_SPECIFIC_IE_\)
+count 13 rtw_mgnt_no_room\(padapter, RTW_MGNT_TAG_
