@@ -2017,14 +2017,17 @@ static void test_data_needs_an_association(void)
 
 /*
  * Two action handlers that go on with the entry of a frame's sender: the block
- * ack actions (OnAction_back()), which an AP takes from an associated station
- * only, and the 20/40 coexistence report (rtw_process_public_act_bsscoex()), a
- * public action, which it takes from every sender that has an entry. What
- * they call, as recorders.
+ * ack actions (OnAction_back()) and the 20/40 coexistence report
+ * (rtw_process_public_act_bsscoex()), which an AP takes from an associated
+ * station only. What they call, as recorders.
  */
 static struct {
 	int addba_req, reorder_stop, beacon, sta_update;
 	u8 addba_addr[ETH_ALEN];
+	/* of the beacon updates: those of the HT operation element, and those sent out */
+	int htinfo, sent;
+	/* what rtw_ht_operation_update() says changed in the operation mode */
+	int op_mode_changes;
 } act;
 
 /*
@@ -2189,7 +2192,19 @@ u8 rtw_addbareq_cmd(_adapter *padapter, u8 tid, u8 *addr)
 	addbareq.tid = tid;
 	return addbareq.fail ? _FAIL : _SUCCESS;
 }
-void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags) { act.beacon++; }
+void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags)
+{
+	act.beacon++;
+	if (ie_id == _HT_ADD_INFO_IE_)
+		act.htinfo++;
+	if (tx)
+		act.sent++;
+}
+int rtw_ht_operation_update(_adapter *padapter) { return act.op_mode_changes; }
+bool rtw_tim_map_is_set(_adapter *padapter, const u8 *map, u8 id)
+{
+	return id / 8 < (int)sizeof(padapter->stapriv.tim_bitmap) && (map[id / 8] & (1 << (id % 8)));
+}
 void associated_stainfo_update(_adapter *padapter, struct sta_info *psta, u32 sta_info_type) { act.sta_update++; }
 
 /*
@@ -2272,10 +2287,18 @@ static int ba_same(const struct sta_info *sta, const struct ba_state *b)
 	       && sta->htpriv.tx_amsdu_enable == b->amsdu && sta->state == b->state && sta->expire_to == b->expire_to;
 }
 
-/* a 20/40 coexistence report (a public action) whose sender does not tolerate 40 MHz */
-static void rx_bsscoex(const u8 *ta)
+/*
+ * A 20/40 coexistence report (a public action) to this adapter: the
+ * coexistence element with the bits of its information byte, and with ch an
+ * intolerant channel report behind it (an operating class and channel ch).
+ * The frame is in a buffer of its own size; the handler is told len bytes,
+ * the frame's own length when len is 0.
+ */
+static void rx_coex(const u8 *ta, u8 bits, u8 ch, uint len)
 {
-	u8 f[24 + 5] = { 0xd0 };
+	u8 f[24 + 9] = { 0xd0 };
+	uint n = ch ? 24 + 9 : 24 + 5;
+	u8 *b;
 
 	memcpy(f + 4, ad.mac_addr, ETH_ALEN);
 	memcpy(f + 10, ta, ETH_ALEN);
@@ -2283,9 +2306,20 @@ static void rx_bsscoex(const u8 *ta)
 	f[24] = 4;
 	f[26] = EID_BSSCoexistence;
 	f[27] = 1;
-	f[28] = RTW_WLAN_20_40_BSS_COEX_40MHZ_INTOL;
-	rtw_process_public_act_bsscoex(&ad, f, sizeof(f));
+	f[28] = bits;
+	if (ch) {
+		f[29] = EID_BSSIntolerantChlReport;
+		f[30] = 2;
+		f[31] = 81;
+		f[32] = ch;
+	}
+	b = malloc(n);
+	memcpy(b, f, n);
+	rtw_process_public_act_bsscoex(&ad, b, len ? len : n);
+	free(b);
 }
+#define COEX_INTOL RTW_WLAN_20_40_BSS_COEX_40MHZ_INTOL
+#define COEX_20MHZ RTW_WLAN_20_40_BSS_COEX_20MHZ_WIDTH_REQ
 
 /*
  * An AP takes these action frames only from an entry that is associated.
@@ -2953,49 +2987,121 @@ static void test_addba_response_answers_a_request(void)
 }
 
 /*
- * The 20/40 coexistence report is a public action, and the association is
- * not asked of its sender: an AP counts the report of every sender that has
- * an entry, of one that only authenticated as of an associated station, each
- * station once, and takes none from a sender without an entry.
+ * A 20/40 coexistence report narrows the BSS for as long as its sender is
+ * one of the BSS's stations: an AP counts it only from an associated
+ * station, each kind once per station, in the station's own marks beside
+ * the BSS's counts (40 MHz intolerant, the 20 MHz request, an intolerant
+ * channel report), and takes each mark back when the station leaves
+ * (bss_cap_update_on_sta_leave()), with the HT operation element refreshed
+ * so that its way back to 40 MHz is taken. An entry that only authenticated
+ * is freed without a leave: it reaches none of the counts. Each byte of the
+ * frame the handler reads is inside the length it was given.
  */
-static void test_coexistence_report_of_every_entry(void)
+#define COEX_COUNTS(m) (m).num_sta_40mhz_intolerant, (m).num_sta_20mhz_width_req, (m).num_sta_intolerant_ch_report
+static void test_coexistence_report_of_associated_stations(void)
 {
-	struct sta_info *c, *d;
+	struct sta_info *a, *c, *d;
+	struct mlme_priv *m = &ad.mlmepriv;
+	u8 r;
 
 	world();
 	memset(&act, 0, sizeof(act));
 
 	/* no entry: nothing, and none is made */
-	rx_bsscoex(STA_D);
-	CHECK(ad.mlmepriv.num_sta_40mhz_intolerant == 0 && act.beacon == 0 && act.sta_update == 0 && rtw_get_stainfo(sp, STA_D) == NULL,
-	      "no entry: a coexistence report counted (%d, beacon %d)", ad.mlmepriv.num_sta_40mhz_intolerant, act.beacon);
+	rx_coex(STA_D, COEX_INTOL, 0, 0);
+	CHECK(m->num_sta_40mhz_intolerant == 0 && act.beacon == 0 && act.sta_update == 0 && rtw_get_stainfo(sp, STA_D) == NULL,
+	      "no entry: a coexistence report counted (%d, beacon %d)", m->num_sta_40mhz_intolerant, act.beacon);
 
-	/* an entry made by an authentication alone */
+	/* an entry made by an authentication alone: none of the three */
 	rx_auth(STA_C, 0, 1);
 	c = rtw_get_stainfo(sp, STA_C);
 	CHECK(c && ON_AUTH(c) && !rtw_ap_sta_associated(c), "authenticated station: no entry on the authentication list");
 	if (!c)
 		return;
-	rx_bsscoex(STA_C);
-	CHECK(ad.mlmepriv.num_sta_40mhz_intolerant == 1 && c->ht_40mhz_intolerant == 1 && act.beacon == 1 && act.sta_update == 1,
-	      "authenticated, not associated: a coexistence report not counted (%d, beacon %d)", ad.mlmepriv.num_sta_40mhz_intolerant, act.beacon);
+	rx_coex(STA_C, COEX_INTOL, 0, 0);
+	rx_coex(STA_C, COEX_20MHZ, 0, 0);
+	rx_coex(STA_C, 0, 6, 0);
+	CHECK(m->num_sta_40mhz_intolerant == 0 && m->num_sta_20mhz_width_req == 0 && m->num_sta_intolerant_ch_report == 0,
+	      "authenticated, not associated: a coexistence report counted (%d %d %d)", COEX_COUNTS(*m));
+	CHECK(!c->ht_40mhz_intolerant && !c->ht_20mhz_width_req && !c->ht_intolerant_ch_report && act.beacon == 0 && act.sta_update == 0,
+	      "authenticated, not associated: a coexistence report marked the entry or the beacon (beacon %d, update %d)", act.beacon, act.sta_update);
 
-	/* an associated station: counted beside it */
+	/* an associated station: each kind counted once, as its own mark */
 	rx_auth(STA_D, 0, 1);
 	rx_assoc(STA_D, 0);
 	d = rtw_get_stainfo(sp, STA_D);
 	CHECK(d && rtw_ap_sta_associated(d), "associated station: no associated entry");
 	if (!d)
 		return;
-	rx_bsscoex(STA_D);
-	CHECK(ad.mlmepriv.num_sta_40mhz_intolerant == 2 && d->ht_40mhz_intolerant == 1 && act.beacon == 2 && act.sta_update == 2,
-	      "associated: a coexistence report not counted (%d, beacon %d)", ad.mlmepriv.num_sta_40mhz_intolerant, act.beacon);
+	rx_coex(STA_D, COEX_INTOL, 0, 0);
+	CHECK(m->num_sta_40mhz_intolerant == 1 && d->ht_40mhz_intolerant == 1 && act.beacon == 1 && act.sta_update == 1,
+	      "associated: a 40 MHz intolerant report not counted (%d, beacon %d)", m->num_sta_40mhz_intolerant, act.beacon);
+	rx_coex(STA_D, COEX_INTOL, 0, 0);
+	CHECK(m->num_sta_40mhz_intolerant == 1 && act.beacon == 1 && act.sta_update == 1,
+	      "associated: a second 40 MHz intolerant report counted again (%d, beacon %d)", m->num_sta_40mhz_intolerant, act.beacon);
+	/* the intolerant bit beside the request is taken alone, as before */
+	rx_coex(STA_D, COEX_INTOL | COEX_20MHZ, 0, 0);
+	CHECK(m->num_sta_20mhz_width_req == 0 && !d->ht_20mhz_width_req, "associated: the 20 MHz request taken beside the intolerant bit (%d)", m->num_sta_20mhz_width_req);
+	rx_coex(STA_D, COEX_20MHZ, 0, 0);
+	rx_coex(STA_D, COEX_20MHZ, 0, 0);
+	CHECK(m->num_sta_20mhz_width_req == 1 && d->ht_20mhz_width_req == 1 && act.beacon == 2,
+	      "associated: a 20 MHz request not counted once (%d, beacon %d)", m->num_sta_20mhz_width_req, act.beacon);
+	rx_coex(STA_D, 0, 6, 0);
+	rx_coex(STA_D, 0, 6, 0);
+	CHECK(m->num_sta_intolerant_ch_report == 1 && d->ht_intolerant_ch_report == 1 && act.beacon == 3,
+	      "associated: an intolerant channel report not counted once (%d, beacon %d)", m->num_sta_intolerant_ch_report, act.beacon);
 
-	/* each station once */
-	rx_bsscoex(STA_D);
-	rx_bsscoex(STA_C);
-	CHECK(ad.mlmepriv.num_sta_40mhz_intolerant == 2 && act.beacon == 2 && act.sta_update == 2,
-	      "a second report of a station counted again (%d, beacon %d)", ad.mlmepriv.num_sta_40mhz_intolerant, act.beacon);
+	/* a second associated station: counted beside the first */
+	rx_auth(STA_A, 0, 1);
+	rx_assoc(STA_A, 0);
+	a = rtw_get_stainfo(sp, STA_A);
+	CHECK(a && rtw_ap_sta_associated(a), "second associated station: no associated entry");
+	if (!a)
+		return;
+	rx_coex(STA_A, COEX_20MHZ, 0, 0);
+	CHECK(m->num_sta_20mhz_width_req == 2 && a->ht_20mhz_width_req == 1, "second station: its 20 MHz request not counted (%d)", m->num_sta_20mhz_width_req);
+
+	/*
+	 * The leave of an associated station (ap_free_sta_locked(): the linked
+	 * state goes, then this) gives each of its marks back once and refreshes
+	 * the HT operation element, with the beacon sent.
+	 */
+	memset(&act, 0, sizeof(act));
+	d->state &= ~_FW_LINKED;
+	r = bss_cap_update_on_sta_leave(&ad, d);
+	CHECK(m->num_sta_40mhz_intolerant == 0 && m->num_sta_20mhz_width_req == 1 && m->num_sta_intolerant_ch_report == 0,
+	      "leave: the station's coexistence marks not given back (%d %d %d)", COEX_COUNTS(*m));
+	CHECK(!d->ht_40mhz_intolerant && !d->ht_20mhz_width_req && !d->ht_intolerant_ch_report, "leave: the station's coexistence marks left on its entry");
+	CHECK(act.htinfo == 1 && act.sent == 1 && r == _TRUE, "leave: the HT operation element not refreshed and sent (htinfo %d, sent %d, %u)", act.htinfo, act.sent, r);
+	/* once: a second leave and a report of the station that left take nothing */
+	r = bss_cap_update_on_sta_leave(&ad, d);
+	rx_coex(STA_D, COEX_20MHZ, 6, 0);
+	CHECK(m->num_sta_20mhz_width_req == 1 && m->num_sta_intolerant_ch_report == 0 && !d->ht_20mhz_width_req && act.htinfo == 1 && r == _FALSE,
+	      "left: a second leave or a report given or taken again (%d %d %d, htinfo %d)", COEX_COUNTS(*m), act.htinfo);
+	/*
+	 * A frame told shorter than what the handler reads: nothing taken, and
+	 * nothing read past the end of the frame (the buffer is its own size,
+	 * so a read past it is a sanitizer report).
+	 */
+	rx_coex(STA_A, COEX_INTOL, 0, 20);
+	rx_coex(STA_A, 0, 6, 20);
+	CHECK(!a->ht_40mhz_intolerant && !a->ht_intolerant_ch_report && m->num_sta_40mhz_intolerant == 0 && m->num_sta_intolerant_ch_report == 0,
+	      "a frame shorter than its header: taken (%d %d %d)", COEX_COUNTS(*m));
+	rx_coex(STA_A, COEX_INTOL, 0, 24 + 4);
+	CHECK(!a->ht_40mhz_intolerant && m->num_sta_40mhz_intolerant == 0, "a body without the information byte: taken (%d)", m->num_sta_40mhz_intolerant);
+	rx_coex(STA_A, 0, 6, 24 + 8);
+	CHECK(!a->ht_intolerant_ch_report && m->num_sta_intolerant_ch_report == 0, "a channel report without its channel: taken (%d)", m->num_sta_intolerant_ch_report);
+	rx_coex(STA_A, COEX_INTOL, 0, 24 + 5);
+	CHECK(a->ht_40mhz_intolerant && m->num_sta_40mhz_intolerant == 1, "a body that holds the information byte: not taken (%d)", m->num_sta_40mhz_intolerant);
+
+	/* the last reporter leaves: none left */
+	a->state &= ~_FW_LINKED;
+	bss_cap_update_on_sta_leave(&ad, a);
+	CHECK(m->num_sta_40mhz_intolerant == 0 && m->num_sta_20mhz_width_req == 0 && m->num_sta_intolerant_ch_report == 0 && act.htinfo == 2,
+	      "the last reporter left: counts or refreshes wrong (%d %d %d, htinfo %d)", COEX_COUNTS(*m), act.htinfo);
+	/* a station without a coexistence mark: no refresh for it */
+	r = bss_cap_update_on_sta_leave(&ad, c);
+	CHECK(act.htinfo == 2 && r == _FALSE, "leave without a coexistence mark: the HT operation element refreshed (%d)", act.htinfo);
 	table_ok("coexistence report");
 }
 
@@ -4776,7 +4882,7 @@ int main(void)
 	test_addba_response_answers_a_request();
 	test_addba_data_path_request();
 	test_addba_request_one_answer_pending();
-	test_coexistence_report_of_every_entry();
+	test_coexistence_report_of_associated_stations();
 	test_handshake_before_the_key();
 	test_port_at_authentication();
 	test_data_needs_an_association();

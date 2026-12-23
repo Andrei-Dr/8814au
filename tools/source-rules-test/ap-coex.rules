@@ -1,0 +1,58 @@
+# A 20/40 BSS coexistence report narrows an AP's BSS on 2.4 GHz to 20 MHz:
+# its sender does not tolerate 40 MHz, asks for 20 MHz, or reports a channel
+# that does not. A public action frame needs no association, but what it
+# asks of the BSS is a station's: an AP takes it only from an associated
+# station (tools/ap-auth-test), as it takes the block ack and power save
+# actions. Each kind is kept as a mark on the station's entry beside the
+# BSS's count of the stations that hold it, and given back when the station
+# leaves (bss_cap_update_on_sta_leave(), from ap_free_sta_locked(), which
+# clears the linked state first, under the entry's lock). An entry that
+# only authenticated is freed without a leave, so it never holds a mark: a
+# mark it held would narrow the BSS until the AP restarted. The association
+# is asked under the same lock, so a report cannot mark an entry whose
+# leave has already read its marks.
+
+rule an AP takes a 20/40 coexistence report only from an associated station, asked under the entry's lock that its leave clears the linked state under, and reads nothing of a frame shorter than its header
+in core/rtw_ap.c rtw_process_public_act_bsscoex
+guard if \(frame_len < sizeof\(struct rtw_ieee80211_hdr_3addr\)\) => return; before (frame_body_len = |rtw_get_stainfo\(|rtw_ap_coex_report_take\()
+order _enter_critical_bh\(&psta->lock, &irqL\); => if \(rtw_ap_sta_associated\(psta\)\) => beacon_updated = rtw_ap_coex_report_take\(pmlmepriv, psta, frame_body, frame_body_len\); => _exit_critical_bh\(&psta->lock, &irqL\);
+count 1 rtw_ap_coex_report_take\(
+never frame_body\[
+in core/rtw_ap.c ap_free_sta_locked
+order psta->state &= ~\(_FW_LINKED \| WIFI_UNDER_KEY_HANDSHAKE\); => _exit_critical_bh\(&psta->lock, &irqL\); => beacon_updated = bss_cap_update_on_sta_leave\(padapter, psta\);
+
+rule a coexistence report's body is read only behind a length that holds each byte read, and each kind it asks for is kept once as the station's mark beside the BSS's count
+in core/rtw_ap.c rtw_ap_coex_report_take
+each frame_body\[[234]\] => if \(frame_body_len >= 5\) \{
+each frame_body\[[56]\] => if \(frame_body_len > 8\) \{
+guard if \(psta->ht_40mhz_intolerant == 0\) \{ => psta->ht_40mhz_intolerant = 1; => pmlmepriv->num_sta_40mhz_intolerant\+\+;
+guard if \(psta->ht_20mhz_width_req == 0\) \{ => psta->ht_20mhz_width_req = 1; => pmlmepriv->num_sta_20mhz_width_req\+\+;
+guard if \(psta->ht_intolerant_ch_report == 0\) \{ => psta->ht_intolerant_ch_report = 1; => pmlmepriv->num_sta_intolerant_ch_report\+\+;
+in core/rtw_ap.c
+count 2 num_sta_40mhz_intolerant\+\+
+count 1 num_sta_20mhz_width_req\+\+
+count 1 num_sta_intolerant_ch_report\+\+
+
+rule a station's leave gives back each coexistence mark it holds, once, and refreshes the HT operation element and sends the beacon when it gave one back
+in core/rtw_ap.c bss_cap_update_on_sta_leave
+guard if \(psta->ht_40mhz_intolerant\) \{ => psta->ht_40mhz_intolerant = 0; => coex_given_back = _TRUE;
+guard if \(psta->ht_20mhz_width_req\) \{ => psta->ht_20mhz_width_req = 0; => coex_given_back = _TRUE;
+guard if \(psta->ht_intolerant_ch_report\) \{ => psta->ht_intolerant_ch_report = 0; => coex_given_back = _TRUE;
+guard if \(coex_given_back\) => beacon_updated = _TRUE; before update_beacon\(padapter, 0xFF, NULL, _TRUE, 0\);
+need ^\} else if \(coex_given_back\)$
+count 3 coex_given_back = _TRUE;
+in core/rtw_ap.c
+count 1 num_sta_20mhz_width_req--
+count 1 num_sta_intolerant_ch_report--
+
+rule the narrowing of the HT operation element to 20 MHz and its way back to 40 MHz ask one question, so the way back is taken exactly when nothing that narrowed is left
+in core/rtw_ap.c update_bcn_htinfo_ie
+need ^if \(rtw_ap_ht40_blocked\(pmlmepriv\)\) \{$
+need ^if \(!rtw_ap_ht40_blocked\(pmlmepriv\)\) \{$
+only (num_sta_40mhz_intolerant|num_sta_20mhz_width_req|num_sta_intolerant_ch_report|olbc) => ^RTW_INFO\(
+in core/rtw_ap.c rtw_ap_ht40_blocked
+need ^return pmlmepriv->num_sta_40mhz_intolerant > 0 \|\| pmlmepriv->num_sta_20mhz_width_req > 0 \|\| pmlmepriv->num_sta_intolerant_ch_report > 0 \|\| ATOMIC_READ\(&pmlmepriv->olbc\) == _TRUE;$
+in core/rtw_ap.c start_ap_mode
+need ^pmlmepriv->num_sta_40mhz_intolerant = 0;$
+need ^pmlmepriv->num_sta_20mhz_width_req = 0;$
+need ^pmlmepriv->num_sta_intolerant_ch_report = 0;$

@@ -261,6 +261,10 @@ struct sta_info {
 	/* the widths of the driver's struct ht_priv: a class above 7 has no bit; one token per class (RTW_ADDBA_TIDS) */
 	struct ht_priv { u8 ht_option, ampdu_enable; u8 agg_enable_bitmap, candidate_tid_bitmap; u8 tx_amsdu_enable; u8 addba_req_token[8]; } htpriv;
 	u8 ht_40mhz_intolerant;
+	/* what an associated station's 20/40 coexistence report asked of the BSS */
+	u8 ht_20mhz_width_req, ht_intolerant_ch_report;
+	/* the station's other marks in the BSS's counts, given back when it leaves */
+	u8 no_short_preamble_set, nonerp_set, no_short_slot_time_set, no_ht_gf_set, no_ht_set, ht_20mhz_set;
 	_timer dot11w_expire_timer;
 	_timer addba_retry_timer;
 	u8 sleepq_ac_len, qos_info, max_sp_len, uapsd_bk, uapsd_be, uapsd_vi, uapsd_vo, has_legacy_ac;
@@ -315,9 +319,16 @@ struct ADDBA_request {
 	unsigned short BA_starting_seqctrl;
 } __attribute__((packed));
 struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; u8 HT_enable; struct ADDBA_request ADDBA_req; };
-struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; u8 ap_stopping; };
-struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; int num_sta_40mhz_intolerant; u8 ht_20mhz_width_req, ht_intolerant_ch_reported;
-	struct { u32 NumTxOkInPeriod; } LinkDetectInfo; };
+struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; u8 ap_stopping; u8 cur_wireless_mode; };
+struct mlme_priv {
+	u32 fw_state; u8 bssid[ETH_ALEN];
+	/* the BSS's counts of the stations that left their mark (bss_cap_update_on_sta_join(), the coexistence report) */
+	int num_sta_40mhz_intolerant, num_sta_20mhz_width_req, num_sta_intolerant_ch_report;
+	int num_sta_no_short_preamble, num_sta_non_erp, num_sta_no_short_slot_time, num_sta_ht_no_gf, num_sta_no_ht, num_sta_ht_20mhz;
+	/* the two marks the BSS kept for every sender before (the driver's fields today, so that it compiles) */
+	int ht_20mhz_width_req, ht_intolerant_ch_reported;
+	struct { u32 NumTxOkInPeriod; } LinkDetectInfo;
+};
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };
 struct wireless_dev { struct wiphy *wiphy; };
@@ -611,6 +622,14 @@ static inline void recv_answer_class3(_adapter *adapter, u8 *da)
 #define RTW_WLAN_20_40_BSS_COEX_20MHZ_WIDTH_REQ BIT(2)
 #define _HT_ADD_INFO_IE_ 61
 #define STA_INFO_UPDATE_BW BIT(0)
+/* what a station's leave gives back (bss_cap_update_on_sta_leave()), and the elements it refreshes */
+#define _TIM_IE_ 5
+#define _ERPINFO_IE_ 42
+#define _HT_CAPABILITY_IE_ 45
+#define WIRELESS_11B BIT(0)
+bool rtw_tim_map_is_set(_adapter *padapter, const u8 *map, u8 id);
+int rtw_ht_operation_update(_adapter *padapter);
+u8 bss_cap_update_on_sta_leave(_adapter *padapter, struct sta_info *psta);
 void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr);
 /*
  * process_addba_req() and add_ba_rsp_hdl(): a peer's ADDBA request, from the
