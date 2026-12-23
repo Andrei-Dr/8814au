@@ -10895,7 +10895,10 @@ static int rtw_cfg80211_set_probe_resp_wpsp2pie(struct net_device *net, char *bu
 		wps_ie = rtw_get_wps_ie(buf, len, NULL, &wps_ielen);
 		if (wps_ie) {
 			uint	attr_contentlen = 0;
-			u16	uconfig_method, *puconfig_method = NULL;
+			u8 *config_method;
+			/* the element as the caller wrote it, or the driver's copy of it */
+			const u8 *wps_set = wps_ie;
+			u8 wps_copy[2 + 255];
 
 			#ifdef CONFIG_DEBUG_CFG80211
 			RTW_INFO("probe_resp_wps_ielen=%d\n", wps_ielen);
@@ -10913,28 +10916,27 @@ static int rtw_cfg80211_set_probe_resp_wpsp2pie(struct net_device *net, char *bu
 				}
 			}
 
-			/* add PUSH_BUTTON config_method by driver self in wpsie of probe_resp at GO Mode */
-			puconfig_method = (u16 *)rtw_get_wps_attr_content(wps_ie, wps_ielen, WPS_ATTR_CONF_METHOD , NULL, &attr_contentlen);
-			if (puconfig_method != NULL) {
-				/* struct registry_priv *pregistrypriv = &padapter->registrypriv; */
+			/*
+			 * A group owner's probe response offers no push button. The
+			 * bit is cleared in the driver's copy of the element, never in
+			 * the caller's buffer, and only from an attribute of two bytes:
+			 * the getter hands out a pointer for a shorter one too, and it
+			 * then points at what follows the attribute.
+			 */
+			config_method = rtw_get_wps_attr_content(wps_ie, wps_ielen, WPS_ATTR_CONF_METHOD, NULL, &attr_contentlen);
+			if (config_method != NULL) {
 				struct wireless_dev *wdev = padapter->rtw_wdev;
-
-				#ifdef CONFIG_DEBUG_CFG80211
-				/* printk("config_method in wpsie of probe_resp = 0x%x\n", be16_to_cpu(*puconfig_method)); */
-				#endif
 
 				#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37)) || defined(COMPAT_KERNEL_RELEASE)
 				/* for WIFI-DIRECT LOGO 4.2.2, AUTO GO can't set PUSH_BUTTON flags */
-				if (wdev->iftype == NL80211_IFTYPE_P2P_GO) {
-					uconfig_method = WPS_CM_PUSH_BUTTON;
-					uconfig_method = cpu_to_be16(uconfig_method);
-
-					*puconfig_method &= ~uconfig_method;
-				}
+				if (wdev->iftype == NL80211_IFTYPE_P2P_GO
+				    && rtw_wps_ie_copy_clear_cm(wps_copy, sizeof(wps_copy), wps_ie, wps_ielen,
+								config_method, attr_contentlen, WPS_CM_PUSH_BUTTON))
+					wps_set = wps_copy;
 				#endif
 			}
 
-			if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP, wps_ie, wps_ielen) != _SUCCESS) {
+			if (rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP, wps_set, wps_ielen) != _SUCCESS) {
 				RTW_INFO("%s()-%d: rtw_malloc() ERROR!\n", __FUNCTION__, __LINE__);
 				return -EINVAL;
 			}

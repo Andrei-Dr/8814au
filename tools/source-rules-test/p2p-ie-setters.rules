@@ -15,7 +15,7 @@ in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_probe_resp_wpsp2pie
 call config_method = rtw_get_wps_attr_content\(wps_ie, wps_ielen, WPS_ATTR_CONF_METHOD, NULL, &attr_contentlen\); inside if \(wps_ie\) \{
 guard if \(wdev->iftype == NL80211_IFTYPE_P2P_GO && rtw_wps_ie_copy_clear_cm\(wps_copy, sizeof\(wps_copy\), wps_ie, wps_ielen, config_method, attr_contentlen, WPS_CM_PUSH_BUTTON\)\) => wps_set = wps_copy;
 call if \(rtw_mlme_set_ie\(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP, wps_set, wps_ielen\) != _SUCCESS\) \{ inside if \(wps_ie\) \{
-only config_method => (config_method = rtw_get_wps_attr_content\(|^if \(config_method != NULL\) \{$|rtw_wps_ie_copy_clear_cm\(wps_copy, sizeof\(wps_copy\), wps_ie, wps_ielen, config_method, attr_contentlen)
+only config_method => (^u8 \*config_method;$|config_method = rtw_get_wps_attr_content\(|^if \(config_method != NULL\) \{$|rtw_wps_ie_copy_clear_cm\(wps_copy, sizeof\(wps_copy\), wps_ie, wps_ielen, config_method, attr_contentlen)
 never \(u16 \*\)
 
 rule the copy is edited only for a Config Methods content of two bytes that lies inside the element, and only when the element fits the room

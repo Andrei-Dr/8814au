@@ -782,6 +782,28 @@ mutant "SAE asked: written once the join is in its authentication stage" rtw_mlm
 	's/\t\tpadapter->securitypriv\.extauth_asked = extauth;\n//; s/(void start_clnt_auth\([\s\S]*?\tpmlmeinfo->state \|= WIFI_FW_AUTH_STATE;\n)/$1#ifdef CONFIG_IOCTL_CFG80211\n\tpadapter->securitypriv.extauth_asked = extauth;\n#endif\n/'
 mutant "SAE asked: every SAE join asks user space" rtw_mlme_ext.c \
 	's/\tif \(extauth\) \{\n(\t\tRTW_PRINT\("SAE: start external auth)/\tif (sae) {\n$1/'
+mutant "WPS config methods: an attribute of any length edited" $I \
+	's/\tif \(!cm \|\| cm_len != 2 \|\| /\tif (!cm || /'
+mutant "WPS config methods: an attribute of one byte edited" $I \
+	's/cm_len != 2 \|\| ie_len < 2/cm_len < 1 || ie_len < 2/'
+mutant "WPS config methods: an attribute of three bytes edited" $I \
+	's/cm_len != 2 \|\| ie_len < 2/cm_len < 2 || ie_len < 2/'
+mutant "WPS config methods: an element shorter than two bytes edited" $I \
+	's/cm_len != 2 \|\| ie_len < 2 \|\| /cm_len != 2 || /'
+mutant "WPS config methods: the room not looked at" $I \
+	's/ \|\| ie_len > dst_size\)/)/'
+mutant "WPS config methods: content behind the element edited" $I \
+	's/\tif \(cm < ie \|\| \(u32\)\(cm - ie\) > ie_len - 2\)\n\t\treturn 0;\n//'
+mutant "WPS config methods: content one byte past the element edited" $I \
+	's/\(u32\)\(cm - ie\) > ie_len - 2\)/(u32)(cm - ie) > ie_len - 1)/'
+mutant "WPS config methods: the element not copied" $I \
+	's/\tmemcpy\(dst, ie, ie_len\);\n//'
+mutant "WPS config methods: the first byte's bits cleared in the second" $I \
+	's/\tdst\[off \+ 1\] &= ~\(u8\)clear;/\tdst[off + 1] \&= ~(u8)(clear >> 8);/'
+mutant "WPS config methods: the second byte not cleared" $I \
+	's/\tdst\[off \+ 1\] &= ~\(u8\)clear;\n//'
+mutant "WPS config methods: the first byte not cleared" $I \
+	's/\tdst\[off\] &= ~\(u8\)\(clear >> 8\);\n//'
 
 S=rtw_security.c
 mutant "CCMP: MIC mismatch not reported" $S \

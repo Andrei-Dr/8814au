@@ -380,14 +380,17 @@ static inline int rtw_attr_u8(const u8 *data, u32 len, int absent)
 static inline int rtw_wps_ie_copy_clear_cm(u8 *dst, u32 dst_size, const u8 *ie, u32 ie_len,
 					   const u8 *cm, u32 cm_len, u16 clear)
 {
-	(void)dst;
-	(void)dst_size;
-	(void)ie;
-	(void)ie_len;
-	(void)cm;
-	(void)cm_len;
-	(void)clear;
-	return 0;
+	u32 off;
+
+	if (!cm || cm_len != 2 || ie_len < 2 || ie_len > dst_size)
+		return 0;
+	if (cm < ie || (u32)(cm - ie) > ie_len - 2)
+		return 0;
+	off = (u32)(cm - ie);
+	memcpy(dst, ie, ie_len);
+	dst[off] &= ~(u8)(clear >> 8);
+	dst[off + 1] &= ~(u8)clear;
+	return 1;
 }
 
 /*

@@ -3223,3 +3223,15 @@ perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)(\tif \(parsing_length < 3\)\n\t\tretu
 mutant regression 2449 (mgnt-seq.rules): the dispatcher lets a frame through that stops one byte short of the action code or of the vendor type
 file core/rtw_recv.c
 perl s/body_len < 2\)/body_len < 1)/; s/body_len < 5\)/body_len < 4)/
+
+mutant regression 1880 (p2p-ie-setters.rules): the caller's element is stored, not the driver's copy with the bit cleared
+file os_dep/linux/ioctl_cfg80211.c
+perl s/RTW_MLME_IE_WPS_PROBE_RESP, wps_set, wps_ielen\)/RTW_MLME_IE_WPS_PROBE_RESP, wps_ie, wps_ielen)/
+
+mutant regression 1881 (p2p-ie-setters.rules): the bit is cleared in every role, not only a group owner's
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t+)if \(wdev->iftype == NL80211_IFTYPE_P2P_GO\n\t+    && (rtw_wps_ie_copy_clear_cm\()/$1if ($2/
+
+mutant regression 1882 (p2p-ie-setters.rules): the old write through the getter's pointer comes back, into the caller's element
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t+)(if \(config_method != NULL\) \{\n)/$1$2$1\t*(u16 *)config_method &= ~cpu_to_be16(WPS_CM_PUSH_BUTTON);\n/
