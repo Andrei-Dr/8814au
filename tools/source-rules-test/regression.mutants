@@ -4743,3 +4743,19 @@ perl s/rtw_mgnt_set_ie\(padapter, pframe, end, _VENDOR_SPECIFIC_IE_, vs_ie_lengt
 mutant regression 2457 (mgnt-room.rules): the Wi-Fi Direct IE user space set for an association request is copied whole into the frame whatever room is left
 file core/rtw_mlme_ext.c
 perl s/rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_ASSOC_REQ\), pframe, rtw_frame_room\(pframe, end\), &no_room\)/rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_ASSOC_REQ), pframe)/
+
+mutant regression 2475 (mgnt-room.rules): the room-tested put adds the length asked for to the frame, not the length that was put
+file core/rtw_mlme_ext.c
+perl s/\*pktlen \+= put;/*pktlen += n;/
+
+mutant regression 2476 (mgnt-room.rules): the room-tested put adds to the frame length whether or not the element was put
+file core/rtw_mlme_ext.c
+perl s/\tif \(put\)\n\t\t\*pktlen \+= put;\n\telse\n\t\trtw_mgnt_no_room\(padapter, src\[0\]\);/\t*pktlen += put;\n\tif (!put)\n\t\trtw_mgnt_no_room(padapter, src[0]);/
+
+mutant regression 2477 (mgnt-room.rules): the end of a management frame's room is the larger share the buffers are allocated with, in the helper
+file core/rtw_mlme_ext.c
+perl s/pmgntframe->padapter->xmitpriv\.mgnt_frame_room;/XMIT_EXTBUF_SHARE_SZ;/
+
+mutant regression 2478 (mgnt-room.rules): the one writer of a management frame's room stores the larger share the buffers are allocated with
+file core/rtw_xmit.c
+perl s/pxmitpriv->mgnt_frame_room = XMIT_EXTBUF_ALLOC_SZ;/pxmitpriv->mgnt_frame_room = XMIT_EXTBUF_SHARE_SZ;/

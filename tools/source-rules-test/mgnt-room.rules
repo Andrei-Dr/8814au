@@ -83,3 +83,21 @@ in core/rtw_p2p.c rtw_append_assoc_req_wfd_ie_room
 guard if \(room >= 2 \+ MAX_WFD_IE_LEN\) => len = build_assoc_req_wfd_ie\(wdinfo, pbuf\);
 need len = rtw_mlme_copy_ies_room\(mlme, BIT\(RTW_MLME_IE_WFD_ASSOC_REQ\), pbuf, room, no_room\);
 never rtw_mlme_copy_ies\(
+
+# The put every room-tested element of the association response goes
+# through: the room helper's result decides, and the length is added only
+# by what was put, never by what was asked for.
+rule the room-tested put adds to the frame length only what the room helper put, and says so when nothing was put
+in core/rtw_mlme_ext.c rtw_mgnt_put_ie
+need u32 put = rtw_ie_put_room\(pframe, end, src, n\);
+guard if \(put\) => \*pktlen \+= put;
+never \*pktlen \+= n
+count 1 \*pktlen \+=
+
+# One frame's room, not the allocation: the member holds XMIT_EXTBUF_ALLOC_SZ
+# (the descriptor offset and a frame's bytes of the extension buffer), the
+# share the aggregation allocates beyond it carries other frames.
+rule the one writer of a management frame's room stores one frame's room, not the larger share the buffers are allocated with
+in core/rtw_xmit.c _rtw_init_xmit_priv
+need pxmitpriv->mgnt_frame_room = XMIT_EXTBUF_ALLOC_SZ;
+never mgnt_frame_room = XMIT_EXTBUF_SHARE_SZ
