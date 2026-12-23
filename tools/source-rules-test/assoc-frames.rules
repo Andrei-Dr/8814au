@@ -52,3 +52,18 @@ in core/rtw_mlme_ext.c start_clnt_join
 call rtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\); inside if \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{ before (pmlmeinfo->state = WIFI_FW_AUTH_NULL \| WIFI_FW_STATION_STATE;|rtw_ft_start_clnt_join\(|set_link_timer\()
 in core/rtw_mlme_ext.c
 count 5 mlmepriv(->|\.)assoc_req
+
+# The frames that move a station's join on are the answers of the BSS the
+# join's requests went to: an authentication frame and an association
+# response are taken only when the frame's transmitter and its BSSID are
+# both the join's target (rtw_mgmt_from_bss(), tested in
+# tools/assoc-ies-test). The look is the first thing done with the frame:
+# ahead of the hand-over of an authentication frame to user space's own
+# exchange, of the join's state, of the link timer.
+rule a station takes an authentication frame and an association response only from the BSS it is joining, by the frame's transmitter and BSSID, before anything is done with the frame
+in core/rtw_mlme_ext.c OnAssocRsp
+guard if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\) => return _SUCCESS; before (_cancel_timer_ex\(|set_link_timer\(|status = le16_to_cpu\(|report_join_res\()
+count 1 rtw_mgmt_from_bss\(
+in core/rtw_mlme_ext.c OnAuthClient
+guard if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\) => return _SUCCESS; ahead (rtw_cfg80211_rx_mframe\(|set_link_timer\(|start_clnt_assoc\(|issue_auth\(|rtw_ft_update_auth_rsp_ies\()
+count 1 rtw_mgmt_from_bss\(

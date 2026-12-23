@@ -119,6 +119,46 @@ static void t_stored(void)
 	}
 }
 
+/* a frame of the join's BSS: sent by it and naming it, every byte of both addresses */
+static void t_from_bss(void)
+{
+	static const u8 own[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+	static const u8 bss[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee };
+	u8 f[24];
+	int i;
+
+	memset(f, 0, sizeof(f));
+	memcpy(f + 4, own, 6);
+	memcpy(f + 10, bss, 6);
+	memcpy(f + 16, bss, 6);
+	CHECK(rtw_mgmt_from_bss(f, bss));
+
+	/* one byte of the transmitter, then of the BSSID, is another's */
+	for (i = 0; i < 6; i++) {
+		f[10 + i] ^= 0x01;
+		CHECK(!rtw_mgmt_from_bss(f, bss));
+		f[10 + i] ^= 0x01;
+		f[16 + i] ^= 0x80;
+		CHECK(!rtw_mgmt_from_bss(f, bss));
+		f[16 + i] ^= 0x80;
+	}
+	CHECK(rtw_mgmt_from_bss(f, bss));
+
+	/* another sender that names the BSS; the BSS's sender naming another */
+	memcpy(f + 10, own, 6);
+	CHECK(!rtw_mgmt_from_bss(f, bss));
+	memcpy(f + 10, bss, 6);
+	memcpy(f + 16, own, 6);
+	CHECK(!rtw_mgmt_from_bss(f, bss));
+
+	/* the receiver's address is not what is compared */
+	memcpy(f + 4, bss, 6);
+	memcpy(f + 10, own, 6);
+	memcpy(f + 16, own, 6);
+	CHECK(!rtw_mgmt_from_bss(f, bss));
+	CHECK(rtw_mgmt_from_bss(f, own));
+}
+
 int main(void)
 {
 	/* what the reports step over */
@@ -133,6 +173,8 @@ int main(void)
 	t_skip(10);
 
 	t_stored();
+
+	t_from_bss();
 
 	printf("assoc-ies-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;

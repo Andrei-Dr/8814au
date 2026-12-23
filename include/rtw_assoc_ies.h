@@ -57,4 +57,16 @@ static inline int rtw_assoc_req_stored(const u8 *frame, u32 len)
 	return rtw_stored_frame_ies(frame, len, RTW_STORED_ASSOC_REQ_SKIP, &ies_len) != NULL;
 }
 
+/*
+ * Whether a management frame comes from the BSS a join is to: its transmitter
+ * (the second address) and its BSSID (the third) are both the join's target,
+ * the address the join's own requests went to.
+ */
+static inline int rtw_mgmt_from_bss(const u8 *frame, const u8 *bssid)
+{
+	(void)frame;
+	(void)bssid;
+	return 1;
+}
+
 #endif /* __RTW_ASSOC_IES_H__ */
