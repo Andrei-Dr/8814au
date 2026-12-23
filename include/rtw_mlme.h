@@ -967,12 +967,14 @@ struct mlme_priv {
 	 * The kept association request (assoc_req) is swapped or dropped
 	 * under this lock by each of its writers (_issue_assocreq(),
 	 * start_clnt_join(), rtw_free_mlme_priv_ie_data(), which drops the
-	 * kept response too) and read under it by the link's report
-	 * (rtw_cfg80211_indicate_connect()), from its load of both copies to
-	 * the end of the cfg80211 calls that copy from them. Order:
-	 * connect_req_lock, then this one; the writers take only this one.
-	 * It is the innermost lock: no other lock, no allocation that can
-	 * sleep and nothing else that sleeps is taken under it.
+	 * kept response too, and OnAssocRsp(), which replaces the kept
+	 * response with the one it takes or drops it) and read under it by
+	 * the link's report (rtw_cfg80211_indicate_connect()), from its load
+	 * of both copies to the end of the cfg80211 calls that copy from
+	 * them. Order: connect_req_lock, then this one; the writers take
+	 * only this one. It is the innermost lock: no other lock, no
+	 * allocation that can sleep and nothing else that sleeps is taken
+	 * under it.
 	 */
 	_lock assoc_frames_lock;
 

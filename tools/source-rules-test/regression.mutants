@@ -2752,3 +2752,27 @@ perl s/(u8 join_cmd_hdl\(.*?\tif \(\(pmlmeinfo->state & WIFI_FW_LINKING_STATE\))
 mutant regression 1423 (assoc-frames.rules): a join's command sets an earlier join's stage idle and leaves its link timer running
 file core/rtw_mlme_ext.c
 perl s/(u8 join_cmd_hdl\(.*?\tif \(\(pmlmeinfo->state & WIFI_FW_LINKING_STATE\) && !\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\)\) \{\n\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;\n)\t\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n/$1/s
+
+mutant regression 1424 (assoc-frames.rules): the response handler swaps the kept association response without its lock again
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAssocRsp\(.*?)\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n/$1$2/s
+
+mutant regression 1425 (assoc-frames.rules): the response handler frees the old copy of the kept association response with the lock held
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAssocRsp\(.*?)(\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n)(\tif \(old_rsp && old_rsp_len > 0\)\n\t\trtw_mfree\(old_rsp, old_rsp_len\);\n)/$1$3$2/s
+
+mutant regression 1426 (assoc-frames.rules): the response handler allocates the new copy under the lock, an allocation that can sleep inside the innermost lock
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAssocRsp\(.*?)\tif \(res > 0 && pkt_len != 0\) \{\n\t\tnew_rsp = rtw_malloc\(pkt_len\);\n\t\tif \(new_rsp\) \{\n\t\t\t_rtw_memcpy\(new_rsp, pframe, pkt_len\);\n\t\t\tnew_rsp_len = pkt_len;\n\t\t\}\n\t\}\n(\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n)/$1$2\tif (res > 0 && pkt_len != 0) {\n\t\tnew_rsp = rtw_malloc(pkt_len);\n\t\tif (new_rsp) {\n\t\t\t_rtw_memcpy(new_rsp, pframe, pkt_len);\n\t\t\tnew_rsp_len = pkt_len;\n\t\t}\n\t}\n/s
+
+mutant regression 1427 (assoc-frames.rules): the kept association response is kept when the new copy found no memory, and is still freed behind the lock
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAssocRsp\(.*?\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n\told_rsp = pmlmepriv->assoc_rsp;\n\told_rsp_len = pmlmepriv->assoc_rsp_len;\n)(\tpmlmepriv->assoc_rsp = new_rsp;\n\tpmlmepriv->assoc_rsp_len = new_rsp_len;\n)/$1\tif (new_rsp) {\n$2\t}\n/s
+
+mutant regression 1428 (assoc-frames.rules): a response that is not taken keeps the response of the association before
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAssocRsp\(.*?old_rsp_len = pmlmepriv->assoc_rsp_len;\n)\tpmlmepriv->assoc_rsp = new_rsp;\n\tpmlmepriv->assoc_rsp_len = new_rsp_len;\n/$1\tif (res > 0) {\n\t\tpmlmepriv->assoc_rsp = new_rsp;\n\t\tpmlmepriv->assoc_rsp_len = new_rsp_len;\n\t}\n/s
+
+mutant regression 1429 (assoc-frames.rules): the kept association response is put back to rtw_buf_update() and rtw_buf_free(), which free the old copy while the link's report may still be reading it
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAssocRsp\(.*?)\tif \(res > 0 && pkt_len != 0\) \{\n\t\tnew_rsp = rtw_malloc\(pkt_len\);\n\t\tif \(new_rsp\) \{\n\t\t\t_rtw_memcpy\(new_rsp, pframe, pkt_len\);\n\t\t\tnew_rsp_len = pkt_len;\n\t\t\}\n\t\}\n\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n\told_rsp = pmlmepriv->assoc_rsp;\n\told_rsp_len = pmlmepriv->assoc_rsp_len;\n\tpmlmepriv->assoc_rsp = new_rsp;\n\tpmlmepriv->assoc_rsp_len = new_rsp_len;\n\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n\tif \(old_rsp && old_rsp_len > 0\)\n\t\trtw_mfree\(old_rsp, old_rsp_len\);\n/$1\tif (res > 0)\n\t\trtw_buf_update(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len, pframe, pkt_len);\n\telse\n\t\trtw_buf_free(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len);\n/s

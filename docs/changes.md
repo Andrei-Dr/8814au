@@ -173,6 +173,7 @@ What this fork changes against its upstream, each change with its commit and how
 | AP mode: the frames an access point holds for stations in power save are bounded, for one station and for all of them together, so that the stations that are awake always keep a share of the transmit frames; until now the frames for one station that stayed asleep could take all of them, and the access point stopped sending to every other station. A station in power save with bulk traffic addressed to it used to see a delay there and now loses the frames beyond its bound (not measured) (host test and source rules with mutants; not run on hardware) | |
 | A VHT rate is looked up inside the rate table, and the legacy scan result reads a scanned network's HT and VHT capability element no further than an element of its kind reaches, where a network in range whose capability element is short or names no supported stream could show a wrong rate (source rules with mutants; not run on hardware) | |
 | Station mode: the link's report no longer reads the kept association request while the next join frees it: the copy is swapped, dropped and read under a lock of its own, and a join's command ends a join still under way before it replaces that join's target (source rules with mutants; not run on hardware) | |
+| Station mode: the kept association response is now replaced under the same lock, so the link's report cannot read a response the receive path is replacing (source rules with mutants; not run on hardware) | |
 
 </details>
 

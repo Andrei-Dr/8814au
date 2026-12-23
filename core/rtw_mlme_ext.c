@@ -3384,6 +3384,9 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 	/* WLAN_BSSID_EX 		*cur_network = &(pmlmeinfo->network); */
 	u8 *pframe = precv_frame->u.hdr.rx_data;
 	uint pkt_len = precv_frame->u.hdr.len;
+	u8 *new_rsp = NULL, *old_rsp = NULL;
+	u32 new_rsp_len = 0, old_rsp_len = 0;
+	_irqL irqL;
 #ifdef CONFIG_WAPI_SUPPORT
 	PNDIS_802_11_VARIABLE_IEs	pWapiIE = NULL;
 #endif
@@ -3602,10 +3605,35 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 	UpdateBrateTbl(padapter, pmlmeinfo->network.SupportedRates);
 
 report_assoc_result:
-	if (res > 0)
-		rtw_buf_update(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len, pframe, pkt_len);
-	else
-		rtw_buf_free(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len);
+	/*
+	 * The link's report may be reading the kept response on the command
+	 * thread: a join's event can stand behind the next join's command in
+	 * the queue, so the next join's response can be taken here on the
+	 * receive path while that report still reads the old copy. The new
+	 * copy is made and filled ahead of the lock (the allocation may
+	 * sleep); under the lock of the kept frames
+	 * (mlme_priv.assoc_frames_lock) the old pointer and length are taken
+	 * and the new ones stored, nothing else; the old copy is freed after
+	 * the lock is let go. A response whose copy found no memory leaves
+	 * none kept, never the response of an association before, as
+	 * rtw_buf_update() did; a response that is not taken (res not above
+	 * 0) drops the kept one the same way, with the new copy none.
+	 */
+	if (res > 0 && pkt_len != 0) {
+		new_rsp = rtw_malloc(pkt_len);
+		if (new_rsp) {
+			_rtw_memcpy(new_rsp, pframe, pkt_len);
+			new_rsp_len = pkt_len;
+		}
+	}
+	_enter_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL);
+	old_rsp = pmlmepriv->assoc_rsp;
+	old_rsp_len = pmlmepriv->assoc_rsp_len;
+	pmlmepriv->assoc_rsp = new_rsp;
+	pmlmepriv->assoc_rsp_len = new_rsp_len;
+	_exit_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL);
+	if (old_rsp && old_rsp_len > 0)
+		rtw_mfree(old_rsp, old_rsp_len);
 
 	report_join_res(padapter, res, status);
 
