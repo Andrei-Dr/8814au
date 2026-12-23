@@ -149,6 +149,23 @@ static inline int rtw_rx_action_body_ok(const u8 *body, u32 body_len)
 }
 
 /*
+ * 1 when the driver's own Wi-Fi Direct handler answers a received presence
+ * request, else 0.
+ * @go: the interface's P2P role is group owner
+ * @p2p_none: its P2P state is none
+ * @sender_assoc: the frame's transmitter is a station associated to it
+ *
+ * Today every request is answered, whoever sent it.
+ */
+static inline int rtw_rx_p2p_presence_answered(int go, int p2p_none, int sender_assoc)
+{
+	(void)go;
+	(void)p2p_none;
+	(void)sender_assoc;
+	return 1;
+}
+
+/*
  * No station sends from a group address: the transmitter address of a
  * management or data frame is an individual address (802.11-2020 9.3.2.1,
  * 9.3.3.2). A frame with the group bit there is forged, and it is refused

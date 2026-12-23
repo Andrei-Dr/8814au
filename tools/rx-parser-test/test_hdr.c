@@ -231,6 +231,35 @@ static void test_action_body_ok(void)
 }
 
 /*
+ * A presence request is answered only by a group owner, and only to one of
+ * its associated stations: no P2P, a P2P device or client, and a group
+ * owner asked by a stranger send nothing.
+ */
+static void test_p2p_presence(void)
+{
+	unsigned int m;
+
+	/* P2P never set up (role none, state none), the sender associated or not */
+	CHECK(!rtw_rx_p2p_presence_answered(0, 1, 0), "a stranger answered by an interface without P2P");
+	CHECK(!rtw_rx_p2p_presence_answered(0, 1, 1), "an associated station answered by an interface without P2P");
+	/* a P2P device or client (not the owner) */
+	CHECK(!rtw_rx_p2p_presence_answered(0, 0, 0), "a stranger answered by a P2P device or client");
+	CHECK(!rtw_rx_p2p_presence_answered(0, 0, 1), "a station answered by a P2P device or client");
+	/* the group owner */
+	CHECK(!rtw_rx_p2p_presence_answered(1, 0, 0), "a stranger answered by the group owner");
+	CHECK(rtw_rx_p2p_presence_answered(1, 0, 1), "an associated station not answered by the group owner");
+	/* a group owner role left over in P2P state none */
+	CHECK(!rtw_rx_p2p_presence_answered(1, 1, 1), "answered in P2P state none");
+
+	for (m = 0; m < 8; m++) {
+		int go = m & 1, none = !!(m & 2), assoc = !!(m & 4);
+
+		CHECK(rtw_rx_p2p_presence_answered(go, none, assoc) == (go && !none && assoc),
+		      "role GO %d, state none %d, sender associated %d", go, none, assoc);
+	}
+}
+
+/*
  * A management frame with the Order bit: 4 bytes of HT Control sit between
  * the header and the body. The fixed fields are counted behind them, and
  * rtw_rx_mgmt_strip_htc() leaves the frame every handler expects.
@@ -353,6 +382,7 @@ void test_hdr(u64 seed)
 
 	test_action_min();
 	test_action_body_ok();
+	test_p2p_presence();
 
 	/* every frame control, every length up to past the longest header + fixed fields */
 	for (fc0 = 0; fc0 < 256; fc0++)

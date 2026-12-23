@@ -1,0 +1,29 @@
+# The driver's own Wi-Fi Direct handler (the branch of OnAction_p2p() that
+# runs when P2P was not enabled through cfg80211: every plain station and
+# access point) answers a presence request only as a group owner, to one of
+# its associated stations, as rtw_rx_p2p_presence_answered() decides
+# (include/rtw_rx_frame.h; tools/rx-parser-test tests it). The frame arrives
+# from anyone in range who knows the adapter's address.
+
+rule the legacy Wi-Fi Direct handler answers a presence request only for a group owner whose associated station sent it
+in core/rtw_mlme_ext.c OnAction_p2p
+# the cfg80211 branch hands every frame up and stops there, as before; no
+# other subtype of the driver's own branch calls anything
+guard if \(adapter_wdev_data\(padapter\)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211 ?\) => rtw_cfg80211_rx_action_p2p\(padapter, precv_frame\);
+order rtw_cfg80211_rx_action_p2p\(padapter, precv_frame\); => return _SUCCESS;
+only ^[A-Za-z_][A-Za-z0-9_]*\( => ^(rtw_cfg80211_rx_action_p2p|process_p2p_presence_req)\(
+guard if \(rtw_rx_p2p_presence_answered\(rtw_p2p_chk_role\(pwdinfo, P2P_ROLE_GO\), rtw_p2p_chk_state\(pwdinfo, P2P_STATE_NONE\), p2p_presence_sender_assoc\(padapter, get_addr2_ptr\(pframe\)\)\)\) => process_p2p_presence_req\(pwdinfo, pframe, len\);
+in core/rtw_mlme_ext.c
+count 1 process_p2p_presence_req\(
+in core/rtw_mlme_ext.c p2p_presence_sender_assoc
+order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => psta = rtw_get_stainfo_locked\(pstapriv, ta\); => assoc = psta && rtw_ap_sta_associated\(psta\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+
+rule a presence response is built only for the request it answers
+in core/rtw_p2p.c
+count 1 issue_p2p_presence_resp\(pwdinfo, get_addr2_ptr\(pframe\), status, dialogToken\);
+count 1 issue_p2p_presence_resp\(pwdinfo,
+never process_p2p_presence_req\(pwdinfo
+in os_dep/linux/ioctl_cfg80211.c
+never process_p2p_presence_req\(
+in os_dep/linux/ioctl_linux.c
+never process_p2p_presence_req\(
