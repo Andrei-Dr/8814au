@@ -16,6 +16,7 @@
 
 #include <drv_types.h>
 #include <rtw_tx_key.h>
+#include <rtw_rx_body.h>	/* RTW_EAPOL_KEY_END */
 #include <hal_data.h>
 #ifdef PLATFORM_LINUX
 #include <net/sock.h>
@@ -1784,8 +1785,18 @@ get_sta_info:
 			}
 		}
 
-	} else if (0x888e == pattrib->ether_type)
-		parsing_eapol_packet(padapter, pktfile.cur_addr, pktfile.pkt_len, psta, 1);
+	} else if (0x888e == pattrib->ether_type) {
+		/*
+		 * The parser tells the message by its first RTW_EAPOL_KEY_END
+		 * bytes and is handed those, as far as the frame has them,
+		 * through the reader. cur_addr can be read only as far as the
+		 * linear part of the frame goes, and pkt_len counts all of it.
+		 */
+		u8 eapol[RTW_EAPOL_KEY_END];
+		uint eapol_len = _rtw_pktfile_read(&pktfile, eapol, sizeof(eapol));
+
+		parsing_eapol_packet(padapter, eapol, eapol_len, psta, 1);
+	}
 #if defined (DBG_ARP_DUMP) || defined (DBG_IP_R_MONITOR)
 	else if (pattrib->ether_type == ETH_P_ARP) {
 		u8 arp[28] = {0};

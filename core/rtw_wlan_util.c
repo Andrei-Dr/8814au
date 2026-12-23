@@ -2950,8 +2950,14 @@ void parsing_eapol_packet(_adapter *padapter, u8 *key_payload, u32 len, struct s
 	case RTW_EAPOL_GROUP_2:
 		RTW_PRINT("%s eapol packet - WPA Group Key 2/2\n", trx_msg);
 
-		/* WPA key-handshake has completed */
-		if (psta && psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK)
+		/*
+		 * WPA key-handshake has completed: when the station's own
+		 * group 2/2 arrives. It is the supplicant's message, which an
+		 * access point never sends, and only an access point keeps the
+		 * flag in a station's entry: a frame on its way out to a
+		 * station (trx_type 1) is another host's and ends nothing.
+		 */
+		if (psta && !trx_type && psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK)
 			psta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);
 		break;
 	case RTW_EAPOL_4WAY_1:

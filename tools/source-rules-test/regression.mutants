@@ -2504,3 +2504,31 @@ perl s/if \(_rtw_pktfile_read\(&ppktfile, \(u8 \*\)&ip_hdr, sizeof\(ip_hdr\)\) =
 mutant regression 1578 (tx-classify.rules): set_qos() maps the TOS of a header of which the frame holds two bytes
 file core/rtw_xmit.c
 perl s/== sizeof\(ip_hdr\)\)\n\t\t\tUserPriority/>= 2)\n\t\t\tUserPriority/
+
+mutant regression 1579 (tx-classify.rules): the parser is handed the frame's own data and the whole length left of the frame again
+file core/rtw_xmit.c
+perl s/parsing_eapol_packet\(padapter, eapol, eapol_len, psta, 1\);/parsing_eapol_packet(padapter, pktfile.cur_addr, pktfile.pkt_len, psta, 1);/
+
+mutant regression 1580 (tx-classify.rules): the parser is handed the size of the buffer, not the count the reader returned
+file core/rtw_xmit.c
+perl s/parsing_eapol_packet\(padapter, eapol, eapol_len, psta, 1\);/parsing_eapol_packet(padapter, eapol, sizeof(eapol), psta, 1);/
+
+mutant regression 1581 (tx-classify.rules): the read into the parser's buffer asks for all that is left of the frame
+file core/rtw_xmit.c
+perl s/_rtw_pktfile_read\(&pktfile, eapol, sizeof\(eapol\)\)/_rtw_pktfile_read(&pktfile, eapol, pktfile.pkt_len)/
+
+mutant regression 1582 (tx-classify.rules): the parser's buffer is shorter than the key descriptor the parser reads
+file core/rtw_xmit.c
+perl s/u8 eapol\[RTW_EAPOL_KEY_END\];/u8 eapol[RTW_EAPOL_HDR_LEN];/
+
+mutant regression 1583 (tx-classify.rules): a group message 2/2 on its way out to a station ends that station's key handshake again
+file core/rtw_wlan_util.c
+perl s/if \(psta && !trx_type && psecuritypriv/if (psta && psecuritypriv/
+
+mutant regression 1584 (tx-classify.rules): only a group message 2/2 on its way out ends the key handshake, the received one no more
+file core/rtw_wlan_util.c
+perl s/if \(psta && !trx_type && psecuritypriv/if (psta && trx_type && psecuritypriv/
+
+mutant regression 1585 (tx-classify.rules): a second message, sent or received, ends the key handshake
+file core/rtw_wlan_util.c
+perl s/(\tcase RTW_EAPOL_4WAY_4:\n)/$1\t\tif (psta)\n\t\t\tpsta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);\n/

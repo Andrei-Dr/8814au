@@ -85,6 +85,10 @@ mutant "site: parsing_eapol_packet() reads past the length it was handed" $W \
 	's/switch \(rtw_eapol_kind\(key_payload, len\)\)/switch (rtw_eapol_kind(key_payload, len + 2))/'
 mutant "site: group 1/2 ends the WPA handshake" $W \
 	's/(\tcase RTW_EAPOL_GROUP_1:\n)/$1\t\tif (psta)\n\t\t\tpsta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);\n/'
+mutant "site: a group 2/2 on its way out ends the WPA handshake" $W \
+	's/if \(psta && !trx_type && psecuritypriv/if (psta \&\& psecuritypriv/'
+mutant "site: only a group 2/2 on its way out ends the WPA handshake" $W \
+	's/if \(psta && !trx_type && psecuritypriv/if (psta \&\& trx_type \&\& psecuritypriv/'
 mutant "site: the RX path hands over a frame shorter than an Ethernet header" $R \
 	's/\tif \(ntohs\(ehdr->h_proto\) == 0x888e && pkt_len >= ETH_HLEN\)\n/\tif (ntohs(ehdr->h_proto) == 0x888e)\n/'
 
