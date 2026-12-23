@@ -8779,6 +8779,7 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 	struct xmit_frame	*pmgntframe;
 	struct pkt_attrib	*pattrib;
 	unsigned char	*pframe;
+	u8			*end;
 	struct rtw_ieee80211_hdr *pwlanhdr;
 	unsigned short *fctrl;
 	unsigned int	rate_len;
@@ -8830,6 +8831,7 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
 
 	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
+	end = rtw_mgnt_frame_end(pmgntframe);
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
 
 
@@ -8868,7 +8870,15 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 #ifdef CONFIG_IOCTL_CFG80211
 			if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
 				/* the saved WPS IE goes where the beacon's own one is */
-				u32 wps_bcn_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_BEACON), pframe + wps_offset);
+				bool no_room = false;
+				u32 wps_room = rtw_frame_room(pframe + wps_offset, end);
+				u32 wps_bcn_len;
+
+				/* what follows the saved element in the beacon's own elements keeps its room */
+				wps_room = wps_room > remainder_ielen ? wps_room - remainder_ielen : 0;
+				wps_bcn_len = rtw_mlme_copy_ies_room(pmlmepriv, BIT(RTW_MLME_IE_WPS_BEACON), pframe + wps_offset, wps_room, &no_room);
+				if (no_room)
+					rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WPS);
 
 				if (wps_bcn_len) {
 					_rtw_memcpy(pframe, cur_network->IEs, wps_offset);
@@ -8982,13 +8992,21 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 #ifdef CONFIG_P2P
 		if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO)) {
 			u32 len;
+			bool no_room = false;
 #ifdef CONFIG_IOCTL_CFG80211
 			if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-				len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_BEACON), pframe);
+				len = rtw_mlme_copy_ies_room(pmlmepriv, BIT(RTW_MLME_IE_P2P_BEACON), pframe, rtw_frame_room(pframe, end), &no_room);
+				if (no_room)
+					rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_P2P);
 			} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 			{
-				len = build_beacon_p2p_ie(pwdinfo, pframe);
+				if (rtw_frame_room(pframe, end) >= 2 + MAX_P2P_IE_LEN) {
+					len = build_beacon_p2p_ie(pwdinfo, pframe);
+				} else {
+					len = 0;
+					rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_P2P);
+				}
 			}
 
 			pframe += len;
@@ -8999,7 +9017,10 @@ void issue_beacon(_adapter *padapter, int timeout_ms)
 #endif /* CONFIG_MCC_MODE*/
 
 #ifdef CONFIG_WFD
-			len = rtw_append_beacon_wfd_ie(padapter, pframe);
+			no_room = false;
+			len = rtw_append_beacon_wfd_ie_room(padapter, pframe, rtw_frame_room(pframe, end), &no_room);
+			if (no_room)
+				rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WFD);
 			pframe += len;
 			pattrib->pktlen += len;
 #endif

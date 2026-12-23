@@ -41,6 +41,7 @@ u32 build_provdisc_req_wfd_ie(struct wifidirect_info *pwdinfo, u8 *pbuf);
 u32 build_provdisc_resp_wfd_ie(struct wifidirect_info *pwdinfo, u8 *pbuf);
 
 u32 rtw_append_beacon_wfd_ie(_adapter *adapter, u8 *pbuf);
+u32 rtw_append_beacon_wfd_ie_room(_adapter *adapter, u8 *pbuf, u32 room, bool *no_room);
 u32 rtw_append_probe_req_wfd_ie(_adapter *adapter, u8 *pbuf);
 u32 rtw_append_probe_resp_wfd_ie(_adapter *adapter, u8 *pbuf);
 u32 rtw_append_probe_resp_wfd_ie_room(_adapter *adapter, u8 *pbuf, u32 room, bool *no_room);
