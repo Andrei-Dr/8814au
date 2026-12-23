@@ -652,6 +652,109 @@ static void test_body_starts(void)
  * element too short for its handler. Each handler is stood in for by the
  * bytes it reads without asking.
  */
+/*
+ * rtw_wmm_edca_usable() and rtw_wmm_aifsn(): the EDCA records of a WMM
+ * parameter element are taken as mac80211 takes them. A record with an
+ * ECWmin of 0 or above its ECWmax, or an access category left without a
+ * record, makes the set unusable; the AIFSN (raised to 2 when below it), the
+ * ACM bit and the TXOP limit never do. The records are exactly 16 bytes, so
+ * a byte read past them trips the address sanitizer.
+ */
+static void wmm_recs(u8 *rec, const u8 *aci, u8 aifsn, u8 cw, u16 txop)
+{
+	unsigned int i;
+
+	for (i = 0; i < 4; i++) {
+		rec[4 * i] = (u8)(aci[i] << 5 | (aifsn & 0x0f));
+		rec[4 * i + 1] = cw;
+		rec[4 * i + 2] = (u8)txop;
+		rec[4 * i + 3] = (u8)(txop >> 8);
+	}
+}
+
+/* the model: every record's window usable, and each of the four categories named exactly once */
+static int wmm_model(const u8 *rec)
+{
+	unsigned int i, n[4] = { 0, 0, 0, 0 };
+
+	for (i = 0; i < 4; i++) {
+		unsigned int lo = rec[4 * i + 1] % 16, hi = rec[4 * i + 1] / 16;
+
+		if (lo < 1 || hi < lo)
+			return 0;
+		n[(rec[4 * i] / 32) % 4]++;
+	}
+	return n[0] == 1 && n[1] == 1 && n[2] == 1 && n[3] == 1;
+}
+
+static void test_wmm_edca(unsigned long iters, struct t_rng *r)
+{
+	static const u8 order[4] = { 0, 1, 2, 3 }, shuffled[4] = { 3, 1, 0, 2 };
+	static const u8 aifsns[] = { 0, 1, 2, 3, 7, 15 };
+	static const u16 txops[] = { 0, 1, 47, 94, 0x7fff, 0xffff };
+	u8 rec[16], aci[4];
+	unsigned int p, v, i, a;
+	unsigned long k;
+
+	/* a usual set (AIFSN 3, ECWmin 4, ECWmax 10), the categories in any order */
+	wmm_recs(rec, order, 3, 0xa4, 0);
+	CHECK(rtw_wmm_edca_usable(rec) == 1, "wmm: a usual set");
+	wmm_recs(rec, shuffled, 3, 0xa4, 0);
+	CHECK(rtw_wmm_edca_usable(rec) == 1, "wmm: a usual set, its records in another order");
+
+	/* the AIFSN, the ACM bit and the TXOP limit leave the set usable */
+	for (i = 0; i < ARRAY_SIZE(aifsns); i++)
+		for (a = 0; a < ARRAY_SIZE(txops); a++)
+			for (p = 0; p < 4; p++) {
+				wmm_recs(rec, order, 3, 0xa4, 0);
+				rec[4 * p] = (u8)(p << 5 | aifsns[i]);
+				rec[4 * p + 2] = (u8)txops[a];
+				rec[4 * p + 3] = (u8)(txops[a] >> 8);
+				CHECK(rtw_wmm_edca_usable(rec) == 1, "wmm: AIFSN %u TXOP %u in record %u", aifsns[i], txops[a], p);
+				rec[4 * p] |= 0x10;
+				CHECK(rtw_wmm_edca_usable(rec) == 1, "wmm: ACM set in record %u", p);
+			}
+
+	/* every window byte in every record: usable only with ECWmin not 0 and not above ECWmax */
+	for (p = 0; p < 4; p++)
+		for (v = 0; v < 256; v++) {
+			int want = (v & 0x0f) != 0 && (v & 0x0f) <= (v >> 4);
+
+			wmm_recs(rec, order, 2, 0xa4, 0);
+			rec[4 * p + 1] = (u8)v;
+			CHECK(rtw_wmm_edca_usable(rec) == want, "wmm: window byte 0x%02x in record %u", v, p);
+		}
+	wmm_recs(rec, order, 2, 0x55, 0);
+	CHECK(rtw_wmm_edca_usable(rec) == 1, "wmm: ECWmin equal to ECWmax");
+	wmm_recs(rec, order, 2, 0x56, 0);
+	CHECK(rtw_wmm_edca_usable(rec) == 0, "wmm: ECWmin one above ECWmax");
+	wmm_recs(rec, order, 2, 0x01, 0);
+	CHECK(rtw_wmm_edca_usable(rec) == 0, "wmm: ECWmin 1, ECWmax 0");
+	wmm_recs(rec, order, 2, 0xf0, 0);
+	CHECK(rtw_wmm_edca_usable(rec) == 0, "wmm: a window of 0");
+
+	/* every naming of the four records: usable only when each category is named once */
+	for (v = 0; v < 256; v++) {
+		for (i = 0; i < 4; i++)
+			aci[i] = (u8)((v >> (2 * i)) & 3);
+		wmm_recs(rec, aci, 2, 0xa4, 0);
+		CHECK(rtw_wmm_edca_usable(rec) == wmm_model(rec), "wmm: categories %u %u %u %u", aci[0], aci[1], aci[2], aci[3]);
+	}
+
+	/* random records against the model */
+	for (k = 0; k < iters; k++) {
+		for (i = 0; i < 16; i++)
+			rec[i] = (u8)t_rand(r);
+		if (k & 1)
+			for (i = 0; i < 4; i++)
+				rec[4 * i] = (u8)((rec[4 * i] & 0x1f) | order[(i + k / 2) % 4] << 5);
+		CHECK(rtw_wmm_edca_usable(rec) == wmm_model(rec), "wmm: random round %lu", k);
+	}
+
+	for (v = 0; v < 256; v++)
+		CHECK(rtw_wmm_aifsn((u8)v) == ((v % 16) < 2 ? 2 : v % 16), "wmm: AIFSN of byte 0x%02x", v);
+}
+
 static void test_bcn_ie_min_len(void)
 {
 	/* HT operation of 22, 2, 1 and 0 bytes; operating mode notification of 1 and 0; ERP of 1 */
@@ -1271,6 +1374,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_client_desc();
 	test_body_starts();
 	test_bcn_ie_min_len();
+	test_wmm_edca(iters / 8 + 2000, &r);
 	test_sec_types_kept();
 	test_bcn_data();
 	test_ie_whole();

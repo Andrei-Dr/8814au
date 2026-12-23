@@ -1,0 +1,46 @@
+# The EDCA set a station takes from its AP's WMM parameter element (the scanned
+# BSS at the join, the association response, the beacons) goes through
+# rtw_wmm_edca_usable() (include/rtw_rx_ie.h, tested in tools/rx-parser-test)
+# ahead of the copy, as mac80211 takes it: an unusable set is not stored, and
+# an AIFSN below 2 is used as 2. The element the AP side builds for itself
+# from user space's beacon is not taken through it.
+
+rule a set with a window of 0, a window above its maximum or a category left without a record is not usable
+in include/rtw_rx_ie.h rtw_wmm_edca_usable
+guard if \(ecw_min == 0 \|\| ecw_min > ecw_max\) => return 0;
+need ^seen \|= 1u << \(\(rec\[4 \* i\] >> 5\) & 0x03\);$
+need ^return seen == 0x0f;$
+in include/rtw_rx_ie.h rtw_wmm_aifsn
+need ^return aifsn < 2 \? 2 : aifsn;$
+
+rule a station takes its AP's EDCA set only through rtw_wmm_param_take(), which refuses an unusable one ahead of the copy
+in core/rtw_wlan_util.c rtw_wmm_param_take
+guard if \(pIE->Length >= 6 \+ sizeof\(struct WMM_para_element\) && !rtw_wmm_edca_usable\(pIE->data \+ 6 \+ offsetof\(struct WMM_para_element, ac_param\)\)\) \{ => return _FALSE; before return WMM_param_handler\(padapter, pIE\);
+in core/rtw_mlme_ext.c OnAssocRsp
+need ^rtw_wmm_param_take\(padapter, pIE\);$
+in core/rtw_mlme_ext.c join_cmd_hdl
+need rtw_wmm_param_take\(padapter, pIE\);
+in core/rtw_wlan_util.c update_beacon_info
+need ^\(rtw_wmm_param_take\(padapter, pIE\)\) \? report_wmm_edca_update\(padapter\) : 0;$
+in core/rtw_mlme_ext.c
+never WMM_param_handler\(
+in core/rtw_wlan_util.c
+count 1 WMM_param_handler\(padapter, pIE\)
+in core/rtw_ap.c
+count 1 WMM_param_handler\(padapter, \(PNDIS_802_11_VARIABLE_IEs\)p\);
+
+rule the AIFS a station sets is that of an AIFSN of at least 2
+in core/rtw_wlan_util.c WMMOnAssocRsp
+need ^AIFS = rtw_wmm_aifsn\(pmlmeinfo->WMM_param\.ac_param\[i\]\.ACI_AIFSN\) \* pmlmeinfo->slotTime \+ aSifsTime;$
+never ^AIFS = \(pmlmeinfo->WMM_param
+
+rule a refused set is said once per link
+in core/rtw_wlan_util.c rtw_wmm_param_take
+guard if \(!pmlmeinfo->WMM_refused_said\) \{ => pmlmeinfo->WMM_refused_said = 1;
+in core/rtw_mlme_ext.c join_cmd_hdl
+order pmlmeinfo->WMM_enable = 0; => pmlmeinfo->WMM_refused_said = 0;
+call pmlmeinfo->WMM_refused_said = 0; before rtw_wmm_param_take\(padapter, pIE\);
+in core/rtw_wlan_util.c
+count 1 WMM_refused_said = 1;
+in core/rtw_mlme_ext.c
+never WMM_refused_said = 1;

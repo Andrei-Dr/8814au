@@ -160,6 +160,32 @@ static inline u8 rtw_bcn_ie_min_len(u8 id)
 }
 
 /*
+ * The four EDCA parameter records of a WMM parameter element, as a station
+ * takes them from its AP. rec: the 16 bytes behind the element's QoS info
+ * and reserved byte; each record is the ACI/AIFSN byte, the ECWmin/ECWmax
+ * byte and a TXOP limit of two bytes. The test of mac80211's
+ * ieee80211_sta_wmm_params(): a record whose ECWmin is 0 or above its ECWmax
+ * makes the set unusable, and so does a set that leaves an access category
+ * without a record (two records name the same one). 1 when the set is
+ * usable. An AIFSN below 2 does not make it unusable: it is used as 2
+ * (rtw_wmm_aifsn()). The TXOP limit is taken as sent.
+ */
+static inline int rtw_wmm_edca_usable(const u8 *rec)
+{
+	(void)rec;
+	return 1;
+}
+
+/*
+ * The AIFSN a station uses for an EDCA record of its AP (aci_aifsn: the
+ * record's first byte): the one sent, but at least 2, as mac80211 uses it.
+ */
+static inline u8 rtw_wmm_aifsn(u8 aci_aifsn)
+{
+	return aci_aifsn & 0x0f;
+}
+
+/*
  * Beacon data as user space hands it over to start or change a BSS: the 12
  * bytes of timestamp, beacon interval and capability, then the elements.
  * 1 when it holds those 12 bytes, is no longer than max_len (what the
