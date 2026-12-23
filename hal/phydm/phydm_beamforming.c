@@ -1415,6 +1415,18 @@ beamforming_start_sw(
 #endif
 #endif
 
+	/*
+	 * A sounding round of our own (the beamformer role) starts only while
+	 * the radio is on the operating channel (rtw_radio_on_oper_ch()): away,
+	 * a scan dwells on another channel, the beamformee is not there, and
+	 * the announcement and the sounding frame would go out where it cannot
+	 * hear them. Nothing is marked in progress; the round is skipped and
+	 * beamforming_timer_callback() re-arms the period timer whatever this
+	 * returns, so the next period sounds.
+	 */
+	if (rtw_radio_on_oper_ch(dm->adapter) != _TRUE)
+		return false;
+
 	if (beam_info->is_mu_sounding) {
 		beam_info->is_mu_sounding_in_progress = true;
 		entry = &beam_info->beamformee_entry[idx];
