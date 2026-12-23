@@ -161,6 +161,20 @@ static void sta_life_reap_pending(_adapter *padapter)
 	(void)padapter;
 }
 
+/*
+ * The first half alone and then the second, for a case that looks at the
+ * entry between them: on this source, the free, and nothing.
+ */
+static bool sta_life_retire_only(_adapter *padapter, struct sta_info *psta, u32 session)
+{
+	return rtw_free_stainfo_session(padapter, psta, session);
+}
+
+static void sta_life_reap_retired(_adapter *padapter)
+{
+	(void)padapter;
+}
+
 /* ------------------------------------------------------------------ the table */
 
 static _adapter *ad;
@@ -668,6 +682,42 @@ static void case_sleep_bit_after_free(void)
  * one is back in the pool before the block goes, and nothing they held is
  * left allocated.
  */
+/*
+ * An AP's station is named by the two HAL tables indexed by its id from its
+ * association on: phydm's station table (update_sta_info_apmode()) and the
+ * id table's pointer (rtw_alloc_macid()). The first half of its free takes
+ * it out of both, so no reader of either reaches the slot once the pool has
+ * handed it to another station; the id and the association id stay the
+ * entry's until the second half, so no other entry takes them while a late
+ * holder can still use them.
+ */
+static void case_hal_slots_after_retire(void)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	u32 session;
+	struct sta_info *psta = sta_assoc(3, &session);
+	u8 id = psta->cmn.mac_id;
+
+	rtw_hal_set_odm_var(ad, HAL_ODM_STA_INFO, psta, _TRUE);
+	if (!id || ad->macid_ctl.sta[id] != psta || ad->phydm_sta_info[id] != &psta->cmn) {
+		FAIL("setup: the station holds no id named in both tables");
+		return;
+	}
+	if (!sta_life_retire_only(ad, psta, session)) {
+		FAIL("setup: the retire did not take the entry");
+		return;
+	}
+	if (ad->phydm_sta_info[id])
+		FAIL("the phydm station table still names the entry after its retire");
+	else if (ad->macid_ctl.sta[id])
+		FAIL("the id table still names the entry after its retire");
+	else if (!ad->macid_ctl.used[id])
+		FAIL("the retire gave back the HAL id");
+	else if (pstapriv->sta_aid[3] != psta)
+		FAIL("the retire gave back the association id");
+	sta_life_reap_retired(ad);
+}
+
 static void case_teardown_with_retired(void)
 {
 	u32 s1, s2;
@@ -761,6 +811,8 @@ static const struct sta_case cases[] = {
 	{ "guard: an entry retired after the last stop of the command thread", case_retire_after_last_stop, NULL, NULL },
 	{ "guard: the teardown's first step run twice", case_shutdown_twice, NULL, NULL },
 	{ "guard: the init's error path before anything ran", case_init_error_path, NULL, NULL },
+	{ "the HAL tables after the first half of an AP station's free", case_hal_slots_after_retire,
+	  "the retire gave back the HAL id", NULL },
 	{ "an authentication linked after the free", case_auth_linked_after_free, "sanitizer in OnAuth()", NULL },
 	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer in OnAssocReq()", NULL },
 	{ "a frame queued after the free", case_frame_queued_after_free, "sanitizer in xmit_enqueue()", NULL },

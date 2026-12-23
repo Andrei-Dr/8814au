@@ -295,6 +295,8 @@ typedef struct _ADAPTER {
 	struct recv_priv recvpriv;
 	struct wireless_dev *rtw_wdev;
 	struct shim_macid_ctl macid_ctl;
+	/* phydm's station table: one row per HAL id, naming the entry's cmn */
+	void *phydm_sta_info[SHIM_MACID_NUM];
 	/* the command thread, as far as its stop reads it */
 	void *cmdThread;
 	struct cmd_priv { int cmd_queue_sema; } cmdpriv;
@@ -482,7 +484,13 @@ static inline u64 rtw_tx_key_sta_end(struct sta_info *p) { return p->dot11txpn.v
 static inline bool rtw_is_pre_link_sta(struct sta_priv *s, u8 *a) { (void)s; (void)a; return false; }
 #define rtw_mi_update_iface_status(m, s) do { (void)(m); (void)(s); } while (0)
 #define rtw_sta_stats_reset(a, p) do { (void)(a); (void)(p); } while (0)
-#define rtw_hal_set_odm_var(a, v, p, s) do { (void)(a); (void)(p); } while (0)
+/* phydm's row of the entry's id, set and cleared by that id, as hal_dm.c does */
+static inline void rtw_hal_set_odm_var(_adapter *a, int v, struct sta_info *psta, int set)
+{
+	if (v != HAL_ODM_STA_INFO || psta->cmn.mac_id >= SHIM_MACID_NUM)
+		return;
+	a->phydm_sta_info[psta->cmn.mac_id] = set ? (void *)&psta->cmn : NULL;
+}
 #define rtw_os_wake_queue_at_free_stainfo(a, c) do { (void)(a); (void)(c); } while (0)
 #define rtw_rx_park_drop_sta(a, p) do { (void)(a); (void)(p); } while (0)
 /* the defrag queue and its count are tools/rx-parser-test's */
