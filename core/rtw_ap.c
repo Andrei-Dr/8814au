@@ -17,6 +17,7 @@
 #include <drv_types.h>
 #include <hal_data.h>
 #include <rtw_zero_keep.h>
+#include <rtw_sta_evict.h>
 
 #ifdef CONFIG_AP_MODE
 
@@ -673,12 +674,19 @@ void	expire_timeout_chk(_adapter *padapter)
 			#endif /* CONFIG_ACTIVE_KEEP_ALIVE_CHECK */
 
 			psta->keep_alive_trycnt = 0;
-			del_asoc_list[i] = chk_alive_list[i];
 			_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 			if (rtw_is_list_empty(&psta->asoc_list) == _FALSE) {
 				rtw_list_delete(&psta->asoc_list);
 				pstapriv->asoc_list_cnt--;
 				STA_SET_MESH_PLINK(psta, NULL);
+				/*
+				 * Ended below by this pass, which took it off the list. An
+				 * entry that left the list since the walk above was taken
+				 * off by another context, under this lock, and that context
+				 * ends it: a second teardown would tell user space twice and
+				 * queue a second delete event for one association.
+				 */
+				del_asoc_list[i] = chk_alive_list[i];
 			}
 			_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 		}
@@ -3881,6 +3889,207 @@ void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end)
 	if (rx_end->sta && rx_end->tids)
 		send_delba_rx_end(padapter, rx_end->sta, rx_end->session, rx_end->tids);
 #endif
+}
+
+/*
+ * How long an entry of a full station table is left alone before it may give
+ * way (rtw_sta_evict.h), as time elapsed on the clock since the entry's time,
+ * whatever passes of the expiry fell into it:
+ * - a station that only authenticated, since its entry was handed out:
+ *   RTW_AP_EVICT_AUTH_PASSES periods of the expiry (RTW_DYNAMIC_CHECK_MS).
+ *   After an open-system authentication the association request follows
+ *   well within one. An authentication that runs in user space (SAE) keeps
+ *   the entry in this turn for as long as it takes: one slower than the
+ *   floor is, with a full table, the entry that gives way;
+ * - an association without its pairwise key, since it was last accepted: the
+ *   periods the expiry itself gives a station to authenticate and to
+ *   associate (auth_to and assoc_to of the table). A handshake with a
+ *   passphrase ends well inside that; a join whose key comes later (an
+ *   802.1X exchange with a slow server) is, with a full table, the entry
+ *   that gives way.
+ */
+#define RTW_AP_EVICT_AUTH_PASSES 1
+#define RTW_AP_EVICT_AUTH_FLOOR_MS (RTW_AP_EVICT_AUTH_PASSES * RTW_DYNAMIC_CHECK_MS)
+#define RTW_AP_EVICT_NOKEY_FLOOR_MS(stapriv) (((stapriv)->auth_to + (stapriv)->assoc_to) * RTW_DYNAMIC_CHECK_MS)
+
+/* what making room came to (rtw_ap_sta_evict()) */
+enum rtw_ap_evict {
+	RTW_AP_EVICT_NONE,	/* no entry may give way */
+	RTW_AP_EVICT_FREED,	/* an entry is back in the pool */
+	RTW_AP_EVICT_QUEUED,	/* an association is ending: its entry comes back with its delete event */
+};
+
+/*
+ * In which turn an entry of the list its caller walks, under that list's
+ * lock, may give way (rtw_sta_evict.h). An entry is on one of the two lists
+ * at most: OnAuth() and OnAssocReq() take it off one before they put it on
+ * the other. The key management is the BSS's, not what the station's
+ * association request named: a station that named no cipher is associated
+ * in such a BSS all the same, and holds no key.
+ */
+static enum rtw_sta_evict_tier rtw_ap_sta_evict_tier(_adapter *padapter, struct sta_info *psta, bool on_auth_list)
+{
+	struct rtw_sta_evict_facts facts;
+
+	facts.own = _rtw_memcmp(psta->cmn.mac_addr, adapter_mac_addr(padapter), ETH_ALEN) ? true : false;
+	facts.group = IS_MCAST(psta->cmn.mac_addr) ? true : false;
+	facts.on_auth_list = on_auth_list;
+	facts.on_asoc_list = !on_auth_list;
+	facts.bss_keyed = rtw_ap_bss_keyed(padapter) ? true : false;
+	facts.key_installed = psta->bpairwise_key_installed == _TRUE;
+
+	return rtw_sta_evict_tier(&facts);
+}
+
+/*
+ * Room in a full station table for a station that comes new: the entry
+ * that holds no key and has not completed, and whose time is longest ago,
+ * gives way (rtw_sta_evict.h). Stations that authenticated and did not
+ * associate first, by the time their entry was handed out; only when none
+ * of them may, an association of a BSS with key management whose pairwise
+ * key is not installed, by the time it was last accepted. None before the
+ * floor of its turn has elapsed since that time (RTW_AP_EVICT_AUTH_FLOOR_MS,
+ * RTW_AP_EVICT_NOKEY_FLOOR_MS()): a table of entries younger than that
+ * gives none, and the station that comes new is refused.
+ *
+ * Called from the receive path (OnAuth()), so both ends are the ones that
+ * path already runs:
+ * - an entry of the authentication list leaves as its expiry frees one
+ *   (expire_auth_list()): chosen, taken off the list and its session read
+ *   in one hold of auth_list_lock, freed by that session after the lock was
+ *   let go. The entry is back in the pool when this returns;
+ * - an association leaves through ap_free_sta_locked(), as one that user
+ *   space removes (cfg80211_rtw_del_station()): off the list and torn down
+ *   in one hold of asoc_list_lock, with the deauthentication sent, user
+ *   space told, the key cleared, and the delete event queued. That event
+ *   frees the entry in the command thread (it writes to the chip, which
+ *   this context cannot), so the entry is not back yet when this returns.
+ *
+ * An entry that another holder is freeing (its session ended, the free not
+ * yet at the list's lock) is passed over: it comes back by itself, and it
+ * is nothing this function could free. A session that ends right after the
+ * look costs nothing more than the room: the free by session does nothing.
+ *
+ * No list lock is held across the other's, and none under sta_hash_lock.
+ */
+static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct ap_sta_rx_end rx_end = { NULL, 0, 0 };
+	enum rtw_sta_evict_tier tier, victim_tier = RTW_STA_EVICT_NEVER;
+	systime now;
+	systime auth_floor = rtw_ms_to_systime(RTW_AP_EVICT_AUTH_FLOOR_MS);
+	systime nokey_floor = rtw_ms_to_systime(RTW_AP_EVICT_NOKEY_FLOOR_MS(pstapriv));
+	unsigned long age, victim_age = 0;
+	struct sta_info *psta, *victim = NULL;
+	u32 session, victim_session = 0;
+	_list *phead, *plist;
+	u8 updated = _FALSE;
+	_irqL irqL;
+
+	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
+	/* the clock, read in this hold: no time on an entry of the list is after it, so no age wraps */
+	now = rtw_get_current_time();
+	phead = &pstapriv->auth_list;
+	plist = get_next(phead);
+	while ((rtw_end_of_queue_search(phead, plist)) == _FALSE) {
+		psta = LIST_CONTAINOR(plist, struct sta_info, auth_list);
+		plist = get_next(plist);
+
+		session = READ_ONCE(psta->session);
+		if (!rtw_sta_session_live(session))
+			continue;
+		tier = rtw_ap_sta_evict_tier(padapter, psta, true);
+		age = rtw_sta_evict_age(now, psta->first_seen);
+		if (rtw_sta_evict_before(tier, age, auth_floor, nokey_floor, victim_tier, victim_age)) {
+			victim = psta;
+			victim_session = session;
+			victim_tier = tier;
+			victim_age = age;
+		}
+	}
+	if (victim) {
+		rtw_list_delete(&victim->auth_list);
+		pstapriv->auth_list_cnt--;
+	}
+	_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
+
+	if (victim) {
+		RTW_INFO(FUNC_ADPT_FMT" no entry free: "MAC_FMT" (authenticated, not associated) gives way\n"
+			, FUNC_ADPT_ARG(padapter), MAC_ARG(victim->cmn.mac_addr));
+		rtw_free_stainfo_session(padapter, victim, victim_session);
+		return RTW_AP_EVICT_FREED;
+	}
+
+	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	/* again in this hold: an association accepted since the read above would be of an age that wrapped */
+	now = rtw_get_current_time();
+	phead = &pstapriv->asoc_list;
+	plist = get_next(phead);
+	while ((rtw_end_of_queue_search(phead, plist)) == _FALSE) {
+		psta = LIST_CONTAINOR(plist, struct sta_info, asoc_list);
+		plist = get_next(plist);
+
+		if (!rtw_sta_session_live(READ_ONCE(psta->session)))
+			continue;
+		tier = rtw_ap_sta_evict_tier(padapter, psta, false);
+		age = rtw_sta_evict_age(now, psta->asoc_seen);
+		if (rtw_sta_evict_before(tier, age, auth_floor, nokey_floor, victim_tier, victim_age)) {
+			victim = psta;
+			victim_tier = tier;
+			victim_age = age;
+		}
+	}
+	if (victim) {
+		RTW_INFO(FUNC_ADPT_FMT" no entry free: "MAC_FMT" (associated, no pairwise key) gives way\n"
+			, FUNC_ADPT_ARG(padapter), MAC_ARG(victim->cmn.mac_addr));
+		rtw_list_delete(&victim->asoc_list);
+		pstapriv->asoc_list_cnt--;
+		/* the end of its receive reordering after the lock (ap_free_sta_locked()) */
+		updated = ap_free_sta_locked(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end);
+	}
+	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+
+	if (!victim)
+		return RTW_AP_EVICT_NONE;
+
+	ap_free_sta_rx_end(padapter, &rx_end);
+	associated_clients_update(padapter, updated, STA_INFO_UPDATE_ALL);
+	return RTW_AP_EVICT_QUEUED;
+}
+
+/*
+ * The entry of a station that comes new to an AP (its first Authentication
+ * frame). While the table has a free entry this is rtw_alloc_stainfo() and
+ * nothing else. When it has none, one entry that may give way does
+ * (rtw_ap_sta_evict()), and the allocation is tried once more if that
+ * entry is back already. NULL with *coming set: an association is ending
+ * to make room and its entry is not back yet; the caller has no entry for
+ * this frame, and one for the frame the station sends next.
+ */
+struct sta_info *rtw_ap_sta_alloc(_adapter *padapter, const u8 *addr, bool *coming)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct sta_info *psta;
+
+	*coming = false;
+
+	psta = rtw_alloc_stainfo(pstapriv, addr);
+	if (psta)
+		return psta;
+
+	switch (rtw_ap_sta_evict(padapter)) {
+	case RTW_AP_EVICT_FREED:
+		psta = rtw_alloc_stainfo(pstapriv, addr);
+		break;
+	case RTW_AP_EVICT_QUEUED:
+		*coming = true;
+		break;
+	default:
+		break;
+	}
+
+	return psta;
 }
 
 int rtw_ap_inform_ch_switch(_adapter *padapter, u8 new_ch, u8 ch_offset)

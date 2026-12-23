@@ -737,6 +737,8 @@ void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta, bool aso
 		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 		if (!rtw_is_list_empty(&psta->asoc_list))
 			rtw_sta_session_move(pstapriv, psta);
+		/* an association accepted now: a full table counts its turn from here (rtw_sta_evict.h) */
+		psta->asoc_seen = rtw_get_current_time();
 		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 	} else
 #endif
@@ -1006,6 +1008,10 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 		_rtw_init_stainfo(psta);
 		/* under sta_hash_lock: the entry is this station's from here */
 		WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
+		/* handed out now: the one write of this time (rtw_sta_evict.h) */
+		psta->first_seen = rtw_get_current_time();
+		/* no association yet: none older than the entry */
+		psta->asoc_seen = psta->first_seen;
 		/* its first key numbers above every frame an earlier entry sent: rtw_tx_key_first_pn() */
 		psta->dot11txpn.val = pstapriv->tx_pn_floor;
 

@@ -22,11 +22,13 @@ fail=0 total=0
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" "$tmp/inc" || exit 2
 	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$core"/rtw_wlan_util.c "$core"/rtw_cmd.c "$tmp/core"/ || exit 2
-	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$inc"/rtw_ht.h "$inc"/rtw_recv.h "$tmp/inc"/ || exit 2
+	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$inc"/rtw_ht.h "$inc"/rtw_recv.h "$inc"/rtw_sta_evict.h "$tmp/inc"/ || exit 2
 	cp "$osdep"/ioctl_cfg80211.c "$tmp/os_dep"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
+	# the header of the rule which entry gives way, beside shim.h: found there before the tree's own
+	cp "$tmp/inc/rtw_sta_evict.h" "$tmp"/ || return 2
 	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" STAH=inc/sta_info.h SECH=inc/rtw_security.h HTH=inc/rtw_ht.h RECVH=inc/rtw_recv.h WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
 	"$tmp/ap_auth_test" >"$tmp/run.log" 2>&1 || return 1
 	return 0
@@ -421,6 +423,123 @@ mutant "ADDBA request: a command dropped unrun forgets the answer of another cla
 	's/rtw_addba_answer_forget\(&sta->recvreorder_ctrl\[parm->tid\]\.addba_rsp\);/rtw_addba_answer_forget(\&sta->recvreorder_ctrl[0].addba_rsp);/'
 mutant "a request of ours whose command is dropped unrun keeps its class marked" rtw_cmd.c \
 	's/\t\tsta->htpriv\.candidate_tid_bitmap &= ~BIT\(parm->tid\);/\t\t;/'
+
+# a full table makes room for a station that comes new: which entry gives way (include/rtw_sta_evict.h)
+EV=inc/rtw_sta_evict.h
+mutant "full table: the AP's own entry may give way" $EV \
+	's/if \(f->own \|\| f->group\)/if (f->group)/'
+mutant "full table: the group's entry may give way" $EV \
+	's/if \(f->own \|\| f->group\)/if (f->own)/'
+mutant "full table: an entry with its pairwise key may give way" $EV \
+	's/\tif \(f->key_installed\)\n\t\treturn RTW_STA_EVICT_NEVER;\n//'
+mutant "full table: an association of a BSS without key management may give way" $EV \
+	's/return f->bss_keyed \? RTW_STA_EVICT_NOKEY : RTW_STA_EVICT_NEVER;/return RTW_STA_EVICT_NOKEY;/'
+mutant "full table: an association that is on the authentication list too is read as not associated" $EV \
+	's/(\tif \(f->on_asoc_list\)\n\t\treturn f->bss_keyed \? RTW_STA_EVICT_NOKEY : RTW_STA_EVICT_NEVER;\n)(\tif \(f->on_auth_list\)\n\t\treturn RTW_STA_EVICT_AUTH;\n)/$2$1/'
+mutant "full table: an entry that never gives way is chosen by its age" $EV \
+	's/\tif \(tier == RTW_STA_EVICT_NEVER\)\n\t\treturn false;\n//'
+mutant "full table: an association goes before a station that only authenticated" $EV \
+	's/return tier > best;/return tier < best;/'
+mutant "full table: the youngest entry gives way" $EV \
+	's/return age > best_age;/return age < best_age;/'
+mutant "full table: of two entries of one age the later met is chosen" $EV \
+	's/return age > best_age;/return age >= best_age;/'
+mutant "full table: the age compares two readings of a clock that wraps" $EV \
+	's/return now - seen;/return now > seen ? now - seen : 0;/'
+
+# ... how it is found and how it leaves (rtw_ap_sta_alloc(), rtw_ap_sta_evict(); OnAuth())
+mutant "full table: an entry gives way while another is free" rtw_ap.c \
+	's/(\t\*coming = false;\n)(\n\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)/$1\trtw_ap_sta_evict(padapter);\n$2/'
+mutant "full table: no second try once an entry is back in the pool" rtw_ap.c \
+	's/(\tcase RTW_AP_EVICT_FREED:\n)\t\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n/$1/'
+mutant "full table: the caller is not told that an association is ending" rtw_ap.c \
+	's/\t\t\*coming = true;\n/\t\t*coming = false;\n/'
+mutant "full table: the frame is refused while an entry is on its way back" $M \
+	's/\t\t\tif \(coming\)\n\t\t\t\treturn _FAIL;\n//'
+mutant "full table: OnAuth takes its entry from the pool alone" $M \
+	's/if \(rtw_ap_sta_alloc\(padapter, sa, &coming\)\)/if (rtw_alloc_stainfo(pstapriv, sa))/'
+mutant "full table: no station that only authenticated gives way" rtw_ap.c \
+	's/tier = rtw_ap_sta_evict_tier\(padapter, psta, true\);/tier = RTW_STA_EVICT_NEVER;/'
+mutant "full table: no association gives way" rtw_ap.c \
+	's/tier = rtw_ap_sta_evict_tier\(padapter, psta, false\);/tier = RTW_STA_EVICT_NEVER;/'
+mutant "full table: a station that only authenticated stays while an association is there" rtw_ap.c \
+	's/(\tif \(victim\) \{\n\t\trtw_list_delete\(&victim->auth_list\);)/\tif (victim \&\& !rtw_is_list_empty(\&pstapriv->asoc_list))\n\t\tvictim = NULL;\n$1/'
+mutant "full table: the first entry on the list gives way, whatever its age" rtw_ap.c \
+	's/age = rtw_sta_evict_age\(now, psta->(?:first|asoc)_seen\);/age = auth_floor + nokey_floor;/g'
+mutant "full table: a station entry that is being freed is chosen" rtw_ap.c \
+	's/\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n//'
+mutant "full table: an association that is being freed is chosen" rtw_ap.c \
+	's/\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n//'
+mutant "full table: the entry that gives way is freed by pointer" rtw_ap.c \
+	's/rtw_free_stainfo_session\(padapter, victim, victim_session\);/rtw_free_stainfo(padapter, victim);/'
+mutant "full table: the association that gives way is not counted off its list" rtw_ap.c \
+	's/(\t\trtw_list_delete\(&victim->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
+mutant "full table: the association that gives way is torn down on its list" rtw_ap.c \
+	's/\t\trtw_list_delete\(&victim->asoc_list\);\n\t\tpstapriv->asoc_list_cnt--;\n(\t\t\/\* the end of its receive reordering)/$1/'
+mutant "full table: the association that gives way gets no deauthentication" rtw_ap.c \
+	's/ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\)/ap_free_sta_locked(padapter, victim, _FALSE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, \&rx_end)/'
+mutant "full table: the association that gives way is torn down at once, in the receive path" rtw_ap.c \
+	's/ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\)/ap_free_sta_locked(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _FALSE, \&rx_end)/'
+mutant "full table: the teardown of the association is given no record of its receive reordering" rtw_ap.c \
+	's/(ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE,) &rx_end\)/$1 NULL)/'
+mutant "full table: the receive reordering of the association that gave way is not ended" rtw_ap.c \
+	's/\tap_free_sta_rx_end\(padapter, &rx_end\);\n(\tassociated_clients_update\(padapter, updated, STA_INFO_UPDATE_ALL\);\n\treturn RTW_AP_EVICT_QUEUED;)/$1/'
+mutant "full table: the stations left are not updated after an association gave way" rtw_ap.c \
+	's/\tassociated_clients_update\(padapter, updated, STA_INFO_UPDATE_ALL\);\n(\treturn RTW_AP_EVICT_QUEUED;)/$1/'
+mutant "full table: the AP's own entry is not told from a station's" rtw_ap.c \
+	's/facts\.own = _rtw_memcmp\(psta->cmn\.mac_addr, adapter_mac_addr\(padapter\), ETH_ALEN\) \? true : false;/facts.own = false;/'
+mutant "full table: the group's entry is not told from a station's" rtw_ap.c \
+	's/facts\.group = IS_MCAST\(psta->cmn\.mac_addr\) \? true : false;/facts.group = false;/'
+mutant "full table: the pairwise key of an entry is not read" rtw_ap.c \
+	's/facts\.key_installed = psta->bpairwise_key_installed == _TRUE;/facts.key_installed = false;/'
+mutant "full table: every BSS is read as one with key management" rtw_ap.c \
+	's/facts\.bss_keyed = rtw_ap_bss_keyed\(padapter\) \? true : false;/facts.bss_keyed = true;/'
+mutant "full table: key management is read from what the station's request named" rtw_ap.c \
+	's/facts\.bss_keyed = rtw_ap_bss_keyed\(padapter\) \? true : false;/facts.bss_keyed = psta->dot8021xalg == 1;/'
+
+# ... and the time an entry was handed out, which nothing writes again
+mutant "full table: an Authentication frame a station repeats makes its entry younger" $M \
+	's/(\t\tif \(pstat->auth_seq == 0\)\n\t\t\tpstat->expire_to = pstapriv->auth_to;\n)/$1\t\tpstat->first_seen = rtw_get_current_time();\n/'
+mutant "full table: an association request a station repeats makes its entry younger" $S \
+	's/(\tif \(rtw_sta_session_live\(psta->session\)\)\n\t\tWRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\);\n)/$1\tpsta->first_seen = rtw_get_current_time();\n/'
+mutant "full table: the time an entry is handed out is not kept" $S \
+	's/\t\tpsta->first_seen = rtw_get_current_time\(\);\n//'
+
+# ... and the floor of its turn, which no entry gives way before
+mutant "full table: an entry gives way before its floor has elapsed" $EV \
+	's/\tif \(age < \(tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor\)\)\n\t\treturn false;\n//'
+mutant "full table: an entry stays at the tick its floor has elapsed" $EV \
+	's/if \(age < \(tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor\)\)/if (age <= (tier == RTW_STA_EVICT_AUTH ? auth_floor : nokey_floor))/'
+mutant "full table: each turn takes the floor of the other" $EV \
+	's/tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor/tier == RTW_STA_EVICT_AUTH ? nokey_floor : auth_floor/'
+mutant "full table: an association takes the floor of a station that only authenticated" $EV \
+	's/tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor/tier == RTW_STA_EVICT_AUTH ? auth_floor : auth_floor/'
+mutant "full table: a station that only authenticated takes the floor of an association" $EV \
+	's/tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor/tier == RTW_STA_EVICT_AUTH ? nokey_floor : nokey_floor/'
+mutant "full table: the floor is asked behind the turn" $EV \
+	's/(\tif \(age < \(tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor\)\)\n\t\treturn false;\n)(\tif \(tier != best\)\n\t\treturn tier > best;\n)/$2$1/'
+mutant "full table: the floor of a station that only authenticated is not a time on the clock" rtw_ap.c \
+	's/systime auth_floor = rtw_ms_to_systime\(RTW_AP_EVICT_AUTH_FLOOR_MS\);/systime auth_floor = RTW_AP_EVICT_AUTH_FLOOR_MS;/'
+mutant "full table: the floor of an association is not a time on the clock" rtw_ap.c \
+	's/systime nokey_floor = rtw_ms_to_systime\(RTW_AP_EVICT_NOKEY_FLOOR_MS\(pstapriv\)\);/systime nokey_floor = RTW_AP_EVICT_NOKEY_FLOOR_MS(pstapriv);/'
+mutant "full table: a station that only authenticated has no floor" rtw_ap.c \
+	's/#define RTW_AP_EVICT_AUTH_PASSES 1\n/#define RTW_AP_EVICT_AUTH_PASSES 0\n/'
+mutant "full table: the floor of a station that only authenticated is two periods of the expiry" rtw_ap.c \
+	's/#define RTW_AP_EVICT_AUTH_PASSES 1\n/#define RTW_AP_EVICT_AUTH_PASSES 2\n/'
+mutant "full table: the floor of an association is the time of an authentication alone" rtw_ap.c \
+	's/\(\(\(stapriv\)->auth_to \+ \(stapriv\)->assoc_to\) \* RTW_DYNAMIC_CHECK_MS\)/(((stapriv)->auth_to) * RTW_DYNAMIC_CHECK_MS)/'
+mutant "full table: the floor of an association is the time of an association request alone" rtw_ap.c \
+	's/\(\(\(stapriv\)->auth_to \+ \(stapriv\)->assoc_to\) \* RTW_DYNAMIC_CHECK_MS\)/(((stapriv)->assoc_to) * RTW_DYNAMIC_CHECK_MS)/'
+mutant "full table: the floor of an association is a count of periods, not their time" rtw_ap.c \
+	's/\(\(\(stapriv\)->auth_to \+ \(stapriv\)->assoc_to\) \* RTW_DYNAMIC_CHECK_MS\)/((stapriv)->auth_to + (stapriv)->assoc_to)/'
+
+# ... and the time an association was last accepted, from which its turn counts
+mutant "full table: an association counts its turn from when its entry was handed out" rtw_ap.c \
+	's/age = rtw_sta_evict_age\(now, psta->asoc_seen\);/age = rtw_sta_evict_age(now, psta->first_seen);/'
+mutant "full table: an association accepted again counts its turn from the one before" $S \
+	's/\t\t\/\* an association accepted now:[^\n]*\n\t\tpsta->asoc_seen = rtw_get_current_time\(\);\n//'
+mutant "full table: the time of an association is not started with the entry" $S \
+	's/\t\t\/\* no association yet:[^\n]*\n\t\tpsta->asoc_seen = psta->first_seen;\n//'
 
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"

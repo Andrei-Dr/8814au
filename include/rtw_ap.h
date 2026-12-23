@@ -71,6 +71,8 @@ struct ap_sta_rx_end {
 };
 u8 ap_free_sta_locked(_adapter *padapter, struct sta_info *psta, bool active, u16 reason, bool enqueue, struct ap_sta_rx_end *rx_end);
 void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end);
+/* the entry of a station that comes new: a full table makes room first (rtw_sta_evict.h) */
+struct sta_info *rtw_ap_sta_alloc(_adapter *padapter, const u8 *addr, bool *coming);
 int rtw_sta_flush(_adapter *padapter, bool enqueue);
 int rtw_ap_inform_ch_switch(_adapter *padapter, u8 new_ch, u8 ch_offset);
 void start_ap_mode(_adapter *padapter);

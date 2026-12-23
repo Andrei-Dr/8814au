@@ -114,6 +114,8 @@ struct recv_reorder_ctrl {
 struct sta_info {
 	_list list, hash_list;
 	u32 session;
+	/* when the entry was handed out: the allocation writes it, the pool reads nothing of it */
+	unsigned long first_seen, asoc_seen;
 	struct {
 		u64 val;
 	} dot11txpn;
@@ -164,6 +166,7 @@ struct adapter {
 
 /* what the allocation calls besides the pool: none of it touches the pool */
 #define _rtw_init_stainfo(psta) ((void)(psta))
+#define rtw_get_current_time() 0UL
 #define WRITE_ONCE(x, v) ((x) = (v))
 #define _rtw_memcpy memcpy
 #define rtw_clear_bit(bit, p) ((void)(p))

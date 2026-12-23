@@ -2043,7 +2043,7 @@ perl s/rtw_sta_session_restart\(padapter, psta, true\);/rtw_sta_session_restart(
 
 mutant regression 1281 (station.rules): an AP's association looks at the association list, lets its lock go and then moves the session
 file core/rtw_sta_mgt.c
-perl s/(\t\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\)\n)(\t\t\trtw_sta_session_move\(pstapriv, psta\);\n)(\t\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)/$1\t\t\t;\n$3$2/
+perl s/(\t\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\)\n)(\t\t\trtw_sta_session_move\(pstapriv, psta\);\n)(\t\t\/\* an association accepted now:[^\n]*\n\t\tpsta->asoc_seen = rtw_get_current_time\(\);\n\t\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)/$1\t\t\t;\n$3$2/
 
 mutant regression 1282 (station.rules): a station's join that keeps the AP's entry moves its session only if the entry is on an AP's association list
 file core/rtw_mlme.c
@@ -3415,3 +3415,211 @@ perl s/(\t+)if \(psta\) \{\n(\t+pskb2 = rtw_skb_clone\(pkt\);\n)/$1if (!psta) {\
 mutant regression 2322 (pae-dest.rules): an AP copies a group frame for the stack ahead of the broadcast entry's lookup
 file os_dep/linux/recv_linux.c
 perl s/(\t+)(psta = rtw_get_bcmc_stainfo\(padapter\);\n)((?:\t+ ?\/?\*[^\n]*\n)*\t+if \(psta\) \{\n\t+pskb2 = rtw_skb_clone\(pkt\);\n\t+\}\n)/$3$1$2/
+
+mutant regression 1720 (station.rules): OnAuth takes the entry of a station that comes new from the pool alone, and a full table refuses it with nothing asked to give way
+file core/rtw_mlme_ext.c
+perl s/if \(rtw_ap_sta_alloc\(padapter, sa, &coming\)\)/if (rtw_alloc_stainfo(pstapriv, sa))/
+
+mutant regression 1721 (station.rules): OnAuth refuses a station that comes new while an association is ending to make room for it
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(coming\)\n\t\t\t\treturn _FAIL;\n\n//
+
+mutant regression 1722 (station.rules): a second handler of an AP's frames takes an entry from the pool alone
+file core/rtw_mlme_ext.c
+perl s/(\tpstat = rtw_get_stainfo\(pstapriv, get_addr2_ptr\(pframe\)\);\n)/$1\tif (!pstat)\n\t\tpstat = rtw_alloc_stainfo(pstapriv, get_addr2_ptr(pframe));\n/
+
+mutant regression 1723 (station.rules): an entry of a full AP station table gives way while another is still free
+file core/rtw_ap.c
+perl s/(\t\*coming = false;\n)(\n\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)/$1\trtw_ap_sta_evict(padapter);\n$2/
+
+mutant regression 1724 (station.rules): the pool is not tried again once the entry that gave way is back in it
+file core/rtw_ap.c
+perl s/(\tcase RTW_AP_EVICT_FREED:\n)\t\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n/$1/
+
+mutant regression 1725 (station.rules): a free entry does not end the search: room is made although the pool handed one out
+file core/rtw_ap.c
+perl s/(\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)\tif \(psta\)\n\t\treturn psta;\n/$1/
+
+mutant regression 1726 (station.rules): a station that only authenticated and an association both give way for one frame
+file core/rtw_ap.c
+perl s/(\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n)\t\treturn RTW_AP_EVICT_FREED;\n/$1\t\tvictim = NULL;\n/
+
+mutant regression 1727 (station.rules): the entry of the authentication list that gives way is freed by pointer
+file core/rtw_ap.c
+perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\);/rtw_free_stainfo(padapter, victim);/
+
+mutant regression 1728 (station.rules): the entry of the authentication list that gives way is freed by the session it holds after the list's lock was let go
+file core/rtw_ap.c
+perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\);/rtw_free_stainfo_session(padapter, victim, READ_ONCE(victim->session));/
+
+mutant regression 1729 (station.rules): the entry that gives way is freed inside the hold of the authentication list's lock
+file core/rtw_ap.c
+perl s/(\t\tpstapriv->auth_list_cnt--;\n)(\t\}\n)(\t_exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);\n\n\tif \(victim\) \{\n(?:[^\n]*\n){2})\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n/$1\t\trtw_free_stainfo_session(padapter, victim, victim_session);\n$2$3/
+
+mutant regression 1730 (station.rules): the association that gives way is ended with no deauthentication
+file core/rtw_ap.c
+perl s/ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\)/ap_free_sta_locked(padapter, victim, _FALSE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end)/
+
+mutant regression 1731 (station.rules): the association that gives way is torn down at once in the receive path, not through its delete event
+file core/rtw_ap.c
+perl s/ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\)/ap_free_sta_locked(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _FALSE, &rx_end)/
+
+mutant regression 1732 (station.rules): the association that gives way is ended through ap_free_sta(), which takes the association list's lock under the caller's hold
+file core/rtw_ap.c
+perl s/updated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\);/updated = ap_free_sta(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE);/
+
+mutant regression 1733 (station.rules): the association that gives way is torn down after the association list's lock was let go
+file core/rtw_ap.c
+perl s/(\t\tpstapriv->asoc_list_cnt--;\n)(?:[^\n]*\n)(\t\tupdated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\);\n)(\t\}\n\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n\n\tif \(!victim\)\n\t\treturn RTW_AP_EVICT_NONE;\n\n)/$1$3$2/
+
+mutant regression 1734 (station.rules): the association that gives way stays on the association list through its teardown
+file core/rtw_ap.c
+perl s/\t\trtw_list_delete\(&victim->asoc_list\);\n\t\tpstapriv->asoc_list_cnt--;\n(\t\t\/\* the end of its receive reordering)/$1/
+
+mutant regression 1735 (station.rules): the receive reordering of the association that gave way is ended inside the hold of the list's lock
+file core/rtw_ap.c
+perl s/(\t\tupdated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\);\n)(\t\}\n\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n\n\tif \(!victim\)\n\t\treturn RTW_AP_EVICT_NONE;\n\n)\tap_free_sta_rx_end\(padapter, &rx_end\);\n/$1\t\tap_free_sta_rx_end(padapter, &rx_end);\n$2/
+
+mutant regression 1736 (station.rules): a station entry that another holder is freeing is chosen to give way
+file core/rtw_ap.c
+perl s/\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n//
+
+mutant regression 1737 (station.rules): an association that another holder is freeing is chosen to give way
+file core/rtw_ap.c
+perl s/\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n//
+
+mutant regression 1738 (station.rules): the AP's own entry is not told from a station's where a full table chooses
+file core/rtw_ap.c
+perl s/facts\.own = _rtw_memcmp\(psta->cmn\.mac_addr, adapter_mac_addr\(padapter\), ETH_ALEN\) \? true : false;/facts.own = false;/
+
+mutant regression 1739 (station.rules): the entry of the group addresses is not told from a station's where a full table chooses
+file core/rtw_ap.c
+perl s/facts\.group = IS_MCAST\(psta->cmn\.mac_addr\) \? true : false;/facts.group = false;/
+
+mutant regression 1740 (station.rules): the pairwise key of an entry is not read where a full table chooses
+file core/rtw_ap.c
+perl s/facts\.key_installed = psta->bpairwise_key_installed == _TRUE;/facts.key_installed = false;/
+
+mutant regression 1741 (station.rules): key management is read from what the station's association request named, not from the BSS
+file core/rtw_ap.c
+perl s/facts\.bss_keyed = rtw_ap_bss_keyed\(padapter\) \? true : false;/facts.bss_keyed = psta->dot8021xalg == 1;/
+
+mutant regression 1742 (station.rules): every BSS is read as one with key management where a full table chooses
+file core/rtw_ap.c
+perl s/facts\.bss_keyed = rtw_ap_bss_keyed\(padapter\) \? true : false;/facts.bss_keyed = true;/
+
+mutant regression 1743 (station.rules): an association is read as an entry of the authentication list where a full table chooses
+file core/rtw_ap.c
+perl s/facts\.on_asoc_list = !on_auth_list;/facts.on_asoc_list = false;/
+
+mutant regression 1744 (station.rules): the age of an entry is not read: the first entry on the list gives way
+file core/rtw_ap.c
+perl s/age = rtw_sta_evict_age\(now, psta->(?:first|asoc)_seen\);/age = 0;/g
+
+mutant regression 1745 (station.rules): an Authentication frame a station repeats writes the time its entry was handed out again
+file core/rtw_mlme_ext.c
+perl s/(\t\tif \(pstat->auth_seq == 0\)\n\t\t\tpstat->expire_to = pstapriv->auth_to;\n)/$1\t\tpstat->first_seen = rtw_get_current_time();\n/
+
+mutant regression 1746 (station.rules): an association request a station repeats writes the time its entry was handed out again
+file core/rtw_sta_mgt.c
+perl s/(\tif \(rtw_sta_session_live\(psta->session\)\)\n\t\tWRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\);\n)/$1\tpsta->first_seen = rtw_get_current_time();\n/
+
+mutant regression 1747 (station.rules): the time an entry was handed out is written ahead of the zeroing of the entry
+file core/rtw_sta_mgt.c
+perl s/(\t\t_rtw_init_stainfo\(psta\);\n)((?:[^\n]*\n){2})((?:[^\n]*\n)\t\tpsta->first_seen = rtw_get_current_time\(\);\n)/$3$1$2/
+
+mutant regression 1748 (station.rules): the time an entry was handed out is written again where a full table reads it
+file core/rtw_ap.c
+perl s/(\t\tage = rtw_sta_evict_age\(now, psta->first_seen\);\n)(\t\tif \(rtw_sta_evict_before\(tier, age, auth_floor, nokey_floor, victim_tier, victim_age\)\) \{\n\t\t\tvictim = psta;\n\t\t\tvictim_session = session;\n)/$1\t\tpsta->first_seen = now;\n$2/
+
+mutant regression 1749 (station.rules): the AP's own entry may give way
+file include/rtw_sta_evict.h
+perl s/if \(f->own \|\| f->group\)/if (f->group)/
+
+mutant regression 1750 (station.rules): the entry of the group addresses may give way
+file include/rtw_sta_evict.h
+perl s/if \(f->own \|\| f->group\)/if (f->own)/
+
+mutant regression 1751 (station.rules): an entry with its pairwise key may give way
+file include/rtw_sta_evict.h
+perl s/\tif \(f->key_installed\)\n\t\treturn RTW_STA_EVICT_NEVER;\n//
+
+mutant regression 1752 (station.rules): an association of a BSS without key management may give way
+file include/rtw_sta_evict.h
+perl s/return f->bss_keyed \? RTW_STA_EVICT_NOKEY : RTW_STA_EVICT_NEVER;/return RTW_STA_EVICT_NOKEY;/
+
+mutant regression 1753 (station.rules): an association that is on the authentication list too gives way as a station that only authenticated
+file include/rtw_sta_evict.h
+perl s/(\tif \(f->on_asoc_list\)\n\t\treturn f->bss_keyed \? RTW_STA_EVICT_NOKEY : RTW_STA_EVICT_NEVER;\n)(\tif \(f->on_auth_list\)\n\t\treturn RTW_STA_EVICT_AUTH;\n)/$2$1/
+
+mutant regression 1754 (station.rules): an entry that never gives way is chosen by its age
+file include/rtw_sta_evict.h
+perl s/\tif \(tier == RTW_STA_EVICT_NEVER\)\n\t\treturn false;\n//
+
+mutant regression 1755 (station.rules): an association goes before a station that only authenticated
+file include/rtw_sta_evict.h
+perl s/return tier > best;/return tier < best;/
+
+mutant regression 1756 (station.rules): of two entries of one turn and one age the later met gives way
+file include/rtw_sta_evict.h
+perl s/return age > best_age;/return age >= best_age;/
+
+mutant regression 1757 (station.rules): the age of an entry compares two readings of a clock that wraps
+file include/rtw_sta_evict.h
+perl s/return now - seen;/return now > seen ? now - seen : 0;/
+
+mutant regression 1758 (station.rules): an entry of a full AP station table gives way before the floor of its turn has elapsed
+file include/rtw_sta_evict.h
+perl s/\tif \(age < \(tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor\)\)\n\t\treturn false;\n//
+
+mutant regression 1759 (station.rules): the floor of an entry is asked behind its turn, so a station that authenticated a moment ago goes before whatever is chosen
+file include/rtw_sta_evict.h
+perl s/(\tif \(age < \(tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor\)\)\n\t\treturn false;\n)(\tif \(tier != best\)\n\t\treturn tier > best;\n)/$2$1/
+
+mutant regression 1790 (station.rules): each turn of a full AP station table takes the floor of the other
+file include/rtw_sta_evict.h
+perl s/tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor/tier == RTW_STA_EVICT_AUTH ? nokey_floor : auth_floor/
+
+mutant regression 1791 (station.rules): an entry stays at the tick the floor of its turn has elapsed
+file include/rtw_sta_evict.h
+perl s/if \(age < \(tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor\)\)/if (age <= (tier == RTW_STA_EVICT_AUTH ? auth_floor : nokey_floor))/
+
+mutant regression 1792 (station.rules): the floor of a station that only authenticated is a count of milliseconds read as time on the clock
+file core/rtw_ap.c
+perl s/systime auth_floor = rtw_ms_to_systime\(RTW_AP_EVICT_AUTH_FLOOR_MS\);/systime auth_floor = RTW_AP_EVICT_AUTH_FLOOR_MS;/
+
+mutant regression 1793 (station.rules): the floor of an association without its key is a count of milliseconds read as time on the clock
+file core/rtw_ap.c
+perl s/systime nokey_floor = rtw_ms_to_systime\(RTW_AP_EVICT_NOKEY_FLOOR_MS\(pstapriv\)\);/systime nokey_floor = RTW_AP_EVICT_NOKEY_FLOOR_MS(pstapriv);/
+
+mutant regression 1794 (station.rules): an association without its key counts its turn from when its entry was handed out
+file core/rtw_ap.c
+perl s/age = rtw_sta_evict_age\(now, psta->asoc_seen\);/age = rtw_sta_evict_age(now, psta->first_seen);/
+
+mutant regression 1795 (station.rules): an association accepted again counts its turn from the one before
+file core/rtw_sta_mgt.c
+perl s/\t\t\/\* an association accepted now:[^\n]*\n\t\tpsta->asoc_seen = rtw_get_current_time\(\);\n//
+
+mutant regression 1796 (station.rules): the time an association was accepted is written after the association list's lock was let go
+file core/rtw_sta_mgt.c
+perl s/(\t\t\/\* an association accepted now:[^\n]*\n\t\tpsta->asoc_seen = rtw_get_current_time\(\);\n)(\t\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)/$2$1/
+
+mutant regression 1797 (station.rules): the time of an association is not started with the entry, so an entry handed out again has none
+file core/rtw_sta_mgt.c
+perl s/\t\t\/\* no association yet:[^\n]*\n\t\tpsta->asoc_seen = psta->first_seen;\n//
+
+mutant regression 1798 (station.rules): an Authentication frame a station repeats writes the time its association was accepted again
+file core/rtw_mlme_ext.c
+perl s/(\t\tif \(pstat->auth_seq == 0\)\n\t\t\tpstat->expire_to = pstapriv->auth_to;\n)/$1\t\tpstat->asoc_seen = rtw_get_current_time();\n/
+
+mutant regression 1799 (station.rules): the aging of an AP's associations ends an entry that another context took off the association list
+file core/rtw_ap.c
+perl s/(\t\t\tpsta->keep_alive_trycnt = 0;\n)(\t\t\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n\t\t\tif \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE\) \{\n(?:[^\n]*\n){10})\t\t\t\tdel_asoc_list\[i\] = chk_alive_list\[i\];\n/$1\t\t\tdel_asoc_list[i] = chk_alive_list[i];\n$2/
+
+mutant regression 1787 (station.rules): the walk of the association list uses the clock read in the hold of the authentication list's lock, so an association accepted in between is of an age that wrapped
+file core/rtw_ap.c
+perl s/(\tnow = rtw_get_current_time\(\);\n)(\tphead = &pstapriv->auth_list;\n)/$1$1$2/; s/\t\/\* again in this hold:[^\n]*\n\tnow = rtw_get_current_time\(\);\n//
+
+mutant regression 1789 (station.rules): the clock is read ahead of the association list's lock, so an association accepted in between is of an age that wrapped
+file core/rtw_ap.c
+perl s/(\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)(\t\/\* again in this hold:[^\n]*\n\tnow = rtw_get_current_time\(\);\n)/$2$1/

@@ -2515,6 +2515,8 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	u8 challenge = _FALSE;
 	/* the session of the entry the frame's sender has (rtw_get_stainfo_session()): what a refusal frees */
 	u32 session = 0;
+	/* no entry for the sender yet, and one on its way back to the pool (rtw_ap_sta_alloc()) */
+	bool coming = false;
 
 
 #ifdef CONFIG_CONCURRENT_MODE
@@ -2624,11 +2626,28 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	pstat = rtw_get_stainfo_session(pstapriv, sa, &session);
 	if (pstat == NULL) {
 
-		/* allocate a new one, and look it up for its session the same way */
+		/*
+		 * Allocate a new one, and look it up for its session the same
+		 * way. A full table makes room first: an entry that holds no
+		 * key and has not completed gives way, the oldest first
+		 * (rtw_ap_sta_alloc()), since any sender takes an entry here,
+		 * before any key.
+		 */
 		RTW_INFO("going to alloc stainfo for sa="MAC_FMT"\n",  MAC_ARG(sa));
-		if (rtw_alloc_stainfo(pstapriv, sa))
+		if (rtw_ap_sta_alloc(padapter, sa, &coming))
 			pstat = rtw_get_stainfo_session(pstapriv, sa, &session);
 		if (pstat == NULL) {
+			/*
+			 * An association without its key is ending to make
+			 * room, and its entry comes back with its delete
+			 * event. No answer to this frame: "unable to handle"
+			 * would send the station away from an AP that has
+			 * room for the frame it sends next.
+			 */
+			if (coming)
+				return _FAIL;
+
+			/* no entry may give way: refused, as a full table always was */
 			RTW_INFO(" Exceed the upper limit of supported clients...\n");
 			status = _STATS_UNABLE_HANDLE_STA_;
 			goto auth_fail;

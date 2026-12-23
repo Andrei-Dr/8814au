@@ -27,14 +27,15 @@
  * time, whatever else the table holds: a station that joins is left the time
  * its next step takes, and a station that comes new while every entry is
  * younger than that is refused, as a full table refused it before. The
- * floors are their caller's, in the unit of the clock.
+ * floors are their caller's (rtw_ap_sta_evict()), in the unit of the clock.
  *
  * Never: an entry whose pairwise key is installed; an associated station of
  * a BSS without key management (it is complete as it is); the AP's own
  * entry and the entry of the group addresses.
  *
  * The functions here are the rule alone, over facts their caller reads
- * under its locks; tools/ap-auth-test runs them.
+ * under its locks (rtw_ap_sta_evict(), core/rtw_ap.c); tools/ap-auth-test
+ * runs them and the caller.
  */
 
 enum rtw_sta_evict_tier {
@@ -52,33 +53,50 @@ struct rtw_sta_evict_facts {
 	bool key_installed;	/* the entry's pairwise key is installed */
 };
 
-/* whether an entry may give way, and in which turn: none does yet */
+/* whether an entry may give way, and in which turn */
 static inline enum rtw_sta_evict_tier rtw_sta_evict_tier(const struct rtw_sta_evict_facts *f)
 {
-	(void)f;
+	if (f->own || f->group)
+		return RTW_STA_EVICT_NEVER;
+	if (f->key_installed)
+		return RTW_STA_EVICT_NEVER;
+	/* an association counts before anything else the entry is: without key management it is complete */
+	if (f->on_asoc_list)
+		return f->bss_keyed ? RTW_STA_EVICT_NOKEY : RTW_STA_EVICT_NEVER;
+	if (f->on_auth_list)
+		return RTW_STA_EVICT_AUTH;
 	return RTW_STA_EVICT_NEVER;
 }
 
-/* how long ago the time of an entry was: no entry keeps a time yet */
+/*
+ * How long ago the time of an entry was: now and seen are readings of one
+ * clock that wraps, so the difference is taken, never the two compared.
+ */
 static inline unsigned long rtw_sta_evict_age(unsigned long now, unsigned long seen)
 {
-	(void)now;
-	(void)seen;
-	return 0;
+	return now - seen;
 }
 
-/* whether an entry goes before the one chosen so far: none is chosen yet */
+/*
+ * Whether an entry goes before the one chosen so far (best is
+ * RTW_STA_EVICT_NEVER while none is chosen). First the floor of the entry's
+ * own turn, auth_floor for a station that only authenticated and nokey_floor
+ * for an association without its key: an entry whose age is below it is not
+ * chosen, whatever is chosen so far and whatever turn that one has. Then the
+ * turn, then the greater age. Of two entries of one turn and one age the one
+ * met first stays chosen.
+ */
 static inline bool rtw_sta_evict_before(enum rtw_sta_evict_tier tier, unsigned long age,
 					unsigned long auth_floor, unsigned long nokey_floor,
 					enum rtw_sta_evict_tier best, unsigned long best_age)
 {
-	(void)tier;
-	(void)age;
-	(void)auth_floor;
-	(void)nokey_floor;
-	(void)best;
-	(void)best_age;
-	return false;
+	if (tier == RTW_STA_EVICT_NEVER)
+		return false;
+	if (age < (tier == RTW_STA_EVICT_AUTH ? auth_floor : nokey_floor))
+		return false;
+	if (tier != best)
+		return tier > best;
+	return age > best_age;
 }
 
 #endif /* __RTW_STA_EVICT_H__ */

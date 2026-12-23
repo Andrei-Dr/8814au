@@ -125,8 +125,10 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	awk '/^#define (RTW_STA_AUTH_ALGO|GET_ENCRY_ALGO|rtw_ap_bss_keyed|rtw_ap_stopping)\(/ { p = 1 } p { print } p && !/\\$$/ { p = 0; print "" }' $(SECH) > $@
 	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAction_sa_query\(/ || /^unsigned int OnAssocReq\(/ || \
 	     /^int rtw_sae_preprocess\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
+	grep -E '^#define RTW_AP_EVICT_(AUTH_PASSES|AUTH_FLOOR_MS|NOKEY_FLOOR_MS)' $(CORE)/rtw_ap.c >> $@
 	awk '/^static void expire_auth_list\(/ || /^static void rtw_ap_assoc_port_set\(/ || /^static void rtw_ap_close_all_ports\(/ || \
-	     /^void rtw_ap_group_port_open\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
+	     /^void rtw_ap_group_port_open\(/ || /^static enum rtw_sta_evict_tier rtw_ap_sta_evict_tier\(/ || \
+	     /^static enum rtw_ap_evict rtw_ap_sta_evict\(/ || /^struct sta_info \*rtw_ap_sta_alloc\(/ || /^enum rtw_ap_evict \{/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
 	awk '/^void rtw_tx_key_handover_end\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_xmit.c >> $@
 	grep -E '^#define rtw_ap_sta_associated\(psta\) ' $(STAH) >> $@
 	awk '/^sint sta2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
@@ -167,7 +169,8 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\(' \
 		'#define RTW_ADDBA_TIDS[[:space:]]' 'static inline void rtw_addba_req_sent\(' 'static inline void rtw_addba_req_queued\(' 'static inline int rtw_addba_rsp_awaited\(' \
 		'void rtw_issue_addbareq_cmd\(' 'void process_addba_req\(' 'u8 add_ba_rsp_hdl\(' 'void rtw_rx_reorder_end_drop\(' \
-		'static void rtw_addbarsp_cmd_not_run\(' 'static void rtw_addbareq_cmd_not_run\('; do \
+		'static void rtw_addbarsp_cmd_not_run\(' 'static void rtw_addbareq_cmd_not_run\(' \
+		'#define RTW_AP_EVICT_AUTH_PASSES ' '#define RTW_AP_EVICT_AUTH_FLOOR_MS ' '#define RTW_AP_EVICT_NOKEY_FLOOR_MS\(' 'enum rtw_ap_evict \{' 'static enum rtw_sta_evict_tier rtw_ap_sta_evict_tier\(' 'static enum rtw_ap_evict rtw_ap_sta_evict\(' 'struct sta_info \*rtw_ap_sta_alloc\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 mutants:

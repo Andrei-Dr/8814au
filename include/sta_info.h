@@ -438,6 +438,23 @@ struct sta_info {
 
 	unsigned int expire_to;
 
+	/*
+	 * When the entry was handed out (rtw_get_current_time()): written once,
+	 * by the allocation, and by nothing after, so that no frame a station
+	 * repeats makes its entry younger. A full AP station table reads it to
+	 * choose the entry that gives way (rtw_sta_evict.h).
+	 */
+	systime first_seen;
+	/*
+	 * When an association was last accepted in the entry: the allocation
+	 * starts it at first_seen, and the restart of the entry's session for
+	 * an association writes it, under asoc_list_lock
+	 * (rtw_sta_session_restart()). Read under that lock, for an association
+	 * without its pairwise key: a station that associates again begins its
+	 * handshake over, and is left the time of one from there.
+	 */
+	systime asoc_seen;
+
 #ifdef CONFIG_AP_MODE
 
 	_list asoc_list;
