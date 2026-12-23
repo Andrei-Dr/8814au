@@ -6,6 +6,7 @@ body:
     attributes:
       value: |
         This project only tracks reproducible defects. For setup help, use GitHub Discussions.
+        Do not report a security vulnerability here: use the private form (Security tab, "Report a vulnerability").
   - type: input
     id: distro
     attributes:
