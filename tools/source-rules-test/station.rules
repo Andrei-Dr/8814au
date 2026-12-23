@@ -650,3 +650,180 @@ count 1 expired_num\+\+;
 in core/rtw_ap.c
 held rtw_list_delete\(&psta->auth_list\); => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
 held pstapriv->auth_list_cnt--; => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+
+# An AP's station table hands an entry to every address that sends an
+# Authentication frame, before any key, and a full table refused every
+# station that came after: entries that never associate, or never get their
+# key, kept a real client out for as long as their sender went on. A full
+# table now makes room first (include/rtw_sta_evict.h has the rule, which
+# tools/ap-auth-test runs): OnAuth() allocates through rtw_ap_sta_alloc()
+# alone, which tries the pool, and only when the pool has nothing lets one
+# entry give way, an entry of the authentication list before an association,
+# each end in the hold of its list's lock that chose it.
+# The two raw allocations left in core/rtw_mlme_ext.c are no AP station's: an
+# IBSS peer's (OnBeacon()) and the pairing of a remote control, under a build
+# option the Makefile never sets.
+rule a station that comes new to an AP whose table is full is refused only after an entry that may give way did: OnAuth() allocates through rtw_ap_sta_alloc() alone, which tries the pool first, makes room once and tries once more
+in core/rtw_mlme_ext.c OnAuth
+never rtw_alloc_stainfo\(
+count 1 rtw_ap_sta_alloc\(
+order if \(rtw_ap_sta_alloc\(padapter, sa, &coming\)\) => if \(coming\) => status = _STATS_UNABLE_HANDLE_STA_;
+guard if \(coming\) => return _FAIL;
+in core/rtw_mlme_ext.c
+count 1 rtw_ap_sta_alloc\(
+count 2 rtw_alloc_stainfo\(
+in core/rtw_ap.c rtw_ap_sta_alloc
+guard if \(psta\) => return psta; before rtw_ap_sta_evict\(padapter\)
+order psta = rtw_alloc_stainfo\(pstapriv, addr\); => if \(psta\) => switch \(rtw_ap_sta_evict\(padapter\)\) \{
+count 2 psta = rtw_alloc_stainfo\(pstapriv, addr\);
+count 1 rtw_ap_sta_evict\(
+call \*coming = false; before rtw_ap_sta_evict\(padapter\)
+count 1 \*coming = true;
+
+rule the entry that gives way in a full AP station table is chosen, taken off its list and ended in one hold of that list's lock, a station that only authenticated before an association, and an association through the driver's own teardown with its deauthentication
+in core/rtw_ap.c rtw_ap_sta_evict
+order _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_list_delete\(&victim->auth_list\); => pstapriv->auth_list_cnt--; => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_free_stainfo_session\(padapter, victim, victim_session\); => return RTW_AP_EVICT_FREED; => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => rtw_list_delete\(&victim->asoc_list\); => pstapriv->asoc_list_cnt--; => updated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => ap_free_sta_rx_end\(padapter, &rx_end\); => associated_clients_update\(padapter, updated, STA_INFO_UPDATE_ALL\); => return RTW_AP_EVICT_QUEUED;
+guard if \(!rtw_sta_session_live\(session\)\) => continue; before tier = rtw_ap_sta_evict_tier\(padapter, psta, true\);
+guard if \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\) => continue; before tier = rtw_ap_sta_evict_tier\(padapter, psta, false\);
+count 2 if \(rtw_sta_evict_before\(tier, age, auth_floor, nokey_floor, victim_tier, victim_age\)\) \{
+order tier = rtw_ap_sta_evict_tier\(padapter, psta, true\); => age = rtw_sta_evict_age\(now, psta->first_seen\);
+order tier = rtw_ap_sta_evict_tier\(padapter, psta, false\); => age = rtw_sta_evict_age\(now, psta->asoc_seen\);
+count 2 age = rtw_sta_evict_age\(
+count 1 rtw_free_stainfo_session\(
+count 1 ap_free_sta_locked\(
+never rtw_free_stainfo\(
+never ap_free_sta\(
+in core/rtw_ap.c
+held rtw_list_delete\(&victim->auth_list\); => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+held victim_session = session; => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+held rtw_list_delete\(&victim->asoc_list\); => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
+held updated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\); => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
+in core/rtw_ap.c rtw_ap_sta_evict_tier
+call facts\.own = _rtw_memcmp\(psta->cmn\.mac_addr, adapter_mac_addr\(padapter\), ETH_ALEN\) \? true : false; before return rtw_sta_evict_tier\(&facts\);
+call facts\.group = IS_MCAST\(psta->cmn\.mac_addr\) \? true : false; before return rtw_sta_evict_tier\(&facts\);
+call facts\.on_auth_list = on_auth_list; before return rtw_sta_evict_tier\(&facts\);
+call facts\.on_asoc_list = !on_auth_list; before return rtw_sta_evict_tier\(&facts\);
+call facts\.bss_keyed = rtw_ap_bss_keyed\(padapter\) \? true : false; before return rtw_sta_evict_tier\(&facts\);
+call facts\.key_installed = psta->bpairwise_key_installed == _TRUE; before return rtw_sta_evict_tier\(&facts\);
+never dot8021xalg
+
+# Which station that only authenticated is the oldest is read from the time
+# its entry was handed out, and that time is written in one place. A second
+# write (at a frame the station repeats, at an association again) would let
+# the sender of the entries that fill a table keep them the youngest, and the
+# real client's entry would be the one to give way.
+rule the time a station entry was handed out is written once, by the allocation behind the zeroing of the entry, and read only where a full AP station table chooses the entry that gives way
+in core/rtw_sta_mgt.c rtw_alloc_stainfo_entry
+order _rtw_init_stainfo\(psta\); => psta->first_seen = rtw_get_current_time\(\);
+in core/rtw_sta_mgt.c
+count 1 first_seen =
+count 2 first_seen
+only first_seen => ^psta->(first_seen = rtw_get_current_time\(\)|asoc_seen = psta->first_seen);$
+in core/rtw_ap.c
+count 1 first_seen
+only first_seen => ^age = rtw_sta_evict_age\(now, psta->first_seen\);$
+in core/rtw_mlme_ext.c
+never first_seen
+in core/rtw_mlme.c
+never first_seen
+in core/rtw_recv.c
+never first_seen
+in core/rtw_xmit.c
+never first_seen
+in os_dep/linux/ioctl_cfg80211.c
+never first_seen
+
+# The rule itself is three functions of include/rtw_sta_evict.h that
+# tools/ap-auth-test runs. What they must keep is held here too, so that a
+# change of the header alone trips: the entries that never give way are told
+# ahead of the two that may, the floor of an entry's turn is asked ahead of
+# the turn and of the age, and the age is a difference on a clock that wraps.
+rule the entries of a full AP station table that never give way are told first: the AP's own, the group's, one with its pairwise key, an association of a BSS without key management; then the turn decides, then the greater age
+in include/rtw_sta_evict.h rtw_sta_evict_tier
+guard if \(f->own \|\| f->group\) => return RTW_STA_EVICT_NEVER; before return (f->bss_keyed|RTW_STA_EVICT_AUTH)
+guard if \(f->key_installed\) => return RTW_STA_EVICT_NEVER; before return (f->bss_keyed|RTW_STA_EVICT_AUTH)
+guard if \(f->on_asoc_list\) => return f->bss_keyed \? RTW_STA_EVICT_NOKEY : RTW_STA_EVICT_NEVER; before return RTW_STA_EVICT_AUTH;
+guard if \(f->on_auth_list\) => return RTW_STA_EVICT_AUTH;
+count 1 RTW_STA_EVICT_AUTH
+count 1 RTW_STA_EVICT_NOKEY
+in include/rtw_sta_evict.h rtw_sta_evict_before
+guard if \(tier == RTW_STA_EVICT_NEVER\) => return false; before (auth_floor : nokey_floor|return tier > best;|return age > best_age;)
+guard if \(age < \(tier == RTW_STA_EVICT_AUTH \? auth_floor : nokey_floor\)\) => return false; before return (tier > best|age > best_age);
+guard if \(tier != best\) => return tier > best; before return age > best_age;
+call return age > best_age;
+in include/rtw_sta_evict.h rtw_sta_evict_age
+call return now - seen;
+
+# A station that joins is in the table before it holds a key: between its
+# authentication and its association request, and through its handshake. An
+# entry that gave way at once, whatever its age, went to any frame from an
+# address the table does not hold, and such a frame took the entry of a real
+# client ahead of its next step. So no entry gives way before a floor has
+# elapsed since its time: one period of the expiry for a station that only
+# authenticated, the periods the expiry gives an authentication and an
+# association for an association without its key. The floors are the
+# caller's, read from the table's own periods and made a time on the clock;
+# the rule asks them ahead of everything but "never". The clock is read in
+# the hold of the lock of the list that is walked, each walk behind a read of
+# its own: a time written to an entry after a read ahead of the lock, or
+# after the read of the other list's hold, would give an age that wrapped,
+# past every floor.
+rule no entry of a full AP station table gives way before the floor of its turn has elapsed: rtw_ap_sta_evict() reads both floors from the periods of the expiry, as time on the clock, and hands them to the rule at both lists
+in core/rtw_ap.c rtw_ap_sta_evict
+call systime auth_floor = rtw_ms_to_systime\(RTW_AP_EVICT_AUTH_FLOOR_MS\);
+call systime nokey_floor = rtw_ms_to_systime\(RTW_AP_EVICT_NOKEY_FLOOR_MS\(pstapriv\)\);
+count 1 auth_floor =
+count 1 nokey_floor =
+count 2 rtw_sta_evict_before\(
+count 2 now = 
+never systime now = 
+order _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => now = rtw_get_current_time\(\); => phead = &pstapriv->auth_list; => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+order _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => now = rtw_get_current_time\(\); => phead = &pstapriv->asoc_list;
+in core/rtw_ap.c
+held now = rtw_get_current_time\(\); => _enter_critical_bh\(&pstapriv->(auth|asoc)_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->(auth|asoc)_list_lock, &irqL\);
+count 2 now = rtw_get_current_time\(\);
+
+# The turn of an association without its key counts from when the
+# association was last accepted, not from when its entry was handed out: a
+# station that associates again begins its handshake over, in an entry that
+# may be as old as the AP's uptime, and would be the first to give way. That
+# time starts with the entry, is written where the entry's session restarts
+# for an association (the one place OnAssocReq() and the other ways into an
+# association come through), in the hold of the association list's lock that
+# moves the session, and is read under that lock.
+rule the time an association was last accepted starts with the entry, is written where the entry's session restarts for an association, under the association list's lock, and is read only where a full AP station table chooses among associations
+in core/rtw_sta_mgt.c rtw_alloc_stainfo_entry
+order psta->first_seen = rtw_get_current_time\(\); => psta->asoc_seen = psta->first_seen;
+in core/rtw_sta_mgt.c rtw_sta_session_restart
+call psta->asoc_seen = rtw_get_current_time\(\); inside if \(asoc\) \{
+in core/rtw_sta_mgt.c
+held psta->asoc_seen = rtw_get_current_time\(\); => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
+count 2 asoc_seen
+in core/rtw_ap.c
+count 1 asoc_seen
+only asoc_seen => ^age = rtw_sta_evict_age\(now, psta->asoc_seen\);$
+in core/rtw_mlme_ext.c
+never asoc_seen
+in core/rtw_mlme.c
+never asoc_seen
+in core/rtw_recv.c
+never asoc_seen
+in core/rtw_xmit.c
+never asoc_seen
+in os_dep/linux/ioctl_cfg80211.c
+never asoc_seen
+
+# The aging of an AP's associations collects its candidates in one hold of
+# the association list's lock and ends them after it, one by one, taking each
+# off the list in a hold of its own. Between the two another context can end
+# the same association (a deauthentication it sent, the daemon's removal, a
+# full table that makes room): that context took it off the list and tears it
+# down. Marked for the aging's teardown ahead of the look at the list, the
+# entry was torn down a second time: user space told twice, and a second
+# delete event queued for one association.
+rule the aging of an AP's associations ends an association only if it took the entry off the association list itself, in that hold of the list's lock
+in core/rtw_ap.c expire_timeout_chk
+guard if \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE\) \{ => rtw_list_delete\(&psta->asoc_list\); => pstapriv->asoc_list_cnt--; => del_asoc_list\[i\] = chk_alive_list\[i\];
+count 1 del_asoc_list\[i\] =
+in core/rtw_ap.c
+held del_asoc_list\[i\] = chk_alive_list\[i\]; => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);

@@ -169,6 +169,16 @@ extern _lock *enter_hook_at;
 #include "rtw_rx_trust.h"
 #include "rtw_rx_msdu.h"	/* the delivery gate, and what key a frame is expected under */
 #include "rtw_sta_session.h"	/* the module's own session numbers: live, ended, same */
+#include "rtw_sta_evict.h"	/* which entry of a full table gives way to a station that comes new */
+
+/* the driver's clock (jiffies): a case sets it, so that each entry is handed out at a time the case knows */
+typedef unsigned long systime;
+extern unsigned long shim_now;
+#define rtw_get_current_time() (shim_now)
+/* 250 ticks of it a second: a time in milliseconds is not a time on the clock */
+#define rtw_ms_to_systime(ms) ((systime)(ms) / 4)
+/* the period of the expiry (include/rtw_mlme.h; the Makefile checks the value) */
+#define RTW_DYNAMIC_CHECK_MS 2000
 
 struct sta_xmit_q {
 	_queue sta_pending;
@@ -212,6 +222,12 @@ struct sta_info {
 	u32 dot118021XPrivacy;
 	u8 sec_bound, sec_auth_algo, sec_grp_privacy;
 	u8 bpairwise_key_installed;
+	/* what the station's association request named: 0 none, 1 a pre-shared key, 2 802.1X */
+	int dot8021xalg;
+	/* when the entry was handed out */
+	systime first_seen;
+	/* when an association was last accepted in it */
+	systime asoc_seen;
 	unsigned int auth_seq;
 	int expire_to;
 	int authalg;
@@ -619,6 +635,24 @@ u8 rtw_addbareq_cmd(_adapter *padapter, u8 tid, u8 *addr);
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags);
 void associated_stainfo_update(_adapter *padapter, struct sta_info *psta, u32 sta_info_type);
+
+/*
+ * The end of an association that makes room in a full table: the driver's
+ * own teardown (ap_free_sta_locked() and what follows it, core/rtw_ap.c), as
+ * recorders (main.c). The reason's value as the driver has it (checked by
+ * the Makefile); STA_INFO_UPDATE_ALL is a name only here.
+ */
+#define WLAN_REASON_DEAUTH_LEAVING 3
+#define STA_INFO_UPDATE_ALL 0x3f
+struct ap_sta_rx_end {
+	struct sta_info *sta;
+	u32 session;
+	u16 tids;
+};
+u8 ap_free_sta_locked(_adapter *padapter, struct sta_info *psta, bool active, u16 reason, bool enqueue, struct ap_sta_rx_end *rx_end);
+void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end);
+void associated_clients_update(_adapter *padapter, u8 updated, u32 sta_info_type);
+struct sta_info *rtw_ap_sta_alloc(_adapter *padapter, const u8 *addr, bool *coming);
 unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame);
 void rtw_process_public_act_bsscoex(_adapter *padapter, u8 *pframe, uint frame_len);
 

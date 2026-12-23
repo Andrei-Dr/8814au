@@ -8,11 +8,13 @@
  * authentication lists, and what went out. After every case the lists must
  * walk back to their heads with the counts the table keeps.
  */
+#include <limits.h>
 #include <unistd.h>
 #include "shim.h"
 #include "rtw_rx_ie.h"
 
 int shim_lock_errors;
+unsigned long shim_now;
 struct shim_verdict shim_verdicts[16];
 int shim_verdict_n;
 void (*enter_hook)(void);
@@ -150,6 +152,60 @@ static const u8 STA_B[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x12 };
 static const u8 STA_C[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x13 };
 static const u8 STA_D[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x14 };
 static const u8 BCAST[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+
+/*
+ * The end of an association through the driver's teardown
+ * (ap_free_sta_locked(), core/rtw_ap.c): it sends the deauthentication when
+ * it is asked to, tells user space, and queues the delete event that frees
+ * the entry. Recorded here, with the session the entry holds at the call:
+ * the one that event carries (report_del_sta_event()). The entry stays in
+ * the table until the event's turn (left_event_runs()).
+ */
+static struct {
+	int n, rx_ends, updates;
+	struct sta_info *sta[4];
+	u32 session[4];
+	int active, enqueue, rx_end, locked, linked;
+	u16 reason;
+	int rx_end_locked, update_locked;
+	u32 update_type;
+} left;
+
+u8 ap_free_sta_locked(_adapter *padapter, struct sta_info *psta, bool active, u16 reason, bool enqueue, struct ap_sta_rx_end *rx_end)
+{
+	if (left.n < 4) {
+		left.sta[left.n] = psta;
+		left.session[left.n] = psta->session;
+	}
+	left.n++;
+	left.active = active;
+	left.enqueue = enqueue;
+	left.reason = reason;
+	left.rx_end = rx_end != NULL;
+	/* the caller holds the association list's lock, and took the entry off the list in that hold */
+	left.locked = sp->asoc_list_lock;
+	left.linked = !rtw_is_list_empty(&psta->asoc_list);
+	if (rx_end) {
+		rx_end->sta = psta;
+		rx_end->session = psta->session;
+		rx_end->tids = 0;
+	}
+	psta->state &= ~_FW_LINKED;
+	return _TRUE;
+}
+
+void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end)
+{
+	left.rx_ends++;
+	left.rx_end_locked = sp->asoc_list_lock;
+}
+
+void associated_clients_update(_adapter *padapter, u8 updated, u32 sta_info_type)
+{
+	left.updates++;
+	left.update_locked = sp->asoc_list_lock;
+	left.update_type = sta_info_type;
+}
 
 #define AUTH_TO 3
 #define ASSOC_TO 5
@@ -417,6 +473,8 @@ static void world(void)
 	memcpy(ad.mlmepriv.bssid, AP, ETH_ALEN);
 	memset(&rxd, 0, sizeof(rxd));
 	shim_lock_errors = 0;
+	memset(&left, 0, sizeof(left));
+	shim_now = 100;
 	CHECK(rtw_alloc_stainfo(sp, BCAST) != NULL, "broadcast entry");
 }
 
@@ -3770,6 +3828,653 @@ static void test_the_expiry_walks_in_one_hold(void)
 	alarm(0);
 }
 
+/*
+ * Room in a full table. An Authentication frame from an address the table
+ * does not hold takes an entry, and a table that handed out its last entry
+ * refused every station that came after: entries that never associate, or
+ * never get a key, held a real client out. Now an entry that holds no key
+ * and has not completed gives way (include/rtw_sta_evict.h has the rule).
+ */
+static const u8 STA_F[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x16 };
+
+/*
+ * How long an entry is left alone before it may give way, in the shim's
+ * ticks (250 a second), written out here and not read from the module: a
+ * station that only authenticated one period of the expiry, 2 s, since its
+ * entry was handed out; an association without its key the periods the table
+ * gives a station to authenticate and to associate, since it was accepted.
+ * LATE is a time by which every entry a case handed out at about 100 is past
+ * both.
+ */
+#define AUTH_FLOOR 500UL
+#define NOKEY_FLOOR ((AUTH_TO + ASSOC_TO) * 500UL)
+#define LATE NOKEY_FLOOR
+
+static enum rtw_sta_evict_tier tier_of(int own, int group, int on_auth, int on_asoc, int bss_keyed, int key)
+{
+	struct rtw_sta_evict_facts f = { own, group, on_auth, on_asoc, bss_keyed, key };
+
+	return rtw_sta_evict_tier(&f);
+}
+
+/* the rule alone */
+static void test_which_entry_gives_way(void)
+{
+	int i;
+
+	CHECK(tier_of(0, 0, 1, 0, 1, 0) == RTW_STA_EVICT_AUTH && tier_of(0, 0, 1, 0, 0, 0) == RTW_STA_EVICT_AUTH,
+	      "an entry on the authentication list is not the first to give way");
+	CHECK(tier_of(0, 0, 0, 1, 1, 0) == RTW_STA_EVICT_NOKEY, "an association without its key, in a BSS with key management, is not the second");
+	CHECK(tier_of(0, 0, 0, 1, 1, 1) == RTW_STA_EVICT_NEVER, "an association with its key gives way");
+	CHECK(tier_of(0, 0, 0, 1, 0, 0) == RTW_STA_EVICT_NEVER, "an association of a BSS without key management gives way");
+	CHECK(tier_of(0, 0, 1, 0, 1, 1) == RTW_STA_EVICT_NEVER && tier_of(0, 0, 1, 0, 0, 1) == RTW_STA_EVICT_NEVER,
+	      "an entry with its key gives way from the authentication list");
+	CHECK(tier_of(0, 0, 0, 0, 1, 0) == RTW_STA_EVICT_NEVER && tier_of(0, 0, 0, 0, 0, 0) == RTW_STA_EVICT_NEVER,
+	      "an entry on no list gives way");
+	CHECK(tier_of(0, 0, 1, 1, 0, 0) == RTW_STA_EVICT_NEVER && tier_of(0, 0, 1, 1, 1, 0) == RTW_STA_EVICT_NOKEY,
+	      "an association that is on the authentication list too is read as not associated");
+	CHECK(tier_of(1, 0, 1, 0, 1, 0) == RTW_STA_EVICT_NEVER && tier_of(1, 0, 0, 1, 1, 0) == RTW_STA_EVICT_NEVER,
+	      "the AP's own entry gives way");
+	CHECK(tier_of(0, 1, 1, 0, 1, 0) == RTW_STA_EVICT_NEVER && tier_of(0, 1, 0, 1, 1, 0) == RTW_STA_EVICT_NEVER,
+	      "the entry of the group addresses gives way");
+
+	/* whatever else is true of an entry */
+	for (i = 0; i < 64; i++) {
+		int own = i & 1, group = (i >> 1) & 1, on_auth = (i >> 2) & 1, on_asoc = (i >> 3) & 1, keyed = (i >> 4) & 1, key = (i >> 5) & 1;
+		enum rtw_sta_evict_tier t = tier_of(own, group, on_auth, on_asoc, keyed, key);
+
+		CHECK(!(own || group || key) || t == RTW_STA_EVICT_NEVER, "facts %#x: the AP's own entry, the group's or one with its key gives way", i);
+		CHECK(t != RTW_STA_EVICT_AUTH || (on_auth && !on_asoc), "facts %#x: gives way as an entry of the authentication list", i);
+		CHECK(t != RTW_STA_EVICT_NOKEY || (on_asoc && keyed), "facts %#x: gives way as an association without its key", i);
+		CHECK(t != RTW_STA_EVICT_NEVER || own || group || key || (on_asoc && !keyed) || (!on_asoc && !on_auth),
+		      "facts %#x: stays, with no key and not complete", i);
+	}
+
+	/* which of two goes first: the turn, then the greater age; the first met of two alike stays chosen */
+	CHECK(!rtw_sta_evict_before(RTW_STA_EVICT_NEVER, 100, 0, 0, RTW_STA_EVICT_NEVER, 0)
+	      && !rtw_sta_evict_before(RTW_STA_EVICT_NEVER, 100, 0, 0, RTW_STA_EVICT_NOKEY, 0)
+	      && !rtw_sta_evict_before(RTW_STA_EVICT_NEVER, 100, 0, 0, RTW_STA_EVICT_AUTH, 0), "an entry that never gives way is chosen");
+	CHECK(rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 0, 0, 0, RTW_STA_EVICT_NEVER, 0)
+	      && rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 0, 0, 0, RTW_STA_EVICT_NEVER, 0), "the first entry that may give way is not chosen");
+	CHECK(rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 1, 0, 0, RTW_STA_EVICT_NOKEY, 1000)
+	      && !rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 1000, 0, 0, RTW_STA_EVICT_AUTH, 1),
+	      "an older association goes before a younger entry of the authentication list");
+	CHECK(rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 5, 0, 0, RTW_STA_EVICT_AUTH, 4) && !rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 4, 0, 0, RTW_STA_EVICT_AUTH, 5)
+	      && rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 5, 0, 0, RTW_STA_EVICT_NOKEY, 4) && !rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 4, 0, 0, RTW_STA_EVICT_NOKEY, 5),
+	      "of two alike the younger goes first");
+	CHECK(!rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 5, 0, 0, RTW_STA_EVICT_AUTH, 5) && !rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 5, 0, 0, RTW_STA_EVICT_NOKEY, 5),
+	      "of two alike and of one age the later met is chosen");
+
+	/*
+	 * ... and none before its floor has elapsed: one tick short of it the
+	 * entry is not chosen, with it elapsed the entry is, each turn by its
+	 * own floor (7 for a station that only authenticated, 30 for an
+	 * association without its key).
+	 */
+	CHECK(!rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 6, 7, 30, RTW_STA_EVICT_NEVER, 0) && rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 7, 7, 30, RTW_STA_EVICT_NEVER, 0)
+	      && rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 8, 7, 30, RTW_STA_EVICT_NEVER, 0), "the floor of a station that only authenticated is not at 7");
+	CHECK(!rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 29, 7, 30, RTW_STA_EVICT_NEVER, 0) && rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 30, 7, 30, RTW_STA_EVICT_NEVER, 0)
+	      && rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 31, 7, 30, RTW_STA_EVICT_NEVER, 0), "the floor of an association without its key is not at 30");
+	/* the floor ahead of the turn: an entry short of it does not go before an association that is chosen, nor before one of its own turn */
+	CHECK(!rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 6, 7, 30, RTW_STA_EVICT_NOKEY, 1000) && !rtw_sta_evict_before(RTW_STA_EVICT_AUTH, 6, 7, 30, RTW_STA_EVICT_AUTH, 0),
+	      "a station that authenticated a moment ago goes before an entry that is chosen");
+	CHECK(!rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 29, 7, 30, RTW_STA_EVICT_NOKEY, 0) && rtw_sta_evict_before(RTW_STA_EVICT_NOKEY, 30, 7, 30, RTW_STA_EVICT_NOKEY, 29),
+	      "an association accepted a moment ago goes before one that is chosen");
+	/* no floor makes an entry that never gives way one that does */
+	CHECK(!rtw_sta_evict_before(RTW_STA_EVICT_NEVER, 1000, 7, 30, RTW_STA_EVICT_NEVER, 0), "an entry that never gives way is chosen past the floors");
+
+	/* the age is a difference on a clock that wraps */
+	CHECK(rtw_sta_evict_age(10, 3) == 7 && rtw_sta_evict_age(3, 3) == 0, "age: %lu, %lu", rtw_sta_evict_age(10, 3), rtw_sta_evict_age(3, 3));
+	CHECK(rtw_sta_evict_age(5, ULONG_MAX - 1) == 7, "age across the wrap of the clock: %lu", rtw_sta_evict_age(5, ULONG_MAX - 1));
+}
+
+/* a station that authenticated (open system), its entry handed out with the clock at t */
+static struct sta_info *authed_at(const u8 *mac, unsigned long t)
+{
+	shim_now = t;
+	rx_auth(mac, 0, 1);
+	return rtw_get_stainfo(sp, mac);
+}
+
+/* a station as OnAssocReq() and the key install leave it, its entry handed out with the clock at t */
+static struct sta_info *associated_at(const u8 *mac, int keyed, unsigned long t)
+{
+	shim_now = t;
+	return associated(mac, 0, keyed);
+}
+
+/* the first Authentication frame of a station the table does not hold, with the clock at t */
+static unsigned int comes_new(const u8 *mac, unsigned long t)
+{
+	memset(&out, 0, sizeof(out));
+	shim_now = t;
+	return rx_auth(mac, 0, 1);
+}
+
+/* what that frame got: an entry and the answer "successful"; or no entry and the answer "unable to handle"; or neither */
+static int admitted(const u8 *mac)
+{
+	struct sta_info *s = rtw_get_stainfo(sp, mac);
+
+	return s && ON_AUTH(s) && out.auth == 1 && out.auth_status == _STATS_SUCCESSFUL_ && !memcmp(out.auth_ra, mac, ETH_ALEN);
+}
+
+static int refused(const u8 *mac)
+{
+	return !rtw_get_stainfo(sp, mac) && out.auth == 1 && out.auth_status == _STATS_UNABLE_HANDLE_STA_ && !memcmp(out.auth_ra, mac, ETH_ALEN);
+}
+
+static int unanswered(const u8 *mac)
+{
+	return !rtw_get_stainfo(sp, mac) && out.auth == 0;
+}
+
+/* no entry is free for a station: the pool keeps its last one for the group's */
+static int full(void)
+{
+	return pool_len() == 1 && sp->asoc_sta_count == POOL - 1;
+}
+
+/* the command thread's turn: the delete event of the i-th association that ended frees its entry, by the session it carries */
+static void left_event_runs(int i)
+{
+	rtw_free_stainfo_session(&ad, left.sta[i], left.session[i]);
+}
+
+/* an entry put on the authentication list by hand: no frame does that to the AP's own entry or the group's */
+static void on_auth_list_by_hand(struct sta_info *s)
+{
+	rtw_list_insert_tail(&s->auth_list, &sp->auth_list);
+	sp->auth_list_cnt++;
+}
+
+static void d_comes_new_late(void)
+{
+	comes_new(STA_D, LATE + 120);
+}
+
+/*
+ * What happens to the entry that gives way between the hold of the list's
+ * lock that chose it and its free: its station is refused a frame out of
+ * sequence, which frees the entry, and another station is handed it. At the
+ * first take of the table's lock after the entry left its list.
+ */
+static struct sta_info *chosen;
+
+static void the_chosen_entry_is_freed_and_taken(void)
+{
+	if (ON_AUTH(chosen)) {
+		enter_hook_at = &sp->sta_hash_lock;
+		enter_hook = the_chosen_entry_is_freed_and_taken;
+		return;
+	}
+	rx_auth(STA_A, 0, 2);
+	another_station_takes_the_entry();
+}
+
+static void test_room_in_a_full_table(void)
+{
+	struct sta_info *a, *b, *c, *d, *e, *own, *grp;
+	unsigned int r;
+	u32 sa, sb;
+
+	/* an entry is free: nothing gives way, whatever the table holds */
+	world();
+	a = authed_at(STA_A, 101);
+	b = associated_at(STA_B, 0, 102);
+	sa = a->session;
+	sb = b->session;
+	CHECK(!full(), "room: the table is full");
+	comes_new(STA_D, LATE + 110);
+	CHECK(admitted(STA_D), "room: the station that comes new is not taken (answer %u)", out.auth_status);
+	CHECK(rtw_get_stainfo(sp, STA_A) == a && ON_AUTH(a) && a->session == sa, "room: the station that authenticated gave way");
+	CHECK(rtw_get_stainfo(sp, STA_B) == b && ON_ASOC(b) && b->session == sb && left.n == 0, "room: the association without a key gave way");
+	table_ok("a station that comes new while an entry is free");
+
+	/* every station has its key: refused, as before, and nothing of the table moves */
+	world();
+	a = associated_at(STA_A, 1, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = associated_at(STA_C, 1, 103);
+	CHECK(full(), "keyed: the table is not full");
+	r = comes_new(STA_D, LATE + 110);
+	CHECK(refused(STA_D) && r == _FAIL, "keyed: the station that comes new is not refused (%d answers, status %u)", out.auth, out.auth_status);
+	CHECK(ON_ASOC(a) && ON_ASOC(b) && ON_ASOC(c) && sp->asoc_list_cnt == 3 && left.n == 0 && asoc.deauth == 0 && full(),
+	      "keyed: a station with its key gave way (%d ended)", left.n);
+	comes_new(STA_D, LATE + 111);
+	CHECK(refused(STA_D) && left.n == 0, "keyed: the second frame of the station is not refused");
+	table_ok("a station that comes new to a table of keyed stations");
+
+	/* a BSS without key management: its associations are complete, and stay */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	a = associated_at(STA_A, 0, 101);
+	b = associated_at(STA_B, 0, 102);
+	c = associated_at(STA_C, 0, 103);
+	comes_new(STA_D, LATE + 110);
+	CHECK(refused(STA_D) && ON_ASOC(a) && ON_ASOC(b) && ON_ASOC(c) && left.n == 0, "open BSS: an associated station gave way (%d ended)", left.n);
+	table_ok("a station that comes new to a full open BSS");
+	/* ... and a station of it that only authenticated gives way as anywhere */
+	world();
+	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
+	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
+	a = associated_at(STA_A, 0, 101);
+	b = authed_at(STA_B, 102);
+	c = associated_at(STA_C, 0, 103);
+	comes_new(STA_D, LATE + 110);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_B) && ON_ASOC(a) && ON_ASOC(c) && left.n == 0,
+	      "open BSS: the station that only authenticated did not give way (answer %u)", out.auth_status);
+	table_ok("a station that comes new to an open BSS, one entry authenticating");
+
+	/*
+	 * Stations that authenticated and never went on: the oldest gives way
+	 * at once, and the station that comes new is taken with this frame. It
+	 * associates and gets its key, and stays when the next one comes.
+	 */
+	world();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	CHECK(a && b && c && full(), "authenticated only: the table is not full");
+	comes_new(STA_D, LATE + 110);
+	d = rtw_get_stainfo(sp, STA_D);
+	CHECK(admitted(STA_D), "authenticated only: the station that comes new is not taken (%d answers, status %u)", out.auth, out.auth_status);
+	CHECK(!rtw_get_stainfo(sp, STA_A) && rtw_get_stainfo(sp, STA_B) == b && rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(b) && ON_AUTH(c),
+	      "authenticated only: not the oldest entry gave way");
+	CHECK(sp->auth_list_cnt == 3 && left.n == 0 && asoc.deauth == 0 && full(), "authenticated only: %u on the list, %d associations ended",
+	      sp->auth_list_cnt, left.n);
+	table_ok("a station that comes new to a table of stations that only authenticated");
+	rx_assoc(STA_D, 0);
+	CHECK(d && ON_ASOC(d) && !ON_AUTH(d), "authenticated only: the station that was taken does not associate");
+	if (d)
+		d->bpairwise_key_installed = _TRUE;
+	comes_new(STA_E, LATE + 120);
+	CHECK(admitted(STA_E) && !rtw_get_stainfo(sp, STA_B) && rtw_get_stainfo(sp, STA_D) == d && ON_ASOC(d) && rtw_get_stainfo(sp, STA_C) == c,
+	      "authenticated only: the next station is not taken in place of the oldest entry left");
+	table_ok("the next station that comes new");
+
+	/* a frame the oldest station repeats does not make its entry younger */
+	world();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	shim_now = 105;
+	rx_auth(STA_A, 0, 1);
+	comes_new(STA_D, LATE + 110);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_A) && rtw_get_stainfo(sp, STA_B) == b && rtw_get_stainfo(sp, STA_C) == c,
+	      "repeated frame: the station that repeated its frame did not give way");
+	table_ok("a station that comes new after the oldest repeated its frame");
+	/*
+	 * An association request it repeats does not either: the time its entry
+	 * was handed out stays. But the request begins a session of the entry
+	 * and a handshake, and the turn of an association counts from when it
+	 * was last accepted. So a station that never had its key and associates
+	 * again, in an entry handed out long ago, is left the floor from there:
+	 * an association accepted before it gives way first, then nobody does
+	 * until that floor has elapsed.
+	 */
+	world();
+	a = associated_at(STA_A, 0, 101);
+	b = associated_at(STA_B, 0, 102);
+	c = associated_at(STA_C, 1, 103);
+	rtw_aid_alloc(&ad, a);
+	sa = a->session;
+	shim_now = LATE + 105;
+	rx_assoc(STA_A, 1);
+	CHECK(ON_ASOC(a) && a->session != sa, "repeated association: the request did not begin a session");
+	CHECK(a->first_seen == 101 && a->asoc_seen == LATE + 105, "repeated association: the entry handed out at %lu, its association accepted at %lu",
+	      a->first_seen, a->asoc_seen);
+	comes_new(STA_D, LATE + 110);
+	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == b && ON_ASOC(a) && ON_ASOC(c),
+	      "repeated association: not the association accepted longest ago gave way (%d ended)", left.n);
+	r = comes_new(STA_E, LATE + 111);
+	CHECK(refused(STA_E) && r == _FAIL && ON_ASOC(a) && left.n == 1, "repeated association: the station that associated again gave way in its handshake (%d ended)", left.n);
+	comes_new(STA_E, LATE + 105 + NOKEY_FLOOR - 1);
+	CHECK(refused(STA_E) && ON_ASOC(a) && left.n == 1, "repeated association: the station gave way one tick before its floor");
+	comes_new(STA_E, LATE + 105 + NOKEY_FLOOR);
+	CHECK(unanswered(STA_E) && left.n == 2 && left.sta[1] == a, "repeated association: the station stays with its floor elapsed (%d ended)", left.n);
+	table_ok("a station that comes new after the oldest associated again");
+	/*
+	 * ... and a station that had its key and associates again gives way to
+	 * nobody. The daemon takes the old key away for the handshake that
+	 * begins: on an AP that names the entry's cipher as none and leaves the
+	 * mark of its key (rtw_cfg80211_ap_set_encryption()), which is what a
+	 * full table reads.
+	 */
+	world();
+	a = associated_at(STA_A, 1, 101);
+	b = associated_at(STA_B, 0, 102);
+	c = associated_at(STA_C, 0, 103);
+	rtw_aid_alloc(&ad, a);
+	shim_now = LATE + 105;
+	rx_assoc(STA_A, 1);
+	a->dot118021XPrivacy = _NO_PRIVACY_;
+	CHECK(ON_ASOC(a) && a->bpairwise_key_installed == _TRUE, "keyed, associated again: the request took the mark of the key");
+	comes_new(STA_D, LATE + 110);
+	comes_new(STA_E, LATE + 111);
+	CHECK(unanswered(STA_E) && left.n == 2 && left.sta[0] == b && left.sta[1] == c, "keyed, associated again: %d associations ended", left.n);
+	r = comes_new(STA_F, LATE + 105 + NOKEY_FLOOR);
+	CHECK(refused(STA_F) && r == _FAIL && ON_ASOC(a) && left.n == 2, "keyed, associated again: the station that had its key gave way (%d ended)", left.n);
+	table_ok("a station that comes new after a keyed station associated again");
+
+	/* the oldest by the time its entry was handed out, wherever it stands on the list */
+	world();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	a->first_seen = 103;
+	c->first_seen = 101;
+	comes_new(STA_D, LATE + 110);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_C) && rtw_get_stainfo(sp, STA_A) == a && rtw_get_stainfo(sp, STA_B) == b,
+	      "order of the list: not the oldest entry gave way");
+	table_ok("a station that comes new, the oldest entry last on the list");
+	/* ... and across the wrap of the clock */
+	world();
+	a = authed_at(STA_A, ULONG_MAX - 1);
+	b = authed_at(STA_B, 2);
+	c = authed_at(STA_C, 3);
+	comes_new(STA_D, LATE + 10);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_A) && rtw_get_stainfo(sp, STA_B) == b && rtw_get_stainfo(sp, STA_C) == c,
+	      "wrap of the clock: not the oldest entry gave way");
+	table_ok("a station that comes new after the clock wrapped");
+
+	/* a station that only authenticated goes before an association without its key, however old that one is */
+	world();
+	a = associated_at(STA_A, 0, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	comes_new(STA_D, LATE + 110);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_B) && rtw_get_stainfo(sp, STA_A) == a && ON_ASOC(a) && rtw_get_stainfo(sp, STA_C) == c && left.n == 0,
+	      "turn: the association went before the station that only authenticated (%d ended)", left.n);
+	table_ok("a station that comes new, an association without its key older than the rest");
+
+	/*
+	 * Associations of a BSS with key management, none with its key: the
+	 * oldest is ended through the driver's teardown, deauthentication
+	 * sent, under the association list's lock and off the list by then.
+	 * Its entry comes back with its delete event, so this frame gets no
+	 * answer (a refusal would send the station away), and the frame the
+	 * station sends next is taken.
+	 */
+	world();
+	a = associated_at(STA_A, 0, 101);
+	b = associated_at(STA_B, 0, 102);
+	c = associated_at(STA_C, 0, 103);
+	/* one of them named a pre-shared key in its request, the others no cipher: no key is no key */
+	b->dot8021xalg = 1;
+	r = comes_new(STA_D, LATE + 110);
+	CHECK(unanswered(STA_D) && r == _FAIL, "no key: the frame is answered (%d answers, status %u)", out.auth, out.auth_status);
+	CHECK(left.n == 1 && left.sta[0] == a, "no key: %d associations ended, the oldest is%s the one", left.n, left.sta[0] == a ? "" : " not");
+	CHECK(left.active && left.enqueue && left.rx_end && left.reason == WLAN_REASON_DEAUTH_LEAVING,
+	      "no key: the teardown sends %s deauthentication, %s, reason %u", left.active ? "a" : "no", left.enqueue ? "queued" : "at once", left.reason);
+	CHECK(left.locked == 1 && !left.linked, "no key: the teardown ran %s the list's lock, the entry %s the list", left.locked ? "under" : "outside",
+	      left.linked ? "on" : "off");
+	CHECK(left.rx_ends == 1 && !left.rx_end_locked && left.updates == 1 && !left.update_locked && left.update_type == STA_INFO_UPDATE_ALL,
+	      "no key: what follows the lock ran %d and %d times", left.rx_ends, left.updates);
+	CHECK(rtw_get_stainfo(sp, STA_A) == a && !ON_ASOC(a) && sp->asoc_list_cnt == 2 && ON_ASOC(b) && ON_ASOC(c),
+	      "no key: the entry left the table ahead of its delete event, or another association moved");
+	table_ok("a station that comes new to a table of associations without a key");
+	left_event_runs(0);
+	CHECK(!rtw_get_stainfo(sp, STA_A) && !full(), "no key: the delete event did not free the entry");
+	comes_new(STA_D, LATE + 111);
+	d = rtw_get_stainfo(sp, STA_D);
+	CHECK(admitted(STA_D) && left.n == 1, "no key: the station's next frame is not taken (%d answers, status %u)", out.auth, out.auth_status);
+	rx_assoc(STA_D, 0);
+	CHECK(d && ON_ASOC(d) && sp->asoc_list_cnt == 3, "no key: the station that was taken does not associate");
+	table_ok("the next frame of that station");
+	/* B, which named a pre-shared key, is the oldest now and gives way like the first */
+	comes_new(STA_E, LATE + 120);
+	CHECK(unanswered(STA_E) && left.n == 2 && left.sta[1] == b, "no key: the association that named a pre-shared key did not give way (%d ended)", left.n);
+	table_ok("the station after it");
+
+	/* an association in the middle of its handshake stays while an older one without a key is there, and one with its key always */
+	world();
+	a = associated_at(STA_A, 1, 101);
+	c = associated_at(STA_C, 0, 103);
+	b = associated_at(STA_B, 0, 102);
+	comes_new(STA_D, LATE + 110);
+	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == b, "handshake: not the oldest association without a key gave way (%d ended)", left.n);
+	CHECK(ON_ASOC(a) && ON_ASOC(c) && !ON_ASOC(b), "handshake: the keyed station or the younger association left the list");
+	table_ok("a station that comes new, one association keyed and two not");
+
+	/* each frame that finds no entry ends one: a second station that comes before the delete event's turn ends the next */
+	world();
+	a = associated_at(STA_A, 0, 101);
+	b = associated_at(STA_B, 0, 102);
+	c = associated_at(STA_C, 1, 103);
+	comes_new(STA_D, LATE + 110);
+	comes_new(STA_E, LATE + 110);
+	CHECK(unanswered(STA_E) && left.n == 2 && left.sta[0] == a && left.sta[1] == b, "two frames: %d associations ended", left.n);
+	comes_new(STA_F, LATE + 110);
+	CHECK(refused(STA_F) && left.n == 2 && ON_ASOC(c), "two frames: the third is not refused, with the keyed station alone on the list");
+	left_event_runs(0);
+	left_event_runs(1);
+	CHECK(!rtw_get_stainfo(sp, STA_A) && !rtw_get_stainfo(sp, STA_B) && pool_len() == 3, "two frames: the delete events left %d entries free", pool_len());
+	table_ok("two stations that come new before a delete event's turn");
+
+	/* an entry with its key stays, on the authentication list too */
+	world();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	a->bpairwise_key_installed = _TRUE;
+	comes_new(STA_D, LATE + 110);
+	CHECK(admitted(STA_D) && rtw_get_stainfo(sp, STA_A) == a && !rtw_get_stainfo(sp, STA_B), "key: the entry with a key gave way");
+	table_ok("a station that comes new, the oldest authenticating entry keyed");
+
+	/* the AP's own entry and the group's stay, were they on a list */
+	world();
+	shim_now = 90;
+	own = rtw_alloc_stainfo(sp, AP);
+	on_auth_list_by_hand(own);
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	CHECK(own && a && b && full(), "own entry: the table is not full");
+	comes_new(STA_D, LATE + 110);
+	CHECK(admitted(STA_D) && rtw_get_stainfo(sp, AP) == own && !rtw_get_stainfo(sp, STA_A) && rtw_get_stainfo(sp, STA_B) == b,
+	      "own entry: the AP's own entry gave way");
+	rtw_list_delete(&own->auth_list);
+	sp->auth_list_cnt--;
+	table_ok("a station that comes new, the AP's own entry the oldest on the list");
+	world();
+	grp = rtw_get_stainfo(sp, BCAST);
+	on_auth_list_by_hand(grp);
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	comes_new(STA_D, LATE + 110);
+	CHECK(admitted(STA_D) && rtw_get_stainfo(sp, BCAST) == grp && !rtw_get_stainfo(sp, STA_A), "group entry: the group's entry gave way");
+	rtw_list_delete(&grp->auth_list);
+	sp->auth_list_cnt--;
+	table_ok("a station that comes new, the group's entry the oldest on the list");
+
+	/*
+	 * An entry that another holder is freeing (claimed, still on the list
+	 * until that free takes it off) is no entry to choose: it comes back
+	 * by itself, and choosing it would leave the station that comes new
+	 * with nothing. The frame comes at the first lock that free takes
+	 * after its claim.
+	 */
+	world();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	enter_hook_at = &sp->asoc_list_lock;
+	enter_hook = d_comes_new_late;
+	rtw_free_stainfo(&ad, a);
+	CHECK(enter_hook == NULL && enter_hook_at == NULL, "entry being freed: the frame did not come at the free");
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_B) && rtw_get_stainfo(sp, STA_C) == c,
+	      "entry being freed: the station that comes new is not taken in place of the oldest live entry (%d answers, status %u)", out.auth, out.auth_status);
+	CHECK(!rtw_get_stainfo(sp, STA_A) && sp->auth_list_cnt == 2 && sp->asoc_sta_count == POOL - 2 && pool_len() == 2,
+	      "entry being freed: %u on the list, %d counted, %d free", sp->auth_list_cnt, sp->asoc_sta_count, pool_len());
+	table_ok("a station that comes new while the oldest entry is being freed");
+	/* ... and so is an association that is being freed: the next oldest ends in its place */
+	world();
+	a = associated_at(STA_A, 0, 101);
+	b = associated_at(STA_B, 0, 102);
+	c = associated_at(STA_C, 0, 103);
+	enter_hook_at = &sp->asoc_list_lock;
+	enter_hook = d_comes_new_late;
+	rtw_free_stainfo(&ad, a);
+	CHECK(enter_hook == NULL && enter_hook_at == NULL, "association being freed: the frame did not come at the free");
+	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == b && !ON_ASOC(b) && ON_ASOC(c),
+	      "association being freed: not the oldest live association ended (%d ended)", left.n);
+	CHECK(!rtw_get_stainfo(sp, STA_A) && sp->asoc_list_cnt == 1 && pool_len() == 2,
+	      "association being freed: %u on the list, %d free", sp->asoc_list_cnt, pool_len());
+	table_ok("a station that comes new while the oldest association is being freed");
+
+	/*
+	 * The entry that gives way is freed by the session it held on the
+	 * list, as the expiry frees one: between the list's lock and the free
+	 * a refused frame of its station frees it first, and another station
+	 * is handed the entry. That station's entry stays; no room came of it,
+	 * so the station that came new is refused.
+	 */
+	world();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	chosen = a;
+	enter_hook_at = &sp->sta_hash_lock;
+	enter_hook = the_chosen_entry_is_freed_and_taken;
+	comes_new(STA_F, LATE + 110);
+	CHECK(enter_hook == NULL && enter_hook_at == NULL, "entry taken: the frames did not come at the free");
+	CHECK(rtw_get_stainfo(sp, STA_E) == a && ON_AUTH(a), "entry taken: the entry of the station that took it was freed");
+	CHECK(!rtw_get_stainfo(sp, STA_A) && rtw_get_stainfo(sp, STA_B) == b && rtw_get_stainfo(sp, STA_C) == c && sp->auth_list_cnt == 3,
+	      "entry taken: %u on the list", sp->auth_list_cnt);
+	CHECK(!rtw_get_stainfo(sp, STA_F) && out.auth_status == _STATS_UNABLE_HANDLE_STA_ && !memcmp(out.auth_ra, STA_F, ETH_ALEN),
+	      "entry taken: the station that came new is not refused (status %u)", out.auth_status);
+	table_ok("a station that comes new, the entry that gives way freed and taken meanwhile");
+
+	/*
+	 * No entry gives way before its floor has elapsed. A station that
+	 * authenticated a moment ago is in the middle of joining: between its
+	 * authentication and its association request no station that comes new
+	 * takes its entry, whoever sends that frame. That one is refused, as a
+	 * full table refused it before, and the station associates.
+	 */
+	world();
+	a = associated_at(STA_A, 1, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = authed_at(STA_C, 1000);
+	CHECK(c && full() && c->first_seen == 1000 && c->asoc_seen == c->first_seen, "window: the entry handed out at %lu, its association counted from %lu",
+	      c ? c->first_seen : 0, c ? c->asoc_seen : 0);
+	r = comes_new(STA_D, 1001);
+	CHECK(refused(STA_D) && r == _FAIL && rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c),
+	      "window: the station that authenticated a moment ago gave way (%d answers, status %u)", out.auth, out.auth_status);
+	comes_new(STA_E, 1000 + AUTH_FLOOR - 1);
+	CHECK(refused(STA_E) && rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c), "window: the station gave way one tick before its floor");
+	shim_now = 1000 + AUTH_FLOOR - 1;
+	rx_assoc(STA_C, 0);
+	CHECK(ON_ASOC(c) && !ON_AUTH(c) && left.n == 0, "window: the station does not associate");
+	table_ok("a station that comes new between another's authentication and its association request");
+
+	/* the floor at its edge: with it elapsed the entry gives way, to the tick */
+	world();
+	a = associated_at(STA_A, 1, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = authed_at(STA_C, 1000);
+	comes_new(STA_D, 1000 + AUTH_FLOOR - 1);
+	CHECK(refused(STA_D) && rtw_get_stainfo(sp, STA_C) == c, "edge: the entry gave way one tick before its floor");
+	comes_new(STA_D, 1000 + AUTH_FLOOR);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_C), "edge: the entry stays with its floor elapsed (%d answers, status %u)", out.auth, out.auth_status);
+	table_ok("a station that comes new as the floor of an entry elapses");
+	world();
+	a = associated_at(STA_A, 1, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = authed_at(STA_C, 1000);
+	comes_new(STA_D, 1000 + AUTH_FLOOR + 1);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_C), "edge: the entry stays one tick past its floor");
+	table_ok("a station that comes new one tick past the floor of an entry");
+
+	/*
+	 * The floor is time on the clock, not passes of the expiry: an entry
+	 * handed out right before a pass is no older for it, and one whose
+	 * floor elapsed with no pass in it gave way above.
+	 */
+	world();
+	a = associated_at(STA_A, 1, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = authed_at(STA_C, 1000);
+	shim_now = 1001;
+	expire_auth(1);
+	CHECK(rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c), "pass: the first pass of the expiry freed the entry");
+	comes_new(STA_D, 1002);
+	CHECK(refused(STA_D) && rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c), "pass: an entry that a pass of the expiry saw gave way before its floor");
+	comes_new(STA_D, 1000 + AUTH_FLOOR - 1);
+	CHECK(refused(STA_D) && rtw_get_stainfo(sp, STA_C) == c, "pass: the entry gave way one tick before its floor");
+	comes_new(STA_D, 1000 + AUTH_FLOOR);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_C), "pass: the entry stays with its floor elapsed");
+	table_ok("a station that comes new after a pass of the expiry");
+
+	/*
+	 * An association without its key is left the floor of its turn, from
+	 * when it was accepted (not from when its entry was handed out, which
+	 * is past that floor here): to the tick as well. The floor of a station
+	 * that only authenticated is not its floor.
+	 */
+	world();
+	a = associated_at(STA_A, 1, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = authed_at(STA_C, 1000);
+	shim_now = 1100;
+	rx_assoc(STA_C, 0);
+	CHECK(c && ON_ASOC(c) && c->first_seen == 1000 && c->asoc_seen == 1100, "no key, edge: the entry handed out at %lu, its association accepted at %lu",
+	      c ? c->first_seen : 0, c ? c->asoc_seen : 0);
+	comes_new(STA_D, 1100 + AUTH_FLOOR);
+	CHECK(refused(STA_D) && ON_ASOC(c) && left.n == 0, "no key, edge: the association gave way at the floor of a station that only authenticated");
+	r = comes_new(STA_D, 1100 + NOKEY_FLOOR - 1);
+	CHECK(refused(STA_D) && r == _FAIL && ON_ASOC(c) && left.n == 0 && asoc.deauth == 0, "no key, edge: the association gave way one tick before its floor (%d ended)", left.n);
+	comes_new(STA_D, 1100 + NOKEY_FLOOR);
+	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == c, "no key, edge: the association stays with its floor elapsed (%d ended)", left.n);
+	table_ok("a station that comes new as the floor of an association elapses");
+	/* ... and an association the list holds before its acceptance was written counts from when its entry was handed out */
+	world();
+	a = associated_at(STA_A, 1, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = associated_at(STA_C, 0, 1000);
+	comes_new(STA_D, 1000 + NOKEY_FLOOR - 1);
+	CHECK(refused(STA_D) && ON_ASOC(c) && left.n == 0, "no key, edge: an association not yet marked as accepted gave way before its floor");
+	comes_new(STA_D, 1000 + NOKEY_FLOOR);
+	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == c, "no key, edge: that association stays with its floor elapsed");
+	table_ok("a station that comes new to an association not yet marked as accepted");
+
+	/*
+	 * Two stations that join a table held by entries past their floor, one
+	 * after the other: each takes the oldest of those, at once, and neither
+	 * takes the other's entry, at its authentication or in its handshake.
+	 * Both complete; the station that comes after them finds no entry past
+	 * its floor, and is refused.
+	 */
+	world();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	comes_new(STA_D, LATE + 110);
+	d = rtw_get_stainfo(sp, STA_D);
+	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_A), "two join: the first is not taken in place of the oldest entry");
+	comes_new(STA_E, LATE + 111);
+	e = rtw_get_stainfo(sp, STA_E);
+	CHECK(admitted(STA_E) && !rtw_get_stainfo(sp, STA_B) && rtw_get_stainfo(sp, STA_D) == d && d && ON_AUTH(d),
+	      "two join: the second is not taken in place of the oldest entry left (%d answers, status %u)", out.auth, out.auth_status);
+	shim_now = LATE + 112;
+	rx_assoc(STA_D, 0);
+	shim_now = LATE + 113;
+	rx_assoc(STA_E, 0);
+	CHECK(d && e && ON_ASOC(d) && ON_ASOC(e), "two join: one of the two does not associate");
+	/* a third comes while both are in their handshakes: the entry that is past its floor gives way, not theirs */
+	comes_new(STA_F, LATE + 114);
+	CHECK(admitted(STA_F) && !rtw_get_stainfo(sp, STA_C) && d && e && ON_ASOC(d) && ON_ASOC(e) && left.n == 0,
+	      "two join: a station in its handshake gave way to the third (%d ended)", left.n);
+	if (d && e)
+		d->bpairwise_key_installed = e->bpairwise_key_installed = _TRUE;
+	r = comes_new(STA_A, LATE + 115);
+	CHECK(refused(STA_A) && r == _FAIL && d && e && ON_ASOC(d) && ON_ASOC(e) && rtw_get_stainfo(sp, STA_F) && left.n == 0,
+	      "two join: the station that comes after them is not refused (%d answers, status %u)", out.auth, out.auth_status);
+	table_ok("two stations that join a full table one after the other");
+}
+
 int main(void)
 {
 	test_ap_stop_request_in_flight();
@@ -3801,6 +4506,8 @@ int main(void)
 	test_free_unlinks();
 	test_an_entry_is_given_back_once();
 	test_the_expiry_walks_in_one_hold();
+	test_which_entry_gives_way();
+	test_room_in_a_full_table();
 	test_an_association_again_and_the_end_of_the_one_before();
 	test_free_and_the_power_save_maps();
 	test_sa_query_request();

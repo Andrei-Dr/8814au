@@ -55,7 +55,7 @@ check: $(OUT) $(OUT)_ack
 	./$(OUT)
 	./$(OUT)_ack
 
-$(OUT): main.c shim.h extract.h extract_ba.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_sta_session.h
+$(OUT): main.c shim.h extract.h extract_ba.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_sta_session.h $(INC)/rtw_sta_evict.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # the same cases with add_ba_rsp_hdl() as a build with CONFIG_XMIT_ACK compiles it
@@ -100,6 +100,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 		'include/rtw_mlme.h:#define WIFI_ADHOC_STATE[[:space:]]+0x00000020$$' 'include/rtw_mlme.h:#define WIFI_ADHOC_MASTER_STATE[[:space:]]+0x00000040$$' \
 		'include/rtw_mlme.h:#define WIFI_MP_STATE[[:space:]]+0x00010000$$' 'include/osdep_service.h:#define RTW_RX_HANDLED[[:space:]]+2$$' \
 		'include/wifi.h:#define WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA 7$$' \
+		'include/wifi.h:#define WLAN_REASON_DEAUTH_LEAVING[[:space:]]+3$$' \
 		'include/wifi.h:WIFI_QOS_DATA_TYPE[[:space:]]+= \(BIT\(7\) \| BIT\(3\)\),' 'include/rtw_mlme.h:#define _FW_LINKED[[:space:]]+WIFI_ASOC_STATE$$' \
 		'include/ieee80211.h:RTW_WLAN_CATEGORY_BACK = 3,' 'include/ieee80211.h:RTW_WLAN_ACTION_ADDBA_REQ = 0,' \
 		'include/ieee80211.h:RTW_WLAN_ACTION_ADDBA_RESP = 1,' 'include/ieee80211.h:RTW_WLAN_ACTION_DELBA = 2,' \
@@ -112,7 +113,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 		'include/autoconf.h:^#define CONFIG_RECV_REORDERING_CTRL' 'include/autoconf.h:^/\* #define CONFIG_XMIT_ACK \*/$$' \
 		'include/rtw_cmd.h:#define H2C_SUCCESS[[:space:]]+0x00$$' 'include/ieee80211.h:#define TID_NUM[[:space:]]+16$$' \
 		'include/sta_info.h:^	struct recv_reorder_ctrl recvreorder_ctrl\[TID_NUM\];$$' \
-		'include/rtw_security.h:#define _NO_PRIVACY_[[:space:]]+0x0$$' 'include/rtw_security.h:#define _WEP40_[[:space:]]+0x1$$' 'include/rtw_security.h:#define _AES_[[:space:]]+0x4$$'; do \
+		'include/rtw_mlme.h:#define RTW_DYNAMIC_CHECK_MS 2000$$' 'include/rtw_security.h:#define _NO_PRIVACY_[[:space:]]+0x0$$' 'include/rtw_security.h:#define _WEP40_[[:space:]]+0x1$$' 'include/rtw_security.h:#define _AES_[[:space:]]+0x4$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 	@# the shim's PS_DENY_MGNT_TX: the value the enum in rtw_pwrctrl.h gives it, by position
 	@[ "$$(awk 'BEGIN{p=0;n=0} /typedef enum _PS_DENY_REASON \{/{p=1;next} p&&/^\}/{p=0} p&&/^\tPS_DENY_/{if(index($$0,"PS_DENY_MGNT_TX,")==2){print n;exit} n++}' $(INC)/rtw_pwrctrl.h)" = 6 ] \
