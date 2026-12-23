@@ -464,3 +464,19 @@ count 1 issue_nulldata\(
 rule an SA Query procedure starts only while the radio is on the operating channel
 in core/rtw_mlme_ext.c rtw_sa_query_start
 guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return; before (_enter_critical_bh|rtw_sa_query_begin|issue_action_SA_Query)\(
+
+# What the driver does by its own decision on a link, every few seconds,
+# waits while the radio is away from the operating channel: a probe request
+# or a keep-alive toward a peer there would go out on a channel the peer is
+# not on, and what the peer did not answer there is no sign it is gone.
+rule a linked station's keep-alive round is skipped while the radio is away from the operating channel: no probe request, no null frame, no miss counted, the marks of what was received kept for the next round
+in core/rtw_mlme_ext.c linked_status_chk
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return; before (chk_ap_is_alive\(|pmlmeext->retry\+\+;)
+
+rule an AP's expiry round of its stations (the keep-alive probes, the ageing, the alive checks) is skipped while the radio is away from the operating channel
+in core/rtw_mlme.c rtw_iface_dynamic_check_timer_handlder
+call expire_timeout_chk\(adapter\); inside if \(rtw_radio_on_oper_ch\(adapter\) == _TRUE\)
+
+rule the deauthentication of a link the driver ends goes to the AP only while the radio is on the operating channel
+in core/rtw_mlme_ext.c disconnect_hdl
+call issue_deauth_ex\(padapter, pnetwork->MacAddress, WLAN_REASON_DEAUTH_LEAVING, param->deauth_timeout_ms / 100, 100\); inside if \(is_client_associated_to_ap\(padapter\) && !IS_RADAR_DETECTED\(rfctl\) && !rfctl->csa_ch && rtw_radio_on_oper_ch\(padapter\) == _TRUE \) \{

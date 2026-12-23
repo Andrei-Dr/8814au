@@ -137,6 +137,13 @@ static int issue_deauth_ex(_adapter *padapter, u8 *da, unsigned short reason, in
 	return _SUCCESS;
 }
 
+/* whether the radio is on the operating channel (core/rtw_xmit.c): a case sets it away */
+static bool radio_away;
+bool rtw_radio_on_oper_ch(_adapter *padapter)
+{
+	return radio_away ? _FALSE : _TRUE;
+}
+
 static void rtw_hal_set_hwreg(_adapter *padapter, u8 variable, u8 *val)
 {
 	rec("bcn_off");
@@ -226,6 +233,7 @@ static void setup(u32 state, bool ap_entry)
 	live_allocs = 0;
 	queued_cmd = NULL;
 	thread_late = false;
+	radio_away = false;
 }
 
 static void want(const char *name, const char *trace_wanted, u32 state_wanted)
@@ -272,6 +280,12 @@ int main(void)
 	want("release: with radar detected nothing is sent, and the association still ends", DISCONNECT " free",
 	     WIFI_FW_NULL_STATE);
 
+	setup(LINKED, true);
+	radio_away = true;
+	free_assoc_resources_hdl(&ad, _TRUE);
+	want("release: with the radio away from the operating channel nothing is sent, and the association still ends",
+	     DISCONNECT " free", WIFI_FW_NULL_STATE);
+
 	setup(WIFI_FW_AP_STATE | WIFI_FW_ASSOC_SUCCESS, false);
 	free_assoc_resources_hdl(&ad, _TRUE);
 	want("release: an AP's state is not a station's link, only the release", "free",
@@ -292,6 +306,14 @@ int main(void)
 	want("direct disconnect: runs with the caller's timeout", "deauth(entry,5x100) " DISCONNECT, WIFI_FW_NULL_STATE);
 	if (res != _SUCCESS || allocs)
 		printf("FAIL direct disconnect: result %u, %d allocation(s)\n", res, allocs), failed++;
+
+	setup(LINKED, true);
+	radio_away = true;
+	res = rtw_disassoc_cmd(&ad, 500, RTW_CMDF_DIRECTLY);
+	want("direct disconnect: with the radio away from the operating channel nothing is sent, the link still ends",
+	     DISCONNECT, WIFI_FW_NULL_STATE);
+	if (res != _SUCCESS)
+		printf("FAIL direct disconnect away: result %u\n", res), failed++;
 
 	setup(LINKED, true);
 	alloc_fails_from = 0;
