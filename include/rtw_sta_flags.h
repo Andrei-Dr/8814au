@@ -91,16 +91,25 @@ static inline void rtw_sta_flags(const struct rtw_sta_flags_in *in, u32 *mask,
  *	pairwise key is refused)
  * @stopping: the AP stops (rtw_ap_stopping())
  *
+ * A request without AUTHORIZED in its mask leaves the port as it is. A
+ * clear closes it on every BSS: the daemon de-authorized the station, and
+ * nothing but EAPOL is sent to it. A set opens a closed port only where a
+ * key install would, so never for a station of an 802.1X BSS without its
+ * pairwise key (an EAP method that succeeded sets the flag before the key
+ * handshake), and never on an AP that stops (its close of every port runs
+ * beside the request, so there a request with AUTHORIZED closes the port).
+ * Outside a stop a set never closes an open one.
+ *
  * Returns whether the port is blocked after the request.
  */
 static inline bool rtw_sta_port_blocked_after(bool blocked, u32 mask, u32 set,
 					      bool key_rule_blocked, bool stopping)
 {
-	(void)mask;
-	(void)set;
-	(void)key_rule_blocked;
-	(void)stopping;
-	return blocked;
+	if (!(mask & (1u << RTW_STA_FLAG_AUTHORIZED)))
+		return blocked;
+	if (!(set & (1u << RTW_STA_FLAG_AUTHORIZED)) || stopping)
+		return true;
+	return blocked && key_rule_blocked;
 }
 
 #endif /* __RTW_STA_FLAGS_H_ */

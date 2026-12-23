@@ -7369,6 +7369,40 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 
 }
 
+/*
+ * AP side: the daemon's AUTHORIZED flag of a client is the client's 802.1X
+ * port. A clear closes it on every BSS: nothing but EAPOL is sent to the
+ * station (receive reads the port on an 802.1X BSS only). A set opens it
+ * only where a key install would (rtw_tx_key_ap_blocked()) and not on an
+ * AP that stops. Under the locks a key hand-over takes
+ * (rtw_tx_key_handover_begin()): the station table's lock around the
+ * lookup and the store, so the entry is the association the address names,
+ * and the entry's transmit key lock, the lock a frame's port is read under
+ * and the stop's close takes behind its mark.
+ * Only an associated client's entry: the lookup maps any group address to
+ * the group entry, and the table also holds the AP's own entry and entries
+ * made by an authentication alone.
+ */
+static void rtw_cfg80211_ap_sta_authorized(_adapter *adapter, const u8 *mac, u32 mask, u32 set)
+{
+	struct sta_priv *stapriv = &adapter->stapriv;
+	struct security_priv *sec = &adapter->securitypriv;
+	struct sta_info *sta;
+
+	spin_lock_bh(&stapriv->sta_hash_lock);
+	sta = rtw_get_stainfo_locked(stapriv, mac);
+	if (sta && rtw_ap_sta_associated(sta)) {
+		spin_lock(&sta->sta_xmitpriv.tx_key_lock);
+		sta->ieee8021x_blocked = rtw_sta_port_blocked_after(sta->ieee8021x_blocked == _TRUE,
+			mask, set,
+			rtw_tx_key_ap_blocked(sta->dot118021XPrivacy != _NO_PRIVACY_,
+				!MLME_IS_MESH(adapter) && sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X),
+			rtw_ap_stopping(adapter)) ? _TRUE : _FALSE;
+		spin_unlock(&sta->sta_xmitpriv.tx_key_lock);
+	}
+	spin_unlock_bh(&stapriv->sta_hash_lock);
+}
+
 static int	cfg80211_rtw_change_station(struct wiphy *wiphy, struct net_device *ndev,
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0))
 	u8 *mac,
@@ -7377,8 +7411,8 @@ static int	cfg80211_rtw_change_station(struct wiphy *wiphy, struct net_device *n
 #endif
 	struct station_parameters *params)
 {
-#ifdef CONFIG_RTW_MESH
 	_adapter *adapter = (_adapter *)rtw_netdev_priv(ndev);
+#ifdef CONFIG_RTW_MESH
 	struct sta_priv *stapriv = &adapter->stapriv;
 	struct sta_info *sta = NULL;
 	_irqL irqL;
@@ -7388,6 +7422,11 @@ static int	cfg80211_rtw_change_station(struct wiphy *wiphy, struct net_device *n
 	RTW_INFO(FUNC_NDEV_FMT" mac:"MAC_FMT"\n", FUNC_NDEV_ARG(ndev), MAC_ARG(mac));
 
 	dump_station_parameters(RTW_DBGDUMP, wiphy, params);
+
+	/* an AP reads the daemon's AUTHORIZED flag of the client, and no other field */
+	if (MLME_IS_AP(adapter))
+		rtw_cfg80211_ap_sta_authorized(adapter, mac, params->sta_flags_mask,
+					       params->sta_flags_set);
 
 #ifdef CONFIG_RTW_MESH
 	if (MLME_IS_MESH(adapter)) {

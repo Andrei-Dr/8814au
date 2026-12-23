@@ -3735,3 +3735,43 @@ perl s/\t\.set_mac_acl = cfg80211_rtw_set_mac_acl,\n//
 mutant regression 1779 (mac-acl.rules): the op writes the list it is given into the device's list instead of the BSS list
 file os_dep/linux/ioctl_cfg80211.c
 perl s/rtw_acl_add_sta\(adapter, RTW_ACL_PERIOD_BSS, params->mac_addrs\[i\]\.addr\);/rtw_acl_add_sta(adapter, RTW_ACL_PERIOD_DEV, params->mac_addrs[i].addr);/
+
+mutant regression 1760 (sta-authorized.rules): an access point ignores the daemon's AUTHORIZED flag again, so a de-authorized client keeps passing data
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(MLME_IS_AP\(adapter\)\)\n\t\trtw_cfg80211_ap_sta_authorized\(adapter, mac, params->sta_flags_mask,\n\t\t\t\t\t       params->sta_flags_set\);\n//
+
+mutant regression 1761 (sta-authorized.rules): the flag is read in every role but mesh, so a station's own port follows its supplicant's requests
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(MLME_IS_AP\(adapter\)\)\n\t\trtw_cfg80211_ap_sta_authorized\(/\tif (!MLME_IS_MESH(adapter))\n\t\trtw_cfg80211_ap_sta_authorized(/
+
+mutant regression 1762 (sta-authorized.rules): the request's set is passed as its mask, so a clear reads as no request
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_cfg80211_ap_sta_authorized\(adapter, mac, params->sta_flags_mask,\n/rtw_cfg80211_ap_sta_authorized(adapter, mac, params->sta_flags_set,\n/
+
+mutant regression 1763 (sta-authorized.rules): the port is stored outside the entry's transmit key lock, beside a frame that reads it and a stop that closes it
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\tspin_lock\(&sta->sta_xmitpriv\.tx_key_lock\);\n(\t\tsta->ieee8021x_blocked = rtw_sta_port_blocked_after\()/$1/
+
+mutant regression 1764 (sta-authorized.rules): the entry is looked up and written outside the station table's lock, so the store may land on another association
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tspin_lock_bh\(&stapriv->sta_hash_lock\);\n\tsta = rtw_get_stainfo_locked\(stapriv, mac\);/\tsta = rtw_get_stainfo(stapriv, mac);\n\tspin_lock_bh(&stapriv->sta_hash_lock);/
+
+mutant regression 1765 (sta-authorized.rules): a set opens the port of an 802.1X BSS for a station without its pairwise key
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_tx_key_ap_blocked\(sta->dot118021XPrivacy != _NO_PRIVACY_,\n\t\t\t\t!MLME_IS_MESH\(adapter\) && sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\),/_FALSE,/
+
+mutant regression 1766 (sta-authorized.rules): a set opens a port on an access point that stops, behind the stop's close
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\t\trtw_ap_stopping\(adapter\)\) \? _TRUE : _FALSE;/\t\t\t_FALSE) ? _TRUE : _FALSE;/
+
+mutant regression 1767 (sta-authorized.rules): a blocked port no longer lets EAPOL out, so no handshake can follow a clear
+file core/rtw_xmit.c
+perl s/\t\tif \(\(pattrib->ether_type != 0x888e\) && \(check_fwstate\(pmlmepriv, WIFI_MP_STATE\) == _FALSE\)\) \{/\t\tif (check_fwstate(pmlmepriv, WIFI_MP_STATE) == _FALSE) {/
+
+mutant regression 1768 (sta-authorized.rules): a blocked port lets data out
+file core/rtw_xmit.c
+perl s/\t\t\tATOMIC_INC\(&padapter->xmitpriv\.tx_drop_port\);\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n/\t\t\tATOMIC_INC(&padapter->xmitpriv.tx_drop_port);\n/
+
+mutant regression 1769 (sta-authorized.rules): the port of any entry the address finds is stored, so a request for a group address closes the group entry's port
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(sta && rtw_ap_sta_associated\(sta\)\) \{/\tif (sta) {/

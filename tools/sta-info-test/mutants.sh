@@ -348,6 +348,16 @@ mutant "station flags: associated not set" $F \
 	's/s \|= \(1u << RTW_STA_FLAG_ASSOCIATED\)\n\t\t\t     \| /s |= /'
 mutant "station flags: the mask without WME" $F \
 	's/\(1u << RTW_STA_FLAG_AUTHORIZED\) \| \(1u << RTW_STA_FLAG_WME\)/(1u << RTW_STA_FLAG_AUTHORIZED)/'
+mutant "port after: a request without AUTHORIZED changes the port" $F \
+	's/\tif \(!\(mask & \(1u << RTW_STA_FLAG_AUTHORIZED\)\)\)\n\t\treturn blocked;\n//'
+mutant "port after: a clear leaves the port open" $F \
+	's/\tif \(!\(set & \(1u << RTW_STA_FLAG_AUTHORIZED\)\) \|\| stopping\)\n\t\treturn true;/\tif (stopping)\n\t\treturn true;/'
+mutant "port after: a set opens without the key install'\''s rule" $F \
+	's/\treturn blocked && key_rule_blocked;/\treturn false;/'
+mutant "port after: a set closes an open port" $F \
+	's/\treturn blocked && key_rule_blocked;/\treturn key_rule_blocked;/'
+mutant "port after: an AP that stops opens a port" $F \
+	's/ \|\| stopping\)\n\t\treturn true;/)\n\t\treturn true;/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]
