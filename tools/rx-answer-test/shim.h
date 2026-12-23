@@ -54,6 +54,7 @@ enum SCAN_STATE {
 #define SS_BACKOP_TX_RESUME BIT(5)
 
 #define WIFI_QOS_DATA_TYPE 0x0080
+#define WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA 6
 #define WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA 7
 
 typedef struct { int v; } atomic_t;
@@ -141,6 +142,7 @@ void process_pwrbit_data(_adapter *adapter, union recv_frame *prframe, struct st
 void process_wmmps_data(_adapter *adapter, union recv_frame *prframe, struct sta_info *sta);
 bool rtw_rx_may_answer(_adapter *adapter);
 bool rtw_radio_on_oper_ch(_adapter *adapter);
+void rtw_rx_answer_deauth(_adapter *adapter, u8 *da, u16 reason);
 
 /* the SA Query procedure's retry timer (sa_query_timer_hdl()) */
 #define IEEE80211W_RIGHT_KEY 1

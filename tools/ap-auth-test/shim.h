@@ -176,6 +176,8 @@ extern _lock *enter_hook_at;
 typedef unsigned long systime;
 extern unsigned long shim_now;
 #define rtw_get_current_time() (shim_now)
+/* in milliseconds: 4 of them a tick */
+#define rtw_get_passing_time_ms(start) ((u32)((shim_now - (start)) * 4))
 /* 250 ticks of it a second: a time in milliseconds is not a time on the clock */
 #define rtw_ms_to_systime(ms) ((systime)(ms) / 4)
 /* the period of the expiry (include/rtw_mlme.h; the Makefile checks the value) */
@@ -334,7 +336,7 @@ struct mlme_priv {
 	struct { u32 NumTxOkInPeriod; } LinkDetectInfo;
 };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
-struct recv_priv { _queue free_recv_queue; };
+struct recv_priv { _queue free_recv_queue; unsigned long class3_answer_time; };
 struct wireless_dev { struct wiphy *wiphy; };
 struct wiphy { int unused; };
 struct net_device { void *padapter; };
@@ -609,6 +611,14 @@ static inline void recv_answer_class3(_adapter *adapter, u8 *da)
 {
 	issue_deauth(adapter, da, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
 }
+/*
+ * The limited answer itself (core/rtw_recv.c), with its limit per interface
+ * and its test of the radio: the refusal of an association request of a
+ * station that has not authenticated goes through it.
+ */
+void rtw_rx_answer_deauth(_adapter *adapter, u8 *da, u16 reason);
+bool rtw_rx_may_answer(_adapter *adapter);
+#define cmpxchg(ptr, old, new) ({ __typeof__(*(ptr)) o_ = *(ptr); if (o_ == (old)) *(ptr) = (new); o_; })
 
 /*
  * OnAction_back() and rtw_process_public_act_bsscoex(): two action handlers

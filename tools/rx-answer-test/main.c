@@ -715,10 +715,46 @@ static void test_sa_query(void)
 	test_sa_query_start_role(WIFI_AP_STATE | _FW_LINKED);
 }
 
+/*
+ * An AP's refusal of an association request of a station that has not
+ * authenticated (OnAssocReq(), a class 2 frame, reason 6) is the same kind
+ * of answer: it goes out through rtw_rx_answer_deauth() with its own
+ * reason and takes the interface's one stamp, so a class 3 answer right
+ * after it waits for the interval and the other way round, and it is
+ * refused where the class 3 answer is (a scan holds the radio, the
+ * interface is not linked).
+ */
+static void test_class2(void)
+{
+	struct rig r;
+
+	rig_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	rtw_rx_answer_deauth(&r.a[0], (u8 *)PEER, WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA);
+	CHECK(tx.deauth == 1 && tx.reason == WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA && !memcmp(tx.da, PEER, ETH_ALEN),
+	      "class 2 answer: not sent, or not with its reason");
+	CHECK(to_ds(&r.a[0]) == 0, "class 3 answer within the AP's interval after a class 2 one");
+	clock_ms += 101;
+	CHECK(to_ds(&r.a[0]) == 1 && tx.reason == WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA, "class 3 answer past the interval");
+	rtw_rx_answer_deauth(&r.a[0], (u8 *)PEER, WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA);
+	CHECK(tx.deauth == 2, "class 2 answer within the AP's interval after a class 3 one");
+	clock_ms += 101;
+	scan(&r, 0, 1);
+	rtw_rx_answer_deauth(&r.a[0], (u8 *)PEER, WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA);
+	CHECK(tx.deauth == 2, "class 2 answer while a scan holds the radio");
+	scan(&r, 0, 0);
+	rtw_rx_answer_deauth(&r.a[0], (u8 *)PEER, WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA);
+	CHECK(tx.deauth == 3, "class 2 answer after the scan, past the interval");
+
+	rig_init(&r, WIFI_AP_STATE);
+	rtw_rx_answer_deauth(&r.a[0], (u8 *)PEER, WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA);
+	CHECK(tx.deauth == 0, "class 2 answer from an AP that is not linked");
+}
+
 int main(void)
 {
 	test_places();
 	test_per_interface();
+	test_class2();
 	test_ac_blocked();
 	test_oper_ch();
 	test_sa_query();

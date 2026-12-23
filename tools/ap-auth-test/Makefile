@@ -136,7 +136,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	     /^static enum rtw_ap_evict rtw_ap_sta_evict\(/ || /^struct sta_info \*rtw_ap_sta_alloc\(/ || /^enum rtw_ap_evict \{/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_ap.c >> $@
 	awk '/^void rtw_tx_key_handover_end\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_xmit.c >> $@
 	grep -E '^#define rtw_ap_sta_associated\(psta\) ' $(STAH) >> $@
-	awk '/^sint sta2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
+	awk '/^sint sta2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ || /^void rtw_rx_answer_deauth\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
 	@# what the link's key says about a data frame, and the delivery gate (without block ack sessions: the frames of the test have none)
 	awk '/^static enum rtw_rx_trust rtw_rx_frame_trust\(/ || /^static int rtw_rx_gate\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
 	@# which ADDBA response answers a request of ours, as the header has it: the block ack handler asks it
@@ -173,7 +173,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	awk '/^void rtw_issue_addbareq_cmd\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme.c >> $@
 	awk '/^static void rtw_addba(rsp|req)_cmd_not_run\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_cmd.c >> $@
 	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' 'static bool rtw_sta_entry_free\(' 'bool rtw_free_stainfo_session\(' 'static void rtw_sta_session_move\(' 'void rtw_sta_session_restart\(' \
-		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_assoc_port_set\(' 'void rtw_ap_group_port_open\(' 'void rtw_tx_key_handover_end\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' 'u8 bss_cap_update_on_sta_leave\(' \
+		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_assoc_port_set\(' 'void rtw_ap_group_port_open\(' 'void rtw_tx_key_handover_end\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'void rtw_rx_answer_deauth\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' 'u8 bss_cap_update_on_sta_leave\(' \
 		'static bool rtw_ap_ht40_blocked\(' 'static u8 rtw_ap_coex_report_take\(' \
 		'static enum rtw_rx_trust rtw_rx_frame_trust\(' 'static int rtw_rx_gate\(' '#define RTW_STA_AUTH_ALGO\(' '#define GET_ENCRY_ALGO\(' '#define rtw_ap_bss_keyed\(adapter\) ' '#define rtw_ap_stopping\(adapter\) ' \
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' 'static int[[:space:]]cfg80211_rtw_del_station\(' \

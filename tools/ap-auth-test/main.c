@@ -85,6 +85,8 @@ void rtw_cfg80211_rx_mframe(_adapter *adapter, union recv_frame *rframe, const c
 /* whether the radio is on the interface's operating channel (core/rtw_xmit.c): a case sets it away */
 static int radio_away;
 bool rtw_radio_on_oper_ch(_adapter *adapter) { return radio_away ? _FALSE : _TRUE; }
+/* may a received frame be answered now (core/rtw_xmit.c): the AP of the cases is linked, so where the radio is decides */
+bool rtw_rx_may_answer(_adapter *adapter) { return radio_away ? _FALSE : _TRUE; }
 /* whether a frame under WEP decrypts: only the answer to a challenge a case sends (rx_auth_answer()) */
 static int wep_ok;
 int rtw_wep_decrypt(_adapter *padapter, u8 *precvframe) { return wep_ok ? _SUCCESS : _FAIL; }
@@ -1740,6 +1742,31 @@ static void test_assoc_away_from_the_channel(void)
 	      "back on the channel: an associated station's request not answered (%d responses, status %u)",
 	      asoc.rsp, asoc.rsp_status);
 	table_ok("association requests back on the channel");
+}
+
+/*
+ * The deauthentication that refuses an association request of a station
+ * that has not authenticated (a class 2 frame) answers a frame anyone can
+ * send, as often as it likes, as the answer to a class 3 data frame does,
+ * and each request drew one. It is limited as that answer is
+ * (rtw_rx_answer_deauth()): at most once per interval per interface, 100 ms
+ * for an AP. Past the interval the next request is refused again.
+ */
+static void test_class2_answer_limited(void)
+{
+	world();
+	rx_assoc(STA_C, 0);
+	CHECK(asoc.deauth == 1 && asoc.deauth_reason == _RSON_CLS2_ && !memcmp(asoc.deauth_da, STA_C, ETH_ALEN),
+	      "a request of a station that has not authenticated not refused (%d, reason %u)", asoc.deauth, asoc.deauth_reason);
+	rx_assoc(STA_D, 0);
+	rx_assoc(STA_C, 1);
+	CHECK(asoc.deauth == 1, "class 2 requests within the AP's interval: %d deauthentications", asoc.deauth);
+	/* 26 ticks of 4 ms: past the AP's 100 ms */
+	shim_now += 26;
+	rx_assoc(STA_D, 0);
+	CHECK(asoc.deauth == 2 && !memcmp(asoc.deauth_da, STA_D, ETH_ALEN),
+	      "past the interval: a class 2 request not refused (%d deauthentications)", asoc.deauth);
+	table_ok("class 2 answers");
 }
 
 /*
@@ -5078,6 +5105,7 @@ int main(void)
 	test_sa_query_request();
 	test_auth_away_from_the_channel();
 	test_assoc_away_from_the_channel();
+	test_class2_answer_limited();
 	test_pmf_assoc_request();
 	test_refused_assoc_keeps_state();
 	test_unprotected_keyed_reassoc();
