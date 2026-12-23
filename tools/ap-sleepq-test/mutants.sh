@@ -64,7 +64,7 @@ mutant "the oldest parked frame is unlinked and not given back" \
 mutant "the count of parked frames is not stepped back at a drop" \
 	's/(rtw_list_delete\(&poldest->list\);\n)\tpsta->sleepq_len--;\n/$1/'
 mutant "the count of parked delivery-enabled frames is not stepped back at a drop" \
-	's/\tif \(rtw_sleepq_wmmps_ac\(psta, poldest->attrib\.priority\)\)\n\t\tpsta->sleepq_ac_len--;\n//'
+	's/\tif \(rtw_sleepq_wmmps_ac\(psta, poldest->attrib\.priority\) && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;\n//'
 mutant "the test of all queues against the reserve is gone" \
 	's/ && !rtw_sleepq_all_full\(padapter\)//'
 mutant "all queues together take one frame of the reserve" \
@@ -93,6 +93,10 @@ mutant "the voice category is never taken as delivery-enabled" \
 	's/return psta->uapsd_vo & BIT\(0\);/return 0;/'
 mutant "the best-effort category is always taken as delivery-enabled" \
 	's/return psta->uapsd_be & BIT\(0\);/return 1;/'
+mutant "a pending frame's category is read after the frame may be back in the pool" \
+	's/rtw_get_sta_pending\(padapter, psta, priority, \(u8 \*\)\(&ac_index\)\)/rtw_get_sta_pending(padapter, psta, pattrib->priority, (u8 *)(&ac_index))/'
+mutant "the count of delivery-enabled frames is stepped back below zero" \
+	's/ && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;/)\n\t\tpsta->sleepq_ac_len--;/'
 
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" = 0 ]

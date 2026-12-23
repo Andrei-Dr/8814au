@@ -6301,11 +6301,11 @@ inline bool xmitframe_hiq_filter(struct xmit_frame *xmitframe)
  *   new frame takes the place of its own oldest one, or is dropped when the
  *   station has none parked.
  *
- * A station in power save with the traffic of one (some frames a beacon
- * interval) meets neither; one that stays asleep through more than half the
- * pool of traffic loses the oldest of it. The frames for group addresses, on
- * the queue of the broadcast entry, are not counted and not bounded here:
- * every one of them asks for the queue's release.
+ * A station that stays asleep while more than its bound of traffic arrives
+ * for it loses the oldest of it: where the AP used to stop, a delay for that
+ * station, it now drops. The frames for group addresses, on the queue of the
+ * broadcast entry, are not counted and not bounded here: every one of them
+ * asks for the queue's release.
  *
  * No queue, list, timer or work is added. The bounds are kept where a frame
  * is parked, under pxmitpriv->lock and the queue's lock: the two locks
@@ -6343,8 +6343,10 @@ static u8 rtw_sleepq_wmmps_ac(struct sta_info *psta, u8 priority)
  * power save. They are counted over the adapter's station entries (a fixed
  * array; an entry that is not in use holds none, rtw_free_stainfo() sees to
  * it), and only when fewer frames than the reserve are free: a parked frame is
- * not a free one, so with the reserve free the queues cannot be full. Every
- * writer of sleepq_len holds pxmitpriv->lock, as the caller does.
+ * not a free one, so with the reserve free the queues cannot be full. The
+ * sites that park and release frames step sleepq_len under pxmitpriv->lock,
+ * which the caller holds; the PS-Poll handling in rtw_recv.c also sets to
+ * zero a count it finds above zero over an empty queue, without that lock.
  */
 static bool rtw_sleepq_all_full(_adapter *padapter)
 {
@@ -6384,7 +6386,12 @@ static bool rtw_sleepq_drop_oldest(_adapter *padapter, struct sta_info *psta)
 	poldest = LIST_CONTAINOR(plist, struct xmit_frame, list);
 	rtw_list_delete(&poldest->list);
 	psta->sleepq_len--;
-	if (rtw_sleepq_wmmps_ac(psta, poldest->attrib.priority))
+	/*
+	 * The category is taken by the station's flags as they are now, and
+	 * they can have changed since the frame was counted: the count is
+	 * stepped back only while it is above zero.
+	 */
+	if (rtw_sleepq_wmmps_ac(psta, poldest->attrib.priority) && psta->sleepq_ac_len > 0)
 		psta->sleepq_ac_len--;
 	rtw_free_xmitframe(pxmitpriv, poldest);
 	pxmitpriv->tx_drop++;
@@ -6585,6 +6592,7 @@ static void dequeue_xmitframes_to_sleeping_queue(_adapter *padapter, struct sta_
 	sint ret;
 	_list	*plist, *phead;
 	u8	ac_index;
+	u8	priority;
 	struct tx_servq	*ptxservq;
 	struct pkt_attrib	*pattrib;
 	struct xmit_frame	*pxmitframe;
@@ -6602,10 +6610,17 @@ static void dequeue_xmitframes_to_sleeping_queue(_adapter *padapter, struct sta_
 
 		pattrib->triggered = 0;
 
+		/*
+		 * Read ahead of the call: a frame that finds no room on the
+		 * sleep queue goes back to the pool in there, and can be
+		 * another sender's by the time the call returns.
+		 */
+		priority = pattrib->priority;
+
 		ret = xmitframe_enqueue_for_sleeping_sta(padapter, pxmitframe);
 
 		if (_TRUE == ret) {
-			ptxservq = rtw_get_sta_pending(padapter, psta, pattrib->priority, (u8 *)(&ac_index));
+			ptxservq = rtw_get_sta_pending(padapter, psta, priority, (u8 *)(&ac_index));
 
 			ptxservq->qcnt--;
 			phwxmits[ac_index].accnt--;

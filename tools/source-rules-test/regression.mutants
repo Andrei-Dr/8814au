@@ -2631,7 +2631,7 @@ perl s/(\tif \(psta->state & WIFI_SLEEP_STATE\) \{\n\t\tu8 wmmps_ac = 0;\n\n\t\t
 
 mutant regression 1496 (ap-sleep-queue.rules): the count of parked delivery-enabled frames is not stepped back when the oldest one gives way
 file core/rtw_xmit.c
-perl s/\tif \(rtw_sleepq_wmmps_ac\(psta, poldest->attrib\.priority\)\)\n\t\tpsta->sleepq_ac_len--;\n//
+perl s/\tif \(rtw_sleepq_wmmps_ac\(psta, poldest->attrib\.priority\) && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;\n//
 
 mutant regression 1497 (ap-sleep-queue.rules): the newest parked frame gives way instead of the oldest
 file core/rtw_xmit.c
@@ -2664,3 +2664,11 @@ perl s/#define RTW_SLEEPQ_RESERVE\t\(NR_XMITFRAME \/ 4\)/#define RTW_SLEEPQ_RESE
 mutant regression 1504 (ap-sleep-queue.rules): a frame is counted as parked once more, ahead of the bounds
 file core/rtw_xmit.c
 perl s/(\t\t\tif \(!rtw_sleepq_make_room\(padapter, psta\)\) \{\n)/\t\t\tpsta->sleepq_len++;\n$1/
+
+mutant regression 1505 (ap-sleep-queue.rules): the category of a pending frame is read after the sleep queue may have given the frame back to the pool
+file core/rtw_xmit.c
+perl s/rtw_get_sta_pending\(padapter, psta, priority, \(u8 \*\)\(&ac_index\)\)/rtw_get_sta_pending(padapter, psta, pattrib->priority, (u8 *)(&ac_index))/
+
+mutant regression 1506 (ap-sleep-queue.rules): the drop steps the count of delivery-enabled frames back below zero
+file core/rtw_xmit.c
+perl s/ && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;/)\n\t\tpsta->sleepq_ac_len--;/
