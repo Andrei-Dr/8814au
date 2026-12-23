@@ -853,6 +853,9 @@ static void run(const struct tcase *c, int associated)
 		/* refused: the entry is what it was, and so are the table and the interface */
 		CHECK(ret == _FAIL, "%s: a refused request reported as taken", name);
 		CHECK(!memcmp(&before, s, sizeof(before)), "%s: a refused request changed the entry of its station", name);
+		/* the listen interval of the association before, not the request's: an AP's SA Query wait reads it */
+		CHECK(s->listen_interval == before.listen_interval && before.listen_interval != listen_of(&c->q),
+		      "%s: a refused request wrote its listen interval %u into the station's entry", name, listen_of(&c->q));
 		if (memcmp(&before, s, sizeof(before))) {
 			struct line w = { .n = 0 }, n = { .n = 0 };
 

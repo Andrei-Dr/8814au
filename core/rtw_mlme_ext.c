@@ -3281,6 +3281,7 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 	rtw_ap_parse_sta_capability(padapter, req, pframe + WLAN_HDR_A3_LEN);
 
 	listen_interval = RTW_GET_LE16(pframe + WLAN_HDR_A3_LEN + 2);
+	req->listen_interval = listen_interval;
 #if 0/* todo: */
 	/* check listen_interval */
 	if (listen_interval > hapd->conf->max_listen_interval) {
@@ -11141,6 +11142,150 @@ void issue_action_spct_ch_switch(_adapter *padapter, u8 *ra, u8 new_ch, u8 ch_of
 }
 
 #ifdef CONFIG_IEEE80211W
+/* the wait of the entry's next request (rtw_sa_query_wait()); under psta->lock */
+static u32 rtw_sa_query_wait_ms(_adapter *padapter, struct sta_info *psta)
+{
+	return rtw_sa_query_wait(psta->sa_query.owed, psta->listen_interval,
+		(u16)padapter->mlmeextpriv.mlmext_info.network.Configuration.BeaconPeriod);
+}
+
+/*
+ * An AP's request to a station that dozes (rtw_sa_query_park()): put on
+ * record, the station told in the TIM as for a frame on its sleep queue,
+ * the timer armed for the longer wait. 1 when it is owed, and nothing is
+ * sent; 0 when the request goes out now. A station seen awake has nothing
+ * owed any more: its next request goes out at once.
+ */
+static int rtw_sa_query_owed(_adapter *padapter, const u8 *raddr)
+{
+#ifdef CONFIG_AP_MODE
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct sta_info *psta;
+	_irqL irqL;
+	u16 req_tid;
+	u32 wait = 0;
+	bool dozing, told;
+
+	if (!raddr || !MLME_IS_AP(padapter))
+		return 0;
+	psta = rtw_get_stainfo(pstapriv, raddr);
+	if (psta == NULL)
+		return 0;
+
+	_enter_critical_bh(&psta->lock, &irqL);
+	dozing = (psta->state & WIFI_SLEEP_STATE) != 0;
+	if (dozing) {
+		req_tid = pmlmeext->sa_query_seq++;
+		rtw_sa_query_park(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session), req_tid);
+		if (psta->sa_query.sent == 1)
+			psta->sa_query_since = rtw_get_current_time();
+		wait = rtw_sa_query_wait_ms(padapter, psta);
+	} else {
+		psta->sa_query.owed = 0;
+	}
+	_exit_critical_bh(&psta->lock, &irqL);
+	if (!dozing)
+		return 0;
+
+	_enter_critical_bh(&pxmitpriv->lock, &irqL);
+	told = rtw_tim_map_is_set(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
+	rtw_tim_map_set(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
+	_exit_critical_bh(&pxmitpriv->lock, &irqL);
+	if (!told)
+		update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
+
+	rtw_sta_set_timer(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, wait);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+/* an SA Query request with this identifier (in the frame's byte order), protected as any request is */
+static int issue_sa_query_req(_adapter *padapter, const u8 *raddr, u16 req_tid)
+{
+	u8 category = RTW_WLAN_CATEGORY_SA_QUERY;
+	u8 action = 0;
+	struct xmit_frame *pmgntframe;
+	struct pkt_attrib *pattrib;
+	u8 *pframe;
+	struct rtw_ieee80211_hdr *pwlanhdr;
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+	struct mlme_ext_info *pmlmeinfo = &pmlmeext->mlmext_info;
+
+	if (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl(padapter)))
+		return _FAIL;
+	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
+	if (pmgntframe == NULL)
+		return _FAIL;
+
+	pattrib = &pmgntframe->attrib;
+	update_mgntframe_attrib(padapter, pattrib);
+	pattrib->key_type = IEEE80211W_RIGHT_KEY;
+	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
+
+	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
+	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
+	pwlanhdr->frame_ctl = 0;
+	_rtw_memcpy(pwlanhdr->addr1, raddr, ETH_ALEN);
+	_rtw_memcpy(pwlanhdr->addr2, adapter_mac_addr(padapter), ETH_ALEN);
+	_rtw_memcpy(pwlanhdr->addr3, get_my_bssid(&(pmlmeinfo->network)), ETH_ALEN);
+	pattrib->seqnum = rtw_seq_next(&pmlmeext->mgnt_seq);
+	SetSeqNum(pwlanhdr, pattrib->seqnum);
+	set_frame_sub_type(pframe, WIFI_ACTION);
+
+	pframe += sizeof(struct rtw_ieee80211_hdr_3addr);
+	pattrib->pktlen = sizeof(struct rtw_ieee80211_hdr_3addr);
+	pframe = rtw_set_fixed_ie(pframe, 1, &category, &pattrib->pktlen);
+	pframe = rtw_set_fixed_ie(pframe, 1, &action, &pattrib->pktlen);
+	pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)&req_tid, &pattrib->pktlen);
+	pattrib->last_txcmdsz = pattrib->pktlen;
+
+	dump_mgntframe(padapter, pmgntframe);
+	return _SUCCESS;
+}
+
+/*
+ * A station in power save polls (PS-Poll), triggers a service period
+ * (U-APSD) or wakes: a request owed to it (rtw_sa_query_owed()) goes out
+ * now, on the operating channel only, ahead of what answers the poll or
+ * the trigger, with the identifier of the procedure's newest request. The
+ * station was seen awake: the answer is waited for as from any awake
+ * station. No frame to be had, or the radio away: it stays owed, to the
+ * next poll, trigger or wake. 1 when the request went out.
+ */
+int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta)
+{
+	_irqL irqL;
+	u32 session;
+	u16 tid;
+	int owed;
+
+	if (rtw_radio_on_oper_ch(padapter) != _TRUE)
+		return 0;
+
+	_enter_critical_bh(&psta->lock, &irqL);
+	session = psta->sa_query_session;
+	owed = rtw_sa_query_take(&psta->sa_query, rtw_sta_timer_due(psta, session), &tid);
+	_exit_critical_bh(&psta->lock, &irqL);
+	if (!owed)
+		return 0;
+
+	if (issue_sa_query_req(padapter, psta->cmn.mac_addr, tid) != _SUCCESS) {
+		_enter_critical_bh(&psta->lock, &irqL);
+		if (rtw_sta_timer_due(psta, session))
+			rtw_sa_query_owe_again(&psta->sa_query);
+		_exit_critical_bh(&psta->lock, &irqL);
+		return 0;
+	}
+
+	rtw_sta_rearm_timer(padapter, psta, psta->cmn.mac_addr, &psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS);
+	return 1;
+}
+
 void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned char action, unsigned short tid, u8 key_type)
 {
 	u8	category = RTW_WLAN_CATEGORY_SA_QUERY;
@@ -11160,6 +11305,10 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 
 	if (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl(padapter)))
+		return;
+
+	/* an AP's request to a station that dozes waits for the station (rtw_sa_query_release()) */
+	if (action == 0 && key_type == IEEE80211W_RIGHT_KEY && rtw_sa_query_owed(padapter, raddr))
 		return;
 
 	RTW_INFO("%s, %04x\n", __FUNCTION__, tid);
@@ -14929,6 +15078,7 @@ static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta, const 
 	bool open;
 	systime since;
 	u32 session;
+	u32 wait;
 	s32 ms;
 
 	_enter_critical_bh(&psta->lock, &irqL);
@@ -14936,15 +15086,16 @@ static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta, const 
 	session = psta->sa_query_session;
 	open = psta->sa_query.sent != 0 && rtw_sta_timer_due(psta, session);
 	since = psta->sa_query_since;
+	wait = rtw_sa_query_wait_ms(padapter, psta);
 	_exit_critical_bh(&psta->lock, &irqL);
 	if (!open)
 		return _FALSE;
 
 	if (rtw_rx_may_answer(padapter) == _TRUE) {
 		ms = rtw_get_passing_time_ms(adapter_to_rfctl(padapter)->opch_back_time);
-		if (ms < 0 || ms >= RTW_SA_QUERY_RETRY_MS)
+		if (ms < 0 || ms >= wait)
 			return _FALSE;
-		ms = RTW_SA_QUERY_RETRY_MS - ms;
+		ms = wait - ms;
 	} else {
 		ms = rtw_get_passing_time_ms(since);
 		if (ms < 0 || ms >= RTW_SA_QUERY_DEFER_MAX_MS) {
@@ -14955,7 +15106,7 @@ static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta, const 
 			_exit_critical_bh(&psta->lock, &irqL);
 			return _TRUE;
 		}
-		ms = RTW_SA_QUERY_RETRY_MS;
+		ms = wait;
 	}
 
 	rtw_sta_rearm_timer(padapter, psta, addr, &psta->dot11w_expire_timer, session, ms);

@@ -130,6 +130,12 @@ mutant "the entry takes all of the scratch entry's HT state" $A \
 	's/\tdst->htpriv\.ht_cap = src->htpriv\.ht_cap;\n/\tdst->htpriv = src->htpriv;\n/'
 mutant "the entry takes the scratch entry's authentication algorithm" $A \
 	's/(\tdst->capability = src->capability;\n)/$1\tdst->authalg = src->authalg + 1;\n/'
+mutant "the entry does not take the listen interval of its request" $A \
+	's/\tdst->listen_interval = src->listen_interval;\n//'
+mutant "a refused request writes the station's listen interval" $M \
+	's/(\treq->listen_interval = listen_interval;\n)/$1\tpstat->listen_interval = listen_interval;\n/'
+mutant "the listen interval of a request is not kept" $M \
+	's/\treq->listen_interval = listen_interval;\n//'
 mutant "a parser writes a member that is not on the list" $A \
 	's/(\tsta->bssratelen = rate_num;\n)/$1\tsta->expire_to = sta->bssratelen;\n/'
 

@@ -2158,7 +2158,7 @@ perl s/(\nvoid site_survey\(_adapter \*padapter, u8 survey_channel, RT_SCAN_TYPE
 
 mutant regression 2104 (rx.rules): the SA Query retry timer spends a try while it waits away from the channel
 file core/rtw_mlme_ext.c
-perl s/(\t\tms = RTW_SA_QUERY_RETRY_MS;\n)/\t\trtw_sa_query_missed(&psta->sa_query);\n$1/
+perl s/(\t\tms = wait;\n)/\t\trtw_sa_query_missed(&psta->sa_query);\n$1/
 
 mutant regression 2105 (rx.rules): the SA Query retry timer asks whether to wait only after it has taken the timeout
 file core/rtw_mlme_ext.c
@@ -2282,7 +2282,7 @@ perl s/\tif \(rtw_rx_may_answer\(padapter\) == _TRUE\) \{/\tif (rtw_radio_on_ope
 
 mutant regression 2425 (rx.rules): back on the operating channel, the SA Query request out is charged the time away
 file core/rtw_mlme_ext.c
-perl s/\t\tif \(ms < 0 \|\| ms >= RTW_SA_QUERY_RETRY_MS\)\n\t\t\treturn _FALSE;\n\t\tms = RTW_SA_QUERY_RETRY_MS - ms;\n/\t\treturn _FALSE;\n/
+perl s/\t\tif \(ms < 0 \|\| ms >= wait\)\n\t\t\treturn _FALSE;\n\t\tms = wait - ms;\n/\t\treturn _FALSE;\n/
 
 mutant regression 2426 (rx.rules): an SA Query held away past its bound goes on as on the channel: a request away, a verdict
 file core/rtw_mlme_ext.c
@@ -5382,3 +5382,43 @@ perl s/\tif \(recv_beacon\.ch != pmlmeext->cur_channel\)\n\t\tgoto exit;/\tif (r
 mutant regression 2494 (beacon-link.rules): a secondary channel the AP's beacons have shown moved for one full interval ends nothing
 file core/rtw_mlme_ext.c
 perl s/\t\t\t\tif \(ret < 0\) \{\n/\t\t\t\tif (0) {\n/
+
+mutant regression 2210 (sa-query-doze.rules): an AP's SA Query request to a dozing station goes out at once again
+file core/rtw_mlme_ext.c
+perl s/\tif \(action == 0 && key_type == IEEE80211W_RIGHT_KEY && rtw_sa_query_owed\(padapter, raddr\)\)\n\t\treturn;\n/\tif (action == 0 \&\& key_type == IEEE80211W_RIGHT_KEY)\n\t\trtw_sa_query_owed(padapter, raddr);\n/
+
+mutant regression 2211 (sa-query-doze.rules): a request owed to a dozing station is waited for as from an awake one
+file core/rtw_mlme_ext.c
+perl s/(rtw_sta_set_timer\(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, )wait\);/$1RTW_SA_QUERY_RETRY_MS);/
+
+mutant regression 2212 (sa-query-doze.rules): the dozing station is never told in the TIM that a request waits for it
+file core/rtw_mlme_ext.c
+perl s/(\ttold = rtw_tim_map_is_set\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\);\n)\trtw_tim_map_set\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\);\n/$1/
+
+mutant regression 2213 (sa-query-doze.rules): an owed request is released where a scan dwells, away from the operating channel
+file core/rtw_mlme_ext.c
+perl s/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn 0;\n\n(\t_enter_critical_bh\(&psta->lock, &irqL\);\n\tsession = psta->sa_query_session;\n)/$1/
+
+mutant regression 2214 (sa-query-doze.rules): an owed request that could not be sent is dropped, and its try with it
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(rtw_sta_timer_due\(psta, session\)\)\n\t\t\trtw_sa_query_owe_again\(&psta->sa_query\);\n//
+
+mutant regression 2215 (sa-query-doze.rules): the owed request goes out to a waking station before the wake is taken
+file core/rtw_recv.c
+perl s/(\t\t\twakeup_sta_to_xmit\(padapter, psta\);\n)(\t\t\t\/\*[^\n]*\*\/\n\t\t\trtw_sa_query_release\(padapter, psta\);\n)/$2$1/
+
+mutant regression 2216 (sa-query-doze.rules): a trigger frame gets the owed request behind the frames or the QoS null that answer it
+file core/rtw_recv.c
+perl s/(\t\tif \(wmmps_ac\) \{\n)(\t\t\t\/\*[^\n]*\*\/\n)\t\t\trtw_sa_query_release\(padapter, psta\);\n((?:\t\t\t[^\n]*\n|\t\t\t\t[^\n]*\n|\n)*?\t\t\t\}\n)/$1$2$3\t\t\trtw_sa_query_release(padapter, psta);\n/
+
+mutant regression 2217 (sa-query-doze.rules): a PS-Poll gets the owed request behind the null frame that answers it
+file core/rtw_recv.c
+perl s/(\t{6}\/\* an SA Query request owed to it goes first \*\/\n)\t{6}rtw_sa_query_release\(padapter, psta\);\n((?:.*\n)*?\t{7}issue_nulldata\(padapter, psta->cmn\.mac_addr, 0, 0, 0\);\n)/$1$2\t\t\t\t\t\trtw_sa_query_release(padapter, psta);\n/
+
+mutant regression 2218 (sa-query-doze.rules): the timer reads the entry's wait outside the hold that reads the procedure, where the mark may change between the reads
+file core/rtw_mlme_ext.c
+perl s/(\tsince = psta->sa_query_since;\n)\twait = rtw_sa_query_wait_ms\(padapter, psta\);\n(\t_exit_critical_bh\(&psta->lock, &irqL\);\n)/$1$2\twait = rtw_sa_query_wait_ms(padapter, psta);\n/
+
+mutant regression 2219 (sa-query-doze.rules): the AP keeps no listen interval of the station it accepts, and its SA Query waits on none
+file core/rtw_mlme_ext.c
+perl s/\treq->listen_interval = listen_interval;\n//

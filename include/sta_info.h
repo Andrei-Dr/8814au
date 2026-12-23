@@ -476,6 +476,7 @@ struct sta_info {
 	unsigned char chg_txt[128];
 
 	u16 capability;
+	u16 listen_interval;	/* of its association request; an AP's SA Query waits on it (rtw_sa_query_wait()) */
 	int flags;
 
 	int dot8021xalg;/* 0:disable, 1:psk, 2:802.1x */

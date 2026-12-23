@@ -5994,6 +5994,7 @@ exit:
 static void rtw_ap_assoc_req_sta_copy(struct sta_info *dst, const struct sta_info *src)
 {
 	dst->capability = src->capability;
+	dst->listen_interval = src->listen_interval;
 	dst->flags = src->flags;
 
 	_rtw_memcpy(dst->bssrateset, src->bssrateset, sizeof(dst->bssrateset));

@@ -56,19 +56,26 @@ in core/rtw_recv.c validate_recv_ctrl_frame
 call rtw_sa_query_release\(padapter, psta\); inside if \(psta->sleepq_len == 0\) \{ before issue_nulldata\(
 count 1 rtw_sa_query_release\(
 
-rule the retry timer's wait after a return to the operating channel is the entry's, read once in the hold that reads the procedure
+rule the retry timer's wait after a return to the operating channel is the entry's, read once in the hold that reads the procedure; the compare tests a negative ms first, so none meets the unsigned wait
 in core/rtw_mlme_ext.c
 held wait = rtw_sa_query_wait_ms\(padapter, psta\); => _enter_critical_bh\(&psta->lock, &irqL\); => _exit_critical_bh\(&psta->lock, &irqL\);
 in core/rtw_mlme_ext.c rtw_sa_query_waits
 count 1 rtw_sa_query_wait_ms\(
+need ^if \(ms < 0 \|\| ms >= wait\)$
 never RTW_SA_QUERY_RETRY_MS
 
-rule an AP keeps the listen interval of the association request it accepts, through the scratch entry the request is parsed into
+rule an AP keeps the listen interval of the association request it accepts, through the scratch entry the request is parsed into; nothing else writes it, the mesh peering path included
 in core/rtw_mlme_ext.c OnAssocReq
 order listen_interval = RTW_GET_LE16\(pframe \+ WLAN_HDR_A3_LEN \+ 2\); => req->listen_interval = listen_interval;
 never pstat->listen_interval
 in core/rtw_ap.c rtw_ap_assoc_req_sta_copy
 call dst->listen_interval = src->listen_interval;
+in core/rtw_mlme_ext.c
+count 1 ->listen_interval =[^=]
+in core/rtw_ap.c
+count 1 ->listen_interval =[^=]
+in core/mesh/rtw_mesh.c
+never listen_interval
 
 rule every end of an SA Query procedure clears the mark with the record, in one helper; the clock has no 64-bit arithmetic (the build of a 32-bit kernel has no 64-bit division)
 in include/rtw_pmf.h

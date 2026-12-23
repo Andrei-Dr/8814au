@@ -994,6 +994,8 @@ void process_pwrbit_data(_adapter *padapter, union recv_frame *precv_frame, stru
 			/* rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, BIT(psta->cmn.aid)); */
 
 			wakeup_sta_to_xmit(padapter, psta);
+			/* an SA Query request owed to it goes out now that it is awake */
+			rtw_sa_query_release(padapter, psta);
 			/* RTW_INFO_DUMP("to wakeup, sta_dz_bitmap=", pstapriv->sta_dz_bitmap, pstapriv->aid_bmp_len); */
 		}
 	}
@@ -1051,6 +1053,8 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 		}
 
 		if (wmmps_ac) {
+			/* an SA Query request owed to it goes first */
+			rtw_sa_query_release(padapter, psta);
 			if (psta->sleepq_ac_len > 0) {
 				/* process received triggered frame */
 				xmit_delivery_enabled_frames(padapter, psta);
@@ -1936,6 +1940,9 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 				if (rtw_tim_map_is_set(padapter, pstapriv->tim_bitmap, psta->cmn.aid)) {
 					if (psta->sleepq_len == 0) {
 						RTW_INFO("no buffered packets to xmit\n");
+
+						/* an SA Query request owed to it goes first */
+						rtw_sa_query_release(padapter, psta);
 
 						/*
 						 * issue nulldata with More data bit = 0 to indicate we have no buffered packets,

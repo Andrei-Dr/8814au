@@ -48,6 +48,8 @@ fi
 
 mutant() {
 	name=$1 file=$2 subst=$3
+	# MUTANT_ONLY=<text>: only the entries whose name holds it
+	case $name in *"${MUTANT_ONLY:-}"*) ;; *) return ;; esac
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
@@ -97,11 +99,11 @@ mutant "SA Query: only the first request can be answered" $H \
 mutant "SA Query: the last request cannot be answered" $H \
 	's/\tfor \(i = 0; i < q->sent; i\+\+\) \{\n\t\tif \(q->tid\[i\] == tid\)/\tfor (i = 0; i + 1 < q->sent; i++) {\n\t\tif (q->tid[i] == tid)/'
 mutant "SA Query: an answer leaves the requests out" $H \
-	's/(\t\tif \(q->tid\[i\] == tid\) \{\n)\t\t\tq->sent = 0;\n/$1/'
+	's/(\t\tif \(q->tid\[i\] == tid\) \{\n)\t\t\trtw_sa_query_end\(q\);\n/$1/'
 mutant "SA Query: a request of an earlier association is answered" $H \
-	's/(rtw_sa_query_answer\(struct rtw_sa_query \*q, int live, u16 tid\)\n\{\n\tu8 i;\n\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+	's/(rtw_sa_query_answer\(struct rtw_sa_query \*q, int live, u16 tid\)\n\{\n\tu8 i;\n\n)\tif \(!live\)\n\t\trtw_sa_query_end\(q\);\n/$1/'
 mutant "SA Query: the requests of an earlier association kept with a new one" $H \
-	's/(rtw_sa_query_sent\(struct rtw_sa_query \*q, int live, u16 tid\)\n\{\n\tu8 i;\n\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+	's/(rtw_sa_query_sent\(struct rtw_sa_query \*q, int live, u16 tid\)\n\{\n\tu8 i;\n\n)\tif \(!live\)\n\t\trtw_sa_query_end\(q\);\n/$1/'
 mutant "SA Query: a request is not kept" $H \
 	's/\tq->tid\[q->sent\+\+\] = tid;/\tq->sent++;/'
 mutant "SA Query: a full table forgets the newest request" $H \
@@ -141,7 +143,7 @@ mutant "stranger: a TDLS peer refused" $H \
 mutant "site: any SA Query response stops the timeout" $M \
 	's/\t\t\tif \(answered\) \{\n(\t\t\t\t_cancel_timer_ex\(&psta->dot11w_expire_timer\);)/\t\t\t{\n$1/'
 mutant "answer: a request sent while the answer was taken stays on record" $H \
-	's/(rtw_sa_query_settled\(struct rtw_sa_query \*q\)\n\{\n)\tq->sent = 0;\n/$1/'
+	's/(rtw_sa_query_settled\(struct rtw_sa_query \*q\)\n\{\n)\trtw_sa_query_end\(q\);\n/$1/'
 mutant "site: a request sent while the answer was taken stays on record" $M \
 	's/\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n//'
 mutant "site: a cause of an SA Query handled by the retry timer, outside the receive path" $M \
@@ -164,9 +166,9 @@ mutant "retry: a cause starts a second procedure" $H \
 mutant "retry: a procedure of an earlier association holds a new one off" $H \
 	's/\tif \(live && q->sent\)\n\t\treturn 0;/\tif (q->sent)\n\t\treturn 0;/'
 mutant "retry: a new procedure keeps the requests of the last" $H \
-	's/(\t\treturn 0;\n)\tq->sent = 0;\n(\treturn 1;)/$1$2/'
+	's/(\t\treturn 0;\n)\trtw_sa_query_end\(q\);\n(\treturn 1;)/$1$2/'
 mutant "retry: no cause ever starts a procedure" $H \
-	's/(\t\treturn 0;\n\tq->sent = 0;\n)\treturn 1;/$1\treturn 0;/'
+	's/(\t\treturn 0;\n\trtw_sa_query_end\(q\);\n)\treturn 1;/$1\treturn 0;/'
 mutant "retry: one request, then the timeout" $H \
 	's/\tif \(q->sent < RTW_SA_QUERY_TRIES\)\n\t\treturn RTW_SA_QUERY_RESEND;\n//'
 mutant "retry: requests without end" $H \
@@ -174,13 +176,39 @@ mutant "retry: requests without end" $H \
 mutant "retry: the timer acts with no procedure" $H \
 	's/\tif \(!q->sent\)\n\t\treturn RTW_SA_QUERY_IDLE;\n//'
 mutant "retry: the timer acts for an earlier association" $H \
-	's/(rtw_sa_query_expired\(struct rtw_sa_query \*q, int live\)\n\{\n)\tif \(!live\)\n\t\tq->sent = 0;\n/$1/'
+	's/(rtw_sa_query_expired\(struct rtw_sa_query \*q, int live\)\n\{\n)\tif \(!live\)\n\t\trtw_sa_query_end\(q\);\n/$1/'
 mutant "retry: the procedure goes on behind its timeout" $H \
-	's/\tq->sent = 0;\n(\treturn RTW_SA_QUERY_TIMEOUT;)/$1/'
+	's/\trtw_sa_query_end\(q\);\n(\treturn RTW_SA_QUERY_TIMEOUT;)/$1/'
 mutant "retry: a missed try is not counted" $H \
 	's/\t\tq->tid\[q->sent\] = q->tid\[q->sent - 1\];\n\t\tq->sent\+\+;/\t\tq->tid[q->sent] = q->tid[q->sent - 1];/'
 mutant "retry: a missed try starts a procedure" $H \
 	's/\tif \(q->sent && q->sent < RTW_SA_QUERY_TRIES\) \{/\tif (q->sent < RTW_SA_QUERY_TRIES) {/'
+mutant "doze: a parked request is not owed" $H \
+	's/(\trtw_sa_query_sent\(q, live, tid\);\n)\tq->owed = 1;\n/$1/'
+mutant "doze: an end of the procedure leaves the mark" $H \
+	's/(rtw_sa_query_end\(struct rtw_sa_query \*q\)\n\{\n\tq->sent = 0;\n)\tq->owed = 0;\n/$1/'
+mutant "doze: the oldest identifier handed over" $H \
+	's/\*tid = q->tid\[q->sent - 1\];/*tid = q->tid[0];/'
+mutant "doze: a request handed over stays owed" $H \
+	's/\tq->owed = 0;\n(\t\*tid = q->tid)/$1/'
+mutant "doze: a request owed to an earlier association handed over" $H \
+	's/(rtw_sa_query_take\(struct rtw_sa_query \*q, int live, u16 \*tid\)\n\{\n)\tif \(!live\)\n\t\trtw_sa_query_end\(q\);\n/$1/'
+mutant "doze: owed again with nothing out" $H \
+	's/\tq->owed = q->sent != 0;/\tq->owed = 1;/'
+mutant "clock: an awake station waits on its listen interval" $H \
+	's/\tif \(!owed\)\n\t\treturn RTW_SA_QUERY_RETRY_MS;\n\ttu = li \* bi;/\ttu = li * bi;/'
+mutant "clock: a listen interval of 0 read as 0" $H \
+	's/u32 li = listen_interval \? listen_interval : 1;/u32 li = listen_interval;/'
+mutant "clock: a beacon interval of 0 read as 0" $H \
+	's/u32 bi = beacon_interval \? beacon_interval : 1;/u32 bi = beacon_interval;/'
+mutant "clock: no cap" $H \
+	's/\tif \(tu > 2000\)\n\t\ttu = 2000;\n//'
+mutant "clock: rounded down" $H \
+	's/ms = \(tu \* 1024 \+ 4999\) \/ 5000;/ms = tu * 1024 \/ 5000;/'
+mutant "clock: a TU taken for a millisecond" $H \
+	's/ms = \(tu \* 1024 \+ 4999\) \/ 5000;/ms = (tu * 1000 + 4999) \/ 5000;/'
+mutant "clock: shorter than the retry interval" $H \
+	's/return ms > RTW_SA_QUERY_RETRY_MS \? ms : RTW_SA_QUERY_RETRY_MS;/return ms;/'
 mutant "retry: four tries" $H \
 	's/#define RTW_SA_QUERY_TRIES\t5/#define RTW_SA_QUERY_TRIES\t4/'
 mutant "retry: a second between tries" $H \

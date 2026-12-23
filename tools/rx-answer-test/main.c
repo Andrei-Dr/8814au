@@ -51,6 +51,9 @@ static struct { int requests, away, verdicts; u16 tid; } sq;
 static int sq_away;
 /* the entry changes hands inside the resend (between the handler's two holds), and what the new association has then */
 static int sq_hop;
+/* the module's own test of a request to a dozing station, run ahead of the model's draw (sq_doze set) */
+static int sq_doze;
+static int rtw_sa_query_owed(_adapter *padapter, const u8 *raddr);
 static struct sta_info sq_hop_snap;
 
 void _enter_critical_bh(_lock *plock, _irqL *pirqL)
@@ -88,6 +91,9 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 		sq_hop_snap = *psta;
 		return;
 	}
+	/* as issue_action_SA_Query() asks first: a request to a station that dozes is owed to it */
+	if (sq_doze && rtw_sa_query_owed(padapter, raddr))
+		return;
 	sq.requests++;
 	sq.away += sq_away;
 	_enter_critical_bh(&psta->lock, &irqL);
@@ -900,6 +906,44 @@ static void test_sa_query_park_role(void)
 	CHECK(sq.requests == 1 && rtw_sa_query_release(&r.a[0], &sq_sta) == 0 && rel.sent == 0, "an awake station's request released again");
 }
 
+/*
+ * The longest one procedure stays open for a dozing station, whatever it
+ * claims: the largest listen interval, every request owed, the answer
+ * never comes. With no poll, five waits of 410 ms; with the request
+ * released at the last moment of each wait, the retry interval more each
+ * time: RTW_SA_QUERY_TRIES x (410 + 201) ms is the bound.
+ */
+static void test_sa_query_doze_longest(void)
+{
+	struct rig r;
+	unsigned long t0;
+	int fires, poll, released;
+
+	for (poll = 0; poll < 2; poll++) {
+		park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+		sq_sta.listen_interval = 65535;
+		sq_doze = 1;
+		released = 0;
+		t0 = clock_ms;
+		sq_start();
+		CHECK(sq_sta.sa_query.owed && sq_sta.dot11w_expire_timer.ms == 410, "the longest procedure: the first request not owed at 410 ms");
+		for (fires = 0; fires < 2 * RTW_SA_QUERY_TRIES && sq.verdicts == 0; fires++) {
+			if (poll && sq_sta.sa_query.owed) {
+				clock_ms += sq_sta.dot11w_expire_timer.ms - 1;
+				released += rtw_sa_query_release(&r.a[0], &sq_sta);
+			}
+			if (!sq_fire())
+				break;
+		}
+		sq_doze = 0;
+		CHECK(sq.verdicts == 1 && sq_sta.sa_query.sent == 0, "the longest procedure: no verdict");
+		CHECK(released == (poll ? RTW_SA_QUERY_TRIES : 0) && rel.sent == released, "the longest procedure: not every request released");
+		CHECK(clock_ms - t0 == (poll ? RTW_SA_QUERY_TRIES * (409 + RTW_SA_QUERY_RETRY_MS) : RTW_SA_QUERY_TRIES * 410),
+		      "the longest procedure: open for another time");
+		CHECK(clock_ms - t0 <= RTW_SA_QUERY_TRIES * (410 + RTW_SA_QUERY_RETRY_MS), "the longest procedure: open past 3055 ms");
+	}
+}
+
 static void test_sa_query(void)
 {
 	test_sa_query_role(WIFI_STATION_STATE | _FW_LINKED);
@@ -908,6 +952,7 @@ static void test_sa_query(void)
 	test_sa_query_start_role(WIFI_AP_STATE | _FW_LINKED);
 	test_sa_query_owed_role(WIFI_AP_STATE | _FW_LINKED);
 	test_sa_query_park_role();
+	test_sa_query_doze_longest();
 }
 
 /*

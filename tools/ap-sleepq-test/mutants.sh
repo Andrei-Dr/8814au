@@ -34,11 +34,12 @@ fresh() {
 mutant() {
 	name=$1
 	subst=$2
+	file=${3:-rtw_xmit.c}
 	case $name in *"$only"*) ;; *) return ;; esac
 	fresh
-	perl -0pi -e "$subst" "$tmp/core/rtw_xmit.c" || exit 2
-	if cmp -s "$core/rtw_xmit.c" "$tmp/core/rtw_xmit.c"; then
-		mv_abort "$name" "STALE: the pattern does not match core/rtw_xmit.c"
+	perl -0pi -e "$subst" "$tmp/core/$file" || exit 2
+	if cmp -s "$core/$file" "$tmp/core/$file"; then
+		mv_abort "$name" "STALE: the pattern does not match core/$file"
 	elif ! make -s -C "$tmp" INC=include CORE=core ap_sleepq_test >"$tmp/build.log" 2>&1; then
 		mv_abort "$name" "the build failed" "$tmp/build.log"
 	else
@@ -96,5 +97,21 @@ mutant "a pending frame's category is read after the frame may be back in the po
 	's/rtw_get_sta_pending\(padapter, psta, priority, \(u8 \*\)\(&ac_index\)\)/rtw_get_sta_pending(padapter, psta, pattrib->priority, (u8 *)(&ac_index))/'
 mutant "the count of delivery-enabled frames is stepped back below zero" \
 	's/ && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;/)\n\t\tpsta->sleepq_ac_len--;/'
+
+# the release of an owed SA Query request in core/rtw_recv.c
+mutant "the wake sends no owed request" \
+	's/\t\t\twakeup_sta_to_xmit\(padapter, psta\);\n(\t\t\t[^\n]*\n)\t\t\trtw_sa_query_release\(padapter, psta\);\n/\t\t\twakeup_sta_to_xmit(padapter, psta);\n$1/' rtw_recv.c
+mutant "the owed request goes out before the wake" \
+	's/(\t\t\twakeup_sta_to_xmit\(padapter, psta\);\n)(\t\t\t[^\n]*\n\t\t\trtw_sa_query_release\(padapter, psta\);\n)/$2$1/' rtw_recv.c
+mutant "a trigger sends no owed request" \
+	's/(\t\tif \(wmmps_ac\) \{\n\t\t\t[^\n]*\n)\t\t\trtw_sa_query_release\(padapter, psta\);\n/$1/' rtw_recv.c
+mutant "a trigger sends the owed request behind its answer" \
+	's/(\t\tif \(wmmps_ac\) \{\n\t\t\t[^\n]*\n)\t\t\trtw_sa_query_release\(padapter, psta\);\n((?:.*\n)*?\t\t\t\}\n)/$1$2\t\t\trtw_sa_query_release(padapter, psta);\n/' rtw_recv.c
+mutant "every frame of a dozing station is taken for a trigger" \
+	's/\t\tif \(wmmps_ac\) \{\n/\t\trtw_sa_query_release(padapter, psta);\n\t\tif (wmmps_ac) {\n/' rtw_recv.c
+mutant "a PS-Poll with nothing parked sends no owed request" \
+	's/\t{6}rtw_sa_query_release\(padapter, psta\);\n//' rtw_recv.c
+mutant "a PS-Poll with a frame parked sends the owed request" \
+	's/(\t+if \(\(rtw_end_of_queue_search\(xmitframe_phead, xmitframe_plist\)\) == _FALSE\) \{\n)/$1rtw_sa_query_release(padapter, psta);\n/' rtw_recv.c
 
 mv_summary

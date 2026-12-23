@@ -270,6 +270,7 @@ static inline int rtw_pmf_connect_required(int req_waits, int req_required, int 
 struct rtw_sa_query {
 	u16 tid[RTW_SA_QUERY_TRIES];	/* of the requests out, in the frame's byte order */
 	u8 sent;			/* how many of them; 0: no procedure runs */
+	u8 owed;			/* the newest of them waits for its station to wake (rtw_sa_query_park()) */
 };
 
 /* what the retry timer finds when it fires */
@@ -279,12 +280,19 @@ enum rtw_sa_query_due {
 	RTW_SA_QUERY_TIMEOUT,	/* every request went unanswered: the association is over */
 };
 
+/* the procedure is over, or never ran: nothing is out, nothing is owed */
+static inline void rtw_sa_query_end(struct rtw_sa_query *q)
+{
+	q->sent = 0;
+	q->owed = 0;
+}
+
 /* a cause for a query: 1 if a procedure starts with it, 0 if one runs already */
 static inline int rtw_sa_query_begin(struct rtw_sa_query *q, int live)
 {
 	if (live && q->sent)
 		return 0;
-	q->sent = 0;
+	rtw_sa_query_end(q);
 	return 1;
 }
 
@@ -321,19 +329,19 @@ static inline void rtw_sa_query_missed(struct rtw_sa_query *q)
  */
 static inline void rtw_sa_query_settled(struct rtw_sa_query *q)
 {
-	q->sent = 0;
+	rtw_sa_query_end(q);
 }
 
 /* the retry timer fired; a timeout ends the procedure */
 static inline enum rtw_sa_query_due rtw_sa_query_expired(struct rtw_sa_query *q, int live)
 {
 	if (!live)
-		q->sent = 0;
+		rtw_sa_query_end(q);
 	if (!q->sent)
 		return RTW_SA_QUERY_IDLE;
 	if (q->sent < RTW_SA_QUERY_TRIES)
 		return RTW_SA_QUERY_RESEND;
-	q->sent = 0;
+	rtw_sa_query_end(q);
 	return RTW_SA_QUERY_TIMEOUT;
 }
 
@@ -343,7 +351,7 @@ static inline void rtw_sa_query_sent(struct rtw_sa_query *q, int live, u16 tid)
 	u8 i;
 
 	if (!live)
-		q->sent = 0;
+		rtw_sa_query_end(q);
 	if (q->sent == RTW_SA_QUERY_TRIES) {
 		for (i = 1; i < RTW_SA_QUERY_TRIES; i++)
 			q->tid[i - 1] = q->tid[i];
@@ -358,14 +366,81 @@ static inline int rtw_sa_query_answer(struct rtw_sa_query *q, int live, u16 tid)
 	u8 i;
 
 	if (!live)
-		q->sent = 0;
+		rtw_sa_query_end(q);
 	for (i = 0; i < q->sent; i++) {
 		if (q->tid[i] == tid) {
-			q->sent = 0;
+			rtw_sa_query_end(q);
 			return 1;
 		}
 	}
 	return 0;
+}
+
+/*
+ * An AP's request to a station in power save (issue_action_SA_Query()) is
+ * not sent while the station dozes: it would be lost, and five of them,
+ * one retry interval apart, ended a dozing station's association. It is
+ * put on record as one that went out, the station is told in the TIM, and
+ * the mark says that it is owed: it goes out when the station polls,
+ * triggers a service period or wakes (rtw_sa_query_release()), with the
+ * identifier of the newest request on record. Every end of the procedure
+ * clears the mark (rtw_sa_query_end()).
+ */
+static inline void rtw_sa_query_park(struct rtw_sa_query *q, int live, u16 tid)
+{
+	rtw_sa_query_sent(q, live, tid);
+	q->owed = 1;
+}
+
+/* the station polls, triggers or wakes: 1 and the identifier to send when a request is owed */
+static inline int rtw_sa_query_take(struct rtw_sa_query *q, int live, u16 *tid)
+{
+	if (!live)
+		rtw_sa_query_end(q);
+	if (!q->owed || !q->sent) {
+		q->owed = 0;
+		return 0;
+	}
+	q->owed = 0;
+	*tid = q->tid[q->sent - 1];
+	return 1;
+}
+
+/* the request taken could not be sent: it is owed again while the procedure runs */
+static inline void rtw_sa_query_owe_again(struct rtw_sa_query *q)
+{
+	q->owed = q->sent != 0;
+}
+
+/*
+ * The wait for an answer to a request (ms): RTW_SA_QUERY_RETRY_MS, and
+ * while the request is owed to a dozing station a fifth of the time that
+ * station may doze, if that is longer. That time is its listen interval in
+ * beacon intervals, as its association request gave it, capped at
+ * 2000 TU: at most 410 ms, whatever the station claims. A request that
+ * goes out at the end of that wait (rtw_sa_query_release()) then has the
+ * retry interval for its answer, so one procedure stays open at most
+ * RTW_SA_QUERY_TRIES x (410 + 201) = 3055 ms of time on the operating
+ * channel. The interval is read as at least 1 (a claim of 0 gets the
+ * wait of the shortest doze), the beacon interval too. Doze time counts:
+ * a station told in the TIM that does not answer in that time has had
+ * its chance. u32 only: the build of a 32-bit kernel has no 64-bit
+ * division.
+ */
+static inline u32 rtw_sa_query_wait(int owed, u16 listen_interval, u16 beacon_interval)
+{
+	u32 li = listen_interval ? listen_interval : 1;
+	u32 bi = beacon_interval ? beacon_interval : 1;
+	u32 tu, ms;
+
+	if (!owed)
+		return RTW_SA_QUERY_RETRY_MS;
+	tu = li * bi;	/* two u16: no overflow */
+	if (tu > 2000)
+		tu = 2000;
+	/* a fifth of tu TU, rounded up: one TU is 1024 microseconds */
+	ms = (tu * 1024 + 4999) / 5000;
+	return ms > RTW_SA_QUERY_RETRY_MS ? ms : RTW_SA_QUERY_RETRY_MS;
 }
 
 /*

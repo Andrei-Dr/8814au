@@ -388,8 +388,8 @@ count 1 rtw_sa_query_missed\(
 in core/rtw_mlme_ext.c rtw_sa_query_waits
 order _enter_critical_bh\(&psta->lock, &irqL\); => session = psta->sa_query_session; => open = psta->sa_query.sent != 0 && rtw_sta_timer_due\(psta, session\); => since = psta->sa_query_since; => _exit_critical_bh\(&psta->lock, &irqL\);
 guard if \(!open\) => return _FALSE; before rtw_rx_may_answer\(
-guard if \(rtw_rx_may_answer\(padapter\) == _TRUE\) \{ => ms = rtw_get_passing_time_ms\(adapter_to_rfctl\(padapter\)->opch_back_time\); => ms = RTW_SA_QUERY_RETRY_MS - ms;
-guard if \(ms < 0 \|\| ms >= RTW_SA_QUERY_RETRY_MS\) => return _FALSE;
+guard if \(rtw_rx_may_answer\(padapter\) == _TRUE\) \{ => ms = rtw_get_passing_time_ms\(adapter_to_rfctl\(padapter\)->opch_back_time\); => ms = wait - ms;
+guard if \(ms < 0 \|\| ms >= wait\) => return _FALSE;
 guard if \(ms < 0 \|\| ms >= RTW_SA_QUERY_DEFER_MAX_MS\) \{ => return _TRUE;
 call rtw_sa_query_settled\(&psta->sa_query\); inside if \(psta->sa_query_since == since && rtw_sta_timer_due\(psta, session\)\)
 call rtw_sta_rearm_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, session, ms\);

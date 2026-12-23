@@ -992,7 +992,9 @@ static void test_sa_query_wait(void)
 			prev = w;
 		}
 	}
-	/* five tries of the longest wait: about two seconds */
+	/* five tries of the longest wait: about two seconds; with the retry interval after each release at the end of a wait, 3055 ms */
+	CHECK(RTW_SA_QUERY_TRIES * (rtw_sa_query_wait(1, 65535, 65535) + RTW_SA_QUERY_RETRY_MS) == 3055,
+	      "one procedure for a dozing station is not bound at 3055 ms");
 	CHECK(RTW_SA_QUERY_TRIES * rtw_sa_query_wait(1, 65535, 65535) <= 2100, "five of the longest waits are more than about two seconds");
 }
 

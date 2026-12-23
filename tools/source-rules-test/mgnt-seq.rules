@@ -26,7 +26,7 @@ never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)
 never pmlmeext->mgnt_seq =
 never = pmlmeext->mgnt_seq
 never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
-count 23 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+count 24 rtw_seq_next\(&pmlmeext->mgnt_seq\)
 in core/rtw_p2p.c
 never pmlmeext->mgnt_seq\+\+
 never SetSeqNum\(pwlanhdr, pmlmeext->mgnt_seq\)

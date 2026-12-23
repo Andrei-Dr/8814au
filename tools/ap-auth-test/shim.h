@@ -277,6 +277,7 @@ struct sta_info {
 	struct rtw_sa_query sa_query;
 	u32 sa_query_session;
 	u16 capability;
+	u16 listen_interval;
 	u32 wpa_pairwise_cipher, wpa2_pairwise_cipher;
 	u8 *pauth_frame;
 	u32 auth_len;
