@@ -40,26 +40,89 @@ static __attribute__((unused)) u32 rtw_get_passing_time_ms(systime start)
 #define _TRUE 1
 #define _FALSE 0
 #define CONFIG_80211N_HT
+typedef int sint;
+typedef unsigned int uint;
 typedef struct { int counter; } ATOMIC_T;
 #define ATOMIC_READ(v) ((v)->counter)
 #define ATOMIC_SET(v, i) ((v)->counter = (i))
 struct registry_priv { u8 wifi_spec; };
+
+/*
+ * What rtw_ap_check_scan() walks: the scanned queue (a list under a lock
+ * the test does not need), each entry's network and the time it was last
+ * scanned, as include/osdep_service.h, include/rtw_mlme.h and
+ * include/wlan_bssdef.h have them, cut to the fields the walk reads.
+ */
+typedef struct _list { struct _list *next, *prev; } _list;
+typedef struct { _list queue; int lock; } _queue;
+typedef int _irqL;
+#define _enter_critical_bh(l, i) do { (void)(l); (void)(i); } while (0)
+#define _exit_critical_bh(l, i) do { (void)(l); (void)(i); } while (0)
+static inline _list *get_next(_list *l) { return l->next; }
+static inline _list *get_list_head(_queue *q) { return &q->queue; }
+static inline int rtw_end_of_queue_search(_list *head, _list *p) { return head == p; }
+#define LIST_CONTAINOR(ptr, type, member) ((type *)((char *)(ptr) - __builtin_offsetof(type, member)))
+typedef struct { u32 SsidLength; u8 Ssid[32]; } NDIS_802_11_SSID;
+typedef struct {
+	NDIS_802_11_SSID Ssid;
+	struct { u32 DSConfig; } Configuration;
+	u32 IELength;
+	u8 IEs[64];
+} WLAN_BSSID_EX;
+struct wlan_network { _list list; systime last_scanned; WLAN_BSSID_EX network; };
+#define SCANQUEUE_LIFETIME 20000 /* 20sec, unit:msec */
+#define _BEACON_IE_OFFSET_ 12
+#define _HT_CAPABILITY_IE_ 45
+#define RTW_AUTO_SCAN_REASON_UNSPECIFIED 0
+#define RTW_AUTO_SCAN_REASON_2040_BSS (1 << 0)
+#define RTW_INFO(...) do { } while (0)
+
 struct mlme_priv {
 	ATOMIC_T olbc, olbc_ht;
 	struct rtw_legacy_bss_hold legacy_bss_hold;
+	_queue scanned_queue;
+	/* the BSS's count of associated stations without HT (bss_cap_update_on_sta_join()) */
+	int num_sta_no_ht;
 };
 typedef struct _adapter {
 	struct registry_priv registrypriv;
 	struct mlme_priv mlmepriv;
 } _adapter;
 
-static int op_updates, op_saw_olbc_ht;
+static int op_updates, op_saw_olbc_ht, drv_scans;
 
 static int rtw_ht_operation_update(_adapter *padapter)
 {
 	op_updates++;
 	op_saw_olbc_ht = ATOMIC_READ(&padapter->mlmepriv.olbc_ht);
 	return 1;
+}
+
+/* every entry is on a channel of the plan, in the band, with a valid SSID */
+struct rf_ctl_t;
+#define adapter_to_rfctl(a) ((struct rf_ctl_t *)(a))
+static int rtw_rfctl_chset_has_ch(struct rf_ctl_t *rfctl, u32 ch) { (void)rfctl; (void)ch; return 1; }
+static int rtw_mlme_band_check(_adapter *adapter, const u32 ch) { (void)adapter; (void)ch; return _TRUE; }
+static u8 rtw_validate_ssid(NDIS_802_11_SSID *ssid) { return ssid->SsidLength > 0; }
+static void rtw_drv_scan_by_self(_adapter *a, u8 reason) { (void)a; (void)reason; drv_scans++; }
+static void rtw_scan_wait_completed(_adapter *a) { (void)a; }
+
+/* the element of id index in the limit bytes at pbuf, as core/rtw_ieee80211.c finds it */
+static u8 *rtw_get_ie(const u8 *pbuf, sint index, sint *len, sint limit)
+{
+	sint i = 0;
+
+	*len = 0;
+	while (i + 2 <= limit) {
+		if (i + 2 + pbuf[i + 1] > limit)
+			return NULL;
+		if (pbuf[i] == index) {
+			*len = pbuf[i + 1];
+			return (u8 *)&pbuf[i];
+		}
+		i += 2 + pbuf[i + 1];
+	}
+	return NULL;
 }
 
 #include RTW_EXTRACT
@@ -266,12 +329,93 @@ static void test_hold(void)
 	CHECK(RTW_AP_LEGACY_BSS_HOLD_MS == 1500000U);
 }
 
+/* the scanned queue of the test: up to four entries, legacy (no HT capabilities) or HT */
+static struct wlan_network nets[4];
+
+static void scan_queue(_adapter *ad, int n, const int *legacy, const systime *scanned)
+{
+	_list *head = &ad->mlmepriv.scanned_queue.queue;
+	int i;
+
+	head->next = head->prev = head;
+	for (i = 0; i < n; i++) {
+		struct wlan_network *w = &nets[i];
+		u8 *ie = w->network.IEs + _BEACON_IE_OFFSET_;
+
+		memset(w, 0, sizeof(*w));
+		w->last_scanned = scanned[i];
+		w->network.Ssid.SsidLength = 3;
+		memcpy(w->network.Ssid.Ssid, "nbr", 3);
+		w->network.Configuration.DSConfig = 6;
+		ie[0] = 1;	/* supported rates */
+		ie[1] = 1;
+		ie[2] = 0x82;
+		w->network.IELength = _BEACON_IE_OFFSET_ + 3;
+		if (!legacy[i]) {
+			ie[3] = _HT_CAPABILITY_IE_;
+			ie[4] = 26;
+			w->network.IELength += 2 + 26;
+		}
+		w->list.prev = head->prev;
+		w->list.next = head;
+		head->prev->next = &w->list;
+		head->prev = &w->list;
+	}
+}
+
+/*
+ * The count of associated stations without HT is the stations': the join
+ * takes it and the leave gives it back (tools/ap-auth-test), and a check of
+ * the scan results, which runs at each beacon update, leaves it alone, with
+ * or without a legacy BSS in the results.
+ */
+static void test_no_ht_count_across_a_check(void)
+{
+	static const int legacy[2] = { 1, 0 };
+	_adapter ad;
+	struct mlme_priv *m = &ad.mlmepriv;
+	systime s[2];
+
+	memset(&ad, 0, sizeof(ad));
+	rtw_legacy_bss_hold_clear(&m->legacy_bss_hold);
+	now = 100000;
+	m->num_sta_no_ht = 1;		/* one non-HT station associated */
+
+	scan_queue(&ad, 0, legacy, s);
+	rtw_ap_check_scan(&ad);
+	CHECK(m->num_sta_no_ht == 1 && drv_scans == 0);
+
+	s[0] = s[1] = now - ms(2000);
+	scan_queue(&ad, 2, legacy, s);
+	rtw_ap_check_scan(&ad);
+	CHECK(m->num_sta_no_ht == 1);
+	CHECK(ATOMIC_READ(&m->olbc) == _TRUE && ATOMIC_READ(&m->olbc_ht) == _TRUE);
+
+	/* the walk counts a legacy entry and not an HT one, and not one past the 20 s admission */
+	rtw_legacy_bss_hold_clear(&m->legacy_bss_hold);
+	ATOMIC_SET(&m->olbc, _FALSE);
+	ATOMIC_SET(&m->olbc_ht, _FALSE);
+	s[0] = now - ms(SCANQUEUE_LIFETIME) - 1;
+	scan_queue(&ad, 2, legacy, s);
+	rtw_ap_check_scan(&ad);
+	CHECK(ATOMIC_READ(&m->olbc) == _FALSE && ATOMIC_READ(&m->olbc_ht) == _FALSE);
+	CHECK(m->num_sta_no_ht == 1);
+
+	/* with wifi_spec an empty queue starts the driver's own scan, as before, and the count stays */
+	ad.registrypriv.wifi_spec = 1;
+	scan_queue(&ad, 0, legacy, s);
+	rtw_ap_check_scan(&ad);
+	CHECK(drv_scans == 1 && m->num_sta_no_ht == 1);
+	drv_scans = 0;
+}
+
 int main(void)
 {
 	static const u32 ticks[] = { 1, 4, 10 };
 	unsigned int i;
 
 	test_hold();
+	test_no_ht_count_across_a_check();
 	for (i = 0; i < sizeof(ticks) / sizeof(ticks[0]); i++) {
 		tick_ms = ticks[i];
 		test_keep_through(5000);

@@ -4896,9 +4896,39 @@ static void test_the_daemon_removes_a_station(void)
 	      "no address: %d and %d flushes (returned %d)", flushed.cam, flushed.sta, r);
 }
 
+/*
+ * The count of associated stations without HT: a leave gives back the
+ * station's mark once, and never takes the count below zero, which the
+ * operation mode would read as a non-HT station present for good.
+ */
+static void test_no_ht_count_give_back(void)
+{
+	struct mlme_priv *m = &ad.mlmepriv;
+	struct sta_info *s;
+
+	world();
+	s = associated(STA_D, 0, 0);
+	if (!s)
+		return;
+	memset(&act, 0, sizeof(act));
+	s->no_ht_set = 1;		/* as the join of a non-HT station leaves it */
+	m->num_sta_no_ht = 2;		/* and a second non-HT station's mark */
+	bss_cap_update_on_sta_leave(&ad, s);
+	CHECK(!s->no_ht_set && m->num_sta_no_ht == 1, "non-HT station left: mark %d, count %d", s->no_ht_set, m->num_sta_no_ht);
+	bss_cap_update_on_sta_leave(&ad, s);
+	CHECK(m->num_sta_no_ht == 1, "a second leave took the other station's mark (%d)", m->num_sta_no_ht);
+
+	/* a mark the count no longer holds (as a reset of the count left it): the count stays at zero */
+	s->no_ht_set = 1;
+	m->num_sta_no_ht = 0;
+	bss_cap_update_on_sta_leave(&ad, s);
+	CHECK(!s->no_ht_set && m->num_sta_no_ht == 0, "a leave took the count below zero (%d)", m->num_sta_no_ht);
+}
+
 int main(void)
 {
 	test_ap_stop_request_in_flight();
+	test_no_ht_count_give_back();
 	test_ap_stop_key_install_in_flight();
 	test_ap_stop_takes_nothing();
 	test_no_ds_bits_to_an_ap();

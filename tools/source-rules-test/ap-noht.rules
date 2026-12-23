@@ -1,0 +1,34 @@
+# An AP counts its associated stations without HT (num_sta_no_ht): the
+# join takes the count with the station's mark (no_ht_set), the leave
+# gives it back, and the HT operation mode reads any count but zero as a
+# non-HT station present (rtw_ht_operation_update(), at each join and
+# leave). rtw_ap_check_scan() set the count to zero at each beacon update
+# while the marks stayed, so from the next join or leave the protection
+# dropped while legacy stations were still associated, and their leave
+# then took the count below zero, which kept the protection for every HT
+# station until a later beacon update and the join or leave after it, or
+# until the AP restarted. The check no longer touches
+# the count; both of its give-backs stop at zero; and the scan's count of
+# BSSes without HT (wifi_spec, for a station's own coexistence report)
+# does not land in an AP's count.
+
+rule a check of the scan results leaves the count of associated stations without HT alone
+in core/rtw_ap.c rtw_ap_check_scan
+never num_sta_no_ht
+
+rule the count of associated stations without HT is given back only while it holds one, at the join of an HT station and at a leave
+in core/rtw_ap.c bss_cap_update_on_sta_join
+guard if \(pmlmepriv->num_sta_no_ht > 0\) => pmlmepriv->num_sta_no_ht--;
+in core/rtw_ap.c bss_cap_update_on_sta_leave
+guard if \(pmlmepriv->num_sta_no_ht > 0\) => pmlmepriv->num_sta_no_ht--;
+in core/rtw_ap.c
+count 2 num_sta_no_ht--
+count 1 num_sta_no_ht\+\+
+count 1 num_sta_no_ht = 0;
+in core/rtw_ap.c start_ap_mode
+need ^pmlmepriv->num_sta_no_ht = 0;$
+
+rule a scan counts a BSS without HT capabilities for a station's own coexistence report, never into an AP's count of its stations
+in core/rtw_mlme_ext.c collect_bss_info
+guard if \(!MLME_IS_AP\(padapter\)\) => pmlmepriv->num_sta_no_ht\+\+;
+count 1 num_sta_no_ht\+\+
