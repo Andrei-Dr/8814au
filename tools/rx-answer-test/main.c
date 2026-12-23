@@ -443,6 +443,7 @@ static void test_sa_query_role(u32 state)
 	struct rig r;
 	unsigned long start, back;
 	int i, n;
+	struct sta_info snap;
 
 	/* on the channel: five requests, the verdict at the timer's fifth firing */
 	sq_init(&r, state);
@@ -545,6 +546,26 @@ static void test_sa_query_role(u32 state)
 	sq_sta.session++;
 	rtw_sa_query_wake(&r.a[0]);
 	CHECK(!sq_sta.dot11w_expire_timer.armed, "the wake arms the timer of an earlier association");
+
+	/*
+	 * The wake fires the timer of every station due for its present
+	 * association, a procedure open or not. With none open, the handler
+	 * ends at once: no request, no verdict, nothing armed, and no state of
+	 * the entry changed.
+	 */
+	sq_init(&r, state);
+	sq_start();
+	sq_answer();
+	snap = sq_sta;
+	r.dv.rf_ctl.opch_back_time = clock_ms;
+	sq_where(&r, 0);
+	rtw_sa_query_wake(&r.a[0]);
+	CHECK(sq_sta.dot11w_expire_timer.armed && sq_sta.dot11w_expire_timer.ms == 0, "the wake fires a due timer with no procedure open");
+	CHECK(sq_fire() == 1 && sq.requests == 1 && sq.verdicts == 0 && !sq_sta.dot11w_expire_timer.armed,
+	      "a wake with no procedure open: no request, no verdict, nothing armed");
+	CHECK(memcmp(&snap.sa_query, &sq_sta.sa_query, sizeof(snap.sa_query)) == 0 && snap.sa_query_since == sq_sta.sa_query_since
+	      && snap.sa_query_session == sq_sta.sa_query_session && snap.session == sq_sta.session,
+	      "a wake with no procedure open: the entry unchanged");
 
 	/*
 	 * Away longer than the procedure's whole timeout, within its last retry
