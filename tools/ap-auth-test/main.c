@@ -3095,13 +3095,37 @@ static void test_coexistence_report_of_associated_stations(void)
 	CHECK(a->ht_40mhz_intolerant && m->num_sta_40mhz_intolerant == 1, "a body that holds the information byte: not taken (%d)", m->num_sta_40mhz_intolerant);
 
 	/* the last reporter leaves: none left */
+	memset(&act, 0, sizeof(act));
 	a->state &= ~_FW_LINKED;
 	bss_cap_update_on_sta_leave(&ad, a);
-	CHECK(m->num_sta_40mhz_intolerant == 0 && m->num_sta_20mhz_width_req == 0 && m->num_sta_intolerant_ch_report == 0 && act.htinfo == 2,
+	CHECK(m->num_sta_40mhz_intolerant == 0 && m->num_sta_20mhz_width_req == 0 && m->num_sta_intolerant_ch_report == 0 && act.htinfo == 1,
 	      "the last reporter left: counts or refreshes wrong (%d %d %d, htinfo %d)", COEX_COUNTS(*m), act.htinfo);
 	/* a station without a coexistence mark: no refresh for it */
 	r = bss_cap_update_on_sta_leave(&ad, c);
-	CHECK(act.htinfo == 2 && r == _FALSE, "leave without a coexistence mark: the HT operation element refreshed (%d)", act.htinfo);
+	CHECK(act.htinfo == 1 && r == _FALSE, "leave without a coexistence mark: the HT operation element refreshed (%d)", act.htinfo);
+	/* a leave that changed only the operation mode: both HT elements, not sent, as before */
+	memset(&act, 0, sizeof(act));
+	act.op_mode_changes = 1;
+	r = bss_cap_update_on_sta_leave(&ad, c);
+	CHECK(act.beacon == 2 && act.htinfo == 1 && act.sent == 0 && r == _FALSE,
+	      "a leave that changed the operation mode: beacon %d, htinfo %d, sent %d, %d", act.beacon, act.htinfo, act.sent, r);
+	act.op_mode_changes = 0;
+
+	/* the one question of the narrowing and its way back: any of the four, and none */
+	CHECK(!rtw_ap_ht40_blocked(m), "none left: 40 MHz still blocked");
+	m->num_sta_40mhz_intolerant = 1;
+	CHECK(rtw_ap_ht40_blocked(m), "a 40 MHz intolerant station: 40 MHz not blocked");
+	m->num_sta_40mhz_intolerant = 0;
+	m->num_sta_20mhz_width_req = 1;
+	CHECK(rtw_ap_ht40_blocked(m), "a 20 MHz request: 40 MHz not blocked");
+	m->num_sta_20mhz_width_req = 0;
+	m->num_sta_intolerant_ch_report = 1;
+	CHECK(rtw_ap_ht40_blocked(m), "an intolerant channel report: 40 MHz not blocked");
+	m->num_sta_intolerant_ch_report = 0;
+	ATOMIC_SET(&m->olbc, _TRUE);
+	CHECK(rtw_ap_ht40_blocked(m), "an overlapping legacy BSS: 40 MHz not blocked");
+	ATOMIC_SET(&m->olbc, _FALSE);
+	CHECK(!rtw_ap_ht40_blocked(m), "none left again: 40 MHz still blocked");
 	table_ok("coexistence report");
 }
 

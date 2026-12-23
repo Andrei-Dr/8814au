@@ -498,6 +498,13 @@ struct sta_info {
 	u8 no_ht_set;
 	u8 ht_20mhz_set;
 	u8 ht_40mhz_intolerant;
+	/*
+	 * What this station's 20/40 coexistence reports asked of the BSS (a 20
+	 * MHz request, an intolerant channel report), counted in mlme_priv
+	 * beside ht_40mhz_intolerant and given back when the station leaves.
+	 */
+	u8 ht_20mhz_width_req;
+	u8 ht_intolerant_ch_report;
 #endif /* CONFIG_NATIVEAP_MLME */
 
 #ifdef CONFIG_ATMEL_RC_PATCH

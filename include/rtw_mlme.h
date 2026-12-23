@@ -948,8 +948,9 @@ struct mlme_priv {
 	ATOMIC_T olbc_ht;
 
 #ifdef CONFIG_80211N_HT
-	int ht_20mhz_width_req;
-	int ht_intolerant_ch_reported;
+	/* number of associated stations whose coexistence report asks for 20 MHz, or reports an intolerant channel */
+	int num_sta_20mhz_width_req;
+	int num_sta_intolerant_ch_report;
 	u16 ht_op_mode;
 	u8 sw_to_20mhz; /*switch to 20Mhz BW*/
 #endif /* CONFIG_80211N_HT */

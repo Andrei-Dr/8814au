@@ -29,6 +29,7 @@ guard if \(psta->ht_40mhz_intolerant == 0\) \{ => psta->ht_40mhz_intolerant = 1;
 guard if \(psta->ht_20mhz_width_req == 0\) \{ => psta->ht_20mhz_width_req = 1; => pmlmepriv->num_sta_20mhz_width_req\+\+;
 guard if \(psta->ht_intolerant_ch_report == 0\) \{ => psta->ht_intolerant_ch_report = 1; => pmlmepriv->num_sta_intolerant_ch_report\+\+;
 in core/rtw_ap.c
+count 3 frame_body\[
 count 2 num_sta_40mhz_intolerant\+\+
 count 1 num_sta_20mhz_width_req\+\+
 count 1 num_sta_intolerant_ch_report\+\+
@@ -38,8 +39,10 @@ in core/rtw_ap.c bss_cap_update_on_sta_leave
 guard if \(psta->ht_40mhz_intolerant\) \{ => psta->ht_40mhz_intolerant = 0; => coex_given_back = _TRUE;
 guard if \(psta->ht_20mhz_width_req\) \{ => psta->ht_20mhz_width_req = 0; => coex_given_back = _TRUE;
 guard if \(psta->ht_intolerant_ch_report\) \{ => psta->ht_intolerant_ch_report = 0; => coex_given_back = _TRUE;
-guard if \(coex_given_back\) => beacon_updated = _TRUE; before update_beacon\(padapter, 0xFF, NULL, _TRUE, 0\);
-need ^\} else if \(coex_given_back\)$
+guard if \(op_mode_changed \|\| coex_given_back\) => update_beacon\(padapter, _HT_ADD_INFO_IE_, NULL, _FALSE, 0\);
+guard if \(coex_given_back\) => beacon_updated = _TRUE;
+guard if \(beacon_updated == _TRUE\) => update_beacon\(padapter, 0xFF, NULL, _TRUE, 0\);
+count 1 if \(coex_given_back\)
 count 3 coex_given_back = _TRUE;
 in core/rtw_ap.c
 count 1 num_sta_20mhz_width_req--

@@ -159,6 +159,7 @@ extern _lock *enter_hook_at;
 #define FUNC_ADPT_FMT "%s"
 #define FUNC_ADPT_ARG(a) ""
 #define rtw_warn_on(c) do { (void)(c); } while (0)
+#define rtw_warn_on_once(c) rtw_warn_on(c)
 #define rtw_clear_bit(n, a) do { (void)(n); (void)(a); } while (0)
 #define RTW_RECV_ACK_OR_TIMEOUT 0
 #define RX_AMPDU_SIZE_INVALID 0xff
@@ -320,13 +321,16 @@ struct ADDBA_request {
 } __attribute__((packed));
 struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; u8 HT_enable; struct ADDBA_request ADDBA_req; };
 struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; u8 ap_stopping; u8 cur_wireless_mode; };
+typedef struct { int counter; } ATOMIC_T;
+#define ATOMIC_READ(v) ((v)->counter)
+#define ATOMIC_SET(v, i) ((v)->counter = (i))
 struct mlme_priv {
 	u32 fw_state; u8 bssid[ETH_ALEN];
 	/* the BSS's counts of the stations that left their mark (bss_cap_update_on_sta_join(), the coexistence report) */
 	int num_sta_40mhz_intolerant, num_sta_20mhz_width_req, num_sta_intolerant_ch_report;
 	int num_sta_no_short_preamble, num_sta_non_erp, num_sta_no_short_slot_time, num_sta_ht_no_gf, num_sta_no_ht, num_sta_ht_20mhz;
-	/* the two marks the BSS kept for every sender before (the driver's fields today, so that it compiles) */
-	int ht_20mhz_width_req, ht_intolerant_ch_reported;
+	/* an overlapping legacy BSS (rtw_ap_check_scan()) */
+	ATOMIC_T olbc;
 	struct { u32 NumTxOkInPeriod; } LinkDetectInfo;
 };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };

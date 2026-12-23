@@ -2962,6 +2962,20 @@ static void update_bcn_htcap_ie(_adapter *padapter)
 
 }
 
+#ifdef CONFIG_80211N_HT
+/*
+ * Whether something keeps the BSS from 40 MHz on 2.4 GHz: an associated
+ * station that does not tolerate it, asked for 20 MHz or reported an
+ * intolerant channel, or an overlapping legacy BSS. The narrowing of the HT
+ * operation element and its way back ask this one question, so the way
+ * back is taken exactly when none of them is left.
+ */
+static bool rtw_ap_ht40_blocked(struct mlme_priv *pmlmepriv)
+{
+	return pmlmepriv->num_sta_40mhz_intolerant > 0 || pmlmepriv->num_sta_20mhz_width_req > 0 || pmlmepriv->num_sta_intolerant_ch_report > 0 || ATOMIC_READ(&pmlmepriv->olbc) == _TRUE;
+}
+#endif /* CONFIG_80211N_HT */
+
 static void update_bcn_htinfo_ie(_adapter *padapter)
 {
 #ifdef CONFIG_80211N_HT
@@ -2987,7 +3001,7 @@ static void update_bcn_htinfo_ie(_adapter *padapter)
 		 __FUNCTION__, pmlmepriv->ht_op_mode);
 
 	RTW_INFO("num_sta_40mhz_intolerant(%d), 20mhz_width_req(%d), intolerant_ch_rpt(%d), olbc(%d)\n",
-		pmlmepriv->num_sta_40mhz_intolerant, pmlmepriv->ht_20mhz_width_req, pmlmepriv->ht_intolerant_ch_reported, ATOMIC_READ(&pmlmepriv->olbc));
+		pmlmepriv->num_sta_40mhz_intolerant, pmlmepriv->num_sta_20mhz_width_req, pmlmepriv->num_sta_intolerant_ch_report, ATOMIC_READ(&pmlmepriv->olbc));
 
 	/*parsing HT_INFO_IE, currently only update ht_op_mode - pht_info->infos[1] & pht_info->infos[2] for wifi logo test*/
 	p = rtw_get_ie(ie + _BEACON_IE_OFFSET_, _HT_ADD_INFO_IE_, &len, (pnetwork->IELength - _BEACON_IE_OFFSET_));
@@ -3003,8 +3017,7 @@ static void update_bcn_htinfo_ie(_adapter *padapter)
 
 		/* for STA Channel Width/Secondary Channel Offset*/
 		if ((pmlmepriv->sw_to_20mhz == 0) && (pmlmeext->cur_channel <= 14)) {
-			if ((pmlmepriv->num_sta_40mhz_intolerant > 0) || (pmlmepriv->ht_20mhz_width_req == _TRUE)
-			    || (pmlmepriv->ht_intolerant_ch_reported == _TRUE) || (ATOMIC_READ(&pmlmepriv->olbc) == _TRUE)) {
+			if (rtw_ap_ht40_blocked(pmlmepriv)) {
 				SET_HT_OP_ELE_2ND_CHL_OFFSET(pht_info, 0);
 				SET_HT_OP_ELE_STA_CHL_WIDTH(pht_info, 0);
 
@@ -3020,8 +3033,7 @@ static void update_bcn_htinfo_ie(_adapter *padapter)
 			}
 		} else {
 
-			if ((pmlmepriv->num_sta_40mhz_intolerant == 0) && (pmlmepriv->ht_20mhz_width_req == _FALSE)
-			    && (pmlmepriv->ht_intolerant_ch_reported == _FALSE) && (ATOMIC_READ(&pmlmepriv->olbc) == _FALSE)) {
+			if (!rtw_ap_ht40_blocked(pmlmepriv)) {
 
 				if (pmlmeext->cur_bwmode >= CHANNEL_WIDTH_40) {
 
@@ -3258,25 +3270,20 @@ void _update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags, cons
 
 #ifdef CONFIG_80211N_HT
 
-void rtw_process_public_act_bsscoex(_adapter *padapter, u8 *pframe, uint frame_len)
+/*
+ * What an associated station's 20/40 coexistence report asks of the BSS,
+ * kept as the station's own marks beside the BSS's counts of the stations
+ * that hold them, so that its leave gives them back
+ * (bss_cap_update_on_sta_leave()). The body is the frame's behind its
+ * header (frame_body_len bytes): the category and action, the coexistence
+ * element, and an intolerant channel report behind it. Each byte read is
+ * inside that length. Returns whether the beacon is to change.
+ */
+static u8 rtw_ap_coex_report_take(struct mlme_priv *pmlmepriv, struct sta_info *psta, u8 *frame_body, uint frame_body_len)
 {
-	struct sta_info *psta;
-	struct sta_priv *pstapriv = &padapter->stapriv;
 	u8 beacon_updated = _FALSE;
-	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
-	u8 *frame_body = pframe + sizeof(struct rtw_ieee80211_hdr_3addr);
-	uint frame_body_len = frame_len - sizeof(struct rtw_ieee80211_hdr_3addr);
-	u8 category, action;
 
-	psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));
-	if (psta == NULL)
-		return;
-
-
-	category = frame_body[0];
-	action = frame_body[1];
-
-	if (frame_body_len > 0) {
+	if (frame_body_len >= 5) {
 		if ((frame_body[2] == EID_BSSCoexistence) && (frame_body[3] > 0)) {
 			u8 ie_data = frame_body[4];
 
@@ -3287,8 +3294,9 @@ void rtw_process_public_act_bsscoex(_adapter *padapter, u8 *pframe, uint frame_l
 					beacon_updated = _TRUE;
 				}
 			} else if (ie_data & RTW_WLAN_20_40_BSS_COEX_20MHZ_WIDTH_REQ)	{
-				if (pmlmepriv->ht_20mhz_width_req == _FALSE) {
-					pmlmepriv->ht_20mhz_width_req = _TRUE;
+				if (psta->ht_20mhz_width_req == 0) {
+					psta->ht_20mhz_width_req = 1;
+					pmlmepriv->num_sta_20mhz_width_req++;
 					beacon_updated = _TRUE;
 				}
 			} else
@@ -3300,12 +3308,48 @@ void rtw_process_public_act_bsscoex(_adapter *padapter, u8 *pframe, uint frame_l
 		/* if EID_BSSIntolerantChlReport ie exists */
 		if ((frame_body[5] == EID_BSSIntolerantChlReport) && (frame_body[6] > 0)) {
 			/*todo:*/
-			if (pmlmepriv->ht_intolerant_ch_reported == _FALSE) {
-				pmlmepriv->ht_intolerant_ch_reported = _TRUE;
+			if (psta->ht_intolerant_ch_report == 0) {
+				psta->ht_intolerant_ch_report = 1;
+				pmlmepriv->num_sta_intolerant_ch_report++;
 				beacon_updated = _TRUE;
 			}
 		}
 	}
+
+	return beacon_updated;
+}
+
+void rtw_process_public_act_bsscoex(_adapter *padapter, u8 *pframe, uint frame_len)
+{
+	_irqL irqL;
+	struct sta_info *psta;
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	u8 beacon_updated = _FALSE;
+	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
+	u8 *frame_body = pframe + sizeof(struct rtw_ieee80211_hdr_3addr);
+	uint frame_body_len;
+
+	/* the body's length, never one with the header taken off a shorter frame */
+	if (frame_len < sizeof(struct rtw_ieee80211_hdr_3addr))
+		return;
+	frame_body_len = frame_len - sizeof(struct rtw_ieee80211_hdr_3addr);
+
+	psta = rtw_get_stainfo(pstapriv, get_addr2_ptr(pframe));
+	if (psta == NULL)
+		return;
+
+	/*
+	 * What the report asks is the BSS's for as long as its sender is one of
+	 * its stations: only an associated station's is taken, as the block ack
+	 * and power save actions are. An entry that only authenticated is freed
+	 * without a leave, and a mark it held would never be given back. Asked
+	 * under the entry's lock, which the leave clears the linked state under
+	 * before it reads the marks (ap_free_sta_locked()).
+	 */
+	_enter_critical_bh(&psta->lock, &irqL);
+	if (rtw_ap_sta_associated(psta))
+		beacon_updated = rtw_ap_coex_report_take(pmlmepriv, psta, frame_body, frame_body_len);
+	_exit_critical_bh(&psta->lock, &irqL);
 
 	if (beacon_updated) {
 
@@ -3665,6 +3709,10 @@ void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta)
 u8 bss_cap_update_on_sta_leave(_adapter *padapter, struct sta_info *psta)
 {
 	u8 beacon_updated = _FALSE;
+#ifdef CONFIG_80211N_HT
+	u8 coex_given_back = _FALSE;
+	bool op_mode_changed;
+#endif
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 	struct mlme_ext_priv *pmlmeext = &(padapter->mlmeextpriv);
@@ -3719,18 +3767,46 @@ u8 bss_cap_update_on_sta_leave(_adapter *padapter, struct sta_info *psta)
 		pmlmepriv->num_sta_ht_20mhz--;
 	}
 
+	/*
+	 * What the station's coexistence reports and its capabilities asked of
+	 * the BSS goes with it: once none is left, the HT operation element
+	 * takes its way back to 40 MHz (update_bcn_htinfo_ie()), and the beacon
+	 * goes out with it.
+	 */
 	if (psta->ht_40mhz_intolerant) {
 		psta->ht_40mhz_intolerant = 0;
 		if (pmlmepriv->num_sta_40mhz_intolerant > 0)
 			pmlmepriv->num_sta_40mhz_intolerant--;
 		else
 			rtw_warn_on(1);
+		coex_given_back = _TRUE;
 	}
 
-	if (rtw_ht_operation_update(padapter) > 0) {
-		update_beacon(padapter, _HT_CAPABILITY_IE_, NULL, _FALSE, 0);
-		update_beacon(padapter, _HT_ADD_INFO_IE_, NULL, _FALSE, 0);
+	if (psta->ht_20mhz_width_req) {
+		psta->ht_20mhz_width_req = 0;
+		if (pmlmepriv->num_sta_20mhz_width_req > 0)
+			pmlmepriv->num_sta_20mhz_width_req--;
+		else
+			rtw_warn_on_once(1);
+		coex_given_back = _TRUE;
 	}
+
+	if (psta->ht_intolerant_ch_report) {
+		psta->ht_intolerant_ch_report = 0;
+		if (pmlmepriv->num_sta_intolerant_ch_report > 0)
+			pmlmepriv->num_sta_intolerant_ch_report--;
+		else
+			rtw_warn_on_once(1);
+		coex_given_back = _TRUE;
+	}
+
+	op_mode_changed = rtw_ht_operation_update(padapter) > 0;
+	if (op_mode_changed)
+		update_beacon(padapter, _HT_CAPABILITY_IE_, NULL, _FALSE, 0);
+	if (op_mode_changed || coex_given_back)
+		update_beacon(padapter, _HT_ADD_INFO_IE_, NULL, _FALSE, 0);
+	if (coex_given_back)
+		beacon_updated = _TRUE;
 #endif /* CONFIG_80211N_HT */
 
 #ifdef CONFIG_RTW_MESH
@@ -4379,8 +4455,8 @@ void start_ap_mode(_adapter *padapter)
 	ATOMIC_SET(&pmlmepriv->olbc_ht, _FALSE);
 
 #ifdef CONFIG_80211N_HT
-	pmlmepriv->ht_20mhz_width_req = _FALSE;
-	pmlmepriv->ht_intolerant_ch_reported = _FALSE;
+	pmlmepriv->num_sta_20mhz_width_req = 0;
+	pmlmepriv->num_sta_intolerant_ch_report = 0;
 	pmlmepriv->ht_op_mode = 0;
 	pmlmepriv->sw_to_20mhz = 0;
 #endif

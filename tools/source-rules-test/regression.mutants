@@ -4035,3 +4035,43 @@ perl s/(\t\tret = -EFAULT;\n\t\t)goto cancel_ps_deny;/${1}goto exit;/
 mutant regression 2326 (p2p-ie-setters.rules): a failed send returns at once, past the free of the copy
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\n)(\t\/\* every try ran or never will)/$1\tif (tx_ret != _SUCCESS)\n\t\treturn ret;\n$2/
+
+mutant regression 1640 (ap-coex.rules): the association of a coexistence report's sender is asked outside the entry's lock, where its leave may already have read its marks
+file core/rtw_ap.c
+perl s/\t_enter_critical_bh\(&psta->lock, &irqL\);\n(\tif \(rtw_ap_sta_associated\(psta\)\)\n)/$1/
+
+mutant regression 1641 (ap-coex.rules): a coexistence report is taken from every sender with an entry, an entry that only authenticated included
+file core/rtw_ap.c
+perl s/\tif \(rtw_ap_sta_associated\(psta\)\)\n\t\tbeacon_updated = rtw_ap_coex_report_take/\tbeacon_updated = rtw_ap_coex_report_take/
+
+mutant regression 1642 (ap-coex.rules): the body's length is taken off a frame shorter than its header and wraps
+file core/rtw_ap.c
+perl s/\tif \(frame_len < sizeof\(struct rtw_ieee80211_hdr_3addr\)\)\n\t\treturn;\n//
+
+mutant regression 1643 (ap-coex.rules): the coexistence element is read behind any length of the body, as before
+file core/rtw_ap.c
+perl s/if \(frame_body_len >= 5\) \{/if (frame_body_len > 0) {/
+
+mutant regression 1644 (ap-coex.rules): the 20 MHz request is given back at the leave without its count
+file core/rtw_ap.c
+perl s/\t\t\tpmlmepriv->num_sta_20mhz_width_req--;\n//
+
+mutant regression 1645 (ap-coex.rules): the intolerant channel report is given back at the leave without its count
+file core/rtw_ap.c
+perl s/\t\t\tpmlmepriv->num_sta_intolerant_ch_report--;\n//
+
+mutant regression 1646 (ap-coex.rules): a leave that gave a coexistence mark back refreshes the HT operation element only when the operation mode changed
+file core/rtw_ap.c
+perl s/if \(op_mode_changed \|\| coex_given_back\)/if (op_mode_changed)/
+
+mutant regression 1647 (ap-coex.rules): a restart keeps the count of 20 MHz requests of the stations of the last run
+file core/rtw_ap.c
+perl s/\tpmlmepriv->num_sta_20mhz_width_req = 0;\n//
+
+mutant regression 1648 (ap-coex.rules): a restart keeps the count of intolerant channel reports of the stations of the last run
+file core/rtw_ap.c
+perl s/\tpmlmepriv->num_sta_intolerant_ch_report = 0;\n//
+
+mutant regression 1649 (ap-coex.rules): the question of the narrowing leaves the overlapping legacy BSS out, so the way back is taken while one is still seen
+file core/rtw_ap.c
+perl s/ \|\| ATOMIC_READ\(&pmlmepriv->olbc\) == _TRUE;\n/;\n/

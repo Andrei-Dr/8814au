@@ -267,11 +267,47 @@ mutant "block ack: the token of a response read from another byte" $M \
 	's/psta->htpriv\.addba_req_token, tid, frame_body\[2\]\)\)/psta->htpriv.addba_req_token, tid, frame_body[3]))/'
 mutant "block ack: a request for a class above 7 stores a token behind the eight" $H \
 	's/\tif \(tid >= RTW_ADDBA_TIDS\)\n\t\treturn;\n(\ttokens\[tid\] = token;)/$1/'
-# the 20/40 coexistence report (rtw_process_public_act_bsscoex()): a public action, of every sender with an entry
-mutant "coexistence report: taken from an associated station only" rtw_ap.c \
-	's/(\tif \(psta == NULL\)\n\t\treturn;\n)(\n\n\tcategory = frame_body\[0\];)/$1\tif (!rtw_ap_sta_associated(psta))\n\t\treturn;\n$2/'
+# the 20/40 coexistence report (rtw_process_public_act_bsscoex()): an associated station's only, kept as its marks until it leaves
+mutant "coexistence report: taken from every sender with an entry" rtw_ap.c \
+	's/\tif \(rtw_ap_sta_associated\(psta\)\)\n\t\tbeacon_updated = rtw_ap_coex_report_take/\tif (1)\n\t\tbeacon_updated = rtw_ap_coex_report_take/'
+mutant "coexistence report: the length taken off a frame shorter than its header" rtw_ap.c \
+	's/\tif \(frame_len < sizeof\(struct rtw_ieee80211_hdr_3addr\)\)\n\t\treturn;\n//'
+mutant "coexistence report: the element read behind any length" rtw_ap.c \
+	's/if \(frame_body_len >= 5\) \{/if (frame_body_len > 0) {/'
+mutant "coexistence report: the element read one byte short" rtw_ap.c \
+	's/if \(frame_body_len >= 5\) \{/if (frame_body_len >= 4) {/'
+mutant "coexistence report: a whole element refused" rtw_ap.c \
+	's/if \(frame_body_len >= 5\) \{/if (frame_body_len >= 6) {/'
+mutant "coexistence report: the channel report read one byte short" rtw_ap.c \
+	's/if \(frame_body_len > 8\) \{/if (frame_body_len > 7) {/'
 mutant "coexistence report: a station counted with every report" rtw_ap.c \
 	's/if \(psta->ht_40mhz_intolerant == 0\) \{\n(\t\t\t\t\tpsta->ht_40mhz_intolerant = 1;)/{\n$1/'
+mutant "coexistence report: a 20 MHz request counted with every report" rtw_ap.c \
+	's/if \(psta->ht_20mhz_width_req == 0\) \{/{/'
+mutant "coexistence report: an intolerant channel report counted with every report" rtw_ap.c \
+	's/if \(psta->ht_intolerant_ch_report == 0\) \{/{/'
+mutant "coexistence report: the leave keeps the 20 MHz request" rtw_ap.c \
+	's/\t\t\tpmlmepriv->num_sta_20mhz_width_req--;/\t\t\t;/'
+mutant "coexistence report: the leave keeps the intolerant channel report" rtw_ap.c \
+	's/\t\t\tpmlmepriv->num_sta_intolerant_ch_report--;/\t\t\t;/'
+mutant "coexistence report: the leave keeps the 40 MHz intolerant mark" rtw_ap.c \
+	's/\t\t\tpmlmepriv->num_sta_40mhz_intolerant--;/\t\t\t;/'
+mutant "coexistence report: the leave gives the 20 MHz request back with every leave" rtw_ap.c \
+	's/\t\tpsta->ht_20mhz_width_req = 0;\n//'
+mutant "coexistence report: the leave refreshes the HT operation element only for a changed mode" rtw_ap.c \
+	's/if \(op_mode_changed \|\| coex_given_back\)/if (op_mode_changed)/'
+mutant "coexistence report: the leave does not send the beacon it changed" rtw_ap.c \
+	's/\tif \(coex_given_back\)\n\t\tbeacon_updated = _TRUE;\n//'
+mutant "coexistence report: a leave sends the beacon for a changed operation mode alone" rtw_ap.c \
+	's/\tif \(coex_given_back\)\n\t\tbeacon_updated = _TRUE;/\tif (coex_given_back || op_mode_changed)\n\t\tbeacon_updated = _TRUE;/'
+mutant "coexistence report: a leave refreshes no HT capabilities element for a changed operation mode" rtw_ap.c \
+	's/\tif \(op_mode_changed\)\n\t\tupdate_beacon\(padapter, _HT_CAPABILITY_IE_, NULL, _FALSE, 0\);\n//'
+mutant "coexistence report: 40 MHz not blocked by a 20 MHz request" rtw_ap.c \
+	's/ \|\| pmlmepriv->num_sta_20mhz_width_req > 0//'
+mutant "coexistence report: 40 MHz not blocked by an intolerant channel report" rtw_ap.c \
+	's/ \|\| pmlmepriv->num_sta_intolerant_ch_report > 0//'
+mutant "coexistence report: 40 MHz not blocked by an overlapping legacy BSS" rtw_ap.c \
+	's/ \|\| ATOMIC_READ\(&pmlmepriv->olbc\) == _TRUE;/;/'
 
 # the handshake before the key (rtw_rx_frame_trust(), rtw_rx_gate(), rtw_ap_bss_keyed())
 mutant "trust: a BSS with key management expects no key of an entry without a cipher" rtw_recv.c \
