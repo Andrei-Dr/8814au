@@ -138,10 +138,12 @@ cam_extract.h: $(INC)/rtw_security.h $(CORE)/rtw_security.c $(CORE)/rtw_wlan_uti
 
 # What a CONFIG_CONCURRENT_MODE build adds, cut after the rest (cam_extract.h):
 # the broadcast station's macid and CAM entry, setkey_hdl() itself, the
-# entry's release, and the TX key ID change of an AP's static WEP.
+# entry's release, the id table's pointer to a station entry and its id
+# (rtw_macid_unlink(), rtw_release_macid(): the option changes neither), and
+# the TX key ID change of an AP's static WEP.
 MI_FUNCS := '^inline bool rtw_sec_camid_is_used[(]' '^inline bool rtw_camid_is_gk[(]' \
 	'^inline void rtw_iface_bcmc_id_set[(]' '^inline u8 rtw_iface_bcmc_id_get[(]' '^void rtw_alloc_macid[(]' \
-	'^inline void rtw_macid_ctl_init[(]'
+	'^void rtw_macid_unlink[(]' '^void rtw_release_macid[(]' '^inline void rtw_macid_ctl_init[(]'
 MI_OTHER := '^void rtw_ap_bcmc_sta_flush[(]' "$(CORE)/rtw_ap.c" '^u8 setkey_hdl[(]' "$(CORE)/rtw_mlme_ext.c" \
 	'^void rtw_wep_tx_key_refresh[(]' "$(CORE)/rtw_mlme.c"
 mi_extract.h: cam_extract.h $(CORE)/rtw_wlan_util.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c Makefile

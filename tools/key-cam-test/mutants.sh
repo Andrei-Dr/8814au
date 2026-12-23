@@ -274,5 +274,14 @@ mutant "WPA link: wpa_set_encryption() takes a WEP key" $L \
 mutant "WPA link: wpa_set_encryption() refuses a WEP key after it began a setting" $L \
 	's/(\t\tif \(rtw_wx_wep_refused\(padapter\)\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n)((?:.*\n)*?\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/'
 
+# the id table's pointer to a station entry and the entry's id (test_macid_unlink_release())
+mutant "id table: rtw_macid_unlink() leaves the pointer" $U \
+	's/\tif \(macid_ctl->sta\[id\] == psta\)\n\t\tmacid_ctl->sta\[id\] = NULL;\n//'
+mutant "id table: rtw_macid_unlink() takes the pointer to whichever entry holds the id" $U \
+	's/\tif \(macid_ctl->sta\[id\] == psta\)\n(\t\tmacid_ctl->sta\[id\] = NULL;\n)/$1/'
+mutant "id table: rtw_release_macid() keeps the id in use" $U \
+	's/(\tif \(!ifbmp\) \{ \/\* only used by self \*\/\n)\t\trtw_macid_map_clr\(&macid_ctl->used, psta->cmn\.mac_id\);\n/$1/'
+mutant "id table: rtw_release_macid() goes on for the entry of the device's own address" $U \
+	's/(void rtw_release_macid\((?:.*\n)*?)\tif \(_rtw_memcmp\(psta->cmn\.mac_addr, adapter_mac_addr\(padapter\), ETH_ALEN\)\)\n\t\tgoto exit;\n/$1/'
 rm -rf "$tmp"
 mv_summary

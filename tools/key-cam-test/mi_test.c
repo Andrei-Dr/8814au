@@ -401,6 +401,69 @@ static void test_wep_tx_key(void)
 	CHECK(t_if[1].cmdpriv.n == 0, "a station's TX key ID change made a CAM command");
 }
 
+/*
+ * The id table's pointer to a station entry and the entry's id, as the two
+ * halves of a free take them: rtw_macid_unlink() takes the pointer where it
+ * names the entry, as often as it runs, and leaves the id; rtw_release_macid()
+ * releases the id only. The entry of the device's own address has no id and
+ * no pointer, and neither call touches the table for it.
+ */
+static void test_macid_unlink_release(void)
+{
+	static const u8 sta_a[ETH_ALEN] = { 0x02, 0x01, 0x02, 0x03, 0x04, 0x05 };
+	static const u8 sta_b[ETH_ALEN] = { 0x02, 0x01, 0x02, 0x03, 0x04, 0x06 };
+	struct macid_ctl_t *mc = &t_dvobj.macid_ctl;
+	struct sta_info a, b, self;
+	unsigned int warnings;
+	u8 id;
+
+	fresh(STA_STATE);
+	memset(&a, 0, sizeof(a));
+	memset(&b, 0, sizeof(b));
+	memset(&self, 0, sizeof(self));
+	memcpy(a.cmn.mac_addr, sta_a, ETH_ALEN);
+	memcpy(b.cmn.mac_addr, sta_b, ETH_ALEN);
+	memcpy(self.cmn.mac_addr, ap0_addr, ETH_ALEN);
+	warnings = t_warnings;
+
+	rtw_alloc_macid(&t_if[0], &a);
+	id = a.cmn.mac_id;
+	CHECK(id < mc->num && mc->sta[id] == &a && rtw_macid_is_used(mc, id),
+	      "a station entry got no id, or the table does not name it (id %u)", id);
+
+	rtw_macid_unlink(&t_if[0], &a);
+	CHECK(mc->sta[id] == NULL, "the id table still names the entry after rtw_macid_unlink()");
+	CHECK(a.cmn.mac_id == id && rtw_macid_is_used(mc, id) && (mc->if_g[0].m0 & BIT(id)),
+	      "rtw_macid_unlink() let the id go, or changed the entry's id");
+	rtw_macid_unlink(&t_if[0], &a);
+	CHECK(mc->sta[id] == NULL && rtw_macid_is_used(mc, id), "a second rtw_macid_unlink() changed the table");
+
+	/* another entry the table names at the same id is not this entry's to take */
+	mc->sta[id] = &b;
+	rtw_macid_unlink(&t_if[0], &a);
+	CHECK(mc->sta[id] == &b, "rtw_macid_unlink() took the pointer to another entry at its id");
+	mc->sta[id] = NULL;
+
+	rtw_release_macid(&t_if[0], &a);
+	CHECK(!rtw_macid_is_used(mc, id) && !(mc->if_g[0].m0 & BIT(id)) && a.cmn.mac_id == mc->num,
+	      "rtw_release_macid() did not release the id");
+	CHECK(mc->sta[id] == NULL, "rtw_release_macid() left a pointer at the released id");
+	/* the id comes back to the next entry, with the pointer to it; a late run for the old entry leaves both */
+	rtw_alloc_macid(&t_if[0], &b);
+	CHECK(b.cmn.mac_id == id && mc->sta[id] == &b, "the released id did not come back with a pointer to its new entry");
+	rtw_macid_unlink(&t_if[0], &a);
+	CHECK(mc->sta[id] == &b && rtw_macid_is_used(mc, id), "a late rtw_macid_unlink() of the old entry touched the new one");
+
+	/* the device's own address: no id, and neither call touches the table */
+	rtw_alloc_macid(&t_if[0], &self);
+	CHECK(self.cmn.mac_id == mc->num, "the entry of the device's own address got an id (%u)", self.cmn.mac_id);
+	rtw_macid_unlink(&t_if[0], &self);
+	rtw_release_macid(&t_if[0], &self);
+	CHECK(mc->sta[id] == &b && rtw_macid_is_used(mc, id) && self.cmn.mac_id == mc->num,
+	      "the calls for the device's own entry changed the table");
+	CHECK(t_warnings == warnings, "the id calls warned (%u)", t_warnings - warnings);
+}
+
 int main(void)
 {
 	test_init();
@@ -409,6 +472,7 @@ int main(void)
 	test_bcmc_flush();
 	test_no_slot();
 	test_wep_tx_key();
+	test_macid_unlink_release();
 	CHECK(t_lock_errors == 0, "a lock was taken twice or let go untaken (%u)", t_lock_errors);
 	printf("key-cam-mi-test: %u checks, %u failures\n", checks, failures);
 	return failures ? 1 : 0;

@@ -210,6 +210,7 @@ struct macid_ctl_t {
 	struct macid_bmp used;
 	struct macid_bmp bmc;
 	struct macid_bmp if_g[CONFIG_IFACE_NUMBER];
+	struct macid_bmp ch_g[2];
 	u8 iface_bmc[CONFIG_IFACE_NUMBER];
 	struct sta_info *sta[T_MACID_NUM];
 };

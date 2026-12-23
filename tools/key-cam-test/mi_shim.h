@@ -15,6 +15,7 @@
 #define ADPT_FMT		"%s"
 #define ADPT_ARG(adapter)	"wlan"
 #define RTW_ERR(...)		t_print(__VA_ARGS__)
+#define RTW_WARN(...)		t_print(__VA_ARGS__)
 
 #define dvobj_to_macidctl(dvobj)	(&(dvobj)->macid_ctl)
 #define dvobj_to_sec_camctl(dvobj)	(&(dvobj)->cam_ctl)
@@ -47,6 +48,20 @@ static inline void rtw_macid_map_set(struct macid_bmp *map, u8 id)
 {
 	if (id < 32)
 		map->m0 |= BIT(id);
+}
+static inline void rtw_macid_map_clr(struct macid_bmp *map, u8 id)
+{
+	if (id < 32)
+		map->m0 &= ~BIT(id);
+}
+static inline u8 rtw_macid_get_iface_bmp(struct macid_ctl_t *macid_ctl, u8 id)
+{
+	u8 i, bmp = 0;
+
+	for (i = 0; i < CONFIG_IFACE_NUMBER; i++)
+		if (id < 32 && (macid_ctl->if_g[i].m0 & BIT(id)))
+			bmp |= BIT(i);
+	return bmp;
 }
 static inline void _rtw_spinlock_init(_lock *l)
 {
