@@ -39,6 +39,7 @@ int main(int argc, char **argv)
 	test_keys();
 	test_txkey(iters, seed);
 	test_rxagg();
+	test_recvbuf();
 	test_pppoe(iters, seed);
 	test_br(iters, seed);
 

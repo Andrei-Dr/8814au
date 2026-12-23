@@ -26,6 +26,12 @@
 #define RTL8814A_RXD_SIZE		24	/* RX descriptor */
 #define RTL8814A_RX_PHYST_SIZE		32	/* driver info when present: the PHY status */
 #define RTL8814A_RX_MAX_PKT_LEN		11454	/* the largest MPDU 802.11 carries (VHT) */
+/*
+ * The largest bulk packet of the buses the chip is on: 1024 bytes on USB 3,
+ * 512 on USB 2 at high speed. The RX buffer is a whole number of them, so a
+ * transfer that fills it ends on a bus packet's end.
+ */
+#define RTL8814A_RX_BULK_MAX		1024
 #define RTL8814A_RX_RATE_MAX		0x53	/* VHT 4SS MCS9, the last rate code */
 #define RTL8814A_RX_FCS_LEN		4
 /* the shortest 802.11 frame: ACK or CTS, frame control + duration + RA */

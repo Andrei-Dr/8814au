@@ -340,3 +340,10 @@ never rtl8814a_rx_xfer_cut\(
 in os_dep/linux/usb_ops_linux.c usb_rx_xfer_done
 guard if \(purb->status\) \{ => rtl8814a_rx_xfer_cut\(&precvpriv->rx_urb_prev_full, purb->actual_length, purb->status == -EOVERFLOW \|\| purb->status == -ECOMM\); => return 0;
 call return rtl8814a_rx_xfer_goes_on\(&precvpriv->rx_urb_prev_full, purb->actual_length, purb->transfer_buffer_length\);
+
+# A transfer that fills its buffer ends on a bus packet's end only when the
+# buffer is a whole number of bulk packets; every build checks that at
+# compile time, the optional sizes included.
+rule the RX buffer of every build is a whole number of bulk packets, checked where the full-buffer rule is applied
+in os_dep/linux/usb_ops_linux.c usb_rx_xfer_done
+call BUILD_BUG_ON\(MAX_RECVBUF_SZ % RTL8814A_RX_BULK_MAX\);
