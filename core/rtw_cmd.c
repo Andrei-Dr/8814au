@@ -6402,6 +6402,7 @@ void session_tracker_cmd_hdl(_adapter *adapter, struct st_cmd_parm *parm)
 		_list *plist, *phead;
 		u8 free_st = 0;
 		u8 alloc_st = 0;
+		u32 n = 0; /* the trackers walked past: all of them for a tuple not held */
 
 		if (DBG_SESSION_TRACKER)
 			RTW_INFO(FUNC_ADPT_FMT" cmd:%u, sta:%p, local:"IP_FMT":"PORT_FMT", remote:"IP_FMT":"PORT_FMT"\n"
@@ -6428,6 +6429,7 @@ void session_tracker_cmd_hdl(_adapter *adapter, struct st_cmd_parm *parm)
 				&& st->remote_port == remote_port)
 				break;
 
+			n++;
 			plist = get_next(plist);
 		}
 
@@ -6442,8 +6444,26 @@ void session_tracker_cmd_hdl(_adapter *adapter, struct st_cmd_parm *parm)
 			}
 			goto unlock;
 		case ST_CMD_ADD:
-			if (!st)
+			if (st)
+				break;
+			if (n < SESSION_TRACKER_MAX_PER_STA) {
 				alloc_st = 1;
+				break;
+			}
+			/*
+			 * At the cap the station's oldest tracker (the head: new ones
+			 * go in at the tail) takes this session, so memory and this
+			 * walk stay bounded and the newest session is tracked.
+			 */
+			st = LIST_CONTAINOR(get_next(phead), struct session_tracker, list);
+			rtw_list_delete(&st->list);
+			st->local_naddr = local_naddr;
+			st->local_port = local_port;
+			st->remote_naddr = remote_naddr;
+			st->remote_port = remote_port;
+			st->set_time = rtw_get_current_time();
+			st->status = ST_STATUS_CHECK;
+			rtw_list_insert_tail(&st->list, phead);
 		}
 
 unlock:

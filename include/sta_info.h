@@ -206,6 +206,15 @@ struct	stainfo_stats	{
 
 #define ST_EXPIRE_MS (10 * 1000)
 
+/*
+ * The most trackers one station holds. They are kept for the Miracast mode
+ * report (session_tracker_chk_for_sta()), which wants one established session
+ * on each port it matches (the local RTSP port, the TDLS one, the peer's): 4
+ * holds one of each and one more. At the cap an unseen session takes the
+ * station's oldest tracker (session_tracker_cmd_hdl()).
+ */
+#define SESSION_TRACKER_MAX_PER_STA 4
+
 struct session_tracker {
 	_list list; /* session_tracker_queue */
 	u32 local_naddr;
