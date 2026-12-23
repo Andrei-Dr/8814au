@@ -28,7 +28,12 @@ work=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$work"' EXIT
 trap 'exit 130' HUP INT TERM
 tmp=$work/t
-fail=0 total=0 aborted=0 kept=
+# a kill counts only with a FAIL line of the rules pass (rules.awk bad() prints
+# "FAIL <rules file>:<line>: <rule>: <why>"), on a pass that exits 1 and ends
+# with its count line "source rules: N of M failed"
+MV_FAIL='^FAIL [^ :]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+bad=0
 tab=$(printf '\t')
 
 # the configuration symbols of the unmutated tree, once for every run
@@ -42,28 +47,20 @@ if ! SRC="$src" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1; then
 	rm -f "$tmp.log"
 	exit 1
 fi
+mv_init
 
 # check <name> <file>: the rules on the tree with $tmp/<file> in place of its file
 # (only the checks of that file run: the others held on the tree as it is).
-# Killed: the pass exits 1 with a FAIL line. Any other non-zero exit, or 1
-# without a FAIL line, is a pass that did not finish: that mutant is ABORTED
-# (no kill is counted for it), and its log is kept in a directory of its own
-# that outlives the run.
+# Killed: the pass exits 1 with a FAIL line and its count line. Any other
+# non-zero exit, or 1 without its count line, is a pass that did not finish:
+# that mutant is ABORTED (no kill is counted for it). Every log is kept.
 check() {
 	SRC="$src" OVERLAY="$tmp" ONLY="$2" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1
 	rc=$?
-	if [ "$rc" = 0 ]; then
-		echo "SURVIVED $1"
-		fail=$((fail + 1))
-	elif [ "$rc" = 1 ] && grep -q '^FAIL ' "$tmp.log"; then
-		echo "killed   $1"
+	if [ "$rc" = 0 ] || { [ "$rc" = 1 ] && tail -n 1 "$tmp.log" | grep -Eq '^source rules: [0-9]+ of [0-9]+ failed$'; }; then
+		mv_judge "$1" "$rc" "$tmp.log"
 	else
-		aborted=$((aborted + 1))
-		if [ -z "$kept" ]; then
-			kept=$(mktemp -d "$PWD/mutant.aborted.XXXXXX") || exit 2
-		fi
-		{ echo "mutant $1"; echo "exit $rc"; cat "$tmp.log"; } >"$kept/$aborted.log"
-		echo "ABORTED  $1 (exit $rc; log: $kept/$aborted.log)"
+		mv_abort "$1" "exit $rc: the rules pass did not finish" "$tmp.log"
 	fi
 }
 
@@ -75,12 +72,10 @@ fresh() {
 SRC="$src" GEN=1 awk -f rules.awk ./*.rules >"$tmp.gen" || { echo "mutant generation failed"; exit 2; }
 while IFS="$tab" read -r name file op a b c; do
 	case $name in *"$only"*) ;; *) continue ;; esac
-	total=$((total + 1))
 	fresh "$file"
 	awk -v op="$op" -v a="$a" -v b="$b" -v c="$c" -f edit.awk "$src/$file" >"$tmp/$file"
 	if cmp -s "$src/$file" "$tmp/$file"; then
-		echo "STALE    $name: the edit changes nothing in $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the edit changes nothing in $file"
 		continue
 	fi
 	check "$name" "$file"
@@ -97,24 +92,19 @@ for m in ./*.mutants; do
 		'perl '*)
 			subst=${line#perl }
 			case $name in *"$only"*) ;; *) continue ;; esac
-			total=$((total + 1))
 			fresh "$file"
 			perl -0pi -e "$subst" "$tmp/$file"
 			if cmp -s "$src/$file" "$tmp/$file"; then
-				echo "STALE    $name: the pattern does not match $file"
-				fail=$((fail + 1))
+				mv_abort "$name" "STALE: the pattern does not match $file"
 			else
 				check "$name" "$file"
 			fi ;;
 		''|'#'*) ;;
-		*) echo "$m: unknown line: $line"; fail=$((fail + 1)) ;;
+		*) echo "$m: unknown line: $line"; bad=$((bad + 1)) ;;
 		esac
 	done <"$m"
 done
 
 rm -rf "$tmp" "$tmp.log" "$tmp.gen" "$tmp.known"
-echo "$((total - fail - aborted)) of $total mutants killed"
-if [ "$aborted" -gt 0 ]; then
-	echo "$aborted of $total mutants aborted (the rules pass did not finish; logs in $kept)"
-fi
-[ "$fail" -eq 0 ] && [ "$aborted" -eq 0 ] && [ "$total" -gt 0 ]
+mv_summary; r=$?
+[ "$r" = 0 ] && [ "$bad" = 0 ]
