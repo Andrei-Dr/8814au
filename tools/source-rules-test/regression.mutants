@@ -5485,7 +5485,7 @@ perl s/\tif \(!arg\.retiring\)\n\t\trtw_sta_reap\(&arg\);\n/\trtw_sta_reap(&arg)
 
 mutant regression 2076 (station.rules): the table's work hands retired entries on without a grace period
 file core/rtw_sta_mgt.c
-perl s/\tsynchronize_rcu\(\);\n\n(\t_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL0\);\n\trtw_list_splice_tail\(&batch, &pstapriv->sta_ripe\);)/$1/
+perl s/\trtw_sta_grace_period\(\);\n\n(\t_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL0\);\n\trtw_list_splice_tail\(&batch, &pstapriv->sta_ripe\);)/$1/
 
 mutant regression 2077 (station.rules): the table's teardown lets its work be scheduled again
 file core/rtw_sta_mgt.c

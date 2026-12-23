@@ -755,7 +755,7 @@ order rtw_sta_drain_all\(arg\); => rtw_list_insert_tail\(&psta->retire_list, &ps
 guard if \(!pstapriv->sta_reap_stopped\) => _set_workitem\(&pstapriv->sta_reap_work\);
 guard if \(arg->retiring\) \{ => _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => rtw_list_insert_tail\(&psta->retire_list, &pstapriv->sta_retired\);
 call arg->retiring = !is_pre_link_sta;
-never rtw_sta_reap\(|synchronize_rcu\(
+never rtw_sta_reap\(|synchronize_rcu\(|synchronize_sched\(|rtw_sta_grace_period\(
 in core/rtw_sta_mgt.c rtw_sta_entry_free
 guard if \(!arg\.retiring\) => rtw_sta_reap\(&arg\);
 count 1 rtw_sta_reap\(
@@ -763,16 +763,20 @@ in core/rtw_sta_mgt.c
 held rtw_list_insert_tail\(&psta->retire_list, &pstapriv->sta_retired\); => _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\);
 held _set_workitem\(&pstapriv->sta_reap_work\); => _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\);
 in core/rtw_sta_mgt.c rtw_sta_reap_work
-order rtw_list_splice_init\(&pstapriv->sta_retired, &batch\); => synchronize_rcu\(\); => rtw_list_splice_tail\(&batch, &pstapriv->sta_ripe\); => rtw_cmd_request\(pstapriv->padapter, RTW_CMD_REQ_STA_REAP\);
-count 1 synchronize_rcu\(
+order rtw_list_splice_init\(&pstapriv->sta_retired, &batch\); => rtw_sta_grace_period\(\); => rtw_list_splice_tail\(&batch, &pstapriv->sta_ripe\); => rtw_cmd_request\(pstapriv->padapter, RTW_CMD_REQ_STA_REAP\);
+count 1 rtw_sta_grace_period\(
 never rtw_sta_reap\(|rtw_sta_reap_batch\(
 in core/rtw_sta_mgt.c rtw_sta_reap_ripe
 call rtw_sta_reap_batch\(iface, &batch\); inside for \(i = 0; i < dvobj->iface_nums; i\+\+\) \{
-never synchronize_rcu\(
+never synchronize_rcu\(|synchronize_sched\(|rtw_sta_grace_period\(
 in core/rtw_sta_mgt.c rtw_sta_reap_table
 order pstapriv->sta_reap_stopped = 1; => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL0\);
-order _cancel_workitem_sync\(&pstapriv->sta_reap_work\); => rtw_list_splice_init\(&pstapriv->sta_ripe, &batch\); => rtw_list_splice_tail\(&pstapriv->sta_retired, &batch\); => synchronize_rcu\(\); => rtw_sta_reap_batch\(iface, &batch\);
+order _cancel_workitem_sync\(&pstapriv->sta_reap_work\); => rtw_list_splice_init\(&pstapriv->sta_ripe, &batch\); => rtw_list_splice_tail\(&pstapriv->sta_retired, &batch\); => rtw_sta_grace_period\(\); => rtw_sta_reap_batch\(iface, &batch\);
 guard if \(table_goes\) \{ => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL0\); => pstapriv->sta_reap_stopped = 1;
+in core/rtw_sta_mgt.c rtw_sta_grace_period under RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED
+call synchronize_sched\(\);
+in core/rtw_sta_mgt.c rtw_sta_grace_period under !RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED
+call synchronize_rcu\(\);
 in core/rtw_sta_mgt.c rtw_sta_reap_all
 guard if \(table_goes\) \{ => rtw_sta_reap_table\(padapter, true\);
 in core/rtw_sta_mgt.c rtw_sta_table_iface
@@ -805,7 +809,7 @@ never _cancel_timer_ex\(|_cancel_workitem_sync\(
 in core/rtw_sta_mgt.c rtw_sta_drain_xmit
 never _cancel_timer_ex\(|_cancel_workitem_sync\(
 in core/rtw_sta_mgt.c rtw_bcmc_sta_restart
-never _cancel_timer_ex\(|_cancel_workitem_sync\(|synchronize_rcu\(
+never _cancel_timer_ex\(|_cancel_workitem_sync\(|synchronize_rcu\(|synchronize_sched\(|rtw_sta_grace_period\(
 in core/rtw_sta_mgt.c rtw_sta_reap
 order _cancel_timer_ex\(&psta->addba_retry_timer\); => _cancel_timer_ex\(&psta->dot11w_expire_timer\); => _cancel_timer_ex\(&psta->recvreorder_ctrl\[i\]\.reordering_ctrl_timer\); => _cancel_workitem_sync\(&psta->tx_q_work\);
 guard if \(arg->retiring \|\| arg->is_pre_link_sta\) \{ => _cancel_timer_ex\(&psta->addba_retry_timer\); before rtw_sta_drain_all\(arg\);

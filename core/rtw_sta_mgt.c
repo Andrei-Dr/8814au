@@ -1284,8 +1284,9 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
  * timer or a work item. The second half runs later, in the command
  * thread, after one RCU grace period that began after the first half
  * ended (rtw_sta_reap_work()): a holder that looked the entry up in a
- * section the grace period waits for (bottom halves, timers, a section
- * with preemption off) is done with it by then. A pre-link entry stays
+ * section the grace period waits for is done with it by then. Which
+ * sections that is: rtw_sta_grace_period(), and the read-section markers
+ * of the receive walk, the transmit call and the timers. A pre-link entry stays
  * in the table and is never given back: its second half runs at once,
  * with the waited cancels of its timers and queue work, in the caller's
  * context as before the split.
@@ -1801,10 +1802,32 @@ static void rtw_sta_reap_batch(_adapter *padapter, _list *batch)
 }
 
 /*
+ * The grace period a free's second half waits for: the one the transmit
+ * key hand-over waits for (rtw_tx_key_sync()), picked the same way.
+ * synchronize_sched() where the target's headers still declare it (the
+ * split-flavor kernels: there synchronize_rcu() of a preemptible RCU waits
+ * for marked sections only, and the sched flavor waits for every section
+ * with bottom halves or preemption off, the marked ones of the receive
+ * walk, the transmit call and the timers included); synchronize_rcu()
+ * where the flavors are one. A reader that marks a section in a context
+ * that can be preempted would need synchronize_rcu() on the split kernels
+ * as well: none does.
+ */
+static void rtw_sta_grace_period(void)
+{
+#if RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED
+	synchronize_sched();
+#else
+	synchronize_rcu();
+#endif
+}
+
+/*
  * The work of a table: the entries retired so far wait one grace period,
  * which begins after each retire ended (it lists the entry last), then go
  * to the command thread (RTW_CMD_REQ_STA_REAP). Process context, no lock
- * held; synchronize_rcu() sleeps here and nowhere else. A request made
+ * held; the grace period (rtw_sta_grace_period()) sleeps here and in the
+ * table's teardown, nowhere else. A request made
  * while the thread is stopped waits for it; until then the entries stay
  * ripe, and the context that stopped it, or the table's teardown, reaps
  * them (rtw_sta_reap_all()).
@@ -1822,7 +1845,7 @@ static void rtw_sta_reap_work(_workitem *work)
 	if (rtw_is_list_empty(&batch))
 		return;
 
-	synchronize_rcu();
+	rtw_sta_grace_period();
 
 	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
 	rtw_list_splice_tail(&batch, &pstapriv->sta_ripe);
@@ -1887,7 +1910,7 @@ static void rtw_sta_reap_table(_adapter *iface, bool table_goes)
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
 	if (rtw_is_list_empty(&batch))
 		return;
-	synchronize_rcu();
+	rtw_sta_grace_period();
 	rtw_sta_reap_batch(iface, &batch);
 }
 
