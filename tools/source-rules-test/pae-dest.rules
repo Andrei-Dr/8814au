@@ -36,3 +36,16 @@ in core/rtw_recv.c rx_mon_sniff_copy
 call skb = __dev_alloc_skb\(RTW_RX_RTAP_MAX_LEN \+ len, GFP_ATOMIC\);
 guard if \(skb\) \{ => memcpy\(skb_put\(skb, len\), rframe->u\.hdr\.rx_data, len\);
 never clone
+
+# A group-addressed frame an AP sends back to its BSS goes out with the
+# broadcast entry, and a copy of it goes up to the stack. The entry is gone
+# for a moment while an AP stops or starts (stop_ap_mode() frees it,
+# start_ap_mode() makes it again), and a group frame the receive path took
+# before the stations were freed can reach the relay then. The copy is made
+# only once the entry is there: without one the frame is not sent back, goes
+# up itself as before, and no copy is left behind unfreed.
+rule an AP copies a group frame for the stack only once it has the broadcast entry to send the frame with, and without one hands the frame itself up as before
+in os_dep/linux/recv_linux.c rtw_os_recv_indicate_pkt
+call pskb2 = rtw_skb_clone\(pkt\); inside if \(psta\) \{
+order psta = rtw_get_bcmc_stainfo\(padapter\); => if \(psta\) \{ => pskb2 = rtw_skb_clone\(pkt\);
+count 1 pskb2 = rtw_skb_clone\(pkt\);

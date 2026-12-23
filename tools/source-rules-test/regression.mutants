@@ -3403,3 +3403,15 @@ perl s/(\t\t\tint bmcast = IS_MCAST\(ehdr->h_dest\);\n)(.*?)\n(\t\t\/\*\n\t\t \*
 mutant regression 1719 (pae-dest.rules): the destination is taken from the BSS record, not from the interface
 file os_dep/linux/recv_linux.c
 perl s/_rtw_memcpy\(pkt->data, adapter_mac_addr\(padapter\), ETH_ALEN\);/_rtw_memcpy(pkt->data, get_my_bssid(&padapter->mlmeextpriv.mlmext_info.network), ETH_ALEN);/
+
+mutant regression 2320 (pae-dest.rules): an AP copies a group frame for the stack before it knows the broadcast entry is there, as before
+file os_dep/linux/recv_linux.c
+perl s/(\t+)if \(psta\) \{\n\t+(pskb2 = rtw_skb_clone\(pkt\);\n)\t+\}\n/$1$2/
+
+mutant regression 2321 (pae-dest.rules): an AP copies a group frame for the stack only when the broadcast entry is missing
+file os_dep/linux/recv_linux.c
+perl s/(\t+)if \(psta\) \{\n(\t+pskb2 = rtw_skb_clone\(pkt\);\n)/$1if (!psta) {\n$2/
+
+mutant regression 2322 (pae-dest.rules): an AP copies a group frame for the stack ahead of the broadcast entry's lookup
+file os_dep/linux/recv_linux.c
+perl s/(\t+)(psta = rtw_get_bcmc_stainfo\(padapter\);\n)((?:\t+ ?\/?\*[^\n]*\n)*\t+if \(psta\) \{\n\t+pskb2 = rtw_skb_clone\(pkt\);\n\t+\}\n)/$3$1$2/
