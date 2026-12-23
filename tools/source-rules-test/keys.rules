@@ -115,3 +115,16 @@ in os_dep/linux/ioctl_linux.c wpa_set_encryption
 need ^rtw_wep_key_copy\(psecuritypriv->dot11DefKey\[wep_key_idx\]\.skey, param->u\.crypt\.key, param->u\.crypt\.key_len\);$
 in os_dep/linux/ioctl_linux.c rtw_set_encryption
 need ^rtw_wep_key_copy\(pwep->KeyMaterial, param->u\.crypt\.key, param->u\.crypt\.key_len\);$
+
+rule the AP's group transmit number is written under the broadcast station's tx_key_lock, the lock a group-addressed frame draws its number under, by the one function that does it, and the two set-key handlers that install a group key go through it
+in core/rtw_xmit.c rtw_tx_key_group_pn_set
+call spin_lock_irqsave\(&sx->tx_key_lock, flags\); before bcmc_sta->dot11txpn\.val = pn;
+call bcmc_sta->dot11txpn\.val = pn; before spin_unlock_irqrestore\(&sx->tx_key_lock, flags\);
+in os_dep/linux/ioctl_cfg80211.c
+need ^rtw_tx_key_group_pn_set\(pbcmc_sta, RTW_GET_LE64\(param->u\.crypt\.seq\)\);$
+count 1 rtw_tx_key_group_pn_set\(
+never pbcmc_sta->dot11txpn
+in os_dep/linux/ioctl_linux.c
+need ^rtw_tx_key_group_pn_set\(pbcmc_sta, RTW_GET_LE64\(param->u\.crypt\.seq\)\);$
+count 1 rtw_tx_key_group_pn_set\(
+never pbcmc_sta->dot11txpn
