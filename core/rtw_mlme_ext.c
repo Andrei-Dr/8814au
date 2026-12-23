@@ -14358,6 +14358,17 @@ void linked_status_chk(_adapter *padapter, u8 from_timer)
 			return;
 #endif
 
+		/*
+		 * Away from the operating channel (a scan or another hold has the
+		 * radio, rtw_radio_on_oper_ch()): the AP could not be heard and
+		 * would not hear a probe request or a null frame of ours. The
+		 * round is skipped: nothing sent, no miss counted, and the marks
+		 * of what was received stay, so the next round on the channel
+		 * judges the whole time since the last one.
+		 */
+		if (rtw_radio_on_oper_ch(padapter) != _TRUE)
+			return;
+
 		rx_chk_limit = rtw_get_rx_chk_limit(padapter);
 
 #ifdef CONFIG_ARP_KEEP_ALIVE
@@ -16178,6 +16189,8 @@ u8 disconnect_hdl(_adapter *padapter, unsigned char *pbuf)
 		#ifdef CONFIG_DFS
 		&& !IS_RADAR_DETECTED(rfctl) && !rfctl->csa_ch
 		#endif
+		/* and only on the operating channel: away, the AP would not hear it (rtw_radio_on_oper_ch()) */
+		&& rtw_radio_on_oper_ch(padapter) == _TRUE
 	) {
 		#ifdef CONFIG_PLATFORM_ROCKCHIPS
 		/* To avoid connecting to AP fail during resume process, change retry count from 5 to 1 */

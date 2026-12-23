@@ -87,6 +87,8 @@ mutant "sta: the link's teardown is never run" $C \
 # the end of a link the driver asks for itself (assoc_end.c)
 K=core/rtw_cmd.c
 X=core/rtw_mlme_ext.c
+mutant "the deauthentication of a link the driver ends goes out with the radio away" $X \
+	's/\t\t&& rtw_radio_on_oper_ch\(padapter\) == _TRUE\n(\t\) \{\n\t\t#ifdef CONFIG_PLATFORM_ROCKCHIPS)/$1/'
 STEP='\tif \(is_client_associated_to_ap\(padapter\)\) \{\n\t\tstruct disconnect_parm parm = \{ \.deauth_timeout_ms = 100 \};\n\n\t\tdisconnect_hdl\(padapter, \(u8 \*\)&parm\);\n\t\}\n'
 mutant "release: a station still associated is not disconnected first" $K \
 	"s/${STEP}//"

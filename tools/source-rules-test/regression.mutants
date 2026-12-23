@@ -2217,6 +2217,22 @@ mutant regression 2118 (rx.rules): an SA Query procedure asks where the radio is
 file core/rtw_mlme_ext.c
 perl s/(\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n)\n(\t_enter_critical_bh\(&psta->lock, &irqL\);\n\tstart = rtw_sa_query_begin\(.*?\n\t_exit_critical_bh\(&psta->lock, &irqL\);\n)/$2$1/
 
+mutant regression 2119 (rx.rules): a linked station's keep-alive round runs wherever the radio is
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\t\treturn;\n\n(\t\trx_chk_limit = rtw_get_rx_chk_limit\(padapter\);)/$1/
+
+mutant regression 2120 (rx.rules): a linked station's keep-alive round measures the AP before it asks where the radio is
+file core/rtw_mlme_ext.c
+perl s/(\t\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\t\treturn;\n)\n(\t\trx_chk_limit = rtw_get_rx_chk_limit\(padapter\);\n)(.*?)(\t\t\tif \(chk_ap_is_alive\(padapter, psta\) == _FALSE\)\n\t\t\t\trx_chk = _FAIL;\n)/$2$3$4$1/s
+
+mutant regression 2121 (rx.rules): an AP's expiry round runs wherever the radio is
+file core/rtw_mlme.c
+perl s/\t\tif \(rtw_radio_on_oper_ch\(adapter\) == _TRUE\)\n\t\t\t(expire_timeout_chk\(adapter\);)/\t\t$1/
+
+mutant regression 2122 (rx.rules): the deauthentication of a link the driver ends goes out wherever the radio is
+file core/rtw_mlme_ext.c
+perl s/\t\t&& rtw_radio_on_oper_ch\(padapter\) == _TRUE\n(\t\) \{\n\t\t#ifdef CONFIG_PLATFORM_ROCKCHIPS)/$1/
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s

@@ -4094,7 +4094,15 @@ void rtw_iface_dynamic_check_timer_handlder(_adapter *adapter)
 #ifdef CONFIG_AP_MODE
 	if (MLME_IS_AP(adapter)|| MLME_IS_MESH(adapter)) {
 		#ifndef CONFIG_ACTIVE_KEEP_ALIVE_CHECK
-		expire_timeout_chk(adapter);
+		/*
+		 * Not while the radio is away from the operating channel
+		 * (rtw_radio_on_oper_ch()): the round's keep-alive probes would
+		 * go out where the stations are not, and what they did not
+		 * answer there would age them out. Every step of the round
+		 * counts rounds, so a skipped one only delays it.
+		 */
+		if (rtw_radio_on_oper_ch(adapter) == _TRUE)
+			expire_timeout_chk(adapter);
 		#endif /* !CONFIG_ACTIVE_KEEP_ALIVE_CHECK */
 
 		#ifdef CONFIG_BMC_TX_RATE_SELECT
