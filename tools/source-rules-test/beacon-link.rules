@@ -59,14 +59,14 @@ in core/rtw_wlan_util.c
 count 2 ^rtw_csa_act\(
 count 1 rtw_csa_pend_step\(
 
-rule a channel switch action frame acts at once only when it came protected; one that came unprotected is held by the same pending rule as a beacon's element
+rule a channel switch action frame acts at once only when the frame itself came protected from the BSSID of the link; every other one is held by the same pending rule as a beacon's element
 in core/rtw_mlme_ext.c on_action_spct
-guard if \(rtw_csa_frame_protected\(psta, &precv_frame->u\.hdr\.attrib\)\) => process_csa_ie\(padapter, ies, ies_len\);
+guard if \(rtw_csa_frame_protected\(padapter, psta, get_addr2_ptr\(pframe\), &precv_frame->u\.hdr\.attrib\)\) => process_csa_ie\(padapter, ies, ies_len\);
 need ^rtw_csa_pend_frame\(padapter, ies, ies_len, _FALSE\);$
 in core/rtw_mlme_ext.c
 count 1 process_csa_ie\(
 in core/rtw_wlan_util.c rtw_csa_frame_protected
-need ^return \(psta->flags & WLAN_STA_MFP\) && attrib->privacy && attrib->bdecrypted && attrib->encrypt != _NO_PRIVACY_;$
+need ^return _rtw_memcmp\(ta, get_my_bssid\(&padapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\) && \(psta->flags & WLAN_STA_MFP\) && attrib->privacy && attrib->bdecrypted && attrib->encrypt != _NO_PRIVACY_;$
 count 1 ^return
 
 rule a pending channel switch of an AP that sends no more beacons acts on the watchdog of the linked station
