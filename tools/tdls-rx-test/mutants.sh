@@ -80,6 +80,20 @@ mutant "indication: a frame one byte short of its token answered" $T \
 mutant "indication: the ICV counted as body" $T \
 	's/(int On_TDLS_Peer_Traffic_Indication\(.*?)\t\t\t - pattrib->icv_len\n/$1/s'
 
+# the TDLS hand-off in recv_func_posthandle()
+mutant "order: the handlers called before the reassembly" $R \
+	's/(\tprframe = recvframe_chk_defrag\(padapter, prframe\);\n.*?\tpattrib = &prframe->u\.hdr\.attrib;\n\n)(#ifdef CONFIG_TDLS\n.*?#endif \/\* CONFIG_TDLS \*\/\n\n)/$2$1/s'
+mutant "order: the handlers given the frame the function was called with" $R \
+	's/(static int recv_func_posthandle\(_adapter \*padapter, union recv_frame \*prframe\)\n\{\n)/$1\tunion recv_frame *orig_prframe = prframe;\n/; s/ret = OnTDLS\(padapter, prframe\);/ret = OnTDLS(padapter, orig_prframe);/'
+mutant "order: the frame read through the attributes it was called with" $R \
+	's/(\tpsnap_type = get_recvframe_data\(prframe\) \+ pattrib->hdrlen)/\tpattrib = \&orig_prframe->u.hdr.attrib;\n$1/; s/(static int recv_func_posthandle\(_adapter \*padapter, union recv_frame \*prframe\)\n\{\n)/$1\tunion recv_frame *orig_prframe = prframe;\n/'
+mutant "length: the category not counted" $R \
+	's/PAYLOAD_TYPE_LEN \+ 1 \+ pattrib->icv_len \&\&/PAYLOAD_TYPE_LEN + pattrib->icv_len \&\&/'
+mutant "length: the ICV not counted" $R \
+	's/PAYLOAD_TYPE_LEN \+ 1 \+ pattrib->icv_len \&\&/PAYLOAD_TYPE_LEN + 1 \&\&/'
+mutant "type: any ether type taken" $R \
+	's/\(_rtw_memcmp\(psnap_type, SNAP_ETH_TYPE_TDLS, ETH_TYPE_LEN\)\) \&\&/1 \&\&/'
+
 # OnTDLS(), the dispatcher
 mutant "dispatch: the action read without its length test" $R \
 	's/\tif \(body_len < 2\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n//'

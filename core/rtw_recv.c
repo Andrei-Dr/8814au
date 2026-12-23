@@ -5805,9 +5805,6 @@ static sint recv_decache(union recv_frame *precv_frame)
 static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 {
 	int ret = _SUCCESS;
-#ifdef CONFIG_TDLS
-	union recv_frame *orig_prframe = prframe;
-#endif
 	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 	_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
@@ -5861,22 +5858,6 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	}
 #endif
 
-#ifdef CONFIG_TDLS
-	/* check TDLS frame */
-	psnap_type = get_recvframe_data(orig_prframe) + pattrib->hdrlen + pattrib->iv_len + SNAP_SIZE;
-	pcategory = psnap_type + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN;
-
-	/* only if the frame holds LLC/SNAP, the type, the payload type and the category in front of its ICV */
-	if (orig_prframe->u.hdr.len >= pattrib->hdrlen + pattrib->iv_len + SNAP_SIZE
-			+ ETH_TYPE_LEN + PAYLOAD_TYPE_LEN + 1 + pattrib->icv_len &&
-	    (_rtw_memcmp(psnap_type, SNAP_ETH_TYPE_TDLS, ETH_TYPE_LEN)) &&
-	    ((*pcategory == RTW_WLAN_CATEGORY_TDLS) || (*pcategory == RTW_WLAN_CATEGORY_P2P))) {
-		ret = OnTDLS(padapter, prframe);
-		if (ret == _FAIL)
-			goto _exit_recv_func;
-	}
-#endif /* CONFIG_TDLS */
-
 	prframe = recvframe_chk_defrag(padapter, prframe);
 	if (prframe == NULL)	{
 		#ifdef DBG_RX_DROP_FRAME
@@ -5890,6 +5871,22 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 	}
 	/* a reassembled MSDU is another recv_frame: the first fragment's */
 	pattrib = &prframe->u.hdr.attrib;
+
+#ifdef CONFIG_TDLS
+	/* check TDLS frame */
+	psnap_type = get_recvframe_data(prframe) + pattrib->hdrlen + pattrib->iv_len + SNAP_SIZE;
+	pcategory = psnap_type + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN;
+
+	/* only if the frame holds LLC/SNAP, the type, the payload type and the category in front of its ICV */
+	if (prframe->u.hdr.len >= pattrib->hdrlen + pattrib->iv_len + SNAP_SIZE
+			+ ETH_TYPE_LEN + PAYLOAD_TYPE_LEN + 1 + pattrib->icv_len &&
+	    (_rtw_memcmp(psnap_type, SNAP_ETH_TYPE_TDLS, ETH_TYPE_LEN)) &&
+	    ((*pcategory == RTW_WLAN_CATEGORY_TDLS) || (*pcategory == RTW_WLAN_CATEGORY_P2P))) {
+		ret = OnTDLS(padapter, prframe);
+		if (ret == _FAIL)
+			goto _exit_recv_func;
+	}
+#endif /* CONFIG_TDLS */
 
 	count_rx_stats(padapter, prframe, NULL);
 

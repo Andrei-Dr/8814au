@@ -4627,3 +4627,19 @@ perl s/s8 n = tx_nss < rx_nss \? tx_nss : rx_nss;/s8 n = tx_nss > rx_nss ? tx_ns
 mutant regression 2347 (station-nss.rules): a stream pair without a MIMO type of four streams or more is 3T3R
 file include/rtw_sta_nss.h
 perl s/(if \(n >= 4\)\n\t\t\t\*type = )RF_4T4R;/$1RF_3T3R;/
+
+mutant regression 2354 (tdls-rx.rules): a data frame is handed to the TDLS handlers before the reassembly and the integrity check
+file core/rtw_recv.c
+perl s/(\tprframe = recvframe_chk_defrag\(padapter, prframe\);\n.*?\tpattrib = &prframe->u\.hdr\.attrib;\n\n)(#ifdef CONFIG_TDLS\n.*?#endif \/\* CONFIG_TDLS \*\/\n\n)/$2$1/s
+
+mutant regression 2355 (tdls-rx.rules): the TDLS dispatcher takes the trailer of a TKIP frame off a frame the integrity check already shortened
+file core/rtw_recv.c
+perl s/(\t\t   - SNAP_SIZE\n\t\t   - ETH_TYPE_LEN\n\t\t   - PAYLOAD_TYPE_LEN);/$1\n\t\t   - (pattrib->encrypt == _TKIP_ ? 8 : 0);/
+
+mutant regression 2356 (tdls-rx.rules): the TDLS handlers are given the frame the receive path was called with, which a reassembly frees
+file core/rtw_recv.c
+perl s/(static int recv_func_posthandle\(_adapter \*padapter, union recv_frame \*prframe\)\n\{\n)/$1\tunion recv_frame *orig_prframe = prframe;\n/; s/ret = OnTDLS\(padapter, prframe\);/ret = OnTDLS(padapter, orig_prframe);/
+
+mutant regression 2357 (tdls-rx.rules): the TDLS hand-off reads a frame through the attributes of the frame the receive path was called with
+file core/rtw_recv.c
+perl s/(static int recv_func_posthandle\(_adapter \*padapter, union recv_frame \*prframe\)\n\{\n)/$1\tunion recv_frame *orig_prframe = prframe;\n/; s/(\tpsnap_type = get_recvframe_data\(prframe\) \+ pattrib->hdrlen)/\tpattrib = \&orig_prframe->u.hdr.attrib;\n$1/
