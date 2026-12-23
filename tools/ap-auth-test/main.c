@@ -1652,6 +1652,20 @@ static void test_free_and_the_power_save_maps(void)
 	shim_reap();
 	table_ok("restart of the group's entry");
 
+	/* not an AP: a restart of the group's entry leaves the group's bits alone */
+	world();
+	b = asleep(STA_B, 1);
+	g = rtw_alloc_stainfo_entry(sp, BCAST, true);
+	CHECK(g && sp->bcmc_entry == g, "station mode: the group's entry");
+	ad.mlmeextpriv.mlmext_info.state = 0x02 | WIFI_FW_ASSOC_SUCCESS; /* _HW_STATE_STATION_ */
+	if (g)
+		rtw_bcmc_sta_restart(&ad, g);
+	CHECK(IN_BOTH(0) && IN_BOTH(1) && tim.clears == 0, "restart of the group's entry in station mode: %d writes to the maps", tim.clears);
+	ad.mlmeextpriv.mlmext_info.state = _HW_STATE_AP_;
+	rtw_free_stainfo(&ad, b);
+	shim_reap();
+	table_ok("restart of the group's entry in station mode");
+
 	/* two sleeping stations: each free takes that station's bits and no other's, and the group's stay to the end */
 	world();
 	b = asleep(STA_B, 1);

@@ -152,33 +152,39 @@ mutant "free leaves the kept association request" $S \
 	's/\tif \(psta->passoc_req\) \{\n\t\trtw_mfree\(psta->passoc_req, psta->assoc_req_len\);\n/\tif (0) {\n\t\trtw_mfree(psta->passoc_req, psta->assoc_req_len);\n/'
 
 # The free and an AP's two power-save maps (rtw_free_stainfo()): a station's bits for an association id of its
-# own, the group's with the group's own entry, in the hold of the transmit lock, in AP state only.
+# own that the id table gives it, the group's with the group's own entry in AP state, in the hold of the
+# transmit lock; the second half gives the slot back by the slot alone, whatever the mode.
 mutant "free clears the map bits of an entry without an association id, the group's" $S \
-	's/if \(psta->cmn\.aid > 0 && (psta->cmn\.aid <= pstapriv->max_aid\) \{\n\t\t\trtw_tim_map_clear)/if ($1/'
+	's/if \(psta->cmn\.aid > 0 && (psta->cmn\.aid <= pstapriv->max_aid)\n\t    && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta\) \{/if ($1) {/'
 mutant "free clears map bits by an id past the table" $S \
-	's/(if \(psta->cmn\.aid > 0) && psta->cmn\.aid <= pstapriv->max_aid(\) \{\n\t\t\trtw_tim_map_clear)/$1$2/'
+	's/(if \(psta->cmn\.aid > 0) && psta->cmn\.aid <= pstapriv->max_aid\n\t    && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta(\) \{)/$1$2/'
 mutant "free leaves the map bits of the table's last id" $S \
-	's/(if \(psta->cmn\.aid > 0 && psta->cmn\.aid )<=( pstapriv->max_aid\) \{\n\t\t\trtw_tim_map_clear)/$1<$2/'
+	's/(if \(psta->cmn\.aid > 0 && psta->cmn\.aid )<=( pstapriv->max_aid\n\t    && pstapriv->sta_aid)/$1<$2/'
+mutant "free clears the bits of an id the table gives another entry" $S \
+	's/(psta->cmn\.aid <= pstapriv->max_aid)\n\t    && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta(\) \{\n\t\trtw_tim_map_clear)/$1$2/'
 mutant "free reads and writes the id table by an id past it" $S \
 	's/(if \(psta->cmn\.aid > 0) && psta->cmn\.aid <= pstapriv->max_aid( && pstapriv->sta_aid\[)/$1$2/'
 mutant "free leaves the slot of the table's last id" $S \
 	's/(if \(psta->cmn\.aid > 0 && psta->cmn\.aid )<=( pstapriv->max_aid && pstapriv->sta_aid\[)/$1<$2/'
+mutant "second half gives the slot back in AP state only" $S \
+	's/(\tif \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid && pstapriv->sta_aid\[)/\tif (pmlmeinfo->state == _HW_STATE_AP_)\n$1/'
 mutant "free writes the maps behind the hold of the transmit lock" $S \
-	's/(\tif \(pmlmeinfo->state == _HW_STATE_AP_\) \{\n\t\tif \(psta == pstapriv->bcmc_entry\) \{\n.*?\n\t\}\n)(#endif\n.*?\t_exit_critical_bh\(&pxmitpriv->lock, &irqL0\);\n)/$2$1/s'
+	's/(\tif \(pmlmeinfo->state == _HW_STATE_AP_ && psta == pstapriv->bcmc_entry\) \{\n.*?\n\t\}\n\tif \(psta->cmn\.aid > 0.*?\n\t\}\n)(#endif\n.*?\t_exit_critical_bh\(&pxmitpriv->lock, &irqL0\);\n)/$2$1/s'
 mutant "free clears the group's bits with every entry without an association id" $S \
-	's/if \(psta == pstapriv->bcmc_entry\) \{/if (psta->cmn.aid == 0) {/'
+	's/if \(pmlmeinfo->state == _HW_STATE_AP_ && psta == pstapriv->bcmc_entry\) \{/if (pmlmeinfo->state == _HW_STATE_AP_ \&\& psta->cmn.aid == 0) {/'
 mutant "free leaves the group's bits behind the group's own entry" $S \
-	's/\t\tif \(psta == pstapriv->bcmc_entry\) \{\n[^\n]*\n[^\n]*\n\t\t\}\n//'
+	's/\tif \(pmlmeinfo->state == _HW_STATE_AP_ && psta == pstapriv->bcmc_entry\) \{\n[^\n]*\n[^\n]*\n\t\}\n//'
 mutant "free of the group's entry leaves its bit in the map of sleeping stations" $S \
-	's/\t\t\trtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\);\n//'
+	's/\t\trtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\);\n//'
 mutant "free of the group's entry leaves its bit in the TIM map" $S \
-	's/\t\t\trtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\);\n//'
+	's/\t\trtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\);\n//'
 mutant "free of a sleeping station leaves its bit in the map of sleeping stations" $S \
-	's/\t\t\trtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\);\n//'
+	's/\t\trtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\);\n//'
 mutant "free of a sleeping station leaves its bit in the TIM map" $S \
-	's/\t\t\trtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\);\n//'
-mutant "free writes the maps in every state, a station's own table too" $S \
-	's/\tif \(pmlmeinfo->state == _HW_STATE_AP_\) (\{\n\t\tif \(psta == pstapriv->bcmc_entry\) \{\n)/\t$1/'
+	's/\t\trtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\);\n//'
+mutant "free clears the group's bits in every state" $S \
+	's/if \(pmlmeinfo->state == _HW_STATE_AP_ && (psta == pstapriv->bcmc_entry\) \{)/if ($1/'
+
 
 # The status of an external authentication: the branch is the mode, the held Confirm is the token,
 # a failure releases it, and the private command reads the same fields.
