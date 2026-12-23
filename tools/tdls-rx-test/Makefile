@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-2.0
 #
-# User-space tests of the TDLS receive path: OnTDLS(), cut out of
-# core/rtw_recv.c whole and renamed so that a stand-in can take its name,
-# and the teardown and traffic indication handlers, cut out of
-# core/rtw_tdls.c whole. They run on
+# User-space tests of the TDLS receive path: where recv_func_posthandle(),
+# cut out of core/rtw_recv.c whole, hands a frame to the TDLS handlers;
+# OnTDLS(), cut out of the same file whole and renamed so that the
+# posthandle tests keep their stand-in; and the teardown and traffic
+# indication handlers, cut out of core/rtw_tdls.c whole. They run on
 # frames copied into buffers of exactly their length under ASan and UBSan.
 # They compile the files the module is built from, not copies (CONFIG_TDLS
 # and CONFIG_WFD set, as only those builds compile these lines), with the
@@ -77,6 +78,7 @@ $(OUT): $(SRC) $(CUT_FROM)
 	$(call cut_block,^int On_TDLS_Peer_Traffic_Indication$(LPAREN),$(CORE)/rtw_tdls.c)
 	awk '/^sint OnTDLS[(]/ { p = 1; c++; sub(/OnTDLS/, "rx_test_OnTDLS") } p { print } p && /^}/ { p = 0 } END { exit c != 1 }' \
 		$(CORE)/rtw_recv.c >> $(EXTRACT) || { echo "tdls-rx-test: OnTDLS not found once"; rm -f $(EXTRACT); exit 1; }
+	$(call cut_block,^static int recv_func_posthandle$(LPAREN),$(CORE)/rtw_recv.c)
 	$(CC) $(CFLAGS) -DRX_EXTRACT='"$(abspath $(EXTRACT))"' -o $@ test_rx.c
 
 mutants:

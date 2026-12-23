@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
  * The TDLS receive functions on the module's own text (cut out of
- * core/rtw_tdls.c and core/rtw_recv.c by the Makefile): the teardown and
- * the traffic indication handlers, and the dispatcher ahead of the
- * handlers with its vendor-specific case, read only what the frame holds
- * in front of its ICV, and act only on a frame that holds what they read.
+ * core/rtw_tdls.c and core/rtw_recv.c by the Makefile): the receive path
+ * hands a frame to the handlers only once the reassembly and the integrity
+ * check have given it back; the teardown and the traffic indication
+ * handlers, and the dispatcher ahead of the handlers with its
+ * vendor-specific case, read only what the frame holds in front of its
+ * ICV, and act only on a frame that holds what they read.
  * Each frame is copied into a buffer of exactly its length, so the address
  * sanitizer stops a read past it.
  */
@@ -145,6 +147,186 @@ static void test_traffic_indication(void)
 	}
 }
 
+/*
+ * recv_func_posthandle(): the calls it makes, stood in for. The
+ * reassembly's stand-in does what recvframe_chk_defrag() does to a frame
+ * for each case (core/rtw_recv.c): a frame whose integrity check fails is
+ * freed and NULL returned (recvframe_chkmic() at its call there); a
+ * fragment that is not the last stays queued and NULL is returned; a TKIP
+ * frame that passes loses its MIC at its tail; the last fragment of a
+ * reassembly is freed and the MSDU, another frame, given back. A freed
+ * frame is overwritten, as the pool's next use of it would be.
+ */
+enum defrag_case { D_PASS, D_CHECK_FAILS, D_QUEUED, D_TKIP_PASS, D_REASSEMBLED };
+
+static struct {
+	enum defrag_case defrag;
+	sint ontdls_ret;
+	int ontdls_calls;
+	int ontdls_id;		/* the frame the handlers were given */
+	int ontdls_body;	/* its body, as the handlers count it */
+	int up_calls;		/* recv_process_mpdu(): handed on */
+	int up_id;
+	int freed[4];		/* rtw_free_recvframe() per frame id */
+	union recv_frame *msdu;
+} p;
+
+union recv_frame *decryptor(_adapter *padapter, union recv_frame *f) { return f; }
+u8 rtw_rx_frame_trust(_adapter *padapter, union recv_frame *f) { return 0; }
+int recv_decache(union recv_frame *f) { return _SUCCESS; }
+void count_rx_stats(_adapter *padapter, union recv_frame *f, struct sta_info *sta) { }
+void recv_set_iseq_before_mpdu_process(struct recv_reorder_ctrl *c, u16 seq, const char *caller) { }
+void recv_set_iseq_after_mpdu_process(struct recv_reorder_ctrl *c, u16 seq, const char *caller) { }
+void rtw_rx_reorder_note_trusted(struct recv_reorder_ctrl *c, u8 trust, u16 seq) { }
+
+void rtw_free_recvframe(union recv_frame *f, _queue *q)
+{
+	p.freed[f->u.hdr.id]++;
+	memset(&f->u.hdr.attrib, 0xff, sizeof(f->u.hdr.attrib));
+	memset(f->u.hdr.rx_data, 0, f->u.hdr.len);
+	f->u.hdr.len = 0;
+}
+
+int recv_process_mpdu(_adapter *padapter, union recv_frame *f)
+{
+	p.up_calls++;
+	p.up_id = f->u.hdr.id;
+	return _SUCCESS;
+}
+
+sint OnTDLS(_adapter *padapter, union recv_frame *f)
+{
+	p.ontdls_calls++;
+	p.ontdls_id = f->u.hdr.id;
+	p.ontdls_body = tbody(f);
+	return p.ontdls_ret;
+}
+
+union recv_frame *recvframe_chk_defrag(_adapter *padapter, union recv_frame *f)
+{
+	switch (p.defrag) {
+	case D_PASS:
+		return f;
+	case D_CHECK_FAILS:
+		rtw_free_recvframe(f, &padapter->recvpriv.free_recv_queue);
+		return NULL;
+	case D_QUEUED:
+		return NULL;
+	case D_TKIP_PASS:
+		f->u.hdr.len -= 8;
+		return f;
+	case D_REASSEMBLED:
+		rtw_free_recvframe(f, &padapter->recvpriv.free_recv_queue);
+		return p.msdu;
+	}
+	return NULL;
+}
+
+static const u8 tdls_type[2] = { 0x89, 0x0d };
+static const u8 ipv4_type[2] = { 0x08, 0x00 };
+static union recv_frame pf[3];
+static u32 plen[3];		/* the length each was allocated with */
+
+/* frame id of the given type as it reaches recv_func_posthandle() */
+static union recv_frame *pframe(int id, const u8 type[2], u32 l, u32 body, u32 tail)
+{
+	union recv_frame *f = &pf[id];
+
+	frame(f, link[l].encrypt, link[l].iv, link[l].icv, body, tail);
+	f->u.hdr.id = id;
+	plen[id] = f->u.hdr.len;
+	memcpy(f->u.hdr.rx_data + HDR + link[l].iv + SNAP_SIZE, type, 2);
+	/* the category behind the payload type (in the tail when the frame has no body) */
+	f->u.hdr.rx_data[HDR + link[l].iv + SNAP_SIZE + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN] = RTW_WLAN_CATEGORY_TDLS;
+	return f;
+}
+
+static void pdone(union recv_frame *f)
+{
+	t_exact_free(f->u.hdr.rx_data, plen[f->u.hdr.id]);
+}
+
+static int run(enum defrag_case dc, sint ontdls_ret, union recv_frame *f, union recv_frame *msdu)
+{
+	memset(&p, 0, sizeof(p));
+	p.defrag = dc;
+	p.ontdls_ret = ontdls_ret;
+	p.ontdls_id = -1;
+	p.up_id = -1;
+	p.msdu = msdu;
+	return recv_func_posthandle(&adapter, f);
+}
+
+enum { OPEN, CCMP, TKIP };
+
+static void test_posthandle(void)
+{
+	union recv_frame *f, *m;
+	u32 l;
+
+	CHECK(_rtw_memcmp(SNAP_ETH_TYPE_TDLS, tdls_type, 2), "the TDLS ether type of the driver");
+
+	/* a TKIP frame whose integrity check fails: freed by the check, never handled */
+	f = pframe(0, tdls_type, TKIP, 40, 8 + 4);
+	run(D_CHECK_FAILS, _SUCCESS, f, NULL);
+	CHECK(p.ontdls_calls == 0, "a frame that fails its integrity check reached the handlers");
+	CHECK(p.freed[0] == 1 && p.up_calls == 0, "and it is freed once (%d), not handed on (%d)", p.freed[0], p.up_calls);
+	pdone(f);
+
+	/* a fragment that is not the last: queued, never handled, not freed here */
+	for (l = CCMP; l <= TKIP; l++) {
+		f = pframe(0, tdls_type, l, 40, link[l].tail + (l == TKIP ? 8 : 0));
+		run(D_QUEUED, _SUCCESS, f, NULL);
+		CHECK(p.ontdls_calls == 0, "a %s fragment alone reached the handlers", link[l].name);
+		CHECK(p.freed[0] == 0 && p.up_calls == 0, "and it is neither freed (%d) nor handed on (%d)",
+		      p.freed[0], p.up_calls);
+		pdone(f);
+	}
+
+	/* an honest whole TKIP frame: its whole body, without what follows it */
+	f = pframe(0, tdls_type, TKIP, 40, 8 + 4);
+	run(D_TKIP_PASS, _SUCCESS, f, NULL);
+	CHECK(p.ontdls_calls == 1 && p.ontdls_id == 0, "an honest TKIP frame is handled once (%d)", p.ontdls_calls);
+	CHECK(p.ontdls_body == 40, "with its body of 40 bytes, not %d", p.ontdls_body);
+	CHECK(p.up_calls == 1 && p.freed[0] == 0, "and handed on as before (%d, freed %d)", p.up_calls, p.freed[0]);
+	pdone(f);
+
+	/* honest CCMP and open frames: unchanged */
+	for (l = OPEN; l <= CCMP; l++) {
+		f = pframe(0, tdls_type, l, 40, link[l].tail);
+		run(D_PASS, _SUCCESS, f, NULL);
+		CHECK(p.ontdls_calls == 1 && p.ontdls_body == 40, "an honest %s frame: handled with 40 bytes, not %d",
+		      link[l].name, p.ontdls_body);
+		CHECK(p.up_calls == 1, "and handed on");
+		pdone(f);
+	}
+
+	/* the last fragment: the handlers see the MSDU the reassembly gives back */
+	f = pframe(1, tdls_type, CCMP, 20, 8);
+	m = pframe(2, tdls_type, CCMP, 60, 8);
+	run(D_REASSEMBLED, _SUCCESS, f, m);
+	CHECK(p.ontdls_calls == 1 && p.ontdls_id == 2, "the reassembled frame is handled (%d calls, frame %d)",
+	      p.ontdls_calls, p.ontdls_id);
+	CHECK(p.ontdls_body == 60, "with the reassembled body of 60 bytes, not %d", p.ontdls_body);
+	CHECK(p.up_id == 2 && p.freed[1] == 1 && p.freed[2] == 0, "the MSDU handed on, the fragment freed once");
+	pdone(f);
+	pdone(m);
+
+	/* not a TDLS frame, or one without its category in front of its ICV: not handled, handed on */
+	f = pframe(0, ipv4_type, CCMP, 40, 8);
+	run(D_PASS, _SUCCESS, f, NULL);
+	CHECK(p.ontdls_calls == 0 && p.up_calls == 1, "an IPv4 frame is not handled, and handed on");
+	pdone(f);
+	f = pframe(0, tdls_type, CCMP, 0, 8);
+	run(D_PASS, _SUCCESS, f, NULL);
+	CHECK(p.ontdls_calls == 0 && p.up_calls == 1, "a TDLS frame without its category is handled (%d)", p.ontdls_calls);
+	pdone(f);
+	f = pframe(0, tdls_type, CCMP, 1, 8);
+	run(D_PASS, _SUCCESS, f, NULL);
+	CHECK(p.ontdls_calls == 1 && p.ontdls_body == 1, "one with its category is, with 1 byte (%d)", p.ontdls_body);
+	pdone(f);
+}
+
 /* OnTDLS() itself, ahead of the handlers: what it calls */
 static struct {
 	int answers;		/* issue_tunneled_probe_rsp() */
@@ -240,6 +422,7 @@ int main(void)
 {
 	test_teardown();
 	test_traffic_indication();
+	test_posthandle();
 	test_dispatch();
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
