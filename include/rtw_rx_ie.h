@@ -480,6 +480,30 @@ static inline int rtw_p2p_noa_parse(const u8 *data, u32 len, u32 max_descs, stru
 }
 
 /*
+ * What a beacon of the joined BSS does to a station's P2P absence schedule
+ * (process_p2p_ps_ie()): FOLLOW stores the Notice of Absence it carries and
+ * applies it, STOP turns the running schedule off, NONE leaves it as it is.
+ * client: the interface has the P2P client role; group: the link is a P2P
+ * group one; p2p_ie: the beacon has a P2P element; noa: one of its P2P
+ * elements holds a Notice of Absence that parsed; running: a schedule is on.
+ */
+enum rtw_p2p_ps_bcn {
+	RTW_P2P_PS_BCN_NONE,
+	RTW_P2P_PS_BCN_FOLLOW,
+	RTW_P2P_PS_BCN_STOP,
+};
+
+static inline enum rtw_p2p_ps_bcn rtw_p2p_ps_beacon(int client, int group, int p2p_ie, int noa,
+						      int running)
+{
+	(void)client;
+	(void)group;
+	if (p2p_ie && noa)
+		return RTW_P2P_PS_BCN_FOLLOW;
+	return running && p2p_ie ? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;
+}
+
+/*
  * How many of the secondary device types a Wi-Fi Direct peer listed (8
  * bytes each) a list of room bytes keeps: the count that goes with the
  * list, whatever count the peer sent.

@@ -545,6 +545,45 @@ static void test_noa(void)
 }
 
 /*
+ * What a beacon of the joined BSS does to the P2P absence schedule, for
+ * every input: only a P2P client on a P2P group link follows a Notice of
+ * Absence, and any other beacon turns a running schedule off. The cases
+ * named below are the ones that matter on the air: a station that keeps
+ * the client role on an ordinary network (the role every connect takes
+ * once P2P was used), a group client whose owner's beacons stop carrying a
+ * P2P element, and a group client following its owner.
+ */
+static void test_p2p_ps_beacon(void)
+{
+	unsigned int in;
+
+	for (in = 0; in < 32; in++) {
+		int client = in & 1, group = !!(in & 2), p2p_ie = !!(in & 4), noa = !!(in & 8);
+		int running = !!(in & 16);
+		enum rtw_p2p_ps_bcn want = client && group && p2p_ie && noa ? RTW_P2P_PS_BCN_FOLLOW :
+					   running ? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;
+		enum rtw_p2p_ps_bcn got = rtw_p2p_ps_beacon(client, group, p2p_ie, noa, running);
+
+		CHECK(got == want, "client %d group %d element %d attribute %d running %d: %d, %d expected",
+		      client, group, p2p_ie, noa, running, got, want);
+	}
+	CHECK(rtw_p2p_ps_beacon(1, 0, 1, 1, 0) == RTW_P2P_PS_BCN_NONE,
+	      "client role on an ordinary network: the attribute is stored");
+	CHECK(rtw_p2p_ps_beacon(1, 0, 1, 1, 1) == RTW_P2P_PS_BCN_STOP,
+	      "client role on an ordinary network: the running schedule is kept");
+	CHECK(rtw_p2p_ps_beacon(0, 0, 1, 1, 0) == RTW_P2P_PS_BCN_NONE,
+	      "no P2P role: the attribute is stored");
+	CHECK(rtw_p2p_ps_beacon(1, 1, 0, 0, 1) == RTW_P2P_PS_BCN_STOP,
+	      "group client, beacon without a P2P element: the schedule stays on");
+	CHECK(rtw_p2p_ps_beacon(1, 1, 1, 0, 1) == RTW_P2P_PS_BCN_STOP,
+	      "group client, element without the attribute: the schedule stays on");
+	CHECK(rtw_p2p_ps_beacon(1, 1, 1, 1, 0) == RTW_P2P_PS_BCN_FOLLOW,
+	      "group client: its owner's schedule not followed");
+	CHECK(rtw_p2p_ps_beacon(1, 1, 1, 1, 1) == RTW_P2P_PS_BCN_FOLLOW,
+	      "group client: a new index of its owner's schedule not followed");
+}
+
+/*
  * Group Info client descriptors: every count of secondary device types up
  * to 4 and name lengths around the limits, written into a destination of
  * exactly the room given (one byte short, exact, one byte over), then read
@@ -1396,6 +1435,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_ie_wmm_last();
 	test_attr_u8();
 	test_noa();
+	test_p2p_ps_beacon();
 	test_client_desc();
 	test_body_starts();
 	test_bcn_ie_min_len();

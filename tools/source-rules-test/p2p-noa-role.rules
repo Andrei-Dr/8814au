@@ -1,0 +1,40 @@
+# The P2P absence schedule of a station (Notice of Absence, opportunistic
+# power save) comes from the beacons of the BSS it joined. Only a P2P client
+# of its group owner follows it: the client role alone does not say so,
+# since every station connect takes that role once P2P was used, so the link
+# must also be a P2P group one, as the interface type that user space set
+# for the join says (the driver's own P2P interface sets no type and keeps
+# the role alone). Any other beacon turns a running schedule off, one
+# without a P2P element (an ordinary network's) included.
+# include/rtw_rx_ie.h rtw_p2p_ps_beacon() decides; tools/rx-parser-test
+# tests the decision for every input.
+
+rule a beacon of the joined BSS sets a P2P absence schedule only for a P2P client on a P2P group link, and any other beacon turns a running schedule off
+in core/rtw_p2p.c process_p2p_ps_ie
+call act = rtw_p2p_ps_beacon\(rtw_p2p_chk_role\(pwdinfo, P2P_ROLE_CLIENT\), rtw_p2p_ps_group_link\(padapter\), find_p2p, find_p2p_ps, pwdinfo->p2p_ps_mode > P2P_PS_NONE\); before if \(act == RTW_P2P_PS_BCN_FOLLOW\) \{
+guard if \(act == RTW_P2P_PS_BCN_FOLLOW\) \{ => noa_index = noa\.index;
+guard if \(act == RTW_P2P_PS_BCN_STOP\) => p2p_ps_wk_cmd\(padapter, P2P_PS_DISABLE, 1\);
+count 1 pwdinfo->noa_index = noa_index;
+count 1 pwdinfo->p2p_ps_mode = P2P_PS_CTWINDOW;
+count 1 pwdinfo->p2p_ps_mode = P2P_PS_NOA;
+count 2 p2p_ps_wk_cmd\(padapter, P2P_PS_ENABLE, 1\);
+count 1 rtw_p2p_ps_beacon\(
+count 1 ^act = 
+in core/rtw_p2p.c rtw_p2p_ps_group_link
+guard if \(padapter->wdinfo\.driver_interface == DRIVER_CFG80211\) => return padapter->rtw_wdev->iftype == NL80211_IFTYPE_P2P_CLIENT;
+call return _TRUE;
+in core/rtw_p2p.c
+count 1 rtw_p2p_ps_beacon\(
+in include/rtw_rx_ie.h rtw_p2p_ps_beacon
+guard if \(client && group && p2p_ie && noa\) => return RTW_P2P_PS_BCN_FOLLOW;
+call return running \? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;
+
+rule a group client's schedule is stored only from an attribute that parsed, renewed on a new index, applied in its CTWindow only in power save, and removed by an attribute with no descriptor and no opportunistic power save, as before
+in core/rtw_p2p.c process_p2p_ps_ie
+guard if \(rtw_p2p_noa_parse\(noa_attr, attr_contentlen, P2P_MAX_NOA_NUM, &noa\)\) \{ => find_p2p_ps = _TRUE; => break;
+count 1 find_p2p_ps = _TRUE;
+count 1 find_p2p = _TRUE;
+guard if \(\(pwdinfo->p2p_ps_mode == P2P_PS_NONE\) \|\| \(noa_index != pwdinfo->noa_index\)\) \{ => pwdinfo->noa_index = noa_index;
+guard if \(pwdinfo->opp_ps == 1\) \{ => pwdinfo->p2p_ps_mode = P2P_PS_CTWINDOW;
+guard if \(adapter_to_pwrctl\(padapter\)->bFwCurrentInPSMode == _TRUE\) => p2p_ps_wk_cmd\(padapter, P2P_PS_ENABLE, 1\);
+order \} else if \(pwdinfo->noa_num > 0\) \{ => pwdinfo->p2p_ps_mode = P2P_PS_NOA; => p2p_ps_wk_cmd\(padapter, P2P_PS_ENABLE, 1\); => \} else if \(pwdinfo->p2p_ps_mode > P2P_PS_NONE\) => p2p_ps_wk_cmd\(padapter, P2P_PS_DISABLE, 1\);
