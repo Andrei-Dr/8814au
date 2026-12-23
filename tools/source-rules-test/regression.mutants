@@ -3255,3 +3255,19 @@ perl s/if \(rtw_p2p_enable\(padapter, P2P_ROLE_DEVICE\) != _SUCCESS\)\n(\t+)list
 mutant regression 1887 (p2p-ie-setters.rules): a remain-on-channel that enables the function sets the listen state at once, whatever the result
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\t\tpadapter->wdinfo\.listen_channel = remain_ch;\n)/$1\t\trtw_p2p_set_state(pwdinfo, P2P_STATE_LISTEN);\n/
+
+mutant regression 2460 (station-id.rules): a scan entry at a group address, as a heard frame's address can make one, is a candidate of a join or of a roam again
+file core/rtw_mlme.c
+perl s/\tif \(IS_MCAST\(bss->MacAddress\)\)\n\t\treturn false;\n\n//
+
+mutant regression 2461 (station-id.rules): the group address test stands behind the decision by the interface's mode, which returns first
+file core/rtw_mlme.c
+perl s/(\tif \(IS_MCAST\(bss->MacAddress\)\)\n\t\treturn false;\n\n)(\tif \(check_fwstate\(&adapter->mlmepriv, WIFI_ADHOC_STATE \| WIFI_ADHOC_MASTER_STATE\)\)\n\t\treturn bss->InfrastructureMode == Ndis802_11IBSS;\n\n)/$2$1/
+
+mutant regression 2462 (station-id.rules): the group address test leaves out broadcast
+file core/rtw_mlme.c
+perl s/if \(IS_MCAST\(bss->MacAddress\)\)/if (is_multicast_mac_addr(bss->MacAddress))/
+
+mutant regression 2463 (station-id.rules): the group address test is made for an interface that is not in ad hoc mode only, so an ad hoc interface still joins it
+file core/rtw_mlme.c
+perl s/if \(IS_MCAST\(bss->MacAddress\)\)/if (!check_fwstate(&adapter->mlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE) && IS_MCAST(bss->MacAddress))/

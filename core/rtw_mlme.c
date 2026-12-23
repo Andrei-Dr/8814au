@@ -4327,6 +4327,17 @@ bool rtw_bssid_is_own_addr(_adapter *adapter, const u8 *bssid)
  * collect_bss_info() sets neither a type nor an address, so that the zero of
  * its type field reads as IBSS, would make one too: the survey makes no
  * entry of it (report_survey_event()), and this test does not rest on that.
+ *
+ * Nor is an entry at a group address (broadcast included) the address of a
+ * network: an entry's address is taken from a received frame, the
+ * transmitter address for a beacon that says ESS and the third address for
+ * the other types, and nothing tests it for the group bit at the store. No
+ * network has one: an access point's network address is its own address and
+ * an ad hoc network's is an individual address. An interface that joined
+ * such an entry would hold a group address as the address of its network,
+ * and the lookups of the station at that address would find the one entry
+ * the interface keeps for all group addresses. The entry stays in the scan
+ * results; only the join and the roam refuse it.
  */
 static bool rtw_bss_type_fits_mode(_adapter *adapter, const WLAN_BSSID_EX *bss)
 {
@@ -4334,6 +4345,9 @@ static bool rtw_bss_type_fits_mode(_adapter *adapter, const WLAN_BSSID_EX *bss)
 		return false;
 
 	if (is_zero_mac_addr(bss->MacAddress))
+		return false;
+
+	if (IS_MCAST(bss->MacAddress))
 		return false;
 
 	if (check_fwstate(&adapter->mlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE))
