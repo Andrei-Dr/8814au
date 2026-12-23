@@ -27,7 +27,9 @@ CORE ?= ../../core
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function
-CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote .
+# the event's session, once the event carries one
+SESSION := $(shell grep -q 'u32 session;' $(INC)/rtw_event.h && echo -DSTADEL_EVENT_SESSION)
+CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) $(SESSION) -iquote . -iquote $(INC)
 OUT := stadel_test
 END := assoc_end_test
 
@@ -38,7 +40,7 @@ check: $(OUT) $(END)
 	./$(OUT)
 	./$(END)
 
-$(OUT): main.c stadel_extract.h
+$(OUT): main.c stadel_extract.h $(INC)/rtw_sta_session.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 stadel_extract.h: $(INC)/rtw_event.h $(CORE)/rtw_mlme.c

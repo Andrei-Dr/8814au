@@ -28,6 +28,8 @@ typedef unsigned long _irqL;
 typedef struct { int held; } _lock;
 typedef struct { _lock lock; } _queue;
 
+#include "rtw_sta_session.h"	/* the module's own session numbers: issued, same */
+
 #define _TRUE 1
 #define _FALSE 0
 #define _SUCCESS 1
@@ -78,12 +80,15 @@ struct mlme_priv {
 struct sta_info {
 	u8 mac[ETH_ALEN];
 	int in_use;
+	/* the association the entry holds (rtw_sta_session.h) */
+	u32 session;
 };
 
 #define NSTA 4
 struct sta_priv {
 	struct sta_info sta[NSTA];
 	int asoc_sta_count;
+	u32 session_last;
 };
 
 struct registry_priv {
@@ -213,6 +218,15 @@ static struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwa
 	return NULL;
 }
 
+static struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hwaddr, u32 *session)
+{
+	struct sta_info *psta = rtw_get_stainfo(pstapriv, hwaddr);
+
+	if (psta)
+		*session = psta->session;
+	return psta;
+}
+
 static void rtw_sta_mstatus_disc_rpt(_adapter *adapter, u8 mac_id)
 {
 	rec("disc_rpt");
@@ -230,6 +244,17 @@ static u32 rtw_free_stainfo(_adapter *adapter, struct sta_info *psta)
 		adapter->stapriv.asoc_sta_count--;
 	}
 	return _SUCCESS;
+}
+
+/* the free of an entry by the session its holder means: nothing for an entry that holds another by now */
+static bool rtw_free_stainfo_session(_adapter *adapter, struct sta_info *psta, u32 session)
+{
+	rec("free_sta");
+	if (!psta || !rtw_sta_session_same(psta->session, session))
+		return false;
+	psta->in_use = 0;
+	adapter->stapriv.asoc_sta_count--;
+	return true;
 }
 
 static void mlmeext_sta_del_event_callback(_adapter *padapter)
@@ -342,7 +367,8 @@ static void setup(sint fw_state, const u8 *cur, const u8 *ext)
 	ad.stapriv.asoc_sta_count = 1;
 }
 
-static void add_sta(const u8 *mac)
+/* a station in the table; returns the session of the association it holds */
+static u32 add_sta(const u8 *mac)
 {
 	int i;
 
@@ -350,13 +376,15 @@ static void add_sta(const u8 *mac)
 		if (!ad.stapriv.sta[i].in_use) {
 			memcpy(ad.stapriv.sta[i].mac, mac, ETH_ALEN);
 			ad.stapriv.sta[i].in_use = 1;
+			ad.stapriv.sta[i].session = rtw_sta_session_issue(&ad.stapriv.session_last);
 			ad.stapriv.asoc_sta_count++;
-			return;
+			return ad.stapriv.sta[i].session;
 		}
 	abort();
 }
 
-static void event(const char *name, const u8 *mac, u16 reason, const char *want)
+/* an event queued for the association that held session (0: for an address without an entry) */
+static void event_of(const char *name, const u8 *mac, u32 session, u16 reason, const char *want)
 {
 	struct stadel_event ev;
 
@@ -364,6 +392,9 @@ static void event(const char *name, const u8 *mac, u16 reason, const char *want)
 	memcpy(ev.macaddr, mac, ETH_ALEN);
 	memcpy(ev.rsvd, &reason, sizeof(reason));
 	ev.mac_id = 3;
+#ifdef STADEL_EVENT_SESSION
+	ev.session = session;
+#endif
 	trace[0] = 0;
 	locks = 0;
 	rtw_stadel_event_callback(&ad, (u8 *)&ev);
@@ -375,10 +406,17 @@ static void event(const char *name, const u8 *mac, u16 reason, const char *want)
 		printf("ok   %s\n", name);
 }
 
+static void event(const char *name, const u8 *mac, u16 reason, const char *want)
+{
+	event_of(name, mac, 0, reason, want);
+}
+
 #define TEARDOWN "disc_rpt mlmeext swdec free_assoc free_ies indicate roaming"
 
 int main(void)
 {
+	u32 session;
+
 	/* a station */
 	setup(WIFI_STATION_STATE | _FW_LINKED, AP_A, AP_A);
 	add_sta(AP_A);
@@ -460,10 +498,38 @@ int main(void)
 	event("ibss master: an event for a peer that is not there does nothing", PEER_P,
 	      WLAN_REASON_EXPIRATION_CHK, "");
 
-	/* an AP: its own branch, as it was */
+	/* an AP: the event ends the association it was queued for */
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	session = add_sta(PEER_P);
+	event_of("ap: a client's event deletes it", PEER_P, session, 3, "disc_rpt free_sta");
+	if (rtw_get_stainfo(&ad.stapriv, PEER_P))
+		printf("FAIL ap: the client is still in the table after its event\n"), failed++;
+
+	/*
+	 * The client left and its event waited; by its turn the client is
+	 * associated again. The event is the ended association's: the one
+	 * the address holds now stays, and its mac_id is not reported
+	 * disconnected.
+	 */
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	session = add_sta(PEER_P);
+	ad.stapriv.sta[0].session = rtw_sta_session_issue(&ad.stapriv.session_last);
+	event_of("ap: the event of an association that ended leaves the one its address holds now", PEER_P, session, 3, "");
+	if (!rtw_get_stainfo(&ad.stapriv, PEER_P))
+		printf("FAIL ap: an ended association's event freed the client's new association\n"), failed++;
+
+	/* queued for an address that had no entry: an entry the address got since is not its */
 	setup(WIFI_AP_STATE, AP_B, AP_B);
 	add_sta(PEER_P);
-	event("ap: a client's event deletes it", PEER_P, 3, "disc_rpt free_sta");
+	event_of("ap: an event queued for no entry leaves the entry its address got since", PEER_P, 0, 3, "");
+	if (!rtw_get_stainfo(&ad.stapriv, PEER_P))
+		printf("FAIL ap: an event queued for no entry freed an entry\n"), failed++;
+
+	/* the entry is gone by the event's turn (a refused frame freed it): the id it held is reported, nothing is freed */
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	event_of("ap: an event whose entry is gone frees nothing", PEER_P, 5, 3, "disc_rpt free_sta");
+	if (ad.stapriv.asoc_sta_count != 1)
+		printf("FAIL ap: an event whose entry is gone counted an entry out\n"), failed++;
 
 	if (failed) {
 		printf("%d case(s) failed\n", failed);

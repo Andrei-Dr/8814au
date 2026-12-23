@@ -2557,6 +2557,167 @@ static void test_ap_stop_key_install_in_flight(void)
 	table_ok("key install in flight");
 }
 
+/* the free pool: how many entries a walk passes before it is back at its head; -1 if it is not back after more than the pool has */
+static int pool_len(void)
+{
+	_list *head = &sp->free_sta_queue.queue, *p;
+	int n = 0;
+
+	for (p = head->next; p != head; p = p->next)
+		if (++n > POOL)
+			return -1;
+	return n;
+}
+
+static const u8 STA_E[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x15 };
+
+/*
+ * A delete event (rtw_stadel_event_callback()): queued when the association
+ * ends, for the entry its address has then; its turn comes later, and it
+ * frees what it was queued for.
+ */
+static struct sta_info *ev_sta;
+static u32 ev_session;
+
+static void event_queued(struct sta_info *s)
+{
+	rtw_list_delete(&s->asoc_list);
+	sp->asoc_list_cnt--;
+	ev_sta = rtw_get_stainfo_session(sp, s->cmn.mac_addr, &ev_session);
+}
+
+static void event_frees(void)
+{
+	rtw_free_stainfo(&ad, ev_sta);
+}
+
+/* a frame out of sequence from the station of the authentication list: refused, its entry freed */
+static void refused_frame_from_c(void)
+{
+	rx_auth(STA_C, 0, 2);
+}
+
+/*
+ * The entry is free again, at the pool's tail behind the one entry the pool
+ * keeps for the group's: a station comes and goes in that one, which puts it
+ * behind, and the station that authenticates next is handed the entry.
+ */
+static void another_station_takes_the_entry(void)
+{
+	rx_auth(STA_D, 0, 1);
+	rtw_free_stainfo(&ad, rtw_get_stainfo(sp, STA_D));
+	rx_auth(STA_E, 0, 1);
+}
+
+static void c_is_refused_and_another_takes_its_entry(void)
+{
+	refused_frame_from_c();
+	another_station_takes_the_entry();
+}
+
+static void c_is_freed_and_another_takes_its_entry(void)
+{
+	rtw_free_stainfo(&ad, rtw_get_stainfo(sp, STA_C));
+	another_station_takes_the_entry();
+}
+
+/* every entry the pool hands out is a station's: the group's, two associated, one on the authentication list */
+static struct sta_info *full_table(void)
+{
+	world();
+	CHECK(associated(STA_A, 0, 0) && associated(STA_B, 0, 0), "full table: no entry");
+	rx_auth(STA_C, 0, 1);
+	CHECK(pool_len() == 1 && sp->asoc_sta_count == POOL - 1, "full table: %d free, %d counted", pool_len(), sp->asoc_sta_count);
+	return rtw_get_stainfo(sp, STA_C);
+}
+
+/*
+ * An entry is given back once. Two holders can come to free one entry: a
+ * refused Authentication frame frees its sender's entry by the pointer of its
+ * own lookup, while the delete event queued for that entry, or the expiry of
+ * the authentication list, is between its look at the entry and its free.
+ * The second free must do nothing: the table counts the entry out once, the
+ * pool holds it once (linked in twice, its node points at itself and a walk
+ * of the pool never comes back to the head). And when the pool handed the
+ * entry to another station between the two, the late free is not that
+ * station's: its entry stays.
+ */
+static void test_an_entry_is_given_back_once(void)
+{
+	struct sta_info *b, *c;
+
+	/* the same pointer twice */
+	world();
+	b = associated(STA_B, 0, 0);
+	rtw_free_stainfo(&ad, b);
+	rtw_free_stainfo(&ad, b);
+	CHECK(sp->asoc_sta_count == 1, "freed twice: %d entries counted, the group's is the one left", sp->asoc_sta_count);
+	CHECK(pool_len() == POOL - 1, "freed twice: the pool walks %d entries, %d are free", pool_len(), POOL - 1);
+	table_ok("an entry freed twice");
+
+	/* the association ended and its event waits; a refused frame of the station frees the entry; the event's turn */
+	world();
+	b = associated(STA_B, 0, 0);
+	event_queued(b);
+	rx_auth(STA_B, 0, 2);
+	CHECK(rtw_get_stainfo(sp, STA_B) == NULL && out.auth_status == _STATS_OUT_OF_AUTH_SEQ_, "refused frame: the entry is still there");
+	event_frees();
+	CHECK(sp->asoc_sta_count == 1, "event after the refusal: %d entries counted", sp->asoc_sta_count);
+	CHECK(pool_len() == POOL - 1, "event after the refusal: the pool walks %d entries, %d are free", pool_len(), POOL - 1);
+	table_ok("a delete event after a refused frame");
+
+	/* the same, and another station has the entry by the event's turn */
+	full_table();
+	b = rtw_get_stainfo(sp, STA_B);
+	event_queued(b);
+	rx_auth(STA_B, 0, 2);
+	another_station_takes_the_entry();
+	CHECK(rtw_get_stainfo(sp, STA_E) == b, "event, entry taken: the pool did not hand the entry out");
+	event_frees();
+	CHECK(rtw_get_stainfo(sp, STA_E) == b && ON_AUTH(b), "event, entry taken: the event freed another station's entry");
+	CHECK(sp->asoc_sta_count == POOL - 1 && pool_len() == 1,"event, entry taken: %d counted, %d free", sp->asoc_sta_count, pool_len());
+	table_ok("a delete event for an entry another station holds");
+
+	/* the expiry of the authentication list took the entry off the list; before its free, the refusal and the other station */
+	c = full_table();
+	expire_auth(ASSOC_TO - 1);
+	CHECK(rtw_get_stainfo(sp, STA_C) == c && ON_AUTH(c), "expiry, entry taken: gone a period early");
+	enter_hook_at = &sp->sta_hash_lock;
+	enter_hook = c_is_refused_and_another_takes_its_entry;
+	expire_auth(1);
+	CHECK(rtw_get_stainfo(sp, STA_C) == NULL, "expiry, entry taken: the expired station is still there");
+	CHECK(rtw_get_stainfo(sp, STA_E) == c && ON_AUTH(c), "expiry, entry taken: the expiry freed another station's entry");
+	CHECK(sp->asoc_sta_count == POOL - 1 && pool_len() == 1,"expiry, entry taken: %d counted, %d free", sp->asoc_sta_count, pool_len());
+	table_ok("an expiry for an entry another station holds");
+
+	/* the refused frame is the late one: its sender's entry was freed after the frame's lookup, and another station has it */
+	c = full_table();
+	enter_hook_at = &sp->asoc_list_lock;
+	enter_hook = c_is_freed_and_another_takes_its_entry;
+	refused_frame_from_c();
+	CHECK(rtw_get_stainfo(sp, STA_C) == NULL, "refusal, entry taken: the refused station is still there");
+	CHECK(rtw_get_stainfo(sp, STA_E) == c && ON_AUTH(c), "refusal, entry taken: the refusal freed another station's entry");
+	CHECK(sp->asoc_sta_count == POOL - 1 && pool_len() == 1,"refusal, entry taken: %d counted, %d free", sp->asoc_sta_count, pool_len());
+	table_ok("a refusal for an entry another station holds");
+
+	/*
+	 * What a free by pointer still takes: an entry a walk of the table
+	 * unhashed for it (rtw_free_all_stainfo()), and one that is hashed
+	 * with its session ended for a moment (rtw_sta_pairwise_key_forget()).
+	 */
+	world();
+	b = associated(STA_B, 0, 0);
+	rtw_list_delete(&b->hash_list);
+	rtw_free_stainfo(&ad, b);
+	CHECK(sp->asoc_sta_count == 1 && pool_len() == POOL - 1, "unhashed by a walk: not freed (%d counted, %d free)", sp->asoc_sta_count, pool_len());
+	b = associated(STA_B, 0, 0);
+	b->session = rtw_sta_session_end(b->session);
+	rtw_free_stainfo(&ad, b);
+	CHECK(rtw_get_stainfo(sp, STA_B) == NULL && sp->asoc_sta_count == 1 && pool_len() == POOL - 1,
+	      "hashed, session ended: not freed (%d counted, %d free)", sp->asoc_sta_count, pool_len());
+	table_ok("the frees by pointer");
+}
+
 int main(void)
 {
 	test_ap_stop_request_in_flight();
@@ -2583,6 +2744,7 @@ int main(void)
 	test_refused_assoc_request();
 	test_new_station();
 	test_free_unlinks();
+	test_an_entry_is_given_back_once();
 	test_free_and_the_power_save_maps();
 	test_sa_query_request();
 	test_pmf_assoc_request();
