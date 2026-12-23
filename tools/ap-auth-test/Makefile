@@ -29,6 +29,8 @@ OSDEP ?= ../../os_dep/linux
 STAH ?= $(INC)/sta_info.h
 # the header of the security macros, taken as they are (a scratch copy too)
 SECH ?= $(INC)/rtw_security.h
+# the header that says which ADDBA response answers a request of ours (a scratch copy too)
+HTH ?= $(INC)/rtw_ht.h
 
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 # -Wno-sign-compare: the driver code extract.h cuts out compares a uint length with int offsets, as the kernel build
@@ -49,7 +51,7 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_s
 
 # The constants of shim.h, as the driver's headers have them; then the
 # module's functions, cut out whole.
-extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) shim.h
+extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) $(HTH) shim.h
 	@for c in 'include/wifi.h:_STATS_NO_SUPP_ALG_[[:space:]]+= 13,' 'include/wifi.h:_STATS_OUT_OF_AUTH_SEQ_[[:space:]]+= 14,' \
 		'include/wifi.h:_STATS_CHALLENGE_FAIL_[[:space:]]+= 15,' 'include/wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' \
 		'include/wifi.h:#define WLAN_HDR_A3_LEN[[:space:]]+24$$' 'include/ieee80211.h:#define WLAN_STA_MFP BIT\(10\)$$' \
@@ -101,6 +103,8 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)
 	awk '/^sint sta2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
 	@# what the link's key says about a data frame, and the delivery gate (without block ack sessions: the frames of the test have none)
 	awk '/^static enum rtw_rx_trust rtw_rx_frame_trust\(/ || /^static int rtw_rx_gate\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
+	@# which ADDBA response answers a request of ours, as the header has it: the block ack handler asks it
+	awk '/^#define RTW_ADDBA_TIDS\t/ { print; print "" } /^static inline (void|int) rtw_addba_(req_sent|rsp_awaited)\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(HTH) >> $@
 	@# the two action handlers, with the driver's CONFIG_80211N_HT (the body of the first stands under it)
 	echo '#define CONFIG_80211N_HT' >> $@
 	awk '/^unsigned int OnAction_back\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
@@ -119,7 +123,8 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)
 		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_assoc_port_set\(' 'void rtw_ap_group_port_open\(' 'void rtw_tx_key_handover_end\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' \
 		'static enum rtw_rx_trust rtw_rx_frame_trust\(' 'static int rtw_rx_gate\(' '#define RTW_STA_AUTH_ALGO\(' '#define GET_ENCRY_ALGO\(' '#define rtw_ap_bss_keyed\(adapter\) ' '#define rtw_ap_stopping\(adapter\) ' \
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' \
-		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\('; do \
+		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\(' \
+		'#define RTW_ADDBA_TIDS[[:space:]]' 'static inline void rtw_addba_req_sent\(' 'static inline int rtw_addba_rsp_awaited\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 mutants:

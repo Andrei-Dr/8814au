@@ -1,0 +1,46 @@
+# An ADDBA response switches a station's transmit aggregation on or off. It
+# is the answer to a request this driver sent, or it is nothing: the handler
+# (OnAction_back()) takes one only for a class that waits for an answer, with
+# the dialog token the request went out with, and once. Which response that
+# is, the header says (rtw_addba_rsp_awaited(), include/rtw_ht.h; its cases
+# run in tools/ap-auth-test, through the handler). Before, the handler took
+# every response of the peer's address for whatever class it named.
+#
+# A request waits from where it is built: the one builder of the frame
+# (issue_action_ba()) stores the token it wrote and marks the class
+# (rtw_addba_req_sent()), for the data path's request, for the one an AP
+# probes a silent station with, and for a direct link's. The mark the data
+# path sets when it queues a request is not enough by itself: the retry
+# timer of another class's request clears every mark of the station, and can
+# do so before the queued request is built. A handler that asks for the mark
+# without a builder that sets it refuses the answers it asked for, and no
+# class of that station aggregates.
+
+rule an ADDBA response changes a station's entry only as the answer to a request of ours that waits for one: for the class it names with all four bits, with the dialog token the request went out with, and once
+in core/rtw_mlme_ext.c OnAction_back
+need ^tid = \(frame_body\[5\] >> 2\) & 0xf;$
+never frame_body\[5\] >> 2\) & 0x7
+guard if \(!rtw_addba_rsp_awaited\(psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, tid, frame_body\[2\]\)\) => break; before (psta->htpriv\.(agg_enable_bitmap|candidate_tid_bitmap|tx_amsdu_enable) (\||&)?=|psta->htpriv\.addba_req_token\[|psta->state \^=|psta->expire_to =)
+order if \(!rtw_addba_rsp_awaited\(psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, tid, frame_body\[2\]\)\) => psta->htpriv\.addba_req_token\[tid\] = 0; => if \(status == 0\) \{
+count 1 rtw_addba_rsp_awaited\(
+count 1 addba_req_token\[
+in include/rtw_ht.h rtw_addba_rsp_awaited
+need ^return tid < RTW_ADDBA_TIDS && \(waiting & \(1 << tid\)\) && tokens\[tid\] != 0 && tokens\[tid\] == token;$
+count 1 return
+
+rule an ADDBA request waits for its answer from where its frame is built: the builder stores the dialog token it wrote for the class and marks the class, whichever path asked for the request
+in core/rtw_mlme_ext.c issue_action_ba
+need ^psta = rtw_get_stainfo\(pstapriv, raddr\);$
+order token = pmlmeinfo->dialogToken; => pframe = rtw_set_fixed_ie\(pframe, 1, &token, &\(pattrib->pktlen\)\); => rtw_addba_req_sent\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, tid, token\); => BA_para_set = \(0x1002 \| \(\(tid & 0xf\) << 2\)\);
+count 1 ^token =
+never rtw_set_fixed_ie\(pframe, 1, &\(pmlmeinfo->dialogToken\)
+count 1 rtw_addba_req_sent\(
+in core/rtw_mlme_ext.c
+count 1 rtw_addba_req_sent\(
+count 1 dialogToken\+\+
+in include/rtw_ht.h rtw_addba_req_sent
+guard if \(tid >= RTW_ADDBA_TIDS\) => return; before (tokens\[tid\] =|\*waiting \|=)
+order tokens\[tid\] = token; => \*waiting \|= \(u8\)\(1 << tid\);
+in include/rtw_ht.h
+need ^#define RTW_ADDBA_TIDS 8$
+need ^u8 addba_req_token\[RTW_ADDBA_TIDS\];$

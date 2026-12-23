@@ -22,12 +22,12 @@ fail=0 total=0
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" "$tmp/inc" || exit 2
 	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$tmp/core"/ || exit 2
-	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$tmp/inc"/ || exit 2
+	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$inc"/rtw_ht.h "$tmp/inc"/ || exit 2
 	cp "$osdep"/ioctl_cfg80211.c "$tmp/os_dep"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
-	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" STAH=inc/sta_info.h SECH=inc/rtw_security.h WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
+	make -s -C "$tmp" CORE=core OSDEP=os_dep INC="$inc" STAH=inc/sta_info.h SECH=inc/rtw_security.h HTH=inc/rtw_ht.h WARN=-w ap_auth_test >"$tmp/build.log" 2>&1 || return 2
 	"$tmp/ap_auth_test" >"$tmp/run.log" 2>&1 || return 1
 	return 0
 }

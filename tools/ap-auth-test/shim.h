@@ -236,7 +236,8 @@ struct sta_info {
 	struct recv_reorder_ctrl recvreorder_ctrl[16];
 	u16 RxMgmtFrameSeqNum;
 	u8 tx_q_enable;
-	struct { u16 agg_enable_bitmap, candidate_tid_bitmap; u8 tx_amsdu_enable; } htpriv;
+	/* the widths of the driver's struct ht_priv: a class above 7 has no bit; one token per class (RTW_ADDBA_TIDS) */
+	struct { u8 agg_enable_bitmap, candidate_tid_bitmap; u8 tx_amsdu_enable; u8 addba_req_token[8]; } htpriv;
 	u8 ht_40mhz_intolerant;
 	_timer dot11w_expire_timer;
 	_timer addba_retry_timer;

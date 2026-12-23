@@ -1896,12 +1896,13 @@ void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags) { act
 void associated_stainfo_update(_adapter *padapter, struct sta_info *psta, u32 sta_info_type) { act.sta_update++; }
 
 /*
- * A block ack action to this adapter: category 3, the action, and two of the
- * bytes the handler reads behind it. b3: the low byte of an ADDBA response's
+ * A block ack action to this adapter: category 3, the action, and three of the
+ * bytes the handler reads behind it. b2: the dialog token of an ADDBA
+ * response. b3: the low byte of an ADDBA response's
  * status, or the byte of a DELBA that holds its initiator bit (0x08) and
  * TID. b5: the byte of an ADDBA response that holds its TID.
  */
-static void rx_back(const u8 *ta, u8 action, u8 b3, u8 b5)
+static void rx_back_tok(const u8 *ta, u8 action, u8 b2, u8 b3, u8 b5)
 {
 	u8 f[24 + 9] = { 0xd0 };
 	union recv_frame rf;
@@ -1911,12 +1912,67 @@ static void rx_back(const u8 *ta, u8 action, u8 b3, u8 b5)
 	memcpy(f + 16, ad.mlmepriv.bssid, ETH_ALEN);
 	f[24] = RTW_WLAN_CATEGORY_BACK;
 	f[25] = action;
+	f[24 + 2] = b2;
 	f[24 + 3] = b3;
 	f[24 + 5] = b5;
 	memset(&rf, 0, sizeof(rf));
 	rf.u.hdr.rx_data = f;
 	rf.u.hdr.len = sizeof(f);
 	OnAction_back(&ad, &rf);
+}
+
+static void rx_back(const u8 *ta, u8 action, u8 b3, u8 b5)
+{
+	rx_back_tok(ta, action, 0, b3, b5);
+}
+
+/* an ADDBA response of @ta: its dialog token, its status, the class it names and its A-MSDU bit */
+static void rx_addba_rsp(const u8 *ta, u8 token, u8 status, u8 tid, u8 amsdu)
+{
+	rx_back_tok(ta, RTW_WLAN_ACTION_ADDBA_RESP, token, status, (u8)(tid << 2 | amsdu));
+}
+
+/*
+ * An ADDBA request of ours for a class goes out to a station, as the driver
+ * sends one: the data path marks the class and queues the request
+ * (rtw_issue_addbareq_cmd()), an AP's check of a silent station marks it
+ * and sends at once (expire_timeout_chk()), and the builder of the frame
+ * (issue_action_ba()) says with which token it goes out
+ * (rtw_addba_req_sent()). @marked: the mark is still there when the frame is
+ * built; the retry timer of another class's request may have taken it.
+ */
+static void ba_request(struct sta_info *sta, u8 tid, u8 token, int marked)
+{
+	if (marked)
+		sta->htpriv.candidate_tid_bitmap |= BIT(tid);
+	rtw_addba_req_sent(&sta->htpriv.candidate_tid_bitmap, sta->htpriv.addba_req_token, tid, token);
+}
+
+/* the retry timer gives up (addba_timer_hdl()): no class of the station waits any more */
+static void ba_timer_gives_up(struct sta_info *sta)
+{
+	sta->htpriv.candidate_tid_bitmap = 0;
+}
+
+/* what an ADDBA response can change in a station's entry */
+struct ba_state {
+	u8 agg, waiting, amsdu;
+	u32 state;
+	int expire_to;
+};
+
+static struct ba_state ba_snap(const struct sta_info *sta)
+{
+	struct ba_state b = { sta->htpriv.agg_enable_bitmap, sta->htpriv.candidate_tid_bitmap, sta->htpriv.tx_amsdu_enable,
+			      sta->state, sta->expire_to };
+
+	return b;
+}
+
+static int ba_same(const struct sta_info *sta, const struct ba_state *b)
+{
+	return sta->htpriv.agg_enable_bitmap == b->agg && sta->htpriv.candidate_tid_bitmap == b->waiting
+	       && sta->htpriv.tx_amsdu_enable == b->amsdu && sta->state == b->state && sta->expire_to == b->expire_to;
 }
 
 /* a 20/40 coexistence report (a public action) whose sender does not tolerate 40 MHz */
@@ -1956,10 +2012,13 @@ static void test_action_needs_an_association(void)
 	if (!c)
 		return;
 
-	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_RESP, 0, 0);
+	/* the answer to a request, which an associated station's would be taken as */
+	ba_request(c, 0, 0x11, 1);
+	rx_addba_rsp(STA_C, 0x11, 0, 0, 0);
 	CHECK((c->state & WIFI_FW_AUTH_SUCCESS) && c->expire_to == sp->assoc_to,
 	      "authenticated, not associated: an ADDBA response took the authentication back (state %#x, expiry %d)", c->state, c->expire_to);
 	CHECK(c->htpriv.agg_enable_bitmap == 0, "authenticated, not associated: an ADDBA response enabled aggregation (%#x)", c->htpriv.agg_enable_bitmap);
+	c->htpriv.candidate_tid_bitmap = 0;
 	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_REQ, 0, 0);
 	CHECK(act.addba_req == 0, "authenticated, not associated: an ADDBA request processed (%d)", act.addba_req);
 	rx_back(STA_C, RTW_WLAN_ACTION_DELBA, 0x08, 0);
@@ -1973,7 +2032,8 @@ static void test_action_needs_an_association(void)
 	/* associated: the same frames are the station's */
 	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_REQ, 0, 0);
 	CHECK(act.addba_req == 1 && !memcmp(act.addba_addr, STA_C, ETH_ALEN), "associated: an ADDBA request not processed (%d)", act.addba_req);
-	rx_back(STA_C, RTW_WLAN_ACTION_ADDBA_RESP, 0, 0);
+	ba_request(c, 0, 0x12, 1);
+	rx_addba_rsp(STA_C, 0x12, 0, 0, 0);
 	CHECK(c->htpriv.agg_enable_bitmap == 1, "associated: an ADDBA response not taken (%#x)", c->htpriv.agg_enable_bitmap);
 	rx_back(STA_C, RTW_WLAN_ACTION_DELBA, 0x08, 0);
 	CHECK(act.reorder_stop == 1, "associated: a DELBA not taken (%d)", act.reorder_stop);
@@ -1998,6 +2058,209 @@ static void test_action_needs_an_association(void)
 		rx_back(STA_A, RTW_WLAN_ACTION_ADDBA_REQ, 0, 0);
 		CHECK(act.addba_req == 1, "station side: an ADDBA request of its AP not processed (%d)", act.addba_req);
 	}
+}
+
+/*
+ * A peer of a block ack exchange, in each role: an AP's associated station
+ * (@role 0), and the AP of a station (@role 1). Its address goes to @peer.
+ */
+static struct sta_info *ba_world(int role, const u8 **peer)
+{
+	struct sta_info *c;
+
+	world();
+	ad.mlmeextpriv.mlmext_info.HT_enable = 1;
+	ad.registrypriv.tx_ampdu_amsdu = 2;	/* the default: A-MSDU in an A-MPDU as the response says */
+	memset(&act, 0, sizeof(act));
+	if (role == 0) {
+		*peer = STA_C;
+		rx_auth(STA_C, 0, 1);
+		rx_assoc(STA_C, 0);
+		c = rtw_get_stainfo(sp, STA_C);
+		CHECK(c && rtw_ap_sta_associated(c) && !(c->state & WIFI_STA_ALIVE_CHK_STATE), "AP: no associated station to exchange with");
+		return c;
+	}
+	*peer = STA_A;
+	ad.mlmeextpriv.mlmext_info.state = 0x02 | WIFI_FW_ASSOC_SUCCESS; /* _HW_STATE_STATION_ */
+	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_STATION_STATE;
+	memcpy(ad.mlmepriv.bssid, STA_A, ETH_ALEN);
+	c = rtw_alloc_stainfo(sp, STA_A);
+	CHECK(c != NULL, "station: no entry of its AP");
+	if (c)
+		c->state = _FW_LINKED;
+	return c;
+}
+
+/*
+ * An ADDBA response is the answer to a request of ours, or it changes
+ * nothing. The handler took every response of the peer's address for the
+ * class it named: with no request sent, with any dialog token, for a class
+ * above 7 as the class its low three bits give. It set or cleared the
+ * class's aggregation bit and the A-MSDU flag from it, and gave a station
+ * that an AP was checking for life its expiry back.
+ *
+ * What must stay as it is: the answer to a request that waits switches
+ * aggregation on, on both sides of a link, for a first request, for one
+ * sent again after the retry timer gave up, and for one whose mark that
+ * timer took before the frame was built; and the answer to an AP's probe of
+ * a silent station counts as a sign of life.
+ */
+static void test_addba_response_answers_a_request(void)
+{
+	static const char *const who[] = { "AP", "station" };
+	struct sta_info *c;
+	struct ba_state was;
+	const u8 *peer;
+	u8 waiting = 0, tok[RTW_ADDBA_TIDS] = { 0 }, tid;
+	int role;
+
+	_Static_assert(sizeof(c->htpriv.addba_req_token) == RTW_ADDBA_TIDS, "the shim's tokens: one per class, as the driver's");
+
+	/* the header's two functions by themselves */
+	CHECK(!rtw_addba_rsp_awaited(0, tok, 0, 0), "nothing sent: a response with token 0 is an answer");
+	rtw_addba_req_sent(&waiting, tok, 3, 9);
+	CHECK(waiting == BIT(3) && tok[3] == 9, "a request sent: class 3 does not wait with its token (%#x, %u)", waiting, tok[3]);
+	CHECK(rtw_addba_rsp_awaited(waiting, tok, 3, 9), "the answer to the request is not one");
+	CHECK(!rtw_addba_rsp_awaited(waiting, tok, 3, 8), "another token is an answer");
+	CHECK(!rtw_addba_rsp_awaited(waiting, tok, 2, 9), "another class is an answer");
+	CHECK(!rtw_addba_rsp_awaited(waiting, tok, 3 + 8, 9), "class 11 is the answer to class 3's request");
+	CHECK(!rtw_addba_rsp_awaited(0, tok, 3, 9), "a class that does not wait has an answer");
+	tok[3] = 0;
+	CHECK(!rtw_addba_rsp_awaited(waiting, tok, 3, 0), "an answered request has an answer with token 0");
+	waiting = 0;
+	for (tid = RTW_ADDBA_TIDS; tid < 16; tid++)
+		rtw_addba_req_sent(&waiting, tok, tid, 9);	/* past the classes: stores nothing (the sanitizer watches tok) */
+	CHECK(waiting == 0, "a request for a class above 7 made a class wait (%#x)", waiting);
+
+	for (role = 0; role < 2; role++) {
+		c = ba_world(role, &peer);
+		if (!c)
+			continue;
+
+		/* no request sent: no response is an answer, whatever class and token it names */
+		was = ba_snap(c);
+		for (tid = 0; tid < 16; tid++) {
+			rx_addba_rsp(peer, 0, 0, tid, 1);
+			rx_addba_rsp(peer, 1, 0, tid, 1);
+			rx_addba_rsp(peer, 0xff, 37, tid, 0);
+			CHECK(ba_same(c, &was), "%s: an ADDBA response for class %u that answers no request changed the entry (aggregation %#x, A-MSDU %u)",
+			      who[role], tid, c->htpriv.agg_enable_bitmap, c->htpriv.tx_amsdu_enable);
+		}
+
+		/* a first request and its answer: aggregation on, the A-MSDU flag as the answer says */
+		ba_request(c, 3, 0x21, 1);
+		rx_addba_rsp(peer, 0x21, 0, 3, 1);
+		CHECK(c->htpriv.agg_enable_bitmap == BIT(3) && !(c->htpriv.candidate_tid_bitmap & BIT(3)) && c->htpriv.tx_amsdu_enable == _TRUE,
+		      "%s: the answer to a request did not switch aggregation on (aggregation %#x, waiting %#x, A-MSDU %u)",
+		      who[role], c->htpriv.agg_enable_bitmap, c->htpriv.candidate_tid_bitmap, c->htpriv.tx_amsdu_enable);
+
+		/* the session stands; a refusal that answers nothing does not take it back, with the old token or another */
+		was = ba_snap(c);
+		rx_addba_rsp(peer, 0x21, 37, 3, 0);
+		rx_addba_rsp(peer, 0x22, 37, 3, 0);
+		CHECK(ba_same(c, &was), "%s: a refusal that answers no request switched a session's aggregation off (%#x)", who[role], c->htpriv.agg_enable_bitmap);
+
+		/* a request waits: a response with another token is not its answer, and does not use the request up */
+		ba_request(c, 0, 0x30, 1);
+		was = ba_snap(c);
+		rx_addba_rsp(peer, 0x31, 0, 0, 0);
+		rx_addba_rsp(peer, 0, 0, 0, 0);
+		CHECK(ba_same(c, &was), "%s: a response with another dialog token was taken (aggregation %#x)", who[role], c->htpriv.agg_enable_bitmap);
+		rx_addba_rsp(peer, 0x30, 0, 0, 0);
+		CHECK((c->htpriv.agg_enable_bitmap & BIT(0)) && !(c->htpriv.candidate_tid_bitmap & BIT(0)),
+		      "%s: the answer after a response with another token was not taken (aggregation %#x)", who[role], c->htpriv.agg_enable_bitmap);
+
+		/* nor is one for another class, class 13 for a request of class 5 among them */
+		ba_request(c, 5, 0x40, 1);
+		was = ba_snap(c);
+		rx_addba_rsp(peer, 0x40, 0, 4, 0);
+		rx_addba_rsp(peer, 0x40, 0, 5 + 8, 0);
+		CHECK(ba_same(c, &was), "%s: a response for another class was taken (aggregation %#x)", who[role], c->htpriv.agg_enable_bitmap);
+		rx_addba_rsp(peer, 0x40, 0, 5, 0);
+		CHECK(c->htpriv.agg_enable_bitmap & BIT(5), "%s: the answer for class 5 was not taken (aggregation %#x)", who[role], c->htpriv.agg_enable_bitmap);
+
+		/*
+		 * The retry timer gives up and the next data frame asks again, with a
+		 * new token: the late answer to the first request is none any more,
+		 * before the second request and after it; the second one's is.
+		 */
+		ba_request(c, 6, 0x50, 1);
+		ba_timer_gives_up(c);
+		was = ba_snap(c);
+		rx_addba_rsp(peer, 0x50, 0, 6, 0);
+		CHECK(ba_same(c, &was), "%s: a response after the retry timer gave up was taken (aggregation %#x)", who[role], c->htpriv.agg_enable_bitmap);
+		ba_request(c, 6, 0x51, 1);
+		was = ba_snap(c);
+		rx_addba_rsp(peer, 0x50, 0, 6, 0);
+		CHECK(ba_same(c, &was), "%s: the answer to the request before was taken for the one sent again (aggregation %#x)", who[role], c->htpriv.agg_enable_bitmap);
+		rx_addba_rsp(peer, 0x51, 0, 6, 0);
+		CHECK(c->htpriv.agg_enable_bitmap & BIT(6), "%s: the answer to a request sent again was not taken (aggregation %#x)", who[role], c->htpriv.agg_enable_bitmap);
+
+		/* the timer of another class's request takes the mark between the data path and the builder: the request still waits */
+		c->htpriv.candidate_tid_bitmap |= BIT(7);
+		ba_timer_gives_up(c);
+		ba_request(c, 7, 0x60, 0);
+		rx_addba_rsp(peer, 0x60, 0, 7, 0);
+		CHECK(c->htpriv.agg_enable_bitmap & BIT(7), "%s: the answer to a request whose mark the timer took was not taken (aggregation %#x)",
+		      who[role], c->htpriv.agg_enable_bitmap);
+
+		/*
+		 * A refusal that is the answer: aggregation stays off and the class
+		 * keeps its mark, which holds the next request off until the timer,
+		 * as before. The request is answered: a second response to it, or
+		 * one with token 0, is none.
+		 */
+		ba_request(c, 2, 0x70, 1);
+		rx_addba_rsp(peer, 0x70, 37, 2, 0);
+		CHECK(!(c->htpriv.agg_enable_bitmap & BIT(2)) && (c->htpriv.candidate_tid_bitmap & BIT(2)),
+		      "%s: a refused request: aggregation %#x, waiting %#x", who[role], c->htpriv.agg_enable_bitmap, c->htpriv.candidate_tid_bitmap);
+		was = ba_snap(c);
+		rx_addba_rsp(peer, 0x70, 0, 2, 0);
+		rx_addba_rsp(peer, 0, 0, 2, 0);
+		CHECK(ba_same(c, &was), "%s: a second response to an answered request was taken (aggregation %#x)", who[role], c->htpriv.agg_enable_bitmap);
+
+		/* two classes wait at once and are answered in the other order */
+		ba_request(c, 1, 0x80, 1);
+		ba_request(c, 4, 0x81, 1);
+		rx_addba_rsp(peer, 0x81, 0, 4, 0);
+		CHECK((c->htpriv.agg_enable_bitmap & (BIT(1) | BIT(4))) == BIT(4) && (c->htpriv.candidate_tid_bitmap & BIT(1)),
+		      "%s: two requests, the second answered first: aggregation %#x, waiting %#x", who[role], c->htpriv.agg_enable_bitmap, c->htpriv.candidate_tid_bitmap);
+		rx_addba_rsp(peer, 0x80, 0, 1, 0);
+		CHECK((c->htpriv.agg_enable_bitmap & (BIT(1) | BIT(4))) == (BIT(1) | BIT(4)),
+		      "%s: two requests, both answered: aggregation %#x", who[role], c->htpriv.agg_enable_bitmap);
+		table_ok("ADDBA responses");
+	}
+
+	/*
+	 * An AP checks a silent station for life with an ADDBA request for class
+	 * 1 (expire_timeout_chk()): the answer to it is the sign of life, gives
+	 * the station its expiry back and leaves the class without aggregation,
+	 * as before. A response that is not the answer is no sign of life.
+	 */
+	c = ba_world(0, &peer);
+	if (!c)
+		return;
+	c->expire_to = 1;
+	c->state |= WIFI_STA_ALIVE_CHK_STATE;
+	ba_request(c, 1, 0x90, 1);
+	was = ba_snap(c);
+	rx_addba_rsp(peer, 0x91, 0, 1, 0);
+	rx_addba_rsp(peer, 0x90, 0, 1 + 8, 0);
+	CHECK(ba_same(c, &was), "life check: a response that is not the probe's answer counted (state %#x, expiry %d)", c->state, c->expire_to);
+	rx_addba_rsp(peer, 0x90, 0, 1, 0);
+	CHECK(!(c->state & WIFI_STA_ALIVE_CHK_STATE) && c->expire_to == sp->expire_to && rtw_ap_sta_associated(c),
+	      "life check: the probe's answer did not count (state %#x, expiry %d)", c->state, c->expire_to);
+	CHECK(c->htpriv.agg_enable_bitmap == 0 && c->htpriv.candidate_tid_bitmap == 0,
+	      "life check: the probe's answer left aggregation %#x, waiting %#x", c->htpriv.agg_enable_bitmap, c->htpriv.candidate_tid_bitmap);
+
+	/* a sleeping station is checked by its TIM bit, with no request: no ADDBA response is the sign of life */
+	c->expire_to = 5;
+	c->state |= WIFI_STA_ALIVE_CHK_STATE;
+	was = ba_snap(c);
+	rx_addba_rsp(peer, 0x90, 0, 1, 0);
+	rx_addba_rsp(peer, 0, 37, 0, 0);
+	CHECK(ba_same(c, &was), "life check without a request: an ADDBA response counted (state %#x, expiry %d)", c->state, c->expire_to);
+	table_ok("ADDBA responses and the life check");
 }
 
 /*
@@ -2907,6 +3170,7 @@ int main(void)
 	test_ap_stop_takes_nothing();
 	test_no_ds_bits_to_an_ap();
 	test_action_needs_an_association();
+	test_addba_response_answers_a_request();
 	test_coexistence_report_of_every_entry();
 	test_handshake_before_the_key();
 	test_port_at_authentication();

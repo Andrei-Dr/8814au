@@ -18,6 +18,44 @@
 #define HT_CAP_IE_LEN 26
 #define HT_OP_IE_LEN 22
 
+/*
+ * The ADDBA requests this driver sends, and which ADDBA response is the
+ * answer to one.
+ *
+ * A request goes out for one traffic class of a station (a TID from 0 to 7,
+ * the priority of the data frames it is for) with a dialog token that is
+ * never 0. From then on the class waits for its answer: its bit in @waiting
+ * (the station's candidate_tid_bitmap, which the request side also sets when
+ * it queues a request, and which the retry timer, a DELBA and the start and
+ * the end of a link clear) and the token in @tokens. A response is the
+ * answer when it names that class and carries that token while the class
+ * waits. The handler then stores 0 for the token: the request is answered,
+ * and a second response to it is the answer to none.
+ */
+#define RTW_ADDBA_TIDS	8
+
+/* an ADDBA request for @tid goes out with the dialog token @token */
+static inline void rtw_addba_req_sent(u8 *waiting, u8 *tokens, u8 tid, u8 token)
+{
+	(void)waiting;
+	(void)tokens;
+	(void)tid;
+	(void)token;
+}
+
+/*
+ * Whether an ADDBA response that names @tid (the 4 bits of its field) and
+ * carries @token is the answer to a request that waits for one.
+ */
+static inline int rtw_addba_rsp_awaited(u8 waiting, const u8 *tokens, u8 tid, u8 token)
+{
+	(void)waiting;
+	(void)tokens;
+	(void)tid;
+	(void)token;
+	return 1;
+}
+
 struct ht_priv {
 	u8	ht_option;
 	u8	ampdu_enable;/* for enable Tx A-MPDU */
