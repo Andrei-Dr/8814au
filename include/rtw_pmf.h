@@ -97,13 +97,13 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
 #define RTW_SA_QUERY_RETRY_MS	201
 #define RTW_SA_QUERY_TRIES	5
 /*
- * While the radio is away from the interface's operating channel (a scan
- * dwells elsewhere), the retry timer neither sends a request nor ends the
- * association: it waits for the return (sa_query_timer_hdl()). For at most
- * this long from the procedure's first request, longer than a scan of both
- * bands takes at the driver's dwell times; after it the procedure goes on
- * as it would on the channel, so that a radio held for good does not keep
- * an association that no answer comes for.
+ * While transmission is not handed back to the interface's operating channel
+ * (a scan holds the radio), the retry timer neither sends a request nor ends
+ * the association: it waits, and a request's retry interval counts on the
+ * channel only (sa_query_timer_hdl()). For at most this long from the
+ * procedure's first request, longer than a scan of both bands takes at the
+ * driver's dwell times; held for longer, the procedure is abandoned with no
+ * verdict, since the peer was not asked.
  */
 #define RTW_SA_QUERY_DEFER_MAX_MS	10000
 

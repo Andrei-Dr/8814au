@@ -1045,6 +1045,12 @@ struct rf_ctl_t {
 	_mutex offch_mutex;
 	u8 offch_state;
 	bool offch_by_rfk; /* the absence was begun by an RF calibration and nobody took it over */
+	/*
+	 * When transmission was last handed back to the operating channel (an
+	 * absence or a scan step ended): an SA Query request's retry interval
+	 * counts on the channel from then (rtw_sa_query_waits())
+	 */
+	systime opch_back_time;
 	u32 rfk_away_cnt; /* RF calibrations while linked with an away/back due to the AP */
 	ATOMIC_T tx_key_drain;	/* key hand-overs waiting for the transfers and the chip to empty: no dequeue */
 

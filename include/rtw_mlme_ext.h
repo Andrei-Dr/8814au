@@ -1152,6 +1152,8 @@ void addba_timer_hdl(void *ctx);
 #ifdef CONFIG_IEEE80211W
 void sa_query_timer_hdl(void *ctx);
 void rtw_sa_query_wake(_adapter *adapter);
+#else
+#define rtw_sa_query_wake(adapter) do {} while (0)
 #endif /* CONFIG_IEEE80211W */
 #if 0
 void reauth_timer_hdl(_adapter *padapter);

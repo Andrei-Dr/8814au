@@ -14840,33 +14840,62 @@ void clnt_sa_query_timeout(_adapter *padapter)
 }
 
 /*
- * Whether the SA Query procedure with @psta waits, instead of sending its
- * next request or taking its verdict. While the radio is away from the
- * interface's operating channel (rtw_radio_on_oper_ch(): a scan dwells
- * elsewhere), a request goes out where the peer does not listen and its
- * answer cannot come back, so a verdict then would end the association
- * over requests the peer never heard. The procedure waits for the return
- * with its tries and its verdict kept, for at most
- * RTW_SA_QUERY_DEFER_MAX_MS from its own first request (sa_query_since,
- * set by issue_action_SA_Query()), so that a radio held for longer does
- * not keep an association that no answer comes for. No procedure open, no
- * wait: the timer then finds nothing to do.
+ * Whether the retry timer of the SA Query procedure with @psta is done for
+ * this firing, instead of sending the next request or taking the verdict.
+ * The procedure's timeout counts only time in which a request could have
+ * been answered, each request's retry interval on the channel:
+ * - while transmission is not handed back to the operating channel
+ *   (rtw_rx_may_answer(): a scan or another absence holds the radio; the
+ *   operating channel's own turn in a scan too, where the AP keeps the
+ *   answer for a station that announced power save), the timer waits: no
+ *   request, no verdict, no try spent, asked again a retry interval later;
+ * - after the hand-back (rf_ctl_t.opch_back_time, recorded at each one),
+ *   the request out has a full retry interval from it: the time away is not
+ *   charged, nor the part of the interval before the leave;
+ * - held for RTW_SA_QUERY_DEFER_MAX_MS from the procedure's own first
+ *   request (sa_query_since, set by issue_action_SA_Query()), the procedure
+ *   is abandoned: no request, no verdict, the association stays as it is,
+ *   and the next cause taken on the operating channel starts a new one. A
+ *   verdict says the peer was asked and did not answer; this one was not
+ *   asked. A link whose AP is gone is ended by the keep-alive round, which
+ *   waits for the channel as well.
+ * When it waits, the timer is armed again here. No procedure open: not
+ * done, and the handler finds nothing to do.
  */
-static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta)
+static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta, const u8 *addr)
 {
 	_irqL irqL;
 	bool open;
 	systime since;
-
-	if (rtw_radio_on_oper_ch(padapter) == _TRUE)
-		return _FALSE;
+	s32 ms;
 
 	_enter_critical_bh(&psta->lock, &irqL);
 	open = psta->sa_query.sent != 0;
 	since = psta->sa_query_since;
 	_exit_critical_bh(&psta->lock, &irqL);
+	if (!open)
+		return _FALSE;
 
-	return open && rtw_get_passing_time_ms(since) < RTW_SA_QUERY_DEFER_MAX_MS;
+	if (rtw_rx_may_answer(padapter) == _TRUE) {
+		ms = rtw_get_passing_time_ms(adapter_to_rfctl(padapter)->opch_back_time);
+		if (ms < 0 || ms >= RTW_SA_QUERY_RETRY_MS)
+			return _FALSE;
+		ms = RTW_SA_QUERY_RETRY_MS - ms;
+	} else {
+		ms = rtw_get_passing_time_ms(since);
+		if (ms < 0 || ms >= RTW_SA_QUERY_DEFER_MAX_MS) {
+			/* the same procedure still open: an answer may have settled it, a cause begun another */
+			_enter_critical_bh(&psta->lock, &irqL);
+			if (psta->sa_query_since == since && rtw_sta_timer_due(psta, psta->sa_query_session))
+				rtw_sa_query_settled(&psta->sa_query);
+			_exit_critical_bh(&psta->lock, &irqL);
+			return _TRUE;
+		}
+		ms = RTW_SA_QUERY_RETRY_MS;
+	}
+
+	rtw_sta_set_timer(padapter, psta, addr, &psta->dot11w_expire_timer, &psta->sa_query_session, ms);
+	return _TRUE;
 }
 
 void sa_query_timer_hdl(void *ctx)
@@ -14897,12 +14926,9 @@ void sa_query_timer_hdl(void *ctx)
 	if (!rtw_sta_timer_due(psta, psta->sa_query_session))
 		return;
 
-	/* the procedure waits: no request, no verdict, no try spent; asked again later */
-	if (rtw_sa_query_waits(padapter, psta)) {
-		rtw_sta_set_timer(padapter, psta, addr,
-			&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
+	/* the procedure waits or was abandoned (rtw_sa_query_waits()): no request, no verdict, no try spent */
+	if (rtw_sa_query_waits(padapter, psta, addr))
 		return;
-	}
 
 	/*
 	 * The retry timeout: another request while the procedure has tries
@@ -14945,12 +14971,44 @@ void sa_query_timer_hdl(void *ctx)
 }
 
 /*
- * Transmission is handed back to the operating channel: the end of a scan,
- * its return between steps, the end of an absence (rtw_back_opch()).
- * Today: nothing is done.
+ * Transmission is handed back to the operating channel: the end of an
+ * absence (_rtw_back_opch(): remain-on-channel, an RF calibration), a
+ * scan's return between steps with transmission resumed, the end of a
+ * scan; the caller recorded the time (rf_ctl_t.opch_back_time). The SA
+ * Query timer of every station armed for its present association fires
+ * at once; sa_query_timer_hdl() then gives the request out a full retry
+ * interval on the channel before the next request or the verdict, and a
+ * timer with no procedure open finds nothing to do. Without this, the
+ * procedure moved on only when a retry tick happened to land on the
+ * channel. Every interface's stations: the hold was the radio's. Under
+ * sta_hash_lock, as rtw_sta_set_timer() arms, so that no timer is armed
+ * on an entry that rtw_free_stainfo() has taken out of the table; the
+ * session the timer was armed for is left as it is.
  */
 void rtw_sa_query_wake(_adapter *adapter)
 {
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	struct sta_priv *pstapriv;
+	struct sta_info *psta;
+	_list *phead, *plist;
+	_irqL irqL;
+	int i, j;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		pstapriv = &dvobj->padapters[i]->stapriv;
+		_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+		for (j = 0; j < NUM_STA; j++) {
+			phead = &pstapriv->sta_hash[j];
+			plist = get_next(phead);
+			while (rtw_end_of_queue_search(phead, plist) == _FALSE) {
+				psta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
+				plist = get_next(plist);
+				if (rtw_sta_timer_due(psta, psta->sa_query_session))
+					_set_timer(&psta->dot11w_expire_timer, 0);
+			}
+		}
+		_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	}
 }
 
 #endif /* CONFIG_IEEE80211W */
@@ -17016,8 +17074,10 @@ static void _rtw_back_opch(_adapter *adapter, bool rfk)
 		rtw_hal_macid_wakeup_all_used(adapter);
 		rtw_ps_annc(adapter, 0);
 
+		rfctl->opch_back_time = rtw_get_current_time();
 		rfctl->offch_state = OFFCHS_NONE;
 		rtw_mi_os_xmit_schedule(adapter);
+		rtw_sa_query_wake(adapter);
 	}
 
 	_exit_critical_mutex(&rfctl->offch_mutex, NULL);
@@ -17144,6 +17204,8 @@ void sitesurvey_set_offch_state(_adapter *adapter, u8 scan_state)
 	switch (scan_state) {
 	case SCAN_DISABLE:
 	case SCAN_BACK_OP:
+		/* back on the channel; with transmission not resumed yet, a later time does no harm */
+		rfctl->opch_back_time = rtw_get_current_time();
 		rfctl->offch_state = OFFCHS_NONE;
 		break;
 	case SCAN_START:
@@ -17438,8 +17500,10 @@ operation_by_state:
 		mlmeext_set_scan_state(pmlmeext, SCAN_BACK_OP);
 		ss->backop_time = rtw_get_current_time();
 
-		if (mlmeext_chk_scan_backop_flags(pmlmeext, SS_BACKOP_TX_RESUME))
+		if (mlmeext_chk_scan_backop_flags(pmlmeext, SS_BACKOP_TX_RESUME)) {
 			rtw_mi_os_xmit_schedule(padapter);
+			rtw_sa_query_wake(padapter);
+		}
 
 
 		goto operation_by_state;
@@ -17581,6 +17645,7 @@ operation_by_state:
 		rtw_rx_ampdu_apply(padapter);
 
 		mlmeext_set_scan_state(pmlmeext, SCAN_DISABLE);
+		rtw_sa_query_wake(padapter);
 
 		report_surveydone_event(padapter);
 #ifdef CONFIG_RTW_ACS
