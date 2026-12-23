@@ -1,0 +1,26 @@
+# What an operating mode notification does to a peer's VHT stream map: the
+# map of the association is kept beside the entry's map as
+# vht_mcs_map_cap and no notification ever changes it, and every
+# notification rebuilds the entry's map from it. Rebuilt from the stored map
+# the map could only lose streams (the rebuild keeps every stream already
+# marked unsupported unsupported), so a peer that lowered its stream count
+# and raised it again stayed lowered until it reassociated. These rules hold
+# the shape that fix has to keep: the rebuild reads the association's map
+# and nothing in the handler writes it, the entry's map is updated (and the
+# rate adaptation rebuilt) only when the rebuilt map differs from the
+# stored one, and every store of an association's map keeps its copy beside
+# it, so the handler never rebuilds a peer's map from a field nobody set.
+
+rule an operating mode notification rebuilds the entry's map from the map of the association
+in core/rtw_vht.c rtw_process_vht_op_mode_notify
+call rtw_vht_nss_to_mcsmap\(target_rxss, new_map, psta->vhtpriv\.vht_mcs_map_cap\);
+guard if \(_rtw_memcmp\(new_map, psta->vhtpriv\.vht_mcs_map, 2\) != _TRUE\) => update_ra = _TRUE; => _rtw_memcpy(psta->vhtpriv\.vht_mcs_map, new_map, 2); => rtw_hal_update_sta_ra_info\(padapter, psta\); before rtw_dm_ra_mask_wk_cmd\(padapter, \(u8 \*\)psta\);
+never _rtw_memcpy\(psta->vhtpriv\.vht_mcs_map_cap,
+never rtw_vht_nss_to_mcsmap\([^,]*, psta->vhtpriv\.vht_mcs_map_cap,
+never psta->vhtpriv\.vht_mcs_map_cap\[
+
+rule every store of a VHT map that comes from an association keeps its copy for the notifications
+in core/rtw_vht.c
+each rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pregistrypriv->vht_rx_mcs_map\); => _rtw_memcpy(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2);
+each _rtw_memcpy\(pvhtpriv_sta->vht_mcs_map, pcap_mcs, 2\); => _rtw_memcpy(pvhtpriv_sta->vht_mcs_map_cap, pcap_mcs, 2);
+each rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pcap_mcs\); => _rtw_memcpy(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2);

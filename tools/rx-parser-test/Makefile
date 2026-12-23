@@ -745,7 +745,9 @@ wep_extract.h: $(CORE)/rtw_security.c
 # suite selectors they compare against, and the rewrite of an RSN element's
 # PMKID list. The constants of getters_shim.h are checked
 # against the headers that define them, and the field macros those two use
-# are cut out of the driver's headers (GETTER_MACROS), not copied.
+# are cut out of the driver's headers (GETTER_MACROS), not copied. The two
+# stream-map functions of core/rtw_vht.c, the rule an operating mode
+# notification is built on, are cut out of that file by the same walk.
 GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wapi_ie_n \
 	rtw_get_sec_ie_n rtw_vendor_ie_attrs rtw_get_vendor_ie rtw_get_attr_of_run rtw_get_vendor_attr \
 	rtw_get_wps_ie_n rtw_get_wps_attr_n rtw_get_wps_attr_content_n rtw_get_p2p_merged_ies_len \
@@ -754,7 +756,7 @@ GETTERS := rtw_get_ie rtw_get_ie_ex_n rtw_get_wpa_ie rtw_get_wpa2_ie rtw_get_wap
 	rtw_ies_get_chbw rtw_action_frame_parse \
 	rtw_get_wpa_cipher_suite rtw_get_wpa2_cipher_suite rtw_get_akm_suite_bitmap \
 	rtw_parse_wpa_ie rtw_rsne_info_parse rtw_parse_wpa2_ie rtw_rsn_mfp_negotiated rtw_rsne_set_pmkid \
-	rtw_bcn_sec_parse
+	rtw_bcn_sec_parse rtw_vht_mcsmap_to_nss rtw_vht_nss_to_mcsmap
 GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_CAP_ELE_CHL_WIDTH \
 	GET_HT_OP_ELE_PRI_CHL GET_HT_OP_ELE_2ND_CHL_OFFSET GET_HT_OP_ELE_STA_CHL_WIDTH \
 	GET_VHT_OPERATION_ELE_CHL_WIDTH HAL_PRIME_CHNL_OFFSET_DONT_CARE HAL_PRIME_CHNL_OFFSET_LOWER \
@@ -769,7 +771,7 @@ GETTER_MACROS := BIT_LEN_MASK_8 LE_P1BYTE_TO_HOST_1BYTE LE_BITS_TO_1BYTE GET_HT_
 	GET_RSN_CAP_MFP_OPTION MFP_NO MFP_INVALID MFP_OPTIONAL MFP_REQUIRED \
 	P2P_ATTR_DEVICE_ID P2P_ATTR_DEVICE_INFO ETH_ALEN
 GETTER_MACRO_HDRS := $(addprefix $(PARSER_INC)/,basic_types.h rtw_ht.h rtw_vht.h rtw_rf.h wifi.h ieee80211.h)
-getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $(PARSER_INC)/cmn_info/rtw_sta_info.h
+getters_extract.h: $(CORE)/rtw_ieee80211.c $(CORE)/rtw_vht.c getters_shim.h $(GETTER_MACRO_HDRS) $(PARSER_INC)/cmn_info/rtw_sta_info.h
 	@grep -Eq '^#define[[:space:]]+_HT_EXTRA_INFO_IE_[[:space:]]+61([[:space:]]|$$)' $(PARSER_INC)/wifi.h && \
 	 grep -Eq '^[[:space:]]*EID_OpModeNotification[[:space:]]*=[[:space:]]*199[[:space:]]*,' $(PARSER_INC)/wifi.h || \
 		{ echo "rtw_rx_ie.h: the element IDs of rtw_bcn_ie_min_len() differ from wifi.h"; exit 1; }
@@ -804,7 +806,7 @@ getters_extract.h: $(CORE)/rtw_ieee80211.c getters_shim.h $(GETTER_MACRO_HDRS) $
 	                                     if (w[m] in want) { p = 1; got[w[m]] = 1 } } \
 	     p { print } p && /^}/ { p = 0; print "" } \
 	     END { for (k in want) if (!(k in got)) { print "getters_extract.h: " k " not found" > "/dev/stderr"; bad = 1 } \
-	           exit bad }' $< >> $@ || { rm -f $@; exit 1; }
+	           exit bad }' $< $(CORE)/rtw_vht.c >> $@ || { rm -f $@; exit 1; }
 
 # The set-key guard of the driver, cut out of its source files whole: the
 # cipher a set-key call names, whether the key handed over is the one in

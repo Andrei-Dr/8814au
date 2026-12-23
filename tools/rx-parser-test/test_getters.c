@@ -4,7 +4,9 @@
  * parsers of that file that read a width and an action code, built from the
  * driver's source (getters_extract.h): known answers at the edges of the
  * buffer they are given. Every buffer is exactly as long as the length the
- * getter is handed, so a byte read past it trips the address sanitizer.
+ * getter is handed, so a byte read past it trips the address sanitizer. The
+ * stream-map rule an operating mode notification is built on, of
+ * core/rtw_vht.c and cut out by the same walk, is checked here too.
  */
 #include "t.h"
 #include "getters_shim.h"
@@ -1492,6 +1494,42 @@ static void test_bcn_sec_unreadable(void)
 	t_exact_free(b, n);
 }
 
+/*
+ * The stream maps of core/rtw_vht.c, the rule an operating mode notification
+ * is built on: the notification of n streams keeps every stream of the map
+ * it is computed from that is within n and every stream already marked
+ * unsupported unsupported, so a map rebuilt from itself can only lose
+ * streams. The driver rebuilds from the map of the association, kept beside
+ * the entry's, which gives the streams back when the peer asks for them
+ * again; the last case computes from the lowered map, the behavior the fix
+ * replaces, and shows it stays lowered.
+ */
+static void test_vht_stream_maps(void)
+{
+	/* an association of 2 streams: NSS 1-2 to MCS 9, NSS 3-8 unsupported */
+	u8 assoc[2] = { 0xfa, 0xff };
+	u8 lowered[2], rebuilt[2];
+
+	CHECK(rtw_vht_mcsmap_to_nss(assoc) == 2, "the association's map reads as %u streams", (unsigned)rtw_vht_mcsmap_to_nss(assoc));
+
+	/* the notification of 1 stream, computed over the association's map: a 1-stream map */
+	rtw_vht_nss_to_mcsmap(1, lowered, assoc);
+	CHECK(rtw_vht_mcsmap_to_nss(lowered) == 1, "1 stream of the 2-stream map: %02x %02x", lowered[0], lowered[1]);
+
+	/* computed from the association's map, as the driver does: the notification
+	 * of 2 streams gives them back, and one of 3 changes nothing */
+	rtw_vht_nss_to_mcsmap(2, rebuilt, assoc);
+	CHECK(rebuilt[0] == assoc[0] && rebuilt[1] == assoc[1], "2 streams from the association's map: %02x %02x", rebuilt[0], rebuilt[1]);
+	rtw_vht_nss_to_mcsmap(3, rebuilt, assoc);
+	CHECK(rebuilt[0] == assoc[0] && rebuilt[1] == assoc[1], "3 streams from the association's map: %02x %02x", rebuilt[0], rebuilt[1]);
+
+	/* the behavior the fix replaces: the same notification computed from the
+	 * lowered map keeps it lowered */
+	rtw_vht_nss_to_mcsmap(2, rebuilt, lowered);
+	CHECK(rebuilt[0] == lowered[0] && rebuilt[1] == lowered[1] && rebuilt[0] != assoc[0],
+	      "2 streams from the lowered map: %02x %02x", rebuilt[0], rebuilt[1]);
+}
+
 void test_getters(void)
 {
 	test_get_ie();
@@ -1508,4 +1546,5 @@ void test_getters(void)
 	test_rsne_set_pmkid();
 	test_bcn_sec_unreadable();
 	test_bcn_sec();
+	test_vht_stream_maps();
 }

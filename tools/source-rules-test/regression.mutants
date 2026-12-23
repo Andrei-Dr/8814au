@@ -2360,3 +2360,31 @@ perl s/#define BSS_EX_TLV_IES_LEN\(bss_ex\) .*\n/#define BSS_EX_TLV_IES_LEN(bss_
 mutant regression 1514 (ie-length-bounds.rules): the kernel warning is put back into the WPS lookup's length refusal
 file core/rtw_ieee80211.c
 perl s/\tif \(in_len > INT_MAX\) \{\n/\tif (in_len > INT_MAX) {\n\t\trtw_warn_on(1);\n/
+
+mutant regression 1520 (vht-opm.rules): the notification rebuilds the entry's map from the entry's stored map again
+file core/rtw_vht.c
+perl s/rtw_vht_nss_to_mcsmap\(target_rxss, new_map, psta->vhtpriv\.vht_mcs_map_cap\);/rtw_vht_nss_to_mcsmap(target_rxss, new_map, psta->vhtpriv.vht_mcs_map);/
+
+mutant regression 1521 (vht-opm.rules): the notification lowers the map of the association with the entry's
+file core/rtw_vht.c
+perl s/(\t\t_rtw_memcpy\(psta->vhtpriv\.vht_mcs_map, new_map, 2\);\n)/$1\t\t_rtw_memcpy(psta->vhtpriv.vht_mcs_map_cap, new_map, 2);\n/
+
+mutant regression 1522 (vht-opm.rules): the notification rebuilds the map of the association itself
+file core/rtw_vht.c
+perl s/rtw_vht_nss_to_mcsmap\(target_rxss, new_map, psta->vhtpriv\.vht_mcs_map_cap\);/rtw_vht_nss_to_mcsmap(target_rxss, psta->vhtpriv.vht_mcs_map_cap, new_map);/
+
+mutant regression 1523 (vht-opm.rules): the adapter's default map is not kept as a map of the association
+file core/rtw_vht.c
+perl s/(rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pregistrypriv->vht_rx_mcs_map\);\n)\t_rtw_memcpy\(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2\);\n/$1/
+
+mutant regression 1524 (vht-opm.rules): the AP's store of a station's association map keeps no copy for the notifications
+file core/rtw_vht.c
+perl s/\t_rtw_memcpy\(pvhtpriv_sta->vht_mcs_map_cap, pcap_mcs, 2\);\n//
+
+mutant regression 1525 (vht-opm.rules): the joined AP's map is not kept as the map of the association
+file core/rtw_vht.c
+perl s/(rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pcap_mcs\);\n)\t_rtw_memcpy\(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2\);\n/$1/
+
+mutant regression 1526 (vht-opm.rules): the entry's map update goes by the stream counts again, not by the maps
+file core/rtw_vht.c
+perl s/if \(_rtw_memcmp\(new_map, psta->vhtpriv\.vht_mcs_map, 2\) != _TRUE\)/if (target_rxss != rtw_vht_mcsmap_to_nss(psta->vhtpriv.vht_mcs_map))/
