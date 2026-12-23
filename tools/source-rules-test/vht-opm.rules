@@ -9,7 +9,9 @@
 # and nothing in the handler writes it, the entry's map is updated (and the
 # rate adaptation rebuilt) only when the rebuilt map differs from the
 # stored one, and every store of an association's map keeps its copy beside
-# it, so the handler never rebuilds a peer's map from a field nobody set.
+# it, so the handler never rebuilds a peer's map from a field nobody set. The
+# copy is stored right behind each store of a map that comes from an
+# association, and an order check holds it there.
 
 rule an operating mode notification rebuilds the entry's map from the map of the association
 in core/rtw_vht.c rtw_process_vht_op_mode_notify
@@ -19,8 +21,10 @@ never _rtw_memcpy\(psta->vhtpriv\.vht_mcs_map_cap,
 never rtw_vht_nss_to_mcsmap\([^,]*, psta->vhtpriv\.vht_mcs_map_cap,
 never psta->vhtpriv\.vht_mcs_map_cap\[
 
-rule every store of a VHT map that comes from an association keeps its copy for the notifications
-in core/rtw_vht.c
-each rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pregistrypriv->vht_rx_mcs_map\); => _rtw_memcpy\(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2\);
-each _rtw_memcpy\(pvhtpriv_sta->vht_mcs_map, pcap_mcs, 2\); => _rtw_memcpy\(pvhtpriv_sta->vht_mcs_map_cap, pcap_mcs, 2\);
-each rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pcap_mcs\); => _rtw_memcpy\(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2\);
+rule every store of a VHT map that comes from an association keeps its copy for the notifications, right behind it
+in core/rtw_vht.c rtw_vht_use_default_setting
+order rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pregistrypriv->vht_rx_mcs_map\); => _rtw_memcpy\(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2\);
+in core/rtw_vht.c update_sta_vht_info_apmode
+order _rtw_memcpy\(pvhtpriv_sta->vht_mcs_map, pcap_mcs, 2\); => _rtw_memcpy\(pvhtpriv_sta->vht_mcs_map_cap, pcap_mcs, 2\);
+in core/rtw_vht.c VHT_caps_handler
+order rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pcap_mcs\); => _rtw_memcpy\(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2\);
