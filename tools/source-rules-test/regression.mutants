@@ -4759,3 +4759,7 @@ perl s/pmgntframe->padapter->xmitpriv\.mgnt_frame_room;/XMIT_EXTBUF_SHARE_SZ;/
 mutant regression 2478 (mgnt-room.rules): the one writer of a management frame's room stores the larger share the buffers are allocated with
 file core/rtw_xmit.c
 perl s/pxmitpriv->mgnt_frame_room = XMIT_EXTBUF_ALLOC_SZ;/pxmitpriv->mgnt_frame_room = XMIT_EXTBUF_SHARE_SZ;/
+
+mutant regression 2479 (mgnt-room.rules): a left-out Wi-Fi Display element of an association request is logged under the shared vendor element ID
+file core/rtw_mlme_ext.c
+perl s/rtw_mgnt_no_room\(padapter, RTW_MGNT_TAG_WFD\);\n(\t\*\n)?/rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);\n/

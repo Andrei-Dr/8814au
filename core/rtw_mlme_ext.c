@@ -4556,6 +4556,13 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame)
  * where they are allocated) from buf_addr, its TX descriptor included. One
  * end for every builder that tests its room.
  *
+ * It is one frame's room, not the whole allocation: with USB aggregation
+ * the buffers are allocated larger because several frames share one bus
+ * transfer, and what lies past one frame's room belongs to the other
+ * frames. The member has one writer, where the buffers are allocated, and
+ * no build allocates them smaller (the re-creation of them in
+ * core/rtw_mp.c is under #if 0 and has no caller).
+ *
  * The buffer's own recorded end (xmit_buf.pend) is not used: it is set only
  * for the SDIO and gSPI buses (core/rtw_xmit.c).
  */
@@ -4567,15 +4574,27 @@ static inline u8 *rtw_mgnt_frame_end(struct xmit_frame *pmgntframe)
 /*
  * An element of a management frame the driver builds found no room in its
  * frame, which then goes out without it. One line a minute at most for each
- * element ID on each adapter.
+ * tag on each adapter: the tag is the element ID, and for the vendor
+ * elements the driver puts in from a stored or a built source, one of the
+ * RTW_MGNT_TAG_* values (IDs the standard leaves unassigned), so one element
+ * left out does not hide another for a minute and the line says which.
  */
-static inline void rtw_mgnt_no_room(_adapter *padapter, u8 eid)
+#define RTW_MGNT_TAG_WPS	240
+#define RTW_MGNT_TAG_P2P	241
+#define RTW_MGNT_TAG_WFD	242
+#define RTW_MGNT_TAG_WPS_P2P	243
+#define RTW_MGNT_TAG_8812A	244
+
+static inline void rtw_mgnt_no_room(_adapter *padapter, u8 tag)
 {
 #ifdef CONFIG_RTW_DEBUG
 	if (rtw_drv_log_level >= _DRV_ALWAYS_
-	    && rtw_bcn_log_due(&padapter->stapriv.mgnt_no_room, eid, (u32)jiffies, 60 * HZ))
-		RTW_PRINT(ADPT_FMT" no room in a management frame for element %u: left out\n"
-			, ADPT_ARG(padapter), eid);
+	    && rtw_bcn_log_due(&padapter->stapriv.mgnt_no_room, tag, (u32)jiffies, 60 * HZ))
+		RTW_PRINT(ADPT_FMT" no room in a management frame for element %u (%s): left out\n"
+			, ADPT_ARG(padapter), tag
+			, tag == RTW_MGNT_TAG_WPS ? "WPS" : tag == RTW_MGNT_TAG_P2P ? "P2P"
+			: tag == RTW_MGNT_TAG_WFD ? "Wi-Fi Display" : tag == RTW_MGNT_TAG_WPS_P2P ? "WPS and P2P"
+			: tag == RTW_MGNT_TAG_8812A ? "8812A vendor" : "by ID");
 #endif
 }
 
@@ -6448,7 +6467,7 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 		u32 ies_len = rtw_mlme_copy_ies_room(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_RESP) | BIT(RTW_MLME_IE_P2P_PROBE_RESP), pframe, rtw_frame_room(pframe, end), &no_room);
 
 		if (no_room)
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WPS_P2P);
 		pattrib->pktlen += ies_len;
 		pframe += ies_len;
 	} else
@@ -6621,7 +6640,7 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 		if (rtw_frame_room(pframe, end) >= 2 + sizeof(wpsie))
 			pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, wpsielen, (unsigned char *) wpsie, &pattrib->pktlen);
 		else
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WPS);
 
 
 		if (rtw_frame_room(pframe, end) >= 2 + MAX_P2P_IE_LEN) {
@@ -6629,7 +6648,7 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 			pframe += p2pielen;
 			pattrib->pktlen += p2pielen;
 		} else
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_P2P);
 	}
 
 #ifdef CONFIG_WFD
@@ -6638,7 +6657,7 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 
 		wfdielen = rtw_append_probe_resp_wfd_ie_room(padapter, pframe, rtw_frame_room(pframe, end), &no_room);
 		if (no_room)
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WFD);
 		pframe += wfdielen;
 		pattrib->pktlen += wfdielen;
 	}
@@ -9323,7 +9342,7 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 				no_room = true;
 		}
 		if (no_room)
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_P2P);
 
 		pframe += len;
 		pattrib->pktlen += len;
@@ -9336,7 +9355,7 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 		no_room = false;
 		len = rtw_append_probe_resp_wfd_ie_room(padapter, pframe, rtw_frame_room(pframe, end), &no_room);
 		if (no_room)
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WFD);
 		pframe += len;
 		pattrib->pktlen += len;
 #endif
@@ -9382,7 +9401,7 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 	if (rtw_frame_room(pframe, end) >= 2 + 7)
 		pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen);
 	else
-		rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+		rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_8812A);
 #endif/*CONFIG_RTL8812A*/
 
 #if defined(CONFIG_APPEND_VENDOR_IE_ENABLE) && defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)
@@ -9760,7 +9779,9 @@ void issue_auth(_adapter *padapter, struct sta_info *psta, unsigned short status
 /*
  * The association (or reassociation) response to pstat. Nothing is written at
  * or past the end of the room the frame has (rtw_mgnt_frame_end()): the
- * header, the fixed fields and the rates, 54 bytes at most, always fit; every
+ * header (24), the fixed fields (6), the rates (2 + 8, and 2 + 4 more, as
+ * rate_set[12] holds at most 12: core/rtw_ap.c) and the timeout element
+ * (2 + 5), 53 bytes at most, always fit; every
  * element behind them goes in only if it fits whole, else it is left out and
  * the response goes without it.
  */
@@ -9941,7 +9962,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 		u32 wps_len = rtw_mlme_copy_ies_room(pmlmepriv, BIT(RTW_MLME_IE_WPS_ASSOC_RESP), pframe, rtw_frame_room(pframe, end), &no_room);
 
 		if (no_room)
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WPS);
 		pframe += wps_len;
 		pattrib->pktlen += wps_len;
 	}
@@ -9960,7 +9981,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 				no_room = true;
 		}
 		if (no_room)
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_P2P);
 		pframe += len;
 		pattrib->pktlen += len;
 	}
@@ -9971,7 +9992,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 
 		wfdielen = rtw_append_assoc_resp_wfd_ie(padapter, pframe, rtw_frame_room(pframe, end), &no_room);
 		if (no_room)
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WFD);
 		pframe += wfdielen;
 		pattrib->pktlen += wfdielen;
 	}
@@ -9982,7 +10003,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 	if (rtw_frame_room(pframe, end) >= 2 + 7)
 		pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen );
 	else
-		rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+		rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_8812A);
 #endif/*CONFIG_RTL8812A*/
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
 	pattrib->pktlen += rtw_build_vendor_ie(padapter, pmgntframe, &pframe, WIFI_ASSOCRESP_VENDOR_IE_BIT);
@@ -10332,7 +10353,7 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 		pframe += p2p_len;
 		pattrib->pktlen += p2p_len;
 		if (no_room)
-			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+			rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_P2P);
 	} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 	{
@@ -10469,7 +10490,7 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 	pframe += wfdielen;
 	pattrib->pktlen += wfdielen;
 	if (no_room)
-		rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+		rtw_mgnt_no_room(padapter, RTW_MGNT_TAG_WFD);
 #endif
 #endif /* CONFIG_P2P */
 
