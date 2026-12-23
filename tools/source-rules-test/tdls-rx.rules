@@ -4,7 +4,8 @@
 #
 # The receive path hands the handlers a frame only once the reassembly and
 # the integrity check have given it back, read through that frame's own
-# attributes, and takes nothing off it again.
+# attributes, and takes nothing off it again; a frame the handlers refuse
+# goes back to the receive pool.
 
 rule a data frame is handed to the TDLS handlers only once the reassembly and the integrity check have given it back, and is read through its own attributes
 in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
@@ -16,3 +17,7 @@ never orig_prframe
 never _TKIP_
 in core/rtw_recv.c OnTDLS under CONFIG_TDLS
 never _TKIP_
+
+rule a data frame the TDLS handlers refuse goes back to the receive pool, once
+in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
+guard if \(OnTDLS\(padapter, prframe\) == _FAIL\) \{ => rtw_free_recvframe\(prframe, pfree_recv_queue\); => ret = _FAIL; => goto _exit_recv_func;

@@ -312,6 +312,23 @@ static void test_posthandle(void)
 	pdone(f);
 	pdone(m);
 
+	/* a frame the handlers refuse is not received, and goes back to the pool once */
+	f = pframe(0, tdls_type, CCMP, 40, 8);
+	CHECK(run(D_PASS, _FAIL, f, NULL) == _FAIL && p.ontdls_calls == 1 && p.up_calls == 0,
+	      "a frame the handlers refuse is handed on (%d)", p.up_calls);
+	CHECK(p.freed[0] == 1, "a frame the handlers refuse is freed once, not %d times", p.freed[0]);
+	pdone(f);
+
+	/* the same after a reassembly: the MSDU goes back, the fragment is not freed again */
+	f = pframe(1, tdls_type, CCMP, 20, 8);
+	m = pframe(2, tdls_type, CCMP, 60, 8);
+	run(D_REASSEMBLED, _FAIL, f, m);
+	CHECK(p.ontdls_id == 2 && p.up_calls == 0, "a refused MSDU is handed on (%d)", p.up_calls);
+	CHECK(p.freed[1] == 1 && p.freed[2] == 1, "a refused MSDU: the fragment freed %d times, the MSDU %d times",
+	      p.freed[1], p.freed[2]);
+	pdone(f);
+	pdone(m);
+
 	/* not a TDLS frame, or one without its category in front of its ICV: not handled, handed on */
 	f = pframe(0, ipv4_type, CCMP, 40, 8);
 	run(D_PASS, _SUCCESS, f, NULL);
