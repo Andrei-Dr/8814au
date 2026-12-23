@@ -7893,14 +7893,14 @@ void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason)
 			RTW_INFO("WNM: RTW_WLAN_ACTION_WNM_BTM_RSP sent. reason = %d\n", reason);			
 			break;		
 		default:
-			goto exit;
+			/* not built: the frame and its buffer go back to their pools */
+			rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
+			rtw_free_xmitframe(pxmitpriv, pmgntframe);
+			return;
 	}	
 	
 	pattrib->last_txcmdsz = pattrib->pktlen;
 	dump_mgntframe(padapter, pmgntframe);
-
-exit:	
-	return;
 }
 #endif
 

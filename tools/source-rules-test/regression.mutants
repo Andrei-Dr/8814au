@@ -2532,3 +2532,35 @@ perl s/if \(psta && !trx_type && psecuritypriv/if (psta && trx_type && psecurity
 mutant regression 1585 (tx-classify.rules): a second message, sent or received, ends the key handshake
 file core/rtw_wlan_util.c
 perl s/(\tcase RTW_EAPOL_4WAY_4:\n)/$1\t\tif (psta)\n\t\t\tpsta->state &= (~WIFI_UNDER_KEY_HANDSHAKE);\n/
+
+mutant regression 1386 (mgnt-free.rules): a WNM action frame that is not built leaves with its frame and its buffer
+file core/rtw_mlme_ext.c
+perl s/(\t\tdefault:\n\t\t\t\/\* not built:[^\n]*\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
+
+mutant regression 1387 (mgnt-free.rules): a WNM action frame that is not built gives its frame back and keeps the buffer
+file core/rtw_mlme_ext.c
+perl s/(\t\tdefault:\n\t\t\t\/\* not built:[^\n]*\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n/$1/
+
+mutant regression 1388 (mgnt-free.rules): the WNM action builder's exit stands ahead of the two frees
+file core/rtw_mlme_ext.c
+perl s/(\t\tdefault:\n\t\t\t\/\* not built:[^\n]*\n)(\t+rtw_free_xmitbuf\([^\n]*\n\t+rtw_free_xmitframe\([^\n]*\n)(\t+return;\n)/$1$3$2/
+
+mutant regression 1389 (mgnt-free.rules): a WNM action frame that is not built gives its buffer back and keeps the frame
+file core/rtw_mlme_ext.c
+perl s/(\t\tdefault:\n\t\t\t\/\* not built:[^\n]*\n\t+rtw_free_xmitbuf\([^\n]*\n)\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
+
+mutant regression 1390 (mgnt-free.rules): a WNM action frame goes back to its pool before the buffer is read from it
+file core/rtw_mlme_ext.c
+perl s/(\t\tdefault:\n\t\t\t\/\* not built:[^\n]*\n)(\t+rtw_free_xmitbuf\([^\n]*\n)(\t+rtw_free_xmitframe\([^\n]*\n)/$1$3$2/
+
+mutant regression 1391 (mgnt-free.rules): the WNM action builder has one more exit between the allocation and the hand-over, with nothing given back
+file core/rtw_mlme_ext.c
+perl s/(\tpframe = rtw_set_fixed_ie\(pframe, 1, &\(action\), &\(pattrib->pktlen\)\);\n\n)(\tswitch \(action\) \{\n\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:)/$1\tif (!reason)\n\t\treturn;\n$2/
+
+mutant regression 1392 (mgnt-free.rules): the WNM action builder leaves through a goto between the allocation and the hand-over
+file core/rtw_mlme_ext.c
+perl s/(\tpframe = rtw_set_fixed_ie\(pframe, 1, &\(action\), &\(pattrib->pktlen\)\);\n\n)(\tswitch \(action\) \{\n\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:)/$1\tif (!reason)\n\t\tgoto out;\n$2/
+
+mutant regression 1393 (mgnt-free.rules): the WNM action builder takes its exit for a BSS transition response too, which is then never sent
+file core/rtw_mlme_ext.c
+perl s/(RTW_INFO\("WNM: RTW_WLAN_ACTION_WNM_BTM_RSP sent\. reason = %d\\n", reason\);[ \t]*\n)\t+break;[ \t]*\n(\t\tdefault:\n\t\t\t\/\* not built:)/$1$2/
