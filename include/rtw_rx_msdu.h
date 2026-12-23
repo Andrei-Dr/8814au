@@ -3,14 +3,18 @@
  * What may be handed to the stack.
  *
  * An MSDU is an Ethernet frame by the time it is delivered, whether it came
- * alone in a data frame or as one of the subframes of an A-MSDU. Two things
+ * alone in a data frame or as one of the subframes of an A-MSDU. Three things
  * are decided on it here, as mac80211 decides them:
  *
  * - the gate (rtw_rx_msdu_gate): a link with a key takes nothing that was
  *   not protected with it, and nothing at all before the 802.1X port of the
  *   peer is open. The one exception is the key handshake itself (EAPOL),
  *   which has to work before there is a key, and which is taken only when
- *   addressed to this station;
+ *   addressed to this station or to the PAE group address;
+ *
+ * - what an access point sends back to the air (rtw_rx_ap_may_forward): a
+ *   frame for another station of its BSS or for a group address, and never
+ *   the key handshake, which the gate took without asking for a key;
  *
  * - the walk over an A-MSDU (rtw_rx_amsdu_next): the bit that makes a
  *   frame an A-MSDU is not covered by the frame's integrity check, so an
@@ -62,7 +66,9 @@ enum rtw_rx_gate {
  *
  * EAPOL is taken, protected or not, when addressed to this station or to
  * the PAE group address, and never otherwise: an access point must not
- * forward it, and a station has no use for someone else's handshake.
+ * forward it, and a station has no use for someone else's handshake. What
+ * is taken here an access point does not forward either: the PAE group
+ * address is a group address (rtw_rx_ap_may_forward()).
  */
 static inline enum rtw_rx_gate rtw_rx_msdu_gate(const u8 *eth, const u8 *own, int port_open,
 						int is_protected, int key_set)
@@ -108,13 +114,23 @@ static inline int rtw_rx_key_expected(int cipher_set, int ap_bss_keyed)
  * address. The caller finds whom the frame is for; this says whether it may
  * go there at all.
  *
+ * Never an 802.1X frame, whomever it is addressed to. 802.1X runs between
+ * one station and the authenticator, and the gate above takes it from a
+ * station that has no key yet, ahead of the port: forwarded, it is a frame
+ * of that station's making which the access point sends on as traffic of
+ * its BSS, to every station when it is addressed to the PAE group address,
+ * which is a group address. mac80211 bridges no frame of the control port
+ * protocol either.
+ *
  * Not a frame for the access point itself, and not one too short to hold an
- * Ethernet header: its destination cannot be read. Both go to the stack and
- * nowhere else.
+ * Ethernet header: neither its type nor its destination can be read. All
+ * of these go to the stack and nowhere else.
  */
 static inline int rtw_rx_ap_may_forward(const u8 *eth, u32 len, const u8 *own)
 {
 	if (len < RTW_RX_ETH_HLEN)
+		return 0;
+	if (eth[12] == (RTW_RX_ETH_P_PAE >> 8) && eth[13] == (RTW_RX_ETH_P_PAE & 0xff))
 		return 0;
 	if (rtw_rx_addr_equal(eth, own))
 		return 0;

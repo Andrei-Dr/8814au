@@ -504,6 +504,20 @@ mutant "forward: a frame too short for an Ethernet header goes back to the air" 
 	's/(rtw_rx_ap_may_forward\(const u8 \*eth, u32 len, const u8 \*own\)\n\{\n)\tif \(len < RTW_RX_ETH_HLEN\)\n\t\treturn 0;\n/$1/'
 mutant "forward: a frame one byte short of an Ethernet header goes back to the air" $M \
 	's/(rtw_rx_ap_may_forward\(const u8 \*eth, u32 len, const u8 \*own\)\n\{\n\tif \(len < RTW_RX_ETH_HLEN)\)/$1 - 1)/'
+mutant "forward: 802.1X goes back to the air" $M \
+	's/\tif \(eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\)\)\n\t\treturn 0;\n//'
+mutant "forward: the EtherType of 802.1X compared in the wrong byte order" $M \
+	's/\tif \(eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\)\)\n\t\treturn 0;\n/\tif (eth[13] == (RTW_RX_ETH_P_PAE >> 8) \&\& eth[12] == (RTW_RX_ETH_P_PAE \& 0xff))\n\t\treturn 0;\n/'
+mutant "forward: only the first byte of the EtherType compared" $M \
+	's/\tif \(eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\)\)\n\t\treturn 0;\n/\tif (eth[12] == (RTW_RX_ETH_P_PAE >> 8))\n\t\treturn 0;\n/'
+mutant "forward: only the second byte of the EtherType compared" $M \
+	's/\tif \(eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\)\)\n\t\treturn 0;\n/\tif (eth[13] == (RTW_RX_ETH_P_PAE \& 0xff))\n\t\treturn 0;\n/'
+mutant "forward: 802.1X to one station goes back to the air, only a group is spared it" $M \
+	's/\tif \((eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\))\)\n\t\treturn 0;\n/\tif (rtw_rx_addr_is_group(eth) \&\& $1)\n\t\treturn 0;\n/'
+mutant "forward: 802.1X to a group address goes back to the air, only a station is spared it" $M \
+	's/\tif \((eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\))\)\n\t\treturn 0;\n/\tif (!rtw_rx_addr_is_group(eth) \&\& $1)\n\t\treturn 0;\n/'
+mutant "forward: only 802.1X goes back to the air" $M \
+	's/\tif \((eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\))\)\n\t\treturn 0;\n/\tif (!($1))\n\t\treturn 0;\n/'
 
 I=rtw_rx_ie.h
 mutant "elements: header not required" $I \

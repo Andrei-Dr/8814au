@@ -535,7 +535,9 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 			/*
 			 * What goes back to the air, to its station or to the
 			 * BSS, is rtw_rx_ap_may_forward()'s to say, ahead of the
-			 * lookup and of the copy made for the BSS.
+			 * lookup and of the copy made for the BSS. An 802.1X
+			 * frame never does, whomever it is addressed to: it goes
+			 * up, as a frame for the AP itself.
 			 */
 			if (rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter))) {
 				/* RTW_INFO("not ap psta=%p, addr=%pM\n", psta, ehdr->h_dest); */
