@@ -78,6 +78,12 @@ mutant "SAE sequence checked by the driver" $M \
 	's/if \(!sae_up && seq != 1 && /if (seq != 1 \&\& /'
 mutant "a first frame does not start an exchange over" $M \
 	's/if \(!sae_up && seq != 1 && /if (!sae_up \&\& /'
+mutant "an Authentication frame taken while the radio is away from the operating channel" $M \
+	's/\tif \(!sae_up && rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n//'
+mutant "an SAE frame away from the operating channel not handed to user space" $M \
+	's/if \(!sae_up && rtw_radio_on_oper_ch\(padapter\) != _TRUE\)/if (rtw_radio_on_oper_ch(padapter) != _TRUE)/'
+mutant "the refusal of an SAE frame sent while the radio is away" $M \
+	's/(\/\* the refusal of an SAE frame taken away[^\n]*\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/'
 mutant "an associated station without PMF not kept" $M \
 	's/\tkeep = associated;\n/\tkeep = _FALSE;\n/'
 mutant "the end of an exchange read from the state" $M \

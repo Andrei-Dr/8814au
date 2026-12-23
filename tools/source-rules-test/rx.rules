@@ -525,6 +525,18 @@ rule an SA Query procedure starts only while the radio is on the operating chann
 in core/rtw_mlme_ext.c rtw_sa_query_start
 guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return; before (_enter_critical_bh|rtw_sa_query_begin|issue_action_SA_Query)\(
 
+# An AP takes an Authentication frame only while the radio is on its
+# operating channel: every answer of OnAuth() would go out where the frame
+# was taken, and a frame taken where a scan dwells was not sent to this BSS
+# on its channel. Nothing of the frame is taken, the station table
+# included. An SAE frame goes to user space all the same (user space
+# answers it); a refusal of the driver's own is not sent for it there.
+rule an AP takes an Authentication frame only while the radio is on its operating channel, an SAE frame for user space aside
+in core/rtw_mlme_ext.c OnAuth
+guard if \(!sae_up && rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return _FAIL; before (rtw_ap_linking_test_force_auth_fail|rtw_access_ctrl|rtw_get_stainfo_session|rtw_ap_sta_alloc|rtw_sa_query_start|issue_auth)\(
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return _FAIL; before issue_auth\(padapter, pstat, \(unsigned short\)status\);
+count 2 rtw_radio_on_oper_ch\(
+
 # What the driver does by its own decision on a link, every few seconds,
 # waits while the radio is away from the operating channel: a probe request
 # or a keep-alive toward a peer there would go out on a channel the peer is

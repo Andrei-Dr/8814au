@@ -2305,6 +2305,14 @@ mutant regression 2430 (rx.rules): the SA Query retry timer spends a try for who
 file core/rtw_mlme_ext.c
 perl s/missed = rtw_sta_timer_due\(psta, session\) && psta->sa_query.sent == sent;/missed = psta->sa_query.sent == sent;/
 
+mutant regression 2431 (rx.rules): an AP takes an Authentication frame wherever the radio is
+file core/rtw_mlme_ext.c
+perl s/\tif \(!sae_up && rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n//
+
+mutant regression 2432 (rx.rules): an AP refuses an SAE frame with a frame of its own wherever the radio is
+file core/rtw_mlme_ext.c
+perl s/(\/\* the refusal of an SAE frame taken away[^\n]*\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s

@@ -2621,6 +2621,25 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 
 	RTW_INFO("auth alg=%x, seq=%X\n", algorithm, seq);
 
+#ifdef CONFIG_IOCTL_CFG80211
+	/* SAE runs in user space, its sequence numbers included */
+	if (GET_CFG80211_REPORT_MGMT(adapter_wdev_data(padapter), IEEE80211_STYPE_AUTH) == _TRUE
+	    && algorithm == WLAN_AUTH_SAE && auth_mode == dot11AuthAlgrthm_8021X)
+		sae_up = _TRUE;
+#endif /* CONFIG_IOCTL_CFG80211 */
+
+	/*
+	 * Only on the operating channel (rtw_radio_on_oper_ch()): a frame taken
+	 * on a channel a scan dwells on was not sent to this BSS on its channel,
+	 * and every answer below would go out there. It is taken from nobody:
+	 * no answer, no entry, no SA Query; the station sends its first frame
+	 * again, on the operating channel. An SAE frame still goes to user
+	 * space, which answers it itself (rtw_cfg80211_rx_mframe() below); a
+	 * refusal of the driver's own is not sent for it either (auth_fail).
+	 */
+	if (!sae_up && rtw_radio_on_oper_ch(padapter) != _TRUE)
+		return _FAIL;
+
 	if (rtw_ap_linking_test_force_auth_fail()) {
 		status = rtw_ap_linking_test_force_auth_fail();
 		RTW_INFO(FUNC_ADPT_FMT" force auth fail with status:%u\n"
@@ -2730,13 +2749,6 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		rtw_sa_query_start(padapter, pstat);
 	}
 #endif /* CONFIG_IEEE80211W */
-
-#ifdef CONFIG_IOCTL_CFG80211
-	/* SAE runs in user space, its sequence numbers included */
-	if (GET_CFG80211_REPORT_MGMT(adapter_wdev_data(padapter), IEEE80211_STYPE_AUTH) == _TRUE
-	    && algorithm == WLAN_AUTH_SAE && auth_mode == dot11AuthAlgrthm_8021X)
-		sae_up = _TRUE;
-#endif /* CONFIG_IOCTL_CFG80211 */
 
 	/*
 	 * Out of sequence, refused before anything of the entry changes. The
@@ -2911,6 +2923,10 @@ auth_fail:
 	 */
 	if (pstat && !associated)
 		rtw_free_stainfo_session(padapter, pstat, session);
+
+	/* the refusal of an SAE frame taken away from the operating channel: not sent (see above) */
+	if (rtw_radio_on_oper_ch(padapter) != _TRUE)
+		return _FAIL;
 
 	pstat = &stat;
 	_rtw_memset((char *)pstat, '\0', sizeof(stat));
