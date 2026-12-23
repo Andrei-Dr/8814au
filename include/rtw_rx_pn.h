@@ -415,4 +415,26 @@ static inline int rtw_rx_park_release_ok(const void *parked, const void *hashed)
 	return parked && parked == hashed;
 }
 
+/*
+ * The key ID a protected unicast data frame may name. A frame of CCMP or
+ * TKIP sent to one station is protected with that station's pairwise key,
+ * and this driver installs a pairwise key under key ID 0 alone (it does not
+ * offer Extended Key ID). A unicast frame whose header names another ID is
+ * refused, ahead of either decryption: the driver does not check which key
+ * the MAC decrypted a frame with, and software decryption takes the
+ * station's pairwise key whatever the frame names. WEP frames (default keys
+ * 0-3) and group-addressed frames (named by their group key's ID) are not
+ * this rule's.
+ *
+ * pairwise: the frame is unicast and of CCMP or TKIP; keyid: the key ID its
+ * header names (bits 6-7 of the fourth byte of a CCMP or TKIP header).
+ */
+static inline int rtw_rx_keyid_refused(int pairwise, unsigned int keyid)
+{
+	/* red: what the driver does today, no key ID is refused */
+	(void)pairwise;
+	(void)keyid;
+	return 0;
+}
+
 #endif /* __RTW_RX_PN_H__ */

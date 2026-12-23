@@ -23,6 +23,19 @@ rule a frame that waited for its key is released only into the station it was re
 in core/rtw_recv.c rtw_rx_park_release
 guard if \(!rtw_rx_park_release_ok\(rframe->u\.hdr\.psta, psta\)\) => return _FAIL; before rtw_rx_pn_note\(
 
+# A unicast CCMP or TKIP frame is protected with its station's pairwise key,
+# installed under key ID 0 alone (rtw_rx_keyid_refused(), include/rtw_rx_pn.h):
+# the refusal of another ID stands in the block of the split between software
+# decryption and a frame the MAC decrypted, ahead of it, so neither branch
+# takes one. The key ID is the one read from the frame's header; which
+# frames are "pairwise" is held in tools/rx-body-test (body_sites.awk).
+rule a unicast CCMP or TKIP frame that names a key ID other than 0 is dropped and counted before it is decrypted or taken as the MAC decrypted it
+in core/rtw_recv.c decryptor
+guard if \(rtw_rx_keyid_refused\(pairwise, prxattrib->key_index\)\) \{ => rtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_KEYID\); => rtw_free_recvframe\(return_packet, &padapter->recvpriv\.free_recv_queue\); => return NULL; before if \(sw\) \{
+count 1 rtw_rx_keyid_refused\(
+count 1 RTW_RX_DROP_KEYID
+count 1 prxattrib->key_index = \(\(\(iv\[3\]\) >> 6\) & 0x3\) ;
+
 rule fragment reassembly copies a fragment only into the room of the first fragment's buffer
 in include/rtw_rx_defrag.h
 need ^#define RTW_RX_DEFRAG_MAX_BODY \(2304 \+ 8\)$

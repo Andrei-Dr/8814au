@@ -636,6 +636,35 @@ static void test_park(void)
 	CHECK(!rtw_rx_park_release_ok(NULL, &a), "a frame validated without a station is released into one");
 }
 
+/*
+ * The key ID a unicast frame of CCMP or TKIP may name (rtw_rx_keyid_refused()):
+ * 0, the only ID a pairwise key is installed under. decryptor() calls a frame
+ * "pairwise" when it is unicast and of CCMP or TKIP; a WEP frame, a frame
+ * without a cipher and a group-addressed frame are not, whatever ID they name.
+ */
+static void test_keyid(void)
+{
+	unsigned int pairwise, id;
+	int ok = 1;
+
+	CHECK(!rtw_rx_keyid_refused(1, 0), "a unicast CCMP or TKIP frame under key ID 0 is refused");
+	CHECK(rtw_rx_keyid_refused(1, 1), "a unicast CCMP or TKIP frame under key ID 1 is taken");
+	CHECK(rtw_rx_keyid_refused(1, 2), "a unicast CCMP or TKIP frame under key ID 2 is taken");
+	CHECK(rtw_rx_keyid_refused(1, 3), "a unicast CCMP or TKIP frame under key ID 3 is taken");
+	/* WEP (default keys 0-3), no cipher, or group-addressed (its group key's ID) */
+	CHECK(!rtw_rx_keyid_refused(0, 1) && !rtw_rx_keyid_refused(0, 2) && !rtw_rx_keyid_refused(0, 3),
+	      "a WEP, unprotected or group-addressed frame is refused for the key ID it names");
+
+	for (pairwise = 0; pairwise < 2; pairwise++)
+		for (id = 0; id < 256; id++) {
+			int want = pairwise && id != 0;
+
+			if (rtw_rx_keyid_refused(pairwise, id) != want)
+				ok = 0;
+		}
+	CHECK(ok, "a frame is refused other than when unicast, of CCMP or TKIP, naming a key ID other than 0");
+}
+
 void test_pn(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x5bd1e995a2c7f00dULL };
@@ -652,5 +681,6 @@ void test_pn(unsigned long iters, u64 seed)
 	test_rekey();
 	test_group_delete_readd();
 	test_park();
+	test_keyid();
 	test_model(iters * 4 + 20000, &r);
 }
