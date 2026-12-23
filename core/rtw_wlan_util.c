@@ -2959,14 +2959,19 @@ void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
 }
 
 /*
- * Came protected: management frame protection on the link, and the frame
- * received protected and decrypted (by the MAC, or by
- * validate_mgmt_protect()); "decrypted" with no cipher is a frame the MAC
- * left alone.
+ * Came protected from the link's AP, decided from the frame itself: its
+ * transmitter @ta is the BSSID of the link, and it was received protected
+ * and decrypted (by the MAC, or by validate_mgmt_protect()) on an entry with
+ * management frame protection; "decrypted" with no cipher is a frame the MAC
+ * left alone. Having an entry, or having passed validate_mgmt_protect(),
+ * proves neither: that function accepts an unprotected frame when the
+ * sender's own entry lacks the protection mark.
  */
-bool rtw_csa_frame_protected(struct sta_info *psta, struct rx_pkt_attrib *attrib)
+bool rtw_csa_frame_protected(_adapter *padapter, struct sta_info *psta, const u8 *ta, struct rx_pkt_attrib *attrib)
 {
-	return (psta->flags & WLAN_STA_MFP) && attrib->privacy && attrib->bdecrypted && attrib->encrypt != _NO_PRIVACY_;
+	return _rtw_memcmp(ta, get_my_bssid(&padapter->mlmeextpriv.mlmext_info.network), ETH_ALEN)
+		&& (psta->flags & WLAN_STA_MFP) && attrib->privacy && attrib->bdecrypted
+		&& attrib->encrypt != _NO_PRIVACY_;
 }
 
 /*

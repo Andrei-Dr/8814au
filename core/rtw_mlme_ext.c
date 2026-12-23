@@ -4010,8 +4010,8 @@ unsigned int on_action_spct(_adapter *padapter, union recv_frame *precv_frame)
 			u8 *ies = frame_body + 2;
 			uint ies_len = frame_len - (frame_body - pframe) - 2;
 
-			/* protected: at once; otherwise as a beacon's element (rtw_bcn_confirm.h) */
-			if (rtw_csa_frame_protected(psta, &precv_frame->u.hdr.attrib))
+			/* protected and from the link's AP: at once; otherwise as a beacon's element (rtw_bcn_confirm.h) */
+			if (rtw_csa_frame_protected(padapter, psta, get_addr2_ptr(pframe), &precv_frame->u.hdr.attrib))
 				process_csa_ie(padapter, ies, ies_len);
 			else
 				rtw_csa_pend_frame(padapter, ies, ies_len, _FALSE);

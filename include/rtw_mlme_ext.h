@@ -888,7 +888,7 @@ void update_beacon_info(_adapter *padapter, u8 *pframe, uint len, struct sta_inf
 void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len);
 struct sta_info;
 struct rx_pkt_attrib;
-bool rtw_csa_frame_protected(struct sta_info *psta, struct rx_pkt_attrib *attrib);
+bool rtw_csa_frame_protected(_adapter *padapter, struct sta_info *psta, const u8 *ta, struct rx_pkt_attrib *attrib);
 void rtw_csa_pend_frame(_adapter *padapter, u8 *ies, uint ies_len, u8 is_beacon);
 void rtw_csa_pend_tick(_adapter *padapter);
 #endif /* CONFIG_DFS */
