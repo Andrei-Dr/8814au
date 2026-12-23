@@ -11175,6 +11175,9 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 				_enter_critical_bh(&psta->lock, &irqL);
 				rtw_sa_query_sent(&psta->sa_query
 					, rtw_sta_timer_due(psta, psta->sa_query_session), req_tid);
+				/* a procedure's first request: its wait away from the channel is counted from here (rtw_sa_query_waits()) */
+				if (psta->sa_query.sent == 1)
+					psta->sa_query_since = rtw_get_current_time();
 				_exit_critical_bh(&psta->lock, &irqL);
 				/* the next request is due then, or the timeout (sa_query_timer_hdl()) */
 				rtw_sta_set_timer(padapter, psta, pwlanhdr->addr1,
@@ -14806,11 +14809,32 @@ void clnt_sa_query_timeout(_adapter *padapter)
 
 /*
  * Whether the SA Query procedure with @psta waits, instead of sending its
- * next request or taking its verdict. Today: never.
+ * next request or taking its verdict. While the radio is away from the
+ * interface's operating channel (rtw_radio_on_oper_ch(): a scan dwells
+ * elsewhere), a request goes out where the peer does not listen and its
+ * answer cannot come back, so a verdict then would end the association
+ * over requests the peer never heard. The procedure waits for the return
+ * with its tries and its verdict kept, for at most
+ * RTW_SA_QUERY_DEFER_MAX_MS from its own first request (sa_query_since,
+ * set by issue_action_SA_Query()), so that a radio held for longer does
+ * not keep an association that no answer comes for. No procedure open, no
+ * wait: the timer then finds nothing to do.
  */
 static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta)
 {
-	return _FALSE;
+	_irqL irqL;
+	bool open;
+	systime since;
+
+	if (rtw_radio_on_oper_ch(padapter) == _TRUE)
+		return _FALSE;
+
+	_enter_critical_bh(&psta->lock, &irqL);
+	open = psta->sa_query.sent != 0;
+	since = psta->sa_query_since;
+	_exit_critical_bh(&psta->lock, &irqL);
+
+	return open && rtw_get_passing_time_ms(since) < RTW_SA_QUERY_DEFER_MAX_MS;
 }
 
 void sa_query_timer_hdl(void *ctx)

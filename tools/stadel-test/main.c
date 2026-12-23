@@ -310,6 +310,13 @@ static u8 ap_free_sta_locked(_adapter *adapter, struct sta_info *psta, bool acti
 	return _FALSE;
 }
 
+/* the radio on the operating channel, in every case here: whether the free sends its frames is held by a source rule (rx.rules) */
+static bool rtw_radio_on_oper_ch(_adapter *adapter)
+{
+	(void)adapter;
+	return _TRUE;
+}
+
 static void ap_free_sta_rx_end(_adapter *adapter, struct ap_sta_rx_end *rx_end)
 {
 }

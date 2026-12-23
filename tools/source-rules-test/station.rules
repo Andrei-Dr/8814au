@@ -566,7 +566,7 @@ need ^report_sta_timeout_event\(padapter, addr, WLAN_REASON_PREV_AUTH_NOT_VALID,
 count 1 session =
 count 1 report_sta_timeout_event\(
 in core/rtw_mlme.c rtw_sta_timeout_event_callback
-guard if \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE && rtw_sta_session_same\(READ_ONCE\(psta->session\), pstadel->session\)\) \{ => rtw_list_delete\(&psta->asoc_list\); => pstapriv->asoc_list_cnt--; => updated = ap_free_sta_locked\(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);
+guard if \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE && rtw_sta_session_same\(READ_ONCE\(psta->session\), pstadel->session\)\) \{ => rtw_list_delete\(&psta->asoc_list\); => pstapriv->asoc_list_cnt--; => updated = ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);
 order _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => if \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE && rtw_sta_session_same\(READ_ONCE\(psta->session\), pstadel->session\)\) \{ => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
 count 1 ap_free_sta_locked\(
 count 1 rtw_list_delete\(

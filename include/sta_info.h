@@ -372,6 +372,7 @@ struct sta_info {
 	_timer dot11w_expire_timer;
 	u32 sa_query_session;	/* the session dot11w_expire_timer was armed for */
 	struct rtw_sa_query sa_query;	/* the requests that timer waits on (rtw_pmf.h); under lock */
+	systime sa_query_since;	/* the procedure's first request, the start of its wait away (rtw_sa_query_waits()); under lock */
 #endif /* CONFIG_IEEE80211W */
 
 	u8	bssrateset[16];

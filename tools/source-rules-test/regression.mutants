@@ -2141,6 +2141,58 @@ mutant regression 1370 (rx.rules): the sender of every management frame asks the
 file core/rtw_mlme_ext.c
 perl s/(\nvoid dump_mgntframe\(_adapter \*padapter, struct xmit_frame \*pmgntframe\)\n\{\n)/$1\tif (rtw_rx_may_answer(padapter) != _TRUE)\n\t\treturn;\n/
 
+mutant regression 2100 (rx.rules): the sender of every management frame asks the test for a frame of the link's own
+file core/rtw_mlme_ext.c
+perl s/(\nvoid dump_mgntframe\(_adapter \*padapter, struct xmit_frame \*pmgntframe\)\n\{\n)/$1\tif (rtw_radio_on_oper_ch(padapter) != _TRUE)\n\t\treturn;\n/
+
+mutant regression 2101 (rx.rules): a management frame user space asks for waits for the test for a frame of the link's own
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\nstatic int _cfg80211_rtw_mgmt_tx\(_adapter \*padapter, u8 tx_ch, u8 no_cck, const u8 \*buf, size_t len, int wait_ack\)\n\{\n)/$1\tif (rtw_radio_on_oper_ch(padapter) != _TRUE)\n\t\treturn _FAIL;\n/
+
+mutant regression 2102 (rx.rules): the end of a station that user space removes sends its frames only on the operating channel
+file core/rtw_ap.c
+perl s/\tif \(psta && active == _TRUE\)\n/\tif (psta && active == _TRUE && rtw_radio_on_oper_ch(padapter) == _TRUE)\n/
+
+mutant regression 2103 (rx.rules): a scan's own probe requests wait for the test for a frame of the link's own
+file core/rtw_mlme_ext.c
+perl s/(\nvoid site_survey\(_adapter \*padapter, u8 survey_channel, RT_SCAN_TYPE ScanType\)\n\{\n)/$1\tif (rtw_radio_on_oper_ch(padapter) != _TRUE)\n\t\treturn;\n/
+
+mutant regression 2104 (rx.rules): the SA Query retry timer spends a try while it waits away from the channel
+file core/rtw_mlme_ext.c
+perl s/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n)/$1\t\trtw_sa_query_missed(&psta->sa_query);\n/
+
+mutant regression 2105 (rx.rules): the SA Query retry timer asks whether to wait only after it has taken the timeout
+file core/rtw_mlme_ext.c
+perl s/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n.*?\n\t\}\n)(.*?)(\tif \(due == RTW_SA_QUERY_IDLE\)\n)/$2$1$3/s
+
+mutant regression 2106 (rx.rules): the SA Query waits without asking where the radio is
+file core/rtw_mlme_ext.c
+perl s/\tif \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)\n\t\treturn _FALSE;\n\n//
+
+mutant regression 2107 (rx.rules): the SA Query waits away from the channel with no bound
+file core/rtw_mlme_ext.c
+perl s/return open && rtw_get_passing_time_ms\(since\) < RTW_SA_QUERY_DEFER_MAX_MS;/return open;/
+
+mutant regression 2108 (rx.rules): every SA Query request sets the time the wait is counted from, not the procedure's first
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\tif \(psta->sa_query.sent == 1\)\n\t\t\t\t\t(psta->sa_query_since = rtw_get_current_time\(\);)/\t\t\t\t$1/
+
+mutant regression 2109 (rx.rules): no SA Query request sets the time the wait is counted from
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\tif \(psta->sa_query.sent == 1\)\n\t\t\t\t\tpsta->sa_query_since = rtw_get_current_time\(\);\n//
+
+mutant regression 2110 (rx.rules): the timeout of an SA Query frees the station with its frames while the radio is away
+file core/rtw_mlme.c
+perl s/ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID/ap_free_sta_locked(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID/
+
+mutant regression 2111 (rx.rules): a frame of the link's own goes out during a hold whatever channel the radio is on
+file core/rtw_xmit.c
+perl s/return MLME_IS_ASOC\(adapter\) && rtw_get_oper_ch\(adapter\) == adapter->mlmeextpriv.cur_channel;/return MLME_IS_ASOC(adapter);/
+
+mutant regression 2112 (rx.rules): an interface without a link sends a frame of its own during a hold on the radio's channel
+file core/rtw_xmit.c
+perl s/return MLME_IS_ASOC\(adapter\) && (rtw_get_oper_ch\(adapter\) == adapter->mlmeextpriv.cur_channel;)/return $1/
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s

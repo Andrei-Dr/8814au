@@ -7661,11 +7661,26 @@ static bool rtw_xmit_radio_held(_adapter *adapter)
 /*
  * May the radio send now a frame of the driver's own that belongs to the
  * interface's link: an SA Query, an AP's answer to its own client, the end
- * of an association. Today: wherever the radio is.
+ * of an association. Yes when nothing holds the radio. While something
+ * does (rtw_xmit_radio_held()), only for an interface with an operating
+ * channel (a link, a running AP) whose channel the radio is tuned to: the
+ * operating channel's own turn in a scan, the return between scan steps.
+ * Not while a scan dwells on any other channel, one the channel plan in
+ * force marks listen-only included: the peer is not there to hear it, and
+ * the frame would be ours on a channel we only listen on. A radar or a
+ * pending channel switch holds the radio on the operating channel itself;
+ * this says yes then, as nothing asked before. Unlike rtw_rx_may_answer(),
+ * which keeps a stranger's answer off the whole scan, a frame of the link
+ * may go out on the link's own channel. What a scan sends by its own
+ * decision, what user space asks to have sent and what a monitor interface
+ * injects do not come through here.
  */
 bool rtw_radio_on_oper_ch(_adapter *adapter)
 {
-	return _TRUE;
+	if (rtw_xmit_radio_held(adapter) != _TRUE)
+		return _TRUE;
+
+	return MLME_IS_ASOC(adapter) && rtw_get_oper_ch(adapter) == adapter->mlmeextpriv.cur_channel;
 }
 
 bool rtw_xmit_ac_blocked(_adapter *adapter)

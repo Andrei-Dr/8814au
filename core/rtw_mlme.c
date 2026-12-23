@@ -3189,7 +3189,8 @@ void rtw_sta_timeout_event_callback(_adapter *adapter, u8 *pbuf)
 		    && rtw_sta_session_same(READ_ONCE(psta->session), pstadel->session)) {
 			rtw_list_delete(&psta->asoc_list);
 			pstapriv->asoc_list_cnt--;
-			updated = ap_free_sta_locked(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end);
+			/* its DELBAs and deauthentication only on the operating channel; away, the entry goes without them */
+			updated = ap_free_sta_locked(adapter, psta, rtw_radio_on_oper_ch(adapter), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end);
 		}
 		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
 		ap_free_sta_rx_end(adapter, &rx_end);

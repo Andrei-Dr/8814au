@@ -50,7 +50,7 @@ smutant "cfg80211 del_station (other modes) back to ap_free_sta() under the lock
 smutant "the wext station deletion back to ap_free_sta() under the lock" $wext \
 	's/ap_free_sta_locked\(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\);/ap_free_sta(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE);/'
 smutant "the SA Query timeout back to ap_free_sta() under the lock" $mlme \
-	's/ap_free_sta_locked\(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/ap_free_sta(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);/'
+	's/ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/ap_free_sta(adapter, psta, rtw_radio_on_oper_ch(adapter), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);/'
 smutant "a received deauthentication back to ap_free_sta() under the lock" $ext \
 	's/ap_free_sta_locked\(padapter, psta, _FALSE, reason, _TRUE, NULL\);/ap_free_sta(padapter, psta, _FALSE, reason, _TRUE);/'
 smutant "the end of the reordering back inside ap_free_sta_locked()" $ap \
@@ -74,9 +74,9 @@ smutant "a deletion under the lock that never ends the reordering" $wext \
 
 # the cut calls and their gates
 smutant "a deletion under the lock that runs the delete event there (enqueue false)" $mlme \
-	's/ap_free_sta_locked\(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/ap_free_sta_locked(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _FALSE, &rx_end);/'
+	's/ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/ap_free_sta_locked(adapter, psta, rtw_radio_on_oper_ch(adapter), WLAN_REASON_PREV_AUTH_NOT_VALID, _FALSE, &rx_end);/'
 smutant "a gated call that does not end on its line" $mlme \
-	's/ap_free_sta_locked\(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/ap_free_sta_locked(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID,\n\t\t\t\t_TRUE, &rx_end);/'
+	's/ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/ap_free_sta_locked(adapter, psta, rtw_radio_on_oper_ch(adapter), WLAN_REASON_PREV_AUTH_NOT_VALID,\n\t\t\t\t_TRUE, &rx_end);/'
 smutant "a beacon update that waits for its command, under the lock" $ap \
 	's/(\t+update_beacon\(padapter, _TIM_IE_, NULL, _TRUE, )0\);/$1RTW_CMDF_WAIT_ACK);/'
 smutant "a beacon update that waits, in a function a section calls" core/rtw_xmit.c \
@@ -84,11 +84,11 @@ smutant "a beacon update that waits, in a function a section calls" core/rtw_xmi
 
 # what the rule reads
 smutant "the bad call under #if 1" $mlme \
-	's/(\t+)updated = ap_free_sta_locked\(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/#if 1\n$1updated = ap_free_sta(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);\n#endif/'
+	's/(\t+)updated = ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/#if 1\n$1updated = ap_free_sta(adapter, psta, rtw_radio_on_oper_ch(adapter), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);\n#endif/'
 smutant "the bad call under an #ifdef" $mlme \
-	's/(\t+)updated = ap_free_sta_locked\(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/#ifdef CONFIG_MUTANT\n$1updated = ap_free_sta(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);\n#endif/'
+	's/(\t+)updated = ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/#ifdef CONFIG_MUTANT\n$1updated = ap_free_sta(adapter, psta, rtw_radio_on_oper_ch(adapter), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);\n#endif/'
 smutant "the bad call in the #else of an #if 0" $mlme \
-	's/(\t+)updated = ap_free_sta_locked\(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/#if 0\n#if 1\n#endif\n#else\n$1updated = ap_free_sta(adapter, psta, _TRUE, WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);\n#endif/'
+	's/(\t+)updated = ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);/#if 0\n#if 1\n#endif\n#else\n$1updated = ap_free_sta(adapter, psta, rtw_radio_on_oper_ch(adapter), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE);\n#endif/'
 smutant "the lock taken a second time inside its section" $mlme \
 	's/(\t\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)/$1$1/'
 smutant "a section of the lock left open where its function ends" $mlme \

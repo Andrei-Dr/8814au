@@ -62,5 +62,19 @@ mutant "only the first interface's scan is read" $XMIT 's/(static bool rtw_xmit_
 mutant "the data hold does not ask whether the radio is held" $XMIT 's/atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held\(adapter\) == _TRUE/atomic_read(&rfctl->tx_key_drain)/'
 mutant "the data hold does not wait for a key change" $XMIT 's/if \(atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held/if ((atomic_read(\&rfctl->tx_key_drain) \& 0) || rtw_xmit_radio_held/'
 
+HELD='\tif \(rtw_xmit_radio_held\(adapter\) != _TRUE\)\n\t\treturn _TRUE;\n\n'
+mutant "a frame of the link's own goes out wherever the radio is" $XMIT "s/$HELD\treturn MLME_IS_ASOC\(adapter\) && rtw_get_oper_ch\(adapter\) == adapter->mlmeextpriv.cur_channel;/\treturn _TRUE;/"
+mutant "a frame of the link's own does not ask whether the radio is held" $XMIT "s/$HELD(\treturn MLME_IS_ASOC)/\$1/"
+mutant "a frame of the link's own does not compare the radio's channel" $XMIT 's/return MLME_IS_ASOC\(adapter\) && rtw_get_oper_ch\(adapter\) == adapter->mlmeextpriv.cur_channel;/return MLME_IS_ASOC(adapter);/'
+mutant "an interface without a link sends a link's frame on the radio's channel" $XMIT 's/return MLME_IS_ASOC\(adapter\) && (rtw_get_oper_ch)/return $1/'
+ON='\tif \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)\n\t\treturn _FALSE;\n'
+mutant "the SA Query never waits" $MLME "s/$ON/\treturn _FALSE;\n/"
+mutant "the SA Query waits without asking where the radio is" $MLME "s/$ON\n//"
+mutant "the SA Query waits away without a bound" $MLME 's/return open && rtw_get_passing_time_ms\(since\) < RTW_SA_QUERY_DEFER_MAX_MS;/return open \&\& rtw_get_passing_time_ms(since) < 0xffffffffU;/'
+mutant "the SA Query waits with no procedure open" $MLME 's/open = psta->sa_query.sent != 0;/open = 1;/'
+mutant "the wait spends a try" $MLME 's/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n)/$1\t\trtw_sa_query_missed(\&psta->sa_query);\n/'
+mutant "the wait does not ask again" $MLME 's/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n)\t\trtw_sta_set_timer\(padapter, psta, addr,\n\t\t\t&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);\n/$1/'
+mutant "the timer does not ask whether the procedure waits" $MLME 's/\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{/\tif (0 \&\& rtw_sa_query_waits(padapter, psta)) {/'
+
 echo "rx-answer-test mutants: $((total - alive)) of $total killed"
 [ "$alive" = 0 ] && [ "$total" != 0 ]
