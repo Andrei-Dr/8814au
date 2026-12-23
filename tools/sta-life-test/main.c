@@ -75,6 +75,7 @@ struct cmd_obj *shim_cmdq[SHIM_CMDS];
 int shim_cmdq_n;
 int shim_hal_calls;
 int shim_auth_sent, shim_auth_status;
+int shim_hal_xmits;
 int shim_asocrsp_sent, shim_add_events;
 struct sta_info shim_assoc_req_sta;
 static void rtw_sta_session_restart(_adapter *a, struct sta_info *psta, bool asoc) { (void)a; (void)psta; (void)asoc; }
@@ -187,7 +188,7 @@ static void table_init(void)
 		psta->padapter = ad;
 		psta->addba_retry_timer.func = shim_timer_fn;
 		psta->dot11w_expire_timer.func = shim_timer_fn;
-		psta->tx_q_work.func = shim_timer_fn;
+		psta->tx_q_work.func = rtw_xmit_dequeue_callback; /* as rtw_stainfo_setup_deferred() sets it */
 		rtw_list_insert_tail(&psta->list, get_list_head(&pstapriv->free_sta_queue));
 		shim_pool_poison(psta);
 	}
@@ -480,6 +481,59 @@ static void case_assoc_linked_after_free(void)
 	rtw_free_all_stainfo(ad);
 }
 
+/*
+ * A station joins an AP: from the join's result until the join event, its
+ * frames for the AP are held on the AP's entry's own queue
+ * (rtw_xmit_queue_set()). The transmit path has the entry from the frame's
+ * attribute; the disconnect, on the command thread, frees the entry before
+ * the path takes the queue's lock (xmit_enqueue()). Fails today as a late
+ * access to the slot; a frame queued into a slot in the pool is lost when
+ * the next allocation starts the queue over.
+ */
+static void case_frame_queued_after_free(void)
+{
+	u32 session;
+	struct sta_info *psta = sta_new(1, &session);
+	struct xmit_frame *f = rtw_zmalloc(sizeof(*f));
+
+	rtw_xmit_queue_set(psta);
+	f->attrib.psta = psta;
+	shim_ctx_now = CTX_PROC;
+	shim_section_enter(CTX_PROC);
+	arm_retire(&psta->tx_queue.lock, CTX_CMD, psta, session);
+	if (xmit_enqueue(ad, f) == _FALSE)
+		rtw_hal_xmit(ad, f);
+	shim_section_exit(CTX_PROC);
+	sta_life_reap_pending(ad);
+	rtw_free_all_stainfo(ad);
+}
+
+/*
+ * The join event lets the held frames go: it queues the entry's work
+ * (rtw_xmit_queue_clear()). The disconnect, next on the command thread,
+ * frees the entry; the work then runs on the slot (xmit_dequeue()), and once
+ * the slot is handed out, it sends the next station's held frames. The
+ * work runs after the free has been reaped: the reap leaves none queued.
+ */
+static void case_queue_work_after_free(void)
+{
+	u32 session;
+	struct sta_info *psta = sta_new(1, &session);
+	struct xmit_frame *f = rtw_zmalloc(sizeof(*f));
+
+	rtw_xmit_queue_set(psta);
+	f->attrib.psta = psta;
+	if (xmit_enqueue(ad, f) == _FALSE)
+		rtw_hal_xmit(ad, f);
+	shim_ctx_now = CTX_CMD;
+	rtw_xmit_queue_clear(psta);
+	sta_life_retire(ad, psta, session);
+	sta_life_reap_pending(ad);
+	shim_ctx_now = CTX_PROC;
+	shim_work_run(&psta->tx_q_work);
+	rtw_free_all_stainfo(ad);
+}
+
 static void case_smps_command_after_free(void) { queued_command_after_free(SSMPS_WK_CID); }
 static void case_rate_mask_command_after_free(void) { queued_command_after_free(DM_RA_MSK_WK_CID); }
 static void case_media_status_command_after_free(void) { queued_command_after_free(STA_MSTATUS_RPT_WK_CID); }
@@ -603,7 +657,8 @@ static const struct sta_case cases[] = {
 	{ "guard: the init's error path before anything ran", case_init_error_path, NULL, NULL },
 	{ "an authentication linked after the free", case_auth_linked_after_free, "sanitizer", NULL },
 	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer", NULL },
-	{ "a frame queued and the queue's work kept after the free", NULL, "sanitizer", "not built yet: xmit_enqueue() cut out" },
+	{ "a frame queued after the free", case_frame_queued_after_free, "sanitizer", NULL },
+	{ "the queue's work run after the free", case_queue_work_after_free, "sanitizer", NULL },
 	{ "the expiry's teardown by offset after the free", NULL, "sanitizer", "not built yet: expire_timeout_chk() cut out" },
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
 	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },

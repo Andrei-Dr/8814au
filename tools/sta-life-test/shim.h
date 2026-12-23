@@ -70,12 +70,14 @@ typedef int gfp_t;
 #define WRITE_ONCE(x, v) (*(volatile __typeof__(x) *)&(x) = (v))
 #define READ_ONCE(x) (*(volatile __typeof__(x) *)&(x))
 #define LIST_CONTAINOR(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+#define container_of(ptr, type, member) LIST_CONTAINOR(ptr, type, member)
 #define IS_MCAST(a) ((a)[0] & 0x01)
 static inline int MacAddr_isBcst(const u8 *a) { static const u8 b[ETH_ALEN] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff}; return !memcmp(a, b, ETH_ALEN); }
 #define _rtw_memcpy(d, s, n) memcpy((d), (s), (n))
 #define _rtw_memset(d, c, n) memset((d), (c), (n))
 #define _rtw_memcmp(a, b, n) (memcmp((a), (b), (n)) == 0)
 #define RTW_INFO(...) do { } while (0)
+#define RTW_WARN(...) do { } while (0)
 #define RTW_DBG(...) do { } while (0)
 #define FUNC_ADPT_FMT "%s"
 #define FUNC_ADPT_ARG(a) __func__
@@ -133,11 +135,14 @@ extern _lock *enter_hook_at;
 
 /* timers and work: what was armed or queued, and what canceled or ran them */
 typedef struct { void (*func)(void *); void *ctx; int armed; } _timer;
-typedef struct { void (*func)(void *); void *ctx; int pending; } _workitem;
+typedef struct shim_work { void (*func)(struct shim_work *); void *ctx; int pending; } _workitem;
 #define _cancel_timer_nowait(t) ((t)->armed = 0)
 #define _cancel_timer_ex(t) ((t)->armed = 0)
 #define _shutdown_timer(t) ((t)->armed = 0)
 #define _cancel_workitem_sync(w) ((w)->pending = 0)
+#define _set_workitem(w) ((w)->pending = 1)
+/* the work queue gets to a queued work: it runs once */
+static inline void shim_work_run(_workitem *w) { if (w->pending) { w->pending = 0; w->func(w); } }
 
 /* memory: counted, so that a case can say what one free left behind */
 extern long shim_live_allocs;
@@ -147,7 +152,11 @@ static inline void *rtw_zvmalloc(u32 n) { return rtw_zmalloc(n); }
 static inline void rtw_vmfree(void *p, u32 n) { rtw_mfree(p, n); }
 
 /* a frame on a station's queue: allocated, so that one lost at a reuse is a leak */
-struct xmit_frame { _list list; struct sta_info *psta; };
+struct pkt_attrib { struct sta_info *psta; };
+struct xmit_frame { _list list; struct pkt_attrib attrib; };
+/* the HAL takes a frame: it is sent, and given back */
+extern int shim_hal_xmits;
+#define rtw_hal_xmit(a, f) (shim_hal_xmits++, rtw_mfree((f), sizeof(struct xmit_frame)), _TRUE)
 
 struct sta_xmit_q { _lock lock_pad; _queue sta_pending; _list tx_pending; int qcnt; };
 struct recv_reorder_ctrl {
