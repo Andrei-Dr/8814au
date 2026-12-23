@@ -266,6 +266,127 @@ static void test_vendor_attrs(void)
 	}
 }
 
+/*
+ * The WPS element of a P2P group owner's probe response: the push button bit
+ * of its Config Methods (WPS_CM_PUSH_BUTTON, include/wifi.h) is cleared in the
+ * driver's copy, only when the attribute holds its two bytes; the caller's
+ * element is never written. The attribute has 0 to 3 bytes, is the element's
+ * last or not, and the copy of a 2-byte one is what the base stored.
+ */
+#define T_WPS_CM_PBC	0x0080
+
+static void test_wps_cm_clear(void)
+{
+	static const u8 version[] = { 0x10, 0x4a, 0x00, 0x01, 0x10 };
+	static const u8 state[] = { 0x10, 0x44, 0x00, 0x01, 0x02 };
+	static const u8 cms[][3] = { { 0x00, 0x80, 0x5a }, { 0x01, 0x88, 0x5a }, { 0xff, 0xff, 0xff },
+				     { 0x00, 0x00, 0x00 }, { 0x43, 0x08, 0x80 } };
+	const u32 off = 2 + 4 + sizeof(version) + 4;
+	u8 attrs[32], src[64], saved[64], base[64], dst[2 + 255];
+	u32 len, last, c, a, n, ielen, cmlen, i, o;
+	uint clen;
+	u8 *b, *ie, *cm;
+	int r, untouched;
+
+	for (len = 0; len <= 3; len++) {
+		for (last = 0; last <= 1; last++) {
+			for (c = 0; c < sizeof(cms) / sizeof(cms[0]); c++) {
+				memcpy(attrs, version, sizeof(version));
+				a = sizeof(version);
+				attrs[a++] = 0x10;
+				attrs[a++] = 0x08;
+				attrs[a++] = 0x00;
+				attrs[a++] = (u8)len;
+				memcpy(attrs + a, cms[c], len);
+				a += len;
+				if (!last) {
+					memcpy(attrs + a, state, sizeof(state));
+					a += sizeof(state);
+				}
+				n = put_vendor(src, 0, wps_oui, attrs, (u8)a);
+				b = t_exact(src, n);
+				memcpy(saved, b, n);
+
+				ie = rtw_get_wps_ie_n(b, n, NULL, 0, &clen);
+				ielen = clen;
+				CHECK(ie == b && ielen == n, "WPS element: %p %u", (void *)ie, ielen);
+				cm = rtw_get_wps_attr_content_n(ie, ielen, 0x1008, NULL, 0, &clen);
+				cmlen = clen;
+				CHECK(cm == b + off && cmlen == len, "config methods of %u bytes: %p %u", len, (void *)cm, cmlen);
+
+				memset(dst, 0xa5, sizeof(dst));
+				r = rtw_wps_ie_copy_clear_cm(dst, sizeof(dst), ie, ielen, cm, cmlen, T_WPS_CM_PBC);
+				CHECK(memcmp(b, saved, n) == 0, "config methods of %u bytes, last %u: the caller's element written",
+				      len, last);
+				if (len == 2) {
+					/* the base: a 2-byte read-modify-write of ~cpu_to_be16(WPS_CM_PUSH_BUTTON), on a copy */
+					static const u8 mb[2] = { 0x00, 0x80 };
+					u16 m, v;
+
+					memcpy(base, saved, n);
+					memcpy(&m, mb, 2);
+					memcpy(&v, base + off, 2);
+					v &= ~m;
+					memcpy(base + off, &v, 2);
+					CHECK(r == 1 && memcmp(dst, base, n) == 0, "config methods %02x %02x: the copy is not what the base stored",
+					      cms[c][0], cms[c][1]);
+					CHECK(dst[off] == cms[c][0] && dst[off + 1] == (cms[c][1] & 0x7f),
+					      "config methods %02x %02x: %02x %02x", cms[c][0], cms[c][1], dst[off], dst[off + 1]);
+					CHECK(dst[n] == 0xa5, "copy past the element");
+				} else {
+					untouched = 1;
+					for (i = 0; i < sizeof(dst); i++)
+						if (dst[i] != 0xa5)
+							untouched = 0;
+					CHECK(r == 0 && untouched, "config methods of %u bytes, last %u: edited (%d)", len, last, r);
+				}
+
+				/* one byte less room than the element: nothing edited */
+				if (len == 2) {
+					memset(dst, 0xa5, sizeof(dst));
+					r = rtw_wps_ie_copy_clear_cm(dst, ielen - 1, ie, ielen, cm, cmlen, T_WPS_CM_PBC);
+					CHECK(r == 0 && dst[0] == 0xa5, "copy into too little room");
+					r = rtw_wps_ie_copy_clear_cm(dst, ielen, ie, ielen, cm, cmlen, T_WPS_CM_PBC);
+					CHECK(r == 1, "copy into exactly the room");
+				}
+				t_exact_free(b, n);
+			}
+		}
+	}
+
+	/* every place of the content in an element of 20 bytes, lengths 0 to 4, against the rule */
+	memset(src, 0xb3, sizeof(src));
+	b = t_exact(src, 20);
+	for (o = 0; o <= 20; o++) {
+		for (cmlen = 0; cmlen <= 4; cmlen++) {
+			int want = cmlen == 2 && o + 2 <= 20;
+
+			memset(dst, 0xa5, sizeof(dst));
+			r = rtw_wps_ie_copy_clear_cm(dst, sizeof(dst), b, 20, b + o, cmlen, T_WPS_CM_PBC);
+			CHECK(r == want, "content at %u, %u bytes: %d", o, cmlen, r);
+			if (want)
+				CHECK(dst[o] == 0xb3 && dst[o + 1] == 0x33 && dst[20] == 0xa5
+				      && memcmp(dst, b, o) == 0 && memcmp(dst + o + 2, b + o + 2, 20 - o - 2) == 0,
+				      "content at %u", o);
+			else
+				CHECK(dst[0] == 0xa5, "content at %u, %u bytes: written", o, cmlen);
+		}
+	}
+	/* no attribute; an element shorter than the content */
+	CHECK(rtw_wps_ie_copy_clear_cm(dst, sizeof(dst), b, 20, NULL, 2, T_WPS_CM_PBC) == 0, "no attribute");
+	CHECK(rtw_wps_ie_copy_clear_cm(dst, sizeof(dst), b, 1, b, 2, T_WPS_CM_PBC) == 0, "element of 1 byte");
+	CHECK(rtw_wps_ie_copy_clear_cm(dst, sizeof(dst), b, 0, b, 2, T_WPS_CM_PBC) == 0, "element of 0 bytes");
+	/* both bytes of the mask */
+	memset(dst, 0xa5, sizeof(dst));
+	src[0] = 0xff;
+	src[1] = 0xff;
+	t_exact_free(b, 20);
+	b = t_exact(src, 2);
+	CHECK(rtw_wps_ie_copy_clear_cm(dst, sizeof(dst), b, 2, b, 2, 0x0180) == 1 && dst[0] == 0xfe && dst[1] == 0x7f,
+	      "mask 0x0180: %02x %02x", dst[0], dst[1]);
+	t_exact_free(b, 2);
+}
+
 static void test_p2p_merge(void)
 {
 	/* two P2P elements of 4 + 200 bytes: 400 bytes of attributes, more than one length byte holds */
@@ -1536,6 +1657,7 @@ void test_getters(void)
 	test_get_ie_ex();
 	test_wpa_sec_wapi();
 	test_vendor_attrs();
+	test_wps_cm_clear();
 	test_p2p_merge();
 	test_p2p_dev_addr();
 	test_chbw();

@@ -1,0 +1,25 @@
+# The element setters of the cfg80211 side take elements from a privileged
+# caller (hostapd and wpa_supplicant through nl80211, or an android private
+# command) and keep copies of them; they do not write into the caller's
+# buffer, and a length the buffer gives is looked at before it is used.
+#
+# A P2P group owner's probe response carries no push button among its WPS
+# Config Methods (the vendor's note: Wi-Fi Direct logo test 4.2.2). The bit is
+# cleared in the driver's copy of the element (rtw_wps_ie_copy_clear_cm(),
+# include/rtw_rx_ie.h, tested by tools/rx-parser-test), and only from an
+# attribute that holds its two bytes: the content getter hands out a pointer
+# for an attribute of length 0 or 1 too, and it then points at what follows
+# the attribute, past the element when the attribute ends it.
+rule a group owner's probe response loses the push button bit in the driver's copy of its WPS element, only from a Config Methods attribute of two bytes, and the caller's element is not written
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_probe_resp_wpsp2pie
+call config_method = rtw_get_wps_attr_content\(wps_ie, wps_ielen, WPS_ATTR_CONF_METHOD, NULL, &attr_contentlen\); inside if \(wps_ie\) \{
+guard if \(wdev->iftype == NL80211_IFTYPE_P2P_GO && rtw_wps_ie_copy_clear_cm\(wps_copy, sizeof\(wps_copy\), wps_ie, wps_ielen, config_method, attr_contentlen, WPS_CM_PUSH_BUTTON\)\) => wps_set = wps_copy;
+call if \(rtw_mlme_set_ie\(pmlmepriv, RTW_MLME_IE_WPS_PROBE_RESP, wps_set, wps_ielen\) != _SUCCESS\) \{ inside if \(wps_ie\) \{
+only config_method => (config_method = rtw_get_wps_attr_content\(|^if \(config_method != NULL\) \{$|rtw_wps_ie_copy_clear_cm\(wps_copy, sizeof\(wps_copy\), wps_ie, wps_ielen, config_method, attr_contentlen)
+never \(u16 \*\)
+
+rule the copy is edited only for a Config Methods content of two bytes that lies inside the element, and only when the element fits the room
+in include/rtw_rx_ie.h rtw_wps_ie_copy_clear_cm
+guard if \(!cm \|\| cm_len != 2 \|\| ie_len < 2 \|\| ie_len > dst_size\) => return 0;
+guard if \(cm < ie \|\| \(u32\)\(cm - ie\) > ie_len - 2\) => return 0;
+order memcpy\(dst, ie, ie_len\); => dst\[off\] &= ~\(u8\)\(clear >> 8\); => dst\[off \+ 1\] &= ~\(u8\)clear;

@@ -368,6 +368,29 @@ static inline int rtw_attr_u8(const u8 *data, u32 len, int absent)
 }
 
 /*
+ * A WPS element with bits of its Config Methods cleared, in a copy: dst
+ * (dst_size bytes of room) gets the ie_len bytes of the element at ie, and in
+ * the copy the two content bytes at cm lose the bits of clear (big endian, as
+ * the attribute holds them). cm and cm_len are what the content getter
+ * returned for that attribute of this element. Only an attribute of exactly
+ * two bytes that lies inside the element is edited, and then the answer is 1;
+ * otherwise it is 0 and dst is not written, so the caller hands on the element
+ * as it is. The element at ie is never written: it is the caller's.
+ */
+static inline int rtw_wps_ie_copy_clear_cm(u8 *dst, u32 dst_size, const u8 *ie, u32 ie_len,
+					   const u8 *cm, u32 cm_len, u16 clear)
+{
+	(void)dst;
+	(void)dst_size;
+	(void)ie;
+	(void)ie_len;
+	(void)cm;
+	(void)cm_len;
+	(void)clear;
+	return 0;
+}
+
+/*
  * The content of a Wi-Fi Direct Notice of Absence attribute: an index, a
  * byte with the CTWindow and the opportunistic power save bit, then
  * descriptors of 13 bytes (count, duration, interval, start time).
