@@ -4731,3 +4731,7 @@ perl s/rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_GO_PROBE_RESP\), 
 mutant regression 2454 (mgnt-room.rules): the Wi-Fi Display element of a probe response is put with no limit on the room of its frame
 file core/rtw_mlme_ext.c
 perl s/rtw_append_probe_resp_wfd_ie_room\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\)/rtw_append_probe_resp_wfd_ie(padapter, pframe)/
+
+mutant regression 2455 (mgnt-room.rules): the WPS and P2P IEs user space set for a P2P device's probe response are copied whole into the frame whatever room is left
+file core/rtw_mlme_ext.c
+perl s/rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_WPS_PROBE_RESP\) \| BIT\(RTW_MLME_IE_P2P_PROBE_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\)/rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_RESP) | BIT(RTW_MLME_IE_P2P_PROBE_RESP), pframe)/

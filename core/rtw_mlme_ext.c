@@ -6348,6 +6348,7 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 	struct rtw_ieee80211_hdr	*pwlanhdr;
 	unsigned short				*fctrl;
 	unsigned char					*mac;
+	u8 *end;
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 	struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
@@ -6380,6 +6381,7 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
 
 	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
+	end = rtw_mgnt_frame_end(pmgntframe);
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
 
 	mac = adapter_mac_addr(padapter);
@@ -6431,9 +6433,12 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-		/* the WPS IE, then the P2P IE: both, or neither */
-		u32 ies_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_RESP) | BIT(RTW_MLME_IE_P2P_PROBE_RESP), pframe);
+		/* the WPS IE, then the P2P IE: both, or neither, and only where they fit */
+		bool no_room = false;
+		u32 ies_len = rtw_mlme_copy_ies_room(pmlmepriv, BIT(RTW_MLME_IE_WPS_PROBE_RESP) | BIT(RTW_MLME_IE_P2P_PROBE_RESP), pframe, rtw_frame_room(pframe, end), &no_room);
 
+		if (no_room)
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 		pattrib->pktlen += ies_len;
 		pframe += ies_len;
 	} else
@@ -6602,18 +6607,31 @@ void issue_probersp_p2p(_adapter *padapter, unsigned char *da)
 		wpsielen += 2;
 
 
-		pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, wpsielen, (unsigned char *) wpsie, &pattrib->pktlen);
+		/* the WPS buffer holds 255 bytes: its element takes 2 more */
+		if (rtw_frame_room(pframe, end) >= 2 + sizeof(wpsie))
+			pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, wpsielen, (unsigned char *) wpsie, &pattrib->pktlen);
+		else
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 
 
-		p2pielen = build_probe_resp_p2p_ie(pwdinfo, pframe);
-		pframe += p2pielen;
-		pattrib->pktlen += p2pielen;
+		if (rtw_frame_room(pframe, end) >= 2 + MAX_P2P_IE_LEN) {
+			p2pielen = build_probe_resp_p2p_ie(pwdinfo, pframe);
+			pframe += p2pielen;
+			pattrib->pktlen += p2pielen;
+		} else
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 	}
 
 #ifdef CONFIG_WFD
-	wfdielen = rtw_append_probe_resp_wfd_ie(padapter, pframe);
-	pframe += wfdielen;
-	pattrib->pktlen += wfdielen;
+	{
+		bool no_room = false;
+
+		wfdielen = rtw_append_probe_resp_wfd_ie_room(padapter, pframe, rtw_frame_room(pframe, end), &no_room);
+		if (no_room)
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
+		pframe += wfdielen;
+		pattrib->pktlen += wfdielen;
+	}
 #endif
 
 /* Vendor Specific IE */
