@@ -2026,7 +2026,7 @@ perl s/(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req
 
 mutant regression 1341 (assoc-frames.rules): the earlier association's request is dropped only where the association starts, behind a fast transition's early state
 file core/rtw_mlme_ext.c
-perl s/\t\trtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\);\n\n//; s/(void start_clnt_assoc\(_adapter \*padapter\)\n\{\n.*?\n\n)(\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n)/$1\trtw_buf_free(&padapter->mlmepriv.assoc_req, &padapter->mlmepriv.assoc_req_len);\n$2/s
+perl s/\t\t_enter_critical_bh\(&padapter->mlmepriv\.assoc_frames_lock, &irqL\);\n\t\trtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\);\n\t\t_exit_critical_bh\(&padapter->mlmepriv\.assoc_frames_lock, &irqL\);\n\n//; s/(void start_clnt_assoc\(_adapter \*padapter\)\n\{\n.*?\n\n)(\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n)/$1\t_enter_critical_bh(&padapter->mlmepriv.assoc_frames_lock, &irqL);\n\trtw_buf_free(&padapter->mlmepriv.assoc_req, &padapter->mlmepriv.assoc_req_len);\n\t_exit_critical_bh(&padapter->mlmepriv.assoc_frames_lock, &irqL);\n$2/s
 
 mutant regression 1342 (assoc-frames.rules): the look is at the kept response of the association before, not at the request
 file core/rtw_mlme_ext.c
