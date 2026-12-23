@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 149,
+  "count": 150,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -166,6 +166,15 @@
       "unit": "frames",
       "domain": "policy",
       "doc": "protected, on a link without a cipher, or unicast while its station's pairwise key is not in place"
+    },
+    {
+      "name": "rx_drop_keyid",
+      "guard": [],
+      "kind": "counter",
+      "scope": "interface",
+      "unit": "frames",
+      "domain": "policy",
+      "doc": "unicast CCMP or TKIP that names a key ID other than 0, the only one a pairwise key is installed under"
     },
     {
       "name": "rx_drop_port",
