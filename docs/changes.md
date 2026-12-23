@@ -155,7 +155,7 @@ What this fork changes against its upstream, each change with its commit and how
 | AP mode: the timeout of an SA Query ends only the association the query was started on, not one the station began while the timeout waited for its turn (host tests of the module's own handler, failing first, with mutants; a source rule with mutants; not run on hardware) | |
 | A data frame from a device the interface has no association with is no longer answered while a scan has the radio or from an interface with no link and no running AP, where anyone in range could make the adapter transmit a deauthentication on the channel a scan was listening on, and on the operating channel the answer is limited to one in 10 s per station interface and one in 100 ms per AP (host tests, code review; not yet run on hardware) | d4425b7 |
 | Station mode: an association request carries no more shared rates than the array it is built from holds, where a network whose rate list held more values the station supports than that, repeats counted, made the builder write behind the array on its stack (source rules with mutants; not run on hardware) | |
-| Station mode: an authentication frame and an association response are taken only from the BSS being joined, by the frame's transmitter and BSSID. Until now a frame addressed to the station moved its join on whoever sent it, and an authentication frame of an SAE join was handed to user space's exchange whoever sent it (host test and source rules with mutants; not run on hardware) | |
+| Station mode: an authentication frame and an association response are taken only from the BSS being joined, by the frame's transmitter and BSSID (host test and source rules with mutants; not run on hardware) | |
 
 </details>
 
