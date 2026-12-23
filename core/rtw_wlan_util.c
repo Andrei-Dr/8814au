@@ -2741,9 +2741,12 @@ void rtw_dump_bcn_keys(void *sel, struct beacon_keys *recv_beacon)
 /*
  * rtw_check_bcn_info - is this beacon of the joined network this link's?
  *
- * Returns 0 for a beacon that names a channel not grouped with the one the
- * link runs on: it is not this link's beacon, and the caller passes it over
- * (OnBeacon()). Every other beacon is this link's (1). Anyone in range can
+ * Returns 0 for a beacon whose primary channel is not the link's: it is not
+ * this link's beacon, and the caller passes it over (OnBeacon()). Returns -1
+ * when beacons on the link's primary have shown the secondary channel on the
+ * other side from the link's for one full interval (rtw_bcn_chbw_step()):
+ * the AP moved it, and the caller ends the link, as it did at once before.
+ * Every other beacon is this link's (1). Anyone in range can
  * send a beacon with the AP's address and no key, so a difference from the
  * keys the join took (name, security elements, width) ends nothing and is
  * adopted only inside the channel group, as before; it is told once per
@@ -2761,6 +2764,7 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 	struct wlan_network *cur_network = &(Adapter->mlmepriv.cur_network);
 	struct beacon_keys *cur_beacon = &pmlmepriv->cur_beacon_keys;
 	struct beacon_keys recv_beacon;
+	u8 other_side;
 	int ret = 0;
 
 	if (is_client_associated_to_ap(Adapter) == _FALSE)
@@ -2773,10 +2777,19 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 	rtw_debug_bcn(Adapter, pframe, packet_len);
 #endif
 
-	/* not on the channel the link runs on: not this link's beacon */
-	if (!rtw_is_chbw_grouped(pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset
-			, recv_beacon.ch, recv_beacon.bw, recv_beacon.offset))
+	/* not on the link's primary channel: not this link's beacon */
+	if (recv_beacon.ch != pmlmeext->cur_channel)
 		goto exit;
+
+	/* on the link's primary with the secondary on the other side: rtw_bcn_chbw_step() */
+	other_side = !rtw_is_chbw_grouped(pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset
+			, recv_beacon.ch, recv_beacon.bw, recv_beacon.offset);
+	if (rtw_bcn_chbw_step(&pmlmepriv->chbw_pend, other_side
+			, rtw_systime_to_ms(rtw_get_current_time()), pmlmeext->mlmext_info.bcn_interval)) {
+		/* the AP's beacons have shown it for one full interval: the link ends, as before */
+		ret = -1;
+		goto exit;
+	}
 
 #ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 	if (_rtw_memcmp(&recv_beacon, cur_beacon, sizeof(recv_beacon)) == _TRUE)

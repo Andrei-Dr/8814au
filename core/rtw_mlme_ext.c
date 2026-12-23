@@ -2265,7 +2265,9 @@ static bool rtw_join_bcn_is_joined_bss(const WLAN_BSSID_EX *joined, const WLAN_B
  * A join starts on a beacon of its network: the link's beacon state starts
  * over from it. The beacon keys rtw_check_bcn_info() compares with are this
  * beacon's own (rtw_get_bcn_keys()), or none when they cannot be read; the
- * difference message is due again, and no channel switch of an earlier link
+ * difference message is due again, no moved secondary channel of an earlier
+ * link is pending (rtw_bcn_chbw_step(), stepped on the receive path, as
+ * this runs), and no channel switch of an earlier link
  * is pending or holds transmission (rtw_csa_pend_end(), under the lock
  * rtw_csa_pend_feed() steps it with: after a fast transition the station is
  * associated while this runs).
@@ -2282,6 +2284,7 @@ static void rtw_join_bcn_keys_take(_adapter *padapter, u8 *pframe, uint len)
 		RTW_ERR("%s: get beacon keys failed\n", __func__);
 		_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
 	}
+	pmlmepriv->chbw_pend.active = 0;
 	pmlmepriv->bcn_keys_differ_told = _FALSE;
 #ifdef CONFIG_DFS
 	rtw_csa_pend_end(padapter);
@@ -2443,13 +2446,20 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 				rtw_ft_update_bcn(padapter, precv_frame);
 #endif
 				/*
-				 * A beacon that names a channel the link does not run
-				 * on is not this link's beacon (rtw_check_bcn_info()):
-				 * it ends nothing, nothing of the link reads it, and the
-				 * receive path's count of it is taken back, so that it
-				 * keeps no link alive whose AP has gone.
+				 * A beacon whose primary channel is not the link's is
+				 * not this link's beacon (rtw_check_bcn_info()): it ends
+				 * nothing, nothing of the link reads it, and the receive
+				 * path's count of it is taken back, so that it keeps no
+				 * link alive whose AP has gone. The AP's beacons on the
+				 * link's primary that have shown its secondary channel
+				 * moved for one full interval end the link, as before.
 				 */
 				ret = rtw_check_bcn_info(padapter, pframe, len);
+				if (ret < 0) {
+					RTW_PRINT("ap has changed, disconnect now\n ");
+					receive_disconnect(padapter, pmlmeinfo->network.MacAddress , 0, _FALSE);
+					return _SUCCESS;
+				}
 				if (!ret) {
 					sta_rx_beacon_uncount(precv_frame->u.hdr.psta);
 					return _SUCCESS;

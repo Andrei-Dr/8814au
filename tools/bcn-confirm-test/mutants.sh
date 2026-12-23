@@ -106,6 +106,19 @@ mutant "a hold that could not be taken is let go as ours later" \
 mutant "a failure for another channel drops this switch's hold" \
 	's/\tif \(p->held == ch\)\n/\tif (1)\n/'
 
+mutant "a beacon on the link's setting does not cancel a moved secondary" \
+	's/\tif \(!changed\) \{\n\t\tp->active = 0;\n/\tif (!changed) {\n/'
+mutant "a moved secondary ends the link at its second beacon however close" \
+	's/\tif \(now_ms - p->first_ms < rtw_csa_tu_ms\(rtw_csa_bi_tu\(bi_tu\)\)\)\n/\tif (0)\n/'
+mutant "a moved secondary waits more than one full interval" \
+	's/\tif \(now_ms - p->first_ms < rtw_csa_tu_ms\(rtw_csa_bi_tu\(bi_tu\)\)\)\n/\tif (now_ms - p->first_ms <= rtw_csa_tu_ms(rtw_csa_bi_tu(bi_tu)))\n/'
+mutant "every beacon of a moved secondary starts the interval over" \
+	's/\tif \(!p->active\) \{\n\t\tp->active = 1;\n\t\tp->first_ms = now_ms;\n\t\treturn 0;\n\t\}\n/\tif (!p->active || 1) {\n\t\tp->active = 1;\n\t\tp->first_ms = now_ms;\n\t\treturn 0;\n\t}\n/'
+mutant "the end of the link leaves the run pending" \
+	's/(rtw_csa_bi_tu\(bi_tu\)\)\)\n\t\treturn 0;\n)\tp->active = 0;\n\treturn 1;\n/$1\treturn 1;\n/'
+mutant "a moved secondary counts by the default interval, not the link's" \
+	's/\tif \(now_ms - p->first_ms < rtw_csa_tu_ms\(rtw_csa_bi_tu\(bi_tu\)\)\)\n/\tif (now_ms - p->first_ms < rtw_csa_tu_ms(RTW_CSA_DFT_BI_TU))\n/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

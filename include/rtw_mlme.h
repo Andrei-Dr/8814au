@@ -835,6 +835,8 @@ struct mlme_priv {
 	u8 bcn_keys_differ_told;
 	/* a channel switch a keyless frame announced, pending (rtw_bcn_confirm.h), under lock */
 	struct rtw_csa_pend csa_pend;
+	/* beacons on the link's primary with the secondary on the other side (rtw_bcn_confirm.h), receive path only */
+	struct rtw_bcn_chbw_pend chbw_pend;
 #ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 	struct beacon_keys new_beacon_keys; /* save new beacon keys */
 	u8 new_beacon_cnts; /* if new_beacon_cnts >= threshold, ap beacon is changed */

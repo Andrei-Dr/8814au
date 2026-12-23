@@ -198,18 +198,36 @@ static inline u8 rtw_csa_pend_reset(struct rtw_csa_pend *p)
 	return held;
 }
 
+/*
+ * A beacon of the link's AP on the link's own primary channel, with its
+ * secondary channel on the other side from the one the link runs on (not
+ * grouped: rtw_is_chbw_grouped()): the AP moved its secondary, or a sender
+ * with no key says so. The link ends then, as it did at once before, but by
+ * the confirm rule of a switch: only when such beacons span one full beacon
+ * interval with none on the link's setting between them, so the real AP's
+ * next beacon cancels a forged one. @changed: this beacon is such a beacon.
+ * Returns 1 when the link is to end now (the state is then cleared), else 0.
+ */
 struct rtw_bcn_chbw_pend {
 	u8 active;
-	u32 first_ms;
+	u32 first_ms;	/* first sight of the other side */
 };
 
-/* not built yet: a moved secondary never ends the link */
 static inline u8 rtw_bcn_chbw_step(struct rtw_bcn_chbw_pend *p, u8 changed, u32 now_ms, u16 bi_tu)
 {
-	(void)now_ms;
-	(void)bi_tu;
-	p->active = changed;
-	return 0;
+	if (!changed) {
+		p->active = 0;
+		return 0;
+	}
+	if (!p->active) {
+		p->active = 1;
+		p->first_ms = now_ms;
+		return 0;
+	}
+	if (now_ms - p->first_ms < rtw_csa_tu_ms(rtw_csa_bi_tu(bi_tu)))
+		return 0;
+	p->active = 0;
+	return 1;
 }
 
 #endif /* __RTW_BCN_CONFIRM_H__ */
