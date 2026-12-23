@@ -592,6 +592,64 @@ mutant "beacon element del: the length stays" $I \
 	's/\treturn len - n;\n}/\treturn len;\n}/'
 mutant "beacon element del: the bytes behind the next element move up" $I \
 	's/memmove\(ies \+ off, ies \+ off \+ n, len - off - n\);/memmove(ies + off, ies + off + n + 2, len - off - n - 2);/'
+mutant "width follow: an element longer than an HT operation element is followed" $I \
+	's/if \(len < 2 \|\| len > RTW_HT_OP_MAX_LEN \|\| link_bw >= RTW_LINK_BW_80\)/if (len < 2 || link_bw >= RTW_LINK_BW_80)/'
+mutant "width follow: an element without the two bytes is read" $I \
+	's/if \(len < 2 \|\| len > RTW_HT_OP_MAX_LEN \|\| link_bw >= RTW_LINK_BW_80\)/if (len > RTW_HT_OP_MAX_LEN || link_bw >= RTW_LINK_BW_80)/'
+mutant "width follow: an element as long as an HT operation element is not one" $I \
+	's/len > RTW_HT_OP_MAX_LEN \|\| link_bw/len >= RTW_HT_OP_MAX_LEN || link_bw/'
+mutant "width follow: an 80 MHz link is narrowed" $I \
+	's/if \(len < 2 \|\| len > RTW_HT_OP_MAX_LEN \|\| link_bw >= RTW_LINK_BW_80\)/if (len < 2 || len > RTW_HT_OP_MAX_LEN)/'
+mutant "width follow: only a link wider than 80 MHz is left alone" $I \
+	's/\|\| link_bw >= RTW_LINK_BW_80\)/|| link_bw > RTW_LINK_BW_80)/'
+mutant "width follow: 40 MHz the adapter may not use is taken" $I \
+	's/if \(\(body\[1\] & 0x04\) && can40\) \{/if (body[1] \& 0x04) {/'
+mutant "width follow: a secondary channel without the width bit is 40 MHz" $I \
+	's/if \(\(body\[1\] & 0x04\) && can40\) \{/if (can40) {/'
+mutant "width follow: the two sides swapped" $I \
+	's/(\t\tcase 1:\n\t\t\tbw = RTW_LINK_BW_40;\n\t\t\toffset = )RTW_LINK_OFFSET_LOWER;/$1RTW_LINK_OFFSET_UPPER;/'
+mutant "width follow: a secondary channel below is not 40 MHz" $I \
+	's/\t\tcase 3:\n\t\t\tbw = RTW_LINK_BW_40;\n\t\t\toffset = RTW_LINK_OFFSET_UPPER;\n\t\t\tbreak;\n//'
+mutant "width follow: a link never narrows" $I \
+	's/\tif \(bw < link_bw\)\n\t\treturn RTW_BW_FOLLOW_NARROW;\n//'
+mutant "width follow: a narrowed link never widens again" $I \
+	's/\tif \(bw > link_bw && assoc_bw == RTW_LINK_BW_40 && link_ch == assoc_ch\n\t    && body\[0\] == assoc_ch && offset == assoc_offset\)\n\t\treturn RTW_BW_FOLLOW_WIDEN;\n//'
+mutant "width follow: a link widens above the width it was joined at" $I \
+	's/if \(bw > link_bw && assoc_bw == RTW_LINK_BW_40 && link_ch == assoc_ch\n/if (bw > link_bw \&\& link_ch == assoc_ch\n/'
+mutant "width follow: a link joined 80 MHz wide is widened by this element" $I \
+	's/if \(bw > link_bw && assoc_bw == RTW_LINK_BW_40 && link_ch/if (bw > link_bw \&\& assoc_bw >= RTW_LINK_BW_40 \&\& link_ch/'
+mutant "width follow: a link widens off the channel it was joined on" $I \
+	's/ && assoc_bw == RTW_LINK_BW_40 && link_ch == assoc_ch\n/ \&\& assoc_bw == RTW_LINK_BW_40\n/'
+mutant "width follow: an element that names another primary channel widens" $I \
+	's/\t    && body\[0\] == assoc_ch && offset == assoc_offset\)/\t    \&\& offset == assoc_offset)/'
+mutant "width follow: a link widens to the side its join did not settle" $I \
+	's/\t    && body\[0\] == assoc_ch && offset == assoc_offset\)/\t    \&\& body[0] == assoc_ch)/'
+mutant "width follow: a 40 MHz link is asked to widen" $I \
+	's/if \(bw > link_bw && assoc_bw == RTW_LINK_BW_40/if (bw >= link_bw \&\& assoc_bw == RTW_LINK_BW_40/'
+mutant "widen step: a step nobody asks for any more widens" $I \
+	's/return asked && linked_sta && link_bw == RTW_LINK_BW_20/return linked_sta \&\& link_bw == RTW_LINK_BW_20/'
+mutant "widen step: a link that is over is widened" $I \
+	's/return asked && linked_sta && link_bw == RTW_LINK_BW_20/return asked \&\& link_bw == RTW_LINK_BW_20/'
+mutant "widen step: a link that is wide already is widened" $I \
+	's/return asked && linked_sta && link_bw == RTW_LINK_BW_20 && assoc_bw/return asked \&\& linked_sta \&\& assoc_bw/'
+mutant "widen step: a link joined 20 MHz wide is widened" $I \
+	's/ && link_bw == RTW_LINK_BW_20 && assoc_bw == RTW_LINK_BW_40\n/ \&\& link_bw == RTW_LINK_BW_20\n/'
+mutant "widen step: a link joined 80 MHz wide is widened" $I \
+	's/ && link_bw == RTW_LINK_BW_20 && assoc_bw == RTW_LINK_BW_40\n/ \&\& link_bw == RTW_LINK_BW_20 \&\& assoc_bw >= RTW_LINK_BW_40\n/'
+mutant "widen step: a link off the channel it was joined on is widened" $I \
+	's/\t       && link_ch == assoc_ch && pair_in_plan;/\t       \&\& pair_in_plan;/'
+mutant "widen step: a link is widened to a pair the channel set lacks a channel of" $I \
+	's/\t       && link_ch == assoc_ch && pair_in_plan;/\t       \&\& link_ch == assoc_ch;/'
+mutant "widen step: no step ever widens" $I \
+	's/return asked && linked_sta && link_bw == RTW_LINK_BW_20 && assoc_bw == RTW_LINK_BW_40\n\t       && link_ch == assoc_ch && pair_in_plan;/return 0;/'
+mutant "widen tune: a radio that is away on another channel is tuned" $I \
+	's/return radio_ch == ch && \(radio_bw < bw \|\| \(radio_bw == bw && radio_offset != offset\)\);/return radio_bw < bw || (radio_bw == bw \&\& radio_offset != offset);/'
+mutant "widen tune: a narrower radio is not tuned" $I \
+	's/return radio_ch == ch && \(radio_bw < bw \|\| \(radio_bw == bw && radio_offset != offset\)\);/return radio_ch == ch \&\& radio_bw == bw \&\& radio_offset != offset;/'
+mutant "widen tune: a radio as wide on the other side is not tuned" $I \
+	's/return radio_ch == ch && \(radio_bw < bw \|\| \(radio_bw == bw && radio_offset != offset\)\);/return radio_ch == ch \&\& radio_bw < bw;/'
+mutant "widen tune: a wider radio is tuned down" $I \
+	's/return radio_ch == ch && \(radio_bw < bw \|\| \(radio_bw == bw && radio_offset != offset\)\);/return radio_ch == ch \&\& (radio_bw != bw || radio_offset != offset);/'
 mutant "pppoe: a frame shorter than a header taken" rtw_pppoe_tag.h \
 	's/\tif \(n < RTW_PPPOE_HDR_LEN\)\n\t\treturn -1;\n//'
 mutant "pppoe: a payload longer than the frame taken" rtw_pppoe_tag.h \

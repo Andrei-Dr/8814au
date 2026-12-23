@@ -1878,15 +1878,24 @@ void WMMOnAssocRsp(_adapter *padapter)
 static void bwmode_update_check(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE)
 {
 #ifdef CONFIG_80211N_HT
-	unsigned char	 new_bwmode;
-	unsigned char  new_ch_offset;
-	struct HT_info_element	*pHT_info;
 	struct mlme_priv	*pmlmepriv = &(padapter->mlmepriv);
 	struct mlme_ext_priv	*pmlmeext = &padapter->mlmeextpriv;
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
 	struct registry_priv *pregistrypriv = &padapter->registrypriv;
 	struct ht_priv			*phtpriv = &pmlmepriv->htpriv;
+	struct sta_info *psta;
 	u8	cbw40_enable = 0;
+	u8 assoc_bw = CHANNEL_WIDTH_20;
+	bool ask = false;
+	int follow;
+	_irqL irqL;
+
+	/* rtw_sta_bw_follow() (rtw_rx_ie.h) reads the element's body by this layout and names widths and offsets by these numbers */
+	BUILD_BUG_ON(sizeof(struct HT_info_element) != RTW_HT_OP_MAX_LEN);
+	BUILD_BUG_ON(offsetof(struct HT_info_element, primary_channel) != 0 || offsetof(struct HT_info_element, infos) != 1);
+	BUILD_BUG_ON(CHANNEL_WIDTH_20 != RTW_LINK_BW_20 || CHANNEL_WIDTH_40 != RTW_LINK_BW_40 || CHANNEL_WIDTH_80 != RTW_LINK_BW_80);
+	BUILD_BUG_ON(HAL_PRIME_CHNL_OFFSET_DONT_CARE != RTW_LINK_OFFSET_NONE || HAL_PRIME_CHNL_OFFSET_LOWER != RTW_LINK_OFFSET_LOWER
+		|| HAL_PRIME_CHNL_OFFSET_UPPER != RTW_LINK_OFFSET_UPPER);
 
 	if (!pIE)
 		return;
@@ -1900,8 +1909,6 @@ static void bwmode_update_check(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pI
 	if (pIE->Length > sizeof(struct HT_info_element))
 		return;
 
-	pHT_info = (struct HT_info_element *)pIE->data;
-
 	if (hal_chk_bw_cap(padapter, BW_CAP_40M)) {
 		if (pmlmeext->cur_channel > 14) {
 			if (REGSTY_IS_BW_5G_SUPPORT(pregistrypriv, CHANNEL_WIDTH_40))
@@ -1912,69 +1919,70 @@ static void bwmode_update_check(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pI
 		}
 	}
 
-	if ((pHT_info->infos[0] & BIT(2)) && cbw40_enable) {
-		new_bwmode = CHANNEL_WIDTH_40;
+	/* the AP's entry: a BSS has one under its BSSID, an ad hoc network has none */
+	psta = rtw_get_stainfo(&padapter->stapriv, pmlmeinfo->network.MacAddress);
 
-		switch (pHT_info->infos[0] & 0x3) {
-		case 1:
-			new_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
-			break;
-
-		case 3:
-			new_ch_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
-			break;
-
-		default:
-			new_bwmode = CHANNEL_WIDTH_20;
-			new_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
-			break;
+	/*
+	 * What the element asks of the link is rtw_sta_bw_follow()'s to say
+	 * (rtw_rx_ie.h). A narrowing is made here, at once, as it always was:
+	 * the link and the AP's entry become 20 MHz wide and the rate mask
+	 * follows; the radio is left as it is, wider than the link, until
+	 * something tunes it to the link's width (the end of a scan). A link
+	 * so narrowed used to stay narrow until it was joined again, whatever
+	 * the AP's beacons said later. Now a beacon that names the
+	 * association's pair of channels again asks for the widening, and
+	 * only asks: the link, the radio and the entry have to get there
+	 * together, tuning sleeps, and the channel set in force is the
+	 * command thread's to ask, so the step is queued there
+	 * (rtw_sta_bw_widen_cmd()) and nothing changes here. Only a station's
+	 * link to an AP whose entry does HT has an association to go back
+	 * to: an ad hoc network is given a width of 20 MHz, and narrows only.
+	 */
+	_enter_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
+	if ((pmlmeinfo->state & 0x03) == WIFI_FW_STATION_STATE && psta && psta->htpriv.ht_option)
+		assoc_bw = pmlmeext->assoc_bwmode;
+	follow = rtw_sta_bw_follow(pIE->data, pIE->Length, cbw40_enable, pmlmeext->cur_channel, pmlmeext->cur_bwmode
+		, pmlmeext->assoc_ch, assoc_bw, pmlmeext->assoc_ch_offset);
+	switch (follow) {
+	case RTW_BW_FOLLOW_NARROW:
+		pmlmeext->cur_bwmode = CHANNEL_WIDTH_20;
+		pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+		if (psta) {
+			psta->cmn.bw_mode = CHANNEL_WIDTH_20;
+			psta->htpriv.ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
 		}
-	} else {
-		new_bwmode = CHANNEL_WIDTH_20;
-		new_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+		pmlmeext->bw_widen_asked = 0;
+		break;
+	case RTW_BW_FOLLOW_WIDEN:
+		/* one step per question: a step on its way is not asked for again */
+		ask = !pmlmeext->bw_widen_asked;
+		pmlmeext->bw_widen_asked = 1;
+		break;
+	default:
+		/* 20 MHz said again before a queued step ran: the step finds nothing asked */
+		pmlmeext->bw_widen_asked = 0;
+		break;
 	}
+	_exit_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
 
-
-	if ((new_bwmode != pmlmeext->cur_bwmode || new_ch_offset != pmlmeext->cur_ch_offset)
-	    && new_bwmode < pmlmeext->cur_bwmode
-	   ) {
+	if (follow == RTW_BW_FOLLOW_NARROW) {
 		pmlmeinfo->bwmode_updated = _TRUE;
-
-		pmlmeext->cur_bwmode = new_bwmode;
-		pmlmeext->cur_ch_offset = new_ch_offset;
 
 		/* update HT info also */
 		HT_info_handler(padapter, pIE);
-	} else
-		pmlmeinfo->bwmode_updated = _FALSE;
 
-
-	if (_TRUE == pmlmeinfo->bwmode_updated) {
-		struct sta_info *psta;
-		WLAN_BSSID_EX	*cur_network = &(pmlmeinfo->network);
-		struct sta_priv	*pstapriv = &padapter->stapriv;
-
-		/* set_channel_bwmode(padapter, pmlmeext->cur_channel, pmlmeext->cur_ch_offset, pmlmeext->cur_bwmode); */
-
-
-		/* update ap's stainfo */
-		psta = rtw_get_stainfo(pstapriv, cur_network->MacAddress);
-		if (psta) {
-			struct ht_priv	*phtpriv_sta = &psta->htpriv;
-
-			if (phtpriv_sta->ht_option) {
-				/* bwmode				 */
-				psta->cmn.bw_mode = pmlmeext->cur_bwmode;
-				phtpriv_sta->ch_offset = pmlmeext->cur_ch_offset;
-			} else {
-				psta->cmn.bw_mode = CHANNEL_WIDTH_20;
-				phtpriv_sta->ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
-			}
-
+		if (psta)
 			rtw_dm_ra_mask_wk_cmd(padapter, (u8 *)psta);
-		}
+		return;
+	}
 
-		/* pmlmeinfo->bwmode_updated = _FALSE; */ /* bwmode_updated done, reset it! */
+	pmlmeinfo->bwmode_updated = _FALSE;
+
+	/* a step that could not be queued was not asked for: the next beacon looked at asks again */
+	if (ask && rtw_sta_bw_widen_cmd(padapter) != _SUCCESS) {
+		_enter_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
+		pmlmeext->bw_widen_asked = 0;
+		_exit_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
 	}
 #endif /* CONFIG_80211N_HT */
 }

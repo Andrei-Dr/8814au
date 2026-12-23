@@ -1463,6 +1463,7 @@ int	init_mlme_ext_priv(_adapter *padapter)
 
 	pmlmeext->padapter = padapter;
 	_rtw_spinlock_init(&pmlmeext->ap_pm_lock);
+	_rtw_spinlock_init(&pmlmeext->bw_follow_lock);
 
 	/* fill_fwpriv(padapter, &(pmlmeext->fwpriv)); */
 
@@ -1524,6 +1525,7 @@ void free_mlme_ext_priv(struct mlme_ext_priv *pmlmeext)
 	}
 
 	_rtw_spinlock_free(&pmlmeext->ap_pm_lock);
+	_rtw_spinlock_free(&pmlmeext->bw_follow_lock);
 }
 
 #ifdef CONFIG_PATCH_JOIN_WRONG_CHANNEL
@@ -15519,6 +15521,92 @@ static void rtw_join_widen_hdl(void *ctx)
 	WRITE_ONCE(pmlmeext->join_width, state);
 }
 
+#ifdef CONFIG_80211N_HT
+/*
+ * The AP of a station's link had narrowed its BSS to 20 MHz, the link
+ * followed (bwmode_update_check()), and a beacon now names the pair of
+ * channels the link was joined on again (rtw_sta_bw_follow(), rtw_rx_ie.h).
+ * The beacon path changed nothing and queued this: in the command thread,
+ * because tuning sleeps, and because this thread is where a join, a link's
+ * end, the end of a scan and a change of the channel set run, so what is
+ * asked here stays true while this runs.
+ *
+ * The link goes back to the association's width and offset only if it is
+ * still that link, still narrowed, still asked to, and the channel set in
+ * force has the pair whole (rtw_sta_bw_widen_due()): a change of the set
+ * tested the 20 MHz the link had then, so the join's test of the pair is
+ * made again here. Then, in this order: the link's width and offset; the
+ * radio, when it stands on the link's channel narrower than the link
+ * (rtw_sta_bw_tune_due(): the end of a scan had tuned it to the 20 MHz the
+ * link had; a radio that never moved is wide already, and one that is away
+ * is tuned to the link's width on its way back); the AP's entry; the rate
+ * mask. The entry says 40 MHz only behind the radio, and only if no beacon
+ * narrowed the link again while the radio was tuned.
+ *
+ * Of the type rtw_run_in_thread_cmd() calls through (kCFI).
+ */
+static void rtw_sta_bw_widen_hdl(void *ctx)
+{
+	_adapter *padapter = ctx;
+	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
+	struct mlme_ext_info *pmlmeinfo = &pmlmeext->mlmext_info;
+	struct sta_info *psta;
+	bool whole[RTW_STA_BW_MAX + 1];
+	u8 ch, bw, offset;
+	int due, widened;
+	_irqL irqL;
+
+	psta = rtw_get_stainfo(&padapter->stapriv, pmlmeinfo->network.MacAddress);
+	rtw_rfctl_chset_sta_widths(adapter_to_rfctl(padapter), pmlmeext->assoc_ch, pmlmeext->assoc_bwmode, pmlmeext->assoc_ch_offset, whole);
+
+	_enter_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
+	due = rtw_sta_bw_widen_due(pmlmeext->bw_widen_asked
+		, (pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS) && (pmlmeinfo->state & 0x03) == WIFI_FW_STATION_STATE && psta && psta->htpriv.ht_option
+		, pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->assoc_ch, pmlmeext->assoc_bwmode
+		, whole[CHANNEL_WIDTH_40]);
+	pmlmeext->bw_widen_asked = 0;
+	if (due) {
+		pmlmeext->cur_bwmode = pmlmeext->assoc_bwmode;
+		pmlmeext->cur_ch_offset = pmlmeext->assoc_ch_offset;
+	}
+	_exit_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
+	if (!due)
+		return;
+
+	RTW_INFO(FUNC_ADPT_FMT" ch%u: the AP is %s wide again, the link follows\n"
+		, FUNC_ADPT_ARG(padapter), pmlmeext->cur_channel, ch_width_str(pmlmeext->assoc_bwmode));
+
+	if (rtw_mi_get_ch_setting_union(padapter, &ch, &bw, &offset) != 0
+	    && rtw_sta_bw_tune_due(rtw_get_oper_ch(padapter), rtw_get_oper_bw(padapter), rtw_get_oper_choffset(padapter), ch, bw, offset))
+		set_channel_bwmode(padapter, ch, offset, bw);
+
+	/* the tuning slept: the entry is looked up again, and a beacon that narrowed the link meanwhile has the last word */
+	psta = rtw_get_stainfo(&padapter->stapriv, pmlmeinfo->network.MacAddress);
+	if (!psta)
+		return;
+	_enter_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
+	widened = pmlmeext->cur_bwmode == pmlmeext->assoc_bwmode && pmlmeext->cur_ch_offset == pmlmeext->assoc_ch_offset;
+	if (widened) {
+		psta->cmn.bw_mode = pmlmeext->assoc_bwmode;
+		psta->htpriv.ch_offset = pmlmeext->assoc_ch_offset;
+	}
+	_exit_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
+	if (!widened)
+		return;
+
+	rtw_dm_ra_mask_wk_cmd(padapter, (u8 *)psta);
+}
+
+/*
+ * Queues the step that widens a station's link again; _SUCCESS when it will
+ * run. For the beacon path, which may not sleep.
+ */
+u8 rtw_sta_bw_widen_cmd(_adapter *padapter)
+{
+	return rtw_run_in_thread_cmd(padapter, rtw_sta_bw_widen_hdl, padapter);
+}
+#endif /* CONFIG_80211N_HT */
+
 u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 {
 	u8	join_type;
@@ -15728,6 +15816,24 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	if (rtw_chk_start_clnt_join(padapter, &u_ch, &u_bw, &u_offset) == _FAIL) {
 		report_join_res(padapter, (-4), WLAN_STATUS_UNSPECIFIED_FAILURE);
 		return H2C_SUCCESS;
+	}
+
+	/*
+	 * What this join settled for its link, kept while the link lasts: a
+	 * station whose AP narrows its BSS to 20 MHz and widens it again
+	 * goes back to this width and offset on this channel, never to
+	 * another (rtw_sta_bw_follow(), rtw_rx_ie.h). Written here and
+	 * nowhere else: no beacon and no response of the AP changes it.
+	 */
+	{
+		_irqL irqL;
+
+		_enter_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
+		pmlmeext->assoc_ch = pmlmeext->cur_channel;
+		pmlmeext->assoc_bwmode = pmlmeext->cur_bwmode;
+		pmlmeext->assoc_ch_offset = pmlmeext->cur_ch_offset;
+		pmlmeext->bw_widen_asked = 0;
+		_exit_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
 	}
 
 	/* disable dynamic functions, such as high power, DIG */

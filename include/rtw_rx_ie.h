@@ -278,11 +278,9 @@ static inline int rtw_sta_bw_follow(const u8 *body, u32 len, int can40, u8 link_
 
 	if (bw < link_bw)
 		return RTW_BW_FOLLOW_NARROW;
-	(void)link_ch;
-	(void)assoc_ch;
-	(void)assoc_bw;
-	(void)assoc_offset;
-	(void)offset;
+	if (bw > link_bw && assoc_bw == RTW_LINK_BW_40 && link_ch == assoc_ch
+	    && body[0] == assoc_ch && offset == assoc_offset)
+		return RTW_BW_FOLLOW_WIDEN;
 	return RTW_BW_FOLLOW_KEEP;
 }
 
@@ -299,14 +297,8 @@ static inline int rtw_sta_bw_follow(const u8 *body, u32 len, int can40, u8 link_
 static inline int rtw_sta_bw_widen_due(int asked, int linked_sta, u8 link_ch, u8 link_bw,
 				       u8 assoc_ch, u8 assoc_bw, int pair_in_plan)
 {
-	(void)asked;
-	(void)linked_sta;
-	(void)link_ch;
-	(void)link_bw;
-	(void)assoc_ch;
-	(void)assoc_bw;
-	(void)pair_in_plan;
-	return 0;
+	return asked && linked_sta && link_bw == RTW_LINK_BW_20 && assoc_bw == RTW_LINK_BW_40
+	       && link_ch == assoc_ch && pair_in_plan;
 }
 
 /*
@@ -318,13 +310,7 @@ static inline int rtw_sta_bw_widen_due(int asked, int linked_sta, u8 link_ch, u8
  */
 static inline int rtw_sta_bw_tune_due(u8 radio_ch, u8 radio_bw, u8 radio_offset, u8 ch, u8 bw, u8 offset)
 {
-	(void)radio_ch;
-	(void)radio_bw;
-	(void)radio_offset;
-	(void)ch;
-	(void)bw;
-	(void)offset;
-	return 0;
+	return radio_ch == ch && (radio_bw < bw || (radio_bw == bw && radio_offset != offset));
 }
 
 /*

@@ -527,6 +527,25 @@ struct mlme_ext_priv {
 	unsigned char	cur_channel;
 	unsigned char	cur_bwmode;
 	unsigned char	cur_ch_offset;/* PRIME_CHNL_OFFSET */
+	/*
+	 * The channel, width and offset the join of this link settled
+	 * (join_cmd_hdl(), the only place that writes them), kept while the
+	 * link lasts: a station whose AP narrowed its BSS to 20 MHz goes back
+	 * to this width and offset, and to nothing else, when the AP's beacon
+	 * names them again (rtw_sta_bw_follow(), rtw_rx_ie.h).
+	 * bw_widen_asked: the last HT operation element looked at asked for
+	 * that, and a step of the command thread is on its way to do it
+	 * (rtw_sta_bw_widen_cmd()).
+	 * bw_follow_lock: the link's width and offset above, the width and
+	 * offset of the AP's entry, these three and the mark change together
+	 * for the beacon path, which narrows (bwmode_update_check()), and for
+	 * the command thread's step, which widens. Nothing is called inside it.
+	 */
+	u8	assoc_ch;
+	u8	assoc_bwmode;
+	u8	assoc_ch_offset;
+	u8	bw_widen_asked;
+	_lock	bw_follow_lock;
 	unsigned char	cur_wireless_mode;	/* NETWORK_TYPE */
 
 	unsigned char	basicrate[NumRates];
@@ -769,6 +788,7 @@ u8 rtw_get_oper_bw(_adapter *adapter);
 void rtw_set_oper_bw(_adapter *adapter, u8 bw);
 u8 rtw_get_oper_choffset(_adapter *adapter);
 void rtw_set_oper_choffset(_adapter *adapter, u8 offset);
+u8 rtw_sta_bw_widen_cmd(_adapter *padapter);
 u8	rtw_get_center_ch(u8 channel, u8 chnl_bw, u8 chnl_offset);
 systime rtw_get_on_oper_ch_time(_adapter *adapter);
 systime rtw_get_on_cur_ch_time(_adapter *adapter);

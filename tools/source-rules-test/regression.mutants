@@ -4327,3 +4327,43 @@ perl s/(if \(the_same_macaddr == _TRUE\)\n\t\t\t\t\tptarget_wlan = )_rtw_find_sa
 mutant regression 1935 (join-linked-lookup.rules): a join that completes while linked unfixes the previous network's entry found by address alone
 file core/rtw_mlme.c
 perl s/pcur_wlan = _rtw_find_same_network\(&pmlmepriv->scanned_queue, cur_network\);/pcur_wlan = _rtw_find_network(&pmlmepriv->scanned_queue, cur_network->network.MacAddress);/
+
+mutant regression 1870 (bw-follow.rules): the beacon path decides a link's width from the element's byte by itself again, past the rule, and so only ever narrows
+file core/rtw_wlan_util.c
+perl s/follow = rtw_sta_bw_follow\(pIE->data, pIE->Length, cbw40_enable, pmlmeext->cur_channel, pmlmeext->cur_bwmode\n\t\t, pmlmeext->assoc_ch, assoc_bw, pmlmeext->assoc_ch_offset\);/follow = (cbw40_enable && (pIE->data[1] & BIT(2))) ? RTW_BW_FOLLOW_KEEP : RTW_BW_FOLLOW_NARROW;/
+
+mutant regression 1871 (bw-follow.rules): the beacon path widens the link by itself, with no step, no look at the channel set and no tuning
+file core/rtw_wlan_util.c
+perl s/(\tcase RTW_BW_FOLLOW_WIDEN:\n)/$1\t\tpmlmeext->cur_bwmode = pmlmeext->assoc_bwmode;\n\t\tpmlmeext->cur_ch_offset = pmlmeext->assoc_ch_offset;\n/
+
+mutant regression 1872 (bw-follow.rules): an ad hoc network is given the width of the last join to go back to
+file core/rtw_wlan_util.c
+perl s/\tif \(\(pmlmeinfo->state & 0x03\) == WIFI_FW_STATION_STATE && psta && psta->htpriv\.ht_option\)\n\t\tassoc_bw = pmlmeext->assoc_bwmode;/\tassoc_bw = pmlmeext->assoc_bwmode;/
+
+mutant regression 1873 (bw-follow.rules): a widening that could not be queued stays marked as asked for, and the link never asks again
+file core/rtw_wlan_util.c
+perl s/(\tif \(ask && rtw_sta_bw_widen_cmd\(padapter\) != _SUCCESS\) \{\n\t\t_enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);\n)\t\tpmlmeext->bw_widen_asked = 0;\n/$1/
+
+mutant regression 1874 (bw-follow.rules): the offset of the association response is taken for what the join settled
+file core/rtw_mlme.c
+perl s/(\t\t\tdefault:\n\t\t\t\tpmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;\n\t\t\t\tbreak;\n\t\t\t\}\n)/$1\t\t\tpmlmeext->assoc_ch_offset = pmlmeext->cur_ch_offset;\n/
+
+mutant regression 1875 (bw-follow.rules): the step widens a link without asking the channel set in force for the pair
+file core/rtw_mlme_ext.c
+perl s/\n\t\t, whole\[CHANNEL_WIDTH_40\]\);/\n\t\t, 1);/
+
+mutant regression 1876 (bw-follow.rules): a step widens a link whose AP said 20 MHz again before the step's turn
+file core/rtw_mlme_ext.c
+perl s/due = rtw_sta_bw_widen_due\(pmlmeext->bw_widen_asked\n/due = rtw_sta_bw_widen_due(1\n/
+
+mutant regression 1877 (bw-follow.rules): the AP's entry says 40 MHz ahead of the radio
+file core/rtw_mlme_ext.c
+perl s/(\tif \(rtw_mi_get_ch_setting_union\(padapter, &ch, &bw, &offset\) != 0\n\t    && rtw_sta_bw_tune_due\()/\tpsta->cmn.bw_mode = pmlmeext->assoc_bwmode;\n$1/
+
+mutant regression 1878 (bw-follow.rules): the step tunes whatever the radio stands on, a radio that is away and a wider one down included
+file core/rtw_mlme_ext.c
+perl s/\tif \(rtw_mi_get_ch_setting_union\(padapter, &ch, &bw, &offset\) != 0\n\t    && rtw_sta_bw_tune_due\(rtw_get_oper_ch\(padapter\), rtw_get_oper_bw\(padapter\), rtw_get_oper_choffset\(padapter\), ch, bw, offset\)\)/\tif (rtw_mi_get_ch_setting_union(padapter, &ch, &bw, &offset) != 0)/
+
+mutant regression 1879 (bw-follow.rules): the entry is widened though a beacon narrowed the link again while the radio was tuned
+file core/rtw_mlme_ext.c
+perl s/\tif \(widened\) \{\n(\t\tpsta->cmn\.bw_mode = pmlmeext->assoc_bwmode;\n\t\tpsta->htpriv\.ch_offset = pmlmeext->assoc_ch_offset;\n)\t\}\n/$1/
