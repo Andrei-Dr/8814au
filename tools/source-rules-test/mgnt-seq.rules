@@ -120,7 +120,7 @@ guard if \(pIE->Length < TDLS_TIMEOUT_IE_END\) => goto bad_ie; before timeout_in
 guard if \(pIE->Length < TDLS_LINKID_END\) => goto bad_ie; before plinkid_ie = \(u8 \*\)pIE;
 need ^if \(pIE->Length >= 6 && _rtw_memcmp\(\(u8 \*\)pIE \+ 2, WMM_INFO_OUI, 6\) == _TRUE\) \{$
 in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS CONFIG_80211AC_VHT
-guard if \(pIE->Length < 1\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
+guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
 
 # What the walks read in an element is read only when the element's own length
 # holds it, and an element that does not lie whole inside the frame is not
@@ -143,8 +143,8 @@ guard if \(pIE->Length < TDLS_FTIE_MIC_END\) => goto bad_ie; before pftie = \(u8
 guard if \(pIE->Length < TDLS_LINKID_END\) => goto bad_ie; before plinkid_ie = \(u8 \*\)pIE;
 need ^if \(pIE->Length >= 6 && _rtw_memcmp\(\(u8 \*\)pIE \+ 2, WMM_PARA_OUI, 6\) == _TRUE\) \{$
 in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS CONFIG_80211AC_VHT
-guard if \(pIE->Length < 1\) => goto bad_ie; before rtw_tdls_process_vht_operation\(
-guard if \(pIE->Length < 1\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
+guard if \(pIE->Length < TDLS_VHT_OPERATION_END\) => goto bad_ie; before rtw_tdls_process_vht_operation\(
+guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
 
 rule a TDLS discovery request reads only whole elements and answers none that holds a link identifier shorter than the three addresses
 in core/rtw_tdls.c On_TDLS_Dis_Req under CONFIG_TDLS
@@ -159,7 +159,7 @@ need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
 never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
 guard if \(pIE == NULL\) => return _FAIL; before switch \(pIE->ElementID\)
 guard if \(pIE->Length < 1\) => return _FAIL; before switch \(\*\(pIE->data\)\)
-guard if \(pIE->Length < 4\) => return _FAIL; before ptdls_sta->ch_switch_time =
+guard if \(pIE->Length < 4\) => return _FAIL; before ptdls_sta->ch_switch_time = \(RTW_GET_LE16
 
 rule a TDLS channel switch response reads only whole elements and reads in them only what their length holds, and ends the switch when one is not
 in core/rtw_tdls.c On_TDLS_Ch_Switch_Rsp under CONFIG_TDLS CONFIG_TDLS_CH_SW

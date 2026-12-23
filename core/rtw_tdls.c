@@ -20,6 +20,34 @@
 #ifdef CONFIG_TDLS
 #define ONE_SEC 	1000 /* 1000 ms */
 
+/*
+ * The least an element's body holds for what the handlers read in it, and
+ * for what tdls_verify_mic() reads through the pointers they keep.
+ */
+#define TDLS_LINKID_END			18	/* BSSID, initiator and responder address */
+#define TDLS_FTIE_MIC_END		(TDLS_MIC_CTRL_LEN + TDLS_MIC_LEN)
+#define TDLS_FTIE_ANONCE_END		(TDLS_FTIE_MIC_END + WPA_NONCE_LEN)
+#define TDLS_FTIE_SNONCE_END		TDLS_FTIE_DATA_LEN
+#define TDLS_TIMEOUT_IE_END		(1 + TDLS_TIMEOUT_LEN)	/* interval type, interval */
+#define TDLS_RSN_PAIRWISE_COUNT_END	8	/* version, group suite, count of pairwise suites */
+#define TDLS_VHT_OPERATION_END		1	/* channel width */
+#define TDLS_VHT_OPMODE_END		1	/* channel width and receive streams */
+
+/* the element that starts at ptr + j, or NULL when its header or its body reaches past the frame */
+static PNDIS_802_11_VARIABLE_IEs rtw_tdls_ie_at(u8 *ptr, sint parsing_length, u16 j)
+{
+	PNDIS_802_11_VARIABLE_IEs pIE;
+
+	if (j + 2 > parsing_length)
+		return NULL;
+
+	pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
+	if (j + 2 + pIE->Length > parsing_length)
+		return NULL;
+
+	return pIE;
+}
+
 extern unsigned char MCS_rate_2R[16];
 extern unsigned char MCS_rate_1R[16];
 
@@ -1926,13 +1954,12 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 		/* Parsing information element */
 		for (j = FIXED_IE; j < parsing_length;) {
 
-			/* an element whose header or body reaches past the frame ends the walk */
-			if (j + 2 > parsing_length)
-				break;
-
-			pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
-			if (j + 2 + pIE->Length > parsing_length)
-				break;
+			/* an element that does not lie whole inside the frame makes it a frame to refuse */
+			pIE = rtw_tdls_ie_at(ptr, parsing_length, j);
+			if (pIE == NULL) {
+				txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
+				goto walk_end;
+			}
 
 			switch (pIE->ElementID) {
 			case _SUPPORTEDRATES_IE_:
@@ -1957,9 +1984,17 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 					prsnie = (u8 *)pIE;
 					/* Check CCMP pairwise_cipher presence. */
 					ppairwise_cipher = prsnie + 10;
+					if (pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END) {
+						txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
+						goto walk_end;
+					}
 					copy_len = (pIE->Length < sizeof(ptdls_sta->TDLS_RSNIE)) ? pIE->Length : sizeof(ptdls_sta->TDLS_RSNIE);
 					_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len);
 					pairwise_count = *(u16 *)(ppairwise_cipher - 2);
+					if (pairwise_count > (pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END) / 4) {
+						txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
+						goto walk_end;
+					}
 					for (k = 0; k < pairwise_count; k++) {
 						if (_rtw_memcmp(ppairwise_cipher + 4 * k, RSN_CIPHER_SUITE_CCMP, 4) == _TRUE)
 							ccmp_included = 1;
@@ -1974,12 +2009,22 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 			case _VENDOR_SPECIFIC_IE_:
 				break;
 			case _FTIE_:
-				if (prx_pkt_attrib->encrypt)
+				if (prx_pkt_attrib->encrypt) {
+					if (pIE->Length < TDLS_FTIE_SNONCE_END) {
+						txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
+						goto walk_end;
+					}
 					_rtw_memcpy(SNonce, (ptr + j + 52), 32);
+				}
 				break;
 			case _TIMEOUT_ITVL_IE_:
-				if (prx_pkt_attrib->encrypt)
+				if (prx_pkt_attrib->encrypt) {
+					if (pIE->Length < TDLS_TIMEOUT_IE_END) {
+						txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
+						goto walk_end;
+					}
 					timeout_interval = cpu_to_le32(*(u32 *)(ptr + j + 3));
+				}
 				break;
 			case _RIC_Descriptor_IE_:
 				break;
@@ -1998,6 +2043,10 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 			case EID_BSSCoexistence:
 				break;
 			case _LINK_ID_IE_:
+				if (pIE->Length < ETH_ALEN) {
+					txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
+					goto walk_end;
+				}
 				if (_rtw_memcmp(get_bssid(pmlmepriv), pIE->data, 6) == _FALSE)
 					txmgmt.status_code = _STATS_NOT_IN_SAME_BSS_;
 				break;
@@ -2009,6 +2058,7 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 
 		}
 
+walk_end:
 		/* Check status code */
 		/* If responder STA has/hasn't security on AP, but request hasn't/has RSNIE, it should reject */
 		if (txmgmt.status_code == _STATS_SUCCESSFUL_) {
@@ -2119,13 +2169,10 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 	/* parsing information element */
 	for (j = FIXED_IE; j < parsing_length;) {
-		/* an element whose header or body reaches past the frame ends the walk */
-		if (j + 2 > parsing_length)
-			break;
-
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
-		if (j + 2 + pIE->Length > parsing_length)
-			break;
+		/* an element that does not lie whole inside the frame makes it a frame to refuse */
+		pIE = rtw_tdls_ie_at(ptr, parsing_length, j);
+		if (pIE == NULL)
+			goto bad_ie;
 
 		switch (pIE->ElementID) {
 		case _SUPPORTEDRATES_IE_:
@@ -2148,7 +2195,11 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 			prsnie = (u8 *)pIE;
 			/* Check CCMP pairwise_cipher presence. */
 			ppairwise_cipher = prsnie + 10;
+			if (pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END)
+				goto bad_ie;
 			_rtw_memcpy(&pairwise_count, (u16 *)(ppairwise_cipher - 2), 2);
+			if (pairwise_count > (pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END) / 4)
+				goto bad_ie;
 			for (k = 0; k < pairwise_count; k++) {
 				if (_rtw_memcmp(ppairwise_cipher + 4 * k, RSN_CIPHER_SUITE_CCMP, 4) == _TRUE)
 					verify_ccmp = 1;
@@ -2156,17 +2207,21 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 		case _EXT_CAP_IE_:
 			break;
 		case _VENDOR_SPECIFIC_IE_:
-			if (_rtw_memcmp((u8 *)pIE + 2, WMM_INFO_OUI, 6) == _TRUE) {
+			if (pIE->Length >= 6 && _rtw_memcmp((u8 *)pIE + 2, WMM_INFO_OUI, 6) == _TRUE) {
 				/* WMM Info ID and OUI */
 				if ((pregistrypriv->wmm_enable == _TRUE) || (padapter->mlmepriv.htpriv.ht_option == _TRUE))
 					ptdls_sta->qos_option = _TRUE;
 			}
 			break;
 		case _FTIE_:
+			if (pIE->Length < TDLS_FTIE_ANONCE_END)
+				goto bad_ie;
 			pftie = (u8 *)pIE;
 			_rtw_memcpy(ANonce, (ptr + j + 20), 32);
 			break;
 		case _TIMEOUT_ITVL_IE_:
+			if (pIE->Length < TDLS_TIMEOUT_IE_END)
+				goto bad_ie;
 			ptimeout_ie = (u8 *)pIE;
 			timeout_interval = cpu_to_le32(*(u32 *)(ptimeout_ie + 3));
 			break;
@@ -2185,12 +2240,16 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 			rtw_tdls_process_vht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);
 			break;
 		case EID_OpModeNotification:
+			if (pIE->Length < TDLS_VHT_OPMODE_END)
+				goto bad_ie;
 			rtw_tdls_process_vht_op_mode_notify(padapter, ptdls_sta, pIE->data, pIE->Length);
 			break;
 #endif
 		case EID_BSSCoexistence:
 			break;
 		case _LINK_ID_IE_:
+			if (pIE->Length < TDLS_LINKID_END)
+				goto bad_ie;
 			plinkid_ie = (u8 *)pIE;
 			break;
 		default:
@@ -2256,6 +2315,12 @@ exit:
 	else
 		return _SUCCESS;
 
+bad_ie:
+	RTW_INFO("[TDLS] %s element outside the frame or too short, free_tdls_sta\n", __FUNCTION__);
+	rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
+	rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
+	ret = _FAIL;
+	goto exit;
 }
 
 int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *ptdls_sta)
@@ -2298,19 +2363,24 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 	/* Parsing information element */
 	for (j = FIXED_IE; j < parsing_length;) {
 
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
+		/* an element that does not lie whole inside the frame makes it a frame to refuse */
+		pIE = rtw_tdls_ie_at(ptr, parsing_length, j);
+		if (pIE == NULL)
+			goto bad_ie;
 
 		switch (pIE->ElementID) {
 		case _RSN_IE_2_:
 			prsnie = (u8 *)pIE;
 			break;
 		case _VENDOR_SPECIFIC_IE_:
-			if (_rtw_memcmp((u8 *)pIE + 2, WMM_PARA_OUI, 6) == _TRUE) {
+			if (pIE->Length >= 6 && _rtw_memcmp((u8 *)pIE + 2, WMM_PARA_OUI, 6) == _TRUE) {
 				/* WMM Parameter ID and OUI */
 				ptdls_sta->qos_option = _TRUE;
 			}
 			break;
 		case _FTIE_:
+			if (pIE->Length < TDLS_FTIE_MIC_END)
+				goto bad_ie;
 			pftie = (u8 *)pIE;
 			break;
 		case _TIMEOUT_ITVL_IE_:
@@ -2322,13 +2392,19 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 #endif
 #ifdef CONFIG_80211AC_VHT
 		case EID_VHTOperation:
+			if (pIE->Length < TDLS_VHT_OPERATION_END)
+				goto bad_ie;
 			rtw_tdls_process_vht_operation(padapter, ptdls_sta, pIE->data, pIE->Length);
 			break;
 		case EID_OpModeNotification:
+			if (pIE->Length < TDLS_VHT_OPMODE_END)
+				goto bad_ie;
 			rtw_tdls_process_vht_op_mode_notify(padapter, ptdls_sta, pIE->data, pIE->Length);
 			break;
 #endif
 		case _LINK_ID_IE_:
+			if (pIE->Length < TDLS_LINKID_END)
+				goto bad_ie;
 			plinkid_ie = (u8 *)pIE;
 			break;
 		default:
@@ -2373,6 +2449,12 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 exit:
 	return ret;
 
+bad_ie:
+	RTW_INFO("[%s] element outside the frame or too short, free_tdls_sta\n", __FUNCTION__);
+	rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
+	rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
+	ret = _FAIL;
+	goto exit;
 }
 
 int On_TDLS_Dis_Req(_adapter *padapter, union recv_frame *precv_frame)
@@ -2407,10 +2489,15 @@ int On_TDLS_Dis_Req(_adapter *padapter, union recv_frame *precv_frame)
 	/* Parsing information element */
 	for (j = FIXED_IE; j < parsing_length;) {
 
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
+		/* an element that does not lie whole inside the frame makes it a frame to drop */
+		pIE = rtw_tdls_ie_at(ptr, parsing_length, j);
+		if (pIE == NULL)
+			goto exit;
 
 		switch (pIE->ElementID) {
 		case _LINK_ID_IE_:
+			if (pIE->Length < TDLS_LINKID_END)
+				goto exit;
 			psta_ap = rtw_get_stainfo(pstapriv, pIE->data);
 			if (psta_ap == NULL)
 				goto exit;
@@ -2595,10 +2682,15 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 
 	/* Parsing information element */
 	for (j = FIXED_IE; j < parsing_length;) {
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
+		/* an element that does not lie whole inside the frame makes it a frame to fail */
+		pIE = rtw_tdls_ie_at(ptr, parsing_length, j);
+		if (pIE == NULL)
+			return _FAIL;
 
 		switch (pIE->ElementID) {
 		case EID_SecondaryChnlOffset:
+			if (pIE->Length < 1)
+				return _FAIL;
 			switch (*(pIE->data)) {
 			case EXTCHNL_OFFSET_UPPER:
 				pchsw_info->ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
@@ -2616,6 +2708,8 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 		case _LINK_ID_IE_:
 			break;
 		case _CH_SWITCH_TIMING_:
+			if (pIE->Length < 4)
+				return _FAIL;
 			ptdls_sta->ch_switch_time = (RTW_GET_LE16(pIE->data) >= TDLS_CH_SWITCH_TIME * 1000) ?
 				RTW_GET_LE16(pIE->data) : TDLS_CH_SWITCH_TIME * 1000;
 			ptdls_sta->ch_switch_timeout = (RTW_GET_LE16(pIE->data + 2) >= TDLS_CH_SWITCH_TIMEOUT * 1000) ?
@@ -2708,12 +2802,17 @@ sint On_TDLS_Ch_Switch_Rsp(_adapter *padapter, union recv_frame *precv_frame, st
 
 	/* Parsing information element */
 	for (j = FIXED_IE; j < parsing_length;) {
-		pIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);
+		/* an element that does not lie whole inside the frame makes it a frame to refuse */
+		pIE = rtw_tdls_ie_at(ptr, parsing_length, j);
+		if (pIE == NULL)
+			goto bad_ie;
 
 		switch (pIE->ElementID) {
 		case _LINK_ID_IE_:
 			break;
 		case _CH_SWITCH_TIMING_:
+			if (pIE->Length < 4)
+				goto bad_ie;
 			_rtw_memcpy(&switch_time, pIE->data, 2);
 			if (switch_time > ptdls_sta->ch_switch_time)
 				_rtw_memcpy(&ptdls_sta->ch_switch_time, &switch_time, 2);
@@ -2737,6 +2836,13 @@ sint On_TDLS_Ch_Switch_Rsp(_adapter *padapter, union recv_frame *precv_frame, st
 
 exit:
 	return ret;
+
+bad_ie:
+	RTW_INFO("[TDLS] %s element outside the frame or too short\n", __func__);
+	pchsw_info->ch_sw_state &= ~(TDLS_CH_SW_INITIATOR_STATE);
+	rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_CH_SW_END);
+	ret = _FAIL;
+	goto exit;
 }
 #endif /* CONFIG_TDLS_CH_SW */
 
