@@ -1125,6 +1125,8 @@ op == "call" {
 
 op == "order" {
 	n = split_arrows(arg, p)
+	# no slot left from an earlier order: the search stops at a missing statement
+	delete idx
 	from = 1
 	for (i = 1; i <= n; i++) {
 		idx[i] = 0
