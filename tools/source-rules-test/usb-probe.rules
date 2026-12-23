@@ -1,0 +1,40 @@
+# The USB probe stores the endpoints the device declares: it walks
+# bNumEndpoints of altsetting 0, a number that comes from the device, and
+# keeps the bulk-in and interrupt-in endpoints in RtInPipe (2 entries), the
+# bulk-out endpoints in RtOutPipe (MAX_BULKOUT_NUM, 4 for this chip) and every
+# endpoint's number in ep_num (MAX_ENDPOINT_NUM, 6 for this chip), all arrays
+# of the driver's own device object (include/drv_types.h:1347, 1348, 1419).
+# A genuine adapter declares exactly the layout that fills the arrays. A
+# device that answers with an id of the driver's table and declares more
+# endpoints made the probe write past the arrays inside that object (origin:
+# vendor code). The rule: each store happens only while its index is inside
+# its array, the bound being the array's own size (ARRAY_SIZE), never a
+# repeated number. Past it the probe does not truncate and carry on: it
+# refuses the device with one error line naming the three counts, through the
+# failure path the function already has for an unknown USB speed (it clears
+# the interface, undoes the object whose inits ran, and returns nothing). A
+# device with a layout the driver does not know is not driven.
+
+rule the usb probe stores an endpoint only while its place is inside the array it goes to, and refuses a device that declares more endpoints than its arrays hold
+in os_dep/linux/usb_intf.c usb_dvobj_init
+each pdvobjpriv->RtInPipe\[ => if \(pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \{
+each pdvobjpriv->RtOutPipe\[ => if \(pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\) \{
+each pdvobjpriv->ep_num\[ => if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\)\) \{
+guard if \(pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \{ => RTW_ERR\("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\\n", pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes\); => goto free_dvobj;
+guard if \(pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\) \{ => RTW_ERR\("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\\n", pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes\); => goto free_dvobj;
+guard if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\)\) \{ => RTW_ERR\("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\\n", pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes\); => goto free_dvobj;
+
+# What the bound leaves as it was: the probe reads the endpoints the device
+# declares and counts them as before, each array is stored into exactly by the
+# stores the rule above bounds, and a refusal leaves through the failure path
+# that already stands: it clears the interface, tears the object down and
+# gives back nothing.
+rule the probe reads the endpoints the device declares as before, and a refusal leaves through the failure path that clears the interface and gives the object back
+in os_dep/linux/usb_intf.c usb_dvobj_init
+call pdvobjpriv->nr_endpoint = piface_desc->bNumEndpoints; before for \(i = 0; i < pdvobjpriv->nr_endpoint; i\+\+\) \{
+count 1 for \(i = 0; i < pdvobjpriv->nr_endpoint; i\+\+\) \{
+guard if \(status != _SUCCESS && pdvobjpriv\) \{ => usb_set_intfdata\(usb_intf, NULL\); => devobj_deinit\(pdvobjpriv\); => pdvobjpriv = NULL;
+in os_dep/linux/usb_intf.c
+count 2 pdvobjpriv->RtInPipe\[
+count 1 pdvobjpriv->RtOutPipe\[
+count 1 pdvobjpriv->ep_num\[

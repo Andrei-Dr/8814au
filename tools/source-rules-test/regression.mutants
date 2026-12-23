@@ -2828,3 +2828,35 @@ perl s/\t\tinfo\.aborted = aborted;\n//
 mutant regression 1589 (scan-report.rules): every request answered without scanning is stored as refused, not only the one a hold-off refused
 file os_dep/linux/ioctl_cfg80211.c
 perl s/pwdev_priv->deferred_scan_aborted = scan_refused;/pwdev_priv->deferred_scan_aborted = _TRUE;/
+
+mutant regression 1535 (usb-probe.rules): the bulk-in branch stores into RtInPipe with no bound
+file os_dep/linux/usb_intf.c
+perl s/\t\t\t\tif \(pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \{\n[^\n]*\n[^\n]*\n[^\n]*\n\t\t\t\t\}\n//
+
+mutant regression 1536 (usb-probe.rules): both in-pipe branches store into RtInPipe with no bound
+file os_dep/linux/usb_intf.c
+perl s/\t\t\t\tif \(pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \{\n[^\n]*\n[^\n]*\n[^\n]*\n\t\t\t\t\}\n//g
+
+mutant regression 1537 (usb-probe.rules): the bulk-out branch stores into RtOutPipe with no bound
+file os_dep/linux/usb_intf.c
+perl s/\t\t\t\tif \(pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\) \{\n[^\n]*\n[^\n]*\n[^\n]*\n\t\t\t\t\}\n//
+
+mutant regression 1538 (usb-probe.rules): every endpoint number is stored into ep_num with no bound
+file os_dep/linux/usb_intf.c
+perl s/\t\t\tif \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\)\) \{\n[^\n]*\n[^\n]*\n[^\n]*\n\t\t\t\}\n//
+
+mutant regression 1539 (usb-probe.rules): an in-pipe bound is off by one, it lets one endpoint past the end of the array
+file os_dep/linux/usb_intf.c
+perl s/if \(pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\)/if (pdvobjpriv->RtNumInPipes > ARRAY_SIZE(pdvobjpriv->RtInPipe))/g
+
+mutant regression 1540 (usb-probe.rules): the out-pipe bound is off by one, it lets one endpoint past the end of the array
+file os_dep/linux/usb_intf.c
+perl s/if \(pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)/if (pdvobjpriv->RtNumOutPipes > ARRAY_SIZE(pdvobjpriv->RtOutPipe))/
+
+mutant regression 1541 (usb-probe.rules): the ep_num bound is off by one, it lets one endpoint number past the end of the array
+file os_dep/linux/usb_intf.c
+perl s/if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\)\)/if (i > ARRAY_SIZE(pdvobjpriv->ep_num))/
+
+mutant regression 1542 (usb-probe.rules): a device with more endpoints than the arrays hold is carried on with instead of refused
+file os_dep/linux/usb_intf.c
+perl s/(RTW_ERR\("usb probe[^\n]*\n\t+pdvobjpriv->nr_endpoint[^\n]*\n\t+)goto free_dvobj;/$1;/g
