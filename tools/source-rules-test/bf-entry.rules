@@ -1,0 +1,14 @@
+# An AP's add-station event looks its station up by address, and starts
+# beamforming for the entry it finds. That entry can be a newer one for the
+# same address, made by an authentication after the station that associated
+# was freed, and phydm then holds no station row for it. Both beamforming
+# setups refuse such a station and leave; that is no kernel warning.
+
+rule beamforming refuses a station that phydm holds no row for without a kernel warning
+in hal/phydm/phydm_beamforming.c beamforming_init_entry
+guard if \(!is_sta_active\(cmn_sta\)\) \{ => return false;
+never rtw_warn_on\(
+rule the beamforming station setup refuses a station that phydm holds no row for without a kernel warning
+in hal/phydm/phydm_beamforming.c phydm_sta_info_init
+guard if \(!is_sta_active\(cmn_sta\)\) \{ => return entry;
+never rtw_warn_on\(
