@@ -5,7 +5,8 @@
 # interface has no association with; and of when a frame of its own that
 # belongs to the link may go out: whether the radio is on the interface's
 # operating channel, and the SA Query procedure's retry timer, which waits
-# while it is not. It compiles the driver's own functions, taken out of the
+# while transmission is not handed back to that channel (rtw_rx_may_answer()),
+# also in the channel's own turn of a scan. It compiles the driver's own functions, taken out of the
 # sources (extract.h), not copies.
 #
 #   make check          every place that answers, on the operating channel,

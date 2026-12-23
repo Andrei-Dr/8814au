@@ -1048,7 +1048,10 @@ struct rf_ctl_t {
 	/*
 	 * When transmission was last handed back to the operating channel (an
 	 * absence or a scan step ended): an SA Query request's retry interval
-	 * counts on the channel from then (rtw_sa_query_waits())
+	 * counts on the channel from then (rtw_sa_query_waits()). It starts at
+	 * zero and is read as elapsed time: a value never written reads as long
+	 * ago (the wait ends at once), and a stale one can at worst add one
+	 * retry interval.
 	 */
 	systime opch_back_time;
 	u32 rfk_away_cnt; /* RF calibrations while linked with an away/back due to the AP */

@@ -14857,7 +14857,12 @@ void clnt_sa_query_timeout(_adapter *padapter)
  *   request, no verdict, no try spent, asked again a retry interval later;
  * - after the hand-back (rf_ctl_t.opch_back_time, recorded at each one),
  *   the request out has a full retry interval from it: the time away is not
- *   charged, nor the part of the interval before the leave;
+ *   charged, nor the part of the interval before the leave. The radar and
+ *   channel-switch holds end with no hand-back time and no wake
+ *   (rtw_csa_ch_clear(), rtw_dfs_ch_switch_hdl(),
+ *   rtw_dfs_rd_clear_detected()): none is needed, the radio stayed on the
+ *   operating channel, awake, so the request out could be answered all
+ *   along; the timer goes on at its next firing;
  * - held for RTW_SA_QUERY_DEFER_MAX_MS from the procedure's own first
  *   request (sa_query_since, set by issue_action_SA_Query()), the procedure
  *   is abandoned: no request, no verdict, the association stays as it is,

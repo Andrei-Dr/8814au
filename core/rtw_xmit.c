@@ -7623,7 +7623,8 @@ void rtw_tx_key_in_hw(_adapter *adapter, struct sta_info *sta, u8 cmd_gen, bool 
  * interface has it (leaving the channel, away, coming back, or back with
  * transmission not handed back yet), a radar was detected, or a channel
  * switch is pending. Data waits for the end of this (rtw_xmit_ac_blocked());
- * an answer to a received frame is not sent at all (rtw_rx_may_answer()).
+ * an answer to a received frame is not sent at all, and the SA Query retry
+ * timer waits (rtw_rx_may_answer()).
  * One reading of the state for both.
  */
 static bool rtw_xmit_radio_held(_adapter *adapter)
