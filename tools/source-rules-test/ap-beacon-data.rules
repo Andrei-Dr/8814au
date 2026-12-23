@@ -104,3 +104,26 @@ rule an association response compares a vendor element of the beacon data with t
 in core/rtw_mlme_ext.c issue_asocrsp
 need ^if \(pbuf && ie_len >= 6 && _rtw_memcmp\(pbuf \+ 2, WMM_PARA_IE, 6\)\) \{$
 count 1 _rtw_memcmp\(pbuf \+ 2
+
+# The release behind a beacon leaves the beacon's group bit and bit 0 of the
+# map of sleeping stations (the bit that makes a sender buffer the next
+# group-addressed frame) set, and queues a second command that clears them
+# once the hardware's queue and the group sleep queue are empty. A sender
+# buffers a frame and sets both bits in one hold of the xmit lock. So the end
+# of the release looks at the sleep queue and clears the bits in one hold of
+# that lock: a sender that came between the look and the clears left a frame
+# on the queue that no beacon announced and no bit told the next sender of,
+# and with the last sleeping station removed a newer frame went out ahead of
+# it. The beacon's TIM is rebuilt from the map inside the same hold, where no
+# sender changes the map under the rebuild.
+rule the end of a group release looks at the group sleep queue, clears the group bits and rebuilds the beacon's TIM in one hold of the xmit lock, and is its file's one look at the group sleep queue and one rebuild of the TIM
+in core/rtw_cmd.c rtw_chk_hi_queue_hdl
+order _enter_critical_bh\(&pxmitpriv->lock, &irqL\); => if \(psta_bmc->sleepq_len == 0\) \{ => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\); => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\); => _update_beacon\(padapter, _TIM_IE_, NULL, _TRUE, 0, ?"bmc sleepq and HIQ empty"\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL\);
+held if \(psta_bmc->sleepq_len == 0\) \{ => _enter_critical_bh\(&pxmitpriv->lock, &irqL\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL\);
+held rtw_tim_map_clear\(padapter, pstapriv->(tim|sta_dz)_bitmap, 0\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL\);
+held _update_beacon\(.*\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL\);
+count 2 rtw_tim_map_clear\(
+in core/rtw_cmd.c
+count 1 psta_bmc->sleepq_len
+count 1 _update_beacon\(padapter, _TIM_IE_
+count 2 rtw_tim_map_(set|clear)\(padapter, pstapriv->(tim|sta_dz)_bitmap, 0\);

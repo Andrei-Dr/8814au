@@ -2920,3 +2920,22 @@ perl s/\tif \(pcmd->cmdcode == GEN_CMD_CODE\(_AddBARsp\)\) \{\n\t\trtw_addbarsp_
 mutant regression 2038 (block-ack.rules): an ADDBA request of ours whose command is dropped unrun leaves its class marked
 file core/rtw_cmd.c
 perl s/\t\tsta->htpriv\.candidate_tid_bitmap &= ~BIT\(parm->tid\);/\t\t;/
+
+# the end of a group release: its look at the group sleep queue, the group
+# bits it clears and the beacon it tells, against a sender that buffers a
+# frame under the xmit lock
+mutant regression 2130 (ap-beacon-data.rules): the end of a group release lets the xmit lock go and takes it again between its look at the sleep queue and the bits it clears
+file core/rtw_cmd.c
+perl s/(\t\tif \(empty == _SUCCESS\) \{\n\t\t\tbool update_tim = _FALSE;\n\n)(\t\t\tif \(rtw_tim_map_is_set\(padapter, pstapriv->tim_bitmap, 0\)\)\n)/$1\t\t\t_exit_critical_bh(&pxmitpriv->lock, &irqL);\n\t\t\t_enter_critical_bh(&pxmitpriv->lock, &irqL);\n$2/
+
+mutant regression 2131 (ap-beacon-data.rules): the end of a group release rebuilds the beacon's TIM behind its hold of the xmit lock, from a map a sender may be changing
+file core/rtw_cmd.c
+perl s/\t\t\tif \(update_tim == _TRUE\)\n\t\t\t\t_update_beacon\(padapter, _TIM_IE_, NULL, _TRUE, 0,"bmc sleepq and HIQ empty"\);\n(.*?\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n)/$1\t_update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0, "bmc sleepq and HIQ empty");\n/s
+
+mutant regression 2132 (ap-beacon-data.rules): a new place clears the group bits by number, under no lock
+file core/rtw_cmd.c
+perl s/\z/\nvoid rtw_bmc_tim_clear(_adapter *padapter)\n{\n\tstruct sta_priv *pstapriv = &padapter->stapriv;\n\n\trtw_tim_map_clear(padapter, pstapriv->tim_bitmap, 0);\n\trtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, 0);\n}\n/
+
+mutant regression 2133 (ap-beacon-data.rules): the end of a group release looks at the group sleep queue ahead of its hold of the xmit lock
+file core/rtw_cmd.c
+perl s/(\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n\n)\tif \(psta_bmc->sleepq_len == 0\) \{\n/\tif (psta_bmc->sleepq_len != 0)\n\t\treturn;\n\n$1\t{\n/
