@@ -68,6 +68,7 @@ order pdvobjpriv->RtInPipe\[pdvobjpriv->RtNumInPipes\] = pdvobjpriv->RtInPipe\[0
 count 1 pdvobjpriv->RtInPipe\[0\] =
 count 1 bulk_in = true;
 count 1 bool bulk_in = false;
+count 2 pdvobjpriv->RtNumInPipes\+\+;
 in os_dep/linux/usb_intf.c usb_dvobj_ep_refused
 count 1 dev_err\(&usb_intf->dev,
 never RTW_
