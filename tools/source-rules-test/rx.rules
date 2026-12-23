@@ -36,6 +36,20 @@ count 1 rtw_rx_keyid_refused\(
 count 1 RTW_RX_DROP_KEYID
 count 1 prxattrib->key_index = \(\(\(iv\[3\]\) >> 6\) & 0x3\) ;
 
+# The same for a protected management frame sent to this station alone: it is
+# decrypted with its transmitter's pairwise key (rtw_aes_decrypt()), installed
+# under key ID 0 alone. The refusal of another ID comes after the key ID is read
+# from the frame's CCMP header and before the key is looked at, the frame is
+# decrypted or its replay counter read. A group-addressed one (is_bmc: its
+# integrity element, or a mesh's group key) is not judged.
+rule an individually addressed protected management frame that names a key ID other than 0 is dropped and counted before it is decrypted
+in core/rtw_recv.c validate_mgmt_protect
+order pattrib->key_index = \(ptr\[pattrib->hdrlen \+ 3\] >> 6\) & 0x3; => if \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{
+guard if \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{ => rtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_KEYID\); => goto fail; before keyed = psta \? READ_ONCE\(psta->rx_key\.installed\) : 0;
+count 1 rtw_rx_keyid_refused\(
+count 1 RTW_RX_DROP_KEYID
+count 1 pattrib->key_index = \(ptr\[pattrib->hdrlen \+ 3\] >> 6\) & 0x3;
+
 rule fragment reassembly copies a fragment only into the room of the first fragment's buffer
 in include/rtw_rx_defrag.h
 need ^#define RTW_RX_DEFRAG_MAX_BODY \(2304 \+ 8\)$

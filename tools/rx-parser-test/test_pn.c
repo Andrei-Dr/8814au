@@ -654,6 +654,21 @@ static void test_keyid(void)
 	/* WEP (default keys 0-3), no cipher, or group-addressed (its group key's ID) */
 	CHECK(!rtw_rx_keyid_refused(0, 1) && !rtw_rx_keyid_refused(0, 2) && !rtw_rx_keyid_refused(0, 3),
 	      "a WEP, unprotected or group-addressed frame is refused for the key ID it names");
+	/*
+	 * Protected management frames (validate_mgmt_protect()): one sent to this
+	 * station alone is decrypted with its transmitter's pairwise key and is
+	 * judged as pairwise; a group-addressed one is not, with the key number
+	 * its integrity element carries (an IGTK's, 4 or 5) or, in a mesh, the
+	 * ID of the key its encryption names.
+	 */
+	CHECK(!rtw_rx_keyid_refused(1, 0),
+	      "an individually addressed protected management frame under key ID 0 is refused");
+	CHECK(rtw_rx_keyid_refused(1, 1) && rtw_rx_keyid_refused(1, 2) && rtw_rx_keyid_refused(1, 3),
+	      "an individually addressed protected management frame under key ID 1, 2 or 3 is taken");
+	CHECK(!rtw_rx_keyid_refused(0, 4) && !rtw_rx_keyid_refused(0, 5),
+	      "a group-addressed protected management frame under its IGTK's key number 4 or 5 is refused");
+	CHECK(!rtw_rx_keyid_refused(0, 1) && !rtw_rx_keyid_refused(0, 2),
+	      "a group-addressed protected management frame under its group key's ID is refused");
 
 	for (pairwise = 0; pairwise < 2; pairwise++)
 		for (id = 0; id < 256; id++) {
