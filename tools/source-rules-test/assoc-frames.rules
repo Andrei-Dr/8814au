@@ -152,6 +152,38 @@ held cfg80211_roamed\(padapter->pnetdev, &roam_info, GFP_ATOMIC\); => _enter_cri
 held rtw_cfg80211_connect_result\(pwdev, cur_network->network\.MacAddress ?, req_ie ?, req_ie_len ?, resp_ie ?, resp_ie_len ?, WLAN_STATUS_SUCCESS, GFP_ATOMIC\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);
 order _enter_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\);
 
+# The kept response has the report's reader and one more writer than the kept
+# request: its own handler. The link's report runs on the command thread for a
+# join's event, and that event can stand behind the next join's command in the
+# queue, so the next join's response can be taken on the receive path while
+# the report still reads the copy of the join before: a read of freed memory.
+# So the swap of the kept response stands on the same lock, its own handler
+# among the writers of assoc_frames_lock: the new copy is made and filled
+# ahead of the lock (the allocation may sleep), under it the old pointer and
+# length are taken and the new ones stored, nothing else, and the old copy is
+# freed after the lock is let go. Every swap and drop of the kept response
+# stands on the function's unconditional path of the handler's end: a swap
+# taken only when there is a new copy leaves the old one kept while it is
+# freed behind the lock, and a failure branch that keeps the old one reads
+# the association before this join's answer. A response whose copy found no
+# memory leaves none kept, never the response of an association before, as
+# rtw_buf_update() did. rtw_buf_update() and rtw_buf_free() are not used
+# here: both free the old copy while the report may still be reading it, with
+# no lock around the swap.
+rule the kept association response is replaced and dropped by its handler under the lock of the kept frames, the new copy made ahead of it and the old one freed behind it, every swap on the unconditional path
+in core/rtw_mlme_ext.c OnAssocRsp
+call old_rsp = pmlmepriv->assoc_rsp;
+call old_rsp_len = pmlmepriv->assoc_rsp_len;
+call pmlmepriv->assoc_rsp = new_rsp;
+call pmlmepriv->assoc_rsp_len = new_rsp_len;
+held old_rsp = pmlmepriv->assoc_rsp; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+held old_rsp_len = pmlmepriv->assoc_rsp_len; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+held pmlmepriv->assoc_rsp = new_rsp; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+held pmlmepriv->assoc_rsp_len = new_rsp_len; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+order if \(res > 0 && pkt_len != 0\) \{ => new_rsp = rtw_malloc\(pkt_len\); => _rtw_memcpy\(new_rsp, pframe, pkt_len\); => new_rsp_len = pkt_len; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => old_rsp = pmlmepriv->assoc_rsp; => old_rsp_len = pmlmepriv->assoc_rsp_len; => pmlmepriv->assoc_rsp = new_rsp; => pmlmepriv->assoc_rsp_len = new_rsp_len; => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => if \(old_rsp && old_rsp_len > 0\) => rtw_mfree\(old_rsp, old_rsp_len\); => report_join_res\(padapter, res, status\);
+count 0 rtw_buf_update\(&pmlmepriv->assoc_rsp
+count 0 rtw_buf_free\(&pmlmepriv->assoc_rsp
+
 # A join's command that comes while a join of its own is still under way
 # (neither idle nor linked: it waits on its authentication or its
 # association, after the MLME layer gave up on it and the end of its stage
