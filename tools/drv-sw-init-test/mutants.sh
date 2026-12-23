@@ -168,6 +168,10 @@ mutant "once: the broadcast station allocated as any other" rtw_sta_mgt.c \
 	's/rtw_alloc_stainfo_entry\(pstapriv, bcast_addr, true\)/rtw_alloc_stainfo_entry(pstapriv, bcast_addr, false)/'
 mutant "once: the broadcast station allocated again where it is started over" rtw_sta_mgt.c \
 	's/\tpsta = pstapriv->bcmc_entry;\n\tif \(psta\) \{\n/\tpsta = NULL;\n\tif (psta) {\n/'
+mutant "reap: a virtual copy keeps the primary's lists of retired entries" rtw_sta_mgt.c \
+	's/\t_rtw_init_listhead\(&pstapriv->sta_retired\);\n//'
+mutant "reap: a table's init does not put it among the live ones" rtw_sta_mgt.c \
+	's/\tadapter_to_dvobj\(adapter\)->sta_tables \|= BIT\(adapter->iface_id\);\n//'
 
 mutant "bcmc: no station from the table goes unnoticed" rtw_sta_mgt.c \
 	's/(\t\tpsta = rtw_alloc_stainfo_entry\(pstapriv, bcast_addr, true\);\n\t\tif \(psta == NULL\) \{\n)\t\t\tres = _FAIL;\n/$1/'

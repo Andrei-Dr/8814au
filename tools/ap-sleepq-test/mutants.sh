@@ -97,6 +97,8 @@ mutant "a pending frame's category is read after the frame may be back in the po
 	's/rtw_get_sta_pending\(padapter, psta, priority, \(u8 \*\)\(&ac_index\)\)/rtw_get_sta_pending(padapter, psta, pattrib->priority, (u8 *)(&ac_index))/'
 mutant "the count of delivery-enabled frames is stepped back below zero" \
 	's/ && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;/)\n\t\tpsta->sleepq_ac_len--;/'
+mutant "a frame is parked on a retired entry" \
+	's/\tif \(psta->xmit_retired\)\n\t\treturn _FALSE;\n//'
 
 # the release of an owed SA Query request in core/rtw_recv.c
 mutant "the wake sends no owed request" \

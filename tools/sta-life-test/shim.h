@@ -105,6 +105,28 @@ static inline void rtw_list_delete(_list *n)
 	_rtw_init_listhead(n);
 }
 static inline u32 rtw_is_list_empty(_list *l) { return l->next == l; }
+/* list's entries after head's (rtw_list_splice_init(): list empty again), or before them (rtw_list_splice_tail()) */
+static inline void shim_list_splice(_list *list, _list *prev, _list *next)
+{
+	_list *first = list->next, *last = list->prev;
+
+	first->prev = prev;
+	prev->next = first;
+	last->next = next;
+	next->prev = last;
+}
+static inline void rtw_list_splice_init(_list *list, _list *head)
+{
+	if (list->next != list) {
+		shim_list_splice(list, head, head->next);
+		list->next = list->prev = list;
+	}
+}
+static inline void rtw_list_splice_tail(_list *list, _list *head)
+{
+	if (list->next != list)
+		shim_list_splice(list, head->prev, head);
+}
 static inline _list *get_next(_list *l) { return l->next; }
 static inline _list *get_list_head(_queue *q) { return &q->queue; }
 static inline int rtw_end_of_queue_search(_list *head, _list *p) { return head == p; }
@@ -244,6 +266,10 @@ struct sta_info {
 	u8 *passoc_req;
 	u32 assoc_req_len;
 	u32 first_seen, asoc_seen;
+	/* between the free's halves: the node on the table's lists, and the marks the first half sets */
+	_list retire_list;
+	u8 xmit_retired;
+	u8 tx_queue_retired;
 };
 
 struct _ADAPTER;
@@ -259,6 +285,11 @@ struct sta_priv {
 	u64 tx_pn_floor;
 	u32 session_last;
 	struct sta_info *bcmc_entry;
+	/* the retired entries, before and after their grace period, and the table's work that moves them */
+	_list sta_retired;
+	_list sta_ripe;
+	_workitem sta_reap_work;
+	u8 sta_reap_stopped;
 	_list asoc_list;
 	_lock asoc_list_lock;
 	int asoc_list_cnt;
@@ -289,7 +320,11 @@ struct wireless_dev { int unused; };
 /* the HAL id table (macid_ctl): which ids are taken, and the entry each names */
 #define SHIM_MACID_NUM 64
 struct shim_macid_ctl { u8 used[SHIM_MACID_NUM]; struct sta_info *sta[SHIM_MACID_NUM]; };
+/* the device: its interfaces, and which of them have a live station table (one interface here) */
+struct dvobj_priv { struct _ADAPTER *padapters[1]; u8 iface_nums; u8 sta_tables; };
 typedef struct _ADAPTER {
+	struct dvobj_priv *dvobj;
+	u8 iface_id;
 	struct sta_priv stapriv;
 	struct mlme_ext_priv mlmeextpriv;
 	struct security_priv securitypriv;
@@ -311,8 +346,13 @@ typedef struct _ADAPTER {
  * one interface, so the primary is the adapter itself. A case runs the
  * requests where the thread would, before its next command.
  */
-enum rtw_cmd_req { RTW_CMD_REQ_MON_CRC_ERR };
+enum rtw_cmd_req { RTW_CMD_REQ_MON_CRC_ERR, RTW_CMD_REQ_STA_REAP };
 #define GET_PRIMARY_ADAPTER(a) (a)
+#define adapter_to_dvobj(a) ((a)->dvobj)
+#define is_primary_adapter(a) ((a)->iface_id == 0)
+#ifndef BIT
+#define BIT(x) (1UL << (x))
+#endif
 static inline void rtw_set_bit(int nr, unsigned long *addr) { *addr |= 1UL << nr; }
 static inline int rtw_test_and_clear_bit(int nr, unsigned long *addr)
 {

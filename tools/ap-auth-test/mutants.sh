@@ -519,8 +519,10 @@ mutant "full table: the age compares two readings of a clock that wraps" $EV \
 # ... how it is found and how it leaves (rtw_ap_sta_alloc(), rtw_ap_sta_evict(); OnAuth())
 mutant "full table: an entry gives way while another is free" rtw_ap.c \
 	's/(\t\*coming = false;\n)(\n\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)/$1\trtw_ap_sta_evict(padapter);\n$2/'
-mutant "full table: no second try once an entry is back in the pool" rtw_ap.c \
-	's/(\tcase RTW_AP_EVICT_FREED:\n)\t\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n/$1/'
+mutant "full table: the frame that made room for a station that only authenticated is refused" rtw_ap.c \
+	's/(\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\treturn RTW_AP_EVICT_NONE;\n/'
+mutant "full table: room counted when another holder freed the entry that gave way first" rtw_ap.c \
+	's/\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n/\t\trtw_free_stainfo_session(padapter, victim, victim_session);\n/'
 mutant "full table: the caller is not told that an association is ending" rtw_ap.c \
 	's/\t\t\*coming = true;\n/\t\t*coming = false;\n/'
 mutant "full table: the frame is refused while an entry is on its way back" $M \
@@ -540,7 +542,7 @@ mutant "full table: a station entry that is being freed is chosen" rtw_ap.c \
 mutant "full table: an association that is being freed is chosen" rtw_ap.c \
 	's/\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n//'
 mutant "full table: the entry that gives way is freed by pointer" rtw_ap.c \
-	's/rtw_free_stainfo_session\(padapter, victim, victim_session\);/rtw_free_stainfo(padapter, victim);/'
+	's/rtw_free_stainfo_session\(padapter, victim, victim_session\)\)/rtw_free_stainfo(padapter, victim))/'
 mutant "full table: the association that gives way is not counted off its list" rtw_ap.c \
 	's/(\t\trtw_list_delete\(&victim->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
 mutant "full table: the association that gives way is torn down on its list" rtw_ap.c \

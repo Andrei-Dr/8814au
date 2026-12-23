@@ -110,6 +110,12 @@ void rtw_hal_mon_crc_err_update(_adapter *adapter)
 	record("update", adapter);
 }
 
+/* the second halves of the station frees whose grace period passed, every interface's (rtw_sta_mgt.c) */
+void rtw_sta_reap_ripe(_adapter *padapter)
+{
+	record("reap", padapter);
+}
+
 /* the thread is running work now; a change of the RCR outside it is the race of R-4 */
 static bool in_thread;
 static int rcr_outside;
@@ -305,6 +311,31 @@ static void case_order(void)
 	      "a request and a command after it ran as %s, %s", nran > 0 ? ran[0] : "-", nran > 1 ? ran[1] : "-");
 }
 
+/*
+ * The reap of the station table's work: on the primary's thread, ahead of a
+ * command queued after it, once for a burst, beside the other request, and
+ * from an interface that has no thread of its own.
+ */
+static void case_sta_reap(void)
+{
+	int i, reaps = 0;
+
+	reset();
+	rtw_cmd_request(&primary, RTW_CMD_REQ_STA_REAP);
+	rtw_cmd_request(&second, RTW_CMD_REQ_STA_REAP);
+	rtw_cfg80211_mon_crc_err_sync(&primary);
+	rtw_run_in_thread_cmd(&primary, probe_cmd, &primary);
+	thread_runs();
+	for (i = 0; i < nran && i < 64; i++)
+		reaps += !strcmp(ran[i], "reap");
+	CHECK(reaps == 1 && updates() == 1 && nran == 3 && !strcmp(ran[2], "probe"),
+	      "two reap requests and an update before a command ran %d reaps and %d updates in %d runs", reaps, updates(), nran);
+	for (i = 0; i < nran && i < 64; i++)
+		if (!strcmp(ran[i], "reap"))
+			CHECK(ran_on[i] == &primary, "the reap ran for another adapter than the primary");
+	CHECK(primary.cmdpriv.requests == 0 && second.cmdpriv.requests == 0, "a request still set after the run");
+}
+
 #ifdef CONFIG_CONCURRENT_MODE
 /* the second adapter's request reaches the primary's thread, and the update is for the device */
 static void case_second_adapter(void)
@@ -426,6 +457,7 @@ int main(void)
 	case_burst();
 	case_thread_stopped();
 	case_order();
+	case_sta_reap();
 	case_direct_opmode();
 	case_rcr_am();
 #ifdef CONFIG_CONCURRENT_MODE

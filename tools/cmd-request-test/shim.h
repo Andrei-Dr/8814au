@@ -160,6 +160,7 @@ struct RunInThread_param {
 /* as include/rtw_cmd.h has it, after the change under test */
 enum rtw_cmd_req {
 	RTW_CMD_REQ_MON_CRC_ERR,
+	RTW_CMD_REQ_STA_REAP,
 };
 
 void *rtw_zmalloc(u32 sz);
@@ -171,5 +172,6 @@ void _rtw_up_sema(int *sema);
 void rtw_set_bit(int nr, unsigned long *addr);
 int rtw_test_and_clear_bit(int nr, unsigned long *addr);
 void rtw_hal_mon_crc_err_update(_adapter *adapter);
+void rtw_sta_reap_ripe(_adapter *padapter);
 
 #endif

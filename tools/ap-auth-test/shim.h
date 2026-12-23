@@ -27,6 +27,11 @@ typedef unsigned long SIZE_PTR;
 typedef int _irqL;
 typedef int _lock;
 typedef int _timer;
+/* a work item: queued or not, and what runs it (the table's reap, a station's queue work) */
+typedef struct shim_work { void (*func)(struct shim_work *); int pending; } _workitem;
+#define _set_workitem(w) ((w)->pending = 1)
+#define _cancel_workitem_sync(w) ((w)->pending = 0)
+#define synchronize_rcu() do { } while (0)
 
 #define CONFIG_AP_MODE 1
 #define CONFIG_IEEE80211W
@@ -105,6 +110,27 @@ static inline void rtw_list_delete(_list *n)
 	_rtw_init_listhead(n);
 }
 static inline u32 rtw_is_list_empty(_list *l) { return l->next == l; }
+static inline void shim_list_splice(_list *list, _list *prev, _list *next)
+{
+	_list *first = list->next, *last = list->prev;
+
+	first->prev = prev;
+	prev->next = first;
+	last->next = next;
+	next->prev = last;
+}
+static inline void rtw_list_splice_init(_list *list, _list *head)
+{
+	if (list->next != list) {
+		shim_list_splice(list, head, head->next);
+		list->next = list->prev = list;
+	}
+}
+static inline void rtw_list_splice_tail(_list *list, _list *head)
+{
+	if (list->next != list)
+		shim_list_splice(list, head->prev, head);
+}
 static inline _list *get_next(_list *l) { return l->next; }
 static inline _list *get_list_head(_queue *q) { return &q->queue; }
 static inline int rtw_end_of_queue_search(_list *head, _list *p) { return head == p; }
@@ -285,6 +311,10 @@ struct sta_info {
 	u64 auth_cookie;
 	u8 *passoc_req;
 	u32 assoc_req_len;
+	_workitem tx_q_work;
+	/* between the free's halves */
+	_list retire_list;
+	u8 xmit_retired, tx_queue_retired;
 };
 struct _ADAPTER;
 struct sta_priv {
@@ -296,7 +326,11 @@ struct sta_priv {
 	int asoc_sta_count;
 	u64 tx_pn_floor;
 	u32 session_last;
-	struct sta_info *bcmc_entry;	_list asoc_list;
+	struct sta_info *bcmc_entry;
+	_list sta_retired, sta_ripe;
+	_workitem sta_reap_work;
+	u8 sta_reap_stopped;
+	_list asoc_list;
 	_lock asoc_list_lock;
 	int asoc_list_cnt;
 	_list auth_list;
@@ -343,7 +377,10 @@ struct recv_priv { _queue free_recv_queue; unsigned long class3_answer_time; };
 struct wireless_dev { struct wiphy *wiphy; };
 struct wiphy { int unused; };
 struct net_device { void *padapter; };
+struct dvobj_priv { struct _ADAPTER *padapters[1]; u8 iface_nums; u8 sta_tables; };
 typedef struct _ADAPTER {
+	struct dvobj_priv *dvobj;
+	u8 iface_id;
 	struct sta_priv stapriv;
 	struct security_priv securitypriv;
 	struct mlme_ext_priv mlmeextpriv;
@@ -358,6 +395,17 @@ typedef struct _ADAPTER {
 	struct net_device *pnetdev;
 	_lock security_key_mutex;
 } _adapter, *PADAPTER;
+#define adapter_to_dvobj(a) ((a)->dvobj)
+#define is_primary_adapter(a) ((a)->iface_id == 0)
+#ifndef container_of
+#define container_of(ptr, type, member) LIST_CONTAINOR(ptr, type, member)
+#endif
+/* the command thread's requests: recorded; a case runs the reap where the thread would (shim_reap()) */
+enum rtw_cmd_req { RTW_CMD_REQ_MON_CRC_ERR, RTW_CMD_REQ_STA_REAP };
+extern unsigned long shim_cmd_requests;
+static inline void rtw_cmd_request(struct _ADAPTER *a, enum rtw_cmd_req req) { (void)a; shim_cmd_requests |= 1UL << req; }
+void rtw_sta_reap_all(struct _ADAPTER *padapter, bool table_goes);
+void rtw_sta_reap_ripe(struct _ADAPTER *padapter);
 struct rx_pkt_attrib {
 	u8 hdrlen, encrypt, key_index, iv_len, icv_len;
 	u16 pkt_len;

@@ -780,6 +780,8 @@ void rtw_stop_cmd_thread(_adapter *adapter)
 		_rtw_up_sema(&adapter->cmdpriv.cmd_queue_sema);
 		rtw_thread_stop(adapter->cmdThread);
 		adapter->cmdThread = NULL;
+		/* the frees' second halves the thread would have run: here, inline (rtw_sta_reap_all()) */
+		rtw_sta_reap_all(adapter, false);
 	}
 }
 
@@ -805,6 +807,8 @@ static void rtw_cmd_run_requests(_adapter *padapter, struct cmd_priv *pcmdpriv)
 {
 	if (rtw_test_and_clear_bit(RTW_CMD_REQ_MON_CRC_ERR, &pcmdpriv->requests))
 		rtw_hal_mon_crc_err_update(padapter);
+	if (rtw_test_and_clear_bit(RTW_CMD_REQ_STA_REAP, &pcmdpriv->requests))
+		rtw_sta_reap_ripe(padapter);
 }
 
 thread_return rtw_cmd_thread(thread_context context)

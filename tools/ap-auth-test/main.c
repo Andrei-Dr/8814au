@@ -107,6 +107,28 @@ u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr) { return _FALSE; }
 #define POOL 5
 
 static _adapter ad;
+
+unsigned long shim_cmd_requests;
+static struct dvobj_priv dvobj_world;
+
+/*
+ * The second half of the frees made so far, as it comes after them: the
+ * table's work (its grace period), then the command thread's request
+ * (rtw_sta_reap_work(), RTW_CMD_REQ_STA_REAP).
+ */
+static void shim_reap(void)
+{
+	_workitem *w = &ad.stapriv.sta_reap_work;
+
+	if (w->pending) {
+		w->pending = 0;
+		w->func(w);
+	}
+	if (shim_cmd_requests & (1UL << RTW_CMD_REQ_STA_REAP)) {
+		shim_cmd_requests &= ~(1UL << RTW_CMD_REQ_STA_REAP);
+		rtw_sta_reap_ripe(&ad);
+	}
+}
 static struct wiphy wiphy_world;
 static struct wireless_dev wdev_world = { &wiphy_world };
 static struct sta_info pool[POOL];
@@ -485,6 +507,15 @@ static void world(void)
 	}
 	ad.rtw_wdev = &wdev_world;
 	sp->padapter = &ad;
+	shim_cmd_requests = 0;
+	memset(&dvobj_world, 0, sizeof(dvobj_world));
+	dvobj_world.padapters[0] = &ad;
+	dvobj_world.iface_nums = 1;
+	dvobj_world.sta_tables = BIT(0);
+	ad.dvobj = &dvobj_world;
+	_rtw_init_listhead(&sp->sta_retired);
+	_rtw_init_listhead(&sp->sta_ripe);
+	sp->sta_reap_work.func = rtw_sta_reap_work;
 	for (i = 0; i < NUM_STA; i++)
 		_rtw_init_listhead(&sp->sta_hash[i]);
 	_rtw_init_listhead(&sp->free_sta_queue.queue);
@@ -587,6 +618,7 @@ static unsigned int rx_auth(const u8 *ta, u16 alg, u16 seq)
 	rf.u.hdr.len = sizeof(f);
 	r = OnAuth(&ad, &rf);
 	free(b);
+	shim_reap();
 	return r;
 }
 
@@ -618,6 +650,7 @@ static unsigned int rx_auth_answer(const u8 *ta, const u8 *chg)
 	r = OnAuth(&ad, &rf);
 	wep_ok = 0;
 	free(b);
+	shim_reap();
 	return r;
 }
 
@@ -642,6 +675,7 @@ static void rx_sa_query_req(const u8 *ta, u16 tid)
 	rf.u.hdr.len = sizeof(f);
 	OnAction_sa_query(&ad, &rf);
 	free(b);
+	shim_reap();
 }
 
 /* a (re)association request to the AP: capability, listen interval (and the current AP), the SSID */
@@ -667,6 +701,7 @@ static void rx_assoc(const u8 *ta, int reassoc)
 	rf.u.hdr.len = 24 + off + 5;
 	OnAssocReq(&ad, &rf);
 	free(b);
+	shim_reap();
 }
 
 /* the expiry walk of the authentication list, run n times (expire_timeout_chk() runs it every 2 s) */
@@ -674,6 +709,7 @@ static void expire_auth(int n)
 {
 	while (n-- > 0)
 		expire_auth_list(&ad);
+	shim_reap();
 }
 
 /* hostapd's SAE Confirm to a station, handed over to be sent: the module holds it (2) until the external authentication ends */
@@ -1011,6 +1047,7 @@ static void test_frames_go_with_the_entry(void)
 			rx_auth(mac, 0, 2);	/* refused, the entry freed (auth_fail) */
 		else
 			expire_auth(AUTH_TO);
+		shim_reap();
 		CHECK(rtw_get_stainfo(sp, mac) == NULL, "round %d: the entry not freed", round);
 		CHECK(live == 0, "round %d: %ld allocations held after the entry was freed", round, live);
 		CHECK(shim_verdict_n == 1 && shim_verdicts[0].cookie == 0x5eed && !shim_verdicts[0].ack,
@@ -1026,6 +1063,7 @@ static void test_frames_go_with_the_entry(void)
 		CHECK(s && s->passoc_req && ON_ASOC(s), "round %d: the association request not kept", round);
 		/* the station's delete event, before its add event took the request (rtw_stadel_event_callback()) */
 		rtw_free_stainfo(&ad, s);
+		shim_reap();
 		CHECK(live == 0, "round %d: %ld allocations held after the associated entry was freed", round, live);
 	}
 	table_ok("associations freed before their add event");
@@ -1034,10 +1072,16 @@ static void test_frames_go_with_the_entry(void)
 static const u8 *leaving_mac;
 static struct sta_info *leaving_entry;
 
-/* the station's entry is freed: a refused frame, the expiry of the authentication list */
+/*
+ * The station's entry is freed: a refused frame, the expiry of the
+ * authentication list. Its second half runs here too, as if the slot could
+ * go back while the holder still has it (the grace period keeps that from
+ * happening): the store's own check is what is under test.
+ */
 static void station_leaves(void)
 {
 	rtw_free_stainfo(&ad, rtw_get_stainfo(sp, leaving_mac));
+	shim_reap();
 }
 
 /* the station is gone and back, in the entry the pool hands out next */
@@ -1060,6 +1104,7 @@ static void station_leaves_and_its_entry_is_taken(void)
 			u8 first[ETH_ALEN] = { 0x02, 0, 0, 0, 0x03, 0 };
 
 			rtw_free_stainfo(&ad, rtw_get_stainfo(sp, first));
+			shim_reap();
 			rx_auth(other, WLAN_AUTH_SAE, 1);
 		}
 	}
@@ -1102,6 +1147,7 @@ static void test_confirm_for_a_station_that_left(void)
 			CHECK(s && !s->pauth_frame, "round %d: the Confirm held in another station's entry", round);
 			for (; other[5] < 2 * POOL; other[5]++)
 				rtw_free_stainfo(&ad, rtw_get_stainfo(sp, other));
+			shim_reap();
 		}
 		for (i = 0, held = 0; i < POOL; i++)
 			held += pool[i].pauth_frame != NULL;
@@ -1117,6 +1163,7 @@ static void test_confirm_for_a_station_that_left(void)
 			      "round %d: the next exchange's Confirm not held", round);
 			shim_verdict_n = 0;
 			rtw_free_stainfo(&ad, t);
+			shim_reap();
 			CHECK(live == 0 && shim_verdict_n == 1, "round %d: the next exchange's Confirm not reported with its entry", round);
 		}
 	}
@@ -1138,6 +1185,7 @@ static void station_leaves_and_another_holds_in_its_entry(void)
 			u8 first[ETH_ALEN] = { 0x02, 0, 0, 0, 0x03, 0 };
 
 			rtw_free_stainfo(&ad, rtw_get_stainfo(sp, first));
+			shim_reap();
 			rx_auth(other, WLAN_AUTH_SAE, 1);
 		}
 	}
@@ -1281,6 +1329,7 @@ static void test_ext_auth_status_stale(void)
 	hold_sae_confirm(mac);
 	shim_verdict_n = 0;
 	rtw_free_stainfo(&ad, s);	/* the free released the Confirm, negatively */
+	shim_reap();
 	CHECK(shim_verdict_n == 1 && !shim_verdicts[0].ack, "the free's own verdict");
 	rx_auth(mac, WLAN_AUTH_SAE, 1);
 	s = rtw_get_stainfo(sp, mac);
@@ -1467,6 +1516,7 @@ static void test_free_unlinks(void)
 	world();
 	b = associated(STA_B, 0, 0);
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	CHECK(sp->asoc_list_cnt == 0, "free: association count %d", sp->asoc_list_cnt);
 	table_ok("free of an associated entry");
 	CHECK(rtw_alloc_stainfo(sp, STA_C) && rtw_alloc_stainfo(sp, STA_D) && rtw_alloc_stainfo(sp, STA_A),
@@ -1542,6 +1592,7 @@ static void test_free_and_the_power_save_maps(void)
 
 	/* the sleeping station goes: its own bits with it, the group's stay for the DTIM */
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	CHECK(IN_NONE(1), "free of a sleeping station: its bits stay (asleep %d, buffered %d)",
 	      map_bit(sp->sta_dz_bitmap, 1), map_bit(sp->tim_bitmap, 1));
 	CHECK(IN_BOTH(0), "free of a sleeping station: the group's bits cleared");
@@ -1555,12 +1606,14 @@ static void test_free_and_the_power_save_maps(void)
 	b = asleep(STA_B, MAX_AID);
 	c = asleep(STA_C, MAX_AID + 1);
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	CHECK(IN_NONE(MAX_AID) && sp->sta_aid[MAX_AID - 1] == NULL && b->cmn.aid == 0,
 	      "free of the station with the table's last id: its bits or its id stay");
 	CHECK(tim.clears == 2 * FREE_HALVES && tim.unlocked == 0, "free of the station with the table's last id: %d writes to the maps, %d outside the transmit lock",
 	      tim.clears, tim.unlocked);
 	clears = tim.clears;
 	rtw_free_stainfo(&ad, c);
+	shim_reap();
 	CHECK(IN_BOTH(MAX_AID + 1), "free of an entry with an id past the table: bits of that number cleared");
 	CHECK(sp->sta_aid[MAX_AID] == c, "free of an entry with an id past the table: the table read and written past its end");
 	CHECK(tim.clears == clears, "free of an entry with an id past the table: %d writes to the maps", tim.clears - clears);
@@ -1580,10 +1633,12 @@ static void test_free_and_the_power_save_maps(void)
 	world();
 	b = asleep(STA_B, 1);
 	rtw_free_stainfo(&ad, rtw_get_stainfo(sp, BCAST));
+	shim_reap();
 	CHECK(IN_BOTH(0) && tim.clears == 0, "free of an entry that is not the group's: the group's bits cleared");
 	g = rtw_alloc_stainfo_entry(sp, BCAST, true);
 	CHECK(g && sp->bcmc_entry == g && g->cmn.aid == 0, "maps: the group's entry");
 	rtw_free_stainfo(&ad, g);
+	shim_reap();
 	CHECK(IN_BOTH(0) && IN_BOTH(1) && tim.clears == 0, "free of the group's entry: not refused, %d writes to the maps", tim.clears);
 	CHECK(sp->bcmc_entry == g && !rtw_is_list_empty(&g->hash_list), "free of the group's entry: the table no longer names it");
 	rtw_bcmc_sta_restart(&ad, g);
@@ -1594,6 +1649,7 @@ static void test_free_and_the_power_save_maps(void)
 	      tim.clears, tim.unlocked);
 	CHECK(sp->bcmc_entry == g && !rtw_is_list_empty(&g->hash_list), "restart of the group's entry: the table no longer names it");
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	table_ok("restart of the group's entry");
 
 	/* two sleeping stations: each free takes that station's bits and no other's, and the group's stay to the end */
@@ -1601,9 +1657,11 @@ static void test_free_and_the_power_save_maps(void)
 	b = asleep(STA_B, 1);
 	c = asleep(STA_C, 2);
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	CHECK(IN_NONE(1) && IN_BOTH(2) && IN_BOTH(0), "two sleeping stations, the first freed: maps %02x %02x",
 	      sp->sta_dz_bitmap[0], sp->tim_bitmap[0]);
 	rtw_free_stainfo(&ad, c);
+	shim_reap();
 	CHECK(IN_NONE(2) && IN_BOTH(0), "two sleeping stations, both freed: maps %02x %02x", sp->sta_dz_bitmap[0], sp->tim_bitmap[0]);
 	CHECK(tim.clears == 4 * FREE_HALVES && tim.unlocked == 0, "two sleeping stations: %d writes to the maps, %d outside the transmit lock",
 	      tim.clears, tim.unlocked);
@@ -1614,6 +1672,7 @@ static void test_free_and_the_power_save_maps(void)
 	b = asleep(STA_B, 1);
 	ad.mlmeextpriv.mlmext_info.state = 0x02 | WIFI_FW_ASSOC_SUCCESS; /* _HW_STATE_STATION_ */
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	CHECK(tim.clears == 0 && IN_BOTH(1) && IN_BOTH(0) && sp->sta_aid[0] == b, "free in station mode: the maps or the id table written");
 	table_ok("free in station mode");
 }
@@ -3930,6 +3989,7 @@ static void event_queued(struct sta_info *s)
 static void event_frees(void)
 {
 	rtw_free_stainfo_session(&ad, ev_sta, ev_session);
+	shim_reap();
 }
 
 /* a frame out of sequence from the station of the authentication list: refused, its entry freed */
@@ -3947,6 +4007,7 @@ static void another_station_takes_the_entry(void)
 {
 	rx_auth(STA_D, 0, 1);
 	rtw_free_stainfo(&ad, rtw_get_stainfo(sp, STA_D));
+	shim_reap();
 	rx_auth(STA_E, 0, 1);
 }
 
@@ -3959,6 +4020,7 @@ static void c_is_refused_and_another_takes_its_entry(void)
 static void c_is_freed_and_another_takes_its_entry(void)
 {
 	rtw_free_stainfo(&ad, rtw_get_stainfo(sp, STA_C));
+	shim_reap();
 	another_station_takes_the_entry();
 }
 
@@ -3991,7 +4053,9 @@ static void test_an_entry_is_given_back_once(void)
 	world();
 	b = associated(STA_B, 0, 0);
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	CHECK(sp->asoc_sta_count == 1, "freed twice: %d entries counted, the group's is the one left", sp->asoc_sta_count);
 	CHECK(pool_len() == POOL - 1, "freed twice: the pool walks %d entries, %d are free", pool_len(), POOL - 1);
 	table_ok("an entry freed twice");
@@ -4050,10 +4114,12 @@ static void test_an_entry_is_given_back_once(void)
 	b = associated(STA_B, 0, 0);
 	rtw_list_delete(&b->hash_list);
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	CHECK(sp->asoc_sta_count == 1 && pool_len() == POOL - 1, "unhashed by a walk: not freed (%d counted, %d free)", sp->asoc_sta_count, pool_len());
 	b = associated(STA_B, 0, 0);
 	b->session = rtw_sta_session_end(b->session);
 	rtw_free_stainfo(&ad, b);
+	shim_reap();
 	CHECK(rtw_get_stainfo(sp, STA_B) == NULL && sp->asoc_sta_count == 1 && pool_len() == POOL - 1,
 	      "hashed, session ended: not freed (%d counted, %d free)", sp->asoc_sta_count, pool_len());
 	table_ok("the frees by pointer");
@@ -4064,6 +4130,7 @@ static void test_an_entry_is_given_back_once(void)
 	ev_sta = rtw_get_stainfo_session(sp, STA_B, &ev_session);
 	CHECK(ev_sta == b && rtw_free_stainfo_session(&ad, b, ev_session) && rtw_get_stainfo(sp, STA_B) == NULL,
 	      "by session: the holder's own association was not ended");
+	shim_reap();
 	CHECK(!rtw_free_stainfo_session(&ad, b, ev_session) && sp->asoc_sta_count == 1 && pool_len() == POOL - 1,
 	      "by session: ended twice (%d counted, %d free)", sp->asoc_sta_count, pool_len());
 	CHECK(!rtw_free_stainfo_session(&ad, NULL, ev_session), "by session: no entry, and something was freed");
@@ -4345,12 +4412,29 @@ static struct sta_info *associated_at(const u8 *mac, int keyed, unsigned long t)
 	return associated(mac, 0, keyed);
 }
 
-/* the first Authentication frame of a station the table does not hold, with the clock at t */
-static unsigned int comes_new(const u8 *mac, unsigned long t)
+/*
+ * The first Authentication frame of a station the table does not hold, with
+ * the clock at t. An entry that gave way to it comes back with its free's
+ * second half, one grace period later in the command thread (rx_auth() runs
+ * it after the frame): that frame has no answer (comes_new_once()), and the
+ * station sends it again, which finds the entry back. An association that
+ * gives way comes back after its delete event: until then no entry is back,
+ * and the station's next frame is a case's own step.
+ */
+static unsigned int comes_new_once(const u8 *mac, unsigned long t)
 {
 	memset(&out, 0, sizeof(out));
 	shim_now = t;
 	return rx_auth(mac, 0, 1);
+}
+
+static unsigned int comes_new(const u8 *mac, unsigned long t)
+{
+	unsigned int r = comes_new_once(mac, t);
+
+	if (!rtw_get_stainfo(sp, mac) && out.auth == 0 && pool_len() > 0)
+		r = rx_auth(mac, 0, 1);
+	return r;
 }
 
 /* what that frame got: an entry and the answer "successful"; or no entry and the answer "unable to handle"; or neither */
@@ -4388,10 +4472,15 @@ static int full(void)
 	return pool_len() == 0 && sp->asoc_sta_count == POOL;
 }
 
-/* the command thread's turn: the delete event of the i-th association that ended frees its entry, by the session it carries */
+/*
+ * The command thread's turn: the delete event of the i-th association that
+ * ended frees its entry, by the session it carries, and the free's second
+ * half gives the slot back after it.
+ */
 static void left_event_runs(int i)
 {
 	rtw_free_stainfo_session(&ad, left.sta[i], left.session[i]);
+	shim_reap();
 }
 
 /* an entry put on the authentication list by hand: no frame does that to the AP's own entry or the group's */
@@ -4716,6 +4805,7 @@ static void test_room_in_a_full_table(void)
 	enter_hook_at = &sp->asoc_list_lock;
 	enter_hook = d_comes_new_late;
 	rtw_free_stainfo(&ad, a);
+	shim_reap();
 	CHECK(enter_hook == NULL && enter_hook_at == NULL, "entry being freed: the frame did not come at the free");
 	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_B) && rtw_get_stainfo(sp, STA_C) == c,
 	      "entry being freed: the station that comes new is not taken in place of the oldest live entry (%d answers, status %u)", out.auth, out.auth_status);
@@ -4730,6 +4820,7 @@ static void test_room_in_a_full_table(void)
 	enter_hook_at = &sp->asoc_list_lock;
 	enter_hook = d_comes_new_late;
 	rtw_free_stainfo(&ad, a);
+	shim_reap();
 	CHECK(enter_hook == NULL && enter_hook_at == NULL, "association being freed: the frame did not come at the free");
 	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == b && !ON_ASOC(b) && ON_ASOC(c),
 	      "association being freed: not the oldest live association ended (%d ended)", left.n);
@@ -5055,6 +5146,8 @@ static void test_the_daemon_removes_a_station(void)
 	free_before = pool_len();
 	counted = sp->asoc_sta_count;
 	r = daemon_removes(STA_C);
+	/* the free's second half, in the command thread */
+	shim_reap();
 	CHECK(r == 0 && left.n == 0 && !rtw_get_stainfo(sp, STA_C) && !ON_AUTH(c) && sp->auth_list_cnt == 2 && ON_AUTH(b) && ON_AUTH(d),
 	      "authenticated only: the removal returned %d, %u on the authentication list, the entry %s the table", r, sp->auth_list_cnt,
 	      rtw_get_stainfo(sp, STA_C) ? "in" : "out of");

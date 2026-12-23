@@ -740,6 +740,105 @@ guard if \(psta\) \{ => rtw_sta_mstatus_disc_rpt\(padapter, psta->cmn\.mac_id\);
 in core/rtw_mlme.c rtw_free_assoc_resources
 never rtw_get_bcmc_stainfo\(
 
+# A free gave the slot back at the end of its first half, in its caller's
+# context: a holder that had looked the entry up (the receive path, a timer,
+# the transmit path, a queued handler) read and wrote the slot after it, and
+# after the next allocation zeroed it for another station. The second half
+# now runs after one grace period that begins once the first half ended:
+# the first half lists the entry last, in the hold that schedules the
+# table's work, which waits the grace period and asks the command thread;
+# where that thread does not run, the context that stopped it and the
+# table's teardown reap inline, the teardown first stopping the work.
+rule a free's second half runs after one grace period that began after its first half ended, in the command thread or inline where that thread stopped or the table goes, and only a pre-link entry's at once
+in core/rtw_sta_mgt.c rtw_sta_retire
+order rtw_sta_drain_all\(arg\); => rtw_list_insert_tail\(&psta->retire_list, &pstapriv->sta_retired\); => _set_workitem\(&pstapriv->sta_reap_work\);
+guard if \(!pstapriv->sta_reap_stopped\) => _set_workitem\(&pstapriv->sta_reap_work\);
+guard if \(arg->retiring\) \{ => _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => rtw_list_insert_tail\(&psta->retire_list, &pstapriv->sta_retired\);
+call arg->retiring = !is_pre_link_sta;
+never rtw_sta_reap\(|synchronize_rcu\(
+in core/rtw_sta_mgt.c rtw_sta_entry_free
+guard if \(!arg\.retiring\) => rtw_sta_reap\(&arg\);
+count 1 rtw_sta_reap\(
+in core/rtw_sta_mgt.c
+held rtw_list_insert_tail\(&psta->retire_list, &pstapriv->sta_retired\); => _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\);
+held _set_workitem\(&pstapriv->sta_reap_work\); => _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\);
+in core/rtw_sta_mgt.c rtw_sta_reap_work
+order rtw_list_splice_init\(&pstapriv->sta_retired, &batch\); => synchronize_rcu\(\); => rtw_list_splice_tail\(&batch, &pstapriv->sta_ripe\); => rtw_cmd_request\(pstapriv->padapter, RTW_CMD_REQ_STA_REAP\);
+count 1 synchronize_rcu\(
+never rtw_sta_reap\(|rtw_sta_reap_batch\(
+in core/rtw_sta_mgt.c rtw_sta_reap_ripe
+call rtw_sta_reap_batch\(iface, &batch\); inside for \(i = 0; i < dvobj->iface_nums; i\+\+\) \{
+never synchronize_rcu\(
+in core/rtw_sta_mgt.c rtw_sta_reap_table
+order pstapriv->sta_reap_stopped = 1; => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL0\);
+order _cancel_workitem_sync\(&pstapriv->sta_reap_work\); => rtw_list_splice_init\(&pstapriv->sta_ripe, &batch\); => rtw_list_splice_tail\(&pstapriv->sta_retired, &batch\); => synchronize_rcu\(\); => rtw_sta_reap_batch\(iface, &batch\);
+guard if \(table_goes\) \{ => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL0\); => pstapriv->sta_reap_stopped = 1;
+in core/rtw_sta_mgt.c rtw_sta_reap_all
+guard if \(table_goes\) \{ => rtw_sta_reap_table\(padapter, true\);
+in core/rtw_sta_mgt.c rtw_sta_table_iface
+guard if \(i >= dvobj->iface_nums \|\| !\(dvobj->sta_tables & BIT\(i\)\)\) => return NULL;
+in core/rtw_sta_mgt.c rtw_stainfo_shutdown_all
+order rtw_sta_reap_all\(pstapriv->padapter, true\); => adapter_to_dvobj\(pstapriv->padapter\)->sta_tables &= ~BIT\(pstapriv->padapter->iface_id\); => for \(i = 0; i < NUM_STA; i\+\+\) \{
+guard if \(!pstapriv->pstainfo_buf\) => return; before rtw_sta_reap_all\(pstapriv->padapter, true\);
+in core/rtw_sta_mgt.c _rtw_init_sta_priv
+order _rtw_init_listhead\(&pstapriv->sta_retired\); => _rtw_init_listhead\(&pstapriv->sta_ripe\); => _init_workitem\(&pstapriv->sta_reap_work, rtw_sta_reap_work, NULL\); => pstapriv->sta_reap_stopped = 0; => pstapriv->pallocated_stainfo_buf = rtw_zvmalloc\( sizeof\(struct sta_info\) \* NUM_STA \+ MEM_ALIGNMENT_OFFSET\);
+order adapter_to_dvobj\(adapter\)->sta_tables \|= BIT\(adapter->iface_id\); => ret = _SUCCESS;
+count 1 sta_tables \|=
+in core/rtw_cmd.c rtw_stop_cmd_thread
+order rtw_thread_stop\(adapter->cmdThread\); => adapter->cmdThread = NULL; => rtw_sta_reap_all\(adapter, false\);
+in core/rtw_cmd.c rtw_cmd_run_requests
+guard if \(rtw_test_and_clear_bit\(RTW_CMD_REQ_STA_REAP, &pcmdpriv->requests\)\) => rtw_sta_reap_ripe\(padapter\);
+
+# The rows of a free waited for the entry's timers in whatever context ran
+# the free. They wait for none now: the second half of an entry that leaves
+# the table waits for its ADDBA, SA Query and reorder timers and its queue
+# work, in the command thread or the context that stopped it, before the
+# table's rows run for the last time.
+rule no row of a free waits for a timer or a work, and the second half of an entry that leaves waits for its timers and its queue work before the rows run again
+in core/rtw_sta_mgt.c rtw_sta_drain_timers
+never _cancel_timer_ex\(|_cancel_workitem_sync\(
+call _cancel_timer_nowait\(&arg->psta->addba_retry_timer\);
+in core/rtw_sta_mgt.c rtw_sta_drain_reorder
+never _cancel_timer_ex\(|_cancel_workitem_sync\(
+in core/rtw_sta_mgt.c rtw_sta_drain_tx_queue
+never _cancel_timer_ex\(|_cancel_workitem_sync\(
+in core/rtw_sta_mgt.c rtw_sta_drain_xmit
+never _cancel_timer_ex\(|_cancel_workitem_sync\(
+in core/rtw_sta_mgt.c rtw_bcmc_sta_restart
+never _cancel_timer_ex\(|_cancel_workitem_sync\(|synchronize_rcu\(
+in core/rtw_sta_mgt.c rtw_sta_reap
+order _cancel_timer_ex\(&psta->addba_retry_timer\); => _cancel_timer_ex\(&psta->dot11w_expire_timer\); => _cancel_timer_ex\(&psta->recvreorder_ctrl\[i\]\.reordering_ctrl_timer\); => _cancel_workitem_sync\(&psta->tx_q_work\);
+guard if \(arg->retiring\) \{ => _cancel_timer_ex\(&psta->addba_retry_timer\); before rtw_sta_drain_all\(arg\);
+guard if \(psta->tx_q_work\.func\) => _cancel_workitem_sync\(&psta->tx_q_work\);
+
+# A frame bound to an entry before its free reached it after: it went onto
+# the sleep queue or an access category, or was held back on its queue,
+# after the free's rows had emptied them, and the queue work was armed
+# again. The first half marks the entry under the lock of each of those,
+# and each path tests the mark under the same lock before it takes the frame.
+rule a retired entry takes no frame: the first half marks it under the transmit lock and its queue's lock, and every path that takes a frame onto it, holds one back on it or switches its queue tests the mark under that lock
+in core/rtw_sta_mgt.c rtw_sta_drain_tx_queue
+guard if \(arg->retiring\) \{ => _enter_critical_bh\(&arg->psta->tx_queue\.lock, &irqL0\); => arg->psta->tx_queue_retired = 1;
+in core/rtw_sta_mgt.c rtw_sta_drain_xmit
+guard if \(arg->retiring\) => psta->xmit_retired = 1;
+in core/rtw_sta_mgt.c
+held arg->psta->tx_queue_retired = 1; => _enter_critical_bh\(&arg->psta->tx_queue\.lock, &irqL0\); => _exit_critical_bh\(&arg->psta->tx_queue\.lock, &irqL0\);
+held psta->xmit_retired = 1; => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
+in core/rtw_xmit.c rtw_xmit_classifier
+order if \(!\(psta->state & _FW_LINKED\)\) \{ => if \(psta->xmit_retired\) => ptxservq = rtw_get_sta_pending\(padapter, psta, pattrib->priority, \(u8 \*\)\(&ac_index\)\);
+guard if \(psta->xmit_retired\) => return _FAIL;
+in core/rtw_xmit.c xmitframe_enqueue_for_sleeping_sta
+order if \(!\(psta->state & _FW_LINKED\)\) \{ => if \(psta->xmit_retired\) => if \(pattrib->triggered == 1\) \{
+guard if \(psta->xmit_retired\) => return _FALSE;
+in core/rtw_xmit.c xmit_enqueue
+order _enter_critical_bh\(&sta->tx_queue\.lock, &irqL\); => if \(sta->tx_queue_retired \|\| \(\(rtw_is_list_empty\(head\) == _TRUE\) && \(!sta->tx_q_enable\)\)\) \{
+in core/rtw_xmit.c rtw_xmit_queue_set
+order _enter_critical_bh\(&sta->tx_queue\.lock, &irqL\); => if \(sta->tx_queue_retired\) => if \(sta->tx_q_enable\) \{ => sta->tx_q_enable = 1;
+guard if \(sta->tx_queue_retired\) => goto exit;
+in core/rtw_xmit.c rtw_xmit_queue_clear
+order _enter_critical_bh\(&sta->tx_queue\.lock, &irqL\); => if \(sta->tx_queue_retired\) => if \(!sta->tx_q_enable\) \{ => _set_workitem\(&sta->tx_q_work\);
+guard if \(sta->tx_queue_retired\) => goto exit;
+
 # The expiry of the authentication list let the list's lock go around the
 # free of each entry that expired, and walked on from the node it had saved
 # before. A node that left the list in between (its station was refused, or
@@ -777,11 +876,14 @@ held pstapriv->auth_list_cnt--; => _enter_critical_bh\(&pstapriv->auth_list_lock
 # tools/ap-auth-test runs): OnAuth() allocates through rtw_ap_sta_alloc()
 # alone, which tries the pool, and only when the pool has nothing lets one
 # entry give way, an entry of the authentication list before an association,
-# each end in the hold of its list's lock that chose it.
+# each end in the hold of its list's lock that chose it. The entry that gives
+# way comes back with its free's second half, one grace period after the
+# receive path let go of it: the frame that made room has no answer, and the
+# station's next frame takes the entry.
 # The two raw allocations left in core/rtw_mlme_ext.c are no AP station's: an
 # IBSS peer's (OnBeacon()) and the pairing of a remote control, under a build
 # option the Makefile never sets.
-rule a station that comes new to an AP whose table is full is refused only after an entry that may give way did: OnAuth() allocates through rtw_ap_sta_alloc() alone, which tries the pool first, makes room once and tries once more
+rule a station that comes new to an AP whose table is full is refused only after an entry that may give way did: OnAuth() allocates through rtw_ap_sta_alloc() alone, which tries the pool first and makes room once, and the frame that made room has no answer
 in core/rtw_mlme_ext.c OnAuth
 never rtw_alloc_stainfo\(
 count 1 rtw_ap_sta_alloc\(
@@ -792,15 +894,18 @@ count 1 rtw_ap_sta_alloc\(
 count 2 rtw_alloc_stainfo\(
 in core/rtw_ap.c rtw_ap_sta_alloc
 guard if \(psta\) => return psta; before rtw_ap_sta_evict\(padapter\)
-order psta = rtw_alloc_stainfo\(pstapriv, addr\); => if \(psta\) => switch \(rtw_ap_sta_evict\(padapter\)\) \{
-count 2 psta = rtw_alloc_stainfo\(pstapriv, addr\);
+order psta = rtw_alloc_stainfo\(pstapriv, addr\); => if \(psta\) => if \(rtw_ap_sta_evict\(padapter\) == RTW_AP_EVICT_QUEUED\) => \*coming = true; => return NULL;
+count 1 psta = rtw_alloc_stainfo\(pstapriv, addr\);
 count 1 rtw_ap_sta_evict\(
 call \*coming = false; before rtw_ap_sta_evict\(padapter\)
 count 1 \*coming = true;
 
 rule the entry that gives way in a full AP station table is chosen, taken off its list and ended in one hold of that list's lock, a station that only authenticated before an association, and an association through the driver's own teardown with its deauthentication
 in core/rtw_ap.c rtw_ap_sta_evict
-order _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_list_delete\(&victim->auth_list\); => pstapriv->auth_list_cnt--; => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_free_stainfo_session\(padapter, victim, victim_session\); => return RTW_AP_EVICT_FREED; => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => rtw_list_delete\(&victim->asoc_list\); => pstapriv->asoc_list_cnt--; => updated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => ap_free_sta_rx_end\(padapter, &rx_end\); => associated_clients_update\(padapter, updated, STA_INFO_UPDATE_ALL\); => return RTW_AP_EVICT_QUEUED;
+order _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_list_delete\(&victim->auth_list\); => pstapriv->auth_list_cnt--; => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => if \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)
+order _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => rtw_list_delete\(&victim->asoc_list\); => pstapriv->asoc_list_cnt--; => updated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => ap_free_sta_rx_end\(padapter, &rx_end\); => associated_clients_update\(padapter, updated, STA_INFO_UPDATE_ALL\); => return RTW_AP_EVICT_QUEUED;
+guard if \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\) => return RTW_AP_EVICT_NONE;
+count 2 return RTW_AP_EVICT_QUEUED;
 guard if \(!rtw_sta_session_live\(session\)\) => continue; before tier = rtw_ap_sta_evict_tier\(padapter, psta, true\);
 guard if \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\) => continue; before tier = rtw_ap_sta_evict_tier\(padapter, psta, false\);
 count 2 if \(rtw_sta_evict_before\(tier, age, auth_floor, nokey_floor, victim_tier, victim_age\)\) \{

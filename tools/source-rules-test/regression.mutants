@@ -3619,9 +3619,9 @@ mutant regression 1723 (station.rules): an entry of a full AP station table give
 file core/rtw_ap.c
 perl s/(\t\*coming = false;\n)(\n\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)/$1\trtw_ap_sta_evict(padapter);\n$2/
 
-mutant regression 1724 (station.rules): the pool is not tried again once the entry that gave way is back in it
+mutant regression 1724 (station.rules): the frame that made room for a station that only authenticated is refused, not left for the station's next frame
 file core/rtw_ap.c
-perl s/(\tcase RTW_AP_EVICT_FREED:\n)\t\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n/$1/
+perl s/(\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\treturn RTW_AP_EVICT_NONE;\n/
 
 mutant regression 1725 (station.rules): a free entry does not end the search: room is made although the pool handed one out
 file core/rtw_ap.c
@@ -3629,19 +3629,19 @@ perl s/(\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)\tif \(psta\)\n\t\tretur
 
 mutant regression 1726 (station.rules): a station that only authenticated and an association both give way for one frame
 file core/rtw_ap.c
-perl s/(\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n)\t\treturn RTW_AP_EVICT_FREED;\n/$1\t\tvictim = NULL;\n/
+perl s/(\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\tvictim = NULL;\n/
 
 mutant regression 1727 (station.rules): the entry of the authentication list that gives way is freed by pointer
 file core/rtw_ap.c
-perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\);/rtw_free_stainfo(padapter, victim);/
+perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\)\)/rtw_free_stainfo(padapter, victim))/
 
 mutant regression 1728 (station.rules): the entry of the authentication list that gives way is freed by the session it holds after the list's lock was let go
 file core/rtw_ap.c
-perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\);/rtw_free_stainfo_session(padapter, victim, READ_ONCE(victim->session));/
+perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\)\)/rtw_free_stainfo_session(padapter, victim, READ_ONCE(victim->session)))/
 
 mutant regression 1729 (station.rules): the entry that gives way is freed inside the hold of the authentication list's lock
 file core/rtw_ap.c
-perl s/(\t\tpstapriv->auth_list_cnt--;\n)(\t\}\n)(\t_exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);\n\n\tif \(victim\) \{\n(?:[^\n]*\n){2})\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n/$1\t\trtw_free_stainfo_session(padapter, victim, victim_session);\n$2$3/
+perl s/(\t\tpstapriv->auth_list_cnt--;\n)(\t\}\n)(\t_exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);\n\n\tif \(victim\) \{\n(?:[^\n]*\n){3})\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n/$1\t\trtw_free_stainfo_session(padapter, victim, victim_session);\n$2$3/
 
 mutant regression 1730 (station.rules): the association that gives way is ended with no deauthentication
 file core/rtw_ap.c
@@ -5474,3 +5474,19 @@ perl s/(\t\t\t\tphydm_cmn_sta_info_hook\(podmpriv, psta->cmn\.mac_id, NULL\);\n\
 mutant regression 2073 (station.rules): the retire takes the group entry when a holder frees it
 file core/rtw_sta_mgt.c
 perl s/\tif \(psta == pstapriv->bcmc_entry\n\t    \|\| \(session \? !rtw_sta_session_same\(psta->session, \*session\)\n\t\t\t: \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\)\) \{\n/\tif (session ? !rtw_sta_session_same(psta->session, *session)\n\t\t    : (!rtw_sta_session_live(psta->session) \&\& rtw_is_list_empty(\&psta->hash_list))) {\n/
+
+mutant regression 2074 (station.rules): a row of the free waits for the ADDBA timer again
+file core/rtw_sta_mgt.c
+perl s/\t_cancel_timer_nowait\(&arg->psta->addba_retry_timer\);\n/\t_cancel_timer_ex(&arg->psta->addba_retry_timer);\n/
+
+mutant regression 2075 (station.rules): the free runs its second half at once for an entry that leaves
+file core/rtw_sta_mgt.c
+perl s/\tif \(!arg\.retiring\)\n\t\trtw_sta_reap\(&arg\);\n/\trtw_sta_reap(&arg);\n/
+
+mutant regression 2076 (station.rules): the table's work hands retired entries on without a grace period
+file core/rtw_sta_mgt.c
+perl s/\tsynchronize_rcu\(\);\n\n(\t_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL0\);\n\trtw_list_splice_tail\(&batch, &pstapriv->sta_ripe\);)/$1/
+
+mutant regression 2077 (station.rules): the table's teardown lets its work be scheduled again
+file core/rtw_sta_mgt.c
+perl s/\t\tpstapriv->sta_reap_stopped = 1;\n//

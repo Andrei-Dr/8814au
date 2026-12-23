@@ -19,10 +19,11 @@
  * (rtw_sta_retire()), and one that hands the slot back (rtw_sta_reap()),
  * which is to run later, once no holder can still have it. A case that
  * needs those two by name calls sta_life_retire() and
- * sta_life_reap_pending(). On this source the free still runs the second
- * half at once, so the first is the whole free and the second has nothing
- * left to do; a case that looks between the halves calls them one by one
- * (sta_life_retire_only(), sta_life_reap_retired()).
+ * sta_life_reap_pending(). On this source the free is the first half; the
+ * table's work waits one grace period and asks the command thread, which
+ * runs the second (rtw_sta_reap_work(), RTW_CMD_REQ_STA_REAP). A case that
+ * looks between the halves calls them one by one (sta_life_retire_only(),
+ * sta_life_reap_retired()).
  *
  * What stays unpoisoned in a slot of the pool is more than the node the pool
  * links through, because correct code reads more of a pooled slot:
@@ -39,9 +40,9 @@
  *     (rtw_sta_retire()).
  * Everything else of a station is poisoned (shim_pool_poison()).
  *
- * Cases named "guard" are green on this source on purpose: they hold the
- * windows that a free in two halves opens (entries retired and not yet
- * reaped when the command thread stops or the table goes).
+ * Cases named "guard" hold the windows that a free in two halves opens
+ * (entries retired and not yet reaped when the command thread stops or the
+ * table goes).
  *
  * Each case runs in a process of its own, so that a sanitizer report ends
  * that case only. The parent prints one line per case: green, or red with
@@ -111,6 +112,9 @@ static void shim_entry_put(struct sta_priv *pstapriv, struct sta_info *psta)
 #define rtw_sta_entry_get(p, b) shim_entry_get(p, b)
 #define rtw_sta_entry_put(p, s) shim_entry_put(p, s)
 
+void rtw_sta_reap_all(_adapter *padapter, bool table_goes);
+void rtw_sta_reap_ripe(_adapter *padapter);
+void rtw_cmd_request(_adapter *adapter, enum rtw_cmd_req req);
 #include "extract.h"
 
 #define UNPOISON(m) ASAN_UNPOISON_MEMORY_REGION(&(m), sizeof(m))
@@ -153,7 +157,7 @@ void shim_pool_unpoison(struct sta_info *psta)
 	ASAN_UNPOISON_MEMORY_REGION(psta, sizeof(*psta));
 }
 
-/* the two names of the free's halves (see the head of this file): on this source, the free, and nothing */
+/* the two names of the free's halves (see the head of this file): on this source, the free, and the work and the requests */
 static bool sta_life_retire(_adapter *padapter, struct sta_info *psta, u32 session)
 {
 	return rtw_free_stainfo_session(padapter, psta, session);
@@ -163,11 +167,15 @@ static bool sta_life_retire(_adapter *padapter, struct sta_info *psta, u32 sessi
  * What runs after a free on its own, in order: the work queue gets to the
  * table's work (sta_life_work_run()), then the command thread, before its
  * next command, runs the requests made meanwhile (rtw_cmd_run_requests()).
- * On this source the free asks for neither.
+ * The work runs in a process context of its own, with no section open.
  */
 static void sta_life_work_run(_adapter *padapter)
 {
-	(void)padapter;
+	enum shim_ctx was = shim_ctx_now;
+
+	shim_ctx_now = CTX_PROC;
+	shim_work_run(&padapter->stapriv.sta_reap_work);
+	shim_ctx_now = was;
 }
 
 static void sta_life_requests_run(_adapter *padapter)
@@ -187,24 +195,21 @@ static void sta_life_reap_pending(_adapter *padapter)
 
 /*
  * The first half alone and then the second, for a case that looks at the
- * entry between them: rtw_sta_retire() and rtw_sta_reap(), which the free
- * runs one after the other.
+ * entry between them: rtw_sta_retire(), and the second half as it comes
+ * after a free (the work, then the requests).
  */
 static struct rtw_sta_drain_arg retired_arg;
-static bool retired_held;
 
 static bool sta_life_retire_only(_adapter *padapter, struct sta_info *psta, u32 session)
 {
-	retired_held = rtw_sta_retire(padapter, psta, &session, &retired_arg);
-	return retired_held;
+	return rtw_sta_retire(padapter, psta, &session, &retired_arg);
 }
+
+static void sta_life_reap_pending(_adapter *padapter);
 
 static void sta_life_reap_retired(_adapter *padapter)
 {
-	(void)padapter;
-	if (retired_held)
-		rtw_sta_reap(&retired_arg);
-	retired_held = false;
+	sta_life_reap_pending(padapter);
 }
 
 /* ------------------------------------------------------------------ the table */
@@ -222,8 +227,15 @@ static void table_init(void)
 	int i;
 
 	ad = calloc(1, sizeof(*ad));
+	ad->dvobj = calloc(1, sizeof(*ad->dvobj));
+	ad->dvobj->padapters[0] = ad;
+	ad->dvobj->iface_nums = 1;
+	ad->dvobj->sta_tables = BIT(0);
 	pstapriv = &ad->stapriv;
 	pstapriv->padapter = ad;
+	_rtw_init_listhead(&pstapriv->sta_retired);
+	_rtw_init_listhead(&pstapriv->sta_ripe);
+	pstapriv->sta_reap_work.func = rtw_sta_reap_work;
 	ad->mlmeextpriv.mlmext_info.state = _HW_STATE_AP_;
 	ad->mlmepriv.fw_state = WIFI_AP_STATE;
 	ad->cmdThread = (void *)1;
@@ -325,6 +337,7 @@ static void table_check_and_free(void)
 	_rtw_free_sta_priv(pstapriv);
 	if (shim_live_allocs != allocs_before)
 		FAIL("%ld allocations left after the table went", shim_live_allocs - allocs_before);
+	free(ad->dvobj);
 	free(ad);
 	ad = NULL;
 }
@@ -451,8 +464,8 @@ static void queued_command_after_free(int which)
  * frame again (open system, the first frame). The receive walk finds its
  * entry (OnAuth()); the expiry of the authentication list, in the timer,
  * frees the same entry by its session before the walk links it on the list
- * again. Fails today as a late access to the slot; once the slot is handed
- * out, the link cuts the list.
+ * again. Failed, while the free gave the slot back at once, as a late
+ * access to the slot; once the slot is handed out, the link cuts the list.
  */
 static void case_auth_linked_after_free(void)
 {
@@ -494,8 +507,9 @@ static void case_auth_linked_after_free(void)
  * it, takes it off the authentication list and links it on the association
  * list; the expiry of the authentication list frees the same entry by its
  * session, in the timer, before the walk takes the association list's
- * lock. Fails today as a late access to the slot; once the slot is handed
- * out, the link cuts the association list.
+ * lock. Failed, while the free gave the slot back at once, as a late
+ * access to the slot; once the slot is handed out, the link cuts the
+ * association list.
  */
 static void case_assoc_linked_after_free(void)
 {
@@ -538,9 +552,10 @@ static void case_assoc_linked_after_free(void)
  * frames for the AP are held on the AP's entry's own queue
  * (rtw_xmit_queue_set()). The transmit path has the entry from the frame's
  * attribute; the disconnect, on the command thread, frees the entry before
- * the path takes the queue's lock (xmit_enqueue()). Fails today as a late
- * access to the slot; a frame queued into a slot in the pool is lost when
- * the next allocation starts the queue over.
+ * the path takes the queue's lock (xmit_enqueue()). Failed, while the free
+ * gave the slot back at once, as a late access to the slot; a frame queued
+ * into a slot in the pool is lost when the next allocation starts the queue
+ * over.
  */
 static void case_frame_queued_after_free(void)
 {
@@ -555,6 +570,9 @@ static void case_frame_queued_after_free(void)
 	arm_retire(&psta->tx_queue.lock, CTX_CMD, psta, session);
 	if (xmit_enqueue(ad, f) == _FALSE)
 		rtw_hal_xmit(ad, f);
+	/* the entry is retired and not yet reaped: nothing is held back on it from here */
+	if (!rtw_is_list_empty(&psta->tx_queue.queue))
+		FAIL("a frame was held back on a retired entry's queue");
 	shim_section_exit(CTX_PROC);
 	sta_life_reap_pending(ad);
 	rtw_free_all_stainfo(ad);
@@ -607,7 +625,7 @@ static struct sta_info *expiry_quiet_station(u32 *session)
 	return psta;
 }
 
-/* fails today as a late access to the slot */
+/* failed, while the free gave the slot back at once, as a late access to the slot */
 static void case_expiry_after_free(void)
 {
 	u32 session;
@@ -696,8 +714,9 @@ static void case_media_status_command_after_free(void) { queued_command_after_fr
  * receive walk marks the station asleep (stop_sta_xmit()): its state, its
  * bit in the sleep bitmap by its association id, its queued frames moved to
  * its sleep queue. The command thread ends the association between the
- * walk's lookup and that marking. Fails today as a late access to the slot:
- * the bit would then be set by an id the free already released, and stay.
+ * walk's lookup and that marking. Failed, while the free gave the slot back
+ * at once, as a late access to the slot: the bit would then be set by an id
+ * the free already released, and stay.
  */
 static void case_sleep_bit_after_free(void)
 {
@@ -802,8 +821,9 @@ static void case_retire_after_last_stop(void)
 
 /*
  * The teardown's first step runs twice: at the head of the adapter's free
- * and again inside the table's free. The second run finds nothing to do and
- * breaks nothing.
+ * and again inside the table's free. An entry retired in between is reaped
+ * by the second run, and the work of a table whose teardown began is not
+ * scheduled again.
  */
 static void case_shutdown_twice(void)
 {
@@ -812,6 +832,8 @@ static void case_shutdown_twice(void)
 
 	rtw_stainfo_shutdown_all(&ad->stapriv);
 	sta_life_retire(ad, a, s1);
+	if (ad->stapriv.sta_reap_work.pending)
+		FAIL("the work was scheduled on a table whose teardown began");
 	rtw_stainfo_shutdown_all(&ad->stapriv);
 }
 
@@ -832,7 +854,8 @@ static void case_init_error_path(void)
  * A join's result through the entry the join's prehandle looked up, after
  * the free (rtw_joinbss_event_prehandle(), rtw_xmit_queue_set()): the queue
  * of an entry going back to the pool is never enabled, so no frame is held
- * on it. Fails today as a late access to the slot.
+ * on it. Failed, while the free gave the slot back at once, as a late
+ * access to the slot.
  */
 static void case_queue_set_after_free(void)
 {
@@ -850,7 +873,8 @@ static void case_queue_set_after_free(void)
  * The join event through the entry it looked up, after the free
  * (mlmeext_joinbss_event_callback(), rtw_xmit_queue_clear()): no work is
  * armed on an entry going back to the pool, and its queue is left as the
- * free left it. Fails today as a late access to the slot.
+ * free left it. Failed, while the free gave the slot back at once, as a
+ * late access to the slot.
  */
 static void case_queue_clear_after_free(void)
 {
@@ -871,7 +895,8 @@ static void case_queue_clear_after_free(void)
  * phydm's row of an AP's station is set by a setter that looked the entry
  * up before its free (OnAssocReq()'s sta_info_update(), the join event's
  * callback): after the free, no row names the entry, wherever the setter
- * fell. Fails today as a late access to the slot.
+ * fell. Failed, while the free gave the slot back at once, as a late
+ * access to the slot.
  */
 static void case_hal_row_set_after_free(void)
 {
@@ -1252,7 +1277,7 @@ struct sta_case {
 };
 
 static const struct sta_case cases[] = {
-	{ "a sleeping station's bit set after the free", case_sleep_bit_after_free, "sanitizer in stop_sta_xmit()", NULL },
+	{ "a sleeping station's bit set after the free", case_sleep_bit_after_free, NULL, NULL },
 	{ "a queued power-save command run after the free", case_smps_command_after_free, "sanitizer in rtw_ssmps_wk_hdl()", NULL },
 	{ "a queued rate-mask command run after the free", case_rate_mask_command_after_free, "sanitizer in rtw_dm_ra_mask_hdl()", NULL },
 	{ "a queued media-status command run after the free", case_media_status_command_after_free, "sanitizer in rtw_sta_media_status_rpt_cmd_hdl()", NULL },
@@ -1262,16 +1287,15 @@ static const struct sta_case cases[] = {
 	{ "guard: the teardown's first step run twice", case_shutdown_twice, NULL, NULL },
 	{ "guard: the init's error path before anything ran", case_init_error_path, NULL, NULL },
 	{ "the HAL tables after the first half of an AP station's free", case_hal_slots_after_retire, NULL, NULL },
-	{ "an authentication linked after the free", case_auth_linked_after_free, "sanitizer in OnAuth()", NULL },
-	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer in OnAssocReq()", NULL },
-	{ "a frame queued after the free", case_frame_queued_after_free, "sanitizer in xmit_enqueue()", NULL },
-	{ "the queue's work run after the free", case_queue_work_after_free, "sanitizer in xmit_dequeue()", NULL },
-	{ "the transmit queue enabled after the free", case_queue_set_after_free, "sanitizer in rtw_xmit_queue_set()", NULL },
-	{ "the transmit queue switched off after the free", case_queue_clear_after_free, "sanitizer in rtw_xmit_queue_clear()", NULL },
-	{ "phydm's row set after the free", case_hal_row_set_after_free, "sanitizer in rtw_hal_set_odm_var()", NULL },
-	{ "frees while the command thread is busy", case_frees_while_thread_busy,
-	  "a station took a slot before the command thread's turn", NULL },
-	{ "the expiry's teardown by offset after the free", case_expiry_after_free, "sanitizer in expire_timeout_chk()", NULL },
+	{ "an authentication linked after the free", case_auth_linked_after_free, NULL, NULL },
+	{ "an association linked after the free", case_assoc_linked_after_free, NULL, NULL },
+	{ "a frame queued after the free", case_frame_queued_after_free, NULL, NULL },
+	{ "the queue's work run after the free", case_queue_work_after_free, NULL, NULL },
+	{ "the transmit queue enabled after the free", case_queue_set_after_free, NULL, NULL },
+	{ "the transmit queue switched off after the free", case_queue_clear_after_free, NULL, NULL },
+	{ "phydm's row set after the free", case_hal_row_set_after_free, NULL, NULL },
+	{ "frees while the command thread is busy", case_frees_while_thread_busy, NULL, NULL },
+	{ "the expiry's teardown by offset after the free", case_expiry_after_free, NULL, NULL },
 	{ "the expiry's teardown by offset after the slot is handed out", case_expiry_after_reuse, "the expiry", NULL },
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
 	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },

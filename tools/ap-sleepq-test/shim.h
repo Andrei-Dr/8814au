@@ -131,6 +131,8 @@ struct sta_info {
 	u8 qos_option, qos_info;
 	struct sta_xmit_priv sta_xmitpriv;
 	int expire_to;
+	/* set by the first half of the entry's free, under the transmit lock */
+	u8 xmit_retired;
 };
 
 struct sta_priv {

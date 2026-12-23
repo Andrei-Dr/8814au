@@ -379,6 +379,10 @@ struct sta_priv {
 	u8 *sta_dz_bitmap, *tim_bitmap;
 	int max_num_sta;
 	struct sta_info *bcmc_entry;
+	/* the frees' second halves: set up before anything can fail, allocate nothing */
+	_list sta_retired, sta_ripe;
+	int sta_reap_work;
+	u8 sta_reap_stopped;
 };
 
 struct macid_ctl_t {
@@ -410,9 +414,15 @@ struct adapter {
 	struct pwrctrl_priv pwrctl;
 	struct registry_priv registrypriv;
 	u8 virtual_iface;
+	u8 iface_id;
 	void *pnetdev;
 };
 typedef _adapter *PADAPTER;
+
+/* the device object, as far as the station table's init reads it: the live tables by interface */
+static struct { u8 sta_tables; } t_dvobj;
+#define adapter_to_dvobj(a) (&t_dvobj)
+#define BIT(x) (1U << (x))
 
 /* the station table's helpers: none of them allocates */
 static struct macid_ctl_t t_macid_ctl = { MACID_NUM };
@@ -594,12 +604,18 @@ static void test_sta_copy_bcmc(void)
 	memset(&prim, 0, sizeof(prim));
 	owner = PRIMARY;
 	alloc_no = fail_from = fail_once = 0;
+	t_dvobj.sta_tables = 0;
 	CHECK(step_sta(&prim) == _SUCCESS, "_rtw_init_sta_priv (primary) fails");
+	CHECK(t_dvobj.sta_tables == BIT(0), "_rtw_init_sta_priv (primary): the live tables are %#x", t_dvobj.sta_tables);
 	prim.stapriv.bcmc_entry = &bcmc;
 	memcpy(&vir, &prim, sizeof(vir));
+	vir.iface_id = 1;
 	owner = OTHER;
 	CHECK(step_sta(&vir) == _SUCCESS && vir.stapriv.bcmc_entry == NULL,
 	      "_rtw_init_sta_priv (virtual copy): the primary's broadcast station left on record");
+	CHECK(t_dvobj.sta_tables == (BIT(0) | BIT(1)) && vir.stapriv.sta_retired.next == &vir.stapriv.sta_retired &&
+	      vir.stapriv.sta_ripe.next == &vir.stapriv.sta_ripe,
+	      "_rtw_init_sta_priv (virtual copy): the live tables %#x, or its lists still the primary's", t_dvobj.sta_tables);
 	release(OTHER);
 	release(PRIMARY);
 }

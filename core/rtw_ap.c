@@ -4030,8 +4030,7 @@ void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end)
 /* what making room came to (rtw_ap_sta_evict()) */
 enum rtw_ap_evict {
 	RTW_AP_EVICT_NONE,	/* no entry may give way */
-	RTW_AP_EVICT_FREED,	/* an entry is back in the pool */
-	RTW_AP_EVICT_QUEUED,	/* an association is ending: its entry comes back with its delete event */
+	RTW_AP_EVICT_QUEUED,	/* an entry gave way: it comes back with its free's second half */
 };
 
 /*
@@ -4072,7 +4071,10 @@ static enum rtw_sta_evict_tier rtw_ap_sta_evict_tier(_adapter *padapter, struct 
  * - an entry of the authentication list leaves as its expiry frees one
  *   (expire_auth_list()): chosen, taken off the list and its session read
  *   in one hold of auth_list_lock, freed by that session after the lock was
- *   let go. The entry is back in the pool when this returns;
+ *   let go. The entry is not back when this returns: the free's second half
+ *   gives the slot back one grace period later, in the command thread
+ *   (rtw_sta_retire()), and this runs in the receive path, a section that
+ *   grace period waits for;
  * - an association leaves through ap_free_sta_locked(), as one that user
  *   space removes (cfg80211_rtw_del_station()): off the list and torn down
  *   in one hold of asoc_list_lock, with the deauthentication sent, user
@@ -4132,8 +4134,10 @@ static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter)
 	if (victim) {
 		RTW_INFO(FUNC_ADPT_FMT" no entry free: "MAC_FMT" (authenticated, not associated) gives way\n"
 			, FUNC_ADPT_ARG(padapter), MAC_ARG(victim->cmn.mac_addr));
-		rtw_free_stainfo_session(padapter, victim, victim_session);
-		return RTW_AP_EVICT_FREED;
+		/* another holder freed it first and its slot may be another station's already: no room came of it */
+		if (!rtw_free_stainfo_session(padapter, victim, victim_session))
+			return RTW_AP_EVICT_NONE;
+		return RTW_AP_EVICT_QUEUED;
 	}
 
 	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
@@ -4177,10 +4181,10 @@ static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter)
  * The entry of a station that comes new to an AP (its first Authentication
  * frame). While the table has a free entry this is rtw_alloc_stainfo() and
  * nothing else. When it has none, one entry that may give way does
- * (rtw_ap_sta_evict()), and the allocation is tried once more if that
- * entry is back already. NULL with *coming set: an association is ending
- * to make room and its entry is not back yet; the caller has no entry for
- * this frame, and one for the frame the station sends next.
+ * (rtw_ap_sta_evict()). NULL with *coming set: an entry is on its way back
+ * to make room, never back at once (rtw_ap_sta_evict() says why); the
+ * caller has no entry for this frame, and one for the frame the station
+ * sends next.
  */
 struct sta_info *rtw_ap_sta_alloc(_adapter *padapter, const u8 *addr, bool *coming)
 {
@@ -4193,18 +4197,10 @@ struct sta_info *rtw_ap_sta_alloc(_adapter *padapter, const u8 *addr, bool *comi
 	if (psta)
 		return psta;
 
-	switch (rtw_ap_sta_evict(padapter)) {
-	case RTW_AP_EVICT_FREED:
-		psta = rtw_alloc_stainfo(pstapriv, addr);
-		break;
-	case RTW_AP_EVICT_QUEUED:
+	if (rtw_ap_sta_evict(padapter) == RTW_AP_EVICT_QUEUED)
 		*coming = true;
-		break;
-	default:
-		break;
-	}
 
-	return psta;
+	return NULL;
 }
 
 int rtw_ap_inform_ch_switch(_adapter *padapter, u8 new_ch, u8 ch_offset)

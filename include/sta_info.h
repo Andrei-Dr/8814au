@@ -630,6 +630,19 @@ struct sta_info {
 	u8 tx_q_enable;
 	struct __queue tx_queue;
 	_workitem tx_q_work;
+
+	/*
+	 * A retired entry, between the two halves of its free: its node on the
+	 * table's sta_retired, then sta_ripe (under sta_hash_lock), and the two
+	 * marks its retire sets, each under the lock of what it closes: the
+	 * transmit lock (xmit_retired: no frame goes onto its sleep queue or
+	 * access categories) and its tx_queue's lock (tx_queue_retired: no
+	 * frame is held back on it and its queue is neither enabled nor
+	 * switched off). Zeroed by the allocation.
+	 */
+	_list retire_list;
+	u8 xmit_retired;
+	u8 tx_queue_retired;
 };
 
 #ifdef CONFIG_RTW_MESH
@@ -826,6 +839,18 @@ struct	sta_priv {
 	 * before that. Under sta_hash_lock.
 	 */
 	struct sta_info *bcmc_entry;
+	/*
+	 * The second half of a free comes later (rtw_sta_reap_work()): retired
+	 * entries wait on sta_retired for one grace period that begins after
+	 * their retire ended, then on sta_ripe for the command thread
+	 * (RTW_CMD_REQ_STA_REAP). sta_reap_stopped: the table goes, no work
+	 * is scheduled any more (rtw_stainfo_shutdown_all()). Under
+	 * sta_hash_lock.
+	 */
+	_list sta_retired;
+	_list sta_ripe;
+	_workitem sta_reap_work;
+	u8 sta_reap_stopped;
 	int asoc_sta_count;
 	_queue sleep_q;
 	_queue wakeup_q;
@@ -927,6 +952,8 @@ bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *ad
 #define rtw_sta_timer_due(psta, armed_for) rtw_sta_session_same(READ_ONCE((psta)->session), armed_for)
 extern u32	_rtw_free_sta_priv(struct sta_priv *pstapriv);
 void rtw_stainfo_shutdown_all(struct sta_priv *pstapriv);
+void rtw_sta_reap_ripe(_adapter *padapter);
+void rtw_sta_reap_all(_adapter *padapter, bool table_goes);
 
 #define stainfo_offset_valid(offset) (offset < NUM_STA && offset >= 0)
 int rtw_stainfo_offset(struct sta_priv *stapriv, struct sta_info *sta);

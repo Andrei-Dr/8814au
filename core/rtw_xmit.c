@@ -4659,6 +4659,10 @@ s32 rtw_xmit_classifier(_adapter *padapter, struct xmit_frame *pxmitframe)
 		return _FAIL;
 	}
 
+	/* a retired entry takes no frame on its access categories (rtw_sta_drain_xmit(), under this lock) */
+	if (psta->xmit_retired)
+		return _FAIL;
+
 	ptxservq = rtw_get_sta_pending(padapter, psta, pattrib->priority, (u8 *)(&ac_index));
 
 	/* _enter_critical(&pstapending->lock, &irqL0); */
@@ -5903,7 +5907,8 @@ static u8 xmit_enqueue(struct _ADAPTER *a, struct xmit_frame *frame)
 
 	head = get_list_head(&sta->tx_queue);
 
-	if ((rtw_is_list_empty(head) == _TRUE) && (!sta->tx_q_enable)) {
+	/* a retired entry holds no frame back (rtw_sta_drain_tx_queue()): as a queue that is off and empty */
+	if (sta->tx_queue_retired || ((rtw_is_list_empty(head) == _TRUE) && (!sta->tx_q_enable))) {
 		ret = _FALSE;
 		goto exit;
 	}
@@ -5963,6 +5968,10 @@ void rtw_xmit_queue_set(struct sta_info *sta)
 
 	_enter_critical_bh(&sta->tx_queue.lock, &irqL);
 
+	/* a retired entry's queue stays as its retire left it (rtw_sta_drain_tx_queue()) */
+	if (sta->tx_queue_retired)
+		goto exit;
+
 	if (sta->tx_q_enable) {
 		RTW_WARN(FUNC_ADPT_FMT ": duplicated set!\n",
 			 FUNC_ADPT_ARG(sta->padapter));
@@ -5981,6 +5990,10 @@ void rtw_xmit_queue_clear(struct sta_info *sta)
 	_irqL irqL;
 
 	_enter_critical_bh(&sta->tx_queue.lock, &irqL);
+
+	/* a retired entry's queue work is not scheduled again (rtw_sta_drain_tx_queue()) */
+	if (sta->tx_queue_retired)
+		goto exit;
 
 	if (!sta->tx_q_enable) {
 		RTW_WARN(FUNC_ADPT_FMT ": tx queue for macid=%d "
@@ -6464,6 +6477,10 @@ sint xmitframe_enqueue_for_sleeping_sta(_adapter *padapter, struct xmit_frame *p
 		RTW_INFO("%s, psta->state(0x%x) != _FW_LINKED\n", __func__, psta->state);
 		return _FALSE;
 	}
+
+	/* a retired entry takes no frame on its sleep queue (rtw_sta_drain_xmit(), under the transmit lock) */
+	if (psta->xmit_retired)
+		return _FALSE;
 
 	if (pattrib->triggered == 1) {
 		DBG_COUNTER(padapter->tx_logs.core_tx_ap_enqueue_warn_trigger);

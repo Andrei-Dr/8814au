@@ -1302,6 +1302,14 @@ struct dvobj_priv {
 
 	_adapter *padapters[CONFIG_IFACE_NUMBER];/*IFACE_ID_MAX*/
 	u8 iface_nums; /* total number of ifaces used runtime */
+	/*
+	 * The interfaces whose station table is live, by iface_id: set when
+	 * _rtw_init_sta_priv() succeeds, cleared by the table's teardown
+	 * (rtw_stainfo_shutdown_all()) before its memory goes. The walks over
+	 * every table (rtw_sta_reap_ripe(), rtw_sta_reap_all()) read it: a
+	 * virtual interface can be freed while its slot here still names it.
+	 */
+	u8 sta_tables;
 	struct mi_state iface_state;
 	/*
 	 * Makes the read of what iface_state was, the count of what the

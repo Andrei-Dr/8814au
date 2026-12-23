@@ -2733,9 +2733,9 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 			pstat = rtw_get_stainfo_session(pstapriv, sa, &session);
 		if (pstat == NULL) {
 			/*
-			 * An association without its key is ending to make
-			 * room, and its entry comes back with its delete
-			 * event. No answer to this frame: "unable to handle"
+			 * An entry gave way to make room and comes back with
+			 * its free's second half (an association's after its
+			 * delete event). No answer to this frame: "unable to handle"
 			 * would send the station away from an AP that has
 			 * room for the frame it sends next.
 			 */

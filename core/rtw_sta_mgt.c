@@ -415,6 +415,8 @@ void _rtw_init_stainfo(struct sta_info *psta)
 	rtw_st_ctl_init(&psta->st_ctl);
 }
 
+static void rtw_sta_reap_work(_workitem *work);
+
 u32	_rtw_init_sta_priv(struct	sta_priv *pstapriv)
 {
 	_adapter *adapter = container_of(pstapriv, _adapter, stapriv);
@@ -424,6 +426,12 @@ u32	_rtw_init_sta_priv(struct	sta_priv *pstapriv)
 	u32 ret = _FAIL;
 
 	pstapriv->padapter = adapter;
+
+	/* the frees' second halves, before anything can fail (a virtual interface's copy names the primary's) */
+	_rtw_init_listhead(&pstapriv->sta_retired);
+	_rtw_init_listhead(&pstapriv->sta_ripe);
+	_init_workitem(&pstapriv->sta_reap_work, rtw_sta_reap_work, NULL);
+	pstapriv->sta_reap_stopped = 0;
 
 	/*
 	 * The blocks this call allocates. On the adapter of a virtual interface
@@ -531,6 +539,7 @@ u32	_rtw_init_sta_priv(struct	sta_priv *pstapriv)
 	rtw_set_rx_chk_limit(adapter,8);
 #endif
 
+	adapter_to_dvobj(adapter)->sta_tables |= BIT(adapter->iface_id);
 	ret = _SUCCESS;
 
 exit:
@@ -683,6 +692,10 @@ void rtw_stainfo_shutdown_all(struct sta_priv *pstapriv)
 
 	if (!pstapriv->pstainfo_buf)
 		return;
+
+	/* the second halves still owed, then the table leaves the walks (rtw_sta_reap_all()) */
+	rtw_sta_reap_all(pstapriv->padapter, true);
+	adapter_to_dvobj(pstapriv->padapter)->sta_tables &= ~BIT(pstapriv->padapter->iface_id);
 
 	for (i = 0; i < NUM_STA; i++) {
 		psta = (struct sta_info *)pstapriv->pstainfo_buf + i;
@@ -1267,15 +1280,25 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
  * command thread and from process context; some callers hold
  * pmlmepriv->lock around it, one with scanned_queue.lock inside it. No
  * caller holds a lock the rows take: one that held asoc_list_lock or
- * auth_list_lock would deadlock in their rows. The second half runs at
- * once at the end of the free, in the caller's context, so it is bound by
- * the same.
+ * auth_list_lock would deadlock in their rows, and no row waits for a
+ * timer or a work item. The second half runs later, in the command
+ * thread, after one RCU grace period that began after the first half
+ * ended (rtw_sta_reap_work()): a holder that looked the entry up in a
+ * section the grace period waits for (bottom halves, timers, a section
+ * with preemption off) is done with it by then. A pre-link entry stays
+ * in the table and is never given back: its second half runs at once.
  */
 struct rtw_sta_drain_arg {
 	_adapter *padapter;
 	struct sta_info *psta;
 	/* a pre-link entry stays the peer's and keeps its id, so its id's slots too */
 	u8 is_pre_link_sta;
+	/*
+	 * a free of a station that leaves the table (not a pre-link entry,
+	 * not the group entry's restart): its rows close the entry to late
+	 * holders (the marks), and its second half comes later
+	 */
+	u8 retiring;
 };
 
 struct rtw_sta_drain {
@@ -1325,9 +1348,22 @@ static void rtw_sta_drain_held_frames(const struct rtw_sta_drain_arg *arg)
 #endif /* CONFIG_IOCTL_CFG80211 */
 }
 
-/* the frames held back for the station (xmit_enqueue()), under the queue's own lock */
+/*
+ * The frames held back for the station (xmit_enqueue()), under the queue's
+ * own lock. A free that retires the entry marks it in its own hold of that
+ * lock first: from there no frame is held back on it and its queue is
+ * neither enabled nor switched off (rtw_xmit_queue_set(),
+ * rtw_xmit_queue_clear()), so its queue work is not scheduled again.
+ */
 static void rtw_sta_drain_tx_queue(const struct rtw_sta_drain_arg *arg)
 {
+	_irqL irqL0;
+
+	if (arg->retiring) {
+		_enter_critical_bh(&arg->psta->tx_queue.lock, &irqL0);
+		arg->psta->tx_queue_retired = 1;
+		_exit_critical_bh(&arg->psta->tx_queue.lock, &irqL0);
+	}
 	rtw_free_xmitframe_queue(&arg->padapter->xmitpriv, &arg->psta->tx_queue);
 }
 
@@ -1359,6 +1395,10 @@ static void rtw_sta_drain_xmit(const struct rtw_sta_drain_arg *arg)
 
 	_enter_critical_bh(&pxmitpriv->lock, &irqL0);
 
+	/* from here no frame goes onto its sleep queue or access categories (rtw_xmit_classifier(), xmitframe_enqueue_for_sleeping_sta()) */
+	if (arg->retiring)
+		psta->xmit_retired = 1;
+
 	rtw_free_xmitframe_queue(pxmitpriv, &psta->sleep_q);
 	psta->sleepq_len = 0;
 
@@ -1378,10 +1418,11 @@ static void rtw_sta_drain_xmit(const struct rtw_sta_drain_arg *arg)
 	 * go only for an id of its own, above 0 and inside the table
 	 * (rtw_tim_map_clear() takes a u8: an id past the table would come
 	 * round to a low bit), and the group's only with the group's own
-	 * entry, whose queue the line above emptied. bcmc_entry names that
-	 * entry until rtw_sta_entry_put() in the second half, and the id is
-	 * the entry's until the second half releases it after its own run of
-	 * this row: a bit a late holder sets in between goes in that run.
+	 * entry, whose queue the line above emptied: bcmc_entry names it for
+	 * the table's life, and only its restart runs this row for it
+	 * (rtw_bcmc_sta_restart()). A station's id is the entry's until the
+	 * second half releases it after its own run of this row: a bit a late
+	 * holder sets in between goes in that run.
 	 */
 	if (pmlmeinfo->state == _HW_STATE_AP_) {
 		if (psta == pstapriv->bcmc_entry) {
@@ -1430,11 +1471,12 @@ static void rtw_sta_drain_timers(const struct rtw_sta_drain_arg *arg)
 	 * nothing arms the timer again (rtw_sta_set_timer()); one that is
 	 * past its check acts for the association that is ending, as it
 	 * could a moment earlier, and reads the entry, which stays in the
-	 * pool until rtw_stainfo_shutdown_all() has waited for every timer.
+	 * table until the second half has waited for it (rtw_sta_reap()).
 	 */
 	_cancel_timer_nowait(&arg->psta->dot11w_expire_timer);
 #endif /* CONFIG_IEEE80211W */
-	_cancel_timer_ex(&arg->psta->addba_retry_timer);
+	/* not waited for here either: a row never waits (rtw_sta_reap() does, for an entry that leaves) */
+	_cancel_timer_nowait(&arg->psta->addba_retry_timer);
 }
 
 /*
@@ -1451,8 +1493,8 @@ static void rtw_sta_drain_reorder(const struct rtw_sta_drain_arg *arg)
 	for (i = 0; i < 16 ; i++) {
 		preorder_ctrl = &arg->psta->recvreorder_ctrl[i];
 		rtw_rx_reorder_end_drop(arg->padapter, preorder_ctrl);
-		/* outside the lock: the timer callback takes it */
-		_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
+		/* not waited for: a row never waits (rtw_sta_reap() does, for an entry that leaves) */
+		_cancel_timer_nowait(&preorder_ctrl->reordering_ctrl_timer);
 	}
 }
 
@@ -1628,7 +1670,24 @@ static bool rtw_sta_retire(_adapter *padapter, struct sta_info *psta, const u32 
 	arg->padapter = padapter;
 	arg->psta = psta;
 	arg->is_pre_link_sta = is_pre_link_sta;
+	arg->retiring = !is_pre_link_sta;
 	rtw_sta_drain_all(arg);
+
+	/*
+	 * Listed at the end, once its rows ran: the grace period the work
+	 * waits for begins after this, so a holder that found the entry before
+	 * the unhash, or a late one the rows undid, is done with it before the
+	 * second half. Scheduled in the same hold, so the table's teardown
+	 * either finds the entry listed or keeps the work from running
+	 * (rtw_sta_reap_all()).
+	 */
+	if (arg->retiring) {
+		_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
+		rtw_list_insert_tail(&psta->retire_list, &pstapriv->sta_retired);
+		if (!pstapriv->sta_reap_stopped)
+			_set_workitem(&pstapriv->sta_reap_work);
+		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
+	}
 	return true;
 }
 
@@ -1641,6 +1700,26 @@ static void rtw_sta_reap(const struct rtw_sta_drain_arg *arg)
 #if defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)
 	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 #endif
+	int i;
+
+	/*
+	 * An entry that leaves: its timers and its queue work, waited for,
+	 * before the table's run that undoes what they did. Here only, in
+	 * the command thread or the context that stopped it, which may sleep
+	 * and hold no lock: the callbacks take pmlmepriv->lock (SA Query),
+	 * the reorder queue's lock, and the queue work tx_queue.lock and the
+	 * transmit path's locks.
+	 */
+	if (arg->retiring) {
+		_cancel_timer_ex(&psta->addba_retry_timer);
+#ifdef CONFIG_IEEE80211W
+		_cancel_timer_ex(&psta->dot11w_expire_timer);
+#endif
+		for (i = 0; i < TID_NUM; i++)
+			_cancel_timer_ex(&psta->recvreorder_ctrl[i].reordering_ctrl_timer);
+		if (psta->tx_q_work.func)
+			_cancel_workitem_sync(&psta->tx_q_work);
+	}
 
 	rtw_sta_drain_all(arg);
 
@@ -1698,6 +1777,143 @@ static void rtw_sta_reap(const struct rtw_sta_drain_arg *arg)
 	}
 }
 
+/* the second halves of a batch of retired entries, in the order they were retired */
+static void rtw_sta_reap_batch(_adapter *padapter, _list *batch)
+{
+	struct rtw_sta_drain_arg arg;
+
+	while (!rtw_is_list_empty(batch)) {
+		struct sta_info *psta = LIST_CONTAINOR(get_next(batch), struct sta_info, retire_list);
+
+		rtw_list_delete(&psta->retire_list);
+		arg.padapter = padapter;
+		arg.psta = psta;
+		arg.is_pre_link_sta = _FALSE;
+		arg.retiring = 1;
+		rtw_sta_reap(&arg);
+	}
+}
+
+/*
+ * The work of a table: the entries retired so far wait one grace period,
+ * which begins after each retire ended (it lists the entry last), then go
+ * to the command thread (RTW_CMD_REQ_STA_REAP). Process context, no lock
+ * held; synchronize_rcu() sleeps here and nowhere else. A request made
+ * while the thread is stopped waits for it; until then the entries stay
+ * ripe, and the context that stopped it, or the table's teardown, reaps
+ * them (rtw_sta_reap_all()).
+ */
+static void rtw_sta_reap_work(_workitem *work)
+{
+	struct sta_priv *pstapriv = container_of(work, struct sta_priv, sta_reap_work);
+	_list batch;
+	_irqL irqL0;
+
+	_rtw_init_listhead(&batch);
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	rtw_list_splice_init(&pstapriv->sta_retired, &batch);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	if (rtw_is_list_empty(&batch))
+		return;
+
+	synchronize_rcu();
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	rtw_list_splice_tail(&batch, &pstapriv->sta_ripe);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	rtw_cmd_request(pstapriv->padapter, RTW_CMD_REQ_STA_REAP);
+}
+
+/*
+ * The tables the command thread serves: the primary's and every virtual
+ * interface's whose table is live (dvobj->sta_tables, set by the table's
+ * init and cleared by its teardown before its memory goes).
+ */
+static _adapter *rtw_sta_table_iface(_adapter *padapter, int i)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+
+	if (i >= dvobj->iface_nums || !(dvobj->sta_tables & BIT(i)))
+		return NULL;
+	return dvobj->padapters[i];
+}
+
+/* RTW_CMD_REQ_STA_REAP, in the command thread between two commands, with no lock held */
+void rtw_sta_reap_ripe(_adapter *padapter)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+	_adapter *iface;
+	_list batch;
+	_irqL irqL0;
+	int i;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		iface = rtw_sta_table_iface(padapter, i);
+		if (!iface)
+			continue;
+		_rtw_init_listhead(&batch);
+		_enter_critical_bh(&iface->stapriv.sta_hash_lock, &irqL0);
+		rtw_list_splice_init(&iface->stapriv.sta_ripe, &batch);
+		_exit_critical_bh(&iface->stapriv.sta_hash_lock, &irqL0);
+		rtw_sta_reap_batch(iface, &batch);
+	}
+}
+
+/* one table's inline reap: its work stopped, both lists taken, one grace period, the second halves */
+static void rtw_sta_reap_table(_adapter *iface, bool table_goes)
+{
+	struct sta_priv *pstapriv = &iface->stapriv;
+	_list batch;
+	_irqL irqL0;
+
+	if (table_goes) {
+		_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+		pstapriv->sta_reap_stopped = 1;
+		_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	}
+	_cancel_workitem_sync(&pstapriv->sta_reap_work);
+
+	_rtw_init_listhead(&batch);
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	rtw_list_splice_init(&pstapriv->sta_ripe, &batch);
+	rtw_list_splice_tail(&pstapriv->sta_retired, &batch);
+	_rtw_init_listhead(&pstapriv->sta_retired);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	if (rtw_is_list_empty(&batch))
+		return;
+	synchronize_rcu();
+	rtw_sta_reap_batch(iface, &batch);
+}
+
+/*
+ * The reap run inline, where the command thread does not run: by the
+ * context that stopped it (rtw_stop_cmd_thread(), table_goes false: every
+ * table it served) and before a table's memory goes
+ * (rtw_stainfo_shutdown_all(), table_goes true: no work is scheduled on
+ * that table again). A teardown takes its own table on every run, live
+ * or not, so an entry retired after its first run is reaped by the next;
+ * the primary's takes every live table too, and stops their work: the
+ * primary goes before the virtual interfaces, and their work asks the
+ * primary's command thread. Process context, no lock held, may sleep.
+ */
+void rtw_sta_reap_all(_adapter *padapter, bool table_goes)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(padapter);
+	_adapter *iface;
+	int i;
+
+	if (table_goes) {
+		rtw_sta_reap_table(padapter, true);
+		if (!is_primary_adapter(padapter))
+			return;
+	}
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		iface = rtw_sta_table_iface(padapter, i);
+		if (iface && !(table_goes && iface == padapter))
+			rtw_sta_reap_table(iface, table_goes);
+	}
+}
+
 /*
  * The group entry started over in place: at an AP's start and stop and at
  * a change of mode (rtw_init_bcmc_stainfo(), stop_ap_mode()). The entry is
@@ -1729,8 +1945,8 @@ static void rtw_sta_reap(const struct rtw_sta_drain_arg *arg)
  *    byte moves on and is released (rtw_tx_key_switch()): a frame bound
  *    before the restart is stale after it.
  *
- * Sleeps nowhere: spinlocks, and the free's table, whose timer cancels spin
- * on timers the group entry never arms. Called in process context or from
+ * Sleeps nowhere: spinlocks, and the free's table, whose rows wait for no
+ * timer or work (and the group entry arms none). Called in process context or from
  * the command thread, with pmlmepriv->lock held or not; inside it, the
  * order is pmlmepriv->lock, sta_hash_lock, tx_key_lock, each drain's lock
  * alone: the locks the free of the group entry took in that hold at an
@@ -1756,6 +1972,7 @@ void rtw_bcmc_sta_restart(_adapter *padapter, struct sta_info *psta)
 	arg.padapter = padapter;
 	arg.psta = psta;
 	arg.is_pre_link_sta = _FALSE;
+	arg.retiring = 0;
 	rtw_sta_drain_all(&arg);
 	rtw_release_macid(padapter, psta);
 
@@ -1771,8 +1988,9 @@ void rtw_bcmc_sta_restart(_adapter *padapter, struct sta_info *psta)
 }
 
 /*
- * The free: the first half, then the second at once. Returns whether this
- * call gave the entry back.
+ * The free: the first half; the second comes later (rtw_sta_reap_work()),
+ * at once only for a pre-link entry, which stays in the table. Returns
+ * whether this call took the entry.
  */
 static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const u32 *session)
 {
@@ -1780,7 +1998,8 @@ static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const 
 
 	if (!rtw_sta_retire(padapter, psta, session, &arg))
 		return false;
-	rtw_sta_reap(&arg);
+	if (!arg.retiring)
+		rtw_sta_reap(&arg);
 	return true;
 }
 

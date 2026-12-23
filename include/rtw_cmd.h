@@ -1172,6 +1172,7 @@ u8 rtw_run_in_thread_cmd(PADAPTER padapter, void (*func)(void *), void *context)
 /* work for the command thread that needs no parameter of its own: rtw_cmd_request() */
 enum rtw_cmd_req {
 	RTW_CMD_REQ_MON_CRC_ERR,	/* rtw_hal_mon_crc_err_update() */
+	RTW_CMD_REQ_STA_REAP,	/* rtw_sta_reap_ripe(): the second half of the frees whose grace period passed */
 };
 void rtw_cmd_request(_adapter *adapter, enum rtw_cmd_req req);
 u8 rtw_rcr_am_off_cmd(_adapter *adapter);

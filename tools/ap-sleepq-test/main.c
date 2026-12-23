@@ -651,6 +651,28 @@ static void busy_pool(void)
 	sent_in_order("busy pool, wake", NR_XMITFRAME - 6 + 1, NR_XMITFRAME - 6 + 5);
 }
 
+/*
+ * A sleeper whose entry is retired (the first half of its free ran, under
+ * the transmit lock): a frame bound to it before is not parked on the
+ * entry, whose queue the second half empties for the last time, and its
+ * TIM bit is not set again. The frame is not taken; the caller sends it on
+ * (the transmit path refuses it there, rtw_xmit_classifier()).
+ */
+static void retired_sleeper(void)
+{
+	struct sta_info *s;
+
+	reset();
+	s = station(3, 0);
+	stop_sta_xmit(&ad, s);
+	s->xmit_retired = 1;
+	CHECK(tx(s, 0) == _FALSE, "a frame for a retired sleeper was parked");
+	CHECK(s->sleepq_len == 0 && !tim(s) && beacons == 0, "retired sleeper: %u parked, TIM bit %d, %d beacon updates",
+	      s->sleepq_len, tim(s), beacons);
+	CHECK(tx(&stas[0], 0) == _TRUE, "a group frame not parked beside a retired sleeper");
+	invariant("retired sleeper");
+}
+
 /* frames to a group address wait on the group's queue and do not count against the stations */
 static void group(void)
 {
@@ -825,6 +847,7 @@ int main(void)
 	reserve_pending();
 	flags_changed();
 	busy_pool();
+	retired_sleeper();
 	group();
 	owed_release();
 	reset();
