@@ -249,10 +249,14 @@ void rtw_mlme_put_ie(struct rtw_mlme_ie *blk)
 
 /*
  * Copy the IEs named in ids (BIT(id) each), in id order, to dst (NULL: count
- * them only) when every one of them is set. Their total length; 0 when one
- * of them is not set, or ids names none or one there is not.
+ * them only) when every one of them is set and, with a dst, they fit in the
+ * room bytes there: the room is tested against the lengths read under the
+ * same hold of ie_lock that copies them, so a replacement of an IE cannot
+ * come between the test and the copy. Their total length; 0 when one of them
+ * is not set, or ids names none or one there is not; 0 and nothing written
+ * when they do not fit (*no_room, if given, is then set to true).
  */
-u32 rtw_mlme_copy_ies(struct mlme_priv *mlme, u32 ids, u8 *dst)
+u32 rtw_mlme_copy_ies_room(struct mlme_priv *mlme, u32 ids, u8 *dst, u32 room, bool *no_room)
 {
 	_irqL irqL;
 	u32 id, len = 0;
@@ -270,7 +274,11 @@ u32 rtw_mlme_copy_ies(struct mlme_priv *mlme, u32 ids, u8 *dst)
 		}
 		len += mlme->ie[id]->len;
 	}
-	if (dst) {
+	if (dst && len > room) {
+		if (no_room)
+			*no_room = true;
+		len = 0;
+	} else if (dst) {
 		u32 off = 0;
 
 		for (id = 0; id < RTW_MLME_IE_NUM; id++) {
@@ -283,6 +291,12 @@ u32 rtw_mlme_copy_ies(struct mlme_priv *mlme, u32 ids, u8 *dst)
 unlock:
 	_exit_critical_bh(&mlme->ie_lock, &irqL);
 	return len;
+}
+
+/* The IEs of rtw_mlme_copy_ies_room() with no limit on dst: for a destination whose room the caller does not know. */
+u32 rtw_mlme_copy_ies(struct mlme_priv *mlme, u32 ids, u8 *dst)
+{
+	return rtw_mlme_copy_ies_room(mlme, ids, dst, (u32)-1, NULL);
 }
 
 void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv)

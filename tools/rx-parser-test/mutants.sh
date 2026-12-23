@@ -1531,6 +1531,14 @@ mutant "ibss: the WPA element is not WPA selected" rtw_rx_ie.h \
 	's/(\treturn rtw_ie_find\(buf, len, RTW_EID_RSN, NULL, 0, &ie\))\n\t       \|\| rtw_ie_find\(buf, len, RTW_EID_VENDOR, wpa_oui_type, sizeof\(wpa_oui_type\), &ie\);/$1;/'
 mutant "ibss: every element of the WPA element's vendor taken for it" rtw_rx_ie.h \
 	's/(RTW_EID_VENDOR, wpa_oui_type, )sizeof\(wpa_oui_type\)/${1}3/'
+mutant "put_room: a block one byte over the room is put" rtw_rx_ie.h \
+	's/if \(!n \|\| n > rtw_frame_room\(\*pframe, end\)\)/if (!n || n > rtw_frame_room(*pframe, end) + 1)/'
+mutant "put_room: a block that fills the room exactly is refused" rtw_rx_ie.h \
+	's/if \(!n \|\| n > rtw_frame_room\(\*pframe, end\)\)/if (!n || n >= rtw_frame_room(*pframe, end))/'
+mutant "put_room: the pointer does not move behind what is put" rtw_rx_ie.h \
+	's/\tmemcpy\(\*pframe, src, n\);\n\t\*pframe \+= n;\n/\tmemcpy(*pframe, src, n);\n/'
+mutant "put_room: the room of a pointer past the end is not 0" rtw_rx_ie.h \
+	's/return pframe < end \? \(u32\)\(end - pframe\) : 0;/return (u32)(end - pframe);/'
 mutant "ibss: a join with static WEP keys goes out before they are in place" ioctl_cfg80211.c \
 	's/\t\/\* a WEP network is joined with its keys[^\n]*\n\tret = rtw_cfg80211_ibss_wep_keys\(padapter, params\);\n\tif \(ret\) \{\n\t\trtw_sec_assoc_abandoned\(padapter\);\n\t\tgoto cancel_ps_deny;\n\t\}\n\n//'
 mutant "ibss: the static WEP keys put in place before the open settings of the join" ioctl_cfg80211.c \

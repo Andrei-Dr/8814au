@@ -44,7 +44,7 @@ u32 rtw_append_beacon_wfd_ie(_adapter *adapter, u8 *pbuf);
 u32 rtw_append_probe_req_wfd_ie(_adapter *adapter, u8 *pbuf);
 u32 rtw_append_probe_resp_wfd_ie(_adapter *adapter, u8 *pbuf);
 u32 rtw_append_assoc_req_wfd_ie(_adapter *adapter, u8 *pbuf);
-u32 rtw_append_assoc_resp_wfd_ie(_adapter *adapter, u8 *pbuf);
+u32 rtw_append_assoc_resp_wfd_ie(_adapter *adapter, u8 *pbuf, u32 room, bool *no_room);
 #endif /*CONFIG_WFD */
 
 void rtw_xframe_chk_wfd_ie(struct xmit_frame *xframe);

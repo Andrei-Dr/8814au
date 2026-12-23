@@ -4691,3 +4691,23 @@ perl s/ptdls_sta->TDLS_RSNIE_len = copy_len;/ptdls_sta->TDLS_RSNIE_len = pIE->Le
 mutant regression 2344 (tdls-rx.rules): a peer's attribute is copied whatever its length
 file core/rtw_tdls.c
 perl s/attr_contentlen >= 1 \+ sizeof\(ptdlsinfo->wfd_info->peer_ip_address\)\)/attr_contentlen)/
+
+mutant regression 2150 (assoc-resp-room.rules): an element of the access point's own beacon data goes into the association response by a copy with no test of the frame's room
+file core/rtw_mlme_ext.c
+perl s/(_HT_CAPABILITY_IE_[^\n]*\n\t\tif \(pbuf && ie_len > 0\))\n\t\t\trtw_asocrsp_put_ie\(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len \+ 2\);/$1 {\n\t\t\t_rtw_memcpy(pframe, pbuf, ie_len + 2);\n\t\t\tpframe += (ie_len + 2);\n\t\t\tpattrib->pktlen += (ie_len + 2);\n\t\t}/
+
+mutant regression 2151 (assoc-resp-room.rules): the WPS IE user space set for the association response is copied whole into the frame whatever room is left
+file core/rtw_mlme_ext.c
+perl s/rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_WPS_ASSOC_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\)/rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_ASSOC_RESP), pframe)/
+
+mutant regression 2152 (assoc-resp-room.rules): the Wi-Fi Direct element the driver builds for an association response is built where its largest size does not fit
+file core/rtw_mlme_ext.c
+perl s/if \(rtw_frame_room\(pframe, end\) >= 2 \+ MAX_P2P_IE_LEN\)/if (rtw_frame_room(pframe, end) >= 2)/
+
+mutant regression 2153 (assoc-resp-room.rules): the association response ends its room at the larger share of a buffer that is lent to frames sharing a transfer, not at the one frame's room
+file core/rtw_mlme_ext.c
+perl s/\tend = rtw_mgnt_frame_end\(pmgntframe\);\n\tpwlanhdr/\tend = (u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_SHARE_SZ;\n\tpwlanhdr/
+
+mutant regression 2154 (assoc-resp-room.rules): the IEs user space set are copied to a destination with no test that the room given holds them
+file core/rtw_mlme.c
+perl s/if \(dst && len > room\) \{/if (dst \&\& len > room + 0xffff) {/

@@ -100,7 +100,15 @@ mutant "copy: an IE not set does not stop the copy" $C \
 mutant "copy: an id outside the table is taken" $C \
 	's/if \(!ids \|\| \(ids & ~RTW_MLME_IE_ALL\)\)/if (!ids)/'
 mutant "copy: a count copies" $C \
-	's/\tif \(dst\) \{\n\t\tu32 off = 0;/\tif (1) {\n\t\tu32 off = 0;/'
+	's/\t\} else if \(dst\) \{\n\t\tu32 off = 0;/\t} else if (1) {\n\t\tu32 off = 0;/'
+mutant "copy: the room is not tested" $C \
+	's/if \(dst && len > room\)/if (0 \&\& dst \&\& len > room)/'
+mutant "copy: a copy that fills the room exactly is refused" $C \
+	's/if \(dst && len > room\)/if (dst \&\& len >= room)/'
+mutant "copy: a copy that does not fit says nothing" $C \
+	's/\t\tif \(no_room\)\n\t\t\t\*no_room = true;\n//'
+mutant "copy: a copy that does not fit is made anyway" $C \
+	's/\t\tlen = 0;\n\t\} else if \(dst\) \{/\t} else if (dst) {/'
 mutant "copy: the IEs overlap" $C \
 	's/\t\t\toff \+= mlme->ie\[id\]->len;\n//'
 mutant "ids: the last IE is not among all" $H \

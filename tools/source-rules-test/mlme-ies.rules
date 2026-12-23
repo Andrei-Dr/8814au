@@ -23,7 +23,7 @@ in core/rtw_mlme.c rtw_mlme_set_ie
 count 2 mlme->ie\[
 in core/rtw_mlme.c rtw_mlme_get_ie
 count 1 mlme->ie\[
-in core/rtw_mlme.c rtw_mlme_copy_ies
+in core/rtw_mlme.c rtw_mlme_copy_ies_room
 count 4 mlme->ie\[
 in core/rtw_mlme_ext.c
 never (mlme|mlmepriv)\)?(->|\.)ie\[

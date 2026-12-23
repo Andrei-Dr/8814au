@@ -845,6 +845,7 @@ struct	sta_priv {
 	u8 *sta_dz_bitmap;
 	u8 *tim_bitmap;
 	struct rtw_bcn_log bcn_no_room;	/* lines about elements with no room in the beacon */
+	struct rtw_bcn_log asocrsp_no_room;	/* lines about elements with no room in an association response */
 
 	u16 max_num_sta;
 

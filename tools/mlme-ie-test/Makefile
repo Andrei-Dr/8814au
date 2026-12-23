@@ -32,7 +32,7 @@ TSAN := -fsanitize=thread
 # the run starts that way; what the sanitizer checks is the same.
 NOASLR := $(shell setarch "$$(uname -m)" -R true 2>/dev/null && echo "setarch $$(uname -m) -R")
 OUT := mlme_ie_test_asan mlme_ie_test_tsan
-FNS := 'int rtw_mlme_set_ie(' 'struct rtw_mlme_ie \*rtw_mlme_get_ie(' 'void rtw_mlme_put_ie(' 'u32 rtw_mlme_copy_ies('
+FNS := 'int rtw_mlme_set_ie(' 'struct rtw_mlme_ie \*rtw_mlme_get_ie(' 'void rtw_mlme_put_ie(' 'u32 rtw_mlme_copy_ies_room(' 'u32 rtw_mlme_copy_ies('
 
 .PHONY: check mutants clean
 .DELETE_ON_ERROR:

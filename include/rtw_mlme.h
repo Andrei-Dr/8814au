@@ -1293,6 +1293,7 @@ void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv);
 
 int rtw_mlme_set_ie(struct mlme_priv *mlme, u32 id, const u8 *ie, u32 ie_len);
 u32 rtw_mlme_copy_ies(struct mlme_priv *mlme, u32 ids, u8 *dst);
+u32 rtw_mlme_copy_ies_room(struct mlme_priv *mlme, u32 ids, u8 *dst, u32 room, bool *no_room);
 struct rtw_mlme_ie *rtw_mlme_get_ie(struct mlme_priv *mlme, u32 id);
 void rtw_mlme_put_ie(struct rtw_mlme_ie *blk);
 

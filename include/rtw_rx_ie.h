@@ -720,6 +720,31 @@ static inline int rtw_ie_copy_out(u8 *dst, size_t dst_size, const u8 *src, u32 n
 }
 
 /*
+ * The room a frame being built has left: the bytes from pframe up to end,
+ * 0 when pframe is not before end.
+ */
+static inline u32 rtw_frame_room(const u8 *pframe, const u8 *end)
+{
+	return pframe < end ? (u32)(end - pframe) : 0;
+}
+
+/*
+ * Put the n bytes at src (an element, whole) at *pframe of a frame that must
+ * not be written at or past end: *pframe moves behind them and n is
+ * returned when they fit; 0 and nothing written, *pframe where it was, when
+ * they do not, or n is 0. A block that does not fit does not keep a later,
+ * smaller one out: the caller goes on with the next.
+ */
+static inline u32 rtw_ie_put_room(u8 **pframe, const u8 *end, const u8 *src, u32 n)
+{
+	if (!n || n > rtw_frame_room(*pframe, end))
+		return 0;
+	memcpy(*pframe, src, n);
+	*pframe += n;
+	return n;
+}
+
+/*
  * The third frame of a shared-key authentication answers the challenge the
  * second one sent only if it came under WEP and decrypted with a key this
  * side holds (decrypted: the Privacy bit was set and the ICV checked out),

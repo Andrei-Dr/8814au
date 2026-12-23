@@ -1344,6 +1344,69 @@ static void test_bcn_room_keep_tim(void)
 }
 
 /*
+ * rtw_frame_room() and rtw_ie_put_room(): the frame is a heap buffer of
+ * exactly its room, so the sanitizer flags the first byte written past the
+ * end; a block that does not fit writes nothing, returns 0 and leaves the
+ * pointer, and a later smaller block still goes in.
+ */
+static void test_ie_put_room(void)
+{
+	static const u8 big[40] = { 0xdd, 38 }, small[6] = { 0xdd, 4, 1, 2, 3, 4 };
+	static u8 fill[48];
+	u32 room, n;
+
+	memset(fill, 0xee, sizeof(fill));
+	for (room = 0; room <= 48; room++) {
+		u8 *buf = t_exact(fill, room), *pframe, *end;
+		u32 put, put2;
+
+		pframe = buf;
+		end = buf + room;
+		CHECK(rtw_frame_room(pframe, end) == room, "room %u: the room of an empty frame is not it", room);
+
+		put = rtw_ie_put_room(&pframe, end, big, sizeof(big));
+		CHECK((put == sizeof(big)) == (room >= sizeof(big)), "room %u: a block of %zu bytes put %u", room, sizeof(big), put);
+		CHECK(pframe == buf + put, "room %u: the pointer moved %ld for %u bytes put", room, (long)(pframe - buf), put);
+		if (!put && room)
+			CHECK(buf[0] == 0xee,"room %u: a block that does not fit wrote a byte", room);
+		else
+			CHECK(!memcmp(buf, big, put), "room %u: the bytes put are not the block", room);
+
+		/* the next, smaller block goes in where it fits behind */
+		put2 = rtw_ie_put_room(&pframe, end, small, sizeof(small));
+		CHECK((put2 == sizeof(small)) == (room - put >= sizeof(small)), "room %u: a block of %zu bytes behind %u put %u", room, sizeof(small), put, put2);
+		CHECK(pframe == buf + put + put2, "room %u: the pointer is not behind what was put", room);
+		CHECK(rtw_frame_room(pframe, end) == room - put - put2, "room %u: the room left is wrong", room);
+		for (n = put + put2; n < room; n++)
+			CHECK(buf[n] == 0xee, "room %u: a byte behind what was put changed", room);
+
+		/* nothing to put, a pointer at or past the end */
+		CHECK(rtw_ie_put_room(&pframe, end, small, 0) == 0 && pframe == buf + put + put2, "room %u: an empty block moved the pointer", room);
+		pframe = end;
+		CHECK(rtw_frame_room(pframe, end) == 0 && rtw_ie_put_room(&pframe, end, small, 1) == 0 && pframe == end, "room %u: a block fits at the end", room);
+
+		t_exact_free(buf, room);
+	}
+
+	/* exact: a block of the full room fits, one more byte does not, the frame being the room and no more */
+	{
+		u8 *frame = t_exact(big, sizeof(big)), *p = frame;
+
+		CHECK(rtw_ie_put_room(&p, frame + sizeof(big), big, sizeof(big)) == sizeof(big) && p == frame + sizeof(big), "a block of exactly the room did not fit");
+		t_exact_free(frame, sizeof(big));
+		frame = malloc(sizeof(big));
+		if (!frame)
+			abort();
+		p = frame;
+		CHECK(rtw_ie_put_room(&p, frame + sizeof(big) - 1, big, sizeof(big)) == 0 && p == frame, "a block one byte over the room was put");
+		/* a pointer already past the end has no room (the bytes are there, only the end says no) */
+		p = frame + 8;
+		CHECK(rtw_frame_room(p, frame + 4) == 0 && rtw_ie_put_room(&p, frame + 4, small, 1) == 0 && p == frame + 8, "a pointer past the end has room");
+		free(frame);
+	}
+}
+
+/*
  * rtw_sae_assoc_due(): an SAE join associates on the success status of its
  * external authentication while it is in the authentication stage, and on
  * nothing else. No PMKSA is asked for: the rule has no input for one.
@@ -1828,6 +1891,7 @@ void test_ie(unsigned long iters, u64 seed)
 	test_bcn_ie_del();
 	test_bcn_log();
 	test_bcn_room_keep_tim();
+	test_ie_put_room();
 	test_ie_random(iters / 4 + 3000, &r);
 	test_auth_challenge(iters / 4 + 3000, &r);
 	test_sta_bw_life(&r, iters / 8 + 2000);

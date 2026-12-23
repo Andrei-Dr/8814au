@@ -25,6 +25,7 @@
  * of value n), and under ThreadSanitizer no access may race.
  */
 #include <pthread.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -231,6 +232,72 @@ static void test_set_copy_drop(void)
 	free(m);
 }
 
+/*
+ * rtw_mlme_copy_ies_room(): the IEs are copied only when all of them fit in
+ * the room given; when they do not, nothing is written (the destination is
+ * a heap block of exactly the room, so a byte past it trips the sanitizer),
+ * 0 is returned and *no_room is set. An IE that is not set is no lack of
+ * room. A count with no destination is not limited by the room.
+ */
+static void test_copy_room(void)
+{
+	struct mlme_priv *m = new_mlme();
+	u8 ie[16];
+	u32 room, n;
+	u32 ids = BIT(RTW_MLME_IE_WPS_ASSOC_RESP) | BIT(RTW_MLME_IE_P2P_ASSOC_RESP);
+
+	ie_of(ie, 7);
+	rtw_mlme_set_ie(m, RTW_MLME_IE_WPS_ASSOC_RESP, ie, 7);
+	ie_of(ie, 9);
+	rtw_mlme_set_ie(m, RTW_MLME_IE_P2P_ASSOC_RESP, ie, 9);
+
+	for (room = 0; room <= 20; room++) {
+		bool no_room = false;
+		u8 *out = malloc(room ? room : 1);
+
+		if (!out)
+			abort();
+		memset(out, 0xee, room);
+		n = rtw_mlme_copy_ies_room(m, ids, out, room, &no_room);
+		if (room >= 16) {
+			if (n != 16 || no_room || out[0] != 7 || out[6] != 7 || out[7] != 9 || out[15] != 9)
+				FAIL("room %u: both IEs are not copied whole (%u bytes, no_room %d)", room, n, no_room);
+		} else {
+			u32 k;
+
+			if (n != 0 || !no_room)
+				FAIL("room %u: %u bytes copied or no_room not set (%d) for IEs of 16", room, n, no_room);
+			for (k = 0; k < room; k++)
+				if (out[k] != 0xee)
+					FAIL("room %u: a byte was written though the IEs do not fit", room);
+		}
+		/* one alone, as a later, smaller block of the caller */
+		no_room = false;
+		n = rtw_mlme_copy_ies_room(m, BIT(RTW_MLME_IE_WPS_ASSOC_RESP), out, room, &no_room);
+		if ((room >= 7) != (n == 7) || no_room == (room >= 7))
+			FAIL("room %u: the 7-byte IE gives %u bytes, no_room %d", room, n, no_room);
+		/* no flag asked for: the same result */
+		if (rtw_mlme_copy_ies_room(m, ids, out, room, NULL) != (room >= 16 ? 16u : 0u))
+			FAIL("room %u: without a flag the copy differs", room);
+		free(out);
+	}
+
+	/* not set: no lack of room; a count is not limited */
+	{
+		bool no_room = false;
+		u8 out[4];
+
+		if (rtw_mlme_copy_ies_room(m, BIT(RTW_MLME_IE_WFD_ASSOC_RESP), out, 0, &no_room) != 0 || no_room)
+			FAIL("an IE that is not set is a lack of room");
+		if (rtw_mlme_copy_ies_room(m, ids, NULL, 0, &no_room) != 16 || no_room)
+			FAIL("a count of the IEs is limited by the room");
+		if (rtw_mlme_copy_ies(m, ids, NULL) != 16)
+			FAIL("the plain count differs");
+	}
+	drop_all(m);
+	free(m);
+}
+
 static void test_hold(void)
 {
 	struct mlme_priv *m = new_mlme();
@@ -359,6 +426,7 @@ static void test_concurrent(void)
 int main(void)
 {
 	test_set_copy_drop();
+	test_copy_room();
 	test_hold();
 	test_concurrent();
 	if (failures) {
