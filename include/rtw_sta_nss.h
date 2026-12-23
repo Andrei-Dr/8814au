@@ -19,10 +19,14 @@
 /*
  * rtw_sta_nss_floor - the streams an entry is given from the bounded count
  * @nss: the HAL's streams bounded by the peer's count
+ *
+ * One at least: a peer that names no stream it can take is sent and heard
+ * as a peer of one, the same as one whose HT set is empty
+ * (rtw_ht_mcsset_to_nss()).
  */
 static inline s8 rtw_sta_nss_floor(s8 nss)
 {
-	return nss;
+	return nss < 1 ? 1 : nss;
 }
 
 /*
@@ -31,7 +35,11 @@ static inline s8 rtw_sta_nss_floor(s8 nss)
  * @rx_nss: its receive streams
  * @type: gets the type
  *
- * Returns whether the pair has a type of its own.
+ * Returns whether the pair has a type of its own. Any other pair (fewer
+ * receive than transmit streams, or one transmit stream with three or more
+ * receive streams, both only from uneven stream parameters, or a count of
+ * no stream) is 1T1R: the type of a new entry, one transmit stream to the
+ * rate adaptation (phydm_get_tx_stream_num()).
  */
 static inline bool rtw_sta_mimo_type(s8 tx_nss, s8 rx_nss, enum rf_type *type)
 {
@@ -51,8 +59,10 @@ static inline bool rtw_sta_mimo_type(s8 tx_nss, s8 rx_nss, enum rf_type *type)
 		*type = RF_3T4R;
 	else if (tx_nss == 4 && rx_nss == 4)
 		*type = RF_4T4R;
-	else
+	else {
+		*type = RF_1T1R;
 		return false;
+	}
 	return true;
 }
 

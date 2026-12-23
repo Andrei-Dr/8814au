@@ -10,10 +10,14 @@ in core/rtw_wlan_util.c rtw_get_sta_tx_nss
 then if \(psta->htpriv\.ht_option\) => nss = rtw_sta_nss_floor\(nss\);
 call nss = rtw_sta_nss_floor\(nss\); before RTW_INFO\(
 count 1 rtw_sta_nss_floor\(
+count 4 ^nss = [^=]
+count 2 ^return nss;$
 in core/rtw_wlan_util.c rtw_get_sta_rx_nss
 then if \(psta->htpriv\.ht_option\) => nss = rtw_sta_nss_floor\(nss\);
 call nss = rtw_sta_nss_floor\(nss\); before RTW_INFO\(
 count 1 rtw_sta_nss_floor\(
+count 4 ^nss = [^=]
+count 2 ^return nss;$
 in include/rtw_sta_nss.h rtw_sta_nss_floor
 need ^return nss < 1 \? 1 : nss;$
 
@@ -25,8 +29,8 @@ rule a pair of streams without a MIMO type of its own is 1T1R with a rate-limite
 in hal/hal_com.c rtw_hal_update_sta_mimo_type
 need ^if \(!rtw_sta_mimo_type\(tx_nss, rx_nss, &psta->cmn\.mimo_type\)\) \{$
 need __ratelimit\(&rs\)
-never (rtw_warn_on|WARN_ON|WARN\(|BUG_ON)
+never (rtw_warn_on|WARN_ON|(^|[^A-Za-z0-9_])WARN(_ONCE|_RATELIMIT)?\(|BUG_ON|(^|[^A-Za-z0-9_])BUG\(|dump_stack\()
 never mimo_type =
 in include/rtw_sta_nss.h rtw_sta_mimo_type
 count 2 ^\*type = RF_1T1R;$
-never (rtw_warn_on|WARN_ON|WARN\(|BUG_ON)
+never (rtw_warn_on|WARN_ON|(^|[^A-Za-z0-9_])WARN(_ONCE|_RATELIMIT)?\(|BUG_ON|(^|[^A-Za-z0-9_])BUG\(|dump_stack\()

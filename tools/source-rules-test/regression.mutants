@@ -4579,3 +4579,27 @@ perl s/(for \(i = 0; i < left; i\+\+\) \{\n\t\t\tcbc\[i\] \^= \*pos\+\+;\n\t\t\t
 mutant regression 2399 (omac-bound.rules): the CMAC's bound lets both loops step one part past the last
 file core/rtw_security.c
 perl s/if \(pos >= end && e \+ 1 < num_elem\) \{/if (pos >= end && e < num_elem) {/g
+
+mutant regression 1970 (station-nss.rules): an entry's receive streams are the peer's count as it is, none included
+file core/rtw_wlan_util.c
+perl s/\tnss = rtw_sta_nss_floor\(nss\);\n(\tRTW_INFO\("%s: %d ss\\n")/$1/
+
+mutant regression 1971 (station-nss.rules): an entry's transmit streams are the peer's count as it is, none included
+file core/rtw_wlan_util.c
+perl s/\tnss = rtw_sta_nss_floor\(nss\);\n(\tRTW_INFO\("%s: %d SS\\n")/$1/
+
+mutant regression 1972 (station-nss.rules): a stream pair without a MIMO type is a kernel warning again
+file hal/hal_com.c
+perl s/(\tif \(!rtw_sta_mimo_type\(tx_nss, rx_nss, &psta->cmn\.mimo_type\)\) \{\n)/$1\t\trtw_warn_on(1);\n/
+
+mutant regression 1973 (station-nss.rules): a stream pair without a MIMO type is 1T2R, not 1T1R
+file include/rtw_sta_nss.h
+perl s/(\telse \{\n\t\t\*type = )RF_1T1R;/$1RF_1T2R;/
+
+mutant regression 1974 (station-nss.rules): the floor gives an entry the count as it is, none included
+file include/rtw_sta_nss.h
+perl s/return nss < 1 \? 1 : nss;/return nss;/
+
+mutant regression 1975 (station-nss.rules): a stream pair without a MIMO type keeps whatever type the entry had
+file include/rtw_sta_nss.h
+perl s/\telse \{\n\t\t\*type = RF_1T1R;\n\t\treturn false;\n\t\}/\telse\n\t\treturn false;/

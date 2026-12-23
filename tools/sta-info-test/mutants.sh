@@ -368,5 +368,27 @@ mutant "port after: a set closes an open port" $F \
 mutant "port after: an AP that stops opens a port" $F \
 	's/ \|\| stopping\)\n\t\treturn true;/)\n\t\treturn true;/'
 
+N=rtw_sta_nss.h
+mutant "streams: no floor, a peer of no stream gets none" $N \
+	's/return nss < 1 \? 1 : nss;/return nss;/'
+mutant "streams: the floor lets no stream through" $N \
+	's/return nss < 1 \?/return nss < 0 ?/'
+mutant "streams: the floor raises one stream to two" $N \
+	's/return nss < 1 \? 1 : nss;/return nss < 2 ? 2 : nss;/'
+mutant "MIMO type: a pair without one keeps the entry's old type" $N \
+	's/\telse \{\n\t\t\*type = RF_1T1R;\n\t\treturn false;\n\t\}/\telse\n\t\treturn false;/'
+mutant "MIMO type: a pair without one is 1T2R" $N \
+	's/(\telse \{\n\t\t\*type = )RF_1T1R;/$1RF_1T2R;/'
+mutant "MIMO type: a pair without one says it has one" $N \
+	's/(\t\t\*type = RF_1T1R;\n\t\t)return false;/$1return true;/'
+mutant "MIMO type: one stream each way falls back" $N \
+	's/\tif \(tx_nss == 1 && rx_nss == 1\)\n\t\t\*type = RF_1T1R;\n\telse if/\tif/'
+mutant "MIMO type: 2T3R taken as 2T4R" $N \
+	's/(rx_nss == 3\)\n\t\t\*type = )RF_2T3R;/$1RF_2T4R;/'
+mutant "MIMO type: 3T4R falls back" $N \
+	's/\telse if \(tx_nss == 3 && rx_nss == 4\)\n\t\t\*type = RF_3T4R;\n//'
+mutant "MIMO type: four transmit streams are 4T4R whatever the receive side" $N \
+	's/tx_nss == 4 && rx_nss == 4/tx_nss == 4/'
+
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

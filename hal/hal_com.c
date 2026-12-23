@@ -19,6 +19,7 @@
 
 #include "hal_data.h"
 #include <rtw_tx_rate_info.h>
+#include <rtw_sta_nss.h>
 #include <rtw_regd_user.h>
 
 #ifdef RTW_HALMAC
@@ -2830,24 +2831,21 @@ void rtw_hal_update_sta_mimo_type(_adapter *adapter, struct sta_info *psta)
 
 	tx_nss = rtw_get_sta_tx_nss(adapter, psta);
 	rx_nss =  rtw_get_sta_rx_nss(adapter, psta);
-	if ((tx_nss == 1) && (rx_nss == 1))
-		psta->cmn.mimo_type = RF_1T1R;
-	else if ((tx_nss == 1) && (rx_nss == 2))
-		psta->cmn.mimo_type = RF_1T2R;
-	else if ((tx_nss == 2) && (rx_nss == 2))
-		psta->cmn.mimo_type = RF_2T2R;
-	else if ((tx_nss == 2) && (rx_nss == 3))
-		psta->cmn.mimo_type = RF_2T3R;
-	else if ((tx_nss == 2) && (rx_nss == 4))
-		psta->cmn.mimo_type = RF_2T4R;
-	else if ((tx_nss == 3) && (rx_nss == 3))
-		psta->cmn.mimo_type = RF_3T3R;
-	else if ((tx_nss == 3) && (rx_nss == 4))
-		psta->cmn.mimo_type = RF_3T4R;
-	else if ((tx_nss == 4) && (rx_nss == 4))
-		psta->cmn.mimo_type = RF_4T4R;
-	else
-		rtw_warn_on(1);
+	/*
+	 * The pair is the peer's word (its VHT map or HT set, bounded by our
+	 * streams) and the stream parameters': one without a type of its own
+	 * is 1T1R (rtw_sta_mimo_type()), never a kernel warning. The line is
+	 * rate limited: a peer's notifications can update the entry again.
+	 */
+	if (!rtw_sta_mimo_type(tx_nss, rx_nss, &psta->cmn.mimo_type)) {
+#ifdef PLATFORM_LINUX
+		static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 10);
+
+		if (__ratelimit(&rs))
+#endif
+			RTW_WARN(FUNC_ADPT_FMT" MAC_ID:%d, no MIMO type for Tx %d SS, Rx %d SS: 1T1R\n"
+				, FUNC_ADPT_ARG(adapter), psta->cmn.mac_id, tx_nss, rx_nss);
+	}
 
 #ifdef CONFIG_CTRL_TXSS_BY_TP
 	rtw_ctrl_txss_update_mimo_type(adapter, psta);
