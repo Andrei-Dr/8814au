@@ -68,6 +68,7 @@ sint	_rtw_init_mlme_priv(_adapter *padapter)
 
 	_rtw_spinlock_init(&(pmlmepriv->lock));
 	_rtw_spinlock_init(&pmlmepriv->ie_lock);
+	_rtw_spinlock_init(&pmlmepriv->assoc_frames_lock);
 	_rtw_init_queue(&(pmlmepriv->free_bss_pool));
 	_rtw_init_queue(&(pmlmepriv->scanned_queue));
 
@@ -158,6 +159,7 @@ void rtw_mfree_mlme_priv_lock(struct mlme_priv *pmlmepriv)
 {
 	_rtw_spinlock_free(&pmlmepriv->lock);
 	_rtw_spinlock_free(&pmlmepriv->ie_lock);
+	_rtw_spinlock_free(&pmlmepriv->assoc_frames_lock);
 	_rtw_spinlock_free(&(pmlmepriv->free_bss_pool.lock));
 	_rtw_spinlock_free(&(pmlmepriv->scanned_queue.lock));
 }
@@ -285,12 +287,23 @@ unlock:
 void rtw_free_mlme_priv_ie_data(struct mlme_priv *pmlmepriv)
 {
 	u32 id;
+#if defined(CONFIG_AP_MODE) && defined (CONFIG_NATIVEAP_MLME)
+	_irqL irqL;
+#endif
 
 	for (id = 0; id < RTW_MLME_IE_NUM; id++)
 		rtw_mlme_set_ie(pmlmepriv, id, NULL, 0);
 #if defined(CONFIG_AP_MODE) && defined (CONFIG_NATIVEAP_MLME)
+	/*
+	 * Two of the callers run with the receive path up (a station's
+	 * link that ends, an access point that stops), where the link's
+	 * report may be reading both copies: dropped under their lock
+	 * (mlme_priv.assoc_frames_lock). kfree() does not sleep.
+	 */
+	_enter_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL);
 	rtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);
 	rtw_buf_free(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len);
+	_exit_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL);
 #endif
 
 #ifdef CONFIG_RTW_80211R

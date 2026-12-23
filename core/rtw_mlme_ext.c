@@ -3422,9 +3422,10 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 	 * own. Such a response is passed over here, ahead of the link timer's
 	 * stop, and changes no timer: the retries and their limit run as if
 	 * it had not come. The look reads only whether a copy is there. It
-	 * may stand ahead of the stop because the timer's retry replaces the
-	 * kept copy and never leaves none (_issue_assocreq()); the copy
-	 * itself is read behind the stop, by the link's report.
+	 * may stand ahead of the stop because the timer's retry puts its
+	 * copy in the kept one's place in one step under their lock and
+	 * never leaves none (_issue_assocreq()); the copy itself is read
+	 * behind the stop, by the link's report, under that lock.
 	 */
 	if (!rtw_assoc_req_stored(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len))
 		return _SUCCESS;
@@ -9735,6 +9736,9 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 {
 	u8						*req_copy;
+	u8						*old_req;
+	u32						old_req_len;
+	_irqL						irqL;
 	struct xmit_frame				*pmgntframe;
 	struct pkt_attrib				*pattrib;
 	unsigned char					*pframe;
@@ -10230,6 +10234,12 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 	 * the copy of the request that went out on the try before, whose
 	 * answer may still come. rtw_buf_update() would drop it when the new
 	 * copy finds no memory.
+	 *
+	 * The link's report may be reading the kept copy on another path:
+	 * the new one takes its place in one step under their lock
+	 * (mlme_priv.assoc_frames_lock), so no look finds none kept between
+	 * the two, and the old one is freed after the lock is let go. The
+	 * allocation stands ahead of the lock: it may sleep.
 	 */
 	req_copy = rtw_malloc(pattrib->pktlen);
 	if (!req_copy) {
@@ -10238,9 +10248,14 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 		goto exit;
 	}
 	_rtw_memcpy(req_copy, pwlanhdr, pattrib->pktlen);
-	rtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);
+	_enter_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL);
+	old_req = pmlmepriv->assoc_req;
+	old_req_len = pmlmepriv->assoc_req_len;
 	pmlmepriv->assoc_req = req_copy;
 	pmlmepriv->assoc_req_len = pattrib->pktlen;
+	_exit_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL);
+	if (old_req)
+		rtw_mfree(old_req, old_req_len);
 
 	dump_mgntframe(padapter, pmgntframe);
 
@@ -12224,6 +12239,7 @@ void start_create_ibss(_adapter *padapter)
 void start_clnt_join(_adapter *padapter)
 {
 	unsigned short	caps;
+	_irqL	irqL;
 	u8	val8;
 	struct mlme_ext_priv	*pmlmeext = &padapter->mlmeextpriv;
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
@@ -12260,9 +12276,13 @@ void start_clnt_join(_adapter *padapter)
 		 * A join starts with no association request kept: the one of the
 		 * association before it goes here, before the join's state lets
 		 * a response in. A response is taken only while a request of
-		 * the join is kept (OnAssocRsp()).
+		 * the join is kept (OnAssocRsp()). Dropped under its lock
+		 * (mlme_priv.assoc_frames_lock): the link's report of a join
+		 * before this one may still be reading it.
 		 */
+		_enter_critical_bh(&padapter->mlmepriv.assoc_frames_lock, &irqL);
 		rtw_buf_free(&padapter->mlmepriv.assoc_req, &padapter->mlmepriv.assoc_req_len);
+		_exit_critical_bh(&padapter->mlmepriv.assoc_frames_lock, &irqL);
 
 		val8 = (pmlmeinfo->auth_algo == dot11AuthAlgrthm_8021X) ? 0xcc : 0xcf;
 
@@ -15354,6 +15374,22 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 	/* u32	acparm; */
 	u8 u_ch, u_bw, u_offset;
 	int narrow;
+
+	/*
+	 * A join of this interface still under way, neither idle nor
+	 * linked (the MLME layer gave up on it and the end of its stage
+	 * could not be queued, or a deauthentication's report could not
+	 * be), ends here before its target is replaced: set idle and its
+	 * link timer stopped, as the abort's end (link_timer_hdl()) and
+	 * the branch below do. A response naming the new target is then
+	 * no longer taken on the stage of the join before. Nothing is
+	 * reported for it: a report now would be taken as this join's
+	 * result. A linked station is left to the branch below.
+	 */
+	if ((pmlmeinfo->state & WIFI_FW_LINKING_STATE) && !(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS)) {
+		pmlmeinfo->state = WIFI_FW_NULL_STATE;
+		_cancel_timer_ex(&pmlmeext->link_timer);
+	}
 
 	/* check already connecting to AP or not */
 	if (pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS) {

@@ -1262,6 +1262,7 @@ void rtw_cfg80211_indicate_connect(_adapter *padapter)
 	struct wireless_dev *pwdev = padapter->rtw_wdev;
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
 	_irqL irqL;
+	_irqL irqL_frames;
 	const u8 *req_ie, *resp_ie;
 	u32 req_ie_len, resp_ie_len;
 #ifdef CONFIG_P2P
@@ -1333,8 +1334,12 @@ check_bss:
 	 * The elements of the request this station built and of the response
 	 * it took. Either copy can be missing here (a request that was never
 	 * built, a copy that found no memory): then there are none, and no
-	 * length with a header taken off nothing (rtw_assoc_ies.h).
+	 * length with a header taken off nothing (rtw_assoc_ies.h). Both are
+	 * read under their lock (mlme_priv.assoc_frames_lock) up to the end
+	 * of the cfg80211 calls, which copy from them (GFP_ATOMIC): the
+	 * command thread drops the request at the next join's start.
 	 */
+	_enter_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL_frames);
 	req_ie = rtw_stored_frame_ies(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len, RTW_STORED_ASSOC_REQ_SKIP, &req_ie_len);
 	resp_ie = rtw_stored_frame_ies(pmlmepriv->assoc_rsp, pmlmepriv->assoc_rsp_len, RTW_STORED_ASSOC_RSP_SKIP, &resp_ie_len);
 
@@ -1400,6 +1405,8 @@ check_bss:
 		RTW_INFO("pwdev->sme_state(a)=%d\n", pwdev->sme_state);
 		#endif
 	}
+
+	_exit_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL_frames);
 
 	rtw_wdev_free_connect_req(pwdev_priv);
 

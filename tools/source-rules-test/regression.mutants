@@ -2003,7 +2003,7 @@ perl s/(\nvoid rtw_cfg80211_indicate_connect\(_adapter \*padapter\)\n)/\nstatic 
 
 mutant regression 1335 (assoc-frames.rules): the association request is copied after its frame is handed to the transmit path again
 file core/rtw_mlme_ext.c
-perl s/(\treq_copy = rtw_malloc\(pattrib->pktlen\);\n.*?\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n\n)(\tdump_mgntframe\(padapter, pmgntframe\);\n)/$2$1/s
+perl s/(\treq_copy = rtw_malloc\(pattrib->pktlen\);\n.*?\t\trtw_mfree\(old_req, old_req_len\);\n\n)(\tdump_mgntframe\(padapter, pmgntframe\);\n)/$2$1/s
 
 mutant regression 1336 (assoc-frames.rules): an association request whose copy found no memory is sent all the same
 file core/rtw_mlme_ext.c
@@ -2011,7 +2011,7 @@ perl s/(\tif \(!req_copy\) \{\n\t\trtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmi
 
 mutant regression 1337 (assoc-frames.rules): the builder reads the frame's length once more after the frame is handed down
 file core/rtw_mlme_ext.c
-perl s/(\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n\n\tdump_mgntframe\(padapter, pmgntframe\);\n)(\nexit:\n\treturn;\n)/$1\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n$2/
+perl s/(\t\trtw_mfree\(old_req, old_req_len\);\n\n\tdump_mgntframe\(padapter, pmgntframe\);\n)(\nexit:\n\treturn;\n)/$1\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n$2/
 
 mutant regression 1338 (assoc-frames.rules): an association response is taken with no look at whether a request is kept
 file core/rtw_mlme_ext.c
@@ -2327,15 +2327,15 @@ perl s/(void _issue_assocreq\(.*?\t\trtw_free_xmitframe\(pxmitpriv, pmgntframe\)
 
 mutant regression 1409 (assoc-frames.rules): the kept copy of the association request is dropped before the new copy has its memory
 file core/rtw_mlme_ext.c
-perl s/(\treq_copy = rtw_malloc\(pattrib->pktlen\);\n.*?)(\trtw_buf_free\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len\);\n)(\tpmlmepriv->assoc_req = req_copy;\n)/$2$1$3/s
+perl s/(void _issue_assocreq\(.*?)(\treq_copy = rtw_malloc\(pattrib->pktlen\);\n)/$1\trtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);\n$2/s
 
 mutant regression 1410 (assoc-frames.rules): the association request is kept through rtw_buf_update() again, which drops the copy before it when the new one finds no memory
 file core/rtw_mlme_ext.c
-perl s/\treq_copy = rtw_malloc\(pattrib->pktlen\);\n\tif \(!req_copy\) (\{.*?\n\t\}\n)\t_rtw_memcpy\(req_copy, pwlanhdr, pattrib->pktlen\);\n\trtw_buf_free\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len\);\n\tpmlmepriv->assoc_req = req_copy;\n\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n/\trtw_buf_update(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len, (u8 *)pwlanhdr, pattrib->pktlen);\n\tif (!pmlmepriv->assoc_req) $1/s
+perl s/\treq_copy = rtw_malloc\(pattrib->pktlen\);\n\tif \(!req_copy\) (\{.*?\n\t\}\n)\t_rtw_memcpy\(req_copy, pwlanhdr, pattrib->pktlen\);\n.*?\t\trtw_mfree\(old_req, old_req_len\);\n/\trtw_buf_update(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len, (u8 *)pwlanhdr, pattrib->pktlen);\n\tif (!pmlmepriv->assoc_req) $1/s
 
 mutant regression 1411 (assoc-frames.rules): the builder leaves between the store of the association request's copy and the hand-down, keeping a request that did not go out
 file core/rtw_mlme_ext.c
-perl s/(\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n\n)(\tdump_mgntframe\(padapter, pmgntframe\);\n\nexit:\n)/$1\tif (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl(padapter)))\n\t\tgoto exit;\n\n$2/
+perl s/(\t\trtw_mfree\(old_req, old_req_len\);\n\n)(\tdump_mgntframe\(padapter, pmgntframe\);\n\nexit:\n)/$1\tif (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl(padapter)))\n\t\tgoto exit;\n\n$2/
 
 mutant regression 1412 (assoc-frames.rules): a response that comes while no request is kept puts a whole period of the link timer back, ahead of the stop
 file core/rtw_mlme_ext.c
@@ -2708,3 +2708,47 @@ perl s/if \(p && ht_ielen >= sizeof\(struct rtw_ieee80211_ht_cap\)\)/if (p && ht
 mutant regression 1555 (vht-rate.rules): the VHT branch of the scan result tests its element for no bytes again
 file os_dep/linux/ioctl_linux.c
 perl s/if \(p && vht_ielen >= VHT_CAP_IE_LEN\)/if (p && vht_ielen > 0)/
+
+mutant regression 1413 (assoc-frames.rules): the builder swaps the kept association request without its lock again
+file core/rtw_mlme_ext.c
+perl s/(void _issue_assocreq\(.*?)\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n/$1$2/s
+
+mutant regression 1414 (assoc-frames.rules): the start of a join drops the kept association request without its lock again
+file core/rtw_mlme_ext.c
+perl s/(void start_clnt_join\(.*?)\t\t_enter_critical_bh\(&padapter->mlmepriv\.assoc_frames_lock, &irqL\);\n(\t\trtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\);\n)\t\t_exit_critical_bh\(&padapter->mlmepriv\.assoc_frames_lock, &irqL\);\n/$1$2/s
+
+mutant regression 1415 (assoc-frames.rules): the teardown drops the kept association request and response without their lock again
+file core/rtw_mlme.c
+perl s/(void rtw_free_mlme_priv_ie_data\(.*?)\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n/$1$2/s
+
+mutant regression 1416 (assoc-frames.rules): the builder frees the old copy of the association request with the lock held
+file core/rtw_mlme_ext.c
+perl s/(void _issue_assocreq\(.*?)(\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n)(\tif \(old_req\)\n\t\trtw_mfree\(old_req, old_req_len\);\n)/$1$3$2/s
+
+mutant regression 1417 (assoc-frames.rules): the builder drops the kept association request ahead of the store of the new copy, under the lock
+file core/rtw_mlme_ext.c
+perl s/(void _issue_assocreq\(.*?\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n)\told_req = pmlmepriv->assoc_req;\n\told_req_len = pmlmepriv->assoc_req_len;\n(.*?\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n)\tif \(old_req\)\n\t\trtw_mfree\(old_req, old_req_len\);\n/$1\trtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);\n$2/s
+
+mutant regression 1418 (assoc-frames.rules): the link's report loads the kept association request and response ahead of their lock
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(void rtw_cfg80211_indicate_connect\(.*?)(\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);\n)(\treq_ie = rtw_stored_frame_ies\(pmlmepriv->assoc_req, [^\n]*\n\tresp_ie = rtw_stored_frame_ies\(pmlmepriv->assoc_rsp, [^\n]*\n)/$1$3$2/s
+
+mutant regression 1419 (assoc-frames.rules): the link's report lets go of the lock of the kept frames ahead of the cfg80211 calls that copy from them
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(void rtw_cfg80211_indicate_connect\(.*?\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);\n\treq_ie = rtw_stored_frame_ies\(pmlmepriv->assoc_req, [^\n]*\n\tresp_ie = rtw_stored_frame_ies\(pmlmepriv->assoc_rsp, [^\n]*\n)(.*?)\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);\n/$1\t_exit_critical_bh(&pmlmepriv->assoc_frames_lock, &irqL_frames);\n$2/s
+
+mutant regression 1420 (assoc-frames.rules): the link's report takes the lock of the kept frames outside the connect request's lock
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(void rtw_cfg80211_indicate_connect\(.*?)(\t_enter_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\);\n)(.*?)(\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);\n)/$1$4$2$3/s
+
+mutant regression 1421 (assoc-frames.rules): a join's command replaces the target of a join still in its association stage without ending that stage
+file core/rtw_mlme_ext.c
+perl s/(u8 join_cmd_hdl\(.*?)\tif \(\(pmlmeinfo->state & WIFI_FW_LINKING_STATE\) && !\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\)\) \{\n\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;\n\t\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n\t\}\n\n/$1/s
+
+mutant regression 1422 (assoc-frames.rules): a join's command ends a linked station's stage too ahead of the branch that ends a link, which then sends no deauthentication and flushes no key
+file core/rtw_mlme_ext.c
+perl s/(u8 join_cmd_hdl\(.*?\tif \(\(pmlmeinfo->state & WIFI_FW_LINKING_STATE\)) && !\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\)\) \{\n/$1) {\n/s
+
+mutant regression 1423 (assoc-frames.rules): a join's command sets an earlier join's stage idle and leaves its link timer running
+file core/rtw_mlme_ext.c
+perl s/(u8 join_cmd_hdl\(.*?\tif \(\(pmlmeinfo->state & WIFI_FW_LINKING_STATE\) && !\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\)\) \{\n\t\tpmlmeinfo->state = WIFI_FW_NULL_STATE;\n)\t\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n/$1/s
