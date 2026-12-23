@@ -1,0 +1,37 @@
+# An interface hands an 802.1X frame for any destination but its own address
+# to the stack with its own address as destination (rtw_rx_pae_to_own(),
+# include/rtw_rx_msdu.h, tested by tools/rx-parser-test), in every role, as
+# mainline does before local delivery: a bridge the interface is a port of
+# then has no group destination to pass on. The test stands right behind the
+# access point's relay block and not inside it, so in the AP role the frame
+# it changes is one that did not go back to the air, and it asks no role; it
+# stands ahead of eth_type_trans(), while pkt->data is still the Ethernet
+# header. The header is made the frame's own before the write (skb_cow(): an
+# A-MSDU subframe is a clone of the A-MSDU's buffer); without memory for that
+# the frame is dropped and counted, never handed up with its group
+# destination. What a monitor interface sees is the frame as received: the
+# vif's copy is a buffer of its own, taken before the receive path has the
+# frame (rx_mon_sniff_copy(); rx.rules holds it ahead of rtw_recv_entry()),
+# and an adapter in monitor mode never reaches this path.
+rule an interface in any role hands an 802.1X frame not addressed to it to the stack addressed to itself, in a header of its own, and in the AP role only a frame it did not send back to the air
+in os_dep/linux/recv_linux.c rtw_os_recv_indicate_pkt
+then if \(MLME_IS_AP\(padapter\)\) \{ => if \(rtw_rx_pae_to_own\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{
+guard if \(rtw_rx_pae_to_own\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{ => _rtw_memcpy\(pkt->data, adapter_mac_addr\(padapter\), ETH_ALEN\); before pkt->protocol = eth_type_trans\(pkt, padapter->pnetdev\);
+order if \(rtw_rx_pae_to_own\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{ => if \(skb_cow\(pkt, 0\)\) \{ => _rtw_memcpy\(pkt->data, adapter_mac_addr\(padapter\), ETH_ALEN\);
+guard if \(skb_cow\(pkt, 0\)\) \{ => rtw_rx_drop\(precvpriv, RTW_RX_DROP_NO_SKB\); => rtw_skb_free\(pkt\); => return;
+in os_dep/linux/recv_linux.c
+count 1 rtw_rx_pae_to_own\(
+count 1 skb_cow\(
+
+rule the decision is the 802.1X type and a destination that is not the interface's own address, and no role
+in include/rtw_rx_msdu.h rtw_rx_pae_to_own
+guard if \(len < RTW_RX_ETH_HLEN\) => return 0;
+guard if \(eth\[12\] != \(RTW_RX_ETH_P_PAE >> 8\) \|\| eth\[13\] != \(RTW_RX_ETH_P_PAE & 0xff\)\) => return 0;
+call return !rtw_rx_addr_equal\(eth, own\);
+never (MLME_|ap\b|role|0x88c7|0xc7)
+
+rule the monitor vif's copy of a received frame is a buffer of its own, so nothing the receive path writes into the frame reaches it
+in core/rtw_recv.c rx_mon_sniff_copy
+call skb = __dev_alloc_skb\(RTW_RX_RTAP_MAX_LEN \+ len, GFP_ATOMIC\);
+guard if \(skb\) \{ => memcpy\(skb_put\(skb, len\), rframe->u\.hdr\.rx_data, len\);
+never clone

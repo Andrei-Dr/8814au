@@ -145,6 +145,34 @@ static inline int rtw_rx_ap_may_forward(const u8 *eth, u32 len, const u8 *own, i
 	return 1;
 }
 
+/*
+ * Whether the interface whose address is own hands the frame of len bytes
+ * that starts with Ethernet header eth to the stack with own as destination:
+ * an 802.1X frame (type 0x888e) for any other destination, as mainline does
+ * before it delivers a control-port frame
+ * (ieee80211_deliver_skb_to_local_stack(), for every interface type). 802.1X
+ * over 802.11 addresses the peer's own address; a frame for the PAE group
+ * address (01:80:c2:00:00:03) reaches the authenticator or supplicant all
+ * the same once it carries the interface's address, and a bridge the
+ * interface is a port of then has no group destination to pass on to its
+ * other ports, for a peer that holds no key yet. No role is asked: an access
+ * point, a P2P group owner and a station get the same answer.
+ *
+ * Every other frame is left as it is: every other type (the
+ * pre-authentication type 0x88c7 among them), 802.1X for the interface's own
+ * address, a frame too short to hold an Ethernet header. The gate takes
+ * 802.1X only for the interface's own address or the PAE group address
+ * (rtw_rx_msdu_gate()), so the PAE group address is the one destination this
+ * changes on the receive path.
+ */
+static inline int rtw_rx_pae_to_own(const u8 *eth, u32 len, const u8 *own)
+{
+	(void)eth;
+	(void)len;
+	(void)own;
+	return 0;
+}
+
 /* an A-MSDU: the body of a data frame, behind the 802.11 header and IV, without the ICV */
 struct rtw_rx_amsdu {
 	const u8 *pos;

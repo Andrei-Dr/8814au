@@ -525,6 +525,130 @@ static void test_ap_forward(u64 seed)
 	}
 }
 
+/*
+ * Whether the interface whose address is self hands the frame of len bytes
+ * that starts with this Ethernet header to the stack with self as
+ * destination (rtw_rx_pae_to_own()). As above, the buffer ends where the
+ * frame ends.
+ */
+static int pae_own(const u8 *da, u16 proto, u32 len, const u8 *self)
+{
+	static const u8 sender[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x05 };
+	u8 e[48], *h;
+	int f;
+
+	memset(e, 0, sizeof(e));
+	memcpy(e, da, 6);
+	memcpy(e + 6, sender, 6);
+	e[12] = (u8)(proto >> 8);
+	e[13] = (u8)proto;
+	h = t_exact(e, len);
+	f = rtw_rx_pae_to_own(h, len, self);
+	t_exact_free(h, len);
+	return f;
+}
+
+static void test_pae_dest(u64 seed)
+{
+	/* the group addresses of the same block, and the PAE group address with one bit or byte changed */
+	static const u8 stp[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
+	static const u8 pae_02[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x02 };
+	static const u8 pae_04[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x04 };
+	static const u8 lldp[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x0e };
+	static const u8 pae_local[6] = { 0x03, 0x80, 0xc2, 0x00, 0x00, 0x03 };
+	static const u8 pae_unicast[6] = { 0x00, 0x80, 0xc2, 0x00, 0x00, 0x03 };
+	static const u8 pae_byte4[6] = { 0x01, 0x80, 0xc2, 0x00, 0x01, 0x03 };
+	static const u8 pae_byte1[6] = { 0x01, 0x81, 0xc2, 0x00, 0x00, 0x03 };
+	static const u8 ipv4_mc[6] = { 0x01, 0x00, 0x5e, 0x00, 0x00, 0x01 };
+	/* the addresses of an access point, a station and a P2P group owner, and one a byte or a bit away */
+	static const u8 sta_addr[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x21 };
+	static const u8 go_addr[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x22 };
+	static const u8 own_byte0[6] = { 0x03, 0x00, 0x00, 0x00, 0x00, 0x01 };
+	static const u8 own_byte5[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x03 };
+	static const u8 *const das[] = { pae, own, other, bcast, stp, pae_02, pae_04, lldp, pae_local,
+					 pae_unicast, pae_byte4, pae_byte1, ipv4_mc, sta_addr, go_addr, own_byte0,
+					 own_byte5 };
+	static const char *const da_names[] = { "the PAE group address", "the AP's address", "another station",
+						"broadcast", "the bridge group address", "01:80:c2:00:00:02",
+						"01:80:c2:00:00:04", "01:80:c2:00:00:0e",
+						"the PAE group address with the local bit",
+						"the PAE group address without the group bit", "01:80:c2:00:01:03",
+						"01:81:c2:00:00:03", "an IPv4 group address", "the station's address",
+						"the group owner's address", "the AP's address with the group bit",
+						"the AP's address with bit 1 of byte 5" };
+	/* no role is asked: each interface is only its address */
+	static const u8 *const selves[] = { own, sta_addr, go_addr };
+	static const char *const self_names[] = { "an access point", "a station", "a P2P group owner" };
+	/* 802.1X, pre-authentication, and types one byte or one bit away from 802.1X */
+	static const u16 protos[] = { 0x888e, 0x88c7, 0x0800, 0x0806, 0x86dd, 0x8e88, 0x888f, 0x888d,
+				      0x008e, 0x8800, 0x088e, 0x988e };
+	struct t_rng r = { (seed ? seed : 0x9e3779b97f4a7c15ULL) ^ 0x2545f4914f6cdd1dULL };
+	unsigned int i, j, k;
+	u8 e[14];
+	u32 len;
+
+	if (!r.s)
+		r.s = 1;
+
+	/* every role: 802.1X for the PAE group address goes up for the interface's own address, at every length */
+	for (k = 0; k < ARRAY_SIZE(selves); k++)
+		for (len = 14; len < 48; len++)
+			CHECK(pae_own(pae, 0x888e, len, selves[k]),
+			      "%s: 802.1X for the PAE group address goes up with its group destination (%u bytes)",
+			      self_names[k], len);
+
+	/* every role: 802.1X for the interface's own address is left as it is */
+	for (k = 0; k < ARRAY_SIZE(selves); k++)
+		for (len = 0; len < 48; len++)
+			CHECK(!pae_own(selves[k], 0x888e, len, selves[k]),
+			      "%s: 802.1X for its own address changed (%u bytes)", self_names[k], len);
+
+	/* the rule, frame for frame: 802.1X for any destination but the interface's own goes up for its own */
+	for (k = 0; k < ARRAY_SIZE(selves); k++)
+		for (i = 0; i < ARRAY_SIZE(protos); i++)
+			for (j = 0; j < ARRAY_SIZE(das); j++)
+				for (len = 0; len < 48; len++)
+					CHECK(pae_own(das[j], protos[i], len, selves[k]) ==
+					      (len >= 14 && protos[i] == 0x888e && memcmp(das[j], selves[k], 6) != 0),
+					      "%s: type %04x, %u bytes, for %s: destination changed otherwise than for 802.1X not for itself",
+					      self_names[k], protos[i], len, da_names[j]);
+
+	/* the length given decides, not the bytes that happen to stand behind it */
+	memcpy(e, pae, 6);
+	memcpy(e + 6, own, 6);
+	e[12] = 0x88;
+	e[13] = 0x8e;
+	CHECK(!rtw_rx_pae_to_own(e, 13, own), "802.1X one byte short of an Ethernet header: destination changed");
+	CHECK(rtw_rx_pae_to_own(e, 14, own), "802.1X of an Ethernet header and nothing more: destination not changed");
+
+	/* against the rule written out once more: any address, the frame's destination near it half of the time */
+	for (i = 0; i < 20000; i++) {
+		u8 da[6], self[6];
+		u16 proto = t_below(&r, 2) ? 0x888e : protos[t_below(&r, ARRAY_SIZE(protos))];
+		int want;
+
+		for (j = 0; j < 6; j++)
+			self[j] = (u8)t_below(&r, 256);
+		if (t_below(&r, 2)) {
+			/* the interface's own address or the PAE group address, or one bit of it flipped */
+			unsigned int at = t_below(&r, 6);
+			u8 flip = t_below(&r, 2) ? (u8)(1u << t_below(&r, 8)) : 0;
+
+			memcpy(da, t_below(&r, 2) ? self : pae, 6);
+			da[at] ^= flip;
+		} else {
+			for (j = 0; j < 6; j++)
+				da[j] = (u8)t_below(&r, 256);
+		}
+		len = t_below(&r, 48);
+		want = len >= 14 && proto == 0x888e && memcmp(da, self, 6) != 0;
+		CHECK(pae_own(da, proto, len, self) == want,
+		      "PAE destination: type %04x, %u bytes, for %02x:%02x:%02x:%02x:%02x:%02x, interface %02x:%02x:%02x:%02x:%02x:%02x",
+		      proto, len, da[0], da[1], da[2], da[3], da[4], da[5],
+		      self[0], self[1], self[2], self[3], self[4], self[5]);
+	}
+}
+
 void test_msdu(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed : 0x9e3779b97f4a7c15ULL };
@@ -532,6 +656,7 @@ void test_msdu(unsigned long iters, u64 seed)
 	test_gate(&r);
 	test_gate_link();
 	test_ap_forward(seed);
+	test_pae_dest(seed);
 	test_amsdu_fixed();
 	test_subframe_addr();
 	test_amsdu_random(iters / 4 + 2000, &r);
