@@ -5,7 +5,8 @@
 # rtw_priv_set(), rtw_priv_get(), rtw_test(), rtw_priv_set_str() and the
 # vendor IE handlers (rtw_vendor_ie_set(), rtw_vendor_ie_get() and the two
 # they read the slots with) cut out of the driver's own source file, and the
-# vendor IE slot functions and rtw_build_vendor_ie() cut out of
+# vendor IE slot functions, rtw_build_vendor_ie() and the end of a frame's
+# room it takes (rtw_mgnt_frame_end()) cut out of
 # core/rtw_mlme.c and core/rtw_mlme_ext.c, not copies, with stubs for what
 # they call (the driver's spinlock is a mutex).
 #
@@ -56,9 +57,11 @@ OUT := priv_result_test
 OUT_MP := priv_result_test_mp
 OUT_TSAN := priv_result_test_tsan
 HANDLERS := rtw_wx_read32|rtw_wps_start|rtw_p2p_set_intent|rtw_p2p_set_listen_ch|rtw_p2p_set_op_ch|rtw_p2p_profilefound|rtw_p2p_setDN|rtw_p2p_set|rtw_priv_set|rtw_priv_get|rtw_test|rtw_priv_set_str|rtw_vendor_ie_u32|rtw_vendor_ie_get_raw_data|rtw_vendor_ie_get_data|rtw_vendor_ie_get|rtw_vendor_ie_set
-# the vendor IE slots' own functions (core/rtw_mlme.c) and the frame builders' one (core/rtw_mlme_ext.c)
+# the vendor IE slots' own functions (core/rtw_mlme.c) and the frame builders' one (core/rtw_mlme_ext.c),
+# with the end of a frame's room that one takes (MGNT_END)
 VIE_FNS := rtw_vendor_ie_publish|rtw_vendor_ie_copy|rtw_vendor_ie_append|rtw_build_vendor_ie
 VIE_COUNT := 4
+MGNT_END := static inline u8 \*rtw_mgnt_frame_end
 
 .PHONY: check mutants clean
 
@@ -71,9 +74,9 @@ check: $(OUT) $(OUT_MP) $(OUT_TSAN)
 
 $(GEN)/vendor_ie_extract.h: $(CORE)/rtw_mlme.c $(CORE)/rtw_mlme_ext.c
 	@mkdir -p $(GEN)
-	@awk '/^(void|u32) ($(VIE_FNS))\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $^ > $@
-	@[ "$$(grep -cE '^(void|u32) ($(VIE_FNS))\(' $@)" = $(VIE_COUNT) ] || \
-		{ echo "vendor_ie_extract.h: $(VIE_FNS) are not each defined once in $^"; rm -f $@; exit 1; }
+	@awk '/^(void|u32) ($(VIE_FNS))\(/ || /^$(MGNT_END)\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $^ > $@
+	@[ "$$(grep -cE '^(void|u32) ($(VIE_FNS))\(' $@)" = $(VIE_COUNT) ] && [ "$$(grep -cE '^$(MGNT_END)\(' $@)" = 1 ] || \
+		{ echo "vendor_ie_extract.h: $(VIE_FNS) and rtw_mgnt_frame_end are not each defined once in $^"; rm -f $@; exit 1; }
 
 $(GEN)/priv_extract.h: $(OSDEP)/ioctl_linux.c
 	@mkdir -p $(GEN)

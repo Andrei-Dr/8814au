@@ -104,8 +104,15 @@ static void _exit_critical(_lock *plock, _irqL *pirqL) { (void)pirqL; pthread_mu
 #define TXDESC_SIZE		40
 #define TXDESC_OFFSET		(TXDESC_SIZE + 8)
 #define MAX_BEACON_LEN		512
+struct _ADAPTER;
 struct xmit_frame {
 	u8 *buf_addr;
+	struct _ADAPTER *padapter;
+};
+
+/* the member of include/rtw_xmit.h the end of a frame's room is read from (rtw_mgnt_frame_end()) */
+struct xmit_priv {
+	u32 mgnt_frame_room;
 };
 
 /* the vendor IE fields of include/rtw_mlme.h, in their order */
@@ -120,10 +127,11 @@ struct mlme_priv {
 #define T_GUARD		0xa5
 #define T_GUARD_LEN	1024
 
-typedef struct {
+typedef struct _ADAPTER {
 	int bup;
 	int cannot_run;
 	struct wifidirect_info wdinfo;
+	struct xmit_priv xmitpriv;
 	struct mlme_priv mlmepriv;
 	u8 guard[T_GUARD_LEN];
 } _adapter, *PADAPTER;
@@ -422,6 +430,8 @@ static void dev_reset(void)
 		pthread_mutex_destroy(&ndev.priv.mlmepriv.vendor_ie_lock);
 	memset(&ndev, 0, sizeof(ndev));
 	ndev.priv.bup = 1;
+	/* as _rtw_init_xmit_priv() writes it */
+	ndev.priv.xmitpriv.mgnt_frame_room = XMIT_EXTBUF_ALLOC_SZ;
 	pthread_mutex_init(&ndev.priv.mlmepriv.vendor_ie_lock, NULL);
 	lock_made = 1;
 }
@@ -924,7 +934,7 @@ static void test_vendor_ie_unended(void)
 static void test_vendor_ie_frames(void)
 {
 	static const u8 ie3[] = { 0xdd, 0x03, 0x00, 0xe0, 0x4c };
-	struct xmit_frame xf;
+	struct xmit_frame xf = { .padapter = &ndev.priv };
 	u8 *frame, *p;
 	u32 len;
 
@@ -986,7 +996,7 @@ static void test_vendor_ie_room(void)
 	static const u8 ie5[] = { 0xdd, 0x03, 0x00, 0xe0, 0x4c };
 	u8 ie[WLAN_MAX_VENDOR_IE_NUM][127], *block, *end, *p;
 	char cmd[16 + 2 * 127];
-	struct xmit_frame xf;
+	struct xmit_frame xf = { .padapter = &ndev.priv };
 	unsigned int n, i, slack_ok;
 	u32 len;
 
@@ -1053,7 +1063,7 @@ static void test_vendor_ie_beacon_room(void)
 {
 	u8 ie[WLAN_MAX_VENDOR_IE_NUM][127], *frame, *end, *p;
 	char cmd[16 + 2 * 127];
-	struct xmit_frame xf;
+	struct xmit_frame xf = { .padapter = &ndev.priv };
 	unsigned int n, i;
 	u32 len;
 
@@ -1130,7 +1140,7 @@ static void *race_set(void *arg)
 
 static void *race_frame(void *arg)
 {
-	struct xmit_frame xf;
+	struct xmit_frame xf = { .padapter = &ndev.priv };
 	u8 *frame, *p;
 	unsigned int i;
 	u32 len;
