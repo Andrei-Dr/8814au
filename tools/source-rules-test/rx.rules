@@ -324,3 +324,19 @@ in os_dep/linux/ioctl_cfg80211.c _cfg80211_rtw_mgmt_tx
 never rtw_rx_may_answer\(
 in core/rtw_mlme_ext.c dump_mgntframe
 never rtw_rx_may_answer\(
+
+# A bulk-in transfer that ends in an error after some of its bytes came, or
+# with a status that says the host dropped bytes it had received, leaves the
+# chip's stream at a place nothing marks: the next transfer may start inside
+# a packet, and those bytes are frame payload its sender chose. So every
+# completion moves the pipe's state, an errored one too, before the handler
+# looks at the transfer or leaves, and the next one is then not walked.
+rule every bulk-in completion moves the pipe's state before the transfer is looked at or the handler leaves, an errored one too
+in os_dep/linux/usb_ops_linux.c usb_read_port_complete
+each ^if \(RTW_CANNOT_RX\(padapter\)\) \{$ => goes_on = usb_rx_xfer_done\(precvpriv, purb\);
+each ^if \(purb->status == 0\) \{$ => goes_on = usb_rx_xfer_done\(precvpriv, purb\);
+never rtl8814a_rx_xfer_goes_on\(
+never rtl8814a_rx_xfer_cut\(
+in os_dep/linux/usb_ops_linux.c usb_rx_xfer_done
+guard if \(purb->status\) \{ => rtl8814a_rx_xfer_cut\(&precvpriv->rx_urb_prev_full, purb->actual_length, purb->status == -EOVERFLOW \|\| purb->status == -ECOMM\); => return 0;
+call return rtl8814a_rx_xfer_goes_on\(&precvpriv->rx_urb_prev_full, purb->actual_length, purb->transfer_buffer_length\);

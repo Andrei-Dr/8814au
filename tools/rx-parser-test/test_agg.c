@@ -468,6 +468,17 @@ static int pipe_xfer(u8 *prev_full, const u8 *src, size_t len, size_t bufsz, str
 	return 1;
 }
 
+/*
+ * One bulk-in transfer that completed with an error, as the completion
+ * handler treats it: it is never walked, and it moves the pipe's state
+ * (@overran: the status says the host dropped bytes it received).
+ */
+static int pipe_err(u8 *prev_full, size_t len, int overran)
+{
+	rtl8814a_rx_xfer_cut(prev_full, (u32)len, overran);
+	return 0;
+}
+
 /* ---- deterministic cases ---- */
 
 static const struct pktspec good = { .pkt_len = 60, .drvinfo = 4, .physt = 1, .rate = 0x0b };
@@ -790,6 +801,72 @@ static void test_boundaries(void)
 			CHECK(!pipe_xfer(&prev_full, a.b, 300, 61440, NULL, NULL),
 				"transfer behind a full one, the chip not initialized again: walked");
 			CHECK(pipe_lost == 1, "%u transfers counted as lost, want 1", pipe_lost);
+		}
+
+		/*
+		 * A transfer that ends in an error after some of its bytes
+		 * came, or with a status that says the host dropped bytes it
+		 * received, is a cut: the chip's next bytes may be the rest of
+		 * a packet, and the transfer that completes next is not walked.
+		 * An error with nothing delivered and no dropped bytes moves
+		 * nothing. A cut only ever sets the state: a failed transfer
+		 * behind it leaves it set. The skip behind a cut is not one
+		 * behind a full transfer and is not counted as one.
+		 */
+		{
+			enum { OK, ERR, OVR };
+			static const struct {
+				u8 kind[6];
+				size_t len[6];
+				u8 walked[6];
+				unsigned int n;
+				unsigned int lost;
+			} cut[] = {
+				/* bytes, then an error: the next one is not walked, the one after it is */
+				{ { OK, ERR, OK, OK }, { 300, 1024, 300, 300 }, { 1, 0, 0, 1 }, 4, 0 },
+				/* an error with nothing delivered costs nothing */
+				{ { OK, ERR, OK, OK }, { 300, 0, 300, 300 }, { 1, 0, 1, 1 }, 4, 0 },
+				/* the host dropped what it received: a cut whatever the length */
+				{ { OK, OVR, OK, OK }, { 300, 0, 300, 300 }, { 1, 0, 0, 1 }, 4, 0 },
+				/* behind a full one, an error with nothing delivered keeps the skip */
+				{ { OK, ERR, OK, OK }, { 61440, 0, 300, 300 }, { 1, 0, 0, 1 }, 4, 1 },
+				/* set only: a second failed transfer with nothing delivered does not clear it */
+				{ { OK, ERR, ERR, OK, OK }, { 300, 512, 0, 300, 300 }, { 1, 0, 0, 0, 1 }, 5, 0 },
+				/* behind a full one, an error after bytes: the skip is the cut's */
+				{ { OK, ERR, OK, OK }, { 61440, 512, 300, 300 }, { 1, 0, 0, 1 }, 4, 0 },
+				/* a full one behind a cut: skipped, and the one behind it too */
+				{ { OK, ERR, OK, OK, OK }, { 300, 512, 61440, 300, 300 }, { 1, 0, 0, 0, 1 }, 5, 1 },
+				/* the transfer of no bytes behind a cut is the skipped one */
+				{ { OK, ERR, OK, OK }, { 300, 512, 0, 300 }, { 1, 0, 0, 1 }, 4, 0 },
+			};
+			size_t m;
+
+			for (m = 0; m < ARRAY_SIZE(cut); m++) {
+				u8 prev_full = 0;
+
+				pipe_lost = 0;
+				for (i = 0; i < cut[m].n; i++) {
+					int w = cut[m].kind[i] == OK ?
+						pipe_xfer(&prev_full, a.b, cut[m].len[i], 61440, NULL, NULL) :
+						pipe_err(&prev_full, cut[m].len[i], cut[m].kind[i] == OVR);
+
+					CHECK(w == cut[m].walked[i], "cut %zu, transfer %u (%s, %zu bytes): want walked %d",
+					      m, i, cut[m].kind[i] == OK ? "no error" : cut[m].kind[i] == OVR ?
+					      "bytes dropped" : "error", cut[m].len[i], cut[m].walked[i]);
+				}
+				CHECK(pipe_lost == cut[m].lost, "cut %zu: %u transfers counted as lost behind a full one, want %u",
+				      m, pipe_lost, cut[m].lost);
+			}
+
+			/* the chip initialized again behind a cut: the first transfer is walked */
+			{
+				u8 prev_full = 0;
+
+				pipe_err(&prev_full, 512, 0);
+				rtl8814a_rx_xfer_restart(&prev_full);
+				CHECK(pipe_xfer(&prev_full, a.b, 300, 61440, NULL, NULL),
+				      "first transfer after the chip was initialized again behind a cut: not walked");
+			}
 		}
 		a.len = 0;
 	}

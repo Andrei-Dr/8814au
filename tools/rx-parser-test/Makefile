@@ -267,11 +267,13 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p { prev = $$0 } \
 	     p && /^}/ { exit } END { exit !(ok && n == 1) }' $(OSDEP)/usb_ops_linux.c || \
 		{ echo "wiring: usb_recv_tasklet() takes a buffer off the queue without a look at the hold bit first: a holder waits for as long as transfers keep coming"; exit 1; }
-	@n=$$(grep -c 'goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
+	@n=$$(grep -c '^[[:space:]]*goes_on = usb_rx_xfer_done(precvpriv, purb);[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \
 	 c=$$(grep -c '^void usb_read_port_complete(struct urb \*purb, struct pt_regs \*regs)[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \
 	 w=$$(grep -c 'if (goes_on) {[[:space:]]*$$' $(OSDEP)/usb_ops_linux.c); \
-	 [ "$$c" = 2 ] && [ "$$n" = 2 ] && [ "$$w" = 2 ] || \
-		{ echo "wiring: $$n of $$c bulk-in completion handlers apply rtl8814a_rx_xfer_goes_on() to every transfer, $$w leave the one it names unwalked"; exit 1; }
+	 g=$$(grep -c 'rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
+	 x=$$(grep -c 'rtl8814a_rx_xfer_cut(&precvpriv->rx_urb_prev_full, purb->actual_length,' $(OSDEP)/usb_ops_linux.c); \
+	 [ "$$c" = 2 ] && [ "$$n" = 2 ] && [ "$$w" = 2 ] && [ "$$g" = 1 ] && [ "$$x" = 1 ] || \
+		{ echo "wiring: $$n of $$c bulk-in completion handlers move the pipe's state with usb_rx_xfer_done() for every transfer, an errored one too ($$g rtl8814a_rx_xfer_goes_on(), $$x rtl8814a_rx_xfer_cut() in it), $$w leave the one it names unwalked"; exit 1; }
 	@n=$$(grep -c 'ATOMIC_INC(&precvpriv->rx_urb_stats.after_full);' $(OSDEP)/usb_ops_linux.c); \
 	 l=$$(grep -B1 'ATOMIC_INC(&precvpriv->rx_urb_stats.after_full);' $(OSDEP)/usb_ops_linux.c | \
 		grep -c 'if (rtl8814a_rx_xfer_lost(goes_on, purb->actual_length))[[:space:]]*$$'); \

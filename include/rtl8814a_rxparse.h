@@ -299,6 +299,21 @@ static inline void rtl8814a_rx_xfer_restart(u8 *prev_full)
 }
 
 /*
+ * rtl8814a_rx_xfer_cut - a bulk-in transfer completed with an error
+ * @prev_full: the pipe's state (rtl8814a_rx_xfer_goes_on())
+ * @len: bytes it delivered
+ * @overran: its status says the host dropped bytes it received
+ *
+ * Today an error leaves the state alone.
+ */
+static inline void rtl8814a_rx_xfer_cut(u8 *prev_full, u32 len, int overran)
+{
+	(void)prev_full;
+	(void)len;
+	(void)overran;
+}
+
+/*
  * rtl8814a_rx_xfer_lost - did a transfer that is not walked hold anything?
  * @goes_on: rtl8814a_rx_xfer_goes_on() of it
  * @len: bytes it delivered
