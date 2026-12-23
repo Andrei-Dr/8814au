@@ -2744,7 +2744,7 @@ void rtw_dump_bcn_keys(void *sel, struct beacon_keys *recv_beacon)
  * Returns 0 for a beacon whose primary channel is not the link's: it is not
  * this link's beacon, and the caller passes it over (OnBeacon()). Returns -1
  * when beacons on the link's primary have shown the secondary channel on the
- * other side from the link's for one full interval (rtw_bcn_chbw_step()):
+ * other side from the link's for more than one full interval (rtw_bcn_chbw_step()):
  * the AP moved it, and the caller ends the link, as it did at once before.
  * Every other beacon is this link's (1). Anyone in range can
  * send a beacon with the AP's address and no key, so a difference from the
@@ -2795,7 +2795,7 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 		&& recv_beacon.offset != pmlmeext->cur_ch_offset;
 	if (rtw_bcn_chbw_step(&pmlmepriv->chbw_pend, other_side
 			, rtw_systime_to_ms(rtw_get_current_time()), pmlmeext->mlmext_info.bcn_interval)) {
-		/* the AP's beacons have shown it for one full interval: the link ends, as before */
+		/* the AP's beacons have shown it for more than one full interval: the link ends, as before */
 		ret = -1;
 		goto exit;
 	}

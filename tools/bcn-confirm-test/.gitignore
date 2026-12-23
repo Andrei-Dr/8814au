@@ -1,3 +1,4 @@
 bcn_confirm_test
 *.dSYM
 mutant.*
+hz.tmp

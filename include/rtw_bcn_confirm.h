@@ -16,28 +16,36 @@
  *   time it announces (count x beacon interval); nothing acts yet;
  * - a beacon of the network without the element, or naming another target,
  *   cancels it (another target starts a new pending switch);
- * - it acts when one full beacon interval has passed since first sight AND
- *   the announced time is at most one interval away, so no further beacon
- *   of the AP is due before it: on the beacon that says so, or on the
+ * - it acts when more than one full beacon interval has passed since first
+ *   sight, as the clock can tell it (rtw_csa_floor_ms()), AND the announced
+ *   time is at most one interval away (plus one clock step), so no further
+ *   beacon of the AP is due before it: on the beacon that says so, or on the
  *   watchdog (rtw_csa_pend_tick(), every RTW_DYNAMIC_CHECK_MS) for an AP
  *   that has left and sends no more beacons.
- * Two forged frames fit between two real beacons; one full interval gives
- * the real AP's next beacon its chance to cancel, so a forger must now keep
- * every real beacon of that interval from the station.
+ * Two forged frames fit between two real beacons; a wait longer than one
+ * whole interval holds a real beacon of the AP between them, which cancels,
+ * so a forger must now keep every real beacon of that wait from the station.
+ * The clock is jiffies: a difference read on it may be one step longer than
+ * the time that passed, and the interval in ms is rounded, so the floor is
+ * the interval rounded up plus the coarsest step (HZ 100: 10 ms).
  *
- * An honest AP announcing with a count of 2 or more is followed at its
- * count-1 beacon, one interval before the announced time; with a count of 0
- * or 1 the AP is gone before a second beacon, and the watchdog acts within
- * one interval plus one watchdog period of first sight.
+ * An honest AP announcing with a count of 3 or more is followed at its
+ * count-1 beacon, one interval before the announced time. With a count of
+ * 2 that beacon comes one interval after first sight, under the floor;
+ * with a count of 0 or 1 the AP is gone before a second beacon. The
+ * watchdog then acts within the floor plus one watchdog period of first
+ * sight.
  *
- * An element in mode 1 asks for silence: from first sight the station holds
- * its data frames (rtw_xmit_radio_held()) until the switch acts or the
+ * An element in mode 1 asks for silence: from first sight the data frames
+ * sent on the radio, by every interface on it, are held
+ * (rtw_xmit_radio_held()) until the switch acts or the
  * pending state ends (rtw_csa_pend_event()). That is the residual no
  * receiver can remove without beacon protection: a forged mode-1 element
- * holds the station's data until the next beacon of the network without
+ * holds the radio's data frames until the next beacon of the network without
  * it; when every real beacon of the wait is missed, until the switch acts,
- * at most count - 1 intervals (one, for a count of 0 or 1) after first
- * sight plus one watchdog period: 254 intervals plus 2 s at a count of 255.
+ * at most count - 1 intervals (the floor, a little over one interval, for a
+ * count of 0 to 2) after first sight plus one watchdog period: 254
+ * intervals plus 2 s at a count of 255.
  *
  * A channel switch action frame that came protected from the link's AP acts
  * at once, as before (process_csa_ie()).
@@ -76,12 +84,28 @@ static inline u32 rtw_csa_bi_tu(u16 bi_tu)
 	return bi_tu ? bi_tu : RTW_CSA_DFT_BI_TU;
 }
 
-/* the floor as it is before the margin: one interval, rounded down, no clock step */
+/*
+ * The coarsest step of the clock the times come from (jiffies at HZ 100): a
+ * difference read on it may be up to one step longer than the time that
+ * passed. A kernel built with a slower tick is refused here, so the claim
+ * holds for every build.
+ */
 #define RTW_CSA_CLOCK_STEP_MS 10
+#ifdef __KERNEL__
+#include <linux/param.h>
+#if HZ < 100
+#error "RTW_CSA_CLOCK_STEP_MS is the tick of HZ 100: a slower tick breaks the floor of a pending switch"
+#endif
+#endif
 
+/*
+ * The least wait from first sight to acting: the interval in ms rounded up,
+ * plus one clock step, so a wait the clock reads as this long really is
+ * longer than one whole interval.
+ */
 static inline u32 rtw_csa_floor_ms(u16 bi_tu)
 {
-	return rtw_csa_tu_ms(rtw_csa_bi_tu(bi_tu));
+	return (rtw_csa_bi_tu(bi_tu) * 128 + 124) / 125 + RTW_CSA_CLOCK_STEP_MS;
 }
 
 /*
@@ -126,10 +150,10 @@ static inline u8 rtw_csa_pend_step(struct rtw_csa_pend *p, enum rtw_csa_ev ev,
 		return 0;
 
 	elapsed = now_ms - p->first_ms;
-	if (elapsed < bi_ms)
+	if (elapsed < rtw_csa_floor_ms(bi_tu))
 		return 0;
 	left = elapsed < p->due_ms ? p->due_ms - elapsed : 0;
-	if (left > bi_ms)
+	if (left > bi_ms + RTW_CSA_CLOCK_STEP_MS)
 		return 0;
 
 	act = p->ch;
@@ -211,8 +235,9 @@ static inline u8 rtw_csa_pend_reset(struct rtw_csa_pend *p)
  * secondary channel on the other side from the one the link runs on (not
  * grouped: rtw_is_chbw_grouped()): the AP moved its secondary, or a sender
  * with no key says so. The link ends then, as it did at once before, but by
- * the confirm rule of a switch: only when such beacons span one full beacon
- * interval with none on the link's setting between them, so the real AP's
+ * the confirm rule of a switch: only when such beacons span more than one
+ * full beacon interval (rtw_csa_floor_ms()) with none on the link's setting
+ * between them, so the real AP's
  * next beacon cancels a forged one. @changed: this beacon is such a beacon.
  * Returns 1 when the link is to end now (the state is then cleared), else 0.
  */
@@ -232,7 +257,7 @@ static inline u8 rtw_bcn_chbw_step(struct rtw_bcn_chbw_pend *p, u8 changed, u32 
 		p->first_ms = now_ms;
 		return 0;
 	}
-	if (now_ms - p->first_ms < rtw_csa_tu_ms(rtw_csa_bi_tu(bi_tu)))
+	if (now_ms - p->first_ms < rtw_csa_floor_ms(bi_tu))
 		return 0;
 	p->active = 0;
 	return 1;

@@ -46,7 +46,7 @@ only cur_beacon_keys => ^_rtw_memcpy\(&pmlmepriv->cur_beacon_keys, &recv_beacon,
 in os_dep/linux/rtw_proc.c
 count 1 ->cur_beacon_keys
 
-rule a channel switch announced by a beacon of the joined network acts only by the pending rule of rtw_bcn_confirm.h: one full interval, canceled by a beacon without it
+rule a channel switch announced by a beacon of the joined network acts only by the pending rule of rtw_bcn_confirm.h: more than one full interval, canceled by a beacon without it
 in core/rtw_mlme_ext.c OnBeacon
 call rtw_csa_pend_frame\(padapter ?, ?pframe \+ WLAN_HDR_A3_LEN \+ _BEACON_IE_OFFSET_ ?, ?len - \(WLAN_HDR_A3_LEN \+ _BEACON_IE_OFFSET_\) ?, ?_TRUE\); inside if \(psta != NULL\) \{
 never process_csa_ie\(
@@ -132,7 +132,7 @@ order if \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) \{ => pmlmeinfo->state = W
 in core/rtw_mlme_ext.c linked_status_chk under CONFIG_DFS
 guard if \(!is_client_associated_to_ap\(padapter\)\) => rtw_csa_pend_end\(padapter\);
 
-rule the AP's beacons on the link's primary channel with the secondary on the other side from the link's end the link only by the confirm rule of rtw_bcn_confirm.h: one full interval of them with none on the link's setting between; the reference is the link's own channel setting, not the join's keys
+rule the AP's beacons on the link's primary channel with the secondary on the other side from the link's end the link only by the confirm rule of rtw_bcn_confirm.h: more than one full interval of them with none on the link's setting between; the reference is the link's own channel setting, not the join's keys
 in core/rtw_wlan_util.c rtw_check_bcn_info
 order if \(recv_beacon\.ch != pmlmeext->cur_channel\) => other_side = \(pmlmeext->cur_bwmode == CHANNEL_WIDTH_40 \|\| pmlmeext->cur_bwmode == CHANNEL_WIDTH_80\) && \(recv_beacon\.bw == CHANNEL_WIDTH_40 \|\| recv_beacon\.bw == CHANNEL_WIDTH_80\) && \(pmlmeext->cur_ch_offset == HAL_PRIME_CHNL_OFFSET_LOWER \|\| pmlmeext->cur_ch_offset == HAL_PRIME_CHNL_OFFSET_UPPER\) && \(recv_beacon\.offset == HAL_PRIME_CHNL_OFFSET_LOWER \|\| recv_beacon\.offset == HAL_PRIME_CHNL_OFFSET_UPPER\) && recv_beacon\.offset != pmlmeext->cur_ch_offset; => if \(rtw_bcn_chbw_step\(&pmlmepriv->chbw_pend, other_side ?, ?rtw_systime_to_ms\(rtw_get_current_time\(\)\), pmlmeext->mlmext_info\.bcn_interval\)\) \{
 guard if \(rtw_bcn_chbw_step\(&pmlmepriv->chbw_pend, other_side ?, ?rtw_systime_to_ms\(rtw_get_current_time\(\)\), pmlmeext->mlmext_info\.bcn_interval\)\) \{ => ret = -1; => goto exit; before _rtw_memcmp\(&recv_beacon, cur_beacon, sizeof\(recv_beacon\)\)
@@ -143,3 +143,7 @@ in core/rtw_mlme_ext.c rtw_join_bcn_keys_take
 need ^pmlmepriv->chbw_pend\.active = 0;$
 in core/rtw_mlme_ext.c
 count 1 chbw_pend
+
+rule the floor of a pending switch counts one tick of the slowest clock a build can have (HZ 100, 10 ms); a slower tick is refused at compile time next to the constant (proved by tools/bcn-confirm-test make hz-refusal)
+in include/rtw_bcn_confirm.h
+count 1 ^#define RTW_CSA_CLOCK_STEP_MS 10$

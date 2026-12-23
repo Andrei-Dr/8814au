@@ -2452,7 +2452,7 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 				 * path's count of it is taken back, so that it keeps no
 				 * link alive whose AP has gone. The AP's beacons on the
 				 * link's primary that have shown its secondary channel
-				 * moved for one full interval end the link, as before.
+				 * moved for more than one full interval end the link, as before.
 				 */
 				ret = rtw_check_bcn_info(padapter, pframe, len);
 				if (ret < 0) {
