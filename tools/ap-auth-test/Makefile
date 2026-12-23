@@ -15,7 +15,7 @@
 # the port an association stores for its entry (rtw_ap_assoc_port_set()),
 # the port of the group entry and the end of a key hand-over
 # (rtw_ap_group_port_open(), rtw_tx_key_handover_end()),
-# the daemon's removal of a station (cfg80211_rtw_del_station()),
+# the daemon's removal of a station (cfg80211_rtw_del_station(), rtw_cfg80211_del_authed_sta()),
 # the hold of an SAE frame (rtw_sae_preprocess()) and
 # the station table functions they call (allocation, lookup, free), cut out
 # of the source whole and run against frames, with the rest of the driver
@@ -154,7 +154,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	echo '#undef CONFIG_80211N_HT' >> $@
 	awk '/^#define RTW_EXT_AUTH_STATUS_CMD_LEN/ || /^void rtw_set_external_auth_status\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	awk '/^void rtw_cfg80211_external_auth_status\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(OSDEP)/ioctl_cfg80211.c >> $@
-	awk '/^static int\tcfg80211_rtw_del_station\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(OSDEP)/ioctl_cfg80211.c >> $@
+	awk '/^static bool rtw_cfg80211_del_authed_sta\(/ || /^static int\tcfg80211_rtw_del_station\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(OSDEP)/ioctl_cfg80211.c >> $@
 	awk '/^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ || \
 	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
 	     /^static bool rtw_sta_entry_free\(/ || /^u32\trtw_free_stainfo\(/ || /^bool rtw_free_stainfo_session\(/ || \

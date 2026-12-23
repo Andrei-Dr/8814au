@@ -9,6 +9,7 @@
  * walk back to their heads with the counts the table keeps.
  */
 #include <limits.h>
+#include <signal.h>
 #include <unistd.h>
 #include "shim.h"
 #include "rtw_rx_ie.h"
@@ -4521,11 +4522,41 @@ static int daemon_removes(const u8 *mac)
 	return cfg80211_rtw_del_station(&wiphy_world, &ndev, &p);
 }
 
+/*
+ * A removal under a clock. A walk that never leaves an entry would hang the
+ * run, in the hold of the list's lock: the clock ends the run and says which
+ * case it was.
+ */
+static const char *clocked;
+
+static void clock_ran_out(int sig)
+{
+	static const char head[] = "ap-auth-test: no end within the clock: ";
+
+	(void)sig;
+	if (write(2, head, sizeof(head) - 1) < 0 || (clocked && write(2, clocked, strlen(clocked)) < 0) || write(2, "\n", 1) < 0)
+		_exit(2);
+	_exit(1);
+}
+
+static int daemon_removes_clocked(const u8 *mac, const char *what)
+{
+	int r;
+
+	clocked = what;
+	signal(SIGALRM, clock_ran_out);
+	alarm(20);
+	r = daemon_removes(mac);
+	alarm(0);
+	signal(SIGALRM, SIG_DFL);
+	return r;
+}
+
 static void test_the_daemon_removes_a_station(void)
 {
-	struct sta_info *a, *b, *c, *d;
+	struct sta_info *a, *b, *c, *d, *e;
 	u32 sb;
-	int r;
+	int r, free_before, counted;
 
 	/*
 	 * Three stations of a network with key management. A and C have their
@@ -4556,10 +4587,10 @@ static void test_the_daemon_removes_a_station(void)
 	if (left.n == 1)
 		left_event_runs(0);
 	CHECK(!rtw_get_stainfo(sp, STA_B), "handshake: the entry is still in the table after its delete event");
-	/* asked again, the removal finds no association: nothing ends twice */
+	/* asked again, the table holds no entry of that address: nothing ends twice, and the daemon is told so */
 	r = daemon_removes(STA_B);
-	CHECK(r == 0 && left.n == 0 && sp->asoc_list_cnt == 2 && ON_ASOC(a) && ON_ASOC(c), "handshake: a second removal ended %d associations, %u on the list",
-	      left.n, sp->asoc_list_cnt);
+	CHECK(r == -ENOENT && left.n == 0 && sp->asoc_list_cnt == 2 && ON_ASOC(a) && ON_ASOC(c),
+	      "handshake: a second removal returned %d and ended %d associations, %u on the list", r, left.n, sp->asoc_list_cnt);
 	table_ok("a second removal of that station");
 
 	/* a station with its key is removed as before, by the same teardown */
@@ -4567,6 +4598,14 @@ static void test_the_daemon_removes_a_station(void)
 	CHECK(r == 0 && left.n == 1 && left.sta[0] == c && left.active && left.enqueue && left.rx_end && left.reason == WLAN_REASON_PREV_AUTH_NOT_VALID,
 	      "keyed: the removal ended %d associations (returned %d)", left.n, r);
 	CHECK(left.locked == 1 && !left.linked && !ON_ASOC(c) && ON_ASOC(a), "keyed: the entry is %s the list at its teardown", left.linked ? "on" : "off");
+	/*
+	 * Asked again while that teardown is under way (the entry off the list
+	 * and in the table, its delete event not run): the removal is being
+	 * done. Nothing ends twice, and that is no error.
+	 */
+	r = daemon_removes(STA_C);
+	CHECK(r == 0 && left.n == 0 && rtw_get_stainfo(sp, STA_C) == c && ON_ASOC(a) && sp->asoc_list_cnt == 1,
+	      "keyed: a second removal ahead of the delete event returned %d and ended %d associations", r, left.n);
 
 	/* a station that named no key management (an open network): no pairwise key either, and removed as before */
 	world();
@@ -4589,11 +4628,9 @@ static void test_the_daemon_removes_a_station(void)
 	b = associated(STA_B, 0, 1);
 	rtw_list_delete(&b->hash_list);
 	b->session = rtw_sta_session_end(b->session);
-	alarm(20);
-	r = daemon_removes(STA_B);
-	alarm(0);
-	CHECK(r == 0 && left.n == 0 && ON_ASOC(b) && ON_ASOC(a) && sp->asoc_list_cnt == 2,
-	      "on its way out: the removal ended %d associations, %u on the list", left.n, sp->asoc_list_cnt);
+	r = daemon_removes_clocked(STA_B, "an entry on its way out of the association list");
+	CHECK(r == -ENOENT && left.n == 0 && ON_ASOC(b) && ON_ASOC(a) && sp->asoc_list_cnt == 2,
+	      "on its way out: the removal returned %d and ended %d associations, %u on the list", r, left.n, sp->asoc_list_cnt);
 
 	/*
 	 * The same entry, and the station back in another one behind it on the
@@ -4607,13 +4644,62 @@ static void test_the_daemon_removes_a_station(void)
 	b->session = rtw_sta_session_end(b->session);
 	c = associated(STA_B, 0, 1);
 	sb = c ? c->session : 0;
-	alarm(20);
-	r = daemon_removes(STA_B);
-	alarm(0);
+	r = daemon_removes_clocked(STA_B, "an entry on its way out of the association list, the station back");
 	CHECK(r == 0 && c && c != b && left.n == 1 && left.sta[0] == c && left.session[0] == sb && ON_ASOC(b) && !ON_ASOC(c) && ON_ASOC(a),
 	      "on its way out, the station back: the removal ended %d associations, the new entry is %s the list", left.n, c && ON_ASOC(c) ? "on" : "off");
 
-	/* what a removal leaves alone: an address the table does not hold, a station that only authenticated, the group's */
+	/*
+	 * A station that authenticated and has not associated: its entry is on
+	 * the authentication list alone. The removal takes the one named off
+	 * that list and frees it, as the list's expiry would have: no
+	 * association ends, and the entry is back in the pool.
+	 */
+	world();
+	rx_auth(STA_B, 0, 1);
+	rx_auth(STA_C, 0, 1);
+	rx_auth(STA_D, 0, 1);
+	b = rtw_get_stainfo(sp, STA_B);
+	c = rtw_get_stainfo(sp, STA_C);
+	d = rtw_get_stainfo(sp, STA_D);
+	CHECK(b && c && d && ON_AUTH(b) && ON_AUTH(c) && ON_AUTH(d) && sp->auth_list_cnt == 3 && sp->auth_list.next == &b->auth_list,
+	      "authenticated only: the three stations are not on the authentication list in order");
+	free_before = pool_len();
+	counted = sp->asoc_sta_count;
+	r = daemon_removes(STA_C);
+	CHECK(r == 0 && left.n == 0 && !rtw_get_stainfo(sp, STA_C) && !ON_AUTH(c) && sp->auth_list_cnt == 2 && ON_AUTH(b) && ON_AUTH(d),
+	      "authenticated only: the removal returned %d, %u on the authentication list, the entry %s the table", r, sp->auth_list_cnt,
+	      rtw_get_stainfo(sp, STA_C) ? "in" : "out of");
+	CHECK(pool_len() == free_before + 1 && sp->asoc_sta_count == counted - 1 && c && !rtw_sta_session_live(c->session)
+	      && sp->asoc_list_cnt == 0,
+	      "authenticated only: %d entries free (%d before), %d counted (%d before)", pool_len(), free_before, sp->asoc_sta_count, counted);
+	table_ok("the daemon's removal of a station that only authenticated");
+	/* asked again: the table holds no entry of that address */
+	r = daemon_removes(STA_C);
+	CHECK(r == -ENOENT && left.n == 0 && sp->auth_list_cnt == 2 && pool_len() == free_before + 1,
+	      "authenticated only, asked again: returned %d, %u on the authentication list", r, sp->auth_list_cnt);
+	table_ok("a second removal of a station that only authenticated");
+
+	/*
+	 * An entry on its way out of the authentication list (unhashed, its
+	 * session over, on the list until its free takes it off) is left to
+	 * that free; the walk has stepped on before it passes over it. And
+	 * when the station is back in another entry by then, behind that one
+	 * on the list, the new entry is the one that goes.
+	 */
+	if (d) {
+		rtw_list_delete(&d->hash_list);
+		d->session = rtw_sta_session_end(d->session);
+	}
+	r = daemon_removes_clocked(STA_D, "an entry on its way out of the authentication list");
+	CHECK(r == -ENOENT && ON_AUTH(d) && ON_AUTH(b) && sp->auth_list_cnt == 2 && pool_len() == free_before + 1,
+	      "authenticated only, on its way out: returned %d, %u on the authentication list, %d entries free", r, sp->auth_list_cnt, pool_len());
+	rx_auth(STA_D, 0, 1);
+	e = rtw_get_stainfo(sp, STA_D);
+	r = daemon_removes_clocked(STA_D, "an entry on its way out of the authentication list, the station back");
+	CHECK(r == 0 && e && e != d && !rtw_get_stainfo(sp, STA_D) && ON_AUTH(d) && !ON_AUTH(e) && ON_AUTH(b) && sp->auth_list_cnt == 2,
+	      "authenticated only, on its way out, the station back: returned %d, %u on the authentication list", r, sp->auth_list_cnt);
+
+	/* what a removal leaves alone: an address the table does not hold (the daemon is told so), the group's (refused) */
 	world();
 	a = associated(STA_A, 0, 1);
 	b = associated(STA_B, 0, 1);
@@ -4621,10 +4707,8 @@ static void test_the_daemon_removes_a_station(void)
 	rx_auth(STA_D, 0, 1);
 	d = rtw_get_stainfo(sp, STA_D);
 	r = daemon_removes(STA_C);
-	CHECK(r == 0 && left.n == 0 && ON_ASOC(a) && ON_ASOC(b) && sp->asoc_list_cnt == 2, "another address: %d associations ended", left.n);
-	r = daemon_removes(STA_D);
-	CHECK(r == 0 && left.n == 0 && d && rtw_get_stainfo(sp, STA_D) == d && ON_AUTH(d) && sp->auth_list_cnt == 1 && sp->asoc_list_cnt == 2,
-	      "authenticated only: the removal ended %d associations, %u on the authentication list", left.n, sp->auth_list_cnt);
+	CHECK(r == -ENOENT && left.n == 0 && ON_ASOC(a) && ON_ASOC(b) && sp->asoc_list_cnt == 2 && d && ON_AUTH(d) && sp->auth_list_cnt == 1,
+	      "another address: returned %d, %d associations ended, %u on the authentication list", r, left.n, sp->auth_list_cnt);
 	r = daemon_removes(BCAST);
 	CHECK(r == -EINVAL && left.n == 0 && left.rx_ends == 0 && sp->asoc_list_cnt == 2, "group address: returned %d, %d associations ended", r, left.n);
 	table_ok("removals that name no association");
@@ -4664,10 +4748,15 @@ static void test_the_daemon_removes_a_station(void)
 	r = daemon_removes(STA_B);
 	CHECK(r == 0 && left.n == 1 && left.sta[0] == b && left.reason == WLAN_REASON_PREV_AUTH_NOT_VALID && !ON_ASOC(b) && ON_ASOC(a),
 	      "AP, BSS not up: returned %d, %d associations ended", r, left.n);
+	r = daemon_removes(STA_C);
+	CHECK(r == -ENOENT && left.n == 0 && ON_ASOC(a), "AP, BSS not up, another address: returned %d, %d associations ended", r, left.n);
 	ad.mlmepriv.fw_state = WIFI_MESH_STATE;
 	r = daemon_removes(STA_A);
 	CHECK(r == 0 && left.n == 1 && left.sta[0] == a && left.active && left.reason == WLAN_REASON_DEAUTH_LEAVING && !ON_ASOC(a) && sp->asoc_list_cnt == 0,
 	      "mesh: returned %d, %d associations ended, reason %u", r, left.n, left.reason);
+	/* a mesh keeps its answer for an address neither list holds: its peers are held in the peer link table too */
+	r = daemon_removes(STA_C);
+	CHECK(r == 0 && left.n == 0, "mesh, another address: returned %d, %d associations ended", r, left.n);
 	table_ok("removals by the role alone");
 	ad.mlmepriv.fw_state = WIFI_ASOC_STATE | WIFI_AP_STATE;
 

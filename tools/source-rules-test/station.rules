@@ -869,3 +869,45 @@ in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_del_station
 guard if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{ => return -EINVAL; before (rtw_flush_all_cam_cmd\(|_enter_critical_bh\()
 never _FW_LINKED
 count 1 check_fwstate\(
+
+# The daemon's removal of a station by its address walked the association
+# list only. A station that authenticated and had not associated is on the
+# authentication list alone: the handler found nothing, did nothing, and
+# reported the removal as done, and the entry stayed until that list's expiry
+# freed it. Such an entry goes now, the way the expiry frees one: off the list
+# and its session read in ONE hold of the list's lock, freed after the lock
+# was let go, by that session (the free takes the lock itself; an entry given
+# back since, or whose station holds a new session by then, is left alone).
+# An entry whose session is over is on its way out and is passed over, after
+# the walk's step to the next entry: its own free takes it off the list.
+rule the daemon's removal of a station that only authenticated takes its entry off the authentication list in the hold of that list's lock in which its session was read, passes over an entry whose session is over, and frees the entry by that session after the lock was let go
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_del_authed_sta
+guard if \(_rtw_memcmp\(\(u8 \*\)mac, psta->cmn.mac_addr, ETH_ALEN\)\) \{ => rtw_list_delete\(&psta->auth_list\); => pstapriv->auth_list_cnt--; => authed = psta; => break;
+guard if \(!rtw_sta_session_live\(session\)\) => continue; before if \(_rtw_memcmp\(\(u8 \*\)mac, psta->cmn.mac_addr, ETH_ALEN\)\) \{
+order plist = get_next\(plist\); => session = READ_ONCE\(psta->session\); => if \(!rtw_sta_session_live\(session\)\)
+order _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_free_stainfo_session\(padapter, authed, session\);
+call rtw_free_stainfo_session\(padapter, authed, session\);
+never rtw_free_stainfo\(
+count 1 rtw_free_stainfo_session\(
+count 1 session = READ_ONCE\(psta->session\);
+in os_dep/linux/ioctl_cfg80211.c
+held rtw_list_delete\(&psta->auth_list\); => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+held pstapriv->auth_list_cnt--; => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+
+# What the daemon is told. The authentication list is asked only when no
+# association of the address ended, and after the association list's lock
+# was let go (the two locks are never held together). -ENOENT, the answer
+# mac80211 gives and hostapd takes for a removal that is done, only when
+# neither list held the address AND the table holds no entry for it, on an
+# AP: an entry that is in the table and on neither list is one whose teardown
+# is under way, and a mesh keeps its answer (its peers are held in the peer
+# link table too).
+rule the daemon's removal of a station asks the authentication list when no association ended, and answers -ENOENT only on an AP, for an address that neither list held and the table does not hold
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_del_station
+guard if \(!removed\) => removed = rtw_cfg80211_del_authed_sta\(padapter, target_mac\);
+guard if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\) => ret = -ENOENT;
+guard if \(_rtw_memcmp\(\(u8 \*\)target_mac, psta->cmn.mac_addr, ETH_ALEN\)\) \{ => removed = true;
+order _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => if \(!removed\) => if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)
+count 1 removed = true;
+count 1 removed = rtw_cfg80211_del_authed_sta\(
+count 1 ret = -ENOENT;
