@@ -1,0 +1,6 @@
+*.dSYM/
+bf_entry_test
+bf_types.h
+bf_funcs.h
+ubsan.log
+mutant.*/
