@@ -144,6 +144,14 @@ order psta->sta_recvpriv\.defrag_start = rtw_get_current_time\(\); => psta->sta_
 in core/rtw_recv.c
 count 1 defrag_session = session;
 
+# TKIP countermeasures close the link at the second MIC failure in 60 s.
+# A frame whose packet number its key already took (RTW_RX_STALE, the test
+# rtw_rx_replay_check() makes when the frame is delivered) is a copy: it is
+# dropped as a replay before its MIC is computed, and reports nothing.
+rule a TKIP frame that fails the replay test is dropped before its MIC is computed and reports no MIC failure
+in core/rtw_recv.c recvframe_chkmic
+guard if \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{ => rtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\); => goto exit; before rtw_seccalctkipmic\(
+
 # The association request echoes the joined AP's HT capabilities element
 # through the driver's own 26-byte copy (pmlmeinfo->HT_caps): the AP's
 # length byte bounds neither the copy nor what is sent from it.

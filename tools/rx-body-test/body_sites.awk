@@ -138,7 +138,7 @@ END {
 		fail("recvframe_chkmic() reports a group TKIP frame's MIC failure while a replacement of its key ID's group key waits for its set-key command")
 
 	# every frame it refuses is counted once, there and not by the caller
-	if (count(b, "res=_FAIL;") != count(b, "rtw_rx_drop(") || count(b, "res=_FAIL;") != 6 \
+	if (count(b, "res=_FAIL;") != count(b, "rtw_rx_drop(") || count(b, "res=_FAIL;") != 7 \
 	    || !pos_tok(b, "if(!rtw_group_key_slot_ready(psecuritypriv,prxattrib->key_index)){rtw_rx_drop(&adapter->recvpriv,RTW_RX_SKIP_DECRYPT);res=_FAIL;", 1) \
 	    || !pos_tok(body["recvframe_chk_defrag"], "if(recvframe_chkmic(padapter,prtnframe)==_FAIL){rtw_free_recvframe(prtnframe,pfree_recv_queue);", 1) \
 	    || count(body["recvframe_chk_defrag"], "recvframe_chkmic(") != 1)
