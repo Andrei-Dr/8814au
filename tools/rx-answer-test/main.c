@@ -909,17 +909,21 @@ static void test_sa_query_park_role(void)
 /*
  * The longest one procedure stays open for a dozing station, whatever it
  * claims: the largest listen interval, every request owed, the answer
- * never comes. With no poll, five waits of 410 ms; with the request
- * released at the last moment of each wait, the retry interval more each
- * time: RTW_SA_QUERY_TRIES x (410 + 201) ms is the bound.
+ * never comes. With no poll, five waits of 410 ms (2050). With each
+ * request released at the last moment of its wait, the retry interval
+ * more each time, the procedure meets its deadline, 2500 ms after its
+ * first request: the fifth try is cut short and the verdict comes then.
+ * So too when the station is awake for its fifth try, which goes out at
+ * once. Every timer armed ends by the deadline. A station that never
+ * dozes keeps its five retry intervals (1005 ms).
  */
 static void test_sa_query_doze_longest(void)
 {
 	struct rig r;
 	unsigned long t0;
-	int fires, poll, released;
+	int fires, mode, released;
 
-	for (poll = 0; poll < 2; poll++) {
+	for (mode = 0; mode < 3; mode++) {
 		park_init(&r, WIFI_AP_STATE | _FW_LINKED);
 		sq_sta.listen_interval = 65535;
 		sq_doze = 1;
@@ -928,20 +932,40 @@ static void test_sa_query_doze_longest(void)
 		sq_start();
 		CHECK(sq_sta.sa_query.owed && sq_sta.dot11w_expire_timer.ms == 410, "the longest procedure: the first request not owed at 410 ms");
 		for (fires = 0; fires < 2 * RTW_SA_QUERY_TRIES && sq.verdicts == 0; fires++) {
-			if (poll && sq_sta.sa_query.owed) {
+			if (mode && sq_sta.sa_query.owed) {
 				clock_ms += sq_sta.dot11w_expire_timer.ms - 1;
 				released += rtw_sa_query_release(&r.a[0], &sq_sta);
+				/* awake from then on: the fifth try goes out at once */
+				if (mode == 2 && sq_sta.sa_query.sent == RTW_SA_QUERY_TRIES - 1)
+					sq_sta.state = 0;
 			}
+			CHECK(!sq_sta.dot11w_expire_timer.armed || clock_ms + sq_sta.dot11w_expire_timer.ms <= t0 + 2500,
+			      "the longest procedure: a timer armed past the deadline");
 			if (!sq_fire())
 				break;
 		}
 		sq_doze = 0;
 		CHECK(sq.verdicts == 1 && sq_sta.sa_query.sent == 0, "the longest procedure: no verdict");
-		CHECK(released == (poll ? RTW_SA_QUERY_TRIES : 0) && rel.sent == released, "the longest procedure: not every request released");
-		CHECK(clock_ms - t0 == (poll ? RTW_SA_QUERY_TRIES * (409 + RTW_SA_QUERY_RETRY_MS) : RTW_SA_QUERY_TRIES * 410),
-		      "the longest procedure: open for another time");
-		CHECK(clock_ms - t0 <= RTW_SA_QUERY_TRIES * (410 + RTW_SA_QUERY_RETRY_MS), "the longest procedure: open past 3055 ms");
+		CHECK(released == (mode == 0 ? 0 : mode == 1 ? RTW_SA_QUERY_TRIES : RTW_SA_QUERY_TRIES - 1) && rel.sent == released,
+		      "the longest procedure: not every owed request released");
+		CHECK(sq.requests == (mode == 2), "the longest procedure: a request sent at once to a dozing station");
+		CHECK(clock_ms - t0 == (mode == 0 ? RTW_SA_QUERY_TRIES * 410 : 2500), "the longest procedure: open for another time");
+		CHECK(clock_ms - t0 <= 2500, "the longest procedure: open past its deadline");
 	}
+
+	/* a station that never dozes, whatever it claims: five requests at once, the verdict a retry interval after the fifth */
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	sq_sta.listen_interval = 65535;
+	sq_sta.state = 0;
+	sq_doze = 1;
+	t0 = clock_ms;
+	sq_start();
+	for (fires = 0; fires < 2 * RTW_SA_QUERY_TRIES && sq.verdicts == 0; fires++)
+		if (!sq_fire())
+			break;
+	sq_doze = 0;
+	CHECK(sq.requests == RTW_SA_QUERY_TRIES && sq.verdicts == 1 && rel.sent == 0, "a station awake: not five requests, then the verdict");
+	CHECK(clock_ms - t0 == RTW_SA_QUERY_TRIES * RTW_SA_QUERY_RETRY_MS, "a station awake: not five retry intervals");
 }
 
 static void test_sa_query(void)
