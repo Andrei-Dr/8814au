@@ -7,7 +7,8 @@
 # rtw_wx_wep_refused()), iwe_stream_wps_process() and rtw_set_encryption() cut out of
 # os_dep/linux/ioctl_linux.c, the setting epoch's entry cut out of
 # os_dep/linux/mlme_linux.c, the removal of a deleted key cut out of
-# core/rtw_mlme.c and core/rtw_security.c, the cipher a key ID's CAM entry
+# core/rtw_mlme.c and core/rtw_security.c, the write of the group transmit
+# number (rtw_tx_key_group_pn_set(), core/rtw_xmit.c), the cipher a key ID's CAM entry
 # is written with (rtw_shared_key_cam_cipher()), and the element getters of
 # core/rtw_ieee80211.c (../rx-parser-test makes those), not copies.
 #
@@ -93,7 +94,7 @@ setters_defs.h: $(DEF_HDRS) $(INC)/wlan_bssdef.h $(INC)/rtw_pwrctrl.h $(INC)/iee
 
 # The handlers, cut out of their source files whole.
 setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_security.h $(INC)/ieee80211.h $(CORE)/rtw_security.c \
-		$(CORE)/rtw_mlme.c Makefile
+		$(CORE)/rtw_mlme.c $(CORE)/rtw_xmit.c Makefile
 	: > $@
 	@for f in '^static inline u32 rtw_wep_key_len[(]' "$(INC)/rtw_security.h" \
 	          '^static inline void rtw_wep_key_copy[(]' "$(INC)/rtw_security.h" \
@@ -107,6 +108,7 @@ setters_extract.h: $(OSDEP)/ioctl_linux.c $(OSDEP)/mlme_linux.c $(INC)/rtw_secur
 	          '^static inline bool rtw_cipher_rsn[(]' "$(INC)/rtw_security.h" \
 	          '^static inline bool rtw_wep_key_add_refused[(]' "$(INC)/rtw_security.h" \
 	          '^static inline int is_broadcast_mac_addr[(]' "$(INC)/ieee80211.h" \
+	          '^void rtw_tx_key_group_pn_set[(]' "$(CORE)/rtw_xmit.c" \
 	          '^void rtw_shared_key_remove[(]' "$(CORE)/rtw_security.c" \
 	          '^u8 rtw_shared_key_cam_cipher[(]' "$(CORE)/rtw_security.c" \
 	          '^int rtw_shared_key_delete[(]' "$(CORE)/rtw_mlme.c" \

@@ -184,6 +184,14 @@ mutant "AP keys: a WEP key given after the transmit key gets no entry" $L \
 mutant "AP keys: the group key gets no entry" $L \
 	's/\n\t\t\trtw_set_key\(padapter, psecuritypriv, param->u\.crypt\.idx, 1, _TRUE\);\n/\n/'
 
+# the AP's group transmit number: the request's sequence value, written under the key lock
+mutant "group PN: the helper writes no number" core/rtw_xmit.c \
+	's/(void rtw_tx_key_group_pn_set\(struct sta_info \*bcmc_sta, u64 pn\)\n\{\n(?:[^\n]*\n)*?)\tbcmc_sta->dot11txpn\.val = pn;\n/$1/'
+mutant "group PN: the helper writes the number outside the key lock" core/rtw_xmit.c \
+	's/(void rtw_tx_key_group_pn_set\(struct sta_info \*bcmc_sta, u64 pn\)\n\{\n(?:[^\n]*\n)*?)\tspin_lock_irqsave\(&sx->tx_key_lock, flags\);\n(\tbcmc_sta->dot11txpn\.val = pn;\n)\tspin_unlock_irqrestore\(&sx->tx_key_lock, flags\);\n/$1\t(void)sx;\n\t(void)flags;\n$2/'
+mutant "group PN: the setter leaves the number out" $L \
+	's/\t\t\t\trtw_tx_key_group_pn_set\(pbcmc_sta, RTW_GET_LE64\(param->u\.crypt\.seq\)\);\n//'
+
 # 802.1X dynamic WEP: a WEP key of one station is refused with -EINVAL before the station is looked up
 mutant "dynamic WEP: the AP's private ioctl looks the station up first (one not there ends with 0)" $L \
 	's/(\tif \(strcmp\(param->u\.crypt\.alg, "WEP"\) == 0 && )!is_broadcast_mac_addr\(param->sta_addr\)\) \{/${1}psta) {/'

@@ -171,6 +171,37 @@ struct wlan_network {
 typedef int _irqL;
 typedef int _lock;
 
+/*
+ * include/rtw_xmit.h: the station's key lock, the one a group-addressed frame
+ * draws its number under (core/rtw_xmit.c, rtw_tx_key_group_pn_set()). The
+ * model keeps what the extracted code can get wrong: the lock is taken and
+ * released in pairs and never twice, and every take is counted, so the tests
+ * see that the number was written under it.
+ */
+struct sta_xmit_priv {
+	_lock tx_key_lock;
+};
+static unsigned int t_tx_key_lock_takes;
+#define spin_lock_irqsave(l, f) \
+	do { \
+		if (*(l)) { \
+			fprintf(stderr, "tx_key_lock taken while held\n"); \
+			abort(); \
+		} \
+		*(l) = 1; \
+		(f) = 0; \
+		t_tx_key_lock_takes++; \
+	} while (0)
+#define spin_unlock_irqrestore(l, f) \
+	do { \
+		if (!*(l)) { \
+			fprintf(stderr, "tx_key_lock released while free\n"); \
+			abort(); \
+		} \
+		(void)(f); \
+		*(l) = 0; \
+	} while (0)
+
 /* include/sta_info.h: the members the legacy set-key handler writes for a station */
 struct sta_info {
 	struct {
@@ -182,6 +213,7 @@ struct sta_info {
 	u32 dot118021XPrivacy;
 	union pn48 dot11txpn;
 	union pn48 dot11rxpn;
+	struct sta_xmit_priv sta_xmitpriv;
 	u8 ieee8021x_blocked;
 	u8 bpairwise_key_installed;
 	u32 state;
@@ -210,6 +242,7 @@ typedef struct _adapter {
 	struct mlme_priv mlmepriv;
 	struct mlme_ext_priv mlmeextpriv;
 	struct sta_priv stapriv;
+	struct sta_info *bcmc_sta;	/* the broadcast station's entry, NULL for none */
 	struct rtw_sec_epoch sec_epoch;
 	_lock security_key_mutex;
 	struct pwrctrl_priv pwrctl;
@@ -297,8 +330,7 @@ static inline struct sta_info *rtw_get_stainfo_session(struct sta_priv *p, const
 }
 static inline struct sta_info *rtw_get_bcmc_stainfo(_adapter *a)
 {
-	(void)a;
-	return NULL;
+	return a->bcmc_sta;
 }
 static inline void rtw_ap_group_port_open(_adapter *a, struct sta_info *sta)
 {

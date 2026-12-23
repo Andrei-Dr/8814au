@@ -532,7 +532,8 @@ static void test_enc(void)
 }
 
 /* the legacy hostapd interface's set-key request for station sta (NULL: a default key, broadcast address) */
-static int set_key_sta(const u8 *sta, const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
+static int set_key_sta_seq(const u8 *sta, const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len,
+			   const u8 *seq)
 {
 	struct ieee_param *p = calloc(1, sizeof(*p) + key_len);
 	int ret;
@@ -546,9 +547,16 @@ static int set_key_sta(const u8 *sta, const char *alg, u8 idx, u8 set_tx, const 
 	p->u.crypt.set_tx = set_tx;
 	p->u.crypt.key_len = key_len;
 	memcpy(p->u.crypt.key, key, key_len);
+	if (seq)
+		memcpy(p->u.crypt.seq, seq, sizeof(p->u.crypt.seq));
 	ret = rtw_set_encryption(&t_dev, p, sizeof(*p) + key_len);
 	free(p);
 	return ret;
+}
+
+static int set_key_sta(const u8 *sta, const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
+{
+	return set_key_sta_seq(sta, alg, idx, set_tx, key, key_len, NULL);
 }
 
 static int set_key(const char *alg, u8 idx, u8 set_tx, const char *key, u16 key_len)
@@ -856,6 +864,44 @@ static void test_ap_keys(void)
 	CHECK(set_key("CCMP", 1, 1, "0123456789abcdef", 16) == 0 && a->keys_set == 1 && a->key_set[0].keyid == 1 &&
 	      a->key_set[0].set_tx && a->key_set[0].algorithm == _AES_,
 	      "the AP's CCMP group key is not written from its key ID, as the transmit key");
+
+	/*
+	 * The group transmit number: the sequence value of the request is the
+	 * number the broadcast station's entry holds afterwards, written once,
+	 * under the lock a group frame draws it under (rtw_tx_key_group_pn_set()).
+	 * A BSS with no such entry takes the key and writes no number.
+	 */
+	{
+		static const u8 seq[8] = { 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01 };
+		struct sta_info bcmc;
+		unsigned int takes;
+
+		a = fresh();
+		sec = &a->securitypriv;
+		memset(&bcmc, 0, sizeof(bcmc));
+		bcmc.dot11txpn.val = 0x1111;
+		a->bcmc_sta = &bcmc;
+		set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+		a->mlmeextpriv.bstart_bss = 1;
+		sec->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+		takes = t_tx_key_lock_takes;
+		CHECK(set_key_sta_seq(NULL, "CCMP", 1, 1, "0123456789abcdef", 16, seq) == 0 &&
+		      bcmc.dot11txpn.val == 0x0102030405060708ULL,
+		      "the group transmit number is 0x%llx, not the request's sequence value",
+		      (unsigned long long)bcmc.dot11txpn.val);
+		CHECK(t_tx_key_lock_takes == takes + 1 && bcmc.sta_xmitpriv.tx_key_lock == 0,
+		      "the group transmit number was written outside the key lock or the lock was left taken");
+
+		a = fresh();
+		sec = &a->securitypriv;
+		set_fwstate(&a->mlmepriv, WIFI_AP_STATE);
+		a->mlmeextpriv.bstart_bss = 1;
+		sec->dot11AuthAlgrthm = dot11AuthAlgrthm_8021X;
+		takes = t_tx_key_lock_takes;
+		CHECK(set_key_sta_seq(NULL, "CCMP", 1, 1, "0123456789abcdef", 16, seq) == 0 &&
+		      sec->binstallGrpkey == _TRUE && t_tx_key_lock_takes == takes,
+		      "a BSS with no broadcast station entry did not take its group key, or took a lock for no number");
+	}
 }
 
 /* a scanned network's elements behind the fixed fields of a beacon, in an object that ends with them */
