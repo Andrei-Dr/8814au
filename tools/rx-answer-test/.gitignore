@@ -1,0 +1,4 @@
+rx_answer_test
+extract.h
+*.dSYM/
+mutant.*/

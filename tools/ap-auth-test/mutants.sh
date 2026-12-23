@@ -218,7 +218,7 @@ R=rtw_recv.c
 mutant "to the DS: only a sender without an entry is answered, an entry that never associated sends data" $R \
 	's/if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{/if (*psta == NULL) {/'
 mutant "to the DS: an entry that is not associated is dropped without the class 3 answer" $R \
-	's/(if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{\n\t\t\tif \()!IS_RADAR_DETECTED/$1*psta == NULL \&\& !IS_RADAR_DETECTED/'
+	's/(if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{\n#ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL\n\t\t\t)(recv_answer_class3\(adapter, pattrib->src\);)/$1if (*psta == NULL)\n\t\t\t\t$2/'
 mutant "to the DS: the association asked behind the power-save processing" $R \
 	's/if \(\*psta == NULL \|\| !rtw_ap_sta_associated\(\*psta\)\) \{/if (*psta == NULL || (process_pwrbit_data(adapter, precv_frame, *psta), !rtw_ap_sta_associated(*psta))) {/'
 mutant "without DS bits: an entry that is not associated sends data to the AP" $R \
