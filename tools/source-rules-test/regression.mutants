@@ -4387,3 +4387,31 @@ perl s/\tpmlmeext->bw_widen_asked = 0;\n(\tif \(due\) \{\n)/$1/
 mutant regression 2294 (bw-follow.rules): a link that ended while the radio was tuned gets its entry widened and a rate mask queued behind the entry's removal
 file core/rtw_mlme_ext.c
 perl s/ && psta && \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\);/ && psta;/
+
+mutant regression 1910 (assoc-offset.rules): the side an association response names is written to the link without asking the channel set
+file core/rtw_mlme.c
+perl s/(\t\t\tif \(take == RTW_ASSOC_OFFSET_ASK)\n\t\t\t    && rtw_rfctl_chset_sta_side_whole\([^\n]*, rsp_offset\)\)\n/$1)\n/
+
+mutant regression 1911 (assoc-offset.rules): whatever the response names is asked about and written, past the rule: no side, which the set is asked about as the upper one, takes a wide link's side away
+file core/rtw_mlme.c
+perl s/\t\t\tif \(take == RTW_ASSOC_OFFSET_ASK\n\t\t\t    && (rtw_rfctl_chset_sta_side_whole\([^\n]*, rsp_offset\))\)\n/\t\t\tif ($1)\n/
+
+mutant regression 1912 (assoc-offset.rules): a response that names no side writes none to a link wider than 20 MHz, in a second place
+file core/rtw_mlme.c
+perl s/(\t\t\telse if \(take != RTW_ASSOC_OFFSET_SAME\)\n)/\t\t\telse if (take == RTW_ASSOC_OFFSET_KEEP)\n\t\t\t\tpmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;\n$1/
+
+mutant regression 1913 (assoc-offset.rules): the link is made 20 MHz wide when the response is in, after the request told the AP how wide the station receives
+file core/rtw_mlme.c
+perl s/(\t\t\tif \(take == RTW_ASSOC_OFFSET_ASK\n)/\t\t\tif (take == RTW_ASSOC_OFFSET_KEEP)\n\t\t\t\tpmlmeext->cur_bwmode = CHANNEL_WIDTH_20;\n$1/
+
+mutant regression 1914 (assoc-offset.rules): the response's side is read from the element's byte in place, past rtw_ht_op_sta_offset(), and the reserved value names a side
+file core/rtw_mlme.c
+perl s/u8 rsp_offset = rtw_ht_op_sta_offset\(pmlmeinfo->HT_info\.infos\[0\]\);/u8 rsp_offset = (pmlmeinfo->HT_info.infos[0] & 0x3) == EXTCHNL_OFFSET_UPPER ? HAL_PRIME_CHNL_OFFSET_LOWER : HAL_PRIME_CHNL_OFFSET_UPPER;/
+
+mutant regression 1915 (assoc-offset.rules): the channel set's answer for a side is the join's answer for a width, which takes either side of an 80 MHz link
+file core/rtw_mlme_ext.c
+perl s/\treturn rtw_sta_side_in_plan\(bw, whole\);/\treturn rtw_sta_bw_in_plan(bw, whole) == bw;/
+
+mutant regression 1916 (assoc-offset.rules): what rtw_sta_assoc_offset() said is overruled before it is used
+file core/rtw_mlme.c
+perl s/(\n\t\t\tBUILD_BUG_ON\(RTW_STA_OFFSET_NONE != )/\n\t\t\ttake = RTW_ASSOC_OFFSET_ASK;$1/

@@ -225,6 +225,26 @@ mutant "a station stays where the set has its width without its primary channel"
 	's/\treturn primary && bw <= RTW_STA_BW_MAX && /\treturn bw <= RTW_STA_BW_MAX \&\& /'
 mutant "a monitor on a removed channel stops receiving" \
 	's/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_TX_OFF;/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_LEAVES;/'
+mutant "an association response's side is taken whatever the channel set has" \
+	's/\treturn bw >= 1 && whole\[1\] && rtw_sta_bw_in_plan\(bw, whole\) == bw;/\treturn true;/'
+mutant "the side of an 80 MHz link is taken without its 40 MHz pair" \
+	's/\treturn bw >= 1 && whole\[1\] && rtw_sta_bw_in_plan/\treturn bw >= 1 \&\& rtw_sta_bw_in_plan/'
+mutant "the side of a link is taken when the set has its pair but not its width" \
+	's/\treturn bw >= 1 && whole\[1\] && rtw_sta_bw_in_plan\(bw, whole\) == bw;/\treturn bw >= 1 \&\& whole[1];/'
+mutant "a 20 MHz width has a side" \
+	's/\treturn bw >= 1 && whole\[1\] && rtw_sta_bw_in_plan/\treturn whole[1] \&\& rtw_sta_bw_in_plan/'
+mutant "a response that names no side takes the side of a wide link away" \
+	's/\tif \(rsp_offset == RTW_STA_OFFSET_NONE\)\n\t\treturn RTW_ASSOC_OFFSET_KEEP;\n//'
+mutant "a response that repeats the join's side asks the channel set" \
+	's/\tif \(rsp_offset == join_offset\)\n\t\treturn RTW_ASSOC_OFFSET_SAME;\n//'
+mutant "a response's side is never asked about" \
+	's/\treturn RTW_ASSOC_OFFSET_ASK;/\treturn RTW_ASSOC_OFFSET_KEEP;/'
+mutant "the offset field's two sides are swapped" \
+	's/\tcase 1:\n\t\treturn RTW_STA_OFFSET_LOWER;/\tcase 1:\n\t\treturn RTW_STA_OFFSET_UPPER;/'
+mutant "the offset field's reserved value names a side" \
+	's/\tcase 3:\n(\t\treturn RTW_STA_OFFSET_UPPER;)/\tcase 3:\n\tcase 2:\n$1/'
+mutant "the offset field is read with its neighbors" \
+	's/\tswitch \(field & 0x3\) \{/\tswitch (field \& 0x7) {/'
 mutant "a monitor on a removed channel keeps injecting" \
 	's/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_TX_OFF;/\tcase RTW_CH_USER_MONITOR:\n\tdefault:\n\t\treturn RTW_CH_USER_STAYS;/'
 

@@ -324,6 +324,8 @@ static inline enum rtw_assoc_offset rtw_sta_assoc_offset(unsigned int join_offse
 {
 	if (rsp_offset == join_offset)
 		return RTW_ASSOC_OFFSET_SAME;
+	if (rsp_offset == RTW_STA_OFFSET_NONE)
+		return RTW_ASSOC_OFFSET_KEEP;
 	return RTW_ASSOC_OFFSET_ASK;
 }
 
@@ -336,9 +338,7 @@ static inline enum rtw_assoc_offset rtw_sta_assoc_offset(unsigned int join_offse
  */
 static inline bool rtw_sta_side_in_plan(unsigned int bw, const bool whole[RTW_STA_BW_MAX + 1])
 {
-	(void)bw;
-	(void)whole;
-	return true;
+	return bw >= 1 && whole[1] && rtw_sta_bw_in_plan(bw, whole) == bw;
 }
 
 #endif /* __RTW_CHPLAN_RULES_H__ */

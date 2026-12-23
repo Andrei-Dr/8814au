@@ -984,6 +984,27 @@ static void rtw_rfctl_chset_sta_widths(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 
 }
 
 /*
+ * Whether the channel set in force has a station's link of width @bw whole
+ * with its secondary channel on the side @offset: the join's own question
+ * (rtw_rfctl_chset_sta_widths()), asked for another side by whoever is
+ * handed one for a link that is already joined (rtw_update_ht_cap(), with
+ * the side an association response names), answered by
+ * rtw_sta_side_in_plan() (rtw_chplan_rules.h). That caller runs in the
+ * receive path, where the set can change under it. Each width is asked of
+ * one generation of the set (rtw_rfctl_chset_is_chbw_valid()), and a yes is
+ * true of the later one asked: an 80 MHz width that is whole holds the
+ * 40 MHz pair of the side its primary channel has, and the other side has
+ * no pair in any set.
+ */
+bool rtw_rfctl_chset_sta_side_whole(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
+{
+	bool whole[RTW_STA_BW_MAX + 1];
+
+	rtw_rfctl_chset_sta_widths(rfctl, ch, bw, offset, whole);
+	return rtw_sta_side_in_plan(bw, whole);
+}
+
+/*
  * The channel set in force, for whoever can run outside the command thread
  * (drv_types.h, chset_lock). Each call answers from one generation of the
  * set, and what it returns is true of that generation. None hands out an

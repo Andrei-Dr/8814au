@@ -15,6 +15,7 @@
 #define _RTW_MLME_C_
 
 #include <hal_data.h>
+#include <rtw_chplan_rules.h>
 
 extern void indicate_wx_scan_complete_event(_adapter *padapter);
 extern u8 rtw_do_join(_adapter *padapter);
@@ -5964,21 +5965,29 @@ void rtw_update_ht_cap(_adapter *padapter, u8 *pie, uint ie_len, u8 channel)
 		 * wide or more. One the join made 20 MHz wide (the options, or
 		 * the channel plan in force lacks the secondary channel:
 		 * join_cmd_hdl()) has none, and does not get the AP's back here.
+		 *
+		 * A wider one has the side the join asked the channel set
+		 * about. The response names a side again: another one is taken
+		 * only when the set has the link whole on it, by the join's own
+		 * test, and a response that names none leaves the join's
+		 * (rtw_sta_assoc_offset(), rtw_chplan_rules.h). The width stays
+		 * as the join made it in every case: the association request
+		 * has told the AP how wide this station receives.
 		 */
 		if (pmlmeext->cur_bwmode != CHANNEL_WIDTH_20) {
-			switch ((pmlmeinfo->HT_info.infos[0] & 0x3)) {
-			case EXTCHNL_OFFSET_UPPER:
-				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
-				break;
+			u8 rsp_offset = rtw_ht_op_sta_offset(pmlmeinfo->HT_info.infos[0]);
+			enum rtw_assoc_offset take = rtw_sta_assoc_offset(pmlmeext->cur_ch_offset, rsp_offset);
 
-			case EXTCHNL_OFFSET_LOWER:
-				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_UPPER;
-				break;
+			BUILD_BUG_ON(RTW_STA_OFFSET_NONE != HAL_PRIME_CHNL_OFFSET_DONT_CARE
+				|| RTW_STA_OFFSET_LOWER != HAL_PRIME_CHNL_OFFSET_LOWER
+				|| RTW_STA_OFFSET_UPPER != HAL_PRIME_CHNL_OFFSET_UPPER);
 
-			default:
-				pmlmeext->cur_ch_offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
-				break;
-			}
+			if (take == RTW_ASSOC_OFFSET_ASK
+			    && rtw_rfctl_chset_sta_side_whole(adapter_to_rfctl(padapter), pmlmeext->cur_channel, pmlmeext->cur_bwmode, rsp_offset))
+				pmlmeext->cur_ch_offset = rsp_offset;
+			else if (take != RTW_ASSOC_OFFSET_SAME)
+				RTW_INFO(FUNC_ADPT_FMT" ch%u: the association response names side %u for the secondary channel, the link keeps side %u of its join\n"
+					, FUNC_ADPT_ARG(padapter), pmlmeext->cur_channel, rsp_offset, pmlmeext->cur_ch_offset);
 		}
 	}
 
