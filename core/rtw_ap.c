@@ -1086,7 +1086,7 @@ void update_sta_info_apmode(_adapter *padapter, struct sta_info *psta)
 	 * or one more: fragments, reordered frames and the TX rate report of
 	 * the one before are not part of it.
 	 */
-	rtw_sta_session_restart(padapter, psta);
+	rtw_sta_session_restart(padapter, psta, true);
 
 
 	/* update sta's cap */

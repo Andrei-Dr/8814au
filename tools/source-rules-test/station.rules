@@ -529,3 +529,23 @@ rule the protection mode of a link is read from an ERP element that has its byte
 in core/rtw_xmit.c rtw_update_protection
 guard if \(perp == NULL \|\| erp_len < 1\) => pxmitpriv->vcs = NONE_VCS; before \*\(perp \+ 2\)
 count 1 \*\(perp \+
+
+# An association request from a station that is associated begins a new
+# association in its entry and moves the entry's session on. The end of the
+# association before can come from another context at the same time: it takes
+# the entry off the association list and queues a delete event with the
+# session the entry holds then. A session moved after that left the event
+# stale, and the entry in the table on no list, where nothing ends it.
+rule an AP moves the session of a station's entry at an association only while the entry is on the association list, in one hold of that list's lock, and a station's own join moves it as it is
+in core/rtw_sta_mgt.c rtw_sta_session_restart
+guard if \(asoc\) \{ => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
+guard if \(!rtw_is_list_empty\(&psta->asoc_list\)\) => rtw_sta_session_move\(pstapriv, psta\);
+order _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => if \(!rtw_is_list_empty\(&psta->asoc_list\)\) => rtw_sta_session_move\(pstapriv, psta\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
+count 2 rtw_sta_session_move\(
+never sta_hash_lock
+in core/rtw_ap.c update_sta_info_apmode
+call rtw_sta_session_restart\(padapter, psta, true\);
+count 1 rtw_sta_session_restart\(
+in core/rtw_mlme.c rtw_joinbss_update_stainfo
+need ^rtw_sta_session_restart\(padapter, psta, false\);$
+count 1 rtw_sta_session_restart\(

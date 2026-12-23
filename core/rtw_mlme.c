@@ -2493,7 +2493,7 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		if (!ft_key)
 #endif
 			/* an entry from before this join: what it held is of an association that is over */
-			rtw_sta_session_restart(padapter, psta);
+			rtw_sta_session_restart(padapter, psta, false);
 	}
 
 	if (psta) { /* update ptarget_sta */

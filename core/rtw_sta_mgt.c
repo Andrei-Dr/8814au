@@ -681,6 +681,17 @@ u32	_rtw_free_sta_priv(struct	sta_priv *pstapriv)
 }
 
 
+/* the session of a station's entry moves on (rtw_sta_session_restart()); an entry that is free stays as it is */
+static void rtw_sta_session_move(struct sta_priv *pstapriv, struct sta_info *psta)
+{
+	_irqL irqL;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	if (rtw_sta_session_live(psta->session))
+		WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+}
+
 /*
  * A station associates again without leaving its entry: what the entry held
  * for the association that is over is void for whoever recorded its session,
@@ -692,19 +703,44 @@ u32	_rtw_free_sta_priv(struct	sta_priv *pstapriv)
  *  - the TX rate the firmware last reported is forgotten until its first
  *    report for this association.
  * Not under sta_hash_lock: the reorder timer callback can take that lock
- * under a queue lock (AP forwarding looks the destination up).
+ * under a queue lock (AP forwarding looks the destination up). Nor under
+ * asoc_list_lock: a frame the end of the reordering delivers can take it.
+ *
+ * @asoc, the station of an AP (update_sta_info_apmode()): the session moves
+ * only while the entry is on the association list, in one hold of
+ * asoc_list_lock, with sta_hash_lock inside it (the order of a teardown that
+ * queues its delete event under the list's lock). Whoever ends the
+ * association takes the entry off that list under the same lock, and its
+ * delete event carries the session the entry holds then
+ * (report_del_sta_event()), which the event's turn compares. An association
+ * request races such an end from another context (the daemon's delete, the
+ * inactivity check, an SA Query timeout): moved after the entry left the
+ * list, the session made that event stale, the event was dropped, and the
+ * entry stayed in the table on no list, which nothing walks, until its
+ * address authenticated again or the AP stopped. So an entry that is off the
+ * list keeps the session its pending event names, and the event frees it;
+ * one that is on the list is either ended later, with the new session, or was
+ * put back on the list by the request, and then the old event rightly leaves
+ * the new association alone.
+ * Without @asoc (a station's own AP entry at a join that keeps it, a
+ * pre-linked peer): no list holds such an entry, the session moves as it is.
  */
-void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta)
+void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta, bool asoc)
 {
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	_irqL irqL;
 	unsigned long flags;
 	int tid;
 
-	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
-	if (rtw_sta_session_live(psta->session))
-		WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
-	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+#ifdef CONFIG_AP_MODE
+	if (asoc) {
+		_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+		if (!rtw_is_list_empty(&psta->asoc_list))
+			rtw_sta_session_move(pstapriv, psta);
+		_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL);
+	} else
+#endif
+		rtw_sta_session_move(pstapriv, psta);
 
 	/* the settings bound to the entry were those of the association that is over */
 	spin_lock_irqsave(&psta->sta_xmitpriv.tx_key_lock, flags);
@@ -1147,7 +1183,7 @@ static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const 
 		psta->state = WIFI_FW_PRE_LINK;
 		_exit_critical_bh(&psta->lock, &irqL0);
 		/* the entry stays the peer's, the association it had is over */
-		rtw_sta_session_restart(padapter, psta);
+		rtw_sta_session_restart(padapter, psta, false);
 	}
 
 #ifdef CONFIG_RTW_80211K

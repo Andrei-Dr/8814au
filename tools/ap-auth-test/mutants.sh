@@ -326,6 +326,12 @@ mutant "AP stop: the end of a key hand-over closes the port only while the setti
 mutant "AP stop: the end of a key hand-over closes every port of a running AP" rtw_xmit.c \
 	's/\tif \(rtw_ap_stopping\(adapter\)\)\n(\t\tsta->ieee8021x_blocked = _TRUE;\n)/\tif (MLME_IS_AP(adapter))\n$1/'
 
+# an association request and the end of the association before (rtw_sta_session_restart())
+mutant "an AP's association moves the session of an entry that is on no list" $S \
+	's/\t\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\)\n(\t\t\trtw_sta_session_move\(pstapriv, psta\);\n)/$1/'
+mutant "an AP's association never moves the session" $S \
+	's/\t\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\)\n\t\t\trtw_sta_session_move\(pstapriv, psta\);\n//'
+
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

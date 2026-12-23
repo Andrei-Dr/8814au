@@ -199,7 +199,7 @@ void sta_info_update(_adapter *padapter, struct sta_info *psta)
 		hook();
 	asoc.updated++;
 	psta->state |= _FW_LINKED;
-	rtw_sta_session_restart(padapter, psta);
+	rtw_sta_session_restart(padapter, psta, true);
 }
 u16 rtw_ap_linking_test_force_asoc_fail(void) { return 0; }
 /* the module's allocations that are not freed yet */

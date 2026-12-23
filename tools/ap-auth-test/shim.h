@@ -383,7 +383,7 @@ int rtw_rx_frame_stale(const union recv_frame *prframe);
 u8 rtw_is_pre_link_sta(struct sta_priv *stapriv, u8 *addr);
 
 #define rtw_mi_update_iface_status(m, s) do { (void)(m); (void)(s); } while (0)
-void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta);
+void rtw_sta_session_restart(_adapter *padapter, struct sta_info *psta, bool asoc);
 #define rtw_rx_defrag_flush(a, p) do { (void)(a); (void)(p); } while (0)
 #define rtw_free_xmitframe_queue(x, q) do { (void)(x); (void)(q); } while (0)
 #define _rtw_deinit_queue(q) do { (void)(q); } while (0)

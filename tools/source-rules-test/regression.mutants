@@ -2035,3 +2035,15 @@ perl s/if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_le
 mutant regression 1343 (assoc-frames.rules): the look takes any kept pointer for a request, whatever its length
 file core/rtw_mlme_ext.c
 perl s/if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{/if (!pmlmepriv->assoc_req) {/
+
+mutant regression 1280 (station.rules): an AP's association restarts the session of a station's entry whether or not the entry is on the association list
+file core/rtw_ap.c
+perl s/rtw_sta_session_restart\(padapter, psta, true\);/rtw_sta_session_restart(padapter, psta, false);/
+
+mutant regression 1281 (station.rules): an AP's association looks at the association list, lets its lock go and then moves the session
+file core/rtw_sta_mgt.c
+perl s/(\t\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\)\n)(\t\t\trtw_sta_session_move\(pstapriv, psta\);\n)(\t\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)/$1\t\t\t;\n$3$2/
+
+mutant regression 1282 (station.rules): a station's join that keeps the AP's entry moves its session only if the entry is on an AP's association list
+file core/rtw_mlme.c
+perl s/rtw_sta_session_restart\(padapter, psta, false\);/rtw_sta_session_restart(padapter, psta, true);/
