@@ -740,27 +740,32 @@ static void case_init_error_path(void)
 struct sta_case {
 	const char *name;
 	void (*run)(void);
-	/* what a red line must say on this source; NULL: green on this source */
+	/*
+	 * what a red line must say on this source; NULL: green on this source.
+	 * "sanitizer in f()": a late access (use-after-poison) reported in the
+	 * driver's function f, so that a report on another access is not this
+	 * case's reason.
+	 */
 	const char *red_because;
 	/* a case not built yet: why */
 	const char *skip;
 };
 
 static const struct sta_case cases[] = {
-	{ "a sleeping station's bit set after the free", case_sleep_bit_after_free, "sanitizer", NULL },
-	{ "a queued power-save command run after the free", case_smps_command_after_free, "sanitizer", NULL },
-	{ "a queued rate-mask command run after the free", case_rate_mask_command_after_free, "sanitizer", NULL },
-	{ "a queued media-status command run after the free", case_media_status_command_after_free, "sanitizer", NULL },
+	{ "a sleeping station's bit set after the free", case_sleep_bit_after_free, "sanitizer in stop_sta_xmit()", NULL },
+	{ "a queued power-save command run after the free", case_smps_command_after_free, "sanitizer in rtw_ssmps_wk_hdl()", NULL },
+	{ "a queued rate-mask command run after the free", case_rate_mask_command_after_free, "sanitizer in rtw_dm_ra_mask_hdl()", NULL },
+	{ "a queued media-status command run after the free", case_media_status_command_after_free, "sanitizer in rtw_sta_media_status_rpt_cmd_hdl()", NULL },
 	{ "guard: the table torn down with entries retired", case_teardown_with_retired, NULL, NULL },
 	{ "guard: the command thread stopped with entries retired", case_thread_stop_with_retired, NULL, NULL },
 	{ "guard: an entry retired after the last stop of the command thread", case_retire_after_last_stop, NULL, NULL },
 	{ "guard: the teardown's first step run twice", case_shutdown_twice, NULL, NULL },
 	{ "guard: the init's error path before anything ran", case_init_error_path, NULL, NULL },
-	{ "an authentication linked after the free", case_auth_linked_after_free, "sanitizer", NULL },
-	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer", NULL },
-	{ "a frame queued after the free", case_frame_queued_after_free, "sanitizer", NULL },
-	{ "the queue's work run after the free", case_queue_work_after_free, "sanitizer", NULL },
-	{ "the expiry's teardown by offset after the free", case_expiry_after_free, "sanitizer", NULL },
+	{ "an authentication linked after the free", case_auth_linked_after_free, "sanitizer in OnAuth()", NULL },
+	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer in OnAssocReq()", NULL },
+	{ "a frame queued after the free", case_frame_queued_after_free, "sanitizer in xmit_enqueue()", NULL },
+	{ "the queue's work run after the free", case_queue_work_after_free, "sanitizer in xmit_dequeue()", NULL },
+	{ "the expiry's teardown by offset after the free", case_expiry_after_free, "sanitizer in expire_timeout_chk()", NULL },
 	{ "the expiry's teardown by offset after the slot is handed out", case_expiry_after_reuse, "the expiry", NULL },
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
 	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },
@@ -797,6 +802,19 @@ static int shim_stand_in(const char *fn)
 		if (!strncmp(fn, names[i], strlen(names[i])) && strcmp(fn, "rtw_sta_media_status_rpt_cmd_hdl"))
 			return 1;
 	return 0;
+}
+
+/* a red line matches its row: a late access in the named function, or the row's prefix */
+static int red_for_its_reason(const char *why, const char *want)
+{
+	const char *in = "sanitizer in ";
+	size_t lw = strlen(why), lf;
+
+	if (strncmp(want, in, strlen(in)))
+		return !strncmp(why, want, strlen(want));
+	want += strlen(in) - 1;	/* " f()" */
+	lf = strlen(want);
+	return !strncmp(why, "sanitizer: use-after-poison, ", 29) && lw > lf && !strcmp(why + lw - lf, want);
 }
 
 /* the reason of a red case, from what its process wrote: no addresses, no line numbers */
@@ -889,7 +907,7 @@ int main(void)
 			continue;
 		}
 		reason(log, status, why, sizeof(why));
-		if (c->red_because && !strncmp(why, c->red_because, strlen(c->red_because))) {
+		if (c->red_because && red_for_its_reason(why, c->red_because)) {
 			printf("RED   %s: %s\n", c->name, why);
 			red++;
 		} else {
