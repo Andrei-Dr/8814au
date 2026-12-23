@@ -63,6 +63,13 @@ struct rtl8814a_rx_pkt {
 	u8 icv_err;
 	u8 drvinfo_sz;		/* bytes */
 	u8 shift_sz;		/* bytes */
+	/*
+	 * The walk was one for a monitor interface (keep_fcs): it hands on
+	 * what the walk for any other interface drops, and fcs_kept bytes of
+	 * FCS stay at the end of a frame's data (rtw_rx_mon_walk.h).
+	 */
+	u8 for_monitor;
+	u8 fcs_kept;
 };
 
 struct rtl8814a_rx_agg {
@@ -122,6 +129,8 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 	pkt->icv_err = (dw0 >> 15) & 0x1;
 	pkt->drvinfo_sz = drvinfo_sz;
 	pkt->shift_sz = shift_sz;
+	pkt->for_monitor = 0;
+	pkt->fcs_kept = 0;
 
 	/* at most 24 + 120 + 3 + 16383: no overflow */
 	pkt_offset = RTL8814A_RXD_SIZE + drvinfo_sz + shift_sz + pkt_len;

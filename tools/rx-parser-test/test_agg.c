@@ -12,6 +12,7 @@
 #include "t.h"
 #include "rtl8814a_rxparse.h"
 #include "rtw_rx_frame.h"
+#include "rtw_rx_mon_walk.h"
 
 /* ---- building aggregates ---- */
 
@@ -290,6 +291,19 @@ static void walk(const u8 *src, size_t len, const struct cfg *c, struct walk_sta
 			if (res == RTL8814A_RX_FRAME) {
 				CHECK(pkt.rate <= RTL8814A_RX_RATE_MAX, "rate 0x%x handed on", pkt.rate);
 				CHECK(pkt.len >= 10u + (c->keep_fcs ? c->fcs_len : 0), "frame of %u bytes handed on", pkt.len);
+				/*
+				 * The mark the receive path reads: a walk for a monitor interface
+				 * (keep_fcs), and the FCS bytes it left. A walk that only passes
+				 * errors (the test mode) marks nothing, and the frames of a walk
+				 * for no monitor go to their interface as they are.
+				 */
+				CHECK(pkt.for_monitor == c->keep_fcs, "frame marked %u by a walk that keeps the FCS: %u",
+				      pkt.for_monitor, c->keep_fcs);
+				CHECK(pkt.fcs_kept == (c->keep_fcs ? c->fcs_len : 0), "%u FCS bytes said kept, the walk kept %u",
+				      pkt.fcs_kept, c->keep_fcs ? c->fcs_len : 0);
+				if (!c->keep_fcs)
+					CHECK(rtw_rx_mon_walk_fix(0, pkt.for_monitor, pkt.crc_err, pkt.icv_err, pkt.fcs_kept)
+					      == RTW_RX_MON_WALK_ASIS, "a frame of a walk for no monitor changed at its interface");
 				/* the receiver address, which is read from every frame */
 				t_touch(pkt.data + 4, 6);
 				if (!c->pass_errors)
@@ -325,12 +339,69 @@ static const struct cfg cfgs[] = {
 	{ 0, 1, 1 },
 };
 
+/*
+ * The same transfer walked for a monitor interface and for any other. Each
+ * frame the first walk hands on is, at an interface that is not a monitor
+ * (rtw_rx_mon_walk_fix()), what the second walk makes of its packet: dropped
+ * for the same error, or the same bytes once the kept FCS is off. At a
+ * monitor interface it stays as the first walk handed it on.
+ */
+static void walk_other(const u8 *buf, size_t len, const struct cfg *mon, const struct cfg *other)
+{
+	struct rtl8814a_rx_agg am, ao;
+	struct rtl8814a_rx_pkt pm, po;
+	enum rtl8814a_rx_res rm, ro;
+	enum rtw_rx_mon_walk_res f;
+	u32 got;
+
+	rtl8814a_rx_agg_init(&am, buf, (u32)len, mon->fcs_len, mon->keep_fcs, mon->pass_errors);
+	rtl8814a_rx_agg_init(&ao, buf, (u32)len, other->fcs_len, other->keep_fcs, other->pass_errors);
+	for (;;) {
+		rm = rtl8814a_rx_agg_next(&am, &pm);
+		ro = rtl8814a_rx_agg_next(&ao, &po);
+		if (rm == RTL8814A_RX_END || ro == RTL8814A_RX_END) {
+			CHECK(rm == ro, "one walk ended, the other goes on with %d", rm == RTL8814A_RX_END ? ro : rm);
+			break;
+		}
+		CHECK(pm.desc == po.desc, "the two walks read different packets");
+		if (rm != RTL8814A_RX_FRAME) {
+			CHECK(ro == rm, "a packet the walk for a monitor skips (%d) is %d for the other", rm, ro);
+			continue;
+		}
+		CHECK(rtw_rx_mon_walk_fix(1, pm.for_monitor, pm.crc_err, pm.icv_err, pm.fcs_kept) == RTW_RX_MON_WALK_ASIS,
+		      "a frame at a monitor interface changed");
+		f = rtw_rx_mon_walk_fix(0, pm.for_monitor, pm.crc_err, pm.icv_err, pm.fcs_kept);
+		switch (ro) {
+		case RTL8814A_RX_FRAME:
+			got = pm.len - (f == RTW_RX_MON_WALK_TRIM ? pm.fcs_kept : 0);
+			CHECK(f == RTW_RX_MON_WALK_ASIS || f == RTW_RX_MON_WALK_TRIM,
+			      "a frame the other walk hands on is dropped (%d)", f);
+			CHECK(pm.data == po.data && got == po.len, "%u bytes once fixed, the other walk hands on %u", got, po.len);
+			break;
+		case RTL8814A_RX_CRC_ERR:
+			CHECK(f == RTW_RX_MON_WALK_CRC_ERR, "an FCS error the other walk drops gives %d", f);
+			break;
+		case RTL8814A_RX_ICV_ERR:
+			CHECK(f == RTW_RX_MON_WALK_ICV_ERR, "an ICV error the other walk drops gives %d", f);
+			break;
+		default:
+			CHECK(0, "a frame the walk for a monitor hands on is %d for the other", ro);
+			break;
+		}
+	}
+}
+
+/* the walks for a monitor interface beside the walks for any other, with and without an FCS appended */
+static const struct cfg mon_fcs = { 4, 1, 1 }, other_fcs = { 4, 0, 0 }, mon_nofcs = { 0, 1, 1 }, other_nofcs = { 0, 0, 0 };
+
 static void walk_all(const struct aggbuf *a, struct walk_stats *st)
 {
 	size_t i;
 
 	for (i = 0; i < ARRAY_SIZE(cfgs); i++)
 		walk(a->b, a->len, &cfgs[i], i == 0 ? st : NULL, a);
+	walk_other(a->b, a->len, &mon_fcs, &other_fcs);
+	walk_other(a->b, a->len, &mon_nofcs, &other_nofcs);
 }
 
 /* every prefix of the aggregate: a transfer cut anywhere */
@@ -338,9 +409,42 @@ static void walk_truncated(const struct aggbuf *a)
 {
 	size_t n, i;
 
-	for (n = 0; n <= a->len; n++)
+	for (n = 0; n <= a->len; n++) {
 		for (i = 0; i < ARRAY_SIZE(cfgs); i++)
 			walk(a->b, n, &cfgs[i], NULL, a);
+		walk_other(a->b, n, &mon_fcs, &other_fcs);
+	}
+}
+
+/*
+ * rtw_rx_mon_walk_fix() over every input: the interface's mode, the walk's
+ * mark, the two errors and the FCS bytes kept. Only a marked frame at an
+ * interface that is not a monitor changes; an FCS error goes first, as in
+ * the walk.
+ */
+static void test_mon_walk_table(void)
+{
+	static const u8 kept[] = { 0, 4 };
+	unsigned int rx_mon, mark, crc, icv, k;
+	enum rtw_rx_mon_walk_res f, want;
+
+	for (rx_mon = 0; rx_mon < 2; rx_mon++)
+		for (mark = 0; mark < 2; mark++)
+			for (crc = 0; crc < 2; crc++)
+				for (icv = 0; icv < 2; icv++)
+					for (k = 0; k < ARRAY_SIZE(kept); k++) {
+						if (rx_mon || !mark)
+							want = RTW_RX_MON_WALK_ASIS;
+						else if (crc)
+							want = RTW_RX_MON_WALK_CRC_ERR;
+						else if (icv)
+							want = RTW_RX_MON_WALK_ICV_ERR;
+						else
+							want = kept[k] ? RTW_RX_MON_WALK_TRIM : RTW_RX_MON_WALK_ASIS;
+						f = rtw_rx_mon_walk_fix(rx_mon, mark, crc, icv, kept[k]);
+						CHECK(f == want, "interface monitor %u, mark %u, FCS error %u, ICV error %u, %u FCS bytes: %d, want %d",
+						      rx_mon, mark, crc, icv, kept[k], f, want);
+					}
 }
 
 static unsigned int pipe_lost;
@@ -809,6 +913,7 @@ void test_agg(unsigned long fuzz_iters, u64 seed)
 	unsigned long i;
 
 	test_boundaries();
+	test_mon_walk_table();
 	for (i = 0; i < fuzz_iters; i++)
 		fuzz_round(&r);
 }

@@ -1,0 +1,31 @@
+# A frame the walk of its USB transfer handed on for a monitor interface
+# carries that mark, and the FCS bytes the walk left on it, from the walk
+# (include/rtl8814a_rxparse.h, tested in tools/rx-parser-test) into its
+# attributes. recv_func() reads the receiving interface's mode once; at an
+# interface that is not a monitor, a marked frame gets what the walk does for
+# such an interface (include/rtw_rx_mon_walk.h, tested in
+# tools/rx-parser-test): an FCS or ICV error is dropped and counted, the FCS
+# comes off, ahead of the receive path. A frame at a monitor interface goes on
+# as it is, and radiotap says the FCS is there only when its walk kept it.
+
+rule the attributes of a frame carry its walk's monitor mark and the FCS bytes the walk kept
+in hal/rtl8814a/rtl8814a_rxdesc.c rtl8814a_rx_fill_attrib
+order _rtw_memset\(pattrib, 0, sizeof\(struct rx_pkt_attrib\)\); => pattrib->for_monitor = pkt->for_monitor;
+order _rtw_memset\(pattrib, 0, sizeof\(struct rx_pkt_attrib\)\); => pattrib->fcs_kept = pkt->fcs_kept;
+
+rule a frame walked for a monitor interface is at any other what the walk for that one makes of it: dropped for an FCS or ICV error and its FCS taken off
+in core/rtw_recv.c recv_func
+call rx_monitor = check_fwstate\(mlmepriv, WIFI_MONITOR_STATE\) \? 1 : 0; before if \(rx_monitor\) \{
+need ^if \(rx_monitor\) \{$
+count 1 WIFI_MONITOR_STATE
+call fix = rtw_rx_mon_walk_fix\(rx_monitor, prxattrib->for_monitor, prxattrib->crc_err, prxattrib->icv_err, prxattrib->fcs_kept\); before ret = recv_func_prehandle\(padapter, rframe\);
+guard if \(fix == RTW_RX_MON_WALK_CRC_ERR \|\| fix == RTW_RX_MON_WALK_ICV_ERR\) \{ => rtw_rx_drop\(&padapter->recvpriv, fix == RTW_RX_MON_WALK_CRC_ERR \? RTW_RX_SKIP_CRC_ERR : RTW_RX_SKIP_ICV_ERR\); => rtw_free_recvframe\(rframe, &padapter->recvpriv\.free_recv_queue\); => ret = _FAIL; => goto exit; before ret = recv_func_prehandle\(padapter, rframe\);
+guard if \(fix == RTW_RX_MON_WALK_TRIM\) \{ => recvframe_pull_tail\(rframe, prxattrib->fcs_kept\); => prxattrib->pkt_len -= prxattrib->fcs_kept; before ret = recv_func_prehandle\(padapter, rframe\);
+in core/rtw_recv.c
+count 1 rtw_rx_mon_walk_fix\(
+
+rule radiotap says a frame ends in its FCS only when the walk of its transfer kept the FCS on it
+in core/rtw_recv.c fill_radiotap_hdr
+guard if \(pattrib->for_monitor && rtw_hal_rcr_check\(padapter, RCR_APPFCS\)\) => rtap\.flags \|= IEEE80211_RADIOTAP_F_FCS;
+in core/rtw_recv.c
+count 1 IEEE80211_RADIOTAP_F_FCS;
