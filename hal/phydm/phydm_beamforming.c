@@ -108,9 +108,6 @@ phydm_sta_info_init(struct dm_struct *dm, u16 sta_idx, u8 *my_mac_addr)
 	if (!is_sta_active(cmn_sta)) {
 		PHYDM_DBG(dm, DBG_TXBF, "%s => sta_info(mac_id:%d) failed\n",
 			  __func__, sta_idx);
-		#if (DM_ODM_SUPPORT_TYPE == ODM_CE)
-		rtw_warn_on(1);
-		#endif
 
 		return entry;
 	}
@@ -1159,9 +1156,6 @@ beamforming_init_entry(void *dm_void, u16 sta_idx, u8 *bfer_bfee_idx,
 	if (!is_sta_active(cmn_sta)) {
 		PHYDM_DBG(dm, DBG_TXBF, "%s => sta_info(mac_id:%d) failed\n",
 			  __func__, sta_idx);
-		#if (DM_ODM_SUPPORT_TYPE == ODM_CE)
-		rtw_warn_on(1);
-		#endif
 		return false;
 	}
 

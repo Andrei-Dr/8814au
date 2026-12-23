@@ -4483,3 +4483,7 @@ perl s/(\t\t\t\t\(int\)pnetwork->Ssid\.SsidLength, pnetwork->Ssid\.Ssid, MAC_ARG
 mutant regression 1908 (connect-indicate.rules): an IBSS connect indication warns again on a scan entry that no longer matches the network joined
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\t\t\t\tRTW_INFO\("scanned & pnetwork compare fail\\n"\);\n)/$1\t\t\t\trtw_warn_on(1);\n/
+
+mutant regression 1909 (bf-entry.rules): both beamforming setups warn again on a station that phydm holds no row for
+file hal/phydm/phydm_beamforming.c
+perl s/(\t\tPHYDM_DBG\(dm, DBG_TXBF, "%s => sta_info\(mac_id:%d\) failed\\n",\n\t\t\t  __func__, sta_idx\);\n)/$1\t\trtw_warn_on(1);\n/g
