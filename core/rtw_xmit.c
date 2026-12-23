@@ -7508,9 +7508,12 @@ exit:
  * Whoever sends the frame picks the moment, so the answer goes out wherever
  * the radio is tuned at that moment. Not while the radio is held: during a
  * scan that is the channel the scan dwells on, one the channel plan in force
- * marks listen-only included. Not on an interface with no operating channel
- * (no link, no running AP): nothing says it may transmit where its radio
- * happens to sit. What a scan sends by its own decision, what user space
+ * marks listen-only included. Not on an interface that is not in the linked
+ * state (MLME_IS_ASOC(): a station with a link, an AP that was started):
+ * nothing says it may transmit where its radio happens to sit. The linked
+ * state is all that is read of the interface: stop_ap_mode() does not take
+ * it away, so an AP that was stopped answers as a running one until that
+ * state is cleared. What a scan sends by its own decision, what user space
  * asks to have sent, what a monitor interface injects and the frames of a
  * join do not come through here.
  */
