@@ -5053,7 +5053,7 @@ perl s/\t\t\t\t\trtw_p2p_sent_answered\(&pwdev_priv->nego_req, get_addr2_ptr\(bu
 
 mutant regression 2300 (spct-ch-switch.rules): a second handler takes the channel switch action frame ahead of the one that asks the channel set
 file core/rtw_mlme_ext.c
-perl s/#ifdef CONFIG_DFS\n(\t\tif \(MLME_IS_STA\(padapter\) && MLME_IS_ASOC\(padapter\)\) {\n\t\t\tprocess_csa_ie\(padapter\n)/\t\tret = on_action_spct_ch_switch(padapter, psta, frame_body + 2, frame_len - (frame_body - pframe) - 2);\n#ifdef CONFIG_DFS\n$1/
+perl s/#ifdef CONFIG_DFS\n(\t\tif \(MLME_IS_STA\(padapter\) && MLME_IS_ASOC\(padapter\)\) \{\n\t\t\tu8 \*ies = frame_body \+ 2;\n)/\t\tret = on_action_spct_ch_switch(padapter, psta, frame_body + 2, frame_len - (frame_body - pframe) - 2);\n#ifdef CONFIG_DFS\n$1/
 
 mutant regression 2301 (spct-ch-switch.rules): an AP interface that follows a station's new channel announces a switch where every build drops its stations
 file core/rtw_mlme_ext.c
