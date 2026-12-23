@@ -835,7 +835,6 @@ void	update_ldpc_stbc_cap(struct sta_info *psta);
 
 bool rtw_validate_value(u16 EID, u8 *p, u16 len);
 bool hidden_ssid_ap(WLAN_BSSID_EX *snetwork);
-void rtw_absorb_ssid_ifneed(_adapter *padapter, WLAN_BSSID_EX *bssid, u8 *pframe);
 int rtw_get_bcn_keys(ADAPTER *Adapter, u8 *pframe, u32 packet_len,
 		struct beacon_keys *recv_beacon);
 int validate_beacon_len(u8 *pframe, uint len);

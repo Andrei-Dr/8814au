@@ -1491,7 +1491,7 @@ perl s/\t{4}\/\* as the first beacon of a join: only a beacon of the network hel
 
 mutant regression 797 (station-id.rules): a scan report is copied over the current network of a linked interface when its address alone fits, whatever its capability says of ESS and IBSS
 file core/rtw_mlme.c
-perl s/\(is_same_network\(&\(pmlmepriv->cur_network\.network\), pnetwork, 0\)\)\) \{/(is_same_network(&(pmlmepriv->cur_network.network), pnetwork, 1))) {/
+perl s/(\trtw_update_scanned_network\(adapter, pnetwork\);\n)/$1\n\tif (check_fwstate(&adapter->mlmepriv, _FW_LINKED) && is_same_network(&(adapter->mlmepriv.cur_network.network), pnetwork, 1))\n\t\tupdate_network(&(adapter->mlmepriv.cur_network.network), pnetwork, adapter, _TRUE);\n/
 
 mutant regression 784 (station-id.rules): the join's candidate check does not ask the non-occupancy time of a radar channel, so a scan entry, or a stored roam target, on a channel where radar was seen is joined
 file core/rtw_mlme.c
@@ -1575,7 +1575,7 @@ perl s/(\t\t\tif \(pwlan == NULL\) \{\n)(\t\t\t\t_exit_critical_bh\(&\(pmlmepriv
 
 mutant regression 754 (station.rules): a file none of the rules counts reads the joined network's scan entry through the name, untested and outside the lock
 file core/rtw_wlan_util.c
-perl s/(\n\t\/\* where the stored entry's elements start: its own frame type decides[^\n]*\n)/\n\tpadapter->mlmepriv.cur_network_scanned->last_scanned = rtw_get_current_time();$1/
+perl s/(\n\tpmlmeinfo->ERP_enable = 1;\n)/\n\tpadapter->mlmepriv.cur_network_scanned->last_scanned = rtw_get_current_time();$1/
 
 mutant regression 755 (station.rules): the choice of the entry a scan result is written over no longer passes over a fixed entry -- the entry of a linked station's network is taken in place and its name goes away under the link
 file core/rtw_mlme.c
@@ -2947,3 +2947,39 @@ perl s/\z/\nunsigned int is_ap_in_wep(_adapter *padapter)\n{\n\tu32 i;\n\tWLAN_B
 mutant regression 2138 (scan-age.rules): the report of a scan result gives up on an entry whose elements include a WAPI element
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\t\tgoto exit;\n\t\}\n\n)(\tchannel = pnetwork->network\.Configuration\.DSConfig;\n)/$1#ifndef CONFIG_WAPI_SUPPORT\n\t{\n\t\tu16 wapi_len = 0;\n\n\t\tif (rtw_get_wapi_ie(pnetwork->network.IEs, pnetwork->network.IELength, NULL, &wapi_len) > 0) {\n\t\t\tif (wapi_len > 0) {\n\t\t\t\tRTW_INFO("%s, no support wapi!\\n", __FUNCTION__);\n\t\t\t\tgoto exit;\n\t\t\t}\n\t\t}\n\t}\n#endif \/* !CONFIG_WAPI_SUPPORT *\/\n\n$2/
+
+mutant regression 2040 (station-id.rules): a scan report of the network a linked station holds is copied whole over the current network again, behind the vendor's test of address, type and name
+file core/rtw_mlme.c
+perl s/(\trtw_update_scanned_network\(adapter, pnetwork\);\n)/$1\n\tif (check_fwstate(&adapter->mlmepriv, _FW_LINKED) && is_same_network(&(adapter->mlmepriv.cur_network.network), pnetwork, 0))\n\t\tupdate_network(&(adapter->mlmepriv.cur_network.network), pnetwork, adapter, _TRUE);\n/
+
+mutant regression 2041 (station-id.rules): the copy of a scan report over the current network is made where the scan entry is refreshed, not in rtw_add_network()
+file core/rtw_mlme.c
+perl s/(\t\tupdate_network\(&\(pnetwork->network\), target, adapter, update_ie\);\n)/$1\t\tif (check_fwstate(pmlmepriv, _FW_LINKED) && is_same_network(&(pmlmepriv->cur_network.network), target, 0))\n\t\t\tupdate_network(&(pmlmepriv->cur_network.network), target, adapter, update_ie);\n/
+
+mutant regression 2042 (station-id.rules): a scan report's elements alone are copied over the current network's
+file core/rtw_mlme.c
+perl s/(\trtw_update_scanned_network\(adapter, pnetwork\);\n)/$1\n\tif (check_fwstate(&adapter->mlmepriv, _FW_LINKED) && pnetwork->IELength <= MAX_IE_SZ) {\n\t\t_rtw_memcpy(adapter->mlmepriv.cur_network.network.IEs, pnetwork->IEs, pnetwork->IELength);\n\t\tadapter->mlmepriv.cur_network.network.IELength = pnetwork->IELength;\n\t}\n/
+
+mutant regression 2043 (station-id.rules): a scan report no longer refreshes the scan entry of the network it is of, so the scan results stop reporting what is on the air
+file core/rtw_mlme.c
+perl s/\trtw_update_scanned_network\(adapter, pnetwork\);\n//
+
+mutant regression 2044 (beacon.rules): a beacon or probe response refused for a supported rate writes its SSID into the scan entry of a hidden network at its transmitter's address again
+file core/rtw_mlme_ext.c
+perl s/(\t\t\tRTW_DBG_DUMP\("Invalidated Support Rate IE --", p, len\+2\);\n)/\t\t\trtw_absorb_ssid_ifneed(padapter, bssid, pframe);\n$1/
+
+mutant regression 2045 (beacon.rules): a beacon or probe response refused for an extended supported rate writes its SSID into the scan entry of a hidden network at its transmitter's address again
+file core/rtw_mlme_ext.c
+perl s/(\t\t\tRTW_DBG_DUMP\("Invalidated EXT Support Rate IE --", p, len\+2\);\n)/\t\t\trtw_absorb_ssid_ifneed(padapter, bssid, pframe);\n$1/
+
+mutant regression 2046 (beacon.rules): a refused beacon or probe response is handed to the scan table as a report before the refusal
+file core/rtw_mlme_ext.c
+perl s/(\t\t\tRTW_DBG_DUMP\("Invalidated EXT Support Rate IE --", p, len\+2\);\n)/\t\t\trtw_update_scanned_network(padapter, bssid);\n$1/
+
+mutant regression 2047 (beacon.rules): the scan entry at a refused frame's transmitter address takes the frame's name, written out in collect_bss_info()
+file core/rtw_mlme_ext.c
+perl s/(\t\t\tRTW_DBG_DUMP\("Invalidated Support Rate IE --", p, len\+2\);\n)/\t\t\t{\n\t\t\t\tstruct wlan_network *scanned = _rtw_find_network(&padapter->mlmepriv.scanned_queue, get_addr2_ptr(pframe));\n\n\t\t\t\tif (scanned)\n\t\t\t\t\t_rtw_memcpy(&scanned->network.Ssid, &bssid->Ssid, sizeof(NDIS_802_11_SSID));\n\t\t\t}\n$1/
+
+mutant regression 2048 (beacon.rules): the function that wrote a refused frame's name into the scan table is declared again for any caller
+file include/rtw_mlme_ext.h
+perl s/(bool hidden_ssid_ap\(WLAN_BSSID_EX \*snetwork\);\n)/$1void rtw_absorb_ssid_ifneed(_adapter *padapter, WLAN_BSSID_EX *bssid, u8 *pframe);\n/

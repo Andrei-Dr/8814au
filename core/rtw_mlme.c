@@ -1112,30 +1112,6 @@ void update_network(WLAN_BSSID_EX *dst, WLAN_BSSID_EX *src,
 
 }
 
-static void update_current_network(_adapter *adapter, WLAN_BSSID_EX *pnetwork)
-{
-	struct	mlme_priv	*pmlmepriv = &(adapter->mlmepriv);
-
-
-	rtw_bug_check(&(pmlmepriv->cur_network.network),
-		      &(pmlmepriv->cur_network.network),
-		      &(pmlmepriv->cur_network.network),
-		      &(pmlmepriv->cur_network.network));
-
-	if ((check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE) && (is_same_network(&(pmlmepriv->cur_network.network), pnetwork, 0))) {
-
-		/* if(pmlmepriv->cur_network.network.IELength<= pnetwork->IELength) */
-		{
-			update_network(&(pmlmepriv->cur_network.network), pnetwork, adapter, _TRUE);
-			rtw_update_protection(adapter, (pmlmepriv->cur_network.network.IEs) + sizeof(NDIS_802_11_FIXED_IEs),
-				      pmlmepriv->cur_network.network.IELength - sizeof(NDIS_802_11_FIXED_IEs));
-		}
-	}
-
-
-}
-
-
 /*
 
 Caller must hold pmlmepriv->lock first.
@@ -1344,7 +1320,6 @@ unlock_scan_queue:
 void rtw_add_network(_adapter *adapter, WLAN_BSSID_EX *pnetwork);
 void rtw_add_network(_adapter *adapter, WLAN_BSSID_EX *pnetwork)
 {
-	bool update_ie;
 	/* _queue	*queue	= &(pmlmepriv->scanned_queue); */
 
 	/* _enter_critical_bh(&queue->lock, &irqL); */
@@ -1357,11 +1332,14 @@ void rtw_add_network(_adapter *adapter, WLAN_BSSID_EX *pnetwork)
 	if (!hal_chk_wl_func(adapter, WL_FUNC_MIRACAST))
 		rtw_bss_ex_del_wfd_ie(pnetwork);
 
-	/* Wi-Fi driver will update the current network if the scan result of the connected AP be updated by scan. */
-	update_ie = rtw_update_scanned_network(adapter, pnetwork);
-
-	if (update_ie)
-		update_current_network(adapter, pnetwork);
+	/*
+	 * The scan entry is refreshed, and that is what a scan reports. The
+	 * current network of a linked station is not: it is the record the
+	 * link was made with (the association and the join's beacon write it),
+	 * and a beacon or probe response a scan hears, which no key stands
+	 * behind, does not rewrite its name, channel or elements.
+	 */
+	rtw_update_scanned_network(adapter, pnetwork);
 
 	/* _exit_critical_bh(&queue->lock, &irqL); */
 
