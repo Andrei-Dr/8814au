@@ -4607,3 +4607,15 @@ perl s/\telse \{\n\t\t\*type = RF_1T1R;\n\t\treturn false;\n\t\}/\telse\n\t\tret
 mutant regression 1976 (vht-rate-bitmap.rules): the fourth stream's MCS 0-9 rates are shifted in an int again
 file core/rtw_vht.c
 perl s/\(\(u64\)0x03ff << j\)/(0x03ff << j)/
+
+mutant regression 1977 (vht-opm-entry.rules): an operating mode notification changes the entry of a station that never negotiated VHT
+file core/rtw_vht.c
+perl s/if \(pvhtpriv->vht_option == _FALSE \|\| psta->vhtpriv\.vht_option == _FALSE\)/if (pvhtpriv->vht_option == _FALSE)/
+
+mutant regression 1978 (vht-opm-entry.rules): an operating mode notification is taken on a link that is not VHT
+file core/rtw_vht.c
+perl s/if \(pvhtpriv->vht_option == _FALSE \|\| psta->vhtpriv\.vht_option == _FALSE\)/if (psta->vhtpriv.vht_option == _FALSE)/
+
+mutant regression 1979 (vht-opm-entry.rules): a station's entry of its AP does not take the link's VHT state, so the AP's notifications stop
+file core/rtw_mlme_ext.c
+perl s/\t_rtw_memcpy\(&psta->vhtpriv, &pmlmepriv->vhtpriv, sizeof\(struct vht_priv\)\);\n//

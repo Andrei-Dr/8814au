@@ -703,7 +703,8 @@ void rtw_process_vht_op_mode_notify(_adapter *padapter, u8 *pframe, void *sta)
 	u8	update_ra = _FALSE;
 	u8 tx_nss = 0;
 
-	if (pvhtpriv->vht_option == _FALSE)
+	/* the sender's entry too: one that never negotiated VHT has no VHT width */
+	if (pvhtpriv->vht_option == _FALSE || psta->vhtpriv.vht_option == _FALSE)
 		return;
 
 	target_bw = GET_VHT_OPERATING_MODE_FIELD_CHNL_WIDTH(pframe);
