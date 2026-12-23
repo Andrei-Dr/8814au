@@ -30,3 +30,24 @@ in core/rtw_mlme_ext.c rtw_rfctl_chset_sta_side_whole
 call rtw_rfctl_chset_sta_widths\(rfctl, ch, bw, offset, whole\);
 need ^return rtw_sta_side_in_plan\(bw, whole\);$
 count 1 ^return
+
+# The HT operation element rtw_update_ht_cap() reads is a stored copy
+# (pmlmeinfo->HT_info) with one writer, HT_info_handler(), which copies as
+# many bytes as the element it is handed has. A join cleared the mark that
+# one is stored and not the bytes: after an association response with no HT
+# operation element, or with one shorter than the copy, the bytes of an
+# earlier association (or of a beacon that narrowed it) were read as this
+# AP's, its secondary channel's side among them. A join starts with none
+# stored, and the handler stores an element over nothing of the one before.
+
+rule a join starts with no HT operation element stored: the bytes rtw_update_ht_cap() reads are this association's
+in core/rtw_mlme_ext.c join_cmd_hdl
+call _rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\); before pmlmeinfo->HT_info_enable = 1;
+count 1 &pmlmeinfo->HT_info,
+
+rule the stored HT operation element holds nothing of the one before: a shorter element leaves no tail, and one too long for the copy is not stored
+in core/rtw_wlan_util.c HT_info_handler
+guard if \(pIE->Length > sizeof\(struct HT_info_element\)\) => return; before _rtw_memcpy\(
+order _rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\); => _rtw_memcpy\(&\(pmlmeinfo->HT_info\), pIE->data, pIE->Length\);
+count 1 _rtw_memcpy\(
+count 1 _rtw_memset\(
