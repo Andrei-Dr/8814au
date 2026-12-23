@@ -15,6 +15,7 @@
 #define _RTW_P2P_C_
 
 #include <drv_types.h>
+#include <rtw_p2p_answer.h>
 
 #ifdef CONFIG_P2P
 
@@ -3973,8 +3974,15 @@ bool rtw_p2p_nego_intent_compare(u8 req, u8 resp)
 		return _FALSE;
 }
 
-int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
+/*
+ * @answered: on receive, set to whether the frame is a response or a
+ * confirm that answers a frame of ours to that peer (include/rtw_p2p_answer.h);
+ * may be NULL, and is never written for a frame on its way out. A frame of
+ * ours that a peer answers is recorded here on its way out.
+ */
+int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx, bool *answered)
 {
+	bool rx_answer = _FALSE;
 	int is_p2p_frame = (-1);
 	unsigned char	*frame_body;
 	u8 category, action, OUI_Subtype, dialogToken = 0;
@@ -3988,6 +3996,9 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 	u8 intent = 0;
 	u8 *iaddr = NULL;
 	u8 *gbssid = NULL;
+
+	if (answered && !tx)
+		*answered = _FALSE;
 
 	frame_body = (unsigned char *)(buf + sizeof(struct rtw_ieee80211_hdr_3addr));
 
@@ -4069,6 +4080,9 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				nego_info->req_listen_ch = listen_ch;
 				nego_info->req_intent = intent;
 				nego_info->state = 0;
+				/* ours, handed to the transmit path: the one a response may answer (the newer wins) */
+				if (tx)
+					rtw_p2p_sent_set(&pwdev_priv->nego_req, GetAddr1Ptr(buf), dialogToken);
 
 				dump_p2p_attr_ch_list(p2p_ie, p2p_ielen, ch_list_buf, 128);
 				RTW_INFO("RTW_%s:P2P_GO_NEGO_REQ, dialogToken=%d, intent:%u%s, listen_ch:%d, op_ch:%d, ch_list:%s"
@@ -4092,6 +4106,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 			}
 			case P2P_GO_NEGO_RESP: {
 				struct rtw_wdev_nego_info *nego_info = &pwdev_priv->nego_info;
+				bool resp_ok;
 
 				if (tx) {
 					#if defined(CONFIG_CONCURRENT_MODE) && defined(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT)
@@ -4111,9 +4126,15 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				if (cont && cont_len == 6)
 					iaddr = cont;
 
-				if (nego_info->token == dialogToken && nego_info->state == 0
-					&& _rtw_memcmp(nego_info->peer_mac, tx ? GetAddr1Ptr(buf) : get_addr2_ptr(buf), ETH_ALEN) == _TRUE
-				) {
+				/* ours, handed to the transmit path: the one a confirm may answer */
+				if (tx)
+					rtw_p2p_sent_set(&pwdev_priv->nego_resp, GetAddr1Ptr(buf), dialogToken);
+
+				/* received: only the response to our request */
+				resp_ok = rtw_p2p_rx_answers(tx, nego_info->token == dialogToken && nego_info->state == 0
+					&& _rtw_memcmp(nego_info->peer_mac, tx ? GetAddr1Ptr(buf) : get_addr2_ptr(buf), ETH_ALEN) == _TRUE,
+					rtw_p2p_sent_answered(&pwdev_priv->nego_req, get_addr2_ptr(buf), dialogToken));
+				if (resp_ok) {
 					if (iaddr)
 						_rtw_memcpy(tx ? nego_info->iface_addr : nego_info->peer_iface_addr, iaddr, ETH_ALEN);
 					nego_info->status = (status == -1) ? 0xff : status;
@@ -4122,6 +4143,10 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 					nego_info->state = 1;
 					if (status != 0)
 						nego_info->token = 0; /* init */
+				}
+				if (!tx && resp_ok) {
+					rtw_p2p_sent_clear(&pwdev_priv->nego_req);
+					rx_answer = _TRUE;
 				}
 
 				dump_p2p_attr_ch_list(p2p_ie, p2p_ielen, ch_list_buf, 128);
@@ -4148,6 +4173,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 			case P2P_GO_NEGO_CONF: {
 				struct rtw_wdev_nego_info *nego_info = &pwdev_priv->nego_info;
 				bool is_go = _FALSE;
+				bool conf_ok;
 
 				if (tx) {
 					#if defined(CONFIG_CONCURRENT_MODE) && defined(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT)
@@ -4162,9 +4188,11 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				cont = rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_STATUS, NULL, &cont_len);
 				status = rtw_attr_u8(cont, cont_len, -1);
 
-				if (nego_info->token == dialogToken && nego_info->state == 1
-				    && _rtw_memcmp(nego_info->peer_mac, tx ? GetAddr1Ptr(buf) : get_addr2_ptr(buf), ETH_ALEN) == _TRUE
-				   ) {
+				/* received: only the confirm of our response */
+				conf_ok = rtw_p2p_rx_answers(tx, nego_info->token == dialogToken && nego_info->state == 1
+					&& _rtw_memcmp(nego_info->peer_mac, tx ? GetAddr1Ptr(buf) : get_addr2_ptr(buf), ETH_ALEN) == _TRUE,
+					rtw_p2p_sent_answered(&pwdev_priv->nego_resp, get_addr2_ptr(buf), dialogToken));
+				if (conf_ok) {
 					nego_info->status = (status == -1) ? 0xff : status;
 					nego_info->conf_op_ch = (op_ch == -1) ? 0 : op_ch;
 					nego_info->state = 2;
@@ -4175,6 +4203,10 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 					}
 
 					nego_info->token = 0; /* init */
+				}
+				if (!tx && conf_ok) {
+					rtw_p2p_sent_clear(&pwdev_priv->nego_resp);
+					rx_answer = _TRUE;
 				}
 
 				dump_p2p_attr_ch_list(p2p_ie, p2p_ielen, ch_list_buf, 128);
@@ -4218,6 +4250,9 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				invit_info->flags = (flags == -1) ? 0x0 : flags;
 				invit_info->req_op_ch = op_ch;
 				invit_info->state = 0;
+				/* ours, handed to the transmit path: the one a response may answer (the newer wins) */
+				if (tx)
+					rtw_p2p_sent_set(&pwdev_priv->invit_req, GetAddr1Ptr(buf), dialogToken);
 
 				dump_p2p_attr_ch_list(p2p_ie, p2p_ielen, ch_list_buf, 128);
 				RTW_INFO("RTW_%s:P2P_INVIT_REQ, dialogToken=%d, flags:0x%02x, op_ch:%d, ch_list:%s"
@@ -4247,6 +4282,7 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 			}
 			case P2P_INVIT_RESP: {
 				struct rtw_wdev_invit_info *invit_info = &pwdev_priv->invit_info;
+				bool invit_ok;
 
 				if (tx) {
 					#if defined(CONFIG_CONCURRENT_MODE) && defined(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT)
@@ -4272,13 +4308,19 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 				if (cont && cont_len == 6)
 					gbssid = cont;
 
-				if (invit_info->token == dialogToken && invit_info->state == 0
-				    && _rtw_memcmp(invit_info->peer_mac, tx ? GetAddr1Ptr(buf) : get_addr2_ptr(buf), ETH_ALEN) == _TRUE
-				   ) {
+				/* received: only the response to our invitation */
+				invit_ok = rtw_p2p_rx_answers(tx, invit_info->token == dialogToken && invit_info->state == 0
+					&& _rtw_memcmp(invit_info->peer_mac, tx ? GetAddr1Ptr(buf) : get_addr2_ptr(buf), ETH_ALEN) == _TRUE,
+					rtw_p2p_sent_answered(&pwdev_priv->invit_req, get_addr2_ptr(buf), dialogToken));
+				if (invit_ok) {
 					invit_info->status = (status == -1) ? 0xff : status;
 					invit_info->rsp_op_ch = op_ch;
 					invit_info->state = 1;
 					invit_info->token = 0; /* init */
+				}
+				if (!tx && invit_ok) {
+					rtw_p2p_sent_clear(&pwdev_priv->invit_req);
+					rx_answer = _TRUE;
 				}
 
 				dump_p2p_attr_ch_list(p2p_ie, p2p_ielen, ch_list_buf, 128);
@@ -4308,6 +4350,10 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 
 				RTW_INFO("RTW_%s:P2P_PROVISION_DISC_REQ, dialogToken=%d\n", (tx == _TRUE) ? "Tx" : "Rx", dialogToken);
 
+				/* ours, handed to the transmit path: the one a response may answer (the newer wins) */
+				if (tx)
+					rtw_p2p_sent_set(&pwdev_priv->pd_req, GetAddr1Ptr(buf), dialogToken);
+
 				/* if(tx) */
 				{
 					pwdev_priv->provdisc_req_issued = _FALSE;
@@ -4330,6 +4376,11 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 			break;
 			case P2P_PROVISION_DISC_RESP:
 				RTW_INFO("RTW_%s:P2P_PROVISION_DISC_RESP, dialogToken=%d\n", (tx == _TRUE) ? "Tx" : "Rx", dialogToken);
+				/* received: only the response to our request, once */
+				if (!tx && rtw_p2p_sent_answered(&pwdev_priv->pd_req, get_addr2_ptr(buf), dialogToken)) {
+					rtw_p2p_sent_clear(&pwdev_priv->pd_req);
+					rx_answer = _TRUE;
+				}
 				break;
 			default:
 				RTW_INFO("RTW_%s:OUI_Subtype=%d, dialogToken=%d\n", (tx == _TRUE) ? "Tx" : "Rx", OUI_Subtype, dialogToken);
@@ -4368,6 +4419,9 @@ int rtw_p2p_check_frames(_adapter *padapter, const u8 *buf, u32 len, u8 tx)
 		}
 
 	}
+
+	if (answered && !tx)
+		*answered = rx_answer;
 
 	return is_p2p_frame;
 }

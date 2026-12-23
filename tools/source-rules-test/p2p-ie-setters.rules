@@ -70,25 +70,25 @@ count 1 rtw_p2p_enable\(
 # refuse the transmit.
 rule in the module's build a P2P action frame user space sends is looked at in the caller's buffer, with no copy made for it
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_mgmt_tx
-call type = rtw_p2p_check_frames\(padapter, buf, len, _TRUE\);
+call type = rtw_p2p_check_frames\(padapter, buf, len, _TRUE, NULL\);
 
 rule built with one channel under concurrency, a P2P action frame user space sends is looked at and rewritten in the driver's copy, and the copy is what is sent
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_mgmt_tx under CONFIG_CONCURRENT_MODE
-order u8 \*p2p_buf = rtw_malloc\(len\); => _rtw_memcpy\(p2p_buf, buf, len\); => type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\);
+order u8 \*p2p_buf = rtw_malloc\(len\); => _rtw_memcpy\(p2p_buf, buf, len\); => type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE, NULL\);
 guard if \(!p2p_buf\) \{ => ret = -ENOMEM; => goto exit;
 call dump_buf = p2p_buf; inside if \(type >= 0\) \{
 order dump_buf = p2p_buf; => goto dump;
-order type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\); => if \(type >= 0\) \{ => rtw_mfree\(p2p_buf, len\);
+order type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE, NULL\); => if \(type >= 0\) \{ => rtw_mfree\(p2p_buf, len\);
 count 1 rtw_mfree\(p2p_buf
 need ^if \(dump_buf != buf\)$
 
 rule built with the invitation workaround, a P2P action frame user space sends is looked at and rewritten in the driver's copy, and the copy is what is sent
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_mgmt_tx under CONFIG_P2P_INVITE_IOT
-order u8 \*p2p_buf = rtw_malloc\(len\); => _rtw_memcpy\(p2p_buf, buf, len\); => type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\);
+order u8 \*p2p_buf = rtw_malloc\(len\); => _rtw_memcpy\(p2p_buf, buf, len\); => type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE, NULL\);
 guard if \(!p2p_buf\) \{ => ret = -ENOMEM; => goto exit;
 call dump_buf = p2p_buf; inside if \(type >= 0\) \{
 order dump_buf = p2p_buf; => goto dump;
-order type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\); => if \(type >= 0\) \{ => rtw_mfree\(p2p_buf, len\);
+order type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE, NULL\); => if \(type >= 0\) \{ => rtw_mfree\(p2p_buf, len\);
 count 1 rtw_mfree\(p2p_buf
 need ^if \(dump_buf != buf\)$
 

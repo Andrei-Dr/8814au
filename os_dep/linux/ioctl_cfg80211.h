@@ -138,6 +138,8 @@ struct rtw_wdev_nego_info {
 		(nego_info)->conf_op_ch = 0; \
 	} while (0)
 
+#include <rtw_p2p_answer.h>
+
 #include <rtw_ch_switch_queue.h>
 
 struct rtw_wdev_priv {
@@ -188,6 +190,11 @@ struct rtw_wdev_priv {
 
 	struct rtw_wdev_invit_info invit_info;
 	struct rtw_wdev_nego_info nego_info;
+	/* the frames of ours a received response or confirm may answer (rtw_p2p_answer.h) */
+	struct rtw_p2p_sent nego_req;
+	struct rtw_p2p_sent nego_resp;
+	struct rtw_p2p_sent invit_req;
+	struct rtw_p2p_sent pd_req;
 
 	u8 bandroid_scan;
 	bool block;

@@ -8051,7 +8051,7 @@ void rtw_cfg80211_rx_action_p2p(_adapter *adapter, union recv_frame *rframe)
 	RTW_INFO("RTW_Rx:ch=%d(%d), ta="MAC_FMT"\n"
 		, ch, sch, MAC_ARG(get_addr2_ptr(frame)));
 #ifdef CONFIG_P2P
-	type = rtw_p2p_check_frames(adapter, frame, frame_len, _FALSE);
+	type = rtw_p2p_check_frames(adapter, frame, frame_len, _FALSE, NULL);
 	if (type >= 0)
 		goto indicate;
 #endif
@@ -8078,6 +8078,7 @@ void rtw_cfg80211_rx_p2p_action_public(_adapter *adapter, union recv_frame *rfra
 	u8 ch, sch = rtw_get_oper_ch(adapter);
 	u8 category, action;
 	int type;
+	bool answered = _FALSE;
 
 	ch = rframe->u.hdr.attrib.ch ? rframe->u.hdr.attrib.ch : sch;
 	freq = rtw_ch2freq(ch);
@@ -8085,10 +8086,13 @@ void rtw_cfg80211_rx_p2p_action_public(_adapter *adapter, union recv_frame *rfra
 	RTW_INFO("RTW_Rx:ch=%d(%d), ta="MAC_FMT"\n"
 		, ch, sch, MAC_ARG(get_addr2_ptr(frame)));
 	#ifdef CONFIG_P2P
-	type = rtw_p2p_check_frames(adapter, frame, frame_len, _FALSE);
+	type = rtw_p2p_check_frames(adapter, frame, frame_len, _FALSE, &answered);
 	if (type >= 0) {
 		switch (type) {
 		case P2P_GO_NEGO_CONF:
+			/* a scan hold-off moves only for a frame that answers one of ours */
+			if (!answered)
+				break;
 			if (0) {
 				RTW_INFO(FUNC_ADPT_FMT" Nego confirm. state=%u, status=%u, iaddr="MAC_FMT"\n"
 					, FUNC_ADPT_ARG(adapter), pwdev_priv->nego_info.state, pwdev_priv->nego_info.status
@@ -8111,6 +8115,8 @@ void rtw_cfg80211_rx_p2p_action_public(_adapter *adapter, union recv_frame *rfra
 			break;
 		case P2P_PROVISION_DISC_RESP:
 		case P2P_INVIT_RESP:
+			if (!answered)
+				break;
 			rtw_clear_scan_deny(adapter);
 			#if !RTW_P2P_GROUP_INTERFACE
 			rtw_mi_buddy_set_scan_deny(adapter, 2000);
@@ -8471,6 +8477,9 @@ void rtw_cfg80211_issue_p2p_provision_request(_adapter *padapter, const u8 *buf,
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 	/* dump_mgntframe(padapter, pmgntframe); */
+	/* handed to the transmit path: the request a response may answer */
+	rtw_p2p_sent_set(&adapter_wdev_data(padapter)->pd_req, pwdinfo->tx_prov_disc_info.peerDevAddr,
+		dialogToken);
 	if (dump_mgntframe_and_wait_ack(padapter, pmgntframe) != _SUCCESS)
 		RTW_INFO("%s, ack to\n", __func__);
 
@@ -9499,7 +9508,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 			goto exit;
 		}
 		_rtw_memcpy(p2p_buf, buf, len);
-		type = rtw_p2p_check_frames(padapter, p2p_buf, len, _TRUE);
+		type = rtw_p2p_check_frames(padapter, p2p_buf, len, _TRUE, NULL);
 		if (type >= 0) {
 			is_p2p = 1;
 			no_cck = 1; /* force no CCK for P2P frames */
@@ -9509,7 +9518,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 		rtw_mfree(p2p_buf, len);
 	}
 #else
-	type = rtw_p2p_check_frames(padapter, buf, len, _TRUE);
+	type = rtw_p2p_check_frames(padapter, buf, len, _TRUE, NULL);
 	if (type >= 0) {
 		is_p2p = 1;
 		no_cck = 1; /* force no CCK for P2P frames */
@@ -12476,6 +12485,10 @@ int rtw_wdev_alloc(_adapter *padapter, struct wiphy *wiphy)
 	pwdev_priv->provdisc_req_issued = _FALSE;
 	rtw_wdev_invit_info_init(&pwdev_priv->invit_info);
 	rtw_wdev_nego_info_init(&pwdev_priv->nego_info);
+	rtw_p2p_sent_clear(&pwdev_priv->nego_req);
+	rtw_p2p_sent_clear(&pwdev_priv->nego_resp);
+	rtw_p2p_sent_clear(&pwdev_priv->invit_req);
+	rtw_p2p_sent_clear(&pwdev_priv->pd_req);
 
 	pwdev_priv->bandroid_scan = _FALSE;
 

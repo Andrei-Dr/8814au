@@ -66,9 +66,7 @@ static inline bool rtw_p2p_sent_answered(const struct rtw_p2p_sent *sent, const 
  */
 static inline bool rtw_p2p_rx_answers(bool tx, bool matches, bool ours)
 {
-	(void)tx;
-	(void)ours;
-	return matches;
+	return matches && (tx || ours);
 }
 
 #endif /* __RTW_P2P_ANSWER_H_ */

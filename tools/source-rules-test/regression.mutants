@@ -4202,7 +4202,7 @@ perl s/if \(pattrib->for_monitor && rtw_hal_rcr_check\(padapter, RCR_APPFCS\)\)/
 
 mutant regression 1888 (p2p-ie-setters.rules): built with one channel under concurrency, the P2P look and its rewrite run on the caller's frame again
 file os_dep/linux/ioctl_cfg80211.c
-perl s/type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\);/type = rtw_p2p_check_frames(padapter, (u8 *)buf, len, _TRUE);/
+perl s/type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE, NULL\);/type = rtw_p2p_check_frames(padapter, (u8 *)buf, len, _TRUE, NULL);/
 
 mutant regression 1889 (p2p-ie-setters.rules): the copy is made in every build, the module's included
 file os_dep/linux/ioctl_cfg80211.c
@@ -4210,11 +4210,11 @@ perl s/#if \(defined\(CONFIG_CONCURRENT_MODE\) && defined\(CONFIG_CFG80211_ONECH
 
 mutant regression 2323 (p2p-ie-setters.rules): built with the copy, the caller's frame is looked at once more ahead of the copy, so the rewrite lands in it again
 file os_dep/linux/ioctl_cfg80211.c
-perl s/(#if \(defined\(CONFIG_CONCURRENT_MODE\) && defined\(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT\)\) \|\| defined\(CONFIG_P2P_INVITE_IOT\)\n)(\t\{\n\t\tu8 \*p2p_buf = rtw_malloc\(len\);)/$1\ttype = rtw_p2p_check_frames(padapter, (u8 *)buf, len, _TRUE);\n$2/
+perl s/(#if \(defined\(CONFIG_CONCURRENT_MODE\) && defined\(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT\)\) \|\| defined\(CONFIG_P2P_INVITE_IOT\)\n)(\t\{\n\t\tu8 \*p2p_buf = rtw_malloc\(len\);)/$1\ttype = rtw_p2p_check_frames(padapter, (u8 *)buf, len, _TRUE, NULL);\n$2/
 
 mutant regression 2324 (p2p-ie-setters.rules): the copy is freed right behind the look, ahead of the send that a P2P frame takes from it
 file os_dep/linux/ioctl_cfg80211.c
-perl s/(\t\ttype = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\);\n)(\t\tif \(type >= 0\) \{\n(?:\t\t\t[^\n]*\n)*\t\t\}\n)\t\trtw_mfree\(p2p_buf, len\);\n/$1\t\trtw_mfree(p2p_buf, len);\n$2/
+perl s/(\t\ttype = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE, NULL\);\n)(\t\tif \(type >= 0\) \{\n(?:\t\t\t[^\n]*\n)*\t\t\}\n)\t\trtw_mfree\(p2p_buf, len\);\n/$1\t\trtw_mfree(p2p_buf, len);\n$2/
 
 mutant regression 2325 (p2p-ie-setters.rules): a failed wakeup leaves to exit, past the free of the copy
 file os_dep/linux/ioctl_cfg80211.c
@@ -5042,3 +5042,12 @@ perl s/(\t\trtw_mi_set_scan_deny\(adapter, 200\);\n)\t\trtw_mi_scan_abort\(adapt
 mutant regression 1997 (gas-scan.rules): the group client is told by its P2P role again, which every station takes at its connect once P2P was used, so a plain station holds off scans for any sender
 file os_dep/linux/ioctl_cfg80211.c
 perl s/MLME_IS_AP\(adapter\), wdev->iftype == NL80211_IFTYPE_P2P_CLIENT\)\) \{/MLME_IS_AP(adapter), MLME_IS_GC(adapter))) {/
+
+mutant regression 1998 (p2p-answer.rules): a received provision discovery or invitation response moves the scan hold-off on its subtype alone again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\t\tif \(!answered\)\n\t\t\t\tbreak;\n(\t\t\trtw_clear_scan_deny\(adapter\);)/$1/
+
+mutant regression 1999 (p2p-answer.rules): a received negotiation response is written without a request of ours to that peer with that token, so a peer answers its own request
+file core/rtw_p2p.c
+perl s/\t\t\t\t\trtw_p2p_sent_answered\(&pwdev_priv->nego_req, get_addr2_ptr\(buf\), dialogToken\)\);/\t\t\t\t\t_TRUE);/
+
