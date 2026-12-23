@@ -18,26 +18,29 @@ trap 'exit 130' HUP INT TERM
 RECV=rtw_recv.c
 XMIT=rtw_xmit.c
 MLME=rtw_mlme_ext.c
-total=0
-alive=0
+# a kill counts only with the test's failure line (main.c:46 prints
+# "FAIL <function>:<line> <what>: <check>", no colon after the line)
+MV_FAIL='^FAIL [^ :]+:[0-9]+ '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	desc="$1"; file="$2"; expr="$3"
 	case "$desc" in *"${MUTANT_ONLY:-}"*) ;; *) return ;; esac
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir -p "$tmp/core" || exit 2
 	cp Makefile main.c shim.h "$tmp/" || exit 2
 	cp ../../core/$RECV ../../core/$XMIT ../../core/$MLME "$tmp/core/" || exit 2
 	perl -0pi -e "$expr" "$tmp/core/$file"
 	if cmp -s "$tmp/core/$file" "../../core/$file"; then
-		echo "NOT APPLIED: $desc"; alive=$((alive + 1)); return
+		mv_abort "$desc" "STALE: the pattern does not match $file"
+		return
 	fi
 	if ! make -s -C "$tmp" CORE=core INC="$inc" rx_answer_test > "$tmp/build.log" 2>&1; then
-		echo "DOES NOT COMPILE: $desc"; alive=$((alive + 1)); return
+		mv_abort "$desc" "the build failed" "$tmp/build.log"
+		return
 	fi
-	if "$tmp/rx_answer_test" > "$tmp/run.log" 2>&1; then
-		echo "SURVIVED: $desc"; alive=$((alive + 1))
-	fi
+	"$tmp/rx_answer_test" > "$tmp/run.log" 2>&1
+	mv_judge "$desc" "$?" "$tmp/run.log"
 }
 
 MAY='\tif \(rtw_rx_may_answer\(adapter\) != _TRUE\)\n\t\treturn;\n'
@@ -91,5 +94,4 @@ mutant "the wake skips the first interface" $MLME 's/for \(i = 0; (i < dvobj->if
 mutant "a procedure starts wherever the radio is" $MLME 's/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n\n//'
 mutant "a procedure starts only away from the channel" $MLME 's/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n/\tif (rtw_radio_on_oper_ch(padapter) == _TRUE)\n\t\treturn;\n/'
 
-echo "rx-answer-test mutants: $((total - alive)) of $total killed"
-[ "$alive" = 0 ] && [ "$total" != 0 ]
+mv_summary

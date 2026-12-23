@@ -20,7 +20,15 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # the cut-out header and the binaries are made in this directory: the real ones are made again by the next "make check"
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"; make -s clean >/dev/null 2>&1' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the lock model's failure line (main.c:514 prints
+# "FAIL <variant>: <what>"); no mutant here takes out a bound or a free, so
+# a sanitizer stop without that line is not one
+MV_FAIL='^FAIL [^ :]+: '
+# or a sanitizer report, which names the fault (the tests are built with
+# -fsanitize, Makefile:47)
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp" &&
@@ -35,8 +43,8 @@ passes() {
 	case $? in
 	0) return 0 ;;
 	esac
-	# a variant that does not compile is not a kill; one that a sanitizer stops
-	# ("runtime error:") is
+	# a variant that does not compile is not a kill (a sanitizer's "runtime
+	# error:" is not a compile error: that run goes to the judge)
 	grep -v 'runtime error:' "$tmp/run.log" | grep -q 'error:' && return 2
 	return 1
 }
@@ -53,21 +61,20 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	t=$tmp/$file
 	perl -0pi -e "$subst" "$t"
 	if cmp -s "$osdep/$file" "$t"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	passes
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	2) echo "NOBUILD  $name (see $tmp/build.log, $tmp/run.log)"; fail=$((fail + 1)) ;;
-	*) echo "killed   $name" ;;
-	esac
+	rc=$?
+	if [ "$rc" = 2 ]; then
+		mv_abort "$name" "the build failed" "$tmp/build.log" "$tmp/run.log"
+		return
+	fi
+	mv_judge "$name" "$rc" "$tmp/run.log"
 }
 
 mutant "op: no refusal, an unregistered adapter is taken from the pool" ioctl_cfg80211.c \
@@ -114,5 +121,4 @@ mutant "teardown: the interfaces closed without RTNL" os_intfs.c \
 mutant "teardown: the interfaces closed after the loop" os_intfs.c \
 	's/\tdvobj->ndevs_closed = 1;\n//; s/(\n\t\trtw_os_ndev_unregister\(adapter\);\n\t\}\n)/$1\tdvobj->ndevs_closed = 1;\n/'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

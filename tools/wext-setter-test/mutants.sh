@@ -14,8 +14,18 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
 only=${MUTANT_ONLY:-}
+# a kill counts only with a failure line of "make check":
+#  - the test's (main.c:40 prints "<file>:<line>: <check>: ...");
+#  - its source rule (Makefile:60 prints "sources: rtw_set_encryption() can
+#    refuse a WEP key ..."); "setters_extract.h: ... not found" is not a kill;
+#  - a sanitizer report: the test is built with -fsanitize (Makefile:38), and
+#    mutants here take out bounds (an element past the end, a key index past
+#    the four keys, a WEP copy past the bytes handed over), which only the
+#    address sanitizer may see
+MV_FAIL='^main\.c:[0-9]+: |^sources: rtw_set_encryption\(\) can refuse |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/rxp" "$tmp/src/core" "$tmp/src/os_dep/linux" || exit 2
@@ -40,20 +50,15 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one "make check" builds and runs: a compile error has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 L=os_dep/linux/ioctl_linux.c
@@ -218,6 +223,5 @@ mutant "WEP copy: the stored length is read, past the bytes handed over" $H \
 mutant "setenc: the WEP key is read for its stored length" $L \
 	's/rtw_wep_key_copy\(pwep->KeyMaterial, param->u\.crypt\.key, param->u\.crypt\.key_len\);/_rtw_memcpy(pwep->KeyMaterial, param->u.crypt.key, pwep->KeyLength);/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

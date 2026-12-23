@@ -15,7 +15,11 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:33 prints
+# "FAIL <function>:<line>: <what>")
+MV_FAIL='^FAIL [^ :]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. HOST="$host" WARN=-w rx_physt_test >"$tmp/build.log" 2>&1 &&
@@ -29,20 +33,15 @@ fresh() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/rtw_rx_physt.h"
 	if cmp -s "$inc/rtw_rx_physt.h" "$tmp/rtw_rx_physt.h"; then
-		echo "STALE    $name: the pattern does not match rtw_rx_physt.h"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match rtw_rx_physt.h"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# a build that fails has no failure line and comes out aborted
+	run
+	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -91,5 +90,4 @@ mutant "a busy window keeps none" \
 mutant "a busy window keeps every PPDU" \
 	's/return win->cnt <= RTW_RX_PHYST_KEEP \|\| \(win->cnt & 3\) == 0;/return true;/'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

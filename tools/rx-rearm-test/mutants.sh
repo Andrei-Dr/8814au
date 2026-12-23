@@ -17,7 +17,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:42 prints
+# "FAIL <function>:<line>: <what>") or one of the build's source rules on
+# the files the mutants change (Makefile:58, :65, :69, :80, :86, :92, :106
+# and :108); the build's other messages (shim.h against the headers,
+# hal_intf.c, "extract.h: ... not found once") are not kills
+MV_FAIL='^FAIL [^ :]+:[0-9]+: |^rtl8814a_phycfg\.c: PHY_SwitchWirelessBand8814A\(\) no longer |^rtw_mlme_ext\.c: (init_hw_mlme_ext\(\) no longer |the MLME.s first channel )|^rtl8814a_hal_init\.c: the channel handler |^the chip.s channel code reads a center channel |^usb_halinit\.c: the lines of the init |^phydm_dig\.c: (phydm_dig\(\) must refresh |the gain control.s record has a writer )'
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
@@ -37,22 +44,16 @@ fresh() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	case $file in rtl8814a/* | phydm/*) orig=$hal/$file ;; rtw_mlme_ext.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -164,5 +165,4 @@ mutant "a writer of the record that the test does not know" $D \
 	's/(\tif \(phydm_dig_abort\(dm\)\) \{\n)/\tdig_t->cur_ig_value = igi;\n$1/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -22,7 +22,19 @@ iters=${MUTANT_ITERS:-3000}
 # MUTANT_ONLY=<text>: run only the entries whose name holds it (a new guard's
 # own mutants, in seconds); the full list stays the proof
 only=${MUTANT_ONLY:-}
-fail=0 total=0
+# a kill counts only with a failure line:
+#  - the tests' (t.h:17 prints "FAIL <file>:<line>: <check>: ..."; the file is
+#    a path for test_txkey.c, which is built from the scratch copy);
+#  - the source checks' (nokey_sites.awk:34, ibss_sites.awk:34,
+#    grpmic_sites.awk:34, key_sites.awk:73 and Makefile:66 print
+#    "FAIL <name>-sites: ..."; the rules of "make wiring" in the Makefile,
+#    call_sites.awk:18 and br_sites.awk:31 print "wiring: ...");
+#  - a sanitizer report: the tests are built with -fsanitize (Makefile:31),
+#    and many mutants here remove a length or bound check, which only the
+#    address sanitizer sees on the exact-length buffers of t.h:42
+MV_FAIL='^FAIL [^:]+:[0-9]+: |^FAIL (nokey|ibss|grpmic|key|pn)-sites: |^wiring: |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
@@ -54,27 +66,20 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	case $file in test_*.c) orig=$file ;; ioctl_cfg80211.c|ioctl_linux.c|mlme_linux.c|recv_linux.c|usb_ops_linux.c) orig=$osdep/$file ;; hal_com.c) orig=$hal/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	if ! build; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 P=rtl8814a_rxparse.h
@@ -239,20 +244,14 @@ fi
 site_mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	site_scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$osdep/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if make -s OSDEP="$tmp" pn-sites key-sites >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	make -s OSDEP="$tmp" pn-sites key-sites >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 H=rtw_rx_frame.h
@@ -2112,5 +2111,4 @@ mutant "monwalk: the kept FCS stays on" rtw_rx_mon_walk.h \
 
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h bip_extract.h michael_extract.h mic_hdr_extract.h
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

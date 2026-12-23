@@ -15,7 +15,15 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the model's failure line: a scenario that fails
+# (model.c:655 and :684 print "FAIL <scenario> (timeouts <n>, wakes lost
+# <n>): ...", model.c:770 "FAIL self-check: ...") or steps the model refuses
+# (model.c:87 prints "model: <function>: <what> (step <step>)", model.c:79
+# "model: the steps of <function> are missing"); its silent exit(3) on a
+# state space that does not fit (model.c:351, :369, :637, :663) is not one
+MV_FAIL='^FAIL [^:]+ \(timeouts [0-9]+, wakes lost [0-9]+\): |^FAIL self-check: |^model: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" OSDEP=. STRIP=./strip-comments.awk check >"$tmp/run.log" 2>&1
@@ -28,21 +36,15 @@ fresh() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	cp "$tmp/usb_ops_linux.c" "$tmp/usb_ops_linux.c.orig"
 	LC_ALL=C perl -0pi -e "$subst" "$tmp/usb_ops_linux.c"
 	if cmp -s "$tmp/usb_ops_linux.c.orig" "$tmp/usb_ops_linux.c"; then
-		echo "STALE    $name: the pattern does not match usb_ops_linux.c"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match usb_ops_linux.c"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name: $(grep -m1 -E '^(FAIL|model:)' "$tmp/run.log" | cut -c1-110)"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -95,5 +97,4 @@ mutant "the wait is bounded in jiffies again" \
 mutant "the wait's bound is 20 ms" \
 	's/(#define RTW_RX_WALK_WAIT_NS\t+)\(2 \* NSEC_PER_MSEC\)/$1(20 * NSEC_PER_MSEC)/'
 
-echo "mutants: $((total - fail)) of $total killed"
-[ "$fail" -eq 0 ]
+mv_summary

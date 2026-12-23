@@ -15,11 +15,16 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:36 prints
+# "<file>:<line>: <check>") or a sanitizer report: the test is built with
+# -fsanitize (Makefile:16), and mutants here take out bounds of the kept
+# ranges and the rate tables, which only the address sanitizer may see
+MV_FAIL='^main\.c:[0-9]+: |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	for h in rtw_zero_keep.h rtw_tx_rate_info.h rtw_txrpt_req.h rtw_chain_signal.h rtw_sta_session.h rtw_rx_bar.h rtw_sta_flags.h rtw_sta_nss.h cmn_info/rtw_sta_info.h; do
 		mkdir -p "$tmp/$(dirname "$h")" || exit 2
@@ -27,22 +32,16 @@ mutant() {
 	done
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	# a removed rule may leave a variable unused: warnings are not the point here
 	if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if "$tmp/t" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	"$tmp/t" >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 R=rtw_tx_rate_info.h
@@ -400,5 +399,4 @@ mutant "MIMO type: 3T4R falls back" $N \
 mutant "MIMO type: four transmit streams are 4T4R whatever the receive side" $N \
 	's/tx_nss == 4 && rx_nss == 4/tx_nss == 4/'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

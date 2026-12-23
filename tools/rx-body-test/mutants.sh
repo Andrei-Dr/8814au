@@ -19,7 +19,15 @@ trap 'exit 130' HUP INT TERM
 iters=${MUTANT_ITERS:-3000}
 # MUTANT_ONLY=<text>: run only the entries whose name holds it
 only=${MUTANT_ONLY:-}
-fail=0 total=0
+# a kill counts only with a failure line: the tests' (t.h:17 prints "FAIL
+# <file>:<line>: <check>: ..."), the source rules' (sites_lib.awk:23 prints
+# "wiring: <what>" for body_sites.awk and defrag_sites.awk) or a sanitizer
+# report: the tests are built with -fsanitize (Makefile:19), and mutants here
+# take out length checks over buffers of the frame's exact length, which only
+# the address sanitizer sees
+MV_FAIL='^FAIL [^:]+:[0-9]+: |^wiring: |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # every header the tests include and every source file "make wiring" reads
 scratch() {
@@ -45,22 +53,21 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	case $file in *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	passes
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
-	*) echo "killed   $name" ;;
-	esac
+	rc=$?
+	if [ "$rc" = 2 ]; then
+		mv_abort "$name" "the build failed" "$tmp/build.log"
+		return
+	fi
+	mv_judge "$name" "$rc" "$tmp/run.log"
 }
 
 B=rtw_rx_body.h
@@ -419,6 +426,5 @@ mutant "site: a fragment whose station left dropped uncounted" $R \
 mutant "site: a fragment whose association ended dropped uncounted" $R \
 	's/(\tif \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{\n\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n)\t\trtw_rx_drop\([^\n]*\n/$1/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

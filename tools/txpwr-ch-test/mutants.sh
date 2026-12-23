@@ -17,7 +17,18 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line of "make check":
+#  - the test's (main.c:33 prints "FAIL <file>:<line>: <what>");
+#  - a source rule on a file the mutants change (Makefile:88 prints
+#    "hal_intf.c: rtw_hal_set_tx_power_level() must ...", Makefile:97
+#    "rtw_mlme_ext.c: init_hw_mlme_ext() must ..."); consts.h, shim.h and
+#    extract.h not found are not kills;
+#  - a sanitizer report: the test is built with -fsanitize (Makefile:27), and
+#    the mutants that give a channel outside the tables a row take away the
+#    range check in front of a table index
+MV_FAIL='^FAIL [^ :]+:[0-9]+: |^hal_intf\.c: rtw_hal_set_tx_power_level\(\) must |^rtw_mlme_ext\.c: init_hw_mlme_ext\(\) must |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
@@ -34,21 +45,16 @@ fresh() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	case $file in hal_*.c) orig=$hal/$file ;; *) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one "make check" builds and runs: a compile error has no failure line
+	run
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -85,5 +91,4 @@ mutant "the band is forgotten at the init" $M \
 	's/(\tpHalData->current_channel_bw = CHANNEL_WIDTH_MAX;\n)/$1\tpHalData->current_band_type = BAND_MAX;\n/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

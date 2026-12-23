@@ -19,31 +19,31 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:24 prints
+# "FAIL <file>:<line>: <check>") or a source rule's (the rules of "make
+# wiring", "make giveup-sites" and "make begin-sites" in the Makefile, lines
+# 44-261, print "wiring: ", "giveup-sites: ", "begin-sites: ",
+# "calloff-sites: " or "lesser-sites: " ahead of what they found)
+MV_FAIL='^FAIL [^ :]+:[0-9]+: |^(wiring|giveup-sites|begin-sites|calloff-sites|lesser-sites): '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp "$inc/$file" "$tmp"/
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	# a removed rule may leave a variable unused: warnings are not the point here
 	if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if "$tmp/t" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	"$tmp/t" >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # The tree the wiring checks read, copied once; each source mutant edits one
@@ -60,20 +60,14 @@ src_wiring() {
 
 smutant() {
 	name=$1 src=$2 subst=$3
-	total=$((total + 1))
 	src_tree
 	perl -0pi -e "$subst" "$tmp/root/$src"
 	if cmp -s "../../$src" "$tmp/root/$src"; then
-		echo "STALE    $name: the pattern does not match $src"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $src"
 		return
 	fi
-	if src_wiring; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	src_wiring
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 mutant "a queued reset is not owed" \
@@ -200,42 +194,30 @@ mutant "settings are refused whenever the join was asked protected" \
 # keep the count of 6 prove each site is checked where it is, not counted.
 site_mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp "$osdep/ioctl_cfg80211.c" "$tmp"/
 	perl -0pi -e "$subst" "$tmp/ioctl_cfg80211.c"
 	if cmp -s "$osdep/ioctl_cfg80211.c" "$tmp/ioctl_cfg80211.c"; then
-		echo "STALE    $name: the pattern does not match ioctl_cfg80211.c"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match ioctl_cfg80211.c"
 		return
 	fi
-	if make -s OSDEP="$tmp" giveup-sites >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	make -s OSDEP="$tmp" giveup-sites >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # The begin sites (make begin-sites): one rule at a time out of a scratch
 # copy of the handler's file; the check must fail.
 site() {
 	name=$1 sfile=$2 subst=$3
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp "$osdep/ioctl_linux.c" "$osdep/ioctl_cfg80211.c" "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$sfile"
 	if cmp -s "$osdep/$sfile" "$tmp/$sfile"; then
-		echo "STALE    $name: the pattern does not match $sfile"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $sfile"
 		return
 	fi
-	if make -s OSDEP="$tmp" begin-sites >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	make -s OSDEP="$tmp" begin-sites >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 site_mutant "an IBSS join keeps the settings it wrote when a static WEP key is refused" \
@@ -344,6 +326,5 @@ site "add_beacon: a start of its own over the keys" $C \
 site "add_beacon: no begin" $C \
 	's/(as in the start_ap variant below \*\/\n)\trtw_sec_next_setting\(adapter\);\n//'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

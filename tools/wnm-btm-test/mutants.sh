@@ -17,7 +17,20 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line of "make check":
+#  - the tests' (main.c:18 and nb.c:58 print "FAIL <file>:<line>: <what>");
+#  - the source rules' (Makefile:78-85 print "source: <what>"); nb_types.h
+#    and nb_walk.h not found are not kills;
+#  - the compiler's error placed in rtw_wnm_btm.h itself when "make alone"
+#    (Makefile:44-45) compiles the header with nothing ahead of it;
+#  - a sanitizer report: the tests are built with -fsanitize (Makefile:31),
+#    and mutants here take out length checks of frames and elements handed
+#    over in buffers of their exact length, which only the address sanitizer
+#    may see
+MV_FAIL='^FAIL [^ :]+:[0-9]+: |^source: |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_wnm_btm\.h:[0-9]+:[0-9]+: error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. CORE=. HOST=. WARN=-w check >"$tmp/run.log" 2>&1
@@ -31,21 +44,16 @@ fresh() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	cp "$tmp/$file" "$tmp/$file.orig"
 	LC_ALL=C perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$tmp/$file.orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one "make check" builds and runs: a compile error has no failure line
+	run
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -144,5 +152,4 @@ mutant "rtw_get_ie() takes an element that runs past its limit" rtw_ieee80211.c 
 	's/!rtw_ie_find\(pbuf, limit, \(u8\)index, NULL, 0, &ie\)/!rtw_ie_find(pbuf, limit + 2, (u8)index, NULL, 0, &ie)/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

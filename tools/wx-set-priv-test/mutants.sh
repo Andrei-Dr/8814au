@@ -14,8 +14,15 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
 only=${MUTANT_ONLY:-}
+# a kill counts only with a failure line: the test's (main.c:173 prints
+# "<file>:<line>: <check>") or a sanitizer report: the test is built with
+# -fsanitize (Makefile:19), and the mutants take out the byte for the NUL, the
+# NUL itself, the length of a free and the bound of a copy, which only the
+# address sanitizer sees
+MV_FAIL='^main\.c:[0-9]+: |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 scratch() {
 	case "$tmp" in "$PWD"/mutant.*) ;; *) exit 2 ;; esac
@@ -38,20 +45,15 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one "make check" builds and runs: a compile error has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 L=os_dep/linux/ioctl_linux.c
@@ -67,6 +69,5 @@ mutant "set_priv: a reply copied back past the caller's length" $L \
 mutant "set_priv: the RSSI reply prints the SSID up to a NUL" $L \
 	's/"%\.\*s rssi %d",\n\s+\(int\)rtw_min\(pcur_network->network\.Ssid\.SsidLength,\n\s+sizeof\(pcur_network->network\.Ssid\.Ssid\)\),\n\s+/"%s rssi %d", /'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -18,7 +18,12 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:35 prints
+# "FAIL <file>:<line>: <what>"); the build's messages in the same log
+# (consts.h, shim.h, fn.awk, tables.h) are not kills
+MV_FAIL='^FAIL [^ :]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
@@ -36,20 +41,15 @@ fresh() {
 P=hal_com_phycfg.c
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$P"
 	if cmp -s "$hal/$P" "$tmp/$P"; then
-		echo "STALE    $name: the pattern does not match $P"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $P"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one "make check" builds and runs: a compile error has no failure line
+	run
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -77,5 +77,4 @@ mutant "the fill is left out of builds with 5 GHz" \
 	's/\tphy_txpwr_lmt_2g_vht_from_ht\(adapter\);\n/#ifndef CONFIG_IEEE80211_BAND_5GHZ\n\tphy_txpwr_lmt_2g_vht_from_ht(adapter);\n#endif\n/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

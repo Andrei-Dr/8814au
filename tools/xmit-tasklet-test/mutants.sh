@@ -19,7 +19,12 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 only=${MUTANT_ONLY:-}
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:47 prints
+# "<file>:<line>: <check>") or the source check's (every rule of "make
+# tasklet-sites", Makefile:42-67, prints "tasklet-sites: <what>")
+MV_FAIL='^main\.c:[0-9]+: |^tasklet-sites: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 FILES="include/rtw_xmit.h core/rtw_xmit.c hal/rtl8814a/usb/rtl8814au_xmit.c hal/rtl8814a/usb/usb_ops_linux.c"
 
@@ -37,29 +42,24 @@ mk() {
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$root/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if ! mk tasklet-sites >"$tmp/sites.log" 2>&1; then
-		echo "killed   $name (source check)"
+	mk tasklet-sites >"$tmp/sites.log" 2>&1
+	rc=$?
+	if [ "$rc" != 0 ]; then
+		mv_judge "$name" "$rc" "$tmp/sites.log"
 		return
 	fi
 	if ! mk WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the baseline first: a scratch copy that fails without a mutation would "kill" every mutant
@@ -126,5 +126,4 @@ mutant "data loop takes frames from a second source" $U \
 mutant "data loop takes frames from another set of queues, the call wrapped" $U \
 	's/\t\tpxmitframe = rtw_dequeue_xframe\(pxmitpriv, pxmitpriv->hwxmits, pxmitpriv->hwxmit_entry\);/\t\tpxmitframe = rtw_dequeue_xframe(pxmitpriv,\n\t\t\t\t\t\t pxmitpriv->hwxmits, 5);/'
 
-echo "mutants: $total run, $fail not killed"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -19,7 +19,12 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 only=${MUTANT_ONLY:-}
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:59 prints
+# "<file>:<line>: <check>") or the source check's (every rule of "make
+# seq-sites", Makefile:44-71, prints "seq-sites: <what>")
+MV_FAIL='^main\.c:[0-9]+: |^seq-sites: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the files the Makefile reads, in a scratch tree of the driver's layout; the source check reads every .c
 # file of core, hal and os_dep, of which the scratch tree holds the ones that name the counter
@@ -39,29 +44,24 @@ mk() {
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$root/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if ! mk seq-sites >"$tmp/sites.log" 2>&1; then
-		echo "killed   $name (source check)"
+	mk seq-sites >"$tmp/sites.log" 2>&1
+	rc=$?
+	if [ "$rc" != 0 ]; then
+		mv_judge "$name" "$rc" "$tmp/sites.log"
 		return
 	fi
 	if ! mk WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the baseline first: a scratch copy that fails without a mutation would "kill" every mutant
@@ -154,5 +154,4 @@ mutant "the block-ack request leaves the start" $M \
 mutant "the start is a plain 16-bit number" $I \
 	's/\tATOMIC_T BA_starting_seqctrl\[16\];/\tu16\tBA_starting_seqctrl[16];/'
 
-echo "mutants: $total run, $fail not killed"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -14,8 +14,17 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
 only=${MUTANT_ONLY:-}
+# a kill counts only with a failure line of the two tests "make check" runs:
+# main.c:463 and :506 print "FAIL <case>" with the trace wanted and got,
+# main.c:525-632 "FAIL sta: ...", "FAIL ibss: ...", "FAIL ap: ...";
+# assoc_end.c:239 prints "FAIL <case>", assoc_end.c:294-341 "FAIL direct
+# disconnect: ..." and "FAIL queued disconnect: ..."; the passing lines
+# start "ok   " or "all cases passed", and the lock model's abort() (main.c:185,
+# :352, assoc_end.c:198) prints nothing, so it is not a kill
+MV_FAIL='^FAIL '
+. ../lib/mutant-verdict.sh
+mv_init
 
 scratch() {
 	case "$tmp" in "$PWD"/mutant.*) ;; *) exit 2 ;; esac
@@ -38,20 +47,15 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one "make check" builds and runs: a compile error has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 C=core/rtw_mlme.c
@@ -131,6 +135,5 @@ mutant "ap: the event of an association that ended is run" $C \
 mutant "ap: the event of an association that ended reports its id disconnected" $C \
 	's/(\tif \(\(MLME_IS_AP\(adapter\) \|\| MLME_IS_MESH\(adapter\)\)\n\t    && psta && !rtw_sta_session_same\(session, pstadel->session\)\) \{\n[^\n]*\n[^\n]*\n\t\tgoto exit;\n\t\}\n\n)(\trtw_sta_mstatus_disc_rpt\(adapter, pstadel->mac_id\);\n)/$2$1/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

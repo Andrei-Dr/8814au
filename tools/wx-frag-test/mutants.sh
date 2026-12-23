@@ -14,8 +14,16 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
 only=${MUTANT_ONLY:-}
+# a kill counts only with a failure line of "make check": the test's
+# (main.c:55 prints "<file>:<line>: <check>", main.c:103 and :121 print
+# "frag <n>: returned ..." and "frag <n>: in the advertised range ...") or one
+# of its source rules (Makefile:68 and :73 print "sources: the fragment loop
+# ..." and "sources: a frame's fragments ..."; Makefile:74's "sources: one
+# MPDU ..." is the passing line and is left out)
+MV_FAIL='^main\.c:[0-9]+: |^frag -?[0-9]+: (returned|in the advertised range)|^sources: (the fragment loop|a frame.s fragments)'
+. ../lib/mutant-verdict.sh
+mv_init
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" "$tmp/src/os_dep/linux" "$tmp/src/include" "$tmp/src/hal" || exit 2
@@ -39,20 +47,15 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one "make check" builds and runs: a compile error has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 X=core/rtw_xmit.c
@@ -71,6 +74,5 @@ mutant "set_frag: a threshold below the maximum is taken" $L \
 mutant "set_frag: the caller's value is what is stored" $L \
 	's/\tpadapter->xmitpriv\.frag_len = MAX_FRAG_THRESHOLD;\n/\tpadapter->xmitpriv.frag_len = wrqu->frag.value;\n/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary
