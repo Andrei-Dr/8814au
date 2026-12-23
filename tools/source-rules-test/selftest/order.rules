@@ -1,0 +1,19 @@
+# The tool's own test (selftest.sh), on selftest/src: an order whose first
+# statement is missing is reported as that record's failure, and the pass
+# goes on to its last record and prints its count. The record ahead of it
+# holds an order of three, and the failing record has a second order whose
+# first statement is missing too, so a search that kept what an earlier
+# order found would read the slots behind the missing statement from there.
+rule an order whose statements are all there holds
+in order.c order_holds
+order first\(\); => second\(\); => third\(\);
+
+rule an order whose first statement is missing fails
+in order.c order_first_missing
+order first\(\); => second\(\); => third\(\);
+need ^third\(\);$
+order first\(\); => third\(\);
+
+rule a record behind the failing one is still read
+in order.c order_holds
+need ^third\(\);$

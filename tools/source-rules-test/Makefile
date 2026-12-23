@@ -29,18 +29,23 @@
 # limitation, not a defect of the rules. regression.mutants is a fixed list:
 # entries are added, never dropped or loosened.
 #
-#   make check          every rule of *.rules against the tree, then every
+#   make check          the tool's own tests (selftest.sh), then every rule
+#                       of *.rules against the tree, then every
 #                       mutant: for each check, the mutants rules.awk makes
 #                       (one or more per class above), and the broken checks
 #                       of regression.mutants; the rules must fail on each
+#   make selftest       the tool's own tests alone
 #   make rules          the rules alone
 #   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them)
 #
 SRC ?= ../..
 
-.PHONY: check rules mutants clean
+.PHONY: check selftest rules mutants clean
 
-check: rules mutants
+check: selftest rules mutants
+
+selftest:
+	@sh selftest.sh
 
 rules:
 	@SRC=$(SRC) awk -f rules.awk *.rules
