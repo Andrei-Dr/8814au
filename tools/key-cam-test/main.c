@@ -715,8 +715,57 @@ static void test_stakey_remove(void)
 	      cam_used(a) == 2, "an AP's pairwise none took the wrong entries");
 }
 
+/*
+ * An AP keys more stations than its CAM has entries for (the four default
+ * key entries are kept apart). Past the last free entry each station's key is
+ * refused (no entry: the caller keeps the key off the hardware) with no
+ * kernel warning, and the line saying so comes at most once per 5 s, however
+ * many stations ask. An entry given back takes the next station's key.
+ */
+static void test_cam_full(void)
+{
+	_adapter *a = fresh(WIFI_FW_AP_STATE | WIFI_FW_ASSOC_SUCCESS);
+	static struct sta_info st[40];
+	unsigned int i, given = 0, refused = 0, w0 = t_warnings, l0;
+	s16 ids[40];
+	bool used;
+
+	memset(st, 0, sizeof(st));
+	/* past any window an earlier line opened */
+	t_jiffies += 6 * HZ;
+	l0 = t_no_room;
+	for (i = 0; i < 40; i++) {
+		memcpy(st[i].cmn.mac_addr, (u8 []){ 0x02, 0x10, 0x20, 0x30, 0x40, (u8)i }, ETH_ALEN);
+		ids[i] = rtw_camid_alloc(a, &st[i], 0, 0, &used);
+		if (ids[i] >= 0)
+			given++;
+		else
+			refused++;
+		t_jiffies++;
+	}
+	CHECK(given == 28 && refused == 12, "a CAM of 32 entries gave %u station keys an entry and refused %u, not 28 and 12",
+	      given, refused);
+	for (i = 0; i < 28; i++)
+		CHECK(ids[i] == (s16)(i + 4), "station key %u got entry %d, not %u", i, ids[i], i + 4);
+	CHECK(t_warnings == w0, "a full CAM gave %u kernel warnings", t_warnings - w0);
+	CHECK(t_no_room - l0 == 1, "12 refusals within 5 s gave %u lines, not 1", t_no_room - l0);
+
+	/* a refusal in a later window says so again, once */
+	t_jiffies += 6 * HZ;
+	CHECK(rtw_camid_alloc(a, &st[39], 0, 0, &used) < 0, "a full CAM gave an entry");
+	CHECK(rtw_camid_alloc(a, &st[38], 0, 0, &used) < 0, "a full CAM gave an entry");
+	CHECK(t_no_room - l0 == 2, "a refusal 6 s later gave %u lines in all, not 2", t_no_room - l0);
+	CHECK(t_warnings == w0, "a full CAM gave %u kernel warnings", t_warnings - w0);
+
+	/* an entry given back takes the next key */
+	rtw_camid_free(a, (u8)ids[5]);
+	CHECK(rtw_camid_alloc(a, &st[39], 0, 0, &used) == ids[5], "the entry given back was not taken");
+	CHECK(t_no_room - l0 == 2, "a key that found room gave a line");
+}
+
 int main(void)
 {
+	test_cam_full();
 	test_set_key_empty();
 	test_stakey_remove();
 	test_set_key_wep();

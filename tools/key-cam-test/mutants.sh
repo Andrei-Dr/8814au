@@ -195,7 +195,17 @@ mutant "search: the cipher of the entry is not looked at" $U \
 mutant "search: the cipher is read from the wrong bits" $U \
 	's/u8 type = \(dvobj->cam_cache\[i\]\.ctrl >> 2\) & 0x07;/u8 type = dvobj->cam_cache[i].ctrl \& 0x07;/'
 mutant "search: the lock stays held" $U \
-	's/(\t\t\tbreak;\n\t\t\}\n\t\}\n)\t_exit_critical_bh\(&cam_ctl->lock, &irqL\);\n(\n\treturn cam_id;\n\}\n\ns16 rtw_get_camid\()/$1$2/'
+	's/(\t\t\tbreak;\n\t\t\}\n\t\}\n)\t_exit_critical_bh\(&cam_ctl->lock, &irqL\);\n(\n\treturn cam_id;\n\}\n\n(?:\/\*\n(?: \*.*\n)*? \*\/\nstatic bool rtw_cam_full_log_ok\(void\)\n\{\n(?:.*\n)*?\}\n\n)?s16 rtw_get_camid\()/$1$2/'
+
+# a CAM with no free entry
+mutant "full CAM: a refused key gives a kernel warning" $U \
+	's/(\t\t\/\* the caller keeps the key off the hardware \*\/\n)/$1\t\trtw_warn_on(1);\n/'
+mutant "full CAM: the line is not rate limited" $U \
+	's/return _DRV_ALWAYS_ <= rtw_drv_log_level && __ratelimit\(&rs\);/return _DRV_ALWAYS_ <= rtw_drv_log_level \&\& (__ratelimit(\&rs) || 1);/'
+mutant "full CAM: a refusal is not told" $U \
+	's/\t\tif \(rtw_cam_full_log_ok\(\)\)\n/\t\tif (0 \&\& rtw_cam_full_log_ok())\n/'
+mutant "full CAM: the last free entry is not given" $U \
+	's/(\tfor \(i = 0; i < cam_ctl->num)(; i\+\+\) \{\n\t\t\/\* bypass default key)/$1 - 1$2/'
 
 # CONFIG_CONCURRENT_MODE (key_cam_mi_test): an interface's broadcast entry
 A=core/rtw_ap.c

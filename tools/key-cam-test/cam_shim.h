@@ -67,6 +67,38 @@ static inline void _exit_critical_bh(_lock *l, _irqL *irq)
 extern unsigned int t_warnings;
 #define rtw_warn_on(c)	do { if (c) t_warnings++; } while (0)
 
+/*
+ * include/rtw_debug.h: the level of the driver's lines, at the default
+ * build's (the Makefile's CONFIG_RTW_LOG_LEVEL = 1, _DRV_ALWAYS_);
+ * linux/ratelimit.h: a burst per interval, on a clock the test moves. A
+ * window ends when the clock is past its start plus the interval.
+ */
+enum { _DRV_NONE_ = 0, _DRV_ALWAYS_ = 1 };
+static unsigned int rtw_drv_log_level = _DRV_ALWAYS_;
+#define HZ	100
+static unsigned long t_jiffies = 1;
+struct ratelimit_state {
+	unsigned long begin, interval;
+	int burst, printed;
+};
+#define DEFINE_RATELIMIT_STATE(name, i, b)	struct ratelimit_state name = { 0, (i), (b), 0 }
+static inline int __ratelimit(struct ratelimit_state *rs)
+{
+	if (!rs->begin)
+		rs->begin = t_jiffies;
+	if (t_jiffies > rs->begin + rs->interval) {
+		rs->begin = t_jiffies;
+		rs->printed = 0;
+	}
+	if (rs->printed >= rs->burst)
+		return 0;
+	rs->printed++;
+	return 1;
+}
+
+/* lines that say a key found no room in the CAM */
+static unsigned int t_no_room;
+
 /* the driver's log lines are formatted, so every byte they name is read */
 static inline void t_print(const char *fmt, ...)
 {
@@ -76,6 +108,8 @@ static inline void t_print(const char *fmt, ...)
 	va_start(ap, fmt);
 	vsnprintf(line, sizeof(line), fmt, ap);
 	va_end(ap);
+	if (strstr(line, "no room"))
+		t_no_room++;
 }
 #define RTW_PRINT(...)	t_print(__VA_ARGS__)
 #define RTW_INFO(...)	t_print(__VA_ARGS__)

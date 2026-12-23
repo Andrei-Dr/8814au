@@ -32,7 +32,9 @@
 #                       until that station goes, whatever key leaves it; no key
 #                       of another interface lands in it; it holds the WEP key
 #                       of the TX key ID; nothing is written past the table
-#   make mutants        undo one of those rules at a time in a scratch copy
+#                       A CAM with no free entry refuses a station's key with
+#                       no kernel warning, and says so at most once per 5 s
+#   make mutants       undo one of those rules at a time in a scratch copy
 #                       of the source; every such run of make check must fail
 #
 CC ?= cc
@@ -45,8 +47,11 @@ SRC ?= ../..
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -Wno-missing-field-initializers \
 	-Wno-pointer-sign -Wno-unused-function
-# the CAM helpers are "inline" with external linkage: one definition each, as in the module
-CFLAGS := -std=gnu11 -fgnu89-inline -O1 -g -fno-omit-frame-pointer -fno-inline $(WARN) $(SAN) -iquote .
+# the CAM helpers are "inline" with external linkage: one definition each, as in the module.
+# CONFIG_RTW_DEBUG as the default build sets it (the root Makefile); in the cut text only
+# rtw_cam_full_log_ok() reads it.
+CFLAGS := -std=gnu11 -fgnu89-inline -O1 -g -fno-omit-frame-pointer -fno-inline $(WARN) $(SAN) -iquote . \
+	-DCONFIG_RTW_DEBUG
 OUT := key_cam_test
 MI_OUT := key_cam_mi_test
 
@@ -92,11 +97,14 @@ cam_defs.h: $(DEF_HDRS) Makefile
 			$(INC)/drv_types.h $(INC)/rtw_cmd.h >> $@ || { rm -f $@; exit 1; }; \
 	done
 
-# The functions, cut out of their source files whole, callees first.
+# The functions, cut out of their source files whole, callees first. One marked ? may be
+# absent: the rate limit of the full-CAM line, which a source from before it lacks (its
+# rtw_get_camid() does not call it; one that does and lacks it does not compile).
 CAM_FUNCS := '^inline bool rtw_sec_camid_is_set[(]' '^inline void rtw_sec_cam_map_set[(]' \
 	'^inline void rtw_sec_cam_map_clr[(]' '^bool _rtw_sec_camid_is_used[(]' '^inline bool _rtw_camctl_chk_cap[(]' \
 	'^inline bool _rtw_camid_is_gk[(]' '^bool cam_cache_chk[(]' '^s16 _rtw_camid_search[(]' \
-	'^s16 rtw_camid_search[(]' '^s16 rtw_camid_search_cipher[(]' '^s16 rtw_get_camid[(]' \
+	'^s16 rtw_camid_search[(]' '^s16 rtw_camid_search_cipher[(]' '?^static bool rtw_cam_full_log_ok[(]' \
+	'^s16 rtw_get_camid[(]' \
 	'^s16 rtw_camid_alloc[(]' '^void rtw_camid_free[(]'
 cam_extract.h: $(INC)/rtw_security.h $(CORE)/rtw_security.c $(CORE)/rtw_wlan_util.c $(CORE)/rtw_mlme_ext.c \
 		$(CORE)/rtw_mlme.c Makefile
@@ -112,8 +120,9 @@ cam_extract.h: $(INC)/rtw_security.h $(CORE)/rtw_security.c $(CORE)/rtw_wlan_uti
 		re=; \
 	done
 	@for re in $(CAM_FUNCS); do \
+		opt=; case "$$re" in '?'*) opt=1; re=$${re#?};; esac; \
 		awk -v re="$$re" '!n && $$0 ~ re { p = 1; n = 1 } p { print } p && /^}/ { p = 0; print "" } \
-		     END { exit !n }' "$(CORE)/rtw_wlan_util.c" >> $@ || \
+		     END { exit !n }' "$(CORE)/rtw_wlan_util.c" >> $@ || [ -n "$$opt" ] || \
 			{ echo "cam_extract.h: $$re not found in $(CORE)/rtw_wlan_util.c"; rm -f $@; exit 1; }; \
 	done
 	@for f in '^static void setkey_remove[(]' "$(CORE)/rtw_mlme_ext.c" \
