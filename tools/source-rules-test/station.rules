@@ -1197,3 +1197,19 @@ need tasklet_init\(&precvpriv->recv_tasklet, usb_recv_tasklet, \(unsigned long\)
 in hal/rtl8814a/usb/rtl8814au_xmit.c
 count 1 tasklet_init\(
 need tasklet_init\(&pxmitpriv->xmit_tasklet, rtl8814au_xmit_tasklet,
+
+# The receive key switch's end (rtw_rx_key_switch_end()) runs in process
+# context, from the command thread or from the caller of a set-key ioctl,
+# and sleeps between its two holds of the key mutex. The station may leave
+# meanwhile, and its entry be given back and taken by another station. The
+# check that the entry is still this station's (its address finds it, in
+# the session it had before the sleep) and the release of its reorder
+# queues and fragments sit inside one walker hold, with bottom halves off:
+# a free's second half waits for that section, so the entry stays this
+# station's until the release. A check before the hold would leave the
+# hold's own wait in between.
+rule the receive key switch's end checks the station's entry and session inside the walker hold, and releases its queues in the same hold
+in core/rtw_recv.c rtw_rx_key_switch_end
+order rtw_rx_walker_hold\(adapter\); => if \(!psta \|\| \(rtw_get_stainfo\(&adapter->stapriv, addr\) == psta && rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\)\) \{ => rtw_rx_reorder_release_all\(adapter, psta\); => rtw_rx_defrag_flush\(adapter, psta\); => rtw_rx_walker_release\(adapter\);
+count 1 rtw_get_stainfo\(
+count 1 session = READ_ONCE\(psta->session\);

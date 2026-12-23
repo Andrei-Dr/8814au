@@ -5502,3 +5502,11 @@ perl s/\trtw_rcu_read_lock\(\);\n(\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpr
 mutant regression 2080 (station.rules): the transmit call's dropped frames leave the read section open
 file os_dep/linux/xmit_linux.c
 perl s/(\tgoto exit;\n\ndrop_packet:\n)/\trtw_rcu_read_unlock();\n$1/
+
+mutant regression 2081 (station.rules): the receive key switch's end checks the station before the walker hold again
+file core/rtw_recv.c
+perl s/\tif \(rtw_rx_key_switch_due\(key, gen\)\) \{\n\t\trtw_rx_walker_hold\(adapter\);\n\t\tif \(!psta \|\| \(rtw_get_stainfo\(&adapter->stapriv, addr\) == psta\n\t\t\t      && rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\)\) \{/\tif ((!psta || (rtw_get_stainfo(&adapter->stapriv, addr) == psta\n\t\t      \&\& rtw_sta_session_same(READ_ONCE(psta->session), session)))\n\t    \&\& rtw_rx_key_switch_due(key, gen)) {\n\t\trtw_rx_walker_hold(adapter);\n\t\t{/
+
+mutant regression 2082 (station.rules): the receive key switch's end takes the entry by its address alone
+file core/rtw_recv.c
+perl s/ == psta\n\t\t\t      && rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\)\) \{/ == psta)) {/

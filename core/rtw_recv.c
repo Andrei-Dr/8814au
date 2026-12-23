@@ -5076,11 +5076,17 @@ void rtw_rx_key_switch_begin(_adapter *adapter, struct rtw_rx_key *key, u8 gen)
  * The wait is not under the mutex, so that other keys are handed over and
  * switched meanwhile. The station can leave during it, and its entry can
  * serve another station by then: after the wait it has to be the one its
- * address still finds, and the replacement still the one that waits.
+ * address still finds, in the session it had before the wait, and the
+ * replacement still the one that waits. That is checked inside the walker
+ * hold, with bottom halves off: a free's second half waits for that
+ * section (rtw_sta_reap_work()), so the entry stays this station's until
+ * the release. Checked before the hold, the hold's own wait could let the
+ * entry be given back and taken by another station in between.
  */
 void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_rx_key *key, u8 gen)
 {
 	u8 addr[ETH_ALEN];
+	u32 session = 0;
 	int due;
 
 	if (!gen)
@@ -5088,8 +5094,10 @@ void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_
 
 	mutex_lock(&rtw_rx_key_mutex);
 	due = rtw_rx_key_switch_due(key, gen);
-	if (due && psta)
+	if (due && psta) {
 		_rtw_memcpy(addr, psta->cmn.mac_addr, ETH_ALEN);
+		session = READ_ONCE(psta->session);
+	}
 	mutex_unlock(&rtw_rx_key_mutex);
 	if (!due)
 		return;
@@ -5097,14 +5105,16 @@ void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_
 	rtw_msleep_os(RTW_RX_KEY_SETTLE_MS);
 
 	mutex_lock(&rtw_rx_key_mutex);
-	if ((!psta || rtw_get_stainfo(&adapter->stapriv, addr) == psta)
-	    && rtw_rx_key_switch_due(key, gen)) {
+	if (rtw_rx_key_switch_due(key, gen)) {
 		rtw_rx_walker_hold(adapter);
-		if (psta) {
-			rtw_rx_reorder_release_all(adapter, psta);
-			rtw_rx_defrag_flush(adapter, psta);
+		if (!psta || (rtw_get_stainfo(&adapter->stapriv, addr) == psta
+			      && rtw_sta_session_same(READ_ONCE(psta->session), session))) {
+			if (psta) {
+				rtw_rx_reorder_release_all(adapter, psta);
+				rtw_rx_defrag_flush(adapter, psta);
+			}
+			rtw_rx_key_switch_finish(key, get_jiffies_64() + HZ);
 		}
-		rtw_rx_key_switch_finish(key, get_jiffies_64() + HZ);
 		rtw_rx_walker_release(adapter);
 	}
 	mutex_unlock(&rtw_rx_key_mutex);
