@@ -7350,10 +7350,10 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 	/*
 	 * Neither list held the address and the table holds no entry for it:
 	 * the daemon is told so, as mac80211 tells it (hostapd takes -ENOENT
-	 * for a removal that is done). An entry that is in the table and on
-	 * neither list is one whose teardown is under way, its delete event
-	 * queued: that removal is being done, and the answer stays 0. A mesh
-	 * keeps its answer: its peers are held in the peer link table too.
+	 * for a removal that is done). In the table and on neither list: a
+	 * teardown under way (the removal is being done), an entry a frame's
+	 * handler is about to put on a list, or the AP's own; the answer stays
+	 * 0. A mesh keeps its answer: its peers are in the peer link table too.
 	 */
 	if (!removed && MLME_IS_AP(padapter) && !rtw_get_stainfo(pstapriv, target_mac))
 		ret = -ENOENT;
