@@ -936,7 +936,6 @@ mutant regression 389 (csa-drop.rules): the csa_tx_drop file stops refusing a wr
 file os_dep/linux/rtw_proc.c
 perl s/return -ENETDOWN;/;/
 
-
 mutant regression 390 (csa-drop.rules): the request queues without marking its switch -- a second write while the command waits queues a second forced switch, and a real CSA is announced over it
 file core/rtw_cmd.c
 perl s/\trfctl->csa_ch = CSA_TX_DROP_CH;\n\n\tif \(rtw_set_csa_cmd\(pri, _TRUE\) != _SUCCESS\)/\tif (rtw_set_csa_cmd(pri, _TRUE) != _SUCCESS)/
@@ -5051,3 +5050,15 @@ mutant regression 1999 (p2p-answer.rules): a received negotiation response is wr
 file core/rtw_p2p.c
 perl s/\t\t\t\t\trtw_p2p_sent_answered\(&pwdev_priv->nego_req, get_addr2_ptr\(buf\), dialogToken\)\);/\t\t\t\t\t_TRUE);/
 
+
+mutant regression 2300 (spct-ch-switch.rules): a second handler takes the channel switch action frame ahead of the one that asks the channel set
+file core/rtw_mlme_ext.c
+perl s/#ifdef CONFIG_DFS\n(\t\tif \(MLME_IS_STA\(padapter\) && MLME_IS_ASOC\(padapter\)\) {\n\t\t\tprocess_csa_ie\(padapter\n)/\t\tret = on_action_spct_ch_switch(padapter, psta, frame_body + 2, frame_len - (frame_body - pframe) - 2);\n#ifdef CONFIG_DFS\n$1/
+
+mutant regression 2301 (spct-ch-switch.rules): an AP interface that follows a station's new channel announces a switch where every build drops its stations
+file core/rtw_mlme_ext.c
+perl s/(\t\t\t\t\trtw_sta_flush\(iface, _FALSE\);\n\n\t\t\t\t\trtw_hal_set_hwreg\(iface, HW_VAR_CHECK_TXBUF, 0\);\n)/\t\t\t\t\tif (1)\n\t\t\t\t\t\trtw_ap_inform_ch_switch(iface, pmlmeext->cur_channel, pmlmeext->cur_ch_offset);\n\t\t\t\t\telse\n$1/
+
+mutant regression 2302 (spct-ch-switch.rules): an AP interface whose channel is decided anew announces a switch where every build drops its stations
+file core/rtw_ap.c
+perl s/(\t\t\tif \(rtw_linked_check\(iface\) == _TRUE\) {\n)(\t\t\t\trtw_sta_flush\(iface, _FALSE\);\n)/$1\t\t\t\tif (1)\n\t\t\t\t\trtw_ap_inform_ch_switch(iface, dec_ch[i], dec_offset[i]);\n\t\t\t\telse\n$2/
