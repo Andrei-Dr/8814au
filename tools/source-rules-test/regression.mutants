@@ -3045,9 +3045,9 @@ mutant regression 1541 (usb-probe.rules): the ep_num bound of the one test is of
 file os_dep/linux/usb_intf.c
 perl s/if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\|/if (i > ARRAY_SIZE(pdvobjpriv->ep_num) ||/
 
-mutant regression 1542 (usb-probe.rules): the one refusal prints its line and carries on instead of leaving through free_dvobj
+mutant regression 1542 (usb-probe.rules): the bound's refusal prints its line and carries on instead of leaving through free_dvobj
 file os_dep/linux/usb_intf.c
-perl s/(RTW_ERR\("usb probe[^\n]*\n\t+pdvobjpriv->nr_endpoint[^\n]*\n\t+)goto free_dvobj;/$1;/
+perl s/(usb_dvobj_ep_refused\(usb_intf, pdvobjpriv, i, bulk_in,\n[\t ]+"more endpoints than the driver has room for"\);\n\t+)goto free_dvobj;/$1;/
 
 mutant regression 2024 (block-ack.rules): a request for a class whose answer waits queues a command of its own
 file core/rtw_wlan_util.c
@@ -4959,3 +4959,55 @@ perl s/rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_BEACON\), pframe,
 mutant regression 2459 (mgnt-room.rules): the WPS element user space set for a beacon is copied whole into the frame whatever room is left
 file core/rtw_mlme_ext.c
 perl s/rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_WPS_BEACON\), pframe \+ wps_offset, wps_room, &no_room\)/rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_WPS_BEACON), pframe + wps_offset)/
+
+mutant regression 2240 (usb-probe.rules): the layout test is never taken, so a device with no bulk-in or no bulk-out is driven
+file os_dep/linux/usb_intf.c
+perl s/\tif \(!rtw_usb_ep_layout_ok\(bulk_in,/\tif (0 && !rtw_usb_ep_layout_ok(bulk_in,/
+
+mutant regression 2241 (usb-probe.rules): the layout test is moved ahead of the walk of the endpoints, where nothing is counted yet
+file os_dep/linux/usb_intf.c
+perl s/(\tfor \(i = 0; i < pdvobjpriv->nr_endpoint; i\+\+\) \{\n)((?:[^\n]*\n)*?)(\t\/\* a layout the chip code does not serve[^\n]*\n(?:[^\n]*\n){5}\t\}\n)/$3$1$2/
+
+mutant regression 2242 (usb-probe.rules): the layout refusal prints its line and goes on driving the device
+file os_dep/linux/usb_intf.c
+perl s/("no bulk-in, or bulk-outs the chip's own mapping refuses"\);\n)\t\tgoto free_dvobj;\n/$1/
+
+mutant regression 2243 (usb-probe.rules): the first bulk-in is stored where it is listed, so an interrupt-in listed first stays receive's pipe
+file os_dep/linux/usb_intf.c
+perl s/\t+pdvobjpriv->RtInPipe\[pdvobjpriv->RtNumInPipes\] = pdvobjpriv->RtInPipe\[0\];\n(\t+)pdvobjpriv->RtInPipe\[0\] = RT_usb_endpoint_num\(pendp_desc\);/$1pdvobjpriv->RtInPipe[pdvobjpriv->RtNumInPipes] = RT_usb_endpoint_num(pendp_desc);/
+
+mutant regression 2244 (usb-probe.rules): the interrupt-in stored first is overwritten by the bulk-in instead of moving behind it
+file os_dep/linux/usb_intf.c
+perl s/\t+pdvobjpriv->RtInPipe\[pdvobjpriv->RtNumInPipes\] = pdvobjpriv->RtInPipe\[0\];\n//
+
+mutant regression 2245 (usb-probe.rules): the bulk-in is never noted, so every bulk-in takes RtInPipe[0] and the layout test refuses every device
+file os_dep/linux/usb_intf.c
+perl s/\t+bulk_in = true;\n//
+
+mutant regression 2246 (usb-probe.rules): the room for bulk-outs is passed as the count, so any count is in room
+file os_dep/linux/usb_intf.c
+perl s/\t\t\t\t  ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)\) \{/\t\t\t\t  pdvobjpriv->RtNumOutPipes)) {/
+
+mutant regression 2247 (usb-probe.rules): the in and out counts are passed swapped
+file os_dep/linux/usb_intf.c
+perl s/rtw_usb_ep_layout_ok\(bulk_in, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes,/rtw_usb_ep_layout_ok(bulk_in, pdvobjpriv->RtNumOutPipes, pdvobjpriv->RtNumInPipes,/
+
+mutant regression 2248 (usb-probe.rules): the mark starts set, so a device with no bulk-in passes the layout test
+file os_dep/linux/usb_intf.c
+perl s/\tbool\tbulk_in = false;/\tbool\tbulk_in = true;/
+
+mutant regression 2249 (usb-probe.rules): the refusal line is printed at the driver's debug level, which the default build does not print
+file os_dep/linux/usb_intf.c
+perl s/\tdev_err\(&usb_intf->dev,\n/\tRTW_ERR(\n/
+
+mutant regression 2332 (usb-probe.rules): the bulk-in is stored in RtInPipe[0] before the interrupt-in there moves behind it, so both slots hold the bulk-in and the interrupt-in is lost
+file os_dep/linux/usb_intf.c
+perl s/(\t+pdvobjpriv->RtInPipe\[pdvobjpriv->RtNumInPipes\] = pdvobjpriv->RtInPipe\[0\];\n)(\t+pdvobjpriv->RtInPipe\[0\] = RT_usb_endpoint_num\(pendp_desc\);\n)/$2$1/
+
+mutant regression 2333 (usb-probe.rules): a second bulk-in is stored over RtInPipe[0], so receive's pipe becomes the last bulk-in listed
+file os_dep/linux/usb_intf.c
+perl s/(\} else \{\n\t+pdvobjpriv->RtInPipe\[)pdvobjpriv->RtNumInPipes(\] = RT_usb_endpoint_num\(pendp_desc\);)/${1}0$2/
+
+mutant regression 2334 (usb-probe.rules): an interrupt-in is stored over RtInPipe[0], so one listed behind the bulk-in, as on the adapter, takes receive's pipe
+file os_dep/linux/usb_intf.c
+perl s/(RT_usb_endpoint_is_int_in = [^\n]*\n\t+pdvobjpriv->RtInPipe\[)pdvobjpriv->RtNumInPipes\]/${1}0]/

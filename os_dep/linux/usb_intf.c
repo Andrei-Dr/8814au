@@ -19,6 +19,7 @@
 
 #include <platform_ops.h>
 #include <rtw_usb_teardown.h>
+#include <rtw_usb_ep_layout.h>
 
 #ifndef CONFIG_USB_HCI
 #error "CONFIG_USB_HCI shall be on!\n"
@@ -540,11 +541,27 @@ static void rtw_decide_chip_type_by_usb_info(struct dvobj_priv *pdvobjpriv, cons
 #endif /* CONFIG_RTL8814B */
 }
 
+/*
+ * The one line a refused adapter leaves, at a level every build prints: why,
+ * what the probe counted in the endpoints it walked up to the refusal, and
+ * what the driver takes.
+ */
+static void usb_dvobj_ep_refused(struct usb_interface *usb_intf, struct dvobj_priv *pdvobjpriv,
+				 int walked, bool bulk_in, const char *why)
+{
+	dev_err(&usb_intf->dev,
+		"not driven, %s: %d in (%s bulk-in) and %d bulk-out counted in the first %d of %d endpoints declared; the driver takes at most %zu endpoints, a bulk-in among at most %zu in, and 1 to %zu bulk-out, a single one only beside a single in\n",
+		why, pdvobjpriv->RtNumInPipes, bulk_in ? "with a" : "no", pdvobjpriv->RtNumOutPipes,
+		walked, pdvobjpriv->nr_endpoint, ARRAY_SIZE(pdvobjpriv->ep_num),
+		ARRAY_SIZE(pdvobjpriv->RtInPipe), ARRAY_SIZE(pdvobjpriv->RtOutPipe));
+}
+
 static struct dvobj_priv *usb_dvobj_init(struct usb_interface *usb_intf, const struct usb_device_id *pdid)
 {
 	int	i;
 	int	status = _FAIL;
 	int	is_in, is_out;
+	bool	bulk_in = false;
 	struct dvobj_priv *pdvobjpriv;
 	struct usb_device_descriptor	*pdev_desc;
 	struct usb_host_config			*phost_conf;
@@ -615,8 +632,8 @@ static struct dvobj_priv *usb_dvobj_init(struct usb_interface *usb_intf, const s
 			if (i >= ARRAY_SIZE(pdvobjpriv->ep_num) ||
 			    (is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE(pdvobjpriv->RtInPipe)) ||
 			    (is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE(pdvobjpriv->RtOutPipe))) {
-				RTW_ERR("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\n",
-					pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes);
+				usb_dvobj_ep_refused(usb_intf, pdvobjpriv, i, bulk_in,
+						     "more endpoints than the driver has room for");
 				goto free_dvobj;
 			}
 
@@ -632,7 +649,18 @@ static struct dvobj_priv *usb_dvobj_init(struct usb_interface *usb_intf, const s
 
 			if (RT_usb_endpoint_is_bulk_in(pendp_desc)) {
 				RTW_INFO("RT_usb_endpoint_is_bulk_in = %x\n", RT_usb_endpoint_num(pendp_desc));
-				pdvobjpriv->RtInPipe[pdvobjpriv->RtNumInPipes] = RT_usb_endpoint_num(pendp_desc);
+				if (!bulk_in) {
+					/*
+					 * receive's pipe is RtInPipe[0]: the first
+					 * bulk-in takes it wherever it is listed, an
+					 * interrupt-in stored there moves behind it
+					 */
+					pdvobjpriv->RtInPipe[pdvobjpriv->RtNumInPipes] = pdvobjpriv->RtInPipe[0];
+					pdvobjpriv->RtInPipe[0] = RT_usb_endpoint_num(pendp_desc);
+					bulk_in = true;
+				} else {
+					pdvobjpriv->RtInPipe[pdvobjpriv->RtNumInPipes] = RT_usb_endpoint_num(pendp_desc);
+				}
 				pdvobjpriv->RtNumInPipes++;
 			} else if (RT_usb_endpoint_is_int_in(pendp_desc)) {
 				RTW_INFO("RT_usb_endpoint_is_int_in = %x, Interval = %x\n", RT_usb_endpoint_num(pendp_desc), pendp_desc->bInterval);
@@ -648,6 +676,14 @@ static struct dvobj_priv *usb_dvobj_init(struct usb_interface *usb_intf, const s
 	}
 
 	RTW_INFO("nr_endpoint=%d, in_num=%d, out_num=%d\n", pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes);
+
+	/* a layout the chip code does not serve (rtw_usb_ep_layout.h) is refused here, once */
+	if (!rtw_usb_ep_layout_ok(bulk_in, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes,
+				  ARRAY_SIZE(pdvobjpriv->RtOutPipe))) {
+		usb_dvobj_ep_refused(usb_intf, pdvobjpriv, pdvobjpriv->nr_endpoint, bulk_in,
+				     "no bulk-in, or bulk-outs the chip's own mapping refuses");
+		goto free_dvobj;
+	}
 
 	switch (pusbd->speed) {
 	case USB_SPEED_LOW:

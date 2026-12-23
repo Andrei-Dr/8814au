@@ -21,12 +21,11 @@
  */
 static inline bool rtw_usb_ep_layout_ok(bool bulk_in, int num_in, int num_out, int max_out)
 {
-	/* a stub: every device is driven, as the probe does today */
-	(void)bulk_in;
-	(void)num_in;
-	(void)num_out;
-	(void)max_out;
-	return true;
+	if (!bulk_in)
+		return false;
+	if (num_out < 1 || num_out > max_out)
+		return false;
+	return num_out != 1 || num_in == 1;
 }
 
 #endif /* __RTW_USB_EP_LAYOUT_H__ */
