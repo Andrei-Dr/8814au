@@ -1,0 +1,29 @@
+# The room one management frame has in an extension transmit buffer: the
+# builders that test their frame against it (the association response, the
+# probe responses, the association request, the beacon the driver builds)
+# take its end from rtw_mgnt_frame_end(), which reads the size the buffers
+# were allocated with for one frame from the transmit private data
+# (xmit_priv.mgnt_frame_room), not a constant of its own: a build that
+# allocates them smaller then has its frames end where its buffers end.
+# The member is written where the extension buffers are allocated and
+# nowhere else (core/rtw_mp.c's re-creation of them is under #if 0 and has
+# no caller; a live one must write it too).
+
+rule the end of a management frame's room is what its buffer was allocated for, read from the transmit private data, and no constant stands in for it
+in core/rtw_mlme_ext.c rtw_mgnt_frame_end
+need return \(u8 \*\)pmgntframe->buf_addr \+ pmgntframe->padapter->xmitpriv\.mgnt_frame_room;
+never XMIT_EXTBUF_
+
+rule the room of a management frame is recorded once, where the extension buffers are allocated
+in core/rtw_xmit.c _rtw_init_xmit_priv
+count 1 xmitpriv->mgnt_frame_room =
+in core/rtw_xmit.c
+count 1 mgnt_frame_room =
+in core/rtw_mp.c
+never mgnt_frame_room
+in core/rtw_mlme_ext.c
+never mgnt_frame_room =
+in core/rtw_ap.c
+never mgnt_frame_room =
+in os_dep/linux/ioctl_cfg80211.c
+never mgnt_frame_room =
