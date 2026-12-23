@@ -161,6 +161,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Station mode: a retry of the association request that sends nothing leaves the kept copy of the request that went out before it, so the access point's answer to that request is taken and the link is reported with it (source rules with mutants; not run on hardware) | |
 | The WPS element lookup refuses a length above INT_MAX as its siblings refuse a negative one, and the length behind the fixed part of a BSS entry is 0 rather than wrapped: element lookups refuse a length that went below the fixed part of a record instead of clamping or wrapping it (host test and source rules with mutants; not run on hardware) | |
 | A peer that lowered the number of streams it receives by an operating mode notification gets them back when it raises the count again; the stored map used to be rebuilt from itself, which could only ever take streams away, and the peer stayed lowered until it reassociated (host test of the stream-map rule with source rules and mutants; not run on hardware) | |
+| A block ack session response (ADDBA response) switches a peer's transmit aggregation on or off only as the answer to a request this driver sent that still waits for one, matched by its traffic class and dialog token, where every such response from the peer's address was taken for whatever class it named; a monitor interface or a capture sees these frames as before (host test and source rules with mutants; not run on hardware) | |
 
 </details>
 

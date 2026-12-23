@@ -2388,3 +2388,63 @@ perl s/(rtw_vht_nss_to_mcsmap\(rx_nss, pvhtpriv->vht_mcs_map, pcap_mcs\);\n)\t_r
 mutant regression 1526 (vht-opm.rules): the entry's map update goes by the stream counts again, not by the maps
 file core/rtw_vht.c
 perl s/if \(_rtw_memcmp\(new_map, psta->vhtpriv\.vht_mcs_map, 2\) != _TRUE\)/if (target_rxss != rtw_vht_mcsmap_to_nss(psta->vhtpriv.vht_mcs_map))/
+
+mutant regression 1470 (block-ack.rules): a response is the answer for a class that does not wait: the test of the class's mark is gone
+file include/rtw_ht.h
+perl s/return tid < RTW_ADDBA_TIDS && \(waiting & \(1 << tid\)\) && /return tid < RTW_ADDBA_TIDS \&\& /
+
+mutant regression 1471 (block-ack.rules): a response with any dialog token is the answer: the compare with the token the request went out with is gone
+file include/rtw_ht.h
+perl s/ && tokens\[tid\] != 0 && tokens\[tid\] == token;/ \&\& tokens[tid] != 0;/
+
+mutant regression 1472 (block-ack.rules): the test turned: the answer to a request that waits is refused and every other response taken, and no class aggregates
+file core/rtw_mlme_ext.c
+perl s/if \(!rtw_addba_rsp_awaited\(/if (rtw_addba_rsp_awaited(/
+
+mutant regression 1473 (block-ack.rules): a refusing response clears the class's aggregation bit ahead of the test, with no request waiting
+file core/rtw_mlme_ext.c
+perl s/(\t\t\ttid = \(frame_body\[5\] >> 2\) & 0xf;\n)/$1\t\t\tif (status != 0)\n\t\t\t\tpsta->htpriv.agg_enable_bitmap \&= ~BIT(tid \& 0x7);\n/
+
+mutant regression 1474 (block-ack.rules): the builder of the request no longer says that it went out: the handler waits for nothing and refuses every answer
+file core/rtw_mlme_ext.c
+perl s/\t\t\trtw_addba_req_sent\(&psta->htpriv\.candidate_tid_bitmap,\n[\t ]+psta->htpriv\.addba_req_token, tid, token\);\n//
+
+mutant regression 1475 (block-ack.rules): an answered request stays open: a second response with its token is taken again
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\/\* answered: [^\n]*\n\t\t\tpsta->htpriv\.addba_req_token\[tid\] = 0;\n//
+
+mutant regression 1476 (block-ack.rules): the class of a response read with three of its four bits: a class above 7 is taken for the one below
+file core/rtw_mlme_ext.c
+perl s/tid = \(frame_body\[5\] >> 2\) & 0xf;/tid = (frame_body[5] >> 2) \& 0x7;/
+
+mutant regression 1477 (block-ack.rules): a class whose request is answered still has an answer, the one with token 0
+file include/rtw_ht.h
+perl s/ && tokens\[tid\] != 0 && / \&\& /
+
+mutant regression 1478 (block-ack.rules): the request's record stores the token and leaves the class unmarked: a request whose mark the retry timer took has no answer
+file include/rtw_ht.h
+perl s/(\ttokens\[tid\] = token;\n)\t\*waiting \|= \(u8\)\(1 << tid\);\n/$1/
+
+mutant regression 1479 (block-ack.rules): the request's record marks the class and stores no token
+file include/rtw_ht.h
+perl s/\ttokens\[tid\] = token;\n(\t\*waiting \|= )/$1/
+
+mutant regression 1480 (block-ack.rules): the life check of an AP's station is credited ahead of the test, by a response that answers nothing
+file core/rtw_mlme_ext.c
+perl s/(\t\t\ttid = \(frame_body\[5\] >> 2\) & 0xf;\n)/$1\t\t\tif (psta->state \& WIFI_STA_ALIVE_CHK_STATE) {\n\t\t\t\tpsta->expire_to = pstapriv->expire_to;\n\t\t\t\tpsta->state ^= WIFI_STA_ALIVE_CHK_STATE;\n\t\t\t}\n/
+
+mutant regression 1481 (block-ack.rules): the token of a response read from another byte than the one that holds it
+file core/rtw_mlme_ext.c
+perl s/psta->htpriv\.addba_req_token, tid, frame_body\[2\]\)\)/psta->htpriv.addba_req_token, tid, frame_body[3]))/
+
+mutant regression 1482 (block-ack.rules): the builder records the counter read again, not the token the frame carries: a request built beside it moves the counter between the two
+file core/rtw_mlme_ext.c
+perl s/(psta->htpriv\.addba_req_token, tid, )token\);/$1pmlmeinfo->dialogToken);/
+
+mutant regression 1483 (block-ack.rules): the request's record stores a token for a class above 7, behind the station's eight
+file include/rtw_ht.h
+perl s/\tif \(tid >= RTW_ADDBA_TIDS\)\n\t\treturn;\n(\ttokens\[tid\] = token;)/$1/
+
+mutant regression 1484 (block-ack.rules): the frame carries the counter read again, not the token the builder records
+file core/rtw_mlme_ext.c
+perl s/pframe = rtw_set_fixed_ie\(pframe, 1, &token, /pframe = rtw_set_fixed_ie(pframe, 1, \&(pmlmeinfo->dialogToken), /

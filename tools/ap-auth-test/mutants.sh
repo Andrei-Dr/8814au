@@ -239,6 +239,32 @@ mutant "block ack: an entry that is not associated is a block ack peer" $M \
 	's/\tif \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\treturn _SUCCESS;\n\n(\tframe_body = )/$1/'
 mutant "block ack: the association of an AP asked in every role" $M \
 	's/if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\)\n\t\treturn _SUCCESS;/if (!rtw_ap_sta_associated(psta))\n\t\treturn _SUCCESS;/'
+# an ADDBA response is the answer to a request that waits, or changes nothing (OnAction_back(), rtw_ht.h)
+H=inc/rtw_ht.h
+mutant "block ack: a response is the answer for a class that does not wait" $H \
+	's/return tid < RTW_ADDBA_TIDS && \(waiting & \(1 << tid\)\) && /return tid < RTW_ADDBA_TIDS \&\& /'
+mutant "block ack: a response with any dialog token is the answer" $H \
+	's/ && tokens\[tid\] != 0 && tokens\[tid\] == token;/ \&\& tokens[tid] != 0;/'
+mutant "block ack: the answer to a request that waits is refused, every other response taken" $M \
+	's/if \(!rtw_addba_rsp_awaited\(/if (rtw_addba_rsp_awaited(/'
+mutant "block ack: a refusing response clears aggregation ahead of the test" $M \
+	's/(\t\t\ttid = \(frame_body\[5\] >> 2\) & 0xf;\n)/$1\t\t\tif (status != 0)\n\t\t\t\tpsta->htpriv.agg_enable_bitmap \&= ~BIT(tid \& 0x7);\n/'
+mutant "block ack: an answered request stays open for a second response" $M \
+	's/\t\t\t\/\* answered: [^\n]*\n\t\t\tpsta->htpriv\.addba_req_token\[tid\] = 0;\n//'
+mutant "block ack: the class of a response read with three of its four bits" $M \
+	's/tid = \(frame_body\[5\] >> 2\) & 0xf;/tid = (frame_body[5] >> 2) \& 0x7;/'
+mutant "block ack: an answered request has an answer with token 0" $H \
+	's/ && tokens\[tid\] != 0 && / \&\& /'
+mutant "block ack: a request sent leaves its class unmarked" $H \
+	's/(\ttokens\[tid\] = token;\n)\t\*waiting \|= \(u8\)\(1 << tid\);\n/$1/'
+mutant "block ack: a request sent stores no token" $H \
+	's/\ttokens\[tid\] = token;\n(\t\*waiting \|= )/$1/'
+mutant "block ack: the life check credited ahead of the test" $M \
+	's/(\t\t\ttid = \(frame_body\[5\] >> 2\) & 0xf;\n)/$1\t\t\tif (psta->state \& WIFI_STA_ALIVE_CHK_STATE) {\n\t\t\t\tpsta->expire_to = pstapriv->expire_to;\n\t\t\t\tpsta->state ^= WIFI_STA_ALIVE_CHK_STATE;\n\t\t\t}\n/'
+mutant "block ack: the token of a response read from another byte" $M \
+	's/psta->htpriv\.addba_req_token, tid, frame_body\[2\]\)\)/psta->htpriv.addba_req_token, tid, frame_body[3]))/'
+mutant "block ack: a request for a class above 7 stores a token behind the eight" $H \
+	's/\tif \(tid >= RTW_ADDBA_TIDS\)\n\t\treturn;\n(\ttokens\[tid\] = token;)/$1/'
 # the 20/40 coexistence report (rtw_process_public_act_bsscoex()): a public action, of every sender with an entry
 mutant "coexistence report: taken from an associated station only" rtw_ap.c \
 	's/(\tif \(psta == NULL\)\n\t\treturn;\n)(\n\n\tcategory = frame_body\[0\];)/$1\tif (!rtw_ap_sta_associated(psta))\n\t\treturn;\n$2/'

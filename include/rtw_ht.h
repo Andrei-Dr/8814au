@@ -37,10 +37,10 @@
 /* an ADDBA request for @tid goes out with the dialog token @token */
 static inline void rtw_addba_req_sent(u8 *waiting, u8 *tokens, u8 tid, u8 token)
 {
-	(void)waiting;
-	(void)tokens;
-	(void)tid;
-	(void)token;
+	if (tid >= RTW_ADDBA_TIDS)
+		return;
+	tokens[tid] = token;
+	*waiting |= (u8)(1 << tid);
 }
 
 /*
@@ -49,11 +49,7 @@ static inline void rtw_addba_req_sent(u8 *waiting, u8 *tokens, u8 tid, u8 token)
  */
 static inline int rtw_addba_rsp_awaited(u8 waiting, const u8 *tokens, u8 tid, u8 token)
 {
-	(void)waiting;
-	(void)tokens;
-	(void)tid;
-	(void)token;
-	return 1;
+	return tid < RTW_ADDBA_TIDS && (waiting & (1 << tid)) && tokens[tid] != 0 && tokens[tid] == token;
 }
 
 struct ht_priv {
@@ -76,6 +72,8 @@ struct ht_priv {
 	u8	agg_enable_bitmap;
 	/* u8	ADDBA_retry_count; */
 	u8	candidate_tid_bitmap;
+	/* the dialog token of the ADDBA request each class waits for the answer of; 0: of none */
+	u8	addba_req_token[RTW_ADDBA_TIDS];
 
 	u8	ldpc_cap;
 	u8	stbc_cap;

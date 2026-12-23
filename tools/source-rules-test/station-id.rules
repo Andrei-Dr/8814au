@@ -173,7 +173,7 @@ count 1 ->state = _FW_LINKED;
 
 rule an AP takes the action frames that use their sender's station entry (block ack, the operating mode notification, spatial multiplexing power save) only from an entry that is associated
 in core/rtw_mlme_ext.c OnAction_back
-guard if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\) => return _SUCCESS; ahead (frame_body = |process_addba_req\(|psta->htpriv\.(agg_enable_bitmap|candidate_tid_bitmap|tx_amsdu_enable) |psta->state \^=|psta->expire_to =|rtw_rx_reorder_stop\()
+guard if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\) => return _SUCCESS; ahead (frame_body = |process_addba_req\(|psta->htpriv\.(agg_enable_bitmap|candidate_tid_bitmap|tx_amsdu_enable) |psta->htpriv\.addba_req_token\[|psta->state \^=|psta->expire_to =|rtw_rx_reorder_stop\()
 in core/rtw_mlme_ext.c OnAction_vht
 guard if \(MLME_IS_AP\(padapter\) && !rtw_ap_sta_associated\(psta\)\) => break; before rtw_process_vht_op_mode_notify\(
 in core/rtw_mlme_ext.c OnAction_ht

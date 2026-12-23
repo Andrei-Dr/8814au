@@ -4374,7 +4374,20 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame)
 
 			/* status = frame_body[3] | (frame_body[4] << 8); */ /* endian issue */
 			status = RTW_GET_LE16(&frame_body[3]);
-			tid = ((frame_body[5] >> 2) & 0x7);
+			tid = (frame_body[5] >> 2) & 0xf;
+			/*
+			 * The answer to a request of ours, or nothing: the class
+			 * waits for one and the dialog token is the one the request
+			 * went out with (issue_action_ba()). A response that is not
+			 * changes nothing here, the life check of an AP's station
+			 * below included. Every response of the peer's address was
+			 * taken, for whatever class it named.
+			 */
+			if (!rtw_addba_rsp_awaited(psta->htpriv.candidate_tid_bitmap,
+						   psta->htpriv.addba_req_token, tid, frame_body[2]))
+				break;
+			/* answered: a second response to that request is the answer to none */
+			psta->htpriv.addba_req_token[tid] = 0;
 			if (status == 0) {
 				/* successful					 */
 				RTW_INFO("agg_enable for TID=%d\n", tid);
@@ -10891,6 +10904,7 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 {
 	int ret = _FAIL;
 	u8	category = RTW_WLAN_CATEGORY_BACK;
+	u8	token;
 	u16	start_seq;
 	unsigned int ba_start;
 	u16	BA_para_set;
@@ -10958,7 +10972,22 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 			do {
 				pmlmeinfo->dialogToken++;
 			} while (pmlmeinfo->dialogToken == 0);
-			pframe = rtw_set_fixed_ie(pframe, 1, &(pmlmeinfo->dialogToken), &(pattrib->pktlen));
+			/*
+			 * One read of the counter, for the frame and for the record
+			 * of it: an AP's check of a silent station builds a request
+			 * from its timer while the command thread builds another.
+			 */
+			token = pmlmeinfo->dialogToken;
+			pframe = rtw_set_fixed_ie(pframe, 1, &token, &(pattrib->pktlen));
+			/*
+			 * From here on the class waits for the answer that carries
+			 * this token (OnAction_back()), whichever path asked for the
+			 * request. The mark is set here too: the data path sets it
+			 * when it queues the request, and the retry timer of another
+			 * class's request may clear it before this frame is built.
+			 */
+			rtw_addba_req_sent(&psta->htpriv.candidate_tid_bitmap,
+					   psta->htpriv.addba_req_token, tid, token);
 
 #if defined(CONFIG_RTL8188E) && defined(CONFIG_SDIO_HCI)
 			BA_para_set = (0x0802 | ((tid & 0xf) << 2)); /* immediate ack & 16 buffer size */
