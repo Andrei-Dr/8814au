@@ -121,6 +121,14 @@ mutant "ap timeout: the event ends a client that is off the association list" $C
 mutant "ap timeout: the association ends with the list lock let go" $C \
 	's/(\t\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)(\t\tif \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE\n\t\t    && rtw_sta_session_same.*?\n\t\t\}\n)(\t\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)/$1$3$2/s'
 
+# an AP's delete event ends the association it was queued for (rtw_stadel_event_callback())
+mutant "ap: the event frees by the pointer of its lookup" $C \
+	's/(\t\t \*\/\n)\t\trtw_free_stainfo_session\(adapter, psta, pstadel->session\);\n(\n\t\tgoto exit;\n\t\}\n\n\tmlmeext_sta_del_event_callback)/$1\t\trtw_free_stainfo(adapter, psta);\n$2/'
+mutant "ap: the event of an association that ended is run" $C \
+	's/\tif \(\(MLME_IS_AP\(adapter\) \|\| MLME_IS_MESH\(adapter\)\)\n\t    && psta && !rtw_sta_session_same\(session, pstadel->session\)\) \{\n[^\n]*\n[^\n]*\n\t\tgoto exit;\n\t\}\n//'
+mutant "ap: the event of an association that ended reports its id disconnected" $C \
+	's/(\tif \(\(MLME_IS_AP\(adapter\) \|\| MLME_IS_MESH\(adapter\)\)\n\t    && psta && !rtw_sta_session_same\(session, pstadel->session\)\) \{\n[^\n]*\n[^\n]*\n\t\tgoto exit;\n\t\}\n\n)(\trtw_sta_mstatus_disc_rpt\(adapter, pstadel->mac_id\);\n)/$2$1/'
+
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
 [ "$fail" -eq 0 ]

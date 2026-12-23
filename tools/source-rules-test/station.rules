@@ -570,3 +570,34 @@ guard if \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE && rtw_sta_session_sa
 order _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => if \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE && rtw_sta_session_same\(READ_ONCE\(psta->session\), pstadel->session\)\) \{ => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
 count 1 ap_free_sta_locked\(
 count 1 rtw_list_delete\(
+
+# Two holders can come to free one entry of an AP's station table: a refused
+# Authentication frame, the expiry of the authentication list and the delete
+# event each look the entry up and free it later, with no lock across. The
+# second free counted the entry out and linked it into the pool again; and
+# when the pool had handed the entry on in between, it ended another
+# station. Each holder frees by the session of its lookup, and the free
+# claims the entry in the hold that unhashes it.
+rule a station entry of an AP is given back once, by the holder whose association it still is: the free claims the entry in the hold that unhashes it, and a refused authentication, the expiry of the authentication list and the delete event free by the session they recorded
+in core/rtw_sta_mgt.c rtw_sta_entry_free
+guard if \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{ => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => goto exit; ahead (rtw_list_delete\(&psta->hash_list\);|rm_post_event\(|rtw_sta_entry_put\()
+order _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => if \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{ => freed = true;
+count 1 rtw_sta_entry_put\(
+in core/rtw_mlme_ext.c OnAuth
+never rtw_free_stainfo\(
+never pstat = rtw_get_stainfo\(
+never pstat = rtw_alloc_stainfo\(
+need ^rtw_free_stainfo_session\(padapter, pstat, session\);$
+in core/rtw_ap.c expire_auth_list
+order session = READ_ONCE\(psta->session\); => rtw_list_delete\(&psta->auth_list\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_free_stainfo_session\(padapter, psta, session\);
+never rtw_free_stainfo\(
+in core/rtw_mlme_ext.c report_del_sta_event
+call psta = rtw_get_stainfo_session\(&padapter->stapriv, MacAddr, &session\);
+call pdel_sta_evt->session = psta \? session : 0; before rtw_stadel_event_callback\(padapter, \(u8 \*\)pdel_sta_evt\);
+count 1 pdel_sta_evt->session
+never rtw_get_stainfo\(
+in core/rtw_mlme.c rtw_stadel_event_callback
+call psta = rtw_get_stainfo_session\(&adapter->stapriv, pstadel->macaddr, &session\);
+guard if \(\(MLME_IS_AP\(adapter\) \|\| MLME_IS_MESH\(adapter\)\) && psta && !rtw_sta_session_same\(session, pstadel->session\)\) \{ => goto exit; before rtw_sta_mstatus_disc_rpt\(adapter, pstadel->mac_id\);
+count 2 rtw_free_stainfo_session\(adapter, psta, pstadel->session\);
+count 1 rtw_free_stainfo\(adapter, psta\);

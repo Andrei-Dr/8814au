@@ -255,7 +255,7 @@ static u32 rtw_free_stainfo(_adapter *adapter, struct sta_info *psta)
 /* the free of an entry by the session its holder means: nothing for an entry that holds another by now */
 static bool rtw_free_stainfo_session(_adapter *adapter, struct sta_info *psta, u32 session)
 {
-	rec("free_sta");
+	rec("free_sta_s");
 	if (!psta || !rtw_sta_session_same(psta->session, session))
 		return false;
 	psta->in_use = 0;
@@ -601,7 +601,7 @@ int main(void)
 	/* an AP: the event ends the association it was queued for */
 	setup(WIFI_AP_STATE, AP_B, AP_B);
 	session = add_sta(PEER_P);
-	event_of("ap: a client's event deletes it", PEER_P, session, 3, "disc_rpt free_sta");
+	event_of("ap: a client's event deletes it", PEER_P, session, 3, "disc_rpt free_sta_s");
 	if (rtw_get_stainfo(&ad.stapriv, PEER_P))
 		printf("FAIL ap: the client is still in the table after its event\n"), failed++;
 
@@ -627,7 +627,7 @@ int main(void)
 
 	/* the entry is gone by the event's turn (a refused frame freed it): the id it held is reported, nothing is freed */
 	setup(WIFI_AP_STATE, AP_B, AP_B);
-	event_of("ap: an event whose entry is gone frees nothing", PEER_P, 5, 3, "disc_rpt free_sta");
+	event_of("ap: an event whose entry is gone frees nothing", PEER_P, 5, 3, "disc_rpt free_sta_s");
 	if (ad.stapriv.asoc_sta_count != 1)
 		printf("FAIL ap: an event whose entry is gone counted an entry out\n"), failed++;
 

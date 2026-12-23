@@ -2063,3 +2063,35 @@ perl s/(report_sta_timeout_event\(padapter, addr, WLAN_REASON_PREV_AUTH_NOT_VALI
 mutant regression 1286 (station.rules): the timeout event of an SA Query compares its session before it takes the association list's lock
 file core/rtw_mlme.c
 perl s/(\t\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)(\t\tif \(rtw_is_list_empty\(&psta->asoc_list\) == _FALSE)\n\t\t    && rtw_sta_session_same\(READ_ONCE\(psta->session\), pstadel->session\)\) \{\n/\t\tif (!rtw_sta_session_same(READ_ONCE(psta->session), pstadel->session))\n\t\t\treturn;\n$1$2) {\n/
+
+mutant regression 1287 (station.rules): an AP's delete event is made with no session, and every such event is dropped at its turn
+file core/rtw_mlme_ext.c
+perl s/\tpdel_sta_evt->session = psta \? session : 0;\n/\tpdel_sta_evt->session = 0;\n/
+
+mutant regression 1288 (station.rules): an AP's delete event records its session after the direct call of its handler
+file core/rtw_mlme_ext.c
+perl s/(\tpdel_sta_evt->session = psta \? session : 0;\n)(.*?\t\trtw_stadel_event_callback\(padapter, \(u8 \*\)pdel_sta_evt\);\n)/$2$1/s
+
+mutant regression 1289 (station.rules): an AP's delete event frees its station by the pointer of the handler's lookup
+file core/rtw_mlme.c
+perl s/(\t\t \*\/\n)\t\trtw_free_stainfo_session\(adapter, psta, pstadel->session\);\n(\n\t\tgoto exit;\n\t\}\n\n\tmlmeext_sta_del_event_callback)/$1\t\trtw_free_stainfo(adapter, psta);\n$2/
+
+mutant regression 1290 (station.rules): the delete event of an association that ended reports its id disconnected before it is dropped
+file core/rtw_mlme.c
+perl s/(\tif \(\(MLME_IS_AP\(adapter\) \|\| MLME_IS_MESH\(adapter\)\)\n\t    && psta && !rtw_sta_session_same\(session, pstadel->session\)\) \{\n[^\n]*\n[^\n]*\n\t\tgoto exit;\n\t\}\n\n)(\trtw_sta_mstatus_disc_rpt\(adapter, pstadel->mac_id\);\n)/$2$1/
+
+mutant regression 1291 (station.rules): the free cancels the measurements of an entry before it claims the entry
+file core/rtw_sta_mgt.c
+perl s/(\tis_pre_link_sta = rtw_is_pre_link_sta\(pstapriv, psta->cmn\.mac_addr\);\n)/$1#ifdef CONFIG_RTW_80211K\n\trm_post_event(padapter, RM_ID_FOR_ALL(psta->cmn.aid), RM_EV_cancel);\n#endif\n/
+
+mutant regression 1292 (station.rules): a refused Authentication frame frees its sender's entry by the pointer of its lookup
+file core/rtw_mlme_ext.c
+perl s/rtw_free_stainfo_session\(padapter, pstat, session\);/rtw_free_stainfo(padapter, pstat);/
+
+mutant regression 1293 (station.rules): the expiry of the authentication list frees an entry by pointer
+file core/rtw_ap.c
+perl s/rtw_free_stainfo_session\(padapter, psta, session\);/rtw_free_stainfo(padapter, psta);/
+
+mutant regression 1294 (station.rules): the expiry of the authentication list reads an entry's session after it let the list's lock go
+file core/rtw_ap.c
+perl s/(\t+)session = READ_ONCE\(psta->session\);\n(.*?)(\t+)(rtw_free_stainfo_session\(padapter, psta, session\);)/$2$3session = READ_ONCE(psta->session);\n$3$4/s
