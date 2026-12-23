@@ -128,6 +128,11 @@ struct vht_priv {
 
 	u8	vht_highest_rate;
 	u8	vht_mcs_map[2];
+	/* the map of the association (what the peer can receive, bounded by
+	 * our side), never changed by an operating mode notification: the
+	 * notification rebuilds vht_mcs_map from it, so the streams it took
+	 * away can come back */
+	u8	vht_mcs_map_cap[2];
 
 	u8 op_present:1; /* vht_op is present */
 	u8 notify_present:1; /* vht_op_mode_notify is present */

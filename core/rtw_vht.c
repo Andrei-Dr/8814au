@@ -321,6 +321,7 @@ void	rtw_vht_use_default_setting(_adapter *padapter)
 
 	/* for now, vhtpriv.vht_mcs_map comes from RX NSS */
 	rtw_vht_nss_to_mcsmap(rx_nss, pvhtpriv->vht_mcs_map, pregistrypriv->vht_rx_mcs_map);
+	_rtw_memcpy(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2);
 	pvhtpriv->vht_highest_rate = rtw_get_vht_highest_rate(pvhtpriv->vht_mcs_map);
 }
 
@@ -462,6 +463,7 @@ void	update_sta_vht_info_apmode(_adapter *padapter, void *sta)
 
 	pcap_mcs = GET_VHT_CAPABILITY_ELE_RX_MCS(pvhtpriv_sta->vht_cap);
 	_rtw_memcpy(pvhtpriv_sta->vht_mcs_map, pcap_mcs, 2);
+	_rtw_memcpy(pvhtpriv_sta->vht_mcs_map_cap, pcap_mcs, 2);
 	pvhtpriv_sta->vht_highest_rate = rtw_get_vht_highest_rate(pvhtpriv_sta->vht_mcs_map);
 }
 
@@ -669,6 +671,7 @@ void VHT_caps_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE)
 	pcap_mcs = GET_VHT_CAPABILITY_ELE_RX_MCS(pIE->data);
 	rx_nss = GET_HAL_RX_NSS(padapter);
 	rtw_vht_nss_to_mcsmap(rx_nss, pvhtpriv->vht_mcs_map, pcap_mcs);
+	_rtw_memcpy(pvhtpriv->vht_mcs_map_cap, pvhtpriv->vht_mcs_map, 2);
 	pvhtpriv->vht_highest_rate = rtw_get_vht_highest_rate(pvhtpriv->vht_mcs_map);
 }
 
@@ -691,7 +694,8 @@ void rtw_process_vht_op_mode_notify(_adapter *padapter, u8 *pframe, void *sta)
 	struct vht_priv		*pvhtpriv = &pmlmepriv->vhtpriv;
 	struct registry_priv *regsty = adapter_to_regsty(padapter);
 	u8	target_bw;
-	u8	target_rxss, current_rxss;
+	u8	target_rxss;
+	u8	new_map[2];
 	u8	update_ra = _FALSE;
 	u8 tx_nss = 0;
 
@@ -721,15 +725,20 @@ void rtw_process_vht_op_mode_notify(_adapter *padapter, u8 *pframe, void *sta)
 		}
 	}
 
-	current_rxss = rtw_vht_mcsmap_to_nss(psta->vhtpriv.vht_mcs_map);
-	if (target_rxss != current_rxss) {
-		u8	vht_mcs_map[2] = {};
+	/*
+	 * Rebuilt from the map of the association, not from the entry's stored
+	 * one: a map rebuilt from itself keeps every stream it already lost,
+	 * so it could only ever lose streams, and a peer that lowered its
+	 * count to save power and raised it again stayed lowered until it
+	 * reassociated. From the association's map the streams come back, and
+	 * a notification of more streams than the association has gives back
+	 * exactly that map and changes nothing.
+	 */
+	rtw_vht_nss_to_mcsmap(target_rxss, new_map, psta->vhtpriv.vht_mcs_map_cap);
 
+	if (_rtw_memcmp(new_map, psta->vhtpriv.vht_mcs_map, 2) != _TRUE) {
 		update_ra = _TRUE;
-
-		rtw_vht_nss_to_mcsmap(target_rxss, vht_mcs_map, psta->vhtpriv.vht_mcs_map);
-		_rtw_memcpy(psta->vhtpriv.vht_mcs_map, vht_mcs_map, 2);
-
+		_rtw_memcpy(psta->vhtpriv.vht_mcs_map, new_map, 2);
 		rtw_hal_update_sta_ra_info(padapter, psta);
 	}
 
