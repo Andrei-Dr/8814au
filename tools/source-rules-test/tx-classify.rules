@@ -48,3 +48,16 @@ count 1 tos_to_up\(
 call UserPriority = tos_to_up\(ip_hdr\.tos\); inside if \(_rtw_pktfile_read\(&ppktfile, \(u8 \*\)&ip_hdr, sizeof\(ip_hdr\)\) == sizeof\(ip_hdr\)\)
 only ip_hdr\. => ^UserPriority = tos_to_up\(ip_hdr\.tos\);$
 count 2 _rtw_pktfile_read\(
+
+rule the EAPOL parser is handed, of a frame on its way out, only bytes the reader delivered
+in core/rtw_xmit.c update_attrib
+need ^u8 eapol\[RTW_EAPOL_KEY_END\];$
+count 1 ^uint eapol_len = _rtw_pktfile_read\(&pktfile, eapol, sizeof\(eapol\)\);$
+call parsing_eapol_packet\(padapter, eapol, eapol_len, psta, 1\); inside if \(0x888e == pattrib->ether_type\) \{
+count 1 parsing_eapol_packet\(
+never pktfile\.cur_addr|parsing_eapol_packet\([^;]*pkt_len
+
+rule a station's WPA key handshake ends when its own group 2/2 arrives, never on a frame sent to it
+in core/rtw_wlan_util.c parsing_eapol_packet
+count 1 WIFI_UNDER_KEY_HANDSHAKE
+call psta->state &= \(~WIFI_UNDER_KEY_HANDSHAKE\); inside if \(psta && !trx_type && psecuritypriv->ndisauthtype == Ndis802_11AuthModeWPAPSK\)

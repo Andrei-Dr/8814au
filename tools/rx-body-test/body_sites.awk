@@ -6,7 +6,8 @@
 #
 # - parsing_eapol_packet() tells the messages apart by rtw_eapol_kind() over
 #   the length it was handed, and a group key 2/2 alone ends the key
-#   handshake of a WPA-PSK station. The RX path
+#   handshake of a WPA-PSK station, when it was received from that station
+#   and not when it is on its way out to it. The RX path
 #   (rtw_recv_indicatepkt_check()) hands it what follows the Ethernet header
 #   of a frame that has one;
 # - rtw_st_ctl_rx() reads the IP and TCP headers of a received frame for the
@@ -91,6 +92,8 @@ END {
 	}
 	if (!s || g != 1 || e)
 		fail("parsing_eapol_packet() does not go by rtw_eapol_kind(key_payload, len), or ends the handshake on another message than group 2/2")
+	if (!pos_tok(b, "if(psta&&!trx_type&&psecuritypriv->ndisauthtype==Ndis802_11AuthModeWPAPSK)psta->state&=(~WIFI_UNDER_KEY_HANDSHAKE);", 1))
+		fail("parsing_eapol_packet() ends the handshake of a station on a group 2/2 that was not received from it")
 
 	b = body["rtw_recv_indicatepkt_check"]
 	if (!pos_tok(b, "if(ntohs(ehdr->h_proto)==0x888e&&pkt_len>=ETH_HLEN)parsing_eapol_packet(adapter,ehdr_pos+ETH_HLEN,pkt_len-ETH_HLEN,", 1) \

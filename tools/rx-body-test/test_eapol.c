@@ -155,6 +155,18 @@ static void test_eapol_random(unsigned long iters, struct t_rng *r)
 			CHECK(rtw_eapol_kind(b, len) == ref_kind(p, len), "random packet of %u bytes classified wrong", len);
 			t_exact_free(b, len);
 		}
+		/*
+		 * The TX path (update_attrib()) hands over the first
+		 * RTW_EAPOL_KEY_END bytes of a packet and no more: the message
+		 * is the same one, told from those alone.
+		 */
+		if (len > RTW_EAPOL_KEY_END) {
+			u8 *b = t_exact(p, RTW_EAPOL_KEY_END);
+
+			CHECK(rtw_eapol_kind(b, RTW_EAPOL_KEY_END) == ref_kind(p, len),
+			      "packet of %u bytes is another message by its first %u", len, (u32)RTW_EAPOL_KEY_END);
+			t_exact_free(b, RTW_EAPOL_KEY_END);
+		}
 	}
 }
 
