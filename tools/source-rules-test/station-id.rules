@@ -101,6 +101,10 @@ guard if \(_rtw_memcmp\(adapter_mac_addr\(padapter\), ta, ETH_ALEN\) == _TRUE\) 
 then if \(_rtw_memcmp\(adapter_mac_addr\(padapter\), ta, ETH_ALEN\) == _TRUE\) \{ => pstapriv = &padapter->stapriv; => psta = rtw_get_stainfo\(pstapriv, ta\);
 count 1 rtw_get_stainfo\(
 
+rule the signal and rate statistics of a frame are accounted to no station when its transmitter address has the group bit: the one entry every group address finds is no station, and the lookup runs before the validation that refuses such a frame
+in core/rtw_recv.c rx_query_phy_status_of
+guard if \(IS_MCAST\(ta\)\) \{ => psta = NULL; before rtw_get_stainfo\(
+
 rule a network at the adapter's own address is no candidate of a join or of a roam, and a request that names that address as its BSSID fails
 in core/rtw_mlme.c rtw_bssid_is_own_addr
 need ^return _rtw_memcmp\(bssid, adapter_mac_addr\(adapter\), ETH_ALEN\) == _TRUE;$
