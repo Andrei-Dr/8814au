@@ -155,14 +155,15 @@ static inline int rtw_rx_action_body_ok(const u8 *body, u32 body_len)
  * @p2p_none: its P2P state is none
  * @sender_assoc: the frame's transmitter is a station associated to it
  *
- * Today every request is answered, whoever sent it.
+ * A client asks its group owner about the owner's absence periods; nobody
+ * else has one to answer. The request comes from anyone in range who knows
+ * the adapter's address, so only a group owner answers it (role GO, P2P
+ * running), and only to one of its associated stations; a station, an
+ * access point without P2P and a P2P device send nothing.
  */
 static inline int rtw_rx_p2p_presence_answered(int go, int p2p_none, int sender_assoc)
 {
-	(void)go;
-	(void)p2p_none;
-	(void)sender_assoc;
-	return 1;
+	return go && !p2p_none && sender_assoc;
 }
 
 /*

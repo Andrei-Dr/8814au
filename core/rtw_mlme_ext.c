@@ -8172,6 +8172,29 @@ exit:
 	return _SUCCESS;
 }
 
+#ifdef CONFIG_P2P
+/*
+ * Is the transmitter of a received frame a station associated to this
+ * interface (rtw_ap_sta_associated(): accepted, and the association has not
+ * ended)? The entry is looked up and read under the station table's lock,
+ * which also keeps it from being freed meanwhile.
+ */
+static bool p2p_presence_sender_assoc(_adapter *padapter, const u8 *ta)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct sta_info *psta;
+	bool assoc;
+	_irqL irqL;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	psta = rtw_get_stainfo_locked(pstapriv, ta);
+	assoc = psta && rtw_ap_sta_associated(psta);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+
+	return assoc;
+}
+#endif /* CONFIG_P2P */
+
 unsigned int OnAction_p2p(_adapter *padapter, union recv_frame *precv_frame)
 {
 #ifdef CONFIG_P2P
@@ -8214,7 +8237,11 @@ unsigned int OnAction_p2p(_adapter *padapter, union recv_frame *precv_frame)
 
 		case P2P_PRESENCE_REQUEST:
 
-			process_p2p_presence_req(pwdinfo, pframe, len);
+			/* only a group owner answers, and only its own stations */
+			if (rtw_rx_p2p_presence_answered(rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO),
+				rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE),
+				p2p_presence_sender_assoc(padapter, get_addr2_ptr(pframe))))
+				process_p2p_presence_req(pwdinfo, pframe, len);
 
 			break;
 

@@ -4223,3 +4223,43 @@ perl s/(\tif \(mutex_trylock\(&ctl->mutex\)\) \{\n\t\trtw_txrpt_fold_late\(dvobj
 mutant regression 2266 (txrpt.rules): a reader that finds the request lock taken always waits for it, its station's rules decided and then ignored
 file hal/hal_com.c
 perl s/\treturn wait;\n\}/\treturn true;\n}/
+
+mutant regression 1950 (p2p-presence.rules): the role test is dropped, so a station or a P2P device answers its associated peer as if it owned a group
+file core/rtw_mlme_ext.c
+perl s/if \(rtw_rx_p2p_presence_answered\(rtw_p2p_chk_role\(pwdinfo, P2P_ROLE_GO\),/if (rtw_rx_p2p_presence_answered(1,/
+
+mutant regression 1951 (p2p-presence.rules): the association test is dropped, so a group owner answers any stranger
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\tp2p_presence_sender_assoc\(padapter, get_addr2_ptr\(pframe\)\)\)\)\n/\t\t\t\t1))\n/
+
+mutant regression 1952 (p2p-presence.rules): the decision is inverted, so every interface but a group owner's answers anyone again
+file core/rtw_mlme_ext.c
+perl s/if \(rtw_rx_p2p_presence_answered\(/if (!rtw_rx_p2p_presence_answered(/
+
+mutant regression 1953 (p2p-presence.rules): the P2P state is no longer read, so a group owner role left in state none answers
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\trtw_p2p_chk_state\(pwdinfo, P2P_STATE_NONE\),\n\t\t\t\tp2p_presence_sender_assoc/\t\t\t\t0,\n\t\t\t\tp2p_presence_sender_assoc/
+
+mutant regression 1954 (p2p-presence.rules): the decision is taken out, so every presence request is answered again, whoever sent it
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(rtw_rx_p2p_presence_answered\(rtw_p2p_chk_role\(pwdinfo, P2P_ROLE_GO\),\n\t\t\t\trtw_p2p_chk_state\(pwdinfo, P2P_STATE_NONE\),\n\t\t\t\tp2p_presence_sender_assoc\(padapter, get_addr2_ptr\(pframe\)\)\)\)\n\t\t\t\tprocess_p2p_presence_req/\t\t\tprocess_p2p_presence_req/
+
+mutant regression 1955 (p2p-presence.rules): a presence response also answers a received presence response, outside the decision
+file core/rtw_mlme_ext.c
+perl s/(\t\tcase P2P_PRESENCE_RESPONSE:\n\n)(\t\t\tbreak;)/$1\t\t\tprocess_p2p_presence_req(pwdinfo, pframe, len);\n$2/
+
+mutant regression 1956 (p2p-presence.rules): the station's state is read after the station table's lock is let go, when the entry can be freed
+file core/rtw_mlme_ext.c
+perl s/(\tassoc = psta && rtw_ap_sta_associated\(psta\);\n)(\t_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);\n)/$2$1/
+
+mutant regression 1957 (p2p-presence.rules): a second presence response is built, to the frame's third address
+file core/rtw_p2p.c
+perl s/(\tissue_p2p_presence_resp\(pwdinfo, get_addr2_ptr\(pframe\), status, dialogToken\);\n)/$1\tissue_p2p_presence_resp(pwdinfo, GetAddr3Ptr(pframe), status, dialogToken);\n/
+
+mutant regression 1958 (p2p-presence.rules): the cfg80211 branch no longer stops after handing the frame up, so a frame wpa_supplicant gets is also run through the driver's own handler
+file core/rtw_mlme_ext.c
+perl s/(\t\trtw_cfg80211_rx_action_p2p\(padapter, precv_frame\);\n)\t\treturn _SUCCESS;\n/$1/
+
+mutant regression 1959 (p2p-presence.rules): a received notice of absence starts the driver's own power save, outside every test
+file core/rtw_mlme_ext.c
+perl s/(\t\tcase P2P_NOTICE_OF_ABSENCE:\n\n)(\t\t\tbreak;)/$1\t\t\tp2p_ps_wk_cmd(padapter, P2P_PS_ENABLE, 1);\n$2/
