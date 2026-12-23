@@ -583,6 +583,27 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 			}
 		}
 
+		/*
+		 * 802.1X goes to the stack addressed to the interface itself, in
+		 * every role, as mainline does: the authenticator or supplicant
+		 * reads it all the same, and a bridge the interface is a port of
+		 * has no group destination to pass on, for a peer that holds no
+		 * key yet. In the access point role only a frame that did not go
+		 * back to the air gets here (802.1X never does, above), and the
+		 * monitor's copy of it was taken before the receive path had the
+		 * frame. The header is made the frame's own first: an A-MSDU
+		 * subframe is a clone of the A-MSDU's buffer. Without memory for
+		 * that, the frame is dropped.
+		 */
+		if (rtw_rx_pae_to_own(pkt->data, pkt->len, adapter_mac_addr(padapter))) {
+			if (skb_cow(pkt, 0)) {
+				rtw_rx_drop(precvpriv, RTW_RX_DROP_NO_SKB);
+				rtw_skb_free(pkt);
+				return;
+			}
+			_rtw_memcpy(pkt->data, adapter_mac_addr(padapter), ETH_ALEN);
+		}
+
 #ifdef CONFIG_BR_EXT
 		if (check_fwstate(pmlmepriv, WIFI_STATION_STATE | WIFI_ADHOC_STATE) == _TRUE) {
 			/* Insert NAT2.5 RX here! */

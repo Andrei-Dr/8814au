@@ -3363,3 +3363,43 @@ perl s/(cfg80211_rtw_change_bss\(.*?)_adapter \*adapter = \(_adapter \*\)rtw_net
 mutant regression 1692 (ap-isolate.rules): a resume drops the isolation of the BSS it restarts
 file os_dep/linux/os_intfs.c
 perl s/(\t+)(rtw_ap_restore_network\(iface\);\n)/$1WRITE_ONCE(iface->mlmeextpriv.ap_isolate, 0);\n$1$2/
+
+mutant regression 1710 (pae-dest.rules): a role test comes back at the call, and a station's 802.1X for the PAE group address goes up with its group destination
+file os_dep/linux/recv_linux.c
+perl s/if \(rtw_rx_pae_to_own\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{/if (MLME_IS_AP(padapter) && rtw_rx_pae_to_own(pkt->data, pkt->len, adapter_mac_addr(padapter))) {/
+
+mutant regression 1711 (pae-dest.rules): the decision changes the PAE group address only, not another destination
+file include/rtw_rx_msdu.h
+perl s/\treturn !rtw_rx_addr_equal\(eth, own\);/\treturn eth[0] == 0x01 && eth[1] == 0x80 && eth[2] == 0xc2 && eth[3] == 0x00 && eth[4] == 0x00 && eth[5] == 0x03;/
+
+mutant regression 1712 (pae-dest.rules): the decision does not look at the type, and any frame not for the interface goes up addressed to it
+file include/rtw_rx_msdu.h
+perl s/\tif \(eth\[12\] != \(RTW_RX_ETH_P_PAE >> 8\) \|\| eth\[13\] != \(RTW_RX_ETH_P_PAE & 0xff\)\)\n\t\treturn 0;\n(\treturn !rtw_rx_addr_equal)/$1/
+
+mutant regression 1713 (pae-dest.rules): the decision changes any group destination and keeps a unicast one that is not the interface's
+file include/rtw_rx_msdu.h
+perl s/\treturn !rtw_rx_addr_equal\(eth, own\);/\treturn rtw_rx_addr_is_group(eth);/
+
+mutant regression 1714 (pae-dest.rules): the destination is written into a header the frame may share with other subframes
+file os_dep/linux/recv_linux.c
+perl s/\t\t\tif \(skb_cow\(pkt, 0\)\) \{\n.*?\n\t\t\t\}\n//s
+
+mutant regression 1715 (pae-dest.rules): a header that could not be made the frame's own is written all the same
+file os_dep/linux/recv_linux.c
+perl s/\t\t\tif \(skb_cow\(pkt, 0\)\) \{\n.*?\n\t\t\t\}\n/\t\t\tskb_cow(pkt, 0);\n/s
+
+mutant regression 1716 (pae-dest.rules): a frame without a header of its own is counted as dropped and goes up with its group destination
+file os_dep/linux/recv_linux.c
+perl s/(\t\t\t\trtw_rx_drop\(precvpriv, RTW_RX_DROP_NO_SKB\);\n)\t\t\t\trtw_skb_free\(pkt\);\n\t\t\t\treturn;\n/$1/
+
+mutant regression 1717 (pae-dest.rules): the destination is written behind eth_type_trans(), into the payload
+file os_dep/linux/recv_linux.c
+perl s/(\n\t\t\/\*\n\t\t \* 802\.1X goes to the stack addressed to the interface itself.*?\n\t\t\}\n)(.*?\t\tpkt->protocol = eth_type_trans\(pkt, padapter->pnetdev\);\n)/\n$2$1/s
+
+mutant regression 1718 (pae-dest.rules): the destination is written ahead of the relay test, inside the access point's block
+file os_dep/linux/recv_linux.c
+perl s/(\t\t\tint bmcast = IS_MCAST\(ehdr->h_dest\);\n)(.*?)\n(\t\t\/\*\n\t\t \* 802\.1X goes to the stack addressed to the interface itself.*?\n\t\t\}\n)/$1$3$2/s
+
+mutant regression 1719 (pae-dest.rules): the destination is taken from the BSS record, not from the interface
+file os_dep/linux/recv_linux.c
+perl s/_rtw_memcpy\(pkt->data, adapter_mac_addr\(padapter\), ETH_ALEN\);/_rtw_memcpy(pkt->data, get_my_bssid(&padapter->mlmeextpriv.mlmext_info.network), ETH_ALEN);/

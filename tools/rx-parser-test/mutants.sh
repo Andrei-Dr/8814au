@@ -528,6 +528,26 @@ mutant "forward: isolation spares a group frame" $M \
 	's/\tif \(isolate\)\n\t\treturn 0;\n/\tif (isolate \&\& !rtw_rx_addr_is_group(eth))\n\t\treturn 0;\n/'
 mutant "forward: isolation taken from the value 1 alone" $M \
 	's/\tif \(isolate\)\n\t\treturn 0;\n/\tif (isolate == 1)\n\t\treturn 0;\n/'
+mutant "PAE destination: the type not looked at" $M \
+	's/\tif \(eth\[12\] != \(RTW_RX_ETH_P_PAE >> 8\) \|\| eth\[13\] != \(RTW_RX_ETH_P_PAE & 0xff\)\)\n\t\treturn 0;\n\treturn !rtw_rx_addr_equal\(eth, own\);/\treturn !rtw_rx_addr_equal(eth, own);/'
+mutant "PAE destination: only the first byte of the type compared" $M \
+	's/ \|\| eth\[13\] != \(RTW_RX_ETH_P_PAE & 0xff\)\)\n\t\treturn 0;\n\treturn !rtw_rx_addr_equal/)\n\t\treturn 0;\n\treturn !rtw_rx_addr_equal/'
+mutant "PAE destination: the type compared in the wrong byte order" $M \
+	's/\tif \(eth\[12\] != \(RTW_RX_ETH_P_PAE >> 8\) \|\| eth\[13\] != \(RTW_RX_ETH_P_PAE & 0xff\)\)\n(\t\treturn 0;\n\treturn !rtw_rx_addr_equal)/\tif (eth[13] != (RTW_RX_ETH_P_PAE >> 8) || eth[12] != (RTW_RX_ETH_P_PAE \& 0xff))\n$1/'
+mutant "PAE destination: the pre-authentication type changed too" $M \
+	's/\tif \(eth\[12\] != \(RTW_RX_ETH_P_PAE >> 8\) \|\| eth\[13\] != \(RTW_RX_ETH_P_PAE & 0xff\)\)\n(\t\treturn 0;\n\treturn !rtw_rx_addr_equal)/\tif (eth[12] != 0x88 || (eth[13] != 0x8e \&\& eth[13] != 0xc7))\n$1/'
+mutant "PAE destination: the interface's own address changed too" $M \
+	's/\treturn !rtw_rx_addr_equal\(eth, own\);/\treturn 1;/'
+mutant "PAE destination: changed only where it is the interface's own address" $M \
+	's/\treturn !rtw_rx_addr_equal\(eth, own\);/\treturn rtw_rx_addr_equal(eth, own);/'
+mutant "PAE destination: only a group destination changed" $M \
+	's/\treturn !rtw_rx_addr_equal\(eth, own\);/\treturn rtw_rx_addr_is_group(eth);/'
+mutant "PAE destination: the last byte of the address not compared" $M \
+	's/\treturn !rtw_rx_addr_equal\(eth, own\);/\treturn !(eth[0] == own[0] \&\& eth[1] == own[1] \&\& eth[2] == own[2] \&\& eth[3] == own[3] \&\& eth[4] == own[4]);/'
+mutant "PAE destination: a frame too short for an Ethernet header read" $M \
+	's/(rtw_rx_pae_to_own\(const u8 \*eth, u32 len, const u8 \*own\)\n\{\n)\tif \(len < RTW_RX_ETH_HLEN\)\n\t\treturn 0;\n/$1/'
+mutant "PAE destination: a frame one byte short of an Ethernet header changed" $M \
+	's/(rtw_rx_pae_to_own\(const u8 \*eth, u32 len, const u8 \*own\)\n\{\n\tif \(len < RTW_RX_ETH_HLEN)\)/$1 - 1)/'
 
 I=rtw_rx_ie.h
 mutant "elements: header not required" $I \

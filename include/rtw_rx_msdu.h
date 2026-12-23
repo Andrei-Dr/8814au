@@ -167,10 +167,11 @@ static inline int rtw_rx_ap_may_forward(const u8 *eth, u32 len, const u8 *own, i
  */
 static inline int rtw_rx_pae_to_own(const u8 *eth, u32 len, const u8 *own)
 {
-	(void)eth;
-	(void)len;
-	(void)own;
-	return 0;
+	if (len < RTW_RX_ETH_HLEN)
+		return 0;
+	if (eth[12] != (RTW_RX_ETH_P_PAE >> 8) || eth[13] != (RTW_RX_ETH_P_PAE & 0xff))
+		return 0;
+	return !rtw_rx_addr_equal(eth, own);
 }
 
 /* an A-MSDU: the body of a data frame, behind the 802.11 header and IV, without the ICV */
