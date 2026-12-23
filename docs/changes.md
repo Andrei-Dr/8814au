@@ -158,6 +158,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Station mode: an authentication frame and an association response are taken only from the BSS being joined, by the frame's transmitter and BSSID (host test and source rules with mutants; not run on hardware) | |
 | A probe response or an association response that its builder gives up on returns its frame and its buffer to the management transmit pools, which lost both before; this is the same flaw as CVE-2026-100076 in the Linux kernel's staging rtl8723bs, and no way to reach either exit was found in this driver (source rules with mutants; not run on hardware) | |
 | AP mode: the expiry of stations that authenticated and never associated walks its list in one hold of the list's lock and frees the expired entries afterward; it used to let the lock go around each free and go on from a list node it had saved before, and when that station was refused or associated meanwhile on another CPU the walk never ended, with the lock held, and could first free the entry of the station that had just associated (host tests of the module's own walk and handlers, with mutants; source rules with mutants) | |
+| Station mode: a retry of the association request that sends nothing leaves the kept copy of the request that went out before it, so the access point's answer to that request is taken and the link is reported with it (source rules with mutants; not run on hardware) | |
 
 </details>
 

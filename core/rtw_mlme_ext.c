@@ -3433,7 +3433,7 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 	 * share no rate, when transmission is held and when no management frame
 	 * is free, and a join starts with none kept (start_clnt_join()). The
 	 * look comes after the link timer is stopped above: its retry is what
-	 * replaces or drops the copy. The timer goes on from here: it builds
+	 * replaces the copy. The timer goes on from here: it builds
 	 * the request again, and ends the join at its limit.
 	 */
 	if (!rtw_assoc_req_stored(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len)) {
@@ -9714,7 +9714,7 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 
 void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 {
-	int ret = _FAIL;
+	u8						*req_copy;
 	struct xmit_frame				*pmgntframe;
 	struct pkt_attrib				*pattrib;
 	unsigned char					*pframe;
@@ -10203,23 +10203,28 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 	 * transmit path's, which gives both back to their pools. A request
 	 * whose copy finds no memory is not sent: no response is taken while
 	 * no request is kept.
+	 *
+	 * The kept copy is the last request that left. It goes only here,
+	 * where the next one takes its place: the new copy is made first, and
+	 * a try that sends nothing (the exits above, no memory here) leaves
+	 * the copy of the request that went out on the try before, whose
+	 * answer may still come. rtw_buf_update() would drop it when the new
+	 * copy finds no memory.
 	 */
-	rtw_buf_update(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len, (u8 *)pwlanhdr, pattrib->pktlen);
-	if (!pmlmepriv->assoc_req) {
+	req_copy = rtw_malloc(pattrib->pktlen);
+	if (!req_copy) {
 		rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
 		rtw_free_xmitframe(pxmitpriv, pmgntframe);
 		goto exit;
 	}
+	_rtw_memcpy(req_copy, pwlanhdr, pattrib->pktlen);
+	rtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);
+	pmlmepriv->assoc_req = req_copy;
+	pmlmepriv->assoc_req_len = pattrib->pktlen;
 
 	dump_mgntframe(padapter, pmgntframe);
 
-	ret = _SUCCESS;
-
 exit:
-	/* no request went out: none is kept, an earlier one included */
-	if (ret != _SUCCESS)
-		rtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);
-
 	return;
 }
 

@@ -53,7 +53,7 @@ count 4 goto exit;
 # one of the association before it dropped before the join's state lets a
 # response in (the start of the join, ahead of a fast transition's early
 # state too). The look comes after the link timer is stopped: the timer's
-# retry is what replaces or drops the copy. A response passed over puts the
+# retry is what replaces the copy. A response passed over puts the
 # link timer back, which builds the request again and ends the join at its
 # limit.
 rule an association response is taken only while a request of this join is kept, looked at once the link timer is stopped, and a join starts with none kept
