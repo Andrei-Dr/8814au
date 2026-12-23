@@ -9,7 +9,8 @@
 #   make check          the source checks (restart-sites, pend-sites, vif-stats), then fixed cases, ITERS random
 #                       transfers and ITERS / 20 runs of the driver model, under ASan and UBSan
 #   make mutants        proof that the tests can fail: every change mutants.sh
-#                       makes to the header must fail the run
+#                       makes to the header must fail the run, and every break restart-sites-neg.sh makes
+#                       to a hold release in core/ must fail restart-sites
 #
 CC ?= cc
 ITERS ?= 20000
@@ -34,14 +35,25 @@ check: restart-sites pend-sites vif-stats $(OUT)
 
 # Source checks: where a hold on the data queues ends (rtw_xmit_ac_blocked(),
 # pre_xmitframe()), the frames that queued behind it are started.
-restart-sites: $(CORE)/rtw_cmd.c $(CORE)/rtw_mi.c
+restart-sites: $(CORE)/rtw_cmd.c $(CORE)/rtw_mi.c $(CORE)/rtw_wlan_util.c
 	@n=$$(cat $(CORE)/*.c | grep -c 'csa_ch = 0;'); \
 	 awk '/^void rtw_csa_ch_clear\(/ { p = 1 } p && /csa_ch = 0;/ { c = 1 } \
 	      p && c && /^\trtw_mi_os_xmit_schedule\(adapter\);/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $< && \
 	 awk '/^void rtw_dfs_ch_switch_hdl\(/ { p = 1 } p && /csa_ch = 0;/ { c = 1 } \
 	      p && c && /^\trtw_mi_os_xmit_schedule\(pri_adapter\);/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $< && \
-	 [ "$$n" = 2 ] || \
-		{ echo "restart-sites: a pending channel switch is cleared ($$n writes of csa_ch = 0 in $(CORE), 2 wanted) without starting the frames queued behind it"; exit 1; }
+	 awk '/^static u8 rtw_csa_hold_release\(/ { p = 1; next } p && /csa_ch = 0;/ { c++; s = 1; next } \
+	      p && s == 1 { s = 0; if (/^\t\treturn 1;$$/) ok++; next } p && /^}/ { exit } \
+	      END { exit !(c == 1 && ok == 1) }' $(CORE)/rtw_wlan_util.c && \
+	 awk '/^static u8 rtw_csa_hold_release\(/ { next } /rtw_csa_hold_release\(/ { all++ } \
+	      /^\tkick = rtw_csa_hold_release\(/ { calls++; k = 1; next } \
+	      k == 1 && /^\t_exit_critical_bh\(/ { k = 2; next } \
+	      k && /^\t+return/ { bad = 1 } \
+	      k == 2 && /^\tif \(kick\)$$/ { k = 3; next } \
+	      k == 3 { if (/^\t\trtw_mi_os_xmit_schedule\(padapter\);$$/) { kicked++; k = 0 } else bad = 1; next } \
+	      k && /^}/ { bad = 1; k = 0 } \
+	      END { exit !(calls >= 1 && all == calls && kicked == calls && !bad) }' $(CORE)/rtw_wlan_util.c && \
+	 [ "$$n" = 3 ] || \
+		{ echo "restart-sites: a pending channel switch is cleared ($$n writes of csa_ch = 0 in $(CORE), 3 wanted: rtw_csa_ch_clear(), rtw_dfs_ch_switch_hdl(), rtw_csa_hold_release() returning 1 to callers that start the queue after the lock) without starting the frames queued behind it"; exit 1; }
 	@n=$$(cat $(CORE)/*.c | grep -c 'radar_detected = 0;'); \
 	 awk '/^static void rtw_dfs_rd_clear_detected\(/ { p = 1 } p && /radar_detected = 0;/ { c = 1 } \
 	      p && c && /^\trtw_mi_os_xmit_schedule\(adapter\);/ { ok = 1 } p && /^}/ { exit } END { exit !ok }' $< && \
@@ -108,6 +120,7 @@ $(OUT): main.c $(INC)/rtw_mgnt_agg.h
 
 mutants:
 	sh mutants.sh
+	sh restart-sites-neg.sh
 
 clean:
 	rm -rf $(OUT) *.dSYM mutant.*
