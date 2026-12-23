@@ -27,6 +27,7 @@ typedef int sint;
 typedef unsigned long _irqL;
 typedef struct { int held; } _lock;
 typedef struct { _lock lock; } _queue;
+typedef struct list_head { struct list_head *next, *prev; } _list;
 
 #include "rtw_sta_session.h"	/* the module's own session numbers: issued, same */
 
@@ -82,6 +83,8 @@ struct sta_info {
 	int in_use;
 	/* the association the entry holds (rtw_sta_session.h) */
 	u32 session;
+	/* an AP's list of associated stations */
+	_list asoc_list;
 };
 
 #define NSTA 4
@@ -89,6 +92,9 @@ struct sta_priv {
 	struct sta_info sta[NSTA];
 	int asoc_sta_count;
 	u32 session_last;
+	_list asoc_list;
+	_lock asoc_list_lock;
+	int asoc_list_cnt;
 };
 
 struct registry_priv {
@@ -257,6 +263,61 @@ static bool rtw_free_stainfo_session(_adapter *adapter, struct sta_info *psta, u
 	return true;
 }
 
+/* --- the SA Query timeout event (rtw_sta_timeout_event_callback()) -------- */
+
+#define WLAN_REASON_PREV_AUTH_NOT_VALID 2
+#define STA_INFO_UPDATE_ALL 0
+#define READ_ONCE(x) (x)
+
+static void _rtw_init_listhead(_list *l)
+{
+	l->next = l;
+	l->prev = l;
+}
+
+static void rtw_list_insert_tail(_list *n, _list *head)
+{
+	n->prev = head->prev;
+	n->next = head;
+	head->prev->next = n;
+	head->prev = n;
+}
+
+/* the driver's: the node is left pointing at itself */
+static void rtw_list_delete(_list *n)
+{
+	n->prev->next = n->next;
+	n->next->prev = n->prev;
+	_rtw_init_listhead(n);
+}
+
+static u32 rtw_is_list_empty(_list *l)
+{
+	return l->next == l;
+}
+
+struct ap_sta_rx_end {
+	struct sta_info *sta;
+	u32 session;
+	u16 tids;
+};
+
+/* the end of an association: its deauthentication, its delete event */
+static u8 ap_free_sta_locked(_adapter *adapter, struct sta_info *psta, bool active, u16 reason, bool enqueue,
+			     struct ap_sta_rx_end *rx_end)
+{
+	rec(adapter->stapriv.asoc_list_lock.held ? "ap_free" : "ap_free_unlocked");
+	return _FALSE;
+}
+
+static void ap_free_sta_rx_end(_adapter *adapter, struct ap_sta_rx_end *rx_end)
+{
+}
+
+static void associated_clients_update(_adapter *adapter, u8 updated, u32 sta_info_type)
+{
+}
+
 static void mlmeext_sta_del_event_callback(_adapter *padapter)
 {
 	rec("mlmeext");
@@ -365,6 +426,7 @@ static void setup(sint fw_state, const u8 *cur, const u8 *ext)
 	memcpy(ad.mlmeextpriv.mlmext_info.network.MacAddress, ext, ETH_ALEN);
 	/* the broadcast/multicast station */
 	ad.stapriv.asoc_sta_count = 1;
+	_rtw_init_listhead(&ad.stapriv.asoc_list);
 }
 
 /* a station in the table; returns the session of the association it holds */
@@ -377,6 +439,7 @@ static u32 add_sta(const u8 *mac)
 			memcpy(ad.stapriv.sta[i].mac, mac, ETH_ALEN);
 			ad.stapriv.sta[i].in_use = 1;
 			ad.stapriv.sta[i].session = rtw_sta_session_issue(&ad.stapriv.session_last);
+			_rtw_init_listhead(&ad.stapriv.sta[i].asoc_list);
 			ad.stapriv.asoc_sta_count++;
 			return ad.stapriv.sta[i].session;
 		}
@@ -407,6 +470,45 @@ static void event_of(const char *name, const u8 *mac, u32 session, u16 reason, c
 static void event(const char *name, const u8 *mac, u16 reason, const char *want)
 {
 	event_of(name, mac, 0, reason, want);
+}
+
+/* an AP's station, associated: in the table and on the association list; returns its session */
+static u32 add_client(const u8 *mac)
+{
+	u32 session = add_sta(mac);
+	struct sta_info *sta = rtw_get_stainfo(&ad.stapriv, mac);
+
+	rtw_list_insert_tail(&sta->asoc_list, &ad.stapriv.asoc_list);
+	ad.stapriv.asoc_list_cnt++;
+	return session;
+}
+
+/*
+ * The timeout event of a station's SA Query, queued for the association that
+ * held session (the one the query was started on); listed says whether the
+ * station is on the association list behind it.
+ */
+static void timeout_of(const char *name, const u8 *mac, u32 session, const char *want, int listed)
+{
+	struct stadel_event ev;
+	struct sta_info *sta = rtw_get_stainfo(&ad.stapriv, mac);
+	int on;
+
+	memset(&ev, 0, sizeof(ev));
+	memcpy(ev.macaddr, mac, ETH_ALEN);
+	ev.mac_id = 3;
+	ev.session = session;
+	trace[0] = 0;
+	locks = 0;
+	rtw_sta_timeout_event_callback(&ad, (u8 *)&ev);
+	on = sta && !rtw_is_list_empty(&sta->asoc_list);
+	if (strcmp(trace, want) || locks || on != listed || ad.stapriv.asoc_list_cnt != listed) {
+		printf("FAIL %s\n     want \"%s\", %s the list\n     got  \"%s\", %s the list, %d counted%s\n", name, want,
+		       listed ? "on" : "off", trace, on ? "on" : "off", ad.stapriv.asoc_list_cnt,
+		       locks ? " (a lock is still held)" : "");
+		failed++;
+	} else
+		printf("ok   %s\n", name);
 }
 
 #define TEARDOWN "disc_rpt mlmeext swdec free_assoc free_ies indicate roaming"
@@ -528,6 +630,34 @@ int main(void)
 	event_of("ap: an event whose entry is gone frees nothing", PEER_P, 5, 3, "disc_rpt free_sta");
 	if (ad.stapriv.asoc_sta_count != 1)
 		printf("FAIL ap: an event whose entry is gone counted an entry out\n"), failed++;
+
+	/* an AP: the timeout of an SA Query ends the association the query was started on */
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	session = add_client(PEER_P);
+	timeout_of("ap: the timeout of a client's SA Query ends its association", PEER_P, session, "ap_free", 0);
+
+	/*
+	 * The query timed out and its event waited; by its turn the client
+	 * left and is associated again. The event is the ended association's:
+	 * the one the address holds now stays.
+	 */
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	session = add_client(PEER_P);
+	ad.stapriv.sta[0].session = rtw_sta_session_issue(&ad.stapriv.session_last);
+	timeout_of("ap: the timeout of an association that ended leaves the one its address holds now", PEER_P, session, "", 1);
+
+	/* a timeout that names no association ends none */
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	add_client(PEER_P);
+	timeout_of("ap: a timeout that names no association ends none", PEER_P, 0, "", 1);
+
+	/* the client is off the association list by the event's turn (another end got there first): nothing a second time */
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	session = add_sta(PEER_P);
+	timeout_of("ap: a timeout for a client that is off the list does nothing", PEER_P, session, "", 0);
+
+	setup(WIFI_AP_STATE, AP_B, AP_B);
+	timeout_of("ap: a timeout whose entry is gone does nothing", PEER_P, 5, "", 0);
 
 	if (failed) {
 		printf("%d case(s) failed\n", failed);

@@ -45,7 +45,9 @@ stadel_extract.h: $(INC)/rtw_event.h $(CORE)/rtw_mlme.c
 	LC_ALL=C awk '/^struct stadel_event \{/ { p = 1 } p { print } p && /^};/ { exit }' $(INC)/rtw_event.h > $@
 	LC_ALL=C awk 'index($$0, "void rtw_stadel_event_callback(") == 1 && !/;$$/ { p = 1 } p { print } p && /^}/ { exit }' $(CORE)/rtw_mlme.c >> $@
 	@test "$$(grep -c '^struct stadel_event {' $@)" -eq 1 || { echo "stadel_extract.h: no struct stadel_event"; exit 1; }
+	LC_ALL=C awk 'index($$0, "void rtw_sta_timeout_event_callback(") == 1 && !/;$$/ { p = 1 } p { print } p && /^}/ { exit }' $(CORE)/rtw_mlme.c >> $@
 	@test "$$(grep -c '^void rtw_stadel_event_callback(_adapter \*adapter, u8 \*pbuf)$$' $@)" -eq 1 || { echo "stadel_extract.h: no rtw_stadel_event_callback() body"; exit 1; }
+	@test "$$(grep -c '^void rtw_sta_timeout_event_callback(_adapter \*adapter, u8 \*pbuf)$$' $@)" -eq 1 || { echo "stadel_extract.h: no rtw_sta_timeout_event_callback() body"; exit 1; }
 
 $(END): assoc_end.c assoc_end_extract.h
 	$(CC) $(CFLAGS) -o $@ assoc_end.c
