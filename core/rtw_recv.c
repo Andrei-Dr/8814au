@@ -2171,6 +2171,17 @@ bip_verify:
 	 */
 	pattrib->key_index = (ptr[pattrib->hdrlen + 3] >> 6) & 0x3;
 	/*
+	 * Sent to this station alone, the frame is decrypted with its
+	 * transmitter's pairwise key, installed under key ID 0 alone: one whose
+	 * CCMP header names another ID is refused here, before the key is looked
+	 * at or the replay counter read (rtw_rx_keyid_refused()). A
+	 * group-addressed one (a mesh's) is named by its group key's ID.
+	 */
+	if (rtw_rx_keyid_refused(!is_bmc, pattrib->key_index)) {
+		rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_KEYID);
+		goto fail;
+	}
+	/*
 	 * Decrypted with its transmitter's pairwise key, and taken, only while
 	 * one is in place (rtw_rx_pairwise_verdict()): read after the session
 	 * recorded at the lookup, before the key's bytes.

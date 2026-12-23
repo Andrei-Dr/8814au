@@ -3776,7 +3776,7 @@ mutant regression 1769 (sta-authorized.rules): the port of any entry the address
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\tif \(sta && rtw_ap_sta_associated\(sta\)\) \{/\tif (sta) {/
 
-mutant regression 1850 (rx.rules): WEP, unprotected and group-addressed frames are refused for the key ID they name
+mutant regression 1850 (rx.rules): WEP and group-addressed frames are refused for the key ID they name
 file core/rtw_recv.c
 perl s/if \(rtw_rx_keyid_refused\(pairwise, prxattrib->key_index\)\) \{/if (rtw_rx_keyid_refused(1, prxattrib->key_index)) {/
 
@@ -3815,3 +3815,43 @@ perl s/(\tif \(rtw_rx_keyid_refused\(pairwise, prxattrib->key_index\)\) \{\n\t\t
 mutant regression 1859 (rx.rules): the refusal comes behind the split, after the frame is decrypted or taken as the MAC decrypted it
 file core/rtw_recv.c
 perl s/(\tif \(rtw_rx_keyid_refused\(pairwise, prxattrib->key_index\)\) \{\n\t\trtw_rx_drop\([^\n]*\n\t\trtw_free_recvframe\([^\n]*\n\t\treturn NULL;\n\t\}\n)(.*?)(\t#ifdef CONFIG_RTW_MESH\n\tif \(res != _FAIL)/$2$1$3/s
+
+mutant regression 2310 (rx.rules): a group-addressed protected management frame is refused for the key ID it names
+file core/rtw_recv.c
+perl s/if \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{/if (rtw_rx_keyid_refused(1, pattrib->key_index)) {/
+
+mutant regression 2311 (rx.rules): no protected management frame is judged, the individually addressed ones taken whatever key ID they name
+file core/rtw_recv.c
+perl s/if \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{/if (rtw_rx_keyid_refused(is_bmc, pattrib->key_index)) {/
+
+mutant regression 2312 (rx.rules): a protected management frame's key ID is read with the Ext IV bit in it
+file core/rtw_recv.c
+perl s/pattrib->key_index = \(ptr\[pattrib->hdrlen \+ 3\] >> 6\) & 0x3;/pattrib->key_index = (ptr[pattrib->hdrlen + 3] >> 5) & 0x3;/
+
+mutant regression 2313 (rx.rules): a protected management frame refused for its key ID is counted as one without a key
+file core/rtw_recv.c
+perl s/(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{\n\t\trtw_rx_drop\(&adapter->recvpriv, )RTW_RX_DROP_KEYID/$1RTW_RX_DROP_NO_KEY/
+
+mutant regression 2314 (rx.rules): a protected management frame refused for its key ID is not counted
+file core/rtw_recv.c
+perl s/(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{\n)\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_KEYID\);\n/$1/
+
+mutant regression 2315 (rx.rules): a protected management frame refused for its key ID is counted and still decrypted and taken
+file core/rtw_recv.c
+perl s/(\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_KEYID\);\n)\t\tgoto fail;\n/$1/
+
+mutant regression 2316 (rx.rules): the management key ID test is turned around, every frame under key ID 0 refused
+file core/rtw_recv.c
+perl s/if \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{/if (!rtw_rx_keyid_refused(!is_bmc, pattrib->key_index)) {/
+
+mutant regression 2317 (rx.rules): a protected management frame is tested for its key ID after it is decrypted
+file core/rtw_recv.c
+perl s/(\tif \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{\n\t\trtw_rx_drop\([^\n]*\n\t\tgoto fail;\n\t\}\n)(.*?)(\t\/\* after the last read of the key: rtw_sta_pairwise_key_forget\(\) \*\/\n)/$2$1$3/s
+
+mutant regression 2318 (rx.rules): a protected management frame is tested for its key ID after its replay counter is read
+file core/rtw_recv.c
+perl s/(\tif \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{\n\t\trtw_rx_drop\([^\n]*\n\t\tgoto fail;\n\t\}\n)(.*?)(\trtw_rx_pn_commit\(&psta->rx_key\.pn, RTW_RX_PN_SLOT_MGMT)/$2$1$3/s
+
+mutant regression 2319 (rx.rules): a protected management frame is tested for its key ID before the key ID is read from it
+file core/rtw_recv.c
+perl s/(\tpattrib->key_index = \(ptr\[pattrib->hdrlen \+ 3\] >> 6\) & 0x3;\n)(.*?\n)(\tif \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{\n\t\trtw_rx_drop\([^\n]*\n\t\tgoto fail;\n\t\}\n)/$3$1$2/s
