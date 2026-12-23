@@ -90,6 +90,7 @@ int rtw_free_xmitframe(struct xmit_priv *pxmitpriv, struct xmit_frame *f)
 	rtw_list_insert_tail(&f->list, get_list_head(&pxmitpriv->free_xmit_queue));
 	pxmitpriv->free_xmitframe_cnt++;
 	frame_free[f - frames] = 1;
+	memset(&f->attrib, 0xa5, sizeof(f->attrib));	/* another sender's from here on: nothing may read it */
 	return _SUCCESS;
 }
 
@@ -391,17 +392,20 @@ static void keep_trigger(void)
 	invariant("mixed trigger");
 }
 
-/* n frames of the best-effort category wait in the station's pending queue, as they do while it is awake */
-static void pend(struct sta_info *s, int n)
+/* n frames of one priority wait in the station's pending queue, as they do while it is awake */
+static void pend(struct sta_info *s, int n, u8 prio)
 {
 	while (n--) {
-		struct xmit_frame *f = new_frame(s, 0);
+		struct xmit_frame *f = new_frame(s, prio);
+		struct tx_servq *q;
+		u8 ac;
 
 		if (!f)
 			exit(2);
-		rtw_list_insert_tail(&f->list, get_list_head(&s->sta_xmitpriv.be_q.sta_pending));
-		s->sta_xmitpriv.be_q.qcnt++;
-		ad.xmitpriv.hwxmits[2].accnt++;
+		q = rtw_get_sta_pending(&ad, s, prio, &ac);
+		rtw_list_insert_tail(&f->list, get_list_head(&q->sta_pending));
+		q->qcnt++;
+		ad.xmitpriv.hwxmits[ac].accnt++;
 	}
 }
 
@@ -411,7 +415,7 @@ static void keep_pending(void)
 
 	reset();
 	s = station(5, 0);
-	pend(s, 3);
+	pend(s, 3, 0);
 	stop_sta_xmit(&ad, s);
 	CHECK(s->sleepq_len == 3 && s->sta_xmitpriv.be_q.qcnt == 0 && ad.xmitpriv.hwxmits[2].accnt == 0 && tim(s),
 	      "going to sleep with 3 pending: %u parked, %d pending", s->sleepq_len, s->sta_xmitpriv.be_q.qcnt);
@@ -429,7 +433,7 @@ static void bound_station(u8 uapsd)
 	s = station(6, uapsd);
 	stop_sta_xmit(&ad, s);
 	for (i = 0; i < T_STA_MAX; i++)
-		tx(s, 6);
+		tx(s, uapsd == 1 && i == 0 ? 0 : 6);	/* voice alone delivery-enabled: the oldest frame is the one legacy frame */
 	CHECK(s->sleepq_len == T_STA_MAX && ad.xmitpriv.tx_drop == 0 && pkts_freed == 0, "at the bound: %u parked, %llu dropped", s->sleepq_len,
 	      ad.xmitpriv.tx_drop);
 	invariant("at the bound");
@@ -454,7 +458,7 @@ static void bound_pending(void)
 
 	reset();
 	s = station(7, 0);
-	pend(s, 200);
+	pend(s, 200, 0);
 	stop_sta_xmit(&ad, s);
 	CHECK(s->sleepq_len == T_STA_MAX && s->sta_xmitpriv.be_q.qcnt == 0 && ad.xmitpriv.hwxmits[2].accnt == 0,
 	      "going to sleep with 200 pending: %u parked, %d pending", s->sleepq_len, s->sta_xmitpriv.be_q.qcnt);
@@ -510,6 +514,55 @@ static void reserve(void)
 	invariant("room again");
 }
 
+/* a station goes to sleep with frames pending while the sleep queues are full: they go back to the pool, off the counts of their own category */
+static void reserve_pending(void)
+{
+	struct sta_info *a, *b, *c;
+	int i;
+
+	reset();
+	a = station(15, 0);
+	b = station(16, 0);
+	c = station(17, 0);
+	stop_sta_xmit(&ad, a);
+	stop_sta_xmit(&ad, b);
+	for (i = 0; i < T_STA_MAX; i++)
+		tx(a, 0);
+	for (i = 0; i < T_ALL_MAX - T_STA_MAX; i++)
+		tx(b, 0);
+	pend(c, 3, 6);
+	stop_sta_xmit(&ad, c);
+	CHECK(c->sleepq_len == 0 && !tim(c) && ad.xmitpriv.tx_drop == 3 && ad.xmitpriv.free_xmitframe_cnt == T_RESERVE,
+	      "asleep with 3 pending, queues full: %u parked, %llu dropped, %u free", c->sleepq_len, ad.xmitpriv.tx_drop,
+	      ad.xmitpriv.free_xmitframe_cnt);
+	CHECK(c->sta_xmitpriv.vo_q.qcnt == 0 && ad.xmitpriv.hwxmits[0].accnt == 0 && c->sta_xmitpriv.be_q.qcnt == 0 &&
+	      ad.xmitpriv.hwxmits[2].accnt == 0,
+	      "asleep with 3 voice frames pending, queues full: pending counts voice %d/%d, best effort %d/%d", c->sta_xmitpriv.vo_q.qcnt,
+	      ad.xmitpriv.hwxmits[0].accnt, c->sta_xmitpriv.be_q.qcnt, ad.xmitpriv.hwxmits[2].accnt);
+	invariant("asleep with pending, queues full");
+}
+
+/* the station's delivery flags changed between the park and the drop: the count of delivery-enabled frames does not wrap */
+static void flags_changed(void)
+{
+	struct sta_info *s;
+	int i;
+
+	reset();
+	s = station(18, 0);
+	stop_sta_xmit(&ad, s);
+	for (i = 0; i < T_STA_MAX; i++)
+		tx(s, 6);
+	CHECK(s->sleepq_len == T_STA_MAX && s->sleepq_ac_len == 0, "parked as legacy: %u parked, %u counted delivery-enabled", s->sleepq_len,
+	      s->sleepq_ac_len);
+	s->uapsd_vo = BIT(0) | BIT(1);	/* voice delivery-enabled from here on, as a new association request can say */
+	CHECK(tx(s, 0) == _TRUE, "flags changed: frame over the bound not taken");
+	CHECK(s->sleepq_len == T_STA_MAX && s->sleepq_ac_len == 0 && ad.xmitpriv.tx_drop == 1,
+	      "flags changed, the oldest voice frame gave way: %u parked, %u counted delivery-enabled, %llu dropped", s->sleepq_len,
+	      s->sleepq_ac_len, ad.xmitpriv.tx_drop);
+	invariant("flags changed");
+}
+
 /* the pool is low because of traffic to stations that are awake: a station in power save parks as ever */
 static void busy_pool(void)
 {
@@ -561,8 +614,11 @@ int main(void)
 	keep_pending();
 	bound_station(0);
 	bound_station(0xf);
+	bound_station(1);
 	bound_pending();
 	reserve();
+	reserve_pending();
+	flags_changed();
 	busy_pool();
 	group();
 	reset();

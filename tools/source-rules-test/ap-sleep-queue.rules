@@ -26,7 +26,7 @@ rule the parked frame that gives way is the head of the queue: unlinked, taken o
 in core/rtw_xmit.c rtw_sleepq_drop_oldest
 guard if \(rtw_end_of_queue_search\(phead, plist\) == _TRUE\) => return _FALSE; before LIST_CONTAINOR
 order rtw_list_delete\(&poldest->list\); => psta->sleepq_len--; => rtw_free_xmitframe\(pxmitpriv, poldest\);
-guard if \(rtw_sleepq_wmmps_ac\(psta, poldest->attrib\.priority\)\) => psta->sleepq_ac_len--;
+guard if \(rtw_sleepq_wmmps_ac\(psta, poldest->attrib\.priority\) && psta->sleepq_ac_len > 0\) => psta->sleepq_ac_len--;
 need ^_list \*plist = get_next\(phead\);$
 
 rule the frames parked for all stations are counted over the station table, the group's queue left out, and only a pool with fewer free frames than the reserve asks for the count
@@ -41,3 +41,8 @@ in core/rtw_xmit.c wakeup_sta_to_xmit
 never rtw_sleepq_|rtw_free_xmitframe
 in core/rtw_xmit.c xmit_delivery_enabled_frames
 never rtw_sleepq_|rtw_free_xmitframe
+
+rule the category of a pending frame is read before the frame is handed to the sleep queue, which may give it back to the pool
+in core/rtw_xmit.c dequeue_xmitframes_to_sleeping_queue
+order priority = pattrib->priority; => ret = xmitframe_enqueue_for_sleeping_sta\(padapter, pxmitframe\); => ptxservq = rtw_get_sta_pending\(padapter, psta, priority, \(u8 \*\)\(&ac_index\)\);
+never rtw_get_sta_pending\(padapter, psta, pattrib->priority
