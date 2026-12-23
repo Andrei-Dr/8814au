@@ -91,6 +91,68 @@ extern u8 rtw_bridge_tunnel_header[];
 extern u8 rtw_rfc1042_header[];
 
 
+/*
+ * The answer a peer's ADDBA request waits for on one TID: what the answer is
+ * built from, as the request that came last gave it, and whether a command
+ * that will send it is queued (pending). One per TID of a station
+ * (recv_reorder_ctrl.addba_rsp), read and written under the TID's queue lock
+ * (pending_recvframe_queue.lock) only: the RX path stores a request
+ * (process_addba_req()), the command thread takes it (add_ba_rsp_hdl()), and
+ * the end of the session forgets it (rtw_rx_reorder_end_drop()), as does a
+ * command that could not be queued or is dropped unrun. A new entry starts
+ * with none (rtw_stainfo_zero()).
+ */
+struct rtw_addba_answer {
+	u8 pending;	/* a command that sends the answer is queued */
+	u8 status;	/* 0: the request is accepted; 37: refused */
+	u8 size;	/* the buffer size the answer announces */
+	u8 token;	/* the request's dialog token */
+	u16 start_seq;	/* the request's starting sequence number */
+	u16 para;	/* the request's parameter set, as received (little endian) */
+	u16 timeout;	/* the request's timeout value, as received (little endian) */
+};
+
+/*
+ * A request came: keep what its answer is built from, in place of what a
+ * request before it left. True when no answer was pending: the caller queues
+ * the one command that sends it. False: that command is queued already, and
+ * the answer it sends is this request's now.
+ */
+static inline int rtw_addba_answer_store(struct rtw_addba_answer *a, u8 status, u8 size, u16 start_seq,
+					 u8 token, u16 para, u16 timeout)
+{
+	int queue = !a->pending;
+
+	a->status = status;
+	a->size = size;
+	a->start_seq = start_seq;
+	a->token = token;
+	a->para = para;
+	a->timeout = timeout;
+	a->pending = 1;
+	return queue;
+}
+
+/*
+ * The command's turn: the pending answer goes to @out and is pending no more,
+ * so the next request queues a command again. False when nothing is pending:
+ * the command has nothing to send.
+ */
+static inline int rtw_addba_answer_take(struct rtw_addba_answer *a, struct rtw_addba_answer *out)
+{
+	if (!a->pending)
+		return 0;
+	*out = *a;
+	a->pending = 0;
+	return 1;
+}
+
+/* the session ended, or the command was not queued or will not run: nothing is pending */
+static inline void rtw_addba_answer_forget(struct rtw_addba_answer *a)
+{
+	_rtw_memset(a, 0, sizeof(*a));
+}
+
 /* for Rx reordering buffer control */
 struct recv_reorder_ctrl {
 	_adapter	*padapter;
@@ -105,6 +167,7 @@ struct recv_reorder_ctrl {
 	u16 wend_b;
 	u8 wsize_b;
 	u8 ampdu_size;
+	struct rtw_addba_answer addba_rsp;	/* the answer the peer's last ADDBA request for the TID waits for; under the queue lock */
 	_queue pending_recvframe_queue;
 	_timer reordering_ctrl_timer;
 	u8 bReorderWaiting;

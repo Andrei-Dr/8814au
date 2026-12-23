@@ -35,7 +35,9 @@
 #   8. a session begins before its request is answered: add_ba_rsp_hdl()
 #      (core/rtw_mlme_ext.c) calls rtw_rx_reorder_begin() with the request's
 #      starting number, for an accepted request on a TID without a session,
-#      under the queue lock, ahead of the call that sends the answer; and
+#      under the queue lock, ahead of the call that sends the answer (two
+#      in the text, one for a build with CONFIG_XMIT_ACK and one for a
+#      build without); and
 #      rtw_rx_reorder_begin() is the one place that turns reordering on:
 #      rtw_rx_win_begin() on the TID's start, at rtw_rx_win_place() of the
 #      request's number and the TID's note (15), then the store of enable;
@@ -251,13 +253,13 @@ audit() {
 	b=$(body "$mlme" add_ba_rsp_hdl)
 	echo "$b" | awk '
 		/_enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);/ && !l { l = NR }
-		/if \(pparm->status == 0\) \{/ && !s { s = NR }
+		/if \(ans\.status == 0\) \{/ && !s { s = NR }
 		/^\t\}$/ && s && !c { c = NR }
 		/if \(preorder_ctrl->enable == _FALSE\)/ && !g { g = NR }
-		/rtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);/ { b = NR; nb++ }
+		/rtw_rx_reorder_begin\(preorder_ctrl, ans\.start_seq\);/ { b = NR; nb++ }
 		/_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);/ && b && !u { u = NR }
-		/issue_addba_rsp(_wait_ack)?\(/ { a = NR; na++ }
-		END { exit !(nb == 1 && na == 1 && l && l < s && s < g && g + 1 == b && b < c && c < u && u < a) }' || {
+		/issue_addba_rsp(_wait_ack)?\(/ { if (!a) a = NR; na++ }
+		END { exit !(nb == 1 && na == 2 && l && l < s && s < g && g + 1 == b && b < c && c < u && u < a) }' || {
 		echo "add_ba_rsp_hdl() must begin an accepted session on a TID without one under the queue lock, before it sends the answer"
 		bad=1
 	}
@@ -309,13 +311,13 @@ audit() {
 	body "$mlme" add_ba_rsp_hdl | awk '
 		/_enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);/ { if (!l) l = NR }
 		/if \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{/ { if (!c) c = NR }
-		/^\tif \(pparm->status == 0\) \{$/ { a = NR; in_a = 1 }
+		/^\tif \(ans\.status == 0\) \{$/ { a = NR; in_a = 1 }
 		in_a && /^\t\tpreorder_ctrl->ba_gen\+\+;$/ { i = NR }
 		in_a && /^\t\}$/ { in_a = 0 }
 		/^\tgen = preorder_ctrl->ba_gen;$/ { g = NR }
 		/_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);/ { u = NR }
-		/issue_addba_rsp_wait_ack\(/ { w = NR }
-		/^\tif \(pparm->status == 37\)$/ { r = NR; getline; if ($0 ~ /^\t\trtw_rx_reorder_stop_ba\(padapter, psta, pparm->tid, session, gen, 0\);$/) s = NR }
+		/issue_addba_rsp(_wait_ack)?\(/ { w = NR }
+		/^\tif \(ans\.status == 37\)$/ { r = NR; getline; if ($0 ~ /^\t\trtw_rx_reorder_stop_ba\(padapter, psta, pparm->tid, session, gen, 0\);$/) s = NR }
 		/rtw_rx_reorder_stop\(/ { x = 1 }
 		END { exit !(l && c && a && i && g && u && w && s && l < c && c < a && a < i && i < g && g < u && u < w && w < r && !x) }' || {
 		echo "add_ba_rsp_hdl(): an accepted request must move the TID's agreement (ba_gen++) under the queue lock after the session check, take it for the answer, and a refusal must stop only that agreement (rtw_rx_reorder_stop_ba()) after the answer"
@@ -598,21 +600,21 @@ negative "a frame that begins to wait sets the timer itself" \
 negative "another place forces a release" \
 	's/(\tif \(!enqueue_reorder_recvframe\(preorder_ctrl, prframe\)\) \{\n)/\trecv_indicatepkts_in_order(padapter, preorder_ctrl, _TRUE);\n$1/'
 negative "the answer is sent before the session begins" \
-	's/(\tif \(pparm->status == 0\) \{\n.*?\tgen = preorder_ctrl->ba_gen;\n\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)(.*?)(\tret = issue_addba_rsp_wait_ack\([^\n]*\n)/$3\t_enter_critical_bh(\&ppending_recvframe_queue->lock, \&irqL);\n$1$2/s' core/rtw_mlme_ext.c
+	's/(\tif \(ans\.status == 0\) \{\n.*?\tgen = preorder_ctrl->ba_gen;\n\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)(.*?)(#ifdef CONFIG_XMIT_ACK\n\tissue_addba_rsp_wait_ack\([^\n]*\n#else\n\tissue_addba_rsp\([^\n]*\n#endif\n)/$3\t_enter_critical_bh(\&ppending_recvframe_queue->lock, \&irqL);\n$1$2/s' core/rtw_mlme_ext.c
 negative "the session begins outside the queue lock" \
-	's/(\tif \(pparm->status == 0\) \{\n.*?\n\t\}\n\tgen = preorder_ctrl->ba_gen;\n)(\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)/$2$1/s' core/rtw_mlme_ext.c
+	's/(\tif \(ans\.status == 0\) \{\n.*?\n\t\}\n\tgen = preorder_ctrl->ba_gen;\n)(\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)/$2$1/s' core/rtw_mlme_ext.c
 negative "a request for a session that runs starts its window over" \
-	's/\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\t(rtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);)/\t\t$1/' core/rtw_mlme_ext.c
+	's/\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\t(rtw_rx_reorder_begin\(preorder_ctrl, ans\.start_seq\);)/\t\t$1/' core/rtw_mlme_ext.c
 negative "a refused request begins a session" \
-	's/(\tif \(pparm->status == 0\) \{\n.*?\t\tpreorder_ctrl->ampdu_size = pparm->size;\n)(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)(\t\}\n)/$1$3$2/s' core/rtw_mlme_ext.c
+	's/(\tif \(ans\.status == 0\) \{\n.*?\t\tpreorder_ctrl->ampdu_size = ans\.size;\n)(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, ans\.start_seq\);\n)(\t\}\n)/$1$3$2/s' core/rtw_mlme_ext.c
 negative "the session begins at a number of the driver's" \
-	's/rtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);/rtw_rx_reorder_begin(preorder_ctrl, 0);/' core/rtw_mlme_ext.c
+	's/rtw_rx_reorder_begin\(preorder_ctrl, ans\.start_seq\);/rtw_rx_reorder_begin(preorder_ctrl, 0);/' core/rtw_mlme_ext.c
 negative "the session never begins" \
-	's/\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n//' core/rtw_mlme_ext.c
+	's/\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, ans\.start_seq\);\n//' core/rtw_mlme_ext.c
 negative "the handler turns reordering on itself" \
-	's/(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)/$1\t\tpreorder_ctrl->enable = _TRUE;\n/' core/rtw_mlme_ext.c
+	's/(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, ans\.start_seq\);\n)/$1\t\tpreorder_ctrl->enable = _TRUE;\n/' core/rtw_mlme_ext.c
 negative "the handler places the window itself" \
-	's/(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, pparm->start_seq\);\n)/$1\t\tpreorder_ctrl->indicate_seq = pparm->start_seq;\n/' core/rtw_mlme_ext.c
+	's/(\t\tif \(preorder_ctrl->enable == _FALSE\)\n\t\t\trtw_rx_reorder_begin\(preorder_ctrl, ans\.start_seq\);\n)/$1\t\tpreorder_ctrl->indicate_seq = ans.start_seq;\n/' core/rtw_mlme_ext.c
 negative "reordering is on before the window is placed" \
 	's/(\trtw_rx_win_begin\(&preorder_ctrl->indicate_seq, &preorder_ctrl->started, rtw_rx_win_place\(ssn, READ_ONCE\(preorder_ctrl->trusted_seq\)\)\);\n)(.*?)(\tsmp_store_release\(&preorder_ctrl->enable, _TRUE\);\n)/$3$2$1/s'
 negative "a session begins without a place for its window" \

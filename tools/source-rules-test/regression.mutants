@@ -2860,3 +2860,55 @@ perl s/if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\|/if (i > ARRAY_SIZE(pdvobj
 mutant regression 1542 (usb-probe.rules): the one refusal prints its line and carries on instead of leaving through free_dvobj
 file os_dep/linux/usb_intf.c
 perl s/(RTW_ERR\("usb probe[^\n]*\n\t+pdvobjpriv->nr_endpoint[^\n]*\n\t+)goto free_dvobj;/$1;/
+
+mutant regression 2024 (block-ack.rules): a request for a class whose answer waits queues a command of its own
+file core/rtw_wlan_util.c
+perl s/if \(queue && rtw_addbarsp_cmd\(padapter, addr, tid\) != _SUCCESS\) \{/if (rtw_addbarsp_cmd(padapter, addr, tid) != _SUCCESS) {/
+
+mutant regression 2025 (block-ack.rules): the command that takes an answer leaves it pending
+file include/rtw_recv.h
+perl s/(\t\*out = \*a;\n)\ta->pending = 0;\n/$1/
+
+mutant regression 2026 (block-ack.rules): the end of a session leaves the answer to an ADDBA request pending
+file core/rtw_recv.c
+perl s/\trtw_addba_answer_forget\(&preorder_ctrl->addba_rsp\);\n//
+
+mutant regression 2027 (block-ack.rules): the answer to an ADDBA request is taken before the lock of its class
+file core/rtw_mlme_ext.c
+perl s/(\t_enter_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n\tif \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{\n[^\n]*\n\t\tgoto exit;\n\t\}\n)\tif \(!rtw_addba_answer_take\(&preorder_ctrl->addba_rsp, &ans\)\) \{\n[^\n]*\n\t\tgoto exit;\n\t\}\n/\tif (!rtw_addba_answer_take(&preorder_ctrl->addba_rsp, &ans))\n\t\tgoto exit;\n$1/
+
+mutant regression 2028 (block-ack.rules): the command thread waits for the ACK of every answer again, in a build that cannot learn of it
+file core/rtw_mlme_ext.c
+perl s/#ifdef CONFIG_XMIT_ACK\n(\tissue_addba_rsp_wait_ack\(padapter, pparm->addr, pparm->tid, &ans, 3, 50\);\n)#else\n\tissue_addba_rsp\(padapter, pparm->addr, pparm->tid, &ans\);\n#endif\n/$1/
+
+mutant regression 2029 (block-ack.rules): the send that does not wait asks for the ACK and sleeps for it
+file core/rtw_mlme_ext.c
+perl s/(inline void issue_addba_rsp\(.*?\t\t\t, )_FALSE(\n\t\t\t, ans\n)/$1_TRUE$2/s
+
+mutant regression 2030 (block-ack.rules): a command that finds no answer pending sends the last one again
+file include/rtw_recv.h
+perl s/\tif \(!a->pending\)\n\t\treturn 0;\n//
+
+mutant regression 2031 (block-ack.rules): a command that could not be queued leaves its answer pending
+file core/rtw_wlan_util.c
+perl s/(\tif \(queue && rtw_addbarsp_cmd\([^\n]*\n[^\n]*\n)\t\trtw_addba_answer_forget\(&preorder_ctrl->addba_rsp\);\n/$1/
+
+mutant regression 2032 (block-ack.rules): an ADDBA response takes its dialog token from the adapter's copy of the last request received
+file core/rtw_mlme_ext.c
+perl s/rtw_set_fixed_ie\(pframe, 1, &\(ans->token\), /rtw_set_fixed_ie(pframe, 1, &(pmlmeinfo->ADDBA_req.dialog_token), /
+
+mutant regression 2033 (block-ack.rules): the answer to an ADDBA request is stored behind the end of its association
+file core/rtw_wlan_util.c
+perl s/\tqueue = rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\n\t\t&& rtw_addba_answer_store\(/\tqueue = rtw_addba_answer_store(/
+
+mutant regression 2034 (block-ack.rules): the answer that waits keeps the first request's parameters
+file include/rtw_recv.h
+perl s/(\tint queue = !a->pending;\n\n)(\ta->status = status;\n.*?\ta->timeout = timeout;\n)/$1\tif (queue) {\n$2\t}\n/s
+
+mutant regression 2035 (block-ack.rules): the answer to an ADDBA request is stored outside the lock of its class
+file core/rtw_wlan_util.c
+perl s/(\tqueue = rtw_sta_session_same\([^;]*;\n)(\t_exit_critical_bh\(&ppending_recvframe_queue->lock, &irqL\);\n)/$2$1/
+
+mutant regression 2036 (block-ack.rules): an ADDBA response is built with no answer to build it from
+file core/rtw_mlme_ext.c
+perl s/\tif \(action == RTW_WLAN_ACTION_ADDBA_RESP && ans == NULL\)\n\t\tgoto exit;\n//

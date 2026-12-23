@@ -901,12 +901,10 @@ struct addBaReq_parm {
 	u8	addr[ETH_ALEN];
 };
 
+/* the answer itself waits on the station's entry for the TID (struct rtw_addba_answer): the command says whose and which */
 struct addBaRsp_parm {
 	unsigned int tid;
-	unsigned int start_seq;
 	u8 addr[ETH_ALEN];
-	u8 status;
-	u8 size;
 };
 
 /*H2C Handler index: 46 */
@@ -1073,7 +1071,7 @@ extern u8 rtw_setfwdig_cmd(_adapter *padapter, u8 type);
 extern u8 rtw_setfwra_cmd(_adapter *padapter, u8 type);
 
 extern u8 rtw_addbareq_cmd(_adapter *padapter, u8 tid, u8 *addr);
-extern u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid, u8 status, u8 size, u16 start_seq);
+extern u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid);
 /* add for CONFIG_IEEE80211W, none 11w also can use */
 /* the most firmware reports that wait for the command thread at one time */
 #define RTW_C2H_PENDING_MAX	64

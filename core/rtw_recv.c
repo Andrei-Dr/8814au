@@ -4458,6 +4458,13 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 	preorder_ctrl->wend_b = 0xffff;
 	preorder_ctrl->wsize_b = 64;
 	preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
+	/*
+	 * The answer to an ADDBA request of the association that ends is not
+	 * sent into the next one: its command, when its turn comes, finds
+	 * nothing pending, and the next association's first request queues
+	 * a command of its own.
+	 */
+	rtw_addba_answer_forget(&preorder_ctrl->addba_rsp);
 
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irql);
 

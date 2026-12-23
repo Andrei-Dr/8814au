@@ -29,7 +29,7 @@ need ^return tid < RTW_ADDBA_TIDS && \(waiting & \(1 << tid\)\) && tokens\[tid\]
 count 1 return
 
 rule an ADDBA request waits for its answer from where its frame is built: the builder stores the dialog token it wrote for the class and marks the class, whichever path asked for the request
-in core/rtw_mlme_ext.c issue_action_ba
+in core/rtw_mlme_ext.c _issue_action_ba
 need ^psta = rtw_get_stainfo\(pstapriv, raddr\);$
 order token = pmlmeinfo->dialogToken; => pframe = rtw_set_fixed_ie\(pframe, 1, &token, &\(pattrib->pktlen\)\); => rtw_addba_req_sent\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, tid, token\); => BA_para_set = \(0x1002 \| \(\(tid & 0xf\) << 2\)\);
 count 1 ^token =

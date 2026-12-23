@@ -3710,15 +3710,43 @@ ext_rate:
 	return _SUCCESS;
 }
 
+/*
+ * A peer's ADDBA request (OnAction_back(), the RX path). What its answer is
+ * built from is kept on the station's entry for the TID (struct
+ * rtw_addba_answer), and one command sends the answer (add_ba_rsp_hdl(), the
+ * command thread). While that command waits, a request that comes again for
+ * the TID queues nothing: it replaces what the answer is built from, and the
+ * one answer goes out for the request that came last. Before, every request
+ * queued a command of its own (two allocations, no limit), and each command
+ * held the command thread asleep for an ACK this build cannot learn of:
+ * requests that came faster than the thread answered them grew the queue and
+ * the memory behind it without bound, and everything else the thread does
+ * (scans, joins, keys, channel switches, an AP's own work) waited behind
+ * them.
+ *
+ * The record and its mark are written under the TID's queue lock, and only
+ * while the entry is still the association that was looked up: the session's
+ * end moves the number first and forgets the record under the same lock
+ * after that (rtw_rx_reorder_end_drop()), so a mark set here is cleared by
+ * the end when it comes, and none is set behind it, on an entry that may be
+ * another station's by then. The command is queued outside the lock. One
+ * that cannot be queued takes the mark back: the peer's next request queues
+ * one.
+ */
 void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr)
 {
 	struct sta_info *psta;
 	u16 tid, start_seq, param;
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct ADDBA_request	*preq = (struct ADDBA_request *)paddba_req;
+	struct recv_reorder_ctrl *preorder_ctrl;
+	_queue *ppending_recvframe_queue;
 	u8 size, accept = _FALSE;
+	u32 session;
+	int queue;
+	_irqL irqL;
 
-	psta = rtw_get_stainfo(pstapriv, addr);
+	psta = rtw_get_stainfo_session(pstapriv, addr, &session);
 	if (!psta)
 		goto exit;
 
@@ -3736,10 +3764,21 @@ void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr)
 		size = rtw_min(size, rx_ampdu_size_sta_limit(padapter, psta));
 	}
 
-	if (accept == _TRUE)
-		rtw_addbarsp_cmd(padapter, addr, tid, 0, size, start_seq);
-	else
-		rtw_addbarsp_cmd(padapter, addr, tid, 37, size, start_seq); /* reject ADDBA Req */
+	preorder_ctrl = &psta->recvreorder_ctrl[tid];
+	ppending_recvframe_queue = &preorder_ctrl->pending_recvframe_queue;
+
+	/* status 0 accepts the request, 37 refuses it; nothing is stored, or queued, behind the end of the association */
+	_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+	queue = rtw_sta_session_same(READ_ONCE(psta->session), session)
+		&& rtw_addba_answer_store(&preorder_ctrl->addba_rsp, accept == _TRUE ? 0 : 37, size, start_seq,
+					  preq->dialog_token, preq->BA_para_set, preq->BA_timeout_value);
+	_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+
+	if (queue && rtw_addbarsp_cmd(padapter, addr, tid) != _SUCCESS) {
+		_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+		rtw_addba_answer_forget(&preorder_ctrl->addba_rsp);
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+	}
 
 exit:
 	return;

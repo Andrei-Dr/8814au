@@ -2405,7 +2405,15 @@ exit:
 	return res;
 }
 
-u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid, u8 status, u8 size, u16 start_seq)
+/*
+ * Queue the answer to a peer's ADDBA request for one TID (process_addba_req(),
+ * the RX path). The command names the peer and the TID only: what the answer
+ * is built from waits on the station's entry (struct rtw_addba_answer), where
+ * a request that comes again for the TID replaces it, and the handler
+ * (add_ba_rsp_hdl()) takes it when the command's turn comes. The caller
+ * queues one command per pending answer, and none while one waits.
+ */
+u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid)
 {
 	struct cmd_priv *pcmdpriv = &padapter->cmdpriv;
 	struct cmd_obj *ph2c;
@@ -2429,9 +2437,6 @@ u8 rtw_addbarsp_cmd(_adapter *padapter, u8 *addr, u16 tid, u8 status, u8 size, u
 
 	_rtw_memcpy(paddBaRsp_parm->addr, addr, ETH_ALEN);
 	paddBaRsp_parm->tid = tid;
-	paddBaRsp_parm->status = status;
-	paddBaRsp_parm->size = size;
-	paddBaRsp_parm->start_seq = start_seq;
 
 	init_h2fwcmd_w_parm_no_rsp(ph2c, paddBaRsp_parm, GEN_CMD_CODE(_AddBARsp));
 

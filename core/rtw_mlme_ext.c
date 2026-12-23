@@ -10934,7 +10934,7 @@ void rtw_sa_query_start(_adapter *padapter, struct sta_info *psta)
 #endif /* CONFIG_IEEE80211W */
 
 /**
- * issue_action_ba - internal function to TX Block Ack action frame
+ * _issue_action_ba - internal function to TX Block Ack action frame
  * @padapter: the adapter to TX
  * @raddr: receiver address
  * @action: Block Ack Action
@@ -10943,13 +10943,17 @@ void rtw_sa_query_start(_adapter *padapter, struct sta_info *psta)
  * @status: status/reason code. used by ADDBA_RESP, DELBA
  * @initiator: if we are the initiator of AMPDU association. used by DELBA
  * @wait_ack: used xmit ack
+ * @ans: the answer an ADDBA_RESP is built from (the dialog token, the
+ *       parameter set and the timeout of the request it answers); NULL for
+ *       the other actions
  *
  * Returns:
  * _SUCCESS: No xmit ack is used or acked
  * _FAIL: not acked when using xmit ack
  */
-static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned char action
-		   , u8 tid, u8 size, u16 status, u8 initiator, int wait_ack)
+static int _issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned char action
+		    , u8 tid, u8 size, u16 status, u8 initiator, int wait_ack
+		    , struct rtw_addba_answer *ans)
 {
 	int ret = _FAIL;
 	u8	category = RTW_WLAN_CATEGORY_BACK;
@@ -10983,6 +10987,10 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 		if (psta == NULL)
 			goto exit;
 	}
+
+	/* an ADDBA response answers one request: without what that request gave there is no answer to build */
+	if (action == RTW_WLAN_ACTION_ADDBA_RESP && ans == NULL)
+		goto exit;
 
 	pmgntframe = alloc_mgtxmitframe(pxmitpriv);
 	if (pmgntframe == NULL)
@@ -11071,11 +11079,21 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 			break;
 
 		case RTW_WLAN_ACTION_ADDBA_RESP:
-			pframe = rtw_set_fixed_ie(pframe, 1, &(pmlmeinfo->ADDBA_req.dialog_token), &(pattrib->pktlen));
+			/*
+			 * The dialog token, the parameter set and the timeout of
+			 * the request this answers, as the station's entry kept
+			 * them for the TID (struct rtw_addba_answer). They were
+			 * read here from the adapter's one copy of the last ADDBA
+			 * request received (pmlmeinfo->ADDBA_req), on the command
+			 * thread, some time after the request: a request of
+			 * another station, or for another TID, that came in
+			 * between gave this answer its token and parameters.
+			 */
+			pframe = rtw_set_fixed_ie(pframe, 1, &(ans->token), &(pattrib->pktlen));
 			status = cpu_to_le16(status);
 			pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)(&status), &(pattrib->pktlen));
 
-			BA_para_set = le16_to_cpu(pmlmeinfo->ADDBA_req.BA_para_set);
+			BA_para_set = le16_to_cpu(ans->para);
 
 			BA_para_set &= ~IEEE80211_ADDBA_PARAM_TID_MASK;
 			BA_para_set |= (tid << 2) & IEEE80211_ADDBA_PARAM_TID_MASK;
@@ -11093,7 +11111,7 @@ static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned ch
 			BA_para_set = cpu_to_le16(BA_para_set);
 
 			pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)(&(BA_para_set)), &(pattrib->pktlen));
-			pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)(&(pmlmeinfo->ADDBA_req.BA_timeout_value)), &(pattrib->pktlen));
+			pframe = rtw_set_fixed_ie(pframe, 2, (unsigned char *)(&(ans->timeout)), &(pattrib->pktlen));
 			break;
 
 		case RTW_WLAN_ACTION_DELBA:
@@ -11125,6 +11143,13 @@ exit:
 	return ret;
 }
 
+/* the block ack actions that answer no request of the peer: an ADDBA request of ours, a DELBA */
+static int issue_action_ba(_adapter *padapter, unsigned char *raddr, unsigned char action
+		   , u8 tid, u8 size, u16 status, u8 initiator, int wait_ack)
+{
+	return _issue_action_ba(padapter, raddr, action, tid, size, status, initiator, wait_ack, NULL);
+}
+
 /**
  * issue_addba_req - TX ADDBA_REQ
  * @adapter: the adapter to TX
@@ -11146,24 +11171,25 @@ inline void issue_addba_req(_adapter *adapter, unsigned char *ra, u8 tid)
 }
 
 /**
- * issue_addba_rsp - TX ADDBA_RESP
+ * issue_addba_rsp - TX ADDBA_RESP, and go on: no wait for its ACK, no second try
  * @adapter: the adapter to TX
  * @ra: receiver address
  * @tid: tid
- * @status: status code
- * @size: the announced AMPDU buffer size
+ * @ans: the answer (its status code, the buffer size it announces, and the
+ *       dialog token, parameter set and timeout of the request it answers)
  */
-inline void issue_addba_rsp(_adapter *adapter, unsigned char *ra, u8 tid, u16 status, u8 size)
+inline void issue_addba_rsp(_adapter *adapter, unsigned char *ra, u8 tid, struct rtw_addba_answer *ans)
 {
-	issue_action_ba(adapter, ra, RTW_WLAN_ACTION_ADDBA_RESP
+	_issue_action_ba(adapter, ra, RTW_WLAN_ACTION_ADDBA_RESP
 			, tid
-			, size
-			, status
+			, ans->size
+			, ans->status
 			, 0 /* unused */
 			, _FALSE
+			, ans
 		       );
 	RTW_INFO(FUNC_ADPT_FMT" ra="MAC_FMT" status=%u, tid=%u, size=%u\n"
-		 , FUNC_ADPT_ARG(adapter), MAC_ARG(ra), status, tid, size);
+		 , FUNC_ADPT_ARG(adapter), MAC_ARG(ra), ans->status, tid, ans->size);
 }
 
 /**
@@ -11171,13 +11197,13 @@ inline void issue_addba_rsp(_adapter *adapter, unsigned char *ra, u8 tid, u16 st
  * @adapter: the adapter to TX
  * @ra: receiver address
  * @tid: tid
- * @status: status code
- * @size: the announced AMPDU buffer size
+ * @ans: the answer (its status code, the buffer size it announces, and the
+ *       dialog token, parameter set and timeout of the request it answers)
  * @try_cnt: the maximal TX count to try
  * @wait_ms: == 0 means that there is no need to wait ack through C2H_CCX_TX_RPT
  *           > 0 means you want to wait ack through C2H_CCX_TX_RPT, and the value of wait_ms means the interval between each TX
  */
-inline u8 issue_addba_rsp_wait_ack(_adapter *adapter, unsigned char *ra, u8 tid, u16 status, u8 size, int try_cnt, int wait_ms)
+inline u8 issue_addba_rsp_wait_ack(_adapter *adapter, unsigned char *ra, u8 tid, struct rtw_addba_answer *ans, int try_cnt, int wait_ms)
 {
 	int ret = _FAIL;
 	int i = 0;
@@ -11187,13 +11213,14 @@ inline u8 issue_addba_rsp_wait_ack(_adapter *adapter, unsigned char *ra, u8 tid,
 		goto exit;
 
 	do {
-		ret = issue_action_ba(adapter, ra, RTW_WLAN_ACTION_ADDBA_RESP
-				      , tid
-				      , size
-				      , status
-				      , 0 /* unused */
-				      , _TRUE
-				     );
+		ret = _issue_action_ba(adapter, ra, RTW_WLAN_ACTION_ADDBA_RESP
+				       , tid
+				       , ans->size
+				       , ans->status
+				       , 0 /* unused */
+				       , _TRUE
+				       , ans
+				      );
 
 		i++;
 
@@ -11214,7 +11241,7 @@ inline u8 issue_addba_rsp_wait_ack(_adapter *adapter, unsigned char *ra, u8 tid,
 
 	if (try_cnt && wait_ms) {
 		RTW_INFO(FUNC_ADPT_FMT" ra="MAC_FMT" status:=%u tid=%u size:%u%s, %d/%d in %u ms\n"
-			, FUNC_ADPT_ARG(adapter), MAC_ARG(ra), status, tid, size
+			, FUNC_ADPT_ARG(adapter), MAC_ARG(ra), ans->status, tid, ans->size
 			, ret == _SUCCESS ? ", acked" : "", i, try_cnt, rtw_get_passing_time_ms(start));
 	}
 
@@ -17572,9 +17599,9 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct sta_info *psta;
 	_queue *ppending_recvframe_queue;
+	struct rtw_addba_answer ans;
 	u32 session, gen;
 	_irqL irqL;
-	u8 ret = _TRUE;
 
 	psta = rtw_get_stainfo_session(pstapriv, pparm->addr, &session);
 	if (!psta)
@@ -17599,24 +17626,47 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	 * lock "same session" means the end has not been here yet, and it
 	 * undoes what is written now when it comes. The RX walk and the
 	 * reorder timer read these fields under the same lock.
+	 *
+	 * What the answer is built from is taken under this lock too, and
+	 * with it the mark that says this command is queued
+	 * (process_addba_req()): a request that came again while the command
+	 * waited replaced it, and the one answer goes out for the request
+	 * that came last. A command that finds nothing pending (its session
+	 * ended while it waited, or another command of the same peer and TID
+	 * took the answer) sends nothing and changes nothing.
 	 */
 	_enter_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 	if (!rtw_sta_session_same(READ_ONCE(psta->session), session)) {
 		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 		goto exit;
 	}
-	if (pparm->status == 0) {
+	if (!rtw_addba_answer_take(&preorder_ctrl->addba_rsp, &ans)) {
+		_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
+		goto exit;
+	}
+	if (ans.status == 0) {
 		/* a new agreement, or one asked for again: a DELBA sent for the one before does not end it */
 		preorder_ctrl->ba_gen++;
-		preorder_ctrl->ampdu_size = pparm->size;
+		preorder_ctrl->ampdu_size = ans.size;
 		if (preorder_ctrl->enable == _FALSE)
-			rtw_rx_reorder_begin(preorder_ctrl, pparm->start_seq);
+			rtw_rx_reorder_begin(preorder_ctrl, ans.start_seq);
 	}
 	gen = preorder_ctrl->ba_gen;
 	_exit_critical_bh(&ppending_recvframe_queue->lock, &irqL);
 
-	/* sleeps: 50 ms a try (a build without CONFIG_XMIT_ACK has no report of the answer's ACK and waits that long) */
-	ret = issue_addba_rsp_wait_ack(padapter, pparm->addr, pparm->tid, pparm->status, pparm->size, 3, 50);
+	/*
+	 * The command thread does not sleep for an answer whose ACK this
+	 * build cannot learn of: it sends the answer and goes on. Nothing
+	 * waited on those 50 ms: an accepted request has its window armed
+	 * above, before the answer, and a peer whose answer is lost asks
+	 * again, which queues a command again now that the mark is taken.
+	 * A build with CONFIG_XMIT_ACK has the ACK's report and waits for it.
+	 */
+#ifdef CONFIG_XMIT_ACK
+	issue_addba_rsp_wait_ack(padapter, pparm->addr, pparm->tid, &ans, 3, 50);
+#else
+	issue_addba_rsp(padapter, pparm->addr, pparm->tid, &ans);
+#endif
 
 	/*
 	 * status = 0 means accept this addba req
@@ -17624,11 +17674,15 @@ u8 add_ba_rsp_hdl(_adapter *padapter, unsigned char *pbuf)
 	 *
 	 * A refused ADDBA for a running session ends it: what waits goes
 	 * first (takes the queue lock itself). Not for a station that left
-	 * during the wait (this entry is no longer its own), and not for an
-	 * agreement accepted since: rtw_rx_reorder_stop_ba() checks both
-	 * under the queue lock.
+	 * since the answer was taken (this entry is no longer its own), and
+	 * not for an agreement accepted since: rtw_rx_reorder_stop_ba()
+	 * checks both under the queue lock. The session ends as soon as the
+	 * refusal is handed to the transmit path: a peer that asks again
+	 * for a session it is refused does not aggregate under it, and
+	 * frames of it that are still on their way are delivered in the
+	 * order they come.
 	 */
-	if (pparm->status == 37)
+	if (ans.status == 37)
 		rtw_rx_reorder_stop_ba(padapter, psta, pparm->tid, session, gen, 0);
 
 exit:
