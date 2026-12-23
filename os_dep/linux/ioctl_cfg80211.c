@@ -4044,15 +4044,19 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 			&& _rtw_memcmp(ssids[0].ssid, "DIRECT-", 7)
 			&& rtw_get_p2p_ie((u8 *)request->ie, request->ie_len, NULL, NULL)
 		) {
+			/* a P2P function the enable did not set up is not put in the listen state */
+			int listen = 1;
+
 			if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE))
-				rtw_p2p_enable(padapter, P2P_ROLE_DEVICE);
+				listen = rtw_p2p_enable(padapter, P2P_ROLE_DEVICE) == _SUCCESS;
 			else {
 				rtw_p2p_set_pre_state(pwdinfo, rtw_p2p_state(pwdinfo));
 				#ifdef CONFIG_DEBUG_CFG80211
 				RTW_INFO("%s, role=%d, p2p_state=%d\n", __func__, rtw_p2p_role(pwdinfo), rtw_p2p_state(pwdinfo));
 				#endif
 			}
-			rtw_p2p_set_state(pwdinfo, P2P_STATE_LISTEN);
+			if (listen)
+				rtw_p2p_set_state(pwdinfo, P2P_STATE_LISTEN);
 
 			if (request->n_channels == 3 &&
 				request->channels[0]->hw_value == 1 &&
@@ -8426,6 +8430,8 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy,
 	struct rtw_wdev_priv *pwdev_priv;
 	struct wifidirect_info *pwdinfo;
 	struct cfg80211_wifidirect_info *pcfg80211_wdinfo;
+	/* a P2P function the enable did not set up is not put in the listen state */
+	int listen = 1;
 #ifdef CONFIG_CONCURRENT_MODE
 	u8 is_p2p_find = _FALSE;
 #endif
@@ -8517,7 +8523,8 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy,
 		/*wlan0 can't be p2p device in CONFIG_ANDROID */
 		#endif
 	){
-		rtw_p2p_enable(padapter, P2P_ROLE_DEVICE);
+		if (rtw_p2p_enable(padapter, P2P_ROLE_DEVICE) != _SUCCESS)
+			listen = 0;
 		padapter->wdinfo.listen_channel = remain_ch;
 		RTW_INFO(FUNC_ADPT_FMT" init listen_channel %u\n"
 			, FUNC_ADPT_ARG(padapter), padapter->wdinfo.listen_channel);
@@ -8537,7 +8544,8 @@ static s32 cfg80211_rtw_remain_on_channel(struct wiphy *wiphy,
 #endif
 	}
 
-	rtw_p2p_set_state(pwdinfo, P2P_STATE_LISTEN);
+	if (listen)
+		rtw_p2p_set_state(pwdinfo, P2P_STATE_LISTEN);
 
 	#ifdef RTW_ROCH_DURATION_ENLARGE
 	if (duration < 400)

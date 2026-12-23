@@ -3243,3 +3243,15 @@ perl s/rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), listen_ch_attr\[4\]
 mutant regression 1884 (p2p-ie-setters.rules): the listen channel is stored once more, behind the test
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\t\t\t\t\twdinfo->listen_channel = listen_ch_attr\[4\];\n\t\t\t\t\}\n)/$1\t\t\t\twdinfo->listen_channel = listen_ch_attr[4];\n/
+
+mutant regression 1885 (p2p-ie-setters.rules): a scan sets the listen state when the enable failed, and not when it succeeded
+file os_dep/linux/ioctl_cfg80211.c
+perl s/listen = rtw_p2p_enable\(padapter, P2P_ROLE_DEVICE\) == _SUCCESS;/listen = rtw_p2p_enable(padapter, P2P_ROLE_DEVICE) == _FAIL;/
+
+mutant regression 1886 (p2p-ie-setters.rules): a remain-on-channel drops the listen state when the enable succeeded
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(rtw_p2p_enable\(padapter, P2P_ROLE_DEVICE\) != _SUCCESS\)\n(\t+)listen = 0;/if (rtw_p2p_enable(padapter, P2P_ROLE_DEVICE) == _SUCCESS)\n${1}listen = 0;/
+
+mutant regression 1887 (p2p-ie-setters.rules): a remain-on-channel that enables the function sets the listen state at once, whatever the result
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\tpadapter->wdinfo\.listen_channel = remain_ch;\n)/$1\t\trtw_p2p_set_state(pwdinfo, P2P_STATE_LISTEN);\n/
