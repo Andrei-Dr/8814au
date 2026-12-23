@@ -698,6 +698,7 @@ void rtw_process_vht_op_mode_notify(_adapter *padapter, u8 *pframe, void *sta)
 	struct vht_priv		*pvhtpriv = &pmlmepriv->vhtpriv;
 	struct registry_priv *regsty = adapter_to_regsty(padapter);
 	u8	target_bw;
+	_irqL irqL;
 	u8	target_rxss;
 	u8	new_map[2];
 	u8	update_ra = _FALSE;
@@ -708,6 +709,9 @@ void rtw_process_vht_op_mode_notify(_adapter *padapter, u8 *pframe, void *sta)
 		return;
 
 	target_bw = GET_VHT_OPERATING_MODE_FIELD_CHNL_WIDTH(pframe);
+	tx_nss = GET_HAL_TX_NSS(padapter);
+	target_rxss = rtw_min(tx_nss, (GET_VHT_OPERATING_MODE_FIELD_RX_NSS(pframe) + 1));
+
 	/*
 	 * No wider than the link. The peer says what it receives; what is sent
 	 * to it is the narrower of that and the width the link has: the BSS's,
@@ -715,12 +719,23 @@ void rtw_process_vht_op_mode_notify(_adapter *padapter, u8 *pframe, void *sta)
 	 * whole (join_cmd_hdl()). The entry's width goes to the rate adaptation
 	 * as it stands, and an association sets it by the same bound
 	 * (update_sta_vht_info_apmode(), update_sta_info()).
+	 *
+	 * The bound and the write are one hold of bw_follow_lock, the lock the
+	 * beacon path and the command thread's step change the link's width
+	 * and the entry's under (include/rtw_mlme_ext.h): the beacon path
+	 * narrows them (bwmode_update_check()), the step raises the link's
+	 * width while it tunes and takes it back when the link is not widened
+	 * (rtw_sta_bw_widen_hdl()). Other writers of the link's width take no
+	 * such lock. Read and written with no lock, the raised width could be
+	 * read just before the step's way back and the entry written just after
+	 * it, and the entry stayed wider than the link. What the hold calls
+	 * reads the adapter's capabilities and the module's options and nothing
+	 * else; the rate adaptation is told, and the rate mask asked for, behind
+	 * it.
 	 */
+	_enter_critical_bh(&padapter->mlmeextpriv.bw_follow_lock, &irqL);
 	if (target_bw > padapter->mlmeextpriv.cur_bwmode)
 		target_bw = padapter->mlmeextpriv.cur_bwmode;
-	tx_nss = GET_HAL_TX_NSS(padapter);
-	target_rxss = rtw_min(tx_nss, (GET_VHT_OPERATING_MODE_FIELD_RX_NSS(pframe) + 1));
-
 	if (target_bw != psta->cmn.bw_mode) {
 		if (hal_is_bw_support(padapter, target_bw)
 		    && REGSTY_IS_BW_5G_SUPPORT(regsty, target_bw)
@@ -729,6 +744,7 @@ void rtw_process_vht_op_mode_notify(_adapter *padapter, u8 *pframe, void *sta)
 			psta->cmn.bw_mode = target_bw;
 		}
 	}
+	_exit_critical_bh(&padapter->mlmeextpriv.bw_follow_lock, &irqL);
 
 	/*
 	 * Rebuilt from the map of the association, not from the entry's stored

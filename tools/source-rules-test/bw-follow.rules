@@ -113,3 +113,31 @@ in core/rtw_mlme_ext.c
 held psta->cmn\.bw_mode = pmlmeext->assoc_bwmode; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
 held psta->cmn\.bw_mode = was_bw; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
 held psta->htpriv\.ch_offset = was_offset; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
+
+# A frame of the peer that sets the width of its entry (an operating mode
+# notification, in an action frame or in the joined AP's beacon) bounds it
+# by the link's width. The beacon path and the command thread's step
+# change the link's width and the entry's under bw_follow_lock: the beacon
+# path narrows them, the step raises the link's width while it tunes and
+# takes it back when the link is not widened. (Other writers of the link's
+# width take no such lock.) A handler that read the link's width and wrote
+# the entry with no lock could read the raised width just before the
+# step's way back and write the entry just after it, and the entry stayed
+# wider than the link. The bound and the write are one hold of that lock,
+# and the rate adaptation is told, and the rate mask asked for, behind it.
+# What the hold calls reads the adapter's capabilities and the module's
+# options and nothing else: no line below holds that. The lines order the
+# named statements and count the lock calls; a call added inside the hold,
+# or a write of the entry's width spelled another way (through an alias),
+# passes them. tools/vht-peer-test runs the handler under stubs of the lock.
+rule an operating mode notification bounds the entry's width by the link's and writes it in one hold of the lock the beacon path and the widening step change both under, and tells the rate adaptation behind it
+in core/rtw_vht.c rtw_process_vht_op_mode_notify
+order _enter_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\); => if \(target_bw > padapter->mlmeextpriv\.cur_bwmode\) => psta->cmn\.bw_mode = target_bw; => _exit_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\); => rtw_hal_update_sta_ra_info\(padapter, psta\); => rtw_dm_ra_mask_wk_cmd\(padapter, \(u8 \*\)psta\);
+count 1 _enter_critical_bh\(
+count 1 _exit_critical_bh\(
+count 1 rtw_hal_update_sta_ra_info\(
+count 1 rtw_dm_ra_mask_wk_cmd\(
+only psta->cmn\.bw_mode ?[-+|&^]?=[^=] => ^psta->cmn\.bw_mode = target_bw;$
+in core/rtw_vht.c
+held target_bw = padapter->mlmeextpriv\.cur_bwmode; => _enter_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\); => _exit_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);
+held psta->cmn\.bw_mode = target_bw; => _enter_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\); => _exit_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);

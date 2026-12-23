@@ -98,6 +98,15 @@ mutant "notification: the rate table is not updated" \
 	's/\t\trtw_hal_update_sta_ra_info\(padapter, psta\);\n/\t\t(void)rtw_hal_update_sta_ra_info;\n/'
 mutant "notification: the rate mask is not updated" \
 	's/\tif \(update_ra\)\n\t\trtw_dm_ra_mask_wk_cmd\(padapter, \(u8 \*\)psta\);/\tif (update_ra)\n\t\t(void)rtw_dm_ra_mask_wk_cmd;/'
+# the hold of bw_follow_lock
+mutant "notification: no hold of the lock of the link's width" \
+	's/\t_irqL irqL;\n//; s/\t_enter_critical_bh\(&padapter->mlmeextpriv.bw_follow_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&padapter->mlmeextpriv.bw_follow_lock, &irqL\);\n/$1/s'
+mutant "notification: the link's width read ahead of the hold" \
+	's/(\t_enter_critical_bh\(&padapter->mlmeextpriv.bw_follow_lock, &irqL\);\n)(\tif \(target_bw > padapter->mlmeextpriv.cur_bwmode\)\n\t\ttarget_bw = padapter->mlmeextpriv.cur_bwmode;\n)/$2$1/'
+mutant "notification: the entry's width written behind the hold" \
+	's/(\tif \(target_bw != psta->cmn.bw_mode\) \{\n.*?\n\t\}\n)(\t_exit_critical_bh\(&padapter->mlmeextpriv.bw_follow_lock, &irqL\);\n)/$2$1/s'
+mutant "notification: the rate updates asked inside the hold" \
+	's/(\t_exit_critical_bh\(&padapter->mlmeextpriv.bw_follow_lock, &irqL\);\n)(.*?)(\tif \(update_ra\)\n\t\trtw_dm_ra_mask_wk_cmd\(padapter, \(u8 \*\)psta\);\n)/$2$3$1/s'
 
 # rtw_vht_nss_to_mcsmap(), as the notification uses it
 mutant "stream map: one stream more than named" \

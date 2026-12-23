@@ -5442,3 +5442,19 @@ perl s/\t\tu32 timeout_interval = 3000;\n/\t\tu32 timeout_interval = 2000;\n/
 mutant regression 2295 (bw-follow.rules): a link the step could not widen goes back to what it was and leaves its AP's entry at the width the step had given the link
 file core/rtw_mlme_ext.c
 perl s/\tif \(still && !widened && psta && \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) && psta->cmn\.bw_mode > was_bw\) \{\n\t\tpsta->cmn\.bw_mode = was_bw;\n\t\tpsta->htpriv\.ch_offset = was_offset;\n\t\}\n//
+
+mutant regression 2507 (bw-follow.rules): an operating mode notification reads the link's width and writes the entry's with no lock
+file core/rtw_vht.c
+perl s/\t_enter_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);\n(.*?)\t_exit_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);\n/$1/s
+
+mutant regression 2508 (bw-follow.rules): an operating mode notification lets the lock go ahead of its write of the entry's width
+file core/rtw_vht.c
+perl s/(\tif \(target_bw != psta->cmn\.bw_mode\) \{\n.*?\n\t\}\n)(\t_exit_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);\n)/$2$1/s
+
+mutant regression 2509 (bw-follow.rules): an operating mode notification reads the link's width ahead of the lock it writes the entry under
+file core/rtw_vht.c
+perl s/(\t_enter_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);\n)(\tif \(target_bw > padapter->mlmeextpriv\.cur_bwmode\)\n\t\ttarget_bw = padapter->mlmeextpriv\.cur_bwmode;\n)/$2$1/
+
+mutant regression 2510 (bw-follow.rules): an operating mode notification holds the lock of the link's width over the rate adaptation's update and the rate mask command
+file core/rtw_vht.c
+perl s/(\t_exit_critical_bh\(&padapter->mlmeextpriv\.bw_follow_lock, &irqL\);\n)(.*?)(\tif \(update_ra\)\n\t\trtw_dm_ra_mask_wk_cmd\(padapter, \(u8 \*\)psta\);\n)/$2$3$1/s

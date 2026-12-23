@@ -540,7 +540,10 @@ struct mlme_ext_priv {
 	 * bw_follow_lock: the link's width and offset above, the width and
 	 * offset of the AP's entry, these three and the mark change together
 	 * for the beacon path, which narrows (bwmode_update_check()), and for
-	 * the command thread's step, which widens. Nothing is called inside it.
+	 * the command thread's step, which widens. A frame of the peer that
+	 * sets the entry's width bounds it by the link's and writes it in one
+	 * hold (rtw_process_vht_op_mode_notify()). The lock is a leaf: nothing
+	 * called inside it takes a lock, sleeps or touches the chip.
 	 */
 	u8	assoc_ch;
 	u8	assoc_bwmode;
