@@ -39,10 +39,10 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_pmf.h
 extract.h: $(CORE)/rtw_xmit.c $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c Makefile
 	awk '/^static bool rtw_xmit_radio_held\(/ || /^bool rtw_radio_on_oper_ch\(/ || /^bool rtw_xmit_ac_blocked\(/ || /^bool rtw_rx_may_answer\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_xmit.c > $@
 	awk '/^void rtw_rx_answer_deauth\(/ || /^static void recv_answer_class3\(/ || /^sint ap2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
-	awk '/^static u32 rtw_sa_query_wait_ms\(/ || /^static int rtw_sa_query_owed\(/ || /^int rtw_sa_query_release\(/ || /^static bool rtw_sa_query_waits\(/ || /^void sa_query_timer_hdl\(/ || /^void rtw_sa_query_start\(/ || /^void rtw_sa_query_wake\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
+	awk '/^static u32 rtw_sa_query_wait_ms\(/ || /^static u32 rtw_sa_query_arm_ms\(/ || /^static int rtw_sa_query_owed\(/ || /^int rtw_sa_query_release\(/ || /^static bool rtw_sa_query_waits\(/ || /^void sa_query_timer_hdl\(/ || /^void rtw_sa_query_start\(/ || /^void rtw_sa_query_wake\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	@for f in 'static bool rtw_xmit_radio_held\(' 'bool rtw_radio_on_oper_ch\(' 'bool rtw_xmit_ac_blocked\(' 'bool rtw_rx_may_answer\(' \
 		'void rtw_rx_answer_deauth\(' 'static void recv_answer_class3\(' 'sint ap2sta_data_frame\(' 'sint sta2ap_data_frame\(' \
-		'static u32 rtw_sa_query_wait_ms\(' 'static int rtw_sa_query_owed\(' 'int rtw_sa_query_release\(' 'static bool rtw_sa_query_waits\(' 'void sa_query_timer_hdl\(' 'void rtw_sa_query_start\(' 'void rtw_sa_query_wake\('; do \
+		'static u32 rtw_sa_query_wait_ms\(' 'static u32 rtw_sa_query_arm_ms\(' 'static int rtw_sa_query_owed\(' 'int rtw_sa_query_release\(' 'static bool rtw_sa_query_waits\(' 'void sa_query_timer_hdl\(' 'void rtw_sa_query_start\(' 'void rtw_sa_query_wake\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 mutants:

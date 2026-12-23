@@ -31,6 +31,7 @@ typedef unsigned long systime;
 #define RTW_RX_HANDLED 2
 #define ETH_ALEN 6
 #define BIT(x) (1U << (x))
+#define BUILD_BUG_ON(cond)	_Static_assert(!(cond), #cond)
 
 #define WIFI_ASOC_STATE 0x00000001
 #define _FW_LINKED WIFI_ASOC_STATE

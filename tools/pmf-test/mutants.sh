@@ -213,6 +213,20 @@ mutant "retry: four tries" $H \
 	's/#define RTW_SA_QUERY_TRIES\t5/#define RTW_SA_QUERY_TRIES\t4/'
 mutant "retry: a second between tries" $H \
 	's/#define RTW_SA_QUERY_RETRY_MS\t201/#define RTW_SA_QUERY_RETRY_MS\t1000/'
+mutant "deadline: a millisecond later" $H \
+	's/#define RTW_SA_QUERY_DEADLINE_MS\t2500/#define RTW_SA_QUERY_DEADLINE_MS\t2501/'
+mutant "deadline: an arm not cut" $H \
+	's/\treturn ms < left \? ms : left;/\treturn ms + 0 * left;/'
+mutant "deadline: an arm at or past it not ended" $H \
+	's/\tif \(\(u32\)elapsed >= RTW_SA_QUERY_DEADLINE_MS\)\n\t\treturn 0;\n//'
+mutant "deadline: an elapsed time not read ends the arm" $H \
+	's/\tif \(elapsed < 0\)\n\t\treturn ms;/\tif (elapsed < 0)\n\t\treturn 0;/'
+mutant "deadline: the earlier start counts" $H \
+	's/back_ms < since_ms\)\)/back_ms > since_ms))/'
+mutant "deadline: a return not read is taken" $H \
+	's/if \(back_ms >= 0 && \(since_ms < 0 \|\| back_ms < since_ms\)\)/if (since_ms < 0 || back_ms < since_ms)/'
+mutant "deadline: a first request not read is taken over a return" $H \
+	's/if \(back_ms >= 0 && \(since_ms < 0 \|\| back_ms < since_ms\)\)/if (back_ms >= 0 \&\& back_ms < since_ms)/'
 mutant "site: every cause sends a request of its own" $M \
 	's/\tif \(start\)\n(\t\tissue_action_SA_Query\(padapter, psta->cmn\.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY\);)/$1/'
 mutant "site: the station's cause bypasses the procedure" $R \
@@ -224,9 +238,11 @@ mutant "site: the retry timer ends the association at its first tick" $M \
 mutant "site: the retry timer acts with no procedure" $M \
 	's/\tif \(due == RTW_SA_QUERY_IDLE\)\n\t\treturn;\n//'
 mutant "site: a second between the requests" $M \
-	's/(rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,\n[^\n]*)RTW_SA_QUERY_RETRY_MS\);/${1}1000);/'
+	's/(rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,\n[^\n]*\n[^\n]*)RTW_SA_QUERY_RETRY_MS\)\);/${1}1000));/'
+mutant "site: a request sent at once arms its retry interval past the deadline" $M \
+	's/(rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,\n[^\n]*\n\t*)rtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\);/${1}RTW_SA_QUERY_RETRY_MS);/'
 mutant "site: a request that could not be sent ends the procedure without a timeout" $M \
-	's/\t\tif \(missed\)\n\t\t\trtw_sta_rearm_timer\(padapter, psta, addr,\n[^\n]*\n//'
+	's/\t\tif \(missed\)\n\t\t\trtw_sta_rearm_timer\(padapter, psta, addr, [^\n]*\n[^\n]*\n//'
 mutant "site: the try spent after a resend is written for whoever has the entry now" $M \
 	's/missed = rtw_sta_timer_due\(psta, session\) && /missed = /'
 

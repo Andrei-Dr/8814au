@@ -53,7 +53,10 @@ static int sq_away;
 static int sq_hop;
 /* the module's own test of a request to a dozing station, run ahead of the model's draw (sq_doze set) */
 static int sq_doze;
+/* the request of issue_action_SA_Query() gets no frame: nothing is put on record or armed */
+static int sq_noframe;
 static int rtw_sa_query_owed(_adapter *padapter, const u8 *raddr);
+static u32 rtw_sa_query_arm_ms(_adapter *padapter, struct sta_info *psta, u32 ms);
 static struct sta_info sq_hop_snap;
 
 void _enter_critical_bh(_lock *plock, _irqL *pirqL)
@@ -68,7 +71,7 @@ void _exit_critical_bh(_lock *plock, _irqL *pirqL)
 	if (--(*plock))
 		failures++, printf("FAIL the station's lock let go but not held once\n");
 }
-/* the request of issue_action_SA_Query(): on record with the station, the first one's time kept, the timer armed */
+/* the request of issue_action_SA_Query(): on record with the station, the first one's time kept, the timer armed to the deadline at most */
 void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned char action, unsigned short tid, u8 key_type)
 {
 	_irqL irqL;
@@ -94,6 +97,8 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 	/* as issue_action_SA_Query() asks first: a request to a station that dozes is owed to it */
 	if (sq_doze && rtw_sa_query_owed(padapter, raddr))
 		return;
+	if (sq_noframe)
+		return;
 	sq.requests++;
 	sq.away += sq_away;
 	_enter_critical_bh(&psta->lock, &irqL);
@@ -101,7 +106,8 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 	if (psta->sa_query.sent == 1)
 		psta->sa_query_since = rtw_get_current_time();
 	_exit_critical_bh(&psta->lock, &irqL);
-	rtw_sta_set_timer(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
+	rtw_sta_set_timer(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session,
+		rtw_sa_query_arm_ms(padapter, psta, RTW_SA_QUERY_RETRY_MS));
 }
 bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 *session, u32 ms)
 {
@@ -967,6 +973,85 @@ static void test_sa_query_doze_longest(void)
 	CHECK(sq.requests == RTW_SA_QUERY_TRIES && sq.verdicts == 1 && rel.sent == 0, "a station awake: not five requests, then the verdict");
 	CHECK(clock_ms - t0 == RTW_SA_QUERY_TRIES * RTW_SA_QUERY_RETRY_MS, "a station awake: not five retry intervals");
 }
+/*
+ * The radio away for longer than the deadline right after the first
+ * request: the timer polls for the channel with no request and no verdict.
+ * The time away is not charged: back on the channel, the deadline counts
+ * from the return, every try gets its wait (none armed for 0 ms before the
+ * fifth), and the longest procedure ends 2500 ms after the return.
+ */
+static void test_sa_query_doze_away(void)
+{
+	struct rig r;
+	unsigned long back;
+	int fires, released = 0;
+
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	sq_sta.listen_interval = 65535;
+	sq_doze = 1;
+	sq_start();
+	back = clock_ms;
+	sq_where(&r, 1);
+	for (fires = 0; fires < 20 && clock_ms - back < 3000; fires++)
+		CHECK(sq_fire() == 1 && sq.verdicts == 0 && rel.sent == 0 && sq_sta.sa_query.sent == 1, "away: a request or a verdict");
+	CHECK(clock_ms - back >= 3000 && sq_sta.dot11w_expire_timer.armed, "away: the timer stopped polling");
+
+	back = clock_ms;
+	r.dv.rf_ctl.opch_back_time = back;
+	sq_where(&r, 0);
+	rtw_sa_query_wake(&r.a[0]);
+	for (fires = 0; fires < 2 * RTW_SA_QUERY_TRIES && sq.verdicts == 0; fires++) {
+		if (sq_sta.sa_query.owed && sq_sta.dot11w_expire_timer.ms > 0) {
+			clock_ms += sq_sta.dot11w_expire_timer.ms - 1;
+			released += rtw_sa_query_release(&r.a[0], &sq_sta);
+		}
+		CHECK(!sq_sta.dot11w_expire_timer.armed || sq_sta.dot11w_expire_timer.ms > 0 || fires == 0
+		      || sq_sta.sa_query.sent == RTW_SA_QUERY_TRIES, "back: a try before the fifth armed for 0 ms");
+		CHECK(!sq_sta.dot11w_expire_timer.armed || clock_ms + sq_sta.dot11w_expire_timer.ms <= back + 2500,
+		      "back: a timer armed past the deadline counted from the return");
+		if (!sq_fire())
+			break;
+	}
+	sq_doze = 0;
+	CHECK(sq.verdicts == 1 && released == RTW_SA_QUERY_TRIES && rel.sent == released, "back: not five tries released, then the verdict");
+	CHECK(clock_ms - back == 2500, "back: the procedure did not end at the deadline counted from the return");
+}
+
+/*
+ * A station awake for its fifth try, which cannot be sent (no frame to be
+ * had): the try is spent all the same, and the retry timer's re-arm for it
+ * meets the deadline too.
+ */
+static void test_sa_query_doze_missed(void)
+{
+	struct rig r;
+	unsigned long t0;
+	int fires, released = 0;
+
+	park_init(&r, WIFI_AP_STATE | _FW_LINKED);
+	sq_sta.listen_interval = 65535;
+	sq_doze = 1;
+	t0 = clock_ms;
+	sq_start();
+	for (fires = 0; fires < 2 * RTW_SA_QUERY_TRIES && sq.verdicts == 0; fires++) {
+		if (sq_sta.sa_query.owed) {
+			clock_ms += sq_sta.dot11w_expire_timer.ms - 1;
+			released += rtw_sa_query_release(&r.a[0], &sq_sta);
+			if (sq_sta.sa_query.sent == RTW_SA_QUERY_TRIES - 1) {
+				sq_sta.state = 0;
+				sq_noframe = 1;
+			}
+		}
+		CHECK(!sq_sta.dot11w_expire_timer.armed || clock_ms + sq_sta.dot11w_expire_timer.ms <= t0 + 2500,
+		      "a fifth try not sent: a timer armed past the deadline");
+		if (!sq_fire())
+			break;
+	}
+	sq_doze = 0;
+	sq_noframe = 0;
+	CHECK(sq.verdicts == 1 && sq.requests == 0 && released == RTW_SA_QUERY_TRIES - 1, "a fifth try not sent: not four released, none sent, then the verdict");
+	CHECK(clock_ms - t0 == 2500, "a fifth try not sent: the procedure did not end at the deadline");
+}
 
 static void test_sa_query(void)
 {
@@ -977,6 +1062,8 @@ static void test_sa_query(void)
 	test_sa_query_owed_role(WIFI_AP_STATE | _FW_LINKED);
 	test_sa_query_park_role();
 	test_sa_query_doze_longest();
+	test_sa_query_doze_away();
+	test_sa_query_doze_missed();
 }
 
 /*

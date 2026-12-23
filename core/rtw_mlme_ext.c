@@ -11150,6 +11150,26 @@ static u32 rtw_sa_query_wait_ms(_adapter *padapter, struct sta_info *psta)
 }
 
 /*
+ * An arm of the entry's retry timer for ms, cut to its procedure's deadline
+ * (rtw_sa_query_cap()): counted from the procedure's first request or the
+ * radio's last return to the operating channel (rf_ctl_t.opch_back_time),
+ * whichever came later. It takes psta->lock: not called in a hold of it.
+ */
+static u32 rtw_sa_query_arm_ms(_adapter *padapter, struct sta_info *psta, u32 ms)
+{
+	_irqL irqL;
+	systime since;
+
+	/* the association comeback time (issue_asocrsp()) read as ms: the procedure ends 500 ms before it */
+	BUILD_BUG_ON(RTW_SA_QUERY_DEADLINE_MS + 500 > 3000);
+	_enter_critical_bh(&psta->lock, &irqL);
+	since = psta->sa_query_since;
+	_exit_critical_bh(&psta->lock, &irqL);
+	return rtw_sa_query_cap(ms, rtw_sa_query_elapsed(rtw_get_passing_time_ms(since),
+		rtw_get_passing_time_ms(adapter_to_rfctl(padapter)->opch_back_time)));
+}
+
+/*
  * An AP's request to a station that dozes (rtw_sa_query_park()): put on
  * record, the station told in the TIM as for a frame on its sleep queue,
  * the timer armed for the longer wait. 1 when it is owed, and nothing is
@@ -11196,7 +11216,8 @@ static int rtw_sa_query_owed(_adapter *padapter, const u8 *raddr)
 	if (!told)
 		update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
 
-	rtw_sta_set_timer(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, wait);
+	rtw_sta_set_timer(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session,
+		rtw_sa_query_arm_ms(padapter, psta, wait));
 	return 1;
 #else
 	return 0;
@@ -11282,7 +11303,8 @@ int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta)
 		return 0;
 	}
 
-	rtw_sta_rearm_timer(padapter, psta, psta->cmn.mac_addr, &psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS);
+	rtw_sta_rearm_timer(padapter, psta, psta->cmn.mac_addr, &psta->dot11w_expire_timer, session,
+		rtw_sa_query_arm_ms(padapter, psta, RTW_SA_QUERY_RETRY_MS));
 	return 1;
 }
 
@@ -11368,7 +11390,8 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 				_exit_critical_bh(&psta->lock, &irqL);
 				/* the next request is due then, or the timeout (sa_query_timer_hdl()) */
 				rtw_sta_set_timer(padapter, psta, pwlanhdr->addr1,
-					&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
+					&psta->dot11w_expire_timer, &psta->sa_query_session,
+					rtw_sa_query_arm_ms(padapter, psta, RTW_SA_QUERY_RETRY_MS));
 			}
 		}
 		break;
@@ -15180,8 +15203,8 @@ void sa_query_timer_hdl(void *ctx)
 			rtw_sa_query_missed(&psta->sa_query);
 		_exit_critical_bh(&psta->lock, &irqL);
 		if (missed)
-			rtw_sta_rearm_timer(padapter, psta, addr,
-				&psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS);
+			rtw_sta_rearm_timer(padapter, psta, addr, &psta->dot11w_expire_timer, session,
+				rtw_sa_query_arm_ms(padapter, psta, RTW_SA_QUERY_RETRY_MS));
 		return;
 	}
 

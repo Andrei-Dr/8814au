@@ -27,7 +27,7 @@ call rtw_sa_query_park\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query
 need ^psta->sa_query\.owed = 0;$
 guard if \(!dozing\) => return 0; before (rtw_tim_map_set|rtw_sta_set_timer)\(
 call rtw_tim_map_set\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\);
-call rtw_sta_set_timer\(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, wait\);
+call rtw_sta_set_timer\(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, rtw_sa_query_arm_ms\(padapter, psta, wait\)\);
 never (alloc_mgtxmitframe|dump_mgntframe|issue_sa_query_req|RTW_SA_QUERY_RETRY_MS)
 
 rule an owed request goes out at a poll, a trigger or a wake on the operating channel only, with the newest identifier taken in the entry's lock hold; a request that could not be sent stays owed; once sent, the answer is waited for as from an awake station
@@ -38,7 +38,7 @@ in core/rtw_mlme_ext.c rtw_sa_query_release
 guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return 0; before (rtw_sa_query_take|issue_sa_query_req)\(
 guard if \(!owed\) => return 0; before issue_sa_query_req\(
 call rtw_sa_query_owe_again\(&psta->sa_query\); inside if \(rtw_sta_timer_due\(psta, session\)\)
-call rtw_sta_rearm_timer\(padapter, psta, psta->cmn.mac_addr, &psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS\);
+call rtw_sta_rearm_timer\(padapter, psta, psta->cmn.mac_addr, &psta->dot11w_expire_timer, session, rtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\);
 never rtw_sta_set_timer\(
 
 rule a station that wakes gets its owed request once it is awake
@@ -83,4 +83,21 @@ count 1 q->sent = 0;
 in include/rtw_pmf.h rtw_sa_query_end
 need ^q->owed = 0;$
 in include/rtw_pmf.h rtw_sa_query_wait
+never (u64|s64|long long|div_u64|do_div)
+
+rule an SA Query procedure ends by its deadline: each arm of its retry timer for a try is cut to the time left, counted from the first request or the radio's last return to the operating channel, the later; the deadline ends the procedure 500 ms ahead of the association comeback time an AP gives a station it refuses while the procedure runs
+in core/rtw_mlme_ext.c rtw_sa_query_arm_ms
+need ^BUILD_BUG_ON\(RTW_SA_QUERY_DEADLINE_MS \+ 500 > 3000\);$
+order _enter_critical_bh\(&psta->lock, &irqL\); => since = psta->sa_query_since; => _exit_critical_bh\(&psta->lock, &irqL\);
+call return rtw_sa_query_cap\(ms, rtw_sa_query_elapsed\(rtw_get_passing_time_ms\(since\), rtw_get_passing_time_ms\(adapter_to_rfctl\(padapter\)->opch_back_time\)\)\);
+in core/rtw_mlme_ext.c issue_action_SA_Query
+call rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1, &psta->dot11w_expire_timer, &psta->sa_query_session, rtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\); inside if \(psta != NULL\) \{
+in core/rtw_mlme_ext.c issue_asocrsp
+need ^u32 timeout_interval = 3000;$
+in core/rtw_mlme_ext.c
+count 5 rtw_sta_(set|rearm)_timer\(.*&psta->dot11w_expire_timer,
+count 4 rtw_sta_(set|rearm)_timer\(.*&psta->dot11w_expire_timer, .*rtw_sa_query_arm_ms\(padapter, psta, (wait|RTW_SA_QUERY_RETRY_MS)\)\);$
+in include/rtw_pmf.h rtw_sa_query_cap
+need ^if \(elapsed < 0\)$
+need ^if \(\(u32\)elapsed >= RTW_SA_QUERY_DEADLINE_MS\)$
 never (u64|s64|long long|div_u64|do_div)

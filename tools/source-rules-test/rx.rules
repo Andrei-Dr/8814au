@@ -415,7 +415,7 @@ rule every write of the SA Query retry timer to the entry after its first look i
 in core/rtw_mlme_ext.c sa_query_timer_hdl
 order _enter_critical_bh\(&psta->lock, &irqL\); => live = rtw_sta_timer_due\(psta, psta->sa_query_session\); => due = live \? rtw_sa_query_expired\(&psta->sa_query, 1\) : RTW_SA_QUERY_IDLE; => session = psta->sa_query_session; => _exit_critical_bh\(&psta->lock, &irqL\);
 order missed = rtw_sta_timer_due\(psta, session\) && psta->sa_query.sent == sent; => rtw_sa_query_missed\(&psta->sa_query\); => _exit_critical_bh\(&psta->lock, &irqL\);
-call rtw_sta_rearm_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS\); inside if \(missed\)
+call rtw_sta_rearm_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, session, rtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\); inside if \(missed\)
 count 1 rtw_sa_query_expired\(
 count 1 missed =
 never rtw_sta_set_timer\(

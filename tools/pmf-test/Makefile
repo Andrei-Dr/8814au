@@ -149,7 +149,8 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 		{ echo "wiring: an SA Query response stops the timeout without being matched to a request of that station, or leaves a request on record behind the stopped timer"; exit 1; }
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,/ { c = 1; next } \
-	     p && c == 1 { ok = /&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);/; c = 0 } \
+	     p && c == 1 { c = /&psta->dot11w_expire_timer, &psta->sa_query_session,$$/ ? 2 : 0; next } \
+	     p && c == 2 { ok = /^\t+rtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\);$$/; c = 0 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
 	 awk '/^void rtw_sa_query_start\(/ { p = 1 } \
@@ -167,7 +168,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && r == 1 && /^\t\tissue_action_SA_Query\(padapter, addr, 0, 0, IEEE80211W_RIGHT_KEY\);$$/ { r = 2 } \
 	     p && r == 2 && /^\t\tmissed = rtw_sta_timer_due\(psta, session\) && psta->sa_query.sent == sent;$$/ { r = 3 } \
 	     p && r == 3 && /^\t\t\trtw_sa_query_missed\(&psta->sa_query\);$$/ { r = 4 } \
-	     p && r == 4 && /&psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS\);/ { r = 5 } \
+	     p && r == 4 && /^\t\t\t\trtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\);$$/ { r = 5 } \
 	     p && r == 5 && /^\t\treturn;$$/ { r = 6 } \
 	     p && /clnt_sa_query_timeout\(padapter\);/ { if (e == 2 && idle && r == 6) ok = 1 } \
 	     p && /^}/ { exit } \

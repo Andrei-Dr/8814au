@@ -5389,7 +5389,7 @@ perl s/\tif \(action == 0 && key_type == IEEE80211W_RIGHT_KEY && rtw_sa_query_ow
 
 mutant regression 2211 (sa-query-doze.rules): a request owed to a dozing station is waited for as from an awake one
 file core/rtw_mlme_ext.c
-perl s/(rtw_sta_set_timer\(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, )wait\);/$1RTW_SA_QUERY_RETRY_MS);/
+perl s/(rtw_sa_query_arm_ms\(padapter, psta, )wait\)\);/$1RTW_SA_QUERY_RETRY_MS));/
 
 mutant regression 2212 (sa-query-doze.rules): the dozing station is never told in the TIM that a request waits for it
 file core/rtw_mlme_ext.c
@@ -5422,3 +5422,19 @@ perl s/(\tsince = psta->sa_query_since;\n)\twait = rtw_sa_query_wait_ms\(padapte
 mutant regression 2219 (sa-query-doze.rules): the AP keeps no listen interval of the station it accepts, and its SA Query waits on none
 file core/rtw_mlme_ext.c
 perl s/\treq->listen_interval = listen_interval;\n//
+
+mutant regression 2511 (sa-query-doze.rules): a request owed to a dozing station arms its whole wait, past the procedure's deadline
+file core/rtw_mlme_ext.c
+perl s/(&psta->sa_query_session,)\n\t\trtw_sa_query_arm_ms\(padapter, psta, wait\)\);/$1 wait);/
+
+mutant regression 2512 (sa-query-doze.rules): a request sent at once arms the whole retry interval, past the procedure's deadline
+file core/rtw_mlme_ext.c
+perl s/(&psta->sa_query_session,)\n\t\t\t\t\trtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\);/$1 RTW_SA_QUERY_RETRY_MS);/
+
+mutant regression 2513 (sa-query-doze.rules): the release arms the retry timer a second time, for the whole retry interval
+file core/rtw_mlme_ext.c
+perl s/(\t\trtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\);\n)(\treturn 1;\n)/$1\trtw_sta_rearm_timer(padapter, psta, psta->cmn.mac_addr, \&psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS);\n$2/
+
+mutant regression 2514 (sa-query-doze.rules): the association comeback time is shortened below the procedure's deadline and its margin
+file core/rtw_mlme_ext.c
+perl s/\t\tu32 timeout_interval = 3000;\n/\t\tu32 timeout_interval = 2000;\n/

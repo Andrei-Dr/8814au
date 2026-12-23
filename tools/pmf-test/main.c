@@ -11,6 +11,7 @@
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
+typedef int32_t s32;
 
 #include "rtw_pmf.h"
 
@@ -992,10 +993,74 @@ static void test_sa_query_wait(void)
 			prev = w;
 		}
 	}
-	/* five tries of the longest wait: about two seconds; with the retry interval after each release at the end of a wait, 3055 ms */
-	CHECK(RTW_SA_QUERY_TRIES * (rtw_sa_query_wait(1, 65535, 65535) + RTW_SA_QUERY_RETRY_MS) == 3055,
-	      "one procedure for a dozing station is not bound at 3055 ms");
+	/*
+	 * the deadline: four tries of the longest wait, each released at its
+	 * end and given the retry interval after it, end before it, so only the
+	 * fifth try is ever cut short; five of them would not (3055 ms); five
+	 * tries of a station that never dozes end well before it
+	 */
+	CHECK((RTW_SA_QUERY_TRIES - 1) * (rtw_sa_query_wait(1, 65535, 65535) + RTW_SA_QUERY_RETRY_MS) < RTW_SA_QUERY_DEADLINE_MS,
+	      "a try before the fifth can be cut short by the deadline");
+	CHECK(RTW_SA_QUERY_TRIES * (rtw_sa_query_wait(1, 65535, 65535) + RTW_SA_QUERY_RETRY_MS) > RTW_SA_QUERY_DEADLINE_MS,
+	      "the deadline never cuts a try");
+	CHECK(RTW_SA_QUERY_TRIES * rtw_sa_query_wait(0, 65535, 65535) == 1005 && 1005 < RTW_SA_QUERY_DEADLINE_MS,
+	      "a station that never dozes is cut short");
 	CHECK(RTW_SA_QUERY_TRIES * rtw_sa_query_wait(1, 65535, 65535) <= 2100, "five of the longest waits are more than about two seconds");
+}
+
+/* the time left of min(ms, deadline - elapsed), the long way; an elapsed time that could not be read cuts nothing */
+static u32 cap_ref(u32 ms, long elapsed)
+{
+	long left = RTW_SA_QUERY_DEADLINE_MS - elapsed;
+
+	if (elapsed < 0)
+		return ms;
+	if (left <= 0)
+		return 0;
+	return (long)ms < left ? ms : (u32)left;
+}
+
+/*
+ * The deadline of one procedure (rtw_sa_query_elapsed(), rtw_sa_query_cap()):
+ * counted from the later of its first request and the radio's last return
+ * to the operating channel, and an arm of the retry timer cut to it.
+ */
+static void test_sa_query_deadline(void)
+{
+	static const u32 mss[] = { 0, 1, 59, 60, 61, 201, 410, 2499, 2500, 2501, 5000, 0xffffffff };
+	unsigned int i;
+	long e;
+
+	CHECK(RTW_SA_QUERY_DEADLINE_MS == 2500, "the deadline: %u ms", RTW_SA_QUERY_DEADLINE_MS);
+	CHECK(RTW_SA_QUERY_DEADLINE_MS + 500 <= 3000, "the deadline leaves less than 500 ms of the comeback");
+
+	/* the later start counts: the shorter time since it; a time that could not be read is not taken */
+	CHECK(rtw_sa_query_elapsed(100, 50) == 50, "a return after the first request: %d", rtw_sa_query_elapsed(100, 50));
+	CHECK(rtw_sa_query_elapsed(100, 200) == 100, "a return before the first request: %d", rtw_sa_query_elapsed(100, 200));
+	CHECK(rtw_sa_query_elapsed(100, 100) == 100, "a return with the first request: %d", rtw_sa_query_elapsed(100, 100));
+	CHECK(rtw_sa_query_elapsed(100, -1) == 100, "no return read: %d", rtw_sa_query_elapsed(100, -1));
+	CHECK(rtw_sa_query_elapsed(-1, 50) == 50, "no first request read: %d", rtw_sa_query_elapsed(-1, 50));
+	CHECK(rtw_sa_query_elapsed(-1, -5) < 0, "neither read: %d", rtw_sa_query_elapsed(-1, -5));
+	CHECK(rtw_sa_query_elapsed(0, 2000) == 0 && rtw_sa_query_elapsed(2000, 0) == 0, "a start this very moment");
+
+	/* the fifth try of the longest procedure: parked at 2440 ms, released at 2499 */
+	CHECK(rtw_sa_query_cap(410, 2440) == 60, "the fifth try's wait: %u", rtw_sa_query_cap(410, 2440));
+	CHECK(rtw_sa_query_cap(201, 2499) == 1, "the fifth try's retry interval: %u", rtw_sa_query_cap(201, 2499));
+	CHECK(rtw_sa_query_cap(201, 2500) == 0 && rtw_sa_query_cap(201, 3000) == 0, "an arm at or past the deadline");
+	CHECK(rtw_sa_query_cap(201, 0x7fffffff) == 0, "an arm long past the deadline: %u", rtw_sa_query_cap(201, 0x7fffffff));
+	CHECK(rtw_sa_query_cap(410, 0) == 410 && rtw_sa_query_cap(201, 804) == 201, "an arm well within the deadline cut");
+	CHECK(rtw_sa_query_cap(201, -1) == 201 && rtw_sa_query_cap(410, -2147483647 - 1) == 410, "an elapsed time not read cuts");
+	CHECK(rtw_sa_query_cap(0xffffffff, 0) == 2500, "the longest arm: %u", rtw_sa_query_cap(0xffffffff, 0));
+
+	/* every elapsed time up to past the deadline, as the long way: never past the deadline, never longer than asked */
+	for (i = 0; i < sizeof(mss) / sizeof(mss[0]); i++)
+		for (e = -3; e <= 3000; e++) {
+			u32 got = rtw_sa_query_cap(mss[i], (s32)e);
+
+			CHECK(got == cap_ref(mss[i], e), "%u ms at %ld: %u, not %u", mss[i], e, got, cap_ref(mss[i], e));
+			CHECK(got <= mss[i] && (e < 0 || (long)got + e <= RTW_SA_QUERY_DEADLINE_MS || got == 0),
+			      "%u ms at %ld: %u past the deadline", mss[i], e, got);
+		}
 }
 
 int main(void)
@@ -1010,6 +1075,7 @@ int main(void)
 	test_sa_query_on_unprot_leave();
 	test_sa_query_owed();
 	test_sa_query_wait();
+	test_sa_query_deadline();
 	test_rx_stranger_refused();
 	test_ft_mfp();
 	test_ft_rsp_check();

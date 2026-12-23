@@ -266,6 +266,22 @@ static inline int rtw_pmf_connect_required(int req_waits, int req_required, int 
  * verdict, since the peer was not asked.
  */
 #define RTW_SA_QUERY_DEFER_MAX_MS	10000
+/*
+ * One procedure ends no later than this after its first request, or after
+ * the radio's last return to the operating channel when that came later
+ * (the time away is not charged): every arm of its retry timer on the
+ * channel is cut to the time left (rtw_sa_query_cap()). A station that
+ * never dozes is not touched (RTW_SA_QUERY_TRIES retry intervals,
+ * 1005 ms). A dozing station's waits are longer (rtw_sa_query_wait()), but
+ * four of its tries end by 4 x (410 + 201) = 2444 ms at the most: only the
+ * fifth is ever cut short, and the verdict comes at the deadline. An AP
+ * refuses the association request of a station whose association is
+ * protected and starts the procedure (OnAssocReq()), with an association
+ * comeback time of 3000 (issue_asocrsp()); read as milliseconds, the
+ * smaller reading, the procedure has ended 500 ms before the station comes
+ * back (the BUILD_BUG_ON() in rtw_sa_query_arm_ms()).
+ */
+#define RTW_SA_QUERY_DEADLINE_MS	2500
 
 struct rtw_sa_query {
 	u16 tid[RTW_SA_QUERY_TRIES];	/* of the requests out, in the frame's byte order */
@@ -419,9 +435,9 @@ static inline void rtw_sa_query_owe_again(struct rtw_sa_query *q)
  * beacon intervals, as its association request gave it, capped at
  * 2000 TU: at most 410 ms, whatever the station claims. A request that
  * goes out at the end of that wait (rtw_sa_query_release()) then has the
- * retry interval for its answer, so one procedure stays open at most
- * RTW_SA_QUERY_TRIES x (410 + 201) = 3055 ms of time on the operating
- * channel. The interval is read as at least 1 (a claim of 0 gets the
+ * retry interval for its answer; the procedure's deadline
+ * (RTW_SA_QUERY_DEADLINE_MS) cuts its fifth try short when every earlier
+ * one took both whole. The interval is read as at least 1 (a claim of 0 gets the
  * wait of the shortest doze), the beacon interval too. Doze time counts:
  * a station told in the TIM that does not answer in that time has had
  * its chance. u32 only: the build of a 32-bit kernel has no 64-bit
@@ -441,6 +457,36 @@ static inline u32 rtw_sa_query_wait(int owed, u16 listen_interval, u16 beacon_in
 	/* a fifth of tu TU, rounded up: one TU is 1024 microseconds */
 	ms = (tu * 1024 + 4999) / 5000;
 	return ms > RTW_SA_QUERY_RETRY_MS ? ms : RTW_SA_QUERY_RETRY_MS;
+}
+
+/*
+ * How far into its deadline a procedure is (ms): the time since its first
+ * request (since_ms) or since the radio's last return to the operating
+ * channel (back_ms), whichever is shorter. A negative time could not be
+ * read and is not taken; with neither read, the result is negative.
+ */
+static inline s32 rtw_sa_query_elapsed(s32 since_ms, s32 back_ms)
+{
+	if (back_ms >= 0 && (since_ms < 0 || back_ms < since_ms))
+		return back_ms;
+	return since_ms;
+}
+
+/*
+ * An arm of the retry timer for ms, elapsed ms into the procedure's
+ * deadline: no later than the deadline, 0 when it has passed. An elapsed
+ * time that could not be read cuts nothing.
+ */
+static inline u32 rtw_sa_query_cap(u32 ms, s32 elapsed)
+{
+	u32 left;
+
+	if (elapsed < 0)
+		return ms;
+	if ((u32)elapsed >= RTW_SA_QUERY_DEADLINE_MS)
+		return 0;
+	left = RTW_SA_QUERY_DEADLINE_MS - (u32)elapsed;
+	return ms < left ? ms : left;
 }
 
 /*
