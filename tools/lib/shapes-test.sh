@@ -51,7 +51,10 @@ for f in ../*/mutants.sh; do
 		skipped="$skipped $t"
 		continue
 	fi
-	[ "$rc" = 0 ] && [ -n "$s" ] || continue
+	if [ "$rc" != 0 ] || [ -z "$s" ]; then
+		echo "FAIL shapes: no shape read for $t"; fails=$((fails + 1))
+		continue
+	fi
 	runners=$((runners + 1))
 	while IFS= read -r line; do
 		judge "$t" none "$line" "$s"
@@ -68,5 +71,11 @@ make: *** [Makefile:12: check] Error 1
 make[1]: *** [check] Error 2
 EOF
 done
+# every runner is read or named
+all=$(ls ../*/mutants.sh | wc -l)
+nskip=$(echo $skipped | wc -w)
+if [ $((runners + nskip)) -ne "$all" ]; then
+	echo "FAIL shapes: $runners runners read and $nskip named, of $all"; fails=$((fails + 1))
+fi
 echo "shapes: $((n - fails)) of $n lines judged as written, $runners runners against a failed build;${skipped:+ shape built per mutant, not read:$skipped}"
 [ "$fails" -eq 0 ]
