@@ -376,11 +376,21 @@ mutant "streams: the floor lets no stream through" $N \
 mutant "streams: the floor raises one stream to two" $N \
 	's/return nss < 1 \? 1 : nss;/return nss < 2 ? 2 : nss;/'
 mutant "MIMO type: a pair without one keeps the entry's old type" $N \
-	's/\telse \{\n\t\t\*type = RF_1T1R;\n\t\treturn false;\n\t\}/\telse\n\t\treturn false;/'
-mutant "MIMO type: a pair without one is 1T2R" $N \
-	's/(\telse \{\n\t\t\*type = )RF_1T1R;/$1RF_1T2R;/'
+	's/\telse \{\n\t\ts8 n = .*?\n\t\treturn false;\n\t\}/\telse\n\t\treturn false;/s'
+mutant "MIMO type: a pair without one is 1T2R at one stream" $N \
+	's/(\t\telse\n\t\t\t\*type = )RF_1T1R;/$1RF_1T2R;/'
 mutant "MIMO type: a pair without one says it has one" $N \
-	's/(\t\t\*type = RF_1T1R;\n\t\t)return false;/$1return true;/'
+	's/(\t\t\t\*type = RF_1T1R;\n\t\t)return false;/$1return true;/'
+mutant "MIMO type: a pair without one is 1T1R again" $N \
+	's/\t\ts8 n = tx_nss < rx_nss \? tx_nss : rx_nss;/\t\ts8 n = 1;/'
+mutant "MIMO type: a pair without one takes its larger side" $N \
+	's/s8 n = tx_nss < rx_nss \? tx_nss : rx_nss;/s8 n = tx_nss > rx_nss ? tx_nss : rx_nss;/'
+mutant "MIMO type: a pair without one takes its transmit side" $N \
+	's/s8 n = tx_nss < rx_nss \? tx_nss : rx_nss;/s8 n = tx_nss;/'
+mutant "MIMO type: a pair without one past four streams is 1T1R" $N \
+	's/if \(n >= 4\)/if (n == 4)/'
+mutant "MIMO type: a pair without one at three streams is 2T2R" $N \
+	's/(n == 3\)\n\t\t\t\*type = )RF_3T3R;/$1RF_2T2R;/'
 mutant "MIMO type: one stream each way falls back" $N \
 	's/\tif \(tx_nss == 1 && rx_nss == 1\)\n\t\t\*type = RF_1T1R;\n\telse if/\tif/'
 mutant "MIMO type: 2T3R taken as 2T4R" $N \

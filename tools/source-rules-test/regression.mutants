@@ -4592,9 +4592,9 @@ mutant regression 1972 (station-nss.rules): a stream pair without a MIMO type is
 file hal/hal_com.c
 perl s/(\tif \(!rtw_sta_mimo_type\(tx_nss, rx_nss, &psta->cmn\.mimo_type\)\) \{\n)/$1\t\trtw_warn_on(1);\n/
 
-mutant regression 1973 (station-nss.rules): a stream pair without a MIMO type is 1T2R, not 1T1R
+mutant regression 1973 (station-nss.rules): a stream pair without a MIMO type whose smaller side is one stream is 1T2R, not 1T1R
 file include/rtw_sta_nss.h
-perl s/(\telse \{\n\t\t\*type = )RF_1T1R;/$1RF_1T2R;/
+perl s/(\t\telse\n\t\t\t\*type = )RF_1T1R;/$1RF_1T2R;/
 
 mutant regression 1974 (station-nss.rules): the floor gives an entry the count as it is, none included
 file include/rtw_sta_nss.h
@@ -4602,7 +4602,7 @@ perl s/return nss < 1 \? 1 : nss;/return nss;/
 
 mutant regression 1975 (station-nss.rules): a stream pair without a MIMO type keeps whatever type the entry had
 file include/rtw_sta_nss.h
-perl s/\telse \{\n\t\t\*type = RF_1T1R;\n\t\treturn false;\n\t\}/\telse\n\t\treturn false;/
+perl s/\telse \{\n\t\ts8 n = .*?\n\t\treturn false;\n\t\}/\telse\n\t\treturn false;/s
 
 mutant regression 1976 (vht-rate-bitmap.rules): the fourth stream's MCS 0-9 rates are shifted in an int again
 file core/rtw_vht.c

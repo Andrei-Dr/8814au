@@ -2834,8 +2834,9 @@ void rtw_hal_update_sta_mimo_type(_adapter *adapter, struct sta_info *psta)
 	/*
 	 * The pair is the peer's word (its VHT map or HT set, bounded by our
 	 * streams) and the stream parameters': one without a type of its own
-	 * is 1T1R (rtw_sta_mimo_type()), never a kernel warning. The line is
-	 * rate limited: a peer's notifications can update the entry again.
+	 * takes its smaller side on both (rtw_sta_mimo_type()), never a kernel
+	 * warning. The line is rate limited: a peer's notifications can update
+	 * the entry again.
 	 */
 	if (!rtw_sta_mimo_type(tx_nss, rx_nss, &psta->cmn.mimo_type)) {
 #ifdef PLATFORM_LINUX
@@ -2843,7 +2844,7 @@ void rtw_hal_update_sta_mimo_type(_adapter *adapter, struct sta_info *psta)
 
 		if (__ratelimit(&rs))
 #endif
-			RTW_WARN(FUNC_ADPT_FMT" MAC_ID:%d, no MIMO type for Tx %d SS, Rx %d SS: 1T1R\n"
+			RTW_WARN(FUNC_ADPT_FMT" MAC_ID:%d, no MIMO type for Tx %d SS, Rx %d SS: the smaller on both\n"
 				, FUNC_ADPT_ARG(adapter), psta->cmn.mac_id, tx_nss, rx_nss);
 	}
 

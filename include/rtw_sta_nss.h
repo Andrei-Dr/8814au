@@ -37,9 +37,11 @@ static inline s8 rtw_sta_nss_floor(s8 nss)
  *
  * Returns whether the pair has a type of its own. Any other pair (fewer
  * receive than transmit streams, or one transmit stream with three or more
- * receive streams, both only from uneven stream parameters, or a count of
- * no stream) is 1T1R: the type of a new entry, one transmit stream to the
- * rate adaptation (phydm_get_tx_stream_num()).
+ * receive streams, from uneven stream parameters or a transmit limit of the
+ * HAL, or a count of no stream) takes the even type of its smaller side, one to four streams:
+ * transmit 3 and receive 2 is 2T2R, every stream both sides can take. That
+ * is never fewer than 1T1R, the type of a new entry, which such a pair kept
+ * before (phydm_get_tx_stream_num() reads the transmit streams from it).
  */
 static inline bool rtw_sta_mimo_type(s8 tx_nss, s8 rx_nss, enum rf_type *type)
 {
@@ -60,7 +62,16 @@ static inline bool rtw_sta_mimo_type(s8 tx_nss, s8 rx_nss, enum rf_type *type)
 	else if (tx_nss == 4 && rx_nss == 4)
 		*type = RF_4T4R;
 	else {
-		*type = RF_1T1R;
+		s8 n = tx_nss < rx_nss ? tx_nss : rx_nss;
+
+		if (n >= 4)
+			*type = RF_4T4R;
+		else if (n == 3)
+			*type = RF_3T3R;
+		else if (n == 2)
+			*type = RF_2T2R;
+		else
+			*type = RF_1T1R;
 		return false;
 	}
 	return true;
