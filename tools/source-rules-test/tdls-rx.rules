@@ -8,7 +8,8 @@
 # goes back to the receive pool.
 #
 # The nonces a station sends in a protected setup come from the kernel's
-# random source.
+# random source, and the answer to a peer's setup echoes only what was kept
+# of the peer's request.
 
 rule a data frame is handed to the TDLS handlers only once the reassembly and the integrity check have given it back, and is read through its own attributes
 in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
@@ -34,3 +35,13 @@ in core/rtw_tdls.c rtw_build_tdls_setup_rsp_ies under CONFIG_TDLS
 call get_random_bytes\(ptdls_sta->ANonce, sizeof\(ptdls_sta->ANonce\)\); inside if \(pattrib->encrypt\) before (wpa_tdls_generate_tpk|rtw_tdls_set_ftie)\(
 never rtw_get_current_time
 never ANonce\[
+
+rule a TDLS setup answer echoes the peer's element only as long as the copy kept it, and a request starts with none kept
+in core/rtw_tdls.c rtw_tdls_set_rsnie under CONFIG_TDLS
+need return rtw_set_ie\(pframe, _RSN_IE_2_, ptdls_sta->TDLS_RSNIE_len, ptdls_sta->TDLS_RSNIE, &\(pattrib->pktlen\)\);$
+never sizeof\(ptdls_sta->TDLS_RSNIE\), ptdls_sta
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
+order ptdls_sta->TDLS_RSNIE_len = 0; => for \(j = FIXED_IE; j < parsing_length;\) \{
+guard if \(ccmp_included == 0\) => txmgmt\.status_code = _STATS_INVALID_RSNIE_;
+then if \(ccmp_included == 0\) => else => ptdls_sta->TDLS_RSNIE_len = copy_len;
+count 1 ptdls_sta->TDLS_RSNIE_len = copy_len;
