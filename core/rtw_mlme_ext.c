@@ -3117,6 +3117,18 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 	if (rtw_ap_stopping(padapter))
 		return _FAIL;
 
+	/*
+	 * Only on the operating channel (rtw_radio_on_oper_ch()), as
+	 * OnAuth(): a request taken where a scan dwells was not sent to this
+	 * BSS on its channel, and its answer (the association response, the
+	 * deauthentication of a sender that has not authenticated, the DELBA
+	 * of a session that ends, the SA Query of a protected station) would
+	 * go out there. Taken from nobody; the station asks again on the
+	 * operating channel.
+	 */
+	if (rtw_radio_on_oper_ch(padapter) != _TRUE)
+		return _FAIL;
+
 	frame_type = get_frame_sub_type(pframe);
 	if (frame_type == WIFI_ASSOCREQ) {
 		reassoc = 0;

@@ -2313,6 +2313,10 @@ mutant regression 2432 (rx.rules): an AP refuses an SAE frame with a frame of it
 file core/rtw_mlme_ext.c
 perl s/(\/\* the refusal of an SAE frame taken away[^\n]*\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/
 
+mutant regression 2433 (rx.rules): an AP takes an association request wherever the radio is
+file core/rtw_mlme_ext.c
+perl s/(\t \* operating channel\.\n\t \*\/\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s

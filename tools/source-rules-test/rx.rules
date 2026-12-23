@@ -537,6 +537,15 @@ guard if \(!sae_up && rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return _FAI
 guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return _FAIL; before issue_auth\(padapter, pstat, \(unsigned short\)status\);
 count 2 rtw_radio_on_oper_ch\(
 
+# An AP takes an association request only while the radio is on its
+# operating channel, for the same reason: the association response, the
+# deauthentication of a sender that has not authenticated, the DELBA of the
+# association's update and the SA Query of a protected station would go
+# out where the request was taken.
+rule an AP takes an association request only while the radio is on its operating channel
+in core/rtw_mlme_ext.c OnAssocReq
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return _FAIL; before (rtw_get_stainfo|rtw_sa_query_start|issue_asocrsp|issue_deauth|report_add_sta_event)\(
+
 # What the driver does by its own decision on a link, every few seconds,
 # waits while the radio is away from the operating channel: a probe request
 # or a keep-alive toward a peer there would go out on a channel the peer is
