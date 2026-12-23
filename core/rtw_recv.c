@@ -1497,6 +1497,41 @@ static struct sta_info *recv_get_stainfo(_adapter *adapter, const u8 *ta, u32 *s
 	return rtw_get_stainfo_session(pstapriv, ta, session);
 }
 
+/*
+ * The answer to a data frame from a peer this interface has no association
+ * with, a frame of a class that peer may not send it: a deauthentication,
+ * reason 7. Anyone can send such a frame, at any moment and as often as it
+ * likes, so the answer is sent only where an answer may go out
+ * (rtw_rx_may_answer(): not while a scan has the radio, not from an
+ * interface without an operating channel), and at most once per interval per
+ * interface. A station's interval is the 10 s the one limited place had; an
+ * AP's is 100 ms, so that the stations a restart left behind are each told.
+ * The stamp is the interface's own and is taken with cmpxchg(): of two
+ * contexts that see the same stamp one answers. A frame refused for where
+ * the radio is does not take it.
+ */
+static void recv_answer_class3(_adapter *adapter, u8 *da)
+{
+	struct recv_priv *precvpriv = &adapter->recvpriv;
+	u32 interval_ms = MLME_IS_AP(adapter) ? 100 : 10000;
+	unsigned long last, now;
+
+	if (rtw_rx_may_answer(adapter) != _TRUE)
+		return;
+
+	last = READ_ONCE(precvpriv->class3_answer_time);
+	if (last != 0 && rtw_get_passing_time_ms(last) <= interval_ms)
+		return;
+	now = rtw_get_current_time();
+	if (now == 0)
+		now = 1;
+	if (cmpxchg(&precvpriv->class3_answer_time, last, now) != last)
+		return;
+
+	RTW_INFO(ADPT_FMT" issue_deauth to " MAC_FMT " for the reason(7)\n", ADPT_ARG(adapter), MAC_ARG(da));
+	issue_deauth(adapter, da, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
+}
+
 sint ap2sta_data_frame(
 	_adapter *adapter,
 	union recv_frame *precv_frame,
@@ -1547,12 +1582,8 @@ sint ap2sta_data_frame(
 				, FUNC_ADPT_ARG(adapter), MAC_ARG(pattrib->bssid), MAC_ARG(mybssid));
 			#endif
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
-			if (!bmcast
-				&& !IS_RADAR_DETECTED(adapter_to_rfctl(adapter))
-			) {
-				RTW_INFO(ADPT_FMT" -issue_deauth to the nonassociated ap=" MAC_FMT " for the reason(7)\n", ADPT_ARG(adapter), MAC_ARG(pattrib->bssid));
-				issue_deauth(adapter, pattrib->bssid, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
-			}
+			if (!bmcast)
+				recv_answer_class3(adapter, pattrib->bssid);
 #endif
 			ret = _FAIL;
 			goto exit;
@@ -1606,21 +1637,8 @@ sint ap2sta_data_frame(
 	} else {
 		if (_rtw_memcmp(myhwaddr, pattrib->dst, ETH_ALEN) && (!bmcast)) {
 			*psta = rtw_get_stainfo_session(pstapriv, pattrib->ta, &precv_frame->u.hdr.sta_session);
-			if (*psta == NULL) {
-
-				/* for AP multicast issue , modify by yiwei */
-				static systime send_issue_deauth_time = 0;
-
-				/* RTW_INFO("After send deauth , %u ms has elapsed.\n", rtw_get_passing_time_ms(send_issue_deauth_time)); */
-
-				if (rtw_get_passing_time_ms(send_issue_deauth_time) > 10000 || send_issue_deauth_time == 0) {
-					send_issue_deauth_time = rtw_get_current_time();
-
-					RTW_INFO("issue_deauth to the ap=" MAC_FMT " for the reason(7)\n", MAC_ARG(pattrib->bssid));
-
-					issue_deauth(adapter, pattrib->bssid, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
-				}
-			}
+			if (*psta == NULL)
+				recv_answer_class3(adapter, pattrib->bssid);
 		}
 
 		ret = _FAIL;
@@ -1667,12 +1685,9 @@ sint sta2ap_data_frame(
 		 * takes no power-save state, and nothing of it is delivered.
 		 */
 		if (*psta == NULL || !rtw_ap_sta_associated(*psta)) {
-			if (!IS_RADAR_DETECTED(adapter_to_rfctl(adapter))) {
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
-				RTW_INFO("issue_deauth to sta=" MAC_FMT " for the reason(7)\n", MAC_ARG(pattrib->src));
-				issue_deauth(adapter, pattrib->src, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
+			recv_answer_class3(adapter, pattrib->src);
 #endif
-			}
 
 			ret = RTW_RX_HANDLED;
 			goto exit;
@@ -1716,8 +1731,7 @@ sint sta2ap_data_frame(
 			goto exit;
 		}
 #ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL
-		RTW_INFO("issue_deauth to sta=" MAC_FMT " for the reason(7)\n", MAC_ARG(pattrib->src));
-		issue_deauth(adapter, pattrib->src, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
+		recv_answer_class3(adapter, pattrib->src);
 #endif
 		ret = RTW_RX_HANDLED;
 		goto exit;

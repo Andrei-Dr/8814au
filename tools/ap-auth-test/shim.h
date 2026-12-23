@@ -554,6 +554,15 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 void count_rx_stats(_adapter *padapter, union recv_frame *prframe, struct sta_info *sta);
 sint sta2sta_data_frame(_adapter *adapter, union recv_frame *precv_frame, struct sta_info **psta);
 sint sta2ap_data_frame(_adapter *adapter, union recv_frame *precv_frame, struct sta_info **psta);
+/*
+ * The answer to a class 3 frame, without the test of where the radio is and
+ * without the limit per interface: tools/rx-answer-test holds those. Here
+ * every such frame is answered, so that the tests see which frames ask for it.
+ */
+static inline void recv_answer_class3(_adapter *adapter, u8 *da)
+{
+	issue_deauth(adapter, da, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
+}
 
 /*
  * OnAction_back() and rtw_process_public_act_bsscoex(): two action handlers

@@ -7427,14 +7427,50 @@ void rtw_tx_key_in_hw(_adapter *adapter, struct sta_info *sta, u8 cmd_gen, bool 
 	spin_unlock_bh(&stapriv->sta_hash_lock);
 }
 
-bool rtw_xmit_ac_blocked(_adapter *adapter)
+/*
+ * The radio is not the operating channel's to transmit on: a scan of some
+ * interface has it (leaving the channel, away, coming back, or back with
+ * transmission not handed back yet), a radar was detected, or a channel
+ * switch is pending. Data waits for the end of this (rtw_xmit_ac_blocked());
+ * an answer to a received frame is not sent at all (rtw_rx_may_answer()).
+ * One reading of the state for both.
+ */
+static bool rtw_xmit_radio_held(_adapter *adapter)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
-	_adapter *iface;
 	struct mlme_ext_priv *mlmeext;
-	bool blocked = _FALSE;
 	int i;
+
+	if (rfctl->offch_state != OFFCHS_NONE
+		#ifdef CONFIG_DFS
+		|| IS_RADAR_DETECTED(rfctl) || rfctl->csa_ch
+		#endif
+	)
+		return _TRUE;
+
+	for (i = 0; i < dvobj->iface_nums; i++) {
+		mlmeext = &dvobj->padapters[i]->mlmeextpriv;
+
+		/* check scan state */
+		if (mlmeext_scan_state(mlmeext) != SCAN_DISABLE
+			&& mlmeext_scan_state(mlmeext) != SCAN_BACK_OP
+		)
+			return _TRUE;
+
+		if (mlmeext_scan_state(mlmeext) == SCAN_BACK_OP
+			&& !mlmeext_chk_scan_backop_flags(mlmeext, SS_BACKOP_TX_RESUME)
+		)
+			return _TRUE;
+	}
+
+	return _FALSE;
+}
+
+bool rtw_xmit_ac_blocked(_adapter *adapter)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
+	bool blocked = _FALSE;
 #ifdef DBG_CONFIG_ERROR_DETECT
 #ifdef DBG_CONFIG_ERROR_RESET
 #ifdef CONFIG_USB_HCI
@@ -7447,33 +7483,9 @@ bool rtw_xmit_ac_blocked(_adapter *adapter)
 #endif/* #ifdef DBG_CONFIG_ERROR_DETECT */
 
 	/* atomic_read(), not the out-of-line ATOMIC_READ(): one load on every dequeue */
-	if (rfctl->offch_state != OFFCHS_NONE || atomic_read(&rfctl->tx_key_drain)
-		#ifdef CONFIG_DFS
-		|| IS_RADAR_DETECTED(rfctl) || rfctl->csa_ch
-		#endif
-	) {
+	if (atomic_read(&rfctl->tx_key_drain) || rtw_xmit_radio_held(adapter) == _TRUE) {
 		blocked = _TRUE;
 		goto exit;
-	}
-
-	for (i = 0; i < dvobj->iface_nums; i++) {
-		iface = dvobj->padapters[i];
-		mlmeext = &iface->mlmeextpriv;
-
-		/* check scan state */
-		if (mlmeext_scan_state(mlmeext) != SCAN_DISABLE
-			&& mlmeext_scan_state(mlmeext) != SCAN_BACK_OP
-		) {
-			blocked = _TRUE;
-			goto exit;
-		}
-
-		if (mlmeext_scan_state(mlmeext) == SCAN_BACK_OP
-			&& !mlmeext_chk_scan_backop_flags(mlmeext, SS_BACKOP_TX_RESUME)
-		) {
-			blocked = _TRUE;
-			goto exit;
-		}
 	}
 
 #ifdef CONFIG_MCC_MODE
@@ -7489,6 +7501,25 @@ bool rtw_xmit_ac_blocked(_adapter *adapter)
 
 exit:
 	return blocked;
+}
+
+/*
+ * May a received frame be answered with a frame of the driver's own now.
+ * Whoever sends the frame picks the moment, so the answer goes out wherever
+ * the radio is tuned at that moment. Not while the radio is held: during a
+ * scan that is the channel the scan dwells on, one the channel plan in force
+ * marks listen-only included. Not on an interface with no operating channel
+ * (no link, no running AP): nothing says it may transmit where its radio
+ * happens to sit. What a scan sends by its own decision, what user space
+ * asks to have sent, what a monitor interface injects and the frames of a
+ * join do not come through here.
+ */
+bool rtw_rx_may_answer(_adapter *adapter)
+{
+	if (!MLME_IS_ASOC(adapter))
+		return _FALSE;
+
+	return rtw_xmit_radio_held(adapter) == _TRUE ? _FALSE : _TRUE;
 }
 
 #ifdef CONFIG_TX_AMSDU

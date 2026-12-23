@@ -234,11 +234,9 @@ static void test_ac_blocked(void)
 		want = held || drain;
 		CHECK((rtw_xmit_ac_blocked(&r.a[0]) == _TRUE) == want, "data queues");
 		CHECK((rtw_xmit_ac_blocked(&r.a[1]) == _TRUE) == want, "data queues, the other interface");
-#ifdef HAVE_RX_MAY_ANSWER
 		/* an answer waits for nothing: it is dropped where data is held, a key change aside */
 		CHECK((rtw_rx_may_answer(&r.a[0]) == _TRUE) == !held, "answer, linked");
 		CHECK(rtw_rx_may_answer(&r.a[1]) != _TRUE, "answer, no link");
-#endif
 	}
 }
 

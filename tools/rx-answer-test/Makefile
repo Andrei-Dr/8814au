@@ -30,7 +30,8 @@ $(OUT): main.c shim.h extract.h
 extract.h: $(CORE)/rtw_xmit.c $(CORE)/rtw_recv.c Makefile
 	awk '/^static bool rtw_xmit_radio_held\(/ || /^bool rtw_xmit_ac_blocked\(/ || /^bool rtw_rx_may_answer\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_xmit.c > $@
 	awk '/^static void recv_answer_class3\(/ || /^sint ap2sta_data_frame\($$/ || /^sint sta2ap_data_frame\($$/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
-	@for f in 'bool rtw_xmit_ac_blocked\(' 'sint ap2sta_data_frame\(' 'sint sta2ap_data_frame\('; do \
+	@for f in 'static bool rtw_xmit_radio_held\(' 'bool rtw_xmit_ac_blocked\(' 'bool rtw_rx_may_answer\(' \
+		'static void recv_answer_class3\(' 'sint ap2sta_data_frame\(' 'sint sta2ap_data_frame\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 mutants:

@@ -649,6 +649,9 @@ struct recv_priv {
 #endif
 
 	/* For display the phy informatiom */
+	/* when this interface last answered a class 3 frame from a peer it has no association with (recv_answer_class3()); 0: never */
+	unsigned long class3_answer_time;
+
 	u8 is_signal_dbg;	/* for debug */
 	u8 signal_strength_dbg;	/* for debug */
 

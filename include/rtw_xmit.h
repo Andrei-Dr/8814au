@@ -638,6 +638,7 @@ enum {
 };
 
 bool rtw_xmit_ac_blocked(_adapter *adapter);
+bool rtw_rx_may_answer(_adapter *adapter);
 struct sta_info *rtw_tx_key_handover_begin(_adapter *adapter, struct sta_info *sta, u32 session, bool has_key);
 u64 rtw_tx_key_sta_end(struct sta_info *sta);
 void rtw_tx_key_group_leave_hw(struct sta_info *bcmc_sta);
