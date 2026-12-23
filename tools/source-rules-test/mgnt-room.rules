@@ -27,3 +27,16 @@ in core/rtw_ap.c
 never mgnt_frame_room =
 in os_dep/linux/ioctl_cfg80211.c
 never mgnt_frame_room =
+
+# The probe response (issue_probersp()): its body is the staged beacon data
+# (at most MAX_IE_SZ bytes, tested at the top, with the hidden SSID's name put
+# in at most 32 bytes longer), so the room for that body is tested once up
+# front; the elements behind it go in only where they fit.
+rule a probe response is built against the end of its frame's room: the staged data and the name of a hidden SSID are tested against it up front and the elements behind them go in only if they fit
+in core/rtw_mlme_ext.c issue_probersp
+call end = rtw_mgnt_frame_end\(pmgntframe\);
+guard if \(cur_network->IELength > MAX_IE_SZ \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => return;
+never rtw_mlme_copy_ies\(
+need len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_GO_PROBE_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
+guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ MAX_P2P_IE_LEN\) => len = build_probe_resp_p2p_ie\(pwdinfo, pframe\);
+need len = rtw_append_probe_resp_wfd_ie\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
