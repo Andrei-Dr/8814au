@@ -893,6 +893,8 @@ bool rtw_sta_cipher_set(struct sta_priv *pstapriv, struct sta_info *psta, u32 se
 bool rtw_sta_key_removed(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, bool made);
 bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr,
 		       _timer *timer, u32 *session, u32 ms);
+bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr,
+			 _timer *timer, u32 session, u32 ms);
 /* for the handler of a timer armed with rtw_sta_set_timer(): the session it was armed for is still on */
 #define rtw_sta_timer_due(psta, armed_for) rtw_sta_session_same(READ_ONCE((psta)->session), armed_for)
 extern u32	_rtw_free_sta_priv(struct sta_priv *pstapriv);

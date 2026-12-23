@@ -14871,17 +14871,23 @@ void clnt_sa_query_timeout(_adapter *padapter)
  *   asked. A link whose AP is gone is ended by the keep-alive round, which
  *   waits for the channel as well.
  * When it waits, the timer is armed again here. No procedure open: not
- * done, and the handler finds nothing to do.
+ * done, and the handler finds nothing to do. Every write here, the
+ * abandonment and the arm again, is for the association the timer was
+ * armed for only (sa_query_session, read in the first hold), asked in the
+ * hold that writes: the entry may change hands while the handler runs.
  */
 static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta, const u8 *addr)
 {
 	_irqL irqL;
 	bool open;
 	systime since;
+	u32 session;
 	s32 ms;
 
 	_enter_critical_bh(&psta->lock, &irqL);
-	open = psta->sa_query.sent != 0;
+	/* the association the timer was armed for: what follows writes for it only */
+	session = psta->sa_query_session;
+	open = psta->sa_query.sent != 0 && rtw_sta_timer_due(psta, session);
 	since = psta->sa_query_since;
 	_exit_critical_bh(&psta->lock, &irqL);
 	if (!open)
@@ -14897,7 +14903,7 @@ static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta, const 
 		if (ms < 0 || ms >= RTW_SA_QUERY_DEFER_MAX_MS) {
 			/* the same procedure still open: an answer may have settled it, a cause begun another */
 			_enter_critical_bh(&psta->lock, &irqL);
-			if (psta->sa_query_since == since && rtw_sta_timer_due(psta, psta->sa_query_session))
+			if (psta->sa_query_since == since && rtw_sta_timer_due(psta, session))
 				rtw_sa_query_settled(&psta->sa_query);
 			_exit_critical_bh(&psta->lock, &irqL);
 			return _TRUE;
@@ -14905,7 +14911,7 @@ static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta, const 
 		ms = RTW_SA_QUERY_RETRY_MS;
 	}
 
-	rtw_sta_set_timer(padapter, psta, addr, &psta->dot11w_expire_timer, &psta->sa_query_session, ms);
+	rtw_sta_rearm_timer(padapter, psta, addr, &psta->dot11w_expire_timer, session, ms);
 	return _TRUE;
 }
 
@@ -14918,6 +14924,7 @@ void sa_query_timer_hdl(void *ctx)
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	u8 addr[ETH_ALEN];
 	enum rtw_sa_query_due due;
+	bool live;
 	u8 sent;
 	u32 session;
 
@@ -14946,8 +14953,13 @@ void sa_query_timer_hdl(void *ctx)
 	 * left, the end of the association once all of them went unanswered.
 	 */
 	_enter_critical_bh(&psta->lock, &irqL);
-	/* asked again under the lock: the entry may have changed hands since the look above */
-	due = rtw_sa_query_expired(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));
+	/*
+	 * asked again under the lock: the entry may have changed hands since the
+	 * look above, and then nothing of it is written (a new association's
+	 * procedure may already be on record)
+	 */
+	live = rtw_sta_timer_due(psta, psta->sa_query_session);
+	due = live ? rtw_sa_query_expired(&psta->sa_query, 1) : RTW_SA_QUERY_IDLE;
 	/* the association the query runs on: the one a timeout ends (report_sta_timeout_event()) */
 	session = psta->sa_query_session;
 	sent = psta->sa_query.sent;
@@ -14964,13 +14976,14 @@ void sa_query_timer_hdl(void *ctx)
 
 		/* not sent (no frame to be had, the channel not ours yet): the try is spent all the same */
 		_enter_critical_bh(&psta->lock, &irqL);
-		missed = psta->sa_query.sent == sent;
+		/* still the association of the hold above: the entry may have been freed or handed on */
+		missed = rtw_sta_timer_due(psta, session) && psta->sa_query.sent == sent;
 		if (missed)
 			rtw_sa_query_missed(&psta->sa_query);
 		_exit_critical_bh(&psta->lock, &irqL);
 		if (missed)
-			rtw_sta_set_timer(padapter, psta, addr,
-				&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
+			rtw_sta_rearm_timer(padapter, psta, addr,
+				&psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS);
 		return;
 	}
 

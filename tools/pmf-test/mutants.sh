@@ -148,7 +148,7 @@ mutant "site: the cause of the AP side moved out of the association request" $M 
 mutant "site: the cause of the AP side moved out of the authentication frame" $M \
 	's/\t\tkeep = _TRUE;\n\t\trtw_sa_query_start\(padapter, pstat\);\n/\t\tkeep = _TRUE;\n/; s/(\nvoid clnt_sa_query_timeout\(_adapter \*padapter\)\n\{\n)/$1\trtw_sa_query_start(padapter, NULL);\n/'
 mutant "site: the retry timer acts for whoever has the entry now" $M \
-	's/due = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);/due = rtw_sa_query_expired(\&psta->sa_query, 1);/'
+	's/live = rtw_sta_timer_due\(psta, psta->sa_query_session\);/live = 1;/'
 mutant "site: the identifier of a request is not kept" $M \
 	's/\t\t\t\trtw_sa_query_sent\(&psta->sa_query\n[^\n]*\n//'
 mutant "site: the request carries another identifier than the one kept" $M \
@@ -193,7 +193,9 @@ mutant "site: the retry timer acts with no procedure" $M \
 mutant "site: a second between the requests" $M \
 	's/(rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,\n[^\n]*)RTW_SA_QUERY_RETRY_MS\);/${1}1000);/'
 mutant "site: a request that could not be sent ends the procedure without a timeout" $M \
-	's/\t\tif \(missed\)\n\t\t\trtw_sta_set_timer\(padapter, psta, addr,\n[^\n]*\n//'
+	's/\t\tif \(missed\)\n\t\t\trtw_sta_rearm_timer\(padapter, psta, addr,\n[^\n]*\n//'
+mutant "site: the try spent after a resend is written for whoever has the entry now" $M \
+	's/missed = rtw_sta_timer_due\(psta, session\) && /missed = /'
 
 mutant "site: the join forgets a pairwise key a fast transition installed" rtw_mlme.c \
 	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!ft_key\)\n#endif\n(\t\t\{\n\t\t\tpsta->bpairwise_key_installed = _FALSE;)/$1/'

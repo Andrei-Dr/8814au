@@ -947,6 +947,29 @@ bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr
 }
 
 /*
+ * rtw_sta_set_timer() for a timer's own handler arming it again: only for
+ * the association it was armed for (session), asked in the hold of
+ * sta_hash_lock where a session begins and ends, and only while addr still
+ * leads to this entry. An entry freed, or handed to another association
+ * since (the same station's included), gets nothing armed, and the session
+ * the timer was armed for is left as it is.
+ */
+bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr,
+			 _timer *timer, u32 session, u32 ms)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	_irqL irqL;
+	bool there;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	there = rtw_get_stainfo_locked(pstapriv, addr) == psta && rtw_sta_session_same(psta->session, session);
+	if (there)
+		_set_timer(timer, ms);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	return there;
+}
+
+/*
  * The broadcast station always finds an entry. It is taken first, by the
  * init (rtw_init_drv_sw()), and it is freed and taken again while the
  * adapter runs (start_ap_mode(), rtw_free_assoc_resources(), the switch

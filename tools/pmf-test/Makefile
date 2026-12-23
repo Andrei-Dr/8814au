@@ -142,16 +142,17 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c && \
 	 awk '/^void sa_query_timer_hdl\(/ { p = 1 } \
-	     p && /^\tdue = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);$$/ { e = 1 } \
+	     p && /^\tlive = rtw_sta_timer_due\(psta, psta->sa_query_session\);$$/ { e = 1 } \
+	     p && e == 1 && /^\tdue = live \? rtw_sa_query_expired\(&psta->sa_query, 1\) : RTW_SA_QUERY_IDLE;$$/ { e = 2 } \
 	     p && /^\tif \(due == RTW_SA_QUERY_IDLE\)$$/ { c = 1; next } \
 	     p && c == 1 { idle = /^\t\treturn;$$/; c = 0 } \
 	     p && /^\tif \(due == RTW_SA_QUERY_RESEND\) \{$$/ { r = 1 } \
 	     p && r == 1 && /^\t\tissue_action_SA_Query\(padapter, addr, 0, 0, IEEE80211W_RIGHT_KEY\);$$/ { r = 2 } \
-	     p && r == 2 && /^\t\tmissed = psta->sa_query.sent == sent;$$/ { r = 3 } \
+	     p && r == 2 && /^\t\tmissed = rtw_sta_timer_due\(psta, session\) && psta->sa_query.sent == sent;$$/ { r = 3 } \
 	     p && r == 3 && /^\t\t\trtw_sa_query_missed\(&psta->sa_query\);$$/ { r = 4 } \
-	     p && r == 4 && /&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);/ { r = 5 } \
+	     p && r == 4 && /&psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS\);/ { r = 5 } \
 	     p && r == 5 && /^\t\treturn;$$/ { r = 6 } \
-	     p && /clnt_sa_query_timeout\(padapter\);/ { if (e && idle && r == 6) ok = 1 } \
+	     p && /clnt_sa_query_timeout\(padapter\);/ { if (e == 2 && idle && r == 6) ok = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !ok }' $(CORE)/rtw_mlme_ext.c && \
 	 [ "$$(grep -c 'issue_action_SA_Query(.*, 0, 0, IEEE80211W_RIGHT_KEY);' $(CORE)/rtw_mlme_ext.c)" = 2 ] && \

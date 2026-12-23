@@ -370,7 +370,7 @@ call return MLME_IS_ASOC\(adapter\) && rtw_get_oper_ch\(adapter\) == adapter->ml
 # each procedure sets that time.
 rule the retry timer of an SA Query acts only with transmission handed back to the operating channel: away it waits with no request, no verdict and no try spent; a request's interval counts from the hand-back; held past a bound from the first request, the procedure is abandoned with no verdict
 in core/rtw_mlme_ext.c sa_query_timer_hdl
-guard if \(rtw_sa_query_waits\(padapter, psta, addr\)\) => return; before (due = rtw_sa_query_expired|issue_action_SA_Query|clnt_sa_query_timeout|report_sta_timeout_event)\(
+guard if \(rtw_sa_query_waits\(padapter, psta, addr\)\) => return; before (due = live \? rtw_sa_query_expired|issue_action_SA_Query|clnt_sa_query_timeout|report_sta_timeout_event)\(
 count 1 rtw_sa_query_missed\(
 in core/rtw_mlme_ext.c rtw_sa_query_waits
 order _enter_critical_bh\(&psta->lock, &irqL\); => session = psta->sa_query_session; => open = psta->sa_query.sent != 0 && rtw_sta_timer_due\(psta, session\); => since = psta->sa_query_since; => _exit_critical_bh\(&psta->lock, &irqL\);
@@ -402,7 +402,7 @@ rule every write of the SA Query retry timer to the entry after its first look i
 in core/rtw_mlme_ext.c sa_query_timer_hdl
 order _enter_critical_bh\(&psta->lock, &irqL\); => live = rtw_sta_timer_due\(psta, psta->sa_query_session\); => due = live \? rtw_sa_query_expired\(&psta->sa_query, 1\) : RTW_SA_QUERY_IDLE; => session = psta->sa_query_session; => _exit_critical_bh\(&psta->lock, &irqL\);
 order missed = rtw_sta_timer_due\(psta, session\) && psta->sa_query.sent == sent; => rtw_sa_query_missed\(&psta->sa_query\); => _exit_critical_bh\(&psta->lock, &irqL\);
-call rtw_sta_rearm_timer\(padapter, psta, addr, inside if \(missed\)
+call rtw_sta_rearm_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, session, RTW_SA_QUERY_RETRY_MS\); inside if \(missed\)
 count 1 rtw_sa_query_expired\(
 count 1 missed =
 never rtw_sta_set_timer\(
