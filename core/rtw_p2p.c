@@ -4486,6 +4486,22 @@ int process_p2p_cross_connect_ie(PADAPTER padapter, u8 *IEs, u32 IELength)
 }
 
 #ifdef CONFIG_P2P_PS
+/*
+ * Whether the station's link is a P2P group one. Under cfg80211 user space
+ * tells, by the interface type it sets for the join (P2P client for a group,
+ * station for any other network); the driver's own P2P interface sets no
+ * type, and its client role, which only the user's P2P commands and the
+ * driver's own negotiation set, stands alone.
+ */
+static u8 rtw_p2p_ps_group_link(_adapter *padapter)
+{
+#ifdef CONFIG_IOCTL_CFG80211
+	if (padapter->wdinfo.driver_interface == DRIVER_CFG80211)
+		return padapter->rtw_wdev->iftype == NL80211_IFTYPE_P2P_CLIENT;
+#endif
+	return _TRUE;
+}
+
 void process_p2p_ps_ie(PADAPTER padapter, u8 *IEs, u32 IELength)
 {
 	u8 *ies;
@@ -4499,6 +4515,7 @@ void process_p2p_ps_ie(PADAPTER padapter, u8 *IEs, u32 IELength)
 	u8	find_p2p = _FALSE, find_p2p_ps = _FALSE;
 	u8	noa_num, noa_index;
 	struct rtw_p2p_noa noa;
+	enum rtw_p2p_ps_bcn act;
 
 
 	if (rtw_p2p_chk_state(pwdinfo, P2P_STATE_NONE))
@@ -4524,37 +4541,6 @@ void process_p2p_ps_ie(PADAPTER padapter, u8 *IEs, u32 IELength)
 		/* an attribute without its index and CTWindow bytes is no Notice of Absence */
 		if (rtw_p2p_noa_parse(noa_attr, attr_contentlen, P2P_MAX_NOA_NUM, &noa)) {
 			find_p2p_ps = _TRUE;
-			noa_index = noa.index;
-
-			if ((pwdinfo->p2p_ps_mode == P2P_PS_NONE) ||
-			    (noa_index != pwdinfo->noa_index)) { /* if index change, driver should reconfigure related setting. */
-				pwdinfo->noa_index = noa_index;
-				pwdinfo->opp_ps = noa.ctwindow_oppps >> 7;
-				pwdinfo->ctwindow = noa.ctwindow_oppps & 0x7F;
-
-				/* NoA length should be n*(13) + 2 */
-				for (noa_num = 0; noa_num < noa.descs; noa_num++) {
-					const u8 *desc = noa.desc + noa_num * RTW_P2P_NOA_DESC;
-
-					pwdinfo->noa_count[noa_num] = desc[0];
-					_rtw_memcpy(&pwdinfo->noa_duration[noa_num], desc + 1, 4);
-					_rtw_memcpy(&pwdinfo->noa_interval[noa_num], desc + 5, 4);
-					_rtw_memcpy(&pwdinfo->noa_start_time[noa_num], desc + 9, 4);
-				}
-				pwdinfo->noa_num = noa_num;
-
-				if (pwdinfo->opp_ps == 1) {
-					pwdinfo->p2p_ps_mode = P2P_PS_CTWINDOW;
-					/* driver should wait LPS for entering CTWindow */
-					if (adapter_to_pwrctl(padapter)->bFwCurrentInPSMode == _TRUE)
-						p2p_ps_wk_cmd(padapter, P2P_PS_ENABLE, 1);
-				} else if (pwdinfo->noa_num > 0) {
-					pwdinfo->p2p_ps_mode = P2P_PS_NOA;
-					p2p_ps_wk_cmd(padapter, P2P_PS_ENABLE, 1);
-				} else if (pwdinfo->p2p_ps_mode > P2P_PS_NONE)
-					p2p_ps_wk_cmd(padapter, P2P_PS_DISABLE, 1);
-			}
-
 			break; /* find target, just break. */
 		}
 
@@ -4563,11 +4549,51 @@ void process_p2p_ps_ie(PADAPTER padapter, u8 *IEs, u32 IELength)
 
 	}
 
-	if (find_p2p == _TRUE) {
-		if ((pwdinfo->p2p_ps_mode > P2P_PS_NONE) && (find_p2p_ps == _FALSE))
-			p2p_ps_wk_cmd(padapter, P2P_PS_DISABLE, 1);
+	/*
+	 * Only a P2P client of its group owner follows the owner's schedule:
+	 * every station connect takes the client role once P2P was used, so the
+	 * link must also be a group one (rtw_p2p_ps_group_link()). Any other
+	 * beacon turns a running schedule off (rtw_p2p_ps_beacon()).
+	 */
+	act = rtw_p2p_ps_beacon(rtw_p2p_chk_role(pwdinfo, P2P_ROLE_CLIENT),
+				rtw_p2p_ps_group_link(padapter), find_p2p, find_p2p_ps,
+				pwdinfo->p2p_ps_mode > P2P_PS_NONE);
+
+	if (act == RTW_P2P_PS_BCN_FOLLOW) {
+		noa_index = noa.index;
+
+		if ((pwdinfo->p2p_ps_mode == P2P_PS_NONE) ||
+		    (noa_index != pwdinfo->noa_index)) { /* if index change, driver should reconfigure related setting. */
+			pwdinfo->noa_index = noa_index;
+			pwdinfo->opp_ps = noa.ctwindow_oppps >> 7;
+			pwdinfo->ctwindow = noa.ctwindow_oppps & 0x7F;
+
+			/* NoA length should be n*(13) + 2 */
+			for (noa_num = 0; noa_num < noa.descs; noa_num++) {
+				const u8 *desc = noa.desc + noa_num * RTW_P2P_NOA_DESC;
+
+				pwdinfo->noa_count[noa_num] = desc[0];
+				_rtw_memcpy(&pwdinfo->noa_duration[noa_num], desc + 1, 4);
+				_rtw_memcpy(&pwdinfo->noa_interval[noa_num], desc + 5, 4);
+				_rtw_memcpy(&pwdinfo->noa_start_time[noa_num], desc + 9, 4);
+			}
+			pwdinfo->noa_num = noa_num;
+
+			if (pwdinfo->opp_ps == 1) {
+				pwdinfo->p2p_ps_mode = P2P_PS_CTWINDOW;
+				/* driver should wait LPS for entering CTWindow */
+				if (adapter_to_pwrctl(padapter)->bFwCurrentInPSMode == _TRUE)
+					p2p_ps_wk_cmd(padapter, P2P_PS_ENABLE, 1);
+			} else if (pwdinfo->noa_num > 0) {
+				pwdinfo->p2p_ps_mode = P2P_PS_NOA;
+				p2p_ps_wk_cmd(padapter, P2P_PS_ENABLE, 1);
+			} else if (pwdinfo->p2p_ps_mode > P2P_PS_NONE)
+				p2p_ps_wk_cmd(padapter, P2P_PS_DISABLE, 1);
+		}
 	}
 
+	if (act == RTW_P2P_PS_BCN_STOP)
+		p2p_ps_wk_cmd(padapter, P2P_PS_DISABLE, 1);
 }
 
 void p2p_ps_wk_hdl(_adapter *padapter, u8 p2p_ps_state)

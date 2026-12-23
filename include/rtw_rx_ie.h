@@ -486,6 +486,14 @@ static inline int rtw_p2p_noa_parse(const u8 *data, u32 len, u32 max_descs, stru
  * client: the interface has the P2P client role; group: the link is a P2P
  * group one; p2p_ie: the beacon has a P2P element; noa: one of its P2P
  * elements holds a Notice of Absence that parsed; running: a schedule is on.
+ *
+ * Only a P2P client of its group owner follows the owner's schedule, and
+ * the role alone does not say so: every station connect takes the client
+ * role once P2P was used on the interface, whatever network it joins. Any
+ * other beacon turns a running schedule off: one without a P2P element (an
+ * ordinary network's beacons carry none, so no honest beacon of one would
+ * ever clear it), one whose P2P element holds no Notice of Absence, and
+ * every beacon a station that is not a group client receives.
  */
 enum rtw_p2p_ps_bcn {
 	RTW_P2P_PS_BCN_NONE,
@@ -496,11 +504,9 @@ enum rtw_p2p_ps_bcn {
 static inline enum rtw_p2p_ps_bcn rtw_p2p_ps_beacon(int client, int group, int p2p_ie, int noa,
 						      int running)
 {
-	(void)client;
-	(void)group;
-	if (p2p_ie && noa)
+	if (client && group && p2p_ie && noa)
 		return RTW_P2P_PS_BCN_FOLLOW;
-	return running && p2p_ie ? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;
+	return running ? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;
 }
 
 /*

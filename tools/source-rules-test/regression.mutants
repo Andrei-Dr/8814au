@@ -4263,3 +4263,43 @@ perl s/(\t\trtw_cfg80211_rx_action_p2p\(padapter, precv_frame\);\n)\t\treturn _S
 mutant regression 1959 (p2p-presence.rules): a received notice of absence starts the driver's own power save, outside every test
 file core/rtw_mlme_ext.c
 perl s/(\t\tcase P2P_NOTICE_OF_ABSENCE:\n\n)(\t\t\tbreak;)/$1\t\t\tp2p_ps_wk_cmd(padapter, P2P_PS_ENABLE, 1);\n$2/
+
+mutant regression 1890 (p2p-noa-role.rules): the P2P client role is no longer asked, so any station on a P2P group link follows a schedule
+file core/rtw_p2p.c
+perl s/act = rtw_p2p_ps_beacon\(rtw_p2p_chk_role\(pwdinfo, P2P_ROLE_CLIENT\),\n/act = rtw_p2p_ps_beacon(_TRUE,\n/
+
+mutant regression 1891 (p2p-noa-role.rules): the link is no longer asked, so the client role every connect takes follows an ordinary network's beacons
+file core/rtw_p2p.c
+perl s/\t\t\t\trtw_p2p_ps_group_link\(padapter\), find_p2p, find_p2p_ps,/\t\t\t\t_TRUE, find_p2p, find_p2p_ps,/
+
+mutant regression 1892 (p2p-noa-role.rules): the interface type is no longer read under cfg80211, so every link counts as a group one
+file core/rtw_p2p.c
+perl s/\tif \(padapter->wdinfo\.driver_interface == DRIVER_CFG80211\)\n\t\treturn padapter->rtw_wdev->iftype == NL80211_IFTYPE_P2P_CLIENT;\n//
+
+mutant regression 1893 (p2p-noa-role.rules): a beacon without a P2P element no longer turns a running schedule off
+file include/rtw_rx_ie.h
+perl s/return running \? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;/return running && p2p_ie ? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;/
+
+mutant regression 1894 (p2p-noa-role.rules): any Notice of Absence is followed again, whatever the role and the link
+file include/rtw_rx_ie.h
+perl s/if \(client && group && p2p_ie && noa\)/if (p2p_ie \&\& noa)/
+
+mutant regression 1895 (p2p-noa-role.rules): the schedule is stored on every answer but a stop
+file core/rtw_p2p.c
+perl s/\tif \(act == RTW_P2P_PS_BCN_FOLLOW\) \{\n/\tif (act != RTW_P2P_PS_BCN_STOP) {\n/
+
+mutant regression 1896 (p2p-noa-role.rules): a stop answer no longer turns the schedule off
+file core/rtw_p2p.c
+perl s/\tif \(act == RTW_P2P_PS_BCN_STOP\)\n\t\tp2p_ps_wk_cmd\(padapter, P2P_PS_DISABLE, 1\);\n//
+
+mutant regression 1897 (p2p-noa-role.rules): the attribute search applies power save itself, ahead of the decision
+file core/rtw_p2p.c
+perl s/(\t\t\tfind_p2p_ps = _TRUE;\n)/$1\t\t\tp2p_ps_wk_cmd(padapter, P2P_PS_ENABLE, 1);\n/
+
+mutant regression 1898 (p2p-noa-role.rules): an attribute is taken as a Notice of Absence without its fixed bytes parsed, so the store reads a schedule that was never filled
+file core/rtw_p2p.c
+perl s/\t\tif \(rtw_p2p_noa_parse\(noa_attr, attr_contentlen, P2P_MAX_NOA_NUM, &noa\)\) \{\n/\t\tif (noa_attr) {\n/
+
+mutant regression 1899 (p2p-noa-role.rules): a group client renews its owner's schedule only when the index stays the same
+file core/rtw_p2p.c
+perl s/\(noa_index != pwdinfo->noa_index\)\)/(noa_index == pwdinfo->noa_index))/

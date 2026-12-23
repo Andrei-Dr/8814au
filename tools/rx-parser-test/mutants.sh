@@ -682,6 +682,12 @@ mutant "NoA: descriptors taken from a length that is no whole number of them" $I
 	's/\tif \(\(len - RTW_P2P_NOA_FIXED\) % RTW_P2P_NOA_DESC\)\n\t\tn = 0;\n//'
 mutant "NoA: more descriptors than the caller holds" $I \
 	's/noa->descs = n < max_descs \? n : max_descs;/noa->descs = n;/'
+mutant "P2P power save: a beacon followed without the client role" $I \
+	's/if \(client && group && p2p_ie && noa\)/if (group && p2p_ie && noa)/'
+mutant "P2P power save: a beacon followed on a link that is no group one" $I \
+	's/if \(client && group && p2p_ie && noa\)/if (client && p2p_ie && noa)/'
+mutant "P2P power save: a beacon without a P2P element keeps the schedule" $I \
+	's/return running \? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;/return running && p2p_ie ? RTW_P2P_PS_BCN_STOP : RTW_P2P_PS_BCN_NONE;/'
 mutant "group info: descriptor written without room for it" $I \
 	's/if \(n > room \|\| n - 1 > 255\)/if (n - 1 > 255)/'
 mutant "group info: descriptor longer than its length byte written" $I \
