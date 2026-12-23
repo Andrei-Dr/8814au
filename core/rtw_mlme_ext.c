@@ -12166,6 +12166,8 @@ void start_clnt_join(_adapter *padapter)
 	 * capability field in every entry.
 	 */
 	if (pnetwork->InfrastructureMode == Ndis802_11Infrastructure) {
+		Set_MSR(padapter, WIFI_FW_STATION_STATE);
+
 		/*
 		 * A join starts with no association request kept: the one of the
 		 * association before it goes here, before the join's state lets
@@ -12173,8 +12175,6 @@ void start_clnt_join(_adapter *padapter)
 		 * the join is kept (OnAssocRsp()).
 		 */
 		rtw_buf_free(&padapter->mlmepriv.assoc_req, &padapter->mlmepriv.assoc_req_len);
-
-		Set_MSR(padapter, WIFI_FW_STATION_STATE);
 
 		val8 = (pmlmeinfo->auth_algo == dot11AuthAlgrthm_8021X) ? 0xcc : 0xcf;
 
