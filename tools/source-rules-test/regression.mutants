@@ -2188,3 +2188,63 @@ perl s/(\tbssrate_len = index;\n)/\tbssrate[index++] = pmlmeinfo->network.Suppor
 mutant regression 1355 (assoc-rates.rules): a value the station does not support is stored at the walk's place in the network's list, past the bound
 file core/rtw_mlme_ext.c
 perl s/(\t\t\t\/\* the rate is not supported by STA \*\/\n)/$1\t\t\tbssrate[i] = pmlmeinfo->network.SupportedRates[i];\n/
+
+mutant regression 1371 (mgnt-free.rules): a probe response that is not built leaves with its frame and its buffer
+file core/rtw_mlme_ext.c
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
+
+mutant regression 1372 (mgnt-free.rules): a probe response that is not built gives its frame back and keeps the buffer
+file core/rtw_mlme_ext.c
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n/$1/
+
+mutant regression 1373 (mgnt-free.rules): the probe response builder's exit stands ahead of the two frees
+file core/rtw_mlme_ext.c
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n)(\t+rtw_free_xmitbuf\([^\n]*\n\t+rtw_free_xmitframe\([^\n]*\n)(\t+return;\n)/$1$3$2/
+
+mutant regression 1374 (mgnt-free.rules): a probe response that is not built gives its buffer back and keeps the frame
+file core/rtw_mlme_ext.c
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n\t+rtw_free_xmitbuf\([^\n]*\n)\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
+
+mutant regression 1375 (mgnt-free.rules): a probe response's frame goes back to its pool before the buffer is read from it
+file core/rtw_mlme_ext.c
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n)(\t+rtw_free_xmitbuf\([^\n]*\n)(\t+rtw_free_xmitframe\([^\n]*\n)/$1$3$2/
+
+mutant regression 1376 (mgnt-free.rules): the probe response builder has one more exit between the allocation and the hand-over, with nothing given back
+file core/rtw_mlme_ext.c
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n(?:\t\t[^\n]*\n){3}\t\}\n)/$1\tif (cur_network->IELength < _FIXED_IE_LENGTH_)\n\t\treturn;\n/
+
+mutant regression 1377 (mgnt-free.rules): the probe response builder leaves through a goto between the allocation and the hand-over
+file core/rtw_mlme_ext.c
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n(?:\t\t[^\n]*\n){3}\t\}\n)/$1\tif (cur_network->IELength < _FIXED_IE_LENGTH_)\n\t\tgoto out;\n/
+
+mutant regression 1378 (mgnt-free.rules): an association response that is not built leaves with its frame and its buffer
+file core/rtw_mlme_ext.c
+perl s/(set_frame_sub_type\(pwlanhdr, pkt_type\);\n\telse \{\n[^\n]*\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
+
+mutant regression 1379 (mgnt-free.rules): an association response that is not built gives its frame back and keeps the buffer
+file core/rtw_mlme_ext.c
+perl s/(set_frame_sub_type\(pwlanhdr, pkt_type\);\n\telse \{\n[^\n]*\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n/$1/
+
+mutant regression 1380 (mgnt-free.rules): the association response builder's exit stands ahead of the two frees
+file core/rtw_mlme_ext.c
+perl s/(set_frame_sub_type\(pwlanhdr, pkt_type\);\n\telse \{\n[^\n]*\n)(\t+rtw_free_xmitbuf\([^\n]*\n\t+rtw_free_xmitframe\([^\n]*\n)(\t+return;\n)/$1$3$2/
+
+mutant regression 1381 (mgnt-free.rules): an association response that is not built gives its buffer back and keeps the frame
+file core/rtw_mlme_ext.c
+perl s/(set_frame_sub_type\(pwlanhdr, pkt_type\);\n\telse \{\n[^\n]*\n\t+rtw_free_xmitbuf\([^\n]*\n)\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
+
+mutant regression 1382 (mgnt-free.rules): an association response's frame goes back to its pool before the buffer is read from it
+file core/rtw_mlme_ext.c
+perl s/(set_frame_sub_type\(pwlanhdr, pkt_type\);\n\telse \{\n[^\n]*\n)(\t+rtw_free_xmitbuf\([^\n]*\n)(\t+rtw_free_xmitframe\([^\n]*\n)/$1$3$2/
+
+mutant regression 1383 (mgnt-free.rules): the association response builder has one more exit between the allocation and the hand-over, with nothing given back
+file core/rtw_mlme_ext.c
+perl s/(set_frame_sub_type\(pwlanhdr, pkt_type\);\n\telse \{\n(?:\t\t[^\n]*\n){4}\t\}\n)/$1\tif (!pstat->cmn.aid)\n\t\treturn;\n/
+
+mutant regression 1384 (mgnt-free.rules): the association response builder leaves through a goto between the allocation and the hand-over
+file core/rtw_mlme_ext.c
+perl s/(set_frame_sub_type\(pwlanhdr, pkt_type\);\n\telse \{\n(?:\t\t[^\n]*\n){4}\t\}\n)/$1\tif (!pstat->cmn.aid)\n\t\tgoto out;\n/
+
+mutant regression 1385 (mgnt-free.rules): the association response builder takes its exit for a reassociation response too, which is then never built
+file core/rtw_mlme_ext.c
+perl s/if \(\(pkt_type == WIFI_ASSOCRSP\) \|\| \(pkt_type == WIFI_REASSOCRSP\)\)\n(\t+set_frame_sub_type\(pwlanhdr, pkt_type\);)/if (pkt_type == WIFI_ASSOCRSP)\n$1/

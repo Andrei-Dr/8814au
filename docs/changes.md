@@ -156,6 +156,7 @@ What this fork changes against its upstream, each change with its commit and how
 | A data frame from a device the interface has no association with is no longer answered while a scan has the radio or from an interface with no link and no running AP, where anyone in range could make the adapter transmit a deauthentication on the channel a scan was listening on, and on the operating channel the answer is limited to one in 10 s per station interface and one in 100 ms per AP (host tests, code review; not yet run on hardware) | d4425b7 |
 | Station mode: an association request carries no more shared rates than the array it is built from holds, where a network whose rate list held more values the station supports than that, repeats counted, made the builder write behind the array on its stack (source rules with mutants; not run on hardware) | |
 | Station mode: an authentication frame and an association response are taken only from the BSS being joined, by the frame's transmitter and BSSID (host test and source rules with mutants; not run on hardware) | |
+| A probe response or an association response that its builder gives up on returns its frame and its buffer to the management transmit pools, which lost both before; this is the same flaw as CVE-2026-100076 in the Linux kernel's staging rtl8723bs, and no way to reach either exit was found in this driver (source rules with mutants; not run on hardware) | |
 
 </details>
 
