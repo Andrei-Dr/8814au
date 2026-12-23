@@ -1880,8 +1880,9 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 	u8 *prsnie, *ppairwise_cipher;
 	u8 i, k;
 	u8 ccmp_included = 0, rsnie_included = 0;
+	u8 ft_included = 0;
 	u16 j, pairwise_count;
-	u8 SNonce[32];
+	u8 SNonce[32] = {0};
 	u32 timeout_interval = TDLS_TPK_RESEND_COUNT;
 	sint parsing_length;	/* Frame body length, without icv_len */
 	PNDIS_802_11_VARIABLE_IEs	pIE;
@@ -1913,6 +1914,10 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 			 - LLC_HEADER_SIZE
 			 - ETH_TYPE_LEN
 			 - PAYLOAD_TYPE_LEN;
+
+	/* a frame that does not hold its dialog token gets no entry and no answer */
+	if (parsing_length < 3)
+		goto exit;
 
 	if (ptdls_sta == NULL) {
 		ptdls_sta = rtw_alloc_stainfo(pstapriv, psa);
@@ -2015,6 +2020,7 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 						goto walk_end;
 					}
 					_rtw_memcpy(SNonce, (ptr + j + 52), 32);
+					ft_included = 1;
 				}
 				break;
 			case _TIMEOUT_ITVL_IE_:
@@ -2075,9 +2081,14 @@ walk_end:
 #endif /* CONFIG_WFD */
 		}
 
+		/* an encrypted request that carries no fast transition element has no nonce to keep */
+		if (txmgmt.status_code == _STATS_SUCCESSFUL_ && prx_pkt_attrib->encrypt && ft_included == 0)
+			txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
+
 		ptdls_sta->tdls_sta_state |= TDLS_INITIATOR_STATE;
 		if (prx_pkt_attrib->encrypt) {
-			_rtw_memcpy(ptdls_sta->SNonce, SNonce, 32);
+			if (ft_included)
+				_rtw_memcpy(ptdls_sta->SNonce, SNonce, 32);
 
 			if (timeout_interval <= 300)
 				ptdls_sta->TDLS_PeerKey_Lifetime = TDLS_TPK_RESEND_COUNT;
@@ -2132,7 +2143,7 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 	sint parsing_length;	/* Frame body length, without icv_len */
 	PNDIS_802_11_VARIABLE_IEs	pIE;
 	u8 FIXED_IE = 7;
-	u8 ANonce[32];
+	u8 ANonce[32] = {0};
 	u8  *pftie = NULL, *ptimeout_ie = NULL, *plinkid_ie = NULL, *prsnie = NULL, *pftie_mic = NULL, *ppairwise_cipher = NULL;
 	u16 pairwise_count, j, k;
 	u8 verify_ccmp = 0;
@@ -2154,6 +2165,10 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 			 - LLC_HEADER_SIZE
 			 - ETH_TYPE_LEN
 			 - PAYLOAD_TYPE_LEN;
+
+	/* a frame that does not hold its status code is refused as a failure status is */
+	if (parsing_length < 4)
+		goto bad_ie;
 
 	_rtw_memcpy(&status_code, ptr + 2, 2);
 
@@ -2260,6 +2275,10 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 	}
 
+	/* an encrypted response that carries no fast transition element has no nonce to keep */
+	if (prx_pkt_attrib->encrypt && pftie == NULL)
+		goto bad_ie;
+
 	ptdls_sta->bssratelen = supportRateNum;
 	_rtw_memcpy(ptdls_sta->bssrateset, supportRate, supportRateNum);
 	_rtw_memcpy(ptdls_sta->ANonce, ANonce, 32);
@@ -2349,6 +2368,10 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 			 - LLC_HEADER_SIZE
 			 - ETH_TYPE_LEN
 			 - PAYLOAD_TYPE_LEN;
+
+	/* a frame that does not hold its status code is refused as a failure status is */
+	if (parsing_length < 4)
+		goto bad_ie;
 
 	_rtw_memcpy(&status_code, ptr + 2, 2);
 
@@ -2475,7 +2498,6 @@ int On_TDLS_Dis_Req(_adapter *padapter, union recv_frame *precv_frame)
 
 	_rtw_memset(&txmgmt, 0x00, sizeof(struct tdls_txmgmt));
 	ptr += prx_pkt_attrib->hdrlen + prx_pkt_attrib->iv_len + LLC_HEADER_SIZE + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN;
-	txmgmt.dialog_token = *(ptr + 2);
 	_rtw_memcpy(&txmgmt.peer, precv_frame->u.hdr.attrib.src, ETH_ALEN);
 	txmgmt.action_code = TDLS_DISCOVERY_RESPONSE;
 	parsing_length = ((union recv_frame *)precv_frame)->u.hdr.len
@@ -2485,6 +2507,12 @@ int On_TDLS_Dis_Req(_adapter *padapter, union recv_frame *precv_frame)
 			 - LLC_HEADER_SIZE
 			 - ETH_TYPE_LEN
 			 - PAYLOAD_TYPE_LEN;
+
+	/* a frame that does not hold its dialog token gets no answer */
+	if (parsing_length < 3)
+		goto exit;
+
+	txmgmt.dialog_token = *(ptr + 2);
 
 	/* Parsing information element */
 	for (j = FIXED_IE; j < parsing_length;) {
@@ -2528,7 +2556,20 @@ int On_TDLS_Teardown(_adapter *padapter, union recv_frame *precv_frame, struct s
 	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
 	struct sta_priv	*pstapriv = &padapter->stapriv;
 	_irqL irqL;
+	sint parsing_length;	/* Frame body length, without icv_len */
 	u8 reason;
+
+	parsing_length = ((union recv_frame *)precv_frame)->u.hdr.len
+			 - prx_pkt_attrib->hdrlen
+			 - prx_pkt_attrib->iv_len
+			 - prx_pkt_attrib->icv_len
+			 - LLC_HEADER_SIZE
+			 - ETH_TYPE_LEN
+			 - PAYLOAD_TYPE_LEN;
+
+	/* a frame that does not hold its reason code is ignored */
+	if (parsing_length < 3)
+		return _SUCCESS;
 
 	reason = *(ptr + prx_pkt_attrib->hdrlen + prx_pkt_attrib->iv_len + LLC_HEADER_SIZE + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN + 2);
 	RTW_INFO("[TDLS] %s Reason code(%d)\n", __FUNCTION__, reason);
@@ -2561,8 +2602,21 @@ int On_TDLS_Peer_Traffic_Indication(_adapter *padapter, union recv_frame *precv_
 	struct rx_pkt_attrib	*pattrib = &precv_frame->u.hdr.attrib;
 	u8 *ptr = precv_frame->u.hdr.rx_data;
 	struct tdls_txmgmt txmgmt;
+	sint parsing_length;	/* Frame body length, without icv_len */
 
 	ptr += pattrib->hdrlen + pattrib->iv_len + LLC_HEADER_SIZE + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN;
+	parsing_length = ((union recv_frame *)precv_frame)->u.hdr.len
+			 - pattrib->hdrlen
+			 - pattrib->iv_len
+			 - pattrib->icv_len
+			 - LLC_HEADER_SIZE
+			 - ETH_TYPE_LEN
+			 - PAYLOAD_TYPE_LEN;
+
+	/* a frame that does not hold its dialog token is ignored */
+	if (parsing_length < 3)
+		return _SUCCESS;
+
 	_rtw_memset(&txmgmt, 0x00, sizeof(struct tdls_txmgmt));
 
 		txmgmt.dialog_token = *(ptr + 2);
@@ -2671,6 +2725,10 @@ sint On_TDLS_Ch_Switch_Req(_adapter *padapter, union recv_frame *precv_frame, st
 			 - LLC_HEADER_SIZE
 			 - ETH_TYPE_LEN
 			 - PAYLOAD_TYPE_LEN;
+
+	/* a frame that does not hold its target channel fails like a switch that is not allowed */
+	if (parsing_length < 3)
+		return _FAIL;
 
 	pchsw_info->off_ch_num = *(ptr + 2);
 
@@ -2789,6 +2847,10 @@ sint On_TDLS_Ch_Switch_Rsp(_adapter *padapter, union recv_frame *precv_frame, st
 			 - LLC_HEADER_SIZE
 			 - ETH_TYPE_LEN
 			 - PAYLOAD_TYPE_LEN;
+
+	/* a frame that does not hold its status code is refused as a failure status is */
+	if (parsing_length < 4)
+		goto bad_ie;
 
 	_rtw_memcpy(&status_code, ptr + 2, 2);
 

@@ -1057,6 +1057,7 @@ sint OnTDLS(_adapter *adapter, union recv_frame *precv_frame)
 	u8 *ptr = precv_frame->u.hdr.rx_data;
 	struct sta_priv *pstapriv = &(adapter->stapriv);
 	struct sta_info *ptdls_sta = NULL;
+	sint body_len;	/* Frame body length, without icv_len */
 
 	/* point to action field */
 	paction += pattrib->hdrlen
@@ -1065,6 +1066,20 @@ sint OnTDLS(_adapter *adapter, union recv_frame *precv_frame)
 		   + ETH_TYPE_LEN
 		   + PAYLOAD_TYPE_LEN
 		   + category_field;
+
+	body_len = precv_frame->u.hdr.len
+		   - pattrib->hdrlen
+		   - pattrib->iv_len
+		   - pattrib->icv_len
+		   - SNAP_SIZE
+		   - ETH_TYPE_LEN
+		   - PAYLOAD_TYPE_LEN;
+
+	/* the category is there; the action code behind it must be too, before it is read */
+	if (body_len < 2) {
+		ret = _FAIL;
+		goto exit;
+	}
 
 	RTW_INFO("[TDLS] Recv %s from "MAC_FMT" with SeqNum = %d\n", rtw_tdls_action_txt(*paction), MAC_ARG(pattrib->src), GetSequence(get_recvframe_data(precv_frame)));
 
@@ -1127,6 +1142,11 @@ sint OnTDLS(_adapter *adapter, union recv_frame *precv_frame)
 #ifdef CONFIG_WFD
 	/* First byte of WFA OUI */
 	case 0x50:
+		/* the OUI and the type behind the category must be there too */
+		if (body_len < 5) {
+			ret = _FAIL;
+			break;
+		}
 		if (_rtw_memcmp(WFA_OUI, paction, 3)) {
 			/* Probe request frame */
 			if (*(paction + 3) == 0x04) {
