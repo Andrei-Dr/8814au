@@ -9475,12 +9475,40 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 
 	RTW_INFO("RTW_Tx:tx_ch=%d, no_cck=%u, da="MAC_FMT"\n", tx_ch, no_cck, MAC_ARG(GetAddr1Ptr(buf)));
 #ifdef CONFIG_P2P
+	/*
+	 * The frame is nl80211's. Built with one channel under concurrency, or
+	 * with the invitation workaround, rtw_p2p_check_frames() rewrites the
+	 * channels and an invitation status of a P2P frame to send: there it
+	 * looks at the driver's copy, a P2P frame is sent from that copy, and
+	 * the TX status reports the caller's frame as it was handed over.
+	 * Without those options it writes nothing and needs no copy.
+	 */
+#if (defined(CONFIG_CONCURRENT_MODE) && defined(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT)) || defined(CONFIG_P2P_INVITE_IOT)
+	{
+		u8 *p2p_buf = rtw_malloc(len);
+
+		if (!p2p_buf) {
+			ret = -ENOMEM;
+			goto exit;
+		}
+		_rtw_memcpy(p2p_buf, buf, len);
+		type = rtw_p2p_check_frames(padapter, p2p_buf, len, _TRUE);
+		if (type >= 0) {
+			is_p2p = 1;
+			no_cck = 1; /* force no CCK for P2P frames */
+			dump_buf = p2p_buf;
+			goto dump;
+		}
+		rtw_mfree(p2p_buf, len);
+	}
+#else
 	type = rtw_p2p_check_frames(padapter, buf, len, _TRUE);
 	if (type >= 0) {
 		is_p2p = 1;
 		no_cck = 1; /* force no CCK for P2P frames */
 		goto dump;
 	}
+#endif
 #endif
 #ifdef CONFIG_RTW_MESH
 	if (MLME_IS_MESH(padapter)) {
