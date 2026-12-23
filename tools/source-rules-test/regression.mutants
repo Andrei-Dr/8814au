@@ -2943,3 +2943,7 @@ perl s/(\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n\n)\tif \(psta_bmc->sl
 mutant regression 2139 (ap-beacon-data.rules): a walk over the joined network's elements with no bound on an element's length is put back under the name it had
 file core/rtw_wlan_util.c
 perl s/\z/\nunsigned int is_ap_in_wep(_adapter *padapter)\n{\n\tu32 i;\n\tWLAN_BSSID_EX *cur_network = &padapter->mlmeextpriv.mlmext_info.network;\n\n\tfor (i = sizeof(NDIS_802_11_FIXED_IEs); i < cur_network->IELength;)\n\t\ti += ((PNDIS_802_11_VARIABLE_IEs)(cur_network->IEs + i))->Length + 2;\n\n\treturn _TRUE;\n}\n/
+
+mutant regression 2138 (scan-age.rules): the report of a scan result gives up on an entry whose elements include a WAPI element
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\tgoto exit;\n\t\}\n\n)(\tchannel = pnetwork->network\.Configuration\.DSConfig;\n)/$1#ifndef CONFIG_WAPI_SUPPORT\n\t{\n\t\tu16 wapi_len = 0;\n\n\t\tif (rtw_get_wapi_ie(pnetwork->network.IEs, pnetwork->network.IELength, NULL, &wapi_len) > 0) {\n\t\t\tif (wapi_len > 0) {\n\t\t\t\tRTW_INFO("%s, no support wapi!\\n", __FUNCTION__);\n\t\t\t\tgoto exit;\n\t\t\t}\n\t\t}\n\t}\n#endif \/* !CONFIG_WAPI_SUPPORT *\/\n\n$2/
