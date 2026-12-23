@@ -4655,3 +4655,19 @@ perl s/(\tif \(OnTDLS\(padapter, prframe\) == _FAIL\) \{\n\t\t\trtw_free_recvfra
 mutant regression 2380 (tdls-rx.rules): a data frame the TDLS handlers refuse is freed and then handed on
 file core/rtw_recv.c
 perl s/(\tif \(OnTDLS\(padapter, prframe\) == _FAIL\) \{\n\t\t\trtw_free_recvframe\(prframe, pfree_recv_queue\);\n\t\t\tret = _FAIL;\n)\t\t\tgoto _exit_recv_func;\n/$1/
+
+mutant regression 2374 (tdls-rx.rules): a TDLS setup request's nonce is filled from a source that is not random
+file core/rtw_tdls.c
+perl s/get_random_bytes\(ptdls_sta->SNonce, sizeof\(ptdls_sta->SNonce\)\);/{ u32 time = rtw_get_current_time(); _rtw_memcpy(ptdls_sta->SNonce, (u8 *)&time, 4); }/
+
+mutant regression 2375 (tdls-rx.rules): a TDLS setup request's nonce is drawn over part of the field only
+file core/rtw_tdls.c
+perl s/get_random_bytes\(ptdls_sta->SNonce, sizeof\(ptdls_sta->SNonce\)\);/get_random_bytes(ptdls_sta->SNonce, 4);/
+
+mutant regression 2376 (tdls-rx.rules): a TDLS setup response's nonce is filled from a source that is not random
+file core/rtw_tdls.c
+perl s/get_random_bytes\(ptdls_sta->ANonce, sizeof\(ptdls_sta->ANonce\)\);/{ u32 time = rtw_get_current_time(); _rtw_memcpy(ptdls_sta->ANonce, (u8 *)&time, 4); }/
+
+mutant regression 2377 (tdls-rx.rules): a TDLS setup response's nonce is drawn over part of the field only
+file core/rtw_tdls.c
+perl s/get_random_bytes\(ptdls_sta->ANonce, sizeof\(ptdls_sta->ANonce\)\);/get_random_bytes(ptdls_sta->ANonce, 4);/

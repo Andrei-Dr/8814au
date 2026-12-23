@@ -3007,17 +3007,11 @@ void rtw_build_tdls_setup_req_ies(_adapter *padapter, struct xmit_frame *pxmitfr
 	struct registry_priv	*pregistrypriv = &padapter->registrypriv;
 	struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
 	struct pkt_attrib	*pattrib = &pxmitframe->attrib;
-	int i = 0 ;
-	u32 time;
 	u8 *pframe_head;
 
-	/* SNonce */
-	if (pattrib->encrypt) {
-		for (i = 0; i < 8; i++) {
-			time = rtw_get_current_time();
-			_rtw_memcpy(&ptdls_sta->SNonce[4 * i], (u8 *)&time, 4);
-		}
-	}
+	/* SNonce: a fresh random value for every setup */
+	if (pattrib->encrypt)
+		get_random_bytes(ptdls_sta->SNonce, sizeof(ptdls_sta->SNonce));
 
 	pframe_head = pframe;	/* For rtw_tdls_set_ht_cap() */
 
@@ -3083,17 +3077,12 @@ void rtw_build_tdls_setup_rsp_ies(_adapter *padapter, struct xmit_frame *pxmitfr
 	struct registry_priv	*pregistrypriv = &padapter->registrypriv;
 	struct mlme_ext_priv	*pmlmeext = &(padapter->mlmeextpriv);
 	struct pkt_attrib	*pattrib = &pxmitframe->attrib;
-	u8 k; /* for random ANonce */
 	u8  *pftie = NULL, *ptimeout_ie = NULL, *plinkid_ie = NULL, *prsnie = NULL, *pftie_mic = NULL;
-	u32 time;
 	u8 *pframe_head;
 
-	if (pattrib->encrypt) {
-		for (k = 0; k < 8; k++) {
-			time = rtw_get_current_time();
-			_rtw_memcpy(&ptdls_sta->ANonce[4 * k], (u8 *)&time, 4);
-		}
-	}
+	/* ANonce: a fresh random value for every setup */
+	if (pattrib->encrypt)
+		get_random_bytes(ptdls_sta->ANonce, sizeof(ptdls_sta->ANonce));
 
 	pframe_head = pframe;
 
