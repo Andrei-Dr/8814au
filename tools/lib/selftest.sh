@@ -68,7 +68,7 @@ expect "the last line is not \"2 of 8 mutants killed, 2 survived, 4 aborted\"" [
 log=$(sed -n 's/^ABORTED  m4 a crash (exit 134, no failure line; log: \(.*\))$/\1/p' out.txt)
 expect "the crash's log is not kept with its name and exit" sh -c 'grep -qx "mutant m4 a crash" "$1" && grep -qx "exit 134" "$1" && grep -qx "case 4" "$1"' sh "${log:-/nonexistent}"
 klog=$(sed -n 's/^mutant logs: //p' out.txt)
-expect "the logs directory is not named, or is not beside the runner" [ -n "$klog" ] && [ "$(dirname "${klog:-/}")" = "$w/tool" ]
+expect "the logs directory is not named, or is not beside the runner" sh -c '[ -n "$1" ] && [ "$(dirname "$1")" = "$2" ]' sh "$klog" "$w/tool"
 expect "not every judged mutant has its log kept" [ "$(ls "${klog:-/nonexistent}" 2>/dev/null | wc -l | tr -d ' ')" = 8 ]
 
 # a clean run: every mutant killed with its line; exit 0

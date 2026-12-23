@@ -106,5 +106,5 @@ for m in ./*.mutants; do
 done
 
 rm -rf "$tmp" "$tmp.log" "$tmp.gen" "$tmp.known"
-mv_summary; r=$?
-[ "$r" = 0 ] && [ "$bad" = 0 ]
+[ "$bad" = 0 ] || echo "$bad unknown lines in the .mutants files"
+mv_summary && [ "$bad" = 0 ]

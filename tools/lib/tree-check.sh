@@ -2,19 +2,28 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # Every tools/*/mutants.sh takes its verdicts from mutant-verdict.sh: it
-# sources the helper, declares its own failure-line shape (MV_FAIL=), ends
-# with mv_summary, and prints no verdict line of its own (no bare "killed",
-# "SURVIVED", "STALE" or "NOBUILD" echo, where a kill could be counted
-# without its failure line).
+# sources the helper, declares its own failure-line shape (MV_FAIL=, not one
+# that matches any line), calls mv_init, ends with mv_summary as its last
+# command (so the run's exit is the summary's, not ended by "|| ..." or a
+# later command), and prints no verdict line of its own (no bare "killed",
+# "SURVIVED", "ABORTED", "STALE" or "NOBUILD" by echo or printf, where a
+# kill could be counted without its failure line). It reads the text only:
+# an exit taken on some path before the summary is for review to see.
 cd "$(dirname "$0")/.." || exit 2
+verdict="(echo|printf) [\"']?(killed|SURVIVED|ABORTED|STALE|NOBUILD)[ \"'\\\\]"
 fail=0 n=0
 for f in */mutants.sh; do
 	n=$((n + 1))
 	why=
+	last=$(grep -vE '^[[:space:]]*(#|$)' "$f" | tail -n 1)
 	grep -Eq '^[[:space:]]*\. [^#]*lib/mutant-verdict\.sh' "$f" || why="does not source lib/mutant-verdict.sh"
 	[ -n "$why" ] || grep -Eq "^[[:space:]]*MV_FAIL=" "$f" || why="declares no failure-line shape (MV_FAIL=)"
-	[ -n "$why" ] || grep -Eq '^[[:space:]]*mv_summary' "$f" || why="does not end with mv_summary"
-	[ -n "$why" ] || ! grep -Eq "echo [\"']?(killed|SURVIVED|STALE|NOBUILD)[ \"']" "$f" || why="prints a verdict of its own: $(grep -nE "echo [\"']?(killed|SURVIVED|STALE|NOBUILD)[ \"']" "$f" | head -1 | cut -c1-80)"
+	[ -n "$why" ] || ! grep -Eq "^[[:space:]]*MV_FAIL=(''|\"\"|'\\^?\\.\\*?'|'\\^'|'\\$')?[[:space:]]*(#.*)?$" "$f" ||
+		why="declares a failure-line shape that matches any line"
+	[ -n "$why" ] || grep -Eq '^[[:space:]]*mv_init([[:space:]]|$)' "$f" || why="does not call mv_init"
+	[ -n "$why" ] || { printf '%s\n' "$last" | grep -Eq '^[[:space:]]*mv_summary([[:space:]]|$)' &&
+		! printf '%s\n' "$last" | grep -Eq '\|\||;'; } || why="does not end with mv_summary as its last command: $(printf '%s' "$last" | cut -c1-60)"
+	[ -n "$why" ] || ! grep -Eq "$verdict" "$f" || why="prints a verdict of its own: $(grep -nE "$verdict" "$f" | head -1 | cut -c1-80)"
 	if [ -n "$why" ]; then
 		echo "FAIL $f: $why"
 		fail=$((fail + 1))
