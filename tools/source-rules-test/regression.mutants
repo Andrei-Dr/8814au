@@ -3096,14 +3096,6 @@ mutant regression 2145 (mgnt-seq.rules): the setup response copies the sender's 
 file core/rtw_tdls.c
 perl s/(\nint On_TDLS_Setup_Rsp\(.*?)_rtw_memcpy\(supportRate, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate, pIE->data, pIE->Length)/s; s/(\nint On_TDLS_Setup_Rsp\(.*?)_rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length)/s
 
-mutant regression 2146 (mgnt-seq.rules): the setup request's walk reads an element whose body reaches past the frame
-file core/rtw_tdls.c
-perl s/(\nsint On_TDLS_Setup_Req\(.*?)\t\t\tif \(j \+ 2 \+ pIE->Length > parsing_length\)\n\t\t\t\tbreak;\n/$1/s
-
-mutant regression 2147 (mgnt-seq.rules): the setup response's walk reads an element whose header reaches past the frame
-file core/rtw_tdls.c
-perl s/(\nint On_TDLS_Setup_Rsp\(.*?)\t\tif \(j \+ 2 > parsing_length\)\n\t\t\tbreak;\n/$1/s
-
 mutant regression 2148 (ap-beacon-data.rules): the busy time of the survey answer is divided by the count of received frames with the 64-bit operator again
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\nstatic void rtw_cfg80211_set_survey_info_with_find_best_channel\(.*?)time_busy = rtw_division64\(ch_set\[idx\]\.rx_count \* time, total_rx_cnt\);/$1time_busy = ch_set[idx].rx_count * time \/ total_rx_cnt;/s
@@ -3111,3 +3103,83 @@ perl s/(\nstatic void rtw_cfg80211_set_survey_info_with_find_best_channel\(.*?)t
 mutant regression 2149 (ap-beacon-data.rules): the survey answer divides by the count of received frames when no frame was counted
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\nstatic void rtw_cfg80211_set_survey_info_with_find_best_channel\(.*?)\tif \(total_rx_cnt != 0\) \{\n/$1\t{\n/s
+
+mutant regression 2400 (mgnt-seq.rules): the setup request's walk takes the next element without looking whether it lies inside the frame
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)\t+pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);\n\t+if \(pIE == NULL\) \{\n[^\n]*\n[^\n]*\n\t+\}\n/$1\t\t\tpIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);\n/s
+
+mutant regression 2401 (mgnt-seq.rules): the setup response's walk takes the next element without looking whether it lies inside the frame
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)\t+pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);\n\t+if \(pIE == NULL\)\n\t+goto bad_ie;\n/$1\t\tpIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);\n/s
+
+mutant regression 2402 (mgnt-seq.rules): the setup confirm's walk takes the next element without looking whether it lies inside the frame
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Cfm\(.*?)\t+pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);\n\t+if \(pIE == NULL\)\n\t+goto bad_ie;\n/$1\t\tpIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);\n/s
+
+mutant regression 2403 (mgnt-seq.rules): the discovery request's walk takes the next element without looking whether it lies inside the frame
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Dis_Req\(.*?)\t+pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);\n\t+if \(pIE == NULL\)\n\t+goto exit;\n/$1\t\tpIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);\n/s
+
+mutant regression 2404 (mgnt-seq.rules): the channel switch request's walk takes the next element without looking whether it lies inside the frame
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)\t+pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);\n\t+if \(pIE == NULL\)\n\t+return _FAIL;\n/$1\t\tpIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);\n/s
+
+mutant regression 2405 (mgnt-seq.rules): the channel switch response's walk takes the next element without looking whether it lies inside the frame
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?)\t+pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);\n\t+if \(pIE == NULL\)\n\t+goto bad_ie;\n/$1\t\tpIE = (PNDIS_802_11_VARIABLE_IEs)(ptr + j);\n/s
+
+mutant regression 2406 (mgnt-seq.rules): the element finder lets an element whose body reaches past the frame through
+file core/rtw_tdls.c
+perl s/(\nstatic PNDIS_802_11_VARIABLE_IEs rtw_tdls_ie_at\(.*?)\tif \(j \+ 2 \+ pIE->Length > parsing_length\)\n\t\treturn NULL;\n/$1/s
+
+mutant regression 2407 (mgnt-seq.rules): the element finder lets an element whose header reaches past the frame through
+file core/rtw_tdls.c
+perl s/(\nstatic PNDIS_802_11_VARIABLE_IEs rtw_tdls_ie_at\(.*?)\tif \(j \+ 2 > parsing_length\)\n\t\treturn NULL;\n\n/$1/s
+
+mutant regression 2408 (mgnt-seq.rules): the setup request reads the pairwise suite count of an RSN element that is too short to hold it
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)\t+if \(pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END\) \{\n[^\n]*\n[^\n]*\n\t+\}\n/$1/s
+
+mutant regression 2409 (mgnt-seq.rules): the setup request walks more pairwise suites than its RSN element holds
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)\t+if \(pairwise_count > \(pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END\) \/ 4\) \{\n[^\n]*\n[^\n]*\n\t+\}\n/$1/s
+
+mutant regression 2410 (mgnt-seq.rules): the setup request copies the initiator nonce out of an FT element that is too short to hold it
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)\t+if \(pIE->Length < TDLS_FTIE_SNONCE_END\) \{\n[^\n]*\n[^\n]*\n\t+\}\n/$1/s
+
+mutant regression 2411 (mgnt-seq.rules): the setup request reads the timeout interval out of an element that is too short to hold it
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)\t+if \(pIE->Length < TDLS_TIMEOUT_IE_END\) \{\n[^\n]*\n[^\n]*\n\t+\}\n/$1/s
+
+mutant regression 2412 (mgnt-seq.rules): the setup response walks more pairwise suites than its RSN element holds
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)\t+if \(pairwise_count > \(pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END\) \/ 4\)\n\t+goto bad_ie;\n/$1/s
+
+mutant regression 2413 (mgnt-seq.rules): the setup response reads the responder nonce out of an element that is too short to hold it
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)\t+if \(pIE->Length < TDLS_FTIE_ANONCE_END\)\n\t+goto bad_ie;\n/$1/s
+
+mutant regression 2414 (mgnt-seq.rules): the setup response keeps a link identifier that is shorter than the three addresses
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)\t+if \(pIE->Length < TDLS_LINKID_END\)\n\t+goto bad_ie;\n/$1/s
+
+mutant regression 2415 (mgnt-seq.rules): the setup response reads the timeout interval out of an element that is too short to hold it
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)\t+if \(pIE->Length < TDLS_TIMEOUT_IE_END\)\n\t+goto bad_ie;\n/$1/s
+
+mutant regression 2416 (mgnt-seq.rules): the setup confirm keeps an FT element that is too short to hold the MIC the key check reads
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Cfm\(.*?)\t+if \(pIE->Length < TDLS_FTIE_MIC_END\)\n\t+goto bad_ie;\n/$1/s
+
+mutant regression 2417 (mgnt-seq.rules): the setup confirm keeps a link identifier that is shorter than the three addresses
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Cfm\(.*?)\t+if \(pIE->Length < TDLS_LINKID_END\)\n\t+goto bad_ie;\n/$1/s
+
+mutant regression 2418 (mgnt-seq.rules): the discovery request reads the addresses of a link identifier that is shorter than the three addresses
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Dis_Req\(.*?)\t+if \(pIE->Length < TDLS_LINKID_END\)\n\t+goto exit;\n/$1/s
+
+mutant regression 2419 (mgnt-seq.rules): the channel switch handlers read the switch timing out of an element shorter than four bytes
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)\t+if \(pIE->Length < 4\)\n\t+return _FAIL;\n(\t+ptdls_sta->ch_switch_time)/$1$2/s; s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?)\t+if \(pIE->Length < 4\)\n\t+goto bad_ie;\n/$1/s

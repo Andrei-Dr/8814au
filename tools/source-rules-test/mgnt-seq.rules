@@ -93,8 +93,14 @@ never _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, pIE->Length\)
 order copy_len = \(pIE->Length < sizeof\(supportRate\)\) \? pIE->Length : sizeof\(supportRate\); => _rtw_memcpy\(supportRate, pIE->data, copy_len\); => supportRateNum = copy_len;
 order copy_len = \(pIE->Length < sizeof\(supportRate\) - supportRateNum\) \? pIE->Length : sizeof\(supportRate\) - supportRateNum; => _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\); => supportRateNum \+= copy_len;
 order copy_len = \(pIE->Length < sizeof\(ptdls_sta->TDLS_RSNIE\)\) \? pIE->Length : sizeof\(ptdls_sta->TDLS_RSNIE\); => _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\);
-guard if \(j \+ 2 > parsing_length\) => break; before pIE = \(PNDIS_802_11_VARIABLE_IEs\)\(ptr \+ j\);
-guard if \(j \+ 2 \+ pIE->Length > parsing_length\) => break; before switch \(pIE->ElementID\)
+need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
+never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
+guard if \(pIE == NULL\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before switch \(pIE->ElementID\)
+guard if \(pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\);
+guard if \(pairwise_count > \(pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END\) / 4\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before for \(k = 0; k < pairwise_count; k\+\+\)
+guard if \(pIE->Length < TDLS_FTIE_SNONCE_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcpy\(SNonce, \(ptr \+ j \+ 52\), 32\);
+guard if \(pIE->Length < TDLS_TIMEOUT_IE_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before timeout_interval = cpu_to_le32
+guard if \(pIE->Length < ETH_ALEN\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcmp\(get_bssid\(pmlmepriv\), pIE->data, 6\)
 
 rule a TDLS setup response stores no more of the rate lists than their array holds, and reads only the elements the frame holds whole
 in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
@@ -104,5 +110,60 @@ never supportRateNum = pIE->Length;
 never supportRateNum \+= pIE->Length;
 order copy_len = \(pIE->Length < sizeof\(supportRate\)\) \? pIE->Length : sizeof\(supportRate\); => _rtw_memcpy\(supportRate, pIE->data, copy_len\); => supportRateNum = copy_len;
 order copy_len = \(pIE->Length < sizeof\(supportRate\) - supportRateNum\) \? pIE->Length : sizeof\(supportRate\) - supportRateNum; => _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\); => supportRateNum \+= copy_len;
-guard if \(j \+ 2 > parsing_length\) => break; before pIE = \(PNDIS_802_11_VARIABLE_IEs\)\(ptr \+ j\);
-guard if \(j \+ 2 \+ pIE->Length > parsing_length\) => break; before switch \(pIE->ElementID\)
+need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
+never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
+guard if \(pIE == NULL\) => goto bad_ie; before switch \(pIE->ElementID\)
+guard if \(pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END\) => goto bad_ie; before _rtw_memcpy\(&pairwise_count,
+guard if \(pairwise_count > \(pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END\) / 4\) => goto bad_ie; before for \(k = 0; k < pairwise_count; k\+\+\)
+guard if \(pIE->Length < TDLS_FTIE_ANONCE_END\) => goto bad_ie; before _rtw_memcpy\(ANonce, \(ptr \+ j \+ 20\), 32\);
+guard if \(pIE->Length < TDLS_TIMEOUT_IE_END\) => goto bad_ie; before timeout_interval = cpu_to_le32
+guard if \(pIE->Length < TDLS_LINKID_END\) => goto bad_ie; before plinkid_ie = \(u8 \*\)pIE;
+need ^if \(pIE->Length >= 6 && _rtw_memcmp\(\(u8 \*\)pIE \+ 2, WMM_INFO_OUI, 6\) == _TRUE\) \{$
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS CONFIG_80211AC_VHT
+guard if \(pIE->Length < 1\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
+
+# What the walks read in an element is read only when the element's own length
+# holds it, and an element that does not lie whole inside the frame is not
+# read at all. Each handler refuses such a frame the way it refuses a frame
+# it finds wrong otherwise: the setup request with a failure status in its
+# answer, the setup response, the setup confirm and the channel switch
+# response with the teardown of the entry, the discovery request with no
+# answer, the channel switch request with a failure return.
+rule an element of a TDLS frame is handed to a handler only when its header and its body lie inside the frame
+in core/rtw_tdls.c rtw_tdls_ie_at under CONFIG_TDLS
+guard if \(j \+ 2 > parsing_length\) => return NULL; before pIE = \(PNDIS_802_11_VARIABLE_IEs\)\(ptr \+ j\);
+guard if \(j \+ 2 \+ pIE->Length > parsing_length\) => return NULL; before return pIE;
+
+rule a TDLS setup confirm reads only whole elements and reads in them only what their length holds, and tears the entry down when one is not
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
+need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
+never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
+guard if \(pIE == NULL\) => goto bad_ie; before switch \(pIE->ElementID\)
+guard if \(pIE->Length < TDLS_FTIE_MIC_END\) => goto bad_ie; before pftie = \(u8 \*\)pIE;
+guard if \(pIE->Length < TDLS_LINKID_END\) => goto bad_ie; before plinkid_ie = \(u8 \*\)pIE;
+need ^if \(pIE->Length >= 6 && _rtw_memcmp\(\(u8 \*\)pIE \+ 2, WMM_PARA_OUI, 6\) == _TRUE\) \{$
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS CONFIG_80211AC_VHT
+guard if \(pIE->Length < 1\) => goto bad_ie; before rtw_tdls_process_vht_operation\(
+guard if \(pIE->Length < 1\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
+
+rule a TDLS discovery request reads only whole elements and answers none that holds a link identifier shorter than the three addresses
+in core/rtw_tdls.c On_TDLS_Dis_Req under CONFIG_TDLS
+need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
+never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
+guard if \(pIE == NULL\) => goto exit; before switch \(pIE->ElementID\)
+guard if \(pIE->Length < TDLS_LINKID_END\) => goto exit; before psta_ap = rtw_get_stainfo\(pstapriv, pIE->data\);
+
+rule a TDLS channel switch request reads only whole elements and reads in them only what their length holds, and fails when one is not
+in core/rtw_tdls.c On_TDLS_Ch_Switch_Req under CONFIG_TDLS CONFIG_TDLS_CH_SW
+need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
+never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
+guard if \(pIE == NULL\) => return _FAIL; before switch \(pIE->ElementID\)
+guard if \(pIE->Length < 1\) => return _FAIL; before switch \(\*\(pIE->data\)\)
+guard if \(pIE->Length < 4\) => return _FAIL; before ptdls_sta->ch_switch_time =
+
+rule a TDLS channel switch response reads only whole elements and reads in them only what their length holds, and ends the switch when one is not
+in core/rtw_tdls.c On_TDLS_Ch_Switch_Rsp under CONFIG_TDLS CONFIG_TDLS_CH_SW
+need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
+never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
+guard if \(pIE == NULL\) => goto bad_ie; before switch \(pIE->ElementID\)
+guard if \(pIE->Length < 4\) => goto bad_ie; before _rtw_memcpy\(&switch_time, pIE->data, 2\);
