@@ -59,8 +59,11 @@ mv_judge() {
 	mv_line=
 	for mv_f in "$@"; do
 		[ -f "$mv_f" ] || continue
-		# -a: a log with a stray non-text byte is still read line by line
-		mv_line=$(LC_ALL=C grep -a -m 1 -E -- "$MV_FAIL" "$mv_f" | cut -c1-200)
+		# -a: a log with a stray non-text byte is still read line by line;
+		# a linker's line ("<file>:<line>: undefined reference to ...") is
+		# a failed build, whatever the tool's own shape
+		mv_line=$(LC_ALL=C grep -a -v -E -- '^[^ ]+:[0-9]+: (undefined reference to|multiple definition of) ' "$mv_f" |
+			LC_ALL=C grep -a -m 1 -E -- "$MV_FAIL" | cut -c1-200)
 		[ -z "$mv_line" ] || break
 	done
 	if [ -n "$mv_line" ]; then
