@@ -409,6 +409,13 @@ mutant "a refused Authentication frame frees by the pointer of its lookup" $M \
 	's/rtw_free_stainfo_session\(padapter, pstat, session\);/rtw_free_stainfo(padapter, pstat);/'
 mutant "the expiry of the authentication list frees by pointer" rtw_ap.c \
 	's/rtw_free_stainfo_session\(padapter, psta, session\);/rtw_free_stainfo(padapter, psta);/'
+# the BSS's count of associated stations without HT: a leave gives the station's mark back once, never below zero
+mutant "non-HT count: the leave keeps the station's mark in the count" rtw_ap.c \
+	's/(\t\tpsta->no_ht_set = 0;\n\t\tif \(pmlmepriv->num_sta_no_ht > 0\)\n)\t\t\tpmlmepriv->num_sta_no_ht--;/$1\t\t\t;/'
+mutant "non-HT count: the leave takes the count below zero" rtw_ap.c \
+	's/(\t\tpsta->no_ht_set = 0;\n)\t\tif \(pmlmepriv->num_sta_no_ht > 0\)\n(\t\t\tpmlmepriv->num_sta_no_ht--;)/$1\t\tif (1)\n$2/'
+mutant "non-HT count: the leave gives the count back with every leave" rtw_ap.c \
+	's/(\t)if \(psta->no_ht_set\) \{\n\t\tpsta->no_ht_set = 0;\n\t\tif \(pmlmepriv->num_sta_no_ht > 0\)/$1if (1) {\n\t\tpsta->no_ht_set = 0;\n\t\tif (pmlmepriv->num_sta_no_ht > 0)/'
 
 # the expiry of the authentication list reads the list in one hold of its lock, and frees each entry it recorded
 mutant "the expiry lets the list's lock go around each free and walks on from the node it saved" rtw_ap.c \

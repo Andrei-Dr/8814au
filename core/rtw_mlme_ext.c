@@ -12245,8 +12245,11 @@ u8 collect_bss_info(_adapter *padapter, union recv_frame *precv_frame, WLAN_BSSI
 
 			if (pHT_caps->u.HT_cap_element.HT_caps_info & BIT(14))
 				pmlmepriv->num_FortyMHzIntolerant++;
-		} else
-			pmlmepriv->num_sta_no_ht++;
+		} else {
+			/* for a station's own coexistence report: an AP's count is of its associated stations */
+			if (!MLME_IS_AP(padapter))
+				pmlmepriv->num_sta_no_ht++;
+		}
 #endif /* CONFIG_80211N_HT */
 
 	}

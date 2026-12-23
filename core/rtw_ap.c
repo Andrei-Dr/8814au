@@ -1611,9 +1611,6 @@ static void rtw_ap_check_scan(_adapter *padapter)
 
 	_exit_critical_bh(&(pmlmepriv->scanned_queue.lock), &irqL);
 	rtw_ap_legacy_bss_update(padapter, legacy_bss);
-#ifdef CONFIG_80211N_HT
-	pmlmepriv->num_sta_no_ht = 0; /* reset to 0 after ap do scanning*/
-#endif
 }
 
 void rtw_start_bss_hdl_after_chbw_decided(_adapter *adapter)
@@ -3667,7 +3664,10 @@ void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta)
 
 			if (psta->no_ht_set) {
 				psta->no_ht_set = 0;
-				pmlmepriv->num_sta_no_ht--;
+				if (pmlmepriv->num_sta_no_ht > 0)
+					pmlmepriv->num_sta_no_ht--;
+				else
+					rtw_warn_on_once(1);
 			}
 
 			if ((ht_capab & IEEE80211_HT_CAP_GRN_FLD) == 0) {
@@ -3795,7 +3795,10 @@ u8 bss_cap_update_on_sta_leave(_adapter *padapter, struct sta_info *psta)
 
 	if (psta->no_ht_set) {
 		psta->no_ht_set = 0;
-		pmlmepriv->num_sta_no_ht--;
+		if (pmlmepriv->num_sta_no_ht > 0)
+			pmlmepriv->num_sta_no_ht--;
+		else
+			rtw_warn_on_once(1);
 	}
 
 	if (psta->ht_20mhz_set) {

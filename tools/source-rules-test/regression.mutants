@@ -4103,3 +4103,27 @@ perl s/(\treleased = !held && ATOMIC_READ\(&pmlmepriv->olbc_ht\) == _TRUE;\n)(#e
 mutant regression 1656 (ap-olbc.rules): the check sets the flags itself again beside the hold
 file core/rtw_ap.c
 perl s/(\t\t\t\t\tlegacy_bss = _TRUE;\n)/$1\t\t\t\t\tATOMIC_SET(&pmlmepriv->olbc, _TRUE);\n/
+
+mutant regression 1664 (ap-noht.rules): a check of the scan results sets the count of associated stations without HT to zero, as before
+file core/rtw_ap.c
+perl s/(\trtw_ap_legacy_bss_update\(padapter, legacy_bss\);\n)\}/$1\tpmlmepriv->num_sta_no_ht = 0;\n}/
+
+mutant regression 1665 (ap-noht.rules): the join of an HT station takes the count below zero
+file core/rtw_ap.c
+perl s/(\t\t\t\tpsta->no_ht_set = 0;\n)\t\t\t\tif \(pmlmepriv->num_sta_no_ht > 0\)\n(\t\t\t\t\tpmlmepriv->num_sta_no_ht--;)/$1\t\t\t\tif (1)\n$2/
+
+mutant regression 1666 (ap-noht.rules): a leave takes the count below zero
+file core/rtw_ap.c
+perl s/(\t\tpsta->no_ht_set = 0;\n)\t\tif \(pmlmepriv->num_sta_no_ht > 0\)\n(\t\t\tpmlmepriv->num_sta_no_ht--;)/$1\t\tif (1)\n$2/
+
+mutant regression 1667 (ap-noht.rules): the start of AP mode keeps the last run's count
+file core/rtw_ap.c
+perl s/\tpmlmepriv->num_sta_no_ht = 0;\n//
+
+mutant regression 1668 (ap-noht.rules): a scan counts a BSS without HT capabilities into an AP's count of its stations
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(!MLME_IS_AP\(padapter\)\)\n\t\t\t\tpmlmepriv->num_sta_no_ht\+\+;/\t\t\tif (1)\n\t\t\t\tpmlmepriv->num_sta_no_ht++;/
+
+mutant regression 1669 (ap-noht.rules): a scan counts a BSS without HT capabilities without a condition
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(!MLME_IS_AP\(padapter\)\)\n\t\t\t\tpmlmepriv->num_sta_no_ht\+\+;/\t\t\tpmlmepriv->num_sta_no_ht++;/

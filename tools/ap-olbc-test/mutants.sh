@@ -85,6 +85,11 @@ mutant "with wifi_spec a sighting does not set the flags" \
 	's/\t\tif \(sighted\) \{\n\t\t\tATOMIC_SET\(&pmlmepriv->olbc, _TRUE\);/\t\tif (0) {\n\t\t\tATOMIC_SET(\&pmlmepriv->olbc, _TRUE);/' rtw_ap.c
 mutant "with wifi_spec a check without a sighting sets the flags" \
 	's/\t\tif \(sighted\) \{\n\t\t\tATOMIC_SET\(&pmlmepriv->olbc, _TRUE\);/\t\tif (1) {\n\t\t\tATOMIC_SET(\&pmlmepriv->olbc, _TRUE);/' rtw_ap.c
+# the BSS's count of associated stations without HT across a check (rtw_ap_check_scan())
+mutant "a check sets the count of non-HT stations to zero, as before" \
+	's/(\trtw_ap_legacy_bss_update\(padapter, legacy_bss\);\n)\}/$1\tpadapter->mlmepriv.num_sta_no_ht = 0;\n}/' rtw_ap.c
+mutant "a check counts each legacy BSS it sees as a non-HT station" \
+	's/(\t\t\t\t\tlegacy_bss = _TRUE;\n)/$1\t\t\t\t\tpmlmepriv->num_sta_no_ht++;\n/' rtw_ap.c
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
