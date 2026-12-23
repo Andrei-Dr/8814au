@@ -2634,6 +2634,48 @@ static void ba_the_association_ends(void)
 }
 
 /*
+ * The answer to a peer's ADDBA request goes out from a command
+ * (add_ba_rsp_hdl()), which runs between the steps of a scan too. While the
+ * radio is away from the operating channel it sends nothing and arms
+ * nothing, and it takes the answer all the same: the peer, which got no
+ * answer, asks again, and that request queues a command again and is
+ * answered on the operating channel. A request of a session that runs
+ * keeps its window either way.
+ */
+static void test_addba_answer_away_from_the_channel(void)
+{
+	static const char *const who[] = { "AP", "station" };
+	struct recv_reorder_ctrl *rc;
+	struct sta_info *c;
+	const u8 *peer;
+	int role;
+
+	for (role = 0; role < 2; role++) {
+		c = ba_world(role, &peer);
+		if (!c)
+			continue;
+		rc = &c->recvreorder_ctrl[5];
+		rx_addba_req(peer, 0x31, 5, 0x1234, 0x0abc);
+		CHECK(bar.queued == 1 && rc->addba_rsp.pending, "%s: the request queued no command", who[role]);
+
+		radio_away = 1;
+		ba_thread();
+		radio_away = 0;
+		CHECK(bar.answers == 0 && bar.begins == 0 && rc->enable != _TRUE && !rc->addba_rsp.pending,
+		      "%s: away from the channel: answered (%d), window armed (%d) or the answer left waiting (%d)",
+		      who[role], bar.answers, bar.begins, rc->addba_rsp.pending);
+
+		rx_addba_req(peer, 0x32, 5, 0x1234, 0x0abc);
+		CHECK(bar.queued == 1, "%s: the peer's next request queued no command (%d)", who[role], bar.queued);
+		ba_thread();
+		CHECK(bar.answers == 1 && bar.ans.status == 0 && bar.ans.token == 0x32 && rc->enable == _TRUE,
+		      "%s: back on the channel: not answered (%d, status %u, token %#x) or window not armed",
+		      who[role], bar.answers, bar.ans.status, bar.ans.token);
+		table_ok("ADDBA answer away");
+	}
+}
+
+/*
  * One answer waits per peer and class, and one command sends it. Every ADDBA
  * request of a peer queued a command of its own before, with no look at
  * whether the answer for that peer and class waited already, and each command
@@ -5076,6 +5118,7 @@ int main(void)
 	test_addba_response_answers_a_request();
 	test_addba_data_path_request();
 	test_addba_request_one_answer_pending();
+	test_addba_answer_away_from_the_channel();
 	test_coexistence_report_of_associated_stations();
 	test_handshake_before_the_key();
 	test_port_at_authentication();
