@@ -3391,6 +3391,20 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 		return _SUCCESS;
 	}
 
+	/*
+	 * The response to a request this join did not build is not taken. The
+	 * builder sends and keeps nothing when the station and the network
+	 * share no rate, when transmission is held and when no management frame
+	 * is free, and a join starts with none kept (start_clnt_join()). The
+	 * look comes after the link timer is stopped above: its retry is what
+	 * replaces or drops the copy. The timer goes on from here: it builds
+	 * the request again, and ends the join at its limit.
+	 */
+	if (!rtw_assoc_req_stored(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len)) {
+		set_link_timer(pmlmeext, REASSOC_TO);
+		return _SUCCESS;
+	}
+
 	/* status */
 	status = le16_to_cpu(*(unsigned short *)(pframe + WLAN_HDR_A3_LEN + 2));
 	if (status > 0) {
@@ -12152,6 +12166,14 @@ void start_clnt_join(_adapter *padapter)
 	 * capability field in every entry.
 	 */
 	if (pnetwork->InfrastructureMode == Ndis802_11Infrastructure) {
+		/*
+		 * A join starts with no association request kept: the one of the
+		 * association before it goes here, before the join's state lets
+		 * a response in. A response is taken only while a request of
+		 * the join is kept (OnAssocRsp()).
+		 */
+		rtw_buf_free(&padapter->mlmepriv.assoc_req, &padapter->mlmepriv.assoc_req_len);
+
 		Set_MSR(padapter, WIFI_FW_STATION_STATE);
 
 		val8 = (pmlmeinfo->auth_algo == dot11AuthAlgrthm_8021X) ? 0xcc : 0xcf;

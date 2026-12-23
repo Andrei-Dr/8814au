@@ -2011,3 +2011,27 @@ perl s/(\tif \(!pmlmepriv->assoc_req\) \{\n\t\trtw_free_xmitbuf\(pxmitpriv, pmgn
 mutant regression 1337 (assoc-frames.rules): the builder reads the frame's length once more after the frame is handed down
 file core/rtw_mlme_ext.c
 perl s/(\tdump_mgntframe\(padapter, pmgntframe\);\n\n\tret = _SUCCESS;\n\nexit:\n\t\/\* no request went out)/\tdump_mgntframe(padapter, pmgntframe);\n\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n\n\tret = _SUCCESS;\n\nexit:\n\t\/* no request went out/
+
+mutant regression 1338 (assoc-frames.rules): an association response is taken with no look at whether a request is kept
+file core/rtw_mlme_ext.c
+perl s/\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{\n\t\tset_link_timer\(pmlmeext, REASSOC_TO\);\n\t\treturn _SUCCESS;\n\t\}\n//
+
+mutant regression 1339 (assoc-frames.rules): the look at the kept request comes before the link timer is stopped, while its retry may still drop the copy
+file core/rtw_mlme_ext.c
+perl s/(\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n)(.*?)(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{\n\t\tset_link_timer\(pmlmeext, REASSOC_TO\);\n\t\treturn _SUCCESS;\n\t\}\n)/$3$1$2/s
+
+mutant regression 1340 (assoc-frames.rules): a response passed over leaves the link timer stopped
+file core/rtw_mlme_ext.c
+perl s/(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{\n)\t\tset_link_timer\(pmlmeext, REASSOC_TO\);\n/$1/
+
+mutant regression 1341 (assoc-frames.rules): the earlier association's request is dropped only where the association starts, behind a fast transition's early state
+file core/rtw_mlme_ext.c
+perl s/\t\trtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\);\n\n//; s/(void start_clnt_assoc\(_adapter \*padapter\)\n\{\n.*?\n\n)(\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n)/$1\trtw_buf_free(&padapter->mlmepriv.assoc_req, &padapter->mlmepriv.assoc_req_len);\n$2/s
+
+mutant regression 1342 (assoc-frames.rules): the look is at the kept response of the association before, not at the request
+file core/rtw_mlme_ext.c
+perl s/if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{/if (!rtw_assoc_req_stored(pmlmepriv->assoc_rsp, pmlmepriv->assoc_rsp_len)) {/
+
+mutant regression 1343 (assoc-frames.rules): the look takes any kept pointer for a request, whatever its length
+file core/rtw_mlme_ext.c
+perl s/if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{/if (!pmlmepriv->assoc_req) {/

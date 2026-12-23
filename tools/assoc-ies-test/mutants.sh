@@ -68,6 +68,12 @@ mutant "the elements start one byte early" \
 	's/return frame \+ RTW_STORED_HDR_LEN \+ skip;/return frame + RTW_STORED_HDR_LEN + skip - 1;/'
 mutant "the elements are one byte longer than the frame holds" \
 	's/\*ies_len = len - RTW_STORED_HDR_LEN - skip;/*ies_len = len - RTW_STORED_HDR_LEN - skip + 1;/'
+mutant "a request counts as kept whenever a frame is there, however short" \
+	's/return rtw_stored_frame_ies\(frame, len, RTW_STORED_ASSOC_REQ_SKIP, &ies_len\) != NULL;/(void)ies_len; return frame != NULL;/'
+mutant "a request counts as kept whenever a length is there" \
+	's/return rtw_stored_frame_ies\(frame, len, RTW_STORED_ASSOC_REQ_SKIP, &ies_len\) != NULL;/(void)ies_len; return len >= RTW_STORED_HDR_LEN + RTW_STORED_ASSOC_REQ_SKIP;/'
+mutant "a request counts as kept always" \
+	's/return rtw_stored_frame_ies\(frame, len, RTW_STORED_ASSOC_REQ_SKIP, &ies_len\) != NULL;/(void)ies_len; return 1;/'
 
 echo "mutants: $total run, $fail not killed"
 [ "$fail" -eq 0 ]

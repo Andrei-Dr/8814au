@@ -47,13 +47,14 @@ static inline const u8 *rtw_stored_frame_ies(const u8 *frame, u32 len, u32 skip,
 
 /*
  * Whether an association request is kept: the response to a request that was
- * not built is not taken (OnAssocRsp()).
+ * not built is not taken (OnAssocRsp()). A kept request is one the link's
+ * report has elements of, or the place for them.
  */
 static inline int rtw_assoc_req_stored(const u8 *frame, u32 len)
 {
-	(void)frame;
-	(void)len;
-	return 1;
+	u32 ies_len;
+
+	return rtw_stored_frame_ies(frame, len, RTW_STORED_ASSOC_REQ_SKIP, &ies_len) != NULL;
 }
 
 #endif /* __RTW_ASSOC_IES_H__ */

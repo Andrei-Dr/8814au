@@ -49,6 +49,6 @@ in core/rtw_mlme_ext.c OnAssocRsp
 guard if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{ => set_link_timer\(pmlmeext, REASSOC_TO\); => return _SUCCESS; before (status = le16_to_cpu\(|report_join_res\(|rtw_buf_update\()
 order _cancel_timer_ex\(&pmlmeext->link_timer\); => if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{
 in core/rtw_mlme_ext.c start_clnt_join
-call rtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\); inside if \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{ before (pmlmeinfo->state = |rtw_ft_start_clnt_join\(|set_link_timer\()
+call rtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\); inside if \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{ before (pmlmeinfo->state = WIFI_FW_AUTH_NULL \| WIFI_FW_STATION_STATE;|rtw_ft_start_clnt_join\(|set_link_timer\()
 in core/rtw_mlme_ext.c
 count 5 mlmepriv(->|\.)assoc_req
