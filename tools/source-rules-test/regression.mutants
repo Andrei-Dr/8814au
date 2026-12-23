@@ -4019,3 +4019,19 @@ perl s/type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\);/type = rtw_
 mutant regression 1889 (p2p-ie-setters.rules): the copy is made in every build, the module's included
 file os_dep/linux/ioctl_cfg80211.c
 perl s/#if \(defined\(CONFIG_CONCURRENT_MODE\) && defined\(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT\)\) \|\| defined\(CONFIG_P2P_INVITE_IOT\)\n/#ifdef CONFIG_P2P\n/
+
+mutant regression 2323 (p2p-ie-setters.rules): built with the copy, the caller's frame is looked at once more ahead of the copy, so the rewrite lands in it again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(#if \(defined\(CONFIG_CONCURRENT_MODE\) && defined\(CONFIG_CFG80211_ONECHANNEL_UNDER_CONCURRENT\)\) \|\| defined\(CONFIG_P2P_INVITE_IOT\)\n)(\t\{\n\t\tu8 \*p2p_buf = rtw_malloc\(len\);)/$1\ttype = rtw_p2p_check_frames(padapter, (u8 *)buf, len, _TRUE);\n$2/
+
+mutant regression 2324 (p2p-ie-setters.rules): the copy is freed right behind the look, ahead of the send that a P2P frame takes from it
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\ttype = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\);\n)(\t\tif \(type >= 0\) \{\n(?:\t\t\t[^\n]*\n)*\t\t\}\n)\t\trtw_mfree\(p2p_buf, len\);\n/$1\t\trtw_mfree(p2p_buf, len);\n$2/
+
+mutant regression 2325 (p2p-ie-setters.rules): a failed wakeup leaves to exit, past the free of the copy
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\tret = -EFAULT;\n\t\t)goto cancel_ps_deny;/${1}goto exit;/
+
+mutant regression 2326 (p2p-ie-setters.rules): a failed send returns at once, past the free of the copy
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\n)(\t\/\* every try ran or never will)/$1\tif (tx_ret != _SUCCESS)\n\t\treturn ret;\n$2/

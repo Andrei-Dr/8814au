@@ -64,9 +64,10 @@ count 1 rtw_p2p_enable\(
 # invitation response's status. The frame is nl80211's (const in cfg80211):
 # in those builds the look, and so the rewrite, run on the driver's own copy,
 # and that copy is what is sent; the TX status reports the caller's frame as
-# it was handed over. The module's build sets neither option: nothing is
-# rewritten there, and the caller's buffer is looked at as before, with no
-# copy and no allocation that could refuse the transmit.
+# it was handed over. The module's build sets neither CONFIG_CONCURRENT_MODE
+# nor CONFIG_P2P_INVITE_IOT: nothing is rewritten there, and the caller's
+# buffer is looked at as before, with no copy and no allocation that could
+# refuse the transmit.
 rule in the module's build a P2P action frame user space sends is looked at in the caller's buffer, with no copy made for it
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_mgmt_tx
 call type = rtw_p2p_check_frames\(padapter, buf, len, _TRUE\);
@@ -77,7 +78,7 @@ order u8 \*p2p_buf = rtw_malloc\(len\); => _rtw_memcpy\(p2p_buf, buf, len\); => 
 guard if \(!p2p_buf\) \{ => ret = -ENOMEM; => goto exit;
 call dump_buf = p2p_buf; inside if \(type >= 0\) \{
 order dump_buf = p2p_buf; => goto dump;
-order type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\); => rtw_mfree\(p2p_buf, len\);
+order type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\); => if \(type >= 0\) \{ => rtw_mfree\(p2p_buf, len\);
 count 1 rtw_mfree\(p2p_buf
 need ^if \(dump_buf != buf\)$
 
@@ -87,14 +88,32 @@ order u8 \*p2p_buf = rtw_malloc\(len\); => _rtw_memcpy\(p2p_buf, buf, len\); => 
 guard if \(!p2p_buf\) \{ => ret = -ENOMEM; => goto exit;
 call dump_buf = p2p_buf; inside if \(type >= 0\) \{
 order dump_buf = p2p_buf; => goto dump;
-order type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\); => rtw_mfree\(p2p_buf, len\);
+order type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE\); => if \(type >= 0\) \{ => rtw_mfree\(p2p_buf, len\);
 count 1 rtw_mfree\(p2p_buf
 need ^if \(dump_buf != buf\)$
 
 # The writes the two records above stand for: the channel adjustment's five
-# calls and the invitation status. A new write into a frame to send needs its
-# build in the copy's condition.
-rule rtw_p2p_check_frames() writes into a frame to send at the channel adjustment's five calls and the invitation status only
+# calls and the invitation status. This record counts those write sites, so a
+# new one fails it; it does not hold their #if conditions (count sees every
+# statement, and no check of this tool asks under which build a statement is
+# compiled), so a write site whose condition is widened past the copy's, or
+# taken out, is not caught here and is left to review.
+rule rtw_p2p_check_frames() has five calls of the channel adjustment and one write of the invitation status
 in core/rtw_p2p.c rtw_p2p_check_frames
 count 5 rtw_cfg80211_adjust_p2pie_channel\(
 count 1 \*cont = 8;
+
+# cfg80211_rtw_mgmt_tx() looks at a frame once in each build: in the copy
+# where the copy is made, in the caller's buffer where it is not. A further
+# look anywhere in the function, on either buffer, fails here. The copy
+# reaches its free on every way out once it is made: every "goto exit" is
+# ahead of the allocation or is its own failure, the wakeup's failure goes
+# to cancel_ps_deny ahead of the free, and the function returns once, at
+# exit. A new leave to exit, or a new return, fails here wherever it is.
+rule a frame to send is looked at once per build, and every way out after the copy is made passes the free
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_mgmt_tx
+count 2 rtw_p2p_check_frames\(
+count 9 ^goto exit;$
+count 1 ^goto cancel_ps_deny;$
+count 1 ^return
+order cancel_ps_deny: => if \(dump_buf != buf\) => rtw_mfree\(\(u8 \*\)dump_buf, dump_len\); => exit: => return ret;
