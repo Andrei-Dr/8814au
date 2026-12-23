@@ -14,7 +14,9 @@
 #   such a table today: a new file that does is not seen by them.
 # - The receive path. A frame whose transmitter address is the adapter's own
 #   came from no station: it is refused ahead of every lookup of its sender,
-#   so the entry at that address is never found as a peer.
+#   so the entry at that address is never found as a peer. The signal and
+#   rate statistics are worked out ahead of those refusals, for every frame:
+#   there such a frame is accounted to no station.
 # - The join. A network at the adapter's own address is no candidate of a
 #   join or of a roam, so station mode makes no entry at that address. Nor
 #   is a network of a type the interface's mode does not join: a join goes
@@ -92,6 +94,12 @@ in core/rtw_recv.c validate_recv_data_frame
 guard if \(rtw_rx_from_own_addr\(adapter, get_addr2_ptr\(ptr\)\) && check_fwstate\(&adapter->mlmepriv, WIFI_MP_STATE\) != _TRUE\) \{ => ret = _FAIL; => goto exit; ahead (switch \(pattrib->to_fr_ds\)|rtw_mesh_rx_data_validate_hdr\(|pattrib->amsdu = )
 in core/rtw_recv.c validate_recv_ctrl_frame
 guard if \(rtw_rx_from_own_addr\(padapter, peer\)\) => return _FAIL; before rtw_get_stainfo\(
+
+rule the signal and rate statistics of a frame are accounted to no station when its transmitter is the adapter's own address: the test of that address stands ahead of the one station lookup there, which is its else and runs before any validation of the frame
+in core/rtw_recv.c rx_query_phy_status_of
+guard if \(_rtw_memcmp\(adapter_mac_addr\(padapter\), ta, ETH_ALEN\) == _TRUE\) \{ => precvpriv->dbg_rx_conflic_mac_addr_cnt\+\+; before rtw_get_stainfo\(
+then if \(_rtw_memcmp\(adapter_mac_addr\(padapter\), ta, ETH_ALEN\) == _TRUE\) \{ => pstapriv = &padapter->stapriv; => psta = rtw_get_stainfo\(pstapriv, ta\);
+count 1 rtw_get_stainfo\(
 
 rule a network at the adapter's own address is no candidate of a join or of a roam, and a request that names that address as its BSSID fails
 in core/rtw_mlme.c rtw_bssid_is_own_addr

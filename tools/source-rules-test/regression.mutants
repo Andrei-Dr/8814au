@@ -1891,3 +1891,11 @@ perl s/(\t\t_rtw_memcpy\(psta->bssrateset, param->u\.add_sta\.tx_supp_rates, 16\
 mutant regression 979 (station.rules): the legacy hostapd ioctl's add-station request takes an entry whose id names another entry's slot in the id table
 file os_dep/linux/ioctl_linux.c
 perl s/(psta->cmn\.aid > pstapriv->max_aid) \|\|\n\t\t    pstapriv->sta_aid\[psta->cmn\.aid - 1\] != psta\)/$1)/
+
+mutant regression 1250 (station-id.rules): the signal statistics look the transmitter up in the station table ahead of the test of the adapter's own address, so a frame of any type from that address, before any validation, gives the entry at that address a receive rate and signal values
+file core/rtw_recv.c
+perl s/(\tif \(!ta \|\| foreign\) \{\n)(.*?)\t\} else \{\n\t\tpstapriv = &padapter->stapriv;\n\t\tpsta = rtw_get_stainfo\(pstapriv, ta\);\n\t\tif \(psta\)\n\t\t\tpkt_info\.station_id = psta->cmn\.mac_id;\n\t\}\n/\tpstapriv = &padapter->stapriv;\n\tpsta = ta && !foreign ? rtw_get_stainfo(pstapriv, ta) : NULL;\n\tif (psta)\n\t\tpkt_info.station_id = psta->cmn.mac_id;\n\n$1$2\t}\n/s
+
+mutant regression 1251 (station-id.rules): the signal statistics' station lookup stands behind the test of the adapter's own address but is no longer its else, so it runs for a frame from that address too
+file core/rtw_recv.c
+perl s/\t\} else \{\n(\t\tpstapriv = &padapter->stapriv;\n\t\tpsta = rtw_get_stainfo\(pstapriv, ta\);\n)/\t}\n\tif (ta && !foreign) {\n$1/
