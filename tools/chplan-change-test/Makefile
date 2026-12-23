@@ -9,7 +9,8 @@
 #
 #   make check          the rules over every case and over sessions of an
 #                       unload and a suspend, under ASan and UBSan; the
-#                       fallback channel of a channel switch; the audit
+#                       fallback channel of a channel switch, and the rule
+#                       of the set as each build compiles it; the audit
 #                       of the source; the audit's negative tests
 #   make mutants        break a rule one way at a time in a scratch copy;
 #                       every one must fail the test
@@ -27,7 +28,7 @@ SCAN := scan_test
 SCAN_WARN := -Wno-shadow -Wno-unused
 EXTRACTS := pick_extract.h survey_extract.h chplancmd_extract.h
 FALLBACK := fallback_test
-FB_EXTRACTS := chf_extract.h choose_extract.h switchfb_extract.h
+FB_EXTRACTS := chf_extract.h choose_extract.h switchfb_extract.h rule_extract.h
 
 .PHONY: check mutants clean
 
@@ -65,6 +66,12 @@ choose_extract.h: $(CORE)/rtw_mlme_ext.c
 	awk '/^(int rtw_chset_search_ch|unsigned int rtw_chset_ch_rule|static bool rtw_chset_chbw_can_beacon|bool rtw_rfctl_chset_can_beacon|bool rtw_choose_shortest_waiting_ch)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
 	@test "$$(grep -cE '^(int rtw_chset_search_ch|unsigned int rtw_chset_ch_rule|static bool rtw_chset_chbw_can_beacon|bool rtw_rfctl_chset_can_beacon|bool rtw_choose_shortest_waiting_ch)\(' $@)" = 5 || \
 		{ echo "$@: not all five functions found in $<"; rm -f $@; exit 1; }
+
+# the rule of the set alone: compiled a second time, as a build with DFS master support has it
+rule_extract.h: $(CORE)/rtw_mlme_ext.c
+	awk '/^unsigned int rtw_chset_ch_rule\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^unsigned int rtw_chset_ch_rule(' $@ && grep -q '^}' $@ || \
+		{ echo "$@: rtw_chset_ch_rule() not found in $<"; rm -f $@; exit 1; }
 
 switchfb_extract.h: $(CORE)/rtw_cmd.c
 	awk '/^static u8 rtw_dfs_ch_switch_fallback_ch\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@

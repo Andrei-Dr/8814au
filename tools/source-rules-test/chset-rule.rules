@@ -1,0 +1,20 @@
+# The rule of the channel set (rtw_chset_ch_rule(), core/rtw_mlme_ext.c): what
+# the set in force says of one channel. The wiphy's flags and the driver's
+# own refusals (an AP's or an IBSS's channel, the fallback of a channel
+# switch, a TDLS channel switch) go by it.
+#
+# A build with DFS master support that knows its DFS region does radar
+# detection itself. That answers for a radar channel: the device may then
+# transmit first there. It says nothing of any other channel: one the set
+# scans passively that is no radar channel stays passive, in that build as
+# in every other. The rule used to drop the mark from every channel of the
+# set once the region was known.
+#
+# tools/chplan-change-test runs the rule's own text as each build compiles it.
+
+rule a known DFS region lets the device transmit first on a radar channel and on no other: a passive channel that is no radar channel stays passive
+in core/rtw_mlme_ext.c rtw_chset_ch_rule under CONFIG_DFS_MASTER
+need ^dfs = rtw_is_dfs_ch\(ch\);$
+guard if \(dfs && !rtw_odm_dfs_domain_unknown\(dvobj\)\) => passive = dfs = false;
+need ^return rtw_regd_ch_rule\(in_set, passive, dfs\);$
+only (^|[^_a-z])(passive|dfs) ?[-+|&^]?=[^=] => ^(bool dfs = false;|dfs = rtw_is_dfs_ch\(ch\);|passive = dfs = false;)$

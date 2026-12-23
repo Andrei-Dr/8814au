@@ -4,7 +4,9 @@
 # the module's own On_TDLS_Ch_Switch_Req() and the helper it walks a frame's
 # elements with, cut out of core/rtw_tdls.c whole (not copied) and run
 # against frames, with the
-# rest of the driver as recorders (shim.h). Only a build with CONFIG_TDLS and
+# rest of the driver as recorders (shim.h); the rule of the channel set it
+# answers by is the driver's own text again (rtw_chset_ch_rule(), cut out of
+# core/rtw_mlme_ext.c). Only a build with CONFIG_TDLS and
 # CONFIG_TDLS_CH_SW compiles the handler, and the default build has
 # neither: this test is what runs it.
 #
@@ -35,7 +37,7 @@ OUT := tdls_chsw_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c shim.h extract.h $(RXP)/rxparse_host.h
+$(OUT): main.c shim.h extract.h rule_extract.h $(RXP)/rxparse_host.h $(INC)/rtw_chplan_rules.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # The constants of shim.h, as the driver's headers have them, and the element
@@ -60,8 +62,13 @@ extract.h: $(CORE)/rtw_tdls.c shim.h
 	@for f in 'static PNDIS_802_11_VARIABLE_IEs rtw_tdls_ie_at\(' 'sint On_TDLS_Ch_Switch_Req\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in $(CORE)/rtw_tdls.c"; exit 1; }; done
 
+# the rule of the set, cut out whole
+rule_extract.h: $(CORE)/rtw_mlme_ext.c
+	LC_ALL=C awk '/^unsigned int rtw_chset_ch_rule\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@[ "$$(grep -Ec '^unsigned int rtw_chset_ch_rule\(' $@)" = 1 ] || { echo "$@: rtw_chset_ch_rule() not found once in $<"; exit 1; }
+
 mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(OUT).dSYM extract.h mutant.tmp
+	rm -rf $(OUT) $(OUT).dSYM extract.h rule_extract.h mutant.tmp

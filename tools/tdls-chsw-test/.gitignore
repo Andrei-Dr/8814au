@@ -1,4 +1,5 @@
 tdls_chsw_test
 extract.h
+rule_extract.h
 *.dSYM
 mutant.*

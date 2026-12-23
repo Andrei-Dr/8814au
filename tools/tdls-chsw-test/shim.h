@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include "rxparse_host.h"
+#include "rtw_chplan_rules.h"
 
 typedef int sint;
 typedef unsigned int uint;
@@ -109,9 +110,9 @@ static struct {
 	/*
 	 * the channel set in force: every channel, width and side it has; whether
 	 * the set scans it passively, and whether it needs radar detection. The
-	 * recorder of rtw_rfctl_chset_can_beacon() answers as the driver's rule
-	 * does (rtw_chset_ch_rule()): an AP of ours is kept off both kinds,
-	 * unless the build does radar detection itself and knows its region.
+	 * recorder of rtw_rfctl_chset_can_beacon() asks the driver's own rule
+	 * about them (rtw_chset_ch_rule(), below); detects_radar: the build
+	 * does radar detection itself and knows its DFS region.
 	 */
 	struct { u8 ch, bw, offset; bool passive, radar; } has[SHIM_MAX];
 	int n_has;
@@ -153,13 +154,40 @@ static u8 rtw_rfctl_chset_is_chbw_valid(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8
 	return 0;
 }
 
+/*
+ * The rule of the set is the driver's own text (rtw_chset_ch_rule(), cut out
+ * of core/rtw_mlme_ext.c whole into rule_extract.h), as a build with DFS
+ * master support compiles it: where a case says the build detects radar it
+ * knows its DFS region, and where not it answers as the default build does.
+ */
+struct dvobj_priv;
+static bool shim_rule_radar;	/* what the rule is asked about is a radar channel */
+
+static bool rtw_is_dfs_ch(u8 ch)
+{
+	return shim_rule_radar;
+}
+
+static bool rtw_odm_dfs_domain_unknown(struct dvobj_priv *dvobj)
+{
+	return !shim.detects_radar;
+}
+
+#define CONFIG_DFS 1
+#define CONFIG_DFS_MASTER 1
+#include "rule_extract.h"
+#undef CONFIG_DFS_MASTER
+#undef CONFIG_DFS
+
 static bool rtw_rfctl_chset_can_beacon(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
 {
 	int i;
 
 	for (i = 0; i < shim.n_has; i++)
-		if (shim.has[i].ch == ch && shim.has[i].bw == bw && shim.has[i].offset == offset)
-			return shim.detects_radar || !(shim.has[i].passive || shim.has[i].radar);
+		if (shim.has[i].ch == ch && shim.has[i].bw == bw && shim.has[i].offset == offset) {
+			shim_rule_radar = shim.has[i].radar;
+			return !(rtw_chset_ch_rule(NULL, ch, true, shim.has[i].passive) & (RTW_REGD_CH_DISABLED | RTW_REGD_CH_NO_IR));
+		}
 	return false;
 }
 

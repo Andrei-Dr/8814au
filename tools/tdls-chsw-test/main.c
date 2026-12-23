@@ -2,7 +2,8 @@
 /*
  * What a channel switch request of a TDLS peer may do (see the Makefile).
  * The request handler is the driver's own text (extract.h); the channel set,
- * the HAL and the command queue are recorders (shim.h).
+ * the HAL and the command queue are recorders (shim.h), which answer by the
+ * rule of the channel set in the driver's own text (rule_extract.h).
  *
  * What must hold:
  * - a request is stored (its channel, its side, its switch times) only when
@@ -11,11 +12,10 @@
  * - off the link's own channel a request is taken only for a channel the
  *   station may be the first to transmit on, by the rule an AP of ours is
  *   held to (rtw_rfctl_chset_can_beacon()): not one the set scans
- *   passively, not a radar channel, and in a build where that rule answers
- *   otherwise, what it answers, but for a radar channel, which stays
- *   refused (nothing checks that it is free for a direct link); a channel
- *   refused so is taken only as the way back, the link's own channel at a
- *   width and on a side the link has;
+ *   passively, and not a radar channel, also in a build whose own radar
+ *   detection lets an AP of ours onto one (nothing checks that it is free
+ *   for a direct link); a channel refused so is taken only as the way
+ *   back, the link's own channel at a width and on a side the link has;
  * - a request that is refused stores nothing and starts nothing;
  * - a request that names no side has none, whatever was stored before;
  * - a request the handler refuses for how its frame ends stores nothing
@@ -260,18 +260,28 @@ static void req_may_not_transmit_first(void)
 }
 
 /*
- * A build that does radar detection itself and knows its region: the rule
- * then keeps an AP of ours off no channel of the set, and the handler takes
- * what the rule answers. It asks the rule and reads no mark of its own.
+ * A build that does radar detection itself and knows its region. The rule
+ * lets an AP of ours onto a radar channel there, and onto no other channel
+ * it keeps one off elsewhere: a passive channel that is no radar channel
+ * stays refused. The handler takes what the rule answers, but for a radar
+ * channel, and reads no mark of its own.
  */
 static void req_rule_answers(void)
 {
 	static const u8 one[] = { 12, 5, 36, 115 };
 	static const u8 radar[] = { 12, 5, 52, 118 };
 
+	/* a passive channel that is no radar channel: the build's radar detection says nothing of it */
 	setup();
 	shim.detects_radar = true;
 	set_has_as(36, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, true, false);
+	CHECK(request(one, sizeof(one), 0) == _FAIL, "a request for a passive channel is taken where the build detects radar");
+	CHECK_NOTHING_STORED("a passive channel, where the build detects radar");
+
+	/* a channel the set scans actively is taken there as anywhere */
+	setup();
+	shim.detects_radar = true;
+	set_has_as(36, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, false, false);
 	CHECK(request(one, sizeof(one), 0) == _SUCCESS, "a request the rule lets through is refused");
 	CHECK_STORED("what the rule lets through", 36, HAL_PRIME_CHNL_OFFSET_DONT_CARE, DEF_TIME, DEF_TIMEOUT);
 
@@ -438,7 +448,7 @@ static const struct {
 	{ "request: a calibration first", req_calibration },
 	{ "request: what is asked about is what is stored", req_asked_is_stored },
 	{ "request: a channel the station may not transmit first on", req_may_not_transmit_first },
-	{ "request: a build whose rule keeps an AP of ours off no channel", req_rule_answers },
+	{ "request: a build that does radar detection itself", req_rule_answers },
 	{ "request: the way back to the link's channel", req_way_back },
 	{ "request: channel switching off", req_not_allowed },
 	{ "request: the frame ends before its channel", req_ends_in_fixed_fields },

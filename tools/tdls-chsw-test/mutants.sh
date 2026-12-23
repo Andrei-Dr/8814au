@@ -26,7 +26,7 @@ F=core/rtw_tdls.c
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/t" "$tmp/src/core" || exit 2
 	cp Makefile main.c shim.h "$tmp/t/" || exit 2
-	cp "$drv/$F" "$tmp/src/core/" || exit 2
+	cp "$drv/$F" "$drv/core/rtw_mlme_ext.c" "$tmp/src/core/" || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
