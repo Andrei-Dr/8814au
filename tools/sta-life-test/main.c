@@ -75,6 +75,8 @@ struct cmd_obj *shim_cmdq[SHIM_CMDS];
 int shim_cmdq_n;
 int shim_hal_calls;
 int shim_auth_sent, shim_auth_status;
+int shim_asocrsp_sent, shim_add_events;
+struct sta_info shim_assoc_req_sta;
 static void rtw_sta_session_restart(_adapter *a, struct sta_info *psta, bool asoc) { (void)a; (void)psta; (void)asoc; }
 
 #include "extract_pool.h"
@@ -192,6 +194,8 @@ static void table_init(void)
 	_rtw_init_listhead(&pstapriv->asoc_list);
 	_rtw_init_listhead(&pstapriv->auth_list);
 	pstapriv->max_aid = NUM_STA;
+	pstapriv->max_num_sta = NUM_STA;
+	pstapriv->started_aid = 1;
 	pstapriv->aid_bmp_len = NUM_STA / 8 + 1;
 	pstapriv->sta_aid = rtw_zmalloc(pstapriv->max_aid * sizeof(struct sta_info *));
 	pstapriv->sta_dz_bitmap = rtw_zmalloc(pstapriv->aid_bmp_len);
@@ -432,6 +436,50 @@ static void case_auth_linked_after_free(void)
 	rtw_free_all_stainfo(ad);
 }
 
+/*
+ * An authenticated station sends its Association Request. The receive walk
+ * finds its entry by address (OnAssocReq()), takes an association id for
+ * it, takes it off the authentication list and links it on the association
+ * list; the expiry of the authentication list frees the same entry by its
+ * session, in the timer, before the walk takes the association list's
+ * lock. Fails today as a late access to the slot; once the slot is handed
+ * out, the link cuts the association list.
+ */
+static void case_assoc_linked_after_free(void)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	WLAN_BSSID_EX *cur = &ad->mlmeextpriv.mlmext_info.network;
+	union recv_frame rf;
+	/* header, capability, listen interval, then one element: the SSID */
+	u8 frame[WLAN_HDR_A3_LEN + 4 + 3] = { 0x00, 0x00 };
+	u32 session;
+	struct sta_info *psta = sta_new(1, &session);
+
+	psta->state = WIFI_FW_AUTH_SUCCESS;
+	rtw_list_insert_tail(&psta->auth_list, &pstapriv->auth_list);
+	pstapriv->auth_list_cnt++;
+	pstapriv->expire_to = 3;
+	ad->mlmepriv.fw_state |= WIFI_ASOC_STATE;
+	cur->Ssid.SsidLength = 1;
+	cur->Ssid.Ssid[0] = 'a';
+	memcpy(frame + 10, sta_addr[1], ETH_ALEN);
+	frame[WLAN_HDR_A3_LEN + 4] = 0;
+	frame[WLAN_HDR_A3_LEN + 5] = 1;
+	frame[WLAN_HDR_A3_LEN + 6] = 'a';
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = frame;
+	rf.u.hdr.len = sizeof(frame);
+
+	shim_ctx_now = CTX_RX;
+	shim_section_enter(CTX_RX);
+	arm_retire(&pstapriv->asoc_list_lock, CTX_TIMER, psta, session);
+	OnAssocReq(ad, &rf);
+	shim_section_exit(CTX_RX);
+	shim_ctx_now = CTX_PROC;
+	sta_life_reap_pending(ad);
+	rtw_free_all_stainfo(ad);
+}
+
 static void case_smps_command_after_free(void) { queued_command_after_free(SSMPS_WK_CID); }
 static void case_rate_mask_command_after_free(void) { queued_command_after_free(DM_RA_MSK_WK_CID); }
 static void case_media_status_command_after_free(void) { queued_command_after_free(STA_MSTATUS_RPT_WK_CID); }
@@ -554,7 +602,7 @@ static const struct sta_case cases[] = {
 	{ "guard: the teardown's first step run twice", case_shutdown_twice, NULL, NULL },
 	{ "guard: the init's error path before anything ran", case_init_error_path, NULL, NULL },
 	{ "an authentication linked after the free", case_auth_linked_after_free, "sanitizer", NULL },
-	{ "an association linked after the free", NULL, "sanitizer", "not built yet: OnAssocReq() cut out" },
+	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer", NULL },
 	{ "a frame queued and the queue's work kept after the free", NULL, "sanitizer", "not built yet: xmit_enqueue() cut out" },
 	{ "the expiry's teardown by offset after the free", NULL, "sanitizer", "not built yet: expire_timeout_chk() cut out" },
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
@@ -563,7 +611,7 @@ static const struct sta_case cases[] = {
 	{ "the group entry through an AP's stop and start", NULL, NULL,
 	  "comes with the group entry's restart in place" },
 	{ "a role change with entries of the old role", NULL, NULL,
-	  "waits for the ruling on the reads of a role change" },
+	  "comes with the change to a role change" },
 };
 
 /* ------------------------------------------------------------------ the runner */

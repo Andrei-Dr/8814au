@@ -191,6 +191,8 @@ struct sta_info {
 	_list auth_list;
 	u32 state;
 	u32 flags;
+	int wpa_pairwise_cipher, wpa2_pairwise_cipher;
+	u16 listen_interval;
 	int expire_to;
 	unsigned int auth_seq;
 	int authalg;
@@ -246,7 +248,9 @@ struct sta_priv {
 	_list auth_list;
 	_lock auth_list_lock;
 	int auth_list_cnt;
-	int auth_to, assoc_to;
+	int auth_to, assoc_to, expire_to;
+	u16 max_num_sta, started_aid;
+	u8 rr_aid;
 	u16 max_aid;
 	u8 aid_bmp_len;
 	struct sta_info **sta_aid;
@@ -256,7 +260,9 @@ struct sta_priv {
 struct hw_xmit { int accnt; };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };
-struct mlme_ext_info { u32 state; };
+typedef struct { u32 SsidLength; u8 Ssid[32]; } NDIS_802_11_SSID;
+typedef struct { u8 MacAddress[ETH_ALEN]; NDIS_802_11_SSID Ssid; } WLAN_BSSID_EX;
+struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; };
 struct mlme_ext_priv { struct mlme_ext_info mlmext_info; };
 struct security_priv { u32 dot11AuthAlgrthm, dot11PrivacyAlgrthm; };
 struct mlme_priv { u32 fw_state; };
@@ -348,6 +354,72 @@ union recv_frame { struct { struct { _list list; u8 *rx_data; uint len; struct r
 #define rtw_cfg80211_rx_mframe(a, f, x) do { (void)(a); (void)(f); } while (0)
 #define get_random_bytes(b, n) memset((b), 0x5a, (n))
 static inline int rtw_auth_challenge_answered(int d, const u8 *b, u32 l, const u8 *t, u32 tl) { (void)d; (void)b; (void)l; (void)t; (void)tl; return 0; }
+/*
+ * What OnAssocReq() reads besides the table. The parsers of the request's
+ * elements stand in as "accepted, nothing parsed": they write only the
+ * scratch entry the request is parsed into, which is the interface's and
+ * never a slot of the table (rtw_ap_assoc_req_sta_load()). A build without
+ * P2P (the AP of the case is no group owner).
+ */
+#define WIFI_FW_ASSOC_SUCCESS 0x00004000
+#define WLAN_STA_HT (1 << 11)
+#define WLAN_STA_VHT (1 << 14)
+#define WPA_CIPHER_TKIP (1 << 3)
+#define WIFI_MGT_TYPE 0
+#define WIFI_ASSOCREQ (0 | WIFI_MGT_TYPE)
+#define WIFI_ASSOCRSP ((1 << 4) | WIFI_MGT_TYPE)
+#define WIFI_REASSOCRSP ((1 << 5) | (1 << 4) | WIFI_MGT_TYPE)
+#define _ASOCREQ_IE_OFFSET_ 4
+#define _REASOCREQ_IE_OFFSET_ 10
+#define IEEE80211_3ADDR_LEN 24
+#define _RSON_CLS2_ 6
+#define _STATS_FAILURE_ 1
+#define _STATS_REFUSED_TEMPORARILY_ 30
+#define WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA 17
+#define get_frame_sub_type(p) ((p)[0] & 0xfc)
+#define RTW_GET_LE16(p) ((u16)((p)[0] | ((p)[1] << 8)))
+#define rtw_ap_linking_test_force_asoc_fail() 0
+typedef enum { ParseOK = 0, ParseUnknown = 1, ParseFailed = -1 } ParseRes;
+struct rtw_ieee802_11_elems { u8 *ssid; u8 ssid_len; };
+/* the element walk, for the one element OnAssocReq() checks itself: the SSID */
+static inline ParseRes rtw_ieee802_11_parse_elems(u8 *s, uint l, struct rtw_ieee802_11_elems *e, int show)
+{
+	uint i = 0;
+
+	(void)show;
+	memset(e, 0, sizeof(*e));
+	while (i + 2 <= l && i + 2 + s[i + 1] <= l) {
+		if (s[i] == 0) {
+			e->ssid = s + i + 2;
+			e->ssid_len = s[i + 1];
+		}
+		i += 2 + s[i + 1];
+	}
+	return i == l ? ParseOK : ParseFailed;
+}
+extern struct sta_info shim_assoc_req_sta;
+static inline struct sta_info *rtw_ap_assoc_req_sta_load(_adapter *a, const struct sta_info *sta)
+{
+	(void)a;
+	memset(&shim_assoc_req_sta, 0, sizeof(shim_assoc_req_sta));
+	memcpy(shim_assoc_req_sta.cmn.mac_addr, sta->cmn.mac_addr, ETH_ALEN);
+	shim_assoc_req_sta.cmn.aid = sta->cmn.aid;
+	return &shim_assoc_req_sta;
+}
+static inline void rtw_ap_assoc_req_sta_commit(struct sta_info *sta, const struct sta_info *req) { (void)sta; (void)req; }
+#define rtw_ap_parse_sta_capability(a, s, p) do { (void)(s); } while (0)
+#define rtw_ap_parse_sta_supported_rates(a, s, p, l) _STATS_SUCCESSFUL_
+#define rtw_ap_parse_sta_security_ie(a, s, e) _STATS_SUCCESSFUL_
+#define rtw_ap_parse_sta_wmm_ie(a, s, p, l) do { (void)(s); } while (0)
+#define rtw_ap_parse_sta_ht_ie(a, s, e) do { (void)(s); } while (0)
+#define rtw_ap_parse_sta_vht_ie(a, s, e) do { (void)(s); } while (0)
+#define bss_cap_update_on_sta_join(a, s) do { (void)(s); } while (0)
+#define sta_info_update(a, s) do { (void)(s); } while (0)
+#define issue_deauth(a, d, r) do { (void)(d); } while (0)
+extern int shim_asocrsp_sent, shim_add_events;
+static inline void issue_asocrsp(_adapter *a, unsigned short status, struct sta_info *s, int t) { (void)a; (void)status; (void)s; (void)t; shim_asocrsp_sent++; }
+static inline void report_add_sta_event(_adapter *a, u8 *addr) { (void)a; (void)addr; shim_add_events++; }
+
 /* the answers sent: the status of the last, and to whom */
 extern int shim_auth_sent, shim_auth_status;
 static inline void issue_auth(_adapter *a, struct sta_info *psta, unsigned short status) { (void)a; (void)psta; shim_auth_sent++; shim_auth_status = status; }
