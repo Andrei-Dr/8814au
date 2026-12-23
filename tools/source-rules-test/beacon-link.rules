@@ -40,3 +40,37 @@ in core/rtw_mlme_ext.c
 only cur_beacon_keys => ^_rtw_memcpy\(&pmlmepriv->cur_beacon_keys, &recv_beacon, sizeof\(recv_beacon\)\);$|^_rtw_memset\(&pmlmepriv->cur_beacon_keys, 0, sizeof\(recv_beacon\)\);$
 in os_dep/linux/rtw_proc.c
 count 1 ->cur_beacon_keys
+
+rule a channel switch announced by a beacon of the joined network acts only by the pending rule of rtw_bcn_confirm.h: one full interval, cancelled by a beacon without it
+in core/rtw_mlme_ext.c OnBeacon
+call rtw_csa_pend_frame\(padapter ?, ?pframe \+ WLAN_HDR_A3_LEN \+ _BEACON_IE_OFFSET_ ?, ?len - \(WLAN_HDR_A3_LEN \+ _BEACON_IE_OFFSET_\) ?, ?_TRUE\); inside if \(psta != NULL\) \{
+never process_csa_ie\(
+need ^_rtw_memset\(&pmlmepriv->csa_pend, 0, sizeof\(pmlmepriv->csa_pend\)\);$
+in core/rtw_wlan_util.c rtw_csa_pend_frame
+guard if \(!ch\) \{ => return; before rtw_csa_pend_feed\(padapter, RTW_CSA_EV_ELEM, ch, count\);
+guard if \(is_beacon\) => rtw_csa_pend_feed\(padapter, RTW_CSA_EV_NO_ELEM, 0, 0\);
+call rtw_csa_pend_feed\(padapter, RTW_CSA_EV_ELEM, ch, count\);
+in core/rtw_wlan_util.c rtw_csa_pend_feed
+order _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => act = rtw_csa_pend_step\(&pmlmepriv->csa_pend, ev, ch, count, now, bi\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\); => if \(act\)
+guard if \(act\) => rtw_csa_act\(padapter, act\);
+in core/rtw_wlan_util.c rtw_csa_ie_ch
+guard if \(ie\.id == _CH_SWTICH_ANNOUNCE_ && ie\.len >= 3\) \{ => ch = ie\.data\[1\]; => \*count = ie\.data\[2\];
+in core/rtw_wlan_util.c
+count 2 ^rtw_csa_act\(
+count 1 rtw_csa_pend_step\(
+
+rule a channel switch action frame acts at once only when it came protected; one that came unprotected is held by the same pending rule as a beacon's element
+in core/rtw_mlme_ext.c on_action_spct
+guard if \(rtw_csa_frame_protected\(psta, &precv_frame->u\.hdr\.attrib\)\) => process_csa_ie\(padapter, ies, ies_len\);
+need ^rtw_csa_pend_frame\(padapter, ies, ies_len, _FALSE\);$
+in core/rtw_mlme_ext.c
+count 1 process_csa_ie\(
+in core/rtw_wlan_util.c rtw_csa_frame_protected
+need ^return \(psta->flags & WLAN_STA_MFP\) && attrib->privacy && attrib->bdecrypted && attrib->encrypt != _NO_PRIVACY_;$
+count 1 ^return
+
+rule a pending channel switch of an AP that sends no more beacons acts on the watchdog of the linked station
+in core/rtw_mlme_ext.c linked_status_chk
+call rtw_csa_pend_tick\(padapter\); inside if \(is_client_associated_to_ap\(padapter\)\) \{
+in core/rtw_wlan_util.c rtw_csa_pend_tick
+call rtw_csa_pend_feed\(padapter, RTW_CSA_EV_TICK, 0, 0\);
