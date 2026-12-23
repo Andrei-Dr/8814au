@@ -7,9 +7,9 @@
 # array of its own, which holds NumRates values: fewer than the list can
 # hold. A value is stored only while the array has room, and the room is the
 # array's own size. The request carries at most what the array holds; what
-# the network's list holds beyond that is left out. A list in which no value
-# repeats does not reach the bound: the station's own set holds no more
-# values than the array.
+# the network's list holds beyond that is left out. A list in which no rate
+# stands twice (with or without its basic-rate bit) does not reach the
+# bound: the station's own set holds no more values than the array.
 rule the rates a station shares with the network are stored inside the association request builder's own array, whatever the network's list holds
 in core/rtw_mlme_ext.c _issue_assocreq
 guard if \(index >= ARRAY_SIZE\(bssrate\)\) => break; before bssrate\[index\+\+\] =
