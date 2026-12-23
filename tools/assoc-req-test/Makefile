@@ -77,7 +77,7 @@ MACRO_HDRS := $(addprefix $(INC)/,basic_types.h ieee80211.h wifi.h rtw_ht.h rtw_
 STRUCTS := rtw_ieee80211_ht_cap ht_priv vht_priv rtw_ieee802_11_elems rsne_info support_rate_handler
 STRUCT_HDRS := $(addprefix $(INC)/,wifi.h rtw_ht.h rtw_vht.h ieee80211.h rtw_mlme_ext.h)
 
-types.h: $(MACRO_HDRS) $(STRUCT_HDRS)
+types.h: $(MACRO_HDRS) $(STRUCT_HDRS) Makefile
 	LC_ALL=C awk -v names="$(MACROS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 } \
 	     c { print; c = /\\$$/; next } \
 	     /^[ \t]*#[ \t]*define[ \t]/ { s = $$0; sub(/^[ \t]*#[ \t]*define[ \t]+/, "", s); sub(/[ \t(].*/, "", s); \
@@ -111,7 +111,7 @@ CUT = LC_ALL=C awk -v names="$(1)" -v opt="$(2)" 'BEGIN { n = split(names, a, " 
 	           for (k in may) if (got[k] > 1) { print "extract.h: " k " found more than once" > "/dev/stderr"; bad = 1 } \
 	           exit bad }'
 
-extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_ap.c $(CORE)/rtw_wlan_util.c $(CORE)/rtw_p2p.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c $(INC)/sta_info.h $(INC)/wifi.h shim.h
+extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_ap.c $(CORE)/rtw_wlan_util.c $(CORE)/rtw_p2p.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ieee80211.c $(INC)/sta_info.h $(INC)/wifi.h shim.h Makefile
 	@for c in 'wifi.h:_STATS_SUCCESSFUL_[[:space:]]+= 0,' 'wifi.h:_STATS_FAILURE_[[:space:]]+= 1,' 'wifi.h:_STATS_CAP_FAIL_[[:space:]]+= 10,' \
 		'wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' 'wifi.h:_STATS_REFUSED_TEMPORARILY_ = 30,' 'wifi.h:_RSON_CLS2_[[:space:]]+= 6,' \
 		'wifi.h:WIFI_MGT_TYPE  =[[:space:]]+\(0\),' 'wifi.h:WIFI_ASSOCREQ[[:space:]]+= \(0 \| WIFI_MGT_TYPE\),' \
@@ -143,7 +143,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_ap.c $(CORE)/rtw_wlan_util.c $(COR
 # scratch entry is given: main.c holds the first list against the second.
 PARSERS := $(AP_FNS) rtw_parse_sta_vendor_ie_8812 process_assoc_req_p2p_ie
 
-members.h: extract.h
+members.h: extract.h Makefile
 	LC_ALL=C awk -v names="$(PARSERS)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) parser[a[i]] = 1 } \
 	     function take(set, var,    s, m, w) { s = $$0; gsub(/\/\*([^*]|\*+[^*\/])*\*+\//, "", s); \
 	             while (match(s, var "->[a-z_0-9]+(\\.[a-z_0-9]+)?")) { \
