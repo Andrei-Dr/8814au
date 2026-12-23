@@ -41,7 +41,17 @@ consts:
 		'include/sta_info.h:#define NUM_STA MACID_NUM_SW_LIMIT$$' 'include/drv_conf.h:^#define MACID_NUM_SW_LIMIT 32$$' 'include/ieee80211.h:#define TID_NUM[[:space:]]+16' \
 		'include/autoconf.h:^#define CONFIG_AP_MODE[[:space:]]+1' 'include/autoconf.h:^[[:space:]]*#define CONFIG_NATIVEAP_MLME' \
 		'include/drv_conf.h:^[[:space:]]*#define CONFIG_TX_MCAST2UNI' 'include/sta_info.h:^[[:space:]]*#define CONFIG_RTW_PRE_LINK_STA 0' \
-		'Makefile:^ccflags-y \+= -DCONFIG_IEEE80211W$$' 'Makefile:^CONFIG_TDLS = n$$'; do \
+		'Makefile:^ccflags-y \+= -DCONFIG_IEEE80211W$$' 'Makefile:^CONFIG_TDLS = n$$' \
+		'include/rtw_mlme_ext.h:#define[[:space:]]+WIFI_FW_AUTH_NULL[[:space:]]+0x00000100$$' \
+		'include/rtw_mlme_ext.h:#define[[:space:]]+WIFI_FW_AUTH_STATE[[:space:]]+0x00000200$$' \
+		'include/rtw_mlme_ext.h:#define[[:space:]]+WIFI_FW_AUTH_SUCCESS[[:space:]]+0x00000400$$' \
+		'include/ieee80211.h:#define WLAN_STA_MFP BIT\(10\)$$' 'include/ieee80211.h:#define WLAN_AUTH_SAE 3$$' \
+		'include/wifi.h:#define WLAN_HDR_A3_LEN[[:space:]]+24$$' 'include/rtw_security.h:#define _WEP40_[[:space:]]+0x1$$' \
+		'include/rtw_security.h:#define _WEP104_[[:space:]]+0x5$$' 'include/wifi.h:_STATS_SUCCESSFUL_[[:space:]]+= 0,' \
+		'include/wifi.h:_STATS_NO_SUPP_ALG_[[:space:]]+= 13,' 'include/wifi.h:_STATS_OUT_OF_AUTH_SEQ_[[:space:]]+= 14,' \
+		'include/wifi.h:_STATS_CHALLENGE_FAIL_[[:space:]]+= 15,' 'include/wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' \
+		'include/wifi.h:#define get_addr2_ptr\(pbuf\)[[:space:]]+\(\(unsigned char \*\)\(\(SIZE_PTR\)\(pbuf\) \+ 10\)\)' \
+		'include/rtw_mlme.h:^[[:space:]]dot11AuthAlgrthm_8021X,$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 
 # The pool: the reset of a slot, its setup, and the two functions that take a
@@ -56,7 +66,7 @@ extract_pool.h: $(CORE)/rtw_sta_mgt.c consts
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract_pool.h: '$$f' not found once in the source"; rm -f $@; exit 1; }; done
 
 # The table functions and the holders, whole.
-extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_xmit.c $(CORE)/rtw_cmd.c $(CORE)/rtw_mlme.c $(INC)/sta_info.h consts
+extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_cmd.c $(CORE)/rtw_mlme.c $(INC)/sta_info.h consts
 	grep -E '^#define stainfo_offset_valid\(offset\) ' $(INC)/sta_info.h > $@
 	awk '/^inline int rtw_stainfo_offset\(/ || /^inline struct sta_info \*rtw_get_stainfo_by_offset\(/ || \
 	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || \
@@ -71,7 +81,9 @@ extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_xmit.c $(CORE)/rtw_cmd.c $(CORE)/rt
 	     /^u8 rtw_dm_ra_mask_wk_cmd\(/ || /^void rtw_dm_ra_mask_hdl\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_cmd.c >> $@
 	awk '/^u8 rtw_sta_media_status_rpt_cmd\(/ || /^inline void rtw_sta_media_status_rpt_cmd_hdl\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme.c >> $@
-	@for f in 'u8 rtw_ssmps_wk_hdl\(' 'u8 rtw_ssmps_wk_cmd\(' 'u8 rtw_dm_ra_mask_wk_cmd\(' 'void rtw_dm_ra_mask_hdl\(' \
+	@# the receive walk's handler of an Authentication frame
+	awk '/^unsigned int OnAuth\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
+	@for f in 'unsigned int OnAuth\(' 'u8 rtw_ssmps_wk_hdl\(' 'u8 rtw_ssmps_wk_cmd\(' 'u8 rtw_dm_ra_mask_wk_cmd\(' 'void rtw_dm_ra_mask_hdl\(' \
 		'u8 rtw_sta_media_status_rpt_cmd\(' 'inline void rtw_sta_media_status_rpt_cmd_hdl\(' '#define stainfo_offset_valid\(offset\) ' 'inline int rtw_stainfo_offset\(' 'inline struct sta_info \*rtw_get_stainfo_by_offset\(' \
 		'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'static bool rtw_sta_entry_free\(' \
 		'u32	rtw_free_stainfo\(' 'bool rtw_free_stainfo_session\(' 'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' \

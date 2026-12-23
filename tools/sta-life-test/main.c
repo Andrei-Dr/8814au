@@ -74,6 +74,7 @@ void rtw_sta_media_status_rpt_cmd_hdl(_adapter *adapter, struct sta_media_status
 struct cmd_obj *shim_cmdq[SHIM_CMDS];
 int shim_cmdq_n;
 int shim_hal_calls;
+int shim_auth_sent, shim_auth_status;
 static void rtw_sta_session_restart(_adapter *a, struct sta_info *psta, bool asoc) { (void)a; (void)psta; (void)asoc; }
 
 #include "extract_pool.h"
@@ -390,6 +391,47 @@ static void queued_command_after_free(int which)
 	cmd_thread_run();
 }
 
+/*
+ * A station that is on the authentication list sends an Authentication
+ * frame again (open system, the first frame). The receive walk finds its
+ * entry (OnAuth()); the expiry of the authentication list, in the timer,
+ * frees the same entry by its session before the walk links it on the list
+ * again. Fails today as a late access to the slot; once the slot is handed
+ * out, the link cuts the list.
+ */
+static void case_auth_linked_after_free(void)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	union recv_frame rf;
+	u8 frame[WLAN_HDR_A3_LEN + 6] = { 0xb0, 0x00 };
+	u32 session;
+	struct sta_info *psta = sta_new(1, &session);
+
+	/* authenticated once: on the list, waiting for its association */
+	psta->state = WIFI_FW_AUTH_SUCCESS;
+	rtw_list_insert_tail(&psta->auth_list, &pstapriv->auth_list);
+	pstapriv->auth_list_cnt++;
+	pstapriv->auth_to = 3;
+	pstapriv->assoc_to = 3;
+	ad->mlmepriv.fw_state |= WIFI_ASOC_STATE;
+	/* the frame: from the station, algorithm 0 (open system), sequence 1 */
+	memcpy(frame + 10, sta_addr[1], ETH_ALEN);
+	frame[WLAN_HDR_A3_LEN + 2] = 1;
+	memset(&rf, 0, sizeof(rf));
+	rf.u.hdr.rx_data = frame;
+	rf.u.hdr.len = sizeof(frame);
+
+	shim_ctx_now = CTX_RX;
+	shim_section_enter(CTX_RX);
+	arm_retire(&pstapriv->auth_list_lock, CTX_TIMER, psta, session);
+	OnAuth(ad, &rf);
+	shim_section_exit(CTX_RX);
+	shim_ctx_now = CTX_PROC;
+	sta_life_reap_pending(ad);
+	/* the station's entry, if the walk kept one, goes as an AP's stop frees it */
+	rtw_free_all_stainfo(ad);
+}
+
 static void case_smps_command_after_free(void) { queued_command_after_free(SSMPS_WK_CID); }
 static void case_rate_mask_command_after_free(void) { queued_command_after_free(DM_RA_MSK_WK_CID); }
 static void case_media_status_command_after_free(void) { queued_command_after_free(STA_MSTATUS_RPT_WK_CID); }
@@ -511,7 +553,7 @@ static const struct sta_case cases[] = {
 	{ "guard: an entry retired after the last stop of the command thread", case_retire_after_last_stop, NULL, NULL },
 	{ "guard: the teardown's first step run twice", case_shutdown_twice, NULL, NULL },
 	{ "guard: the init's error path before anything ran", case_init_error_path, NULL, NULL },
-	{ "an authentication linked after the free", NULL, "sanitizer", "not built yet: OnAuth() cut out" },
+	{ "an authentication linked after the free", case_auth_linked_after_free, "sanitizer", NULL },
 	{ "an association linked after the free", NULL, "sanitizer", "not built yet: OnAssocReq() cut out" },
 	{ "a frame queued and the queue's work kept after the free", NULL, "sanitizer", "not built yet: xmit_enqueue() cut out" },
 	{ "the expiry's teardown by offset after the free", NULL, "sanitizer", "not built yet: expire_timeout_chk() cut out" },
@@ -542,6 +584,7 @@ static int shim_stand_in(const char *fn)
 	static const char *const names[] = {
 		"shim_", "__", "dequeue_xmitframes_to_sleeping_queue", "rtw_tim_map_", "rtw_ssmps_enter", "rtw_ssmps_leave",
 		"set_sta_rate", "rtw_sta_media_status_rpt", "rtw_free_xmitframe_queue", "rtw_st_ctl_",
+		"rtw_is_list_empty", "rtw_list_", "get_next", "_rtw_init_listhead", "issue_auth",
 	};
 	size_t i;
 

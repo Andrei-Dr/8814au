@@ -192,6 +192,10 @@ struct sta_info {
 	u32 state;
 	u32 flags;
 	int expire_to;
+	unsigned int auth_seq;
+	int authalg;
+	u32 ieee8021x_blocked;
+	u8 chg_txt[128];
 	struct { u64 val; } dot11txpn;
 	struct {
 		_lock lock;
@@ -242,6 +246,7 @@ struct sta_priv {
 	_list auth_list;
 	_lock auth_list_lock;
 	int auth_list_cnt;
+	int auth_to, assoc_to;
 	u16 max_aid;
 	u8 aid_bmp_len;
 	struct sta_info **sta_aid;
@@ -253,6 +258,7 @@ struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };
 struct mlme_ext_info { u32 state; };
 struct mlme_ext_priv { struct mlme_ext_info mlmext_info; };
+struct security_priv { u32 dot11AuthAlgrthm, dot11PrivacyAlgrthm; };
 struct mlme_priv { u32 fw_state; };
 struct wireless_dev { int unused; };
 /* the HAL id table (macid_ctl): which ids are taken, and the entry each names */
@@ -261,6 +267,7 @@ struct shim_macid_ctl { u8 used[SHIM_MACID_NUM]; struct sta_info *sta[SHIM_MACID
 typedef struct _ADAPTER {
 	struct sta_priv stapriv;
 	struct mlme_ext_priv mlmeextpriv;
+	struct security_priv securitypriv;
 	struct mlme_priv mlmepriv;
 	struct xmit_priv xmitpriv;
 	struct recv_priv recvpriv;
@@ -301,7 +308,49 @@ static inline void rtw_ssmps_leave(_adapter *a, struct sta_info *sta) { (void)a;
 static inline void set_sta_rate(_adapter *a, struct sta_info *sta) { (void)a; shim_hal_calls += sta->cmn.mac_id != 0xff; }
 static inline void rtw_sta_media_status_rpt(_adapter *a, struct sta_info *sta, bool connected) { (void)a; (void)connected; shim_hal_calls += sta->cmn.mac_id != 0xff; }
 
-union recv_frame { struct { struct { _list list; } hdr; } u; };
+struct rx_pkt_attrib { u8 hdrlen, encrypt, key_index, iv_len, icv_len; };
+union recv_frame { struct { struct { _list list; u8 *rx_data; uint len; struct rx_pkt_attrib attrib; } hdr; } u; };
+
+/*
+ * What OnAuth() reads besides the table: an AP up and not stopping, open
+ * system authentication, no protection of management frames on the entry.
+ * The values are the driver's (the GNUmakefile checks them).
+ */
+#define WIFI_FW_AP_STATE _HW_STATE_AP_
+#define WIFI_FW_AUTH_NULL 0x00000100
+#define WIFI_FW_AUTH_STATE 0x00000200
+#define WIFI_FW_AUTH_SUCCESS 0x00000400
+#define WLAN_STA_MFP (1 << 10)
+#define WLAN_AUTH_SAE 3
+#define WLAN_HDR_A3_LEN 24
+#define _WEP40_ 0x1
+#define _WEP104_ 0x5
+#define _STATS_SUCCESSFUL_ 0
+#define _STATS_NO_SUPP_ALG_ 13
+#define _STATS_OUT_OF_AUTH_SEQ_ 14
+#define _STATS_CHALLENGE_FAIL_ 15
+#define _STATS_UNABLE_HANDLE_STA_ 17
+#define dot11AuthAlgrthm_8021X 2
+#define IEEE80211_STYPE_AUTH 0x00B0
+#define RTW_RX_SKIP_DECRYPT 0
+#define le16_to_cpu(x) (x)
+#define get_addr2_ptr(p) ((unsigned char *)((SIZE_PTR)(p) + 10))
+#define GetPrivacy(p) (((p)[1] & 0x40) != 0)
+#define MLME_IS_ASOC(a) (((a)->mlmepriv.fw_state & WIFI_ASOC_STATE) != 0)
+#define rtw_ap_stopping(a) 0
+#define rtw_ap_bss_keyed(a) 0
+#define rtw_ap_linking_test_force_auth_fail() 0
+#define GET_CFG80211_REPORT_MGMT(w, t) _FALSE
+#define adapter_wdev_data(a) (a)
+#define rtw_wep_decrypt(a, f) _FAIL
+#define rtw_rx_drop(r, why) do { (void)(r); } while (0)
+#define rtw_sa_query_start(a, p) do { (void)(a); (void)(p); } while (0)
+#define rtw_cfg80211_rx_mframe(a, f, x) do { (void)(a); (void)(f); } while (0)
+#define get_random_bytes(b, n) memset((b), 0x5a, (n))
+static inline int rtw_auth_challenge_answered(int d, const u8 *b, u32 l, const u8 *t, u32 tl) { (void)d; (void)b; (void)l; (void)t; (void)tl; return 0; }
+/* the answers sent: the status of the last, and to whom */
+extern int shim_auth_sent, shim_auth_status;
+static inline void issue_auth(_adapter *a, struct sta_info *psta, unsigned short status) { (void)a; (void)psta; shim_auth_sent++; shim_auth_status = status; }
 
 /* the session numbers of the module itself */
 #include "rtw_sta_session.h"
