@@ -3414,30 +3414,31 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 	if (pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS)
 		return _SUCCESS;
 
+	/*
+	 * The response to a request this join did not send is not taken: a
+	 * join starts with none kept (start_clnt_join()), and a try of the
+	 * builder that sends nothing (no rate in common, transmission held,
+	 * no management frame free, no memory for the copy) keeps none of its
+	 * own. Such a response is passed over here, ahead of the link timer's
+	 * stop, and changes no timer: the retries and their limit run as if
+	 * it had not come. The look reads only whether a copy is there. It
+	 * may stand ahead of the stop because the timer's retry replaces the
+	 * kept copy and never leaves none (_issue_assocreq()); the copy
+	 * itself is read behind the stop, by the link's report.
+	 */
+	if (!rtw_assoc_req_stored(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len))
+		return _SUCCESS;
+
 	_cancel_timer_ex(&pmlmeext->link_timer);
 
 	/*
 	 * The cancel above may have taken an abort's timer, and an abort may
-	 * have come after the look above: the timer ends the join, and this
-	 * response is not acted on for it, on either of its paths
-	 * (rtw_join_abort.h).
+	 * have come after the look at its mark above: the timer ends the
+	 * join, and this response is not acted on for it, on either of its
+	 * paths (rtw_join_abort.h).
 	 */
 	if (rtw_join_aborted(pmlmeext->join_abort)) {
 		set_link_timer(pmlmeext, 1);
-		return _SUCCESS;
-	}
-
-	/*
-	 * The response to a request this join did not build is not taken. The
-	 * builder sends and keeps nothing when the station and the network
-	 * share no rate, when transmission is held and when no management frame
-	 * is free, and a join starts with none kept (start_clnt_join()). The
-	 * look comes after the link timer is stopped above: its retry is what
-	 * replaces the copy. The timer goes on from here: it builds
-	 * the request again, and ends the join at its limit.
-	 */
-	if (!rtw_assoc_req_stored(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len)) {
-		set_link_timer(pmlmeext, REASSOC_TO);
 		return _SUCCESS;
 	}
 

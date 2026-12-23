@@ -2015,15 +2015,15 @@ perl s/(\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n\n\tdump_mgntframe\(padap
 
 mutant regression 1338 (assoc-frames.rules): an association response is taken with no look at whether a request is kept
 file core/rtw_mlme_ext.c
-perl s/\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{\n\t\tset_link_timer\(pmlmeext, REASSOC_TO\);\n\t\treturn _SUCCESS;\n\t\}\n//
+perl s/\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\)\n\t\treturn _SUCCESS;\n\n//
 
-mutant regression 1339 (assoc-frames.rules): the look at the kept request comes before the link timer is stopped, while its retry may still drop the copy
+mutant regression 1339 (assoc-frames.rules): a response that comes while no request is kept stops the link timer and puts a whole period back, the look behind the stop
 file core/rtw_mlme_ext.c
-perl s/(\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n)(.*?)(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{\n\t\tset_link_timer\(pmlmeext, REASSOC_TO\);\n\t\treturn _SUCCESS;\n\t\}\n)/$3$1$2/s
+perl s/(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\))\n\t\treturn _SUCCESS;\n\n(\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n\n)/$2$1 {\n\t\tset_link_timer(pmlmeext, REASSOC_TO);\n\t\treturn _SUCCESS;\n\t}\n\n/
 
 mutant regression 1340 (assoc-frames.rules): a response passed over leaves the link timer stopped
 file core/rtw_mlme_ext.c
-perl s/(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{\n)\t\tset_link_timer\(pmlmeext, REASSOC_TO\);\n/$1/
+perl s/(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\)\n\t\treturn _SUCCESS;\n\n)(\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n\n)/$2$1/
 
 mutant regression 1341 (assoc-frames.rules): the earlier association's request is dropped only where the association starts, behind a fast transition's early state
 file core/rtw_mlme_ext.c
@@ -2031,11 +2031,11 @@ perl s/\t\trtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.as
 
 mutant regression 1342 (assoc-frames.rules): the look is at the kept response of the association before, not at the request
 file core/rtw_mlme_ext.c
-perl s/if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{/if (!rtw_assoc_req_stored(pmlmepriv->assoc_rsp, pmlmepriv->assoc_rsp_len)) {/
+perl s/if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\)\n/if (!rtw_assoc_req_stored(pmlmepriv->assoc_rsp, pmlmepriv->assoc_rsp_len))\n/
 
 mutant regression 1343 (assoc-frames.rules): the look takes any kept pointer for a request, whatever its length
 file core/rtw_mlme_ext.c
-perl s/if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{/if (!pmlmepriv->assoc_req) {/
+perl s/if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\)\n/if (!pmlmepriv->assoc_req)\n/
 
 mutant regression 1280 (station.rules): an AP's association restarts the session of a station's entry whether or not the entry is on the association list
 file core/rtw_ap.c
@@ -2336,3 +2336,7 @@ perl s/\treq_copy = rtw_malloc\(pattrib->pktlen\);\n\tif \(!req_copy\) (\{.*?\n\
 mutant regression 1411 (assoc-frames.rules): the builder leaves between the store of the association request's copy and the hand-down, keeping a request that did not go out
 file core/rtw_mlme_ext.c
 perl s/(\tpmlmepriv->assoc_req_len = pattrib->pktlen;\n\n)(\tdump_mgntframe\(padapter, pmgntframe\);\n\nexit:\n)/$1\tif (rtw_rfctl_is_tx_blocked_by_ch_waiting(adapter_to_rfctl(padapter)))\n\t\tgoto exit;\n\n$2/
+
+mutant regression 1412 (assoc-frames.rules): a response that comes while no request is kept puts a whole period of the link timer back, ahead of the stop
+file core/rtw_mlme_ext.c
+perl s/(\tif \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\))\n\t\treturn _SUCCESS;\n/$1 {\n\t\tset_link_timer(pmlmeext, REASSOC_TO);\n\t\treturn _SUCCESS;\n\t}\n/
