@@ -11219,11 +11219,17 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
  * Something unprotected claims the association with this station is over:
  * the SA Query procedure starts with a first request, unless one runs with
  * the station already (rtw_pmf.h). The retry timer sends the others.
+ * Only on the operating channel (rtw_radio_on_oper_ch()): what arrives where
+ * a scan dwells was not sent on the link's channel, and the request would go
+ * out there; nothing starts then.
  */
 void rtw_sa_query_start(_adapter *padapter, struct sta_info *psta)
 {
 	_irqL irqL;
 	int start;
+
+	if (rtw_radio_on_oper_ch(padapter) != _TRUE)
+		return;
 
 	_enter_critical_bh(&psta->lock, &irqL);
 	start = rtw_sa_query_begin(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));

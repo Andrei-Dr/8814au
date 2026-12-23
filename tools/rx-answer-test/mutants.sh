@@ -75,6 +75,8 @@ mutant "the SA Query waits with no procedure open" $MLME 's/open = psta->sa_quer
 mutant "the wait spends a try" $MLME 's/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n)/$1\t\trtw_sa_query_missed(\&psta->sa_query);\n/'
 mutant "the wait does not ask again" $MLME 's/(\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n)\t\trtw_sta_set_timer\(padapter, psta, addr,\n\t\t\t&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\);\n/$1/'
 mutant "the timer does not ask whether the procedure waits" $MLME 's/\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{/\tif (0 \&\& rtw_sa_query_waits(padapter, psta)) {/'
+mutant "a procedure starts wherever the radio is" $MLME 's/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n\n//'
+mutant "a procedure starts only away from the channel" $MLME 's/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n/\tif (rtw_radio_on_oper_ch(padapter) == _TRUE)\n\t\treturn;\n/'
 
 echo "rx-answer-test mutants: $((total - alive)) of $total killed"
 [ "$alive" = 0 ] && [ "$total" != 0 ]

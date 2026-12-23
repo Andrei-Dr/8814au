@@ -2209,6 +2209,14 @@ mutant regression 2116 (rx.rules): the null frame that answers a PS-Poll goes ou
 file core/rtw_recv.c
 perl s/\t\t\t\t\t\tif \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)\n\t\t\t\t\t\t\t(issue_nulldata\()/\t\t\t\t\t\t$1/
 
+mutant regression 2117 (rx.rules): an SA Query procedure starts wherever the radio is
+file core/rtw_mlme_ext.c
+perl s/\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n\n\t(_enter_critical_bh\(&psta->lock, &irqL\);\n\tstart = rtw_sa_query_begin)/\t$1/
+
+mutant regression 2118 (rx.rules): an SA Query procedure asks where the radio is only after it has begun
+file core/rtw_mlme_ext.c
+perl s/(\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn;\n)\n(\t_enter_critical_bh\(&psta->lock, &irqL\);\n\tstart = rtw_sa_query_begin\(.*?\n\t_exit_critical_bh\(&psta->lock, &irqL\);\n)/$2$1/
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s
