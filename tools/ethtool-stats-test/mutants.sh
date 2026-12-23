@@ -27,7 +27,7 @@ tab=rtw_ethtool_stats.h
 # a failed build and comes out ABORTED
 MV_FAIL='^FAIL [A-Za-z_0-9]+:[0-9]+: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
-MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_ethtool_stats\.h:[0-9]+:[0-9]+: error: .*(RTW_STAT_(KIND|SCOPE|UNIT|DOMAIN)_|enumerator .STAT_|not an integer constant|division by zero)'
+MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_ethtool_stats\.h:[0-9]+:[0-9]+: error: .*(RTW_STAT_(KIND|SCOPE|UNIT|DOMAIN)_|(redefinition|redeclaration) of enumerator [^ ]*STAT_|not an integer constant|division by zero)'
 . ../lib/mutant-verdict.sh
 mv_init
 
