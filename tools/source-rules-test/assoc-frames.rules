@@ -46,20 +46,26 @@ count 1 dump_mgntframe\(
 count 2 assoc_req_len
 count 4 goto exit;
 
-# A response is taken only for a request this join built. The builder sends
-# and keeps nothing when the station and the network share no rate, when
-# transmission is held and when no management frame is free, yet the join
-# waits for a response all the same; and a join starts with none kept, the
-# one of the association before it dropped before the join's state lets a
-# response in (the start of the join, ahead of a fast transition's early
-# state too). The look comes after the link timer is stopped: the timer's
-# retry is what replaces the copy. A response passed over puts the
-# link timer back, which builds the request again and ends the join at its
-# limit.
-rule an association response is taken only while a request of this join is kept, looked at once the link timer is stopped, and a join starts with none kept
+# A response is taken only for a request this join sent. A join starts with
+# none kept, the one of the association before it dropped before the join's
+# state lets a response in (the start of the join, ahead of a fast
+# transition's early state too), and a try of the builder that sends nothing
+# keeps none of its own. A response that comes while none is kept is passed
+# over ahead of the link timer's stop and changes no timer: the retries and
+# their limit run as if the frame had not come, so responses sent while none
+# is kept cannot hold the join open past the link timer's limit. The look may
+# stand ahead of the stop because it reads only whether a copy is there: the
+# timer's retry replaces the kept copy and never leaves none (the builder's
+# record above), and the copy itself is read behind the stop, by the link's
+# report.
+# The handler names the link timer in two statements, the stop and the
+# re-arm of a join that is being ended: a third one is a new change of the
+# timer, and the count asks whether a response passed over can reach it.
+rule an association response is taken only while a request of this join is kept, one passed over changes no timer, and a join starts with none kept
 in core/rtw_mlme_ext.c OnAssocRsp
-guard if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{ => set_link_timer\(pmlmeext, REASSOC_TO\); => return _SUCCESS; before (status = le16_to_cpu\(|report_join_res\(|rtw_buf_update\()
-order _cancel_timer_ex\(&pmlmeext->link_timer\); => if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) \{
+guard if \(!rtw_assoc_req_stored\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len\)\) => return _SUCCESS; before (_cancel_timer_ex\(|set_link_timer\(|status = le16_to_cpu\(|report_join_res\(|rtw_buf_update\()
+count 1 rtw_assoc_req_stored\(
+count 2 link_timer
 in core/rtw_mlme_ext.c start_clnt_join
 call rtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\); inside if \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{ before (pmlmeinfo->state = WIFI_FW_AUTH_NULL \| WIFI_FW_STATION_STATE;|rtw_ft_start_clnt_join\(|set_link_timer\()
 in core/rtw_mlme_ext.c
