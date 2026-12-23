@@ -635,6 +635,7 @@ perl s/(\tbss = cfg80211_inform_bss_frame_data\()/\tdata.boottime_ns = 0;\n$1/
 mutant regression 323 (scan-age.rules)
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\t       \(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE &&\n\t\tis_same_network\(&pmlmepriv->cur_network\.network, &pnetwork->network, 0\)\);/\t       check_fwstate(pmlmepriv, _FW_LINKED) == _TRUE;/
+
 # the two branch bodies swapped: entering ETSI adaptivity undoes and leaving
 # it applies - the radio ends opposite to the mode it runs
 mutant regression 205 (edcca.rules)
