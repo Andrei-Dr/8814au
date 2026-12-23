@@ -117,6 +117,22 @@ mutant "SA Query on a leave: reason 7 does not ask" $H \
 	's/\treturn reason == 6 \|\| reason == 7;\n/\treturn reason == 6;\n/'
 mutant "SA Query on a leave: a station never asks its AP" $H \
 	's/(rtw_sa_query_on_unprot_leave\(int sta, int linked, int from_ap, u16 reason\)\n\{\n)/$1\treturn 0;\n/'
+mutant "stranger: never refused" $H \
+	's/\treturn sta && unicast && unprotected && robust_action && !from_ap && !tdls_peer && link_checked;\n/\treturn 0;\n/'
+mutant "stranger: the AP of the link refused too" $H \
+	's/robust_action && !from_ap && !tdls_peer/robust_action \&\& !tdls_peer/'
+mutant "stranger: a link without protection refuses" $H \
+	's/!tdls_peer && link_checked;\n/!tdls_peer;\n/'
+mutant "stranger: a category anyone may send refused" $H \
+	's/unprotected && robust_action && !from_ap/unprotected \&\& !from_ap/'
+mutant "stranger: a protected frame refused" $H \
+	's/unicast && unprotected && robust_action/unicast \&\& robust_action/'
+mutant "stranger: a group-addressed frame refused" $H \
+	's/return sta && unicast && unprotected/return sta \&\& unprotected/'
+mutant "stranger: a vif that is no station refuses" $H \
+	's/return sta && unicast && unprotected/return unicast \&\& unprotected/'
+mutant "stranger: a TDLS peer refused" $H \
+	's/!from_ap && !tdls_peer && link_checked/!from_ap \&\& link_checked/'
 mutant "site: any SA Query response stops the timeout" $M \
 	's/\t\t\tif \(answered\) \{\n(\t\t\t\t_cancel_timer_ex\(&psta->dot11w_expire_timer\);)/\t\t\t{\n$1/'
 mutant "answer: a request sent while the answer was taken stays on record" $H \

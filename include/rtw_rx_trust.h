@@ -186,12 +186,21 @@ static inline int rtw_rx_frag_copy(int ccmp, u64 tail_pn, u64 pn, int first, int
  */
 static inline int rtw_rx_action_sender_ok(int infra_sta, int linked, u8 category, int from_bssid, int tdls_peer)
 {
-	(void)infra_sta;
-	(void)linked;
-	(void)category;
-	(void)from_bssid;
-	(void)tdls_peer;
-	return 1;
+	switch (category) {
+	case 0:		/* spectrum management */
+	case 8:		/* SA Query */
+		tdls_peer = 0;	/* no TDLS peer sends these */
+		break;
+	case 3:		/* block ack */
+	case 7:		/* HT */
+	case 21:	/* VHT */
+		break;
+	default:
+		return 1;
+	}
+	if (!infra_sta || tdls_peer)
+		return 1;
+	return linked && from_bssid;
 }
 
 #endif /* __RTW_RX_TRUST_H__ */

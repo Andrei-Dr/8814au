@@ -4151,3 +4151,47 @@ perl s/\t\t\tif \(!MLME_IS_AP\(padapter\)\)\n\t\t\t\tpmlmepriv->num_sta_no_ht\+\
 mutant regression 1669 (ap-noht.rules): a scan counts a BSS without HT capabilities without a condition
 file core/rtw_mlme_ext.c
 perl s/\t\t\tif \(!MLME_IS_AP\(padapter\)\)\n\t\t\t\tpmlmepriv->num_sta_no_ht\+\+;/\t\t\tpmlmepriv->num_sta_no_ht++;/
+
+mutant regression 2200 (station.rules): a station hands every action frame to its handler again, whoever sent it
+file core/rtw_mlme_ext.c
+perl s/\tif \(!rtw_rx_action_sender_ok\(.*?tdls_peer\)\)\n\t\treturn _SUCCESS;\n//s
+
+mutant regression 2201 (station.rules): a station takes a channel switch announcement from any transmitter, the category off the list
+file include/rtw_rx_trust.h
+perl s/\tcase 0:\t\t\/\* spectrum management \*\/\n//
+
+mutant regression 2202 (station.rules): an ad hoc member is held to the BSSID like an infrastructure station
+file core/rtw_mlme_ext.c
+perl s/rtw_rx_action_sender_ok\(check_fwstate\(&padapter->mlmepriv, WIFI_STATION_STATE\)/rtw_rx_action_sender_ok(check_fwstate(&padapter->mlmepriv, WIFI_STATION_STATE | WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE)/
+
+mutant regression 2203 (station.rules): the link counts only once it is reported, and the join drops its AP's block ack request
+file core/rtw_mlme_ext.c
+perl s/check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| _FW_UNDER_LINKING\) == _TRUE\n\t+\|\| \(padapter->mlmeextpriv\.mlmext_info\.state & WIFI_FW_ASSOC_SUCCESS\),/check_fwstate(&padapter->mlmepriv, _FW_LINKED) == _TRUE,/
+
+mutant regression 2204 (station.rules): the BSSID field of the action frame is compared instead of its transmitter
+file core/rtw_mlme_ext.c
+perl s/_rtw_memcmp\(get_addr2_ptr\(pframe\), get_my_bssid\(&padapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\),\n(\t+tdls_peer\)\))/_rtw_memcmp(GetAddr3Ptr(pframe), get_my_bssid(&padapter->mlmeextpriv.mlmext_info.network), ETH_ALEN),\n$1/
+
+mutant regression 2205 (station.rules): an unprotected robust action frame of another transmitter passes on a protected link again
+file core/rtw_recv.c
+perl s/\tif \(rtw_pmf_rx_stranger_refused\(.*?\)\)\)\n\t\tgoto fail;\n//s
+
+mutant regression 2206 (station.rules): the frame of another transmitter is judged by that transmitter's own entry again
+file core/rtw_recv.c
+perl s/ap_sta && rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,\n(\t+)ap_sta->flags & WLAN_STA_MFP,\n(\t+)ap_sta->bpairwise_key_installed == _TRUE\)/psta && rtw_pmf_rx_checked(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE,\n$1psta->flags & WLAN_STA_MFP,\n$2psta->bpairwise_key_installed == _TRUE)/
+
+mutant regression 2207 (station.rules): the test that judges by the transmitter's entry runs ahead of the link's, and a link without a BIP key lets the frame through
+file core/rtw_recv.c
+perl s/(\tfrom_ap = _rtw_memcmp\(get_addr2_ptr\(ptr\))/\tif (!rtw_pmf_rx_checked(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE, psta && (psta->flags & WLAN_STA_MFP), psta && psta->bpairwise_key_installed == _TRUE))\n\t\treturn _SUCCESS;\n$1/
+
+mutant regression 2208 (station.rules): the entry looked up for the link is the transmitter's, not the AP's
+file core/rtw_recv.c
+perl s/ap_sta = rtw_get_stainfo\(&adapter->stapriv, get_my_bssid\(&adapter->mlmeextpriv\.mlmext_info\.network\)\);/ap_sta = rtw_get_stainfo(&adapter->stapriv, get_addr2_ptr(ptr));/
+
+mutant regression 2209 (station.rules): a TDLS build takes every transmitter of an action frame for a TDLS peer
+file core/rtw_mlme_ext.c
+perl s/\ttdls_peer = precv_frame->u\.hdr\.psta && \(precv_frame->u\.hdr\.psta->tdls_sta_state & TDLS_LINKED_STATE\);\n/\ttdls_peer = 1;\n/
+
+mutant regression 2270 (station.rules): a station hands Action No Ack frames to a handler that does not ask who sent them
+file core/rtw_mlme_ext.c
+perl s/\{WIFI_ACTION_NOACK, "OnActionNoAck",\t&OnAction\}/{WIFI_ACTION_NOACK, "OnActionNoAck",\t&DoReserved}/

@@ -1973,6 +1973,9 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 	u8 category = 0xFF;
 	u8 keyed;
 	enum rtw_rx_pairwise_verdict verdict;
+	struct sta_info *ap_sta;
+	int from_ap;
+	int tdls_peer;
 
 #ifdef CONFIG_IEEE80211W
 	const u8 *igtk;
@@ -1984,6 +1987,38 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 
 	sint ret;
 
+	ptr = precv_frame->u.hdr.rx_data;
+	type = GetFrameType(ptr);
+	subtype = get_frame_sub_type(ptr); /* bit(7)~bit(2) */
+	is_bmc = IS_MCAST(GetAddr1Ptr(ptr));
+
+	/*
+	 * The tests below judge a frame by its transmitter's entry. On a
+	 * station only the AP's entry has protection and a pairwise key: an
+	 * unprotected robust action frame naming another transmitter (an
+	 * entry without protection of its own, or none) passed them on a link
+	 * that protects its management frames. It is judged by the link, the
+	 * AP's entry, and refused as the AP's own would be
+	 * (rtw_pmf_rx_stranger_refused()). The AP's entry is looked up only
+	 * for an action frame of another transmitter on a station.
+	 */
+	from_ap = _rtw_memcmp(get_addr2_ptr(ptr), get_my_bssid(&adapter->mlmeextpriv.mlmext_info.network), ETH_ALEN);
+	tdls_peer = 0;
+#ifdef CONFIG_TDLS
+	tdls_peer = psta && (psta->tdls_sta_state & TDLS_LINKED_STATE);
+#endif
+	ap_sta = NULL;
+	if (subtype == WIFI_ACTION && !from_ap && check_fwstate(&adapter->mlmepriv, WIFI_STATION_STATE) == _TRUE)
+		ap_sta = rtw_get_stainfo(&adapter->stapriv, get_my_bssid(&adapter->mlmeextpriv.mlmext_info.network));
+	if (rtw_pmf_rx_stranger_refused(check_fwstate(&adapter->mlmepriv, WIFI_STATION_STATE) == _TRUE, !is_bmc,
+			!pattrib->privacy,
+			subtype == WIFI_ACTION && CATEGORY_IS_ROBUST(ptr[sizeof(struct rtw_ieee80211_hdr_3addr)]),
+			from_ap, tdls_peer,
+			ap_sta && rtw_pmf_rx_checked(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE,
+						     ap_sta->flags & WLAN_STA_MFP,
+						     ap_sta->bpairwise_key_installed == _TRUE)))
+		goto fail;
+
 #ifdef CONFIG_RTW_MESH
 	if (MLME_IS_MESH(adapter)) {
 		if (!adapter->mesh_info.mesh_auth_id)
@@ -1994,11 +2029,6 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 			psta && (psta->flags & WLAN_STA_MFP),
 			psta && psta->bpairwise_key_installed == _TRUE))
 		return _SUCCESS;
-
-	ptr = precv_frame->u.hdr.rx_data;
-	type = GetFrameType(ptr);
-	subtype = get_frame_sub_type(ptr); /* bit(7)~bit(2) */
-	is_bmc = IS_MCAST(GetAddr1Ptr(ptr));
 
 #if DBG_VALIDATE_MGMT_PROTECT
 	if (subtype == WIFI_DEAUTH) {

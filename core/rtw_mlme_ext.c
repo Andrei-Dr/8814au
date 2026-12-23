@@ -8245,6 +8245,7 @@ unsigned int OnAction(_adapter *padapter, union recv_frame *precv_frame)
 	unsigned char	*frame_body;
 	u8 *pframe = precv_frame->u.hdr.rx_data;
 	uint body_len;
+	int tdls_peer;
 
 	frame_body = (unsigned char *)(pframe + sizeof(struct rtw_ieee80211_hdr_3addr));
 
@@ -8261,6 +8262,29 @@ unsigned int OnAction(_adapter *padapter, union recv_frame *precv_frame)
 		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_MGMT_SHORT);
 		return _SUCCESS;
 	}
+
+	/*
+	 * The handlers of spectrum management, block ack, HT, SA Query and
+	 * VHT frames act on the station entry of whatever transmitter they
+	 * find. On an infrastructure station these come from the AP of the
+	 * link alone, and the block ack, HT and VHT ones from a TDLS peer too
+	 * (rtw_rx_action_sender_ok()). The link counts from the join on: its
+	 * AP may ask for a block ack session before the link is reported.
+	 */
+	BUILD_BUG_ON(RTW_WLAN_CATEGORY_SPECTRUM_MGMT != 0 || RTW_WLAN_CATEGORY_BACK != 3
+		     || RTW_WLAN_CATEGORY_HT != 7 || RTW_WLAN_CATEGORY_SA_QUERY != 8
+		     || RTW_WLAN_CATEGORY_VHT != 21);
+	tdls_peer = 0;
+#ifdef CONFIG_TDLS
+	tdls_peer = precv_frame->u.hdr.psta && (precv_frame->u.hdr.psta->tdls_sta_state & TDLS_LINKED_STATE);
+#endif
+	if (!rtw_rx_action_sender_ok(check_fwstate(&padapter->mlmepriv, WIFI_STATION_STATE) == _TRUE,
+			check_fwstate(&padapter->mlmepriv, _FW_LINKED | _FW_UNDER_LINKING) == _TRUE
+			|| (padapter->mlmeextpriv.mlmext_info.state & WIFI_FW_ASSOC_SUCCESS),
+			category,
+			_rtw_memcmp(get_addr2_ptr(pframe), get_my_bssid(&padapter->mlmeextpriv.mlmext_info.network), ETH_ALEN),
+			tdls_peer))
+		return _SUCCESS;
 
 	for (i = 0; i < sizeof(OnAction_tbl) / sizeof(struct action_handler); i++) {
 		ptable = &OnAction_tbl[i];

@@ -251,14 +251,7 @@ static inline int rtw_sa_query_on_unprot_leave(int sta, int linked, int from_ap,
 static inline int rtw_pmf_rx_stranger_refused(int sta, int unicast, int unprotected, int robust_action,
 					      int from_ap, int tdls_peer, int link_checked)
 {
-	(void)sta;
-	(void)unicast;
-	(void)unprotected;
-	(void)robust_action;
-	(void)from_ap;
-	(void)tdls_peer;
-	(void)link_checked;
-	return 0;
+	return sta && unicast && unprotected && robust_action && !from_ap && !tdls_peer && link_checked;
 }
 
 #ifdef CONFIG_RTW_80211R

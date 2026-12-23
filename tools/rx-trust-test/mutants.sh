@@ -130,6 +130,32 @@ mutant "the real next fragment is a copy" \
 	's/pn == tail_pn \+ 1 && !continues;/pn == tail_pn + 1;/'
 mutant "every later number is held to the next" \
 	's/pn == tail_pn \+ 1 && !continues;/pn >= tail_pn + 1 \&\& !continues;/'
+mutant "an action frame goes to its handler whoever sent it" \
+	's/\treturn linked && from_bssid;\n/\treturn 1;\n/'
+mutant "a station takes a channel switch announcement from anyone" \
+	's/\tcase 0:\t\t\/\* spectrum management \*\/\n//'
+mutant "a station takes block ack frames from anyone" \
+	's/\tcase 3:\t\t\/\* block ack \*\/\n//'
+mutant "a station takes HT frames from anyone" \
+	's/\tcase 7:\t\t\/\* HT \*\/\n//'
+mutant "a station takes SA Query frames from anyone" \
+	's/\tcase 8:\t\t\/\* SA Query \*\/\n//'
+mutant "a station takes VHT frames from anyone" \
+	's/\tcase 21:\t\/\* VHT \*\/\n//'
+mutant "a station takes public frames only from its AP" \
+	's/\tcase 0:\t\t\/\* spectrum management \*\/\n/\tcase 0:\n\tcase 4:\n/'
+mutant "a station without a link takes them from the last BSSID" \
+	's/\treturn linked && from_bssid;\n/\treturn from_bssid;\n/'
+mutant "a linked station takes them from anyone" \
+	's/\treturn linked && from_bssid;\n/\treturn linked;\n/'
+mutant "an ad hoc member and an AP take them only from a BSSID" \
+	's/\tif \(!infra_sta \|\| tdls_peer\)\n/\tif (tdls_peer)\n/'
+mutant "a TDLS peer is held to the BSSID" \
+	's/\tif \(!infra_sta \|\| tdls_peer\)\n/\tif (!infra_sta)\n/'
+mutant "a TDLS peer's channel switch announcement and SA Query frames are taken" \
+	's/\t\ttdls_peer = 0;\t\/\* no TDLS peer sends these \*\/\n//'
+mutant "a TDLS peer's block ack, HT and VHT frames are held to the BSSID" \
+	's/(\tcase 3:\t\t\/\* block ack \*\/\n\tcase 7:\t\t\/\* HT \*\/\n\tcase 21:\t\/\* VHT \*\/\n)\t\tbreak;/$1\t\ttdls_peer = 0;\n\t\tbreak;/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

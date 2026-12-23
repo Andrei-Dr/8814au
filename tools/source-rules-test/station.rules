@@ -613,6 +613,9 @@ call tdls_peer = precv_frame->u\.hdr\.psta && \(precv_frame->u\.hdr\.psta->tdls_
 in include/rtw_rx_trust.h rtw_rx_action_sender_ok
 need ^case 0: case 8: tdls_peer = 0;$
 need ^case 3: case 7: case 21: break;$
+in core/rtw_mlme_ext.c
+count 2 \{WIFI_ACTION, "OnAction", &OnAction\}
+count 2 \{WIFI_ACTION_NOACK, "OnActionNoAck", &OnAction\}
 
 # The protection rules of validate_mgmt_protect() are read off the station
 # entry of a frame's transmitter. On a station only the AP's entry has
