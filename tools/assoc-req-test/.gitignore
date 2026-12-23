@@ -1,0 +1,6 @@
+assoc_req_test
+types.h
+extract.h
+members.h
+*.dSYM/
+mutant.*/
