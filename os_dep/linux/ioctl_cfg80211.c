@@ -3741,6 +3741,7 @@ static void rtw_cfg80211_deferred_scan_done(struct work_struct *work)
 	_adapter *padapter = pwdev_priv->padapter;
 	struct cfg80211_scan_request *req;
 	u32 gen;
+	bool aborted;
 	_irqL irqL;
 #if (KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)
 	struct cfg80211_scan_info info;
@@ -3752,6 +3753,8 @@ static void rtw_cfg80211_deferred_scan_done(struct work_struct *work)
 	req = pwdev_priv->deferred_scan_req;
 	pwdev_priv->deferred_scan_req = NULL;
 	gen = pwdev_priv->scan_req_gen;
+	/* a request refused inside a scan hold-off visited no channel: not a complete scan */
+	aborted = pwdev_priv->deferred_scan_aborted;
 	/* netdev close or unregister may already have completed it as aborted */
 	if (!req || pwdev_priv->scan_request != req) {
 		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
@@ -3772,9 +3775,10 @@ static void rtw_cfg80211_deferred_scan_done(struct work_struct *work)
 	_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 	if (pwdev_priv->scan_req_gen == gen) {
 #if (KERNEL_VERSION(4, 7, 0) <= LINUX_VERSION_CODE)
+		info.aborted = aborted;
 		cfg80211_scan_done(req, &info);
 #else
-		cfg80211_scan_done(req, 0);
+		cfg80211_scan_done(req, aborted);
 #endif
 		rtw_cfg80211_set_scan_req(pwdev_priv, NULL);
 	}
@@ -3980,6 +3984,7 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 	struct cfg80211_ssid *ssids = request->ssids;
 	int social_channel = 0, j = 0;
 	bool need_indicate_scan_done = _FALSE;
+	bool scan_refused = _FALSE; /* refused inside a scan hold-off, not answered from the last scan */
 	bool ps_denied = _FALSE;
 	u8 ssc_chk;
 	_adapter *padapter;
@@ -4099,6 +4104,8 @@ bypass_p2p_chk:
 			goto check_need_indicate_scan_done;
 
 		case SS_DENY_BY_DRV :
+			/* inside a scan hold-off, no channel visited: reported as aborted, not as a complete scan */
+			scan_refused = _TRUE;
 			#if CONFIG_NOTIFY_SCAN_ABORT_WITH_BUSY
 			ret = -EBUSY;
 			goto exit;
@@ -4324,6 +4331,7 @@ check_need_indicate_scan_done:
 		_enter_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 		rtw_cfg80211_set_scan_req(pwdev_priv, request);
 		pwdev_priv->deferred_scan_req = request;
+		pwdev_priv->deferred_scan_aborted = scan_refused;
 		_exit_critical_bh(&pwdev_priv->scan_req_lock, &irqL);
 		/*
 		 * mod_: a work still pending for an earlier request that another

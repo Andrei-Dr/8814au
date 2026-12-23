@@ -2816,3 +2816,15 @@ perl s/(rtw_sa_query_start\(adapter, psta\);\n\t+\}\n\t+\}\n\t+)goto fail;/${1}g
 mutant regression 1829 (station.rules): every reason code starts an SA Query, the frame's reason not handed to the rule
 file core/rtw_recv.c
 perl s/(_rtw_memcmp\(get_addr2_ptr\(ptr\), get_my_bssid\(&adapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\),\n\t+)reason\)\) \{/${1}WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA)) {/
+
+mutant regression 1587 (scan-report.rules): a scan request refused inside a hold-off is not marked, and is reported as a complete scan again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\tscan_refused = _TRUE;\n//
+
+mutant regression 1588 (scan-report.rules): the work item reports every request it completes as a complete scan, whatever the scan op stored
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\tinfo\.aborted = aborted;\n//
+
+mutant regression 1589 (scan-report.rules): every request answered without scanning is stored as refused, not only the one a hold-off refused
+file os_dep/linux/ioctl_cfg80211.c
+perl s/pwdev_priv->deferred_scan_aborted = scan_refused;/pwdev_priv->deferred_scan_aborted = _TRUE;/

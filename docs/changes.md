@@ -175,6 +175,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Station mode: the link's report no longer reads the kept association request while the next join frees it: the copy is swapped, dropped and read under a lock of its own, and a join's command ends a join still under way before it replaces that join's target (source rules with mutants; not run on hardware) | |
 | Station mode: the kept association response is now replaced under the same lock, so the link's report cannot read a response the receive path is replacing (source rules with mutants; not run on hardware) | |
 | AP mode: an unprotected deauthentication or disassociation in the name of a station with a protected link no longer makes the access point question that station and remove it when no answer comes, as only a station with a link now starts that check, for such a frame from its own access point (host test and source rule with mutants; not run on hardware) | |
+| A scan request that arrives while a scan hold-off runs is reported as aborted, where it was answered from the list of the last scan and reported as a complete scan (source rules with mutants; not run on hardware) | |
 
 </details>
 
