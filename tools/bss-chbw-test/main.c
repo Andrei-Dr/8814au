@@ -64,7 +64,8 @@ struct combo {
 
 static void build(struct ies *b, const struct combo *c)
 {
-	u8 body[32];
+	/* zeroed: an element of length 0 is put from it before anything is written to it */
+	u8 body[32] = { 0 };
 
 	b->len = 0;
 	if (c->ds == 1 || c->ds == 2) {
