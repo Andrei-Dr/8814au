@@ -1243,6 +1243,32 @@ void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter)
 #endif
 }
 
+/*
+ * Whether the join to bssid that just completed is the one a connect request
+ * asked for with management frame protection required, of that BSS
+ * (rtw_pmf_connect_required()). The request is the one that still waits for
+ * its answer: connect_req is in place from the connect operation until the
+ * result of its join is reported, and the join comes here before it reports
+ * (rtw_joinbss_update_stainfo() ahead of rtw_cfg80211_indicate_connect()).
+ * What it said is read under the lock it was written under. An answered
+ * request says nothing of a later join: a roam the driver makes by itself
+ * finds none.
+ */
+bool rtw_cfg80211_connect_mfp_required(_adapter *padapter, const u8 *bssid)
+{
+	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
+	bool required;
+	_irqL irqL;
+
+	_enter_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+	required = rtw_pmf_connect_required(pwdev_priv->connect_req != NULL, pwdev_priv->connect_mfp_required,
+					    _rtw_memcmp(pwdev_priv->connect_mfp_bssid, bssid, ETH_ALEN) == _TRUE,
+					    rtw_to_roam(padapter) > 0);
+	_exit_critical_bh(&pwdev_priv->connect_req_lock, &irqL);
+
+	return required;
+}
+
 void rtw_cfg80211_indicate_connect(_adapter *padapter)
 {
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
@@ -2122,6 +2148,18 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 					/* a removal whose command was not made, for an association that stands, left the key in the CAM */
 					if (!sta_open && !rtw_sta_key_removed(pstapriv, psta, sta_session, sta_cmd == _SUCCESS))
 						ret = -EAGAIN;
+					/*
+					 * The pairwise key of an association whose connect
+					 * request required management frame protection of
+					 * this BSS: the AP's entry says from here on that
+					 * the association protects its management frames
+					 * (rtw_pmf_sta_mark()). For a key that is in place,
+					 * not one that was taken away; for the association
+					 * the entry was looked up in, or not at all; with no
+					 * key lock held.
+					 */
+					if (sta_open)
+						rtw_sta_mfp_event(pstapriv, psta, sta_session, RTW_PMF_STA_PTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL);
 
 				} else { /* group key */
 					if (strcmp(param->u.crypt.alg, "TKIP") == 0 || strcmp(param->u.crypt.alg, "CCMP") == 0) {
@@ -5069,6 +5107,26 @@ static bool rtw_check_connect_sae_compat(struct cfg80211_connect_params *sme)
 #define rtw_check_connect_sae_compat(sme)	false
 #endif
 
+/*
+ * Whether a connect request requires management frame protection of a BSS
+ * it names; then that BSS's address is copied out, the request being the
+ * caller's memory. A request that names no BSS, or an address no BSS has
+ * (rtw_set_802_11_connect() joins by the SSID alone then), binds nothing.
+ * Kernels before 3.9 hand no such word over (struct cfg80211_connect_params
+ * of include/net/cfg80211.h has no mfp member at v3.8).
+ */
+static bool rtw_connect_mfp_bound(struct cfg80211_connect_params *sme, u8 *bssid)
+{
+	_rtw_memset(bssid, 0, ETH_ALEN);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0)
+	if (sme->mfp == NL80211_MFP_REQUIRED && sme->bssid && rtw_validate_bssid((u8 *)sme->bssid) == _TRUE) {
+		_rtw_memcpy(bssid, sme->bssid, ETH_ALEN);
+		return true;
+	}
+#endif
+	return false;
+}
+
 static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 				struct cfg80211_connect_params *sme)
 {
@@ -5340,6 +5398,8 @@ static int cfg80211_rtw_connect(struct wiphy *wiphy, struct net_device *ndev,
 	have_req = pwdev_priv->connect_req != NULL;
 	if (have_req) {
 		_rtw_memcpy(pwdev_priv->connect_req, sme, sizeof(*pwdev_priv->connect_req));
+		/* what the request says of the association its join makes: rtw_cfg80211_connect_mfp_required() */
+		pwdev_priv->connect_mfp_required = rtw_connect_mfp_bound(sme, pwdev_priv->connect_mfp_bssid);
 #if (RTW_CFG80211_BLOCK_STA_DISCON_EVENT & RTW_CFG80211_BLOCK_DISCON_WHEN_CONNECT)
 		rtw_wdev_set_not_indic_disco(pwdev_priv, 0);
 #endif

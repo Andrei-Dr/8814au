@@ -162,6 +162,14 @@ struct rtw_wdev_priv {
 	struct cfg80211_connect_params *connect_req;
 	_lock connect_req_lock;
 	/*
+	 * The connect request that waits (connect_req) requires management
+	 * frame protection of the BSS it names, and that BSS's address
+	 * (rtw_cfg80211_connect_mfp_required()). Under connect_req_lock;
+	 * written with connect_req, and read only while it is in place.
+	 */
+	bool connect_mfp_required;
+	u8 connect_mfp_bssid[ETH_ALEN];
+	/*
 	 * cfg80211 was told of a connection (a connect result or a roam) and
 	 * not yet of its end. Under connect_req_lock.
 	 */
@@ -361,6 +369,7 @@ struct cfg80211_bss *rtw_cfg80211_inform_bss(_adapter *padapter, struct wlan_net
 int rtw_cfg80211_check_bss(_adapter *padapter);
 void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter);
 void rtw_cfg80211_indicate_connect(_adapter *padapter);
+bool rtw_cfg80211_connect_mfp_required(_adapter *padapter, const u8 *bssid);
 void rtw_cfg80211_indicate_disconnect(_adapter *padapter, u16 reason, u8 locally_generated);
 void rtw_cfg80211_indicate_scan_done(_adapter *adapter, bool aborted);
 u32 rtw_cfg80211_wait_scan_req_empty(_adapter *adapter, u32 timeout_ms);

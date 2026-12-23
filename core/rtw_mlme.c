@@ -2443,6 +2443,21 @@ static void rtw_joinbss_bind_sec(_adapter *padapter, struct sta_info *psta)
 	spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 }
 
+/*
+ * Whether the join to bssid that just completed is the one a connect request
+ * asked for with management frame protection required
+ * (rtw_cfg80211_connect_mfp_required()). The wireless extensions have no
+ * such request.
+ */
+static bool rtw_joinbss_mfp_by_connect(_adapter *padapter, const u8 *bssid)
+{
+#ifdef CONFIG_IOCTL_CFG80211
+	return rtw_cfg80211_connect_mfp_required(padapter, bssid);
+#else
+	return false;
+#endif
+}
+
 static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wlan_network *pnetwork)
 {
 	int i;
@@ -2533,6 +2548,16 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		if (!rtw_ft_roam(padapter))
 #endif
 			rtw_sta_mfp_event(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false);
+		/*
+		 * What the connect request said of this association, if this
+		 * is the join it asked for: then the pairwise key marks the
+		 * AP (rtw_pmf_sta_mark()). Behind the line above, which
+		 * forgets what was said of the association before. A join
+		 * the driver starts by itself has no request and takes
+		 * nothing over from an earlier one.
+		 */
+		if (rtw_joinbss_mfp_by_connect(padapter, pnetwork->network.MacAddress))
+			rtw_sta_mfp_event(pstapriv, psta, psta->session, RTW_PMF_STA_REQUIRED, false);
 
 		/*
 		 * security related. Before update_sta_info() marks the entry as

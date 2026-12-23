@@ -898,8 +898,11 @@ bool rtw_sta_cipher_set(struct sta_priv *pstapriv, struct sta_info *psta, u32 se
  * The station side's record that the association with its AP protects
  * management frames (WLAN_STA_MFP of the AP's entry), moved by an event of
  * that association as rtw_pmf_sta_mark() says: cleared when the association
- * begins, set when its management group key is handed over. These two
- * callers are the only ones that write it, and both write it here, under
+ * begins, set when its management group key is handed over, or its pairwise
+ * key where the connect request required protection. What that request said
+ * is kept beside the mark and moved by the same events
+ * (rtw_pmf_sta_required()). The join and the set-key paths
+ * are the only ones that write either, and they write them here, under
  * sta_hash_lock and only while the entry is still hashed in the session the
  * caller holds: a session ends under that lock, so a key handed over for an
  * association that is over does not mark the next one, and the mark a join
@@ -923,10 +926,11 @@ bool rtw_sta_mfp_event(struct sta_priv *pstapriv, struct sta_info *psta, u32 ses
 		&& rtw_sta_session_same(psta->session, session);
 	if (there) {
 		if (rtw_pmf_sta_mark(psta->flags & WLAN_STA_MFP, event, own_mfp,
-				     psta->bpairwise_key_installed == _TRUE, 0))
+				     psta->bpairwise_key_installed == _TRUE, psta->mfp_by_connect))
 			psta->flags |= WLAN_STA_MFP;
 		else
 			psta->flags &= ~WLAN_STA_MFP;
+		psta->mfp_by_connect = rtw_pmf_sta_required(psta->mfp_by_connect, event);
 	}
 	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
 

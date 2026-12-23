@@ -489,6 +489,12 @@ struct sta_info {
 
 	u8 bpairwise_key_installed;
 	/*
+	 * Station mode, the AP's entry: the connect request that asked for this
+	 * association required management frame protection of this BSS
+	 * (rtw_pmf_sta_required()). Written by rtw_sta_mfp_event() alone.
+	 */
+	u8 mfp_by_connect;
+	/*
 	 * This station's pairwise key is in the security CAM: set after the key
 	 * handler writes it, cleared before its entry is cleared or the table is
 	 * wiped. TX encrypts unicast frames to the station in software while it is
