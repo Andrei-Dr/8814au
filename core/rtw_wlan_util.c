@@ -1294,6 +1294,22 @@ s16 rtw_camid_search_cipher(_adapter *adapter, u8 *addr, s16 kid, s8 gk, bool we
 	return cam_id;
 }
 
+/*
+ * A line about a key the security CAM has no room for: one per 5 s at most.
+ * An AP admits more stations than the CAM holds keys, and each station
+ * keyed past that asks again.
+ */
+static bool rtw_cam_full_log_ok(void)
+{
+#ifdef CONFIG_RTW_DEBUG
+	static DEFINE_RATELIMIT_STATE(rs, 5 * HZ, 1);
+
+	return _DRV_ALWAYS_ <= rtw_drv_log_level && __ratelimit(&rs);
+#else
+	return false;
+#endif
+}
+
 s16 rtw_get_camid(_adapter *adapter, u8 *addr, s16 kid, u8 gk)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
@@ -1335,9 +1351,10 @@ s16 rtw_get_camid(_adapter *adapter, u8 *addr, s16 kid, u8 gk)
 	}
 
 	if (i == cam_ctl->num) {
-		RTW_PRINT(FUNC_ADPT_FMT" %s key with "MAC_FMT" id:%u no room\n"
-			, FUNC_ADPT_ARG(adapter), gk ? "group" : "pairwise", MAC_ARG(addr), kid);
-		rtw_warn_on(1);
+		/* the caller keeps the key off the hardware */
+		if (rtw_cam_full_log_ok())
+			RTW_PRINT(FUNC_ADPT_FMT" %s key with "MAC_FMT" id:%u no room\n"
+				, FUNC_ADPT_ARG(adapter), gk ? "group" : "pairwise", MAC_ARG(addr), kid);
 		goto _exit;
 	}
 

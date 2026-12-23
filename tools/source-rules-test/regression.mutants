@@ -4463,3 +4463,15 @@ perl s/if \(oper_ch != channel \|\| !rtw_rfctl_chset_is_chbw_valid\(rfctl, oper_
 mutant regression 1903 (join-vht-channel.rules): the join gives the VHT part of its request the channel the station is on, not the entry's
 file core/rtw_cmd.c
 perl s/(&psecnetwork->IELength,\n\t\t\t)pnetwork->network\.Configuration\.DSConfig\);/$1padapter->mlmeextpriv.cur_channel);/
+
+mutant regression 1904 (cam-full.rules): a full security CAM warns again for every key it refuses
+file core/rtw_wlan_util.c
+perl s/(\t\t\t\t, FUNC_ADPT_ARG\(adapter\), gk \? "group" : "pairwise", MAC_ARG\(addr\), kid\);\n)(\t\tgoto _exit;\n)/$1\t\trtw_warn_on(1);\n$2/
+
+mutant regression 1905 (cam-full.rules): a full security CAM prints a line for every key it refuses
+file core/rtw_wlan_util.c
+perl s/\t\tif \(rtw_cam_full_log_ok\(\)\)\n\t\t\tRTW_PRINT\(/\t\tRTW_PRINT(/
+
+mutant regression 1906 (cam-full.rules): the line about a full security CAM is not rate limited
+file core/rtw_wlan_util.c
+perl s/return _DRV_ALWAYS_ <= rtw_drv_log_level && __ratelimit\(&rs\);/return _DRV_ALWAYS_ <= rtw_drv_log_level;/
