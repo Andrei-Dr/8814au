@@ -54,3 +54,32 @@ need ies_len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_WPS_PROBE_RES
 guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ sizeof\(wpsie\)\) => pframe = rtw_set_ie\(pframe, _VENDOR_SPECIFIC_IE_, wpsielen, \(unsigned char \*\) wpsie, &pattrib->pktlen\);
 guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ MAX_P2P_IE_LEN\) \{ => p2pielen = build_probe_resp_p2p_ie\(pwdinfo, pframe\); => pframe \+= p2pielen; => pattrib->pktlen \+= p2pielen;
 need wfdielen = rtw_append_probe_resp_wfd_ie_room\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
+
+# The association request (_issue_assocreq()): a fixed part (header, capability,
+# listen interval, current AP, SSID, rates, the DFS elements: at most 2 + 32 + 4
+# + 62 bytes) and then the elements of the join's record (it is at most
+# MAX_IE_SZ, each element of it put once) and the ones user space or the driver
+# adds (the user's elements at most 128 bytes, the Realtek element, the stored
+# or self-built P2P element, the Wi-Fi Display element, the vendor elements):
+# each of those goes in only where it fits.
+rule the association request is built against the end of its frame's room: the elements behind the fixed part go in only if they fit
+in core/rtw_mlme_ext.c _issue_assocreq
+call end = rtw_mgnt_frame_end\(pmgntframe\);
+never rtw_mlme_copy_ies\(
+need pframe = rtw_mgnt_set_ie\(padapter, pframe, end, _VENDOR_SPECIFIC_IE_, vs_ie_length, pIE->data, &\(pattrib->pktlen\)\);
+need pframe = rtw_mgnt_set_ie\(padapter, pframe, end, EID_WPA2, rsne\[1\], rsne \+ 2, &\(pattrib->pktlen\)\);
+need pframe = rtw_mgnt_set_ie\(padapter, pframe, end, EID_HTCapability, ht_len,
+need pframe = rtw_mgnt_set_ie\(padapter, pframe, end, EID_EXTCapability, pIE->Length, pIE->data, &\(pattrib->pktlen\)\);
+need pframe = rtw_mgnt_set_ie\(padapter, pframe, end, EID_VHTCapability, pIE->Length, pIE->data, &\(pattrib->pktlen\)\);
+need pframe = rtw_mgnt_set_ie\(padapter, pframe, end, EID_OpModeNotification, pIE->Length, pIE->data, &\(pattrib->pktlen\)\);
+need rtw_mgnt_put_ie\(padapter, &pframe, end, &pattrib->pktlen, padapter->securitypriv.assoc_req_user_ie, padapter->securitypriv.assoc_req_user_ie_len\);
+need pframe = rtw_mgnt_set_ie\(padapter, pframe, end, _VENDOR_SPECIFIC_IE_, 6 , REALTEK_96B_IE, &\(pattrib->pktlen\)\);
+need u32 p2p_len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_ASSOC_REQ\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
+need pframe = rtw_mgnt_set_ie\(padapter, pframe, end, _VENDOR_SPECIFIC_IE_, p2pielen,
+need wfdielen = rtw_append_assoc_req_wfd_ie_room\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
+
+rule the Wi-Fi Display element of an association request is built only where its largest size fits, and one the user space handed over is copied only where it fits
+in core/rtw_p2p.c rtw_append_assoc_req_wfd_ie_room
+guard if \(room >= 2 \+ MAX_WFD_IE_LEN\) => len = build_assoc_req_wfd_ie\(wdinfo, pbuf\);
+need len = rtw_mlme_copy_ies_room\(mlme, BIT\(RTW_MLME_IE_WFD_ASSOC_REQ\), pbuf, room, no_room\);
+never rtw_mlme_copy_ies\(
