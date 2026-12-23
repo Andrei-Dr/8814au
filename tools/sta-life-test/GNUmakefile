@@ -51,6 +51,9 @@ consts:
 		'include/wifi.h:_STATS_NO_SUPP_ALG_[[:space:]]+= 13,' 'include/wifi.h:_STATS_OUT_OF_AUTH_SEQ_[[:space:]]+= 14,' \
 		'include/wifi.h:_STATS_CHALLENGE_FAIL_[[:space:]]+= 15,' 'include/wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' \
 		'include/wifi.h:#define get_addr2_ptr\(pbuf\)[[:space:]]+\(\(unsigned char \*\)\(\(SIZE_PTR\)\(pbuf\) \+ 10\)\)' \
+		'include/rtw_mlme.h:#define WIFI_STA_ALIVE_CHK_STATE[[:space:]]+0x00000400$$' \
+		'include/rtw_mlme_ext.h:#define[[:space:]]+WIFI_FW_ASSOC_SUCCESS[[:space:]]+0x00004000$$' \
+		'include/autoconf.h:^/\* #define CONFIG_XMIT_ACK \*/$$' 'include/autoconf.h:^#define CONFIG_80211N_HT$$' \
 		'include/rtw_mlme.h:^[[:space:]]dot11AuthAlgrthm_8021X,$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 

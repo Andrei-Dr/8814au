@@ -443,10 +443,10 @@ static inline void report_add_sta_event(_adapter *a, u8 *addr) { (void)a; (void)
  * recording whom it would deauthenticate and delete: it does that by the
  * address, and the delete event frees the entry at that address.
  */
-#define WIFI_STA_ALIVE_CHK_STATE 0x00080000
+#define WIFI_STA_ALIVE_CHK_STATE 0x00000400
 /* the two counters chk_sta_is_alive() compares, of the many the driver's macro moves */
 #define sta_update_last_rx_pkts(sta) do { (sta)->sta_stats.last_rx_data_pkts = (sta)->sta_stats.rx_data_pkts; (sta)->sta_stats.last_rx_ctrl_pkts = (sta)->sta_stats.rx_ctrl_pkts; } while (0)
-#define NR_XMITFRAME 256
+#define NR_XMITFRAME 128
 #define _TIM_IE_ 5
 #define WLAN_REASON_DEAUTH_LEAVING 3
 #define ADDBA_TO 2000
