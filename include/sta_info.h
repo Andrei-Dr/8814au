@@ -788,6 +788,18 @@ struct	sta_priv {
 	unsigned int expire_to; /* sec , time to expire after associated. */
 
 	/*
+	 * The scratch entry a (re)association request is parsed into until it
+	 * is accepted (rtw_ap_assoc_req_sta_load()). It is no station: it is
+	 * in no table and on no list, and only the members a request speaks of
+	 * mean anything in it. One per interface is enough, so no memory is
+	 * asked for it when a request comes in: an interface handles its
+	 * management frames one at a time, in the walk of the device's receive
+	 * path (mgt_dispatcher() from validate_recv_mgnt_frame() only; one
+	 * walker at a time has that path, usb_recv_tasklet()).
+	 */
+	struct sta_info assoc_req_sta;
+
+	/*
 	* pointers to STA info; based on allocated AID or NULL if AID free
 	* AID is in the range 1-2007, so sta_aid[0] corresponders to AID 1
 	*/

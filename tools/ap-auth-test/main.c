@@ -159,7 +159,7 @@ static const u8 BCAST[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 /* what OnAssocReq() sent and called; what the element parsers of rtw_ap.c answer */
 static struct {
 	int rsp, rsp_type, deauth, parsed, added, updated;
-	/* the scratch entry of the request in hand; parser calls that were handed anything else; commits, and the AID of the last */
+	/* the scratch entry the last request was loaded into; parser calls that were handed anything else; commits, and the AID of the last */
 	struct sta_info *scratch;
 	int into_entry, committed;
 	u16 commit_aid;
@@ -289,13 +289,14 @@ static void assoc_req_sta_copy(struct sta_info *dst, const struct sta_info *src)
 	dst->wpa_pairwise_cipher = src->wpa_pairwise_cipher;
 	dst->wpa2_pairwise_cipher = src->wpa2_pairwise_cipher;
 }
-struct sta_info *rtw_ap_assoc_req_sta_alloc(const struct sta_info *sta)
+struct sta_info *rtw_ap_assoc_req_sta_load(_adapter *adapter, const struct sta_info *sta)
 {
-	struct sta_info *req = rtw_zmalloc(sizeof(*req));
+	/* the interface's own: no memory is asked for it */
+	static struct sta_info scratch;
+	struct sta_info *req = &scratch;
 
 	asoc.scratch = req;
-	if (!req)
-		return NULL;
+	memset(req, 0, sizeof(*req));
 	memcpy(req->cmn.mac_addr, sta->cmn.mac_addr, ETH_ALEN);
 	req->cmn.aid = sta->cmn.aid;
 	assoc_req_sta_copy(req, sta);
@@ -306,13 +307,6 @@ void rtw_ap_assoc_req_sta_commit(struct sta_info *sta, const struct sta_info *re
 	asoc.committed++;
 	asoc.commit_aid = sta->cmn.aid;
 	assoc_req_sta_copy(sta, req);
-}
-void rtw_ap_assoc_req_sta_free(struct sta_info *req)
-{
-	if (req == asoc.scratch)
-		asoc.scratch = NULL;
-	if (req)
-		rtw_mfree(req, sizeof(*req));
 }
 
 u16 rtw_aid_alloc(_adapter *adapter, struct sta_info *sta)
@@ -1614,8 +1608,8 @@ static void test_refused_assoc_keeps_state(void)
 	rx_assoc(STA_B, 1);
 	CHECK(rtw_get_stainfo(sp, STA_B) == b && b->state == (WIFI_FW_ASSOC_SUCCESS | _FW_LINKED) && ON_ASOC(b),
 	      "associated station, refused request: state %x", b->state);
-	/* what the request said went into a scratch entry, which is gone; nothing of it into the station's own */
-	CHECK(asoc.parsed == 3 && asoc.into_entry == 0 && asoc.committed == 0 && asoc.scratch == NULL && live == held,
+	/* what the request said went into the scratch entry, for which no memory was asked; nothing of it into the station's own */
+	CHECK(asoc.parsed == 3 && asoc.into_entry == 0 && asoc.committed == 0 && asoc.scratch != b && live == held,
 	      "associated station, refused request: %d of %d parsers handed the entry, %d commits, %ld allocations left",
 	      asoc.into_entry, asoc.parsed, asoc.committed, live - held);
 	CHECK(b->capability == 0x0431 && b->wpa2_pairwise_cipher == 0x10 && !(b->flags & WLAN_STA_MFP),
@@ -1636,8 +1630,8 @@ static void test_refused_assoc_keeps_state(void)
 	CHECK(c && (c->state & (WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_STATE | WIFI_FW_ASSOC_SUCCESS)) == WIFI_FW_ASSOC_SUCCESS
 	      && ON_ASOC(c) && !ON_AUTH(c) && c->cmn.aid == 2 && asoc.added == 1 && asoc.rsp_status == _STATS_SUCCESSFUL_,
 	      "authenticated station, second request: not associated (state %x, deauth %d)", c ? c->state : 0, asoc.deauth);
-	/* the entry took the scratch once, when it had its AID, and the scratch is gone */
-	CHECK(asoc.into_entry == 0 && asoc.committed == 1 && asoc.commit_aid == 2 && asoc.scratch == NULL && c && c->capability == 0x11,
+	/* the entry took the scratch once, when it had its AID */
+	CHECK(asoc.into_entry == 0 && asoc.committed == 1 && asoc.commit_aid == 2 && c && c->capability == 0x11,
 	      "authenticated station, second request: %d parsers handed the entry, %d commits (AID %u)", asoc.into_entry,
 	      asoc.committed, asoc.commit_aid);
 	table_ok("refused association requests");

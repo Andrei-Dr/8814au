@@ -89,7 +89,7 @@ mutant "the P2P status of an accepted request goes to the station's entry at onc
 
 # where the entry takes the scratch
 mutant "the entry takes the scratch ahead of the AID" $M \
-	's/\n(\t\/\* AID assignment \*\/\n.*?\n\t\}\n\n)(\t\/\*\n\t \* Accepted: nothing below.*?\treq = NULL;\n\n)/\n$2$1/s'
+	's/\n(\t\/\* AID assignment \*\/\n.*?\n\t\}\n\n)(\t\/\*\n\t \* Accepted: nothing below.*?\trtw_ap_assoc_req_sta_commit\(pstat, req\);\n\n)/\n$2$1/s'
 mutant "the entry takes the scratch once more, right behind the security elements" $M \
 	's/(\tstatus = rtw_ap_parse_sta_security_ie\(padapter, req, &elems\);\n\tif \(status != _STATS_SUCCESSFUL_\)\n\t\tgoto OnAssocReqFail;\n)/$1\trtw_ap_assoc_req_sta_commit(pstat, req);\n/'
 mutant "the entry takes the scratch once more, right behind the capability" $M \
@@ -104,20 +104,10 @@ mutant "the display session's elements are read ahead of the AID" $M \
 # refusals
 mutant "a refused request is answered from the station's entry" $M \
 	's/req \? req : pstat/pstat/g'
-mutant "the scratch entry is kept after a refusal" $M \
-	's/(issue_asocrsp\(padapter, status, req \? req : pstat, WIFI_REASSOCRSP\);\n#endif\n\n)\trtw_ap_assoc_req_sta_free\(req\);\n/$1/'
-mutant "the scratch entry is kept after the request is accepted" $M \
-	's/(\trtw_ap_assoc_req_sta_commit\(pstat, req\);\n)\trtw_ap_assoc_req_sta_free\(req\);\n/$1/'
-mutant "the scratch entry is given back ahead of the answer" $M \
-	's/(OnAssocReqFail:\n\n\n#ifdef CONFIG_NATIVEAP_MLME\n)/$1\trtw_ap_assoc_req_sta_free(req);\n\treq = NULL;\n/'
-mutant "the answer to a refusal is built from a scratch entry that was given back" $M \
-	's/(OnAssocReqFail:\n\n\n#ifdef CONFIG_NATIVEAP_MLME\n)/$1\tif (req)\n\t\trtw_mfree(req, sizeof(*req));\n/'
-mutant "without memory for a scratch entry the request is parsed into the station's entry" $M \
-	's/\tif \(req == NULL\) \{\n\t\tstatus = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;\n\t\tgoto OnAssocReqFail;\n\t\}\n/\tif (req == NULL)\n\t\treq = pstat;\n/'
-mutant "without memory for a scratch entry the request is dropped unanswered" $M \
-	's/(\tif \(req == NULL\) \{\n\t\tstatus = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;\n)\t\tgoto OnAssocReqFail;\n/$1\t\treturn _FAIL;\n/'
-mutant "without memory for a scratch entry the refusal says the request failed" $M \
-	's/(\tif \(req == NULL\) \{\n\t\tstatus = )WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;/$1_STATS_FAILURE_;/'
+mutant "the scratch entry is memory the AP asks for with every request" $A \
+	's/\tstruct sta_info \*req = &adapter->stapriv\.assoc_req_sta;\n/\tstruct sta_info *req = rtw_zmalloc(sizeof(*req));\n/'
+mutant "the scratch entry is memory the AP asks for, and a request without it is refused" $A \
+	's/\tstruct sta_info \*req = &adapter->stapriv\.assoc_req_sta;\n\n/\tstruct sta_info *req = rtw_zmalloc(sizeof(*req));\n\n\tif (!req)\n\t\treturn (struct sta_info *)sta;\n/'
 
 # the scratch entry
 mutant "the scratch entry starts empty: what the request does not speak of is lost" $A \

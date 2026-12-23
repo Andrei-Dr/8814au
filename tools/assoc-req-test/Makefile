@@ -100,8 +100,7 @@ IE_FNS := rtw_get_ie rtw_get_ie_ex_n rtw_vendor_ie_attrs rtw_get_vendor_ie rtw_g
 AP_FNS := rtw_ap_parse_sta_capability rtw_ap_parse_sta_supported_rates rtw_ap_parse_sta_security_ie \
 	rtw_ap_parse_sta_wmm_ie rtw_ap_parse_sta_ht_ie rtw_ap_parse_sta_vht_ie
 # the scratch entry and its commit: cut when the source has them (a handler that calls them does not link without)
-AP_OPT := rtw_ap_assoc_req_sta_copy rtw_ap_assoc_req_sta_load rtw_ap_assoc_req_sta_commit \
-	rtw_ap_assoc_req_sta_alloc rtw_ap_assoc_req_sta_free
+AP_OPT := rtw_ap_assoc_req_sta_copy rtw_ap_assoc_req_sta_load rtw_ap_assoc_req_sta_commit
 UTIL_FNS := UpdateBrateTblForSoftAP rtw_ies_get_supported_rate rtw_parse_sta_vendor_ie_8812
 CUT = LC_ALL=C awk -v names="$(1)" -v opt="$(2)" 'BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1; \
 	                                              n = split(opt, a, " "); for (i = 1; i <= n; i++) may[a[i]] = 1 } \
@@ -155,7 +154,7 @@ members.h: extract.h
 	     fn in parser { take("p", "sta"); take("p", "psta") } \
 	     fn == "OnAssocReq" { take("p", "req") } \
 	     fn == "rtw_ap_assoc_req_sta_copy" { take("t", "dst") } \
-	     fn == "rtw_ap_assoc_req_sta_alloc" || fn == "rtw_ap_assoc_req_sta_load" { take("t", "req") } \
+	     fn == "rtw_ap_assoc_req_sta_load" { take("t", "req") } \
 	     END { printf "static const char *const parsed_members[] = {"; for (m in parsed) printf " \"%s\",", m; print " };"; \
 	           printf "static const char *const taken_members[] = {"; for (m in taken) printf " \"%s\",", m; print " NULL };" }' \
 	     extract.h > $@ || { rm -f $@; exit 1; }

@@ -3010,7 +3010,7 @@ perl s/(\t\}\n)\treq->p2p_status_code = p2p_status_code;\n/$1\tpstat->p2p_status
 
 mutant regression 1606 (assoc-request.rules): the entry takes the scratch entry ahead of the AID assignment, which can still refuse the request
 file core/rtw_mlme_ext.c
-perl s/\n(\t\/\* AID assignment \*\/\n.*?\n\t\}\n\n)(\t\/\*\n\t \* Accepted: nothing below.*?\treq = NULL;\n\n)/\n$2$1/s
+perl s/\n(\t\/\* AID assignment \*\/\n.*?\n\t\}\n\n)(\t\/\*\n\t \* Accepted: nothing below.*?\trtw_ap_assoc_req_sta_commit\(pstat, req\);\n\n)/\n$2$1/s
 
 mutant regression 1607 (assoc-request.rules): the entry takes the scratch entry a second time, behind the security elements
 file core/rtw_mlme_ext.c
@@ -3027,14 +3027,6 @@ perl s/(\t\/\*\n\t \* Accepted: nothing below.*?#ifdef CONFIG_P2P\n#ifdef CONFIG
 mutant regression 1610 (assoc-request.rules): a refused association request is answered from the station's entry
 file core/rtw_mlme_ext.c
 perl s/issue_asocrsp\(padapter, status, req \? req : pstat, WIFI_ASSOCRSP\);/issue_asocrsp(padapter, status, pstat, WIFI_ASSOCRSP);/
-
-mutant regression 1611 (assoc-request.rules): the scratch entry of a refused association request is not given back
-file core/rtw_mlme_ext.c
-perl s/(issue_asocrsp\(padapter, status, req \? req : pstat, WIFI_REASSOCRSP\);\n#endif\n\n)\trtw_ap_assoc_req_sta_free\(req\);\n/$1/
-
-mutant regression 1612 (assoc-request.rules): a request for which there is no scratch entry is parsed anyway
-file core/rtw_mlme_ext.c
-perl s/(\tif \(req == NULL\) \{\n\t\tstatus = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;\n)\t\tgoto OnAssocReqFail;\n/$1/
 
 mutant regression 1613 (assoc-request.rules): the scratch entry starts empty, so what a request does not speak of is lost
 file core/rtw_ap.c
@@ -3055,3 +3047,27 @@ perl s/(\tdst->capability = src->capability;\n)/$1\tdst->cmn.aid = src->cmn.aid;
 mutant regression 1617 (assoc-request.rules): the list hands all of the scratch entry's HT state to the station's entry
 file core/rtw_ap.c
 perl s/\tdst->htpriv\.ht_cap = src->htpriv\.ht_cap;\n/\tdst->htpriv = src->htpriv;\n/
+
+mutant regression 1618 (assoc-request.rules): the scratch entry is not cleared for a request, so what the request before left stays in it
+file core/rtw_ap.c
+perl s/\t_rtw_memset\(req, 0, sizeof\(\*req\)\);\n//
+
+mutant regression 1619 (assoc-request.rules): the scratch entry is memory the AP asks for with every request
+file core/rtw_ap.c
+perl s/\tstruct sta_info \*req = &adapter->stapriv\.assoc_req_sta;\n/\tstruct sta_info *req = rtw_zmalloc(sizeof(*req));\n/
+
+mutant regression 1620 (assoc-request.rules): the group owner's role is read a second time for the display session's elements
+file core/rtw_mlme_ext.c
+perl s/\tif \(is_go\)\n\t\trtw_process_wfd_ies\(/\tif (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO))\n\t\trtw_process_wfd_ies(/
+
+mutant regression 1621 (assoc-request.rules): the list hands a member of the link's own to the station's entry
+file core/rtw_ap.c
+perl s/(\tdst->htpriv\.op_present = src->htpriv\.op_present;\n)/$1\tdst->htpriv.agg_enable_bitmap = src->htpriv.agg_enable_bitmap;\n/
+
+mutant regression 1622 (assoc-request.rules): the handler copies the rates of a request into the station's entry while the request can still be refused
+file core/rtw_mlme_ext.c
+perl s/(\tstatus = rtw_ap_parse_sta_security_ie\(padapter, req, &elems\);\n)/\t_rtw_memcpy(pstat->bssrateset, req->bssrateset, sizeof(pstat->bssrateset));\n$1/
+
+mutant regression 1623 (assoc-request.rules): the handler asks for memory for a request it has not accepted yet
+file core/rtw_mlme_ext.c
+perl s/(\treq = rtw_ap_assoc_req_sta_load\(padapter, pstat\);\n)/$1\tif (rtw_zmalloc(1) == NULL)\n\t\tgoto OnAssocReqFail;\n/

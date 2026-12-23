@@ -3027,6 +3027,8 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 	u8 p2p_status_code = P2P_STATUS_SUCCESS;
 	u8 *p2pie;
 	u32 p2pielen = 0;
+	/* the role this request is read under: asked once, as it always was */
+	u8 is_go;
 #endif /* CONFIG_P2P */
 
 #ifdef CONFIG_CONCURRENT_MODE
@@ -3148,13 +3150,10 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 	 * station's entry, and so its association, as it found them. The
 	 * entry takes the scratch in one step once nothing can refuse the
 	 * request any more (rtw_ap_assoc_req_sta_commit()). A refusal is built
-	 * from the scratch: it answers the request, as it always did.
+	 * from the scratch: it answers the request, as it always did. The
+	 * scratch is the interface's: no memory is asked for it.
 	 */
-	req = rtw_ap_assoc_req_sta_alloc(pstat);
-	if (req == NULL) {
-		status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA;
-		goto OnAssocReqFail;
-	}
+	req = rtw_ap_assoc_req_sta_load(padapter, pstat);
 
 	rtw_ap_parse_sta_capability(padapter, req, pframe + WLAN_HDR_A3_LEN);
 
@@ -3223,7 +3222,8 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 
 #ifdef CONFIG_P2P
 	req->is_p2p_device = _FALSE;
-	if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO)) {
+	is_go = rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO) ? _TRUE : _FALSE;
+	if (is_go) {
 		p2pie = rtw_get_p2p_ie(pframe + WLAN_HDR_A3_LEN + ie_offset , pkt_len - WLAN_HDR_A3_LEN - ie_offset , NULL, &p2pielen);
 		if (p2pie) {
 			req->is_p2p_device = _TRUE;
@@ -3270,13 +3270,11 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 	 * where the station's entry takes what the request said of it.
 	 */
 	rtw_ap_assoc_req_sta_commit(pstat, req);
-	rtw_ap_assoc_req_sta_free(req);
-	req = NULL;
 
 #ifdef CONFIG_P2P
 #ifdef CONFIG_WFD
 	/* what the request says of the peer's display session is the interface's: taken with the request, not before */
-	if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO))
+	if (is_go)
 		rtw_process_wfd_ies(padapter, pframe + WLAN_HDR_A3_LEN + ie_offset, pkt_len - WLAN_HDR_A3_LEN - ie_offset, __func__);
 #endif
 #endif /* CONFIG_P2P */
@@ -3369,8 +3367,6 @@ OnAssocReqFail:
 	else
 		issue_asocrsp(padapter, status, req ? req : pstat, WIFI_REASSOCRSP);
 #endif
-
-	rtw_ap_assoc_req_sta_free(req);
 
 #endif /* CONFIG_AP_MODE */
 

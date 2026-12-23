@@ -5650,7 +5650,7 @@ exit:
  * What a (re)association request says of its station: every member of the
  * entry that the parsers above, rtw_parse_sta_vendor_ie_8812(),
  * process_assoc_req_p2p_ie() and OnAssocReq() between them write. One list,
- * copied both ways (rtw_ap_assoc_req_sta_alloc(),
+ * copied both ways (rtw_ap_assoc_req_sta_load(),
  * rtw_ap_assoc_req_sta_commit()). Of the HT state only what the request
  * carries: the rest is the link's own (its aggregation sessions, its
  * widths) and lives on while a request is parsed.
@@ -5722,15 +5722,20 @@ static void rtw_ap_assoc_req_sta_copy(struct sta_info *dst, const struct sta_inf
  * set behind its length), and it names the station: its address, its AID
  * and how it authenticated are what the parsers and the answer read of the
  * entry besides the list. Nothing else of it is ever read: it is no station
- * of any table. NULL when there is no memory.
+ * of any table.
+ *
+ * It is the interface's own (struct sta_priv), cleared for each request: no
+ * memory is asked for it, so no request is refused for the lack of it, and a
+ * sender of requests makes the AP allocate no entry. Requests of an
+ * interface never overlap: this runs in the walk of the device's receive
+ * path only, as OnAssocReq() does.
  */
-struct sta_info *rtw_ap_assoc_req_sta_alloc(const struct sta_info *sta)
+struct sta_info *rtw_ap_assoc_req_sta_load(_adapter *adapter, const struct sta_info *sta)
 {
-	struct sta_info *req = rtw_zmalloc(sizeof(*req));
+	struct sta_info *req = &adapter->stapriv.assoc_req_sta;
 
-	if (req == NULL)
-		return NULL;
-
+	/* nothing of the request before this one */
+	_rtw_memset(req, 0, sizeof(*req));
 	_rtw_memcpy(req->cmn.mac_addr, sta->cmn.mac_addr, ETH_ALEN);
 	req->cmn.aid = sta->cmn.aid;
 	req->authalg = sta->authalg;
@@ -5747,12 +5752,6 @@ struct sta_info *rtw_ap_assoc_req_sta_alloc(const struct sta_info *sta)
 void rtw_ap_assoc_req_sta_commit(struct sta_info *sta, const struct sta_info *req)
 {
 	rtw_ap_assoc_req_sta_copy(sta, req);
-}
-
-void rtw_ap_assoc_req_sta_free(struct sta_info *req)
-{
-	if (req)
-		rtw_mfree(req, sizeof(*req));
 }
 #endif /* CONFIG_AP_MODE */
 
