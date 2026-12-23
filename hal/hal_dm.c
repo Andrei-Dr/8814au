@@ -1599,10 +1599,18 @@ void SetHalODMVar(
 			psta->cmn.dm_ctrl = STA_DM_CTRL_ACTIVE;
 			phydm_cmn_sta_info_hook(podmpriv, psta->cmn.mac_id, &(psta->cmn));
 		} else {
-			RTW_INFO("### Clean STA_(%d) info ###\n", psta->cmn.mac_id);
 			/* _enter_critical_bh(&pHalData->odm_stainfo_lock, &irqL); */
 			psta->cmn.dm_ctrl = 0;
-			phydm_cmn_sta_info_hook(podmpriv, psta->cmn.mac_id, NULL);
+			/*
+			 * Only the row that still names this entry: a free clears
+			 * it in both of its halves, and the row of an id another
+			 * entry holds is not this entry's to clear.
+			 */
+			if (psta->cmn.mac_id < ODM_ASSOCIATE_ENTRY_NUM
+			    && podmpriv->phydm_sta_info[psta->cmn.mac_id] == &psta->cmn) {
+				RTW_INFO("### Clean STA_(%d) info ###\n", psta->cmn.mac_id);
+				phydm_cmn_sta_info_hook(podmpriv, psta->cmn.mac_id, NULL);
+			}
 
 			/* _exit_critical_bh(&pHalData->odm_stainfo_lock, &irqL); */
 		}

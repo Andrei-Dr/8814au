@@ -71,9 +71,12 @@ extract_pool.h: $(CORE)/rtw_sta_mgt.c consts
 # The table functions and the holders, whole.
 extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_xmit.c $(CORE)/rtw_cmd.c $(CORE)/rtw_mlme.c $(INC)/sta_info.h consts
 	grep -E '^#define stainfo_offset_valid\(offset\) ' $(INC)/sta_info.h > $@
-	awk '/^inline int rtw_stainfo_offset\(/ || /^inline struct sta_info \*rtw_get_stainfo_by_offset\(/ || \
+	@# the free whole: from its table of structures to the end of rtw_sta_entry_free()
+	awk '/^struct rtw_sta_drain_arg \{/ { r = 1 } \
+	     r { print; if (/^static bool rtw_sta_entry_free\(/) e = 1; if (e && /^}/) { r = e = 0; print "" }; next } \
+	     /^inline int rtw_stainfo_offset\(/ || /^inline struct sta_info \*rtw_get_stainfo_by_offset\(/ || \
 	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || \
-	     /^static bool rtw_sta_entry_free\(/ || /^u32\trtw_free_stainfo\(/ || /^bool rtw_free_stainfo_session\(/ || \
+	     /^u32\trtw_free_stainfo\(/ || /^bool rtw_free_stainfo_session\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo_locked\(/ || /^struct sta_info \*rtw_get_stainfo\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo_session\(/ || /^struct sta_info \*rtw_get_bcmc_stainfo\(/ || \
 	     /^void rtw_free_all_stainfo\(/ || /^u16 rtw_aid_alloc\(/ || /^void rtw_stainfo_shutdown_all\(/ || /^u32\t_rtw_free_sta_priv\(/ { p = 1 } \
@@ -92,7 +95,8 @@ extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)
 	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAssocReq\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	@for f in 'u8 chk_sta_is_alive\(struct sta_info \*psta\)$$' 'static void expire_auth_list\(' 'void	expire_timeout_chk\(' 'unsigned int OnAuth\(' 'unsigned int OnAssocReq\(' 'u16 rtw_aid_alloc\(' 'u8 rtw_ssmps_wk_hdl\(' 'u8 rtw_ssmps_wk_cmd\(' 'u8 rtw_dm_ra_mask_wk_cmd\(' 'void rtw_dm_ra_mask_hdl\(' \
 		'u8 rtw_sta_media_status_rpt_cmd\(' 'inline void rtw_sta_media_status_rpt_cmd_hdl\(' '#define stainfo_offset_valid\(offset\) ' 'inline int rtw_stainfo_offset\(' 'inline struct sta_info \*rtw_get_stainfo_by_offset\(' \
-		'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'static bool rtw_sta_entry_free\(' \
+		'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'struct	sta_info \*rtw_alloc_stainfo\(' \
+		'struct rtw_sta_drain_arg \{' 'static const struct rtw_sta_drain rtw_sta_drains\[\] = \{' 'static bool rtw_sta_retire\(' 'static void rtw_sta_reap\(' 'static bool rtw_sta_entry_free\(' \
 		'u32	rtw_free_stainfo\(' 'bool rtw_free_stainfo_session\(' 'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' \
 		'struct sta_info \*rtw_get_stainfo_session\(' 'struct sta_info \*rtw_get_bcmc_stainfo\(' 'void rtw_free_all_stainfo\(' \
 		'void rtw_stainfo_shutdown_all\(' 'u32	_rtw_free_sta_priv\(' 'void stop_sta_xmit\(' 'static u8 xmit_enqueue\(' 'static void xmit_dequeue\(' 'void rtw_xmit_dequeue_callback\(' \

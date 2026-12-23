@@ -110,6 +110,7 @@ static inline _list *get_list_head(_queue *q) { return &q->queue; }
 static inline int rtw_end_of_queue_search(_list *head, _list *p) { return head == p; }
 static inline u32 _rtw_queue_empty(_queue *q) { return rtw_is_list_empty(&q->queue); }
 #define LIST_CONTAINOR(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #include <stddef.h>
 
 /* locks: one thread; a lock taken twice or let go untaken is a test failure */
@@ -183,7 +184,7 @@ extern unsigned long shim_now;
 /* the period of the expiry (include/rtw_mlme.h; the Makefile checks the value) */
 #define RTW_DYNAMIC_CHECK_MS 2000
 
-struct sta_xmit_q {
+struct tx_servq {
 	_queue sta_pending;
 	_list tx_pending;
 	int qcnt;
@@ -250,7 +251,7 @@ struct sta_info {
 		_queue defrag_q;
 	} sta_recvpriv;
 	struct sta_xmit_priv {
-		struct sta_xmit_q vo_q, vi_q, be_q, bk_q;
+		struct tx_servq vo_q, vi_q, be_q, bk_q;
 		_lock tx_key_lock;
 		u8 tx_key_gen;
 	} sta_xmitpriv;
@@ -443,10 +444,12 @@ void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preord
 #define rtw_rx_drop_n(r, why, n) do { (void)(r); (void)(why); (void)(n); } while (0)
 #define rtw_hal_set_odm_var(a, v, p, s) do { (void)(a); (void)(p); } while (0)
 #define rtw_release_macid(a, p) do { (void)(a); (void)(p); } while (0)
+#define rtw_macid_unlink(a, p) do { (void)(a); (void)(p); } while (0)
 #define rtw_alloc_macid(a, p) do { (void)(a); (void)(p); } while (0)
 /* rtw_tim_map_clear() (core/rtw_wlan_util.c): clears the bit, and says whether the transmit lock was held (main.c) */
 void rtw_tim_map_clear(_adapter *padapter, u8 *map, u8 id);
 #define rtw_st_ctl_deinit(c) do { (void)(c); } while (0)
+#define rtw_st_ctl_clear_tracker_q(c) do { (void)(c); } while (0)
 #define rtw_st_ctl_init(c) do { (void)(c); } while (0)
 #define rtw_sta_stats_reset(a, p) do { (void)(a); (void)(p); } while (0)
 #define rtw_stainfo_zero(p) memset((p), 0, sizeof(*(p)))

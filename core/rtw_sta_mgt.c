@@ -1178,6 +1178,300 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 
 
 /*
+ * A free has two halves. The first, rtw_sta_retire(), claims the entry (see
+ * there), ends its session and unhashes it, then takes it out of every
+ * structure through which a pointer to it can be found or that holds
+ * something of it. The second, rtw_sta_reap(), empties the same structures
+ * again, releases the entry's association id and HAL id, resets its plain
+ * fields and gives the slot back. Between the two the entry keeps its ids:
+ * no other entry takes them while a late holder can still use them.
+ *
+ * Those structures are ONE table, rtw_sta_drains[], that both halves run in
+ * the same order, each row under its own lock. A holder that looked the
+ * entry up before the first half may link, queue or store something on it
+ * afterwards; the second half's run undoes that. A structure added later is
+ * a row here, in both halves at once. Every row is safe to run twice.
+ *
+ * The first half sleeps nowhere. A free is called from a timer (the
+ * expiry of the authentication list), from the receive path, from the
+ * command thread and from process context; some callers hold
+ * pmlmepriv->lock around it, one with scanned_queue.lock inside it. No
+ * caller holds a lock the rows take: one that held asoc_list_lock or
+ * auth_list_lock would deadlock in their rows. The second half runs at
+ * once at the end of the free, in the caller's context, so it is bound by
+ * the same.
+ */
+struct rtw_sta_drain_arg {
+	_adapter *padapter;
+	struct sta_info *psta;
+	/* a pre-link entry stays the peer's and keeps its id, so its id's slots too */
+	u8 is_pre_link_sta;
+};
+
+struct rtw_sta_drain {
+	const char *what;
+	void (*drain)(const struct rtw_sta_drain_arg *arg);
+};
+
+/*
+ * The frames the entry holds go with it, on every path that frees it:
+ * the SAE Confirm held until the external authentication ends
+ * (rtw_sae_preprocess()) and the association request kept for hostapd
+ * until the add event (OnAssocReq()). Only ap_free_sta() freed the
+ * first, nothing the second; the pool's next allocation zeroes both
+ * pointers, so an entry freed by the expiry of the authentication list
+ * or by a refusal lost them (an SAE exchange left unfinished, from any
+ * address, cost the kernel its Confirm). A held Confirm is never sent
+ * now: its TX status says so, after the lock (ap_free_sta()), or the
+ * cookie hostapd waits on would never be answered.
+ */
+static void rtw_sta_drain_held_frames(const struct rtw_sta_drain_arg *arg)
+{
+#ifdef CONFIG_IOCTL_CFG80211
+	struct sta_info *psta = arg->psta;
+	_irqL irqL0;
+	u8 *held_auth = NULL;
+	u32 held_auth_len = 0;
+	u64 held_auth_cookie = 0;
+
+	_enter_critical_bh(&psta->lock, &irqL0);
+	if (psta->pauth_frame) {
+		held_auth = psta->pauth_frame;
+		held_auth_len = psta->auth_len;
+		held_auth_cookie = psta->auth_cookie;
+		psta->pauth_frame = NULL;
+		psta->auth_len = 0;
+	}
+	if (psta->passoc_req) {
+		rtw_mfree(psta->passoc_req, psta->assoc_req_len);
+		psta->passoc_req = NULL;
+		psta->assoc_req_len = 0;
+	}
+	_exit_critical_bh(&psta->lock, &irqL0);
+	if (held_auth) {
+		rtw_cfg80211_mgmt_tx_verdict(arg->padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC);
+		rtw_mfree(held_auth, held_auth_len);
+	}
+#endif /* CONFIG_IOCTL_CFG80211 */
+}
+
+/* the frames held back for the station (xmit_enqueue()), under the queue's own lock */
+static void rtw_sta_drain_tx_queue(const struct rtw_sta_drain_arg *arg)
+{
+	rtw_free_xmitframe_queue(&arg->padapter->xmitpriv, &arg->psta->tx_queue);
+}
+
+/* one access category: its pending frames, its node on the HAL's list of stations with frames, its count */
+static void rtw_sta_drain_ac(struct xmit_priv *pxmitpriv, struct tx_servq *ptxservq, int ac, int *pending_qcnt)
+{
+	struct hw_xmit *phwxmit = pxmitpriv->hwxmits + ac;
+
+	rtw_free_xmitframe_queue(pxmitpriv, &ptxservq->sta_pending);
+	rtw_list_delete(&ptxservq->tx_pending);
+	phwxmit->accnt -= ptxservq->qcnt;
+	pending_qcnt[ac] = ptxservq->qcnt;
+	ptxservq->qcnt = 0;
+}
+
+/* under the transmit lock: the sleep queue, the entry's bits in an AP's power-save maps, the four access categories */
+static void rtw_sta_drain_xmit(const struct rtw_sta_drain_arg *arg)
+{
+	_adapter *padapter = arg->padapter;
+	struct sta_info *psta = arg->psta;
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+	struct sta_xmit_priv *pstaxmitpriv = &psta->sta_xmitpriv;
+#if defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+#endif
+	int pending_qcnt[4];
+	_irqL irqL0;
+
+	_enter_critical_bh(&pxmitpriv->lock, &irqL0);
+
+	rtw_free_xmitframe_queue(pxmitpriv, &psta->sleep_q);
+	psta->sleepq_len = 0;
+
+#if defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)
+	/*
+	 * What an AP's two power-save maps (stations asleep; frames buffered)
+	 * say of the entry goes here, with its sleep queue, under the lock
+	 * the writers of the maps hold. Bit 0 of both is the group's: frames
+	 * to a group address are buffered, the bit announces them and their
+	 * release at the DTIM asks for it. An entry that never associated has
+	 * association id 0, and the bit numbered by the id used to be cleared
+	 * for every entry, with no lock: an Authentication frame from anybody
+	 * in range and nothing more (the entry is freed when the
+	 * authentication list expires, or when a frame is refused) took the
+	 * group's bits, and the buffered group frames stayed on the queue,
+	 * unannounced, until the next one was buffered. So a station's bits
+	 * go only for an id of its own, above 0 and inside the table
+	 * (rtw_tim_map_clear() takes a u8: an id past the table would come
+	 * round to a low bit), and the group's only with the group's own
+	 * entry, whose queue the line above emptied. bcmc_entry names that
+	 * entry until rtw_sta_entry_put() in the second half, and the id is
+	 * the entry's until the second half releases it after its own run of
+	 * this row: a bit a late holder sets in between goes in that run.
+	 */
+	if (pmlmeinfo->state == _HW_STATE_AP_) {
+		if (psta == pstapriv->bcmc_entry) {
+			rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, 0);
+			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, 0);
+		}
+		if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid) {
+			rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid);
+			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
+		}
+	}
+#endif
+
+	rtw_sta_drain_ac(pxmitpriv, &pstaxmitpriv->vo_q, 0, pending_qcnt);
+	rtw_sta_drain_ac(pxmitpriv, &pstaxmitpriv->vi_q, 1, pending_qcnt);
+	rtw_sta_drain_ac(pxmitpriv, &pstaxmitpriv->be_q, 2, pending_qcnt);
+	rtw_sta_drain_ac(pxmitpriv, &pstaxmitpriv->bk_q, 3, pending_qcnt);
+
+	rtw_os_wake_queue_at_free_stainfo(padapter, pending_qcnt);
+
+	_exit_critical_bh(&pxmitpriv->lock, &irqL0);
+}
+
+/* frames that wait for this station's key hold pointers into it */
+static void rtw_sta_drain_rx_park(const struct rtw_sta_drain_arg *arg)
+{
+	rtw_rx_park_drop_sta(arg->padapter, arg->psta);
+}
+
+/* return a partly reassembled MSDU to the pool, or its fragments leak with the station; counted as the other drops are */
+static void rtw_sta_drain_defrag(const struct rtw_sta_drain_arg *arg)
+{
+	rtw_rx_defrag_flush(arg->padapter, arg->psta);
+}
+
+static void rtw_sta_drain_timers(const struct rtw_sta_drain_arg *arg)
+{
+#ifdef CONFIG_IEEE80211W
+	/*
+	 * Not waited for: callers hold pmlmepriv->lock here (a join that
+	 * replaces the AP, the end of a scan, an AP start), and the SA Query
+	 * timeout takes that lock when it reports a join result, which it
+	 * does when a join is under way on a live link (CONFIG_RTW_80211R).
+	 * Nothing needs the wait. The session ended with the unhash
+	 * (rtw_sta_retire()), so a callback that starts now does nothing and
+	 * nothing arms the timer again (rtw_sta_set_timer()); one that is
+	 * past its check acts for the association that is ending, as it
+	 * could a moment earlier, and reads the entry, which stays in the
+	 * pool until rtw_stainfo_shutdown_all() has waited for every timer.
+	 */
+	_cancel_timer_nowait(&arg->psta->dot11w_expire_timer);
+#endif /* CONFIG_IEEE80211W */
+	_cancel_timer_ex(&arg->psta->addba_retry_timer);
+}
+
+/*
+ * A-MPDU RX reordering: end each TID's session and drop what waits,
+ * under the queue lock. An RX walk that matched the station before it
+ * was unhashed takes that lock and re-checks enable before it queues a
+ * frame or arms the timer, so after the cancel nothing arms it again.
+ */
+static void rtw_sta_drain_reorder(const struct rtw_sta_drain_arg *arg)
+{
+	struct recv_reorder_ctrl *preorder_ctrl;
+	int i;
+
+	for (i = 0; i < 16 ; i++) {
+		preorder_ctrl = &arg->psta->recvreorder_ctrl[i];
+		rtw_rx_reorder_end_drop(arg->padapter, preorder_ctrl);
+		/* outside the lock: the timer callback takes it */
+		_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
+	}
+}
+
+/*
+ * The two tables indexed by the entry's HAL id: phydm's station table
+ * (cleared where it still names this entry, SetHalODMVar()) and the id
+ * table's pointer (rtw_macid_unlink()), whatever the entry's role. The
+ * row of phydm used to be cleared only for an entry neither marked
+ * WIFI_AP_STATE nor broadcast. The id is released by the second half,
+ * after its own run of this row, so no other entry holds it here.
+ */
+static void rtw_sta_drain_hal_slots(const struct rtw_sta_drain_arg *arg)
+{
+	if (arg->is_pre_link_sta)
+		return;
+	rtw_hal_set_odm_var(arg->padapter, HAL_ODM_STA_INFO, arg->psta, _FALSE);
+	rtw_macid_unlink(arg->padapter, arg->psta);
+}
+
+#ifdef CONFIG_AP_MODE
+/*
+ * Off the association list as well. The callers that end an
+ * association take the entry off it first and count it out
+ * (ap_free_sta()'s), and this finds it unlinked. An entry freed while
+ * still on it stayed linked: counted in asoc_list_cnt, read as alive
+ * by the expiry walk (expire_to is 0 after a free), and when the pool
+ * handed it out again _rtw_init_stainfo() pointed its node at itself
+ * while the list still led to it, so a walk of the list never got back
+ * to its head (expire_timeout_chk(), under asoc_list_lock with bottom
+ * halves off).
+ */
+static void rtw_sta_drain_asoc_list(const struct rtw_sta_drain_arg *arg)
+{
+	struct sta_priv *pstapriv = &arg->padapter->stapriv;
+	_irqL irqL0;
+
+	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL0);
+	if (!rtw_is_list_empty(&arg->psta->asoc_list)) {
+		rtw_list_delete(&arg->psta->asoc_list);
+		pstapriv->asoc_list_cnt--;
+	}
+	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL0);
+}
+
+static void rtw_sta_drain_auth_list(const struct rtw_sta_drain_arg *arg)
+{
+	struct sta_priv *pstapriv = &arg->padapter->stapriv;
+	_irqL irqL0;
+
+	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL0);
+	if (!rtw_is_list_empty(&arg->psta->auth_list)) {
+		rtw_list_delete(&arg->psta->auth_list);
+		pstapriv->auth_list_cnt--;
+	}
+	_exit_critical_bh(&pstapriv->auth_list_lock, &irqL0);
+}
+#endif /* CONFIG_AP_MODE */
+
+/* the session trackers, under the tracker queue's lock */
+static void rtw_sta_drain_trackers(const struct rtw_sta_drain_arg *arg)
+{
+	rtw_st_ctl_clear_tracker_q(&arg->psta->st_ctl);
+}
+
+static const struct rtw_sta_drain rtw_sta_drains[] = {
+	{ "held frames", rtw_sta_drain_held_frames },
+	{ "frames held back", rtw_sta_drain_tx_queue },
+	{ "sleep queue, power-save bits, access categories", rtw_sta_drain_xmit },
+	{ "frames parked for the key", rtw_sta_drain_rx_park },
+	{ "defragment queue", rtw_sta_drain_defrag },
+	{ "timers", rtw_sta_drain_timers },
+	{ "reorder queues and their timers", rtw_sta_drain_reorder },
+	{ "HAL id's slots", rtw_sta_drain_hal_slots },
+#ifdef CONFIG_AP_MODE
+	{ "association list", rtw_sta_drain_asoc_list },
+	{ "authentication list", rtw_sta_drain_auth_list },
+#endif
+	{ "session trackers", rtw_sta_drain_trackers },
+};
+
+static void rtw_sta_drain_all(const struct rtw_sta_drain_arg *arg)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(rtw_sta_drains); i++)
+		rtw_sta_drains[i].drain(arg);
+}
+
+/*
  * An entry is given back once, by the holder whose entry it still is.
  *
  * More than one context can come to free one entry: a frame handler with the
@@ -1205,31 +1499,16 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
  * that session. An entry given back, or another station's by now, or the same
  * station's next association in place, is left alone.
  *
- * Returns whether this call gave the entry back.
+ * Returns whether this call took the entry.
  */
-static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const u32 *session)
+static bool rtw_sta_retire(_adapter *padapter, struct sta_info *psta, const u32 *session, struct rtw_sta_drain_arg *arg)
 {
-	int i;
 	_irqL irqL0;
-	struct recv_reorder_ctrl *preorder_ctrl;
-	struct	sta_xmit_priv	*pstaxmitpriv;
-	struct	xmit_priv	*pxmitpriv = &padapter->xmitpriv;
 	struct	sta_priv *pstapriv = &padapter->stapriv;
-	struct hw_xmit *phwxmit;
-	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
-	struct mlme_ext_info	*pmlmeinfo = &(pmlmeext->mlmext_info);
-
-	int pending_qcnt[4];
 	u8 is_pre_link_sta = _FALSE;
-	bool freed = false;
-#ifdef CONFIG_IOCTL_CFG80211
-	u8 *held_auth = NULL;
-	u32 held_auth_len = 0;
-	u64 held_auth_cookie = 0;
-#endif
 
 	if (psta == NULL)
-		goto exit;
+		return false;
 
 	is_pre_link_sta = rtw_is_pre_link_sta(pstapriv, psta->cmn.mac_addr);
 
@@ -1238,9 +1517,8 @@ static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const 
 	if (session ? !rtw_sta_session_same(psta->session, *session)
 		    : (!rtw_sta_session_live(psta->session) && rtw_is_list_empty(&psta->hash_list))) {
 		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
-		goto exit;
+		return false;
 	}
-	freed = true;
 
 	if (is_pre_link_sta == _FALSE) {
 		/* in the section that unhashes: see sta_hash_gen in struct sta_priv */
@@ -1263,215 +1541,41 @@ static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const 
 	}
 
 #ifdef CONFIG_RTW_80211K
-	/* behind the claim: the measurements of the association that ends here, not of whoever holds the entry */
 	rm_post_event(padapter, RM_ID_FOR_ALL(psta->cmn.aid), RM_EV_cancel);
 #endif
 
 	_enter_critical_bh(&psta->lock, &irqL0);
 	psta->state &= ~_FW_LINKED;
-#ifdef CONFIG_IOCTL_CFG80211
-	/*
-	 * The frames the entry holds go with it, on every path that frees it:
-	 * the SAE Confirm held until the external authentication ends
-	 * (rtw_sae_preprocess()) and the association request kept for hostapd
-	 * until the add event (OnAssocReq()). Only ap_free_sta() freed the
-	 * first, nothing the second; the pool's next allocation zeroes both
-	 * pointers, so an entry freed by the expiry of the authentication list
-	 * or by a refusal lost them (an SAE exchange left unfinished, from any
-	 * address, cost the kernel its Confirm). A held Confirm is never sent
-	 * now: its TX status says so, after the lock (ap_free_sta()), or the
-	 * cookie hostapd waits on would never be answered.
-	 */
-	if (psta->pauth_frame) {
-		held_auth = psta->pauth_frame;
-		held_auth_len = psta->auth_len;
-		held_auth_cookie = psta->auth_cookie;
-		psta->pauth_frame = NULL;
-		psta->auth_len = 0;
-	}
-	if (psta->passoc_req) {
-		rtw_mfree(psta->passoc_req, psta->assoc_req_len);
-		psta->passoc_req = NULL;
-		psta->assoc_req_len = 0;
-	}
-#endif /* CONFIG_IOCTL_CFG80211 */
 	_exit_critical_bh(&psta->lock, &irqL0);
-#ifdef CONFIG_IOCTL_CFG80211
-	if (held_auth) {
-		rtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC);
-		rtw_mfree(held_auth, held_auth_len);
-	}
-#endif
 
+	arg->padapter = padapter;
+	arg->psta = psta;
+	arg->is_pre_link_sta = is_pre_link_sta;
+	rtw_sta_drain_all(arg);
+	return true;
+}
 
-	pstaxmitpriv = &psta->sta_xmitpriv;
-
-	/* rtw_list_delete(&psta->sleep_list); */
-
-	/* rtw_list_delete(&psta->wakeup_list); */
-
-	rtw_free_xmitframe_queue(pxmitpriv, &psta->tx_queue);
-	_rtw_deinit_queue(&psta->tx_queue);
-
-	_enter_critical_bh(&pxmitpriv->lock, &irqL0);
-
-	rtw_free_xmitframe_queue(pxmitpriv, &psta->sleep_q);
-	psta->sleepq_len = 0;
-
+/* the second half: the table again, then the ids, the plain fields, the queues' locks and the slot */
+static void rtw_sta_reap(const struct rtw_sta_drain_arg *arg)
+{
+	_adapter *padapter = arg->padapter;
+	struct sta_info *psta = arg->psta;
+	struct	sta_priv *pstapriv = &padapter->stapriv;
 #if defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)
-	/*
-	 * What an AP's two power-save maps (stations asleep; frames buffered)
-	 * say of the entry goes here, with its sleep queue, under the lock
-	 * the writers of the maps hold. Bit 0 of both is the group's: frames
-	 * to a group address are buffered, the bit announces them and their
-	 * release at the DTIM asks for it. An entry that never associated has
-	 * association id 0, and the bit numbered by the id used to be cleared
-	 * for every entry, with no lock: an Authentication frame from anybody
-	 * in range and nothing more (the entry is freed when the
-	 * authentication list expires, or when a frame is refused) took the
-	 * group's bits, and the buffered group frames stayed on the queue,
-	 * unannounced, until the next one was buffered. So a station's bits
-	 * go only for an id of its own, above 0 and inside the table
-	 * (rtw_tim_map_clear() takes a u8: an id past the table would come
-	 * round to a low bit), and the group's only with the group's own
-	 * entry, whose queue the line above emptied. bcmc_entry names that
-	 * entry until rtw_sta_entry_put() below.
-	 */
-	if (pmlmeinfo->state == _HW_STATE_AP_) {
-		if (psta == pstapriv->bcmc_entry) {
-			rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, 0);
-			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, 0);
-		}
-		if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid) {
-			rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid);
-			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
-		}
-	}
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
 #endif
 
-	/* vo */
-	/* _enter_critical_bh(&(pxmitpriv->vo_pending.lock), &irqL0); */
-	rtw_free_xmitframe_queue(pxmitpriv, &pstaxmitpriv->vo_q.sta_pending);
-	rtw_list_delete(&(pstaxmitpriv->vo_q.tx_pending));
-	phwxmit = pxmitpriv->hwxmits;
-	phwxmit->accnt -= pstaxmitpriv->vo_q.qcnt;
-	pending_qcnt[0] = pstaxmitpriv->vo_q.qcnt;
-	pstaxmitpriv->vo_q.qcnt = 0;
-	/* _exit_critical_bh(&(pxmitpriv->vo_pending.lock), &irqL0); */
+	rtw_sta_drain_all(arg);
 
-	/* vi */
-	/* _enter_critical_bh(&(pxmitpriv->vi_pending.lock), &irqL0); */
-	rtw_free_xmitframe_queue(pxmitpriv, &pstaxmitpriv->vi_q.sta_pending);
-	rtw_list_delete(&(pstaxmitpriv->vi_q.tx_pending));
-	phwxmit = pxmitpriv->hwxmits + 1;
-	phwxmit->accnt -= pstaxmitpriv->vi_q.qcnt;
-	pending_qcnt[1] = pstaxmitpriv->vi_q.qcnt;
-	pstaxmitpriv->vi_q.qcnt = 0;
-	/* _exit_critical_bh(&(pxmitpriv->vi_pending.lock), &irqL0); */
-
-	/* be */
-	/* _enter_critical_bh(&(pxmitpriv->be_pending.lock), &irqL0); */
-	rtw_free_xmitframe_queue(pxmitpriv, &pstaxmitpriv->be_q.sta_pending);
-	rtw_list_delete(&(pstaxmitpriv->be_q.tx_pending));
-	phwxmit = pxmitpriv->hwxmits + 2;
-	phwxmit->accnt -= pstaxmitpriv->be_q.qcnt;
-	pending_qcnt[2] = pstaxmitpriv->be_q.qcnt;
-	pstaxmitpriv->be_q.qcnt = 0;
-	/* _exit_critical_bh(&(pxmitpriv->be_pending.lock), &irqL0); */
-
-	/* bk */
-	/* _enter_critical_bh(&(pxmitpriv->bk_pending.lock), &irqL0); */
-	rtw_free_xmitframe_queue(pxmitpriv, &pstaxmitpriv->bk_q.sta_pending);
-	rtw_list_delete(&(pstaxmitpriv->bk_q.tx_pending));
-	phwxmit = pxmitpriv->hwxmits + 3;
-	phwxmit->accnt -= pstaxmitpriv->bk_q.qcnt;
-	pending_qcnt[3] = pstaxmitpriv->bk_q.qcnt;
-	pstaxmitpriv->bk_q.qcnt = 0;
-	/* _exit_critical_bh(&(pxmitpriv->bk_pending.lock), &irqL0); */
-
-	rtw_os_wake_queue_at_free_stainfo(padapter, pending_qcnt);
-
-	_exit_critical_bh(&pxmitpriv->lock, &irqL0);
-
-
-	/* re-init sta_info; 20061114 */ /* will be init in alloc_stainfo */
-	/* _rtw_init_sta_xmit_priv(&psta->sta_xmitpriv); */
-	/* _rtw_init_sta_recv_priv(&psta->sta_recvpriv); */
-
-	/* frames that wait for this station's key hold pointers into it */
-	rtw_rx_park_drop_sta(padapter, psta);
-
-	/* return a partly reassembled MSDU to the pool, or its fragments leak with the station; counted as the other drops are */
-	rtw_rx_defrag_flush(padapter, psta);
-#ifdef CONFIG_IEEE80211W
-	/*
-	 * Not waited for: callers hold pmlmepriv->lock here (a join that
-	 * replaces the AP, the end of a scan, an AP start), and the SA Query
-	 * timeout takes that lock when it reports a join result, which it
-	 * does when a join is under way on a live link (CONFIG_RTW_80211R).
-	 * Nothing needs the wait. The session ended with the unhash above,
-	 * so a callback that starts now does nothing and nothing arms the
-	 * timer again (rtw_sta_set_timer()); one that is past its check acts
-	 * for the association that is ending, as it could a moment earlier,
-	 * and reads the entry, which stays in the pool until
-	 * rtw_stainfo_shutdown_all() has waited for every timer.
-	 */
-	_cancel_timer_nowait(&psta->dot11w_expire_timer);
-#endif /* CONFIG_IEEE80211W */
-	_cancel_timer_ex(&psta->addba_retry_timer);
+	/* release mac id for non-bc/mc station, */
+	if (arg->is_pre_link_sta == _FALSE)
+		rtw_release_macid(pstapriv->padapter, psta);
 
 #ifdef CONFIG_TDLS
 	psta->tdls_sta_state = TDLS_STATE_NONE;
 #endif /* CONFIG_TDLS */
 
-	/*
-	 * A-MPDU RX reordering: end each TID's session and drop what waits,
-	 * under the queue lock. An RX walk that matched the station before it
-	 * was unhashed takes that lock and re-checks enable before it queues a
-	 * frame or arms the timer, so after the cancel nothing arms it again.
-	 */
-	for (i = 0; i < 16 ; i++) {
-		preorder_ctrl = &psta->recvreorder_ctrl[i];
-		rtw_rx_reorder_end_drop(padapter, preorder_ctrl);
-		/* outside the lock: the timer callback takes it */
-		_cancel_timer_ex(&preorder_ctrl->reordering_ctrl_timer);
-	}
-
-	if (!((psta->state & WIFI_AP_STATE) || MacAddr_isBcst(psta->cmn.mac_addr)) && is_pre_link_sta == _FALSE)
-		rtw_hal_set_odm_var(padapter, HAL_ODM_STA_INFO, psta, _FALSE);
-
-
-	/* release mac id for non-bc/mc station, */
-	if (is_pre_link_sta == _FALSE)
-		rtw_release_macid(pstapriv->padapter, psta);
-
 #ifdef CONFIG_AP_MODE
-
-	/*
-	 * Off the association list as well. The callers that end an
-	 * association take the entry off it first and count it out
-	 * (ap_free_sta()'s), and this finds it unlinked. An entry freed while
-	 * still on it stayed linked: counted in asoc_list_cnt, read as alive
-	 * by the expiry walk (expire_to is 0 below), and when the pool handed
-	 * it out again _rtw_init_stainfo() pointed its node at itself while
-	 * the list still led to it, so a walk of the list never got back to
-	 * its head (expire_timeout_chk(), under asoc_list_lock with bottom
-	 * halves off).
-	 */
-	_enter_critical_bh(&pstapriv->asoc_list_lock, &irqL0);
-	if (!rtw_is_list_empty(&psta->asoc_list)) {
-		rtw_list_delete(&psta->asoc_list);
-		pstapriv->asoc_list_cnt--;
-	}
-	_exit_critical_bh(&pstapriv->asoc_list_lock, &irqL0);
-
-	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL0);
-	if (!rtw_is_list_empty(&psta->auth_list)) {
-		rtw_list_delete(&psta->auth_list);
-		pstapriv->auth_list_cnt--;
-	}
-	_exit_critical_bh(&pstapriv->auth_list_lock, &irqL0);
-
 	psta->expire_to = 0;
 #ifdef CONFIG_ATMEL_RC_PATCH
 	psta->flag_atmel_rc = 0;
@@ -1492,7 +1596,7 @@ static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const 
 	if (pmlmeinfo->state == _HW_STATE_AP_) {
 		/* rtw_indicate_sta_disassoc_event(padapter, psta); */
 
-		/* the entry's slot in the id table, for an id inside it (its bits in the power-save maps went above, under the transmit lock) */
+		/* the entry's slot in the id table, for an id inside it (its bits in the power-save maps went with the table's run above) */
 		if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid && pstapriv->sta_aid[psta->cmn.aid - 1] == psta) {
 			pstapriv->sta_aid[psta->cmn.aid - 1] = NULL;
 			psta->cmn.aid = 0;
@@ -1507,16 +1611,28 @@ static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const 
 
 #endif /* CONFIG_AP_MODE	 */
 
+	_rtw_deinit_queue(&psta->tx_queue);
 	rtw_st_ctl_deinit(&psta->st_ctl);
 
-	if (is_pre_link_sta == _FALSE) {
+	if (arg->is_pre_link_sta == _FALSE) {
 		_rtw_spinlock_free(&psta->lock);
 
 		rtw_sta_entry_put(pstapriv, psta);
 	}
+}
 
-exit:
-	return freed;
+/*
+ * The free: the first half, then the second at once. Returns whether this
+ * call gave the entry back.
+ */
+static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const u32 *session)
+{
+	struct rtw_sta_drain_arg arg;
+
+	if (!rtw_sta_retire(padapter, psta, session, &arg))
+		return false;
+	rtw_sta_reap(&arg);
+	return true;
 }
 
 /*

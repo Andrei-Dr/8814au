@@ -144,6 +144,8 @@ void count_rx_stats(_adapter *padapter, union recv_frame *prframe, struct sta_in
  */
 #define MAX_AID (NUM_STA - 2)
 static struct { int clears, unlocked; } tim;
+/* both halves of a free run the row that clears an entry's bits (rtw_sta_drain_xmit()) */
+#define FREE_HALVES 2
 
 void rtw_tim_map_clear(_adapter *padapter, u8 *map, u8 id)
 {
@@ -1543,7 +1545,7 @@ static void test_free_and_the_power_save_maps(void)
 	CHECK(IN_NONE(1), "free of a sleeping station: its bits stay (asleep %d, buffered %d)",
 	      map_bit(sp->sta_dz_bitmap, 1), map_bit(sp->tim_bitmap, 1));
 	CHECK(IN_BOTH(0), "free of a sleeping station: the group's bits cleared");
-	CHECK(tim.clears == 2 && tim.unlocked == 0, "free of a sleeping station: %d writes to the maps, %d outside the transmit lock",
+	CHECK(tim.clears == 2 * FREE_HALVES && tim.unlocked == 0, "free of a sleeping station: %d writes to the maps, %d outside the transmit lock",
 	      tim.clears, tim.unlocked);
 	CHECK(sp->sta_aid[0] == NULL && b->cmn.aid == 0, "free of a sleeping station: it keeps its association id");
 	table_ok("free of a sleeping station, group frames buffered");
@@ -1555,7 +1557,7 @@ static void test_free_and_the_power_save_maps(void)
 	rtw_free_stainfo(&ad, b);
 	CHECK(IN_NONE(MAX_AID) && sp->sta_aid[MAX_AID - 1] == NULL && b->cmn.aid == 0,
 	      "free of the station with the table's last id: its bits or its id stay");
-	CHECK(tim.clears == 2 && tim.unlocked == 0, "free of the station with the table's last id: %d writes to the maps, %d outside the transmit lock",
+	CHECK(tim.clears == 2 * FREE_HALVES && tim.unlocked == 0, "free of the station with the table's last id: %d writes to the maps, %d outside the transmit lock",
 	      tim.clears, tim.unlocked);
 	clears = tim.clears;
 	rtw_free_stainfo(&ad, c);
@@ -1583,7 +1585,7 @@ static void test_free_and_the_power_save_maps(void)
 	CHECK(IN_NONE(0), "free of the group's entry: its bits stay over an emptied queue (asleep %d, buffered %d)",
 	      map_bit(sp->sta_dz_bitmap, 0), map_bit(sp->tim_bitmap, 0));
 	CHECK(IN_BOTH(1), "free of the group's entry: a station's bits cleared");
-	CHECK(tim.clears == 2 && tim.unlocked == 0, "free of the group's entry: %d writes to the maps, %d outside the transmit lock",
+	CHECK(tim.clears == 2 * FREE_HALVES && tim.unlocked == 0, "free of the group's entry: %d writes to the maps, %d outside the transmit lock",
 	      tim.clears, tim.unlocked);
 	CHECK(sp->bcmc_entry == NULL, "free of the group's entry: the table still names it");
 	table_ok("free of the group's entry");
@@ -1597,7 +1599,7 @@ static void test_free_and_the_power_save_maps(void)
 	      sp->sta_dz_bitmap[0], sp->tim_bitmap[0]);
 	rtw_free_stainfo(&ad, c);
 	CHECK(IN_NONE(2) && IN_BOTH(0), "two sleeping stations, both freed: maps %02x %02x", sp->sta_dz_bitmap[0], sp->tim_bitmap[0]);
-	CHECK(tim.clears == 4 && tim.unlocked == 0, "two sleeping stations: %d writes to the maps, %d outside the transmit lock",
+	CHECK(tim.clears == 4 * FREE_HALVES && tim.unlocked == 0, "two sleeping stations: %d writes to the maps, %d outside the transmit lock",
 	      tim.clears, tim.unlocked);
 	table_ok("free of two sleeping stations");
 

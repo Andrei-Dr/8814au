@@ -122,8 +122,8 @@ in core/rtw_recv.c
 held rtw_addba_answer_forget\(.*\); => _enter_critical_bh\(&ppending_recvframe_queue->lock, &irql\); => _exit_critical_bh\(&ppending_recvframe_queue->lock, &irql\);
 in include/rtw_recv.h rtw_addba_answer_forget
 need ^_rtw_memset\(a, 0, sizeof\(\*a\)\);$
-in core/rtw_sta_mgt.c rtw_sta_entry_free
-need ^rtw_rx_reorder_end_drop\(padapter, preorder_ctrl\);$
+in core/rtw_sta_mgt.c rtw_sta_drain_reorder
+need ^rtw_rx_reorder_end_drop\(arg->padapter, preorder_ctrl\);$
 in core/rtw_sta_mgt.c rtw_sta_session_restart
 need ^rtw_rx_reorder_end_drop\(padapter, &psta->recvreorder_ctrl\[tid\]\);$
 in core/rtw_mlme.c rtw_joinbss_update_stainfo

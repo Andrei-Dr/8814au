@@ -72,8 +72,8 @@ guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIE
 guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIED; before updated = ap_free_sta_locked\(padapter, psta, _FALSE, reason, _TRUE, NULL\);
 
 rule a station entry freed with an SAE Confirm still held reports the Confirm as not sent, on every path that frees it
-in core/rtw_sta_mgt.c rtw_sta_entry_free
-call rtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC\); inside if \(held_auth\) \{
+in core/rtw_sta_mgt.c rtw_sta_drain_held_frames
+call rtw_cfg80211_mgmt_tx_verdict\(arg->padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC\); inside if \(held_auth\) \{
 never rtw_mfree\(psta->pauth_frame
 
 # An AP's two power-save maps (stations asleep; frames buffered) keep bit 0
@@ -84,12 +84,14 @@ never rtw_mfree\(psta->pauth_frame
 # unannounced. rtw_tim_map_clear() takes a u8, so an id past the table comes
 # round to a low bit: the id is held to the table at both uses.
 rule the free of an AP's station entry clears power-save map bits under the transmit lock only, a station's for an association id of its own (above 0 and inside the table) and the group's with the group's own entry
-in core/rtw_sta_mgt.c rtw_sta_entry_free
+in core/rtw_sta_mgt.c rtw_sta_drain_xmit
 guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid\) \{ => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\);
 guard if \(psta == pstapriv->bcmc_entry\) \{ => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\);
+count 1 psta->cmn\.aid <= pstapriv->max_aid
+in core/rtw_sta_mgt.c rtw_sta_reap
 guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta\) \{ => pstapriv->sta_aid\[psta->cmn\.aid - 1\] = NULL; => psta->cmn\.aid = 0;
 count 2 sta_aid\[
-count 2 psta->cmn\.aid <= pstapriv->max_aid
+count 1 psta->cmn\.aid <= pstapriv->max_aid
 in core/rtw_sta_mgt.c
 held rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
 held rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL0\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL0\);
@@ -674,9 +676,14 @@ call tdls_peer = psta && \(psta->tdls_sta_state & TDLS_LINKED_STATE\);
 # station. Each holder frees by the session of its lookup, and the free
 # claims the entry in the hold that unhashes it.
 rule a station entry of an AP is given back once, by the holder whose association it still is: the free claims the entry in the hold that unhashes it, and a refused authentication, the expiry of the authentication list and the delete event free by the session they recorded
+in core/rtw_sta_mgt.c rtw_sta_retire
+guard if \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{ => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => return false; ahead (rtw_list_delete\(&psta->hash_list\);|rm_post_event\(|rtw_sta_drain_all\()
+order _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => if \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{ => if \(is_pre_link_sta == _FALSE\) \{
+never rtw_sta_entry_put\(
 in core/rtw_sta_mgt.c rtw_sta_entry_free
-guard if \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{ => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => goto exit; ahead (rtw_list_delete\(&psta->hash_list\);|rm_post_event\(|rtw_sta_entry_put\()
-order _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => if \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{ => freed = true;
+guard if \(!rtw_sta_retire\(padapter, psta, session, &arg\)\) => return false; before rtw_sta_reap\(&arg\);
+count 1 rtw_sta_reap\(
+in core/rtw_sta_mgt.c rtw_sta_reap
 count 1 rtw_sta_entry_put\(
 in core/rtw_mlme_ext.c OnAuth
 never rtw_free_stainfo\(

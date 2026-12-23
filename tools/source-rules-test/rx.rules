@@ -100,8 +100,8 @@ never rtw_list_delete\(
 in core/rtw_recv.c recvframe_chk_defrag
 never rtw_list_insert_tail\(
 need ^defrag_q_park\(padapter, pdefrag_q, precv_frame\);$
-in core/rtw_sta_mgt.c rtw_sta_entry_free
-call rtw_rx_defrag_flush\(padapter, psta\);
+in core/rtw_sta_mgt.c rtw_sta_drain_defrag
+call rtw_rx_defrag_flush\(arg->padapter, arg->psta\);
 never defrag_q
 
 rule a fragment that is to wait finds room under the share, made before its own queue's lock is taken, or is refused with its MSDU

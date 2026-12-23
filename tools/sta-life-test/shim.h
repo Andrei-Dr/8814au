@@ -70,6 +70,7 @@ typedef int gfp_t;
 #define WRITE_ONCE(x, v) (*(volatile __typeof__(x) *)&(x) = (v))
 #define READ_ONCE(x) (*(volatile __typeof__(x) *)&(x))
 #define LIST_CONTAINOR(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #define container_of(ptr, type, member) LIST_CONTAINOR(ptr, type, member)
 #define IS_MCAST(a) ((a)[0] & 0x01)
 static inline int MacAddr_isBcst(const u8 *a) { static const u8 b[ETH_ALEN] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff}; return !memcmp(a, b, ETH_ALEN); }
@@ -159,7 +160,7 @@ struct xmit_frame { _list list; struct pkt_attrib attrib; };
 extern int shim_hal_xmits;
 #define rtw_hal_xmit(a, f) (shim_hal_xmits++, rtw_mfree((f), sizeof(struct xmit_frame)), _TRUE)
 
-struct sta_xmit_q { _lock lock_pad; _queue sta_pending; _list tx_pending; int qcnt; };
+struct tx_servq { _lock lock_pad; _queue sta_pending; _list tx_pending; int qcnt; };
 struct recv_reorder_ctrl {
 	void *padapter;			/* kept */
 	_timer reordering_ctrl_timer;	/* kept */
@@ -223,7 +224,7 @@ struct sta_info {
 	struct sta_xmit_priv {
 		_lock lock;
 		_lock tx_key_lock;
-		struct sta_xmit_q vo_q, vi_q, be_q, bk_q;
+		struct tx_servq vo_q, vi_q, be_q, bk_q;
 	} sta_xmitpriv;
 	_queue tx_queue;
 	_queue sleep_q;
@@ -484,12 +485,15 @@ static inline u64 rtw_tx_key_sta_end(struct sta_info *p) { return p->dot11txpn.v
 static inline bool rtw_is_pre_link_sta(struct sta_priv *s, u8 *a) { (void)s; (void)a; return false; }
 #define rtw_mi_update_iface_status(m, s) do { (void)(m); (void)(s); } while (0)
 #define rtw_sta_stats_reset(a, p) do { (void)(a); (void)(p); } while (0)
-/* phydm's row of the entry's id, set and cleared by that id, as hal_dm.c does */
+/* phydm's row of the entry's id, set by that id and cleared where it names the entry, as hal_dm.c does */
 static inline void rtw_hal_set_odm_var(_adapter *a, int v, struct sta_info *psta, int set)
 {
 	if (v != HAL_ODM_STA_INFO || psta->cmn.mac_id >= SHIM_MACID_NUM)
 		return;
-	a->phydm_sta_info[psta->cmn.mac_id] = set ? (void *)&psta->cmn : NULL;
+	if (set)
+		a->phydm_sta_info[psta->cmn.mac_id] = &psta->cmn;
+	else if (a->phydm_sta_info[psta->cmn.mac_id] == &psta->cmn)
+		a->phydm_sta_info[psta->cmn.mac_id] = NULL;
 }
 #define rtw_os_wake_queue_at_free_stainfo(a, c) do { (void)(a); (void)(c); } while (0)
 #define rtw_rx_park_drop_sta(a, p) do { (void)(a); (void)(p); } while (0)
@@ -515,8 +519,8 @@ static inline void rtw_rx_reorder_end_drop(_adapter *a, struct recv_reorder_ctrl
 } while (0)
 #define _rtw_init_sta_recv_priv(r) _rtw_init_listhead(&(r)->defrag_q.queue)
 static inline void rtw_st_ctl_init(struct st_ctl_s *c) { _rtw_init_listhead(&c->tracker_q.queue); c->tracker_cnt = 0; }
-/* the trackers go with the entry, as rtw_st_ctl_deinit() frees them */
-static inline void rtw_st_ctl_deinit(struct st_ctl_s *c)
+/* the trackers go with the entry, as rtw_st_ctl_clear_tracker_q() frees them (and rtw_st_ctl_deinit() with it) */
+static inline void rtw_st_ctl_clear_tracker_q(struct st_ctl_s *c)
 {
 	while (!rtw_is_list_empty(&c->tracker_q.queue)) {
 		_list *n = get_next(&c->tracker_q.queue);
@@ -526,6 +530,7 @@ static inline void rtw_st_ctl_deinit(struct st_ctl_s *c)
 	}
 	c->tracker_cnt = 0;
 }
+static inline void rtw_st_ctl_deinit(struct st_ctl_s *c) { rtw_st_ctl_clear_tracker_q(c); }
 /* the frames of a queue are given back, as rtw_free_xmitframe_queue() does */
 static inline void rtw_free_xmitframe_queue(struct xmit_priv *x, _queue *q)
 {
@@ -568,15 +573,21 @@ static inline void rtw_alloc_macid(_adapter *a, struct sta_info *psta)
 		}
 	psta->cmn.mac_id = 0;
 }
+/* the table's pointer, where it names the entry; the id stays taken */
+static inline void rtw_macid_unlink(_adapter *a, struct sta_info *psta)
+{
+	u8 id = psta->cmn.mac_id;
+
+	if (id < SHIM_MACID_NUM && a->macid_ctl.sta[id] == psta)
+		a->macid_ctl.sta[id] = NULL;
+}
+/* the id, once rtw_macid_unlink() took the pointer */
 static inline void rtw_release_macid(_adapter *a, struct sta_info *psta)
 {
 	u8 id = psta->cmn.mac_id;
 
-	if (id && id < SHIM_MACID_NUM && a->macid_ctl.used[id]) {
+	if (id && id < SHIM_MACID_NUM && a->macid_ctl.used[id])
 		a->macid_ctl.used[id] = 0;
-		if (a->macid_ctl.sta[id] == psta)
-			a->macid_ctl.sta[id] = NULL;
-	}
 }
 
 /*

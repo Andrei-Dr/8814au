@@ -4258,6 +4258,28 @@ exit:
 	return;
 }
 
+/*
+ * The id table's pointer to the entry, where it names this entry: no reader
+ * of the table (macid_ctl->sta[]) finds the entry after this, while the id
+ * stays the entry's until rtw_release_macid(). The first half of a free
+ * (rtw_sta_entry_free()) takes it, and the second takes it again before it
+ * releases the id.
+ */
+void rtw_macid_unlink(_adapter *padapter, struct sta_info *psta)
+{
+	_irqL irqL;
+	struct macid_ctl_t *macid_ctl = dvobj_to_macidctl(adapter_to_dvobj(padapter));
+	u8 id = psta->cmn.mac_id;
+
+	if (id >= macid_ctl->num)
+		return;
+
+	_enter_critical_bh(&macid_ctl->lock, &irqL);
+	if (macid_ctl->sta[id] == psta)
+		macid_ctl->sta[id] = NULL;
+	_exit_critical_bh(&macid_ctl->lock, &irqL);
+}
+
 void rtw_release_macid(_adapter *padapter, struct sta_info *psta)
 {
 	_irqL irqL;
@@ -4320,7 +4342,7 @@ void rtw_release_macid(_adapter *padapter, struct sta_info *psta)
 		rtw_macid_map_clr(&macid_ctl->bmc, psta->cmn.mac_id);
 		for (i = 0; i < 2; i++)
 			rtw_macid_map_clr(&macid_ctl->ch_g[i], psta->cmn.mac_id);
-		macid_ctl->sta[psta->cmn.mac_id] = NULL;
+		/* the table's pointer to the entry went before, with rtw_macid_unlink() */
 	}
 
 	_exit_critical_bh(&macid_ctl->lock, &irqL);

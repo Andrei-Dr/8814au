@@ -14,12 +14,15 @@
  * allocation, the lookups, the free and the table's teardown, and the
  * holders (extract.h, cut out of the source by the GNUmakefile).
  *
- * The free is to come in two halves: one that takes the entry out of every
- * structure through which it can be found, in the caller's context, and one
- * that hands the slot back, later, once no holder can still have it. A case
- * that needs those two by name calls sta_life_retire() and
- * sta_life_reap_pending(). This source has one free, so the first is that
- * free and the second has nothing left to do.
+ * The free has two halves: one that takes the entry out of every structure
+ * through which it can be found, in the caller's context
+ * (rtw_sta_retire()), and one that hands the slot back (rtw_sta_reap()),
+ * which is to run later, once no holder can still have it. A case that
+ * needs those two by name calls sta_life_retire() and
+ * sta_life_reap_pending(). On this source the free still runs the second
+ * half at once, so the first is the whole free and the second has nothing
+ * left to do; a case that looks between the halves calls them one by one
+ * (sta_life_retire_only(), sta_life_reap_retired()).
  *
  * What stays unpoisoned in a slot of the pool is more than the node the pool
  * links through, because correct code reads more of a pooled slot:
@@ -33,7 +36,7 @@
  *     "is_pre_link_sta = rtw_is_pre_link_sta(pstapriv, psta->cmn.mac_addr)",
  *     and the session and the hash node, in
  *     "!rtw_sta_session_live(psta->session) && rtw_is_list_empty(&psta->hash_list)"
- *     (rtw_sta_entry_free()).
+ *     (rtw_sta_retire()).
  * Everything else of a station is poisoned (shim_pool_poison()).
  *
  * Cases named "guard" are green on this source on purpose: they hold the
@@ -163,16 +166,24 @@ static void sta_life_reap_pending(_adapter *padapter)
 
 /*
  * The first half alone and then the second, for a case that looks at the
- * entry between them: on this source, the free, and nothing.
+ * entry between them: rtw_sta_retire() and rtw_sta_reap(), which the free
+ * runs one after the other.
  */
+static struct rtw_sta_drain_arg retired_arg;
+static bool retired_held;
+
 static bool sta_life_retire_only(_adapter *padapter, struct sta_info *psta, u32 session)
 {
-	return rtw_free_stainfo_session(padapter, psta, session);
+	retired_held = rtw_sta_retire(padapter, psta, &session, &retired_arg);
+	return retired_held;
 }
 
 static void sta_life_reap_retired(_adapter *padapter)
 {
 	(void)padapter;
+	if (retired_held)
+		rtw_sta_reap(&retired_arg);
+	retired_held = false;
 }
 
 /* ------------------------------------------------------------------ the table */
@@ -811,8 +822,7 @@ static const struct sta_case cases[] = {
 	{ "guard: an entry retired after the last stop of the command thread", case_retire_after_last_stop, NULL, NULL },
 	{ "guard: the teardown's first step run twice", case_shutdown_twice, NULL, NULL },
 	{ "guard: the init's error path before anything ran", case_init_error_path, NULL, NULL },
-	{ "the HAL tables after the first half of an AP station's free", case_hal_slots_after_retire,
-	  "the retire gave back the HAL id", NULL },
+	{ "the HAL tables after the first half of an AP station's free", case_hal_slots_after_retire, NULL, NULL },
 	{ "an authentication linked after the free", case_auth_linked_after_free, "sanitizer in OnAuth()", NULL },
 	{ "an association linked after the free", case_assoc_linked_after_free, "sanitizer in OnAssocReq()", NULL },
 	{ "a frame queued after the free", case_frame_queued_after_free, "sanitizer in xmit_enqueue()", NULL },

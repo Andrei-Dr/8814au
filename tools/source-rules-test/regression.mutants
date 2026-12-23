@@ -4061,7 +4061,7 @@ perl s/\tdefrag_q_unpark\(adapter, prframe\);/\trtw_list_delete(&(prframe->u.lis
 
 mutant regression 1984 (rx.rules): a station's release empties its defrag queue by a walk of its own again, past the count
 file core/rtw_sta_mgt.c
-perl s/\trtw_rx_defrag_flush\(padapter, psta\);\n#ifdef CONFIG_IEEE80211W/\t{\n\t\t_queue *pdefrag_q = &psta->sta_recvpriv.defrag_q;\n\t\t_list *phead = get_list_head(pdefrag_q), *plist = get_next(phead);\n\n\t\t_enter_critical_bh(&pdefrag_q->lock, &irqL0);\n\t\twhile (!rtw_is_list_empty(phead)) {\n\t\t\tunion recv_frame *prframe = LIST_CONTAINOR(plist, union recv_frame, u);\n\n\t\t\tplist = get_next(plist);\n\t\t\trtw_list_delete(&prframe->u.hdr.list);\n\t\t\trtw_free_recvframe(prframe, &padapter->recvpriv.free_recv_queue);\n\t\t}\n\t\t_exit_critical_bh(&pdefrag_q->lock, &irqL0);\n\t}\n#ifdef CONFIG_IEEE80211W/
+perl s/\trtw_rx_defrag_flush\(arg->padapter, arg->psta\);\n}/\t{\n\t\t_adapter *padapter = arg->padapter;\n\t\t_irqL irqL0;\n\t\t_queue *pdefrag_q = &arg->psta->sta_recvpriv.defrag_q;\n\t\t_list *phead = get_list_head(pdefrag_q), *plist = get_next(phead);\n\n\t\t_enter_critical_bh(&pdefrag_q->lock, &irqL0);\n\t\twhile (!rtw_is_list_empty(phead)) {\n\t\t\tunion recv_frame *prframe = LIST_CONTAINOR(plist, union recv_frame, u);\n\n\t\t\tplist = get_next(plist);\n\t\t\trtw_list_delete(&prframe->u.hdr.list);\n\t\t\trtw_free_recvframe(prframe, &padapter->recvpriv.free_recv_queue);\n\t\t}\n\t\t_exit_critical_bh(&pdefrag_q->lock, &irqL0);\n\t}\n}/
 
 mutant regression 1985 (rx.rules): the reclaim drops the queues inside the time limit and keeps those past it
 file core/rtw_recv.c
