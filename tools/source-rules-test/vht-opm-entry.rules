@@ -1,0 +1,23 @@
+# An operating mode notification (an action frame of an associated station,
+# TDLS or mesh peer, or the element in the beacon of the AP a station
+# joined or of an IBSS peer) changes the width and the stream map of the
+# sender's entry. It does that only for an entry that is VHT, on a link that
+# is VHT: a peer that never negotiated VHT has no VHT width to change.
+
+rule an operating mode notification changes only an entry that is VHT, on a link that is VHT
+in core/rtw_vht.c rtw_process_vht_op_mode_notify
+guard if \(pvhtpriv->vht_option == _FALSE \|\| psta->vhtpriv\.vht_option == _FALSE\) => return; before target_bw = GET_VHT_OPERATING_MODE_FIELD_CHNL_WIDTH\(pframe\);
+
+# Where an entry becomes VHT. A station's entry of the AP it joined (and an
+# IBSS peer's) takes the link's VHT state whole, so a VHT link's
+# notifications act as before; an AP's entry of a station is VHT only for a
+# station that negotiated it on a VHT AP.
+rule a station's entry of the AP it joined is VHT exactly when the link is
+in core/rtw_mlme_ext.c update_sta_info
+order _rtw_memcpy\(&psta->vhtpriv, &pmlmepriv->vhtpriv, sizeof\(struct vht_priv\)\); => if \(psta->vhtpriv\.vht_option\) \{
+never psta->vhtpriv\.vht_option =
+rule an AP's entry of a station is VHT only when the station negotiated VHT and the AP is VHT
+in core/rtw_ap.c sta_info_update
+guard if \(WLAN_STA_VHT & flags\) => psta->vhtpriv.vht_option = _TRUE;
+guard if \(pmlmepriv->vhtpriv\.vht_option == _FALSE\) => psta->vhtpriv.vht_option = _FALSE;
+order if \(WLAN_STA_VHT & flags\) => if \(pmlmepriv->vhtpriv\.vht_option == _FALSE\)
