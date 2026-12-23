@@ -124,13 +124,14 @@ guard if \(rtw_bssid_is_own_addr\(padapter, bssid\)\) \{ => status = _FAIL; => g
 in os_dep/linux/ioctl_linux.c rtw_wx_set_wap
 guard if \(rtw_bssid_is_own_addr\(padapter, \(const u8 \*\)temp->sa_data\)\) \{ => ret = -EINVAL; => goto cancel_ps_deny; before (rtw_set_802_11_authentication_mode\(|rtw_set_802_11_bssid\()
 
-rule a scan entry of a type of network the interface's mode does not join is no candidate of a join or of a roam: an ad hoc interface takes IBSS networks only, an interface in any other mode infrastructure networks only, and no interface takes an entry made from a probe request or one at the all-zero address, which are networks of no type; the mode is the interface's state, never the type of the network it last held
+rule a scan entry of a type of network the interface's mode does not join is no candidate of a join or of a roam: an ad hoc interface takes IBSS networks only, an interface in any other mode infrastructure networks only, and no interface takes an entry made from a probe request or one at the all-zero address, which are networks of no type, and none at a group address, which an entry of a heard frame can carry and which no network has (an interface that joined one would find the shared group entry of its stations where it looks for the entry of its network); the mode is the interface's state, never the type of the network it last held
 in core/rtw_mlme.c rtw_bss_type_fits_mode
 guard if \(bss->Reserved\[0\] == BSS_TYPE_PROB_REQ\) => return false; ahead (check_fwstate\(|InfrastructureMode)
 guard if \(is_zero_mac_addr\(bss->MacAddress\)\) => return false; ahead (check_fwstate\(|InfrastructureMode)
+guard if \(IS_MCAST\(bss->MacAddress\)\) => return false; ahead (check_fwstate\(|InfrastructureMode)
 guard if \(check_fwstate\(&adapter->mlmepriv, WIFI_ADHOC_STATE \| WIFI_ADHOC_MASTER_STATE\)\) => return bss->InfrastructureMode == Ndis802_11IBSS;
 need ^return bss->InfrastructureMode == Ndis802_11Infrastructure;$
-count 4 ^return
+count 5 ^return
 never cur_network
 in core/rtw_mlme.c rtw_check_join_candidate
 guard if \(!rtw_bss_type_fits_mode\(adapter, &competitor->network\)\) => goto exit; ahead (\*candidate = competitor|rtw_rson_choose\()
