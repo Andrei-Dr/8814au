@@ -1,0 +1,13 @@
+# A join that completes names the scan entry of the network joined. Scan
+# entries of two networks can share an address: the queue keys on the name
+# too. A join that completes while the station is still linked (an active
+# roam; a wireless-extensions join to the same name) took the entry by
+# address alone, where the ordinary join takes it by name, address and
+# capability (_rtw_find_same_network()). Both take it the same way now, the
+# previous network's entry too.
+
+rule a join that completes while linked takes the scan entry of the network joined by name address and capability
+in core/rtw_mlme.c rtw_joinbss_event_prehandle
+never _rtw_find_network\(
+count 3 ptarget_wlan = _rtw_find_same_network\(&pmlmepriv->scanned_queue, pnetwork\);
+count 1 pcur_wlan = _rtw_find_same_network\(&pmlmepriv->scanned_queue, cur_network\);
