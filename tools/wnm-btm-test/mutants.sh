@@ -21,14 +21,16 @@ trap 'exit 130' HUP INT TERM
 #  - the tests' (main.c:18 and nb.c:58 print "FAIL <file>:<line>: <what>");
 #  - the source rules' (Makefile:78-85 print "source: <what>"); nb_types.h
 #    and nb_walk.h not found are not kills;
-#  - the compiler's error placed in rtw_wnm_btm.h itself when "make alone"
-#    (Makefile:44-45) compiles the header with nothing ahead of it;
+#  - the type rtw_wnm_btm.h uses but does not declare when "make alone"
+#    (Makefile:44-45) compiles the header with nothing ahead of it (the
+#    compiler's "unknown type name" placed in the header); any other error
+#    is a failed build;
 #  - a sanitizer report: the tests are built with -fsanitize (Makefile:31),
 #    and mutants here take out length checks of frames and elements handed
 #    over in buffers of their exact length, which only the address sanitizer
 #    may see
 MV_FAIL='^FAIL [^ :]+:[0-9]+: |^source: |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
-MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_wnm_btm\.h:[0-9]+:[0-9]+: error: '
+MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_wnm_btm\.h:[0-9]+:[0-9]+: error: unknown type name '
 . ../lib/mutant-verdict.sh
 mv_init
 

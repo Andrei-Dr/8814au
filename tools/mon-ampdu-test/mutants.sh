@@ -17,9 +17,11 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 # a kill counts only with a failure line the harness prints: main.c:46 ("FAIL
-# <func>:<line>: "), or the compiler's error placed in the header itself when
-# "make alone" (Makefile:32-33) compiles it with nothing ahead of it
-MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: |^([^ ]*/)?rtw_mon_ampdu\.h:[0-9]+:[0-9]+: error: '
+# <func>:<line>: "), or the type the header uses but does not declare when
+# "make alone" (Makefile:32-33) compiles it with nothing ahead of it (the
+# compiler's "unknown type name" placed in the header); any other error is a
+# failed build
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: |^([^ ]*/)?rtw_mon_ampdu\.h:[0-9]+:[0-9]+: error: unknown type name '
 . ../lib/mutant-verdict.sh
 mv_init
 

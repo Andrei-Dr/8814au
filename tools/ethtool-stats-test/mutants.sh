@@ -19,13 +19,15 @@ tab=rtw_ethtool_stats.h
 # a kill counts only with the test's failure line (main.c:122 prints
 # "FAIL <function>:<line>: "), or a sanitizer report, which names the fault
 # (the test is built with -fsanitize, Makefile:21 and :23); and the table's
-# compile-time checks (main.c:54-66: a word the table does not define, a name
-# twice, a name too long) stop the build with the compiler's error placed in
-# the table itself, "rtw_ethtool_stats.h:<line>:<col>: error: ", which names
-# the row; an error anywhere else is a failed build and comes out ABORTED
+# compile-time checks (main.c:54-66) stop the build with the compiler's error
+# placed in the table itself, rtw_ethtool_stats.h, naming what they reject: a
+# word the table does not define (an undeclared RTW_STAT_ identifier), a name
+# twice (an enumerator STAT_ defined again), a name too long (the row's
+# 1 / 0: not an integer constant, or a division by zero); any other error is
+# a failed build and comes out ABORTED
 MV_FAIL='^FAIL [A-Za-z_0-9]+:[0-9]+: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
-MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_ethtool_stats\.h:[0-9]+:[0-9]+: error: '
+MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_ethtool_stats\.h:[0-9]+:[0-9]+: error: .*(RTW_STAT_(KIND|SCOPE|UNIT|DOMAIN)_|enumerator .STAT_|not an integer constant|division by zero)'
 . ../lib/mutant-verdict.sh
 mv_init
 
