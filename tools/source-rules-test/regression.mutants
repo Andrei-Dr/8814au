@@ -4447,3 +4447,19 @@ perl s/(rtw_rfctl_chset_sta_side_whole\(adapter_to_rfctl\(padapter\), pmlmeext->
 mutant regression 2331 (assoc-offset.rules): the end of a join hands a link's width and side to a function that writes them, with no assignment in sight
 file core/rtw_mlme.c
 perl s/(\t\t\tif \(take == RTW_ASSOC_OFFSET_ASK\n)/\t\t\trtw_adjust_chbw(padapter, pmlmeext->cur_channel, &pmlmeext->cur_bwmode, &pmlmeext->cur_ch_offset);\n$1/
+
+mutant regression 1900 (join-vht-channel.rules): the VHT part of a join request is built whatever channel the HT operation element names: the test logs and goes on
+file core/rtw_vht.c
+perl s/(, oper_ch, channel\);\n)\t\tgoto exit;\n/$1/
+
+mutant regression 1901 (join-vht-channel.rules): the VHT part of a join request is built for an HT operation channel other than the join's
+file core/rtw_vht.c
+perl s/if \(oper_ch != channel \|\| !rtw_rfctl_chset_is_chbw_valid\(/if (!rtw_rfctl_chset_is_chbw_valid(/
+
+mutant regression 1902 (join-vht-channel.rules): the VHT part of a join request is built for a channel the channel set lacks
+file core/rtw_vht.c
+perl s/if \(oper_ch != channel \|\| !rtw_rfctl_chset_is_chbw_valid\(rfctl, oper_ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\) \{/if (oper_ch != channel) {/
+
+mutant regression 1903 (join-vht-channel.rules): the join gives the VHT part of its request the channel the station is on, not the entry's
+file core/rtw_cmd.c
+perl s/(&psecnetwork->IELength,\n\t\t\t)pnetwork->network\.Configuration\.DSConfig\);/$1padapter->mlmeextpriv.cur_channel);/

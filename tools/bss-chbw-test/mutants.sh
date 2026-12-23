@@ -69,6 +69,16 @@ mutant "80 MHz over an HT 20 MHz too" rtw_ieee80211.c \
 mutant "the VHT width is read from an empty element" rtw_ieee80211.c \
 	's/if \(vht_op_ie && vht_op_ielen && \*bw == CHANNEL_WIDTH_40\) \{/if (vht_op_ie && *bw == CHANNEL_WIDTH_40) {/'
 
+# rtw_bss_get_chbw(): elements of another channel describe no width of the BSS
+mutant "the join keeps the width of elements that name another channel" rtw_ieee80211.c \
+	's/\t\t\*bw = CHANNEL_WIDTH_20;\n\t\t\*offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;\n\t\}\n\}\n/\t}\n}\n/'
+mutant "the join keeps the side of elements that name another channel" rtw_ieee80211.c \
+	's/\t\t\*offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;\n\t\}\n\}\n/\t}\n}\n/'
+mutant "the join takes the channel the elements name" rtw_ieee80211.c \
+	's/\t\t\*ch = bss->Configuration\.DSConfig;\n\t\t\*bw = CHANNEL_WIDTH_20;/\t\t*bw = CHANNEL_WIDTH_20;/'
+mutant "the join warns again on elements that name another channel" rtw_ieee80211.c \
+	's/(\t\t\*offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;\n)(\t\}\n\}\n)/$1\t\trtw_warn_on(1);\n$2/'
+
 # rtw_check_for_vht20(): the AP beacon's 80 MHz over an HT 20 MHz is dropped
 mutant "the AP beacon rewrite asks the parser for 80 MHz again" rtw_vht.c \
 	's/\tif \(ht_bw == CHANNEL_WIDTH_20 && vht_op_ie && vht_op_ielen\n\t\t&& GET_VHT_OPERATION_ELE_CHL_WIDTH\(vht_op_ie \+ 2\) >= 1\) \{/\tu8 vht_ch, vht_bw, vht_offset;\n\n\trtw_ies_get_chbw(ies, ies_len, &vht_ch, &vht_bw, &vht_offset, 1, 1);\n\tif (ht_bw == CHANNEL_WIDTH_20 && vht_bw >= CHANNEL_WIDTH_80) {/'

@@ -1922,10 +1922,16 @@ void rtw_bss_get_chbw(WLAN_BSSID_EX *bss, u8 *ch, u8 *bw, u8 *offset, u8 ht, u8 
 	if (*ch == 0)
 		*ch = bss->Configuration.DSConfig;
 	else if (*ch != bss->Configuration.DSConfig) {
-		RTW_INFO("inconsistent ch - ies:%u bss->Configuration.DSConfig:%u\n"
+		/*
+		 * Elements that name another channel than the entry's own (the one
+		 * the candidate tests held to the channel set) describe no width
+		 * of this BSS: 20 MHz with no side on the entry's channel.
+		 */
+		RTW_INFO("inconsistent ch - ies:%u bss->Configuration.DSConfig:%u: 20 MHz\n"
 			 , *ch, bss->Configuration.DSConfig);
 		*ch = bss->Configuration.DSConfig;
-		rtw_warn_on(1);
+		*bw = CHANNEL_WIDTH_20;
+		*offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
 	}
 }
 

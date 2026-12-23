@@ -950,7 +950,11 @@ u32	rtw_build_vht_cap_ie(_adapter *padapter, u8 *pbuf)
 	return len;
 }
 
-u32 rtw_restructure_vht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, uint in_len, uint *pout_len)
+/*
+ * The VHT part of a join request, for @channel, the channel of the scan
+ * entry the join is for (its DSConfig, as rtw_restructure_ht_ie() is given).
+ */
+u32 rtw_restructure_vht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, uint in_len, uint *pout_len, u8 channel)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	u32	ielen;
@@ -973,6 +977,19 @@ u32 rtw_restructure_vht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, uint in_le
 	if (!vht_op_ie || ielen != VHT_OP_IE_LEN)
 		goto exit;
 
+	/*
+	 * The width tests start from the HT operation element's primary
+	 * channel, a byte of the beacon. One that is not the channel the join
+	 * is for, or that the channel set lacks, describes no width of this
+	 * BSS: no VHT part, as for an element that is missing.
+	 */
+	oper_ch = GET_HT_OP_ELE_PRI_CHL(ht_op_ie + 2);
+	if (oper_ch != channel || !rtw_rfctl_chset_is_chbw_valid(rfctl, oper_ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)) {
+		RTW_INFO(FUNC_ADPT_FMT" HT operation primary ch%u, join ch%u: no VHT\n"
+			, FUNC_ADPT_ARG(padapter), oper_ch, channel);
+		goto exit;
+	}
+
 	/* VHT Capabilities element */
 	*pout_len += rtw_build_vht_cap_ie(padapter, out_ie + *pout_len);
 
@@ -980,9 +997,6 @@ u32 rtw_restructure_vht_ie(_adapter *padapter, u8 *in_ie, u8 *out_ie, uint in_le
 	/* VHT Operation element */
 	out_vht_op_ie = out_ie + *pout_len;
 	rtw_set_ie(out_vht_op_ie, EID_VHTOperation, VHT_OP_IE_LEN, vht_op_ie + 2 , pout_len);
-
-	/* get primary channel from HT_OP_IE */
-	oper_ch = GET_HT_OP_ELE_PRI_CHL(ht_op_ie + 2);
 
 	/* find the largest bw supported by both registry and hal */
 	max_bw = hal_largest_bw(padapter, REGSTY_BW_5G(pregistrypriv));
