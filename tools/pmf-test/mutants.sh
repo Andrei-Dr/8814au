@@ -18,7 +18,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:25;
+# ft_sites.awk:27,148; Makefile:57-77 (ft-sites:), 132-269 (wiring:)
+# a sanitizer report counts too: the test is built with -fsanitize, and
+# mutants here remove a bound, a check or a free
+MV_FAIL='^FAIL [^ :]+:[0-9]+: |^FAIL ft-sites: |^(ft-sites|wiring): '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 scratch() {
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$inc"/ieee80211.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_xmit.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$hal"/hal_intf.c "$tmp"/ || exit 2
@@ -41,22 +48,20 @@ fi
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
 	case $file in hal_intf.c) orig=$hal/$file ;; ioctl_cfg80211.c | ioctl_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	passes
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
-	*) echo "killed   $name" ;;
-	esac
+	passes; rc=$?
+	if [ "$rc" = 2 ]; then
+		mv_abort "$name" "the build failed" "$tmp/build.log"
+	else
+		mv_judge "$name" "$rc" "$tmp/run.log"
+	fi
 }
 
 H=rtw_pmf.h
@@ -494,6 +499,5 @@ mutant "categories: Multihop not a group privacy one" ieee80211.h \
 mutant "categories: Mesh renumbered" ieee80211.h \
 	's/\tRTW_WLAN_CATEGORY_MESH = 13,/\tRTW_WLAN_CATEGORY_MESH = 12,/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

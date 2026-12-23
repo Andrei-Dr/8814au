@@ -14,7 +14,11 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints:
+# test.sh:22,25,29,36
+MV_FAIL='^FAIL (a failing tool first|two passing tools)'
+. ../lib/mutant-verdict.sh
+mv_init
 
 fresh() {
 	rm -rf "$tmp" && mkdir -p "$tmp" && cp "$top" "$tmp/Makefile" || exit 2
@@ -26,20 +30,15 @@ run() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/Makefile"
 	if cmp -s "$top" "$tmp/Makefile"; then
-		echo "STALE    $name: the pattern does not match the Makefile"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match the Makefile"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -61,5 +60,4 @@ mutant "the tools that failed are not named" \
 	's/echo "check: \$\$f failed:\$\$failed"/echo "check: \$\$f failed"/'
 
 rm -rf "$tmp"
-echo "make-check-test: $((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

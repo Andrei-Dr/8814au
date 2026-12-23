@@ -19,7 +19,18 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: C: main.c:30,
+# wow_test.c:69,74, efuse_cmd_test.c:38, efuse_raw_test.c:87,
+# p2p_set_test.c:51, priv_gate_test.c:80, ioctl_entry_test.c:104,111,
+# rrm_dbg_test.c:251, set_priv_test.c:126-171,224-236, wext_args_test.c:136;
+# Makefile:129-378 extract checks, 383,386 reject, 395-404 sources;
+# efuse_raw.awk:75-94; wext_args.awk:103,112; rrm_dbg.awk:47,57
+# a sanitizer report counts too: the test is built with -fsanitize, and
+# mutants here remove a bound, a check or a free
+MV_FAIL='^FAIL |^set_priv: (a second block|a block freed|[0-9]+ bytes copied)|^[a-z_0-9]+_(extract|names)\.h: |^wow_pattern_test: the sizes|^reject: (the control|REJECT=)|^sources: (.* missing$|a copy_from_user|a bound above)|^efuse_raw: (rtw_mp_efuse_get\(\) frees [a-z_]+(, | blocks, not 2)|[0-9]+ of the 5 |a pointer of )|^wext_args: the argument block of |^rrm_dbg: the reply block is not |^#error the (debug commands of rrm|parse of a private command) '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 only=${MUTANT_ONLY:-}
 
 scratch() {
@@ -46,20 +57,15 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	passes
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 L=os_dep/linux/ioctl_linux.c
@@ -271,6 +277,5 @@ mutant "set_priv: the SSID printed with a plain %s" $I \
 	's/"%\.\*s rssi %d",\n\t\t\t\t \(int\)rtw_min\(pcur_network->network\.Ssid\.SsidLength,\n\t\t\t\t\t      sizeof\(pcur_network->network\.Ssid\.Ssid\)\),\n/"%s rssi %d",\n/'
 
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

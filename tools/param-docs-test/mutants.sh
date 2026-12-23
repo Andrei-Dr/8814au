@@ -17,7 +17,11 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: check.sh:56
+# report(), :61, :70; rules.pl:93
+MV_FAIL='^param-docs: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch tree: the conf plus every .c/.h outside tools/ (the (live) rule
 # reads the whole source); built once, each mutated file is put back after
@@ -37,21 +41,22 @@ run_check() {
 
 mutant() {
 	name=$1 file=$2 subst=$3 want=$4
-	total=$((total + 1))
 	[ "$file" = conf ] && file=8814au.conf
 	cp "$tmp/tree/$file" "$tmp/orig" || exit 2
 	perl -0pi -e "$subst" "$tmp/tree/$file"
 	if cmp -s "$tmp/orig" "$tmp/tree/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
-	elif run_check; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	elif ! grep -q -- "$want" "$tmp/check.log"; then
-		echo "WRONG    $name: failed without \"$want\" (see $tmp/check.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 	else
-		echo "killed   $name"
+		run_check; rc=$?
+		if [ "$rc" != 0 ] && ! grep -q -- "$want" "$tmp/check.log"; then
+			mv_abort "$name" "failed without the expected line: $want" "$tmp/check.log"
+		else
+			# the line shown beside a kill is the expected one
+			mv_fail=$MV_FAIL
+			MV_FAIL="^param-docs: .*$(printf '%s' "$want" | sed 's/[][\.*^$(){}?+|]/\\&/g')"
+			mv_judge "$name" "$rc" "$tmp/check.log"
+			MV_FAIL=$mv_fail
+		fi
 	fi
 	cp "$tmp/orig" "$tmp/tree/$file" || exit 2
 }
@@ -98,6 +103,5 @@ mutant "an unset string parameter is documented as empty" conf \
 	's/^#   rtw_initmac=unset  /#   rtw_initmac=empty  /m' \
 	'default empty in 8814au.conf, the code says unset: rtw_initmac'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

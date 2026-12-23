@@ -16,53 +16,50 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_WHY=1 prints, under each mutant of the driver source, what wiring.sh said of it
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:25,
+# ops.c:132, wiring.sh:15 (pass line "pmksa wiring: ok" does not match);
+# Makefile:25
+# a sanitizer report counts too: the test is built with -fsanitize, and
+# mutants here remove a bound, a check or a free
+MV_FAIL='^FAIL [^ :]+:[0-9]+: |^wiring: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp "$inc/$file" "$tmp"/
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	# a removed rule may leave a variable unused: warnings are not the point here
 	if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if "$tmp/t" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	"$tmp/t" >"$tmp/run.log" 2>&1
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # A rule of the driver source: wiring.sh must fail on a scratch copy of the
 # tree with the rule taken out of one file.
 smutant() {
 	name=$1 src=$2 subst=$3
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir -p "$tmp/root" || exit 2
 	(cd ../.. && tar -cf - core os_dep include hal platform) | (cd "$tmp/root" && tar -xf -) || exit 2
 	perl -0pi -e "$subst" "$tmp/root/$src"
 	if cmp -s "../../$src" "$tmp/root/$src"; then
-		echo "STALE    $name: the pattern does not match $src"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $src"
 		return
 	fi
-	if sh ./wiring.sh "$tmp/root" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-		[ -z "${MUTANT_WHY:-}" ] || sed 's/^/           /' "$tmp/run.log"
-	fi
+	sh ./wiring.sh "$tmp/root" >"$tmp/run.log" 2>&1
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
+	[ "$rc" = 0 ] || [ -z "${MUTANT_WHY:-}" ] || sed 's/^/           /' "$tmp/run.log"
 }
 
 # A rule of the cfg80211 PMKSA operations: ops_test, built from a scratch
@@ -71,26 +68,20 @@ osdep=${OSDEP:-../../os_dep/linux}
 ofile=ioctl_cfg80211.c
 omutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir -p "$tmp/osdep" || exit 2
 	cp "$osdep/$ofile" "$tmp/osdep"/
 	perl -0pi -e "$subst" "$tmp/osdep/$ofile"
 	if cmp -s "$osdep/$ofile" "$tmp/osdep/$ofile"; then
-		echo "STALE    $name: the pattern does not match $ofile"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $ofile"
 		return
 	fi
 	if ! make -s OPS="$tmp/o" OSDEP="$tmp/osdep" GEN="$tmp/gen" WARN=-w "$tmp/o" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if "$tmp/o" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	"$tmp/o" >"$tmp/run.log" 2>&1
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # The scratch copies must pass before any rule is removed: a harness that
@@ -210,6 +201,5 @@ smutant "the lock taken in a way the rule does not read" os_dep/linux/mlme_linux
 smutant "the lock under a name the rule does not read" os_dep/linux/mlme_linux.c \
 	's/security_key_mutex/security_key_lock/g'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

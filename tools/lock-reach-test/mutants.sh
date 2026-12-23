@@ -14,26 +14,26 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_WHY=1 prints, under each mutant, what rules.sh said of it
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: rules.sh:40 no()
+# "asoc_list_lock: <reason>"; pass line rules.sh:90 "asoc_list_lock: ok"
+# excluded
+MV_FAIL='^asoc_list_lock: ([^o]|o[^k]|ok.)'
+. ../lib/mutant-verdict.sh
+mv_init
 
 smutant() {
 	name=$1 src=$2 subst=$3
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir -p "$tmp/root" || exit 2
 	(cd ../.. && tar -cf - core os_dep include hal platform) | (cd "$tmp/root" && tar -xf -) || exit 2
 	perl -0pi -e "$subst" "$tmp/root/$src"
 	if cmp -s "../../$src" "$tmp/root/$src"; then
-		echo "STALE    $name: the pattern does not match $src"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $src"
 		return
 	fi
-	if sh ./rules.sh "$tmp/root" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-		[ -z "${MUTANT_WHY:-}" ] || sed 's/^/           /' "$tmp/run.log"
-	fi
+	sh ./rules.sh "$tmp/root" >"$tmp/run.log" 2>&1
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
+	[ "$rc" = 0 ] || [ -z "${MUTANT_WHY:-}" ] || sed 's/^/           /' "$tmp/run.log"
 }
 
 cfg=os_dep/linux/ioctl_cfg80211.c
@@ -102,5 +102,4 @@ smutant "fewer takers of the lock than the floor" $ap \
 smutant "fewer takers of a reorder queue lock than the floor" core/rtw_recv.c \
 	's/^\t*_(enter|exit)_critical_bh\(&ppending_recvframe_queue->lock, &irql\);\n//mg'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

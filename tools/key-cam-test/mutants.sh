@@ -14,7 +14,15 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:22,
+# mi_test.c:29 (FAIL <file>:<line>: ); cam_writers.awk:223-258 ("cam writers:
+# "); wep_sites.awk:174-210 ("wiring: ")
+# a sanitizer report counts too: the test is built with -fsanitize, and
+# mutants here remove a bound, a check or a free
+MV_FAIL='^FAIL [^ :]+:[0-9]+: |^cam writers: |^wiring: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 only=${MUTANT_ONLY:-}
 
 scratch() {
@@ -38,20 +46,15 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	passes
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 M=core/rtw_mlme.c
@@ -271,6 +274,5 @@ mutant "WPA link: wpa_set_encryption() takes a WEP key" $L \
 mutant "WPA link: wpa_set_encryption() refuses a WEP key after it began a setting" $L \
 	's/(\t\tif \(rtw_wx_wep_refused\(padapter\)\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n)((?:.*\n)*?\t\trtw_sec_next_setting\(padapter\);\n)/$2$1/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

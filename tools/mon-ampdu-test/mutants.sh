@@ -16,7 +16,12 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:46 ("FAIL
+# <func>:<line>: "), or the compiler's error placed in the header itself when
+# "make alone" (Makefile:32-33) compiles it with nothing ahead of it
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: |^([^ ]*/)?rtw_mon_ampdu\.h:[0-9]+:[0-9]+: error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. HOST=. WARN=-w alone mon_ampdu_test >"$tmp/build.log" 2>&1 &&
@@ -29,20 +34,15 @@ fresh() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/rtw_mon_ampdu.h"
 	if cmp -s "$inc/rtw_mon_ampdu.h" "$tmp/rtw_mon_ampdu.h"; then
-		echo "STALE    $name: the pattern does not match rtw_mon_ampdu.h"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match rtw_mon_ampdu.h"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -250,5 +250,4 @@ mutant "without the parameter a match ends the A-MPDU it matched" \
 	's/(\t\t\tout->ch = st->ch;\n\t\t\})\n/$1 else {\n\t\t\tst->valid = 0;\n\t\t}\n/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

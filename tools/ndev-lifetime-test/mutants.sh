@@ -16,7 +16,13 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:55
+# a sanitizer report counts too: the test is built with -fsanitize, and
+# mutants here remove a bound, a check or a free
+MV_FAIL='^FAIL: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch directory holds the test and the source it reads, so nothing
 # built from a mutant is left where the real test would pick it up
@@ -31,20 +37,15 @@ fresh() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$osdep/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -80,5 +81,4 @@ mutant "a netdev that is down counts as up" \
 	's/\tif \(ndev && netif_running\(ndev\)\)\n(\t\tup \|= RTW_MON_FCSFAIL_IF;)/\tif (ndev)\n$1/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -15,7 +15,17 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:147;
+# Makefile:41
+# a sanitizer report counts too: the test is built with -fsanitize, and
+# mutants here remove a bound, a check or a free
+MV_FAIL='^FAIL [^ :]+:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+# or the data race the thread-sanitized build reports (Makefile:42 and :57):
+# the lock mutants are caught only there
+MV_FAIL=$MV_FAIL'|^WARNING: ThreadSanitizer: data race'
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the binaries by a path from here: the Makefile runs them as ./$(OUT)
 runs() {
@@ -32,20 +42,15 @@ scratch() {
 
 mutant() {
 	name=$1 subst=$2 file=${3:-os_dep/linux/ioctl_linux.c}
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$src/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if runs; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	runs
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # The scratch copy must pass before any rule is removed: a harness that
@@ -240,6 +245,5 @@ mutant "vendor_ie_get_raw_data: an empty slot answered as a fault" \
 mutant "vendor_ie_get_raw_data: a short buffer answered as a fault" \
 	's/(buffer size is too small\\n", __func__\);\n\t\treturn )-ENOSPC;/${1}-EFAULT;/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

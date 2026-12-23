@@ -14,7 +14,10 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:37
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. WARN=-w mon_fcsfail_test >"$tmp/build.log" 2>&1 &&
@@ -27,20 +30,15 @@ fresh() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/rtw_mon_flags.h"
 	if cmp -s "$inc/rtw_mon_flags.h" "$tmp/rtw_mon_flags.h"; then
-		echo "STALE    $name: the pattern does not match rtw_mon_flags.h"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match rtw_mon_flags.h"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -100,5 +98,4 @@ mutant "a monitor interface gets the flag without asking" \
 	's/return was_monitor && cur;/return was_monitor;/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

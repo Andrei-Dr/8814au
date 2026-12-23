@@ -19,7 +19,11 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:35 ("FAIL
+# <text>"); Makefile:66 build-time rule (build.log)
+MV_FAIL='^FAIL |^rtw_pwrctrl\.c: IPS is entered other than '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
@@ -35,7 +39,6 @@ fresh() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	case $file in
 	rtw_pwrctrl.c) src=$core ;;
@@ -43,16 +46,12 @@ mutant() {
 	esac
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$src/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -82,5 +81,4 @@ mutant "a monitor vif of an interface that is down powers the radio up" ioctl_cf
 	's/\tif \(padapter->netif_up\)\n\t\t(rtw_pwr_wakeup\(padapter\);\n)/\t$1/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

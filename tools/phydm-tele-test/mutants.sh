@@ -19,7 +19,11 @@ phydm=${PHYDM:-../../hal/phydm}
 tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:84;
+# Makefile:53-107 build-time source checks ("tele_extract: ...", in build.log)
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: |^tele_extract: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # a hang is a kill too: a broken section can leave a reader spinning
 run_one() {
@@ -57,20 +61,15 @@ orig_of() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$(orig_of "$file")" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -143,5 +142,4 @@ mutant "a row of the record calls the CFO hertz" $T \
 	's/RTW_STAT_SIGNED\(cfo_khz, gauge, device, khz, air, tele\.cfo_khz\)/RTW_STAT_SIGNED(cfo_khz, gauge, device, hz, air, tele.cfo_khz)/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -17,30 +17,30 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 iters=${MUTANT_ITERS:-20000}
 H=rtw_mgnt_agg.h
-fail=0 total=0
+# a kill counts only with a failure line the harness prints: main.c:46
+# a sanitizer report counts too: the test is built with -fsanitize, and
+# mutants here remove a bound, a check or a free
+MV_FAIL='^main\.c:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc/$H" "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$H"
 	if cmp -s "$inc/$H" "$tmp/$H"; then
-		echo "STALE    $name: the pattern does not match $H"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $H"
 		return
 	fi
 	# a changed rule may leave a variable unused: warnings are not the point here
 	if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 # A change to the model instead of the header: one of the things the model
@@ -48,19 +48,14 @@ mutant() {
 # and the run must fail. Each entry: name | the macro that leaves it out.
 mutant_model() {
 	name=$1 def=$2
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	if ! make -s OUT="$tmp/t" WARN="-w -D$def" "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
+	rc=$?
+	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
 mutant "offsets not rounded to 8 bytes" \
@@ -166,5 +161,4 @@ mutant "timer drops with transmission on" \
 mutant "timer does nothing" \
 	's/return can_tx \? RTW_MGNT_AGG_TIMEOUT_SEND : RTW_MGNT_AGG_TIMEOUT_DROP;/return RTW_MGNT_AGG_TIMEOUT_NONE;/'
 
-echo "mutants: $total run, $fail not killed"
-[ "$fail" -eq 0 ]
+mv_summary
