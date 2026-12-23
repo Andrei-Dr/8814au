@@ -153,6 +153,32 @@ guard if \(!have_req\) \{ => ret = -ENOMEM; => goto cancel_ps_deny; before rtw_s
 call rtw_wdev_set_not_indic_disco\(pwdev_priv, 0\); inside if \(have_req\) \{
 order have_req = pwdev_priv->connect_req != NULL; => if \(!have_req\) \{
 
+# The connect request is the caller's memory, and what it points to (the
+# SSID, the elements, the keys) lives in a message that is gone when the
+# connect operation returns. The driver keeps a connect_req only to know
+# that a connect waits for its answer: nothing of the request is copied into
+# it and nothing reads a member of it, so no pointer into that message
+# outlives the operation.
+rule the connect request a station keeps holds nothing of the caller's message, and nothing in the files of the join and the connect reads a member of it
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_connect
+call _rtw_memset\(pwdev_priv->connect_req, 0, sizeof\(\*pwdev_priv->connect_req\)\); inside if \(have_req\) \{
+never _rtw_memcpy\(pwdev_priv->connect_req
+never \*pwdev_priv->connect_req =
+in os_dep/linux/ioctl_cfg80211.c
+never connect_req\)?->
+in os_dep/linux/ioctl_cfg80211.h
+never connect_req\)?->
+in os_dep/linux/mlme_linux.c
+never connect_req\)?->
+in os_dep/linux/os_intfs.c
+never connect_req\)?->
+in core/rtw_mlme.c
+never connect_req\)?->
+in core/rtw_mlme_ext.c
+never connect_req\)?->
+in core/rtw_ioctl_set.c
+never connect_req\)?->
+
 # The last peer of an IBSS leaves and ours cannot start again (the start is
 # refused, on settings less than the join was asked for on): the link ends
 # as the user's leave ends it. Left up, the interface reported a link to an

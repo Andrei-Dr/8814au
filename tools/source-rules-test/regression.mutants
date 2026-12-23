@@ -5175,3 +5175,7 @@ mutant regression 2284 (mfp-mark.rules): a pairwise key that is taken away marks
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\t{5}if \(sta_open\)\n\t(\t{5}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK)/$1/
 
+mutant regression 2285 (station.rules): the connect request is copied whole into what the driver keeps of it -- its pointers into the caller's message stay behind when that message is gone
+file os_dep/linux/ioctl_cfg80211.c
+perl s/_rtw_memset\(pwdev_priv->connect_req, 0, sizeof\(\*pwdev_priv->connect_req\)\);/_rtw_memcpy(pwdev_priv->connect_req, sme, sizeof(*pwdev_priv->connect_req));/
+
