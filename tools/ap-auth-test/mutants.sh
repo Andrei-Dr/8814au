@@ -379,6 +379,11 @@ mutant "the expiry frees only the first entry that expired" rtw_ap.c \
 	's/for \(i = 0; i < expired_num; i\+\+\) \{\n(\t\tpsta = expired_sta\[i\];)/for (i = 0; i < expired_num \&\& i < 1; i++) {\n$1/'
 mutant "the expiry frees every entry by the session of the last one it recorded" rtw_ap.c \
 	's/\t\tsession = expired_session\[i\];\n//'
+# a class marked again before its request is built (rtw_addba_req_queued()): no token yet
+mutant "the mark of a request not built yet keeps the token of the request before" inc/rtw_ht.h \
+	's/\ttokens\[tid\] = 0;\n(\t\*waiting \|= \(u8\)\(1 << tid\);\n\}\n)/$1/'
+mutant "the data path marks its class again with the token of a request given up" rtw_mlme.c \
+	's/rtw_addba_req_queued\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, \(u8\)priority\);/psta->htpriv.candidate_tid_bitmap |= BIT((u8)priority);/'
 
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"

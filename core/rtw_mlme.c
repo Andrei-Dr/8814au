@@ -6069,7 +6069,7 @@ void rtw_issue_addbareq_cmd(_adapter *padapter, struct xmit_frame *pxmitframe)
 
 		if (0 == issued) {
 			RTW_INFO("rtw_issue_addbareq_cmd, p=%d\n", priority);
-			psta->htpriv.candidate_tid_bitmap |= BIT((u8)priority);
+			rtw_addba_req_queued(&psta->htpriv.candidate_tid_bitmap, psta->htpriv.addba_req_token, (u8)priority);
 			rtw_addbareq_cmd(padapter, (u8) priority, pattrib->ra);
 		}
 	}

@@ -526,7 +526,7 @@ void	expire_timeout_chk(_adapter *padapter)
 
 				if (0 == issued) {
 					if (!(psta->state & WIFI_STA_ALIVE_CHK_STATE)) {
-						psta->htpriv.candidate_tid_bitmap |= BIT((u8)priority);
+						rtw_addba_req_queued(&psta->htpriv.candidate_tid_bitmap, psta->htpriv.addba_req_token, (u8)priority);
 
 						if (psta->state & WIFI_SLEEP_STATE)
 							psta->expire_to = 2; /* 2x2=4 sec */

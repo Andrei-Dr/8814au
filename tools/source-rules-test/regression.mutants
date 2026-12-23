@@ -2588,3 +2588,15 @@ perl s/(\t \* gives no request[^\n]*\n\t \*\/\n)(\tdialog_token = 0;\n)/$1\tif (
 mutant regression 1586 (tx-classify.rules): a unicast ARP frame sent in station mode holds scans off and ends a running scan again
 file core/rtw_xmit.c
 perl s/(\t\trtw_mi_set_scan_deny\(padapter, 3000\);\n)/$1\n\tif (check_fwstate(pmlmepriv, WIFI_STATION_STATE) &&\n\t\tpattrib->ether_type == ETH_P_ARP &&\n\t\t!IS_MCAST(pattrib->dst)) {\n\t\trtw_mi_set_scan_deny(padapter, 1000);\n\t\trtw_mi_scan_abort(padapter, _FALSE);\n\t}\n/
+
+mutant regression 2020 (block-ack.rules): the data path marks its class again with the token of the request the timer gave up
+file core/rtw_mlme.c
+perl s/rtw_addba_req_queued\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, \(u8\)priority\);/psta->htpriv.candidate_tid_bitmap |= BIT((u8)priority);/
+
+mutant regression 2021 (block-ack.rules): an AP's check of a silent station marks class 1 again with the token of the request the timer gave up
+file core/rtw_ap.c
+perl s/rtw_addba_req_queued\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, \(u8\)priority\);/psta->htpriv.candidate_tid_bitmap |= BIT((u8)priority);/
+
+mutant regression 2022 (block-ack.rules): the mark of a request not built yet keeps the token of the request before
+file include/rtw_ht.h
+perl s/\ttokens\[tid\] = 0;\n(\t\*waiting \|= \(u8\)\(1 << tid\);\n\}\n)/$1/

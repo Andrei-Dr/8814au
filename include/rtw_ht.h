@@ -44,6 +44,20 @@ static inline void rtw_addba_req_sent(u8 *waiting, u8 *tokens, u8 tid, u8 token)
 }
 
 /*
+ * The class waits for a request that is not built yet (the data path queued
+ * it; an AP's check of a silent station builds it next): no token yet. The
+ * retry timer clears the mark of a request it gives up and leaves its token,
+ * and the late answer to that request is no answer to this one.
+ */
+static inline void rtw_addba_req_queued(u8 *waiting, u8 *tokens, u8 tid)
+{
+	if (tid >= RTW_ADDBA_TIDS)
+		return;
+	tokens[tid] = 0;
+	*waiting |= (u8)(1 << tid);
+}
+
+/*
  * Whether an ADDBA response that names @tid (the 4 bits of its field) and
  * carries @token is the answer to a request that waits for one.
  */
