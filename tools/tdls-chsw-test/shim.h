@@ -81,7 +81,7 @@ struct tdls_ch_switch {
 };
 struct tdls_info { struct tdls_ch_switch chsw_info; };
 struct sta_priv { int unused; };
-struct mlme_ext_priv { u8 cur_channel; };
+struct mlme_ext_priv { u8 cur_channel; u8 cur_bwmode; u8 cur_ch_offset; };
 struct rf_ctl_t { int unused; };
 typedef struct _ADAPTER {
 	struct tdls_info tdlsinfo;
@@ -106,9 +106,16 @@ struct sta_info {
 #define SHIM_MAX	8
 static struct {
 	bool chsw_allowed, band_5g, take_care_iqk, iqk_known;
-	/* the channel set in force: every channel, width and side it has */
-	struct { u8 ch, bw, offset; } has[SHIM_MAX];
+	/*
+	 * the channel set in force: every channel, width and side it has; whether
+	 * the set scans it passively, and whether it needs radar detection. The
+	 * recorder of rtw_rfctl_chset_can_beacon() answers as the driver's rule
+	 * does (rtw_chset_ch_rule()): an AP of ours is kept off both kinds,
+	 * unless the build does radar detection itself and knows its region.
+	 */
+	struct { u8 ch, bw, offset; bool passive, radar; } has[SHIM_MAX];
 	int n_has;
+	bool detects_radar;
 	/* what it was asked about */
 	struct { u8 ch, bw, offset; } asked[SHIM_MAX];
 	int n_asked;
@@ -144,6 +151,16 @@ static u8 rtw_rfctl_chset_is_chbw_valid(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8
 		if (shim.has[i].ch == ch && shim.has[i].bw == bw && shim.has[i].offset == offset)
 			return 1;
 	return 0;
+}
+
+static bool rtw_rfctl_chset_can_beacon(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
+{
+	int i;
+
+	for (i = 0; i < shim.n_has; i++)
+		if (shim.has[i].ch == ch && shim.has[i].bw == bw && shim.has[i].offset == offset)
+			return shim.detects_radar || !(shim.has[i].passive || shim.has[i].radar);
+	return false;
 }
 
 static void rtw_hal_get_hwreg(_adapter *padapter, u8 variable, u8 *val)

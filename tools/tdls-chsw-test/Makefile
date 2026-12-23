@@ -10,8 +10,9 @@
 #
 #   make check     every case in a process of its own, under ASan and UBSan:
 #                  a request is stored only when the channel set has what it
-#                  names, and a refused request stores nothing, also one
-#                  refused for how its frame ends
+#                  names, off the link's own channel only where the station
+#                  may be the first to transmit, and a refused request
+#                  stores nothing, also one refused for how its frame ends
 #   make mutants   take each of those rules out of a scratch copy of the
 #                  source in turn; every such run must fail
 #

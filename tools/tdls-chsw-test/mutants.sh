@@ -96,6 +96,22 @@ mutant "request: the side stored as its element is read" $Q \
 	's/\t\t\t\tch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;\n/\t\t\t\tch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;\n\t\t\t\tpchsw_info->ch_offset = ch_offset;\n/'
 mutant "request: the switch times stored as their element is read" $Q \
 	's/\t\t\tswitch_time = \(RTW_GET_LE16/\t\t\tptdls_sta->ch_switch_time = switch_time = (RTW_GET_LE16/'
+mutant "request: a channel the station may not transmit first on taken" $Q \
+	's/&& !rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{/\&\& 0) {/'
+mutant "request: the pair asked about as its channel alone" $Q \
+	's/!rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)/!rtw_rfctl_chset_can_beacon(adapter_to_rfctl(padapter), off_ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE)/'
+mutant "request: the way back refused" $Q \
+	's/if \(!\(off_ch == pmlmeext->cur_channel\n/if (!(0\n/'
+mutant "request: any side of the link's channel taken as the way back" $Q \
+	's/ && ch_offset == pmlmeext->cur_ch_offset\)\)\)/)))/'
+mutant "request: any width around the link's channel taken as the way back" $Q \
+	's/\n\t      && \(bw == CHANNEL_WIDTH_20\n\t\t  \|\| \(pmlmeext->cur_bwmode >= CHANNEL_WIDTH_40 && ch_offset == pmlmeext->cur_ch_offset\)\)\)/)/'
+mutant "request: a 20 MHz link taken to have a side" $Q \
+	's/pmlmeext->cur_bwmode >= CHANNEL_WIDTH_40 && //'
+mutant "request: a refusal for transmitting first that only logs" $Q \
+	's/(may not transmit first on ch%u at width %u on side %u\\n", __func__, off_ch, bw, ch_offset\);\n)\t\treturn _FAIL;\n/$1/'
+mutant "request: the channel stored between the two questions" $Q \
+	's/\tif \(!\(off_ch == pmlmeext->cur_channel\n/\tpchsw_info->off_ch_num = off_ch;\n\tif (!(off_ch == pmlmeext->cur_channel\n/'
 
 rm -rf "$tmp"
 echo "mutants: $((total - fail)) of $total killed"

@@ -8,6 +8,12 @@
  * - a request is stored (its channel, its side, its switch times) only when
  *   the channel set in force has that channel at the width and on the side
  *   the request names, and the set is asked about exactly what is stored;
+ * - off the link's own channel a request is taken only for a channel the
+ *   station may be the first to transmit on, by the rule an AP of ours is
+ *   held to (rtw_rfctl_chset_can_beacon()): not one the set scans
+ *   passively, not a radar channel, and in a build where that rule answers
+ *   otherwise, what it answers; a channel it refuses is taken only as the
+ *   way back, the link's own channel at a width and on a side the link has;
  * - a request that is refused stores nothing and starts nothing;
  * - a request that names no side has none, whatever was stored before;
  * - a request the handler refuses for how its frame ends stores nothing
@@ -73,12 +79,20 @@ static void setup(void)
 	memcpy(peer.cmn.mac_addr, "\x02\x00\x00\x00\x00\x01", ETH_ALEN);
 }
 
-static void set_has(u8 ch, u8 bw, u8 offset)
+static void set_has_as(u8 ch, u8 bw, u8 offset, bool passive, bool radar)
 {
 	shim.has[shim.n_has].ch = ch;
 	shim.has[shim.n_has].bw = bw;
 	shim.has[shim.n_has].offset = offset;
+	shim.has[shim.n_has].passive = passive;
+	shim.has[shim.n_has].radar = radar;
 	shim.n_has++;
+}
+
+/* a channel the station may be the first to transmit on */
+static void set_has(u8 ch, u8 bw, u8 offset)
+{
+	set_has_as(ch, bw, offset, false, false);
 }
 
 /* the frame: its headers, the body's bytes, icv_len bytes behind them, and not one byte more */
@@ -217,6 +231,110 @@ static void req_asked_is_stored(void)
 	CHECK_STORED("a rewritten channel", 44, HAL_PRIME_CHNL_OFFSET_DONT_CARE, DEF_TIME, DEF_TIMEOUT);
 }
 
+/* off the link's channel: not where the set scans passively, not where radar detection is needed */
+static void req_may_not_transmit_first(void)
+{
+	static const u8 one[] = { 12, 5, 36, 115 };
+	static const u8 pair[] = { 12, 5, 36, 115, 62, 1, 1 };
+	static const u8 radar[] = { 12, 5, 52, 118 };
+
+	setup();
+	set_has_as(36, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, true, false);
+	CHECK(request(one, sizeof(one), 0) == _FAIL, "a request for a channel the set scans passively is taken");
+	CHECK_NOTHING_STORED("a channel the set scans passively");
+
+	setup();
+	/* a radar channel: the set scans it passively too, as every radar channel */
+	set_has_as(52, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, true, true);
+	CHECK(request(radar, sizeof(radar), 0) == _FAIL, "a request for a channel that needs radar detection is taken");
+	CHECK_NOTHING_STORED("a channel that needs radar detection");
+
+	/* the channel itself may be transmitted on first, the pair around it not */
+	setup();
+	set_has(36, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE);
+	set_has_as(36, CHANNEL_WIDTH_40, HAL_PRIME_CHNL_OFFSET_LOWER, true, false);
+	CHECK(request(pair, sizeof(pair), 0) == _FAIL, "a request for a pair with a channel the set scans passively is taken");
+	CHECK_NOTHING_STORED("a pair with a channel the set scans passively");
+}
+
+/*
+ * A build that does radar detection itself and knows its region: the rule
+ * then keeps an AP of ours off no channel of the set, and the handler takes
+ * what the rule answers. It asks the rule and reads no mark of its own.
+ */
+static void req_rule_answers(void)
+{
+	static const u8 one[] = { 12, 5, 36, 115 };
+	static const u8 radar[] = { 12, 5, 52, 118 };
+
+	setup();
+	shim.detects_radar = true;
+	set_has_as(36, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, true, false);
+	CHECK(request(one, sizeof(one), 0) == _SUCCESS, "a request the rule lets through is refused");
+	CHECK_STORED("what the rule lets through", 36, HAL_PRIME_CHNL_OFFSET_DONT_CARE, DEF_TIME, DEF_TIMEOUT);
+
+	/* a radar channel there (the set scans it passively, as every radar channel): the rule's answer again */
+	setup();
+	shim.detects_radar = true;
+	set_has_as(52, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, true, true);
+	CHECK(request(radar, sizeof(radar), 0) == _SUCCESS, "a request the rule lets through is refused");
+	CHECK_STORED("what the rule lets through", 52, HAL_PRIME_CHNL_OFFSET_DONT_CARE, DEF_TIME, DEF_TIMEOUT);
+
+	/* the set is still asked first: a channel it lacks is refused there too */
+	setup();
+	shim.detects_radar = true;
+	CHECK(request(one, sizeof(one), 0) == _FAIL, "a request for a channel the set lacks is taken where the build detects radar");
+	CHECK_NOTHING_STORED("a channel the set lacks, where the build detects radar");
+}
+
+/* the way back to the AP: the link's own channel, whatever the set says of transmitting first there */
+static void req_way_back(void)
+{
+	static const u8 one[] = { 12, 5, 52, 118 };
+	static const u8 lower[] = { 12, 5, 52, 119, 62, 1, 1 };
+	static const u8 upper[] = { 12, 5, 52, 119, 62, 1, 3 };
+
+	setup();
+	adapter.mlmeextpriv.cur_channel = 52;
+	set_has_as(52, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE, true, true);
+	CHECK(request(one, sizeof(one), 0) == _SUCCESS, "the way back to a link on a radar channel is refused");
+	CHECK_STORED("the way back", 52, HAL_PRIME_CHNL_OFFSET_DONT_CARE, DEF_TIME, DEF_TIMEOUT);
+
+	/* the way back is still asked of the set: a link's channel the set no longer has is refused by that question alone */
+	setup();
+	adapter.mlmeextpriv.cur_channel = 52;
+	set_has(36, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE);
+	CHECK(request(one, sizeof(one), 0) == _FAIL, "the way back to a channel the set lacks is taken");
+	CHECK_NOTHING_STORED("the way back to a channel the set lacks");
+	CHECK(shim.n_asked == 1 && shim.asked[0].ch == 52, "the channel set was not asked about the way back");
+
+	/* a 40 MHz link: its own side is the way back, the other side is another pair */
+	setup();
+	adapter.mlmeextpriv.cur_channel = 52;
+	adapter.mlmeextpriv.cur_bwmode = CHANNEL_WIDTH_40;
+	adapter.mlmeextpriv.cur_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
+	set_has_as(52, CHANNEL_WIDTH_40, HAL_PRIME_CHNL_OFFSET_LOWER, true, true);
+	CHECK(request(lower, sizeof(lower), 0) == _SUCCESS, "the way back to a 40 MHz link on a radar channel is refused");
+	CHECK_STORED("the way back at the link's width", 52, HAL_PRIME_CHNL_OFFSET_LOWER, DEF_TIME, DEF_TIMEOUT);
+
+	setup();
+	adapter.mlmeextpriv.cur_channel = 52;
+	adapter.mlmeextpriv.cur_bwmode = CHANNEL_WIDTH_40;
+	adapter.mlmeextpriv.cur_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
+	set_has_as(52, CHANNEL_WIDTH_40, HAL_PRIME_CHNL_OFFSET_UPPER, true, true);
+	CHECK(request(upper, sizeof(upper), 0) == _FAIL, "the link's channel on a side the link does not have is taken as the way back");
+	CHECK_NOTHING_STORED("the link's channel on another side");
+
+	/* a 20 MHz link has no side, whatever its side field still holds */
+	setup();
+	adapter.mlmeextpriv.cur_channel = 52;
+	adapter.mlmeextpriv.cur_bwmode = CHANNEL_WIDTH_20;
+	adapter.mlmeextpriv.cur_ch_offset = HAL_PRIME_CHNL_OFFSET_LOWER;
+	set_has_as(52, CHANNEL_WIDTH_40, HAL_PRIME_CHNL_OFFSET_LOWER, true, true);
+	CHECK(request(lower, sizeof(lower), 0) == _FAIL, "a pair around a 20 MHz link's channel is taken as the way back");
+	CHECK_NOTHING_STORED("a pair around a 20 MHz link's channel");
+}
+
 /* channel switching is off: nothing is read, asked or stored */
 static void req_not_allowed(void)
 {
@@ -317,6 +435,9 @@ static const struct {
 	{ "request: a pair the set lacks", req_side_not_in_set },
 	{ "request: a calibration first", req_calibration },
 	{ "request: what is asked about is what is stored", req_asked_is_stored },
+	{ "request: a channel the station may not transmit first on", req_may_not_transmit_first },
+	{ "request: a build whose rule keeps an AP of ours off no channel", req_rule_answers },
+	{ "request: the way back to the link's channel", req_way_back },
 	{ "request: channel switching off", req_not_allowed },
 	{ "request: the frame ends before its channel", req_ends_in_fixed_fields },
 	{ "request: the frame ends in an element", req_ends_in_element },

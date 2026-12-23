@@ -13,6 +13,13 @@
 # about the channel at the width and on the side the request names, and only
 # then stores anything of the request. A request that names no side has none.
 #
+# In the set is not yet a channel the station may be the first to transmit
+# on: off the link's own channel the request handler also asks that, with
+# the question an AP of ours is asked (rtw_rfctl_chset_can_beacon()), and
+# takes a channel it refuses only as the way back to the AP. The answer is
+# that accessor's (rtw_chset_ch_rule()): no TDLS code reads a mark of the
+# set or a table of its own, which the last rule here holds.
+#
 # How the frame itself is read (its fixed fields, each element whole) is held
 # by the rules of mgnt-seq.rules; tools/tdls-chsw-test runs the handler's own
 # text against frames.
@@ -25,3 +32,12 @@ order bw = ch_offset \? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20; => if \(!rtw_rfctl_
 only pchsw_info->off_ch_num ?[-+|&^]?=[^=] => ^pchsw_info->off_ch_num = off_ch;$
 only pchsw_info->ch_offset ?[-+|&^]?=[^=] => ^pchsw_info->ch_offset = ch_offset;$
 only (^|[^_a-z])(off_ch|ch_offset|bw) ?[-+|&^]?=[^=] => ^(off_ch = \*\(ptr \+ 2\);|off_ch = 44;|ch_offset = HAL_PRIME_CHNL_OFFSET_(DONT_CARE|LOWER|UPPER);|bw = ch_offset \? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20;|pchsw_info->ch_offset = ch_offset;)$
+
+rule a TDLS channel switch request leaves the link's own channel only for a channel the station may be the first to transmit on
+in core/rtw_tdls.c On_TDLS_Ch_Switch_Req under CONFIG_TDLS CONFIG_TDLS_CH_SW
+guard if \(!\(off_ch == pmlmeext->cur_channel && \(bw == CHANNEL_WIDTH_20 \|\| \(pmlmeext->cur_bwmode >= CHANNEL_WIDTH_40 && ch_offset == pmlmeext->cur_ch_offset\)\)\) && !rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{ => return _FAIL; before (pchsw_info->|ptdls_sta->|chsw_info\.)[a-z_.0-9]+(\[[A-Za-z0-9_+ ]*\])? ?[-+|&^]?=[^=]|ATOMIC_SET\(|_set_timer\(|_rtw_memcpy\(|_cancel_timer_ex\(|rtw_tdls_cmd\(
+order if \(!rtw_rfctl_chset_is_chbw_valid\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{ => if \(!\(off_ch == pmlmeext->cur_channel .*!rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{ => ptdls_sta->ch_switch_time = switch_time;
+
+rule no TDLS code reads a mark of the channel set or a regulatory table itself: a question about a channel goes to the set's accessors
+in core/rtw_tdls.c
+never ScanType|SCAN_PASSIVE|rtw_chset_ch_rule\(|rtw_regd_ch_rule\(|RTW_REGD_CH_|rtw_chset_search_ch\(|channel_set|RT_CHANNEL_INFO|IEEE80211_CHAN_(NO_IR|RADAR|PASSIVE_SCAN)|rtw_is_dfs_ch\(|non_ocp|dfs_domain_unknown|IS_DFS_SLAVE
