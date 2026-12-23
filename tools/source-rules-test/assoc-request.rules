@@ -9,6 +9,13 @@
 # last refusal; a refusal is answered from the scratch and leaves the entry
 # as it found it.
 #
+# The scratch entry is the interface's own, cleared for each request: the
+# handler asks for no memory before a request is accepted, so no request is
+# refused for the lack of an entry and a sender of requests makes the AP
+# allocate none. (The P2P parser of a group owner takes a buffer of the size
+# of a request's device info while it reads it, as it always did: that one
+# is not the handler's and not of these rules.)
+#
 # tools/assoc-req-test runs the handler and the parsers on requests and holds
 # the result: the entry after each refusal, the entry and the answer of each
 # kind of join. The rules here hold what it sees only from the outside: which
@@ -17,29 +24,37 @@
 
 rule every parser of an association request is handed the scratch entry, and the handler writes nothing a request says into the entry of its station
 in core/rtw_mlme_ext.c OnAssocReq
-guard if \(req == NULL\) \{ => status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA; => goto OnAssocReqFail; ahead (rtw_ap_parse_sta_|rtw_parse_sta_vendor_ie_8812\(|process_assoc_req_p2p_ie\()
-order req = rtw_ap_assoc_req_sta_alloc\(pstat\); => rtw_ap_parse_sta_capability\(padapter, req, pframe \+ WLAN_HDR_A3_LEN\);
+order req = rtw_ap_assoc_req_sta_load\(padapter, pstat\); => rtw_ap_parse_sta_capability\(padapter, req, pframe \+ WLAN_HDR_A3_LEN\);
 count 6 rtw_ap_parse_sta_(capability|supported_rates|security_ie|wmm_ie|ht_ie|vht_ie)\(padapter, req[ ,]
 count 1 rtw_parse_sta_vendor_ie_8812\(padapter, req[ ,]
 count 1 process_assoc_req_p2p_ie\(pwdinfo, pframe, pkt_len, req\)
 never (rtw_ap_parse_sta_[a-z_]+|rtw_parse_sta_vendor_ie_8812|process_assoc_req_p2p_ie)\([^;]*[ ,(]pstat[ ,)]
-never pstat->(capability|flags|bssrate|dot8021xalg|wpa|akm_suite_type|qos_|max_sp_len|uapsd_|has_legacy_ac|htpriv|vhtpriv|is_p2p_device|p2p_status_code|dev_|config_methods|primary_dev_type|num_of_secdev_type|secdev_types_list|vendor_8812|rm_en_cap)[a-z0-9_.]* *[|&]?=[^=]
+never pstat->(capability|flags|bssrate|dot8021xalg|wpa|akm_suite_type|qos_|max_sp_len|uapsd_|has_legacy_ac|htpriv|vhtpriv|is_p2p_device|p2p_status_code|dev_|config_methods|primary_dev_type|num_of_secdev_type|secdev_types_list|vendor_8812|rm_en_cap)[a-z0-9_.]*(\[[^]]*\])? *[|&]?=[^=]
+never (_rtw_memcpy|_rtw_memset|_rtw_memmove)\(&?pstat->(capability|flags|bssrate|dot8021xalg|wpa|akm_suite_type|qos_|max_sp_len|uapsd_|has_legacy_ac|htpriv|vhtpriv|is_p2p_device|p2p_status_code|dev_|config_methods|primary_dev_type|num_of_secdev_type|secdev_types_list|vendor_8812|rm_en_cap)
 never &pstat->(htpriv|vhtpriv)
 
-rule the entry of a station takes what a request said in one statement, behind the last refusal and ahead of the association, and a refusal answers from the scratch entry and gives it back
+rule the entry of a station takes what a request said in one statement, behind the last refusal and ahead of the association, and a refusal answers from the scratch entry
 in core/rtw_mlme_ext.c OnAssocReq
 guard if \(!rtw_aid_alloc\(padapter, pstat\)\) \{ => status = WLAN_STATUS_AP_UNABLE_TO_HANDLE_NEW_STA; => goto OnAssocReqFail; ahead (rtw_ap_assoc_req_sta_commit\(|rtw_process_wfd_ies\()
 call rtw_ap_assoc_req_sta_commit\(pstat, req\); before (pstat->state [|&]=|rtw_process_wfd_ies\(|bss_cap_update_on_sta_join\(|sta_info_update\(|issue_asocrsp\(padapter, status, pstat,)
-order rtw_ap_assoc_req_sta_commit\(pstat, req\); => rtw_ap_assoc_req_sta_free\(req\); => req = NULL; => pstat->state &= ~WIFI_FW_AUTH_SUCCESS;
+order rtw_ap_assoc_req_sta_commit\(pstat, req\); => pstat->state &= ~WIFI_FW_AUTH_SUCCESS;
 count 1 rtw_ap_assoc_req_sta_commit\(
-count 1 rtw_ap_assoc_req_sta_alloc\(
-count 2 ^rtw_ap_assoc_req_sta_free\(req\);$
+count 1 rtw_ap_assoc_req_sta_load\(
 count 1 ^issue_asocrsp\(padapter, status, req \? req : pstat, WIFI_ASSOCRSP\);$
 count 1 ^issue_asocrsp\(padapter, status, req \? req : pstat, WIFI_REASSOCRSP\);$
 
+rule the handler asks for no memory for a request until it has accepted it, and the group owner's role is read once for all of it
+in core/rtw_mlme_ext.c OnAssocReq
+count 1 rtw_z?v?malloc\(
+call rtw_ap_assoc_req_sta_commit\(pstat, req\); before rtw_z?v?malloc\(
+never req == NULL|^req = NULL;$
+count 1 rtw_p2p_chk_role\(
+in core/rtw_ap.c rtw_ap_assoc_req_sta_load
+never malloc\(
+
 rule the scratch entry is loaded from the station's entry and taken back through one list of members, so a member the request does not speak of stays as it was
-in core/rtw_ap.c rtw_ap_assoc_req_sta_alloc
-guard if \(req == NULL\) => return NULL; before req->
+in core/rtw_ap.c rtw_ap_assoc_req_sta_load
+call _rtw_memset\(req, 0, sizeof\(\*req\)\); before req->
 call rtw_ap_assoc_req_sta_copy\(req, sta\);
 call req->cmn\.aid = sta->cmn\.aid;
 call req->authalg = sta->authalg;
@@ -52,3 +67,4 @@ call dst->flags = src->flags;
 call dst->akm_suite_type = src->akm_suite_type;
 call dst->vhtpriv = src->vhtpriv;
 never dst->(cmn|state|htpriv *=|sta_|lock|asoc_list|auth_list|passoc_req|assoc_req_len|expire_to|bpairwise_key_installed|ieee8021x_blocked|dot118021x|dot11|authalg)
+only dst-> => ^dst->(capability|flags|bssratelen|dot8021xalg|wpa_psk|wpa_group_cipher|wpa2_group_cipher|wpa_pairwise_cipher|wpa2_pairwise_cipher|akm_suite_type|qos_option|qos_info|max_sp_len|uapsd_bk|uapsd_be|uapsd_vi|uapsd_vo|has_legacy_ac|htpriv\.ht_cap|htpriv\.op_present|vhtpriv|is_p2p_device|p2p_status_code|dev_cap|config_methods|num_of_secdev_type|dev_name_len|vendor_8812) = src->[a-z0-9_.]+;$|^_rtw_memcpy\(dst->(bssrateset|wpa_ie|htpriv\.ht_op|dev_addr|primary_dev_type|secdev_types_list|dev_name|rm_en_cap), src->[a-z0-9_.]+, sizeof\(dst->[a-z0-9_.]+\)\);$

@@ -50,6 +50,7 @@ static const u8 sta_mac[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x10 };
 static long live;                  /* allocations held */
 static int alloc_fail_at;          /* the Nth allocation from now fails (0: none) */
 static u32 alloc_fail_size;        /* an allocation of this size fails (0: none) */
+static int allocs;                 /* allocations asked for, given or not */
 static u16 force_fail;             /* the linking test's forced status */
 static bool pmksa_cached;
 static struct rtw_mlme_ie wps_bcn;
@@ -94,6 +95,7 @@ void *rtw_zmalloc(u32 sz)
 {
 	void *p;
 
+	allocs++;
 	if (alloc_fail_at && --alloc_fail_at == 0)
 		return NULL;
 	if (alloc_fail_size && sz == alloc_fail_size)
@@ -704,17 +706,16 @@ static int links_own_kept(const struct sta_info *was, const struct sta_info *is)
 	       a->smps_cap == b->smps_cap;
 }
 
-static void run(const struct tcase *c, int associated)
+/* The marker every byte of the interface's scratch entry holds when a request comes in: what the request before left. */
+#define STALE 0xee
+
+/* the AP, the station and the request of a case, ready to be received */
+static struct sta_info *arrange(const struct tcase *c, int associated)
 {
 	struct sta_priv *sp = &ad.stapriv;
-	struct sta_info *s, before;
-	struct line l = { .n = 0 }, at_join = { .n = 0 }, after = { .n = 0 };
-	char name[200];
-	unsigned int ret;
-	long held;
+	struct sta_info *s;
 	int i;
 
-	snprintf(name, sizeof(name), "%s; %s", c->name, associated ? "associated" : "authenticated");
 	world(c->ap, c->plain);
 	s = station(associated ? 0xa5 : 0x5a, associated, c->sae ? WLAN_AUTH_SAE : WLAN_AUTH_OPEN);
 	pmksa_cached = c->pmksa;
@@ -731,6 +732,42 @@ static void run(const struct tcase *c, int associated)
 		for (i = 0; i < NUM_STA; i++)
 			sp->sta_aid[i] = &tbl[1];
 	build(&c->q);
+	memset(&sp->assoc_req_sta, STALE, sizeof(sp->assoc_req_sta));
+	allocs = 0;
+	return s;
+}
+
+/*
+ * What the scratch entry names of its station (its address, its AID, how it
+ * authenticated) is for the parsers and the answer to read: the entry takes
+ * none of it back, so a parser that wrote one of them would write into
+ * nothing. They are as the entry had them when the request came in. A request
+ * that was refused ahead of the parsers never loaded the scratch entry.
+ */
+static int scratch_names_its_station(const struct sta_info *before)
+{
+	const struct sta_info *q = &ad.stapriv.assoc_req_sta;
+	static const u8 stale[ETH_ALEN] = { STALE, STALE, STALE, STALE, STALE, STALE };
+
+	if (!memcmp(q->cmn.mac_addr, stale, ETH_ALEN))
+		return 1;
+	return !memcmp(q->cmn.mac_addr, before->cmn.mac_addr, ETH_ALEN) && q->cmn.aid == before->cmn.aid &&
+	       q->authalg == before->authalg;
+}
+
+static void run(const struct tcase *c, int associated)
+{
+	struct sta_priv *sp = &ad.stapriv;
+	struct sta_info *s, before;
+	struct line l = { .n = 0 }, at_join = { .n = 0 }, after = { .n = 0 };
+	char name[200];
+	unsigned int ret;
+	long held;
+	/* the parser of a group owner takes a buffer for the device info of a P2P element while it reads it, as it always did */
+	int p2p_buf = c->go && c->q.p2p && !c->flip;
+
+	snprintf(name, sizeof(name), "%s; %s", c->name, associated ? "associated" : "authenticated");
+	s = arrange(c, associated);
 	memcpy(&before, s, sizeof(before));
 	held = live;
 
@@ -741,6 +778,7 @@ static void run(const struct tcase *c, int associated)
 	CHECK(rec.rsp.type == (c->q.re ? WIFI_REASSOCRSP : WIFI_ASSOCRSP) && !memcmp(rec.rsp.mac, sta_mac, ETH_ALEN),
 	      "%s: the answer is not the one to this request", name);
 	CHECK(!shim_lock_errors && !shim_warnings && !wps_bcn_held, "%s: a lock or the AP's WPS element left held", name);
+	CHECK(scratch_names_its_station(&before), "%s: a parser changed what the scratch entry names of its station", name);
 
 	if (c->status) {
 		/* refused: the entry is what it was, and so are the table and the interface */
@@ -754,6 +792,7 @@ static void run(const struct tcase *c, int associated)
 			fprintf(stderr, "  was %s\n  now %s\n", w.s, n.s);
 		}
 		CHECK(live == held, "%s: %ld allocations more held after a refusal", name, live - held);
+		CHECK(allocs == p2p_buf, "%s: a refused request had the AP ask for memory %d times", name, allocs);
 		CHECK(!rec.join_n && !rec.update_n && !rec.event_n, "%s: a refused request joined its station", name);
 		CHECK(!rec.wfd_n, "%s: a refused request reached the interface's display session", name);
 		CHECK(sp->asoc_list_cnt == associated && sp->auth_list_cnt == !associated &&
@@ -778,6 +817,7 @@ static void run(const struct tcase *c, int associated)
 	CHECK(s->cmn.aid == (associated ? 3 : 1) && sp->sta_aid[s->cmn.aid - 1] == s, "%s: AID %u", name, s->cmn.aid);
 	CHECK(s->passoc_req && s->assoc_req_len == flen && !memcmp(s->passoc_req, frame, flen), "%s: the request is not kept", name);
 	CHECK(live == held + !associated, "%s: %ld allocations more held, not the kept request alone", name, live - held);
+	CHECK(allocs == 1 + p2p_buf, "%s: memory asked for %d times, not for the kept request alone", name, allocs);
 	CHECK(links_own_kept(&before, s), "%s: the request moved a member that is the link's own", name);
 	CHECK(rec.wfd_n == !!c->go && (!c->go || (rec.wfd_off == (c->q.re ? 34 : 28) && rec.wfd_len == flen - rec.wfd_off)),
 	      "%s: %d calls for the display session's elements (offset %ld, %u bytes)", name, rec.wfd_n, rec.wfd_off, rec.wfd_len);
@@ -855,21 +895,22 @@ static void test_exits_ahead_of_the_request(void)
 
 static void test_no_memory(void)
 {
-	struct sta_info *s, before;
+	struct sta_info *s;
 	int associated;
 
 	for (associated = 0; associated < 2; associated++) {
-		/* none for what the request says of its station: refused, and nothing of the entry moves */
+		/*
+		 * No memory at all: the handler asks for none until it has
+		 * decided, so the request is taken as it always was, without
+		 * the copy that is kept of it.
+		 */
 		world(AP_WPA2, 0);
 		s = station(associated ? 0xa5 : 0x5a, associated, WLAN_AUTH_OPEN);
 		build(&full_join);
-		memcpy(&before, s, sizeof(before));
 		alloc_fail_at = 1;
-		CHECK(rx() == _FAIL && rec.rsp.n == 1 && rec.rsp.status == _STATS_UNABLE_HANDLE_STA_ && !rec.join_n && !rec.event_n,
-		      "no memory to parse the request into (%d): %d answers, status %u, %d joins", associated, rec.rsp.n,
-		      rec.rsp.status, rec.join_n);
-		CHECK(!memcmp(&before, s, sizeof(before)) && live == associated,
-		      "no memory to parse the request into (%d): the entry or the allocations changed", associated);
+		CHECK(rx() == _SUCCESS && rec.rsp.n == 1 && rec.rsp.status == _STATS_SUCCESSFUL_ && rec.join_n == 1 && rec.event_n == 1 &&
+		      !s->passoc_req && !s->assoc_req_len && live == 0,
+		      "no memory (%d): %d answers, status %u, %d joins", associated, rec.rsp.n, rec.rsp.status, rec.join_n);
 
 		/* none for the copy of the request that is kept: the station joins without it, as it always did */
 		world(AP_WPA2, 0);
@@ -880,6 +921,40 @@ static void test_no_memory(void)
 		      !s->passoc_req && !s->assoc_req_len && live == 0,
 		      "no memory for the kept request (%d): %d answers, status %u, %d joins", associated, rec.rsp.n, rec.rsp.status, rec.join_n);
 	}
+	world(AP_OPEN, 0);
+}
+
+/* ---- the protection mark ---------------------------------------------------- */
+
+/*
+ * The runs above give an associated station an entry whose flags have the
+ * mark of management frame protection set already, so a refusal that sets it
+ * does not show there. Here every refused request meets an associated station
+ * without the mark, and without the other flags a request can set: the entry
+ * is what it was, to the bit.
+ */
+static void test_a_refusal_sets_no_flag(void)
+{
+	struct sta_info *s, before;
+	size_t i;
+	int n = 0;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct tcase *c = &cases[i];
+
+		if (!c->status || c->only == 1)
+			continue;
+		s = arrange(c, 1);
+		s->flags = 0;
+		memcpy(&before, s, sizeof(before));
+		rx();
+		CHECK(rec.rsp.n == 1 && rec.rsp.status == c->status, "%s; no flags: %d answers, status %u", c->name, rec.rsp.n, rec.rsp.status);
+		CHECK(s->flags == 0, "%s; no flags: a refused request set flags %#x of an associated station%s", c->name, s->flags,
+		      (s->flags & WLAN_STA_MFP) ? ", the mark of management frame protection among them" : "");
+		CHECK(!memcmp(&before, s, sizeof(before)), "%s; no flags: a refused request changed the entry of its station", c->name);
+		n++;
+	}
+	CHECK(n >= 10, "only %d refusals met an associated station without flags", n);
 	world(AP_OPEN, 0);
 }
 
@@ -925,6 +1000,7 @@ int main(int argc, char **argv)
 		return 0;
 	test_exits_ahead_of_the_request();
 	test_no_memory();
+	test_a_refusal_sets_no_flag();
 	test_every_parsed_member_is_taken();
 	printf("assoc-req-test: %lu checks, %lu failures\n", checks, failures);
 	return failures ? 1 : 0;

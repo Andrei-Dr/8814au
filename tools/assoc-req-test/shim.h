@@ -215,6 +215,8 @@ struct sta_priv {
 	u16 started_aid;
 	bool rr_aid;
 	u16 max_num_sta;
+	/* what a request is parsed into until it is accepted */
+	struct sta_info assoc_req_sta;
 };
 
 typedef struct {
