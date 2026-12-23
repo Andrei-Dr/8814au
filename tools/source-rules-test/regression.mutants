@@ -5257,15 +5257,15 @@ perl s/\t{4}rtw_csa_pend_frame\(padapter\n(\t{5}, pframe \+ WLAN_HDR_A3_LEN \+ _
 
 mutant regression 2168 (beacon-link.rules): a channel switch action frame acts at once whatever its protection
 file core/rtw_mlme_ext.c
-perl s/if \(rtw_csa_frame_protected\(psta, &precv_frame->u\.hdr\.attrib\)\)/if (1)/
+perl s/if \(rtw_csa_frame_protected\(padapter, psta, get_addr2_ptr\(pframe\), &precv_frame->u\.hdr\.attrib\)\)/if (1)/
 
 mutant regression 2169 (beacon-link.rules): an action frame counts as protected on a link without management frame protection
 file core/rtw_wlan_util.c
-perl s/return \(psta->flags & WLAN_STA_MFP\) && attrib->privacy/return attrib->privacy/
+perl s/\n\t\t&& \(psta->flags & WLAN_STA_MFP\) && attrib->privacy/\n\t\t&& attrib->privacy/
 
 mutant regression 2170 (beacon-link.rules): a frame the MAC left alone, "decrypted" with no cipher, counts as protected
 file core/rtw_wlan_util.c
-perl s/ && attrib->encrypt != _NO_PRIVACY_;/;/
+perl s/ && attrib->bdecrypted\n\t\t&& attrib->encrypt != _NO_PRIVACY_;/ && attrib->bdecrypted;/
 
 mutant regression 2171 (beacon-link.rules): the watchdog no longer ticks the pending switch, so an AP that left with count 0 or 1 is never followed
 file core/rtw_mlme_ext.c
@@ -5273,23 +5273,23 @@ perl s/\t\trtw_csa_pend_tick\(padapter\);\n//
 
 mutant regression 2172 (beacon-link.rules): the pending switch is stepped before the lock is taken
 file core/rtw_wlan_util.c
-perl s/(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\tact = rtw_csa_pend_step\(&pmlmepriv->csa_pend, ev, ch, count, now, bi\);\n)/$2$1/
+perl s/(\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n)(\top = rtw_csa_pend_event\([^\n]*\n)/$2$1/
 
 mutant regression 2173 (beacon-link.rules): the switch is queued with the link's lock held
 file core/rtw_wlan_util.c
-perl s/(\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n)\n(\tif \(act\)\n\t\trtw_csa_act\(padapter, act\);\n)/$2$1/
+perl s/(\top = rtw_csa_pend_event\([^\n]*\n)\t_exit_critical_bh\(&pmlmepriv->lock, &irqL\);\n(.*?\t\trtw_csa_act\(padapter, op\.act, op\.act_owned\);\n)/$1$2\t_exit_critical_bh(&pmlmepriv->lock, &irqL);\n/s
 
 mutant regression 2174 (beacon-link.rules): an action frame that names no channel cancels a pending switch
 file core/rtw_wlan_util.c
 perl s/\t\tif \(is_beacon\)\n/\t\tif (1)\n/
 
-mutant regression 2175 (beacon-link.rules): a new link starts with the pending switch of the link before
-file core/rtw_mlme_ext.c
-perl s/\t_rtw_memset\(&pmlmepriv->csa_pend, 0, sizeof\(pmlmepriv->csa_pend\)\);\n//
+mutant regression 2175 (beacon-link.rules): the pending switch outlives its end at a join or with the link
+file core/rtw_wlan_util.c
+perl s/\theld = rtw_csa_pend_reset\(&pmlmepriv->csa_pend\);/\theld = 0;/
 
 mutant regression 2176 (beacon-link.rules): a beacon without the element no longer cancels a pending switch
 file core/rtw_wlan_util.c
-perl s/\t\t\trtw_csa_pend_feed\(padapter, RTW_CSA_EV_NO_ELEM, 0, 0\);\n/\t\t\t;\n/
+perl s/\t\t\trtw_csa_pend_feed\(padapter, RTW_CSA_EV_NO_ELEM, 0, 0, 0\);\n/\t\t\t;\n/
 
 mutant regression 2177 (beacon-link.rules): the count is read from the mode byte of the element
 file core/rtw_wlan_util.c
@@ -5312,8 +5312,8 @@ file core/rtw_mlme_ext.c
 perl s/\tpmlmepriv->bcn_keys_differ_told = _FALSE;\n//
 
 mutant regression 2182 (beacon-link.rules): the pending switch is cleared without the lock its stepper holds
-file core/rtw_mlme_ext.c
-perl s/\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\t_rtw_memset\(&pmlmepriv->csa_pend)/$1/
+file core/rtw_wlan_util.c
+perl s/\t_enter_critical_bh\(&pmlmepriv->lock, &irqL\);\n(\theld = rtw_csa_pend_reset)/$1/
 
 mutant regression 2183 (beacon-link.rules): the fast transition twin no longer takes the keys of the beacon it starts on
 file core/rtw_mlme_ext.c

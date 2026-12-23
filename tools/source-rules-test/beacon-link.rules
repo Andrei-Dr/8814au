@@ -63,6 +63,7 @@ count 2 ^rtw_csa_act\(
 never rtw_csa_pend_step\(
 count 1 rtw_csa_pend_event\(
 count 1 ^rfctl->csa_ch = op\.take;$
+count 1 rtw_csa_pend_take_failed\(
 
 rule a channel switch action frame acts at once only when the frame itself came protected from the BSSID of the link; every other one is held by the same pending rule as a beacon's element
 in core/rtw_mlme_ext.c on_action_spct
