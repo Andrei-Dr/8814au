@@ -480,3 +480,12 @@ call expire_timeout_chk\(adapter\); inside if \(rtw_radio_on_oper_ch\(adapter\) 
 rule the deauthentication of a link the driver ends goes to the AP only while the radio is on the operating channel
 in core/rtw_mlme_ext.c disconnect_hdl
 call issue_deauth_ex\(padapter, pnetwork->MacAddress, WLAN_REASON_DEAUTH_LEAVING, param->deauth_timeout_ms / 100, 100\); inside if \(is_client_associated_to_ap\(padapter\) && !IS_RADAR_DETECTED\(rfctl\) && !rfctl->csa_ch && rtw_radio_on_oper_ch\(padapter\) == _TRUE \) \{
+
+# A sounding round of the driver's own (the beamformer role, which the
+# rtw_beamform_cap parameter turns on) starts only while the radio is on the
+# operating channel: its announcement and the sounding frame after it would
+# go out where a scan dwells, and the beamformee is not there. The round is
+# skipped; the period timer goes on, and the next period sounds.
+rule a sounding round toward a beamformee starts only while the radio is on the operating channel
+in hal/phydm/phydm_beamforming.c beamforming_start_sw
+guard if \(rtw_radio_on_oper_ch\(dm->adapter\) != _TRUE\) => return false; before (beam_info->is_mu_sounding_in_progress = true|entry->is_beamforming_in_progress = true|entry->beamform_entry_state = BEAMFORMING_ENTRY_STATE_PROGRESSING|ret = beamforming_send_(ht|vht)_ndpa_packet)
