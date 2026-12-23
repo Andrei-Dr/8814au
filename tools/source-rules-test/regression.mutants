@@ -2684,3 +2684,27 @@ perl s/(\tu8 category, termination_delay, \*pframe;\n\tu16 \*fctrl;\n)/$1\n\tdia
 mutant regression 1591 (wnm-action.rules): the WNM action builder declares a variable of its own by the dialog token's name, which hides the token it was given
 file core/rtw_mlme_ext.c
 perl s/(\tu8 category, )(termination_delay, \*pframe;\n)/$1dialog_token, $2/
+
+mutant regression 1550 (vht-rate.rules): the lower bound on the peer's mcs is gone, so a map naming no supported stream indexes the table below its first rate
+file core/rtw_vht.c
+perl s/\n\tif \(vht_mcs_rate < MGN_VHT1SS_MCS0\)\n\t\treturn 0;[^\n]*//
+
+mutant regression 1551 (vht-rate.rules): the lower bound is one off, so the first VHT rate itself is refused a rate
+file core/rtw_vht.c
+perl s/if \(vht_mcs_rate < MGN_VHT1SS_MCS0\)/if (vht_mcs_rate <= MGN_VHT1SS_MCS0)/
+
+mutant regression 1552 (vht-rate.rules): the bandwidth clamp is gone, so a bandwidth the table has no row for reads past its last row
+file core/rtw_vht.c
+perl s/\n\tif \(bw >= ARRAY_SIZE\(VHT_MCS_DATA_RATE\)\)\n\t\tbw = ARRAY_SIZE\(VHT_MCS_DATA_RATE\) - 1;//
+
+mutant regression 1553 (vht-rate.rules): the open-coded read is restored in the capability element builder, indexing the table where nothing bounds it
+file core/rtw_vht.c
+perl s/\tHighestRate = rtw_vht_mcs_to_data_rate\(bw, pvhtpriv->sgi_80m, pvhtpriv->vht_highest_rate\);/\tHighestRate = VHT_MCS_DATA_RATE[bw][pvhtpriv->sgi_80m][((pvhtpriv->vht_highest_rate - MGN_VHT1SS_MCS0) & 0x3f)];/
+
+mutant regression 1554 (vht-rate.rules): the HT branch of the scan result tests its element for no bytes again
+file os_dep/linux/ioctl_linux.c
+perl s/if \(p && ht_ielen >= sizeof\(struct rtw_ieee80211_ht_cap\)\)/if (p && ht_ielen > 0)/
+
+mutant regression 1555 (vht-rate.rules): the VHT branch of the scan result tests its element for no bytes again
+file os_dep/linux/ioctl_linux.c
+perl s/if \(p && vht_ielen >= VHT_CAP_IE_LEN\)/if (p && vht_ielen > 0)/

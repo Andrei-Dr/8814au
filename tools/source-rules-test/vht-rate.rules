@@ -1,0 +1,35 @@
+# The rate a peer's VHT capability element points at. The table of VHT
+# rates in core/rtw_vht.c is indexed by the mcs map a peer names (and, for
+# the adapter's own capability element, by the adapter's own map), and the
+# legacy ioctl's scan result reads a scanned network's HT and VHT capability
+# elements at the offsets of whole ones. A map that names no supported
+# stream, a bandwidth the table has no row for, and an element shorter than
+# the fields read at those offsets used to read bytes outside the table or
+# past the element, and the scan text showed a rate that was not there.
+
+# rtw_get_vht_highest_rate() answers 0 for a peer's mcs map with no
+# supported stream, and a capability element from across the room can carry
+# one. The lookup gives no rate for that, and keeps every index it is given
+# inside the table.
+rule a rate looked up from a VHT mcs stays inside the rate table
+in core/rtw_vht.c rtw_vht_mcs_to_data_rate
+guard if \(vht_mcs_rate < MGN_VHT1SS_MCS0\) => return 0; before VHT_MCS_DATA_RATE\[
+guard if \(vht_mcs_rate > MGN_VHT3SS_MCS9\) => vht_mcs_rate = MGN_VHT3SS_MCS9; before VHT_MCS_DATA_RATE\[
+guard if \(bw >= ARRAY_SIZE\(VHT_MCS_DATA_RATE\)\) => bw = ARRAY_SIZE\(VHT_MCS_DATA_RATE\) - 1; before VHT_MCS_DATA_RATE\[
+need VHT_MCS_DATA_RATE\[bw\]\[short_GI \? 1 : 0\]
+
+# A row of the table is 30 entries and the table has three rows: an index
+# into it held outside the lookup function is one nobody bounds.
+rule the VHT rate table is indexed only in the function that bounds it
+in core/rtw_vht.c
+count 1 VHT_MCS_DATA_RATE\[[^3]
+
+# Builds with the legacy wireless extensions (not the default build): the
+# scan result reads the HT capability element through its supported-mcs set
+# and the VHT one through its bandwidth, short-GI and TX mcs fields, so a
+# scanned network whose element is shorter than those fields must not reach
+# them. The network stays listed; it gets the rate its other elements give.
+rule a scanned network's short HT or VHT capability element is read no further than it reaches
+in os_dep/linux/ioctl_linux.c iwe_stream_rate_process under CONFIG_RTW_LEGACY_IOCTL
+guard if \(p && ht_ielen >= sizeof\(struct rtw_ieee80211_ht_cap\)\) \{ => _rtw_memcpy\(&mcs_rate , pht_capie->supp_mcs_set, 2\); before pht_capie
+guard if \(p && vht_ielen >= VHT_CAP_IE_LEN\) \{ => vht_data_rate = rtw_vht_mcs_to_data_rate\(CHANNEL_WIDTH_80, short_GI, vht_highest_rate\); before \(p \+ 2\)
