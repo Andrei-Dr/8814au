@@ -364,7 +364,17 @@ selftest() {
 		if cmp -s "$src/$2" "$t/$2"; then
 			echo "STALE    $1: the pattern does not match $2"; fail=$((fail + 1)); return
 		fi
-		if audit "$t" >/dev/null 2>&1; then echo "SURVIVED $1"; fail=$((fail + 1)); fi
+		# caught only with a failure line of the audit (a rule it names: "<file>: ..." or "the
+		# counters|parameter|states ..."); a grep that failed, or any other failure, is ABORTED
+		out=$(audit "$t" 2>&1); rc=$?
+		if [ "$rc" = 0 ]; then
+			echo "SURVIVED $1"; fail=$((fail + 1))
+		elif ! printf '%s\n' "$out" | grep -q '^grep failed ' &&
+		     printf '%s\n' "$out" | grep -Eq '^([a-z_0-9]+\.[ch]: |the (counters|parameter|states) )'; then
+			:
+		else
+			echo "ABORTED  $1 (rc $rc, no failure line of the audit: $(printf '%s\n' "$out" | head -1))"; fail=$((fail + 1))
+		fi
 	}
 	# the scratch copy itself must pass, or every negative test would look caught
 	for f in $files; do mkdir -p "$t/$(dirname "$f")" && cp "$src/$f" "$t/$f" || exit 2; done

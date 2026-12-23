@@ -67,7 +67,15 @@ neg() {
 	if cmp -s "$src/$2" "$t/$2"; then
 		echo "STALE    $1: the pattern does not match $2"; fail=$((fail + 1)); return
 	fi
-	if audit "$t" >/dev/null 2>&1; then echo "SURVIVED $1"; fail=$((fail + 1)); else echo "killed   $1"; fi
+	# caught only with the audit's own failure line; any other failure is ABORTED and fails the selftest
+	out=$(audit "$t" 2>&1); rc=$?
+	if [ "$rc" = 0 ]; then
+		echo "SURVIVED $1"; fail=$((fail + 1))
+	elif printf '%s\n' "$out" | grep -q '^REG_RCR or its copy is written in a place this audit does not know:$'; then
+		echo "killed   $1"
+	else
+		echo "ABORTED  $1 (rc $rc, no failure line of the audit: $(printf '%s\n' "$out" | head -1))"; fail=$((fail + 1))
+	fi
 }
 neg "a write of REG_RCR beside HW_VAR_RCR" hal/hal_intf.c 's/(\nuint rtw_hal_init\(_adapter \*padapter\)\n\{\n)/$1\trtw_write32(padapter, REG_RCR, 0);\n/'
 neg "a write of 0x608 by its number" core/rtw_cmd.c 's/(\nu8 rtw_setopmode_cmd\(_adapter  \*adapter, NDIS_802_11_NETWORK_INFRASTRUCTURE networktype, u8 flags\)\n\{\n)/$1\trtw_write16(adapter, 0x608, 0);\n/'
