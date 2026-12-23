@@ -1,0 +1,22 @@
+# The mark of management frame protection in a station's entry
+# (WLAN_STA_MFP): whether the association with that station protects its
+# management frames. The receive path refuses a marked station's unprotected
+# deauthentication, disassociation and robust action frames once its
+# pairwise key is in place, and the transmit path encrypts the driver's own
+# to it. An entry outlives associations, so the mark is settled by each
+# association, both ways, and never left as the one before had it.
+#
+# AP side: the parser of an association request's security elements clears
+# the mark before it reads the request and sets it by what the request and
+# the BSS say. It is handed the scratch entry of the request
+# (assoc-request.rules), which the station's own entry takes when the request
+# is accepted: an accepted request settles the mark, a refused one leaves the
+# station's as it found it. tools/assoc-req-test runs the handler and the
+# parser on every kind of request, from an entry with the mark and from one
+# without.
+
+rule an AP settles the mark of management frame protection of a station with every association request it reads: cleared first, then set by what the request and the BSS say, never left as an association before had it
+in core/rtw_ap.c rtw_ap_parse_sta_security_ie
+call sta->flags &= ~WLAN_STA_MFP; before sta->flags \|= WLAN_STA_MFP;
+count 1 ^sta->flags &= ~WLAN_STA_MFP;$
+call sta->dot8021xalg = 0; before sta->flags &= ~WLAN_STA_MFP;

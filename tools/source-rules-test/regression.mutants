@@ -5114,3 +5114,11 @@ perl s/\t\tpassive = dfs = false;\n/\t\tdfs = false;\n/
 mutant regression 2393 (chset-rule.rules): the rule of the channel set no longer hands on that the set scans a channel passively
 file core/rtw_mlme_ext.c
 perl s/return rtw_regd_ch_rule\(in_set, passive, dfs\);/return rtw_regd_ch_rule(in_set, false, dfs);/
+
+mutant regression 1940 (mfp-mark.rules): the AP clears the mark of management frame protection behind the place that sets it -- no request leaves a station marked
+file core/rtw_ap.c
+perl s/\tsta->flags &= ~WLAN_STA_MFP;\n(.*?\n\telse if \(sec->mfp_opt >= MFP_OPTIONAL && mfp_opt >= MFP_OPTIONAL\)\n\t\tsta->flags \|= WLAN_STA_MFP;\n)/$1\tsta->flags &= ~WLAN_STA_MFP;\n/s
+
+mutant regression 1941 (mfp-mark.rules): the AP clears the mark of management frame protection only for a request with an RSN element -- an open association keeps the mark of the one before
+file core/rtw_ap.c
+perl s/\tsta->flags &= ~WLAN_STA_MFP;\n/\tif (elems->rsn_ie)\n\t\tsta->flags &= ~WLAN_STA_MFP;\n/

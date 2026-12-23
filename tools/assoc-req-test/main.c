@@ -599,10 +599,37 @@ struct golden {
 
 static int print;
 
+/*
+ * The one thing an accepted request does that the lines of golden.h do not
+ * say: the mark of management frame protection in the entry's flags. The
+ * handler those lines were printed from only ever set it, so an entry kept
+ * the mark of an association before; now the request that is accepted sets
+ * or clears it. The line of golden.h is taken with that one bit as the rule
+ * has it (mark: 1 set, 0 cleared), and with every other bit as it was
+ * printed. mark < 0: the line is taken as printed (a refusal's line names no
+ * flags).
+ */
+static void as_the_mark_is_settled(char *line, int mark)
+{
+	char *f = strstr(line, "flags=");
+	char hex[9];
+	unsigned long flags;
+
+	if (mark < 0 || !f || strlen(f) < 6 + 8)
+		return;
+	memcpy(hex, f + 6, 8);
+	hex[8] = 0;
+	flags = strtoul(hex, NULL, 16);
+	flags = mark ? (flags | WLAN_STA_MFP) : (flags & ~(unsigned long)WLAN_STA_MFP);
+	snprintf(hex, sizeof(hex), "%08lx", flags);
+	memcpy(f + 6, hex, 8);
+}
+
 /* compare a run's line with the one the handler always left (--print: say it instead) */
-static void same_as_ever(const char *name, const struct line *l)
+static void same_as_ever(const char *name, const struct line *l, int mark)
 {
 	const struct golden *g;
+	static char was[sizeof(l->s)];
 
 	if (print) {
 		printf("\t{ \"%s\",\n\t  \"%s\" },\n", name, l->s);
@@ -612,8 +639,12 @@ static void same_as_ever(const char *name, const struct line *l)
 		if (!strcmp(g->name, name))
 			break;
 	CHECK(g->name != NULL, "%s: no line in golden.h", name);
-	if (g->name)
-		CHECK(!strcmp(g->line, l->s), "%s:\n  was %s\n  now %s", name, g->line, l->s);
+	if (!g->name)
+		return;
+	CHECK(strlen(g->line) < sizeof(was), "%s: the line of golden.h is longer than a line can be", name);
+	snprintf(was, sizeof(was), "%s", g->line);
+	as_the_mark_is_settled(was, mark);
+	CHECK(!strcmp(was, l->s), "%s:\n  was %s\n  now %s", name, was, l->s);
 }
 
 /* ---- the cases -------------------------------------------------------------- */
@@ -707,6 +738,19 @@ static const struct tcase cases[] = {
 	{ "refused: no AID left, group owner", AP_WPA2, .go = 1, .full = 1, .status = 17, .only = 1,
 	  .q = { .cap = CAP, ALL_OF_IT, RSN(2, 0), .p2p = 1 } },
 };
+
+/*
+ * Whether the association a request makes protects its management frames:
+ * the BSS takes part, and the RSN element of the request says the station
+ * does. Not asked of the parser: read from what the case says of the BSS and
+ * of the request.
+ */
+static int protects(const struct tcase *c)
+{
+	int bss = c->ap == AP_WPA2_PMF_OPT || c->ap == AP_WPA2_PMF_REQ || c->ap == AP_SAE || c->ap == AP_SAE_PSK;
+
+	return bss && c->q.rsn == RSN_OK && (c->q.rsn_cap & 0x80);
+}
 
 /* the members of an entry that are the link's own: no request moves them */
 static int links_own_kept(const struct sta_info *was, const struct sta_info *is)
@@ -819,7 +863,7 @@ static void run(const struct tcase *c, int associated)
 		      "%s: a refused request moved its station between the lists", name);
 		CHECK(c->full || sp->sta_aid[2] == (associated ? s : NULL), "%s: a refused request moved an AID", name);
 		say_calls(&l);
-		same_as_ever(name, &l);
+		same_as_ever(name, &l, -1);
 		return;
 	}
 
@@ -846,10 +890,16 @@ static void run(const struct tcase *c, int associated)
 	say_entry(&after, s);
 	CHECK(!strcmp(at_join.s, after.s), "%s: the entry changed after the BSS took the station in", name);
 
+	/* the mark of management frame protection is this request's, whatever the entry had */
+	CHECK(!!(s->flags & WLAN_STA_MFP) == protects(c),
+	      "%s: the entry had the mark of management frame protection %s, the request %s it, and the entry has it %s", name,
+	      (before.flags & WLAN_STA_MFP) ? "set" : "clear", protects(c) ? "negotiates" : "does not negotiate",
+	      (s->flags & WLAN_STA_MFP) ? "set" : "clear");
+
 	say_entry(&l, s);
 	say(&l, " | ");
 	say_calls(&l);
-	same_as_ever(name, &l);
+	same_as_ever(name, &l, protects(c));
 }
 
 /* ---- exits that never reach the parsers ------------------------------------- */
@@ -1024,6 +1074,58 @@ static void test_a_request_leaves_the_key_state(void)
 	world(AP_OPEN, 0);
 }
 
+/* ---- the mark of an accepted request ---------------------------------------- */
+
+/*
+ * An entry outlives associations: a station that associated with management
+ * frame protection once and comes back without it used to keep the mark, and
+ * the AP then held the new association to the protection rules, which the
+ * station does not follow. Every accepted request settles the mark, both
+ * ways, from an entry that has it and from one that does not; a refused one
+ * leaves it as it found it. The entry holds no key here: with the mark and a
+ * key a request is not read at all (the exits ahead of the request).
+ */
+static void test_an_accepted_request_settles_the_mark(void)
+{
+	struct sta_info *s;
+	size_t i;
+	int associated, had, set = 0, cleared = 0, kept = 0;
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct tcase *c = &cases[i];
+
+		for (associated = 0; associated < 2; associated++) {
+			if (c->only == 1 + !associated)
+				continue;
+			for (had = 0; had < 2; had++) {
+				s = arrange(c, associated);
+				s->bpairwise_key_installed = _FALSE;
+				s->flags = had ? (s->flags | WLAN_STA_MFP) : (s->flags & ~WLAN_STA_MFP);
+				rx();
+				CHECK(rec.rsp.n == 1 && rec.rsp.status == c->status, "%s; mark %d: %d answers, status %u", c->name, had,
+				      rec.rsp.n, rec.rsp.status);
+				if (c->status) {
+					CHECK(!!(s->flags & WLAN_STA_MFP) == had,
+					      "%s; %s: a refused request %s the mark of management frame protection", c->name,
+					      associated ? "associated" : "authenticated", had ? "cleared" : "set");
+					kept++;
+					continue;
+				}
+				CHECK(!!(s->flags & WLAN_STA_MFP) == protects(c),
+				      "%s; %s: the mark of management frame protection was %s, the request %s it, and it is %s", c->name,
+				      associated ? "associated" : "authenticated", had ? "set" : "clear",
+				      protects(c) ? "negotiates" : "does not negotiate", (s->flags & WLAN_STA_MFP) ? "set" : "clear");
+				if (had && !protects(c))
+					cleared++;
+				if (!had && protects(c))
+					set++;
+			}
+		}
+	}
+	CHECK(set >= 6 && cleared >= 40 && kept >= 40, "only %d marks set, %d cleared and %d refusals met", set, cleared, kept);
+	world(AP_OPEN, 0);
+}
+
 /* ---- the list --------------------------------------------------------------- */
 
 /*
@@ -1068,6 +1170,7 @@ int main(int argc, char **argv)
 	test_no_memory();
 	test_a_refusal_sets_no_flag();
 	test_a_request_leaves_the_key_state();
+	test_an_accepted_request_settles_the_mark();
 	test_every_parsed_member_is_taken();
 	printf("assoc-req-test: %lu checks, %lu failures\n", checks, failures);
 	return failures ? 1 : 0;
