@@ -3775,3 +3775,43 @@ perl s/\t\t\tATOMIC_INC\(&padapter->xmitpriv\.tx_drop_port\);\n\t\t\tres = _FAIL
 mutant regression 1769 (sta-authorized.rules): the port of any entry the address finds is stored, so a request for a group address closes the group entry's port
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\tif \(sta && rtw_ap_sta_associated\(sta\)\) \{/\tif (sta) {/
+
+mutant regression 1850 (rx.rules): WEP, unprotected and group-addressed frames are refused for the key ID they name
+file core/rtw_recv.c
+perl s/if \(rtw_rx_keyid_refused\(pairwise, prxattrib->key_index\)\) \{/if (rtw_rx_keyid_refused(1, prxattrib->key_index)) {/
+
+mutant regression 1851 (rx.rules): a unicast frame is judged by the ID of the group key, not the one its header names
+file core/rtw_recv.c
+perl s/rtw_rx_keyid_refused\(pairwise, prxattrib->key_index\)/rtw_rx_keyid_refused(pairwise, psecuritypriv->dot118021XGrpKeyid)/
+
+mutant regression 1852 (rx.rules): the key ID is read with the Ext IV bit in it
+file core/rtw_recv.c
+perl s/prxattrib->key_index = \(\(\(iv\[3\]\) >> 6\) & 0x3\) ;/prxattrib->key_index = (((iv[3]) >> 5) & 0x3) ;/
+
+mutant regression 1853 (rx.rules): a frame refused for its key ID is counted as one without a key
+file core/rtw_recv.c
+perl s/rtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_KEYID\);/rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_NO_KEY);/
+
+mutant regression 1854 (rx.rules): a frame refused for its key ID is not counted
+file core/rtw_recv.c
+perl s/\t\trtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_KEYID\);\n//
+
+mutant regression 1855 (rx.rules): a frame refused for its key ID is not freed
+file core/rtw_recv.c
+perl s/(RTW_RX_DROP_KEYID\);\n)\t\trtw_free_recvframe\(return_packet, &padapter->recvpriv\.free_recv_queue\);\n/$1/
+
+mutant regression 1856 (rx.rules): a frame refused for its key ID is freed and still decrypted and taken
+file core/rtw_recv.c
+perl s/(RTW_RX_DROP_KEYID\);\n\t\trtw_free_recvframe\(return_packet, &padapter->recvpriv\.free_recv_queue\);\n)\t\treturn NULL;\n/$1/
+
+mutant regression 1857 (rx.rules): the key ID test is turned around, every frame of key ID 0 refused
+file core/rtw_recv.c
+perl s/if \(rtw_rx_keyid_refused\(pairwise, /if (!rtw_rx_keyid_refused(pairwise, /
+
+mutant regression 1858 (rx.rules): only a frame left to software decryption is refused, one the MAC decrypted is taken whatever key ID it names
+file core/rtw_recv.c
+perl s/(\tif \(rtw_rx_keyid_refused\(pairwise, prxattrib->key_index\)\) \{\n\t\trtw_rx_drop\([^\n]*\n\t\trtw_free_recvframe\([^\n]*\n\t\treturn NULL;\n\t\}\n)/\tif (!prxattrib->bdecrypted) {\n$1\t}\n/
+
+mutant regression 1859 (rx.rules): the refusal comes behind the split, after the frame is decrypted or taken as the MAC decrypted it
+file core/rtw_recv.c
+perl s/(\tif \(rtw_rx_keyid_refused\(pairwise, prxattrib->key_index\)\) \{\n\t\trtw_rx_drop\([^\n]*\n\t\trtw_free_recvframe\([^\n]*\n\t\treturn NULL;\n\t\}\n)(.*?)(\t#ifdef CONFIG_RTW_MESH\n\tif \(res != _FAIL)/$2$1$3/s

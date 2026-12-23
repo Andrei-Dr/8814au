@@ -384,6 +384,18 @@ mutant "park: released although the station is gone" $N \
 	's/return parked && parked == hashed;/return parked != NULL;/'
 mutant "park: a frame without a station released" $N \
 	's/return parked && parked == hashed;/return parked == hashed;/'
+mutant "key ID: a unicast frame is taken whatever key ID it names" $N \
+	's/return pairwise && keyid != 0;/return 0;/'
+mutant "key ID: a WEP, unprotected or group-addressed frame is refused for its key ID" $N \
+	's/return pairwise && keyid != 0;/return keyid != 0;/'
+mutant "key ID: every unicast CCMP or TKIP frame refused" $N \
+	's/return pairwise && keyid != 0;/return pairwise;/'
+mutant "key ID: key ID 1 taken" $N \
+	's/return pairwise && keyid != 0;/return pairwise \&\& keyid > 1;/'
+mutant "key ID: only key ID 3 refused" $N \
+	's/return pairwise && keyid != 0;/return pairwise \&\& keyid == 3;/'
+mutant "key ID: only key IDs 1 and 3 refused" $N \
+	's/return pairwise && keyid != 0;/return pairwise \&\& (keyid \& 1);/'
 mutant "rekey: the old state survives the switch" $N \
 	's/\trtw_rx_pn_reset\(&key->pn, key->pending_tkip, key->pending_rsc\);\n\tkey->pn.next\[RTW_RX_PN_SLOT_MGMT\] = mgmt;\n//'
 mutant "rekey: the switch forgets the cipher of the new key" $N \

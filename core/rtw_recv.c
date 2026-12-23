@@ -760,6 +760,18 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *precv_frame)
 		}
 	}
 
+	/*
+	 * A unicast CCMP or TKIP frame is protected with its station's
+	 * pairwise key, installed under key ID 0 alone: one whose header names
+	 * another ID (key_index above) is refused here, ahead of software
+	 * decryption and of a frame the MAC decrypted (rtw_rx_keyid_refused()).
+	 */
+	if (rtw_rx_keyid_refused(pairwise, prxattrib->key_index)) {
+		rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_KEYID);
+		rtw_free_recvframe(return_packet, &padapter->recvpriv.free_recv_queue);
+		return NULL;
+	}
+
 	if (sw) {
 #ifdef DBG_RX_SW_DECRYPTOR
 		RTW_INFO(ADPT_FMT" - sec_type:%s DO SW decryption\n",

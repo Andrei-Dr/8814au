@@ -431,10 +431,7 @@ static inline int rtw_rx_park_release_ok(const void *parked, const void *hashed)
  */
 static inline int rtw_rx_keyid_refused(int pairwise, unsigned int keyid)
 {
-	/* red: what the driver does today, no key ID is refused */
-	(void)pairwise;
-	(void)keyid;
-	return 0;
+	return pairwise && keyid != 0;
 }
 
 #endif /* __RTW_RX_PN_H__ */

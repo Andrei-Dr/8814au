@@ -151,6 +151,7 @@ RTW_STAT_RX_DROP(GROUP_TA, group_ta, interface, frames, policy)	/* management or
 RTW_STAT_RX_DROP(DEFRAG, defrag, interface, frames, air)	/* MSDU lost in reassembly; also a fragment to a group address, which the receive rules refuse */
 RTW_STAT_RX_DROP(AMSDU, amsdu, interface, frames, policy)	/* A-MSDU that cannot be one: group address, WEP or TKIP, subframes that do not add up or are addressed to an LLC header */
 RTW_STAT_RX_DROP(NO_KEY, no_key, interface, frames, policy)	/* protected, on a link without a cipher, or unicast while its station's pairwise key is not in place */
+RTW_STAT_RX_DROP(KEYID, keyid, interface, frames, policy)	/* unicast CCMP or TKIP that names a key ID other than 0, the only one a pairwise key is installed under */
 RTW_STAT_RX_DROP(PORT, port, interface, frames, policy)	/* not EAPOL, and the 802.1X port of its transmitter is closed */
 RTW_STAT_RX_DROP(PLAINTEXT, plaintext, interface, frames, policy)	/* unprotected data on a link with a key */
 RTW_STAT_RX_DROP(EAPOL_DA, eapol_da, interface, frames, policy)	/* EAPOL addressed to someone else */
