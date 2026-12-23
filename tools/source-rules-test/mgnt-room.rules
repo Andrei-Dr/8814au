@@ -109,3 +109,28 @@ rule an element left out of a management frame is logged under a tag of its own 
 in core/rtw_mlme_ext.c
 never rtw_mgnt_no_room\(padapter, _VENDOR_SPECIFIC_IE_\)
 count 13 rtw_mgnt_no_room\(padapter, RTW_MGNT_TAG_
+
+# The beacon this file builds (issue_beacon()): for an AP the elements of the
+# staged beacon (the record, at most MAX_IE_SZ, bounded where it is staged),
+# then what user space stored (the WPS element that replaces the record's
+# own, the P2P and the Wi-Fi Display elements of a group owner) or the
+# driver builds (the P2P element, at most MAX_P2P_IE_LEN, the Wi-Fi Display
+# element, at most MAX_WFD_IE_LEN). A beacon longer than MAX_BEACON_LEN is
+# refused after it is built, which stays; the stored and built elements go in
+# only where they fit the room, so that a frame never holds past it first.
+# The AP's own beacon update (core/rtw_ap.c) has its room handling
+# (rtw_bcn_ie_put()) and is not changed.
+rule the beacon is built against the end of its frame's room: the stored and built elements behind the staged ones go in only if they fit
+in core/rtw_mlme_ext.c issue_beacon
+call end = rtw_mgnt_frame_end\(pmgntframe\);
+never rtw_mlme_copy_ies\(
+need wps_bcn_len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_WPS_BEACON\), pframe \+ wps_offset, wps_room, &no_room\);
+need len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_BEACON\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
+guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ MAX_P2P_IE_LEN\) \{ => len = build_beacon_p2p_ie\(pwdinfo, pframe\);
+need len = rtw_append_beacon_wfd_ie_room\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
+
+rule the Wi-Fi Display element of a beacon is built only where its largest size fits, and one the user space handed over is copied only where it fits
+in core/rtw_p2p.c rtw_append_beacon_wfd_ie_room
+guard if \(room >= 2 \+ MAX_WFD_IE_LEN\) => len = build_beacon_wfd_ie\(wdinfo, pbuf\);
+need len = rtw_mlme_copy_ies_room\(mlme, BIT\(RTW_MLME_IE_WFD_BEACON\), pbuf, room, no_room\);
+never rtw_mlme_copy_ies\(
