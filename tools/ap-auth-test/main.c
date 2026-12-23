@@ -88,7 +88,9 @@ bool rtw_radio_on_oper_ch(_adapter *adapter) { return radio_away ? _FALSE : _TRU
 /* whether a frame under WEP decrypts: only the answer to a challenge a case sends (rx_auth_answer()) */
 static int wep_ok;
 int rtw_wep_decrypt(_adapter *padapter, u8 *precvframe) { return wep_ok ? _SUCCESS : _FAIL; }
-u8 rtw_access_ctrl(_adapter *adapter, const u8 *mac_addr) { return _TRUE; }
+/* the address filter: a case makes it refuse */
+static int acl_refuse;
+u8 rtw_access_ctrl(_adapter *adapter, const u8 *mac_addr) { return acl_refuse ? _FALSE : _TRUE; }
 u16 rtw_ap_linking_test_force_auth_fail(void) { return 0; }
 /* a challenge of its own for each attempt */
 static u8 chg_byte = 0x5a;
@@ -1642,6 +1644,58 @@ static void test_sa_query_request(void)
 	CHECK(out.sa_query_tx == 2 && !memcmp(out.sa_ra, STA_A, ETH_ALEN),
 	      "SA Query request from a protected station not answered back on the channel (%d answers)", out.sa_query_tx);
 	table_ok("SA Query requests");
+}
+
+/*
+ * Away from the operating channel (a scan dwells elsewhere) an Authentication
+ * frame is taken from nobody: no answer, no entry, nothing of an entry
+ * changes, and no SA Query starts for a protected station. A frame taken
+ * there was not sent to this BSS on its channel. An SAE frame still goes to
+ * user space, which answers it itself, but a refusal of the driver's own
+ * (here the address filter's) is not sent for it either. Back on the channel
+ * the same frames are answered as before.
+ */
+static void test_auth_away_from_the_channel(void)
+{
+	struct sta_info *a, *b;
+	struct snap before_a, before_b;
+
+	world();
+	a = associated(STA_A, 1, 1);
+	b = associated(STA_B, 0, 0);
+	before_a = snap(a);
+	before_b = snap(b);
+
+	radio_away = 1;
+	rx_auth(STA_C, 0, 1);
+	CHECK(out.auth == 0 && rtw_get_stainfo(sp, STA_C) == NULL,
+	      "away: a new station's first frame answered (%d answers) or given an entry", out.auth);
+	rx_auth(STA_D, 0, 2);
+	CHECK(out.auth == 0, "away: a frame out of sequence refused with a frame (%d answers)", out.auth);
+	rx_auth(STA_B, 0, 1);
+	CHECK(out.auth == 0 && rtw_get_stainfo(sp, STA_B) == b && same(before_b, snap(b)),
+	      "away: an associated station's frame answered (%d answers) or its entry changed", out.auth);
+	rx_auth(STA_A, 0, 1);
+	CHECK(out.auth == 0 && out.sa_query_start == 0 && rtw_get_stainfo(sp, STA_A) == a && same(before_a, snap(a)),
+	      "away: a protected station's frame answered (%d answers), its SA Query started (%d) or its entry changed",
+	      out.auth, out.sa_query_start);
+
+	ad.wdev_data.report_mgmt = 1u << (IEEE80211_STYPE_AUTH >> 4);
+	rx_auth(STA_B, WLAN_AUTH_SAE, 1);
+	CHECK(out.mframe_up == 1, "away: an SAE commit not handed to user space");
+	acl_refuse = 1;
+	rx_auth(STA_D, WLAN_AUTH_SAE, 1);
+	acl_refuse = 0;
+	CHECK(out.auth == 0 && rtw_get_stainfo(sp, STA_D) == NULL,
+	      "away: the address filter's refusal of an SAE commit sent (%d answers)", out.auth);
+	ad.wdev_data.report_mgmt = 0;
+	table_ok("authentication away");
+
+	radio_away = 0;
+	rx_auth(STA_D, 0, 1);
+	CHECK(out.auth == 1 && out.auth_status == _STATS_SUCCESSFUL_ && rtw_get_stainfo(sp, STA_D) != NULL,
+	      "back on the channel: a new station's first frame not answered (%d answers, status %u)", out.auth, out.auth_status);
+	table_ok("authentication back on the channel");
 }
 
 /*
@@ -4978,6 +5032,7 @@ int main(void)
 	test_an_association_again_and_the_end_of_the_one_before();
 	test_free_and_the_power_save_maps();
 	test_sa_query_request();
+	test_auth_away_from_the_channel();
 	test_pmf_assoc_request();
 	test_refused_assoc_keeps_state();
 	test_unprotected_keyed_reassoc();
