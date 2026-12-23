@@ -489,3 +489,11 @@ call issue_deauth_ex\(padapter, pnetwork->MacAddress, WLAN_REASON_DEAUTH_LEAVING
 rule a sounding round toward a beamformee starts only while the radio is on the operating channel
 in hal/phydm/phydm_beamforming.c beamforming_start_sw
 guard if \(rtw_radio_on_oper_ch\(dm->adapter\) != _TRUE\) => return false; before (beam_info->is_mu_sounding_in_progress = true|entry->is_beamforming_in_progress = true|entry->beamform_entry_state = BEAMFORMING_ENTRY_STATE_PROGRESSING|ret = beamforming_send_(ht|vht)_ndpa_packet)
+
+# The same round in a build with active keep-alive checks
+# (CONFIG_ACTIVE_KEEP_ALIVE_CHECK, which CONFIG_XMIT_ACK turns on) runs from
+# the interface's dynamic check work instead of the timer above, and is
+# skipped there too while the radio is away.
+rule an AP's expiry round with active keep-alive checks is skipped while the radio is away from the operating channel
+in core/rtw_cmd.c rtw_iface_dynamic_chk_wk_hdl under CONFIG_ACTIVE_KEEP_ALIVE_CHECK
+call expire_timeout_chk\(padapter\); inside if \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)
