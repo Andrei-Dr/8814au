@@ -1422,17 +1422,20 @@ static void rtw_sta_drain_xmit(const struct rtw_sta_drain_arg *arg)
 	 * the table's life, and only its restart runs this row for it
 	 * (rtw_bcmc_sta_restart()). A station's id is the entry's until the
 	 * second half releases it after its own run of this row: a bit a late
-	 * holder sets in between goes in that run.
+	 * holder sets in between goes in that run. The id's bits are the
+	 * entry's while the id table's slot names the entry, whatever the mode
+	 * is by the second half: a start of the AP clears the table
+	 * (start_ap_mode()) and may hand the id to another station before
+	 * this entry's second half runs.
 	 */
-	if (pmlmeinfo->state == _HW_STATE_AP_) {
-		if (psta == pstapriv->bcmc_entry) {
-			rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, 0);
-			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, 0);
-		}
-		if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid) {
-			rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid);
-			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
-		}
+	if (pmlmeinfo->state == _HW_STATE_AP_ && psta == pstapriv->bcmc_entry) {
+		rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, 0);
+		rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, 0);
+	}
+	if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid
+	    && pstapriv->sta_aid[psta->cmn.aid - 1] == psta) {
+		rtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid);
+		rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
 	}
 #endif
 
@@ -1749,14 +1752,15 @@ static void rtw_sta_reap(const struct rtw_sta_drain_arg *arg)
 
 #ifdef CONFIG_NATIVEAP_MLME
 
-	if (pmlmeinfo->state == _HW_STATE_AP_) {
-		/* rtw_indicate_sta_disassoc_event(padapter, psta); */
-
-		/* the entry's slot in the id table, for an id inside it (its bits in the power-save maps went with the table's run above) */
-		if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid && pstapriv->sta_aid[psta->cmn.aid - 1] == psta) {
-			pstapriv->sta_aid[psta->cmn.aid - 1] = NULL;
-			psta->cmn.aid = 0;
-		}
+	/*
+	 * The entry's slot in the id table, while it still names the entry
+	 * (its bits in the power-save maps went with the table's run above),
+	 * by the slot and not by the mode at this second half: the mode may
+	 * have left AP since the free, and a start of the AP clears the table.
+	 */
+	if (psta->cmn.aid > 0 && psta->cmn.aid <= pstapriv->max_aid && pstapriv->sta_aid[psta->cmn.aid - 1] == psta) {
+		pstapriv->sta_aid[psta->cmn.aid - 1] = NULL;
+		psta->cmn.aid = 0;
 	}
 
 #endif /* CONFIG_NATIVEAP_MLME	 */

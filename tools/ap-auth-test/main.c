@@ -1667,14 +1667,45 @@ static void test_free_and_the_power_save_maps(void)
 	      tim.clears, tim.unlocked);
 	table_ok("free of two sleeping stations");
 
-	/* not an AP: the free leaves the maps and the id table alone, as it did */
+	/*
+	 * An id the table does not give the entry (a station's entry for its
+	 * AP carries the id the AP gave us): the free leaves the maps and the
+	 * id table alone.
+	 */
 	world();
 	b = asleep(STA_B, 1);
+	sp->sta_aid[0] = NULL;
 	ad.mlmeextpriv.mlmext_info.state = 0x02 | WIFI_FW_ASSOC_SUCCESS; /* _HW_STATE_STATION_ */
 	rtw_free_stainfo(&ad, b);
 	shim_reap();
-	CHECK(tim.clears == 0 && IN_BOTH(1) && IN_BOTH(0) && sp->sta_aid[0] == b, "free in station mode: the maps or the id table written");
-	table_ok("free in station mode");
+	CHECK(tim.clears == 0 && IN_BOTH(1) && IN_BOTH(0) && sp->sta_aid[0] == NULL, "free of an entry whose id the table does not give it: the maps or the id table written");
+	table_ok("free of an entry whose id the table does not give it");
+
+	/* the AP stopped and the mode left it before the second half: the id still goes back */
+	world();
+	b = asleep(STA_B, 1);
+	rtw_free_stainfo(&ad, b);
+	ad.mlmeextpriv.mlmext_info.state = 0x02 | WIFI_FW_ASSOC_SUCCESS; /* _HW_STATE_STATION_ */
+	shim_reap();
+	CHECK(sp->sta_aid[0] == NULL && IN_NONE(1), "mode left AP before the second half: the id table still names the entry, or its bits stayed");
+	table_ok("mode left AP before the second half");
+
+	/*
+	 * A start of the AP cleared the id table and gave the id to another
+	 * station before the second half: the old entry's second half leaves
+	 * the new station's slot and bits alone.
+	 */
+	world();
+	b = asleep(STA_B, 1);
+	rtw_free_stainfo(&ad, b);
+	memset(sp->sta_aid, 0, sizeof(sp->sta_aid[0]) * sp->max_aid); /* start_ap_mode() */
+	c = asleep(STA_C, 1);
+	CHECK(c != NULL, "a new station after the start: no entry");
+	shim_reap();
+	CHECK(c && sp->sta_aid[0] == c && c->cmn.aid == 1 && IN_BOTH(1), "the id handed out again before the old entry's second half: the new station lost its slot or its bits");
+	rtw_free_stainfo(&ad, c);
+	shim_reap();
+	table_ok("the id handed out again before the second half");
 }
 
 /*
