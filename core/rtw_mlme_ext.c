@@ -2886,24 +2886,27 @@ unsigned int OnAuthClient(_adapter *padapter, union recv_frame *precv_frame)
 
 	RTW_INFO("%s\n", __FUNCTION__);
 
-	/*
-	 * A frame of the join's authentication is the answer of the BSS the
-	 * join is to: sent by it and naming it (rtw_assoc_ies.h). One from
-	 * anywhere else is neither handed to user space's own exchange nor
-	 * acted on.
-	 */
-	if (!rtw_mgmt_from_bss(pframe, get_my_bssid(&pmlmeinfo->network)))
-		return _SUCCESS;
-
 #ifdef CONFIG_IOCTL_CFG80211
 	if (GET_CFG80211_REPORT_MGMT(adapter_wdev_data(padapter), IEEE80211_STYPE_AUTH) == _TRUE) {
-		/* the frames of an authentication this join asked user space for (start_clnt_auth()) */
+		/*
+		 * The frames of an authentication this join asked user space for
+		 * (start_clnt_auth()): the program that registered for them gets
+		 * every one, whoever sent it, and judges the sender itself.
+		 */
 		if (padapter->securitypriv.extauth_asked) {
 			rtw_cfg80211_rx_mframe(padapter, precv_frame, NULL);
 			return _SUCCESS;
 		}
 	}
 #endif /* CONFIG_IOCTL_CFG80211 */
+
+	/*
+	 * What the driver does with the frame by itself, it does for the
+	 * answer of the BSS the join is to: sent by it and naming it
+	 * (rtw_assoc_ies.h). A frame from anywhere else is not acted on.
+	 */
+	if (!rtw_mgmt_from_bss(pframe, get_my_bssid(&pmlmeinfo->network)))
+		return _SUCCESS;
 
 	/* check A1 matches or not */
 	if (!_rtw_memcmp(adapter_mac_addr(padapter), get_da(pframe), ETH_ALEN))
