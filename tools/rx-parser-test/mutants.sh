@@ -1943,6 +1943,26 @@ for f in $C $L; do
 		's/(if \(sta_cipher\)\n(?:[^\n]*\n){4}[^\n]*dot11tkiprxmickey\.skey, &\(param->u\.crypt\.key\[24\]\), )8/${1}4/'
 done
 
+
+mutant "edca: a record with a contention window of 0 taken" rtw_rx_ie.h \
+	's/if \(ecw_min == 0 \|\| ecw_min > ecw_max\)/if (ecw_min > ecw_max)/'
+mutant "edca: a record whose window is above its maximum taken" rtw_rx_ie.h \
+	's/if \(ecw_min == 0 \|\| ecw_min > ecw_max\)/if (ecw_min == 0)/'
+mutant "edca: a window equal to its maximum refused" rtw_rx_ie.h \
+	's/ecw_min > ecw_max\)/ecw_min >= ecw_max)/'
+mutant "edca: a set that leaves a category without a record taken" rtw_rx_ie.h \
+	's/\treturn seen == 0x0f;\n/\treturn 1;\n/'
+mutant "edca: the category read from the AIFSN bits" rtw_rx_ie.h \
+	's/seen \|= 1u << \(\(rec\[4 \* i\] >> 5\) & 0x03\);/seen |= 1u << (rec[4 * i] \& 0x03);/'
+mutant "edca: only the first record looked at" rtw_rx_ie.h \
+	's/for \(i = 0; i < 4; i\+\+\) \{\n\t\tu8 ecw_min/for (i = 0; i < 1; i++) {\n\t\tu8 ecw_min/'
+mutant "edca: an AIFSN below 2 used as sent" rtw_rx_ie.h \
+	's/\treturn aifsn < 2 \? 2 : aifsn;\n/\treturn aifsn;\n/'
+mutant "edca: an AIFSN of 1 used as sent" rtw_rx_ie.h \
+	's/\treturn aifsn < 2 \? 2 : aifsn;\n/\treturn aifsn < 1 ? 2 : aifsn;\n/'
+mutant "edca: the ACM bit read as AIFSN" rtw_rx_ie.h \
+	's/u8 aifsn = aci_aifsn & 0x0f;/u8 aifsn = aci_aifsn \& 0x1f;/'
+
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

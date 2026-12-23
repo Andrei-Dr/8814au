@@ -3536,7 +3536,7 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 		switch (pIE->ElementID) {
 		case _VENDOR_SPECIFIC_IE_:
 			if (pIE->Length >= 6 && _rtw_memcmp(pIE->data, WMM_PARA_OUI, 6))	/* WMM */
-				WMM_param_handler(padapter, pIE);
+				rtw_wmm_param_take(padapter, pIE);
 #if defined(CONFIG_P2P) && defined(CONFIG_WFD)
 			else if (pIE->Length >= 4 && _rtw_memcmp(pIE->data, WFD_OUI, 4))		/* WFD */
 				rtw_process_wfd_ie(padapter, (u8 *)pIE, pIE->Length + 2, __func__);
@@ -15527,6 +15527,7 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 
 	pmlmeinfo->ERP_enable = 0;
 	pmlmeinfo->WMM_enable = 0;
+	pmlmeinfo->WMM_refused_said = 0;
 	pmlmeinfo->HT_enable = 0;
 	pmlmeinfo->HT_caps_enable = 0;
 	pmlmeinfo->HT_info_enable = 0;
@@ -15574,7 +15575,7 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 		switch (pIE->ElementID) {
 		case _VENDOR_SPECIFIC_IE_: /* Get WMM IE. */
 			if (rtw_ie_body_starts(ie.data, ie.len, WMM_OUI, 4))
-				WMM_param_handler(padapter, pIE);
+				rtw_wmm_param_take(padapter, pIE);
 			break;
 
 #ifdef CONFIG_80211N_HT

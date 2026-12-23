@@ -346,6 +346,7 @@ struct mlme_ext_info {
 	u8	slotTime;
 	u8	preamble_mode;
 	u8	WMM_enable;
+	u8	WMM_refused_said;	/* an unusable EDCA set of this link's AP was said (rtw_wmm_param_take()) */
 	u8	ERP_enable;
 	u8	ERP_IE;
 	u8	HT_enable;
@@ -821,6 +822,7 @@ unsigned char get_vht_mu_bfer_cap(u8 *pframe, uint len);
 #endif
 
 int WMM_param_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs	pIE);
+int rtw_wmm_param_take(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE);
 #ifdef CONFIG_WFD
 void rtw_process_wfd_ie(_adapter *adapter, u8 *ie, uint ie_len, const char *tag);
 void rtw_process_wfd_ies(_adapter *adapter, u8 *ies, uint ies_len, const char *tag);

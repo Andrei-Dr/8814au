@@ -172,8 +172,16 @@ static inline u8 rtw_bcn_ie_min_len(u8 id)
  */
 static inline int rtw_wmm_edca_usable(const u8 *rec)
 {
-	(void)rec;
-	return 1;
+	unsigned int i, seen = 0;
+
+	for (i = 0; i < 4; i++) {
+		u8 ecw_min = rec[4 * i + 1] & 0x0f, ecw_max = rec[4 * i + 1] >> 4;
+
+		if (ecw_min == 0 || ecw_min > ecw_max)
+			return 0;
+		seen |= 1u << ((rec[4 * i] >> 5) & 0x03);
+	}
+	return seen == 0x0f;
 }
 
 /*
@@ -182,7 +190,9 @@ static inline int rtw_wmm_edca_usable(const u8 *rec)
  */
 static inline u8 rtw_wmm_aifsn(u8 aci_aifsn)
 {
-	return aci_aifsn & 0x0f;
+	u8 aifsn = aci_aifsn & 0x0f;
+
+	return aifsn < 2 ? 2 : aifsn;
 }
 
 /*

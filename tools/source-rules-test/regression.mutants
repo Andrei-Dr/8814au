@@ -3915,3 +3915,43 @@ perl s/\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_dro
 mutant regression 1816 (rx.rules): the replay test of a TKIP frame comes after its MIC failure is reported
 file core/rtw_recv.c
 perl s/(\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\);\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n)(.*?)(\t\t\/\* mic checked ok \*\/\n)/$2$1$3/s
+
+mutant regression 1860 (wmm-edca.rules): a record with a contention window of 0 is taken
+file include/rtw_rx_ie.h
+perl s/if \(ecw_min == 0 \|\| ecw_min > ecw_max\)/if (ecw_min > ecw_max)/
+
+mutant regression 1861 (wmm-edca.rules): a record whose window is above its maximum is taken
+file include/rtw_rx_ie.h
+perl s/if \(ecw_min == 0 \|\| ecw_min > ecw_max\)/if (ecw_min == 0)/
+
+mutant regression 1862 (wmm-edca.rules): a set that leaves an access category without a record is taken
+file include/rtw_rx_ie.h
+perl s/\treturn seen == 0x0f;\n/\treturn 1;\n/
+
+mutant regression 1863 (wmm-edca.rules): the AIFS is set from an AIFSN below 2 as sent
+file core/rtw_wlan_util.c
+perl s/AIFS = rtw_wmm_aifsn\(pmlmeinfo->WMM_param\.ac_param\[i\]\.ACI_AIFSN\)/AIFS = (pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN & 0x0f)/
+
+mutant regression 1864 (wmm-edca.rules): the set is stored before it is tested
+file core/rtw_wlan_util.c
+perl s/(int rtw_wmm_param_take\(_adapter \*padapter, PNDIS_802_11_VARIABLE_IEs pIE\)\n\{\n[^\n]*\n\n)/$1\tWMM_param_handler(padapter, pIE);\n/
+
+mutant regression 1865 (wmm-edca.rules): the association response's set is taken untested
+file core/rtw_mlme_ext.c
+perl s/(_rtw_memcmp\(pIE->data, WMM_PARA_OUI, 6\)\)\t\/\* WMM \*\/\n\t+)rtw_wmm_param_take\(/$1WMM_param_handler(/
+
+mutant regression 1866 (wmm-edca.rules): the scanned BSS's set is taken untested at the join
+file core/rtw_mlme_ext.c
+perl s/(if \(rtw_ie_body_starts\(ie\.data, ie\.len, WMM_OUI, 4\)\)\n\t+)rtw_wmm_param_take\(/$1WMM_param_handler(/
+
+mutant regression 1867 (wmm-edca.rules): a beacon's set is taken untested
+file core/rtw_wlan_util.c
+perl s/\(rtw_wmm_param_take\(padapter, pIE\)\) \? report_wmm_edca_update/(WMM_param_handler(padapter, pIE)) ? report_wmm_edca_update/
+
+mutant regression 1868 (wmm-edca.rules): a refused set is said at every beacon
+file core/rtw_wlan_util.c
+perl s/\t\t\tpmlmeinfo->WMM_refused_said = 1;\n//
+
+mutant regression 1869 (wmm-edca.rules): what was said of one link keeps the next link from saying it
+file core/rtw_mlme_ext.c
+perl s/\tpmlmeinfo->WMM_refused_said = 0;\n//

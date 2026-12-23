@@ -1694,6 +1694,33 @@ int WMM_param_handler(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs	pIE)
 
 }
 
+/*
+ * The WMM parameter element of the AP a station joins or is joined with:
+ * the scanned BSS's at the join, its association response's, its beacons'.
+ * Its EDCA set is taken as mac80211 takes one (rtw_wmm_edca_usable()): an
+ * unusable set is not stored, and the link keeps the set it has, the one an
+ * earlier element of the AP gave it or else the defaults of WMMOnAssocRsp().
+ * A refused set is said once per link. The element the AP side builds for
+ * itself from user space's beacon (rtw_check_beacon_data()) is not taken
+ * here. Returns what WMM_param_handler() returns: _TRUE when the set changed.
+ */
+int rtw_wmm_param_take(_adapter *padapter, PNDIS_802_11_VARIABLE_IEs pIE)
+{
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+
+	if (pIE->Length >= 6 + sizeof(struct WMM_para_element)
+	    && !rtw_wmm_edca_usable(pIE->data + 6 + offsetof(struct WMM_para_element, ac_param))) {
+		if (!pmlmeinfo->WMM_refused_said) {
+			pmlmeinfo->WMM_refused_said = 1;
+			RTW_INFO(FUNC_ADPT_FMT" the AP's WMM parameters are not used (a contention window of 0, one above its maximum, or an access category missing); EDCA stays as it was\n"
+				, FUNC_ADPT_ARG(padapter));
+		}
+		return _FALSE;
+	}
+
+	return WMM_param_handler(padapter, pIE);
+}
+
 void WMMOnAssocRsp(_adapter *padapter)
 {
 	u8	ACI, ACM, AIFS, ECWMin, ECWMax, aSifsTime;
@@ -1752,8 +1779,8 @@ void WMMOnAssocRsp(_adapter *padapter)
 			ACI = (pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN >> 5) & 0x03;
 			ACM = (pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN >> 4) & 0x01;
 
-			/* AIFS = AIFSN * slot time + SIFS - r2t phy delay */
-			AIFS = (pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN & 0x0f) * pmlmeinfo->slotTime + aSifsTime;
+			/* AIFS = AIFSN * slot time + SIFS - r2t phy delay; an AIFSN below 2 is used as 2 */
+			AIFS = rtw_wmm_aifsn(pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN) * pmlmeinfo->slotTime + aSifsTime;
 
 			ECWMin = (pmlmeinfo->WMM_param.ac_param[i].CW & 0x0f);
 			ECWMax = (pmlmeinfo->WMM_param.ac_param[i].CW & 0xf0) >> 4;
@@ -2799,7 +2826,7 @@ void update_beacon_info(_adapter *padapter, u8 *pframe, uint pkt_len, struct sta
 		case _VENDOR_SPECIFIC_IE_:
 			/* to update WMM paramter set while receiving beacon */
 			if (ie.len == WLAN_WMM_LEN && rtw_ie_body_starts(ie.data, ie.len, WMM_PARA_OUI, 6))	/* WMM */
-				(WMM_param_handler(padapter, pIE)) ? report_wmm_edca_update(padapter) : 0;
+				(rtw_wmm_param_take(padapter, pIE)) ? report_wmm_edca_update(padapter) : 0;
 
 			break;
 
