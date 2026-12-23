@@ -40,3 +40,17 @@ never rtw_mlme_copy_ies\(
 need len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_GO_PROBE_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
 guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ MAX_P2P_IE_LEN\) => len = build_probe_resp_p2p_ie\(pwdinfo, pframe\);
 need len = rtw_append_probe_resp_wfd_ie_room\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
+
+# The probe response of a P2P device (issue_probersp_p2p()): 58 bytes of
+# header and fixed fields, then the WPS and P2P elements (the stored ones
+# user space set, or the ones the driver builds: at most the 255 bytes of
+# its WPS buffer and MAX_P2P_IE_LEN of its P2P one) and the Wi-Fi Display
+# element, each only where it fits.
+rule a P2P device's probe response is built against the end of its frame's room: the elements behind the fixed part go in only if they fit
+in core/rtw_mlme_ext.c issue_probersp_p2p
+call end = rtw_mgnt_frame_end\(pmgntframe\);
+never rtw_mlme_copy_ies\(
+need ies_len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_WPS_PROBE_RESP\) \| BIT\(RTW_MLME_IE_P2P_PROBE_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
+guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ sizeof\(wpsie\)\) => pframe = rtw_set_ie\(pframe, _VENDOR_SPECIFIC_IE_, wpsielen, \(unsigned char \*\) wpsie, &pattrib->pktlen\);
+guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ MAX_P2P_IE_LEN\) \{ => p2pielen = build_probe_resp_p2p_ie\(pwdinfo, pframe\); => pframe \+= p2pielen; => pattrib->pktlen \+= p2pielen;
+need wfdielen = rtw_append_probe_resp_wfd_ie_room\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
