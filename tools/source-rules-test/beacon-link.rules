@@ -1,0 +1,42 @@
+# A beacon of the joined network, which anyone in range can send with the AP's
+# address and no key, ends nothing and moves nothing by itself. One whose keys
+# differ from the join's is told once per link and changes nothing; one that
+# names a channel the link does not run on is not this link's beacon: it is
+# not counted as a sign that the AP is alive and nothing of the link reads it.
+
+rule a beacon of the joined network ends nothing: a beacon that is not this link's is taken back from the AP's beacon count and passed over before anything of the link reads it
+in core/rtw_mlme_ext.c OnBeacon
+guard if \(!ret\) \{ => sta_rx_beacon_uncount\(precv_frame->u\.hdr\.psta\); => return _SUCCESS; ahead (update_beacon_info\(|pmlmeext->bcn_cnt\+\+|sta_answer_tim\(|process_csa_ie\(|cur_scanned = |cur_scanned->)
+order ret = rtw_check_bcn_info\(padapter, pframe, len\); => if \(!ret\) \{
+never receive_disconnect\(|ap has changed
+count 1 rtw_check_bcn_info\(
+in core/rtw_mlme_ext.c
+count 1 rtw_check_bcn_info\(
+in include/sta_info.h sta_rx_beacon_uncount
+guard if \(sta && sta->sta_stats\.rx_beacon_pkts\) => sta->sta_stats\.rx_beacon_pkts--;
+
+rule a beacon is this link's unless it names a channel not grouped with the one the link runs on; a difference from the join's beacon keys returns this link's beacon, and the join's keys decide nothing
+in core/rtw_wlan_util.c rtw_check_bcn_info
+guard if \(!rtw_is_chbw_grouped\(pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset ?, ?recv_beacon\.ch, recv_beacon\.bw, recv_beacon\.offset\)\) => goto exit; before _rtw_memcmp\(&recv_beacon, cur_beacon, sizeof\(recv_beacon\)\)
+order if \(rtw_get_bcn_keys\(Adapter, pframe, packet_len, &recv_beacon\) == _FALSE\) => if \(!rtw_is_chbw_grouped\(pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset ?, ?recv_beacon\.ch, recv_beacon\.bw, recv_beacon\.offset\)\)
+count 1 ^goto exit;$
+count 1 ^ret = 1;$
+
+rule the message that the joined network's beacon keys changed, with both key sets, is told once per link, not per beacon
+in core/rtw_wlan_util.c rtw_check_bcn_info
+guard if \(!pmlmepriv->bcn_keys_differ_told\) \{ => pmlmepriv->bcn_keys_differ_told = _TRUE; => RTW_INFO\(FUNC_ADPT_FMT" new beacon occur!!\\n", FUNC_ADPT_ARG\(Adapter\)\); => RTW_INFO\(FUNC_ADPT_FMT" cur beacon key:\\n", FUNC_ADPT_ARG\(Adapter\)\); => rtw_dump_bcn_keys\(RTW_DBGDUMP, cur_beacon\); => RTW_INFO\(FUNC_ADPT_FMT" new beacon key:\\n", FUNC_ADPT_ARG\(Adapter\)\); => rtw_dump_bcn_keys\(RTW_DBGDUMP, &recv_beacon\);
+count 1 new beacon occur
+count 1 ^rtw_dump_bcn_keys\(RTW_DBGDUMP, cur_beacon\);$
+count 1 ^rtw_dump_bcn_keys\(RTW_DBGDUMP, &recv_beacon\);$
+in core/rtw_mlme_ext.c OnBeacon
+need ^pmlmepriv->bcn_keys_differ_told = _FALSE;$
+in core/rtw_mlme_ext.c rtw_ft_update_bcn under CONFIG_RTW_80211R
+need ^pmlmepriv->bcn_keys_differ_told = _FALSE;$
+
+rule the join's beacon keys are read by the compare of rtw_check_bcn_info() and the proc dump alone, so a wrong reference can neither end nor move a link
+in core/rtw_wlan_util.c
+count 1 cur_beacon_keys
+in core/rtw_mlme_ext.c
+only cur_beacon_keys => ^_rtw_memcpy\(&pmlmepriv->cur_beacon_keys, &recv_beacon, sizeof\(recv_beacon\)\);$|^_rtw_memset\(&pmlmepriv->cur_beacon_keys, 0, sizeof\(recv_beacon\)\);$
+in os_dep/linux/rtw_proc.c
+count 1 ->cur_beacon_keys
