@@ -928,37 +928,271 @@ static void case_frees_while_thread_busy(void)
 }
 
 /*
- * An AP stops (its group entry is freed) and starts again (the group entry
- * is taken again). Stations' frames in between take what the pool gives
- * them; the pool keeps its last slot for the group entry while the table
- * has none, so the start finds one. The new group entry's bits in the
- * power-save maps (buffered group frames) are its own: nothing of the old
- * entry's free takes them.
+ * What a holder of the group entry does with its pointer, as the driver
+ * does it: a group frame's packet number drawn by the robust management
+ * path (xmitframe_coalesce(), AES_IV() under tx_key_lock, which does not
+ * look at the hold), and a data frame bound to the entry
+ * (rtw_xmit_set_key_sec_attrib()'s first lines: under tx_key_lock, a held
+ * byte refuses the frame, else the frame carries the byte).
  */
-static void case_group_entry_stop_start(void)
+static u64 group_draw(struct sta_info *psta)
+{
+	u64 pn;
+
+	spin_lock_bh(&psta->sta_xmitpriv.tx_key_lock);
+	pn = psta->dot11txpn.val;
+	psta->dot11txpn.val = pn + 1;
+	spin_unlock_bh(&psta->sta_xmitpriv.tx_key_lock);
+	return pn;
+}
+
+static int group_bind(struct sta_info *psta, u8 *gen)
+{
+	int bound;
+
+	spin_lock_bh(&psta->sta_xmitpriv.tx_key_lock);
+	*gen = psta->sta_xmitpriv.tx_key_gen;
+	bound = !rtw_tx_key_held(*gen);
+	spin_unlock_bh(&psta->sta_xmitpriv.tx_key_lock);
+	return bound;
+}
+
+/*
+ * A restart, as its callers call it (rtw_init_bcmc_stainfo() on an adapter
+ * that has its group entry): the table names the same entry after it, under
+ * a new session (what tells a holder of the old one the restart came).
+ */
+static bool group_restart(struct sta_info *bcmc)
+{
+	u32 session = bcmc->session;
+
+	if (rtw_init_bcmc_stainfo(ad) != _SUCCESS || ad->stapriv.bcmc_entry != bcmc) {
+		FAIL("a restart of the group entry made a new one, or none");
+		return false;
+	}
+	if (bcmc->session == session) {
+		FAIL("a restart of the group entry kept its session");
+		return false;
+	}
+	return true;
+}
+
+/*
+ * The group entry is the table's for the adapter's whole life: an AP's stop
+ * and start, and a change of mode, start it over in place
+ * (rtw_init_bcmc_stainfo() on an adapter that has one), and nothing frees
+ * it. With every slot taken and the command thread busy, so that the
+ * stations the stop freed are not back in the pool yet, the AP stops (its
+ * stations freed, its group entry started over) and starts at once (the
+ * group entry started over again): the start asks for no slot, the entry is
+ * the same one, still found by its address, and its bits in the power-save
+ * maps (buffered group frames) went with its sleep queue.
+ */
+static void case_group_entry_full_table(void)
 {
 	struct sta_priv *pstapriv = &ad->stapriv;
-	struct sta_info *p[NUM_STA], *bcmc;
+	struct sta_info *bcmc = rtw_get_bcmc_stainfo(ad);
 	int n = 0;
 
-	rtw_free_stainfo(ad, rtw_get_bcmc_stainfo(ad));
-	while (n < NUM_STA && (p[n] = sta_new(n + 1, NULL)) != NULL)
+	while (n < NUM_STA && sta_new(n + 1, NULL))
 		n++;
-	bcmc = rtw_alloc_stainfo_entry(pstapriv, bc_addr, true);
-	if (!bcmc) {
-		FAIL("the AP's start found no slot for its group entry, %d stations in", n);
-	} else {
-		rtw_tim_map_set(ad, pstapriv->tim_bitmap, 0);
-		rtw_tim_map_set(ad, pstapriv->sta_dz_bitmap, 0);
-		sta_life_reap_pending(ad);
-		if (!(pstapriv->tim_bitmap[0] & 1) || !(pstapriv->sta_dz_bitmap[0] & 1))
-			FAIL("the old group entry's free took the new group entry's bits");
-		rtw_tim_map_clear(ad, pstapriv->tim_bitmap, 0);
-		rtw_tim_map_clear(ad, pstapriv->sta_dz_bitmap, 0);
-	}
-	while (n--)
-		rtw_free_stainfo(ad, p[n]);
+	rtw_tim_map_set(ad, pstapriv->tim_bitmap, 0);
+	rtw_tim_map_set(ad, pstapriv->sta_dz_bitmap, 0);
+	shim_ctx_now = CTX_CMD;
+	rtw_free_all_stainfo(ad);
+	if (!group_restart(bcmc))
+		goto out;
+	shim_ctx_now = CTX_PROC;
+	if (!group_restart(bcmc))
+		goto out;
+	if (rtw_get_stainfo(pstapriv, bc_addr) != bcmc)
+		FAIL("the group entry is not found by its address after the AP's stop and start, %d stations in", n);
+	else if ((pstapriv->tim_bitmap[0] & 1) || (pstapriv->sta_dz_bitmap[0] & 1))
+		FAIL("the group's bits in the power-save maps outlived its sleep queue");
+out:
+	shim_ctx_now = CTX_PROC;
 	sta_life_reap_pending(ad);
+}
+
+/*
+ * A holder that looked the group entry up before a restart acts between
+ * any two of its steps: at the entry to each lock the restart takes, each
+ * time it takes it (enter_hook_skip counts them). hook_group_check() is
+ * what the case checks there.
+ */
+static struct sta_info *hook_group;
+static u32 hook_group_session;
+static u64 hook_drawn_max;
+static int hook_fired, hook_draw_low, hook_bound;
+
+static void hook_group_check(void)
+{
+	u64 pn = group_draw(hook_group);
+	u8 gen;
+
+	hook_fired++;
+	if (pn <= hook_drawn_max)
+		hook_draw_low++;
+	else
+		hook_drawn_max = pn;
+	/* under way: the session moved in the restart's first step, with the hold */
+	if (hook_group->session != hook_group_session && group_bind(hook_group, &gen))
+		hook_bound++;
+}
+
+/* the restart once per lock entry, the holder acting at that entry: the number of restarts run, -1 when one made a new entry */
+static int group_restart_each_step(struct sta_info *bcmc)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	_lock *at[] = {
+		&pstapriv->sta_hash_lock, &bcmc->sta_xmitpriv.tx_key_lock, &ad->xmitpriv.lock, &bcmc->lock,
+		&bcmc->sta_recvpriv.defrag_q.lock, &bcmc->tx_queue.lock, &pstapriv->asoc_list_lock,
+		&pstapriv->auth_list_lock, &bcmc->st_ctl.tracker_q.lock,
+	};
+	unsigned int i;
+	int skip, runs = 0;
+	bool restarted;
+
+	hook_group = bcmc;
+	for (i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+		for (skip = 0; skip < 16; skip++) {
+			hook_fired = 0;
+			hook_group_session = bcmc->session;
+			hook_drawn_max = group_draw(bcmc);
+			enter_hook_at = at[i];
+			enter_hook = hook_group_check;
+			enter_hook_skip = skip;
+			restarted = group_restart(bcmc);
+			runs++;
+			enter_hook_at = NULL;
+			enter_hook = NULL;
+			if (!restarted)
+				return -1;
+			if (!hook_fired)
+				break;
+		}
+	}
+	return runs;
+}
+
+/*
+ * The group entry's packet number is one counter under one lock for the
+ * table's whole life: a draw at any step of a restart, by a holder of the
+ * entry, and every draw after it, by whoever looks the entry up then,
+ * returns a number above every number drawn before. The robust management
+ * path draws without looking at the hold, so nothing but the order of the
+ * restart's steps keeps a number from coming twice under one key.
+ */
+static void case_group_restart_draws(void)
+{
+	struct sta_info *bcmc = rtw_get_bcmc_stainfo(ad);
+	u64 before, after;
+
+	bcmc->dot11txpn.val = 1000;
+	hook_draw_low = 0;
+	if (group_restart_each_step(bcmc) < 0)
+		return;
+	before = group_draw(bcmc);
+	if (!group_restart(bcmc))
+		return;
+	after = group_draw(rtw_get_bcmc_stainfo(ad));
+	if (after <= before)
+		FAIL("a draw after the restart returned %llu, at or below %llu drawn before",
+		     (unsigned long long)after, (unsigned long long)before);
+	else if (hook_draw_low)
+		FAIL("%d draws during a restart returned a number at or below one drawn before", hook_draw_low);
+}
+
+/*
+ * A frame bound to the group entry before a restart carries a byte that the
+ * restart leaves behind: the frame is stale after it (encrypted by the MAC,
+ * it is dropped, not sent under a number the restart may draw again). And
+ * the restart leaves the entry taking frames again.
+ */
+static void case_group_restart_stale(void)
+{
+	struct sta_info *bcmc = rtw_get_bcmc_stainfo(ad);
+	u8 gen, after;
+
+	if (!group_bind(bcmc, &gen)) {
+		FAIL("setup: the group entry refused a frame before its restart");
+		return;
+	}
+	if (!group_restart(bcmc))
+		return;
+	if (!rtw_tx_key_frame_stale(bcmc->sta_xmitpriv.tx_key_gen, gen, 1, 0))
+		FAIL("a frame bound before the restart is current after it");
+	else if (!group_bind(bcmc, &after))
+		FAIL("the group entry still refuses frames after its restart");
+}
+
+/*
+ * From the restart's first step to its last, a data frame bound to the
+ * group entry is refused: the entry's key copies, cipher and number are
+ * being set again, and a frame bound meanwhile would take them half set.
+ */
+static void case_group_restart_bind(void)
+{
+	struct sta_info *bcmc = rtw_get_bcmc_stainfo(ad);
+	int runs;
+
+	hook_bound = 0;
+	runs = group_restart_each_step(bcmc);
+	if (runs > 0 && hook_bound)
+		FAIL("%d frames were bound to the group entry during its restart, %d restarts", hook_bound, runs);
+}
+
+/*
+ * The grace period of a free begins once the first half has ended: the
+ * work and the command thread's requests, run while the first half still
+ * drains (at the entry to one of its last rows' locks), give no slot back,
+ * and the entry is back in the pool once both ran after it.
+ */
+static void hook_reap_now(void)
+{
+	sta_life_reap_pending(ad);
+	if (walk_len(get_list_head(&ad->stapriv.free_sta_queue)) != baseline.pool - 1)
+		hook_fired = -1;
+}
+
+static void case_reap_during_retire(void)
+{
+	u32 session;
+	struct sta_info *psta = sta_assoc(1, &session);
+
+	hook_fired = 0;
+	enter_hook_at = &ad->stapriv.auth_list_lock;
+	enter_hook = hook_reap_now;
+	enter_hook_skip = 0;
+	sta_life_retire(ad, psta, session);
+	if (hook_fired < 0)
+		FAIL("the slot went back to the pool while the first half of its free still drained");
+	sta_life_reap_pending(ad);
+}
+
+/*
+ * The command thread stops (its stop reaps what is retired) while a free's
+ * first half still drains in another context: that entry, not yet retired
+ * when the stop took the lists, is not lost. It is back in the pool by the
+ * table's teardown, as an entry retired after the stop is.
+ */
+static void hook_thread_stop(void)
+{
+	rtw_stop_cmd_thread(ad);
+}
+
+static void case_thread_stop_during_retire(void)
+{
+	u32 s1, s2;
+	struct sta_info *a = sta_assoc(1, &s1), *b = sta_assoc(2, &s2);
+
+	sta_life_retire(ad, a, s1);
+	enter_hook_at = &ad->stapriv.auth_list_lock;
+	enter_hook = hook_thread_stop;
+	enter_hook_skip = 0;
+	sta_life_retire(ad, b, s2);
+	sta_life_work_run(ad);
+	rtw_stainfo_shutdown_all(&ad->stapriv);
 }
 
 struct sta_case {
@@ -1000,7 +1234,12 @@ static const struct sta_case cases[] = {
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
 	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },
 	{ "the add event's handler on an entry freed under it", NULL, "sanitizer", "not built yet: rtw_stassoc_event_callback() cut out" },
-	{ "guard: the group entry through an AP's stop and start", case_group_entry_stop_start, NULL, NULL },
+	{ "the group entry through an AP's stop and start with every slot taken", case_group_entry_full_table, "a restart of the group entry made a new one", NULL },
+	{ "a group draw at any step of a restart, and after it", case_group_restart_draws, "a restart of the group entry made a new one", NULL },
+	{ "a frame bound to the group entry before its restart", case_group_restart_stale, "a restart of the group entry made a new one", NULL },
+	{ "a frame bound to the group entry during its restart", case_group_restart_bind, "a restart of the group entry made a new one", NULL },
+	{ "guard: the work and the requests run while a free's first half drains", case_reap_during_retire, NULL, NULL },
+	{ "guard: the command thread stopped while a free's first half drains", case_thread_stop_during_retire, NULL, NULL },
 	{ "a role change with entries of the old role", NULL, NULL,
 	  "comes with the change to a role change" },
 };

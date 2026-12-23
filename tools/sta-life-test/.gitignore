@@ -2,3 +2,4 @@ sta_life_test
 extract.h
 extract_pool.h
 *.dSYM
+extract_txkey.h

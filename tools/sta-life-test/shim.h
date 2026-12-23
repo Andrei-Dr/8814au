@@ -224,6 +224,7 @@ struct sta_info {
 	struct sta_xmit_priv {
 		_lock lock;
 		_lock tx_key_lock;
+		u8 tx_key_gen;
 		struct tx_servq vo_q, vi_q, be_q, bk_q;
 	} sta_xmitpriv;
 	_queue tx_queue;
@@ -277,6 +278,7 @@ struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; uint free_xmitframe_cn
 struct recv_priv { _queue free_recv_queue; };
 typedef struct { u32 SsidLength; u8 Ssid[32]; } NDIS_802_11_SSID;
 typedef struct { u8 MacAddress[ETH_ALEN]; NDIS_802_11_SSID Ssid; } WLAN_BSSID_EX;
+typedef unsigned char NDIS_802_11_MAC_ADDRESS[ETH_ALEN];
 struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; };
 struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 active_keep_alive_check; };
 struct registry_priv { u8 wifi_spec; };
@@ -497,8 +499,19 @@ static inline void issue_auth(_adapter *a, struct sta_info *psta, unsigned short
 #include "rtw_zero_keep.h"
 
 static inline u32 wifi_mac_hash(const u8 *mac) { return mac[5] & (NUM_STA - 1); }
-static inline u64 rtw_tx_key_pn_floor(u64 a, u64 b) { return a > b ? a : b; }
-static inline u64 rtw_tx_key_sta_end(struct sta_info *p) { return p->dot11txpn.val; }
+/*
+ * The transmit key's byte (bit 0 the hold, the rest a count) and the
+ * packet number's floor: include/rtw_tx_key.h's own functions. The entry's
+ * end of drawing, rtw_tx_key_sta_end(), is the driver's (extract.h); its
+ * lock, taken with interrupts saved or bottom halves off, is a lock like
+ * any other here.
+ */
+#include "extract_txkey.h"
+#define spin_lock_irqsave(l, f) _enter_critical_bh(l, &(f))
+#define spin_unlock_irqrestore(l, f) _exit_critical_bh(l, &(f))
+#define spin_lock_bh(l) _enter_critical_bh(l, NULL)
+#define spin_unlock_bh(l) _exit_critical_bh(l, NULL)
+u64 rtw_tx_key_sta_end(struct sta_info *sta);
 static inline bool rtw_is_pre_link_sta(struct sta_priv *s, u8 *a) { (void)s; (void)a; return false; }
 #define rtw_mi_update_iface_status(m, s) do { (void)(m); (void)(s); } while (0)
 #define rtw_sta_stats_reset(a, p) do { (void)(a); (void)(p); } while (0)

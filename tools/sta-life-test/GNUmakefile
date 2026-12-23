@@ -30,7 +30,7 @@ OUT := sta_life_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c shim.h extract_pool.h extract.h $(INC)/rtw_sta_session.h $(INC)/rtw_zero_keep.h
+$(OUT): main.c shim.h extract_txkey.h extract_pool.h extract.h $(INC)/rtw_sta_session.h $(INC)/rtw_zero_keep.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 # The values shim.h takes from the driver's headers, checked against them.
@@ -57,6 +57,18 @@ consts:
 		'include/rtw_mlme.h:^[[:space:]]dot11AuthAlgrthm_8021X,$$'; do \
 		f=$${c%%:*}; p=$${c#*:}; grep -Eq "$$p" $(INC)/../$$f || { echo "shim.h: '$$p' not in $$f"; exit 1; }; done
 
+# The transmit key's byte and the packet number's floor: the decisions
+# include/rtw_tx_key.h makes, cut out whole (the header's other parts need
+# the receive parser's host shim).
+extract_txkey.h: $(INC)/rtw_tx_key.h
+	awk '/^#define RTW_TX_KEY_HOLD\t/ { print } \
+	     /^static inline (int|u8|u64) rtw_tx_key_(held|hold|release|bump|switch|frame_stale|pn_floor)\(/ { p = 1 } \
+	     p { print } p && /^}/ { p = 0; print "" }' $(INC)/rtw_tx_key.h > $@
+	@for f in '#define RTW_TX_KEY_HOLD' 'static inline int rtw_tx_key_held\(' 'static inline u8 rtw_tx_key_hold\(' \
+		'static inline u8 rtw_tx_key_release\(' 'static inline u8 rtw_tx_key_bump\(' 'static inline u8 rtw_tx_key_switch\(' \
+		'static inline int rtw_tx_key_frame_stale\(' 'static inline u64 rtw_tx_key_pn_floor\('; do \
+		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract_txkey.h: '$$f' not found once in the header"; rm -f $@; exit 1; }; done
+
 # The pool: the reset of a slot, its setup, and the two functions that take a
 # slot out of the pool and put it back. main.c wraps the last two (the poison).
 extract_pool.h: $(CORE)/rtw_sta_mgt.c consts
@@ -79,10 +91,11 @@ extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)
 	     /^u32\trtw_free_stainfo\(/ || /^bool rtw_free_stainfo_session\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo_locked\(/ || /^struct sta_info \*rtw_get_stainfo\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo_session\(/ || /^struct sta_info \*rtw_get_bcmc_stainfo\(/ || \
-	     /^void rtw_free_all_stainfo\(/ || /^u16 rtw_aid_alloc\(/ || /^void rtw_stainfo_shutdown_all\(/ || /^u32\t_rtw_free_sta_priv\(/ { p = 1 } \
+	     /^void rtw_free_all_stainfo\(/ || /^u16 rtw_aid_alloc\(/ || /^void rtw_stainfo_shutdown_all\(/ || /^u32\t_rtw_free_sta_priv\(/ || /^u32 rtw_init_bcmc_stainfo\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
 	awk '/^void stop_sta_xmit\(/ || /^static u8 xmit_enqueue\(/ || /^static void xmit_dequeue\(/ || \
-	     /^void rtw_xmit_dequeue_callback\(/ || /^void rtw_xmit_queue_set\(/ || /^void rtw_xmit_queue_clear\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_xmit.c >> $@
+	     /^void rtw_xmit_dequeue_callback\(/ || /^void rtw_xmit_queue_set\(/ || /^void rtw_xmit_queue_clear\(/ || \
+	     /^u64 rtw_tx_key_sta_end\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_xmit.c >> $@
 	@# the command thread's stop and its requests (rtw_cmd_request()), and the three queued commands that carry an entry's pointer: their makers and handlers
 	awk '/^void rtw_stop_cmd_thread\(/ || /^void rtw_cmd_request\(/ || /^static void rtw_cmd_run_requests\(/ || /^u8 rtw_ssmps_wk_hdl\(/ || /^u8 rtw_ssmps_wk_cmd\(/ || \
 	     /^u8 rtw_dm_ra_mask_wk_cmd\(/ || /^void rtw_dm_ra_mask_hdl\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_cmd.c >> $@
@@ -99,9 +112,9 @@ extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)
 		'struct rtw_sta_drain_arg \{' 'static const struct rtw_sta_drain rtw_sta_drains\[\] = \{' 'static bool rtw_sta_retire\(' 'static void rtw_sta_reap\(' 'static bool rtw_sta_entry_free\(' \
 		'u32	rtw_free_stainfo\(' 'bool rtw_free_stainfo_session\(' 'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' \
 		'struct sta_info \*rtw_get_stainfo_session\(' 'struct sta_info \*rtw_get_bcmc_stainfo\(' 'void rtw_free_all_stainfo\(' \
-		'void rtw_stainfo_shutdown_all\(' 'u32	_rtw_free_sta_priv\(' 'void stop_sta_xmit\(' 'static u8 xmit_enqueue\(' 'static void xmit_dequeue\(' 'void rtw_xmit_dequeue_callback\(' \
-		'void rtw_xmit_queue_set\(' 'void rtw_xmit_queue_clear\(' 'void rtw_stop_cmd_thread\(' 'void rtw_cmd_request\(' 'static void rtw_cmd_run_requests\('; do \
+		'void rtw_stainfo_shutdown_all\(' 'u32	_rtw_free_sta_priv\(' 'u32 rtw_init_bcmc_stainfo\(' 'void stop_sta_xmit\(' 'static u8 xmit_enqueue\(' 'static void xmit_dequeue\(' 'void rtw_xmit_dequeue_callback\(' \
+		'void rtw_xmit_queue_set\(' 'void rtw_xmit_queue_clear\(' 'u64 rtw_tx_key_sta_end\(' 'void rtw_stop_cmd_thread\(' 'void rtw_cmd_request\(' 'static void rtw_cmd_run_requests\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 clean:
-	rm -rf $(OUT) extract_pool.h extract.h *.dSYM
+	rm -rf $(OUT) extract_txkey.h extract_pool.h extract.h *.dSYM
