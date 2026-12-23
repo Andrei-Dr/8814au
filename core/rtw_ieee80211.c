@@ -1886,13 +1886,23 @@ void rtw_ies_get_chbw(u8 *ies, int ies_len, u8 *ch, u8 *bw, u8 *offset, u8 ht, u
 			}
 		}
 
+		/*
+		 * 40 MHz only with the side the HT operation element names: one
+		 * absent, too short, or with no side or the reserved one leaves no
+		 * secondary channel and no center to tune to, so the BSS is 20 MHz
+		 * wide (mac80211 reads the width from the side alone).
+		 */
+		if (*bw == CHANNEL_WIDTH_40 && *offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE)
+			*bw = CHANNEL_WIDTH_20;
+
 #ifdef CONFIG_80211AC_VHT
 		if (vht) {
 			u8 *vht_op_ie;
 			int vht_op_ielen;
 
 			vht_op_ie = rtw_get_ie(ies, EID_VHTOperation, &vht_op_ielen, ies_len);
-			if (vht_op_ie && vht_op_ielen) {
+			/* and 80 MHz only on top of such a 40: the center comes from its side */
+			if (vht_op_ie && vht_op_ielen && *bw == CHANNEL_WIDTH_40) {
 				if (GET_VHT_OPERATION_ELE_CHL_WIDTH(vht_op_ie + 2) >= 1)
 					*bw = CHANNEL_WIDTH_80;
 			}

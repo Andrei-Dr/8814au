@@ -1142,19 +1142,22 @@ void rtw_vht_ies_detach(_adapter *padapter, WLAN_BSSID_EX *pnetwork)
 void rtw_check_for_vht20(_adapter *adapter, u8 *ies, int ies_len)
 {
 	u8 ht_ch, ht_bw, ht_offset;
-	u8 vht_ch, vht_bw, vht_offset;
+	u8 *vht_op_ie;
+	int vht_op_ielen;
 
 	rtw_ies_get_chbw(ies, ies_len, &ht_ch, &ht_bw, &ht_offset, 1, 0);
-	rtw_ies_get_chbw(ies, ies_len, &vht_ch, &vht_bw, &vht_offset, 1, 1);
+	/*
+	 * The VHT operation element's own width: rtw_ies_get_chbw() gives 80
+	 * MHz only on top of an HT 40 MHz, so over an HT 20 MHz it never
+	 * would, and the element would keep the 80 MHz this drops.
+	 */
+	vht_op_ie = rtw_get_ie(ies, EID_VHTOperation, &vht_op_ielen, ies_len);
 
-	if (ht_bw == CHANNEL_WIDTH_20 && vht_bw >= CHANNEL_WIDTH_80) {
-		u8 *vht_op_ie;
-		int vht_op_ielen;
-
+	if (ht_bw == CHANNEL_WIDTH_20 && vht_op_ie && vht_op_ielen
+		&& GET_VHT_OPERATION_ELE_CHL_WIDTH(vht_op_ie + 2) >= 1) {
 		RTW_INFO(FUNC_ADPT_FMT" vht80 is not allowed without ht40\n", FUNC_ADPT_ARG(adapter));
-		vht_op_ie = rtw_get_ie(ies, EID_VHTOperation, &vht_op_ielen, ies_len);
 		/* the width is the first byte; the two center frequencies only where the element has them */
-		if (vht_op_ie && vht_op_ielen >= 1) {
+		if (vht_op_ielen >= 1) {
 			RTW_INFO(FUNC_ADPT_FMT" switch to vht20\n", FUNC_ADPT_ARG(adapter));
 			SET_VHT_OPERATION_ELE_CHL_WIDTH(vht_op_ie + 2, 0);
 			if (vht_op_ielen >= 3) {
