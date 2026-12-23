@@ -225,10 +225,200 @@ static void random_histories(void)
 	}
 }
 
+/*
+ * The transmission hold of a mode-1 announcement: taken at first sight for a
+ * target the plan has, and let go on every way out of the pending state.
+ */
+static struct rtw_csa_hold_op ev1(struct rtw_csa_pend *p, enum rtw_csa_ev ev, u8 ch, u8 count, u8 mode,
+				  u8 plan_has, u32 now)
+{
+	return rtw_csa_pend_event(p, ev, ch, count, mode, plan_has, now, 100);
+}
+
+static int op_is(struct rtw_csa_hold_op op, u8 release, u8 take, u8 act, u8 act_owned)
+{
+	return op.release == release && op.take == take && op.act == act && op.act_owned == act_owned;
+}
+
+static void hold_cases(void)
+{
+	struct rtw_csa_pend p;
+	int i;
+
+	/* mode 1 on a channel the plan has: held from first sight */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 36, 5, 1, 1, 0), 0, 36, 0, 0));
+	CHECK(p.held == 36);
+	/* the same announcement again: nothing new */
+	CHECK(op_is(ev1(&p, EL, 36, 4, 1, 1, 102), 0, 0, 0, 0));
+	/* way out 1, cancel: a beacon of the network without the element lets it go */
+	CHECK(op_is(ev1(&p, NO, 0, 0, 0, 0, 150), 36, 0, 0, 0));
+	CHECK(!p.held && !p.active);
+	/* nothing pending: a beacon without the element lets nothing go */
+	CHECK(op_is(ev1(&p, NO, 0, 0, 0, 0, 160), 0, 0, 0, 0));
+
+	/* way out 1b, cancel by another target: the old one goes, the new one is held */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 36, 5, 1, 1, 0), 0, 36, 0, 0));
+	CHECK(op_is(ev1(&p, EL, 40, 5, 1, 1, 50), 36, 40, 0, 0));
+	CHECK(p.held == 40);
+	/* another target in mode 0: the hold goes and none is taken */
+	CHECK(op_is(ev1(&p, EL, 44, 5, 0, 1, 60), 40, 0, 0, 0));
+	CHECK(!p.held && p.active && p.ch == 44);
+	/* an element naming no channel cancels, in any mode */
+	CHECK(op_is(ev1(&p, EL, 48, 5, 1, 1, 70), 0, 48, 0, 0));
+	CHECK(op_is(ev1(&p, EL, 0, 5, 1, 1, 80), 48, 0, 0, 0));
+	CHECK(!p.held && !p.active);
+
+	/* way out 2, confirm on a beacon: the hold goes with the switch */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 149, 2, 1, 1, 0), 0, 149, 0, 0));
+	CHECK(op_is(ev1(&p, EL, 149, 1, 1, 1, BI100), 0, 0, 149, 149));
+	CHECK(!p.held && !p.active);
+	/* way out 2b, confirm on the watchdog (the AP left with count 1) */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 149, 1, 1, 1, 0), 0, 149, 0, 0));
+	CHECK(op_is(ev1(&p, TK, 0, 0, 0, 0, 50), 0, 0, 0, 0));
+	CHECK(p.held == 149);
+	CHECK(op_is(ev1(&p, TK, 0, 0, 0, 0, 2000), 0, 0, 149, 149));
+	CHECK(!p.held);
+	/* way out 2c, the announced time on the watchdog with a long count */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 149, 255, 1, 1, 0), 0, 149, 0, 0));
+	CHECK(op_is(ev1(&p, TK, 0, 0, 0, 0, 254u * BI100 - 1), 0, 0, 0, 0));
+	CHECK(p.held == 149);
+	CHECK(op_is(ev1(&p, TK, 0, 0, 0, 0, 255u * BI100), 0, 0, 149, 149));
+
+	/* ways out 3-5, reset (a join, the link lost, the interface down) and a
+	 * protected announcement acting instead: the hold is returned once
+	 */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 52, 9, 1, 1, 0), 0, 52, 0, 0));
+	CHECK(rtw_csa_pend_reset(&p) == 52);
+	CHECK(!p.held && !p.active && !p.quiet);
+	CHECK(rtw_csa_pend_reset(&p) == 0);
+	/* reset with nothing held returns nothing */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 52, 9, 0, 1, 0), 0, 0, 0, 0));
+	CHECK(rtw_csa_pend_reset(&p) == 0);
+	CHECK(!p.active);
+
+	/* mode 0: nothing is held, and the switch acts with no hold of its own */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 149, 2, 0, 1, 0), 0, 0, 0, 0));
+	CHECK(op_is(ev1(&p, EL, 149, 1, 0, 1, BI100), 0, 0, 149, 0));
+	/* mode 0 first, mode 1 later for the same target: held from the mode-1 frame */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 149, 9, 0, 1, 0), 0, 0, 0, 0));
+	CHECK(op_is(ev1(&p, EL, 149, 8, 1, 1, 20), 0, 149, 0, 0));
+	/* and a later mode-0 frame for it keeps the hold */
+	CHECK(op_is(ev1(&p, EL, 149, 7, 0, 1, 40), 0, 0, 0, 0));
+	CHECK(p.held == 149);
+
+	/* a target the plan in force lacks: never held, in any mode */
+	for (i = 0; i < 2; i++) {
+		memset(&p, 0, sizeof(p));
+		CHECK(op_is(ev1(&p, EL, 165, 2, 1, 0, 0), 0, 0, 0, 0));
+		CHECK(!p.held);
+		CHECK(op_is(ev1(&p, EL, 165, 1, 1, 0, BI100), 0, 0, 165, 0));
+	}
+
+	/* the hold could not be taken (another switch holds): never let go as ours */
+	memset(&p, 0, sizeof(p));
+	CHECK(op_is(ev1(&p, EL, 36, 5, 1, 1, 0), 0, 36, 0, 0));
+	rtw_csa_pend_take_failed(&p, 36);
+	CHECK(!p.held);
+	CHECK(op_is(ev1(&p, NO, 0, 0, 0, 0, 50), 0, 0, 0, 0));
+	/* a failure for another channel changes nothing */
+	CHECK(op_is(ev1(&p, EL, 40, 5, 1, 1, 60), 0, 40, 0, 0));
+	rtw_csa_pend_take_failed(&p, 36);
+	CHECK(p.held == 40);
+	CHECK(rtw_csa_pend_reset(&p) == 40);
+}
+
+/* an independent model of the hold, on top of the model of the pending switch */
+struct hmodel {
+	struct model m;
+	int quiet;
+	u8 held;
+};
+
+static void hold_histories(void)
+{
+	unsigned int seed;
+	int i, h;
+
+	for (seed = 1; seed <= 2000; seed++) {
+		struct rtw_csa_pend p;
+		struct hmodel hm;
+		uint64_t now = 0;
+		u32 base;
+		u16 bi;
+
+		srand(seed + 7919);
+		memset(&p, 0, sizeof(p));
+		memset(&hm, 0, sizeof(hm));
+		bi = (rand() % 4 == 0) ? 0 : (u16)(1 + rand() % 1000);
+		base = (u32)rand() * 2654435761u;
+		h = 50 + rand() % 150;
+		for (i = 0; i < h; i++) {
+			enum rtw_csa_ev ev = (enum rtw_csa_ev)(rand() % 3);
+			u8 ch = (u8)((rand() % 4) ? 36 + 4 * (rand() % 2) : rand() % 3);
+			u8 count = (u8)((rand() % 3) ? rand() % 6 : rand() % 256);
+			u8 mode = (u8)(rand() % 3);	/* 2: a reserved value, not silence */
+			u8 plan = (u8)(rand() % 5 != 0);
+			struct rtw_csa_hold_op op;
+			u8 act, want, rel = 0, take = 0, owned = 0, had_active, had_ch;
+
+			now += rand() % 300;
+			if (rand() % 40 == 0) {
+				/* a reset */
+				CHECK(rtw_csa_pend_reset(&p) == hm.held);
+				memset(&hm, 0, sizeof(hm));
+				continue;
+			}
+			op = rtw_csa_pend_event(&p, ev, ch, count, mode, plan, base + (u32)now, bi);
+
+			had_active = hm.m.active;
+			had_ch = hm.m.ch;
+			act = model_step(&hm.m, ev, ch, count, now, bi);
+			if (!hm.m.active || (ev == EL && ch && (!had_active || had_ch != ch)))
+				hm.quiet = 0;
+			if (act)
+				hm.quiet = 0;
+			if (ev == EL && ch && hm.m.active && hm.m.ch == ch && mode == 1 && plan)
+				hm.quiet = 1;
+			want = (!act && hm.m.active && hm.quiet) ? hm.m.ch : 0;
+			if (act && hm.held == act) {
+				owned = act;
+				hm.held = 0;
+			} else if (hm.held && hm.held != want) {
+				rel = hm.held;
+				hm.held = 0;
+			}
+			if (want && want != hm.held) {
+				take = want;
+				hm.held = want;
+			}
+
+			CHECK(op.act == act && op.release == rel && op.take == take && op.act_owned == owned);
+			if (op.take && rand() % 8 == 0) {
+				rtw_csa_pend_take_failed(&p, op.take);
+				hm.held = 0;
+			}
+			CHECK(p.held == hm.held);
+			if (op.act != act || p.held != hm.held)
+				return;
+		}
+	}
+}
+
 int main(void)
 {
 	fixed_cases();
 	random_histories();
+	hold_cases();
+	hold_histories();
 	printf("bcn-confirm-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }

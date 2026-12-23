@@ -47,17 +47,22 @@ call rtw_csa_pend_frame\(padapter ?, ?pframe \+ WLAN_HDR_A3_LEN \+ _BEACON_IE_OF
 never process_csa_ie\(
 need ^rtw_join_bcn_keys_take\(padapter, pframe, len\);$
 in core/rtw_wlan_util.c rtw_csa_pend_frame
-guard if \(!ch\) \{ => return; before rtw_csa_pend_feed\(padapter, RTW_CSA_EV_ELEM, ch, count\);
-guard if \(is_beacon\) => rtw_csa_pend_feed\(padapter, RTW_CSA_EV_NO_ELEM, 0, 0\);
-call rtw_csa_pend_feed\(padapter, RTW_CSA_EV_ELEM, ch, count\);
+guard if \(!ch\) \{ => return; before rtw_csa_pend_feed\(padapter, RTW_CSA_EV_ELEM, ch, count, mode\);
+guard if \(is_beacon\) => rtw_csa_pend_feed\(padapter, RTW_CSA_EV_NO_ELEM, 0, 0, 0\);
+call rtw_csa_pend_feed\(padapter, RTW_CSA_EV_ELEM, ch, count, mode\);
 in core/rtw_wlan_util.c rtw_csa_pend_feed
-order _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => act = rtw_csa_pend_step\(&pmlmepriv->csa_pend, ev, ch, count, now, bi\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\); => if \(act\)
-guard if \(act\) => rtw_csa_act\(padapter, act\);
+need ^u8 plan_has = ch && rtw_rfctl_chset_has_ch\(rfctl, ch\);$
+order _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => op = rtw_csa_pend_event\(&pmlmepriv->csa_pend, ev, ch, count, mode, plan_has, now, bi\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\); => rtw_csa_hold_release\(padapter, op\.release\);
+guard if \(!rfctl->csa_ch\) => rfctl->csa_ch = op\.take;
+held rtw_csa_pend_take_failed\(&pmlmepriv->csa_pend, op\.take\); => _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\);
+guard if \(op\.act\) => rtw_csa_act\(padapter, op\.act, op\.act_owned\);
 in core/rtw_wlan_util.c rtw_csa_ie_ch
-guard if \(ie\.id == _CH_SWTICH_ANNOUNCE_ && ie\.len >= 3\) \{ => ch = ie\.data\[1\]; => \*count = ie\.data\[2\];
+guard if \(ie\.id == _CH_SWTICH_ANNOUNCE_ && ie\.len >= 3\) \{ => ch = ie\.data\[1\]; => \*count = ie\.data\[2\]; => \*mode = ie\.data\[0\];
 in core/rtw_wlan_util.c
 count 2 ^rtw_csa_act\(
-count 1 rtw_csa_pend_step\(
+never rtw_csa_pend_step\(
+count 1 rtw_csa_pend_event\(
+count 1 ^rfctl->csa_ch = op\.take;$
 
 rule a channel switch action frame acts at once only when the frame itself came protected from the BSSID of the link; every other one is held by the same pending rule as a beacon's element
 in core/rtw_mlme_ext.c on_action_spct
@@ -73,7 +78,7 @@ rule a pending channel switch of an AP that sends no more beacons acts on the wa
 in core/rtw_mlme_ext.c linked_status_chk
 call rtw_csa_pend_tick\(padapter\); inside if \(is_client_associated_to_ap\(padapter\)\) \{
 in core/rtw_wlan_util.c rtw_csa_pend_tick
-call rtw_csa_pend_feed\(padapter, RTW_CSA_EV_TICK, 0, 0\);
+call rtw_csa_pend_feed\(padapter, RTW_CSA_EV_TICK, 0, 0, 0\);
 
 rule a join's beacon keys come from the beacon the join starts on, taken or refused: its own keys or none, never an earlier link's; the link's beacon state starts over there
 in core/rtw_mlme_ext.c OnBeacon
@@ -84,11 +89,25 @@ in core/rtw_mlme_ext.c rtw_join_bcn_keys_take
 guard if \(rtw_get_bcn_keys\(padapter, pframe, len, &recv_beacon\) == _TRUE\) \{ => RTW_INFO\("%s: beacon keys ready\\n", __func__\); => _rtw_memcpy\(&pmlmepriv->cur_beacon_keys, &recv_beacon, sizeof\(recv_beacon\)\);
 need ^_rtw_memset\(&pmlmepriv->cur_beacon_keys, 0, sizeof\(recv_beacon\)\);$
 call pmlmepriv->bcn_keys_differ_told = _FALSE;
-order _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => _rtw_memset\(&pmlmepriv->csa_pend, 0, sizeof\(pmlmepriv->csa_pend\)\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\);
+never pmlmepriv->csa_pend
+in core/rtw_mlme_ext.c rtw_join_bcn_keys_take under CONFIG_DFS
+need ^rtw_csa_pend_end\(padapter\);$
 in core/rtw_mlme_ext.c rtw_ft_update_bcn under CONFIG_RTW_80211R
 need ^rtw_join_bcn_keys_take\(padapter, pframe, len\);$
 never rtw_get_bcn_keys\(|cur_beacon_keys
 in core/rtw_mlme_ext.c
 count 1 ^_rtw_memcpy\(&pmlmepriv->cur_beacon_keys
 count 1 ^pmlmepriv->bcn_keys_differ_told = _FALSE;$
-count 1 ^_rtw_memset\(&pmlmepriv->csa_pend
+never pmlmepriv->csa_pend
+
+rule a channel switch element in mode 1 holds the station's own transmissions from first sight, for a target the plan in force has, and every way out of the pending state lets the hold go: a cancel, the switch, a join, the link lost, the interface down, a protected announcement
+in core/rtw_wlan_util.c rtw_csa_hold_release
+guard if \(ch && rfctl->csa_ch == ch\) => rtw_csa_ch_clear\(padapter\);
+in core/rtw_wlan_util.c rtw_csa_act
+guard if \(rfctl->csa_ch && \(!owned \|\| rfctl->csa_ch != owned\)\) => return;
+in core/rtw_wlan_util.c process_csa_ie
+order _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => owned = rtw_csa_pend_reset\(&pmlmepriv->csa_pend\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\); => rtw_csa_act\(padapter, ch, owned\);
+in core/rtw_wlan_util.c rtw_csa_pend_end
+order _enter_critical_bh\(&pmlmepriv->lock, &irqL\); => held = rtw_csa_pend_reset\(&pmlmepriv->csa_pend\); => _exit_critical_bh\(&pmlmepriv->lock, &irqL\); => rtw_csa_hold_release\(padapter, held\);
+in core/rtw_mlme_ext.c rtw_mlmeext_disconnect under CONFIG_DFS
+call rtw_csa_pend_end\(padapter\);

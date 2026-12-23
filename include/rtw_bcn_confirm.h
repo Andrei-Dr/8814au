@@ -50,6 +50,8 @@ enum rtw_csa_ev {
 struct rtw_csa_pend {
 	u8 active;
 	u8 ch;		/* the target channel */
+	u8 quiet;
+	u8 held;
 	u32 first_ms;	/* first sight */
 	u32 due_ms;	/* the announced time, as a distance from first_ms */
 };
@@ -114,6 +116,37 @@ static inline u8 rtw_csa_pend_step(struct rtw_csa_pend *p, enum rtw_csa_ev ev,
 	act = p->ch;
 	p->active = 0;
 	return act;
+}
+
+struct rtw_csa_hold_op {
+	u8 release;
+	u8 take;
+	u8 act;
+	u8 act_owned;
+};
+
+/* not built yet: no hold is taken or let go */
+static inline struct rtw_csa_hold_op rtw_csa_pend_event(struct rtw_csa_pend *p, enum rtw_csa_ev ev,
+		u8 ch, u8 count, u8 mode, u8 plan_has, u32 now_ms, u16 bi_tu)
+{
+	struct rtw_csa_hold_op op = {0, 0, 0, 0};
+
+	(void)mode;
+	(void)plan_has;
+	op.act = rtw_csa_pend_step(p, ev, ch, count, now_ms, bi_tu);
+	return op;
+}
+
+static inline void rtw_csa_pend_take_failed(struct rtw_csa_pend *p, u8 ch)
+{
+	(void)p;
+	(void)ch;
+}
+
+static inline u8 rtw_csa_pend_reset(struct rtw_csa_pend *p)
+{
+	p->active = 0;
+	return 0;
 }
 
 #endif /* __RTW_BCN_CONFIRM_H__ */
