@@ -492,7 +492,7 @@ static inline char *iwe_stream_rate_process(_adapter *padapter,
 	/* parsing HT_CAP_IE	 */
 	if(is_supported_ht(padapter->registrypriv.wireless_mode)) {
 		p = rtw_get_ie(&pnetwork->network.IEs[ie_offset], _HT_CAPABILITY_IE_, &ht_ielen, pnetwork->network.IELength - ie_offset);
-		if (p && ht_ielen > 0) {
+		if (p && ht_ielen >= sizeof(struct rtw_ieee80211_ht_cap)) {
 			struct rtw_ieee80211_ht_cap *pht_capie;
 			ht_cap = _TRUE;
 			pht_capie = (struct rtw_ieee80211_ht_cap *)(p + 2);
@@ -505,7 +505,7 @@ static inline char *iwe_stream_rate_process(_adapter *padapter,
 	/* parsing VHT_CAP_IE */
 	if(padapter->registrypriv.wireless_mode & WIRELESS_11AC){
 		p = rtw_get_ie(&pnetwork->network.IEs[ie_offset], EID_VHTCapability, &vht_ielen, pnetwork->network.IELength - ie_offset);
-		if (p && vht_ielen > 0) {
+		if (p && vht_ielen >= VHT_CAP_IE_LEN) {
 			u8	mcs_map[2];
 
 			vht_cap = _TRUE;
