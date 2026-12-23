@@ -7,6 +7,7 @@
  * key slot without a key decrypts nothing.
  */
 #include "t.h"
+#include "rtw_memneq.h"
 
 typedef int sint;
 

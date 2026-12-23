@@ -16,6 +16,7 @@
 #define __RTW_SECURITY_H_
 
 #include <rtw_rx_pn.h>
+#include <rtw_memneq.h>
 
 
 #define _NO_PRIVACY_		0x0

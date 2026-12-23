@@ -4487,3 +4487,43 @@ perl s/(\t\t\t\tRTW_INFO\("scanned & pnetwork compare fail\\n"\);\n)/$1\t\t\t\tr
 mutant regression 1909 (bf-entry.rules): both beamforming setups warn again on a station that phydm holds no row for
 file hal/phydm/phydm_beamforming.c
 perl s/(\t\tPHYDM_DBG\(dm, DBG_TXBF, "%s => sta_info\(mac_id:%d\) failed\\n",\n\t\t\t  __func__, sta_idx\);\n)/$1\t\trtw_warn_on(1);\n/g
+
+mutant regression 1960 (rx-mic.rules): BIP compares the received MIC with _rtw_memcmp() again
+file core/rtw_security.c
+perl s/if \(!rtw_memneq\(mic, whdr_pos \+ flen - 8, 8\)\) \{/if (_rtw_memcmp(mic, whdr_pos + flen - 8, 8)) {/
+
+mutant regression 1961 (rx-mic.rules): WEP compares the received ICV byte by byte and stops at the first difference again
+file core/rtw_security.c
+perl s/\treturn !rtw_memneq\(icv, payload \+ length - 4, 4\);/\treturn payload[length - 4] == icv[0] && payload[length - 3] == icv[1] && payload[length - 2] == icv[2] && payload[length - 1] == icv[3];/
+
+mutant regression 1962 (rx-mic.rules): TKIP compares the received ICV byte by byte again, the received byte written first
+file core/rtw_security.c
+perl s/if \(rtw_memneq\(crc, payload \+ length - 4, 4\)\) \{/if (payload[length - 1] != crc[3] || payload[length - 2] != crc[2] || payload[length - 3] != crc[1] || payload[length - 4] != crc[0]) {/
+
+mutant regression 1963 (rx-mic.rules): CCMP compares the received MIC in a loop of its own again
+file core/rtw_security.c
+perl s/\tif \(rtw_memneq\(pframe \+ hdrlen \+ 8 \+ plen - 8, chain_buffer, 8\)\) \{/\tfor (i = 0, j = 0; i < 8; i++)\n\t\tj |= pframe[hdrlen + 8 + plen - 8 + i] ^ chain_buffer[i];\n\tif (j) {/
+
+mutant regression 1964 (rx-mic.rules): TKIP compares the received Michael MIC byte by byte again, the received byte written first
+file core/rtw_recv.c
+perl s/\t\tif \(rtw_memneq\(miccode, pframemic, 8\)\)\n\t\t\tbmic_err = _TRUE;/\t\tfor (i = 0; i < 8; i++) {\n\t\t\tif (*(pframemic + i) != miccode[i])\n\t\t\t\tbmic_err = _TRUE;\n\t\t}/
+
+mutant regression 1965 (rx-mic.rules): TDLS compares the received FTIE MIC with os_memcmp() again
+file core/rtw_security.c
+perl s/if \(!rtw_memneq\(mic, rx_ftie, 16\)\) \{/if (os_memcmp(mic, rx_ftie, 16) == 0) {/
+
+mutant regression 1966 (rx-mic.rules): the compare leaves its loop at the first difference
+file include/rtw_memneq.h
+perl s/(\t\td \|= a\[i\] \^ b\[i\];\n)/$1\t\tif (d)\n\t\t\tbreak;\n/
+
+mutant regression 1967 (rx-mic.rules): the compare stops one byte short of the length
+file include/rtw_memneq.h
+perl s/for \(i = 0; i < len; i\+\+\) \{/for (i = 0; i + 1 < len; i++) {/
+
+mutant regression 1968 (rx-mic.rules): BIP refuses on one byte compared ahead of the constant-time compare
+file core/rtw_security.c
+perl s/(\t\/\* MIC field should be last 8 bytes of packet \(packet without FCS\) \*\/\n)/$1\tif (mic[0] != whdr_pos[flen - 8])\n\t\tgoto BIP_exit;\n/
+
+mutant regression 1969 (rx-mic.rules): the compiler barrier on the accumulator is gone
+file include/rtw_memneq.h
+perl s/\n\t\tOPTIMIZER_HIDE_VAR\(d\);//

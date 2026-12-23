@@ -234,13 +234,17 @@ int rtw_wep_keylen_ok(u32 keylength)
 /* a decrypted WEP body ends in its ICV: the CRC-32 of the rest, little endian */
 static int wep_icv_ok(u8 *payload, sint length)
 {
+	u8 icv[4];
 	u32 crc;
 
 	if (length < 4)
 		return 0;
 	crc = getcrc32(payload, length - 4);
-	return payload[length - 4] == (u8)crc && payload[length - 3] == (u8)(crc >> 8)
-	       && payload[length - 2] == (u8)(crc >> 16) && payload[length - 1] == (u8)(crc >> 24);
+	icv[0] = (u8)crc;
+	icv[1] = (u8)(crc >> 8);
+	icv[2] = (u8)(crc >> 16);
+	icv[3] = (u8)(crc >> 24);
+	return !rtw_memneq(icv, payload + length - 4, 4);
 }
 
 
@@ -929,7 +933,7 @@ u32 rtw_tkip_decrypt(_adapter *padapter, u8 *precvframe)
 
 			*((u32 *)crc) = le32_to_cpu(getcrc32(payload, length - 4));
 
-			if (crc[3] != payload[length - 1] || crc[2] != payload[length - 2] || crc[1] != payload[length - 3] || crc[0] != payload[length - 4]) {
+			if (rtw_memneq(crc, payload + length - 4, 4)) {
 				res = _FAIL;
 			}
 
@@ -1884,9 +1888,7 @@ static sint aes_decipher(u8 *key, uint	hdrlen,
 	 * the first difference is, and without logging what was computed.
 	 * That is the MIC this frame would have needed.
 	 */
-	for (i = 0, j = 0; i < 8; i++)
-		j |= pframe[hdrlen + 8 + plen - 8 + i] ^ chain_buffer[i];
-	if (j) {
+	if (rtw_memneq(pframe + hdrlen + 8 + plen - 8, chain_buffer, 8)) {
 		RTW_INFO("aes_decipher: MIC check failed\n");
 		res = _FAIL;
 	}
@@ -2120,7 +2122,7 @@ u32	rtw_BIP_verify(_adapter *padapter, u8 *whdr_pos, sint flen
 #endif
 
 	/* MIC field should be last 8 bytes of packet (packet without FCS) */
-	if (_rtw_memcmp(mic, whdr_pos + flen - 8, 8)) {
+	if (!rtw_memneq(mic, whdr_pos + flen - 8, 8)) {
 		*ipn = pkt_ipn;
 		res = _SUCCESS;
 	} else
@@ -3292,7 +3294,7 @@ int tdls_verify_mic(u8 *kck, u8 trans_seq,
 		return _FAIL;
 	rx_ftie = ftie + 4;
 
-	if (os_memcmp(mic, rx_ftie, 16) == 0) {
+	if (!rtw_memneq(mic, rx_ftie, 16)) {
 		/* Valid MIC */
 		return _SUCCESS;
 	}

@@ -13,6 +13,7 @@
  * access past the frame.
  */
 #include "t.h"
+#include "rtw_memneq.h"
 
 /* what that part of rtw_security.c takes from the driver's headers */
 typedef unsigned int uint;

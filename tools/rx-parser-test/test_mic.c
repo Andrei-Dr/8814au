@@ -13,11 +13,14 @@
  * - omac1_aes_128() reproduces the AES-128-CMAC answers of the kernel's own
  *   test table, and rtw_secmicsetkey() / rtw_secmicappend() /
  *   rtw_secgetmic() the Michael answers of it (mic_vectors.h).
+ * - rtw_memneq(), the compare of every received MIC, ICV and tag, at each
+ *   of its sites' lengths.
  *
  * Frames sit in heap buffers of their exact size, so the sanitizer sees any
  * access past the frame.
  */
 #include "t.h"
+#include "rtw_memneq.h"
 
 /* what that part of rtw_security.c takes from the driver's headers */
 typedef unsigned int uint;
@@ -215,8 +218,50 @@ static void test_michael(void)
 	}
 }
 
+/*
+ * rtw_memneq() (include/rtw_memneq.h), at the length of every site that
+ * calls it: 4 (the WEP and TKIP ICVs), 8 (the BIP, CCMP and Michael MICs)
+ * and 16 (the TDLS FTIE MIC). Equal bytes are equal; every bit changed at
+ * the first, a middle and the last byte is a difference; a byte behind the
+ * length is not compared. The buffers are of the exact size, so the
+ * sanitizer sees a read past the length.
+ */
+static void test_memneq(void)
+{
+	static const unsigned int lens[] = { 4, 8, 16 };
+	unsigned int l, k, p, bit;
+
+	for (l = 0; l < sizeof(lens) / sizeof(lens[0]); l++) {
+		unsigned int n = lens[l];
+		unsigned int at[3] = { 0, n / 2, n - 1 };
+		u8 *a = malloc(n), *b = malloc(n);
+
+		for (k = 0; k < n; k++)
+			a[k] = b[k] = (u8)(0xa5 ^ (k * 37));
+		CHECK(!rtw_memneq(a, b, n), "rtw_memneq: %u equal bytes differ", n);
+		for (p = 0; p < 3; p++) {
+			for (bit = 0; bit < 8; bit++) {
+				b[at[p]] ^= (u8)(1u << bit);
+				CHECK(rtw_memneq(a, b, n), "rtw_memneq: %u bytes, bit %u of byte %u changed, are equal",
+				      n, bit, at[p]);
+				b[at[p]] ^= (u8)(1u << bit);
+			}
+			b[at[p]] = (u8)~a[at[p]];
+			CHECK(rtw_memneq(a, b, n), "rtw_memneq: %u bytes, byte %u inverted, are equal", n, at[p]);
+			b[at[p]] = a[at[p]];
+		}
+		CHECK(!rtw_memneq(a, b, n), "rtw_memneq: %u bytes differ after being put back", n);
+		b[n - 1] ^= 1;
+		CHECK(!rtw_memneq(a, b, n - 1), "rtw_memneq: a byte behind the length %u is compared", n - 1);
+		free(a);
+		free(b);
+	}
+	CHECK(!rtw_memneq((const u8 *)"", (const u8 *)"", 0), "rtw_memneq: no bytes differ");
+}
+
 void test_mic(void)
 {
+	test_memneq();
 	test_bip_vector();
 	test_cmac();
 	test_michael();

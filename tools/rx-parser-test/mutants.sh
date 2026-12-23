@@ -27,13 +27,13 @@ fail=0 total=0
 # The scratch copy: every header the tests include and every source file the
 # build or the source checks ("make wiring") read.
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_mon_walk.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/rtw_pmf.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_vht.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ioctl_set.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtl8814a_rxparse.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_mon_walk.h "$inc"/rtw_rx_radiotap.h "$inc"/rtw_rx_pn.h "$inc"/rtw_tx_key.h "$inc"/rtw_rx_msdu.h "$inc"/rtw_rx_ie.h "$inc"/rtl8814a_recv.h "$inc"/rtw_rx_agg.h "$inc"/rtw_pppoe_tag.h "$inc"/rtw_br_frame.h "$inc"/rtw_pmf.h "$inc"/rtw_memneq.h "$inc"/wlan_bssdef.h "$inc"/rtw_security.h "$inc"/wifi.h "$inc"/ieee80211.h "$inc"/basic_types.h "$inc"/rtw_ht.h "$inc"/rtw_vht.h "$inc"/rtw_rf.h "$inc"/osdep_service.h "$core"/rtw_security.c "$core"/rtw_ieee80211.c "$core"/rtw_vht.c "$core"/rtw_recv.c "$core"/rtw_br_ext.c "$core"/rtw_mlme_ext.c "$core"/rtw_xmit.c "$core"/rtw_sta_mgt.c "$core"/rtw_debug.c "$core"/rtw_mlme.c "$core"/rtw_cmd.c "$core"/rtw_ioctl_set.c "$core"/rtw_tdls.c "$core"/rtw_ap.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$osdep"/mlme_linux.c "$osdep"/usb_ops_linux.c test_txkey.c "$tmp"/ || exit 2
 	mkdir "$tmp"/cmn_info && cp "$inc"/cmn_info/rtw_sta_info.h "$tmp"/cmn_info/ || exit 2
 	cp "$osdep"/recv_linux.c "$hal"/hal_com.c "$tmp"/ || exit 2
 }
 # a removed guard may leave a variable unused: warnings are not the point here
 build() {
-	rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
+	rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h bip_extract.h michael_extract.h mic_hdr_extract.h
 	make -s OUT="$tmp/t" PARSER_INC="$tmp" CORE="$tmp" TXKEY_SRC="$tmp/test_txkey.c" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1
 }
 # the source checks of "make check" count as part of the run
@@ -924,14 +924,34 @@ mutant "WPS config methods: the first byte not cleared" $I \
 	's/\tdst\[off\] &= ~\(u8\)\(clear >> 8\);\n//'
 
 S=rtw_security.c
+mutant "memneq: the last byte not compared" rtw_memneq.h \
+	's/for \(i = 0; i < len; i\+\+\)/for (i = 0; i + 1 < len; i++)/'
+mutant "memneq: the first byte not compared" rtw_memneq.h \
+	's/\t\td \|= a\[i\] \^ b\[i\];/\t\td |= i ? a[i] ^ b[i] : 0;/'
+mutant "memneq: a difference in the top bit lost" rtw_memneq.h \
+	's/return d != 0;/return (d \& 0x7f) != 0;/'
+mutant "memneq: equal and unequal swapped" rtw_memneq.h \
+	's/return d != 0;/return d == 0;/'
+mutant "BIP: MIC compared at the wrong offset" $S \
+	's/rtw_memneq\(mic, whdr_pos \+ flen - 8, 8\)/rtw_memneq(mic, whdr_pos + flen - 9, 8)/'
+mutant "BIP: seven bytes of the MIC compared" $S \
+	's/rtw_memneq\(mic, whdr_pos \+ flen - 8, 8\)/rtw_memneq(mic, whdr_pos + flen - 8, 7)/'
+mutant "BIP: the IPN stored before the MIC is checked" $S \
+	's/(\tif \(!rtw_memneq\(mic, whdr_pos \+ flen - 8, 8\)\) {\n)\t\t\*ipn = pkt_ipn;\n/\t*ipn = pkt_ipn;\n$1/'
+mutant "BIP: the IPN of a frame taken not stored" $S \
+	's/\t\t\*ipn = pkt_ipn;\n//'
+mutant "BIP: a replayed IPN taken" $S \
+	's/if \(pkt_ipn <= \*ipn\)/if (pkt_ipn < *ipn)/'
 mutant "CCMP: MIC mismatch not reported" $S \
 	's/RTW_INFO\("aes_decipher: MIC check failed\\n"\);\n\t\tres = _FAIL;/RTW_INFO("aes_decipher: MIC check failed\\n");/'
 mutant "CCMP: payload without room for a MIC accepted" $S \
 	's/\tif \(plen < 8\)\n\t\treturn _FAIL;\n//'
 mutant "CCMP: MIC compared at the wrong offset" $S \
-	's/j \|= pframe\[hdrlen \+ 8 \+ plen - 8 \+ i\] \^ chain_buffer\[i\];/j |= pframe[hdrlen + plen - 8 + i] ^ chain_buffer[i];/'
+	's/rtw_memneq\(pframe \+ hdrlen \+ 8 \+ plen - 8, chain_buffer, 8\)/rtw_memneq(pframe + hdrlen + plen - 8, chain_buffer, 8)/'
 mutant "CCMP: only the last byte of the MIC compared" $S \
-	's/j \|= pframe\[hdrlen \+ 8 \+ plen - 8 \+ i\] \^ chain_buffer\[i\];/j = pframe[hdrlen + 8 + plen - 8 + i] ^ chain_buffer[i];/'
+	's/rtw_memneq\(pframe \+ hdrlen \+ 8 \+ plen - 8, chain_buffer, 8\)/rtw_memneq(pframe + hdrlen + 8 + plen - 1, chain_buffer + 7, 1)/'
+mutant "CCMP: seven bytes of the MIC compared" $S \
+	's/rtw_memneq\(pframe \+ hdrlen \+ 8 \+ plen - 8, chain_buffer, 8\)/rtw_memneq(pframe + hdrlen + 8 + plen - 8, chain_buffer, 7)/'
 mutant "CCMP: MIC over one block less of the payload" $S \
 	's/(\tpayload_remainder = \(plen - 8\) % 16;\n\tnum_blocks = \(plen - 8\) \/ 16;\n\n\t\/\* Find start of payload \*\/)/\tpayload_remainder = 0;\n\tnum_blocks = (plen - 8) \/ 16;\n\n\t\/* Find start of payload *\//'
 # errors the two directions would share: only the known answers see these
@@ -1157,11 +1177,11 @@ mutant "defrag: TKIP decrypts with the key in the station entry" $W \
 mutant "defrag: CCMP decrypts with the key in the station entry" $W \
 	's/(\} else \{\n\t+\/\* the pairwise key as RX took it over \(rtw_rx_key_install\(\)\) \*\/\n\t+)prwskey = &stainfo->rx_key\.sw_key\[0\];(\n\t+\}\n\n\t+length = )/$1prwskey = &stainfo->dot118021x_UncstKey.skey[0];$2/'
 mutant "WEP: ICV not compared" $W \
-	's/\treturn payload\[length - 4\] == \(u8\)crc && /\treturn 1 || payload[length - 4] == (u8)crc \&\& /'
+	's/\treturn !rtw_memneq\(icv, payload \+ length - 4, 4\);/\treturn 1 || !rtw_memneq(icv, payload + length - 4, 4);/'
 mutant "WEP: first ICV byte not compared" $W \
-	's/\treturn payload\[length - 4\] == \(u8\)crc && /\treturn /'
+	's/rtw_memneq\(icv, payload \+ length - 4, 4\)/rtw_memneq(icv + 1, payload + length - 3, 3)/'
 mutant "WEP: last ICV byte not compared" $W \
-	's/\n\t       && payload\[length - 2\] == \(u8\)\(crc >> 16\) && payload\[length - 1\] == \(u8\)\(crc >> 24\);/\n\t       \&\& payload[length - 2] == (u8)(crc >> 16);/'
+	's/rtw_memneq\(icv, payload \+ length - 4, 4\)/rtw_memneq(icv, payload + length - 4, 3)/'
 mutant "WEP: body without room for an ICV checked" $W \
 	's/\tif \(length < 4\)\n\t\treturn 0;\n\tcrc = getcrc32/\tcrc = getcrc32/'
 mutant "WEP: a key slot without a key decrypts" $W \
@@ -2066,7 +2086,7 @@ mutant "monwalk: a frame with both errors counted as an ICV error" rtw_rx_mon_wa
 mutant "monwalk: the kept FCS stays on" rtw_rx_mon_walk.h \
 	's/return fcs_kept \? RTW_RX_MON_WALK_TRIM : RTW_RX_MON_WALK_ASIS;/return RTW_RX_MON_WALK_ASIS;/'
 
-rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
+rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h bip_extract.h michael_extract.h mic_hdr_extract.h
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"
 [ "$fail" -eq 0 ]

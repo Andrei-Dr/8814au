@@ -29,6 +29,11 @@ typedef int32_t s32;
 #define WRITE_ONCE(x, v)	((x) = (v))
 #endif
 
+/* the kernel's barrier, as include/linux/compiler.h defines it */
+#ifndef OPTIMIZER_HIDE_VAR
+#define OPTIMIZER_HIDE_VAR(var)	__asm__ ("" : "=r" (var) : "0" (var))
+#endif
+
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(a)	(sizeof(a) / sizeof((a)[0]))
 #endif

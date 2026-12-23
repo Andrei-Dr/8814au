@@ -585,7 +585,7 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe);
 sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 {
 
-	sint	i, res = _SUCCESS;
+	sint	res = _SUCCESS;
 	u32	datalen;
 	u8	miccode[8];
 	u8	bmic_err = _FALSE;
@@ -676,10 +676,8 @@ sint recvframe_chkmic(_adapter *adapter,  union recv_frame *precvframe)
 
 		pframemic = payload + datalen;
 
-		for (i = 0; i < 8; i++) {
-			if (miccode[i] != *(pframemic + i))
-				bmic_err = _TRUE;
-		}
+		if (rtw_memneq(miccode, pframemic, 8))
+			bmic_err = _TRUE;
 
 		/* after the last read of the MIC key: see rtw_rx_tkip_mic_verdict() */
 		smp_rmb();
