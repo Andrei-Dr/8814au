@@ -237,7 +237,7 @@ struct sta_info {
 	u16 RxMgmtFrameSeqNum;
 	u8 tx_q_enable;
 	/* the widths of the driver's struct ht_priv: a class above 7 has no bit; one token per class (RTW_ADDBA_TIDS) */
-	struct { u8 agg_enable_bitmap, candidate_tid_bitmap; u8 tx_amsdu_enable; u8 addba_req_token[8]; } htpriv;
+	struct ht_priv { u8 ht_option, ampdu_enable; u8 agg_enable_bitmap, candidate_tid_bitmap; u8 tx_amsdu_enable; u8 addba_req_token[8]; } htpriv;
 	u8 ht_40mhz_intolerant;
 	_timer dot11w_expire_timer;
 	_timer addba_retry_timer;
@@ -294,7 +294,8 @@ struct ADDBA_request {
 } __attribute__((packed));
 struct mlme_ext_info { u32 state; WLAN_BSSID_EX network; u8 HT_enable; struct ADDBA_request ADDBA_req; };
 struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; u8 ap_stopping; };
-struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; int num_sta_40mhz_intolerant; u8 ht_20mhz_width_req, ht_intolerant_ch_reported; };
+struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; int num_sta_40mhz_intolerant; u8 ht_20mhz_width_req, ht_intolerant_ch_reported;
+	struct { u32 NumTxOkInPeriod; } LinkDetectInfo; };
 struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
 struct recv_priv { _queue free_recv_queue; };
 struct wireless_dev { struct wiphy *wiphy; };
@@ -583,6 +584,10 @@ static inline void recv_answer_class3(_adapter *adapter, u8 *da)
 #define _HT_ADD_INFO_IE_ 61
 #define STA_INFO_UPDATE_BW BIT(0)
 void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr);
+/* what the data path's request for aggregation reads of a frame going out (rtw_issue_addbareq_cmd()) */
+struct pkt_attrib { u8 priority; u8 ra[ETH_ALEN]; struct sta_info *psta; };
+struct xmit_frame { struct pkt_attrib attrib; };
+u8 rtw_addbareq_cmd(_adapter *padapter, u8 tid, u8 *addr);
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl);
 void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags);
 void associated_stainfo_update(_adapter *padapter, struct sta_info *psta, u32 sta_info_type);

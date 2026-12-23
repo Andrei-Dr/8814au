@@ -51,7 +51,7 @@ $(OUT): main.c shim.h extract.h $(INC)/rtw_pmf.h $(INC)/rtw_rx_ie.h $(INC)/rtw_s
 
 # The constants of shim.h, as the driver's headers have them; then the
 # module's functions, cut out whole.
-extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) $(HTH) shim.h
+extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_recv.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(STAH) $(SECH) $(HTH) shim.h
 	@for c in 'include/wifi.h:_STATS_NO_SUPP_ALG_[[:space:]]+= 13,' 'include/wifi.h:_STATS_OUT_OF_AUTH_SEQ_[[:space:]]+= 14,' \
 		'include/wifi.h:_STATS_CHALLENGE_FAIL_[[:space:]]+= 15,' 'include/wifi.h:_STATS_UNABLE_HANDLE_STA_[[:space:]]+= 17,' \
 		'include/wifi.h:#define WLAN_HDR_A3_LEN[[:space:]]+24$$' 'include/ieee80211.h:#define WLAN_STA_MFP BIT\(10\)$$' \
@@ -104,7 +104,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)
 	@# what the link's key says about a data frame, and the delivery gate (without block ack sessions: the frames of the test have none)
 	awk '/^static enum rtw_rx_trust rtw_rx_frame_trust\(/ || /^static int rtw_rx_gate\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_recv.c >> $@
 	@# which ADDBA response answers a request of ours, as the header has it: the block ack handler asks it
-	awk '/^#define RTW_ADDBA_TIDS\t/ { print; print "" } /^static inline (void|int) rtw_addba_(req_sent|rsp_awaited)\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(HTH) >> $@
+	awk '/^#define RTW_ADDBA_TIDS\t/ { print; print "" } /^static inline (void|int) rtw_addba_(req_sent|req_queued|rsp_awaited)\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(HTH) >> $@
 	@# the two action handlers, with the driver's CONFIG_80211N_HT (the body of the first stands under it)
 	echo '#define CONFIG_80211N_HT' >> $@
 	awk '/^unsigned int OnAction_back\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
@@ -119,12 +119,15 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)
 	     /^struct sta_info \*rtw_get_stainfo_locked\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo\(/ || /^struct sta_info \*rtw_get_stainfo_session\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c >> $@
+	@# the data path's request for aggregation: it marks the class and queues the request
+	awk '/^void rtw_issue_addbareq_cmd\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme.c >> $@
 	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' 'static bool rtw_sta_entry_free\(' 'bool rtw_free_stainfo_session\(' 'static void rtw_sta_session_move\(' 'void rtw_sta_session_restart\(' \
 		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_assoc_port_set\(' 'void rtw_ap_group_port_open\(' 'void rtw_tx_key_handover_end\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' \
 		'static enum rtw_rx_trust rtw_rx_frame_trust\(' 'static int rtw_rx_gate\(' '#define RTW_STA_AUTH_ALGO\(' '#define GET_ENCRY_ALGO\(' '#define rtw_ap_bss_keyed\(adapter\) ' '#define rtw_ap_stopping\(adapter\) ' \
 		'#define RTW_EXT_AUTH_STATUS_CMD_LEN[[:space:]]+\(' 'void rtw_set_external_auth_status\(' 'void rtw_cfg80211_external_auth_status\(' \
 		'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' 'struct sta_info \*rtw_get_stainfo_session\(' \
-		'#define RTW_ADDBA_TIDS[[:space:]]' 'static inline void rtw_addba_req_sent\(' 'static inline int rtw_addba_rsp_awaited\('; do \
+		'#define RTW_ADDBA_TIDS[[:space:]]' 'static inline void rtw_addba_req_sent\(' 'static inline void rtw_addba_req_queued\(' 'static inline int rtw_addba_rsp_awaited\(' \
+		'void rtw_issue_addbareq_cmd\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract.h: '$$f' not found once in the sources"; rm -f $@; exit 1; }; done
 
 mutants:

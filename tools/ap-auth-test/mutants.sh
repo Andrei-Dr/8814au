@@ -21,7 +21,7 @@ fail=0 total=0
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" "$tmp/inc" || exit 2
-	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$tmp/core"/ || exit 2
+	cp main.c shim.h Makefile "$tmp"/ && cp "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_ap.c "$core"/rtw_recv.c "$core"/rtw_xmit.c "$tmp/core"/ || exit 2
 	cp "$inc"/sta_info.h "$inc"/rtw_security.h "$inc"/rtw_ht.h "$tmp/inc"/ || exit 2
 	cp "$osdep"/ioctl_cfg80211.c "$tmp/os_dep"/ || exit 2
 }

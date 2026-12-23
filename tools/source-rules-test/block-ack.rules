@@ -44,3 +44,25 @@ order tokens\[tid\] = token; => \*waiting \|= \(u8\)\(1 << tid\);
 in include/rtw_ht.h
 need ^#define RTW_ADDBA_TIDS 8$
 need ^u8 addba_req_token\[RTW_ADDBA_TIDS\];$
+
+# A class is marked as waiting in two places before its request is built:
+# the data path when it queues the request (rtw_issue_addbareq_cmd()) and an
+# AP's check of a silent station (expire_timeout_chk()). The retry timer
+# clears the mark of a request it gives up and leaves the token behind; a
+# mark set again with that token would take the late answer to the request
+# given up as the answer to the next one. So these two set the mark with no
+# token yet (rtw_addba_req_queued()). And a request that could not be queued
+# takes its mark back: no request went out, no timer clears it, and the class
+# would never ask again.
+rule a class is marked as waiting before its request is built with no token yet, and a request that could not be queued takes its mark back
+in core/rtw_mlme.c rtw_issue_addbareq_cmd
+order rtw_addba_req_queued\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, \(u8\)priority\); => if \(rtw_addbareq_cmd\(padapter, \(u8\) priority, pattrib->ra\) != _SUCCESS\)
+guard if \(rtw_addbareq_cmd\(padapter, \(u8\) priority, pattrib->ra\) != _SUCCESS\) => psta->htpriv\.candidate_tid_bitmap &= ~BIT\(\(u8\)priority\);
+count 1 rtw_addbareq_cmd\(
+never candidate_tid_bitmap \|=
+in core/rtw_ap.c expire_timeout_chk
+need ^rtw_addba_req_queued\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, \(u8\)priority\);$
+never candidate_tid_bitmap \|=
+in include/rtw_ht.h rtw_addba_req_queued
+guard if \(tid >= RTW_ADDBA_TIDS\) => return; before (tokens\[tid\] =|\*waiting \|=)
+order tokens\[tid\] = 0; => \*waiting \|= \(u8\)\(1 << tid\);

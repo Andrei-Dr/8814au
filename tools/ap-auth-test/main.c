@@ -1892,6 +1892,18 @@ void process_addba_req(_adapter *padapter, u8 *paddba_req, u8 *addr)
 	memcpy(act.addba_addr, addr, ETH_ALEN);
 }
 void rtw_rx_reorder_stop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl) { act.reorder_stop++; }
+
+/* the data path's request for aggregation (rtw_issue_addbareq_cmd()) queues its command here: @fail, it cannot */
+static struct {
+	int calls, fail;
+	u8 tid;
+} addbareq;
+u8 rtw_addbareq_cmd(_adapter *padapter, u8 tid, u8 *addr)
+{
+	addbareq.calls++;
+	addbareq.tid = tid;
+	return addbareq.fail ? _FAIL : _SUCCESS;
+}
 void update_beacon(_adapter *padapter, u8 ie_id, u8 *oui, u8 tx, u8 flags) { act.beacon++; }
 void associated_stainfo_update(_adapter *padapter, struct sta_info *psta, u32 sta_info_type) { act.sta_update++; }
 
@@ -1944,7 +1956,7 @@ static void rx_addba_rsp(const u8 *ta, u8 token, u8 status, u8 tid, u8 amsdu)
 static void ba_request(struct sta_info *sta, u8 tid, u8 token, int marked)
 {
 	if (marked)
-		sta->htpriv.candidate_tid_bitmap |= BIT(tid);
+		rtw_addba_req_queued(&sta->htpriv.candidate_tid_bitmap, sta->htpriv.addba_req_token, tid);
 	rtw_addba_req_sent(&sta->htpriv.candidate_tid_bitmap, sta->htpriv.addba_req_token, tid, token);
 }
 
@@ -2105,6 +2117,67 @@ static struct sta_info *ba_world(int role, const u8 **peer)
  * timer took before the frame was built; and the answer to an AP's probe of
  * a silent station counts as a sign of life.
  */
+/*
+ * The data path asks for aggregation (rtw_issue_addbareq_cmd(), the module's
+ * own): it marks the class with no token yet and queues the request. The
+ * answer to a request the timer gave up before is no answer while the new
+ * one waits to be built; and a request that could not be queued leaves no
+ * mark, or the class would never ask again (no request, no timer to clear it).
+ */
+static void test_addba_data_path_request(void)
+{
+	static const char *const who[] = { "AP", "station" };
+	struct xmit_frame xf;
+	struct sta_info *c;
+	struct ba_state was;
+	const u8 *peer;
+	int role;
+
+	for (role = 0; role < 2; role++) {
+		c = ba_world(role, &peer);
+		if (!c)
+			continue;
+		c->state |= _FW_LINKED;
+		c->htpriv.ht_option = _TRUE;
+		c->htpriv.ampdu_enable = _TRUE;
+		ad.mlmepriv.LinkDetectInfo.NumTxOkInPeriod = 100;
+		memset(&xf, 0, sizeof(xf));
+		memcpy(xf.attrib.ra, peer, ETH_ALEN);
+		xf.attrib.psta = c;
+		xf.attrib.priority = 3;
+		memset(&addbareq, 0, sizeof(addbareq));
+
+		/* a request for class 3 is given up; the data path marks the class again */
+		ba_request(c, 3, 0x23, 1);
+		ba_timer_gives_up(c);
+		rtw_issue_addbareq_cmd(&ad, &xf);
+		CHECK(addbareq.calls == 1 && addbareq.tid == 3 && (c->htpriv.candidate_tid_bitmap & BIT(3)),
+		      "%s: the data path did not ask for class 3 (queued %d, waiting %#x)", who[role], addbareq.calls, c->htpriv.candidate_tid_bitmap);
+		was = ba_snap(c);
+		rx_addba_rsp(peer, 0x23, 0, 3, 0);
+		CHECK(ba_same(c, &was), "%s: a late answer to a given-up request was taken before the next request was built (aggregation %#x)",
+		      who[role], c->htpriv.agg_enable_bitmap);
+		ba_request(c, 3, 0x24, 0);
+		rx_addba_rsp(peer, 0x24, 0, 3, 0);
+		CHECK(c->htpriv.agg_enable_bitmap & BIT(3), "%s: the answer to the data path's request was not taken (aggregation %#x)",
+		      who[role], c->htpriv.agg_enable_bitmap);
+
+		/* a request that cannot be queued leaves no mark: the next frame asks again */
+		xf.attrib.priority = 6;
+		addbareq.fail = 1;
+		rtw_issue_addbareq_cmd(&ad, &xf);
+		CHECK(addbareq.calls == 2 && !(c->htpriv.candidate_tid_bitmap & BIT(6)),
+		      "%s: a request that could not be queued left its class marked (queued %d, waiting %#x)", who[role], addbareq.calls,
+		      c->htpriv.candidate_tid_bitmap);
+		addbareq.fail = 0;
+		rtw_issue_addbareq_cmd(&ad, &xf);
+		CHECK(addbareq.calls == 3 && (c->htpriv.candidate_tid_bitmap & BIT(6)),
+		      "%s: the class did not ask again after a request that could not be queued (queued %d, waiting %#x)", who[role],
+		      addbareq.calls, c->htpriv.candidate_tid_bitmap);
+		table_ok("the data path's ADDBA request");
+	}
+}
+
 static void test_addba_response_answers_a_request(void)
 {
 	static const char *const who[] = { "AP", "station" };
@@ -2202,6 +2275,26 @@ static void test_addba_response_answers_a_request(void)
 		ba_request(c, 7, 0x60, 0);
 		rx_addba_rsp(peer, 0x60, 0, 7, 0);
 		CHECK(c->htpriv.agg_enable_bitmap & BIT(7), "%s: the answer to a request whose mark the timer took was not taken (aggregation %#x)",
+		      who[role], c->htpriv.agg_enable_bitmap);
+
+		/*
+		 * The timer gave a request up, and the class is marked again before
+		 * the next request is built (the data path queued it; an AP's check
+		 * of a silent station): the mark carries no token yet, so a late
+		 * answer to the request given up is no answer. The next request's
+		 * answer is.
+		 */
+		c->htpriv.agg_enable_bitmap &= ~BIT(5);
+		ba_request(c, 5, 0x45, 1);
+		ba_timer_gives_up(c);
+		rtw_addba_req_queued(&c->htpriv.candidate_tid_bitmap, c->htpriv.addba_req_token, 5);
+		was = ba_snap(c);
+		rx_addba_rsp(peer, 0x45, 0, 5, 0);
+		CHECK(ba_same(c, &was), "%s: a late answer to a given-up request was taken after the class was marked again (aggregation %#x)",
+		      who[role], c->htpriv.agg_enable_bitmap);
+		ba_request(c, 5, 0x46, 0);
+		rx_addba_rsp(peer, 0x46, 0, 5, 0);
+		CHECK(c->htpriv.agg_enable_bitmap & BIT(5), "%s: the answer to the request after a given-up one was not taken (aggregation %#x)",
 		      who[role], c->htpriv.agg_enable_bitmap);
 
 		/*
@@ -3171,6 +3264,7 @@ int main(void)
 	test_no_ds_bits_to_an_ap();
 	test_action_needs_an_association();
 	test_addba_response_answers_a_request();
+	test_addba_data_path_request();
 	test_coexistence_report_of_every_entry();
 	test_handshake_before_the_key();
 	test_port_at_authentication();
