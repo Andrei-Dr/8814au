@@ -510,6 +510,16 @@ rule a linked station's keep-alive round is skipped while the radio is away from
 in core/rtw_mlme_ext.c linked_status_chk
 guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return; before (chk_ap_is_alive\(|pmlmeext->retry\+\+;)
 
+# The same round of an ad hoc (IBSS) member counts down each peer it did
+# not hear and ends the peers that run out. Away from the operating
+# channel no peer could be heard: the walk waits for the channel, and the
+# marks of what was received stay for the next round there.
+rule an ad hoc member's expiry round of its peers is skipped while the radio is away from the operating channel: no peer counted as missed, the marks of what was received kept for the next round
+in core/rtw_mlme_ext.c linked_status_chk
+call _rtw_init_listhead\(&dlist\); inside if \(is_client_associated_to_ibss\(padapter\) && rtw_radio_on_oper_ch\(padapter\) == _TRUE\) \{
+count 1 is_client_associated_to_ibss\(
+count 1 chk_adhoc_peer_is_alive\(
+
 rule an AP's expiry round of its stations (the keep-alive probes, the aging, the alive checks) is skipped while the radio is away from the operating channel
 in core/rtw_mlme.c rtw_iface_dynamic_check_timer_handlder
 call expire_timeout_chk\(adapter\); inside if \(rtw_radio_on_oper_ch\(adapter\) == _TRUE\)

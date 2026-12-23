@@ -2297,6 +2297,10 @@ mutant regression 2428 (rx.rules): the abandonment of an SA Query settles a proc
 file core/rtw_mlme_ext.c
 perl s/if \(psta->sa_query_since == since && rtw_sta_timer_due/if (rtw_sta_timer_due/
 
+mutant regression 2429 (rx.rules): an ad hoc member counts its peers as missed while the radio is away from the operating channel
+file core/rtw_mlme_ext.c
+perl s/\} else if \(is_client_associated_to_ibss\(padapter\) && rtw_radio_on_oper_ch\(padapter\) == _TRUE\) \{/} else if (is_client_associated_to_ibss(padapter)) {/
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s
