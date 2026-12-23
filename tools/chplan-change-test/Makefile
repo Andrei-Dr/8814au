@@ -83,6 +83,24 @@ chf_extract.h: $(INC)/rtw_mlme_ext.h
 	awk '/^enum \{$$/ { b = $$0; e = 1; next } e { b = b "\n" $$0 } e && /^\};/ { if (b ~ /RTW_CHF_2G = BIT0/) print b; e = 0 }' $< > $@
 	@grep -q 'RTW_CHF_NO_IR' $@ || { echo "$@: the RTW_CHF_ flags not found in $<"; rm -f $@; exit 1; }
 
+# The channel an AP interface picks for itself: a part of `make check`. The
+# choice and the rule of the set are those of the fallback test above; the
+# function that asks them is cut out of core/rtw_ap.c whole.
+APPICK := appick_test
+
+.PHONY: appick-check
+check: appick-check
+appick-check: $(APPICK)
+	./$(APPICK)
+
+$(APPICK): appick_test.c appick_shim.h chf_extract.h choose_extract.h apchoose_extract.h $(INC)/rtw_chplan_rules.h
+	$(CC) $(CFLAGS) $(SCAN_WARN) -Wno-unused-parameter -o $@ appick_test.c
+
+apchoose_extract.h: $(CORE)/rtw_ap.c
+	awk '/^static bool rtw_ap_choose_chbw\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@grep -q '^static bool rtw_ap_choose_chbw(' $@ && grep -q '^}' $@ || \
+		{ echo "$@: rtw_ap_choose_chbw() not found in $<"; rm -f $@; exit 1; }
+
 chplancmd_extract.h: $(CORE)/rtw_cmd.c
 	awk '/^u8 _rtw_set_chplan_cmd\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
 	@grep -q '^u8 _rtw_set_chplan_cmd(' $@ && grep -q '^}' $@ || \
@@ -92,4 +110,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(SCAN) $(EXTRACTS) $(FALLBACK) $(FB_EXTRACTS) *.dSYM mutant.* audit.tmp scan.tmp fence.tmp mk.tmp mkall.tmp
+	rm -rf $(OUT) $(SCAN) $(EXTRACTS) $(FALLBACK) $(FB_EXTRACTS) $(APPICK) apchoose_extract.h *.dSYM mutant.* audit.tmp scan.tmp fence.tmp mk.tmp mkall.tmp
