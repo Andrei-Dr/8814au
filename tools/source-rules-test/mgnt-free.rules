@@ -33,3 +33,15 @@ need ^set_frame_sub_type\(pwlanhdr, pkt_type\);$
 never ^goto
 count 1 alloc_mgtxmitframe\(
 count 1 dump_mgntframe\(
+
+# The builder of the WNM action frames is not in the module's build
+# (CONFIG_RTW_WNM). A build that sets the option has the same kind of exit:
+# the arm of the switch over the action for an action it builds no frame
+# for. The two actions it builds a frame for keep their arms.
+rule a WNM action frame that is not built gives its buffer and its frame back to the pools before the builder leaves, and the builder has no other exit between the allocation and the hand-over
+in core/rtw_mlme_ext.c rtw_wnm_issue_action under CONFIG_RTW_WNM
+order if \(\(pmgntframe = alloc_mgtxmitframe\(pxmitpriv\)\) == NULL\) => return ?; => default: => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => return ?; => dump_mgntframe\(padapter, pmgntframe\);
+order switch \(action\) \{ => case RTW_WLAN_ACTION_WNM_BTM_QUERY: => break; => case RTW_WLAN_ACTION_WNM_BTM_RSP: => break; => default: => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);
+never ^goto
+count 1 alloc_mgtxmitframe\(
+count 1 dump_mgntframe\(
