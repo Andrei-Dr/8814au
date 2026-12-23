@@ -5229,7 +5229,7 @@ perl s/(recv_beacon\.ch, recv_beacon\.bw, recv_beacon\.offset\)\)\n\t\t\tgoto )e
 
 mutant regression 2161 (beacon-link.rules): a beacon whose name or security elements differ from the join's ends the link again
 file core/rtw_wlan_util.c
-perl s/(_rtw_memcmp\(&tmp_beacon, &recv_beacon, sizeof\(recv_beacon\)\) == _FALSE\)\n\t\tgoto )exit_success;/$1exit;/
+perl s/(_rtw_memcmp\(&tmp_beacon, &recv_beacon, sizeof\(recv_beacon\)\) == _FALSE\)\n\t\t\tgoto )exit_success;/$1exit;/
 
 mutant regression 2162 (beacon-link.rules): the message and the two key dumps are told for every beacon
 file core/rtw_wlan_util.c
