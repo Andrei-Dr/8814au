@@ -724,7 +724,7 @@ struct recv_priv {
 #endif
 
 	/* For display the phy informatiom */
-	/* when this interface last answered a class 3 frame from a peer it has no association with (recv_answer_class3()); 0: never */
+	/* when this interface last answered a class 2 or class 3 frame with a deauthentication (rtw_rx_answer_deauth()); 0: never */
 	unsigned long class3_answer_time;
 
 	u8 is_signal_dbg;	/* for debug */
@@ -1215,5 +1215,6 @@ void rtw_rx_key_switch_begin(_adapter *adapter, struct rtw_rx_key *key, u8 gen);
 void rtw_rx_key_switch_end(_adapter *adapter, struct sta_info *psta, struct rtw_rx_key *key, u8 gen);
 s32 pre_recv_entry(union recv_frame *precvframe, u8 *pphy_status);
 void count_rx_stats(_adapter *padapter, union recv_frame *prframe, struct sta_info *sta);
+void rtw_rx_answer_deauth(_adapter *adapter, u8 *da, u16 reason);
 
 #endif

@@ -2317,6 +2317,10 @@ mutant regression 2433 (rx.rules): an AP takes an association request wherever t
 file core/rtw_mlme_ext.c
 perl s/(\t \* operating channel\.\n\t \*\/\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/
 
+mutant regression 2434 (rx.rules): an AP refuses a request of a station that has not authenticated around the limit again
+file core/rtw_mlme_ext.c
+perl s/rtw_rx_answer_deauth\(padapter, get_addr2_ptr\(pframe\), status\);/issue_deauth(padapter, (void *)get_addr2_ptr(pframe), status);/
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s

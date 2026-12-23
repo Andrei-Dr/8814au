@@ -3421,7 +3421,13 @@ unsigned int OnAssocReq(_adapter *padapter, union recv_frame *precv_frame)
 asoc_class2_error:
 
 #ifdef CONFIG_NATIVEAP_MLME
-	issue_deauth(padapter, (void *)get_addr2_ptr(pframe), status);
+	/*
+	 * Limited as the answer to a class 3 frame is (rtw_rx_answer_deauth()):
+	 * anyone can send this request as often as it likes, and each drew a
+	 * deauthentication. A station that has not authenticated and is not
+	 * told within the interval times out its association and authenticates.
+	 */
+	rtw_rx_answer_deauth(padapter, get_addr2_ptr(pframe), status);
 #endif
 
 	return _FAIL;

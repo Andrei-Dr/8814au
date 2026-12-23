@@ -86,6 +86,8 @@ mutant "the refusal of an SAE frame sent while the radio is away" $M \
 	's/(\/\* the refusal of an SAE frame taken away[^\n]*\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/'
 mutant "an association request taken while the radio is away from the operating channel" $M \
 	's/(\t \* operating channel\.\n\t \*\/\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/'
+mutant "the refusal of a station that has not authenticated sent around the limit" $M \
+	's/rtw_rx_answer_deauth\(padapter, get_addr2_ptr\(pframe\), status\);/issue_deauth(padapter, (void *)get_addr2_ptr(pframe), status);/'
 mutant "an associated station without PMF not kept" $M \
 	's/\tkeep = associated;\n/\tkeep = _FALSE;\n/'
 mutant "the end of an exchange read from the state" $M \

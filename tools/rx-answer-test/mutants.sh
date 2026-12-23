@@ -43,9 +43,11 @@ mutant() {
 MAY='\tif \(rtw_rx_may_answer\(adapter\) != _TRUE\)\n\t\treturn;\n'
 mutant "the answer is sent without the test of where the radio is" $RECV "s/$MAY\n//"
 mutant "the test of where the radio is, turned around" $RECV 's/rtw_rx_may_answer\(adapter\) != _TRUE/rtw_rx_may_answer(adapter) == _TRUE/'
-mutant "the test of where the radio is, behind the send" $RECV "s/($MAY)\n(.*?)(\tissue_deauth\(adapter, da, [A-Z0-9_]+\);\n)/\$2\$3\$1/s"
+mutant "the test of where the radio is, behind the send" $RECV "s/($MAY)\n(.*?)(\tissue_deauth\(adapter, da, [A-Za-z0-9_]+\);\n)/\$2\$3\$1/s"
 mutant "a frame refused for where the radio is takes the interval" $RECV "s/($MAY)\n(.*?\t\treturn;\n)(\n\tRTW_INFO)/\$2\$1\$3/s"
 mutant "the stamp of the last answer is never written" $RECV 's/cmpxchg\(&precvpriv->class3_answer_time, last, now\) != last/READ_ONCE(precvpriv->class3_answer_time) != last/'
+mutant "the limited answer sends the class 3 reason whatever it is given" $RECV 's/issue_deauth\(adapter, da, reason\);/issue_deauth(adapter, da, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);/'
+mutant "the limited answer takes a stamp of its own for the class 2 answer" $RECV 's/(\tlast = READ_ONCE\(precvpriv->class3_answer_time\);\n)/\tif (reason != WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA) { issue_deauth(adapter, da, reason); return; }\n$1/'
 mutant "the stamp of the last answer is shared by every interface" $RECV 's/struct recv_priv \*precvpriv = &adapter->recvpriv;\n(\tu32 interval_ms)/static struct recv_priv shared;\n\tstruct recv_priv *precvpriv = &shared;\n$1/'
 mutant "no interval between two answers" $RECV 's/if \(last != 0 && rtw_get_passing_time_ms\(last\) <= interval_ms\)/if (last != 0 \&\& rtw_get_passing_time_ms(last) > interval_ms)/'
 mutant "an AP keeps the interval of a station" $RECV 's/MLME_IS_AP\(adapter\) \? 100 : 10000/MLME_IS_AP(adapter) ? 10000 : 10000/'

@@ -287,22 +287,30 @@ in core/rtw_recv.c
 never rtw_xmit(_entry)?\(
 
 # A data frame from a peer the interface has no association with is answered
-# with a deauthentication. Whoever sends the frame picks the moment and the
-# channel: the answer is sent in one place, behind the test of where the radio
-# is and behind a limit the interface keeps for itself (tools/rx-answer-test
-# runs the function; these rules hold that nothing sends around it).
-rule the answer to a data frame from a peer without an association is sent in one place, behind the test of where the radio is and the limit per interface
-in core/rtw_recv.c recv_answer_class3
+# with a deauthentication, and so is an AP's association request from a
+# station that has not authenticated. Whoever sends the frame picks the
+# moment and the channel: the answer is sent in one place, behind the test of
+# where the radio is and behind a limit the interface keeps for itself, one
+# for both classes (tools/rx-answer-test runs the function; these rules hold
+# that nothing sends around it).
+rule the answer to a data frame from a peer without an association, and an AP's refusal of a request from a station that has not authenticated, are sent in one place, behind the test of where the radio is and the limit per interface
+in core/rtw_recv.c rtw_rx_answer_deauth
 guard if \(rtw_rx_may_answer\(adapter\) != _TRUE\) => return; before last = READ_ONCE\(precvpriv->class3_answer_time\);
 call if \(cmpxchg\(&precvpriv->class3_answer_time, last, now\) != last\) before issue_deauth\(
 count 1 issue_deauth\(
 never static (struct|systime|unsigned|u32|u8) 
+in core/rtw_recv.c recv_answer_class3
+need ^rtw_rx_answer_deauth\(adapter, da, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA\);$
+never issue_deauth\(
 in core/rtw_recv.c ap2sta_data_frame
 never issue_deauth\(
 count 2 recv_answer_class3\(
 in core/rtw_recv.c sta2ap_data_frame
 never issue_deauth\(
 count 2 recv_answer_class3\(
+in core/rtw_mlme_ext.c OnAssocReq
+need ^rtw_rx_answer_deauth\(padapter, get_addr2_ptr\(pframe\), status\);$
+never issue_deauth\(
 in core/rtw_xmit.c rtw_rx_may_answer
 guard if \(!MLME_IS_ASOC\(adapter\)\) => return _FALSE; before return rtw_xmit_radio_held\(adapter\) == _TRUE \? _FALSE : _TRUE;
 in core/rtw_xmit.c rtw_xmit_ac_blocked

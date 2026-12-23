@@ -1547,20 +1547,24 @@ static struct sta_info *recv_get_stainfo(_adapter *adapter, const u8 *ta, u32 *s
 }
 
 /*
- * The answer to a data frame from a peer this interface has no association
- * with, a frame of a class that peer may not send it: a deauthentication,
- * reason 7. Anyone can send such a frame, at any moment and as often as it
- * likes, so the answer is sent only where an answer may go out
- * (rtw_rx_may_answer(): not while a scan has the radio, not from an
- * interface that is not in the linked state, which an AP that was stopped
- * keeps until it is cleared), and at most once per interval per
- * interface. A station's interval is the 10 s the one limited place had; an
- * AP's is 100 ms, so that the stations a restart left behind are each told.
- * The stamp is the interface's own and is taken with cmpxchg(): of two
- * contexts that see the same stamp one answers. A frame refused for where
- * the radio is does not take it.
+ * The deauthentication that answers a frame of a class its sender may not
+ * send this interface: a data frame from a peer it has no association with
+ * (class 3, reason 7, recv_answer_class3()), and an AP's refusal of an
+ * association request from a station that has not authenticated (class 2,
+ * OnAssocReq()), with the reason the caller gives. Anyone can send such a
+ * frame, at any moment and as often as it likes, so the answer is sent only
+ * where an answer may go out (rtw_rx_may_answer(): not while a scan has the
+ * radio, not from an interface that is not in the linked state, which an AP
+ * that was stopped keeps until it is cleared), and at most once per
+ * interval per interface, both classes together. A station's interval is
+ * the 10 s the one limited place had; an AP's is 100 ms, so that the
+ * stations a restart left behind are each told. The stamp is the
+ * interface's own and is taken with cmpxchg(): of two contexts that see the
+ * same stamp one answers. A frame refused for where the radio is does not
+ * take it. A sender that is refused asks again: a station that has not
+ * authenticated authenticates, or times out its association and does.
  */
-static void recv_answer_class3(_adapter *adapter, u8 *da)
+void rtw_rx_answer_deauth(_adapter *adapter, u8 *da, u16 reason)
 {
 	struct recv_priv *precvpriv = &adapter->recvpriv;
 	u32 interval_ms = MLME_IS_AP(adapter) ? 100 : 10000;
@@ -1578,8 +1582,14 @@ static void recv_answer_class3(_adapter *adapter, u8 *da)
 	if (cmpxchg(&precvpriv->class3_answer_time, last, now) != last)
 		return;
 
-	RTW_INFO(ADPT_FMT" issue_deauth to " MAC_FMT " for the reason(7)\n", ADPT_ARG(adapter), MAC_ARG(da));
-	issue_deauth(adapter, da, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
+	RTW_INFO(ADPT_FMT" issue_deauth to " MAC_FMT " for the reason(%u)\n", ADPT_ARG(adapter), MAC_ARG(da), reason);
+	issue_deauth(adapter, da, reason);
+}
+
+/* the answer to a data frame from a peer this interface has no association with */
+static void recv_answer_class3(_adapter *adapter, u8 *da)
+{
+	rtw_rx_answer_deauth(adapter, da, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);
 }
 
 sint ap2sta_data_frame(
