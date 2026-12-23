@@ -1,0 +1,17 @@
+# The VHT part of a join request is built from the scan entry's elements.
+# Its width tests start from the HT operation element's primary channel,
+# a byte of the beacon. The channel the join is for is the entry's own
+# (DSConfig): the candidate tests held it to the channel set, and the HT
+# part of the request is built for it. An HT operation element that names
+# another channel, or one the channel set lacks, describes no width of
+# this BSS. The request then carries no VHT elements, as for an element
+# that is missing, and the warning on the width it tunes never fires.
+
+rule the VHT part of a join request is built only for the channel the join is for
+in core/rtw_vht.c rtw_restructure_vht_ie
+order oper_ch = GET_HT_OP_ELE_PRI_CHL\(ht_op_ie \+ 2\); => if \(oper_ch != channel \|\| !rtw_rfctl_chset_is_chbw_valid\(rfctl, oper_ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\) \{
+guard if \(oper_ch != channel \|\| !rtw_rfctl_chset_is_chbw_valid\(rfctl, oper_ch, CHANNEL_WIDTH_20, HAL_PRIME_CHNL_OFFSET_DONT_CARE\)\) \{ => goto exit; before \*pout_len \+= rtw_build_vht_cap_ie\(padapter, out_ie \+ \*pout_len\);
+count 1 oper_ch =
+rule the join gives the VHT part of its request the entry's own channel
+in core/rtw_cmd.c rtw_joinbss_cmd
+count 1 rtw_restructure_vht_ie\(padapter, &pnetwork->network\.IEs\[0\], &psecnetwork->IEs\[0\], pnetwork->network\.IELength, &psecnetwork->IELength, pnetwork->network\.Configuration\.DSConfig\);

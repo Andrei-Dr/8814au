@@ -14,6 +14,10 @@
  *
  * rtw_check_for_vht20() still drops the VHT operation element's 80 MHz of
  * an AP beacon whose HT part is 20 MHz, as before.
+ *
+ * rtw_bss_get_chbw(), the join's reading, takes the entry's own channel:
+ * elements that name another one describe no width of the BSS, so the join
+ * is 20 MHz wide with no side there, and no warning.
  */
 #include <stdlib.h>
 #include <string.h>
@@ -110,7 +114,45 @@ static const char *desc(const struct combo *c)
 	return s;
 }
 
-static unsigned long combos, changed;
+static unsigned long combos, changed, mismatched;
+
+/*
+ * The join's reading: the elements' channel must be the entry's own
+ * (DSConfig, the one the candidate tests held to the channel set). Elements
+ * that name another channel describe no width of this BSS: 20 MHz with no
+ * side on the entry's channel, and no warning.
+ */
+static void bss_one(const struct combo *c, struct ies *b)
+{
+	static const u32 dscfgs[] = { 36, 40, 149 };
+	static WLAN_BSSID_EX bss;
+	unsigned int i;
+
+	for (i = 0; i < sizeof(dscfgs) / sizeof(dscfgs[0]); i++) {
+		u8 ic, ib, io, ch, bw, off;
+
+		memset(bss.IEs, 0, sizeof(NDIS_802_11_FIXED_IEs));
+		memcpy(bss.IEs + sizeof(NDIS_802_11_FIXED_IEs), b->buf, b->len);
+		bss.IELength = sizeof(NDIS_802_11_FIXED_IEs) + b->len;
+		bss.Configuration.DSConfig = dscfgs[i];
+
+		rtw_ies_get_chbw(b->buf, b->len, &ic, &ib, &io, 1, 1);
+		n_warn = 0;
+		rtw_bss_get_chbw(&bss, &ch, &bw, &off, 1, 1);
+
+		CHECK(n_warn == 0, "%s DSConfig %u: a warning", desc(c), dscfgs[i]);
+		if (ic == 0 || ic == dscfgs[i]) {
+			CHECK(ch == dscfgs[i] && bw == ib && off == io,
+			      "%s DSConfig %u: ch %u bw %u offset %u, the elements say bw %u offset %u",
+			      desc(c), dscfgs[i], ch, bw, off, ib, io);
+		} else {
+			mismatched++;
+			CHECK(ch == dscfgs[i] && bw == CHANNEL_WIDTH_20 && off == DC,
+			      "%s DSConfig %u: the elements name ch %u; ch %u bw %u offset %u, must be 20 MHz on ch %u",
+			      desc(c), dscfgs[i], ic, ch, bw, off, dscfgs[i]);
+		}
+	}
+}
 
 static void one(const struct combo *c)
 {
@@ -120,6 +162,7 @@ static void one(const struct combo *c)
 
 	build(&b, c);
 	combos++;
+	bss_one(c, &b);
 
 	for (i = 0; i < sizeof(req) / sizeof(req[0]); i++) {
 		u8 bc, bb, bo, nc, nb, no;
@@ -254,9 +297,10 @@ int main(void)
 	named();
 
 	CHECK(changed > 0, "no combination had a width over 20 MHz with no side before: the test reads nothing");
+	CHECK(mismatched > 0, "no element named another channel than the entry's: the join's reading is not tested");
 
-	printf("bss-chbw-test: %lu checks, %lu failures (%lu combinations, %lu answers that were wider than 20 MHz with no side)\n",
-	       checks, failures, combos, changed);
+	printf("bss-chbw-test: %lu checks, %lu failures (%lu combinations, %lu answers that were wider than 20 MHz with no side, %lu joins whose elements name another channel)\n",
+	       checks, failures, combos, changed, mismatched);
 	return failures ? 1 : 0;
 }
 
