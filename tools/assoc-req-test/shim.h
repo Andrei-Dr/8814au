@@ -288,6 +288,9 @@ struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
 void rtw_sa_query_start(_adapter *padapter, struct sta_info *psta);
 void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *pstat, int pkt_type);
 int issue_deauth(_adapter *padapter, unsigned char *da, unsigned short reason);
+/* the refusal limited per interface (rtw_rx_answer_deauth(), core/rtw_recv.c), and whether the radio is on the operating channel: main.c */
+void rtw_rx_answer_deauth(_adapter *adapter, u8 *da, u16 reason);
+bool rtw_radio_on_oper_ch(_adapter *adapter);
 void report_add_sta_event(_adapter *padapter, unsigned char *MacAddr);
 void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta);
 void sta_info_update(_adapter *padapter, struct sta_info *psta);

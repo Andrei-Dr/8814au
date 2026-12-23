@@ -78,6 +78,7 @@ static struct {
 	struct answer rsp;
 	int deauth_n;
 	u16 deauth_reason;
+	int deauth_limited;	/* of them, through the per-interface limit */
 	int sa_query_n;
 	int join_n, update_n, event_n;
 	unsigned long join_at, update_at, event_at;
@@ -156,6 +157,24 @@ int issue_deauth(_adapter *padapter, unsigned char *da, unsigned short reason)
 	rec.deauth_n++;
 	rec.deauth_reason = reason;
 	return _SUCCESS;
+}
+
+/*
+ * The refusal of a station the AP does not take goes out through the limit
+ * the class 3 answer has (tools/ap-auth-test and tools/rx-answer-test test
+ * the limit itself): a recorder, counted as a deauthentication.
+ */
+void rtw_rx_answer_deauth(_adapter *adapter, u8 *da, u16 reason)
+{
+	rec.deauth_limited++;
+	issue_deauth(adapter, da, reason);
+}
+
+/* while a scan has the radio away from the operating channel (tools/ap-auth-test tests the AP's answers) */
+static bool radio_away;
+bool rtw_radio_on_oper_ch(_adapter *adapter)
+{
+	return radio_away ? _FALSE : _TRUE;
 }
 
 void bss_cap_update_on_sta_join(_adapter *padapter, struct sta_info *psta)
@@ -852,6 +871,9 @@ static void test_exits_ahead_of_the_request(void)
 	ad.mlmeextpriv.ap_stopping = 1;
 	CHECK(rx() == _FAIL && !rec.rsp.n && !rec.deauth_n && !memcmp(&before, s, sizeof(before)), "a request to an AP that stops did something");
 	ad.mlmeextpriv.ap_stopping = 0;
+	radio_away = 1;
+	CHECK(rx() == _FAIL && !rec.rsp.n && !rec.deauth_n && !memcmp(&before, s, sizeof(before)), "a request taken while the radio is away from the operating channel did something");
+	radio_away = 0;
 
 	/* shorter than its fixed fields */
 	flen = 27;
@@ -860,14 +882,14 @@ static void test_exits_ahead_of_the_request(void)
 	/* a station the AP does not know, and one that has not authenticated */
 	build(&full_join);
 	frame[15] ^= 1;
-	CHECK(rx() == _FAIL && !rec.rsp.n && rec.deauth_n == 1 && rec.deauth_reason == _RSON_CLS2_ && !memcmp(&before, s, sizeof(before)),
+	CHECK(rx() == _FAIL && !rec.rsp.n && rec.deauth_n == 1 && rec.deauth_limited == 1 && rec.deauth_reason == _RSON_CLS2_ && !memcmp(&before, s, sizeof(before)),
 	      "a request of an unknown station: %d answers, %d deauthentications", rec.rsp.n, rec.deauth_n);
 	world(AP_WPA2, 0);
 	s = station(0x5a, 0, WLAN_AUTH_OPEN);
 	s->state = 0x80;
 	build(&full_join);
 	memcpy(&before, s, sizeof(before));
-	CHECK(rx() == _FAIL && !rec.rsp.n && rec.deauth_n == 1 && rec.deauth_reason == _RSON_CLS2_ && !memcmp(&before, s, sizeof(before)),
+	CHECK(rx() == _FAIL && !rec.rsp.n && rec.deauth_n == 1 && rec.deauth_limited == 1 && rec.deauth_reason == _RSON_CLS2_ && !memcmp(&before, s, sizeof(before)),
 	      "a request of a station that has not authenticated: %d answers, %d deauthentications", rec.rsp.n, rec.deauth_n);
 
 	/* SAE that waits for the verdict of its authentication */

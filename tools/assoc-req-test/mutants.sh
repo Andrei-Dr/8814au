@@ -86,6 +86,10 @@ mutant "the station's entry is told it is a P2P device ahead of the AID" $M \
 	's/\t\t\treq->is_p2p_device = _TRUE;\n/\t\t\tpstat->is_p2p_device = _TRUE;\n/'
 mutant "the P2P status of an accepted request goes to the station's entry at once" $M \
 	's/(\t\}\n)\treq->p2p_status_code = p2p_status_code;\n/$1\tpstat->p2p_status_code = p2p_status_code;\n/'
+mutant "a request taken while the radio is away from the operating channel goes on" $M \
+	's/(\t \* operating channel\.\n\t \*\/\n)\tif \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\)\n\t\treturn _FAIL;\n/$1/'
+mutant "the refusal of a station that has not authenticated sent around the limit" $M \
+	's/\trtw_rx_answer_deauth\(padapter, get_addr2_ptr\(pframe\), status\);\n/\tissue_deauth(padapter, get_addr2_ptr(pframe), status);\n/'
 
 # where the entry takes the scratch
 mutant "the entry takes the scratch ahead of the AID" $M \
