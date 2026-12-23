@@ -1581,6 +1581,21 @@ static const struct {
 	{ 2, 4, RF_2T4R }, { 3, 3, RF_3T3R }, { 3, 4, RF_3T4R }, { 4, 4, RF_4T4R },
 };
 
+/* the even types by stream count, stated apart from the header: 1 to 4 */
+static const enum rf_type nss_even[] = { RF_1T1R, RF_2T2R, RF_3T3R, RF_4T4R };
+
+/* a pair without a type of its own: the smaller side on both, one to four streams */
+static enum rf_type nss_fallback(int tx, int rx)
+{
+	int n = tx < rx ? tx : rx;
+
+	if (n < 1)
+		n = 1;
+	if (n > 4)
+		n = 4;
+	return nss_even[n - 1];
+}
+
 static void test_sta_mimo_type_all(void)
 {
 	int tx, rx;
@@ -1588,7 +1603,7 @@ static void test_sta_mimo_type_all(void)
 
 	for (tx = -2; tx <= 9; tx++) {
 		for (rx = -2; rx <= 9; rx++) {
-			enum rf_type t = RF_TYPE_MAX, want = RF_1T1R;
+			enum rf_type t = RF_TYPE_MAX, want = nss_fallback(tx, rx);
 			bool listed = false, got;
 
 			for (i = 0; i < sizeof(nss_pairs) / sizeof(nss_pairs[0]); i++) {
@@ -1598,7 +1613,11 @@ static void test_sta_mimo_type_all(void)
 				}
 			}
 			got = rtw_sta_mimo_type((s8)tx, (s8)rx, &t);
-			/* a listed pair keeps its type; any other is 1T1R, said by the result */
+			/*
+			 * A listed pair keeps its type; any other gets the even type
+			 * of its smaller side, said by the result. That is never fewer
+			 * streams than the 1T1R such a pair had at its first update.
+			 */
 			CHECK(got == listed);
 			CHECK(t == want);
 		}
@@ -1630,7 +1649,8 @@ static void test_sta_mimo_type_fixed(void)
 	/*
 	 * The pairs of uneven stream parameters on a three-stream chip:
 	 * fewer receive than transmit streams, or one transmit stream with
-	 * three receive streams, have no type and are 1T1R.
+	 * three receive streams, have no type and take their smaller side
+	 * on both.
 	 */
 	t = RF_3T3R;
 	CHECK(!rtw_sta_mimo_type(1, 3, &t) && t == RF_1T1R);
@@ -1638,8 +1658,11 @@ static void test_sta_mimo_type_fixed(void)
 	CHECK(!rtw_sta_mimo_type(2, 1, &t) && t == RF_1T1R);
 	t = RF_3T3R;
 	CHECK(!rtw_sta_mimo_type(3, 1, &t) && t == RF_1T1R);
-	t = RF_3T3R;
-	CHECK(!rtw_sta_mimo_type(3, 2, &t) && t == RF_1T1R);
+	t = RF_1T1R;
+	CHECK(!rtw_sta_mimo_type(3, 2, &t) && t == RF_2T2R);
+	/* a four-stream chip set to transmit four and receive three */
+	t = RF_1T1R;
+	CHECK(!rtw_sta_mimo_type(4, 3, &t) && t == RF_3T3R);
 
 	/* the three-stream chip's own pairs keep their types */
 	CHECK(rtw_sta_mimo_type(1, 1, &t) && t == RF_1T1R);

@@ -34,3 +34,14 @@ never mimo_type =
 in include/rtw_sta_nss.h rtw_sta_mimo_type
 count 2 ^\*type = RF_1T1R;$
 never (rtw_warn_on|WARN_ON|(^|[^A-Za-z0-9_])WARN(_ONCE|_RATELIMIT)?\(|BUG_ON|(^|[^A-Za-z0-9_])BUG\(|dump_stack\()
+
+# Such a pair is one of uneven stream parameters, the owner's setting: it
+# takes its smaller side on both (tx 3 and rx 2 is 2T2R), so the owner keeps
+# every stream both sides can take, and never fewer than the 1T1R the pair
+# had at an entry's first update before.
+rule a pair of streams without a MIMO type of its own takes the even type of its smaller side
+in include/rtw_sta_nss.h rtw_sta_mimo_type
+need ^s8 n = tx_nss < rx_nss \? tx_nss : rx_nss;$
+count 2 ^\*type = RF_2T2R;$
+count 2 ^\*type = RF_3T3R;$
+count 2 ^\*type = RF_4T4R;$
