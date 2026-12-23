@@ -969,6 +969,14 @@ struct	xmit_priv	{
 	u8 *pallocated_xmit_extbuf;
 	u8 *pxmit_extbuf;
 	uint free_xmit_extbuf_cnt;
+	/*
+	 * The bytes one management frame has in an extension buffer from the
+	 * buffer's start, its TX descriptor included: what the buffers were
+	 * allocated for one frame. Written once, where they are allocated
+	 * (_rtw_init_xmit_priv()); the builders that test their frame against
+	 * its room end it here (rtw_mgnt_frame_end()).
+	 */
+	u32 mgnt_frame_room;
 
 	struct xmit_buf	pcmd_xmitbuf[CMDBUF_MAX];
 	u8   hw_ssn_seq_no;/* mapping to REG_HW_SEQ 0,1,2,3 */

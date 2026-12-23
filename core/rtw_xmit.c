@@ -311,6 +311,9 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	/* Init xmit extension buff */
 	_rtw_init_queue(&pxmitpriv->free_xmit_extbuf_queue);
 
+	/* one frame's room in them: the buffers are allocated XMIT_EXTBUF_SHARE_SZ, a frame never takes more than this */
+	pxmitpriv->mgnt_frame_room = XMIT_EXTBUF_ALLOC_SZ;
+
 	pxmitpriv->pallocated_xmit_extbuf = rtw_zvmalloc(NR_XMIT_EXTBUFF * sizeof(struct xmit_buf) + 4);
 
 	if (pxmitpriv->pallocated_xmit_extbuf  == NULL) {

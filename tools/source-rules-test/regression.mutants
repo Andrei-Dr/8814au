@@ -4711,3 +4711,11 @@ perl s/\tend = rtw_mgnt_frame_end\(pmgntframe\);\n\tpwlanhdr/\tend = (u8 *)pmgnt
 mutant regression 2154 (assoc-resp-room.rules): the IEs user space set are copied to a destination with no test that the room given holds them
 file core/rtw_mlme.c
 perl s/if \(dst && len > room\) \{/if (dst \&\& len > room + 0xffff) {/
+
+mutant regression 2450 (mgnt-room.rules): the end of a management frame's room is a constant again, not what the buffers were allocated for
+file core/rtw_mlme_ext.c
+perl s/pmgntframe->padapter->xmitpriv\.mgnt_frame_room/XMIT_EXTBUF_ALLOC_SZ/
+
+mutant regression 2451 (mgnt-room.rules): a frame builder sets the management frame room itself, a second writer of what the allocation recorded
+file core/rtw_mlme_ext.c
+perl s/(\tend = rtw_mgnt_frame_end\(pmgntframe\);\n)/\tpadapter->xmitpriv.mgnt_frame_room = XMIT_EXTBUF_ALLOC_SZ;\n$1/

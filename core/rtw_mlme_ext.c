@@ -4551,18 +4551,17 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame)
 }
 
 /*
- * The end of the room a management frame has in pmgntframe's buffer: a frame
- * has XMIT_EXTBUF_ALLOC_SZ of it from buf_addr, its TX descriptor included
- * (include/rtw_xmit.h). One end for every builder that tests its room.
+ * The end of the room a management frame has in pmgntframe's buffer: what
+ * the buffers were allocated for one frame (xmit_priv.mgnt_frame_room, set
+ * where they are allocated) from buf_addr, its TX descriptor included. One
+ * end for every builder that tests its room.
  *
  * The buffer's own recorded end (xmit_buf.pend) is not used: it is set only
- * for the SDIO and gSPI buses (core/rtw_xmit.c), and the test build that
- * re-creates these buffers smaller (core/rtw_mp.c) sets it there only too, so
- * on USB it says nothing about that build.
+ * for the SDIO and gSPI buses (core/rtw_xmit.c).
  */
 static inline u8 *rtw_mgnt_frame_end(struct xmit_frame *pmgntframe)
 {
-	return (u8 *)pmgntframe->buf_addr + XMIT_EXTBUF_ALLOC_SZ;
+	return (u8 *)pmgntframe->buf_addr + pmgntframe->padapter->xmitpriv.mgnt_frame_room;
 }
 
 #ifdef CONFIG_APPEND_VENDOR_IE_ENABLE
