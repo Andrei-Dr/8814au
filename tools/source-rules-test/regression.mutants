@@ -4603,3 +4603,7 @@ perl s/return nss < 1 \? 1 : nss;/return nss;/
 mutant regression 1975 (station-nss.rules): a stream pair without a MIMO type keeps whatever type the entry had
 file include/rtw_sta_nss.h
 perl s/\telse \{\n\t\t\*type = RF_1T1R;\n\t\treturn false;\n\t\}/\telse\n\t\treturn false;/
+
+mutant regression 1976 (vht-rate-bitmap.rules): the fourth stream's MCS 0-9 rates are shifted in an int again
+file core/rtw_vht.c
+perl s/\(\(u64\)0x03ff << j\)/(0x03ff << j)/

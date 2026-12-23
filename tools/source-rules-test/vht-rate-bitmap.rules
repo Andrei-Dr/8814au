@@ -1,0 +1,8 @@
+# The VHT rate bitmap of a station entry: ten bits per stream, the fourth
+# stream's at bit 30. An int constant shifted that far overflows; the
+# shift is done in the bitmap's own 64 bits.
+
+rule the VHT rate bitmap shifts every stream's rates in 64 bits
+in core/rtw_vht.c rtw_vht_mcs_map_to_bitmap
+count 3 \(\(u64\)0x0[0-3]ff << j\)
+never \(0x0[0-3]ff << j

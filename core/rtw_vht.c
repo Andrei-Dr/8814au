@@ -341,13 +341,13 @@ u64	rtw_vht_mcs_map_to_bitmap(u8 *mcs_map, u8 nss)
 
 		switch (tmp) {
 		case 2:
-			bitmap = bitmap | (0x03ff << j);
+			bitmap = bitmap | ((u64)0x03ff << j);
 			break;
 		case 1:
-			bitmap = bitmap | (0x01ff << j);
+			bitmap = bitmap | ((u64)0x01ff << j);
 			break;
 		case 0:
-			bitmap = bitmap | (0x00ff << j);
+			bitmap = bitmap | ((u64)0x00ff << j);
 			break;
 		default:
 			break;
