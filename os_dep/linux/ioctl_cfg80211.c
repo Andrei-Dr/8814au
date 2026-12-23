@@ -11523,8 +11523,11 @@ static void rtw_cfg80211_set_survey_info_with_find_best_channel(struct wiphy *wi
 	for (i = 0; i < ch_num; i++)
 		total_rx_cnt += ch_set[i].rx_count;
 
-	time_busy = ch_set[idx].rx_count * time / total_rx_cnt;
-	noise += ch_set[idx].rx_count * 50 / total_rx_cnt;
+	/* nothing counted on any channel: no busy time, the noise stays at its start value */
+	if (total_rx_cnt != 0) {
+		time_busy = rtw_division64(ch_set[idx].rx_count * time, total_rx_cnt);
+		noise += ch_set[idx].rx_count * 50 / total_rx_cnt;
+	}
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 37))
 	#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0))
