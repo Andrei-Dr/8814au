@@ -31,5 +31,5 @@ count 1 VHT_MCS_DATA_RATE\[[^3]
 # them. The network stays listed; it gets the rate its other elements give.
 rule a scanned network's short HT or VHT capability element is read no further than it reaches
 in os_dep/linux/ioctl_linux.c iwe_stream_rate_process under CONFIG_RTW_LEGACY_IOCTL
-guard if \(p && ht_ielen >= sizeof\(struct rtw_ieee80211_ht_cap\)\) \{ => _rtw_memcpy\(&mcs_rate , pht_capie->supp_mcs_set, 2\); before pht_capie
-guard if \(p && vht_ielen >= VHT_CAP_IE_LEN\) \{ => vht_data_rate = rtw_vht_mcs_to_data_rate\(CHANNEL_WIDTH_80, short_GI, vht_highest_rate\); before GET_VHT_CAPABILITY_ELE_
+guard if \(p && ht_ielen >= sizeof\(struct rtw_ieee80211_ht_cap\)\) \{ => _rtw_memcpy\(&mcs_rate , pht_capie->supp_mcs_set, 2\); ahead mcs_rate &
+guard if \(p && vht_ielen >= VHT_CAP_IE_LEN\) \{ => vht_data_rate = rtw_vht_mcs_to_data_rate\(CHANNEL_WIDTH_80, short_GI, vht_highest_rate\); ahead max_rate = vht_data_rate;
