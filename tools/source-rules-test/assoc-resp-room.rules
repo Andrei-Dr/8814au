@@ -1,0 +1,41 @@
+# The association response an access point builds (issue_asocrsp()): its
+# frame has the room of one management buffer (XMIT_EXTBUF_ALLOC_SZ from the
+# buffer's start, the TX descriptor included), and the elements it copies in
+# come from the access point's own beacon data, from the IEs user space hands
+# the interface (core/rtw_mlme.c), and from the Wi-Fi Direct and Wi-Fi Display
+# builders. Their bounds are set elsewhere and keep the worst case under the
+# room; this function keeps its own test, so a bound that grows cannot write
+# past the frame: every element goes in only if it fits whole, else it is
+# left out and the response goes without it. The header, the fixed fields and
+# the rates are 54 bytes at most and always fit. Host cases of the helpers
+# are in tools/rx-parser-test (test_ie.c) and tools/mlme-ie-test.
+
+rule an association response is built against the end of the room its frame has, and nothing is copied into it without a test of that room
+in core/rtw_mlme_ext.c issue_asocrsp
+call end = rtw_mgnt_frame_end\(pmgntframe\);
+count 6 ^rtw_asocrsp_put_ie\(padapter, &pframe, end, &pattrib->pktlen, pbuf, ie_len \+ 2\);$
+count 1 ^rtw_asocrsp_put_ie\(padapter, &pframe, end, &pattrib->pktlen, realtek_ie, sizeof\(realtek_ie\)\);$
+never _rtw_memcpy\(pframe,
+never rtw_mlme_copy_ies\(
+need wps_len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_WPS_ASSOC_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
+need len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_ASSOC_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
+guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ MAX_P2P_IE_LEN\) => len = build_assoc_resp_p2p_ie\(pwdinfo, pframe, pstat->p2p_status_code\);
+need wfdielen = rtw_append_assoc_resp_wfd_ie\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
+
+rule the Wi-Fi Display element of an association response is built only where its largest size fits, and one the user space handed over is copied only where it fits
+in core/rtw_p2p.c rtw_append_assoc_resp_wfd_ie
+guard if \(room >= 2 \+ MAX_WFD_IE_LEN\) => len = build_assoc_resp_wfd_ie\(wdinfo, pbuf\);
+need len = rtw_mlme_copy_ies_room\(mlme, BIT\(RTW_MLME_IE_WFD_ASSOC_RESP\), pbuf, room, no_room\);
+never rtw_mlme_copy_ies\(
+
+rule the IEs user space handed over are copied into a destination only when the room given fits all of them, tested under the lock that reads their lengths, and nothing is written when they do not
+in core/rtw_mlme.c rtw_mlme_copy_ies_room
+guard if \(dst && len > room\) => len = 0;
+count 4 mlme->ie\[
+in core/rtw_mlme.c rtw_mlme_copy_ies
+need return rtw_mlme_copy_ies_room\(mlme, ids, dst, \(u32\)-1, NULL\);
+never mlme->ie\[
+
+rule the frame's room is the same end for every builder that tests it
+in core/rtw_mlme_ext.c rtw_build_vendor_ie
+need u8 \*end = rtw_mgnt_frame_end\(pmgntframe\);
