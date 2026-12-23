@@ -2191,31 +2191,31 @@ perl s/(\t\t\t\/\* the rate is not supported by STA \*\/\n)/$1\t\t\tbssrate[i] =
 
 mutant regression 1371 (mgnt-free.rules): a probe response that is not built leaves with its frame and its buffer
 file core/rtw_mlme_ext.c
-perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\n\t    \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) \{\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
 
 mutant regression 1372 (mgnt-free.rules): a probe response that is not built gives its frame back and keeps the buffer
 file core/rtw_mlme_ext.c
-perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n/$1/
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\n\t    \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) \{\n)\t+rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);\n/$1/
 
 mutant regression 1373 (mgnt-free.rules): the probe response builder's exit stands ahead of the two frees
 file core/rtw_mlme_ext.c
-perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n)(\t+rtw_free_xmitbuf\([^\n]*\n\t+rtw_free_xmitframe\([^\n]*\n)(\t+return;\n)/$1$3$2/
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\n\t    \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) \{\n)(\t+rtw_free_xmitbuf\([^\n]*\n\t+rtw_free_xmitframe\([^\n]*\n)(\t+return;\n)/$1$3$2/
 
 mutant regression 1374 (mgnt-free.rules): a probe response that is not built gives its buffer back and keeps the frame
 file core/rtw_mlme_ext.c
-perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n\t+rtw_free_xmitbuf\([^\n]*\n)\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\n\t    \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) \{\n\t+rtw_free_xmitbuf\([^\n]*\n)\t+rtw_free_xmitframe\(pxmitpriv, pmgntframe\);\n/$1/
 
 mutant regression 1375 (mgnt-free.rules): a probe response's frame goes back to its pool before the buffer is read from it
 file core/rtw_mlme_ext.c
-perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n)(\t+rtw_free_xmitbuf\([^\n]*\n)(\t+rtw_free_xmitframe\([^\n]*\n)/$1$3$2/
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\n\t    \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) \{\n)(\t+rtw_free_xmitbuf\([^\n]*\n)(\t+rtw_free_xmitframe\([^\n]*\n)/$1$3$2/
 
 mutant regression 1376 (mgnt-free.rules): the probe response builder has one more exit between the allocation and the hand-over, with nothing given back
 file core/rtw_mlme_ext.c
-perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n(?:\t\t[^\n]*\n){3}\t\}\n)/$1\tif (cur_network->IELength < _FIXED_IE_LENGTH_)\n\t\treturn;\n/
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\n\t    \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) \{\n(?:\t\t[^\n]*\n){3}\t\}\n)/$1\tif (cur_network->IELength < _FIXED_IE_LENGTH_)\n\t\treturn;\n/
 
 mutant regression 1377 (mgnt-free.rules): the probe response builder leaves through a goto between the allocation and the hand-over
 file core/rtw_mlme_ext.c
-perl s/(if \(cur_network->IELength > MAX_IE_SZ\) \{\n(?:\t\t[^\n]*\n){3}\t\}\n)/$1\tif (cur_network->IELength < _FIXED_IE_LENGTH_)\n\t\tgoto out;\n/
+perl s/(if \(cur_network->IELength > MAX_IE_SZ\n\t    \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) \{\n(?:\t\t[^\n]*\n){3}\t\}\n)/$1\tif (cur_network->IELength < _FIXED_IE_LENGTH_)\n\t\tgoto out;\n/
 
 mutant regression 1378 (mgnt-free.rules): an association response that is not built leaves with its frame and its buffer
 file core/rtw_mlme_ext.c
@@ -4719,3 +4719,15 @@ perl s/pmgntframe->padapter->xmitpriv\.mgnt_frame_room/XMIT_EXTBUF_ALLOC_SZ/
 mutant regression 2451 (mgnt-room.rules): a frame builder sets the management frame room itself, a second writer of what the allocation recorded
 file core/rtw_mlme_ext.c
 perl s/(\tend = rtw_mgnt_frame_end\(pmgntframe\);\n)/\tpadapter->xmitpriv.mgnt_frame_room = XMIT_EXTBUF_ALLOC_SZ;\n$1/
+
+mutant regression 2452 (mgnt-room.rules): a probe response is built without testing that its frame has the room for the staged data and the name of a hidden SSID
+file core/rtw_mlme_ext.c
+perl s/\tif \(cur_network->IELength > MAX_IE_SZ\n\t    \|\| rtw_frame_room\(pframe, end\) < MAX_IE_SZ \+ sizeof\(cur_network->Ssid\.Ssid\)\) \{/\tif (cur_network->IELength > MAX_IE_SZ) {/
+
+mutant regression 2453 (mgnt-room.rules): the Wi-Fi Direct IE user space set for a group owner's probe response is copied whole into the frame whatever room is left
+file core/rtw_mlme_ext.c
+perl s/rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_GO_PROBE_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\)/rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_GO_PROBE_RESP), pframe)/
+
+mutant regression 2454 (mgnt-room.rules): the Wi-Fi Display element of a probe response is put with no limit on the room of its frame
+file core/rtw_mlme_ext.c
+perl s/rtw_append_probe_resp_wfd_ie_room\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\)/rtw_append_probe_resp_wfd_ie(padapter, pframe)/

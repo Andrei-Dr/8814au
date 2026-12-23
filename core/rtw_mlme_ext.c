@@ -9058,6 +9058,7 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 	struct rtw_ieee80211_hdr	*pwlanhdr;
 	unsigned short				*fctrl;
 	unsigned char					*mac, *bssid;
+	u8 *end;
 	struct xmit_priv	*pxmitpriv = &(padapter->xmitpriv);
 #if defined(CONFIG_AP_MODE) && defined (CONFIG_NATIVEAP_MLME)
 	u8 *pwps_ie;
@@ -9094,6 +9095,7 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
 
 	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
+	end = rtw_mgnt_frame_end(pmgntframe);
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
 
 	mac = adapter_mac_addr(padapter);
@@ -9114,8 +9116,14 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 	pframe += pattrib->hdrlen;
 
 
-	/* not built: the frame and its buffer go back to their pools */
-	if (cur_network->IELength > MAX_IE_SZ) {
+	/*
+	 * not built: the frame and its buffer go back to their pools. The body
+	 * is the staged data (at most MAX_IE_SZ) with the name of a hidden SSID
+	 * put in, which may be as long as an SSID: room for both is tested once
+	 * here, so the copies and the rewrite below need none of their own.
+	 */
+	if (cur_network->IELength > MAX_IE_SZ
+	    || rtw_frame_room(pframe, end) < MAX_IE_SZ + sizeof(cur_network->Ssid.Ssid)) {
 		rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
 		rtw_free_xmitframe(pxmitpriv, pmgntframe);
 		return;
@@ -9260,25 +9268,34 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 	}
 
 #ifdef CONFIG_RTW_80211K
-	pframe = rtw_set_ie(pframe, _EID_RRM_EN_CAP_IE_,
-		sizeof(padapter->rmpriv.rm_en_cap_def),
-		padapter->rmpriv.rm_en_cap_def, &pattrib->pktlen);
+	{
+		u8 rrm_ie[2 + sizeof(padapter->rmpriv.rm_en_cap_def)];
+
+		rtw_set_ie(rrm_ie, _EID_RRM_EN_CAP_IE_, sizeof(padapter->rmpriv.rm_en_cap_def), padapter->rmpriv.rm_en_cap_def, NULL);
+		rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, rrm_ie, sizeof(rrm_ie));
+	}
 #endif
 
 #ifdef CONFIG_P2P
 	if (rtw_p2p_chk_role(pwdinfo, P2P_ROLE_GO)
 	    /* IOT issue, When wifi_spec is not set, send probe_resp with P2P IE even if probe_req has no P2P IE */
 	    && (is_valid_p2p_probereq || !padapter->registrypriv.wifi_spec)) {
-		u32 len;
+		bool no_room = false;
+		u32 len = 0;
 #ifdef CONFIG_IOCTL_CFG80211
 		if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
 			/* if pwdinfo->role == P2P_ROLE_DEVICE will call issue_probersp_p2p() */
-			len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_GO_PROBE_RESP), pframe);
+			len = rtw_mlme_copy_ies_room(pmlmepriv, BIT(RTW_MLME_IE_P2P_GO_PROBE_RESP), pframe, rtw_frame_room(pframe, end), &no_room);
 		} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 		{
-			len = build_probe_resp_p2p_ie(pwdinfo, pframe);
+			if (rtw_frame_room(pframe, end) >= 2 + MAX_P2P_IE_LEN)
+				len = build_probe_resp_p2p_ie(pwdinfo, pframe);
+			else
+				no_room = true;
 		}
+		if (no_room)
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 
 		pframe += len;
 		pattrib->pktlen += len;
@@ -9288,7 +9305,10 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 #endif /* CONFIG_MCC_MODE*/
 
 #ifdef CONFIG_WFD
-		len = rtw_append_probe_resp_wfd_ie(padapter, pframe);
+		no_room = false;
+		len = rtw_append_probe_resp_wfd_ie_room(padapter, pframe, rtw_frame_room(pframe, end), &no_room);
+		if (no_room)
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 		pframe += len;
 		pattrib->pktlen += len;
 #endif
@@ -9320,13 +9340,21 @@ void issue_probersp(_adapter *padapter, unsigned char *da, u8 is_valid_p2p_probe
 			_rtw_memcpy(&RC_INFO[10], (u8 *)&psta->pid, 2);
 			_rtw_memcpy(&RC_INFO[12], (u8 *)&cu_ch, 2);
 
-			pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, sizeof(RC_INFO), RC_INFO, &pattrib->pktlen);
+			{
+				u8 rc_ie[2 + sizeof(RC_INFO)];
+
+				rtw_set_ie(rc_ie, _VENDOR_SPECIFIC_IE_, sizeof(RC_INFO), RC_INFO, NULL);
+				rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, rc_ie, sizeof(rc_ie));
+			}
 		}
 	}
 #endif /* CONFIG_AUTO_AP_MODE */
 
-#ifdef CONFIG_RTL8812A 
-	pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen);
+#ifdef CONFIG_RTL8812A
+	if (rtw_frame_room(pframe, end) >= 2 + 7)
+		pframe = rtw_hal_set_8812a_vendor_ie(padapter, pframe, &pattrib->pktlen);
+	else
+		rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 #endif/*CONFIG_RTL8812A*/
 
 #if defined(CONFIG_APPEND_VENDOR_IE_ENABLE) && defined(CONFIG_AP_MODE) && defined(CONFIG_NATIVEAP_MLME)

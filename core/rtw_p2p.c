@@ -4967,7 +4967,13 @@ exit:
 	return len;
 }
 
-u32 rtw_append_probe_resp_wfd_ie(_adapter *adapter, u8 *pbuf)
+/*
+ * The WFD element of a probe response, put at pbuf, which has room bytes
+ * before the end of its frame: its length; 0 when there is none, and 0 with
+ * *no_room set (if given) when there is one that does not fit, with nothing
+ * written. The one the driver builds takes at most 2 + MAX_WFD_IE_LEN.
+ */
+u32 rtw_append_probe_resp_wfd_ie_room(_adapter *adapter, u8 *pbuf, u32 room, bool *no_room)
 {
 	struct wifidirect_info *wdinfo = &adapter->wdinfo;
 	struct mlme_priv *mlme = &adapter->mlmepriv;
@@ -4982,15 +4988,25 @@ u32 rtw_append_probe_resp_wfd_ie(_adapter *adapter, u8 *pbuf)
 #endif
 		build_ie_by_self = 1;
 
-	if (build_ie_by_self)
-		len = build_probe_resp_wfd_ie(wdinfo, pbuf, 0);
+	if (build_ie_by_self) {
+		if (room >= 2 + MAX_WFD_IE_LEN)
+			len = build_probe_resp_wfd_ie(wdinfo, pbuf, 0);
+		else if (no_room)
+			*no_room = true;
+	}
 #ifdef CONFIG_IOCTL_CFG80211
 	else
-		len = rtw_mlme_copy_ies(mlme, BIT(RTW_MLME_IE_WFD_PROBE_RESP), pbuf);
+		len = rtw_mlme_copy_ies_room(mlme, BIT(RTW_MLME_IE_WFD_PROBE_RESP), pbuf, room, no_room);
 #endif
 
 exit:
 	return len;
+}
+
+/* The WFD element of a probe response with no limit on pbuf: for a destination whose room the caller does not know. */
+u32 rtw_append_probe_resp_wfd_ie(_adapter *adapter, u8 *pbuf)
+{
+	return rtw_append_probe_resp_wfd_ie_room(adapter, pbuf, (u32)-1, NULL);
 }
 
 u32 rtw_append_assoc_req_wfd_ie(_adapter *adapter, u8 *pbuf)

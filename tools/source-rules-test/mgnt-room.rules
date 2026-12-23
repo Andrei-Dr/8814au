@@ -39,4 +39,4 @@ guard if \(cur_network->IELength > MAX_IE_SZ \|\| rtw_frame_room\(pframe, end\) 
 never rtw_mlme_copy_ies\(
 need len = rtw_mlme_copy_ies_room\(pmlmepriv, BIT\(RTW_MLME_IE_P2P_GO_PROBE_RESP\), pframe, rtw_frame_room\(pframe, end\), &no_room\);
 guard if \(rtw_frame_room\(pframe, end\) >= 2 \+ MAX_P2P_IE_LEN\) => len = build_probe_resp_p2p_ie\(pwdinfo, pframe\);
-need len = rtw_append_probe_resp_wfd_ie\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
+need len = rtw_append_probe_resp_wfd_ie_room\(padapter, pframe, rtw_frame_room\(pframe, end\), &no_room\);
