@@ -4664,7 +4664,11 @@ int rtw_rx_reorder_stop_ba(_adapter *adapter, struct sta_info *sta, u8 tid, u32 
  * the timer callback does nothing for a session that is off, so nothing is
  * queued, delivered or armed for the ended session afterwards. No cancel
  * here: callers run under spinlocks the delivery path may want. A caller
- * that gives the entry back cancels synchronously itself.
+ * that gives the entry back cancels synchronously itself: a free's second
+ * half (rtw_sta_reap()) does, after the first half ended the session, and
+ * nothing arms the timer again after that: enable is set only by
+ * rtw_rx_reorder_begin(), whose one caller tests the session under this
+ * queue's lock first, and every arm site re-reads enable under the lock.
  */
 void rtw_rx_reorder_end_drop(_adapter *adapter, struct recv_reorder_ctrl *preorder_ctrl)
 {

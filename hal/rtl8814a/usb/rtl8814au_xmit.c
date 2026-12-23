@@ -1044,6 +1044,13 @@ static s32 pre_xmitframe(_adapter *padapter, struct xmit_frame *pxmitframe)
 	pxmitframe->buf_addr = pxmitbuf->pbuf;
 	pxmitbuf->priv_data = pxmitframe;
 
+	/*
+	 * attrib.psta is read past the transmit lock: the station entry stays
+	 * this station's because every caller of the direct send is in a
+	 * section a free's second half waits for (the stack's transmit call
+	 * and the receive walk mark one; the queue work runs with bottom
+	 * halves off and is waited for by the second half), not by this lock.
+	 */
 	if (xmitframe_direct(padapter, pxmitframe) != _SUCCESS) {
 		rtw_free_xmitbuf(pxmitpriv, pxmitbuf);
 		rtw_free_xmitframe(pxmitpriv, pxmitframe);

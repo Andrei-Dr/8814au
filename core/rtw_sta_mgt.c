@@ -1714,7 +1714,10 @@ static void rtw_sta_reap(const struct rtw_sta_drain_arg *arg)
 	 * the command thread or the context that stopped it, which may sleep
 	 * and hold no lock: the callbacks take pmlmepriv->lock (SA Query),
 	 * the reorder queue's lock, and the queue work tx_queue.lock and the
-	 * transmit path's locks.
+	 * transmit path's locks. They are final, and the rows' unwaited
+	 * cancels after them find dead timers: nothing arms a reorder timer
+	 * after the first half ended the session (rtw_rx_reorder_end_drop()
+	 * says why), and the marks keep the queue work from being armed.
 	 */
 	if (arg->retiring || arg->is_pre_link_sta) {
 		_cancel_timer_ex(&psta->addba_retry_timer);
