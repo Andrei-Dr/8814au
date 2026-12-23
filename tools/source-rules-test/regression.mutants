@@ -4358,11 +4358,11 @@ perl s/due = rtw_sta_bw_widen_due\(pmlmeext->bw_widen_asked\n/due = rtw_sta_bw_w
 
 mutant regression 1877 (bw-follow.rules): the AP's entry says 40 MHz ahead of the radio
 file core/rtw_mlme_ext.c
-perl s/(\tif \(rtw_mi_get_ch_setting_union\(padapter, &ch, &bw, &offset\) != 0\n\t    && rtw_sta_bw_tune_due\()/\tpsta->cmn.bw_mode = pmlmeext->assoc_bwmode;\n$1/
+perl s/(\tif \(carried && rtw_sta_bw_tune_due\()/\tpsta->cmn.bw_mode = pmlmeext->assoc_bwmode;\n$1/
 
 mutant regression 1878 (bw-follow.rules): the step tunes whatever the radio stands on, a radio that is away and a wider one down included
 file core/rtw_mlme_ext.c
-perl s/\tif \(rtw_mi_get_ch_setting_union\(padapter, &ch, &bw, &offset\) != 0\n\t    && rtw_sta_bw_tune_due\(rtw_get_oper_ch\(padapter\), rtw_get_oper_bw\(padapter\), rtw_get_oper_choffset\(padapter\), ch, bw, offset\)\)/\tif (rtw_mi_get_ch_setting_union(padapter, &ch, &bw, &offset) != 0)/
+perl s/\tif \(carried && rtw_sta_bw_tune_due\(rtw_get_oper_ch\(padapter\), rtw_get_oper_bw\(padapter\), rtw_get_oper_choffset\(padapter\), ch, bw, offset\)\)/\tif (carried)/
 
 mutant regression 1879 (bw-follow.rules): the entry is widened though a beacon narrowed the link again while the radio was tuned
 file core/rtw_mlme_ext.c

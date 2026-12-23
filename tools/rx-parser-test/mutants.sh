@@ -650,6 +650,18 @@ mutant "widen tune: a radio as wide on the other side is not tuned" $I \
 	's/return radio_ch == ch && \(radio_bw < bw \|\| \(radio_bw == bw && radio_offset != offset\)\);/return radio_ch == ch \&\& radio_bw < bw;/'
 mutant "widen tune: a wider radio is tuned down" $I \
 	's/return radio_ch == ch && \(radio_bw < bw \|\| \(radio_bw == bw && radio_offset != offset\)\);/return radio_ch == ch \&\& (radio_bw != bw || radio_offset != offset);/'
+mutant "widen carried: a link is carried though the interfaces share nothing" $I \
+	's/return shared && shared_ch == ch && shared_bw >= bw && shared_offset == offset;/return shared_ch == ch \&\& shared_bw >= bw \&\& shared_offset == offset;/'
+mutant "widen carried: what is shared on another channel carries the link" $I \
+	's/return shared && shared_ch == ch && shared_bw >= bw && shared_offset == offset;/return shared \&\& shared_bw >= bw \&\& shared_offset == offset;/'
+mutant "widen carried: what is shared narrower than the link carries it" $I \
+	's/return shared && shared_ch == ch && shared_bw >= bw && shared_offset == offset;/return shared \&\& shared_ch == ch \&\& shared_offset == offset;/'
+mutant "widen carried: only what is shared exactly as wide carries the link" $I \
+	's/return shared && shared_ch == ch && shared_bw >= bw && shared_offset == offset;/return shared \&\& shared_ch == ch \&\& shared_bw == bw \&\& shared_offset == offset;/'
+mutant "widen carried: what is shared on the other side carries the link" $I \
+	's/return shared && shared_ch == ch && shared_bw >= bw && shared_offset == offset;/return shared \&\& shared_ch == ch \&\& shared_bw >= bw;/'
+mutant "widen carried: nothing ever carries a link" $I \
+	's/return shared && shared_ch == ch && shared_bw >= bw && shared_offset == offset;/return 0;/'
 mutant "pppoe: a frame shorter than a header taken" rtw_pppoe_tag.h \
 	's/\tif \(n < RTW_PPPOE_HDR_LEN\)\n\t\treturn -1;\n//'
 mutant "pppoe: a payload longer than the frame taken" rtw_pppoe_tag.h \

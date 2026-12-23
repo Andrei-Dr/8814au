@@ -1582,7 +1582,9 @@ static void test_sta_bw_follow(void)
 
 /*
  * The step a widening queues, when its turn comes (rtw_sta_bw_widen_due()),
- * and whether the radio has to be tuned for it (rtw_sta_bw_tune_due()).
+ * whether the radio has to be tuned for it (rtw_sta_bw_tune_due()), and
+ * whether what the interfaces share carries the widened link
+ * (rtw_sta_bw_carried()).
  */
 static void test_sta_bw_widen(void)
 {
@@ -1638,104 +1640,164 @@ static void test_sta_bw_widen(void)
 		CHECK(!!rtw_sta_bw_tune_due(m ? 6 : 11, (u8)rbw, (u8)roff, 6, (u8)bw, (u8)off) == want,
 		      "tune: radio on the channel %u, %u wide offset %u; link %u wide offset %u", m, rbw, roff, bw, off);
 	}
+
+	CHECK(rtw_sta_bw_carried(1, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 1,
+	      "carried: the interfaces share the link's own pair");
+	CHECK(rtw_sta_bw_carried(2, 36, RTW_LINK_BW_80, RTW_LINK_OFFSET_LOWER, 36, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 1,
+	      "carried: two interfaces share 80 MHz with the pair inside");
+	CHECK(rtw_sta_bw_carried(0, 0, RTW_LINK_BW_20, RTW_LINK_OFFSET_NONE, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 0,
+	      "carried: not when nothing is shared");
+	CHECK(rtw_sta_bw_carried(0, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 0,
+	      "carried: not when nothing is shared, whatever the values say");
+	CHECK(rtw_sta_bw_carried(1, 11, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 0,
+	      "carried: not on another channel");
+	CHECK(rtw_sta_bw_carried(1, 6, RTW_LINK_BW_20, RTW_LINK_OFFSET_NONE, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 0,
+	      "carried: not 20 MHz wide (a beacon narrowed the link again)");
+	CHECK(rtw_sta_bw_carried(1, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_UPPER, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == 0,
+	      "carried: not with the secondary channel on the other side");
+
+	for (m = 0; m < 6; m++)
+	for (rbw = 0; rbw < 3; rbw++)
+	for (bw = 0; bw < 3; bw++)
+	for (roff = 0; roff < 3; roff++)
+	for (off = 0; off < 3; off++) {
+		int n = (int)(m >> 1), same = m & 1;
+		int want = n && same && rbw >= bw && roff == off;
+
+		CHECK(!!rtw_sta_bw_carried(n, same ? 6 : 11, (u8)rbw, (u8)roff, 6, (u8)bw, (u8)off) == want,
+		      "carried: %d share, on the channel %d, %u wide offset %u; link %u wide offset %u", n, same, rbw, roff, bw, off);
+	}
 }
 
 /*
- * A link's life the way the driver runs the three rules: the beacon path
- * narrows at once and only asks for a widening; the queued step widens the
- * link, then tunes the radio, then the AP's entry; the end of a scan tunes
- * the radio to the link's width. Whatever the order, the entry is never
- * wider than the link, the entry is 40 MHz only when the radio is, and a
- * link whose AP keeps saying one width gets radio, link and entry there.
+ * A link's life the way the driver runs the rules: the beacon path narrows
+ * at once and only asks for a widening; the queued step widens the link,
+ * tunes the radio when what the interfaces share carries the pair, brings
+ * the copy the interfaces keep of it along, and then widens the AP's entry,
+ * or takes the link back; the end of a scan tunes the radio to the link's
+ * width and renews the copy; the way back from a frame sent on another
+ * channel tunes the radio to the copy. Whatever the order, the entry is
+ * never wider than the link, the entry is 40 MHz only when the radio is,
+ * and a link whose AP keeps saying one width gets radio, link and entry
+ * there.
  */
+struct bw_life {
+	u8 link_bw, link_off;	/* cur_bwmode, cur_ch_offset */
+	u8 sta_bw;		/* the AP entry's width */
+	u8 radio_bw, radio_off;
+	u8 kept_bw, kept_off;	/* the copy the interfaces keep of what they share */
+	int asked, queued, plan;
+	int share;		/* whether the interfaces share anything now (not during a channel switch) */
+};
+
+static void bw_life_beacon(struct bw_life *l, u8 ap)
+{
+	u8 *e = ht_op(6, ap, 22);
+
+	switch (rtw_sta_bw_follow(e, 22, 1, 6, l->link_bw, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER)) {
+	case RTW_BW_FOLLOW_NARROW:
+		l->link_bw = RTW_LINK_BW_20;
+		l->link_off = RTW_LINK_OFFSET_NONE;
+		l->sta_bw = RTW_LINK_BW_20;
+		l->asked = 0;
+		break;
+	case RTW_BW_FOLLOW_WIDEN:
+		if (!l->asked)
+			l->queued++;
+		l->asked = 1;
+		break;
+	default:
+		l->asked = 0;
+		break;
+	}
+	t_exact_free(e, 22);
+}
+
+static void bw_life_step(struct bw_life *l)
+{
+	u8 was_bw = l->link_bw, was_off = l->link_off;
+	int due = rtw_sta_bw_widen_due(l->asked, 1, 6, l->link_bw, 6, RTW_LINK_BW_40, l->plan);
+
+	l->asked = 0;
+	if (!due)
+		return;
+	l->link_bw = RTW_LINK_BW_40;
+	l->link_off = RTW_LINK_OFFSET_LOWER;
+	if (!rtw_sta_bw_carried(l->share, 6, l->link_bw, l->link_off, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER)) {
+		l->link_bw = was_bw;
+		l->link_off = was_off;
+		return;
+	}
+	if (rtw_sta_bw_tune_due(6, l->radio_bw, l->radio_off, 6, l->link_bw, l->link_off)) {
+		l->radio_bw = l->link_bw;
+		l->radio_off = l->link_off;
+	}
+	l->kept_bw = l->link_bw;
+	l->kept_off = l->link_off;
+	l->sta_bw = l->link_bw;
+}
+
 static void test_sta_bw_life(struct t_rng *r, unsigned long iters)
 {
-	u8 link_bw = RTW_LINK_BW_40, link_off = RTW_LINK_OFFSET_LOWER;	/* cur_bwmode, cur_ch_offset */
-	u8 sta_bw = RTW_LINK_BW_40;					/* the AP entry's width */
-	u8 radio_bw = RTW_LINK_BW_40, radio_off = RTW_LINK_OFFSET_LOWER;
-	int asked = 0, queued = 0, plan = 1;
-	u8 ap = HT_OP_40_ABOVE;						/* what the AP's beacons say */
+	struct bw_life l = {
+		.link_bw = RTW_LINK_BW_40, .link_off = RTW_LINK_OFFSET_LOWER, .sta_bw = RTW_LINK_BW_40,
+		.radio_bw = RTW_LINK_BW_40, .radio_off = RTW_LINK_OFFSET_LOWER,
+		.kept_bw = RTW_LINK_BW_40, .kept_off = RTW_LINK_OFFSET_LOWER,
+		.plan = 1, .share = 1,
+	};
+	u8 ap = HT_OP_40_ABOVE;	/* what the AP's beacons say */
 	unsigned long i;
-	u8 *e;
 
 	for (i = 0; i < iters; i++) {
-		switch (t_below(r, 6)) {
+		switch (t_below(r, 8)) {
 		case 0:	/* the AP changes its width */
 			ap = t_below(r, 2) ? HT_OP_40_ABOVE : HT_OP_20;
 			break;
 		case 1:	/* a beacon is looked at */
 		case 2:
-			e = ht_op(6, ap, 22);
-			switch (rtw_sta_bw_follow(e, 22, 1, 6, link_bw, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER)) {
-			case RTW_BW_FOLLOW_NARROW:
-				link_bw = RTW_LINK_BW_20;
-				link_off = RTW_LINK_OFFSET_NONE;
-				sta_bw = RTW_LINK_BW_20;
-				asked = 0;
-				break;
-			case RTW_BW_FOLLOW_WIDEN:
-				if (!asked)
-					queued++;
-				asked = 1;
-				break;
-			default:
-				asked = 0;
-				break;
-			}
-			t_exact_free(e, 22);
+			bw_life_beacon(&l, ap);
 			break;
 		case 3:	/* a queued step runs */
-			if (!queued)
+			if (!l.queued)
 				break;
-			queued--;
-			if (rtw_sta_bw_widen_due(asked, 1, 6, link_bw, 6, RTW_LINK_BW_40, plan)) {
-				link_bw = RTW_LINK_BW_40;
-				link_off = RTW_LINK_OFFSET_LOWER;
-				if (rtw_sta_bw_tune_due(6, radio_bw, radio_off, 6, link_bw, link_off)) {
-					radio_bw = link_bw;
-					radio_off = link_off;
-				}
-				sta_bw = link_bw;
-			}
-			asked = 0;
+			l.queued--;
+			bw_life_step(&l);
 			break;
-		case 4:	/* a scan ends: the radio is tuned to the link's width */
-			radio_bw = link_bw;
-			radio_off = link_off;
+		case 4:	/* a scan ends: the radio is tuned to the link's width, and the copy is renewed */
+			if (!l.share)
+				break;
+			l.radio_bw = l.kept_bw = l.link_bw;
+			l.radio_off = l.kept_off = l.link_off;
 			break;
-		default: /* the channel set in force loses or gets back the secondary channel */
-			plan = (int)t_below(r, 4) != 0;
+		case 5:	/* the way back from a frame sent on another channel: the radio is tuned to the copy */
+			l.radio_bw = l.kept_bw;
+			l.radio_off = l.kept_off;
+			break;
+		case 6:	/* the channel set in force loses or gets back the secondary channel */
+			l.plan = (int)t_below(r, 4) != 0;
+			break;
+		default: /* the interfaces share nothing for a while, or share again */
+			l.share = (int)t_below(r, 4) != 0;
 			break;
 		}
-		CHECK(sta_bw <= link_bw, "life: the entry is wider than the link at step %lu", i);
-		CHECK(sta_bw != RTW_LINK_BW_40 || (radio_bw == RTW_LINK_BW_40 && radio_off == RTW_LINK_OFFSET_LOWER),
+		CHECK(l.sta_bw <= l.link_bw, "life: the entry is wider than the link at step %lu", i);
+		CHECK(l.sta_bw != RTW_LINK_BW_40 || (l.radio_bw == RTW_LINK_BW_40 && l.radio_off == RTW_LINK_OFFSET_LOWER),
 		      "life: the entry says 40 MHz while the radio is narrower at step %lu", i);
-		CHECK((link_bw == RTW_LINK_BW_20) == (link_off == RTW_LINK_OFFSET_NONE), "life: width %u with offset %u at step %lu", link_bw, link_off, i);
+		CHECK((l.link_bw == RTW_LINK_BW_20) == (l.link_off == RTW_LINK_OFFSET_NONE), "life: width %u with offset %u at step %lu", l.link_bw, l.link_off, i);
 	}
 
-	/* the AP stays at 40 MHz, the plan has the pair: two beacons and the step get all three there */
-	ap = HT_OP_40_ABOVE;
-	plan = 1;
+	/* the AP stays at 40 MHz, the plan has the pair, the interfaces share: two beacons and the step get all there */
+	l.plan = 1;
+	l.share = 1;
 	for (i = 0; i < 2; i++) {
-		e = ht_op(6, ap, 22);
-		if (rtw_sta_bw_follow(e, 22, 1, 6, link_bw, 6, RTW_LINK_BW_40, RTW_LINK_OFFSET_LOWER) == RTW_BW_FOLLOW_WIDEN)
-			asked = 1;
-		else
-			asked = 0;
-		t_exact_free(e, 22);
-		if (rtw_sta_bw_widen_due(asked, 1, 6, link_bw, 6, RTW_LINK_BW_40, plan)) {
-			link_bw = RTW_LINK_BW_40;
-			link_off = RTW_LINK_OFFSET_LOWER;
-			if (rtw_sta_bw_tune_due(6, radio_bw, radio_off, 6, link_bw, link_off)) {
-				radio_bw = link_bw;
-				radio_off = link_off;
-			}
-			sta_bw = link_bw;
-		}
+		bw_life_beacon(&l, HT_OP_40_ABOVE);
+		bw_life_step(&l);
 	}
-	CHECK(link_bw == RTW_LINK_BW_40 && link_off == RTW_LINK_OFFSET_LOWER && sta_bw == RTW_LINK_BW_40
-	      && radio_bw == RTW_LINK_BW_40 && radio_off == RTW_LINK_OFFSET_LOWER,
-	      "life: an AP back at 40 MHz gets link %u/%u, entry %u and radio %u/%u there", link_bw, link_off, sta_bw, radio_bw, radio_off);
+	CHECK(l.link_bw == RTW_LINK_BW_40 && l.link_off == RTW_LINK_OFFSET_LOWER && l.sta_bw == RTW_LINK_BW_40
+	      && l.radio_bw == RTW_LINK_BW_40 && l.radio_off == RTW_LINK_OFFSET_LOWER
+	      && l.kept_bw == RTW_LINK_BW_40 && l.kept_off == RTW_LINK_OFFSET_LOWER,
+	      "life: an AP back at 40 MHz gets link %u/%u, entry %u, radio %u/%u and the kept copy %u/%u there",
+	      l.link_bw, l.link_off, l.sta_bw, l.radio_bw, l.radio_off, l.kept_bw, l.kept_off);
 }
 
 void test_ie(unsigned long iters, u64 seed)

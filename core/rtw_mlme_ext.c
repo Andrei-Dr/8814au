@@ -15539,9 +15539,13 @@ static void rtw_join_widen_hdl(void *ctx)
  * radio, when it stands on the link's channel narrower than the link
  * (rtw_sta_bw_tune_due(): the end of a scan had tuned it to the 20 MHz the
  * link had; a radio that never moved is wide already, and one that is away
- * is tuned to the link's width on its way back); the AP's entry; the rate
- * mask. The entry says 40 MHz only behind the radio, and only if no beacon
- * narrowed the link again while the radio was tuned.
+ * is tuned on its way back); the copy the interfaces keep of what they
+ * share, which some of those ways back tune to and which had the link's
+ * 20 MHz since that scan; the AP's entry; the rate mask. The entry says
+ * 40 MHz only behind the radio, only if what the interfaces share carries
+ * the pair (rtw_sta_bw_carried(): else the link goes back to what it was
+ * and a later beacon asks again), and only if the link did not end and no
+ * beacon narrowed it again while the radio was tuned.
  *
  * Of the type rtw_run_in_thread_cmd() calls through (kCFI).
  */
@@ -15553,13 +15557,16 @@ static void rtw_sta_bw_widen_hdl(void *ctx)
 	struct sta_info *psta;
 	bool whole[RTW_STA_BW_MAX + 1];
 	u8 ch, bw, offset;
-	int due, widened;
+	u8 was_bw, was_offset;
+	int due, shared, carried, still, widened;
 	_irqL irqL;
 
 	psta = rtw_get_stainfo(&padapter->stapriv, pmlmeinfo->network.MacAddress);
 	rtw_rfctl_chset_sta_widths(adapter_to_rfctl(padapter), pmlmeext->assoc_ch, pmlmeext->assoc_bwmode, pmlmeext->assoc_ch_offset, whole);
 
 	_enter_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
+	was_bw = pmlmeext->cur_bwmode;
+	was_offset = pmlmeext->cur_ch_offset;
 	due = rtw_sta_bw_widen_due(pmlmeext->bw_widen_asked
 		, (pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS) && (pmlmeinfo->state & 0x03) == WIFI_FW_STATION_STATE && psta && psta->htpriv.ht_option
 		, pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->assoc_ch, pmlmeext->assoc_bwmode
@@ -15576,19 +15583,44 @@ static void rtw_sta_bw_widen_hdl(void *ctx)
 	RTW_INFO(FUNC_ADPT_FMT" ch%u: the AP is %s wide again, the link follows\n"
 		, FUNC_ADPT_ARG(padapter), pmlmeext->cur_channel, ch_width_str(pmlmeext->assoc_bwmode));
 
-	if (rtw_mi_get_ch_setting_union(padapter, &ch, &bw, &offset) != 0
-	    && rtw_sta_bw_tune_due(rtw_get_oper_ch(padapter), rtw_get_oper_bw(padapter), rtw_get_oper_choffset(padapter), ch, bw, offset))
+	/*
+	 * What the interfaces share, now that this link is wide, is what the
+	 * radio is tuned to: here, and on every way back to the link's
+	 * channel. It carries the pair, or the link may not be widened (none
+	 * is shared while a channel switch is under way; in a build with a
+	 * second interface, that one may hold the other side or another
+	 * channel). The copy the interfaces keep of it is brought along as
+	 * the join's widening does (rtw_join_widen_hdl()): it is renewed only
+	 * when an interface changes state, so it has the 20 MHz of the last
+	 * scan, and the way back from a frame sent on another channel tunes
+	 * to the copy.
+	 */
+	shared = rtw_mi_get_ch_setting_union(padapter, &ch, &bw, &offset);
+	carried = rtw_sta_bw_carried(shared, ch, bw, offset, pmlmeext->cur_channel, pmlmeext->assoc_bwmode, pmlmeext->assoc_ch_offset);
+	if (carried && rtw_sta_bw_tune_due(rtw_get_oper_ch(padapter), rtw_get_oper_bw(padapter), rtw_get_oper_choffset(padapter), ch, bw, offset))
 		set_channel_bwmode(padapter, ch, offset, bw);
+	if (carried)
+		rtw_mi_update_union_chan_inf(padapter, ch, offset, bw);
 
-	/* the tuning slept: the entry is looked up again, and a beacon that narrowed the link meanwhile has the last word */
+	/*
+	 * The tuning slept: the entry is looked up again; a beacon that
+	 * narrowed the link meanwhile has the last word; and a link that ended
+	 * meanwhile (the frame that ends it takes the association out of the
+	 * state at once) gets no entry widened and no rate mask asked for. A
+	 * link that is still the step's but not widened goes back to what it
+	 * was, so that a later beacon asks again.
+	 */
 	psta = rtw_get_stainfo(&padapter->stapriv, pmlmeinfo->network.MacAddress);
-	if (!psta)
-		return;
 	_enter_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
-	widened = pmlmeext->cur_bwmode == pmlmeext->assoc_bwmode && pmlmeext->cur_ch_offset == pmlmeext->assoc_ch_offset;
+	still = pmlmeext->cur_bwmode == pmlmeext->assoc_bwmode && pmlmeext->cur_ch_offset == pmlmeext->assoc_ch_offset;
+	widened = still && carried && psta && (pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS);
 	if (widened) {
 		psta->cmn.bw_mode = pmlmeext->assoc_bwmode;
 		psta->htpriv.ch_offset = pmlmeext->assoc_ch_offset;
+	}
+	if (still && !widened) {
+		pmlmeext->cur_bwmode = was_bw;
+		pmlmeext->cur_ch_offset = was_offset;
 	}
 	_exit_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
 	if (!widened)

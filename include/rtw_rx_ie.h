@@ -314,6 +314,20 @@ static inline int rtw_sta_bw_tune_due(u8 radio_ch, u8 radio_bw, u8 radio_offset,
 }
 
 /*
+ * Whether what the interfaces share carries a link of this channel, width
+ * and offset. shared: how many interfaces share it (none: there is nothing
+ * the radio could be tuned to for them all); shared_ch, shared_bw,
+ * shared_offset: what they share. It carries the link when it is on the
+ * link's channel, at least as wide, with the secondary channel on the link's
+ * side. The radio is tuned to what is shared, by the step and on every way
+ * back to the link's channel, so a link it does not carry is not widened.
+ */
+static inline int rtw_sta_bw_carried(int shared, u8 shared_ch, u8 shared_bw, u8 shared_offset, u8 ch, u8 bw, u8 offset)
+{
+	return shared && shared_ch == ch && shared_bw >= bw && shared_offset == offset;
+}
+
+/*
  * Beacon data as user space hands it over to start or change a BSS: the 12
  * bytes of timestamp, beacon interval and capability, then the elements.
  * 1 when it holds those 12 bytes, is no longer than max_len (what the
