@@ -1222,8 +1222,8 @@ void rtw_cfg80211_ibss_indicate_connect(_adapter *padapter)
 					/* RTW_INFO(FUNC_ADPT_FMT" inform success !!\n", FUNC_ADPT_ARG(padapter)); */
 				}
 			} else {
+				/* beacons with the IBSS's address rewrote the entry: it is not reported */
 				RTW_INFO("scanned & pnetwork compare fail\n");
-				rtw_warn_on(1);
 			}
 		}
 
@@ -1303,11 +1303,11 @@ void rtw_cfg80211_indicate_connect(_adapter *padapter)
 				/* RTW_INFO(FUNC_ADPT_FMT" inform success !!\n", FUNC_ADPT_ARG(padapter)); */
 			}
 		} else {
+			/* beacons with the BSS's address rewrote the entry: it is not reported */
 			RTW_INFO("scanned: %.*s("MAC_FMT"), cur: %.*s("MAC_FMT")\n",
 				(int)scanned->network.Ssid.SsidLength, scanned->network.Ssid.Ssid, MAC_ARG(scanned->network.MacAddress),
 				(int)pnetwork->Ssid.SsidLength, pnetwork->Ssid.Ssid, MAC_ARG(pnetwork->MacAddress)
 			);
-			rtw_warn_on(1);
 		}
 	}
 
