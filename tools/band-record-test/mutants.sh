@@ -21,31 +21,39 @@ trap 'exit 130' HUP INT TERM
 # "FAIL <case>: ..."), one of the extract's checks of the power tracking
 # (Makefile:72 and :74, in build.log), or a sanitizer report, which names the
 # fault (the test is built with -fsanitize, Makefile:29 and :31), or the line
-# of the writer check at the end of run(), in the words of "make check"'s own
-# writer rule (Makefile:49), read from the Makefile here
+# of the writer rule of "make check" (Makefile:44-49), which the scratch copy
+# runs: it keeps the tree's layout (include, core, hal, os_dep) for that rule
 MV_FAIL='^FAIL |^halrf_powertracking_ce\.c: the (power tracking no longer takes|flag that keeps the base index has a writer)|^the HAL.s record of the band has a writer other than the band switch: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
-# the words of the writer rule's failure line, as the Makefile prints them
-writer=$(sed -n 's/^.*{ echo "\(the HAL.s record of the band has a writer other than the band switch: \)\$\$w"; exit 1; }$/\1/p' Makefile)
-[ -n "$writer" ] || { echo "the writer rule of the Makefile (its failure line) is not found: the check in run() is out of step"; exit 2; }
 mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
+# "make check" on the scratch copy: the build's source checks, the test, and
+# the writer rule over every source file the copy holds
 run() {
-	make -s -C "$tmp" INC=. CORE=. HAL=. PTCE=halrf_powertracking_ce.c WARN=-w band_record_test >"$tmp/build.log" 2>&1 &&
-		sh -c '"$0" >"$1" 2>&1' "$tmp/band_record_test" "$tmp/run.log" 2>/dev/null &&
-		! { grep -qE 'current_band_type[[:space:]]*=[^=]' "$tmp/rtw_mlme_ext.c" &&
-			echo "${writer}rtw_mlme_ext.c" >>"$tmp/run.log"; }	# the writer rule of "make check"
+	make -s -C "$tmp" INC=include CORE=core HAL=hal OSDEP=os_dep WARN=-w check >"$tmp/run.log" 2>&1
 }
 
 fresh() {
-	rm -rf "$tmp" && mkdir -p "$tmp/rtl8814a/usb" && cp Makefile main.c shim.h "$inc"/rtl8814a_spec.h \
-		"$inc"/Hal8812PhyReg.h "$core"/rtw_mlme_ext.c "$hal"/hal_com_phycfg.c \
-		"$hal"/phydm/halrf/halrf_powertracking_ce.c "$tmp"/ &&
-		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$tmp"/rtl8814a/ &&
-		cp "$hal"/rtl8814a/usb/usb_halinit.c "$tmp"/rtl8814a/usb/ || exit 2
+	rm -rf "$tmp" && mkdir -p "$tmp/include" "$tmp/core" "$tmp/os_dep" "$tmp/hal/rtl8814a/usb" "$tmp/hal/phydm/halrf" &&
+		cp Makefile main.c shim.h "$tmp"/ &&
+		cp "$inc"/rtl8814a_spec.h "$inc"/Hal8812PhyReg.h "$tmp"/include/ &&
+		cp "$core"/rtw_mlme_ext.c "$tmp"/core/ &&
+		cp "$hal"/hal_com_phycfg.c "$tmp"/hal/ &&
+		cp "$hal"/phydm/halrf/halrf_powertracking_ce.c "$tmp"/hal/phydm/halrf/ &&
+		cp "$hal"/rtl8814a/rtl8814a_phycfg.c "$tmp"/hal/rtl8814a/ &&
+		cp "$hal"/rtl8814a/usb/usb_halinit.c "$tmp"/hal/rtl8814a/usb/ || exit 2
+}
+
+# where a mutant's file sits in the scratch copy
+scratch_of() {
+	case $1 in
+	rtw_mlme_ext.c) echo "core/$1" ;;
+	halrf_powertracking_ce.c) echo "hal/phydm/halrf/$1" ;;
+	*) echo "hal/$1" ;;
+	esac
 }
 
 orig_of() {
@@ -59,19 +67,19 @@ orig_of() {
 mutant() {
 	name=$1 file=$2 subst=$3
 	fresh
-	perl -0pi -e "$subst" "$tmp/$file"
-	if cmp -s "$(orig_of "$file")" "$tmp/$file"; then
+	perl -0pi -e "$subst" "$tmp/$(scratch_of "$file")"
+	if cmp -s "$(orig_of "$file")" "$tmp/$(scratch_of "$file")"; then
 		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	run
-	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
 fresh
 if ! run; then
-	echo "the unchanged scratch copy fails (see $tmp/build.log, $tmp/run.log)"
+	echo "the unchanged scratch copy fails (see $tmp/run.log)"
 	exit 2
 fi
 
