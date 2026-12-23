@@ -55,7 +55,7 @@ mutant() {
 	scratch
 	rel=$file
 	case $file in */*) ;; *) rel=core/$file ;; esac
-	orig=$rel
+	orig=$core/$file
 	case $file in os_dep/*) orig=$osdep/${file#os_dep/} ;; inc/*) orig=$inc/${file#inc/} ;; esac
 	perl -0pi -e "$subst" "$tmp/$rel"
 	if cmp -s "$orig" "$tmp/$rel"; then
@@ -129,15 +129,15 @@ mutant "a refusal frees an associated entry" $M \
 mutant "associated read from the state, not the list" $M \
 	's/associated = !rtw_is_list_empty\(&pstat->asoc_list\);/associated = !!(pstat->state & WIFI_FW_ASSOC_SUCCESS);/'
 mutant "free leaves the entry on the association list" $S \
-	's/\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL0\);\n\tif \(!rtw_is_list_empty\(&psta->asoc_list\)\) \{\n\t\trtw_list_delete\(&psta->asoc_list\);\n\t\tpstapriv->asoc_list_cnt--;\n\t\}\n\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL0\);\n//'
+	's/\t_enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL0\);\n\tif \(!rtw_is_list_empty\(&arg->psta->asoc_list\)\) \{\n\t\trtw_list_delete\(&arg->psta->asoc_list\);\n\t\tpstapriv->asoc_list_cnt--;\n\t\}\n\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL0\);\n//'
 mutant "free does not count the entry out" $S \
-	's/(\t\trtw_list_delete\(&psta->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
+	's/(\t\trtw_list_delete\(&arg->psta->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
 mutant "free leaves the held SAE frame" $S \
 	's/\tif \(psta->pauth_frame\) \{\n\t\theld_auth = psta->pauth_frame;\n/\tif (0) {\n\t\theld_auth = psta->pauth_frame;\n/'
 mutant "free drops the held SAE frame without its TX status" $S \
-	's/\t\trtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, [^\n]*\n//'
+	's/\t\trtw_cfg80211_mgmt_tx_verdict\(arg->padapter->rtw_wdev, held_auth_cookie, [^\n]*\n//'
 mutant "free reports the held SAE frame as sent" $S \
-	's/(rtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, )false/$1true/'
+	's/(rtw_cfg80211_mgmt_tx_verdict\(arg->padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, )false/$1true/'
 mutant "a Confirm stored whatever became of the station's session" $M \
 	's/\t\t\tif \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{\n(\t\t\t\t_exit_critical_bh\(&psta->lock, &irqL\);\n\t\t\t\tif \(held\))/\t\t\tif (0) {\n$1/'
 mutant "the Confirm's session read at the store, not at the lookup" $M \
@@ -424,7 +424,7 @@ mutant "an AP's association never moves the session" $S \
 
 # an entry is given back once, by the holder whose association it still is (rtw_sta_entry_free() and its three holders)
 mutant "the free takes an entry whatever its holder means" $S \
-	's/\tif \(session \? !rtw_sta_session_same\(psta->session, \*session\)\n[^\n]*\n\t\t_exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\);\n\t\tgoto exit;\n\t\}\n//'
+	's/\tif \(session \? !rtw_sta_session_same\(psta->session, \*session\)\n[^\n]*\n\t\t_exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\);\n\t\treturn false;\n\t\}\n//'
 mutant "a free by session takes the entry as a free by pointer does" $S \
 	's/\tif \(session \? !rtw_sta_session_same\(psta->session, \*session\)\n/\tif (0 ? 0\n/'
 mutant "a free by pointer is refused for every entry whose session ended" $S \
