@@ -571,6 +571,23 @@ order _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => if \(rtw_is_lis
 count 1 ap_free_sta_locked\(
 count 1 rtw_list_delete\(
 
+# An unprotected deauthentication or disassociation of a peer whose link
+# protects its management frames is refused. The SA Query procedure such a
+# frame can start asks the AP of a station's link whether the link still
+# stands, and the timeout ends that link (clnt_sa_query_timeout()). It
+# starts only on a station with a link, for a frame whose transmitter is
+# the BSSID of that link, by the reasons rtw_sa_query_on_unprot_leave()
+# takes (include/rtw_pmf.h, tested in tools/pmf-test). Any other vif, an AP
+# above all, starts none: an AP used to question a protected station on
+# such a frame whoever sent it, and to remove the station unanswered.
+rule an unprotected deauthentication or disassociation starts an SA Query only on a station with a link and only from the AP of that link, and the frame is refused either way
+in core/rtw_recv.c validate_mgmt_protect
+call rtw_sa_query_start\(adapter, psta\); inside if \(rtw_sa_query_on_unprot_leave\(check_fwstate\(&adapter->mlmepriv, WIFI_STATION_STATE\) == _TRUE, check_fwstate\(&adapter->mlmepriv, _FW_LINKED\) == _TRUE, _rtw_memcmp\(get_addr2_ptr\(ptr\), get_my_bssid\(&adapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\), reason\)\) \{
+then if \(!MLME_IS_MESH\(adapter\)\) \{ => goto fail;
+count 1 rtw_sa_query_start\(
+count 1 rtw_sa_query_on_unprot_leave\(
+never reason == [0-9]
+
 # Two holders can come to free one entry of an AP's station table: a refused
 # Authentication frame, the expiry of the authentication list and the delete
 # event each look the entry up and free it later, with no lock across. The

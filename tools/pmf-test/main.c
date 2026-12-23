@@ -283,6 +283,54 @@ static void test_sa_query_answer_meets_retry(void)
 }
 
 /*
+ * rtw_sa_query_on_unprot_leave(): an unprotected deauthentication or
+ * disassociation of a protecting peer starts the SA Query procedure only on
+ * a station with a link, from the AP of that link, with a reason that says
+ * the sender holds no association (6, 7). Any other vif (an AP, a group
+ * owner, an IBSS member), a station without a link and any other sender
+ * start none: the frame is refused and nothing is sent.
+ */
+static void test_sa_query_on_unprot_leave(void)
+{
+	int sta, linked, from_ap;
+	unsigned int reason;
+
+	/* the station's question to its AP: as before */
+	CHECK(rtw_sa_query_on_unprot_leave(1, 1, 1, 6), "a linked station, from its AP, reason 6");
+	CHECK(rtw_sa_query_on_unprot_leave(1, 1, 1, 7), "a linked station, from its AP, reason 7");
+	/* an AP questioned a protected station on a frame anyone could have sent, and removed it unanswered */
+	CHECK(!rtw_sa_query_on_unprot_leave(0, 1, 0, 6), "an AP, reason 6");
+	CHECK(!rtw_sa_query_on_unprot_leave(0, 1, 0, 7), "an AP, reason 7");
+	CHECK(!rtw_sa_query_on_unprot_leave(0, 1, 1, 7), "a vif that is not a station, from the address of a link");
+	CHECK(!rtw_sa_query_on_unprot_leave(0, 0, 0, 6), "a vif that is not a station and has no link");
+	/* a station without a link: the timeout would end the link that comes next */
+	CHECK(!rtw_sa_query_on_unprot_leave(1, 0, 1, 6), "a station without a link, reason 6");
+	CHECK(!rtw_sa_query_on_unprot_leave(1, 0, 1, 7), "a station without a link, reason 7");
+	/* a station, another sender: the timeout ends the link with the AP, not with that sender */
+	CHECK(!rtw_sa_query_on_unprot_leave(1, 1, 0, 6), "a linked station, another sender, reason 6");
+	CHECK(!rtw_sa_query_on_unprot_leave(1, 1, 0, 7), "a linked station, another sender, reason 7");
+	/* the callers hand over truth values of flag tests */
+	CHECK(rtw_sa_query_on_unprot_leave(0x8, 0x1, 1, 7), "flags given as bits");
+
+	for (sta = 0; sta <= 1; sta++) {
+		for (linked = 0; linked <= 1; linked++) {
+			for (from_ap = 0; from_ap <= 1; from_ap++) {
+				for (reason = 0; reason <= 0xffff; reason++) {
+					int want = sta && linked && from_ap && (reason == 6 || reason == 7);
+
+					if (!!rtw_sa_query_on_unprot_leave(sta, linked, from_ap, (u16)reason) != want) {
+						CHECK(0, "sta %d linked %d from_ap %d reason %u: %s", sta, linked, from_ap,
+						      reason, want ? "no query" : "a query");
+						break;
+					}
+				}
+				CHECK(1, "sta %d linked %d from_ap %d: every reason", sta, linked, from_ap);
+			}
+		}
+	}
+}
+
+/*
  * rtw_ft_mfp_rsp(): the reassociation response settles a fast transition's
  * management frame protection, and fails closed. Every input, against a
  * table written out by hand: a station that does not take part is never
@@ -397,6 +445,7 @@ int main(void)
 	test_sa_query_answer();
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();
+	test_sa_query_on_unprot_leave();
 	test_ft_mfp();
 	test_ft_rsp_check();
 

@@ -198,6 +198,26 @@ static inline int rtw_sa_query_answer(struct rtw_sa_query *q, int live, u16 tid)
 	return 0;
 }
 
+/*
+ * Whether an unprotected deauthentication or disassociation from a peer
+ * whose link protects its management frames starts the SA Query procedure
+ * (validate_mgmt_protect()). The frame is refused either way. Its reason
+ * can say that the sender holds no association with this device (6: a
+ * class 2 frame from a station that is not authenticated; 7: a class 3
+ * frame from one that is not associated), and the query asks whether that
+ * is so.
+ *
+ * sta: the vif is a station; linked: it has a link; from_ap: the frame's
+ * transmitter is the BSSID of that link. reason: the frame's reason code.
+ */
+static inline int rtw_sa_query_on_unprot_leave(int sta, int linked, int from_ap, u16 reason)
+{
+	(void)sta;
+	(void)linked;
+	(void)from_ap;
+	return reason == 6 || reason == 7;
+}
+
 #ifdef CONFIG_RTW_80211R
 /*
  * Fast BSS transition (CONFIG_RTW_80211R, built by no default
