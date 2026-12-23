@@ -63,6 +63,73 @@ never memcpy\(
 call max_len = rtw_rx_defrag_max_len\(pfhdr->attrib\.hdrlen, pfhdr->attrib\.iv_len\); before rtw_rx_defrag_append\(
 guard if \(!rtw_rx_defrag_append\(pfhdr->rx_tail, \(u32\)\(pfhdr->rx_end - pfhdr->rx_tail\), pfhdr->len, max_len, pnfhdr->rx_data, pnfhdr->len\)\) => goto drop; before recvframe_put\(prframe, pnfhdr->len\);
 
+# A fragment waits on its station's defrag queue in a receive frame of the
+# adapter's pool, the one every station's frames come from, until the rest
+# of its MSDU arrives or the MSDU ends. The queues of all stations hold a
+# share of the pool at most: the count of what they hold is kept in one
+# pair of helpers, a fragment that is to wait finds room under the share or
+# is refused, and at the share the queues past the time limit go, and for
+# a fragment the link's key vouches for the oldest queue that began with
+# one it does not (include/rtw_rx_defrag.h, tools/rx-body-test).
+rule the room on the defrag queues is a quarter of the pool, a queue past the time limit has none, and only the oldest queue that began untrusted gives way, to a trusted fragment
+in include/rtw_rx_defrag.h
+need ^#define RTW_RX_DEFRAG_SHARE\(pool\) \(\(pool\) / 4\)$
+in include/rtw_rx_defrag.h rtw_rx_defrag_expired
+call return ms > RTW_RX_DEFRAG_TIMEOUT_MS;
+in include/rtw_rx_defrag.h rtw_rx_defrag_full
+call return parked >= share;
+in include/rtw_rx_defrag.h rtw_rx_defrag_room
+guard if \(!rtw_rx_defrag_full\(parked, share\)\) => return RTW_RX_DEFRAG_PARK;
+guard if \(trusted && untrusted_waits\) => return RTW_RX_DEFRAG_EVICT;
+call return RTW_RX_DEFRAG_REFUSE;
+in include/rtw_rx_defrag.h rtw_rx_defrag_victim
+call return !queued_trusted && \(!have \|\| ms > have_ms\);
+
+rule every receive frame that joins or leaves a defrag queue is counted, through one pair of helpers, the station's release included
+in core/rtw_recv.c rtw_rx_defrag_parked
+call return &GET_PRIMARY_ADAPTER\(adapter\)->recvpriv\.defrag_parked;
+in core/rtw_recv.c defrag_q_park
+order rtw_list_insert_tail\(&prframe->u\.hdr\.list, get_list_head\(defrag_q\)\); => ATOMIC_INC\(rtw_rx_defrag_parked\(adapter\)\);
+in core/rtw_recv.c defrag_q_unpark
+order rtw_list_delete\(&prframe->u\.hdr\.list\); => ATOMIC_DEC\(rtw_rx_defrag_parked\(adapter\)\);
+in core/rtw_recv.c defrag_q_free
+order defrag_q_unpark\(adapter, precvframe\); => rtw_free_recvframe\(precvframe, pfree_recv_queue\);
+in core/rtw_recv.c recvframe_defrag
+call defrag_q_unpark\(adapter, prframe\);
+never rtw_list_delete\(
+in core/rtw_recv.c recvframe_chk_defrag
+never rtw_list_insert_tail\(
+need ^defrag_q_park\(padapter, pdefrag_q, precv_frame\);$
+in core/rtw_sta_mgt.c rtw_sta_entry_free
+call rtw_rx_defrag_flush\(padapter, psta\);
+never defrag_q
+
+rule a fragment that is to wait finds room under the share, made before its own queue's lock is taken, or is refused with its MSDU
+in core/rtw_recv.c defrag_parked_full
+call return rtw_rx_defrag_full\(ATOMIC_READ\(rtw_rx_defrag_parked\(adapter\)\), RTW_RX_DEFRAG_SHARE\(NR_RECVFRAME\)\);
+in core/rtw_recv.c recvframe_chk_defrag
+call rtw_rx_defrag_reclaim\(padapter, pfhdr->trust == RTW_RX_TRUSTED\); inside if \(ismfrag == 1 && defrag_parked_full\(padapter\)\) before _enter_critical_bh\(&pdefrag_q->lock, &irqL\);
+guard if \(ismfrag == 1 && defrag_parked_full\(padapter\)\) \{ => _exit_critical_bh\(&pdefrag_q->lock, &irqL\); => rtw_free_recvframe\(precv_frame, pfree_recv_queue\); => return NULL; before defrag_q_park\(padapter, pdefrag_q, precv_frame\);
+in core/rtw_recv.c
+count 1 rtw_rx_defrag_reclaim\(padapter,
+
+rule the reclaim of defrag queues drops a queue past the time limit, and for a trusted fragment at the share the oldest queue that began untrusted, one queue's lock at a time inside its station table's lock
+in core/rtw_recv.c rtw_rx_defrag_reclaim
+held _enter_critical_bh\(&pdefrag_q->lock, &irqL2\); => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+guard if \(rtw_rx_defrag_expired\(ms\)\) => recvframe_defrag_q_drop\(iface, pdefrag_q\);
+need rtw_rx_defrag_victim\(recvframe_defrag_q_trusted\(pdefrag_q\), ms, victim != NULL, victim_ms\)
+guard if \(rtw_rx_defrag_room\(ATOMIC_READ\(rtw_rx_defrag_parked\(adapter\)\), RTW_RX_DEFRAG_SHARE\(NR_RECVFRAME\), trusted, victim != NULL\) != RTW_RX_DEFRAG_EVICT\) => return;
+guard if \(!recvframe_defrag_q_trusted\(pdefrag_q\)\) => recvframe_defrag_q_drop\(victim_iface, pdefrag_q\);
+count 2 recvframe_defrag_q_drop\(
+in core/rtw_recv.c
+each _enter_critical_bh\(&pdefrag_q->lock, &irqL2\); => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+
+rule the allocation of a receive frame makes no room on the defrag queues: their share leaves the pool room
+in core/rtw_recv.c _rtw_alloc_recvframe
+never defrag
+in core/rtw_recv.c rtw_alloc_recvframe
+never defrag
+
 # The association request echoes the joined AP's HT capabilities element
 # through the driver's own 26-byte copy (pmlmeinfo->HT_caps): the AP's
 # length byte bounds neither the copy nor what is sent from it.

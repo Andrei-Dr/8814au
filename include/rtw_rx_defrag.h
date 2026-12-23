@@ -117,4 +117,74 @@ static inline int rtw_rx_defrag_pn_span(u64 first, u64 last, u16 *span)
 	return 1;
 }
 
+/*
+ * The room fragments have on an adapter's defrag queues. A fragment waits
+ * there in a receive frame of the adapter's pool, the one every received
+ * frame of every station comes from, until the rest of its MSDU arrives or
+ * the MSDU ends; one that never ends would hold its frames for good. So the
+ * queues of all stations together hold at most a share of the pool, and at
+ * that share a queue past the time limit is dropped (rtw_rx_defrag_expired()),
+ * and a fragment the link's key vouches for may take the place of the oldest
+ * queue that began with one it does not vouch for (rtw_rx_defrag_room(),
+ * rtw_rx_defrag_victim()). Below the share nothing changes for anyone.
+ */
+
+/* the share of a pool of pool receive frames the defrag queues may hold */
+#define RTW_RX_DEFRAG_SHARE(pool)	(pool)
+
+/* whether a queue whose first fragment arrived ms milliseconds ago is past the limit: no fragment would join it */
+static inline int rtw_rx_defrag_expired(u32 ms)
+{
+	(void)ms;
+	return 0;
+}
+
+/* whether parked frames on the queues fill the share */
+static inline int rtw_rx_defrag_full(u32 parked, u32 share)
+{
+	(void)parked;
+	(void)share;
+	return 0;
+}
+
+enum rtw_rx_defrag_room {
+	RTW_RX_DEFRAG_PARK,	/* there is room: the fragment waits */
+	RTW_RX_DEFRAG_EVICT,	/* the oldest queue that began untrusted goes, then the fragment waits */
+	RTW_RX_DEFRAG_REFUSE,	/* no room: the fragment is refused, and its MSDU with it */
+};
+
+/*
+ * What a fragment that is to wait gets, with parked frames on the queues
+ * (after the queues past the limit went), trusted: the link's key vouches
+ * for it (rtw_rx_trust()), and untrusted_waits: a queue that began with a
+ * fragment it does not vouch for waits. A queue that began trusted is never
+ * taken away inside the limit, so with only such queues waiting even a
+ * trusted fragment is refused; on a link without a key every fragment is
+ * trusted, and that is all there is.
+ */
+static inline enum rtw_rx_defrag_room rtw_rx_defrag_room(u32 parked, u32 share, int trusted, int untrusted_waits)
+{
+	(void)parked;
+	(void)share;
+	(void)trusted;
+	(void)untrusted_waits;
+	return RTW_RX_DEFRAG_PARK;
+}
+
+/*
+ * Walking the queues for the one to give up: whether a queue whose first
+ * fragment arrived ms milliseconds ago, and which began trusted
+ * (queued_trusted) or not, is the one to take, over the one taken so far
+ * (have) whose first arrived have_ms ago. Only one that began untrusted,
+ * and of those the oldest.
+ */
+static inline int rtw_rx_defrag_victim(int queued_trusted, u32 ms, int have, u32 have_ms)
+{
+	(void)queued_trusted;
+	(void)ms;
+	(void)have;
+	(void)have_ms;
+	return 0;
+}
+
 #endif /* __RTW_RX_DEFRAG_H__ */

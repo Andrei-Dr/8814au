@@ -210,11 +210,232 @@ static void test_join(void)
 	CHECK(rtw_rx_defrag_pn_span(~0ULL - 1, ~0ULL, &span) && span == 1, "a span at the end of the number space refused");
 }
 
+/*
+ * The room on the queues (rtw_rx_defrag_room() and its helpers), as the
+ * RX path uses it: an adapter's pool of 256 receive frames, of which the
+ * queues may hold a quarter.
+ */
+#define POOL	256u
+#define SHARE	RTW_RX_DEFRAG_SHARE(POOL)
+
+static void test_room_fixed(void)
+{
+	static const u32 ages[] = { 0, 1, 1999, 2000, 2001, 2002, 60000, 0x7fffffffu, 0x80000000u, (u32)-1 };
+	const struct rtw_rx_frag tail = { ta_a, &key1, 100, 7, 2, 0x08, 1, 4, 1 };
+	struct rtw_rx_frag next = tail;
+	unsigned int i;
+	u32 parked;
+
+	CHECK(SHARE == 64, "the defrag queues may hold %u of a pool of 256, not a quarter", SHARE);
+	CHECK(RTW_RX_DEFRAG_SHARE(32u) == 8, "the share of a pool of 32 is not 8");
+
+	/* past the limit is exactly where the next fragment no longer joins */
+	next.frag = 3;
+	next.pn = 101;
+	for (i = 0; i < sizeof(ages) / sizeof(ages[0]); i++)
+		CHECK(rtw_rx_defrag_expired(ages[i]) == !follows(&tail, &next, ages[i]),
+		      "a queue %u ms old is judged past the limit otherwise than its next fragment", ages[i]);
+	CHECK(!rtw_rx_defrag_expired(RTW_RX_DEFRAG_TIMEOUT_MS), "a queue at the limit dropped");
+	CHECK(rtw_rx_defrag_expired(RTW_RX_DEFRAG_TIMEOUT_MS + 1), "a queue past the limit kept");
+
+	CHECK(!rtw_rx_defrag_full(0, SHARE), "empty queues taken for full");
+	CHECK(!rtw_rx_defrag_full(SHARE - 1, SHARE), "queues one below the share taken for full");
+	CHECK(rtw_rx_defrag_full(SHARE, SHARE), "queues at the share taken for room");
+	CHECK(rtw_rx_defrag_full(SHARE + 1, SHARE), "queues past the share taken for room");
+
+	/* under the share nothing changes, for anyone */
+	for (parked = 0; parked < SHARE; parked++) {
+		CHECK(rtw_rx_defrag_room(parked, SHARE, 1, 1) == RTW_RX_DEFRAG_PARK, "a trusted fragment not parked at %u", parked);
+		CHECK(rtw_rx_defrag_room(parked, SHARE, 0, 1) == RTW_RX_DEFRAG_PARK, "an untrusted fragment not parked at %u", parked);
+		CHECK(rtw_rx_defrag_room(parked, SHARE, 1, 0) == RTW_RX_DEFRAG_PARK, "a fragment not parked at %u among trusted queues", parked);
+		CHECK(rtw_rx_defrag_room(parked, SHARE, 0, 0) == RTW_RX_DEFRAG_PARK, "a fragment not parked at %u on an open link", parked);
+	}
+	/* at the share and past it */
+	for (parked = SHARE; parked <= SHARE + 1; parked++) {
+		CHECK(rtw_rx_defrag_room(parked, SHARE, 1, 1) == RTW_RX_DEFRAG_EVICT,
+		      "a trusted fragment does not take the place of an untrusted queue at %u", parked);
+		CHECK(rtw_rx_defrag_room(parked, SHARE, 0, 1) == RTW_RX_DEFRAG_REFUSE, "an untrusted fragment let in at %u", parked);
+		CHECK(rtw_rx_defrag_room(parked, SHARE, 0, 0) == RTW_RX_DEFRAG_REFUSE, "an untrusted fragment let in at %u among trusted queues", parked);
+		CHECK(rtw_rx_defrag_room(parked, SHARE, 1, 0) == RTW_RX_DEFRAG_REFUSE, "a trusted queue given up inside the limit at %u", parked);
+	}
+
+	/* the queue to give up: the oldest of those that began untrusted */
+	CHECK(rtw_rx_defrag_victim(0, 5, 0, 0), "the first untrusted queue not taken");
+	CHECK(rtw_rx_defrag_victim(0, 0, 0, 0), "a fresh untrusted queue not taken when it is the only one");
+	CHECK(!rtw_rx_defrag_victim(1, 1999, 0, 0), "a trusted queue taken");
+	CHECK(!rtw_rx_defrag_victim(1, 1999, 1, 5), "a trusted queue taken over a younger untrusted one");
+	CHECK(rtw_rx_defrag_victim(0, 6, 1, 5), "an older untrusted queue not taken over a younger one");
+	CHECK(!rtw_rx_defrag_victim(0, 4, 1, 5), "a younger untrusted queue taken over an older one");
+	CHECK(!rtw_rx_defrag_victim(0, 5, 1, 5), "an untrusted queue of the same age taken over the one before");
+}
+
+/*
+ * The queues of one adapter as the RX path keeps them, driven by the
+ * functions above: stations, each with at most one MSDU waiting, which
+ * began trusted or not, its frame count and its age, and the count of all.
+ */
+struct room_sta {
+	u32 len;	/* fragments waiting */
+	u32 start;	/* when its first arrived, in ms */
+	int trusted;	/* it began with a trusted fragment */
+};
+
+struct room_sim {
+	struct room_sta sta[17];
+	u32 parked, now, dropped, refused;
+};
+
+static void sim_drop(struct room_sim *s, struct room_sta *q)
+{
+	if (!q->len)
+		return;
+	s->parked -= q->len;
+	q->len = 0;
+	s->dropped++;
+}
+
+/* rtw_rx_defrag_reclaim(): the queues past the limit go; for a trusted fragment the oldest untrusted one if still no room */
+static void sim_reclaim(struct room_sim *s, int trusted)
+{
+	struct room_sta *victim = NULL;
+	u32 victim_ms = 0, ms;
+	unsigned int i;
+
+	for (i = 0; i < sizeof(s->sta) / sizeof(s->sta[0]); i++) {
+		struct room_sta *q = &s->sta[i];
+
+		if (!q->len)
+			continue;
+		ms = s->now - q->start;
+		if (rtw_rx_defrag_expired(ms))
+			sim_drop(s, q);
+		else if (rtw_rx_defrag_victim(q->trusted, ms, victim != NULL, victim_ms)) {
+			victim = q;
+			victim_ms = ms;
+		}
+	}
+	if (rtw_rx_defrag_room(s->parked, SHARE, trusted, victim != NULL) == RTW_RX_DEFRAG_EVICT) {
+		CHECK(victim && !victim->trusted, "a queue given up that is not one that began untrusted");
+		if (victim)
+			sim_drop(s, victim);
+	}
+}
+
+/*
+ * recvframe_chk_defrag() for fragment frag (more: More Fragments) of an
+ * MSDU of station i. 1 when it was taken (queued, or joined as the last).
+ */
+static int sim_frag(struct room_sim *s, unsigned int i, unsigned int frag, int more, int trusted)
+{
+	struct room_sta *q = &s->sta[i];
+
+	if (more && rtw_rx_defrag_full(s->parked, SHARE))
+		sim_reclaim(s, trusted);
+	if (frag == 0) {
+		sim_drop(s, q);
+		q->start = s->now;
+		q->trusted = trusted;
+	} else if (!q->len || q->len != frag) {
+		sim_drop(s, q);
+		return 0;
+	}
+	if (more && rtw_rx_defrag_full(s->parked, SHARE)) {
+		if (q->len)
+			sim_drop(s, q);
+		s->refused++;
+		return 0;
+	}
+	if (!more) {
+		/* joined in the same hold of the queue's lock: it never waits */
+		s->parked -= q->len;
+		q->len = 0;
+		return 1;
+	}
+	q->len++;
+	s->parked++;
+	CHECK(s->parked <= SHARE, "the defrag queues hold %u frames, past the share of %u", s->parked, SHARE);
+	return 1;
+}
+
+/* an MSDU of n fragments from station i, all at once; whether it was joined */
+static int sim_msdu(struct room_sim *s, unsigned int i, unsigned int n, int trusted)
+{
+	unsigned int f;
+
+	for (f = 0; f < n; f++)
+		if (!sim_frag(s, i, f, f + 1 < n, trusted))
+			return 0;
+	return 1;
+}
+
+static void test_room_sim(void)
+{
+	struct room_sim s;
+	unsigned int i, f, joined;
+
+	/* under the share every fragmented MSDU is joined as before, 16 fragments included, beside 48 waiting frames */
+	memset(&s, 0, sizeof(s));
+	for (i = 0; i < 3; i++)
+		for (f = 0; f < 16; f++)
+			CHECK(sim_frag(&s, i, f, 1, 0), "an untrusted fragment refused below the share");
+	CHECK(s.parked == 48, "48 fragments waiting, not %u", s.parked);
+	CHECK(sim_msdu(&s, 3, 16, 1), "a trusted MSDU of 16 fragments not joined beside 48 waiting frames");
+	CHECK(sim_msdu(&s, 4, 16, 0), "an untrusted MSDU of 16 fragments not joined beside 48 waiting frames");
+	CHECK(s.parked == 48 && s.refused == 0 && s.dropped == 0, "the queues changed under the share");
+
+	/* stations the key does not vouch for, each leaving an MSDU unfinished, fill the share and no more */
+	memset(&s, 0, sizeof(s));
+	for (i = 0; i < 16; i++)
+		for (f = 0; f < 15; f++)
+			sim_frag(&s, i, f, 1, 0);
+	/* a refused continuation takes its own MSDU's waiting fragments with it */
+	CHECK(s.parked <= SHARE && s.parked > SHARE - 16, "unfinished untrusted MSDUs hold %u frames, not about the share", s.parked);
+	CHECK(s.refused > 0, "no untrusted fragment refused at the share");
+	/* a keyed client goes on: each of its MSDUs takes the place of the oldest untrusted queue */
+	for (joined = 0, i = 0; i < 40; i++) {
+		s.now += 10;
+		joined += sim_msdu(&s, 16, 6, 1);
+	}
+	CHECK(joined == 40, "a keyed client's fragmented MSDUs joined %u of 40 times at the share", joined);
+	/* its continuations too, while the untrusted stations refill what it freed */
+	for (joined = 0, i = 0; i < 40; i++) {
+		s.now += 10;
+		for (f = 0; f < 15; f++)
+			sim_frag(&s, i % 16, f, 1, 0);
+		joined += sim_msdu(&s, 16, 6, 1);
+	}
+	CHECK(joined == 40, "a keyed client's MSDUs joined %u of 40 times against refilled untrusted queues", joined);
+
+	/* past the limit the untrusted queues go, and an untrusted station may wait again */
+	memset(&s, 0, sizeof(s));
+	for (i = 0; i < 4; i++)
+		for (f = 0; f < 16; f++)
+			sim_frag(&s, i, f, 1, 0);
+	CHECK(s.parked == SHARE, "four untrusted queues of 16 hold %u frames, not the share", s.parked);
+	s.now += RTW_RX_DEFRAG_TIMEOUT_MS;
+	CHECK(!sim_frag(&s, 16, 0, 1, 0), "an untrusted first fragment let in at the share inside the limit");
+	s.now += 1;
+	CHECK(sim_frag(&s, 16, 0, 1, 0), "an untrusted first fragment refused after the queues passed the limit");
+	CHECK(s.parked == 1, "queues past the limit left behind: %u frames", s.parked);
+
+	/* only trusted queues, inside the limit (an open network): a new one is refused, none is given up */
+	memset(&s, 0, sizeof(s));
+	for (i = 0; i < 4; i++)
+		for (f = 0; f < 16; f++)
+			sim_frag(&s, i, f, 1, 1);
+	CHECK(s.parked == SHARE, "trusted queues hold %u frames, not the share", s.parked);
+	f = s.dropped;
+	CHECK(!sim_frag(&s, 16, 0, 1, 1), "a trusted first fragment let in at the share of trusted queues");
+	CHECK(s.dropped == f, "a trusted queue given up inside the limit");
+}
+
 void test_defrag(unsigned long iters, u64 seed)
 {
 	struct t_rng r = { seed ? seed ^ 0xdef4 : 0x8ebc6af09c88c6e3ULL };
 
 	test_follows_fixed();
 	test_join();
+	test_room_fixed();
+	test_room_sim();
 	test_follows_random(iters, &r);
 }
