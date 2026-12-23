@@ -162,7 +162,7 @@ rule an association request takes and sends no more of the AP's HT capabilities 
 in core/rtw_mlme_ext.c _issue_assocreq
 need ^u8 ht_len = pIE->Length < sizeof\(struct HT_caps_element\) \? pIE->Length : sizeof\(struct HT_caps_element\);$
 need ^_rtw_memcpy\(&\(pmlmeinfo->HT_caps\), pIE->data, ht_len\);$
-need ^pframe = rtw_set_ie\(pframe, EID_HTCapability, ht_len, \(u8 \*\)\(&\(pmlmeinfo->HT_caps\)\), &\(pattrib->pktlen\)\);$
+need ^pframe = rtw_mgnt_set_ie\(padapter, pframe, end, EID_HTCapability, ht_len, \(u8 \*\)\(&\(pmlmeinfo->HT_caps\)\), &\(pattrib->pktlen\)\);$
 never EID_HTCapability, pIE->Length
 never _rtw_memcpy\(&\(pmlmeinfo->HT_caps\), pIE->data, sizeof
 
@@ -184,7 +184,7 @@ guard if \(pIE->Length < 4\) => break; before _rtw_memcmp\(pIE->data
 guard if \(vs_ie_length > 14\) => vs_ie_length = 14;
 count 1 vs_ie_length = 14
 count 1 ^vs_ie_length = pIE->Length;$
-count 1 ^pframe = rtw_set_ie\(pframe, _VENDOR_SPECIFIC_IE_, vs_ie_length, pIE->data, &\(pattrib->pktlen\)\);$
+count 1 ^pframe = rtw_mgnt_set_ie\(padapter, pframe, end, _VENDOR_SPECIFIC_IE_, vs_ie_length, pIE->data, &\(pattrib->pktlen\)\);$
 never _VENDOR_SPECIFIC_IE_, ?14
 
 rule the cipher walk of an association request stops at an element that ends behind the join's elements and reads the pairwise cipher of a WPA or RSN element only from one long enough to hold it

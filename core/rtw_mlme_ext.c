@@ -4580,6 +4580,16 @@ static inline void rtw_mgnt_no_room(_adapter *padapter, u8 eid)
 }
 
 /* One whole element of n bytes at src, put at *pframe if it fits before end (pktlen grows by it), else left out. */
+/* rtw_set_ie() where the element fits, nothing and one log line where it does not */
+static inline u8 *rtw_mgnt_set_ie(_adapter *padapter, u8 *pframe, const u8 *end, u8 id, uint len, const u8 *data, uint *pktlen)
+{
+	if (rtw_frame_room(pframe, end) < len + 2) {
+		rtw_mgnt_no_room(padapter, id);
+		return pframe;
+	}
+	return rtw_set_ie(pframe, id, len, data, pktlen);
+}
+
 static inline void rtw_mgnt_put_ie(_adapter *padapter, u8 **pframe, const u8 *end, uint *pktlen, const u8 *src, u32 n)
 {
 	u32 put = rtw_ie_put_room(pframe, end, src, n);
@@ -9989,6 +9999,8 @@ void issue_asocrsp(_adapter *padapter, unsigned short status, struct sta_info *p
 void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 {
 	u8						*req_copy;
+	u8						*end;
+	bool						no_room = false;
 	u8						*old_req;
 	u32						old_req_len;
 	_irqL						irqL;
@@ -10040,6 +10052,7 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 	_rtw_memset(pmgntframe->buf_addr, 0, WLANHDR_OFFSET + TXDESC_OFFSET);
 
 	pframe = (u8 *)(pmgntframe->buf_addr) + TXDESC_OFFSET;
+	end = rtw_mgnt_frame_end(pmgntframe);
 	pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
 
 	fctrl = &(pwlanhdr->frame_ctl);
@@ -10222,7 +10235,7 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 						vs_ie_length = 14;
 				}
 
-				pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, vs_ie_length, pIE->data, &(pattrib->pktlen));
+				pframe = rtw_mgnt_set_ie(padapter, pframe, end, _VENDOR_SPECIFIC_IE_, vs_ie_length, pIE->data, &(pattrib->pktlen));
 			}
 			break;
 
@@ -10253,7 +10266,7 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 				}
 #endif /* CONFIG_IOCTL_CFG80211 */
 
-				pframe = rtw_set_ie(pframe, EID_WPA2, rsne[1], rsne + 2, &(pattrib->pktlen));
+				pframe = rtw_mgnt_set_ie(padapter, pframe, end, EID_WPA2, rsne[1], rsne + 2, &(pattrib->pktlen));
 			}
 			break;
 #ifdef CONFIG_80211N_HT
@@ -10268,25 +10281,25 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 
 					pmlmeinfo->HT_caps.u.HT_cap_element.HT_caps_info = cpu_to_le16(pmlmeinfo->HT_caps.u.HT_cap_element.HT_caps_info);
 
-					pframe = rtw_set_ie(pframe, EID_HTCapability, ht_len, (u8 *)(&(pmlmeinfo->HT_caps)), &(pattrib->pktlen));
+					pframe = rtw_mgnt_set_ie(padapter, pframe, end, EID_HTCapability, ht_len, (u8 *)(&(pmlmeinfo->HT_caps)), &(pattrib->pktlen));
 				}
 			}
 			break;
 
 		case EID_EXTCapability:
 			if (padapter->mlmepriv.htpriv.ht_option == _TRUE)
-				pframe = rtw_set_ie(pframe, EID_EXTCapability, pIE->Length, pIE->data, &(pattrib->pktlen));
+				pframe = rtw_mgnt_set_ie(padapter, pframe, end, EID_EXTCapability, pIE->Length, pIE->data, &(pattrib->pktlen));
 			break;
 #endif /* CONFIG_80211N_HT */
 #ifdef CONFIG_80211AC_VHT
 		case EID_VHTCapability:
 			if (padapter->mlmepriv.vhtpriv.vht_option == _TRUE)
-				pframe = rtw_set_ie(pframe, EID_VHTCapability, pIE->Length, pIE->data, &(pattrib->pktlen));
+				pframe = rtw_mgnt_set_ie(padapter, pframe, end, EID_VHTCapability, pIE->Length, pIE->data, &(pattrib->pktlen));
 			break;
 
 		case EID_OpModeNotification:
 			if (padapter->mlmepriv.vhtpriv.vht_option == _TRUE)
-				pframe = rtw_set_ie(pframe, EID_OpModeNotification, pIE->Length, pIE->data, &(pattrib->pktlen));
+				pframe = rtw_mgnt_set_ie(padapter, pframe, end, EID_OpModeNotification, pIE->Length, pIE->data, &(pattrib->pktlen));
 			break;
 #endif /* CONFIG_80211AC_VHT */
 		default:
@@ -10298,13 +10311,11 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 
 	/* what user space asked to have in this frame and the driver does not build */
 	if (padapter->securitypriv.assoc_req_user_ie_len) {
-		_rtw_memcpy(pframe, padapter->securitypriv.assoc_req_user_ie, padapter->securitypriv.assoc_req_user_ie_len);
-		pframe += padapter->securitypriv.assoc_req_user_ie_len;
-		pattrib->pktlen += padapter->securitypriv.assoc_req_user_ie_len;
+		rtw_mgnt_put_ie(padapter, &pframe, end, &pattrib->pktlen, padapter->securitypriv.assoc_req_user_ie, padapter->securitypriv.assoc_req_user_ie_len);
 	}
 
 	if (pmlmeinfo->assoc_AP_vendor == HT_IOT_PEER_REALTEK)
-		pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, 6 , REALTEK_96B_IE, &(pattrib->pktlen));
+		pframe = rtw_mgnt_set_ie(padapter, pframe, end, _VENDOR_SPECIFIC_IE_, 6 , REALTEK_96B_IE, &(pattrib->pktlen));
 
 
 #ifdef CONFIG_WAPI_SUPPORT
@@ -10316,10 +10327,12 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 
 #ifdef CONFIG_IOCTL_CFG80211
 	if (adapter_wdev_data(padapter)->p2p_enabled && pwdinfo->driver_interface == DRIVER_CFG80211) {
-		u32 p2p_len = rtw_mlme_copy_ies(pmlmepriv, BIT(RTW_MLME_IE_P2P_ASSOC_REQ), pframe);
+		u32 p2p_len = rtw_mlme_copy_ies_room(pmlmepriv, BIT(RTW_MLME_IE_P2P_ASSOC_REQ), pframe, rtw_frame_room(pframe, end), &no_room);
 
 		pframe += p2p_len;
 		pattrib->pktlen += p2p_len;
+		if (no_room)
+			rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 	} else
 #endif /* CONFIG_IOCTL_CFG80211 */
 	{
@@ -10447,14 +10460,16 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 			_rtw_memcpy(p2pie + p2pielen, pwdinfo->device_addr, ETH_ALEN);	/*	P2P Interface Address List */
 			p2pielen += ETH_ALEN;
 
-			pframe = rtw_set_ie(pframe, _VENDOR_SPECIFIC_IE_, p2pielen, (unsigned char *) p2pie, &pattrib->pktlen);
+			pframe = rtw_mgnt_set_ie(padapter, pframe, end, _VENDOR_SPECIFIC_IE_, p2pielen, (unsigned char *) p2pie, &pattrib->pktlen);
 		}
 	}
 
 #ifdef CONFIG_WFD
-	wfdielen = rtw_append_assoc_req_wfd_ie(padapter, pframe);
+	wfdielen = rtw_append_assoc_req_wfd_ie_room(padapter, pframe, rtw_frame_room(pframe, end), &no_room);
 	pframe += wfdielen;
 	pattrib->pktlen += wfdielen;
+	if (no_room)
+		rtw_mgnt_no_room(padapter, _VENDOR_SPECIFIC_IE_);
 #endif
 #endif /* CONFIG_P2P */
 
