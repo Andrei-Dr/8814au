@@ -152,6 +152,16 @@ held cfg80211_roamed\(padapter->pnetdev, &roam_info, GFP_ATOMIC\); => _enter_cri
 held rtw_cfg80211_connect_result\(pwdev, cur_network->network\.MacAddress ?, req_ie ?, req_ie_len ?, resp_ie ?, resp_ie_len ?, WLAN_STATUS_SUCCESS, GFP_ATOMIC\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);
 order _enter_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\);
 
+# The swap, the drop and the read stand nowhere else in their file: a copy
+# of one of them into a function of its own would sit outside every record
+# above (each looks inside one function) and would hold no lock, so the
+# counts pin how often each appears in the file at all.
+in core/rtw_mlme.c
+count 2 rtw_buf_free\(&pmlmepriv->assoc_r
+in os_dep/linux/ioctl_cfg80211.c
+count 1 cfg80211_roamed\(padapter->pnetdev, &roam_info, GFP_ATOMIC\)
+count 1 rtw_cfg80211_connect_result\(pwdev, cur_network
+
 # The kept response has the report's reader and one more writer than the kept
 # request: its own handler. The link's report runs on the command thread for a
 # join's event, and that event can stand behind the next join's command in the
@@ -183,6 +193,8 @@ held pmlmepriv->assoc_rsp_len = new_rsp_len; => _enter_critical_bh\(&pmlmepriv->
 order if \(res > 0 && pkt_len != 0\) \{ => new_rsp = rtw_malloc\(pkt_len\); => _rtw_memcpy\(new_rsp, pframe, pkt_len\); => new_rsp_len = pkt_len; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => old_rsp = pmlmepriv->assoc_rsp; => old_rsp_len = pmlmepriv->assoc_rsp_len; => pmlmepriv->assoc_rsp = new_rsp; => pmlmepriv->assoc_rsp_len = new_rsp_len; => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => if \(old_rsp && old_rsp_len > 0\) => rtw_mfree\(old_rsp, old_rsp_len\); => report_join_res\(padapter, res, status\);
 count 0 rtw_buf_update\(&pmlmepriv->assoc_rsp
 count 0 rtw_buf_free\(&pmlmepriv->assoc_rsp
+in core/rtw_mlme_ext.c
+count 4 mlmepriv(->|\.)assoc_rsp
 
 # A join's command that comes while a join of its own is still under way
 # (neither idle nor linked: it waits on its authentication or its
