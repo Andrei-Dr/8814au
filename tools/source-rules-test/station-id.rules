@@ -209,7 +209,7 @@ count 1 InfrastructureMode
 never rtw_get_capability\(
 never cap_(ESS|IBSS)
 
-rule a beacon received during a join is copied over the interface's current network only when the entry made of it has the type and the address of the network being joined, the ones the join's candidate check passed; another beacon is passed over whole: nothing is taken from it and no authentication starts on it. The type of the current network is the driver's record of the interface's mode, and no received frame writes another type or another address into it: a scan report is copied over it only as a report of the same network
+rule a beacon received during a join is copied over the interface's current network only when the entry made of it has the type and the address of the network being joined, the ones the join's candidate check passed; another beacon is passed over whole: nothing is taken from it and no authentication starts on it. The type of the current network is the driver's record of the interface's mode, and no received frame writes another type or another address into it
 in core/rtw_mlme_ext.c rtw_join_bcn_is_joined_bss
 need ^return bcn->InfrastructureMode == joined->InfrastructureMode && _rtw_memcmp\(bcn->MacAddress, joined->MacAddress, ETH_ALEN\);$
 count 1 ^return
@@ -224,11 +224,24 @@ count 1 update_network\(
 in core/rtw_mlme_ext.c
 count 2 ^update_network\(&\(pmlmepriv->cur_network\.network\), pbss, padapter, _TRUE\);$
 count 2 update_network\(
-in core/rtw_mlme.c update_current_network
-need ^if \(\(check_fwstate\(pmlmepriv, _FW_LINKED\) == _TRUE\) && \(is_same_network\(&\(pmlmepriv->cur_network\.network\), pnetwork, 0\)\)\) \{$
-count 1 update_network\(
+
+# The current network of a linked station is the record the link was made
+# with: the association writes it (rtw_joinbss_update_network()) and so does
+# the first beacon of the join (above). A scan that hears a beacon or probe
+# response sent from the joined AP's address copied it whole over that record
+# (update_current_network(), from rtw_add_network()): name, channel,
+# capability, rates and elements, with no test of the BSSID and no key behind
+# the frame, while the driver roams on that name by itself (_rtw_roaming() on a
+# link that expired or after a resume reads cur_network.network.Ssid). The
+# scan entry of the network is refreshed as before, and that is what a scan
+# reports.
+rule a scan report of the network a station is linked to refreshes that network's scan entry and nothing else: the current network, the name, channel, capability, rates and elements the link was made with, is never written from a beacon or probe response a scan hears
+in core/rtw_mlme.c rtw_add_network
+call rtw_update_scanned_network\(adapter, pnetwork\);
+never cur_network
 in core/rtw_mlme.c
-count 1 update_network\(&\(pmlmepriv->cur_network\.network\)
+never update_current_network
+never update_network\([^,]*cur_network
 
 rule a stored roam target becomes the candidate of a join only through the join's candidate check, asked of it as it stands when it is taken, as of every entry of the scan queue: one function decides for both, and a target it refuses is forgotten
 in core/rtw_mlme.c rtw_select_and_join_from_scanned_queue

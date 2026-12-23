@@ -36,11 +36,23 @@ rule the DS element added at AP start leaves the TIM its room
 in os_dep/linux/ioctl_cfg80211.c rtw_add_beacon
 call room = rtw_bcn_room_keep_tim\(pbuf \+ _BEACON_IE_OFFSET_ ?, ?len - _BEACON_IE_OFFSET_ ?, ?room\); before rtw_bcn_ie_put\(
 
-rule the SSID heard from a hidden network replaces the stored one through rtw_bcn_ie_put(), within the stored elements
-in core/rtw_wlan_util.c rtw_absorb_ssid_ifneed
-guard if \(hidden_ssid_ap\(snetwork\) && !hidden_ssid_ap\(bssid\) && bssid->Ssid\.SsidLength <= sizeof\(bssid->Ssid\.Ssid\) && snetwork->IELength >= ie_offset && snetwork->IELength <= MAX_IE_SZ\) => u8 ssid_ie\[2 \+ sizeof\(bssid->Ssid\.Ssid\)\];
-guard if \(rtw_ie_find\(snetwork->IEs \+ ie_offset, snetwork->IELength - ie_offset, _SSID_IE_, NULL, 0, &ie\)\) => len = rtw_bcn_ie_put\(snetwork->IEs \+ ie_offset ?, ?snetwork->IELength - ie_offset ?, ?MAX_IE_SZ - ie_offset ?, ?ssid_ie ?, ?2 \+ bssid->Ssid\.SsidLength\);
-guard if \(len\) => snetwork->IELength = ie_offset \+ len;
+# A beacon or probe response whose rate elements hold a value outside the
+# rate table is refused by the scan (collect_bss_info()). Before each of the
+# two refusals the vendor code looked up the scan entry of the frame's
+# transmitter and, when that entry was of a hidden network, wrote the refused
+# frame's SSID into it (rtw_absorb_ssid_ifneed()), from a scan and from the
+# first beacon of a join alike. The function is gone: a refused frame leaves
+# nothing in the scan table, and the name of a hidden network comes, as for
+# any network, from a frame the scan takes in.
+rule a beacon or probe response the scan refuses for a rate value leaves nothing in the scan table
+in core/rtw_mlme_ext.c collect_bss_info
+guard if \(rtw_validate_value\(_SUPPORTEDRATES_IE_, p\+2, len\) == _FALSE\) \{ => return _FAIL;
+guard if \(rtw_validate_value\(_EXT_SUPPORTEDRATES_IE_, p\+2, len\) == _FALSE\) \{ => return _FAIL;
+never (rtw_absorb_ssid_ifneed|scanned_queue|_rtw_find_network|rtw_update_scanned_network|rtw_add_network)
+in core/rtw_wlan_util.c
+never rtw_absorb_ssid_ifneed
+in include/rtw_mlme_ext.h
+never rtw_absorb_ssid_ifneed
 
 rule the saved WPS element is copied into the beacon only when it is whole
 in core/rtw_ap.c update_bcn_wps_ie
