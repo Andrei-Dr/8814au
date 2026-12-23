@@ -88,7 +88,10 @@ extract.h: $(SRC) $(DIG) $(INIT) $(OPS) $(MLME) shim.h $(INC)/Hal8814PhyReg.h $(
 	     /^\tPHY_ConfigBB_8814A\(Adapter\);$$/ { p = 1; a++; next } \
 	     p && /^\tHAL_INIT_PROFILE_TAG\(HAL_INIT_STAGES_TURN_ON_BLOCK\);$$/ { p = 0; b++ } \
 	     p { print; if (/rtw_hal_set_chnl_bw\(Adapter, Adapter->registrypriv\.channel,$$/) c++ } \
-	     END { print "}"; print ""; exit !(a == 1 && b == 1 && c == 1) }' $(INIT) >> $@ || \
+	     END { print "}"; print ""; \
+	           if (a == 1 && b == 1 && c != 1) \
+	               print "usb_halinit.c: the first channel set of the init is not rtw_hal_set_chnl_bw() on rtw_channel (registrypriv.channel), once: " c + 0 > "/dev/stderr"; \
+	           exit !(a == 1 && b == 1 && c == 1) }' $(INIT) >> $@ || \
 		{ echo "usb_halinit.c: the lines of the init between the baseband's configuration and the first channel set were not found once"; rm -f $@; exit 1; }
 	@# The gain control's record of the initial gain has five writers in phydm_dig.c. phydm_write_dig_reg() is
 	@# compiled into the test. phydm_dig() refreshes the record from the register on every tick while the gain
