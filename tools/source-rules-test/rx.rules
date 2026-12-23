@@ -426,6 +426,7 @@ each rfctl->offch_state = OFFCHS_NONE; => rfctl->opch_back_time = rtw_get_curren
 count 2 rfctl->offch_state = OFFCHS_NONE;
 count 2 rfctl->opch_back_time = rtw_get_current_time\(\);
 count 3 rtw_sa_query_wake\((adapter|padapter)\);
+held _set_timer\(&psta->dot11w_expire_timer, 0\); => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
 in core/rtw_mlme_ext.c _rtw_back_opch
 order rfctl->opch_back_time = rtw_get_current_time\(\); => rfctl->offch_state = OFFCHS_NONE; => rtw_sa_query_wake\(adapter\);
 in core/rtw_mlme_ext.c sitesurvey_cmd_hdl
@@ -433,7 +434,6 @@ order mlmeext_set_scan_state\(pmlmeext, SCAN_DISABLE\); => rtw_sa_query_wake\(pa
 call rtw_sa_query_wake\(padapter\); inside if \(mlmeext_chk_scan_backop_flags\(pmlmeext, SS_BACKOP_TX_RESUME\)\) \{
 in core/rtw_mlme_ext.c rtw_sa_query_wake
 need ^pstapriv = &dvobj->padapters\[i\]->stapriv;$
-held _set_timer\(&psta->dot11w_expire_timer, 0\); => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
 call _set_timer\(&psta->dot11w_expire_timer, 0\); inside if \(rtw_sta_timer_due\(psta, psta->sa_query_session\)\)
 never (rtw_sta_set_timer\(|sa_query_session =)
 
