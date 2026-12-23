@@ -1,0 +1,39 @@
+# A legacy (b/g) BSS in the scan results narrows an AP's BSS on 2.4 GHz to
+# 20 MHz (olbc, olbc_ht). Nothing let the flags go before the AP restarted,
+# so one sighting, of a neighbor since gone or of any device in range, kept
+# the legacy protection and the way back to 40 MHz shut for as long as the
+# AP ran. The check of the scan
+# results (rtw_ap_check_scan()) now keeps the newest sighting, an entry's
+# own last_scanned, and both flags are whether it is younger than the hold
+# of include/rtw_ap_olbc.h (tools/ap-olbc-test), asked at each check. Which
+# entries count is unchanged, and with wifi_spec the vendor's own tracking
+# (set by a sighting and by beacons, cleared by its watchdog) is unchanged.
+
+rule a check of the scan results counts the entries it counted before and keeps the newest sighting of a legacy BSS from the entry's own scan time
+in core/rtw_ap.c rtw_ap_check_scan
+need ^if \(delta_time < lifetime\) \{$
+guard if \(pbuf == NULL\) \{ => legacy_bss = _TRUE; => rtw_legacy_bss_sighted\(&pmlmepriv->legacy_bss_hold, pnetwork->last_scanned\);
+count 1 rtw_legacy_bss_sighted\(
+count 1 rtw_ap_legacy_bss_update\(padapter, legacy_bss\);
+never ATOMIC_SET\(&pmlmepriv->olbc
+
+rule olbc and olbc_ht are the hold's answer at each check, the HT operation mode follows when they let go, and with wifi_spec they are set by a sighting as before and never cleared here
+in core/rtw_ap.c rtw_ap_legacy_bss_update
+guard if \(padapter->registrypriv.wifi_spec\) \{ => return;
+guard if \(sighted\) \{ => ATOMIC_SET\(&pmlmepriv->olbc, _TRUE\); => ATOMIC_SET\(&pmlmepriv->olbc_ht, _TRUE\);
+order held = rtw_legacy_bss_held\(&pmlmepriv->legacy_bss_hold\); => released = !held && ATOMIC_READ\(&pmlmepriv->olbc_ht\) == _TRUE; => ATOMIC_SET\(&pmlmepriv->olbc, held \? _TRUE : _FALSE\); => ATOMIC_SET\(&pmlmepriv->olbc_ht, held \? _TRUE : _FALSE\); => rtw_ht_operation_update\(padapter\);
+guard if \(released\) => rtw_ht_operation_update\(padapter\);
+in core/rtw_ap.c
+count 3 ATOMIC_SET\(&pmlmepriv->olbc,
+count 3 ATOMIC_SET\(&pmlmepriv->olbc_ht,
+count 1 rtw_legacy_bss_held\(
+
+rule a start lets go of what the last run sighted
+in core/rtw_ap.c start_ap_mode
+order rtw_legacy_bss_hold_clear\(&pmlmepriv->legacy_bss_hold\); => ATOMIC_SET\(&pmlmepriv->olbc, _FALSE\); => ATOMIC_SET\(&pmlmepriv->olbc_ht, _FALSE\);
+
+rule with wifi_spec the vendor's tracking of a legacy BSS is unchanged: received beacons set both flags and the watchdog clears them
+in core/rtw_mlme_ext.c rtw_check_legacy_ap
+order ATOMIC_SET\(&pmlmepriv->olbc, _TRUE\); => ATOMIC_SET\(&pmlmepriv->olbc_ht, _TRUE\);
+in core/rtw_cmd.c dynamic_update_bcn_check
+order ATOMIC_SET\(&pmlmepriv->olbc, _FALSE\); => ATOMIC_SET\(&pmlmepriv->olbc_ht, _FALSE\);
