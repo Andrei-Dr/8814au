@@ -413,12 +413,84 @@ static void hold_histories(void)
 	}
 }
 
+/* beacons on the link's primary with the secondary on the other side (rtw_bcn_chbw_step()) */
+static void chbw_cases(void)
+{
+	struct rtw_bcn_chbw_pend p;
+	const u32 base = 0xffffffc0u;	/* the clock wraps inside the cases below */
+	unsigned long i;
+
+	/* one such beacon, then the real AP's on the link's setting: the link holds */
+	memset(&p, 0, sizeof(p));
+	CHECK(rtw_bcn_chbw_step(&p, 1, base, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 0, base + BI100, 100) == 0);
+	CHECK(!p.active);
+	/* a new run starts over: one full interval from its own first sight */
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + 2 * BI100, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + 3 * BI100 - 1, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + 3 * BI100, 100) == 1);
+
+	/* two forged beacons inside one interval end nothing; the real one cancels */
+	memset(&p, 0, sizeof(p));
+	CHECK(rtw_bcn_chbw_step(&p, 1, base, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100 / 2, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 0, base + BI100 - 1, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100 + 1, 100) == 0);
+
+	/* an AP that moved its secondary: its beacon one full interval later ends the link, once */
+	memset(&p, 0, sizeof(p));
+	CHECK(rtw_bcn_chbw_step(&p, 1, base, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100 - 1, 100) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100, 100) == 1);
+	CHECK(!p.active);
+	CHECK(rtw_bcn_chbw_step(&p, 1, base + BI100 + 1, 100) == 0);
+
+	/* the link's own interval counts; none known: 100 TU */
+	memset(&p, 0, sizeof(p));
+	CHECK(rtw_bcn_chbw_step(&p, 1, 0, 1000) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, 1023, 1000) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, 1024, 1000) == 1);
+	memset(&p, 0, sizeof(p));
+	CHECK(rtw_bcn_chbw_step(&p, 1, 0, 0) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, BI100 - 1, 0) == 0);
+	CHECK(rtw_bcn_chbw_step(&p, 1, BI100, 0) == 1);
+
+	/* random histories: it ends the link exactly at the first beacon of a run of such beacons one interval long */
+	srand(7);
+	for (i = 0; i < 20000; i++) {
+		u32 now = base + (u32)(rand() % 64);
+		u32 run_first = 0;
+		int in_run = 0, n;
+		u16 bi = (rand() % 4) ? 100 : (u16)(rand() % 300);
+		u32 bi_ms = bi ? (u32)bi * 128 / 125 : BI100;
+
+		memset(&p, 0, sizeof(p));
+		for (n = 0; n < 40; n++) {
+			u8 changed = (rand() % 5) != 0;
+			u8 want = 0;
+
+			now += (u32)(rand() % (int)(bi_ms + 2)) + 1;
+			if (!changed)
+				in_run = 0;
+			else if (!in_run) {
+				in_run = 1;
+				run_first = now;
+			} else if (now - run_first >= bi_ms) {
+				want = 1;
+				in_run = 0;
+			}
+			CHECK(rtw_bcn_chbw_step(&p, changed, now, bi) == want);
+		}
+	}
+}
+
 int main(void)
 {
 	fixed_cases();
 	random_histories();
 	hold_cases();
 	hold_histories();
+	chbw_cases();
 	printf("bcn-confirm-test: %lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }

@@ -198,4 +198,18 @@ static inline u8 rtw_csa_pend_reset(struct rtw_csa_pend *p)
 	return held;
 }
 
+struct rtw_bcn_chbw_pend {
+	u8 active;
+	u32 first_ms;
+};
+
+/* not built yet: a moved secondary never ends the link */
+static inline u8 rtw_bcn_chbw_step(struct rtw_bcn_chbw_pend *p, u8 changed, u32 now_ms, u16 bi_tu)
+{
+	(void)now_ms;
+	(void)bi_tu;
+	p->active = changed;
+	return 0;
+}
+
 #endif /* __RTW_BCN_CONFIRM_H__ */
