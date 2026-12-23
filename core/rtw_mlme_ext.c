@@ -2886,6 +2886,15 @@ unsigned int OnAuthClient(_adapter *padapter, union recv_frame *precv_frame)
 
 	RTW_INFO("%s\n", __FUNCTION__);
 
+	/*
+	 * A frame of the join's authentication is the answer of the BSS the
+	 * join is to: sent by it and naming it (rtw_assoc_ies.h). One from
+	 * anywhere else is neither handed to user space's own exchange nor
+	 * acted on.
+	 */
+	if (!rtw_mgmt_from_bss(pframe, get_my_bssid(&pmlmeinfo->network)))
+		return _SUCCESS;
+
 #ifdef CONFIG_IOCTL_CFG80211
 	if (GET_CFG80211_REPORT_MGMT(adapter_wdev_data(padapter), IEEE80211_STYPE_AUTH) == _TRUE) {
 		/* the frames of an authentication this join asked user space for (start_clnt_auth()) */
@@ -3386,6 +3395,14 @@ unsigned int OnAssocRsp(_adapter *padapter, union recv_frame *precv_frame)
 
 	/* check A1 matches or not */
 	if (!_rtw_memcmp(adapter_mac_addr(padapter), get_da(pframe), ETH_ALEN))
+		return _SUCCESS;
+
+	/*
+	 * A response is the answer of the BSS the request went to: sent by it
+	 * and naming it (rtw_assoc_ies.h). Anything else addressed to this
+	 * station is not this join's.
+	 */
+	if (!rtw_mgmt_from_bss(pframe, get_my_bssid(&pmlmeinfo->network)))
 		return _SUCCESS;
 
 	if (!(pmlmeinfo->state & (WIFI_FW_AUTH_SUCCESS | WIFI_FW_ASSOC_STATE)) || pmlmeext->join_abort)

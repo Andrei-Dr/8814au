@@ -2141,6 +2141,22 @@ mutant regression 1370 (rx.rules): the sender of every management frame asks the
 file core/rtw_mlme_ext.c
 perl s/(\nvoid dump_mgntframe\(_adapter \*padapter, struct xmit_frame \*pmgntframe\)\n\{\n)/$1\tif (rtw_rx_may_answer(padapter) != _TRUE)\n\t\treturn;\n/
 
+mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s
+
+mutant regression 1345 (assoc-frames.rules): an authentication frame is handed to user space's own exchange before its sender is looked at
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAuthClient\(.*?)(\tif \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)\n\t\treturn _SUCCESS;\n)\n(#ifdef CONFIG_IOCTL_CFG80211\n.*?#endif \/\* CONFIG_IOCTL_CFG80211 \*\/\n)/$1$3\n$2/s
+
+mutant regression 1346 (assoc-frames.rules): an association response from another sender is passed over only after the link timer is stopped
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAssocRsp\(.*?)(\tif \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)\n\t\treturn _SUCCESS;\n)\n(.*?\t_cancel_timer_ex\(&pmlmeext->link_timer\);\n)/$1$3$2/s
+
+mutant regression 1347 (assoc-frames.rules): an authentication frame is compared with the BSS of the scan entry in use, not with the join's target
+file core/rtw_mlme_ext.c
+perl s/(unsigned int OnAuthClient\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, padapter->mlmepriv.cur_network.network.MacAddress))/s
+
 mutant regression 1348 (assoc-rates.rules): a shared rate is stored with no look at the room left in the builder's array
 file core/rtw_mlme_ext.c
 perl s/\t\t\tif \(index >= ARRAY_SIZE\(bssrate\)\)\n\t\t\t\tbreak;\n//

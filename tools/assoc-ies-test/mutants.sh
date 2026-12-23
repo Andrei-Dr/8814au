@@ -74,6 +74,18 @@ mutant "a request counts as kept whenever a length is there" \
 	's/return rtw_stored_frame_ies\(frame, len, RTW_STORED_ASSOC_REQ_SKIP, &ies_len\) != NULL;/(void)ies_len; return len >= RTW_STORED_HDR_LEN + RTW_STORED_ASSOC_REQ_SKIP;/'
 mutant "a request counts as kept always" \
 	's/return rtw_stored_frame_ies\(frame, len, RTW_STORED_ASSOC_REQ_SKIP, &ies_len\) != NULL;/(void)ies_len; return 1;/'
+mutant "the transmitter alone decides where a frame comes from" \
+	's/if \(frame\[10 \+ i\] != bssid\[i\] \|\| frame\[16 \+ i\] != bssid\[i\]\)/if (frame[10 + i] != bssid[i])/'
+mutant "the BSSID alone decides where a frame comes from" \
+	's/if \(frame\[10 \+ i\] != bssid\[i\] \|\| frame\[16 \+ i\] != bssid\[i\]\)/if (frame[16 + i] != bssid[i])/'
+mutant "the receiver's address is compared in place of the transmitter's" \
+	's/frame\[10 \+ i\] != bssid\[i\]/frame[4 + i] != bssid[i]/'
+mutant "one of the two addresses is enough" \
+	's/(frame\[10 \+ i\] != bssid\[i\]) \|\| (frame\[16 \+ i\] != bssid\[i\])/$1 \&\& $2/'
+mutant "the last byte of the addresses is not compared" \
+	's/for \(i = 0; i < 6; i\+\+\) \{\n\t\tif \(frame\[10/for (i = 0; i < 5; i++) {\n\t\tif (frame[10/'
+mutant "the first byte of the addresses is not compared" \
+	's/for \(i = 0; i < 6; i\+\+\) \{\n\t\tif \(frame\[10/for (i = 1; i < 6; i++) {\n\t\tif (frame[10/'
 
 echo "mutants: $total run, $fail not killed"
 [ "$fail" -eq 0 ]

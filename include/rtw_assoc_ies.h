@@ -64,8 +64,12 @@ static inline int rtw_assoc_req_stored(const u8 *frame, u32 len)
  */
 static inline int rtw_mgmt_from_bss(const u8 *frame, const u8 *bssid)
 {
-	(void)frame;
-	(void)bssid;
+	int i;
+
+	for (i = 0; i < 6; i++) {
+		if (frame[10 + i] != bssid[i] || frame[16 + i] != bssid[i])
+			return 0;
+	}
 	return 1;
 }
 
