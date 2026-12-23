@@ -15,31 +15,30 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:23 prints
+# "FAIL main.c:<line>: <check>"), or a sanitizer report, which names the fault
+# (the test is built with -fsanitize, Makefile:18 and :20)
+MV_FAIL='^FAIL main\.c:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp "$inc/$file" "$tmp"/
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	# a removed rule may leave a variable unused: warnings are not the point here
 	if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if "$tmp/t" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	"$tmp/t" >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 
@@ -84,6 +83,5 @@ mutant "the authentication starts for a join that ended during the widening" \
 mutant "the authentication never starts after a widening" \
 	's/\t\*state = RTW_JOIN_WIDE;\n\treturn still_waiting;/\t*state = RTW_JOIN_WIDE;\n\treturn 0;/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

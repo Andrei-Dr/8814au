@@ -15,7 +15,13 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:19 prints
+# "main.c:<line>: <check>"), or a sanitizer report, which names the fault (the
+# test is built with -fsanitize, Makefile:15 and :17)
+MV_FAIL='^main\.c:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 only=${MUTANT_ONLY:-}
 
 scratch() {
@@ -38,20 +44,14 @@ fi
 mutant() {
 	name=$1 subst=$2
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/include/$H"
 	if cmp -s "$drv/include/$H" "$tmp/include/$H"; then
-		echo "STALE    $name: the pattern does not match $H"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $H"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 mutant "age: the BSS the adapter is part of keeps its entry's age" \
@@ -89,6 +89,5 @@ mutant "ns: milliseconds taken for microseconds" \
 mutant "ns: the product is cut to 32 bits" \
 	's/return heard_us \* 1000;/return (unsigned int)(heard_us * 1000);/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

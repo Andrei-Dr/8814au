@@ -18,7 +18,13 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 only=${MUTANT_ONLY:-}
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:107 prints
+# "main.c:<line>: <check>"), or a sanitizer report, which names the fault (the
+# test is built with -fsanitize, Makefile:20 and :22)
+MV_FAIL='^main\.c:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 FILES="hal/rtl8814a/usb/rtl8814au_xmit.c hal/hal_intf.c"
 
@@ -36,25 +42,18 @@ mk() {
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$root/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	if ! mk WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the baseline first: a scratch copy that fails without a mutation would "kill" every mutant
@@ -106,5 +105,4 @@ mutant "a mesh link asked of the protection rule" $H \
 mutant "the refused frame's length missing from the line" $H \
 	's/FUNC_ADPT_ARG\(padapter\), pmgntframe->attrib\.pktlen\);/FUNC_ADPT_ARG(padapter), 0u);/'
 
-echo "mutants: $total run, $fail not killed"
-[ "$fail" -eq 0 ]
+mv_summary

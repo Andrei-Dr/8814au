@@ -16,7 +16,15 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 hdr=rtw_chplan_rules.h
-fail=0 total=0
+# a kill counts only with a test's failure line (main.c:41 and scan_test.c:99
+# print "FAIL <file>:<line>: ...", fallback_test.c:42 and :101 "FAIL <choice>:
+# picked ..."), or a sanitizer report, which names the fault (the tests are
+# built with -fsanitize, Makefile:21 and :23); a model that outgrows its table
+# (main.c:685, :1053) prints no failure line and comes out ABORTED
+MV_FAIL='^FAIL '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. WARN=-w chplan_change_test >"$tmp/build.log" 2>&1 &&
@@ -31,44 +39,36 @@ fresh() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$hdr"
 	if cmp -s "$inc/$hdr" "$tmp/$hdr"; then
-		echo "STALE    $name: the pattern does not match $hdr"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $hdr"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
 }
 
 # the scan test on the driver's own functions: the same scratch copy, with the
 # functions' files mutated instead of the header
 srun() {
 	make -s -C "$tmp" INC=. CORE=core WARN=-w scan_test >"$tmp/build.log" 2>&1 || return 2
-	sh -c '"$0" >"$1" 2>&1' "$tmp/scan_test" "$tmp/run.log" 2>/dev/null
+	sh -c '"$0" >"$1" 2>&1' "$tmp/scan_test" "$tmp/run.log" 2>/dev/null || return 1	# 2 stays the failed build's
 }
 
 dmutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/core/$file"
 	if cmp -s "$core/$file" "$tmp/core/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	srun
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
-	*) echo "killed   $name" ;;
+	rc=$?
+	case $rc in
+	2) mv_abort "$name" "the build failed" "$tmp/build.log" ;;
+	*) mv_judge "$name" "$rc" "$tmp/run.log" ;;
 	esac
 }
 
@@ -76,12 +76,11 @@ dmutant() {
 # file given (core/<file>, or the flags' header) is mutated
 frun() {
 	make -s -C "$tmp" INC=. CORE=core WARN=-w fallback_test >"$tmp/build.log" 2>&1 || return 2
-	sh -c '"$0" >"$1" 2>&1' "$tmp/fallback_test" "$tmp/run.log" 2>/dev/null
+	sh -c '"$0" >"$1" 2>&1' "$tmp/fallback_test" "$tmp/run.log" 2>/dev/null || return 1	# 2 stays the failed build's
 }
 
 fmutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	case $file in
 	*.h) orig=$inc/$file f=$tmp/$file ;;
@@ -89,15 +88,14 @@ fmutant() {
 	esac
 	perl -0pi -e "$subst" "$f"
 	if cmp -s "$orig" "$f"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	frun
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
-	*) echo "killed   $name" ;;
+	rc=$?
+	case $rc in
+	2) mv_abort "$name" "the build failed" "$tmp/build.log" ;;
+	*) mv_judge "$name" "$rc" "$tmp/run.log" ;;
 	esac
 }
 
@@ -295,5 +293,4 @@ fmutant "RTW_CHF_NO_IR shares a bit with another flag" rtw_mlme_ext.h \
 	's/RTW_CHF_NO_IR = BIT7,/RTW_CHF_NO_IR = BIT2,/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

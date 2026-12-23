@@ -17,7 +17,15 @@ osdep=${OSDEP:-../../os_dep/linux}
 hal=${HAL:-../../hal}
 only=${MUTANT_ONLY:-}
 tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
-fail=0 total=0
+# a kill counts only with a test's failure line (main.c:114 prints
+# "FAIL main.c:<line>: ", step_unwind.c:102 and sta_pool.c:42 "FAIL: "), or a
+# sanitizer report, which names the fault (the tests are built with
+# -fsanitize, Makefile:40, :42, :59 and :71); a full table of allocations
+# (step_unwind.c:136) prints no failure line and comes out ABORTED
+MV_FAIL='^FAIL(: | main\.c:[0-9]+: )'
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the cut-out headers are made in this directory: the real ones are made again by the next "make check"
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
@@ -58,21 +66,19 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	t=$tmp/$file
 	case $file in hal_usb.c) t=$tmp/hal_hci/$file ;; esac
 	perl -0pi -e "$subst" "$t"
 	if cmp -s "$(src "$file")" "$t"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	passes
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	2) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
-	*) echo "killed   $name" ;;
+	rc=$?
+	case $rc in
+	2) mv_abort "$name" "the build failed" "$tmp/build.log" ;;
+	*) mv_judge "$name" "$rc" "$tmp/run.log" ;;
 	esac
 }
 
@@ -185,5 +191,4 @@ mutant "init: a failed power control goes unnoticed" os_intfs.c \
 mutant "init: the station table kept when a later step fails" os_intfs.c \
 	's/\n\t_rtw_free_sta_priv\(&padapter->stapriv\);\nfree_recv:/\nfree_recv:/'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

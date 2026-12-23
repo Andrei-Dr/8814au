@@ -18,7 +18,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (CHECK of drop_shim.h:276,
+# which expect() of drop_test.c:46 uses too, prints "FAIL ..."), or a
+# sanitizer report, which names the fault (the test is built with -fsanitize,
+# Makefile:26 and :28)
+MV_FAIL='^FAIL '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. CORE=core WARN=-w csa_tx_drop_test >"$tmp/build.log" 2>&1 &&
@@ -36,7 +43,6 @@ mutant() {
 	file=core/rtw_cmd.c
 	if [ "$2" = "-f" ]; then file=$3; shift 2; fi
 	subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	case $file in
@@ -44,16 +50,11 @@ mutant() {
 	*) orig="$PWD/$file" ;;
 	esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
 }
 
 # the wake in front of the drop: the frames leave while the cycle still runs
@@ -203,5 +204,4 @@ mutant stay-ignores-the-predicate \
 mutant no-duration-log \
 	's/\t\tRTW_INFO\("%s dropped what the chip held[^\n]*\n\s+__func__, rtw_get_passing_time_ms\(start\)\);/\t\t;/'
 
-echo "mutants: $total run, $fail survived or stale"
-[ "$fail" -eq 0 ] || exit 1
+mv_summary

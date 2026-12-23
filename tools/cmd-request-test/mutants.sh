@@ -16,7 +16,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:222 prints
+# "FAIL <function>:<line>: "), or a sanitizer report, which names the fault
+# (the test is built with -fsanitize, Makefile:21 and :23); the Makefile's
+# lines on where the test cuts the source are a failed build, not a kill
+MV_FAIL='^FAIL [A-Za-z_0-9]+:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
@@ -31,21 +38,15 @@ fresh() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	case $file in rtw_cmd.c) orig=$core/$file ;; *) orig=$osdep/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -102,5 +103,4 @@ mutant "a second adapter's command is not handed to the primary's thread" $C \
 	's/\tif \(!is_primary_adapter\(padapter\)\)\n\t\tpcmdpriv = &\(GET_PRIMARY_ADAPTER\(padapter\)->cmdpriv\);\n//'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -17,33 +17,32 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 only=${MUTANT_ONLY:-}
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:25 prints
+# "FAIL main.c:<line>: <check>"), or a sanitizer report, which names the fault
+# (the test is built with -fsanitize, Makefile:19 and :21)
+MV_FAIL='^FAIL main\.c:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 H=include/rtw_assoc_ies.h
 
 mutant() {
 	name=$1 subst=$2
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	mkdir -p "$tmp/include" || exit 2
 	cp "$root/$H" "$tmp/$H" || exit 2
 	perl -0pi -e "$subst" "$tmp/$H"
 	if cmp -s "$root/$H" "$tmp/$H"; then
-		echo "STALE    $name: the pattern does not match $H"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $H"
 		return
 	fi
 	rm -f "$tmp/t"
 	if ! make -s INC="$tmp/include" OUT="$tmp/t" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 mutant "the floor is one byte lower: a frame one byte short of its fixed fields has elements" \
@@ -87,5 +86,4 @@ mutant "the last byte of the addresses is not compared" \
 mutant "the first byte of the addresses is not compared" \
 	's/for \(i = 0; i < 6; i\+\+\) \{\n\t\tif \(frame\[10/for (i = 1; i < 6; i++) {\n\t\tif (frame[10/'
 
-echo "mutants: $total run, $fail not killed"
-[ "$fail" -eq 0 ]
+mv_summary

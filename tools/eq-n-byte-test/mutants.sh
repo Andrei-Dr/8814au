@@ -14,7 +14,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:111 to :462 print
+# "FAIL <function>(...): ..."), the extract's bound check (Makefile:82), or a
+# sanitizer report, which names the fault (the test is built with -fsanitize,
+# Makefile:26 and :28)
+MV_FAIL='^FAIL |^swg_extract\.h: a store in [^ ]+ that does not take its bound from its table'
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 only=${MUTANT_ONLY:-}
 
 scratch() {
@@ -37,20 +44,14 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 H=hal/hal_com.c
@@ -73,5 +74,4 @@ mutant "phy_ParseTxPwrTrackLine: the data is cut into the group's buffer size" $
 mutant "phy_ParseTxPwrTrackLine: a line one byte short is parsed" $P \
 	's/strlen\(szLine\) < 10/strlen(szLine) < 9/'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

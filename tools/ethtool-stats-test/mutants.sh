@@ -16,7 +16,18 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 tab=rtw_ethtool_stats.h
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:122 prints
+# "FAIL <function>:<line>: "), or a sanitizer report, which names the fault
+# (the test is built with -fsanitize, Makefile:21 and :23); and the table's
+# compile-time checks (main.c:54-66: a word the table does not define, a name
+# twice, a name too long) stop the build with the compiler's error placed in
+# the table itself, "rtw_ethtool_stats.h:<line>:<col>: error: ", which names
+# the row; an error anywhere else is a failed build and comes out ABORTED
+MV_FAIL='^FAIL [A-Za-z_0-9]+:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_ethtool_stats\.h:[0-9]+:[0-9]+: error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	for o in 7 0; do
@@ -31,20 +42,14 @@ fresh() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$tab"
 	if cmp -s "$inc/$tab" "$tmp/$tab"; then
-		echo "STALE    $name: the pattern does not match $tab"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $tab"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -128,5 +133,4 @@ mutant "the URB counters are in a build without their option" \
 	's/^#ifdef CONFIG_RTW_RX_URB_RECOVERY\n(.*?)^#endif\n/$1/ms'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

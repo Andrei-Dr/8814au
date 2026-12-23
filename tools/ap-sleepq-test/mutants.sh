@@ -18,7 +18,11 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:34 prints
+# "FAIL <function>:<line>: <what>"); its silent exit(2) on a full pool is not one
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 fresh() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/include" &&
@@ -31,20 +35,15 @@ mutant() {
 	name=$1
 	subst=$2
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/core/rtw_xmit.c" || exit 2
 	if cmp -s "$core/rtw_xmit.c" "$tmp/core/rtw_xmit.c"; then
-		echo "STALE    $name: the pattern does not match core/rtw_xmit.c"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match core/rtw_xmit.c"
 	elif ! make -s -C "$tmp" INC=include CORE=core ap_sleepq_test >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log with MUTANT_KEEP=1)"
-		fail=$((fail + 1))
-	elif "$tmp/ap_sleepq_test" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 	else
-		echo "killed   $name"
+		"$tmp/ap_sleepq_test" >"$tmp/run.log" 2>&1
+		mv_judge "$name" "$?" "$tmp/run.log"
 	fi
 }
 
@@ -98,5 +97,4 @@ mutant "a pending frame's category is read after the frame may be back in the po
 mutant "the count of delivery-enabled frames is stepped back below zero" \
 	's/ && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;/)\n\t\tpsta->sleepq_ac_len--;/'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" = 0 ]
+mv_summary

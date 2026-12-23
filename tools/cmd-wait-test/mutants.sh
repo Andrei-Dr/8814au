@@ -15,7 +15,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 hdr=rtw_cmd_rules.h
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:38 prints
+# "cmd-wait-test: FAIL main.c:<line>: "), or a sanitizer report, which names
+# the fault (the test is built with -fsanitize, Makefile:19 and :21); a model
+# that outgrows its table (main.c:109) prints no failure line: ABORTED
+MV_FAIL='^cmd-wait-test: FAIL main\.c:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. WARN=-w cmd_wait_test >"$tmp/build.log" 2>&1 &&
@@ -28,20 +35,14 @@ fresh() {
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$hdr"
 	if cmp -s "$inc/$hdr" "$tmp/$hdr"; then
-		echo "STALE    $name: the pattern does not match $hdr"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $hdr"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -71,5 +72,4 @@ mutant "a made command is reported as not made" \
 	's/(\tcase RTW_CMD_WAIT_DONE:\n)\t\treturn RTW_CMD_MADE;/$1\t\treturn RTW_CMD_NOT_MADE;/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

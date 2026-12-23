@@ -19,7 +19,13 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 only=${MUTANT_ONLY:-}
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:31 prints
+# "FAIL main.c:<line>: <check>: ..."), or a sanitizer report, which names the
+# fault (the test is built with -fsanitize, Makefile:28 and :33)
+MV_FAIL='^FAIL main\.c:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" || exit 2
@@ -46,19 +52,17 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/core/$file"
 	if cmp -s "$core/$file" "$tmp/core/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	passes
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	1) echo "killed   $name" ;;
-	*) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
+	rc=$?
+	case $rc in
+	0|1) mv_judge "$name" "$rc" "$tmp/run.log" ;;
+	*) mv_abort "$name" "the build failed" "$tmp/build.log" ;;
 	esac
 }
 
@@ -165,5 +169,4 @@ for m in bssrateset wpa_ie htpriv.ht_op dev_addr primary_dev_type secdev_types_l
 done
 
 rm -rf "$tmp"
-echo "assoc-req-test mutants: $total, $fail not killed"
-[ "$fail" = 0 ]
+mv_summary

@@ -18,7 +18,12 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 PYTHON=${PYTHON:-python3}
-fail=0 total=0
+# a kill counts only with a failure line of check.sh that holds the mutant's
+# expected text: check.sh:105 puts "<rule>: " (C1, C1-count, C2, ...) before
+# each line of a failed rule, and judge_want hands mv_judge that line's shape
+rule_re='C[0-9]+(-count)?: '
+MV_FAIL="^$rule_re"
+. ../lib/mutant-verdict.sh
 
 mkdir -p "$tmp/tree/tools" || exit 2
 for d in core hal include os_dep platform api docs skills plugin LICENSES; do
@@ -46,23 +51,32 @@ run_check() {
 	ROOT="$tmp/tree" PYTHON="$PYTHON" sh "$tmp/tree/tools/api-manifest-test/check.sh" >"$tmp/check.log" 2>&1
 }
 
+# judge_want <exit of run_check>: a failed check without the expected text
+# aborts; with it, the kill needs the failure line that holds the text
+judge_want() {
+	if [ "$1" != 0 ] && ! grep -qF -- "$want" "$tmp/check.log"; then
+		mv_abort "$name" "failed without the expected line: $want" "$tmp/check.log"
+		return
+	fi
+	esc=$(printf '%s\n' "$want" | sed 's/[.*^$+?(){}|[\]/\\&/g')
+	keep=$MV_FAIL
+	case $want in
+	C[0-9]*': '*) MV_FAIL="^($rule_re)?$esc" ;;	# the text starts with its rule's prefix
+	*) MV_FAIL="^$rule_re.*$esc" ;;
+	esac
+	mv_judge "$name" "$1" "$tmp/check.log"
+	MV_FAIL=$keep
+}
+
 mutant() {
 	name=$1 file=$2 subst=$3 want=$4
-	total=$((total + 1))
 	cp "$tmp/tree/$file" "$tmp/orig" || exit 2
 	perl -0pi -e "$subst" "$tmp/tree/$file"
 	if cmp -s "$tmp/orig" "$tmp/tree/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
-	elif run_check; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	elif ! grep -qF -- "$want" "$tmp/check.log"; then
-		echo "WRONG    $name: failed without \"$want\""
-		sed 's/^/    /' "$tmp/check.log" | head -20
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 	else
-		echo "killed   $name"
+		run_check
+		judge_want "$?"
 	fi
 	cp "$tmp/orig" "$tmp/tree/$file" || exit 2
 }
@@ -71,25 +85,15 @@ mutant() {
 # The file (and a directory made for it) is removed before the next mutant.
 mutant_new() {
 	name=$1 file=$2 text=$3 want=$4
-	total=$((total + 1))
 	dir=$(dirname "$tmp/tree/$file") made=
 	if [ -e "$tmp/tree/$file" ]; then
-		echo "STALE    $name: $file exists already"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: $file exists already"
 		return
 	fi
 	[ -d "$dir" ] || { mkdir -p "$dir" && made=1; } || exit 2
 	printf '%s' "$text" >"$tmp/tree/$file" || exit 2
-	if run_check; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	elif ! grep -qF -- "$want" "$tmp/check.log"; then
-		echo "WRONG    $name: failed without \"$want\""
-		sed 's/^/    /' "$tmp/check.log" | head -20
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run_check
+	judge_want "$?"
 	rm -f "$tmp/tree/$file"
 	[ -z "$made" ] || rmdir "$dir" || exit 2
 }
@@ -113,6 +117,8 @@ if ! run_check; then
 	cat "$tmp/check.log"
 	exit 1
 fi
+# the kept logs go in a directory of this one, made after the tree took its files
+mv_init
 
 # C1: a driver change without a manifest change
 mutant "a new module parameter without its conf line" os_dep/linux/os_intfs.c \
@@ -601,5 +607,4 @@ mutant "a drop loses its reason" tools/api-manifest/preserve-drops.json \
 	's/"lead-in of the list after it; each item of the list is kept"/""/' \
 	'C19: docs/sdk/quickstart.md:136: its drop needs a one-line reason'
 
-echo "$((total - fail)) of $total mutants killed$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"
-[ "$fail" -eq 0 ]
+mv_summary "$([ "$skipped" -gt 0 ] && echo ", $skipped skipped (Python < 3.11)")"

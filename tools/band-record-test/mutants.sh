@@ -17,7 +17,16 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:44 prints
+# "FAIL <case>: ..."), one of the extract's checks of the power tracking
+# (Makefile:72 and :74, in build.log), or a sanitizer report, which names the
+# fault (the test is built with -fsanitize, Makefile:29 and :31). The writer
+# check at the end of run() prints nothing: a mutant only it stops comes out
+# ABORTED
+MV_FAIL='^FAIL |^halrf_powertracking_ce\.c: the (power tracking no longer takes|flag that keeps the base index has a writer)'
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
@@ -45,20 +54,14 @@ orig_of() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$(orig_of "$file")" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -91,5 +94,4 @@ mutant "the power tracking re-reads its base index at every init (the model is c
 	's/\t\tcali_info->default_bb_swing_index_flag = true;\n//'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -16,7 +16,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:28 prints
+# "main.c:<line>: <check>: "), the extract's check of the watchdog's order
+# (Makefile:46, in build.log), or a sanitizer report, which names the fault
+# (the test is built with -fsanitize, Makefile:19 and :21)
+MV_FAIL='^main\.c:[0-9]+: |^dig_extract\.h: rtw_phydm_watchdog\(\) does not set the beacon loss count'
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
 # built from a mutant is left where the real test would pick it up
@@ -32,22 +39,16 @@ fresh() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$hal/$file
 	case $file in rtw_dig_bcn.h) orig=$inc/$file ;; phydm_dig.*) orig=$hal/phydm/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	run
+	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -96,5 +97,4 @@ mutant "interval not used" $H \
 	's/rtw_dig_bcn_loss_th\(bcn_interval, rtw_dig_bcn_loss_pct\)/rtw_dig_bcn_loss_th(0, rtw_dig_bcn_loss_pct)/'
 
 rm -rf "$tmp"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

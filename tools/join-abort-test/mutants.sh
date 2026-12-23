@@ -18,31 +18,31 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:23 prints
+# "FAIL main.c:<line>: <check>"), the wiring check's (Makefile:57 to :194 print
+# "wiring: ..."), or a sanitizer report, which names the fault (the test is
+# built with -fsanitize, Makefile:20 and :22)
+MV_FAIL='^FAIL main\.c:[0-9]+: |^wiring: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	name=$1 subst=$2
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp "$inc/$file" "$tmp"/
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$inc/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	# a changed rule may leave a parameter unused: warnings are not the point here
 	if ! make -s OUT="$tmp/t" INC="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if "$tmp/t" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	"$tmp/t" >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # The tree the wiring checks read, copied once per source mutant.
@@ -58,20 +58,14 @@ src_wiring() {
 
 smutant() {
 	name=$1 src=$2 subst=$3
-	total=$((total + 1))
 	src_tree
 	perl -0pi -e "$subst" "$tmp/root/$src"
 	if cmp -s "../../$src" "$tmp/root/$src"; then
-		echo "STALE    $name: the pattern does not match $src"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $src"
 		return
 	fi
-	if src_wiring; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	src_wiring
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # The scratch copy must pass before any rule is changed: a harness that
@@ -194,6 +188,5 @@ smutant "the wait's last look ignores the owed answer" core/rtw_mlme.c \
 smutant "the owed answer is written outside the header" core/rtw_mlme.c \
 	's/(\tpmlmepriv->to_join = _FALSE;\n\tif \(end_roam\))/\tpmlmepriv->join_answer_owed = 0;\n$1/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

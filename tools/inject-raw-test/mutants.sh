@@ -20,7 +20,14 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 only=${MUTANT_ONLY:-}
 iters=${MUTANT_ITERS:-2000}
-fail=0 total=0
+# a kill counts only with a failure line: the test's (main.c:35 prints
+# "main.c:<line>: <check>"), the source check's (Makefile:58, :65, :71 and :94
+# print "raw-sites: ..."), or a sanitizer report, which names the fault (the
+# test is built with -fsanitize, Makefile:30 and :34)
+MV_FAIL='^main\.c:[0-9]+: |^raw-sites: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 # the files the Makefile reads, in a scratch tree of the driver's layout
 FILES="include/rtw_inject_raw.h include/rtw_mgnt_agg.h include/ieee80211.h include/wifi.h include/rtw_xmit.h include/hal_com.h
@@ -46,29 +53,24 @@ mk() {
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$root/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if ! mk raw-sites >"$tmp/sites.log" 2>&1; then
-		echo "killed   $name (source check)"
+	mk raw-sites >"$tmp/sites.log" 2>&1
+	rc=$?
+	if [ "$rc" != 0 ]; then
+		mv_judge "$name" "$rc" "$tmp/sites.log"
 		return
 	fi
 	if ! mk WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the baseline first: a scratch copy that fails without a mutation would "kill" every mutant
@@ -259,5 +261,4 @@ mutant "shared transfer reserved for the short frame only" $U \
 mutant "injected frames through the management frame protection" $I \
 	's/\tif \(!pmgntframe->attrib.inject.injected &&\n/\tif (1 \&\&\n/'
 
-echo "mutants: $total run, $fail not killed"
-[ "$fail" -eq 0 ]
+mv_summary

@@ -17,7 +17,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:36 prints
+# "FAIL main.c:<line>: <check>: ..."), or a sanitizer report, which names the
+# fault (the test is built with -fsanitize, Makefile:43 and :49); the bare
+# alarm(20) of main.c:3732 prints nothing, so a hang comes out ABORTED
+MV_FAIL='^FAIL main\.c:[0-9]+: '
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 scratch() {
 	rm -rf "$tmp" && mkdir -p "$tmp/core" "$tmp/os_dep" "$tmp/inc" || exit 2
@@ -44,7 +51,6 @@ fi
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	scratch
 	rel=$file
 	case $file in */*) ;; *) rel=core/$file ;; esac
@@ -52,15 +58,14 @@ mutant() {
 	case $file in os_dep/*) orig=$osdep/${file#os_dep/} ;; inc/*) orig=$inc/${file#inc/} ;; esac
 	perl -0pi -e "$subst" "$tmp/$rel"
 	if cmp -s "$orig" "$tmp/$rel"; then
-		echo "STALE    $name: the pattern does not match $rel"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $rel"
 		return
 	fi
 	passes
-	case $? in
-	0) echo "SURVIVED $name"; fail=$((fail + 1)) ;;
-	1) echo "killed   $name" ;;
-	*) echo "NOBUILD  $name (see $tmp/build.log)"; fail=$((fail + 1)) ;;
+	rc=$?
+	case $rc in
+	0|1) mv_judge "$name" "$rc" "$tmp/run.log" ;;
+	*) mv_abort "$name" "the build failed" "$tmp/build.log" ;;
 	esac
 }
 
@@ -666,5 +671,4 @@ mutant "removal: a mesh answers -ENOENT" $X \
 mutant "removal: -ENOENT for the station that was removed from the authentication list" $X \
 	's/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)/if (MLME_IS_AP(padapter) \&\& !rtw_get_stainfo(pstapriv, target_mac))/'
 rm -rf "$tmp"
-echo "ap-auth-test mutants: $total, $fail not killed"
-[ "$fail" = 0 ]
+mv_summary

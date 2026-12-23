@@ -14,7 +14,15 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with a failure line: the tests' (main.c:52 and pno.c:40
+# print "<file>:<line>: <check>"), the clock's (the alarm handler prints
+# "cscan_parse_test: a parse did not end", main.c:59), the source check's
+# (Makefile:82), or a sanitizer report, which names the fault (the tests are
+# built with -fsanitize, Makefile:23 and :25)
+MV_FAIL='^(main|pno)\.c:[0-9]+: |^cscan_parse_test: a parse did not end$|^sources: rtw_wx_set_scan\(\) prints the requested SSID without a bound'
+MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
+. ../lib/mutant-verdict.sh
+mv_init
 only=${MUTANT_ONLY:-}
 
 scratch() {
@@ -40,20 +48,14 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 L=os_dep/linux/ioctl_linux.c
@@ -89,6 +91,5 @@ mutant "pno: an SSID past the end of the command is taken" $W \
 mutant "pno: the length byte is read as a char" $W \
 	's/\t\tu8 ssid_len;\n/\t\tchar ssid_len;\n/; s/ssid_len = \(u8\)str\[1\];/ssid_len = str[1];/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary
