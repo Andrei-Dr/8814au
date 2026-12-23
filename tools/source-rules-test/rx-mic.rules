@@ -1,0 +1,74 @@
+# Received MICs, ICVs and tags: each is compared with the one computed for
+# the frame by rtw_memneq() (include/rtw_memneq.h), which reads every byte
+# and takes the same time wherever the first difference is. A memcmp-family
+# call, or a byte compare that branches on a byte, would not; at each site
+# neither the received nor the computed bytes meet ==, != or ^ anywhere else.
+#
+# The one named exception, code no compile check of this tree sees: the
+# AES-SIV tag check of aes_siv_decrypt() (CONFIG_RTW_MESH_AEK, which only
+# CONFIG_RTW_MESH turns on). The default build does not set it, and it keeps
+# its memcmp().
+
+rule the compare of a received MIC, ICV or tag reads every byte, has no way out of its loop and keeps the compiler barrier on its accumulator
+in include/rtw_memneq.h rtw_memneq
+count 1 ^for \(i = 0; i < len; i\+\+\) \{$
+count 1 ^d \|= a\[i\] \^ b\[i\];$
+count 1 ^OPTIMIZER_HIDE_VAR\(d\);$
+count 1 ^return d != 0;$
+count 1 return
+never break
+never goto
+never ^if \(
+never ^while \(
+never \?
+
+rule BIP compares a received MIC by rtw_memneq() alone
+in core/rtw_security.c rtw_BIP_verify
+need ^if \(!rtw_memneq\(mic, whdr_pos \+ flen - 8, 8\)\) \{$
+never memcmp\(
+never (mic|whdr_pos)\[[^]]*\] ?(!=|==|\^)
+never (!=|==|\^) ?\*?\(?(mic|whdr_pos)\[
+
+rule WEP compares a received ICV by rtw_memneq() alone
+in core/rtw_security.c wep_icv_ok
+need ^return !rtw_memneq\(icv, payload \+ length - 4, 4\);$
+never ==
+never !=
+never \^
+never memcmp\(
+
+rule TKIP compares a received ICV by rtw_memneq() alone
+in core/rtw_security.c rtw_tkip_decrypt
+need ^if \(rtw_memneq\(crc, payload \+ length - 4, 4\)\) \{$
+never memcmp\(
+never (crc|payload)\[[^]]*\] ?(!=|==|\^)
+never (!=|==|\^) ?\*?\(?(crc|payload)\[
+
+rule CCMP compares a received MIC by rtw_memneq() alone
+in core/rtw_security.c aes_decipher
+need ^if \(rtw_memneq\(pframe \+ hdrlen \+ 8 \+ plen - 8, chain_buffer, 8\)\) \{$
+never memcmp\(
+never chain_buffer\[[^]]*\] ?(!=|==|\^)
+never (!=|==|\^) ?\*?\(?chain_buffer\[
+
+rule TKIP compares a received Michael MIC by rtw_memneq() alone
+in core/rtw_recv.c recvframe_chkmic
+need ^if \(rtw_memneq\(miccode, pframemic, 8\)\)$
+never memcmp\(
+never (miccode|pframemic)\[[^]]*\] ?(!=|==|\^)
+never (!=|==|\^) ?\*?\(?(miccode|pframemic)
+never \*\(pframemic
+
+rule TDLS compares a received FTIE MIC by rtw_memneq() alone
+in core/rtw_security.c tdls_verify_mic
+need ^if \(!rtw_memneq\(mic, rx_ftie, 16\)\) \{$
+never memcmp\(
+never (mic|rx_ftie)\[[^]]*\] ?(!=|==|\^)
+never (!=|==|\^) ?\*?\(?(mic|rx_ftie)\[
+
+rule WAPI compares a received SMS4 MIC by rtw_memneq() alone
+in core/rtw_wapi_sms4.c SecSWSMS4Decryption
+need ^if \(!rtw_memneq\(MicBuffer, pRecvMic, padapter->wapiInfo\.extra_postfix_len\)\) \{$
+never memcmp\([^;]*(MicBuffer|pRecvMic)
+never (MicBuffer|pRecvMic)\[[^]]*\] ?(!=|==|\^)
+never (!=|==|\^) ?\*?\(?(MicBuffer|pRecvMic)\[

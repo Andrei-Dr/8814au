@@ -12,3 +12,6 @@ getters_extract.h
 wep_extract.h
 keys_extract.h
 reformat.*
+bip_extract.h
+michael_extract.h
+mic_hdr_extract.h

@@ -30,6 +30,7 @@ int main(int argc, char **argv)
 	test_c2h(iters, seed);
 	test_rtap(argc > 3 ? argv[3] : NULL);
 	test_ccmp(iters, seed);
+	test_mic();
 	test_pn(iters, seed);
 	test_msdu(iters, seed);
 	test_ie(iters, seed);

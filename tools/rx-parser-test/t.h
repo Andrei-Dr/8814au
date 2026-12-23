@@ -71,6 +71,7 @@ void test_hdr(u64 seed);
 void test_c2h(unsigned long fuzz_iters, u64 seed);
 void test_rtap(const char *pcap_path);
 void test_ccmp(unsigned long iters, u64 seed);
+void test_mic(void);
 void test_pn(unsigned long iters, u64 seed);
 void test_msdu(unsigned long iters, u64 seed);
 void test_ie(unsigned long iters, u64 seed);

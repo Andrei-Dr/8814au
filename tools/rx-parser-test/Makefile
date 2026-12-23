@@ -34,7 +34,7 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iq
 
 # the model of the key hand-over; mutants.sh builds a mutated copy
 TXKEY_SRC ?= test_txkey.c
-SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c $(TXKEY_SRC) test_rxagg.c test_pppoe.c test_br.c
+SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_mic.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c $(TXKEY_SRC) test_rxagg.c test_pppoe.c test_br.c
 HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_mon_walk.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h $(PARSER_INC)/rtw_pmf.h
 OUT ?= rxparse_test
 RTAP_OUT ?= rtap_vectors
@@ -721,7 +721,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     END { exit !(ok && !bad) }' $(OSDEP)/mlme_linux.c || \
 		{ echo "wiring: rtw_report_sec_ie() does not compare the event string with IW_CUSTOM_MAX before it allocates, or counts the element's bytes in a u8"; exit 1; }
 
-$(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
+$(OUT): main.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h bip_extract.h michael_extract.h mic_hdr_extract.h bip_vectors.h mic_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c $(SRCS)
 
 # The software CCMP code of the driver, cut out of its source file: the AES
@@ -731,6 +731,24 @@ ccmp_extract.h: $(CORE)/rtw_security.c
 	awk '/^#define MAX_MSG_SIZE/ { p = 1 } /^u32\trtw_aes_encrypt\(/ { p = 0 } \
 	     /^static sint aes_decipher\(/ { p = 1 } /^u32\trtw_aes_decrypt\(/ { p = 0 } p' $< > $@
 	@grep -q '^static sint aes_decipher' $@ && grep -q '^static sint aes_cipher' $@ || { echo "ccmp_extract.h: markers not found in $<"; rm -f $@; exit 1; }
+
+# BIP verification of the driver: the AES tables and the AES-CMAC (OMAC1) up to
+# omac1_aes_128(), and rtw_BIP_verify(), cut out of its source file.
+bip_extract.h: $(CORE)/rtw_security.c
+	awk '/^\/\* AES tables\*\// { p = 1 } /^#ifdef CONFIG_RTW_MESH_AEK/ { p = 0 } \
+	     /^u32\trtw_BIP_verify\(/ { p = 1 } /^#endif \/\* CONFIG_IEEE80211W \*\// { p = 0 } p' $< > $@
+	@grep -q '^int omac1_aes_128(' $@ && grep -q '^u32	rtw_BIP_verify(' $@ || { echo "bip_extract.h: markers not found in $<"; rm -f $@; exit 1; }
+
+# What those take from include/rtw_security.h: ROL32/ROR32, struct mic_data,
+# the AES tables' declarations and the AES helper macros (up to PUTU32).
+mic_hdr_extract.h: $(PARSER_INC)/rtw_security.h
+	awk '/^#define ROL32\(/ { p = 1 } /^#define WPA_GET_BE32/ { p = 0 } p' $< > $@
+	@grep -q '^struct mic_data {' $@ && grep -q '^#define GETU32' $@ || { echo "mic_hdr_extract.h: markers not found in $<"; rm -f $@; exit 1; }
+
+# TKIP Michael of the driver: from secmicgetuint32() to rtw_seccalctkipmic().
+michael_extract.h: $(CORE)/rtw_security.c
+	awk '/^static u32 secmicgetuint32\(/ { p = 1 } /^\/\* macros for extraction\/creation/ { p = 0 } p' $< > $@
+	@grep -q '^void rtw_secgetmic(' $@ && grep -q '^void rtw_seccalctkipmic(' $@ || { echo "michael_extract.h: markers not found in $<"; rm -f $@; exit 1; }
 
 # Software WEP of the driver: RC4, the CRC-32 and the ICV check, cut out of
 # its source file (from the CRC-32 polynomial to rtw_wep_encrypt).
@@ -840,7 +858,7 @@ call-sites: $(CORE)/rtw_security.c $(CORE)/rtw_mlme_ext.c $(OSDEP)/recv_linux.c 
 mutants:
 	sh ./mutants.sh
 
-rxparse_fuzz: fuzz.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
+rxparse_fuzz: fuzz.c $(SRCS) $(HDRS) ccmp_extract.h ccmp_vectors.h bip_extract.h michael_extract.h mic_hdr_extract.h bip_vectors.h mic_vectors.h getters_shim.h getters_extract.h wep_extract.h keys_shim.h keys_extract.h
 	clang $(CFLAGS) -fsanitize=fuzzer -o $@ fuzz.c $(SRCS)
 
 fuzz: rxparse_fuzz
@@ -867,6 +885,7 @@ corpus: $(OUT)
 
 vectors:
 	python3 ccmp_vectors.py > ccmp_vectors.h.tmp && mv ccmp_vectors.h.tmp ccmp_vectors.h
+	python3 bip_vectors.py > bip_vectors.h.tmp && mv bip_vectors.h.tmp bip_vectors.h
 
 clean:
-	rm -rf rxparse_test rxparse_fuzz rtap_vectors radiotap.pcap corpus ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h *.dSYM mutant.*
+	rm -rf rxparse_test rxparse_fuzz rtap_vectors radiotap.pcap corpus ccmp_extract.h bip_extract.h michael_extract.h mic_hdr_extract.h getters_extract.h wep_extract.h keys_extract.h *.dSYM mutant.*
