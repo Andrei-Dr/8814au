@@ -72,7 +72,8 @@ MACROS := WLAN_STA_SHORT_PREAMBLE WLAN_STA_WME WLAN_STA_MFP WLAN_STA_HT WLAN_STA
 	WPS_ATTR_SELECTED_REGISTRAR WPS_ATTR_DEVICE_NAME P2P_ATTR_CAPABILITY P2P_ATTR_DEVICE_INFO \
 	P2P_STATUS_SUCCESS P2P_STATUS_FAIL_INVALID_PARAM P2P_STATUS_FAIL_REQUEST_UNABLE \
 	HT_CAP_IE_LEN HT_OP_IE_LEN VHT_CAP_IE_LEN VHT_OP_IE_LEN \
-	CHECK_BIT RTW_GET_BE16 RTW_GET_LE16 RTW_GET_BE24 rtw_ap_stopping MAX_IE_SZ _EID_RRM_EN_CAP_IE_
+	CHECK_BIT RTW_GET_BE16 RTW_GET_LE16 RTW_GET_BE24 rtw_ap_stopping MAX_IE_SZ _EID_RRM_EN_CAP_IE_ \
+	RTW_ADDBA_TIDS
 MACRO_HDRS := $(addprefix $(INC)/,basic_types.h ieee80211.h wifi.h rtw_ht.h rtw_vht.h osdep_service.h rtw_security.h wlan_bssdef.h)
 STRUCTS := rtw_ieee80211_ht_cap ht_priv vht_priv rtw_ieee802_11_elems rsne_info support_rate_handler
 STRUCT_HDRS := $(addprefix $(INC)/,wifi.h rtw_ht.h rtw_vht.h ieee80211.h rtw_mlme_ext.h)
