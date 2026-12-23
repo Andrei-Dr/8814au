@@ -2128,3 +2128,15 @@ perl s/\tif \(!MLME_IS_ASOC\(adapter\)\)\n\t\treturn _FALSE;\n\n//
 mutant regression 1367 (rx.rules): the hold on the data queues reads the scan states on its own again, beside the answer's test
 file core/rtw_xmit.c
 perl s/(\tif \(atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held\(adapter\) == _TRUE\) \{\n)/\tif (mlmeext_scan_state(&adapter->mlmeextpriv) != SCAN_DISABLE)\n\t\treturn _TRUE;\n$1/
+
+mutant regression 1368 (rx.rules): a frame injected through a monitor interface waits for the test of the driver's own answers
+file core/rtw_xmit.c
+perl s/(\nstatic int rtw_monitor_xmit_one\(struct sk_buff \*skb, struct net_device \*ndev\)\n\{\n)/$1\tif (rtw_rx_may_answer(rtw_netdev_priv(ndev)) != _TRUE)\n\t\treturn 0;\n/
+
+mutant regression 1369 (rx.rules): a management frame user space asks for waits for the test of the driver's own answers
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\nstatic int _cfg80211_rtw_mgmt_tx\(_adapter \*padapter, u8 tx_ch, u8 no_cck, const u8 \*buf, size_t len, int wait_ack\)\n\{\n)/$1\tif (rtw_rx_may_answer(padapter) != _TRUE)\n\t\treturn _FAIL;\n/
+
+mutant regression 1370 (rx.rules): the sender of every management frame asks the test of the driver's own answers
+file core/rtw_mlme_ext.c
+perl s/(\nvoid dump_mgntframe\(_adapter \*padapter, struct xmit_frame \*pmgntframe\)\n\{\n)/$1\tif (rtw_rx_may_answer(padapter) != _TRUE)\n\t\treturn;\n/

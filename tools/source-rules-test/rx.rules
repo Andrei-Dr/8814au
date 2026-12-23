@@ -188,3 +188,19 @@ guard if \(!MLME_IS_ASOC\(adapter\)\) => return _FALSE; before return rtw_xmit_r
 in core/rtw_xmit.c rtw_xmit_ac_blocked
 call if \(atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held\(adapter\) == _TRUE\) \{
 never mlmeext_scan_state\(
+
+# The test of the driver's own answers takes away only what a received frame
+# starts by itself. What a person or a program chose to send is never held by
+# it: a frame injected through a monitor interface, a management frame user
+# space asks for, and the sender every management frame passes on its way out.
+rule the test of the driver's own answers stands on no transmit path: not on injection, not on the management frames user space asks for, not in the sender of management frames
+in core/rtw_xmit.c rtw_monitor_xmit_one
+never rtw_rx_may_answer\(
+never rtw_xmit_radio_held\(
+in core/rtw_xmit.c rtw_monitor_xmit_entry
+never rtw_rx_may_answer\(
+never rtw_xmit_radio_held\(
+in os_dep/linux/ioctl_cfg80211.c _cfg80211_rtw_mgmt_tx
+never rtw_rx_may_answer\(
+in core/rtw_mlme_ext.c dump_mgntframe
+never rtw_rx_may_answer\(
