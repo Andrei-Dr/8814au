@@ -21,11 +21,14 @@ trap 'exit 130' HUP INT TERM
 # "FAIL <case>: ..."), one of the extract's checks of the power tracking
 # (Makefile:72 and :74, in build.log), or a sanitizer report, which names the
 # fault (the test is built with -fsanitize, Makefile:29 and :31), or the line
-# of the writer check at the end of run(), the words of "make check"'s own
-# writer rule (Makefile:49)
+# of the writer check at the end of run(), in the words of "make check"'s own
+# writer rule (Makefile:49), read from the Makefile here
 MV_FAIL='^FAIL |^halrf_powertracking_ce\.c: the (power tracking no longer takes|flag that keeps the base index has a writer)|^the HAL.s record of the band has a writer other than the band switch: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
+# the words of the writer rule's failure line, as the Makefile prints them
+writer=$(sed -n 's/^.*{ echo "\(the HAL.s record of the band has a writer other than the band switch: \)\$\$w"; exit 1; }$/\1/p' Makefile)
+[ -n "$writer" ] || { echo "the writer rule of the Makefile (its failure line) is not found: the check in run() is out of step"; exit 2; }
 mv_init
 
 # the scratch directory holds the test and the sources it reads, so nothing
@@ -34,7 +37,7 @@ run() {
 	make -s -C "$tmp" INC=. CORE=. HAL=. PTCE=halrf_powertracking_ce.c WARN=-w band_record_test >"$tmp/build.log" 2>&1 &&
 		sh -c '"$0" >"$1" 2>&1' "$tmp/band_record_test" "$tmp/run.log" 2>/dev/null &&
 		! { grep -qE 'current_band_type[[:space:]]*=[^=]' "$tmp/rtw_mlme_ext.c" &&
-			echo "the HAL's record of the band has a writer other than the band switch: rtw_mlme_ext.c" >>"$tmp/run.log"; }	# the writer rule of "make check"
+			echo "${writer}rtw_mlme_ext.c" >>"$tmp/run.log"; }	# the writer rule of "make check"
 }
 
 fresh() {
