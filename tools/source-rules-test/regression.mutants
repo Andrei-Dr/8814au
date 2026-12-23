@@ -2829,34 +2829,34 @@ mutant regression 1589 (scan-report.rules): every request answered without scann
 file os_dep/linux/ioctl_cfg80211.c
 perl s/pwdev_priv->deferred_scan_aborted = scan_refused;/pwdev_priv->deferred_scan_aborted = _TRUE;/
 
-mutant regression 1535 (usb-probe.rules): the bulk-in branch stores into RtInPipe with no bound
+mutant regression 1535 (usb-probe.rules): the RtInPipe bound is removed from the one test, so in endpoints are stored with no bound
 file os_dep/linux/usb_intf.c
-perl s/\t\t\t\tif \(pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \{\n[^\n]*\n[^\n]*\n[^\n]*\n\t\t\t\t\}\n//
+perl s/\(is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\)/(is_in && 0)/
 
-mutant regression 1536 (usb-probe.rules): both in-pipe branches store into RtInPipe with no bound
+mutant regression 1536 (usb-probe.rules): the one refusal is moved behind the first store instead of ahead of every store
 file os_dep/linux/usb_intf.c
-perl s/\t\t\t\tif \(pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \{\n[^\n]*\n[^\n]*\n[^\n]*\n\t\t\t\t\}\n//g
+perl s/(if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\|(?:[^\n]*\n){6}\t\t\t\}\n)((?:[^\n]*\n)*?)(\t\t\t\tpdvobjpriv->RtNumInPipes\+\+;\n)/$2$3$1/
 
-mutant regression 1537 (usb-probe.rules): the bulk-out branch stores into RtOutPipe with no bound
+mutant regression 1537 (usb-probe.rules): the RtOutPipe bound is removed from the one test, so bulk-out endpoints are stored with no bound
 file os_dep/linux/usb_intf.c
-perl s/\t\t\t\tif \(pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\) \{\n[^\n]*\n[^\n]*\n[^\n]*\n\t\t\t\t\}\n//
+perl s/\(is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)/(is_out && 0)/
 
-mutant regression 1538 (usb-probe.rules): every endpoint number is stored into ep_num with no bound
+mutant regression 1538 (usb-probe.rules): the ep_num bound is removed from the one test, so every endpoint number is stored with no bound
 file os_dep/linux/usb_intf.c
-perl s/\t\t\tif \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\)\) \{\n[^\n]*\n[^\n]*\n[^\n]*\n\t\t\t\}\n//
+perl s/if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\|/if (0 ||/
 
-mutant regression 1539 (usb-probe.rules): an in-pipe bound is off by one, it lets one endpoint past the end of the array
+mutant regression 1539 (usb-probe.rules): the RtInPipe bound of the one test is off by one
 file os_dep/linux/usb_intf.c
-perl s/if \(pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\)/if (pdvobjpriv->RtNumInPipes > ARRAY_SIZE(pdvobjpriv->RtInPipe))/g
+perl s/is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)/is_in && pdvobjpriv->RtNumInPipes > ARRAY_SIZE(pdvobjpriv->RtInPipe)/
 
-mutant regression 1540 (usb-probe.rules): the out-pipe bound is off by one, it lets one endpoint past the end of the array
+mutant regression 1540 (usb-probe.rules): the RtOutPipe bound of the one test is off by one
 file os_dep/linux/usb_intf.c
-perl s/if \(pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)/if (pdvobjpriv->RtNumOutPipes > ARRAY_SIZE(pdvobjpriv->RtOutPipe))/
+perl s/is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)/is_out && pdvobjpriv->RtNumOutPipes > ARRAY_SIZE(pdvobjpriv->RtOutPipe)/
 
-mutant regression 1541 (usb-probe.rules): the ep_num bound is off by one, it lets one endpoint number past the end of the array
+mutant regression 1541 (usb-probe.rules): the ep_num bound of the one test is off by one
 file os_dep/linux/usb_intf.c
-perl s/if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\)\)/if (i > ARRAY_SIZE(pdvobjpriv->ep_num))/
+perl s/if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\|/if (i > ARRAY_SIZE(pdvobjpriv->ep_num) ||/
 
-mutant regression 1542 (usb-probe.rules): a device with more endpoints than the arrays hold is carried on with instead of refused
+mutant regression 1542 (usb-probe.rules): the one refusal prints its line and carries on instead of leaving through free_dvobj
 file os_dep/linux/usb_intf.c
-perl s/(RTW_ERR\("usb probe[^\n]*\n\t+pdvobjpriv->nr_endpoint[^\n]*\n\t+)goto free_dvobj;/$1;/g
+perl s/(RTW_ERR\("usb probe[^\n]*\n\t+pdvobjpriv->nr_endpoint[^\n]*\n\t+)goto free_dvobj;/$1;/

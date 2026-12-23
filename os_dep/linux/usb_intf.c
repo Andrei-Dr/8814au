@@ -544,6 +544,7 @@ static struct dvobj_priv *usb_dvobj_init(struct usb_interface *usb_intf, const s
 {
 	int	i;
 	int	status = _FAIL;
+	int	is_in, is_out;
 	struct dvobj_priv *pdvobjpriv;
 	struct usb_device_descriptor	*pdev_desc;
 	struct usb_host_config			*phost_conf;
@@ -609,6 +610,16 @@ static struct dvobj_priv *usb_dvobj_init(struct usb_interface *usb_intf, const s
 		if (phost_endp) {
 			pendp_desc = &phost_endp->desc;
 
+			is_in = RT_usb_endpoint_is_bulk_in(pendp_desc) || RT_usb_endpoint_is_int_in(pendp_desc);
+			is_out = RT_usb_endpoint_is_bulk_out(pendp_desc);
+			if (i >= ARRAY_SIZE(pdvobjpriv->ep_num) ||
+			    (is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE(pdvobjpriv->RtInPipe)) ||
+			    (is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE(pdvobjpriv->RtOutPipe))) {
+				RTW_ERR("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\n",
+					pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes);
+				goto free_dvobj;
+			}
+
 			RTW_INFO("usb_endpoint_descriptor(%d):\n", i);
 			RTW_INFO("bLength=%x\n", pendp_desc->bLength);
 			RTW_INFO("bDescriptorType=%x\n", pendp_desc->bDescriptorType);
@@ -621,36 +632,16 @@ static struct dvobj_priv *usb_dvobj_init(struct usb_interface *usb_intf, const s
 
 			if (RT_usb_endpoint_is_bulk_in(pendp_desc)) {
 				RTW_INFO("RT_usb_endpoint_is_bulk_in = %x\n", RT_usb_endpoint_num(pendp_desc));
-				if (pdvobjpriv->RtNumInPipes >= ARRAY_SIZE(pdvobjpriv->RtInPipe)) {
-					RTW_ERR("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\n",
-						pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes);
-					goto free_dvobj;
-				}
 				pdvobjpriv->RtInPipe[pdvobjpriv->RtNumInPipes] = RT_usb_endpoint_num(pendp_desc);
 				pdvobjpriv->RtNumInPipes++;
 			} else if (RT_usb_endpoint_is_int_in(pendp_desc)) {
 				RTW_INFO("RT_usb_endpoint_is_int_in = %x, Interval = %x\n", RT_usb_endpoint_num(pendp_desc), pendp_desc->bInterval);
-				if (pdvobjpriv->RtNumInPipes >= ARRAY_SIZE(pdvobjpriv->RtInPipe)) {
-					RTW_ERR("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\n",
-						pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes);
-					goto free_dvobj;
-				}
 				pdvobjpriv->RtInPipe[pdvobjpriv->RtNumInPipes] = RT_usb_endpoint_num(pendp_desc);
 				pdvobjpriv->RtNumInPipes++;
 			} else if (RT_usb_endpoint_is_bulk_out(pendp_desc)) {
 				RTW_INFO("RT_usb_endpoint_is_bulk_out = %x\n", RT_usb_endpoint_num(pendp_desc));
-				if (pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE(pdvobjpriv->RtOutPipe)) {
-					RTW_ERR("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\n",
-						pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes);
-					goto free_dvobj;
-				}
 				pdvobjpriv->RtOutPipe[pdvobjpriv->RtNumOutPipes] = RT_usb_endpoint_num(pendp_desc);
 				pdvobjpriv->RtNumOutPipes++;
-			}
-			if (i >= ARRAY_SIZE(pdvobjpriv->ep_num)) {
-				RTW_ERR("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\n",
-					pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes);
-				goto free_dvobj;
 			}
 			pdvobjpriv->ep_num[i] = RT_usb_endpoint_num(pendp_desc);
 		}
