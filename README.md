@@ -222,7 +222,7 @@ Measured on the Raspberry Pi 1, one core and USB 2, its CPU the limit in every d
 | Standards | IEEE 802.11 b/g/n/ac |
 | Security | 802.1x, WEP, WPA TKIP, WPA2 AES/Mixed (PSK & TLS/Radius) |
 | Client Mode | Site survey, manual connect, power saving |
-| Interface Modes | Managed, Monitor, AP |
+| Interface Modes | Managed, Monitor, AP (client isolation: hostapd's `ap_isolate=1` keeps the driver from relaying frames between associated stations) |
 | Controls | Log level, LED, power saving, VHT (80 MHz AP), USB mode, EDCCA adaptivity mode (`rtw_adaptivity_en`, switchable at runtime), holds on the 2 s phydm tuning (`rtw_phydm_hold`) — see [docs/options.md](docs/options.md) |
 
 </details>

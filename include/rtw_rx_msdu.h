@@ -123,6 +123,11 @@ static inline int rtw_rx_key_expected(int cipher_set, int ap_bss_keyed)
  * which is a group address. mac80211 bridges no frame of the control port
  * protocol either.
  *
+ * Nothing when the access point's owner asked for isolation (hostapd's
+ * ap_isolate): a frame from one station for another, or for a group, is
+ * then the stack's alone, where a bridge applies its own rules, as
+ * mac80211 does for an interface that does not bridge packets.
+ *
  * Not a frame for the access point itself, and not one too short to hold an
  * Ethernet header: neither its type nor its destination can be read. All
  * of these go to the stack and nowhere else.
@@ -131,7 +136,8 @@ static inline int rtw_rx_ap_may_forward(const u8 *eth, u32 len, const u8 *own, i
 {
 	if (len < RTW_RX_ETH_HLEN)
 		return 0;
-	(void)isolate;
+	if (isolate)
+		return 0;
 	if (eth[12] == (RTW_RX_ETH_P_PAE >> 8) && eth[13] == (RTW_RX_ETH_P_PAE & 0xff))
 		return 0;
 	if (rtw_rx_addr_equal(eth, own))

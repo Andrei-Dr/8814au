@@ -537,7 +537,11 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 			 * BSS, is rtw_rx_ap_may_forward()'s to say, ahead of the
 			 * lookup and of the copy made for the BSS. An 802.1X
 			 * frame never does, whomever it is addressed to: it goes
-			 * up, as a frame for the AP itself.
+			 * up, as a frame for the AP itself, and so does every frame
+			 * while the AP's owner asked for isolation (ap_isolate: one
+			 * byte, written whole by the request that sets it, the entry
+			 * into AP mode and the AP stop; either value is one in force
+			 * around this frame's arrival).
 			 */
 			if (rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter), READ_ONCE(padapter->mlmeextpriv.ap_isolate))) {
 				/* RTW_INFO("not ap psta=%p, addr=%pM\n", psta, ehdr->h_dest); */

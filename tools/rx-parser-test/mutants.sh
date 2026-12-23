@@ -518,6 +518,16 @@ mutant "forward: 802.1X to a group address goes back to the air, only a station 
 	's/\tif \((eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\))\)\n\t\treturn 0;\n/\tif (!rtw_rx_addr_is_group(eth) \&\& $1)\n\t\treturn 0;\n/'
 mutant "forward: only 802.1X goes back to the air" $M \
 	's/\tif \((eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\))\)\n\t\treturn 0;\n/\tif (!($1))\n\t\treturn 0;\n/'
+mutant "forward: isolation not looked at" $M \
+	's/\tif \(isolate\)\n\t\treturn 0;\n//'
+mutant "forward: isolation refuses only when it is not asked for" $M \
+	's/\tif \(isolate\)\n\t\treturn 0;\n/\tif (!isolate)\n\t\treturn 0;\n/'
+mutant "forward: isolation spares a frame for another station" $M \
+	's/\tif \(isolate\)\n\t\treturn 0;\n/\tif (isolate \&\& rtw_rx_addr_is_group(eth))\n\t\treturn 0;\n/'
+mutant "forward: isolation spares a group frame" $M \
+	's/\tif \(isolate\)\n\t\treturn 0;\n/\tif (isolate \&\& !rtw_rx_addr_is_group(eth))\n\t\treturn 0;\n/'
+mutant "forward: isolation taken from the value 1 alone" $M \
+	's/\tif \(isolate\)\n\t\treturn 0;\n/\tif (isolate == 1)\n\t\treturn 0;\n/'
 
 I=rtw_rx_ie.h
 mutant "elements: header not required" $I \

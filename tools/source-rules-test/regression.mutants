@@ -3311,3 +3311,55 @@ perl s/(\tbcmc_sta->dot11txpn\.val = pn;\n)(\tspin_unlock_irqrestore\(&sx->tx_ke
 mutant regression 2474 (keys.rules): the number is stored under the lock taken with no IRQs saved, which a caller in process context may not do against the draw
 file core/rtw_xmit.c
 perl s/(void rtw_tx_key_group_pn_set\(struct sta_info \*bcmc_sta, u64 pn\)\n\{\n.*?)spin_lock_irqsave\(&sx->tx_key_lock, flags\);/$1spin_lock(&sx->tx_key_lock);/s
+
+mutant regression 1680 (rx.rules): an AP relays between its stations whatever its owner asked, the relay asking with no isolation
+file os_dep/linux/recv_linux.c
+perl s/adapter_mac_addr\(padapter\), READ_ONCE\(padapter->mlmeextpriv\.ap_isolate\)\)\) \{/adapter_mac_addr(padapter), 0)) {/
+
+mutant regression 1681 (rx.rules): an AP relays by the isolation flag of the primary interface, not its own
+file os_dep/linux/recv_linux.c
+perl s/READ_ONCE\(padapter->mlmeextpriv\.ap_isolate\)/READ_ONCE(GET_PRIMARY_ADAPTER(padapter)->mlmeextpriv.ap_isolate)/
+
+mutant regression 1682 (ap-isolate.rules): an AP takes no isolation request, the op answering success all the same
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(params->ap_isolate >= 0\)\n\t\tWRITE_ONCE\(adapter->mlmeextpriv\.ap_isolate, params->ap_isolate \? 1 : 0\);\n//
+
+mutant regression 1683 (ap-isolate.rules): a request that does not carry isolation turns it off
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(params->ap_isolate >= 0\)\n\t\tWRITE_ONCE\(adapter->mlmeextpriv\.ap_isolate, params->ap_isolate \? 1 : 0\);\n/\tWRITE_ONCE(adapter->mlmeextpriv.ap_isolate, params->ap_isolate > 0);\n/
+
+mutant regression 1684 (ap-isolate.rules): a request that does not carry isolation turns it on
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(params->ap_isolate >= 0\)\n(\t)(\tWRITE_ONCE\(adapter->mlmeextpriv\.ap_isolate, params->ap_isolate \? 1 : 0\);\n)/$2/
+
+mutant regression 1685 (ap-isolate.rules): an isolation request the driver cannot take whole is refused, and the AP start that sent it with it
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\tWRITE_ONCE\(adapter->mlmeextpriv\.ap_isolate, params->ap_isolate \? 1 : 0\);\n)(.*?)\treturn 0;\n/$1$2\tif (params->basic_rates_len)\n\t\treturn -EOPNOTSUPP;\n\treturn 0;\n/s
+
+mutant regression 1686 (ap-isolate.rules): an AP stop leaves its owner's isolation to the next BSS
+file core/rtw_ap.c
+perl s/(void stop_ap_mode\(.*?)\tWRITE_ONCE\(pmlmeext->ap_isolate, 0\);\n/$1/s
+
+mutant regression 1687 (ap-isolate.rules): an entry into AP mode keeps the isolation of the BSS before
+file core/rtw_ap.c
+perl s/(\tpmlmeext->ap_stopping = _FALSE;\n)\tWRITE_ONCE\(pmlmeext->ap_isolate, 0\);\n/$1/
+
+mutant regression 1688 (ap-isolate.rules): an AP stop ends its owner's isolation ahead of the close of the ports, while its stations are still served
+file core/rtw_ap.c
+perl s/(void stop_ap_mode\(.*?)(\trtw_ap_close_all_ports\(padapter\);\n)(.*?)\tWRITE_ONCE\(pmlmeext->ap_isolate, 0\);\n/$1\tWRITE_ONCE(pmlmeext->ap_isolate, 0);\n$2$3/s
+
+mutant regression 1689 (ap-isolate.rules): the restart of the same BSS after a reset or a resume drops its owner's isolation
+file core/rtw_ap.c
+perl s/(void rtw_ap_restore_network\(_adapter \*padapter\)\n\{\n.*?\n\n)/$1\tWRITE_ONCE(pmlmeext->ap_isolate, 0);\n\n/s
+
+mutant regression 1690 (ap-isolate.rules): the restart of the same BSS enters AP mode again, and the entry's clear drops its owner's isolation
+file core/rtw_ap.c
+perl s/(void rtw_ap_restore_network\(_adapter \*padapter\)\n\{\n.*?\n\n)/$1\tstart_ap_mode(padapter);\n\n/s
+
+mutant regression 1691 (ap-isolate.rules): an isolation request is stored on the wiphy's interface, not on the one it was made for
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(cfg80211_rtw_change_bss\(.*?)_adapter \*adapter = \(_adapter \*\)rtw_netdev_priv\(ndev\);/$1_adapter *adapter = wiphy_to_adapter(wiphy);/s
+
+mutant regression 1692 (ap-isolate.rules): a resume drops the isolation of the BSS it restarts
+file os_dep/linux/os_intfs.c
+perl s/(\t+)(rtw_ap_restore_network\(iface\);\n)/$1WRITE_ONCE(iface->mlmeextpriv.ap_isolate, 0);\n$1$2/

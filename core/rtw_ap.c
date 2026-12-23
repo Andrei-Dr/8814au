@@ -4148,6 +4148,7 @@ void start_ap_mode(_adapter *padapter)
 
 	/* the interface is an AP or a mesh point again: what the last stop closed is open (rtw_ap_stopping()) */
 	pmlmeext->ap_stopping = _FALSE;
+	WRITE_ONCE(pmlmeext->ap_isolate, 0);
 
 	pmlmepriv->num_sta_non_erp = 0;
 
@@ -4303,6 +4304,13 @@ void stop_ap_mode(_adapter *padapter)
 	 * or an association, which would open a port again.
 	 */
 	rtw_ap_close_all_ports(padapter);
+
+	/*
+	 * The owner's isolation ends with the BSS, behind the close: a frame
+	 * the receive side still relays from here is refused by the closed
+	 * port of its station or of the broadcast entry.
+	 */
+	WRITE_ONCE(pmlmeext->ap_isolate, 0);
 
 	/*
 	 * The deauthentication to all stations goes here, ahead of the clear:

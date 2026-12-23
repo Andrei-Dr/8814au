@@ -7509,7 +7509,19 @@ exit:
 static int	cfg80211_rtw_change_bss(struct wiphy *wiphy, struct net_device *ndev,
 		struct bss_parameters *params)
 {
+	_adapter *adapter = (_adapter *)rtw_netdev_priv(ndev);
+
 	RTW_INFO(FUNC_NDEV_FMT"\n", FUNC_NDEV_ARG(ndev));
+
+	/*
+	 * Client isolation (hostapd's ap_isolate): -1 when the request does not
+	 * carry it, which changes nothing. The relay of the receive side reads
+	 * it (rtw_os_recv_indicate_pkt()). The other fields are not taken, and
+	 * the answer stays 0 for every request: hostapd sends one at every AP
+	 * start, and a refusal there would stop the start.
+	 */
+	if (params->ap_isolate >= 0)
+		WRITE_ONCE(adapter->mlmeextpriv.ap_isolate, params->ap_isolate ? 1 : 0);
 /*
 	RTW_INFO("use_cts_prot=%d\n", params->use_cts_prot);
 	RTW_INFO("use_short_preamble=%d\n", params->use_short_preamble);
