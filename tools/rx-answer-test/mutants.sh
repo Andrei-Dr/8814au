@@ -1,0 +1,60 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Each mutant takes one test out of a scratch copy of the two source files
+# (or moves it, or turns it around). The copy must still compile, and the
+# tests must fail on it: a mutant that only breaks the build proves nothing.
+# MUTANT_ONLY=<text> runs the mutants whose description contains the text.
+set -u
+cd "$(dirname "$0")" || exit 1
+T=mutant.tmp
+RECV=rtw_recv.c
+XMIT=rtw_xmit.c
+total=0
+alive=0
+
+mutant() {
+	desc="$1"; file="$2"; expr="$3"
+	case "$desc" in *"${MUTANT_ONLY:-}"*) ;; *) return ;; esac
+	total=$((total + 1))
+	rm -rf "$T"; mkdir -p "$T/core"
+	cp ../../core/$RECV ../../core/$XMIT "$T/core/"
+	perl -0pi -e "$expr" "$T/core/$file"
+	if cmp -s "$T/core/$file" "../../core/$file"; then
+		echo "NOT APPLIED: $desc"; alive=$((alive + 1)); return
+	fi
+	if ! make -s -B CORE="$T/core" rx_answer_test > "$T/build.log" 2>&1; then
+		echo "DOES NOT COMPILE: $desc"; alive=$((alive + 1)); return
+	fi
+	if ./rx_answer_test > "$T/run.log" 2>&1; then
+		echo "SURVIVED: $desc"; alive=$((alive + 1))
+	fi
+}
+
+MAY='\tif \(rtw_rx_may_answer\(adapter\) != _TRUE\)\n\t\treturn;\n'
+mutant "the answer is sent without the test of where the radio is" $RECV "s/$MAY\n//"
+mutant "the test of where the radio is, turned around" $RECV 's/rtw_rx_may_answer\(adapter\) != _TRUE/rtw_rx_may_answer(adapter) == _TRUE/'
+mutant "the test of where the radio is, behind the send" $RECV "s/($MAY)\n(.*?)(\tissue_deauth\(adapter, da, [A-Z0-9_]+\);\n)/\$2\$3\$1/s"
+mutant "a frame refused for where the radio is takes the interval" $RECV "s/($MAY)\n(.*?\t\treturn;\n)(\n\tRTW_INFO)/\$2\$1\$3/s"
+mutant "the stamp of the last answer is never written" $RECV 's/cmpxchg\(&precvpriv->class3_answer_time, last, now\) != last/READ_ONCE(precvpriv->class3_answer_time) != last/'
+mutant "the stamp of the last answer is shared by every interface" $RECV 's/struct recv_priv \*precvpriv = &adapter->recvpriv;\n(\tu32 interval_ms)/static struct recv_priv shared;\n\tstruct recv_priv *precvpriv = &shared;\n$1/'
+mutant "no interval between two answers" $RECV 's/if \(last != 0 && rtw_get_passing_time_ms\(last\) <= interval_ms\)/if (last != 0 \&\& rtw_get_passing_time_ms(last) > interval_ms)/'
+mutant "an AP keeps the interval of a station" $RECV 's/MLME_IS_AP\(adapter\) \? 100 : 10000/MLME_IS_AP(adapter) ? 10000 : 10000/'
+mutant "a station keeps the interval of an AP" $RECV 's/MLME_IS_AP\(adapter\) \? 100 : 10000/MLME_IS_AP(adapter) ? 100 : 100/'
+for k in 1 2 3 4; do
+	mutant "place $k of the four sends its answer directly again" $RECV "my \$n = 0; s/recv_answer_class3\(adapter, pattrib->(bssid|src)\);/++\$n == $k ? \"issue_deauth(adapter, pattrib->\$1, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);\" : \$&/ge"
+done
+mutant "an interface without a link may answer" $XMIT 's/\tif \(!MLME_IS_ASOC\(adapter\)\)\n\t\treturn _FALSE;\n\n//'
+mutant "an answer does not ask whether the radio is held" $XMIT 's/return rtw_xmit_radio_held\(adapter\) == _TRUE \? _FALSE : _TRUE;/return _TRUE;/'
+mutant "the off-channel state is not read" $XMIT 's/rfctl->offch_state != OFFCHS_NONE\n/0\n/'
+mutant "a detected radar is not read" $XMIT 's/\|\| IS_RADAR_DETECTED\(rfctl\) \|\| rfctl->csa_ch\n\t\t#endif\n\t\)\n\t\treturn _TRUE;/|| rfctl->csa_ch\n\t\t#endif\n\t)\n\t\treturn _TRUE;/'
+mutant "a pending channel switch is not read" $XMIT 's/\|\| IS_RADAR_DETECTED\(rfctl\) \|\| rfctl->csa_ch\n\t\t#endif\n\t\)\n\t\treturn _TRUE;/|| IS_RADAR_DETECTED(rfctl)\n\t\t#endif\n\t)\n\t\treturn _TRUE;/'
+mutant "a scan away from the channel is not read" $XMIT 's/\t\tif \(mlmeext_scan_state\(mlmeext\) != SCAN_DISABLE\n\t\t\t&& mlmeext_scan_state\(mlmeext\) != SCAN_BACK_OP\n\t\t\)\n\t\t\treturn _TRUE;\n\n//'
+mutant "a scan back on the channel with transmission not handed back is not read" $XMIT 's/\t\tif \(mlmeext_scan_state\(mlmeext\) == SCAN_BACK_OP\n\t\t\t&& !mlmeext_chk_scan_backop_flags\(mlmeext, SS_BACKOP_TX_RESUME\)\n\t\t\)\n\t\t\treturn _TRUE;\n//'
+mutant "only the first interface's scan is read" $XMIT 's/(static bool rtw_xmit_radio_held.*?)i < dvobj->iface_nums/$1i < 1/s'
+mutant "the data hold does not ask whether the radio is held" $XMIT 's/atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held\(adapter\) == _TRUE/atomic_read(&rfctl->tx_key_drain)/'
+mutant "the data hold does not wait for a key change" $XMIT 's/if \(atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held/if ((atomic_read(\&rfctl->tx_key_drain) \& 0) || rtw_xmit_radio_held/'
+
+rm -rf "$T" extract.h rx_answer_test rx_answer_test.dSYM
+echo "rx-answer-test mutants: $((total - alive)) of $total killed"
+[ "$alive" = 0 ] && [ "$total" != 0 ]

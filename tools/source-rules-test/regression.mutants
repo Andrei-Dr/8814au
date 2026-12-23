@@ -2095,3 +2095,35 @@ perl s/rtw_free_stainfo_session\(padapter, psta, session\);/rtw_free_stainfo(pad
 mutant regression 1294 (station.rules): the expiry of the authentication list reads an entry's session after it let the list's lock go
 file core/rtw_ap.c
 perl s/(\t+)session = READ_ONCE\(psta->session\);\n(.*?)(\t+)(rtw_free_stainfo_session\(padapter, psta, session\);)/$2$3session = READ_ONCE(psta->session);\n$3$4/s
+
+mutant regression 1360 (rx.rules): the answer to a class 3 frame is sent without the test of where the radio is
+file core/rtw_recv.c
+perl s/\tif \(rtw_rx_may_answer\(adapter\) != _TRUE\)\n\t\treturn;\n\n//
+
+mutant regression 1361 (rx.rules): the test of where the radio is stands behind the stamp of the last answer
+file core/rtw_recv.c
+perl s/(\tif \(rtw_rx_may_answer\(adapter\) != _TRUE\)\n\t\treturn;\n)\n(.*?\t\treturn;\n)(\n\tRTW_INFO)/$2$1$3/s
+
+mutant regression 1362 (rx.rules): the stamp of the last answer is one for the whole module again
+file core/rtw_recv.c
+perl s/struct recv_priv \*precvpriv = &adapter->recvpriv;\n(\tu32 interval_ms)/static struct recv_priv shared;\n\tstruct recv_priv *precvpriv = &shared;\n$1/
+
+mutant regression 1363 (rx.rules): the answer goes out before the stamp of the last answer is taken
+file core/rtw_recv.c
+perl s/(\tif \(cmpxchg\(&precvpriv->class3_answer_time, last, now\) != last\)\n\t\treturn;\n)(\n\tRTW_INFO[^\n]*\n\tissue_deauth\([^\n]*\n)/$2$1/
+
+mutant regression 1364 (rx.rules): a linked station's from-DS place sends its answer directly again
+file core/rtw_recv.c
+perl s/\t\t\tif \(!bmcast\)\n\t\t\t\trecv_answer_class3\(adapter, pattrib->bssid\);/\t\t\tif (!bmcast)\n\t\t\t\tissue_deauth(adapter, pattrib->bssid, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);/
+
+mutant regression 1365 (rx.rules): the AP's place sends its answer directly again
+file core/rtw_recv.c
+perl s/(#ifndef CONFIG_CUSTOMER_ALIBABA_GENERAL\n)\t\t\trecv_answer_class3\(adapter, pattrib->src\);/$1\t\t\tissue_deauth(adapter, pattrib->src, WLAN_REASON_CLASS3_FRAME_FROM_NONASSOC_STA);/
+
+mutant regression 1366 (rx.rules): an interface without a link may answer a received frame
+file core/rtw_xmit.c
+perl s/\tif \(!MLME_IS_ASOC\(adapter\)\)\n\t\treturn _FALSE;\n\n//
+
+mutant regression 1367 (rx.rules): the hold on the data queues reads the scan states on its own again, beside the answer's test
+file core/rtw_xmit.c
+perl s/(\tif \(atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held\(adapter\) == _TRUE\) \{\n)/\tif (mlmeext_scan_state(&adapter->mlmeextpriv) != SCAN_DISABLE)\n\t\treturn _TRUE;\n$1/
