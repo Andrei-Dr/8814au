@@ -4178,7 +4178,7 @@ perl s/\tif \(rtw_pmf_rx_stranger_refused\(.*?\)\)\)\n\t\tgoto fail;\n//s
 
 mutant regression 2206 (station.rules): the frame of another transmitter is judged by that transmitter's own entry again
 file core/rtw_recv.c
-perl s/ap_sta && rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,\n(\t+)ap_sta->flags & WLAN_STA_MFP,\n(\t+)ap_sta->bpairwise_key_installed == _TRUE\)/psta && rtw_pmf_rx_checked(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE,\n$1psta->flags & WLAN_STA_MFP,\n$2psta->bpairwise_key_installed == _TRUE)/
+perl s/ap_sta && rtw_pmf_rx_checked\(SEC_IS_BIP_KEY_INSTALLED\(sec\) != _FALSE,\n([\t ]+)ap_sta->flags & WLAN_STA_MFP,\n([\t ]+)ap_sta->bpairwise_key_installed == _TRUE\)/psta && rtw_pmf_rx_checked(SEC_IS_BIP_KEY_INSTALLED(sec) != _FALSE,\n$1psta->flags & WLAN_STA_MFP,\n$2psta->bpairwise_key_installed == _TRUE)/
 
 mutant regression 2207 (station.rules): the test that judges by the transmitter's entry runs ahead of the link's, and a link without a BIP key lets the frame through
 file core/rtw_recv.c
