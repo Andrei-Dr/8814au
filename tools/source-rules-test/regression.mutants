@@ -3103,3 +3103,11 @@ perl s/(\nsint On_TDLS_Setup_Req\(.*?)\t\t\tif \(j \+ 2 \+ pIE->Length > parsing
 mutant regression 2147 (mgnt-seq.rules): the setup response's walk reads an element whose header reaches past the frame
 file core/rtw_tdls.c
 perl s/(\nint On_TDLS_Setup_Rsp\(.*?)\t\tif \(j \+ 2 > parsing_length\)\n\t\t\tbreak;\n/$1/s
+
+mutant regression 2148 (ap-beacon-data.rules): the busy time of the survey answer is divided by the count of received frames with the 64-bit operator again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\nstatic void rtw_cfg80211_set_survey_info_with_find_best_channel\(.*?)time_busy = rtw_division64\(ch_set\[idx\]\.rx_count \* time, total_rx_cnt\);/$1time_busy = ch_set[idx].rx_count * time \/ total_rx_cnt;/s
+
+mutant regression 2149 (ap-beacon-data.rules): the survey answer divides by the count of received frames when no frame was counted
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\nstatic void rtw_cfg80211_set_survey_info_with_find_best_channel\(.*?)\tif \(total_rx_cnt != 0\) \{\n/$1\t{\n/s
