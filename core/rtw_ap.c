@@ -5697,6 +5697,14 @@ u16 rtw_ap_parse_sta_security_ie(_adapter *adapter, struct sta_info *sta, struct
 	sta->wpa_pairwise_cipher = 0;
 	sta->wpa2_pairwise_cipher = 0;
 	_rtw_memset(sta->wpa_ie, 0, sizeof(sta->wpa_ie));
+	/*
+	 * Whether the association protects its management frames is what this
+	 * request and the BSS say (below): set or cleared, never left as an
+	 * association before had it. The entry here is the scratch one of the
+	 * request (rtw_ap_assoc_req_sta_load()); the station's own takes it
+	 * when the request is accepted, and keeps what it had when it is not.
+	 */
+	sta->flags &= ~WLAN_STA_MFP;
 
 	if ((sec->wpa_psk & BIT(1)) && elems->rsn_ie) {
 		wpa_ie = elems->rsn_ie;

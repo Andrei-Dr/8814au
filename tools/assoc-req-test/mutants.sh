@@ -129,6 +129,22 @@ mutant "the entry takes the scratch entry's authentication algorithm" $A \
 mutant "a parser writes a member that is not on the list" $A \
 	's/(\tsta->bssratelen = rate_num;\n)/$1\tsta->expire_to = sta->bssratelen;\n/'
 
+# the mark of management frame protection: every accepted request settles it
+mutant "mark: a request without protection leaves the mark of the association before" $A \
+	's/\tsta->flags &= ~WLAN_STA_MFP;\n//'
+mutant "mark: cleared for a request with an RSN element alone" $A \
+	's/\tsta->flags &= ~WLAN_STA_MFP;\n/\tif (elems->rsn_ie)\n\t\tsta->flags &= ~WLAN_STA_MFP;\n/'
+mutant "mark: cleared where the BSS takes part alone" $A \
+	's/\tsta->flags &= ~WLAN_STA_MFP;\n/\tif (sec->mfp_opt >= MFP_OPTIONAL)\n\t\tsta->flags &= ~WLAN_STA_MFP;\n/'
+mutant "mark: cleared behind the place that sets it" $A \
+	's/\tsta->flags &= ~WLAN_STA_MFP;\n(.*?\n\telse if \(sec->mfp_opt >= MFP_OPTIONAL && mfp_opt >= MFP_OPTIONAL\)\n\t\tsta->flags \|= WLAN_STA_MFP;\n)/$1\tsta->flags &= ~WLAN_STA_MFP;\n/s'
+mutant "mark: set for a station that offers protection to a BSS without" $A \
+	's/\telse if \(sec->mfp_opt >= MFP_OPTIONAL && mfp_opt >= MFP_OPTIONAL\)\n/\telse if (mfp_opt >= MFP_OPTIONAL)\n/'
+mutant "mark: set for every station of a BSS that takes part" $A \
+	's/\telse if \(sec->mfp_opt >= MFP_OPTIONAL && mfp_opt >= MFP_OPTIONAL\)\n/\telse if (sec->mfp_opt >= MFP_OPTIONAL)\n/'
+mutant "mark: the entry takes what the request said without its flags" $A \
+	's/\tdst->flags = src->flags;\n/\tdst->flags = (dst->flags & WLAN_STA_MFP) | (src->flags & ~WLAN_STA_MFP);\n/'
+
 # every member of the list: named, and not copied
 for m in capability flags bssratelen dot8021xalg wpa_psk wpa_group_cipher wpa2_group_cipher wpa_pairwise_cipher \
 	wpa2_pairwise_cipher akm_suite_type qos_option qos_info max_sp_len uapsd_bk uapsd_be uapsd_vi uapsd_vo has_legacy_ac \
