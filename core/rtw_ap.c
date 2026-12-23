@@ -6054,8 +6054,8 @@ static void rtw_ap_assoc_req_sta_copy(struct sta_info *dst, const struct sta_inf
  * are handed it in place of the station's entry, and a refusal is answered
  * from it (issue_asocrsp()). It starts as the station is, so that what a
  * request leaves alone stays as the station has it (the AKM when the
- * request has no RSN element, the protection flag, the bytes of the rate
- * set behind its length), and it names the station: its address, its AID
+ * request has no RSN element, the bytes of the rate set behind its
+ * length), and it names the station: its address, its AID
  * and how it authenticated are what the parsers and the answer read of the
  * entry besides the list. Nothing else of it is ever read: it is no station
  * of any table.
