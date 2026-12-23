@@ -1,0 +1,80 @@
+# A received P2P negotiation response, negotiation confirm, invitation
+# response or provision discovery response writes the stored exchange
+# (rtw_p2p_check_frames()) and moves a scan hold-off
+# (rtw_cfg80211_rx_p2p_action_public()) only when it answers a frame this
+# side sent to that peer: the record of that frame (struct rtw_p2p_sent,
+# written where the frame is handed to the transmit path) holds its peer and
+# its dialog token, as include/rtw_p2p_answer.h decides (tools/gas-req-test
+# tests it with a model of the exchanges and records, whose lines these
+# rules hold). A request writes as before; every frame still goes up to user
+# space.
+
+rule a received negotiation response, negotiation confirm or invitation response writes its exchange only when the record of our request or response holds its peer and token, uses that record up, and says so to the caller on receive only
+in core/rtw_p2p.c rtw_p2p_check_frames
+count 1 ^resp_ok = rtw_p2p_rx_answers\(tx, nego_info->token == dialogToken && nego_info->state == 0 && _rtw_memcmp\(nego_info->peer_mac, tx \? GetAddr1Ptr\(buf\) : get_addr2_ptr\(buf\), ETH_ALEN\) == _TRUE, rtw_p2p_sent_answered\(&pwdev_priv->nego_req, get_addr2_ptr\(buf\), dialogToken\)\);$
+guard if \(resp_ok\) \{ => nego_info->state = 1;
+guard if \(!tx && resp_ok\) \{ => rtw_p2p_sent_clear\(&pwdev_priv->nego_req\); => rx_answer = _TRUE;
+order resp_ok = rtw_p2p_rx_answers\(.* => if \(resp_ok\) \{ => nego_info->state = 1; => if \(!tx && resp_ok\) \{
+count 1 ^conf_ok = rtw_p2p_rx_answers\(tx, nego_info->token == dialogToken && nego_info->state == 1 && _rtw_memcmp\(nego_info->peer_mac, tx \? GetAddr1Ptr\(buf\) : get_addr2_ptr\(buf\), ETH_ALEN\) == _TRUE, rtw_p2p_sent_answered\(&pwdev_priv->nego_resp, get_addr2_ptr\(buf\), dialogToken\)\);$
+guard if \(conf_ok\) \{ => nego_info->state = 2;
+guard if \(!tx && conf_ok\) \{ => rtw_p2p_sent_clear\(&pwdev_priv->nego_resp\); => rx_answer = _TRUE;
+order conf_ok = rtw_p2p_rx_answers\(.* => if \(conf_ok\) \{ => nego_info->state = 2; => if \(!tx && conf_ok\) \{
+count 1 ^invit_ok = rtw_p2p_rx_answers\(tx, invit_info->token == dialogToken && invit_info->state == 0 && _rtw_memcmp\(invit_info->peer_mac, tx \? GetAddr1Ptr\(buf\) : get_addr2_ptr\(buf\), ETH_ALEN\) == _TRUE, rtw_p2p_sent_answered\(&pwdev_priv->invit_req, get_addr2_ptr\(buf\), dialogToken\)\);$
+guard if \(invit_ok\) \{ => invit_info->state = 1;
+guard if \(!tx && invit_ok\) \{ => rtw_p2p_sent_clear\(&pwdev_priv->invit_req\); => rx_answer = _TRUE;
+order invit_ok = rtw_p2p_rx_answers\(.* => if \(invit_ok\) \{ => invit_info->state = 1; => if \(!tx && invit_ok\) \{
+count 1 nego_info->state = 1;
+count 1 nego_info->state = 2;
+count 1 invit_info->state = 1;
+count 3 rtw_p2p_rx_answers\(
+count 4 ^rx_answer = _TRUE;$
+count 1 ^bool rx_answer = _FALSE;$
+count 2 ^if \(answered && !tx\)$
+count 2 \*answered =
+call \*answered = _FALSE; inside if \(answered && !tx\)
+call \*answered = rx_answer; inside if \(answered && !tx\)
+
+rule our negotiation request, negotiation response, invitation request and provision discovery request are recorded where they are handed to the transmit path (the newer wins), and a received provision discovery response is the answer only to that record, once
+in core/rtw_p2p.c rtw_p2p_check_frames
+order case P2P_GO_NEGO_REQ: \{ => if \(tx\) => rtw_p2p_sent_set\(&pwdev_priv->nego_req, GetAddr1Ptr\(buf\), dialogToken\); => case P2P_GO_NEGO_RESP: \{
+order case P2P_GO_NEGO_RESP: \{ => if \(tx\) => rtw_p2p_sent_set\(&pwdev_priv->nego_resp, GetAddr1Ptr\(buf\), dialogToken\); => resp_ok = rtw_p2p_rx_answers\(.*
+order case P2P_INVIT_REQ: \{ => if \(tx\) => rtw_p2p_sent_set\(&pwdev_priv->invit_req, GetAddr1Ptr\(buf\), dialogToken\); => case P2P_INVIT_RESP: \{
+order case P2P_PROVISION_DISC_REQ: \{ => if \(tx\) => rtw_p2p_sent_set\(&pwdev_priv->pd_req, GetAddr1Ptr\(buf\), dialogToken\); => case P2P_PROVISION_DISC_RESP:
+call rtw_p2p_sent_set\(&pwdev_priv->nego_req, GetAddr1Ptr\(buf\), dialogToken\); inside if \(tx\)
+call rtw_p2p_sent_set\(&pwdev_priv->nego_resp, GetAddr1Ptr\(buf\), dialogToken\); inside if \(tx\)
+call rtw_p2p_sent_set\(&pwdev_priv->invit_req, GetAddr1Ptr\(buf\), dialogToken\); inside if \(tx\)
+call rtw_p2p_sent_set\(&pwdev_priv->pd_req, GetAddr1Ptr\(buf\), dialogToken\); inside if \(tx\)
+count 4 rtw_p2p_sent_set\(
+guard if \(!tx && rtw_p2p_sent_answered\(&pwdev_priv->pd_req, get_addr2_ptr\(buf\), dialogToken\)\) \{ => rtw_p2p_sent_clear\(&pwdev_priv->pd_req\); => rx_answer = _TRUE;
+order case P2P_PROVISION_DISC_RESP: => if \(!tx && rtw_p2p_sent_answered\(&pwdev_priv->pd_req, get_addr2_ptr\(buf\), dialogToken\)\) \{
+count 4 rtw_p2p_sent_answered\(
+count 4 rtw_p2p_sent_clear\(
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_issue_p2p_provision_request
+call rtw_p2p_sent_set\(&adapter_wdev_data\(padapter\)->pd_req, pwdinfo->tx_prov_disc_info\.peerDevAddr, dialogToken\);
+order rtw_p2p_sent_set\(.* => if \(dump_mgntframe_and_wait_ack\(padapter, pmgntframe\) != _SUCCESS\)
+in os_dep/linux/ioctl_cfg80211.c rtw_wdev_alloc
+call rtw_p2p_sent_clear\(&pwdev_priv->nego_req\);
+call rtw_p2p_sent_clear\(&pwdev_priv->nego_resp\);
+call rtw_p2p_sent_clear\(&pwdev_priv->invit_req\);
+call rtw_p2p_sent_clear\(&pwdev_priv->pd_req\);
+in os_dep/linux/ioctl_cfg80211.c
+count 1 rtw_p2p_sent_set\(
+count 4 rtw_p2p_sent_clear\(
+count 4 rtw_p2p_check_frames\(
+
+rule a received negotiation confirm, provision discovery response or invitation response moves a scan hold-off only when it answered a frame of ours; the other receive path and both calls of the transmit path (the driver's copy where the build makes one, the caller's buffer where it does not) pass no answer
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_rx_p2p_action_public
+call bool answered = _FALSE;
+count 1 type = rtw_p2p_check_frames\(adapter, frame, frame_len, _FALSE, &answered\);
+count 2 ^if \(!answered\)$
+guard if \(!answered\) => break;
+order case P2P_GO_NEGO_CONF: => if \(!answered\) => break; => rtw_mi_set_scan_deny\(adapter, 2000\);
+order case P2P_PROVISION_DISC_RESP: => case P2P_INVIT_RESP: => if \(!answered\) => break; => rtw_clear_scan_deny\(adapter\); => rtw_mi_buddy_set_scan_deny\(adapter, 2000\);
+count 1 rtw_mi_set_scan_deny\(
+count 1 rtw_clear_scan_deny\(adapter\);
+count 1 rtw_mi_buddy_set_scan_deny\(
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_rx_action_p2p
+count 1 type = rtw_p2p_check_frames\(adapter, frame, frame_len, _FALSE, NULL\);
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_mgmt_tx
+count 1 type = rtw_p2p_check_frames\(padapter, p2p_buf, len, _TRUE, NULL\);
+count 1 type = rtw_p2p_check_frames\(padapter, buf, len, _TRUE, NULL\);

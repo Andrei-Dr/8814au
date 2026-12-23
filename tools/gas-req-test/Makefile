@@ -19,7 +19,7 @@ OUT := gas_req_test
 check: $(OUT)
 	./$(OUT)
 
-$(OUT): main.c $(INC)/rtw_gas_req.h
+$(OUT): main.c $(INC)/rtw_gas_req.h $(INC)/rtw_p2p_answer.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
 clean:
