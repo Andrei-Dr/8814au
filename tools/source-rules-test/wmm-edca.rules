@@ -13,6 +13,11 @@ need ^return seen == 0x0f;$
 in include/rtw_rx_ie.h rtw_wmm_aifsn
 need ^return aifsn < 2 \? 2 : aifsn;$
 
+rule the AIFS in microseconds is summed past 8 bits and is at most the 255 the register holds
+in include/rtw_rx_ie.h rtw_wmm_aifs_us
+need ^u32 us = \(u32\)aifsn \* slot \+ sifs;$
+need ^return us > 255 \? 255 : us;$
+
 rule a station takes its AP's EDCA set only through rtw_wmm_param_take(), which refuses an unusable one ahead of the copy
 in core/rtw_wlan_util.c rtw_wmm_param_take
 guard if \(pIE->Length >= 6 \+ sizeof\(struct WMM_para_element\) && !rtw_wmm_edca_usable\(pIE->data \+ 6 \+ offsetof\(struct WMM_para_element, ac_param\)\)\) \{ => return _FALSE; before return WMM_param_handler\(padapter, pIE\);
@@ -31,8 +36,14 @@ count 1 WMM_param_handler\(padapter, \(PNDIS_802_11_VARIABLE_IEs\)p\);
 
 rule the AIFS a station sets is that of an AIFSN of at least 2
 in core/rtw_wlan_util.c WMMOnAssocRsp
-need ^AIFS = rtw_wmm_aifsn\(pmlmeinfo->WMM_param\.ac_param\[i\]\.ACI_AIFSN\) \* pmlmeinfo->slotTime \+ aSifsTime;$
+need ^AIFS = rtw_wmm_aifs_us\(rtw_wmm_aifsn\(pmlmeinfo->WMM_param\.ac_param\[i\]\.ACI_AIFSN\), pmlmeinfo->slotTime, aSifsTime\);$
 never ^AIFS = \(pmlmeinfo->WMM_param
+never \* pmlmeinfo->slotTime \+ aSifsTime;
+
+rule the AIFS user space sets for a queue (nl80211 hands any AIFSN of 0 to 255) is summed by the same helper
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_set_txq_params
+need ^AIFS = rtw_wmm_aifs_us\(params->aifs, pmlmeinfo->slotTime, aSifsTime\);$
+never \* pmlmeinfo->slotTime \+ aSifsTime;
 
 rule a refused set is said once per link
 in core/rtw_wlan_util.c rtw_wmm_param_take

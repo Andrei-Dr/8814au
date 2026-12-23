@@ -196,6 +196,17 @@ static inline u8 rtw_wmm_aifsn(u8 aci_aifsn)
 }
 
 /*
+ * The AIFS in microseconds of an AIFSN, a slot time and a SIFS: a SIFS and
+ * AIFSN slots after it. The EDCA register holds it in 8 bits, so a longer
+ * one (an AIFSN of 13 and up on a 20 us slot) is the longest it holds, 255,
+ * not what is left of it in 8 bits (a few microseconds).
+ */
+static inline u8 rtw_wmm_aifs_us(u8 aifsn, u8 slot, u8 sifs)
+{
+	return (u8)(aifsn * slot + sifs);
+}
+
+/*
  * Beacon data as user space hands it over to start or change a BSS: the 12
  * bytes of timestamp, beacon interval and capability, then the elements.
  * 1 when it holds those 12 bytes, is no longer than max_len (what the

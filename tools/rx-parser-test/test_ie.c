@@ -692,6 +692,7 @@ static void test_wmm_edca(unsigned long iters, struct t_rng *r)
 	static const u8 order[4] = { 0, 1, 2, 3 }, shuffled[4] = { 3, 1, 0, 2 };
 	static const u8 aifsns[] = { 0, 1, 2, 3, 7, 15 };
 	static const u16 txops[] = { 0, 1, 47, 94, 0x7fff, 0xffff };
+	static const u8 us_slots[] = { 0, 1, 9, 20, 255 }, us_sifs[] = { 0, 10, 16, 255 };
 	u8 rec[16], aci[4];
 	unsigned int p, v, i, a;
 	unsigned long k;
@@ -753,6 +754,30 @@ static void test_wmm_edca(unsigned long iters, struct t_rng *r)
 
 	for (v = 0; v < 256; v++)
 		CHECK(rtw_wmm_aifsn((u8)v) == ((v % 16) < 2 ? 2 : v % 16), "wmm: AIFSN of byte 0x%02x", v);
+
+	/* the AIFS in microseconds: the sum, or 255 where the sum does not fit in the register's 8 bits */
+	for (v = 0; v < 256; v++)
+		for (i = 0; i < sizeof(us_slots); i++)
+			for (p = 0; p < sizeof(us_sifs); p++) {
+				unsigned int want = v * us_slots[i] + us_sifs[p];
+
+				if (want > 255)
+					want = 255;
+				CHECK(rtw_wmm_aifs_us((u8)v, us_slots[i], us_sifs[p]) == want,
+				      "wmm: AIFS of AIFSN %u, slot %u, SIFS %u", v, us_slots[i], us_sifs[p]);
+			}
+	/* the cases of a long-slot link: AIFSN 2 is 50 us, 13 to 15 are no longer a few */
+	CHECK(rtw_wmm_aifs_us(2, 20, 10) == 50, "wmm: AIFSN 2 on a long slot");
+	CHECK(rtw_wmm_aifs_us(12, 20, 10) == 250, "wmm: AIFSN 12 on a long slot");
+	CHECK(rtw_wmm_aifs_us(13, 20, 10) == 255, "wmm: AIFSN 13 on a long slot");
+	CHECK(rtw_wmm_aifs_us(15, 20, 10) == 255, "wmm: AIFSN 15 on a long slot");
+	CHECK(rtw_wmm_aifs_us(15, 9, 16) == 151, "wmm: AIFSN 15 on a short slot");
+	/* nl80211's corners: user space may hand any AIFSN of 0 to 255 (NLA_U8, no range) */
+	CHECK(rtw_wmm_aifs_us(0, 9, 16) == 16, "wmm: user AIFSN 0");
+	CHECK(rtw_wmm_aifs_us(26, 9, 16) == 250, "wmm: user AIFSN 26 on a short slot");
+	CHECK(rtw_wmm_aifs_us(27, 9, 16) == 255, "wmm: user AIFSN 27 on a short slot");
+	CHECK(rtw_wmm_aifs_us(255, 9, 16) == 255, "wmm: user AIFSN 255 on a short slot");
+	CHECK(rtw_wmm_aifs_us(255, 20, 10) == 255, "wmm: user AIFSN 255 on a long slot");
 }
 
 static void test_bcn_ie_min_len(void)
