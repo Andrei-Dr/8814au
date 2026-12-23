@@ -3819,9 +3819,15 @@ static int rtw_cfg80211_set_probe_req_wpsp2pie(_adapter *padapter, char *buf, in
 				return -EINVAL;
 			}
 
+			/*
+			 * The driver later tunes to the listen channel by itself: one
+			 * the channel set in force does not have is not stored, and the
+			 * earlier one stays (as remain-on-channel tests its channel).
+			 */
 			if (rtw_get_p2p_attr_content(p2p_ie, p2p_ielen, P2P_ATTR_LISTEN_CH, (u8 *)listen_ch_attr, (uint *) &attr_contentlen)
 				&& attr_contentlen == 5) {
-				if (wdinfo->listen_channel !=  listen_ch_attr[4]) {
+				if (wdinfo->listen_channel != listen_ch_attr[4]
+				    && rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), listen_ch_attr[4])) {
 					RTW_INFO(FUNC_ADPT_FMT" listen channel - country:%c%c%c, class:%u, ch:%u\n",
 						FUNC_ADPT_ARG(padapter), listen_ch_attr[0], listen_ch_attr[1], listen_ch_attr[2],
 						listen_ch_attr[3], listen_ch_attr[4]);

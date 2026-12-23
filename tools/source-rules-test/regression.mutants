@@ -3235,3 +3235,11 @@ perl s/(\t+)if \(wdev->iftype == NL80211_IFTYPE_P2P_GO\n\t+    && (rtw_wps_ie_co
 mutant regression 1882 (p2p-ie-setters.rules): the old write through the getter's pointer comes back, into the caller's element
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\t+)(if \(config_method != NULL\) \{\n)/$1$2$1\t*(u16 *)config_method &= ~cpu_to_be16(WPS_CM_PUSH_BUTTON);\n/
+
+mutant regression 1883 (p2p-ie-setters.rules): the channel set is asked about the earlier listen channel, not the new one
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_rfctl_chset_has_ch\(adapter_to_rfctl\(padapter\), listen_ch_attr\[4\]\)\) \{/rtw_rfctl_chset_has_ch(adapter_to_rfctl(padapter), wdinfo->listen_channel)) {/
+
+mutant regression 1884 (p2p-ie-setters.rules): the listen channel is stored once more, behind the test
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\t\t\twdinfo->listen_channel = listen_ch_attr\[4\];\n\t\t\t\t\}\n)/$1\t\t\t\twdinfo->listen_channel = listen_ch_attr[4];\n/
