@@ -38,7 +38,7 @@ static void test_rx_checked(void)
 {
 	int bip, mfp, keyed;
 
-	/* the link the rule was missing for: a protecting peer, its pairwise key in, no BIP key (yet, or ever) */
+	/* the link the rule was missing for: a peer marked as protecting, its pairwise key in, no BIP key in */
 	CHECK(rtw_pmf_rx_checked(0, 1, 1), "a protecting peer with its pairwise key, no BIP key");
 	/* a network without protection: a frame with the Protected bit is its handler's (shared-key authentication) */
 	CHECK(!rtw_pmf_rx_checked(0, 0, 0), "no protection at all");
@@ -90,6 +90,158 @@ static void test_tx_group(void)
 			for (bip = 0; bip <= 1; bip++)
 				CHECK(!!rtw_pmf_tx_group_protected(gp, mesh, bip) == ((gp && mesh) || bip),
 				      "group: group privacy %d mesh %d bip %d", gp, mesh, bip);
+}
+
+/*
+ * rtw_pmf_sta_mark(): a station's record that the association with its AP
+ * protects management frames. What the driver holds for an AP's entry is
+ * modeled here: the mark, whether this association's pairwise key is in, and
+ * whether a management group key sits in its slot (which the join empties,
+ * and which the rule is not asked about).
+ */
+struct sta_model {
+	int mark, keyed, bip_slot;
+};
+
+/* the driver's steps, as it takes them */
+static void m_assoc(struct sta_model *m)
+{
+	/* the join: the keys of the last association are forgotten, then the mark settled */
+	m->keyed = 0;
+	m->bip_slot = 0;
+	m->mark = rtw_pmf_sta_mark(m->mark, RTW_PMF_STA_ASSOC, 0, m->keyed);
+}
+
+static void m_pairwise(struct sta_model *m)
+{
+	m->keyed = 1;
+}
+
+static void m_igtk(struct sta_model *m, int own_mfp)
+{
+	m->bip_slot = 1;
+	m->mark = rtw_pmf_sta_mark(m->mark, RTW_PMF_STA_IGTK, own_mfp, m->keyed);
+}
+
+static void test_sta_mark(void)
+{
+	struct sta_model m;
+	int mark, own, keyed, i;
+
+	/* clear at every association: whatever the mark was, whoever takes part, whatever key is in */
+	for (mark = 0; mark <= 1; mark++)
+		for (own = 0; own <= 1; own++)
+			for (keyed = 0; keyed <= 1; keyed++)
+				CHECK(!rtw_pmf_sta_mark(mark, RTW_PMF_STA_ASSOC, own, keyed),
+				      "an association begins with the mark set (was %d, own %d, keyed %d)", mark, own, keyed);
+	CHECK(!rtw_pmf_sta_mark(0x400, RTW_PMF_STA_ASSOC, 1, 1), "the mark given as a bit of the flags");
+
+	/* the management group key: every input, against the rule written out */
+	for (mark = 0; mark <= 1; mark++)
+		for (own = 0; own <= 1; own++)
+			for (keyed = 0; keyed <= 1; keyed++)
+				CHECK(rtw_pmf_sta_mark(mark, RTW_PMF_STA_IGTK, own, keyed) == (mark || (own && keyed)),
+				      "a management group key: mark %d, own %d, keyed %d", mark, own, keyed);
+	/* the callers hand over bits of flag words; the answer is 0 or 1 */
+	CHECK(rtw_pmf_sta_mark(0x400, RTW_PMF_STA_IGTK, 0, 0) == 1, "a mark given as a bit is not kept as 1");
+	CHECK(rtw_pmf_sta_mark(0, RTW_PMF_STA_IGTK, 2, 0x80) == 1, "the inputs given as bits");
+
+	/* a first handshake with an AP that protects: pairwise key, group key, management group key */
+	memset(&m, 0, sizeof(m));
+	m_assoc(&m);
+	CHECK(!m.mark, "marked before any key");
+	m_pairwise(&m);
+	CHECK(!m.mark, "marked by the pairwise key: nothing says yet that the AP takes part");
+	CHECK(!rtw_pmf_rx_checked(0, m.mark, m.keyed), "between the pairwise key and the management group key the rules hold");
+	m_igtk(&m, 1);
+	CHECK(m.mark, "the management group key of the association does not mark it");
+	CHECK(rtw_pmf_rx_checked(0, m.mark, m.keyed), "a marked AP with its pairwise key is not held to the rules");
+
+	/* (i) once marked, never cleared before the association ends: group rekeys, a pairwise rekey */
+	for (i = 0; i < 4; i++) {
+		m_igtk(&m, 1);
+		CHECK(m.mark, "group rekey %d cleared the mark", i);
+		m_pairwise(&m);
+		CHECK(m.mark, "pairwise rekey %d cleared the mark", i);
+	}
+	for (own = 0; own <= 1; own++)
+		for (keyed = 0; keyed <= 1; keyed++)
+			CHECK(rtw_pmf_sta_mark(1, RTW_PMF_STA_IGTK, own, keyed) == 1,
+			      "a mark that is set is cleared by a management group key (own %d, keyed %d)", own, keyed);
+
+	/*
+	 * (ii) the management group key of an earlier association is not this
+	 * association's: the join forgets it, so the next association starts
+	 * clear with an empty slot, and stays clear with its pairwise key in
+	 * until a management group key is handed over in it.
+	 */
+	m_assoc(&m);
+	CHECK(!m.bip_slot && !m.mark, "the key of the association before marks the next");
+	m_pairwise(&m);
+	/* the same AP again, without protection this time (another profile): no management group key comes */
+	CHECK(!m.bip_slot && !m.mark, "the key of the association before marks the next once its pairwise key is in");
+	CHECK(!rtw_pmf_rx_checked(m.bip_slot, m.mark, m.keyed),
+	      "an association without a management group key of its own is held to the rules");
+
+	/*
+	 * (iii) a roam the driver makes by itself starts clear and is settled
+	 * by the new handshake. A group rekey of the AP it left can cross the
+	 * roam: its management group key arrives before the new association
+	 * has a pairwise key, and marks nothing.
+	 */
+	memset(&m, 0, sizeof(m));
+	m_assoc(&m);
+	m_pairwise(&m);
+	m_igtk(&m, 1);
+	CHECK(m.mark, "the first AP is not marked");
+	m_assoc(&m);					/* the roam */
+	CHECK(!m.mark, "a roam keeps the mark of the AP it left");
+	m_igtk(&m, 1);					/* the old AP's rekey, late */
+	CHECK(!m.mark, "a management group key ahead of the pairwise key marks the new association");
+	m_pairwise(&m);					/* the new handshake, with an AP that does not protect */
+	CHECK(!m.mark, "the new association is marked with no management group key of its own");
+	m_assoc(&m);					/* and on: an AP that protects */
+	m_pairwise(&m);
+	m_igtk(&m, 1);
+	CHECK(m.mark, "the new handshake does not settle the mark");
+
+	/*
+	 * The keys in the other order (a supplicant that hands the management
+	 * group key over ahead of the pairwise key): the first one finds no
+	 * pairwise key and marks nothing, and the link is as one without
+	 * protection until its first group rekey. Not a broken link: the BIP
+	 * key is in its slot, so the receive rules hold, and they pass the
+	 * unprotected frames of an AP that is not marked.
+	 */
+	memset(&m, 0, sizeof(m));
+	m_assoc(&m);
+	m_igtk(&m, 1);
+	CHECK(!m.mark, "a management group key ahead of the pairwise key marks the association");
+	m_pairwise(&m);
+	CHECK(!m.mark && m.bip_slot, "the pairwise key marks the association");
+	m_igtk(&m, 1);					/* the first group rekey */
+	CHECK(m.mark, "the first group rekey does not mark the association");
+
+	/* a station that does not take part is never marked, whatever key is handed to it */
+	memset(&m, 0, sizeof(m));
+	m_assoc(&m);
+	m_pairwise(&m);
+	m_igtk(&m, 0);
+	CHECK(!m.mark, "a station that does not take part marks its AP");
+
+	/*
+	 * The link the scan's element used to decide: a profile that can
+	 * protect and an AP that does not. No management group key comes, the
+	 * AP's unprotected deauthentication and Block Ack action frames are
+	 * taken, with its pairwise key in.
+	 */
+	memset(&m, 0, sizeof(m));
+	m_assoc(&m);
+	m_pairwise(&m);
+	CHECK(!(rtw_pmf_rx_checked(0, m.mark, m.keyed) && m.mark), "an AP that does not protect is held to the rules");
+	/* and an AP that does: its unprotected deauthentication is refused from the management group key on */
+	m_igtk(&m, 1);
+	CHECK(rtw_pmf_rx_checked(0, m.mark, m.keyed) && m.mark, "an AP that protects is not held to the rules");
 }
 
 /*
@@ -491,6 +643,7 @@ int main(void)
 {
 	test_rx_checked();
 	test_tx_group();
+	test_sta_mark();
 	test_sa_query_answer();
 	test_sa_query_retry();
 	test_sa_query_answer_meets_retry();

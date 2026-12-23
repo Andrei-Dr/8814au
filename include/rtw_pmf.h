@@ -68,6 +68,61 @@ static inline int rtw_pmf_tx_group_protected(int group_privacy, int mesh, int bi
 }
 
 /*
+ * A station's record that the association with its AP protects management
+ * frames (WLAN_STA_MFP of the AP's entry; mfp_peer above, and what the
+ * station's own unicast robust frames are encrypted by): what moves it.
+ *
+ * It is decided by a key, never by an element. The management group key
+ * (IGTK) is the one key a handshake delivers only when both ends agreed on
+ * protection, and it arrives inside a message the pairwise key has verified.
+ * What a beacon or a probe response advertises proves nothing: anyone can
+ * send one in the AP's name, with or without the capability, and the entry
+ * of the scan takes it.
+ *
+ * mark: the record as it is. own_mfp: this station takes part (the RSN
+ * element it associates with says so). peer_keyed: the pairwise key of this
+ * association is installed.
+ *
+ * RTW_PMF_STA_ASSOC, an association begins (a first join, a reassociation,
+ * a roam the driver makes by itself): clear, whatever the association
+ * before left, and whatever keys of it are still in their slots.
+ * RTW_PMF_STA_IGTK, user space hands a management group key over: set, if
+ * this station takes part and the association has its pairwise key. A
+ * set-key request names no association; the pairwise key is what ties it to
+ * this one. A join forgets the pairwise key of the association before, so a
+ * management group key that is handed over late for the AP that was left (a
+ * group rekey that crossed a roam the driver made by itself) finds none and
+ * marks nothing.
+ *
+ * Nothing else moves it: once set it stays until the association ends. A
+ * group rekey hands over the next key and finds the mark set; no key that
+ * is taken away clears it.
+ *
+ * Where the mark is clear the AP's management frames are taken as those of
+ * a link without protection: between the pairwise key and the management
+ * group key of a first handshake; for good on a link whose handshake
+ * delivers no management group key the driver takes; and, with a supplicant
+ * that hands the management group key over ahead of the pairwise key, until
+ * the first group rekey of the link.
+ *
+ * A limit: a management group key handed over for the association before
+ * once this one has its pairwise key cannot be told from this one's.
+ */
+enum rtw_pmf_sta_event {
+	RTW_PMF_STA_ASSOC,
+	RTW_PMF_STA_IGTK,
+};
+
+static inline int rtw_pmf_sta_mark(int mark, enum rtw_pmf_sta_event event, int own_mfp, int peer_keyed)
+{
+	if (event == RTW_PMF_STA_ASSOC)
+		return 0;
+	if (event == RTW_PMF_STA_IGTK && own_mfp && peer_keyed)
+		return 1;
+	return mark != 0;
+}
+
+/*
  * The SA Query procedure with one station (802.11-2020 11.13): asked "are
  * you still associated with me" in a protected request, the peer answers
  * with the transaction identifier of the request. It runs when something

@@ -20,3 +20,54 @@ in core/rtw_ap.c rtw_ap_parse_sta_security_ie
 call sta->flags &= ~WLAN_STA_MFP; before sta->flags \|= WLAN_STA_MFP;
 count 1 ^sta->flags &= ~WLAN_STA_MFP;$
 call sta->dot8021xalg = 0; before sta->flags &= ~WLAN_STA_MFP;
+
+# Station side: the mark of the AP's entry is moved by events of the
+# association, as rtw_pmf_sta_mark() says (include/rtw_pmf.h, whose rule
+# tools/pmf-test checks): cleared when an association begins, set when the
+# handshake hands over the management group key, which only an AP that takes
+# part delivers. Nothing the AP's beacon or probe response advertises
+# decides it: anyone can send one in the AP's name. tools/pmf-test checks
+# the same sites line by line (make wiring).
+
+rule a station's join starts the entry of its AP without the mark of management frame protection, for the entry's own session, and reads no element and no setting for it
+in core/rtw_mlme.c rtw_joinbss_update_stainfo
+need ^rtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);$
+count 1 rtw_sta_mfp_event\(
+never flags.*WLAN_STA_MFP
+never rtw_parse_wpa2_ie\(
+
+rule a station marks its AP as protecting management frames when the management group key of the association is handed over: behind the key lock, for the association the entry was looked up in, with the station's own part
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_set_encryption
+order _enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => _exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);
+count 1 rtw_sta_mfp_event\(
+in os_dep/linux/ioctl_linux.c wpa_set_encryption
+order _enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => _exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);
+count 1 rtw_sta_mfp_event\(
+
+rule the mark of a station's AP is written in one place: under the lock a session ends under, for the session its caller holds, as rtw_pmf_sta_mark() decides with this association's pairwise key
+in core/rtw_sta_mgt.c rtw_sta_mfp_event
+order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => there = rtw_get_stainfo_locked\(pstapriv, addr\) == psta && rtw_sta_session_same\(psta->session, session\); => if \(there\) \{ => if \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp, psta->bpairwise_key_installed == _TRUE\)\) => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+need ^psta->flags \|= WLAN_STA_MFP;$
+need ^psta->flags &= ~WLAN_STA_MFP;$
+in core/rtw_sta_mgt.c
+count 1 flags \|= WLAN_STA_MFP
+count 1 flags &= ~WLAN_STA_MFP
+
+# The management group keys (IGTK) are an association's, as its pairwise key
+# is. The reset of the security state runs for a link that ended, not for a
+# join on the settings in place (a roam the driver makes by itself, a
+# reassociation): the keys of the network that was left stayed installed,
+# and one of them verified a group-addressed management frame on the next
+# link. The join forgets them where it marks the pairwise key gone, ahead of
+# the mark's own start (tools/pmf-test checks the order of the three, make
+# wiring). Not on a fast transition, whose keys are handed over before the
+# join comes this far.
+
+rule a station's join forgets the management group keys of the association before, with its pairwise key and under the lock they are written under
+in core/rtw_mlme.c rtw_joinbss_update_stainfo
+order _enter_critical_bh\(&padapter->security_key_mutex, &bip_irql\); => rtw_bip_keys_forget\(&padapter->securitypriv\); => _exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\);
+count 1 rtw_bip_keys_forget\(
+in core/rtw_security.c rtw_bip_keys_forget
+order sec->binstallBIPkey = _FALSE; => _rtw_memset\(sec->dot11wBIPKey, 0, sizeof\(sec->dot11wBIPKey\)\);
+need ^sec->dot11wBIPrxpn.val = 0;$
+

@@ -5122,3 +5122,35 @@ perl s/\tsta->flags &= ~WLAN_STA_MFP;\n(.*?\n\telse if \(sec->mfp_opt >= MFP_OPT
 mutant regression 1941 (mfp-mark.rules): the AP clears the mark of management frame protection only for a request with an RSN element -- an open association keeps the mark of the one before
 file core/rtw_ap.c
 perl s/\tsta->flags &= ~WLAN_STA_MFP;\n/\tif (elems->rsn_ie)\n\t\tsta->flags &= ~WLAN_STA_MFP;\n/
+
+mutant regression 1942 (mfp-mark.rules): a station's join reads an RSN element for the mark of management frame protection again -- what a beacon advertises decides it
+file core/rtw_mlme.c
+perl s/(\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);\n)/$1\t\tif (rtw_parse_wpa2_ie(NULL, 0, NULL, NULL, NULL, NULL) == _SUCCESS)\n\t\t\tpsta->qos_option = 1;\n/
+
+mutant regression 1943 (mfp-mark.rules): a station's join sets the mark of management frame protection from the station's own setting -- an AP that does not take part is held to the rules
+file core/rtw_mlme.c
+perl s/(\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);\n)/$1\t\tif (padapter->securitypriv.mfp_opt >= MFP_OPTIONAL)\n\t\t\tpsta->flags |= WLAN_STA_MFP;\n/
+
+mutant regression 1944 (mfp-mark.rules): the set-key path of cfg80211 marks the AP inside the key lock -- the table's lock is taken under it
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t{6}_exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\);\n)((?:(?!_exit_critical_bh).)*?)(\t{6}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK[^\n]*\n)/$3$1$2/s
+
+mutant regression 1945 (mfp-mark.rules): the set-key path of the wireless extensions marks the AP inside the key lock -- the table's lock is taken under it
+file os_dep/linux/ioctl_linux.c
+perl s/(\t{6}_exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\);\n)((?:(?!_exit_critical_bh).)*?)(\t{6}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK[^\n]*\n)/$3$1$2/s
+
+mutant regression 1946 (mfp-mark.rules): the group key marks the AP as well -- every AP of an RSN network is held to the protection rules
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t{6}padapter->securitypriv\.dot118021XGrpKeyid = param->u\.crypt\.idx;\n\t{6}rtw_set_key\(padapter, &padapter->securitypriv, param->u\.crypt\.idx, 1, _TRUE\);\n)/$1\t\t\t\t\t\trtw_sta_mfp_event(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, true);\n/
+
+mutant regression 1947 (mfp-mark.rules): the lock a session ends under is let go and taken again ahead of the write of the mark -- the mark lands on the next association
+file core/rtw_sta_mgt.c
+perl s/(\tif \(there\) \{\n)(\t\tif \(rtw_pmf_sta_mark)/$1\t\t_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);\n\t\t_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);\n$2/
+
+mutant regression 1948 (mfp-mark.rules): the mark is written for whatever session the entry has -- a key of an association that is over marks the next
+file core/rtw_sta_mgt.c
+perl s/(\tthere = rtw_get_stainfo_locked\(pstapriv, addr\) == psta\n\t\t&& rtw_sta_session_same\(psta->session, )session(\);\n\tif \(there\) \{\n\t\tif \(rtw_pmf_sta_mark)/$1psta->session$2/
+
+mutant regression 1949 (mfp-mark.rules): the set-key path of the wireless extensions marks the AP for a station that does not take part
+file os_dep/linux/ioctl_linux.c
+perl s/RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);/RTW_PMF_STA_IGTK, true);/

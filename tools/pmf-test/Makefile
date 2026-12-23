@@ -93,25 +93,30 @@ ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 # for the new one already (CONFIG_RTW_80211R): bpairwise_key_installed is
 # what both directions of the protection go by.
 #
-# rtw_sta_mfp_negotiate() sets or clears WLAN_STA_MFP of the AP entry from
-# what both ends advertise: the station's own mfp_opt and the AP's RSN element
-# as the scan has it (rtw_rsn_mfp_negotiated()). The join calls it with
-# cur_network, after rtw_joinbss_update_network() put the AP's elements there;
-$1 A fast transition is left out: the
-# reassociation response settled the flag (OnAssocRsp()). Nothing else in rtw_mlme.c
-# touches the flag.
+# rtw_sta_mfp_event() sets or clears WLAN_STA_MFP of a station's AP entry by
+# rtw_pmf_sta_mark(), under sta_hash_lock and for the session its caller
+# holds. The join calls it for the association that begins, behind the lines
+# that mark the last pairwise key gone and forget the management group keys
+# of the association before; the set-key paths (cfg80211 and
+# wext) call it when a management group key is handed over, behind the key
+# lock, whether the key was stored or the slot had it. Nothing the AP's
+# beacon or probe response advertises is asked. A fast transition's join is
+# left out: the reassociation response settled the flag (OnAssocRsp()).
+# Nothing else on the station side writes the flag.
 # rtw_hal_mgnt_xmit() hands every management frame it sends to
 # rtw_mgmt_xmitframe_coalesce() (injected ones and a mesh vif without
 # authentication aside), whatever keys are in: there each frame is protected
 # by the inputs the receive side goes by, the peer's protection flag and its
 # pairwise key for a unicast frame, the BIP key for a group-addressed one.
-# Sent only with the BIP key in, a protecting peer's link between its
-# pairwise key and the BIP key (and for good where no BIP key comes) sent its
-# robust frames in the clear while it refused the peer's. A group-addressed
+# Sent only with the BIP key in, the link of a peer marked as protecting that
+# has its pairwise key and no BIP key sent its robust frames in the clear
+# while it refused the peer's. (A station marks its AP by the BIP key of the
+# association, so for it that is a link whose BIP key was taken away; an AP
+# marks its station by the association request.) A group-addressed
 # frame that goes as given (rtw_pmf_tx_group_protected()) is told so before
 # the function allocates or takes the key lock: a frame without an IGTK that
 # went out before could otherwise be dropped on a failed allocation.
-wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(HAL)/hal_intf.c
+wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_xmit.c $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c $(HAL)/hal_intf.c
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /^\t\treq_tid = pmlmeext->sa_query_seq\+\+;$$/ { c = 1; next } \
 	     p && c == 1 { c = /rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/ ? 2 : 0; next } \
@@ -200,30 +205,53 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /^}/ { exit } \
 	     END { exit !(c == 2 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: OnAction_sa_query() reads the action or the identifier of a frame it has not measured"; exit 1; }
-	@awk '/^void rtw_sta_mfp_negotiate\(/ { p = 1 } \
-	     p && /^\tif \(sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && bss->IELength > _BEACON_IE_OFFSET_$$/ { r = 1 } \
-	     p && /^\t\t&& rtw_rsn_mfp_negotiated\(sec->mfp_opt, bss->IEs \+ _BEACON_IE_OFFSET_,$$/ { n = 1 } \
-	     p && /^\t\tpsta->flags \|= WLAN_STA_MFP;$$/ { s = 1 } \
-	     p && /^\t\tpsta->flags &= ~WLAN_STA_MFP;$$/ { c = 1 } \
-	     p && /^}/ { exit } \
-	     END { exit !(r && n && s && c) }' $(CORE)/rtw_mlme.c && \
-	 awk '/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ { p = 1 } \
+	@awk '/^static struct sta_info \*rtw_joinbss_update_stainfo\(/ { p = 1 } \
+	     p && /^\t\t\tpsta->bpairwise_key_installed = _FALSE;$$/ { k = 1 } \
+	     p && /rtw_bip_keys_forget\(/ { if (k && !f && /^\t\t\t\trtw_bip_keys_forget\(&padapter->securitypriv\);$$/) f = 1; else bad = 1 } \
 	     p && /^#ifdef CONFIG_RTW_80211R$$/ { g = 1; next } \
 	     p && g == 1 { if (/^\t\tif \(!rtw_ft_roam\(padapter\)\)$$/) { g = 2; next } g = 0 } \
 	     p && g == 2 { if (/^#endif$$/) { g = 3; next } g = 0 } \
-	     p && g == 3 { g = 0; if (/^\t\t\trtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);$$/) { n++; next } } \
-	     p && /rtw_sta_mfp_negotiate\(|rtw_parse_wpa2_ie\(|WLAN_STA_MFP/ { bad = 1 } \
+	     p && g == 3 { g = 0; if (/^\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);$$/) { if (k && f) n++; else bad = 1; next } } \
+	     p && /rtw_sta_mfp_event\(|rtw_parse_wpa2_ie\(|flags.*WLAN_STA_MFP/ { bad = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && !bad) }' $(CORE)/rtw_mlme.c && \
-	 awk '/^void rtw_joinbss_event_prehandle\(/ { p = 1 } \
-	     p && /rtw_joinbss_update_network\(adapter, ptarget_wlan, pnetwork\);/ { net = 1 } \
-	     p && /rtw_joinbss_update_stainfo\(adapter, pnetwork\);/ { if (net) ok = 1 } \
-	     p && /^}/ { exit } \
-	     END { exit !ok }' $(CORE)/rtw_mlme.c && \
 	 awk '/^[a-z].*\(/ && !/;$$/ { fn = $$0 } \
-	     /flags.*WLAN_STA_MFP/ { if (fn ~ /^void rtw_sta_mfp_negotiate\(/) a++; else if (fn ~ /^bool rtw_ft_update_stainfo\(/) b++; else x++ } \
-	     END { exit !(a == 2 && b == 2 && !x) }' $(CORE)/rtw_mlme.c || \
-		{ echo "wiring: a station takes its AP for a protecting peer by anything but what both advertise (the AP's RSN element from the scan, cur_network), keeps the flag of an earlier association, or overrides the verdict of a fast transition's reassociation response"; exit 1; }
+	     /flags.*WLAN_STA_MFP/ { if (fn ~ /^bool rtw_ft_update_stainfo\(/) b++; else x++ } \
+	     END { exit !(b == 2 && !x) }' $(CORE)/rtw_mlme.c && \
+	 awk '/^bool rtw_sta_mfp_event\(/ { p = 1 } \
+	     p && /^\t_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);$$/ { l = 1; next } \
+	     p && l == 1 { l = /^\tthere = rtw_get_stainfo_locked\(pstapriv, addr\) == psta$$/ ? 2 : 0; next } \
+	     p && l == 2 { l = /^\t\t&& rtw_sta_session_same\(psta->session, session\);$$/ ? 3 : 0; next } \
+	     p && l == 3 { l = /^\tif \(there\) \{$$/ ? 4 : 0; next } \
+	     p && l == 4 { l = /^\t\tif \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp,$$/ ? 5 : 0; next } \
+	     p && l == 5 { l = /^\t\t\t\t     psta->bpairwise_key_installed == _TRUE\)\)$$/ ? 6 : 0; next } \
+	     p && l == 6 { l = /^\t\t\tpsta->flags \|= WLAN_STA_MFP;$$/ ? 7 : 0; next } \
+	     p && l == 7 { l = /^\t\telse$$/ ? 8 : 0; next } \
+	     p && l == 8 { l = /^\t\t\tpsta->flags &= ~WLAN_STA_MFP;$$/ ? 9 : 0; next } \
+	     p && l == 9 { l = /^\t}$$/ ? 10 : 0; next } \
+	     p && l == 10 { if (/^\t_exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);$$/) ok = 1; l = 0 } \
+	     p && /^}/ { exit } \
+	     END { exit !ok }' $(CORE)/rtw_sta_mgt.c && \
+	 [ "$$(grep -c 'flags.*WLAN_STA_MFP' $(CORE)/rtw_sta_mgt.c)" = 3 ] && \
+	 awk '/^static int rtw_cfg80211_set_encryption\(/ { p = 1 } \
+	     p && /^\t\t\t\t\t\} else if \(strcmp\(param->u\.crypt\.alg, \"BIP\"\) == 0\) \{$$/ { b = 1 } \
+	     p && b && /^\t\t\t\t\t\t_exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\);$$/ { u = 1 } \
+	     p && /^\t\t\t\t\t\trtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);$$/ { if (u == 1 && !e) n++; else bad = 1; next } \
+	     p && b && /^\t\t\t\t\t#endif \/\* CONFIG_IEEE80211W \*\/$$/ { e = 1 } \
+	     p && /rtw_sta_mfp_event\(|WLAN_STA_MFP/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad) }' $(OSDEP)/ioctl_cfg80211.c && \
+	 awk '/^static int wpa_set_encryption\(/ { p = 1 } \
+	     p && /^\t\t\t\t\t\} else if \(strcmp\(param->u\.crypt\.alg, \"BIP\"\) == 0\) \{$$/ { b = 1 } \
+	     p && b && /^\t\t\t\t\t\t_exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\);$$/ { u = 1 } \
+	     p && /^\t\t\t\t\t\trtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);$$/ { if (u == 1 && !e) n++; else bad = 1; next } \
+	     p && b && /^\t\t\t\t\t#endif \/\* CONFIG_IEEE80211W \*\/$$/ { e = 1 } \
+	     p && /rtw_sta_mfp_event\(|WLAN_STA_MFP/ { bad = 1 } \
+	     p && /^}/ { exit } \
+	     END { exit !(n == 1 && !bad) }' $(OSDEP)/ioctl_linux.c && \
+	 ! grep -q 'flags *[|&]= *~*WLAN_STA_MFP' $(OSDEP)/ioctl_cfg80211.c $(OSDEP)/ioctl_linux.c && \
+	 [ "$$(cat $(sort $(wildcard $(CORE)/*.c) $(wildcard $(OSDEP)/*.c)) | grep -c 'rtw_sta_mfp_event(')" = 4 ] || \
+		{ echo "wiring: a station takes its AP for a protecting peer by anything but the management group key of the association (rtw_pmf_sta_mark(): cleared at the join, set in the set-key paths, under sta_hash_lock and for the caller's session), keeps the mark of an earlier association, or overrides the verdict of a fast transition's reassociation response"; exit 1; }
 	@awk '/^s32\trtw_hal_mgnt_xmit\(/ { p = 1 } \
 	     p && /SEC_IS_BIP_KEY_INSTALLED/ { bad = 1 } \
 	     p && /^\tif \(!pmgntframe->attrib\.inject\.injected &&$$/ { g = 1; next } \

@@ -21,7 +21,7 @@ trap 'exit 130' HUP INT TERM
 fail=0 total=0
 
 scratch() {
-	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$inc"/ieee80211.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_xmit.c "$osdep"/ioctl_cfg80211.c "$hal"/hal_intf.c "$tmp"/ || exit 2
+	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_pmf.h "$inc"/ieee80211.h "$core"/rtw_recv.c "$core"/rtw_mlme_ext.c "$core"/rtw_mlme.c "$core"/rtw_sta_mgt.c "$core"/rtw_xmit.c "$osdep"/ioctl_cfg80211.c "$osdep"/ioctl_linux.c "$hal"/hal_intf.c "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -45,7 +45,7 @@ mutant() {
 	scratch
 	perl -0pi -e "$subst" "$tmp/$file"
 	orig=$inc/$file
-	case $file in hal_intf.c) orig=$hal/$file ;; ioctl_cfg80211.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
+	case $file in hal_intf.c) orig=$hal/$file ;; ioctl_cfg80211.c | ioctl_linux.c) orig=$osdep/$file ;; *.c) orig=$core/$file ;; esac
 	if cmp -s "$orig" "$tmp/$file"; then
 		echo "STALE    $name: the pattern does not match $file"
 		fail=$((fail + 1))
@@ -322,16 +322,67 @@ mutant "ft mfp: the flag not cleared by the response" $M \
 mutant "ft mfp: settled after the association is marked done" $M \
 	's/(\n#ifdef CONFIG_RTW_80211R\n\t\/\*\n\t \* A fast transition.s link: the response settles.*?\n#endif\n)(.*?\tpmlmeinfo->state \|= WIFI_FW_ASSOC_SUCCESS;\n)/\n$2$1/s'
 
-mutant "join: the AP taken for a protecting peer by the station's own element" rtw_mlme.c \
-	's/rtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);/rtw_sta_mfp_negotiate(padapter, psta, \&pnetwork->network);/'
-mutant "join: the protection of the association not decided" rtw_mlme.c \
-	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\trtw_sta_mfp_negotiate\(padapter, psta, &padapter->mlmepriv\.cur_network\.network\);\n//'
-mutant "join: a fast transition's verdict overwritten from the scanned entry" rtw_mlme.c \
-	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\t(rtw_sta_mfp_negotiate)/\t\t$1/'
-mutant "join: the flag of an earlier association kept" rtw_mlme.c \
-	's/\telse\n\t\tpsta->flags &= ~WLAN_STA_MFP;\n//'
-mutant "join: a join that is not an RSN association negotiates protection" rtw_mlme.c \
-	's/if \(sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && bss->IELength/if (bss->IELength/'
+mutant "sta mark: an association keeps the mark of the one before" $H \
+	's/\tif \(event == RTW_PMF_STA_ASSOC\)\n\t\treturn 0;\n//'
+mutant "sta mark: an association begins marked" $H \
+	's/(\tif \(event == RTW_PMF_STA_ASSOC\)\n\t\treturn) 0;/$1 1;/'
+mutant "sta mark: a station that does not take part marks its AP" $H \
+	's/if \(event == RTW_PMF_STA_IGTK && own_mfp && peer_keyed\)/if (event == RTW_PMF_STA_IGTK \&\& peer_keyed)/'
+mutant "sta mark: a management group key ahead of the pairwise key marks" $H \
+	's/if \(event == RTW_PMF_STA_IGTK && own_mfp && peer_keyed\)/if (event == RTW_PMF_STA_IGTK \&\& own_mfp)/'
+mutant "sta mark: the management group key never marks" $H \
+	's/(own_mfp && peer_keyed\)\n\t\treturn) 1;/$1 mark != 0;/'
+mutant "sta mark: a management group key that does not mark clears" $H \
+	's/\treturn mark != 0;\n\}/\treturn event == RTW_PMF_STA_IGTK ? 0 : mark != 0;\n}/'
+mutant "sta mark: the mark answered as the bit it was given as" $H \
+	's/\treturn mark != 0;\n\}/\treturn mark;\n}/'
+
+mutant "join: the mark of the association before kept" rtw_mlme.c \
+	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\trtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false\);\n//'
+mutant "join: a fast transition's verdict cleared" rtw_mlme.c \
+	's/#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\t(rtw_sta_mfp_event\(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC)/\t\t$1/'
+mutant "join: the mark settled ahead of the line that marks the last pairwise key gone" rtw_mlme.c \
+	's/(\t\t\tpsta->bpairwise_key_installed = _FALSE;\n)(.*?)(#ifdef CONFIG_RTW_80211R\n\t\tif \(!rtw_ft_roam\(padapter\)\)\n#endif\n\t\t\trtw_sta_mfp_event\([^\n]*\n)/$3$1$2/s'
+mutant "join: the management group keys of the association before kept" rtw_mlme.c \
+	's/\t\t\t\trtw_bip_keys_forget\(&padapter->securitypriv\);\n//'
+mutant "join: the management group keys forgotten behind the start of the mark" rtw_mlme.c \
+	's/(\t\t\t\trtw_bip_keys_forget\(&padapter->securitypriv\);\n)(.*?RTW_PMF_STA_ASSOC, false\);\n)/$2$1/s'
+mutant "join: the AP's element read for the mark" rtw_mlme.c \
+	's/(RTW_PMF_STA_ASSOC, false\);\n)/$1\t\tif (rtw_parse_wpa2_ie(NULL, 0, NULL, NULL, NULL, NULL) == _SUCCESS)\n\t\t\tpsta->flags |= WLAN_STA_MFP;\n/'
+mutant "join: the mark set by the station's own part" rtw_mlme.c \
+	's/(RTW_PMF_STA_ASSOC, false\);\n)/$1\t\tif (padapter->securitypriv.mfp_opt >= MFP_OPTIONAL)\n\t\t\tpsta->flags |= WLAN_STA_MFP;\n/'
+mutant "join: the mark cleared for another session than the entry's" rtw_mlme.c \
+	's/psta->session, RTW_PMF_STA_ASSOC/0, RTW_PMF_STA_ASSOC/'
+
+mutant "mark: written without the lock a session ends under" rtw_sta_mgt.c \
+	's/\t_enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);\n(\tthere = rtw_get_stainfo_locked\(pstapriv, addr\) == psta\n\t\t&& rtw_sta_session_same\(psta->session, session\);\n\tif \(there\) \{\n\t\tif \(rtw_pmf_sta_mark)/$1/'
+mutant "mark: written for an association that is over" rtw_sta_mgt.c \
+	's/(\tthere = rtw_get_stainfo_locked\(pstapriv, addr\) == psta)\n\t\t&& rtw_sta_session_same\(psta->session, session\);(\n\tif \(there\) \{\n\t\tif \(rtw_pmf_sta_mark)/$1;$2/'
+mutant "mark: written whatever entry the address has now" rtw_sta_mgt.c \
+	's/\tthere = rtw_get_stainfo_locked\(pstapriv, addr\) == psta\n(\t\t&& rtw_sta_session_same\(psta->session, session\);\n\tif \(there\) \{\n\t\tif \(rtw_pmf_sta_mark)/\tthere = 1\n$1/'
+mutant "mark: set without the pairwise key asked" rtw_sta_mgt.c \
+	's/(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp,\n\t\t\t\t     )psta->bpairwise_key_installed == _TRUE\)\)/${1}1))/'
+mutant "mark: never cleared" rtw_sta_mgt.c \
+	's/(\t\t\tpsta->flags \|= WLAN_STA_MFP;\n)\t\telse\n\t\t\tpsta->flags &= ~WLAN_STA_MFP;\n(\t\}\n\t_exit_critical_bh\(&pstapriv->sta_hash_lock)/$1$2/'
+mutant "mark: not decided by the rule" rtw_sta_mgt.c \
+	's/if \(rtw_pmf_sta_mark\(psta->flags & WLAN_STA_MFP, event, own_mfp,\n\t\t\t\t     psta->bpairwise_key_installed == _TRUE\)\)/if (event == RTW_PMF_STA_IGTK)/'
+mutant "mark: the lock let go ahead of the write" rtw_sta_mgt.c \
+	's/(\tif \(there\) \{\n\t\tif \(rtw_pmf_sta_mark)/\t_exit_critical_bh(\&pstapriv->sta_hash_lock, \&irqL);\n$1/'
+
+for F in ioctl_cfg80211.c ioctl_linux.c; do
+	mutant "set-key ($F): a management group key does not mark the AP" $F \
+		's/\t{6}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK[^\n]*\n//'
+	mutant "set-key ($F): the AP marked inside the key lock" $F \
+		's/(\t{6}_exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\);\n)((?:(?!_exit_critical_bh).)*?)(\t{6}rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK[^\n]*\n)/$3$1$2/s'
+	mutant "set-key ($F): the AP marked only by a key that was stored" $F \
+		's/(\t{6})(rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK[^\n]*\n)/$1if (psecuritypriv->binstallBIPkey == _TRUE)\n$1\t$2/'
+	mutant "set-key ($F): the station's own part not asked" $F \
+		's/RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);/RTW_PMF_STA_IGTK, true);/'
+	mutant "set-key ($F): the AP marked for whatever association its entry has now" $F \
+		's/rtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK/rtw_sta_mfp_event(pstapriv, psta, psta->session, RTW_PMF_STA_IGTK/'
+	mutant "set-key ($F): any group key marks the AP" $F \
+		's/(\t{6}rtw_set_key\(padapter, &padapter->securitypriv, param->u\.crypt\.idx, 1, _TRUE\);\n)/$1\t\t\t\t\t\trtw_sta_mfp_event(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, true);\n/'
+done
 
 mutant "tx: management frames protected only with the BIP key in" hal_intf.c \
 	's/\t    \(!MLME_IS_MESH\(padapter\)\n/\t    ((!MLME_IS_MESH(padapter) && SEC_IS_BIP_KEY_INSTALLED(&padapter->securitypriv) == _TRUE)\n/'
