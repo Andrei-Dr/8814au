@@ -135,3 +135,21 @@ rule the start of the command thread is waited for whole, whatever signal its st
 in os_dep/linux/os_intfs.c rtw_start_drv_threads
 need ^down\(&padapter->cmdpriv\.start_cmdthread_sema\);$
 never _rtw_down_sema\(&padapter->cmdpriv\.start_cmdthread_sema\)
+
+# check_fwstate() answers true when ANY bit of its argument is set, so a test
+# for "linked, or an AP" lets a linked station through. These four requests
+# read and change the table of the stations of an AP: they belong to an
+# interface whose role is AP, whether or not its BSS runs yet.
+rule the private requests that add, remove and read the stations of an AP are refused on an interface that is not an AP, a linked station included
+in os_dep/linux/ioctl_linux.c rtw_add_sta under CONFIG_RTW_LEGACY_IOCTL
+never _FW_LINKED
+guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) != _TRUE\) => return -EINVAL; before rtw_get_stainfo\(
+in os_dep/linux/ioctl_linux.c rtw_del_sta under CONFIG_RTW_LEGACY_IOCTL
+never _FW_LINKED
+guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) != _TRUE\) => return -EINVAL; before rtw_get_stainfo\(
+in os_dep/linux/ioctl_linux.c rtw_ioctl_get_sta_data under CONFIG_RTW_LEGACY_IOCTL
+never _FW_LINKED
+guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) != _TRUE\) => return -EINVAL; before rtw_get_stainfo\(
+in os_dep/linux/ioctl_linux.c rtw_get_sta_wpaie under CONFIG_RTW_LEGACY_IOCTL
+never _FW_LINKED
+guard if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) != _TRUE\) => return -EINVAL; before rtw_get_stainfo\(

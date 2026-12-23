@@ -3071,3 +3071,19 @@ perl s/(\tstatus = rtw_ap_parse_sta_security_ie\(padapter, req, &elems\);\n)/\t_
 mutant regression 1623 (assoc-request.rules): the handler asks for memory for a request it has not accepted yet
 file core/rtw_mlme_ext.c
 perl s/(\treq = rtw_ap_assoc_req_sta_load\(padapter, pstat\);\n)/$1\tif (rtw_zmalloc(1) == NULL)\n\t\tgoto OnAssocReqFail;\n/
+
+mutant regression 2140 (commands.rules): the private request that adds an AP's station is let through on a linked station, whose bit the any-bit test takes for an AP
+file os_dep/linux/ioctl_linux.c
+perl s/(\nstatic int rtw_add_sta\(.*?)check_fwstate\(pmlmepriv, WIFI_AP_STATE\)/$1check_fwstate(pmlmepriv, (_FW_LINKED | WIFI_AP_STATE))/s
+
+mutant regression 2141 (commands.rules): the private request that removes an AP's station is let through on a linked station, whose bit the any-bit test takes for an AP
+file os_dep/linux/ioctl_linux.c
+perl s/(\nstatic int rtw_del_sta\(.*?)check_fwstate\(pmlmepriv, WIFI_AP_STATE\)/$1check_fwstate(pmlmepriv, (_FW_LINKED | WIFI_AP_STATE))/s
+
+mutant regression 2142 (commands.rules): the private request that reads an AP's station data is let through on a linked station, whose bit the any-bit test takes for an AP
+file os_dep/linux/ioctl_linux.c
+perl s/(\nstatic int rtw_ioctl_get_sta_data\(.*?)check_fwstate\(pmlmepriv, WIFI_AP_STATE\)/$1check_fwstate(pmlmepriv, (_FW_LINKED | WIFI_AP_STATE))/s
+
+mutant regression 2143 (commands.rules): the private request that reads an AP's station information element is let through on a linked station, whose bit the any-bit test takes for an AP
+file os_dep/linux/ioctl_linux.c
+perl s/(\nstatic int rtw_get_sta_wpaie\(.*?)check_fwstate\(pmlmepriv, WIFI_AP_STATE\)/$1check_fwstate(pmlmepriv, (_FW_LINKED | WIFI_AP_STATE))/s
