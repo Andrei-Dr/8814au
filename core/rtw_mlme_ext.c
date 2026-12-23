@@ -11395,6 +11395,10 @@ void issue_action_BSSCoexistPacket(_adapter *padapter)
 	u8 InfoContent[16] = {0};
 	u8 ICS[8][15];
 #ifdef CONFIG_80211N_HT
+	/* a station's report to the AP it is linked with: addresses 1 and 3 are the link's BSSID */
+	if (!MLME_IS_STA(padapter) || !MLME_IS_ASOC(padapter))
+		return;
+
 	if ((pmlmepriv->num_FortyMHzIntolerant == 0) && (pmlmepriv->num_sta_no_ht == 0))
 		return;
 

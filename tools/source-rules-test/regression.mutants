@@ -4104,6 +4104,22 @@ mutant regression 1656 (ap-olbc.rules): the check sets the flags itself again be
 file core/rtw_ap.c
 perl s/(\t\t\t\t\tlegacy_bss = _TRUE;\n)/$1\t\t\t\t\tATOMIC_SET(&pmlmepriv->olbc, _TRUE);\n/
 
+mutant regression 1658 (bsscoex-tx.rules): every interface sends a 20/40 BSS coexistence report after a scan, as before
+file core/rtw_mlme_ext.c
+perl s/\tif \(!MLME_IS_STA\(padapter\) \|\| !MLME_IS_ASOC\(padapter\)\)\n\t\treturn;\n//
+
+mutant regression 1659 (bsscoex-tx.rules): the role is not asked, so a linked AP or ad hoc interface sends the report
+file core/rtw_mlme_ext.c
+perl s/\tif \(!MLME_IS_STA\(padapter\) \|\| !MLME_IS_ASOC\(padapter\)\)\n/\tif (!MLME_IS_ASOC(padapter))\n/
+
+mutant regression 1660 (bsscoex-tx.rules): the link is not asked, so a station with no link sends the report
+file core/rtw_mlme_ext.c
+perl s/\tif \(!MLME_IS_STA\(padapter\) \|\| !MLME_IS_ASOC\(padapter\)\)\n/\tif (!MLME_IS_STA(padapter))\n/
+
+mutant regression 1661 (bsscoex-tx.rules): the role and the link are asked after the frame buffer is taken
+file core/rtw_mlme_ext.c
+perl s/\tif \(!MLME_IS_STA\(padapter\) \|\| !MLME_IS_ASOC\(padapter\)\)\n\t\treturn;\n\n(.*?\tpmgntframe = alloc_mgtxmitframe\(pxmitpriv\);\n\tif \(pmgntframe == NULL\)\n\t\treturn;\n)/$1\tif (!MLME_IS_STA(padapter) || !MLME_IS_ASOC(padapter))\n\t\treturn;\n/s
+
 mutant regression 1664 (ap-noht.rules): a check of the scan results sets the count of associated stations without HT to zero, as before
 file core/rtw_ap.c
 perl s/(\trtw_ap_legacy_bss_update\(padapter, legacy_bss\);\n)\}/$1\tpmlmepriv->num_sta_no_ht = 0;\n}/
