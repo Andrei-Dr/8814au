@@ -3655,3 +3655,43 @@ perl s/(\t\t\trtw_list_delete\(&psta->asoc_list\);\n\t\t\tpstapriv->asoc_list_cn
 mutant regression 1788 (station.rules): the daemon's removal passes over an entry whose session is over before the walk has stepped to the next entry, and meets it again without end
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\t\tplist = get_next\(plist\);\n\n)((?:\t\t\/\*\n)(?:\t\t \*[^\n]*\n)+)(\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n\n)(\t\tif \(_rtw_memcmp\(\(u8 \*\)target_mac)/$2$3$1$4/
+
+mutant regression 2220 (station.rules): the daemon's removal frees an entry of the authentication list in the hold of that list's lock, which the free takes itself
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t_exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);\n)(\n\tif \(!authed\)\n\t\treturn false;\n\n\tRTW_INFO\([^\n]*\n)(\trtw_free_stainfo_session\(padapter, authed, session\);\n)/$3$1$2/
+
+mutant regression 2221 (station.rules): the daemon's removal frees an entry of the authentication list by its pointer, not by the session read in the hold that took it off the list
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_free_stainfo_session\(padapter, authed, session\)/rtw_free_stainfo(padapter, authed)/
+
+mutant regression 2222 (station.rules): the daemon's removal takes an entry whose session is over, on its way out of the table, off the authentication list
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\tsession = READ_ONCE\(psta->session\);\n)\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n(\n\t\tif \(_rtw_memcmp\(\(u8 \*\)mac)/$1$2/
+
+mutant regression 2223 (station.rules): the daemon's removal passes over an entry of the authentication list whose session is over before the walk has stepped to the next entry, and meets it again without end
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\tplist = get_next\(plist\);\n\n)(\t\tsession = READ_ONCE\(psta->session\);\n\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n\n)(\t\tif \(_rtw_memcmp\(\(u8 \*\)mac)/$2$1$3/
+
+mutant regression 2224 (station.rules): the daemon's removal takes an entry off the authentication list and does not count it off
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\t\t\trtw_list_delete\(&psta->auth_list\);\n)\t\t\tpstapriv->auth_list_cnt--;\n(\t\t\tauthed = psta;\n)/$1$2/
+
+mutant regression 2225 (station.rules): the daemon's removal answers -ENOENT for a station whose teardown is under way: the table is not asked
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)/if (!removed && MLME_IS_AP(padapter))/
+
+mutant regression 2226 (station.rules): the daemon's removal answers -ENOENT on a mesh
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)/if (!removed && !rtw_get_stainfo(pstapriv, target_mac))/
+
+mutant regression 2227 (station.rules): the daemon's removal never asks the authentication list: a station that only authenticated stays, and the removal is reported as done
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(!removed\)\n\t\tremoved = rtw_cfg80211_del_authed_sta\(padapter, target_mac\);\n\n//
+
+mutant regression 2228 (station.rules): the daemon's removal answers -ENOENT for the station it has just removed from the authentication list
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)/if (MLME_IS_AP(padapter) && !rtw_get_stainfo(pstapriv, target_mac))/
+
+mutant regression 2229 (station.rules): the daemon's removal does not record that it ended an association, and goes on to the authentication list
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\t\tremoved = true;\n(\t\t\tpsta = NULL;\n)/$1/

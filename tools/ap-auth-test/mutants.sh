@@ -577,6 +577,31 @@ mutant "removal: an AP whose BSS does not run yet is refused" $X \
 mutant "removal: a mesh is refused" $X \
 	's/if \(check_fwstate\(pmlmepriv, \(WIFI_AP_STATE \| WIFI_MESH_STATE\)\) != _TRUE\) \{\n(\t\tRTW_INFO\("%s, fw_state is neither)/if (check_fwstate(pmlmepriv, WIFI_AP_STATE) != _TRUE) {\n$1/'
 
+# the removal of a station that only authenticated, and what the daemon is told
+mutant "removal, authenticated only: the authentication list is never asked" $X \
+	's/(\tif )\(!removed\)(\n\t\tremoved = rtw_cfg80211_del_authed_sta\(padapter, target_mac\);)/$1(0)$2/'
+mutant "removal, authenticated only: the entry is not counted off the authentication list" $X \
+	's/(\t\t\trtw_list_delete\(&psta->auth_list\);\n)\t\t\tpstapriv->auth_list_cnt--;\n(\t\t\tauthed = psta;\n)/$1$2/'
+mutant "removal, authenticated only: the entry is counted off the authentication list and left on it" $X \
+	's/\t\t\trtw_list_delete\(&psta->auth_list\);\n(\t\t\tpstapriv->auth_list_cnt--;\n\t\t\tauthed = psta;\n)/$1/'
+mutant "removal, authenticated only: the free runs in the hold of the list's lock" $X \
+	's/(\t_exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);\n)(\n\tif \(!authed\)\n\t\treturn false;\n\n\tRTW_INFO\([^\n]*\n)(\trtw_free_stainfo_session\(padapter, authed, session\);\n)/$3$1$2/'
+mutant "removal, authenticated only: an entry whose session is over is taken off the list" $X \
+	's/(\t\tsession = READ_ONCE\(psta->session\);\n)\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n(\n\t\tif \(_rtw_memcmp\(\(u8 \*\)mac)/$1$2/'
+mutant "removal, authenticated only: the walk stops at an entry whose session is over" $X \
+	's/(\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\t)continue;/${1}break;/'
+mutant "removal, authenticated only: an entry whose session is over is passed over before the walk has stepped on" $X \
+	's/(\t\tplist = get_next\(plist\);\n\n)(\t\tsession = READ_ONCE\(psta->session\);\n\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n\n)(\t\tif \(_rtw_memcmp\(\(u8 \*\)mac)/$2$1$3/'
+mutant "removal, authenticated only: the first entry of the list goes, not the one named" $X \
+	's/if \(_rtw_memcmp\(\(u8 \*\)mac, psta->cmn.mac_addr, ETH_ALEN\)\) \{/if (1) {/'
+mutant "removal: an address the table does not hold is reported as removed" $X \
+	's/\t\tret = -ENOENT;/\t\tret = 0;/'
+mutant "removal: -ENOENT for a station whose teardown is under way" $X \
+	's/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)/if (!removed \&\& MLME_IS_AP(padapter))/'
+mutant "removal: a mesh answers -ENOENT" $X \
+	's/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)/if (!removed \&\& !rtw_get_stainfo(pstapriv, target_mac))/'
+mutant "removal: -ENOENT for the station that was removed from the authentication list" $X \
+	's/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)/if (MLME_IS_AP(padapter) \&\& !rtw_get_stainfo(pstapriv, target_mac))/'
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"
 [ "$fail" = 0 ]

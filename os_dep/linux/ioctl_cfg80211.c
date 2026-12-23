@@ -7166,6 +7166,66 @@ exit:
 	return ret;
 }
 
+/*
+ * The daemon's removal of a station that authenticated and has not
+ * associated. Its entry is on the authentication list alone, which the walk
+ * of the association list in cfg80211_rtw_del_station() never meets: the
+ * handler reported such a removal as done, and the entry stayed until the
+ * list's expiry freed it.
+ *
+ * The entry goes as that expiry frees one (expire_auth_list()): it leaves the
+ * list and its session is read in ONE hold of auth_list_lock, and the free
+ * runs after the lock was let go, by that session. The free takes this lock
+ * itself, and the table's before it; an entry that was given back since, or
+ * whose station holds a new session by then, is left alone
+ * (rtw_free_stainfo_session()). An entry whose session is over is on its way
+ * out and is passed over, after the step to the next entry: its own free
+ * takes it off the list. No frame is sent, as at the expiry: a station
+ * without an entry is told at its next frame.
+ *
+ * Returns whether the address had an entry on the list.
+ */
+static bool rtw_cfg80211_del_authed_sta(_adapter *padapter, const u8 *mac)
+{
+	_irqL irqL;
+	_list *phead, *plist;
+	struct sta_info *psta, *authed = NULL;
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	u32 session = 0;
+
+	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
+
+	phead = &pstapriv->auth_list;
+	plist = get_next(phead);
+
+	while ((rtw_end_of_queue_search(phead, plist)) == _FALSE) {
+		psta = LIST_CONTAINOR(plist, struct sta_info, auth_list);
+
+		plist = get_next(plist);
+
+		session = READ_ONCE(psta->session);
+		if (!rtw_sta_session_live(session))
+			continue;
+
+		if (_rtw_memcmp((u8 *)mac, psta->cmn.mac_addr, ETH_ALEN)) {
+			rtw_list_delete(&psta->auth_list);
+			pstapriv->auth_list_cnt--;
+			authed = psta;
+			break;
+		}
+	}
+
+	_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
+
+	if (!authed)
+		return false;
+
+	RTW_INFO("%s: " MAC_FMT " authenticated only, its entry is freed\n", __func__, MAC_ARG(mac));
+	rtw_free_stainfo_session(padapter, authed, session);
+
+	return true;
+}
+
 static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev,
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0))
 	u8 *mac
@@ -7180,6 +7240,7 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 	_irqL irqL;
 	_list	*phead, *plist;
 	u8 updated = _FALSE;
+	bool removed = false;
 	struct ap_sta_rx_end rx_end = { NULL, 0, 0 };
 	const u8 *target_mac;
 	struct sta_info *psta = NULL;
@@ -7266,6 +7327,7 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 			else
 				updated = ap_free_sta_locked(padapter, psta, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end);
 
+			removed = true;
 			psta = NULL;
 
 			break;
@@ -7277,6 +7339,24 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
 	ap_free_sta_rx_end(padapter, &rx_end);
 
 	associated_clients_update(padapter, updated, STA_INFO_UPDATE_ALL);
+
+	/*
+	 * No association of that address ended: a station that only
+	 * authenticated is on the authentication list, and goes from there.
+	 */
+	if (!removed)
+		removed = rtw_cfg80211_del_authed_sta(padapter, target_mac);
+
+	/*
+	 * Neither list held the address and the table holds no entry for it:
+	 * the daemon is told so, as mac80211 tells it (hostapd takes -ENOENT
+	 * for a removal that is done). An entry that is in the table and on
+	 * neither list is one whose teardown is under way, its delete event
+	 * queued: that removal is being done, and the answer stays 0. A mesh
+	 * keeps its answer: its peers are held in the peer link table too.
+	 */
+	if (!removed && MLME_IS_AP(padapter) && !rtw_get_stainfo(pstapriv, target_mac))
+		ret = -ENOENT;
 
 #ifdef CONFIG_RTW_MESH
 	if (MLME_IS_MESH(padapter))
