@@ -130,21 +130,18 @@ static inline int rtw_rx_defrag_pn_span(u64 first, u64 last, u16 *span)
  */
 
 /* the share of a pool of pool receive frames the defrag queues may hold */
-#define RTW_RX_DEFRAG_SHARE(pool)	(pool)
+#define RTW_RX_DEFRAG_SHARE(pool)	((pool) / 4)
 
 /* whether a queue whose first fragment arrived ms milliseconds ago is past the limit: no fragment would join it */
 static inline int rtw_rx_defrag_expired(u32 ms)
 {
-	(void)ms;
-	return 0;
+	return ms > RTW_RX_DEFRAG_TIMEOUT_MS;
 }
 
 /* whether parked frames on the queues fill the share */
 static inline int rtw_rx_defrag_full(u32 parked, u32 share)
 {
-	(void)parked;
-	(void)share;
-	return 0;
+	return parked >= share;
 }
 
 enum rtw_rx_defrag_room {
@@ -164,11 +161,11 @@ enum rtw_rx_defrag_room {
  */
 static inline enum rtw_rx_defrag_room rtw_rx_defrag_room(u32 parked, u32 share, int trusted, int untrusted_waits)
 {
-	(void)parked;
-	(void)share;
-	(void)trusted;
-	(void)untrusted_waits;
-	return RTW_RX_DEFRAG_PARK;
+	if (!rtw_rx_defrag_full(parked, share))
+		return RTW_RX_DEFRAG_PARK;
+	if (trusted && untrusted_waits)
+		return RTW_RX_DEFRAG_EVICT;
+	return RTW_RX_DEFRAG_REFUSE;
 }
 
 /*
@@ -180,11 +177,7 @@ static inline enum rtw_rx_defrag_room rtw_rx_defrag_room(u32 parked, u32 share, 
  */
 static inline int rtw_rx_defrag_victim(int queued_trusted, u32 ms, int have, u32 have_ms)
 {
-	(void)queued_trusted;
-	(void)ms;
-	(void)have;
-	(void)have_ms;
-	return 0;
+	return !queued_trusted && (!have || ms > have_ms);
 }
 
 #endif /* __RTW_RX_DEFRAG_H__ */

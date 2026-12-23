@@ -532,6 +532,8 @@ struct recv_priv {
 	u8 *precv_frame_buf;
 
 	uint free_recvframe_cnt;
+	/* of those frames, the ones on defrag queues: counted on the pool's adapter (core/rtw_recv.c defrag_q_park()) */
+	ATOMIC_T defrag_parked;
 
 	#if DBG_RX_BH_TRACKING
 	u32 rx_bh_stage;

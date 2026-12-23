@@ -3855,3 +3855,43 @@ perl s/(\tif \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{\n\t\trtw
 mutant regression 2319 (rx.rules): a protected management frame is tested for its key ID before the key ID is read from it
 file core/rtw_recv.c
 perl s/(\tpattrib->key_index = \(ptr\[pattrib->hdrlen \+ 3\] >> 6\) & 0x3;\n)(.*?\n)(\tif \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{\n\t\trtw_rx_drop\([^\n]*\n\t\tgoto fail;\n\t\}\n)/$3$1$2/s
+
+mutant regression 1980 (rx.rules): a fragment joins a defrag queue without being counted
+file core/rtw_recv.c
+perl s/\tATOMIC_INC\(rtw_rx_defrag_parked\(adapter\)\);\n//
+
+mutant regression 1981 (rx.rules): a fragment leaves a defrag queue without being counted out
+file core/rtw_recv.c
+perl s/\tATOMIC_DEC\(rtw_rx_defrag_parked\(adapter\)\);\n//
+
+mutant regression 1982 (rx.rules): a dropped or joined MSDU frees its fragments while the count keeps them
+file core/rtw_recv.c
+perl s/\t\tdefrag_q_unpark\(adapter, precvframe\);\n//
+
+mutant regression 1983 (rx.rules): the join takes its first fragment off the queue past the count
+file core/rtw_recv.c
+perl s/\tdefrag_q_unpark\(adapter, prframe\);/\trtw_list_delete(&(prframe->u.list));/
+
+mutant regression 1984 (rx.rules): a station's release empties its defrag queue by a walk of its own again, past the count
+file core/rtw_sta_mgt.c
+perl s/\trtw_rx_defrag_flush\(padapter, psta\);\n#ifdef CONFIG_IEEE80211W/\t{\n\t\t_queue *pdefrag_q = &psta->sta_recvpriv.defrag_q;\n\t\t_list *phead = get_list_head(pdefrag_q), *plist = get_next(phead);\n\n\t\t_enter_critical_bh(&pdefrag_q->lock, &irqL0);\n\t\twhile (!rtw_is_list_empty(phead)) {\n\t\t\tunion recv_frame *prframe = LIST_CONTAINOR(plist, union recv_frame, u);\n\n\t\t\tplist = get_next(plist);\n\t\t\trtw_list_delete(&prframe->u.hdr.list);\n\t\t\trtw_free_recvframe(prframe, &padapter->recvpriv.free_recv_queue);\n\t\t}\n\t\t_exit_critical_bh(&pdefrag_q->lock, &irqL0);\n\t}\n#ifdef CONFIG_IEEE80211W/
+
+mutant regression 1985 (rx.rules): the reclaim drops the queues inside the time limit and keeps those past it
+file core/rtw_recv.c
+perl s/if \(rtw_rx_defrag_expired\(ms\)\)/if (!rtw_rx_defrag_expired(ms))/
+
+mutant regression 1986 (rx.rules): the share of the defrag queues is the whole pool
+file include/rtw_rx_defrag.h
+perl s/\(\(pool\) \/ 4\)/(pool)/
+
+mutant regression 1987 (rx.rules): a queue that began trusted gives way inside the time limit
+file include/rtw_rx_defrag.h
+perl s/return !queued_trusted && /return /
+
+mutant regression 1988 (rx.rules): an untrusted fragment at the share takes the place of a queue
+file include/rtw_rx_defrag.h
+perl s/if \(trusted && untrusted_waits\)/if (untrusted_waits)/
+
+mutant regression 1989 (rx.rules): the reclaim walks the station table with the fragment's own queue lock held
+file core/rtw_recv.c
+perl s/(\tif \(ismfrag == 1 && defrag_parked_full\(padapter\)\)\n\t\trtw_rx_defrag_reclaim\([^\n]*\n)\n(\t_enter_critical_bh\(&pdefrag_q->lock, &irqL\);\n)/$2$1/

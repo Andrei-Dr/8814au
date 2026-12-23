@@ -1331,24 +1331,8 @@ static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const 
 	/* frames that wait for this station's key hold pointers into it */
 	rtw_rx_park_drop_sta(padapter, psta);
 
-	/* return a partly reassembled MSDU to the pool, or its fragments leak with the station */
-	{
-		_queue *pdefrag_q = &psta->sta_recvpriv.defrag_q;
-		_queue *pfree_recv_queue = &padapter->recvpriv.free_recv_queue;
-		_list *phead, *plist;
-		union recv_frame *prframe;
-
-		_enter_critical_bh(&pdefrag_q->lock, &irqL0);
-		phead = get_list_head(pdefrag_q);
-		plist = get_next(phead);
-		while (!rtw_is_list_empty(phead)) {
-			prframe = LIST_CONTAINOR(plist, union recv_frame, u);
-			plist = get_next(plist);
-			rtw_list_delete(&prframe->u.hdr.list);
-			rtw_free_recvframe(prframe, pfree_recv_queue);
-		}
-		_exit_critical_bh(&pdefrag_q->lock, &irqL0);
-	}
+	/* return a partly reassembled MSDU to the pool, or its fragments leak with the station; counted as the other drops are */
+	rtw_rx_defrag_flush(padapter, psta);
 #ifdef CONFIG_IEEE80211W
 	/*
 	 * Not waited for: callers hold pmlmepriv->lock here (a join that

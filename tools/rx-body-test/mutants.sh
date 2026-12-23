@@ -370,6 +370,28 @@ mutant "defrag: the room one byte larger" $D \
 	's/if \(len > room \|\| /if (len > room + 1 || /'
 mutant "defrag: no packet number span check" $D \
 	's/\tif \(last - first > 0xffff\)\n\t\treturn 0;\n//'
+mutant "defrag: the queues may hold the whole pool" $D \
+	's/\(\(pool\) \/ 4\)/(pool)/'
+mutant "defrag: the queues may hold a third of the pool" $D \
+	's/\(\(pool\) \/ 4\)/((pool) \/ 3)/'
+mutant "defrag: a queue at the time limit taken for one past it" $D \
+	's/return ms > RTW_RX_DEFRAG_TIMEOUT_MS;/return ms >= RTW_RX_DEFRAG_TIMEOUT_MS;/'
+mutant "defrag: no queue is ever past the time limit" $D \
+	's/return ms > RTW_RX_DEFRAG_TIMEOUT_MS;/return 0;/'
+mutant "defrag: a negative age taken for a short one" $D \
+	's/rtw_rx_defrag_expired\(u32 ms\)/rtw_rx_defrag_expired(s32 ms)/'
+mutant "defrag: the share full one frame late" $D \
+	's/return parked >= share;/return parked > share;/'
+mutant "defrag: an untrusted fragment takes the place of a queue" $D \
+	's/if \(trusted && untrusted_waits\)/if (untrusted_waits)/'
+mutant "defrag: a trusted fragment takes the place of a trusted queue" $D \
+	's/if \(trusted && untrusted_waits\)/if (trusted)/'
+mutant "defrag: a fragment below the share not simply parked" $D \
+	's/\tif \(!rtw_rx_defrag_full\(parked, share\)\)\n\t\treturn RTW_RX_DEFRAG_PARK;\n//'
+mutant "defrag: a queue that began trusted gives way" $D \
+	's/return !queued_trusted && /return /'
+mutant "defrag: the youngest untrusted queue gives way" $D \
+	's/ms > have_ms/ms < have_ms/'
 mutant "site: a fragment described without its transmitter" $R \
 	's/\tf->ta = h->attrib\.ta;\n/\tf->ta = (const u8 *)"\\0\\0\\0\\0\\0";\n/'
 mutant "site: a fragment described without its key" $R \
