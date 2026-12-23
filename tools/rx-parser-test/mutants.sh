@@ -117,13 +117,29 @@ mutant "pipe state kept across an initialization of the chip" $P \
 mutant "initialization of the chip marks the pipe full" $P \
 	's/static inline void rtl8814a_rx_xfer_restart\(u8 \*prev_full\)\n\{\n\t\*prev_full = 0;/static inline void rtl8814a_rx_xfer_restart(u8 *prev_full)\n{\n\t*prev_full = 1;/'
 mutant "end of an exact fit counted as a lost transfer" $P \
-	's/return goes_on && len >= RTL8814A_RXD_SIZE;/return goes_on;/'
+	's/return goes_on == RTL8814A_RX_XFER_FULL && len >= RTL8814A_RXD_SIZE;/return goes_on == RTL8814A_RX_XFER_FULL;/'
 mutant "lost transfer not counted" $P \
-	's/return goes_on && len >= RTL8814A_RXD_SIZE;/return 0;/'
+	's/return goes_on == RTL8814A_RX_XFER_FULL && len >= RTL8814A_RXD_SIZE;/return 0;/'
 mutant "lost transfer of one descriptor not counted" $P \
-	's/return goes_on && len >= RTL8814A_RXD_SIZE;/return goes_on \&\& len > RTL8814A_RXD_SIZE;/'
+	's/return goes_on == RTL8814A_RX_XFER_FULL && len >= RTL8814A_RXD_SIZE;/return goes_on == RTL8814A_RX_XFER_FULL \&\& len > RTL8814A_RXD_SIZE;/'
 mutant "walked transfer counted as lost" $P \
-	's/return goes_on && len >= RTL8814A_RXD_SIZE;/return len >= RTL8814A_RXD_SIZE;/'
+	's/return goes_on == RTL8814A_RX_XFER_FULL && len >= RTL8814A_RXD_SIZE;/return len >= RTL8814A_RXD_SIZE;/'
+mutant "transfer skipped behind a cut counted as lost behind a full one" $P \
+	's/return goes_on == RTL8814A_RX_XFER_FULL && len >= RTL8814A_RXD_SIZE;/return goes_on \&\& len >= RTL8814A_RXD_SIZE;/'
+mutant "error after some bytes came not taken for a cut" $P \
+	's/\tif \(len \|\| overran\)\n\t\t\*prev_full = RTL8814A_RX_XFER_CUT;/\tif (overran)\n\t\t*prev_full = RTL8814A_RX_XFER_CUT;/'
+mutant "bytes the host dropped not taken for a cut" $P \
+	's/\tif \(len \|\| overran\)\n\t\t\*prev_full = RTL8814A_RX_XFER_CUT;/\tif (len)\n\t\t*prev_full = RTL8814A_RX_XFER_CUT;/'
+mutant "error with nothing delivered taken for a cut" $P \
+	's/\tif \(len \|\| overran\)\n\t\t\*prev_full = RTL8814A_RX_XFER_CUT;/\t(void)len;\n\t(void)overran;\n\t*prev_full = RTL8814A_RX_XFER_CUT;/'
+mutant "error with nothing delivered clears the state" $P \
+	's/\tif \(len \|\| overran\)\n\t\t\*prev_full = RTL8814A_RX_XFER_CUT;/\t*prev_full = len || overran ? RTL8814A_RX_XFER_CUT : 0;/'
+mutant "cut not marked" $P \
+	's/\tif \(len \|\| overran\)\n\t\t\*prev_full = RTL8814A_RX_XFER_CUT;/\t(void)prev_full;\n\t(void)len;\n\t(void)overran;/'
+mutant "cut marked as a full transfer" $P \
+	's/\t\t\*prev_full = RTL8814A_RX_XFER_CUT;/\t\t*prev_full = RTL8814A_RX_XFER_FULL;/'
+mutant "one bulk-in completion handler leaves an errored transfer's state alone" usb_ops_linux.c \
+	's/\tgoes_on = usb_rx_xfer_done\(precvpriv, purb\);\n/\tgoes_on = purb->status ? 0 : rtl8814a_rx_xfer_goes_on(\&precvpriv->rx_urb_prev_full, purb->actual_length, purb->transfer_buffer_length);\n/'
 mutant "runt minimum ignores the FCS" $P \
 	's/min_len = RTL8814A_RX_MIN_FRAME_LEN \+ agg->fcs_len;/min_len = RTL8814A_RX_MIN_FRAME_LEN;/'
 mutant "runt minimum assumes an FCS" $P \

@@ -801,6 +801,29 @@ void usb_init_recvbuf(_adapter *padapter, struct recv_buf *precvbuf)
 
 int recvbuf2recvframe(PADAPTER padapter, void *ptr);
 
+/*
+ * The pipe's state for one completed bulk-in transfer, moved for every
+ * completion in the order they come and before the transfer is looked at or
+ * dropped: a transfer that is dropped still says where the chip's next bytes
+ * begin. Nonzero: this transfer is not walked (rtl8814a_rx_xfer_goes_on()).
+ *
+ * An error that ends a transfer after some of its bytes came, or a status
+ * that says the host dropped bytes it received (-EOVERFLOW: more than the
+ * packet or the buffer held; -ECOMM: more than memory took in time), is a
+ * cut: the chip may go on from inside a packet, so the next transfer is not
+ * walked (rtl8814a_rx_xfer_cut()). An errored transfer is never walked.
+ */
+static int usb_rx_xfer_done(struct recv_priv *precvpriv, struct urb *purb)
+{
+	if (purb->status) {
+		rtl8814a_rx_xfer_cut(&precvpriv->rx_urb_prev_full, purb->actual_length,
+				     purb->status == -EOVERFLOW || purb->status == -ECOMM);
+		return 0;
+	}
+	return rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,
+					purb->transfer_buffer_length);
+}
+
 #ifdef CONFIG_USE_USB_BUFFER_ALLOC_RX
 void usb_recv_tasklet(unsigned long priv)
 {
@@ -827,8 +850,11 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 	struct recv_buf	*precvbuf = (struct recv_buf *)purb->context;
 	_adapter			*padapter = (_adapter *)precvbuf->adapter;
 	struct recv_priv	*precvpriv = &padapter->recvpriv;
+	int goes_on;
 
 	ATOMIC_DEC(&(precvpriv->rx_pending_cnt));
+
+	goes_on = usb_rx_xfer_done(precvpriv, purb);
 
 	if (RTW_CANNOT_RX(padapter)) {
 		RTW_INFO("%s() RX Warning! bDriverStopped(%s) OR bSurpriseRemoved(%s)\n"
@@ -839,15 +865,15 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 	}
 
 	if (purb->status == 0) {
-		int goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,
-						       purb->transfer_buffer_length);
-
 		if ((purb->actual_length > MAX_RECVBUF_SZ) || (purb->actual_length < RXDESC_SIZE)) {
 			RTW_INFO("%s()-%d: urb->actual_length:%u, MAX_RECVBUF_SZ:%u, RXDESC_SIZE:%u\n"
 				, __FUNCTION__, __LINE__, purb->actual_length, MAX_RECVBUF_SZ, RXDESC_SIZE);
 			rtw_read_port(padapter, precvpriv->ff_hwaddr, 0, (unsigned char *)precvbuf);
 		} else if (goes_on) {
-			/* the rest of a transfer that was longer than the buffer: not walked */
+			/*
+			 * the rest of a transfer that was longer than the buffer,
+			 * or the one behind a cut: not walked
+			 */
 			rtw_reset_continual_io_error(adapter_to_dvobj(padapter));
 			rtw_read_port(padapter, precvpriv->ff_hwaddr, 0, (unsigned char *)precvbuf);
 		} else {
@@ -1656,8 +1682,12 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 	struct recv_buf	*precvbuf = (struct recv_buf *)purb->context;
 	_adapter			*padapter = (_adapter *)precvbuf->adapter;
 	struct recv_priv	*precvpriv = &padapter->recvpriv;
+	int goes_on;
 
 	ATOMIC_DEC(&(precvpriv->rx_pending_cnt));
+
+	/* ahead of every exit: a transfer dropped below still moves the pipe's state */
+	goes_on = usb_rx_xfer_done(precvpriv, purb);
 
 	if (RTW_CANNOT_RX(padapter)) {
 		RTW_INFO("%s() RX Warning! bDriverStopped(%s) OR bSurpriseRemoved(%s)\n"
@@ -1669,10 +1699,6 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 	}
 
 	if (purb->status == 0) {
-		/* the rest of a transfer that was longer than the buffer: not walked */
-		int goes_on = rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length,
-						       purb->transfer_buffer_length);
-
 		/* counted when it held something: the transfer of no bytes that ends an exact fit costs nothing */
 		if (rtl8814a_rx_xfer_lost(goes_on, purb->actual_length))
 			ATOMIC_INC(&precvpriv->rx_urb_stats.after_full);
@@ -1713,7 +1739,9 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 
 			if (goes_on) {
 				/* resubmitted with the same buffer, like an aggregate the queue has no room for */
-				usb_rx_urb_log(padapter, "transfer behind a full one, not walked", purb->actual_length);
+				usb_rx_urb_log(padapter, goes_on == RTL8814A_RX_XFER_CUT ?
+					       "transfer behind a cut, not walked" :
+					       "transfer behind a full one, not walked", purb->actual_length);
 			} else if (qlen >= RTW_RX_SKBQ_MAX) {
 				/*
 				 * The RX walk lags this far behind: drop the aggregate and

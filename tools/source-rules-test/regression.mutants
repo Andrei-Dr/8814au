@@ -4527,3 +4527,35 @@ perl s/(\t\/\* MIC field should be last 8 bytes of packet \(packet without FCS\)
 mutant regression 1969 (rx-mic.rules): the compiler barrier on the accumulator is gone
 file include/rtw_memneq.h
 perl s/\n\t\tOPTIMIZER_HIDE_VAR\(d\);//
+
+mutant regression 2185 (rx.rules): the bulk-in completion moves the pipe's state only behind its exit for a stopped pipe, so a transfer dropped there moves nothing
+file os_dep/linux/usb_ops_linux.c
+perl s/(\t\/\* ahead of every exit[^\n]*\n\tgoes_on = usb_rx_xfer_done\(precvpriv, purb\);\n)(\n\tif \(RTW_CANNOT_RX\(padapter\)\) \{\n(?:\t\t[^\n]*\n)*?\t\tgoto exit;\n\t\}\n)/$2$1/
+
+mutant regression 2186 (rx.rules): an errored bulk-in transfer leaves the pipe's state alone, as before
+file os_dep/linux/usb_ops_linux.c
+perl s/\tif \(purb->status\) \{\n\t\trtl8814a_rx_xfer_cut\([^;]*;\n\t\treturn 0;\n\t\}\n/\tif (purb->status)\n\t\treturn 0;\n/
+
+mutant regression 2187 (rx.rules): a status that says the host dropped bytes it received is no cut when nothing was delivered
+file os_dep/linux/usb_ops_linux.c
+perl s/purb->status == -EOVERFLOW \|\| purb->status == -ECOMM\);/0);/
+
+mutant regression 2188 (rx.rules): bytes lost because memory did not take them in time are no cut when nothing was delivered
+file os_dep/linux/usb_ops_linux.c
+perl s/purb->status == -EOVERFLOW \|\| purb->status == -ECOMM\);/purb->status == -EOVERFLOW);/
+
+mutant regression 2189 (rx.rules): the cut of an errored transfer is written over at once as if the transfer had no error
+file os_dep/linux/usb_ops_linux.c
+perl s/(\t\trtl8814a_rx_xfer_cut\([^;]*;\n)\t\treturn 0;\n/$1/
+
+mutant regression 2190 (rx.rules): the completion handler of the buffer-allocating build moves the pipe's state only behind its exit for a stopped pipe
+file os_dep/linux/usb_ops_linux.c
+perl s/(\tgoes_on = usb_rx_xfer_done\(precvpriv, purb\);\n)(\n\tif \(RTW_CANNOT_RX\(padapter\)\) \{\n(?:\t\t[^\n]*\n)*?\t\treturn;\n\t\}\n)/$2$1/
+
+mutant regression 2191 (rx.rules): the bulk-in completion moves the pipe's state itself and only for a transfer without an error
+file os_dep/linux/usb_ops_linux.c
+perl s/(\t\/\* ahead of every exit[^\n]*\n)\tgoes_on = usb_rx_xfer_done\(precvpriv, purb\);\n/$1\tgoes_on = purb->status ? 0 : rtl8814a_rx_xfer_goes_on(&precvpriv->rx_urb_prev_full, purb->actual_length, purb->transfer_buffer_length);\n/
+
+mutant regression 2192 (rx.rules): the cut is told that an errored transfer delivered nothing
+file os_dep/linux/usb_ops_linux.c
+perl s/rtl8814a_rx_xfer_cut\(&precvpriv->rx_urb_prev_full, purb->actual_length,/rtl8814a_rx_xfer_cut(&precvpriv->rx_urb_prev_full, 0,/

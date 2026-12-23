@@ -635,13 +635,15 @@ struct recv_priv {
 	uint	ff_hwaddr;
 	ATOMIC_T	rx_pending_cnt;
 	/*
-	 * The bulk-in transfer that completed last filled its buffer
-	 * (rtl8814a_rx_xfer_goes_on()). Only the completion handler writes
-	 * it, and completions of one pipe do not overlap. A stop of the pipe
-	 * leaves it alone: what the chip had left to send may come first
-	 * when the pipe starts again. An initialization of the chip clears it
-	 * (rtl8814a_rx_xfer_restart()), with no transfer of the pipe in
-	 * flight: the pipe is started after it.
+	 * The bulk-in transfer that completed last filled its buffer, or
+	 * ended in an error mid-stream: the next one is not walked
+	 * (rtl8814a_rx_xfer_goes_on(), rtl8814a_rx_xfer_cut()). Only the
+	 * completion handler writes it, for every completion before it
+	 * looks at the transfer, and completions of one pipe do not overlap.
+	 * A stop of the pipe clears nothing: what the chip had left to send
+	 * may come first when the pipe starts again. An initialization of
+	 * the chip clears it (rtl8814a_rx_xfer_restart()), with no transfer
+	 * of the pipe in flight: the pipe is started after it.
 	 */
 	u8	rx_urb_prev_full;
 #ifdef CONFIG_RTW_RX_URB_RECOVERY

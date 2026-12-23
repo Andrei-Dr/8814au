@@ -254,8 +254,7 @@ static inline int rtl8814a_rx_res_not_desc(enum rtl8814a_rx_res res)
 
 /*
  * rtl8814a_rx_xfer_goes_on - does this bulk-in transfer go on from the one before?
- * @prev_full: the pipe's state: the transfer before filled its buffer; zero
- *	before the first transfer
+ * @prev_full: the pipe's state (below); zero before the first transfer
  * @len: bytes this transfer delivered
  * @buf_len: bytes its buffer holds, a multiple of the bus packet size
  *
@@ -271,11 +270,22 @@ static inline int rtl8814a_rx_res_not_desc(enum rtl8814a_rx_res res)
  * ends short of the buffer (rtw_rx_agg.h), so none of this costs a frame of
  * a sender that keeps to the standard.
  *
- * To be called for every transfer that completes without an error, in the
- * order of completion, whatever is done with it afterwards. A transfer that
- * completes with an error leaves the state alone: what follows it may still
- * be the rest.
+ * The pipe's state is RTL8814A_RX_XFER_FULL behind a transfer that filled
+ * its buffer and RTL8814A_RX_XFER_CUT behind one that ended in an error
+ * mid-stream (rtl8814a_rx_xfer_cut()); either way the transfer that
+ * completes next is not walked, and the value returned says which.
+ *
+ * Every completion of the pipe moves the state, in the order they complete
+ * and before anything is done with the transfer, a transfer that is then
+ * dropped included: this function for one without an error,
+ * rtl8814a_rx_xfer_cut() for one with an error.
+ *
+ * RTL8814A_RX_XFER_FULL is 1: this function stores the comparison itself,
+ * and the RX self-test passes 1 to rtl8814a_rx_xfer_lost().
  */
+#define RTL8814A_RX_XFER_FULL		1
+#define RTL8814A_RX_XFER_CUT		2
+
 static inline int rtl8814a_rx_xfer_goes_on(u8 *prev_full, u32 len, u32 buf_len)
 {
 	int goes_on = *prev_full;
@@ -304,13 +314,20 @@ static inline void rtl8814a_rx_xfer_restart(u8 *prev_full)
  * @len: bytes it delivered
  * @overran: its status says the host dropped bytes it received
  *
- * Today an error leaves the state alone.
+ * An error can end a transfer after some of its packets came, and then the
+ * chip's next bytes may be the rest of an aggregate, from inside a packet:
+ * bytes of a frame, which its sender chose, and nothing in them says where
+ * the next packet begins. The same holds whatever the length when the host
+ * received bytes it did not keep. So the transfer that completes next is
+ * not walked. An error with nothing delivered and nothing dropped (an
+ * unlink of a transfer still waiting, a stall or a bus error on its first
+ * packet) leaves the state as it was: no byte of the chip's stream reached
+ * this transfer. A cut is never cleared by a failed transfer behind it.
  */
 static inline void rtl8814a_rx_xfer_cut(u8 *prev_full, u32 len, int overran)
 {
-	(void)prev_full;
-	(void)len;
-	(void)overran;
+	if (len || overran)
+		*prev_full = RTL8814A_RX_XFER_CUT;
 }
 
 /*
@@ -324,11 +341,12 @@ static inline void rtl8814a_rx_xfer_cut(u8 *prev_full, u32 len, int overran)
  * transfer, or a whole transfer where the chip sent no such end, and what it
  * held is lost. The count of these is the count of the times frames were
  * given up for this cause; a count of all skipped transfers would move
- * without a loss and say nothing.
+ * without a loss and say nothing. A transfer skipped behind a cut is not
+ * one of them: the error before it is counted where it is handled.
  */
 static inline int rtl8814a_rx_xfer_lost(int goes_on, u32 len)
 {
-	return goes_on && len >= RTL8814A_RXD_SIZE;
+	return goes_on == RTL8814A_RX_XFER_FULL && len >= RTL8814A_RXD_SIZE;
 }
 
 /*
