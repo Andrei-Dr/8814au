@@ -19,10 +19,12 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 # a kill counts only with a failure line: the test's (main.c:42 prints
 # "FAIL <function>:<line>: <what>") or one of the build's source rules on
-# the files the mutants change (Makefile:58, :65, :69, :80, :86, :92, :106
-# and :108); the build's other messages (shim.h against the headers,
-# hal_intf.c, "extract.h: ... not found once") are not kills
-MV_FAIL='^FAIL [^ :]+:[0-9]+: |^rtl8814a_phycfg\.c: PHY_SwitchWirelessBand8814A\(\) no longer |^rtw_mlme_ext\.c: (init_hw_mlme_ext\(\) no longer |the MLME.s first channel )|^rtl8814a_hal_init\.c: the channel handler |^the chip.s channel code reads a center channel |^usb_halinit\.c: the lines of the init |^phydm_dig\.c: (phydm_dig\(\) must refresh |the gain control.s record has a writer )'
+# the files the mutants change (Makefile:58, :65, :69, :80, :86, :93, :109
+# and :111; :93 names the init's first channel set when it is not the call on
+# rtw_channel); the build's other messages (shim.h against the headers,
+# hal_intf.c, the cut-outs not found once, extract.h's and the init's, :95)
+# are not kills
+MV_FAIL='^FAIL [^ :]+:[0-9]+: |^rtl8814a_phycfg\.c: PHY_SwitchWirelessBand8814A\(\) no longer |^rtw_mlme_ext\.c: (init_hw_mlme_ext\(\) no longer |the MLME.s first channel )|^rtl8814a_hal_init\.c: the channel handler |^the chip.s channel code reads a center channel |^usb_halinit\.c: the first channel set of the init is not |^phydm_dig\.c: (phydm_dig\(\) must refresh |the gain control.s record has a writer )'
 . ../lib/mutant-verdict.sh
 mv_init
 
