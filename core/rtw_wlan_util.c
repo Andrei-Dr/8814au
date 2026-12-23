@@ -2781,9 +2781,18 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 	if (recv_beacon.ch != pmlmeext->cur_channel)
 		goto exit;
 
-	/* on the link's primary with the secondary on the other side: rtw_bcn_chbw_step() */
-	other_side = !rtw_is_chbw_grouped(pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset
-			, recv_beacon.ch, recv_beacon.bw, recv_beacon.offset);
+	/*
+	 * On the link's primary with the secondary on the other side
+	 * (rtw_bcn_chbw_step()): both 40 or 80 MHz wide, as rtw_is_chbw_grouped()
+	 * groups them, both name a side, and the two sides differ. A beacon that
+	 * names no side (a width with no offset the IEs could give) is not read
+	 * as a move.
+	 */
+	other_side = (pmlmeext->cur_bwmode == CHANNEL_WIDTH_40 || pmlmeext->cur_bwmode == CHANNEL_WIDTH_80)
+		&& (recv_beacon.bw == CHANNEL_WIDTH_40 || recv_beacon.bw == CHANNEL_WIDTH_80)
+		&& (pmlmeext->cur_ch_offset == HAL_PRIME_CHNL_OFFSET_LOWER || pmlmeext->cur_ch_offset == HAL_PRIME_CHNL_OFFSET_UPPER)
+		&& (recv_beacon.offset == HAL_PRIME_CHNL_OFFSET_LOWER || recv_beacon.offset == HAL_PRIME_CHNL_OFFSET_UPPER)
+		&& recv_beacon.offset != pmlmeext->cur_ch_offset;
 	if (rtw_bcn_chbw_step(&pmlmepriv->chbw_pend, other_side
 			, rtw_systime_to_ms(rtw_get_current_time()), pmlmeext->mlmext_info.bcn_interval)) {
 		/* the AP's beacons have shown it for one full interval: the link ends, as before */
@@ -2987,13 +2996,19 @@ void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
 	rtw_csa_act(padapter, ch, owned);
 }
 
-/* let go of the hold the pending switch set for @ch, if it is still the one set (0: none) */
-static void rtw_csa_hold_release(_adapter *padapter, u8 ch)
+/*
+ * Under the link's lock: let go of the hold the pending switch set for @ch,
+ * if it is still the one set (0: none). Returns 1 when it let go: the caller
+ * then starts the queued data frames outside the lock, as rtw_csa_ch_clear()
+ * does.
+ */
+static u8 rtw_csa_hold_release(struct rf_ctl_t *rfctl, u8 ch)
 {
-	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
-
-	if (ch && rfctl->csa_ch == ch)
-		rtw_csa_ch_clear(padapter);
+	if (ch && rfctl->csa_ch == ch) {
+		rfctl->csa_ch = 0;
+		return 1;
+	}
+	return 0;
 }
 
 /*
@@ -3018,7 +3033,10 @@ bool rtw_csa_frame_protected(_adapter *padapter, struct sta_info *psta, const u8
  * itself queues a command and acts outside the lock. The state lives as
  * long as the adapter, is cleared by the join, and is stepped only while
  * the station is associated (OnBeacon(), on_action_spct(),
- * linked_status_chk()).
+ * linked_status_chk()). The transmission hold is set and let go under the
+ * same lock, and only while associated, tested under it: the end of the
+ * link (rtw_csa_pend_end(), after the state leaves association) can then
+ * neither fall between a decision and its write nor be followed by a take.
  */
 static void rtw_csa_pend_feed(_adapter *padapter, enum rtw_csa_ev ev, u8 ch, u8 count, u8 mode)
 {
@@ -3029,23 +3047,26 @@ static void rtw_csa_pend_feed(_adapter *padapter, enum rtw_csa_ev ev, u8 ch, u8 
 	/* no hold for a target the plan in force lacks */
 	u8 plan_has = ch && rtw_rfctl_chset_has_ch(rfctl, ch);
 	struct rtw_csa_hold_op op;
+	u8 kick;
 	_irqL irqL;
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	/* the link has ended (its end lets a hold go): what still arrives only cancels */
+	if (!is_client_associated_to_ap(padapter))
+		ev = RTW_CSA_EV_NO_ELEM;
 	op = rtw_csa_pend_event(&pmlmepriv->csa_pend, ev, ch, count, mode, plan_has, now, bi);
-	_exit_critical_bh(&pmlmepriv->lock, &irqL);
-
-	rtw_csa_hold_release(padapter, op.release);
+	kick = rtw_csa_hold_release(rfctl, op.release);
 	if (op.take) {
 		/* the hold a switch on its way sets (rtw_xmit_radio_held()), unless one is set */
 		if (!rfctl->csa_ch)
 			rfctl->csa_ch = op.take;
-		else {
-			_enter_critical_bh(&pmlmepriv->lock, &irqL);
+		else
 			rtw_csa_pend_take_failed(&pmlmepriv->csa_pend, op.take);
-			_exit_critical_bh(&pmlmepriv->lock, &irqL);
-		}
 	}
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	if (kick)
+		rtw_mi_os_xmit_schedule(padapter);
 	if (op.act)
 		rtw_csa_act(padapter, op.act, op.act_owned);
 }
@@ -3077,19 +3098,22 @@ void rtw_csa_pend_tick(_adapter *padapter)
 /*
  * The pending switch ends without acting: a join (rtw_join_bcn_keys_take()),
  * the link lost or the interface down (rtw_mlmeext_disconnect(), which
- * disconnect_hdl() and the station-delete event reach). Its hold goes.
+ * disconnect_hdl() and the station-delete event reach), a join over a link
+ * (join_cmd_hdl()), and the watchdog of a station no longer associated, for
+ * any other way a link ends (linked_status_chk()). Its hold goes.
  */
 void rtw_csa_pend_end(_adapter *padapter)
 {
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	_irqL irqL;
-	u8 held;
+	u8 kick;
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
-	held = rtw_csa_pend_reset(&pmlmepriv->csa_pend);
+	kick = rtw_csa_hold_release(adapter_to_rfctl(padapter), rtw_csa_pend_reset(&pmlmepriv->csa_pend));
 	_exit_critical_bh(&pmlmepriv->lock, &irqL);
 
-	rtw_csa_hold_release(padapter, held);
+	if (kick)
+		rtw_mi_os_xmit_schedule(padapter);
 }
 #endif /* CONFIG_DFS */
 

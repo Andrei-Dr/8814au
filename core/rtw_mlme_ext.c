@@ -13757,11 +13757,6 @@ static void rtw_mlmeext_disconnect(_adapter *padapter)
 	u8 state_backup = (pmlmeinfo->state & 0x03);
 	u8 ASIX_ID[] = {0x00, 0x0E, 0xC6};
 
-#ifdef CONFIG_DFS
-	/* a pending channel switch ends with the link: its transmission hold goes */
-	rtw_csa_pend_end(padapter);
-#endif
-
 	if (MLME_IS_AP(padapter))
 		self_action = MLME_AP_STOPPED;
 	else if (MLME_IS_MESH(padapter))
@@ -13804,6 +13799,15 @@ static void rtw_mlmeext_disconnect(_adapter *padapter)
 		rtw_hal_set_hwreg(padapter, HW_VAR_ASIX_IOT, (u8 *)(&iot_flag));
 	}
 	pmlmeinfo->state = WIFI_FW_NULL_STATE;
+
+#ifdef CONFIG_DFS
+	/*
+	 * A pending channel switch ends with the link: its transmission hold
+	 * goes. After the state leaves association, so no beacon still on its
+	 * way through OnBeacon() takes the hold again (rtw_csa_pend_feed()).
+	 */
+	rtw_csa_pend_end(padapter);
+#endif
 
 #ifdef CONFIG_MCC_MODE
 	/* mcc disconnect setting before download LPS rsvd page */
@@ -14348,6 +14352,16 @@ void linked_status_chk(_adapter *padapter, u8 from_timer)
 
 	if (padapter->registrypriv.mp_mode == _TRUE)
 		return;
+
+#ifdef CONFIG_DFS
+	/*
+	 * A station no longer associated has no pending channel switch: one
+	 * left by a way out of the link that does not end it goes here, with
+	 * its transmission hold, within one watchdog period (rtw_bcn_confirm.h)
+	 */
+	if (!is_client_associated_to_ap(padapter))
+		rtw_csa_pend_end(padapter);
+#endif
 
 	if (is_client_associated_to_ap(padapter)) {
 		/* linked infrastructure client mode */
@@ -16040,6 +16054,10 @@ u8 join_cmd_hdl(_adapter *padapter, u8 *pbuf)
 		if (pmlmeinfo->state & WIFI_FW_STATION_STATE)
 			issue_deauth_ex(padapter, pnetwork->MacAddress, WLAN_REASON_DEAUTH_LEAVING, 1, 100);
 		pmlmeinfo->state = WIFI_FW_NULL_STATE;
+#ifdef CONFIG_DFS
+		/* the link this join replaces ends here: so does its pending switch and hold */
+		rtw_csa_pend_end(padapter);
+#endif
 
 		/* clear CAM */
 		flush_all_cam_entry(padapter);
