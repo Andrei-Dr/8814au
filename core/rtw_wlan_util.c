@@ -2915,32 +2915,39 @@ void update_beacon_info(_adapter *padapter, u8 *pframe, uint pkt_len, struct sta
 }
 
 #ifdef CONFIG_DFS
-/* the channel of the last whole channel switch element in @ies (0: none), and its count */
-static u8 rtw_csa_ie_ch(u8 *ies, uint ies_len, u8 *count)
+/* the channel of the last whole channel switch element in @ies (0: none), its count and its mode */
+static u8 rtw_csa_ie_ch(u8 *ies, uint ies_len, u8 *count, u8 *mode)
 {
 	struct rtw_ie_iter it;
 	struct rtw_ie ie;
 	u8 ch = 0;
 
 	*count = 0;
+	*mode = 0;
 	/* only whole elements, and of a channel switch announcement the three bytes it has: mode, channel, count */
 	rtw_ie_iter_init(&it, ies, ies_len);
 	while (rtw_ie_next(&it, &ie)) {
 		if (ie.id == _CH_SWTICH_ANNOUNCE_ && ie.len >= 3) {
 			ch = ie.data[1];
 			*count = ie.data[2];
+			*mode = ie.data[0];
 		}
 	}
 	return ch;
 }
 
-/* the response to a switch, as before: the link ends and the radio retunes (rtw_dfs_ch_switch_hdl()) */
-static void rtw_csa_act(_adapter *padapter, u8 ch)
+/*
+ * The response to a switch, as before: the link ends and the radio retunes
+ * (rtw_dfs_ch_switch_hdl()). @owned: the channel whose hold (rfctl->csa_ch)
+ * the pending switch set (0: none); that hold goes with this switch, and the
+ * switch's end clears it. Any other switch on its way wins, as before.
+ */
+static void rtw_csa_act(_adapter *padapter, u8 ch, u8 owned)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 
 	/* TODO: compare with scheduling CSA */
-	if (rfctl->csa_ch)
+	if (rfctl->csa_ch && (!owned || rfctl->csa_ch != owned))
 		return;
 
 	rfctl->csa_ch = ch;
@@ -2951,11 +2958,29 @@ static void rtw_csa_act(_adapter *padapter, u8 ch)
 /* a channel switch action frame that came protected: acts at once */
 void process_csa_ie(_adapter *padapter, u8 *ies, uint ies_len)
 {
-	u8 count;
-	u8 ch = rtw_csa_ie_ch(ies, ies_len, &count);
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	_irqL irqL;
+	u8 count, mode, owned;
+	u8 ch = rtw_csa_ie_ch(ies, ies_len, &count, &mode);
 
-	if (ch != 0)
-		rtw_csa_act(padapter, ch);
+	if (!ch)
+		return;
+
+	/* a pending switch ends here: its hold goes with this one */
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	owned = rtw_csa_pend_reset(&pmlmepriv->csa_pend);
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	rtw_csa_act(padapter, ch, owned);
+}
+
+/* let go of the hold the pending switch set for @ch, if it is still the one set (0: none) */
+static void rtw_csa_hold_release(_adapter *padapter, u8 ch)
+{
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
+
+	if (ch && rfctl->csa_ch == ch)
+		rtw_csa_ch_clear(padapter);
 }
 
 /*
@@ -2982,20 +3007,34 @@ bool rtw_csa_frame_protected(_adapter *padapter, struct sta_info *psta, const u8
  * the station is associated (OnBeacon(), on_action_spct(),
  * linked_status_chk()).
  */
-static void rtw_csa_pend_feed(_adapter *padapter, enum rtw_csa_ev ev, u8 ch, u8 count)
+static void rtw_csa_pend_feed(_adapter *padapter, enum rtw_csa_ev ev, u8 ch, u8 count, u8 mode)
 {
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	struct rf_ctl_t *rfctl = adapter_to_rfctl(padapter);
 	u16 bi = padapter->mlmeextpriv.mlmext_info.bcn_interval;
 	u32 now = rtw_systime_to_ms(rtw_get_current_time());
+	/* no hold for a target the plan in force lacks */
+	u8 plan_has = ch && rtw_rfctl_chset_has_ch(rfctl, ch);
+	struct rtw_csa_hold_op op;
 	_irqL irqL;
-	u8 act;
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
-	act = rtw_csa_pend_step(&pmlmepriv->csa_pend, ev, ch, count, now, bi);
+	op = rtw_csa_pend_event(&pmlmepriv->csa_pend, ev, ch, count, mode, plan_has, now, bi);
 	_exit_critical_bh(&pmlmepriv->lock, &irqL);
 
-	if (act)
-		rtw_csa_act(padapter, act);
+	rtw_csa_hold_release(padapter, op.release);
+	if (op.take) {
+		/* the hold a switch on its way sets (rtw_xmit_radio_held()), unless one is set */
+		if (!rfctl->csa_ch)
+			rfctl->csa_ch = op.take;
+		else {
+			_enter_critical_bh(&pmlmepriv->lock, &irqL);
+			rtw_csa_pend_take_failed(&pmlmepriv->csa_pend, op.take);
+			_exit_critical_bh(&pmlmepriv->lock, &irqL);
+		}
+	}
+	if (op.act)
+		rtw_csa_act(padapter, op.act, op.act_owned);
 }
 
 /*
@@ -3004,22 +3043,40 @@ static void rtw_csa_pend_feed(_adapter *padapter, enum rtw_csa_ev ev, u8 ch, u8 
  */
 void rtw_csa_pend_frame(_adapter *padapter, u8 *ies, uint ies_len, u8 is_beacon)
 {
-	u8 count;
-	u8 ch = rtw_csa_ie_ch(ies, ies_len, &count);
+	u8 count, mode;
+	u8 ch = rtw_csa_ie_ch(ies, ies_len, &count, &mode);
 
 	if (!ch) {
 		/* a beacon without the element cancels; an action frame naming no channel announces nothing */
 		if (is_beacon)
-			rtw_csa_pend_feed(padapter, RTW_CSA_EV_NO_ELEM, 0, 0);
+			rtw_csa_pend_feed(padapter, RTW_CSA_EV_NO_ELEM, 0, 0, 0);
 		return;
 	}
-	rtw_csa_pend_feed(padapter, RTW_CSA_EV_ELEM, ch, count);
+	rtw_csa_pend_feed(padapter, RTW_CSA_EV_ELEM, ch, count, mode);
 }
 
 /* the watchdog: a pending switch of an AP that sends no more beacons */
 void rtw_csa_pend_tick(_adapter *padapter)
 {
-	rtw_csa_pend_feed(padapter, RTW_CSA_EV_TICK, 0, 0);
+	rtw_csa_pend_feed(padapter, RTW_CSA_EV_TICK, 0, 0, 0);
+}
+
+/*
+ * The pending switch ends without acting: a join (rtw_join_bcn_keys_take()),
+ * the link lost or the interface down (rtw_mlmeext_disconnect(), which
+ * disconnect_hdl() and the station-delete event reach). Its hold goes.
+ */
+void rtw_csa_pend_end(_adapter *padapter)
+{
+	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
+	_irqL irqL;
+	u8 held;
+
+	_enter_critical_bh(&pmlmepriv->lock, &irqL);
+	held = rtw_csa_pend_reset(&pmlmepriv->csa_pend);
+	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+
+	rtw_csa_hold_release(padapter, held);
 }
 #endif /* CONFIG_DFS */
 

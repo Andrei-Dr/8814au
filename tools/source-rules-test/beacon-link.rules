@@ -41,7 +41,7 @@ only cur_beacon_keys => ^_rtw_memcpy\(&pmlmepriv->cur_beacon_keys, &recv_beacon,
 in os_dep/linux/rtw_proc.c
 count 1 ->cur_beacon_keys
 
-rule a channel switch announced by a beacon of the joined network acts only by the pending rule of rtw_bcn_confirm.h: one full interval, cancelled by a beacon without it
+rule a channel switch announced by a beacon of the joined network acts only by the pending rule of rtw_bcn_confirm.h: one full interval, canceled by a beacon without it
 in core/rtw_mlme_ext.c OnBeacon
 call rtw_csa_pend_frame\(padapter ?, ?pframe \+ WLAN_HDR_A3_LEN \+ _BEACON_IE_OFFSET_ ?, ?len - \(WLAN_HDR_A3_LEN \+ _BEACON_IE_OFFSET_\) ?, ?_TRUE\); inside if \(psta != NULL\) \{
 never process_csa_ie\(

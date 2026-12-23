@@ -30,8 +30,17 @@
  * or 1 the AP is gone before a second beacon, and the watchdog acts within
  * one interval plus one watchdog period of first sight.
  *
- * A channel switch action frame that came protected acts at once, as
- * before (process_csa_ie()).
+ * An element in mode 1 asks for silence: from first sight the station holds
+ * its data frames (rtw_xmit_radio_held()) until the switch acts or the
+ * pending state ends (rtw_csa_pend_event()). That is the residual no
+ * receiver can remove without beacon protection: a forged mode-1 element
+ * holds the station's data until the next beacon of the network without
+ * it; when every real beacon of the wait is missed, until the switch acts,
+ * at most count - 1 intervals (one, for a count of 0 or 1) after first
+ * sight plus one watchdog period: 254 intervals plus 2 s at a count of 255.
+ *
+ * A channel switch action frame that came protected from the link's AP acts
+ * at once, as before (process_csa_ie()).
  *
  * Times are milliseconds on a free-running u32 clock; every comparison is
  * on differences, so the clock may wrap. No 64-bit arithmetic: the module
@@ -50,8 +59,8 @@ enum rtw_csa_ev {
 struct rtw_csa_pend {
 	u8 active;
 	u8 ch;		/* the target channel */
-	u8 quiet;
-	u8 held;
+	u8 quiet;	/* an element for this target asked for silence (mode 1), on a channel the plan has */
+	u8 held;	/* the channel whose transmission hold (rfctl->csa_ch) is this switch's; 0: none */
 	u32 first_ms;	/* first sight */
 	u32 due_ms;	/* the announced time, as a distance from first_ms */
 };
@@ -84,6 +93,7 @@ static inline u8 rtw_csa_pend_step(struct rtw_csa_pend *p, enum rtw_csa_ev ev,
 
 	if (ev == RTW_CSA_EV_NO_ELEM) {
 		p->active = 0;
+		p->quiet = 0;
 		return 0;
 	}
 
@@ -93,6 +103,7 @@ static inline u8 rtw_csa_pend_step(struct rtw_csa_pend *p, enum rtw_csa_ev ev,
 		if (!p->active || p->ch != ch) {
 			p->active = 1;
 			p->ch = ch;
+			p->quiet = 0;
 			p->first_ms = now_ms;
 			p->due_ms = due;
 			return 0;
@@ -115,38 +126,76 @@ static inline u8 rtw_csa_pend_step(struct rtw_csa_pend *p, enum rtw_csa_ev ev,
 
 	act = p->ch;
 	p->active = 0;
+	p->quiet = 0;
 	return act;
 }
 
+/*
+ * What the driver does with its transmission hold after an event. The hold
+ * is the one a switch on its way already sets (rfctl->csa_ch, which
+ * rtw_xmit_radio_held() reads): an element in mode 1 asks the station to
+ * send nothing of its own until the switch, so from first sight the pending
+ * switch holds transmission for its target, when the plan in force has that
+ * channel, and lets it go on every way out of the pending state: a cancel
+ * (here), the switch acting (the hold goes with the switch, whose end clears
+ * it), and a reset (rtw_csa_pend_reset()).
+ */
 struct rtw_csa_hold_op {
-	u8 release;
-	u8 take;
-	u8 act;
-	u8 act_owned;
+	u8 release;	/* let go of the hold set for this channel, if it is still the one set */
+	u8 take;	/* set the hold for this channel, if no hold is set */
+	u8 act;		/* switch to this channel now */
+	u8 act_owned;	/* the hold set for act is this switch's: it goes with the switch */
 };
 
-/* not built yet: no hold is taken or let go */
 static inline struct rtw_csa_hold_op rtw_csa_pend_event(struct rtw_csa_pend *p, enum rtw_csa_ev ev,
 		u8 ch, u8 count, u8 mode, u8 plan_has, u32 now_ms, u16 bi_tu)
 {
 	struct rtw_csa_hold_op op = {0, 0, 0, 0};
+	u8 held = p->held;
+	u8 want;
 
-	(void)mode;
-	(void)plan_has;
 	op.act = rtw_csa_pend_step(p, ev, ch, count, now_ms, bi_tu);
+	if (ev == RTW_CSA_EV_ELEM && p->active && p->ch == ch && mode == 1 && plan_has)
+		p->quiet = 1;
+	want = (!op.act && p->active && p->quiet) ? p->ch : 0;
+
+	if (op.act && held == op.act) {
+		op.act_owned = held;
+		held = 0;
+	} else if (held && held != want) {
+		op.release = held;
+		held = 0;
+	}
+	if (want && want != held) {
+		op.take = want;
+		held = want;
+	}
+	p->held = held;
 	return op;
 }
 
+/* the hold could not be set (another switch holds already): it is not this switch's */
 static inline void rtw_csa_pend_take_failed(struct rtw_csa_pend *p, u8 ch)
 {
-	(void)p;
-	(void)ch;
+	if (p->held == ch)
+		p->held = 0;
 }
 
+/*
+ * The pending switch ends without acting: a join, the link lost, the
+ * interface down, or a protected announcement acting instead. Returns the
+ * channel whose hold is this switch's (to let go of, or to hand to the
+ * protected switch), 0 for none.
+ */
 static inline u8 rtw_csa_pend_reset(struct rtw_csa_pend *p)
 {
+	u8 held = p->held;
+
 	p->active = 0;
-	return 0;
+	p->ch = 0;
+	p->quiet = 0;
+	p->held = 0;
+	return held;
 }
 
 #endif /* __RTW_BCN_CONFIRM_H__ */

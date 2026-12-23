@@ -2266,14 +2266,14 @@ static bool rtw_join_bcn_is_joined_bss(const WLAN_BSSID_EX *joined, const WLAN_B
  * over from it. The beacon keys rtw_check_bcn_info() compares with are this
  * beacon's own (rtw_get_bcn_keys()), or none when they cannot be read; the
  * difference message is due again, and no channel switch of an earlier link
- * is pending (cleared under the lock rtw_csa_pend_feed() steps it with:
- * after a fast transition the station is associated while this runs).
+ * is pending or holds transmission (rtw_csa_pend_end(), under the lock
+ * rtw_csa_pend_feed() steps it with: after a fast transition the station is
+ * associated while this runs).
  */
 static void rtw_join_bcn_keys_take(_adapter *padapter, u8 *pframe, uint len)
 {
 	struct mlme_priv *pmlmepriv = &padapter->mlmepriv;
 	struct beacon_keys recv_beacon;
-	_irqL irqL;
 
 	if (rtw_get_bcn_keys(padapter, pframe, len, &recv_beacon) == _TRUE) {
 		RTW_INFO("%s: beacon keys ready\n", __func__);
@@ -2283,9 +2283,9 @@ static void rtw_join_bcn_keys_take(_adapter *padapter, u8 *pframe, uint len)
 		_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
 	}
 	pmlmepriv->bcn_keys_differ_told = _FALSE;
-	_enter_critical_bh(&pmlmepriv->lock, &irqL);
-	_rtw_memset(&pmlmepriv->csa_pend, 0, sizeof(pmlmepriv->csa_pend));
-	_exit_critical_bh(&pmlmepriv->lock, &irqL);
+#ifdef CONFIG_DFS
+	rtw_csa_pend_end(padapter);
+#endif
 #ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 	pmlmepriv->new_beacon_cnts = 0;
 #endif
@@ -13746,6 +13746,11 @@ static void rtw_mlmeext_disconnect(_adapter *padapter)
 	u8 self_action = MLME_ACTION_UNKNOWN;
 	u8 state_backup = (pmlmeinfo->state & 0x03);
 	u8 ASIX_ID[] = {0x00, 0x0E, 0xC6};
+
+#ifdef CONFIG_DFS
+	/* a pending channel switch ends with the link: its transmission hold goes */
+	rtw_csa_pend_end(padapter);
+#endif
 
 	if (MLME_IS_AP(padapter))
 		self_action = MLME_AP_STOPPED;

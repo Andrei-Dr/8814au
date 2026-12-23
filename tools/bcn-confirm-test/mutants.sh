@@ -45,7 +45,7 @@ mutant() {
 mutant "a first sight acts at once" \
 	's/\t\t\tp->due_ms = due;\n\t\t\treturn 0;/\t\t\tp->due_ms = due;\n\t\t\tp->active = 0;\n\t\t\treturn ch;/'
 mutant "a beacon without the element does not cancel" \
-	's/\tif \(ev == RTW_CSA_EV_NO_ELEM\) \{\n\t\tp->active = 0;\n\t\treturn 0;\n\t\}/\tif (ev == RTW_CSA_EV_NO_ELEM)\n\t\treturn 0;/'
+	's/\tif \(ev == RTW_CSA_EV_NO_ELEM\) \{\n\t\tp->active = 0;\n\t\tp->quiet = 0;\n\t\treturn 0;\n\t\}/\tif (ev == RTW_CSA_EV_NO_ELEM)\n\t\treturn 0;/'
 mutant "an element naming channel 0 is a target" \
 	's/\tif \(ev == RTW_CSA_EV_ELEM && !ch\)\n\t\tev = RTW_CSA_EV_NO_ELEM;\n//'
 mutant "another target goes on with the first one's time" \
@@ -84,6 +84,27 @@ mutant "times compared absolutely, not as differences (wrap)" \
 	's/\telapsed = now_ms - p->first_ms;\n\tif \(elapsed < bi_ms\)/\telapsed = now_ms > p->first_ms ? now_ms - p->first_ms : 0;\n\tif (elapsed < bi_ms)/'
 mutant "the watchdog acts on nothing pending" \
 	's/\tif \(!p->active\)\n\t\treturn 0;\n\n\telapsed/\telapsed/'
+
+mutant "mode 1 holds nothing" \
+	's/ && mode == 1 && plan_has\)/ \&\& mode == 2 \&\& plan_has)/'
+mutant "a target the plan lacks is held" \
+	's/ && mode == 1 && plan_has\)/ \&\& mode == 1)/'
+mutant "mode 0 holds too" \
+	's/ && mode == 1 && plan_has\)/ \&\& plan_has)/'
+mutant "a cancel keeps the hold" \
+	's/\t\} else if \(held && held != want\) \{\n\t\top\.release = held;\n\t\theld = 0;\n/\t} else if (0) {\n/'
+mutant "the switch lets the hold go instead of taking it along" \
+	's/\tif \(op\.act && held == op\.act\) \{/\tif (0) {/'
+mutant "another target keeps the first one's silence" \
+	's/(\t\t\tp->ch = ch;\n)\t\t\tp->quiet = 0;\n/$1/'
+mutant "a reset returns no hold" \
+	's/\tu8 held = p->held;\n\n\tp->active = 0;/\tu8 held = 0;\n\n\tp->active = 0;/'
+mutant "a reset keeps the hold" \
+	's/\tp->quiet = 0;\n\tp->held = 0;\n\treturn held;/\tp->quiet = 0;\n\treturn held;/'
+mutant "a hold that could not be taken is let go as ours later" \
+	's/\tif \(p->held == ch\)\n\t\tp->held = 0;/\tif (0)\n\t\tp->held = 0;/'
+mutant "a failure for another channel drops this switch's hold" \
+	's/\tif \(p->held == ch\)\n/\tif (1)\n/'
 
 echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
