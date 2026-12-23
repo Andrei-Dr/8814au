@@ -92,7 +92,7 @@ in core/rtw_mlme_ext.c
 held pmlmeext->cur_bwmode = pmlmeext->assoc_bwmode; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
 held pmlmeext->cur_bwmode = was_bw; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
 
-rule the step tunes the radio only up to the link's width and only to what carries the pair, brings the copy the interfaces keep of what they share along, and the AP's entry and the rate mask follow behind the radio; a link that is not widened goes back to what it was
+rule the step tunes the radio only up to the link's width and only to what carries the pair, brings the copy the interfaces keep of what they share along, and the AP's entry and the rate mask follow behind the radio; a link that is not widened goes back to what it was, and its AP's entry with it while the link stands
 in core/rtw_mlme_ext.c rtw_sta_bw_widen_hdl
 call shared = rtw_mi_get_ch_setting_union\(padapter, &ch, &bw, &offset\); before set_channel_bwmode\(
 call carried = rtw_sta_bw_carried\(shared, ch, bw, offset, pmlmeext->cur_channel, pmlmeext->assoc_bwmode, pmlmeext->assoc_ch_offset\); before set_channel_bwmode\(
@@ -104,9 +104,12 @@ call still = pmlmeext->cur_bwmode == pmlmeext->assoc_bwmode && pmlmeext->cur_ch_
 call widened = still && carried && psta && \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\);
 guard if \(still && !widened\) \{ => pmlmeext->cur_bwmode = was_bw; => pmlmeext->cur_ch_offset = was_offset;
 guard if \(widened\) \{ => psta->cmn\.bw_mode = pmlmeext->assoc_bwmode; => psta->htpriv\.ch_offset = pmlmeext->assoc_ch_offset;
-only ^psta->cmn\.bw_mode = [^=] => psta->cmn\.bw_mode = pmlmeext->assoc_bwmode;
-only ^psta->htpriv\.ch_offset = [^=] => psta->htpriv\.ch_offset = pmlmeext->assoc_ch_offset;
+guard if \(still && !widened && psta && \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) && psta->cmn\.bw_mode > was_bw\) \{ => psta->cmn\.bw_mode = was_bw; => psta->htpriv\.ch_offset = was_offset;
+only ^psta->cmn\.bw_mode = [^=] => psta->cmn\.bw_mode = (pmlmeext->assoc_bwmode|was_bw);
+only ^psta->htpriv\.ch_offset = [^=] => psta->htpriv\.ch_offset = (pmlmeext->assoc_ch_offset|was_offset);
 guard if \(!widened\) => return; before rtw_dm_ra_mask_wk_cmd\(
 call rtw_dm_ra_mask_wk_cmd\(padapter, \(u8 \*\)psta\);
 in core/rtw_mlme_ext.c
 held psta->cmn\.bw_mode = pmlmeext->assoc_bwmode; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
+held psta->cmn\.bw_mode = was_bw; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);
+held psta->htpriv\.ch_offset = was_offset; => _enter_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\); => _exit_critical_bh\(&pmlmeext->bw_follow_lock, &irqL\);

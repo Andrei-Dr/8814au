@@ -16159,7 +16159,10 @@ static void rtw_sta_bw_widen_hdl(void *ctx)
 	 * meanwhile (the frame that ends it takes the association out of the
 	 * state at once) gets no entry widened and no rate mask asked for. A
 	 * link that is still the step's but not widened goes back to what it
-	 * was, so that a later beacon asks again.
+	 * was, so that a later beacon asks again. While the link stands its
+	 * AP's entry goes back with it: a frame of the AP that sets the
+	 * entry's width (an operating mode notification) bounds it by the
+	 * link's, which the step had raised while the radio was tuned.
 	 */
 	psta = rtw_get_stainfo(&padapter->stapriv, pmlmeinfo->network.MacAddress);
 	_enter_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
@@ -16172,6 +16175,10 @@ static void rtw_sta_bw_widen_hdl(void *ctx)
 	if (still && !widened) {
 		pmlmeext->cur_bwmode = was_bw;
 		pmlmeext->cur_ch_offset = was_offset;
+	}
+	if (still && !widened && psta && (pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS) && psta->cmn.bw_mode > was_bw) {
+		psta->cmn.bw_mode = was_bw;
+		psta->htpriv.ch_offset = was_offset;
 	}
 	_exit_critical_bh(&pmlmeext->bw_follow_lock, &irqL);
 	if (!widened)

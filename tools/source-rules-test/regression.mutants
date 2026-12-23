@@ -5438,3 +5438,7 @@ perl s/(\t\trtw_sa_query_arm_ms\(padapter, psta, RTW_SA_QUERY_RETRY_MS\)\);\n)(\
 mutant regression 2514 (sa-query-doze.rules): the association comeback time is shortened below the procedure's deadline and its margin
 file core/rtw_mlme_ext.c
 perl s/\t\tu32 timeout_interval = 3000;\n/\t\tu32 timeout_interval = 2000;\n/
+
+mutant regression 2295 (bw-follow.rules): a link the step could not widen goes back to what it was and leaves its AP's entry at the width the step had given the link
+file core/rtw_mlme_ext.c
+perl s/\tif \(still && !widened && psta && \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) && psta->cmn\.bw_mode > was_bw\) \{\n\t\tpsta->cmn\.bw_mode = was_bw;\n\t\tpsta->htpriv\.ch_offset = was_offset;\n\t\}\n//
