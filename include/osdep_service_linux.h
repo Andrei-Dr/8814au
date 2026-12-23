@@ -569,7 +569,14 @@ static inline void timer_hdl(unsigned long cntx)
 #else
 	_timer *ptimer = (_timer *)cntx;
 #endif
+	/*
+	 * Every timer of the driver fires here: the read section a free's grace
+	 * period waits for (rtw_sta_reap_work()), whatever the kernel's own
+	 * grace period counts a timer as.
+	 */
+	rtw_rcu_read_lock();
 	ptimer->function(ptimer->arg);
+	rtw_rcu_read_unlock();
 }
 
 __inline static void _init_timer(_timer *ptimer, _nic_hdl nic_hdl, void (*pfunc)(void *), void *cntx)

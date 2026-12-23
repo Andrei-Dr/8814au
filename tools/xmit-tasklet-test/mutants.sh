@@ -126,4 +126,12 @@ mutant "data loop takes frames from a second source" $U \
 mutant "data loop takes frames from another set of queues, the call wrapped" $U \
 	's/\t\tpxmitframe = rtw_dequeue_xframe\(pxmitpriv, pxmitpriv->hwxmits, pxmitpriv->hwxmit_entry\);/\t\tpxmitframe = rtw_dequeue_xframe(pxmitpriv,\n\t\t\t\t\t\t pxmitpriv->hwxmits, 5);/'
 
+# the read section a free's grace period waits for
+mutant "data loop outside the read section" $T \
+	's/\trtw_rcu_read_lock\(\);\n\twhile \(1\) \{\n/\twhile (1) {\n/'
+mutant "read section left open" $T \
+	's/(\t\tif \(ret == _FALSE\)\n\t\t\tbreak;\n\n\t\}\n)\trtw_rcu_read_unlock\(\);\n/$1/'
+mutant "read section closed before the data loop" $T \
+	's/\trtw_rcu_read_lock\(\);\n\twhile \(1\) \{\n/\trtw_rcu_read_lock();\n\trtw_rcu_read_unlock();\n\twhile (1) {\n/'
+
 mv_summary

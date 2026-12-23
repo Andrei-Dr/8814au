@@ -74,7 +74,7 @@ mutant "a walk's end never wakes a sleeper (it wakes only an empty queue)" \
 mutant "the poll ends its walk without the wake" \
 	's/(\trtw_recv_poll_frame_flush\(precvpriv\);\n)\tusb_rx_walk_end\(precvpriv\);\n/$1\tclear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);\n/'
 mutant "the tasklet ends its walk without the wake" \
-	's/(#endif\n\t\}\n)\tusb_rx_walk_end\(precvpriv\);\n\}/$1\tclear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);\n}/'
+	's/(#endif\n\t\}\n\trtw_rcu_read_unlock\(\);\n)\tusb_rx_walk_end\(precvpriv\);\n\}/$1\tclear_bit_unlock(RTW_RX_URB_WALKING, &precvpriv->rx_urb_flags);\n}/'
 
 # the holder
 mutant "a release does not wake a holder that waits" \

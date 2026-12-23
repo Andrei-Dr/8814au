@@ -486,6 +486,9 @@ int _rtw_xmit_entry(_pkt *pkt, _nic_hdl pnetdev)
 #endif
 	s32 res = 0;
 
+	/* the read section a free's grace period waits for (rtw_sta_reap_work()), over the whole call */
+	rtw_rcu_read_lock();
+
 	if (padapter->registrypriv.mp_mode) {
 		RTW_INFO("MP_TX_DROP_OS_FRAME\n");
 		goto drop_packet;
@@ -577,7 +580,7 @@ drop_packet:
 	rtw_os_pkt_complete(padapter, pkt);
 
 exit:
-
+	rtw_rcu_read_unlock();
 
 	return 0;
 }

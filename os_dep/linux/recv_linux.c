@@ -421,12 +421,15 @@ int rtw_recv_napi_poll(struct napi_struct *napi, int budget)
 	struct recv_priv *precvpriv = &padapter->recvpriv;
 
 
+	/* the read section a free's grace period waits for (rtw_sta_reap_work()), over both walks */
+	rtw_rcu_read_lock();
 	work_done = napi_recv(padapter, budget);
 #ifdef CONFIG_RTW_USB_RX_NAPI_WALK
 	/* then the filled USB buffers, which belong to the primary adapter */
 	if (work_done < budget && is_primary_adapter(padapter))
 		work_done += usb_recv_poll(padapter, budget - work_done);
 #endif
+	rtw_rcu_read_unlock();
 	if (work_done < budget) {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 19, 0))
 		/* with the work done: the netdev's gro_flush_timeout then applies */

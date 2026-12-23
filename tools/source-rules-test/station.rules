@@ -1143,3 +1143,53 @@ rule the clear of a station's phydm row takes the row of its id only where it st
 in hal/hal_dm.c SetHalODMVar
 guard if \(psta->cmn\.mac_id < ODM_ASSOCIATE_ENTRY_NUM && podmpriv->phydm_sta_info\[psta->cmn\.mac_id\] == &psta->cmn\) \{ => phydm_cmn_sta_info_hook\(podmpriv, psta->cmn\.mac_id, NULL\);
 count 1 phydm_cmn_sta_info_hook\(podmpriv, psta->cmn\.mac_id, NULL\);
+
+# A free gives its slot back one grace period after its first half
+# (rtw_sta_reap_work()); a holder outside the command thread is covered only
+# while it is inside a read section that grace period waits for. Kernels
+# before 4.20 do not count a bottom half or a timer as one under a
+# preemptible RCU, so each entry the driver's bottom halves and timers run
+# through marks its own: the receive walk (usb_recv_tasklet()), the NAPI
+# poll over both walks, the transmit call from the stack (and the receive
+# path's forward, which calls it inside the walk), the transmit tasklet's
+# run over the queues, and timer_hdl(), the one function every timer of the
+# driver fires through. The two tasklets are set up once each, to run
+# those functions, and every timer is set up to fire through timer_hdl().
+rule a station entry looked up in a bottom half or a timer is used inside one read section a free's grace period waits for: the receive walk, the NAPI poll, the transmit call, the transmit tasklet's run and every timer of the driver hold one pair around what they run
+in os_dep/linux/usb_ops_linux.c
+count 2 if \(!usb_recv_aggregate\(padapter, pskb\)\)
+in os_dep/linux/usb_ops_linux.c usb_recv_tasklet
+count 1 rtw_rcu_read_lock\(\);
+count 1 rtw_rcu_read_unlock\(\);
+held if \(!usb_recv_aggregate\(padapter, pskb\)\) => rtw_rcu_read_lock\(\); => rtw_rcu_read_unlock\(\);
+order rtw_rcu_read_lock\(\); => rtw_rcu_read_unlock\(\); => usb_rx_walk_end\(precvpriv\);
+in os_dep/linux/recv_linux.c
+held work_done = napi_recv\(padapter, budget\); => rtw_rcu_read_lock\(\); => rtw_rcu_read_unlock\(\);
+in os_dep/linux/recv_linux.c rtw_recv_napi_poll
+count 1 rtw_rcu_read_lock\(\);
+count 1 rtw_rcu_read_unlock\(\);
+order rtw_rcu_read_lock\(\); => work_done = napi_recv\(padapter, budget\); => rtw_rcu_read_unlock\(\); => if \(work_done < budget\) \{
+in os_dep/linux/xmit_linux.c
+held res = rtw_xmit\(padapter, &pkt\); => rtw_rcu_read_lock\(\); => rtw_rcu_read_unlock\(\);
+in os_dep/linux/xmit_linux.c _rtw_xmit_entry
+count 1 rtw_rcu_read_lock\(\);
+count 1 rtw_rcu_read_unlock\(\);
+order rtw_rcu_read_lock\(\); => if \(padapter->registrypriv\.mp_mode\) \{ => rtw_rcu_read_unlock\(\); => return 0;
+in hal/rtl8814a/usb/usb_ops_linux.c rtl8814au_xmit_tasklet
+count 1 rtw_rcu_read_lock\(\);
+count 1 rtw_rcu_read_unlock\(\);
+in hal/rtl8814a/usb/usb_ops_linux.c
+held ret = rtl8814au_xmitframe_complete\(padapter, pxmitpriv, NULL\); => rtw_rcu_read_lock\(\); => rtw_rcu_read_unlock\(\);
+in include/osdep_service_linux.h timer_hdl
+count 1 rtw_rcu_read_lock\(\);
+count 1 rtw_rcu_read_unlock\(\);
+in include/osdep_service_linux.h
+held ptimer->function\(ptimer->arg\); => rtw_rcu_read_lock\(\); => rtw_rcu_read_unlock\(\);
+in include/osdep_service_linux.h _init_timer
+need timer_setup\(&ptimer->timer, timer_hdl, 0\);
+in hal/hal_hci/hal_usb.c
+count 1 tasklet_init\(
+need tasklet_init\(&precvpriv->recv_tasklet, usb_recv_tasklet, \(unsigned long\)padapter\);
+in hal/rtl8814a/usb/rtl8814au_xmit.c
+count 1 tasklet_init\(
+need tasklet_init\(&pxmitpriv->xmit_tasklet, rtl8814au_xmit_tasklet,

@@ -1648,6 +1648,11 @@ void usb_recv_tasklet(unsigned long priv)
 	 * hand: transfers that keep filling the queue do not keep it waiting.
 	 * It kicks when it is done, for what is left here.
 	 */
+	/*
+	 * The read section a free's grace period waits for (rtw_sta_reap_work()):
+	 * a station entry looked up in this walk is not given back before it ends.
+	 */
+	rtw_rcu_read_lock();
 	while (!test_bit(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags)
 	       && NULL != (pskb = skb_dequeue(&precvpriv->rx_skb_queue))) {
 		if (!usb_recv_aggregate(padapter, pskb))
@@ -1660,6 +1665,7 @@ void usb_recv_tasklet(unsigned long priv)
 		}
 #endif
 	}
+	rtw_rcu_read_unlock();
 	usb_rx_walk_end(precvpriv);
 }
 

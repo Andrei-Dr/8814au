@@ -63,6 +63,9 @@ static struct {
 	unsigned int unlocked_tests;	/* queue tests without the xmit lock */
 	unsigned int locked_passes;	/* data loop passes with the xmit lock held */
 	unsigned int lock_errors;	/* a lock other than this adapter's xmit lock, or given back untaken */
+	int rcu_depth;			/* the read section: opened and not closed */
+	unsigned int unread_passes;	/* data loop passes outside the read section */
+	unsigned int rcu_errors;	/* the read section closed while not open */
 } m;
 
 static void logc(char c)
@@ -75,6 +78,8 @@ static void logc(char c)
 #define smp_store_release(p, v)	do { *(p) = (v); m.mark_writes++; } while (0)
 #define RTW_INFO(...)		do { } while (0)
 #define RTW_CANNOT_TX(a)	((void)(a), m.cannot_tx)
+#define rtw_rcu_read_lock()	do { m.rcu_depth++; } while (0)
+#define rtw_rcu_read_unlock()	do { if (m.rcu_depth-- <= 0) m.rcu_errors++; } while (0)
 
 static _adapter *m_ad;
 
@@ -130,6 +135,8 @@ static int rtl8814au_xmitframe_complete(_adapter *padapter, struct xmit_priv *px
 	logc('X');
 	if (m.depth != 0)
 		m.locked_passes++;
+	if (m.rcu_depth <= 0)
+		m.unread_passes++;
 	if (pxmitpriv != &padapter->xmitpriv || !pxmitpriv->xmit_draining)
 		m.unmarked++;
 	if (!m.queued) {
@@ -167,6 +174,13 @@ static void run(_adapter *ad, unsigned int queued, unsigned int burst, bool cann
 	CHECK(m.locked_passes == 0);
 	CHECK(m.lock_errors == 0);
 	CHECK(m.depth == 0 && ad->xmitpriv.lock.held == 0);
+	/*
+	 * The data loop runs inside one read section (a station entry it
+	 * reaches is not given back under it), closed before the tasklet
+	 * leaves.
+	 */
+	CHECK(m.unread_passes == 0);
+	CHECK(m.rcu_depth == 0 && m.rcu_errors == 0);
 }
 
 int main(void)

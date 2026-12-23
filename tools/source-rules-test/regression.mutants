@@ -5490,3 +5490,15 @@ perl s/\tsynchronize_rcu\(\);\n\n(\t_enter_critical_bh\(&pstapriv->sta_hash_lock
 mutant regression 2077 (station.rules): the table's teardown lets its work be scheduled again
 file core/rtw_sta_mgt.c
 perl s/\t\tpstapriv->sta_reap_stopped = 1;\n//
+
+mutant regression 2078 (station.rules): a timer fires outside the read section
+file include/osdep_service_linux.h
+perl s/\trtw_rcu_read_lock\(\);\n(\tptimer->function\(ptimer->arg\);\n)\trtw_rcu_read_unlock\(\);\n/$1/
+
+mutant regression 2079 (station.rules): the receive walk closes its read section before the walk ends
+file os_dep/linux/usb_ops_linux.c
+perl s/\trtw_rcu_read_lock\(\);\n(\twhile \(!test_bit\(RTW_RX_URB_HOLD, &precvpriv->rx_urb_flags\)\n)/\trtw_rcu_read_lock();\n\trtw_rcu_read_unlock();\n$1/
+
+mutant regression 2080 (station.rules): the transmit call's dropped frames leave the read section open
+file os_dep/linux/xmit_linux.c
+perl s/(\tgoto exit;\n\ndrop_packet:\n)/\trtw_rcu_read_unlock();\n$1/

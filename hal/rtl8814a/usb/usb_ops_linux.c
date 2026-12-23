@@ -308,6 +308,8 @@ void rtl8814au_xmit_tasklet(unsigned long priv)
 	 */
 	WRITE_ONCE(pxmitpriv->xmit_draining, 1);
 
+	/* the read section a free's grace period waits for (rtw_sta_reap_work()), over the run */
+	rtw_rcu_read_lock();
 	while (1) {
 		if (RTW_CANNOT_TX(padapter)) {
 			RTW_INFO("xmit_tasklet => bDriverStopped or bSurpriseRemoved or bWritePortCancel\n");
@@ -323,6 +325,7 @@ void rtl8814au_xmit_tasklet(unsigned long priv)
 			break;
 
 	}
+	rtw_rcu_read_unlock();
 
 	/*
 	 * Every frame of this run is numbered by now. A frame queued behind
