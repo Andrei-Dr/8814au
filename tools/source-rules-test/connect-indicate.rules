@@ -1,0 +1,14 @@
+# At a connect, cfg80211 is told the BSS from the scan entry the join named
+# (cur_network_scanned), when that entry still matches the network joined by
+# name and address. Scan entries are what beacons and probe responses wrote:
+# frames with the joined BSSID and another name, or none, rewrite them. An
+# entry that does not match is not reported, with a log line; that is no
+# kernel warning. The warning on a missing entry in station mode stays: the
+# join sets the pointer to an entry it keeps in the queue.
+
+rule a station's connect indication reports a scan entry that no longer matches the network joined without a kernel warning
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_indicate_connect
+count 1 rtw_warn_on\(
+rule an IBSS connect indication reports a scan entry that no longer matches the network joined without a kernel warning
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ibss_indicate_connect
+never rtw_warn_on\(
