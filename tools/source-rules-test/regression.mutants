@@ -5078,3 +5078,19 @@ perl s/(\tif \(!rtw_rfctl_chset_is_chbw_valid\(adapter_to_rfctl\(padapter\), off
 mutant regression 2306 (tdls-ch-switch.rules): the side of a TDLS channel switch request is taken from the frame once more behind the question to the channel set
 file core/rtw_tdls.c
 perl s/(\tpchsw_info->off_ch_num = off_ch;\n)(\tpchsw_info->ch_offset = ch_offset;\n)/$1\tch_offset = secondary_ch_offset_to_hal_ch_offset(*(ptr + FIXED_IE + 2));\n$2/
+
+mutant regression 2366 (tdls-ch-switch.rules): a TDLS channel switch request that leaves the link's channel for one the station may not transmit on first is logged and taken
+file core/rtw_tdls.c
+perl s/(may not transmit first on ch%u at width %u on side %u\\n", __func__, off_ch, bw, ch_offset\);\n)\t\treturn _FAIL;\n/$1/
+
+mutant regression 2367 (tdls-ch-switch.rules): a TDLS channel switch request is no longer asked whether the station may transmit first on its channel
+file core/rtw_tdls.c
+perl s/&& !rtw_rfctl_chset_can_beacon\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{/\&\& 0) {/
+
+mutant regression 2368 (tdls-ch-switch.rules): the link's channel is taken as the way back at any width and on any side a TDLS channel switch request names
+file core/rtw_tdls.c
+perl s/\n\t      && \(bw == CHANNEL_WIDTH_20\n\t\t  \|\| \(pmlmeext->cur_bwmode >= CHANNEL_WIDTH_40 && ch_offset == pmlmeext->cur_ch_offset\)\)\)/)/
+
+mutant regression 2369 (tdls-ch-switch.rules): the switch times of a TDLS channel switch request are stored ahead of the question whether the station may transmit first there
+file core/rtw_tdls.c
+perl s/(\tif \(!\(off_ch == pmlmeext->cur_channel\n)/\tptdls_sta->ch_switch_time = switch_time;\n$1/
