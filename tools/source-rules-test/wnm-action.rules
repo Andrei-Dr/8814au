@@ -2,19 +2,25 @@
 #
 # The builder of the WNM action frames (CONFIG_RTW_WNM, which the module's
 # build does not set) writes a dialog token into the BSS transition query
-# and into the BSS transition response. The byte comes from a variable of
-# the builder; a frame built before that variable is given a value carries
-# a byte of the kernel stack out on the air.
+# and into the BSS transition response. The token names the exchange: a
+# response carries the one of the request it answers. The builder had a
+# variable of its own for it that nothing stored, so each frame carried a
+# byte of the kernel stack out on the air.
 #
-# The rule holds that every place the token is written into a frame has a
-# store of it ahead, on the builder's unconditional path and ahead of the
-# switch over the action, whose arms are jumped into. It does not hold
-# which value that is: a response should carry the token of its request,
-# and no caller hands the builder one.
+# The rule holds the way the token now takes: the reader of the request
+# keeps it (the third byte of the frame's body, inside the fixed part whose
+# length it has checked), the handler passes what the reader kept, behind
+# the reader's verdict, and the builder writes its parameter into the two
+# frames: it has no variable of that name and stores nothing in it.
 
-rule the dialog token a WNM action frame carries is a value its builder stored, not what the stack held
-in core/rtw_mlme_ext.c under CONFIG_RTW_WNM
-each &\(dialog_token\) => dialog_token = 0;
+rule the dialog token of a BSS transition response is the one of the request it answers, kept by the request's reader and handed to the builder
 in core/rtw_mlme_ext.c rtw_wnm_issue_action under CONFIG_RTW_WNM
-order dialog_token = 0; => switch \(action\) \{
+need ^void rtw_wnm_issue_action\(_adapter \*padapter, u8 action, u8 reason, u8 dialog_token\) \{$
+never ^u8 [^(=]*dialog_token
+never dialog_token =
 count 2 &\(dialog_token\)
+in core/rtw_mlme_ext.c rtw_wnm_process_btm_req under CONFIG_RTW_WNM
+order if \(rtw_wnm_btm_req_parse\(pframe, frame_len, &req\)\) => rtw_wnm_issue_action\(padapter, RTW_WLAN_ACTION_WNM_BTM_RSP, reason, req\.dialog_token\);
+count 1 rtw_wnm_issue_action\(
+in include/rtw_wnm_btm.h rtw_wnm_btm_req_parse
+need ^req->dialog_token = body\[2\];$

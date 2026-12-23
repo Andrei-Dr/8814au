@@ -47,7 +47,7 @@ static int parse(const u8 *src, u32 len, struct rtw_wnm_btm_req *req)
 
 static int all_zero(const struct rtw_wnm_btm_req *req)
 {
-	return !req->req_mode && !req->validity_interval && !req->term_included && !req->disassoc_timer &&
+	return !req->dialog_token && !req->req_mode && !req->validity_interval && !req->term_included && !req->disassoc_timer &&
 	       !req->term_duration && !req->term_tsf && !req->cand_off;
 }
 
@@ -62,6 +62,7 @@ static void test_fixed(void)
 	CHECK(parse(f, 7, &req) == 0, "a request of its fixed part alone is refused");
 	CHECK(req.req_mode == 0x04 && req.disassoc_timer == 0x1234 && req.validity_interval == 0x99,
 	      "fixed fields: mode %#x timer %#x interval %#x", req.req_mode, req.disassoc_timer, req.validity_interval);
+	CHECK(req.dialog_token == 0x42, "the dialog token of the request is read as %#x", req.dialog_token);
 	CHECK(req.cand_off == 7 && !req.term_included && !req.term_tsf && !req.term_duration,
 	      "a request without optional fields: candidates at %u, termination %u", req.cand_off, req.term_included);
 	CHECK(parse(f, sizeof(f), &req) == 0 && req.cand_off == 7, "the candidate list does not start behind the fixed part");

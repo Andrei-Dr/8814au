@@ -84,6 +84,14 @@ mutant "the mode bits name each other's field" rtw_wnm_btm.h \
 	's/(#define RTW_WNM_BTM_MODE_TERM_INCLUDED\t)0x08/${1}0x10/; s/(#define RTW_WNM_BTM_MODE_ESS_DISASSOC\t)0x10/${1}0x08/'
 mutant "the disassociation timer is read big endian" rtw_wnm_btm.h \
 	's/\(u16\)\(body\[4\] \| \(body\[5\] << 8\)\)/(u16)(body[5] | (body[4] << 8))/'
+mutant "the dialog token of the request is not kept" rtw_wnm_btm.h \
+	's/\treq->dialog_token = body\[2\];\n//'
+mutant "a refused request leaves a dialog token behind" rtw_wnm_btm.h \
+	's/\treq->dialog_token = 0;\n//'
+mutant "the dialog token is read from the action byte" rtw_wnm_btm.h \
+	's/req->dialog_token = body\[2\]/req->dialog_token = body[1]/'
+mutant "the dialog token is read from the request mode" rtw_wnm_btm.h \
+	's/req->dialog_token = body\[2\]/req->dialog_token = body[3]/'
 mutant "the termination TSF is read big endian" rtw_wnm_btm.h \
 	's/\(u64\)body\[off \+ 2 \+ i\] << \(8 \* i\)/(u64)body[off + 2 + i] << (8 * (7 - i))/'
 mutant "the termination duration is read from the TSF" rtw_wnm_btm.h \
