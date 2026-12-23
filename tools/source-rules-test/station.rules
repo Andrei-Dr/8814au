@@ -1221,3 +1221,19 @@ count 1 session = READ_ONCE\(psta->session\);
 rule a failed probe stops the primary's command thread before it stops and frees the virtual interfaces
 in os_dep/linux/usb_intf.c rtw_drv_init under CONFIG_CONCURRENT_MODE
 order rtw_set_drv_stopped\(padapter\); => rtw_stop_cmd_thread\(padapter\); => rtw_drv_stop_vir_ifaces\(dvobj\); => rtw_drv_free_vir_ifaces\(dvobj\);
+
+# An ad hoc master holds no link until its first peer joins (the link is
+# reported at that peer's association), and a leave that asked for the link
+# alone left a master without a peer in ad hoc mode, beaconing an IBSS the
+# user had left while cfg80211 took the interface as left. A leave runs the
+# path of a linked leave for a master too: rtw_set_802_11_infrastructure_mode()
+# queues the disconnect that stops the beacon for an old ad hoc mode and sets
+# the station mode, and rtw_setopmode_cmd() sets it in the hardware. A member
+# that joined another's network and has no link yet is not beaconing and is
+# left as before.
+rule a leave of an ad hoc interface ends a master that has no peer yet as it ends a linked one
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_leave_ibss
+guard if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| WIFI_ADHOC_MASTER_STATE\)\) \{ => rtw_scan_abort\(padapter\); => rtw_setopmode_cmd\(padapter, Ndis802_11Infrastructure, RTW_CMDF_WAIT_ACK\);
+count 1 if \(check_fwstate\(
+count 1 rtw_set_802_11_infrastructure_mode\(padapter, Ndis802_11Infrastructure, 0\)
+count 1 goto leave_ibss;
