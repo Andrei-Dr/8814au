@@ -12694,7 +12694,22 @@ void report_survey_event(_adapter *padapter, union recv_frame *precv_frame)
 	process_80211d(padapter, &psurvey_evt->bss);
 #endif
 
-	if (psurvey_evt->bss.InfrastructureMode == Ndis802_11Infrastructure) {
+	/*
+	 * What a scan entry of an AP writes into the channel set says that
+	 * something was heard ON a channel: the passive mark of a channel
+	 * without radar detection is lifted, and a hidden network is counted
+	 * (a scan for an SSID sends its probe requests on a radar channel that
+	 * has one, sitesurvey_pick_ch_behavior()). The channel of the entry is
+	 * the one its frame NAMES (collect_bss_info(): the DS element, the HT
+	 * operation element, a P2P listen channel), which its sender is free
+	 * to set. So neither is written unless that is the channel the radio is
+	 * on as the frame is taken in, the only receive channel the driver has
+	 * for a frame: one heard elsewhere says nothing of the channel it
+	 * names, and would let a sender unlock any channel of the plan from
+	 * where it stands.
+	 */
+	if (psurvey_evt->bss.InfrastructureMode == Ndis802_11Infrastructure
+	    && psurvey_evt->bss.Configuration.DSConfig == rtw_get_oper_ch(padapter)) {
 		u32 bss_ch = psurvey_evt->bss.Configuration.DSConfig;
 		bool dfs_ch = rtw_is_dfs_ch(bss_ch) ? _TRUE : _FALSE;
 		#ifdef CONFIG_DFS
