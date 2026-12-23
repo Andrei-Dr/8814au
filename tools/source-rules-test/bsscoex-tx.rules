@@ -1,0 +1,14 @@
+# A 20/40 BSS coexistence report (issue_action_BSSCoexistPacket()) is a
+# station's to the AP it is linked with: addresses 1 and 3 are the link's
+# BSSID. The end of a scan sent three of them on every interface whose
+# count of 40 MHz intolerant BSSes or of BSSes without HT was above zero
+# (on an AP the count without HT is of its associated stations without
+# HT), so an AP, an ad hoc interface and a station with no link sent them
+# too, to the last BSSID the interface had (an AP to its own address). Only a station linked to
+# its AP sends one now. The check is in the sender, so every caller gets
+# the same answer, and a linked station sends what it sent before
+# (tools/bsscoex-tx-test).
+
+rule only a station linked to its AP sends a 20/40 BSS coexistence report, before it takes a frame buffer
+in core/rtw_mlme_ext.c issue_action_BSSCoexistPacket
+guard if \(!MLME_IS_STA\(padapter\) \|\| !MLME_IS_ASOC\(padapter\)\) => return; before alloc_mgtxmitframe
