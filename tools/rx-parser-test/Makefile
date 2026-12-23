@@ -134,7 +134,9 @@ mode-sites:
 # authentication stage.
 # _issue_assocreq() puts the cached PMKID into its own copy of the RSN
 # element, one with room for the longest element, and sends that copy: the
-# elements of the join are read there and never written.
+# elements of the join are read there and never written. The one put of the
+# RSN element there (by rtw_set_ie() or rtw_mgnt_set_ie(), counted alike) is
+# the room-tested rtw_mgnt_set_ie() of that copy.
 # A station's pairwise key that is taken away ("none") leaves the hardware
 # too: rtw_setstakey_cmd_session() makes a removal for a request that brought
 # no key (no algorithm, no key bytes; made with the BSS's algorithm, the
@@ -487,8 +489,8 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_br_ext.c $(CORE)/rtw_debug.c $(CORE)/rtw_
 	     p && /u8 rsne_buf\[2 \+ 255\];/ { b = 1 } \
 	     p && /rtw_rsn_sync_pmkid\(/ { n++; \
 	          if (index($$0, "rtw_rsn_sync_pmkid(padapter, rsne_buf, pIE->Length + 2, sizeof(rsne_buf), cached ? pmkid : NULL)")) c = 1 } \
-	     p && /rtw_set_ie\(pframe, EID_WPA2, / { m++; \
-	          if (index($$0, "rtw_set_ie(pframe, EID_WPA2, rsne[1], rsne + 2, ")) s = 1 } \
+	     p && /rtw_(mgnt_)?set_ie\((padapter, )?pframe, (end, )?EID_WPA2, / { m++; \
+	          if (index($$0, "rtw_mgnt_set_ie(padapter, pframe, end, EID_WPA2, rsne[1], rsne + 2, ")) s = 1 } \
 	     p && /^}/ { exit } \
 	     END { exit !(b && n == 1 && c && m == 1 && s) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: _issue_assocreq() does not put the cached PMKID into its own copy of the RSN element (room for the longest element) and send that copy"; exit 1; }

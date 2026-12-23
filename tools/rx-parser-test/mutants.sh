@@ -1115,7 +1115,9 @@ mutant "association request: the cached PMKID written into the elements of the j
 mutant "association request: the cached PMKID written into a copy shorter than an element" rtw_mlme_ext.c \
 	's/u8 rsne_buf\[2 \+ 255\];/u8 rsne_buf[255];/'
 mutant "association request: the RSN element sent as the join has it, not as rewritten" rtw_mlme_ext.c \
-	's/rtw_set_ie\(pframe, EID_WPA2, rsne\[1\], rsne \+ 2, /rtw_set_ie(pframe, EID_WPA2, pIE->Length, pIE->data, /'
+	's/rtw_mgnt_set_ie\(padapter, pframe, end, EID_WPA2, rsne\[1\], rsne \+ 2, /rtw_mgnt_set_ie(padapter, pframe, end, EID_WPA2, pIE->Length, pIE->data, /'
+mutant "association request: the RSN element put with no test of the frame's room" rtw_mlme_ext.c \
+	's/rtw_mgnt_set_ie\(padapter, pframe, end, EID_WPA2, /rtw_set_ie(pframe, EID_WPA2, /'
 mutant "association event: a string longer than the event written" mlme_linux.c \
 	's/\t\tif \(sizeof\(head\) \+ 2 \* len \+ 1 > IW_CUSTOM_MAX\)\n\t\t\treturn;\n//'
 mutant "association event: the string compared with its size after it is written" mlme_linux.c \
