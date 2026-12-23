@@ -5334,3 +5334,43 @@ perl s/rtw_csa_frame_protected\(padapter, psta, get_addr2_ptr\(pframe\)/rtw_csa_
 mutant regression 2482 (beacon-link.rules): only a sender that is not the link's AP acts at once
 file core/rtw_wlan_util.c
 perl s/return _rtw_memcmp\(ta, get_my_bssid/return !_rtw_memcmp(ta, get_my_bssid/
+
+mutant regression 2483 (beacon-link.rules): a mode-1 element holds transmission for a target the plan in force lacks
+file core/rtw_wlan_util.c
+perl s/u8 plan_has = ch && rtw_rfctl_chset_has_ch\(rfctl, ch\);/u8 plan_has = 1;/
+
+mutant regression 2484 (beacon-link.rules): a canceled switch keeps the station silent
+file core/rtw_wlan_util.c
+perl s/\trtw_csa_hold_release\(padapter, op\.release\);\n//
+
+mutant regression 2485 (beacon-link.rules): a pending switch takes over the hold of another switch on its way
+file core/rtw_wlan_util.c
+perl s/\t\tif \(!rfctl->csa_ch\)\n\t\t\trfctl->csa_ch = op\.take;/\t\tif (1)\n\t\t\trfctl->csa_ch = op.take;/
+
+mutant regression 2486 (beacon-link.rules): a hold that could not be taken is later let go as the pending switch's
+file core/rtw_wlan_util.c
+perl s/\t\t\trtw_csa_pend_take_failed\(&pmlmepriv->csa_pend, op\.take\);\n//
+
+mutant regression 2487 (beacon-link.rules): a confirmed switch finds its own hold and never acts
+file core/rtw_wlan_util.c
+perl s/if \(rfctl->csa_ch && \(!owned \|\| rfctl->csa_ch != owned\)\)/if (rfctl->csa_ch)/
+
+mutant regression 2488 (beacon-link.rules): letting go of the pending switch's hold clears another switch's
+file core/rtw_wlan_util.c
+perl s/if \(ch && rfctl->csa_ch == ch\)/if (ch)/
+
+mutant regression 2489 (beacon-link.rules): the hold outlives a lost link or an interface taken down
+file core/rtw_mlme_ext.c
+perl s/\trtw_csa_pend_end\(padapter\);\n#endif\n\n\tif \(MLME_IS_AP\(padapter\)\)/#endif\n\n\tif (MLME_IS_AP(padapter))/
+
+mutant regression 2490 (beacon-link.rules): a new link starts silent under the hold of the link before
+file core/rtw_mlme_ext.c
+perl s/(\tpmlmepriv->bcn_keys_differ_told = _FALSE;\n#ifdef CONFIG_DFS\n)\trtw_csa_pend_end\(padapter\);\n/$1/
+
+mutant regression 2491 (beacon-link.rules): a protected switch leaves the pending switch and its hold behind
+file core/rtw_wlan_util.c
+perl s/owned = rtw_csa_pend_reset\(&pmlmepriv->csa_pend\);/owned = 0;/
+
+mutant regression 2492 (beacon-link.rules): the mode is read from the count byte of the element
+file core/rtw_wlan_util.c
+perl s/\*mode = ie\.data\[0\];/*mode = ie.data[2];/
