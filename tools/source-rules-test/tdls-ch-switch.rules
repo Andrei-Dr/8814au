@@ -1,0 +1,27 @@
+# A channel switch request of a TDLS peer. Only a build with CONFIG_TDLS and
+# CONFIG_TDLS_CH_SW has the handler (the default build has neither), and the
+# handler refuses every request unless the module was loaded with
+# rtw_wifi_spec=1 (off by default).
+#
+# A peer of a direct link asks the station to move the link to another
+# channel. On_TDLS_Ch_Switch_Req() stored what the request named as it read
+# it, and the command that follows tunes the radio to what is stored and
+# transmits there: nothing asked the channel set in force, and a request the
+# handler refused for how its frame ends had stored its channel already.
+#
+# The handler reads the request into values of its own, asks the channel set
+# about the channel at the width and on the side the request names, and only
+# then stores anything of the request. A request that names no side has none.
+#
+# How the frame itself is read (its fixed fields, each element whole) is held
+# by the rules of mgnt-seq.rules; tools/tdls-chsw-test runs the handler's own
+# text against frames.
+
+rule a TDLS channel switch request is stored only after the channel set in force was asked about its channel, width and side, and a refused one stores nothing
+in core/rtw_tdls.c On_TDLS_Ch_Switch_Req under CONFIG_TDLS CONFIG_TDLS_CH_SW
+need ^bw = ch_offset \? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20;$
+guard if \(!rtw_rfctl_chset_is_chbw_valid\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{ => return _FAIL; before (pchsw_info->|ptdls_sta->|chsw_info\.)[a-z_.0-9]+(\[[A-Za-z0-9_+ ]*\])? ?[-+|&^]?=[^=]|ATOMIC_SET\(|_set_timer\(|_rtw_memcpy\(|_cancel_timer_ex\(|rtw_tdls_cmd\(
+order bw = ch_offset \? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20; => if \(!rtw_rfctl_chset_is_chbw_valid\(adapter_to_rfctl\(padapter\), off_ch, bw, ch_offset\)\) \{ => pchsw_info->off_ch_num = off_ch; => pchsw_info->ch_offset = ch_offset;
+only pchsw_info->off_ch_num ?[-+|&^]?=[^=] => ^pchsw_info->off_ch_num = off_ch;$
+only pchsw_info->ch_offset ?[-+|&^]?=[^=] => ^pchsw_info->ch_offset = ch_offset;$
+only (^|[^_a-z])(off_ch|ch_offset|bw) ?[-+|&^]?=[^=] => ^(off_ch = \*\(ptr \+ 2\);|off_ch = 44;|ch_offset = HAL_PRIME_CHNL_OFFSET_(DONT_CARE|LOWER|UPPER);|bw = ch_offset \? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20;|pchsw_info->ch_offset = ch_offset;)$
