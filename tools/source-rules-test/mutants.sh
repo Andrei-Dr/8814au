@@ -28,7 +28,7 @@ work=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$work"' EXIT
 trap 'exit 130' HUP INT TERM
 tmp=$work/t
-fail=0 total=0
+fail=0 total=0 aborted=0 kept=
 tab=$(printf '\t')
 
 # the configuration symbols of the unmutated tree, once for every run
@@ -44,13 +44,26 @@ if ! SRC="$src" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1; then
 fi
 
 # check <name> <file>: the rules on the tree with $tmp/<file> in place of its file
-# (only the checks of that file run: the others held on the tree as it is)
+# (only the checks of that file run: the others held on the tree as it is).
+# Killed: the pass exits 1 with a FAIL line. Any other non-zero exit, or 1
+# without a FAIL line, is a pass that did not finish: that mutant is ABORTED
+# (no kill is counted for it), and its log is kept in a directory of its own
+# that outlives the run.
 check() {
-	if SRC="$src" OVERLAY="$tmp" ONLY="$2" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1; then
+	SRC="$src" OVERLAY="$tmp" ONLY="$2" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1
+	rc=$?
+	if [ "$rc" = 0 ]; then
 		echo "SURVIVED $1"
 		fail=$((fail + 1))
-	else
+	elif [ "$rc" = 1 ] && grep -q '^FAIL ' "$tmp.log"; then
 		echo "killed   $1"
+	else
+		aborted=$((aborted + 1))
+		if [ -z "$kept" ]; then
+			kept=$(mktemp -d "$PWD/mutant.aborted.XXXXXX") || exit 2
+		fi
+		{ echo "mutant $1"; echo "exit $rc"; cat "$tmp.log"; } >"$kept/$aborted.log"
+		echo "ABORTED  $1 (exit $rc; log: $kept/$aborted.log)"
 	fi
 }
 
@@ -100,5 +113,8 @@ for m in ./*.mutants; do
 done
 
 rm -rf "$tmp" "$tmp.log" "$tmp.gen" "$tmp.known"
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ] && [ "$total" -gt 0 ]
+echo "$((total - fail - aborted)) of $total mutants killed"
+if [ "$aborted" -gt 0 ]; then
+	echo "$aborted of $total mutants aborted (the rules pass did not finish; logs in $kept)"
+fi
+[ "$fail" -eq 0 ] && [ "$aborted" -eq 0 ] && [ "$total" -gt 0 ]
