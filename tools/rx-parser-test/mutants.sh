@@ -1969,6 +1969,27 @@ mutant "edca: an AIFS past 255 us written as summed" rtw_rx_ie.h \
 mutant "edca: an AIFS of 255 us taken as one past the register" rtw_rx_ie.h \
 	's/return us > 255 \? 255 : us;/return us >= 255 ? 254 : us;/'
 
+mutant "monwalk: a walk for a monitor interface leaves its frames unmarked" rtl8814a_rxparse.h \
+	's/pkt->for_monitor = agg->keep_fcs;/pkt->for_monitor = 0;/'
+mutant "monwalk: a walk that only passes errors marks its frames" rtl8814a_rxparse.h \
+	's/pkt->for_monitor = agg->keep_fcs;/pkt->for_monitor = agg->pass_errors;/'
+mutant "monwalk: the FCS a walk kept is not said" rtl8814a_rxparse.h \
+	's/\t\telse\n\t\t\tpkt->fcs_kept = agg->fcs_len;\n//'
+mutant "monwalk: an FCS said kept by a walk that took it off" rtl8814a_rxparse.h \
+	's/\tpkt->fcs_kept = 0;\n/\tpkt->fcs_kept = agg->fcs_len;\n/'
+mutant "monwalk: a frame at a monitor interface is treated" rtw_rx_mon_walk.h \
+	's/if \(rx_monitor \|\| !for_monitor\)/if (!for_monitor)/'
+mutant "monwalk: a frame no walk marked is treated" rtw_rx_mon_walk.h \
+	's/if \(rx_monitor \|\| !for_monitor\)/if (rx_monitor)/'
+mutant "monwalk: an FCS error goes on" rtw_rx_mon_walk.h \
+	's/\tif \(crc_err\)\n\t\treturn RTW_RX_MON_WALK_CRC_ERR;\n//'
+mutant "monwalk: an ICV error goes on" rtw_rx_mon_walk.h \
+	's/\tif \(icv_err\)\n\t\treturn RTW_RX_MON_WALK_ICV_ERR;\n//'
+mutant "monwalk: a frame with both errors counted as an ICV error" rtw_rx_mon_walk.h \
+	's/(\tif \(crc_err\)\n\t\treturn RTW_RX_MON_WALK_CRC_ERR;\n)(\tif \(icv_err\)\n\t\treturn RTW_RX_MON_WALK_ICV_ERR;\n)/$2$1/'
+mutant "monwalk: the kept FCS stays on" rtw_rx_mon_walk.h \
+	's/return fcs_kept \? RTW_RX_MON_WALK_TRIM : RTW_RX_MON_WALK_ASIS;/return RTW_RX_MON_WALK_ASIS;/'
+
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"
 echo "$((total - fail)) of $total mutants killed"

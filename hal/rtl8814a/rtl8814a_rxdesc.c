@@ -34,6 +34,8 @@ void rtl8814a_rx_fill_attrib(struct rx_pkt_attrib *pattrib, const struct rtl8814
 	pattrib->pkt_len = pkt->len;
 	pattrib->crc_err = pkt->crc_err;
 	pattrib->icv_err = pkt->icv_err;
+	pattrib->for_monitor = pkt->for_monitor;
+	pattrib->fcs_kept = pkt->fcs_kept;
 	pattrib->drvinfo_sz = pkt->drvinfo_sz;
 	pattrib->shift_sz = pkt->shift_sz;
 	pattrib->physt = pkt->phy_status != NULL;

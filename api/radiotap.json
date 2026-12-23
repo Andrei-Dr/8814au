@@ -118,7 +118,7 @@
       },
       {
         "flag": "FCS",
-        "when": "MLME_IS_MONITOR(padapter) && rtw_hal_rcr_check(padapter, RCR_APPFCS)"
+        "when": "pattrib->for_monitor && rtw_hal_rcr_check(padapter, RCR_APPFCS)"
       },
       {
         "flag": "BADFCS",

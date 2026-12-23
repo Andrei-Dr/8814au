@@ -42,12 +42,14 @@ enum rtw_rx_mon_walk_res {
 static inline enum rtw_rx_mon_walk_res
 rtw_rx_mon_walk_fix(u8 rx_monitor, u8 for_monitor, u8 crc_err, u8 icv_err, u8 fcs_kept)
 {
-	(void)rx_monitor;
-	(void)for_monitor;
-	(void)crc_err;
-	(void)icv_err;
-	(void)fcs_kept;
-	return RTW_RX_MON_WALK_ASIS;
+	if (rx_monitor || !for_monitor)
+		return RTW_RX_MON_WALK_ASIS;
+	/* as the walk tells the two: an FCS error first */
+	if (crc_err)
+		return RTW_RX_MON_WALK_CRC_ERR;
+	if (icv_err)
+		return RTW_RX_MON_WALK_ICV_ERR;
+	return fcs_kept ? RTW_RX_MON_WALK_TRIM : RTW_RX_MON_WALK_ASIS;
 }
 
 #endif /* __RTW_RX_MON_WALK_H__ */

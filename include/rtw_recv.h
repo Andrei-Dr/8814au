@@ -250,6 +250,14 @@ struct rx_pkt_attrib	{
 	u8	icv_len;
 	u8	crc_err;
 	u8	icv_err;
+	/*
+	 * The walk of its USB transfer was one for a monitor interface, and
+	 * left fcs_kept bytes of FCS at its end: what recv_func() gives the
+	 * frame at an interface that is not one (rtw_rx_mon_walk.h). In the
+	 * padding ahead of pn: the structure does not grow.
+	 */
+	u8	for_monitor;
+	u8	fcs_kept;
 
 	/*
 	 * Packet number of a frame protected with CCMP or TKIP (of the first

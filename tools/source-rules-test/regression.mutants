@@ -3971,3 +3971,43 @@ perl s/AIFS = rtw_wmm_aifs_us\(rtw_wmm_aifsn\(pmlmeinfo->WMM_param\.ac_param\[i\
 mutant regression 2233 (wmm-edca.rules): the AIFS user space sets for a queue is the plain product again
 file os_dep/linux/ioctl_cfg80211.c
 perl s/AIFS = rtw_wmm_aifs_us\(params->aifs, pmlmeinfo->slotTime, aSifsTime\);/AIFS = params->aifs * pmlmeinfo->slotTime + aSifsTime;/
+
+mutant regression 1830 (rx-mon-walk.rules): the walk's monitor mark is not copied into the frame's attributes
+file hal/rtl8814a/rtl8814a_rxdesc.c
+perl s/\tpattrib->for_monitor = pkt->for_monitor;\n//
+
+mutant regression 1831 (rx-mon-walk.rules): the FCS bytes the walk kept are not copied into the frame's attributes
+file hal/rtl8814a/rtl8814a_rxdesc.c
+perl s/\tpattrib->fcs_kept = pkt->fcs_kept;\n//
+
+mutant regression 1832 (rx-mon-walk.rules): the mark is copied before the attributes are cleared
+file hal/rtl8814a/rtl8814a_rxdesc.c
+perl s/(\t_rtw_memset\(pattrib, 0, sizeof\(struct rx_pkt_attrib\)\);\n)((?:.*\n)*?)(\tpattrib->for_monitor = pkt->for_monitor;\n)/$3$1$2/
+
+mutant regression 1833 (rx-mon-walk.rules): a frame walked for a monitor interface goes on untreated at any other
+file core/rtw_recv.c
+perl s/\tfix = rtw_rx_mon_walk_fix\(rx_monitor, [^\n]*\n//
+
+mutant regression 1834 (rx-mon-walk.rules): the treatment reads the interface's mode again
+file core/rtw_recv.c
+perl s/fix = rtw_rx_mon_walk_fix\(rx_monitor, /fix = rtw_rx_mon_walk_fix(check_fwstate(mlmepriv, WIFI_MONITOR_STATE) ? 1 : 0, /
+
+mutant regression 1835 (rx-mon-walk.rules): a frame with an FCS or ICV error is counted and freed and still goes on
+file core/rtw_recv.c
+perl s/(\t\tret = _FAIL;\n)\t\tgoto exit;\n(\t\}\n\tif \(fix == RTW_RX_MON_WALK_TRIM\))/$1$2/
+
+mutant regression 1836 (rx-mon-walk.rules): a dropped error frame is not freed
+file core/rtw_recv.c
+perl s/\t\trtw_free_recvframe\(rframe, &padapter->recvpriv\.free_recv_queue\);\n(\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n\tif \(fix == RTW_RX_MON_WALK_TRIM\))/$1/
+
+mutant regression 1837 (rx-mon-walk.rules): the FCS a walk for a monitor interface kept stays on the frame at any other
+file core/rtw_recv.c
+perl s/\t\trecvframe_pull_tail\(rframe, prxattrib->fcs_kept\);\n//
+
+mutant regression 1838 (rx-mon-walk.rules): radiotap says the FCS is there by the mode of the interface that delivers the frame
+file core/rtw_recv.c
+perl s/if \(pattrib->for_monitor && rtw_hal_rcr_check\(padapter, RCR_APPFCS\)\)/if (MLME_IS_MONITOR(padapter) && rtw_hal_rcr_check(padapter, RCR_APPFCS))/
+
+mutant regression 1839 (rx-mon-walk.rules): radiotap says the FCS is there for a marked frame without the MAC appending one
+file core/rtw_recv.c
+perl s/if \(pattrib->for_monitor && rtw_hal_rcr_check\(padapter, RCR_APPFCS\)\)/if (pattrib->for_monitor)/

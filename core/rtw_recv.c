@@ -18,6 +18,7 @@
 #include <hal_data.h>
 #include <rtw_rx_body.h>
 #include <rtw_rx_defrag.h>
+#include <rtw_rx_mon_walk.h>
 
 #ifdef CONFIG_NEW_SIGNAL_STAT_PROCESS
 static void rtw_signal_stat_timer_hdl(void *ctx);
@@ -5520,8 +5521,12 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		rtap.flags |= IEEE80211_RADIOTAP_F_WEP;
 	if (pattrib->mfrag)
 		rtap.flags |= IEEE80211_RADIOTAP_F_FRAG;
-	/* monitor mode keeps the FCS the MAC appends (RCR_APPFCS) */
-	if (MLME_IS_MONITOR(padapter) && rtw_hal_rcr_check(padapter, RCR_APPFCS))
+	/*
+	 * the FCS the MAC appends (RCR_APPFCS) is on the frame when the walk of
+	 * its transfer was one for a monitor interface, whatever the mode of
+	 * the interface that delivers it (rtw_rx_mon_walk.h)
+	 */
+	if (pattrib->for_monitor && rtw_hal_rcr_check(padapter, RCR_APPFCS))
 		rtap.flags |= IEEE80211_RADIOTAP_F_FCS;
 	if (pattrib->crc_err)
 		rtap.flags |= IEEE80211_RADIOTAP_F_BADFCS;
@@ -5931,11 +5936,15 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 	struct recv_priv *recvpriv = &padapter->recvpriv;
 	struct security_priv *psecuritypriv = &padapter->securitypriv;
 	struct mlme_priv *mlmepriv = &padapter->mlmepriv;
+	enum rtw_rx_mon_walk_res fix;
+	u8 rx_monitor;
 #ifdef CONFIG_CUSTOMER_ALIBABA_GENERAL
 	u8 type;
 	u8 *ptr = rframe->u.hdr.rx_data;
 #endif
-	if (check_fwstate(mlmepriv, WIFI_MONITOR_STATE)) {
+	/* read once: the treatment of a frame walked for a monitor interface goes by it too */
+	rx_monitor = check_fwstate(mlmepriv, WIFI_MONITOR_STATE) ? 1 : 0;
+	if (rx_monitor) {
 		/* monitor mode: a frame that did not reach the stack is not received */
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 24))
 		ret = recv_frame_monitor(padapter, rframe);
@@ -5943,8 +5952,27 @@ int recv_func(_adapter *padapter, union recv_frame *rframe)
 		ret = _SUCCESS;
 #endif
 		goto exit;
-	} else
-		{}
+	}
+
+	/*
+	 * A frame the walk of its transfer handed on for a monitor interface,
+	 * here at one that is not (the mode changed since, or the frame is
+	 * another interface's; rtw_rx_mon_walk.h): what the walk does for this
+	 * interface is done here, ahead of the receive path. An FCS or ICV
+	 * error is dropped and counted as the walk counts it, and the FCS
+	 * comes off.
+	 */
+	fix = rtw_rx_mon_walk_fix(rx_monitor, prxattrib->for_monitor, prxattrib->crc_err, prxattrib->icv_err, prxattrib->fcs_kept);
+	if (fix == RTW_RX_MON_WALK_CRC_ERR || fix == RTW_RX_MON_WALK_ICV_ERR) {
+		rtw_rx_drop(&padapter->recvpriv, fix == RTW_RX_MON_WALK_CRC_ERR ? RTW_RX_SKIP_CRC_ERR : RTW_RX_SKIP_ICV_ERR);
+		rtw_free_recvframe(rframe, &padapter->recvpriv.free_recv_queue);
+		ret = _FAIL;
+		goto exit;
+	}
+	if (fix == RTW_RX_MON_WALK_TRIM) {
+		recvframe_pull_tail(rframe, prxattrib->fcs_kept);
+		prxattrib->pkt_len -= prxattrib->fcs_kept;
+	}
 #ifdef CONFIG_CUSTOMER_ALIBABA_GENERAL
 	type = GetFrameType(ptr);
 	if ((type == WIFI_DATA_TYPE)&& check_fwstate(mlmepriv, WIFI_STATION_STATE)) {

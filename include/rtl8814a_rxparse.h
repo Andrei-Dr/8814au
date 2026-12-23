@@ -129,7 +129,7 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 	pkt->icv_err = (dw0 >> 15) & 0x1;
 	pkt->drvinfo_sz = drvinfo_sz;
 	pkt->shift_sz = shift_sz;
-	pkt->for_monitor = 0;
+	pkt->for_monitor = agg->keep_fcs;
 	pkt->fcs_kept = 0;
 
 	/* at most 24 + 120 + 3 + 16383: no overflow */
@@ -190,6 +190,8 @@ rtl8814a_rx_agg_next(struct rtl8814a_rx_agg *agg, struct rtl8814a_rx_pkt *pkt)
 			return RTL8814A_RX_RUNT;
 		if (!agg->keep_fcs)
 			pkt_len -= agg->fcs_len;
+		else
+			pkt->fcs_kept = agg->fcs_len;
 		if (dw0 & (1u << 26))
 			pkt->phy_status = desc + RTL8814A_RXD_SIZE;
 		res = RTL8814A_RX_FRAME;
