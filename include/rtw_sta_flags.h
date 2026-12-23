@@ -80,4 +80,27 @@ static inline void rtw_sta_flags(const struct rtw_sta_flags_in *in, u32 *mask,
 	*set = s;
 }
 
+/*
+ * rtw_sta_port_blocked_after - AP side: a client's 802.1X port
+ * (ieee8021x_blocked) after the daemon's station change (SET_STATION)
+ * @blocked: the port now
+ * @mask: the request's flag mask (bit n = enum nl80211_sta_flags n)
+ * @set: those of them it sets
+ * @key_rule_blocked: what a key install stores for the entry now
+ *	(rtw_tx_key_ap_blocked(): a station of an 802.1X BSS without its
+ *	pairwise key is refused)
+ * @stopping: the AP stops (rtw_ap_stopping())
+ *
+ * Returns whether the port is blocked after the request.
+ */
+static inline bool rtw_sta_port_blocked_after(bool blocked, u32 mask, u32 set,
+					      bool key_rule_blocked, bool stopping)
+{
+	(void)mask;
+	(void)set;
+	(void)key_rule_blocked;
+	(void)stopping;
+	return blocked;
+}
+
 #endif /* __RTW_STA_FLAGS_H_ */

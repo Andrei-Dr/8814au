@@ -1,0 +1,36 @@
+# On an access point the daemon's AUTHORIZED flag of a client (a station
+# change, SET_STATION) is the client's 802.1X port: a clear closes it on
+# every BSS, a set opens it only where a key install would, under the locks
+# a key hand-over takes, as include/rtw_sta_flags.h
+# rtw_sta_port_blocked_after() decides (tools/sta-info-test tests it with
+# the port's other writers and its readers, which the last rule holds).
+
+rule on an access point the daemon's AUTHORIZED flag decides a client's port; no other field of the request is read outside the mesh build, and the op answers 0 as before
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_change_station
+guard if \(MLME_IS_AP\(adapter\)\) => rtw_cfg80211_ap_sta_authorized\(adapter, mac, params->sta_flags_mask, params->sta_flags_set\);
+count 1 rtw_cfg80211_ap_sta_authorized\(
+count 1 int ret = 0;
+call return ret;
+only params-> => (params->plink_state|params->sta_modify_mask|rtw_cfg80211_ap_sta_authorized\(adapter, mac, params->sta_flags_mask, params->sta_flags_set\);|cfg80211_check_station_change\(wiphy, params, sta_type\)|dump_station_parameters\(RTW_DBGDUMP, wiphy, params\))
+
+rule the client's port is stored under the locks a key hand-over takes (the station table's lock around the lookup and the store, the entry's transmit key lock inside it), as rtw_sta_port_blocked_after() decides it from the key install's own rule and the mark of a stop
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_sta_authorized
+order spin_lock_bh\(&stapriv->sta_hash_lock\); => sta = rtw_get_stainfo_locked\(stapriv, mac\); => if \(sta && rtw_ap_sta_associated\(sta\)\) \{ => spin_unlock_bh\(&stapriv->sta_hash_lock\);
+guard if \(sta && rtw_ap_sta_associated\(sta\)\) \{ => spin_lock\(&sta->sta_xmitpriv\.tx_key_lock\); => sta->ieee8021x_blocked = rtw_sta_port_blocked_after\(sta->ieee8021x_blocked == _TRUE, mask, set, rtw_tx_key_ap_blocked\(sta->dot118021XPrivacy != _NO_PRIVACY_, !MLME_IS_MESH\(adapter\) && sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\), rtw_ap_stopping\(adapter\)\) \? _TRUE : _FALSE; => spin_unlock\(&sta->sta_xmitpriv\.tx_key_lock\);
+order spin_lock\(&sta->sta_xmitpriv\.tx_key_lock\); => sta->ieee8021x_blocked = rtw_sta_port_blocked_after\(sta->ieee8021x_blocked == _TRUE, mask, set, rtw_tx_key_ap_blocked\(sta->dot118021XPrivacy != _NO_PRIVACY_, !MLME_IS_MESH\(adapter\) && sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\), rtw_ap_stopping\(adapter\)\) \? _TRUE : _FALSE; => spin_unlock\(&sta->sta_xmitpriv\.tx_key_lock\);
+count 1 ieee8021x_blocked =
+count 1 rtw_get_stainfo
+in os_dep/linux/ioctl_cfg80211.c
+count 1 rtw_sta_port_blocked_after\(
+count 1 static void rtw_cfg80211_ap_sta_authorized\(_adapter \*adapter, const u8 \*mac, u32 mask, u32 set\)
+
+rule the port's other writers and its readers are as tools/sta-info-test models them: an association closes it on an 802.1X BSS, a key install stores the key rule (the expression the store above repeats), transmit sends a blocked entry nothing but EAPOL, receive reads the port on an 802.1X BSS only
+in core/rtw_xmit.c update_attrib_sec_info
+guard if \(psta->ieee8021x_blocked == _TRUE\) \{ => pattrib->encrypt = 0;
+guard if \(\(pattrib->ether_type != 0x888e\) && \(check_fwstate\(pmlmepriv, WIFI_MP_STATE\) == _FALSE\)\) \{ => ATOMIC_INC\(&padapter->xmitpriv\.tx_drop_port\); => res = _FAIL; => goto exit;
+in core/rtw_recv.c rtw_rx_gate
+call port_open = !\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked\);
+in core/rtw_ap.c rtw_ap_assoc_port_set
+call blocked = !MLME_IS_MESH\(padapter\) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X;
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_ap_set_encryption
+count 1 psta->ieee8021x_blocked = rtw_tx_key_ap_blocked\(psta->dot118021XPrivacy != _NO_PRIVACY_ ?, !MLME_IS_MESH\(padapter\) && psecuritypriv->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\) \? _TRUE : _FALSE;

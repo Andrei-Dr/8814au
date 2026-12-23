@@ -1212,6 +1212,181 @@ static void test_sta_flags_all(void)
 	}
 }
 
+/*
+ * The port after the daemon's station change, for every input: a request
+ * without AUTHORIZED in its mask leaves it, a clear closes it, a set opens
+ * a closed one only where a key install would and never on an AP that
+ * stops; outside a stop a set never closes an open one.
+ */
+static void test_sta_port_after_all(void)
+{
+	unsigned int v;
+
+	for (v = 0; v < 64; v++) {
+		bool blocked = v & 1, in_mask = v & 2, authorize = v & 4;
+		bool key_rule = v & 8, stopping = v & 16, other = v & 32;
+		u32 mask = (in_mask ? SF(AUTHORIZED) : 0)
+			   | (other ? SF(WME) | SF(MFP) | SF(SHORT_PREAMBLE) : 0);
+		u32 set = (authorize ? SF(AUTHORIZED) : 0) | (other ? SF(WME) : 0);
+		bool want;
+
+		if (!in_mask)
+			want = blocked;
+		else if (!authorize || stopping)
+			want = true;
+		else
+			want = blocked && key_rule;
+		CHECK(rtw_sta_port_blocked_after(blocked, mask, set, key_rule, stopping) == want);
+	}
+}
+
+static void test_sta_port_after_fixed(void)
+{
+	/* hostapd_set_sta_flags() without AUTHORIZED (WME, MFP, preamble): no change */
+	CHECK(!rtw_sta_port_blocked_after(false, SF(WME) | SF(MFP) | SF(SHORT_PREAMBLE), SF(WME),
+					  false, false));
+	CHECK(rtw_sta_port_blocked_after(true, SF(WME) | SF(MFP) | SF(SHORT_PREAMBLE), SF(WME),
+					 false, false));
+	/* a clear closes the port of a BSS without key management too */
+	CHECK(rtw_sta_port_blocked_after(false, SF(AUTHORIZED), 0, false, false));
+	/* a set opens a closed port where a key install would */
+	CHECK(!rtw_sta_port_blocked_after(true, SF(AUTHORIZED), SF(AUTHORIZED), false, false));
+	/* never on an 802.1X BSS for a station without its pairwise key */
+	CHECK(rtw_sta_port_blocked_after(true, SF(AUTHORIZED), SF(AUTHORIZED), true, false));
+	/* outside a stop a set never closes an open port */
+	CHECK(!rtw_sta_port_blocked_after(false, SF(AUTHORIZED), SF(AUTHORIZED), true, false));
+	/* an AP that stops opens nothing */
+	CHECK(rtw_sta_port_blocked_after(true, SF(AUTHORIZED), SF(AUTHORIZED), false, true));
+	/* a stop closes every port: a set or a clear then closes, other flags change nothing */
+	CHECK(rtw_sta_port_blocked_after(false, SF(AUTHORIZED), SF(AUTHORIZED), false, true));
+	CHECK(rtw_sta_port_blocked_after(false, SF(AUTHORIZED), 0, false, true));
+	CHECK(!rtw_sta_port_blocked_after(false, SF(WME), SF(WME), false, true));
+}
+
+/*
+ * The port's other writers and its readers, as the driver has them
+ * (tools/source-rules-test/sta-authorized.rules holds those lines): an association stores "blocked" on an 802.1X BSS
+ * (rtw_ap_assoc_port_set()), a key install stores rtw_tx_key_ap_blocked()
+ * (no key on an 802.1X BSS); transmit sends a blocked entry nothing but
+ * EAPOL (update_attrib_sec_info()), receive reads the port on an 802.1X
+ * BSS only (rtw_rx_gate()).
+ */
+static bool port_assoc(bool dot1x)
+{
+	return dot1x;
+}
+
+static bool port_key_rule(bool has_key, bool dot1x)
+{
+	return !has_key && dot1x;
+}
+
+static bool port_tx_sends(bool blocked, bool eapol)
+{
+	return !blocked || eapol;
+}
+
+static bool port_rx_takes(bool dot1x, bool blocked)
+{
+	return !(dot1x && blocked);
+}
+
+static bool port_dump_authorized(bool blocked)
+{
+	struct rtw_sta_flags_in in;
+	u32 mask, set;
+
+	memset(&in, 0, sizeof(in));
+	in.ap_role = true;
+	in.authenticated = true;
+	in.associated = true;
+	in.port_blocked = blocked;
+	rtw_sta_flags(&in, &mask, &set);
+	return (mask & SF(AUTHORIZED)) && (set & SF(AUTHORIZED));
+}
+
+/*
+ * A WPS push-button enrollment on an open BSS (hostapd 2.10 forces its
+ * EAPOL machine for the enrollee), then the enrollee's plain association.
+ */
+static void test_sta_port_wps_open(void)
+{
+	const bool dot1x = false;
+	bool blocked;
+
+	blocked = port_assoc(dot1x);
+	CHECK(!blocked);
+	/* AUTH_PAE DISCONNECTED at its association: AUTHORIZED cleared */
+	blocked = rtw_sta_port_blocked_after(blocked, SF(AUTHORIZED), 0,
+					     port_key_rule(false, dot1x), false);
+	CHECK(blocked);
+	/* EAP-WSC goes both ways; data toward the station does not */
+	CHECK(port_tx_sends(blocked, true));
+	CHECK(port_rx_takes(dot1x, blocked));
+	CHECK(!port_tx_sends(blocked, false));
+	CHECK(!port_dump_authorized(blocked));
+	/* the station flags of a later request carry no AUTHORIZED: no change */
+	blocked = rtw_sta_port_blocked_after(blocked, SF(WME) | SF(MFP) | SF(SHORT_PREAMBLE), SF(WME),
+					     port_key_rule(false, dot1x), false);
+	CHECK(blocked);
+	/* HELD after the EAP failure: cleared again, then hostapd disconnects it */
+	blocked = rtw_sta_port_blocked_after(blocked, SF(AUTHORIZED), 0,
+					     port_key_rule(false, dot1x), false);
+	CHECK(blocked);
+	/* its next, plain association opens the port: data both ways */
+	blocked = port_assoc(dot1x);
+	CHECK(!blocked);
+	CHECK(port_tx_sends(blocked, false));
+	CHECK(port_rx_takes(dot1x, blocked));
+	CHECK(port_dump_authorized(blocked));
+	/* hostapd's set at a re-association keeps it open */
+	blocked = rtw_sta_port_blocked_after(blocked, SF(AUTHORIZED) | SF(WME), SF(AUTHORIZED) | SF(WME),
+					     port_key_rule(false, dot1x), false);
+	CHECK(!blocked);
+}
+
+/* the joins and rekeys of a keyed BSS, and a de-authorization */
+static void test_sta_port_keyed(void)
+{
+	const bool dot1x = true;
+	bool key = false, blocked;
+
+	/* WPA2-PSK or SAE: association, then WPA_PTK INITIALIZE (key removed, AUTHORIZED cleared) */
+	blocked = port_assoc(dot1x);
+	blocked = rtw_sta_port_blocked_after(blocked, SF(AUTHORIZED), 0, port_key_rule(key, dot1x), false);
+	CHECK(blocked);
+	CHECK(port_tx_sends(blocked, true));
+	CHECK(!port_tx_sends(blocked, false));
+	/* PTKINITDONE: the key install opens the port, the set after it keeps it open */
+	key = true;
+	blocked = port_key_rule(key, dot1x);
+	CHECK(!blocked);
+	blocked = rtw_sta_port_blocked_after(blocked, SF(AUTHORIZED), SF(AUTHORIZED),
+					     port_key_rule(key, dot1x), false);
+	CHECK(!blocked);
+	/* pairwise rekey: no clear, the set again after the new key */
+	blocked = port_key_rule(key, dot1x);
+	blocked = rtw_sta_port_blocked_after(blocked, SF(AUTHORIZED), SF(AUTHORIZED),
+					     port_key_rule(key, dot1x), false);
+	CHECK(!blocked);
+	/* 802.1X with EAP: AUTHENTICATED sets before the 4-way: no key, no port */
+	key = false;
+	blocked = port_assoc(dot1x);
+	blocked = rtw_sta_port_blocked_after(blocked, SF(AUTHORIZED), SF(AUTHORIZED),
+					     port_key_rule(key, dot1x), false);
+	CHECK(blocked);
+	key = true;
+	blocked = port_key_rule(key, dot1x);
+	CHECK(!blocked);
+	/* the daemon de-authorizes the keyed station: its data stops both ways, EAPOL goes */
+	blocked = rtw_sta_port_blocked_after(blocked, SF(AUTHORIZED), 0, port_key_rule(key, dot1x), false);
+	CHECK(blocked);
+	CHECK(!port_tx_sends(blocked, false));
+	CHECK(!port_rx_takes(dot1x, blocked));
+	CHECK(port_tx_sends(blocked, true));
+	CHECK(!port_dump_authorized(blocked));
+}
+
 int main(void)
 {
 	test_rate_fixed();
@@ -1238,6 +1413,10 @@ int main(void)
 	test_sta_flags_values();
 	test_sta_flags_fixed();
 	test_sta_flags_all();
+	test_sta_port_after_all();
+	test_sta_port_after_fixed();
+	test_sta_port_wps_open();
+	test_sta_port_keyed();
 
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
