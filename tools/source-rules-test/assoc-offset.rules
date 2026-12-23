@@ -23,6 +23,7 @@ count 1 cur_ch_offset ?[-+|&^]?=[^=]
 count 1 rsp_offset = [^=]
 count 1 take = [^=]
 never cur_bwmode ?[-+|&^]?=[^=]
+only cur_(ch_offset|bwmode) => ^(if \(pmlmeext->cur_bwmode == CHANNEL_WIDTH_40 && pregistrypriv->wifi_spec != 1\)|if \(pmlmeext->cur_bwmode != CHANNEL_WIDTH_20\)( ?{)?|enum rtw_assoc_offset take = rtw_sta_assoc_offset\(pmlmeext->cur_ch_offset, rsp_offset\);|if \(take == RTW_ASSOC_OFFSET_ASK && rtw_rfctl_chset_sta_side_whole\(adapter_to_rfctl\(padapter\), pmlmeext->cur_channel, pmlmeext->cur_bwmode, rsp_offset\)\)|pmlmeext->cur_ch_offset = rsp_offset;|RTW_INFO\(.*, rsp_offset, pmlmeext->cur_ch_offset\);)$
 never infos\[0\] & 0x3
 
 rule the channel set is asked about a side with the helper the join asks with, and the answer is rtw_sta_side_in_plan()'s
@@ -30,16 +31,15 @@ in core/rtw_mlme_ext.c rtw_rfctl_chset_sta_side_whole
 call rtw_rfctl_chset_sta_widths\(rfctl, ch, bw, offset, whole\);
 need ^return rtw_sta_side_in_plan\(bw, offset, whole\);$
 count 1 ^return
-count 1 whole\[
+only (^|[^_a-z])whole([^_a-z]|$) => ^(bool whole\[RTW_STA_BW_MAX \+ 1\];|rtw_rfctl_chset_sta_widths\(rfctl, ch, bw, offset, whole\);|return rtw_sta_side_in_plan\(bw, offset, whole\);)$
 
 rule the end of a join writes the link's width and side in no second place: the older copy of the block in HTOnAssocRsp() stays out of the build
 in core/rtw_wlan_util.c HTOnAssocRsp
-never cur_ch_offset ?[-+|&^]?=[^=]
-never cur_bwmode ?[-+|&^]?=[^=]
+never cur_(ch_offset|bwmode)
 
 # The HT operation element rtw_update_ht_cap() reads is a stored copy
-# (pmlmeinfo->HT_info) whose bytes one function writes, HT_info_handler(), which copies
-# as many bytes as the element it is handed has. A join cleared the mark that
+# (pmlmeinfo->HT_info). HT_info_handler() copies into it as many bytes as
+# the element it is handed has, and the join clears it. A join cleared the mark that
 # one is stored and not the bytes: after an association response with no HT
 # operation element, or with one shorter than the copy, the bytes of an
 # earlier association (or of a beacon that narrowed it) were read as this

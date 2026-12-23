@@ -4427,3 +4427,23 @@ perl s/\t_rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\);\n(
 mutant regression 1919 (assoc-offset.rules): the stored HT operation element is cleared behind the copy, and every association reads none
 file core/rtw_wlan_util.c
 perl s/(\t_rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\);\n)(\t_rtw_memcpy\(&\(pmlmeinfo->HT_info\), pIE->data, pIE->Length\);\n)/$2$1/
+
+mutant regression 2327 (assoc-offset.rules): the older copy of the block in HTOnAssocRsp() is put back in the source, and the end of a join writes a link's width and side from the response with nothing asked
+file core/rtw_wlan_util.c
+perl s/#if 0 \/\* move to rtw_update_ht_cap\(\) \*\/\n(\tif \(\(pregpriv->bw_mode > 0\) &&\n)/#if 1\n$1/
+
+mutant regression 2328 (assoc-offset.rules): the helper that asks the channel set about a side sets the answer for the 40 MHz pair itself
+file core/rtw_mlme_ext.c
+perl s/(\trtw_rfctl_chset_sta_widths\(rfctl, ch, bw, offset, whole\);\n)(\treturn rtw_sta_side_in_plan\(bw, offset, whole\);\n)/$1\twhole[CHANNEL_WIDTH_40] = true;\n$2/
+
+mutant regression 2329 (assoc-offset.rules): an HT operation element too long for the stored copy is not stored and clears the one that is
+file core/rtw_wlan_util.c
+perl s/(\tif \(pIE->Length > sizeof\(struct HT_info_element\)\)\n\t\treturn;\n\n\tpmlmeinfo->HT_info_enable = 1;\n[^\n]*\n)(\t_rtw_memset\(&pmlmeinfo->HT_info, 0, sizeof\(pmlmeinfo->HT_info\)\);\n)/$2$1/
+
+mutant regression 2330 (assoc-offset.rules): the channel set is asked about the side the join settled, and the side the response names is written on that answer
+file core/rtw_mlme.c
+perl s/(rtw_rfctl_chset_sta_side_whole\(adapter_to_rfctl\(padapter\), pmlmeext->cur_channel, pmlmeext->cur_bwmode, )rsp_offset\)\)/$1pmlmeext->cur_ch_offset))/
+
+mutant regression 2331 (assoc-offset.rules): the end of a join hands a link's width and side to a function that writes them, with no assignment in sight
+file core/rtw_mlme.c
+perl s/(\t\t\tif \(take == RTW_ASSOC_OFFSET_ASK\n)/\t\t\trtw_adjust_chbw(padapter, pmlmeext->cur_channel, &pmlmeext->cur_bwmode, &pmlmeext->cur_ch_offset);\n$1/
