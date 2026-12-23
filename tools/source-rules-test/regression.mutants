@@ -2291,7 +2291,7 @@ perl s/\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n\t\t\t_exit_critical_bh
 
 mutant regression 2427 (rx.rules): an SA Query abandoned away stays open with no timer behind it
 file core/rtw_mlme_ext.c
-perl s/\t\t\tif \(psta->sa_query_since == since && rtw_sta_timer_due\(psta, psta->sa_query_session\)\)\n\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n//
+perl s/\t\t\tif \(psta->sa_query_since == since && rtw_sta_timer_due\(psta, session\)\)\n\t\t\t\trtw_sa_query_settled\(&psta->sa_query\);\n//
 
 mutant regression 2428 (rx.rules): the abandonment of an SA Query settles a procedure begun since
 file core/rtw_mlme_ext.c
@@ -2300,6 +2300,10 @@ perl s/if \(psta->sa_query_since == since && rtw_sta_timer_due/if (rtw_sta_timer
 mutant regression 2429 (rx.rules): an ad hoc member counts its peers as missed while the radio is away from the operating channel
 file core/rtw_mlme_ext.c
 perl s/\} else if \(is_client_associated_to_ibss\(padapter\) && rtw_radio_on_oper_ch\(padapter\) == _TRUE\) \{/} else if (is_client_associated_to_ibss(padapter)) {/
+
+mutant regression 2430 (rx.rules): the SA Query retry timer spends a try for whoever has the entry after its resend
+file core/rtw_mlme_ext.c
+perl s/missed = rtw_sta_timer_due\(psta, session\) && psta->sa_query.sent == sent;/missed = psta->sa_query.sent == sent;/
 
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c

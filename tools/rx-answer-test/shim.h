@@ -150,6 +150,7 @@ void _enter_critical_bh(_lock *plock, _irqL *pirqL);
 void _exit_critical_bh(_lock *plock, _irqL *pirqL);
 void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned char action, unsigned short tid, u8 key_type);
 bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 *session, u32 ms);
+bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 session, u32 ms);
 void _set_timer(_timer *ptimer, u32 delay_time);
 void clnt_sa_query_timeout(_adapter *padapter);
 void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session);

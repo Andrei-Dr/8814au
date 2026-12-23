@@ -49,6 +49,9 @@ void process_wmmps_data(_adapter *adapter, union recv_frame *prframe, struct sta
 static struct sta_info sq_sta;
 static struct { int requests, away, verdicts; u16 tid; } sq;
 static int sq_away;
+/* the entry changes hands inside the resend (between the handler's two holds), and what the new association has then */
+static int sq_hop;
+static struct sta_info sq_hop_snap;
 
 void _enter_critical_bh(_lock *plock, _irqL *pirqL)
 {
@@ -73,6 +76,18 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 		failures++, printf("FAIL an SA Query frame other than a request to the station\n");
 		return;
 	}
+	if (sq_hop) {
+		/* freed and handed to a new association, which begins its own procedure; this resend does not go out */
+		sq_hop = 0;
+		psta->session += 2;
+		psta->sa_query_session = psta->session;
+		psta->sa_query.sent = 1;
+		psta->sa_query.tid[0] = 900;
+		psta->sa_query_since = rtw_get_current_time();
+		psta->dot11w_expire_timer.armed = 0;
+		sq_hop_snap = *psta;
+		return;
+	}
 	sq.requests++;
 	sq.away += sq_away;
 	_enter_critical_bh(&psta->lock, &irqL);
@@ -95,6 +110,16 @@ void _set_timer(_timer *ptimer, u32 delay_time)
 {
 	ptimer->armed = 1;
 	ptimer->ms = delay_time;
+}
+/* rtw_sta_rearm_timer(): armed again only for the association it was armed for */
+bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 session, u32 ms)
+{
+	(void)padapter; (void)addr;
+	if (!rtw_sta_timer_due(psta, session))
+		return _FALSE;
+	timer->armed = 1;
+	timer->ms = ms;
+	return _TRUE;
 }
 void clnt_sa_query_timeout(_adapter *padapter) { (void)padapter; sq.verdicts++; }
 void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session)
@@ -566,6 +591,22 @@ static void test_sa_query_role(u32 state)
 	CHECK(memcmp(&snap.sa_query, &sq_sta.sa_query, sizeof(snap.sa_query)) == 0 && snap.sa_query_since == sq_sta.sa_query_since
 	      && snap.sa_query_session == sq_sta.sa_query_session && snap.session == sq_sta.session,
 	      "a wake with no procedure open: the entry unchanged");
+
+	/*
+	 * The entry changes hands between the handler's two holds, inside the
+	 * resend: freed and handed to a new association (here the same
+	 * station's), which begins its own procedure. The old association's
+	 * firing writes nothing of the new one's procedure and arms nothing for
+	 * it.
+	 */
+	sq_init(&r, state);
+	sq_start();
+	sq_hop = 1;
+	CHECK(sq_fire() == 1 && sq_hop == 0 && sq.requests == 1 && sq.verdicts == 0, "the resend across a change of hands: no request, no verdict");
+	CHECK(memcmp(&sq_hop_snap.sa_query, &sq_sta.sa_query, sizeof(sq_sta.sa_query)) == 0
+	      && sq_sta.sa_query_since == sq_hop_snap.sa_query_since && sq_sta.sa_query_session == sq_hop_snap.sa_query_session,
+	      "an association begun between the timer's two holds: its procedure untouched by the old one's firing");
+	CHECK(!sq_sta.dot11w_expire_timer.armed, "an association begun between the timer's two holds: nothing armed for it by the old one's firing");
 
 	/*
 	 * Away longer than the procedure's whole timeout, within its last retry

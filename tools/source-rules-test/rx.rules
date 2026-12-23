@@ -373,20 +373,43 @@ in core/rtw_mlme_ext.c sa_query_timer_hdl
 guard if \(rtw_sa_query_waits\(padapter, psta, addr\)\) => return; before (due = rtw_sa_query_expired|issue_action_SA_Query|clnt_sa_query_timeout|report_sta_timeout_event)\(
 count 1 rtw_sa_query_missed\(
 in core/rtw_mlme_ext.c rtw_sa_query_waits
-order _enter_critical_bh\(&psta->lock, &irqL\); => open = psta->sa_query.sent != 0; => since = psta->sa_query_since; => _exit_critical_bh\(&psta->lock, &irqL\);
+order _enter_critical_bh\(&psta->lock, &irqL\); => session = psta->sa_query_session; => open = psta->sa_query.sent != 0 && rtw_sta_timer_due\(psta, session\); => since = psta->sa_query_since; => _exit_critical_bh\(&psta->lock, &irqL\);
 guard if \(!open\) => return _FALSE; before rtw_rx_may_answer\(
 guard if \(rtw_rx_may_answer\(padapter\) == _TRUE\) \{ => ms = rtw_get_passing_time_ms\(adapter_to_rfctl\(padapter\)->opch_back_time\); => ms = RTW_SA_QUERY_RETRY_MS - ms;
 guard if \(ms < 0 \|\| ms >= RTW_SA_QUERY_RETRY_MS\) => return _FALSE;
 guard if \(ms < 0 \|\| ms >= RTW_SA_QUERY_DEFER_MAX_MS\) \{ => return _TRUE;
-call rtw_sa_query_settled\(&psta->sa_query\); inside if \(psta->sa_query_since == since && rtw_sta_timer_due\(psta, psta->sa_query_session\)\)
-call rtw_sta_set_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, &psta->sa_query_session, ms\);
-count 1 rtw_sta_set_timer\(
+call rtw_sa_query_settled\(&psta->sa_query\); inside if \(psta->sa_query_since == since && rtw_sta_timer_due\(psta, session\)\)
+call rtw_sta_rearm_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, session, ms\);
+count 1 rtw_sta_rearm_timer\(
+never rtw_sta_set_timer\(
 count 2 return _TRUE;
 never (issue_action_SA_Query|clnt_sa_query_timeout|report_sta_timeout_event|rtw_sa_query_missed)\(
 in core/rtw_mlme_ext.c issue_action_SA_Query
 order rtw_sa_query_sent\(&psta->sa_query , rtw_sta_timer_due\(psta, psta->sa_query_session\), req_tid\); => if \(psta->sa_query.sent == 1\) => _exit_critical_bh\(&psta->lock, &irqL\);
 guard if \(psta->sa_query.sent == 1\) => psta->sa_query_since = rtw_get_current_time\(\);
 count 1 sa_query_since =
+
+# Every write the SA Query retry timer makes to the entry after its first
+# look is for the association the timer was armed for only, asked in the
+# same lock hold as the write: rtw_free_stainfo() does not wait for the
+# handler, and the pool can hand the entry on (to the same station or
+# another) while it runs. The hold that takes the timeout writes nothing of
+# an entry that changed hands; the try spent after a resend that did not go
+# out asks whether the association of that hold is still on; each arm again
+# goes through rtw_sta_rearm_timer(), which arms only for that association,
+# under sta_hash_lock, where a session begins and ends.
+rule every write of the SA Query retry timer to the entry after its first look is for the association the timer was armed for, asked in the hold that writes, and it arms itself again only for that association
+in core/rtw_mlme_ext.c sa_query_timer_hdl
+order _enter_critical_bh\(&psta->lock, &irqL\); => live = rtw_sta_timer_due\(psta, psta->sa_query_session\); => due = live \? rtw_sa_query_expired\(&psta->sa_query, 1\) : RTW_SA_QUERY_IDLE; => session = psta->sa_query_session; => _exit_critical_bh\(&psta->lock, &irqL\);
+order missed = rtw_sta_timer_due\(psta, session\) && psta->sa_query.sent == sent; => rtw_sa_query_missed\(&psta->sa_query\); => _exit_critical_bh\(&psta->lock, &irqL\);
+call rtw_sta_rearm_timer\(padapter, psta, addr, inside if \(missed\)
+count 1 rtw_sa_query_expired\(
+count 1 missed =
+never rtw_sta_set_timer\(
+in core/rtw_sta_mgt.c rtw_sta_rearm_timer
+order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => there = rtw_get_stainfo_locked\(pstapriv, addr\) == psta && rtw_sta_session_same\(psta->session, session\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+call _set_timer\(timer, ms\); inside if \(there\)
+count 1 _set_timer\(
 
 # The return to the operating channel. Each write that ends an absence
 # (offch_state back to OFFCHS_NONE: _rtw_back_opch() for remain-on-channel

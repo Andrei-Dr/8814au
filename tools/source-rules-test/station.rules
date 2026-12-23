@@ -561,7 +561,7 @@ in core/rtw_mlme_ext.c report_sta_timeout_event
 call pdel_sta_evt->session = session; before rtw_enqueue_cmd\(pcmdpriv, pcmd_obj\);
 count 1 pdel_sta_evt->session
 in core/rtw_mlme_ext.c sa_query_timer_hdl
-order _enter_critical_bh\(&psta->lock, &irqL\); => due = rtw_sa_query_expired\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\); => session = psta->sa_query_session; => _exit_critical_bh\(&psta->lock, &irqL\);
+order _enter_critical_bh\(&psta->lock, &irqL\); => due = live \? rtw_sa_query_expired\(&psta->sa_query, 1\) : RTW_SA_QUERY_IDLE; => session = psta->sa_query_session; => _exit_critical_bh\(&psta->lock, &irqL\);
 need ^report_sta_timeout_event\(padapter, addr, WLAN_REASON_PREV_AUTH_NOT_VALID, session\);$
 count 1 session =
 count 1 report_sta_timeout_event\(
