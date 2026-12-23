@@ -1,0 +1,50 @@
+# The transmit classifier: what update_attrib() and set_qos() decide about a
+# frame the stack hands over, and from which of its bytes. The reader
+# (_rtw_pktfile_read()) copies as far as the frame goes and returns how far;
+# no test may read a byte past that. No host test compiles these functions.
+
+rule a frame shorter than its Ethernet header is not sent: its type and its addresses are not read
+in core/rtw_xmit.c update_attrib
+count 1 ^i = _rtw_pktfile_read\(&pktfile, \(u8 \*\)&etherhdr, ETH_HLEN\);$
+guard if \(i != ETH_HLEN\) \{ => res = _FAIL; => goto exit; before ntohs\(etherhdr\.h_proto\)|&etherhdr\.h_
+
+rule an IPv4 frame is classified only from a header it holds whole, and its options are skipped in bytes
+in core/rtw_xmit.c update_attrib
+guard if \(_rtw_pktfile_read\(&pktfile, ip, 20\) != 20\) => goto classified; before GET_IPV4_|IPV4_SRC\(ip\)|IPV4_DST\(ip\)|_rtw_pktfile_read\(&pktfile, (NULL|udp|tcp),
+guard if \(GET_IPV4_IHL\(ip\) \* 4 > 20\) \{ => ip_opt = GET_IPV4_IHL\(ip\) \* 4 - 20; => if \(_rtw_pktfile_read\(&pktfile, NULL, ip_opt\) != ip_opt\) before GET_IPV4_PROTOCOL\(ip\)|_rtw_pktfile_read\(&pktfile, (udp|tcp),
+guard if \(_rtw_pktfile_read\(&pktfile, NULL, ip_opt\) != ip_opt\) => goto classified;
+count 1 ^ip_opt = GET_IPV4_IHL\(ip\) \* 4 - 20;$
+count 1 _rtw_pktfile_read\(&pktfile, NULL,
+never ip_opt = [^;]*IHL\(ip\) - 20|_rtw_pktfile_read\(&pktfile, NULL, GET_IPV4_IHL
+
+rule the marks of an IPv4 frame are cleared before any way out of its classification
+in core/rtw_xmit.c update_attrib
+call pattrib->icmp_pkt = 0; inside if \(ETH_P_IP == pattrib->ether_type\) \{ before goto classified;
+call pattrib->dhcp_pkt = 0; inside if \(ETH_P_IP == pattrib->ether_type\) \{ before goto classified;
+call pattrib->hipriority_pkt = 0; inside if \(ETH_P_IP == pattrib->ether_type\) \{ before goto classified;
+
+rule the ports of a UDP frame are read only from a whole UDP header, the test tool's signature only from all 24 bytes
+in core/rtw_xmit.c update_attrib
+need ^u8 udp\[24\];$
+count 1 ^uint udp_len = _rtw_pktfile_read\(&pktfile, udp, 24\);$
+count 1 GET_UDP_SRC\(udp\) == 68
+count 1 GET_UDP_SIG1\(udp\) == 0xcc
+only GET_UDP_(SRC|DST)\( => ^if \(udp_len >= 8 && \(\(GET_UDP_SRC\(udp\) == 68 && GET_UDP_DST\(udp\) == 67\) \|\| \(GET_UDP_SRC\(udp\) == 67 && GET_UDP_DST\(udp\) == 68\)\) ?\) \{$
+only GET_UDP_SIG[12]\( => ^if \(udp_len == 24 && \(\(GET_UDP_SIG1\(udp\) == 0xcc\) \|\| \(GET_UDP_SIG1\(udp\) == 0xdd\)\) && \(GET_UDP_SIG2\(udp\) == 0xe2\)\) \{$
+only udp\[ => ^u8 udp\[24\];$
+
+rule a TCP session is tracked only from a whole TCP header
+in core/rtw_xmit.c update_attrib
+need ^u8 tcp\[20\];$
+guard if \(_rtw_pktfile_read\(&pktfile, tcp, 20\) != 20\) => goto classified; before TCP_SRC\(tcp\)|TCP_DST\(tcp\)|GET_TCP_
+
+rule every read of the frame into a buffer of the classifier has its count tested or kept
+in core/rtw_xmit.c update_attrib
+only _rtw_pktfile_read\(&pktfile, (ip|udp|tcp|NULL|eapol|\(u8 \*\)&etherhdr), => ^(if \(_rtw_pktfile_read\([^;]*\) != (20|ip_opt)\)|(i|uint udp_len|uint eapol_len) = _rtw_pktfile_read\([^;]*\);)$
+
+rule the priority of an IPv4 frame comes from the TOS of a header the frame holds whole
+in core/rtw_xmit.c set_qos
+count 1 tos_to_up\(
+call UserPriority = tos_to_up\(ip_hdr\.tos\); inside if \(_rtw_pktfile_read\(&ppktfile, \(u8 \*\)&ip_hdr, sizeof\(ip_hdr\)\) == sizeof\(ip_hdr\)\)
+only ip_hdr\. => ^UserPriority = tos_to_up\(ip_hdr\.tos\);$
+count 2 _rtw_pktfile_read\(
