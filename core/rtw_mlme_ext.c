@@ -2342,6 +2342,7 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 						RTW_ERR("%s: get beacon keys failed\n", __func__);
 						_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
 					}
+					pmlmepriv->bcn_keys_differ_told = _FALSE;
 					#ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 					pmlmepriv->new_beacon_cnts = 0;
 					#endif
@@ -2419,10 +2420,16 @@ unsigned int OnBeacon(_adapter *padapter, union recv_frame *precv_frame)
 #ifdef CONFIG_RTW_80211R
 				rtw_ft_update_bcn(padapter, precv_frame);
 #endif
+				/*
+				 * A beacon that names a channel the link does not run
+				 * on is not this link's beacon (rtw_check_bcn_info()):
+				 * it ends nothing, nothing of the link reads it, and the
+				 * receive path's count of it is taken back, so that it
+				 * keeps no link alive whose AP has gone.
+				 */
 				ret = rtw_check_bcn_info(padapter, pframe, len);
 				if (!ret) {
-					RTW_PRINT("ap has changed, disconnect now\n ");
-					receive_disconnect(padapter, pmlmeinfo->network.MacAddress , 0, _FALSE);
+					sta_rx_beacon_uncount(precv_frame->u.hdr.psta);
 					return _SUCCESS;
 				}
 				/* update WMM, ERP in the beacon */
@@ -15048,6 +15055,7 @@ void rtw_ft_update_bcn(_adapter *padapter, union recv_frame *precv_frame)
 					RTW_ERR("%s: get beacon keys failed\n", __func__);
 					_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
 				}
+				pmlmepriv->bcn_keys_differ_told = _FALSE;
 				#ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 				pmlmepriv->new_beacon_cnts = 0;
 				#endif

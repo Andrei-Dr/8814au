@@ -685,6 +685,18 @@ struct sta_info {
 #define sta_last_rx_beacon_pkts(sta) \
 	(sta->sta_stats.last_rx_beacon_pkts)
 
+/*
+ * Take back the count validate_recv_mgnt_frame() made of a beacon of @sta
+ * that turned out not to be its link's (OnBeacon()): such a beacon is no
+ * sign that the AP is alive (chk_ap_is_alive()). @sta is the frame's own
+ * entry, the one the receive path stepped.
+ */
+static inline void sta_rx_beacon_uncount(struct sta_info *sta)
+{
+	if (sta && sta->sta_stats.rx_beacon_pkts)
+		sta->sta_stats.rx_beacon_pkts--;
+}
+
 #define sta_rx_probereq_pkts(sta) \
 	(sta->sta_stats.rx_probereq_pkts)
 

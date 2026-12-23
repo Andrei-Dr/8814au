@@ -5203,3 +5203,50 @@ mutant regression 2353 (mfp-mark.rules): what user space's side showed of an ass
 file core/rtw_sta_mgt.c
 perl s/\t\tpsta->mfp_negotiated = rtw_pmf_sta_negotiated\(psta->mfp_negotiated, event\);\n//
 
+mutant regression 2155 (beacon-link.rules): a beacon that is not this link's ends the link again
+file core/rtw_mlme_ext.c
+perl s/(\t{5}sta_rx_beacon_uncount\(precv_frame->u\.hdr\.psta\);\n)/$1\t\t\t\t\treceive_disconnect(padapter, pmlmeinfo->network.MacAddress, 0, _FALSE);\n/
+
+mutant regression 2156 (beacon-link.rules): a beacon that is not this link's keeps its place in the AP's beacon count and so keeps a dead link alive
+file core/rtw_mlme_ext.c
+perl s/\t{5}sta_rx_beacon_uncount\(precv_frame->u\.hdr\.psta\);\n//
+
+mutant regression 2157 (beacon-link.rules): the count is taken back from the entry found by the frame's address instead of the entry the receive path stepped
+file core/rtw_mlme_ext.c
+perl s/sta_rx_beacon_uncount\(precv_frame->u\.hdr\.psta\)/sta_rx_beacon_uncount(psta)/
+
+mutant regression 2158 (beacon-link.rules): a beacon that is not this link's goes on into the link's beacon handling
+file core/rtw_mlme_ext.c
+perl s/(\t{5}sta_rx_beacon_uncount\(precv_frame->u\.hdr\.psta\);\n)\t{5}return _SUCCESS;\n/$1/
+
+mutant regression 2159 (beacon-link.rules): the link's beacon is told by the join's keys instead of the channel the link runs on, so a wrong reference silences every honest beacon
+file core/rtw_wlan_util.c
+perl s/rtw_is_chbw_grouped\(pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset/rtw_is_chbw_grouped(cur_beacon->ch, cur_beacon->bw, cur_beacon->offset/
+
+mutant regression 2160 (beacon-link.rules): a beacon whose keys name a channel outside the join's group ends the link again
+file core/rtw_wlan_util.c
+perl s/(recv_beacon\.ch, recv_beacon\.bw, recv_beacon\.offset\)\)\n\t\t\tgoto )exit_success;/$1exit;/
+
+mutant regression 2161 (beacon-link.rules): a beacon whose name or security elements differ from the join's ends the link again
+file core/rtw_wlan_util.c
+perl s/(_rtw_memcmp\(&tmp_beacon, &recv_beacon, sizeof\(recv_beacon\)\) == _FALSE\)\n\t\tgoto )exit_success;/$1exit;/
+
+mutant regression 2162 (beacon-link.rules): the message and the two key dumps are told for every beacon
+file core/rtw_wlan_util.c
+perl s/\t\tif \(!pmlmepriv->bcn_keys_differ_told\) \{\n/\t\tif (1) {\n/
+
+mutant regression 2163 (beacon-link.rules): the flag that the difference was told is never set
+file core/rtw_wlan_util.c
+perl s/\t\t\tpmlmepriv->bcn_keys_differ_told = _TRUE;\n//
+
+mutant regression 2164 (beacon-link.rules): a new link starts with the flag of the link before, so its difference is never told
+file core/rtw_mlme_ext.c
+perl s/(\t{5}\}\n)\t{5}pmlmepriv->bcn_keys_differ_told = _FALSE;\n/$1/
+
+mutant regression 2165 (beacon-link.rules): the join's keys are written from a beacon of the link, outside the join
+file core/rtw_mlme_ext.c
+perl s/(\t{5}sta_rx_beacon_uncount\(precv_frame->u\.hdr\.psta\);\n)/$1\t\t\t\t\tpmlmepriv->cur_beacon_keys.ch = 0;\n/
+
+mutant regression 2166 (beacon-link.rules): the take-back steps a count of zero below zero
+file include/sta_info.h
+perl s/if \(sta && sta->sta_stats\.rx_beacon_pkts\)/if (sta)/

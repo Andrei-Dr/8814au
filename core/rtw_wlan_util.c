@@ -2738,12 +2738,25 @@ void rtw_dump_bcn_keys(void *sel, struct beacon_keys *recv_beacon)
 		, recv_beacon->pairwise_cipher, recv_beacon->akm);
 }
 
+/*
+ * rtw_check_bcn_info - is this beacon of the joined network this link's?
+ *
+ * Returns 0 for a beacon that names a channel not grouped with the one the
+ * link runs on: it is not this link's beacon, and the caller passes it over
+ * (OnBeacon()). Every other beacon is this link's (1). Anyone in range can
+ * send a beacon with the AP's address and no key, so a difference from the
+ * keys the join took (name, security elements, width) ends nothing and is
+ * adopted only inside the channel group, as before; it is told once per
+ * link. An AP that really changed is lost by the standard's own ways: its
+ * answer to our next frame, or its silence (chk_ap_is_alive()).
+ */
 int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 {
 #define BCNKEY_VERIFY_PROTO_CAP 0
 #define BCNKEY_VERIFY_WHOLE_RATE_SET 0
 
 	u8 *pbssid = GetAddr3Ptr(pframe);
+	struct mlme_ext_priv *pmlmeext = &Adapter->mlmeextpriv;
 	struct mlme_priv *pmlmepriv = &Adapter->mlmepriv;
 	struct wlan_network *cur_network = &(Adapter->mlmepriv.cur_network);
 	struct beacon_keys *cur_beacon = &pmlmepriv->cur_beacon_keys;
@@ -2759,6 +2772,11 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 #ifdef DBG_RX_BCN
 	rtw_debug_bcn(Adapter, pframe, packet_len);
 #endif
+
+	/* not on the channel the link runs on: not this link's beacon */
+	if (!rtw_is_chbw_grouped(pmlmeext->cur_channel, pmlmeext->cur_bwmode, pmlmeext->cur_ch_offset
+			, recv_beacon.ch, recv_beacon.bw, recv_beacon.offset))
+		goto exit;
 
 #ifdef CONFIG_BCN_CNT_CONFIRM_HDL
 	if (_rtw_memcmp(&recv_beacon, cur_beacon, sizeof(recv_beacon)) == _TRUE)
@@ -2790,15 +2808,20 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 	{
 		struct beacon_keys tmp_beacon;
 
-		RTW_INFO(FUNC_ADPT_FMT" new beacon occur!!\n", FUNC_ADPT_ARG(Adapter));
-		RTW_INFO(FUNC_ADPT_FMT" cur beacon key:\n", FUNC_ADPT_ARG(Adapter));
-		rtw_dump_bcn_keys(RTW_DBGDUMP, cur_beacon);
-		RTW_INFO(FUNC_ADPT_FMT" new beacon key:\n", FUNC_ADPT_ARG(Adapter));
-		rtw_dump_bcn_keys(RTW_DBGDUMP, &recv_beacon);
+		/* the difference itself does nothing: told once per link */
+		if (!pmlmepriv->bcn_keys_differ_told) {
+			pmlmepriv->bcn_keys_differ_told = _TRUE;
+			RTW_INFO(FUNC_ADPT_FMT" new beacon occur!!\n", FUNC_ADPT_ARG(Adapter));
+			RTW_INFO(FUNC_ADPT_FMT" cur beacon key:\n", FUNC_ADPT_ARG(Adapter));
+			rtw_dump_bcn_keys(RTW_DBGDUMP, cur_beacon);
+			RTW_INFO(FUNC_ADPT_FMT" new beacon key:\n", FUNC_ADPT_ARG(Adapter));
+			rtw_dump_bcn_keys(RTW_DBGDUMP, &recv_beacon);
+		}
 
+		/* adopted only inside the channel group of the join's keys, as before */
 		if (!rtw_is_chbw_grouped(cur_beacon->ch, cur_beacon->bw, cur_beacon->offset
 				, recv_beacon.ch, recv_beacon.bw, recv_beacon.offset))
-			goto exit;
+			goto exit_success;
 
 		_rtw_memcpy(&tmp_beacon, cur_beacon, sizeof(tmp_beacon));
 
@@ -2813,7 +2836,7 @@ int rtw_check_bcn_info(ADAPTER *Adapter, u8 *pframe, u32 packet_len)
 			_rtw_memcpy(tmp_beacon.rate_set, recv_beacon.rate_set, 12);
 		}
 		if (_rtw_memcmp(&tmp_beacon, &recv_beacon, sizeof(recv_beacon)) == _FALSE)
-			goto exit;
+			goto exit_success;
 
 		_rtw_memcpy(cur_beacon, &recv_beacon, sizeof(recv_beacon));
 		#ifdef CONFIG_BCN_CNT_CONFIRM_HDL
