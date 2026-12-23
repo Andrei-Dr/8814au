@@ -1699,6 +1699,50 @@ static void test_auth_away_from_the_channel(void)
 }
 
 /*
+ * Away from the operating channel an (re)association request is taken from
+ * nobody either: no association response, no deauthentication for a sender
+ * that has not authenticated, no SA Query for a protected station, and
+ * nothing of an entry changes. Back on the channel the same requests are
+ * answered as before.
+ */
+static void test_assoc_away_from_the_channel(void)
+{
+	struct sta_info *a, *b;
+	struct snap before_a, before_b;
+
+	world();
+	a = associated(STA_A, 1, 1);
+	b = associated(STA_B, 0, 0);
+	before_a = snap(a);
+	before_b = snap(b);
+
+	radio_away = 1;
+	rx_assoc(STA_C, 0);
+	CHECK(asoc.deauth == 0 && asoc.rsp == 0,
+	      "away: a request of a station that has not authenticated answered (%d deauthentications, %d responses)",
+	      asoc.deauth, asoc.rsp);
+	rx_assoc(STA_B, 1);
+	CHECK(asoc.rsp == 0 && asoc.added == 0 && rtw_get_stainfo(sp, STA_B) == b && same(before_b, snap(b)),
+	      "away: an associated station's request answered (%d responses) or its entry changed", asoc.rsp);
+	rx_assoc(STA_A, 1);
+	CHECK(asoc.rsp == 0 && out.sa_query_start == 0 && rtw_get_stainfo(sp, STA_A) == a && same(before_a, snap(a)),
+	      "away: a protected station's request answered (%d responses), its SA Query started (%d) or its entry changed",
+	      asoc.rsp, out.sa_query_start);
+	table_ok("association requests away");
+
+	radio_away = 0;
+	rx_assoc(STA_C, 0);
+	CHECK(asoc.deauth == 1 && !memcmp(asoc.deauth_da, STA_C, ETH_ALEN),
+	      "back on the channel: a request of a station that has not authenticated not refused (%d deauthentications)",
+	      asoc.deauth);
+	rx_assoc(STA_B, 1);
+	CHECK(asoc.rsp == 1 && asoc.rsp_status == _STATS_SUCCESSFUL_,
+	      "back on the channel: an associated station's request not answered (%d responses, status %u)",
+	      asoc.rsp, asoc.rsp_status);
+	table_ok("association requests back on the channel");
+}
+
+/*
  * A (re)association request is never protected either: for a station whose
  * association is (management frame protection, its pairwise key in place)
  * it is refused with status 30 and the comeback time (issue_asocrsp()), the
@@ -5033,6 +5077,7 @@ int main(void)
 	test_free_and_the_power_save_maps();
 	test_sa_query_request();
 	test_auth_away_from_the_channel();
+	test_assoc_away_from_the_channel();
 	test_pmf_assoc_request();
 	test_refused_assoc_keeps_state();
 	test_unprotected_keyed_reassoc();
