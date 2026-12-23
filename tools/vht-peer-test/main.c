@@ -15,7 +15,11 @@
  *   no rate update, whatever the notification says; on a VHT link a VHT
  *   entry takes the width named (no wider than the link, only one the
  *   chip and the registry allow) and the streams named (no more than we
- *   send), rebuilt from the map of its association.
+ *   send), rebuilt from the map of its association. The bound's read of
+ *   the link's width and the write of the entry's width are one hold of
+ *   bw_follow_lock, with the rate updates behind it: stubs of the lock
+ *   count the hold, and play another holder that takes the link's width
+ *   back just before the hold and raises it again just after it.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -46,8 +50,13 @@ struct sta_info {
 struct mlme_priv {
 	struct vht_priv vhtpriv;
 };
+/* the lock types of include/osdep_service_linux.h; only the stubs below take the lock */
+typedef int _lock;
+typedef unsigned long _irqL;
+
 struct mlme_ext_priv {
 	u8 cur_bwmode;
+	_lock bw_follow_lock;
 };
 struct registry_priv {
 	u8 bw_mode;
@@ -78,6 +87,54 @@ static void _rtw_memcpy(void *d, const void *s, u32 n)
 	memcpy(d, s, n);
 }
 
+/*
+ * The handler's holds of bw_follow_lock, the lock the link's width and the
+ * entry's width change together under for the beacon path and the command
+ * thread's step. The stubs count the holds and their depth, note the
+ * entry's width at each end of a hold, and play the other holders: the
+ * link's width another holder leaves just before this hold begins
+ * (back_bw) is what a read under the lock sees, and the width another
+ * holder writes just after this hold ends (raise_bw) is what a read behind
+ * it would see. -1: no other holder.
+ */
+static struct {
+	_adapter *a;
+	struct sta_info *sta;
+	int depth, max_depth, enters, exits, other_lock;
+	int at_enter_bw, at_exit_bw;
+	int back_bw, raise_bw;
+	int ra_held;
+} hold;
+
+static void __attribute__((unused)) _enter_critical_bh(_lock *plock, _irqL *pirqL)
+{
+	(void)pirqL;
+	if (plock != &hold.a->mlmeextpriv.bw_follow_lock) {
+		hold.other_lock++;
+		return;
+	}
+	if (hold.back_bw >= 0)
+		hold.a->mlmeextpriv.cur_bwmode = (u8)hold.back_bw;
+	hold.enters++;
+	if (++hold.depth > hold.max_depth)
+		hold.max_depth = hold.depth;
+	hold.at_enter_bw = hold.sta->cmn.bw_mode;
+}
+
+static void __attribute__((unused)) _exit_critical_bh(_lock *plock, _irqL *pirqL)
+{
+	(void)pirqL;
+	if (plock != &hold.a->mlmeextpriv.bw_follow_lock) {
+		hold.other_lock++;
+		return;
+	}
+	hold.exits++;
+	hold.depth--;
+	hold.at_exit_bw = hold.sta->cmn.bw_mode;
+	if (hold.raise_bw >= 0)
+		hold.a->mlmeextpriv.cur_bwmode = (u8)hold.raise_bw;
+}
+
 static int ra_info_calls, ra_mask_calls;
 static struct sta_info *ra_mask_sta;
 
@@ -86,6 +143,8 @@ static void rtw_hal_update_sta_ra_info(_adapter *a, struct sta_info *psta)
 	(void)a;
 	(void)psta;
 	ra_info_calls++;
+	if (hold.depth)
+		hold.ra_held++;
 }
 
 static u8 rtw_dm_ra_mask_wk_cmd(_adapter *a, u8 *psta)
@@ -93,6 +152,8 @@ static u8 rtw_dm_ra_mask_wk_cmd(_adapter *a, u8 *psta)
 	(void)a;
 	ra_mask_sta = (struct sta_info *)psta;
 	ra_mask_calls++;
+	if (hold.depth)
+		hold.ra_held++;
 	return 1;
 }
 
@@ -159,6 +220,7 @@ static void map_limited(const u8 cap[2], unsigned int nss, u8 out[2])
 struct opm_case {
 	u8 link_vht, entry_vht, cur_bw, hal_bw_max, reg_bw, tx_nss, start_bw;
 	u8 cap[2], start_map[2];
+	int back_bw, raise_bw;	/* the other holders of the lock (see hold); -1: none */
 };
 
 static void run_opm(const struct opm_case *c, u8 byte)
@@ -186,9 +248,11 @@ static void run_opm(const struct opm_case *c, u8 byte)
 
 	if (c->link_vht && c->entry_vht) {
 		unsigned int w = byte & 3, n = ((byte >> 4) & 7) + 1;
+		/* the link's width as the hold reads it */
+		unsigned int link = c->back_bw >= 0 ? (unsigned int)c->back_bw : c->cur_bw;
 
-		if (w > c->cur_bw)
-			w = c->cur_bw;
+		if (w > link)
+			w = link;
 		if (n > c->tx_nss)
 			n = c->tx_nss;
 		if (w != c->start_bw && w <= c->hal_bw_max && w <= c->reg_bw) {
@@ -201,6 +265,12 @@ static void run_opm(const struct opm_case *c, u8 byte)
 
 	ra_info_calls = ra_mask_calls = 0;
 	ra_mask_sta = NULL;
+	memset(&hold, 0, sizeof(hold));
+	hold.a = &a;
+	hold.sta = &sta;
+	hold.at_enter_bw = hold.at_exit_bw = -1;
+	hold.back_bw = c->back_bw;
+	hold.raise_bw = c->raise_bw;
 	rtw_process_vht_op_mode_notify(&a, frame, &sta);
 
 #define OPM_FMT "link vht %u, entry vht %u, link %u, chip %u, registry %u, tx %u, entry %u, map %02x%02x, cap %02x%02x, byte %02x"
@@ -217,6 +287,22 @@ static void run_opm(const struct opm_case *c, u8 byte)
 	CHECK(ra_mask_calls == ((bw_changed || map_changed) ? 1 : 0),
 	      OPM_FMT ": %d rate mask updates, not %d", OPM_ARG, ra_mask_calls, (bw_changed || map_changed) ? 1 : 0);
 	CHECK(!ra_mask_calls || ra_mask_sta == &sta, OPM_FMT ": the rate mask update is for another entry", OPM_ARG);
+	/* the bound's read of the link's width and the write of the entry's are one hold of the lock */
+	if (c->link_vht && c->entry_vht) {
+		CHECK(hold.enters == 1 && hold.exits == 1 && hold.max_depth == 1 && hold.depth == 0,
+		      OPM_FMT ": %d holds of the lock of the link's width, %d let go, depth %d at the end, not one hold",
+		      OPM_ARG, hold.enters, hold.exits, hold.depth);
+		CHECK(hold.enters != 1 || hold.at_enter_bw == c->start_bw,
+		      OPM_FMT ": the entry's width was %d when the hold began, not %u", OPM_ARG, hold.at_enter_bw, c->start_bw);
+		CHECK(hold.exits != 1 || sta.cmn.bw_mode == hold.at_exit_bw,
+		      OPM_FMT ": the entry's width was written behind the hold (%d at its end, %u after it)", OPM_ARG,
+		      hold.at_exit_bw, sta.cmn.bw_mode);
+	} else {
+		CHECK(hold.enters == 0 && hold.exits == 0,
+		      OPM_FMT ": a notification that changes nothing took the lock of the link's width", OPM_ARG);
+	}
+	CHECK(hold.other_lock == 0, OPM_FMT ": another lock was taken", OPM_ARG);
+	CHECK(hold.ra_held == 0, OPM_FMT ": %d rate updates asked inside the hold", OPM_ARG, hold.ra_held);
 }
 
 static void test_op_mode_notify(void)
@@ -245,6 +331,41 @@ static void test_op_mode_notify(void)
 		c.start_bw = bws[sb];
 		memcpy(c.cap, maps[ci], 2);
 		memcpy(c.start_map, maps[mi], 2);
+		c.back_bw = c.raise_bw = -1;
+		for (b = 0; b < 256; b++)
+			run_opm(&c, b);
+	}
+}
+
+/*
+ * Another holder of the lock changes the link's width around the
+ * notification: the command thread's step takes back a width it had raised
+ * just before the notification's hold begins, and raises it again just
+ * after that hold ends. The entry takes the width the link had inside the
+ * hold, never the raised one, and is written inside the hold.
+ */
+static void test_op_mode_notify_hold(void)
+{
+	static const u8 maps[2][2] = { { 0xea, 0xff }, { 0xfc, 0xff } };
+	static const u8 bws[3] = { CHANNEL_WIDTH_20, CHANNEL_WIDTH_40, CHANNEL_WIDTH_80 };
+	struct opm_case c;
+	unsigned int cb, kb, tx, sb, mi, b;
+
+	memset(&c, 0, sizeof(c));
+	c.link_vht = c.entry_vht = 1;
+	c.hal_bw_max = c.reg_bw = CHANNEL_WIDTH_80;
+	for (cb = 1; cb < 3; cb++)
+	for (kb = 0; kb < cb; kb++)
+	for (tx = 2; tx <= 3; tx++)
+	for (sb = 0; sb < 3; sb++)
+	for (mi = 0; mi < 2; mi++) {
+		c.cur_bw = bws[cb];
+		c.back_bw = bws[kb];
+		c.raise_bw = bws[cb];
+		c.tx_nss = tx;
+		c.start_bw = bws[sb];
+		memcpy(c.cap, maps[0], 2);
+		memcpy(c.start_map, maps[mi], 2);
 		for (b = 0; b < 256; b++)
 			run_opm(&c, b);
 	}
@@ -262,6 +383,7 @@ int main(void)
 {
 	section("rate bitmap", test_bitmap);
 	section("operating mode notification", test_op_mode_notify);
+	section("notification inside the lock", test_op_mode_notify_hold);
 	printf("%lu checks, %lu failures\n", checks, failures);
 	return failures ? 1 : 0;
 }
