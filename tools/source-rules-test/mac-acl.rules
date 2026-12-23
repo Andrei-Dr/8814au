@@ -1,0 +1,43 @@
+# The MAC access lists of an access point. The driver tells cfg80211 it can
+# hold no list of its own (a capability of 0), so the daemon that runs the
+# access point applies its own accept and deny lists at each association, of
+# any length and for each BSS: hostapd skips its own check whenever a driver
+# advertises a list, and it never sends a list longer than the advertised
+# number, so with a number above 0 a longer list was never applied anywhere.
+# The driver's own list machinery stays as it is: the device's list and any
+# list its private interfaces set still refuse a station at authentication,
+# at the association report and at the daemon's station add, and the list
+# check still reads every period's list.
+
+rule the driver advertises no MAC access list of its own, so the daemon applies its lists of any length, for each BSS
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy
+call wiphy->max_acl_mac_addrs = 0;
+in os_dep/linux/ioctl_cfg80211.c
+count 1 max_acl_mac_addrs
+
+rule the driver's own MAC access lists still refuse a station at authentication, at the association report and at the daemon's station add, every period's list read
+in core/rtw_sta_mgt.c rtw_access_ctrl
+order for \(i = 0; i < RTW_ACL_PERIOD_NUM; i\+\+\) => if \(_rtw_access_ctrl\(adapter, i, mac_addr\) == _FALSE\) => return _FALSE;
+count 1 _rtw_access_ctrl\(
+in core/rtw_mlme_ext.c OnAuth
+guard if \(rtw_access_ctrl\(padapter, sa\) == _FALSE\) \{ => status = _STATS_UNABLE_HANDLE_STA_; => goto auth_fail;
+in core/rtw_mlme.c rtw_stassoc_event_callback
+guard if \(rtw_access_ctrl\(adapter, pstassoc->macaddr\) == _FALSE\) => return;
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_add_station
+guard if \(rtw_access_ctrl\(padapter, mac\) == _FALSE\) \{ => ret = -EINVAL; => goto exit;
+
+rule the driver's list check refuses on the mode it reads: a bad period reads no list, a disabled list admits, an accept list refuses a listed address and a deny list one it does not list, the list walked under its lock
+in core/rtw_sta_mgt.c _rtw_access_ctrl
+guard if \(period >= RTW_ACL_PERIOD_NUM\) \{ => rtw_warn_on\(1\); => goto exit; before acl = &stapriv->acl_list\[period\];
+guard if \(acl->mode != RTW_ACL_MODE_ACCEPT_UNLESS_LISTED && acl->mode != RTW_ACL_MODE_DENY_UNLESS_LISTED\) => goto exit; before _enter_critical_bh\(&\(acl_node_q->lock\), &irqL\);
+order _enter_critical_bh\(&\(acl_node_q->lock\), &irqL\); => while \(rtw_end_of_queue_search\(head, list\) == _FALSE\) \{ => _exit_critical_bh\(&\(acl_node_q->lock\), &irqL\);
+order if \(_rtw_memcmp\(acl_node->addr, mac_addr, ETH_ALEN\)\) \{ => if \(acl_node->valid == _TRUE\) \{ => match = _TRUE; => break;
+guard if \(acl->mode == RTW_ACL_MODE_ACCEPT_UNLESS_LISTED\) => res = \(match == _TRUE\) \? _FALSE : _TRUE;
+then if \(acl->mode == RTW_ACL_MODE_ACCEPT_UNLESS_LISTED\) => else => res = \(match == _TRUE\) \? _TRUE : _FALSE;
+
+rule the access list op stays registered as it was: cfg80211 refuses its requests at a capability of 0, and the op replaces the BSS list with the list it is given
+in os_dep/linux/ioctl_cfg80211.c
+count 1 \.set_mac_acl = cfg80211_rtw_set_mac_acl,
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_set_mac_acl
+count 2 rtw_macaddr_acl_clear\(adapter, RTW_ACL_PERIOD_BSS\);
+order rtw_set_macaddr_acl\(adapter, RTW_ACL_PERIOD_BSS, acl_mode\); => for \(i = 0; i < params->n_acl_entries; i\+\+\) => rtw_acl_add_sta\(adapter, RTW_ACL_PERIOD_BSS, params->mac_addrs\[i\]\.addr\);
