@@ -3900,13 +3900,13 @@ void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end)
  *   After an open-system authentication the association request follows
  *   well within one. An authentication that runs in user space (SAE) keeps
  *   the entry in this turn for as long as it takes: one slower than the
- *   floor is, with a full table, the entry that gives way;
+ *   floor can be, with a full table, the entry that gives way;
  * - an association without its pairwise key, since it was last accepted: the
  *   periods the expiry itself gives a station to authenticate and to
  *   associate (auth_to and assoc_to of the table). A handshake with a
  *   passphrase ends well inside that; a join whose key comes later (an
- *   802.1X exchange with a slow server) is, with a full table, the entry
- *   that gives way.
+ *   802.1X exchange with a slow server) can be, with a full table, the
+ *   entry that gives way.
  */
 #define RTW_AP_EVICT_AUTH_PASSES 1
 #define RTW_AP_EVICT_AUTH_FLOOR_MS (RTW_AP_EVICT_AUTH_PASSES * RTW_DYNAMIC_CHECK_MS)
