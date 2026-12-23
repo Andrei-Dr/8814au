@@ -54,16 +54,35 @@ in core/rtw_mlme_ext.c
 count 5 mlmepriv(->|\.)assoc_req
 
 # The frames that move a station's join on are the answers of the BSS the
-# join's requests went to: an authentication frame and an association
-# response are taken only when the frame's transmitter and its BSSID are
-# both the join's target (rtw_mgmt_from_bss(), tested in
-# tools/assoc-ies-test). The look is the first thing done with the frame:
-# ahead of the hand-over of an authentication frame to user space's own
-# exchange, of the join's state, of the link timer.
-rule a station takes an authentication frame and an association response only from the BSS it is joining, by the frame's transmitter and BSSID, before anything is done with the frame
+# join's requests went to: the driver itself acts on an authentication frame
+# and an association response only when the frame's transmitter and its
+# BSSID are both the join's target (rtw_mgmt_from_bss(), tested in
+# tools/assoc-ies-test). The look stands ahead of everything the driver does
+# with the frame by itself: the join's state, the link timer, the next
+# request of the join.
+rule a station's own join takes an authentication frame and an association response only from the BSS it is joining, by the frame's transmitter and BSSID, before the driver does anything with the frame
 in core/rtw_mlme_ext.c OnAssocRsp
 guard if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\) => return _SUCCESS; before (_cancel_timer_ex\(|set_link_timer\(|status = le16_to_cpu\(|report_join_res\()
 count 1 rtw_mgmt_from_bss\(
 in core/rtw_mlme_ext.c OnAuthClient
-guard if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\) => return _SUCCESS; ahead (rtw_cfg80211_rx_mframe\(|set_link_timer\(|start_clnt_assoc\(|issue_auth\(|rtw_ft_update_auth_rsp_ies\()
+guard if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\) => return _SUCCESS; ahead (set_link_timer\(|start_clnt_assoc\(|issue_auth\(|rtw_ft_update_auth_rsp_ies\(|pmlmeinfo->auth_(algo|status|seq) = |pmlmeinfo->chg_txt|pmlmeinfo->state)
 count 1 rtw_mgmt_from_bss\(
+
+# A program that registered for authentication frames is handed every one of
+# them while the join's authentication is user space's (start_clnt_auth()),
+# whoever sent the frame and whatever the join's stage: the exchange is the
+# program's own and it judges the sender itself. The hand-over is the first
+# thing the handler does. The driver's look at the sender stands right behind
+# it, where it holds only what the driver does with the frame by itself, and
+# every other look (the first address, the join's stage) and every goto come
+# behind that one; the count of the returns says no new one leaves the
+# handler ahead of the hand-over.
+rule a program registered for authentication frames is handed every one of them while the join's authentication is user space's, whoever sent it, ahead of the driver's look at the sender
+in core/rtw_mlme_ext.c OnAuthClient
+guard if \(GET_CFG80211_REPORT_MGMT\(adapter_wdev_data\(padapter\), IEEE80211_STYPE_AUTH\) == _TRUE\) \{ => if \(padapter->securitypriv\.extauth_asked\) \{
+guard if \(padapter->securitypriv\.extauth_asked\) \{ => rtw_cfg80211_rx_mframe\(padapter, precv_frame, NULL\); => return _SUCCESS;
+then if \(GET_CFG80211_REPORT_MGMT\(adapter_wdev_data\(padapter\), IEEE80211_STYPE_AUTH\) == _TRUE\) \{ => if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\) => return _SUCCESS;
+guard if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\) => return _SUCCESS; ahead (_rtw_memcmp\(|pmlmeinfo->state|join_abort|goto )
+count 1 rtw_cfg80211_rx_mframe\(
+count 1 extauth_asked
+count 7 return _SUCCESS;
