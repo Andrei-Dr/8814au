@@ -2676,3 +2676,11 @@ perl s/ && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;/)\n\t\tpsta->sl
 mutant regression 1399 (wnm-action.rules): the handler answers a BSS transition request with a dialog token of its own, not the request's
 file core/rtw_mlme_ext.c
 perl s/(RTW_WLAN_ACTION_WNM_BTM_RSP, reason, )req\.dialog_token\);/${1}0);/
+
+mutant regression 1590 (wnm-action.rules): the WNM action builder overwrites the dialog token it was given with one of its own
+file core/rtw_mlme_ext.c
+perl s/(\tu8 category, termination_delay, \*pframe;\n\tu16 \*fctrl;\n)/$1\n\tdialog_token = 0;\n/
+
+mutant regression 1591 (wnm-action.rules): the WNM action builder declares a variable of its own by the dialog token's name, which hides the token it was given
+file core/rtw_mlme_ext.c
+perl s/(\tu8 category, )(termination_delay, \*pframe;\n)/$1dialog_token, $2/
