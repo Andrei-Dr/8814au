@@ -7374,8 +7374,8 @@ static int	cfg80211_rtw_del_station(struct wiphy *wiphy, struct net_device *ndev
  * port. A clear closes it on every BSS: nothing but EAPOL is sent to the
  * station (receive reads the port on an 802.1X BSS only). A set opens it
  * only where a key install would (rtw_tx_key_ap_blocked()) and not on an
- * AP that stops. Under the locks a key hand-over takes
- * (rtw_tx_key_handover_begin()): the station table's lock around the
+ * AP that stops. Under the locks the transmit key hand-over takes: the
+ * station table's lock around the
  * lookup and the store, so the entry is the association the address names,
  * and the entry's transmit key lock, the lock a frame's port is read under
  * and the stop's close takes behind its mark.
