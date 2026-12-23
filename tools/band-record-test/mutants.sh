@@ -19,10 +19,12 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 # a kill counts only with a failure line: the test's (main.c:44 prints
 # "FAIL <case>: ..."), one of the extract's checks of the power tracking
-# (Makefile:72 and :74, in build.log), or a sanitizer report, which names the
+# (Makefile:72 and :74), or a sanitizer report, which names the
 # fault (the test is built with -fsanitize, Makefile:29 and :31), or the line
 # of the writer rule of "make check" (Makefile:44-49), which the scratch copy
-# runs: it keeps the tree's layout (include, core, hal, os_dep) for that rule
+# runs: it keeps the tree's layout (include, core, hal, os_dep) for that rule.
+# The shape spells the words of the Makefile's lines: reword one there, and
+# reword it here, or the mutants it stops come out ABORTED
 MV_FAIL='^FAIL |^halrf_powertracking_ce\.c: the (power tracking no longer takes|flag that keeps the base index has a writer)|^the HAL.s record of the band has a writer other than the band switch: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
