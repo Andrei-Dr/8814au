@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The builder of the WNM action frames (CONFIG_RTW_WNM, which the module's
+# build does not set) writes a dialog token into the BSS transition query
+# and into the BSS transition response. The byte comes from a variable of
+# the builder; a frame built before that variable is given a value carries
+# a byte of the kernel stack out on the air.
+#
+# The rule holds that every place the token is written into a frame has a
+# store of it ahead, on the builder's unconditional path and ahead of the
+# switch over the action, whose arms are jumped into. It does not hold
+# which value that is: a response should carry the token of its request,
+# and no caller hands the builder one.
+
+rule the dialog token a WNM action frame carries is a value its builder stored, not what the stack held
+in core/rtw_mlme_ext.c under CONFIG_RTW_WNM
+each &\(dialog_token\) => dialog_token = 0;
+in core/rtw_mlme_ext.c rtw_wnm_issue_action under CONFIG_RTW_WNM
+order dialog_token = 0; => switch \(action\) \{
+count 2 &\(dialog_token\)
