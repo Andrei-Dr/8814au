@@ -1,0 +1,30 @@
+# A channel switch that reaches a station in an action frame of its AP.
+#
+# The frame has one handler, process_csa_ie(), which takes a channel from it
+# and nothing else, for a switch that goes only to a channel the set in force
+# has. The driver also carried a
+# second handler, on_action_spct_ch_switch(), under a CONFIG_ option of its
+# own that no Makefile, header or kernel defines, so no build ever compiled
+# it. It took a channel, a width and a side from the frame with no look at
+# where the parts it read end, and handed all three to the channel command,
+# which looks
+# for the channel in the set and for nothing else: not the pair, not whether
+# the side fits the channel. The same option held an arm in the two places
+# where an AP interface follows a channel change, in which the AP announced
+# the switch to its stations where every build drops them.
+#
+# The handler and the three arms are gone, and with them the option's name:
+# tools/source-rules-test/kernel-assumed.txt lists every symbol the tree
+# tests without defining, and known.sh refuses a tree that tests one the
+# list lacks, so the name cannot come back unseen. These lines hold the code
+# that stood under it.
+
+rule a channel switch in an action frame of the AP has one handler, process_csa_ie(), and an AP whose channel changes drops its stations: the handler and the arms of an option no build sets are gone
+in core/rtw_mlme_ext.c
+never on_action_spct_ch_switch
+never rtw_ap_inform_ch_switch\(
+in core/rtw_mlme_ext.c on_action_spct
+count 1 process_csa_ie\(
+never rtw_set_chbw_cmd\(
+in core/rtw_ap.c rtw_ap_update_chbw_by_ifbmp
+never rtw_ap_inform_ch_switch\(
