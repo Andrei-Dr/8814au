@@ -20,9 +20,8 @@ trap 'exit 130' HUP INT TERM
 # a kill counts only with the test's failure line (main.c:39 prints
 # "FAIL main.c:<line>: <check>: ..."), or a sanitizer report, which names the
 # fault (the test is built with -fsanitize, Makefile:45), or the
-# clock of a removal, which names its case (main.c:4664 prints "ap-auth-test:
-# no end within the clock: <case>"); the bare alarm(20) of main.c:3944 prints
-# nothing, so a hang of the expiry comes out ABORTED
+# clock of the expiry (main.c:3948) or of a removal, which names its case
+# (main.c:4671 prints "ap-auth-test: no end within the clock: <case>")
 MV_FAIL='^FAIL main\.c:[0-9]+: |^ap-auth-test: no end within the clock: .'
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh

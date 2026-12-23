@@ -4169,11 +4169,17 @@ static void three_on_the_list(struct sta_info **a, struct sta_info **b, struct s
 		(*a)->expire_to = 1;
 }
 
+/* the clock of a walk that never ends, which names its case (below, with the removals) */
+static const char *clocked;
+static void clock_ran_out(int sig);
+
 static void test_the_expiry_walks_in_one_hold(void)
 {
 	struct sta_info *a, *b, *c;
 
-	/* a walk that never ends is a failed run, not a hung one */
+	/* a walk that never ends is a failed run, not a hung one: the clock names the case */
+	clocked = "the expiry of a full list";
+	signal(SIGALRM, clock_ran_out);
 	alarm(20);
 
 	/* A expires; while it is freed, a frame out of sequence from B, the next on the list, is refused */
@@ -4213,6 +4219,7 @@ static void test_the_expiry_walks_in_one_hold(void)
 	table_ok("the expiry of a full list");
 
 	alarm(0);
+	signal(SIGALRM, SIG_DFL);
 }
 
 /*
