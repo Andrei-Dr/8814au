@@ -5322,3 +5322,15 @@ perl s/\t\trtw_join_bcn_keys_take\(padapter, pframe, len\);\n//
 mutant regression 2184 (beacon-link.rules): the keys are taken before the beacon is known to be of the joined network
 file core/rtw_mlme_ext.c
 perl s/(\t{3}pbss = \(WLAN_BSSID_EX \*\)rtw_malloc\(sizeof\(WLAN_BSSID_EX\)\);\n)(.*?)\t{3}rtw_join_bcn_keys_take\(padapter, pframe, len\);\n/\t\t\trtw_join_bcn_keys_take(padapter, pframe, len);\n$1$2/s
+
+mutant regression 2480 (beacon-link.rules): a protected channel switch action frame from any sender with a protected entry acts at once again
+file core/rtw_wlan_util.c
+perl s/return _rtw_memcmp\(ta, get_my_bssid\(&padapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\)\n\t\t&& /return /
+
+mutant regression 2481 (beacon-link.rules): the at-once test reads the frame's third address, which any sender sets to the BSSID
+file core/rtw_mlme_ext.c
+perl s/rtw_csa_frame_protected\(padapter, psta, get_addr2_ptr\(pframe\)/rtw_csa_frame_protected(padapter, psta, GetAddr3Ptr(pframe)/
+
+mutant regression 2482 (beacon-link.rules): only a sender that is not the link's AP acts at once
+file core/rtw_wlan_util.c
+perl s/return _rtw_memcmp\(ta, get_my_bssid/return !_rtw_memcmp(ta, get_my_bssid/
