@@ -2716,7 +2716,10 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 		 * association closes it (update_sta_info_apmode()): the entry
 		 * this frame made, and one that was there and is not
 		 * associated. Until then "no key yet" read as "open", for an
-		 * association that may never come.
+		 * association that may never come. No tx_key_lock for it: the
+		 * store is one word, it only closes the port, and no key or
+		 * cipher is written beside it, so a frame on its way out reads
+		 * the port before the store or after it with the same cipher.
 		 */
 		if (rtw_ap_bss_keyed(padapter))
 			pstat->ieee8021x_blocked = _TRUE;
