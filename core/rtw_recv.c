@@ -1503,7 +1503,8 @@ static struct sta_info *recv_get_stainfo(_adapter *adapter, const u8 *ta, u32 *s
  * reason 7. Anyone can send such a frame, at any moment and as often as it
  * likes, so the answer is sent only where an answer may go out
  * (rtw_rx_may_answer(): not while a scan has the radio, not from an
- * interface without an operating channel), and at most once per interval per
+ * interface that is not in the linked state, which an AP that was stopped
+ * keeps until it is cleared), and at most once per interval per
  * interface. A station's interval is the 10 s the one limited place had; an
  * AP's is 100 ms, so that the stations a restart left behind are each told.
  * The stamp is the interface's own and is taken with cmpxchg(): of two
