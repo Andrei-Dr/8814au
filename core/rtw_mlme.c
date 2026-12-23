@@ -2740,11 +2740,16 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 		retry = 0;
 		if (check_fwstate(pmlmepriv, _FW_UNDER_LINKING)) {
 			/* s1. find ptarget_wlan */
+			/*
+			 * By name, address and capability, as below: scan entries
+			 * of two networks can share an address (the queue keys on
+			 * the name too).
+			 */
 			if (check_fwstate(pmlmepriv, _FW_LINKED)) {
 				if (the_same_macaddr == _TRUE)
-					ptarget_wlan = _rtw_find_network(&pmlmepriv->scanned_queue, cur_network->network.MacAddress);
+					ptarget_wlan = _rtw_find_same_network(&pmlmepriv->scanned_queue, pnetwork);
 				else {
-					pcur_wlan = _rtw_find_network(&pmlmepriv->scanned_queue, cur_network->network.MacAddress);
+					pcur_wlan = _rtw_find_same_network(&pmlmepriv->scanned_queue, cur_network);
 					if (pcur_wlan)
 						pcur_wlan->fixed = _FALSE;
 
@@ -2755,7 +2760,7 @@ void rtw_joinbss_event_prehandle(_adapter *adapter, u8 *pbuf, u16 status,
 						/* _exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL2); */
 					}
 
-					ptarget_wlan = _rtw_find_network(&pmlmepriv->scanned_queue, pnetwork->network.MacAddress);
+					ptarget_wlan = _rtw_find_same_network(&pmlmepriv->scanned_queue, pnetwork);
 					if (check_fwstate(pmlmepriv, WIFI_STATION_STATE) == _TRUE) {
 						if (ptarget_wlan)
 							ptarget_wlan->fixed = _TRUE;

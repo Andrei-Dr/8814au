@@ -4319,3 +4319,11 @@ perl s/(u64 rtw_modular64\(u64 x, u64 y\)\n\{\n)\tif \(y == 0\)\n\t\treturn 0;\n
 mutant regression 1933 (bcn-interval-zero.rules): the 64-bit quotient divides by a divisor of 0
 file os_dep/osdep_service.c
 perl s/(u64 rtw_division64\(u64 x, u64 y\)\n\{\n)\tif \(y == 0\)\n\t\treturn 0;\n/$1/
+
+mutant regression 1934 (join-linked-lookup.rules): a join that completes while linked takes the entry of the network joined by address alone
+file core/rtw_mlme.c
+perl s/(if \(the_same_macaddr == _TRUE\)\n\t\t\t\t\tptarget_wlan = )_rtw_find_same_network\(&pmlmepriv->scanned_queue, pnetwork\);/$1_rtw_find_network(&pmlmepriv->scanned_queue, cur_network->network.MacAddress);/
+
+mutant regression 1935 (join-linked-lookup.rules): a join that completes while linked unfixes the previous network's entry found by address alone
+file core/rtw_mlme.c
+perl s/pcur_wlan = _rtw_find_same_network\(&pmlmepriv->scanned_queue, cur_network\);/pcur_wlan = _rtw_find_network(&pmlmepriv->scanned_queue, cur_network->network.MacAddress);/
