@@ -198,8 +198,8 @@ static inline u8 rtw_wmm_aifsn(u8 aci_aifsn)
 /*
  * The AIFS in microseconds of an AIFSN, a slot time and a SIFS: a SIFS and
  * AIFSN slots after it. The EDCA register holds it in 8 bits, so a longer
- * one (an AIFSN of 13 and up on a 20 us slot) is the longest it holds, 255,
- * not what is left of it in 8 bits (a few microseconds).
+ * one is the longest the register holds, 255, not what is left of it in 8
+ * bits (the sum modulo 256, which can be shorter than any AIFS allowed).
  */
 static inline u8 rtw_wmm_aifs_us(u8 aifsn, u8 slot, u8 sifs)
 {
