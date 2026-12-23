@@ -207,14 +207,24 @@ static inline int rtw_sa_query_answer(struct rtw_sa_query *q, int live, u16 tid)
  * frame from one that is not associated), and the query asks whether that
  * is so.
  *
+ * That is a station's question to the AP of its link: the timeout of the
+ * query ends the station's link with that AP (clnt_sa_query_timeout()),
+ * whoever the query went to. So it starts only on a station with a link
+ * and for a frame of that AP, as wpa_supplicant starts its own
+ * (sme_event_unprot_disconnect()). On any other vif it starts none: an AP
+ * used to question a protected station on such a frame whoever sent it,
+ * and to remove the station when no answer came, where nothing with a key
+ * had asked for it. An AP still questions a station it has keys with when
+ * an authentication frame or an association request comes in that
+ * station's name (OnAuth(), OnAssocReq()).
+ *
  * sta: the vif is a station; linked: it has a link; from_ap: the frame's
  * transmitter is the BSSID of that link. reason: the frame's reason code.
  */
 static inline int rtw_sa_query_on_unprot_leave(int sta, int linked, int from_ap, u16 reason)
 {
-	(void)sta;
-	(void)linked;
-	(void)from_ap;
+	if (!sta || !linked || !from_ap)
+		return 0;
 	return reason == 6 || reason == 7;
 }
 

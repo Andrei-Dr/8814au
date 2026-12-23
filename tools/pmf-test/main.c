@@ -303,10 +303,10 @@ static void test_sa_query_on_unprot_leave(void)
 	CHECK(!rtw_sa_query_on_unprot_leave(0, 1, 0, 7), "an AP, reason 7");
 	CHECK(!rtw_sa_query_on_unprot_leave(0, 1, 1, 7), "a vif that is not a station, from the address of a link");
 	CHECK(!rtw_sa_query_on_unprot_leave(0, 0, 0, 6), "a vif that is not a station and has no link");
-	/* a station without a link: the timeout would end the link that comes next */
+	/* a station without a link: there is no link for a query to ask about */
 	CHECK(!rtw_sa_query_on_unprot_leave(1, 0, 1, 6), "a station without a link, reason 6");
 	CHECK(!rtw_sa_query_on_unprot_leave(1, 0, 1, 7), "a station without a link, reason 7");
-	/* a station, another sender: the timeout ends the link with the AP, not with that sender */
+	/* a station, another sender: the timeout would end the link with the AP, not with that sender */
 	CHECK(!rtw_sa_query_on_unprot_leave(1, 1, 0, 6), "a linked station, another sender, reason 6");
 	CHECK(!rtw_sa_query_on_unprot_leave(1, 1, 0, 7), "a linked station, another sender, reason 7");
 	/* the callers hand over truth values of flag tests */
@@ -315,16 +315,16 @@ static void test_sa_query_on_unprot_leave(void)
 	for (sta = 0; sta <= 1; sta++) {
 		for (linked = 0; linked <= 1; linked++) {
 			for (from_ap = 0; from_ap <= 1; from_ap++) {
-				for (reason = 0; reason <= 0xffff; reason++) {
+				int ok = 1;
+
+				for (reason = 0; reason <= 0xffff && ok; reason++) {
 					int want = sta && linked && from_ap && (reason == 6 || reason == 7);
 
-					if (!!rtw_sa_query_on_unprot_leave(sta, linked, from_ap, (u16)reason) != want) {
-						CHECK(0, "sta %d linked %d from_ap %d reason %u: %s", sta, linked, from_ap,
-						      reason, want ? "no query" : "a query");
-						break;
-					}
+					ok = !!rtw_sa_query_on_unprot_leave(sta, linked, from_ap, (u16)reason) == want;
 				}
-				CHECK(1, "sta %d linked %d from_ap %d: every reason", sta, linked, from_ap);
+				/* reason is one past the first one that failed */
+				CHECK(ok, "sta %d linked %d from_ap %d reason %u: %s", sta, linked, from_ap,
+				      reason - 1, sta && linked && from_ap ? "no query" : "a query");
 			}
 		}
 	}

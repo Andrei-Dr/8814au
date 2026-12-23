@@ -2019,7 +2019,15 @@ static sint validate_mgmt_protect(_adapter *adapter, union recv_frame *precv_fra
 					RTW_INFO(FUNC_ADPT_FMT" unicast %s, reason=%d w/o encrypt\n"
 						, FUNC_ADPT_ARG(adapter), subtype == WIFI_DEAUTH ? "deauth" : "disassoc", reason);
 					#endif
-					if (reason == 6 || reason == 7) {
+					/*
+					 * A station asks the AP of its link whether the link
+					 * still stands; no other vif and no other sender
+					 * starts a query (rtw_sa_query_on_unprot_leave()).
+					 */
+					if (rtw_sa_query_on_unprot_leave(check_fwstate(&adapter->mlmepriv, WIFI_STATION_STATE) == _TRUE,
+							check_fwstate(&adapter->mlmepriv, _FW_LINKED) == _TRUE,
+							_rtw_memcmp(get_addr2_ptr(ptr), get_my_bssid(&adapter->mlmeextpriv.mlmext_info.network), ETH_ALEN),
+							reason)) {
 						/* issue sa query request */
 						rtw_sa_query_start(adapter, psta);
 					}

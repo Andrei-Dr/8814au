@@ -2776,3 +2776,43 @@ perl s/(unsigned int OnAssocRsp\(.*?old_rsp_len = pmlmepriv->assoc_rsp_len;\n)\t
 mutant regression 1429 (assoc-frames.rules): the kept association response is put back to rtw_buf_update() and rtw_buf_free(), which free the old copy while the link's report may still be reading it
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)\tif \(res > 0 && pkt_len != 0\) \{\n\t\tnew_rsp = rtw_malloc\(pkt_len\);\n\t\tif \(new_rsp\) \{\n\t\t\t_rtw_memcpy\(new_rsp, pframe, pkt_len\);\n\t\t\tnew_rsp_len = pkt_len;\n\t\t\}\n\t\}\n\t_enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n\told_rsp = pmlmepriv->assoc_rsp;\n\told_rsp_len = pmlmepriv->assoc_rsp_len;\n\tpmlmepriv->assoc_rsp = new_rsp;\n\tpmlmepriv->assoc_rsp_len = new_rsp_len;\n\t_exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);\n\tif \(old_rsp && old_rsp_len > 0\)\n\t\trtw_mfree\(old_rsp, old_rsp_len\);\n/$1\tif (res > 0)\n\t\trtw_buf_update(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len, pframe, pkt_len);\n\telse\n\t\trtw_buf_free(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len);\n/s
+
+mutant regression 1820 (station.rules): an unprotected deauthentication starts an SA Query in every role, the station test dropped
+file core/rtw_recv.c
+perl s/rtw_sa_query_on_unprot_leave\(check_fwstate\(&adapter->mlmepriv, WIFI_STATION_STATE\) == _TRUE,/rtw_sa_query_on_unprot_leave(1,/
+
+mutant regression 1821 (station.rules): an unprotected deauthentication starts an SA Query on a station without a link
+file core/rtw_recv.c
+perl s/(rtw_sa_query_on_unprot_leave\(check_fwstate\(&adapter->mlmepriv, WIFI_STATION_STATE\) == _TRUE,\n\t+)check_fwstate\(&adapter->mlmepriv, _FW_LINKED\) == _TRUE,/${1}1,/
+
+mutant regression 1822 (station.rules): an unprotected deauthentication starts an SA Query whoever sent it, the sender test dropped
+file core/rtw_recv.c
+perl s/_rtw_memcmp\(get_addr2_ptr\(ptr\), get_my_bssid\(&adapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\),/1,/
+
+mutant regression 1823 (station.rules): the reasons alone start an SA Query again beside the rule, in every role
+file core/rtw_recv.c
+perl s/if \(rtw_sa_query_on_unprot_leave\(/if ((reason == 6 || reason == 7) || rtw_sa_query_on_unprot_leave(/
+
+mutant regression 1824 (station.rules): the sender test turned around, a station never asks its own AP
+file core/rtw_recv.c
+perl s/_rtw_memcmp\(get_addr2_ptr\(ptr\), get_my_bssid/!_rtw_memcmp(get_addr2_ptr(ptr), get_my_bssid/
+
+mutant regression 1825 (station.rules): the role test asks for an AP instead of a station
+file core/rtw_recv.c
+perl s/rtw_sa_query_on_unprot_leave\(check_fwstate\(&adapter->mlmepriv, WIFI_STATION_STATE\) == _TRUE,/rtw_sa_query_on_unprot_leave(check_fwstate(&adapter->mlmepriv, WIFI_AP_STATE) == _TRUE,/
+
+mutant regression 1826 (station.rules): the sender is compared with the BSSID in its first three bytes only
+file core/rtw_recv.c
+perl s/get_my_bssid\(&adapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\),/get_my_bssid(&adapter->mlmeextpriv.mlmext_info.network), 3),/
+
+mutant regression 1827 (station.rules): the BSSID field of the frame is compared instead of its transmitter
+file core/rtw_recv.c
+perl s/_rtw_memcmp\(get_addr2_ptr\(ptr\), get_my_bssid/_rtw_memcmp(GetAddr3Ptr(ptr), get_my_bssid/
+
+mutant regression 1828 (station.rules): the unprotected deauthentication is taken once the query is started, not refused
+file core/rtw_recv.c
+perl s/(rtw_sa_query_start\(adapter, psta\);\n\t+\}\n\t+\}\n\t+)goto fail;/${1}goto exit;/
+
+mutant regression 1829 (station.rules): every reason code starts an SA Query, the frame's reason not handed to the rule
+file core/rtw_recv.c
+perl s/(_rtw_memcmp\(get_addr2_ptr\(ptr\), get_my_bssid\(&adapter->mlmeextpriv\.mlmext_info\.network\), ETH_ALEN\),\n\t+)reason\)\) \{/${1}WLAN_REASON_CLASS2_FRAME_FROM_NONAUTH_STA)) {/

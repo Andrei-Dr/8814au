@@ -101,6 +101,22 @@ mutant "SA Query: a request is not kept" $H \
 	's/\tq->tid\[q->sent\+\+\] = tid;/\tq->sent++;/'
 mutant "SA Query: a full table forgets the newest request" $H \
 	's/\t\tfor \(i = 1; i < RTW_SA_QUERY_TRIES; i\+\+\)\n\t\t\tq->tid\[i - 1\] = q->tid\[i\];\n//'
+mutant "SA Query on a leave: any vif asks, an AP included" $H \
+	's/\tif \(!sta \|\| !linked \|\| !from_ap\)\n/\tif (!linked || !from_ap)\n/'
+mutant "SA Query on a leave: a station without a link asks" $H \
+	's/\tif \(!sta \|\| !linked \|\| !from_ap\)\n/\tif (!sta || !from_ap)\n/'
+mutant "SA Query on a leave: a station asks whoever sent the frame" $H \
+	's/\tif \(!sta \|\| !linked \|\| !from_ap\)\n/\tif (!sta || !linked)\n/'
+mutant "SA Query on a leave: one more reason asks" $H \
+	's/\treturn reason == 6 \|\| reason == 7;\n/\treturn reason >= 6 \&\& reason <= 8;\n/'
+mutant "SA Query on a leave: a reason before the two asks" $H \
+	's/\treturn reason == 6 \|\| reason == 7;\n/\treturn reason >= 5 \&\& reason <= 7;\n/'
+mutant "SA Query on a leave: reason 6 does not ask" $H \
+	's/\treturn reason == 6 \|\| reason == 7;\n/\treturn reason == 7;\n/'
+mutant "SA Query on a leave: reason 7 does not ask" $H \
+	's/\treturn reason == 6 \|\| reason == 7;\n/\treturn reason == 6;\n/'
+mutant "SA Query on a leave: a station never asks its AP" $H \
+	's/(rtw_sa_query_on_unprot_leave\(int sta, int linked, int from_ap, u16 reason\)\n\{\n)/$1\treturn 0;\n/'
 mutant "site: any SA Query response stops the timeout" $M \
 	's/\t\t\tif \(answered\) \{\n(\t\t\t\t_cancel_timer_ex\(&psta->dot11w_expire_timer\);)/\t\t\t{\n$1/'
 mutant "answer: a request sent while the answer was taken stays on record" $H \
