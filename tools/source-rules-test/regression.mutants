@@ -3087,3 +3087,19 @@ perl s/(\nstatic int rtw_ioctl_get_sta_data\(.*?)check_fwstate\(pmlmepriv, WIFI_
 mutant regression 2143 (commands.rules): the private request that reads an AP's station information element is let through on a linked station, whose bit the any-bit test takes for an AP
 file os_dep/linux/ioctl_linux.c
 perl s/(\nstatic int rtw_get_sta_wpaie\(.*?)check_fwstate\(pmlmepriv, WIFI_AP_STATE\)/$1check_fwstate(pmlmepriv, (_FW_LINKED | WIFI_AP_STATE))/s
+
+mutant regression 2144 (mgnt-seq.rules): the setup request copies the sender's length again into the rate array and the RSN field
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\)/$1_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, pIE->Length)/s
+
+mutant regression 2145 (mgnt-seq.rules): the setup response copies the sender's length again into the rate array
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)_rtw_memcpy\(supportRate, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate, pIE->data, pIE->Length)/s; s/(\nint On_TDLS_Setup_Rsp\(.*?)_rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length)/s
+
+mutant regression 2146 (mgnt-seq.rules): the setup request's walk reads an element whose body reaches past the frame
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)\t\t\tif \(j \+ 2 \+ pIE->Length > parsing_length\)\n\t\t\t\tbreak;\n/$1/s
+
+mutant regression 2147 (mgnt-seq.rules): the setup response's walk reads an element whose header reaches past the frame
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)\t\tif \(j \+ 2 > parsing_length\)\n\t\t\tbreak;\n/$1/s

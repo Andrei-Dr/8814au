@@ -77,3 +77,32 @@ never pmlmeext->mgnt_seq =
 never = pmlmeext->mgnt_seq
 never rtw_seq_(last|peek)\(&pmlmeext->mgnt_seq\)
 count 0 rtw_seq_next\(&pmlmeext->mgnt_seq\)
+
+# The information elements of a TDLS setup request and a setup response are
+# the sender's: each element's length is the sender's word. The rate lists go
+# into a 16-byte array and from there into the station's 16-byte rate set; the
+# RSN element of a request goes into the 20-byte field the station entry holds
+# it in; every element is read only where the frame holds all of it.
+rule a TDLS setup request stores no more of the rate lists and the RSN element than their arrays hold, and reads only the elements the frame holds whole
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
+never _rtw_memcpy\(supportRate, pIE->data, pIE->Length\)
+never _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, pIE->Length\)
+never supportRateNum = pIE->Length;
+never supportRateNum \+= pIE->Length;
+never _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, pIE->Length\)
+order copy_len = \(pIE->Length < sizeof\(supportRate\)\) \? pIE->Length : sizeof\(supportRate\); => _rtw_memcpy\(supportRate, pIE->data, copy_len\); => supportRateNum = copy_len;
+order copy_len = \(pIE->Length < sizeof\(supportRate\) - supportRateNum\) \? pIE->Length : sizeof\(supportRate\) - supportRateNum; => _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\); => supportRateNum \+= copy_len;
+order copy_len = \(pIE->Length < sizeof\(ptdls_sta->TDLS_RSNIE\)\) \? pIE->Length : sizeof\(ptdls_sta->TDLS_RSNIE\); => _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\);
+guard if \(j \+ 2 > parsing_length\) => break; before pIE = \(PNDIS_802_11_VARIABLE_IEs\)\(ptr \+ j\);
+guard if \(j \+ 2 \+ pIE->Length > parsing_length\) => break; before switch \(pIE->ElementID\)
+
+rule a TDLS setup response stores no more of the rate lists than their array holds, and reads only the elements the frame holds whole
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
+never _rtw_memcpy\(supportRate, pIE->data, pIE->Length\)
+never _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, pIE->Length\)
+never supportRateNum = pIE->Length;
+never supportRateNum \+= pIE->Length;
+order copy_len = \(pIE->Length < sizeof\(supportRate\)\) \? pIE->Length : sizeof\(supportRate\); => _rtw_memcpy\(supportRate, pIE->data, copy_len\); => supportRateNum = copy_len;
+order copy_len = \(pIE->Length < sizeof\(supportRate\) - supportRateNum\) \? pIE->Length : sizeof\(supportRate\) - supportRateNum; => _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\); => supportRateNum \+= copy_len;
+guard if \(j \+ 2 > parsing_length\) => break; before pIE = \(PNDIS_802_11_VARIABLE_IEs\)\(ptr \+ j\);
+guard if \(j \+ 2 \+ pIE->Length > parsing_length\) => break; before switch \(pIE->ElementID\)
