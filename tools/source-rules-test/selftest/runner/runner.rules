@@ -1,0 +1,5 @@
+# The mutant runner's own test (selftest.sh): one record, which
+# selftest/runner/runner.mutants breaks three ways.
+rule the function calls first()
+in runner.c runner_calls
+call first\(\);

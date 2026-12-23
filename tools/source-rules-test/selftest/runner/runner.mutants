@@ -1,0 +1,15 @@
+# The mutant runner's own test (selftest.sh): a mutant the rules catch, one
+# they do not, and one whose rules pass dies (selftest.sh puts a stand-in awk
+# ahead in PATH that exits 134 on it, behind a FAIL line).
+
+mutant selftest-kill: the call taken out
+file runner.c
+perl s/\tfirst\(\);\n//
+
+mutant selftest-survive: a statement the rule does not name changed
+file runner.c
+perl s/second\(\);/third();/
+
+mutant selftest-abort: the pass dies behind its failure line
+file runner.c
+perl s/second\(\);/abort_here();/
