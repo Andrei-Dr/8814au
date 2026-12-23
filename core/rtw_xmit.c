@@ -1424,14 +1424,14 @@ static void set_qos(_pkt *pkt, struct pkt_attrib *pattrib)
 	/* get UserPriority from IP hdr */
 	if (pattrib->ether_type == 0x0800) {
 		struct pkt_file ppktfile;
-		struct ethhdr etherhdr;
 		struct iphdr ip_hdr;
 
 		_rtw_open_pktfile(pkt, &ppktfile);
-		_rtw_pktfile_read(&ppktfile, (unsigned char *)&etherhdr, ETH_HLEN);
-		_rtw_pktfile_read(&ppktfile, (u8 *)&ip_hdr, sizeof(ip_hdr));
+		_rtw_pktfile_read(&ppktfile, NULL, ETH_HLEN);
 		/*		UserPriority = (ntohs(ip_hdr.tos) >> 5) & 0x3; */
-		UserPriority = tos_to_up(ip_hdr.tos);
+		/* the TOS of a header the frame holds whole: any other frame keeps priority 0 */
+		if (_rtw_pktfile_read(&ppktfile, (u8 *)&ip_hdr, sizeof(ip_hdr)) == sizeof(ip_hdr))
+			UserPriority = tos_to_up(ip_hdr.tos);
 	}
 	/*
 		else if (pattrib->ether_type == 0x888e) {
@@ -1621,6 +1621,16 @@ static s32 update_attrib(_adapter *padapter, _pkt *pkt, struct pkt_attrib *pattr
 	_rtw_open_pktfile(pkt, &pktfile);
 	i = _rtw_pktfile_read(&pktfile, (u8 *)&etherhdr, ETH_HLEN);
 
+	/*
+	 * The reader copies as far as the frame goes and says how far. A frame
+	 * shorter than its Ethernet header has no type and no addresses to be
+	 * sent by: what etherhdr would hold of them is not the frame's.
+	 */
+	if (i != ETH_HLEN) {
+		res = _FAIL;
+		goto exit;
+	}
+
 	pattrib->ether_type = ntohs(etherhdr.h_proto);
 
 	if (MLME_IS_MESH(padapter)) /* address resolve is done for mesh */
@@ -1693,15 +1703,27 @@ get_sta_info:
 
 	if (ETH_P_IP == pattrib->ether_type) {
 		u8 ip[20];
-
-		_rtw_pktfile_read(&pktfile, ip, 20);
-
-		if (GET_IPV4_IHL(ip) * 4 > 20)
-			_rtw_pktfile_read(&pktfile, NULL, GET_IPV4_IHL(ip) - 20);
+		uint ip_opt;
 
 		pattrib->icmp_pkt = 0;
 		pattrib->dhcp_pkt = 0;
 		pattrib->hipriority_pkt = 0;
+
+		/*
+		 * Nothing below is decided from a byte the frame did not
+		 * deliver: a header it does not hold whole is not classified
+		 * (not ICMP, not DHCP, not the test tool's, no tracked session)
+		 * and the frame goes out with the default priority.
+		 */
+		if (_rtw_pktfile_read(&pktfile, ip, 20) != 20)
+			goto classified;
+
+		if (GET_IPV4_IHL(ip) * 4 > 20) {
+			/* the IHL counts 32-bit words: the options are skipped in bytes */
+			ip_opt = GET_IPV4_IHL(ip) * 4 - 20;
+			if (_rtw_pktfile_read(&pktfile, NULL, ip_opt) != ip_opt)
+				goto classified;
+		}
 
 		if (GET_IPV4_PROTOCOL(ip) == 0x01) { /* ICMP */
 			pattrib->icmp_pkt = 1;
@@ -1709,11 +1731,11 @@ get_sta_info:
 
 		} else if (GET_IPV4_PROTOCOL(ip) == 0x11) { /* UDP */
 			u8 udp[24];
+			/* the 8 bytes of the UDP header and the first 16 behind it, as far as the frame has them */
+			uint udp_len = _rtw_pktfile_read(&pktfile, udp, 24);
 
-			_rtw_pktfile_read(&pktfile, udp, 24);
-
-			if ((GET_UDP_SRC(udp) == 68 && GET_UDP_DST(udp) == 67)
-				|| (GET_UDP_SRC(udp) == 67 && GET_UDP_DST(udp) == 68)
+			if (udp_len >= 8 && ((GET_UDP_SRC(udp) == 68 && GET_UDP_DST(udp) == 67)
+				|| (GET_UDP_SRC(udp) == 67 && GET_UDP_DST(udp) == 68))
 			) {
 				/* 67 : UDP BOOTP server, 68 : UDP BOOTP client */
 				if (pattrib->pktlen > 282) { /* MINIMUM_DHCP_PACKET_SIZE */
@@ -1725,7 +1747,7 @@ get_sta_info:
 			}
 
 			/* WaveAgent packet, increase priority so that the system can read data in time */
-			if (((GET_UDP_SIG1(udp) == 0xcc) || (GET_UDP_SIG1(udp) == 0xdd)) &&
+			if (udp_len == 24 && ((GET_UDP_SIG1(udp) == 0xcc) || (GET_UDP_SIG1(udp) == 0xdd)) &&
 				(GET_UDP_SIG2(udp) == 0xe2)) {
 				pattrib->hipriority_pkt = 1;
 			}
@@ -1735,7 +1757,8 @@ get_sta_info:
 		) {
 			u8 tcp[20];
 
-			_rtw_pktfile_read(&pktfile, tcp, 20);
+			if (_rtw_pktfile_read(&pktfile, tcp, 20) != 20)
+				goto classified;
 
 			if (rtw_st_ctl_chk_reg_rule(&psta->st_ctl, padapter, IPV4_SRC(ip), TCP_SRC(tcp), IPV4_DST(ip), TCP_DST(tcp)) == _TRUE) {
 				if (GET_TCP_SYN(tcp) && GET_TCP_ACK(tcp)) {
@@ -1772,6 +1795,7 @@ get_sta_info:
 	}
 #endif
 
+classified:
 	if ((pattrib->ether_type == 0x888e) || (pattrib->dhcp_pkt == 1))
 		rtw_mi_set_scan_deny(padapter, 3000);
 

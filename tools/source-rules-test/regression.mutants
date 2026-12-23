@@ -2448,3 +2448,59 @@ perl s/\tif \(tid >= RTW_ADDBA_TIDS\)\n\t\treturn;\n(\ttokens\[tid\] = token;)/$
 mutant regression 1484 (block-ack.rules): the frame carries the counter read again, not the token the builder records
 file core/rtw_mlme_ext.c
 perl s/pframe = rtw_set_fixed_ie\(pframe, 1, &token, /pframe = rtw_set_fixed_ie(pframe, 1, \&(pmlmeinfo->dialogToken), /
+
+mutant regression 1565 (tx-classify.rules): the count of the Ethernet header is not tested, and a frame shorter than it is sent by what the stack buffer holds
+file core/rtw_xmit.c
+perl s/\tif \(i != ETH_HLEN\) \{\n\t\tres = _FAIL;\n\t\tgoto exit;\n\t\}\n//
+
+mutant regression 1566 (tx-classify.rules): a frame that holds only one address of its Ethernet header passes
+file core/rtw_xmit.c
+perl s/if \(i != ETH_HLEN\) \{/if (i < ETH_ALEN) {/
+
+mutant regression 1567 (tx-classify.rules): the count of the IPv4 header is ignored
+file core/rtw_xmit.c
+perl s/if \(_rtw_pktfile_read\(&pktfile, ip, 20\) != 20\)\n\t\t\tgoto classified;/_rtw_pktfile_read(&pktfile, ip, 20);/
+
+mutant regression 1568 (tx-classify.rules): the options are skipped by a length in words again
+file core/rtw_xmit.c
+perl s/ip_opt = GET_IPV4_IHL\(ip\) \* 4 - 20;/ip_opt = GET_IPV4_IHL(ip) - 20;/
+
+mutant regression 1569 (tx-classify.rules): the count of the options skip is ignored, and a frame that ends in its options is classified
+file core/rtw_xmit.c
+perl s/if \(_rtw_pktfile_read\(&pktfile, NULL, ip_opt\) != ip_opt\)\n\t\t\t\tgoto classified;/_rtw_pktfile_read(&pktfile, NULL, ip_opt);/
+
+mutant regression 1570 (tx-classify.rules): the ports are read whatever the frame delivered of the UDP header
+file core/rtw_xmit.c
+perl s/udp_len >= 8 && //
+
+mutant regression 1571 (tx-classify.rules): the ports are read from one byte less than they take
+file core/rtw_xmit.c
+perl s/udp_len >= 8 && /udp_len >= 3 && /
+
+mutant regression 1572 (tx-classify.rules): the signature is read once the UDP header is whole, not the 24 bytes it lies in
+file core/rtw_xmit.c
+perl s/udp_len == 24 && /udp_len >= 8 && /
+
+mutant regression 1573 (tx-classify.rules): the signature is read whatever the frame delivered
+file core/rtw_xmit.c
+perl s/udp_len == 24 && //
+
+mutant regression 1574 (tx-classify.rules): the count of the UDP read is not kept, the length is taken for all 24 bytes
+file core/rtw_xmit.c
+perl s/uint udp_len = _rtw_pktfile_read\(&pktfile, udp, 24\);/uint udp_len = 24;\n\n\t\t\t_rtw_pktfile_read(&pktfile, udp, 24);/
+
+mutant regression 1575 (tx-classify.rules): the count of the TCP header is ignored
+file core/rtw_xmit.c
+perl s/if \(_rtw_pktfile_read\(&pktfile, tcp, 20\) != 20\)\n\t\t\t\tgoto classified;/_rtw_pktfile_read(&pktfile, tcp, 20);/
+
+mutant regression 1576 (tx-classify.rules): a mark is cleared behind the first way out, and a frame without a whole header keeps the mark of the frame before it
+file core/rtw_xmit.c
+perl s/\t\tpattrib->dhcp_pkt = 0;\n(.*?goto classified;\n)/$1\t\tpattrib->dhcp_pkt = 0;\n/s
+
+mutant regression 1577 (tx-classify.rules): set_qos() ignores the count and maps the TOS of a header the frame does not hold
+file core/rtw_xmit.c
+perl s/if \(_rtw_pktfile_read\(&ppktfile, \(u8 \*\)&ip_hdr, sizeof\(ip_hdr\)\) == sizeof\(ip_hdr\)\)\n\t\t\tUserPriority/_rtw_pktfile_read(&ppktfile, (u8 *)&ip_hdr, sizeof(ip_hdr));\n\t\tUserPriority/
+
+mutant regression 1578 (tx-classify.rules): set_qos() maps the TOS of a header of which the frame holds two bytes
+file core/rtw_xmit.c
+perl s/== sizeof\(ip_hdr\)\)\n\t\t\tUserPriority/>= 2)\n\t\t\tUserPriority/
