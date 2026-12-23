@@ -32,4 +32,4 @@ order rtw_buf_update\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len, \(u8 \*\
 guard if \(!pmlmepriv->assoc_req\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => goto exit; before dump_mgntframe\(
 count 1 rtw_buf_update\(
 count 1 dump_mgntframe\(
-count 1 pattrib->pktlen\);$
+count 2 assoc_req_len

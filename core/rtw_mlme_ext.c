@@ -10135,14 +10135,28 @@ void _issue_assocreq(_adapter *padapter, u8 is_reassoc)
 #endif
 
 	pattrib->last_txcmdsz = pattrib->pktlen;
+
+	/*
+	 * The copy the link's report reads is taken here, while the frame is
+	 * still the builder's: handed down, the frame and its buffer are the
+	 * transmit path's, which gives both back to their pools. A request
+	 * whose copy finds no memory is not sent: no response is taken while
+	 * no request is kept.
+	 */
+	rtw_buf_update(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len, (u8 *)pwlanhdr, pattrib->pktlen);
+	if (!pmlmepriv->assoc_req) {
+		rtw_free_xmitbuf(pxmitpriv, pmgntframe->pxmitbuf);
+		rtw_free_xmitframe(pxmitpriv, pmgntframe);
+		goto exit;
+	}
+
 	dump_mgntframe(padapter, pmgntframe);
 
 	ret = _SUCCESS;
 
 exit:
-	if (ret == _SUCCESS)
-		rtw_buf_update(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len, (u8 *)pwlanhdr, pattrib->pktlen);
-	else
+	/* no request went out: none is kept, an earlier one included */
+	if (ret != _SUCCESS)
 		rtw_buf_free(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len);
 
 	return;
