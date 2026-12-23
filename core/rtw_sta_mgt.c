@@ -1286,7 +1286,9 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
  * ended (rtw_sta_reap_work()): a holder that looked the entry up in a
  * section the grace period waits for (bottom halves, timers, a section
  * with preemption off) is done with it by then. A pre-link entry stays
- * in the table and is never given back: its second half runs at once.
+ * in the table and is never given back: its second half runs at once,
+ * with the waited cancels of its timers and queue work, in the caller's
+ * context as before the split.
  */
 struct rtw_sta_drain_arg {
 	_adapter *padapter;
@@ -1713,7 +1715,7 @@ static void rtw_sta_reap(const struct rtw_sta_drain_arg *arg)
 	 * the reorder queue's lock, and the queue work tx_queue.lock and the
 	 * transmit path's locks.
 	 */
-	if (arg->retiring) {
+	if (arg->retiring || arg->is_pre_link_sta) {
 		_cancel_timer_ex(&psta->addba_retry_timer);
 #ifdef CONFIG_IEEE80211W
 		_cancel_timer_ex(&psta->dot11w_expire_timer);

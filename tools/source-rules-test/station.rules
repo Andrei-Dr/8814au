@@ -808,7 +808,7 @@ in core/rtw_sta_mgt.c rtw_bcmc_sta_restart
 never _cancel_timer_ex\(|_cancel_workitem_sync\(|synchronize_rcu\(
 in core/rtw_sta_mgt.c rtw_sta_reap
 order _cancel_timer_ex\(&psta->addba_retry_timer\); => _cancel_timer_ex\(&psta->dot11w_expire_timer\); => _cancel_timer_ex\(&psta->recvreorder_ctrl\[i\]\.reordering_ctrl_timer\); => _cancel_workitem_sync\(&psta->tx_q_work\);
-guard if \(arg->retiring\) \{ => _cancel_timer_ex\(&psta->addba_retry_timer\); before rtw_sta_drain_all\(arg\);
+guard if \(arg->retiring \|\| arg->is_pre_link_sta\) \{ => _cancel_timer_ex\(&psta->addba_retry_timer\); before rtw_sta_drain_all\(arg\);
 guard if \(psta->tx_q_work\.func\) => _cancel_workitem_sync\(&psta->tx_q_work\);
 
 # A frame bound to an entry before its free reached it after: it went onto
