@@ -421,6 +421,9 @@ static void test_ap_forward(u64 seed)
 	static const u8 *const das[] = { own, other, bcast, pae };
 	static const char *const da_names[] = { "the AP itself", "another station", "broadcast", "the PAE group address" };
 	static const u16 protos[] = { 0x0800, 0x0806, 0x86dd, 0x0040 };
+	/* not 802.1X: one byte of its type with another beside it, its two bytes the other way around, its neighbors */
+	static const u16 near[] = { 0x88c7, 0x8800, 0x008e, 0x8e8e, 0x8e88, 0x888f, 0x888d };
+	static const u16 any[] = { 0x888e, 0x0800, 0x0806, 0x86dd, 0x0040, 0x88c7, 0x008e, 0x8e88, 0x888f };
 	struct t_rng r = { (seed ? seed : 0x9e3779b97f4a7c15ULL) ^ 0x5851f42d4c957f2dULL };
 	u8 e[14];
 	unsigned int i, j;
@@ -439,10 +442,30 @@ static void test_ap_forward(u64 seed)
 		}
 	}
 
+	/*
+	 * 802.1X is between one station and the authenticator, and the gate
+	 * takes it from a station that has no key yet: it never goes back to
+	 * the air, whomever it is addressed to
+	 */
+	for (len = 14; len <= 46; len += 32) {
+		CHECK(!fwd(pae, 0x888e, len), "802.1X to the PAE group address forwarded (%u bytes)", len);
+		CHECK(!fwd(other, 0x888e, len), "802.1X to another station forwarded (%u bytes)", len);
+		CHECK(!fwd(bcast, 0x888e, len), "802.1X to broadcast forwarded (%u bytes)", len);
+		CHECK(!fwd(own, 0x888e, len), "802.1X to the AP itself forwarded (%u bytes)", len);
+	}
+	/* and no other type is held back with it */
+	for (i = 0; i < ARRAY_SIZE(near); i++) {
+		CHECK(fwd(pae, near[i], 14) && fwd(other, near[i], 14) && fwd(bcast, near[i], 14),
+		      "type %04x held back as 802.1X is", near[i]);
+		CHECK(!fwd(own, near[i], 14), "type %04x for the AP itself forwarded", near[i]);
+	}
+
 	/* too short to hold an Ethernet header: for nobody, and nothing behind its end is read */
 	for (len = 0; len < 14; len++)
-		for (j = 0; j < ARRAY_SIZE(das); j++)
+		for (j = 0; j < ARRAY_SIZE(das); j++) {
 			CHECK(!fwd(das[j], 0x0800, len), "a frame of %u bytes for %s forwarded", len, da_names[j]);
+			CHECK(!fwd(das[j], 0x888e, len), "an 802.1X frame of %u bytes for %s forwarded", len, da_names[j]);
+		}
 	/* the length given decides, not the bytes that happen to stand behind it */
 	memcpy(e, other, 6);
 	memcpy(e + 6, own, 6);
@@ -453,12 +476,12 @@ static void test_ap_forward(u64 seed)
 
 	/* against the rule written out once more */
 	for (i = 0; i < 20000; i++) {
-		u16 proto = protos[t_below(&r, ARRAY_SIZE(protos))];
+		u16 proto = any[t_below(&r, ARRAY_SIZE(any))];
 		int want;
 
 		j = t_below(&r, ARRAY_SIZE(das));
 		len = t_below(&r, 48);
-		want = len >= 14 && das[j] != own;
+		want = len >= 14 && proto != 0x888e && das[j] != own;
 		CHECK(fwd(das[j], proto, len) == want, "forward: type %04x, %u bytes, for %s", proto, len, da_names[j]);
 	}
 }
