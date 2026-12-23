@@ -673,11 +673,8 @@
     },
     {
       "field": "max_acl_mac_addrs",
-      "value": "NUM_ACL",
-      "guard": [
-        "CONFIG_IOCTL_CFG80211",
-        "CONFIG_RTW_MACADDR_ACL && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))"
-      ],
+      "value": "0",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))"],
       "runtime": null
     },
     {
