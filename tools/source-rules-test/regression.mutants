@@ -4367,3 +4367,23 @@ perl s/\tif \(carried && rtw_sta_bw_tune_due\(rtw_get_oper_ch\(padapter\), rtw_g
 mutant regression 1879 (bw-follow.rules): the entry is widened though a beacon narrowed the link again while the radio was tuned
 file core/rtw_mlme_ext.c
 perl s/\tif \(widened\) \{\n(\t\tpsta->cmn\.bw_mode = pmlmeext->assoc_bwmode;\n\t\tpsta->htpriv\.ch_offset = pmlmeext->assoc_ch_offset;\n)\t\}\n/$1/
+
+mutant regression 2290 (bw-follow.rules): the step widens link, radio and entry but leaves the copy the interfaces keep of what they share at the 20 MHz of the last scan
+file core/rtw_mlme_ext.c
+perl s/\tif \(carried\)\n\t\trtw_mi_update_union_chan_inf\(padapter, ch, offset, bw\);\n//
+
+mutant regression 2291 (bw-follow.rules): the AP's entry is widened though nothing the interfaces share carries the pair, so nothing tuned the radio to it
+file core/rtw_mlme_ext.c
+perl s/\twidened = still && carried && psta && /\twidened = still && psta && /
+
+mutant regression 2292 (bw-follow.rules): a link the step could not widen keeps the width the step gave it, and no later beacon asks again
+file core/rtw_mlme_ext.c
+perl s/\tif \(still && !widened\) \{\n\t\tpmlmeext->cur_bwmode = was_bw;\n\t\tpmlmeext->cur_ch_offset = was_offset;\n\t\}\n//
+
+mutant regression 2293 (bw-follow.rules): the step leaves the question asked, so the beacon path never queues another step for this link
+file core/rtw_mlme_ext.c
+perl s/\tpmlmeext->bw_widen_asked = 0;\n(\tif \(due\) \{\n)/$1/
+
+mutant regression 2294 (bw-follow.rules): a link that ended while the radio was tuned gets its entry widened and a rate mask queued behind the entry's removal
+file core/rtw_mlme_ext.c
+perl s/ && psta && \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\);/ && psta;/
