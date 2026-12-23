@@ -5080,12 +5080,27 @@ void rtw_dfs_ch_switch_hdl(struct dvobj_priv *dvobj, u8 drop_force)
 
 #ifdef CONFIG_AP_MODE
 
+/*
+ * The end of a group release: with the hardware's queue and the group sleep
+ * queue empty, the beacon stops announcing group-addressed frames and senders
+ * stop buffering them for that bit's sake. The look at the sleep queue and
+ * the two bits are one hold of the xmit lock, the lock a sender buffers a
+ * frame and sets the bits under (xmitframe_enqueue_for_sleeping_sta()): a
+ * sender that came between the look and the clears left a frame on the queue
+ * that no beacon announced and no bit told the next sender of. The beacon's
+ * TIM is rebuilt from the map in the same hold, where no sender changes the
+ * map meanwhile. The hardware's queue is waited for ahead of the hold, and a
+ * second look is asked for behind it.
+ */
 static void rtw_chk_hi_queue_hdl(_adapter *padapter)
 {
+	_irqL irqL;
 	struct sta_info *psta_bmc;
 	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
 	systime start = rtw_get_current_time();
 	u8 empty = _FALSE;
+	bool again = _FALSE;
 
 	psta_bmc = rtw_get_bcmc_stainfo(padapter);
 	if (!psta_bmc)
@@ -5097,6 +5112,8 @@ static void rtw_chk_hi_queue_hdl(_adapter *padapter)
 		rtw_msleep_os(100);
 		rtw_hal_get_hwreg(padapter, HW_VAR_CHK_HI_QUEUE_EMPTY, &empty);
 	}
+
+	_enter_critical_bh(&pxmitpriv->lock, &irqL);
 
 	if (psta_bmc->sleepq_len == 0) {
 		if (empty == _SUCCESS) {
@@ -5111,10 +5128,14 @@ static void rtw_chk_hi_queue_hdl(_adapter *padapter)
 			if (update_tim == _TRUE)
 				_update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0,"bmc sleepq and HIQ empty");
 		} else /* re check again */
-			rtw_chk_hi_queue_cmd(padapter);
+			again = _TRUE;
 
 	}
 
+	_exit_critical_bh(&pxmitpriv->lock, &irqL);
+
+	if (again)
+		rtw_chk_hi_queue_cmd(padapter);
 }
 
 u8 rtw_chk_hi_queue_cmd(_adapter *padapter)
