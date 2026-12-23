@@ -4619,3 +4619,11 @@ perl s/if \(pvhtpriv->vht_option == _FALSE \|\| psta->vhtpriv\.vht_option == _FA
 mutant regression 1979 (vht-opm-entry.rules): a station's entry of its AP does not take the link's VHT state, so the AP's notifications stop
 file core/rtw_mlme_ext.c
 perl s/\t_rtw_memcpy\(&psta->vhtpriv, &pmlmepriv->vhtpriv, sizeof\(struct vht_priv\)\);\n//
+
+mutant regression 2346 (station-nss.rules): a stream pair without a MIMO type takes its larger side
+file include/rtw_sta_nss.h
+perl s/s8 n = tx_nss < rx_nss \? tx_nss : rx_nss;/s8 n = tx_nss > rx_nss ? tx_nss : rx_nss;/
+
+mutant regression 2347 (station-nss.rules): a stream pair without a MIMO type of four streams or more is 3T3R
+file include/rtw_sta_nss.h
+perl s/(if \(n >= 4\)\n\t\t\t\*type = )RF_4T4R;/$1RF_3T3R;/
