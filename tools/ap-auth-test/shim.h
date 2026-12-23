@@ -657,23 +657,6 @@ unsigned int OnAction_back(_adapter *padapter, union recv_frame *precv_frame);
 void rtw_process_public_act_bsscoex(_adapter *padapter, u8 *pframe, uint frame_len);
 
 /*
- * The end of an association through the driver's own teardown
- * (ap_free_sta_locked() and what follows it, core/rtw_ap.c), as recorders
- * (main.c). The reasons' values as the driver has them (checked by the
- * Makefile); STA_INFO_UPDATE_ALL is a name only here.
- */
-#define WLAN_REASON_DEAUTH_LEAVING 3
-#define STA_INFO_UPDATE_ALL 0x3f
-struct ap_sta_rx_end {
-	struct sta_info *sta;
-	u32 session;
-	u16 tids;
-};
-u8 ap_free_sta_locked(_adapter *padapter, struct sta_info *psta, bool active, u16 reason, bool enqueue, struct ap_sta_rx_end *rx_end);
-void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end);
-void associated_clients_update(_adapter *padapter, u8 updated, u32 sta_info_type);
-
-/*
  * The daemon's removal of a station (cfg80211_rtw_del_station(),
  * os_dep/linux/ioctl_cfg80211.c), cut out whole. The kernel it is built for
  * here is one the module ships for, so the request comes as a parameter
