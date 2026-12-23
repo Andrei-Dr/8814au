@@ -72,8 +72,6 @@ union recv_frame {
 	} u;
 };
 
-static int absorbed;
-static void rtw_absorb_ssid_ifneed(_adapter *a, WLAN_BSSID_EX *b, u8 *f) { (void)a; (void)b; (void)f; absorbed++; }
 static u8 rtw_get_oper_ch(_adapter *a) { return a->mlmeextpriv.cur_channel; }
 
 /* declared once without inline, so the definitions cut out below are external */
@@ -249,7 +247,6 @@ int main(void)
 	test_not_ap_counts();
 	test_ap_keeps_its_counts();
 	test_nothing_counted();
-	CHECK(absorbed == 0);
 	printf("scan-coex-test: %d checks, %d failures\n", checks, failures);
 	return failures != 0;
 }
