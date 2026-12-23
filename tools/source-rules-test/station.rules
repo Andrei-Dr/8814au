@@ -601,3 +601,14 @@ call psta = rtw_get_stainfo_session\(&adapter->stapriv, pstadel->macaddr, &sessi
 guard if \(\(MLME_IS_AP\(adapter\) \|\| MLME_IS_MESH\(adapter\)\) && psta && !rtw_sta_session_same\(session, pstadel->session\)\) \{ => goto exit; before rtw_sta_mstatus_disc_rpt\(adapter, pstadel->mac_id\);
 count 2 rtw_free_stainfo_session\(adapter, psta, pstadel->session\);
 count 1 rtw_free_stainfo\(adapter, psta\);
+
+# The expiry of the authentication list let the list's lock go around the
+# free of each entry that expired, and walked on from the node it had saved
+# before. A node that left the list in between (its station was refused, or
+# associated) points at itself: the walk never came back to the head, under
+# the lock with bottom halves off. The walk holds the lock from the first
+# node to the last, and the frees come behind it.
+rule the expiry of an AP's authentication list walks the list in one hold of the list's lock, and frees what expired after it let the lock go
+in core/rtw_ap.c expire_auth_list
+count 1 _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+count 1 _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
