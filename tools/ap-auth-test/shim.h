@@ -407,6 +407,7 @@ unsigned int OnAction_sa_query(_adapter *padapter, union recv_frame *precv_frame
 void issue_auth(_adapter *padapter, struct sta_info *psta, unsigned short status);
 void rtw_sa_query_start(_adapter *padapter, struct sta_info *psta);
 void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned char action, unsigned short tid, u8 key_type);
+bool rtw_radio_on_oper_ch(_adapter *adapter);
 void rtw_cfg80211_rx_mframe(_adapter *adapter, union recv_frame *rframe, const char *msg);
 int rtw_wep_decrypt(_adapter *padapter, u8 *precvframe);
 u8 rtw_access_ctrl(_adapter *adapter, const u8 *mac_addr);

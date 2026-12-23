@@ -82,6 +82,9 @@ void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned ch
 }
 
 void rtw_cfg80211_rx_mframe(_adapter *adapter, union recv_frame *rframe, const char *msg) { out.mframe_up++; }
+/* whether the radio is on the interface's operating channel (core/rtw_xmit.c): a case sets it away */
+static int radio_away;
+bool rtw_radio_on_oper_ch(_adapter *adapter) { return radio_away ? _FALSE : _TRUE; }
 /* whether a frame under WEP decrypts: only the answer to a challenge a case sends (rx_auth_answer()) */
 static int wep_ok;
 int rtw_wep_decrypt(_adapter *padapter, u8 *precvframe) { return wep_ok ? _SUCCESS : _FAIL; }
@@ -1626,6 +1629,18 @@ static void test_sa_query_request(void)
 	rx_sa_query_req(STA_A, 0x1234);
 	CHECK(out.sa_query_tx == 1 && out.sa_action == 1 && !memcmp(out.sa_ra, STA_A, ETH_ALEN),
 	      "SA Query request from a protected station: %d answers, action %u", out.sa_query_tx, out.sa_action);
+
+	/* away from the operating channel (a scan dwells elsewhere) nobody is answered, the protected station included */
+	radio_away = 1;
+	rx_sa_query_req(STA_A, 0x1235);
+	CHECK(out.sa_query_tx == 1, "SA Query request answered while the radio is away from the operating channel (%d answers)",
+	      out.sa_query_tx);
+	rx_sa_query_req(STA_D, 0x1235);
+	CHECK(out.sa_query_tx == 1, "SA Query request from a stranger answered while the radio is away");
+	radio_away = 0;
+	rx_sa_query_req(STA_A, 0x1236);
+	CHECK(out.sa_query_tx == 2 && !memcmp(out.sa_ra, STA_A, ETH_ALEN),
+	      "SA Query request from a protected station not answered back on the channel (%d answers)", out.sa_query_tx);
 	table_ok("SA Query requests");
 }
 

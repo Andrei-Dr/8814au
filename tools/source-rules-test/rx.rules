@@ -431,3 +431,28 @@ in core/rtw_mlme_ext.c issue_deauth_ex
 never rtw_radio_on_oper_ch\(
 in core/rtw_mlme_ext.c issue_action_SA_Query
 never rtw_radio_on_oper_ch\(
+
+# The answers the driver sends by reflex to a received frame go out only
+# while the radio is on the interface's operating channel
+# (rtw_radio_on_oper_ch()): a frame taken on a channel a scan dwells on was
+# not sent to the interface's BSS on its channel, and an answer there would
+# go out on a channel the interface does not operate on, one the channel
+# plan in force marks listen-only included. The frame is dropped; an honest
+# sender asks again on the operating channel.
+rule an AP's probe response goes out only while the radio is on its operating channel
+in core/rtw_mlme_ext.c OnProbeReq
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => return _SUCCESS; before issue_probersp\(padapter, get_sa\(pframe\), is_valid_p2p_probereq\);
+
+rule an SA Query request is answered only while the radio is on the operating channel
+in core/rtw_mlme_ext.c OnAction_sa_query
+guard if \(rtw_radio_on_oper_ch\(padapter\) != _TRUE\) => break; before issue_action_SA_Query\(
+
+rule the QoS null frame that ends a U-APSD service period for a trigger with nothing buffered goes out only while the radio is on the operating channel
+in core/rtw_recv.c process_wmmps_data
+call issue_qos_nulldata\(padapter, psta->cmn.mac_addr, \(u16\)tid, 0, 0, 0\); inside if \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)
+count 1 issue_qos_nulldata\(
+
+rule the null frame that answers a PS-Poll with nothing buffered goes out only while the radio is on the operating channel
+in core/rtw_recv.c validate_recv_ctrl_frame
+call issue_nulldata\(padapter, psta->cmn.mac_addr, 0, 0, 0\); inside if \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\)
+count 1 issue_nulldata\(
