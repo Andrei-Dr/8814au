@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: GPL-2.0
+# <tool> TAB kill|none TAB <line>: read by shapes-test.sh
+# a compiler error in a header under test: only the diagnostic its check is there to produce
+ethtool-stats-test	kill	./rtw_ethtool_stats.h:244:1: error: use of undeclared identifier 'RTW_STAT_KIND_limit'
+ethtool-stats-test	kill	rtw_ethtool_stats.h:244:1: error: 'RTW_STAT_KIND_limit' undeclared here (not in a function)
+ethtool-stats-test	kill	./rtw_ethtool_stats.h:244:1: error: redefinition of enumerator 'STAT_tx_acked'
+ethtool-stats-test	kill	rtw_ethtool_stats.h:244:1: error: redeclaration of enumerator ‘STAT_tx_acked’
+ethtool-stats-test	kill	./rtw_ethtool_stats.h:250:1: error: expression is not an integer constant expression
+ethtool-stats-test	kill	rtw_ethtool_stats.h:250:1: error: enumerator value for ‘STAT_ROW_x’ is not an integer constant
+ethtool-stats-test	none	./rtw_ethtool_stats.h:40:1: error: expected identifier or '('
+mon-ampdu-test	kill	./rtw_mon_ampdu.h:31:8: error: unknown type name 'bool'
+mon-ampdu-test	none	./rtw_mon_ampdu.h:31:8: error: expected ';' after top level declarator
+wnm-btm-test	kill	./rtw_wnm_btm.h:20:2: error: unknown type name 'u8'
+wnm-btm-test	none	./rtw_wnm_btm.h:20:2: error: expected ';' at end of declaration list
+# a cut-out whose anchor is not found is no check; the check that names what it refuses is
+proc-write-test	none	#error the debug commands of rrm not found in rtw_rm.c (0)
+proc-write-test	none	#error the parse of a private command by name not found (0 1 1)
+proc-write-test	none	sources: ../src/os_dep/linux/rtw_proc.c missing
+proc-write-test	none	rrm_dbg: the reply block is the ioctl's 1024 bytes, every reply goes through rm_dbg_print(), the handler ends the command first
+proc-write-test	none	wext_args: the argument block is allocated, freed and bounded at RTW_WEXT_PRIV_BUF_SIZE; a refused parse ends the command
+rx-walk-test	none	model: the steps of rtw_recv_func are missing
+rx-walk-test	none	model: program too long
+rx-walk-test	none	model: rtw_recv_func: too many steps
+rx-rearm-test	none	usb_halinit.c: the lines of the init between the baseband's configuration and the first channel set were not found once
+rx-rearm-test	kill	usb_halinit.c: the first channel set of the init is not rtw_hal_set_chnl_bw() on rtw_channel (registrypriv.channel), once: 0
+# a clock that names no case
+cscan-parse-test	none	cscan_parse_test: a parse did not end
+# count lines are no failure lines; the per-check line beside them is
+chplan-change-test	none	chplan-change-test: 3 of 40 checks FAILED
+mon-sniff-test	none	mon-sniff-test: 2 FAILED
+phydm-tele-test	none	phydm-tele-test: 2 FAILURES
+txpwr-ch-test	none	txpwr-ch-test: 1 of 30 checks FAILED
+cmd-wait-test	kill	cmd-wait-test: FAIL main.c:120: the wait ends before its command is done
+cmd-wait-test	none	FAIL main.c:120: the wait ends before its command is done
+# the thread sanitizer's report, where the lock mutants meet only it
+mlme-ie-test	kill	WARNING: ThreadSanitizer: data race (pid=48227)
+priv-result-test	kill	WARNING: ThreadSanitizer: data race (pid=48227)
+# the writer rule of band-record's "make check", printed by the Makefile
+band-record-test	kill	the HAL's record of the band has a writer other than the band switch: core/rtw_mlme_ext.c hal/rtl8814a/rtl8814a_phycfg.c
+# real failure lines, as local runs stored them beside a killed mutant
+ap-auth-test	kill	FAIL main.c:676: out.sa_query_start == 1 && out.sa_query_sta == a: PMF station: no SA Query (0)
+ap-auth-test	kill	==94738==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x00016d696098 at pc 0x000102798c80 bp 0x00016d6956f0 sp 0x00016d6956e8
+ap-sleepq-test	kill	FAIL invariant:289: over the bound: station 6 holds 129 frames, over the bound
+ap-sleepq-test	kill	FAIL bound_station:447: over the bound: 138 delivery-enabled counted, TIM 1
+ap-sleepq-test	kill	FAIL reserve:495: at the reserve, frames parked: 65 parked, 63 free
+chplan-change-test	kill	FAIL main.c:58: disabled: in_set=0 passive=0 dfs=0 -> 0x0
+chplan-change-test	kill	==69260==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x00016fd1a273 at pc 0x0001000e7530 bp 0x00016fd1a010 sp 0x00016fd1a008
+chplan-change-test	kill	FAIL scan_test.c:282: a passive step sends no probe request: 4, 0 (P2P)
+cscan-parse-test	kill	main.c:146: p->ssid_num == 1
+cscan-parse-test	kill	==45859==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000001114 at pc 0x0001011d71fc bp 0x00016f471e80 sp 0x00016f471630
+cscan-parse-test	kill	cscan_extract.h:27:5: runtime error: index 9 out of bounds for type 'NDIS_802_11_SSID[9]' (aka 'struct _NDIS_802_11_SSID[9]')
+ethtool-stats-test	kill	FAIL test_names:149: sta_TIM_wake: a name is made of a-z, 0-9 and _
+ethtool-stats-test	kill	./rtw_ethtool_stats.h:229:1: error: expression is not an integer constant expression
+ethtool-stats-test	kill	FAIL test_reasons:175: rx_drop_no_recvframe2: the name of reason NO_SKB is its ID in lowercase
+inject-raw-test	kill	main.c:81: !rtw_inject_len_ok(1, MAX_LEN, 0)
+inject-raw-test	kill	main.c:89: rtw_inject_len_ok(1, MAX_LEN, RTW_INJECT_RAW_SHORT)
+inject-raw-test	kill	main.c:98: !rtw_inject_len_ok(9, MAX_LEN, ~(unsigned int)RTW_INJECT_RAW_SHORT)
+lock-reach-test	kill	asoc_list_lock: what runs while it is held takes it, or a reorder queue lock (above)
+make-check-test	kill	FAIL a failing tool first: no line "fixture pass ran"
+mlme-ie-test	kill	==72331==ERROR: AddressSanitizer: attempting double-free on 0x60800000b020 in thread T3:
+mlme-ie-test	kill	FAIL: a block is freed with another size than it was allocated with
+mlme-ie-test	kill	mlme_ie_extract.h:100:4: runtime error: member access within null pointer of type 'struct rtw_mlme_ie'
+mon-ampdu-test	kill	FAIL test_miss:164: another transmitter: the frame is taken for one of the A-MPDU, or for another kind of frame
+mon-ampdu-test	kill	./rtw_mon_ampdu.h:162:15: error: unknown type name 'bool'
+mon-ampdu-test	kill	FAIL test_channel_change:187: a follower delivered after a channel change is no match, or does not get its A-MPDU's channel (have 0 in 0 ch 40)
+priv-result-test	kill	FAIL main.c:461: read32("3,10", 1, reply) == -EINVAL
+priv-result-test	kill	WARNING: ThreadSanitizer: data race (pid=48227)
+priv-result-test	kill	==52418==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x61d000002680 at pc 0x00010349312c bp 0x00016cfc4ca0 sp 0x00016cfc4450
+proc-write-test	kill	FAIL length=2047: a command with no room for its terminator is taken
+proc-write-test	kill	efuse_cmd_extract.h: a copy into the reply block outside rtw_efuse_cmd_from_user()
+proc-write-test	kill	==53225==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x619000000980 at pc 0x0001051e293c bp 0x00016b5aa170 sp 0x00016b5a9930
+rx-answer-test	kill	FAIL test_place:141 to-DS, linked station: frame(&r.a[0]) == 0
+rx-answer-test	kill	FAIL test_per_interface:200 second interface of the radio: to_ds(&r.a[1]) == 1
+rx-answer-test	kill	FAIL test_silent:166 from-DS, idle station: frame(&r.a[0]) == 0
+rx-rearm-test	kill	FAIL test_rule:206: gain 0x0: the same value
+rx-rearm-test	kill	FAIL check_rf18:144: 6 -> 36: RF write 4 is for path 0
+rx-rearm-test	kill	FAIL test_band_change:245: 6 -> 36: RF 0x18 written after the baseband changed band
+rx-walk-test	kill	FAIL holder + tasklet (timeouts 0, wakes lost 0): holder 0 never gets its hold: it is asleep, not woken, with the walker bit clear
+rx-walk-test	kill	FAIL two holders + tasklet (timeouts 0, wakes lost 0): holder 0 never gets its hold: it is asleep, not woken, with the walker bit clear
+rx-walk-test	kill	model: usb_rx_walk_end: a step the model does not know here (step NWQA)
+sta-info-test	kill	main.c:99: !rtw_tx_rate_decode(0x54, 0xff, 2, &r)
+sta-info-test	kill	main.c:80: rate_is(0x53, 0xff, 3, RTW_TXR_VHT, 9, 4, 3, 0, 0)
+sta-info-test	kill	main.c:83: rate_is(0x35, 0, 2, RTW_TXR_VHT, 9, 1, 0, 0, 0)
+vif-add-lock-test	kill	FAIL default-6_1: probe: wiphy up, netdev not yet: not refused with -EOPNOTSUPP (-19)
+vif-add-lock-test	kill	FAIL single-6_1: single wiphy, probe: primary adapter not yet registered: not refused with -ENODEV (0)
+wnm-btm-test	kill	==53906==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x6020000000f3 at pc 0x00010217dedc bp 0x00016dc81fa0 sp 0x00016dc81f98
+wnm-btm-test	kill	==54700==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x6020000001b6 at pc 0x0001043a1fcc bp 0x00016ba5dfa0 sp 0x00016ba5df98
+wnm-btm-test	kill	==55548==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000219 at pc 0x0001005560c4 bp 0x00016f8a9fa0 sp 0x00016f8a9f98
