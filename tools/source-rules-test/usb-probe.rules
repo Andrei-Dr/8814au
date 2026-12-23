@@ -4,7 +4,8 @@
 # bulk-out endpoints in RtOutPipe (MAX_BULKOUT_NUM, 4 for this chip) and every
 # endpoint's number in ep_num (MAX_ENDPOINT_NUM, 6 for this chip), all arrays
 # of the driver's own device object (include/drv_types.h:1347, 1348, 1419).
-# A genuine adapter declares exactly the layout that fills the arrays. A
+# The adapter declares five endpoints, two in and three out: the two in fill
+# RtInPipe, ep_num and RtOutPipe keep room. A
 # device that answers with an id of the driver's table and declares more
 # endpoints made the probe write past the arrays inside that object (origin:
 # vendor code). The rule: one test, in one place of the loop directly behind
@@ -22,8 +23,8 @@ in os_dep/linux/usb_intf.c usb_dvobj_init
 each pdvobjpriv->RtInPipe\[ => if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\| \(is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \|\| \(is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)\) \{
 each pdvobjpriv->RtOutPipe\[ => if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\| \(is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \|\| \(is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)\) \{
 each pdvobjpriv->ep_num\[ => if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\| \(is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \|\| \(is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)\) \{
-guard if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\| \(is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \|\| \(is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)\) \{ => RTW_ERR\("usb probe: more endpoints than the driver arrays hold, declared %d, in %d, out %d\\n", pdvobjpriv->nr_endpoint, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes\); => goto free_dvobj;
-count 1 RTW_ERR\("usb probe:
+guard if \(i >= ARRAY_SIZE\(pdvobjpriv->ep_num\) \|\| \(is_in && pdvobjpriv->RtNumInPipes >= ARRAY_SIZE\(pdvobjpriv->RtInPipe\)\) \|\| \(is_out && pdvobjpriv->RtNumOutPipes >= ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)\) \{ => usb_dvobj_ep_refused\(usb_intf, pdvobjpriv, i, bulk_in, "more endpoints than the driver has room for"\); => goto free_dvobj;
+count 2 usb_dvobj_ep_refused\(
 
 # What the bound leaves as it was: the probe reads the endpoints the device
 # declares and counts them as before, each array is stored into exactly by the
@@ -36,6 +37,39 @@ call pdvobjpriv->nr_endpoint = piface_desc->bNumEndpoints; before for \(i = 0; i
 count 1 for \(i = 0; i < pdvobjpriv->nr_endpoint; i\+\+\) \{
 guard if \(status != _SUCCESS && pdvobjpriv\) \{ => usb_set_intfdata\(usb_intf, NULL\); => devobj_deinit\(pdvobjpriv\); => pdvobjpriv = NULL;
 in os_dep/linux/usb_intf.c
-count 2 pdvobjpriv->RtInPipe\[
+count 4 pdvobjpriv->RtInPipe\[
 count 1 pdvobjpriv->RtOutPipe\[
 count 1 pdvobjpriv->ep_num\[
+
+# What the probe drives: receive submits bulk transfers on RtInPipe[0], and
+# transmit goes through the out-pipe mapping, which serves one to four
+# bulk-outs, a single one only beside a single in-endpoint, and whose result
+# nobody looks at (a layout it refuses leaves every queue on endpoint 0, and
+# no transmit goes out). The probe stored the in-endpoints in the order the
+# device lists them, so a device listing its interrupt-in first had receive
+# submit its bulk transfers on the interrupt endpoint, and one with no bulk-in
+# on an interrupt endpoint or on endpoint 0; the USB core refuses each of
+# them, and such a device received nothing (origin: vendor code). The rule:
+# the first bulk-in is stored in RtInPipe[0] wherever it is listed, an
+# interrupt-in stored there before moving behind it, and no other store
+# writes RtInPipe[0]; behind the loop and ahead of the speed, one test
+# (include/rtw_usb_ep_layout.h, held by tools/usb-probe-test) refuses a
+# device with no bulk-in and what the chip's own mapping refuses, through the
+# same failure path. Both refusals print one line, at a level every build
+# prints.
+rule the usb probe stores the first bulk-in as receive's pipe wherever it is listed, and refuses, once behind the walk of the endpoints, a device with no bulk-in or with bulk-outs the chip's own mapping refuses
+in os_dep/linux/usb_intf.c usb_dvobj_init
+guard if \(!rtw_usb_ep_layout_ok\(bulk_in, pdvobjpriv->RtNumInPipes, pdvobjpriv->RtNumOutPipes, ARRAY_SIZE\(pdvobjpriv->RtOutPipe\)\)\) \{ => usb_dvobj_ep_refused\(usb_intf, pdvobjpriv, pdvobjpriv->nr_endpoint, bulk_in, "no bulk-in, or bulk-outs the chip's own mapping refuses"\); => goto free_dvobj;
+count 1 rtw_usb_ep_layout_ok\(
+order for \(i = 0; i < pdvobjpriv->nr_endpoint; i\+\+\) \{ => if \(!rtw_usb_ep_layout_ok\(.* \{ => switch \(pusbd->speed\) \{
+order if \(RT_usb_endpoint_is_bulk_in\(pendp_desc\)\) \{ => if \(!bulk_in\) \{ => pdvobjpriv->RtNumInPipes\+\+;
+guard if \(!bulk_in\) \{ => pdvobjpriv->RtInPipe\[pdvobjpriv->RtNumInPipes\] = pdvobjpriv->RtInPipe\[0\]; => pdvobjpriv->RtInPipe\[0\] = RT_usb_endpoint_num\(pendp_desc\); => bulk_in = true;
+order pdvobjpriv->RtInPipe\[pdvobjpriv->RtNumInPipes\] = pdvobjpriv->RtInPipe\[0\]; => pdvobjpriv->RtInPipe\[0\] = RT_usb_endpoint_num\(pendp_desc\);
+count 1 pdvobjpriv->RtInPipe\[0\] =
+count 1 bulk_in = true;
+count 1 bool bulk_in = false;
+in os_dep/linux/usb_intf.c usb_dvobj_ep_refused
+count 1 dev_err\(&usb_intf->dev,
+never RTW_
+in os_dep/linux/usb_intf.c
+need #include <rtw_usb_ep_layout.h>
