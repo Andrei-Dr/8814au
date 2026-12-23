@@ -1779,8 +1779,11 @@ void WMMOnAssocRsp(_adapter *padapter)
 			ACI = (pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN >> 5) & 0x03;
 			ACM = (pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN >> 4) & 0x01;
 
-			/* AIFS = AIFSN * slot time + SIFS - r2t phy delay; an AIFSN below 2 is used as 2 */
-			AIFS = rtw_wmm_aifsn(pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN) * pmlmeinfo->slotTime + aSifsTime;
+			/*
+			 * AIFS = AIFSN * slot time + SIFS - r2t phy delay; an AIFSN below 2 is
+			 * used as 2, and an AIFS past the register's 8 bits is its 255 us
+			 */
+			AIFS = rtw_wmm_aifs_us(rtw_wmm_aifsn(pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN), pmlmeinfo->slotTime, aSifsTime);
 
 			ECWMin = (pmlmeinfo->WMM_param.ac_param[i].CW & 0x0f);
 			ECWMax = (pmlmeinfo->WMM_param.ac_param[i].CW & 0xf0) >> 4;

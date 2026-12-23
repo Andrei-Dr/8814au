@@ -3930,7 +3930,7 @@ perl s/\treturn seen == 0x0f;\n/\treturn 1;\n/
 
 mutant regression 1863 (wmm-edca.rules): the AIFS is set from an AIFSN below 2 as sent
 file core/rtw_wlan_util.c
-perl s/AIFS = rtw_wmm_aifsn\(pmlmeinfo->WMM_param\.ac_param\[i\]\.ACI_AIFSN\)/AIFS = (pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN & 0x0f)/
+perl s/AIFS = rtw_wmm_aifs_us\(rtw_wmm_aifsn\(pmlmeinfo->WMM_param\.ac_param\[i\]\.ACI_AIFSN\)/AIFS = rtw_wmm_aifs_us((pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN & 0x0f)/
 
 mutant regression 1864 (wmm-edca.rules): the set is stored before it is tested
 file core/rtw_wlan_util.c
@@ -3955,3 +3955,19 @@ perl s/\t\t\tpmlmeinfo->WMM_refused_said = 1;\n//
 mutant regression 1869 (wmm-edca.rules): what was said of one link keeps the next link from saying it
 file core/rtw_mlme_ext.c
 perl s/\tpmlmeinfo->WMM_refused_said = 0;\n//
+
+mutant regression 2230 (wmm-edca.rules): the AIFS is summed in 8 bits
+file include/rtw_rx_ie.h
+perl s/u32 us = \(u32\)aifsn \* slot \+ sifs;/u8 us = aifsn * slot + sifs;/
+
+mutant regression 2231 (wmm-edca.rules): an AIFS past the register's 8 bits is written as what is left of it
+file include/rtw_rx_ie.h
+perl s/\treturn us > 255 \? 255 : us;\n/\treturn us;\n/
+
+mutant regression 2232 (wmm-edca.rules): the station's AIFS is the plain product again
+file core/rtw_wlan_util.c
+perl s/AIFS = rtw_wmm_aifs_us\(rtw_wmm_aifsn\(pmlmeinfo->WMM_param\.ac_param\[i\]\.ACI_AIFSN\), pmlmeinfo->slotTime, aSifsTime\);/AIFS = rtw_wmm_aifsn(pmlmeinfo->WMM_param.ac_param[i].ACI_AIFSN) * pmlmeinfo->slotTime + aSifsTime;/
+
+mutant regression 2233 (wmm-edca.rules): the AIFS user space sets for a queue is the plain product again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/AIFS = rtw_wmm_aifs_us\(params->aifs, pmlmeinfo->slotTime, aSifsTime\);/AIFS = params->aifs * pmlmeinfo->slotTime + aSifsTime;/

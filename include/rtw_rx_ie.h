@@ -203,7 +203,9 @@ static inline u8 rtw_wmm_aifsn(u8 aci_aifsn)
  */
 static inline u8 rtw_wmm_aifs_us(u8 aifsn, u8 slot, u8 sifs)
 {
-	return (u8)(aifsn * slot + sifs);
+	u32 us = (u32)aifsn * slot + sifs;
+
+	return us > 255 ? 255 : us;
 }
 
 /*

@@ -7730,7 +7730,7 @@ static int	cfg80211_rtw_set_txq_params(struct wiphy *wiphy
 	else
 		aSifsTime = 10;
 
-	AIFS = params->aifs * pmlmeinfo->slotTime + aSifsTime;
+	AIFS = rtw_wmm_aifs_us(params->aifs, pmlmeinfo->slotTime, aSifsTime);
 
 	while ((params->cwmin + 1) >> shift_count != 1) {
 		shift_count++;

@@ -1962,6 +1962,12 @@ mutant "edca: an AIFSN of 1 used as sent" rtw_rx_ie.h \
 	's/\treturn aifsn < 2 \? 2 : aifsn;\n/\treturn aifsn < 1 ? 2 : aifsn;\n/'
 mutant "edca: the ACM bit read as AIFSN" rtw_rx_ie.h \
 	's/u8 aifsn = aci_aifsn & 0x0f;/u8 aifsn = aci_aifsn \& 0x1f;/'
+mutant "edca: the AIFS summed in 8 bits" rtw_rx_ie.h \
+	's/u32 us = \(u32\)aifsn \* slot \+ sifs;/u8 us = aifsn * slot + sifs;/'
+mutant "edca: an AIFS past 255 us written as summed" rtw_rx_ie.h \
+	's/\treturn us > 255 \? 255 : us;\n/\treturn us;\n/'
+mutant "edca: an AIFS of 255 us taken as one past the register" rtw_rx_ie.h \
+	's/return us > 255 \? 255 : us;/return us >= 255 ? 254 : us;/'
 
 rm -f ccmp_extract.h getters_extract.h wep_extract.h keys_extract.h
 rm -rf "$tmp"
