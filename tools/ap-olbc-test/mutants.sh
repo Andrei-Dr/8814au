@@ -16,33 +16,33 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:137 prints
+# "FAIL <file>:<line>: <check>"); the extraction's "found N times, not once"
+# (Makefile:40) is a build that failed; the test is built with -fsanitize
+# (Makefile:23), but no mutant here takes out a bound or a free, so a
+# sanitizer report alone is no kill
+MV_FAIL='^FAIL [^ :]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	name=$1 subst=$2 file=${3:-rtw_ap_olbc.h}
 	orig=$inc/$file
 	[ "$file" = rtw_ap.c ] && orig=$core/$file
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp "$inc"/rtw_ap_olbc.h "$core"/rtw_ap.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	# a removed rule may leave a variable unused: warnings are not the point here
 	if ! make -s OUT="$tmp/t" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if "$tmp/t" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	"$tmp/t" >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 mutant "the hold never runs out" \
@@ -91,6 +91,5 @@ mutant "a check sets the count of non-HT stations to zero, as before" \
 mutant "a check counts each legacy BSS it sees as a non-HT station" \
 	's/(\t\t\t\t\tlegacy_bss = _TRUE;\n)/$1\t\t\t\t\tpmlmepriv->num_sta_no_ht++;\n/' rtw_ap.c
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

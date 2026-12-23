@@ -17,7 +17,17 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:34 prints
+# "FAIL: <what>"); the cut's "#define <macro> not found once" and "N of the
+# 2 enums, ... found" (Makefile:59 and :71) and a compiler error are a build
+# that failed. The test is built with -fsanitize (Makefile:28); the one
+# mutant that takes out a length bound (the VHT width read from an empty
+# element) reads inside the test's own buffers (the 256-byte struct ies,
+# main.c:43, and the BSS it is copied into), which no sanitizer sees, so a
+# sanitizer report alone is no kill
+MV_FAIL='^FAIL: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. CORE=. HOST=. WARN=-w check >"$tmp/run.log" 2>&1
@@ -33,21 +43,16 @@ fresh() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	cp "$tmp/$file" "$tmp/$file.orig"
 	LC_ALL=C perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$tmp/$file.orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one make builds and runs: a build that fails has no failure line
+	run
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -87,5 +92,4 @@ mutant "the AP beacon rewrite tests no VHT width" rtw_vht.c \
 mutant "the AP beacon rewrite tests no HT width" rtw_vht.c \
 	's/\tif \(ht_bw == CHANNEL_WIDTH_20 && vht_op_ie && vht_op_ielen\n/\tif (vht_op_ie && vht_op_ielen\n/'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" -eq 0 ]
+mv_summary

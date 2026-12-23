@@ -86,3 +86,30 @@ vif-add-lock-test	kill	FAIL single-6_1: single wiphy, probe: primary adapter not
 wnm-btm-test	kill	==53906==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x6020000000f3 at pc 0x00010217dedc bp 0x00016dc81fa0 sp 0x00016dc81f98
 wnm-btm-test	kill	==54700==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x6020000001b6 at pc 0x0001043a1fcc bp 0x00016ba5dfa0 sp 0x00016ba5df98
 wnm-btm-test	kill	==55548==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000000219 at pc 0x0001005560c4 bp 0x00016f8a9fa0 sp 0x00016f8a9f98
+# the eight runners of the batch, from their harnesses' formats
+ap-olbc-test	kill	FAIL main.c:171: check(&h, 1, &s) == 1
+ap-olbc-test	none	ap-olbc-test: 412 checks, 3 failures
+ap-olbc-test	none	rtw_ap.c: rtw_ap_check_scan() found 0 times, not once
+bcn-interval-test	kill	FAIL main.c:46: interval bytes 00 01 read as 0
+bcn-interval-test	none	bcn-interval-test: 393233 checks, 1 failures (231049 divides, 0 divides by zero asked for)
+bcn-interval-test	none	bcn_cut.h: 4 of the 5 functions found
+bf-entry-test	kill	FAIL test_no_row:112: row 3 inactive: the index became 03
+bf-entry-test	none	FAIL undefined behavior: bf_funcs.h:40:9: runtime error: member access within null pointer of type 'struct cmn_sta_info'
+bf-entry-test	none	extract.sh: ^beamforming_init_entry[(] not found in ../src/hal/phydm/phydm_beamforming.c
+bss-chbw-test	kill	FAIL: ds 1 htcap 3 htop 4 (pri 36 width bit 1 side 0) vhtop 0 (width 0) ht 1 vht 0: a warning
+bss-chbw-test	none	bss-chbw-test: 30720 checks, 20 failures (1920 combinations, 0 answers that were wider than 20 MHz with no side, 384 joins whose elements name another channel)
+bss-chbw-test	none	chbw_cut.h: #define GET_HT_OP_ELE_PRI_CHL not found once in ./basic_types.h ./rtw_ht.h ./rtw_vht.h ./rtw_rf.h ./wifi.h
+bsscoex-tx-test	kill	FAIL main.c:303: linked station, nothing to report: 3 frames
+bsscoex-tx-test	none	bsscoex-tx-test: 58 checks, 1 failures
+bsscoex-tx-test	none	rtw_mlme_ext.c: issue_action_BSSCoexistPacket() found 0 times, not once
+ibss-connect-test	kill	FAIL run:95: ad hoc, member, cfg80211 lacks it, entry named, name same, address same: the join was told 0 times
+ibss-connect-test	none	FAIL undefined behavior: ibss_extract.h:30:5: runtime error: member access within null pointer of type 'struct wlan_network'
+ibss-connect-test	none	extract.sh: ^void rtw_cfg80211_ibss_indicate_connect[(]_adapter [*]padapter[)] not found in ../src/os_dep/linux/ioctl_cfg80211.c
+scan-coex-test	kill	FAIL main.c:194: r.intolerant == (ap ? 0 : 1) (station)
+scan-coex-test	none	scan-coex-test: 120 checks, 2 failures
+scan-coex-test	none	rtw_mlme_ext.c: collect_bss_info() found 0 times, not once
+st-cap-test	kill	FAIL test_flood:303: count() == WANT_CAP
+st-cap-test	none	st-cap-test: 88 checks, 4 failures
+st-cap-test	none	st_cap_hdl.h: no session_tracker_cmd_hdl() body
+ap-auth-test	kill	ap-auth-test: no end within the clock: the daemon removes a station that only authenticated
+ap-auth-test	none	ap-auth-test: no end within the clock: 

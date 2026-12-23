@@ -17,7 +17,15 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-bad=0 total=0 killed=0 aborted=0
+# a kill counts only with the test's failure line (main.c:27 prints
+# "FAIL <function>:<line>: <what>"); extract.sh's "<anchor> not found in
+# <file>" (extract.sh:18, :23, :28) and a compiler error are a build that
+# failed. The test is built with -fsanitize (Makefile:25), but no mutant here
+# takes out a bound or a free, so the check rule's "FAIL undefined behavior:"
+# (Makefile:35) alone is no kill
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 only=${MUTANT_ONLY:-}
 P=hal/phydm
 F=$P/phydm_beamforming.c
@@ -42,28 +50,15 @@ fi
 mutant() {
 	name=$1 subst=$2
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$F"
 	if cmp -s "$drv/$F" "$tmp/src/$F"; then
-		echo "STALE    $name: the pattern does not match $F"
-		bad=$((bad + 1))
+		mv_abort "$name" "STALE: the pattern does not match $F"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		bad=$((bad + 1))
-		return
-	fi
-	line=$(grep -m1 '^FAIL' "$tmp/run.log")
-	if [ -n "$line" ]; then
-		echo "killed   $name: $line"
-		killed=$((killed + 1))
-	else
-		echo "ABORTED  $name: no FAIL line; $(tail -n 1 "$tmp/run.log")"
-		aborted=$((aborted + 1))
-		bad=$((bad + 1))
-	fi
+	# one make builds and runs: a build that fails has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # a station with no active phydm row
@@ -86,5 +81,4 @@ mutant "init entry: the two indexes swapped" \
 mutant "init entry: an entry being set up is taken again" \
 	's/(BEAMFORMING_ENTRY_STATE_PROGRESSED\)\n\t\t\t\t)return false;/$1(void)0;/'
 
-echo "$total mutants: killed $killed, with a FAIL line $killed, ABORTED $aborted, other failures $((bad - aborted))"
-[ "$bad" -eq 0 ]
+mv_summary

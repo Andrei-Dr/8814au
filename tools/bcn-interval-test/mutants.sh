@@ -17,7 +17,14 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:16 prints
+# "FAIL <file>:<line>: <what>"); the cut's "N of the 5 functions found"
+# (Makefile:51) and a compiler error are a build that failed. The test is
+# built with -fsanitize (Makefile:25), but a divide by zero is counted by the
+# shim (bcn_host.h:33 and :46), not done, so a sanitizer report is no kill
+MV_FAIL='^FAIL [^ :]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 run() {
 	make -s -C "$tmp" INC=. CORE=. OSDEP=. WARN=-w check >"$tmp/run.log" 2>&1
@@ -31,21 +38,16 @@ fresh() {
 
 mutant() {
 	name=$1 file=$2 subst=$3
-	total=$((total + 1))
 	fresh
 	cp "$tmp/$file" "$tmp/$file.orig"
 	LC_ALL=C perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$tmp/$file.orig" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if run; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one make builds and runs: a build that fails has no failure line
+	run
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed
@@ -77,5 +79,4 @@ mutant "the quotient divides by a divisor of 0" osdep_service.c \
 mutant "the quotient takes a wide divisor's low word" osdep_service.c \
 	's/\tif \(y > 0xFFFFFFFFULL\)\n\t\treturn div64_u64\(x, y\);\n//'
 
-echo "$((total - fail)) of $total mutants killed"
-[ "$fail" = 0 ]
+mv_summary

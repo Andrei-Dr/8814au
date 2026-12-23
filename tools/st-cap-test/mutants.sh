@@ -14,7 +14,16 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:47 prints
+# "FAIL <function>:<line>: <check>"); the cut's "st_cap_types.h: no struct
+# ..." and "st_cap_hdl.h: no session_tracker_cmd_hdl() body" (Makefile:40,
+# :41 and :45) and a compiler error are a build that failed. The test is
+# built with -fsanitize (Makefile:23), but the cap is held by the test's own
+# count of the trackers (main.c:137), not by a sanitizer, so a sanitizer
+# report alone is no kill
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 only=${MUTANT_ONLY:-}
 
 scratch() {
@@ -38,20 +47,15 @@ fi
 mutant() {
 	name=$1 file=$2 subst=$3
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$file"
 	if cmp -s "$drv/$file" "$tmp/src/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name"
-	fi
+	# one make builds and runs: a build that fails has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 C=core/rtw_cmd.c
@@ -86,6 +90,5 @@ mutant "the taken tracker keeps the old session's status" $C \
 mutant "the cap is 5" $H \
 	's/^#define SESSION_TRACKER_MAX_PER_STA 4$/#define SESSION_TRACKER_MAX_PER_STA 5/m'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary

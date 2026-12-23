@@ -17,7 +17,15 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-bad=0 total=0 killed=0 aborted=0
+# a kill counts only with the test's failure line (main.c:26 prints
+# "FAIL <function>:<line>: <what>"); extract.sh's "<anchor> not found in
+# <file>" (extract.sh:17 and :22) and a compiler error are a build that
+# failed. The test is built with -fsanitize (Makefile:26), but no mutant here
+# takes out a bound or a free, so the check rule's "FAIL undefined behavior:"
+# (Makefile:36) alone is no kill
+MV_FAIL='^FAIL [a-z_0-9]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 only=${MUTANT_ONLY:-}
 P=os_dep/linux
 F=$P/ioctl_cfg80211.c
@@ -42,28 +50,15 @@ fi
 mutant() {
 	name=$1 subst=$2
 	case $name in *"$only"*) ;; *) return ;; esac
-	total=$((total + 1))
 	scratch
 	perl -0pi -e "$subst" "$tmp/src/$F"
 	if cmp -s "$drv/$F" "$tmp/src/$F"; then
-		echo "STALE    $name: the pattern does not match $F"
-		bad=$((bad + 1))
+		mv_abort "$name" "STALE: the pattern does not match $F"
 		return
 	fi
-	if passes; then
-		echo "SURVIVED $name"
-		bad=$((bad + 1))
-		return
-	fi
-	line=$(grep -m1 '^FAIL' "$tmp/run.log")
-	if [ -n "$line" ]; then
-		echo "killed   $name: $line"
-		killed=$((killed + 1))
-	else
-		echo "ABORTED  $name: no FAIL line; $(tail -n 1 "$tmp/run.log")"
-		aborted=$((aborted + 1))
-		bad=$((bad + 1))
-	fi
+	# one make builds and runs: a build that fails has no failure line
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 # rtw_cfg80211_ibss_indicate_connect()
@@ -84,5 +79,4 @@ mutant "ibss: the join is not told" \
 mutant "ibss: the join is told with the entry's address" \
 	's/cfg80211_ibss_joined\(padapter->pnetdev, cur_network->network\.MacAddress, notify_channel/cfg80211_ibss_joined(padapter->pnetdev, pmlmepriv->cur_network_scanned ? pmlmepriv->cur_network_scanned->network.MacAddress : cur_network->network.MacAddress, notify_channel/'
 
-echo "$total mutants: killed $killed, with a FAIL line $killed, ABORTED $aborted, other failures $((bad - aborted))"
-[ "$bad" -eq 0 ]
+mv_summary

@@ -16,31 +16,34 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
-fail=0 total=0
+# a kill counts only with the test's failure line (main.c:88 prints
+# "FAIL <file>:<line>: <check> (<case>)"); the cut's "<name> not found" and
+# "found N times, not once" (Makefile:54, :59 and :66) are a build that
+# failed. The test is built with -fsanitize (Makefile:27); the one mutant
+# that takes out a length bound (an HT element too short for its
+# capabilities) reads inside the test's own buffers (the 256-byte frame,
+# main.c:138, and the BSS it is copied into), which no sanitizer sees, so a
+# sanitizer report alone is no kill
+MV_FAIL='^FAIL [^ :]+:[0-9]+: '
+. ../lib/mutant-verdict.sh
+mv_init
 
 mutant() {
 	name=$1 subst=$2 file=rtw_mlme_ext.c
-	total=$((total + 1))
 	rm -rf "$tmp" && mkdir "$tmp" || exit 2
 	cp "$core"/rtw_mlme_ext.c "$core"/rtw_ieee80211.c "$core"/rtw_mlme.c "$core"/rtw_wlan_util.c "$tmp"/ || exit 2
 	perl -0pi -e "$subst" "$tmp/$file"
 	if cmp -s "$core/$file" "$tmp/$file"; then
-		echo "STALE    $name: the pattern does not match $file"
-		fail=$((fail + 1))
+		mv_abort "$name" "STALE: the pattern does not match $file"
 		return
 	fi
 	# a removed condition may leave a variable unused: warnings are not the point here
 	if ! make -s OUT="$tmp/t" INC="$inc" CORE="$tmp" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
-		echo "NOBUILD  $name (see $tmp/build.log)"
-		fail=$((fail + 1))
+		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
-	if "$tmp/t" >"$tmp/run.log" 2>&1; then
-		echo "SURVIVED $name"
-		fail=$((fail + 1))
-	else
-		echo "killed   $name ($(grep -m1 '^FAIL' "$tmp/run.log"))"
-	fi
+	"$tmp/t" >"$tmp/run.log" 2>&1
+	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
 mutant "an AP's scan counts a 40 MHz intolerant BSS, as before" \
@@ -60,6 +63,5 @@ mutant "the scan counts without wifi_spec" \
 mutant "the scan counts after the width is updated" \
 	's/if \(\(pregistrypriv->wifi_spec == 1\) && \(_FALSE == pmlmeinfo->bwmode_updated\)\)/if (pregistrypriv->wifi_spec == 1)/'
 
-echo "$((total - fail)) of $total mutants killed"
 rm -rf "$tmp"
-[ "$fail" -eq 0 ]
+mv_summary
