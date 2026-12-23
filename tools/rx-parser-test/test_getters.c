@@ -579,7 +579,8 @@ static void test_chbw(void)
 	/*
 	 * An operation element that ends the buffer with 2 bytes is read, with
 	 * 1 byte or none it is not: its second byte, and for an empty one the
-	 * first, would be the byte behind the buffer.
+	 * first, would be the byte behind the buffer. One that is not read names
+	 * no secondary-channel side, so the capability's 40 MHz stays 20 MHz.
 	 */
 	op[0] = 6;
 	n_cap = put_ie(src, 0, _DSSET_IE_, ds6, 1);
@@ -590,11 +591,11 @@ static void test_chbw(void)
 	      "operation element of 2 bytes: %u %u %u", ch, bw, offset);
 	n = put_ie(src, n_cap, EID_HTInfo, op, 1);
 	chbw(src, n, 1, 1, &ch, &bw, &offset);
-	CHECK(ch == 6 && bw == CHANNEL_WIDTH_40 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
+	CHECK(ch == 6 && bw == CHANNEL_WIDTH_20 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
 	      "operation element of 1 byte: %u %u %u", ch, bw, offset);
 	n = put_ie(src, n_cap, EID_HTInfo, op, 0);
 	chbw(src, n, 1, 1, &ch, &bw, &offset);
-	CHECK(ch == 6 && bw == CHANNEL_WIDTH_40 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
+	CHECK(ch == 6 && bw == CHANNEL_WIDTH_20 && offset == HAL_PRIME_CHNL_OFFSET_DONT_CARE,
 	      "empty operation element: %u %u %u", ch, bw, offset);
 	/* and it gives no primary channel either */
 	n = put_ie(src, 0, EID_HTInfo, op, 1);
