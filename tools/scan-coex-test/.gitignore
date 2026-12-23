@@ -1,0 +1,5 @@
+scan_coex_test
+*.dSYM
+mutant.*
+scan_types.h
+scan_fns.h
