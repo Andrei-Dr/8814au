@@ -7546,6 +7546,27 @@ void rtw_tx_key_group_leave_hw(struct sta_info *bcmc_sta)
 }
 
 /*
+ * The interface's group transmit number is set, for a group key that is not
+ * the one in place (a key handed over again is answered before, by
+ * rtw_group_key_reinstall(), and leaves the number alone). Group-addressed
+ * frames draw their number from the broadcast station's entry under that
+ * entry's tx_key_lock (update_attrib_sec_info()), so the number is written
+ * under the same lock: a draw never sees half of a 64-bit store, which is two
+ * stores on a 32-bit build, and never finds the number between the two.
+ * The number is the caller's, as before. Process context: the lock is taken
+ * with IRQs saved, as its other writers take it.
+ */
+void rtw_tx_key_group_pn_set(struct sta_info *bcmc_sta, u64 pn)
+{
+	struct sta_xmit_priv *sx = &bcmc_sta->sta_xmitpriv;
+	unsigned long flags;
+
+	spin_lock_irqsave(&sx->tx_key_lock, flags);
+	bcmc_sta->dot11txpn.val = pn;
+	spin_unlock_irqrestore(&sx->tx_key_lock, flags);
+}
+
+/*
  * The station's entry is given back. From here no frame of it draws a
  * number: the binding refuses a held station, and the hold stays until the
  * entry's next allocation zeroes the byte. Returns the number the entry

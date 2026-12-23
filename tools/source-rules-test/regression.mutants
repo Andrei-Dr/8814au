@@ -3291,3 +3291,23 @@ perl s/\} else if \(IS_MCAST\(ta\)\) \{/} else if (bssid && IS_MCAST(bssid)) {/
 mutant regression 2469 (station-id.rules): the group test is made for data frames only
 file core/rtw_recv.c
 perl s/\} else if \(IS_MCAST\(ta\)\) \{/} else if (IS_MCAST(ta) \&\& IsFrameTypeData(wlanhdr)) {/
+
+mutant regression 2470 (keys.rules): the cfg80211 handler stores the AP's group transmit number itself again, with no lock
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_tx_key_group_pn_set\(pbcmc_sta, RTW_GET_LE64\(param->u\.crypt\.seq\)\);/pbcmc_sta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);/
+
+mutant regression 2471 (keys.rules): the legacy ioctl handler stores the AP's group transmit number itself again, with no lock
+file os_dep/linux/ioctl_linux.c
+perl s/rtw_tx_key_group_pn_set\(pbcmc_sta, RTW_GET_LE64\(param->u\.crypt\.seq\)\);/pbcmc_sta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);/
+
+mutant regression 2472 (keys.rules): the number is stored before the lock of the broadcast station's entry is taken
+file core/rtw_xmit.c
+perl s/(\tspin_lock_irqsave\(&sx->tx_key_lock, flags\);\n)(\tbcmc_sta->dot11txpn\.val = pn;\n)(\tspin_unlock_irqrestore\(&sx->tx_key_lock, flags\);\n\}\n)/$2$1$3/
+
+mutant regression 2473 (keys.rules): the number is stored after the lock is let go
+file core/rtw_xmit.c
+perl s/(\tbcmc_sta->dot11txpn\.val = pn;\n)(\tspin_unlock_irqrestore\(&sx->tx_key_lock, flags\);\n)/$2$1/
+
+mutant regression 2474 (keys.rules): the number is stored under the lock taken with no IRQs saved, which a caller in process context may not do against the draw
+file core/rtw_xmit.c
+perl s/(void rtw_tx_key_group_pn_set\(struct sta_info \*bcmc_sta, u64 pn\)\n\{\n.*?)spin_lock_irqsave\(&sx->tx_key_lock, flags\);/$1spin_lock(&sx->tx_key_lock);/s

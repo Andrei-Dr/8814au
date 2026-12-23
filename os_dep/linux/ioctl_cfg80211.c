@@ -1761,7 +1761,8 @@ static int rtw_cfg80211_ap_set_encryption(struct net_device *dev, struct ieee_pa
 			psecuritypriv->dot118021XGrpKeyid = param->u.crypt.idx;
 			pbcmc_sta = rtw_get_bcmc_stainfo(padapter);
 			if (pbcmc_sta) {
-				pbcmc_sta->dot11txpn.val = RTW_GET_LE64(param->u.crypt.seq);
+				/* under the lock a group frame draws its number under; a key handed over again is answered before this */
+				rtw_tx_key_group_pn_set(pbcmc_sta, RTW_GET_LE64(param->u.crypt.seq));
 				rtw_ap_group_port_open(padapter, pbcmc_sta);
 				pbcmc_sta->dot118021XPrivacy = psecuritypriv->dot118021XGrpPrivacy; /* rx will use bmc_sta's dot118021XPrivacy			 */
 			}
