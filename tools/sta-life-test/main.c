@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * The lifetime of a station entry: whether a holder that looked an entry up
+ * can still use it after the entry was freed under it, and whether the table
+ * is whole after every free.
+ *
+ * A station entry is one slot of the table's one block; a free hands the
+ * slot back to the pool at once, in whatever context frees it, and the next
+ * allocation zeroes it for another station. A holder that looked the entry
+ * up before the free reads and writes the slot after it. The block stays
+ * mapped, so no sanitizer sees that by itself: here a slot is poisoned while
+ * it is in the pool (shim.h), and each case puts the free, by hand, between
+ * a holder's lookup and its use. The module's own functions run: the
+ * allocation, the lookups, the free and the table's teardown, and the
+ * holders (extract.h, cut out of the source by the GNUmakefile).
+ *
+ * The free is to come in two halves: one that takes the entry out of every
+ * structure through which it can be found, in the caller's context, and one
+ * that hands the slot back, later, once no holder can still have it. A case
+ * that needs those two by name calls sta_life_retire() and
+ * sta_life_reap_pending(). This source has one free, so the first is that
+ * free and the second has nothing left to do.
+ *
+ * What stays unpoisoned in a slot of the pool is more than the node the pool
+ * links through, because correct code reads more of a pooled slot:
+ *   - the members rtw_stainfo_zero() keeps for the slot across stations (the
+ *     adapter, the session, the timers, the queue work, the locks): the
+ *     teardown walks every slot for its timers and work
+ *     (rtw_stainfo_shutdown_all()), pooled or not;
+ *   - what a free reads of an entry before its claim can tell the entry is
+ *     no longer its caller's, so that a second free of the same entry, by
+ *     session, is refused and not reported: the address, in
+ *     "is_pre_link_sta = rtw_is_pre_link_sta(pstapriv, psta->cmn.mac_addr)",
+ *     and the session and the hash node, in
+ *     "!rtw_sta_session_live(psta->session) && rtw_is_list_empty(&psta->hash_list)"
+ *     (rtw_sta_entry_free()).
+ * Everything else of a station is poisoned (shim_pool_poison()).
+ *
+ * Cases named "guard" are green on this source on purpose: they hold the
+ * windows that a free in two halves opens (entries retired and not yet
+ * reaped when the command thread stops or the table goes).
+ *
+ * Each case runs in a process of its own, so that a sanitizer report ends
+ * that case only. The parent prints one line per case: green, or red with
+ * the reason (a sanitizer report on a late access, a walk that does not
+ * end, a slot, id or allocation not back at its baseline, a read section
+ * still open where the grace period was waited for).
+ */
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include "shim.h"
+
+int shim_lock_errors;
+int shim_warnings;
+void (*enter_hook)(void);
+_lock *enter_hook_at;
+long shim_live_allocs;
+int shim_section_depth[CTX_NUM];
+int shim_section_errors;
+const char *shim_section_error;
+/* the context a case runs now: a slot handed back while another context's section is open fails the case */
+static enum shim_ctx shim_ctx_now = CTX_PROC;
+static int shim_put_while_open;
+
+/* declared without inline, as include/sta_info.h has them: the definitions below are then the external ones */
+int rtw_stainfo_offset(struct sta_priv *stapriv, struct sta_info *sta);
+struct sta_info *rtw_get_stainfo_by_offset(struct sta_priv *stapriv, int offset);
+struct sta_info *rtw_get_stainfo_locked(struct sta_priv *pstapriv, const u8 *hwaddr);
+struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
+struct sta_info *rtw_get_bcmc_stainfo(_adapter *padapter);
+u8 rtw_ssmps_wk_hdl(_adapter *adapter, struct ssmps_cmd_parm *ssmp_param);
+void rtw_sta_media_status_rpt_cmd_hdl(_adapter *adapter, struct sta_media_status_rpt_cmd_parm *parm);
+struct cmd_obj *shim_cmdq[SHIM_CMDS];
+int shim_cmdq_n;
+int shim_hal_calls;
+static void rtw_sta_session_restart(_adapter *a, struct sta_info *psta, bool asoc) { (void)a; (void)psta; (void)asoc; }
+
+#include "extract_pool.h"
+
+/* The pool's two functions, wrapped: a slot taken is unpoisoned, a slot given back is poisoned. */
+static struct sta_info *shim_entry_get(struct sta_priv *pstapriv, bool bcmc)
+{
+	struct sta_info *psta = rtw_sta_entry_get(pstapriv, bcmc);
+
+	if (psta)
+		shim_pool_unpoison(psta);
+	return psta;
+}
+
+static void shim_entry_put(struct sta_priv *pstapriv, struct sta_info *psta)
+{
+	int c;
+
+	for (c = 0; c < CTX_NUM; c++)
+		if (c != (int)shim_ctx_now && shim_section_depth[c] > 0)
+			shim_put_while_open++;
+	rtw_sta_entry_put(pstapriv, psta);
+	shim_pool_poison(psta);
+}
+#define rtw_sta_entry_get(p, b) shim_entry_get(p, b)
+#define rtw_sta_entry_put(p, s) shim_entry_put(p, s)
+
+#include "extract.h"
+
+#define UNPOISON(m) ASAN_UNPOISON_MEMORY_REGION(&(m), sizeof(m))
+void shim_pool_poison(struct sta_info *psta)
+{
+	int i;
+
+	ASAN_POISON_MEMORY_REGION(psta, sizeof(*psta));
+	/* the members of struct sta_info's first group (shim.h says why each) */
+	UNPOISON(psta->padapter);
+	UNPOISON(psta->session);
+	UNPOISON(psta->lock);
+	UNPOISON(psta->list);
+	UNPOISON(psta->hash_list);
+	UNPOISON(psta->addba_retry_timer);
+	UNPOISON(psta->dot11w_expire_timer);
+	UNPOISON(psta->tx_q_work);
+	UNPOISON(psta->cmn.mac_addr);
+	/* the locks and per-TID members rtw_stainfo_zero() keeps */
+	UNPOISON(psta->sta_recvpriv.lock);
+	UNPOISON(psta->sta_recvpriv.defrag_q.lock);
+	UNPOISON(psta->sta_xmitpriv.lock);
+	UNPOISON(psta->sta_xmitpriv.tx_key_lock);
+	UNPOISON(psta->sta_xmitpriv.vo_q.sta_pending.lock);
+	UNPOISON(psta->sta_xmitpriv.vi_q.sta_pending.lock);
+	UNPOISON(psta->sta_xmitpriv.be_q.sta_pending.lock);
+	UNPOISON(psta->sta_xmitpriv.bk_q.sta_pending.lock);
+	UNPOISON(psta->tx_queue.lock);
+	UNPOISON(psta->sleep_q.lock);
+	UNPOISON(psta->st_ctl.tracker_q.lock);
+	for (i = 0; i < TID_NUM; i++) {
+		UNPOISON(psta->recvreorder_ctrl[i].padapter);
+		UNPOISON(psta->recvreorder_ctrl[i].reordering_ctrl_timer);
+		UNPOISON(psta->recvreorder_ctrl[i].pending_recvframe_queue.lock);
+	}
+}
+
+void shim_pool_unpoison(struct sta_info *psta)
+{
+	ASAN_UNPOISON_MEMORY_REGION(psta, sizeof(*psta));
+}
+
+/* the two names of the free's halves (see the head of this file): on this source, the free, and nothing */
+static bool sta_life_retire(_adapter *padapter, struct sta_info *psta, u32 session)
+{
+	return rtw_free_stainfo_session(padapter, psta, session);
+}
+
+static void sta_life_reap_pending(_adapter *padapter)
+{
+	(void)padapter;
+}
+
+/* ------------------------------------------------------------------ the table */
+
+static _adapter *ad;
+static const u8 bc_addr[ETH_ALEN] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
+
+static void shim_timer_fn(void *ctx) { (void)ctx; }
+
+/* A table as _rtw_init_sta_priv() sets it up for an AP, with the broadcast station taken. */
+static void table_init(void)
+{
+	struct sta_priv *pstapriv;
+	struct sta_info *psta;
+	int i;
+
+	ad = calloc(1, sizeof(*ad));
+	pstapriv = &ad->stapriv;
+	pstapriv->padapter = ad;
+	ad->mlmeextpriv.mlmext_info.state = _HW_STATE_AP_;
+	ad->mlmepriv.fw_state = WIFI_AP_STATE;
+	ad->cmdThread = (void *)1;
+	pstapriv->pallocated_stainfo_buf = rtw_zvmalloc(sizeof(struct sta_info) * NUM_STA + MEM_ALIGNMENT_OFFSET);
+	pstapriv->pstainfo_buf = pstapriv->pallocated_stainfo_buf;
+	_rtw_init_listhead(&pstapriv->free_sta_queue.queue);
+	for (i = 0; i < NUM_STA; i++) {
+		_rtw_init_listhead(&pstapriv->sta_hash[i]);
+		psta = (struct sta_info *)(pstapriv->pstainfo_buf + i * sizeof(struct sta_info));
+		_rtw_init_stainfo(psta);
+		psta->padapter = ad;
+		psta->addba_retry_timer.func = shim_timer_fn;
+		psta->dot11w_expire_timer.func = shim_timer_fn;
+		psta->tx_q_work.func = shim_timer_fn;
+		rtw_list_insert_tail(&psta->list, get_list_head(&pstapriv->free_sta_queue));
+		shim_pool_poison(psta);
+	}
+	_rtw_init_listhead(&pstapriv->asoc_list);
+	_rtw_init_listhead(&pstapriv->auth_list);
+	pstapriv->max_aid = NUM_STA;
+	pstapriv->aid_bmp_len = NUM_STA / 8 + 1;
+	pstapriv->sta_aid = rtw_zmalloc(pstapriv->max_aid * sizeof(struct sta_info *));
+	pstapriv->sta_dz_bitmap = rtw_zmalloc(pstapriv->aid_bmp_len);
+	pstapriv->tim_bitmap = rtw_zmalloc(pstapriv->aid_bmp_len);
+	rtw_alloc_stainfo_entry(pstapriv, bc_addr, true);
+}
+
+/* what a case must leave as it found it */
+struct table_state {
+	int pool, asoc_sta_count, asoc_list_cnt, auth_list_cnt, macids, aids, bits;
+};
+
+static int walk_len(_list *head)
+{
+	_list *p = get_next(head);
+	int n = 0;
+
+	while (p != head && n <= NUM_STA) {
+		p = get_next(p);
+		n++;
+	}
+	return n;
+}
+
+static void table_state(struct table_state *s)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	int i;
+
+	memset(s, 0, sizeof(*s));
+	s->pool = walk_len(get_list_head(&pstapriv->free_sta_queue));
+	s->asoc_sta_count = pstapriv->asoc_sta_count;
+	s->asoc_list_cnt = pstapriv->asoc_list_cnt;
+	s->auth_list_cnt = pstapriv->auth_list_cnt;
+	for (i = 0; i < SHIM_MACID_NUM; i++)
+		s->macids += ad->macid_ctl.used[i];
+	for (i = 0; i < pstapriv->max_aid; i++)
+		s->aids += pstapriv->sta_aid[i] != NULL;
+	for (i = 0; i < pstapriv->aid_bmp_len; i++)
+		s->bits += __builtin_popcount(pstapriv->sta_dz_bitmap[i]) + __builtin_popcount(pstapriv->tim_bitmap[i]);
+}
+
+static struct table_state baseline;
+static long allocs_before;
+
+/* a failure the parent turns into the case's line */
+#define FAIL(...) do { fprintf(stderr, "case-fail: " __VA_ARGS__); fputc('\n', stderr); failed++; } while (0)
+static int failed;
+
+/* After a case: both lists end within NUM_STA steps, the table is back at its baseline, nothing is left allocated. */
+static void table_check_and_free(void)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	struct table_state now;
+
+	if (walk_len(&pstapriv->auth_list) > NUM_STA)
+		FAIL("the authentication list does not walk back to its head");
+	if (walk_len(&pstapriv->asoc_list) > NUM_STA)
+		FAIL("the association list does not walk back to its head");
+	table_state(&now);
+	if (now.pool != baseline.pool)
+		FAIL("%d slots in the pool, %d before", now.pool, baseline.pool);
+	if (now.asoc_sta_count != baseline.asoc_sta_count)
+		FAIL("station count %d, %d before", now.asoc_sta_count, baseline.asoc_sta_count);
+	if (now.macids != baseline.macids)
+		FAIL("%d HAL ids taken, %d before", now.macids, baseline.macids);
+	if (now.aids != baseline.aids)
+		FAIL("%d association ids taken, %d before", now.aids, baseline.aids);
+	if (now.bits != baseline.bits)
+		FAIL("%d bits set in the sleep and TIM bitmaps, %d before", now.bits, baseline.bits);
+	if (shim_put_while_open)
+		FAIL("a slot went back to the pool while a read section open at the free was still open");
+	if (shim_section_errors)
+		FAIL("%s", shim_section_error ? shim_section_error : "a read section closed that was not open");
+	if (shim_lock_errors)
+		FAIL("a lock taken twice or let go untaken");
+	_rtw_free_sta_priv(pstapriv);
+	if (shim_live_allocs != allocs_before)
+		FAIL("%ld allocations left after the table went", shim_live_allocs - allocs_before);
+	free(ad);
+	ad = NULL;
+}
+
+/* ------------------------------------------------------------------ helpers */
+
+static u8 sta_addr[NUM_STA][ETH_ALEN];
+
+static struct sta_info *sta_new(int n, u32 *session)
+{
+	struct sta_info *psta;
+
+	sta_addr[n][0] = 0x02;
+	sta_addr[n][4] = 0x10;
+	sta_addr[n][5] = (u8)n;
+	psta = rtw_alloc_stainfo(&ad->stapriv, sta_addr[n]);
+	if (psta && session)
+		*session = psta->session;
+	return psta;
+}
+
+/* an associated station of the AP: on the association list, with its association id */
+static struct sta_info *sta_assoc(int n, u32 *session)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	struct sta_info *psta = sta_new(n, session);
+
+	psta->state |= _FW_LINKED;
+	psta->cmn.aid = (u16)(n + 1);
+	pstapriv->sta_aid[n] = psta;
+	rtw_list_insert_tail(&psta->asoc_list, &pstapriv->asoc_list);
+	pstapriv->asoc_list_cnt++;
+	return psta;
+}
+
+/* the free a case puts between a holder's lookup and its use */
+static struct sta_info *hook_sta;
+static u32 hook_session;
+static enum shim_ctx hook_ctx;
+
+static void hook_retire(void)
+{
+	enum shim_ctx was = shim_ctx_now;
+
+	shim_ctx_now = hook_ctx;
+	shim_section_enter(hook_ctx);
+	sta_life_retire(ad, hook_sta, hook_session);
+	shim_section_exit(hook_ctx);
+	shim_ctx_now = was;
+}
+
+static void arm_retire(_lock *at, enum shim_ctx ctx, struct sta_info *psta, u32 session)
+{
+	enter_hook_at = at;
+	enter_hook = hook_retire;
+	hook_ctx = ctx;
+	hook_sta = psta;
+	hook_session = session;
+}
+
+/*
+ * The command thread: each queued command in order, through the handler
+ * rtw_drvextra_cmd_hdl() calls for its id, then freed as rtw_free_cmd_obj()
+ * frees it (the parameter's buffer only when it has a size: the rate-mask
+ * command's buffer is the entry itself).
+ */
+static void cmd_thread_run(void)
+{
+	int i;
+
+	shim_ctx_now = CTX_CMD;
+	for (i = 0; i < shim_cmdq_n; i++) {
+		struct cmd_obj *c = shim_cmdq[i];
+		struct drvextra_cmd_parm *p = (struct drvextra_cmd_parm *)c->parmbuf;
+
+		switch (p->ec_id) {
+		case SSMPS_WK_CID:
+			rtw_ssmps_wk_hdl(ad, (struct ssmps_cmd_parm *)p->pbuf);
+			break;
+		case DM_RA_MSK_WK_CID:
+			rtw_dm_ra_mask_hdl(ad, (struct sta_info *)p->pbuf);
+			break;
+		case STA_MSTATUS_RPT_WK_CID:
+			rtw_sta_media_status_rpt_cmd_hdl(ad, (struct sta_media_status_rpt_cmd_parm *)p->pbuf);
+			break;
+		}
+		if (p->size)
+			rtw_mfree(p->pbuf, p->size);
+		rtw_mfree(p, sizeof(*p));
+		rtw_mfree(c, sizeof(*c));
+	}
+	shim_cmdq_n = 0;
+	shim_ctx_now = CTX_PROC;
+}
+
+/* ------------------------------------------------------------------ cases */
+
+/*
+ * A command made for an associated station carries the entry's pointer and
+ * waits in the queue; the AP stops (the command thread frees every entry)
+ * before the command runs. The handler then acts on a slot in the pool.
+ */
+static void queued_command_after_free(int which)
+{
+	u32 session;
+	struct sta_info *psta = sta_assoc(1, &session);
+
+	if (which == SSMPS_WK_CID)
+		rtw_ssmps_wk_cmd(ad, psta, 1, 1);
+	else if (which == DM_RA_MSK_WK_CID)
+		rtw_dm_ra_mask_wk_cmd(ad, (u8 *)psta);
+	else
+		rtw_sta_media_status_rpt_cmd(ad, psta, 1);
+	shim_ctx_now = CTX_CMD;
+	rtw_free_all_stainfo(ad);
+	shim_ctx_now = CTX_PROC;
+	sta_life_reap_pending(ad);
+	cmd_thread_run();
+}
+
+static void case_smps_command_after_free(void) { queued_command_after_free(SSMPS_WK_CID); }
+static void case_rate_mask_command_after_free(void) { queued_command_after_free(DM_RA_MSK_WK_CID); }
+static void case_media_status_command_after_free(void) { queued_command_after_free(STA_MSTATUS_RPT_WK_CID); }
+
+/*
+ * A data frame from an associated station says it goes to sleep, and the
+ * receive walk marks the station asleep (stop_sta_xmit()): its state, its
+ * bit in the sleep bitmap by its association id, its queued frames moved to
+ * its sleep queue. The command thread ends the association between the
+ * walk's lookup and that marking. Fails today as a late access to the slot:
+ * the bit would then be set by an id the free already released, and stay.
+ */
+static void case_sleep_bit_after_free(void)
+{
+	u32 session;
+	struct sta_info *psta;
+
+	sta_assoc(1, &session);
+	shim_ctx_now = CTX_RX;
+	shim_section_enter(CTX_RX);
+	psta = rtw_get_stainfo(&ad->stapriv, sta_addr[1]);
+	arm_retire(&ad->xmitpriv.lock, CTX_CMD, psta, session);
+	stop_sta_xmit(ad, psta);
+	shim_section_exit(CTX_RX);
+	shim_ctx_now = CTX_PROC;
+	sta_life_reap_pending(ad);
+}
+
+/*
+ * The table's teardown while entries are retired and not yet reaped: every
+ * one is back in the pool before the block goes, and nothing they held is
+ * left allocated.
+ */
+static void case_teardown_with_retired(void)
+{
+	u32 s1, s2;
+	struct sta_info *a = sta_assoc(1, &s1), *b = sta_new(2, &s2);
+	struct xmit_frame *f = rtw_zmalloc(sizeof(*f));
+
+	rtw_list_insert_tail(&f->list, &a->tx_queue.queue);
+	sta_life_retire(ad, a, s1);
+	sta_life_retire(ad, b, s2);
+	rtw_stainfo_shutdown_all(&ad->stapriv);
+}
+
+/*
+ * The command thread stopped with entries retired: the stop leaves none of
+ * them waiting for a reap that no thread will run.
+ */
+static void case_thread_stop_with_retired(void)
+{
+	u32 s1;
+	struct sta_info *a = sta_assoc(1, &s1);
+
+	sta_life_retire(ad, a, s1);
+	rtw_stop_cmd_thread(ad);
+}
+
+/*
+ * The removal path: the command thread stops for the last time, and the AP's
+ * stop frees every entry after that (in process context). Those entries are
+ * back in the pool before the block goes, though no thread runs a reap.
+ */
+static void case_retire_after_last_stop(void)
+{
+	u32 s1, s2;
+
+	sta_assoc(1, &s1);
+	sta_assoc(2, &s2);
+	rtw_stop_cmd_thread(ad);
+	rtw_stop_cmd_thread(ad);
+	rtw_free_all_stainfo(ad);
+}
+
+/*
+ * The teardown's first step runs twice: at the head of the adapter's free
+ * and again inside the table's free. The second run finds nothing to do and
+ * breaks nothing.
+ */
+static void case_shutdown_twice(void)
+{
+	u32 s1;
+	struct sta_info *a = sta_assoc(1, &s1);
+
+	rtw_stainfo_shutdown_all(&ad->stapriv);
+	sta_life_retire(ad, a, s1);
+	rtw_stainfo_shutdown_all(&ad->stapriv);
+}
+
+/*
+ * The init fails before the table was set up: its free runs on a table of
+ * zeroes and touches nothing.
+ */
+static void case_init_error_path(void)
+{
+	struct sta_priv *empty = calloc(1, sizeof(*empty));
+
+	rtw_stainfo_shutdown_all(empty);
+	_rtw_free_sta_priv(empty);
+	free(empty);
+}
+
+struct sta_case {
+	const char *name;
+	void (*run)(void);
+	/* what a red line must say on this source; NULL: green on this source */
+	const char *red_because;
+	/* a case not built yet: why */
+	const char *skip;
+};
+
+static const struct sta_case cases[] = {
+	{ "a sleeping station's bit set after the free", case_sleep_bit_after_free, "sanitizer", NULL },
+	{ "a queued power-save command run after the free", case_smps_command_after_free, "sanitizer", NULL },
+	{ "a queued rate-mask command run after the free", case_rate_mask_command_after_free, "sanitizer", NULL },
+	{ "a queued media-status command run after the free", case_media_status_command_after_free, "sanitizer", NULL },
+	{ "guard: the table torn down with entries retired", case_teardown_with_retired, NULL, NULL },
+	{ "guard: the command thread stopped with entries retired", case_thread_stop_with_retired, NULL, NULL },
+	{ "guard: an entry retired after the last stop of the command thread", case_retire_after_last_stop, NULL, NULL },
+	{ "guard: the teardown's first step run twice", case_shutdown_twice, NULL, NULL },
+	{ "guard: the init's error path before anything ran", case_init_error_path, NULL, NULL },
+	{ "an authentication linked after the free", NULL, "sanitizer", "not built yet: OnAuth() cut out" },
+	{ "an association linked after the free", NULL, "sanitizer", "not built yet: OnAssocReq() cut out" },
+	{ "a frame queued and the queue's work kept after the free", NULL, "sanitizer", "not built yet: xmit_enqueue() cut out" },
+	{ "the expiry's teardown by offset after the free", NULL, "sanitizer", "not built yet: expire_timeout_chk() cut out" },
+	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
+	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },
+	{ "the add event's handler on an entry freed under it", NULL, "sanitizer", "not built yet: rtw_stassoc_event_callback() cut out" },
+	{ "the group entry through an AP's stop and start", NULL, NULL,
+	  "comes with the group entry's restart in place" },
+	{ "a role change with entries of the old role", NULL, NULL,
+	  "waits for the ruling on the reads of a role change" },
+};
+
+/* ------------------------------------------------------------------ the runner */
+
+static void run_child(const struct sta_case *c)
+{
+	table_init();
+	table_state(&baseline);
+	allocs_before = 0;
+	c->run();
+	table_check_and_free();
+	exit(failed ? 1 : 0);
+}
+
+/* a frame of shim.h's code, which stands in for a driver function the case does not cut out */
+static int shim_stand_in(const char *fn)
+{
+	static const char *const names[] = {
+		"shim_", "__", "dequeue_xmitframes_to_sleeping_queue", "rtw_tim_map_", "rtw_ssmps_enter", "rtw_ssmps_leave",
+		"set_sta_rate", "rtw_sta_media_status_rpt", "rtw_free_xmitframe_queue", "rtw_st_ctl_",
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+		if (!strncmp(fn, names[i], strlen(names[i])) && strcmp(fn, "rtw_sta_media_status_rpt_cmd_hdl"))
+			return 1;
+	return 0;
+}
+
+/* the reason of a red case, from what its process wrote: no addresses, no line numbers */
+static void reason(const char *log, int status, char *out, size_t n)
+{
+	const char *p;
+	char fn[96] = "";
+
+	if ((p = strstr(log, "ERROR: AddressSanitizer: ")) != NULL) {
+		char kind[48] = "", rw[8] = "";
+		unsigned size = 0;
+		const char *f, *a;
+
+		sscanf(p, "ERROR: AddressSanitizer: %47s", kind);
+		a = strstr(p, "\nREAD of size ");
+		if (!a)
+			a = strstr(p, "\nWRITE of size ");
+		if (a)
+			sscanf(a + 1, "%7s of size %u", rw, &size);
+		/* the innermost frame of the driver's code: the shim's own helpers are skipped */
+		for (f = strstr(p, "    #"); f; f = strstr(f + 1, "    #")) {
+			const char *in = strstr(f, " in ");
+			const char *nl = strchr(f, '\n');
+
+			if (!in || (nl && in > nl))
+				continue;
+			sscanf(in + 4, "%95[^ +\n]", fn);
+			if (!shim_stand_in(fn))
+				break;
+		}
+		snprintf(out, n, "sanitizer: %s, %s of size %u in %s()", kind, rw, size, fn);
+		return;
+	}
+	if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) {
+		snprintf(out, n, "timed out: a walk did not end");
+		return;
+	}
+	if ((p = strstr(log, "case-fail: ")) != NULL) {
+		snprintf(out, n, "%.*s", (int)strcspn(p + 11, "\n"), p + 11);
+		return;
+	}
+	if ((p = strstr(log, "LeakSanitizer")) != NULL) {
+		snprintf(out, n, "leak checker: an allocation was never freed");
+		return;
+	}
+	snprintf(out, n, "exit status %d", WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status));
+}
+
+int main(void)
+{
+	size_t i;
+	int red = 0, other = 0, green = 0, skipped = 0;
+
+	setvbuf(stdout, NULL, _IONBF, 0);
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		const struct sta_case *c = &cases[i];
+		int fd[2], status;
+		pid_t pid;
+		char log[65536], why[256];
+		size_t len = 0;
+		ssize_t r;
+
+		if (c->skip) {
+			printf("SKIP  %s: %s\n", c->name, c->skip);
+			skipped++;
+			continue;
+		}
+		if (pipe(fd))
+			return 2;
+		pid = fork();
+		if (pid < 0)
+			return 2;
+		if (pid == 0) {
+			close(fd[0]);
+			dup2(fd[1], 2);
+			alarm(10);
+			run_child(c);
+		}
+		close(fd[1]);
+		while ((r = read(fd[0], log + len, sizeof(log) - 1 - len)) > 0)
+			len += (size_t)r;
+		log[len] = 0;
+		close(fd[0]);
+		waitpid(pid, &status, 0);
+		if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+			printf("%s %s\n", c->red_because ? "GREEN (expected red)" : "GREEN", c->name);
+			green++;
+			if (c->red_because)
+				other++;
+			continue;
+		}
+		reason(log, status, why, sizeof(why));
+		if (c->red_because && !strncmp(why, c->red_because, strlen(c->red_because))) {
+			printf("RED   %s: %s\n", c->name, why);
+			red++;
+		} else {
+			printf("RED (not for its reason) %s: %s\n", c->name, why);
+			other++;
+		}
+		if (getenv("STA_LIFE_LOG"))
+			fputs(log, stderr);
+	}
+	printf("sta-life: %d red for their reason, %d green, %d other, %d skipped\n", red, green, other, skipped);
+	return red || other ? 1 : 0;
+}

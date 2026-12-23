@@ -1,0 +1,441 @@
+/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * The rest of the driver, for the station table functions cut out of the
+ * source (extract.h): types, lists, locks, and recording models of what the
+ * free reaches (the HAL id table, the TIM and sleep bitmaps, the queued
+ * frames, the session trackers, timers and work), so that a case can say
+ * what is left behind. Plus three things the module itself does not have:
+ *
+ *   - the pool's memory is poisoned for the address sanitizer while a slot
+ *     is in the pool, so that a late holder's read or write of a station's
+ *     member is a sanitizer report (shim_pool_poison());
+ *   - a model of the read sections and of the grace period (shim_section_*,
+ *     synchronize_rcu());
+ *   - an allocation count, so that the leak verdict does not rest on the
+ *     leak checker alone (it is gcc's on Linux only).
+ */
+#ifndef STA_LIFE_SHIM_H
+#define STA_LIFE_SHIM_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sanitizer/asan_interface.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef int8_t s8;
+typedef int32_t s32;
+typedef int sint;
+typedef unsigned int uint;
+typedef int _irqL;
+typedef int _lock;
+typedef unsigned long SIZE_PTR;
+
+#define _TRUE 1
+#define _FALSE 0
+#define _SUCCESS 1
+#define _FAIL 0
+#define ETH_ALEN 6
+#define NUM_STA 32
+#define TID_NUM 16
+#define GFP_ATOMIC 0
+typedef int gfp_t;
+
+/* the default build (include/autoconf.h, include/drv_conf.h, the Makefile), as far as the functions cut out read it */
+#define CONFIG_AP_MODE 1
+#define CONFIG_NATIVEAP_MLME
+#define CONFIG_IOCTL_CFG80211 1
+#define CONFIG_IEEE80211W
+#define CONFIG_TX_MCAST2UNI
+#define CONFIG_RTW_PRE_LINK_STA 0
+#define CONFIG_RTW_MACADDR_ACL 0
+#define MEM_ALIGNMENT_OFFSET (sizeof(SIZE_PTR))
+
+/* the values of the driver's headers; the GNUmakefile checks each against them */
+#define WIFI_ASOC_STATE 0x00000001
+#define WIFI_SLEEP_STATE 0x00000004
+#define WIFI_AP_STATE 0x00000010
+#define _FW_LINKED WIFI_ASOC_STATE
+#define _HW_STATE_AP_ 0x03
+#define WIFI_FW_PRE_LINK 0x00000800
+#define HAL_ODM_STA_INFO 1
+#define RX_AMPDU_SIZE_INVALID 0xFF
+
+#define WRITE_ONCE(x, v) (*(volatile __typeof__(x) *)&(x) = (v))
+#define READ_ONCE(x) (*(volatile __typeof__(x) *)&(x))
+#define LIST_CONTAINOR(ptr, type, member) ((type *)((char *)(ptr) - offsetof(type, member)))
+#define IS_MCAST(a) ((a)[0] & 0x01)
+static inline int MacAddr_isBcst(const u8 *a) { static const u8 b[ETH_ALEN] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff}; return !memcmp(a, b, ETH_ALEN); }
+#define _rtw_memcpy(d, s, n) memcpy((d), (s), (n))
+#define _rtw_memset(d, c, n) memset((d), (c), (n))
+#define _rtw_memcmp(a, b, n) (memcmp((a), (b), (n)) == 0)
+#define RTW_INFO(...) do { } while (0)
+#define RTW_DBG(...) do { } while (0)
+#define FUNC_ADPT_FMT "%s"
+#define FUNC_ADPT_ARG(a) __func__
+#define MAC_FMT "%02x"
+#define MAC_ARG(a) (a)[0]
+extern int shim_warnings;
+#define rtw_warn_on(c) do { if (c) shim_warnings++; } while (0)
+
+/* lists and queues; a queue's lock comes first, so that the sanitizer can keep it apart from its list */
+typedef struct list_head { struct list_head *next, *prev; } _list;
+typedef struct { _lock lock; _list queue; } _queue;
+static inline void _rtw_init_listhead(_list *l) { l->next = l; l->prev = l; }
+static inline void rtw_list_insert_tail(_list *n, _list *head)
+{
+	n->prev = head->prev;
+	n->next = head;
+	head->prev->next = n;
+	head->prev = n;
+}
+static inline void rtw_list_delete(_list *n)
+{
+	n->next->prev = n->prev;
+	n->prev->next = n->next;
+	_rtw_init_listhead(n);
+}
+static inline u32 rtw_is_list_empty(_list *l) { return l->next == l; }
+static inline _list *get_next(_list *l) { return l->next; }
+static inline _list *get_list_head(_queue *q) { return &q->queue; }
+static inline int rtw_end_of_queue_search(_list *head, _list *p) { return head == p; }
+static inline u32 _rtw_queue_empty(_queue *q) { return rtw_is_list_empty(&q->queue); }
+#define _rtw_deinit_queue(q) do { (void)(q); } while (0)
+
+/*
+ * Locks: one thread; a lock taken twice or let go untaken is a failure.
+ * enter_hook runs once, at the entry to the lock enter_hook_at, before it is
+ * taken: that is how a case puts a free between a holder's lookup and its use.
+ */
+extern int shim_lock_errors;
+extern void (*enter_hook)(void);
+extern _lock *enter_hook_at;
+#define _enter_critical_bh(l, i) do { \
+	if (enter_hook_at && (void *)(l) == (void *)enter_hook_at) { \
+		void (*hook_)(void) = enter_hook; \
+		enter_hook_at = NULL; \
+		enter_hook = NULL; \
+		if (hook_) \
+			hook_(); \
+	} \
+	if ((*(l))++) \
+		shim_lock_errors++; \
+	(void)(i); \
+} while (0)
+#define _exit_critical_bh(l, i) do { if (!(*(l))--) shim_lock_errors++; (void)(i); } while (0)
+#define _rtw_spinlock_free(l) do { (void)(l); } while (0)
+
+/* timers and work: what was armed or queued, and what canceled or ran them */
+typedef struct { void (*func)(void *); void *ctx; int armed; } _timer;
+typedef struct { void (*func)(void *); void *ctx; int pending; } _workitem;
+#define _cancel_timer_nowait(t) ((t)->armed = 0)
+#define _cancel_timer_ex(t) ((t)->armed = 0)
+#define _shutdown_timer(t) ((t)->armed = 0)
+#define _cancel_workitem_sync(w) ((w)->pending = 0)
+
+/* memory: counted, so that a case can say what one free left behind */
+extern long shim_live_allocs;
+static inline void *rtw_zmalloc(u32 n) { void *p = calloc(1, n ? n : 1); if (p) shim_live_allocs++; return p; }
+static inline void rtw_mfree(void *p, u32 n) { (void)n; if (p) { shim_live_allocs--; free(p); } }
+static inline void *rtw_zvmalloc(u32 n) { return rtw_zmalloc(n); }
+static inline void rtw_vmfree(void *p, u32 n) { rtw_mfree(p, n); }
+
+/* a frame on a station's queue: allocated, so that one lost at a reuse is a leak */
+struct xmit_frame { _list list; struct sta_info *psta; };
+
+struct sta_xmit_q { _lock lock_pad; _queue sta_pending; _list tx_pending; int qcnt; };
+struct recv_reorder_ctrl {
+	void *padapter;			/* kept */
+	_timer reordering_ctrl_timer;	/* kept */
+	_queue pending_recvframe_queue;	/* its lock kept */
+	u8 tid, enable, started, ampdu_size;
+	u16 indicate_seq, plain_seq, trusted_seq, bar_reach, wend_b;
+	u8 wsize_b;
+};
+struct rtw_rx_dup { u16 seq; u8 valid; };
+static inline void rtw_rx_dup_init(struct rtw_rx_dup *d) { d->seq = 0xffff; d->valid = 0; }
+/* a session tracker: allocated, so that one linked after the free is a leak at the reuse */
+struct st_ctl_s { _queue tracker_q; int tracker_cnt; };
+
+struct sta_info {
+	/*
+	 * Not poisoned in the pool: the node the pool links through, the
+	 * members rtw_stainfo_zero() keeps for the slot (its timers, work,
+	 * locks, session and adapter), and the two the free's claim reads of
+	 * an entry before it can tell the entry is no longer its caller's
+	 * (the address, for rtw_is_pre_link_sta(), and the hash node).
+	 */
+	void *padapter;
+	u32 session;
+	_lock lock;
+	_list list;
+	_list hash_list;
+	_timer addba_retry_timer;
+	_timer dot11w_expire_timer;
+	_workitem tx_q_work;
+	struct {
+		u8 mac_addr[ETH_ALEN];
+		u16 aid;
+		u8 mac_id;
+		u8 sm_ps;
+		struct { s8 rssi, rssi_cck, rssi_ofdm; } rssi_stat;
+	} __attribute__((aligned(8))) cmn;
+	/* the rest is the station's: poisoned while the slot is in the pool */
+	_list asoc_list;
+	_list auth_list;
+	u32 state;
+	u32 flags;
+	int expire_to;
+	struct { u64 val; } dot11txpn;
+	struct {
+		_lock lock;
+		struct { struct rtw_rx_dup tid_rxseq[16]; } rxcache;
+		struct rtw_rx_dup bmc_tid_rxseq[16];
+		struct rtw_rx_dup nonqos_rxseq, nonqos_bmc_rxseq;
+		_queue defrag_q;
+	} sta_recvpriv;
+	struct sta_xmit_priv {
+		_lock lock;
+		_lock tx_key_lock;
+		struct sta_xmit_q vo_q, vi_q, be_q, bk_q;
+	} sta_xmitpriv;
+	_queue tx_queue;
+	_queue sleep_q;
+	int sleepq_len;
+	struct recv_reorder_ctrl recvreorder_ctrl[TID_NUM];
+	u16 RxMgmtFrameSeqNum;
+	u8 tx_q_enable;
+	u8 bpairwise_key_installed;
+	u8 sleepq_ac_len, qos_info, max_sp_len, uapsd_bk, uapsd_be, uapsd_vi, uapsd_vo, has_legacy_ac;
+	u8 under_exist_checking;
+	struct st_ctl_s st_ctl;
+	u8 *pauth_frame;
+	u32 auth_len;
+	u64 auth_cookie;
+	u8 *passoc_req;
+	u32 assoc_req_len;
+	u32 first_seen, asoc_seen;
+};
+
+struct _ADAPTER;
+struct sta_priv {
+	struct _ADAPTER *padapter;
+	u8 *pallocated_stainfo_buf;
+	u8 *pstainfo_buf;
+	_list sta_hash[NUM_STA];
+	_lock sta_hash_lock;
+	u32 sta_hash_gen;
+	_queue free_sta_queue;
+	int asoc_sta_count;
+	u64 tx_pn_floor;
+	u32 session_last;
+	struct sta_info *bcmc_entry;
+	_list asoc_list;
+	_lock asoc_list_lock;
+	int asoc_list_cnt;
+	_list auth_list;
+	_lock auth_list_lock;
+	int auth_list_cnt;
+	u16 max_aid;
+	u8 aid_bmp_len;
+	struct sta_info **sta_aid;
+	u8 *sta_dz_bitmap;
+	u8 *tim_bitmap;
+};
+struct hw_xmit { int accnt; };
+struct xmit_priv { struct hw_xmit hwxmits[4]; _lock lock; };
+struct recv_priv { _queue free_recv_queue; };
+struct mlme_ext_info { u32 state; };
+struct mlme_ext_priv { struct mlme_ext_info mlmext_info; };
+struct mlme_priv { u32 fw_state; };
+struct wireless_dev { int unused; };
+/* the HAL id table (macid_ctl): which ids are taken, and the entry each names */
+#define SHIM_MACID_NUM 64
+struct shim_macid_ctl { u8 used[SHIM_MACID_NUM]; struct sta_info *sta[SHIM_MACID_NUM]; };
+typedef struct _ADAPTER {
+	struct sta_priv stapriv;
+	struct mlme_ext_priv mlmeextpriv;
+	struct mlme_priv mlmepriv;
+	struct xmit_priv xmitpriv;
+	struct recv_priv recvpriv;
+	struct wireless_dev *rtw_wdev;
+	struct shim_macid_ctl macid_ctl;
+	/* the command thread, as far as its stop reads it */
+	void *cmdThread;
+	struct cmd_priv { int cmd_queue_sema; } cmdpriv;
+} _adapter, *PADAPTER;
+
+/*
+ * Commands: what the makers queue, kept in order; a case runs them as the
+ * command thread does (main.c, cmd_thread_run()), through the handler the
+ * driver's dispatcher (rtw_drvextra_cmd_hdl()) calls for each id.
+ */
+struct cmd_obj { u32 cmdcode; u8 *parmbuf; u32 cmdsz; };
+struct drvextra_cmd_parm { int ec_id; int type; int size; unsigned char *pbuf; };
+struct ssmps_cmd_parm { struct sta_info *sta; u8 smps; };
+struct sta_media_status_rpt_cmd_parm { struct sta_info *sta; bool connected; };
+enum { SSMPS_WK_CID = 1, DM_RA_MSK_WK_CID, STA_MSTATUS_RPT_WK_CID };
+#define GEN_CMD_CODE(cmd) 0
+#define init_h2fwcmd_w_parm_no_rsp(pcmd, pparm, code) do { \
+	(pcmd)->cmdcode = (code); (pcmd)->parmbuf = (u8 *)(pparm); (pcmd)->cmdsz = sizeof(*(pparm)); \
+} while (0)
+#define SHIM_CMDS 8
+extern struct cmd_obj *shim_cmdq[SHIM_CMDS];
+extern int shim_cmdq_n;
+static inline u8 rtw_enqueue_cmd(struct cmd_priv *p, struct cmd_obj *c) { (void)p; if (shim_cmdq_n >= SHIM_CMDS) return _FAIL; shim_cmdq[shim_cmdq_n++] = c; return _SUCCESS; }
+/*
+ * What the handlers reach on the HAL's side, each touching the entry as the
+ * driver's function does first: rtw_ssmps_enter()/_leave() write the
+ * station's SM power save, set_sta_rate() and rtw_sta_media_status_rpt()
+ * read its HAL id before anything else.
+ */
+extern int shim_hal_calls;
+static inline void rtw_ssmps_enter(_adapter *a, struct sta_info *sta) { (void)a; sta->cmn.sm_ps = 1; shim_hal_calls++; }
+static inline void rtw_ssmps_leave(_adapter *a, struct sta_info *sta) { (void)a; sta->cmn.sm_ps = 3; shim_hal_calls++; }
+static inline void set_sta_rate(_adapter *a, struct sta_info *sta) { (void)a; shim_hal_calls += sta->cmn.mac_id != 0xff; }
+static inline void rtw_sta_media_status_rpt(_adapter *a, struct sta_info *sta, bool connected) { (void)a; (void)connected; shim_hal_calls += sta->cmn.mac_id != 0xff; }
+
+union recv_frame { struct { struct { _list list; } hdr; } u; };
+
+/* the session numbers of the module itself */
+#include "rtw_sta_session.h"
+#include "rtw_zero_keep.h"
+
+static inline u32 wifi_mac_hash(const u8 *mac) { return mac[5] & (NUM_STA - 1); }
+static inline u64 rtw_tx_key_pn_floor(u64 a, u64 b) { return a > b ? a : b; }
+static inline u64 rtw_tx_key_sta_end(struct sta_info *p) { return p->dot11txpn.val; }
+static inline bool rtw_is_pre_link_sta(struct sta_priv *s, u8 *a) { (void)s; (void)a; return false; }
+#define rtw_mi_update_iface_status(m, s) do { (void)(m); (void)(s); } while (0)
+#define rtw_sta_stats_reset(a, p) do { (void)(a); (void)(p); } while (0)
+#define rtw_hal_set_odm_var(a, v, p, s) do { (void)(a); (void)(p); } while (0)
+#define rtw_os_wake_queue_at_free_stainfo(a, c) do { (void)(a); (void)(c); } while (0)
+#define rtw_rx_park_drop_sta(a, p) do { (void)(a); (void)(p); } while (0)
+/* the defrag queue and its count are tools/rx-parser-test's */
+#define rtw_rx_defrag_flush(a, p) do { (void)(a); (void)(p); } while (0)
+#define rtw_rx_answer_deauth(a, d, r) do { (void)(a); (void)(d); (void)(r); } while (0)
+#define rtw_radio_on_oper_ch(a) ((void)(a), _TRUE)
+#define rtw_get_current_time() 0u
+/* a full table's room is tools/ap-auth-test's: here the pool alone */
+#define rtw_ap_sta_alloc(a, addr, coming) (*(coming) = false, rtw_alloc_stainfo(&(a)->stapriv, (addr)))
+#define rtw_free_recvframe(f, q) do { (void)(f); (void)(q); } while (0)
+#define _rtw_up_sema(s) ((*(s))++)
+#define rtw_thread_stop(t) do { (void)(t); } while (0)
+#define rtw_mfree_sta_priv_lock(p) do { (void)(p); } while (0)
+#define rtw_cfg80211_mgmt_tx_verdict(w, c, b, l, a, g) do { (void)(w); (void)(c); } while (0)
+static inline void rtw_rx_reorder_end_drop(_adapter *a, struct recv_reorder_ctrl *r) { (void)a; r->enable = _FALSE; }
+
+#define _rtw_init_sta_xmit_priv(x) do { \
+	_rtw_init_listhead(&(x)->vo_q.sta_pending.queue); _rtw_init_listhead(&(x)->vo_q.tx_pending); \
+	_rtw_init_listhead(&(x)->vi_q.sta_pending.queue); _rtw_init_listhead(&(x)->vi_q.tx_pending); \
+	_rtw_init_listhead(&(x)->be_q.sta_pending.queue); _rtw_init_listhead(&(x)->be_q.tx_pending); \
+	_rtw_init_listhead(&(x)->bk_q.sta_pending.queue); _rtw_init_listhead(&(x)->bk_q.tx_pending); \
+} while (0)
+#define _rtw_init_sta_recv_priv(r) _rtw_init_listhead(&(r)->defrag_q.queue)
+static inline void rtw_st_ctl_init(struct st_ctl_s *c) { _rtw_init_listhead(&c->tracker_q.queue); c->tracker_cnt = 0; }
+/* the trackers go with the entry, as rtw_st_ctl_deinit() frees them */
+static inline void rtw_st_ctl_deinit(struct st_ctl_s *c)
+{
+	while (!rtw_is_list_empty(&c->tracker_q.queue)) {
+		_list *n = get_next(&c->tracker_q.queue);
+
+		rtw_list_delete(n);
+		rtw_mfree(n, sizeof(*n));
+	}
+	c->tracker_cnt = 0;
+}
+/* the frames of a queue are given back, as rtw_free_xmitframe_queue() does */
+static inline void rtw_free_xmitframe_queue(struct xmit_priv *x, _queue *q)
+{
+	(void)x;
+	while (!rtw_is_list_empty(&q->queue)) {
+		struct xmit_frame *f = LIST_CONTAINOR(get_next(&q->queue), struct xmit_frame, list);
+
+		rtw_list_delete(&f->list);
+		rtw_mfree(f, sizeof(*f));
+	}
+}
+/* a station's frames move to its sleep queue, as dequeue_xmitframes_to_sleeping_queue() moves them */
+static inline void dequeue_xmitframes_to_sleeping_queue(_adapter *a, struct sta_info *psta, _queue *q)
+{
+	(void)a;
+	while (!rtw_is_list_empty(&q->queue)) {
+		struct xmit_frame *f = LIST_CONTAINOR(get_next(&q->queue), struct xmit_frame, list);
+
+		rtw_list_delete(&f->list);
+		rtw_list_insert_tail(&f->list, &psta->sleep_q.queue);
+		psta->sleepq_len++;
+	}
+}
+
+/* the AID bitmaps (rtw_tim_map_*() over rtw_bmp_*()) */
+static inline void rtw_tim_map_set(_adapter *a, u8 *map, u8 id) { if (id / 8 < a->stapriv.aid_bmp_len) map[id / 8] |= (u8)(1 << (id % 8)); }
+static inline void rtw_tim_map_clear(_adapter *a, u8 *map, u8 id) { if (id / 8 < a->stapriv.aid_bmp_len) map[id / 8] &= (u8)~(1 << (id % 8)); }
+
+/* the HAL id table: an id taken with the entry, and the table's pointer to it */
+static inline void rtw_alloc_macid(_adapter *a, struct sta_info *psta)
+{
+	int i;
+
+	for (i = 1; i < SHIM_MACID_NUM; i++)
+		if (!a->macid_ctl.used[i]) {
+			a->macid_ctl.used[i] = 1;
+			a->macid_ctl.sta[i] = psta;
+			psta->cmn.mac_id = (u8)i;
+			return;
+		}
+	psta->cmn.mac_id = 0;
+}
+static inline void rtw_release_macid(_adapter *a, struct sta_info *psta)
+{
+	u8 id = psta->cmn.mac_id;
+
+	if (id && id < SHIM_MACID_NUM && a->macid_ctl.used[id]) {
+		a->macid_ctl.used[id] = 0;
+		if (a->macid_ctl.sta[id] == psta)
+			a->macid_ctl.sta[id] = NULL;
+	}
+}
+
+/*
+ * The read sections and the grace period. A case runs each of its contexts
+ * (the receive walk, a timer, the command thread, a process) by name: it
+ * opens that context's section where the context begins and closes it where
+ * it ends. synchronize_rcu() returns only once every section open at the
+ * call has closed: in one thread that is a call with none open; one made
+ * while another context's section is open fails the case (it would wait for
+ * a context that cannot run). A slot that goes back to the pool while a
+ * section that was open at the free is still open fails the case too.
+ */
+enum shim_ctx { CTX_RX, CTX_TIMER, CTX_CMD, CTX_PROC, CTX_NUM };
+extern int shim_section_depth[CTX_NUM];
+extern int shim_section_errors;
+extern const char *shim_section_error;
+static inline void shim_section_enter(enum shim_ctx c) { shim_section_depth[c]++; }
+static inline void shim_section_exit(enum shim_ctx c) { if (shim_section_depth[c]-- <= 0) shim_section_errors++; }
+static inline int shim_sections_open(void)
+{
+	int c, n = 0;
+
+	for (c = 0; c < CTX_NUM; c++)
+		n += shim_section_depth[c] > 0;
+	return n;
+}
+static inline void synchronize_rcu(void)
+{
+	if (shim_sections_open()) {
+		shim_section_errors++;
+		shim_section_error = "the grace period was waited for with a read section open";
+	}
+}
+
+/* poisoning of the pool (shim.c); a slot is poisoned when it goes back and unpoisoned when it is taken */
+void shim_pool_poison(struct sta_info *psta);
+void shim_pool_unpoison(struct sta_info *psta);
+
+#endif
