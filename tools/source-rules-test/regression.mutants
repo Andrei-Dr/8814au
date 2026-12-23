@@ -4120,6 +4120,14 @@ mutant regression 1661 (bsscoex-tx.rules): the role and the link are asked after
 file core/rtw_mlme_ext.c
 perl s/\tif \(!MLME_IS_STA\(padapter\) \|\| !MLME_IS_ASOC\(padapter\)\)\n\t\treturn;\n\n(.*?\tpmgntframe = alloc_mgtxmitframe\(pxmitpriv\);\n\tif \(pmgntframe == NULL\)\n\t\treturn;\n)/$1\tif (!MLME_IS_STA(padapter) || !MLME_IS_ASOC(padapter))\n\t\treturn;\n/s
 
+mutant regression 1662 (scan-intolerant.rules): an AP's scan counts each 40 MHz intolerant BSS, as before
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(\(pHT_caps->u\.HT_cap_element\.HT_caps_info & BIT\(14\)\) && !MLME_IS_AP\(padapter\)\)\n/\t\t\tif (pHT_caps->u.HT_cap_element.HT_caps_info & BIT(14))\n/
+
+mutant regression 1663 (scan-intolerant.rules): only an AP's scan counts a 40 MHz intolerant BSS
+file core/rtw_mlme_ext.c
+perl s/\t\t\tif \(\(pHT_caps->u\.HT_cap_element\.HT_caps_info & BIT\(14\)\) && !MLME_IS_AP\(padapter\)\)\n/\t\t\tif ((pHT_caps->u.HT_cap_element.HT_caps_info & BIT(14)) && MLME_IS_AP(padapter))\n/
+
 mutant regression 1664 (ap-noht.rules): a check of the scan results sets the count of associated stations without HT to zero, as before
 file core/rtw_ap.c
 perl s/(\trtw_ap_legacy_bss_update\(padapter, legacy_bss\);\n)\}/$1\tpmlmepriv->num_sta_no_ht = 0;\n}/
