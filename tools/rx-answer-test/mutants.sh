@@ -7,7 +7,12 @@
 # MUTANT_ONLY=<text> runs the mutants whose description contains the text.
 set -u
 cd "$(dirname "$0")" || exit 1
-T=mutant.tmp
+# The scratch directory holds the copied sources, the generated extract.h and
+# the test binary, so two runs in one tree never judge each other's build.
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps it for a look after the run.
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
 RECV=rtw_recv.c
 XMIT=rtw_xmit.c
 total=0
@@ -17,16 +22,17 @@ mutant() {
 	desc="$1"; file="$2"; expr="$3"
 	case "$desc" in *"${MUTANT_ONLY:-}"*) ;; *) return ;; esac
 	total=$((total + 1))
-	rm -rf "$T"; mkdir -p "$T/core"
-	cp ../../core/$RECV ../../core/$XMIT "$T/core/"
-	perl -0pi -e "$expr" "$T/core/$file"
-	if cmp -s "$T/core/$file" "../../core/$file"; then
+	rm -rf "$tmp" && mkdir -p "$tmp/core" || exit 2
+	cp Makefile main.c shim.h "$tmp/" || exit 2
+	cp ../../core/$RECV ../../core/$XMIT "$tmp/core/" || exit 2
+	perl -0pi -e "$expr" "$tmp/core/$file"
+	if cmp -s "$tmp/core/$file" "../../core/$file"; then
 		echo "NOT APPLIED: $desc"; alive=$((alive + 1)); return
 	fi
-	if ! make -s -B CORE="$T/core" rx_answer_test > "$T/build.log" 2>&1; then
+	if ! make -s -C "$tmp" CORE=core rx_answer_test > "$tmp/build.log" 2>&1; then
 		echo "DOES NOT COMPILE: $desc"; alive=$((alive + 1)); return
 	fi
-	if ./rx_answer_test > "$T/run.log" 2>&1; then
+	if "$tmp/rx_answer_test" > "$tmp/run.log" 2>&1; then
 		echo "SURVIVED: $desc"; alive=$((alive + 1))
 	fi
 }
@@ -55,6 +61,5 @@ mutant "only the first interface's scan is read" $XMIT 's/(static bool rtw_xmit_
 mutant "the data hold does not ask whether the radio is held" $XMIT 's/atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held\(adapter\) == _TRUE/atomic_read(&rfctl->tx_key_drain)/'
 mutant "the data hold does not wait for a key change" $XMIT 's/if \(atomic_read\(&rfctl->tx_key_drain\) \|\| rtw_xmit_radio_held/if ((atomic_read(\&rfctl->tx_key_drain) \& 0) || rtw_xmit_radio_held/'
 
-rm -rf "$T" extract.h rx_answer_test rx_answer_test.dSYM
 echo "rx-answer-test mutants: $((total - alive)) of $total killed"
 [ "$alive" = 0 ] && [ "$total" != 0 ]
