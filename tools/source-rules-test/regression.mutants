@@ -5374,3 +5374,11 @@ perl s/owned = rtw_csa_pend_reset\(&pmlmepriv->csa_pend\);/owned = 0;/
 mutant regression 2492 (beacon-link.rules): the mode is read from the count byte of the element
 file core/rtw_wlan_util.c
 perl s/\*mode = ie\.data\[0\];/*mode = ie.data[2];/
+
+mutant regression 2493 (beacon-link.rules): a beacon of the link's AP on the link's primary with its secondary moved is passed over again, and the AP that moved it is lost by its silence
+file core/rtw_wlan_util.c
+perl s/\tif \(recv_beacon\.ch != pmlmeext->cur_channel\)\n\t\tgoto exit;/\tif (recv_beacon.ch != pmlmeext->cur_channel || recv_beacon.offset != pmlmeext->cur_ch_offset)\n\t\tgoto exit;/
+
+mutant regression 2494 (beacon-link.rules): a secondary channel the AP's beacons have shown moved for one full interval ends nothing
+file core/rtw_mlme_ext.c
+perl s/\t\t\t\tif \(ret < 0\) \{\n/\t\t\t\tif (0) {\n/
