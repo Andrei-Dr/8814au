@@ -1,0 +1,73 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0
+#
+# Proof that the test can fail: change one rule at a time in a scratch copy
+# of the header and require the test run to fail. A mutant that survives
+# means that rule is not tested; one that only fails to build proves nothing
+# and counts as not killed; a pattern that no longer matches the header is an
+# error too, so this list cannot silently rot.
+#
+# Each entry: name | perl substitution applied to the whole header.
+# MUTANT_ONLY=<text>: run only the entries whose name holds it.
+set -u
+cd "$(dirname "$0")" || exit 2
+root=${ROOT:-../..}
+tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
+trap 'exit 130' HUP INT TERM
+only=${MUTANT_ONLY:-}
+fail=0 total=0
+H=include/rtw_assoc_ies.h
+
+mutant() {
+	name=$1 subst=$2
+	case $name in *"$only"*) ;; *) return ;; esac
+	total=$((total + 1))
+	mkdir -p "$tmp/include" || exit 2
+	cp "$root/$H" "$tmp/$H" || exit 2
+	perl -0pi -e "$subst" "$tmp/$H"
+	if cmp -s "$root/$H" "$tmp/$H"; then
+		echo "STALE    $name: the pattern does not match $H"
+		fail=$((fail + 1))
+		return
+	fi
+	rm -f "$tmp/t"
+	if ! make -s INC="$tmp/include" OUT="$tmp/t" WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
+		echo "NOBUILD  $name (see $tmp/build.log)"
+		fail=$((fail + 1))
+		return
+	fi
+	if sh -c '"$0" >"$1" 2>&1' "$tmp/t" "$tmp/run.log" 2>/dev/null; then
+		echo "SURVIVED $name"
+		fail=$((fail + 1))
+	else
+		echo "killed   $name"
+	fi
+}
+
+mutant "the floor is one byte lower: a frame one byte short of its fixed fields has elements" \
+	's/len < RTW_STORED_HDR_LEN \+ skip\)/len + 1 < RTW_STORED_HDR_LEN + skip)/'
+mutant "the floor is one byte higher: a frame that ends with its fixed fields is refused" \
+	's/len < RTW_STORED_HDR_LEN \+ skip\)/len <= RTW_STORED_HDR_LEN + skip)/'
+mutant "the length alone decides: a missing frame with a length beside it has elements" \
+	's/if \(!frame \|\| len < /if (len < /'
+mutant "the frame alone decides: a stored frame of any length has elements" \
+	's/if \(!frame \|\| len < RTW_STORED_HDR_LEN \+ skip\)/if (!frame)/'
+mutant "a refused frame leaves the length it was given" \
+	's/\t\*ies_len = 0;\n//'
+mutant "the header is taken as one byte longer" \
+	's/(#define RTW_STORED_HDR_LEN\t+)24/${1}25/'
+mutant "the header is taken as one byte shorter" \
+	's/(#define RTW_STORED_HDR_LEN\t+)24/${1}23/'
+mutant "the request's report steps over one byte more" \
+	's/(#define RTW_STORED_ASSOC_REQ_SKIP\t+)2/${1}3/'
+mutant "the response's report steps over one byte less" \
+	's/(#define RTW_STORED_ASSOC_RSP_SKIP\t+)6/${1}5/'
+mutant "the elements start one byte early" \
+	's/return frame \+ RTW_STORED_HDR_LEN \+ skip;/return frame + RTW_STORED_HDR_LEN + skip - 1;/'
+mutant "the elements are one byte longer than the frame holds" \
+	's/\*ies_len = len - RTW_STORED_HDR_LEN - skip;/*ies_len = len - RTW_STORED_HDR_LEN - skip + 1;/'
+
+echo "mutants: $total run, $fail not killed"
+[ "$fail" -eq 0 ]

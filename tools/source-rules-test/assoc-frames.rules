@@ -1,0 +1,20 @@
+# The association request a station built and the response it took are kept
+# (mlme_priv.assoc_req, assoc_rsp) and their elements are reported with the
+# link or the roam. Either copy can be missing at that time: a request that
+# was never built, a copy that found no memory. The elements and their length
+# come from rtw_stored_frame_ies() (include/rtw_assoc_ies.h, tested in
+# tools/assoc-ies-test), which yields none for a frame that is missing or
+# shorter than its header and fixed fields; no site takes the header off a
+# stored length by itself.
+
+rule a station reports the elements of its stored association request and response through the floor of rtw_assoc_ies.h, at every report of a link or a roam
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_indicate_connect
+call req_ie = rtw_stored_frame_ies\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len, RTW_STORED_ASSOC_REQ_SKIP, &req_ie_len\); before (cfg80211_roamed|rtw_cfg80211_connect_result)\(
+call resp_ie = rtw_stored_frame_ies\(pmlmepriv->assoc_rsp, pmlmepriv->assoc_rsp_len, RTW_STORED_ASSOC_RSP_SKIP, &resp_ie_len\); before (cfg80211_roamed|rtw_cfg80211_connect_result)\(
+count 1 assoc_req
+count 1 assoc_rsp
+in os_dep/linux/ioctl_cfg80211.c
+count 1 mlmepriv(->|\.)assoc_req
+count 1 mlmepriv(->|\.)assoc_rsp
+never assoc_r(eq|sp)_len -
+never assoc_r(eq|sp) \+
