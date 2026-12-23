@@ -2573,8 +2573,9 @@ static const u8 STA_E[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x15 };
 
 /*
  * A delete event (rtw_stadel_event_callback()): queued when the association
- * ends, for the entry its address has then; its turn comes later, and it
- * frees what it was queued for.
+ * ends, for the entry its address has then and the session that entry holds
+ * (report_del_sta_event()); its turn comes later, and it frees the entry by
+ * that session.
  */
 static struct sta_info *ev_sta;
 static u32 ev_session;
@@ -2588,7 +2589,7 @@ static void event_queued(struct sta_info *s)
 
 static void event_frees(void)
 {
-	rtw_free_stainfo(&ad, ev_sta);
+	rtw_free_stainfo_session(&ad, ev_sta, ev_session);
 }
 
 /* a frame out of sequence from the station of the authentication list: refused, its entry freed */
@@ -2716,6 +2717,17 @@ static void test_an_entry_is_given_back_once(void)
 	CHECK(rtw_get_stainfo(sp, STA_B) == NULL && sp->asoc_sta_count == 1 && pool_len() == POOL - 1,
 	      "hashed, session ended: not freed (%d counted, %d free)", sp->asoc_sta_count, pool_len());
 	table_ok("the frees by pointer");
+
+	/* by session: the association the holder recorded is ended, once; the next one in the entry is not */
+	world();
+	b = rtw_alloc_stainfo(sp, STA_B);
+	ev_sta = rtw_get_stainfo_session(sp, STA_B, &ev_session);
+	CHECK(ev_sta == b && rtw_free_stainfo_session(&ad, b, ev_session) && rtw_get_stainfo(sp, STA_B) == NULL,
+	      "by session: the holder's own association was not ended");
+	CHECK(!rtw_free_stainfo_session(&ad, b, ev_session) && sp->asoc_sta_count == 1 && pool_len() == POOL - 1,
+	      "by session: ended twice (%d counted, %d free)", sp->asoc_sta_count, pool_len());
+	CHECK(!rtw_free_stainfo_session(&ad, NULL, ev_session), "by session: no entry, and something was freed");
+	table_ok("the frees by session");
 }
 
 int main(void)

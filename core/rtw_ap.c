@@ -304,6 +304,7 @@ static void expire_auth_list(_adapter *padapter)
 	_list	*phead, *plist;
 	struct sta_info *psta = NULL;
 	struct sta_priv *pstapriv = &padapter->stapriv;
+	u32 session;
 
 	_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
 
@@ -332,6 +333,18 @@ static void expire_auth_list(_adapter *padapter)
 		if (psta->expire_to > 0) {
 			psta->expire_to--;
 			if (psta->expire_to == 0) {
+				/*
+				 * The session the entry holds while it is on
+				 * the list: the station's that is on it, since
+				 * a free takes an entry off this list, under
+				 * this lock, before it gives it back. The free
+				 * below runs outside the lock, and a refused
+				 * frame of the station can free the entry
+				 * first (OnAuth()), after which the pool may
+				 * hand it to another station: only this
+				 * session's entry is freed.
+				 */
+				session = READ_ONCE(psta->session);
 				rtw_list_delete(&psta->auth_list);
 				pstapriv->auth_list_cnt--;
 
@@ -340,9 +353,7 @@ static void expire_auth_list(_adapter *padapter)
 
 				_exit_critical_bh(&pstapriv->auth_list_lock, &irqL);
 
-				/* _enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL);	 */
-				rtw_free_stainfo(padapter, psta);
-				/* _exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL);	 */
+				rtw_free_stainfo_session(padapter, psta, session);
 
 				_enter_critical_bh(&pstapriv->auth_list_lock, &irqL);
 			}

@@ -99,7 +99,7 @@ mutant "a kept station's challenge answer not in the challenge state" $M \
 mutant "a kept station's challenge not the entry's" $M \
 	's/\t\t\t_rtw_memcpy\(ans->chg_txt, pstat->chg_txt, sizeof\(ans->chg_txt\)\);\n//'
 mutant "a refusal frees an associated entry" $M \
-	's/\tif \(pstat && !associated\)\n\t\trtw_free_stainfo/\tif (pstat)\n\t\trtw_free_stainfo/'
+	's/\tif \(pstat && !associated\)\n\t\trtw_free_stainfo_session/\tif (pstat)\n\t\trtw_free_stainfo_session/'
 mutant "associated read from the state, not the list" $M \
 	's/associated = !rtw_is_list_empty\(&pstat->asoc_list\);/associated = !!(pstat->state & WIFI_FW_ASSOC_SUCCESS);/'
 mutant "free leaves the entry on the association list" $S \

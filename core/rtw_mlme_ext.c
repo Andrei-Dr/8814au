@@ -2513,6 +2513,8 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	u8 keep = _FALSE;
 	u8 sae_up = _FALSE;
 	u8 challenge = _FALSE;
+	/* the session of the entry the frame's sender has (rtw_get_stainfo_session()): what a refusal frees */
+	u32 session = 0;
 
 
 #ifdef CONFIG_CONCURRENT_MODE
@@ -2613,12 +2615,19 @@ unsigned int OnAuth(_adapter *padapter, union recv_frame *precv_frame)
 	}
 #endif
 
-	pstat = rtw_get_stainfo(pstapriv, sa);
+	/*
+	 * The entry and the session it holds, out of one hold of the table's
+	 * lock: nothing keeps the entry this frame's from here on (the command
+	 * thread, a timer and user space free entries too), and a refusal
+	 * below frees only the association this lookup found (auth_fail).
+	 */
+	pstat = rtw_get_stainfo_session(pstapriv, sa, &session);
 	if (pstat == NULL) {
 
-		/* allocate a new one */
+		/* allocate a new one, and look it up for its session the same way */
 		RTW_INFO("going to alloc stainfo for sa="MAC_FMT"\n",  MAC_ARG(sa));
-		pstat = rtw_alloc_stainfo(pstapriv, sa);
+		if (rtw_alloc_stainfo(pstapriv, sa))
+			pstat = rtw_get_stainfo_session(pstapriv, sa, &session);
 		if (pstat == NULL) {
 			RTW_INFO(" Exceed the upper limit of supported clients...\n");
 			status = _STATS_UNABLE_HANDLE_STA_;
@@ -2840,9 +2849,16 @@ auth_fail:
 	 * goes out from the scratch entry below. Read once, above: an entry
 	 * that the expiry took off the list since is ended by ap_free_sta(),
 	 * whose delete event frees it.
+	 *
+	 * By the session of the lookup above, not by the pointer alone: the
+	 * entry may have been given back since (the delete event queued for
+	 * it, the expiry of the authentication list), and the pool may have
+	 * handed it to another station, whose entry a free by pointer would
+	 * end. Freed by pointer, an entry given back already was counted out
+	 * and linked into the pool a second time.
 	 */
 	if (pstat && !associated)
-		rtw_free_stainfo(padapter , pstat);
+		rtw_free_stainfo_session(padapter, pstat, session);
 
 	pstat = &stat;
 	_rtw_memset((char *)pstat, '\0', sizeof(stat));
@@ -12960,6 +12976,7 @@ u32 report_del_sta_event(_adapter *padapter, unsigned char *MacAddr, unsigned sh
 	u32 cmdsz;
 	struct sta_info *psta;
 	int	mac_id = -1;
+	u32 session = 0;
 	struct stadel_event			*pdel_sta_evt;
 	struct C2HEvent_Header	*pc2h_evt_hdr;
 	struct mlme_ext_priv		*pmlmeext = &padapter->mlmeextpriv;
@@ -12982,12 +12999,14 @@ u32 report_del_sta_event(_adapter *padapter, unsigned char *MacAddr, unsigned sh
 	pdel_sta_evt = (struct stadel_event *)(pevtcmd + sizeof(struct C2HEvent_Header));
 	_rtw_memcpy((unsigned char *)(&(pdel_sta_evt->macaddr)), MacAddr, ETH_ALEN);
 	_rtw_memcpy((unsigned char *)(pdel_sta_evt->rsvd), (unsigned char *)(&reason), 2);
-	psta = rtw_get_stainfo(&padapter->stapriv, MacAddr);
+	/* the entry the address has now, and the session it holds: the association this event ends, whenever its turn comes */
+	psta = rtw_get_stainfo_session(&padapter->stapriv, MacAddr, &session);
 	if (psta)
 		mac_id = (int)psta->cmn.mac_id;
 	else
 		mac_id = (-1);
 	pdel_sta_evt->mac_id = mac_id;
+	pdel_sta_evt->session = psta ? session : 0;
 	pdel_sta_evt->locally_generated = locally_generated;
 
 	if (!enqueue) {

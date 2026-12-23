@@ -72,7 +72,7 @@ guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIE
 guard if \(WLAN_REASON_IS_PRIVATE\(reason\)\) => reason = WLAN_REASON_UNSPECIFIED; before updated = ap_free_sta_locked\(padapter, psta, _FALSE, reason, _TRUE, NULL\);
 
 rule a station entry freed with an SAE Confirm still held reports the Confirm as not sent, on every path that frees it
-in core/rtw_sta_mgt.c rtw_free_stainfo
+in core/rtw_sta_mgt.c rtw_sta_entry_free
 call rtw_cfg80211_mgmt_tx_verdict\(padapter->rtw_wdev, held_auth_cookie, held_auth, held_auth_len, false, GFP_ATOMIC\); inside if \(held_auth\) \{
 never rtw_mfree\(psta->pauth_frame
 
@@ -84,7 +84,7 @@ never rtw_mfree\(psta->pauth_frame
 # unannounced. rtw_tim_map_clear() takes a u8, so an id past the table comes
 # round to a low bit: the id is held to the table at both uses.
 rule the free of an AP's station entry clears power-save map bits under the transmit lock only, a station's for an association id of its own (above 0 and inside the table) and the group's with the group's own entry
-in core/rtw_sta_mgt.c rtw_free_stainfo
+in core/rtw_sta_mgt.c rtw_sta_entry_free
 guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid\) \{ => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, psta->cmn\.aid\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn\.aid\);
 guard if \(psta == pstapriv->bcmc_entry\) \{ => rtw_tim_map_clear\(padapter, pstapriv->sta_dz_bitmap, 0\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, 0\);
 guard if \(psta->cmn\.aid > 0 && psta->cmn\.aid <= pstapriv->max_aid && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta\) \{ => pstapriv->sta_aid\[psta->cmn\.aid - 1\] = NULL; => psta->cmn\.aid = 0;

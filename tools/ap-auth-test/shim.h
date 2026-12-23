@@ -354,6 +354,7 @@ static inline int rtw_sta_timer_due(struct sta_info *p, u32 s) { (void)p; (void)
 struct sta_info *rtw_alloc_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
 void _rtw_init_stainfo(struct sta_info *psta);
 u32 rtw_free_stainfo(_adapter *padapter, struct sta_info *psta);
+bool rtw_free_stainfo_session(_adapter *padapter, struct sta_info *psta, u32 session);
 struct sta_info *rtw_get_stainfo_locked(struct sta_priv *pstapriv, const u8 *hwaddr);
 struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
 struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hwaddr, u32 *session);

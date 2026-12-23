@@ -3451,10 +3451,11 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 	struct wlan_network *tgt_network = &(pmlmepriv->cur_network);
 	struct mlme_ext_info *pmlmeinfo = &(adapter->mlmeextpriv.mlmext_info);
 	bool was_adhoc = false;
+	u32 session = 0;
 
 	RTW_INFO("%s(mac_id=%d)=" MAC_FMT "\n", __func__, pstadel->mac_id, MAC_ARG(pstadel->macaddr));
 
-	psta = rtw_get_stainfo(&adapter->stapriv, pstadel->macaddr);
+	psta = rtw_get_stainfo_session(&adapter->stapriv, pstadel->macaddr, &session);
 
 	/*
 	 * The event runs when its turn in the command queue comes, and what it
@@ -3486,6 +3487,26 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 		goto exit;
 	}
 
+	/*
+	 * An AP's event ends the association it was queued for, by the session
+	 * that association held (report_del_sta_event()). It names its station
+	 * by address, and by its turn that address may hold another
+	 * association: a station that left and at once authenticated and
+	 * associated again, in the same entry or in another. Freed by address,
+	 * that association was gone with its response already sent, and the add
+	 * event behind this one found no entry. Such an event is dropped whole,
+	 * before its mac_id, which is that association's or another station's
+	 * by now, is reported disconnected. An event whose entry is gone
+	 * (psta == NULL: a refused Authentication frame freed it first) goes
+	 * on: it reports the id and frees nothing.
+	 */
+	if ((MLME_IS_AP(adapter) || MLME_IS_MESH(adapter))
+	    && psta && !rtw_sta_session_same(session, pstadel->session)) {
+		RTW_INFO(FUNC_ADPT_FMT" "MAC_FMT" holds another association by now, dropped\n"
+			, FUNC_ADPT_ARG(adapter), MAC_ARG(pstadel->macaddr));
+		goto exit;
+	}
+
 	rtw_sta_mstatus_disc_rpt(adapter, pstadel->mac_id);
 
 #ifdef CONFIG_MCC_MODE
@@ -3501,7 +3522,7 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 		rtw_wfd_st_switch(psta, 0);
 
 	if (MLME_IS_MESH(adapter)) {
-		rtw_free_stainfo(adapter, psta);
+		rtw_free_stainfo_session(adapter, psta, pstadel->session);
 		goto exit;
 	}
 
@@ -3514,7 +3535,17 @@ void rtw_stadel_event_callback(_adapter *adapter, u8 *pbuf)
 #endif /* (LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 37)) || defined(CONFIG_CFG80211_FORCE_COMPATIBLE_2_6_37_UNDER) */
 #endif /* CONFIG_IOCTL_CFG80211 */
 
-		rtw_free_stainfo(adapter, psta);
+		/*
+		 * By the event's session, in the hold that unhashes the
+		 * entry: between the lookup above and here (a command to the
+		 * firmware and a register write) a refused Authentication
+		 * frame of the station can free the entry (OnAuth()) and the
+		 * pool hand it to another station. Freed by the pointer of
+		 * the lookup, an entry given back was counted out and linked
+		 * into the pool a second time, and another station's was
+		 * ended.
+		 */
+		rtw_free_stainfo_session(adapter, psta, pstadel->session);
 
 		goto exit;
 	}

@@ -68,6 +68,13 @@ struct stadel_event {
 	unsigned char rsvd[2]; /* for reason */
 	unsigned char locally_generated;
 	int mac_id;
+	/*
+	 * The session of the association the event ends (rtw_sta_session.h), as
+	 * the entry of macaddr held it when the event was made; 0 when macaddr
+	 * had no entry. The event waits in the command queue: an AP's handler
+	 * ends only that association (rtw_stadel_event_callback()).
+	 */
+	u32 session;
 };
 
 struct addba_event {

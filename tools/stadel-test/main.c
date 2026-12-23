@@ -392,9 +392,7 @@ static void event_of(const char *name, const u8 *mac, u32 session, u16 reason, c
 	memcpy(ev.macaddr, mac, ETH_ALEN);
 	memcpy(ev.rsvd, &reason, sizeof(reason));
 	ev.mac_id = 3;
-#ifdef STADEL_EVENT_SESSION
 	ev.session = session;
-#endif
 	trace[0] = 0;
 	locks = 0;
 	rtw_stadel_event_callback(&ad, (u8 *)&ev);

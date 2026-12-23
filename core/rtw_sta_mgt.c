@@ -1065,8 +1065,37 @@ struct	sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr)
 }
 
 
-/* using pstapriv->sta_hash_lock to protect */
-u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
+/*
+ * An entry is given back once, by the holder whose entry it still is.
+ *
+ * More than one context can come to free one entry: a frame handler with the
+ * pointer of its own lookup, the delete event queued for the entry's
+ * association, a list's expiry, a walk of the whole table. The first hold of
+ * sta_hash_lock below is the claim, taken in the hold that unhashes the entry
+ * and ends its session, so of two callers one claims and the other finds the
+ * entry no longer its own and does nothing at all: not the count, not the
+ * lists, not the pool, not the id tables, not the keys. Without it the second
+ * caller counted the entry out again and linked its node into the pool a
+ * second time (a node linked twice points at itself: a walk of the pool never
+ * comes back to the head, and every later allocation is handed that entry).
+ *
+ * @session NULL, a holder of the pointer alone: refused only when the entry
+ * is given back already, which is unhashed AND its session ended. Neither
+ * alone says so: rtw_free_all_stainfo() unhashes its entries itself before it
+ * frees them, their sessions still live, and rtw_sta_pairwise_key_forget()
+ * keeps a hashed entry with its session ended for a moment. Such a holder
+ * cannot tell an entry the pool handed to another station since its lookup
+ * (hashed again, a live session) from its own, so it is one whose pointer
+ * cannot have changed hands.
+ *
+ * @session set, a holder that recorded the session of the association it
+ * means (rtw_get_stainfo_session()): the entry is its own only while it holds
+ * that session. An entry given back, or another station's by now, or the same
+ * station's next association in place, is left alone.
+ *
+ * Returns whether this call gave the entry back.
+ */
+static bool rtw_sta_entry_free(_adapter *padapter, struct sta_info *psta, const u32 *session)
 {
 	int i;
 	_irqL irqL0;
@@ -1080,6 +1109,7 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 
 	int pending_qcnt[4];
 	u8 is_pre_link_sta = _FALSE;
+	bool freed = false;
 #ifdef CONFIG_IOCTL_CFG80211
 	u8 *held_auth = NULL;
 	u32 held_auth_len = 0;
@@ -1089,14 +1119,18 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	if (psta == NULL)
 		goto exit;
 
-#ifdef CONFIG_RTW_80211K
-	rm_post_event(padapter, RM_ID_FOR_ALL(psta->cmn.aid), RM_EV_cancel);
-#endif
-
 	is_pre_link_sta = rtw_is_pre_link_sta(pstapriv, psta->cmn.mac_addr);
 
+	/* the claim, in the hold that unhashes: see above */
+	_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
+	if (session ? !rtw_sta_session_same(psta->session, *session)
+		    : (!rtw_sta_session_live(psta->session) && rtw_is_list_empty(&psta->hash_list))) {
+		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
+		goto exit;
+	}
+	freed = true;
+
 	if (is_pre_link_sta == _FALSE) {
-		_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
 		/* in the section that unhashes: see sta_hash_gen in struct sta_priv */
 		pstapriv->sta_hash_gen++;
 		rtw_list_delete(&psta->hash_list);
@@ -1108,12 +1142,18 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
 		rtw_mi_update_iface_status(&(padapter->mlmepriv), 0);
 	} else {
+		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
 		_enter_critical_bh(&psta->lock, &irqL0);
 		psta->state = WIFI_FW_PRE_LINK;
 		_exit_critical_bh(&psta->lock, &irqL0);
 		/* the entry stays the peer's, the association it had is over */
 		rtw_sta_session_restart(padapter, psta);
 	}
+
+#ifdef CONFIG_RTW_80211K
+	/* behind the claim: the measurements of the association that ends here, not of whoever holds the entry */
+	rm_post_event(padapter, RM_ID_FOR_ALL(psta->cmn.aid), RM_EV_cancel);
+#endif
 
 	_enter_critical_bh(&psta->lock, &irqL0);
 	psta->state &= ~_FW_LINKED;
@@ -1380,7 +1420,29 @@ u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
 	}
 
 exit:
+	return freed;
+}
+
+/*
+ * The free for a holder of the pointer alone, whose pointer cannot have
+ * changed hands since it was looked up (rtw_sta_entry_free()). On an entry
+ * that is given back already it does nothing.
+ */
+u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta)
+{
+	rtw_sta_entry_free(padapter, psta, NULL);
 	return _SUCCESS;
+}
+
+/*
+ * The free for a holder that let go of the moment since its lookup (a frame
+ * handler, a queued event, a list's expiry): only the association whose
+ * session the lookup recorded (rtw_get_stainfo_session()) is ended. Returns
+ * whether it was.
+ */
+bool rtw_free_stainfo_session(_adapter *padapter, struct sta_info *psta, u32 session)
+{
+	return rtw_sta_entry_free(padapter, psta, &session);
 }
 
 /* free all stainfo which in sta_hash[all] */
