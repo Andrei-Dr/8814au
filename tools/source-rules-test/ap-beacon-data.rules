@@ -127,3 +127,10 @@ in core/rtw_cmd.c
 count 1 psta_bmc->sleepq_len
 count 1 _update_beacon\(padapter, _TIM_IE_
 count 2 rtw_tim_map_(set|clear)\(padapter, pstapriv->(tim|sta_dz)_bitmap, 0\);
+
+# Two walks over a network's elements ran with no bound on an element's
+# length and had no caller; they are gone, and a walk of that kind is not
+# brought back under the same names.
+rule the file of the station-mode element checks holds no walk over the joined network's elements under the names of the two removed walks
+in core/rtw_wlan_util.c
+never (should_forbid_n_rate|is_ap_in_wep)\(

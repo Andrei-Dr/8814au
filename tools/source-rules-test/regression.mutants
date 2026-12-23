@@ -2939,3 +2939,7 @@ perl s/\z/\nvoid rtw_bmc_tim_clear(_adapter *padapter)\n{\n\tstruct sta_priv *ps
 mutant regression 2133 (ap-beacon-data.rules): the end of a group release looks at the group sleep queue ahead of its hold of the xmit lock
 file core/rtw_cmd.c
 perl s/(\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n\n)\tif \(psta_bmc->sleepq_len == 0\) \{\n/\tif (psta_bmc->sleepq_len != 0)\n\t\treturn;\n\n$1\t{\n/
+
+mutant regression 2139 (ap-beacon-data.rules): a walk over the joined network's elements with no bound on an element's length is put back under the name it had
+file core/rtw_wlan_util.c
+perl s/\z/\nunsigned int is_ap_in_wep(_adapter *padapter)\n{\n\tu32 i;\n\tWLAN_BSSID_EX *cur_network = &padapter->mlmeextpriv.mlmext_info.network;\n\n\tfor (i = sizeof(NDIS_802_11_FIXED_IEs); i < cur_network->IELength;)\n\t\ti += ((PNDIS_802_11_VARIABLE_IEs)(cur_network->IEs + i))->Length + 2;\n\n\treturn _TRUE;\n}\n/

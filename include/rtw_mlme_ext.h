@@ -866,8 +866,6 @@ unsigned char get_lowest_rate_idx_ex(u64 mask, int start_bit);
 
 int support_short_GI(_adapter *padapter, struct HT_caps_element *pHT_caps, u8 bwmode);
 unsigned int is_ap_in_tkip(_adapter *padapter);
-unsigned int is_ap_in_wep(_adapter *padapter);
-unsigned int should_forbid_n_rate(_adapter *padapter);
 
 void parsing_eapol_packet(_adapter *padapter, u8 *key_payload, u32 len, struct sta_info *psta, u8 trx_type);
 
