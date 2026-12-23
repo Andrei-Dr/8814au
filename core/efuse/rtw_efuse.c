@@ -1352,7 +1352,7 @@ u8 rtw_BT_efuse_map_read(PADAPTER adapter, u16 addr, u16 cnts, u8 *data)
 
 u8 rtw_BT_efuse_map_write(PADAPTER adapter, u16 addr, u16 cnts, u8 *data)
 {
-#define RT_ASSERT_RET(expr)									\
+#define EFUSE_ASSERT_RET(expr)									\
 	if (!(expr)) {										\
 		printk("Assertion failed! %s at ......\n", #expr);				\
 		printk("	  ......%s,%s, line=%d\n",__FILE__, __FUNCTION__, __LINE__);	\
@@ -1370,8 +1370,8 @@ u8 rtw_BT_efuse_map_write(PADAPTER adapter, u16 addr, u16 cnts, u8 *data)
 	if ((addr + cnts) > mapLen)
 		return _FAIL;
 
-	RT_ASSERT_RET(PGPKT_DATA_SIZE == 8); /* have to be 8 byte alignment */
-	RT_ASSERT_RET((mapLen & 0x7) == 0); /* have to be PGPKT_DATA_SIZE alignment for memcpy */
+	EFUSE_ASSERT_RET(PGPKT_DATA_SIZE == 8); /* have to be 8 byte alignment */
+	EFUSE_ASSERT_RET((mapLen & 0x7) == 0); /* have to be PGPKT_DATA_SIZE alignment for memcpy */
 
 	efuse = rtw_zmalloc(mapLen);
 	if (!efuse)
@@ -2538,7 +2538,7 @@ u8 rtw_BT_efuse_map_read(PADAPTER padapter, u16 addr, u16 cnts, u8 *data)
 /* ------------------------------------------------------------------------------ */
 u8 rtw_efuse_map_write(PADAPTER padapter, u16 addr, u16 cnts, u8 *data)
 {
-#define RT_ASSERT_RET(expr)												\
+#define EFUSE_ASSERT_RET(expr)												\
 	if (!(expr)) {															\
 		printk("Assertion failed! %s at ......\n", #expr);							\
 		printk("      ......%s,%s, line=%d\n",__FILE__, __FUNCTION__, __LINE__);	\
@@ -2563,8 +2563,8 @@ u8 rtw_efuse_map_write(PADAPTER padapter, u16 addr, u16 cnts, u8 *data)
 	if ((addr + cnts) > mapLen)
 		return _FAIL;
 
-	RT_ASSERT_RET(PGPKT_DATA_SIZE == 8); /* have to be 8 byte alignment */
-	RT_ASSERT_RET((mapLen & 0x7) == 0); /* have to be PGPKT_DATA_SIZE alignment for memcpy */
+	EFUSE_ASSERT_RET(PGPKT_DATA_SIZE == 8); /* have to be 8 byte alignment */
+	EFUSE_ASSERT_RET((mapLen & 0x7) == 0); /* have to be PGPKT_DATA_SIZE alignment for memcpy */
 
 	efuse = rtw_zmalloc(mapLen);
 	if (!efuse)
@@ -2693,7 +2693,7 @@ exit:
 
 u8 rtw_BT_efuse_map_write(PADAPTER padapter, u16 addr, u16 cnts, u8 *data)
 {
-#define RT_ASSERT_RET(expr)												\
+#define EFUSE_ASSERT_RET(expr)												\
 	if (!(expr)) {															\
 		printk("Assertion failed! %s at ......\n", #expr);							\
 		printk("      ......%s,%s, line=%d\n",__FILE__, __FUNCTION__, __LINE__);	\
@@ -2712,8 +2712,8 @@ u8 rtw_BT_efuse_map_write(PADAPTER padapter, u16 addr, u16 cnts, u8 *data)
 	if ((addr + cnts) > mapLen)
 		return _FAIL;
 
-	RT_ASSERT_RET(PGPKT_DATA_SIZE == 8); /* have to be 8 byte alignment */
-	RT_ASSERT_RET((mapLen & 0x7) == 0); /* have to be PGPKT_DATA_SIZE alignment for memcpy */
+	EFUSE_ASSERT_RET(PGPKT_DATA_SIZE == 8); /* have to be 8 byte alignment */
+	EFUSE_ASSERT_RET((mapLen & 0x7) == 0); /* have to be PGPKT_DATA_SIZE alignment for memcpy */
 
 	map = rtw_zmalloc(mapLen);
 	if (map == NULL)
