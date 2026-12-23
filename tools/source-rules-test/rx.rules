@@ -347,3 +347,87 @@ call return rtl8814a_rx_xfer_goes_on\(&precvpriv->rx_urb_prev_full, purb->actual
 rule the RX buffer of every build is a whole number of bulk packets, checked where the full-buffer rule is applied
 in os_dep/linux/usb_ops_linux.c usb_rx_xfer_done
 call BUILD_BUG_ON\(MAX_RECVBUF_SZ % RTL8814A_RX_BULK_MAX\);
+
+# A frame of the driver's own that belongs to an interface's link (an SA
+# Query, an AP's answer to its own client, the end of an association) goes
+# out only while the radio is on that interface's operating channel: when
+# nothing holds the radio, or when the interface has a link or a running AP
+# and the radio is tuned to its channel (the operating channel's own turn in
+# a scan, the return between scan steps). Never on a channel a scan dwells
+# on, one the channel plan in force marks listen-only included.
+rule a frame of the link's own asks whether the radio is on the interface's operating channel: not held, or held while tuned to the channel of a link or a running AP
+in core/rtw_xmit.c rtw_radio_on_oper_ch
+guard if \(rtw_xmit_radio_held\(adapter\) != _TRUE\) => return _TRUE;
+call return MLME_IS_ASOC\(adapter\) && rtw_get_oper_ch\(adapter\) == adapter->mlmeextpriv.cur_channel;
+
+# The SA Query procedure: while the radio is away, its retry timer sends no
+# request, ends no association and spends no try; it asks again a retry
+# interval later. For at most RTW_SA_QUERY_DEFER_MAX_MS from the procedure's
+# own first request: the first request of each procedure sets the time.
+rule the retry timer of an SA Query waits while the radio is away from the operating channel: no request, no verdict, no try spent, for at most a bound counted from the procedure's first request
+in core/rtw_mlme_ext.c sa_query_timer_hdl
+guard if \(rtw_sa_query_waits\(padapter, psta\)\) \{ => rtw_sta_set_timer\(padapter, psta, addr, &psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS\); => return; before (due = rtw_sa_query_expired|issue_action_SA_Query|clnt_sa_query_timeout|report_sta_timeout_event)\(
+count 1 rtw_sa_query_missed\(
+in core/rtw_mlme_ext.c rtw_sa_query_waits
+guard if \(rtw_radio_on_oper_ch\(padapter\) == _TRUE\) => return _FALSE; before _enter_critical_bh\(
+order _enter_critical_bh\(&psta->lock, &irqL\); => open = psta->sa_query.sent != 0; => since = psta->sa_query_since; => _exit_critical_bh\(&psta->lock, &irqL\);
+call return open && rtw_get_passing_time_ms\(since\) < RTW_SA_QUERY_DEFER_MAX_MS;
+in core/rtw_mlme_ext.c issue_action_SA_Query
+order rtw_sa_query_sent\(&psta->sa_query , rtw_sta_timer_due\(psta, psta->sa_query_session\), req_tid\); => if \(psta->sa_query.sent == 1\) => _exit_critical_bh\(&psta->lock, &irqL\);
+guard if \(psta->sa_query.sent == 1\) => psta->sa_query_since = rtw_get_current_time\(\);
+count 1 sa_query_since =
+
+# The end of an association whose SA Query timed out goes to the station
+# with its frames (the DELBAs, the deauthentication) only while the radio is
+# on the operating channel; away, the entry is freed without them.
+rule the timeout of an SA Query frees the station with its frames only while the radio is on the operating channel
+in core/rtw_mlme.c rtw_sta_timeout_event_callback
+need ^updated = ap_free_sta_locked\(adapter, psta, rtw_radio_on_oper_ch\(adapter\), WLAN_REASON_PREV_AUTH_NOT_VALID, _TRUE, &rx_end\);$
+
+# The test for a frame of the link's own takes away only what the driver
+# sends by itself. It stands on no path of what a person or a program chose
+# to send, nor in a sender that such a path shares: a frame injected through
+# a monitor interface, a management frame user space asks for, a station
+# operation of user space (removal, flush, stop), a scan's own frames, the
+# sender of every management frame and the frame builders.
+rule the test for a frame of the link's own stands on no transmit path: not on injection, not on the frames user space asks for, not on a scan's own frames, not in the sender of management frames or a frame builder
+in core/rtw_xmit.c rtw_monitor_xmit_one
+never rtw_radio_on_oper_ch\(
+in core/rtw_xmit.c rtw_monitor_xmit_entry
+never rtw_radio_on_oper_ch\(
+in core/rtw_xmit.c rtw_mon_pend_drain
+never rtw_radio_on_oper_ch\(
+in core/rtw_xmit.c rtw_mon_agg_first
+never rtw_radio_on_oper_ch\(
+in os_dep/linux/ioctl_cfg80211.c
+never rtw_radio_on_oper_ch\(
+in os_dep/linux/os_intfs.c
+never rtw_radio_on_oper_ch\(
+in core/rtw_ap.c
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c dump_mgntframe
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c dump_mgntframe_and_wait
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c dump_mgntframe_and_wait_ack
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c site_survey
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c sitesurvey_cmd_hdl
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c p2p_listen_state_process
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c issue_probersp
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c issue_probereq_ex
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c issue_nulldata
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c issue_qos_nulldata
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c issue_deauth
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c issue_deauth_ex
+never rtw_radio_on_oper_ch\(
+in core/rtw_mlme_ext.c issue_action_SA_Query
+never rtw_radio_on_oper_ch\(

@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# Each mutant takes one test out of a scratch copy of the two source files
+# Each mutant takes one test out of a scratch copy of the three source files
 # (or moves it, or turns it around). The copy must still compile, and the
 # tests must fail on it: a mutant that only breaks the build proves nothing.
 # MUTANT_ONLY=<text> runs the mutants whose description contains the text.
@@ -15,6 +15,7 @@ trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 RECV=rtw_recv.c
 XMIT=rtw_xmit.c
+MLME=rtw_mlme_ext.c
 total=0
 alive=0
 
@@ -24,7 +25,7 @@ mutant() {
 	total=$((total + 1))
 	rm -rf "$tmp" && mkdir -p "$tmp/core" || exit 2
 	cp Makefile main.c shim.h "$tmp/" || exit 2
-	cp ../../core/$RECV ../../core/$XMIT "$tmp/core/" || exit 2
+	cp ../../core/$RECV ../../core/$XMIT ../../core/$MLME "$tmp/core/" || exit 2
 	perl -0pi -e "$expr" "$tmp/core/$file"
 	if cmp -s "$tmp/core/$file" "../../core/$file"; then
 		echo "NOT APPLIED: $desc"; alive=$((alive + 1)); return

@@ -41,7 +41,69 @@ void count_rx_stats(_adapter *adapter, union recv_frame *prframe, struct sta_inf
 void process_pwrbit_data(_adapter *adapter, union recv_frame *prframe, struct sta_info *sta) { (void)adapter; (void)prframe; (void)sta; }
 void process_wmmps_data(_adapter *adapter, union recv_frame *prframe, struct sta_info *sta) { (void)adapter; (void)prframe; (void)sta; }
 
+/*
+ * The SA Query procedure with one station: the requests it sent, how many
+ * of them while the radio was away from the operating channel (as the test
+ * set it), the verdicts, and a lock that must be let go each time.
+ */
+static struct sta_info sq_sta;
+static struct { int requests, away, verdicts; u16 tid; } sq;
+static int sq_away;
+
+void _enter_critical_bh(_lock *plock, _irqL *pirqL)
+{
+	(void)pirqL;
+	if ((*plock)++)
+		failures++, printf("FAIL the station's lock taken twice\n");
+}
+void _exit_critical_bh(_lock *plock, _irqL *pirqL)
+{
+	(void)pirqL;
+	if (--(*plock))
+		failures++, printf("FAIL the station's lock let go but not held once\n");
+}
+/* the request of issue_action_SA_Query(): on record with the station, the first one's time kept, the timer armed */
+void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned char action, unsigned short tid, u8 key_type)
+{
+	_irqL irqL;
+	struct sta_info *psta = &sq_sta;
+
+	(void)tid;
+	if (action != 0 || key_type != IEEE80211W_RIGHT_KEY || memcmp(raddr, psta->cmn.mac_addr, ETH_ALEN)) {
+		failures++, printf("FAIL an SA Query frame other than a request to the station\n");
+		return;
+	}
+	sq.requests++;
+	sq.away += sq_away;
+	_enter_critical_bh(&psta->lock, &irqL);
+	rtw_sa_query_sent(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session), ++sq.tid);
+	if (psta->sa_query.sent == 1)
+		psta->sa_query_since = rtw_get_current_time();
+	_exit_critical_bh(&psta->lock, &irqL);
+	rtw_sta_set_timer(padapter, psta, raddr, &psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
+}
+bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 *session, u32 ms)
+{
+	(void)padapter; (void)addr;
+	timer->armed = 1;
+	timer->ms = ms;
+	*session = psta->session;
+	return _TRUE;
+}
+void clnt_sa_query_timeout(_adapter *padapter) { (void)padapter; sq.verdicts++; }
+void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session)
+{
+	(void)padapter; (void)reason;
+	if (memcmp(MacAddr, sq_sta.cmn.mac_addr, ETH_ALEN) || session != sq_sta.session)
+		failures++, printf("FAIL the timeout event names another association\n");
+	sq.verdicts++;
+}
+
+/* the driver declares locals it does not read (its build turns that warning off) */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-variable"
 #include "extract.h"
+#pragma GCC diagnostic pop
 
 #define CHECK(cond, what) do { if (!(cond)) { failures++; printf("FAIL %s:%d %s: %s\n", __func__, __LINE__, what, #cond); } } while (0)
 
@@ -240,11 +302,211 @@ static void test_ac_blocked(void)
 	}
 }
 
+/*
+ * The test for a frame of the link's own, for every input: yes when nothing
+ * holds the radio; while something does, only for an interface with an
+ * operating channel (a link, a running AP) whose channel the radio is tuned
+ * to: the operating channel's own turn in a scan, the return between scan
+ * steps. A radar or a pending channel switch holds the radio on the
+ * operating channel itself, and the test says yes then.
+ */
+static void test_oper_ch(void)
+{
+	struct rig r;
+	int offch, st0, st1, resume, radar, csa, oper, ap;
+
+	for (offch = OFFCHS_NONE; offch <= OFFCHS_BACKING_OP; offch++)
+	for (st0 = 0; st0 < SCAN_STATE_MAX; st0++)
+	for (st1 = 0; st1 < SCAN_STATE_MAX; st1 += SCAN_BACK_OP)
+	for (resume = 0; resume < 2; resume++)
+	for (radar = 0; radar < 2; radar++)
+	for (csa = 0; csa < 2; csa++)
+	for (oper = 0; oper < 2; oper++)
+	for (ap = 0; ap < 2; ap++) {
+		bool held;
+
+		rig_init(&r, (ap ? WIFI_AP_STATE : WIFI_STATION_STATE) | _FW_LINKED);
+		r.dv.rf_ctl.offch_state = (u8)offch;
+		r.dv.rf_ctl.radar_detected = (u8)radar;
+		r.dv.rf_ctl.csa_ch = csa ? 36 : 0;
+		r.a[0].mlmeextpriv.sitesurvey_res.state = (u8)st0;
+		r.a[1].mlmeextpriv.sitesurvey_res.state = (u8)st1;
+		r.a[0].mlmeextpriv.sitesurvey_res.backop_flags = resume ? SS_BACKOP_TX_RESUME : 0;
+		r.a[1].mlmeextpriv.sitesurvey_res.backop_flags = SS_BACKOP_TX_RESUME;
+		r.a[0].mlmeextpriv.cur_channel = 6;
+		r.a[1].mlmeextpriv.cur_channel = 6;
+		r.dv.oper_channel = oper ? 6 : 11;
+		held = offch != OFFCHS_NONE || radar || csa
+			|| (st0 != SCAN_DISABLE && st0 != SCAN_BACK_OP) || (st0 == SCAN_BACK_OP && !resume)
+			|| (st1 != SCAN_DISABLE && st1 != SCAN_BACK_OP);
+		CHECK((rtw_radio_on_oper_ch(&r.a[0]) == _TRUE) == (!held || oper), "operating channel, linked");
+		CHECK((rtw_radio_on_oper_ch(&r.a[1]) == _TRUE) == !held, "operating channel, no link");
+	}
+}
+
+/* --- the SA Query procedure's retry timer (sa_query_timer_hdl()) ---------- */
+
+static void sq_init(struct rig *r, u32 state)
+{
+	rig_init(r, state);
+	r->a[0].mlmeextpriv.cur_channel = 6;
+	r->dv.oper_channel = 6;
+	memset(&sq_sta, 0, sizeof(sq_sta));
+	sq_sta.padapter = &r->a[0];
+	memcpy(sq_sta.cmn.mac_addr, PEER, ETH_ALEN);
+	sq_sta.session = 7;
+	memset(&sq, 0, sizeof(sq));
+	sq_away = 0;
+}
+
+/* where the radio is: 0 on the operating channel, 1 a scan dwells on another channel, 2 the operating channel's turn in a scan */
+static void sq_where(struct rig *r, int where)
+{
+	scan(r, 0, where != 0);
+	r->dv.oper_channel = where == 1 ? 11 : 6;
+	sq_away = where == 1;
+}
+
+/* what rtw_sa_query_start() does: a procedure begins with its first request, sent at once */
+static void sq_start(void)
+{
+	if (rtw_sa_query_begin(&sq_sta.sa_query, rtw_sta_timer_due(&sq_sta, sq_sta.sa_query_session)))
+		issue_action_SA_Query(sq_sta.padapter, sq_sta.cmn.mac_addr, 0, 0, IEEE80211W_RIGHT_KEY);
+}
+
+/* the answer to one of the requests: OnAction_sa_query() settles the procedure and stops the timer */
+static void sq_answer(void)
+{
+	CHECK(rtw_sa_query_answer(&sq_sta.sa_query, 1, sq.tid) == 1, "the answer matches a request");
+	sq_sta.dot11w_expire_timer.armed = 0;
+}
+
+/* the timer fires once, if it is armed */
+static int sq_fire(void)
+{
+	if (!sq_sta.dot11w_expire_timer.armed)
+		return 0;
+	sq_sta.dot11w_expire_timer.armed = 0;
+	clock_ms += sq_sta.dot11w_expire_timer.ms;
+	sa_query_timer_hdl(&sq_sta);
+	CHECK(sq_sta.lock == 0, "the station's lock let go");
+	return 1;
+}
+
+/* the procedure on the channel, from where it is now: the requests left, then the verdict at the next firing */
+static void sq_finish(const char *what, int requests)
+{
+	int i;
+
+	for (i = sq.requests; i < requests; i++)
+		CHECK(sq_fire() == 1 && sq.verdicts == 0, what);
+	CHECK(sq.requests == requests && sq.verdicts == 0, what);
+	CHECK(sq_fire() == 1 && sq.verdicts == 1, what);
+	CHECK(!sq_sta.dot11w_expire_timer.armed && sq_sta.sa_query.sent == 0, what);
+}
+
+static void test_sa_query_role(u32 state)
+{
+	struct rig r;
+	unsigned long start, first;
+	int i;
+
+	/* on the channel: five requests, the verdict at the timer's fifth firing */
+	sq_init(&r, state);
+	sq_start();
+	CHECK(sq.requests == 1, "on the channel: the first request at once");
+	sq_finish("on the channel", RTW_SA_QUERY_TRIES);
+	CHECK(sq.away == 0, "on the channel");
+
+	/* the operating channel's own turn in a scan is on the channel */
+	sq_init(&r, state);
+	sq_where(&r, 2);
+	sq_start();
+	sq_finish("the operating channel's turn in a scan", RTW_SA_QUERY_TRIES);
+
+	/*
+	 * Away from the start: the first request goes out (the timer does not
+	 * send it); then no request, no verdict and no try spent until the
+	 * return, and on the channel the four others and the verdict.
+	 */
+	sq_init(&r, state);
+	sq_where(&r, 1);
+	sq_start();
+	for (i = 0; i < 20; i++)
+		CHECK(sq_fire() == 1, "away: the timer asks again");
+	CHECK(sq.requests == 1 && sq.verdicts == 0 && sq_sta.sa_query.sent == 1, "away: no request, no verdict, no try spent");
+	sq_where(&r, 0);
+	sq_finish("back on the channel", RTW_SA_QUERY_TRIES);
+	CHECK(sq.away == 1, "away: only the first request went out away");
+
+	/* away between two requests: the requests left wait for the return */
+	sq_init(&r, state);
+	sq_start();
+	sq_fire();
+	sq_fire();
+	sq_where(&r, 1);
+	for (i = 0; i < 10; i++)
+		sq_fire();
+	CHECK(sq.requests == 3 && sq.verdicts == 0 && sq_sta.sa_query.sent == 3, "away between requests: none sent, none spent");
+	sq_where(&r, 0);
+	sq_finish("back between requests", RTW_SA_QUERY_TRIES);
+	CHECK(sq.away == 0, "away between requests");
+
+	/*
+	 * Answered after the return: the next procedure, started away a second
+	 * later, waits its own bound, not what is left of the first one's.
+	 */
+	sq_init(&r, state);
+	sq_where(&r, 1);
+	sq_start();
+	for (i = 0; i < 45; i++)
+		sq_fire();
+	sq_where(&r, 0);
+	sq_fire();
+	CHECK(sq.requests == 2 && sq.verdicts == 0, "answered after the return");
+	sq_answer();
+	clock_ms += 1000;
+	sq_where(&r, 1);
+	sq_start();
+	for (i = 0; i < 45; i++)
+		CHECK(sq_fire() == 1, "a second procedure away: the timer asks again");
+	CHECK(sq.requests == 3 && sq.verdicts == 0, "a second procedure away waits its own bound");
+
+	/* no procedure open (answered while the timer ran): nothing is armed again */
+	sq_init(&r, state);
+	sq_where(&r, 1);
+	sq_start();
+	sq_answer();
+	sq_sta.dot11w_expire_timer.armed = 1;
+	CHECK(sq_fire() == 1 && !sq_sta.dot11w_expire_timer.armed && sq.verdicts == 0, "no procedure open: nothing armed");
+
+	/* held away past the bound from the first request: the procedure goes on as on the channel */
+	sq_init(&r, state);
+	sq_where(&r, 1);
+	start = clock_ms;
+	sq_start();
+	first = 0;
+	for (i = 0; i < 200 && sq_fire(); i++)
+		if (!first && (sq.requests > 1 || sq.verdicts))
+			first = clock_ms - start;
+	CHECK(first >= RTW_SA_QUERY_DEFER_MAX_MS && first < RTW_SA_QUERY_DEFER_MAX_MS + 2 * RTW_SA_QUERY_RETRY_MS,
+	      "held away: the procedure goes on at its bound, not before");
+	CHECK(sq.requests == RTW_SA_QUERY_TRIES && sq.verdicts == 1, "held away: as on the channel after the bound");
+}
+
+static void test_sa_query(void)
+{
+	test_sa_query_role(WIFI_STATION_STATE | _FW_LINKED);
+	test_sa_query_role(WIFI_AP_STATE | _FW_LINKED);
+}
+
 int main(void)
 {
 	test_places();
 	test_per_interface();
 	test_ac_blocked();
+	test_oper_ch();
+	test_sa_query();
 	if (failures) {
 		printf("rx-answer-test: %d check(s) failed\n", failures);
 		return 1;

@@ -7658,6 +7658,16 @@ static bool rtw_xmit_radio_held(_adapter *adapter)
 	return _FALSE;
 }
 
+/*
+ * May the radio send now a frame of the driver's own that belongs to the
+ * interface's link: an SA Query, an AP's answer to its own client, the end
+ * of an association. Today: wherever the radio is.
+ */
+bool rtw_radio_on_oper_ch(_adapter *adapter)
+{
+	return _TRUE;
+}
+
 bool rtw_xmit_ac_blocked(_adapter *adapter)
 {
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);

@@ -19,6 +19,9 @@ typedef uint32_t u32;
 typedef int sint;
 typedef unsigned long systime;
 
+/* the SA Query procedure's own steps: the driver's header as it is */
+#include "rtw_pmf.h"
+
 #define _TRUE 1
 #define _FALSE 0
 #define _SUCCESS 1
@@ -62,14 +65,29 @@ struct rf_ctl_t { u8 offch_state; atomic_t tx_key_drain; u8 radar_detected; u8 c
 #define IS_RADAR_DETECTED(rfctl) ((rfctl)->radar_detected)
 
 struct ss_res { u8 state; u8 backop_flags; };
-struct mlme_ext_priv { struct ss_res sitesurvey_res; };
+struct mlme_ext_priv { struct ss_res sitesurvey_res; u8 cur_channel; };
 #define mlmeext_scan_state(mlmeext) ((mlmeext)->sitesurvey_res.state)
 #define mlmeext_chk_scan_backop_flags(mlmeext, flags) ((mlmeext)->sitesurvey_res.backop_flags & (flags))
 
 struct mlme_priv { u32 fw_state; u8 bssid[ETH_ALEN]; };
 struct recv_priv { unsigned long class3_answer_time; };
 struct sta_priv { int unused; };
-struct sta_info { int associated; };
+typedef int _irqL;
+typedef int _lock;
+typedef struct { int armed; u32 ms; } _timer;
+struct sta_cmn { u8 mac_addr[ETH_ALEN]; };
+struct _ADAPTER;
+struct sta_info {
+	int associated;
+	struct _ADAPTER *padapter;
+	struct sta_cmn cmn;
+	_lock lock;
+	u32 session;
+	_timer dot11w_expire_timer;
+	u32 sa_query_session;
+	struct rtw_sa_query sa_query;
+	systime sa_query_since;
+};
 #define rtw_ap_sta_associated(psta) ((psta)->associated)
 
 struct dvobj_priv;
@@ -81,7 +99,7 @@ typedef struct _ADAPTER {
 	struct sta_priv stapriv;
 	u8 mac_addr[ETH_ALEN];
 } _adapter;
-struct dvobj_priv { struct rf_ctl_t rf_ctl; int iface_nums; _adapter *padapters[2]; };
+struct dvobj_priv { struct rf_ctl_t rf_ctl; int iface_nums; _adapter *padapters[2]; u8 oper_channel; };
 #define adapter_to_dvobj(a) ((a)->dvobj)
 #define adapter_to_rfctl(a) (&(a)->dvobj->rf_ctl)
 #define adapter_mac_addr(a) ((a)->mac_addr)
@@ -90,6 +108,7 @@ struct dvobj_priv { struct rf_ctl_t rf_ctl; int iface_nums; _adapter *padapters[
 #define check_fwstate(pmlmepriv, state) (((pmlmepriv)->fw_state & (state)) ? _TRUE : _FALSE)
 #define MLME_IS_ASOC(a) (((a)->mlmepriv.fw_state & WIFI_ASOC_STATE) != 0)
 #define MLME_IS_AP(a) (((a)->mlmepriv.fw_state & WIFI_AP_STATE) != 0)
+#define rtw_get_oper_ch(a) ((a)->dvobj->oper_channel)
 
 struct rx_pkt_attrib { u8 dst[ETH_ALEN], src[ETH_ALEN], ta[ETH_ALEN], ra[ETH_ALEN], bssid[ETH_ALEN]; };
 struct recv_frame_hdr { u8 *rx_data; struct rx_pkt_attrib attrib; u32 sta_session; };
@@ -113,5 +132,17 @@ void count_rx_stats(_adapter *adapter, union recv_frame *prframe, struct sta_inf
 void process_pwrbit_data(_adapter *adapter, union recv_frame *prframe, struct sta_info *sta);
 void process_wmmps_data(_adapter *adapter, union recv_frame *prframe, struct sta_info *sta);
 bool rtw_rx_may_answer(_adapter *adapter);
+bool rtw_radio_on_oper_ch(_adapter *adapter);
+
+/* the SA Query procedure's retry timer (sa_query_timer_hdl()) */
+#define IEEE80211W_RIGHT_KEY 1
+#define WLAN_REASON_PREV_AUTH_NOT_VALID 2
+#define rtw_sta_timer_due(psta, armed_for) ((psta)->session == (armed_for))
+void _enter_critical_bh(_lock *plock, _irqL *pirqL);
+void _exit_critical_bh(_lock *plock, _irqL *pirqL);
+void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned char action, unsigned short tid, u8 key_type);
+bool rtw_sta_set_timer(_adapter *padapter, struct sta_info *psta, const u8 *addr, _timer *timer, u32 *session, u32 ms);
+void clnt_sa_query_timeout(_adapter *padapter);
+void report_sta_timeout_event(_adapter *padapter, u8 *MacAddr, unsigned short reason, u32 session);
 
 #endif

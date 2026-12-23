@@ -14804,6 +14804,15 @@ void clnt_sa_query_timeout(_adapter *padapter)
 	receive_disconnect(padapter, get_my_bssid(&(mlmeinfo->network)), WLAN_REASON_SA_QUERY_TIMEOUT, _FALSE);
 }
 
+/*
+ * Whether the SA Query procedure with @psta waits, instead of sending its
+ * next request or taking its verdict. Today: never.
+ */
+static bool rtw_sa_query_waits(_adapter *padapter, struct sta_info *psta)
+{
+	return _FALSE;
+}
+
 void sa_query_timer_hdl(void *ctx)
 {
 	struct sta_info *psta = (struct sta_info *)ctx;
@@ -14831,6 +14840,13 @@ void sa_query_timer_hdl(void *ctx)
 	 */
 	if (!rtw_sta_timer_due(psta, psta->sa_query_session))
 		return;
+
+	/* the procedure waits: no request, no verdict, no try spent; asked again later */
+	if (rtw_sa_query_waits(padapter, psta)) {
+		rtw_sta_set_timer(padapter, psta, addr,
+			&psta->dot11w_expire_timer, &psta->sa_query_session, RTW_SA_QUERY_RETRY_MS);
+		return;
+	}
 
 	/*
 	 * The retry timeout: another request while the procedure has tries
