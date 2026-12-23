@@ -123,14 +123,24 @@ for bad in "nosource:MV_FAIL='^FAIL '\nmv_init\nmv_summary\n" \
 	"ortrue:MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary || true\n" \
 	"later:MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary\nexit 0\n" \
 	"echo:MV_FAIL='^FAIL '\n${H}mv_init\necho \"killed   a\"\nmv_summary\n" \
-	"printf:MV_FAIL='^FAIL '\n${H}mv_init\nprintf 'SURVIVED %%s\\n' a\nmv_summary\n" \
+	"printf:MV_FAIL='^FAIL '\n${H}mv_init\nprintf 'SURVIVED %s\\\\n' a\nmv_summary\n" \
 	"aborted:MV_FAIL='^FAIL '\n${H}mv_init\necho \"ABORTED  a\"\nmv_summary\n"; do
 	mkr "${bad%%:*}" "${bad#*:}"
 done
 sh "$here/tree-check.sh" "$t" > "$w/tree.txt" 2>&1
 expect "the tree check passes made-up runners that go around the verdict" [ "$?" != 0 ]
-for d in nosource nofail dot dotstar empty noinit exit0 ortrue later echo printf aborted; do
-	expect "the tree check does not refuse the made-up runner \"$d\"" grep -q "^FAIL $d/mutants.sh: " "$w/tree.txt"
+expect "the made-up printf runner is not one line" grep -qx "printf 'SURVIVED %s\\\\n' a" "$t/printf/mutants.sh"
+# each refused for its own reason
+for dw in "nosource:does not source" "nofail:declares no failure-line shape" \
+	"dot:declares a failure-line shape that matches any line" \
+	"dotstar:declares a failure-line shape that matches any line" \
+	"empty:declares a failure-line shape that matches any line" "noinit:does not call mv_init" \
+	"exit0:does not end with mv_summary" "ortrue:does not end with mv_summary" \
+	"later:does not end with mv_summary" "echo:prints a verdict of its own" \
+	"printf:prints a verdict of its own" "aborted:prints a verdict of its own"; do
+	d=${dw%%:*}
+	expect "the tree check does not refuse the made-up runner \"$d\" because it ${dw#*:}" \
+		grep -q "^FAIL $d/mutants.sh: ${dw#*:}" "$w/tree.txt"
 done
 expect "the tree check refuses a good made-up runner" sh -c '! grep -qE "^FAIL (good|suffix|and)/" "$1"' sh "$w/tree.txt"
 expect "the tree check's count is not \"3 of 15\"" grep -qx '3 of 15 mutants.sh take their verdicts from lib/mutant-verdict.sh' "$w/tree.txt"

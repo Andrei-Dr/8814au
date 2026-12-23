@@ -5,9 +5,10 @@
 # sources the helper, declares its own failure-line shape (MV_FAIL=, not an
 # empty or match-anything one: '', '.', '.*', '^', '$'), calls mv_init, ends
 # with mv_summary as its last command (so the run's exit is the summary's,
-# not ended by "|| ..." or a later command), and prints no verdict line of its own (no bare "killed",
-# "SURVIVED", "ABORTED", "STALE" or "NOBUILD" by echo or printf, where a
-# kill could be counted without its failure line). It reads the text only:
+# not ended by "|| ..." or a later command), and prints no verdict line of
+# its own (no bare "killed", "SURVIVED", "ABORTED", "STALE" or "NOBUILD" by
+# echo or printf, where a kill could be counted without its failure line).
+# It reads the text only:
 # an exit taken on some path before the summary is for review to see.
 # tree-check.sh [<dir>]: the runners under <dir> (default: tools/)
 cd "${1:-$(dirname "$0")/..}" || exit 2
