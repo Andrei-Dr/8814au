@@ -595,7 +595,7 @@ mutant "removal, authenticated only: an entry whose session is over is passed ov
 mutant "removal, authenticated only: the first entry of the list goes, not the one named" $X \
 	's/if \(_rtw_memcmp\(\(u8 \*\)mac, psta->cmn.mac_addr, ETH_ALEN\)\) \{/if (1) {/'
 mutant "removal: an address the table does not hold is reported as removed" $X \
-	's/\t\tret = -ENOENT;/\t\tret = 0;/'
+	's/(&& !rtw_get_stainfo\(pstapriv, target_mac\)\)\n)\t\tret = -ENOENT;/${1}\t\tret = 0;/'
 mutant "removal: -ENOENT for a station whose teardown is under way" $X \
 	's/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, target_mac\)\)/if (!removed \&\& MLME_IS_AP(padapter))/'
 mutant "removal: a mesh answers -ENOENT" $X \
