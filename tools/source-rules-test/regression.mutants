@@ -2233,6 +2233,10 @@ mutant regression 2122 (rx.rules): the deauthentication of a link the driver end
 file core/rtw_mlme_ext.c
 perl s/\t\t&& rtw_radio_on_oper_ch\(padapter\) == _TRUE\n(\t\) \{\n\t\t#ifdef CONFIG_PLATFORM_ROCKCHIPS)/$1/
 
+mutant regression 2123 (rx.rules): the SA Query retry timer never waits for the radio: the wait block is gone
+file core/rtw_mlme_ext.c
+perl s/\t\/\* the procedure waits: no request, no verdict, no try spent; asked again later \*\/\n\tif \(rtw_sa_query_waits\(padapter, psta\)\) \{\n.*?\n\t\}\n\n//s
+
 mutant regression 1344 (assoc-frames.rules): an association response is compared with the station's own address, not with the BSS being joined
 file core/rtw_mlme_ext.c
 perl s/(unsigned int OnAssocRsp\(.*?)if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\)/$1if (!rtw_mgmt_from_bss(pframe, adapter_mac_addr(padapter)))/s
