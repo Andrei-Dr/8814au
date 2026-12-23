@@ -3590,6 +3590,29 @@ void rtw_shared_key_remove(struct security_priv *sec, u32 idx)
 #endif
 }
 
+#ifdef CONFIG_IEEE80211W
+/*
+ * The management group keys (IGTK) of an association that is over, on the
+ * station side: the mark that one is installed, the key of every key ID and
+ * the packet number the last frame was verified with. They are an
+ * association's, as its pairwise key is. A join that started on the settings
+ * in place (a roam the driver makes by itself, a reassociation) runs no
+ * reset of the security state, and they stayed: the key of the network that
+ * was left then verified a group-addressed deauthentication on the next
+ * link, from any member of that network. "No key" first, as the removal of
+ * one key ID has it (rtw_shared_key_remove()). The bits of
+ * grp_key_in_place are the caller's to clear. The caller holds
+ * security_key_mutex, the lock these are written under.
+ */
+void rtw_bip_keys_forget(struct security_priv *sec)
+{
+	sec->binstallBIPkey = _FALSE;
+	_rtw_memset(sec->dot11wBIPKey, 0, sizeof(sec->dot11wBIPKey));
+	sec->dot11wBIPKeyid = 0;
+	sec->dot11wBIPrxpn.val = 0;
+}
+#endif
+
 /*
  * The cipher a CAM entry of key ID idx is written with (rtw_set_key()): that
  * of the key the slot holds, _NO_PRIVACY_ when it holds none. Under 802.1X

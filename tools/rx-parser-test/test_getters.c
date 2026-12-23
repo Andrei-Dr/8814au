@@ -912,13 +912,18 @@ static void test_parse_rsn(void)
 }
 
 /*
- * rtw_rsn_mfp_negotiated(): an association protects its management frames
- * when both ends advertise MFPC, this station in the RSN element it
- * associates with (own) and the AP in the one of its beacon or probe
- * response. The AP's elements are built here: an SSID element, an RSN
- * element with the given capabilities, an empty PMKID list and a group
- * management suite (its first len bytes; 0: none) and a supported rates
- * element.
+ * What rtw_parse_wpa2_ie() says of the management frame protection an AP
+ * advertises (MFPC, MFPR), from the elements of a beacon or probe response
+ * as a caller finds the RSN element there (rtw_get_ie()). The AP's elements
+ * are built here: an SSID element, an RSN element with the given
+ * capabilities, an empty PMKID list and a group management suite (its first
+ * len bytes; 0: none) and a supported rates element.
+ *
+ * No station decides by these elements any more whether its association
+ * protects management frames: a beacon is no proof of who sent it, and the
+ * mark of an AP's entry is set by the management group key of the
+ * association (rtw_pmf_sta_mark(), tools/pmf-test). What the parser answers
+ * for each of these elements stays as it was.
  */
 static u32 t_ap_ies(u8 *buf, u16 cap, int len)
 {
@@ -943,92 +948,79 @@ static u32 t_ap_ies(u8 *buf, u16 cap, int len)
 	return put_ie(buf, pos, 1, rates, sizeof(rates));
 }
 
-static void test_rsn_mfp_negotiated(void)
+/* the AP's capability as its elements say it; MFP_NO without an RSN element or with one that does not parse */
+static u8 t_ap_mfp(u8 *ies, u32 n, int *parsed)
 {
-	static const u8 own[] = { MFP_NO, MFP_INVALID, MFP_OPTIONAL, MFP_REQUIRED };
-	/* capabilities of the AP: MFPR is bit 6, MFPC bit 7 */
-	static const u16 caps[] = { 0x0000, 0x0040, 0x0080, 0x00c0, 0x0c80, 0x000c };
+	u8 *rsne;
+	sint rsne_len = 0;
+	u8 mfp = MFP_NO;
+
+	*parsed = 0;
+	rsne = rtw_get_ie(ies, WLAN_EID_RSN, &rsne_len, (sint)n);
+	if (rsne && rtw_parse_wpa2_ie(rsne, rsne_len + 2, NULL, NULL, NULL, &mfp) == _SUCCESS)
+		*parsed = 1;
+	else
+		mfp = MFP_NO;
+	return mfp;
+}
+
+static void test_rsn_ap_mfp(void)
+{
+	/* capabilities of the AP: MFPR is bit 6, MFPC bit 7; MFPR alone is no capability */
+	static const struct {
+		u16 cap;
+		u8 want;
+	} caps[] = {
+		{ 0x0000, MFP_NO }, { 0x0040, MFP_INVALID }, { 0x0080, MFP_OPTIONAL },
+		{ 0x00c0, MFP_REQUIRED }, { 0x0c80, MFP_OPTIONAL }, { 0x000c, MFP_NO },
+	};
 	u8 buf[64];
-	unsigned int i, j;
+	unsigned int j;
+	int parsed;
 	u32 n;
 	u8 *b;
+	u8 mfp;
 
-	for (i = 0; i < sizeof(own); i++) {
-		for (j = 0; j < sizeof(caps) / sizeof(caps[0]); j++) {
-			int want = own[i] >= MFP_OPTIONAL && (caps[j] & 0x0080);
-
-			n = t_ap_ies(buf, caps[j], 22);
-			b = t_exact(buf, n);
-			CHECK(rtw_rsn_mfp_negotiated(own[i], b, n) == want,
-			      "station %u, AP capabilities %04x: protection %d", own[i], caps[j], want);
-			t_exact_free(b, n);
-		}
+	for (j = 0; j < sizeof(caps) / sizeof(caps[0]); j++) {
+		n = t_ap_ies(buf, caps[j].cap, 22);
+		b = t_exact(buf, n);
+		mfp = t_ap_mfp(b, n, &parsed);
+		CHECK(parsed && mfp == caps[j].want, "AP capabilities %04x: parsed %d, protection %u, want %u", caps[j].cap, parsed,
+		      mfp, caps[j].want);
+		t_exact_free(b, n);
 	}
 
-	/*
-	 * The link of C3-2: a profile that can protect (ieee80211w=1, MFPC in
-	 * the station's own element) with an AP that cannot. Nothing is
-	 * negotiated: the AP's unprotected deauthentication and its Block Ack
-	 * action frames are taken, its pairwise key in place or not.
-	 */
-	n = t_ap_ies(buf, 0x0000, 22);
-	b = t_exact(buf, n);
-	{
-		int mfp = rtw_rsn_mfp_negotiated(MFP_OPTIONAL, b, n);
-
-		CHECK(!mfp, "an AP without MFPC and a station that can protect: nothing negotiated");
-		/* validate_mgmt_protect(): held to the rules, and an unprotected robust frame of a protecting peer refused */
-		CHECK(!(rtw_pmf_rx_checked(0, mfp, 1) && mfp),
-		      "an AP without MFPC: its unprotected deauthentication and ADDBA are taken");
-	}
-	t_exact_free(b, n);
-	/* and an AP that requires it: its unprotected deauthentication is refused from the pairwise key on */
-	n = t_ap_ies(buf, 0x00c0, 22);
-	b = t_exact(buf, n);
-	{
-		int mfp = rtw_rsn_mfp_negotiated(MFP_OPTIONAL, b, n);
-
-		CHECK(mfp, "an AP that requires protection and a station that can protect: negotiated");
-		CHECK(rtw_pmf_rx_checked(0, mfp, 1) && mfp,
-		      "an AP that requires protection: its unprotected deauthentication is refused");
-	}
-	t_exact_free(b, n);
-
-	/* an AP without an RSN element, or with one that ends before its capabilities, negotiates nothing */
+	/* an AP without an RSN element, or with one that ends before its capabilities, advertises none */
 	n = t_ap_ies(buf, 0x00c0, 0);
 	b = t_exact(buf, n);
-	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, b, n), "an AP without an RSN element");
+	CHECK(t_ap_mfp(b, n, &parsed) == MFP_NO && !parsed, "an AP without an RSN element");
 	t_exact_free(b, n);
 	n = t_ap_ies(buf, 0x00c0, 20);
 	b = t_exact(buf, n);
-	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, b, n), "an AP whose RSN element ends before its capabilities");
+	CHECK(t_ap_mfp(b, n, &parsed) == MFP_NO, "an AP whose RSN element ends before its capabilities");
 	t_exact_free(b, n);
 	/* one that does not parse: a pairwise count of 2 with one suite */
 	n = t_ap_ies(buf, 0x00c0, 22);
 	buf[4 + 8] = 2;
 	b = t_exact(buf, n);
-	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, b, n), "an AP whose RSN element does not parse");
+	CHECK(t_ap_mfp(b, n, &parsed) == MFP_NO, "an AP whose RSN element does not parse");
 	t_exact_free(b, n);
 	/* the elements end inside the RSN element: nothing behind them is read */
 	n = t_ap_ies(buf, 0x00c0, 22);
 	b = t_exact(buf, 4 + 21);
-	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, b, 4 + 21), "elements that end inside the RSN element");
+	CHECK(t_ap_mfp(b, 4 + 21, &parsed) == MFP_NO && !parsed, "elements that end inside the RSN element");
 	t_exact_free(b, 4 + 21);
-	CHECK(!rtw_rsn_mfp_negotiated(MFP_REQUIRED, buf, 0), "no elements");
+	CHECK(t_ap_mfp(buf, 0, &parsed) == MFP_NO && !parsed, "no elements");
 
-	/*
-	 * Bytes behind the last whole field of the AP's element: what it says
-	 * stands (base A-8). Refused, they left the flag off on a link whose
-	 * keys user space negotiated with protection.
-	 */
+	/* bytes behind the last whole field of the AP's element: what it says stands */
 	for (j = 22; j <= 28; j++) {
 		n = t_ap_ies(buf, 0x0080, (int)j);
 		b = t_exact(buf, n);
-		CHECK(rtw_rsn_mfp_negotiated(MFP_OPTIONAL, b, n), "an AP whose RSN element is %u bytes long", j);
+		CHECK(t_ap_mfp(b, n, &parsed) == MFP_OPTIONAL && parsed, "an AP whose RSN element is %u bytes long", j);
 		t_exact_free(b, n);
 		n = t_ap_ies(buf, 0x0000, (int)j);
 		b = t_exact(buf, n);
-		CHECK(!rtw_rsn_mfp_negotiated(MFP_OPTIONAL, b, n), "an AP without MFPC whose RSN element is %u bytes long", j);
+		CHECK(t_ap_mfp(b, n, &parsed) == MFP_NO && parsed, "an AP without MFPC whose RSN element is %u bytes long", j);
 		t_exact_free(b, n);
 	}
 }
@@ -1665,7 +1657,7 @@ void test_getters(void)
 	test_action_parse();
 	test_parse_wpa();
 	test_parse_rsn();
-	test_rsn_mfp_negotiated();
+	test_rsn_ap_mfp();
 	test_rsne_set_pmkid();
 	test_bcn_sec_unreadable();
 	test_bcn_sec();

@@ -1135,6 +1135,8 @@ static int wpa_set_encryption(struct net_device *dev, struct ieee_param *param, 
 							psecuritypriv->binstallBIPkey = _TRUE;
 						}
 						_exit_critical_bh(&padapter->security_key_mutex, &bip_irql);
+						/* this association's management group key marks its AP as protecting: see rtw_cfg80211_set_encryption() */
+						rtw_sta_mfp_event(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL);
 					#endif /* CONFIG_IEEE80211W */
 
 					}

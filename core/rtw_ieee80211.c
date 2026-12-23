@@ -830,8 +830,8 @@ int rtw_rsne_info_parse(const u8 *ie, uint ie_len, struct rsne_info *info)
 	 * bytes behind the last whole field are ignored, as hostapd and
 	 * wpa_supplicant ignore them, and as a receiver ignores what it does
 	 * not know of an extensible element (802.11-2020 10.27.8). Refused,
-	 * an AP's element with such a tail was taken for one without
-	 * management frame protection (rtw_rsn_mfp_negotiated()). A count of
+	 * an element with such a tail told its reader nothing of what it
+	 * holds, management frame protection included. A count of
 	 * PMKIDs is whole, and so is the list it states (below).
 	 */
 
@@ -961,30 +961,6 @@ int rtw_bcn_sec_parse(const u8 *ies, int ies_len, struct rtw_bcn_sec *sec)
 		return _FAIL;
 
 	return _SUCCESS;
-}
-
-/*
- * Whether an association protects its management frames: both ends
- * advertise MFPC (802.11-2020 12.6.3). own_mfp_opt is this station's, from
- * the RSN element it associates with (MFP_*); ies, ies_len are the AP's
- * elements behind the fixed fields of its beacon or probe response. An AP
- * without an RSN element, or with one that does not parse, does not take
- * part. MFPR alone (MFP_INVALID) is no capability, on either end.
- */
-int rtw_rsn_mfp_negotiated(u8 own_mfp_opt, const u8 *ies, uint ies_len)
-{
-	u8 *rsne;
-	sint rsne_len = 0;
-	u8 ap_mfp_opt = MFP_NO;
-
-	if (own_mfp_opt < MFP_OPTIONAL || !ies || ies_len > INT_MAX)
-		return _FALSE;
-
-	rsne = rtw_get_ie(ies, WLAN_EID_RSN, &rsne_len, (sint)ies_len);
-	if (!rsne || rtw_parse_wpa2_ie(rsne, rsne_len + 2, NULL, NULL, NULL, &ap_mfp_opt) != _SUCCESS)
-		return _FALSE;
-
-	return ap_mfp_opt >= MFP_OPTIONAL;
 }
 
 /*

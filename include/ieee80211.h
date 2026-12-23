@@ -1976,7 +1976,6 @@ struct rtw_bcn_sec {
 	int wpa_pairwise_cipher;
 };
 int rtw_bcn_sec_parse(const u8 *ies, int ies_len, struct rtw_bcn_sec *sec);
-int rtw_rsn_mfp_negotiated(u8 own_mfp_opt, const u8 *ies, uint ies_len);
 
 int rtw_get_sec_ie_n(u8 *in_ie, uint in_len, u8 *rsn_ie, size_t rsn_ie_size, u16 *rsn_len,
 		      u8 *wpa_ie, size_t wpa_ie_size, u16 *wpa_len);

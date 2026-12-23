@@ -1059,14 +1059,6 @@ mutant "WPA parser: AKM suite read from a rest shorter than it" $G \
 	's/\t\tif \(left >= 6\) \{/\t\tif (left >= 2) {/'
 mutant "RSN parser: element read at a length no element has" $G \
 	's/if \(ie_len < 4 \|\| ie_len > 2 \+ 255\)/if (0)/'
-mutant "MFP negotiation: the station's own capability not asked" $G \
-	's/if \(own_mfp_opt < MFP_OPTIONAL \|\| !ies/if (!ies/'
-mutant "MFP negotiation: MFPR alone taken for the station's capability" $G \
-	's/if \(own_mfp_opt < MFP_OPTIONAL \|\|/if (own_mfp_opt < MFP_INVALID ||/'
-mutant "MFP negotiation: the AP's capability not asked" $G \
-	's/\treturn ap_mfp_opt >= MFP_OPTIONAL;/\treturn _TRUE;/'
-mutant "MFP negotiation: MFPR alone taken for the AP's capability" $G \
-	's/\treturn ap_mfp_opt >= MFP_OPTIONAL;/\treturn ap_mfp_opt != MFP_NO;/'
 mutant "RSN parser: a byte behind the AKM list refused" $G \
 	's/(\/\* RSN cap \*\/\n\tif \(ie \+ ie_len < pos \+ 2\) \{\n)\t\tgoto exit;/$1\t\tif (ie + ie_len != pos)\n\t\t\tgoto err;\n\t\tgoto exit;/'
 mutant "RSN parser: a byte behind the capabilities refused" $G \

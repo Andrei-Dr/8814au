@@ -2167,6 +2167,19 @@ static int rtw_cfg80211_set_encryption(struct net_device *dev, struct ieee_param
 							psecuritypriv->binstallBIPkey = _TRUE;
 						}
 						_exit_critical_bh(&padapter->security_key_mutex, &bip_irql);
+						/*
+						 * The handshake of this association handed its
+						 * management group key over: from here on the
+						 * AP's entry says that the association protects
+						 * its management frames (rtw_pmf_sta_mark()). By
+						 * this key, which only an AP that takes part
+						 * delivers, and by nothing its beacon or probe
+						 * response advertises. Also for a key the slot
+						 * already has; for the association the entry was
+						 * looked up in, or not at all; with no key lock
+						 * held.
+						 */
+						rtw_sta_mfp_event(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL);
 					#endif /* CONFIG_IEEE80211W */
 
 					}

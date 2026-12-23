@@ -15,14 +15,18 @@
  * group-addressed one verified with the BIP key.
  *
  * bip_key: a BIP key (IGTK) is installed. mfp_peer: the frame comes from a
- * station entry that negotiated management frame protection. peer_keyed:
- * that entry's pairwise key is installed.
+ * station entry marked as protecting management frames (WLAN_STA_MFP): an
+ * AP marks a station by the association request it accepted, a station
+ * marks its AP by the management group key of the association
+ * (rtw_pmf_sta_mark(), below). peer_keyed: that entry's pairwise key is
+ * installed.
  *
- * The rules hold from the BIP key on, and also from the pairwise key of a
- * protecting peer on: the BIP key is the last key of a handshake to arrive,
- * and one the driver cannot take (a cipher it does not have) never does.
- * Asking for the BIP key alone left such a link without any of the rules,
- * its unicast frames included, which the pairwise key protects.
+ * The rules hold from the BIP key on, and also for a marked peer with its
+ * pairwise key when no BIP key is in: an AP's station is marked before any
+ * BIP key need be there, and a station's BIP key can be taken away while
+ * the association it marked goes on. Asking for the BIP key alone left
+ * such a link without any of the rules, its unicast frames included, which
+ * the pairwise key protects.
  *
  * With neither, nothing is checked, as before: a frame with the Protected
  * bit can be a shared-key authentication frame of a network without

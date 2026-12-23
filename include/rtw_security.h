@@ -782,6 +782,7 @@ u8 rtw_shared_key_cam_cipher(const struct security_priv *sec, u32 idx);
 bool rtw_group_key_reinstall(struct security_priv *sec, u32 idx, u8 cipher, const u8 *key, u32 key_len);
 #ifdef CONFIG_IEEE80211W
 bool rtw_bip_key_reinstall(struct security_priv *sec, u32 idx, const u8 *key, u32 key_len);
+void rtw_bip_keys_forget(struct security_priv *sec);
 #endif
 u8 rtw_handle_tkip_countermeasure(_adapter *adapter, const char *caller);
 

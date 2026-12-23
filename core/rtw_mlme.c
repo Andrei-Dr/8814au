@@ -2443,31 +2443,6 @@ static void rtw_joinbss_bind_sec(_adapter *padapter, struct sta_info *psta)
 	spin_unlock_irqrestore(&psta->sta_xmitpriv.tx_key_lock, flags);
 }
 
-/*
- * WLAN_STA_MFP of a station's AP entry: whether the association protects its
- * management frames, as both ends advertise it (rtw_rsn_mfp_negotiated()):
- * this station by the RSN element it associates with (securitypriv.mfp_opt),
- * the AP by the one of its beacon or probe response, the elements of bss as
- * the scan has them. Not an RSN association (dot11AuthAlgrthm_8021X): none.
- * Set or cleared, never left as an earlier association had it.
- *
- * Decided from the station's own element alone, as it was, a profile that
- * can protect (ieee80211w=1) held an AP without MFPC to the protection
- * rules: its unprotected deauthentication, disassociation and robust action
- * frames (Block Ack included) were refused once the pairwise key was in.
- */
-void rtw_sta_mfp_negotiate(_adapter *padapter, struct sta_info *psta, WLAN_BSSID_EX *bss)
-{
-	struct security_priv *sec = &padapter->securitypriv;
-
-	if (sec->dot11AuthAlgrthm == dot11AuthAlgrthm_8021X && bss->IELength > _BEACON_IE_OFFSET_
-		&& rtw_rsn_mfp_negotiated(sec->mfp_opt, bss->IEs + _BEACON_IE_OFFSET_,
-			rtw_min(bss->IELength, (u32)MAX_IE_SZ) - _BEACON_IE_OFFSET_))
-		psta->flags |= WLAN_STA_MFP;
-	else
-		psta->flags &= ~WLAN_STA_MFP;
-}
-
 static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wlan_network *pnetwork)
 {
 	int i;
@@ -2520,23 +2495,44 @@ static struct sta_info *rtw_joinbss_update_stainfo(_adapter *padapter, struct wl
 		{
 			psta->bpairwise_key_installed = _FALSE;
 			padapter->securitypriv.grp_key_in_place = 0;
+#ifdef CONFIG_IEEE80211W
+			{
+				_irqL bip_irql;
+
+				/*
+				 * Its management group keys with it: left in
+				 * place, the key of the network that was left
+				 * verified a group-addressed management frame
+				 * on this link. Under the lock they are
+				 * written under.
+				 */
+				_enter_critical_bh(&padapter->security_key_mutex, &bip_irql);
+				rtw_bip_keys_forget(&padapter->securitypriv);
+				_exit_critical_bh(&padapter->security_key_mutex, &bip_irql);
+			}
+#endif
 		}
 
 		/*
 		 * The association's management frame protection, before any
-		 * frame of it is bound to the entry: what both ends advertise.
-		 * cur_network holds the AP's elements from the scan now
-		 * (rtw_joinbss_update_network()); pnetwork holds the station's
-		 * own, as the join command carried them. Set or cleared on every
-		 * join: an entry kept from an earlier association keeps no flag
-		 * of it. Not on a fast transition: its reassociation response
-		 * has settled the flag already (OnAssocRsp(), rtw_ft_mfp_rsp()),
-		 * and the target's scanned entry does not count for it.
+		 * frame of it is bound to the entry: none yet. Every join
+		 * starts the AP's entry without the mark (WLAN_STA_MFP), a
+		 * first one, a reassociation and a roam alike, and an entry
+		 * kept from an earlier association keeps no mark of it. The
+		 * mark is set when the handshake of this association hands
+		 * its management group key over (rtw_pmf_sta_mark(), the
+		 * set-key path), and by nothing the AP's beacon or probe
+		 * response advertises: the elements the scan holds are no
+		 * proof of who sent them. Behind the block above: by now the
+		 * pairwise key of the last association no longer counts as in
+		 * place, which the set-key path asks.
+		 * Not on a fast transition: its reassociation response has
+		 * settled the mark already (OnAssocRsp(), rtw_ft_mfp_rsp()).
 		 */
 #ifdef CONFIG_RTW_80211R
 		if (!rtw_ft_roam(padapter))
 #endif
-			rtw_sta_mfp_negotiate(padapter, psta, &padapter->mlmepriv.cur_network.network);
+			rtw_sta_mfp_event(pstapriv, psta, psta->session, RTW_PMF_STA_ASSOC, false);
 
 		/*
 		 * security related. Before update_sta_info() marks the entry as
