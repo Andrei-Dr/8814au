@@ -3695,3 +3695,43 @@ perl s/if \(!removed && MLME_IS_AP\(padapter\) && !rtw_get_stainfo\(pstapriv, ta
 mutant regression 2229 (station.rules): the daemon's removal does not record that it ended an association, and goes on to the authentication list
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\t\t\tremoved = true;\n(\t\t\tpsta = NULL;\n)/$1/
+
+mutant regression 1770 (mac-acl.rules): the wiphy advertises the driver's table again, so the daemon stops checking its own lists
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\twiphy->max_acl_mac_addrs = 0;\n/\twiphy->max_acl_mac_addrs = NUM_ACL;\n/
+
+mutant regression 1771 (mac-acl.rules): the capability is set again from another function, at registration
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(int rtw_wiphy_register\(struct wiphy \*wiphy\)\n\{\n)/$1\twiphy->max_acl_mac_addrs = NUM_ACL;\n/
+
+mutant regression 1772 (mac-acl.rules): an authentication from a station on the driver's list is no longer refused
+file core/rtw_mlme_ext.c
+perl s/(\tif \(rtw_access_ctrl\(padapter, sa\) == _FALSE\) \{\n\t\tstatus = _STATS_UNABLE_HANDLE_STA_;\n)\t\tgoto auth_fail;\n/$1/
+
+mutant regression 1773 (mac-acl.rules): the association report of a station on the driver's list is taken
+file core/rtw_mlme.c
+perl s/\tif \(rtw_access_ctrl\(adapter, pstassoc->macaddr\) == _FALSE\)\n\t\treturn;\n//
+
+mutant regression 1774 (mac-acl.rules): the daemon's station add for a station on the driver's list is only logged
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(" deny by macaddr ACL\\n", FUNC_NDEV_ARG\(ndev\)\);\n)\t\tret = -EINVAL;\n\t\tgoto exit;\n/$1/
+
+mutant regression 1775 (mac-acl.rules): the list check skips the device's list and reads the BSS list alone
+file core/rtw_sta_mgt.c
+perl s/\tfor \(i = 0; i < RTW_ACL_PERIOD_NUM; i\+\+\)\n\t\tif \(_rtw_access_ctrl\(adapter, i, mac_addr\)/\tfor (i = RTW_ACL_PERIOD_BSS; i < RTW_ACL_PERIOD_NUM; i++)\n\t\tif (_rtw_access_ctrl(adapter, i, mac_addr)/
+
+mutant regression 1776 (mac-acl.rules): an accept list admits the addresses it lists and refuses the others
+file core/rtw_sta_mgt.c
+perl s/res = \(match == _TRUE\) \?  _FALSE : _TRUE;/res = (match == _TRUE) ?  _TRUE : _FALSE;/
+
+mutant regression 1777 (mac-acl.rules): the list is walked without its lock
+file core/rtw_sta_mgt.c
+perl s/\t_enter_critical_bh\(&\(acl_node_q->lock\), &irqL\);\n\thead = get_list_head\(acl_node_q\);\n/\thead = get_list_head(acl_node_q);\n/
+
+mutant regression 1778 (mac-acl.rules): the access list op is no longer registered
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\.set_mac_acl = cfg80211_rtw_set_mac_acl,\n//
+
+mutant regression 1779 (mac-acl.rules): the op writes the list it is given into the device's list instead of the BSS list
+file os_dep/linux/ioctl_cfg80211.c
+perl s/rtw_acl_add_sta\(adapter, RTW_ACL_PERIOD_BSS, params->mac_addrs\[i\]\.addr\);/rtw_acl_add_sta(adapter, RTW_ACL_PERIOD_DEV, params->mac_addrs[i].addr);/

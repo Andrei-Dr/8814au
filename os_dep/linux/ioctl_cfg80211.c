@@ -11436,8 +11436,16 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 	wiphy->max_scan_ie_len = RTW_SCAN_IE_LEN_MAX;
 	wiphy->max_num_pmkids = RTW_MAX_NUM_PMKIDS;
 
-#if CONFIG_RTW_MACADDR_ACL && (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
-	wiphy->max_acl_mac_addrs = NUM_ACL;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
+	/*
+	 * No MAC access list is offered to the daemon: one that sees a number
+	 * here stops checking its own lists at each association, sends the
+	 * driver only the first BSS's list, and sends none that is longer than
+	 * the number, so a longer list was applied nowhere. At 0 the daemon
+	 * applies its own lists. The driver's own list, set through its private
+	 * interfaces, still refuses a station (rtw_access_ctrl()).
+	 */
+	wiphy->max_acl_mac_addrs = 0;
 #endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 38)) || defined(COMPAT_KERNEL_RELEASE)
