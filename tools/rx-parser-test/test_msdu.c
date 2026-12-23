@@ -396,10 +396,11 @@ static void test_subframe_addr(void)
 
 /*
  * What an access point sends back to the air (rtw_rx_ap_may_forward()), for
- * the frame of len bytes that starts with this Ethernet header. The frame is
- * all the function is given: a buffer that ends where the frame ends.
+ * the frame of len bytes that starts with this Ethernet header, with the
+ * interface's isolation flag iso. The frame is all the function is given: a
+ * buffer that ends where the frame ends.
  */
-static int fwd(const u8 *da, u16 proto, u32 len)
+static int fwd_iso(const u8 *da, u16 proto, u32 len, int iso)
 {
 	static const u8 sender[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x05 };
 	u8 e[48], *h;
@@ -411,9 +412,15 @@ static int fwd(const u8 *da, u16 proto, u32 len)
 	e[12] = (u8)(proto >> 8);
 	e[13] = (u8)proto;
 	h = t_exact(e, len);
-	f = rtw_rx_ap_may_forward(h, len, own);
+	f = rtw_rx_ap_may_forward(h, len, own, iso);
 	t_exact_free(h, len);
 	return f;
+}
+
+/* an interface whose owner asked for no isolation: every answer of the rule before the flag */
+static int fwd(const u8 *da, u16 proto, u32 len)
+{
+	return fwd_iso(da, proto, len, 0);
 }
 
 static void test_ap_forward(u64 seed)
@@ -471,18 +478,50 @@ static void test_ap_forward(u64 seed)
 	memcpy(e + 6, own, 6);
 	e[12] = 0x08;
 	e[13] = 0x00;
-	CHECK(!rtw_rx_ap_may_forward(e, 13, own), "a frame one byte short of an Ethernet header forwarded");
-	CHECK(rtw_rx_ap_may_forward(e, 14, own), "a frame of an Ethernet header and nothing more not forwarded");
+	CHECK(!rtw_rx_ap_may_forward(e, 13, own, 0), "a frame one byte short of an Ethernet header forwarded");
+	CHECK(rtw_rx_ap_may_forward(e, 14, own, 0), "a frame of an Ethernet header and nothing more not forwarded");
 
-	/* against the rule written out once more */
+	/*
+	 * The owner of the access point asked that its stations not reach each
+	 * other through it: nothing goes back to the air, neither a frame for
+	 * another station nor one for a group, whatever its type and length.
+	 * Any value but 0 is a request for isolation.
+	 */
+	{
+		static const int isos[] = { 1, 2, 0xff, -1 };
+		unsigned int k;
+
+		for (k = 0; k < ARRAY_SIZE(isos); k++) {
+			for (len = 14; len <= 46; len += 32) {
+				CHECK(!fwd_iso(other, 0x0800, len, isos[k]), "isolation %d: a frame for another station forwarded (%u bytes)", isos[k], len);
+				CHECK(!fwd_iso(bcast, 0x0800, len, isos[k]), "isolation %d: a broadcast frame forwarded (%u bytes)", isos[k], len);
+				CHECK(!fwd_iso(pae, 0x0800, len, isos[k]), "isolation %d: a frame for a group address forwarded (%u bytes)", isos[k], len);
+			}
+			for (i = 0; i < ARRAY_SIZE(any); i++)
+				for (j = 0; j < ARRAY_SIZE(das); j++)
+					for (len = 0; len < 48; len++)
+						CHECK(!fwd_iso(das[j], any[i], len, isos[k]),
+						      "isolation %d: type %04x, %u bytes, for %s forwarded", isos[k], any[i], len, da_names[j]);
+		}
+		/* asked for none: the answers without the flag, frame for frame */
+		for (i = 0; i < ARRAY_SIZE(any); i++)
+			for (j = 0; j < ARRAY_SIZE(das); j++)
+				for (len = 0; len < 48; len++)
+					CHECK(fwd_iso(das[j], any[i], len, 0) == (len >= 14 && any[i] != 0x888e && das[j] != own),
+					      "no isolation: type %04x, %u bytes, for %s answered otherwise than without the flag", any[i], len, da_names[j]);
+		CHECK(!rtw_rx_ap_may_forward(e, 14, own, 1), "isolation: a frame of an Ethernet header and nothing more forwarded");
+	}
+
+	/* against the rule written out once more, with the flag either way */
 	for (i = 0; i < 20000; i++) {
 		u16 proto = any[t_below(&r, ARRAY_SIZE(any))];
+		int iso = (int)t_below(&r, 2);
 		int want;
 
 		j = t_below(&r, ARRAY_SIZE(das));
 		len = t_below(&r, 48);
-		want = len >= 14 && proto != 0x888e && das[j] != own;
-		CHECK(fwd(das[j], proto, len) == want, "forward: type %04x, %u bytes, for %s", proto, len, da_names[j]);
+		want = !iso && len >= 14 && proto != 0x888e && das[j] != own;
+		CHECK(fwd_iso(das[j], proto, len, iso) == want, "forward: type %04x, %u bytes, for %s, isolation %d", proto, len, da_names[j], iso);
 	}
 }
 

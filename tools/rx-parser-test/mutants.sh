@@ -501,9 +501,9 @@ mutant "forward: a frame for the AP itself goes back to the air" $M \
 mutant "forward: only a frame for the AP itself goes back to the air" $M \
 	's/\tif \(rtw_rx_addr_equal\(eth, own\)\)\n\t\treturn 0;\n\treturn 1;\n/\tif (!rtw_rx_addr_equal(eth, own))\n\t\treturn 0;\n\treturn 1;\n/'
 mutant "forward: a frame too short for an Ethernet header goes back to the air" $M \
-	's/(rtw_rx_ap_may_forward\(const u8 \*eth, u32 len, const u8 \*own\)\n\{\n)\tif \(len < RTW_RX_ETH_HLEN\)\n\t\treturn 0;\n/$1/'
+	's/(rtw_rx_ap_may_forward\(const u8 \*eth, u32 len, const u8 \*own, int isolate\)\n\{\n)\tif \(len < RTW_RX_ETH_HLEN\)\n\t\treturn 0;\n/$1/'
 mutant "forward: a frame one byte short of an Ethernet header goes back to the air" $M \
-	's/(rtw_rx_ap_may_forward\(const u8 \*eth, u32 len, const u8 \*own\)\n\{\n\tif \(len < RTW_RX_ETH_HLEN)\)/$1 - 1)/'
+	's/(rtw_rx_ap_may_forward\(const u8 \*eth, u32 len, const u8 \*own, int isolate\)\n\{\n\tif \(len < RTW_RX_ETH_HLEN)\)/$1 - 1)/'
 mutant "forward: 802.1X goes back to the air" $M \
 	's/\tif \(eth\[12\] == \(RTW_RX_ETH_P_PAE >> 8\) && eth\[13\] == \(RTW_RX_ETH_P_PAE & 0xff\)\)\n\t\treturn 0;\n//'
 mutant "forward: the EtherType of 802.1X compared in the wrong byte order" $M \

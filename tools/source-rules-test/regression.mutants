@@ -1943,23 +1943,23 @@ perl s/(\tif \(collect_bss_info\(padapter, precv_frame, \(WLAN_BSSID_EX \*\)&psu
 
 mutant regression 1310 (rx.rules): an AP forwards by the destination address alone again, without asking rtw_rx_ap_may_forward()
 file os_dep/linux/recv_linux.c
-perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {/
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\), READ_ONCE\(padapter->mlmeextpriv\.ap_isolate\)\)\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {/
 
 mutant regression 1311 (rx.rules): an AP asks rtw_rx_ap_may_forward() behind the lookup and the copy for the BSS
 file os_dep/linux/recv_linux.c
-perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{(.*?\n\t+)if \(psta\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {$1if (psta && rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter))) {/s
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\), READ_ONCE\(padapter->mlmeextpriv\.ap_isolate\)\)\) \{(.*?\n\t+)if \(psta\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {$1if (psta && rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter), READ_ONCE(padapter->mlmeextpriv.ap_isolate))) {/s
 
 mutant regression 1312 (rx.rules): an AP asks rtw_rx_ap_may_forward() behind the hand-over to the transmit side
 file os_dep/linux/recv_linux.c
-perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{(.*?_rtw_xmit_entry\(pkt, pnetdev\);\n\n\t+)if \(bmcast && \(pskb2 != NULL\)\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {$1if (bmcast && (pskb2 != NULL) && rtw_rx_ap_may_forward(pskb2->data, pskb2->len, adapter_mac_addr(padapter))) {/s
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\), READ_ONCE\(padapter->mlmeextpriv\.ap_isolate\)\)\) \{(.*?_rtw_xmit_entry\(pkt, pnetdev\);\n\n\t+)if \(bmcast && \(pskb2 != NULL\)\) \{/if (_rtw_memcmp(ehdr->h_dest, adapter_mac_addr(padapter), ETH_ALEN) == _FALSE) {$1if (bmcast && (pskb2 != NULL) && rtw_rx_ap_may_forward(pskb2->data, pskb2->len, adapter_mac_addr(padapter), READ_ONCE(padapter->mlmeextpriv.ap_isolate))) {/s
 
 mutant regression 1313 (rx.rules): an AP forwards the frames rtw_rx_ap_may_forward() refuses, and only those
 file os_dep/linux/recv_linux.c
-perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{/if (!rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter))) {/
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\), READ_ONCE\(padapter->mlmeextpriv\.ap_isolate\)\)\) \{/if (!rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter), READ_ONCE(padapter->mlmeextpriv.ap_isolate))) {/
 
 mutant regression 1314 (rx.rules): an AP forwards a group-addressed frame whatever rtw_rx_ap_may_forward() says
 file os_dep/linux/recv_linux.c
-perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)\) \{/if (rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter)) || bmcast) {/
+perl s/if \(rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\), READ_ONCE\(padapter->mlmeextpriv\.ap_isolate\)\)\) \{/if (rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter), READ_ONCE(padapter->mlmeextpriv.ap_isolate)) || bmcast) {/
 
 mutant regression 1315 (rx.rules): an AP asks rtw_rx_ap_may_forward() with a length that is not the frame's
 file os_dep/linux/recv_linux.c
@@ -1967,7 +1967,7 @@ perl s/rtw_rx_ap_may_forward\(pkt->data, pkt->len, /rtw_rx_ap_may_forward(pkt->d
 
 mutant regression 1316 (rx.rules): an AP asks rtw_rx_ap_may_forward() with another address than the interface's
 file os_dep/linux/recv_linux.c
-perl s/rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\)\)/rtw_rx_ap_may_forward(pkt->data, pkt->len, ehdr->h_source)/
+perl s/rtw_rx_ap_may_forward\(pkt->data, pkt->len, adapter_mac_addr\(padapter\), READ_ONCE\(padapter->mlmeextpriv\.ap_isolate\)\)/rtw_rx_ap_may_forward(pkt->data, pkt->len, ehdr->h_source, READ_ONCE(padapter->mlmeextpriv.ap_isolate))/
 
 mutant regression 1317 (rx.rules): the branch of the frames an AP does not forward hands a group-addressed one to the transmit side all the same
 file os_dep/linux/recv_linux.c

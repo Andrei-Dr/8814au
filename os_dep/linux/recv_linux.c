@@ -539,7 +539,7 @@ void rtw_os_recv_indicate_pkt(_adapter *padapter, _pkt *pkt, union recv_frame *r
 			 * frame never does, whomever it is addressed to: it goes
 			 * up, as a frame for the AP itself.
 			 */
-			if (rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter))) {
+			if (rtw_rx_ap_may_forward(pkt->data, pkt->len, adapter_mac_addr(padapter), READ_ONCE(padapter->mlmeextpriv.ap_isolate))) {
 				/* RTW_INFO("not ap psta=%p, addr=%pM\n", psta, ehdr->h_dest); */
 
 				if (bmcast) {

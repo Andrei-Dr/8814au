@@ -111,8 +111,9 @@ static inline int rtw_rx_key_expected(int cipher_set, int ap_bss_keyed)
  * Whether an access point sends an MSDU it received back to the air: to the
  * station it is addressed to, or to its BSS when the address is a group's.
  * eth: the MSDU as an Ethernet frame of len bytes. own: this interface's
- * address. The caller finds whom the frame is for; this says whether it may
- * go there at all.
+ * address. isolate: the access point's owner asked that the stations of its
+ * BSS not reach each other through it. The caller finds whom the frame is
+ * for; this says whether it may go there at all.
  *
  * Never an 802.1X frame, whomever it is addressed to. 802.1X runs between
  * one station and the authenticator, and the gate above takes it from a
@@ -126,10 +127,11 @@ static inline int rtw_rx_key_expected(int cipher_set, int ap_bss_keyed)
  * Ethernet header: neither its type nor its destination can be read. All
  * of these go to the stack and nowhere else.
  */
-static inline int rtw_rx_ap_may_forward(const u8 *eth, u32 len, const u8 *own)
+static inline int rtw_rx_ap_may_forward(const u8 *eth, u32 len, const u8 *own, int isolate)
 {
 	if (len < RTW_RX_ETH_HLEN)
 		return 0;
+	(void)isolate;
 	if (eth[12] == (RTW_RX_ETH_P_PAE >> 8) && eth[13] == (RTW_RX_ETH_P_PAE & 0xff))
 		return 0;
 	if (rtw_rx_addr_equal(eth, own))

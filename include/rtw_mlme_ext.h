@@ -606,6 +606,16 @@ struct mlme_ext_priv {
 	 * (start_ap_mode()), so it outlives the stop. rtw_ap_stopping() reads it.
 	 */
 	u8 ap_stopping;
+	/*
+	 * The owner of the AP this interface runs asked that its stations not
+	 * reach each other through it (cfg80211_rtw_change_bss()): no frame of
+	 * one station goes back to the air for another or for the BSS
+	 * (rtw_rx_ap_may_forward()). Cleared at every entry into AP mode and
+	 * every AP stop (start_ap_mode(), stop_ap_mode()), so a new BSS does not
+	 * inherit it; the restart of the same BSS keeps it
+	 * (rtw_ap_restore_network()).
+	 */
+	u8 ap_isolate;
 
 #ifdef CONFIG_80211D
 	u8 update_channel_plan_by_ap_done;
