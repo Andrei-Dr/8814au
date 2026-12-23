@@ -1,0 +1,37 @@
+# A station's association request lists the rates it shares with the network
+# it joins. The network's list is what the scan entry keeps of the Supported
+# Rates and Extended Supported Rates elements of a beacon or probe response:
+# up to NDIS_802_11_LENGTH_RATES_EX values, and a value that stands there
+# twice is kept twice. The builder walks that list and stores every value the
+# station supports too (the compare leaves the basic-rate bit out) in an
+# array of its own, which holds NumRates values: fewer than the list can
+# hold. A value is stored only while the array has room, and the room is the
+# array's own size. The request carries at most what the array holds; what
+# the network's list holds beyond that is left out. A list in which no value
+# repeats does not reach the bound: the station's own set holds no more
+# values than the array.
+rule the rates a station shares with the network are stored inside the association request builder's own array, whatever the network's list holds
+in core/rtw_mlme_ext.c _issue_assocreq
+guard if \(index >= ARRAY_SIZE\(bssrate\)\) => break; before bssrate\[index\+\+\] =
+count 1 ARRAY_SIZE\(
+count 1 bssrate\[index
+only (^|[^_a-z])bssrate\[ => ^(unsigned char bssrate\[[A-Za-z0-9_]+\], sta_bssrate\[[A-Za-z0-9_]+\];|bssrate\[index\+\+\] = pmlmeinfo->network\.SupportedRates\[i\];)$
+
+# What the bound leaves as it was: the station's own set (get_rate_set()),
+# the walk over the whole of the network's list, the compare without the
+# basic-rate bit, the value stored as the network lists it, the request that
+# is not sent when no rate is shared, and the split into the Supported Rates
+# element (the first 8 values) and the Extended Supported Rates element (the
+# rest).
+rule the rates of an association request are chosen and sent as they were: the station's own set, the compare without the basic-rate bit, the network's value as listed, no request without a shared rate, 8 values and the rest
+in core/rtw_mlme_ext.c _issue_assocreq
+count 1 ^get_rate_set\(padapter, sta_bssrate, &sta_bssrate_len\);$
+count 2 ^for \(i = 0; i < NDIS_802_11_LENGTH_RATES_EX; i\+\+\) \{$
+count 1 ^for \(j = 0; j < sta_bssrate_len; j\+\+\) \{$
+count 1 ^if \(\(pmlmeinfo->network\.SupportedRates\[i\] \| IEEE80211_BASIC_RATE_MASK\) == \(sta_bssrate\[j\] \| IEEE80211_BASIC_RATE_MASK\)\) \{$
+count 1 ^bssrate\[index\+\+\] = pmlmeinfo->network\.SupportedRates\[i\];$
+count 1 ^bssrate_len = index;$
+guard if \(\(bssrate_len == 0\) && \(pmlmeinfo->network\.SupportedRates\[0\] != 0\)\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => goto exit; before rtw_set_ie\(pframe, _(EXT_)?SUPPORTEDRATES_IE_
+count 1 ^pframe = rtw_set_ie\(pframe, _SUPPORTEDRATES_IE_ , 8, bssrate, &\(pattrib->pktlen\)\);$
+count 1 ^pframe = rtw_set_ie\(pframe, _EXT_SUPPORTEDRATES_IE_ , \(bssrate_len - 8\), \(bssrate \+ 8\), &\(pattrib->pktlen\)\);$
+count 1 ^pframe = rtw_set_ie\(pframe, _SUPPORTEDRATES_IE_ , bssrate_len , bssrate, &\(pattrib->pktlen\)\);$
