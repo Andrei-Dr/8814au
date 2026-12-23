@@ -130,6 +130,20 @@ never defrag
 in core/rtw_recv.c rtw_alloc_recvframe
 never defrag
 
+# An association that ends in place moves its station's session first and
+# empties the station's defrag queue after that, under the queue's lock. A
+# fragment looked up in between is in the new session while the queue still
+# holds fragments of the one that ended: the queue keeps the session its
+# MSDU began in, and a fragment of another session does not join them.
+rule a fragment is joined only with fragments queued in the association it was looked up in
+in core/rtw_recv.c recvframe_chk_defrag
+need ^\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{$
+order \} else if \(psta->sta_recvpriv\.defrag_session != session\) \{ => recvframe_defrag_q_drop\(padapter, pdefrag_q\); => _exit_critical_bh\(&pdefrag_q->lock, &irqL\); => rtw_free_recvframe\(precv_frame, pfree_recv_queue\); => return NULL; => \} else if \(!recvframe_defrag_continues\(pdefrag_q, pfhdr, psta->sta_recvpriv\.defrag_start\)\) \{
+call psta->sta_recvpriv\.defrag_session = session; inside if \(fragnum == 0\) \{
+order psta->sta_recvpriv\.defrag_start = rtw_get_current_time\(\); => psta->sta_recvpriv\.defrag_session = session;
+in core/rtw_recv.c
+count 1 defrag_session = session;
+
 # The association request echoes the joined AP's HT capabilities element
 # through the driver's own 26-byte copy (pmlmeinfo->HT_caps): the AP's
 # length byte bounds neither the copy nor what is sent from it.
