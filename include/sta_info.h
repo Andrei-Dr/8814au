@@ -406,6 +406,7 @@ struct sta_info {
 	u8 alive_count;
 	_timer	pti_timer;
 	u8	TDLS_RSNIE[20];	/* Save peer's RSNIE, used for sending TDLS_SETUP_RSP */
+	u8	TDLS_RSNIE_len;	/* how much of TDLS_RSNIE the peer's last request filled: the answer echoes that */
 #endif /* CONFIG_TDLS */
 
 	/*

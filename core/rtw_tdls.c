@@ -777,7 +777,7 @@ u8 *rtw_tdls_set_rsnie(struct tdls_txmgmt *ptxmgmt, u8 *pframe, struct pkt_attri
 	else if (init == _TRUE)
 		return rtw_set_ie(pframe, _RSN_IE_2_, sizeof(TDLS_RSNIE), TDLS_RSNIE, &(pattrib->pktlen));
 	else
-		return rtw_set_ie(pframe, _RSN_IE_2_, sizeof(ptdls_sta->TDLS_RSNIE), ptdls_sta->TDLS_RSNIE, &(pattrib->pktlen));
+		return rtw_set_ie(pframe, _RSN_IE_2_, ptdls_sta->TDLS_RSNIE_len, ptdls_sta->TDLS_RSNIE, &(pattrib->pktlen));
 }
 
 u8 *rtw_tdls_set_ext_cap(u8 *pframe, struct pkt_attrib *pattrib)
@@ -1955,6 +1955,8 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 	if (ptdls_sta) {
 		txmgmt.dialog_token = *(ptr + 2);	/* Copy dialog token */
 		txmgmt.status_code = _STATS_SUCCESSFUL_;
+		/* nothing of an earlier request is echoed */
+		ptdls_sta->TDLS_RSNIE_len = 0;
 
 		/* Parsing information element */
 		for (j = FIXED_IE; j < parsing_length;) {
@@ -2007,6 +2009,8 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 
 					if (ccmp_included == 0)
 						txmgmt.status_code = _STATS_INVALID_RSNIE_;
+					else
+						ptdls_sta->TDLS_RSNIE_len = copy_len;
 				}
 				break;
 			case _EXT_CAP_IE_:

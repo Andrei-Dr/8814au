@@ -4671,3 +4671,19 @@ perl s/get_random_bytes\(ptdls_sta->ANonce, sizeof\(ptdls_sta->ANonce\)\);/{ u32
 mutant regression 2377 (tdls-rx.rules): a TDLS setup response's nonce is drawn over part of the field only
 file core/rtw_tdls.c
 perl s/get_random_bytes\(ptdls_sta->ANonce, sizeof\(ptdls_sta->ANonce\)\);/get_random_bytes(ptdls_sta->ANonce, 4);/
+
+mutant regression 2394 (tdls-rx.rules): a TDLS setup answer echoes the peer's element at the full size of its place
+file core/rtw_tdls.c
+perl s/_RSN_IE_2_, ptdls_sta->TDLS_RSNIE_len, ptdls_sta->TDLS_RSNIE,/_RSN_IE_2_, sizeof(ptdls_sta->TDLS_RSNIE), ptdls_sta->TDLS_RSNIE,/
+
+mutant regression 2395 (tdls-rx.rules): a TDLS setup request starts with what an earlier one kept
+file core/rtw_tdls.c
+perl s/\t\t\/\* nothing of an earlier request is echoed \*\/\n\t\tptdls_sta->TDLS_RSNIE_len = 0;\n//
+
+mutant regression 2396 (tdls-rx.rules): a TDLS setup request the station refuses for its element still sets what the answer echoes
+file core/rtw_tdls.c
+perl s/(\t+txmgmt\.status_code = _STATS_INVALID_RSNIE_;\n)\t+else\n(\t+ptdls_sta->TDLS_RSNIE_len = copy_len;\n)/$1$2/
+
+mutant regression 2397 (tdls-rx.rules): a TDLS setup answer echoes a length other than the one the copy kept
+file core/rtw_tdls.c
+perl s/ptdls_sta->TDLS_RSNIE_len = copy_len;/ptdls_sta->TDLS_RSNIE_len = pIE->Length;/
