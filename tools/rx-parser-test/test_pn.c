@@ -659,7 +659,10 @@ static void test_keyid(void)
 	 * station alone is decrypted with its transmitter's pairwise key and is
 	 * judged as pairwise; a group-addressed one is not, with the key number
 	 * its integrity element carries (an IGTK's, 4 or 5) or, in a mesh, the
-	 * ID of the key its encryption names.
+	 * ID of the key its encryption names. These cases model the rule: at the
+	 * call the key ID is two bits of the CCMP header, and a frame verified by
+	 * its integrity element never reaches it. The site itself is held by
+	 * tools/source-rules-test (rx.rules, regressions 2310 and 2311).
 	 */
 	CHECK(!rtw_rx_keyid_refused(1, 0),
 	      "an individually addressed protected management frame under key ID 0 is refused");

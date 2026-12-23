@@ -3820,7 +3820,7 @@ mutant regression 2310 (rx.rules): a group-addressed protected management frame 
 file core/rtw_recv.c
 perl s/if \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{/if (rtw_rx_keyid_refused(1, pattrib->key_index)) {/
 
-mutant regression 2311 (rx.rules): no protected management frame is judged, the individually addressed ones taken whatever key ID they name
+mutant regression 2311 (rx.rules): the individually addressed protected management frames taken whatever key ID they name
 file core/rtw_recv.c
 perl s/if \(rtw_rx_keyid_refused\(!is_bmc, pattrib->key_index\)\) \{/if (rtw_rx_keyid_refused(is_bmc, pattrib->key_index)) {/
 

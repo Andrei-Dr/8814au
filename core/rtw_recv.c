@@ -2173,8 +2173,8 @@ bip_verify:
 	/*
 	 * Sent to this station alone, the frame is decrypted with its
 	 * transmitter's pairwise key, installed under key ID 0 alone: one whose
-	 * CCMP header names another ID is refused here, before the key is looked
-	 * at or the replay counter read (rtw_rx_keyid_refused()). A
+	 * CCMP header names another ID is refused here, before the key's state
+	 * and bytes are read or the replay counter is (rtw_rx_keyid_refused()). A
 	 * group-addressed one (a mesh's) is named by its group key's ID.
 	 */
 	if (rtw_rx_keyid_refused(!is_bmc, pattrib->key_index)) {

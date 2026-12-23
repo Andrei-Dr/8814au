@@ -39,8 +39,8 @@ count 1 prxattrib->key_index = \(\(\(iv\[3\]\) >> 6\) & 0x3\) ;
 # The same for a protected management frame sent to this station alone: it is
 # decrypted with its transmitter's pairwise key (rtw_aes_decrypt()), installed
 # under key ID 0 alone. The refusal of another ID comes after the key ID is read
-# from the frame's CCMP header and before the key is looked at, the frame is
-# decrypted or its replay counter read. A group-addressed one (is_bmc: its
+# from the frame's CCMP header and before the key's state and bytes are read,
+# the frame is decrypted or its replay counter read. A group-addressed one (is_bmc: its
 # integrity element, or a mesh's group key) is not judged.
 rule an individually addressed protected management frame that names a key ID other than 0 is dropped and counted before it is decrypted
 in core/rtw_recv.c validate_mgmt_protect
