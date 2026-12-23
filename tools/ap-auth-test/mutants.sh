@@ -384,6 +384,8 @@ mutant "the mark of a request not built yet keeps the token of the request befor
 	's/\ttokens\[tid\] = 0;\n(\t\*waiting \|= \(u8\)\(1 << tid\);\n\}\n)/$1/'
 mutant "the data path marks its class again with the token of a request given up" rtw_mlme.c \
 	's/rtw_addba_req_queued\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.addba_req_token, \(u8\)priority\);/psta->htpriv.candidate_tid_bitmap |= BIT((u8)priority);/'
+mutant "a request that could not be queued keeps its class marked" rtw_mlme.c \
+	's/(\t\t\tif \(rtw_addbareq_cmd[^\n]*\n)\t\t\t\tpsta->htpriv\.candidate_tid_bitmap &= ~BIT\(\(u8\)priority\);/$1\t\t\t\t;/'
 
 rm -rf "$tmp"
 echo "ap-auth-test mutants: $total, $fail not killed"

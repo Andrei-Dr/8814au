@@ -2600,3 +2600,7 @@ perl s/rtw_addba_req_queued\(&psta->htpriv\.candidate_tid_bitmap, psta->htpriv\.
 mutant regression 2022 (block-ack.rules): the mark of a request not built yet keeps the token of the request before
 file include/rtw_ht.h
 perl s/\ttokens\[tid\] = 0;\n(\t\*waiting \|= \(u8\)\(1 << tid\);\n\}\n)/$1/
+
+mutant regression 2023 (block-ack.rules): a request the data path could not queue leaves its class marked
+file core/rtw_mlme.c
+perl s/(\t\t\tif \(rtw_addbareq_cmd\(padapter, \(u8\) priority, pattrib->ra\) != _SUCCESS\)\n)\t\t\t\tpsta->htpriv\.candidate_tid_bitmap &= ~BIT\(\(u8\)priority\);/$1\t\t\t\t;/
