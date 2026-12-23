@@ -20,8 +20,16 @@
 /*
  * Fill the RX attributes of a packet the aggregate parser accepted. Lengths,
  * the error bits, the rate and the packet kind come from the parser's view;
- * the fields read from the descriptor here are flags and small counters that
- * size or locate nothing.
+ * the fields read from the descriptor here are flags and small counters.
+ * Three of them shape the frame's copy before its header is read
+ * (rtw_os_alloc_recvframe()): the more-fragments bit and the fragment number
+ * pick the size of its allocation, the QoS bit its alignment shift. The copy
+ * holds the frame whatever they say. validate_recv_frame() then takes the
+ * fragment number and the more-fragments bit from the frame header, and the
+ * QoS bit for a data frame; a management or control frame keeps the
+ * descriptor's QoS bit. A frame received in monitor mode never reaches
+ * validate_recv_frame(): it keeps all three, and its radiotap fragment flag
+ * is the descriptor's more-fragments bit.
  */
 void rtl8814a_rx_fill_attrib(struct rx_pkt_attrib *pattrib, const struct rtl8814a_rx_pkt *pkt)
 {
