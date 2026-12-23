@@ -219,21 +219,24 @@ void dump_st_ctl(void *sel, struct st_ctl_t *st_ctl)
 #define STA_KEEP_LOCKS (4 + 6 + 2 + TID_NUM)
 #define STA_KEEP_MAX (STA_KEEP_TIMERS + STA_KEEP_LOCKS)
 
-static void rtw_stainfo_zero(struct sta_info *psta)
+/* one member of the entry on a keep list of max: one past its end would be zeroed, so say so at the first pool setup instead */
+static void rtw_stainfo_keep_one(struct rtw_zero_keep *keep, int *n, int max, struct sta_info *psta, const void *m, size_t len)
 {
-	/* 32 bits each: the table is on the stack of whoever allocates a station, the RX path included */
-	struct rtw_zero_keep keep[STA_KEEP_MAX];
-	u8 *base = (u8 *)psta;
+	if (*n < max) {
+		keep[*n].off = (u32)((const u8 *)m - (const u8 *)psta);
+		keep[*n].len = (u32)len;
+		(*n)++;
+	} else {
+		rtw_warn_on(1);
+	}
+}
+
+/* what every reset of an entry keeps, onto keep[] of max: returns how many */
+static int rtw_stainfo_keep(struct sta_info *psta, struct rtw_zero_keep *keep, int max)
+{
 	int n = 0, i;
 
-/* a member past the end of keep[] would be zeroed: say so at the first pool setup instead */
-#define KEEP(m) do { \
-		if (n < STA_KEEP_MAX) { \
-			keep[n].off = (u32)((u8 *)&(m) - base); keep[n].len = (u32)sizeof(m); n++; \
-		} else { \
-			rtw_warn_on(1); \
-		} \
-	} while (0)
+#define KEEP(m) rtw_stainfo_keep_one(keep, &n, max, psta, &(m), sizeof(m))
 	KEEP(psta->padapter);
 	KEEP(psta->session);
 	KEEP(psta->addba_retry_timer);
@@ -270,12 +273,76 @@ static void rtw_stainfo_zero(struct sta_info *psta)
 	KEEP(psta->sta_recvpriv.lock);
 	KEEP(psta->sta_recvpriv.defrag_q.lock);
 #undef KEEP
+	return n;
+}
+
+static void rtw_stainfo_zero(struct sta_info *psta)
+{
+	/* 32 bits each: the table is on the stack of whoever allocates a station, the RX path included */
+	struct rtw_zero_keep keep[STA_KEEP_MAX];
 
 	/*
 	 * A lock has no size on a kernel for one CPU, and then shares its
 	 * offset with the member after it, a timer or the work among them:
 	 * rtw_zero_keep() takes such a list.
 	 */
+	rtw_zero_keep(psta, sizeof(*psta), keep, rtw_stainfo_keep(psta, keep, STA_KEEP_MAX));
+}
+
+/*
+ * What the group entry's restart in place keeps besides
+ * (rtw_bcmc_sta_restart()): the entry stays hashed and named by bcmc_entry
+ * through it, and its holders keep using it. So every list node and queue
+ * head stays as the restart's drain left it, each emptied under its own
+ * lock (a head pointed at itself under another lock is a write its own
+ * lock's holders do not see), with the counts that go with them, whose
+ * writers hold the same locks; the hash node and the address, by which it is
+ * found; the TX packet number, one counter under tx_key_lock for the life
+ * of the table and never lowered; and the transmit key's byte, held from the
+ * restart's first step and moved on in its last, so that a frame bound
+ * before it is stale after it.
+ */
+/* list, hash and the two AP lists; address; sleep queue, its count, frames held back; four TX queues with node and count; legacy_dz, apsd; defragment queue; a reorder queue per TID; trackers; number; byte */
+#define STA_KEEP_IN_PLACE (4 + 1 + 3 + 3 * 4 + 2 + 1 + TID_NUM + 1 + 2)
+
+static void rtw_stainfo_zero_in_place(struct sta_info *psta)
+{
+	struct rtw_zero_keep keep[STA_KEEP_MAX + STA_KEEP_IN_PLACE];
+	int max = STA_KEEP_MAX + STA_KEEP_IN_PLACE;
+	int n = rtw_stainfo_keep(psta, keep, STA_KEEP_MAX), i;
+
+#define KEEP(m) rtw_stainfo_keep_one(keep, &n, max, psta, &(m), sizeof(m))
+	KEEP(psta->list);
+	KEEP(psta->hash_list);
+#ifdef CONFIG_AP_MODE
+	KEEP(psta->asoc_list);
+	KEEP(psta->auth_list);
+#endif
+	KEEP(psta->cmn.mac_addr);
+	KEEP(psta->sleep_q.queue);
+	KEEP(psta->sleepq_len);
+	KEEP(psta->tx_queue.queue);
+	KEEP(psta->sta_xmitpriv.be_q.tx_pending);
+	KEEP(psta->sta_xmitpriv.be_q.sta_pending.queue);
+	KEEP(psta->sta_xmitpriv.be_q.qcnt);
+	KEEP(psta->sta_xmitpriv.bk_q.tx_pending);
+	KEEP(psta->sta_xmitpriv.bk_q.sta_pending.queue);
+	KEEP(psta->sta_xmitpriv.bk_q.qcnt);
+	KEEP(psta->sta_xmitpriv.vi_q.tx_pending);
+	KEEP(psta->sta_xmitpriv.vi_q.sta_pending.queue);
+	KEEP(psta->sta_xmitpriv.vi_q.qcnt);
+	KEEP(psta->sta_xmitpriv.vo_q.tx_pending);
+	KEEP(psta->sta_xmitpriv.vo_q.sta_pending.queue);
+	KEEP(psta->sta_xmitpriv.vo_q.qcnt);
+	KEEP(psta->sta_xmitpriv.legacy_dz);
+	KEEP(psta->sta_xmitpriv.apsd);
+	KEEP(psta->sta_recvpriv.defrag_q.queue);
+	for (i = 0; i < TID_NUM; i++)
+		KEEP(psta->recvreorder_ctrl[i].pending_recvframe_queue.queue);
+	KEEP(psta->st_ctl.tracker_q.queue);
+	KEEP(psta->dot11txpn);
+	KEEP(psta->sta_xmitpriv.tx_key_gen);
+#undef KEEP
 	rtw_zero_keep(psta, sizeof(*psta), keep, n);
 }
 
@@ -1017,16 +1084,13 @@ bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *ad
 }
 
 /*
- * The broadcast station always finds an entry. It is taken first, by the
- * init (rtw_init_drv_sw()), and it is freed and taken again while the
- * adapter runs (start_ap_mode(), rtw_free_assoc_resources(), the switch
- * from an access point to a station in
- * rtw_set_802_11_infrastructure_mode()), with any other station allocated
- * in between. So while its entry is back in the pool, the last free entry
- * is kept for it: then there is a free entry whenever it is taken. Each
- * adapter has a table of its own, with one broadcast station: one entry is
- * kept, no more. It is told by bcmc_entry, which only rtw_init_bcmc_stainfo()
- * sets, not by its address: any other allocation is held to the rule.
+ * The broadcast station's entry is taken once, by the init
+ * (rtw_init_drv_sw(), the first allocation of the table), and goes with the
+ * table: while the adapter runs it is started over in place
+ * (rtw_init_bcmc_stainfo()) and never freed (rtw_sta_retire() refuses it).
+ * So it never asks the pool for an entry again, and the pool keeps none
+ * for it. It is told by bcmc_entry, which only its allocation sets, not by
+ * its address.
  *
  * Takes an entry out of the pool, or returns NULL. Under sta_hash_lock.
  */
@@ -1037,9 +1101,6 @@ static struct sta_info *rtw_sta_entry_get(struct sta_priv *pstapriv, bool bcmc)
 
 	if (_rtw_queue_empty(&pstapriv->free_sta_queue) == _TRUE)
 		return NULL;
-	/* one entry free and the broadcast station not out of the pool: the entry is its own */
-	if (!bcmc && !pstapriv->bcmc_entry && get_next(get_next(phead)) == phead)
-		return NULL;
 
 	psta = LIST_CONTAINOR(get_next(phead), struct sta_info, list);
 	rtw_list_delete(&psta->list);
@@ -1048,7 +1109,7 @@ static struct sta_info *rtw_sta_entry_get(struct sta_priv *pstapriv, bool bcmc)
 	return psta;
 }
 
-/* An entry goes back into the pool: the broadcast station's is kept for it from here (rtw_sta_entry_get()). */
+/* An entry goes back into the pool. Never the broadcast station's (rtw_sta_entry_get()); were it, the next rtw_init_bcmc_stainfo() takes one again. */
 static void rtw_sta_entry_put(struct sta_priv *pstapriv, struct sta_info *psta)
 {
 	_irqL irqL;
@@ -1060,13 +1121,68 @@ static void rtw_sta_entry_put(struct sta_priv *pstapriv, struct sta_info *psta)
 	_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL);
 }
 
+/*
+ * The fields of an entry's new use that are not list heads: an allocation
+ * sets them after it zeroed the entry and pointed its heads at themselves,
+ * and the group entry's restart in place after it zeroed the rest
+ * (rtw_bcmc_sta_restart()). Under sta_hash_lock.
+ */
+static void rtw_stainfo_start_use(struct sta_priv *pstapriv, struct sta_info *psta)
+{
+	struct recv_reorder_ctrl *preorder_ctrl;
+	int i;
+
+	/* no frame received yet: a first frame with sequence number 0 must not look like a duplicate */
+	for (i = 0; i < 16; i++) {
+		rtw_rx_dup_init(&psta->sta_recvpriv.rxcache.tid_rxseq[i]);
+		rtw_rx_dup_init(&psta->sta_recvpriv.bmc_tid_rxseq[i]);
+	}
+	rtw_rx_dup_init(&psta->sta_recvpriv.nonqos_rxseq);
+	rtw_rx_dup_init(&psta->sta_recvpriv.nonqos_bmc_rxseq);
+
+	/* for A-MPDU Rx reordering buffer control */
+	for (i = 0; i < 16 ; i++) {
+		preorder_ctrl = &psta->recvreorder_ctrl[i];
+		preorder_ctrl->padapter = pstapriv->padapter;
+		preorder_ctrl->tid = i;
+		preorder_ctrl->enable = _FALSE;
+		preorder_ctrl->indicate_seq = 0xffff;
+		preorder_ctrl->started = 0;
+		preorder_ctrl->plain_seq = 0xffff;
+		preorder_ctrl->trusted_seq = 0xffff;
+		preorder_ctrl->bar_reach = 0xffff;
+		#ifdef DBG_RX_SEQ
+		RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_CLEAR indicate_seq:%d\n"
+			, FUNC_ADPT_ARG(pstapriv->padapter), i, preorder_ctrl->indicate_seq);
+		#endif
+		preorder_ctrl->wend_b = 0xffff;
+		/* preorder_ctrl->wsize_b = (NR_RECVBUFF-2); */
+		preorder_ctrl->wsize_b = 64;/* 64; */
+		preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
+	}
+
+	/* init for DM */
+	psta->cmn.rssi_stat.rssi = (-1);
+	psta->cmn.rssi_stat.rssi_cck = (-1);
+	psta->cmn.rssi_stat.rssi_ofdm = (-1);
+#ifdef CONFIG_ATMEL_RC_PATCH
+	psta->flag_atmel_rc = 0;
+#endif
+	/* init for the sequence number of received management frame */
+	psta->RxMgmtFrameSeqNum = 0xffff;
+	rtw_sta_stats_reset(pstapriv->padapter, psta);
+
+	rtw_alloc_macid(pstapriv->padapter, psta);
+
+	psta->tx_q_enable = 0;
+}
+
 static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const u8 *hwaddr, bool bcmc)
 {
 	_irqL irqL2;
 	s32	index;
 	_list	*phash_list;
 	struct sta_info	*psta;
-	struct recv_reorder_ctrl *preorder_ctrl;
 	int i = 0;
 
 
@@ -1106,56 +1222,10 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 
 		/* _exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL2); */
 
-		/* no frame received yet: a first frame with sequence number 0 must not look like a duplicate */
-		for (i = 0; i < 16; i++) {
-			rtw_rx_dup_init(&psta->sta_recvpriv.rxcache.tid_rxseq[i]);
-			rtw_rx_dup_init(&psta->sta_recvpriv.bmc_tid_rxseq[i]);
-		}
-		rtw_rx_dup_init(&psta->sta_recvpriv.nonqos_rxseq);
-		rtw_rx_dup_init(&psta->sta_recvpriv.nonqos_bmc_rxseq);
-
+		rtw_stainfo_start_use(pstapriv, psta);
 		/* the station's timers and TX queue work were set up with the pool: rtw_stainfo_zero() */
-
-		/* for A-MPDU Rx reordering buffer control */
-		for (i = 0; i < 16 ; i++) {
-			preorder_ctrl = &psta->recvreorder_ctrl[i];
-			preorder_ctrl->padapter = pstapriv->padapter;
-			preorder_ctrl->tid = i;
-			preorder_ctrl->enable = _FALSE;
-			preorder_ctrl->indicate_seq = 0xffff;
-			preorder_ctrl->started = 0;
-			preorder_ctrl->plain_seq = 0xffff;
-			preorder_ctrl->trusted_seq = 0xffff;
-			preorder_ctrl->bar_reach = 0xffff;
-			#ifdef DBG_RX_SEQ
-			RTW_INFO("DBG_RX_SEQ "FUNC_ADPT_FMT" tid:%u SN_CLEAR indicate_seq:%d\n"
-				, FUNC_ADPT_ARG(pstapriv->padapter), i, preorder_ctrl->indicate_seq);
-			#endif
-			preorder_ctrl->wend_b = 0xffff;
-			/* preorder_ctrl->wsize_b = (NR_RECVBUFF-2); */
-			preorder_ctrl->wsize_b = 64;/* 64; */
-			preorder_ctrl->ampdu_size = RX_AMPDU_SIZE_INVALID;
-
-			_rtw_init_listhead(&preorder_ctrl->pending_recvframe_queue.queue);
-
-
-		}
-
-
-		/* init for DM */
-		psta->cmn.rssi_stat.rssi = (-1);
-		psta->cmn.rssi_stat.rssi_cck = (-1);
-		psta->cmn.rssi_stat.rssi_ofdm = (-1);
-#ifdef CONFIG_ATMEL_RC_PATCH
-		psta->flag_atmel_rc = 0;
-#endif
-		/* init for the sequence number of received management frame */
-		psta->RxMgmtFrameSeqNum = 0xffff;
-		rtw_sta_stats_reset(pstapriv->padapter, psta);
-
-		rtw_alloc_macid(pstapriv->padapter, psta);
-
-		psta->tx_q_enable = 0;
+		for (i = 0; i < TID_NUM; i++)
+			_rtw_init_listhead(&psta->recvreorder_ctrl[i].pending_recvframe_queue.queue);
 		_rtw_init_listhead(&psta->tx_queue.queue);
 	}
 
@@ -1499,6 +1569,12 @@ static void rtw_sta_drain_all(const struct rtw_sta_drain_arg *arg)
  * that session. An entry given back, or another station's by now, or the same
  * station's next association in place, is left alone.
  *
+ * The group entry is no caller's to free: it is the table's for the
+ * adapter's life, started over in place (rtw_init_bcmc_stainfo()). A
+ * caller that holds it by a lookup that maps a group address to it, or by
+ * bcmc_entry, is refused, and the entry stays hashed and named: a holder of
+ * it dereferences the lookup with no test.
+ *
  * Returns whether this call took the entry.
  */
 static bool rtw_sta_retire(_adapter *padapter, struct sta_info *psta, const u32 *session, struct rtw_sta_drain_arg *arg)
@@ -1512,10 +1588,11 @@ static bool rtw_sta_retire(_adapter *padapter, struct sta_info *psta, const u32 
 
 	is_pre_link_sta = rtw_is_pre_link_sta(pstapriv, psta->cmn.mac_addr);
 
-	/* the claim, in the hold that unhashes: see above */
+	/* the claim, in the hold that unhashes: see above; never the group entry's */
 	_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
-	if (session ? !rtw_sta_session_same(psta->session, *session)
-		    : (!rtw_sta_session_live(psta->session) && rtw_is_list_empty(&psta->hash_list))) {
+	if (psta == pstapriv->bcmc_entry
+	    || (session ? !rtw_sta_session_same(psta->session, *session)
+			: (!rtw_sta_session_live(psta->session) && rtw_is_list_empty(&psta->hash_list)))) {
 		_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL0);
 		return false;
 	}
@@ -1619,6 +1696,78 @@ static void rtw_sta_reap(const struct rtw_sta_drain_arg *arg)
 
 		rtw_sta_entry_put(pstapriv, psta);
 	}
+}
+
+/*
+ * The group entry started over in place: at an AP's start and stop and at
+ * a change of mode (rtw_init_bcmc_stainfo(), stop_ap_mode()). The entry is
+ * taken once, at the adapter's init, and goes with the table: it asks the
+ * pool for nothing, so a table full of stations, or of stations retired and
+ * not yet reaped, cannot starve it. It stays hashed and named by bcmc_entry
+ * throughout, for the holders that look it up with no test, and none of its
+ * list nodes or queue heads is pointed at itself (rtw_stainfo_zero_in_place()).
+ *
+ * In order:
+ * 1. One hold of sta_hash_lock: lookups cached before see the table moved;
+ *    the transmit key's byte held (rtw_tx_key_sta_end(), under
+ *    tx_key_lock), so from here every data frame bound to the entry is
+ *    refused; the table's floor raised to the entry's last packet number;
+ *    then a new session, so a holder of the old one finds it over, and
+ *    whoever sees the new one sees the hold.
+ * 2. Everything the entry holds, each structure under its own lock: the
+ *    free's own table (rtw_sta_drains[]), which takes the group's bits in
+ *    the power-save maps with its sleep queue; then the HAL id, given back
+ *    as the free gave it back.
+ * 3. The plain fields zeroed, as an allocation zeroes them, but for what
+ *    the entry keeps in place (rtw_stainfo_zero_in_place()).
+ * 4. Under sta_hash_lock, the fields of a new use (rtw_stainfo_start_use(),
+ *    which takes the HAL id again as the allocation takes it); last, in one
+ *    hold of tx_key_lock inside it, the packet number becomes the larger of
+ *    itself and the floor (never lowered: the robust management path draws
+ *    a group number without looking at the hold, so only one counter under
+ *    one lock keeps a number from coming twice under one key), and the
+ *    byte moves on and is released (rtw_tx_key_switch()): a frame bound
+ *    before the restart is stale after it.
+ *
+ * Sleeps nowhere: spinlocks, and the free's table, whose timer cancels spin
+ * on timers the group entry never arms. Called in process context or from
+ * the command thread, with pmlmepriv->lock held or not; inside it, the
+ * order is pmlmepriv->lock, sta_hash_lock, tx_key_lock, each drain's lock
+ * alone: the locks the free of the group entry took in that hold at an
+ * AP's start and at the end of an IBSS.
+ */
+void rtw_bcmc_sta_restart(_adapter *padapter, struct sta_info *psta)
+{
+	struct sta_priv *pstapriv = &padapter->stapriv;
+	struct sta_xmit_priv *sx = &psta->sta_xmitpriv;
+	struct rtw_sta_drain_arg arg;
+	unsigned long flags;
+	_irqL irqL0;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	pstapriv->sta_hash_gen++;
+	pstapriv->tx_pn_floor = rtw_tx_key_pn_floor(pstapriv->tx_pn_floor, rtw_tx_key_sta_end(psta));
+	WRITE_ONCE(psta->session, rtw_sta_session_issue(&pstapriv->session_last));
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+
+#ifdef CONFIG_RTW_80211K
+	rm_post_event(padapter, RM_ID_FOR_ALL(psta->cmn.aid), RM_EV_cancel);
+#endif
+	arg.padapter = padapter;
+	arg.psta = psta;
+	arg.is_pre_link_sta = _FALSE;
+	rtw_sta_drain_all(&arg);
+	rtw_release_macid(padapter, psta);
+
+	rtw_stainfo_zero_in_place(psta);
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
+	rtw_stainfo_start_use(pstapriv, psta);
+	spin_lock_irqsave(&sx->tx_key_lock, flags);
+	psta->dot11txpn.val = rtw_tx_key_pn_floor(psta->dot11txpn.val, pstapriv->tx_pn_floor);
+	WRITE_ONCE(sx->tx_key_gen, rtw_tx_key_switch(sx->tx_key_gen));
+	spin_unlock_irqrestore(&sx->tx_key_lock, flags);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL0);
 }
 
 /*
@@ -1779,12 +1928,16 @@ u32 rtw_init_bcmc_stainfo(_adapter *padapter)
 	/* _queue	*pstapending = &padapter->xmitpriv.bm_pending; */
 
 
-	/* the one allocation of the broadcast station, held to the pool's rule as such */
-	psta = rtw_alloc_stainfo_entry(pstapriv, bcast_addr, true);
-
-	if (psta == NULL) {
-		res = _FAIL;
-		goto exit;
+	/* taken once, at the adapter's init; from then on started over in place (rtw_bcmc_sta_restart()) */
+	psta = pstapriv->bcmc_entry;
+	if (psta) {
+		rtw_bcmc_sta_restart(padapter, psta);
+	} else {
+		psta = rtw_alloc_stainfo_entry(pstapriv, bcast_addr, true);
+		if (psta == NULL) {
+			res = _FAIL;
+			goto exit;
+		}
 	}
 #ifdef CONFIG_BEAMFORMING
 	psta->cmn.bf_info.g_id = 63;

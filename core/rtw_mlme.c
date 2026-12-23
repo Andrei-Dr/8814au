@@ -1954,16 +1954,9 @@ void rtw_free_assoc_resources(_adapter *adapter, u8 lock_scanned_queue)
 	}
 
 	if (check_fwstate(pmlmepriv, WIFI_ADHOC_STATE | WIFI_ADHOC_MASTER_STATE)) {
-		struct sta_info *psta;
-
 		rtw_free_all_stainfo(adapter);
 
-		psta = rtw_get_bcmc_stainfo(adapter);
-		/* _enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL);		 */
-		rtw_free_stainfo(adapter, psta);
-		/* _exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL);		 */
-
-		/* cannot fail: the pool keeps an entry for it while it is out (rtw_sta_entry_get()) */
+		/* the group entry started over in place: it asks the pool for nothing (rtw_bcmc_sta_restart()) */
 		rtw_init_bcmc_stainfo(adapter);
 	}
 

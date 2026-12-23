@@ -492,7 +492,7 @@ audit() {
 			bad=1
 		}
 	done
-	grep -Fq '			preorder_ctrl->trusted_seq = 0xffff;' "$root/core/rtw_sta_mgt.c" || {
+	grep -Fq '		preorder_ctrl->trusted_seq = 0xffff;' "$root/core/rtw_sta_mgt.c" || {
 		echo "core/rtw_sta_mgt.c must set a station's TIDs up without a note of where a session begins"
 		bad=1
 	}
@@ -554,7 +554,7 @@ negative "a new session keeps the old reach" \
 negative "an ended session keeps its reach" \
 	's/(\tpreorder_ctrl->plain_seq = 0xffff;\n\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);\n)\tpreorder_ctrl->bar_reach = 0xffff;\n/$1/'
 negative "a new station's TIDs keep a reach from before" \
-	's/\t\t\tpreorder_ctrl->bar_reach = 0xffff;\n//' core/rtw_sta_mgt.c
+	's/\t\tpreorder_ctrl->bar_reach = 0xffff;\n//' core/rtw_sta_mgt.c
 negative "another place writes the reach" \
 	's/(\tpreorder_ctrl->indicate_seq = start_seq;\n)/$1\tpreorder_ctrl->bar_reach = start_seq;\n/'
 negative "no frame is ever stale for the window" \
@@ -742,7 +742,7 @@ negative "the end of the association keeps the note" \
 negative "the end of a session keeps the note" \
 	's/\tWRITE_ONCE\(preorder_ctrl->trusted_seq, 0xffff\);\n(\t\/\* after the deliveries)/$1/'
 negative "a new station's TIDs keep a note from before" \
-	's/\t\t\tpreorder_ctrl->trusted_seq = 0xffff;\n//' core/rtw_sta_mgt.c
+	's/\t\tpreorder_ctrl->trusted_seq = 0xffff;\n//' core/rtw_sta_mgt.c
 negative "an unvouched frame notes where a session begins" \
 	's/if \(preorder_ctrl && trust == RTW_RX_TRUSTED && READ_ONCE/if (preorder_ctrl \&\& READ_ONCE/'
 negative "a frame past a running session notes where the next begins" \

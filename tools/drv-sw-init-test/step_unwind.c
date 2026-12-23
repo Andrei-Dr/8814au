@@ -432,6 +432,14 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 	return (struct sta_info *)t_alloc(sizeof(struct sta_info), 'm');
 }
 
+/* the group entry started over: never on the init, whose table has none yet */
+static void rtw_bcmc_sta_restart(_adapter *padapter, struct sta_info *psta)
+{
+	(void)padapter;
+	(void)psta;
+	CHECK(0, "the init started over a group entry it never took");
+}
+
 /* the power control's helpers: none of them allocates but the workqueue */
 #define adapter_to_pwrctl(a) (&(a)->pwrctl)
 #define is_primary_adapter(a) (!(a)->virtual_iface)

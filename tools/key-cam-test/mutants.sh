@@ -217,6 +217,8 @@ mutant "mi: an interface names CAM entry 0 as its broadcast entry before it has 
 	's/\t\tmacid_ctl->iface_bmc\[i\] = INVALID_SEC_MAC_CAM_ID;\n//'
 mutant "mi: a free lets an interface's broadcast entry go while its station stays" $U \
 	's/\t\tif \(macid_ctl->iface_bmc\[i\] == cam_id\)\n\t\t\treturn;\n//'
+mutant "mi: a stopping AP's broadcast station takes an AP's own id and CAM entry" $U \
+	's/\n\t\t    \|\| \(\(MLME_IS_AP\(padapter\) \|\| MLME_IS_MESH\(padapter\)\) && padapter->mlmeextpriv\.ap_stopping\)\)/)/'
 mutant "mi: the broadcast station's release frees the entry before the interface lets it go" $A \
 	's/(\t\trtw_iface_bcmc_id_set\(padapter, INVALID_SEC_MAC_CAM_ID\);\t\/\*init default value\*\/\n)(\t\trtw_camid_free\(padapter, cam_id\);\n)/$2$1/'
 mutant "mi: an AP without a broadcast entry writes past the table" $E \

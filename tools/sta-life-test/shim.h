@@ -226,6 +226,7 @@ struct sta_info {
 		_lock tx_key_lock;
 		u8 tx_key_gen;
 		struct tx_servq vo_q, vi_q, be_q, bk_q;
+		_list legacy_dz, apsd;
 	} sta_xmitpriv;
 	_queue tx_queue;
 	_queue sleep_q;

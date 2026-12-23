@@ -5470,3 +5470,7 @@ perl s/\t\t\tif \(psta->cmn\.mac_id < ODM_ASSOCIATE_ENTRY_NUM\n\t\t\t    && (pod
 mutant regression 2072 (station.rules): a second clear of a station's phydm row, outside the test
 file hal/hal_dm.c
 perl s/(\t\t\t\tphydm_cmn_sta_info_hook\(podmpriv, psta->cmn\.mac_id, NULL\);\n\t\t\t\}\n)/$1\t\t\tphydm_cmn_sta_info_hook(podmpriv, psta->cmn.mac_id, NULL);\n/
+
+mutant regression 2073 (station.rules): the retire takes the group entry when a holder frees it
+file core/rtw_sta_mgt.c
+perl s/\tif \(psta == pstapriv->bcmc_entry\n\t    \|\| \(session \? !rtw_sta_session_same\(psta->session, \*session\)\n\t\t\t: \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\)\) \{\n/\tif (session ? !rtw_sta_session_same(psta->session, *session)\n\t\t    : (!rtw_sta_session_live(psta->session) \&\& rtw_is_list_empty(\&psta->hash_list))) {\n/

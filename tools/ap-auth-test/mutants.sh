@@ -424,13 +424,13 @@ mutant "an AP's association never moves the session" $S \
 
 # an entry is given back once, by the holder whose association it still is (rtw_sta_entry_free() and its three holders)
 mutant "the free takes an entry whatever its holder means" $S \
-	's/\tif \(session \? !rtw_sta_session_same\(psta->session, \*session\)\n[^\n]*\n\t\t_exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\);\n\t\treturn false;\n\t\}\n//'
+	's/\tif \(psta == pstapriv->bcmc_entry\n[^\n]*\n[^\n]*\n\t\t_exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\);\n\t\treturn false;\n\t\}\n//'
 mutant "a free by session takes the entry as a free by pointer does" $S \
-	's/\tif \(session \? !rtw_sta_session_same\(psta->session, \*session\)\n/\tif (0 ? 0\n/'
+	's/\t    \|\| \(session \? !rtw_sta_session_same\(psta->session, \*session\)\n/\t    || (0 ? 0\n/'
 mutant "a free by pointer is refused for every entry whose session ended" $S \
-	's/\(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{/(!rtw_sta_session_live(psta->session))) {/'
+	's/\(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\)\) \{/(!rtw_sta_session_live(psta->session)))) {/'
 mutant "a free by pointer is refused for every entry that is unhashed" $S \
-	's/\(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{/(rtw_is_list_empty(\&psta->hash_list))) {/'
+	's/\(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\)\) \{/(rtw_is_list_empty(\&psta->hash_list)))) {/'
 mutant "a refused Authentication frame frees by the pointer of its lookup" $M \
 	's/rtw_free_stainfo_session\(padapter, pstat, session\);/rtw_free_stainfo(padapter, pstat);/'
 mutant "the expiry of the authentication list frees by pointer" rtw_ap.c \

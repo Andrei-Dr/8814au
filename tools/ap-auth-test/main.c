@@ -1569,11 +1569,13 @@ static void test_free_and_the_power_save_maps(void)
 	table_ok("free of entries with the last id and with one past it");
 
 	/*
-	 * The group's own entry goes (the AP stops, or starts again): its
-	 * sleep queue is emptied and its bits go with it, in the same hold.
-	 * The entry is told by the table's bcmc_entry, as the pool tells it,
-	 * not by its address: the fixture's own broadcast entry is made as a
-	 * station's and takes nothing with it.
+	 * The group's own entry is never freed: a free of it is refused and
+	 * touches nothing. It is started over in place (the AP stops, or
+	 * starts again): its sleep queue is emptied and its bits go with it, in
+	 * the same hold, by the free's own row, run once. The entry is told by
+	 * the table's bcmc_entry, as the pool tells it, not by its address: the
+	 * fixture's own broadcast entry is made as a station's and takes
+	 * nothing with it.
 	 */
 	world();
 	b = asleep(STA_B, 1);
@@ -1582,13 +1584,17 @@ static void test_free_and_the_power_save_maps(void)
 	g = rtw_alloc_stainfo_entry(sp, BCAST, true);
 	CHECK(g && sp->bcmc_entry == g && g->cmn.aid == 0, "maps: the group's entry");
 	rtw_free_stainfo(&ad, g);
-	CHECK(IN_NONE(0), "free of the group's entry: its bits stay over an emptied queue (asleep %d, buffered %d)",
+	CHECK(IN_BOTH(0) && IN_BOTH(1) && tim.clears == 0, "free of the group's entry: not refused, %d writes to the maps", tim.clears);
+	CHECK(sp->bcmc_entry == g && !rtw_is_list_empty(&g->hash_list), "free of the group's entry: the table no longer names it");
+	rtw_bcmc_sta_restart(&ad, g);
+	CHECK(IN_NONE(0), "restart of the group's entry: its bits stay over an emptied queue (asleep %d, buffered %d)",
 	      map_bit(sp->sta_dz_bitmap, 0), map_bit(sp->tim_bitmap, 0));
-	CHECK(IN_BOTH(1), "free of the group's entry: a station's bits cleared");
-	CHECK(tim.clears == 2 * FREE_HALVES && tim.unlocked == 0, "free of the group's entry: %d writes to the maps, %d outside the transmit lock",
+	CHECK(IN_BOTH(1), "restart of the group's entry: a station's bits cleared");
+	CHECK(tim.clears == 2 && tim.unlocked == 0, "restart of the group's entry: %d writes to the maps, %d outside the transmit lock",
 	      tim.clears, tim.unlocked);
-	CHECK(sp->bcmc_entry == NULL, "free of the group's entry: the table still names it");
-	table_ok("free of the group's entry");
+	CHECK(sp->bcmc_entry == g && !rtw_is_list_empty(&g->hash_list), "restart of the group's entry: the table no longer names it");
+	rtw_free_stainfo(&ad, b);
+	table_ok("restart of the group's entry");
 
 	/* two sleeping stations: each free takes that station's bits and no other's, and the group's stay to the end */
 	world();
@@ -4365,10 +4371,21 @@ static int unanswered(const u8 *mac)
 	return !rtw_get_stainfo(sp, mac) && out.auth == 0;
 }
 
-/* no entry is free for a station: the pool keeps its last one for the group's */
+/*
+ * The room cases' table: the group's entry is taken first, as the init
+ * takes it (rtw_init_drv_sw()), and stays the table's; the pool keeps no
+ * entry for it.
+ */
+static void world_with_group(void)
+{
+	world();
+	CHECK(rtw_alloc_stainfo_entry(sp, BCAST, true) == sp->bcmc_entry && sp->bcmc_entry, "room: the group's entry");
+}
+
+/* no entry is free for a station */
 static int full(void)
 {
-	return pool_len() == 1 && sp->asoc_sta_count == POOL - 1;
+	return pool_len() == 0 && sp->asoc_sta_count == POOL;
 }
 
 /* the command thread's turn: the delete event of the i-th association that ended frees its entry, by the session it carries */
@@ -4415,7 +4432,7 @@ static void test_room_in_a_full_table(void)
 	u32 sa, sb;
 
 	/* an entry is free: nothing gives way, whatever the table holds */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, 101);
 	b = associated_at(STA_B, 0, 102);
 	sa = a->session;
@@ -4428,7 +4445,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("a station that comes new while an entry is free");
 
 	/* every station has its key: refused, as before, and nothing of the table moves */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	b = associated_at(STA_B, 1, 102);
 	c = associated_at(STA_C, 1, 103);
@@ -4442,7 +4459,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("a station that comes new to a table of keyed stations");
 
 	/* a BSS without key management: its associations are complete, and stay */
-	world();
+	world_with_group();
 	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
 	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
 	a = associated_at(STA_A, 0, 101);
@@ -4452,7 +4469,7 @@ static void test_room_in_a_full_table(void)
 	CHECK(refused(STA_D) && ON_ASOC(a) && ON_ASOC(b) && ON_ASOC(c) && left.n == 0, "open BSS: an associated station gave way (%d ended)", left.n);
 	table_ok("a station that comes new to a full open BSS");
 	/* ... and a station of it that only authenticated gives way as anywhere */
-	world();
+	world_with_group();
 	ad.securitypriv.dot11AuthAlgrthm = dot11AuthAlgrthm_Open;
 	ad.securitypriv.dot11PrivacyAlgrthm = _NO_PRIVACY_;
 	a = associated_at(STA_A, 0, 101);
@@ -4468,7 +4485,7 @@ static void test_room_in_a_full_table(void)
 	 * at once, and the station that comes new is taken with this frame. It
 	 * associates and gets its key, and stays when the next one comes.
 	 */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, 101);
 	b = authed_at(STA_B, 102);
 	c = authed_at(STA_C, 103);
@@ -4491,7 +4508,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("the next station that comes new");
 
 	/* a frame the oldest station repeats does not make its entry younger */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, 101);
 	b = authed_at(STA_B, 102);
 	c = authed_at(STA_C, 103);
@@ -4510,7 +4527,7 @@ static void test_room_in_a_full_table(void)
 	 * an association accepted before it gives way first, then nobody does
 	 * until that floor has elapsed.
 	 */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 0, 101);
 	b = associated_at(STA_B, 0, 102);
 	c = associated_at(STA_C, 1, 103);
@@ -4538,7 +4555,7 @@ static void test_room_in_a_full_table(void)
 	 * mark of its key (rtw_cfg80211_ap_set_encryption()), which is what a
 	 * full table reads.
 	 */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	b = associated_at(STA_B, 0, 102);
 	c = associated_at(STA_C, 0, 103);
@@ -4555,7 +4572,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("a station that comes new after a keyed station associated again");
 
 	/* the oldest by the time its entry was handed out, wherever it stands on the list */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, 101);
 	b = authed_at(STA_B, 102);
 	c = authed_at(STA_C, 103);
@@ -4566,7 +4583,7 @@ static void test_room_in_a_full_table(void)
 	      "order of the list: not the oldest entry gave way");
 	table_ok("a station that comes new, the oldest entry last on the list");
 	/* ... and across the wrap of the clock */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, ULONG_MAX - 1);
 	b = authed_at(STA_B, 2);
 	c = authed_at(STA_C, 3);
@@ -4576,7 +4593,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("a station that comes new after the clock wrapped");
 
 	/* a station that only authenticated goes before an association without its key, however old that one is */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 0, 101);
 	b = authed_at(STA_B, 102);
 	c = authed_at(STA_C, 103);
@@ -4593,7 +4610,7 @@ static void test_room_in_a_full_table(void)
 	 * answer (a refusal would send the station away), and the frame the
 	 * station sends next is taken.
 	 */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 0, 101);
 	b = associated_at(STA_B, 0, 102);
 	c = associated_at(STA_C, 0, 103);
@@ -4625,7 +4642,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("the station after it");
 
 	/* an association in the middle of its handshake stays while an older one without a key is there, and one with its key always */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	c = associated_at(STA_C, 0, 103);
 	b = associated_at(STA_B, 0, 102);
@@ -4635,7 +4652,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("a station that comes new, one association keyed and two not");
 
 	/* each frame that finds no entry ends one: a second station that comes before the delete event's turn ends the next */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 0, 101);
 	b = associated_at(STA_B, 0, 102);
 	c = associated_at(STA_C, 1, 103);
@@ -4646,11 +4663,11 @@ static void test_room_in_a_full_table(void)
 	CHECK(refused(STA_F) && left.n == 2 && ON_ASOC(c), "two frames: the third is not refused, with the keyed station alone on the list");
 	left_event_runs(0);
 	left_event_runs(1);
-	CHECK(!rtw_get_stainfo(sp, STA_A) && !rtw_get_stainfo(sp, STA_B) && pool_len() == 3, "two frames: the delete events left %d entries free", pool_len());
+	CHECK(!rtw_get_stainfo(sp, STA_A) && !rtw_get_stainfo(sp, STA_B) && pool_len() == 2, "two frames: the delete events left %d entries free", pool_len());
 	table_ok("two stations that come new before a delete event's turn");
 
 	/* an entry with its key stays, on the authentication list too */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, 101);
 	b = authed_at(STA_B, 102);
 	c = authed_at(STA_C, 103);
@@ -4660,7 +4677,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("a station that comes new, the oldest authenticating entry keyed");
 
 	/* the AP's own entry and the group's stay, were they on a list */
-	world();
+	world_with_group();
 	shim_now = 90;
 	own = rtw_alloc_stainfo(sp, AP);
 	on_auth_list_by_hand(own);
@@ -4673,7 +4690,7 @@ static void test_room_in_a_full_table(void)
 	rtw_list_delete(&own->auth_list);
 	sp->auth_list_cnt--;
 	table_ok("a station that comes new, the AP's own entry the oldest on the list");
-	world();
+	world_with_group();
 	grp = rtw_get_stainfo(sp, BCAST);
 	on_auth_list_by_hand(grp);
 	a = authed_at(STA_A, 101);
@@ -4692,7 +4709,7 @@ static void test_room_in_a_full_table(void)
 	 * with nothing. The frame comes at the first lock that free takes
 	 * after its claim.
 	 */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, 101);
 	b = authed_at(STA_B, 102);
 	c = authed_at(STA_C, 103);
@@ -4702,11 +4719,11 @@ static void test_room_in_a_full_table(void)
 	CHECK(enter_hook == NULL && enter_hook_at == NULL, "entry being freed: the frame did not come at the free");
 	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_B) && rtw_get_stainfo(sp, STA_C) == c,
 	      "entry being freed: the station that comes new is not taken in place of the oldest live entry (%d answers, status %u)", out.auth, out.auth_status);
-	CHECK(!rtw_get_stainfo(sp, STA_A) && sp->auth_list_cnt == 2 && sp->asoc_sta_count == POOL - 2 && pool_len() == 2,
+	CHECK(!rtw_get_stainfo(sp, STA_A) && sp->auth_list_cnt == 2 && sp->asoc_sta_count == POOL - 1 && pool_len() == 1,
 	      "entry being freed: %u on the list, %d counted, %d free", sp->auth_list_cnt, sp->asoc_sta_count, pool_len());
 	table_ok("a station that comes new while the oldest entry is being freed");
 	/* ... and so is an association that is being freed: the next oldest ends in its place */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 0, 101);
 	b = associated_at(STA_B, 0, 102);
 	c = associated_at(STA_C, 0, 103);
@@ -4716,7 +4733,7 @@ static void test_room_in_a_full_table(void)
 	CHECK(enter_hook == NULL && enter_hook_at == NULL, "association being freed: the frame did not come at the free");
 	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == b && !ON_ASOC(b) && ON_ASOC(c),
 	      "association being freed: not the oldest live association ended (%d ended)", left.n);
-	CHECK(!rtw_get_stainfo(sp, STA_A) && sp->asoc_list_cnt == 1 && pool_len() == 2,
+	CHECK(!rtw_get_stainfo(sp, STA_A) && sp->asoc_list_cnt == 1 && pool_len() == 1,
 	      "association being freed: %u on the list, %d free", sp->asoc_list_cnt, pool_len());
 	table_ok("a station that comes new while the oldest association is being freed");
 
@@ -4727,7 +4744,7 @@ static void test_room_in_a_full_table(void)
 	 * is handed the entry. That station's entry stays; no room came of it,
 	 * so the station that came new is refused.
 	 */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, 101);
 	b = authed_at(STA_B, 102);
 	c = authed_at(STA_C, 103);
@@ -4750,7 +4767,7 @@ static void test_room_in_a_full_table(void)
 	 * takes its entry, whoever sends that frame. That one is refused, as a
 	 * full table refused it before, and the station associates.
 	 */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	b = associated_at(STA_B, 1, 102);
 	c = authed_at(STA_C, 1000);
@@ -4767,7 +4784,7 @@ static void test_room_in_a_full_table(void)
 	table_ok("a station that comes new between another's authentication and its association request");
 
 	/* the floor at its edge: with it elapsed the entry gives way, to the tick */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	b = associated_at(STA_B, 1, 102);
 	c = authed_at(STA_C, 1000);
@@ -4776,7 +4793,7 @@ static void test_room_in_a_full_table(void)
 	comes_new(STA_D, 1000 + AUTH_FLOOR);
 	CHECK(admitted(STA_D) && !rtw_get_stainfo(sp, STA_C), "edge: the entry stays with its floor elapsed (%d answers, status %u)", out.auth, out.auth_status);
 	table_ok("a station that comes new as the floor of an entry elapses");
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	b = associated_at(STA_B, 1, 102);
 	c = authed_at(STA_C, 1000);
@@ -4789,7 +4806,7 @@ static void test_room_in_a_full_table(void)
 	 * handed out right before a pass is no older for it, and one whose
 	 * floor elapsed with no pass in it gave way above.
 	 */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	b = associated_at(STA_B, 1, 102);
 	c = authed_at(STA_C, 1000);
@@ -4810,7 +4827,7 @@ static void test_room_in_a_full_table(void)
 	 * is past that floor here): to the tick as well. The floor of a station
 	 * that only authenticated is not its floor.
 	 */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	b = associated_at(STA_B, 1, 102);
 	c = authed_at(STA_C, 1000);
@@ -4826,7 +4843,7 @@ static void test_room_in_a_full_table(void)
 	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == c, "no key, edge: the association stays with its floor elapsed (%d ended)", left.n);
 	table_ok("a station that comes new as the floor of an association elapses");
 	/* ... and an association the list holds before its acceptance was written counts from when its entry was handed out */
-	world();
+	world_with_group();
 	a = associated_at(STA_A, 1, 101);
 	b = associated_at(STA_B, 1, 102);
 	c = associated_at(STA_C, 0, 1000);
@@ -4843,7 +4860,7 @@ static void test_room_in_a_full_table(void)
 	 * Both complete; the station that comes after them finds no entry past
 	 * its floor, and is refused.
 	 */
-	world();
+	world_with_group();
 	a = authed_at(STA_A, 101);
 	b = authed_at(STA_B, 102);
 	c = authed_at(STA_C, 103);

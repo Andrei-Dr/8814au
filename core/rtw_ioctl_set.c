@@ -586,7 +586,7 @@ u8 rtw_set_802_11_infrastructure_mode(_adapter *padapter,
 		case Ndis802_11Infrastructure:
 			set_fwstate(pmlmepriv, WIFI_STATION_STATE);
 
-			/* stop_ap_mode() freed it; cannot fail: the pool keeps an entry for it (rtw_sta_entry_get()) */
+			/* stop_ap_mode() started the group entry over; again, for the station: it asks the pool for nothing */
 			if (ap2sta_mode)
 				rtw_init_bcmc_stainfo(padapter);
 			break;

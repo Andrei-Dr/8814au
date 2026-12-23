@@ -677,8 +677,8 @@ call tdls_peer = psta && \(psta->tdls_sta_state & TDLS_LINKED_STATE\);
 # claims the entry in the hold that unhashes it.
 rule a station entry of an AP is given back once, by the holder whose association it still is: the free claims the entry in the hold that unhashes it, and a refused authentication, the expiry of the authentication list and the delete event free by the session they recorded
 in core/rtw_sta_mgt.c rtw_sta_retire
-guard if \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{ => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => return false; ahead (rtw_list_delete\(&psta->hash_list\);|rm_post_event\(|rtw_sta_drain_all\()
-order _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => if \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\) \{ => if \(is_pre_link_sta == _FALSE\) \{
+guard if \(psta == pstapriv->bcmc_entry \|\| \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\)\) \{ => _exit_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => return false; ahead (rtw_list_delete\(&psta->hash_list\);|rm_post_event\(|rtw_sta_drain_all\()
+order _enter_critical_bh\(&\(pstapriv->sta_hash_lock\), &irqL0\); => if \(psta == pstapriv->bcmc_entry \|\| \(session \? !rtw_sta_session_same\(psta->session, \*session\) : \(!rtw_sta_session_live\(psta->session\) && rtw_is_list_empty\(&psta->hash_list\)\)\)\) \{ => if \(is_pre_link_sta == _FALSE\) \{
 never rtw_sta_entry_put\(
 in core/rtw_sta_mgt.c rtw_sta_entry_free
 guard if \(!rtw_sta_retire\(padapter, psta, session, &arg\)\) => return false; before rtw_sta_reap\(&arg\);
@@ -706,6 +706,39 @@ call psta = rtw_get_stainfo_session\(&adapter->stapriv, pstadel->macaddr, &sessi
 guard if \(\(MLME_IS_AP\(adapter\) \|\| MLME_IS_MESH\(adapter\)\) && psta && !rtw_sta_session_same\(session, pstadel->session\)\) \{ => goto exit; before rtw_sta_mstatus_disc_rpt\(adapter, pstadel->mac_id\);
 count 2 rtw_free_stainfo_session\(adapter, psta, pstadel->session\);
 count 1 rtw_free_stainfo\(adapter, psta\);
+
+# The group entry was freed and made again at an AP's start and stop and at
+# a change of mode, and the pool kept its last slot for it. With a free
+# whose slot comes back later, a full table would leave it none, and a
+# station's power-save path dereferences its lookup with no test. It is
+# taken once and started over in place: the retire refuses it, the restart
+# asks the pool for nothing, points none of its heads at itself and lowers
+# no packet number, its byte held from the first step to the last.
+rule the group entry is the table's for the adapter's life: the retire refuses it, an AP's start and stop and an IBSS's end start it over in place, and the restart holds its byte before its session moves, lowers no packet number and moves the byte on last
+in core/rtw_sta_mgt.c rtw_bcmc_sta_restart
+order pstapriv->tx_pn_floor = rtw_tx_key_pn_floor\(pstapriv->tx_pn_floor, rtw_tx_key_sta_end\(psta\)\); => WRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\); => rtw_sta_drain_all\(&arg\); => rtw_stainfo_zero_in_place\(psta\); => rtw_stainfo_start_use\(pstapriv, psta\); => psta->dot11txpn\.val = rtw_tx_key_pn_floor\(psta->dot11txpn\.val, pstapriv->tx_pn_floor\); => WRITE_ONCE\(sx->tx_key_gen, rtw_tx_key_switch\(sx->tx_key_gen\)\);
+never _rtw_init_listhead\(|_rtw_init_stainfo\(|rtw_sta_entry_get\(|rtw_sta_entry_put\(|rtw_alloc_stainfo|rtw_list_delete\(&psta->hash_list\)
+in core/rtw_sta_mgt.c
+held psta->dot11txpn\.val = rtw_tx_key_pn_floor\(psta->dot11txpn\.val, pstapriv->tx_pn_floor\); => spin_lock_irqsave\(&sx->tx_key_lock, flags\); => spin_unlock_irqrestore\(&sx->tx_key_lock, flags\);
+held WRITE_ONCE\(sx->tx_key_gen, rtw_tx_key_switch\(sx->tx_key_gen\)\); => spin_lock_irqsave\(&sx->tx_key_lock, flags\); => spin_unlock_irqrestore\(&sx->tx_key_lock, flags\);
+in core/rtw_sta_mgt.c rtw_stainfo_start_use
+never _rtw_init_listhead\(|_rtw_init_queue\(
+
+in core/rtw_sta_mgt.c rtw_stainfo_zero_in_place
+call KEEP\(psta->hash_list\);
+call KEEP\(psta->dot11txpn\);
+call KEEP\(psta->sta_xmitpriv\.tx_key_gen\);
+in core/rtw_sta_mgt.c rtw_init_bcmc_stainfo
+guard if \(psta\) \{ => rtw_bcmc_sta_restart\(padapter, psta\);
+in core/rtw_ap.c start_ap_mode
+never rtw_free_stainfo\(
+call rtw_init_bcmc_stainfo\(padapter\);
+in core/rtw_ap.c stop_ap_mode
+never rtw_free_stainfo\(|rtw_init_bcmc_stainfo\(
+order rtw_ap_close_all_ports\(padapter\); => rtw_bcmc_sta_restart\(padapter, psta\);
+guard if \(psta\) \{ => rtw_sta_mstatus_disc_rpt\(padapter, psta->cmn\.mac_id\); => rtw_bcmc_sta_restart\(padapter, psta\);
+in core/rtw_mlme.c rtw_free_assoc_resources
+never rtw_get_bcmc_stainfo\(
 
 # The expiry of the authentication list let the list's lock go around the
 # free of each entry that expired, and walked on from the node it had saved

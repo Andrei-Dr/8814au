@@ -820,9 +820,10 @@ struct	sta_priv {
 	 */
 	u32 session_last;
 	/*
-	 * The entry of the broadcast station while it is out of the pool,
-	 * NULL while it is not: the pool keeps its last free entry for it then
-	 * (rtw_sta_entry_get()). Under sta_hash_lock.
+	 * The entry of the broadcast station: set by its one allocation, at
+	 * the adapter's init, and kept for the table's life (started over in
+	 * place, never freed: rtw_bcmc_sta_restart(), rtw_sta_retire()). NULL
+	 * before that. Under sta_hash_lock.
 	 */
 	struct sta_info *bcmc_entry;
 	int asoc_sta_count;
@@ -938,6 +939,7 @@ extern void rtw_free_all_stainfo(_adapter *padapter);
 extern struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
 struct sta_info *rtw_get_stainfo_locked(struct sta_priv *pstapriv, const u8 *hwaddr);
 extern u32 rtw_init_bcmc_stainfo(_adapter *padapter);
+extern void rtw_bcmc_sta_restart(_adapter *padapter, struct sta_info *psta);
 extern struct sta_info *rtw_get_bcmc_stainfo(_adapter *padapter);
 
 #ifdef CONFIG_AP_MODE

@@ -169,6 +169,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	awk '/^struct rtw_sta_drain_arg \{/ { r = 1 } \
 	     r { print; if (/^static bool rtw_sta_entry_free\(/) e = 1; if (e && /^}/) { r = e = 0; print "" }; next } \
 	     /^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ || \
+	     /^static void rtw_stainfo_start_use\(/ || \
 	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
 	     /^u32\trtw_free_stainfo\(/ || /^bool rtw_free_stainfo_session\(/ || \
 	     /^static void rtw_sta_session_move\(/ || /^void rtw_sta_session_restart\(/ || \
@@ -178,7 +179,7 @@ extract.h: $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw_sta_mgt.c $(COR
 	@# the data path's request for aggregation: it marks the class and queues the request
 	awk '/^void rtw_issue_addbareq_cmd\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme.c >> $@
 	awk '/^static void rtw_addba(rsp|req)_cmd_not_run\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_cmd.c >> $@
-	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' 'struct rtw_sta_drain_arg \{' 'static bool rtw_sta_retire\(' 'static void rtw_sta_reap\(' 'static bool rtw_sta_entry_free\(' 'bool rtw_free_stainfo_session\(' 'static void rtw_sta_session_move\(' 'void rtw_sta_session_restart\(' \
+	@for f in 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\(' 'static void rtw_stainfo_start_use\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'unsigned int OnAuth\(' 'unsigned int OnAction_sa_query\(' 'unsigned int OnAssocReq\(' 'struct	sta_info \*rtw_alloc_stainfo\(' 'void _rtw_init_stainfo\(' 'u32	rtw_free_stainfo\(' 'struct rtw_sta_drain_arg \{' 'static bool rtw_sta_retire\(' 'static void rtw_sta_reap\(' 'static bool rtw_sta_entry_free\(' 'bool rtw_free_stainfo_session\(' 'static void rtw_sta_session_move\(' 'void rtw_sta_session_restart\(' \
 		'int rtw_sae_preprocess\(' 'static void expire_auth_list\(' 'static void rtw_ap_assoc_port_set\(' 'void rtw_ap_group_port_open\(' 'void rtw_tx_key_handover_end\(' 'static void rtw_ap_close_all_ports\(' '#define rtw_ap_sta_associated\(psta\) ' 'sint sta2sta_data_frame\(' 'sint sta2ap_data_frame\(' 'void rtw_rx_answer_deauth\(' 'unsigned int OnAction_back\(' 'void rtw_process_public_act_bsscoex\(' 'u8 bss_cap_update_on_sta_leave\(' \
 		'static bool rtw_ap_ht40_blocked\(' 'static u8 rtw_ap_coex_report_take\(' \
 		'static enum rtw_rx_trust rtw_rx_frame_trust\(' 'static int rtw_rx_gate\(' '#define RTW_STA_AUTH_ALGO\(' '#define GET_ENCRY_ALGO\(' '#define rtw_ap_bss_keyed\(adapter\) ' '#define rtw_ap_stopping\(adapter\) ' \

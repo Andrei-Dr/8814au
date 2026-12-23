@@ -4181,7 +4181,13 @@ void rtw_alloc_macid(_adapter *padapter, struct sta_info *psta)
 
 	if (is_bc_sta
 		#ifdef CONFIG_CONCURRENT_MODE
-		&& (MLME_IS_STA(padapter) || MLME_IS_NULL(padapter))
+		&& (MLME_IS_STA(padapter) || MLME_IS_NULL(padapter)
+		    /*
+		     * an AP or mesh point being stopped sends no group data from
+		     * here on: the stop starts its group entry over with the id
+		     * of an interface that never was one (stop_ap_mode())
+		     */
+		    || ((MLME_IS_AP(padapter) || MLME_IS_MESH(padapter)) && padapter->mlmeextpriv.ap_stopping))
 		#endif
 	) {
 		/* STA mode have no BMC data TX, shared with this macid */

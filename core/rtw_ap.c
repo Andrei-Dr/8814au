@@ -4455,7 +4455,6 @@ void rtw_ap_restore_network(_adapter *padapter)
 void start_ap_mode(_adapter *padapter)
 {
 	int i;
-	struct sta_info *psta = NULL;
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct mlme_ext_priv *pmlmeext = &padapter->mlmeextpriv;
@@ -4511,13 +4510,7 @@ void start_ap_mode(_adapter *padapter)
 	for (i = 0 ;  i < pstapriv->max_aid; i++)
 		pstapriv->sta_aid[i] = NULL;
 
-	psta = rtw_get_bcmc_stainfo(padapter);
-	/*_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL);*/
-	if (psta)
-		rtw_free_stainfo(padapter, psta);
-	/*_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL);*/
-
-	/* cannot fail: the pool keeps an entry for it while it is out (rtw_sta_entry_get()) */
+	/* the group entry started over in place: it asks the pool for nothing (rtw_bcmc_sta_restart()) */
 	rtw_init_bcmc_stainfo(padapter);
 
 	if (rtw_mi_get_ap_num(padapter))
@@ -4738,12 +4731,17 @@ void stop_ap_mode(_adapter *padapter)
 	/* free_assoc_sta_resources	 */
 	rtw_free_all_stainfo(padapter);
 
+	/*
+	 * The group entry is started over in place, never made here: what it
+	 * holds of the AP (buffered group frames, their bits, its keys' state)
+	 * goes as its free took it, and it stays the table's for whatever mode
+	 * comes next. On the teardown (free_mlme_ap_info()) an absent entry
+	 * stays absent.
+	 */
 	psta = rtw_get_bcmc_stainfo(padapter);
 	if (psta) {
 		rtw_sta_mstatus_disc_rpt(padapter, psta->cmn.mac_id);
-		/* _enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL);		 */
-		rtw_free_stainfo(padapter, psta);
-		/*_exit_critical_bh(&(pstapriv->sta_hash_lock), &irqL);*/
+		rtw_bcmc_sta_restart(padapter, psta);
 	}
 
 	rtw_free_mlme_priv_ie_data(pmlmepriv);

@@ -187,6 +187,7 @@ struct mlme_ext_info {
 };
 struct mlme_ext_priv {
 	struct mlme_ext_info mlmext_info;
+	u8 ap_stopping;
 };
 
 /* include/sta_info.h */

@@ -309,9 +309,9 @@ negative "every duplicate is logged at INFO level" \
 negative "the memory is compared by hand" \
 	's/(\tif \(rtw_rx_dup\(prxseq, precv_frame->u.hdr.trust,)/\tif (prxseq->anyone == seq_ctrl)\n\t\treturn _FAIL;\n$1/'
 negative "a new station'\''s non-QoS memory is left as allocated" \
-	's/\t\trtw_rx_dup_init\(&psta->sta_recvpriv.nonqos_rxseq\);\n//' core/rtw_sta_mgt.c
+	's/\trtw_rx_dup_init\(&psta->sta_recvpriv.nonqos_rxseq\);\n//' core/rtw_sta_mgt.c
 negative "a new station'\''s per-TID memories are left as allocated" \
-	's/\t\t\trtw_rx_dup_init\(&psta->sta_recvpriv.rxcache.tid_rxseq\[i\]\);\n//' core/rtw_sta_mgt.c
+	's/\t\trtw_rx_dup_init\(&psta->sta_recvpriv.rxcache.tid_rxseq\[i\]\);\n//' core/rtw_sta_mgt.c
 negative "group frames share the memory of unicast ones" \
 	's/prxseq = &psta->sta_recvpriv.bmc_tid_rxseq\[pattrib->priority\];/prxseq = \&psta->sta_recvpriv.rxcache.tid_rxseq[pattrib->priority];/'
 negative "an unprotected frame is trusted whatever the link" \

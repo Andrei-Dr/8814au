@@ -1143,6 +1143,48 @@ static void case_group_restart_bind(void)
 }
 
 /*
+ * An AP that becomes a station starts its group entry over twice in a row
+ * (the AP's stop, then the change of mode): with a group frame buffered on
+ * its sleep queue and one on a TX queue, the two leave the entry the only
+ * one at its address, its number never lowered, its byte released, its
+ * queues and counts empty, its session moved at each.
+ */
+static void case_group_restart_twice(void)
+{
+	struct sta_priv *pstapriv = &ad->stapriv;
+	struct sta_info *bcmc = rtw_get_bcmc_stainfo(ad), *p;
+	struct xmit_frame *fsleep = rtw_zmalloc(sizeof(*fsleep)), *fqueue = rtw_zmalloc(sizeof(*fqueue));
+	_list *head = &pstapriv->sta_hash[wifi_mac_hash(bc_addr)], *l;
+	u64 drawn, after;
+	int at_addr = 0;
+
+	bcmc->dot11txpn.val = 500;
+	drawn = group_draw(bcmc);
+	rtw_list_insert_tail(&fsleep->list, &bcmc->sleep_q.queue);
+	bcmc->sleepq_len = 1;
+	rtw_list_insert_tail(&fqueue->list, &bcmc->sta_xmitpriv.be_q.sta_pending.queue);
+	bcmc->sta_xmitpriv.be_q.qcnt = 1;
+	ad->xmitpriv.hwxmits[2].accnt = 1;
+	if (!group_restart(bcmc) || !group_restart(bcmc))
+		return;
+	for (l = get_next(head); l != head; l = get_next(l)) {
+		p = LIST_CONTAINOR(l, struct sta_info, hash_list);
+		at_addr += !memcmp(p->cmn.mac_addr, bc_addr, ETH_ALEN);
+	}
+	after = group_draw(bcmc);
+	if (at_addr != 1)
+		FAIL("%d entries at the group address after two restarts", at_addr);
+	else if (after <= drawn)
+		FAIL("a draw after two restarts returned %llu, at or below %llu drawn before",
+		     (unsigned long long)after, (unsigned long long)drawn);
+	else if (rtw_tx_key_held(bcmc->sta_xmitpriv.tx_key_gen))
+		FAIL("the group entry's byte is still held after two restarts");
+	else if (bcmc->sleepq_len || bcmc->sta_xmitpriv.be_q.qcnt || ad->xmitpriv.hwxmits[2].accnt ||
+		 !rtw_is_list_empty(&bcmc->sleep_q.queue) || !rtw_is_list_empty(&bcmc->sta_xmitpriv.be_q.sta_pending.queue))
+		FAIL("a queue or count of the group entry is not empty after two restarts");
+}
+
+/*
  * The grace period of a free begins once the first half has ended: the
  * work and the command thread's requests, run while the first half still
  * drains (at the entry to one of its last rows' locks), give no slot back,
@@ -1234,10 +1276,11 @@ static const struct sta_case cases[] = {
 	{ "a queued session-tracker command run after the free", NULL, "sanitizer", "not built yet: session_tracker_cmd_hdl() cut out" },
 	{ "a flush's teardown by offset after the free", NULL, "sanitizer", "not built yet: rtw_sta_flush_each() cut out" },
 	{ "the add event's handler on an entry freed under it", NULL, "sanitizer", "not built yet: rtw_stassoc_event_callback() cut out" },
-	{ "the group entry through an AP's stop and start with every slot taken", case_group_entry_full_table, "a restart of the group entry made a new one", NULL },
-	{ "a group draw at any step of a restart, and after it", case_group_restart_draws, "a restart of the group entry made a new one", NULL },
-	{ "a frame bound to the group entry before its restart", case_group_restart_stale, "a restart of the group entry made a new one", NULL },
-	{ "a frame bound to the group entry during its restart", case_group_restart_bind, "a restart of the group entry made a new one", NULL },
+	{ "the group entry through an AP's stop and start with every slot taken", case_group_entry_full_table, NULL, NULL },
+	{ "a group draw at any step of a restart, and after it", case_group_restart_draws, NULL, NULL },
+	{ "a frame bound to the group entry before its restart", case_group_restart_stale, NULL, NULL },
+	{ "a frame bound to the group entry during its restart", case_group_restart_bind, NULL, NULL },
+	{ "the group entry started over twice in a row", case_group_restart_twice, NULL, NULL },
 	{ "guard: the work and the requests run while a free's first half drains", case_reap_during_retire, NULL, NULL },
 	{ "guard: the command thread stopped while a free's first half drains", case_thread_stop_during_retire, NULL, NULL },
 	{ "a role change with entries of the old role", NULL, NULL,

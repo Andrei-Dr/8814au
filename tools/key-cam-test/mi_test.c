@@ -224,6 +224,35 @@ static void test_two_aps(void)
 }
 
 /*
+ * An AP's stop starts its broadcast station over while the interface is
+ * still an AP (stop_ap_mode()): from the stop on, the entry takes the id of
+ * an interface that never was an AP, shared and with no CAM entry or group
+ * bit of its own; the next start takes an AP's again.
+ */
+static void test_stopping_ap(void)
+{
+	struct macid_ctl_t *mc = &t_dvobj.macid_ctl;
+	s16 s;
+
+	fresh(STA_STATE);
+	t_adapter = &t_if[0];
+	rtw_alloc_macid(&t_if[0], &bc0);
+	s = mc->iface_bmc[0];
+	CHECK(camid_used(s) && bc0.cmn.mac_id == s && (mc->bmc.m0 & BIT(s)), "an AP's broadcast station has no id of its own");
+	rtw_release_macid(&t_if[0], &bc0);
+	t_if[0].mlmeextpriv.ap_stopping = 1;
+	rtw_alloc_macid(&t_if[0], &bc0);
+	CHECK(bc0.cmn.mac_id == RTW_DEFAULT_MGMT_MACID && mc->iface_bmc[0] == INVALID_SEC_MAC_CAM_ID && !camid_used(s) &&
+	      !(mc->bmc.m0 & BIT(s)) && !rtw_macid_is_used(mc, s),
+	      "a stopping AP's broadcast station took id %u, CAM entry %d", bc0.cmn.mac_id, mc->iface_bmc[0]);
+	rtw_release_macid(&t_if[0], &bc0);
+	t_if[0].mlmeextpriv.ap_stopping = 0;
+	rtw_alloc_macid(&t_if[0], &bc0);
+	CHECK(bc0.cmn.mac_id != RTW_DEFAULT_MGMT_MACID && mc->iface_bmc[0] == bc0.cmn.mac_id && camid_used(mc->iface_bmc[0]),
+	      "an AP started again: its broadcast station has no id of its own");
+}
+
+/*
  * An AP's group key that was taken away leaves its entry, and the entry stays
  * the AP's: a key of the other interface does not land in it, and the AP's
  * next group key does not replace that key.
@@ -473,6 +502,7 @@ int main(void)
 	test_no_slot();
 	test_wep_tx_key();
 	test_macid_unlink_release();
+	test_stopping_ap();
 	CHECK(t_lock_errors == 0, "a lock was taken twice or let go untaken (%u)", t_lock_errors);
 	printf("key-cam-mi-test: %u checks, %u failures\n", checks, failures);
 	return failures ? 1 : 0;

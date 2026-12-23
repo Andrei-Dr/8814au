@@ -12,7 +12,7 @@ never ^if \(
 
 rule every session a station pool begins takes the pool's next number, so no two associations of the pool hold the same one
 in core/rtw_sta_mgt.c
-count 3 ^WRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\);$
+count 4 ^WRITE_ONCE\(psta->session, rtw_sta_session_issue\(&pstapriv->session_last\)\);$
 never rtw_sta_session_begin\(
 
 rule a set-key command writes its key for the association it was made for, and takes it out of the table again if that association ended during the write

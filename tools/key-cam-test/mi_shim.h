@@ -38,6 +38,9 @@ static inline u8 check_mlmeinfo_state(struct mlme_ext_priv *plmeext, sint state)
 /* include/rtw_mlme.h, told by the state the handlers read */
 #define MLME_IS_STA(adapter)	(((adapter)->mlmeextpriv.mlmext_info.state & 0x03) == WIFI_FW_STATION_STATE)
 #define MLME_IS_NULL(adapter)	(((adapter)->mlmeextpriv.mlmext_info.state & 0x03) == WIFI_FW_NULL_STATE)
+#define MLME_IS_AP(adapter)	(((adapter)->mlmeextpriv.mlmext_info.state & 0x03) == WIFI_FW_AP_STATE)
+/* a mesh point is not told by these two bits: none here */
+#define MLME_IS_MESH(adapter)	((void)(adapter), 0)
 
 /* core/rtw_wlan_util.c: the macid bitmaps, of 32 macids */
 static inline bool rtw_macid_is_used(struct macid_ctl_t *macid_ctl, u8 id)

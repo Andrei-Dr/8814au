@@ -72,11 +72,13 @@ extract_txkey.h: $(INC)/rtw_tx_key.h
 # The pool: the reset of a slot, its setup, and the two functions that take a
 # slot out of the pool and put it back. main.c wraps the last two (the poison).
 extract_pool.h: $(CORE)/rtw_sta_mgt.c consts
-	awk '/^#define STA_KEEP_(TIMERS|LOCKS|MAX) / { print } \
-	     /^static void rtw_stainfo_zero\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
+	awk '/^#define STA_KEEP_(TIMERS|LOCKS|MAX|IN_PLACE) / { print } \
+	     /^static void rtw_stainfo_keep_one\(/ || /^static int rtw_stainfo_keep\(/ || /^static void rtw_stainfo_zero\(/ || \
+	     /^static void rtw_stainfo_zero_in_place\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
 	     /^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c > $@
-	@for f in '#define STA_KEEP_TIMERS ' '#define STA_KEEP_LOCKS ' '#define STA_KEEP_MAX ' 'static void rtw_stainfo_zero\(' \
+	@for f in '#define STA_KEEP_TIMERS ' '#define STA_KEEP_LOCKS ' '#define STA_KEEP_MAX ' '#define STA_KEEP_IN_PLACE ' 'static void rtw_stainfo_keep_one\(' 'static int rtw_stainfo_keep\(' \
+		'static void rtw_stainfo_zero\(' 'static void rtw_stainfo_zero_in_place\(' \
 		'void _rtw_init_stainfo\(' 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract_pool.h: '$$f' not found once in the source"; rm -f $@; exit 1; }; done
 
@@ -87,7 +89,7 @@ extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)
 	awk '/^struct rtw_sta_drain_arg \{/ { r = 1 } \
 	     r { print; if (/^static bool rtw_sta_entry_free\(/) e = 1; if (e && /^}/) { r = e = 0; print "" }; next } \
 	     /^inline int rtw_stainfo_offset\(/ || /^inline struct sta_info \*rtw_get_stainfo_by_offset\(/ || \
-	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || \
+	     /^static void rtw_stainfo_start_use\(/ || /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || \
 	     /^u32\trtw_free_stainfo\(/ || /^bool rtw_free_stainfo_session\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo_locked\(/ || /^struct sta_info \*rtw_get_stainfo\(/ || \
 	     /^struct sta_info \*rtw_get_stainfo_session\(/ || /^struct sta_info \*rtw_get_bcmc_stainfo\(/ || \
@@ -108,7 +110,7 @@ extract.h: $(CORE)/rtw_sta_mgt.c $(CORE)/rtw_ap.c $(CORE)/rtw_mlme_ext.c $(CORE)
 	awk '/^unsigned int OnAuth\(/ || /^unsigned int OnAssocReq\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_mlme_ext.c >> $@
 	@for f in 'u8 chk_sta_is_alive\(struct sta_info \*psta\)$$' 'static void expire_auth_list\(' 'void	expire_timeout_chk\(' 'unsigned int OnAuth\(' 'unsigned int OnAssocReq\(' 'u16 rtw_aid_alloc\(' 'u8 rtw_ssmps_wk_hdl\(' 'u8 rtw_ssmps_wk_cmd\(' 'u8 rtw_dm_ra_mask_wk_cmd\(' 'void rtw_dm_ra_mask_hdl\(' \
 		'u8 rtw_sta_media_status_rpt_cmd\(' 'inline void rtw_sta_media_status_rpt_cmd_hdl\(' '#define stainfo_offset_valid\(offset\) ' 'inline int rtw_stainfo_offset\(' 'inline struct sta_info \*rtw_get_stainfo_by_offset\(' \
-		'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'struct	sta_info \*rtw_alloc_stainfo\(' \
+		'static void rtw_stainfo_start_use\(' 'static struct sta_info \*rtw_alloc_stainfo_entry\(' 'void rtw_bcmc_sta_restart\(' 'struct	sta_info \*rtw_alloc_stainfo\(' \
 		'struct rtw_sta_drain_arg \{' 'static const struct rtw_sta_drain rtw_sta_drains\[\] = \{' 'static bool rtw_sta_retire\(' 'static void rtw_sta_reap\(' 'static bool rtw_sta_entry_free\(' \
 		'u32	rtw_free_stainfo\(' 'bool rtw_free_stainfo_session\(' 'struct sta_info \*rtw_get_stainfo_locked\(' 'struct sta_info \*rtw_get_stainfo\(' \
 		'struct sta_info \*rtw_get_stainfo_session\(' 'struct sta_info \*rtw_get_bcmc_stainfo\(' 'void rtw_free_all_stainfo\(' \

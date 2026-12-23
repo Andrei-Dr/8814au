@@ -453,6 +453,8 @@ void rtw_tim_map_clear(_adapter *padapter, u8 *map, u8 id);
 #define rtw_st_ctl_init(c) do { (void)(c); } while (0)
 #define rtw_sta_stats_reset(a, p) do { (void)(a); (void)(p); } while (0)
 #define rtw_stainfo_zero(p) memset((p), 0, sizeof(*(p)))
+/* the restart's zero is the station table's own test's; here its drain */
+#define rtw_stainfo_zero_in_place(p) ((void)(p))
 /* the queues an entry's free walks or unlinks, as the driver's own init leaves them */
 #define _rtw_init_sta_xmit_priv(x) do { \
 		_rtw_init_listhead(&(x)->vo_q.tx_pending); _rtw_init_listhead(&(x)->vo_q.sta_pending.queue); \
