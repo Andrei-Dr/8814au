@@ -2567,23 +2567,23 @@ perl s/(RTW_INFO\("WNM: RTW_WLAN_ACTION_WNM_BTM_RSP sent\. reason = %d\\n", reas
 
 mutant regression 1394 (wnm-action.rules): the WNM action builder writes its dialog token into the frame without ever storing one
 file core/rtw_mlme_ext.c
-perl s/(\t \* gives no request[^\n]*\n\t \*\/\n)\tdialog_token = 0;\n/$1/
+perl s/(void rtw_wnm_issue_action\(_adapter \*padapter, u8 action, u8 reason, u8 )dialog_token\)\n/${1}token)\n/; s/(\tu8 category, )(termination_delay, \*pframe;\n)/$1dialog_token, $2/
 
 mutant regression 1395 (wnm-action.rules): the WNM action builder stores its dialog token behind the hand-over of the frame that carries it
 file core/rtw_mlme_ext.c
-perl s/(\tdialog_token = 0;\n)(.*?\tdump_mgntframe\(padapter, pmgntframe\);\n)(\}\n#endif\n\nunsigned int OnAction_ht)/$2$1$3/s
+perl s/(void rtw_wnm_issue_action\(_adapter \*padapter, u8 action, u8 reason, u8 )dialog_token\)\n/${1}token)\n/; s/(\tu8 category, )(termination_delay, \*pframe;\n)/$1dialog_token, $2/; s/(\tdump_mgntframe\(padapter, pmgntframe\);\n)(\}\n#endif\n\nunsigned int OnAction_ht)/$1\tdialog_token = token;\n$2/
 
 mutant regression 1396 (wnm-action.rules): the dialog token is stored in the arm of the BSS transition response only, and the query carries a byte of the stack
 file core/rtw_mlme_ext.c
-perl s/\tdialog_token = 0;\n(.*?)(\t\t\ttermination_delay = 0;\n)/$1$2\t\t\tdialog_token = 0;\n/s
+perl s/(void rtw_wnm_issue_action\(_adapter \*padapter, u8 action, u8 reason, u8 )dialog_token\)\n/${1}token)\n/; s/(\tu8 category, )(termination_delay, \*pframe;\n)/$1dialog_token, $2/; s/(\t\t\ttermination_delay = 0;\n)/$1\t\t\tdialog_token = token;\n/
 
 mutant regression 1397 (wnm-action.rules): the dialog token is stored in the arm of the BSS transition query only, which the response jumps over
 file core/rtw_mlme_ext.c
-perl s/\tdialog_token = 0;\n(.*?\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:\n)/$1\t\t\tdialog_token = 0;\n/s
+perl s/(void rtw_wnm_issue_action\(_adapter \*padapter, u8 action, u8 reason, u8 )dialog_token\)\n/${1}token)\n/; s/(\tu8 category, )(termination_delay, \*pframe;\n)/$1dialog_token, $2/; s/(\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:\n)/$1\t\t\tdialog_token = token;\n/
 
 mutant regression 1398 (wnm-action.rules): the dialog token is stored only when the caller gave a reason, and carries a byte of the stack otherwise
 file core/rtw_mlme_ext.c
-perl s/(\t \* gives no request[^\n]*\n\t \*\/\n)(\tdialog_token = 0;\n)/$1\tif (reason)\n\t$2/
+perl s/(void rtw_wnm_issue_action\(_adapter \*padapter, u8 action, u8 reason, u8 )dialog_token\)\n/${1}token)\n/; s/(\tu8 category, )(termination_delay, \*pframe;\n)/$1dialog_token, $2/; s/(\tswitch \(action\) \{\n\t\tcase RTW_WLAN_ACTION_WNM_BTM_QUERY:)/\tif (reason)\n\t\tdialog_token = token;\n$1/
 
 mutant regression 1586 (tx-classify.rules): a unicast ARP frame sent in station mode holds scans off and ends a running scan again
 file core/rtw_xmit.c
@@ -2672,3 +2672,7 @@ perl s/rtw_get_sta_pending\(padapter, psta, priority, \(u8 \*\)\(&ac_index\)\)/r
 mutant regression 1506 (ap-sleep-queue.rules): the drop steps the count of delivery-enabled frames back below zero
 file core/rtw_xmit.c
 perl s/ && psta->sleepq_ac_len > 0\)\n\t\tpsta->sleepq_ac_len--;/)\n\t\tpsta->sleepq_ac_len--;/
+
+mutant regression 1399 (wnm-action.rules): the handler answers a BSS transition request with a dialog token of its own, not the request's
+file core/rtw_mlme_ext.c
+perl s/(RTW_WLAN_ACTION_WNM_BTM_RSP, reason, )req\.dialog_token\);/${1}0);/

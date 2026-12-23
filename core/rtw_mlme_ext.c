@@ -7810,7 +7810,7 @@ void rtw_wnm_process_btm_req(_adapter *padapter, u8* pframe, u32 frame_len)
 	rtw_wnm_btm_candidates_survey(padapter, pframe + req.cand_off, frame_len - req.cand_off, _TRUE);
 	reason = rtw_wmn_btm_rsp_reason_decision(padapter, &req.req_mode);
 	rtw_wnm_issue_action(padapter, 
-		RTW_WLAN_ACTION_WNM_BTM_RSP, reason);
+		RTW_WLAN_ACTION_WNM_BTM_RSP, reason, req.dialog_token);
 
 	if (reason == 0) 
 		rtw_wnm_roam_scan(padapter);
@@ -7835,7 +7835,11 @@ void rtw_wnm_reset_btm_state(_adapter *padapter)
 	_rtw_memset(&pnb->nb_rpt_ch_list, 0, sizeof(pnb->nb_rpt_ch_list));
 }
 
-void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason)
+/*
+ * @dialog_token: the token of the exchange. A response carries the one of
+ * the request it answers, which rtw_wnm_btm_req_parse() keeps.
+ */
+void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason, u8 dialog_token)
 {
 	struct mlme_priv *pmlmepriv = &(padapter->mlmepriv);
 	struct xmit_priv *pxmitpriv = &(padapter->xmitpriv);
@@ -7844,7 +7848,7 @@ void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason)
 	struct xmit_frame *pmgntframe;
 	struct rtw_ieee80211_hdr *pwlanhdr;
 	struct pkt_attrib *pattrib;
-	u8 category, dialog_token, termination_delay, *pframe;
+	u8 category, termination_delay, *pframe;
 	u16 *fctrl;
 
 	if ((pmgntframe = alloc_mgtxmitframe(pxmitpriv)) == NULL)
@@ -7874,13 +7878,6 @@ void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason)
 	category = RTW_WLAN_CATEGORY_WNM;
 	pframe = rtw_set_fixed_ie(pframe, 1, &(category), &(pattrib->pktlen));
 	pframe = rtw_set_fixed_ie(pframe, 1, &(action), &(pattrib->pktlen));
-
-	/*
-	 * No caller hands this builder the token of its exchange (a response
-	 * should carry its request's). The frame carries 0, which the standard
-	 * gives no request, and not whatever byte the stack held.
-	 */
-	dialog_token = 0;
 
 	switch (action) {
 		case RTW_WLAN_ACTION_WNM_BTM_QUERY:

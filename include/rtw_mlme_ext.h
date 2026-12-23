@@ -1083,7 +1083,7 @@ void rtw_wnm_roam_scan_hdl(void *ctx);
 void rtw_wnm_process_btm_req(_adapter *padapter,  u8* pframe, u32 frame_len);
 void rtw_wnm_reset_btm_candidate(struct roam_nb_info *pnb);
 void rtw_wnm_reset_btm_state(_adapter *padapter);
-void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason);
+void rtw_wnm_issue_action(_adapter *padapter, u8 action, u8 reason, u8 dialog_token);
 #endif
 #if defined(CONFIG_RTW_WNM) || defined(CONFIG_RTW_80211K)
 u32 rtw_wnm_btm_candidates_survey(_adapter *padapter, u8* pframe, u32 elem_len, u8 is_preference);

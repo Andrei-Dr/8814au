@@ -51,6 +51,7 @@
 #define RTW_NB_RPT_FIXED_LEN		15
 
 struct rtw_wnm_btm_req {
+	u8 dialog_token;	/* the request's; its response carries it back */
 	u8 req_mode;
 	u8 validity_interval;
 	u8 term_included;	/* term_tsf and term_duration are the frame's */
@@ -62,6 +63,7 @@ struct rtw_wnm_btm_req {
 
 static inline void rtw_wnm_btm_req_clear(struct rtw_wnm_btm_req *req)
 {
+	req->dialog_token = 0;
 	req->req_mode = 0;
 	req->validity_interval = 0;
 	req->term_included = 0;
@@ -109,6 +111,7 @@ static inline int rtw_wnm_btm_req_parse(const u8 *body, u32 len, struct rtw_wnm_
 		off += 1 + (u32)body[off];
 	}
 
+	req->dialog_token = body[2];
 	req->req_mode = body[3];
 	req->disassoc_timer = (u16)(body[4] | (body[5] << 8));
 	req->validity_interval = body[6];
