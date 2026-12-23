@@ -3183,3 +3183,43 @@ perl s/(\nint On_TDLS_Dis_Req\(.*?)\t+if \(pIE->Length < TDLS_LINKID_END\)\n\t+g
 mutant regression 2419 (mgnt-seq.rules): the channel switch handlers read the switch timing out of an element shorter than four bytes
 file core/rtw_tdls.c
 perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)\t+if \(pIE->Length < 4\)\n\t+return _FAIL;\n(\t+ptdls_sta->ch_switch_time)/$1$2/s; s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?)\t+if \(pIE->Length < 4\)\n\t+goto bad_ie;\n/$1/s
+
+mutant regression 2440 (mgnt-seq.rules): the setup request makes the entry of a sender before it tests whether the frame holds its dialog token
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)(\t\/\* a frame that does not hold its dialog token gets no entry and no answer \*\/\n\tif \(parsing_length < 3\)\n\t\tgoto exit;\n\n)(.*?)(\tif \(ptdls_sta\) \{\n)/$1$3$2$4/s
+
+mutant regression 2441 (mgnt-seq.rules): the setup request refuses an encrypted request that carries the fast transition element instead of one that does not
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?prx_pkt_attrib->encrypt && ft_included) == 0\)/$1 == 1)/s
+
+mutant regression 2442 (mgnt-seq.rules): the setup request copies the nonce into the entry whether or not the frame carried one
+file core/rtw_tdls.c
+perl s/\t\t\tif \(ft_included\)\n\t(\t\t\t_rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\);)/$1/
+
+mutant regression 2443 (mgnt-seq.rules): the setup response, the setup confirm and the channel switch response test for a body that holds a token, not a status code
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?\tif \(parsing_length < )4(\)\n\t\tgoto bad_ie;)/${1}3$2/s; s/(\nint On_TDLS_Setup_Cfm\(.*?\tif \(parsing_length < )4(\)\n\t\tgoto bad_ie;)/${1}3$2/s; s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?\tif \(parsing_length < )4(\)\n\t\tgoto bad_ie;)/${1}3$2/s
+
+mutant regression 2444 (mgnt-seq.rules): the setup response keeps the nonce of the frame before it tests whether the frame carried one
+file core/rtw_tdls.c
+perl s/(\tif \(prx_pkt_attrib->encrypt && pftie == NULL\)\n\t\tgoto bad_ie;\n\n)(\tptdls_sta->bssratelen = supportRateNum;\n\t_rtw_memcpy\(ptdls_sta->bssrateset, supportRate, supportRateNum\);\n\t_rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);\n)/$2$1/
+
+mutant regression 2445 (mgnt-seq.rules): the setup response refuses an encrypted response that carries the fast transition element instead of one that does not
+file core/rtw_tdls.c
+perl s/(prx_pkt_attrib->encrypt && pftie) == NULL\)/$1 != NULL)/
+
+mutant regression 2446 (mgnt-seq.rules): the discovery request reads its dialog token before it tests whether the frame holds it
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Dis_Req\(.*?)(\tif \(parsing_length < 3\)\n\t\tgoto exit;\n\n)(\ttxmgmt\.dialog_token = \*\(ptr \+ 2\);\n)/$1$3$2/s
+
+mutant regression 2447 (mgnt-seq.rules): the teardown and the peer traffic indication count the body with its ICV, so the test lets a frame through that stops short of the field
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Teardown\(.*?)\t\t\t - prx_pkt_attrib->icv_len\n/$1/s; s/(\nint On_TDLS_Peer_Traffic_Indication\(.*?)\t\t\t - pattrib->icv_len\n/$1/s
+
+mutant regression 2448 (mgnt-seq.rules): the channel switch handlers read the target channel and the status code before they test whether the frame holds them
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Ch_Switch_Req\(.*?)(\tif \(parsing_length < 3\)\n\t\treturn _FAIL;\n\n)(\tpchsw_info->off_ch_num = \*\(ptr \+ 2\);\n)/$1$3$2/s; s/(\nsint On_TDLS_Ch_Switch_Rsp\(.*?)(\tif \(parsing_length < 4\)\n\t\tgoto bad_ie;\n\n)(\t_rtw_memcpy\(&status_code, ptr \+ 2, 2\);\n)/$1$3$2/s
+
+mutant regression 2449 (mgnt-seq.rules): the dispatcher lets a frame through that stops one byte short of the action code or of the vendor type
+file core/rtw_recv.c
+perl s/body_len < 2\)/body_len < 1)/; s/body_len < 5\)/body_len < 4)/

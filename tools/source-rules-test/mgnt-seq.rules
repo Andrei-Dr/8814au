@@ -167,3 +167,66 @@ need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
 never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
 guard if \(pIE == NULL\) => goto bad_ie; before switch \(pIE->ElementID\)
 guard if \(pIE->Length < 4\) => goto bad_ie; before _rtw_memcpy\(&switch_time, pIE->data, 2\);
+
+# A handler reads the fixed fields of a frame body only when the body holds
+# them. The category and the action code come first; the dialog token, the
+# status code, the reason code or the target channel a handler reads come
+# next. The least length is the offset of the last byte read, plus one (3 for
+# a token, a reason code or a channel, 4 for a two-byte status code). A body
+# that stops short of them is refused the way the handler already refuses a
+# frame it finds wrong: the setup response, the setup confirm and the channel
+# switch response with the teardown or the end of the exchange, the channel
+# switch request with a failure return, the setup request and the discovery
+# request with no answer, the teardown and the peer traffic indication with
+# no change at all. The dispatcher drops a frame that lacks its action code.
+rule a TDLS setup request reads its dialog token only when the frame holds it, and makes no entry and gives no answer for a frame that does not
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
+guard if \(parsing_length < 3\) => goto exit; before ptdls_sta = rtw_alloc_stainfo\(pstapriv, psa\);
+guard if \(parsing_length < 3\) => goto exit; ahead txmgmt\.dialog_token = \*\(ptr \+ 2\);
+
+rule a TDLS setup response and a setup confirm read their status code only when the frame holds it, and tear the entry down when it does not
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
+guard if \(parsing_length < 4\) => goto bad_ie; before _rtw_memcpy\(&status_code, ptr \+ 2, 2\);
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
+guard if \(parsing_length < 4\) => goto bad_ie; before _rtw_memcpy\(&status_code, ptr \+ 2, 2\);
+
+rule a TDLS discovery request reads its dialog token only when the frame holds it, and gives no answer when it does not
+in core/rtw_tdls.c On_TDLS_Dis_Req under CONFIG_TDLS
+guard if \(parsing_length < 3\) => goto exit; before txmgmt\.dialog_token = \*\(ptr \+ 2\);
+
+rule a TDLS teardown and a peer traffic indication read their reason code or dialog token only when the frame holds it, and change nothing when it does not
+in core/rtw_tdls.c On_TDLS_Teardown under CONFIG_TDLS
+need ^parsing_length = \(\(union recv_frame \*\)precv_frame\)->u\.hdr\.len - prx_pkt_attrib->hdrlen - prx_pkt_attrib->iv_len - prx_pkt_attrib->icv_len - LLC_HEADER_SIZE - ETH_TYPE_LEN - PAYLOAD_TYPE_LEN;$
+guard if \(parsing_length < 3\) => return _SUCCESS; before reason =
+in core/rtw_tdls.c On_TDLS_Peer_Traffic_Indication under CONFIG_TDLS
+need ^parsing_length = \(\(union recv_frame \*\)precv_frame\)->u\.hdr\.len - pattrib->hdrlen - pattrib->iv_len - pattrib->icv_len - LLC_HEADER_SIZE - ETH_TYPE_LEN - PAYLOAD_TYPE_LEN;$
+guard if \(parsing_length < 3\) => return _SUCCESS; before txmgmt\.dialog_token = \*\(ptr \+ 2\);
+
+rule a TDLS channel switch request and response read their target channel or status code only when the frame holds it, and fail when it does not
+in core/rtw_tdls.c On_TDLS_Ch_Switch_Req under CONFIG_TDLS CONFIG_TDLS_CH_SW
+guard if \(parsing_length < 3\) => return _FAIL; before pchsw_info->off_ch_num = \*\(ptr \+ 2\);
+in core/rtw_tdls.c On_TDLS_Ch_Switch_Rsp under CONFIG_TDLS CONFIG_TDLS_CH_SW
+guard if \(parsing_length < 4\) => goto bad_ie; before _rtw_memcpy\(&status_code, ptr \+ 2, 2\);
+
+rule the TDLS dispatcher reads the action code only when the frame holds it, and the vendor OUI and type only when the frame holds them
+in core/rtw_recv.c OnTDLS under CONFIG_TDLS
+need ^body_len = precv_frame->u\.hdr\.len - pattrib->hdrlen - pattrib->iv_len - pattrib->icv_len - SNAP_SIZE - ETH_TYPE_LEN - PAYLOAD_TYPE_LEN;$
+guard if \(body_len < 2\) \{ => ret = _FAIL; => goto exit; before RTW_INFO\("\[TDLS\] Recv
+in core/rtw_recv.c OnTDLS under CONFIG_TDLS CONFIG_WFD
+guard if \(body_len < 5\) \{ => ret = _FAIL; => break; before if \(_rtw_memcmp\(WFA_OUI, paction, 3\)\)
+
+# A nonce is copied into a station entry only from the fast transition element
+# the frame carried, and a link that is encrypted is refused when the frame
+# carries none: the nonce arrays on the stack start at zero and are written
+# only by that element.
+rule a TDLS setup request keeps a nonce only from a fast transition element it read, and is refused when the link is encrypted and it holds none
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
+need ^u8 SNonce\[32\] = \{0\};$
+need ^ft_included = 1;$
+guard if \(txmgmt\.status_code == _STATS_SUCCESSFUL_ && prx_pkt_attrib->encrypt && ft_included == 0\) => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; before _rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\);
+call _rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\); inside if \(ft_included\)
+
+rule a TDLS setup response keeps a nonce only from a fast transition element it read, and is refused when the link is encrypted and it holds none
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
+need ^u8 ANonce\[32\] = \{0\};$
+guard if \(prx_pkt_attrib->encrypt && pftie == NULL\) => goto bad_ie; before _rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);
