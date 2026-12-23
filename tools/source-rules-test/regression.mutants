@@ -4687,3 +4687,7 @@ perl s/(\t+txmgmt\.status_code = _STATS_INVALID_RSNIE_;\n)\t+else\n(\t+ptdls_sta
 mutant regression 2397 (tdls-rx.rules): a TDLS setup answer echoes a length other than the one the copy kept
 file core/rtw_tdls.c
 perl s/ptdls_sta->TDLS_RSNIE_len = copy_len;/ptdls_sta->TDLS_RSNIE_len = pIE->Length;/
+
+mutant regression 2344 (tdls-rx.rules): a peer's attribute is copied whatever its length
+file core/rtw_tdls.c
+perl s/attr_contentlen >= 1 \+ sizeof\(ptdlsinfo->wfd_info->peer_ip_address\)\)/attr_contentlen)/
