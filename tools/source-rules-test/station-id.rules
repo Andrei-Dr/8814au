@@ -255,3 +255,26 @@ guard if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_mem
 order \} else if \(check_fwstate\(pmlmepriv, WIFI_AP_STATE\) == _TRUE\) \{ => if \(bmcast\) \{ => if \(!_rtw_memcmp\(pattrib->bssid, pattrib->dst, ETH_ALEN\) \|\| !_rtw_memcmp\(pattrib->bssid, mybssid, ETH_ALEN\)\) \{ => \} else if \(check_fwstate\(pmlmepriv, WIFI_MP_STATE\) == _TRUE\) \{
 count 1 ^if \(bmcast\) \{$
 never IS_MCAST\(pattrib->bssid\)
+
+# A scan entry of an AP writes two things into the channel set, both by the
+# channel of the entry: it lifts the passive mark of a channel without radar
+# detection, and it counts a hidden network (a scan for an SSID goes back to a
+# radar channel that has one and sends its probe requests there). The channel
+# of an entry is the one its frame names (the DS element, the HT operation
+# element, a P2P listen channel), which the sender sets: one beacon or probe
+# response heard on any channel wrote to the channel it named. Both are
+# written only when the named channel is the one the radio is on as the frame
+# is taken in, the only receive channel the driver has for a frame.
+rule what a scan entry of an AP writes into the channel set, the lift of a passive mark and the count of a hidden network, is written only for the channel the radio is on as the frame is taken in, never for one the frame only names
+in core/rtw_mlme_ext.c report_survey_event
+call rfctl->channel_set\[ch_set_idx\]\.ScanType = SCAN_ACTIVE; inside if \(psurvey_evt->bss\.InfrastructureMode == Ndis802_11Infrastructure && psurvey_evt->bss\.Configuration\.DSConfig == rtw_get_oper_ch\(padapter\)\) \{
+call if \(hidden\) inside if \(psurvey_evt->bss\.InfrastructureMode == Ndis802_11Infrastructure && psurvey_evt->bss\.Configuration\.DSConfig == rtw_get_oper_ch\(padapter\)\) \{
+call rfctl->channel_set\[ch_set_idx\]\.hidden_bss_cnt\+\+; inside if \(hidden\)
+guard if \(rfctl->channel_set\[ch_set_idx\]\.ScanType == SCAN_PASSIVE && !dfs_ch\) \{ => rfctl->channel_set\[ch_set_idx\]\.ScanType = SCAN_ACTIVE; => to_active = _TRUE;
+need ^u32 bss_ch = psurvey_evt->bss\.Configuration\.DSConfig;$
+need ^ch_set_idx = rtw_chset_search_ch\(rfctl->channel_set, bss_ch\);$
+count 1 ScanType = SCAN_
+count 1 hidden_bss_cnt
+count 1 ^if \(hidden\)$
+count 4 channel_set
+only channel_set\[ => channel_set\[ch_set_idx\]

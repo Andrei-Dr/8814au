@@ -1899,3 +1899,23 @@ perl s/(\tif \(!ta \|\| foreign\) \{\n)(.*?)\t\} else \{\n\t\tpstapriv = &padapt
 mutant regression 1251 (station-id.rules): the signal statistics' station lookup stands behind the test of the adapter's own address but is no longer its else, so it runs for a frame from that address too
 file core/rtw_recv.c
 perl s/\t\} else \{\n(\t\tpstapriv = &padapter->stapriv;\n\t\tpsta = rtw_get_stainfo\(pstapriv, ta\);\n)/\t}\n\tif (ta && !foreign) {\n$1/
+
+mutant regression 1252 (station-id.rules): a scan entry of an AP lifts the passive mark, and counts a hidden network, of whatever channel its frame names: the test for the channel the radio is on is gone
+file core/rtw_mlme_ext.c
+perl s/\n\t    && psurvey_evt->bss\.Configuration\.DSConfig == rtw_get_oper_ch\(padapter\)\) \{/) {/
+
+mutant regression 1253 (station-id.rules): the test for the channel the radio is on stands only at the message behind the writes: the mark is lifted and the hidden network counted for the named channel first
+file core/rtw_mlme_ext.c
+perl s/\n\t    && (psurvey_evt->bss\.Configuration\.DSConfig == rtw_get_oper_ch\(padapter\))\) \{(.*?)\t\tif \(to_active\)\n/) {$2\t\tif (to_active && $1)\n/s
+
+mutant regression 1254 (station-id.rules): the channel a scan entry names is compared with itself, which every frame passes
+file core/rtw_mlme_ext.c
+perl s/psurvey_evt->bss\.Configuration\.DSConfig == rtw_get_oper_ch\(padapter\)/psurvey_evt->bss.Configuration.DSConfig == psurvey_evt->bss.Configuration.DSConfig/
+
+mutant regression 1255 (station-id.rules): the test for the channel the radio is on holds the lift of the passive mark only: a hidden network is still counted on whatever channel, a radar channel included, the frame names
+file core/rtw_mlme_ext.c
+perl s/\n\t    && (psurvey_evt->bss\.Configuration\.DSConfig == rtw_get_oper_ch\(padapter\))\) \{(.*?)(\.ScanType == SCAN_PASSIVE && !dfs_ch)\) \{\n/) {$2$3\n\t\t\t    && $1) {\n/s
+
+mutant regression 1256 (station-id.rules): the channel a scan entry names is compared with the channel of the interface's link, which stays where it was while a scan moves the radio, not with the channel the radio is on
+file core/rtw_mlme_ext.c
+perl s/(psurvey_evt->bss\.Configuration\.DSConfig == )rtw_get_oper_ch\(padapter\)/$1padapter->mlmeextpriv.cur_channel/
