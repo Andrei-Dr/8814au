@@ -3078,7 +3078,8 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 
 	/*
 	 * Frames the firmware retransmitted and gave up on, asked from it
-	 * here (at most once a second, see rtw_sta_tx_report()). Each is
+	 * here (at most once a second, and without waiting for another
+	 * request when it is not asked: see rtw_sta_tx_report()). Each is
 	 * left out until the firmware has reported it once for this station.
 	 */
 	_rtw_memcpy(mac, psta->cmn.mac_addr, ETH_ALEN);

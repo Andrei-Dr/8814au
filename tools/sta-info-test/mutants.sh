@@ -233,6 +233,14 @@ mutant "round time not taken off the pause" $Q \
 	's/return RTW_TXRPT_POLL_MS - round_ms;/return RTW_TXRPT_POLL_MS;/'
 mutant "no minimum pause between rounds" $Q \
 	's/\tif \(round_ms >= RTW_TXRPT_POLL_MS - RTW_TXRPT_POLL_MIN_MS\)\n\t\treturn RTW_TXRPT_POLL_MIN_MS;\n\n//'
+mutant "reader waits for the lock for a station it may not ask" $Q \
+	's/\treturn can_ask && may;/\treturn can_ask;/'
+mutant "reader waits for the lock where nothing can be asked" $Q \
+	's/\treturn can_ask && may;/\treturn may;/'
+mutant "reader always waits for the lock" $Q \
+	's/\treturn can_ask && may;/\treturn true;/'
+mutant "reader never waits for the lock, not even to ask" $Q \
+	's/\treturn can_ask && may;/\treturn false;/'
 
 C=rtw_chain_signal.h
 mutant "CCK frame reported per chain" $C \

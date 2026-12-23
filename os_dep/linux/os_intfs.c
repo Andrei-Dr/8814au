@@ -2035,8 +2035,9 @@ static void rtw_ethtool_get_strings(struct net_device *ndev, u32 sset, u8 *data)
 
 /*
  * The values, each by the expression of its row. What the firmware counted
- * of the frames sent to this interface's stations is asked for first, at
- * most once a second per station: this handler may sleep.
+ * of the frames sent to this interface's stations is what its requests
+ * brought so far (rtw_adapter_tx_report()), read without asking the
+ * firmware or waiting for a request.
  */
 static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats *stats, u64 *data)
 {

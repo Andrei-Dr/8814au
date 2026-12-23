@@ -1427,6 +1427,56 @@ static void rtw_txrpt_fold_late(struct dvobj_priv *dvobj)
 		rtw_txrpt_late_add(dvobj, &late, &res);
 }
 
+/* a station's totals and which of them are valid; ctl->lock held */
+static u8 rtw_txrpt_totals(const struct stainfo_stats *stats,
+	struct rtw_sta_tx_report *rpt)
+{
+	if (rpt) {
+		rpt->ok = stats->tx_ok_cnt;
+		rpt->fail = stats->tx_fail_cnt;
+		rpt->retry = stats->tx_retry_cnt;
+	}
+
+	return stats->tx_rpt_valid;
+}
+
+/*
+ * A reader's query that finds the request lock taken, without waiting for
+ * it: true if the reader is to wait for the lock to ask itself
+ * (rtw_txrpt_reader_waits()); otherwise the station's kept totals are in
+ * @rpt and *@valid, none if there is no such station.
+ */
+static bool rtw_txrpt_kept_or_wait(_adapter *adapter, const u8 *mac,
+	struct rtw_sta_tx_report *rpt, u8 *valid)
+{
+	struct rtw_txrpt_ctl *ctl = &adapter_to_dvobj(adapter)->txrpt;
+	struct stainfo_stats *stats;
+	struct sta_info *sta;
+	unsigned long flags;
+	bool can_ask;
+	bool wait;
+
+	*valid = 0;
+	sta = rtw_get_stainfo(&adapter->stapriv, mac);
+	if (!sta)
+		return false;
+	stats = &sta->sta_stats;
+
+	can_ask = rtw_txrpt_sta_counted(adapter, sta) && rtw_txrpt_dev_ready(adapter);
+	spin_lock_irqsave(&ctl->lock, flags);
+	wait = rtw_txrpt_reader_waits(can_ask,
+		rtw_txrpt_may_ask(stats->tx_rpt_asked, stats->tx_rpt_gave_up,
+				  stats->tx_rpt_dead, false,
+				  rtw_get_passing_time_ms(stats->tx_rpt_time),
+				  ctl->settling,
+				  rtw_get_passing_time_ms(ctl->settle_time)));
+	if (!wait)
+		*valid = rtw_txrpt_totals(stats, rpt);
+	spin_unlock_irqrestore(&ctl->lock, flags);
+
+	return wait;
+}
+
 /*
  * rtw_sta_tx_report - a station's transmit counters
  * @mac: the station's address
@@ -1437,10 +1487,14 @@ static void rtw_txrpt_fold_late(struct dvobj_priv *dvobj)
  * since the previous request (include/rtw_txrpt_req.h has the rules). The
  * firmware is asked first, and its answer added to the totals: for a
  * reader's query at most once per RTW_TXRPT_MIN_GAP_MS, for the driver's
- * own round whenever it runs. A request hands two H2C commands to the firmware and waits for their two
+ * own round whenever it runs. A reader that finds someone in a request
+ * waits for it only if it is to ask itself; otherwise it gets the kept
+ * totals at once (rtw_txrpt_kept_or_wait()): its caller may hold the wiphy
+ * lock. A request hands two H2C commands to the firmware and waits for their two
  * reports, RTW_TXRPT_WAIT_MS at most; handing a command over waits for the
- * firmware to take the previous one, a few register reads as a rule and
- * about 100 ms if the firmware does not. So nobody asks about a station
+ * firmware to take the previous one, a register read as a rule and 101
+ * reads a millisecond or two apart (up to about 200 ms) if the firmware does
+ * not. So nobody asks about a station
  * more than once per RTW_TXRPT_BACKOFF_MS after a request whose reports did
  * not both come or that could not be handed over, and not while the device
  * is down or the firmware is in power save. Counts that did come are kept
@@ -1475,6 +1529,7 @@ u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac, bool poll,
 	u32 wait_ms;
 	u8 valid = 0;
 	bool have_late;
+	bool locked;
 	bool sent;
 	bool same;
 	bool ask;
@@ -1483,8 +1538,15 @@ u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac, bool poll,
 		_rtw_memset(rpt, 0, sizeof(*rpt));
 
 	might_sleep();
-	/* not _enter_critical_mutex(): a signal must not skip the lock */
-	mutex_lock(&ctl->mutex);
+	/*
+	 * Not _enter_critical_mutex(): a signal must not skip the lock. A
+	 * reader waits for whoever holds it only to ask itself.
+	 */
+	locked = !poll && mutex_trylock(&ctl->mutex);
+	if (!locked && !poll && !rtw_txrpt_kept_or_wait(adapter, mac, rpt, &valid))
+		return valid;
+	if (!locked)
+		mutex_lock(&ctl->mutex);
 
 	rtw_txrpt_fold_late(dvobj);
 
@@ -1576,12 +1638,7 @@ u8 rtw_sta_tx_report(_adapter *adapter, const u8 *mac, bool poll,
 
 read:
 	spin_lock_irqsave(&ctl->lock, flags);
-	valid = stats->tx_rpt_valid;
-	if (rpt) {
-		rpt->ok = stats->tx_ok_cnt;
-		rpt->fail = stats->tx_fail_cnt;
-		rpt->retry = stats->tx_retry_cnt;
-	}
+	valid = rtw_txrpt_totals(stats, rpt);
 	spin_unlock_irqrestore(&ctl->lock, flags);
 out:
 	mutex_unlock(&ctl->mutex);
@@ -1590,12 +1647,12 @@ out:
 }
 
 /*
- * The addresses of the stations of an interface the firmware counts for,
- * all of them or only those rtw_txrpt_poll_due(). Returns how many it
- * wrote; *counted is set if there is at least one such station at all.
+ * The addresses of the stations of an interface the firmware counts for
+ * that are rtw_txrpt_poll_due(), for the driver's round. Returns how many
+ * it wrote; *counted is set if there is at least one counted station at all.
  */
 static u32 rtw_txrpt_sta_list(_adapter *adapter, u8 (*sta_mac)[ETH_ALEN],
-	bool due_only, bool *counted)
+	bool *counted)
 {
 	struct rtw_txrpt_ctl *ctl = &adapter_to_dvobj(adapter)->txrpt;
 	struct sta_priv *pstapriv = &adapter->stapriv;
@@ -1616,18 +1673,15 @@ static u32 rtw_txrpt_sta_list(_adapter *adapter, u8 (*sta_mac)[ETH_ALEN],
 			plist = get_next(plist);
 			if (!rtw_txrpt_sta_counted(adapter, psta))
 				continue;
-			if (counted)
-				*counted = true;
-			if (due_only) {
-				spin_lock_irqsave(&ctl->lock, flags);
-				due = rtw_txrpt_poll_due(psta->sta_stats.tx_pkts,
-							 psta->sta_stats.tx_rpt_pkts,
-							 rtw_txrpt_poll_limit(psta->sta_stats.tx_rpt_last_frames,
-									      psta->sta_stats.tx_rpt_last_retry));
-				spin_unlock_irqrestore(&ctl->lock, flags);
-				if (!due)
-					continue;
-			}
+			*counted = true;
+			spin_lock_irqsave(&ctl->lock, flags);
+			due = rtw_txrpt_poll_due(psta->sta_stats.tx_pkts,
+						 psta->sta_stats.tx_rpt_pkts,
+						 rtw_txrpt_poll_limit(psta->sta_stats.tx_rpt_last_frames,
+								      psta->sta_stats.tx_rpt_last_retry));
+			spin_unlock_irqrestore(&ctl->lock, flags);
+			if (!due)
+				continue;
 			if (num < NUM_STA)
 				_rtw_memcpy(sta_mac[num++], psta->cmn.mac_addr, ETH_ALEN);
 		}
@@ -1643,30 +1697,27 @@ static u32 rtw_txrpt_sta_list(_adapter *adapter, u8 (*sta_mac)[ETH_ALEN],
  * @requests: requests handed to the firmware of the whole device
  * @timeouts: of those, the ones whose reports did not all come
  *
- * Asks about every station of the interface first, each as
- * rtw_sta_tx_report() allows a reader. Sleeps: process context only.
+ * What the requests about the interface's stations brought so far: it asks
+ * the firmware about none of them and waits for nobody's request, as its
+ * caller (ethtool) holds RTNL. A late counts report is added here if the
+ * request lock is free, else by its holder. Process context.
  */
 void rtw_adapter_tx_report(_adapter *adapter, struct rtw_sta_tx_report *rpt,
 	u32 *requests, u32 *timeouts)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 	struct rtw_txrpt_ctl *ctl = &dvobj->txrpt;
-	u8 sta_mac[NUM_STA][ETH_ALEN];
 	unsigned long flags;
-	u32 i, num;
 
-	num = rtw_txrpt_sta_list(adapter, sta_mac, false, NULL);
-	for (i = 0; i < num; i++)
-		rtw_sta_tx_report(adapter, sta_mac[i], false, NULL);
-
-	mutex_lock(&ctl->mutex);
-	rtw_txrpt_fold_late(dvobj);
+	if (mutex_trylock(&ctl->mutex)) {
+		rtw_txrpt_fold_late(dvobj);
+		mutex_unlock(&ctl->mutex);
+	}
 	spin_lock_irqsave(&ctl->lock, flags);
 	*rpt = adapter->tx_rpt;
 	*requests = ctl->requests;
 	*timeouts = ctl->timeouts;
 	spin_unlock_irqrestore(&ctl->lock, flags);
-	mutex_unlock(&ctl->mutex);
 }
 
 /*
@@ -1694,7 +1745,7 @@ static void rtw_txrpt_poll_work(struct work_struct *work)
 		adapter = dvobj->padapters[i];
 		if (!adapter || adapter->bup != _TRUE || !rtw_txrpt_dev_up(adapter))
 			continue;
-		num = rtw_txrpt_sta_list(adapter, sta_mac, true, &counted);
+		num = rtw_txrpt_sta_list(adapter, sta_mac, &counted);
 		if (!rtw_txrpt_dev_ready(adapter))
 			continue;
 		for (j = 0; j < num; j++)

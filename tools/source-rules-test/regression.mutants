@@ -4195,3 +4195,31 @@ perl s/\ttdls_peer = precv_frame->u\.hdr\.psta && \(precv_frame->u\.hdr\.psta->t
 mutant regression 2270 (station.rules): a station hands Action No Ack frames to a handler that does not ask who sent them
 file core/rtw_mlme_ext.c
 perl s/\{WIFI_ACTION_NOACK, "OnActionNoAck",\t&OnAction\}/{WIFI_ACTION_NOACK, "OnActionNoAck",\t&DoReserved}/
+
+mutant regression 2260 (txrpt.rules): a reader that finds the request lock taken waits for it all the same, also for a station it may not ask
+file hal/hal_com.c
+perl s/\tif \(!locked && !poll && !rtw_txrpt_kept_or_wait\(adapter, mac, rpt, &valid\)\)\n\t\treturn valid;\n//
+
+mutant regression 2261 (txrpt.rules): a reader waits for the lock for a station the firmware does not count, or while the device cannot be asked
+file hal/hal_com.c
+perl s/wait = rtw_txrpt_reader_waits\(can_ask,/wait = rtw_txrpt_reader_waits(true,/
+
+mutant regression 2262 (txrpt.rules): a reader decides whether to wait by the round's rules, which let it ask about a station inside its second
+file hal/hal_com.c
+perl s/(wait = rtw_txrpt_reader_waits\(can_ask,\n\t\trtw_txrpt_may_ask\(stats->tx_rpt_asked, stats->tx_rpt_gave_up,\n\t\t\t\t  stats->tx_rpt_dead, )false,/${1}true,/
+
+mutant regression 2263 (txrpt.rules): the kept totals are read with no lock against the request that adds to them
+file hal/hal_com.c
+perl s/(\tif \(!wait\)\n\t\t\*valid = rtw_txrpt_totals\(stats, rpt\);\n)(\tspin_unlock_irqrestore\(&ctl->lock, flags\);\n)/$2$1/
+
+mutant regression 2264 (txrpt.rules): the interface totals of ethtool -S wait for the request lock, under RTNL
+file hal/hal_com.c
+perl s/\tif \(mutex_trylock\(&ctl->mutex\)\) \{\n\t\trtw_txrpt_fold_late\(dvobj\);/\tmutex_lock(&ctl->mutex); {\n\t\trtw_txrpt_fold_late(dvobj);/
+
+mutant regression 2265 (txrpt.rules): ethtool -S asks the firmware about the interface's AP, on a station interface the one station it counts for, before it reads the interface totals
+file hal/hal_com.c
+perl s/(\tif \(mutex_trylock\(&ctl->mutex\)\) \{\n\t\trtw_txrpt_fold_late\(dvobj\);)/\trtw_sta_tx_report(adapter, get_bssid(&adapter->mlmepriv), false, NULL);\n$1/
+
+mutant regression 2266 (txrpt.rules): a reader that finds the request lock taken always waits for it, its station's rules decided and then ignored
+file hal/hal_com.c
+perl s/\treturn wait;\n\}/\treturn true;\n}/

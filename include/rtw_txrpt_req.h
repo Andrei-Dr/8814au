@@ -188,10 +188,7 @@ static inline u32 rtw_txrpt_wait_ms(bool sent)
  */
 static inline bool rtw_txrpt_reader_waits(bool can_ask, bool may)
 {
-	(void)can_ask;
-	(void)may;
-
-	return true;
+	return can_ask && may;
 }
 
 /*
