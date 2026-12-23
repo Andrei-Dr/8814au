@@ -31,17 +31,21 @@ never assoc_r(eq|sp) \+
 # (transmission held, no management frame free, no rate in common, no memory
 # for the copy) leaves it alone: the access point may still answer the
 # request of the try before, and that answer is taken with the request it
-# answers. So the new copy is made first, and the builder's one drop of the
-# kept copy stands where the new one takes its place, ahead of the hand-down
-# and of the exit the tries that send nothing jump to; rtw_buf_update() is
-# not used here, it drops the old copy when it finds no memory for the new.
+# answers. So the new copy is made first and takes the kept one's place in
+# one step under the lock of the kept frames (the record below), ahead of
+# the hand-down and of the exit the tries that send nothing jump to;
+# the old copy is freed after the lock is let go, never with it held. No
+# look ever finds none kept between the two. rtw_buf_update() and
+# rtw_buf_free() are not used here: the one drops the old copy when it
+# finds no memory for the new, the other leaves none kept until the store.
 rule an association request is copied for the link's report before the frame is handed to the transmit path, one that cannot be kept is not sent, and the kept copy of the last request that left goes only where the next one takes its place
 in core/rtw_mlme_ext.c _issue_assocreq
-call rtw_buf_free\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len\); before (pmlmepriv->assoc_req = req_copy;|dump_mgntframe\(|exit:)
-order req_copy = rtw_malloc\(pattrib->pktlen\); => _rtw_memcpy\(req_copy, pwlanhdr, pattrib->pktlen\); => rtw_buf_free\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len\); => pmlmepriv->assoc_req = req_copy; => pmlmepriv->assoc_req_len = pattrib->pktlen; => dump_mgntframe\(padapter, pmgntframe\); => exit: => return;
-guard if \(!req_copy\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => goto exit; before (rtw_buf_free\(|pmlmepriv->assoc_req = |dump_mgntframe\()
+call rtw_mfree\(old_req, old_req_len\); inside if \(old_req\) before (dump_mgntframe\(|exit:)
+order req_copy = rtw_malloc\(pattrib->pktlen\); => _rtw_memcpy\(req_copy, pwlanhdr, pattrib->pktlen\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => old_req = pmlmepriv->assoc_req; => old_req_len = pmlmepriv->assoc_req_len; => pmlmepriv->assoc_req = req_copy; => pmlmepriv->assoc_req_len = pattrib->pktlen; => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => if \(old_req\) => rtw_mfree\(old_req, old_req_len\); => dump_mgntframe\(padapter, pmgntframe\); => exit: => return;
+guard if \(!req_copy\) \{ => rtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\); => rtw_free_xmitframe\(pxmitpriv, pmgntframe\); => goto exit; before (_enter_critical_bh\(|pmlmepriv->assoc_req = |dump_mgntframe\()
 never rtw_buf_update\(
-count 1 rtw_buf_free\(
+never rtw_buf_free\(
+count 1 rtw_mfree\(
 count 1 dump_mgntframe\(
 count 2 assoc_req_len
 count 4 goto exit;
@@ -55,9 +59,10 @@ count 4 goto exit;
 # their limit run as if the frame had not come, so responses sent while none
 # is kept cannot hold the join open past the link timer's limit. The look may
 # stand ahead of the stop because it reads only whether a copy is there: the
-# timer's retry replaces the kept copy and never leaves none (the builder's
-# record above), and the copy itself is read behind the stop, by the link's
-# report.
+# timer's retry puts its copy in the kept one's place in one step under the
+# lock of the kept frames and never leaves none (the builder's record
+# above), and the copy itself is read behind the stop, by the link's report,
+# under that lock.
 # The handler names the link timer in two statements, the stop and the
 # re-arm of a join that is being ended: a third one is a new change of the
 # timer, and the count asks whether a response passed over can reach it.
@@ -69,7 +74,7 @@ count 2 link_timer
 in core/rtw_mlme_ext.c start_clnt_join
 call rtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\); inside if \(pnetwork->InfrastructureMode == Ndis802_11Infrastructure\) \{ before (pmlmeinfo->state = WIFI_FW_AUTH_NULL \| WIFI_FW_STATION_STATE;|rtw_ft_start_clnt_join\(|set_link_timer\()
 in core/rtw_mlme_ext.c
-count 5 mlmepriv(->|\.)assoc_req
+count 6 mlmepriv(->|\.)assoc_req
 
 # The frames that move a station's join on are the answers of the BSS the
 # join's requests went to: the driver itself acts on an authentication frame
@@ -104,3 +109,63 @@ guard if \(!rtw_mgmt_from_bss\(pframe, get_my_bssid\(&pmlmeinfo->network\)\)\) =
 count 1 rtw_cfg80211_rx_mframe\(
 count 1 extauth_asked
 count 7 return _SUCCESS;
+
+# The kept request is read by the link's report (the elements cfg80211 is
+# handed with the link or the roam) and written by three: the builder's swap
+# (on the receive path, the command thread or the link timer), the start of a
+# join (the command thread) and the teardown of the frames (the command
+# thread with the receive path running: a station's link that ends, an access
+# point that stops; and at unload). Two joins can overlap: the command of the
+# next one comes while the stage of the one before still waits on its
+# association, and a response taken on that stage is reported while the
+# command thread frees the copy. So the copy has one owner (mlme_priv) and a
+# lock of its own, assoc_frames_lock: each writer swaps or frees under it, and
+# the report holds it from its load of the copies to the end of the cfg80211
+# calls that copy from them, inside the connect request's lock
+# (connect_req_lock first, then this one). It is the innermost lock: the
+# builder allocates and copies before it and frees the old copy after it, and
+# the report's calls under it allocate with GFP_ATOMIC, as they already did
+# under connect_req_lock. The look at whether a copy is there (OnAssocRsp())
+# reads pointer and length only and needs none. The teardown frees the kept
+# response under it too, which the report loads in the same section.
+rule the kept association request is swapped and dropped by each of its writers, and read by the link's report, under a lock of its own that the report takes inside the connect request's lock
+in core/rtw_mlme.c _rtw_init_mlme_priv
+call _rtw_spinlock_init\(&pmlmepriv->assoc_frames_lock\);
+in core/rtw_mlme.c rtw_mfree_mlme_priv_lock
+call _rtw_spinlock_free\(&pmlmepriv->assoc_frames_lock\);
+in core/rtw_mlme_ext.c _issue_assocreq
+held old_req = pmlmepriv->assoc_req; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+held old_req_len = pmlmepriv->assoc_req_len; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+held pmlmepriv->assoc_req = req_copy; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+held pmlmepriv->assoc_req_len = pattrib->pktlen; => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+count 1 _enter_critical_bh\(
+count 1 _exit_critical_bh\(
+in core/rtw_mlme_ext.c start_clnt_join
+held rtw_buf_free\(&padapter->mlmepriv\.assoc_req, &padapter->mlmepriv\.assoc_req_len\); => _enter_critical_bh\(&padapter->mlmepriv\.assoc_frames_lock, &irqL\); => _exit_critical_bh\(&padapter->mlmepriv\.assoc_frames_lock, &irqL\);
+in core/rtw_mlme.c rtw_free_mlme_priv_ie_data
+held rtw_buf_free\(&pmlmepriv->assoc_req, &pmlmepriv->assoc_req_len\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+held rtw_buf_free\(&pmlmepriv->assoc_rsp, &pmlmepriv->assoc_rsp_len\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL\);
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_indicate_connect
+held req_ie = rtw_stored_frame_ies\(pmlmepriv->assoc_req, pmlmepriv->assoc_req_len, RTW_STORED_ASSOC_REQ_SKIP, &req_ie_len\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);
+held resp_ie = rtw_stored_frame_ies\(pmlmepriv->assoc_rsp, pmlmepriv->assoc_rsp_len, RTW_STORED_ASSOC_RSP_SKIP, &resp_ie_len\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);
+held cfg80211_roamed\(padapter->pnetdev, &roam_info, GFP_ATOMIC\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);
+held rtw_cfg80211_connect_result\(pwdev, cur_network->network\.MacAddress ?, req_ie ?, req_ie_len ?, resp_ie ?, resp_ie_len ?, WLAN_STATUS_SUCCESS, GFP_ATOMIC\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\);
+order _enter_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\); => _enter_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pmlmepriv->assoc_frames_lock, &irqL_frames\); => _exit_critical_bh\(&pwdev_priv->connect_req_lock, &irqL\);
+
+# A join's command that comes while a join of its own is still under way
+# (neither idle nor linked: it waits on its authentication or its
+# association, after the MLME layer gave up on it and the end of its stage
+# could not be queued, or after a deauthentication whose report could not
+# be queued) ends that stage before it replaces the join's target: the
+# stage is set idle and its link timer stopped, as the abort's end in the
+# link timer and the branch that ends a link do. Nothing is reported for
+# it: a report now would be taken as the new join's result. A response
+# naming the new target is then no longer taken on the stage of the join
+# before. The look stands ahead of the branch that ends a linked station,
+# which keeps its deauthentication, its key flush and its own stop of the
+# timer: a linked stage is left to that branch.
+rule a join's command ends a join of its own that is neither idle nor linked before it replaces the join's target, and leaves a linked station to the branch that ends a link
+in core/rtw_mlme_ext.c join_cmd_hdl
+guard if \(\(pmlmeinfo->state & WIFI_FW_LINKING_STATE\) && !\(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\)\) \{ => pmlmeinfo->state = WIFI_FW_NULL_STATE; => _cancel_timer_ex\(&pmlmeext->link_timer\); before (if \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) \{|rtw_joinbss_reset\(padapter\);|rtw_free_join_target_stainfo\(padapter\);|_rtw_memcpy\(pnetwork, pbuf, )
+guard if \(pmlmeinfo->state & WIFI_FW_ASSOC_SUCCESS\) \{ => pmlmeinfo->state = WIFI_FW_NULL_STATE; => flush_all_cam_entry\(padapter\); => _cancel_timer_ex\(&pmlmeext->link_timer\);
+count 3 _cancel_timer_ex\(&pmlmeext->link_timer\);
