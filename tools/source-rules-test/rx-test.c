@@ -25,7 +25,7 @@ static const char *const pats[] = {
 	"[]a]", "[^]a]", "[a-]", "[-a]", "[]-a]", "[[:alpha:]_]", "[^[:alnum:]_]",
 	"[[:digit:][:space:]]", "[[:upper:]]", "[[:punct:]]", "[\\]]", "[\\t]x",
 	"[a\\-z]", "[\\\\]", "[.]", "[*+?]", "[a-c-]", "[%--]", "[{}]", "[$^]",
-	"[^^]", "[[]", "[a[]", "[\\101]",
+	"[^^]", "[[]", "[a[]", "[\\101]", "[\\^]", "x[\\^]",
 	/* intervals, and braces that are no interval */
 	"a{2}", "a{2,}", "a{1,3}", "^a{0}b", "(ab){2}", "x{", "a}", "{", "}",
 	"x{a}", "a{2}{",
@@ -94,6 +94,10 @@ static const struct {
 	{ "x[0-9a-c-e]", 0, "a range that starts where the range before it ends" },
 	{ "[z-a]", 0, "a range whose end comes before its start" },
 	{ "[^9-0]", 0, "a range whose end comes before its start" },
+	/* a collating element or equivalence class, an escaped NUL byte */
+	{ "[[.a.]]", 0, "a collating element or equivalence class" },
+	{ "[[=a=]]", 0, "a collating element or equivalence class" },
+	{ "a\\0", 0, "an escape of the NUL byte" },
 	/* strict: the escapes another dialect reads as an operator */
 	{ "\\b", 1, NULL }, { "\\B", 1, NULL }, { "\\d", 1, NULL }, { "\\D", 1, NULL },
 	{ "\\s", 1, NULL }, { "\\S", 1, NULL }, { "\\w", 1, NULL }, { "\\W", 1, NULL },
