@@ -934,6 +934,42 @@ static void test_sa_query_owed(void)
 	CHECK(rtw_sa_query_expired(&q, 0) == RTW_SA_QUERY_IDLE && !q.owed, "the timer of an earlier association leaves its mark");
 }
 
+/*
+ * The look the sleep-queue code takes before it clears a station's TIM bit
+ * (rtw_sa_query_owes()): 1 while a request is owed to the station, and it
+ * changes nothing, unlike rtw_sa_query_take().
+ */
+static void test_sa_query_is_owed(void)
+{
+	struct rtw_sa_query q;
+	u16 tid;
+
+	memset(&q, 0, sizeof(q));
+	CHECK(!rtw_sa_query_is_owed(&q, 1), "owed with no procedure");
+
+	rtw_sa_query_park(&q, 1, 0x960);
+	CHECK(rtw_sa_query_is_owed(&q, 1), "a parked request is not owed");
+	CHECK(rtw_sa_query_is_owed(&q, 1) && q.owed && q.sent == 1, "the look takes the request or its record");
+	CHECK(!rtw_sa_query_is_owed(&q, 0) && q.owed && q.sent == 1,
+	      "a request of an earlier association is owed, or the look ends the procedure");
+
+	rtw_sa_query_take(&q, 1, &tid);
+	CHECK(!rtw_sa_query_is_owed(&q, 1), "a request handed over is still owed");
+	rtw_sa_query_owe_again(&q);
+	CHECK(rtw_sa_query_is_owed(&q, 1), "a request that could not be sent is not owed again");
+
+	rtw_sa_query_settled(&q);
+	CHECK(!rtw_sa_query_is_owed(&q, 1), "a settled procedure still owes its request");
+
+	memset(&q, 0, sizeof(q));
+	rtw_sa_query_sent(&q, 1, 0x961);
+	CHECK(!rtw_sa_query_is_owed(&q, 1), "a request sent at once is owed");
+
+	memset(&q, 0, sizeof(q));
+	q.owed = 1;
+	CHECK(!rtw_sa_query_is_owed(&q, 1), "a mark with nothing on record is owed");
+}
+
 /* what the clock gives, the long way (the test runs on a 64-bit host; the module must not) */
 static u32 wait_ref(int owed, u32 li, u32 bi)
 {
@@ -1074,6 +1110,7 @@ int main(void)
 	test_sa_query_answer_meets_retry();
 	test_sa_query_on_unprot_leave();
 	test_sa_query_owed();
+	test_sa_query_is_owed();
 	test_sa_query_wait();
 	test_sa_query_deadline();
 	test_rx_stranger_refused();
