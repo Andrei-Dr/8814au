@@ -369,6 +369,8 @@ int rtw_short_gi = 0xf;
 int rtw_ldpc_cap = 0x33;
 /* BIT0: Enable VHT STBC Rx, BIT1: Enable VHT STBC Tx, BIT4: Enable HT STBC Rx, BIT5: Enable HT STBC Tx */
 int rtw_stbc_cap = 0x13;
+/* the bits of rtw_stbc_cap; loadparam() logs and drops any other */
+#define RTW_STBC_CAP_BITS	(BIT0 | BIT1 | BIT4 | BIT5)
 
 /*
 * BIT0: Enable VHT SU Beamformer
@@ -1380,7 +1382,10 @@ uint loadparam(_adapter *padapter)
 #ifdef CONFIG_RTW_PATH_DIV
 		registry_par->path_div = (u8)rtw_path_div_enable;
 #endif
-		registry_par->stbc_cap = (u8)rtw_stbc_cap;
+		if (rtw_stbc_cap & ~RTW_STBC_CAP_BITS)
+			RTW_WARN("rtw_stbc_cap=0x%x: bits 0x%x are none of VHT RX, VHT TX, HT RX, HT TX STBC: dropped\n"
+				, rtw_stbc_cap, rtw_stbc_cap & ~RTW_STBC_CAP_BITS);
+		registry_par->stbc_cap = (u8)(rtw_stbc_cap & RTW_STBC_CAP_BITS);
 		registry_par->beamform_cap = (u8)rtw_beamform_cap;
 		registry_par->beamformer_rf_num = (u8)rtw_bfer_rf_number;
 		registry_par->beamformee_rf_num = (u8)rtw_bfee_rf_number;

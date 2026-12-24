@@ -12,4 +12,4 @@ count 1 ^#define RTW_STBC_CAP_BITS[[:space:]]+\(BIT0 \| BIT1 \| BIT4 \| BIT5\)
 
 rule a value of rtw_stbc_cap with a bit outside the four is logged at load and the bit dropped, not cut to a byte without a word
 in os_dep/linux/os_intfs.c loadparam
-order if \(rtw_stbc_cap & ~RTW_STBC_CAP_BITS\) => RTW_WARN\("rtw_stbc_cap=0x%x: => registry_par->stbc_cap = \(u8\)\(rtw_stbc_cap & RTW_STBC_CAP_BITS\);
+order if \(rtw_stbc_cap & ~RTW_STBC_CAP_BITS\) => RTW_WARN\("rtw_stbc_cap=0x%x: .*, rtw_stbc_cap, rtw_stbc_cap & ~RTW_STBC_CAP_BITS\); => registry_par->stbc_cap = \(u8\)\(rtw_stbc_cap & RTW_STBC_CAP_BITS\);

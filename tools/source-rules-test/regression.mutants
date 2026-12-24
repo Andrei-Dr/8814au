@@ -5670,3 +5670,11 @@ perl s/if \(!sta_linked && rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\) \{/if 
 mutant regression 3166 (vht-cap.rules): the transmit highest-rate field takes the receive map's rate again
 file core/rtw_vht.c
 perl s/rtw_vht_cap_highest_rate\(bw, pvhtpriv->sgi_80m, pcap_mcs\)/HighestRate/
+
+mutant regression 3167 (stbc-cap.rules): an STBC mask with other bits is cut to a byte without a word again
+file os_dep/linux/os_intfs.c
+perl s/registry_par->stbc_cap = \(u8\)\(rtw_stbc_cap & RTW_STBC_CAP_BITS\);/registry_par->stbc_cap = (u8)rtw_stbc_cap;/
+
+mutant regression 3168 (stbc-cap.rules): the STBC mask keeps bits 2 and 3 too
+file os_dep/linux/os_intfs.c
+perl s/#define RTW_STBC_CAP_BITS\t\(BIT0 \| BIT1 \| BIT4 \| BIT5\)/#define RTW_STBC_CAP_BITS\t(BIT0 | BIT1 | BIT2 | BIT3 | BIT4 | BIT5)/
