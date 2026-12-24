@@ -158,19 +158,20 @@ never prx_pkt_attrib->encrypt
 in core/rtw_tdls.c
 count 4 rtw_tdls_bss_cipher\(padapter\)
 
-rule on a protected BSS a TDLS frame carried in a data frame that came by the direct path unprotected, from a station that is not the AP and whose entry holds no key of a direct link, is vouched for by nothing: it is dropped in front of the handlers, counted as plaintext, and freed. Only the data-frame hand-off asks: the management path, where the Discovery Response comes direct before any key exists, never does
-in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
-guard if \(rtw_tdls_rx_unkeyed\(padapter, prframe\)\) \{ => rtw_rx_drop\(&padapter->recvpriv, RTW_RX_DROP_PLAINTEXT\); => rtw_free_recvframe\(prframe, pfree_recv_queue\); => ret = _FAIL; => goto _exit_recv_func; before OnTDLS\(
-order prframe = recvframe_chk_defrag\(padapter, prframe\); => if \(rtw_tdls_rx_unkeyed\(padapter, prframe\)\) \{
-in core/rtw_recv.c
-count 1 rtw_tdls_rx_unkeyed\(
-in core/rtw_tdls.c rtw_tdls_rx_unkeyed under CONFIG_TDLS
-need ^if \(!MLME_IS_STA\(padapter\) \|\| pattrib->encrypt != _NO_PRIVACY_ \|\| pattrib->to_fr_ds != 0 \|\| psta == NULL\)$
-need ^if \(_rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\) \|\| psta->dot118021XPrivacy != _NO_PRIVACY_\)$
+rule on a protected BSS a key is expected for every data frame a station's TDLS peer sends by the direct path, whether or not its entry holds the key yet: one that came unprotected is unvouched (the frame's trust and the delivery gate ask one helper), so it reaches no TDLS handler and is not delivered. Only data frames are asked: the management path, where the Discovery Response comes direct before any key exists, never is
+in core/rtw_tdls.c rtw_tdls_rx_key_expected under CONFIG_TDLS
+need ^if \(!MLME_IS_STA\(padapter\) \|\| prframe->u\.hdr\.attrib\.to_fr_ds != 0 \|\| psta == NULL\)$
+need ^if \(_rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\)\)$
 need ^return rtw_tdls_bss_cipher\(padapter\) != _NO_PRIVACY_;$
+in core/rtw_recv.c rtw_rx_frame_key_expected under CONFIG_TDLS
+need ^tdls_direct = rtw_tdls_rx_key_expected\(adapter, prframe\);$
+need ^return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, rtw_ap_bss_keyed\(adapter\)\);$
+in core/rtw_recv.c
+count 1 rtw_tdls_rx_key_expected\(
+count 2 rtw_rx_frame_key_expected\(adapter,
 in core/rtw_tdls.c On_TDLS_Dis_Rsp
-never rtw_tdls_rx_unkeyed
+never rtw_tdls_rx_key_expected
 in core/rtw_mlme_ext.c mgt_dispatcher
 need ^On_TDLS_Dis_Rsp\(padapter, precv_frame\);$
 in core/rtw_mlme_ext.c
-never rtw_tdls_rx_unkeyed
+never rtw_tdls_rx_key_expected|rtw_rx_frame_key_expected
