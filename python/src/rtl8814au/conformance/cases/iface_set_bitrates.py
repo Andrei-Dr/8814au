@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
-"""iface.set_bitrates: a mask of the band's own rates is taken and cleared; a rate the band lacks is refused with
-nothing sent, a forced short GI is the driver's unsupported, and the monitor vif is refused first. The mask only
-limits what rate adaptation picks for frames the adapter sends anyway; nothing here transmits."""
+"""iface.set_bitrates: a mask of the band's own rates is taken and cleared, also one of VHT rates alone; a rate the
+band lacks is refused with nothing sent, a forced short GI is the driver's unsupported, and the monitor vif is
+refused first. The mask only limits what rate adaptation picks for frames the adapter sends anyway; nothing here
+transmits."""
 from ._api import has_api
 from ._setup import a_vif
 
@@ -29,6 +30,21 @@ def case_a_mask_is_taken_and_cleared(ctx):
                'result %r previous %r' % (env['result'], env['previous']))
     clear = ctx.ok(OP, {'ifname': ifname})
     ctx.expect(clear['result']['cleared'] is True, 'a clear answered %r' % clear['result'])
+
+
+def case_a_vht_only_mask_is_taken(ctx):
+    """A band's mask of VHT rates alone (no legacy rate, no HT MCS) is taken: a peer it holds no rate for keeps its
+    own rates, and the driver refuses only a band that names no rate at all."""
+    ifname = ctx.need_iface()
+    _ready(ctx)
+    vht = sorted(w for w, b in _bands(ctx, ifname).items() if 80 in b['widths'])
+    ctx.only_when(vht, 'no band of this adapter offers VHT (an 80 MHz width)')
+    ctx.defer(lambda: ctx.ok(OP, {'ifname': ifname}))
+    spec = {'legacy': [], 'ht_mcs': [], 'vht_mcs': [list(range(8))]}
+    env = ctx.ok(OP, {'ifname': ifname, 'bands': {vht[0]: spec}})
+    got = env['result']['bands'][vht[0]]
+    ctx.expect(got['vht_mcs'] == [list(range(8))] and got['ht_mcs'] == [] and got['legacy_mbps'] == [],
+               'the %s band was taken as %r' % (vht[0], got))
 
 
 def case_the_refusals_are_typed(ctx):
