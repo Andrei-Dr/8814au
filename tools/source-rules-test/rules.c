@@ -3791,18 +3791,23 @@ static char *read_line(FILE *fp)
 static const char *m_hand, *m_work, *m_mark;
 static int m_full, m_stats;
 
+/* the time into the mark, once a second at most: the watchdog reads whole
+ * seconds */
 static void mark_time(void)
 {
+	static time_t last;
 	char tmp[4096];
 	FILE *fp;
+	time_t now = time(NULL);
 
-	if (!m_mark || !*m_mark)
+	if (!m_mark || !*m_mark || now == last)
 		return;
+	last = now;
 	snprintf(tmp, sizeof(tmp), "%s.%ld", m_mark, (long)getpid());
 	fp = fopen(tmp, "w");
 	if (!fp)
 		return;
-	fprintf(fp, "%ld\n", (long)time(NULL));
+	fprintf(fp, "%ld\n", (long)now);
 	fclose(fp);
 	rename(tmp, m_mark);
 }
