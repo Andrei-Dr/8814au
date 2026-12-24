@@ -5670,3 +5670,27 @@ perl s/(\tif \(!netif_running\(pnetdev\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto e
 mutant regression 3305 (resume-down.rules): the resume asks the adapter's loaded flag, which the suspend's unload cleared: no interface comes back up
 file os_dep/linux/os_intfs.c
 perl s/\tif \(!netif_running\(pnetdev\)\) \{/\tif (!padapter->bup) {/
+
+mutant regression 3306 (usb-tx-status.rules): every failed transfer the driver did not unlink marks the adapter removed again
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\tif \(cls == RTW_USB_TX_GONE\) \{/\t\tif (cls != RTW_USB_TX_STOPPED) {/
+
+mutant regression 3307 (usb-tx-status.rules): a failed transfer is counted and then marks the adapter removed
+file os_dep/linux/usb_ops_linux.c
+perl s/(\t\tWRITE_ONCE\(pxmitpriv->tx_urb_err_last, -purb->status\);\n)/$1\t\trtw_set_surprise_removed(padapter);\n/
+
+mutant regression 3308 (usb-tx-status.rules): a host controller that shuts down marks the adapter removed instead of stopping the driver
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\t\t\trtw_set_drv_stopped\(padapter\);/\t\t\t\trtw_set_surprise_removed(padapter);/
+
+mutant regression 3309 (usb-tx-status.rules): a failed transfer is not counted
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\tATOMIC_INC\(cls == RTW_USB_TX_STALL[^\n]*\n//
+
+mutant regression 3310 (usb-tx-status.rules): the class is taken of a fixed status, not the URB's
+file os_dep/linux/usb_ops_linux.c
+perl s/cls = rtw_usb_tx_status_class\(purb->status\);/cls = rtw_usb_tx_status_class(-EPROTO);/
+
+mutant regression 3311 (usb-tx-status.rules): a device that is gone is only counted: its completion goes on as for a failed transfer
+file os_dep/linux/usb_ops_linux.c
+perl s/(\t\t\t\tRTW_INFO\("bSurpriseRemoved=TRUE\\n"\);\n\t\t\t\}\n)\t\t\tgoto check_completion;\n/$1/

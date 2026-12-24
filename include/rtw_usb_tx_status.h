@@ -21,8 +21,13 @@ enum rtw_usb_tx_class {
  * rtw_usb_tx_status_class - the class of a bulk-out completion's status
  * @status: the URB's status
  *
- * The stub of today's mapping: every status the completion does not name
- * marks the adapter removed.
+ * Gone is only what says so: -ENODEV (the device was disconnected) and
+ * -ESHUTDOWN (the host controller or the device is shutting down). Every
+ * other failure (-EPROTO, -EILSEQ, -ETIME, -ECOMM, -EOVERFLOW, ... and a
+ * value the table does not know) is one failed transfer of a device that
+ * stays: the receive side takes the same statuses the same way
+ * (usb_rx_urb_error()), and the USB core's disconnect callback is the
+ * authority on a removal.
  */
 static inline enum rtw_usb_tx_class rtw_usb_tx_status_class(int status)
 {
@@ -30,14 +35,16 @@ static inline enum rtw_usb_tx_class rtw_usb_tx_status_class(int status)
 	case 0:
 		return RTW_USB_TX_OK;
 	case -EPIPE:
-	case -EPROTO:
-		return RTW_USB_TX_TRANSIENT;
+		return RTW_USB_TX_STALL;
 	case -ENOENT:
 	case -ECONNRESET:
 	case -EINPROGRESS:
 		return RTW_USB_TX_STOPPED;
-	default:
+	case -ENODEV:
+	case -ESHUTDOWN:
 		return RTW_USB_TX_GONE;
+	default:
+		return RTW_USB_TX_TRANSIENT;
 	}
 }
 

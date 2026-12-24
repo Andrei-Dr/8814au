@@ -919,6 +919,9 @@ struct	xmit_priv	{
 	ATOMIC_T tx_key_drain_timeout;	/* hand-overs that went on with frames of the old key still on their way */
 	ATOMIC_T tx_drop_port;		/* data frames, not EAPOL, to a station whose 802.1X port is closed */
 	ATOMIC_T tx_frag_drop;		/* frames rtw_dump_xframe() dropped for coming in more than one fragment */
+	ATOMIC_T tx_urb_err_transient;	/* bulk-out transfers the bus failed, the device staying (rtw_usb_tx_status.h) */
+	ATOMIC_T tx_urb_err_stall;	/* bulk-out transfers that found the endpoint halted */
+	u32	tx_urb_err_last;	/* the errno, as a positive number, of the last of those two */
 	u64	last_tx_pkts;
 
 	struct hw_xmit *hwxmits;

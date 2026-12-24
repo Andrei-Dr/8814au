@@ -232,6 +232,9 @@ RTW_STAT(tx_drop_port, counter, interface, frames, policy, ATOMIC_READ(&tx->tx_d
 
 /* the bus side of transmit */
 RTW_STAT(tx_drop_frag, counter, interface, frames, host, ATOMIC_READ(&tx->tx_frag_drop))	/* frames dropped for coming in more than one fragment, which the transfer path does not send (rtw_dump_xframe()) */
+RTW_STAT(tx_urb_err_transient, counter, interface, URBs, usb, ATOMIC_READ(&tx->tx_urb_err_transient))	/* bulk-out transfers the bus or the host controller failed, the device staying up: their frames are lost (rtw_usb_tx_status.h) */
+RTW_STAT(tx_urb_err_stall, counter, interface, URBs, usb, ATOMIC_READ(&tx->tx_urb_err_stall))	/* bulk-out transfers that completed with -EPIPE: the endpoint is halted, and the halt is not cleared */
+RTW_STAT(tx_urb_err_last, gauge, interface, code, usb, READ_ONCE(tx->tx_urb_err_last))	/* the errno of the last of those, as a positive number (71 is EPROTO); 0 if none */
 
 /* the beamformee state */
 RTW_STAT(bf_su_bfee, gauge, device, stations, policy, rtw_phydm_su_bfee_peers(self))	/* beamformer peers that have an entry (we are their beamformee) */

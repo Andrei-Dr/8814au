@@ -17,6 +17,7 @@
 #include <drv_types.h>
 #include <hal_data.h>
 #include <rtw_sreset.h>
+#include <rtw_usb_tx_status.h>
 
 struct rtw_async_write_data {
 	u8 data[VENDOR_CMD_MAX_DATA_LEN];
@@ -522,32 +523,30 @@ static void usb_write_port_complete(struct urb *purb, struct pt_regs *regs)
 	if (purb->status == 0) {
 
 	} else {
+		/* what the status says about the device: rtw_usb_tx_status.h */
+		enum rtw_usb_tx_class cls;
+
 		RTW_INFO("###=> urb_write_port_complete status(%d)\n", purb->status);
-		if ((purb->status == -EPIPE) || (purb->status == -EPROTO)) {
-			/* usb_clear_halt(pusbdev, purb->pipe);	 */
-			/* msleep(10); */
-			sreset_set_wifi_error_status(padapter, USB_WRITE_PORT_FAIL);
-		} else if (purb->status == -EINPROGRESS) {
+		cls = rtw_usb_tx_status_class(purb->status);
+		if (cls == RTW_USB_TX_STOPPED)
 			goto check_completion;
-
-		} else if (purb->status == -ENOENT) {
-			RTW_INFO("%s: -ENOENT\n", __func__);
-			goto check_completion;
-
-		} else if (purb->status == -ECONNRESET) {
-			RTW_INFO("%s: -ECONNRESET\n", __func__);
-			goto check_completion;
-
-		} else if (purb->status == -ESHUTDOWN) {
-			rtw_set_drv_stopped(padapter);
-
-			goto check_completion;
-		} else {
-			rtw_set_surprise_removed(padapter);
-			RTW_INFO("bSurpriseRemoved=TRUE\n");
-
+		if (cls == RTW_USB_TX_GONE) {
+			if (purb->status == -ESHUTDOWN)
+				rtw_set_drv_stopped(padapter);
+			else {
+				rtw_set_surprise_removed(padapter);
+				RTW_INFO("bSurpriseRemoved=TRUE\n");
+			}
 			goto check_completion;
 		}
+		/*
+		 * One failed transfer of a device that stays: its frames are
+		 * lost, counted, and the buffer goes back as on success. A
+		 * halted endpoint stays halted (its halt is not cleared here).
+		 */
+		ATOMIC_INC(cls == RTW_USB_TX_STALL ? &pxmitpriv->tx_urb_err_stall : &pxmitpriv->tx_urb_err_transient);
+		WRITE_ONCE(pxmitpriv->tx_urb_err_last, -purb->status);
+		sreset_set_wifi_error_status(padapter, USB_WRITE_PORT_FAIL);
 	}
 
 	#ifdef DBG_CONFIG_ERROR_DETECT

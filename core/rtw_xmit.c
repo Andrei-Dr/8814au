@@ -136,6 +136,9 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	ATOMIC_SET(&pxmitpriv->mon_ext_inflight, 0);
 	ATOMIC_SET(&pxmitpriv->mon_agg_over, 0);
 	ATOMIC_SET(&pxmitpriv->tx_frag_drop, 0);
+	ATOMIC_SET(&pxmitpriv->tx_urb_err_transient, 0);
+	ATOMIC_SET(&pxmitpriv->tx_urb_err_stall, 0);
+	pxmitpriv->tx_urb_err_last = 0;
 #ifdef PLATFORM_LINUX
 	skb_queue_head_init(&pxmitpriv->mon_pend);
 #endif
