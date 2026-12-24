@@ -606,7 +606,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "firmware",
-      "doc": "commands written to a mailbox"
+      "doc": "commands written to a mailbox; the writes' USB status is not checked, so a command whose mailbox write failed counts here too"
     },
     {
       "name": "h2c_drop_busy",
@@ -1560,7 +1560,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "host",
-      "doc": "watchdog ticks that read the counters into these totals, since the adapter was probed; only while rtw_mac_rx_counters=1"
+      "doc": "watchdog ticks that read the counters into these totals, since the adapter was probed; only while rtw_mac_rx_counters=1. A tick whose read failed is none, and power save skips ticks: the frames of those periods are in no total. MP mode and a DBG_RX_COUNTER_DUMP build reset the counters, and the totals then gain about a lap at each reset. Each tick is 19 control transfers on the command thread, which commands queued behind it wait for"
     },
     {
       "name": "cfo_khz",
@@ -1687,7 +1687,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "policy",
-      "doc": "hardware channel switches since the adapter was probed"
+      "doc": "hardware channel switches since the adapter was probed: calls that programmed the hardware, not requests (a request for the channel, width and offsets in force is none)"
     },
     {
       "name": "ch_switch_ns_total",
