@@ -6,7 +6,8 @@
  * - the NIC image is in both, its bytes those recorded below;
  * - the WoWLAN image, which only a CONFIG_WOWLAN build reads
  *   (rtl8814a_hal_init.c), is in that build, its bytes those recorded
- *   below, and in no other: the default build carries none of its bytes.
+ *   below, and in no other: the default build carries none of its bytes;
+ * - both are const, read-only data.
  * See the Makefile.
  */
 #include <stdio.h>
@@ -63,10 +64,19 @@ __attribute__((weak)) u8 array_mp_8814a_fw_wowlan[WOW_LEN];
 __attribute__((weak)) u32 array_length_mp_8814a_fw_wowlan;
 #endif
 
+/*
+ * An image is read only: const in hal8814a_fw.h, which hal8814a_fw.c
+ * includes, so the compiler holds the definitions to it, and the module
+ * keeps the bytes in read-only data.
+ */
+#define READ_ONLY(a) __builtin_types_compatible_p(__typeof__(&(a)[0]), const u8 *)
+
 int main(void)
 {
+	CHECK(READ_ONLY(array_mp_8814a_fw_nic), "the NIC image is not const");
 	image("NIC", array_mp_8814a_fw_nic, array_length_mp_8814a_fw_nic, NIC_LEN, NIC_DIGEST);
 #ifdef CONFIG_WOWLAN
+	CHECK(READ_ONLY(array_mp_8814a_fw_wowlan), "the WoWLAN image is not const");
 	image("WoWLAN", array_mp_8814a_fw_wowlan, array_length_mp_8814a_fw_wowlan, WOW_LEN, WOW_DIGEST);
 #else
 	CHECK(array_length_mp_8814a_fw_wowlan == 0 && array_mp_8814a_fw_wowlan[0] == 0,
