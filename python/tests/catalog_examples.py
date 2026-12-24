@@ -320,6 +320,8 @@ def recipes():
         ('adapter.wiphy_params', 'the values in force', lone(), {'adapter': IF}, (), OK),
         ('adapter.set_wiphy_params', 'a station\'s retry limits and RTS off', lone(),
          {'adapter': IF, 'retry_short': 48, 'retry_long': 48, 'rts_threshold': 'off'}, (), OK),
+        ('iface.set_bitrates', 'OFDM rates only on 2.4 GHz', fake.with_band_rates(lone()),
+         {'ifname': IF, 'bands': {'2ghz': {'legacy': [6, 12, 24, 54]}}}, (), OK),
         ('iface.set_power_save', 'power save off on a station', station(lone()), {'ifname': IF, 'enabled': False},
          (), OK),
         ('params.read', 'one parameter', lone(), {'names': [a_parameter()]}, (), OK),

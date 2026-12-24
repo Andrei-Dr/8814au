@@ -125,6 +125,7 @@
       "NL80211_ATTR_USER_REG_HINT_TYPE": "u32",
       "NL80211_ATTR_WIPHY_SELF_MANAGED_REG": "flag",
       "NL80211_ATTR_PS_STATE": "u32",
+      "NL80211_ATTR_TX_RATES": "indexed:nl80211_tx_rate_attributes",
       "NL80211_ATTR_STA_INFO": "nested:nl80211_sta_info",
       "NL80211_ATTR_BSS": "nested:nl80211_bss",
       "NL80211_ATTR_SCAN_FREQUENCIES": "u32-items",
@@ -142,8 +143,20 @@
       "NL80211_ATTR_CH_SWITCH_COUNT": "u32",
       "NL80211_ATTR_CH_SWITCH_BLOCK_TX": "flag"
     },
+    "nl80211_tx_rate_attributes": {
+      "NL80211_TXRATE_LEGACY": "binary",
+      "NL80211_TXRATE_HT": "binary",
+      "NL80211_TXRATE_VHT": "binary",
+      "NL80211_TXRATE_GI": "u8"
+    },
+    "nl80211_bitrate_attr": {
+      "NL80211_BITRATE_ATTR_RATE": "u32",
+      "NL80211_BITRATE_ATTR_2GHZ_SHORTPREAMBLE": "flag"
+    },
     "nl80211_band_attr": {
       "NL80211_BAND_ATTR_FREQS": "list:nl80211_frequency_attr",
+      "NL80211_BAND_ATTR_RATES": "list:nl80211_bitrate_attr",
+      "NL80211_BAND_ATTR_HT_MCS_SET": "binary",
       "NL80211_BAND_ATTR_HT_CAPA": "u16",
       "NL80211_BAND_ATTR_VHT_CAPA": "u32",
       "NL80211_BAND_ATTR_VHT_MCS_SET": "binary"
