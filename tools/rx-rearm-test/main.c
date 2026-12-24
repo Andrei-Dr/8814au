@@ -537,8 +537,9 @@ int main(void)
 	unsigned int i;
 
 	/*
-	 * A sanitizer that stops the run ends it with abort(): the failure
-	 * lines printed before must already be out, not in a buffer.
+	 * A sanitizer that stops the run ends the process at once, with no
+	 * flush of stdio: the failure lines printed before must already be
+	 * out, not in a buffer.
 	 */
 	setvbuf(stdout, NULL, _IONBF, 0);
 	test_rule();
