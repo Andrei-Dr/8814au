@@ -127,6 +127,16 @@ MODELED_BASE_MBM = 1800
 DEFAULT_PS = True
 PS_STATE = {False: _M.value('nl80211_ps_state', 'NL80211_PS_DISABLED'),
             True: _M.value('nl80211_ps_state', 'NL80211_PS_ENABLED')}
+# the wiphy parameters (owed: wiphy_params): what this driver's cfg80211_rtw_set_wiphy_params takes
+# (rtw_wiphy_params_check, include/rtw_wiphy_params.h): retry limits 1-63 (RTW_RETRY_LIMIT_MAX), an RTS threshold up
+# to 65535 or off, a fragmentation threshold only at MAX_FRAG_THRESHOLD (include/ieee80211.h) or off, no coverage
+# class. Facts of the driver this fake models, never of the SDK, which sends the request and lets the driver answer
+DRIVER_RETRY_MAX = 63
+DRIVER_RTS_MAX = 0xffff
+DRIVER_FRAG_MAX = 2346
+WIPHY_PARAMS = ('NL80211_ATTR_WIPHY_RETRY_SHORT', 'NL80211_ATTR_WIPHY_RETRY_LONG', 'NL80211_ATTR_WIPHY_RTS_THRESHOLD',
+                'NL80211_ATTR_WIPHY_FRAG_THRESHOLD')
+THRESH_OFF = 0xffffffff
 
 
 def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
@@ -379,6 +389,11 @@ class FakeTransport(Transport):
             if p.get('chan_edits'):
                 self.model('req_set_reg')
                 msgs = [self._chan_edit(m, p['chan_edits']) for m in msgs]
+            if p.get('params') is not None:
+                # after a SET_WIPHY the dump carries the values the driver took (owed: wiphy_params)
+                self.model('wiphy_params')
+                msgs = [{'cmd': m['cmd'], 'attrs': dict(m['attrs'], **dict(
+                    (k, p['params'][k]) for k in WIPHY_PARAMS if k in m['attrs']))} for m in msgs]
             return msgs
         self.model('foreign_wiphy')
         return [{'cmd': 'NL80211_CMD_NEW_WIPHY', 'attrs': {
@@ -605,6 +620,8 @@ class FakeTransport(Transport):
                 raise AssertionError('fake: the op refuses the monitor vif before sending; no recorded answer')
             i['ps'] = on
             return []
+        if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' not in attrs:
+            return self._set_wiphy_params(attrs)
         if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' in attrs:
             # nl80211_set_wiphy: the netdev's wiphy; a level is required unless automatic (EINVAL); then the
             # driver's cfg80211_rtw_set_txpower: EINVAL outside -10000..10000 mBm, EOPNOTSUPP without a base power
@@ -641,6 +658,51 @@ class FakeTransport(Transport):
             self.w['reg']['polls'] = 0
             return []
         raise AssertionError('fake: no recording of %s and no model of it' % cmd)
+
+    def _set_wiphy_params(self, attrs):
+        """SET_WIPHY with wiphy parameters (owed: wiphy_params): nl80211_set_wiphy's own checks (EINVAL for a retry
+        limit of 0 and a fragmentation threshold under 256, which it rounds down to even), then the driver's
+        rtw_wiphy_params_check, the request taken whole or not at all (nl80211 puts the old values back on an
+        error): EOPNOTSUPP for a coverage class, EINVAL for a retry limit past 63 or an RTS threshold past 65535,
+        and for a fragmentation threshold other than off EOPNOTSUPP under the driver's maximum, EINVAL past it."""
+        self.model('wiphy_params')
+        p = self.w['wiphys'][attrs['NL80211_ATTR_WIPHY']]
+        if not p.get('recorded'):
+            raise AssertionError('fake: only this driver\'s wiphy parameters are modeled')
+        now = {}
+        for m in _recorded(SPLIT):
+            now.update((k, m['attrs'][k]) for k in WIPHY_PARAMS if k in m['attrs'])
+        new = dict(now, **(p.get('params') or {}))
+
+        def refuse(err):
+            raise TransportError(err, os.strerror(err))
+        for k in WIPHY_PARAMS[:2]:
+            if k in attrs:
+                if attrs[k] == 0:
+                    refuse(errno.EINVAL)
+                new[k] = attrs[k]
+        frag = attrs.get('NL80211_ATTR_WIPHY_FRAG_THRESHOLD')
+        if frag is not None:
+            if frag < 256:
+                refuse(errno.EINVAL)
+            new['NL80211_ATTR_WIPHY_FRAG_THRESHOLD'] = frag if frag == THRESH_OFF else frag & ~1
+        if 'NL80211_ATTR_WIPHY_RTS_THRESHOLD' in attrs:
+            new['NL80211_ATTR_WIPHY_RTS_THRESHOLD'] = attrs['NL80211_ATTR_WIPHY_RTS_THRESHOLD']
+        if 'NL80211_ATTR_WIPHY_COVERAGE_CLASS' in attrs:
+            refuse(errno.EOPNOTSUPP)
+        if any(new[k] > DRIVER_RETRY_MAX for k in WIPHY_PARAMS[:2] if k in attrs):
+            refuse(errno.EINVAL)
+        rts = new['NL80211_ATTR_WIPHY_RTS_THRESHOLD']
+        if 'NL80211_ATTR_WIPHY_RTS_THRESHOLD' in attrs and rts != THRESH_OFF and rts > DRIVER_RTS_MAX:
+            refuse(errno.EINVAL)
+        frag = new['NL80211_ATTR_WIPHY_FRAG_THRESHOLD']
+        if 'NL80211_ATTR_WIPHY_FRAG_THRESHOLD' in attrs and frag != THRESH_OFF:
+            if frag < DRIVER_FRAG_MAX:
+                refuse(errno.EOPNOTSUPP)
+            if frag > DRIVER_FRAG_MAX:
+                refuse(errno.EINVAL)
+        p['params'] = new
+        return []
 
     def _get_station(self, attrs, dump):
         """GET_STATION dump of an interface (owed: station_dump): one NEW_STATION message per peer the world gives

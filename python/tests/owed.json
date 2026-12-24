@@ -160,6 +160,11 @@
       "id": "events_watch",
       "models": "the nl80211 multicast subscription (fake.with_events): one socket joined to every named group, each next() one scripted datagram split into its messages, an 'overrun' entry for one ENOBUFS, and the deadline read on the subscription's own clock (no multicast datagram was ever recorded)",
       "record": "an mlme multicast datagram of a connect and a disconnect, recorded on the rig"
+    },
+    {
+      "id": "wiphy_params",
+      "models": "SET_WIPHY with retry limits, an RTS or a fragmentation threshold or a coverage class: nl80211_set_wiphy's checks (EINVAL for a retry limit of 0 or a fragmentation threshold under 256, rounded down to even) and the driver's cfg80211_rtw_set_wiphy_params (EOPNOTSUPP for a coverage class and a fragmentation threshold under its maximum, EINVAL for a retry limit past 63, an RTS threshold past 65535 or a fragmentation threshold past the maximum), the request taken whole or not at all, and the split wiphy dump then carrying the values taken",
+      "record": "adapter.set_wiphy_params of retry 48/48 and back, an RTS threshold of 500 and off, the fragmentation threshold off, and each refusal (retry 64, RTS 70000, fragmentation 1000, coverage class 1), with the split wiphy dump read back after each, on a module with rtw_api 1.5 or later (conformance with persistent allowed, the values found restored after)"
     }
   ]
 }
