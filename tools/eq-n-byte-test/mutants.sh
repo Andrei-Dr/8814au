@@ -15,9 +15,11 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 # a kill counts only with a failure line: the test's (main.c:111 to :462 print
-# "FAIL <function>(...): ..."), the extract's bound check (Makefile:82), or a
+# "FAIL <function>(...): ..."), the extract's bound check (Makefile:88), or a
 # sanitizer report, which names the fault (the test is built with -fsanitize,
-# Makefile:26 and :28)
+# Makefile:29 and :31); run.log is the test program's output alone, where the
+# helper also takes the reports this shape does not name (the C library's
+# fortify check)
 MV_FAIL='^FAIL |^swg_extract\.h: a store in [^ ]+ that does not take its bound from its table'
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
@@ -30,14 +32,18 @@ scratch() {
 	cp "$drv"/hal/hal_com.c "$drv"/hal/hal_com_phycfg.c "$tmp/src/hal/" || exit 2
 	cp "$drv"/core/efuse/rtw_efuse.c "$tmp/src/core/efuse/" || exit 2
 }
+# the build and the test's own run each have their log ("make check" is the
+# two in one)
 passes() {
-	make -s -C "$tmp/t" HAL=../src/hal CORE=../src/core check >"$tmp/run.log" 2>&1
+	: >"$tmp/run.log"
+	make -s -C "$tmp/t" HAL=../src/hal CORE=../src/core eq_n_byte_test >"$tmp/build.log" 2>&1 &&
+		(cd "$tmp/t" && ./eq_n_byte_test) >"$tmp/run.log" 2>&1
 }
 
 # The scratch copy must pass before anything is taken out of it.
 scratch
 if ! passes; then
-	echo "the scratch copy fails with nothing taken out (see $tmp/run.log)"
+	echo "the scratch copy fails with nothing taken out (see $tmp/build.log and $tmp/run.log)"
 	exit 2
 fi
 
@@ -51,7 +57,7 @@ mutant() {
 		return
 	fi
 	passes
-	mv_judge "$name" "$?" "$tmp/run.log"
+	mv_judge "$name" "$?" "$tmp/build.log" --run "$tmp/run.log"
 }
 
 H=hal/hal_com.c

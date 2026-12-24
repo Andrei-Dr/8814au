@@ -88,4 +88,4 @@ swg_extract.h: $(HAL)/hal_com_phycfg.c
 		{ echo "swg_extract.h: a store in $< that does not take its bound from its table"; rm -f $@; exit 1; }
 
 clean:
-	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h swg_extract.h *.dSYM
+	rm -rf $(OUT) eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h swg_extract.h *.dSYM mutant.*
