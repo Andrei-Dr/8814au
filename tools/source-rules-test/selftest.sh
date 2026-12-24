@@ -46,6 +46,34 @@ expect "order, engine: want exactly the line: $want_fail" [ "$(grep '^FAIL ' "$o
 expect "order, engine: the pass does not end with \"source rules: 1 of 3 failed\"" [ "$(tail -n 1 "$out")" = "source rules: 1 of 3 failed" ]
 if [ "$show" = 1 ]; then echo "order output, engine:"; sed 's/^/  /' "$out"; show=0; fi
 
+# a check holding an escape awk reads as a backspace or a plain character,
+# where other dialects read an operator: refused at once with its file and
+# line, by rules.awk and the engine alike; a doubled backslash before the
+# letter is no such escape
+esc=$fix/esc.rules
+for e in b B d D s S w W y '<' '>'; do
+	printf 'rule a check with an escape of its own is refused\nin order.c order_holds\nnever first\\%s\n' "$e" > "$esc"
+	if [ "$e" = b ]; then what='a backspace'; else what="a plain \"$e\""; fi
+	want="$esc:3: the check holds \\$e, which awk reads as $what where other dialects read an operator"
+	SRC=selftest/src KNOWN="$known" awk -f rules.awk "$esc" > "$out" 2>&1
+	rc=$?
+	SRC=selftest/src KNOWN="$known" "$engine" "$esc" > "$out.c" 2>&1
+	rc_c=$?
+	expect "escape \\$e: the pass exited $rc, not 1" [ "$rc" = 1 ]
+	expect "escape \\$e: want the line: $want" [ "$(head -n 1 "$out")" = "$want" ]
+	expect "escape \\$e: the pass does not end with \"source rules: 2 of 2 failed\"" [ "$(tail -n 1 "$out")" = "source rules: 2 of 2 failed" ]
+	expect "escape \\$e: the engine does not print and exit as rules.awk" sh -c '[ "$1" = "$2" ] && cmp -s "$3" "$3.c"' sh "$rc" "$rc_c" "$out"
+	if [ "$show" = 1 ]; then echo "escape \\$e output:"; sed 's/^/  /' "$out" "$out.c"; show=0; fi
+done
+printf 'rule a doubled backslash before the letter is no escape\nin order.c order_holds\nnever first\\\\b\n' > "$esc"
+SRC=selftest/src KNOWN="$known" awk -f rules.awk "$esc" > "$out" 2>&1
+rc=$?
+SRC=selftest/src KNOWN="$known" "$engine" "$esc" > "$out.c" 2>&1
+rc_c=$?
+expect "escape: a doubled backslash and b is refused" sh -c '[ "$1" = 0 ] && [ "$(tail -n 1 "$2")" = "source rules: 1 of 1 held" ]' sh "$rc" "$out"
+expect "escape, a doubled backslash: the engine does not print and exit as rules.awk" sh -c '[ "$1" = "$2" ] && cmp -s "$3" "$3.c"' sh "$rc" "$rc_c" "$out"
+rm -f "$out.c"
+
 # mutants.sh on selftest/runner (a copy of the runner, the engine and the
 # shared verdict ../lib/mutant-verdict.sh in a scratch tree): one mutant the
 # rules catch, one they miss, and one whose pass dies. The engine runs perl

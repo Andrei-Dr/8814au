@@ -2994,9 +2994,26 @@ static void rec_add(const char *file, int fnr, char *line)
 	r->arg = arg;
 }
 
+/* rules.awk's odd_escape(): the first escape of s its header refuses (\b \B
+ * \d \D \s \S \w \W \y \< \>, which awk reads as a backspace or a plain
+ * character where other dialects read an operator), or 0; a doubled
+ * backslash is a backslash, never the start of an escape */
+static int odd_escape(const char *s)
+{
+	for (; *s; s++)
+		if (*s == '\\') {
+			if (!*++s)
+				break;
+			if (strchr("bBdDsSwWy<>", *s))
+				return (unsigned char)*s;
+		}
+	return 0;
+}
+
 static void rec_run(const struct rec *r)
 {
 	const char *op = r->op, *arg = r->arg;
+	int esc;
 
 	FILENAME = r->file;
 	FNR = r->fnr;
@@ -3015,6 +3032,18 @@ static void rec_run(const struct rec *r)
 	}
 	if (!*rule || !*where) {
 		fprintf(outf, "%s:%d: a check outside a rule or before its \"in\"\n", FILENAME, FNR);
+		nfail++;
+		nrules++;
+		return;
+	}
+	esc = odd_escape(arg);
+	if (esc) {
+		if (esc == 'b')
+			fprintf(outf, "%s:%d: the check holds \\b, which awk reads as a backspace where other dialects read an operator\n",
+				FILENAME, FNR);
+		else
+			fprintf(outf, "%s:%d: the check holds \\%c, which awk reads as a plain \"%c\" where other dialects read an operator\n",
+				FILENAME, FNR, esc, esc);
 		nfail++;
 		nrules++;
 		return;

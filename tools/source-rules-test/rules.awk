@@ -25,6 +25,15 @@
 # with its whitespace squeezed to single spaces; patterns marked ^$ below are
 # anchored at both ends, the others match anywhere in a statement.
 #
+# Patterns are POSIX extended regular expressions, as awk reads them. POSIX
+# leaves a backslash before an ordinary character undefined; awk reads \b as
+# a backspace and \B \d \D \s \S \w \W \y \< \> as the plain character,
+# where GNU, BSD and Perl read an operator (a word boundary, a class). So a
+# check whose text holds one of these eleven escapes (outside a doubled
+# backslash) is refused at once, with its file and line, as a failure of
+# the pass: it does not say what its author meant. Write the operator out
+# ([^A-Za-z0-9_] for the end of a word, [[:space:]] for \s).
+#
 # A rule file holds records; a record starts at "rule" and its checks follow:
 #
 #   rule <what the driver does, as one sentence>
@@ -922,6 +931,19 @@ function loaded(key,    y) {
 		stale[key] = 0
 }
 
+# the first escape of s that the header refuses (its letter), or ""; a
+# doubled backslash is a backslash, never the start of an escape
+function odd_escape(s,    i, n, c) {
+	n = length(s)
+	for (i = 1; i < n; i++)
+		if (substr(s, i, 1) == "\\") {
+			c = substr(s, ++i, 1)
+			if (index("bBdDsSwWy<>", c))
+				return c
+		}
+	return ""
+}
+
 BEGIN {
 	src = ENVIRON["SRC"] != "" ? ENVIRON["SRC"] : "../.."
 	overlay = ENVIRON["OVERLAY"]
@@ -1013,6 +1035,14 @@ op == "in" {
 }
 
 rule == "" || where == "" { printf "%s:%d: a check outside a rule or before its \"in\"\n", FILENAME, FNR; nfail++; nrules++; next }
+
+# an escape the header refuses (\b \B \d \D \s \S \w \W \y \< \>)
+(esc = odd_escape(arg)) != "" {
+	printf "%s:%d: the check holds \\%s, which awk reads as %s where other dialects read an operator\n", FILENAME, FNR, esc, (esc == "b" ? "a backspace" : "a plain \"" esc "\"")
+	nfail++
+	nrules++
+	next
+}
 
 { checks++ }
 
