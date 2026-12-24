@@ -94,3 +94,8 @@ rule a TDLS setup request from a group address gets no entry: it is refused ahea
 in core/rtw_recv.c OnTDLS under CONFIG_TDLS
 guard if \(IS_MCAST\(get_sa\(ptr\)\)\) \{ => ret = _FAIL; => goto exit; ahead ret = On_TDLS_Setup_Req\(adapter, precv_frame, ptdls_sta\);
 count 1 IS_MCAST\(get_sa\(ptr\)\)
+
+rule a TDLS setup request the station refuses on a direct link already set up leaves the link up: only a setup under way is torn down
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
+guard if \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{ => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\); => rtw_tdls_cmd\(padapter, ptdls_sta->cmn\.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST\);
+count 1 rtw_tdls_teardown_pre_hdl\(
