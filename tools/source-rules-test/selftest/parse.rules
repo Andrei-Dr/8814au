@@ -1,0 +1,49 @@
+# The tool's own test (selftest.sh): the corners of the parse, on
+# selftest/src/parse.c and nonl.c (a file whose last line has no newline,
+# which selftest.sh makes), with the build's symbols CONFIG_SELFTEST,
+# CONFIG_SELFTEST2 and CONFIG_SELFTEST_K for kernel 6.12 only. rules.awk and
+# the engine must both print selftest/parse.expected; the records marked
+# "fails" fail there, and say what the parse makes of their corner.
+rule an escaped quote does not end a string literal
+in parse.c parse_quote
+need ^s = "a\\"; b";$
+
+rule a quote with no end is no literal: the code behind it is read
+in parse.c parse_apos
+need ^w = 2;$
+
+rule a "{" inside parentheses opens no block
+in parse.c parse_compound
+need ^x = foo\(\(struct s\)\{ \.a = 1 \}\);$
+
+rule a ";" inside parentheses ends no statement
+in parse.c parse_stmt_expr
+need ^y = \(\{ int t = 1; t; \}\);$
+
+rule a pattern anchored at its end matches the end only
+in parse.c parse_label
+never stop;$
+
+rule the last line of a file without its newline is read
+in nonl.c
+need ^int nonl_b;$
+
+rule a kernel from 6.1 on is every shipped kernel
+in parse.c parse_kernel
+call since_61\(\);
+
+rule a kernel before 6.12.1 is every shipped kernel
+in parse.c parse_kernel
+call before_6121\(\);
+
+rule a kernel up to 6.12 is every shipped kernel
+in parse.c parse_kernel
+call upto_612\(\);
+
+rule fails: a symbol one shipped kernel sets is not unset on all of them
+in parse.c parse_kernel
+call without_k\(\);
+
+rule fails: one list of conditions that starts with another is not under it
+in parse.c parse_cond
+order lock_c\(\); => unlock_c\(\);

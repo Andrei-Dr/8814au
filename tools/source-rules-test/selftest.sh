@@ -74,11 +74,41 @@ expect "escape: a doubled backslash and b is refused" sh -c '[ "$1" = 0 ] && [ "
 expect "escape, a doubled backslash: the engine does not print and exit as rules.awk" sh -c '[ "$1" = "$2" ] && cmp -s "$3" "$3.c"' sh "$rc" "$rc_c" "$out"
 rm -f "$out.c"
 
+# a pattern the engine's translation refuses ends its pass at once (exit 2),
+# naming the pattern
+printf 'rule a backward range is refused\nin order.c order_holds\nneed first[z-a]\n' > "$esc"
+SRC=selftest/src KNOWN="$known" "$engine" "$esc" > "$out" 2>&1
+rc=$?
+expect "a refused pattern: the engine exited $rc, not 2" [ "$rc" = 2 ]
+expect "a refused pattern: want the line: rules: a range whose end comes before its start in /first[z-a]/" \
+	grep -qx 'rules: a range whose end comes before its start in /first\[z-a\]/' "$out"
+if [ "$show" = 1 ]; then echo "refused pattern output, engine:"; sed 's/^/  /' "$out"; show=0; fi
+
+# selftest/parse.rules: the corners of the parse (selftest/src/parse.c, and
+# nonl.c, whose last line has no newline), of the build's symbols and of the
+# shipped kernels' versions: rules.awk and the engine both print
+# selftest/parse.expected and exit 1
+mkdir "$fix/psrc" && cp selftest/src/parse.c "$fix/psrc/" || exit 2
+printf 'int nonl_a;\nint nonl_b;' > "$fix/psrc/nonl.c"
+printf 'CONFIG_SELFTEST\nCONFIG_SELFTEST2\nCONFIG_SELFTEST_K@6.12\n' > "$fix/pknown"
+for e in rules.awk engine; do
+	if [ "$e" = rules.awk ]; then
+		SRC="$fix/psrc" KNOWN="$fix/pknown" KERNELS="6.1.0 6.12.0" awk -f rules.awk selftest/parse.rules > "$out" 2>&1
+	else
+		SRC="$fix/psrc" KNOWN="$fix/pknown" KERNELS="6.1.0 6.12.0" "$engine" selftest/parse.rules > "$out" 2>&1
+	fi
+	rc=$?
+	expect "parse, $e: the pass exited $rc, not 1" [ "$rc" = 1 ]
+	expect "parse, $e: the output is not selftest/parse.expected" cmp -s selftest/parse.expected "$out"
+	if [ "$show" = 1 ]; then echo "parse output, $e:"; diff -u selftest/parse.expected "$out" | sed 's/^/  /'; show=0; fi
+done
+
 # mutants.sh on selftest/runner (a copy of the runner, the engine and the
 # shared verdict ../lib/mutant-verdict.sh in a scratch tree): one mutant the
 # rules catch, one they miss, and one whose pass dies. The engine runs perl
 # for a record by hand; a stand-in perl ahead in PATH aborts the worker it
-# runs under on abort_here (signal 6, as a crash of the engine's own would).
+# runs under on abort_here (signal 6, as a crash of the engine's own would;
+# the other words it acts on are named where a test below uses them).
 # The first is killed, the second survives, the third is ABORTED; the run
 # ends non-zero and says so.
 mkdir "$fix/t" "$fix/lib" "$fix/bin" || exit 2

@@ -1,0 +1,3 @@
+FAIL selftest/parse.rules:43: fails: a symbol one shipped kernel sets is not unset on all of them: parse.c parse_kernel(): "without_k();" is under #if !CONFIG_SELFTEST_K, which the module's build does not set
+FAIL selftest/parse.rules:47: fails: one list of conditions that starts with another is not under it: parse.c parse_cond(): "lock_c();" is under #if defined(CONFIG_SELFTEST), "unlock_c();" is not
+source rules: 2 of 11 failed
