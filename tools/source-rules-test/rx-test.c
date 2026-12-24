@@ -94,7 +94,10 @@ static const struct {
 	{ "x[0-9a-c-e]", 0, "a range that starts where the range before it ends" },
 	{ "[z-a]", 0, "a range whose end comes before its start" },
 	{ "[^9-0]", 0, "a range whose end comes before its start" },
-	/* a collating element or equivalence class, an escaped NUL byte */
+	/* a class name awk does not know (gawk refuses it, the one-true-awk
+	 * warns and reads its characters), a collating element, an escaped NUL */
+	{ "[[:up:]]", 0, "a class name awk does not know" },
+	{ "x[[:alphanum:]_]", 0, "a class name awk does not know" },
 	{ "[[.a.]]", 0, "a collating element or equivalence class" },
 	{ "[[=a=]]", 0, "a collating element or equivalence class" },
 	{ "a\\0", 0, "an escape of the NUL byte" },
