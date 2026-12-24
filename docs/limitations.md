@@ -20,6 +20,9 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - `iw phy <phy> set frag` takes only the maximum (2346) or `off`: the driver sends every frame as one MPDU, and
   a lower threshold is refused with EOPNOTSUPP, as on wireless extensions. `set distance` (the coverage class)
   is refused with EOPNOTSUPP: the driver does not change its ACK timeout.
+- No power save in the default build (`CONFIG_POWER_SAVING = n`: no LPS, no IPS): `iw dev <if> set power_save on`
+  and `iwconfig <if> power on` are refused with EOPNOTSUPP, and `get power_save` answers `off`, the radio's
+  state. A build with power save takes "on" and enters LPS only as a station linked to an AP.
 
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`

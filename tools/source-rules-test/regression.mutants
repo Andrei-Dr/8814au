@@ -5694,3 +5694,15 @@ perl s/\twiphy->retry_long = rtw_retry_limit_pick\(dvobj->retry_user_long, RL_VA
 mutant regression 3091 (wiphy-params.rules): a user's retry limit that cannot be queued stays in force for the next write, though the request was refused
 file hal/hal_com.c
 perl s/\tdvobj->retry_user_short = was_short;\n\tdvobj->retry_user_long = was_long;\n//
+
+mutant regression 3260 (power-save.rules): a build without LPS takes power save on again and reads it back as on
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(enabled && !rtw_cfg80211_has_lps\(\)\)\n\t\treturn -EOPNOTSUPP;\n//
+
+mutant regression 3261 (power-save.rules): the build is said to have LPS whatever it compiles
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(rtw_cfg80211_has_lps\(void\)\n\{\n#ifdef CONFIG_LPS\n\treturn true;\n#else\n)\treturn false;/$1\treturn true;/
+
+mutant regression 3262 (power-save.rules): "on" is stored before it is refused
+file os_dep/linux/ioctl_cfg80211.c
+perl s/(\tif \(enabled && !rtw_cfg80211_has_lps\(\)\)\n)/\trtw_wdev_priv->power_mgmt = enabled;\n$1/
