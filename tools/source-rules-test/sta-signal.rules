@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# A peer's RSSI (cmn.rssi_stat.rssi, percent) is -1 until one of its frames
+# is measured (rtw_rssi_known(), include/cmn_info/rtw_sta_info.h). The station
+# dump of an AP's client reports it as STATION_INFO_SIGNAL through
+# translate_percentage_to_dbm(), which takes a u32: -1 would read as -101 dBm,
+# a measurement nobody made. Unmeasured, the dump carries no signal at all.
+
+rule the station dump of a client none of whose frames was measured carries no signal, not the -1 of no measurement read as -101 dBm
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_info
+order if \(!sta_linked && rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\) \{ => sinfo->filled \|= STATION_INFO_SIGNAL; => sinfo->signal = translate_percentage_to_dbm\(psta->cmn\.rssi_stat\.rssi\);
+count 1 translate_percentage_to_dbm\(psta->cmn\.rssi_stat\.rssi\)
