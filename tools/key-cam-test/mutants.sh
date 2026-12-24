@@ -57,6 +57,7 @@ mutant() {
 	mv_judge "$name" "$rc" "$tmp/run.log" "$tmp/build.log"
 }
 
+# the list (selftest.sh puts a list of its own between this line and its end)
 M=core/rtw_mlme.c
 E=core/rtw_mlme_ext.c
 U=core/rtw_wlan_util.c
@@ -285,5 +286,6 @@ mutant "id table: rtw_release_macid() keeps the id in use" $U \
 	's/(\tif \(!ifbmp\) \{ \/\* only used by self \*\/\n)\t\trtw_macid_map_clr\(&macid_ctl->used, psta->cmn\.mac_id\);\n/$1/'
 mutant "id table: rtw_release_macid() goes on for the entry of the device's own address" $U \
 	's/(void rtw_release_macid\((?:.*\n)*?)\tif \(_rtw_memcmp\(psta->cmn\.mac_addr, adapter_mac_addr\(padapter\), ETH_ALEN\)\)\n\t\tgoto exit;\n/$1/'
+# the end of the list
 rm -rf "$tmp"
 mv_summary
