@@ -311,10 +311,103 @@ static void test_cut_session(void)
 	held_nothing("session moved, new MSDU");
 }
 
+#define TKIP_IV		8
+#define TKIP_ICV	4
+#define MIC		8
+
+/*
+ * A unicast TKIP data frame of the station, decrypted and not fragmented,
+ * given trust; its MIC right or wrong under the station's MIC key. Every
+ * other input of the MIC verdict is the one under which a wrong MIC is
+ * reported toward the countermeasures: the frame's session is the
+ * station's, the key is in place and no replacement waits.
+ */
+static union recv_frame *tkip(int i, u8 trust, int mic_right)
+{
+	union recv_frame *f = frag(i, 3, 0, 0, 500);
+	struct recv_frame_hdr *h = &f->u.hdr;
+	u8 *payload = h->rx_data + HDR + TKIP_IV;
+	u8 mic[MIC];
+	int k;
+
+	h->attrib.encrypt = _TKIP_;
+	h->attrib.iv_len = TKIP_IV;
+	h->attrib.icv_len = TKIP_ICV;
+	memset(payload, 0x5a, BODY);
+	h->len = HDR + TKIP_IV + BODY + MIC + TKIP_ICV;
+	h->rx_tail = h->rx_data + h->len;
+	for (k = 0; k < MIC; k++)
+		sta.rx_key.sw_mic[k] = (u8)(0xa0 + k);
+	rtw_seccalctkipmic(sta.rx_key.sw_mic, h->rx_data, payload, BODY, mic, 0);
+	mics = 0;
+	if (!mic_right)
+		mic[0] ^= 0xff;
+	memcpy(payload + BODY, mic, MIC);
+	h->trust = trust;
+	return f;
+}
+
+/*
+ * A TKIP frame whose packet number its key already took (given STALE when
+ * its trust was given) is dropped as a replay before its MIC is computed:
+ * a copy sent again changed reports no MIC failure toward the
+ * countermeasures. The same frame with a packet number ahead has its MIC
+ * checked and a wrong one reported, as before.
+ */
+static void test_cut_mic(void)
+{
+	union recv_frame *f;
+	u32 len;
+
+	setup();
+	CHECK(recvframe_chkmic(&ad, tkip(0, RTW_RX_STALE, 0)) == _FAIL, "stale, wrong MIC: the frame is taken");
+	CHECK(reports == 0, "stale, wrong MIC: %lu MIC failures reported toward the countermeasures", reports);
+	CHECK(mics == 0, "stale, wrong MIC: its MIC is computed");
+	CHECK(dropped(RTW_RX_DROP_REPLAY) == 1 && dropped_all() == 1,
+	      "stale, wrong MIC: not counted once as a replay (%llu replays, %llu in all)",
+	      (unsigned long long)dropped(RTW_RX_DROP_REPLAY), (unsigned long long)dropped_all());
+
+	setup();
+	CHECK(recvframe_chkmic(&ad, tkip(0, RTW_RX_STALE, 1)) == _FAIL, "stale, right MIC: the frame is taken");
+	CHECK(reports == 0 && mics == 0, "stale, right MIC: its MIC is computed or reported");
+	CHECK(dropped(RTW_RX_DROP_REPLAY) == 1 && dropped_all() == 1, "stale, right MIC: not counted once as a replay");
+
+	/* the same frames with a packet number ahead: checked and reported as before */
+	setup();
+	CHECK(recvframe_chkmic(&ad, tkip(0, RTW_RX_TRUSTED, 0)) == _FAIL, "fresh, wrong MIC: the frame is taken");
+	CHECK(mics == 1 && reports == 1, "fresh, wrong MIC: %lu MICs computed, %lu failures reported", mics, reports);
+	CHECK(dropped(RTW_RX_SKIP_DECRYPT) == 1 && dropped_all() == 1, "fresh, wrong MIC: not counted once as a MIC failure");
+
+	setup();
+	f = tkip(0, RTW_RX_TRUSTED, 1);
+	len = f->u.hdr.len;
+	CHECK(recvframe_chkmic(&ad, f) == _SUCCESS, "fresh, right MIC: the frame is refused");
+	CHECK(mics == 1 && reports == 0, "fresh, right MIC: %lu MICs computed, %lu failures reported", mics, reports);
+	CHECK(f->u.hdr.len == len - MIC && dropped_all() == 0, "fresh, right MIC: its MIC is not taken off, or it is counted dropped");
+
+	/* where the RX path checks the MIC: after reassembly, for a frame that is no fragment */
+	setup();
+	CHECK(recvframe_chk_defrag(&ad, tkip(0, RTW_RX_STALE, 0)) == NULL, "reassembly, stale: the frame goes on");
+	CHECK(fr[0].freed == 1 && reports == 0 && mics == 0, "reassembly, stale: not freed, or its MIC computed or reported");
+	CHECK(dropped(RTW_RX_DROP_REPLAY) == 1 && dropped_all() == 1, "reassembly, stale: not counted once as a replay");
+	held_nothing("reassembly, stale");
+
+	setup();
+	CHECK(recvframe_chk_defrag(&ad, tkip(0, RTW_RX_TRUSTED, 0)) == NULL && reports == 1,
+	      "reassembly, fresh, wrong MIC: the frame goes on, or no failure is reported");
+	CHECK(fr[0].freed == 1, "reassembly, fresh, wrong MIC: the frame is not freed");
+
+	setup();
+	f = tkip(0, RTW_RX_TRUSTED, 1);
+	CHECK(recvframe_chk_defrag(&ad, f) == f && fr[0].freed == 0 && dropped_all() == 0,
+	      "reassembly, fresh, right MIC: the frame does not go on");
+}
+
 int main(void)
 {
 	test_cut_join();
 	test_cut_session();
+	test_cut_mic();
 	setup();
 
 	printf("%lu checks, %lu failures (the cut functions)\n", t_checks, t_failures);
