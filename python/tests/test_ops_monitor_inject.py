@@ -21,7 +21,8 @@ M = load()
 EMPTY = '0000080000000000'                                     # the header of nothing asked
 PROBE = ('40 00 3c 00 ff ff ff ff ff ff 02 00 00 00 00 01 02 00 00 00 00 01 00 00').replace(' ', '')
 OTHER = PROBE.replace('00010000', '00020000')                  # a second frame, same length
-TX_EMPTY = {'rate_kbps': None, 'mcs': None, 'vht': None, 'no_ack': False, 'retries': None, 'protect': None}
+TX_EMPTY = {'rate_kbps': None, 'mcs': None, 'vht': None, 'no_ack': False, 'retries': None, 'protect': None,
+            'timestamp': False}
 
 
 def caller(w=None):

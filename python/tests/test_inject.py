@@ -73,7 +73,7 @@ def test_check_tx_fills_the_defaults():
     assert _inject.check_tx({'mcs': {'index': 7}}, '2ghz', 40) == {
         'rate_kbps': None,
         'mcs': {'index': 7, 'bw': 20, 'sgi': False, 'ldpc': False, 'stbc': 0, 'sideband': None},
-        'vht': None, 'no_ack': False, 'retries': None, 'protect': None}
+        'vht': None, 'no_ack': False, 'retries': None, 'protect': None, 'timestamp': False}
 
 
 def test_check_tx_fills_the_vht_defaults():
@@ -81,7 +81,7 @@ def test_check_tx_fills_the_vht_defaults():
         'rate_kbps': None, 'mcs': None,
         'vht': {'mcs': 4, 'nss': 2, 'bw': 20, 'sgi': False, 'ldpc': False, 'stbc': False,
                 'sideband': None, 'group_id': None, 'partial_aid': None},
-        'no_ack': False, 'retries': None, 'protect': None}
+        'no_ack': False, 'retries': None, 'protect': None, 'timestamp': False}
 
 
 # ---- the hostile tx: each refused, the message naming the bad part ----
