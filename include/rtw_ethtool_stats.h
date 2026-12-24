@@ -233,6 +233,9 @@ RTW_STAT(tx_drop_port, counter, interface, frames, policy, ATOMIC_READ(&tx->tx_d
 /* the bus side of transmit */
 RTW_STAT(tx_drop_frag, counter, interface, frames, host, ATOMIC_READ(&tx->tx_frag_drop))	/* frames dropped for coming in more than one fragment, which the transfer path does not send (rtw_dump_xframe()) */
 
+/* injection: what a radiotap header asked for and the driver does not carry out (api/radiotap.json, tx.ignored) */
+RTW_STAT(tx_inject_req_ignored, counter, interface, frames, policy, ATOMIC_READ(&tx->tx_inject_req_ignored))	/* injected frames sent without something their radiotap header asked for: transmit power, RTS retries, antenna, short preamble, HT greenfield, a sub-channel or a VHT group the radio or the frame cannot take; frames of the monitor interface added to this one included */
+
 /* the beamformee state */
 RTW_STAT(bf_su_bfee, gauge, device, stations, policy, rtw_phydm_su_bfee_peers(self))	/* beamformer peers that have an entry (we are their beamformee) */
 RTW_STAT(bf_ndpa_rx, counter, interface, frames, air, self->mlmeextpriv.ndpa_rx_cnt)	/* sounding announcements linked stations addressed to us */

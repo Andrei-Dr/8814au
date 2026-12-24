@@ -125,7 +125,8 @@ $(GEN)/xmit_extract.h: $(CORE)/rtw_xmit.c
 	     /^static (bool|int|void|u8) rtw_inject_(ignored_field|req_field|sc|group_ok|legacy_rate|resolve_rate|set_rate|fill_attrib)\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $< > $@
 	@for f in 'enum rtw_inject_rate_kind {' 'struct rtw_inject_req {' 'struct rtw_inject_rate {' \
-		'static void rtw_inject_req_field(' \
+		'static u8 rtw_inject_ignored_field(' 'static void rtw_inject_req_field(' \
+		'static u8 rtw_inject_sc(' 'static bool rtw_inject_group_ok(' \
 		'static bool rtw_inject_legacy_rate(' 'static int rtw_inject_resolve_rate(' \
 		'static void rtw_inject_set_rate(' 'static void rtw_inject_fill_attrib(' \
 		'#define RTW_INJECT_SEQ_END' '#define RTW_INJECT_IGN_TX_POWER' '#define RTW_INJECT_GROUP_ID_MAX'; do \

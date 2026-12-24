@@ -312,6 +312,7 @@ struct xmit_priv {
 	u8 wmm_para_seq[4];
 	int txirp_cnt, beq_cnt, bkq_cnt, viq_cnt, voq_cnt;
 	int tx_frag_drop;	/* ATOMIC_T in the driver; ATOMIC_SET here is a plain store */
+	int tx_inject_req_ignored;
 };
 
 struct recv_buf {
