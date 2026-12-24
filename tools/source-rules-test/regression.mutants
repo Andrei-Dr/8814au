@@ -5678,3 +5678,7 @@ perl s/registry_par->stbc_cap = \(u8\)\(rtw_stbc_cap & RTW_STBC_CAP_BITS\);/regi
 mutant regression 3168 (stbc-cap.rules): the STBC mask keeps bits 2 and 3 too
 file os_dep/linux/os_intfs.c
 perl s/#define RTW_STBC_CAP_BITS\t\(BIT0 \| BIT1 \| BIT4 \| BIT5\)/#define RTW_STBC_CAP_BITS\t(BIT0 | BIT1 | BIT2 | BIT3 | BIT4 | BIT5)/
+
+mutant regression 3169 (stbc-cap.rules): the dropped STBC bits are noted at a level a default build does not print again
+file os_dep/linux/os_intfs.c
+perl s/pr_notice_once\("%s: rtw_stbc_cap=0x%x: /pr_debug("%s: rtw_stbc_cap=0x%x: /

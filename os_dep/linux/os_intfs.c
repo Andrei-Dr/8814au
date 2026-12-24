@@ -1383,8 +1383,8 @@ uint loadparam(_adapter *padapter)
 		registry_par->path_div = (u8)rtw_path_div_enable;
 #endif
 		if (rtw_stbc_cap & ~RTW_STBC_CAP_BITS)
-			RTW_WARN("rtw_stbc_cap=0x%x: bits 0x%x are none of VHT RX, VHT TX, HT RX, HT TX STBC: dropped\n"
-				, rtw_stbc_cap, rtw_stbc_cap & ~RTW_STBC_CAP_BITS);
+			pr_notice_once("%s: rtw_stbc_cap=0x%x: bits 0x%x are none of VHT RX, VHT TX, HT RX, HT TX STBC: dropped\n",
+				       KBUILD_MODNAME, rtw_stbc_cap, rtw_stbc_cap & ~RTW_STBC_CAP_BITS);
 		registry_par->stbc_cap = (u8)(rtw_stbc_cap & RTW_STBC_CAP_BITS);
 		registry_par->beamform_cap = (u8)rtw_beamform_cap;
 		registry_par->beamformer_rf_num = (u8)rtw_bfer_rf_number;
