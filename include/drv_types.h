@@ -72,6 +72,8 @@ typedef struct _ADAPTER _adapter, ADAPTER, *PADAPTER;
 
 #include <rtw_cmd.h>
 #include <rtw_phydm_hold.h>
+#include <rtw_ra_mask.h>
+
 #include <cmd_osdep.h>
 #include <rtw_security.h>
 #include <rtw_sec_epoch.h>
@@ -1870,8 +1872,12 @@ struct _ADAPTER {
 	u8 bmc_tx_rate;
 #endif
 
+	/* the user's transmit rate mask (rtw_phydm_set_user_ra_mask()) */
+	struct rtw_ra_user_mask user_ra_mask;
+
 	/* for debug purpose */
 	u8 fix_rate;
+
 	u8 fix_bw;
 	u8 data_fb; /* data rate fallback, valid only when fix_rate is not 0xff */
 	u8 power_offset;

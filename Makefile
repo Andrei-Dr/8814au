@@ -2358,6 +2358,8 @@ RTW_CFG80211_H := $(srctree)/include/net/cfg80211.h
 ifneq ($(wildcard $(RTW_CFG80211_H)),)
 ccflags-y += -DRTW_SET_MONITOR_CHANNEL_HAS_NDEV=$(call rtw_kapi,op-has $(RTW_CFG80211_H) set_monitor_channel 'struct net_device')
 ccflags-y += -DRTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX=$(call rtw_kapi,op-has $(RTW_CFG80211_H) set_wiphy_params radio_idx)
+ccflags-y += -DRTW_SET_BITRATE_MASK_HAS_LINK_ID=$(call rtw_kapi,op-has $(RTW_CFG80211_H) set_bitrate_mask link_id)
+
 ccflags-y += -DRTW_SET_TX_POWER_HAS_RADIO_IDX=$(call rtw_kapi,op-has $(RTW_CFG80211_H) set_tx_power radio_idx)
 ccflags-y += -DRTW_GET_TX_POWER_HAS_RADIO_IDX=$(call rtw_kapi,op-has $(RTW_CFG80211_H) get_tx_power radio_idx)
 ccflags-y += -DRTW_GET_TX_POWER_HAS_LINK_ID=$(call rtw_kapi,op-has $(RTW_CFG80211_H) get_tx_power link_id)

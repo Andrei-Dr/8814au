@@ -2054,6 +2054,112 @@ void rtw_phydm_ra_registed(_adapter *adapter, struct sta_info *psta)
 	dump_sta_info(RTW_DBGDUMP, psta);
 }
 
+/*
+ * The user's transmit rate mask of an interface (cfg80211_rtw_set_bitrate_mask(),
+ * include/rtw_ra_mask.h). phydm asks for it for every rate mask it sends the
+ * firmware: at a peer's registration and in its own tick
+ * (phydm_get_bb_mod_ra_mask(), phydm_ra_h2c()). The band is the one the
+ * interface operates on, the layout the one rtw_hal_update_sta_rate_mask()
+ * built the peer's mask in. One lock for every interface: the mask is copied
+ * whole, never read half written.
+ */
+static DEFINE_SPINLOCK(rtw_user_ra_mask_lock);
+
+static void rtw_phydm_get_user_ra_mask(_adapter *adapter, struct rtw_ra_user_mask *m)
+{
+	spin_lock_bh(&rtw_user_ra_mask_lock);
+	*m = adapter->user_ra_mask;
+	spin_unlock_bh(&rtw_user_ra_mask_lock);
+}
+
+static int rtw_phydm_user_ra_band(_adapter *adapter)
+{
+	return rtw_get_oper_ch(adapter) > 14 ? 1 : 0;
+}
+
+static int rtw_phydm_sta_ra_vht(struct sta_info *psta)
+{
+#ifdef CONFIG_80211AC_VHT
+	return psta->vhtpriv.vht_option ? 1 : 0;
+#else
+	return 0;
+#endif
+}
+
+/* STA's mask MASK, cut by the user's mask of its interface */
+u64 rtw_phydm_user_ra_mask(struct cmn_sta_info *sta, u64 mask)
+{
+	struct sta_info *psta = container_of(sta, struct sta_info, cmn);
+	struct rtw_ra_user_mask m;
+
+	rtw_phydm_get_user_ra_mask(psta->padapter, &m);
+	return rtw_ra_mask_user_and(&m, rtw_phydm_user_ra_band(psta->padapter),
+				    rtw_phydm_sta_ra_vht(psta), mask);
+}
+
+/* whether the short guard interval STA supports (SGI) may go to it */
+u8 rtw_phydm_user_ra_sgi(struct cmn_sta_info *sta, u8 sgi)
+{
+	struct sta_info *psta = container_of(sta, struct sta_info, cmn);
+	struct rtw_ra_user_mask m;
+
+	rtw_phydm_get_user_ra_mask(psta->padapter, &m);
+	return rtw_ra_mask_user_sgi(&m, rtw_phydm_user_ra_band(psta->padapter), sgi) ? 1 : 0;
+}
+
+/*
+ * Of the type rtw_run_in_thread_cmd() calls through (kCFI). In the command
+ * thread, where phydm's tick walks the same table: every peer of the
+ * interface that has a rate mask in the firmware gets it again, cut by the
+ * user's mask now in force. A hold of the rate mask (rtw_phydm_hold ra=hold)
+ * stops only phydm's tick: what the user asked for is still sent.
+ */
+static void rtw_phydm_user_ra_mask_hdl(void *ctx)
+{
+	_adapter *adapter = ctx;
+	struct dm_struct *dm = adapter_to_phydm(adapter);
+	struct cmn_sta_info *sta;
+	struct sta_info *psta;
+	int i;
+
+	for (i = 0; i < ODM_ASSOCIATE_ENTRY_NUM; i++) {
+		sta = dm->phydm_sta_info[i];
+		if (!is_sta_active(sta) || sta->ra_info.disable_ra)
+			continue;
+		psta = container_of(sta, struct sta_info, cmn);
+		if (psta->padapter != adapter)
+			continue;
+		rtw_phydm_ra_registed(adapter, psta);
+	}
+}
+
+/*
+ * Put M in force for ADAPTER's peers: kept for every mask phydm sends from
+ * now on, and sent again to the peers it has now. _FAIL, with the mask that
+ * was in force kept, when that cannot be queued with the hardware up; with
+ * the hardware down there is no peer, and the mask is kept for the ones to
+ * come.
+ */
+u8 rtw_phydm_set_user_ra_mask(_adapter *adapter, const struct rtw_ra_user_mask *m)
+{
+	struct rtw_ra_user_mask was;
+
+	spin_lock_bh(&rtw_user_ra_mask_lock);
+	was = adapter->user_ra_mask;
+	adapter->user_ra_mask = *m;
+	spin_unlock_bh(&rtw_user_ra_mask_lock);
+
+	if (rtw_run_in_thread_cmd(adapter, rtw_phydm_user_ra_mask_hdl, adapter) == _SUCCESS
+	    || !rtw_is_hw_init_completed(adapter))
+		return _SUCCESS;
+
+	spin_lock_bh(&rtw_user_ra_mask_lock);
+	adapter->user_ra_mask = was;
+	spin_unlock_bh(&rtw_user_ra_mask_lock);
+	return _FAIL;
+}
+
+
 static void init_phydm_info(_adapter *adapter)
 {
 	PHAL_DATA_TYPE	hal_data = GET_HAL_DATA(adapter);

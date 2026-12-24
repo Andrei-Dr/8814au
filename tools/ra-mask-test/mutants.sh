@@ -90,7 +90,34 @@ mutant "a band without VHT refuses a request without VHT rates" \
 mutant "a refused request still writes the band" \
 	's/(\tif \(!\(leg \| ht\) \|\| \(vht_band && !\(leg \| vht\)\)\)\n\t\treturn -1;\n)(\tb->ht = leg \| ht;\n)/$2$1/'
 
+# what takes a rate away
+mutant "a guard interval asked for cuts nothing" \
+	's/if \(gi \|\| \(legacy & all\) != all\)/if ((legacy \& all) != all)/'
+mutant "a legacy rate fewer cuts nothing" \
+	's/if \(gi \|\| \(legacy & all\) != all\)/if (gi)/'
+mutant "the legacy rates are counted from 1" \
+	's/\(\(u32\)1 << n_rates\) - 1;/((u32)1 << (n_rates - 1)) - 1;/'
+mutant "32 legacy rates shift past the word" \
+	's/n_rates >= 32 \? 0xffffffff :/n_rates > 32 ? 0xffffffff :/'
+mutant "an HT MCS fewer cuts nothing" \
+	's/if \(\(ht_mcs\[i\] & ht_rx\[i\]\) != ht_rx\[i\]\)/if (0)/'
+mutant "the HT MCS beyond the receive mask are asked for" \
+	's/if \(\(ht_mcs\[i\] & ht_rx\[i\]\) != ht_rx\[i\]\)/if (ht_mcs[i] != 0xff)/'
+mutant "a VHT rate fewer cuts nothing" \
+	's/if \(\(vht_mcs\[i\] & want\) != want\)/if (0)/'
+mutant "a band without VHT reads the VHT words" \
+	's/for \(i = 0; vht_band && i < n_vht/for (i = 0; i < n_vht/'
+mutant "the map's MCS 0-8 is read as MCS 0-9" \
+	's/\{ 0x0ff, 0x1ff, 0x3ff, 0 \}/{ 0x0ff, 0x3ff, 0x3ff, 0 }/'
+mutant "the map's MCS 0-7 is read as MCS 0-8" \
+	's/\{ 0x0ff, 0x1ff, 0x3ff, 0 \}/{ 0x1ff, 0x1ff, 0x3ff, 0 }/'
+mutant "a stream the map gives no rate asks for every rate" \
+	's/\{ 0x0ff, 0x1ff, 0x3ff, 0 \}/{ 0x0ff, 0x1ff, 0x3ff, 0x3ff }/'
+mutant "the map is read a stream too far" \
+	's/vht_rates\[\(vht_tx_map >> \(2 \* i\)\) & 3\]/vht_rates[(vht_tx_map >> (2 * i + 2)) \& 3]/'
+
 # the mask applied to a peer
+
 mutant "a mask not in force is applied" \
 	's/if \(!m->set \|\| band < 0 \|\| band >= RTW_RA_MASK_BANDS\)\n\t\treturn peer;/if (band < 0 || band >= RTW_RA_MASK_BANDS)\n\t\treturn peer;/'
 mutant "a band past the last is read" \

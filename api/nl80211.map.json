@@ -11,6 +11,8 @@
     "get_station": ["NL80211_CMD_GET_STATION"],
     "scan": ["NL80211_CMD_TRIGGER_SCAN"],
     "set_wiphy_params": ["NL80211_CMD_SET_WIPHY"],
+    "set_bitrate_mask": ["NL80211_CMD_SET_TX_BITRATE_MASK"],
+
     "connect": ["NL80211_CMD_CONNECT"],
     "disconnect": ["NL80211_CMD_DISCONNECT"],
     "join_ibss": ["NL80211_CMD_JOIN_IBSS"],

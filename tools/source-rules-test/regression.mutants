@@ -5646,3 +5646,23 @@ perl s/\t\t\/\* a refused request ends a setup under way, never a direct link al
 mutant regression 2528 (tdls-rx.rules): a TDLS setup request refused on a direct link already set up is answered, and the answer and the handler rewrite the link's entry
 file core/rtw_tdls.c
 perl s/\n\t\t\/\*\n\t\t \* Refused on a direct link already set up: dropped unanswered,[^\n]*\n(\t\t \*[^\n]*\n)+\t\t \*\/\n\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n//
+
+mutant regression 3080 (rate-mask.rules): the user's transmit rate mask is applied after phydm's cut by signal level, which can then empty it
+file hal/phydm/phydm_rainfo.c
+perl s/(\tuser_ra_mask = rtw_phydm_user_ra_mask\(sta, ra_mask_bitmap\);\n\tuser_cut = user_ra_mask != ra_mask_bitmap;\n\tra_mask_bitmap = user_ra_mask;\n)(\tmode_ra_mask = ra_mask_bitmap;\n)(.*?\n)(\tra_mask_bitmap = rtw_ra_mask_rssi_guard)/$2$3$1$4/s
+
+mutant regression 3081 (rate-mask.rules): a new transmit rate mask waits for a hold of the rate mask to end before it reaches the peers
+file hal/hal_dm.c
+perl s/(static void rtw_phydm_user_ra_mask_hdl\(void \*ctx\)\n\{\n(?:\t[^\n]*\n)+?\n)/$1\tif (dm->pause_ability & ODM_BB_RA_MASK)\n\t\treturn;\n/
+
+mutant regression 3082 (rate-mask.rules): the transmit rate mask is written outside its lock, half written for a reader
+file hal/hal_dm.c
+perl s/\tspin_lock_bh\(&rtw_user_ra_mask_lock\);\n\twas = adapter->user_ra_mask;\n\tadapter->user_ra_mask = \*m;\n\tspin_unlock_bh\(&rtw_user_ra_mask_lock\);/\tspin_lock_bh(&rtw_user_ra_mask_lock);\n\twas = adapter->user_ra_mask;\n\tspin_unlock_bh(&rtw_user_ra_mask_lock);\n\tadapter->user_ra_mask = *m;\n\tspin_lock_bh(&rtw_user_ra_mask_lock);\n\tspin_unlock_bh(&rtw_user_ra_mask_lock);/
+
+mutant regression 3083 (rate-mask.rules): the peers are sent the mask again before the new one is in force
+file hal/hal_dm.c
+perl s/(\tspin_lock_bh\(&rtw_user_ra_mask_lock\);\n\twas = adapter->user_ra_mask;\n\tadapter->user_ra_mask = \*m;\n\tspin_unlock_bh\(&rtw_user_ra_mask_lock\);\n)/\trtw_run_in_thread_cmd(adapter, rtw_phydm_user_ra_mask_hdl, adapter);\n$1/
+
+mutant regression 3084 (rate-mask.rules): the command to the firmware sets the short guard interval of a peer a second time, past the user's mask
+file hal/phydm/phydm_rainfo.c
+perl s/(\t\t     \(rtw_phydm_user_ra_sgi\(sta, ra->is_support_sgi\) << 7\);\n)/$1\th2c_val[1] |= (ra->is_support_sgi << 7);\n/

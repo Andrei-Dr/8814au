@@ -8,6 +8,12 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance, on a station link as in monitor mode, so the driver writes none.
 - The baseband keeps CRC32 error counters of its own, but this driver does not expose them: `ethtool -S` carries
   the driver's receive error counters only (FCS errors it dropped, short frames, length mismatches, USB drops).
+- A transmit rate mask (`iw dev <if> set bitrates`) is a set of rates the firmware's rate control picks among, per
+  interface. A mask for one peer, and a forced short guard interval (`sgi-2.4`, `sgi-5`: the firmware can be allowed
+  it, not made to use it), are refused with EOPNOTSUPP. A peer the mask leaves no rate it can take (a two-stream
+  peer under a three-stream-only mask; on 5 GHz a VHT peer, which the rate control gives only 6 Mb/s of the legacy
+  rates, under a legacy-only mask) keeps its own rates: the firmware takes no empty mask.
+
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
   (or `__ap`) is refused with `Operation not supported` (EOPNOTSUPP), as deleting one is. It never added one:

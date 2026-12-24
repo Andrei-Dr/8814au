@@ -98,9 +98,22 @@ static inline int rtw_ra_mask_band_cuts(u32 legacy, int n_rates,
 	const u8 *ht_mcs, const u8 *ht_rx, int n_ht,
 	int vht_band, const u16 *vht_mcs, u16 vht_tx_map, int n_vht, int gi)
 {
-	(void)(void)legacy; (void)n_rates; (void)ht_mcs; (void)ht_rx; (void)n_ht;
-	(void)vht_band; (void)vht_mcs; (void)vht_tx_map; (void)n_vht; (void)gi;
-	return 1;
+	static const u16 vht_rates[4] = { 0x0ff, 0x1ff, 0x3ff, 0 };
+	u32 all = n_rates >= 32 ? 0xffffffff : ((u32)1 << n_rates) - 1;
+	int i;
+
+	if (gi || (legacy & all) != all)
+		return 1;
+	for (i = 0; i < n_ht; i++)
+		if ((ht_mcs[i] & ht_rx[i]) != ht_rx[i])
+			return 1;
+	for (i = 0; vht_band && i < n_vht && i < 8; i++) {
+		u16 want = vht_rates[(vht_tx_map >> (2 * i)) & 3];
+
+		if ((vht_mcs[i] & want) != want)
+			return 1;
+	}
+	return 0;
 }
 
 /*
