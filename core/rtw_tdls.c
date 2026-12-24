@@ -1870,6 +1870,27 @@ exit:
 
 }
 
+/*
+ * The cipher our link to the AP is protected with. Whether TDLS security
+ * applies to a setup is asked of the BSS, here, never of the setup frame,
+ * whose own protection says only how it came. An honest one comes relayed
+ * by the AP under this same cipher (the receive path takes a frame's cipher
+ * from its transmitter's entry with the same macro), so for it the answer
+ * is the one its protection gave. With no entry for the AP the interface's
+ * own setting answers.
+ */
+static u8 rtw_tdls_bss_cipher(_adapter *padapter)
+{
+	struct security_priv *psecuritypriv = &padapter->securitypriv;
+	struct sta_info *psta_ap = rtw_get_stainfo(&padapter->stapriv, get_bssid(&padapter->mlmepriv));
+	u8 cipher = _NO_PRIVACY_;
+
+	if (psta_ap == NULL)
+		return (u8)psecuritypriv->dot11PrivacyAlgrthm;
+	GET_ENCRY_ALGO(psecuritypriv, psta_ap, cipher, _FALSE);
+	return cipher;
+}
+
 sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct sta_info *ptdls_sta)
 {
 	struct tdls_info *ptdlsinfo = &padapter->tdlsinfo;
@@ -1884,6 +1905,7 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 	u8 i, k;
 	u8 ccmp_included = 0, rsnie_included = 0;
 	u8 ft_included = 0;
+	u8 bss_cipher = rtw_tdls_bss_cipher(padapter);
 	u16 j, pairwise_count;
 	u8 SNonce[32] = {0};
 	u32 timeout_interval = TDLS_TPK_RESEND_COUNT;
@@ -1998,7 +2020,7 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 				break;
 			case _RSN_IE_2_:
 				rsnie_included = 1;
-				if (prx_pkt_attrib->encrypt) {
+				if (bss_cipher) {
 					prsnie = (u8 *)pIE;
 					/* Check CCMP pairwise_cipher presence. */
 					ppairwise_cipher = prsnie + 10;
@@ -2029,7 +2051,7 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 			case _VENDOR_SPECIFIC_IE_:
 				break;
 			case _FTIE_:
-				if (prx_pkt_attrib->encrypt) {
+				if (bss_cipher) {
 					if (pIE->Length < TDLS_FTIE_SNONCE_END) {
 						txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
 						goto walk_end;
@@ -2039,7 +2061,7 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 				}
 				break;
 			case _TIMEOUT_ITVL_IE_:
-				if (prx_pkt_attrib->encrypt) {
+				if (bss_cipher) {
 					if (pIE->Length < TDLS_TIMEOUT_IE_END) {
 						txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
 						goto walk_end;
@@ -2085,9 +2107,9 @@ walk_end:
 		/* Check status code */
 		/* If responder STA has/hasn't security on AP, but request hasn't/has RSNIE, it should reject */
 		if (txmgmt.status_code == _STATS_SUCCESSFUL_) {
-			if (rsnie_included && prx_pkt_attrib->encrypt == 0)
+			if (rsnie_included && bss_cipher == 0)
 				txmgmt.status_code = _STATS_SEC_DISABLED_;
-			else if (rsnie_included == 0 && prx_pkt_attrib->encrypt)
+			else if (rsnie_included == 0 && bss_cipher)
 				txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
 
 #ifdef CONFIG_WFD
@@ -2098,8 +2120,8 @@ walk_end:
 #endif /* CONFIG_WFD */
 		}
 
-		/* an encrypted request that carries no fast transition element has no nonce to keep */
-		if (txmgmt.status_code == _STATS_SUCCESSFUL_ && prx_pkt_attrib->encrypt && ft_included == 0)
+		/* on a protected BSS, a request that carries no fast transition element has no nonce to keep */
+		if (txmgmt.status_code == _STATS_SUCCESSFUL_ && bss_cipher && ft_included == 0)
 			txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
 
 		/*
@@ -2126,7 +2148,7 @@ walk_end:
 		/* a direct link set up that takes a request again takes the confirm to it (rtw_tdls_frame_for_entry()) */
 		if ((ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE) && txmgmt.status_code == _STATS_SUCCESSFUL_)
 			ptdls_sta->tdls_sta_state |= TDLS_RESETUP_CFM_STATE;
-		if (prx_pkt_attrib->encrypt) {
+		if (bss_cipher) {
 			if (ft_included)
 				_rtw_memcpy(ptdls_sta->SNonce, SNonce, 32);
 
@@ -2197,6 +2219,7 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 	u8 prev_anonce[32];
 	struct TDLS_PeerKey prev_tpk;
 	u8 wmm_info = 0;
+	u8 bss_cipher = rtw_tdls_bss_cipher(padapter);
 #ifdef CONFIG_80211N_HT
 	u8 *ht_cap = NULL;
 	u8 ht_cap_len = 0;
@@ -2337,13 +2360,13 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 	}
 
-	/* an encrypted response that carries no fast transition element has no nonce to keep */
-	if (prx_pkt_attrib->encrypt && pftie == NULL)
+	/* on a protected BSS, a response that carries no fast transition element has no nonce to keep */
+	if (bss_cipher && pftie == NULL)
 		goto bad_ie;
 
 	_rtw_memcpy(ptdls_sta->ANonce, ANonce, 32);
 
-	if (prx_pkt_attrib->encrypt) {
+	if (bss_cipher) {
 		if (verify_ccmp == 1) {
 			txmgmt.status_code = _STATS_SUCCESSFUL_;
 			if (rtw_tdls_is_driver_setup(padapter) == _TRUE) {
@@ -2402,7 +2425,7 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 				_cancel_timer_ex(&ptdls_sta->handshake_timer);
 			}
 
-			if (prx_pkt_attrib->encrypt)
+			if (bss_cipher)
 				rtw_tdls_set_key(padapter, ptdls_sta);
 
 			rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_ESTABLISHED);
@@ -2456,6 +2479,7 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 	u16 j, pairwise_count;
 	int ret = _SUCCESS;
 	u8 wmm_para = 0;
+	u8 bss_cipher = rtw_tdls_bss_cipher(padapter);
 #ifdef CONFIG_80211AC_VHT
 	u8 *vht_op = NULL;
 	u8 vht_op_len = 0;
@@ -2548,7 +2572,7 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 	}
 
-	if (prx_pkt_attrib->encrypt) {
+	if (bss_cipher) {
 		/* Verify mic in FTIE MIC field */
 		if (rtw_tdls_is_driver_setup(padapter) &&
 		    (tdls_verify_mic(ptdls_sta->tpk.kck, 3, plinkid_ie, prsnie, ptimeout_ie, pftie) == _FAIL)) {
@@ -2581,7 +2605,7 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 			_cancel_timer_ex(&ptdls_sta->handshake_timer);
 		}
 
-		if (prx_pkt_attrib->encrypt) {
+		if (bss_cipher) {
 			rtw_tdls_set_key(padapter, ptdls_sta);
 
 			/* Start  TPK timer */

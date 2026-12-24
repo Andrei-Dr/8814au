@@ -3377,7 +3377,7 @@ perl s/(\nsint On_TDLS_Setup_Req\(.*?)(\t\/\* a frame that does not hold its dia
 
 mutant regression 2441 (mgnt-seq.rules): the setup request refuses an encrypted request that carries the fast transition element instead of one that does not
 file core/rtw_tdls.c
-perl s/(\nsint On_TDLS_Setup_Req\(.*?prx_pkt_attrib->encrypt && ft_included) == 0\)/$1 == 1)/s
+perl s/(\nsint On_TDLS_Setup_Req\(.*?bss_cipher && ft_included) == 0\)/$1 == 1)/s
 
 mutant regression 2442 (mgnt-seq.rules): the setup request copies the nonce into the entry whether or not the frame carried one
 file core/rtw_tdls.c
@@ -3389,11 +3389,11 @@ perl s/(\nint On_TDLS_Setup_Rsp\(.*?\tif \(parsing_length < )4(\)\n\t\tgoto bad_
 
 mutant regression 2444 (mgnt-seq.rules): the setup response keeps the nonce of the frame before it tests whether the frame carried one
 file core/rtw_tdls.c
-perl s/(\tif \(prx_pkt_attrib->encrypt && pftie == NULL\)\n\t\tgoto bad_ie;\n\n)(\t_rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);\n)/$2$1/
+perl s/(\tif \(bss_cipher && pftie == NULL\)\n\t\tgoto bad_ie;\n\n)(\t_rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);\n)/$2$1/
 
 mutant regression 2445 (mgnt-seq.rules): the setup response refuses an encrypted response that carries the fast transition element instead of one that does not
 file core/rtw_tdls.c
-perl s/(prx_pkt_attrib->encrypt && pftie) == NULL\)/$1 != NULL)/
+perl s/(bss_cipher && pftie) == NULL\)/$1 != NULL)/
 
 mutant regression 2446 (mgnt-seq.rules): the discovery request reads its dialog token before it tests whether the frame holds it
 file core/rtw_tdls.c
@@ -5718,3 +5718,19 @@ perl s/(RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);\n)\t\t\trtw_free_recvframe
 mutant regression 2566 (tdls-rx.rules): a TDLS frame dropped in front of the handlers is counted as plaintext when it is a copy
 file core/rtw_recv.c
 perl s/prframe->u\.hdr\.trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT/RTW_RX_DROP_PLAINTEXT/
+
+mutant regression 2577 (tdls-rx.rules): a TDLS setup request asks the frame's own protection whether TDLS security applies again
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)if \(bss_cipher\) \{/$1if (prx_pkt_attrib->encrypt) {/s
+
+mutant regression 2578 (tdls-rx.rules): a TDLS setup response asks the frame's own protection whether to check its integrity again
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)if \(bss_cipher\) \{/$1if (prx_pkt_attrib->encrypt) {/s
+
+mutant regression 2579 (tdls-rx.rules): a TDLS setup confirm asks the frame's own protection whether to check its integrity again
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Cfm\(.*?)if \(bss_cipher\) \{/$1if (prx_pkt_attrib->encrypt) {/s
+
+mutant regression 2580 (tdls-rx.rules): the helper answers that no TDLS security applies whatever the BSS
+file core/rtw_tdls.c
+perl s/\tGET_ENCRY_ALGO\(psecuritypriv, psta_ap, cipher, _FALSE\);\n//
