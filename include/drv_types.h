@@ -73,6 +73,8 @@ typedef struct _ADAPTER _adapter, ADAPTER, *PADAPTER;
 #include <rtw_cmd.h>
 #include <rtw_phydm_hold.h>
 #include <rtw_ra_mask.h>
+#include <rtw_wiphy_params.h>
+
 
 #include <cmd_osdep.h>
 #include <rtw_security.h>
@@ -1288,6 +1290,11 @@ struct dvobj_priv {
 	u32 phydm_hold_served;			/* the last of them it had when it last finished one */
 	struct rtw_phydm_hold_set phydm_hold_hw;	/* what it read back from the registers then */
 	u8 phydm_hold_unread;			/* held as asked, but not read: the hardware was down */
+
+	/* the retry limit of REG_RETRY_LIMIT: hal/hal_com.c rtw_hal_write_retry_limit() */
+	u8 retry_user_short, retry_user_long;	/* set through cfg80211; 0: the driver's own */
+	u8 retry_limit_dflt;			/* the driver's own last written; 0: none yet */
+
 	_mutex rf_read_reg_mutex;
 #ifdef CONFIG_SDIO_INDIRECT_ACCESS
 	_mutex sd_indirect_access_mutex;

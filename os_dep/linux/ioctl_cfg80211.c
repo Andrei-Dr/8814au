@@ -4424,44 +4424,81 @@ exit:
 	return ret;
 }
 
+/*
+ * `iw phy <phy> set retry|rts|frag|distance`. cfg80211 has written the
+ * values asked for into the wiphy, and puts the old ones back when this
+ * refuses: a request is checked whole first (include/rtw_wiphy_params.h
+ * says what is refused), then applied. The retry limits are the device's
+ * (rtw_hal_set_user_retry_limit()), shown in every wiphy of the device; the
+ * RTS threshold is that of the interfaces of this wiphy. A fragmentation
+ * threshold is taken only at its maximum or off, which is what the driver
+ * does: every frame goes as one MPDU.
+ */
 #if RTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX
 static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed)
 #else
 static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, u32 changed)
 #endif
 {
-#if 0
-	struct iwm_priv *iwm = wiphy_to_iwm(wiphy);
+	const u32 handled = WIPHY_PARAM_RETRY_SHORT | WIPHY_PARAM_RETRY_LONG |
+		WIPHY_PARAM_RTS_THRESHOLD | WIPHY_PARAM_FRAG_THRESHOLD;
+	struct dvobj_priv *dvobj = wiphy_to_dvobj(wiphy);
+	struct rtw_wiphy_params p;
+	_adapter *iface;
+	int err, i;
 
-	if (changed & WIPHY_PARAM_RTS_THRESHOLD &&
-	    (iwm->conf.rts_threshold != wiphy->rts_threshold)) {
-		int ret;
-
-		iwm->conf.rts_threshold = wiphy->rts_threshold;
-
-		ret = iwm_umac_set_config_fix(iwm, UMAC_PARAM_TBL_CFG_FIX,
-				CFG_RTS_THRESHOLD,
-				iwm->conf.rts_threshold);
-		if (ret < 0)
-			return ret;
-	}
-
-	if (changed & WIPHY_PARAM_FRAG_THRESHOLD &&
-	    (iwm->conf.frag_threshold != wiphy->frag_threshold)) {
-		int ret;
-
-		iwm->conf.frag_threshold = wiphy->frag_threshold;
-
-		ret = iwm_umac_set_config_fix(iwm, UMAC_PARAM_TBL_FA_CFG_FIX,
-				CFG_FRAG_THRESHOLD,
-				iwm->conf.frag_threshold);
-		if (ret < 0)
-			return ret;
-	}
+	_rtw_memset(&p, 0, sizeof(p));
+#if RTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX
+	p.other = radio_idx != -1;
 #endif
-	RTW_INFO("%s\n", __func__);
+	p.other |= (changed & ~handled) != 0;
+	p.set_retry_short = (changed & WIPHY_PARAM_RETRY_SHORT) != 0;
+	p.set_retry_long = (changed & WIPHY_PARAM_RETRY_LONG) != 0;
+	p.set_rts = (changed & WIPHY_PARAM_RTS_THRESHOLD) != 0;
+	p.set_frag = (changed & WIPHY_PARAM_FRAG_THRESHOLD) != 0;
+	p.retry_short = wiphy->retry_short;
+	p.retry_long = wiphy->retry_long;
+	p.rts = wiphy->rts_threshold;
+	p.frag = wiphy->frag_threshold;
+	err = rtw_wiphy_params_check(&p, MAX_FRAG_THRESHOLD);
+	if (err) {
+		RTW_INFO(FUNC_WIPHY_FMT" changes 0x%x refused: %d\n", FUNC_WIPHY_ARG(wiphy), changed, err);
+		return err;
+	}
+
+	if (p.set_retry_short || p.set_retry_long) {
+		u8 srl = p.set_retry_short ? p.retry_short : dvobj->retry_user_short;
+		u8 lrl = p.set_retry_long ? p.retry_long : dvobj->retry_user_long;
+
+		if (rtw_hal_set_user_retry_limit(dvobj_get_primary_adapter(dvobj), srl, lrl) != _SUCCESS)
+			return -ENOMEM;
+		for (i = 0; i < dvobj->iface_nums; i++) {
+			struct wiphy *w;
+
+			iface = dvobj->padapters[i];
+			w = iface ? adapter_to_wiphy(iface) : NULL;
+			if (!w)
+				continue;
+			w->retry_short = rtw_retry_limit_pick(srl, RL_VAL_STA);
+			w->retry_long = rtw_retry_limit_pick(lrl, RL_VAL_STA);
+		}
+	}
+
+	if (p.set_rts) {
+		u16 thresh = rtw_rts_thresh_from_wiphy(p.rts);
+
+		for (i = 0; i < dvobj->iface_nums; i++) {
+			iface = dvobj->padapters[i];
+			if (iface && adapter_to_wiphy(iface) == wiphy)
+				iface->registrypriv.rts_thresh = thresh;
+		}
+	}
+
+	RTW_INFO(FUNC_WIPHY_FMT" changes 0x%x: retry %u/%u rts %u frag %u\n", FUNC_WIPHY_ARG(wiphy),
+		 changed, wiphy->retry_short, wiphy->retry_long, wiphy->rts_threshold, wiphy->frag_threshold);
 	return 0;
 }
+
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
 /*
@@ -11707,6 +11744,12 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 	wiphy->max_scan_ssids = RTW_SSID_SCAN_AMOUNT;
 	wiphy->max_scan_ie_len = RTW_SCAN_IE_LEN_MAX;
 	wiphy->max_num_pmkids = RTW_MAX_NUM_PMKIDS;
+
+	/* the retry limit and RTS threshold in force, not cfg80211's defaults */
+	wiphy->retry_short = rtw_retry_limit_pick(dvobj->retry_user_short, RL_VAL_STA);
+	wiphy->retry_long = rtw_retry_limit_pick(dvobj->retry_user_long, RL_VAL_STA);
+	wiphy->rts_threshold = rtw_rts_thresh_to_wiphy(adapter->registrypriv.rts_thresh);
+
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
 	/*

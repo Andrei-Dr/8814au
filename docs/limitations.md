@@ -13,6 +13,13 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   it, not made to use it), are refused with EOPNOTSUPP. A peer the mask leaves no rate it can take (a two-stream
   peer under a three-stream-only mask; on 5 GHz a VHT peer, which the rate control gives only 6 Mb/s of the legacy
   rates, under a legacy-only mask) keeps its own rates: the firmware takes no empty mask.
+- `iw phy <phy> set retry short <n> long <m>` sets the retry limit of the device (1 to 63 each, the width of
+  the hardware's fields; more is refused with EINVAL): every interface of the adapter sends with it, and every
+  wiphy of the adapter shows it. It stays until the module is reloaded; the driver's own limit (48, and 7 in
+  ad-hoc) comes back only then. Injected frames keep the retry limit of their own descriptor.
+- `iw phy <phy> set frag` takes only the maximum (2346) or `off`: the driver sends every frame as one MPDU, and
+  a lower threshold is refused with EOPNOTSUPP, as on wireless extensions. `set distance` (the coverage class)
+  is refused with EOPNOTSUPP: the driver does not change its ACK timeout.
 
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`

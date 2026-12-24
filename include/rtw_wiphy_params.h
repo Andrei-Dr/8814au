@@ -38,15 +38,27 @@ struct rtw_wiphy_params {
  */
 static inline int rtw_wiphy_params_check(const struct rtw_wiphy_params *p, u32 frag_max)
 {
-	(void)p;
-	(void)frag_max;
+	if (p->other)
+		return -EOPNOTSUPP;
+	if (p->set_retry_short && (p->retry_short < 1 || p->retry_short > RTW_RETRY_LIMIT_MAX))
+		return -EINVAL;
+	if (p->set_retry_long && (p->retry_long < 1 || p->retry_long > RTW_RETRY_LIMIT_MAX))
+		return -EINVAL;
+	if (p->set_rts && p->rts != RTW_WIPHY_THRESH_OFF && p->rts > RTW_RTS_THRESH_OFF)
+		return -EINVAL;
+	if (p->set_frag && p->frag != RTW_WIPHY_THRESH_OFF) {
+		if (p->frag < frag_max)
+			return -EOPNOTSUPP;
+		if (p->frag > frag_max)
+			return -EINVAL;
+	}
 	return 0;
 }
 
 /* the RTS threshold the transmit path compares a frame's length with, for cfg80211's RTS */
 static inline u16 rtw_rts_thresh_from_wiphy(u32 rts)
 {
-	return (u16)rts;
+	return rts == RTW_WIPHY_THRESH_OFF ? RTW_RTS_THRESH_OFF : (u16)rts;
 }
 
 /* the wiphy's RTS threshold for the one the transmit path keeps */
@@ -61,8 +73,7 @@ static inline u32 rtw_rts_thresh_to_wiphy(u16 thresh)
  */
 static inline u8 rtw_retry_limit_pick(u8 user, u8 dflt)
 {
-	(void)user;
-	return dflt;
+	return user ? user : dflt;
 }
 
 #endif /* __RTW_WIPHY_PARAMS_H_ */
