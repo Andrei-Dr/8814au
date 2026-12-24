@@ -313,12 +313,13 @@ def regulatory():
     }
 
 
-def edit_wiphy(w, drop_commands=(), features=None, ciphers=None, bands=None):
+def edit_wiphy(w, drop_commands=(), features=None, ciphers=None, bands=None, ext_features=None):
     """A variant of the recorded wiphy (wiphy_variant): commands removed, features, ciphers or bands replaced
-    ({band: [freq, or (freq, 'disabled')]})."""
+    ({band: [freq, or (freq, 'disabled')]}), extended features given (names without NL80211_EXT_FEATURE_, or
+    index numbers: the recording's array has none set)."""
     e = w['wiphys'][WIPHY]['edits']
     e['drop_commands'] = list(drop_commands)
-    for k, v in (('features', features), ('ciphers', ciphers), ('bands', bands)):
+    for k, v in (('features', features), ('ciphers', ciphers), ('bands', bands), ('ext_features', ext_features)):
         if v is not None:
             e[k] = v
     return w
@@ -463,6 +464,15 @@ class FakeTransport(Transport):
             a['NL80211_ATTR_FEATURE_FLAGS'] = e['features']
         if 'ciphers' in e and 'NL80211_ATTR_CIPHER_SUITES' in a:
             a['NL80211_ATTR_CIPHER_SUITES'] = list(e['ciphers'])
+        if 'ext_features' in e and 'NL80211_ATTR_EXT_FEATURES' in a:
+            # nl80211_send_wiphy: the wiphy's ext_features array whole (the recording's has no bit set), bit N of
+            # byte N / 8 for index N
+            idx = [f if isinstance(f, int) else _M.value('nl80211_ext_feature_index', 'NL80211_EXT_FEATURE_' + f)
+                   for f in e['ext_features']]
+            bits = bytearray(max([8] + [i // 8 + 1 for i in idx]))
+            for i in idx:
+                bits[i // 8] |= 1 << (i % 8)
+            a['NL80211_ATTR_EXT_FEATURES'] = bytes(bits)
         if e.get('bands') is not None:
             a.pop('NL80211_ATTR_WIPHY_BANDS', None)  # replaced by one message of their own (_wiphy_msgs)
         return {'cmd': msg['cmd'], 'attrs': a}
@@ -815,6 +825,10 @@ class FakeTransport(Transport):
         sub = self.scan_subs.get(i['ifindex'])
         if sub is None or sub.closed:
             raise AssertionError('fake: TRIGGER_SCAN before the scan multicast group was joined')
+        tu = attrs.get('NL80211_ATTR_MEASUREMENT_DURATION')
+        if tu is not None and (tu * 1024 + 999) // 1000 > 0xffff:
+            # cfg80211_rtw_scan: a dwell whose ms do not fit the survey's u16 (rtw_scan_dwell_ms) is refused
+            raise TransportError(errno.EINVAL, 'Invalid argument')
         outcome = self.w.get('scan', {}).get(n, 'done')
         if outcome == 'busy':
             raise TransportError(errno.EBUSY, 'Device or resource busy')

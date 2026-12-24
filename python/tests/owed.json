@@ -18,7 +18,7 @@
     },
     {
       "id": "wiphy_variant",
-      "models": "a test edits the recorded wiphy (drops a command, changes features or ciphers) to exercise a refusal",
+      "models": "a test edits the recorded wiphy (drops a command, changes features or ciphers, gives extended features as nl80211_send_wiphy puts them: NL80211_ATTR_EXT_FEATURES, bit N of byte N / 8 for nl80211_ext_feature_index N, the recording's with no bit set) to exercise a refusal or a capability",
       "record": "nothing: a variant is a hypothetical module, named in the test that makes it"
     },
     {
@@ -133,12 +133,12 @@
     },
     {
       "id": "power_save",
-      "models": "GET_POWER_SAVE and SET_POWER_SAVE as nl80211_get_power_save / nl80211_set_power_save answer them: the state cfg80211 keeps per interface (wdev->ps, initially as the kernel build sets it: CONFIG_CFG80211_DEFAULT_PS), a request for the state kept answered 0 without the driver, a change recorded (cfg80211_rtw_set_power_mgmt returns 0 off the monitor vif) except on in a build without LPS, refused with EOPNOTSUPP (w['lps'] models a build with it), and an interface starting off (the driver clears WIPHY_FLAG_PS_ON_BY_DEFAULT by default)",
+      "models": "GET_POWER_SAVE and SET_POWER_SAVE as nl80211_get_power_save / nl80211_set_power_save answer them: the state cfg80211 keeps per interface (wdev->ps), a request for the state kept answered 0 without the driver, a change recorded (cfg80211_rtw_set_power_mgmt returns 0 off the monitor vif) except on in a build without LPS, refused with EOPNOTSUPP (w['lps'] models a build with it), and an interface starting off (the driver clears WIPHY_FLAG_PS_ON_BY_DEFAULT by default)",
       "record": "GET_POWER_SAVE of the adapter's interface, SET_POWER_SAVE off then on and GET_POWER_SAVE after each, as a station"
     },
     {
       "id": "scan_run",
-      "models": "TRIGGER_SCAN and the nl80211 scan multicast group (fake.with_scan): the subscription joined before the trigger, the trigger answered 0, EBUSY (a scan running, or the driver linking) or the driver's -1 (it cannot queue the survey), then NEW_SCAN_RESULTS (done) or SCAN_ABORTED (aborted) for the interface, or no end event before the deadline",
+      "models": "TRIGGER_SCAN and the nl80211 scan multicast group (fake.with_scan): a dwell (NL80211_ATTR_MEASUREMENT_DURATION) whose ms do not fit the survey's u16 refused with EINVAL (cfg80211_rtw_scan, rtw_scan_dwell_ms); the subscription joined before the trigger, the trigger answered 0, EBUSY (a scan running, or the driver linking) or the driver's -1 (it cannot queue the survey), then NEW_SCAN_RESULTS (done) or SCAN_ABORTED (aborted) for the interface, or no end event before the deadline",
       "record": "an active wildcard scan and a passive scan on one channel of the adapter's interface as a station: the trigger's ACK, the scan group's TRIGGER_SCAN and NEW_SCAN_RESULTS events, then the GET_SCAN dump; and SCAN_ABORTED when the interface goes down during a scan"
     },
     {

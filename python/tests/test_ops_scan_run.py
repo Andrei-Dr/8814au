@@ -159,6 +159,45 @@ def test_arguments_the_wiphy_does_not_take_are_refused_before_anything_is_sent()
         refused(env, t, 'invalid_argument')
 
 
+def dwell_station():
+    """A station whose wiphy advertises NL80211_EXT_FEATURE_SET_SCAN_DWELL (a module that takes a scan's dwell)."""
+    return station(w=fake.edit_wiphy(fake.world(iftype='station'), ext_features=['SET_SCAN_DWELL']))
+
+
+def test_a_dwell_per_channel_is_sent_in_tus():
+    env, t = run({'ifname': 'wlan0', 'freqs': [2412], 'dwell_tu': 50}, dwell_station())
+    valid(env)
+    assert t.sent == [trigger(NL80211_ATTR_SCAN_FREQUENCIES=[2412], NL80211_ATTR_SCAN_SSIDS=[''],
+                              NL80211_ATTR_MEASUREMENT_DURATION=50)]
+    env, t = run({'ifname': 'wlan0', 'passive': True, 'dwell_tu': 100, 'dwell_mandatory': True}, dwell_station())
+    valid(env)
+    assert t.sent == [trigger(NL80211_ATTR_MEASUREMENT_DURATION=100, NL80211_ATTR_MEASUREMENT_DURATION_MANDATORY=True)]
+
+
+def test_a_dwell_is_refused_when_the_wiphy_does_not_take_one():
+    # nl80211 hands a dwell over without looking at the feature; a module that does not advertise it drops it
+    env, t = run({'ifname': 'wlan0', 'dwell_tu': 50})
+    err = refused(env, t, 'unsupported')
+    assert 'SET_SCAN_DWELL' in err['message'] and 'adapter.capabilities' in err['hint']
+
+
+def test_a_dwell_the_driver_cannot_hold_is_its_invalid_argument():
+    # cfg80211_rtw_scan: the survey holds a dwell of at most 65535 ms; past it the request is refused (EINVAL)
+    env, t = run({'ifname': 'wlan0', 'dwell_tu': 64000}, dwell_station())
+    assert env['ok'] is False and env['error']['code'] == 'invalid_argument', env
+    assert 'dwell' in env['error']['hint']
+    assert t.sent == [trigger(NL80211_ATTR_SCAN_SSIDS=[''], NL80211_ATTR_MEASUREMENT_DURATION=64000)]
+
+
+def test_dwell_arguments_are_checked_before_anything_is_sent():
+    for args in ({'dwell_mandatory': True},  # mandatory names no dwell
+                 {'dwell_tu': 0},           # 0 names none: omit it
+                 {'dwell_tu': 65536}):      # past what the nl80211 u16 carries
+        env, t = run(dict({'ifname': 'wlan0'}, **args), dwell_station())
+        assert env['ok'] is False and env['error']['code'] == 'invalid_argument', (args, env)
+        assert t.sent == [], args
+
+
 def test_a_disabled_channel_is_refused_before_anything_is_sent():
     w = station(w=fake.synthetic_channels(fake.world(iftype='station')))
     env, t = run({'ifname': 'wlan0', 'freqs': [2412, 2484]}, w)
