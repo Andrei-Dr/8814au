@@ -17,6 +17,7 @@
 #include <drv_types.h>
 #include <hal_data.h>
 #include <rtw_sreset.h>
+#include <rtw_inject_tstamp.h>
 
 struct rtw_async_write_data {
 	u8 data[VENDOR_CMD_MAX_DATA_LEN];
@@ -595,6 +596,7 @@ u32 usb_write_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *wmem)
 	struct xmit_buf *pxmitbuf = (struct xmit_buf *)wmem;
 	struct xmit_frame *pxmitframe = (struct xmit_frame *)pxmitbuf->priv_data;
 	struct usb_device *pusbd = pdvobj->pusbdev;
+	struct sk_buff *tstamp;
 
 	if (RTW_CANNOT_TX(padapter)) {
 #ifdef DBG_TX
@@ -682,8 +684,16 @@ u32 usb_write_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *wmem)
 	if (pxmitbuf->buf_tag == XMITBUF_MGNT)
 		ATOMIC_INC(&pxmitbuf->padapter->xmitpriv.mon_ext_inflight);
 
+	/*
+	 * The injected frames this transfer carries whose sockets asked for a
+	 * software transmit stamp, off the buffer before the submit: once it
+	 * is submitted, its completion may give the buffer back at any time
+	 */
+	tstamp = pxmitbuf->buf_tag == XMITBUF_MGNT ? rtw_inject_tstamp_take(&pxmitbuf->inject_tstamp) : NULL;
 	status = usb_submit_urb(purb, GFP_ATOMIC);
 	if (!status) {
+		/* on its way: the stamp of the moment it left the driver */
+		rtw_inject_tstamp_sent(tstamp);
 		#ifdef DBG_CONFIG_ERROR_DETECT
 		{
 			HAL_DATA_TYPE	*pHalData = GET_HAL_DATA(padapter);
@@ -691,6 +701,8 @@ u32 usb_write_port(struct intf_hdl *pintfhdl, u32 addr, u32 cnt, u8 *wmem)
 		}
 		#endif
 	} else {
+		/* not sent: no stamp */
+		rtw_inject_tstamp_drop(tstamp);
 		if (pxmitbuf->buf_tag == XMITBUF_MGNT)
 			ATOMIC_DEC(&pxmitbuf->padapter->xmitpriv.mon_ext_inflight);
 		rtw_sctx_done_err(&pxmitbuf->sctx, RTW_SCTX_DONE_WRITE_PORT_ERR);

@@ -21,6 +21,7 @@
 #ifdef PLATFORM_LINUX
 #include <net/sock.h>
 #endif
+#include <rtw_inject_tstamp.h>
 
 static u8 P802_1H_OUI[P80211_OUI_LEN] = { 0x00, 0x00, 0xf8 };
 static u8 RFC1042_OUI[P80211_OUI_LEN] = { 0x00, 0x00, 0x00 };
@@ -136,6 +137,7 @@ s32	_rtw_init_xmit_priv(struct xmit_priv *pxmitpriv, _adapter *padapter)
 	ATOMIC_SET(&pxmitpriv->mon_ext_inflight, 0);
 	ATOMIC_SET(&pxmitpriv->mon_agg_over, 0);
 	ATOMIC_SET(&pxmitpriv->tx_frag_drop, 0);
+	ATOMIC_SET(&pxmitpriv->tx_inject_req_ignored, 0);
 #ifdef PLATFORM_LINUX
 	skb_queue_head_init(&pxmitpriv->mon_pend);
 #endif
@@ -3943,6 +3945,9 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 		pxmitbuf->share_over = 0;
 	}
 
+	/* injected frames it still holds leave the driver without a submit: unstamped */
+	rtw_inject_tstamp_drop(rtw_inject_tstamp_take(&pxmitbuf->inject_tstamp));
+
 	_enter_critical(&pfree_queue->lock, &irqL);
 
 	rtw_list_delete(&pxmitbuf->list);
@@ -5062,6 +5067,25 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 /* retries when the sender expects an ACK but names no count: the management default */
 #define RTW_INJECT_RETRY_LIMIT_ACK	12
 
+/*
+ * What a radiotap header can ask for that the driver accepts and does not
+ * carry out: the frame goes out as it would without it, and the frame is
+ * counted once (ethtool tx_inject_req_ignored). api/radiotap.json lists them
+ * (tx.ignored): the fields of rtw_inject_ignored_field() and the sites that
+ * set the other bits.
+ */
+#define RTW_INJECT_IGN_TX_POWER		0x01	/* the radio-wide transmit power applies */
+#define RTW_INJECT_IGN_RTS_RETRIES	0x02	/* the MAC's own RTS retry limit applies */
+#define RTW_INJECT_IGN_ANTENNA		0x04	/* the TX chains in force apply */
+#define RTW_INJECT_IGN_SHORT_PREAMBLE	0x08	/* CCK goes out with the long preamble */
+#define RTW_INJECT_IGN_HT_GREENFIELD	0x10	/* HT goes out in the mixed format */
+#define RTW_INJECT_IGN_SUBCHANNEL	0x20	/* HT 20L or 20U while not tuned to 40 MHz: the primary channel */
+#define RTW_INJECT_IGN_VHT_GROUP	0x40	/* a group id or partial AID the frame cannot carry: zero */
+
+/* the widest values the descriptor has room for (SET_TX_DESC_GID_8814A, SET_TX_DESC_PAID_8814A) */
+#define RTW_INJECT_GROUP_ID_MAX		63
+#define RTW_INJECT_PARTIAL_AID_MAX	511
+
 enum rtw_inject_rate_kind {
 	RTW_INJECT_RATE_DEFAULT = 0,	/* no rate field: the band's management rate */
 	RTW_INJECT_RATE_LEGACY,		/* RATE */
@@ -5087,6 +5111,10 @@ struct rtw_inject_req {
 	u8 vht_bw;
 	u8 vht_mcs_nss;		/* user 0 */
 	u8 vht_coding;
+	u8 vht_group_id;
+	u16 vht_partial_aid;
+	/* RTW_INJECT_IGN_* of the fields read */
+	u8 ignored;
 };
 
 /* a requested rate the 8814 can send on the current channel */
@@ -5097,7 +5125,87 @@ struct rtw_inject_rate {
 	u8 sgi;
 	u8 ldpc;
 	u8 stbc;
+	/* the descriptor's data sub-channel (VHT_DATA_SC_*); 0: where a frame of its width goes by default */
+	u8 sc;
+	/* the VHT group id and partial AID to send in the preamble, zero when none is taken */
+	u8 group_id;
+	u16 partial_aid;
+	/* RTW_INJECT_IGN_* of the rate rules */
+	u8 ignored;
 };
+
+/*
+ * The fields of the radiotap namespace that the driver reads and does not
+ * carry out: RTW_INJECT_IGN_* for the field @index, 0 for every other one
+ * (a field with no transmit meaning, the ones a capture carries, is passed
+ * over as it always was).
+ */
+static u8 rtw_inject_ignored_field(unsigned int index)
+{
+	switch (index) {
+	case IEEE80211_RADIOTAP_TX_ATTENUATION:
+	case IEEE80211_RADIOTAP_DB_TX_ATTENUATION:
+	case IEEE80211_RADIOTAP_DBM_TX_POWER:
+		return RTW_INJECT_IGN_TX_POWER;
+	case IEEE80211_RADIOTAP_RTS_RETRIES:
+		return RTW_INJECT_IGN_RTS_RETRIES;
+	case IEEE80211_RADIOTAP_ANTENNA:
+		return RTW_INJECT_IGN_ANTENNA;
+	default:
+		return 0;
+	}
+}
+
+/*
+ * One field of the radiotap namespace, @index, its bytes at @arg: the
+ * iterator has checked that the field's whole size is in the header.
+ */
+static void rtw_inject_req_field(struct rtw_inject_req *req, unsigned int index, const u8 *arg)
+{
+	switch (index) {
+	case IEEE80211_RADIOTAP_FLAGS:
+		req->has_fcs = !!(*arg & IEEE80211_RADIOTAP_F_FCS);
+		if (*arg & IEEE80211_RADIOTAP_F_SHORTPRE)
+			req->ignored |= RTW_INJECT_IGN_SHORT_PREAMBLE;
+		break;
+	case IEEE80211_RADIOTAP_TX_FLAGS:
+		req->has_tx_flags = 1;
+		req->tx_flags = get_unaligned_le16(arg);
+		break;
+	case IEEE80211_RADIOTAP_DATA_RETRIES:
+		req->has_retries = 1;
+		req->retries = *arg;
+		break;
+	case IEEE80211_RADIOTAP_RATE:
+		req->rate_kind = RTW_INJECT_RATE_LEGACY;
+		req->legacy = *arg;
+		break;
+	case IEEE80211_RADIOTAP_MCS:
+		/* no known MCS index: not a rate request, skipped as mac80211 does */
+		if (!(arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_MCS))
+			break;
+		req->rate_kind = RTW_INJECT_RATE_HT;
+		req->mcs_known = arg[0];
+		req->mcs_flags = arg[1];
+		req->mcs = arg[2];
+		if ((arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_FMT) && (arg[1] & IEEE80211_RADIOTAP_MCS_FMT_GF))
+			req->ignored |= RTW_INJECT_IGN_HT_GREENFIELD;
+		break;
+	case IEEE80211_RADIOTAP_VHT:
+		req->rate_kind = RTW_INJECT_RATE_VHT;
+		req->vht_known = get_unaligned_le16(arg);
+		req->vht_flags = arg[2];
+		req->vht_bw = arg[3];
+		req->vht_mcs_nss = arg[4];
+		req->vht_coding = arg[8];
+		req->vht_group_id = arg[9];
+		req->vht_partial_aid = get_unaligned_le16(arg + 10);
+		break;
+	default:
+		req->ignored |= rtw_inject_ignored_field(index);
+		break;
+	}
+}
 
 /*
  * Walk the radiotap header with the kernel's bounds-checked iterator. The
@@ -5117,45 +5225,62 @@ static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw
 	while (!(ret = ieee80211_radiotap_iterator_next(&it))) {
 		if (!it.is_radiotap_ns)
 			continue;
-		switch (it.this_arg_index) {
-		case IEEE80211_RADIOTAP_FLAGS:
-			req->has_fcs = !!(*it.this_arg & IEEE80211_RADIOTAP_F_FCS);
-			break;
-		case IEEE80211_RADIOTAP_TX_FLAGS:
-			req->has_tx_flags = 1;
-			req->tx_flags = get_unaligned_le16(it.this_arg);
-			break;
-		case IEEE80211_RADIOTAP_DATA_RETRIES:
-			req->has_retries = 1;
-			req->retries = *it.this_arg;
-			break;
-		case IEEE80211_RADIOTAP_RATE:
-			req->rate_kind = RTW_INJECT_RATE_LEGACY;
-			req->legacy = *it.this_arg;
-			break;
-		case IEEE80211_RADIOTAP_MCS:
-			/* no known MCS index: not a rate request, skipped as mac80211 does */
-			if (!(it.this_arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_MCS))
-				break;
-			req->rate_kind = RTW_INJECT_RATE_HT;
-			req->mcs_known = it.this_arg[0];
-			req->mcs_flags = it.this_arg[1];
-			req->mcs = it.this_arg[2];
-			break;
-		case IEEE80211_RADIOTAP_VHT:
-			req->rate_kind = RTW_INJECT_RATE_VHT;
-			req->vht_known = get_unaligned_le16(it.this_arg);
-			req->vht_flags = it.this_arg[2];
-			req->vht_bw = it.this_arg[3];
-			req->vht_mcs_nss = it.this_arg[4];
-			req->vht_coding = it.this_arg[8];
-			break;
-		default:
-			break;
-		}
+		rtw_inject_req_field(req, it.this_arg_index, it.this_arg);
 	}
 
 	return ret == -ENOENT ? 0 : ret;
+}
+
+/*
+ * Where a radiotap VHT bandwidth code places a frame inside the wider
+ * channel the radio is tuned to (2 and 3: a half of 40 MHz; 5 and 6: a half
+ * of 80 MHz; 7 to 10: a quarter of 80 MHz, lowest first), as the
+ * descriptor's data sub-channel: the positions SCMapping_8814() names the
+ * primary channel by. 0 for every other code.
+ */
+static u8 rtw_inject_sc(u8 code)
+{
+	switch (code) {
+	case 2:
+		return VHT_DATA_SC_20_LOWER_OF_80MHZ;
+	case 3:
+		return VHT_DATA_SC_20_UPPER_OF_80MHZ;
+	case 5:
+		return VHT_DATA_SC_40_LOWER_OF_80MHZ;
+	case 6:
+		return VHT_DATA_SC_40_UPPER_OF_80MHZ;
+	case 7:
+		return VHT_DATA_SC_20_LOWEST_OF_80MHZ;
+	case 8:
+		return VHT_DATA_SC_20_LOWER_OF_80MHZ;
+	case 9:
+		return VHT_DATA_SC_20_UPPER_OF_80MHZ;
+	case 10:
+		return VHT_DATA_SC_20_UPPERST_OF_80MHZ;
+	default:
+		return 0;
+	}
+}
+
+/*
+ * May the VHT group id and partial AID the header gives go into the frame's
+ * preamble? A VHT rate, each value that is known no wider than the
+ * descriptor's field, and a build that writes the fields (CONFIG_BEAMFORMING).
+ */
+static bool rtw_inject_group_ok(const struct rtw_inject_req *req)
+{
+#ifdef CONFIG_BEAMFORMING
+	if (req->rate_kind != RTW_INJECT_RATE_VHT)
+		return _FALSE;
+	if ((req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID) && req->vht_group_id > RTW_INJECT_GROUP_ID_MAX)
+		return _FALSE;
+	if ((req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_PARTIAL_AID) &&
+	    req->vht_partial_aid > RTW_INJECT_PARTIAL_AID_MAX)
+		return _FALSE;
+	return _TRUE;
+#else
+	return _FALSE;
+#endif
 }
 
 static bool rtw_inject_legacy_rate(u8 rate)
@@ -5197,6 +5322,24 @@ static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_r
 	r->bw = CHANNEL_WIDTH_20;
 	r->nss = 1;
 
+	/*
+	 * A group id and a partial AID are VHT preamble fields: taken only for
+	 * a VHT rate, each under its known bit, at the width the descriptor
+	 * has, in a build that writes them (CONFIG_BEAMFORMING: the descriptor
+	 * fill writes both for every frame there). Anything else asked for is
+	 * sent as zero, as before.
+	 */
+	if (req->vht_known & (IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID | IEEE80211_RADIOTAP_VHT_KNOWN_PARTIAL_AID)) {
+		if (!rtw_inject_group_ok(req)) {
+			r->ignored |= RTW_INJECT_IGN_VHT_GROUP;
+		} else {
+			if (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID)
+				r->group_id = req->vht_group_id;
+			if (req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_PARTIAL_AID)
+				r->partial_aid = req->vht_partial_aid;
+		}
+	}
+
 	switch (req->rate_kind) {
 	case RTW_INJECT_RATE_LEGACY:
 		/* no CCK on 5 GHz */
@@ -5211,10 +5354,28 @@ static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_r
 			return -EINVAL;
 		r->rate = MGN_MCS0 + req->mcs;
 		r->nss = req->mcs / 8 + 1;
-		/* 20L and 20U are 20 MHz frames: sent on the primary channel */
-		if ((req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_BW) &&
-		    (req->mcs_flags & IEEE80211_RADIOTAP_MCS_BW_MASK) == IEEE80211_RADIOTAP_MCS_BW_40)
-			r->bw = CHANNEL_WIDTH_40;
+		/*
+		 * 20L and 20U are 20 MHz frames in the lower or upper half of a
+		 * 40 MHz channel: placed there while the radio is tuned to 40 MHz,
+		 * on the primary channel otherwise, as they always were
+		 */
+		if (req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_BW) {
+			switch (req->mcs_flags & IEEE80211_RADIOTAP_MCS_BW_MASK) {
+			case IEEE80211_RADIOTAP_MCS_BW_40:
+				r->bw = CHANNEL_WIDTH_40;
+				break;
+			case IEEE80211_RADIOTAP_MCS_BW_20L:
+			case IEEE80211_RADIOTAP_MCS_BW_20U:
+				if (hal->current_channel_bw != CHANNEL_WIDTH_40)
+					r->ignored |= RTW_INJECT_IGN_SUBCHANNEL;
+				else
+					r->sc = rtw_inject_sc((req->mcs_flags & IEEE80211_RADIOTAP_MCS_BW_MASK) ==
+							      IEEE80211_RADIOTAP_MCS_BW_20L ? 2 : 3);
+				break;
+			default:
+				break;
+			}
+		}
 		r->sgi = (req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_GI) &&
 			 (req->mcs_flags & IEEE80211_RADIOTAP_MCS_SGI);
 		r->ldpc = (req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_FEC) &&
@@ -5249,8 +5410,32 @@ static int rtw_inject_resolve_rate(_adapter *padapter, const struct rtw_inject_r
 			case 4:
 				r->bw = CHANNEL_WIDTH_80;
 				break;
+			/* a 20 MHz frame in one half of a 40 MHz channel */
+			case 2:
+			case 3:
+				if (hal->current_channel_bw != CHANNEL_WIDTH_40)
+					return -EINVAL;
+				r->sc = rtw_inject_sc(req->vht_bw);
+				break;
+			/* a 40 MHz frame in one half of an 80 MHz channel */
+			case 5:
+			case 6:
+				if (hal->current_channel_bw != CHANNEL_WIDTH_80)
+					return -EINVAL;
+				r->bw = CHANNEL_WIDTH_40;
+				r->sc = rtw_inject_sc(req->vht_bw);
+				break;
+			/* a 20 MHz frame in one quarter of an 80 MHz channel */
+			case 7:
+			case 8:
+			case 9:
+			case 10:
+				if (hal->current_channel_bw != CHANNEL_WIDTH_80)
+					return -EINVAL;
+				r->sc = rtw_inject_sc(req->vht_bw);
+				break;
 			default:
-				/* sideband encodings and 160 MHz */
+				/* 160 MHz and its sidebands */
 				return -EINVAL;
 			}
 		}
@@ -5324,6 +5509,30 @@ static void rtw_inject_fill_attrib(_adapter *padapter, struct pkt_attrib *pattri
 	update_monitor_frame_attrib(padapter, pattrib);
 	if (req->rate_kind != RTW_INJECT_RATE_DEFAULT)
 		rtw_inject_set_rate(padapter, rate, pattrib);
+
+	/*
+	 * Set for every frame, whatever it asked for: the frame of a shared
+	 * transfer is the same xmit_frame each time, and the management
+	 * defaults above do not touch these. rate holds zero for what the
+	 * header did not ask for.
+	 */
+	pattrib->inject.sc = rate->sc;
+#ifdef CONFIG_BEAMFORMING
+	pattrib->txbf_g_id = rate->group_id;
+	pattrib->txbf_p_aid = rate->partial_aid;
+#endif
+	/*
+	 * Protection the header asks for, RTS/CTS over CTS-to-self when it
+	 * asks for both: the MAC sends the RTS or the CTS ahead of the frame,
+	 * through the same channel access as the frame itself. A frame to a
+	 * group address or one that waits for no ACK gets it as asked too.
+	 */
+	if (req->has_tx_flags && (req->tx_flags & IEEE80211_RADIOTAP_F_TX_RTS))
+		pattrib->vcs_mode = RTS_CTS;
+	else if (req->has_tx_flags && (req->tx_flags & IEEE80211_RADIOTAP_F_TX_CTS))
+		pattrib->vcs_mode = CTS_TO_SELF;
+	else
+		pattrib->vcs_mode = NONE_VCS;
 
 	pattrib->retry_ctrl = _FALSE;
 	pattrib->pktlen = len;
@@ -5402,6 +5611,8 @@ static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned
 			/* what the buffer now holds beyond one frame's room counts as backlog */
 			over = rtw_mgnt_agg_over(pxmitpriv->mon_agg_layout.tail, XMIT_EXTBUF_ALLOC_SZ);
 			pxmitbuf = pxmitpriv->mon_agg_first->pxmitbuf;
+			/* behind the frames placed before it, until the transfer is submitted */
+			rtw_inject_tstamp_hold(&pxmitbuf->inject_tstamp, skb);
 			if (over != pxmitbuf->share_over) {
 				ATOMIC_ADD(&pxmitpriv->mon_agg_over, over - pxmitbuf->share_over);
 				pxmitbuf->share_over = over;
@@ -5612,6 +5823,8 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 		rtw_free_xmitframe(pxmitpriv, pmgntframe);
 		goto fail;
 	}
+	/* a frame that wants a transmit stamp waits on its buffer for the transfer's submit */
+	rtw_inject_tstamp_hold(&pmgntframe->pxmitbuf->inject_tstamp, skb);
 	/*
 	 * With enough management buffers in flight besides this one, the HAL
 	 * keeps the frame as the first of a transfer that collects the frames
@@ -5635,6 +5848,10 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 		goto fail;
 
 sent:
+	/* once for a frame placed, however long it waited (a frame that waited on mon_pend was parsed again) */
+	if (unlikely(req.ignored | rate.ignored))
+		ATOMIC_INC(&pxmitpriv->tx_inject_req_ignored);
+
 	/* injected frames bypass rtw_count_tx_stats(): count them for the netdev */
 	if (vif) {
 		/*

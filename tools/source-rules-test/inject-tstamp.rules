@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The software transmit stamps of injected frames (include/rtw_inject_tstamp.h,
+# whose functions tools/inject-tstamp-test runs; tools/inject-raw-test runs
+# the entry that holds the frames): the stamp is taken where the USB transfer
+# that carries a frame is handed to the host controller, once that
+# succeeded, and never when it failed; a buffer that goes back to its pool
+# lets go of the frames it still holds before another frame can take it.
+# ethtool -T tells user space which stamps an interface gives: in monitor
+# mode the software transmit stamp too, never a hardware one.
+
+rule the injected frames a transfer carries are stamped once the transfer is submitted and let go of unstamped when the submit failed
+in os_dep/linux/usb_ops_linux.c usb_write_port
+call tstamp = pxmitbuf->buf_tag == XMITBUF_MGNT \? rtw_inject_tstamp_take\(&pxmitbuf->inject_tstamp\) : NULL; before status = usb_submit_urb\(purb, GFP_ATOMIC\);
+guard if \(!status\) \{ => rtw_inject_tstamp_sent\(tstamp\);
+count 1 rtw_inject_tstamp_sent\(
+count 1 rtw_inject_tstamp_drop\(
+count 1 rtw_inject_tstamp_take\(
+
+rule a buffer that goes back to its pool lets go of the injected frames it still holds, unstamped, before it is in the pool
+in core/rtw_xmit.c rtw_free_xmitbuf_ext
+call rtw_inject_tstamp_drop\(rtw_inject_tstamp_take\(&pxmitbuf->inject_tstamp\)\); before _enter_critical\(&pfree_queue->lock, &irqL\);
+
+rule an interface in monitor mode says it gives the software transmit stamps of injected frames, any other the software receive stamps only, none a hardware stamp
+in os_dep/linux/os_intfs.c rtw_ethtool_get_ts_info
+guard if \(MLME_IS_MONITOR\(padapter\)\) => return ethtool_op_get_ts_info\(ndev, info\);
+call info->so_timestamping = SOF_TIMESTAMPING_RX_SOFTWARE \| SOF_TIMESTAMPING_SOFTWARE;
+call info->phc_index = -1;
+never _HARDWARE
+in os_dep/linux/os_intfs.c
+need \.get_ts_info = rtw_ethtool_get_ts_info,

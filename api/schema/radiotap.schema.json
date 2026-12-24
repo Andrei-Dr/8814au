@@ -64,11 +64,19 @@
     },
     "tx": {
       "type": "object",
-      "required": ["fields", "bits", "status_reports"],
+      "required": ["fields", "bits", "ignored", "status_reports"],
       "additionalProperties": false,
       "properties": {
         "fields": {"type": "array", "items": {"type": "string", "pattern": "^[a-z_]+$"}},
         "bits": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z0-9_]+$"}},
+        "ignored": {
+          "description": "What a header can ask for that the driver reads and does not carry out: the frame goes out as without it and counts once in tx_inject_req_ignored. fields: the radiotap fields that stand for the request ([] when a bit or a condition does); when: the condition in the source, or always",
+          "type": "array",
+          "items": {"type": "object", "required": ["request", "fields", "when"], "additionalProperties": false,
+                    "properties": {"request": {"type": "string", "pattern": "^[a-z_]+$"},
+                                   "fields": {"type": "array", "items": {"type": "string", "pattern": "^[a-z_]+$"}},
+                                   "when": {"type": "string"}}}
+        },
         "status_reports": {
           "description": "The calls of skb_complete_wifi_ack(), the kernel's per-frame TX status for an injected frame; [] = none",
           "type": "array",

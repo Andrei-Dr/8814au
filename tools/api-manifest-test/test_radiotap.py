@@ -46,24 +46,47 @@ static int fill_radiotap_hdr(void)
 """
 
 XMIT = r"""
+static u8 rtw_inject_ignored_field(unsigned int index)
+{
+	switch (index) {
+	case IEEE80211_RADIOTAP_DB_TX_ATTENUATION:
+	case IEEE80211_RADIOTAP_DBM_TX_POWER:
+		return RTW_INJECT_IGN_TX_POWER;
+	case IEEE80211_RADIOTAP_ANTENNA:
+		return RTW_INJECT_IGN_ANTENNA;
+	default:
+		return 0;
+	}
+}
+static void rtw_inject_req_field(struct rtw_inject_req *req, unsigned int index, const u8 *arg)
+{
+	switch (index) {
+	case IEEE80211_RADIOTAP_FLAGS:
+		req->has_fcs = !!(*arg & IEEE80211_RADIOTAP_F_FCS);
+		if (*arg & IEEE80211_RADIOTAP_F_SHORTPRE)
+			req->ignored |= RTW_INJECT_IGN_SHORT_PREAMBLE;
+		break;
+	case IEEE80211_RADIOTAP_MCS:
+		if (!(arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_MCS))
+			break;
+		break;
+	default:
+		req->ignored |= rtw_inject_ignored_field(index);
+		break;
+	}
+}
 static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw_inject_req *req)
 {
-	while (!ret) {
-		switch (it.this_arg_index) {
-		case IEEE80211_RADIOTAP_FLAGS:
-			req->has_fcs = !!(*it.this_arg & IEEE80211_RADIOTAP_F_FCS);
-			break;
-		case IEEE80211_RADIOTAP_MCS:
-			if (!(it.this_arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_MCS))
-				break;
-		}
-	}
+	while (!ret)
+		rtw_inject_req_field(req, it.this_arg_index, it.this_arg);
 	return 0;
 }
 static void apply(void)
 {
 	if (req->has_tx_flags && (req->tx_flags & IEEE80211_RADIOTAP_F_TX_NOACK))
 		x();
+	if (hal->current_channel_bw != CHANNEL_WIDTH_40)
+		r->ignored |= RTW_INJECT_IGN_SUBCHANNEL;
 }
 """
 
@@ -118,6 +141,31 @@ class Radiotap(unittest.TestCase):
     def test_tx(self):
         self.assertEqual(self.f['tx']['fields'], ['flags', 'mcs'])
         self.assertEqual(self.f['tx']['bits'], ['F_FCS', 'F_TX_NOACK', 'MCS_HAVE_MCS'])
+
+    def test_tx_ignored(self):
+        self.assertEqual(self.f['tx']['ignored'], [
+            {'request': 'tx_power', 'fields': ['db_tx_attenuation', 'dbm_tx_power'], 'when': 'always'},
+            {'request': 'antenna', 'fields': ['antenna'], 'when': 'always'},
+            {'request': 'short_preamble', 'fields': [], 'when': '*arg & IEEE80211_RADIOTAP_F_SHORTPRE'},
+            {'request': 'subchannel', 'fields': [], 'when': 'hal->current_channel_bw != CHANNEL_WIDTH_40'}])
+
+    def test_ignored_fields_are_not_honored_fields(self):
+        self.assertNotIn('dbm_tx_power', self.f['tx']['fields'])
+        self.assertNotIn('F_SHORTPRE', self.f['tx']['bits'])
+        self.assertNotIn('DBM_TX_POWER', self.f['tx']['bits'])
+
+    def test_no_ignored_field_fails_closed(self):
+        root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV,
+                     'core/rtw_xmit.c': XMIT.replace('return RTW_INJECT_IGN_', 'return RTW_X_')})
+        with self.assertRaises(facts_radiotap.FactsError):
+            facts_radiotap.generate(root)
+
+    def test_ignored_condition_over_two_lines_fails_closed(self):
+        xmit = XMIT.replace('if (*arg & IEEE80211_RADIOTAP_F_SHORTPRE)',
+                            'if (*arg &\n\t\t    IEEE80211_RADIOTAP_F_SHORTPRE)')
+        root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': xmit})
+        with self.assertRaises(facts_radiotap.FactsError):
+            facts_radiotap.generate(root)
 
     def test_no_tx_status_report_in_the_source(self):
         self.assertEqual(self.f['tx']['status_reports'], [])

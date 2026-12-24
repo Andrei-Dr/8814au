@@ -15,9 +15,12 @@ length of that field and of the longest header with it), and from
 include/rtw_rx_quality.h the bits of the field's valid mask. null when the
 builder writes no vendor namespace.
 
-TX, from rtw_inject_parse_radiotap() in core/rtw_xmit.c: the radiotap fields
-it has a case for, and every IEEE80211_RADIOTAP_* flag or known bit the file
-tests. A field or bit not listed is skipped by the driver. From every source
+TX, from rtw_inject_req_field() in core/rtw_xmit.c: the radiotap fields it
+has a case for, and every IEEE80211_RADIOTAP_* flag or known bit the file
+tests outside what it ignores. A field or bit not listed is skipped by the
+driver. What it reads and does not carry out (tx.ignored): the fields of
+rtw_inject_ignored_field() by the RTW_INJECT_IGN_* request each stands for,
+and every other site that sets one, with its condition. From every source
 file: the calls of skb_complete_wifi_ack(), the per-frame TX status of an
 injected frame ([] = the driver reports none).
 
@@ -112,18 +115,53 @@ def _rx(root):
             'fields': fields, 'flags': flags, 'vendor': _vendor(root, text, bits)}
 
 
+def _ignored(text):
+    """What a header can ask for that the driver reads and does not carry out: the fields of
+    rtw_inject_ignored_field() grouped by the RTW_INJECT_IGN_* each returns, then every other
+    `ignored |= RTW_INJECT_IGN_*` with its condition. Also the spans of text that only these name."""
+    out, spans = [], []
+    a, b = ctext.function_span(text, 'rtw_inject_ignored_field')
+    spans.append((a, b))
+    pending = []
+    for m in re.finditer(r'\bcase\s+IEEE80211_RADIOTAP_(\w+)\s*:|\breturn\s+RTW_INJECT_IGN_(\w+)\s*;', text[a:b]):
+        if m.group(1):
+            pending.append(m.group(1).lower())
+        else:
+            out.append({'request': m.group(2).lower(), 'fields': pending, 'when': 'always'})
+            pending = []
+    if not out:
+        raise FactsError('%s: rtw_inject_ignored_field() returns no RTW_INJECT_IGN_* for a field' % XMIT)
+    for m in re.finditer(r'\bignored\s*\|=\s*RTW_INJECT_IGN_(\w+)\s*;', text):
+        when = _when(text, m.start())
+        out.append({'request': m.group(1).lower(), 'fields': [], 'when': when})
+        # the condition's own line: the bits it tests are what is ignored, not what is honored
+        ls = text.rfind('\n', 0, m.start())
+        # every such site is the body of the if that tests what was asked for, its condition on one line
+        cond = text.rfind(when, 0, ls) if when not in ('always', 'else') else -1
+        if cond < 0 or '\n' in text[cond:ls]:
+            # a condition not on one line as written: its bits would be listed as honored
+            raise FactsError('%s: the condition of RTW_INJECT_IGN_%s is not found as one line: %r'
+                             % (XMIT, m.group(1), when))
+        spans.append((cond, cond + len(when)))
+    return out, spans
+
+
 def _tx(root):
     text = ctext.strip_comments(ctext.read(root, XMIT))
-    a, b = ctext.function_span(text, 'rtw_inject_parse_radiotap')
+    a, b = ctext.function_span(text, 'rtw_inject_req_field')
     fields = [m.group(1).lower() for m in re.finditer(r'\bcase\s+IEEE80211_RADIOTAP_(\w+)\s*:', text[a:b])]
     if not fields:
-        raise FactsError('%s: rtw_inject_parse_radiotap() has no field case' % XMIT)
+        raise FactsError('%s: rtw_inject_req_field() has no field case' % XMIT)
+    ignored, spans = _ignored(text)
     case_names = set(f.upper() for f in fields)
+    honored = text
+    for s, e in sorted(spans, reverse=True):
+        honored = honored[:s] + ' ' * (e - s) + honored[e:]
     bits = set()
-    for m in re.finditer(r'\bIEEE80211_RADIOTAP_(\w+)', text):
+    for m in re.finditer(r'\bIEEE80211_RADIOTAP_(\w+)', honored):
         if m.group(1) not in case_names:
             bits.add(m.group(1))
-    return {'fields': fields, 'bits': sorted(bits), 'status_reports': _status_reports(root)}
+    return {'fields': fields, 'bits': sorted(bits), 'ignored': ignored, 'status_reports': _status_reports(root)}
 
 
 def _status_reports(root):

@@ -32,7 +32,7 @@ mv_init
 # the files the Makefile reads, in a scratch tree of the driver's layout
 FILES="include/rtw_inject_raw.h include/rtw_mgnt_agg.h include/ieee80211.h include/wifi.h include/rtw_xmit.h include/hal_com.h
 include/rtw_rf.h include/cmn_info/rtw_sta_info.h core/rtw_xmit.c core/rtw_mlme_ext.c hal/hal_intf.c
-hal/rtl8814a/usb/rtl8814au_xmit.c"
+hal/rtl8814a/usb/rtl8814au_xmit.c include/rtl8814a_xmit.h include/wlan_bssdef.h hal/rtl8814a/rtl8814a_xmit.c"
 # in some trees only: the queue chosen per injected frame
 OPTIONAL="include/rtw_inject_queue.h"
 
@@ -47,7 +47,7 @@ scratch() {
 }
 
 mk() {
-	make -s INC="$tmp/include" CORE="$tmp/core" HAL="$tmp/hal" GEN="$tmp/gen" OUT="$tmp/t" "$@"
+	make -s INC="$tmp/include" CORE="$tmp/core" HAL="$tmp/hal" GEN="$tmp/gen" OUT="$tmp/t" OUT_NOBF="$tmp/tn" "$@"
 }
 
 mutant() {
@@ -65,18 +65,24 @@ mutant() {
 		mv_judge "$name" "$rc" "$tmp/sites.log"
 		return
 	fi
-	if ! mk WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1; then
+	if ! mk WARN=-w "$tmp/t" "$tmp/tn" >"$tmp/build.log" 2>&1; then
 		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
+	# the default build, then the one without CONFIG_BEAMFORMING when the first one passes
 	sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null
-	mv_judge "$name" "$?" "$tmp/run.log"
+	rc=$?
+	if [ "$rc" = 0 ]; then
+		sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/tn" "$iters" "$tmp/run.log" 2>/dev/null
+		rc=$?
+	fi
+	mv_judge "$name" "$rc" "$tmp/run.log"
 }
 
 # the baseline first: a scratch copy that fails without a mutation would "kill" every mutant
 scratch
-if ! mk raw-sites >"$tmp/sites.log" 2>&1 || ! mk WARN=-w "$tmp/t" >"$tmp/build.log" 2>&1 ||
-   ! "$tmp/t" "$iters" >"$tmp/run.log" 2>&1; then
+if ! mk raw-sites >"$tmp/sites.log" 2>&1 || ! mk WARN=-w "$tmp/t" "$tmp/tn" >"$tmp/build.log" 2>&1 ||
+   ! "$tmp/t" "$iters" >"$tmp/run.log" 2>&1 || ! "$tmp/tn" "$iters" >>"$tmp/run.log" 2>&1; then
 	echo "BASELINE the scratch copy fails without a mutation (see $tmp/sites.log, $tmp/build.log, $tmp/run.log)"
 	exit 2
 fi
@@ -183,9 +189,9 @@ mutant "MCS 32" $X \
 mutant "MCS 31 refused" $X \
 	's/if \(req->mcs > 31\)/if (req->mcs > 30)/'
 mutant "40 MHz taken from a width that is not known" $X \
-	's/if \(\(req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_BW\) &&\n/if (1 \&\&\n/'
+	's/if \(req->mcs_known & IEEE80211_RADIOTAP_MCS_HAVE_BW\) \{/if (1) {/'
 mutant "20 MHz sideband sent as 40 MHz" $X \
-	's/\(req->mcs_flags & IEEE80211_RADIOTAP_MCS_BW_MASK\) == IEEE80211_RADIOTAP_MCS_BW_40\)/(req->mcs_flags \& IEEE80211_RADIOTAP_MCS_BW_MASK) != 0)/'
+	's/(\t\t\tcase IEEE80211_RADIOTAP_MCS_BW_40:\n)(\t\t\t\tr->bw = CHANNEL_WIDTH_40;\n\t\t\t\tbreak;\n)(\t\t\tcase IEEE80211_RADIOTAP_MCS_BW_20L:\n\t\t\tcase IEEE80211_RADIOTAP_MCS_BW_20U:\n)/$1$3$2/'
 mutant "STBC for another stream count" $X \
 	's/if \(stbc && stbc != r->nss\)/if (0)/'
 mutant "STBC streams not counted twice" $X \
@@ -225,7 +231,7 @@ mutant "rate resolved without the parameter" $X \
 mutant "VHT rate code of another stream count" $X \
 	's/r->rate = MGN_VHT1SS_MCS0 \+ \(r->nss - 1\) \* 10 \+ mcs;/r->rate = MGN_VHT1SS_MCS0 + mcs;/'
 mutant "160 MHz and sideband encodings sent as 20 MHz" $X \
-	's/\t\t\tdefault:\n\t\t\t\t\/\* sideband encodings and 160 MHz \*\/\n\t\t\t\treturn -EINVAL;/\t\t\tdefault:\n\t\t\t\tbreak;/'
+	's/\t\t\tdefault:\n\t\t\t\t\/\* 160 MHz and its sidebands \*\/\n\t\t\t\treturn -EINVAL;/\t\t\tdefault:\n\t\t\t\tbreak;/'
 mutant "VHT width taken when it is not known" $X \
 	's/if \(req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_BANDWIDTH\) \{/if (1) {/'
 mutant "VHT MCS 9 at 20 MHz without the parameter" $X \
@@ -255,10 +261,112 @@ mutant "rate identifier of one stream for every HT rate" $X \
 mutant "HT rate identifier for a VHT rate" $X \
 	's/pattrib->raid = IS_HT_RATE\(r->rate\) \? ht_raid\[r->nss - 1\] : vht_raid\[r->nss - 1\];/pattrib->raid = ht_raid[r->nss - 1];/'
 
+# what a header asks for and the driver does not do: marked, counted once per frame sent
+mutant "short preamble not marked" $X \
+	's/if \(\*arg & IEEE80211_RADIOTAP_F_SHORTPRE\)\n/if (0)\n/'
+mutant "greenfield marked without its format bit known" $X \
+	's/if \(\(arg\[0\] & IEEE80211_RADIOTAP_MCS_HAVE_FMT\) && /if (/'
+mutant "greenfield not marked" $X \
+	's/req->ignored \|= RTW_INJECT_IGN_HT_GREENFIELD;/;/'
+mutant "fields not done not marked" $X \
+	's/req->ignored \|= rtw_inject_ignored_field\(index\);/;/'
+mutant "transmit power in dBm not marked" $X \
+	's/\tcase IEEE80211_RADIOTAP_DBM_TX_POWER:\n//'
+mutant "antenna marked as transmit power" $X \
+	's/return RTW_INJECT_IGN_ANTENNA;/return RTW_INJECT_IGN_TX_POWER;/'
+mutant "RTS retries not marked" $X \
+	's/\tcase IEEE80211_RADIOTAP_RTS_RETRIES:\n\t\treturn RTW_INJECT_IGN_RTS_RETRIES;\n//'
+mutant "a frame sent without what it asked for not counted" $X \
+	's/if \(unlikely\(req.ignored \| rate.ignored\)\)/if (0)/'
+mutant "a rate rule not done not counted" $X \
+	's/if \(unlikely\(req.ignored \| rate.ignored\)\)/if (unlikely(req.ignored))/'
+
+# the VHT group id and partial AID
+mutant "group id read from another byte" $X \
+	's/req->vht_group_id = arg\[9\];/req->vht_group_id = arg[8];/'
+mutant "partial AID read as one byte" $X \
+	's/req->vht_partial_aid = get_unaligned_le16\(arg \+ 10\);/req->vht_partial_aid = arg[10];/'
+mutant "group id sent with a rate that is not VHT" $X \
+	's/if \(req->rate_kind != RTW_INJECT_RATE_VHT\)\n\t\treturn _FALSE;/if (0)\n\t\treturn _FALSE;/'
+mutant "group id 64 sent" $X \
+	's/req->vht_group_id > RTW_INJECT_GROUP_ID_MAX\)/req->vht_group_id > 64)/'
+mutant "partial AID 512 sent" $X \
+	's/req->vht_partial_aid > RTW_INJECT_PARTIAL_AID_MAX\)/req->vht_partial_aid > 512)/'
+mutant "group id sent when it is not known" $X \
+	's/if \(req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID\)\n\t\t\t\tr->group_id/if (1)\n\t\t\t\tr->group_id/'
+mutant "partial AID sent when it is not known" $X \
+	's/if \(req->vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_PARTIAL_AID\)\n\t\t\t\tr->partial_aid/if (1)\n\t\t\t\tr->partial_aid/'
+mutant "group not sent not marked" $X \
+	's/r->ignored \|= RTW_INJECT_IGN_VHT_GROUP;/;/'
+mutant "group sent in a build without the fields" $X \
+	's/#else\n\treturn _FALSE;\n#endif/#else\n\treturn req->rate_kind == RTW_INJECT_RATE_VHT;\n#endif/'
+mutant "group id not set on the frame" $X \
+	's/\tpattrib->txbf_g_id = rate->group_id;\n//'
+mutant "partial AID set as the group id" $X \
+	's/pattrib->txbf_p_aid = rate->partial_aid;/pattrib->txbf_p_aid = rate->group_id;/'
+
+# a narrower frame placed in a part of the tuned channel
+mutant "HT 20L placed while not tuned to 40 MHz" $X \
+	's/if \(hal->current_channel_bw != CHANNEL_WIDTH_40\)\n\t\t\t\t\tr->ignored/if (0)\n\t\t\t\t\tr->ignored/'
+mutant "HT 20L and 20U swapped" $X \
+	's/IEEE80211_RADIOTAP_MCS_BW_20L \? 2 : 3\)/IEEE80211_RADIOTAP_MCS_BW_20L ? 3 : 2)/'
+mutant "VHT half of 40 MHz sent while not tuned to 40 MHz" $X \
+	's/if \(hal->current_channel_bw != CHANNEL_WIDTH_40\)\n\t\t\t\t\treturn -EINVAL;/if (0)\n\t\t\t\t\treturn -EINVAL;/'
+mutant "VHT 40 MHz in 80 sent while not tuned to 80 MHz" $X \
+	's/(case 6:\n\t\t\t\tif \()hal->current_channel_bw != CHANNEL_WIDTH_80\)/${1}0)/'
+mutant "VHT quarter of 80 MHz sent while not tuned to 80 MHz" $X \
+	's/(case 10:\n\t\t\t\tif \()hal->current_channel_bw != CHANNEL_WIDTH_80\)/${1}0)/'
+mutant "VHT 40 MHz in 80 sent at 20 MHz" $X \
+	's/\t\t\t\tr->bw = CHANNEL_WIDTH_40;\n(\t\t\t\tr->sc = rtw_inject_sc)/$1/'
+mutant "lower and upper 40 MHz of 80 swapped" $X \
+	's/case 5:\n\t\treturn VHT_DATA_SC_40_LOWER_OF_80MHZ;/case 5:\n\t\treturn VHT_DATA_SC_40_UPPER_OF_80MHZ;/'
+mutant "lowest quarter of 80 MHz placed as the highest" $X \
+	's/case 7:\n\t\treturn VHT_DATA_SC_20_LOWEST_OF_80MHZ;/case 7:\n\t\treturn VHT_DATA_SC_20_UPPERST_OF_80MHZ;/'
+mutant "second quarter of 80 MHz placed as the third" $X \
+	's/case 8:\n\t\treturn VHT_DATA_SC_20_LOWER_OF_80MHZ;/case 8:\n\t\treturn VHT_DATA_SC_20_UPPER_OF_80MHZ;/'
+mutant "sub-channel not set on the frame" $X \
+	's/\tpattrib->inject.sc = rate->sc;\n//'
+
+# RTS/CTS and CTS-to-self
+mutant "RTS asked for, CTS-to-self set" $X \
+	's/(F_TX_RTS\)\)\n\t\tpattrib->vcs_mode = )RTS_CTS;/${1}CTS_TO_SELF;/'
+mutant "CTS-to-self over RTS when both are asked for" $X \
+	's/IEEE80211_RADIOTAP_F_TX_RTS\)\)\n\t\tpattrib->vcs_mode = RTS_CTS;/IEEE80211_RADIOTAP_F_TX_RTS) \&\& !(req->tx_flags \& IEEE80211_RADIOTAP_F_TX_CTS))\n\t\tpattrib->vcs_mode = RTS_CTS;/'
+mutant "CTS-to-self not set" $X \
+	's/(F_TX_CTS\)\)\n\t\tpattrib->vcs_mode = )CTS_TO_SELF;/${1}NONE_VCS;/'
+mutant "protection left from the frame before" $X \
+	's/(F_TX_CTS\)\)\n\t\tpattrib->vcs_mode = CTS_TO_SELF;\n)\telse\n\t\tpattrib->vcs_mode = NONE_VCS;\n/$1/'
+
 # the HAL
 mutant "shared transfer reserved for the short frame only" $U \
 	's/\tif \(len < WLAN_HDR_A3_LEN\)\n\t\tlen = WLAN_HDR_A3_LEN;\n//'
 mutant "injected frames through the management frame protection" $I \
 	's/\tif \(!pmgntframe->attrib.inject.injected &&\n/\tif (1 \&\&\n/'
+mutant "sub-channel of a 20 MHz frame not written" $U \
+	's/if \(pattrib->bwmode != CHANNEL_WIDTH_20 \|\| pattrib->inject.sc\)/if (pattrib->bwmode != CHANNEL_WIDTH_20)/'
+mutant "sub-channel asked for replaced by the primary channel's" $U \
+	's/pattrib->inject.sc \? pattrib->inject.sc :/0 ? 0 :/'
+mutant "RTS written as CTS-to-self" $U \
+	's/SET_TX_DESC_RTS_ENABLE_8814A\(ptxdesc, 1\);/SET_TX_DESC_CTS2SELF_8814A(ptxdesc, 1);/'
+mutant "protection for every frame" $U \
+	's/if \(pattrib->vcs_mode == RTS_CTS \|\| pattrib->vcs_mode == CTS_TO_SELF\) \{/if (1) {/'
+mutant "protection without its rate" $U \
+	's/\t\tSET_TX_DESC_RTS_RATE_8814A\(ptxdesc, DESC_RATE24M\);\n//'
+mutant "RTS fallback of 5 GHz on 2.4 GHz" $U \
+	's/current_band_type == BAND_ON_5G \? 4 : 0\)/current_band_type == BAND_ON_5G ? 4 : 4)/'
+mutant "no RTS fallback on 5 GHz" $U \
+	's/current_band_type == BAND_ON_5G \? 4 : 0\)/current_band_type == BAND_ON_5G ? 0 : 0)/'
+
+# transmit stamps: where a placed frame is held for its stamp
+mutant "a frame in its own buffer not held for its stamp" $X \
+	's/\trtw_inject_tstamp_hold\(&pmgntframe->pxmitbuf->inject_tstamp, skb\);\n//'
+mutant "a frame added to a shared transfer not held for its stamp" $X \
+	's/\t\t\trtw_inject_tstamp_hold\(&pxmitbuf->inject_tstamp, skb\);\n//'
+mutant "a frame refused for TX state held all the same" $X \
+	's/(\tif \(RTW_CANNOT_TX\(padapter\)\) \{\n\t\trtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);)/\trtw_inject_tstamp_hold(\&pmgntframe->pxmitbuf->inject_tstamp, skb);\n$1/'
+mutant "a frame in its own buffer held after it went out" $X \
+	's/(\trtw_inject_tstamp_hold\(&pmgntframe->pxmitbuf->inject_tstamp, skb\);\n)(.*?\n)(sent:\n)/$2$1$3/s'
+mutant "a frame that filled a shared transfer held after it went out" $X \
+	's/(\t\t\trtw_inject_tstamp_hold\(&pxmitbuf->inject_tstamp, skb\);\n)(.*?)(\t\t\tif \(full\)\n\t\t\t\trtw_hal_mgnt_agg_xmit\(padapter\);\n)/$2$3$1/s'
 
 mv_summary

@@ -16,6 +16,8 @@
 #define READ_ONCE(x)		(x)
 #define WRITE_ONCE(x, v)	((x) = (v))
 #define ATOMIC_ADD(p, v)	(*(p) += (v))
+#define ATOMIC_INC(p)		(++*(p))
+#define ATOMIC_READ(p)		(*(p))
 #define _enter_critical_bh(l, i)	((void)(l), (void)(i))
 #define _exit_critical_bh(l, i)		((void)(l), (void)(i))
 
@@ -66,6 +68,7 @@ static struct {
 	struct rtw_inject_req req;	/* what the radiotap parser hands back */
 	bool no_buf;			/* alloc_mgtxmitframe() finds none */
 	bool no_room;			/* rtw_hal_mgnt_agg_reserve() finds no room */
+	bool full;			/* rtw_hal_mgnt_agg_commit() finds the transfer full */
 
 	/* counted per frame */
 	unsigned int raw_reads;
@@ -74,6 +77,13 @@ static struct {
 	unsigned int frames, frames_freed, bufs, bufs_freed;
 	unsigned int agg_xmits;
 	unsigned int vif_drop;
+
+	/* rtw_inject_tstamp_hold(): calls, the list and frame of the last, holds made before each send */
+	unsigned int holds;
+	uintptr_t hold_head;
+	const struct sk_buff *hold_skb;
+	uintptr_t own_head;		/* the list of the buffer alloc_mgtxmitframe() handed out */
+	unsigned int held_at_xmit, held_at_agg_xmit;
 
 	/* the frame handed to the HAL, if one was */
 	int to;
@@ -180,6 +190,7 @@ static inline struct xmit_frame *alloc_mgtxmitframe(struct xmit_priv *pxmitpriv)
 		abort();
 	memset(f->buf_addr, 0xa5, XMIT_EXTBUF_ALLOC_SZ);
 	f->frame_tag = MGNT_FRAMETAG;
+	shim.own_head = (uintptr_t)&f->pxmitbuf->inject_tstamp;
 	shim.frames++;
 	shim.bufs++;
 	return f;
@@ -224,6 +235,7 @@ static inline void shim_record(int to, struct xmit_frame *f)
 static inline s32 rtw_hal_mgnt_xmit(_adapter *padapter, struct xmit_frame *f)
 {
 	update_mgntframe_attrib_addr(padapter, f);
+	shim.held_at_xmit = shim.holds;
 	shim_record(SHIM_TO_OWN, f);
 	rtw_free_xmitbuf(&padapter->xmitpriv, f->pxmitbuf);
 	rtw_free_xmitframe(&padapter->xmitpriv, f);
@@ -263,13 +275,22 @@ static inline bool rtw_hal_mgnt_agg_commit(_adapter *padapter, struct xmit_frame
 	(void)padapter;
 	CHECK(len == f->attrib.pktlen);
 	shim_record(SHIM_TO_SHARED, f);
-	return false;
+	return shim.full;
 }
 
 static inline void rtw_hal_mgnt_agg_xmit(_adapter *padapter)
 {
 	(void)padapter;
 	shim.agg_xmits++;
+	shim.held_at_agg_xmit = shim.holds;
+}
+
+/* include/rtw_inject_tstamp.h: tools/inject-tstamp-test runs it; here, where and when a frame is held */
+static inline void rtw_inject_tstamp_hold(struct sk_buff **head, struct sk_buff *skb)
+{
+	shim.holds++;
+	shim.hold_head = (uintptr_t)head;
+	shim.hold_skb = skb;
 }
 
 static inline void rtw_mon_vif_tx_drop_inc(struct xmit_priv *pxmitpriv)

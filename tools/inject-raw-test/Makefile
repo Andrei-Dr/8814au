@@ -34,12 +34,15 @@ QUEUE_H := $(wildcard $(INC)/rtw_inject_queue.h)
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote $(INC) -iquote $(GEN) \
 	$(if $(QUEUE_H),-DSHIM_INJECT_QUEUE)
 OUT := inject_raw_test
-EXTRACTS := $(GEN)/xmit_extract.h $(GEN)/mlme_extract.h $(GEN)/rate_extract.h $(GEN)/entry_extract.h
+# the same tests on a build without CONFIG_BEAMFORMING, which has no VHT group fields to write
+OUT_NOBF := inject_raw_test_nobf
+EXTRACTS := $(GEN)/xmit_extract.h $(GEN)/mlme_extract.h $(GEN)/rate_extract.h $(GEN)/entry_extract.h $(GEN)/desc_extract.h
 
 .PHONY: check raw-sites mutants clean
 
-check: raw-sites $(OUT)
+check: raw-sites $(OUT) $(OUT_NOBF)
 	./$(OUT) $(ITERS) $(SEED)
+	./$(OUT_NOBF) $(ITERS) $(SEED)
 
 # Source checks: what the tests take from the driver.
 #
@@ -96,6 +99,9 @@ raw-sites: $(CORE)/rtw_xmit.c $(USB)/rtl8814au_xmit.c $(HAL)/hal_intf.c $(INC)/h
 $(OUT): main.c shim.h entry.h $(EXTRACTS) $(INC)/rtw_inject_raw.h $(INC)/rtw_mgnt_agg.h $(QUEUE_H)
 	$(CC) $(CFLAGS) -o $@ main.c
 
+$(OUT_NOBF): main.c shim.h entry.h $(EXTRACTS) $(INC)/rtw_inject_raw.h $(INC)/rtw_mgnt_agg.h $(QUEUE_H)
+	$(CC) $(CFLAGS) -DINJECT_TEST_NO_BEAMFORMING -o $@ main.c
+
 # The injection entry, cut out whole: rtw_monitor_xmit_one() and the two
 # functions of the same file it calls to place a frame in a shared transfer
 # and to drop one, with the values it returns.
@@ -113,16 +119,38 @@ $(GEN)/entry_extract.h: $(CORE)/rtw_xmit.c
 # is filled from.
 $(GEN)/xmit_extract.h: $(CORE)/rtw_xmit.c
 	@mkdir -p $(GEN)
-	awk '/^#define RTW_INJECT_(SEQ_END|FCS_LEN|RETRY_LIMIT_MAX|RETRY_LIMIT_ACK)[ \t]/ { print } \
+	awk '/^#define RTW_INJECT_(SEQ_END|FCS_LEN|RETRY_LIMIT_MAX|RETRY_LIMIT_ACK|IGN_[A-Z_]+|GROUP_ID_MAX|PARTIAL_AID_MAX)[ \t]/ { print } \
 	     /^enum rtw_inject_rate_kind \{/ || /^struct rtw_inject_(req|rate) \{/ { s = 1 } \
 	     s { print } s && /^};/ { s = 0; print "" } \
-	     /^static (bool|int|void) rtw_inject_(legacy_rate|resolve_rate|set_rate|fill_attrib)\(/ { p = 1 } \
+	     /^static (bool|int|void|u8) rtw_inject_(ignored_field|req_field|sc|group_ok|legacy_rate|resolve_rate|set_rate|fill_attrib)\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $< > $@
 	@for f in 'enum rtw_inject_rate_kind {' 'struct rtw_inject_req {' 'struct rtw_inject_rate {' \
+		'static u8 rtw_inject_ignored_field(' 'static void rtw_inject_req_field(' \
+		'static u8 rtw_inject_sc(' 'static bool rtw_inject_group_ok(' \
 		'static bool rtw_inject_legacy_rate(' 'static int rtw_inject_resolve_rate(' \
 		'static void rtw_inject_set_rate(' 'static void rtw_inject_fill_attrib(' \
-		'#define RTW_INJECT_SEQ_END'; do \
+		'#define RTW_INJECT_SEQ_END' '#define RTW_INJECT_IGN_TX_POWER' '#define RTW_INJECT_GROUP_ID_MAX'; do \
 		grep -qF "$$f" $@ || { echo "xmit_extract.h: $$f not found in $<"; rm -f $@; exit 1; }; done
+
+# The descriptor an injected frame gets from what it asked for: the fill of
+# the injection settings and the bandwidth and sub-channel mappings it
+# calls, cut out of the HAL whole, with the descriptor's field macros and
+# the sub-channel codes of the driver's headers.
+$(GEN)/desc_extract.h: $(USB)/rtl8814au_xmit.c $(HAL)/rtl8814a/rtl8814a_xmit.c $(INC)/rtl8814a_xmit.h $(INC)/rtw_rf.h $(INC)/wlan_bssdef.h $(INC)/hal_com.h
+	@mkdir -p $(GEN)
+	{ awk '/^#define SET_TX_DESC_[A-Z0-9_]+_8814A\(/ { print }' $(INC)/rtl8814a_xmit.h; \
+	  awk '/^#define HAL_PRIME_CHNL_OFFSET_(DONT_CARE|LOWER|UPPER)[ \t]/ { print } \
+	       /^typedef enum _VHT_DATA_SC \{/ { s = 1 } s { print } s && /^}/ { s = 0; print "" }' $(INC)/rtw_rf.h; \
+	  awk '/^enum VCS_TYPE \{/ { s = 1 } s { print } s && /^};/ { s = 0; print "" }' $(INC)/wlan_bssdef.h; \
+	  awk '/^#define DESC_RATE24M[ \t]/ { print }' $(INC)/hal_com.h; \
+	  awk '/^u8$$/ { u = 1; next } u && /^(BW|SC)Mapping_8814\($$/ { print "u8"; p = 1 } { u = 0 } \
+	       p { print } p && /^}/ { p = 0; print "" }' $(HAL)/rtl8814a/rtl8814a_xmit.c; \
+	  awk '/^static void rtl8814au_fill_txdesc_inject\(/ { p = 1 } p { print } p && /^}/ { p = 0; print "" }' $(USB)/rtl8814au_xmit.c; \
+	} > $@
+	@for f in 'static void rtl8814au_fill_txdesc_inject(' 'BWMapping_8814(' 'SCMapping_8814(' \
+		'VHT_DATA_SC_40_LOWER_OF_80MHZ' '#define HAL_PRIME_CHNL_OFFSET_UPPER' 'CTS_TO_SELF' '#define DESC_RATE24M' \
+		'#define SET_TX_DESC_DATA_SC_8814A(' '#define SET_TX_DESC_RTS_ENABLE_8814A(' '#define SET_TX_DESC_CTS2SELF_8814A('; do \
+		grep -qF "$$f" $@ || { echo "desc_extract.h: $$f not found in the HAL or its headers"; rm -f $@; exit 1; }; done
 
 $(GEN)/mlme_extract.h: $(CORE)/rtw_mlme_ext.c
 	@mkdir -p $(GEN)
@@ -141,4 +169,4 @@ mutants:
 	sh mutants.sh
 
 clean:
-	rm -rf $(OUT) gen *.dSYM mutant.*
+	rm -rf $(OUT) $(OUT_NOBF) gen *.dSYM mutant.*

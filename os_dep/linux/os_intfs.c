@@ -15,6 +15,7 @@
 #define _OS_INTFS_C_
 
 #include <drv_types.h>
+#include <linux/net_tstamp.h>
 #include <rtw_regd_user.h>
 #include <hal_data.h>
 #include <rtw_dig_bcn.h>
@@ -2112,12 +2113,41 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 #include <rtw_ethtool_stats.h>
 }
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0))
+typedef struct kernel_ethtool_ts_info rtw_ethtool_ts_info_t;
+#else
+typedef struct ethtool_ts_info rtw_ethtool_ts_info_t;
+#endif
+
+/*
+ * The timestamps an interface gives (ethtool -T): in monitor mode, the
+ * software transmit stamp of injected frames as well
+ * (include/rtw_inject_tstamp.h); otherwise what the kernel says of an
+ * interface without this operation, the software receive stamps. No
+ * hardware stamps, no PTP clock.
+ */
+static int rtw_ethtool_get_ts_info(struct net_device *ndev, rtw_ethtool_ts_info_t *info)
+{
+	_adapter *padapter = (_adapter *)rtw_netdev_priv(ndev);
+
+	if (MLME_IS_MONITOR(padapter))
+		return ethtool_op_get_ts_info(ndev, info);
+	info->so_timestamping = SOF_TIMESTAMPING_RX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE;
+	info->phc_index = -1;
+	return 0;
+}
+#endif
+
 static const struct ethtool_ops rtw_ethtool_ops = {
 	.get_drvinfo = rtw_ethtool_get_drvinfo,
 	.get_link = ethtool_op_get_link,
 	.get_sset_count = rtw_ethtool_get_sset_count,
 	.get_strings = rtw_ethtool_get_strings,
 	.get_ethtool_stats = rtw_ethtool_get_stats,
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0))
+	.get_ts_info = rtw_ethtool_get_ts_info,
+#endif
 };
 
 static void rtw_hook_ethtool_ops(struct net_device *ndev)

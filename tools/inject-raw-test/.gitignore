@@ -1,4 +1,5 @@
 inject_raw_test
+inject_raw_test_nobf
 gen/
 mutant.*/
 *.dSYM/

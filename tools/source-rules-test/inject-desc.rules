@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# What the descriptor of an injected frame takes from the HAL code that
+# tools/inject-raw-test does not cut out: that test runs the injection's own
+# descriptor fill (rtl8814au_fill_txdesc_inject(), the sub-channel, the
+# protection and the retry limit a radiotap header asked for) and the
+# attributes the injection sets, among them the VHT group id and partial
+# AID. The HAL's descriptor fill runs the injection's fill for every
+# injected management frame, and writes the group id and partial AID of
+# every frame in a build with CONFIG_BEAMFORMING (the module's default),
+# which is where an injected frame's own get into its descriptor.
+
+rule every injected management frame gets the descriptor fill of its own radiotap request
+in hal/rtl8814a/usb/rtl8814au_xmit.c update_txdesc
+guard if \(pattrib->inject.injected\) => rtl8814au_fill_txdesc_inject\(padapter, pattrib, ptxdesc\);
+count 1 rtl8814au_fill_txdesc_inject\(
+
+rule the VHT group id and partial AID of a frame, an injected one's included, go into its descriptor
+in hal/rtl8814a/usb/rtl8814au_xmit.c update_txdesc
+call SET_TX_DESC_GID_8814A\(ptxdesc, pattrib->txbf_g_id\);
+call SET_TX_DESC_PAID_8814A\(ptxdesc, pattrib->txbf_p_aid\);

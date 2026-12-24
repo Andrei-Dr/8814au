@@ -87,10 +87,31 @@ static void rtl8814au_fill_txdesc_inject(PADAPTER padapter, struct pkt_attrib *p
 	/* the requested rate on every attempt: no fallback below it */
 	SET_TX_DESC_DISABLE_FB_8814A(ptxdesc, 1);
 
-	/* 20 MHz frames keep the descriptor's primary-channel default */
-	if (pattrib->bwmode != CHANNEL_WIDTH_20) {
+	/*
+	 * 20 MHz frames keep the descriptor's primary-channel default, unless
+	 * the frame asked for a sub-channel of the tuned channel; a wider one
+	 * goes on the primary channel's part of it unless it asked likewise
+	 */
+	if (pattrib->bwmode != CHANNEL_WIDTH_20 || pattrib->inject.sc) {
 		SET_TX_DESC_DATA_BW_8814A(ptxdesc, BWMapping_8814(padapter, pattrib));
-		SET_TX_DESC_DATA_SC_8814A(ptxdesc, SCMapping_8814(padapter, pattrib));
+		SET_TX_DESC_DATA_SC_8814A(ptxdesc, pattrib->inject.sc ? pattrib->inject.sc :
+					  SCMapping_8814(padapter, pattrib));
+	}
+
+	/*
+	 * RTS/CTS or CTS-to-self ahead of the frame, as the radiotap header
+	 * asked: the rates the driver's own protected frames use (24 Mb/s,
+	 * falling back to 6 Mb/s on 5 GHz and to 1 Mb/s on 2.4 GHz), by the
+	 * band the radio is on.
+	 */
+	if (pattrib->vcs_mode == RTS_CTS || pattrib->vcs_mode == CTS_TO_SELF) {
+		if (pattrib->vcs_mode == RTS_CTS)
+			SET_TX_DESC_RTS_ENABLE_8814A(ptxdesc, 1);
+		else
+			SET_TX_DESC_CTS2SELF_8814A(ptxdesc, 1);
+		SET_TX_DESC_RTS_RATE_8814A(ptxdesc, DESC_RATE24M);
+		SET_TX_DESC_RTS_RATE_FB_LIMIT_8814A(ptxdesc,
+			GET_HAL_DATA(padapter)->current_band_type == BAND_ON_5G ? 4 : 0);
 	}
 	/* DATA_SHORT is the short guard interval for HT and VHT rates */
 	if (pattrib->sgi)

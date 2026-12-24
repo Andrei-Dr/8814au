@@ -121,15 +121,49 @@ enum {
 #define IEEE80211_RADIOTAP_VHT_FLAG_STBC	0x01
 #define IEEE80211_RADIOTAP_VHT_FLAG_SGI		0x04
 #define IEEE80211_RADIOTAP_CODING_LDPC_USER0	0x01
+/* and those the injection's field reader and its ignored requests name (the same in Linux 6.1 and 6.12) */
+#define IEEE80211_RADIOTAP_FLAGS		1
+#define IEEE80211_RADIOTAP_RATE			2
+#define IEEE80211_RADIOTAP_TX_ATTENUATION	8
+#define IEEE80211_RADIOTAP_DB_TX_ATTENUATION	9
+#define IEEE80211_RADIOTAP_DBM_TX_POWER		10
+#define IEEE80211_RADIOTAP_ANTENNA		11
+#define IEEE80211_RADIOTAP_TX_FLAGS		15
+#define IEEE80211_RADIOTAP_RTS_RETRIES		16
+#define IEEE80211_RADIOTAP_DATA_RETRIES		17
+#define IEEE80211_RADIOTAP_MCS			19
+#define IEEE80211_RADIOTAP_VHT			21
+#define IEEE80211_RADIOTAP_F_SHORTPRE		0x02
+#define IEEE80211_RADIOTAP_F_FCS		0x10
+#define IEEE80211_RADIOTAP_F_TX_CTS		0x0002
+#define IEEE80211_RADIOTAP_F_TX_RTS		0x0004
+#define IEEE80211_RADIOTAP_MCS_HAVE_FMT		0x08
+#define IEEE80211_RADIOTAP_MCS_FMT_GF		0x08
+#define IEEE80211_RADIOTAP_MCS_BW_20L		2
+#define IEEE80211_RADIOTAP_MCS_BW_20U		3
+#define IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID	0x0080
+#define IEEE80211_RADIOTAP_VHT_KNOWN_PARTIAL_AID	0x0100
+
+static inline u16 get_unaligned_le16(const void *p)
+{
+	const u8 *b = p;
+
+	return (u16)(b[0] | b[1] << 8);
+}
 
 /* the HAL state the rate resolver reads */
 typedef struct {
 	u8 current_band_type;
 	u8 current_channel_bw;
 	u8 tx_nss;
-} HAL_DATA_TYPE;
+	/* and those the descriptor's sub-channel mapping reads: where the primary channel is */
+	u8 nCur40MhzPrimeSC;
+	u8 nCur80MhzPrimeSC;
+} HAL_DATA_TYPE, *PHAL_DATA_TYPE;
 
 typedef struct shim_adapter _adapter;
+typedef struct shim_adapter *PADAPTER;
+#define RTW_INFO(...)	((void)0)
 
 #define GET_HAL_DATA(a)		(&(a)->hal)
 #define GET_HAL_TX_NSS(a)	(GET_HAL_DATA(a)->tx_nss)
@@ -149,16 +183,21 @@ struct pkt_attrib {
 	u16 seqnum;
 	u8 ra[ETH_ALEN];
 	u8 ta[ETH_ALEN];
+	u8 vcs_mode;
+	u16 txbf_p_aid;
+	u16 txbf_g_id;
 	struct {
 		u8 injected;
 		u8 qsel;
 		u8 retry_limit;
 		u8 keep_seq;
+		u8 sc;
 	} inject;
 };
 
 struct xmit_buf {
 	u32 share_over;
+	struct sk_buff *inject_tstamp;
 };
 
 struct xmit_frame {
@@ -185,6 +224,7 @@ struct xmit_priv {
 	u64 tx_bytes;
 	u64 tx_pkts;
 	u64 tx_drop;
+	ATOMIC_T tx_inject_req_ignored;
 };
 
 struct net_device;
@@ -211,6 +251,9 @@ struct shim_adapter {
 #define SHIM_LEGACY_RAID_B	0xb0
 #define SHIM_LEGACY_RAID_G	0xa0
 
+/* what a pooled frame may still hold from the frame before it, in the fields the management defaults leave alone */
+#define SHIM_STALE	0xa5
+
 static inline void update_monitor_frame_attrib(_adapter *padapter, struct pkt_attrib *pattrib)
 {
 	(void)padapter;
@@ -219,7 +262,22 @@ static inline void update_monitor_frame_attrib(_adapter *padapter, struct pkt_at
 	pattrib->raid = SHIM_DEFAULT_RAID;
 	pattrib->bwmode = CHANNEL_WIDTH_20;
 	pattrib->seqnum = 0x0abc;
+	/* the driver's update_monitor_frame_attrib() does not touch these: the injection must set them */
+	pattrib->vcs_mode = SHIM_STALE;
+	pattrib->txbf_p_aid = SHIM_STALE;
+	pattrib->txbf_g_id = SHIM_STALE;
+	pattrib->inject.sc = SHIM_STALE;
 }
+
+/* include/basic_types.h: a field of a little-endian 32-bit descriptor word */
+#define SET_BITS_TO_LE_4BYTE(p, off, len, v) \
+	do { \
+		u8 *_p = (u8 *)(p); \
+		u32 _w = (u32)_p[0] | (u32)_p[1] << 8 | (u32)_p[2] << 16 | (u32)_p[3] << 24; \
+		u32 _m = ((len) == 32 ? 0xffffffffu : ((1u << (len)) - 1)) << (off); \
+		_w = (_w & ~_m) | (((u32)(v) << (off)) & _m); \
+		_p[0] = (u8)_w; _p[1] = (u8)(_w >> 8); _p[2] = (u8)(_w >> 16); _p[3] = (u8)(_w >> 24); \
+	} while (0)
 
 static inline u8 rtw_get_mgntframe_raid(_adapter *padapter, unsigned char network_type)
 {
