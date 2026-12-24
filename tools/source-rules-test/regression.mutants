@@ -3277,7 +3277,7 @@ perl s/(\nstatic int rtw_get_sta_wpaie\(.*?)check_fwstate\(pmlmepriv, WIFI_AP_ST
 
 mutant regression 2144 (mgnt-seq.rules): the setup request copies the sender's length again into the rate array and the RSN field
 file core/rtw_tdls.c
-perl s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\)/$1_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, pIE->Length)/s
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(rsnie, pIE->data, copy_len\)/$1_rtw_memcpy(rsnie, pIE->data, pIE->Length)/s
 
 mutant regression 2145 (mgnt-seq.rules): the setup response copies the sender's length again into the rate array
 file core/rtw_tdls.c
@@ -4865,15 +4865,15 @@ perl s/_RSN_IE_2_, ptdls_sta->TDLS_RSNIE_len, ptdls_sta->TDLS_RSNIE,/_RSN_IE_2_,
 
 mutant regression 2395 (tdls-rx.rules): a TDLS setup request starts with what an earlier one kept
 file core/rtw_tdls.c
-perl s/\t\t\/\* nothing of an earlier request is echoed \*\/\n\t\tptdls_sta->TDLS_RSNIE_len = 0;\n//
+perl s/\t\tptdls_sta->TDLS_RSNIE_len = rsnie_len;\n/\t\tif (rsnie_len)\n\t\t\tptdls_sta->TDLS_RSNIE_len = rsnie_len;\n/
 
 mutant regression 2396 (tdls-rx.rules): a TDLS setup request the station refuses for its element still sets what the answer echoes
 file core/rtw_tdls.c
-perl s/(\t+txmgmt\.status_code = _STATS_INVALID_RSNIE_;\n)\t+else\n(\t+ptdls_sta->TDLS_RSNIE_len = copy_len;\n)/$1$2/
+perl s/(\t+txmgmt\.status_code = _STATS_INVALID_RSNIE_;\n)\t+else\n(\t+rsnie_len = copy_len;\n)/$1$2/
 
 mutant regression 2397 (tdls-rx.rules): a TDLS setup answer echoes a length other than the one the copy kept
 file core/rtw_tdls.c
-perl s/ptdls_sta->TDLS_RSNIE_len = copy_len;/ptdls_sta->TDLS_RSNIE_len = pIE->Length;/
+perl s/rsnie_len = copy_len;/rsnie_len = pIE->Length;/
 
 mutant regression 2344 (tdls-rx.rules): a peer's attribute is copied whatever its length
 file core/rtw_tdls.c
@@ -5646,3 +5646,19 @@ perl s/\t\t\/\* a refused request ends a setup under way, never a direct link al
 mutant regression 2528 (tdls-rx.rules): a TDLS setup request refused on a direct link already set up is answered, and the answer and the handler rewrite the link's entry
 file core/rtw_tdls.c
 perl s/\n\t\t\/\*\n\t\t \* Refused on a direct link already set up: dropped unanswered,[^\n]*\n(\t\t \*[^\n]*\n)+\t\t \*\/\n\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n//
+
+mutant regression 2529 (tdls-rx.rules): a TDLS setup request copies its RSN element into the entry during the walk again
+file core/rtw_tdls.c
+perl s/(\t+)_rtw_memcpy\(rsnie, pIE->data, copy_len\);\n/$1_rtw_memcpy(rsnie, pIE->data, copy_len);\n$1_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len);\n/
+
+mutant regression 2530 (tdls-rx.rules): a TDLS setup request runs the HT capability processor on the entry during the walk again
+file core/rtw_tdls.c
+perl s/(\t+)ht_cap = pIE->data;\n\t+ht_cap_len = pIE->Length;\n/$1rtw_tdls_process_ht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);\n/
+
+mutant regression 2531 (tdls-rx.rules): a TDLS setup request runs the VHT capability processor on the entry during the walk again
+file core/rtw_tdls.c
+perl s/(\t+)vht_cap = pIE->data;\n\t+vht_cap_len = pIE->Length;\n/$1rtw_tdls_process_vht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);\n/
+
+mutant regression 2532 (tdls-rx.rules): a TDLS setup request writes what it carries into the entry ahead of the drop of one refused on a link set up
+file core/rtw_tdls.c
+perl s/(\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n\n)(\t\t\/\*[^\n]*\*\/\n\t\t_rtw_memcpy\(ptdls_sta->TDLS_RSNIE, rsnie, rsnie_len\);\n\t\tptdls_sta->TDLS_RSNIE_len = rsnie_len;\n)/$2$1/

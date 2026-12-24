@@ -1893,6 +1893,16 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 	unsigned char		supportRate[16];
 	int				supportRateNum = 0;
 	u8 copy_len;
+	u8 rsnie[sizeof(ptdls_sta->TDLS_RSNIE)];
+	u8 rsnie_len = 0;
+#ifdef CONFIG_80211N_HT
+	u8 *ht_cap = NULL;
+	u8 ht_cap_len = 0;
+#endif
+#ifdef CONFIG_80211AC_VHT
+	u8 *vht_cap = NULL;
+	u8 vht_cap_len = 0;
+#endif
 	struct tdls_txmgmt txmgmt;
 
 	if (rtw_tdls_is_setup_allowed(padapter) == _FALSE)
@@ -1958,8 +1968,6 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 	if (ptdls_sta) {
 		txmgmt.dialog_token = *(ptr + 2);	/* Copy dialog token */
 		txmgmt.status_code = _STATS_SUCCESSFUL_;
-		/* nothing of an earlier request is echoed */
-		ptdls_sta->TDLS_RSNIE_len = 0;
 
 		/* Parsing information element */
 		for (j = FIXED_IE; j < parsing_length;) {
@@ -1998,8 +2006,8 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 						txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
 						goto walk_end;
 					}
-					copy_len = (pIE->Length < sizeof(ptdls_sta->TDLS_RSNIE)) ? pIE->Length : sizeof(ptdls_sta->TDLS_RSNIE);
-					_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len);
+					copy_len = (pIE->Length < sizeof(rsnie)) ? pIE->Length : sizeof(rsnie);
+					_rtw_memcpy(rsnie, pIE->data, copy_len);
 					pairwise_count = *(u16 *)(ppairwise_cipher - 2);
 					if (pairwise_count > (pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END) / 4) {
 						txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
@@ -2013,7 +2021,7 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 					if (ccmp_included == 0)
 						txmgmt.status_code = _STATS_INVALID_RSNIE_;
 					else
-						ptdls_sta->TDLS_RSNIE_len = copy_len;
+						rsnie_len = copy_len;
 				}
 				break;
 			case _EXT_CAP_IE_:
@@ -2043,14 +2051,16 @@ sint On_TDLS_Setup_Req(_adapter *padapter, union recv_frame *precv_frame, struct
 				break;
 #ifdef CONFIG_80211N_HT
 			case _HT_CAPABILITY_IE_:
-				rtw_tdls_process_ht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);
+				ht_cap = pIE->data;
+				ht_cap_len = pIE->Length;
 				break;
 #endif
 #ifdef CONFIG_80211AC_VHT
 			case EID_AID:
 				break;
 			case EID_VHTCapability:
-				rtw_tdls_process_vht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);
+				vht_cap = pIE->data;
+				vht_cap_len = pIE->Length;
 				break;
 #endif
 			case EID_BSSCoexistence:
@@ -2099,6 +2109,18 @@ walk_end:
 		 */
 		if (txmgmt.status_code != _STATS_SUCCESSFUL_ && (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE))
 			goto exit;
+
+		/* the entry takes what the request carries only here, behind that drop: a direct link set up keeps its own until a request is accepted */
+		_rtw_memcpy(ptdls_sta->TDLS_RSNIE, rsnie, rsnie_len);
+		ptdls_sta->TDLS_RSNIE_len = rsnie_len;
+#ifdef CONFIG_80211N_HT
+		if (ht_cap)
+			rtw_tdls_process_ht_cap(padapter, ptdls_sta, ht_cap, ht_cap_len);
+#endif
+#ifdef CONFIG_80211AC_VHT
+		if (vht_cap)
+			rtw_tdls_process_vht_cap(padapter, ptdls_sta, vht_cap, vht_cap_len);
+#endif
 
 		ptdls_sta->tdls_sta_state |= TDLS_INITIATOR_STATE;
 		/* a direct link set up that takes a request again takes the confirm to it (rtw_tdls_frame_for_entry()) */
