@@ -5,7 +5,8 @@
 # the retry limit of REG_RETRY_LIMIT has one writer, and every write of the
 # limit the driver's state asks for goes through the one that lets the
 # user's limit win, so a join, a scan or the hardware's initialization
-# cannot undo it; the wiphy shows the limit and the RTS threshold in force.
+# cannot undo it; the wiphy shows the limit and the RTS threshold in force
+# (a threshold above the longest frame adds RTS to none: off).
 
 rule the retry limit register has one writer
 in hal/hal_com.c
@@ -47,9 +48,9 @@ rule the wiphy shows the retry limit and the RTS threshold in force
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy
 call wiphy->retry_short = rtw_retry_limit_pick\(dvobj->retry_user_short, RL_VAL_STA\);
 call wiphy->retry_long = rtw_retry_limit_pick\(dvobj->retry_user_long, RL_VAL_STA\);
-call wiphy->rts_threshold = rtw_rts_thresh_to_wiphy\(adapter->registrypriv\.rts_thresh\);
+call wiphy->rts_threshold = rtw_rts_thresh_to_wiphy\(adapter->registrypriv\.rts_thresh, MAX_FRAG_THRESHOLD\);
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_set_wiphy_params
 need w->retry_short = rtw_retry_limit_pick\(srl, RL_VAL_STA\);
 need w->retry_long = rtw_retry_limit_pick\(lrl, RL_VAL_STA\);
 in os_dep/linux/ioctl_linux.c rtw_wx_set_rts
-call adapter_to_wiphy\(padapter\)->rts_threshold = rtw_rts_thresh_to_wiphy\(padapter->registrypriv\.rts_thresh\);
+call adapter_to_wiphy\(padapter\)->rts_threshold = rtw_rts_thresh_to_wiphy\(padapter->registrypriv\.rts_thresh, MAX_FRAG_THRESHOLD\);
