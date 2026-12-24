@@ -1,0 +1,4 @@
+# built by make check
+mac_rxcnt_test
+mutant.*
+*.dSYM
