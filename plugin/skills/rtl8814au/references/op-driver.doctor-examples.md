@@ -26,7 +26,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.5+9328728632a3"
+    "rtw_api": "1.5+5c6ca60b731a"
   },
   "ops": {
     "adapter.capabilities": {
@@ -34,6 +34,14 @@ Its `result`:
       "reason": null
     },
     "adapter.list": {
+      "may_run": true,
+      "reason": null
+    },
+    "adapter.set_wiphy_params": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "adapter.wiphy_params": {
       "may_run": true,
       "reason": null
     },
@@ -76,6 +84,10 @@ Its `result`:
     "iface.list": {
       "may_run": true,
       "reason": null
+    },
+    "iface.set_bitrates": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
     },
     "iface.set_channel": {
       "may_run": false,

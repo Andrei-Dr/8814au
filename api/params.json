@@ -3,7 +3,7 @@
     "name": "8814au",
     "override": "USER_MODULE_NAME"
   },
-  "count": 178,
+  "count": 180,
   "params": [
     {
       "name": "gpio_wlan_reg_on",
@@ -1253,6 +1253,21 @@
       "doc": "Leisure power save depth: 0 = normal, 1 = clock gating, 2 = power gating (needs CONFIG_POWER_SAVING)"
     },
     {
+      "name": "rtw_mac_rx_counters",
+      "type": "int",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "0",
+      "build_option": null,
+      "live": true,
+      "read_after_load": true,
+      "pattern": null,
+      "max_len": null,
+      "doc": "1 = every 2 s the watchdog reads the MAC's own receive counters (OK and FCS error per PHY type, FIFO-full drops) into the ethtool -S mac_rx_* totals, 19 USB control transfers per read; 0 = no read"
+    },
+    {
       "name": "rtw_max_bss_cnt",
       "type": "int",
       "perm": "0644",
@@ -2024,6 +2039,21 @@
       "pattern": null,
       "max_len": null,
       "doc": "Leisure power save: 0 = PS-Poll with TX power bit set, 1 = PS-Poll, 2 = null data (needs CONFIG_POWER_SAVING)"
+    },
+    {
+      "name": "rtw_stbc_cap",
+      "type": "int",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": ["CONFIG_80211N_HT"],
+      "default": "0x13",
+      "build_option": null,
+      "live": false,
+      "read_after_load": false,
+      "pattern": null,
+      "max_len": null,
+      "doc": "STBC the driver offers and uses, read at load: bit 0 = VHT RX, 1 = VHT TX, 4 = HT RX, 5 = HT TX (to an HT peer that can receive it); 0x13 = all but HT TX"
     },
     {
       "name": "rtw_suspend_type",

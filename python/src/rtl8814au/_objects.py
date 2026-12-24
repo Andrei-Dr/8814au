@@ -148,7 +148,7 @@ class ClientDriver(Namespace):
 
         Examples:
             the module, loaded: rtl8814au.client().driver.identity()
-                -> {'module': {'loaded': True, 'version': 'v5.8.5.1_35583.20191029', 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+9328728632a3'}, 'kernel': '6.1.21+', 'match': 'exact', 'adapters': [{'phy': 'phy0', 'wiphy': 207, 'usb': {'id_vendor': '0bda', 'id_product': '8813', 'bcd_device': '0000', 'speed_mbps': 5000, 'busnum': 2, 'devnum': 3}, 'firmware': None, 'chip_cut': None}], 'capture_engine': {'c_extension': 'absent', 'c_extension_version': None, 'parser': 'python', 'harvest': 'python', 'writer': 'python'}}
+                -> {'module': {'loaded': True, 'version': 'v5.8.5.1_35583.20191029', 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+5c6ca60b731a'}, 'kernel': '6.1.21+', 'match': 'exact', 'adapters': [{'phy': 'phy0', 'wiphy': 207, 'usb': {'id_vendor': '0bda', 'id_product': '8813', 'bcd_device': '0000', 'speed_mbps': 5000, 'busnum': 2, 'devnum': 3}, 'firmware': None, 'chip_cut': None}], 'capture_engine': {'c_extension': 'absent', 'c_extension_version': None, 'parser': 'python', 'harvest': 'python', 'writer': 'python'}}
         """
         return self._run('driver.identity', {}, timeout_ms=timeout_ms)
 
@@ -172,7 +172,7 @@ class ClientDriver(Namespace):
 
         Examples:
             a process without privileges: rtl8814au.client().driver.doctor()
-                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.5+9328728632a3', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'counters.telemetry': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.inject': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.exchange': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_mac': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'scan.run': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.status': {'may_run': True, 'reason': None}, 'ap.status': {'may_run': True, 'reason': None}, 'sta.connect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.disconnect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'events.watch': {'may_run': True, 'reason': None}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
+                -> {'capabilities': {'CAP_NET_ADMIN': False, 'CAP_NET_RAW': False}, 'module': {'loaded': True, 'rtw_api': '1.5+5c6ca60b731a', 'match': 'exact'}, 'ops': {'driver.identity': {'may_run': True, 'reason': None}, 'driver.doctor': {'may_run': True, 'reason': None}, 'ops.list': {'may_run': True, 'reason': None}, 'manifest.get': {'may_run': True, 'reason': None}, 'adapter.list': {'may_run': True, 'reason': None}, 'adapter.capabilities': {'may_run': True, 'reason': None}, 'iface.list': {'may_run': True, 'reason': None}, 'iface.info': {'may_run': True, 'reason': None}, 'counters.read': {'may_run': True, 'reason': None}, 'station.list': {'may_run': True, 'reason': None}, 'scan.results': {'may_run': True, 'reason': None}, 'counters.telemetry': {'may_run': True, 'reason': None}, 'params.read': {'may_run': True, 'reason': None}, 'monitor.profile': {'may_run': True, 'reason': None}, 'monitor.sample': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.inject': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.capture': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'monitor.exchange': {'may_run': False, 'reason': 'this process lacks CAP_NET_RAW'}, 'link.set_state': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_type': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_monitor_flags': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_channel': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.add_monitor': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.del': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_txpower': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'reg.get': {'may_run': True, 'reason': None}, 'reg.set': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'params.set': {'may_run': True, 'reason': None}, 'iface.set_power_save': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_mac': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'scan.run': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.status': {'may_run': True, 'reason': None}, 'ap.status': {'may_run': True, 'reason': None}, 'sta.connect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'sta.disconnect': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'events.watch': {'may_run': True, 'reason': None}, 'adapter.wiphy_params': {'may_run': True, 'reason': None}, 'adapter.set_wiphy_params': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}, 'iface.set_bitrates': {'may_run': False, 'reason': 'this process lacks CAP_NET_ADMIN'}}, 'problems': ['this process lacks CAP_NET_ADMIN: the ops that need it are refused (run them with it, or as root)', 'this process lacks CAP_NET_RAW: the ops that need it are refused (run them with it, or as root)']}
         """
         return self._run('driver.doctor', {}, timeout_ms=timeout_ms)
 
@@ -202,7 +202,7 @@ class ClientOps(Namespace):
 
         Examples:
             the read ops, for a process without privileges: rtl8814au.client().ops.list(safety='read')
-                -> {'ops': [{'name': 'driver.identity', 'summary': 'Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'driver.doctor', 'summary': 'What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'ops.list', 'summary': 'Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'manifest.get', 'summary': 'The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.list', 'summary': 'The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.capabilities', 'summary': 'What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'iface.list', 'summary': \"The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'iface.info', 'summary': 'One interface: type, MAC, operating frequency and width, TX power level, link state.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'counters.read', 'summary': \"The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'station.list', 'summary': \"The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'scan.results', 'summary': \"The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'counters.telemetry', 'summary': \"The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'params.read', 'summary': 'The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'monitor.profile', 'summary': 'The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'monitor.sample', 'summary': \"Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.\", 'safety': 'read', 'privilege': 'CAP_NET_RAW', 'available': False, 'reason': 'this process lacks CAP_NET_RAW'}, {'name': 'monitor.capture', 'summary': \"Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.\", 'safety': 'read', 'privilege': 'CAP_NET_RAW', 'available': False, 'reason': 'this process lacks CAP_NET_RAW'}, {'name': 'reg.get', 'summary': \"The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'sta.status', 'summary': 'The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'ap.status', 'summary': 'The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'events.watch', 'summary': \"Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}]}
+                -> {'ops': [{'name': 'driver.identity', 'summary': 'Which module is loaded and which manifest it was built from: version, srcversion, rtw_api, kernel release, and per adapter its USB identity and the firmware version its chip runs.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'driver.doctor', 'summary': 'What this process can do here: its capabilities, the module, the pyroute2 in use, and for each op whether it may run or why not.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'ops.list', 'summary': 'Every op of this catalog with its safety class, privilege and, against the loaded module and this process, available true or the reason it is not.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'manifest.get', 'summary': 'The manifest the SDK carries: its API id and versions, or one of its files (params, counters, nl80211, radiotap, catalog).', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.list', 'summary': 'The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.capabilities', 'summary': 'What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'iface.list', 'summary': \"The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'iface.info', 'summary': 'One interface: type, MAC, operating frequency and width, TX power level, link state.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'counters.read', 'summary': \"The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'station.list', 'summary': \"The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'scan.results', 'summary': \"The BSSes an interface's wiphy has seen (the GET_SCAN dump; nothing is scanned): frequency, signal, beacon fields, status, SSID, the information elements raw and as elements with their declared lengths, and whether each entry is fresh.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'counters.telemetry', 'summary': \"The phydm tick's computed values for an interface: per-PHY-type FA/CCA/CRC32 counts, the noise histogram, channel load, carrier frequency offset and the gain they were measured at, each raw as the baseband computed it plus what the SDK derives from it (per-second rates, error percentages, kHz), with the state they were computed in and the diff against a previous read.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'params.read', 'summary': 'The module parameters of the loaded module as /sys/module/MODULE/parameters shows them, with type, perm, live, read_after_load, default and text from the manifest.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'monitor.profile', 'summary': 'The capture profile of an interface: which monitor flags the driver honors, which are active, and which radiotap fields this build always, sometimes and never delivers on receive, and honors on injection.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'monitor.sample', 'summary': \"Read a bounded number of frames from a monitor interface and return each one's radiotap fields as parsed against the manifest, with the kernel's receive timestamp; the raw header and 802.11 bytes on request; a capture report says how the capture ended, what the kernel stored and dropped, and which engine ran.\", 'safety': 'read', 'privilege': 'CAP_NET_RAW', 'available': False, 'reason': 'this process lacks CAP_NET_RAW'}, {'name': 'monitor.capture', 'summary': \"Capture frames from a monitor interface into a new pcap or pcapng file until a bound is reached (a duration, a frame count or a file size; at least one is required), and return what was written with the capture report. The frames go from the kernel's ring to the file unparsed; a pcapng file names the module that captured it (rtw_api, srcversion, capture profile) in its interface block.\", 'safety': 'read', 'privilege': 'CAP_NET_RAW', 'available': False, 'reason': 'this process lacks CAP_NET_RAW'}, {'name': 'reg.get', 'summary': \"The regulatory domain in force, as iw reg get: the kernel's global domain (alpha2, DFS region, rules), and per adapter of this driver the domain the wiphy holds of its own (this driver registers a custom domain) and its channels as the kernel has them now (disabled, no_ir, radar, the limit flags, max TX power, DFS state), with the driver's channel plan in force (plan) when the module reports it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'sta.status', 'summary': 'The station state wpa_supplicant reports for an interface of this driver (its STATUS over the control socket): wpa_state, the BSS (bssid, ssid, freq), the network in use (network_id, and ours when sta.connect added it), key management, the pairwise and group ciphers, and the IP address when the daemon knows one.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'ap.status', 'summary': 'The access point hostapd runs on an interface of this driver (its STATUS and station list over the control socket): state, the BSS (ssid, bssid, freq, channel) and every associated client with its flags (AUTH, ASSOC, AUTHORIZED, ...), AID, signal, inactivity and connected time.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'events.watch', 'summary': \"Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it.\", 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}, {'name': 'adapter.wiphy_params', 'summary': 'Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside.', 'safety': 'read', 'privilege': 'none', 'available': True, 'reason': None}]}
         """
         return self._run('ops.list', {'available_only': available_only, 'safety': safety}, timeout_ms=timeout_ms)
 
@@ -228,7 +228,7 @@ class ClientManifest(Namespace):
 
         Examples:
             the versions: rtl8814au.client().manifest.get()
-                -> {'rtw_api': '1.5+9328728632a3', 'major': 1, 'minor': 5, 'catalog': '2.0', 'package': '1.2.2'}
+                -> {'rtw_api': '1.5+5c6ca60b731a', 'major': 1, 'minor': 5, 'catalog': '2.1', 'package': '1.2.2'}
         """
         return self._run('manifest.get', {'part': part}, timeout_ms=timeout_ms)
 
@@ -287,6 +287,69 @@ class ClientAdapter(Namespace):
                 -> {'wiphy': 207, 'phy': 'phy0', 'iftypes': ['adhoc', 'station', 'ap', 'monitor', 'p2p_client', 'p2p_go'], 'software_iftypes': ['monitor'], 'commands': ['NL80211_CMD_CONNECT', 'NL80211_CMD_DEL_PMKSA', 'NL80211_CMD_DISCONNECT', 'NL80211_CMD_FLUSH_PMKSA', 'NL80211_CMD_FRAME', 'NL80211_CMD_JOIN_IBSS', 'NL80211_CMD_NEW_INTERFACE', 'NL80211_CMD_NEW_KEY', 'NL80211_CMD_NEW_STATION', 'NL80211_CMD_REMAIN_ON_CHANNEL', 'NL80211_CMD_SET_BSS', 'NL80211_CMD_SET_CHANNEL', 'NL80211_CMD_SET_INTERFACE', 'NL80211_CMD_SET_PMKSA', 'NL80211_CMD_SET_WIPHY_NETNS', 'NL80211_CMD_START_AP'], 'ciphers': ['WEP40', 'WEP104', 'TKIP', 'CCMP', 'AES_CMAC'], 'features': ['SAE', 'SCAN_FLUSH', 'ADVERTISE_CHAN_LIMITS'], 'bands': {'2ghz': {'freqs': [2412, 2417, 2422, 2427, 2432, 2437, 2442, 2447, 2452, 2457, 2462, 2467, 2472, 2484], 'disabled': [], 'widths': [20, 40], 'flags': {}}, '5ghz': {'freqs': [5180, 5200, 5220, 5240, 5260, 5280, 5300, 5320, 5500, 5520, 5540, 5560, 5580, 5600, 5620, 5640, 5660, 5680, 5700, 5720, 5745, 5765, 5785, 5805, 5825, 5845, 5865, 5885], 'disabled': [], 'widths': [20, 40, 80], 'flags': {}}}}
         """
         return self._run('adapter.capabilities', {'adapter': adapter}, timeout_ms=timeout_ms)
+
+    def wiphy_params(self, adapter: str, *, timeout_ms: int | None = None) -> Reply:
+        """Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside.
+
+        Op adapter.wiphy_params. Safety: read. Privilege: none. Idempotent: yes.
+
+        Args:
+            adapter: The adapter's phy name, or an interface on it. AdapterRef: A wiphy name (phy0) or the name of any interface on the adapter, string.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema WiphyParams; describe adapter.wiphy_params shows it).
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            the values in force: rtl8814au.client().adapter.wiphy_params('wlan0')
+                -> {'wiphy': 207, 'phy': 'phy0', 'retry_short': 7, 'retry_long': 4, 'rts_threshold': None, 'frag_threshold': None, 'coverage_class': None, 'raw': {'retry_short': 7, 'retry_long': 4, 'rts_threshold': 4294967295, 'frag_threshold': 4294967295, 'coverage_class': None}, 'standing': 'reported'}
+        """
+        return self._run('adapter.wiphy_params', {'adapter': adapter}, timeout_ms=timeout_ms)
+
+    def set_wiphy_params(self, adapter: str, *, retry_short: int | None = None, retry_long: int | None = None, rts_threshold: int | Any | None = None, frag_threshold: int | Any | None = None, coverage_class: int | None = None, dry_run: bool = False, timeout_ms: int | None = None) -> Reply:
+        """Set the wiphy parameters, as iw phy PHY set retry short N long N | rts N|off | frag N|off | coverage N: one NL80211_CMD_SET_WIPHY with what is given, taken whole or refused whole, then the values in force read back (adapter.wiphy_params).
+
+        Op adapter.set_wiphy_params. Safety: reversible. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            adapter: The adapter's phy name, or an interface on it. AdapterRef: A wiphy name (phy0) or the name of any interface on the adapter, string.
+            retry_short: Transmissions of a frame at or under the RTS threshold (nl80211 u8; the driver takes 1-63). integer; set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255.
+            retry_long: Transmissions of a frame over the RTS threshold (nl80211 u8; the driver takes 1-63). integer; set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255.
+            rts_threshold: Bytes: a frame longer than this goes out after RTS/CTS; off sends none. WiphyThreshold: bytes, or off (sent as (u32)-1).
+            frag_threshold: Bytes: a frame longer than this is fragmented; off fragments none. WiphyThreshold: bytes, or off (sent as (u32)-1).
+            coverage_class: The 802.11 coverage class (3 us of air propagation per step); this driver refuses it. integer; set by the SDK (what the nl80211 u8 carries; the driver's answer is its own): 0..255.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema WiphyParams; describe adapter.set_wiphy_params shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            a station's retry limits and RTS off: rtl8814au.client().adapter.set_wiphy_params('wlan0', retry_short=48, retry_long=48, rts_threshold='off')
+                -> {'wiphy': 207, 'phy': 'phy0', 'retry_short': 48, 'retry_long': 48, 'rts_threshold': None, 'frag_threshold': None, 'coverage_class': None, 'raw': {'retry_short': 48, 'retry_long': 48, 'rts_threshold': 4294967295, 'frag_threshold': 4294967295, 'coverage_class': None}, 'standing': 'reported'}
+        """
+        return self._run('adapter.set_wiphy_params', {'adapter': adapter, 'retry_short': retry_short, 'retry_long': retry_long, 'rts_threshold': rts_threshold, 'frag_threshold': frag_threshold, 'coverage_class': coverage_class}, dry_run=dry_run, timeout_ms=timeout_ms)
 
 
 class ClientIface(Namespace):
@@ -629,6 +692,39 @@ class ClientIface(Namespace):
         """
         return self._run('iface.set_mac', {'ifname': ifname, 'mac': mac}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 
+    def set_bitrates(self, ifname: str, *, bands: dict | None = None, dry_run: bool = False, timeout_ms: int | None = None) -> Reply:
+        """Set or clear the TX rate mask of an interface, as iw dev IF set bitrates legacy-2.4 ... ht-mcs-5 ... vht-mcs-5 ... sgi-5 | lgi-5 (none: clear): per band, the legacy rates (Mbps), HT MCS indexes, VHT MCS per stream and the guard interval rate adaptation may pick from. A field not given keeps every rate of the band; no bands clears the mask.
+
+        Op iface.set_bitrates. Safety: reversible. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            ifname: Ifname, string.
+            bands: The mask per band (2ghz, 5ghz, as adapter.capabilities names them); none or {} clears it. BitrateBands: band word (2ghz, 5ghz, ...) -> its mask, object.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema Bitrates; describe iface.set_bitrates shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            OFDM rates only on 2.4 GHz: rtl8814au.client().iface.set_bitrates('wlan0', bands={'2ghz': {'legacy': [6, 12, 24, 54]}})
+                -> {'ifname': 'wlan0', 'scope': 'interface', 'cleared': False, 'bands': {'2ghz': {'legacy_mbps': [6, 12, 24, 54], 'legacy_raw': [12, 24, 48, 108], 'ht_mcs': None, 'vht_mcs': None, 'vht_raw': None, 'gi': 'default'}}, 'standing': 'requested'}
+        """
+        return self._run('iface.set_bitrates', {'ifname': ifname, 'bands': bands}, dry_run=dry_run, timeout_ms=timeout_ms)
+
 
 class ClientCounters(Namespace):
     """The counters ops, every parameter explicit."""
@@ -658,7 +754,7 @@ class ClientCounters(Namespace):
 
         Examples:
             the counters of an interface: rtl8814au.client().counters.read('wlan0')
-                -> {'read_from': 'wlan0', 'labeled': True, 'counters': [{'name': 'rx_drop_agg_chain', 'value': 1, 'kind': 'counter', 'scope': 'primary', 'unit': 'transfers', 'domain': 'usb'}, {'name': 'rx_skip_crc_err', 'value': 2, 'kind': 'counter', 'scope': 'primary', 'unit': 'frames', 'domain': 'air'}, {'name': 'tx_acked', 'value': 3, 'kind': 'counter', 'scope': 'interface', 'unit': 'frames', 'domain': 'air'}], 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+9328728632a3', 'usb_devnum': 3}}
+                -> {'read_from': 'wlan0', 'labeled': True, 'counters': [{'name': 'rx_drop_agg_chain', 'value': 1, 'kind': 'counter', 'scope': 'primary', 'unit': 'transfers', 'domain': 'usb'}, {'name': 'rx_skip_crc_err', 'value': 2, 'kind': 'counter', 'scope': 'primary', 'unit': 'frames', 'domain': 'air'}, {'name': 'tx_acked', 'value': 3, 'kind': 'counter', 'scope': 'interface', 'unit': 'frames', 'domain': 'air'}], 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+5c6ca60b731a', 'usb_devnum': 3}}
         """
         return self._run('counters.read', {'ifname': ifname, 'names': names, 'domain': domain}, timeout_ms=timeout_ms)
 
@@ -686,7 +782,7 @@ class ClientCounters(Namespace):
 
         Examples:
             one tick's telemetry of an interface: rtl8814au.client().counters.telemetry('wlan0')
-                -> {'read_from': 'wlan0', 'labeled': True, 'tick': 41, 'tick_ns': 82000000000, 'age': {'ms': 2000, 'stale': False}, 'period_ms': {'nominal': 2000, 'observed': None, 'used': 2000}, 'raw': {'fa_cck': 800, 'fa_ofdm': 400, 'cca_cck': 200, 'cca_ofdm': 100, 'crc_ok_cck': 900, 'crc_err_cck': 100, 'crc_ok_ofdm': 950, 'crc_err_ofdm': 50, 'crc_ok_ht': 90, 'crc_err_ht': 10, 'crc_ok_vht': 80, 'crc_err_vht': 20, 'crc_ok_all': 2065, 'crc_err_all': 185, 'edcca_on': 1, 'nhm_ratio': 7, 'nhm_igi': 94, 'nhm_period': 500, 'nhm_sum': 118, 'nhm_stamp': 33, 'nhm_incl_cca': 1, 'nhm_incl_txon': 0, 'nhm_divider': 2, 'nhm_bin_00': 12, 'nhm_bin_01': 11, 'nhm_bin_02': 10, 'nhm_bin_03': 9, 'nhm_bin_04': 8, 'nhm_bin_05': 7, 'nhm_bin_06': 6, 'nhm_bin_07': 5, 'nhm_bin_08': 4, 'nhm_bin_09': 3, 'nhm_bin_10': 2, 'nhm_bin_11': 1, 'nhm_th_00': 90, 'nhm_th_01': 87, 'nhm_th_02': 84, 'nhm_th_03': 81, 'nhm_th_04': 78, 'nhm_th_05': 75, 'nhm_th_06': 72, 'nhm_th_07': 69, 'nhm_th_08': 66, 'nhm_th_09': 63, 'nhm_th_10': 60, 'clm_ratio': 23, 'clm_result': 2500, 'clm_period': 10000, 'clm_stamp': 44, 'phydm_tick': 41, 'phydm_tick_ns': 82000000000, 'phydm_period_ms': 2000, 'phydm_inits': 0, 'phydm_ticked': 1, 'phydm_fa_fresh': 1, 'cfo_khz': -3000, 'cfo_crystal_cap': 126, 'cfo_adjusted': 1}, 'derived': {'fa_per_s': {'cck': 400.0, 'ofdm': 200.0}, 'cca_per_s': {'cck': 100.0, 'ofdm': 50.0}, 'crc': {'cck': {'total_ppdus': 1000, 'err_pct': 10.0}, 'ofdm': {'total_ppdus': 1000, 'err_pct': 5.0}, 'ht': {'total_ppdus': 100, 'err_pct': 10.0}, 'vht': {'total_ppdus': 100, 'err_pct': 20.0}, 'all': {'total_ppdus': 2250, 'err_pct': 8.22}}, 'clm': {'busy_pct': 23, 'busy_ms': 10.0, 'period_ms': 40.0}, 'nhm': {'noise_pct': 7, 'bins_pct': [4.71, 4.31, 3.92, 3.53, 3.14, 2.75, 2.35, 1.96, 1.57, 1.18, 0.78, 0.39], 'period_ms': 2.0, 'igi': 94}, 'cfo': {'khz': -3000, 'crystal_cap': 126, 'adjusted': True}, 'edcca_on': True}, 'unsupported': [], 'unavailable': {'cfo': 'the carrier frequency offset is tracked only while a station interface is associated; wlan0 is a monitor interface'}, 'since': None, 'in_force': {'iftype': 'monitor', 'up': True, 'associated': None, 'freq_mhz': 2437, 'width': '20_noht', 'adaptivity_en_requested': None, 'phydm_hold_requested': None}, 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+9328728632a3', 'usb_devnum': 3}}
+                -> {'read_from': 'wlan0', 'labeled': True, 'tick': 41, 'tick_ns': 82000000000, 'age': {'ms': 2000, 'stale': False}, 'period_ms': {'nominal': 2000, 'observed': None, 'used': 2000}, 'raw': {'fa_cck': 800, 'fa_ofdm': 400, 'cca_cck': 200, 'cca_ofdm': 100, 'crc_ok_cck': 900, 'crc_err_cck': 100, 'crc_ok_ofdm': 950, 'crc_err_ofdm': 50, 'crc_ok_ht': 90, 'crc_err_ht': 10, 'crc_ok_vht': 80, 'crc_err_vht': 20, 'crc_ok_all': 2065, 'crc_err_all': 185, 'edcca_on': 1, 'nhm_ratio': 7, 'nhm_igi': 94, 'nhm_period': 500, 'nhm_sum': 118, 'nhm_stamp': 33, 'nhm_incl_cca': 1, 'nhm_incl_txon': 0, 'nhm_divider': 2, 'nhm_bin_00': 12, 'nhm_bin_01': 11, 'nhm_bin_02': 10, 'nhm_bin_03': 9, 'nhm_bin_04': 8, 'nhm_bin_05': 7, 'nhm_bin_06': 6, 'nhm_bin_07': 5, 'nhm_bin_08': 4, 'nhm_bin_09': 3, 'nhm_bin_10': 2, 'nhm_bin_11': 1, 'nhm_th_00': 90, 'nhm_th_01': 87, 'nhm_th_02': 84, 'nhm_th_03': 81, 'nhm_th_04': 78, 'nhm_th_05': 75, 'nhm_th_06': 72, 'nhm_th_07': 69, 'nhm_th_08': 66, 'nhm_th_09': 63, 'nhm_th_10': 60, 'clm_ratio': 23, 'clm_result': 2500, 'clm_period': 10000, 'clm_stamp': 44, 'phydm_tick': 41, 'phydm_tick_ns': 82000000000, 'phydm_period_ms': 2000, 'phydm_inits': 0, 'phydm_ticked': 1, 'phydm_fa_fresh': 1, 'cfo_khz': -3000, 'cfo_crystal_cap': 126, 'cfo_adjusted': 1}, 'derived': {'fa_per_s': {'cck': 400.0, 'ofdm': 200.0}, 'cca_per_s': {'cck': 100.0, 'ofdm': 50.0}, 'crc': {'cck': {'total_ppdus': 1000, 'err_pct': 10.0}, 'ofdm': {'total_ppdus': 1000, 'err_pct': 5.0}, 'ht': {'total_ppdus': 100, 'err_pct': 10.0}, 'vht': {'total_ppdus': 100, 'err_pct': 20.0}, 'all': {'total_ppdus': 2250, 'err_pct': 8.22}}, 'clm': {'busy_pct': 23, 'busy_ms': 10.0, 'period_ms': 40.0}, 'nhm': {'noise_pct': 7, 'bins_pct': [4.71, 4.31, 3.92, 3.53, 3.14, 2.75, 2.35, 1.96, 1.57, 1.18, 0.78, 0.39], 'period_ms': 2.0, 'igi': 94}, 'cfo': {'khz': -3000, 'crystal_cap': 126, 'adjusted': True}, 'edcca_on': True}, 'unsupported': [], 'unavailable': {'cfo': 'the carrier frequency offset is tracked only while a station interface is associated; wlan0 is a monitor interface'}, 'since': None, 'in_force': {'iftype': 'monitor', 'up': True, 'associated': None, 'freq_mhz': 2437, 'width': '20_noht', 'adaptivity_en_requested': None, 'phydm_hold_requested': None}, 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+5c6ca60b731a', 'usb_devnum': 3}}
         """
         return self._run('counters.telemetry', {'ifname': ifname, 'previous': previous}, timeout_ms=timeout_ms)
 
@@ -1565,7 +1661,7 @@ class InterfaceCounters(Namespace):
 
         Examples:
             the counters of an interface: Interface('wlan0').counters.read()
-                -> {'read_from': 'wlan0', 'labeled': True, 'counters': [{'name': 'rx_drop_agg_chain', 'value': 1, 'kind': 'counter', 'scope': 'primary', 'unit': 'transfers', 'domain': 'usb'}, {'name': 'rx_skip_crc_err', 'value': 2, 'kind': 'counter', 'scope': 'primary', 'unit': 'frames', 'domain': 'air'}, {'name': 'tx_acked', 'value': 3, 'kind': 'counter', 'scope': 'interface', 'unit': 'frames', 'domain': 'air'}], 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+9328728632a3', 'usb_devnum': 3}}
+                -> {'read_from': 'wlan0', 'labeled': True, 'counters': [{'name': 'rx_drop_agg_chain', 'value': 1, 'kind': 'counter', 'scope': 'primary', 'unit': 'transfers', 'domain': 'usb'}, {'name': 'rx_skip_crc_err', 'value': 2, 'kind': 'counter', 'scope': 'primary', 'unit': 'frames', 'domain': 'air'}, {'name': 'tx_acked', 'value': 3, 'kind': 'counter', 'scope': 'interface', 'unit': 'frames', 'domain': 'air'}], 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+5c6ca60b731a', 'usb_devnum': 3}}
         """
         return self._run('counters.read', {'ifname': self._subject, 'names': names, 'domain': domain}, timeout_ms=timeout_ms)
 
@@ -1592,7 +1688,7 @@ class InterfaceCounters(Namespace):
 
         Examples:
             one tick's telemetry of an interface: Interface('wlan0').counters.telemetry()
-                -> {'read_from': 'wlan0', 'labeled': True, 'tick': 41, 'tick_ns': 82000000000, 'age': {'ms': 2000, 'stale': False}, 'period_ms': {'nominal': 2000, 'observed': None, 'used': 2000}, 'raw': {'fa_cck': 800, 'fa_ofdm': 400, 'cca_cck': 200, 'cca_ofdm': 100, 'crc_ok_cck': 900, 'crc_err_cck': 100, 'crc_ok_ofdm': 950, 'crc_err_ofdm': 50, 'crc_ok_ht': 90, 'crc_err_ht': 10, 'crc_ok_vht': 80, 'crc_err_vht': 20, 'crc_ok_all': 2065, 'crc_err_all': 185, 'edcca_on': 1, 'nhm_ratio': 7, 'nhm_igi': 94, 'nhm_period': 500, 'nhm_sum': 118, 'nhm_stamp': 33, 'nhm_incl_cca': 1, 'nhm_incl_txon': 0, 'nhm_divider': 2, 'nhm_bin_00': 12, 'nhm_bin_01': 11, 'nhm_bin_02': 10, 'nhm_bin_03': 9, 'nhm_bin_04': 8, 'nhm_bin_05': 7, 'nhm_bin_06': 6, 'nhm_bin_07': 5, 'nhm_bin_08': 4, 'nhm_bin_09': 3, 'nhm_bin_10': 2, 'nhm_bin_11': 1, 'nhm_th_00': 90, 'nhm_th_01': 87, 'nhm_th_02': 84, 'nhm_th_03': 81, 'nhm_th_04': 78, 'nhm_th_05': 75, 'nhm_th_06': 72, 'nhm_th_07': 69, 'nhm_th_08': 66, 'nhm_th_09': 63, 'nhm_th_10': 60, 'clm_ratio': 23, 'clm_result': 2500, 'clm_period': 10000, 'clm_stamp': 44, 'phydm_tick': 41, 'phydm_tick_ns': 82000000000, 'phydm_period_ms': 2000, 'phydm_inits': 0, 'phydm_ticked': 1, 'phydm_fa_fresh': 1, 'cfo_khz': -3000, 'cfo_crystal_cap': 126, 'cfo_adjusted': 1}, 'derived': {'fa_per_s': {'cck': 400.0, 'ofdm': 200.0}, 'cca_per_s': {'cck': 100.0, 'ofdm': 50.0}, 'crc': {'cck': {'total_ppdus': 1000, 'err_pct': 10.0}, 'ofdm': {'total_ppdus': 1000, 'err_pct': 5.0}, 'ht': {'total_ppdus': 100, 'err_pct': 10.0}, 'vht': {'total_ppdus': 100, 'err_pct': 20.0}, 'all': {'total_ppdus': 2250, 'err_pct': 8.22}}, 'clm': {'busy_pct': 23, 'busy_ms': 10.0, 'period_ms': 40.0}, 'nhm': {'noise_pct': 7, 'bins_pct': [4.71, 4.31, 3.92, 3.53, 3.14, 2.75, 2.35, 1.96, 1.57, 1.18, 0.78, 0.39], 'period_ms': 2.0, 'igi': 94}, 'cfo': {'khz': -3000, 'crystal_cap': 126, 'adjusted': True}, 'edcca_on': True}, 'unsupported': [], 'unavailable': {'cfo': 'the carrier frequency offset is tracked only while a station interface is associated; wlan0 is a monitor interface'}, 'since': None, 'in_force': {'iftype': 'monitor', 'up': True, 'associated': None, 'freq_mhz': 2437, 'width': '20_noht', 'adaptivity_en_requested': None, 'phydm_hold_requested': None}, 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+9328728632a3', 'usb_devnum': 3}}
+                -> {'read_from': 'wlan0', 'labeled': True, 'tick': 41, 'tick_ns': 82000000000, 'age': {'ms': 2000, 'stale': False}, 'period_ms': {'nominal': 2000, 'observed': None, 'used': 2000}, 'raw': {'fa_cck': 800, 'fa_ofdm': 400, 'cca_cck': 200, 'cca_ofdm': 100, 'crc_ok_cck': 900, 'crc_err_cck': 100, 'crc_ok_ofdm': 950, 'crc_err_ofdm': 50, 'crc_ok_ht': 90, 'crc_err_ht': 10, 'crc_ok_vht': 80, 'crc_err_vht': 20, 'crc_ok_all': 2065, 'crc_err_all': 185, 'edcca_on': 1, 'nhm_ratio': 7, 'nhm_igi': 94, 'nhm_period': 500, 'nhm_sum': 118, 'nhm_stamp': 33, 'nhm_incl_cca': 1, 'nhm_incl_txon': 0, 'nhm_divider': 2, 'nhm_bin_00': 12, 'nhm_bin_01': 11, 'nhm_bin_02': 10, 'nhm_bin_03': 9, 'nhm_bin_04': 8, 'nhm_bin_05': 7, 'nhm_bin_06': 6, 'nhm_bin_07': 5, 'nhm_bin_08': 4, 'nhm_bin_09': 3, 'nhm_bin_10': 2, 'nhm_bin_11': 1, 'nhm_th_00': 90, 'nhm_th_01': 87, 'nhm_th_02': 84, 'nhm_th_03': 81, 'nhm_th_04': 78, 'nhm_th_05': 75, 'nhm_th_06': 72, 'nhm_th_07': 69, 'nhm_th_08': 66, 'nhm_th_09': 63, 'nhm_th_10': 60, 'clm_ratio': 23, 'clm_result': 2500, 'clm_period': 10000, 'clm_stamp': 44, 'phydm_tick': 41, 'phydm_tick_ns': 82000000000, 'phydm_period_ms': 2000, 'phydm_inits': 0, 'phydm_ticked': 1, 'phydm_fa_fresh': 1, 'cfo_khz': -3000, 'cfo_crystal_cap': 126, 'cfo_adjusted': 1}, 'derived': {'fa_per_s': {'cck': 400.0, 'ofdm': 200.0}, 'cca_per_s': {'cck': 100.0, 'ofdm': 50.0}, 'crc': {'cck': {'total_ppdus': 1000, 'err_pct': 10.0}, 'ofdm': {'total_ppdus': 1000, 'err_pct': 5.0}, 'ht': {'total_ppdus': 100, 'err_pct': 10.0}, 'vht': {'total_ppdus': 100, 'err_pct': 20.0}, 'all': {'total_ppdus': 2250, 'err_pct': 8.22}}, 'clm': {'busy_pct': 23, 'busy_ms': 10.0, 'period_ms': 40.0}, 'nhm': {'noise_pct': 7, 'bins_pct': [4.71, 4.31, 3.92, 3.53, 3.14, 2.75, 2.35, 1.96, 1.57, 1.18, 0.78, 0.39], 'period_ms': 2.0, 'igi': 94}, 'cfo': {'khz': -3000, 'crystal_cap': 126, 'adjusted': True}, 'edcca_on': True}, 'unsupported': [], 'unavailable': {'cfo': 'the carrier frequency offset is tracked only while a station interface is associated; wlan0 is a monitor interface'}, 'since': None, 'in_force': {'iftype': 'monitor', 'up': True, 'associated': None, 'freq_mhz': 2437, 'width': '20_noht', 'adaptivity_en_requested': None, 'phydm_hold_requested': None}, 'epoch': {'boot_id': '00000000-0000-4000-8000-000000000000', 'ifindex': 319, 'srcversion': '0123456789ABCDEF0123456', 'rtw_api': '1.5+5c6ca60b731a', 'usb_devnum': 3}}
         """
         return self._run('counters.telemetry', {'ifname': self._subject, 'previous': previous}, timeout_ms=timeout_ms)
 
@@ -2144,6 +2240,38 @@ class Interface(InterfaceBase):
         """
         return self._run('iface.set_mac', {'ifname': self._subject, 'mac': mac}, dry_run=dry_run, allow=allow, timeout_ms=timeout_ms)
 
+    def set_bitrates(self, *, bands: dict | None = None, dry_run: bool = False, timeout_ms: int | None = None) -> Reply:
+        """Set or clear the TX rate mask of an interface, as iw dev IF set bitrates legacy-2.4 ... ht-mcs-5 ... vht-mcs-5 ... sgi-5 | lgi-5 (none: clear): per band, the legacy rates (Mbps), HT MCS indexes, VHT MCS per stream and the guard interval rate adaptation may pick from. A field not given keeps every rate of the band; no bands clears the mask.
+
+        Op iface.set_bitrates. Safety: reversible. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            bands: The mask per band (2ghz, 5ghz, as adapter.capabilities names them); none or {} clears it. BitrateBands: band word (2ghz, 5ghz, ...) -> its mask, object.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema Bitrates; describe iface.set_bitrates shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            WrongState: a live state refuses the op: the interface's (the op's x-preconditions) or the loaded module's (a parameter it reads only at load); nothing was sent; the hint names the op, or the module reload, that fixes it
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            OFDM rates only on 2.4 GHz: Interface('wlan0').set_bitrates(bands={'2ghz': {'legacy': [6, 12, 24, 54]}})
+                -> {'ifname': 'wlan0', 'scope': 'interface', 'cleared': False, 'bands': {'2ghz': {'legacy_mbps': [6, 12, 24, 54], 'legacy_raw': [12, 24, 48, 108], 'ht_mcs': None, 'vht_mcs': None, 'vht_raw': None, 'gi': 'default'}}, 'standing': 'requested'}
+        """
+        return self._run('iface.set_bitrates', {'ifname': self._subject, 'bands': bands}, dry_run=dry_run, timeout_ms=timeout_ms)
+
 
 class AdapterIface(Namespace):
     """The iface ops of one Adapter."""
@@ -2311,6 +2439,67 @@ class Adapter(AdapterBase):
         """
         return self._run('adapter.capabilities', {'adapter': self._subject}, timeout_ms=timeout_ms)
 
+    def wiphy_params(self, *, timeout_ms: int | None = None) -> Reply:
+        """Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside.
+
+        Op adapter.wiphy_params. Safety: read. Privilege: none. Idempotent: yes.
+
+        Args:
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema WiphyParams; describe adapter.wiphy_params shows it).
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            the values in force: Adapter('wlan0').wiphy_params()
+                -> {'wiphy': 207, 'phy': 'phy0', 'retry_short': 7, 'retry_long': 4, 'rts_threshold': None, 'frag_threshold': None, 'coverage_class': None, 'raw': {'retry_short': 7, 'retry_long': 4, 'rts_threshold': 4294967295, 'frag_threshold': 4294967295, 'coverage_class': None}, 'standing': 'reported'}
+        """
+        return self._run('adapter.wiphy_params', {'adapter': self._subject}, timeout_ms=timeout_ms)
+
+    def set_wiphy_params(self, *, retry_short: int | None = None, retry_long: int | None = None, rts_threshold: int | Any | None = None, frag_threshold: int | Any | None = None, coverage_class: int | None = None, dry_run: bool = False, timeout_ms: int | None = None) -> Reply:
+        """Set the wiphy parameters, as iw phy PHY set retry short N long N | rts N|off | frag N|off | coverage N: one NL80211_CMD_SET_WIPHY with what is given, taken whole or refused whole, then the values in force read back (adapter.wiphy_params).
+
+        Op adapter.set_wiphy_params. Safety: reversible. Privilege: CAP_NET_ADMIN. Idempotent: yes.
+
+        Args:
+            retry_short: Transmissions of a frame at or under the RTS threshold (nl80211 u8; the driver takes 1-63). integer; set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255.
+            retry_long: Transmissions of a frame over the RTS threshold (nl80211 u8; the driver takes 1-63). integer; set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255.
+            rts_threshold: Bytes: a frame longer than this goes out after RTS/CTS; off sends none. WiphyThreshold: bytes, or off (sent as (u32)-1).
+            frag_threshold: Bytes: a frame longer than this is fragmented; off fragments none. WiphyThreshold: bytes, or off (sent as (u32)-1).
+            coverage_class: The 802.11 coverage class (3 us of air propagation per step); this driver refuses it. integer; set by the SDK (what the nl80211 u8 carries; the driver's answer is its own): 0..255.
+            dry_run: return the requests it would send (Reply.would_send) and send none.
+            timeout_ms: stop the op once it has run this long (None: the client's timeout_ms).
+
+        Returns:
+            Reply: the result (schema WiphyParams; describe adapter.set_wiphy_params shows it), with .changed and .previous.
+
+        Raises:
+            NotFound: the interface, adapter or name does not exist
+            NotOurDriver: the interface or wiphy is not bound to this driver (the module api/params.json names): another driver's, or an interface that is not a wireless one (an Ethernet)
+            Permission: the process lacks the capability the error names, or the access to a daemon's control socket (its ctrl_interface GROUP)
+            Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
+            InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
+            NoDevice: the device went away (ENODEV)
+            Timeout: the op did not finish within its timeout
+            Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
+            Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
+            Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
+
+        Examples:
+            a station's retry limits and RTS off: Adapter('wlan0').set_wiphy_params(retry_short=48, retry_long=48, rts_threshold='off')
+                -> {'wiphy': 207, 'phy': 'phy0', 'retry_short': 48, 'retry_long': 48, 'rts_threshold': None, 'frag_threshold': None, 'coverage_class': None, 'raw': {'retry_short': 48, 'retry_long': 48, 'rts_threshold': 4294967295, 'frag_threshold': 4294967295, 'coverage_class': None}, 'standing': 'reported'}
+        """
+        return self._run('adapter.set_wiphy_params', {'adapter': self._subject, 'retry_short': retry_short, 'retry_long': retry_long, 'rts_threshold': rts_threshold, 'frag_threshold': frag_threshold, 'coverage_class': coverage_class}, dry_run=dry_run, timeout_ms=timeout_ms)
+
 
 # op -> (subject class or None, namespace attribute or None, method name)
 BINDINGS = {
@@ -2350,4 +2539,7 @@ BINDINGS = {
     'sta.connect': ('Interface', 'sta', 'connect'),
     'sta.disconnect': ('Interface', 'sta', 'disconnect'),
     'events.watch': ('Adapter', 'events', 'watch'),
+    'adapter.wiphy_params': ('Adapter', None, 'wiphy_params'),
+    'adapter.set_wiphy_params': ('Adapter', None, 'set_wiphy_params'),
+    'iface.set_bitrates': ('Interface', None, 'set_bitrates'),
 }

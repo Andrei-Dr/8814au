@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 153,
+  "count": 192,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -618,6 +618,105 @@
       "doc": "of those, the ones whose reports did not all come"
     },
     {
+      "name": "ra_reg_rssi_unknown",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "host",
+      "doc": "registrations of a peer none of whose frames was measured yet: it starts at level 0, not at the level of its signal"
+    },
+    {
+      "name": "h2c_sent",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "firmware",
+      "doc": "commands written to a mailbox; the writes' USB status is not checked, so a command whose mailbox write failed counts here too"
+    },
+    {
+      "name": "h2c_drop_busy",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "firmware",
+      "doc": "dropped: the mailbox was still full after its poll"
+    },
+    {
+      "name": "h2c_drop_notready",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "firmware",
+      "doc": "dropped: the firmware was not ready (not yet downloaded, or stopped)"
+    },
+    {
+      "name": "h2c_drop_len",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "host",
+      "doc": "dropped: no buffer, or longer than a mailbox takes"
+    },
+    {
+      "name": "h2c_drop_removed",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "usb",
+      "doc": "dropped: the device was gone"
+    },
+    {
+      "name": "h2c_drop_ra",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "firmware",
+      "doc": "of the drops, the rate mask commands (0x40, 0x46)"
+    },
+    {
+      "name": "h2c_drop_rssi",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "firmware",
+      "doc": "of the drops, the RSSI updates (0x42)"
+    },
+    {
+      "name": "h2c_drop_txrpt",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "firmware",
+      "doc": "of the drops, the TX report requests (0x43)"
+    },
+    {
+      "name": "h2c_wait_ns_total",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "ns",
+      "domain": "firmware",
+      "doc": "ns of CLOCK_MONOTONIC polling for a free mailbox: over h2c_sent plus h2c_drop_busy, the mean"
+    },
+    {
+      "name": "h2c_wait_ns_max",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "ns",
+      "domain": "firmware",
+      "doc": "the longest such poll, ns"
+    },
+    {
       "name": "rx_agg_xfers",
       "guard": ["CONFIG_RTW_RX_AGG_ADAPTIVE"],
       "kind": "counter",
@@ -699,6 +798,15 @@
       "doc": "frames dropped for coming in more than one fragment, which the transfer path does not send (rtw_dump_xframe())"
     },
     {
+      "name": "tx_inject_req_ignored",
+      "guard": [],
+      "kind": "counter",
+      "scope": "interface",
+      "unit": "frames",
+      "domain": "policy",
+      "doc": "injected frames sent without something their radiotap header asked for: transmit power, RTS retries, antenna, short preamble, HT greenfield, a sub-channel or a VHT group the radio or the frame cannot take; frames of the monitor interface added to this one included"
+    },
+    {
       "name": "bf_su_bfee",
       "guard": [],
       "kind": "gauge",
@@ -715,6 +823,132 @@
       "unit": "frames",
       "domain": "air",
       "doc": "sounding announcements linked stations addressed to us"
+    },
+    {
+      "name": "ra_reports",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "firmware",
+      "doc": "rate-adaptation reports from the firmware"
+    },
+    {
+      "name": "ra_per",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "index",
+      "domain": "air",
+      "doc": "the packet error ratio of the last report that carried one, as the firmware gives it (taken as 1 % per unit, not confirmed); 255 before any did"
+    },
+    {
+      "name": "ra_rsn_fixed",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a fixed rate (reason 0xff)"
+    },
+    {
+      "name": "ra_rsn_try_ok",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a try at a higher rate that succeeded (reason 1)"
+    },
+    {
+      "name": "ra_rsn_try_fail",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a try that failed, tried again (reason 2)"
+    },
+    {
+      "name": "ra_rsn_rate_back",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a step back to a lower rate (reason 3)"
+    },
+    {
+      "name": "ra_rsn_start_rssi",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a start rate chosen by the RSSI (reason 4)"
+    },
+    {
+      "name": "ra_rsn_try",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a try rate (reason 5)"
+    },
+    {
+      "name": "ra_nss1",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a 1-stream rate, legacy rates included"
+    },
+    {
+      "name": "ra_nss2",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a 2-stream rate"
+    },
+    {
+      "name": "ra_nss3",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports of a 3-stream rate"
+    },
+    {
+      "name": "ra_bw20",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports at 20 MHz"
+    },
+    {
+      "name": "ra_bw40",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports at 40 MHz"
+    },
+    {
+      "name": "ra_bw80",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "reports at 80 MHz"
     },
     {
       "name": "dig_igi",
@@ -1275,6 +1509,96 @@
       "doc": "1 when the last copy refreshed the fa_*, cca_* and crc_* counts and the edcca_on flag: 0 means ODM_BB_FA_CNT is off in the ability mask, so they hold their values from the last copy that refreshed them while the other rows keep updating"
     },
     {
+      "name": "mac_rx_ok_cck",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "air",
+      "doc": "CCK frames the MAC received with a good FCS; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_ok_ofdm",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "air",
+      "doc": "legacy OFDM frames (neither HT nor VHT) the MAC received with a good FCS; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_ok_ht",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "air",
+      "doc": "HT MPDUs the MAC received with a good FCS, aggregated or not; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_ok_vht",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "air",
+      "doc": "VHT MPDUs the MAC received with a good FCS; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_crc_err_cck",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "air",
+      "doc": "CCK frames the MAC received with an FCS error; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_crc_err_ofdm",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "air",
+      "doc": "legacy OFDM frames (neither HT nor VHT) the MAC received with an FCS error; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_crc_err_ht",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "air",
+      "doc": "HT MPDUs the MAC received with an FCS error; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_crc_err_vht",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "air",
+      "doc": "VHT MPDUs the MAC received with an FCS error; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_fifo_drop",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "MPDUs",
+      "domain": "usb",
+      "doc": "frames the MAC dropped with its receive FIFO full: the bus did not take them off in time; only while rtw_mac_rx_counters=1"
+    },
+    {
+      "name": "mac_rx_reads",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "host",
+      "doc": "watchdog ticks that read the counters into these totals, since the adapter was probed; only while rtw_mac_rx_counters=1. A tick whose read failed is none, and power save skips ticks: the frames of those periods are in no total. MP mode and a DBG_RX_COUNTER_DUMP build reset the counters, and the totals then gain about a lap at each reset. Each tick is 19 control transfers on the command thread, which commands queued behind it wait for"
+    },
+    {
       "name": "cfo_khz",
       "guard": [],
       "kind": "gauge",
@@ -1400,6 +1724,33 @@
       "unit": "code",
       "domain": "policy",
       "doc": "the country whose channel plan is in force: its two letters as one number, the first times 256 plus the second; 0 when the plan was chosen by its ID"
+    },
+    {
+      "name": "ch_switch_count",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "policy",
+      "doc": "hardware channel switches since the adapter was probed: calls that programmed the hardware, not requests (a request for the channel, width and offsets in force is none)"
+    },
+    {
+      "name": "ch_switch_ns_total",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "ns",
+      "domain": "host",
+      "doc": "ns spent inside those switches: the total over ch_switch_count is the mean"
+    },
+    {
+      "name": "ch_switch_ns_max",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "ns",
+      "domain": "host",
+      "doc": "the longest of those switches, ns"
     }
   ]
 }

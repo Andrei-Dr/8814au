@@ -45,10 +45,10 @@ Its `result`:
 
 ```json
 {
-  "catalog": "2.0",
+  "catalog": "2.1",
   "major": 1,
   "minor": 5,
   "package": "1.2.2",
-  "rtw_api": "1.5+9328728632a3"
+  "rtw_api": "1.5+5c6ca60b731a"
 }
 ```
