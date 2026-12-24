@@ -219,14 +219,14 @@ guard if \(body_len < 5\) \{ => ret = _FAIL; => break; before if \(_rtw_memcmp\(
 # the frame carried, and a link that is encrypted is refused when the frame
 # carries none: the nonce arrays on the stack start at zero and are written
 # only by that element.
-rule a TDLS setup request keeps a nonce only from a fast transition element it read, and is refused when the link is encrypted and it holds none
+rule a TDLS setup request keeps a nonce only from a fast transition element it read, and is refused on a protected BSS when it holds none
 in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
 need ^u8 SNonce\[32\] = \{0\};$
 need ^ft_included = 1;$
-guard if \(txmgmt\.status_code == _STATS_SUCCESSFUL_ && prx_pkt_attrib->encrypt && ft_included == 0\) => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; before _rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\);
+guard if \(txmgmt\.status_code == _STATS_SUCCESSFUL_ && bss_cipher && ft_included == 0\) => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; before _rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\);
 call _rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\); inside if \(ft_included\)
 
-rule a TDLS setup response keeps a nonce only from a fast transition element it read, and is refused when the link is encrypted and it holds none
+rule a TDLS setup response keeps a nonce only from a fast transition element it read, and is refused on a protected BSS when it holds none
 in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
 need ^u8 ANonce\[32\] = \{0\};$
-guard if \(prx_pkt_attrib->encrypt && pftie == NULL\) => goto bad_ie; before _rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);
+guard if \(bss_cipher && pftie == NULL\) => goto bad_ie; before _rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);

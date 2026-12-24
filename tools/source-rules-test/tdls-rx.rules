@@ -139,3 +139,21 @@ guard if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{ => rtw_rx_drop\(&padapt
 order prframe->u\.hdr\.trust = rtw_rx_frame_trust\(padapter, prframe\); => prframe = recvframe_chk_defrag\(padapter, prframe\); => if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{
 in core/rtw_recv.c
 count 2 OnTDLS\(
+
+rule whether TDLS security applies to a setup is asked of the BSS, in one helper, never of the setup frame's own protection: a setup frame that came unprotected on a protected BSS has to carry the security elements and pass the integrity check as a protected one does
+in core/rtw_tdls.c rtw_tdls_bss_cipher under CONFIG_TDLS
+need ^struct sta_info \*psta_ap = rtw_get_stainfo\(&padapter->stapriv, get_bssid\(&padapter->mlmepriv\)\);$
+need ^GET_ENCRY_ALGO\(psecuritypriv, psta_ap, cipher, _FALSE\);$
+need ^return cipher;$
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS CONFIG_WFD
+need ^u8 bss_cipher = rtw_tdls_bss_cipher\(padapter\);$
+count 1 prx_pkt_attrib->encrypt
+count 1 prx_pkt_attrib->encrypt != _AES_
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
+need ^u8 bss_cipher = rtw_tdls_bss_cipher\(padapter\);$
+never prx_pkt_attrib->encrypt
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
+need ^u8 bss_cipher = rtw_tdls_bss_cipher\(padapter\);$
+never prx_pkt_attrib->encrypt
+in core/rtw_tdls.c
+count 3 rtw_tdls_bss_cipher\(padapter\)
