@@ -193,6 +193,7 @@ class Ring(object):
         self.pinned = False             # a slice a consumer kept outlived the close
         self.accounting = None          # after close: exact, inexact or not_drained
         self.netdev_rx_dropped = None   # after a counted close: what the interface itself dropped meanwhile
+        self.mac_window = None          # after a counted close: the MAC's receive counts meanwhile (macrx.window)
         self._clock = clock
         # Everything counted per block, replaced in one store when a block is counted: frames returned,
         # frames unread, cursor, sequence number of the last block counted, blocks, blocks closed by the
@@ -490,6 +491,7 @@ class Ring(object):
         else:
             settled = False
         self.netdev_rx_dropped = self._hold.backend.rx_dropped()
+        self.mac_window = self._hold.backend.mac_rx()
         returned, unread = self._tally[:2]
         exact = (settled and not self._broken and self._reads_begun == self._reads_done
                  and self._counts()[0] == returned + unread + self._unseen)
