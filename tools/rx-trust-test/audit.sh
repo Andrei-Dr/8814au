@@ -33,11 +33,15 @@
 #      without one does: not queued, not dropped there;
 #   5. recvframe_chk_defrag() asks rtw_rx_frag_joins() of that trust and of
 #      what waits in the station's queue (recvframe_defrag_q_trusted(): the
-#      trust of the first fragment queued), under the queue's lock,
-#      before a first fragment may abandon the queue or a later one is held
-#      against it; a fragment that does not join is counted for what it is
-#      (a replay, or unprotected data) and freed, and the queue is left;
-#   6. after that and before the queue can be abandoned, a fragment that
+#      trust of the first fragment queued), under the queue's lock, once
+#      recvframe_defrag_q_expire() has dropped an MSDU past its time limit
+#      (no fragment continues one, so what waits is an MSDU that can still
+#      be completed), and before a first fragment may abandon the queue or
+#      a later one is held against it; a fragment that does not join is
+#      counted for what it is (a replay, or unprotected data) and freed, and
+#      the queue is left;
+#   6. after that and before a first fragment may abandon the queue, a
+#      fragment that
 #      recvframe_defrag_copy() finds to be a copy of one of the peer's MSDU
 #      (rtw_rx_frag_copy() of the queue's last fragment, asked only for a
 #      protected fragment, a trusted queue, the same key and the same packet
@@ -190,10 +194,12 @@ audit() {
 		bad=1
 	}
 
-	# 5. reassembly: asked under the lock, before the queue can be abandoned
+	# 5. reassembly: asked under the lock, behind the drop of an MSDU past
+	#    its time limit, before a first fragment can abandon the queue
 	b=$(body "$recv" recvframe_chk_defrag)
 	echo "$b" | awk '
 		/_enter_critical_bh\(&pdefrag_q->lock, &irqL\);/ { l = NR }
+		/^\trecvframe_defrag_q_expire\(padapter, pdefrag_q, psta->sta_recvpriv\.defrag_start\);$/ { e = NR; ne++ }
 		/if \(!rtw_rx_frag_joins\(pfhdr->trust, recvframe_defrag_q_trusted\(pdefrag_q\)\)\) \{/ { j = NR; in_j = 1 }
 		in_j && /_exit_critical_bh\(&pdefrag_q->lock, &irqL\);/ { x = 1 }
 		in_j && /rtw_rx_drop\(&padapter->recvpriv, pfhdr->trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);/ { d = 1 }
@@ -203,8 +209,8 @@ audit() {
 		in_j && /^\t\}/ { in_j = 0 }
 		/recvframe_defrag_q_drop\(padapter, pdefrag_q\);/ { if (!a) a = NR }
 		/recvframe_defrag_continues\(/ { if (!c) c = NR }
-		END { exit !(l && j && a && c && l < j && j < a && j < c && x && d && f && r && !q) }' || {
-		echo "recvframe_chk_defrag(): a fragment that does not join must be counted, freed and leave the queue alone, under the lock and before the queue can be abandoned"
+		END { exit !(l && e && ne == 1 && j && a && c && l < e && e < j && j < a && j < c && x && d && f && r && !q) }' || {
+		echo "recvframe_chk_defrag(): a fragment that does not join must be counted, freed and leave the queue alone, under the lock, behind the drop of an MSDU past its time limit and before a first fragment can abandon the queue"
 		bad=1
 	}
 	b=$(body "$recv" recvframe_defrag_q_trusted)
@@ -228,7 +234,7 @@ audit() {
 		/recvframe_defrag_q_drop\(padapter, pdefrag_q\);/ { if (!a) a = NR }
 		/recvframe_defrag_continues\(/ { if (!c) c = NR }
 		END { exit !(j && k && a && c && j < k && k < a && k < c && x && d && f && r && !q) }' || {
-		echo "recvframe_chk_defrag(): a copy of a fragment of the peer's MSDU must be counted as a replay, freed and leave the queue alone, after the join check and before the queue can be abandoned"
+		echo "recvframe_chk_defrag(): a copy of a fragment of the peer's MSDU must be counted as a replay, freed and leave the queue alone, after the join check and before a first fragment can abandon the queue"
 		bad=1
 	}
 	b=$(body "$recv" recvframe_defrag_copy)
@@ -363,6 +369,14 @@ negative "any fragment may end the MSDU being reassembled" \
 	"s/$guard//"
 negative "a first fragment abandons the queue before it is asked" \
 	"s/($guard)(.*?)(\tif \(fragnum == 0\) \{\n.*?\n\t\}\n)/\$2\$3\$1/s"
+negative "an MSDU past its time limit is kept for the join check" \
+	's/\trecvframe_defrag_q_expire\(padapter, pdefrag_q, psta->sta_recvpriv\.defrag_start\);\n//'
+negative "an MSDU past its time limit is dropped only behind the join check" \
+	"s/(\trecvframe_defrag_q_expire\(padapter, [^\n]*\n)(.*?)($guard)/\$2\$3\$1/s"
+negative "an MSDU past its time limit is dropped with the queue's lock given back" \
+	's/(\t_enter_critical_bh\(&pdefrag_q->lock, &irqL\);\n)(.*?)(\trecvframe_defrag_q_expire\(padapter, [^\n]*\n)/$3$1$2/s'
+negative "an MSDU past its time limit is dropped at two places" \
+	's/(\trecvframe_defrag_q_expire\(padapter, [^\n]*\n)/$1$1/'
 negative "a refused fragment takes the queue with it" \
 	's/(recvframe_defrag_q_trusted\(pdefrag_q\)\)\) \{\n)/$1\t\trecvframe_defrag_q_drop(padapter, pdefrag_q);\n/'
 negative "a refused fragment is counted nowhere" \
