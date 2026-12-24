@@ -586,6 +586,14 @@ void _rtw_free_xmit_priv(struct xmit_priv *pxmitpriv)
 
 	pxmitbuf = (struct xmit_buf *)pxmitpriv->pxmit_extbuf;
 	for (i = 0; i < NR_XMIT_EXTBUFF; i++) {
+		/*
+		 * A transfer still kept for company or still collecting when the
+		 * transmit side goes away never reaches the bus or the pool: the
+		 * frames it holds for a transmit stamp leave here, unstamped, as on
+		 * every other path without a submit. The hold timer, the tasklet and
+		 * the URBs are stopped by now: nothing else reaches these lists.
+		 */
+		rtw_inject_tstamp_drop(rtw_inject_tstamp_take(&pxmitbuf->inject_tstamp));
 		rtw_os_xmit_resource_free(padapter, pxmitbuf, (XMIT_EXTBUF_SHARE_SZ + XMITBUF_ALIGN_SZ), _TRUE);
 
 		pxmitbuf++;
