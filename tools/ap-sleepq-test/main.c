@@ -965,6 +965,93 @@ static void owed_tim_trigger(void)
 	invariant("triggers with a request owed");
 }
 
+/*
+ * A delivery-enabled trigger with nothing parked for those categories is
+ * answered with a QoS null. The TIM bit then told the station of a request
+ * owed at the most (rtw_sa_query_owed()): once the request is gone (sent,
+ * or the procedure over) and nothing at all is parked, the trigger clears
+ * it, or a station whose categories all deliver on a trigger would be told
+ * of traffic at every beacon. A request still owed, or a frame parked in a
+ * category that is polled for, keeps it.
+ */
+static void owed_tim_qosnull(void)
+{
+	struct sta_info *s;
+
+	/* the request goes out with the QoS null: the bit cleared */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	owes[2] = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "RQ") && !tim(s), "a trigger with nothing parked, its request sent: sent %s, TIM %d", tx_log, tim(s));
+	invariant("a trigger that takes the request");
+
+	/* the request kept by a trigger whose release failed, taken by the next one: the bit cleared then */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	tx(s, 6);
+	owes[2] = 1;
+	release_fails = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	rx_trigger(s, 6);
+	release_fails = 0;
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "RQ") && !tim(s), "the trigger that takes a kept request: sent %s, TIM %d", tx_log, tim(s));
+
+	/* the procedure over while the station dozed: nothing owed, nothing parked, the bit cleared */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "Q") && !tim(s), "a trigger with nothing parked or owed: sent %s, TIM %d", tx_log, tim(s));
+
+	/* the release fails: the request owed, the bit kept */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	owes[2] = 1;
+	release_fails = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "Q") && owes[2] && tim(s), "a trigger whose request could not go out, nothing parked: sent %s, TIM %d",
+	      tx_log, tim(s));
+
+	/* a frame parked in a category that is polled for: the bit kept */
+	reset();
+	owe_model = 1;
+	s = station(2, 0x1);
+	s->qos_option = 1;
+	s->qos_info = 0x1;
+	stop_sta_xmit(&ad, s);
+	tx(s, 0);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "Q") && tim(s) && s->sleepq_len == 1, "a trigger with a polled-for frame parked: sent %s, TIM %d",
+	      tx_log, tim(s));
+	invariant("triggers answered with a QoS null");
+}
+
 int main(void)
 {
 	keep_wake();
@@ -985,6 +1072,7 @@ int main(void)
 	owed_release();
 	owed_tim_pspoll();
 	owed_tim_trigger();
+	owed_tim_qosnull();
 	reset();
 	free(stas);
 	printf("ap-sleepq-test: %d checks, %d failed\n", checks, fails);
