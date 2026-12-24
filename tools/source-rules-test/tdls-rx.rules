@@ -122,3 +122,13 @@ count 3 ^goto keep_link;$
 count 1 ptdls_sta->qos_option =
 never rtw_tdls_process_(ht|vht)_cap\(padapter, ptdls_sta, pIE->data
 never rtw_tdls_process_vht_op_mode_notify\(padapter, ptdls_sta, pIE->data
+
+rule a TDLS setup confirm that fails on a direct link already set up ends nothing and keeps nothing: the link stays, the station still takes the confirm to the request it took, and only one that passes is written into the entry
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
+order if \(status_code != 0\) { => if \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) => goto keep_link; => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\);
+order if \(rtw_tdls_is_driver_setup\(padapter\) && \(tdls_verify_mic\(ptdls_sta->tpk\.kck, 3, plinkid_ie, prsnie, ptimeout_ie, pftie\) == _FAIL\)\) { => if \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) => goto keep_link; => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\);
+guard if \(rtw_tdls_is_driver_setup\(padapter\) && \(tdls_verify_mic\(ptdls_sta->tpk\.kck, 3, plinkid_ie, prsnie, ptimeout_ie, pftie\) == _FAIL\)\) \{ => ret = _FAIL; => goto exit; ahead (ptdls_sta->qos_option = |rtw_tdls_process_vht_(operation|op_mode_notify)\()
+order keep_link: => ret = _FAIL; => goto exit;
+count 2 ^goto keep_link;$
+count 1 ptdls_sta->qos_option =
+never rtw_tdls_process_vht_(operation|op_mode_notify)\(padapter, ptdls_sta, pIE->data

@@ -143,8 +143,8 @@ guard if \(pIE->Length < TDLS_FTIE_MIC_END\) => goto bad_ie; before pftie = \(u8
 guard if \(pIE->Length < TDLS_LINKID_END\) => goto bad_ie; before plinkid_ie = \(u8 \*\)pIE;
 need ^if \(pIE->Length >= 6 && _rtw_memcmp\(\(u8 \*\)pIE \+ 2, WMM_PARA_OUI, 6\) == _TRUE\) \{$
 in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS CONFIG_80211AC_VHT
-guard if \(pIE->Length < TDLS_VHT_OPERATION_END\) => goto bad_ie; before rtw_tdls_process_vht_operation\(
-guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
+guard if \(pIE->Length < TDLS_VHT_OPERATION_END\) => goto bad_ie; before vht_op = pIE->data;
+guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before opmode = pIE->data;
 
 rule a TDLS discovery request reads only whole elements and answers none that holds a link identifier shorter than the three addresses
 in core/rtw_tdls.c On_TDLS_Dis_Req under CONFIG_TDLS
