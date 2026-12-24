@@ -216,6 +216,25 @@ RTW_STAT(tx_failed, counter, interface, frames, air, tx_rpt.fail)	/* frames give
 RTW_STAT(tx_report_requests, counter, device, events, firmware, tx_rpt_requests)	/* requests handed to the firmware of the device */
 RTW_STAT(tx_report_timeouts, counter, device, events, firmware, tx_rpt_timeouts)	/* of those, the ones whose reports did not all come */
 
+/*
+ * The firmware commands (H2C) of the device since it was probed: every one
+ * the driver hands the firmware's mailbox (rate masks, RSSI, media status,
+ * TX report requests, power save, beacon and keep-alive control), as sent or
+ * under the reason it was dropped. A dropped command is not tried again. The
+ * wait is the poll for a free mailbox, under the command mutex every other
+ * command waits on.
+ */
+RTW_STAT(h2c_sent, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.sent))	/* commands written to a mailbox */
+RTW_STAT(h2c_drop_busy, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_busy))	/* dropped: the mailbox was still full after its poll */
+RTW_STAT(h2c_drop_notready, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_notready))	/* dropped: the firmware was not ready (not yet downloaded, or stopped) */
+RTW_STAT(h2c_drop_len, counter, device, events, host, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_len))	/* dropped: no buffer, or longer than a mailbox takes */
+RTW_STAT(h2c_drop_removed, counter, device, events, usb, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_removed))	/* dropped: the device was gone */
+RTW_STAT(h2c_drop_ra, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_ra))	/* of the drops, the rate mask commands (0x40, 0x46) */
+RTW_STAT(h2c_drop_rssi, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_rssi))	/* of the drops, the RSSI updates (0x42) */
+RTW_STAT(h2c_drop_txrpt, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_txrpt))	/* of the drops, the TX report requests (0x43) */
+RTW_STAT(h2c_wait_ns_total, counter, device, ns, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.wait_ns_total))	/* ns of CLOCK_MONOTONIC polling for a free mailbox: over h2c_sent plus h2c_drop_busy, the mean */
+RTW_STAT(h2c_wait_ns_max, gauge, device, ns, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.wait_ns_max))	/* the longest such poll, ns */
+
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 /* the adaptive RX aggregation of the device (rtw_rx_agg.h) */
 RTW_STAT(rx_agg_xfers, counter, device, transfers, usb, dev_rx->rx_agg.xfers)	/* bulk-in transfers that carried data */

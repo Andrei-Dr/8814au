@@ -1244,6 +1244,27 @@ struct rtw_txrpt_ctl {
 	struct delayed_work poll;	/* the driver's own round */
 };
 
+/*
+ * The firmware commands (H2C) of the device and what became of them
+ * (FillH2CCmd_8814()): each command counts once, as sent or under one drop
+ * reason, and a dropped command of the rate control or of the TX report
+ * counts by command too. 64-bit atomics: a drop before the command mutex is
+ * taken can race another caller, and a 32-bit reader must not see a torn
+ * total. Zero from the device's allocation; never reset.
+ */
+struct rtw_h2c_stat {
+	atomic64_t sent;		/* written to a mailbox */
+	atomic64_t drop_notready;	/* the firmware was not ready */
+	atomic64_t drop_len;		/* no buffer, or longer than a mailbox takes */
+	atomic64_t drop_removed;	/* the device was gone */
+	atomic64_t drop_busy;		/* the mailbox was still full after its poll */
+	atomic64_t drop_ra;		/* drops of H2C_MACID_CFG and H2C_RA_MASK_3SS, the rate mask pair */
+	atomic64_t drop_rssi;		/* drops of H2C_RSSI_SETTING */
+	atomic64_t drop_txrpt;		/* drops of H2C_AP_REQ_TXRPT */
+	atomic64_t wait_ns_total;	/* ns spent polling for a free mailbox */
+	atomic64_t wait_ns_max;		/* the longest such poll; written under h2c_fwcmd_mutex only */
+};
+
 struct dvobj_priv {
 	/*-------- below is common data --------*/
 	u8	chip_type;
@@ -1260,6 +1281,8 @@ struct dvobj_priv {
 	_mutex hw_init_mutex;
 	_mutex mon_sniff_mutex; /* the receive filter of a monitor vif beside a station (rtw_hal_mon_sniff_update()) */
 	_mutex h2c_fwcmd_mutex;
+	/* what became of the firmware commands of the device: ethtool -S h2c_* */
+	struct rtw_h2c_stat h2c_stat;
 
 	struct rtw_txrpt_ctl txrpt;
 

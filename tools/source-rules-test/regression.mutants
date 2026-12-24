@@ -5722,3 +5722,27 @@ perl s/\t\t\/\* the rate-adaptation totals, before the firmware can report \(rtw
 mutant regression 3018 (ra-rpt.rules): the account re-inits the totals
 file hal/hal_com.c
 perl s/(\twrite_seqlock\(&r->seq\);\n)(\trtw_ra_rpt_add\(&r->acc, reason, nss, per, bw\);\n)/$1\tif (reason == 0)\n\t\trtw_ra_rpt_init(&r->acc);\n$2/
+
+mutant regression 3019 (h2c-acct.rules): a command the firmware was not ready for is not accounted
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/\t\trtw_h2c_account\(padapter, ElementID, RTW_H2C_DROP_NOTREADY\);\n//
+
+mutant regression 3020 (h2c-acct.rules): a full mailbox's drop is accounted under the reason it was initialized to
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/\t\t\tfate = RTW_H2C_DROP_BUSY;\n//
+
+mutant regression 3021 (h2c-acct.rules): the wait for a mailbox takes in the wait for the command mutex
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/(\t_enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->h2c_fwcmd_mutex\), NULL\);\n)/\tt0 = ktime_to_ns(ktime_get());\n$1/; s/\t\tt0 = ktime_to_ns\(ktime_get\(\)\);\n(\t\tdown = )/$1/
+
+mutant regression 3022 (h2c-acct.rules): a full mailbox is logged without a rate limit
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/ && __ratelimit\(&busy_rs\);/;/
+
+mutant regression 3023 (h2c-acct.rules): the account at exit runs after the command mutex is released
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/(\trtw_h2c_account\(padapter, ElementID, ret == _SUCCESS \? RTW_H2C_SENT : fate\);\n)\n(\t_exit_critical_mutex\([^\n]*\n)/\n$2$1/
+
+mutant regression 3024 (h2c-acct.rules): a dropped second half of the rate mask is not counted as one
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/\tif \(id == H2C_MACID_CFG \|\| id == H2C_RA_MASK_3SS\)/\tif (id == H2C_MACID_CFG)/
