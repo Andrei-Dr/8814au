@@ -2090,21 +2090,27 @@ static int rtw_phydm_sta_ra_vht(struct sta_info *psta)
 u64 rtw_phydm_user_ra_mask(struct cmn_sta_info *sta, u64 mask)
 {
 	struct sta_info *psta = container_of(sta, struct sta_info, cmn);
+	_adapter *adapter = READ_ONCE(psta->padapter);
 	struct rtw_ra_user_mask m;
 
-	rtw_phydm_get_user_ra_mask(psta->padapter, &m);
-	return rtw_ra_mask_user_and(&m, rtw_phydm_user_ra_band(psta->padapter),
-				    rtw_phydm_sta_ra_vht(psta), mask);
+	/* phydm's tick takes no lock of the station table: an entry handed out again has no adapter yet */
+	if (!adapter)
+		return mask;
+	rtw_phydm_get_user_ra_mask(adapter, &m);
+	return rtw_ra_mask_user_and(&m, rtw_phydm_user_ra_band(adapter), rtw_phydm_sta_ra_vht(psta), mask);
 }
 
 /* whether the short guard interval STA supports (SGI) may go to it */
 u8 rtw_phydm_user_ra_sgi(struct cmn_sta_info *sta, u8 sgi)
 {
 	struct sta_info *psta = container_of(sta, struct sta_info, cmn);
+	_adapter *adapter = READ_ONCE(psta->padapter);
 	struct rtw_ra_user_mask m;
 
-	rtw_phydm_get_user_ra_mask(psta->padapter, &m);
-	return rtw_ra_mask_user_sgi(&m, rtw_phydm_user_ra_band(psta->padapter), sgi) ? 1 : 0;
+	if (!adapter)
+		return sgi;
+	rtw_phydm_get_user_ra_mask(adapter, &m);
+	return rtw_ra_mask_user_sgi(&m, rtw_phydm_user_ra_band(adapter), sgi) ? 1 : 0;
 }
 
 /*
