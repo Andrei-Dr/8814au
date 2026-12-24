@@ -149,5 +149,17 @@ mutant "entry: a request from a group address with no entry taken" $R \
 mutant "entry: a request from a station with no entry refused" $R \
 	's/if \(IS_MCAST\(get_sa\(ptr\)\)\) \{/if (!IS_MCAST(get_sa(ptr))) {/'
 
+# the trust test in front of the hand-off
+mutant "trust: a frame its link does not vouch for handed to the handlers" $R \
+	's/\t\tif \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{\n.*?\t\t\}\n//s'
+mutant "trust: a copy behind its packet number handed to the handlers" $R \
+	's/if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\)/if (prframe->u.hdr.trust == RTW_RX_UNVOUCHED)/'
+mutant "trust: a dropped frame not freed" $R \
+	's/(RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);\n)\t\t\trtw_free_recvframe\(prframe, pfree_recv_queue\);\n/$1/'
+mutant "trust: a copy counted as plaintext" $R \
+	's/prframe->u\.hdr\.trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT/RTW_RX_DROP_PLAINTEXT/'
+mutant "trust: a dropped frame not counted" $R \
+	's/\t\t\trtw_rx_drop\(&padapter->recvpriv, prframe->u\.hdr\.trust == RTW_RX_STALE[^\n]*\n//'
+
 rm -rf "$tmp"
 mv_summary

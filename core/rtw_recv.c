@@ -5935,6 +5935,19 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 			+ ETH_TYPE_LEN + PAYLOAD_TYPE_LEN + 1 + pattrib->icv_len &&
 	    (_rtw_memcmp(psnap_type, SNAP_ETH_TYPE_TDLS, ETH_TYPE_LEN)) &&
 	    ((*pcategory == RTW_WLAN_CATEGORY_TDLS) || (*pcategory == RTW_WLAN_CATEGORY_P2P))) {
+		/*
+		 * Only a frame its link vouches for: the handlers act on a frame
+		 * at once (a direct link set up, one torn down), and the gate
+		 * that turns an unprotected frame away on a link with a key for
+		 * it (rtw_rx_gate()) and the replay check of the reordering come
+		 * only after them.
+		 */
+		if (prframe->u.hdr.trust != RTW_RX_TRUSTED) {
+			rtw_rx_drop(&padapter->recvpriv, prframe->u.hdr.trust == RTW_RX_STALE ? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT);
+			rtw_free_recvframe(prframe, pfree_recv_queue);
+			ret = _FAIL;
+			goto _exit_recv_func;
+		}
 		if (OnTDLS(padapter, prframe) == _FAIL) {
 			rtw_free_recvframe(prframe, pfree_recv_queue);
 			ret = _FAIL;

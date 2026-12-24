@@ -5702,3 +5702,19 @@ perl s/(\t\t    \(tdls_verify_mic\(ptdls_sta->tpk\.kck, 3, [^\n]*\n)\t\t\tif \(p
 mutant regression 2562 (tdls-rx.rules): a TDLS setup confirm writes its WMM bit into the entry during the walk again
 file core/rtw_tdls.c
 perl s/\t\t\t\twmm_para = 1;\n/\t\t\t\tptdls_sta->qos_option = _TRUE;\n/
+
+mutant regression 2563 (tdls-rx.rules): a TDLS frame its link does not vouch for is handed to the TDLS handlers again
+file core/rtw_recv.c
+perl s/\t\tif \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{\n.*?\t\t\}\n//s
+
+mutant regression 2564 (tdls-rx.rules): a copy behind its packet number is handed to the TDLS handlers again
+file core/rtw_recv.c
+perl s/if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\)/if (prframe->u.hdr.trust == RTW_RX_UNVOUCHED)/
+
+mutant regression 2565 (tdls-rx.rules): a TDLS frame dropped in front of the handlers is not freed
+file core/rtw_recv.c
+perl s/(RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);\n)\t\t\trtw_free_recvframe\(prframe, pfree_recv_queue\);\n/$1/
+
+mutant regression 2566 (tdls-rx.rules): a TDLS frame dropped in front of the handlers is counted as plaintext when it is a copy
+file core/rtw_recv.c
+perl s/prframe->u\.hdr\.trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT/RTW_RX_DROP_PLAINTEXT/
