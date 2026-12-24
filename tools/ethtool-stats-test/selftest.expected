@@ -13,7 +13,7 @@ the default of the signed row defined outside its #ifndef	rtw_ethtool_stats.h:12
 an URB row with a value of its own	rtw_ethtool_stats.h:187: RTW_STAT_RX_URB(name, unit, domain)
 a statement between the rows	rtw_ethtool_stats.h:217: not a comment, a row or a preprocessor line of the table
 another header included from the table	rtw_ethtool_stats.h:201: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
-a missing #endif	rtw_ethtool_stats.h:413: #undef under a condition
+a missing #endif	rtw_ethtool_stats.h:414: #undef under a condition
 a word defined under an option	rtw_ethtool_stats.h:91: a word defined under a condition
 a unit no row uses	rtw_ethtool_stats.h:91: the word UNIT_bytes is defined and no row uses it
 a scope no row uses	rtw_ethtool_stats.h:85: the word SCOPE_chip is defined and no row uses it
@@ -43,4 +43,4 @@ the options are called decided ahead of the second one	rtw_recv.h: RTW_RECV_STAT
 the options are called decided under a condition	rtw_recv.h: RTW_RECV_STAT_OPTIONS_DECIDED must be defined once, outside any condition, behind the definitions of CONFIG_RTW_RX_URB_RECOVERY and CONFIG_RTW_RX_AGG_ADAPTIVE and ahead of the first expansion of the table
 the options are called decided twice	rtw_recv.h: RTW_RECV_STAT_OPTIONS_DECIDED must be defined once, outside any condition, behind the definitions of CONFIG_RTW_RX_URB_RECOVERY and CONFIG_RTW_RX_AGG_ADAPTIVE and ahead of the first expansion of the table
 an interface reason counted in the walk of a transfer, on the primary's receive state	rtw_ethtool_stats.h:144: DROP_NO_RECVFRAME has the scope primary; the source counts it on the interface of its packet: interface
-a reason of the transfer walk counted on an adapter's receive state	TMP/hal/rtl8814a/usb/usb_ops_linux.c:239: DROP_NO_SKB is counted in the walk of a transfer on &padapter->recvpriv, not on the primary receive state (precvpriv)
+a reason of the transfer walk counted on an adapter's receive state	TMP/hal/rtl8814a/usb/usb_ops_linux.c:241: DROP_NO_SKB is counted in the walk of a transfer on &padapter->recvpriv, not on the primary receive state (precvpriv)

@@ -613,6 +613,21 @@ struct recv_priv {
 	 * (rtw_mon_ampdu_begin()).
 	 */
 	atomic_t	mon_ampdu_session;
+	/*
+	 * Monitor frames delivered after the channel was changed that came in
+	 * a USB transfer completed before the change: labeled with the channel
+	 * of their transfer (rtw_mon_rx_ch()). Written by fill_radiotap_hdr(),
+	 * read by ethtool -S (rx_mon_ch_changed).
+	 */
+	atomic64_t	mon_ch_changed;
+	/*
+	 * The channel the path was on when the transfer being walked
+	 * completed, 0 for a buffer no completion handler filled
+	 * (rtw_mon_rx_ch()). Written by the walk ahead of the transfer's first
+	 * frame; read by the monitor delivery, which runs inside that walk for
+	 * each of its frames.
+	 */
+	u8	rx_walk_ch;
 
 	u64 dbg_rx_drop_count;
 	u64 dbg_rx_ampdu_drop_count;
@@ -792,6 +807,9 @@ static inline u64 rtw_rx_drop_read(const struct recv_priv *recvpriv, enum rtw_rx
 {
 	return (u64)atomic64_read(&recvpriv->rx_drop_cnt[why]);
 }
+
+/* the channel the path was on when a bulk-in transfer completed, kept with the transfer's buffer up to its walk */
+#define RTW_RX_XFER_CH(skb)	((skb)->cb[0])
 
 /* 1: an MPDU that matches the first MPDU of the A-MPDU before it gets that one's signal and bandwidth (rtw_mon_ampdu.h) */
 extern int rtw_mon_ampdu_reuse;

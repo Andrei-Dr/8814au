@@ -252,4 +252,19 @@ mutant "without the parameter a match ends the A-MPDU it matched" \
 	's/(\t\t\tout->ch = st->ch;\n\t\t\})\n/$1 else {\n\t\t\tst->valid = 0;\n\t\t}\n/'
 
 rm -rf "$tmp"
+mutant "a frame is described with the channel of its delivery" \
+	's/return xfer_ch \? xfer_ch : now_ch;/return now_ch;/'
+mutant "a transfer without a channel describes its frames with channel 0" \
+	's/return xfer_ch \? xfer_ch : now_ch;/return xfer_ch;/'
+mutant "a transfer with a channel describes its frames with the channel of the delivery" \
+	's/return xfer_ch \? xfer_ch : now_ch;/return xfer_ch ? now_ch : xfer_ch;/'
+mutant "no frame is counted as one whose channel was changed" \
+	's/return xfer_ch && xfer_ch != now_ch;/return false;/'
+mutant "a frame of a transfer without a channel is counted as one whose channel was changed" \
+	's/return xfer_ch && xfer_ch != now_ch;/return xfer_ch != now_ch;/'
+mutant "every frame of a transfer with a channel is counted as one whose channel was changed" \
+	's/return xfer_ch && xfer_ch != now_ch;/return xfer_ch != 0;/'
+mutant "a frame delivered on the channel of its transfer is the one counted" \
+	's/return xfer_ch && xfer_ch != now_ch;/return xfer_ch \&\& xfer_ch == now_ch;/'
+
 mv_summary

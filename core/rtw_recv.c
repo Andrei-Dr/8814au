@@ -5546,6 +5546,8 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	enum rtw_mon_ampdu_class mc[RTW_MON_AMPDU_IFS];
 	const u8 both = RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF;
 	enum rtw_mon_ampdu_if hdr_if;
+	/* the channel its USB transfer completed on (rtw_mon_rx_ch()); the bulk-in pipe is the primary adapter's */
+	u8 xfer_ch = GET_PRIMARY_ADAPTER(padapter)->recvpriv.rx_walk_ch;
 	bool vif_hdr;
 	struct sk_buff *copy = NULL;
 	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
@@ -5578,7 +5580,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	mf.paggr = pattrib->paggr ? 1 : 0;
 	mf.crc_err = pattrib->crc_err ? 1 : 0;
 	mf.ta = ta;
-	mf.ch = cur_ch;
+	mf.ch = rtw_mon_rx_ch(xfer_ch, cur_ch);
 	mf.rate = pattrib->data_rate;
 	mf.scrambler = pattrib->scrambler;
 	if (mf.physt && mf.bw_known) {
@@ -5670,6 +5672,10 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		if (!*vif_skb)
 			rtw_mon_ampdu_undelivered(&precvpriv->mon_ampdu[RTW_MON_AMPDU_VIF], mc[RTW_MON_AMPDU_VIF]);
 	}
+
+	/* received before a channel change and delivered after it: labeled with the channel of its transfer, and counted */
+	if (rtw_mon_rx_ch_moved(xfer_ch, cur_ch))
+		atomic64_inc(&precvpriv->mon_ch_changed);
 
 	/* the frame goes on to the interfaces (recv_frame_monitor() tested the adapter before) */
 	if (to & RTW_MON_FCSFAIL_IF)

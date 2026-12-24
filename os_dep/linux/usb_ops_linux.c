@@ -1805,6 +1805,8 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			} else {
 				if (qlen >= precvpriv->rx_urb_stats.skbq_hwm)
 					precvpriv->rx_urb_stats.skbq_hwm = qlen + 1;
+				/* the channel its frames are labeled with in monitor mode: this one, not the one at their delivery */
+				RTW_RX_XFER_CH(precvbuf->pskb) = rtw_get_oper_ch(padapter);
 
 				precvbuf->transfer_len = purb->actual_length;
 				skb_put(precvbuf->pskb, purb->actual_length);

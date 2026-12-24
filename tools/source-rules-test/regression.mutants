@@ -5674,3 +5674,19 @@ perl s/\t\t\t\tprecvbuf->pskb->tstamp = usb_rx_stamp\(padapter\);\n(\t\t\t\tskb_
 mutant regression 3046 (rx-stamp.rules): the clock is read while no interface takes monitor frames
 file os_dep/linux/usb_ops_linux.c
 perl s/(\tif \(!rtw_rx_stamp_wanted\(on, MLME_IS_MONITOR\(padapter\), rtw_mon_vif_takes\(padapter\)\)\) \{\n)/\tnow = ktime_get_real();\n$1/
+
+mutant regression 3047 (rx-ch-label.rules): the channel of a transfer is noted behind its queuing, where the walk may already have the buffer
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\t\t\tRTW_RX_XFER_CH\(precvbuf->pskb\) = rtw_get_oper_ch\(padapter\);\n(.*?\t\t\t\tskb_queue_tail\(&precvpriv->rx_skb_queue, precvbuf->pskb\);\n)/$1\t\t\t\tRTW_RX_XFER_CH(precvbuf->pskb) = rtw_get_oper_ch(padapter);\n/s
+
+mutant regression 3048 (rx-ch-label.rules): the walk hands on the channel the path is on now, not the one the transfer completed on
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/\tprecvpriv->rx_walk_ch = pskb \? RTW_RX_XFER_CH\(pskb\) : 0;/\tprecvpriv->rx_walk_ch = rtw_get_oper_ch(padapter);/
+
+mutant regression 3049 (rx-ch-label.rules): the channel of a transfer is written again when its walk begins
+file os_dep/linux/usb_ops_linux.c
+perl s/(\trecvbuf2recvframe\(padapter, pskb\);\n)/\tRTW_RX_XFER_CH(pskb) = rtw_get_oper_ch(padapter);\n$1/
+
+mutant regression 3050 (rx-ch-label.rules): the walk hands the channel on behind the transfer's frames
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/\tprecvpriv->rx_walk_ch = pskb \? RTW_RX_XFER_CH\(pskb\) : 0;\n(.*?)(\n\treturn _SUCCESS;\n\}\n\n\nvoid rtl8814au_xmit_tasklet)/$1\n\tprecvpriv->rx_walk_ch = pskb ? RTW_RX_XFER_CH(pskb) : 0;$2/s

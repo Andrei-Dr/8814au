@@ -200,6 +200,8 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	monitor = MLME_IS_MONITOR(padapter) ? 1 : 0;
 	rtl8814a_rx_agg_init(&agg, pbuf, transfer_len, fcs_len, monitor,
 		monitor || padapter->registrypriv.mp_mode != 0);
+	/* the channel this transfer completed on, none for a buffer no completion handler filled (rtw_mon_rx_ch()) */
+	precvpriv->rx_walk_ch = pskb ? RTW_RX_XFER_CH(pskb) : 0;
 
 	while ((res = rtl8814a_rx_agg_next(&agg, &pkt)) != RTL8814A_RX_END) {
 		/*
