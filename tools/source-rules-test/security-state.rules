@@ -184,10 +184,12 @@ in include/rtw_rx_msdu.h rtw_rx_key_expected
 need ^return cipher_set \|\| ap_bss_keyed;$
 in include/rtw_security.h
 need ^#define rtw_ap_bss_keyed\(adapter\) \(MLME_IS_AP\(adapter\) && \(adapter\)->securitypriv\.dot11AuthAlgrthm == dot11AuthAlgrthm_8021X\)$
+in core/rtw_recv.c rtw_rx_frame_key_expected
+need ^return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, rtw_ap_bss_keyed\(adapter\)\);$
 in core/rtw_recv.c rtw_rx_gate
-call key_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\); inside if \(!pattrib->encrypt\)
+call key_set = rtw_rx_frame_key_expected\(adapter, rframe\); inside if \(!pattrib->encrypt\)
 in core/rtw_recv.c rtw_rx_frame_trust
-call return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\); inside if \(pattrib->encrypt == _NO_PRIVACY_\)
+call return rtw_rx_trust\(0, rtw_rx_frame_key_expected\(adapter, prframe\), 0\); inside if \(pattrib->encrypt == _NO_PRIVACY_\)
 
 rule on an AP whose BSS uses key management the 802.1X port of a station entry is closed from its authentication on, ahead of every answer, and at its association as before
 in core/rtw_mlme_ext.c OnAuth

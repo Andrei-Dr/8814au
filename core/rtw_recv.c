@@ -3520,6 +3520,29 @@ chk_mic:
 }
 
 /*
+ * Whether a key should have protected a data frame that came unprotected
+ * (rtw_rx_key_expected()), asked by the frame's trust (rtw_rx_frame_trust())
+ * and by the delivery gate (rtw_rx_gate()) alike: the link has a cipher for
+ * the frame's kind (pairwise or group, by its receiver address), or this is
+ * an AP's BSS with key management, or, on a protected BSS, a station's TDLS
+ * peer sent it by the direct path, where an honest one sends only under the
+ * key of a link that is set up: a peer still in setup holds no key yet, and
+ * its frames come through the AP.
+ */
+static int rtw_rx_frame_key_expected(_adapter *adapter, union recv_frame *prframe)
+{
+	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
+	u8 cipher = _NO_PRIVACY_;
+	int tdls_direct = 0;
+
+	GET_ENCRY_ALGO((&adapter->securitypriv), prframe->u.hdr.psta, cipher, IS_MCAST(pattrib->ra));
+#ifdef CONFIG_TDLS
+	tdls_direct = rtw_tdls_rx_key_expected(adapter, prframe);
+#endif
+	return rtw_rx_key_expected(cipher != _NO_PRIVACY_ || tdls_direct, rtw_ap_bss_keyed(adapter));
+}
+
+/*
  * The gate every MSDU passes on its way to the stack, alone in a data frame
  * or as a subframe of an A-MSDU (rtw_rx_msdu_gate(): 802.1X port, protection
  * on a link with a key, EAPOL only for this station). ehdr is the MSDU's
@@ -3540,10 +3563,7 @@ static int rtw_rx_gate(_adapter *adapter, union recv_frame *rframe, const u8 *eh
 
 	/* not protected: is there a key that should have protected it? */
 	if (!pattrib->encrypt) {
-		u8 cipher = _NO_PRIVACY_;
-
-		GET_ENCRY_ALGO(psecuritypriv, psta, cipher, IS_MCAST(pattrib->ra));
-		key_set = rtw_rx_key_expected(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed(adapter));
+		key_set = rtw_rx_frame_key_expected(adapter, rframe);
 	}
 
 	/*
@@ -5808,7 +5828,6 @@ exit:
 static enum rtw_rx_trust rtw_rx_frame_trust(_adapter *adapter, union recv_frame *prframe)
 {
 	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
-	u8 cipher = _NO_PRIVACY_;
 	int stale;
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
 	struct recv_reorder_ctrl *preorder_ctrl = prframe->u.hdr.preorder_ctrl;
@@ -5821,8 +5840,7 @@ static enum rtw_rx_trust rtw_rx_frame_trust(_adapter *adapter, union recv_frame 
 
 	/* not protected: is there a key that should have protected it? */
 	if (pattrib->encrypt == _NO_PRIVACY_) {
-		GET_ENCRY_ALGO((&adapter->securitypriv), prframe->u.hdr.psta, cipher, IS_MCAST(pattrib->ra));
-		return rtw_rx_trust(0, rtw_rx_key_expected(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed(adapter)), 0);
+		return rtw_rx_trust(0, rtw_rx_frame_key_expected(adapter, prframe), 0);
 	}
 
 #if defined(CONFIG_80211N_HT) && defined(CONFIG_RECV_REORDERING_CTRL)
@@ -5969,6 +5987,19 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 			+ ETH_TYPE_LEN + PAYLOAD_TYPE_LEN + 1 + pattrib->icv_len &&
 	    (_rtw_memcmp(psnap_type, SNAP_ETH_TYPE_TDLS, ETH_TYPE_LEN)) &&
 	    ((*pcategory == RTW_WLAN_CATEGORY_TDLS) || (*pcategory == RTW_WLAN_CATEGORY_P2P))) {
+		/*
+		 * Only a frame its link vouches for: the handlers act on a frame
+		 * at once (a direct link set up, one torn down), and the gate
+		 * that turns an unprotected frame away on a link with a key for
+		 * it (rtw_rx_gate()) and the replay check of the reordering come
+		 * only after them.
+		 */
+		if (prframe->u.hdr.trust != RTW_RX_TRUSTED) {
+			rtw_rx_drop(&padapter->recvpriv, prframe->u.hdr.trust == RTW_RX_STALE ? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT);
+			rtw_free_recvframe(prframe, pfree_recv_queue);
+			ret = _FAIL;
+			goto _exit_recv_func;
+		}
 		if (OnTDLS(padapter, prframe) == _FAIL) {
 			rtw_free_recvframe(prframe, pfree_recv_queue);
 			ret = _FAIL;

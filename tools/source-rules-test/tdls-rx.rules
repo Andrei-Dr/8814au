@@ -46,10 +46,12 @@ in core/rtw_tdls.c rtw_tdls_set_rsnie under CONFIG_TDLS
 need return rtw_set_ie\(pframe, _RSN_IE_2_, ptdls_sta->TDLS_RSNIE_len, ptdls_sta->TDLS_RSNIE, &\(pattrib->pktlen\)\);$
 never sizeof\(ptdls_sta->TDLS_RSNIE\), ptdls_sta
 in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
-order ptdls_sta->TDLS_RSNIE_len = 0; => for \(j = FIXED_IE; j < parsing_length;\) \{
+need ^u8 rsnie_len = 0;$
 guard if \(ccmp_included == 0\) => txmgmt\.status_code = _STATS_INVALID_RSNIE_;
-then if \(ccmp_included == 0\) => else => ptdls_sta->TDLS_RSNIE_len = copy_len;
-count 1 ptdls_sta->TDLS_RSNIE_len = copy_len;
+then if \(ccmp_included == 0\) => else => rsnie_len = copy_len;
+count 1 rsnie_len = copy_len;
+call ptdls_sta->TDLS_RSNIE_len = rsnie_len; inside if \(ptdls_sta\) \{
+count 1 ptdls_sta->TDLS_RSNIE_len =
 
 rule what a TDLS setup keeps of a peer's vendor attribute is copied only when the attribute holds it, by the size of its place
 in core/rtw_tdls.c rtw_tdls_process_wfd_ie under CONFIG_TDLS CONFIG_WFD
@@ -101,3 +103,84 @@ guard if \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{ => rtw_tdls_t
 count 1 rtw_tdls_teardown_pre_hdl\(
 guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto exit; before ptdls_sta->tdls_sta_state \|= TDLS_INITIATOR_STATE;
 guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto exit; ahead issue_tdls_setup_rsp\(padapter, &txmgmt\);
+
+rule a TDLS setup request writes nothing it carries into a direct link already set up unless it is accepted: the walk reads into the stack, and the entry takes it only behind the drop of a refused one
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
+guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto exit; before (_rtw_memcpy\(ptdls_sta->|ptdls_sta->(TDLS_[A-Za-z_]+|bssratelen) = |rtw_tdls_process_(ht|vht)_cap\(|rtw_tdls_process_wfd_ie\()
+never rtw_tdls_process_(ht|vht)_cap\(padapter, ptdls_sta, pIE->data
+count 1 rtw_tdls_process_ht_cap\(
+count 1 rtw_tdls_process_vht_cap\(
+
+rule a TDLS setup response that fails on a direct link already set up ends nothing and keeps nothing: the link stays with its nonce, key, rates and capabilities, the station still takes the response to setting it up again, and only one that passes is written into the entry
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
+order _rtw_memcpy\(prev_anonce, ptdls_sta->ANonce, 32\); => _rtw_memcpy\(&prev_tpk, &ptdls_sta->tpk, sizeof\(prev_tpk\)\); => _rtw_memcpy\(&status_code, ptr \+ 2, 2\);
+order if \(status_code != 0\) { => if \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) => goto keep_link; => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\);
+order if \(tdls_verify_mic\(ptdls_sta->tpk\.kck, 2, plinkid_ie, prsnie, ptimeout_ie, pftie\) == _FAIL\) { => if \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) => goto keep_link; => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\);
+guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto keep_link; before (issue_tdls_setup_cfm\(|ptdls_sta->bssratelen = |_rtw_memcpy\(ptdls_sta->bssrateset|ptdls_sta->qos_option = |rtw_tdls_process_(ht|vht)_cap\(|rtw_tdls_process_vht_op_mode_notify\(|rtw_tdls_process_wfd_ie\()
+order keep_link: => _rtw_memcpy\(ptdls_sta->ANonce, prev_anonce, 32\); => _rtw_memcpy\(&ptdls_sta->tpk, &prev_tpk, sizeof\(prev_tpk\)\); => ret = _FAIL; => goto exit;
+count 3 ^goto keep_link;$
+count 1 ptdls_sta->qos_option =
+never rtw_tdls_process_(ht|vht)_cap\(padapter, ptdls_sta, pIE->data
+never rtw_tdls_process_vht_op_mode_notify\(padapter, ptdls_sta, pIE->data
+
+rule a TDLS setup confirm that fails on a direct link already set up ends nothing and keeps nothing: the link stays, the station still takes the confirm to the request it took, and only one that passes is written into the entry
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
+order if \(status_code != 0\) { => if \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) => goto keep_link; => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\);
+order if \(rtw_tdls_is_driver_setup\(padapter\) && \(tdls_verify_mic\(ptdls_sta->tpk\.kck, 3, plinkid_ie, prsnie, ptimeout_ie, pftie\) == _FAIL\)\) { => if \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) => goto keep_link; => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\);
+guard if \(rtw_tdls_is_driver_setup\(padapter\) && \(tdls_verify_mic\(ptdls_sta->tpk\.kck, 3, plinkid_ie, prsnie, ptimeout_ie, pftie\) == _FAIL\)\) \{ => ret = _FAIL; => goto exit; ahead (ptdls_sta->qos_option = |rtw_tdls_process_vht_(operation|op_mode_notify)\()
+order keep_link: => ret = _FAIL; => goto exit;
+count 2 ^goto keep_link;$
+count 1 ptdls_sta->qos_option =
+never rtw_tdls_process_vht_(operation|op_mode_notify)\(padapter, ptdls_sta, pIE->data
+
+rule a TDLS frame reaches the TDLS handlers only when its link vouches for it: one unprotected on a link with a key for it, or a copy behind its packet number, is dropped in front of them, counted for what it is, and freed, and OnTDLS has no other caller
+in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
+guard if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{ => rtw_rx_drop\(&padapter->recvpriv, prframe->u\.hdr\.trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\); => rtw_free_recvframe\(prframe, pfree_recv_queue\); => ret = _FAIL; => goto _exit_recv_func; before OnTDLS\(
+order prframe->u\.hdr\.trust = rtw_rx_frame_trust\(padapter, prframe\); => prframe = recvframe_chk_defrag\(padapter, prframe\); => if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{
+in core/rtw_recv.c
+count 2 OnTDLS\(
+
+rule whether TDLS security applies to a setup is asked of the BSS, in one helper, never of the setup frame's own protection: a setup frame that came unprotected on a protected BSS has to carry the security elements and pass the integrity check as a protected one does
+in core/rtw_tdls.c rtw_tdls_bss_cipher under CONFIG_TDLS
+need ^struct sta_info \*psta_ap = rtw_get_stainfo\(&padapter->stapriv, get_bssid\(&padapter->mlmepriv\)\);$
+need ^GET_ENCRY_ALGO\(psecuritypriv, psta_ap, cipher, _FALSE\);$
+need ^return cipher;$
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS CONFIG_WFD
+need ^u8 bss_cipher = rtw_tdls_bss_cipher\(padapter\);$
+count 1 prx_pkt_attrib->encrypt
+count 1 prx_pkt_attrib->encrypt != _AES_
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
+need ^u8 bss_cipher = rtw_tdls_bss_cipher\(padapter\);$
+never prx_pkt_attrib->encrypt
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
+need ^u8 bss_cipher = rtw_tdls_bss_cipher\(padapter\);$
+never prx_pkt_attrib->encrypt
+in core/rtw_tdls.c
+count 4 rtw_tdls_bss_cipher\(padapter\)
+
+rule on a protected BSS a key is expected for every data frame a station's TDLS peer sends by the direct path, whether or not its entry holds the key yet: one that came unprotected is unvouched (the frame's trust and the delivery gate ask one helper), so it reaches no TDLS handler and is not delivered. Only data frames are asked: the management path, where the Discovery Response comes direct before any key exists, never is
+in core/rtw_tdls.c rtw_tdls_rx_key_expected under CONFIG_TDLS
+need ^if \(!MLME_IS_STA\(padapter\) \|\| prframe->u\.hdr\.attrib\.to_fr_ds != 0 \|\| psta == NULL\)$
+need ^if \(_rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\)\)$
+need ^return rtw_tdls_bss_cipher\(padapter\) != _NO_PRIVACY_;$
+in core/rtw_recv.c rtw_rx_frame_key_expected under CONFIG_TDLS
+need ^tdls_direct = rtw_tdls_rx_key_expected\(adapter, prframe\);$
+need ^return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, rtw_ap_bss_keyed\(adapter\)\);$
+in core/rtw_recv.c
+count 1 rtw_tdls_rx_key_expected\(
+count 2 rtw_rx_frame_key_expected\(adapter,
+in core/rtw_tdls.c On_TDLS_Dis_Rsp
+never rtw_tdls_rx_key_expected
+in core/rtw_mlme_ext.c mgt_dispatcher
+need ^On_TDLS_Dis_Rsp\(padapter, precv_frame\);$
+in core/rtw_mlme_ext.c
+never rtw_tdls_rx_key_expected|rtw_rx_frame_key_expected
+
+rule our own Teardown goes by the direct path only to the peer of a link that is set up, where the entry holds the link's key and the frame goes out protected under it as before; to a peer still in setup it goes through the AP, under the BSS key, with its reason unchanged, since a receiver expects a key for every direct-path frame of its TDLS peer. The header follows the receiver chosen
+in core/rtw_tdls.c _issue_tdls_teardown under CONFIG_TDLS
+order if \(ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => _rtw_memcpy\(pattrib->ra, ptxmgmt->peer, ETH_ALEN\); => _rtw_memcpy\(pattrib->ra, get_bssid\(pmlmepriv\), ETH_ALEN\); => update_tdls_attrib\(padapter, pattrib\);
+in core/rtw_xmit.c rtw_make_tdls_wlanhdr under CONFIG_TDLS
+order case TDLS_TEARDOWN: => if \(!_rtw_memcmp\(pattrib->ra, get_bssid\(pmlmepriv\), ETH_ALEN\)\) \{ => _rtw_memcpy\(pwlanhdr->addr1, pattrib->dst, ETH_ALEN\); => SetToDs\(fctrl\);
+need ^if \(pattrib->encrypt\)$
+need ^SetPrivacy\(fctrl\);$
+never _RSON_TDLS_TEAR_UN_RSN_

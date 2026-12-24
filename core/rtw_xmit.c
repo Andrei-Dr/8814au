@@ -2501,7 +2501,8 @@ s32 rtw_make_tdls_wlanhdr(_adapter *padapter , u8 *hdr, struct pkt_attrib *pattr
 		tdls_seq = 1;
 		break;
 	case TDLS_TEARDOWN:
-		if (ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_) {
+		/* by the path _issue_tdls_teardown() chose: direct when its receiver is not the AP */
+		if (!_rtw_memcmp(pattrib->ra, get_bssid(pmlmepriv), ETH_ALEN)) {
 			_rtw_memcpy(pwlanhdr->addr1, pattrib->dst, ETH_ALEN);
 			_rtw_memcpy(pwlanhdr->addr2, pattrib->src, ETH_ALEN);
 			_rtw_memcpy(pwlanhdr->addr3, get_bssid(pmlmepriv), ETH_ALEN);

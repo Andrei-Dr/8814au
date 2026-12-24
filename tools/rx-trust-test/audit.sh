@@ -18,7 +18,10 @@
 #      noted nowhere else;
 #   3. the trust noted is rtw_rx_frame_trust() of the frame:
 #      rtw_rx_trust() with, for a frame that was not protected, whether a
-#      key is expected for it (rtw_rx_key_expected()): the link has a cipher
+#      key is expected for it (rtw_rx_frame_key_expected(), which the
+#      delivery gate asks too, over rtw_rx_key_expected()): on a protected
+#      BSS a station's TDLS peer sends by the direct path only under a key,
+#      held yet or not; else the link has a cipher
 #      for the frame's kind (pairwise or group, by its receiver address), or
 #      this is an AP's BSS with key management, where a station's entry has
 #      no cipher until its key is set and one that never associated has
@@ -127,19 +130,31 @@ audit() {
 		bad=1
 	}
 
-	# 3. the trust: the link's cipher for an unprotected frame, the packet number for a protected one
+	# 3. the trust: whether a key is expected for an unprotected frame (one helper, the delivery gate's too), the packet number for a protected one
 	b=$(body "$recv" rtw_rx_frame_trust)
 	echo "$b" | awk '
 		/if \(pattrib->encrypt == _NO_PRIVACY_\) \{/ { u = NR; in_u = 1 }
-		in_u && /GET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);/ { a = 1 }
-		in_u && /return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/ { t = 1 }
+		in_u && /return rtw_rx_trust\(0, rtw_rx_frame_key_expected\(adapter, prframe\), 0\);/ { t = 1 }
 		in_u && /^\t\}/ { in_u = 0 }
-		END { exit !(u && a && t) }' || {
-		echo "rtw_rx_frame_trust(): a frame that was not protected must be judged by the link's cipher for its kind and, on an AP, by the BSS's key management"
+		END { exit !(u && t) }' || {
+		echo "rtw_rx_frame_trust(): a frame that was not protected must be judged by whether a key is expected for it (rtw_rx_frame_key_expected())"
 		bad=1
 	}
-	echo "$b" | grep -Fq 'u8 cipher = _NO_PRIVACY_;' || {
-		echo "rtw_rx_frame_trust(): the cipher must start as none (the macro leaves it alone for a mode it does not know)"
+	k=$(body "$recv" rtw_rx_frame_key_expected)
+	echo "$k" | awk '
+		/GET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);/ { a = NR }
+		/return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, rtw_ap_bss_keyed\(adapter\)\);/ { t = NR }
+		END { exit !(a && t && a < t) }' || {
+		echo "rtw_rx_frame_key_expected(): a frame that was not protected must be judged by the link's cipher for its kind, on an AP by the BSS's key management, and on a protected BSS by whether a station's TDLS peer sent it by the direct path"
+		bad=1
+	}
+	echo "$k" | grep -Fq 'u8 cipher = _NO_PRIVACY_;' || {
+		echo "rtw_rx_frame_key_expected(): the cipher must start as none (the macro leaves it alone for a mode it does not know)"
+		bad=1
+	}
+	g=$(body "$recv" rtw_rx_gate)
+	echo "$g" | grep -Fq 'key_set = rtw_rx_frame_key_expected(adapter, rframe);' || {
+		echo "rtw_rx_gate(): a frame that was not protected must be judged by the helper its trust is judged by"
 		bad=1
 	}
 	echo "$b" | awk '
@@ -315,11 +330,15 @@ negative "a new station'\''s per-TID memories are left as allocated" \
 negative "group frames share the memory of unicast ones" \
 	's/prxseq = &psta->sta_recvpriv.bmc_tid_rxseq\[pattrib->priority\];/prxseq = \&psta->sta_recvpriv.rxcache.tid_rxseq[pattrib->priority];/'
 negative "an unprotected frame is trusted whatever the link" \
-	's/return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/return RTW_RX_TRUSTED;/'
+	's/return rtw_rx_trust\(0, rtw_rx_frame_key_expected\(adapter, prframe\), 0\);/return RTW_RX_TRUSTED;/'
 negative "an unprotected frame is judged by its station entry'\''s cipher alone, which an AP'\''s station has only with its key" \
-	's/return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/return rtw_rx_trust(0, cipher != _NO_PRIVACY_, 0);/'
+	's/return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, rtw_ap_bss_keyed\(adapter\)\);/return cipher != _NO_PRIVACY_ || tdls_direct;/'
+negative "a direct-path frame of a station's TDLS peer is judged by its entry alone" \
+	's/ \|\| tdls_direct, rtw_ap_bss_keyed/, rtw_ap_bss_keyed/'
+negative "the delivery gate asks a question of its own" \
+	's/key_set = rtw_rx_frame_key_expected\(adapter, rframe\);/key_set = 0;/'
 negative "the link's cipher is not asked" \
-	's/\t\tGET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);\n//'
+	's/\tGET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);\n//'
 negative "the cipher asked is always the pairwise one" \
 	's/GET_ENCRY_ALGO\(\(&adapter->securitypriv\), prframe->u.hdr.psta, cipher, IS_MCAST\(pattrib->ra\)\);/GET_ENCRY_ALGO((\&adapter->securitypriv), prframe->u.hdr.psta, cipher, 0);/'
 negative "no protected frame is stale" \

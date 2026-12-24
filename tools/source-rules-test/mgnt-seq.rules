@@ -81,7 +81,7 @@ count 0 rtw_seq_next\(&pmlmeext->mgnt_seq\)
 # The information elements of a TDLS setup request and a setup response are
 # the sender's: each element's length is the sender's word. The rate lists go
 # into a 16-byte array and from there into the station's 16-byte rate set; the
-# RSN element of a request goes into the 20-byte field the station entry holds
+# RSN element of a request goes into a 20-byte copy the size of the station entry's field
 # it in; every element is read only where the frame holds all of it.
 rule a TDLS setup request stores no more of the rate lists and the RSN element than their arrays hold, and reads only the elements the frame holds whole
 in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
@@ -89,14 +89,14 @@ never _rtw_memcpy\(supportRate, pIE->data, pIE->Length\)
 never _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, pIE->Length\)
 never supportRateNum = pIE->Length;
 never supportRateNum \+= pIE->Length;
-never _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, pIE->Length\)
+never _rtw_memcpy\(rsnie, pIE->data, pIE->Length\)
 order copy_len = \(pIE->Length < sizeof\(supportRate\)\) \? pIE->Length : sizeof\(supportRate\); => _rtw_memcpy\(supportRate, pIE->data, copy_len\); => supportRateNum = copy_len;
 order copy_len = \(pIE->Length < sizeof\(supportRate\) - supportRateNum\) \? pIE->Length : sizeof\(supportRate\) - supportRateNum; => _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\); => supportRateNum \+= copy_len;
-order copy_len = \(pIE->Length < sizeof\(ptdls_sta->TDLS_RSNIE\)\) \? pIE->Length : sizeof\(ptdls_sta->TDLS_RSNIE\); => _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\);
+order copy_len = \(pIE->Length < sizeof\(rsnie\)\) \? pIE->Length : sizeof\(rsnie\); => _rtw_memcpy\(rsnie, pIE->data, copy_len\);
 need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
 never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
 guard if \(pIE == NULL\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before switch \(pIE->ElementID\)
-guard if \(pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\);
+guard if \(pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcpy\(rsnie, pIE->data, copy_len\);
 guard if \(pairwise_count > \(pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END\) / 4\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before for \(k = 0; k < pairwise_count; k\+\+\)
 guard if \(pIE->Length < TDLS_FTIE_SNONCE_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcpy\(SNonce, \(ptr \+ j \+ 52\), 32\);
 guard if \(pIE->Length < TDLS_TIMEOUT_IE_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before timeout_interval = cpu_to_le32
@@ -120,7 +120,7 @@ guard if \(pIE->Length < TDLS_TIMEOUT_IE_END\) => goto bad_ie; before timeout_in
 guard if \(pIE->Length < TDLS_LINKID_END\) => goto bad_ie; before plinkid_ie = \(u8 \*\)pIE;
 need ^if \(pIE->Length >= 6 && _rtw_memcmp\(\(u8 \*\)pIE \+ 2, WMM_INFO_OUI, 6\) == _TRUE\) \{$
 in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS CONFIG_80211AC_VHT
-guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
+guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before opmode = pIE->data;
 
 # What the walks read in an element is read only when the element's own length
 # holds it, and an element that does not lie whole inside the frame is not
@@ -143,8 +143,8 @@ guard if \(pIE->Length < TDLS_FTIE_MIC_END\) => goto bad_ie; before pftie = \(u8
 guard if \(pIE->Length < TDLS_LINKID_END\) => goto bad_ie; before plinkid_ie = \(u8 \*\)pIE;
 need ^if \(pIE->Length >= 6 && _rtw_memcmp\(\(u8 \*\)pIE \+ 2, WMM_PARA_OUI, 6\) == _TRUE\) \{$
 in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS CONFIG_80211AC_VHT
-guard if \(pIE->Length < TDLS_VHT_OPERATION_END\) => goto bad_ie; before rtw_tdls_process_vht_operation\(
-guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
+guard if \(pIE->Length < TDLS_VHT_OPERATION_END\) => goto bad_ie; before vht_op = pIE->data;
+guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before opmode = pIE->data;
 
 rule a TDLS discovery request reads only whole elements and answers none that holds a link identifier shorter than the three addresses
 in core/rtw_tdls.c On_TDLS_Dis_Req under CONFIG_TDLS
@@ -219,14 +219,14 @@ guard if \(body_len < 5\) \{ => ret = _FAIL; => break; before if \(_rtw_memcmp\(
 # the frame carried, and a link that is encrypted is refused when the frame
 # carries none: the nonce arrays on the stack start at zero and are written
 # only by that element.
-rule a TDLS setup request keeps a nonce only from a fast transition element it read, and is refused when the link is encrypted and it holds none
+rule a TDLS setup request keeps a nonce only from a fast transition element it read, and is refused on a protected BSS when it holds none
 in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
 need ^u8 SNonce\[32\] = \{0\};$
 need ^ft_included = 1;$
-guard if \(txmgmt\.status_code == _STATS_SUCCESSFUL_ && prx_pkt_attrib->encrypt && ft_included == 0\) => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; before _rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\);
+guard if \(txmgmt\.status_code == _STATS_SUCCESSFUL_ && bss_cipher && ft_included == 0\) => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; before _rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\);
 call _rtw_memcpy\(ptdls_sta->SNonce, SNonce, 32\); inside if \(ft_included\)
 
-rule a TDLS setup response keeps a nonce only from a fast transition element it read, and is refused when the link is encrypted and it holds none
+rule a TDLS setup response keeps a nonce only from a fast transition element it read, and is refused on a protected BSS when it holds none
 in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
 need ^u8 ANonce\[32\] = \{0\};$
-guard if \(prx_pkt_attrib->encrypt && pftie == NULL\) => goto bad_ie; before _rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);
+guard if \(bss_cipher && pftie == NULL\) => goto bad_ie; before _rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);

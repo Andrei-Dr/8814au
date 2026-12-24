@@ -1294,11 +1294,11 @@ perl s/\t\t\t\tif \(attr && attr_len > 4\)\n(\t\t\t\t\t\*\(attr \+ 4\) = 0;\n)/\
 
 mutant regression 720 (security-state.rules): the delivery gate asks only the station entry for a cipher, and on an AP with WPA2 an entry that never associated passes plaintext
 file core/rtw_recv.c
-perl s/key_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\);/key_set = cipher != _NO_PRIVACY_;/
+perl s/key_set = rtw_rx_frame_key_expected\(adapter, rframe\);/key_set = psta->dot118021XPrivacy != _NO_PRIVACY_;/
 
 mutant regression 721 (security-state.rules): the trust of an unprotected frame asks only the station entry for a cipher, and anyone's frame in a station's name counts as the station's until its key is set
 file core/rtw_recv.c
-perl s/return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/return rtw_rx_trust(0, cipher != _NO_PRIVACY_, 0);/
+perl s/return rtw_rx_trust\(0, rtw_rx_frame_key_expected\(adapter, prframe\), 0\);/return rtw_rx_trust(0, prframe->u.hdr.psta->dot118021XPrivacy != _NO_PRIVACY_, 0);/
 
 mutant regression 722 (security-state.rules): every interface with key management counts as an AP's BSS, and a station side's link is asked the AP's question
 file include/rtw_security.h
@@ -1786,7 +1786,7 @@ perl s/\tport_open = (!\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAl
 
 mutant regression 892 (security-state.rules): the gate closes a stopping AP's port only for a frame that came unprotected: what waited in a reorder queue under a key is delivered while the BSS is torn down
 file core/rtw_recv.c
-perl s/(\t\tkey_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\);\n)\t\}\n\n(\t\/\*\n\t \* An AP that stops has closed every port.*?\*\/\n)\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tport_open = 0;\n/$1\t\tif (rtw_ap_stopping(adapter))\n\t\t\tport_open = 0;\n\t}\n/s
+perl s/(\t\tkey_set = rtw_rx_frame_key_expected\(adapter, rframe\);\n)\t\}\n\n(\t\/\*\n\t \* An AP that stops has closed every port.*?\*\/\n)\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tport_open = 0;\n/$1\t\tif (rtw_ap_stopping(adapter))\n\t\t\tport_open = 0;\n\t}\n/s
 
 mutant regression 893 (security-state.rules): a stopping AP refuses an authentication only while its settings still say key management, which they no longer do behind the clear: the refusal is void exactly where it is needed
 file core/rtw_mlme_ext.c
@@ -3277,7 +3277,7 @@ perl s/(\nstatic int rtw_get_sta_wpaie\(.*?)check_fwstate\(pmlmepriv, WIFI_AP_ST
 
 mutant regression 2144 (mgnt-seq.rules): the setup request copies the sender's length again into the rate array and the RSN field
 file core/rtw_tdls.c
-perl s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\)/$1_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, pIE->Length)/s
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\)/$1_rtw_memcpy(supportRate + supportRateNum, pIE->data, pIE->Length)/s; s/(\nsint On_TDLS_Setup_Req\(.*?)_rtw_memcpy\(rsnie, pIE->data, copy_len\)/$1_rtw_memcpy(rsnie, pIE->data, pIE->Length)/s
 
 mutant regression 2145 (mgnt-seq.rules): the setup response copies the sender's length again into the rate array
 file core/rtw_tdls.c
@@ -3377,7 +3377,7 @@ perl s/(\nsint On_TDLS_Setup_Req\(.*?)(\t\/\* a frame that does not hold its dia
 
 mutant regression 2441 (mgnt-seq.rules): the setup request refuses an encrypted request that carries the fast transition element instead of one that does not
 file core/rtw_tdls.c
-perl s/(\nsint On_TDLS_Setup_Req\(.*?prx_pkt_attrib->encrypt && ft_included) == 0\)/$1 == 1)/s
+perl s/(\nsint On_TDLS_Setup_Req\(.*?bss_cipher && ft_included) == 0\)/$1 == 1)/s
 
 mutant regression 2442 (mgnt-seq.rules): the setup request copies the nonce into the entry whether or not the frame carried one
 file core/rtw_tdls.c
@@ -3389,11 +3389,11 @@ perl s/(\nint On_TDLS_Setup_Rsp\(.*?\tif \(parsing_length < )4(\)\n\t\tgoto bad_
 
 mutant regression 2444 (mgnt-seq.rules): the setup response keeps the nonce of the frame before it tests whether the frame carried one
 file core/rtw_tdls.c
-perl s/(\tif \(prx_pkt_attrib->encrypt && pftie == NULL\)\n\t\tgoto bad_ie;\n\n)(\tptdls_sta->bssratelen = supportRateNum;\n\t_rtw_memcpy\(ptdls_sta->bssrateset, supportRate, supportRateNum\);\n\t_rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);\n)/$2$1/
+perl s/(\tif \(bss_cipher && pftie == NULL\)\n\t\tgoto bad_ie;\n\n)(\t_rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);\n)/$2$1/
 
 mutant regression 2445 (mgnt-seq.rules): the setup response refuses an encrypted response that carries the fast transition element instead of one that does not
 file core/rtw_tdls.c
-perl s/(prx_pkt_attrib->encrypt && pftie) == NULL\)/$1 != NULL)/
+perl s/(bss_cipher && pftie) == NULL\)/$1 != NULL)/
 
 mutant regression 2446 (mgnt-seq.rules): the discovery request reads its dialog token before it tests whether the frame holds it
 file core/rtw_tdls.c
@@ -4865,15 +4865,15 @@ perl s/_RSN_IE_2_, ptdls_sta->TDLS_RSNIE_len, ptdls_sta->TDLS_RSNIE,/_RSN_IE_2_,
 
 mutant regression 2395 (tdls-rx.rules): a TDLS setup request starts with what an earlier one kept
 file core/rtw_tdls.c
-perl s/\t\t\/\* nothing of an earlier request is echoed \*\/\n\t\tptdls_sta->TDLS_RSNIE_len = 0;\n//
+perl s/\t\tptdls_sta->TDLS_RSNIE_len = rsnie_len;\n/\t\tif (rsnie_len)\n\t\t\tptdls_sta->TDLS_RSNIE_len = rsnie_len;\n/
 
 mutant regression 2396 (tdls-rx.rules): a TDLS setup request the station refuses for its element still sets what the answer echoes
 file core/rtw_tdls.c
-perl s/(\t+txmgmt\.status_code = _STATS_INVALID_RSNIE_;\n)\t+else\n(\t+ptdls_sta->TDLS_RSNIE_len = copy_len;\n)/$1$2/
+perl s/(\t+txmgmt\.status_code = _STATS_INVALID_RSNIE_;\n)\t+else\n(\t+rsnie_len = copy_len;\n)/$1$2/
 
 mutant regression 2397 (tdls-rx.rules): a TDLS setup answer echoes a length other than the one the copy kept
 file core/rtw_tdls.c
-perl s/ptdls_sta->TDLS_RSNIE_len = copy_len;/ptdls_sta->TDLS_RSNIE_len = pIE->Length;/
+perl s/rsnie_len = copy_len;/rsnie_len = pIE->Length;/
 
 mutant regression 2344 (tdls-rx.rules): a peer's attribute is copied whatever its length
 file core/rtw_tdls.c
@@ -5695,6 +5695,78 @@ mutant regression 2506 (ap-start.rules): a beacon set again for a BSS that is up
 file core/rtw_ap.c
 perl s/if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{/if (no_pick && parm->req_ch == 0) {/
 
+mutant regression 2529 (tdls-rx.rules): a TDLS setup request copies its RSN element into the entry during the walk again
+file core/rtw_tdls.c
+perl s/(\t+)_rtw_memcpy\(rsnie, pIE->data, copy_len\);\n/$1_rtw_memcpy(rsnie, pIE->data, copy_len);\n$1_rtw_memcpy(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len);\n/
+
+mutant regression 2530 (tdls-rx.rules): a TDLS setup request runs the HT capability processor on the entry during the walk again
+file core/rtw_tdls.c
+perl s/(\t+)ht_cap = pIE->data;\n\t+ht_cap_len = pIE->Length;\n/$1rtw_tdls_process_ht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);\n/
+
+mutant regression 2531 (tdls-rx.rules): a TDLS setup request runs the VHT capability processor on the entry during the walk again
+file core/rtw_tdls.c
+perl s/(\t+)vht_cap = pIE->data;\n\t+vht_cap_len = pIE->Length;\n/$1rtw_tdls_process_vht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);\n/
+
+mutant regression 2532 (tdls-rx.rules): a TDLS setup request writes what it carries into the entry ahead of the drop of one refused on a link set up
+file core/rtw_tdls.c
+perl s/(\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n\n)(\t\t\/\*[^\n]*\*\/\n\t\t_rtw_memcpy\(ptdls_sta->TDLS_RSNIE, rsnie, rsnie_len\);\n\t\tptdls_sta->TDLS_RSNIE_len = rsnie_len;\n)/$2$1/
+
+mutant regression 2533 (tdls-rx.rules): a TDLS setup response refused by status on a direct link set up tears the link down again
+file core/rtw_tdls.c
+perl s/\t\t\/\* on a direct link set up, a refusal ends only the setting up again \*\/\n\t\tif \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\n\t\t\tgoto keep_link;\n//
+
+mutant regression 2534 (tdls-rx.rules): a TDLS setup response whose integrity check fails on a direct link set up tears the link down again
+file core/rtw_tdls.c
+perl s/\n\t\t\t\t\tif \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\n\t\t\t\t\t\tgoto keep_link;\n/\n/
+
+mutant regression 2555 (tdls-rx.rules): a TDLS setup response refused for its cipher on a direct link set up is answered and written into the entry again
+file core/rtw_tdls.c
+perl s/\t\/\* a response refused on a direct link set up is dropped unanswered \(keep_link\) \*\/\n\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\tgoto keep_link;\n\n//
+
+mutant regression 2556 (tdls-rx.rules): a TDLS setup response that fails on a direct link set up leaves the key it made in the entry
+file core/rtw_tdls.c
+perl s/\t_rtw_memcpy\(&ptdls_sta->tpk, &prev_tpk, sizeof\(prev_tpk\)\);\n//
+
+mutant regression 2557 (tdls-rx.rules): a TDLS setup response writes its rates into the entry ahead of its integrity check again
+file core/rtw_tdls.c
+perl s/(\t_rtw_memcpy\(ptdls_sta->ANonce, ANonce, 32\);\n)(.*?)(\tptdls_sta->bssratelen = supportRateNum;\n\t_rtw_memcpy\(ptdls_sta->bssrateset, supportRate, supportRateNum\);\n)/$3$1$2/s
+
+mutant regression 2558 (tdls-rx.rules): a TDLS setup response runs the HT capability processor on the entry during the walk again
+file core/rtw_tdls.c
+perl s/\n\t\t\tht_cap = pIE->data;\n\t\t\tht_cap_len = pIE->Length;\n/\n\t\t\trtw_tdls_process_ht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);\n/
+
+mutant regression 2559 (tdls-rx.rules): a TDLS setup response runs the operating mode processor on the entry during the walk again
+file core/rtw_tdls.c
+perl s/\n\t\t\topmode = pIE->data;\n\t\t\topmode_len = pIE->Length;\n/\n\t\t\trtw_tdls_process_vht_op_mode_notify(padapter, ptdls_sta, pIE->data, pIE->Length);\n/
+
+mutant regression 2560 (tdls-rx.rules): a TDLS setup confirm refused by status on a direct link set up tears the link down again
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Cfm\(.*?)\t\t\/\* on a direct link set up, a refusal ends only the setting up again \*\/\n\t\tif \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\n\t\t\tgoto keep_link;\n/$1/s
+
+mutant regression 2561 (tdls-rx.rules): a TDLS setup confirm whose integrity check fails on a direct link set up tears the link down again
+file core/rtw_tdls.c
+perl s/(\t\t    \(tdls_verify_mic\(ptdls_sta->tpk\.kck, 3, [^\n]*\n)\t\t\tif \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\n\t\t\t\tgoto keep_link;\n/$1/
+
+mutant regression 2562 (tdls-rx.rules): a TDLS setup confirm writes its WMM bit into the entry during the walk again
+file core/rtw_tdls.c
+perl s/\t\t\t\twmm_para = 1;\n/\t\t\t\tptdls_sta->qos_option = _TRUE;\n/
+
+mutant regression 2563 (tdls-rx.rules): a TDLS frame its link does not vouch for is handed to the TDLS handlers again
+file core/rtw_recv.c
+perl s/\t\tif \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{\n.*?\t\t\}\n//s
+
+mutant regression 2564 (tdls-rx.rules): a copy behind its packet number is handed to the TDLS handlers again
+file core/rtw_recv.c
+perl s/if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\)/if (prframe->u.hdr.trust == RTW_RX_UNVOUCHED)/
+
+mutant regression 2565 (tdls-rx.rules): a TDLS frame dropped in front of the handlers is not freed
+file core/rtw_recv.c
+perl s/(RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\);\n)\t\t\trtw_free_recvframe\(prframe, pfree_recv_queue\);\n/$1/
+
+mutant regression 2566 (tdls-rx.rules): a TDLS frame dropped in front of the handlers is counted as plaintext when it is a copy
+file core/rtw_recv.c
+perl s/prframe->u\.hdr\.trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT/RTW_RX_DROP_PLAINTEXT/
+
 mutant regression 2567 (ap-start.rules): a start that did not start leaves the content of its beacon switched on
 file core/rtw_ap.c
 perl s/\t\tpmlmeext->bstart_bss = bstart_bss_was;\n//
@@ -5726,3 +5798,35 @@ perl s/\n\t\t\t\t\t&& !rtw_sa_query_owes\(psta\);/;/
 mutant regression 2574 (sa-query-doze.rules): a trigger answered with a QoS null clears the TIM bit outside the xmit lock's hold
 file core/rtw_recv.c
 perl s/(\t\t\t\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n)(\t\t\t\tcleared = [^\n]*\n\t[^\n]*\n\t\t\t\tif \(cleared\)\n\t\t\t\t\trtw_tim_map_clear\([^\n]*\n)/$2$1/
+
+mutant regression 2577 (tdls-rx.rules): a TDLS setup request asks the frame's own protection whether TDLS security applies again
+file core/rtw_tdls.c
+perl s/(\nsint On_TDLS_Setup_Req\(.*?)if \(bss_cipher\) \{/$1if (prx_pkt_attrib->encrypt) {/s
+
+mutant regression 2578 (tdls-rx.rules): a TDLS setup response asks the frame's own protection whether to check its integrity again
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Rsp\(.*?)if \(bss_cipher\) \{/$1if (prx_pkt_attrib->encrypt) {/s
+
+mutant regression 2579 (tdls-rx.rules): a TDLS setup confirm asks the frame's own protection whether to check its integrity again
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Cfm\(.*?)if \(bss_cipher\) \{/$1if (prx_pkt_attrib->encrypt) {/s
+
+mutant regression 2580 (tdls-rx.rules): the helper answers that no TDLS security applies whatever the BSS
+file core/rtw_tdls.c
+perl s/\tGET_ENCRY_ALGO\(psecuritypriv, psta_ap, cipher, _FALSE\);\n//
+
+mutant regression 2581 (tdls-rx.rules): a direct-path data frame of a station's TDLS peer whose entry holds no key yet is the peer's again on a protected BSS: its TDLS frames reach the handlers and its plain data is delivered
+file core/rtw_recv.c
+perl s/return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, rtw_ap_bss_keyed\(adapter\)\);/return rtw_rx_key_expected(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed(adapter));/
+
+mutant regression 2582 (tdls-rx.rules): the management path asks too, and a Discovery Response by the direct path before any key is dropped
+file core/rtw_mlme_ext.c
+perl s/(\t+)On_TDLS_Dis_Rsp\(padapter, precv_frame\);/$1if (!rtw_tdls_rx_key_expected(padapter, precv_frame))\n$1\tOn_TDLS_Dis_Rsp(padapter, precv_frame);/
+
+mutant regression 2583 (tdls-rx.rules): our own Teardown to a peer still in setup goes by the direct path again, unprotected, where the peer turns it away
+file core/rtw_tdls.c
+perl s/if \(ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)/if (ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_)/
+
+mutant regression 2584 (tdls-rx.rules): a Teardown on a link that is set up, keyed, no longer goes by the direct path: the header sends it to the AP
+file core/rtw_xmit.c
+perl s/if \(!_rtw_memcmp\(pattrib->ra, get_bssid\(pmlmepriv\), ETH_ALEN\)\) \{/if (0) {/
