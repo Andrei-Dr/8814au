@@ -5682,3 +5682,8 @@ perl s/\tinfo->phc_index = -1;\n\treturn 0;/\tinfo->so_timestamping |= SOF_TIMES
 mutant regression 3128 (inject-tstamp.rules): every interface says it gives software transmit stamps, in monitor mode or not
 file os_dep/linux/os_intfs.c
 perl s/\tif \(MLME_IS_MONITOR\(padapter\)\)\n\t\treturn ethtool_op_get_ts_info\(ndev, info\);/\treturn ethtool_op_get_ts_info(ndev, info);/
+
+mutant regression 3129 (inject-tstamp.rules): the transmit side goes away with the injected frames a transfer still kept or collecting holds
+file core/rtw_xmit.c
+perl s/\t\trtw_inject_tstamp_drop\(rtw_inject_tstamp_take\(&pxmitbuf->inject_tstamp\)\);\n(\t\trtw_os_xmit_resource_free\(padapter, pxmitbuf, \(XMIT_EXTBUF_SHARE_SZ)/$1/
+
