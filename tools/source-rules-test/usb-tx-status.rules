@@ -1,0 +1,22 @@
+# The completion of a bulk-out transfer and what its status says about the
+# device. The class of a status is rtw_usb_tx_status_class()
+# (include/rtw_usb_tx_status.h, tools/usb-tx-status-test). Only a device or a
+# host controller that is gone stops the adapter: -ESHUTDOWN stops the
+# driver, -ENODEV marks the adapter removed, as before. A transfer the bus or
+# the host controller failed (-EPROTO, -EILSEQ, -ETIME and every other
+# status the table does not name) used to mark the adapter removed, which
+# nothing clears while the interface stays up: one such error ended the
+# session. It is counted now, and the buffer goes back as on success. The
+# USB core's disconnect callback stays the authority on a removal.
+
+rule a failed bulk-out transfer stops the adapter only when the device or the host controller is gone: a transfer the bus failed is counted and the device stays
+in os_dep/linux/usb_ops_linux.c usb_write_port_complete
+count 1 ^cls = rtw_usb_tx_status_class\(purb->status\);$
+guard if \(cls == RTW_USB_TX_STOPPED\) => goto check_completion;
+guard if \(cls == RTW_USB_TX_GONE\) \{ => goto check_completion;
+order if \(cls == RTW_USB_TX_GONE\) \{ => if \(purb->status == -ESHUTDOWN\) => rtw_set_drv_stopped\(padapter\);
+order if \(cls == RTW_USB_TX_GONE\) \{ => rtw_set_surprise_removed\(padapter\); => goto check_completion;
+guard if \(purb->status == -ESHUTDOWN\) => rtw_set_drv_stopped\(padapter\);
+count 1 rtw_set_surprise_removed\(
+count 1 rtw_set_drv_stopped\(
+order cls = rtw_usb_tx_status_class\(purb->status\); => if \(cls == RTW_USB_TX_STOPPED\) => if \(cls == RTW_USB_TX_GONE\) \{ => ATOMIC_INC\(cls == RTW_USB_TX_STALL \? &pxmitpriv->tx_urb_err_stall : &pxmitpriv->tx_urb_err_transient\);
