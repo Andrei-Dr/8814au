@@ -237,6 +237,30 @@ RTW_STAT(tx_drop_frag, counter, interface, frames, host, ATOMIC_READ(&tx->tx_fra
 RTW_STAT(bf_su_bfee, gauge, device, stations, policy, rtw_phydm_su_bfee_peers(self))	/* beamformer peers that have an entry (we are their beamformee) */
 RTW_STAT(bf_ndpa_rx, counter, interface, frames, air, self->mlmeextpriv.ndpa_rx_cnt)	/* sounding announcements linked stations addressed to us */
 
+/*
+ * The firmware's rate-adaptation reports (C2H 0x0C) since the adapter was
+ * probed, of every station it reports on: the firmware's own rate control,
+ * read as it decides. A report gives the reason for its last decision, the
+ * rate (its streams here) and, when 7 bytes or longer, the PER and the width.
+ * The reason rows count byte 3's six named values; a report with any other
+ * (0 among them) counts in ra_reports only, as one shorter than 7 bytes does
+ * in the width rows. Reports of a 4-stream rate count in no stream row.
+ */
+RTW_STAT(ra_reports, counter, device, events, firmware, ra.reports)	/* rate-adaptation reports from the firmware */
+RTW_STAT(ra_per, gauge, device, index, air, ra.per)	/* the packet error ratio of the last report that carried one, as the firmware gives it (taken as 1 % per unit, not confirmed); 255 before any did */
+RTW_STAT(ra_rsn_fixed, counter, device, events, policy, ra.rsn[RTW_RA_RSN_FIXED])	/* reports of a fixed rate (reason 0xff) */
+RTW_STAT(ra_rsn_try_ok, counter, device, events, policy, ra.rsn[RTW_RA_RSN_TRY_OK])	/* reports of a try at a higher rate that succeeded (reason 1) */
+RTW_STAT(ra_rsn_try_fail, counter, device, events, policy, ra.rsn[RTW_RA_RSN_TRY_FAIL])	/* reports of a try that failed, tried again (reason 2) */
+RTW_STAT(ra_rsn_rate_back, counter, device, events, policy, ra.rsn[RTW_RA_RSN_RATE_BACK])	/* reports of a step back to a lower rate (reason 3) */
+RTW_STAT(ra_rsn_start_rssi, counter, device, events, policy, ra.rsn[RTW_RA_RSN_START_RSSI])	/* reports of a start rate chosen by the RSSI (reason 4) */
+RTW_STAT(ra_rsn_try, counter, device, events, policy, ra.rsn[RTW_RA_RSN_TRY])	/* reports of a try rate (reason 5) */
+RTW_STAT(ra_nss1, counter, device, events, policy, ra.nss[0])	/* reports of a 1-stream rate, legacy rates included */
+RTW_STAT(ra_nss2, counter, device, events, policy, ra.nss[1])	/* reports of a 2-stream rate */
+RTW_STAT(ra_nss3, counter, device, events, policy, ra.nss[2])	/* reports of a 3-stream rate */
+RTW_STAT(ra_bw20, counter, device, events, policy, ra.bw[0])	/* reports at 20 MHz */
+RTW_STAT(ra_bw40, counter, device, events, policy, ra.bw[1])	/* reports at 40 MHz */
+RTW_STAT(ra_bw80, counter, device, events, policy, ra.bw[2])	/* reports at 80 MHz */
+
 /* the gain control (DIG), device-wide; dig_fa, dig_cca and dig_bcn are the counts of its last 2 s period, replaced at each one */
 RTW_STAT(dig_igi, gauge, device, index, policy, dig.igi)	/* initial gain index in force */
 RTW_STAT(dig_fa, gauge, device, events, air, dig.fa)	/* false alarms per 2 s: the count of the gain control's last period */

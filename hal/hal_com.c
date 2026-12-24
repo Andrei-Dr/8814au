@@ -321,6 +321,44 @@ void dump_chip_info(HAL_VERSION	ChipVersion)
 	RTW_INFO("%s", buf);
 }
 
+/* the rate-adaptation totals start here, with the HAL data, and are never reset */
+void rtw_hal_ra_rpt_setup(_adapter *adapter)
+{
+	struct rtw_ra_rpt_rec *r = &GET_HAL_DATA(adapter)->ra_rpt;
+
+	seqlock_init(&r->seq);
+	rtw_ra_rpt_init(&r->acc);
+}
+
+/*
+ * One rate-adaptation report (phydm_c2h_ra_report_handler(), on the command
+ * thread): REASON its byte 3, NSS the streams of its rate, PER and BW its
+ * bytes 5 and 6 or RTW_RA_NONE. A few adds under the record's lock, nothing
+ * else: the report is handled no differently.
+ */
+void rtw_hal_ra_rpt_account(_adapter *adapter, u8 reason, u8 nss, u8 per, u8 bw)
+{
+	struct rtw_ra_rpt_rec *r = &GET_HAL_DATA(adapter)->ra_rpt;
+
+	/* the width byte is the station entry's enum channel_width: RTW_RA_BW_NUM counts its first three */
+	BUILD_BUG_ON(CHANNEL_WIDTH_20 != 0 || CHANNEL_WIDTH_40 != 1 || CHANNEL_WIDTH_80 != 2);
+	write_seqlock(&r->seq);
+	rtw_ra_rpt_add(&r->acc, reason, nss, per, bw);
+	write_sequnlock(&r->seq);
+}
+
+/* the totals for ethtool -S, whole: one seq section */
+void rtw_hal_ra_rpt_get(_adapter *adapter, struct rtw_ra_rpt_acc *out)
+{
+	struct rtw_ra_rpt_rec *r = &GET_HAL_DATA(adapter)->ra_rpt;
+	unsigned int seq;
+
+	do {
+		seq = read_seqbegin(&r->seq);
+		*out = r->acc;
+	} while (read_seqretry(&r->seq, seq));
+}
+
 u8 rtw_hal_get_port(_adapter *adapter)
 {
 	u8 hw_port = get_hw_port(adapter);

@@ -36,14 +36,28 @@ struct rtw_ra_rpt_acc {
 
 static inline void rtw_ra_rpt_init(struct rtw_ra_rpt_acc *a)
 {
-	(void)a;
+	*a = (struct rtw_ra_rpt_acc){ .per = RTW_RA_NONE };
 }
 
 /* the index of reason byte B, or -1 (0, or a value no reason has) */
 static inline int rtw_ra_rsn_index(u8 b)
 {
-	(void)b;
-	return -1;
+	switch (b) {
+	case 0xff:
+		return RTW_RA_RSN_FIXED;
+	case 1:
+		return RTW_RA_RSN_TRY_OK;
+	case 2:
+		return RTW_RA_RSN_TRY_FAIL;
+	case 3:
+		return RTW_RA_RSN_RATE_BACK;
+	case 4:
+		return RTW_RA_RSN_START_RSSI;
+	case 5:
+		return RTW_RA_RSN_TRY;
+	default:
+		return -1;
+	}
 }
 
 /*
@@ -52,7 +66,17 @@ static inline int rtw_ra_rsn_index(u8 b)
  */
 static inline void rtw_ra_rpt_add(struct rtw_ra_rpt_acc *a, u8 reason, u8 nss, u8 per, u8 bw)
 {
-	(void)a; (void)reason; (void)nss; (void)per; (void)bw;
+	int r = rtw_ra_rsn_index(reason);
+
+	a->reports++;
+	if (r >= 0)
+		a->rsn[r]++;
+	if (nss >= 1 && nss <= RTW_RA_NSS_NUM)
+		a->nss[nss - 1]++;
+	if (bw < RTW_RA_BW_NUM)
+		a->bw[bw]++;
+	if (per != RTW_RA_NONE)
+		a->per = per;
 }
 
 #endif /* __RTW_RA_RPT_H_ */

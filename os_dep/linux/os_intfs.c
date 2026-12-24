@@ -2053,6 +2053,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	struct xmit_priv *tx = &self->xmitpriv;
 	struct rtw_sta_tx_report tx_rpt;
 	u32 tx_rpt_requests, tx_rpt_timeouts;
+	/* the firmware's rate-adaptation reports as totals, one copy of the record (rtw_ra_rpt.h) */
+	struct rtw_ra_rpt_acc ra;
 	struct rtw_dig_stat dig;
 	/* the dynamic tick's copied values, read without touching phydm (rtw_phydm_tele.h) */
 	struct rtw_phydm_tele_read tele;
@@ -2065,6 +2067,7 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	BUILD_BUG_ON(ARRAY_SIZE(rtw_ethtool_stat_names) != RTW_ETHTOOL_STAT_NUM);
 
 	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_requests, &tx_rpt_timeouts);
+	rtw_hal_ra_rpt_get(self, &ra);
 	rtw_phydm_get_dig_stat(self, &dig);
 	rtw_phydm_get_tele(self, &tele);
 	rtw_hal_mac_rxcnt_get(self, &mac_rx);

@@ -145,6 +145,8 @@ u8 rtw_hal_data_init(_adapter *padapter)
 			return _FAIL;
 		}
 		rtw_phydm_priv_init(padapter);
+		/* the rate-adaptation totals, before the firmware can report (rtw_ra_rpt.h) */
+		rtw_hal_ra_rpt_setup(padapter);
 		/* the tick's record is ready for readers from here, before any phydm init (rtw_phydm_tele.h) */
 		rtw_phydm_tele_setup(&GET_HAL_DATA(padapter)->phydm_tele);
 		/* and so are the MAC's receive totals (rtw_mac_rxcnt.h) */

@@ -609,6 +609,8 @@ typedef struct hal_com_data {
 	/******** PHY DM & DM Section **********/
 	_lock		IQKSpinLock;
 	u8			INIDATA_RATE[MACID_NUM_SW_LIMIT];
+	/* the firmware's rate-adaptation reports as totals: rtw_ra_rpt.h */
+	struct rtw_ra_rpt_rec ra_rpt;
 
 	struct dm_struct	 odmpriv;
 	/* the tick's values copied for readers at the end of each phydm tick: rtw_phydm_tele.h */

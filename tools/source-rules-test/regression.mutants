@@ -5702,3 +5702,23 @@ perl s/(\t\trtw_ch_switch_account\(adapter_to_dvobj\(padapter\), ktime_to_ns\(kt
 mutant regression 3013 (ch-switch-cost.rules): the account divides a 64-bit time into microseconds
 file core/rtw_wlan_util.c
 perl s/\tatomic64_add\(ns, &d->ch_switch_ns_total\);/\tatomic64_add(ns \/ 1000, \&d->ch_switch_ns_total);/
+
+mutant regression 3014 (ra-rpt.rules): a report is accounted only when its station is active
+file hal/phydm/phydm_rainfo.c
+perl s/\n#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\t\/\* ethtool -S ra_\*[^\n]*\n\trtw_hal_ra_rpt_account\([^\n]*\n#endif\n//; s/(\t\tsta->ra_info\.curr_tx_rate_valid = 1;\n)/$1\t\trtw_hal_ra_rpt_account((_adapter *)dm->adapter, cmd_buf[3], phydm_rate_to_num_ss(dm, rate_idx), ra_ratio, curr_bw);\n/
+
+mutant regression 3015 (ra-rpt.rules): a report is accounted before its PER and width are read
+file hal/phydm/phydm_rainfo.c
+perl s/\n#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n(\t\/\* ethtool -S ra_\*[^\n]*\n\trtw_hal_ra_rpt_account\([^\n]*\n)#endif\n//; $acc = $1; s/(\tif \(cmd_len >= 7\) \{\n)/$acc$1/
+
+mutant regression 3016 (ra-rpt.rules): the account adds outside the record's lock
+file hal/hal_com.c
+perl s/\twrite_seqlock\(&r->seq\);\n\trtw_ra_rpt_add\(&r->acc, reason, nss, per, bw\);\n/\trtw_ra_rpt_add(&r->acc, reason, nss, per, bw);\n\twrite_seqlock(&r->seq);\n/
+
+mutant regression 3017 (ra-rpt.rules): the record is set up after the firmware can report
+file hal/hal_intf.c
+perl s/\t\t\/\* the rate-adaptation totals, before the firmware can report \(rtw_ra_rpt\.h\) \*\/\n\t\trtw_hal_ra_rpt_setup\(padapter\);\n//
+
+mutant regression 3018 (ra-rpt.rules): the account re-inits the totals
+file hal/hal_com.c
+perl s/(\twrite_seqlock\(&r->seq\);\n)(\trtw_ra_rpt_add\(&r->acc, reason, nss, per, bw\);\n)/$1\tif (reason == 0)\n\t\trtw_ra_rpt_init(&r->acc);\n$2/

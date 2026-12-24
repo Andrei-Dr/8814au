@@ -21,6 +21,8 @@
 #include "hal_phy_reg.h"
 #include "hal_com_reg.h"
 #include "hal_com_phycfg.h"
+#include <linux/seqlock.h>
+#include "rtw_ra_rpt.h"
 #include "../hal/hal_com_c2h.h"
 #include <linux/seqlock.h>
 #include "rtw_mac_rxcnt.h"
@@ -317,6 +319,21 @@ void rtw_hal_mac_rxcnt_tick(_adapter *adapter);
 void rtw_hal_mac_rxcnt_get(_adapter *adapter, struct rtw_mac_rxcnt_read *out);
 
 u8 rtw_hal_get_port(_adapter *adapter);
+
+/*
+ * The firmware's rate-adaptation reports as totals (rtw_ra_rpt.h), one record
+ * per device: the report handler adds each report on the command thread,
+ * ethtool -S copies the record; the seqlock keeps a 32-bit reader from a torn
+ * total. Set up with the HAL data and never reset.
+ */
+struct rtw_ra_rpt_rec {
+	seqlock_t		seq;
+	struct rtw_ra_rpt_acc	acc;
+};
+
+void rtw_hal_ra_rpt_setup(_adapter *adapter);
+void rtw_hal_ra_rpt_account(_adapter *adapter, u8 reason, u8 nss, u8 per, u8 bw);
+void rtw_hal_ra_rpt_get(_adapter *adapter, struct rtw_ra_rpt_acc *out);
 
 #ifdef CONFIG_MBSSID_CAM
 	#define DBG_MBID_CAM_DUMP
