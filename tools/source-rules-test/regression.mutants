@@ -1122,7 +1122,7 @@ perl s/if \(mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;/if (mac_id > ODM_AS
 
 mutant regression 464 (station-id.rules): the rate registration hands phydm the id of an entry without one, and phydm reads the row behind its table as a station
 file hal/hal_dm.c
-perl s/if \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;\n\n(\tphydm_ra_registed)/if (psta->cmn.mac_id > ODM_ASSOCIATE_ENTRY_NUM)\n\t\treturn;\n\n$1/
+perl s/if \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;\n\n(\t\/\* none of the peer)/if (psta->cmn.mac_id > ODM_ASSOCIATE_ENTRY_NUM)\n\t\treturn;\n\n$1/
 
 mutant regression 465 (station-id.rules): the beamforming entry is made for the entry that carries the number of ids, and phydm reads the row behind its table as a station
 file core/rtw_beamforming.c
