@@ -16,6 +16,8 @@
 #define READ_ONCE(x)		(x)
 #define WRITE_ONCE(x, v)	((x) = (v))
 #define ATOMIC_ADD(p, v)	(*(p) += (v))
+#define ATOMIC_INC(p)		(++*(p))
+#define ATOMIC_READ(p)		(*(p))
 #define _enter_critical_bh(l, i)	((void)(l), (void)(i))
 #define _exit_critical_bh(l, i)		((void)(l), (void)(i))
 

@@ -5061,6 +5061,25 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 /* retries when the sender expects an ACK but names no count: the management default */
 #define RTW_INJECT_RETRY_LIMIT_ACK	12
 
+/*
+ * What a radiotap header can ask for that the driver accepts and does not
+ * carry out: the frame goes out as it would without it, and the frame is
+ * counted once (ethtool tx_inject_req_ignored). api/radiotap.json lists them
+ * (tx.ignored): the fields of rtw_inject_ignored_field() and the sites that
+ * set the other bits.
+ */
+#define RTW_INJECT_IGN_TX_POWER		0x01	/* the radio-wide transmit power applies */
+#define RTW_INJECT_IGN_RTS_RETRIES	0x02	/* the MAC's own RTS retry limit applies */
+#define RTW_INJECT_IGN_ANTENNA		0x04	/* the TX chains in force apply */
+#define RTW_INJECT_IGN_SHORT_PREAMBLE	0x08	/* CCK goes out with the long preamble */
+#define RTW_INJECT_IGN_HT_GREENFIELD	0x10	/* HT goes out in the mixed format */
+#define RTW_INJECT_IGN_SUBCHANNEL	0x20	/* HT 20L or 20U while not tuned to 40 MHz: the primary channel */
+#define RTW_INJECT_IGN_VHT_GROUP	0x40	/* a group id or partial AID the frame cannot carry: zero */
+
+/* the widest values the descriptor has room for (SET_TX_DESC_GID_8814A, SET_TX_DESC_PAID_8814A) */
+#define RTW_INJECT_GROUP_ID_MAX		63
+#define RTW_INJECT_PARTIAL_AID_MAX	511
+
 enum rtw_inject_rate_kind {
 	RTW_INJECT_RATE_DEFAULT = 0,	/* no rate field: the band's management rate */
 	RTW_INJECT_RATE_LEGACY,		/* RATE */
@@ -5086,6 +5105,10 @@ struct rtw_inject_req {
 	u8 vht_bw;
 	u8 vht_mcs_nss;		/* user 0 */
 	u8 vht_coding;
+	u8 vht_group_id;
+	u16 vht_partial_aid;
+	/* RTW_INJECT_IGN_* of the fields read */
+	u8 ignored;
 };
 
 /* a requested rate the 8814 can send on the current channel */
@@ -5096,7 +5119,58 @@ struct rtw_inject_rate {
 	u8 sgi;
 	u8 ldpc;
 	u8 stbc;
+	/* the descriptor's data sub-channel (VHT_DATA_SC_*); 0: where a frame of its width goes by default */
+	u8 sc;
+	/* the VHT group id and partial AID to send in the preamble, zero when none is taken */
+	u8 group_id;
+	u16 partial_aid;
+	/* RTW_INJECT_IGN_* of the rate rules */
+	u8 ignored;
 };
+
+/*
+ * One field of the radiotap namespace, @index, its bytes at @arg: the
+ * iterator has checked that the field's whole size is in the header.
+ */
+static void rtw_inject_req_field(struct rtw_inject_req *req, unsigned int index, const u8 *arg)
+{
+	switch (index) {
+	case IEEE80211_RADIOTAP_FLAGS:
+		req->has_fcs = !!(*arg & IEEE80211_RADIOTAP_F_FCS);
+		break;
+	case IEEE80211_RADIOTAP_TX_FLAGS:
+		req->has_tx_flags = 1;
+		req->tx_flags = get_unaligned_le16(arg);
+		break;
+	case IEEE80211_RADIOTAP_DATA_RETRIES:
+		req->has_retries = 1;
+		req->retries = *arg;
+		break;
+	case IEEE80211_RADIOTAP_RATE:
+		req->rate_kind = RTW_INJECT_RATE_LEGACY;
+		req->legacy = *arg;
+		break;
+	case IEEE80211_RADIOTAP_MCS:
+		/* no known MCS index: not a rate request, skipped as mac80211 does */
+		if (!(arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_MCS))
+			break;
+		req->rate_kind = RTW_INJECT_RATE_HT;
+		req->mcs_known = arg[0];
+		req->mcs_flags = arg[1];
+		req->mcs = arg[2];
+		break;
+	case IEEE80211_RADIOTAP_VHT:
+		req->rate_kind = RTW_INJECT_RATE_VHT;
+		req->vht_known = get_unaligned_le16(arg);
+		req->vht_flags = arg[2];
+		req->vht_bw = arg[3];
+		req->vht_mcs_nss = arg[4];
+		req->vht_coding = arg[8];
+		break;
+	default:
+		break;
+	}
+}
 
 /*
  * Walk the radiotap header with the kernel's bounds-checked iterator. The
@@ -5116,42 +5190,7 @@ static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw
 	while (!(ret = ieee80211_radiotap_iterator_next(&it))) {
 		if (!it.is_radiotap_ns)
 			continue;
-		switch (it.this_arg_index) {
-		case IEEE80211_RADIOTAP_FLAGS:
-			req->has_fcs = !!(*it.this_arg & IEEE80211_RADIOTAP_F_FCS);
-			break;
-		case IEEE80211_RADIOTAP_TX_FLAGS:
-			req->has_tx_flags = 1;
-			req->tx_flags = get_unaligned_le16(it.this_arg);
-			break;
-		case IEEE80211_RADIOTAP_DATA_RETRIES:
-			req->has_retries = 1;
-			req->retries = *it.this_arg;
-			break;
-		case IEEE80211_RADIOTAP_RATE:
-			req->rate_kind = RTW_INJECT_RATE_LEGACY;
-			req->legacy = *it.this_arg;
-			break;
-		case IEEE80211_RADIOTAP_MCS:
-			/* no known MCS index: not a rate request, skipped as mac80211 does */
-			if (!(it.this_arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_MCS))
-				break;
-			req->rate_kind = RTW_INJECT_RATE_HT;
-			req->mcs_known = it.this_arg[0];
-			req->mcs_flags = it.this_arg[1];
-			req->mcs = it.this_arg[2];
-			break;
-		case IEEE80211_RADIOTAP_VHT:
-			req->rate_kind = RTW_INJECT_RATE_VHT;
-			req->vht_known = get_unaligned_le16(it.this_arg);
-			req->vht_flags = it.this_arg[2];
-			req->vht_bw = it.this_arg[3];
-			req->vht_mcs_nss = it.this_arg[4];
-			req->vht_coding = it.this_arg[8];
-			break;
-		default:
-			break;
-		}
+		rtw_inject_req_field(req, it.this_arg_index, it.this_arg);
 	}
 
 	return ret == -ENOENT ? 0 : ret;

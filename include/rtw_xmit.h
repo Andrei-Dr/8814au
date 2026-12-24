@@ -493,6 +493,7 @@ struct rtw_inject_ctl {
 	u8	injected;
 	u8	keep_seq;	/* send the frame's sequence number, not a hardware one */
 	u8	retry_limit;	/* hardware retries after the first transmission */
+	u8	sc;		/* data sub-channel the frame asked for (VHT_DATA_SC_*); 0: the width's default */
 };
 
 /* reduce size */
@@ -919,6 +920,7 @@ struct	xmit_priv	{
 	ATOMIC_T tx_key_drain_timeout;	/* hand-overs that went on with frames of the old key still on their way */
 	ATOMIC_T tx_drop_port;		/* data frames, not EAPOL, to a station whose 802.1X port is closed */
 	ATOMIC_T tx_frag_drop;		/* frames rtw_dump_xframe() dropped for coming in more than one fragment */
+	ATOMIC_T tx_inject_req_ignored;	/* injected frames sent without something their radiotap header asked for */
 	u64	last_tx_pkts;
 
 	struct hw_xmit *hwxmits;

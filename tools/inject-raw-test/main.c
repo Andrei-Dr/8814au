@@ -39,7 +39,17 @@ static unsigned long t_checks, t_failures;
 #ifdef SHIM_INJECT_QUEUE
 #include "rtw_inject_queue.h"
 #endif
+#include "desc_extract.h"
+/*
+ * The injection's own functions in the build the driver ships by default,
+ * which writes the VHT group fields, and in one without them (make check
+ * runs both); the management attribute code is the build without either.
+ */
+#ifndef INJECT_TEST_NO_BEAMFORMING
+#define CONFIG_BEAMFORMING
+#endif
 #include "xmit_extract.h"
+#undef CONFIG_BEAMFORMING
 #include "mlme_extract.h"
 #include "entry.h"
 #include "entry_extract.h"
@@ -188,6 +198,18 @@ static void check_placed(const struct pkt_attrib *a, const u8 *got, const u8 *fr
 		CHECK(a->ta[i] == (10 + i < len ? frame[10 + i] : 0));
 	}
 
+	/* set for every frame, from what the header asked for, never what a frame before it left behind */
+	CHECK(a->inject.sc == rate->sc);
+	CHECK(a->vcs_mode == (!req->has_tx_flags ? NONE_VCS : req->tx_flags & 0x0004 ? RTS_CTS :
+			      req->tx_flags & 0x0002 ? CTS_TO_SELF : NONE_VCS));
+#ifndef INJECT_TEST_NO_BEAMFORMING
+	CHECK(a->txbf_g_id == rate->group_id);
+	CHECK(a->txbf_p_aid == rate->partial_aid);
+#else
+	/* a build without the fields: the injection does not write them */
+	CHECK(a->txbf_g_id == SHIM_STALE && a->txbf_p_aid == SHIM_STALE);
+#endif
+
 	/* the rate: the management default unless the header named one */
 	if (req->rate_kind == RTW_INJECT_RATE_DEFAULT) {
 		CHECK(a->rate == SHIM_DEFAULT_RATE);
@@ -224,7 +246,7 @@ static void check_placed(const struct pkt_attrib *a, const u8 *got, const u8 *fr
 static void place_and_read(int how, const u8 *frame, unsigned int len, const struct rtw_inject_req *req,
 			   const struct rtw_inject_rate *rate, u8 qsel)
 {
-	_adapter ad = { .hal = { BAND_ON_5G, CHANNEL_WIDTH_80, 3 } };
+	_adapter ad = { .hal = { .current_band_type = BAND_ON_5G, .current_channel_bw = CHANNEL_WIDTH_80, .tx_nss = 3 } };
 	struct xmit_frame xf;
 	unsigned int room;
 	u8 *base, *pframe;
@@ -295,11 +317,19 @@ static void req_rate(_adapter *ad, struct rtw_inject_req *req, struct rtw_inject
 	default:
 		req->rate_kind = RTW_INJECT_RATE_VHT;
 		req->vht_known = IEEE80211_RADIOTAP_VHT_KNOWN_BANDWIDTH;
-		req->vht_bw = 4;
+		/* 80 MHz, or a 40 or 20 MHz frame in a part of the 80 MHz channel */
+		req->vht_bw = (u8)(rnd() % 2 ? 4 : 5 + rnd() % 6);
 		req->vht_mcs_nss = (u8)((rnd() % 6) << 4 | (1 + rnd() % 3));
 		req->vht_coding = IEEE80211_RADIOTAP_CODING_LDPC_USER0;
+		/* a group id and partial AID, each known or not */
+		req->vht_known |= (u16)((rnd() % 4) << 7);
+		req->vht_group_id = (u8)(rnd() % 64);
+		req->vht_partial_aid = (u16)(rnd() % 512);
 		break;
 	}
+	/* protection asked for or not, whatever else the transmit flags say */
+	if (req->has_tx_flags)
+		req->tx_flags |= (u16)((rnd() % 4) << 1);
 
 	CHECK(rtw_inject_resolve_rate(ad, req, rate, 0) == 0);
 
@@ -329,7 +359,7 @@ static void test_readers(void)
 			abort();
 
 		for (form = 0; form < 5 * 5 * 8; form++) {
-			_adapter ad = { .hal = { BAND_ON_5G, CHANNEL_WIDTH_80, 3 } };
+			_adapter ad = { .hal = { .current_band_type = BAND_ON_5G, .current_channel_bw = CHANNEL_WIDTH_80, .tx_nss = 3 } };
 			struct rtw_inject_req req = { 0 };
 			struct rtw_inject_rate rate;
 			u8 qsel = (u8)(rnd() % 0x13);
@@ -377,6 +407,28 @@ static bool want_rate(const struct rtw_inject_req *q, bool band_5g, u8 cur_bw, u
 	w->bw = CHANNEL_WIDTH_20;
 	w->nss = 1;
 
+	/*
+	 * A group id (known bit 0x0080, 6 bits in the descriptor) and a partial
+	 * AID (0x0100, 9 bits): sent with a VHT rate in a build that writes
+	 * them, each one only when known; anything else asked for goes out as
+	 * zero and counts as ignored.
+	 */
+	if (q->vht_known & 0x0180) {
+		bool bf = true;
+
+#ifdef INJECT_TEST_NO_BEAMFORMING
+		bf = false;
+#endif
+		if (bf && q->rate_kind == RTW_INJECT_RATE_VHT &&
+		    (!(q->vht_known & 0x0080) || q->vht_group_id < 64) &&
+		    (!(q->vht_known & 0x0100) || q->vht_partial_aid < 512)) {
+			w->group_id = q->vht_known & 0x0080 ? q->vht_group_id : 0;
+			w->partial_aid = q->vht_known & 0x0100 ? q->vht_partial_aid : 0;
+		} else {
+			w->ignored |= RTW_INJECT_IGN_VHT_GROUP;
+		}
+	}
+
 	switch (q->rate_kind) {
 	case RTW_INJECT_RATE_LEGACY:
 		if (!want_legacy(q->legacy))
@@ -394,6 +446,18 @@ static bool want_rate(const struct rtw_inject_req *q, bool band_5g, u8 cur_bw, u
 		w->nss = (u8)(q->mcs / 8 + 1);
 		if ((q->mcs_known & 0x01) && (q->mcs_flags & 0x03) == 1)
 			w->bw = CHANNEL_WIDTH_40;
+		/*
+		 * 20L and 20U: the lower half of a 40 MHz channel is descriptor
+		 * sub-channel 2, the upper half 1 (the codes the driver gives a
+		 * 20 MHz frame on a primary below or above); not tuned to 40 MHz,
+		 * the primary channel as before, and counted as ignored
+		 */
+		if ((q->mcs_known & 0x01) && (q->mcs_flags & 0x03) >= 2) {
+			if (cur_bw == CHANNEL_WIDTH_40)
+				w->sc = (q->mcs_flags & 0x03) == 2 ? 2 : 1;
+			else
+				w->ignored |= RTW_INJECT_IGN_SUBCHANNEL;
+		}
 		w->sgi = (q->mcs_known & 0x04) && (q->mcs_flags & 0x04);
 		w->ldpc = (q->mcs_known & 0x10) && (q->mcs_flags & 0x10);
 		if (q->mcs_known & 0x20) {
@@ -415,11 +479,30 @@ static bool want_rate(const struct rtw_inject_req *q, bool band_5g, u8 cur_bw, u
 		w->nss = (u8)nss;
 		w->rate = (u8)(MGN_VHT1SS_MCS0 + (nss - 1) * 10 + mcs);
 		if (q->vht_known & 0x0040) {
+			/*
+			 * The sideband codes place a narrower frame in a part of the
+			 * channel the radio is tuned to, which must be the width the
+			 * code is a part of: 2 and 3 the lower and upper half of 40
+			 * MHz (sub-channel 2, 1), 5 and 6 the lower and upper 40 MHz
+			 * of 80 (10, 9), 7 to 10 the 20 MHz quarters of 80 from the
+			 * lowest (4, 2, 1, 3). 11 to 25 are 160 MHz and its parts.
+			 */
+			static const u8 sc_of[11] = { 0, 0, 2, 1, 0, 10, 9, 4, 2, 1, 3 };
+
 			if (q->vht_bw == 1)
 				w->bw = CHANNEL_WIDTH_40;
 			else if (q->vht_bw == 4)
 				w->bw = CHANNEL_WIDTH_80;
-			else if (q->vht_bw != 0)
+			else if (q->vht_bw == 2 || q->vht_bw == 3) {
+				if (cur_bw != CHANNEL_WIDTH_40)
+					return false;
+				w->sc = sc_of[q->vht_bw];
+			} else if (q->vht_bw >= 5 && q->vht_bw <= 10) {
+				if (cur_bw != CHANNEL_WIDTH_80)
+					return false;
+				w->bw = q->vht_bw <= 6 ? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20;
+				w->sc = sc_of[q->vht_bw];
+			} else if (q->vht_bw != 0)
 				return false;
 		}
 		/* the combinations the VHT rate tables leave out; bit 2 of the parameter lets them through */
@@ -467,6 +550,10 @@ static void check_rate(_adapter *ad, const struct rtw_inject_req *q, unsigned in
 
 	CHECK(got.bw == want.bw);
 	CHECK(got.nss == want.nss);
+	CHECK(got.sc == want.sc);
+	CHECK(got.group_id == want.group_id);
+	CHECK(got.partial_aid == want.partial_aid);
+	CHECK(got.ignored == want.ignored);
 	if (q->rate_kind == RTW_INJECT_RATE_DEFAULT)
 		return;
 	CHECK(got.rate == want.rate);
@@ -505,7 +592,7 @@ static void test_rates(void)
 	static const u8 mcs_known[] = { 0x01, 0x04, 0x10, 0x20 };
 	static const u16 vht_known[] = { 0x0001, 0x0004, 0x0040 };
 	static const u8 vht_flags[] = { 0x00, 0x01, 0x04, 0x05 };
-	static const u8 vht_bws[] = { 0, 1, 2, 3, 4, 5, 10, 11, 25, 26, 255 };
+	static const u8 vht_bws[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 26, 255 };
 	/* the parameter: off, each bit for rates alone, all but each, the bits that are not for rates, all bits */
 	static const unsigned int raws[] = {
 		0, RTW_INJECT_RAW_VHT_2G, RTW_INJECT_RAW_VHT_MCS, ~(unsigned int)RTW_INJECT_RAW_VHT_2G,
@@ -528,7 +615,8 @@ static void test_rates(void)
 	/* more chains than any chip has: the bounds on the streams hold without the chains bounding them */
 	for (n = 0; n < sizeof(chains); n++)
 	for (r = 0; r < sizeof(raws) / sizeof(raws[0]); r++) {
-		_adapter ad = { .hal = { (u8)band, widths[w], chains[n] } };
+		_adapter ad = { .hal = { .current_band_type = (u8)band, .current_channel_bw = widths[w],
+					 .tx_nss = chains[n] } };
 		struct rtw_inject_req q = { 0 };
 
 		/* no rate field */
@@ -573,6 +661,199 @@ static void test_rates(void)
 			q.vht_coding = (u8)c;
 			check_rate(&ad, &q, raws[r]);
 		}
+	}
+}
+
+/* the VHT group id and partial AID, every known combination around the widths, with every rate kind */
+static void test_group(void)
+{
+	static const u8 gids[] = { 0, 1, 62, 63, 64, 200, 255 };
+	static const u16 paids[] = { 0, 1, 510, 511, 512, 0x8000, 0xffff };
+	unsigned int kind, k, g, p;
+
+	for (kind = RTW_INJECT_RATE_DEFAULT; kind <= RTW_INJECT_RATE_VHT; kind++)
+	for (k = 0; k < 4; k++)
+	for (g = 0; g < sizeof(gids); g++)
+	for (p = 0; p < sizeof(paids) / sizeof(paids[0]); p++) {
+		_adapter ad = { .hal = { .current_band_type = BAND_ON_5G, .current_channel_bw = CHANNEL_WIDTH_80,
+					 .tx_nss = 3 } };
+		struct rtw_inject_req q = { 0 };
+
+		q.rate_kind = (u8)kind;
+		q.legacy = 12;
+		q.mcs_known = IEEE80211_RADIOTAP_MCS_HAVE_MCS;
+		q.vht_mcs_nss = 0x11;
+		q.vht_known = (u16)(k << 7);
+		q.vht_group_id = gids[g];
+		q.vht_partial_aid = paids[p];
+		check_rate(&ad, &q, 0);
+	}
+}
+
+/*
+ * One radiotap field as the iterator hands it over, read by the driver's
+ * own reader: what it takes, and what it marks as asked for and not done.
+ */
+static void test_fields(void)
+{
+	static const u8 vht[12] = { 0xc5, 0x01, 0x05, 0x04, 0x92, 0, 0, 0, 0x01, 0x2a, 0x34, 0x01 };
+	struct rtw_inject_req q, zero = { 0 };
+	u8 arg[16];
+	unsigned int idx, i, f;
+
+	/* the flags: the FCS taken, the short preamble asked for and not done */
+	for (f = 0; f < 256; f++) {
+		memset(&q, 0, sizeof(q));
+		arg[0] = (u8)f;
+		rtw_inject_req_field(&q, IEEE80211_RADIOTAP_FLAGS, arg);
+		CHECK(q.has_fcs == !!(f & 0x10));
+		CHECK(q.ignored == (f & 0x02 ? RTW_INJECT_IGN_SHORT_PREAMBLE : 0));
+	}
+
+	memset(&q, 0, sizeof(q));
+	arg[0] = 0x06;
+	arg[1] = 0x80;
+	rtw_inject_req_field(&q, IEEE80211_RADIOTAP_TX_FLAGS, arg);
+	CHECK(q.has_tx_flags == 1 && q.tx_flags == 0x8006 && q.ignored == 0);
+
+	/* HT: greenfield is asked for with its format bit known; an MCS field without an index is no request */
+	for (f = 0; f < 4; f++) {
+		memset(&q, 0, sizeof(q));
+		arg[0] = (u8)(IEEE80211_RADIOTAP_MCS_HAVE_MCS | (f & 1 ? 0x08 : 0));
+		arg[1] = (u8)(f & 2 ? 0x08 : 0);
+		arg[2] = 7;
+		rtw_inject_req_field(&q, IEEE80211_RADIOTAP_MCS, arg);
+		CHECK(q.rate_kind == RTW_INJECT_RATE_HT && q.mcs == 7);
+		CHECK(q.ignored == (f == 3 ? RTW_INJECT_IGN_HT_GREENFIELD : 0));
+	}
+	memset(&q, 0, sizeof(q));
+	arg[0] = 0x08;
+	arg[1] = 0x08;
+	rtw_inject_req_field(&q, IEEE80211_RADIOTAP_MCS, arg);
+	CHECK(!memcmp(&q, &zero, sizeof(q)));
+
+	/* VHT: every byte the reader takes, at its offset in the field */
+	memset(&q, 0, sizeof(q));
+	rtw_inject_req_field(&q, IEEE80211_RADIOTAP_VHT, vht);
+	CHECK(q.rate_kind == RTW_INJECT_RATE_VHT);
+	CHECK(q.vht_known == 0x01c5 && q.vht_flags == 0x05 && q.vht_bw == 4 && q.vht_mcs_nss == 0x92);
+	CHECK(q.vht_coding == 0x01 && q.vht_group_id == 0x2a && q.vht_partial_aid == 0x0134);
+	CHECK(q.ignored == 0);
+
+	/*
+	 * Every other field of the first presence word: transmit power,
+	 * antenna and RTS retries are asked for and not done, a field with no
+	 * transmit meaning changes nothing
+	 */
+	for (idx = 0; idx < 32; idx++) {
+		u8 want;
+
+		if (idx == IEEE80211_RADIOTAP_FLAGS || idx == IEEE80211_RADIOTAP_RATE ||
+		    idx == IEEE80211_RADIOTAP_TX_FLAGS || idx == IEEE80211_RADIOTAP_DATA_RETRIES ||
+		    idx == IEEE80211_RADIOTAP_MCS || idx == IEEE80211_RADIOTAP_VHT)
+			continue;
+		want = idx >= 8 && idx <= 10 ? RTW_INJECT_IGN_TX_POWER : idx == 11 ? RTW_INJECT_IGN_ANTENNA :
+		       idx == 16 ? RTW_INJECT_IGN_RTS_RETRIES : 0;
+		for (i = 0; i < sizeof(arg); i++)
+			arg[i] = (u8)rnd();
+		memset(&q, 0, sizeof(q));
+		rtw_inject_req_field(&q, idx, arg);
+		CHECK(q.ignored == want);
+		q.ignored = 0;
+		CHECK(!memcmp(&q, &zero, sizeof(q)));
+	}
+
+	/* what each request is: one bit apiece, in the byte that keeps them */
+	CHECK((RTW_INJECT_IGN_TX_POWER | RTW_INJECT_IGN_RTS_RETRIES | RTW_INJECT_IGN_ANTENNA |
+	       RTW_INJECT_IGN_SHORT_PREAMBLE | RTW_INJECT_IGN_HT_GREENFIELD | RTW_INJECT_IGN_SUBCHANNEL |
+	       RTW_INJECT_IGN_VHT_GROUP) == 0x7f);
+}
+
+/* a descriptor field, bit by bit: dword-aligned offset in bytes, first bit, width (all fields here are under 32 bits) */
+static void desc_put(u8 *d, unsigned int off, unsigned int bit, unsigned int len, unsigned int v)
+{
+	unsigned int i, b;
+
+	for (i = 0; i < len; i++) {
+		b = bit + i;
+		if (v >> i & 1)
+			d[off + b / 8] |= (u8)(1u << (b % 8));
+		else
+			d[off + b / 8] &= (u8)~(1u << (b % 8));
+	}
+}
+
+#define DESC_LEN	40
+
+/*
+ * The descriptor an injected frame gets, by the HAL's own fill, against
+ * the field offsets read from the 8814A's descriptor layout a second time:
+ * what a frame that asks for none of the new settings got before, plus the
+ * sub-channel and the protection it asked for.
+ */
+static void test_desc(void)
+{
+	static const u8 tuned[] = { CHANNEL_WIDTH_20, CHANNEL_WIDTH_40, CHANNEL_WIDTH_80 };
+	static const u8 scs[] = { 0, 1, 2, 3, 4, 9, 10 };
+	unsigned int t, p40, p80, bw, s, v, band, x;
+	u8 d[DESC_LEN], want[DESC_LEN];
+
+	for (t = 0; t < sizeof(tuned); t++)
+	for (p40 = 1; p40 <= 2; p40++)
+	for (p80 = 1; p80 <= 2; p80++)
+	for (bw = CHANNEL_WIDTH_20; bw <= tuned[t]; bw++)
+	for (s = 0; s < sizeof(scs); s++)
+	for (v = NONE_VCS; v <= CTS_TO_SELF; v++)
+	for (band = BAND_ON_2_4G; band <= BAND_ON_5G; band++)
+	for (x = 0; x < 8; x++) {
+		_adapter ad = { .hal = { .current_band_type = (u8)band, .current_channel_bw = tuned[t], .tx_nss = 3,
+					 .nCur40MhzPrimeSC = (u8)p40, .nCur80MhzPrimeSC = (u8)p80 } };
+		struct pkt_attrib a = { 0 };
+		unsigned int want_bw = 0, want_sc = 0;
+
+		a.bwmode = (u8)bw;
+		a.inject.sc = scs[s];
+		a.vcs_mode = (u8)v;
+		a.sgi = x & 1;
+		a.ldpc = !!(x & 2);
+		a.stbc = !!(x & 4);
+		a.inject.retry_limit = (u8)(rnd() % 64);
+		memset(d, 0, sizeof(d));
+		rtl8814au_fill_txdesc_inject(&ad, &a, d);
+
+		/* the bandwidth and sub-channel the HAL's mappings give the frame's width on this tuning */
+		if (tuned[t] == CHANNEL_WIDTH_80)
+			want_bw = bw == CHANNEL_WIDTH_80 ? 2 : bw == CHANNEL_WIDTH_40 ? 1 : 0;
+		else if (tuned[t] == CHANNEL_WIDTH_40)
+			want_bw = bw != CHANNEL_WIDTH_20;
+		if (scs[s])
+			want_sc = scs[s];
+		else if (tuned[t] == CHANNEL_WIDTH_80 && bw == CHANNEL_WIDTH_40)
+			want_sc = p80 == 1 ? 10 : 9;
+		else if (tuned[t] == CHANNEL_WIDTH_80 && bw == CHANNEL_WIDTH_20)
+			want_sc = p80 == 1 ? (p40 == 1 ? 4 : 2) : (p40 == 1 ? 1 : 3);
+		else if (tuned[t] == CHANNEL_WIDTH_40 && bw == CHANNEL_WIDTH_20)
+			want_sc = p40 == 2 ? 1 : 2;
+		/* a 20 MHz frame that asked for no place: the fields stay as the descriptor was cleared */
+		if (bw == CHANNEL_WIDTH_20 && !scs[s])
+			want_bw = want_sc = 0;
+
+		/* every field the fill writes, and nothing else in the descriptor */
+		memset(want, 0, sizeof(want));
+		desc_put(want, 12, 10, 1, 1);				/* no rate fallback */
+		desc_put(want, 20, 5, 2, want_bw);
+		desc_put(want, 20, 0, 4, want_sc);
+		desc_put(want, 20, 4, 1, x & 1);			/* short guard interval */
+		desc_put(want, 20, 7, 1, !!(x & 2));			/* LDPC */
+		desc_put(want, 20, 8, 2, !!(x & 4));			/* STBC */
+		desc_put(want, 16, 17, 1, 1);				/* the frame's own retry limit */
+		desc_put(want, 16, 18, 6, a.inject.retry_limit);
+		/* protection: RTS/CTS or CTS-to-self, 24 Mb/s falling back to the band's lowest rate; never the short RTS preamble */
+		desc_put(want, 12, 12, 1, v == RTS_CTS);
+		desc_put(want, 12, 11, 1, v == CTS_TO_SELF);
+		desc_put(want, 16, 24, 5, v != NONE_VCS ? 0x08 : 0);
+		desc_put(want, 16, 13, 4, v != NONE_VCS && band == BAND_ON_5G ? 4 : 0);
+		CHECK(!memcmp(d, want, sizeof(want)));
 	}
 }
 
@@ -728,7 +1009,14 @@ static void entry_one(unsigned int total, bool fcs, unsigned int raw, unsigned i
 	ad.pnetdev = &primary;
 	req_retries(&shim.req, total + way);
 	shim.req.has_fcs = fcs;
+	/* something the header asked for and the driver does not do, on every third frame */
+	shim.req.ignored = (total + form) % 3 ? 0 : RTW_INJECT_IGN_ANTENNA;
 	sent = entry_rate(&ad, &shim.req, form, raw, &want_rate);
+	/* and on others a group id no frame can carry, which the rate rules count as ignored */
+	if ((total + form) % 3 == 1) {
+		shim.req.vht_known |= IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID;
+		shim.req.vht_group_id = 99;
+	}
 
 	/* what the entry has to judge: the frame without the sender's FCS */
 	len_valid = !fcs || total >= 4;
@@ -817,6 +1105,9 @@ static void entry_one(unsigned int total, bool fcs, unsigned int raw, unsigned i
 	CHECK(primary.stats.tx_packets == 0 && primary.stats.tx_bytes == 0);
 	CHECK(ad.xmitpriv.tx_drop == (!sent && !waits && !vif ? 1u : 0u));
 	CHECK(shim.vif_drop == (!sent && !waits && vif ? 1u : 0u));
+	/* a frame sent without what it asked for counts once; one that waits counts when it goes */
+	CHECK(ad.xmitpriv.tx_inject_req_ignored ==
+	      (sent && (shim.req.ignored || (shim.req.vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID)) ? 1 : 0));
 
 	shim_end_frame();
 }
@@ -853,8 +1144,11 @@ int main(int argc, char **argv)
 	}
 
 	test_len_rule();
+	test_fields();
 	test_readers();
 	test_rates();
+	test_group();
+	test_desc();
 	test_entry();
 	for (i = 0; i < iters; i++)
 		test_transfer();

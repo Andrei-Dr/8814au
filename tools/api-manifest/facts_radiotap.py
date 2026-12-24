@@ -10,7 +10,7 @@ never sets (TSFT, for one) is absent from the list: a reader of this file
 knows it is never delivered. From fill_radiotap_hdr() in core/rtw_recv.c:
 the radiotap flags bits it sets and the condition of each.
 
-TX, from rtw_inject_parse_radiotap() in core/rtw_xmit.c: the radiotap fields
+TX, from rtw_inject_req_field() in core/rtw_xmit.c: the radiotap fields
 it has a case for, and every IEEE80211_RADIOTAP_* flag or known bit the file
 tests. A field or bit not listed is skipped by the driver. From every source
 file: the calls of skb_complete_wifi_ack(), the per-frame TX status of an
@@ -84,10 +84,10 @@ def _rx(root):
 
 def _tx(root):
     text = ctext.strip_comments(ctext.read(root, XMIT))
-    a, b = ctext.function_span(text, 'rtw_inject_parse_radiotap')
+    a, b = ctext.function_span(text, 'rtw_inject_req_field')
     fields = [m.group(1).lower() for m in re.finditer(r'\bcase\s+IEEE80211_RADIOTAP_(\w+)\s*:', text[a:b])]
     if not fields:
-        raise FactsError('%s: rtw_inject_parse_radiotap() has no field case' % XMIT)
+        raise FactsError('%s: rtw_inject_req_field() has no field case' % XMIT)
     case_names = set(f.upper() for f in fields)
     bits = set()
     for m in re.finditer(r'\bIEEE80211_RADIOTAP_(\w+)', text):
