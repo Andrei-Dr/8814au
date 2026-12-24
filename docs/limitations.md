@@ -28,6 +28,9 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - `iw phy <phy> set frag` takes only the maximum (2346) or `off`: the driver sends every frame as one MPDU, and
   a lower threshold is refused with EOPNOTSUPP, as on wireless extensions. `set distance` (the coverage class)
   is refused with EOPNOTSUPP: the driver does not change its ACK timeout.
+- These three were taken and ignored before: a fragmentation threshold below the maximum, a coverage class
+  and a change the driver does not know are refused now, so a hostapd `fragm_threshold` under 2346 meets the
+  refusal where it used to be accepted and not applied (leave it unset, or -1 for off).
 
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
