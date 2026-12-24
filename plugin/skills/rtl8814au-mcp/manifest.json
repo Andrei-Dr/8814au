@@ -65,8 +65,8 @@
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.read.md": {
-      "updated_at": "2026-12-24T03:38:27Z",
-      "version": "29b57b4412c457d3"
+      "updated_at": "2026-12-24T17:39:22Z",
+      "version": "977c4a728afdf4d2"
     },
     "references/op-counters.telemetry-examples.md": {
       "updated_at": "2026-12-24T03:38:27Z",
@@ -598,5 +598,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "564bd21edf2a42ca"
+  "version": "1fc951648f1144fb"
 }

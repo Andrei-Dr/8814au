@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 150,
+  "count": 156,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -679,6 +679,60 @@
       "unit": "frames",
       "domain": "host",
       "doc": "frames dropped for coming in more than one fragment, which the transfer path does not send (rtw_dump_xframe())"
+    },
+    {
+      "name": "tx_urb_err_transient",
+      "guard": [],
+      "kind": "counter",
+      "scope": "interface",
+      "unit": "URBs",
+      "domain": "usb",
+      "doc": "bulk-out transfers the bus or the host controller failed, the device staying up: their frames are lost (rtw_usb_tx_status.h)"
+    },
+    {
+      "name": "tx_urb_err_stall",
+      "guard": [],
+      "kind": "counter",
+      "scope": "interface",
+      "unit": "URBs",
+      "domain": "usb",
+      "doc": "bulk-out transfers that completed with -EPIPE: the endpoint is halted, and the halt is not cleared"
+    },
+    {
+      "name": "tx_urb_err_last",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "interface",
+      "unit": "code",
+      "domain": "usb",
+      "doc": "the errno of the last of those, as a positive number (71 is EPROTO); 0 if none"
+    },
+    {
+      "name": "fw_ready",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "flag",
+      "domain": "firmware",
+      "doc": "1 when the chip runs the firmware; 0 when the download failed (the log says where) and the interface runs without it"
+    },
+    {
+      "name": "fw_dl_ms",
+      "guard": [],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "ms",
+      "domain": "firmware",
+      "doc": "how long the last firmware download took, its retries included"
+    },
+    {
+      "name": "fw_dl_retries",
+      "guard": [],
+      "kind": "counter",
+      "scope": "device",
+      "unit": "events",
+      "domain": "firmware",
+      "doc": "firmware uploads run again after a failed one, since the probe"
     },
     {
       "name": "bf_su_bfee",
