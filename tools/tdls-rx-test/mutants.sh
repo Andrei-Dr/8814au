@@ -32,7 +32,7 @@ mv_init
 scratch() {
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_ie.h "$inc"/ethernet.h \
 		"$inc"/ieee80211.h "$inc"/rtw_security.h "$inc"/osdep_service.h "$inc"/rtw_mlme.h \
-		"$inc"/rtw_mlme_ext.h "$inc"/rtw_tdls.h "$core"/rtw_tdls.c "$core"/rtw_recv.c "$tmp"/ || exit 2
+		"$inc"/rtw_mlme_ext.h "$inc"/rtw_tdls.h "$inc"/rtw_rx_trust.h "$core"/rtw_tdls.c "$core"/rtw_recv.c "$tmp"/ || exit 2
 }
 # a removed test may leave a variable unused: warnings are not the point here
 passes() {

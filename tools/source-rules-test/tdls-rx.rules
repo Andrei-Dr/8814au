@@ -132,3 +132,10 @@ order keep_link: => ret = _FAIL; => goto exit;
 count 2 ^goto keep_link;$
 count 1 ptdls_sta->qos_option =
 never rtw_tdls_process_vht_(operation|op_mode_notify)\(padapter, ptdls_sta, pIE->data
+
+rule a TDLS frame reaches the TDLS handlers only when its link vouches for it: one unprotected on a link with a key for it, or a copy behind its packet number, is dropped in front of them, counted for what it is, and freed, and OnTDLS has no other caller
+in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
+guard if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{ => rtw_rx_drop\(&padapter->recvpriv, prframe->u\.hdr\.trust == RTW_RX_STALE \? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT\); => rtw_free_recvframe\(prframe, pfree_recv_queue\); => ret = _FAIL; => goto _exit_recv_func; before OnTDLS\(
+order prframe->u\.hdr\.trust = rtw_rx_frame_trust\(padapter, prframe\); => prframe = recvframe_chk_defrag\(padapter, prframe\); => if \(prframe->u\.hdr\.trust != RTW_RX_TRUSTED\) \{
+in core/rtw_recv.c
+count 2 OnTDLS\(

@@ -168,11 +168,15 @@ static struct {
 	int up_calls;		/* recv_process_mpdu(): handed on */
 	int up_id;
 	int freed[4];		/* rtw_free_recvframe() per frame id */
+	int drops[3];		/* rtw_rx_drop() per reason */
 	union recv_frame *msdu;
 } p;
 
 union recv_frame *decryptor(_adapter *padapter, union recv_frame *f) { return f; }
-u8 rtw_rx_frame_trust(_adapter *padapter, union recv_frame *f) { return 0; }
+/* what rtw_rx_frame_trust() answers for the frame (RTW_RX_TRUSTED unless a case says otherwise) */
+static u8 ptrust;
+u8 rtw_rx_frame_trust(_adapter *padapter, union recv_frame *f) { return ptrust; }
+void rtw_rx_drop(struct recv_priv *recvpriv, enum rtw_rx_drop_reason why) { p.drops[why]++; }
 int recv_decache(union recv_frame *f) { return _SUCCESS; }
 void count_rx_stats(_adapter *padapter, union recv_frame *f, struct sta_info *sta) { }
 void recv_set_iseq_before_mpdu_process(struct recv_reorder_ctrl *c, u16 seq, const char *caller) { }
@@ -289,6 +293,7 @@ static void test_posthandle(void)
 	CHECK(p.ontdls_calls == 1 && p.ontdls_id == 0, "an honest TKIP frame is handled once (%d)", p.ontdls_calls);
 	CHECK(p.ontdls_body == 40, "with its body of 40 bytes, not %d", p.ontdls_body);
 	CHECK(p.up_calls == 1 && p.freed[0] == 0, "and handed on as before (%d, freed %d)", p.up_calls, p.freed[0]);
+	CHECK(p.drops[RTW_RX_DROP_PLAINTEXT] + p.drops[RTW_RX_DROP_REPLAY] == 0, "and it is counted as no drop");
 	pdone(f);
 
 	/* honest CCMP and open frames: unchanged */
@@ -342,6 +347,52 @@ static void test_posthandle(void)
 	run(D_PASS, _SUCCESS, f, NULL);
 	CHECK(p.ontdls_calls == 1 && p.ontdls_body == 1, "one with its category is, with 1 byte (%d)", p.ontdls_body);
 	pdone(f);
+
+	/*
+	 * A frame its link does not vouch for: unprotected on a link that has a
+	 * key for it, or a copy behind its packet number. The handlers act on a
+	 * frame at once (a direct link set up, one torn down), ahead of the
+	 * delivery gate and the reordering that would turn it away, so it is
+	 * dropped in front of them: counted once for what it is, freed once, not
+	 * handed on.
+	 */
+	for (l = OPEN; l <= TKIP; l++) {
+		u8 t;
+
+		for (t = RTW_RX_UNVOUCHED; t <= RTW_RX_STALE; t++) {
+			int why = t == RTW_RX_STALE ? RTW_RX_DROP_REPLAY : RTW_RX_DROP_PLAINTEXT;
+			int other = t == RTW_RX_STALE ? RTW_RX_DROP_PLAINTEXT : RTW_RX_DROP_REPLAY;
+			const char *what = t == RTW_RX_STALE ? "a copied" : "an unvouched";
+
+			f = pframe(0, tdls_type, l, 40, link[l].tail + (l == TKIP ? 8 : 0));
+			ptrust = t;
+			CHECK(run(l == TKIP ? D_TKIP_PASS : D_PASS, _SUCCESS, f, NULL) == _FAIL,
+			      "%s %s frame is received", what, link[l].name);
+			ptrust = RTW_RX_TRUSTED;
+			CHECK(p.ontdls_calls == 0, "%s %s frame reached the handlers", what, link[l].name);
+			CHECK(p.freed[0] == 1 && p.up_calls == 0, "%s %s frame: freed %d times, handed on %d times",
+			      what, link[l].name, p.freed[0], p.up_calls);
+			CHECK(p.drops[why] == 1 && p.drops[other] == 0, "%s %s frame is counted %d times as what it is, %d as the other",
+			      what, link[l].name, p.drops[why], p.drops[other]);
+			pdone(f);
+		}
+	}
+
+	/* the same for a reassembled MSDU: its trust is the one its fragments joined under */
+	f = pframe(1, tdls_type, CCMP, 20, 8);
+	m = pframe(2, tdls_type, CCMP, 60, 8);
+	m->u.hdr.trust = RTW_RX_UNVOUCHED;
+	ptrust = RTW_RX_UNVOUCHED;
+	run(D_REASSEMBLED, _SUCCESS, f, m);
+	ptrust = RTW_RX_TRUSTED;
+	m->u.hdr.trust = RTW_RX_TRUSTED;
+	CHECK(p.ontdls_calls == 0 && p.up_calls == 0, "an unvouched MSDU reached the handlers (%d) or was handed on (%d)",
+	      p.ontdls_calls, p.up_calls);
+	CHECK(p.freed[1] == 1 && p.freed[2] == 1 && p.drops[RTW_RX_DROP_PLAINTEXT] == 1,
+	      "an unvouched MSDU: the fragment freed %d times, the MSDU %d times, counted %d times",
+	      p.freed[1], p.freed[2], p.drops[RTW_RX_DROP_PLAINTEXT]);
+	pdone(f);
+	pdone(m);
 }
 
 /* OnTDLS() itself, ahead of the handlers: what it calls */

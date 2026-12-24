@@ -30,7 +30,7 @@ OUT ?= tdls_rx_test
 EXTRACT := $(OUT).extract.h
 SRC := test_rx.c rx_shim.h t.h
 CUT_FROM := $(CORE)/rtw_tdls.c $(CORE)/rtw_recv.c $(INC)/ethernet.h $(INC)/ieee80211.h $(INC)/rtw_security.h \
-	$(INC)/osdep_service.h $(INC)/rtw_mlme.h $(INC)/rtw_mlme_ext.h $(INC)/rtw_tdls.h
+	$(INC)/osdep_service.h $(INC)/rtw_mlme.h $(INC)/rtw_mlme_ext.h $(INC)/rtw_tdls.h $(INC)/rtw_rx_trust.h
 # an opening parenthesis in a cut_block pattern, out of make's sight
 LPAREN := [(]
 
@@ -84,6 +84,7 @@ $(OUT): $(SRC) $(CUT_FROM)
 	$(call cut_block,^u8 rtw_tdls_frame_for_entry$(LPAREN),$(CORE)/rtw_tdls.c)
 	awk '/^sint OnTDLS[(]/ { p = 1; c++; sub(/OnTDLS/, "rx_test_OnTDLS") } p { print } p && /^}/ { p = 0 } END { exit c != 1 }' \
 		$(CORE)/rtw_recv.c >> $(EXTRACT) || { echo "tdls-rx-test: OnTDLS not found once"; rm -f $(EXTRACT); exit 1; }
+	$(call cut_block,^enum rtw_rx_trust [{],$(INC)/rtw_rx_trust.h)
 	$(call cut_block,^static int recv_func_posthandle$(LPAREN),$(CORE)/rtw_recv.c)
 	$(CC) $(CFLAGS) -DRX_EXTRACT='"$(abspath $(EXTRACT))"' -o $@ test_rx.c
 
