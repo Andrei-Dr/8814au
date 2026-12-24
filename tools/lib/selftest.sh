@@ -194,6 +194,83 @@ printf 'MV_FAIL=x\nMV_LIMIT=0\n. "%s"\nmv_init\necho reached\n' "$lib" > badlimi
 sh badlimit.sh > out3.txt 2>&1
 expect "a limit that is not a positive number of seconds does not stop the run" sh -c '[ "$1" != 0 ] && ! grep -q reached "$2"' sh "$?" out3.txt
 
+# many verdicts at once (mv_judge_all): the same lines, kept logs and counts as
+# one mv_judge (or mv_abort) a mutant, on every verdict: killed, SURVIVED, a
+# crash, a link line the shape would take, a link line then the test's own
+# line, a failure line over 200 bytes, STALE; then a mutant with no result:
+# ABORTED, or TIMEOUT when the time limit ended the run (as mv_abort after it)
+mkdir "$w/batch" && cd "$w/batch" || exit 2
+printf 'FAIL t.c:12: key_ok: want 1, got 0\nrest of the run\n' > kill.log
+printf 'all 40 checks pass\n' > pass.log
+printf 'case 3\ncase 4\n' > crash.log
+printf 'main.c:12: undefined reference to `rtw_x'"'"'\ncollect2: error: ld returned 1 exit status\n' > link.log
+printf 'main.c:12: undefined reference to `rtw_x'"'"'\nmain.c:40: want 2, got 3\n' > link2.log
+long=$(awk 'BEGIN { for (i = 0; i < 25; i++) s = s "0123456789"; print s }')
+printf 'case 1\nFAIL t.c:3: %s\n' "$long" > long.log
+tab=$(printf '\t')
+cat > rows.tsv <<EOF
+b1 a check fails${tab}1${tab}kill.log
+b2 the run passes${tab}0${tab}pass.log
+b3 a crash${tab}134${tab}crash.log
+b4 a failed link${tab}2${tab}link.log
+b5 a link line, then its own${tab}1${tab}link2.log
+b6 a long line${tab}1${tab}long.log
+b7 stale${tab}-abort${tab}STALE: the edit changes nothing in t.c
+EOF
+cut -f1 rows.tsv > names.txt
+printf 'm8 no result\nm9 no result either\n' > more.txt
+cat names.txt more.txt > names2.txt
+B="MV_FAIL='^(FAIL |[a-z]+\\\\.c:[0-9]+: )'\n. \"$lib\"\nmv_init\n"
+printf "${B}%s\nmv_summary\n" "mv_judge 'b1 a check fails' 1 kill.log
+mv_judge 'b2 the run passes' 0 pass.log
+mv_judge 'b3 a crash' 134 crash.log
+mv_judge 'b4 a failed link' 2 link.log
+mv_judge 'b5 a link line, then its own' 1 link2.log
+mv_judge 'b6 a long line' 1 long.log
+mv_abort 'b7 stale' 'STALE: the edit changes nothing in t.c'" > one.sh
+printf "${B}mv_judge_all rows.tsv names.txt\nmv_summary\n" > all.sh
+sh one.sh > one.txt 2>&1
+rc1=$?
+sh all.sh > all.txt 2>&1
+rc2=$?
+expect "mv_judge_all does not exit as the calls one by one" [ "$rc1" = "$rc2" ]
+expect "mv_judge_all does not print the lines of the calls one by one" \
+	sh -c 'for f in one all; do
+			grep -E "^(killed|SURVIVED|ABORTED|TIMEOUT) |^mutant logs: |mutants killed" $f.txt |
+				sed -e "s|$1/mutant\.logs\.[^/]*/|LOGS/|" -e "s|^mutant logs: .*|mutant logs|" > $f.n || exit 1
+		done
+		[ "$(wc -l < one.n | tr -d " ")" = 9 ] && cmp -s one.n all.n' sh "$w/batch"
+expect "mv_judge_all does not print \"3 of 7 mutants killed, 1 survived, 3 aborted\" last" \
+	[ "$(tail -n 1 all.txt)" = "3 of 7 mutants killed, 1 survived, 3 aborted" ]
+expect "b5 (a link line, then its own) is not killed on its own line" grep -qx 'killed   b5 a link line, then its own :: main.c:40: want 2, got 3' all.txt
+expect "b6 (a long line) is not killed on its first 200 bytes" grep -qx "killed   b6 a long line :: $(printf 'FAIL t.c:3: %s' "$long" | cut -c1-200)" all.txt
+d1=$(sed -n 's/^mutant logs: //p' one.txt)
+d2=$(sed -n 's/^mutant logs: //p' all.txt)
+expect "mv_judge_all does not keep the logs the calls one by one keep" sh -c '
+	[ -n "$1" ] && [ -n "$2" ] && [ "$(ls "$1" | wc -l | tr -d " ")" = 7 ] && [ "$(ls "$2" | wc -l | tr -d " ")" = 7 ] || exit 1
+	for f in "$1"/*.log; do cmp -s "$f" "$2/${f##*/}" || exit 1; done' sh "$d1" "$d2"
+# a mutant with no result: ABORTED, and the run fails
+printf "${B}mv_judge_all rows.tsv names2.txt\nmv_summary\n" > lost.sh
+sh lost.sh > lost.txt 2>&1
+expect "a batch with mutants of no result exits 0" [ "$?" != 0 ]
+expect "m8 (no result) is not ABORTED" grep -q '^ABORTED  m8 no result (no result: its run ended before it; log: ' lost.txt
+expect "the batch with no results does not count 9" [ "$(tail -n 1 lost.txt)" = "3 of 9 mutants killed, 1 survived, 5 aborted" ]
+# the time limit ended the run: every mutant with no result is TIMEOUT, as
+# mv_abort after the limit has it; the results before it are taken as they are
+printf "${B}: > \"\$mv_logs/.timedout\"\nmv_judge_all rows.tsv names2.txt\nmv_summary\n" > late.sh
+printf "${B}: > \"\$mv_logs/.timedout\"\nmv_abort 'm8 no result' 'no result'\nmv_summary\n" > late1.sh
+sh late.sh > late.txt 2>&1
+expect "a batch the limit ended exits 0" [ "$?" != 0 ]
+sh late1.sh > late1.txt 2>&1
+expect "m8 and m9 (no result after the limit) are not TIMEOUT" sh -c '
+	grep -q "^TIMEOUT  m8 no result (no result when the limit of 600 s ended the run; log: " "$1" &&
+	grep -q "^TIMEOUT  m9 no result either (no result when the limit of 600 s ended the run; log: " "$1"' sh late.txt
+expect "a TIMEOUT of the batch is not the line mv_abort prints after the limit" sh -c '
+	a=$(grep "^TIMEOUT  m8" "$1" | sed "s/; log: .*//") && b=$(grep "^TIMEOUT  m8" "$2" | sed "s/; log: .*//") && [ -n "$a" ] && [ "$a" = "$b" ]' sh late.txt late1.txt
+expect "a result before the limit is taken as after it" sh -c '! grep -q "after the time limit" "$1" && grep -qx "killed   b1 a check fails :: FAIL t.c:12: key_ok: want 1, got 0" "$1"' sh late.txt
+expect "the batch the limit ended does not count 2 timed out" [ "$(tail -n 1 late.txt)" = "3 of 9 mutants killed, 1 survived, 3 aborted, 2 timed out" ]
+cd "$w" || exit 2
+
 # the tree check on made-up runners: the good ones pass, every way around the
 # verdict fails
 t=$w/tree
@@ -202,6 +279,7 @@ H='. ../lib/mutant-verdict.sh\n'
 mkr good "MV_FAIL='^FAIL '\n${H}mv_init\nmv_judge a 1 x.log\nmv_summary\n"
 mkr suffix "MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary \"\$(echo , 1 skipped)\"\n"
 mkr and "MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary && [ \"\$bad\" = 0 ]\n"
+mkr batch "MV_FAIL='^FAIL '\n${H}mv_init\nmv_judge_all \"\$rows\" \"\$names\"\nmv_summary\n"
 for bad in "nosource:MV_FAIL='^FAIL '\nmv_init\nmv_summary\n" \
 	"nofail:${H}mv_init\nmv_summary\n" \
 	"dot:MV_FAIL='.'\n${H}mv_init\nmv_summary\n" \
@@ -213,7 +291,8 @@ for bad in "nosource:MV_FAIL='^FAIL '\nmv_init\nmv_summary\n" \
 	"later:MV_FAIL='^FAIL '\n${H}mv_init\nmv_summary\nexit 0\n" \
 	"echo:MV_FAIL='^FAIL '\n${H}mv_init\necho \"killed   a\"\nmv_summary\n" \
 	"printf:MV_FAIL='^FAIL '\n${H}mv_init\nprintf 'SURVIVED %s\\\\n' a\nmv_summary\n" \
-	"aborted:MV_FAIL='^FAIL '\n${H}mv_init\necho \"ABORTED  a\"\nmv_summary\n"; do
+	"aborted:MV_FAIL='^FAIL '\n${H}mv_init\necho \"ABORTED  a\"\nmv_summary\n" \
+	"batchshort:MV_FAIL='^FAIL '\n${H}mv_init\nmv_judge_all rows.tsv\nmv_summary\n"; do
 	mkr "${bad%%:*}" "${bad#*:}"
 done
 sh "$here/tree-check.sh" "$t" > "$w/tree.txt" 2>&1
@@ -226,13 +305,14 @@ for dw in "nosource:does not source" "nofail:declares no failure-line shape" \
 	"empty:declares a failure-line shape that matches any line" "noinit:does not call mv_init" \
 	"exit0:does not end with mv_summary" "ortrue:does not end with mv_summary" \
 	"later:does not end with mv_summary" "echo:prints a verdict of its own" \
-	"printf:prints a verdict of its own" "aborted:prints a verdict of its own"; do
+	"printf:prints a verdict of its own" "aborted:prints a verdict of its own" \
+	"batchshort:calls mv_judge_all without the names of its mutants"; do
 	d=${dw%%:*}
 	expect "the tree check does not refuse the made-up runner \"$d\" because it ${dw#*:}" \
 		grep -q "^FAIL $d/mutants.sh: ${dw#*:}" "$w/tree.txt"
 done
-expect "the tree check refuses a good made-up runner" sh -c '! grep -qE "^FAIL (good|suffix|and)/" "$1"' sh "$w/tree.txt"
-expect "the tree check's count is not \"3 of 15\"" grep -qx '3 of 15 mutants.sh take their verdicts from lib/mutant-verdict.sh' "$w/tree.txt"
+expect "the tree check refuses a good made-up runner" sh -c '! grep -qE "^FAIL (good|suffix|and|batch)/" "$1"' sh "$w/tree.txt"
+expect "the tree check's count is not \"4 of 17\"" grep -qx '4 of 17 mutants.sh take their verdicts from lib/mutant-verdict.sh' "$w/tree.txt"
 
 if [ "$fails" != 0 ]; then
 	echo "mutant-verdict selftest: $fails of $checks checks failed"

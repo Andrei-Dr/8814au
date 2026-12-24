@@ -26,7 +26,24 @@
 #                                   the logs after --run hold only the output
 #                                   of the test program's own run
 #   mv_abort <name> <why> [<log>...]
+#   mv_judge_all <rows> [<names>]   many verdicts at once (below)
 #   mv_summary [<suffix>]           the suffix goes at the end of the count line
+#
+# mv_judge_all is for a runner whose one process runs every mutant and
+# writes their results (one per mutant, in order) to the file <rows>, a line
+# each of three fields parted by a tab:
+#   <name> <exit> <log>      the run's exit code and its one log (text lines)
+#   <name> -abort <why>      what mv_abort <name> <why> takes
+# Each line gets the verdict, the line printed and the log kept that
+# mv_judge <name> <exit> <log> (or mv_abort) gives it, in one awk for all of
+# them instead of a few processes each. <names>: the names of every mutant
+# of the run, one a line, in the same order; a mutant past the last line of
+# <rows> has no result: ABORTED ("no result: its run ended before it"), or
+# TIMEOUT when the time limit ended that run. The lines of <rows> are results
+# that came before the limit, so none of them is taken as after it. Such a
+# runner has its one process write the time (date +%s) into the file
+# $mv_mark after each mutant, so that the limit counts from the last result.
+# The failure-line shape is read as awk reads an extended regular expression.
 #
 # A sanitizer the test is built with (-fsanitize, or the C library's
 # _FORTIFY_SOURCE checks) stops the run at the fault with a report of its own
@@ -99,10 +116,12 @@ mv_init() {
 	esac
 	mv_total=0 mv_killed=0 mv_survived=0 mv_aborted=0 mv_timedout=0
 	mv_logs=$(mktemp -d "$PWD/mutant.logs.XXXXXX") || exit 2
+	mv_mark=$mv_logs/.mark
 	date +%s > "$mv_logs/.mark"
-	mv_watch "$$" "$mv_logs" "$mv_limit" </dev/null >/dev/null 2>&1 &
-	mv_wd=$!
-	echo "$mv_wd" > "$mv_logs/.watchdog"
+	# started from a subshell, so that it is no job of the runner's shell:
+	# its end at mv_summary prints no job notice behind the count line
+	(mv_watch "$$" "$mv_logs" "$mv_limit" </dev/null >/dev/null 2>&1 & echo "$!" > "$mv_logs/.watchdog")
+	mv_wd=$(cat "$mv_logs/.watchdog")
 }
 
 # mv_late: whether the watchdog ended the run this verdict is on (and the
@@ -185,6 +204,84 @@ mv_abort() {
 	mv_keep "$mv_n" "aborted: $mv_why" "$@"
 	echo "ABORTED  $mv_n ($mv_why; log: $mv_kept)"
 	mv_aborted=$((mv_aborted + 1))
+}
+
+mv_judge_all() {
+	mv_late && mv_to=1 || mv_to=
+	date +%s > "$mv_logs/.mark"
+	# the verdict lines on stdout, the counters into .counts
+	LC_ALL=C MV_FAIL_RE="$MV_FAIL" awk -F '\t' -v logs="$mv_logs" -v n0="$mv_total" \
+		-v late="$mv_to" -v limit="$mv_limit" -v names="${2:-}" '
+		function keep(name, head, lf,    line, base) {
+			total++
+			kept = logs "/" (n0 + total) ".log"
+			print "mutant " name > kept
+			print head > kept
+			if (lf != "" && (getline line < lf) >= 0) {
+				close(lf)
+				base = lf
+				sub(/.*\//, "", base)
+				print "== " base > kept
+				while ((getline line < lf) > 0)
+					print line > kept
+				close(lf)
+			}
+			close(kept)
+		}
+		function abort(name, why, lf) {
+			keep(name, "aborted: " why, lf)
+			print "ABORTED  " name " (" why "; log: " kept ")"
+			aborted++
+		}
+		function judge(name, rc, lf,    line, first) {
+			keep(name, "exit " rc, lf)
+			if (rc == "0") {
+				print "SURVIVED " name
+				survived++
+				return
+			}
+			first = ""
+			while (first == "" && (getline line < lf) > 0)
+				if (line !~ /^[^ ]+:[0-9]+: (undefined reference to|multiple definition of) / && line ~ ENVIRON["MV_FAIL_RE"])
+					first = substr(line, 1, 200)
+			close(lf)
+			if (first != "") {
+				print "killed   " name " :: " first
+				killed++
+			} else {
+				print "ABORTED  " name " (exit " rc ", no failure line; log: " kept ")"
+				aborted++
+			}
+		}
+		{
+			rows++
+			if ($2 == "-abort")
+				abort($1, $3, "")
+			else
+				judge($1, $2, $3)
+		}
+		END {
+			if (names != "") {
+				i = 0
+				while ((getline name < names) > 0)
+					if (++i > rows) {
+						if (late) {
+							keep(name, "aborted: no result (after the time limit)", "")
+							print "TIMEOUT  " name " (no result when the limit of " limit " s ended the run; log: " kept ")"
+							timedout++
+						} else
+							abort(name, "no result: its run ended before it", "")
+					}
+				close(names)
+			}
+			printf "%d %d %d %d %d\n", total, killed, survived, aborted, timedout > (logs "/.counts")
+		}' "$1" || return 2
+	read -r mv_c1 mv_c2 mv_c3 mv_c4 mv_c5 < "$mv_logs/.counts" || return 2
+	rm -f "$mv_logs/.counts"
+	set -- "$mv_c1" "$mv_c2" "$mv_c3" "$mv_c4" "$mv_c5"
+	mv_total=$((mv_total + $1)) mv_killed=$((mv_killed + $2)) mv_survived=$((mv_survived + $3))
+	mv_aborted=$((mv_aborted + $4)) mv_timedout=$((mv_timedout + $5))
+	date +%s > "$mv_logs/.mark"
 }
 
 mv_summary() {
