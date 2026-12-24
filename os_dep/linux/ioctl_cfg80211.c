@@ -9384,13 +9384,14 @@ inline u8 rtw_cfg80211_get_is_mgmt_tx(_adapter *adapter)
 	return wdev_priv->is_mgmt_tx;
 }
 
-static int _cfg80211_rtw_mgmt_tx(_adapter *padapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack)
+static int _cfg80211_rtw_mgmt_tx(_adapter *padapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 *outcome)
 {
 	struct xmit_frame	*pmgntframe;
 	struct pkt_attrib	*pattrib;
 	unsigned char	*pframe;
 	int ret = _FAIL;
 	bool ack = _TRUE;
+	u8 w = RTW_MGNT_TX_SENT;
 	struct rtw_ieee80211_hdr *pwlanhdr;
 #if defined(RTW_ROCH_BACK_OP) && defined(CONFIG_P2P) && defined(CONFIG_CONCURRENT_MODE)
 	struct rtw_wdev_priv *pwdev_priv = adapter_wdev_data(padapter);
@@ -9510,28 +9511,50 @@ issue_mgmt_frame:
 	pattrib->last_txcmdsz = pattrib->pktlen;
 
 	if (wait_ack) {
+#ifndef CONFIG_XMIT_ACK
+		/*
+		 * The chip reports no ACK in this build: the status is what became
+		 * of the frame's write to the bus (rtw_mlme_ext.h). A completed
+		 * write is followed by the same 50 ms as before, so a caller that
+		 * goes on once it has the status (to the next frame of an exchange,
+		 * off the channel) does so no sooner than it did. Only a frame that
+		 * was not sent is tried again by the caller's loop; one with no
+		 * completion may still go out and never is.
+		 */
+		w = dump_mgntframe_and_wait_write(padapter, pmgntframe, 500);
+		if (w == RTW_MGNT_TX_SENT)
+			rtw_msleep_os(50);
+		ack = w == RTW_MGNT_TX_SENT;
+		ret = w == RTW_MGNT_TX_NOT_SENT ? _FAIL : _SUCCESS;
+#ifdef CONFIG_DEBUG_CFG80211
+		RTW_INFO("%s, write outcome %u\n", __func__, w);
+#endif
+#else
 		if (dump_mgntframe_and_wait_ack(padapter, pmgntframe) != _SUCCESS) {
 			ack = _FALSE;
 			ret = _FAIL;
+			w = RTW_MGNT_TX_NOT_SENT;
 
 #ifdef CONFIG_DEBUG_CFG80211
 			RTW_INFO("%s, ack == _FAIL\n", __func__);
 #endif
 		} else {
 
-#ifdef CONFIG_XMIT_ACK
 			if (!MLME_IS_MESH(padapter)) /* TODO: remove this sleep for all mode */
 				rtw_msleep_os(50);
-#endif
 #ifdef CONFIG_DEBUG_CFG80211
 			RTW_INFO("%s, ack=%d, ok!\n", __func__, ack);
 #endif
 			ret = _SUCCESS;
 		}
+#endif /* CONFIG_XMIT_ACK */
 	} else {
+		/* not awaited: reported as before, once handed over */
 		dump_mgntframe(padapter, pmgntframe);
 		ret = _SUCCESS;
 	}
+	if (outcome)
+		*outcome = w;
 
 exit:
 	#ifdef CONFIG_P2P
@@ -9619,7 +9642,7 @@ u8 rtw_mgnt_tx_handler(_adapter *adapter, u8 *buf)
 		return H2C_PARAMETERS_ERROR;
 
 	if (_cfg80211_rtw_mgmt_tx(adapter, mgnt_parm->tx_ch, mgnt_parm->no_cck,
-		mgnt_parm->buf, mgnt_parm->len, mgnt_parm->wait_ack) == _SUCCESS)
+		mgnt_parm->buf, mgnt_parm->len, mgnt_parm->wait_ack, mgnt_parm->outcome) == _SUCCESS)
 		rst = H2C_SUCCESS;
 
 	return rst;
@@ -9675,6 +9698,7 @@ static int cfg80211_rtw_mgmt_tx(struct wiphy *wiphy,
 #endif
 	int ret = 0;
 	u8 tx_ret;
+	u8 outcome = RTW_MGNT_TX_NOT_SENT;
 	int wait_ack = 1;
 	const u8 *dump_buf = buf;
 	size_t dump_len = len;
@@ -9901,7 +9925,7 @@ dump:
 
 		rtw_mi_set_scan_deny(padapter, 1000);
 		rtw_mi_scan_abort(padapter, _TRUE);
-		tx_ret = rtw_mgnt_tx_cmd(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, RTW_CMDF_WAIT_ACK);
+		tx_ret = rtw_mgnt_tx_cmd(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, RTW_CMDF_WAIT_ACK, &outcome);
 		if (tx_ret == _SUCCESS
 			|| (dump_cnt >= dump_limit && rtw_get_passing_time_ms(start) >= retry_guarantee_ms))
 			break;
@@ -9910,8 +9934,11 @@ dump:
 			rtw_msleep_os(sleep_ms);
 	}
 
-	/* every try ran or never will (rtw_cmd_wait()): this is the verdict */
-	rtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);
+	/*
+	 * every try ran or never will (rtw_cmd_wait()): this is the verdict; a
+	 * write with no completion (it may still go out) is not acknowledged
+	 */
+	rtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL);
 
 	if (tx_ret != _SUCCESS || dump_cnt > 1) {
 		RTW_INFO(FUNC_ADPT_FMT" %s (%d/%d) in %d ms\n", FUNC_ADPT_ARG(padapter),
@@ -12318,7 +12345,7 @@ void rtw_cfg80211_external_auth_status(struct wiphy *wiphy, struct net_device *d
 				rtw_mi_scan_abort(padapter, _TRUE);
 
 				RTW_INFO("SAE: Tx auth Confirm\n");
-				tx_ret = rtw_mgnt_tx_cmd(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY);
+				tx_ret = rtw_mgnt_tx_cmd(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY, NULL);
 
 			}
 			rtw_ps_deny_cancel(padapter, PS_DENY_MGNT_TX);

@@ -4608,7 +4608,7 @@ inline u8 p2p_cancel_roch_cmd(_adapter *adapter, u64 cookie, struct wireless_dev
 #endif /* CONFIG_P2P */
 
 #ifdef CONFIG_IOCTL_CFG80211 
-inline u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 flags)
+inline u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 flags, u8 *outcome)
 {
 	struct cmd_obj *cmdobj;
 	struct drvextra_cmd_parm *parm;
@@ -4627,6 +4627,10 @@ inline u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf,
 		return _FAIL;
 	}
 
+	/* not sent unless the handler runs and says otherwise */
+	if (outcome)
+		*outcome = RTW_MGNT_TX_NOT_SENT;
+
 	mgnt_parm = (struct mgnt_tx_parm *)rtw_zmalloc(sizeof(struct mgnt_tx_parm));
 	if (mgnt_parm == NULL) {
 		res = _FAIL;
@@ -4638,6 +4642,7 @@ inline u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf,
 	mgnt_parm->buf = buf;
 	mgnt_parm->len = len;
 	mgnt_parm->wait_ack = wait_ack;
+	mgnt_parm->outcome = outcome;
 
 	if (flags & RTW_CMDF_DIRECTLY) {
 		/* no need to enqueue, do the cmd hdl directly and free cmd parameter */

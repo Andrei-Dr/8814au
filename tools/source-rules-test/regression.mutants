@@ -2134,7 +2134,7 @@ perl s/(\nstatic int rtw_monitor_xmit_one\(struct sk_buff \*skb, struct net_devi
 
 mutant regression 1369 (rx.rules): a management frame user space asks for waits for the test of the driver's own answers
 file os_dep/linux/ioctl_cfg80211.c
-perl s/(\nstatic int _cfg80211_rtw_mgmt_tx\(_adapter \*padapter, u8 tx_ch, u8 no_cck, const u8 \*buf, size_t len, int wait_ack\)\n\{\n)/$1\tif (rtw_rx_may_answer(padapter) != _TRUE)\n\t\treturn _FAIL;\n/
+perl s/(\nstatic int _cfg80211_rtw_mgmt_tx\(_adapter \*padapter, u8 tx_ch, u8 no_cck, const u8 \*buf, size_t len, int wait_ack, u8 \*outcome\)\n\{\n)/$1\tif (rtw_rx_may_answer(padapter) != _TRUE)\n\t\treturn _FAIL;\n/
 
 mutant regression 1370 (rx.rules): the sender of every management frame asks the test of the driver's own answers
 file core/rtw_mlme_ext.c
@@ -2146,7 +2146,7 @@ perl s/(\nvoid dump_mgntframe\(_adapter \*padapter, struct xmit_frame \*pmgntfra
 
 mutant regression 2101 (rx.rules): a management frame user space asks for waits for the test for a frame of the link's own
 file os_dep/linux/ioctl_cfg80211.c
-perl s/(\nstatic int _cfg80211_rtw_mgmt_tx\(_adapter \*padapter, u8 tx_ch, u8 no_cck, const u8 \*buf, size_t len, int wait_ack\)\n\{\n)/$1\tif (rtw_radio_on_oper_ch(padapter) != _TRUE)\n\t\treturn _FAIL;\n/
+perl s/(\nstatic int _cfg80211_rtw_mgmt_tx\(_adapter \*padapter, u8 tx_ch, u8 no_cck, const u8 \*buf, size_t len, int wait_ack, u8 \*outcome\)\n\{\n)/$1\tif (rtw_radio_on_oper_ch(padapter) != _TRUE)\n\t\treturn _FAIL;\n/
 
 mutant regression 2102 (rx.rules): the end of a station that user space removes sends its frames only on the operating channel
 file core/rtw_ap.c
@@ -5734,3 +5734,31 @@ perl s/\twiphy_ext_feature_set\(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL\);\n//
 mutant regression 3269 (scan-dwell.rules): the scan's timeout takes the dwell of the survey before again
 file core/rtw_mlme_ext.c
 perl s/\tif \(duration\)\n\t\tscan_ms = duration;/\tif (ss->duration)\n\t\tscan_ms = ss->duration;/
+
+mutant regression 3270 (mgmt-tx-status.rules): the wait clears the buffer's context whoever set it
+file core/rtw_mlme_ext.c
+perl s/\tif \(pxmitbuf->sctx == &sctx\) \{\n\t\tpxmitbuf->sctx = NULL;\n\t\toutcome = sent \? RTW_MGNT_TX_UNKNOWN : RTW_MGNT_TX_NOT_SENT;\n\t\} else\n/\tpxmitbuf->sctx = NULL;\n\tif (sent && sctx.status == RTW_SCTX_DONE_SUBMITTED)\n\t\toutcome = RTW_MGNT_TX_UNKNOWN;\n\telse\n/
+
+mutant regression 3271 (mgmt-tx-status.rules): a write with no completion is reported sent
+file core/rtw_mlme_ext.c
+perl s/outcome = sent \? RTW_MGNT_TX_UNKNOWN : RTW_MGNT_TX_NOT_SENT;/outcome = sent ? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;/
+
+mutant regression 3272 (mgmt-tx-status.rules): a failed write is reported sent
+file core/rtw_mlme_ext.c
+perl s/outcome = sent && sctx\.status == RTW_SCTX_DONE_SUCCESS \? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;/outcome = sent ? RTW_MGNT_TX_SENT : RTW_MGNT_TX_NOT_SENT;/
+
+mutant regression 3273 (mgmt-tx-status.rules): a frame with no completion is tried again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/ret = w == RTW_MGNT_TX_NOT_SENT \? _FAIL : _SUCCESS;/ret = w == RTW_MGNT_TX_SENT ? _SUCCESS : _FAIL;/
+
+mutant regression 3274 (mgmt-tx-status.rules): the 50 ms after a completed write go
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\t\tif \(w == RTW_MGNT_TX_SENT\)\n\t\t\trtw_msleep_os\(50\);\n//
+
+mutant regression 3275 (mgmt-tx-status.rules): a write with no completion is reported acknowledged
+file os_dep/linux/ioctl_cfg80211.c
+perl s/tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL/tx_ret == _SUCCESS, GFP_KERNEL/
+
+mutant regression 3276 (mgmt-tx-status.rules): the caller's outcome keeps what it held when the handler never runs
+file core/rtw_cmd.c
+perl s/\tif \(outcome\)\n\t\t\*outcome = RTW_MGNT_TX_NOT_SENT;\n//

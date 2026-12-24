@@ -630,7 +630,7 @@ extern u8 shim_pwr_wakeup_ret;
 #define rtw_pwr_wakeup(a) (shim_pwr_wakeup_ret)
 void rtw_mi_set_scan_deny(_adapter *adapter, u32 ms);
 void rtw_mi_scan_abort(_adapter *adapter, bool bwait);
-u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 flags);
+u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 flags, u8 *outcome);
 void _rtw_set_pmksa(struct net_device *ndev, u8 *bssid, u8 *pmkid);
 void rtw_cfg80211_sae_assoc_when_done(_adapter *padapter);
 void rtw_cfg80211_sae_fail_when_done(_adapter *padapter, u16 status);

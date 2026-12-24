@@ -458,7 +458,7 @@ void rtw_ps_deny(_adapter *padapter, int reason) { ext.ps_deny++; }
 void rtw_ps_deny_cancel(_adapter *padapter, int reason) { ext.ps_deny_cancel++; }
 void rtw_mi_set_scan_deny(_adapter *adapter, u32 ms) { ext.scan_deny++; }
 void rtw_mi_scan_abort(_adapter *adapter, bool bwait) { ext.scan_abort++; }
-u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 flags)
+u8 rtw_mgnt_tx_cmd(_adapter *adapter, u8 tx_ch, u8 no_cck, const u8 *buf, size_t len, int wait_ack, u8 flags, u8 *outcome)
 {
 	ext.tx++;
 	ext.tx_ch = tx_ch;

@@ -234,7 +234,7 @@ audit() {
 	}
 
 	# 7. the frame of a management TX is the caller's
-	body "$cmd" '^inline u8 rtw_mgnt_tx_cmd\(_adapter \*adapter, u8 tx_ch, u8 no_cck, const u8 \*buf, size_t len, int wait_ack, u8 flags\)$' | code | awk '
+	body "$cmd" '^inline u8 rtw_mgnt_tx_cmd\(_adapter \*adapter, u8 tx_ch, u8 no_cck, const u8 \*buf, size_t len, int wait_ack, u8 flags, u8 \*outcome\)$' | code | awk '
 		/^\tif \(!\(flags & \(RTW_CMDF_DIRECTLY \| RTW_CMDF_WAIT_ACK\)\)\) \{$/ { g = NR }
 		g && NR == g + 1 && /^\t\trtw_warn_on\(1\);$/ { w = NR }
 		w && NR == w + 1 && /^\t\treturn _FAIL;$/ { r = NR }
@@ -244,7 +244,7 @@ audit() {
 		bad=1
 	}
 	calls=$(sources "$root" | xargs cat | code | grep -E '[^A-Za-z0-9_]rtw_mgnt_tx_cmd\(' | grep -vE '^(inline )?u8 rtw_mgnt_tx_cmd\(')
-	[ -n "$calls" ] && ! echo "$calls" | grep -vqE ', RTW_CMDF_(WAIT_ACK|DIRECTLY)\);$' || {
+	[ -n "$calls" ] && ! echo "$calls" | grep -vqE ', RTW_CMDF_(WAIT_ACK|DIRECTLY), (&outcome|NULL)\);$' || {
 		echo "every caller of rtw_mgnt_tx_cmd() must wait for it (RTW_CMDF_WAIT_ACK) or run it directly (RTW_CMDF_DIRECTLY)"
 		bad=1
 	}
@@ -273,9 +273,9 @@ audit() {
 	echo "$mt" | awk '
 		/^\twhile \(1\) \{$/ && !w { w = NR }
 		/^cancel_ps_deny:$/ && !c { c = NR }
-		/rtw_cfg80211_mgmt_tx_verdict\(/ { n++; if ($0 == "\trtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);") v = NR }
+		/rtw_cfg80211_mgmt_tx_verdict\(/ { n++; if ($0 == "\trtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL);") v = NR }
 		END { exit !(n == 1 && w && c && v > w && v < c) }' || {
-		echo "ioctl_cfg80211.c: cfg80211_rtw_mgmt_tx() must report the TX status once, after its tries, with their result (tx_ret == _SUCCESS)"
+		echo "ioctl_cfg80211.c: cfg80211_rtw_mgmt_tx() must report the TX status once, after its tries, with their result (tx_ret == _SUCCESS, and not a write with no completion)"
 		bad=1
 	}
 	echo "$mt" | awk '
@@ -302,7 +302,7 @@ audit() {
 	ea=$(body "$cfg" '^void rtw_cfg80211_external_auth_status\(struct wiphy \*wiphy, struct net_device \*dev,$' | code)
 	echo "$ea" | awk '
 		/^\t\t\t\tcookie = psta->auth_cookie;$/ { k = NR }
-		/^\t\t\t\ttx_ret = rtw_mgnt_tx_cmd\(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY\);$/ { s = NR }
+		/^\t\t\t\ttx_ret = rtw_mgnt_tx_cmd\(padapter, pmlmeext->cur_channel, 1, buf, len, 0, RTW_CMDF_DIRECTLY, NULL\);$/ { s = NR }
 		/rtw_cfg80211_mgmt_tx_verdict\(/ { n++; if ($0 == "\t\trtw_cfg80211_mgmt_tx_verdict(padapter->rtw_wdev, cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL);") v = NR }
 		/^\t\trtw_mfree\(buf, len\);$/ { f = NR }
 		END { exit !(n == 1 && k && s > k && v > s && f > v) }' || {
@@ -398,7 +398,7 @@ selftest() {
 	neg "the handler table is not read" include/rtw_mlme_ext.h 's/^struct cmd_hdl wlancmds\[\] = \{$/struct cmd_hdl wlancmds_[] = {/m'
 	# 7
 	neg "a management TX may be queued without a wait" $c 's/\tif \(!\(flags & \(RTW_CMDF_DIRECTLY \| RTW_CMDF_WAIT_ACK\)\)\) \{\n\t\trtw_warn_on\(1\);\n\t\treturn _FAIL;\n\t\}\n//'
-	neg "a caller queues a management TX without a wait" os_dep/linux/ioctl_cfg80211.c 's/(tx_ret = rtw_mgnt_tx_cmd\(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, )RTW_CMDF_WAIT_ACK\);/${1}0);/'
+	neg "a caller queues a management TX without a wait" os_dep/linux/ioctl_cfg80211.c 's/(tx_ret = rtw_mgnt_tx_cmd\(padapter, tx_ch, no_cck, dump_buf, dump_len, wait_ack, )RTW_CMDF_WAIT_ACK, &outcome\);/${1}0, &outcome);/'
 
 	# 8
 	neg "a failed disconnect's callback keeps the command" $c 's/(\nvoid rtw_disassoc_cmd_callback\(_adapter\s*\*padapter,\s*struct cmd_obj \*pcmd\)\n\{\n)/$1\tif (pcmd->res != H2C_SUCCESS)\n\t\treturn;\n/'
@@ -408,8 +408,8 @@ selftest() {
 	# 9
 	g=os_dep/linux/ioctl_cfg80211.c
 	neg "the TX status is reported before the frame is issued" $g 's/(\n)(\tframe_styp = le16_to_cpu\(\(\(struct rtw_ieee80211_hdr_3addr \*\)buf\)->frame_ctl\) & IEEE80211_FCTL_STYPE;\n)/$1\trtw_cfg80211_mgmt_tx_verdict(wdev, *cookie, buf, len, true, GFP_KERNEL);\n$2/'
-	neg "the TX status reports success whatever the tries did" $g 's/(\trtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, )tx_ret == _SUCCESS(, GFP_KERNEL\);)/${1}_TRUE$2/'
-	neg "a sent frame gets no TX status" $g 's/\trtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, tx_ret == _SUCCESS, GFP_KERNEL\);\n//'
+	neg "the TX status reports success whatever the tries did" $g 's/(\trtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, )tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN(, GFP_KERNEL\);)/${1}_TRUE$2/'
+	neg "a sent frame gets no TX status" $g 's/\trtw_cfg80211_mgmt_tx_verdict\(wdev, \*cookie, buf, len, tx_ret == _SUCCESS && outcome != RTW_MGNT_TX_UNKNOWN, GFP_KERNEL\);\n//'
 	neg "a frame that is not sent returns as if it went out" $g 's/(\t\t\/\* not a frame this path sends: refused, not reported as sent \*\/\n)\t\tret = -EINVAL;\n/$1/'
 	neg "a held confirm loses its cookie" $g 's/(retval = rtw_sae_preprocess\(padapter, buf, len, _TRUE, )\*cookie\)/${1}0)/'
 	neg "a TX status is reported past the verdict" core/rtw_mlme.c 's/\z/\nstatic void rtw_says_sent(struct wireless_dev *wdev, const u8 *buf, size_t len)\n{\n\trtw_cfg80211_mgmt_tx_status(wdev, 0, buf, len, true, GFP_KERNEL);\n}\n/'

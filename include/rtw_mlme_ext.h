@@ -1004,6 +1004,11 @@ void update_mgntframe_attrib(_adapter *padapter, struct pkt_attrib *pattrib);
 void update_mgntframe_attrib_addr(_adapter *padapter, struct xmit_frame *pmgntframe);
 void dump_mgntframe(_adapter *padapter, struct xmit_frame *pmgntframe);
 s32 dump_mgntframe_and_wait(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms);
+/* what became of a management frame's write to the bus (dump_mgntframe_and_wait_write()) */
+#define RTW_MGNT_TX_NOT_SENT	0	/* refused before the bus, or the write failed: nothing went out */
+#define RTW_MGNT_TX_SENT	1	/* the write completed (or the frame was handed over without a wait) */
+#define RTW_MGNT_TX_UNKNOWN	2	/* no completion within the bound: it may still go out */
+u8 dump_mgntframe_and_wait_write(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms);
 s32 dump_mgntframe_and_wait_ack(_adapter *padapter, struct xmit_frame *pmgntframe);
 s32 dump_mgntframe_and_wait_ack_timeout(_adapter *padapter, struct xmit_frame *pmgntframe, int timeout_ms);
 
