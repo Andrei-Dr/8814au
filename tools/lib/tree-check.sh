@@ -12,7 +12,7 @@
 # for review to see.
 # tree-check.sh [<dir>]: the runners under <dir> (default: tools/)
 cd "${1:-$(dirname "$0")/..}" || exit 2
-verdict="(echo|printf) [\"']?(killed|SURVIVED|ABORTED|STALE|NOBUILD)[ \"'\\\\]"
+verdict="(echo|printf) [\"']?(killed|SURVIVED|ABORTED|TIMEOUT|STALE|NOBUILD)[ \"'\\\\]"
 fail=0 n=0
 for f in */mutants.sh; do
 	n=$((n + 1))
