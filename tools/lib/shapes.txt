@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0
 # <tool> TAB kill|none TAB <line>: read by shapes-test.sh
 # a compiler error in a header under test: only the diagnostic its check is there to produce
-ethtool-stats-test	kill	./rtw_ethtool_stats.h:244:1: error: use of undeclared identifier 'RTW_STAT_KIND_limit'
-ethtool-stats-test	kill	rtw_ethtool_stats.h:244:1: error: 'RTW_STAT_KIND_limit' undeclared here (not in a function)
-ethtool-stats-test	kill	./rtw_ethtool_stats.h:244:1: error: redefinition of enumerator 'STAT_tx_acked'
-ethtool-stats-test	kill	rtw_ethtool_stats.h:244:1: error: redeclaration of enumerator ‘STAT_tx_acked’
-ethtool-stats-test	kill	./rtw_ethtool_stats.h:250:1: error: expression is not an integer constant expression
-ethtool-stats-test	kill	rtw_ethtool_stats.h:250:1: error: enumerator value for ‘STAT_ROW_x’ is not an integer constant
+ethtool-stats-test	none	./rtw_ethtool_stats.h:244:1: error: use of undeclared identifier 'RTW_STAT_KIND_limit'
+ethtool-stats-test	none	rtw_ethtool_stats.h:244:1: error: 'RTW_STAT_KIND_limit' undeclared here (not in a function)
+ethtool-stats-test	none	./rtw_ethtool_stats.h:244:1: error: redefinition of enumerator 'STAT_tx_acked'
+ethtool-stats-test	none	rtw_ethtool_stats.h:244:1: error: redeclaration of enumerator ‘STAT_tx_acked’
+ethtool-stats-test	none	./rtw_ethtool_stats.h:250:1: error: expression is not an integer constant expression
+ethtool-stats-test	none	rtw_ethtool_stats.h:250:1: error: enumerator value for ‘STAT_ROW_x’ is not an integer constant
 ethtool-stats-test	none	./rtw_ethtool_stats.h:40:1: error: expected identifier or '('
 mon-ampdu-test	kill	./rtw_mon_ampdu.h:31:8: error: unknown type name 'bool'
 mon-ampdu-test	none	./rtw_mon_ampdu.h:31:8: error: expected ';' after top level declarator
@@ -50,7 +50,7 @@ cscan-parse-test	kill	main.c:146: p->ssid_num == 1
 cscan-parse-test	kill	==45859==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x602000001114 at pc 0x0001011d71fc bp 0x00016f471e80 sp 0x00016f471630
 cscan-parse-test	kill	cscan_extract.h:27:5: runtime error: index 9 out of bounds for type 'NDIS_802_11_SSID[9]' (aka 'struct _NDIS_802_11_SSID[9]')
 ethtool-stats-test	kill	FAIL test_names:149: sta_TIM_wake: a name is made of a-z, 0-9 and _
-ethtool-stats-test	kill	./rtw_ethtool_stats.h:229:1: error: expression is not an integer constant expression
+ethtool-stats-test	none	./rtw_ethtool_stats.h:229:1: error: expression is not an integer constant expression
 ethtool-stats-test	kill	FAIL test_reasons:175: rx_drop_no_recvframe2: the name of reason NO_SKB is its ID in lowercase
 inject-raw-test	kill	main.c:81: !rtw_inject_len_ok(1, MAX_LEN, 0)
 inject-raw-test	kill	main.c:89: rtw_inject_len_ok(1, MAX_LEN, RTW_INJECT_RAW_SHORT)
