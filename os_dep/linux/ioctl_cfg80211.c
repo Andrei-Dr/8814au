@@ -4470,8 +4470,9 @@ static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, u32 changed)
 		u8 srl = p.set_retry_short ? p.retry_short : dvobj->retry_user_short;
 		u8 lrl = p.set_retry_long ? p.retry_long : dvobj->retry_user_long;
 
+		/* the command thread is not running, or the device is going away */
 		if (rtw_hal_set_user_retry_limit(dvobj_get_primary_adapter(dvobj), srl, lrl) != _SUCCESS)
-			return -ENOMEM;
+			return -EBUSY;
 		for (i = 0; i < dvobj->iface_nums; i++) {
 			struct wiphy *w;
 
@@ -4570,8 +4571,9 @@ static int cfg80211_rtw_set_bitrate_mask(struct wiphy *wiphy, struct net_device 
 
 	RTW_INFO(FUNC_NDEV_FMT" transmit rate mask %s\n", FUNC_NDEV_ARG(ndev),
 		 m.set ? "in force" : "cleared");
+	/* the command thread is not running, or the device is going away */
 	if (rtw_phydm_set_user_ra_mask(adapter, &m) != _SUCCESS)
-		return -ENOMEM;
+		return -EBUSY;
 	return 0;
 }
 #endif
