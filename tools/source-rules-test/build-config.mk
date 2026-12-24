@@ -6,3 +6,10 @@
 .PHONY: secreg-build-config
 secreg-build-config:
 	@echo $(ccflags-y) $(EXTRA_CFLAGS) $(subdir-ccflags-y)
+
+# make -f Makefile -f build-config.mk secreg-build-objs KERNELRELEASE=0 src=.:
+# the objects of the module as kbuild reads the Makefile, chip and bus as it
+# stands (the file list the tree-wide rules name)
+.PHONY: secreg-build-objs
+secreg-build-objs:
+	@echo $($(MODULE_NAME)-y)

@@ -5694,3 +5694,7 @@ perl s/\twiphy->retry_long = rtw_retry_limit_pick\(dvobj->retry_user_long, RL_VA
 mutant regression 3091 (wiphy-params.rules): a user's retry limit that cannot be queued stays in force for the next write, though the request was refused
 file hal/hal_com.c
 perl s/\tdvobj->retry_user_short = was_short;\n\tdvobj->retry_user_long = was_long;\n//
+
+mutant regression 3092 (wiphy-params.rules): a second writer of the retry limit, by its address, in a file the old rule did not read
+file core/rtw_wlan_util.c
+perl s/(void set_sta_rate\(_adapter \*padapter, struct sta_info \*psta\)\n\{\n)/$1\trtw_write8(padapter, 0x42a, 7);\n/
