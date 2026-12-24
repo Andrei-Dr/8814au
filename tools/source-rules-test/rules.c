@@ -3854,18 +3854,24 @@ static char *one_mutant(int i, const char *listline, int k)
 		char *subst, *bytes;
 		size_t len;
 
-		if (!hf)
+		if (!hf) {
+			fclose(lf);
 			return NULL;
+		}
 		name = read_line(hf);
 		file = read_line(hf);
 		subst = read_line(hf);
 		fclose(hf);
-		if (!name || !file || !subst)
+		if (!name || !file || !subst) {
+			fclose(lf);
 			return NULL;
+		}
 		s = source(file);
 		bytes = perl_copy(s, subst, k, &len);
-		if (!bytes)
+		if (!bytes) {
+			fclose(lf);
 			return NULL;
+		}
 		if (len == s->len && !memcmp(bytes, s->bytes, len))
 			why = cat("STALE: the pattern does not match ", file, NULL);
 		else {
