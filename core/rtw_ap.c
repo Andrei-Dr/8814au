@@ -4416,6 +4416,17 @@ void rtw_ap_restore_network(_adapter *padapter)
 		, RTW_CMDF_DIRECTLY
 	);
 
+	/*
+	 * The mode is the interface's from the mode change on; a BSS runs only
+	 * once user space started one: the start sets the linked state when it
+	 * completes (rtw_indicate_connect() in rtw_check_beacon_data()), a stop
+	 * clears it, a suspend keeps it. One never started gets its mode back,
+	 * as it had it before the chip went down, and nothing else: the start
+	 * below would bring up a BSS nobody asked for.
+	 */
+	if (!MLME_IS_ASOC(padapter))
+		return;
+
 	set_channel_bwmode(padapter, pmlmeext->cur_channel, pmlmeext->cur_ch_offset, pmlmeext->cur_bwmode);
 
 	rtw_startbss_cmd(padapter, RTW_CMDF_DIRECTLY);
