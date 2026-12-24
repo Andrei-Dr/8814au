@@ -134,21 +134,50 @@ static void test_refused(void)
 
 	memset(&b, 0x5a, sizeof(b));
 	was = b;
-	/* no rate at all for a peer without VHT */
-	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht_none, 10, vht, 8, 0, 1) == -1);
+	/* no rate at all: no legacy rate, no HT MCS and no VHT rate */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht_none, 10, vht_none, 8, 0, 1) == -1);
+	CHECK(memcmp(&b, &was, sizeof(b)) == 0);
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_2g, 12, ht_none, 10, vht_none, 8, 0, 0) == -1);
 	CHECK(memcmp(&b, &was, sizeof(b)) == 0);
 	/* only HT MCS 32 and up: still none */
 	ht[4] = 0x01;
-	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht, 10, vht, 8, 0, 1) == -1);
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht, 10, vht_none, 8, 0, 1) == -1);
 	CHECK(memcmp(&b, &was, sizeof(b)) == 0);
-	/* no rate for a VHT peer on a band with VHT */
-	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht_all, 10, vht_none, 8, 0, 1) == -1);
-	CHECK(memcmp(&b, &was, sizeof(b)) == 0);
-	/* ...where the band has no VHT, the same request holds */
-	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_2g, 12, ht_all, 10, vht_none, 8, 0, 0) == 0);
-	CHECK(b.ht == 0xffffffff000ULL && b.vht == 0);
+	/* ...and with a VHT rate there is one */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht, 10, vht, 8, 0, 1) == 0);
 	/* a legacy rate alone holds for both kinds of peer */
 	CHECK(rtw_ra_mask_band_from_user(&b, 0x1, rates_5g, 8, ht_none, 10, vht_none, 8, 0, 1) == 0);
+	CHECK(b.ht == 0x10 && b.vht == 0x10);
+}
+
+/*
+ * A request of one family is taken (`iw dev <if> set bitrates legacy-5
+ * ht-mcs-5 vht-mcs-5 2:9`): it cuts the peers of that kind, and a peer of the
+ * other kind, which it has no rate for, keeps its own.
+ */
+static void test_one_family(void)
+{
+	struct rtw_ra_user_band b;
+	struct rtw_ra_user_mask m;
+	u16 vht[8] = { 0 };
+	u8 ht[10] = { 0 };
+
+	/* 5 GHz, VHT MCS 9 of 2 streams only */
+	vht[1] = 1 << 9;
+	m = m_band(1, 0, ht_none, vht, 0);
+	CHECK(m.band[1].ht == 0 && m.band[1].vht == (1ULL << 31));
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT2_5G) == (1ULL << 31));
+	CHECK(rtw_ra_mask_user_and(&m, 1, 0, PEER_HT2_5G) == PEER_HT2_5G);
+	/* 5 GHz, HT MCS 7 only: an HT peer takes it, a VHT peer keeps its own */
+	ht[0] = 0x80;
+	m = m_band(1, 0, ht, vht_none, 0);
+	CHECK(m.band[1].ht == (1ULL << 19) && m.band[1].vht == 0);
+	CHECK(rtw_ra_mask_user_and(&m, 1, 0, PEER_HT2_5G) == (1ULL << 19));
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT2_5G) == PEER_VHT2_5G);
+	/* 2.4 GHz, HT MCS only */
+	memset(&b, 0, sizeof(b));
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_2g, 12, ht_all, 10, vht_none, 8, 0, 0) == 0);
+	CHECK(b.ht == 0xffffffff000ULL);
 }
 
 static void test_apply(void)
@@ -286,6 +315,7 @@ int main(void)
 	test_legacy_bits();
 	test_layout();
 	test_refused();
+	test_one_family();
 	test_apply();
 	test_cleared();
 	test_gi();
