@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The STBC the driver offers and uses by default: the mask rtw_stbc_cap
+# (os_dep/linux/os_intfs.c, a module parameter) sets HT TX STBC (bit 5)
+# beside VHT RX, VHT TX and HT RX, so that an HT peer that advertises STBC
+# receive gets it as a VHT peer does. rtw_stbc_cap=0x13 is the old default.
+# tools/param-docs-test holds the same literal against 8814au.conf.
+
+rule the default STBC mask offers and uses STBC both ways on HT and VHT links: 0x33, HT TX STBC included
+in os_dep/linux/os_intfs.c
+count 1 ^int rtw_stbc_cap = 0x33;$
