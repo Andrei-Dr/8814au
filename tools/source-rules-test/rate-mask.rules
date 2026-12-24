@@ -46,6 +46,7 @@ count 1 rtw_run_in_thread_cmd\(
 in hal/hal_dm.c rtw_phydm_user_ra_mask_hdl
 call rtw_phydm_ra_registed\(adapter, psta\); inside for \(i = 0; i < ODM_ASSOCIATE_ENTRY_NUM; i\+\+\) \{
 guard if \(psta->padapter != adapter\) => continue;
+guard if \(!is_sta_active\(sta\) \|\| sta->ra_info\.disable_ra \|\| !sta->ra_info\.ramask\) => continue;
 never pause_ability
 never hold_ability
 
