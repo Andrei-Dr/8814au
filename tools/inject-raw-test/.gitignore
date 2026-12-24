@@ -3,3 +3,4 @@ inject_raw_test_nobf
 gen/
 mutant.*/
 *.dSYM/
+untouched_test
