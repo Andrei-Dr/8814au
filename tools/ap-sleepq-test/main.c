@@ -24,6 +24,13 @@ static int pkts_freed, beacons, bmc_cmds, nulls, seq_no, held;
 static char tx_log[64];
 static unsigned int tx_logged;
 static int released_awake;
+/*
+ * The module's record of a request owed to a station (rtw_sa_query_owed()),
+ * per entry, in the cases that model it (owe_model); release_fails: the
+ * release finds no frame to send it in, and the request stays owed.
+ */
+static int owe_model, release_fails;
+static u8 owes[NUM_STA];
 
 static void tx_log_add(char what)
 {
@@ -162,9 +169,20 @@ int issue_qos_nulldata(_adapter *padapter, unsigned char *da, u16 tid, u8 ps, in
 int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta)
 {
 	(void)padapter;
+	if (owe_model) {
+		if (!owes[psta - stas] || release_fails)
+			return 0;
+		owes[psta - stas] = 0;
+	}
 	tx_log_add('R');
 	released_awake = !(psta->state & WIFI_SLEEP_STATE);
 	return 1;
+}
+
+/* the module's look at its record: a request owed to the station */
+int rtw_sa_query_owes(struct sta_info *psta)
+{
+	return owe_model && owes[psta - stas];
 }
 
 /* while a scan has the radio away from the operating channel */
@@ -229,6 +247,8 @@ static void reset(void)
 	memset(tx_log, 0, sizeof(tx_log));
 	tx_logged = 0;
 	released_awake = 0;
+	owe_model = release_fails = 0;
+	memset(owes, 0, sizeof(owes));
 }
 
 /* an associated station; uapsd: its delivery-enabled categories (bit 0 vo, 1 vi, 2 bk, 3 be) */
@@ -809,27 +829,94 @@ static void owed_release(void)
 	pspoll(s);
 	CHECK(!strcmp(tx_log, "RN") && !tim(s), "a PS-Poll with nothing parked: sent %s, TIM %d", tx_log, tim(s));
 
-	/*
-	 * A PS-Poll with a frame parked: the frame. The poll that takes the
-	 * last one clears the TIM bit, so the next poll is answered with
-	 * nothing and the request waits for the next try, which tells the
-	 * station again (the limit with data parked: one try per drain).
-	 */
+	invariant("polls");
+}
+
+/*
+ * The TIM bit that tells a dozing station of a request owed to it
+ * (rtw_sa_query_owed()) is not cleared while the request is owed. A PS-Poll
+ * that takes the last parked frame marks it More Data and keeps the bit,
+ * so the station polls again and gets the request; a poll whose request
+ * could not go out keeps the bit too. With nothing owed, the poll that
+ * empties the queue clears the bit, and its frame has no More Data.
+ */
+static void owed_tim_pspoll(void)
+{
+	struct sta_info *s;
+
+	/* the last parked frame, a request owed: the frame with More Data, the bit kept */
 	reset();
+	owe_model = 1;
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	tx(s, 0);
+	owes[4] = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "F") && nsent == 1 && sent[0].mdata == 1 && tim(s),
+	      "the last parked frame, a request owed: sent %s, More Data %d, TIM %d", tx_log, nsent ? sent[0].mdata : -1, tim(s));
+	/* the next poll: the request, the null, and the bit cleared */
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "RN") && !owes[4] && !tim(s), "the poll behind the last frame: sent %s, TIM %d", tx_log, tim(s));
+	invariant("a request owed behind the last frame");
+
+	/* frames still parked behind the one a poll takes: More Data and the bit, owed or not */
+	reset();
+	owe_model = 1;
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	tx(s, 0);
+	tx(s, 0);
+	owes[4] = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "F") && nsent == 1 && sent[0].mdata == 1 && tim(s),
+	      "a frame of two, a request owed: sent %s, TIM %d", tx_log, tim(s));
+
+	/* nothing owed: the last frame without More Data, the bit cleared */
+	reset();
+	owe_model = 1;
 	s = station(4, 0);
 	stop_sta_xmit(&ad, s);
 	tx(s, 0);
 	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
 	log_clear();
 	pspoll(s);
-	CHECK(!strcmp(tx_log, "F") && !tim(s), "a PS-Poll with a frame parked: sent %s, TIM %d", tx_log, tim(s));
+	CHECK(!strcmp(tx_log, "F") && nsent == 1 && sent[0].mdata == 0 && !tim(s),
+	      "the last parked frame, nothing owed: sent %s, More Data %d, TIM %d", tx_log, nsent ? sent[0].mdata : -1, tim(s));
 	log_clear();
 	pspoll(s);
-	CHECK(tx_logged == 0, "a PS-Poll after the drain, the TIM bit clear: sent %s", tx_log);
+	CHECK(tx_logged == 0, "a poll behind the last frame, nothing owed, the bit clear: sent %s", tx_log);
+
+	/* nothing parked, the request could not go out: the bit kept, the request owed; the next poll takes it */
+	reset();
+	owe_model = 1;
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	owes[4] = 1;
+	release_fails = 1;
 	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
 	pspoll(s);
-	CHECK(!strcmp(tx_log, "RN"), "the next PS-Poll, nothing parked: sent %s", tx_log);
-	invariant("polls");
+	CHECK(owes[4] && tim(s), "a poll whose request could not go out: owed %d, TIM %d", owes[4], tim(s));
+	release_fails = 0;
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "RN") && !owes[4] && !tim(s), "the poll behind it: sent %s, TIM %d", tx_log, tim(s));
+
+	/* nothing parked, nothing owed: the null, the bit cleared */
+	reset();
+	owe_model = 1;
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "N") && !tim(s), "a poll with nothing parked or owed: sent %s, TIM %d", tx_log, tim(s));
+	invariant("polls with a request owed");
 }
 
 int main(void)
@@ -850,6 +937,7 @@ int main(void)
 	retired_sleeper();
 	group();
 	owed_release();
+	owed_tim_pspoll();
 	reset();
 	free(stas);
 	printf("ap-sleepq-test: %d checks, %d failed\n", checks, fails);

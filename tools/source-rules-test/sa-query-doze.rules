@@ -101,3 +101,15 @@ in include/rtw_pmf.h rtw_sa_query_cap
 need ^if \(elapsed < 0\)$
 need ^if \(\(u32\)elapsed >= RTW_SA_QUERY_DEADLINE_MS\)$
 never (u64|s64|long long|div_u64|do_div)
+
+rule a PS-Poll leaves the TIM bit set while a request is owed to the station: the poll that takes the last parked frame marks it More Data, and a poll whose request could not go out keeps the bit
+in core/rtw_recv.c validate_recv_ctrl_frame
+order psta->sleepq_len--; => owed = psta->sleepq_len == 0 && rtw_sa_query_owes\(psta\);
+call pxmitframe->attrib.mdata = 1; inside if \(psta->sleepq_len > 0 \|\| owed\)
+call rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\); inside if \(psta->sleepq_len == 0 && !owed\) \{
+call rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\); inside if \(!rtw_sa_query_owes\(psta\)\) \{
+count 2 rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\);
+count 2 rtw_sa_query_owes\(
+in core/rtw_mlme_ext.c rtw_sa_query_owes
+count 1 ^owes = psta->sa_query.owed && psta->sa_query.sent && rtw_sta_timer_due\(psta, psta->sa_query_session\);$
+held owes = psta->sa_query.owed && psta->sa_query.sent && rtw_sta_timer_due\(psta, psta->sa_query_session\); => _enter_critical_bh\(&psta->lock, &irqL\); => _exit_critical_bh\(&psta->lock, &irqL\);
