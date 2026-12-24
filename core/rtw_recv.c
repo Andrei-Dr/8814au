@@ -3208,6 +3208,23 @@ static void recvframe_defrag_q_drop(_adapter *adapter, _queue *defrag_q)
 	rtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);
 }
 
+/*
+ * An unfinished MSDU whose time limit has passed since its first fragment
+ * (start) can no longer be completed: no fragment continues it
+ * (rtw_rx_frag_follows()). It is dropped like any other unfinished MSDU,
+ * and the fragment that arrives is then judged with nothing waiting. There
+ * is no timer: this runs when the station's next fragment arrives
+ * (defrag_q->lock held).
+ */
+static void recvframe_defrag_q_expire(_adapter *adapter, _queue *defrag_q, systime start)
+{
+	if (_rtw_queue_empty(defrag_q) == _TRUE)
+		return;
+
+	if (rtw_rx_defrag_expired(rtw_get_passing_time_ms(start)))
+		recvframe_defrag_q_drop(adapter, defrag_q);
+}
+
 /* whether the MSDU being reassembled in defrag_q, if any, began with a trusted fragment (defrag_q->lock held) */
 static int recvframe_defrag_q_trusted(_queue *defrag_q)
 {
@@ -3426,6 +3443,13 @@ union recv_frame *recvframe_chk_defrag(PADAPTER padapter, union recv_frame *prec
 		rtw_free_recvframe(precv_frame, pfree_recv_queue);
 		return NULL;
 	}
+
+	/*
+	 * What waits here past its time limit goes first, counted once as lost
+	 * in reassembly: the two refusals below keep an MSDU that can still be
+	 * completed, and this one cannot.
+	 */
+	recvframe_defrag_q_expire(padapter, pdefrag_q, psta->sta_recvpriv.defrag_start);
 
 	/*
 	 * Not a fragment of the peer (rtw_rx_frag_joins()), and an MSDU of the
