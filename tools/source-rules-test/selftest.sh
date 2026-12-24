@@ -95,8 +95,22 @@ run() {
 	shift 2
 	env PATH="$fix/bin:$PATH" SRC="$fix/src" MUTANT_ONLY=selftest- MUTANT_JOBS=$j "$@" sh "$fix/$t/mutants.sh" > "$out" 2>&1
 }
+# files the runner did not make, in SRC's root and beside the runner (one
+# named as its scratch directory is): the run leaves them, and SRC, as they were
+for f in "$fix/src/check.log" "$fix/src/mut-1.log" "$fix/t/mut-1.log" "$fix/t/mutant.mine"; do
+	echo "not the runner's" > "$f" || exit 2
+done
+tree() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort); }
+tree "$fix/src" > "$fix/src.before"
 run t 1
 rc=$?
+expect "runner: a file it did not make is gone or changed" sh -c '
+	for f; do [ "$(cat "$f" 2>/dev/null)" = "not the runner'"'"'s" ] || exit 1; done' sh \
+	"$fix/src/check.log" "$fix/src/mut-1.log" "$fix/t/mut-1.log" "$fix/t/mutant.mine"
+expect "runner: SRC is not as it was before the run" sh -c '[ "$(cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort)" = "$(cat "$2")" ]' sh "$fix/src" "$fix/src.before"
+expect "runner: a scratch directory of its own is left beside it (other than its logs)" sh -c '
+	cd "$1" && for d in mutant.*; do case $d in mutant.mine | mutant.logs.*) ;; *) exit 1 ;; esac; done' sh "$fix/t"
+rm -f "$fix/src/check.log" "$fix/src/mut-1.log" "$fix/t/mut-1.log" "$fix/t/mutant.mine" "$fix/src.before"
 expect "runner: the run exited 0 with an aborted mutant" [ "$rc" != 0 ]
 expect "runner: no \"killed   selftest-kill\" line with its FAIL line" grep -q '^killed   selftest-kill: the call taken out :: FAIL ./runner.rules:[0-9]*: ' "$out"
 expect "runner: no \"SURVIVED selftest-survive\" line" grep -qx 'SURVIVED selftest-survive: a statement the rule does not name changed' "$out"
