@@ -5690,3 +5690,15 @@ perl s/\n\t\t\tht_cap = pIE->data;\n\t\t\tht_cap_len = pIE->Length;\n/\n\t\t\trt
 mutant regression 2559 (tdls-rx.rules): a TDLS setup response runs the operating mode processor on the entry during the walk again
 file core/rtw_tdls.c
 perl s/\n\t\t\topmode = pIE->data;\n\t\t\topmode_len = pIE->Length;\n/\n\t\t\trtw_tdls_process_vht_op_mode_notify(padapter, ptdls_sta, pIE->data, pIE->Length);\n/
+
+mutant regression 2560 (tdls-rx.rules): a TDLS setup confirm refused by status on a direct link set up tears the link down again
+file core/rtw_tdls.c
+perl s/(\nint On_TDLS_Setup_Cfm\(.*?)\t\t\/\* on a direct link set up, a refusal ends only the setting up again \*\/\n\t\tif \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\n\t\t\tgoto keep_link;\n/$1/s
+
+mutant regression 2561 (tdls-rx.rules): a TDLS setup confirm whose integrity check fails on a direct link set up tears the link down again
+file core/rtw_tdls.c
+perl s/(\t\t    \(tdls_verify_mic\(ptdls_sta->tpk\.kck, 3, [^\n]*\n)\t\t\tif \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\n\t\t\t\tgoto keep_link;\n/$1/
+
+mutant regression 2562 (tdls-rx.rules): a TDLS setup confirm writes its WMM bit into the entry during the walk again
+file core/rtw_tdls.c
+perl s/\t\t\t\twmm_para = 1;\n/\t\t\t\tptdls_sta->qos_option = _TRUE;\n/

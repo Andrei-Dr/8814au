@@ -2455,6 +2455,13 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 	u8  *pftie = NULL, *ptimeout_ie = NULL, *plinkid_ie = NULL, *prsnie = NULL, *pftie_mic = NULL, *ppairwise_cipher = NULL;
 	u16 j, pairwise_count;
 	int ret = _SUCCESS;
+	u8 wmm_para = 0;
+#ifdef CONFIG_80211AC_VHT
+	u8 *vht_op = NULL;
+	u8 vht_op_len = 0;
+	u8 *opmode = NULL;
+	u8 opmode_len = 0;
+#endif
 
 	psa = get_sa(ptr);
 
@@ -2475,6 +2482,9 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 	if (status_code != 0) {
 		RTW_INFO("[%s] status_code = %d\n, free_tdls_sta", __FUNCTION__, status_code);
+		/* on a direct link set up, a refusal ends only the setting up again */
+		if (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE)
+			goto keep_link;
 		rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
 		rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
 		ret = _FAIL;
@@ -2496,7 +2506,7 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 		case _VENDOR_SPECIFIC_IE_:
 			if (pIE->Length >= 6 && _rtw_memcmp((u8 *)pIE + 2, WMM_PARA_OUI, 6) == _TRUE) {
 				/* WMM Parameter ID and OUI */
-				ptdls_sta->qos_option = _TRUE;
+				wmm_para = 1;
 			}
 			break;
 		case _FTIE_:
@@ -2515,12 +2525,14 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 		case EID_VHTOperation:
 			if (pIE->Length < TDLS_VHT_OPERATION_END)
 				goto bad_ie;
-			rtw_tdls_process_vht_operation(padapter, ptdls_sta, pIE->data, pIE->Length);
+			vht_op = pIE->data;
+			vht_op_len = pIE->Length;
 			break;
 		case EID_OpModeNotification:
 			if (pIE->Length < TDLS_VHT_OPMODE_END)
 				goto bad_ie;
-			rtw_tdls_process_vht_op_mode_notify(padapter, ptdls_sta, pIE->data, pIE->Length);
+			opmode = pIE->data;
+			opmode_len = pIE->Length;
 			break;
 #endif
 		case _LINK_ID_IE_:
@@ -2540,12 +2552,24 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 		/* Verify mic in FTIE MIC field */
 		if (rtw_tdls_is_driver_setup(padapter) &&
 		    (tdls_verify_mic(ptdls_sta->tpk.kck, 3, plinkid_ie, prsnie, ptimeout_ie, pftie) == _FAIL)) {
+			if (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE)
+				goto keep_link;
 			rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
 			rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
 			ret = _FAIL;
 			goto exit;
 		}
 	}
+
+	/* the entry takes what the confirm carries only here: on a direct link set up, once it passed */
+	if (wmm_para)
+		ptdls_sta->qos_option = _TRUE;
+#ifdef CONFIG_80211AC_VHT
+	if (vht_op)
+		rtw_tdls_process_vht_operation(padapter, ptdls_sta, vht_op, vht_op_len);
+	if (opmode)
+		rtw_tdls_process_vht_op_mode_notify(padapter, ptdls_sta, opmode, opmode_len);
+#endif
 
 	if (rtw_tdls_is_driver_setup(padapter)) {
 		rtw_tdls_set_link_established(padapter, _TRUE);
@@ -2578,6 +2602,17 @@ bad_ie:
 		rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
 		rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
 	}
+	ret = _FAIL;
+	goto exit;
+
+keep_link:
+	/*
+	 * On a direct link set up, a confirm that fails ends nothing and keeps
+	 * nothing: the link stays, and the station still takes the confirm to
+	 * the request it took. In the driver's own setup the handshake timer
+	 * armed by that request ends the link when none passes, as when no
+	 * confirm comes.
+	 */
 	ret = _FAIL;
 	goto exit;
 }
