@@ -1,0 +1,20 @@
+# A system resume after a suspend that unloaded the adapter. The kernel keeps
+# an interface's up or down state across the suspend, with user space
+# frozen, so whether the interface runs at resume is what it was at suspend.
+# The resume's open (pm_netdev_open(), _netdev_open() in this build) marks
+# the interface open and, with the adapter unloaded, runs the full bring-up:
+# firmware, tables, the driver's threads and timers; then the carrier and
+# the queues come on. For an interface that was down (or never brought up)
+# that left the chip powered and receiving and the driver believing it open
+# while the kernel showed it down. Such an interface is left as after probe:
+# unloaded, and the next `ip link set up` runs the bring-up. A monitor vif
+# of an interface that is down takes no frames and powers nothing
+# (rtw_cfg80211_monitor_if_open()), so the interface's own state decides.
+
+rule a system resume brings up only an interface the kernel has up: one that was down stays unloaded, as after probe
+in os_dep/linux/os_intfs.c rtw_resume_process_normal
+guard if \(!netif_running\(pnetdev\)\) \{ => RTW_PRINT\(.*\); => goto exit; before pm_netdev_open\(pnetdev, _TRUE\)
+guard if \(!netif_running\(pnetdev\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_netif_caron_qstart\(padapter\);
+guard if \(!netif_running\(pnetdev\)\) \{ => RTW_PRINT\(.*\); => goto exit; before rtw_mi_resume_process_normal\(padapter\);
+order rtw_clr_surprise_removed\(padapter\); => if \(!netif_running\(pnetdev\)\) \{
+count 1 netif_running\(
