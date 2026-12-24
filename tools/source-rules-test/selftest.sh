@@ -88,7 +88,7 @@ cp selftest/runner/runner.rules selftest/runner/runner.mutants "$fix/t/" || exit
 cp -R selftest/runner/src "$fix/src" || exit 2
 printf '#!/bin/sh\necho CONFIG_SELFTEST\n' > "$fix/t/known.sh"
 real_perl=$(command -v perl) || exit 2
-printf '#!/bin/sh\ncase $3 in\n*abort_here*) kill -ABRT $PPID; exit 1 ;;\n*kill_worker_here*) kill -KILL $PPID; exit 1 ;;\n*hang_here*) sleep 60 ;;\nesac\nexec "%s" "$@"\n' "$real_perl" > "$fix/bin/perl"
+printf '#!/bin/sh\ncase $3 in\n*abort_here*) kill -ABRT $PPID; exit 1 ;;\n*kill_worker_here*) kill -KILL $PPID; exit 1 ;;\n*kill_engine_here*) kill -KILL $(ps -o ppid= -p $PPID) $PPID; exit 1 ;;\n*hang_here*) sleep 60 ;;\nesac\nexec "%s" "$@"\n' "$real_perl" > "$fix/bin/perl"
 chmod +x "$fix/bin/perl"
 run() {
 	t=$1 j=$2
@@ -193,6 +193,20 @@ expect "runner, a short table: no line for it" grep -qx "the engine's table hold
 expect "runner, a short table: its last mutant is not ABORTED" grep -q '^ABORTED  selftest-kill: the call taken out (no result: its run ended before it; log: ' "$out"
 expect "runner, a short table: want the count \"0 of 1 mutants killed, 0 survived, 1 aborted\"" [ "$(tail -n 1 "$out")" = "0 of 1 mutants killed, 0 survived, 1 aborted" ]
 if [ "$show" = 1 ]; then echo "runner output, a short table:"; sed 's/^/  /' "$out"; show=0; fi
+
+# the engine killed mid-run (the stand-in perl kills its worker and the
+# worker's parent on the last mutant, as a kill of the whole run): what the
+# workers wrote is judged, every other mutant is ABORTED with no result, and
+# the run fails
+copy t6 z.mutants 'mutant selftest-engine-dies: the engine is killed\nfile runner.c\nperl s/second\\(\\);/kill_engine_here();/\n'
+run t6 1
+rc=$?
+expect "runner, the engine killed: the run exited 0" [ "$rc" != 0 ]
+expect "runner, the engine killed: no line for its end" grep -qx 'the engine ended with exit 137' "$out"
+expect "runner, the engine killed: what came in is not judged" sh -c 'grep -q "^killed   selftest-kill: the call taken out :: FAIL " "$1" && grep -qx "SURVIVED selftest-survive: a statement the rule does not name changed" "$1" && grep -q "^ABORTED  selftest-abort: the pass dies behind its failure line (signal 6: " "$1"' sh "$out"
+expect "runner, the engine killed: its last mutant is not ABORTED" grep -q '^ABORTED  selftest-engine-dies: the engine is killed (no result: its run ended before it; log: ' "$out"
+expect "runner, the engine killed: want the count \"1 of 4 mutants killed, 1 survived, 2 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 1 survived, 2 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, the engine killed:"; sed 's/^/  /' "$out"; show=0; fi
 
 # a mutant left out of the list (a fault put into a copy of the runner) fails
 # the count check
