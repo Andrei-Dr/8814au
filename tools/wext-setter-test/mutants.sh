@@ -135,7 +135,7 @@ mutant "set_encryption: an AP's current group key is cleared as a station's" $L 
 mutant "shared_key_delete: the table keeps the key" core/rtw_mlme.c \
 	's/\trtw_rx_shared_key_remove\(adapter, idx\);\n(\treturn 0;\n\}\n)/$1/'
 mutant "shared_key_delete: the CAM keeps the key" core/rtw_mlme.c \
-	's/\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)\n\t\treturn -EAGAIN;\n//'
+	's/\tif \(idx < WEP_KEYS && (rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\))/\tif (idx >= WEP_KEYS && $1/'
 mutant "shared_key_delete: a CAM command not made is answered 0" core/rtw_mlme.c \
 	's/(\tif \(idx < WEP_KEYS && rtw_shared_key_cam_remove_cmd\(adapter, idx, grp_alg, wep\) != _SUCCESS\)\n)\t\treturn -EAGAIN;/$1\t\treturn 0;/'
 mutant "shared_key_delete: the table goes before the CAM command is made" core/rtw_mlme.c \
@@ -205,7 +205,7 @@ mutant "dynamic WEP: the AP's private ioctl refuses it with -EOPNOTSUPP" $L \
 
 # rtw_wx_set_enc() on a WPA or RSN link: refused whatever the request, before a setting is begun
 mutant "WPA link: rtw_wx_set_enc() takes its request" $L \
-	's/\tif \(rtw_wx_wep_refused\(padapter\)\)\n\t\treturn -EOPNOTSUPP;\n//'
+	's/\tif \(rtw_wx_wep_refused\(padapter\)\)\n\t\treturn -EOPNOTSUPP;\n/\t(void)rtw_wx_wep_refused(padapter);\n/'
 mutant "WPA link: rtw_wx_set_enc() refuses after it began a setting" $L \
 	's/(\tif \(rtw_wx_wep_refused\(padapter\)\)\n\t\treturn -EOPNOTSUPP;\n)((?:.*\n)*?\trtw_sec_next_setting\(padapter\);\n)/$2$1/'
 mutant "WPA link: a link being joined is not looked at" $L \
