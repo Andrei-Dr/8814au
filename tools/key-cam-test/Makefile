@@ -37,7 +37,8 @@
 #   make mutants       undo one of those rules at a time in a scratch copy
 #                       of the source; every such run of make check must fail
 #                       (MUTANT_ONLY=<text> narrows them to the names that
-#                       hold it), after the runner's own tests
+#                       hold it, MUTANT_JOBS=<n> runs n at once, each in a
+#                       copy of its own), after the runner's own tests
 #   make selftest      the runner's own tests (selftest.sh): mutants.sh on a
 #                       small tree of its own
 #
