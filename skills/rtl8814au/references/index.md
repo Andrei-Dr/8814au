@@ -29,6 +29,8 @@ Parent skill: rtl8814au
 
 - [op-adapter.capabilities.md](op-adapter.capabilities.md): What the loaded module tells cfg80211 about one adapter (split wiphy dump): interface types, commands, ciphers, feature flags, bands and channels, combinations, limits.
 - [op-adapter.list.md](op-adapter.list.md): The wiphys bound to this driver, each with its interfaces; wiphys of other drivers are counted, not described.
+- [op-adapter.set_wiphy_params.md](op-adapter.set_wiphy_params.md): Set the wiphy parameters, as iw phy PHY set retry short N long N \| rts N\|off \| frag N\|off \| coverage N: one NL80211_CMD_SET_WIPHY with what is given, taken whole or refused whole, then the values in force read back (adapter.wiphy_params).
+- [op-adapter.wiphy_params.md](op-adapter.wiphy_params.md): Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside.
 - [op-ap.md](op-ap.md): The ops of the `ap` namespace: `ap.status`.
 - [op-counters.read.md](op-counters.read.md): The driver's ethtool -S counters of an interface, each with kind, scope, unit and domain from the manifest, and the epoch they count in.
 - [op-counters.telemetry-examples.md](op-counters.telemetry-examples.md): The catalog's examples of `counters.telemetry`: each call and its answer.
@@ -41,6 +43,7 @@ Parent skill: rtl8814au
 - [op-iface.del.md](op-iface.del.md): Delete a virtual interface (a monitor vif), as iw dev IF del. Deleting one that is not there reports changed false.
 - [op-iface.info.md](op-iface.info.md): One interface: type, MAC, operating frequency and width, TX power level, link state.
 - [op-iface.list.md](op-iface.list.md): The network interfaces of this driver's adapters: name, index, wiphy, type, MAC.
+- [op-iface.set_bitrates.md](op-iface.set_bitrates.md): Set or clear the TX rate mask of an interface, as iw dev IF set bitrates legacy-2.4 ... ht-mcs-5 ... vht-mcs-5 ... sgi-5 \| lgi-5 (none: clear): per band, the legacy rates (Mbps), HT MCS indexes, VHT MCS per stream and the guard interval rate adaptation may pick from. A field not given keeps every rate of the band; no bands clears the mask.
 - [op-iface.set_channel.md](op-iface.set_channel.md): Tune a monitor interface: frequency in MHz, width in MHz and, where the frequency alone does not say it, the center frequency; the frequencies and widths this adapter offers now are in adapter.capabilities, and any other is refused before sending with invalid_argument (a channel the regulatory domain disables too, as the kernel would answer EINVAL). The result is the channel read back from the driver.
 - [op-iface.set_mac.md](op-iface.set_mac.md): Set an interface's MAC address, as ip link set IF address MAC: the driver takes it only while the interface is down, and the address is read back from GET_INTERFACE.
 - [op-iface.set_monitor_flags.md](op-iface.set_monitor_flags.md): Set the monitor flags of a monitor interface, as iw dev IF set monitor FLAGS: the flags given replace the old ones ([] clears them). v1 offers fcsfail only, the one flag this driver reads; it is refused (nothing sent) on a module that does not read it, and so is any request on the monitor vif of such a module (its driver would apply it to the adapter's interface). On a module that reads no flag, [] is already in force: nothing is sent (the driver would re-open the interface for it).
@@ -77,6 +80,10 @@ Parent skill: rtl8814au
 - [schema-ApClient.md](schema-ApClient.md): One associated client as hostapd lists it (STA-FIRST, STA-NEXT); null where the daemon reports nothing
 - [schema-ApStatus.md](schema-ApStatus.md): An access point as hostapd reports it (STATUS, its first BSS) with its associated clients; null where the daemon reports nothing
 - [schema-ApiVersions.md](schema-ApiVersions.md): The `ApiVersions` schema of the catalog.
+- [schema-BitrateBand.md](schema-BitrateBand.md): The `BitrateBand` schema of the catalog.
+- [schema-BitrateBandResult.md](schema-BitrateBandResult.md): The `BitrateBandResult` schema of the catalog.
+- [schema-BitrateBands.md](schema-BitrateBands.md): band word (2ghz, 5ghz, ...) -> its mask
+- [schema-Bitrates.md](schema-Bitrates.md): The `Bitrates` schema of the catalog.
 - [schema-Bss.md](schema-Bss.md): one entry of the GET_SCAN dump; every field but probe_response_seen is null when the kernel did not put it, never 0. ies are the elements of the last beacon or probe response, beacon_ies those of the last beacon; hex strings
 - [schema-BssStatus.md](schema-BssStatus.md): nl80211's BSS status: this interface is authenticated with, associated with, or joined to the BSS
 - [schema-BssStatusResult.md](schema-BssStatusResult.md): BssStatus as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
@@ -162,3 +169,5 @@ Parent skill: rtl8814au
 - [schema-TxPower.md](schema-TxPower.md): The `TxPower` schema of the catalog.
 - [schema-TxPowerMode.md](schema-TxPowerMode.md): nl80211's TX power settings (iw's auto, limit, fixed)
 - [schema-TxPowerModeResult.md](schema-TxPowerModeResult.md): TxPowerMode as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning
+- [schema-WiphyParams.md](schema-WiphyParams.md): The `WiphyParams` schema of the catalog.
+- [schema-WiphyThreshold.md](schema-WiphyThreshold.md): bytes, or off (sent as (u32)-1)

@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-# rtl8814au control API 2.0
+# rtl8814au control API 2.1
 
 The low-level operations of the rtl8814au driver (this repository) as one catalog: generic nl80211, rtnetlink, ethtool, sysfs and AF_PACKET calls, each with what it needs from the loaded module (x-requires), its privilege, its safety class and its conformance case. The Python package rtl8814au implements exactly these methods (rule C4); every call returns the envelope of x-envelope. Hand-written; rule C3 keeps it closed over the generated facts of api/.
 
@@ -71,6 +71,9 @@ or a tool exported for an LLM harness. AGENTS.md says how to use them; this file
 | `sta.connect` | `Interface.sta.connect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Join a network through the wpa_supplicant running on an interface of this driver: add the network (ssid, the key management of its security, the passphrase, management frame protection, optionally a BSSID and a frequency), select it, and wait for wpa_supplicant to report the outcome. The result is the station state after it (as sta.status shows it). |
 | `sta.disconnect` | `Interface.sta.disconnect` | disruptive | CAP_NET_ADMIN | yes | 1.0 | Disconnect the station wpa_supplicant runs on an interface of this driver (DISCONNECT) and remove the networks sta.connect added (REMOVE_NETWORK, by id, only those whose id_str is rtl8814au); the result is the station state after it (as sta.status shows it). |
 | `events.watch` | `Adapter.events.watch` | read | none | yes | 1.0 | Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it. |
+| `adapter.wiphy_params` | `Adapter.wiphy_params` | read | none | yes | 1.5 | Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside. |
+| `adapter.set_wiphy_params` | `Adapter.set_wiphy_params` | reversible | CAP_NET_ADMIN | yes | 1.5 | Set the wiphy parameters, as iw phy PHY set retry short N long N \| rts N\|off \| frag N\|off \| coverage N: one NL80211_CMD_SET_WIPHY with what is given, taken whole or refused whole, then the values in force read back (adapter.wiphy_params). |
+| `iface.set_bitrates` | `Interface.set_bitrates` | reversible | CAP_NET_ADMIN | yes | 1.5 | Set or clear the TX rate mask of an interface, as iw dev IF set bitrates legacy-2.4 ... ht-mcs-5 ... vht-mcs-5 ... sgi-5 \| lgi-5 (none: clear): per band, the legacy rates (Mbps), HT MCS indexes, VHT MCS per stream and the guard interval rate adaptation may pick from. A field not given keeps every rate of the band; no bands clears the mask. |
 
 ### driver.identity
 
@@ -137,7 +140,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.4+420ce29375c2",
+    "rtw_api": "1.5+471feceec39d",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -186,7 +189,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.4+420ce29375c2"
+    "rtw_api": "1.5+471feceec39d"
   },
   "ops": {
     "adapter.capabilities": {
@@ -194,6 +197,14 @@ Its `result`:
       "reason": null
     },
     "adapter.list": {
+      "may_run": true,
+      "reason": null
+    },
+    "adapter.set_wiphy_params": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
+    },
+    "adapter.wiphy_params": {
       "may_run": true,
       "reason": null
     },
@@ -236,6 +247,10 @@ Its `result`:
     "iface.list": {
       "may_run": true,
       "reason": null
+    },
+    "iface.set_bitrates": {
+      "may_run": false,
+      "reason": "this process lacks CAP_NET_ADMIN"
     },
     "iface.set_channel": {
       "may_run": false,
@@ -540,6 +555,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it."
+    },
+    {
+      "available": true,
+      "name": "adapter.wiphy_params",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside."
     }
   ]
 }
@@ -583,11 +606,11 @@ Its `result`:
 
 ```json
 {
-  "catalog": "2.0",
+  "catalog": "2.1",
   "major": 1,
-  "minor": 4,
+  "minor": 5,
   "package": "1.2.2",
-  "rtw_api": "1.4+420ce29375c2"
+  "rtw_api": "1.5+471feceec39d"
 }
 ```
 
@@ -969,7 +992,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.4+420ce29375c2",
+    "rtw_api": "1.5+471feceec39d",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1264,7 +1287,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.4+420ce29375c2",
+    "rtw_api": "1.5+471feceec39d",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -4136,6 +4159,206 @@ Refused, nothing sent; the error envelope (abridged):
 }
 ```
 
+### adapter.wiphy_params
+
+Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside.
+
+The values are the split wiphy dump's (NL80211_ATTR_WIPHY_RETRY_SHORT, _RETRY_LONG, _RTS_THRESHOLD, _FRAG_THRESHOLD, _COVERAGE_CLASS); raw holds them as nl80211 carries them (a threshold of 4294967295, (u32)-1, is off). From rtw_api 1.5 this driver publishes what it programs: the retry limits it writes to the chip (48/48 at load, a station's), its RTS threshold (the module's rtw_rts_thresh, 2347 bytes at load), so standing is reported: the kernel's read-back of the driver's values, not a measurement of the air. A module before 1.5 left the wiphy at cfg80211's defaults (7/4), which this driver never programmed. Stated limits of this driver: the retry limits are the adapter's, one pair for every interface of it, and a limit set stays in force until the module reloads (no request brings back the driver's own default); with no limit set, an ad-hoc (IBSS) join programs the chip's retry limit 7 while the wiphy still reports 48; the limits and the RTS threshold reach the frames the driver sends for its interfaces, not injected frames, which carry their own (radiotap or per-frame); on a build with one wiphy for every interface (RTW_P2P_GROUP_INTERFACE=1) an interface added after an RTS threshold was set starts at the module's rtw_rts_thresh while the wiphy reports the value set. adapter.set_wiphy_params sets them.
+
+| | |
+|:---|:---|
+| Safety | read |
+| Privilege | none |
+| Idempotent | yes |
+| Since | 1.5 |
+| Conformance case | `adapter_wiphy_params` |
+| Python | `Adapter(adapter).wiphy_params(*, timeout_ms=None)` |
+| Python, client | `client().adapter.wiphy_params(adapter, *, timeout_ms=None)` |
+| Tool | `rtl8814au_adapter_wiphy_params`; options: timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Errors | `not_found`, `not_our_driver`, `invalid_argument`, `no_device`, `timeout`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `adapter` | yes | [AdapterRef](#adapterref) | - |
+
+Result `wiphy_params`: [WiphyParams](#wiphyparams)
+
+Example: the values in force
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `adapter.wiphy_params`, args `{"adapter": "wlan0"}`.
+
+CLI: `python -m rtl8814au adapter.wiphy_params --args '{"adapter": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "coverage_class": null,
+  "frag_threshold": null,
+  "phy": "phy0",
+  "raw": {
+    "coverage_class": null,
+    "frag_threshold": 4294967295,
+    "retry_long": 4,
+    "retry_short": 7,
+    "rts_threshold": 4294967295
+  },
+  "retry_long": 4,
+  "retry_short": 7,
+  "rts_threshold": null,
+  "standing": "reported",
+  "wiphy": 207
+}
+```
+
+### adapter.set_wiphy_params
+
+Set the wiphy parameters, as iw phy PHY set retry short N long N | rts N|off | frag N|off | coverage N: one NL80211_CMD_SET_WIPHY with what is given, taken whole or refused whole, then the values in force read back (adapter.wiphy_params).
+
+Ranges are the driver's, never bounded here beyond the uAPI: it takes a retry limit of 1 to 63 transmissions and an RTS threshold up to 65535 bytes or off (EINVAL past them: invalid_argument), and fragments only at its maximum, 2346 bytes, or not at all: a smaller fragmentation threshold is EOPNOTSUPP (unsupported, naming frag_threshold), a larger one EINVAL; cfg80211 itself refuses a fragmentation threshold under 256 and rounds one down to even. It sets no coverage class (distance): EOPNOTSUPP, unsupported, naming coverage_class. A refusal changes nothing (nl80211 puts the old values back). previous is what was in force before, and changed says whether the values read back moved. Stated limits of this driver: the retry limits are the adapter's, one pair for every interface of it, and a limit set stays in force until the module reloads (no request brings back the driver's own default); with no limit set, an ad-hoc (IBSS) join programs the chip's retry limit 7 while the wiphy still reports 48; the limits and the RTS threshold reach the frames the driver sends for its interfaces, not injected frames, which carry their own (radiotap or per-frame); on a build with one wiphy for every interface (RTW_P2P_GROUP_INTERFACE=1) an interface added after an RTS threshold was set starts at the module's rtw_rts_thresh while the wiphy reports the value set.
+
+| | |
+|:---|:---|
+| Safety | reversible |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.5 |
+| Conformance case | `adapter_set_wiphy_params` |
+| Python | `Adapter(adapter).set_wiphy_params(*, retry_short=None, retry_long=None, rts_threshold=None, frag_threshold=None, coverage_class=None, dry_run=False, timeout_ms=None)` |
+| Python, client | `client().adapter.set_wiphy_params(adapter, *, retry_short=None, retry_long=None, rts_threshold=None, frag_threshold=None, coverage_class=None, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_adapter_set_wiphy_params`; options: dry_run, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_WIPHY", "NL80211_ATTR_WIPHY_RETRY_SHORT", "NL80211_ATTR_WIPHY_RETRY_LONG", "NL80211_ATTR_WIPHY_RTS_THRESHOLD", "NL80211_ATTR_WIPHY_FRAG_THRESHOLD", "NL80211_ATTR_WIPHY_COVERAGE_CLASS"], "cmd": "NL80211_CMD_SET_WIPHY"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Requires | `{"api": ">=1.5"}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `adapter` | yes | [AdapterRef](#adapterref) | - |
+| `retry_short` | no | `{"maximum": 255, "minimum": 1, "type": "integer", "x-policy": "what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer"}` | set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255 |
+| `retry_long` | no | `{"maximum": 255, "minimum": 1, "type": "integer", "x-policy": "what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer"}` | set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255 |
+| `rts_threshold` | no | [WiphyThreshold](#wiphythreshold) | - |
+| `frag_threshold` | no | [WiphyThreshold](#wiphythreshold) | - |
+| `coverage_class` | no | `{"maximum": 255, "minimum": 0, "type": "integer", "x-policy": "what the nl80211 u8 carries; the driver's answer is its own"}` | set by the SDK (what the nl80211 u8 carries; the driver's answer is its own): 0..255 |
+
+Give at least one of `retry_short`, `retry_long`, `rts_threshold`, `frag_threshold`, `coverage_class`.
+
+Result `wiphy_params`: [WiphyParams](#wiphyparams)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"coverage_class": {"type": ["integer", "null"]}, "frag_threshold": {"type": ["integer", "null"]}, "retry_long": {"type": ["integer", "null"]}, "retry_short": {"type": ["integer", "null"]}, "rts_threshold": {"type": ["integer", "null"]}}, "required": ["retry_short", "retry_long", "rts_threshold", "frag_threshold", "coverage_class"], "type": "object"}`
+
+Example: a station's retry limits and RTS off
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: files, wiphy_params (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `adapter.set_wiphy_params`, args `{"adapter": "wlan0", "retry_long": 48, "retry_short": 48, "rts_threshold": "off"}`.
+
+CLI: `python -m rtl8814au adapter.set_wiphy_params --args '{"adapter": "wlan0", "retry_long": 48, "retry_short": 48, "rts_threshold": "off"}'`
+
+Its `result`:
+
+```json
+{
+  "coverage_class": null,
+  "frag_threshold": null,
+  "phy": "phy0",
+  "raw": {
+    "coverage_class": null,
+    "frag_threshold": 4294967295,
+    "retry_long": 48,
+    "retry_short": 48,
+    "rts_threshold": 4294967295
+  },
+  "retry_long": 48,
+  "retry_short": 48,
+  "rts_threshold": null,
+  "standing": "reported",
+  "wiphy": 207
+}
+```
+
+### iface.set_bitrates
+
+Set or clear the TX rate mask of an interface, as iw dev IF set bitrates legacy-2.4 ... ht-mcs-5 ... vht-mcs-5 ... sgi-5 | lgi-5 (none: clear): per band, the legacy rates (Mbps), HT MCS indexes, VHT MCS per stream and the guard interval rate adaptation may pick from. A field not given keeps every rate of the band; no bands clears the mask.
+
+One NL80211_CMD_SET_TX_BITRATE_MASK with NL80211_ATTR_TX_RATES nested by band: legacy rates in 500 kbps units, HT MCS indexes, struct nl80211_txrate_vht (a bitmap of MCS 0-9 per stream, 8 streams) and NL80211_TXRATE_GI. Each rate is checked against the live wiphy's band first (legacy against NL80211_BAND_ATTR_RATES, HT against the RX MCS mask, VHT against the TX MCS map, as the kernel checks them): a rate, MCS or band the adapter lacks is invalid_argument with nothing sent and the hint lists what the band takes; a wiphy that reports no rates for a band is sent the request with a warning, and the kernel checks it. The kernel stops reading the bands at the first one with no legacy rate but an MCS: that band goes out last, and two such bands are refused with nothing sent. The kernel refuses a band left with no rate at all (invalid_argument, errno EINVAL). The driver (rtw_api 1.5) keeps one mask per interface and ANDs it into each peer's rate mask; it forces no short guard interval (sgi: unsupported, errno EOPNOTSUPP), takes no per-peer mask, and refuses the monitor vif, whose frames carry their own rate: the op refuses the vif first (wrong_state) and names the adapter's own interface. Stated limits: nl80211 has no read path for the mask, so the result is the request as the driver took it (standing requested) and previous is null; station.list shows the rate each peer is sent at; a peer left with no rate in the mask keeps its own rates; the mask does not reach injected frames. A clear (no bands) puts every rate back.
+
+| | |
+|:---|:---|
+| Safety | reversible |
+| Privilege | CAP_NET_ADMIN |
+| Idempotent | yes |
+| Since | 1.5 |
+| Conformance case | `iface_set_bitrates` |
+| Python | `Interface(ifname).set_bitrates(*, bands=None, dry_run=False, timeout_ms=None)` |
+| Python, client | `client().iface.set_bitrates(ifname, *, bands=None, dry_run=False, timeout_ms=None)` |
+| Tool | `rtl8814au_iface_set_bitrates`; options: dry_run, timeout_ms |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_TX_RATES"], "cmd": "NL80211_CMD_SET_TX_BITRATE_MASK"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_INTERFACE"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_SPLIT_WIPHY_DUMP"], "cmd": "NL80211_CMD_GET_WIPHY"}` |
+| Transport | sysfs `{"paths": ["/sys/class/ieee80211/*/device/driver/module"]}` |
+| Requires | `{"api": ">=1.5"}` |
+| Errors | `not_found`, `not_our_driver`, `permission`, `unsupported`, `invalid_argument`, `no_device`, `timeout`, `drift`, `kernel`, `wrong_state`, `unavailable` |
+
+Parameters:
+
+| Name | Required | Schema | Values |
+|:---|:---|:---|:---|
+| `ifname` | yes | [Ifname](#ifname) | - |
+| `bands` | no | [BitrateBands](#bitratebands) | - |
+
+Result `bitrates`: [Bitrates](#bitrates)
+
+What it replaced (`previous`): `{"additionalProperties": false, "properties": {"bands": {"description": "nl80211 has no read path for the mask in force", "type": "null"}}, "required": ["bands"], "type": "object"}`
+
+Example: OFDM rates only on 2.4 GHz
+
+Generated by python/tests/catalog_examples.py from the recordings get_interface.json, get_wiphy_split.json (python/tests/fixtures/nl80211); modeled, not yet recorded: band_rates, files, tx_bitrate_mask (python/tests/owed.json). One adapter's answer: yours reports its own.
+
+Op `iface.set_bitrates`, args `{"bands": {"2ghz": {"legacy": [6, 12, 24, 54]}}, "ifname": "wlan0"}`.
+
+CLI: `python -m rtl8814au iface.set_bitrates --args '{"bands": {"2ghz": {"legacy": [6, 12, 24, 54]}}, "ifname": "wlan0"}'`
+
+Its `result`:
+
+```json
+{
+  "bands": {
+    "2ghz": {
+      "gi": "default",
+      "ht_mcs": null,
+      "legacy_mbps": [
+        6,
+        12,
+        24,
+        54
+      ],
+      "legacy_raw": [
+        12,
+        24,
+        48,
+        108
+      ],
+      "vht_mcs": null,
+      "vht_raw": null
+    }
+  },
+  "cleared": false,
+  "ifname": "wlan0",
+  "scope": "interface",
+  "standing": "requested"
+}
+```
+
 ## Schemas
 
 ### AdapterIdentity
@@ -4450,6 +4673,190 @@ Refused, nothing sent; the error envelope (abridged):
     "sdk",
     "driver",
     "match"
+  ],
+  "type": "object"
+}
+```
+
+### BitrateBand
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "gi": {
+      "description": "the guard interval: default (rate adaptation picks), lgi (long only), sgi (short forced; this driver refuses it)",
+      "enum": [
+        "default",
+        "lgi",
+        "sgi"
+      ]
+    },
+    "ht_mcs": {
+      "description": "HT MCS indexes; [] leaves none",
+      "items": {
+        "maximum": 76,
+        "minimum": 0,
+        "type": "integer",
+        "x-policy": "the 77 MCS bits of the HT mask nl80211 carries; the band's own MCS are checked at call time"
+      },
+      "type": "array"
+    },
+    "legacy": {
+      "description": "legacy rates, Mbps (1, 2, 5.5, 11, 6 ... 54 as the band lists them); [] leaves none",
+      "items": {
+        "maximum": 63.5,
+        "minimum": 0.5,
+        "type": "number",
+        "x-policy": "what a legacy rate byte carries (7 bits of 500 kbps); the band's own rates are checked at call time"
+      },
+      "type": "array"
+    },
+    "vht_mcs": {
+      "description": "VHT MCS per stream: item n lists the MCS of n+1 streams (at most 8 streams); a stream not listed gets none",
+      "items": {
+        "items": {
+          "maximum": 9,
+          "minimum": 0,
+          "type": "integer",
+          "x-policy": "the 10 MCS bits per stream of struct nl80211_txrate_vht; the band's own map is checked at call time"
+        },
+        "type": "array"
+      },
+      "type": "array"
+    }
+  },
+  "type": "object"
+}
+```
+
+### BitrateBandResult
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "gi": {
+      "enum": [
+        "default",
+        "lgi",
+        "sgi"
+      ]
+    },
+    "ht_mcs": {
+      "items": {
+        "type": "integer"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "legacy_mbps": {
+      "items": {
+        "type": "number"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "legacy_raw": {
+      "description": "NL80211_TXRATE_LEGACY as sent: 500 kbps units",
+      "items": {
+        "type": "integer"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "vht_mcs": {
+      "items": {
+        "items": {
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "vht_raw": {
+      "description": "NL80211_TXRATE_VHT as sent: the 16 bytes of struct nl80211_txrate_vht (__u16 mcs[8], host order)",
+      "items": {
+        "type": "integer"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "legacy_mbps",
+    "legacy_raw",
+    "ht_mcs",
+    "vht_mcs",
+    "vht_raw",
+    "gi"
+  ],
+  "type": "object"
+}
+```
+
+### BitrateBands
+
+```json
+{
+  "additionalProperties": {
+    "$ref": "#/components/schemas/BitrateBand"
+  },
+  "description": "band word (2ghz, 5ghz, ...) -> its mask",
+  "type": "object"
+}
+```
+
+### Bitrates
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bands": {
+      "additionalProperties": {
+        "$ref": "#/components/schemas/BitrateBandResult"
+      },
+      "description": "each band given, as sent (null: the field was not given and keeps every rate of the band)",
+      "type": "object"
+    },
+    "cleared": {
+      "description": "true: no bands were given, every rate is back",
+      "type": "boolean"
+    },
+    "ifname": {
+      "type": "string"
+    },
+    "scope": {
+      "description": "the driver keeps one mask per interface",
+      "enum": [
+        "interface"
+      ]
+    },
+    "standing": {
+      "description": "requested: the mask as the driver took it (its ACK); nl80211 has no read path for the mask in force",
+      "enum": [
+        "requested"
+      ]
+    }
+  },
+  "required": [
+    "ifname",
+    "scope",
+    "cleared",
+    "bands",
+    "standing"
   ],
   "type": "object"
 }
@@ -8644,5 +9051,140 @@ Refused, nothing sent; the error envelope (abridged):
     }
   ],
   "description": "TxPowerMode as a result reports it: a value the vendored uAPI names do not have reads unknown:<the kernel's number>, with a warning"
+}
+```
+
+### WiphyParams
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "coverage_class": {
+      "description": "the 802.11 coverage class; null when the kernel reports none",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "frag_threshold": {
+      "description": "bytes; null is off (or none reported: raw tells which)",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "phy": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "raw": {
+      "additionalProperties": false,
+      "description": "the values as nl80211 carries them (u8 retry limits and coverage class, u32 thresholds, 4294967295 = off); null when absent from the dump",
+      "properties": {
+        "coverage_class": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "frag_threshold": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "retry_long": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "retry_short": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "rts_threshold": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "retry_short",
+        "retry_long",
+        "rts_threshold",
+        "frag_threshold",
+        "coverage_class"
+      ],
+      "type": "object"
+    },
+    "retry_long": {
+      "description": "transmissions of a frame over the RTS threshold, in force; null when the kernel reports none",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "retry_short": {
+      "description": "transmissions of a frame at or under the RTS threshold, in force; null when the kernel reports none",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "rts_threshold": {
+      "description": "bytes; null is off (or none reported: raw tells which)",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "standing": {
+      "description": "reported: the kernel's read-back of the values the driver programs (from rtw_api 1.5), not a measurement of the air",
+      "enum": [
+        "reported"
+      ]
+    },
+    "wiphy": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "wiphy",
+    "phy",
+    "retry_short",
+    "retry_long",
+    "rts_threshold",
+    "frag_threshold",
+    "coverage_class",
+    "raw",
+    "standing"
+  ],
+  "type": "object"
+}
+```
+
+### WiphyThreshold
+
+```json
+{
+  "anyOf": [
+    {
+      "maximum": 4294967294,
+      "minimum": 0,
+      "type": "integer",
+      "x-policy": "what the nl80211 u32 carries, (u32)-1 being off; the driver's own range is its answer"
+    },
+    {
+      "const": "off"
+    }
+  ],
+  "description": "bytes, or off (sent as (u32)-1)"
 }
 ```
