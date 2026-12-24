@@ -90,7 +90,23 @@ mutant "a request without an HT MCS or a legacy rate is refused" \
 mutant "a request without a VHT rate or a legacy rate is refused" \
 	's/if \(!\(leg \| ht \| vht\)\)/if (!(leg | vht))/'
 mutant "a band without VHT reads the request's VHT words" \
-	's/for \(i = 0; vht_band && i < n_vht && i < RTW_RA_MASK_VHT_NSS; i\+\+\)/for (i = 0; i < n_vht \&\& i < RTW_RA_MASK_VHT_NSS; i++)/'
+	's/\tif \(!vht_band\)\n\t\tvht = rtw_ra_mask_ht_to_vht\(ht\);\n/\tif (!vht_band)\n\t\tvht |= rtw_ra_mask_ht_to_vht(ht);\n/'
+mutant "a VHT peer on a band without VHT gets the legacy rates alone" \
+	's/\tif \(!vht_band\)\n\t\tvht = rtw_ra_mask_ht_to_vht\(ht\);\n//'
+mutant "a band with VHT maps the HT request too" \
+	's/\tif \(!vht_band\)\n\t\tvht = rtw_ra_mask_ht_to_vht\(ht\);/\tif (1)\n\t\tvht = rtw_ra_mask_ht_to_vht(ht);/'
+mutant "VHT MCS 8 and 9 do not follow MCS 7" \
+	's/\t\tif \(mcs & 0x80\)\n\t\t\tmcs \|= 0x300;\n//'
+mutant "VHT MCS 8 and 9 follow MCS 0" \
+	's/if \(mcs & 0x80\)/if (mcs \& 0x01)/'
+mutant "VHT MCS 8 and 9 follow MCS 7 always" \
+	's/if \(mcs & 0x80\)\n\t\t\tmcs \|= 0x300;/mcs |= 0x300;/'
+mutant "an HT stream lands on the VHT stream after it" \
+	's/vht \|= mcs << \(RTW_RA_MASK_MCS_SHIFT \+ 10 \* s\);/vht |= mcs << (RTW_RA_MASK_MCS_SHIFT + 10 * s + 10);/'
+mutant "an HT stream is read eight bits off" \
+	's/mcs = \(ht >> \(RTW_RA_MASK_MCS_SHIFT \+ 8 \* s\)\) & 0xff;/mcs = (ht >> (RTW_RA_MASK_MCS_SHIFT + 8 * s + 8)) \& 0xff;/'
+mutant "the fourth HT stream is not mapped" \
+	's/for \(s = 0; s < RTW_RA_MASK_HT_BYTES; s\+\+\)/for (s = 0; s < RTW_RA_MASK_HT_BYTES - 1; s++)/'
 mutant "a refused request still writes the band" \
 	's/(\tif \(!\(leg \| ht \| vht\)\)\n\t\treturn -1;\n)(\tb->ht = leg \| ht;\n)/$2$1/'
 

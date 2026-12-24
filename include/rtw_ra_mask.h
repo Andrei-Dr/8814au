@@ -46,13 +46,35 @@ static inline int rtw_ra_mask_legacy_bit(u16 rate)
 }
 
 /*
+ * HT (HT MCS at bits 12-43 of the layout) on the VHT rates of the same
+ * streams: HT MCS 8 * s + n is VHT MCS n of stream s + 1, and VHT MCS 8 and 9
+ * of a stream follow its MCS 7.
+ */
+static inline u64 rtw_ra_mask_ht_to_vht(u64 ht)
+{
+	u64 vht = 0, mcs;
+	int s;
+
+	for (s = 0; s < RTW_RA_MASK_HT_BYTES; s++) {
+		mcs = (ht >> (RTW_RA_MASK_MCS_SHIFT + 8 * s)) & 0xff;
+		if (mcs & 0x80)
+			mcs |= 0x300;
+		vht |= mcs << (RTW_RA_MASK_MCS_SHIFT + 10 * s);
+	}
+	return vht;
+}
+
+/*
  * One band of a request into B: LEGACY indexes RATES (the band's bitrates[],
  * N_RATES of them, in units of 100 kb/s, as cfg80211 indexes it), HT_MCS is the
  * request's HT MCS bitmap (MCS 8 * i + j is bit j of byte i, N_HT bytes),
  * VHT_MCS one word per stream (MCS j of stream i + 1 is bit j, N_VHT words),
  * LGI the long guard interval asked for. A rate the layout has no bit for (HT
  * MCS 32 and up, a fifth stream) is one the firmware cannot send: it is left
- * out. VHT_BAND: the band has VHT peers (its VHT capability). 0, or -1 when
+ * out. VHT_BAND: the band has VHT capability, and so VHT words in its
+ * request. A band without has none, yet can have a VHT peer (a 2.4 GHz access
+ * point that sends the VHT elements): that half is then the HT request on the
+ * VHT rates of the same streams (rtw_ra_mask_ht_to_vht()). 0, or -1 when
  * the band's request names no rate at all (no legacy rate, no HT MCS and no
  * VHT rate): B is then left untouched. A request of one family is taken: a
  * peer of the kind it has no rate for keeps its own (rtw_ra_mask_user_and()).
@@ -73,8 +95,10 @@ static inline int rtw_ra_mask_band_from_user(struct rtw_ra_user_band *b,
 	}
 	for (i = 0; i < n_ht && i < RTW_RA_MASK_HT_BYTES; i++)
 		ht |= (u64)ht_mcs[i] << (RTW_RA_MASK_MCS_SHIFT + 8 * i);
-	for (i = 0; vht_band && i < n_vht && i < RTW_RA_MASK_VHT_NSS; i++)
+	for (i = 0; i < n_vht && i < RTW_RA_MASK_VHT_NSS; i++)
 		vht |=(u64)(vht_mcs[i] & 0x3ff) << (RTW_RA_MASK_MCS_SHIFT + 10 * i);
+	if (!vht_band)
+		vht = rtw_ra_mask_ht_to_vht(ht);
 
 	if (!(leg | ht | vht))
 		return -1;
