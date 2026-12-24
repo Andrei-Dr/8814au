@@ -5746,3 +5746,11 @@ perl s/(\trtw_h2c_account\(padapter, ElementID, ret == _SUCCESS \? RTW_H2C_SENT 
 mutant regression 3024 (h2c-acct.rules): a dropped second half of the rate mask is not counted as one
 file hal/rtl8814a/rtl8814a_cmd.c
 perl s/\tif \(id == H2C_MACID_CFG \|\| id == H2C_RA_MASK_3SS\)/\tif (id == H2C_MACID_CFG)/
+
+mutant regression 3025 (mac-rxcnt.rules): the init this build compiles starts no base for the MAC's receive totals
+file hal/hal_intf.c
+perl s/\t\trtw_hal_mac_rxcnt_rebase\(padapter\);\n(\t\trtw_set_hw_init_completed\(padapter, _TRUE\);\n\t\trtw_mi_set_mac_addr)/$1/
+
+mutant regression 3026 (mac-rxcnt.rules): the init this build compiles starts the base after the watchdog may run
+file hal/hal_intf.c
+perl s/\t\trtw_hal_mac_rxcnt_rebase\(padapter\);\n(\t\trtw_set_hw_init_completed\(padapter, _TRUE\);\n)(\t\trtw_mi_set_mac_addr)/$1\t\trtw_hal_mac_rxcnt_rebase(padapter);\n$2/

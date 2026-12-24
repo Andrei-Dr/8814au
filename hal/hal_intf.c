@@ -573,6 +573,8 @@ uint	 rtw_hal_init(_adapter *padapter)
 	status = padapter->hal_func.hal_init(padapter);
 
 	if (status == _SUCCESS) {
+		/* the chip's counters started over with it: the MAC's receive totals take their next reading as a base */
+		rtw_hal_mac_rxcnt_rebase(padapter);
 		rtw_set_hw_init_completed(padapter, _TRUE);
 		rtw_mi_set_mac_addr(padapter);/*set mac addr of all ifaces*/
 		#ifdef RTW_HALMAC
