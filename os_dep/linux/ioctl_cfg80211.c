@@ -52,6 +52,7 @@
 #include <rtw_sta_flags.h>
 #include <rtw_bss_heard.h>
 #include <rtw_gas_req.h>
+#include <rtw_scan_dwell.h>
 
 #define RTW_MAX_MGMT_TX_CNT (8)
 #define RTW_MAX_MGMT_TX_MS_GAS (500)
@@ -4051,6 +4052,7 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 	_irqL	irqL;
 	u8 survey_times = 3;
 	u8 survey_times_for_one_ch = 6;
+	u16 dwell_ms = 0;
 	struct cfg80211_ssid *ssids = request->ssids;
 	int social_channel = 0, j = 0;
 	bool need_indicate_scan_done = _FALSE;
@@ -4064,6 +4066,16 @@ static int cfg80211_rtw_scan(struct wiphy *wiphy
 #ifdef CONFIG_P2P
 	struct wifidirect_info *pwdinfo;
 #endif /* CONFIG_P2P */
+
+#if RTW_SCAN_REQUEST_HAS_DURATION
+	/*
+	 * The dwell per channel the request names (TUs; 0: none), in the
+	 * survey's ms. One the survey cannot hold is refused before anything
+	 * is done; duration_mandatory needs nothing more, the dwell is kept.
+	 */
+	if (rtw_scan_dwell_ms(request->duration, &dwell_ms) < 0)
+		return -EINVAL;
+#endif
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0))
 	wdev = request->wdev;
@@ -4353,6 +4365,7 @@ bypass_p2p_chk:
 #endif /* CONFIG_P2P */
 
 	rtw_init_sitesurvey_parm(padapter, &parm);
+	parm.duration = dwell_ms;
 
 	/* parsing request ssids, n_ssids */
 	for (i = 0; i < request->n_ssids && ssids && i < RTW_SSID_SCAN_AMOUNT; i++) {
@@ -4378,11 +4391,17 @@ bypass_p2p_chk:
 	}
 	parm.ch_num = i;
 
-	if (request->n_channels == 1) {
+	/*
+	 * A request that names no dwell surveys few channels more than once
+	 * (the vendor's, for the peers that answer a probe late or are on the
+	 * channel only part of the time, P2P's social channels among them); one
+	 * that names a dwell asked for that time per channel, and gets one pass.
+	 */
+	if (!parm.duration && request->n_channels == 1) {
 		for (i = 1; i < survey_times_for_one_ch; i++)
 			_rtw_memcpy(&parm.ch[i], &parm.ch[0], sizeof(struct rtw_ieee80211_channel));
 		parm.ch_num = survey_times_for_one_ch;
-	} else if (request->n_channels <= 4) {
+	} else if (!parm.duration && request->n_channels <= 4) {
 		for (j = request->n_channels - 1; j >= 0; j--)
 			for (i = 0; i < survey_times; i++)
 				_rtw_memcpy(&parm.ch[j * survey_times + i], &parm.ch[j], sizeof(struct rtw_ieee80211_channel));

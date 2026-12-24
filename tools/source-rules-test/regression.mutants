@@ -5710,3 +5710,19 @@ perl s/(\tif \(enabled && !rtw_cfg80211_has_lps\(\)\)\n)/\trtw_wdev_priv->power_
 mutant regression 3263 (scan-dwell.rules): the survey's channel timer runs for its own time again, whatever dwell the request named
 file core/rtw_mlme_ext.c
 perl s/\t\tif \(ss->duration\)\n\t\t\tscan_ms = ss->duration;\n\t\telse\n(\t\t#if defined\(CONFIG_RTW_ACS\) && defined\(CONFIG_RTW_ACS_DBG\)\n\t\tif \(IS_ACS_ENABLE\(padapter\) && rtw_is_acs_st_valid\(padapter\)\)\n\t\t\tscan_ms = rtw_acs_get_adv_st)/$1/
+
+mutant regression 3264 (scan-dwell.rules): a dwell the survey cannot hold is taken, wrapped to its low 16 bits
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(rtw_scan_dwell_ms\(request->duration, &dwell_ms\) < 0\)\n\t\treturn -EINVAL;\n/\tdwell_ms = request->duration;\n/
+
+mutant regression 3265 (scan-dwell.rules): the scan op drops the request's dwell again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tparm\.duration = dwell_ms;\n//
+
+mutant regression 3266 (scan-dwell.rules): a one-channel request that names a dwell is surveyed 6 times again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(!parm\.duration && request->n_channels == 1\)/if (request->n_channels == 1)/
+
+mutant regression 3267 (scan-dwell.rules): a request that names no dwell loses the 3 passes of two to four channels
+file os_dep/linux/ioctl_cfg80211.c
+perl s/else if \(!parm\.duration && request->n_channels <= 4\)/else if (!parm.duration && request->n_channels <= 1)/
