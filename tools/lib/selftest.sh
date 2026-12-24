@@ -269,6 +269,22 @@ expect "a TIMEOUT of the batch is not the line mv_abort prints after the limit" 
 	a=$(grep "^TIMEOUT  m8" "$1" | sed "s/; log: .*//") && b=$(grep "^TIMEOUT  m8" "$2" | sed "s/; log: .*//") && [ -n "$a" ] && [ "$a" = "$b" ]' sh late.txt late1.txt
 expect "a result before the limit is taken as after it" sh -c '! grep -q "after the time limit" "$1" && grep -qx "killed   b1 a check fails :: FAIL t.c:12: key_ok: want 1, got 0" "$1"' sh late.txt
 expect "the batch the limit ended does not count 2 timed out" [ "$(tail -n 1 late.txt)" = "3 of 9 mutants killed, 1 survived, 3 aborted, 2 timed out" ]
+# a row "<name> -abort <why> <log>": the line and the kept log of mv_abort
+# <name> <why> <log>, an empty log too
+printf 'FAIL t.c:9: first\n' > died.log
+: > empty.log
+printf 'c1 died\t-abort\tsignal 6: the run did not finish\tdied.log\nc2 died early\t-abort\tsignal 6: the run did not finish\tempty.log\n' > ab.tsv
+cut -f1 ab.tsv > abnames.txt
+printf "${B}mv_abort 'c1 died' 'signal 6: the run did not finish' died.log\nmv_abort 'c2 died early' 'signal 6: the run did not finish' empty.log\nmv_summary\n" > ab1.sh
+printf "${B}mv_judge_all ab.tsv abnames.txt\nmv_summary\n" > aball.sh
+sh ab1.sh > ab1.txt 2>&1
+sh aball.sh > aball.txt 2>&1
+expect "an -abort row with its log does not print or keep what mv_abort with that log does" sh -c '
+	for f in ab1 aball; do sed -e "s|$1/mutant\.logs\.[^/]*/|LOGS/|" -e "s|^mutant logs: .*|mutant logs|" $f.txt > $f.n || exit 1; done
+	cmp -s ab1.n aball.n && [ "$(grep -c "^ABORTED  c[12] died" aball.n)" = 2 ] || exit 1
+	d1=$(sed -n "s/^mutant logs: //p" ab1.txt) d2=$(sed -n "s/^mutant logs: //p" aball.txt)
+	[ -n "$d1" ] && [ -n "$d2" ] && grep -qx "FAIL t.c:9: first" "$d2/1.log" && grep -qx "== empty.log" "$d2/2.log" || exit 1
+	for f in "$d1"/*.log; do cmp -s "$f" "$d2/${f##*/}" || exit 1; done' sh "$w/batch"
 # a row "<name> -none" amid the others: that mutant has no result (ABORTED, or
 # TIMEOUT after the limit), the rows after it are judged as they are
 { sed -n 1,2p rows.tsv; printf 'm8 no result\t-none\n'; sed -n '3,$p' rows.tsv; } > gap.tsv

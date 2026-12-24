@@ -33,7 +33,7 @@
 # writes their results (one per mutant, in order) to the file <rows>, a line
 # each of three fields parted by a tab:
 #   <name> <exit> <log>      the run's exit code and its one log (text lines)
-#   <name> -abort <why>      what mv_abort <name> <why> takes
+#   <name> -abort <why> [<log>]  what mv_abort <name> <why> [<log>] takes
 #   <name> -none             no result (as a mutant past the last line, below)
 # Each line gets the verdict, the line printed and the log kept that
 # mv_judge <name> <exit> <log> (or mv_abort) gives it, in one awk for all of
@@ -265,7 +265,7 @@ mv_judge_all() {
 		{
 			rows++
 			if ($2 == "-abort")
-				abort($1, $3, "")
+				abort($1, $3, $4)
 			else if ($2 == "-none")
 				none($1)
 			else
