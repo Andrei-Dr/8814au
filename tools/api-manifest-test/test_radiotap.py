@@ -46,6 +46,8 @@ static int fill_radiotap_hdr(void)
 """
 
 XMIT = r"""
+#define RTW_INJECT_GROUP_ID_MAX		63
+#define RTW_INJECT_PARTIAL_AID_MAX	511
 static u8 rtw_inject_ignored_field(unsigned int index)
 {
 	switch (index) {
@@ -159,6 +161,15 @@ class Radiotap(unittest.TestCase):
         xmit = XMIT.replace('\tif (!req->has_tx_flags)\n\t\treq->ignored &=', '\treq->ignored &=')
         self.assertNotEqual(xmit, XMIT)
         root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': xmit})
+        with self.assertRaises(facts_radiotap.FactsError):
+            facts_radiotap.generate(root)
+
+    def test_tx_limits(self):
+        self.assertEqual(self.f['tx']['limits'], {'group_id_max': 63, 'partial_aid_max': 511})
+
+    def test_no_tx_limit_fails_closed(self):
+        root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV,
+                     'core/rtw_xmit.c': XMIT.replace('RTW_INJECT_PARTIAL_AID_MAX', 'RTW_X')})
         with self.assertRaises(facts_radiotap.FactsError):
             facts_radiotap.generate(root)
 
