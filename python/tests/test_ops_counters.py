@@ -114,7 +114,7 @@ def test_the_description_maps_the_rx_error_classes_to_counters_the_driver_has_in
     assert 'usb' in set(c['domain'] for c in M.counters['counters'])     # "every counter of the domain usb" has some
 
 
-def test_the_limitations_say_the_phy_crc32_counters_are_not_exposed():
+def test_the_limitations_say_what_the_crc32_and_mac_receive_rows_count():
     import os
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
     path = os.path.join(root, 'docs', 'limitations.md')
@@ -123,7 +123,14 @@ def test_the_limitations_say_the_phy_crc32_counters_are_not_exposed():
         pytest.skip('an sdist carries the SDK, not the driver docs')
     with open(path, encoding='utf-8') as f:
         text = ' '.join(f.read().split())
-    assert 'CRC32 error counters' in text and 'does not expose them' in text
+    # the baseband's counts are one tick's, the MAC's are totals behind an opt-in, and both families exist
+    assert '`crc_ok_*` and `crc_err_*`, the counts of the last 2 s tick only' in text
+    assert 'running totals (`mac_rx_*`) only while `rtw_mac_rx_counters=1`' in text
+    assert 'neither is confirmed on hardware counter by counter yet' in text
+    names = [c['name'] for c in M.counters['counters']]
+    for prefix in ('crc_ok_', 'crc_err_', 'mac_rx_'):
+        assert [n for n in names if n.startswith(prefix)], prefix
+    assert 'rtw_mac_rx_counters' in [p['name'] for p in M.params['params']]
 
 
 # ---- counters.telemetry ----
