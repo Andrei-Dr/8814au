@@ -40,12 +40,16 @@
  * taken for one A-MPDU, a run. The classes below are what ethtool -S counts
  * (rx_mon_ampdu_*): raw counts, every ratio is the reader's.
  *
- * The channel is no part of a match or a run. The path knows only the
- * channel it is on when it delivers a frame, and a channel change (a hopping
- * capture) can come between an MPDU's reception and its delivery, so between
- * a first MPDU and the MPDUs received with it. The MPDUs of one PPDU share a
- * channel: an A-MPDU keeps the one its first MPDU was delivered on, and a
- * match that takes the first MPDU's fields (@reuse) takes that channel too.
+ * The channel is no part of a match or a run. The chip names no channel
+ * with a frame (the channel number of the PHY status reads 0), so a frame's
+ * channel is the one the path was on when the frame's USB transfer completed
+ * (rtw_mon_rx_ch()): a channel change (a hopping capture) that comes while
+ * the transfer waits for its walk no longer moves its frames to the new
+ * channel. What is left is a change between a frame's reception and the
+ * completion of its transfer, so a first MPDU and an MPDU received with it
+ * can still differ when their A-MPDU is split over two transfers. The MPDUs
+ * of one PPDU share a channel: an A-MPDU keeps its first MPDU's, and a match
+ * that takes the first MPDU's fields (@reuse) takes that channel too.
  *
  * The bytes of an MPDU with an FCS error (delivered where an interface asked
  * for those) prove nothing, but its RX descriptor still names its PPDU: rate
@@ -94,7 +98,7 @@ struct rtw_mon_ampdu_frame {
 	u8 paggr;		/* the RX descriptor calls it an MPDU of an A-MPDU */
 	u8 crc_err;		/* its FCS is wrong (delivered because an interface asked) */
 	const u8 *ta;		/* transmitter address, NULL if the frame has none */
-	u8 ch;			/* the channel the path was on when it delivered the frame */
+	u8 ch;			/* the channel the path was on when the frame's USB transfer completed (rtw_mon_rx_ch()) */
 	u8 rate;		/* RX descriptor rate code */
 	u8 scrambler;		/* scrambler seed: one per PPDU */
 	struct rtw_mon_ampdu_phy phy;	/* its own, when physt and bw_known */
@@ -410,6 +414,24 @@ static inline unsigned int rtw_mon_ampdu_counted(enum rtw_mon_ampdu_class c)
 	default:
 		return 0;
 	}
+}
+
+/*
+ * The channel a frame is described with (struct rtw_mon_ampdu_frame, ch):
+ * @xfer_ch, the channel the path was on when the frame's USB transfer
+ * completed, or 0 for a transfer nobody noted one for, and @now_ch, the one
+ * it is on as the frame is delivered. The transfer's is the nearer to the
+ * frame's reception; without one the frame gets the channel of its delivery.
+ */
+static inline u8 rtw_mon_rx_ch(u8 xfer_ch, u8 now_ch)
+{
+	return xfer_ch ? xfer_ch : now_ch;
+}
+
+/* Was the channel changed between the completion of the frame's transfer and its delivery? */
+static inline bool rtw_mon_rx_ch_moved(u8 xfer_ch, u8 now_ch)
+{
+	return xfer_ch && xfer_ch != now_ch;
 }
 
 #endif /* __RTW_MON_AMPDU_H__ */

@@ -516,7 +516,11 @@ def _check_precondition(where, pre, cat, facts, names, mp, errs):
         errs.append('%s: x-preconditions fixed_by %s cannot set iftype %s' % (where, fix[0]['name'], want))
 
 
-RTAP_SKIP = ('ext', 'namespace')
+# Bits that say what the next presence word is, not fields. The vendor namespace (the quality block a user can ask
+# the driver for, radiotap.json rx.vendor) is among them for now: the SDK's parser refuses a header that has one
+# and names the frame with rtap_error vendor_namespace, so no Rtap key reads it. A key that reads the block takes
+# it off this list.
+RTAP_SKIP = ('ext', 'namespace', 'vendor_namespace')
 
 
 def check_rtap(cat, radiotap):

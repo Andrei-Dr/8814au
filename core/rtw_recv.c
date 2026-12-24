@@ -77,6 +77,9 @@ sint _rtw_init_recv_priv(struct recv_priv *precvpriv, _adapter *padapter)
 	/* _rtw_memset((unsigned char *)precvpriv, 0, sizeof (struct  recv_priv)); */
 
 	_rtw_spinlock_init(&precvpriv->lock);
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	spin_lock_init(&precvpriv->rx_stamp_lock);
+#endif
 
 #ifdef CONFIG_RECV_THREAD_MODE
 	_rtw_init_sema(&precvpriv->recv_sema, 0);
@@ -5589,19 +5592,33 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	/* transmitter address: frames of one PPDU share it (absent in ACK/CTS) */
 	const u8 *ta = rtw_rx_frame_ta(skb->data, skb->len);
 	u8 cur_ch = rtw_get_oper_ch(padapter);
+	/* the time its transfer completed, where the user asked for it (rtw_rx_stamp.h); the bulk-in pipe is the primary adapter's */
+	ktime_t stamp = GET_PRIMARY_ADAPTER(padapter)->recvpriv.rx_walk_stamp;
 	struct rtw_rx_rtap rtap;
 	struct rtw_mon_ampdu_frame mf;
 	struct rtw_mon_ampdu_out mo[RTW_MON_AMPDU_IFS];
 	enum rtw_mon_ampdu_class mc[RTW_MON_AMPDU_IFS];
 	const u8 both = RTW_MON_FCSFAIL_IF | RTW_MON_FCSFAIL_VIF;
 	enum rtw_mon_ampdu_if hdr_if;
+	/* the channel its USB transfer completed on (rtw_mon_rx_ch()); the bulk-in pipe is the primary adapter's */
+	u8 xfer_ch = GET_PRIMARY_ADAPTER(padapter)->recvpriv.rx_walk_ch;
 	bool vif_hdr;
 	struct sk_buff *copy = NULL;
-	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
+	u8 hdr_buf[RTW_RX_RTAP_QUAL_MAX_LEN];
 	unsigned int rt_len, i;
 	u8 *ptr;
+	/* the walk of its transfer, which keeps the frame's quality values where the user asked for them (rtw_rx_quality.h) */
+	const struct recv_priv *walk = &GET_PRIMARY_ADAPTER(padapter)->recvpriv;
 
 	*vif_skb = NULL;
+
+	/*
+	 * Dated here, the stack keeps the time and reads no clock for the
+	 * frame; without one it dates the frame at the hand-over, as before.
+	 * Ahead of the vif's copy and clone, which take the time with them.
+	 */
+	if (stamp)
+		skb->tstamp = stamp;
 
 	_rtw_memset(&rtap, 0, sizeof(rtap));
 	_rtw_memset(&mf, 0, sizeof(mf));
@@ -5619,7 +5636,7 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	mf.paggr = pattrib->paggr ? 1 : 0;
 	mf.crc_err = pattrib->crc_err ? 1 : 0;
 	mf.ta = ta;
-	mf.ch = cur_ch;
+	mf.ch = rtw_mon_rx_ch(xfer_ch, cur_ch);
 	mf.rate = pattrib->data_rate;
 	mf.scrambler = pattrib->scrambler;
 	if (mf.physt && mf.bw_known) {
@@ -5633,6 +5650,15 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 			pHalData->odmpriv.rx_ant_status,
 			pattrib->phy_info.rx_pwr, mf.phy.chain_signal);
 	}
+	/*
+	 * SNR, EVM and frequency offset, where the user asked: of a frame that
+	 * has its own bandwidth and signal, from the same PHY status, and only
+	 * where that holds a measurement (a CCK frame's holds none). They are
+	 * the frame's own: no part of what the rule hands on to the MPDUs
+	 * behind a first one.
+	 */
+	if (unlikely(walk->rx_walk_qual_on) && pattrib->physt && pattrib->bw < CHANNEL_WIDTH_MAX && walk->rx_walk_qual.valid)
+		rtap.qual = &walk->rx_walk_qual;
 	/*
 	 * A frame of a new monitor session finds no A-MPDU of the one before.
 	 * The read barrier pairs with rtw_mon_ampdu_new_session(): the number
@@ -5711,6 +5737,10 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 		if (!*vif_skb)
 			rtw_mon_ampdu_undelivered(&precvpriv->mon_ampdu[RTW_MON_AMPDU_VIF], mc[RTW_MON_AMPDU_VIF]);
 	}
+
+	/* received before a channel change and delivered after it: labeled with the channel of its transfer, and counted */
+	if (rtw_mon_rx_ch_moved(xfer_ch, cur_ch))
+		atomic64_inc(&precvpriv->mon_ch_changed);
 
 	/* the frame goes on to the interfaces (recv_frame_monitor() tested the adapter before) */
 	if (to & RTW_MON_FCSFAIL_IF)

@@ -1669,6 +1669,49 @@ void usb_recv_tasklet(unsigned long priv)
 	usb_rx_walk_end(precvpriv);
 }
 
+/*
+ * The time a transfer that completes now is dated with, 0 for none
+ * (rtw_rx_stamp.h). Off, the default, the test of the control is all a
+ * transfer pays. On, the clock is read once per transfer while an interface
+ * takes monitor frames, and the gap to the transfer before is noted for
+ * ethtool -S; a transfer of a time without such an interface breaks the chain
+ * of gaps.
+ */
+static ktime_t usb_rx_stamp(_adapter *padapter)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+	int on = READ_ONCE(rtw_mon_rx_stamp);
+	unsigned long flags;
+	ktime_t now;
+
+	if (likely(!on))
+		return 0;
+
+	if (!rtw_rx_stamp_wanted(on, MLME_IS_MONITOR(padapter), rtw_mon_vif_takes(padapter))) {
+		spin_lock_irqsave(&precvpriv->rx_stamp_lock, flags);
+		rtw_rx_stamp_gap_break(&precvpriv->rx_stamp_gap);
+		spin_unlock_irqrestore(&precvpriv->rx_stamp_lock, flags);
+		return 0;
+	}
+
+	now = ktime_get_real();
+	spin_lock_irqsave(&precvpriv->rx_stamp_lock, flags);
+	rtw_rx_stamp_gap_note(&precvpriv->rx_stamp_gap, (u32)atomic_read(&rtw_mon_rx_stamp_gen), (u64)ktime_to_ns(now));
+	spin_unlock_irqrestore(&precvpriv->rx_stamp_lock, flags);
+	return now;
+}
+
+/* The gaps between the dated transfers, as one consistent copy (ethtool gauges). */
+void usb_rx_stamp_gap_read(_adapter *padapter, struct rtw_rx_stamp_gap *gap)
+{
+	struct recv_priv *precvpriv = &padapter->recvpriv;
+	unsigned long flags;
+
+	spin_lock_irqsave(&precvpriv->rx_stamp_lock, flags);
+	*gap = precvpriv->rx_stamp_gap;
+	spin_unlock_irqrestore(&precvpriv->rx_stamp_lock, flags);
+}
+
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 /* one more bulk-in transfer with data, for the adaptive RX aggregation (struct rtw_rx_agg) */
 static void usb_rx_agg_account(struct recv_priv *precvpriv, u32 len)
@@ -1762,9 +1805,13 @@ void usb_read_port_complete(struct urb *purb, struct pt_regs *regs)
 			} else {
 				if (qlen >= precvpriv->rx_urb_stats.skbq_hwm)
 					precvpriv->rx_urb_stats.skbq_hwm = qlen + 1;
+				/* the channel its frames are labeled with in monitor mode: this one, not the one at their delivery */
+				RTW_RX_XFER_CH(precvbuf->pskb) = rtw_get_oper_ch(padapter);
 
 				precvbuf->transfer_len = purb->actual_length;
 				skb_put(precvbuf->pskb, purb->actual_length);
+				/* written for every transfer: the buffer may hold the time of one it carried before */
+				precvbuf->pskb->tstamp = usb_rx_stamp(padapter);
 				skb_queue_tail(&precvpriv->rx_skb_queue, precvbuf->pskb);
 				precvbuf->pskb = NULL;
 			}

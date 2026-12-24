@@ -5830,3 +5830,79 @@ perl s/if \(ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_ && \(ptdls_sta->tdls
 mutant regression 2584 (tdls-rx.rules): a Teardown on a link that is set up, keyed, no longer goes by the direct path: the header sends it to the AP
 file core/rtw_xmit.c
 perl s/if \(!_rtw_memcmp\(pattrib->ra, get_bssid\(pmlmepriv\), ETH_ALEN\)\) \{/if (0) {/
+
+mutant regression 3040 (rx-stamp.rules): a frame handed to the stack outside the monitor delivery is dated by the driver
+file os_dep/linux/recv_linux.c
+perl s/(\tskb->protocol = htons\(0x0019\); \/\* ETH_P_80211_RAW \*\/\n\tlen = skb->len;\n)/\tskb->tstamp = ktime_get_real();\n$1/
+
+mutant regression 3041 (rx-stamp.rules): the walk reads the clock itself instead of handing on the time of the completion
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/\tprecvpriv->rx_walk_stamp = pskb \? pskb->tstamp : 0;/\tprecvpriv->rx_walk_stamp = ktime_get_real();/
+
+mutant regression 3042 (rx-stamp.rules): the clock is read for every transfer, the control off included
+file os_dep/linux/usb_ops_linux.c
+perl s/(\tif \(likely\(!on\)\)\n\t\treturn 0;\n)/\tnow = ktime_get_real();\n$1/
+
+mutant regression 3043 (rx-stamp.rules): a monitor frame is dated behind the copy its vif takes, which then carries no time
+file core/rtw_recv.c
+perl s/\tif \(stamp\)\n\t\tskb->tstamp = stamp;\n(.*?)(\tptr = skb_push\(skb, rt_len\);\n)/$1\tif (stamp)\n\t\tskb->tstamp = stamp;\n$2/s
+
+mutant regression 3044 (rx-stamp.rules): the vif's copy of a station's frame is dated at a second place, with a clock reading of its own
+file core/rtw_recv.c
+perl s/(\t\tskb_reserve\(skb, RTW_RX_RTAP_MAX_LEN\);\n)/$1\t\tskb->tstamp = ktime_get_real();\n/
+
+mutant regression 3045 (rx-stamp.rules): a transfer is dated behind its queuing, where the walk may already have the buffer
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\t\t\tprecvbuf->pskb->tstamp = usb_rx_stamp\(padapter\);\n(\t\t\t\tskb_queue_tail\(&precvpriv->rx_skb_queue, precvbuf->pskb\);\n)/$1\t\t\t\tprecvbuf->pskb->tstamp = usb_rx_stamp(padapter);\n/
+
+mutant regression 3046 (rx-stamp.rules): the clock is read while no interface takes monitor frames
+file os_dep/linux/usb_ops_linux.c
+perl s/(\tif \(!rtw_rx_stamp_wanted\(on, MLME_IS_MONITOR\(padapter\), rtw_mon_vif_takes\(padapter\)\)\) \{\n)/\tnow = ktime_get_real();\n$1/
+
+mutant regression 3047 (rx-ch-label.rules): the channel of a transfer is noted behind its queuing, where the walk may already have the buffer
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\t\t\tRTW_RX_XFER_CH\(precvbuf->pskb\) = rtw_get_oper_ch\(padapter\);\n(.*?\t\t\t\tskb_queue_tail\(&precvpriv->rx_skb_queue, precvbuf->pskb\);\n)/$1\t\t\t\tRTW_RX_XFER_CH(precvbuf->pskb) = rtw_get_oper_ch(padapter);\n/s
+
+mutant regression 3048 (rx-ch-label.rules): the walk hands on the channel the path is on now, not the one the transfer completed on
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/\tprecvpriv->rx_walk_ch = pskb \? RTW_RX_XFER_CH\(pskb\) : 0;/\tprecvpriv->rx_walk_ch = rtw_get_oper_ch(padapter);/
+
+mutant regression 3049 (rx-ch-label.rules): the channel of a transfer is written again when its walk begins
+file os_dep/linux/usb_ops_linux.c
+perl s/(\trecvbuf2recvframe\(padapter, pskb\);\n)/\tRTW_RX_XFER_CH(pskb) = rtw_get_oper_ch(padapter);\n$1/
+
+mutant regression 3050 (rx-ch-label.rules): the walk hands the channel on behind the transfer's frames
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/\tprecvpriv->rx_walk_ch = pskb \? RTW_RX_XFER_CH\(pskb\) : 0;\n(.*?)(\n\treturn _SUCCESS;\n\}\n\n\nvoid rtl8814au_xmit_tasklet)/$1\n\tprecvpriv->rx_walk_ch = pskb ? RTW_RX_XFER_CH(pskb) : 0;$2/s
+
+mutant regression 3051 (rx-quality.rules): the monitor delivery goes by the parameter as it reads now, not by what the walk of the transfer read
+file core/rtw_recv.c
+perl s/if \(unlikely\(walk->rx_walk_qual_on\) && pattrib->physt/if (unlikely(rtw_mon_phy_quality) \&\& pattrib->physt/
+
+mutant regression 3052 (rx-quality.rules): a frame whose PHY status the receive path did not keep gets quality values
+file core/rtw_recv.c
+perl s/if \(unlikely\(walk->rx_walk_qual_on\) && pattrib->physt && pattrib->bw < CHANNEL_WIDTH_MAX && /if (unlikely(walk->rx_walk_qual_on) \&\& /
+
+mutant regression 3053 (rx-quality.rules): a header gets a block in which nothing is a measurement
+file core/rtw_recv.c
+perl s/ && walk->rx_walk_qual\.valid\)\n/)\n/
+
+mutant regression 3054 (rx-quality.rules): the walk writes the values of a frame with a PHY status only, and a frame without one is delivered with those of the frame before
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/if \(unlikely\(precvpriv->rx_walk_qual_on\)\)\n/if (unlikely(precvpriv->rx_walk_qual_on) \&\& pkt.phy_status)\n/
+
+mutant regression 3055 (rx-quality.rules): the walk writes a frame's values after it handed the frame on
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/(\t\tif \(unlikely\(precvpriv->rx_walk_qual_on\)\)\n\t\t\trtw_rx_qual_decode\([^;]*;\n)(.*?\t\tpre_recv_entry\(precvframe, \(u8 \*\)pkt\.phy_status\);\n)/$2$1/s
+
+mutant regression 3056 (rx-quality.rules): the walk reads the parameter again for every frame, so the frames of one transfer are treated differently
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/if \(unlikely\(precvpriv->rx_walk_qual_on\)\)\n/if (unlikely(READ_ONCE(rtw_mon_phy_quality)))\n/
+
+mutant regression 3057 (rx-quality.rules): the walk reads whether its frames get the values behind the transfer's frames
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/\tprecvpriv->rx_walk_qual_on = READ_ONCE\(rtw_mon_phy_quality\) != 0;\n(.*?)(\n\treturn _SUCCESS;\n\}\n\n\nvoid rtl8814au_xmit_tasklet)/$1\n\tprecvpriv->rx_walk_qual_on = READ_ONCE(rtw_mon_phy_quality) != 0;$2/s
+
+mutant regression 3058 (rx-quality.rules): the values are read with the paths all taken for on
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/GET_HAL_DATA\(padapter\)->odmpriv\.rx_ant_status, &precvpriv->rx_walk_qual\);/0xf, \&precvpriv->rx_walk_qual);/

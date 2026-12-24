@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The channel in a monitor frame's radiotap header is the one the path was
+# on when the frame's USB transfer completed, not the one it is on when the
+# frame is delivered: a hopping capture changes the channel while transfers
+# wait for the walk (include/rtw_mon_ampdu.h, whose rule tools/mon-ampdu-test
+# runs; its audit holds the monitor delivery). What neither compiles is the
+# way the channel gets from the completion handler to the delivery.
+
+# Noted with the transfer ahead of the queue the walk takes it from: a
+# channel written behind the queuing could be read by a walk that already
+# has the buffer, and the buffers are used again.
+rule the completion handler notes the channel a bulk-in transfer completed on, before it queues the transfer for the walk
+in os_dep/linux/usb_ops_linux.c usb_read_port_complete
+order RTW_RX_XFER_CH\(precvbuf->pskb\) = rtw_get_oper_ch\(padapter\); => skb_queue_tail\(&precvpriv->rx_skb_queue, precvbuf->pskb\);
+in os_dep/linux/usb_ops_linux.c
+count 1 RTW_RX_XFER_CH\(
+
+# Once per transfer, ahead of its first frame. A buffer no completion handler
+# filled (the walk of a buffer made up for a test) hands on no channel, and
+# its frames are described with the channel of their delivery.
+rule the walk of a transfer hands the transfer's channel on before its first frame, and a buffer without one hands on none
+in hal/rtl8814a/usb/usb_ops_linux.c recvbuf2recvframe
+call precvpriv->rx_walk_ch = pskb \? RTW_RX_XFER_CH\(pskb\) : 0; before rtl8814a_rx_agg_next\(

@@ -194,6 +194,8 @@ RTW_STAT(rx_urb_in_flight, gauge, device, URBs, usb, max(ATOMIC_READ(&dev_rx->rx
 RTW_STAT(rx_urb_parked, gauge, device, URBs, usb, usb_rx_urb_parked(GET_PRIMARY_ADAPTER(self)))	/* slots waiting to be resubmitted */
 RTW_STAT(rx_skbq_len, gauge, device, transfers, host, skb_queue_len(&dev_rx->rx_skb_queue))	/* filled buffers waiting for the RX walk */
 RTW_STAT(rx_skbq_hwm, gauge, device, transfers, host, dev_rx->rx_urb_stats.skbq_hwm)	/* the most filled buffers that ever waited for the RX walk */
+RTW_STAT(rx_urb_gap_ns_max, gauge, device, ns, usb, gap.max)	/* monitor, rtw_mon_rx_stamp=1: the largest time between the completions of two bulk-in transfers in a row that were dated, host clock, ns, since the last write of that parameter: how late the time of a frame can be, to within the time a transfer takes on the bus; 0 while no two were dated */
+RTW_STAT(rx_urb_gap_ns_mean, gauge, device, ns, usb, rtw_rx_stamp_gap_mean(&gap))	/* monitor, rtw_mon_rx_stamp=1: the mean of those times, ns; 0 while no two were dated */
 #endif
 
 #ifdef CONFIG_PROC_DEBUG
@@ -391,6 +393,7 @@ RTW_STAT(rx_mon_ampdu_head, counter, interface, PPDUs, air, rtw_mon_ampdu_read(r
 RTW_STAT(rx_mon_ampdu_hit, counter, interface, MPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_HIT))	/* monitor: MPDUs with a good FCS and no PHY status of their own that match the first MPDU of the A-MPDU before them: transmitter, rate and scrambler seed */
 RTW_STAT(rx_mon_ampdu_orphan, counter, interface, MPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_ORPHAN))	/* monitor: aggregated MPDUs with a good FCS, no PHY status of their own and no first MPDU that matches: without bandwidth and signal whatever rtw_mon_ampdu_reuse says */
 RTW_STAT(rx_mon_ampdu_orphan_burst, counter, interface, PPDUs, air, rtw_mon_ampdu_read(rx, RTW_MON_AMPDU_CNT_ORPHAN_BURST))	/* monitor: runs of such MPDUs with one transmitter, rate and scrambler seed: A-MPDUs whose first MPDU did not arrive or came without its PHY status, a lower bound */
+RTW_STAT(rx_mon_ch_changed, counter, interface, frames, host, (u64)atomic64_read(&rx->mon_ch_changed))	/* monitor: frames delivered after the channel was changed that came in a USB transfer completed before the change: their radiotap channel is the one of their transfer, where they were received, not the one of their delivery */
 
 #ifdef CONFIG_PROC_DEBUG
 /* a debug build's count of the frames whose PHY status gave no bandwidth (a first MPDU among them is a head above too) and of the frames that are not aggregated and came without a PHY status (how often the MAC hands up without one an MPDU that should carry it; an aggregated first MPDU so handed up is an orphan above); a build without these rows does not count them */

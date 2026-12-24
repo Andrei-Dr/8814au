@@ -35,7 +35,7 @@ CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote . -iq
 # the model of the key hand-over; mutants.sh builds a mutated copy
 TXKEY_SRC ?= test_txkey.c
 SRCS := test_agg.c test_desc.c test_hdr.c test_c2h.c test_rtap.c test_ccmp.c test_mic.c test_pn.c test_msdu.c test_ie.c test_getters.c test_wep.c test_keys.c $(TXKEY_SRC) test_rxagg.c test_recvbuf.c test_pppoe.c test_br.c
-HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_mon_walk.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h $(PARSER_INC)/rtw_pmf.h $(PARSER_INC)/rtw_memneq.h
+HDRS := t.h rxparse_host.h $(PARSER_INC)/rtl8814a_rxparse.h $(PARSER_INC)/rtw_rx_frame.h $(PARSER_INC)/rtw_rx_mon_walk.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_quality.h $(PARSER_INC)/rtw_rx_pn.h $(PARSER_INC)/rtw_tx_key.h $(PARSER_INC)/rtw_rx_msdu.h $(PARSER_INC)/rtw_rx_ie.h $(PARSER_INC)/rtl8814a_recv.h $(PARSER_INC)/rtw_rx_agg.h $(PARSER_INC)/rtw_pppoe_tag.h $(PARSER_INC)/rtw_br_frame.h $(PARSER_INC)/rtw_pmf.h $(PARSER_INC)/rtw_memneq.h
 OUT ?= rxparse_test
 RTAP_OUT ?= rtap_vectors
 # rates 0..0x56 x 5 bandwidth states x A-MPDU x 16 chain masks x signal
@@ -877,7 +877,7 @@ pcap: $(OUT)
 # The builder over its whole input domain, under the same flags as the tests
 # (so make check also runs it under the sanitizers on the inputs test_rtap.c
 # leaves out).
-$(RTAP_OUT): rtap_vectors.c rxparse_host.h $(PARSER_INC)/rtw_rx_radiotap.h
+$(RTAP_OUT): rtap_vectors.c rxparse_host.h $(PARSER_INC)/rtw_rx_radiotap.h $(PARSER_INC)/rtw_rx_quality.h
 	$(CC) $(CFLAGS) -o $@ rtap_vectors.c
 
 rtap-vectors: $(RTAP_OUT)

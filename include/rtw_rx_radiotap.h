@@ -13,6 +13,13 @@
  * order. When per-chain signal values are known, each chain gets a presence
  * word of its own (antenna signal + antenna index) and the common antenna
  * field is left out, exactly as mac80211 does.
+ *
+ * Where the caller hands in the frame's quality values (rtw_rx_quality.h;
+ * only where the user asked for them), they follow all of that in a vendor
+ * namespace: bit 30 of the last presence word, one more presence word that
+ * is the vendor's, and behind the last field a header of six bytes (OUI,
+ * sub-namespace, the length of what follows) and the block. A reader that
+ * does not know the namespace skips it by that length, as radiotap asks.
  */
 #ifndef __RTW_RX_RADIOTAP_H__
 #define __RTW_RX_RADIOTAP_H__
@@ -23,6 +30,7 @@
 #else
 #include "rxparse_host.h"
 #endif
+#include "rtw_rx_quality.h"
 
 #define RTW_RX_RTAP_CHAINS	4
 
@@ -33,6 +41,32 @@
  * exceeds it and that one reaches it.
  */
 #define RTW_RX_RTAP_MAX_LEN	64
+
+/*
+ * The quality block: a vendor namespace under the OUI of the chip's maker
+ * (the one the driver knows the maker's information elements by), in a
+ * sub-namespace of this driver's. One field, bit 0 of the namespace's
+ * presence word, RTW_RX_RTAP_QUAL_LEN bytes, aligned to 2:
+ *
+ *    0  u16  valid       bit RTW_RX_QUAL_V_* set: that value is a measurement
+ *    2  s8   snr[4]      per receive path, 0.5 dB
+ *    6  s8   evm[4]      per spatial stream, 0.5 dB
+ *   10  s8   sig_evm     of the signal field (legacy OFDM), 0.5 dB
+ *   11  s8   cfo_short[2]  paths A and B, 312.5 kHz / 128
+ *   13  s8   cfo_tail[2]   paths A and B, 312.5 kHz / 128
+ *   15  u8   0
+ *
+ * A value whose bit is clear reads 0 and means nothing. With the block a
+ * header is at most RTW_RX_RTAP_QUAL_MAX_LEN bytes: the longest without it,
+ * the vendor's presence word, the namespace header and the block.
+ */
+#define RTW_RX_RTAP_OUI_0		0x00
+#define RTW_RX_RTAP_OUI_1		0xe0
+#define RTW_RX_RTAP_OUI_2		0x4c
+#define RTW_RX_RTAP_QUAL_SUBNS		0x14
+#define RTW_RX_RTAP_QUAL_FIELD		0
+#define RTW_RX_RTAP_QUAL_LEN		16
+#define RTW_RX_RTAP_QUAL_MAX_LEN	90
 
 /* radiotap presence bits used here */
 #define RTW_RTAP_FLAGS		1
@@ -45,6 +79,7 @@
 #define RTW_RTAP_AMPDU_STATUS	20
 #define RTW_RTAP_VHT		21
 #define RTW_RTAP_NAMESPACE	29	/* radiotap namespace: field numbering restarts */
+#define RTW_RTAP_VENDOR_NAMESPACE	30	/* a vendor namespace: its header lies here, the next presence word is its own */
 #define RTW_RTAP_EXT		31	/* another presence word follows */
 
 /* channel flags */
@@ -81,6 +116,7 @@ struct rtw_rx_rtap {
 	u32 ampdu_ref;
 	u8 chain_mask;		/* chains whose chain_signal is known: bit n for chain n */
 	s8 chain_signal[RTW_RX_RTAP_CHAINS];	/* dBm */
+	const struct rtw_rx_qual *qual;	/* the frame's quality values, NULL for a header without them */
 };
 
 static inline void rtw_rx_rtap_put16(u8 *p, u16 v)
@@ -98,7 +134,8 @@ static inline void rtw_rx_rtap_put32(u8 *p, u32 v)
 }
 
 /*
- * Write the header into buf, which holds RTW_RX_RTAP_MAX_LEN bytes, and
+ * Write the header into buf, which holds RTW_RX_RTAP_MAX_LEN bytes, or
+ * RTW_RX_RTAP_QUAL_MAX_LEN where the quality values are handed in, and
  * return its length. Rate codes past RTW_RTAP_RATE_VHT_LAST are reported
  * without a rate field; chain bits past RTW_RX_RTAP_CHAINS are ignored.
  */
@@ -109,15 +146,18 @@ static inline unsigned int rtw_rx_rtap_build(const struct rtw_rx_rtap *in, u8 *b
 	u32 present = (1u << RTW_RTAP_FLAGS) | (1u << RTW_RTAP_CHANNEL) | (1u << RTW_RTAP_RX_FLAGS);
 	u8 chains = in->chain_mask & ((1u << RTW_RX_RTAP_CHAINS) - 1);
 	unsigned int words = 1, len, i, left;
+	const struct rtw_rx_qual *qual = in->qual;
+	unsigned int vendor = qual ? 1 : 0;
 	u16 chan_flags = in->chan_band;
 	u16 known;
 
-	memset(buf, 0, RTW_RX_RTAP_MAX_LEN);
+	memset(buf, 0, vendor ? RTW_RX_RTAP_QUAL_MAX_LEN : RTW_RX_RTAP_MAX_LEN);
 
 	for (i = 0; i < RTW_RX_RTAP_CHAINS; i++)
 		if (chains & (1u << i))
 			words++;
 	len = 4 + 4 * words;
+	len += 4 * vendor;
 
 	/* flags */
 	buf[len++] = in->flags;
@@ -214,16 +254,44 @@ static inline unsigned int rtw_rx_rtap_build(const struct rtw_rx_rtap *in, u8 *b
 		buf[len++] = (u8)i;
 	}
 
-	/* presence words: the common fields, then one word per chain */
+	/* the quality values: the namespace header (OUI, sub-namespace, length), then the block */
+	if (vendor) {
+		len = (len + 1) & ~1u;
+		buf[len] = RTW_RX_RTAP_OUI_0;
+		buf[len + 1] = RTW_RX_RTAP_OUI_1;
+		buf[len + 2] = RTW_RX_RTAP_OUI_2;
+		buf[len + 3] = RTW_RX_RTAP_QUAL_SUBNS;
+		rtw_rx_rtap_put16(buf + len + 4, RTW_RX_RTAP_QUAL_LEN);
+		len += 6;
+		rtw_rx_rtap_put16(buf + len, qual->valid);
+		for (i = 0; i < RTW_RX_QUAL_PATHS; i++) {
+			buf[len + 2 + i] = (u8)qual->snr[i];
+			buf[len + 6 + i] = (u8)qual->evm[i];
+		}
+		buf[len + 10] = (u8)qual->sig_evm;
+		for (i = 0; i < RTW_RX_QUAL_CFO_PATHS; i++) {
+			buf[len + 11 + i] = (u8)qual->cfo_short[i];
+			buf[len + 13 + i] = (u8)qual->cfo_tail[i];
+		}
+		len += RTW_RX_RTAP_QUAL_LEN;
+	}
+
+	/* presence words: the common fields, then one word per chain; the last of them names the vendor's, which follows */
 	if (left)
 		present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_NAMESPACE);
+	if (!left && vendor)
+		present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_VENDOR_NAMESPACE);
 	rtw_rx_rtap_put32(buf + 4, present);
 	for (i = 1; i < words; i++) {
 		present = (1u << RTW_RTAP_DBM_ANTSIGNAL) | (1u << RTW_RTAP_ANTENNA);
 		if (--left)
 			present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_NAMESPACE);
+		if (!left && vendor)
+			present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_VENDOR_NAMESPACE);
 		rtw_rx_rtap_put32(buf + 4 + 4 * i, present);
 	}
+	if (vendor)
+		rtw_rx_rtap_put32(buf + 4 + 4 * words, 1u << RTW_RX_RTAP_QUAL_FIELD);
 
 	/* version 0, pad 0, length */
 	rtw_rx_rtap_put16(buf + 2, (u16)len);

@@ -39,6 +39,26 @@
               "when": {"type": "string"}
             }
           }
+        },
+        "vendor": {
+          "description": "the radiotap vendor namespace the driver writes behind its radiotap fields where the user asked (one field: the quality block of include/rtw_rx_radiotap.h), null when it writes none",
+          "anyOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "required": ["oui", "sub_namespace", "field", "len", "max_len", "valid_bits"],
+              "additionalProperties": false,
+              "properties": {
+                "oui": {"type": "string", "pattern": "^[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}$"},
+                "sub_namespace": {"type": "integer", "minimum": 0, "maximum": 255},
+                "field": {"type": "integer", "minimum": 0, "maximum": 28, "description": "the bit of the namespace's presence word"},
+                "len": {"type": "integer", "minimum": 1, "description": "bytes of the field, which is the namespace's skip length"},
+                "max_len": {"type": "integer", "minimum": 8, "description": "the longest header with the namespace"},
+                "valid_bits": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 15},
+                               "description": "the bits of the field's valid mask: the first bit of each group of values"}
+              }
+            }
+          ]
         }
       }
     },

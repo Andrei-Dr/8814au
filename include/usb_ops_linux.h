@@ -78,6 +78,7 @@ void usb_rx_walk_release(_adapter *padapter);
 #endif
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 u32 usb_rx_urb_parked(_adapter *padapter);
+void usb_rx_stamp_gap_read(_adapter *padapter, struct rtw_rx_stamp_gap *gap);
 void usb_rx_urb_retry_work(struct work_struct *work);
 void usb_rx_urb_quiesce(_adapter *padapter);
 #endif

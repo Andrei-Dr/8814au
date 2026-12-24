@@ -58,6 +58,7 @@
 #include <rtw_mon_flags.h>
 #include <rtw_mon_sniff.h>
 #include <rtw_rx_physt.h>
+#include <rtw_rx_stamp.h>
 #include <rtw_mon_ampdu.h>
 #ifdef CONFIG_PROC_DEBUG
 #include <rtl8814a_rxparse.h>	/* struct rtl8814a_rx_physt_stat */
@@ -89,6 +90,8 @@
 /* Bridge-Tunnel header (for EtherTypes ETH_P_AARP and ETH_P_IPX) */
 extern u8 rtw_bridge_tunnel_header[];
 extern u8 rtw_rfc1042_header[];
+/* 1: a monitor frame with a PHY status of its own carries its SNR, EVM and frequency offset (rtw_rx_quality.h) */
+extern int rtw_mon_phy_quality;
 
 
 /*
@@ -605,6 +608,16 @@ struct recv_priv {
 	struct rtw_mon_ampdu mon_ampdu[RTW_MON_AMPDU_IFS];
 	atomic64_t	mon_ampdu_cnt[RTW_MON_AMPDU_CNT_NUM];
 	/*
+	 * The quality values of the frame being walked (rtw_rx_quality.h), and
+	 * whether the frames of this transfer get any: rtw_mon_phy_quality as
+	 * the walk read it ahead of the transfer's first frame. While it is
+	 * set the walk writes the values for every frame, none for one without
+	 * a PHY status, before it hands the frame on; the monitor delivery,
+	 * which runs inside that walk, reads them only while it is set.
+	 */
+	struct rtw_rx_qual rx_walk_qual;
+	u8	rx_walk_qual_on;
+	/*
 	 * The monitor session: changed by rtw_mon_ampdu_new_session() where
 	 * one begins or ends (a mode change, open and close, a reset of the
 	 * driver's state), from process context; read by fill_radiotap_hdr(),
@@ -612,6 +625,21 @@ struct recv_priv {
 	 * (rtw_mon_ampdu_begin()).
 	 */
 	atomic_t	mon_ampdu_session;
+	/*
+	 * Monitor frames delivered after the channel was changed that came in
+	 * a USB transfer completed before the change: labeled with the channel
+	 * of their transfer (rtw_mon_rx_ch()). Written by fill_radiotap_hdr(),
+	 * read by ethtool -S (rx_mon_ch_changed).
+	 */
+	atomic64_t	mon_ch_changed;
+	/*
+	 * The channel the path was on when the transfer being walked
+	 * completed, 0 for a buffer no completion handler filled
+	 * (rtw_mon_rx_ch()). Written by the walk ahead of the transfer's first
+	 * frame; read by the monitor delivery, which runs inside that walk for
+	 * each of its frames.
+	 */
+	u8	rx_walk_ch;
 
 	u64 dbg_rx_drop_count;
 	u64 dbg_rx_ampdu_drop_count;
@@ -646,7 +674,21 @@ struct recv_priv {
 	 * of the pipe in flight: the pipe is started after it.
 	 */
 	u8	rx_urb_prev_full;
+	/*
+	 * The time the completion handler dated the transfer being walked
+	 * with, 0 for none (rtw_rx_stamp.h). Written by the walk ahead of the
+	 * transfer's first frame; read by the monitor delivery, which runs
+	 * inside that walk for each of its frames.
+	 */
+	ktime_t	rx_walk_stamp;
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
+	/*
+	 * The gaps between the dated transfers (rtw_rx_stamp.h): written by
+	 * the completion handler while rtw_mon_rx_stamp is on, read by
+	 * ethtool -S, both under the lock.
+	 */
+	struct rtw_rx_stamp_gap rx_stamp_gap;
+	spinlock_t rx_stamp_lock;
 	struct rtw_rx_urb_stats rx_urb_stats;
 	/* resubmits slots parked on recv_buf_pending_queue (usb_ops_linux.c) */
 	struct delayed_work rx_urb_retry_work;
@@ -778,8 +820,18 @@ static inline u64 rtw_rx_drop_read(const struct recv_priv *recvpriv, enum rtw_rx
 	return (u64)atomic64_read(&recvpriv->rx_drop_cnt[why]);
 }
 
+/* the channel the path was on when a bulk-in transfer completed, kept with the transfer's buffer up to its walk */
+#define RTW_RX_XFER_CH(skb)	((skb)->cb[0])
+
 /* 1: an MPDU that matches the first MPDU of the A-MPDU before it gets that one's signal and bandwidth (rtw_mon_ampdu.h) */
 extern int rtw_mon_ampdu_reuse;
+
+/*
+ * 1: a monitor frame is dated when its USB transfer completes (rtw_rx_stamp.h);
+ * the count of the writes of that control, for the gaps a capture reads
+ */
+extern int rtw_mon_rx_stamp;
+extern atomic_t rtw_mon_rx_stamp_gen;
 
 /* monitor mode: count a delivered frame by its class (rtw_mon_ampdu.h) */
 static inline void rtw_mon_ampdu_count(struct recv_priv *recvpriv, enum rtw_mon_ampdu_class c)
