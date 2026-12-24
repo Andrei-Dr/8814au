@@ -68,6 +68,8 @@ class Sample(unittest.TestCase):
             'ended': 'max_frames', 'duration_ms': 0, 'frames_returned': 3, 'frames_unread': 0,
             'kernel_stored': 3, 'kernel_dropped': 0, 'ring_freezes': 0, 'cut': 3, 'malformed': 0, 'netdev_rx_dropped_delta': 0,
             'no_signal': {'frames': 0, 'ampdu': 0, 'unknown': 0},
+            'mac_received': None, 'mac_fifo_dropped': None, 'mac_reads': None, 'completeness': None,
+            'completeness_unavailable': self.fk.mac_window[1],
             'accounting': 'exact', 'filter': None, 'snaplen': 'radiotap',
             'ring': {'block_bytes': 65536, 'blocks': 4, 'retire_ms': 25}, 'engine': _capture.engine_info()})
         self.assertEqual(sorted(doc['frames'][0]), ['cap_len', 'len', 'rtap', 'ts_ns', 'ts_source'])
