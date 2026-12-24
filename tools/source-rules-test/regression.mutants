@@ -5621,4 +5621,16 @@ perl s/(\tRTW_INFO\("\[%s\] element outside the frame or too short, free_tdls_st
 
 mutant regression 2522 (tdls-rx.rules): a TDLS setup confirm is taken by the station that sent the request
 file core/rtw_tdls.c
-perl s/return \(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) \? _TRUE : _FALSE;/return (psta->tdls_sta_state & TDLS_RESPONDER_STATE) ? _TRUE : _FALSE;/
+perl s/return \(\(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) &&/return ((psta->tdls_sta_state & TDLS_RESPONDER_STATE) &&/
+
+mutant regression 2523 (tdls-rx.rules): a TDLS setup response is taken by a direct link set up that sent no request again
+file core/rtw_tdls.c
+perl s/ && \(!\(psta->tdls_sta_state & TDLS_LINKED_STATE\) \|\| \(psta->tdls_sta_state & TDLS_RESETUP_RSP_STATE\)\)\)/)/
+
+mutant regression 2524 (tdls-rx.rules): a direct link set up that sends a TDLS setup request again does not mark it, and refuses the response
+file core/rtw_tdls.c
+perl s/\t\/\* a direct link set up that sends a request again takes the response[^\n]*\n\tif \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\n\t\tptdls_sta->tdls_sta_state \|= TDLS_RESETUP_RSP_STATE;\n//
+
+mutant regression 2525 (tdls-rx.rules): a direct link set up again by a setup response keeps its mark, and takes the next response
+file core/rtw_tdls.c
+perl s/\n\t+ptdls_sta->tdls_sta_state &= ~TDLS_RESETUP_RSP_STATE;//

@@ -125,17 +125,25 @@ mutant "dispatch: a short vendor frame not refused" $R \
 mutant "entry: the dispatcher's test removed" $R \
 	's/\t\/\* a frame that does not belong to the entry its source names[^\n]*\n\tif \(ptdls_sta != NULL && rtw_tdls_frame_for_entry\(adapter, ptdls_sta, \*paction\) == _FALSE\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
 mutant "entry: a response taken by the side that answered a request" $T \
-	's/return \(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) \? _TRUE : _FALSE;/return (psta->tdls_sta_state \& TDLS_INITIATOR_STATE) ? _TRUE : _FALSE;/'
-mutant "entry: a response taken by a link set up from the other side" $T \
-	's/return \(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) \? _TRUE : _FALSE;/return (psta->tdls_sta_state \& (TDLS_RESPONDER_STATE | TDLS_LINKED_STATE)) ? _TRUE : _FALSE;/'
+	's/return \(\(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) &&/return ((psta->tdls_sta_state \& TDLS_INITIATOR_STATE) \&\&/'
+mutant "entry: a response taken by a station that answered a request" $T \
+	's/return \(\(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) &&/return ((psta->tdls_sta_state \& (TDLS_RESPONDER_STATE | TDLS_INITIATOR_STATE)) \&\&/'
 mutant "entry: a confirm taken by the side that sent a request" $T \
-	's/return \(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) \? _TRUE : _FALSE;/return (psta->tdls_sta_state \& TDLS_RESPONDER_STATE) ? _TRUE : _FALSE;/'
+	's/return \(\(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) &&/return ((psta->tdls_sta_state \& TDLS_RESPONDER_STATE) \&\&/'
 mutant "entry: a teardown taken on any entry" $T \
 	's/(\tcase TDLS_TEARDOWN:\n\t\treturn )\(psta->tdls_sta_state & \(TDLS_INITIATOR_STATE \| TDLS_RESPONDER_STATE \| TDLS_LINKED_STATE\)\) \? _TRUE : _FALSE;/${1}_TRUE;/'
 mutant "entry: a request from the AP taken" $T \
 	's/\(IS_MCAST\(psta->cmn\.mac_addr\) \|\| _rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\)\)/IS_MCAST(psta->cmn.mac_addr)/'
 mutant "entry: a request from a group address taken" $T \
 	's/\(IS_MCAST\(psta->cmn\.mac_addr\) \|\| (_rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\))\)/$1/'
+mutant "entry: a response taken by any direct link set up" $T \
+	's/ && \(!\(psta->tdls_sta_state & TDLS_LINKED_STATE\) \|\| \(psta->tdls_sta_state & TDLS_RESETUP_RSP_STATE\)\)\)/)/'
+mutant "entry: a confirm taken by any direct link set up" $T \
+	's/ && \(!\(psta->tdls_sta_state & TDLS_LINKED_STATE\) \|\| \(psta->tdls_sta_state & TDLS_RESETUP_CFM_STATE\)\)\)/)/'
+mutant "entry: a response taken by a direct link that answered a request again" $T \
+	's/\(psta->tdls_sta_state & TDLS_RESETUP_RSP_STATE\)/(psta->tdls_sta_state \& (TDLS_RESETUP_RSP_STATE | TDLS_RESETUP_CFM_STATE))/'
+mutant "entry: a confirm refused to a direct link that answered a request again" $T \
+	's/\(psta->tdls_sta_state & TDLS_RESETUP_CFM_STATE\)/(psta->tdls_sta_state \& TDLS_RESETUP_RSP_STATE)/'
 
 rm -rf "$tmp"
 mv_summary

@@ -9988,6 +9988,7 @@ static int cfg80211_rtw_tdls_oper(struct wiphy *wiphy,
 		if (ptdls_sta != NULL) {
 			rtw_tdls_set_link_established(padapter, _TRUE);
 			ptdls_sta->tdls_sta_state |= TDLS_LINKED_STATE;
+			ptdls_sta->tdls_sta_state &= ~(TDLS_RESETUP_RSP_STATE | TDLS_RESETUP_CFM_STATE);
 			ptdls_sta->state |= _FW_LINKED;
 			rtw_tdls_cmd(padapter, txmgmt.peer, TDLS_ESTABLISHED);
 		}

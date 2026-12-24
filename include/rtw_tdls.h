@@ -25,6 +25,9 @@
 #define	TDLS_INITIATOR_STATE		BIT(28)			/* 0x10000000 */
 #define	TDLS_RESPONDER_STATE		BIT(29)			/* 0x20000000 */
 #define	TDLS_LINKED_STATE			BIT(30)			/* 0x40000000 */
+/* A direct link set up is set up again: it sent a request and waits for the response, or took one and waits for the confirm */
+#define	TDLS_RESETUP_RSP_STATE		BIT(26)			/* 0x04000000 */
+#define	TDLS_RESETUP_CFM_STATE		BIT(27)			/* 0x08000000 */
 /* TDLS PU Buffer STA */
 #define	TDLS_WAIT_PTR_STATE			BIT(24)			/* 0x01000000 */	/* Waiting peer's TDLS_PEER_TRAFFIC_RESPONSE frame */
 /* TDLS Check ALive */

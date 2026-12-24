@@ -1308,6 +1308,9 @@ int issue_tdls_setup_req(_adapter *padapter, struct tdls_txmgmt *ptxmgmt, int wa
 		ptdlsinfo->sta_maximum  = _TRUE;
 
 	ptdls_sta->tdls_sta_state |= TDLS_RESPONDER_STATE;
+	/* a direct link set up that sends a request again takes the response to it (rtw_tdls_frame_for_entry()) */
+	if (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE)
+		ptdls_sta->tdls_sta_state |= TDLS_RESETUP_RSP_STATE;
 
 	if (rtw_tdls_is_driver_setup(padapter) == _TRUE) {
 		ptdls_sta->TDLS_PeerKey_Lifetime = timeout_interval;
@@ -2090,6 +2093,9 @@ walk_end:
 			txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
 
 		ptdls_sta->tdls_sta_state |= TDLS_INITIATOR_STATE;
+		/* a direct link set up that takes a request again takes the confirm to it (rtw_tdls_frame_for_entry()) */
+		if ((ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE) && txmgmt.status_code == _STATS_SUCCESSFUL_)
+			ptdls_sta->tdls_sta_state |= TDLS_RESETUP_CFM_STATE;
 		if (prx_pkt_attrib->encrypt) {
 			if (ft_included)
 				_rtw_memcpy(ptdls_sta->SNonce, SNonce, 32);
@@ -2320,6 +2326,7 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 			if (ptdls_sta->tdls_sta_state & TDLS_RESPONDER_STATE) {
 				ptdls_sta->tdls_sta_state |= TDLS_LINKED_STATE;
+				ptdls_sta->tdls_sta_state &= ~TDLS_RESETUP_RSP_STATE;
 				ptdls_sta->state |= _FW_LINKED;
 				_cancel_timer_ex(&ptdls_sta->handshake_timer);
 			}
@@ -2461,6 +2468,7 @@ int On_TDLS_Setup_Cfm(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 		if (ptdls_sta->tdls_sta_state & TDLS_INITIATOR_STATE) {
 			ptdls_sta->tdls_sta_state |= TDLS_LINKED_STATE;
+			ptdls_sta->tdls_sta_state &= ~TDLS_RESETUP_CFM_STATE;
 			ptdls_sta->state |= _FW_LINKED;
 			_cancel_timer_ex(&ptdls_sta->handshake_timer);
 		}
@@ -3728,7 +3736,11 @@ void rtw_tdls_teardown_post_hdl(_adapter *padapter, struct sta_info *psta, u8 en
  * TDLS_INITIATOR_STATE (On_TDLS_Setup_Req()). A teardown belongs to an
  * entry in a TDLS state, a setup request to no entry of the AP or of a
  * group address. The handlers refuse a setup by tearing down its entry, so
- * a frame that does not belong to its entry is dropped before them.
+ * a frame that does not belong to its entry is dropped before them. Those
+ * bits stay once the link is up (the frame builders of a link read them for
+ * the Link ID element), so on a direct link set up a response or a confirm
+ * belongs to it only while it is set up again (TDLS_RESETUP_RSP_STATE,
+ * TDLS_RESETUP_CFM_STATE).
  */
 u8 rtw_tdls_frame_for_entry(_adapter *padapter, struct sta_info *psta, u8 action)
 {
@@ -3736,9 +3748,9 @@ u8 rtw_tdls_frame_for_entry(_adapter *padapter, struct sta_info *psta, u8 action
 	case TDLS_SETUP_REQUEST:
 		return (IS_MCAST(psta->cmn.mac_addr) || _rtw_memcmp(psta->cmn.mac_addr, get_bssid(&padapter->mlmepriv), ETH_ALEN)) ? _FALSE : _TRUE;
 	case TDLS_SETUP_RESPONSE:
-		return (psta->tdls_sta_state & TDLS_RESPONDER_STATE) ? _TRUE : _FALSE;
+		return ((psta->tdls_sta_state & TDLS_RESPONDER_STATE) && (!(psta->tdls_sta_state & TDLS_LINKED_STATE) || (psta->tdls_sta_state & TDLS_RESETUP_RSP_STATE))) ? _TRUE : _FALSE;
 	case TDLS_SETUP_CONFIRM:
-		return (psta->tdls_sta_state & TDLS_INITIATOR_STATE) ? _TRUE : _FALSE;
+		return ((psta->tdls_sta_state & TDLS_INITIATOR_STATE) && (!(psta->tdls_sta_state & TDLS_LINKED_STATE) || (psta->tdls_sta_state & TDLS_RESETUP_CFM_STATE))) ? _TRUE : _FALSE;
 	case TDLS_TEARDOWN:
 		return (psta->tdls_sta_state & (TDLS_INITIATOR_STATE | TDLS_RESPONDER_STATE | TDLS_LINKED_STATE)) ? _TRUE : _FALSE;
 	default:
