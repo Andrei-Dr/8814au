@@ -5145,8 +5145,9 @@ struct rtw_inject_rate {
 /*
  * The fields of the radiotap namespace that the driver reads and does not
  * carry out: RTW_INJECT_IGN_* for the field @index, 0 for every other one
- * (a field with no transmit meaning, the ones a capture carries, is passed
- * over as it always was).
+ * (a field with no transmit meaning is passed over as it always was). The
+ * antenna field is one every received header carries as well: it counts
+ * only in a header written for transmit (rtw_inject_req_done()).
  */
 static u8 rtw_inject_ignored_field(unsigned int index)
 {
@@ -5216,6 +5217,19 @@ static void rtw_inject_req_field(struct rtw_inject_req *req, unsigned int index,
 }
 
 /*
+ * After the last field: the antenna field and the short-preamble flag are
+ * in every header a received frame carries, so a replayed capture always
+ * has them. They count as asked for and not done only in a header that
+ * also has the TX flags field (a header written by a sender); in any
+ * other one they are passed over, as before they were read.
+ */
+static void rtw_inject_req_done(struct rtw_inject_req *req)
+{
+	if (!req->has_tx_flags)
+		req->ignored &= ~(RTW_INJECT_IGN_ANTENNA | RTW_INJECT_IGN_SHORT_PREAMBLE);
+}
+
+/*
  * Walk the radiotap header with the kernel's bounds-checked iterator. The
  * header must be linear and rtap_len already checked against the frame.
  * Any malformed header (a field or presence word past it_len) is rejected,
@@ -5235,8 +5249,11 @@ static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw
 			continue;
 		rtw_inject_req_field(req, it.this_arg_index, it.this_arg);
 	}
+	if (ret != -ENOENT)
+		return ret;
 
-	return ret == -ENOENT ? 0 : ret;
+	rtw_inject_req_done(req);
+	return 0;
 }
 
 /*
