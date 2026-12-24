@@ -341,13 +341,16 @@ mutant "coexistence report: 40 MHz not blocked by an intolerant channel report" 
 mutant "coexistence report: 40 MHz not blocked by an overlapping legacy BSS" rtw_ap.c \
 	's/ \|\| ATOMIC_READ\(&pmlmepriv->olbc\) == _TRUE;/;/'
 
-# the handshake before the key (rtw_rx_frame_trust(), rtw_rx_gate(), rtw_ap_bss_keyed())
-mutant "trust: a BSS with key management expects no key of an entry without a cipher" rtw_recv.c \
-	's/(return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, )rtw_ap_bss_keyed\(adapter\)(\), 0\);)/${1}0$2/'
-mutant "trust: a key expected of every frame, an open network's too" rtw_recv.c \
-	's/(return rtw_rx_trust\(0, rtw_rx_key_expected\()cipher != _NO_PRIVACY_(, rtw_ap_bss_keyed\(adapter\)\), 0\);)/${1}1$2/'
-mutant "gate: an entry without a cipher is an open link on a BSS with key management" rtw_recv.c \
-	's/(key_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, )rtw_ap_bss_keyed\(adapter\)\);/${1}0);/'
+# the handshake before the key (rtw_rx_frame_key_expected(), which rtw_rx_frame_trust() and rtw_rx_gate() both
+# ask, and rtw_ap_bss_keyed())
+mutant "key expected: a BSS with key management expects no key of an entry without a cipher" rtw_recv.c \
+	's/(return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, )rtw_ap_bss_keyed\(adapter\)(\);)/${1}0$2/'
+mutant "key expected: a key expected of every frame, an open network's too" rtw_recv.c \
+	's/(return rtw_rx_key_expected\()cipher != _NO_PRIVACY_ \|\| tdls_direct(, rtw_ap_bss_keyed\(adapter\)\);)/${1}1$2/'
+mutant "trust: a frame without protection trusted without the question whether a key is expected" rtw_recv.c \
+	's/return rtw_rx_trust\(0, rtw_rx_frame_key_expected\(adapter, prframe\), 0\);/return rtw_rx_trust(0, 0, 0);/'
+mutant "gate: a frame without protection passes without the question whether a key is expected" rtw_recv.c \
+	's/key_set = rtw_rx_frame_key_expected\(adapter, rframe\);/key_set = 0;/'
 mutant "gate: the 802.1X port of every station open" rtw_recv.c \
 	's/port_open = !\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAlgrthm_8021X && psta->ieee8021x_blocked\);/port_open = 1;/'
 mutant "gate: the port closed for every station that is still blocked, without key management too" rtw_recv.c \
