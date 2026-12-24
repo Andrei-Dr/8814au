@@ -950,8 +950,9 @@ u32	rtw_build_vht_cap_ie(_adapter *padapter, u8 *pbuf)
 	pcap_mcs = GET_VHT_CAPABILITY_ELE_RX_MCS(pcap);
 	_rtw_memcpy(pcap_mcs, pvhtpriv->vht_mcs_map, 2);
 
+	/* what we transmit: the receive map capped at the TX streams (2 on a 2T4R chip, 3 received) */
 	pcap_mcs = GET_VHT_CAPABILITY_ELE_TX_MCS(pcap);
-	_rtw_memcpy(pcap_mcs, pvhtpriv->vht_mcs_map, 2);
+	rtw_vht_nss_to_mcsmap(GET_HAL_TX_NSS(padapter), pcap_mcs, pvhtpriv->vht_mcs_map);
 
 	/* find the largest bw supported by both registry and hal */
 	bw = hal_largest_bw(padapter, REGSTY_BW_5G(pregistrypriv));

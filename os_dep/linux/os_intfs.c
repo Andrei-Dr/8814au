@@ -409,7 +409,7 @@ int rtw_short_gi = 0xf;
 /* BIT0: Enable VHT LDPC Rx, BIT1: Enable VHT LDPC Tx, BIT4: Enable HT LDPC Rx, BIT5: Enable HT LDPC Tx */
 int rtw_ldpc_cap = 0x33;
 /* BIT0: Enable VHT STBC Rx, BIT1: Enable VHT STBC Tx, BIT4: Enable HT STBC Rx, BIT5: Enable HT STBC Tx */
-int rtw_stbc_cap = 0x13;
+int rtw_stbc_cap = 0x33;
 
 /*
 * BIT0: Enable VHT SU Beamformer
@@ -689,6 +689,8 @@ module_param(rtw_ht_enable, int, 0644);
 module_param(rtw_bw_mode, int, 0644);
 module_param(rtw_ampdu_enable, int, 0644);
 module_param(rtw_rx_stbc, int, 0644);
+module_param(rtw_stbc_cap, int, 0644);
+MODULE_PARM_DESC(rtw_stbc_cap, "STBC the driver offers and uses, read at load: BIT0 VHT RX, BIT1 VHT TX, BIT4 HT RX, BIT5 HT TX (to an HT peer that can receive it)");
 module_param(rtw_rx_ampdu_amsdu, int, 0644);
 module_param(rtw_tx_ampdu_amsdu, int, 0644);
 #endif /* CONFIG_80211N_HT */

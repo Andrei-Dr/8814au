@@ -30,10 +30,12 @@ extern u32 array_length_mp_8814a_fw_ap;
 #endif
 
 #if (DM_ODM_SUPPORT_TYPE & (ODM_WIN)) || (DM_ODM_SUPPORT_TYPE & (ODM_CE))
-extern u8 array_mp_8814a_fw_nic[68320];
+extern const u8 array_mp_8814a_fw_nic[68320];
 extern u32 array_length_mp_8814a_fw_nic;
-extern u8 array_mp_8814a_fw_wowlan[45944];
+#ifdef CONFIG_WOWLAN
+extern const u8 array_mp_8814a_fw_wowlan[45944];
 extern u32 array_length_mp_8814a_fw_wowlan;
+#endif
 #endif
 #endif /* end of LOAD_FW_HEADER_FROM_DRIVER */
 

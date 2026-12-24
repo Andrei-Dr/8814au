@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The 8814A firmware images the module embeds are read-only data, declared
+# in hal8814a_fw.h (tools/fw-image-test holds the declarations const and
+# the WoWLAN image to CONFIG_WOWLAN builds). The compiler holds each
+# definition to its declaration only where the file of the images includes
+# that header.
+
+rule the file of the 8814A firmware images includes the header that declares them, so the compiler holds each image to its const declaration
+in hal/rtl8814a/hal8814a_fw.c
+need ^#include "hal8814a_fw.h"$

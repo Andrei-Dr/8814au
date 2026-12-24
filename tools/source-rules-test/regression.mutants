@@ -5942,3 +5942,23 @@ perl s/\tinfo->phc_index = -1;\n\treturn 0;/\tinfo->so_timestamping |= SOF_TIMES
 mutant regression 3128 (inject-tstamp.rules): every interface says it gives software transmit stamps, in monitor mode or not
 file os_dep/linux/os_intfs.c
 perl s/\tif \(MLME_IS_MONITOR\(padapter\)\)\n\t\treturn ethtool_op_get_ts_info\(ndev, info\);/\treturn ethtool_op_get_ts_info(ndev, info);/
+
+mutant regression 3160 (stbc.rules): the default STBC mask leaves HT TX STBC off again
+file os_dep/linux/os_intfs.c
+perl s/^int rtw_stbc_cap = 0x33;/int rtw_stbc_cap = 0x13;/m
+
+mutant regression 3161 (vht-cap.rules): the VHT capability's transmit map is capped at the receive stream count
+file core/rtw_vht.c
+perl s/rtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv->vht_mcs_map\);/rtw_vht_nss_to_mcsmap(GET_HAL_RX_NSS(padapter), pcap_mcs, pvhtpriv->vht_mcs_map);/
+
+mutant regression 3162 (vht-cap.rules): the VHT capability's transmit map is made from the registry's map, without the receive map's caps
+file core/rtw_vht.c
+perl s/rtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv->vht_mcs_map\);/rtw_vht_nss_to_mcsmap(GET_HAL_TX_NSS(padapter), pcap_mcs, pregistrypriv->vht_rx_mcs_map);/
+
+mutant regression 3163 (vht-cap.rules): the receive map is copied over the capped transmit map again
+file core/rtw_vht.c
+perl s/(\trtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv->vht_mcs_map\);\n)/$1\t_rtw_memcpy(pcap_mcs, pvhtpriv->vht_mcs_map, 2);\n/
+
+mutant regression 3164 (fw-image.rules): the file of the firmware images no longer includes its header
+file hal/rtl8814a/hal8814a_fw.c
+perl s/\n#include "hal8814a_fw.h"\n/\n/

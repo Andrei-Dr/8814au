@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The VHT capability element we send (association and probe requests, an
+# AP's beacons and probe responses) has a receive and a transmit half of
+# the Supported VHT-MCS and NSS Set. The receive half is our receive map
+# (vhtpriv.vht_mcs_map: the receive stream count and the registry's per-MCS
+# limits, rtw_vht_use_default_setting()); the transmit half is that map
+# capped at the transmit stream count, which is lower than the receive one
+# on a 2T4R chip (an 8814A on USB 2). tools/vht-peer-test holds the cap
+# (rtw_vht_nss_to_mcsmap()); these hold its one use here.
+
+rule the VHT capability element's transmit map is the receive map capped at the streams the chip transmits, and the receive map is copied once, into the receive half
+in core/rtw_vht.c rtw_build_vht_cap_ie
+order pcap_mcs = GET_VHT_CAPABILITY_ELE_RX_MCS\(pcap\); => _rtw_memcpy\(pcap_mcs, pvhtpriv->vht_mcs_map, 2\); => pcap_mcs = GET_VHT_CAPABILITY_ELE_TX_MCS\(pcap\); => rtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv->vht_mcs_map\);
+count 1 ^_rtw_memcpy\(pcap_mcs, pvhtpriv->vht_mcs_map, 2\);$

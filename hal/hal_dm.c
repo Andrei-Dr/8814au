@@ -2050,6 +2050,9 @@ void rtw_phydm_ra_registed(_adapter *adapter, struct sta_info *psta)
 	if (psta->cmn.mac_id >= ODM_ASSOCIATE_ENTRY_NUM)
 		return;
 
+	/* none of the peer's frames measured yet: phydm starts it at level 0, not by its signal */
+	if (!rtw_rssi_known(psta->cmn.rssi_stat.rssi))
+		ATOMIC_INC(&hal_data->ra_reg_rssi_unknown);
 	phydm_ra_registed(&hal_data->odmpriv, psta->cmn.mac_id, psta->cmn.rssi_stat.rssi);
 	dump_sta_info(RTW_DBGDUMP, psta);
 }

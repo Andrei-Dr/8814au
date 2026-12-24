@@ -379,9 +379,37 @@ static void section(const char *name, void (*fn)(void))
 	printf("%s: %lu checks, %lu failures\n", name, checks - c0, failures - f0);
 }
 
+/*
+ * rtw_vht_nss_to_mcsmap() caps a map at a stream count: what the VHT
+ * capability element's transmit half is made of, our receive map capped at
+ * the streams we transmit (rtw_build_vht_cap_ie()). Every map, every count:
+ * a stream under the count keeps its field, the per-MCS limit included,
+ * every other one is "not supported" (3), and the map it reads is not written.
+ */
+static void test_nss_cap(void)
+{
+	unsigned int m, nss, s;
+
+	for (m = 0; m <= 0xffff; m++) {
+		for (nss = 0; nss <= 8; nss++) {
+			u8 map[2] = { m & 0xff, m >> 8 }, out[2] = { 0x5a, 0xa5 };
+			unsigned int want = 0, got;
+
+			for (s = 0; s < 8; s++)
+				want |= (s < nss ? (m >> (2 * s)) & 3 : 3) << (2 * s);
+			rtw_vht_nss_to_mcsmap(nss, out, map);
+			got = out[0] | out[1] << 8;
+			CHECK(got == want, "map %04x capped at %u streams: %04x, not %04x", m, nss, got, want);
+			CHECK(map[0] == (m & 0xff) && map[1] == (m >> 8),
+			      "map %04x capped at %u streams: the map was written", m, nss);
+		}
+	}
+}
+
 int main(void)
 {
 	section("rate bitmap", test_bitmap);
+	section("map capped at a stream count", test_nss_cap);
 	section("operating mode notification", test_op_mode_notify);
 	section("notification inside the lock", test_op_mode_notify_hold);
 	printf("%lu checks, %lu failures\n", checks, failures);

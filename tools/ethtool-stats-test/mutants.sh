@@ -115,6 +115,8 @@ mutant "the frames given up on are the firmware's again" \
 	's/^RTW_STAT\(tx_failed, counter, interface, frames, air,/RTW_STAT(tx_failed, counter, interface, frames, firmware,/m'
 mutant "the requests for TX reports are the air's" \
 	's/^RTW_STAT\(tx_report_requests, counter, device, events, firmware,/RTW_STAT(tx_report_requests, counter, device, events, air,/m'
+mutant "a peer registered before it was measured is the air's" \
+	's/^RTW_STAT\(ra_reg_rssi_unknown, counter, device, events, host,/RTW_STAT(ra_reg_rssi_unknown, counter, device, events, air,/m'
 mutant "a wake the AP caused is the driver's choice" \
 	's/^RTW_STAT\(sta_tim_wake, counter, interface, events, air,/RTW_STAT(sta_tim_wake, counter, interface, events, policy,/m'
 mutant "a keep-alive a silent flow caused is the driver's choice" \

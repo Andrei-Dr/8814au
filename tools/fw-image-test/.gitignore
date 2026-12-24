@@ -1,0 +1,4 @@
+*.dSYM/
+fw_image_test.default
+fw_image_test.wowlan
+mutant.*/

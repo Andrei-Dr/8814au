@@ -613,6 +613,8 @@ typedef struct hal_com_data {
 	struct dm_struct	 odmpriv;
 	/* the tick's values copied for readers at the end of each phydm tick: rtw_phydm_tele.h */
 	struct rtw_phydm_tele phydm_tele;
+	/* registrations with the rate adaptation of a peer not measured yet (ethtool -S ra_reg_rssi_unknown) */
+	ATOMIC_T		ra_reg_rssi_unknown;
 	u64			bk_rf_ability;
 	u8			bIQKInitialized;
 	u8			bNeedIQK;

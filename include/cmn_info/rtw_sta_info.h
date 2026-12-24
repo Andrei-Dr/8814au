@@ -171,6 +171,14 @@ struct rssi_info {
 	s16		rssi_acc;	/*accumulate RSSI for per packet MA sum*/
 };
 
+/*
+ * rssi_info.rssi is -1 until the first of the peer's frames is measured (the
+ * station's allocation and phydm's reset set it so); a measured one is 0 to
+ * 100. A reader that compares it as a signal, or hands it on unsigned, where
+ * -1 is 255, the strongest signal, asks this first.
+ */
+#define rtw_rssi_known(rssi)	((rssi) >= 0)
+
 struct ra_sta_info {
 	u8	rate_id;			/*[PHYDM] ratr_idx*/
 	u8	rssi_level;			/*[PHYDM]*/
