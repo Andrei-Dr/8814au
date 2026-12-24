@@ -118,7 +118,7 @@ cp selftest/runner/runner.rules selftest/runner/runner.mutants "$fix/t/" || exit
 cp -R selftest/runner/src "$fix/src" || exit 2
 printf '#!/bin/sh\necho CONFIG_SELFTEST\n' > "$fix/t/known.sh"
 real_perl=$(command -v perl) || exit 2
-printf '#!/bin/sh\ncase $3 in\n*abort_here*) kill -ABRT $PPID; exit 1 ;;\n*kill_worker_here*) kill -KILL $PPID; exit 1 ;;\n*kill_engine_here*) kill -KILL $(ps -o ppid= -p $PPID) $PPID; exit 1 ;;\n*hang_here*) sleep 60 ;;\nesac\nexec "%s" "$@"\n' "$real_perl" > "$fix/bin/perl"
+printf '#!/bin/sh\ncase $3 in\n*abort_here*) kill -ABRT $PPID; exit 1 ;;\n*kill_worker_here*) kill -KILL $PPID; exit 1 ;;\n*kill_engine_here*) kill -KILL $(ps -o ppid= -p $PPID) $PPID; exit 1 ;;\n*hang_here*) sleep 60 ;;\n*exit_here*) rm -f "$4"; exit 1 ;;\n*cut_row_here*) k=${4#"$MUTANT_WORK"/w}; printf "1\\tcut" >> "$MUTANT_WORK/rows.${k%%%%/*}"; kill -ABRT $PPID; exit 1 ;;\nesac\nexec "%s" "$@"\n' "$real_perl" > "$fix/bin/perl"
 chmod +x "$fix/bin/perl"
 run() {
 	t=$1 j=$2
@@ -134,6 +134,9 @@ tree() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort); }
 tree "$fix/src" > "$fix/src.before"
 run t 1
 rc=$?
+# the engine and its workers end without a sanitizer's report (a leak at its
+# exit included, where the build has LeakSanitizer)
+expect "runner: a sanitizer's report in the run" sh -c '! grep -q "Sanitizer" "$1"' sh "$out"
 expect "runner: a file it did not make is gone or changed" sh -c '
 	for f; do [ "$(cat "$f" 2>/dev/null)" = "not the runner'"'"'s" ] || exit 1; done' sh \
 	"$fix/src/check.log" "$fix/src/mut-1.log" "$fix/t/mut-1.log" "$fix/t/mutant.mine"
@@ -195,6 +198,7 @@ expect "runner, a crash first: the run exited 0" [ "$rc" != 0 ]
 expect "runner, a crash first: it is not ABORTED" grep -q '^ABORTED  selftest-crash: its worker crashes first (signal 6: the rules pass did not finish; log: ' "$out"
 expect "runner, a crash first: the rest of its slice is not judged" grep -q '^killed   selftest-kill: the call taken out :: FAIL ' "$out"
 expect "runner, a crash first: want the count \"1 of 4 mutants killed, 1 survived, 2 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 1 survived, 2 aborted" ]
+expect "runner, a crash first: no line for the engine's exit 1 (a worker that ended)" grep -qx 'the engine ended with exit 1' "$out"
 if [ "$show" = 1 ]; then echo "runner output, a crash first:"; sed 's/^/  /' "$out"; show=0; fi
 
 # a worker killed from outside (an out-of-memory kill): no new worker; its
@@ -251,6 +255,49 @@ expect "runner, the engine killed: what came in is not judged" sh -c 'grep -q "^
 expect "runner, the engine killed: its last mutant is not ABORTED" grep -q '^ABORTED  selftest-engine-dies: the engine is killed (no result: its run ended before it; log: ' "$out"
 expect "runner, the engine killed: want the count \"1 of 4 mutants killed, 1 survived, 2 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 1 survived, 2 aborted" ]
 if [ "$show" = 1 ]; then echo "runner output, the engine killed:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a worker that exits (the stand-in takes away the copy perl was to change,
+# and the worker cannot go on) ends of its own fault, as a crash does: its
+# mutant is ABORTED and a new worker takes the rest of its slice
+copy t7 e.mutants 'mutant selftest-exits: its worker exits\nfile runner.c\nperl s/second\\(\\);/exit_here();/\n'
+run t7 1
+rc=$?
+expect "runner, a worker exits: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a worker exits: no line for the worker" grep -qx 'worker 1 ended (exit 1) on mutant 1 (selftest-exits: its worker exits)' "$out"
+expect "runner, a worker exits: it is not ABORTED" grep -q '^ABORTED  selftest-exits: its worker exits (exit 1: the rules pass did not finish; log: ' "$out"
+expect "runner, a worker exits: the rest of its slice is not judged" grep -q '^killed   selftest-kill: the call taken out :: FAIL ' "$out"
+expect "runner, a worker exits: want the count \"1 of 4 mutants killed, 1 survived, 2 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 1 survived, 2 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, a worker exits:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a worker that ends inside a row (the stand-in leaves a row with no newline
+# in the worker's file, then aborts it): the row cut short is taken out, and
+# the mutant is ABORTED with its own row
+copy t8 c.mutants 'mutant selftest-cut: its worker ends inside a row\nfile runner.c\nperl s/second\\(\\);/cut_row_here();/\n'
+run t8 1
+rc=$?
+expect "runner, a row cut short: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a row cut short: the mutant is not ABORTED with its own row" grep -q '^ABORTED  selftest-cut: its worker ends inside a row (signal 6: the rules pass did not finish; log: ' "$out"
+expect "runner, a row cut short: want the count \"1 of 4 mutants killed, 1 survived, 2 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 1 survived, 2 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, a row cut short:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a record by hand that changes nothing is STALE, not run
+copy t9 s.mutants 'mutant selftest-stale: its record changes nothing\nfile runner.c\nperl s/second\\(\\);/second();/\n'
+run t9 1 MUTANT_ONLY=selftest-stale
+rc=$?
+expect "runner, a stale record: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a stale record: it is not STALE" grep -q '^ABORTED  selftest-stale: its record changes nothing (STALE: the pattern does not match runner.c' "$out"
+if [ "$show" = 1 ]; then echo "runner output, a stale record:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a generated edit that changes nothing (an ordered statement moved past the
+# next, which is the same line) is STALE, not run
+cp -R "$fix/src" "$fix/src10" && cp -R "$fix/t" "$fix/t10" || exit 2
+printf '\nvoid runner_twins(void)\n{\n\ttwin();\n\ttwin();\n}\n' >> "$fix/src10/runner.c"
+printf 'rule two calls of the same function, one after the other\nin runner.c runner_twins\norder twin\\(\\); => twin\\(\\);\n' > "$fix/t10/twin.rules"
+run t10 1 SRC="$fix/src10" MUTANT_ONLY="moved past the next"
+rc=$?
+expect "runner, a stale edit: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a stale edit: it is not STALE" grep -q '^ABORTED  ./twin.rules:3: ordered statement moved past the next (STALE: the edit changes nothing in runner.c' "$out"
+if [ "$show" = 1 ]; then echo "runner output, a stale edit:"; sed 's/^/  /' "$out"; show=0; fi
 
 # a mutant left out of the list (a fault put into a copy of the runner) fails
 # the count check
