@@ -25,6 +25,7 @@
 #include <math.h>
 #include <regex.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -37,6 +38,8 @@
 #include <unistd.h>
 
 #include "rx.h"
+
+extern char **environ;
 
 #define UNSET INT_MIN
 
@@ -3853,12 +3856,13 @@ static char *perl_copy(struct srcfile *s, const char *subst, int k, size_t *len)
 		return NULL;
 	fflush(stdout);
 	fflush(stderr);
-	pid = fork();
-	if (pid < 0)
-		return NULL;
-	if (!pid) {
-		execlp("perl", "perl", "-0pi", "-e", subst, path, (char *)NULL);
-		_exit(127);
+	/* posix_spawnp(), not fork(): a worker holds the parse of every file,
+	 * and a fork copies its page tables for each record */
+	{
+		char *argv[] = { "perl", "-0pi", "-e", (char *)subst, path, NULL };
+
+		if (posix_spawnp(&pid, "perl", NULL, NULL, argv, environ))
+			return NULL;
 	}
 	while (waitpid(pid, &wst, 0) < 0 && errno == EINTR)
 		;
