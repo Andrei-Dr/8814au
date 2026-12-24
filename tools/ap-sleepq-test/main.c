@@ -919,6 +919,52 @@ static void owed_tim_pspoll(void)
 	invariant("polls with a request owed");
 }
 
+/*
+ * A trigger of a delivery-enabled category whose request could not go out
+ * (rtw_sa_query_release()): the last delivery-enabled frame leaves the TIM
+ * bit set while the request is owed, so the next trigger takes it. With
+ * nothing owed, that frame clears the bit as before.
+ */
+static void owed_tim_trigger(void)
+{
+	struct sta_info *s;
+
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	tx(s, 6);
+	owes[2] = 1;
+	release_fails = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "F") && owes[2] && tim(s), "a trigger whose request could not go out: sent %s, owed %d, TIM %d",
+	      tx_log, owes[2], tim(s));
+	invariant("a trigger whose request could not go out");
+	/* the next trigger: the request, then the QoS null */
+	release_fails = 0;
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "RQ") && !owes[2], "the trigger behind it: sent %s, owed %d", tx_log, owes[2]);
+
+	/* nothing owed: the last delivery-enabled frame clears the bit */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	tx(s, 6);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "F") && !tim(s), "a trigger, nothing owed: sent %s, TIM %d", tx_log, tim(s));
+	invariant("triggers with a request owed");
+}
+
 int main(void)
 {
 	keep_wake();
@@ -938,6 +984,7 @@ int main(void)
 	group();
 	owed_release();
 	owed_tim_pspoll();
+	owed_tim_trigger();
 	reset();
 	free(stas);
 	printf("ap-sleepq-test: %d checks, %d failed\n", checks, fails);

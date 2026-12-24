@@ -113,3 +113,9 @@ count 2 rtw_sa_query_owes\(
 in core/rtw_mlme_ext.c rtw_sa_query_owes
 count 1 ^owes = psta->sa_query.owed && psta->sa_query.sent && rtw_sta_timer_due\(psta, psta->sa_query_session\);$
 held owes = psta->sa_query.owed && psta->sa_query.sent && rtw_sta_timer_due\(psta, psta->sa_query_session\); => _enter_critical_bh\(&psta->lock, &irqL\); => _exit_critical_bh\(&psta->lock, &irqL\);
+
+rule a delivery-enabled trigger whose request could not go out leaves the TIM bit set while the request is owed
+in core/rtw_xmit.c xmit_delivery_enabled_frames
+call rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\); inside if \(!rtw_sa_query_owes\(psta\)\) \{
+count 1 rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\);
+count 1 rtw_sa_query_owes\(
