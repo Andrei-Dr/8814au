@@ -1173,7 +1173,6 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 
 	_rtw_memset(pattrib->dot118021x_UncstKey.skey,  0, 16);
 	_rtw_memset(pattrib->dot11tkiptxmickey.skey,  0, 16);
-	pattrib->mac_id = psta->cmn.mac_id;
 
 	/*
 	 * The cipher, the packet number, the key copy and who encrypts belong
@@ -1189,6 +1188,12 @@ static s32 update_attrib_sec_info(_adapter *padapter, struct pkt_attrib *pattrib
 		res = _FAIL;
 		goto exit;
 	}
+	/*
+	 * The HAL id after the hold's test, in its lock: the group entry's
+	 * restart in place zeroes it under the hold and takes it again before
+	 * the hold ends in this lock (rtw_bcmc_sta_restart()).
+	 */
+	pattrib->mac_id = psta->cmn.mac_id;
 
 	if (psta->ieee8021x_blocked == _TRUE) {
 

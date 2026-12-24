@@ -2074,7 +2074,10 @@ void rtw_sta_reap_all(_adapter *padapter, bool table_goes)
  *    the power-save maps with its sleep queue; then the HAL id, given back
  *    as the free gave it back.
  * 3. The plain fields zeroed, as an allocation zeroes them, but for what
- *    the entry keeps in place (rtw_stainfo_zero_in_place()).
+ *    the entry keeps in place (rtw_stainfo_zero_in_place()). A group frame
+ *    reads the HAL id in tx_key_lock after the hold's test
+ *    (update_attrib_sec_info()), and the management path takes the shared
+ *    management id, not the entry's: neither sees the zero.
  * 4. Under sta_hash_lock, the fields of a new use (rtw_stainfo_start_use(),
  *    which takes the HAL id again as the allocation takes it); last, in one
  *    hold of tx_key_lock inside it, the packet number becomes the larger of

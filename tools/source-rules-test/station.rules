@@ -954,6 +954,11 @@ held pending = rtw_sta_owed_walk\(pstapriv, addr, rtw_get_current_time\(\), fals
 in core/rtw_ap.c
 count 1 #define RTW_AP_EVICT_OWED_MS\(stapriv\) \(\(stapriv\)->auth_to \* RTW_DYNAMIC_CHECK_MS\)
 
+rule a group frame takes the group entry's HAL id only once no restart in place holds the entry's transmit key: the id is read in the transmit key's lock after the hold's test
+in core/rtw_xmit.c update_attrib_sec_info
+order spin_lock\(&psta->sta_xmitpriv\.tx_key_lock\); => if \(unlikely\(rtw_tx_key_held\(pattrib->key_gen\)\)\) \{ => pattrib->mac_id = psta->cmn\.mac_id;
+count 1 pattrib->mac_id = psta->cmn\.mac_id;
+
 # Which station that only authenticated is the oldest is read from the time
 # its entry was handed out, and that time is written in one place. A second
 # write (at a frame the station repeats, at an association again) would let

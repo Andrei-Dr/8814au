@@ -5547,6 +5547,10 @@ mutant regression 2539 (station.rules): the association's record is set inside t
 file core/rtw_ap.c
 perl s/(\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)(\n\tif \(!victim\)\n\t\treturn RTW_AP_EVICT_NONE;\n\n(?:\t\/\*[^\n]*\n)?)\trtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\);\n/\tif (victim)\n\t\trtw_sta_owe(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS(pstapriv));\n$1$2/
 
+mutant regression 2540 (station.rules): a group frame takes the HAL id before the hold's test, out of the transmit key's lock
+file core/rtw_xmit.c
+perl s/(\t_rtw_memset\(pattrib->dot11tkiptxmickey\.skey,  0, 16\);\n)/$1\tpattrib->mac_id = psta->cmn.mac_id;\n/; s/(\t\tgoto exit;\n\t\}\n\t\/\*\n(?:\t \*[^\n]*\n){3}\t \*\/\n)\tpattrib->mac_id = psta->cmn\.mac_id;\n/$1/
+
 mutant regression 2541 (station.rules): the pool hands out an entry kept for another station
 file core/rtw_sta_mgt.c
 perl s/\t\tif \(!free_one && !rtw_sta_owed_to\(psta, NULL, now\)\)\n/\t\tif (!free_one)\n/
