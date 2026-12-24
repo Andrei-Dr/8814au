@@ -5657,7 +5657,7 @@ perl s/\t\t\t\t\tif \(!rtw_sa_query_owes\(psta\)\) \{\n/\t\t\t\t\tif (!rtw_sa_qu
 
 mutant regression 2497 (sa-query-doze.rules): a request owed to an entry's earlier association keeps the TIM bit of the station that has the entry now
 file core/rtw_mlme_ext.c
-perl s/owes = psta->sa_query\.owed && psta->sa_query\.sent && rtw_sta_timer_due\(psta, psta->sa_query_session\);/owes = psta->sa_query.owed \&\& psta->sa_query.sent;/
+perl s/owes = rtw_sa_query_is_owed\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);/owes = rtw_sa_query_is_owed(\&psta->sa_query, 1);/
 
 mutant regression 2498 (sa-query-doze.rules): a delivery-enabled trigger whose request could not go out clears the TIM bit ahead of its look at the request owed
 file core/rtw_xmit.c

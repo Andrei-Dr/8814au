@@ -11321,7 +11321,7 @@ int rtw_sa_query_owes(struct sta_info *psta)
 	int owes;
 
 	_enter_critical_bh(&psta->lock, &irqL);
-	owes = psta->sa_query.owed && psta->sa_query.sent && rtw_sta_timer_due(psta, psta->sa_query_session);
+	owes = rtw_sa_query_is_owed(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));
 	_exit_critical_bh(&psta->lock, &irqL);
 	return owes;
 }
