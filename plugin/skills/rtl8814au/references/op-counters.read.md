@@ -7,7 +7,7 @@ The driver's ethtool -S counters of an interface, each with kind, scope, unit an
 
 Parent skill: rtl8814au
 
-The RX error classes and the counters that hold them. fcs_error is rx_skip_crc_err (air): a frame with a bad FCS that no interface asked for; one delivered because fcsfail was asked for is not counted, its radiotap flags carry the bad FCS. truncated is rx_drop_runt, rx_drop_hdr_short, rx_drop_mgmt_short and rx_drop_data_short (air). length_mismatch is rx_drop_desc_len and rx_drop_agg_chain (usb), and for a whole transfer rx_urb_bad_len (usb). usb_dropped is every receive counter of the domain usb (the domain parameter selects them), and rx_urb_skbq_drop (host). The transmit side of the bus is apart: tx_urb_err_transient and tx_urb_err_stall (usb) count the bulk-out transfers that failed while the device stayed, their frames lost, and tx_urb_err_last holds the errno of the last one. The baseband's own CRC32 error counters are not among the driver's counters: this driver does not expose them.
+The RX error classes and the counters that hold them. fcs_error is rx_skip_crc_err (air): a frame with a bad FCS that no interface asked for; one delivered because fcsfail was asked for is not counted, its radiotap flags carry the bad FCS. truncated is rx_drop_runt, rx_drop_hdr_short, rx_drop_mgmt_short and rx_drop_data_short (air). length_mismatch is rx_drop_desc_len and rx_drop_agg_chain (usb), and for a whole transfer rx_urb_bad_len (usb). usb_dropped is every receive (rx_) counter of the domain usb, and rx_urb_skbq_drop (host); the domain parameter usb selects them together with the transmit counters of the bus. Those are apart from usb_dropped: tx_urb_err_transient and tx_urb_err_stall (usb) count the bulk-out transfers that failed while the device stayed, their frames lost, and tx_urb_err_last holds the errno of the last one. The baseband's own CRC32 error counters are not among the driver's counters: this driver does not expose them.
 
 | | |
 |:---|:---|
@@ -77,7 +77,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.4+420ce29375c2",
+    "rtw_api": "1.4+724beacbde30",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
