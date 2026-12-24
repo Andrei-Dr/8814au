@@ -3603,6 +3603,12 @@ mutant regression 2322 (pae-dest.rules): an AP copies a group frame for the stac
 file os_dep/linux/recv_linux.c
 perl s/(\t+)(psta = rtw_get_bcmc_stainfo\(padapter\);\n)((?:\t+ ?\/?\*[^\n]*\n)*\t+if \(psta\) \{\n\t+pskb2 = rtw_skb_clone\(pkt\);\n\t+\}\n)/$3$1$2/
 
+# the role comes back as a flag of the decision's own: "ap" as a word (the
+# rule's \b was a backspace for awk, so this one went through)
+mutant regression 3200 (pae-dest.rules): the decision takes an AP flag of its own, and an AP's 802.1X frame keeps its destination
+file include/rtw_rx_msdu.h
+perl s/(rtw_rx_pae_to_own\(const u8 \*eth, u32 len, const u8 \*own)(\)\n\{\n\tif \(len < RTW_RX_ETH_HLEN\)\n\t\treturn 0;\n)/$1, bool ap$2\tif (ap)\n\t\treturn 0;\n/
+
 mutant regression 1720 (station.rules): OnAuth takes the entry of a station that comes new from the pool alone, and a full table refuses it with nothing asked to give way
 file core/rtw_mlme_ext.c
 perl s/if \(rtw_ap_sta_alloc\(padapter, sa, &coming\)\)/if (rtw_alloc_stainfo(pstapriv, sa))/
