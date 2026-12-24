@@ -21,7 +21,7 @@ import unittest
 
 import rtap_oracle
 import rtap_ref
-from rtap_vendor_vectors import OUR_BLOCK, OUR_HEADER, OURS, OURS_WITH_CHAINS, STRANGER
+from rtap_vendor_vectors import OUR_BLOCK, OUR_HEADER, OURS, OURS_WITH_CHAINS, STRANGER, STRANGER_WITH_FIELDS
 from rtl8814au import radiotap
 
 N = int(os.environ.get('RTL8814AU_FUZZ_N', '100000'))
@@ -55,6 +55,7 @@ HAND = (
     OURS,
     OURS_WITH_CHAINS,
     STRANGER,
+    STRANGER_WITH_FIELDS,
     hdr([(1 << 1) | VENDOR, 1 | VENDOR, 1], b'\x10\x00\x11\x22\x33\x07\x03\x00\xaa\xbb\xcc\x00' + OUR_HEADER + OUR_BLOCK),
     hdr([(1 << 1) | VENDOR, 1 | MORE, (1 << 5) | (1 << 11)], b'\x10\x00\x11\x22\x33\x07\x02\x00\xaa\xbb\xc4\x07'),
     hdr([(1 << 1) | VENDOR, 1 | (1 << 31), 1 << 1], b'\x10\x00\x11\x22\x33\x07\x01\x00\xaa'),

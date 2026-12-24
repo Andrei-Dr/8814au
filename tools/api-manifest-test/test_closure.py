@@ -466,12 +466,14 @@ class ParamsAnyOf(unittest.TestCase):
 RADIOTAP = {'rx': {'fields': [
     {'field': 'flags', 'word': 'common'}, {'field': 'channel', 'word': 'common'}, {'field': 'rate', 'word': 'common'},
     {'field': 'ext', 'word': 'common'}, {'field': 'namespace', 'word': 'common'},
+    {'field': 'vendor_namespace', 'word': 'common', 'when': 'vendor'},
     {'field': 'dbm_antsignal', 'word': 'per_chain'}]}}
 RTAP_CAT = {'x-rtap': {'it_len': 'header', 'flags': 'flags', 'fcs_ok': 'flags', 'freq': 'channel',
-                       'rate_kbps': 'rate', 'chains': 'per_chain'},
+                       'rate_kbps': 'rate', 'chains': 'per_chain', 'vendor': 'vendor_namespace',
+                       'quality': 'vendor_namespace'},
             'components': {'schemas': {'Rtap': {'properties': {k: {} for k in
                                                                ('it_len', 'flags', 'fcs_ok', 'freq', 'rate_kbps',
-                                                                'chains')}}}}}
+                                                                'chains', 'vendor', 'quality')}}}}}
 
 
 class RtapFields(unittest.TestCase):
@@ -502,6 +504,20 @@ class RtapFields(unittest.TestCase):
         rt = copy.deepcopy(RADIOTAP)
         rt['rx']['fields'].append({'field': 'mcs', 'word': 'common'})
         self.assertTrue(any('mcs' in e for e in self.errs(rt=rt)))
+
+    def test_the_vendor_namespace_is_a_field_some_key_reads(self):
+        cat = copy.deepcopy(RTAP_CAT)
+        for key in ('vendor', 'quality'):
+            del cat['x-rtap'][key]
+            del cat['components']['schemas']['Rtap']['properties'][key]
+        self.assertTrue(any('writes vendor_namespace and no Rtap key reads it' in e for e in self.errs(cat)),
+                        self.errs(cat))
+
+    def test_a_key_that_reads_a_vendor_namespace_the_driver_does_not_write(self):
+        rt = copy.deepcopy(RADIOTAP)
+        rt['rx']['fields'] = [f for f in rt['rx']['fields'] if f['field'] != 'vendor_namespace']
+        self.assertTrue(any("reads 'vendor_namespace', which api/radiotap.json does not write" in e
+                            for e in self.errs(rt=rt)), self.errs(rt=rt))
 
     def test_per_chain_needs_per_chain_words(self):
         rt = copy.deepcopy(RADIOTAP)

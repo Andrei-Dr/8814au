@@ -65,7 +65,10 @@ class Oracle(unittest.TestCase):
         for header, _ in self.vectors:
             for key, value in radiotap.parse_rx(header).to_dict().items():
                 (missing if value is None else seen).add(key)
-        self.assertEqual(seen, set(radiotap.KEYS))
+        # the builder is run without quality values, so no header of it has a vendor namespace: vendor and quality
+        # are filled by the headers of test_radiotap_rx.py and the tshark differential
+        vendor = {'vendor', 'quality'}
+        self.assertEqual(seen, set(radiotap.KEYS) - vendor)
         # always there in this driver's headers: the header itself, FLAGS, CHANNEL and RX_FLAGS
         self.assertEqual(missing, set(radiotap.KEYS) - {'it_len', 'flags', 'fcs_included', 'fcs_ok', 'wep', 'frag',
                                                          'freq', 'band', 'modulation', 'rx_flags'})

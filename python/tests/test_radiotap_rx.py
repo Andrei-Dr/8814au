@@ -50,9 +50,26 @@ class Shape(unittest.TestCase):
     def test_exactly_the_declared_fields_have_raw_values(self):
         # a field decoded without being declared would escape the catalog's closure over api/radiotap.json
         self.assertEqual(set(radiotap._RAW), set(radiotap.DECODED))
-        chains = {'chains': 'per_chain', 'it_len': 'header'}
+        # chains read the per-chain words, it_len the header, vendor and quality the vendor namespace bit, which
+        # opens a block the reader decodes by its own table (_QUALITY_GROUPS) and no field of DECODED
+        others = {'chains': 'per_chain', 'it_len': 'header', 'vendor': 'vendor_namespace', 'quality': 'vendor_namespace'}
         for key in radiotap.KEYS:
-            self.assertIn(radiotap.SOURCE[key], set(radiotap.DECODED.values()) | set(chains.values()), key)
+            self.assertIn(radiotap.SOURCE[key], set(radiotap.DECODED.values()) | set(others.values()), key)
+
+    def test_the_block_the_reader_decodes_is_the_one_the_facts_describe(self):
+        vendor = manifest.load().radiotap['rx']['vendor']
+        # the members of the block (valid, snr[4], evm[4], sig_evm, cfo_short[2], cfo_tail[2]) and one spare byte
+        self.assertEqual(radiotap._QUALITY.size + 1, vendor['len'])
+        self.assertEqual(sorted(group for _, _, _, group, _ in radiotap._QUALITY_GROUPS), sorted(vendor['valid_bits']))
+        # the bits of a group follow each other, and no two groups share one
+        used = [vendor['valid_bits'][group] + i for _, _, count, group, _ in radiotap._QUALITY_GROUPS
+                for i in range(count)]
+        self.assertEqual(len(used), len(set(used)))
+        self.assertLessEqual(max(used), 15)         # the valid mask is 16 bits
+        # the vectors of these tests name the block the facts name
+        self.assertEqual('%02x:%02x:%02x' % tuple(OURS[22:25]), vendor['oui'])
+        self.assertEqual((OURS[25], OURS[26] | OURS[27] << 8), (vendor['sub_namespace'], vendor['len']))
+        self.assertEqual(vendor['field'], 0)
 
     def test_a_parsed_header_is_a_read_only_mapping(self):
         rtap = radiotap.parse_rx(hdr([1 << 1], B('10')))

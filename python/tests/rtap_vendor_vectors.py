@@ -78,3 +78,13 @@ STRANGER = hdr([(1 << 1) | VENDOR | EXT, 1],
                + STRANGER_HEADER + B('0400')    # at 14: 4 bytes follow
                + B('aabbccdd'))                 # at 20
 STRANGER_BLOCK = {'oui': '11:22:33', 'sub_namespace': 7, 'length': 4, 'raw': 'aabbccdd', 'truncated': False}
+
+# the same stranger behind the fields every header of the driver has (flags, channel, RX flags), for a reader
+# that insists on them
+STRANGER_WITH_FIELDS = hdr([(1 << 1) | (1 << 3) | (1 << 14) | VENDOR | EXT, 1],
+                           B('10')                          # flags at 12
+                           + B('00')                        # pad
+                           + B('6414 4001')                 # channel at 14: 5220 MHz, OFDM and 5 GHz
+                           + B('0000')                      # RX flags at 18
+                           + STRANGER_HEADER + B('0400')    # at 20: 4 bytes follow
+                           + B('aabbccdd'))                 # at 26

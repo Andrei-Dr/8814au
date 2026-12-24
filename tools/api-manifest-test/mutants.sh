@@ -269,6 +269,9 @@ mutant311 "a scoped module imported outside its files" python/src/rtl8814au/ops.
 mutant "a radiotap field no Rtap key reads" api/openrpc.json \
 	's/"rx_flags": "rx_flags"/"rx_flags": "flags"/' \
 	'the driver writes rx_flags and no Rtap key reads it'
+mutant "no Rtap key reads the vendor namespace" api/openrpc.json \
+	's/"vendor": "vendor_namespace", "quality": "vendor_namespace"/"vendor": "flags", "quality": "flags"/' \
+	'the driver writes vendor_namespace and no Rtap key reads it'
 # C6: docs that say something else than the catalog
 mutant "docs/API.md is edited by hand" docs/API.md \
 	's/^### iface\.info$/### iface.inf0/m' \

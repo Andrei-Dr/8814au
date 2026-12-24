@@ -32,7 +32,7 @@ import struct
 import subprocess
 import sys
 
-from rtl8814au import radiotap
+from rtl8814au import manifest, radiotap
 
 TOOLS = ('tcpdump', 'tshark', 'capinfos')
 
@@ -176,6 +176,10 @@ TABLE = {
     'chains': ('radiotap.present.word', 'radiotap.dbm_antsignal', 'radiotap.antenna'),
     'ampdu_ref': ('radiotap.ampdu.reference',),
     'rx_flags': ('radiotap.rxflags',),
+    # tshark reads the namespace headers (OUI, sub-namespace, length) and none of a block's bytes: vendor and
+    # quality are compared as the list of namespace headers of a header, ours (as tshark_view makes it) against its
+    'vendor': ('radiotap.vendor_oui', 'radiotap.vendor_subns', 'radiotap.vendor_data_len'),
+    'quality': ('radiotap.vendor_oui', 'radiotap.vendor_subns', 'radiotap.vendor_data_len'),
 }
 FIELDS = sorted(set(name for names in TABLE.values() for name in names))
 
@@ -185,6 +189,16 @@ RULES = ('band is null unless exactly one of the 2 GHz and 5 GHz flags is set',
          'mcs is null when the header does not say the index is known',
          'vht is null when user 0 has no spatial streams',
          'a VHT bandwidth code with a sideband gives bw null')
+
+
+def tshark_view(rtap):
+    """The SDK's Rtap as far as tshark can say it: vendor holds the namespace headers of every block, the
+    driver's own included, as sorted (OUI as a number, sub-namespace, length) triples, and quality is None."""
+    blocks = [(int(b['oui'].replace(':', ''), 16), b['sub_namespace'], b['length']) for b in rtap['vendor'] or []]
+    if rtap['quality'] is not None:
+        facts = manifest.load().radiotap['rx']['vendor']
+        blocks.append((int(facts['oui'].replace(':', ''), 16), facts['sub_namespace'], facts['len']))
+    return dict(rtap, vendor=sorted(blocks) or None, quality=None)
 
 
 def truth(text):
@@ -198,7 +212,12 @@ def as_rtap(row, rules):
 
     def flag(name):
         return truth(one(name))
-    words = [int(word, 16) for word in row['radiotap.present.word']]
+    every_word = [int(word, 16) for word in row['radiotap.present.word']]
+    words, vendors = [], False              # the radiotap namespace's words: a vendor's words are no chains
+    for word in every_word:
+        if not vendors:
+            words.append(word)
+        vendors = bool(word & 1 << 30) or (vendors and not word & 1 << 29)
     signals = [int(x) for x in row['radiotap.dbm_antsignal']]
     antennas = [int(x) for x in row['radiotap.antenna']]
     has_signal, has_antenna = bool(words[0] & 1 << 5), bool(words[0] & 1 << 11)
@@ -220,6 +239,9 @@ def as_rtap(row, rules):
         'chains': None,
         'ampdu_ref': None if one('radiotap.ampdu.reference') is None else int(one('radiotap.ampdu.reference'), 0),
         'rx_flags': int(one('radiotap.rxflags'), 16),
+        'vendor': sorted((int(o, 0), int(s, 0), int(n, 0)) for o, s, n in zip(
+            row['radiotap.vendor_oui'], row['radiotap.vendor_subns'], row['radiotap.vendor_data_len'])) or None,
+        'quality': None,
         'mcs': None,
         'vht': None,
     }
@@ -279,7 +301,7 @@ def fields_row(path):
     differ, undecodable = [], 0
     for (_, _, data), theirs in zip(records, rows):
         try:
-            ours = radiotap.parse_rx(data).to_dict()
+            ours = tshark_view(radiotap.parse_rx(data).to_dict())
         except radiotap.RadiotapError:
             undecodable += 1                # not a header this SDK follows: nothing of ours to compare
             continue
