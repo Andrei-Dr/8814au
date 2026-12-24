@@ -2,3 +2,4 @@ mutant.*
 rules-engine
 rx-test
 *.dSYM
+rules-engine-fast

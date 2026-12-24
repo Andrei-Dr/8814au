@@ -29,10 +29,14 @@
 # limitation, not a defect of the rules. regression.mutants is a fixed list:
 # entries are added, never dropped or loosened.
 #
-#   make check          the tool's own tests (selftest.sh) and the cases of
+#   make check          the release gate: everything of check-fast, then
+#                       engine-diff, then the mutants once more on the
+#                       sanitizer build (make mutants-san)
+#   make check-fast     the inner loop and the push guard: engine-test, the
+#                       tool's own tests (selftest.sh) and the cases of
 #                       header-defaults.awk (make selftest), then every rule
-#                       of *.rules against the tree, then every
-#                       mutant: for each check, the mutants rules.awk makes
+#                       of *.rules against the tree, then every mutant (make
+#                       mutants): for each check, the mutants rules.awk makes
 #                       (one or more per class above), and the broken checks
 #                       of regression.mutants; the rules must fail on each
 #   make selftest       the tool's own tests alone, then header-defaults.awk
@@ -47,12 +51,23 @@
 # of them, one process a mutant, about 4.5 h of CPU for the full set; the
 # engine reads it once and answers every mutant's pass in its own process,
 # with the bytes rules.awk prints (make engine-diff and selftest.sh hold that).
-#   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them)
+#   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them,
+#                       MUTANT_JOBS=<n> runs n workers) on rules-engine-fast:
+#                       -O2, no sanitizers
+#   make mutants-san    the same on rules-engine, the sanitizer build
+#                       (AddressSanitizer, UndefinedBehaviorSanitizer, and
+#                       LeakSanitizer where the system has it): a report ends
+#                       the run red, and a worker it stops has its mutant
+#                       ABORTED by name. rules-engine also makes make rules,
+#                       the selftest and engine-diff; mutated source is the
+#                       input most likely to trip the parser, so the release
+#                       gate runs the mutants on it as well
 #   make engine-test    the tests of rx.c, the translation of the rules'
 #                       patterns for regcomp(3): its refusals, and every
 #                       pattern and subject of rx-test.c read as awk reads it
 #   make engine-diff    the C engine (rules.c) against rules.awk on DIFF_N
-#                       random edits of the source (engine-diff.sh)
+#                       random edits of the source (engine-diff.sh), DIFF_JOBS
+#                       at once (MUTANT_JOBS when DIFF_JOBS is not set, else 1)
 #
 SRC ?= ../..
 CC ?= cc
@@ -60,15 +75,22 @@ CC ?= cc
 SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
 WARN := -Wall -Wextra -Werror -Wshadow
 OPT ?= -O2
-CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L $(OPT) -g -fno-omit-frame-pointer $(WARN) $(SAN)
+BASE_CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L $(OPT) -g -fno-omit-frame-pointer $(WARN)
+CFLAGS := $(BASE_CFLAGS) $(SAN)
 ENGINE := rules-engine
+FAST := rules-engine-fast
 
-.PHONY: check selftest rules rules-awk mutants engine-test engine-diff clean
+.PHONY: check check-fast selftest rules rules-awk mutants mutants-san engine-test engine-diff clean
 
-check: engine-test selftest rules mutants
+check: check-fast engine-diff mutants-san
+
+check-fast: engine-test selftest rules mutants
 
 $(ENGINE): rules.c rx.c rx.h
 	$(CC) $(CFLAGS) -o $@ rules.c rx.c
+
+$(FAST): rules.c rx.c rx.h
+	$(CC) $(BASE_CFLAGS) -o $@ rules.c rx.c
 
 rx-test: rx-test.c rx.c rx.h
 	$(CC) $(CFLAGS) -o $@ rx-test.c rx.c
@@ -78,7 +100,7 @@ engine-test: rx-test
 	@sh rx-pairs.sh
 
 engine-diff: $(ENGINE)
-	@SRC=$(SRC) sh engine-diff.sh ./$(ENGINE)
+	@SRC=$(SRC) DIFF_JOBS=$${DIFF_JOBS:-$${MUTANT_JOBS:-1}} sh engine-diff.sh ./$(ENGINE)
 
 selftest: $(ENGINE)
 	@sh selftest.sh
@@ -92,8 +114,11 @@ rules: $(ENGINE)
 rules-awk:
 	@SRC=$(SRC) awk -f rules.awk *.rules
 
-mutants: $(ENGINE)
-	@SRC=$(SRC) sh mutants.sh
+mutants: $(FAST)
+	@SRC=$(SRC) RULES_ENGINE=./$(FAST) sh mutants.sh
+
+mutants-san: $(ENGINE)
+	@SRC=$(SRC) RULES_ENGINE=./$(ENGINE) sh mutants.sh
 
 clean:
-	rm -rf mutant.* $(ENGINE) rx-test *.dSYM
+	rm -rf mutant.* $(ENGINE) $(FAST) rx-test *.dSYM

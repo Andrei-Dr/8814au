@@ -19,8 +19,10 @@
 #     file <path from the tree's root>
 #     perl <substitution, applied by perl -0pi to the whole file>
 #
-# The engine (rules-engine, built from rules.c by the Makefile; RULES_ENGINE
-# names another build) makes every mutant's pass in one process: the edit,
+# The engine (RULES_ENGINE, ./rules-engine unless set: make mutants names
+# rules-engine-fast, make mutants-san rules-engine, the sanitizer build, both
+# built from rules.c by the Makefile) makes every mutant's pass in one
+# process: the edit,
 # then the rules with the mutated file in place of its own (ONLY that file:
 # the others held on the tree as it is), its output in a log of its own. Its
 # pass always ends on its count line, so its exit is the verdict's: 1 with a
@@ -37,7 +39,8 @@
 # MUTANT_ONLY=<text>: only the mutants whose name holds it.
 # MUTANT_JOBS=<n>: n workers (processes of the engine) at once (default 1);
 #   the report is the same for every n. A gate sets it to the CPUs it holds,
-#   "MUTANT_JOBS=6 make mutants" (or "make check").
+#   "MUTANT_JOBS=6 make mutants" (or "make check", which runs the mutants
+#   on both builds).
 set -u
 cd "$(dirname "$0")" || exit 2
 src=${SRC:-../..}
