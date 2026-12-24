@@ -1896,6 +1896,7 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 			_list	*xmitframe_plist, *xmitframe_phead;
 			struct xmit_frame *pxmitframe = NULL;
 			struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+			int owed;
 
 			/* _enter_critical_bh(&psta->sleep_q.lock, &irqL); */
 			_enter_critical_bh(&pxmitpriv->lock, &irqL);
@@ -1912,7 +1913,14 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 
 				psta->sleepq_len--;
 
-				if (psta->sleepq_len > 0)
+				/*
+				 * an SA Query request owed to it (rtw_sa_query_owed()) is the
+				 * next frame it gets: the last parked one says there is more,
+				 * and the TIM bit stays, so the station polls again for it
+				 */
+				owed = psta->sleepq_len == 0 && rtw_sa_query_owes(psta);
+
+				if (psta->sleepq_len > 0 || owed)
 					pxmitframe->attrib.mdata = 1;
 				else
 					pxmitframe->attrib.mdata = 0;
@@ -1930,7 +1938,7 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 #endif
 				rtw_hal_xmitframe_enqueue(padapter, pxmitframe);
 
-				if (psta->sleepq_len == 0) {
+				if (psta->sleepq_len == 0 && !owed) {
 					rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
 
 					/* RTW_INFO("after handling ps-poll\n"); */
@@ -1968,11 +1976,14 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 						psta->sleepq_len = 0;
 					}
 
-					rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
+					/* a request owed that could not go out stays owed (rtw_sa_query_release()): the station stays told */
+					if (!rtw_sa_query_owes(psta)) {
+						rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
 
-					/* upate BCN for TIM IE */
-					/* update_BCNTIM(padapter); */
-					update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
+						/* upate BCN for TIM IE */
+						/* update_BCNTIM(padapter); */
+						update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
+					}
 				}
 			}
 		}
