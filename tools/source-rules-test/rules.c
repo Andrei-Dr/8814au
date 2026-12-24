@@ -3138,11 +3138,12 @@ static int full_pass(void)
  * from the unmutated file's pass is not worked out again (learn(), once for
  * every file, before the workers start):
  * - a group (an "in" and its checks) that held there without a word and read
- *   no slot of an earlier load, and that selects the same lines at the same
- *   numbers in the mutated file, holds again: it is left out
- *   (mutant_pass(), PASS_SKIP); a pass whose groups then read a slot past
- *   their statements (what a left-out group would have left there) is made
- *   again in full;
+ *   no slot of an earlier load, and that selects the same lines in the
+ *   mutated file (at the same numbers, or all past the mutation and moved
+ *   with it by as many lines as it added or took out), holds again: it is
+ *   left out (mutant_pass(), PASS_SKIP); a pass whose groups then read a
+ *   slot past their statements (what a left-out group would have left
+ *   there) is made again in full;
  * - the statements of the unmutated files are kept, one text once: a
  *   mutant's statement with the same text is the same pointer, and the
  *   patterns' answers on it are kept with it (mp_id());
@@ -3237,10 +3238,22 @@ static const char *in_fn(const struct rec *r)
 	return r->nf >= 3 && strcmp(r->f[3], "under") ? r->f[3] : "";
 }
 
-/* the lines of the unmutated file from lo to hi are not all in mf at the
- * same numbers: [d_lo, d_hi] is where they differ (d_hi to the end when
- * the line count changed) */
-static int d_lo, d_hi, idx_same;
+/* where mf differs from the unmutated file b: lines d_lo..d_hi of b (none
+ * when d_hi < d_lo) became other lines, those before are the same at the
+ * same numbers, those after the same at numbers d_shift (mf's line count
+ * less b's) further on */
+static int d_lo, d_hi, d_shift, idx_same;
+
+/* the def or end lines e[1..n] of b and em[1..n] of mf are the same lines:
+ * the same number before d_lo, d_shift further on past d_hi, none in
+ * between (mf's lines in between are those from d_lo to d_hi + d_shift) */
+static int same_idx(const int *e, const int *em, int n)
+{
+	for (int i = 1; i <= n; i++)
+		if (e[i] < d_lo ? em[i] != e[i] : e[i] <= d_hi || em[i] != e[i] + d_shift)
+			return 0;
+	return 1;
+}
 
 static void differ_range(struct file *b, struct file *mf)
 {
@@ -3252,36 +3265,54 @@ static void differ_range(struct file *b, struct file *mf)
 	while (sfx <= nb - d_lo && sfx <= nm - d_lo &&
 	       (b->line[nb - sfx] == mf->line[nm - sfx] || !strcmp(b->line[nb - sfx], mf->line[nm - sfx])))
 		sfx++;
-	d_hi = nm == nb ? nb - sfx : INT_MAX;
-	/* idx_same: the definitions and ends the two index at the same lines,
-	 * by the same def lines: then select_fn() picks the same line numbers
-	 * in both, the lines between are the unmutated ones outside d_lo..d_hi */
+	d_hi = nb - sfx;
+	d_shift = nm - nb;
+	/* idx_same: the definitions and ends the two index are the same lines
+	 * (at the same numbers when the count is the same, by the same def
+	 * lines; else none where they differ and the rest moved with the
+	 * lines): then select_fn() picks the same lines in both, the ones
+	 * outside d_lo..d_hi, d_shift further on past d_hi */
 	if (!b->indexed)
 		index_defs(b);
 	if (!mf->indexed)
 		index_defs(mf);
-	idx_same = nb == nm && b->nd == mf->nd && b->ne == mf->ne &&
-		!memcmp(b->defl + 1, mf->defl + 1, sizeof(int) * (size_t)b->nd) &&
-		!memcmp(b->endl + 1, mf->endl + 1, sizeof(int) * (size_t)b->ne);
-	for (int d = 1; idx_same && d <= b->nd; d++) {
-		const char *x = b->line[b->defl[d]], *y = mf->line[mf->defl[d]];
+	idx_same = b->nd == mf->nd && b->ne == mf->ne;
+	if (idx_same && !d_shift) {
+		idx_same = !memcmp(b->defl + 1, mf->defl + 1, sizeof(int) * (size_t)b->nd) &&
+			!memcmp(b->endl + 1, mf->endl + 1, sizeof(int) * (size_t)b->ne);
+		for (int d = 1; idx_same && d <= b->nd; d++) {
+			const char *x = b->line[b->defl[d]], *y = mf->line[mf->defl[d]];
 
-		idx_same = x == y || !strcmp(x, y);
-	}
+			idx_same = x == y || !strcmp(x, y);
+		}
+	} else if (idx_same)
+		idx_same = same_idx(b->defl, mf->defl, b->nd) && same_idx(b->endl, mf->endl, b->ne);
 }
 
 /* the lines group g selects in the file at hand are the ones it selected in
- * the unmutated file, at the same line numbers */
+ * the unmutated file: the same text at the same line numbers, or, all of
+ * them past where the two differ, at numbers d_shift further on. A group
+ * that held there holds here: what it reads is its own lines, in their
+ * order, with the numbers the lines of its statements came from; the
+ * numbers of a pass's own output are those of the groups that run */
 static int same_lines(const struct srcfile *s, int g)
 {
-	if (s->bn[g] < 0 || (s->bhi[g] >= d_lo && s->blo[g] <= d_hi))
+	int sh;
+
+	if (s->bn[g] < 0)
+		return 0;
+	if (s->bhi[g] < d_lo)
+		sh = 0;
+	else if (s->blo[g] > d_hi)
+		sh = d_shift;
+	else
 		return 0;	/* one of its lines is not as it was */
 	if (idx_same)
 		return 1;
 	if (*select_fn(s->name, in_fn(&recs[s->group[g]])) || nbody != s->bn[g])
 		return 0;
 	for (int i = 1; i <= nbody; i++)
-		if (bline[i] != s->bl[g][i] || (body[i] != s->bb[g][i] && strcmp(body[i], s->bb[g][i])))
+		if (bline[i] != s->bl[g][i] + sh || (body[i] != s->bb[g][i] && strcmp(body[i], s->bb[g][i])))
 			return 0;
 	return 1;
 }
