@@ -32,6 +32,7 @@
 #include <linux/types.h>
 #include <linux/string.h>
 #else
+#include <stdbool.h>
 #include "rxparse_host.h"
 #endif
 
@@ -75,6 +76,22 @@ struct rtw_rx_qual {
 	s8 cfo_short[RTW_RX_QUAL_CFO_PATHS];	/* paths A and B, 312.5 kHz / 128 */
 	s8 cfo_tail[RTW_RX_QUAL_CFO_PATHS];	/* paths A and B, 312.5 kHz / 128 */
 };
+
+/*
+ * Does the walk of a transfer read the values of its frames? Only where the
+ * user asked (@on) and an interface takes monitor frames: the adapter's own
+ * in monitor mode (@monitor) or a monitor vif that is up (@vif). A station
+ * or an access point alone has no reader for them.
+ *
+ * NOT WIRED YET: this says what the driver does today, which is to go by the
+ * user's choice alone.
+ */
+static inline bool rtw_rx_qual_wanted(bool on, bool monitor, bool vif)
+{
+	(void)monitor;
+	(void)vif;
+	return on;
+}
 
 /* the spatial streams of a rate code, 0 for one that has no stream of its own to measure (CCK, legacy OFDM) or is none */
 static inline unsigned int rtw_rx_qual_streams(u8 rate)
