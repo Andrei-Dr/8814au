@@ -22,11 +22,22 @@ def flags(mask, set_):
     return struct.pack('=II', bits(mask), bits(set_))
 
 
-# what this driver fills (rtw_cfg80211_fill_sta_info): signal, inactive time, packets, retries/failed, the TX
-# rate, the chains' signal and the flags; no bytes, no average signal, no RX rate, no connected time
+# what this driver fills (rtw_cfg80211_fill_sta_info): signal, inactive time, connected time, bytes (64-bit, the
+# 32-bit form beside while it fits), packets, retries/failed, both rates (the RX one never with the short guard
+# interval: the chip's receive status names none), the chains' signal, the flags and, on a station's link, the
+# AP's beacon parameters; no average signal
 DRIVER_STA = {
     'NL80211_STA_INFO_SIGNAL': -41,
     'NL80211_STA_INFO_INACTIVE_TIME': 120,
+    'NL80211_STA_INFO_CONNECTED_TIME': 3600,
+    'NL80211_STA_INFO_RX_BYTES': 123456, 'NL80211_STA_INFO_RX_BYTES64': 123456,
+    'NL80211_STA_INFO_TX_BYTES': 654321, 'NL80211_STA_INFO_TX_BYTES64': 654321,
+    'NL80211_STA_INFO_RX_BITRATE': {'NL80211_RATE_INFO_BITRATE32': 3900, 'NL80211_RATE_INFO_BITRATE': 3900,
+                                    'NL80211_RATE_INFO_VHT_MCS': 9, 'NL80211_RATE_INFO_VHT_NSS': 1,
+                                    'NL80211_RATE_INFO_80_MHZ_WIDTH': True},
+    'NL80211_STA_INFO_BSS_PARAM': {'NL80211_STA_BSS_PARAM_SHORT_SLOT_TIME': True,
+                                   'NL80211_STA_BSS_PARAM_DTIM_PERIOD': 3,
+                                   'NL80211_STA_BSS_PARAM_BEACON_INTERVAL': 100},
     'NL80211_STA_INFO_RX_PACKETS': 1000,
     'NL80211_STA_INFO_TX_PACKETS': 900,
     'NL80211_STA_INFO_TX_RETRIES': 12,
@@ -59,11 +70,13 @@ def test_a_station_lists_the_ap_it_joined_with_unfilled_fields_null():
     assert ('nl80211', 'NL80211_CMD_GET_STATION') in t.calls and t.sent == []
     assert r == {'ifname': 'wlan0', 'stations': [{
         'mac': AP, 'signal_dbm': -41, 'signal_avg_dbm': None, 'chain_signal_dbm': [-40, -43],
-        'inactive_ms': 120, 'connected_s': None,
-        'rx_bytes': None, 'tx_bytes': None, 'rx_packets': 1000, 'tx_packets': 900,
+        'inactive_ms': 120, 'connected_s': 3600,
+        'rx_bytes': 123456, 'tx_bytes': 654321, 'rx_packets': 1000, 'tx_packets': 900,
         'tx_retries': 12, 'tx_failed': 3,
         'tx_bitrate': {'kbps': 866700, 'mcs': None, 'vht_mcs': 9, 'vht_nss': 2, 'width_mhz': 80, 'short_gi': True},
-        'rx_bitrate': None,
+        'rx_bitrate': {'kbps': 390000, 'mcs': None, 'vht_mcs': 9, 'vht_nss': 1, 'width_mhz': 80, 'short_gi': False},
+        'bss_param': {'dtim_period': 3, 'beacon_interval_tu': 100, 'cts_protection': False,
+                      'short_preamble': False, 'short_slot_time': True},
         'flags': {'authorized': True, 'short_preamble': None, 'wme': True, 'mfp': False, 'authenticated': True,
                   'tdls_peer': None, 'associated': True, 'spp_amsdu': None}}]}
     assert env['warnings'] == []
@@ -82,6 +95,22 @@ def test_every_field_a_kernel_fills_is_decoded():
     assert (s['signal_avg_dbm'], s['connected_s'], s['rx_bytes'], s['tx_bytes']) == (-44, 3600, 123456, 654321)
     assert s['rx_bitrate'] == {'kbps': 130000, 'mcs': 7, 'vht_mcs': None, 'vht_nss': None, 'width_mhz': 40,
                                'short_gi': False}
+
+
+def test_bss_param_is_null_where_the_driver_left_it_out_and_its_flags_are_false_when_unset():
+    # an AP's client, or a station's link before the DTIM period is known: no BSS_PARAM at all
+    sta = dict((k, v) for k, v in DRIVER_STA.items() if k != 'NL80211_STA_INFO_BSS_PARAM')
+    s, = valid(caller(fake.with_stations(fake.world(iftype='station'), 'wlan0', {AP: sta}))[0].call(
+        'station.list', {'ifname': 'wlan0'}))['stations']
+    assert s['bss_param'] is None
+    # nl80211_send_station puts DTIM period and beacon interval always, each flag only when set
+    sta = dict(DRIVER_STA, **{'NL80211_STA_INFO_BSS_PARAM': {
+        'NL80211_STA_BSS_PARAM_CTS_PROT': True, 'NL80211_STA_BSS_PARAM_SHORT_PREAMBLE': True,
+        'NL80211_STA_BSS_PARAM_DTIM_PERIOD': 1, 'NL80211_STA_BSS_PARAM_BEACON_INTERVAL': 102}})
+    s, = valid(caller(fake.with_stations(fake.world(iftype='station'), 'wlan0', {AP: sta}))[0].call(
+        'station.list', {'ifname': 'wlan0'}))['stations']
+    assert s['bss_param'] == {'dtim_period': 1, 'beacon_interval_tu': 102, 'cts_protection': True,
+                              'short_preamble': True, 'short_slot_time': False}
 
 
 def test_a_rate_without_a_width_flag_is_20_mhz_and_without_a_bitrate_has_null_kbps():
@@ -158,7 +187,12 @@ def test_codec_decodes_a_new_station_message_from_its_bytes():
             + nla(ri, 'NL80211_RATE_INFO_80_MHZ_WIDTH') + nla(ri, 'NL80211_RATE_INFO_SHORT_GI'))
     chains = struct.pack('=HHb3x', 5, 0, -40) + struct.pack('=HHb3x', 5, 2, -45)
     fl = flags(('authorized', 'mfp'), ('authorized',))
+    bp = 'nl80211_sta_bss_param'
+    bss = (nla(bp, 'NL80211_STA_BSS_PARAM_SHORT_SLOT_TIME')
+           + nla(bp, 'NL80211_STA_BSS_PARAM_DTIM_PERIOD', b'\x02')
+           + nla(bp, 'NL80211_STA_BSS_PARAM_BEACON_INTERVAL', struct.pack('=H', 100)))
     info = (nla(si, 'NL80211_STA_INFO_INACTIVE_TIME', struct.pack('=I', 120))
+            + nla(si, 'NL80211_STA_INFO_BSS_PARAM', bss, nested=True)
             + nla(si, 'NL80211_STA_INFO_SIGNAL', struct.pack('=b', -41))
             + nla(si, 'NL80211_STA_INFO_RX_PACKETS', struct.pack('=I', 1000))
             + nla(si, 'NL80211_STA_INFO_TX_BITRATE', rate, nested=True)
@@ -174,6 +208,9 @@ def test_codec_decodes_a_new_station_message_from_its_bytes():
     assert d['attrs']['NL80211_ATTR_IFINDEX'] == 5 and d['attrs']['NL80211_ATTR_MAC'] == AP
     assert d['attrs']['NL80211_ATTR_STA_INFO'] == {
         'NL80211_STA_INFO_INACTIVE_TIME': 120, 'NL80211_STA_INFO_SIGNAL': -41, 'NL80211_STA_INFO_RX_PACKETS': 1000,
+        'NL80211_STA_INFO_BSS_PARAM': {'NL80211_STA_BSS_PARAM_SHORT_SLOT_TIME': True,
+                                       'NL80211_STA_BSS_PARAM_DTIM_PERIOD': 2,
+                                       'NL80211_STA_BSS_PARAM_BEACON_INTERVAL': 100},
         'NL80211_STA_INFO_TX_BITRATE': {'NL80211_RATE_INFO_BITRATE32': 8667, 'NL80211_RATE_INFO_VHT_MCS': 9,
                                         'NL80211_RATE_INFO_VHT_NSS': 2, 'NL80211_RATE_INFO_80_MHZ_WIDTH': True,
                                         'NL80211_RATE_INFO_SHORT_GI': True},
