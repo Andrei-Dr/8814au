@@ -274,7 +274,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /^\t\t\t\t\trtw_tx_key_handover_end\(padapter, psta\);$$/ { h = 1 } \
 	     p && /^\t\t\t\t\tif \(sta_open\)$$/ { so = NR } \
 	     p && /^\t\t\t\t\t\trtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_PTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);$$/ { if (h && so == NR - 1 && !b && !k) k = 1; else bad = 1; next } \
-	     p && /^\t\t\t\t\t\} else if \(strcmp\(param->u\.crypt\.alg, \"BIP\"\) == 0\) \{$$/ { b = 1 } \
+	     p && /^\t\t\t\t\t\} else if \(strcmp\(param->u\.crypt\.alg, "BIP"\) == 0\) \{$$/ { b = 1 } \
 	     p && b && /^\t\t\t\t\t\t_exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\);$$/ { u = 1 } \
 	     p && /^\t\t\t\t\t\trtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);$$/ { if (u == 1 && !e) n++; else bad = 1; next } \
 	     p && b && /^\t\t\t\t\t#endif \/\* CONFIG_IEEE80211W \*\/$$/ { e = 1 } \
@@ -282,7 +282,7 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && k == 1 && !bad) }' $(OSDEP)/ioctl_cfg80211.c && \
 	 awk '/^static int wpa_set_encryption\(/ { p = 1 } \
-	     p && /^\t\t\t\t\t\} else if \(strcmp\(param->u\.crypt\.alg, \"BIP\"\) == 0\) \{$$/ { b = 1 } \
+	     p && /^\t\t\t\t\t\} else if \(strcmp\(param->u\.crypt\.alg, "BIP"\) == 0\) \{$$/ { b = 1 } \
 	     p && b && /^\t\t\t\t\t\t_exit_critical_bh\(&padapter->security_key_mutex, &bip_irql\);$$/ { u = 1 } \
 	     p && /^\t\t\t\t\t\trtw_sta_mfp_event\(pstapriv, psta, sta_session, RTW_PMF_STA_IGTK, psecuritypriv->mfp_opt >= MFP_OPTIONAL\);$$/ { if (u == 1 && !e) n++; else bad = 1; next } \
 	     p && b && /^\t\t\t\t\t#endif \/\* CONFIG_IEEE80211W \*\/$$/ { e = 1 } \
