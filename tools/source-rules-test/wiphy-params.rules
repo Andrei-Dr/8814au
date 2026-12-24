@@ -43,6 +43,8 @@ need p\.other \|= \(changed & ~handled\) != 0;
 order p\.other \|= \(changed & ~handled\) != 0; => err = rtw_wiphy_params_check\(&p, MAX_FRAG_THRESHOLD\); => return err; => if \(rtw_hal_set_user_retry_limit\(dvobj_get_primary_adapter\(dvobj\), srl, lrl\) != _SUCCESS\) => iface->registrypriv\.rts_thresh = thresh;
 count 1 registrypriv\.rts_thresh =
 count 1 rtw_hal_set_user_retry_limit\(
+guard if \(rtw_hal_set_user_retry_limit\(dvobj_get_primary_adapter\(dvobj\), srl, lrl\) != _SUCCESS\) => return -EBUSY;
+never -ENOMEM
 
 rule the wiphy shows the retry limit and the RTS threshold in force
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy

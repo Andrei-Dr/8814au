@@ -68,3 +68,5 @@ guard if \(peer\) => return -EOPNOTSUPP;
 guard if \(mask->control\[band\]\.gi == NL80211_TXRATE_FORCE_SGI\) => return -EOPNOTSUPP;
 order _rtw_memset\(&m, 0, sizeof\(m\)\); => if \(rtw_phydm_set_user_ra_mask\(adapter, &m\) != _SUCCESS\)
 count 1 m\.set = 1;
+guard if \(rtw_phydm_set_user_ra_mask\(adapter, &m\) != _SUCCESS\) => return -EBUSY;
+never -ENOMEM
