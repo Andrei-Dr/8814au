@@ -18,7 +18,9 @@ trap 'exit 130' HUP INT TERM
 # a kill counts only with the test's failure line (main.c:36 prints
 # "<file>:<line>: <check>") or a sanitizer report: the test is built with
 # -fsanitize (Makefile:16), and mutants here take out bounds of the kept
-# ranges and the rate tables, which only the address sanitizer may see
+# ranges and the rate tables, which only the address sanitizer may see;
+# run.log is the test program's output alone, where the helper also takes
+# the reports this shape does not name (the C library's fortify check)
 MV_FAIL='^main\.c:[0-9]+: |^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
 mv_init
@@ -41,7 +43,7 @@ mutant() {
 		return
 	fi
 	"$tmp/t" >"$tmp/run.log" 2>&1
-	mv_judge "$name" "$?" "$tmp/run.log"
+	mv_judge "$name" "$?" --run "$tmp/run.log"
 }
 
 R=rtw_tx_rate_info.h
