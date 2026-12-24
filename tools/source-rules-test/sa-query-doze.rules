@@ -112,6 +112,7 @@ count 2 rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\);
 count 2 rtw_sa_query_owes\(
 in core/rtw_mlme_ext.c rtw_sa_query_owes
 count 1 ^owes = psta->sa_query.owed && psta->sa_query.sent && rtw_sta_timer_due\(psta, psta->sa_query_session\);$
+in core/rtw_mlme_ext.c
 held owes = psta->sa_query.owed && psta->sa_query.sent && rtw_sta_timer_due\(psta, psta->sa_query_session\); => _enter_critical_bh\(&psta->lock, &irqL\); => _exit_critical_bh\(&psta->lock, &irqL\);
 
 rule a delivery-enabled trigger whose request could not go out leaves the TIM bit set while the request is owed
@@ -123,8 +124,9 @@ count 1 rtw_sa_query_owes\(
 rule a delivery-enabled trigger answered with a QoS null clears the TIM bit, in the xmit lock's hold, when nothing is parked for the station and no request is owed to it
 in core/rtw_recv.c process_wmmps_data
 count 1 ^cleared = psta->sleepq_len == 0 && rtw_tim_map_is_set\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\) && !rtw_sa_query_owes\(psta\);$
-held cleared = psta->sleepq_len == 0 && rtw_tim_map_is_set\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\) && !rtw_sa_query_owes\(psta\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL\);
+order _enter_critical_bh\(&pxmitpriv->lock, &irqL\); => cleared = psta->sleepq_len == 0 && rtw_tim_map_is_set\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\) && !rtw_sa_query_owes\(psta\); => rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL\);
 call rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\); inside if \(cleared\)
-held rtw_tim_map_clear\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL\);
 call update_beacon\(padapter, _TIM_IE_, NULL, _TRUE, 0\); inside if \(cleared\)
 count 1 rtw_tim_map_clear\(
+in core/rtw_recv.c
+held cleared = psta->sleepq_len == 0 && rtw_tim_map_is_set\(padapter, pstapriv->tim_bitmap, psta->cmn.aid\) && !rtw_sa_query_owes\(psta\); => _enter_critical_bh\(&pxmitpriv->lock, &irqL\); => _exit_critical_bh\(&pxmitpriv->lock, &irqL\);
