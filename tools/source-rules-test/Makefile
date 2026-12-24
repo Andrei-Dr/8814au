@@ -40,12 +40,39 @@
 #                       header-defaults.test/*.h
 #   make rules          the rules alone
 #   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them)
+#   make engine-test    the tests of rx.c, the translation of the rules'
+#                       patterns for regcomp(3): its refusals, and every
+#                       pattern and subject of rx-test.c read as awk reads it
+#   make engine-diff    the C engine (rules.c) against rules.awk on DIFF_N
+#                       random edits of the source (engine-diff.sh)
 #
 SRC ?= ../..
+CC ?= cc
 
-.PHONY: check selftest rules mutants clean
+SAN := -fsanitize=address,undefined -fno-sanitize-recover=all
+WARN := -Wall -Wextra -Werror -Wshadow
+OPT ?= -O2
+CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L $(OPT) -g -fno-omit-frame-pointer $(WARN) $(SAN)
+ENGINE := rules-engine
+
+.PHONY: check selftest rules mutants engine-test engine-diff clean
 
 check: selftest rules mutants
+
+$(ENGINE): rules.c rx.c rx.h
+	$(CC) $(CFLAGS) -o $@ rules.c rx.c
+
+rx-test: rx-test.c rx.c rx.h
+	$(CC) $(CFLAGS) -o $@ rx-test.c rx.c
+
+engine-test: rx-test
+	@./rx-test cases
+	@./rx-test pairs | LC_ALL=C awk -F '\001' '{ a = ($$2 ~ $$1) ? 1 : 0; n++; \
+		if (a != $$3) { bad++; print "FAIL rx: /" $$1 "/ on \"" $$2 "\": awk " a ", regcomp " $$3 } } \
+		END { print "rx: " n - bad " of " n " pairs read as awk reads them"; exit bad > 0 }'
+
+engine-diff: $(ENGINE)
+	@SRC=$(SRC) sh engine-diff.sh ./$(ENGINE)
 
 selftest:
 	@sh selftest.sh
@@ -60,4 +87,4 @@ mutants:
 	@SRC=$(SRC) sh mutants.sh
 
 clean:
-	rm -rf mutant.*
+	rm -rf mutant.* $(ENGINE) rx-test *.dSYM
