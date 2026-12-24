@@ -4393,9 +4393,10 @@ bypass_p2p_chk:
 
 	/*
 	 * A request that names no dwell surveys few channels more than once
-	 * (the vendor's, for the peers that answer a probe late or are on the
-	 * channel only part of the time, P2P's social channels among them); one
-	 * that names a dwell asked for that time per channel, and gets one pass.
+	 * (vendor code that says not why; likely for the peers that answer a
+	 * probe late or are on the channel only part of the time, P2P's social
+	 * channels among them); one that names a dwell asked for that time per
+	 * channel, and gets one pass.
 	 */
 	if (!parm.duration && request->n_channels == 1) {
 		for (i = 1; i < survey_times_for_one_ch; i++)
