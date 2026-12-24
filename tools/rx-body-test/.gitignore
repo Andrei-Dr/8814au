@@ -1,3 +1,6 @@
 rxbody_test
+rxbody_cut_test
+rxbody_cut_test.defs.h
+rxbody_cut_test.fns.h
 *.dSYM
 mutant.*
