@@ -302,6 +302,16 @@ expect "a row of no result is not ABORTED, or the rows after it not judged" sh -
 expect "a row of no result after the limit is not TIMEOUT, or the rows after it not judged" sh -c '
 	grep -q "^TIMEOUT  m8 no result (no result when the limit of 600 s ended the run; log: " "$1" &&
 	grep -q "^killed   b6 a long line :: " "$1" && [ "$(tail -n 1 "$1")" = "3 of 8 mutants killed, 1 survived, 3 aborted, 1 timed out" ]' sh gaplate.txt
+# a batch behind a mutant judged on its own: its logs are kept after that
+# one's, and the count holds all of them
+printf "${B}mv_judge 'a0 judged on its own' 1 kill.log\nmv_judge_all ab.tsv abnames.txt\nmv_summary\n" > mixed.sh
+sh mixed.sh > mixed.txt 2>&1
+dm=$(sed -n 's/^mutant logs: //p' mixed.txt)
+expect "a batch behind one mv_judge does not keep its logs after that one's" sh -c '
+	[ -n "$1" ] && [ "$(ls "$1" | wc -l | tr -d " ")" = 3 ] && grep -qx "mutant a0 judged on its own" "$1/1.log" &&
+	grep -qx "mutant c1 died" "$1/2.log" && grep -qx "mutant c2 died early" "$1/3.log"' sh "$dm"
+expect "a batch behind one mv_judge does not count \"1 of 3 mutants killed, 0 survived, 2 aborted\"" \
+	[ "$(tail -n 1 mixed.txt)" = "1 of 3 mutants killed, 0 survived, 2 aborted" ]
 cd "$w" || exit 2
 
 # the tree check on made-up runners: the good ones pass, every way around the
