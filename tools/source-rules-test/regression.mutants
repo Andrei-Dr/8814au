@@ -5658,3 +5658,27 @@ perl s/\tSET_TX_DESC_PAID_8814A\(ptxdesc, pattrib->txbf_p_aid\);/\tif (!pattrib-
 mutant regression 3122 (inject-desc.rules): the group id is written for frames that are not injected only
 file hal/rtl8814a/usb/rtl8814au_xmit.c
 perl s/\tSET_TX_DESC_GID_8814A\(ptxdesc, pattrib->txbf_g_id\);/\tif (!pattrib->inject.injected)\n\t\tSET_TX_DESC_GID_8814A(ptxdesc, pattrib->txbf_g_id);/
+
+mutant regression 3123 (inject-tstamp.rules): the frames a transfer carries are taken off its buffer after the submit, when its completion may already have given the buffer back
+file os_dep/linux/usb_ops_linux.c
+perl s/(\ttstamp = pxmitbuf->buf_tag == XMITBUF_MGNT \? rtw_inject_tstamp_take\(&pxmitbuf->inject_tstamp\) : NULL;\n)(\tstatus = usb_submit_urb\(purb, GFP_ATOMIC\);\n)/$2$1/
+
+mutant regression 3124 (inject-tstamp.rules): the frames of a transfer whose submit failed are stamped as sent
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\trtw_inject_tstamp_drop\(tstamp\);/\t\trtw_inject_tstamp_sent(tstamp);/
+
+mutant regression 3125 (inject-tstamp.rules): a buffer goes back to its pool with the frames it still holds
+file core/rtw_xmit.c
+perl s/\trtw_inject_tstamp_drop\(rtw_inject_tstamp_take\(&pxmitbuf->inject_tstamp\)\);\n//
+
+mutant regression 3126 (inject-tstamp.rules): an interface outside monitor mode says it gives software transmit stamps
+file os_dep/linux/os_intfs.c
+perl s/info->so_timestamping = SOF_TIMESTAMPING_RX_SOFTWARE \| SOF_TIMESTAMPING_SOFTWARE;/info->so_timestamping = SOF_TIMESTAMPING_TX_SOFTWARE | SOF_TIMESTAMPING_RX_SOFTWARE | SOF_TIMESTAMPING_SOFTWARE;/
+
+mutant regression 3127 (inject-tstamp.rules): an interface says it gives a hardware transmit stamp
+file os_dep/linux/os_intfs.c
+perl s/\tinfo->phc_index = -1;\n\treturn 0;/\tinfo->so_timestamping |= SOF_TIMESTAMPING_TX_HARDWARE;\n\tinfo->phc_index = -1;\n\treturn 0;/
+
+mutant regression 3128 (inject-tstamp.rules): every interface says it gives software transmit stamps, in monitor mode or not
+file os_dep/linux/os_intfs.c
+perl s/\tif \(MLME_IS_MONITOR\(padapter\)\)\n\t\treturn ethtool_op_get_ts_info\(ndev, info\);/\treturn ethtool_op_get_ts_info(ndev, info);/

@@ -21,6 +21,7 @@
 #ifdef PLATFORM_LINUX
 #include <net/sock.h>
 #endif
+#include <rtw_inject_tstamp.h>
 
 static u8 P802_1H_OUI[P80211_OUI_LEN] = { 0x00, 0x00, 0xf8 };
 static u8 RFC1042_OUI[P80211_OUI_LEN] = { 0x00, 0x00, 0x00 };
@@ -3943,6 +3944,9 @@ s32 rtw_free_xmitbuf_ext(struct xmit_priv *pxmitpriv, struct xmit_buf *pxmitbuf)
 		pxmitbuf->share_over = 0;
 	}
 
+	/* injected frames it still holds leave the driver without a submit: unstamped */
+	rtw_inject_tstamp_drop(rtw_inject_tstamp_take(&pxmitbuf->inject_tstamp));
+
 	_enter_critical(&pfree_queue->lock, &irqL);
 
 	rtw_list_delete(&pxmitbuf->list);
@@ -5606,6 +5610,8 @@ static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned
 			/* what the buffer now holds beyond one frame's room counts as backlog */
 			over = rtw_mgnt_agg_over(pxmitpriv->mon_agg_layout.tail, XMIT_EXTBUF_ALLOC_SZ);
 			pxmitbuf = pxmitpriv->mon_agg_first->pxmitbuf;
+			/* behind the frames placed before it, until the transfer is submitted */
+			rtw_inject_tstamp_hold(&pxmitbuf->inject_tstamp, skb);
 			if (over != pxmitbuf->share_over) {
 				ATOMIC_ADD(&pxmitpriv->mon_agg_over, over - pxmitbuf->share_over);
 				pxmitbuf->share_over = over;
@@ -5816,6 +5822,8 @@ static int rtw_monitor_xmit_one(struct sk_buff *skb, struct net_device *ndev)
 		rtw_free_xmitframe(pxmitpriv, pmgntframe);
 		goto fail;
 	}
+	/* a frame that wants a transmit stamp waits on its buffer for the transfer's submit */
+	rtw_inject_tstamp_hold(&pmgntframe->pxmitbuf->inject_tstamp, skb);
 	/*
 	 * With enough management buffers in flight besides this one, the HAL
 	 * keeps the frame as the first of a transfer that collects the frames

@@ -30,8 +30,7 @@
 /* does the socket that sent the frame want a software transmit stamp? */
 static inline bool rtw_inject_tstamp_wanted(const struct sk_buff *skb)
 {
-	(void)skb;
-	return false;
+	return skb->sk && (skb_shinfo(skb)->tx_flags & SKBTX_SW_TSTAMP);
 }
 
 /*
@@ -41,27 +40,48 @@ static inline bool rtw_inject_tstamp_wanted(const struct sk_buff *skb)
  */
 static inline void rtw_inject_tstamp_hold(struct sk_buff **head, struct sk_buff *skb)
 {
-	(void)head;
-	(void)skb;
+	struct sk_buff **end = head;
+
+	if (!rtw_inject_tstamp_wanted(skb))
+		return;
+	while (*end)
+		end = &(*end)->next;
+	skb->next = NULL;
+	*end = skb_get(skb);
 }
 
 /* the frames a buffer holds, taken off it: the buffer holds none after */
 static inline struct sk_buff *rtw_inject_tstamp_take(struct sk_buff **head)
 {
-	(void)head;
-	return NULL;
+	struct sk_buff *list = *head;
+
+	*head = NULL;
+	return list;
 }
 
 /* the transfer that carries the frames of @list was submitted: stamp each, in order, and let go of it */
 static inline void rtw_inject_tstamp_sent(struct sk_buff *list)
 {
-	(void)list;
+	struct sk_buff *next;
+
+	for (; list; list = next) {
+		next = list->next;
+		list->next = NULL;
+		skb_tstamp_tx(list, NULL);
+		dev_kfree_skb_any(list);
+	}
 }
 
 /* the frames of @list leave the driver without a submit: let go of each, unstamped */
 static inline void rtw_inject_tstamp_drop(struct sk_buff *list)
 {
-	(void)list;
+	struct sk_buff *next;
+
+	for (; list; list = next) {
+		next = list->next;
+		list->next = NULL;
+		dev_kfree_skb_any(list);
+	}
 }
 
 #endif /* __RTW_INJECT_TSTAMP_H_ */

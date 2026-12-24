@@ -357,4 +357,16 @@ mutant "RTS fallback of 5 GHz on 2.4 GHz" $U \
 mutant "no RTS fallback on 5 GHz" $U \
 	's/current_band_type == BAND_ON_5G \? 4 : 0\)/current_band_type == BAND_ON_5G ? 0 : 0)/'
 
+# transmit stamps: where a placed frame is held for its stamp
+mutant "a frame in its own buffer not held for its stamp" $X \
+	's/\trtw_inject_tstamp_hold\(&pmgntframe->pxmitbuf->inject_tstamp, skb\);\n//'
+mutant "a frame added to a shared transfer not held for its stamp" $X \
+	's/\t\t\trtw_inject_tstamp_hold\(&pxmitbuf->inject_tstamp, skb\);\n//'
+mutant "a frame refused for TX state held all the same" $X \
+	's/(\tif \(RTW_CANNOT_TX\(padapter\)\) \{\n\t\trtw_free_xmitbuf\(pxmitpriv, pmgntframe->pxmitbuf\);)/\trtw_inject_tstamp_hold(\&pmgntframe->pxmitbuf->inject_tstamp, skb);\n$1/'
+mutant "a frame in its own buffer held after it went out" $X \
+	's/(\trtw_inject_tstamp_hold\(&pmgntframe->pxmitbuf->inject_tstamp, skb\);\n)(.*?\n)(sent:\n)/$2$1$3/s'
+mutant "a frame that filled a shared transfer held after it went out" $X \
+	's/(\t\t\trtw_inject_tstamp_hold\(&pxmitbuf->inject_tstamp, skb\);\n)(.*?)(\t\t\tif \(full\)\n\t\t\t\trtw_hal_mgnt_agg_xmit\(padapter\);\n)/$2$3$1/s'
+
 mv_summary
