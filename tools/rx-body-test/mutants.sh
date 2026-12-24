@@ -29,9 +29,12 @@ MV_FAIL='^FAIL [^:]+:[0-9]+: |^wiring: |^==[0-9]+==ERROR: (Address|Leak)Sanitize
 . ../lib/mutant-verdict.sh
 mv_init
 
-# every header the tests include and every source file "make wiring" reads
+# every header the tests include, every source file "make wiring" reads and
+# every file the cut test (test_cut.c) is cut out of
 scratch() {
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_body.h "$inc"/rtw_sta_session.h "$inc"/rtw_rx_frame.h "$inc"/rtw_rx_defrag.h "$inc"/rtw_rx_pn.h "$core"/rtw_wlan_util.c "$core"/rtw_recv.c "$core"/rtw_sta_mgt.c "$core"/rtw_mlme.c "$core"/rtw_security.c "$tmp"/ || exit 2
+	cp "$inc"/rtw_recv.h "$inc"/rtw_security.h "$inc"/osdep_service.h "$inc"/wifi.h "$inc"/ieee80211.h \
+		"$inc"/rtw_ethtool_stats.h "$inc"/rtw_rx_trust.h "$inc"/rtw_memneq.h "$tmp"/ || exit 2
 }
 # a removed rule may leave a variable unused: warnings are not the point here
 passes() {
@@ -41,11 +44,18 @@ passes() {
 	sh -c '"$0" "$1" >>"$2" 2>&1' "$tmp/t" "$iters" "$tmp/run.log" 2>/dev/null || return 1
 	return 0
 }
+# the cut test alone, built from the scratch copy: what a mutant of the
+# functions it cuts out (mutant_cut) is judged by
+passes_cut() {
+	make -s CUT="$tmp/c" INC="$tmp" CORE="$tmp" WARN=-w "$tmp/c" >"$tmp/build.log" 2>&1 || return 2
+	sh -c '"$0" >"$1" 2>&1' "$tmp/c" "$tmp/run.log" 2>/dev/null || return 1
+	return 0
+}
 
 # The scratch copy must pass before any rule is removed: a harness that
 # fails by itself would report every mutant killed.
 scratch
-if ! passes; then
+if ! passes || ! passes_cut; then
 	echo "the scratch copy fails with no rule removed (see $tmp/build.log, $tmp/run.log)"
 	exit 2
 fi
@@ -68,6 +78,27 @@ mutant() {
 		return
 	fi
 	mv_judge "$name" "$rc" "$tmp/run.log"
+}
+
+# the same, judged by the cut test: a mutant of the functions it runs
+mutant_cut() {
+	name=$1 file=$2 subst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	scratch
+	perl -0pi -e "$subst" "$tmp/$file"
+	orig=$inc/$file
+	case $file in *.c) orig=$core/$file ;; esac
+	if cmp -s "$orig" "$tmp/$file"; then
+		mv_abort "$name" "STALE: the pattern does not match $file"
+		return
+	fi
+	passes_cut
+	rc=$?
+	if [ "$rc" = 2 ]; then
+		mv_abort "$name" "the build failed" "$tmp/build.log"
+		return
+	fi
+	mv_judge "$name" "$rc" --run "$tmp/run.log"
 }
 
 B=rtw_rx_body.h
@@ -425,6 +456,26 @@ mutant "site: a fragment whose station left dropped uncounted" $R \
 	's/(\t\t\/\* no station, no defrag queue: [^\n]*\n)\t\trtw_rx_drop\([^\n]*\n/$1/'
 mutant "site: a fragment whose association ended dropped uncounted" $R \
 	's/(\tif \(!rtw_sta_session_same\(READ_ONCE\(psta->session\), session\)\) \{\n\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n)\t\trtw_rx_drop\([^\n]*\n/$1/'
+
+# the functions themselves, run by the cut test (test_cut.c)
+mutant_cut "cut: a fragment of a new session joins the old one's (the old code)" $R \
+	's/\t\tpsta->sta_recvpriv\.defrag_session = session;\n\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?\t\treturn NULL;\n(\t\} else if \(!recvframe_defrag_continues\()/$1/s'
+mutant_cut "cut: a continuation of another session joins the queue" $R \
+	's/\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?\t\treturn NULL;\n(\t\} else if \(!recvframe_defrag_continues\()/$1/s'
+mutant_cut "cut: the session of a queue not taken at its first fragment" $R \
+	's/\t\tpsta->sta_recvpriv\.defrag_session = session;\n//'
+mutant_cut "cut: the old session's fragments left waiting" $R \
+	's/(\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?)\t\trecvframe_defrag_q_drop\(padapter, pdefrag_q\);\n/$1/s'
+mutant_cut "cut: a fragment of another session left with the queue's lock held" $R \
+	's/(\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?)\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n/$1/s'
+mutant_cut "cut: a stale TKIP frame has its MIC checked and a failure reported (the old code)" $R \
+	's/\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\);\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//'
+mutant_cut "cut: a stale TKIP frame dropped uncounted" $R \
+	's/(\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n)\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\);\n/$1/'
+mutant_cut "cut: a stale TKIP frame counted as a MIC failure" $R \
+	's/(\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, )RTW_RX_DROP_REPLAY\);/${1}RTW_RX_SKIP_DECRYPT);/'
+mutant_cut "cut: a stale TKIP frame taken" $R \
+	's/(\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_drop\([^\n]*\n)\t\t\tres = _FAIL;\n/$1\t\t\tres = _SUCCESS;\n/'
 
 rm -rf "$tmp"
 mv_summary
