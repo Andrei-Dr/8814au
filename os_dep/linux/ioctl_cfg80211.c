@@ -11749,7 +11749,7 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 	/* the retry limit and RTS threshold in force, not cfg80211's defaults */
 	wiphy->retry_short = rtw_retry_limit_pick(dvobj->retry_user_short, RL_VAL_STA);
 	wiphy->retry_long = rtw_retry_limit_pick(dvobj->retry_user_long, RL_VAL_STA);
-	wiphy->rts_threshold = rtw_rts_thresh_to_wiphy(adapter->registrypriv.rts_thresh);
+	wiphy->rts_threshold = rtw_rts_thresh_to_wiphy(adapter->registrypriv.rts_thresh, MAX_FRAG_THRESHOLD);
 
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
