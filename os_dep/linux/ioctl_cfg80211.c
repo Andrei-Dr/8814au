@@ -148,6 +148,8 @@ static const u32 rtw_cipher_suites[] = {
  * cf: /net/wireless/sysfs.c, so register a stub wowlan.
  * Moreover wowlan has to be enabled via a the nl80211_set_wowlan callback.
  * (from user space, e.g. iw phy0 wowlan enable)
+ * It wakes nothing: without CONFIG_WOWLAN the driver has no suspend op and
+ * powers the chip down at suspend (docs/limitations.md).
  */
 static const struct wiphy_wowlan_support wowlan_stub = {
 	.flags = WIPHY_WOWLAN_ANY,

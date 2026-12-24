@@ -27,6 +27,12 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   none, so a frame sent with it shows the long one's bitrate (about 10% low). `rx bytes` counts the data frames
   as they arrived, before reordering and the replay check, so a duplicate the reorder window drops counts
   twice; `rx packets` counts what reached the network stack.
+- The adapter cannot wake the host. `iw phy` lists Wake-on-WLAN "wake up on anything" and
+  `iw phy <phy> wowlan enable any` is taken (so is NetworkManager's `wake-on-wlan`), but that entry is a stub: the
+  default build has no WoWLAN (`CONFIG_WOWLAN` is unsupported) and no suspend op. With it enabled, cfg80211 skips
+  its disconnect at system suspend, and the driver disassociates, reports the disconnect itself and powers the chip
+  down, after marking the link to be roamed back to at resume; without it, cfg80211 disconnects at suspend. Either way
+  nothing the adapter receives wakes the machine.
 
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
