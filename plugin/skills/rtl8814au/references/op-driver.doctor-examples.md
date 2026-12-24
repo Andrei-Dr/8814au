@@ -26,7 +26,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.5+5c6ca60b731a"
+    "rtw_api": "1.5+ce93c243306b"
   },
   "ops": {
     "adapter.capabilities": {

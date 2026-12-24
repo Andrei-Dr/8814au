@@ -2,7 +2,7 @@
 <!-- Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors -->
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 
-# rtl8814au control API 2.1
+# rtl8814au control API 2.2
 
 The low-level operations of the rtl8814au driver (this repository) as one catalog: generic nl80211, rtnetlink, ethtool, sysfs and AF_PACKET calls, each with what it needs from the loaded module (x-requires), its privilege, its safety class and its conformance case. The Python package rtl8814au implements exactly these methods (rule C4); every call returns the envelope of x-envelope. Hand-written; rule C3 keeps it closed over the generated facts of api/.
 
@@ -140,7 +140,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.5+5c6ca60b731a",
+    "rtw_api": "1.5+ce93c243306b",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -189,7 +189,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.5+5c6ca60b731a"
+    "rtw_api": "1.5+ce93c243306b"
   },
   "ops": {
     "adapter.capabilities": {
@@ -606,11 +606,11 @@ Its `result`:
 
 ```json
 {
-  "catalog": "2.1",
+  "catalog": "2.2",
   "major": 1,
   "minor": 5,
   "package": "1.2.2",
-  "rtw_api": "1.5+5c6ca60b731a"
+  "rtw_api": "1.5+ce93c243306b"
 }
 ```
 
@@ -992,7 +992,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.5+5c6ca60b731a",
+    "rtw_api": "1.5+ce93c243306b",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1287,7 +1287,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.5+5c6ca60b731a",
+    "rtw_api": "1.5+ce93c243306b",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1708,7 +1708,7 @@ Parameters:
 | `pcap` | no | `{"pattern": "^/", "type": "string"}` | - |
 | `count` | no | `{"default": 1, "maximum": 1000000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 1..1000000 |
 | `interval_ms` | no | `{"default": 0, "maximum": 60000, "minimum": 0, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 0..60000 |
-| `tx` | no | `{"description": "The transmit vector the driver reads out of the frame's radiotap header (monitor.profile's radiotap_tx). One rate kind: rate_kbps (one of the 12 legacy rates), mcs {index 0..31, bw 20\|40, sgi, ldpc, stbc 0..3} or vht {mcs 0..9, nss 1..4, bw 20\|40\|80, sgi, ldpc, stbc}; no_ack sends once and waits for no ACK, retries (0..63) counts attempts up to one, and the two exclude each other. A rate wider than the tuned channel, CCK on 5 GHz and the combinations IEEE leaves undefined are refused naming the value.", "properties": {"mcs": {"type": "object"}, "no_ack": {"type": "boolean"}, "rate_kbps": {"type": "integer"}, "retries": {"type": "integer"}, "vht": {"type": "object"}}, "type": "object"}` | - |
+| `tx` | no | `{"description": "The transmit vector the driver reads out of the frame's radiotap header (monitor.profile's radiotap_tx). One rate kind: rate_kbps (one of the 12 legacy rates), mcs {index 0..31, bw 20\|40, sgi, ldpc, stbc 0..3, sideband 'lower'\|'upper' (a 20 MHz frame in that half of a 40 MHz tuning)} or vht {mcs 0..9, nss 1..4, bw 20\|40\|80, sgi, ldpc, stbc, sideband (a part of the tuned channel: bw 20 on 40 MHz 'lower'\|'upper', bw 40 on 80 MHz 'lower'\|'upper', bw 20 on 80 MHz 'll'\|'lu'\|'ul'\|'uu'), group_id 0..255, partial_aid 0..65535}; no_ack sends once and waits for no ACK, retries (0..63) counts attempts up to one, and the two exclude each other; protect 'rts' (RTS/CTS) or 'cts' (CTS-to-self) ahead of the frame; timestamp (monitor.inject only, monitor.exchange refuses it) asks the kernel for each frame's software transmit stamp, answered as tx_times_ns. A rate wider than the tuned channel, CCK on 5 GHz, a VHT part the tuning does not have and the combinations IEEE leaves undefined are refused naming the value. What the driver takes and passes over (an RTS ahead of a frame to a group address or one sent with no_ack, an HT half off a 40 MHz tuning, a group id or partial AID past api/radiotap.json tx.limits) is sent without it, counted in tx_inject_req_ignored and named in a warning (tx.ignored).", "properties": {"mcs": {"type": "object"}, "no_ack": {"type": "boolean"}, "protect": {"type": "string"}, "rate_kbps": {"type": "integer"}, "retries": {"type": "integer"}, "timestamp": {"type": "boolean"}, "vht": {"type": "object"}}, "type": "object"}` | - |
 
 Result `injection`: [Injection](#injection)
 
@@ -1898,7 +1898,7 @@ Parameters:
 | `pcap` | no | `{"pattern": "^/", "type": "string"}` | - |
 | `count` | no | `{"default": 1, "maximum": 1000000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 1..1000000 |
 | `interval_ms` | no | `{"default": 0, "maximum": 60000, "minimum": 0, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 0..60000 |
-| `tx` | no | `{"description": "The transmit vector the driver reads out of the frame's radiotap header (monitor.profile's radiotap_tx). One rate kind: rate_kbps (one of the 12 legacy rates), mcs {index 0..31, bw 20\|40, sgi, ldpc, stbc 0..3} or vht {mcs 0..9, nss 1..4, bw 20\|40\|80, sgi, ldpc, stbc}; no_ack sends once and waits for no ACK, retries (0..63) counts attempts up to one, and the two exclude each other. A rate wider than the tuned channel, CCK on 5 GHz and the combinations IEEE leaves undefined are refused naming the value.", "properties": {"mcs": {"type": "object"}, "no_ack": {"type": "boolean"}, "rate_kbps": {"type": "integer"}, "retries": {"type": "integer"}, "vht": {"type": "object"}}, "type": "object"}` | - |
+| `tx` | no | `{"description": "The transmit vector the driver reads out of the frame's radiotap header (monitor.profile's radiotap_tx). One rate kind: rate_kbps (one of the 12 legacy rates), mcs {index 0..31, bw 20\|40, sgi, ldpc, stbc 0..3, sideband 'lower'\|'upper' (a 20 MHz frame in that half of a 40 MHz tuning)} or vht {mcs 0..9, nss 1..4, bw 20\|40\|80, sgi, ldpc, stbc, sideband (a part of the tuned channel: bw 20 on 40 MHz 'lower'\|'upper', bw 40 on 80 MHz 'lower'\|'upper', bw 20 on 80 MHz 'll'\|'lu'\|'ul'\|'uu'), group_id 0..255, partial_aid 0..65535}; no_ack sends once and waits for no ACK, retries (0..63) counts attempts up to one, and the two exclude each other; protect 'rts' (RTS/CTS) or 'cts' (CTS-to-self) ahead of the frame; timestamp (monitor.inject only, monitor.exchange refuses it) asks the kernel for each frame's software transmit stamp, answered as tx_times_ns. A rate wider than the tuned channel, CCK on 5 GHz, a VHT part the tuning does not have and the combinations IEEE leaves undefined are refused naming the value. What the driver takes and passes over (an RTS ahead of a frame to a group address or one sent with no_ack, an HT half off a 40 MHz tuning, a group id or partial AID past api/radiotap.json tx.limits) is sent without it, counted in tx_inject_req_ignored and named in a warning (tx.ignored).", "properties": {"mcs": {"type": "object"}, "no_ack": {"type": "boolean"}, "protect": {"type": "string"}, "rate_kbps": {"type": "integer"}, "retries": {"type": "integer"}, "timestamp": {"type": "boolean"}, "vht": {"type": "object"}}, "type": "object"}` | - |
 | `window_ms` | no | `{"default": 200, "maximum": 60000, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's listening"}` | set by the SDK (an SDK bound on one call's listening): 1..60000 |
 | `match` | no | `{"properties": {"addr1": {"type": "string"}, "addr2": {"type": "string"}, "addr3": {"type": "string"}, "dialog_token": {"type": "integer"}, "seq": {"type": "integer"}, "subtype": {"type": "integer"}, "type": {"type": "integer"}}, "type": "object", "x-policy": "the rule keys the description names"}` | set by the SDK (the rule keys the description names): any |
 | `max_answers` | no | `{"default": 64, "maximum": 1024, "minimum": 1, "type": "integer", "x-policy": "an SDK bound on one call's work"}` | set by the SDK (an SDK bound on one call's work): 1..1024 |
@@ -4572,6 +4572,7 @@ Its `result`:
       "type": "string"
     },
     "signal_dbm": {
+      "description": "dBm, from the driver's station dump; null where hostapd reports none, as for a client none of whose frames the driver measured yet",
       "type": [
         "integer",
         "null"
@@ -6988,6 +6989,14 @@ Its `result`:
     "stopped_at_deadline": {
       "description": "the call's timeout_ms stopped the loop; the rest of the plan was not sent",
       "type": "boolean"
+    },
+    "tx_times_ns": {
+      "description": "only with tx.timestamp: the software transmit stamp of each accepted frame that got one, in send order, CLOCK_REALTIME nanoseconds (SO_TIMESTAMPING, SCM_TSTAMP_SND). It is the moment the driver submitted the USB transfer that carries the frame (frames that share a transfer share it), not the time it went on the air: no retry count and no completion status come with it, and a frame the driver dropped before the submit has none (fewer stamps than sent, and a warning says how many)",
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
     }
   },
   "required": [
@@ -8550,6 +8559,7 @@ Its `result`:
       ]
     },
     "signal_dbm": {
+      "description": "dBm, as the driver measured the peer's frames; null where it reported none, as for an AP's client none of whose frames it measured yet (never a stand-in number)",
       "type": [
         "integer",
         "null"

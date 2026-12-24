@@ -45,8 +45,8 @@
       "version": "acc5a5214e6fd219"
     },
     "references/index.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "bd322558be33713b"
+      "updated_at": "2026-12-24T20:26:20Z",
+      "version": "f50a69140ab99697"
     },
     "references/install.md": {
       "updated_at": "2026-12-11T02:55:47Z",
@@ -93,28 +93,28 @@
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.read.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "ce1931da69c76fc5"
+      "updated_at": "2026-12-24T20:26:20Z",
+      "version": "06d3bb286603545f"
     },
     "references/op-counters.telemetry-examples.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "a477de1c1165ac30"
+      "updated_at": "2026-12-24T20:26:20Z",
+      "version": "f4b4e8a29d536cc6"
     },
     "references/op-counters.telemetry.md": {
       "updated_at": "2026-12-20T04:07:08Z",
       "version": "0cb0b20dafa72b25"
     },
     "references/op-driver.doctor-examples.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "a39e0d17e80516a1"
+      "updated_at": "2026-12-24T20:26:20Z",
+      "version": "edd96e8faa6b5e5c"
     },
     "references/op-driver.doctor.md": {
       "updated_at": "2026-12-19T20:10:59Z",
       "version": "6fc355be0c7b9492"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "e2581357f174114a"
+      "updated_at": "2026-12-24T20:26:20Z",
+      "version": "da30514ade202aec"
     },
     "references/op-events.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -169,8 +169,8 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "b05559c5d7d0250c"
+      "updated_at": "2026-12-24T20:26:20Z",
+      "version": "c1d411bb616916e2"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
@@ -654,5 +654,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "2bdb4e024c835a08"
+  "version": "289b395814b32f07"
 }
