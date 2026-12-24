@@ -81,12 +81,12 @@
       "version": "b41302ea34aee1da"
     },
     "references/op-adapter.set_wiphy_params.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
-      "version": "2000f3cef2f496af"
+      "updated_at": "2026-12-24T18:09:11Z",
+      "version": "8dff573e12ef86c5"
     },
     "references/op-adapter.wiphy_params.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
-      "version": "082f3eeb8d6c0541"
+      "updated_at": "2026-12-24T18:09:11Z",
+      "version": "d67e507406e548dc"
     },
     "references/op-ap.md": {
       "updated_at": "2026-12-12T01:34:47Z",
@@ -137,8 +137,8 @@
       "version": "abfef3bbf882afc8"
     },
     "references/op-iface.set_bitrates.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
-      "version": "cb3c6ca9e6d5add9"
+      "updated_at": "2026-12-24T18:09:11Z",
+      "version": "a828b9f0aa342761"
     },
     "references/op-iface.set_channel.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -289,8 +289,8 @@
       "version": "91589028e518497f"
     },
     "references/schema-BitrateBand.md": {
-      "updated_at": "2026-12-24T14:48:11Z",
-      "version": "c8d0a26afc6892aa"
+      "updated_at": "2026-12-24T18:09:11Z",
+      "version": "fb43b10d8b95f8fc"
     },
     "references/schema-BitrateBandResult.md": {
       "updated_at": "2026-12-24T14:48:11Z",
@@ -654,5 +654,5 @@
     }
   },
   "skill": "rtl8814au",
-  "version": "116b3dd7d00d7e5d"
+  "version": "cbf31abc111c7c61"
 }

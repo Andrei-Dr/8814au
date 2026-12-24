@@ -310,7 +310,7 @@ class ClientAdapter(Namespace):
             Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
-            the values in force: rtl8814au.client().adapter.wiphy_params('wlan0')
+            a module before rtw_api 1.5: cfg80211's defaults, never programmed: rtl8814au.client().adapter.wiphy_params('wlan0')
                 -> {'wiphy': 207, 'phy': 'phy0', 'retry_short': 7, 'retry_long': 4, 'rts_threshold': None, 'frag_threshold': None, 'coverage_class': None, 'raw': {'retry_short': 7, 'retry_long': 4, 'rts_threshold': 4294967295, 'frag_threshold': 4294967295, 'coverage_class': None}, 'standing': 'reported'}
         """
         return self._run('adapter.wiphy_params', {'adapter': adapter}, timeout_ms=timeout_ms)
@@ -324,7 +324,7 @@ class ClientAdapter(Namespace):
             adapter: The adapter's phy name, or an interface on it. AdapterRef: A wiphy name (phy0) or the name of any interface on the adapter, string.
             retry_short: Transmissions of a frame at or under the RTS threshold (nl80211 u8; the driver takes 1-63). integer; set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255.
             retry_long: Transmissions of a frame over the RTS threshold (nl80211 u8; the driver takes 1-63). integer; set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255.
-            rts_threshold: Bytes: a frame longer than this goes out after RTS/CTS; off sends none. WiphyThreshold: bytes, or off (sent as (u32)-1).
+            rts_threshold: Bytes: a frame longer than this goes out after RTS/CTS; off adds RTS to no frame. The threshold only adds RTS/CTS: ERP or HT protection and A-MPDU aggregation send RTS/CTS (or CTS-to-self) whatever it is. WiphyThreshold: bytes, or off (sent as (u32)-1).
             frag_threshold: Bytes: a frame longer than this is fragmented; off fragments none. WiphyThreshold: bytes, or off (sent as (u32)-1).
             coverage_class: The 802.11 coverage class (3 us of air propagation per step); this driver refuses it. integer; set by the SDK (what the nl80211 u8 carries; the driver's answer is its own): 0..255.
             dry_run: return the requests it would send (Reply.would_send) and send none.
@@ -340,6 +340,7 @@ class ClientAdapter(Namespace):
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
+            Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
@@ -713,6 +714,7 @@ class ClientIface(Namespace):
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
+            Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
@@ -2260,6 +2262,7 @@ class Interface(InterfaceBase):
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
+            Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
@@ -2460,7 +2463,7 @@ class Adapter(AdapterBase):
             Unavailable: this SDK build or this host cannot run the op here (not built in this SDK, or not a Linux host); it says nothing about the driver; nothing was sent; or no daemon listens on the control socket the op names (wpa_supplicant or hostapd not running there)
 
         Examples:
-            the values in force: Adapter('wlan0').wiphy_params()
+            a module before rtw_api 1.5: cfg80211's defaults, never programmed: Adapter('wlan0').wiphy_params()
                 -> {'wiphy': 207, 'phy': 'phy0', 'retry_short': 7, 'retry_long': 4, 'rts_threshold': None, 'frag_threshold': None, 'coverage_class': None, 'raw': {'retry_short': 7, 'retry_long': 4, 'rts_threshold': 4294967295, 'frag_threshold': 4294967295, 'coverage_class': None}, 'standing': 'reported'}
         """
         return self._run('adapter.wiphy_params', {'adapter': self._subject}, timeout_ms=timeout_ms)
@@ -2473,7 +2476,7 @@ class Adapter(AdapterBase):
         Args:
             retry_short: Transmissions of a frame at or under the RTS threshold (nl80211 u8; the driver takes 1-63). integer; set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255.
             retry_long: Transmissions of a frame over the RTS threshold (nl80211 u8; the driver takes 1-63). integer; set by the SDK (what the nl80211 u8 carries and nl80211 takes (0 is EINVAL); the driver's own range is its answer): 1..255.
-            rts_threshold: Bytes: a frame longer than this goes out after RTS/CTS; off sends none. WiphyThreshold: bytes, or off (sent as (u32)-1).
+            rts_threshold: Bytes: a frame longer than this goes out after RTS/CTS; off adds RTS to no frame. The threshold only adds RTS/CTS: ERP or HT protection and A-MPDU aggregation send RTS/CTS (or CTS-to-self) whatever it is. WiphyThreshold: bytes, or off (sent as (u32)-1).
             frag_threshold: Bytes: a frame longer than this is fragmented; off fragments none. WiphyThreshold: bytes, or off (sent as (u32)-1).
             coverage_class: The 802.11 coverage class (3 us of air propagation per step); this driver refuses it. integer; set by the SDK (what the nl80211 u8 carries; the driver's answer is its own): 0..255.
             dry_run: return the requests it would send (Reply.would_send) and send none.
@@ -2489,6 +2492,7 @@ class Adapter(AdapterBase):
             Unsupported: a requirement of the op (x-requires) does not hold for the loaded module: the driver cannot do this; nothing was sent
             InvalidArgument: an argument fails its schema or the values this adapter takes now (nothing sent; the hint lists them), also a command-line usage error, or the kernel answered EINVAL (extack attached)
             NoDevice: the device went away (ENODEV)
+            Busy: the kernel answered EBUSY, or the SDK saw beforehand that it would (one monitor vif more than the build takes per adapter: api/nl80211.json monitor_vif)
             Timeout: the op did not finish within its timeout
             Drift: strict mode: the module's API MAJOR differs from the SDK's, writes refused
             Kernel: any other errno, including EPERM after the privilege check passed (the driver refused) and EOPNOTSUPP after sending (the catalog and the driver disagree); errno and errno_name say which
