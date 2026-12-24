@@ -109,6 +109,39 @@ printf 'MV_FAIL="^FAIL "\n. "%s"\nmv_init\nmv_judge one 1 k.log\nmv_summary ", 3
 sh run.sh > out.txt 2>&1
 expect "the suffix is not on the count line" [ "$(tail -n 1 out.txt)" = "1 of 1 mutants killed, 0 survived, 0 aborted, 3 skipped (Python < 3.11)" ]
 
+# a name and a failure line with backslashes in them are printed and kept as
+# they are, one by one and in a batch (the echo of some shells reads "\t",
+# "\0" and "\c" in its text: "\c" ends the output there, newline and all,
+# and the verdict line after it is no longer at the start of a line)
+mkdir "$w/bs" && cd "$w/bs" || exit 2
+printf '%s\n' 'FAIL t.c:1: /a\0\b\c/ x' > bs.log
+printf 'all 2 checks pass\n' > p.log
+printf '%s\t1\tbs.log\n%s\t0\tp.log\n' 'e1 \t and \c' 'e2 passes' > rows.tsv
+cut -f1 rows.tsv > names.txt
+cat > one.sh <<'EOF'
+MV_FAIL='^FAIL '
+. "$LIB"
+mv_init
+mv_judge 'e1 \t and \c' 1 bs.log
+mv_judge 'e2 passes' 0 p.log
+mv_summary
+EOF
+cat > all.sh <<'EOF'
+MV_FAIL='^FAIL '
+. "$LIB"
+mv_init
+mv_judge_all rows.tsv names.txt
+mv_summary
+EOF
+LIB=$lib sh one.sh > one.txt 2>&1
+LIB=$lib sh all.sh > all.txt 2>&1
+for f in one all; do
+	expect "backslashes, $f: the verdicts are not printed as they are" sh -c '
+		grep -qxF "killed   e1 \\t and \\c :: FAIL t.c:1: /a\\0\\b\\c/ x" "$1" && grep -qx "SURVIVED e2 passes" "$1"' sh $f.txt
+	d=$(sed -n 's/^mutant logs: //p' $f.txt)
+	expect "backslashes, $f: the kept log does not name the mutant as it is" grep -qxF 'mutant e1 \t and \c' "${d:-/nonexistent}/1.log"
+done
+
 # a link that fails: GNU ld names the source line of a debug build in the
 # shape "<file>:<line>: ", the shape of some tests' own failure line
 mkdir "$w/link" && cd "$w/link" || exit 2
