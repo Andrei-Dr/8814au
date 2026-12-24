@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # Proof that the test can fail: break the table one way at a time in a
-# scratch copy, rebuild, and require the build or the test run to fail, in
+# scratch copy, rebuild, and require the test run to fail, in
 # the build with every option and in the one with none. A mutant that
 # survives means that rule is not tested; a pattern that no longer matches
 # the table is an error too, so this list cannot silently rot.
@@ -16,18 +16,16 @@ tmp=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$tmp"' EXIT
 trap 'exit 130' HUP INT TERM
 tab=rtw_ethtool_stats.h
-# a kill counts only with the test's failure line (main.c:122 prints
+# a kill counts only with the test's failure line (main.c:136 prints
 # "FAIL <function>:<line>: "), or a sanitizer report, which names the fault
-# (the test is built with -fsanitize, Makefile:21 and :23); and the table's
-# compile-time checks (main.c:54-66) stop the build with the compiler's error
-# placed in the table itself, rtw_ethtool_stats.h, naming what they reject: a
-# word the table does not define (an undeclared RTW_STAT_ identifier), a name
-# twice (an enumerator STAT_ defined again), a name too long (the row's
-# 1 / 0: not an integer constant, or a division by zero); any other error is
-# a failed build and comes out ABORTED
+# (the test is built with -fsanitize, Makefile:21 and :23). A build that
+# stops is ABORTED: the words of a column and the length of a name are read
+# at run time (main.c test_words(), test_names()), so a broken row reaches a
+# check. A name twice is a redefinition of its place in the module's own
+# enum (os_intfs.c), which the C compiler refuses before anything runs, so it
+# has no mutant here.
 MV_FAIL='^FAIL [A-Za-z_0-9]+:[0-9]+: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
-MV_FAIL=$MV_FAIL'|^([^ ]*/)?rtw_ethtool_stats\.h:[0-9]+:[0-9]+: error: .*(RTW_STAT_(KIND|SCOPE|UNIT|DOMAIN)_|(redefinition|redeclaration) of enumerator [^ ]*STAT_|not an integer constant|division by zero)'
 . ../lib/mutant-verdict.sh
 mv_init
 
@@ -67,8 +65,6 @@ mutant "a name with a character ethtool scripts do not expect" \
 	's/^RTW_STAT\(dig_igi,/RTW_STAT(dig\$igi,/m'
 mutant "a name of 32 characters" \
 	's/^RTW_STAT\(tx_key_drain_timeout,/RTW_STAT(tx_key_drain_timeout_of_hand_ove,/m'
-mutant "a name twice" \
-	's/^RTW_STAT\(tx_failed,/RTW_STAT(tx_acked,/m'
 mutant "a kind the table does not define" \
 	's/^RTW_STAT\(dig_bcn_loss_th, threshold,/RTW_STAT(dig_bcn_loss_th, limit,/m'
 mutant "a scope the table does not define" \

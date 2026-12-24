@@ -5,9 +5,10 @@
  * for one of the eight builds the table's three options can make, and checks
  * what the expansion itself cannot refuse.
  *
- * The compiler already refuses, here as in the module: a name twice, a word
- * of a column that the table does not define, a name longer than an ethtool
- * string.
+ * The compiler already refuses, here as in the module: a name twice. The
+ * module's build also refuses a word of a column that the table does not
+ * define and a name longer than an ethtool string; this test reads those two
+ * at run time, so a broken row fails with its name.
  *
  * What this adds:
  *   - a name is made of a-z, 0-9 and _ only;
@@ -57,11 +58,24 @@ enum stat {
 	STAT_NUM
 };
 
-/* as os_intfs.c: the words and the length of every row */
-enum {
+/*
+ * What os_intfs.c refuses with a division by zero, read here at run time
+ * (test_words(), test_names()) so that a broken row ends in a FAIL line that
+ * names it: a word of a column that the table does not define, a name longer
+ * than an ethtool string. A word the table defines expands to its value; one
+ * it does not define stays its own name.
+ */
+#define STAT_STR(x) #x
+#define STAT_WORD(x) STAT_STR(x)
+
+struct row_words {
+	const char *kind, *scope, *unit, *domain;
+};
+
+static const struct row_words row_words[] = {
 #define RTW_STAT(name, kind, scope, unit, domain, value) \
-	STAT_ROW_##name = 1 / (RTW_STAT_KIND_##kind && RTW_STAT_SCOPE_##scope && \
-		RTW_STAT_UNIT_##unit && RTW_STAT_DOMAIN_##domain && sizeof(#name) <= ETH_GSTRING_LEN),
+	[STAT_##name] = { STAT_WORD(RTW_STAT_KIND_##kind), STAT_WORD(RTW_STAT_SCOPE_##scope), \
+			  STAT_WORD(RTW_STAT_UNIT_##unit), STAT_WORD(RTW_STAT_DOMAIN_##domain) },
 #include "rtw_ethtool_stats.h"
 };
 
@@ -211,13 +225,31 @@ static void test_urb(void)
 	}
 }
 
+/* a word the table defines expands to a value other than 0; one it does not define keeps its name */
+static int word_defined(const char *value)
+{
+	return strncmp(value, "RTW_STAT_", strlen("RTW_STAT_")) && strcmp(value, "0");
+}
+
 static void test_words(void)
 {
 	unsigned int i;
 
-	for (i = 0; i < ARRAY_SIZE(rows); i++)
-		if (rows[i].name && !strcmp(rows[i].unit, "flag"))
-			CHECK(!strcmp(rows[i].kind, "gauge"), "%s: a flag is a gauge, not a %s", rows[i].name, rows[i].kind);
+	CHECK(ARRAY_SIZE(row_words) == ARRAY_SIZE(rows), "%u rows of words for %u rows",
+	      (unsigned int)ARRAY_SIZE(row_words), (unsigned int)ARRAY_SIZE(rows));
+	for (i = 0; i < ARRAY_SIZE(rows) && i < ARRAY_SIZE(row_words); i++) {
+		const struct row *r = &rows[i];
+		const struct row_words *w = &row_words[i];
+
+		if (!r->name || !w->kind)
+			continue;
+		CHECK(word_defined(w->kind), "%s: the kind %s is not a word of the table", r->name, r->kind);
+		CHECK(word_defined(w->scope), "%s: the scope %s is not a word of the table", r->name, r->scope);
+		CHECK(word_defined(w->unit), "%s: the unit %s is not a word of the table", r->name, r->unit);
+		CHECK(word_defined(w->domain), "%s: the domain %s is not a word of the table", r->name, r->domain);
+		if (!strcmp(r->unit, "flag"))
+			CHECK(!strcmp(r->kind, "gauge"), "%s: a flag is a gauge, not a %s", r->name, r->kind);
+	}
 }
 
 /*
