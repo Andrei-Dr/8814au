@@ -156,17 +156,17 @@ MV_FAIL='^FAIL '
 MV_LIMIT=5
 . "$lib"
 mv_init
-sh -c 'echo "FAIL t.c:5: before the hang"; exec sleep 311' > h1.log 2>&1
+sh -c 'echo "FAIL t.c:5: before the hang"; exec sleep 311.$$' > h1.log 2>&1
 mv_judge "h1 a hang after its line" "\$?" h1.log
-sh -c 'echo "case 3"; exec sleep 312' > h2.log 2>&1
+sh -c 'echo "case 3"; exec sleep 312.$$' > h2.log 2>&1
 mv_judge "h2 a hang with no line" "\$?" h2.log
-sh -c 'sleep 317 & sleep 318; echo "FAIL t.c:7: after the sleeps"; exit 1' > h3.log 2>&1
+sh -c 'sleep 317.$$ & sleep 318.$$; echo "FAIL t.c:7: after the sleeps"; exit 1' > h3.log 2>&1
 mv_judge "h3 a hang with a child of its own" "\$?" h3.log
 sh -c 'sleep 1; echo "FAIL t.c:9: in time"; exit 1' > h4.log 2>&1
 mv_judge "h4 a run under the limit" "\$?" h4.log
 mv_summary
 EOF
-sh hang.sh > out.txt 2>&1 &
+sh "$w/hang/hang.sh" > out.txt 2>&1 &
 hp=$!
 n=0
 while kill -0 "$hp" 2>/dev/null && [ "$n" -lt 90 ]; do sleep 1; n=$((n + 1)); done
@@ -182,14 +182,16 @@ expect "h4 (under the limit) is not killed on its line as it is" grep -qx 'kille
 expect "no killed line for h2 or h3" sh -c '! grep -qE "^killed   h[23] " "$1"' sh out.txt
 expect "the last line is not \"2 of 4 mutants killed, 0 survived, 0 aborted, 2 timed out\"" \
 	[ "$(tail -n 1 out.txt)" = "2 of 4 mutants killed, 0 survived, 0 aborted, 2 timed out" ]
-expect "a process of a hung run outlived the limit" sh -c '! ps -A -o args= | grep -qE "^sleep 31[1278]$"'
+# (the processes of this test only: its sleeps end in its own pid, its
+# runners are named by their path, so that copies of it can run at once)
+expect "a process of a hung run outlived the limit" sh -c '! ps -A -o args= | grep -qE "^sleep 31[1278]\\.$1$"' sh "$$"
 # the watchdog ends with its runner, with or without mv_summary
 printf 'MV_FAIL=x\nMV_LIMIT=3\n. "%s"\nmv_init\nexit 3\n' "$lib" > wdexit.sh
-sh wdexit.sh > out2.txt 2>&1
+sh "$w/hang/wdexit.sh" > out2.txt 2>&1
 n=0
-while ps -A -o args= | grep -q '[w]dexit\.sh' && [ "$n" -lt 4 ]; do sleep 1; n=$((n + 1)); done
-expect "the watchdog outlives a runner that exits without mv_summary" sh -c '! ps -A -o args= | grep -q "[w]dexit\.sh"'
-expect "the watchdog outlives a runner that ends with mv_summary" sh -c '! ps -A -o args= | grep -q "[h]ang\.sh"'
+while ps -A -o args= | grep -v grep | grep -qF "$w/hang/wdexit.sh" && [ "$n" -lt 4 ]; do sleep 1; n=$((n + 1)); done
+expect "the watchdog outlives a runner that exits without mv_summary" sh -c '! ps -A -o args= | grep -v grep | grep -qF "$1"' sh "$w/hang/wdexit.sh"
+expect "the watchdog outlives a runner that ends with mv_summary" sh -c '! ps -A -o args= | grep -v grep | grep -qF "$1"' sh "$w/hang/hang.sh"
 printf 'MV_FAIL=x\nMV_LIMIT=0\n. "%s"\nmv_init\necho reached\n' "$lib" > badlimit.sh
 sh badlimit.sh > out3.txt 2>&1
 expect "a limit that is not a positive number of seconds does not stop the run" sh -c '[ "$1" != 0 ] && ! grep -q reached "$2"' sh "$?" out3.txt
