@@ -31,8 +31,8 @@ CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '4fc73a13a07636241e14dfed5a449ccae58ade863837cdbd0a4d524bece56187'
-OPENAI_SHA256 = '0cd1af7db1ee2a8e065ba2cbece04079614f7cc67ead2222bb1c94dde63e64db'
+ANTHROPIC_SHA256 = '60ebf187ee71e0141d90b2f9987b6473f78fa6fc85d908978b1e101ff4c16c74'
+OPENAI_SHA256 = 'c77a71629bb954ee73bccc90f299a071ec78bc5f2d879fa52c6297e2428acc9c'
 
 
 class Stub(object):
@@ -166,7 +166,8 @@ def test_no_tool_text_names_a_value_of_this_build_or_host():
     for profile in mcp.PROFILES:
         h = head(server(profile=profile)[0])
         for v in (__version__, M.rtw_api, M.catalog['info']['version'], 'Default 30000'):
-            assert v.encode() not in h, (profile, v)
+            # a value, not digits inside another number: catalog 2.1 is not the 2.1 of 802.11
+            assert re.search(rb'(?<![0-9.])' + re.escape(v.encode()) + rb'(?![0-9])', h) is None, (profile, v)
         # the tools come from the catalog alone: a host with other interfaces and capabilities gets the same head
         assert head(server(fake.world(caps=()), profile=profile)[0]) == h
 

@@ -696,12 +696,13 @@ class FakeTransport(Transport):
         EINVAL for a band the wiphy lacks, a legacy rate (500 kbps units) or HT MCS (its RX mask) or VHT MCS (its TX
         map) the band lacks, a GI past FORCE_LGI, and a band left with no rate; it stops reading the bands at the
         first one with no legacy rate but an MCS (goto out). The driver: EOPNOTSUPP for a forced short GI, the
-        mask kept per interface. Without modeled band rates nothing is checked against the bands."""
+        mask kept per interface. The kernel checks its own bands whether or not the dump carries their rates, so
+        a world without them (with_band_rates) is checked against MODELED_BAND_RATES."""
         self.model('tx_bitrate_mask')
         n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
         if i.get('vif'):
             raise AssertionError('fake: the op refuses the monitor vif before sending; no recorded answer')
-        bands = self.w['wiphys'][i['wiphy']].get('band_rates')
+        bands = self.w['wiphys'][i['wiphy']].get('band_rates') or MODELED_BAND_RATES
 
         def refuse(err):
             raise TransportError(err, os.strerror(err))

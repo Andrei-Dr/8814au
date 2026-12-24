@@ -26,8 +26,9 @@ def sample(name, schema):
 
 def extra_args(m):
     """Required parameters are not always enough to reach the interface lookup: monitor.capture must carry a
-    bound too (x-params-any-of is checked before the interface is named)."""
-    return {'duration_ms': 1} if m['name'] == 'monitor.capture' else {}
+    bound too, adapter.set_wiphy_params a parameter (x-params-any-of is checked before the interface is named)."""
+    return {'monitor.capture': {'duration_ms': 1},
+            'adapter.set_wiphy_params': {'retry_short': 20}}.get(m['name'], {})
 
 
 def methods_taking(param):
