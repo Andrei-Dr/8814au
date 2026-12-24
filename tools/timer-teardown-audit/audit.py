@@ -46,8 +46,17 @@ up is kept out of the allocation's memset under the same expression, and
 nothing reached from rtw_alloc_stainfo() sets up a lock or a queue (which has
 one).
 
+The group entry is zeroed a second way: started over in place
+(rtw_bcmc_sta_restart(), rtw_stainfo_zero_in_place()), with its timers
+possibly armed and its locks possibly held. Every zeroing function reached
+from rtw_alloc_stainfo() or from rtw_bcmc_sta_restart() is held to the same:
+each timer, work and lock above is on what it keeps (its own KEEP() lines,
+and the list of rtw_stainfo_keep() when the count it hands rtw_zero_keep()
+comes from there), nothing reached from the restart sets one up again, and no
+reuse zeroes a kept member by hand.
+
 A spinlock has no size on a kernel built for one CPU, and then has the offset
-of the member after it. rtw_stainfo_zero() therefore leaves the zeroing to
+of the member after it. Each zeroing function therefore leaves the zeroing to
 rtw_zero_keep() (include/rtw_zero_keep.h, tested in tools/sta-info-test), which
 takes such a list, and does no memset of its own.
 
@@ -568,48 +577,90 @@ def audit(root, quiet=False):
             return 'timer', reach_final, 'shutdown'
         return kind, reach_root, None
 
-    # ---- station objects: set up once per pool entry and never zeroed by a reuse
-    sta_once = t.reach('_rtw_init_sta_priv')
-    sta_alloc = t.reach('rtw_alloc_stainfo') | {'rtw_alloc_stainfo'}
-    keep = set()
-    for (_, _, _, zbody) in t.funcs.get('rtw_stainfo_zero', []):
-        for (_, args, _) in t.calls_in(zbody, ['KEEP']):
-            k, _ = t.member_path(args[0], zbody)
-            if k:
-                keep.add(k)
-    if not keep:
-        fail('rtw_stainfo_zero() not found or keeps nothing')
-    for fn in sta_alloc:
-        for (rel, sl, el, fbody) in t.funcs.get(fn, []):
-            if re.search(r'memset\s*\([^;]*sizeof\s*\(\s*struct\s+sta_info\s*\)', fbody):
-                fail('%s() (reached from rtw_alloc_stainfo()) zeroes a whole sta_info' % fn)
-    STA_TYPES = ('sta_info', 'recv_reorder_ctrl')
-
-    # ---- station locks: set up once with the pool, kept by the zeroing, never set up at an allocation
+    # ---- station objects: set up once per pool entry and never zeroed by a reuse. Two reuses zero
+    # an entry: an allocation (rtw_alloc_stainfo()) and the group entry's restart in place
+    # (rtw_bcmc_sta_restart()). Each zeroing function reached from either keeps its own KEEP() lines
+    # and, when the count it hands rtw_zero_keep() comes from rtw_stainfo_keep(), the list there.
     def squeeze(e):
         return re.sub(r'\s+', '', e).lstrip('&')
-    kept_exprs = set()
-    for (_, _, _, zbody) in t.funcs.get('rtw_stainfo_zero', []):
-        for (_, args, _) in t.calls_in(zbody, ['KEEP']):
-            kept_exprs.add(squeeze(args[0]))
+    sta_once = t.reach('_rtw_init_sta_priv')
+    sta_alloc = t.reach('rtw_alloc_stainfo') | {'rtw_alloc_stainfo'}
+    sta_restart = (t.reach('rtw_bcmc_sta_restart') | {'rtw_bcmc_sta_restart'}) if 'rtw_bcmc_sta_restart' in t.funcs else set()
+    sta_reuse = sta_alloc | sta_restart
+
+    def own_keeps(fn):
+        ks, ex = set(), set()
+        for (_, _, _, body) in t.funcs.get(fn, []):
+            for (_, args, _) in t.calls_in(body, ['KEEP']):
+                k, _ = t.member_path(args[0], body)
+                if k:
+                    ks.add(k)
+                ex.add(squeeze(args[0]))
+        return ks, ex
+    common_k, common_ex = own_keeps('rtw_stainfo_keep')
+
+    def takes_common(body):
+        for (_, args, _) in t.calls_in(body, ['rtw_zero_keep']):
+            cnt = re.sub(r'\s+', '', args[-1])
+            if 'rtw_stainfo_keep(' in cnt:
+                return True
+            if re.fullmatch(r'\w+', cnt) and re.search(r'\b' + cnt + r'\s*=\s*rtw_stainfo_keep\s*\(', body):
+                return True
+        return False
+    zeros = {}      # zeroing function -> (members it keeps, their expressions, which memset it is)
+    for fn in sorted(sta_reuse - {'rtw_zero_keep'}):
+        for (_, _, _, body) in t.funcs.get(fn, []):
+            if not list(t.calls_in(body, ['rtw_zero_keep'])):
+                continue
+            ks, ex = own_keeps(fn)
+            if takes_common(body):
+                ks, ex = ks | common_k, ex | common_ex
+            what = 'allocation memset' if fn in sta_alloc else 'memset of the restart in place'
+            zeros[fn] = (ks, ex, what)
+    if 'rtw_stainfo_zero' not in zeros or not zeros['rtw_stainfo_zero'][0]:
+        fail('rtw_stainfo_zero() not found or keeps nothing')
+    if sta_restart and not any(fn in sta_restart and fn not in sta_alloc for fn in zeros):
+        fail('rtw_bcmc_sta_restart() reaches no zeroing of its own (rtw_stainfo_zero_in_place())')
+    for fn in sorted(sta_reuse):
+        for (rel, sl, el, fbody) in t.funcs.get(fn, []):
+            if re.search(r'memset\s*\([^;]*sizeof\s*\(\s*struct\s+sta_info\s*\)', fbody):
+                fail('%s() (reached from %s) zeroes a whole sta_info'
+                     % (fn, 'rtw_alloc_stainfo()' if fn in sta_alloc else 'rtw_bcmc_sta_restart()'))
+    STA_TYPES = ('sta_info', 'recv_reorder_ctrl')
+
+    # ---- station locks: set up once with the pool, kept by every zeroing, never set up at a reuse
     sta_locks = 0
     for (rel, sl, _, dbody) in t.funcs.get('rtw_stainfo_setup_deferred', []):
         for (_, args, _) in t.calls_in(dbody, ['_rtw_spinlock_init']):
             sta_locks += 1
-            if squeeze(args[0]) not in kept_exprs:
-                fail('%s rtw_stainfo_setup_deferred() %s: rtw_stainfo_zero() does not keep its lock out of the allocation memset'
-                     % (rel, squeeze(args[0])))
+            for fn, (_, ex, what) in sorted(zeros.items()):
+                if squeeze(args[0]) not in ex:
+                    fail('%s rtw_stainfo_setup_deferred() %s: %s() does not keep its lock out of the %s'
+                         % (rel, squeeze(args[0]), fn, what))
     if not sta_locks:
         fail('rtw_stainfo_setup_deferred() sets up no lock of the station entry')
-    for fn in sorted(sta_alloc):
+    for fn in sorted(sta_reuse):
         for (rel, sl, _, fbody) in t.funcs.get(fn, []):
             for (prim, args, _) in t.calls_in(fbody, ['_rtw_spinlock_init', '_rtw_init_queue']):
-                fail('%s %s() %s(%s): sets up a lock at every station allocation' % (rel, fn, prim, squeeze(args[0])))
+                fail('%s %s() %s(%s): %s' % (rel, fn, prim, squeeze(args[0]), 'sets up a lock at every station allocation'
+                                            if fn in sta_alloc else 'sets up a lock again at the restart in place'))
 
     # ---- the zeroing itself: the walk the host tests hold (include/rtw_zero_keep.h), which takes a member of no size
-    for (rel, sl, _, zbody) in t.funcs.get('rtw_stainfo_zero', []):
-        if not list(t.calls_in(zbody, ['rtw_zero_keep'])) or list(t.calls_in(zbody, ['_rtw_memset', 'memset'])):
-            fail('%s rtw_stainfo_zero(): zeroes the entry by hand, not through rtw_zero_keep()' % rel)
+    for fn in sorted(set(zeros) | ({'rtw_stainfo_zero', 'rtw_stainfo_zero_in_place'} & set(t.funcs))):
+        for (rel, sl, _, zbody) in t.funcs.get(fn, []):
+            if not list(t.calls_in(zbody, ['rtw_zero_keep'])) or list(t.calls_in(zbody, ['_rtw_memset', 'memset'])):
+                fail('%s %s(): zeroes the entry by hand, not through rtw_zero_keep()' % (rel, fn))
+    # ... and no reuse zeroes a kept member by hand, before or after the walk
+    kept_all = set()
+    for (ks, _, _) in zeros.values():
+        kept_all |= ks
+    for fn in sorted(sta_reuse):
+        for (rel, sl, _, fbody) in t.funcs.get(fn, []):
+            for (_, args, _) in t.calls_in(fbody, ['_rtw_memset', 'memset']):
+                k, _ = t.member_path(args[0], fbody)
+                if k in kept_all and k.split('.')[0] in STA_TYPES:
+                    fail('%s %s(): %s zeroed by hand at a %s' % (rel, fn, k, 'station allocation'
+                                                                 if fn in sta_alloc else 'restart in place'))
 
     # ---- setup sites
     seen = set()
@@ -638,10 +689,13 @@ def audit(root, quiet=False):
             if key.split('.')[0] in STA_TYPES and kind in ('timer', 'work', 'dwork'):
                 if fname in sta_alloc:
                     fail('%s %s: set up again at every station allocation (%s())' % (site, key, fname))
+                elif fname in sta_restart:
+                    fail('%s %s: set up again at the restart in place (%s())' % (site, key, fname))
                 elif fname not in sta_once:
                     fail('%s %s: not set up with the station pool (_rtw_init_sta_priv())' % (site, key))
-                if key not in keep:
-                    fail('%s %s: rtw_stainfo_zero() does not keep it out of the allocation memset' % (site, key))
+                for zfn, (ks, _, what) in sorted(zeros.items()):
+                    if key not in ks:
+                        fail('%s %s: %s() does not keep it out of the %s' % (site, key, zfn, what))
             skind, scope, label = rule(kind, key, rel)
             if skind is None:   # phydm timer
                 cands = [(c, 'shutdown') for c in stops.get(('timer', key), []) if c[2] in reach_final]
@@ -716,7 +770,11 @@ MUTANTS = [
     ('the defrag queue set up again, lock and all, at every station allocation', 'core/rtw_recv.c',
      r'_rtw_init_listhead\(&psta_recvpriv->defrag_q\.queue\);', r'_rtw_init_queue(&psta_recvpriv->defrag_q);'),
     ('the station entry zeroed by a walk of its own', 'core/rtw_sta_mgt.c',
-     r'rtw_zero_keep\(psta, sizeof\(\*psta\), keep, n\);', r'_rtw_memset(base, 0, keep[0].off);'),
+     r'rtw_zero_keep\(psta, sizeof\(\*psta\), keep, (?:n|rtw_stainfo_keep\(psta, keep, STA_KEEP_MAX\))\);',
+     r'_rtw_memset(base, 0, keep[0].off);'),
+    ('the ADDBA timer zeroed at the group entry\'s restart in place', 'core/rtw_sta_mgt.c',
+     r'(\tKEEP\(psta->sta_xmitpriv\.tx_key_gen\);\n#undef KEEP\n)',
+     r'\1\t_rtw_memset(&psta->addba_retry_timer, 0, sizeof(psta->addba_retry_timer));\n'),
     ('the xmit tasklet kill of an interface stop deleted', 'os_dep/linux/usb_ops_linux.c',
      r'(void usb_write_port_cancel\([\s\S]*?)\n\ttasklet_kill\(&padapter->xmitpriv\.xmit_tasklet\);', r'\1'),
     ('the xmit tasklet kill of an interface stop moved after the URB kill', 'os_dep/linux/usb_ops_linux.c',
@@ -745,6 +803,7 @@ EXPECT = {
     'the reorder queue locks left in the allocation memset': 'does not keep its lock out of the allocation memset',
     'the defrag queue set up again, lock and all, at every station allocation': 'sets up a lock at every station allocation',
     'the station entry zeroed by a walk of its own': 'not through rtw_zero_keep()',
+    'the ADDBA timer zeroed at the group entry\'s restart in place': 'sta_info.addba_retry_timer zeroed by hand at a restart in place',
     'the xmit tasklet kill of an interface stop deleted': 'does not wait out the xmit tasklet',
     'the xmit tasklet kill of an interface stop moved after the URB kill': 'does not wait out the xmit tasklet',
     'an interface stop that refuses new transfers only after it canceled them': 'does not set DF_TX_BIT before',
