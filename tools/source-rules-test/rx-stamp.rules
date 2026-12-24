@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The host time of a monitor frame, taken when its USB transfer completes
+# (include/rtw_rx_stamp.h, whose arithmetic tools/rx-stamp-test runs). What
+# no host test compiles is where the driver uses it: the completion handler
+# of the bulk-in pipe, the walk of a transfer and the monitor delivery.
+
+# The clock is read in the completion handler, once per transfer and ahead of
+# the queue the walk takes the transfer from: a stamp written behind the
+# queuing could be read by a walk that already has the buffer.
+rule a bulk-in transfer is dated in its completion handler, before it is queued for the walk
+in os_dep/linux/usb_ops_linux.c usb_read_port_complete
+order precvbuf->pskb->tstamp = usb_rx_stamp\(padapter\); => skb_queue_tail\(&precvpriv->rx_skb_queue, precvbuf->pskb\);
+
+# Off is the default, and then a transfer pays the one test of the control:
+# no clock is read, no lock is taken. On, the clock is read only while an
+# interface takes monitor frames. The driver reads the clock for a received
+# transfer in this one place.
+rule the completion handler reads no clock unless the user asked and an interface takes monitor frames
+in os_dep/linux/usb_ops_linux.c usb_rx_stamp
+guard if \(likely\(!on\)\) => return 0; before ktime_get_real\(
+guard if \(!rtw_rx_stamp_wanted\(on, MLME_IS_MONITOR\(padapter\), rtw_mon_vif_takes\(padapter\)\)\) \{ => return 0; before ktime_get_real\(
+in os_dep/linux/usb_ops_linux.c
+count 1 ktime_get_real\(
+
+# The buffers of the pipe are used again and again: every completion writes
+# the buffer's time, none included, so the walk never reads the stamp of a
+# transfer the buffer carried before. The walk hands it on once, ahead of the
+# transfer's first frame.
+rule the walk of a transfer hands its stamp on before its first frame, and a transfer without one hands on none
+in hal/rtl8814a/usb/usb_ops_linux.c recvbuf2recvframe
+call precvpriv->rx_walk_stamp = pskb \? pskb->tstamp : 0; before rtl8814a_rx_agg_next\(
+
+# A station's frames are dated by the stack, as before. The one place the
+# driver dates a buffer is the monitor delivery, ahead of the copy and of the
+# clone a monitor vif takes, which then carry the same time.
+rule only a monitor frame's buffer is dated by the driver, ahead of the copy and the clone a vif takes
+in core/rtw_recv.c fill_radiotap_hdr
+guard if \(stamp\) => skb->tstamp = stamp; ahead skb_copy_expand\(
+guard if \(stamp\) => skb->tstamp = stamp; ahead skb_clone\(
+in core/rtw_recv.c
+count 1 ->tstamp =
+in os_dep/linux/recv_linux.c
+never ->tstamp
