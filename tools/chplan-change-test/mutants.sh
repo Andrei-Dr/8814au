@@ -329,5 +329,15 @@ amutant "the channel an AP picks for itself: the choice ignores RTW_CHF_NO_IR" $
 amutant "the channel an AP picks for itself: the width around a named channel may cover a channel the set only listens on" $A \
 	's/\t\t\t\t\t, RTW_CHF_DFS \| RTW_CHF_NO_IR\n/\t\t\t\t\t, RTW_CHF_DFS | (sel_ch ? 0 : RTW_CHF_NO_IR)\n/'
 
+# the decision that asks the pick (appick_test): whether its pick found no channel
+amutant "the decision of an AP's channel does not say that its pick found none" $A \
+	's/\t\t\t\*no_pick = _TRUE;\n//'
+amutant "the decision of an AP's channel leaves its answer as the caller held it" $A \
+	's/\n\t\*no_pick = _FALSE;\n//'
+amutant "the decision of an AP's channel takes a named channel the set refuses for a pick that found none" $A \
+	's/(\t\t\tif \(req_ch > 0\) \{\n[^\n]*\n)(\t\t\t\tgoto exit;\n)/$1\t\t\t\t*no_pick = _TRUE;\n$2/'
+amutant "the decision of an AP's channel takes no channel handed back for a pick that found none" $A \
+	's/(\tif \(set_u_ch == _TRUE\) \{\n\t\t\*ch = u_ch;\n\t\t\*bw = u_bw;\n\t\t\*offset = u_offset;\n\t\})\n/$1 else\n\t\t*no_pick = _TRUE;\n/'
+
 rm -rf "$tmp"
 mv_summary
