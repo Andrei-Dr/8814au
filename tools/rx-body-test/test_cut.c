@@ -311,6 +311,149 @@ static void test_cut_session(void)
 	held_nothing("session moved, new MSDU");
 }
 
+#define AT_LIMIT	RTW_RX_DEFRAG_TIMEOUT_MS
+#define PAST_LIMIT	(RTW_RX_DEFRAG_TIMEOUT_MS + 1)
+
+/* fragments 0 to n - 1 of MSDU 7 wait (frames 0 to n - 1, packet numbers 100 on); ms pass since the first */
+static void waits(const char *what, int n, u32 ms)
+{
+	int i;
+
+	setup();
+	for (i = 0; i < n; i++)
+		CHECK(recvframe_chk_defrag(&ad, frag(i, 7, (u8)i, 1, 100 + (u64)i)) == NULL && queued() == i + 1,
+		      "%s: fragment %d does not wait on the queue", what, i);
+	held_nothing(what);
+	now += ms;
+}
+
+/* the frame with another trust than the peer's own frames get */
+static union recv_frame *as(union recv_frame *f, u8 trust)
+{
+	f->u.hdr.trust = trust;
+	return f;
+}
+
+/*
+ * What a fragment that is not a first one leaves when it meets n fragments
+ * of an MSDU past the time limit: none of them waits, each went back once
+ * and so did the fragment, the MSDU is counted lost in reassembly once, and
+ * the fragment is counted under no reason, as one that finds nothing waiting.
+ */
+static void expired_gone(const char *what, union recv_frame *r, int n)
+{
+	int i;
+
+	CHECK(r == NULL, "%s: a frame is returned", what);
+	CHECK(queued() == 0, "%s: %d fragments of the MSDU past the limit still wait", what, queued());
+	for (i = 0; i <= n; i++)
+		CHECK(fr[i].freed == 1, "%s: frame %d was freed %d times", what, i, fr[i].freed);
+	CHECK(dropped(RTW_RX_DROP_DEFRAG) == 1 && dropped_all() == 1,
+	      "%s: the MSDU past the limit is counted lost in reassembly %llu times, %llu drops in all (replay %llu, plaintext %llu)",
+	      what, (unsigned long long)dropped(RTW_RX_DROP_DEFRAG), (unsigned long long)dropped_all(),
+	      (unsigned long long)dropped(RTW_RX_DROP_REPLAY), (unsigned long long)dropped(RTW_RX_DROP_PLAINTEXT));
+	held_nothing(what);
+}
+
+/* at the limit the n fragments wait on, and the fragment is refused for what it is */
+static void guarded(const char *what, union recv_frame *r, int n, enum rtw_rx_drop_reason why)
+{
+	int i;
+
+	CHECK(r == NULL, "%s: a frame is returned", what);
+	CHECK(queued() == n, "%s: %d fragments wait, not %d", what, queued(), n);
+	for (i = 0; i < n; i++)
+		CHECK(fr[i].freed == 0, "%s: waiting frame %d was freed", what, i);
+	CHECK(fr[n].freed == 1, "%s: the refused fragment was freed %d times", what, fr[n].freed);
+	CHECK(dropped(why) == 1 && dropped_all() == 1, "%s: not counted once under its reason (%llu, %llu in all)", what,
+	      (unsigned long long)dropped(why), (unsigned long long)dropped_all());
+	held_nothing(what);
+}
+
+/*
+ * An MSDU waits unfinished and its time limit passes; no fragment can
+ * continue it after that (rtw_rx_frag_follows()). The next fragment of the
+ * station drops it, whatever that fragment is: one the key does not vouch
+ * for, a copy of a fragment that waits, or the MSDU's next fragment come
+ * late. Its fragments go back, its loss counts once, and the fragment is
+ * judged as with nothing waiting: a first fragment starts an MSDU with its
+ * own clock, any other is freed uncounted. At the limit each of them is
+ * treated as before.
+ */
+static void test_cut_expired(void)
+{
+	union recv_frame *r;
+
+	/* not a fragment of the peer */
+	waits("past the limit, unvouched", 1, PAST_LIMIT);
+	r = recvframe_chk_defrag(&ad, as(frag(1, 7, 1, 1, 101), RTW_RX_UNVOUCHED));
+	expired_gone("past the limit, unvouched", r, 1);
+	waits("past the limit, stale", 1, PAST_LIMIT);
+	r = recvframe_chk_defrag(&ad, as(frag(1, 7, 1, 1, 101), RTW_RX_STALE));
+	expired_gone("past the limit, stale", r, 1);
+
+	/* a copy of a fragment that waits */
+	waits("past the limit, copy", 2, PAST_LIMIT);
+	r = recvframe_chk_defrag(&ad, frag(2, 7, 1, 1, 101));
+	expired_gone("past the limit, copy", r, 2);
+
+	/* the next fragment, late; the station's next MSDU reassembles after it */
+	waits("past the limit, next fragment", 1, PAST_LIMIT);
+	r = recvframe_chk_defrag(&ad, frag(1, 7, 1, 0, 101));
+	expired_gone("past the limit, next fragment", r, 1);
+	now += 5;
+	CHECK(recvframe_chk_defrag(&ad, frag(2, 8, 0, 1, 300)) == NULL && queued() == 1,
+	      "past the limit, new MSDU: its first fragment does not wait");
+	now += 5;
+	r = recvframe_chk_defrag(&ad, frag(3, 8, 1, 0, 301));
+	CHECK(r == &fr[2].f && fr[3].freed == 1 && dropped_all() == 1, "past the limit, new MSDU: its fragments do not join");
+	held_nothing("past the limit, new MSDU");
+
+	/*
+	 * A first fragment (here a copy of the one that waits) starts an MSDU
+	 * in place of the one past the limit, and the limit of the new one
+	 * runs from its own arrival.
+	 */
+	waits("past the limit, first fragment", 1, PAST_LIMIT);
+	r = recvframe_chk_defrag(&ad, frag(1, 7, 0, 1, 100));
+	CHECK(r == NULL && fr[0].freed == 1 && fr[1].freed == 0 && queued() == 1,
+	      "past the limit, first fragment: it does not wait in place of the MSDU past the limit (%d wait)", queued());
+	CHECK(dropped(RTW_RX_DROP_DEFRAG) == 1 && dropped_all() == 1,
+	      "past the limit, first fragment: the MSDU past the limit is not counted lost once (%llu, %llu in all)",
+	      (unsigned long long)dropped(RTW_RX_DROP_DEFRAG), (unsigned long long)dropped_all());
+	held_nothing("past the limit, first fragment");
+	now += AT_LIMIT;
+	r = recvframe_chk_defrag(&ad, frag(2, 7, 1, 0, 101));
+	CHECK(r == &fr[1].f && fr[2].freed == 1 && dropped_all() == 1,
+	      "past the limit, first fragment: the MSDU it started does not join at its own limit");
+	held_nothing("past the limit, first fragment, joined");
+
+	waits("past the limit, unvouched first fragment", 1, PAST_LIMIT);
+	r = recvframe_chk_defrag(&ad, as(frag(1, 9, 0, 1, 5), RTW_RX_UNVOUCHED));
+	CHECK(r == NULL && fr[0].freed == 1 && fr[1].freed == 0 && queued() == 1,
+	      "past the limit, unvouched first fragment: it does not wait in place of the MSDU past the limit");
+	CHECK(dropped(RTW_RX_DROP_DEFRAG) == 1 && dropped_all() == 1,
+	      "past the limit, unvouched first fragment: the MSDU past the limit is not counted lost once");
+	held_nothing("past the limit, unvouched first fragment");
+
+	/* at the limit: as before */
+	waits("at the limit, unvouched", 1, AT_LIMIT);
+	guarded("at the limit, unvouched", recvframe_chk_defrag(&ad, as(frag(1, 7, 1, 1, 101), RTW_RX_UNVOUCHED)), 1,
+		RTW_RX_DROP_PLAINTEXT);
+	waits("at the limit, stale", 1, AT_LIMIT);
+	guarded("at the limit, stale", recvframe_chk_defrag(&ad, as(frag(1, 7, 1, 1, 101), RTW_RX_STALE)), 1,
+		RTW_RX_DROP_REPLAY);
+	waits("at the limit, copy", 2, AT_LIMIT);
+	guarded("at the limit, copy", recvframe_chk_defrag(&ad, frag(2, 7, 1, 1, 101)), 2, RTW_RX_DROP_REPLAY);
+	waits("at the limit, copy of the first fragment", 1, AT_LIMIT);
+	guarded("at the limit, copy of the first fragment", recvframe_chk_defrag(&ad, frag(1, 7, 0, 1, 100)), 1,
+		RTW_RX_DROP_REPLAY);
+	waits("at the limit, next fragment", 1, AT_LIMIT);
+	r = recvframe_chk_defrag(&ad, frag(1, 7, 1, 0, 101));
+	CHECK(r == &fr[0].f && fr[1].freed == 1 && dropped_all() == 0, "at the limit, next fragment: it does not join");
+	held_nothing("at the limit, next fragment");
+}
+
 #define TKIP_IV		8
 #define TKIP_ICV	4
 #define MIC		8
@@ -407,6 +550,7 @@ int main(void)
 {
 	test_cut_join();
 	test_cut_session();
+	test_cut_expired();
 	test_cut_mic();
 	setup();
 
