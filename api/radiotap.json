@@ -13,6 +13,7 @@
       "ampdu_status": 20,
       "vht": 21,
       "namespace": 29,
+      "vendor_namespace": 30,
       "ext": 31
     },
     "fields": [
@@ -83,6 +84,18 @@
         "when": "left"
       },
       {
+        "field": "ext",
+        "bit": 31,
+        "word": "common",
+        "when": "!left && vendor"
+      },
+      {
+        "field": "vendor_namespace",
+        "bit": 30,
+        "word": "common",
+        "when": "!left && vendor"
+      },
+      {
         "field": "dbm_antsignal",
         "bit": 5,
         "word": "per_chain",
@@ -105,6 +118,18 @@
         "bit": 29,
         "word": "per_chain",
         "when": "--left"
+      },
+      {
+        "field": "ext",
+        "bit": 31,
+        "word": "per_chain",
+        "when": "!left && vendor"
+      },
+      {
+        "field": "vendor_namespace",
+        "bit": 30,
+        "word": "per_chain",
+        "when": "!left && vendor"
       }
     ],
     "flags": [
@@ -124,7 +149,21 @@
         "flag": "BADFCS",
         "when": "pattrib->crc_err"
       }
-    ]
+    ],
+    "vendor": {
+      "oui": "00:e0:4c",
+      "sub_namespace": 20,
+      "field": 0,
+      "len": 16,
+      "max_len": 90,
+      "valid_bits": {
+        "snr": 0,
+        "evm": 4,
+        "sig_evm": 8,
+        "cfo_short": 9,
+        "cfo_tail": 11
+      }
+    }
   },
   "tx": {
     "fields": ["flags", "tx_flags", "data_retries", "rate", "mcs", "vht"],

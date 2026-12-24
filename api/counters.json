@@ -1,6 +1,6 @@
 {
   "source": "stat-table",
-  "count": 150,
+  "count": 153,
   "vocabulary": {
     "kind": ["counter", "gauge", "threshold"],
     "scope": ["interface", "primary", "device"],
@@ -490,6 +490,24 @@
       "unit": "transfers",
       "domain": "host",
       "doc": "the most filled buffers that ever waited for the RX walk"
+    },
+    {
+      "name": "rx_urb_gap_ns_max",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "ns",
+      "domain": "usb",
+      "doc": "monitor, rtw_mon_rx_stamp=1: the largest time between the completions of two bulk-in transfers in a row that were dated, host clock, ns, since the last write of that parameter: how late the time of a frame can be, to within the time a transfer takes on the bus; 0 while no two were dated"
+    },
+    {
+      "name": "rx_urb_gap_ns_mean",
+      "guard": ["CONFIG_RTW_RX_URB_RECOVERY"],
+      "kind": "gauge",
+      "scope": "device",
+      "unit": "ns",
+      "domain": "usb",
+      "doc": "monitor, rtw_mon_rx_stamp=1: the mean of those times, ns; 0 while no two were dated"
     },
     {
       "name": "rx_physt",
@@ -1337,6 +1355,15 @@
       "unit": "PPDUs",
       "domain": "air",
       "doc": "monitor: runs of such MPDUs with one transmitter, rate and scrambler seed: A-MPDUs whose first MPDU did not arrive or came without its PHY status, a lower bound"
+    },
+    {
+      "name": "rx_mon_ch_changed",
+      "guard": [],
+      "kind": "counter",
+      "scope": "interface",
+      "unit": "frames",
+      "domain": "host",
+      "doc": "monitor: frames delivered after the channel was changed that came in a USB transfer completed before the change: their radiotap channel is the one of their transfer, where they were received, not the one of their delivery"
     },
     {
       "name": "rx_mon_physt_nobw",

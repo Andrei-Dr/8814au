@@ -3,7 +3,7 @@
     "name": "8814au",
     "override": "USER_MODULE_NAME"
   },
-  "count": 176,
+  "count": 178,
   "params": [
     {
       "name": "gpio_wlan_reg_on",
@@ -1461,6 +1461,36 @@
       "pattern": null,
       "max_len": null,
       "doc": "Monitor: 1 = an MPDU of an A-MPDU without a PHY status of its own gets signal, bandwidth, channel and A-MPDU status of the first MPDU that matches it (transmitter, rate, scrambler seed), a match a sender can arrange; 0 = it gets none. Set when the module is loaded"
+    },
+    {
+      "name": "rtw_mon_phy_quality",
+      "type": "int",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "0",
+      "build_option": null,
+      "live": true,
+      "read_after_load": true,
+      "pattern": null,
+      "max_len": null,
+      "doc": "Monitor: 1 = a frame with a PHY status of its own (no CCK frame, no MPDU of an A-MPDU but the first) carries the SNR of each receive path, the EVM of each stream and the frequency offset the chip measured, in a radiotap vendor namespace behind its other fields (layout: include/rtw_rx_radiotap.h); its header grows by up to 27 bytes. 0 = no radiotap header changes"
+    },
+    {
+      "name": "rtw_mon_rx_stamp",
+      "type": "int",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": [],
+      "default": "0",
+      "build_option": null,
+      "live": true,
+      "read_after_load": true,
+      "pattern": null,
+      "max_len": null,
+      "doc": "Monitor: 1 = a frame is dated with the host time at which its USB transfer completed (one reading per transfer) instead of the time it reaches the socket; the gaps between such transfers are in ethtool -S (rx_urb_gap_ns_max, rx_urb_gap_ns_mean), and a write starts them afresh"
     },
     {
       "name": "rtw_mp_customer_str",
