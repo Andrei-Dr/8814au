@@ -1225,11 +1225,133 @@ static void test_entry(void)
 	}
 }
 
+/*
+ * "parse": a header written by someone else (the SDK's own builder, in
+ * python/tests) read the way the driver reads it. Each line on stdin is
+ * "<tuned width MHz> <2|5 GHz> <radiotap header and frame, in hex>"; each
+ * field of the header is found as the kernel's radiotap iterator finds it
+ * (its alignment and size, include/net/ieee80211_radiotap.h, in presence
+ * order) and handed to the driver's own field reader, then the request is
+ * finished, the rate resolved and the attributes filled by the driver's
+ * own functions. Each answer is one line: "refused <errno>" or the values
+ * the descriptor takes from the request.
+ */
+static const struct { u8 align, size; } rtap_ns[] = {
+	[0] = { 8, 8 }, [1] = { 1, 1 }, [2] = { 1, 1 }, [3] = { 2, 4 }, [4] = { 2, 2 }, [5] = { 1, 1 },
+	[6] = { 1, 1 }, [7] = { 2, 2 }, [8] = { 2, 2 }, [9] = { 2, 2 }, [10] = { 1, 1 }, [11] = { 1, 1 },
+	[12] = { 1, 1 }, [13] = { 1, 1 }, [14] = { 2, 2 }, [15] = { 2, 2 }, [16] = { 1, 1 }, [17] = { 1, 1 },
+	[19] = { 1, 3 }, [20] = { 4, 8 }, [21] = { 2, 12 },
+};
+
+static int unhex(const char *s, u8 *out, unsigned int room)
+{
+	unsigned int n = 0, v;
+
+	while (s[0] && s[1] && s[0] != '\n') {
+		if (n == room || sscanf(s, "%2x", &v) != 1)
+			return -1;
+		out[n++] = (u8)v;
+		s += 2;
+	}
+	return (int)n;
+}
+
+/* the requests by the names api/radiotap.json gives them (tx.ignored), "-" for none */
+static void print_ignored(u8 ign)
+{
+	static const struct { u8 bit; const char *name; } n[] = {
+		{ RTW_INJECT_IGN_TX_POWER, "tx_power" }, { RTW_INJECT_IGN_RTS_RETRIES, "rts_retries" },
+		{ RTW_INJECT_IGN_ANTENNA, "antenna" }, { RTW_INJECT_IGN_SHORT_PREAMBLE, "short_preamble" },
+		{ RTW_INJECT_IGN_HT_GREENFIELD, "ht_greenfield" }, { RTW_INJECT_IGN_SUBCHANNEL, "subchannel" },
+		{ RTW_INJECT_IGN_VHT_GROUP, "vht_group" }, { RTW_INJECT_IGN_RTS, "rts" },
+	};
+	const char *sep = " ";
+	unsigned int i;
+
+	for (i = 0; i < sizeof(n) / sizeof(n[0]); i++) {
+		if (ign & n[i].bit) {
+			printf("%s%s", sep, n[i].name);
+			sep = ",";
+		}
+	}
+	printf("%s\n", *sep == ' ' ? " -" : "");
+}
+
+static int parse_one(unsigned int width, unsigned int ghz, const u8 *buf, unsigned int n)
+{
+	_adapter ad = { .hal = { .current_band_type = ghz == 5 ? BAND_ON_5G : BAND_ON_2_4G, .tx_nss = 3 } };
+	struct rtw_inject_rate rate;
+	struct rtw_inject_req req;
+	struct xmit_frame xf;
+	u8 room[TXDESC_OFFSET + WLANHDR_OFFSET + 64];
+	unsigned int it_len, off, bit;
+	u32 present;
+	int ret;
+
+	ad.hal.current_channel_bw = width == 80 ? CHANNEL_WIDTH_80 : width == 40 ? CHANNEL_WIDTH_40 : CHANNEL_WIDTH_20;
+	if (n < 8 || buf[0] != 0)
+		return -1;
+	it_len = buf[2] | buf[3] << 8;
+	present = (u32)buf[4] | (u32)buf[5] << 8 | (u32)buf[6] << 16 | (u32)buf[7] << 24;
+	if (it_len < 8 || it_len > n || n - it_len > 64 || (present & 0x80000000u))
+		return -1;
+	memset(&req, 0, sizeof(req));
+	off = 8;
+	for (bit = 0; bit < 22; bit++) {
+		if (!(present & (1u << bit)))
+			continue;
+		if (!rtap_ns[bit].size)
+			return -1;		/* the kernel's iterator stops at a field it does not know */
+		off = (off + rtap_ns[bit].align - 1) & ~(rtap_ns[bit].align - 1u);
+		if (off + rtap_ns[bit].size > it_len)
+			return -1;
+		rtw_inject_req_field(&req, bit, buf + off);
+		off += rtap_ns[bit].size;
+	}
+	rtw_inject_req_done(&req);
+	memset(&rate, 0, sizeof(rate));
+	ret = rtw_inject_resolve_rate(&ad, &req, &rate, 0);
+	if (ret) {
+		printf("refused %d\n", -ret);
+		return 0;
+	}
+	memset(room, 0, sizeof(room));
+	memset(&xf, 0, sizeof(xf));
+	xf.buf_addr = room;
+	memcpy(room + TXDESC_OFFSET, buf + it_len, n - it_len);
+	FILL_ATTRIB(&ad, &xf.attrib, room + TXDESC_OFFSET, n - it_len, &req, &rate, QSLT_MGNT);
+	printf("vcs %s sc %u bw %u rate %u group_id %u partial_aid %u ignored",
+	       xf.attrib.vcs_mode == RTS_CTS ? "rts" : xf.attrib.vcs_mode == CTS_TO_SELF ? "cts" : "none",
+	       rate.sc, rate.bw, rate.rate, rate.group_id, rate.partial_aid);
+	print_ignored((u8)(req.ignored | rate.ignored));
+	return 0;
+}
+
+static int parse_lines(void)
+{
+	char line[1024];
+	u8 buf[512];
+	unsigned int width, ghz;
+	int pos, n;
+
+	while (fgets(line, sizeof(line), stdin)) {
+		if (sscanf(line, "%u %u %n", &width, &ghz, &pos) != 2 || (n = unhex(line + pos, buf, sizeof(buf))) < 0 ||
+		    parse_one(width, ghz, buf, (unsigned int)n) < 0) {
+			printf("bad line\n");
+			continue;
+		}
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
-	unsigned long iters = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
 	static const u8 le[2] = { 0x34, 0x12 };
-	unsigned long i;
+	unsigned long iters, i;
+
+	if (argc > 1 && !strcmp(argv[1], "parse"))
+		return parse_lines();
+	iters = argc > 1 ? strtoul(argv[1], NULL, 0) : 20000;
 
 	rnd_state = argc > 2 ? strtoull(argv[2], NULL, 0) : 0;
 

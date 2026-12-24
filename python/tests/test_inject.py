@@ -71,15 +71,17 @@ def test_no_ack_false_writes_no_tx_flags():
 
 def test_check_tx_fills_the_defaults():
     assert _inject.check_tx({'mcs': {'index': 7}}, '2ghz', 40) == {
-        'rate_kbps': None, 'mcs': {'index': 7, 'bw': 20, 'sgi': False, 'ldpc': False, 'stbc': 0},
-        'vht': None, 'no_ack': False, 'retries': None}
+        'rate_kbps': None,
+        'mcs': {'index': 7, 'bw': 20, 'sgi': False, 'ldpc': False, 'stbc': 0, 'sideband': None},
+        'vht': None, 'no_ack': False, 'retries': None, 'protect': None}
 
 
 def test_check_tx_fills_the_vht_defaults():
     assert _inject.check_tx({'vht': {'mcs': 4, 'nss': 2}}, '5ghz', 80) == {
         'rate_kbps': None, 'mcs': None,
-        'vht': {'mcs': 4, 'nss': 2, 'bw': 20, 'sgi': False, 'ldpc': False, 'stbc': False},
-        'no_ack': False, 'retries': None}
+        'vht': {'mcs': 4, 'nss': 2, 'bw': 20, 'sgi': False, 'ldpc': False, 'stbc': False,
+                'sideband': None, 'group_id': None, 'partial_aid': None},
+        'no_ack': False, 'retries': None, 'protect': None}
 
 
 # ---- the hostile tx: each refused, the message naming the bad part ----
