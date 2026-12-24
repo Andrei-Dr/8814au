@@ -329,9 +329,9 @@ mutant "sub-channel not set on the frame" $X \
 
 # RTS/CTS and CTS-to-self
 mutant "RTS asked for, CTS-to-self set" $X \
-	's/(F_TX_RTS\)\)\n\t\tpattrib->vcs_mode = )RTS_CTS;/${1}CTS_TO_SELF;/'
+	's/(\tif \(rts\)\n\t\tpattrib->vcs_mode = )RTS_CTS;/${1}CTS_TO_SELF;/'
 mutant "CTS-to-self over RTS when both are asked for" $X \
-	's/IEEE80211_RADIOTAP_F_TX_RTS\)\)\n\t\tpattrib->vcs_mode = RTS_CTS;/IEEE80211_RADIOTAP_F_TX_RTS) \&\& !(req->tx_flags \& IEEE80211_RADIOTAP_F_TX_CTS))\n\t\tpattrib->vcs_mode = RTS_CTS;/'
+	's/\trts = req->has_tx_flags && \(req->tx_flags & IEEE80211_RADIOTAP_F_TX_RTS\);/\trts = req->has_tx_flags \&\& (req->tx_flags \& IEEE80211_RADIOTAP_F_TX_RTS) \&\& !(req->tx_flags \& IEEE80211_RADIOTAP_F_TX_CTS);/'
 mutant "CTS-to-self not set" $X \
 	's/(F_TX_CTS\)\)\n\t\tpattrib->vcs_mode = )CTS_TO_SELF;/${1}NONE_VCS;/'
 mutant "protection left from the frame before" $X \
@@ -368,5 +368,21 @@ mutant "a frame in its own buffer held after it went out" $X \
 	's/(\trtw_inject_tstamp_hold\(&pmgntframe->pxmitbuf->inject_tstamp, skb\);\n)(.*?\n)(sent:\n)/$2$1$3/s'
 mutant "a frame that filled a shared transfer held after it went out" $X \
 	's/(\t\t\trtw_inject_tstamp_hold\(&pxmitbuf->inject_tstamp, skb\);\n)(.*?)(\t\t\tif \(full\)\n\t\t\t\trtw_hal_mgnt_agg_xmit\(padapter\);\n)/$2$3$1/s'
+
+# an RTS no station answers, and what a replayed capture carries
+mutant "an RTS for a frame to a group address" $X \
+	's/return len >= 4 \+ ETH_ALEN && !IS_MCAST\(GetAddr1Ptr\(pframe\)\);/return len >= 4 + ETH_ALEN;/'
+mutant "an RTS for a frame sent with NOACK" $X \
+	's/\tif \(req->has_tx_flags && \(req->tx_flags & IEEE80211_RADIOTAP_F_TX_NOACK\)\)\n\t\treturn _FALSE;\n\treturn len >= 4/\treturn len >= 4/'
+mutant "an RTS for a frame with no receiver address" $X \
+	's/return len >= 4 \+ ETH_ALEN &&/return len >= 4 + ETH_ALEN - 1 \&\&/'
+mutant "no RTS for the shortest frame that names its receiver" $X \
+	's/return len >= 4 \+ ETH_ALEN &&/return len >= 4 + ETH_ALEN + 1 \&\&/'
+mutant "an RTS nobody answers left out and not counted" $X \
+	's/\t\treq->ignored \|= RTW_INJECT_IGN_RTS;\n//'
+mutant "an RTS nobody answers counted and sent all the same" $X \
+	's/(\t\treq->ignored \|= RTW_INJECT_IGN_RTS;\n)\t\trts = _FALSE;\n/$1/'
+mutant "the CTS-to-self asked for left out with an RTS nobody answers" $X \
+	's/\t\trts = _FALSE;\n\t\}\n\tif \(rts\)\n\t\tpattrib->vcs_mode = RTS_CTS;\n\telse if \(req->has_tx_flags/\t\trts = _FALSE;\n\t\tpattrib->vcs_mode = NONE_VCS;\n\t\treturn;\n\t}\n\tif (rts)\n\t\tpattrib->vcs_mode = RTS_CTS;\n\telse if (req->has_tx_flags/'
 
 mv_summary

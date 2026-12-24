@@ -122,10 +122,11 @@ $(GEN)/xmit_extract.h: $(CORE)/rtw_xmit.c
 	awk '/^#define RTW_INJECT_(SEQ_END|FCS_LEN|RETRY_LIMIT_MAX|RETRY_LIMIT_ACK|IGN_[A-Z_]+|GROUP_ID_MAX|PARTIAL_AID_MAX)[ \t]/ { print } \
 	     /^enum rtw_inject_rate_kind \{/ || /^struct rtw_inject_(req|rate) \{/ { s = 1 } \
 	     s { print } s && /^};/ { s = 0; print "" } \
-	     /^static (bool|int|void|u8) rtw_inject_(ignored_field|req_field|sc|group_ok|legacy_rate|resolve_rate|set_rate|fill_attrib)\(/ { p = 1 } \
+	     /^static (bool|int|void|u8) rtw_inject_(ignored_field|req_field|rts_answered|sc|group_ok|legacy_rate|resolve_rate|set_rate|fill_attrib)\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $< > $@
 	@for f in 'enum rtw_inject_rate_kind {' 'struct rtw_inject_req {' 'struct rtw_inject_rate {' \
 		'static u8 rtw_inject_ignored_field(' 'static void rtw_inject_req_field(' \
+		'static bool rtw_inject_rts_answered(' \
 		'static u8 rtw_inject_sc(' 'static bool rtw_inject_group_ok(' \
 		'static bool rtw_inject_legacy_rate(' 'static int rtw_inject_resolve_rate(' \
 		'static void rtw_inject_set_rate(' 'static void rtw_inject_fill_attrib(' \

@@ -153,6 +153,18 @@ static u8 want_retry_limit(const struct rtw_inject_req *req)
 	return req->has_tx_flags ? 12 : 0;
 }
 
+/* an RTS ahead of the frame gets a CTS: a unicast receiver (addr1) that waits for its ACK (no NOACK) */
+static bool want_rts_answered(const struct rtw_inject_req *req, const u8 *frame, unsigned int len)
+{
+	return !(req->has_tx_flags && (req->tx_flags & 0x0008)) && len >= 10 && !(frame[4] & 0x01);
+}
+
+/* the header asks for an RTS that nobody would answer: the frame goes without it, counted */
+static bool want_rts_ignored(const struct rtw_inject_req *req, const u8 *frame, unsigned int len)
+{
+	return req->has_tx_flags && (req->tx_flags & 0x0004) && !want_rts_answered(req, frame, len);
+}
+
 /*
  * The queue a frame is sent from is a field of its attributes only where
  * the driver chooses one per frame (rtw_inject_queue.h, which the Makefile
@@ -200,7 +212,8 @@ static void check_placed(const struct pkt_attrib *a, const u8 *got, const u8 *fr
 
 	/* set for every frame, from what the header asked for, never what a frame before it left behind */
 	CHECK(a->inject.sc == rate->sc);
-	CHECK(a->vcs_mode == (!req->has_tx_flags ? NONE_VCS : req->tx_flags & 0x0004 ? RTS_CTS :
+	CHECK(a->vcs_mode == (!req->has_tx_flags ? NONE_VCS :
+			      req->tx_flags & 0x0004 && want_rts_answered(req, frame, len) ? RTS_CTS :
 			      req->tx_flags & 0x0002 ? CTS_TO_SELF : NONE_VCS));
 #ifndef INJECT_TEST_NO_BEAMFORMING
 	CHECK(a->txbf_g_id == rate->group_id);
@@ -249,6 +262,7 @@ static void place_and_read(int how, const u8 *frame, unsigned int len, const str
 	_adapter ad = { .hal = { .current_band_type = BAND_ON_5G, .current_channel_bw = CHANNEL_WIDTH_80, .tx_nss = 3 } };
 	struct xmit_frame xf;
 	unsigned int room;
+	struct rtw_inject_req q;
 	u8 *base, *pframe;
 
 	if (how == PLACE_OWN) {
@@ -275,11 +289,60 @@ static void place_and_read(int how, const u8 *frame, unsigned int len, const str
 		xf.buf_addr = pframe - TXDESC_OFFSET;
 	}
 
-	FILL_ATTRIB(&ad, &xf.attrib, pframe, len, req, rate, qsel);
+	q = *req;
+	FILL_ATTRIB(&ad, &xf.attrib, pframe, len, &q, rate, qsel);
 	update_mgntframe_attrib_addr(&ad, &xf);
 
 	check_placed(&xf.attrib, pframe, frame, len, req, rate, qsel);
+	/* what it asked for and did not get: the RTS nobody answers, on top of what the fields said */
+	CHECK(q.ignored == (req->ignored | (want_rts_ignored(req, frame, len) ? RTW_INJECT_IGN_RTS : 0)));
 	free(base);
+}
+
+/*
+ * RTS and CTS-to-self by receiver and ACK policy: an RTS for a unicast
+ * frame that waits for its ACK; a frame to a group address, one with NOACK
+ * or one with no receiver address goes without the RTS, counted; a
+ * CTS-to-self for every frame that asks.
+ */
+static void test_rts(void)
+{
+	static const struct { u16 flags; u8 ra0; unsigned int len; u8 vcs; u8 ign; } c[] = {
+		{ 0x0004, 0x00, 24, RTS_CTS, 0 },
+		{ 0x0004, 0x01, 24, NONE_VCS, RTW_INJECT_IGN_RTS },
+		{ 0x0004, 0x33, 24, NONE_VCS, RTW_INJECT_IGN_RTS },
+		{ 0x000c, 0x00, 24, NONE_VCS, RTW_INJECT_IGN_RTS },
+		{ 0x0004, 0x00, 9, NONE_VCS, RTW_INJECT_IGN_RTS },
+		{ 0x0004, 0x00, 10, RTS_CTS, 0 },
+		{ 0x0002, 0x00, 24, CTS_TO_SELF, 0 },
+		{ 0x0002, 0x01, 24, CTS_TO_SELF, 0 },
+		{ 0x000a, 0x00, 24, CTS_TO_SELF, 0 },
+		{ 0x0002, 0x00, 4, CTS_TO_SELF, 0 },
+		{ 0x0006, 0x00, 24, RTS_CTS, 0 },
+		{ 0x0006, 0x01, 24, CTS_TO_SELF, RTW_INJECT_IGN_RTS },
+		{ 0x000e, 0x00, 24, CTS_TO_SELF, RTW_INJECT_IGN_RTS },
+		{ 0x0000, 0x01, 24, NONE_VCS, 0 },
+	};
+	_adapter ad = { .hal = { .current_band_type = BAND_ON_5G, .current_channel_bw = CHANNEL_WIDTH_80, .tx_nss = 3 } };
+	struct rtw_inject_rate rate = { 0 };
+	struct rtw_inject_req q;
+	struct xmit_frame xf;
+	u8 buf[TXDESC_OFFSET + WLANHDR_OFFSET + 24], *pframe;
+	unsigned int i;
+
+	for (i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+		memset(buf, 0, sizeof(buf));
+		memset(&xf, 0, sizeof(xf));
+		xf.buf_addr = buf;
+		pframe = buf + TXDESC_OFFSET;
+		pframe[4] = c[i].ra0;
+		memset(&q, 0, sizeof(q));
+		q.has_tx_flags = 1;
+		q.tx_flags = c[i].flags;
+		FILL_ATTRIB(&ad, &xf.attrib, pframe, c[i].len, &q, &rate, QSLT_MGNT);
+		CHECK(xf.attrib.vcs_mode == c[i].vcs);
+		CHECK(q.ignored == c[i].ign);
+	}
 }
 
 /* the rate forms a radiotap header can ask for, one of each kind that the resolver accepts */
@@ -766,7 +829,7 @@ static void test_fields(void)
 	/* what each request is: one bit apiece, in the byte that keeps them */
 	CHECK((RTW_INJECT_IGN_TX_POWER | RTW_INJECT_IGN_RTS_RETRIES | RTW_INJECT_IGN_ANTENNA |
 	       RTW_INJECT_IGN_SHORT_PREAMBLE | RTW_INJECT_IGN_HT_GREENFIELD | RTW_INJECT_IGN_SUBCHANNEL |
-	       RTW_INJECT_IGN_VHT_GROUP) == 0x7f);
+	       RTW_INJECT_IGN_VHT_GROUP | RTW_INJECT_IGN_RTS) == 0xff);
 }
 
 /* a descriptor field, bit by bit: dword-aligned offset in bytes, first bit, width (all fields here are under 32 bits) */
@@ -1124,7 +1187,8 @@ static void entry_one(unsigned int total, bool fcs, unsigned int raw, unsigned i
 	CHECK(shim.vif_drop == (!sent && !waits && vif ? 1u : 0u));
 	/* a frame sent without what it asked for counts once; one that waits counts when it goes */
 	CHECK(ad.xmitpriv.tx_inject_req_ignored ==
-	      (sent && (shim.req.ignored || (shim.req.vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID)) ? 1 : 0));
+	      (sent && (shim.req.ignored || (shim.req.vht_known & IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID) ||
+		      want_rts_ignored(&shim.req, frame, len)) ? 1 : 0));
 
 	shim_end_frame();
 }
@@ -1165,6 +1229,7 @@ int main(int argc, char **argv)
 	test_readers();
 	test_rates();
 	test_group();
+	test_rts();
 	test_desc();
 	test_entry();
 	for (i = 0; i < iters; i++)
