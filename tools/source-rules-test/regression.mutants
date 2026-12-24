@@ -5686,3 +5686,19 @@ perl s/\tWRITE_ONCE\(r->gen, r->gen \+ 1\);\n//
 mutant regression 3009 (mac-rxcnt.rules): the debug dump selects the counters its own way again
 file hal/hal_com.c
 perl s/\trtw_hal_mac_rxcnt_read\(padapter, c, RTW_MAC_RXCNT_ALL\);\n/\tphy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x3);\n\trtw_hal_mac_rxcnt_read(padapter, c, RTW_MAC_RXCNT_ALL);\n/
+
+mutant regression 3010 (ch-switch-cost.rules): the time of a switch takes in the wait for the switch's lock
+file core/rtw_wlan_util.c
+perl s/(\t_enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->setch_mutex\), NULL\);\n)/\tt0 = ktime_to_ns(ktime_get());\n$1/; s/\t\tt0 = ktime_to_ns\(ktime_get\(\)\);\n(\t\trtw_hal_set_chnl_bw\()/$1/
+
+mutant regression 3011 (ch-switch-cost.rules): the longest switch is the last one
+file core/rtw_wlan_util.c
+perl s/\tif \(ns > \(u64\)atomic64_read\(&d->ch_switch_ns_max\)\)\n\t\tatomic64_set/\tif (1)\n\t\tatomic64_set/
+
+mutant regression 3012 (ch-switch-cost.rules): a switch is accounted twice
+file core/rtw_wlan_util.c
+perl s/(\t\trtw_ch_switch_account\(adapter_to_dvobj\(padapter\), ktime_to_ns\(ktime_get\(\)\) - t0\);\n)/$1$1/
+
+mutant regression 3013 (ch-switch-cost.rules): the account divides a 64-bit time into microseconds
+file core/rtw_wlan_util.c
+perl s/\tatomic64_add\(ns, &d->ch_switch_ns_total\);/\tatomic64_add(ns \/ 1000, \&d->ch_switch_ns_total);/

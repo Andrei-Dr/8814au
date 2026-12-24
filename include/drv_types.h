@@ -1272,6 +1272,10 @@ struct dvobj_priv {
 #endif
 
 	_mutex setch_mutex;
+	/* the hardware channel switches under setch_mutex, its only writer, and their time in ns (set_channel_bwmode()) */
+	atomic64_t ch_switch_cnt;
+	atomic64_t ch_switch_ns_total;
+	atomic64_t ch_switch_ns_max;
 	_mutex setbw_mutex;
 	/* the initial gain registers and the gain control's record of them: rtw_hal_igi_lock() */
 	_mutex igi_mutex;

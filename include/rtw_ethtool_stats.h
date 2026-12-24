@@ -430,6 +430,19 @@ RTW_STAT(rx_mon_nophyst_single, counter, interface, frames, firmware, rtw_mon_am
 RTW_STAT(reg_chplan, gauge, device, code, policy, rtw_regd_applied_chplan(reg))	/* the channel plan in force: Realtek's channel plan ID */
 RTW_STAT(reg_country, gauge, device, code, policy, rtw_regd_applied_country(reg))	/* the country whose channel plan is in force: its two letters as one number, the first times 256 plus the second; 0 when the plan was chosen by its ID */
 
+/*
+ * The hardware channel switches of the device (set_channel_bwmode()), every
+ * one whatever asked for it: a monitor hop, a scan's next channel, a join, a
+ * channel switch announcement. Their time is that of the HAL switch alone,
+ * in ns of CLOCK_MONOTONIC: the retune, the width, the TX power tables, a
+ * calibration when one is due, the receiver re-arm; not the request's way to
+ * the command thread and back. The channel the hardware init sets and the
+ * switches of MP mode (hal_mp.c) go around it and are not counted.
+ */
+RTW_STAT(ch_switch_count, counter, device, events, policy, atomic64_read(&adapter_to_dvobj(self)->ch_switch_cnt))	/* hardware channel switches since the adapter was probed */
+RTW_STAT(ch_switch_ns_total, counter, device, ns, host, atomic64_read(&adapter_to_dvobj(self)->ch_switch_ns_total))	/* ns spent inside those switches: the total over ch_switch_count is the mean */
+RTW_STAT(ch_switch_ns_max, gauge, device, ns, host, atomic64_read(&adapter_to_dvobj(self)->ch_switch_ns_max))	/* the longest of those switches, ns */
+
 #undef RTW_STAT
 #undef RTW_STAT_RX_DROP
 #undef RTW_STAT_RX_SKIP
