@@ -120,7 +120,7 @@ guard if \(pIE->Length < TDLS_TIMEOUT_IE_END\) => goto bad_ie; before timeout_in
 guard if \(pIE->Length < TDLS_LINKID_END\) => goto bad_ie; before plinkid_ie = \(u8 \*\)pIE;
 need ^if \(pIE->Length >= 6 && _rtw_memcmp\(\(u8 \*\)pIE \+ 2, WMM_INFO_OUI, 6\) == _TRUE\) \{$
 in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS CONFIG_80211AC_VHT
-guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before rtw_tdls_process_vht_op_mode_notify\(
+guard if \(pIE->Length < TDLS_VHT_OPMODE_END\) => goto bad_ie; before opmode = pIE->data;
 
 # What the walks read in an element is read only when the element's own length
 # holds it, and an element that does not lie whole inside the frame is not
