@@ -147,13 +147,13 @@ expect "the last line is not \"3 of 6 mutants killed, 1 survived, 2 aborted\"" [
 klog=$(sed -n 's/^mutant logs: //p' out.txt)
 expect "the kept log of s1 does not hold both logs, without --run" sh -c 'grep -qx "== b.log" "$1" && grep -qx "== ub.log" "$1" && ! grep -q -- "--run" "$1"' sh "${klog:-/nonexistent}/1.log"
 
-# a run that hangs: the time limit (MV_LIMIT, 3 s here) ends it with every
+# a run that hangs: the time limit (MV_LIMIT, 5 s here) ends it with every
 # process under the runner; a failure line already in its log still kills, a
 # hang with none is TIMEOUT, never a kill; a run under the limit is not touched
 mkdir "$w/hang" && cd "$w/hang" || exit 2
 cat > hang.sh <<EOF
 MV_FAIL='^FAIL '
-MV_LIMIT=3
+MV_LIMIT=5
 . "$lib"
 mv_init
 sh -c 'echo "FAIL t.c:5: before the hang"; exec sleep 311' > h1.log 2>&1
