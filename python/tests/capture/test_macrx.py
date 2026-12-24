@@ -136,5 +136,21 @@ class Completeness(unittest.TestCase):
         self.assertEqual(out['completeness_unavailable']['code'], 'open')
 
 
+class StatedLimits(unittest.TestCase):
+    # what the totals do not cover is said where an agent reads them: the row docs and the report catalog
+    LIMITS = ('failed', 'power save', 'DBG_RX_COUNTER_DUMP', 'MP mode', '19 control transfers', 'command thread')
+
+    def test_the_reads_row_says_which_periods_no_total_covers(self):
+        doc = dict((c['name'], c['doc']) for c in M.counters['counters'])['mac_rx_reads']
+        for words in self.LIMITS:
+            self.assertIn(words, doc)
+
+    def test_the_completeness_text_says_it_can_read_high(self):
+        schema = M.schemas['CaptureReport']
+        said = ' '.join(schema['properties'][k].get('description', '') for k in macrx.FIELDS)
+        for words in self.LIMITS + ('a lower bound', 'can exceed 1'):
+            self.assertIn(words, said)
+
+
 if __name__ == '__main__':
     unittest.main()

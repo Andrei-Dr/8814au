@@ -486,3 +486,19 @@ def test_telemetry_a_bad_previous_is_invalid_and_a_vif_reads_the_adapter():
 def test_telemetry_errors_match_counters_read():
     assert call('counters.telemetry', {'ifname': 'wlan7'})['error']['code'] == 'not_found'
     assert call('counters.telemetry', {'ifname': 'wlan9'})['error']['code'] == 'not_our_driver'
+
+
+def _doc(name):
+    return dict((c['name'], c['doc']) for c in M.counters['counters'])[name]
+
+
+def test_h2c_sent_says_a_command_whose_mailbox_write_failed_counts_too():
+    # the mailbox writes' USB status is not checked: an agent must not read h2c_sent as "delivered"
+    assert 'not checked' in _doc('h2c_sent')
+
+
+def test_ch_switch_count_counts_switches_not_requests():
+    # a request for the channel in force programs nothing and is not counted
+    doc = _doc('ch_switch_count')
+    assert 'not requests' in doc
+    assert 'in force is none' in doc
