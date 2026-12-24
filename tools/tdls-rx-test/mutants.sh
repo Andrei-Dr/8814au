@@ -144,6 +144,10 @@ mutant "entry: a response taken by a direct link that answered a request again" 
 	's/\(psta->tdls_sta_state & TDLS_RESETUP_RSP_STATE\)/(psta->tdls_sta_state \& (TDLS_RESETUP_RSP_STATE | TDLS_RESETUP_CFM_STATE))/'
 mutant "entry: a confirm refused to a direct link that answered a request again" $T \
 	's/\(psta->tdls_sta_state & TDLS_RESETUP_CFM_STATE\)/(psta->tdls_sta_state \& TDLS_RESETUP_RSP_STATE)/'
+mutant "entry: a request from a group address with no entry taken" $R \
+	's/\t\t\t\/\* a group address is no peer: no entry is made for it \*\/\n\t\t\tif \(IS_MCAST\(get_sa\(ptr\)\)\) \{\n\t\t\t\tret = _FAIL;\n\t\t\t\tgoto exit;\n\t\t\t\}\n//'
+mutant "entry: a request from a station with no entry refused" $R \
+	's/if \(IS_MCAST\(get_sa\(ptr\)\)\) \{/if (!IS_MCAST(get_sa(ptr))) {/'
 
 rm -rf "$tmp"
 mv_summary

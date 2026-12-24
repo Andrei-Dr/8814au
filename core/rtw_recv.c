@@ -1133,6 +1133,12 @@ sint OnTDLS(_adapter *adapter, union recv_frame *precv_frame)
 	if (ptdls_sta == NULL) {
 		switch (*paction) {
 		case TDLS_SETUP_REQUEST:
+			/* a group address is no peer: no entry is made for it */
+			if (IS_MCAST(get_sa(ptr))) {
+				ret = _FAIL;
+				goto exit;
+			}
+			break;
 		case TDLS_DISCOVERY_REQUEST:
 			break;
 		default:
