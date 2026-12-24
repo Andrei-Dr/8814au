@@ -42,7 +42,24 @@ never RXERR_RPT_RST|BIT27|BIT\(27\)|rtw_reset_mac_rx_counters|phy_set_mac_reg
 rule a reading that does not carry the selection it was read under is not a reading of that counter
 in hal/hal_com.c rtw_hal_mac_rxcnt_read
 guard if \(\(reg \^ want\) & RTW_MAC_RXCNT_SEL_FIELD\) => continue; before ok \|= BIT\(i\);
-need return ok;
+need ^return rtw_mac_rxcnt_settle\(ok, fails, rtw_io_fail_total\(dvobj\), RTW_CANNOT_IO\(adapter\)\);$
+never ^return ok;$
+
+rule a read sequence in which a transfer failed hands on no reading: a failed read returns 0, which the read-back cannot tell from a reading of the counter whose selector is 0
+in hal/hal_com.c rtw_hal_mac_rxcnt_read
+order u32 fails = rtw_io_fail_total\(dvobj\); => reg = rtw_read32\(adapter, REG_RXERR_RPT\);
+guard if \(RTW_CANNOT_IO\(adapter\)\) => return 0; before rtw_read32\(
+guard if \(rtw_io_fail_total\(dvobj\) != fails\) => return 0; before rtw_write32\(
+
+rule a control transfer that failed, its retries spent, is counted for good, so a reader can tell a failed read from a reading
+in os_dep/linux/usb_ops_linux.c usbctrl_vendorreq
+guard if \(status != len\) => ATOMIC_INC\(&pdvobjpriv->io_fail_total\);
+never io_fail_total, 0|ATOMIC_SET\(&pdvobjpriv->io_fail_total|ATOMIC_DEC\(&pdvobjpriv->io_fail_total
+
+rule a tick whose read handed on no reading is no read of the totals
+in hal/hal_com.c rtw_hal_mac_rxcnt_tick
+guard if \(ok\) => r->reads = r->reads \+ 1;
+count 1 r->reads = r->reads \+ 1;
 
 rule a hardware init starts the totals from a base before the watchdog may run again, in each definition of the init
 # hal_intf.c defines rtw_hal_init() twice, under CONFIG_NEW_NETDEV_HDL and in its #else, and this

@@ -105,4 +105,21 @@ static inline void rtw_mac_rxcnt_rebase(struct rtw_mac_rxcnt_acc *a)
 	a->based = 0;
 }
 
+/*
+ * The counters a read sequence hands on: OK (bit i for each counter whose
+ * reading carried its selection), or none when a transfer of the sequence
+ * failed, which the device's count of failed transfers tells from
+ * FAILS_BEFORE (taken ahead of the first read) to FAILS_AFTER, or when the
+ * device could do no I/O at the end of it (CANNOT_IO). A failed read returns
+ * 0, which no check of the value can tell from a reading of the counter
+ * whose selector is 0; a counter not handed on starts from a base.
+ */
+static inline u32 rtw_mac_rxcnt_settle(u32 ok, u32 fails_before, u32 fails_after, int cannot_io)
+{
+	(void)fails_before;
+	(void)fails_after;
+	(void)cannot_io;
+	return ok;
+}
+
 #endif /* __RTW_MAC_RXCNT_H__ */

@@ -181,6 +181,49 @@ static void test_plan(void)
 	CHECK(RTW_MAC_RXCNT_ALL == 12);
 }
 
+/*
+ * A failed read of the selector-0 counter (OK_OFDM) reads 0 and still passes
+ * the read-back; only the count of failed transfers tells it, and then the
+ * whole sequence is handed on as no reading, each total starting from a base.
+ */
+static void test_settle(void)
+{
+	const u32 all = (1U << RTW_MAC_RXCNT_NUM) - 1;
+	const u32 ofdm = BIT(RTW_MAC_RXCNT_OK_OFDM);
+	u32 want = rtw_mac_rxcnt_select(0x0u, rtw_mac_rxcnt_sel(RTW_MAC_RXCNT_OK_OFDM));
+	struct rtw_mac_rxcnt_acc a = { 0 };
+
+	/* the failed read's 0 carries selector 0: the read-back takes it */
+	CHECK(((0x0u ^ want) & RTW_MAC_RXCNT_SEL_FIELD) == 0);
+
+	/* no failure, the device up: the readings as read */
+	CHECK(rtw_mac_rxcnt_settle(all, 7, 7, 0) == all);
+	CHECK(rtw_mac_rxcnt_settle(ofdm, 7, 7, 0) == ofdm);
+	CHECK(rtw_mac_rxcnt_settle(0, 7, 7, 0) == 0);
+	/* one failure in the sequence: none of them */
+	CHECK(rtw_mac_rxcnt_settle(all, 7, 8, 0) == 0);
+	CHECK(rtw_mac_rxcnt_settle(ofdm, 7, 9, 0) == 0);
+	/* the count wrapped across the sequence: still a failure */
+	CHECK(rtw_mac_rxcnt_settle(all, 0xFFFFFFFFu, 0, 0) == 0);
+	/* the device can do no I/O at the end: none */
+	CHECK(rtw_mac_rxcnt_settle(all, 7, 7, 1) == 0);
+	CHECK(rtw_mac_rxcnt_settle(all, 7, 8, 1) == 0);
+
+	/* what the tick does with it: a total about to gain a lap gains nothing */
+	rtw_mac_rxcnt_add(&a, 0x80000, W20);
+	rtw_mac_rxcnt_add(&a, 0x80010, W20);
+	CHECK(a.total == 0x10);
+	if (rtw_mac_rxcnt_settle(ofdm, 7, 8, 0) & ofdm)
+		rtw_mac_rxcnt_add(&a, 0x0, W20);
+	else
+		rtw_mac_rxcnt_rebase(&a);
+	CHECK(a.total == 0x10);
+	rtw_mac_rxcnt_add(&a, 0x80020, W20);
+	CHECK(a.total == 0x10);
+	rtw_mac_rxcnt_add(&a, 0x80025, W20);
+	CHECK(a.total == 0x15);
+}
+
 int main(void)
 {
 	test_base();
@@ -190,6 +233,7 @@ int main(void)
 	test_total_64();
 	test_select();
 	test_plan();
+	test_settle();
 
 	printf("%lu of %lu checks failed\n", t_failures, t_checks);
 	return t_failures ? 1 : 0;
