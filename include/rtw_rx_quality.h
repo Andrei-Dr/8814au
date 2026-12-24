@@ -107,9 +107,6 @@ static inline void rtw_rx_qual_decode(const u8 *physt, u8 rate, u8 rx_paths, str
 	s8 v;
 
 	memset(q, 0, sizeof(*q));
-	/* NOT WIRED YET: no value is read, as the driver hands on none of them today */
-	return;
-
 	if (!physt || rate <= RTW_RX_QUAL_RATE_CCK_LAST || rate > RTW_RX_QUAL_RATE_VHT_LAST)
 		return;
 

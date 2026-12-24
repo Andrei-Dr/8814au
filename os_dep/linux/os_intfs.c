@@ -205,6 +205,19 @@ int rtw_dynamic_agg_enable = 1;
 module_param(rtw_dynamic_agg_enable, int, 0644);
 
 /*
+ * Monitor mode: 1 puts what the chip measured of a frame beyond its power
+ * behind the frame's radiotap fields, in a vendor namespace: the SNR of each
+ * receive path, the EVM of each stream and the frequency offset
+ * (rtw_rx_quality.h, rtw_rx_radiotap.h). Only for a frame with a PHY status
+ * of its own that is no CCK frame; the header of such a frame grows by up to
+ * 27 bytes. Off, no header changes and a received frame pays one test in the
+ * walk of its transfer. Read once per transfer; can be written at run time.
+ */
+int rtw_mon_phy_quality;
+module_param(rtw_mon_phy_quality, int, 0644);
+MODULE_PARM_DESC(rtw_mon_phy_quality, "Monitor mode: 1 = a frame with a PHY status of its own (no CCK frame, no MPDU of an A-MPDU but the first) carries the SNR per receive path, the EVM per stream and the frequency offset the chip measured, in a radiotap vendor namespace (layout: include/rtw_rx_radiotap.h); 0 (default) = no radiotap header changes");
+
+/*
  * Monitor mode: only the first MPDU of an A-MPDU arrives with a PHY status.
  * By default the MPDUs behind it are delivered without signal, bandwidth and
  * A-MPDU status. 1 gives them the values, the channel and the A-MPDU

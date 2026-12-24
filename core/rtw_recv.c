@@ -5550,9 +5550,11 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	u8 xfer_ch = GET_PRIMARY_ADAPTER(padapter)->recvpriv.rx_walk_ch;
 	bool vif_hdr;
 	struct sk_buff *copy = NULL;
-	u8 hdr_buf[RTW_RX_RTAP_MAX_LEN];
+	u8 hdr_buf[RTW_RX_RTAP_QUAL_MAX_LEN];
 	unsigned int rt_len, i;
 	u8 *ptr;
+	/* the walk of its transfer, which keeps the frame's quality values where the user asked for them (rtw_rx_quality.h) */
+	const struct recv_priv *walk = &GET_PRIMARY_ADAPTER(padapter)->recvpriv;
 
 	*vif_skb = NULL;
 
@@ -5594,6 +5596,15 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 			pHalData->odmpriv.rx_ant_status,
 			pattrib->phy_info.rx_pwr, mf.phy.chain_signal);
 	}
+	/*
+	 * SNR, EVM and frequency offset, where the user asked: of a frame that
+	 * has its own bandwidth and signal, from the same PHY status, and only
+	 * where that holds a measurement (a CCK frame's holds none). They are
+	 * the frame's own: no part of what the rule hands on to the MPDUs
+	 * behind a first one.
+	 */
+	if (unlikely(walk->rx_walk_qual_on) && pattrib->physt && pattrib->bw < CHANNEL_WIDTH_MAX && walk->rx_walk_qual.valid)
+		rtap.qual = &walk->rx_walk_qual;
 	/*
 	 * A frame of a new monitor session finds no A-MPDU of the one before.
 	 * The read barrier pairs with rtw_mon_ampdu_new_session(): the number

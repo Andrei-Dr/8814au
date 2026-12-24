@@ -174,6 +174,16 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	BUILD_BUG_ON(RTL8814A_RX_FCS_LEN != IEEE80211_FCS_LEN);
 	/* the PHY status parser reads this struct out of the driver-info span */
 	BUILD_BUG_ON(sizeof(struct phy_status_rpt_8812) > RTL8814A_RX_PHYST_SIZE);
+	/* rtw_rx_quality.h reads its values at the places of that struct's fields */
+	BUILD_BUG_ON(RTW_RX_QUAL_PHYST_LEN > RTL8814A_RX_PHYST_SIZE);
+	BUILD_BUG_ON(offsetof(struct phy_status_rpt_8812, cfosho) != RTW_RX_QUAL_OFF_CFO_SHORT);
+	BUILD_BUG_ON(offsetof(struct phy_status_rpt_8812, cfotail) != RTW_RX_QUAL_OFF_CFO_TAIL);
+	BUILD_BUG_ON(offsetof(struct phy_status_rpt_8812, rxevm) != RTW_RX_QUAL_OFF_EVM_AB);
+	BUILD_BUG_ON(offsetof(struct phy_status_rpt_8812, rxsnr) != RTW_RX_QUAL_OFF_SNR_AB);
+	BUILD_BUG_ON(offsetof(struct phy_status_rpt_8812, rxevm_cd) != RTW_RX_QUAL_OFF_EVM_CD);
+	BUILD_BUG_ON(offsetof(struct phy_status_rpt_8812, csi_current) != RTW_RX_QUAL_OFF_SNR_CD);
+	BUILD_BUG_ON(offsetof(struct phy_status_rpt_8812, sigevm) != RTW_RX_QUAL_OFF_SIG_EVM);
+	BUILD_BUG_ON(offsetof(struct phy_status_rpt_8812, sigevm) >= RTW_RX_QUAL_PHYST_LEN);
 
 #ifdef CONFIG_USE_USB_BUFFER_ALLOC_RX
 	pskb = NULL;
@@ -192,6 +202,8 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	if (rtw_hal_rcr_check(padapter, RCR_APPFCS))
 		fcs_len = IEEE80211_FCS_LEN;
 #endif
+	/* whether its frames get their quality values (rtw_rx_quality.h): read once, so the frames of a transfer are treated alike */
+	precvpriv->rx_walk_qual_on = READ_ONCE(rtw_mon_phy_quality) != 0;
 	/*
 	 * Monitor mode asks the MAC for ICV-error frames (RCR_AICV) and, while
 	 * a monitor interface wants them, for FCS-error frames (RCR_ACRC32); it
@@ -243,6 +255,11 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 		}
 
 		recvframe_put(precvframe, pkt.len);
+
+		/* off, this test is all a frame pays; on, every frame's values are written, none for one without a PHY status */
+		if (unlikely(precvpriv->rx_walk_qual_on))
+			rtw_rx_qual_decode(pkt.phy_status, precvframe->u.hdr.attrib.data_rate,
+					   GET_HAL_DATA(padapter)->odmpriv.rx_ant_status, &precvpriv->rx_walk_qual);
 
 		/* phydm takes the PHY status through a non-const pointer */
 		pre_recv_entry(precvframe, (u8 *)pkt.phy_status);

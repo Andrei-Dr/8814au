@@ -8,6 +8,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Change | Commit |
 |:---|:---|
 | `get_channel` op: `iw dev <if> info` and `iwconfig` report the channel, width and center frequency (upstream #156) | b5f27b2 |
+| `rtw_mon_phy_quality=1` (off by default, can be changed at run time) gives a monitor capture what the chip measures of a frame beyond its power and the driver dropped: the signal-to-noise ratio of each of the four receive paths, the error vector magnitude of each spatial stream and the carrier frequency offset, in a radiotap vendor namespace behind the frame's other fields (a reader that does not know the namespace skips it). Only for a frame with a PHY status of its own: no CCK frame, and of an A-MPDU the first MPDU only; each value has a bit that says it is a measurement. Off, no header changes (tested in user space (`tools/rx-quality-test`) with mutants; the places that use it by source checks) | |
 | No kernel WARNING on every monitor channel set (dropped a `cfg80211_ch_switch_notify` call) | 79e8fda |
 | 80 MHz monitor channels tune the correct primary channel; invalid 80 MHz requests are refused | b82fafe |
 | Monitor capture keeps third-party data frames after any `ip link set down/up`, injection selftest, scan attempt or module reload (the RX filters used to close) | 52bfd4d, 4f16fee, 0a9ef67; 2f96b33 (resume and first open in monitor, code review only) |

@@ -90,6 +90,8 @@
 /* Bridge-Tunnel header (for EtherTypes ETH_P_AARP and ETH_P_IPX) */
 extern u8 rtw_bridge_tunnel_header[];
 extern u8 rtw_rfc1042_header[];
+/* 1: a monitor frame with a PHY status of its own carries its SNR, EVM and frequency offset (rtw_rx_quality.h) */
+extern int rtw_mon_phy_quality;
 
 
 /*
@@ -605,6 +607,16 @@ struct recv_priv {
 	 */
 	struct rtw_mon_ampdu mon_ampdu[RTW_MON_AMPDU_IFS];
 	atomic64_t	mon_ampdu_cnt[RTW_MON_AMPDU_CNT_NUM];
+	/*
+	 * The quality values of the frame being walked (rtw_rx_quality.h), and
+	 * whether the frames of this transfer get any: rtw_mon_phy_quality as
+	 * the walk read it ahead of the transfer's first frame. While it is
+	 * set the walk writes the values for every frame, none for one without
+	 * a PHY status, before it hands the frame on; the monitor delivery,
+	 * which runs inside that walk, reads them only while it is set.
+	 */
+	struct rtw_rx_qual rx_walk_qual;
+	u8	rx_walk_qual_on;
 	/*
 	 * The monitor session: changed by rtw_mon_ampdu_new_session() where
 	 * one begins or ends (a mode change, open and close, a reset of the

@@ -147,8 +147,7 @@ static inline unsigned int rtw_rx_rtap_build(const struct rtw_rx_rtap *in, u8 *b
 	u8 chains = in->chain_mask & ((1u << RTW_RX_RTAP_CHAINS) - 1);
 	unsigned int words = 1, len, i, left;
 	const struct rtw_rx_qual *qual = in->qual;
-	/* NOT WIRED YET: the values are not written, as the driver writes none of them today */
-	unsigned int vendor = 0;
+	unsigned int vendor = qual ? 1 : 0;
 	u16 chan_flags = in->chan_band;
 	u16 known;
 
@@ -157,7 +156,8 @@ static inline unsigned int rtw_rx_rtap_build(const struct rtw_rx_rtap *in, u8 *b
 	for (i = 0; i < RTW_RX_RTAP_CHAINS; i++)
 		if (chains & (1u << i))
 			words++;
-	len = 4 + 4 * (words + vendor);
+	len = 4 + 4 * words;
+	len += 4 * vendor;
 
 	/* flags */
 	buf[len++] = in->flags;
@@ -279,14 +279,14 @@ static inline unsigned int rtw_rx_rtap_build(const struct rtw_rx_rtap *in, u8 *b
 	/* presence words: the common fields, then one word per chain; the last of them names the vendor's, which follows */
 	if (left)
 		present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_NAMESPACE);
-	else if (vendor)
+	if (!left && vendor)
 		present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_VENDOR_NAMESPACE);
 	rtw_rx_rtap_put32(buf + 4, present);
 	for (i = 1; i < words; i++) {
 		present = (1u << RTW_RTAP_DBM_ANTSIGNAL) | (1u << RTW_RTAP_ANTENNA);
 		if (--left)
 			present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_NAMESPACE);
-		else if (vendor)
+		if (!left && vendor)
 			present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_VENDOR_NAMESPACE);
 		rtw_rx_rtap_put32(buf + 4 + 4 * i, present);
 	}

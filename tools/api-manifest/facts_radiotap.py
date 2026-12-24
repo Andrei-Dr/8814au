@@ -8,7 +8,12 @@ loop over chains), with the condition it is set under ("always" when none),
 and the RTW_RTAP_* bit numbers and limits of that header. A field the builder
 never sets (TSFT, for one) is absent from the list: a reader of this file
 knows it is never delivered. From fill_radiotap_hdr() in core/rtw_recv.c:
-the radiotap flags bits it sets and the condition of each.
+the radiotap flags bits it sets and the condition of each. Where the header
+has the vendor namespace bit, "vendor": the namespace the builder writes
+behind the radiotap fields (OUI, sub-namespace, the bit of its one field, the
+length of that field and of the longest header with it), and from
+include/rtw_rx_quality.h the bits of the field's valid mask. null when the
+builder writes no vendor namespace.
 
 TX, from rtw_inject_parse_radiotap() in core/rtw_xmit.c: the radiotap fields
 it has a case for, and every IEEE80211_RADIOTAP_* flag or known bit the file
@@ -28,6 +33,7 @@ class FactsError(Exception):
 
 
 HDR = 'include/rtw_rx_radiotap.h'
+QUAL = 'include/rtw_rx_quality.h'
 RECV = 'core/rtw_recv.c'
 XMIT = 'core/rtw_xmit.c'
 
@@ -39,6 +45,30 @@ def _when(text, off):
         if ctrl == 'else':
             return 'else'
     return 'always'
+
+
+def _vendor(root, text, bits):
+    """The vendor namespace of the quality values, None when the header has no vendor namespace bit. Fails closed
+    on a header that has the bit and not every constant of the namespace."""
+    if 'VENDOR_NAMESPACE' not in bits:
+        return None
+    val = {}
+    for name in ('RTW_RX_RTAP_OUI_0', 'RTW_RX_RTAP_OUI_1', 'RTW_RX_RTAP_OUI_2', 'RTW_RX_RTAP_QUAL_SUBNS',
+                 'RTW_RX_RTAP_QUAL_FIELD', 'RTW_RX_RTAP_QUAL_LEN', 'RTW_RX_RTAP_QUAL_MAX_LEN'):
+        m = re.search(r'^#define\s+%s\s+(0x[0-9a-fA-F]+|\d+)\s*$' % name, text, re.M)
+        if not m:
+            raise FactsError('%s: a vendor namespace bit and no %s' % (HDR, name))
+        val[name] = int(m.group(1), 0)
+    qtext = ctext.strip_comments(ctext.read(root, QUAL))
+    valid = {}
+    for m in re.finditer(r'^#define\s+RTW_RX_QUAL_V_([A-Z_]+)\s+(\d+)\s*$', qtext, re.M):
+        valid[m.group(1).lower()] = int(m.group(2))
+    if not valid:
+        raise FactsError('%s: no RTW_RX_QUAL_V_* bit of the valid mask' % QUAL)
+    return {'oui': '%02x:%02x:%02x' % (val['RTW_RX_RTAP_OUI_0'], val['RTW_RX_RTAP_OUI_1'], val['RTW_RX_RTAP_OUI_2']),
+            'sub_namespace': val['RTW_RX_RTAP_QUAL_SUBNS'], 'field': val['RTW_RX_RTAP_QUAL_FIELD'],
+            'len': val['RTW_RX_RTAP_QUAL_LEN'], 'max_len': val['RTW_RX_RTAP_QUAL_MAX_LEN'],
+            'valid_bits': dict(sorted(valid.items(), key=lambda kv: kv[1]))}
 
 
 def _rx(root):
@@ -79,7 +109,7 @@ def _rx(root):
         flags.append({'flag': m.group(1), 'when': _when(rtext, m.start())})
     return {'max_len': lim['RTW_RX_RTAP_MAX_LEN'], 'chains': lim['RTW_RX_RTAP_CHAINS'],
             'bits': {k.lower(): v for k, v in sorted(bits.items(), key=lambda kv: kv[1])},
-            'fields': fields, 'flags': flags}
+            'fields': fields, 'flags': flags, 'vendor': _vendor(root, text, bits)}
 
 
 def _tx(root):
