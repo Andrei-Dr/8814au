@@ -13,7 +13,9 @@
 #                       radiotap header asks for over every value of its
 #                       fields, the entry on frames of every length from none
 #                       up placed every way it places them, and ITERS random
-#                       transfers of short frames, under ASan and UBSan
+#                       transfers of short frames, under ASan and UBSan; and
+#                       make untouched: a frame that asks for no newer field
+#                       built byte for byte as 31b3976ea built it
 #   make mutants        proof that the tests can fail: every change mutants.sh
 #                       makes to the header or to the driver must fail the run
 #
@@ -38,11 +40,49 @@ OUT := inject_raw_test
 OUT_NOBF := inject_raw_test_nobf
 EXTRACTS := $(GEN)/xmit_extract.h $(GEN)/mlme_extract.h $(GEN)/rate_extract.h $(GEN)/entry_extract.h $(GEN)/desc_extract.h
 
-.PHONY: check raw-sites mutants clean
+.PHONY: check raw-sites mutants clean untouched untouched-record
 
-check: raw-sites $(OUT) $(OUT_NOBF)
+check: raw-sites $(OUT) $(OUT_NOBF) untouched
 	./$(OUT) $(ITERS) $(SEED)
 	./$(OUT_NOBF) $(ITERS) $(SEED)
+
+# An injected frame that asks for none of the newer fields, against the tree
+# it was first sent from: untouched.c, built from this tree, must print the
+# lines it printed built from 31b3976ea, byte for byte (untouched.31b3976ea.txt,
+# written by make untouched-record BASE=<a git archive of 31b3976ea>).
+UNTOUCHED := untouched_test
+UNTOUCHED_BASE := 31b3976ea
+UNTOUCHED_EXTRACTS := $(GEN)/xmit_common.h $(GEN)/mlme_extract.h $(GEN)/rate_extract.h $(GEN)/desc_extract.h
+
+$(UNTOUCHED): untouched.c shim.h $(UNTOUCHED_EXTRACTS) $(INC)/rtw_inject_raw.h $(INC)/rtw_mgnt_agg.h $(QUEUE_H)
+	$(CC) $(CFLAGS) -o $@ untouched.c
+
+untouched: $(UNTOUCHED)
+	$(abspath $(UNTOUCHED)) > $(GEN)/untouched.out
+	@diff -u untouched.$(UNTOUCHED_BASE).txt $(GEN)/untouched.out > $(GEN)/untouched.diff || \
+		{ head -20 $(GEN)/untouched.diff; echo "untouched: a frame that asks for no newer field is not built as at $(UNTOUCHED_BASE)"; exit 1; }
+	@echo "untouched: $$(wc -l < $(GEN)/untouched.out | tr -d ' ') frames built as at $(UNTOUCHED_BASE), byte for byte"
+
+untouched-record:
+	@[ -f "$(BASE)/core/rtw_xmit.c" ] || { echo "untouched-record: BASE=<a git archive of $(UNTOUCHED_BASE)>"; exit 2; }
+	$(MAKE) INC=$(abspath $(BASE))/include CORE=$(abspath $(BASE))/core HAL=$(abspath $(BASE))/hal \
+		GEN=$(abspath $(GEN))/base UNTOUCHED=$(abspath $(GEN))/base/$(UNTOUCHED) $(abspath $(GEN))/base/$(UNTOUCHED)
+	$(abspath $(GEN))/base/$(UNTOUCHED) > untouched.$(UNTOUCHED_BASE).txt
+
+# The readers above as both trees have them, for untouched.c: the cut of
+# xmit_extract.h without the radiotap field reader (the requests here are
+# filled by hand), required to hold only what 31b3976ea has.
+$(GEN)/xmit_common.h: $(CORE)/rtw_xmit.c
+	@mkdir -p $(GEN)
+	awk '/^#define RTW_INJECT_(SEQ_END|FCS_LEN|RETRY_LIMIT_MAX|RETRY_LIMIT_ACK|IGN_[A-Z_]+|GROUP_ID_MAX|PARTIAL_AID_MAX)[ \t]/ { print } \
+	     /^enum rtw_inject_rate_kind \{/ || /^struct rtw_inject_(req|rate) \{/ { s = 1 } \
+	     s { print } s && /^};/ { s = 0; print "" } \
+	     /^static (bool|int|void|u8) rtw_inject_(rts_answered|sc|group_ok|legacy_rate|resolve_rate|set_rate|fill_attrib)\(/ { p = 1 } \
+	     p { print } p && /^}/ { p = 0; print "" }' $< > $@
+	@for f in 'enum rtw_inject_rate_kind {' 'struct rtw_inject_req {' 'struct rtw_inject_rate {' \
+		'static bool rtw_inject_legacy_rate(' 'static int rtw_inject_resolve_rate(' \
+		'static void rtw_inject_set_rate(' 'static void rtw_inject_fill_attrib(' '#define RTW_INJECT_SEQ_END'; do \
+		grep -qF "$$f" $@ || { echo "xmit_common.h: $$f not found in $<"; rm -f $@; exit 1; }; done
 
 # Source checks: what the tests take from the driver.
 #
@@ -122,10 +162,11 @@ $(GEN)/xmit_extract.h: $(CORE)/rtw_xmit.c
 	awk '/^#define RTW_INJECT_(SEQ_END|FCS_LEN|RETRY_LIMIT_MAX|RETRY_LIMIT_ACK|IGN_[A-Z_]+|GROUP_ID_MAX|PARTIAL_AID_MAX)[ \t]/ { print } \
 	     /^enum rtw_inject_rate_kind \{/ || /^struct rtw_inject_(req|rate) \{/ { s = 1 } \
 	     s { print } s && /^};/ { s = 0; print "" } \
-	     /^static (bool|int|void|u8) rtw_inject_(ignored_field|req_field|sc|group_ok|legacy_rate|resolve_rate|set_rate|fill_attrib)\(/ { p = 1 } \
+	     /^static (bool|int|void|u8) rtw_inject_(ignored_field|req_field|req_done|rts_answered|sc|group_ok|legacy_rate|resolve_rate|set_rate|fill_attrib)\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $< > $@
 	@for f in 'enum rtw_inject_rate_kind {' 'struct rtw_inject_req {' 'struct rtw_inject_rate {' \
 		'static u8 rtw_inject_ignored_field(' 'static void rtw_inject_req_field(' \
+		'static void rtw_inject_req_done(' 'static bool rtw_inject_rts_answered(' \
 		'static u8 rtw_inject_sc(' 'static bool rtw_inject_group_ok(' \
 		'static bool rtw_inject_legacy_rate(' 'static int rtw_inject_resolve_rate(' \
 		'static void rtw_inject_set_rate(' 'static void rtw_inject_fill_attrib(' \
@@ -169,4 +210,4 @@ mutants:
 	sh mutants.sh
 
 clean:
-	rm -rf $(OUT) $(OUT_NOBF) gen *.dSYM mutant.*
+	rm -rf $(OUT) $(OUT_NOBF) $(UNTOUCHED) gen *.dSYM mutant.*

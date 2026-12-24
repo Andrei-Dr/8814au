@@ -24,7 +24,7 @@ iters=${MUTANT_ITERS:-2000}
 # "main.c:<line>: <check>"), the source check's (Makefile:58, :65, :71 and :94
 # print "raw-sites: ..."), or a sanitizer report, which names the fault (the
 # test is built with -fsanitize, Makefile:30 and :34)
-MV_FAIL='^main\.c:[0-9]+: |^raw-sites: '
+MV_FAIL='^main\.c:[0-9]+: |^raw-sites: |^untouched: '
 MV_FAIL=$MV_FAIL'|^==[0-9]+==ERROR: (Address|Leak)Sanitizer|: runtime error: '
 . ../lib/mutant-verdict.sh
 mv_init
@@ -65,7 +65,7 @@ mutant() {
 		mv_judge "$name" "$rc" "$tmp/sites.log"
 		return
 	fi
-	if ! mk WARN=-w "$tmp/t" "$tmp/tn" >"$tmp/build.log" 2>&1; then
+	if ! mk WARN=-w UNTOUCHED="$tmp/u" "$tmp/t" "$tmp/tn" "$tmp/u" >"$tmp/build.log" 2>&1; then
 		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
@@ -76,13 +76,19 @@ mutant() {
 		sh -c '"$0" "$1" >"$2" 2>&1' "$tmp/tn" "$iters" "$tmp/run.log" 2>/dev/null
 		rc=$?
 	fi
+	# then a frame that asks for no newer field, against the lines 31b3976ea printed
+	if [ "$rc" = 0 ]; then
+		mk WARN=-w UNTOUCHED="$tmp/u" untouched >"$tmp/run.log" 2>&1
+		rc=$?
+	fi
 	mv_judge "$name" "$rc" "$tmp/run.log"
 }
 
 # the baseline first: a scratch copy that fails without a mutation would "kill" every mutant
 scratch
-if ! mk raw-sites >"$tmp/sites.log" 2>&1 || ! mk WARN=-w "$tmp/t" "$tmp/tn" >"$tmp/build.log" 2>&1 ||
-   ! "$tmp/t" "$iters" >"$tmp/run.log" 2>&1 || ! "$tmp/tn" "$iters" >>"$tmp/run.log" 2>&1; then
+if ! mk raw-sites >"$tmp/sites.log" 2>&1 || ! mk WARN=-w UNTOUCHED="$tmp/u" "$tmp/t" "$tmp/tn" "$tmp/u" >"$tmp/build.log" 2>&1 ||
+   ! "$tmp/t" "$iters" >"$tmp/run.log" 2>&1 || ! "$tmp/tn" "$iters" >>"$tmp/run.log" 2>&1 ||
+   ! mk WARN=-w UNTOUCHED="$tmp/u" untouched >>"$tmp/run.log" 2>&1; then
 	echo "BASELINE the scratch copy fails without a mutation (see $tmp/sites.log, $tmp/build.log, $tmp/run.log)"
 	exit 2
 fi
@@ -329,9 +335,9 @@ mutant "sub-channel not set on the frame" $X \
 
 # RTS/CTS and CTS-to-self
 mutant "RTS asked for, CTS-to-self set" $X \
-	's/(F_TX_RTS\)\)\n\t\tpattrib->vcs_mode = )RTS_CTS;/${1}CTS_TO_SELF;/'
+	's/(\tif \(rts\)\n\t\tpattrib->vcs_mode = )RTS_CTS;/${1}CTS_TO_SELF;/'
 mutant "CTS-to-self over RTS when both are asked for" $X \
-	's/IEEE80211_RADIOTAP_F_TX_RTS\)\)\n\t\tpattrib->vcs_mode = RTS_CTS;/IEEE80211_RADIOTAP_F_TX_RTS) \&\& !(req->tx_flags \& IEEE80211_RADIOTAP_F_TX_CTS))\n\t\tpattrib->vcs_mode = RTS_CTS;/'
+	's/\trts = req->has_tx_flags && \(req->tx_flags & IEEE80211_RADIOTAP_F_TX_RTS\);/\trts = req->has_tx_flags \&\& (req->tx_flags \& IEEE80211_RADIOTAP_F_TX_RTS) \&\& !(req->tx_flags \& IEEE80211_RADIOTAP_F_TX_CTS);/'
 mutant "CTS-to-self not set" $X \
 	's/(F_TX_CTS\)\)\n\t\tpattrib->vcs_mode = )CTS_TO_SELF;/${1}NONE_VCS;/'
 mutant "protection left from the frame before" $X \
@@ -368,5 +374,42 @@ mutant "a frame in its own buffer held after it went out" $X \
 	's/(\trtw_inject_tstamp_hold\(&pmgntframe->pxmitbuf->inject_tstamp, skb\);\n)(.*?\n)(sent:\n)/$2$1$3/s'
 mutant "a frame that filled a shared transfer held after it went out" $X \
 	's/(\t\t\trtw_inject_tstamp_hold\(&pxmitbuf->inject_tstamp, skb\);\n)(.*?)(\t\t\tif \(full\)\n\t\t\t\trtw_hal_mgnt_agg_xmit\(padapter\);\n)/$2$3$1/s'
+
+# an RTS no station answers, and what a replayed capture carries
+mutant "an RTS for a frame to a group address" $X \
+	's/return len >= 4 \+ ETH_ALEN && !IS_MCAST\(GetAddr1Ptr\(pframe\)\);/return len >= 4 + ETH_ALEN;/'
+mutant "an RTS for a frame sent with NOACK" $X \
+	's/\tif \(req->has_tx_flags && \(req->tx_flags & IEEE80211_RADIOTAP_F_TX_NOACK\)\)\n\t\treturn _FALSE;\n\treturn len >= 4/\treturn len >= 4/'
+mutant "an RTS for a frame with no receiver address" $X \
+	's/return len >= 4 \+ ETH_ALEN &&/return len >= 4 + ETH_ALEN - 1 \&\&/'
+mutant "no RTS for the shortest frame that names its receiver" $X \
+	's/return len >= 4 \+ ETH_ALEN &&/return len >= 4 + ETH_ALEN + 1 \&\&/'
+mutant "an RTS nobody answers left out and not counted" $X \
+	's/\t\treq->ignored \|= RTW_INJECT_IGN_RTS;\n//'
+mutant "an RTS nobody answers counted and sent all the same" $X \
+	's/(\t\treq->ignored \|= RTW_INJECT_IGN_RTS;\n)\t\trts = _FALSE;\n/$1/'
+mutant "the CTS-to-self asked for left out with an RTS nobody answers" $X \
+	's/\t\trts = _FALSE;\n\t\}\n\tif \(rts\)\n\t\tpattrib->vcs_mode = RTS_CTS;\n\telse if \(req->has_tx_flags/\t\trts = _FALSE;\n\t\tpattrib->vcs_mode = NONE_VCS;\n\t\treturn;\n\t}\n\tif (rts)\n\t\tpattrib->vcs_mode = RTS_CTS;\n\telse if (req->has_tx_flags/'
+mutant "a replayed capture's antenna field and short preamble counted" $X \
+	's/\tif \(!req->has_tx_flags\)\n\t\treq->ignored &= ~\(RTW_INJECT_IGN_ANTENNA/\tif (0)\n\t\treq->ignored \&= ~(RTW_INJECT_IGN_ANTENNA/'
+mutant "a sender's antenna field and short preamble passed over" $X \
+	's/\tif \(!req->has_tx_flags\)\n\t\treq->ignored &= ~\(RTW_INJECT_IGN_ANTENNA/\tif (1)\n\t\treq->ignored \&= ~(RTW_INJECT_IGN_ANTENNA/'
+mutant "a replayed capture's short preamble counted" $X \
+	's/~\(RTW_INJECT_IGN_ANTENNA \| RTW_INJECT_IGN_SHORT_PREAMBLE\)/~(RTW_INJECT_IGN_ANTENNA)/'
+mutant "a replayed capture's other requests passed over too" $X \
+	's/~\(RTW_INJECT_IGN_ANTENNA \| RTW_INJECT_IGN_SHORT_PREAMBLE\)/~(RTW_INJECT_IGN_ANTENNA | RTW_INJECT_IGN_SHORT_PREAMBLE | RTW_INJECT_IGN_TX_POWER)/'
+
+
+# a frame that asks for none of the newer fields is built as at 31b3976ea: each of these makes it differ
+mutant "an untouched 20 MHz frame gets a bandwidth and a sub-channel" $U \
+	's/if \(pattrib->bwmode != CHANNEL_WIDTH_20 \|\| pattrib->inject\.sc\)/if (pattrib->bwmode != CHANNEL_WIDTH_20 || !pattrib->inject.sc)/'
+mutant "an untouched frame gets a sub-channel" $X \
+	's/\tpattrib->inject\.sc = rate->sc;/\tpattrib->inject.sc = rate->sc | 1;/'
+mutant "an untouched frame gets CTS-to-self" $X \
+	's/(\tif \(rts\)\n\t\tpattrib->vcs_mode = RTS_CTS;\n\telse if \(req->has_tx_flags[^\n]*\n\t\tpattrib->vcs_mode = CTS_TO_SELF;\n\telse\n\t\tpattrib->vcs_mode = )NONE_VCS;/${1}CTS_TO_SELF;/'
+mutant "an untouched frame gets a VHT group" $X \
+	's/\tpattrib->txbf_g_id = rate->group_id;/\tpattrib->txbf_g_id = rate->group_id + 1;/'
+mutant "an untouched frame keeps its stale protection" $X \
+	's/(\t\tpattrib->vcs_mode = CTS_TO_SELF;\n)\telse\n\t\tpattrib->vcs_mode = NONE_VCS;\n/$1/'
 
 mv_summary

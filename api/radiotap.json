@@ -208,12 +208,14 @@
       {
         "request": "antenna",
         "fields": ["antenna"],
-        "when": "always"
+        "when": "always",
+        "unless": "!req->has_tx_flags"
       },
       {
         "request": "short_preamble",
         "fields": [],
-        "when": "*arg & IEEE80211_RADIOTAP_F_SHORTPRE"
+        "when": "*arg & IEEE80211_RADIOTAP_F_SHORTPRE",
+        "unless": "!req->has_tx_flags"
       },
       {
         "request": "ht_greenfield",
@@ -229,8 +231,17 @@
         "request": "subchannel",
         "fields": [],
         "when": "hal->current_channel_bw != CHANNEL_WIDTH_40"
+      },
+      {
+        "request": "rts",
+        "fields": [],
+        "when": "rts && !rtw_inject_rts_answered(req, pframe, len)"
       }
     ],
+    "limits": {
+      "group_id_max": 63,
+      "partial_aid_max": 511
+    },
     "status_reports": []
   }
 }

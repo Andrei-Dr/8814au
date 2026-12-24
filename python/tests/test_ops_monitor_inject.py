@@ -21,7 +21,8 @@ M = load()
 EMPTY = '0000080000000000'                                     # the header of nothing asked
 PROBE = ('40 00 3c 00 ff ff ff ff ff ff 02 00 00 00 00 01 02 00 00 00 00 01 00 00').replace(' ', '')
 OTHER = PROBE.replace('00010000', '00020000')                  # a second frame, same length
-TX_EMPTY = {'rate_kbps': None, 'mcs': None, 'vht': None, 'no_ack': False, 'retries': None}
+TX_EMPTY = {'rate_kbps': None, 'mcs': None, 'vht': None, 'no_ack': False, 'retries': None, 'protect': None,
+            'timestamp': False}
 
 
 def caller(w=None):
@@ -77,6 +78,33 @@ def test_the_tx_header_and_the_frame_unchanged_make_the_buffer():
     assert t.sent[-1]['buffers'] == [head + bytes.fromhex(PROBE)]
 
 
+def test_rts_for_a_group_frame_is_sent_and_the_warning_names_what_the_driver_passes_over():
+    # the probe goes to the broadcast address: no station answers an RTS ahead of it, so the driver sends the
+    # frame without it and counts the request (api/radiotap.json tx.ignored rts); the SDK sends it as asked
+    c, t = caller()
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'tx': {'protect': 'rts'}})
+    assert valid(env)['sent'] == 1
+    assert t.sent[-1]['buffers'] == [bytes.fromhex('00000a0000800000' '0400' + PROBE)]
+    w = ' '.join(env['warnings'])
+    assert 'rts' in w and 'tx_inject_req_ignored' in w and 'group address' in w
+
+
+def test_rts_for_a_unicast_frame_that_waits_for_its_ack_names_nothing():
+    unicast = PROBE.replace('ffffffffffff', '020000000002', 1)
+    c, t = caller()
+    env = inj(c, {'ifname': 'wlan0', 'frames': [unicast], 'tx': {'protect': 'rts'}})
+    assert valid(env)['sent'] == 1
+    assert not any('tx_inject_req_ignored' in x for x in env['warnings'])
+
+
+def test_cts_to_self_names_nothing_for_any_frame():
+    c, t = caller()
+    env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE], 'tx': {'protect': 'cts', 'no_ack': True}})
+    assert valid(env)['sent'] == 1
+    assert t.sent[-1]['buffers'] == [bytes.fromhex('00000a0000800000' '0a00' + PROBE)]
+    assert not any('tx_inject_req_ignored' in x for x in env['warnings'])
+
+
 def test_count_sends_the_whole_list_count_times_in_order():
     c, t = caller()
     r = valid(inj(c, {'ifname': 'wlan0', 'frames': [PROBE, OTHER], 'count': 3}))
@@ -122,7 +150,8 @@ def test_the_dry_run_shows_the_normalized_tx():
     env = inj(c, {'ifname': 'wlan0', 'frames': [PROBE],
                   'tx': {'mcs': {'index': 7, 'sgi': True}, 'retries': 3}}, dry_run=True)
     tx = env['would_send'][0]['tx']
-    assert tx == dict(TX_EMPTY, mcs={'index': 7, 'bw': 20, 'sgi': True, 'ldpc': False, 'stbc': 0}, retries=3)
+    assert tx == dict(TX_EMPTY, mcs={'index': 7, 'bw': 20, 'sgi': True, 'ldpc': False, 'stbc': 0,
+                                   'sideband': None}, retries=3)
     assert env['would_send'][0]['radiotap_hex'] == '00000c0000000a0003070407'
 
 

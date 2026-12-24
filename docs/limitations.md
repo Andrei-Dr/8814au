@@ -6,6 +6,15 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Little-endian hosts only. The build always defines `CONFIG_LITTLE_ENDIAN`, so a big-endian host would decode the PHY status bitfields in the wrong order. No big-endian target is supported or tested.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance, on a station link as in monitor mode, so the driver writes none.
+- The transmit stamp of an injected frame (`SO_TIMESTAMPING` with `SOF_TIMESTAMPING_TX_SOFTWARE` on the sending
+  socket) is a software stamp of the moment the driver submits the USB transfer that carries the frame
+  (`SCM_TSTAMP_SND`; frames that share a transfer share its moment). It is not the time the frame went on the air, and
+  it carries no retry count and no completion status: whether the frame was sent, retried or acknowledged is not
+  reported. A frame the driver drops before the submit (the interface going down, the adapter removed) gets no stamp.
+  The driver parses no transmit report from the chip, so there is no `SCM_TSTAMP_ACK` and no `SO_WIFI_STATUS` answer
+  (`api/radiotap.json` `tx.status_reports` is `[]`). The SDK's `monitor.inject` asks for it with
+  `tx.timestamp` and answers the stamps that came as `tx_times_ns`; such a call sends one `send(2)` per frame, never
+  through the transmit ring, and `monitor.exchange` refuses the field.
 - The baseband's CRC32 counts per PHY type are in `ethtool -S` as `crc_ok_*` and `crc_err_*`, the counts of the
   last 2 s tick only, not running totals; the MAC's own receive counters are running totals (`mac_rx_*`) only
   while `rtw_mac_rx_counters=1`. Which selector of the MAC's counter register holds which count on this chip

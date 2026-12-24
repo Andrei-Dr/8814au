@@ -132,8 +132,13 @@ class Transport(object):
         be written; a capture that cannot start leaves no file."""
         raise NotImplementedError
 
-    def inject(self, ifname, buffers, count, interval_ms, deadline):
-        """Send the bytes of each complete BUFFER (radiotap header + frame) out of monitor IFNAME, COUNT times
+    def inject(self, ifname, buffers, count, interval_ms, deadline, timestamp=False):
+        """TIMESTAMP: ask the kernel for each frame's software transmit stamp (SO_TIMESTAMPING, SCM_TSTAMP_SND:
+        the moment the driver submits the transfer that carries it, CLOCK_REALTIME), always on the 'send' path;
+        the answer then also has 'tx_times_ns', the stamps that came, in send order (a frame with none, one the
+        driver dropped before its submit, is left out). No retry count and no completion status come with it.
+
+        Send the bytes of each complete BUFFER (radiotap header + frame) out of monitor IFNAME, COUNT times
         over the whole list, INTERVAL_MS apart (0: as fast as the kernel accepts), stopping without error once
         the monotonic clock reaches DEADLINE. Returns {'sent', 'errors', 'first_errno', 'backpressure_waits',
         'bytes', 'elapsed_ns', 'first_send_ns', 'last_send_ns', 'stopped_at_deadline', 'path', 'qdisc_bypass'}:

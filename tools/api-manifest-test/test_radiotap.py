@@ -46,6 +46,8 @@ static int fill_radiotap_hdr(void)
 """
 
 XMIT = r"""
+#define RTW_INJECT_GROUP_ID_MAX		63
+#define RTW_INJECT_PARTIAL_AID_MAX	511
 static u8 rtw_inject_ignored_field(unsigned int index)
 {
 	switch (index) {
@@ -74,6 +76,11 @@ static void rtw_inject_req_field(struct rtw_inject_req *req, unsigned int index,
 		req->ignored |= rtw_inject_ignored_field(index);
 		break;
 	}
+}
+static void rtw_inject_req_done(struct rtw_inject_req *req)
+{
+	if (!req->has_tx_flags)
+		req->ignored &= ~(RTW_INJECT_IGN_ANTENNA | RTW_INJECT_IGN_SHORT_PREAMBLE);
 }
 static int rtw_inject_parse_radiotap(u8 *rtap, unsigned int rtap_len, struct rtw_inject_req *req)
 {
@@ -145,8 +152,9 @@ class Radiotap(unittest.TestCase):
     def test_tx_ignored(self):
         self.assertEqual(self.f['tx']['ignored'], [
             {'request': 'tx_power', 'fields': ['db_tx_attenuation', 'dbm_tx_power'], 'when': 'always'},
-            {'request': 'antenna', 'fields': ['antenna'], 'when': 'always'},
-            {'request': 'short_preamble', 'fields': [], 'when': '*arg & IEEE80211_RADIOTAP_F_SHORTPRE'},
+            {'request': 'antenna', 'fields': ['antenna'], 'when': 'always', 'unless': '!req->has_tx_flags'},
+            {'request': 'short_preamble', 'fields': [], 'when': '*arg & IEEE80211_RADIOTAP_F_SHORTPRE',
+             'unless': '!req->has_tx_flags'},
             {'request': 'subchannel', 'fields': [], 'when': 'hal->current_channel_bw != CHANNEL_WIDTH_40'}])
 
     def test_ignored_fields_are_not_honored_fields(self):
@@ -164,6 +172,28 @@ class Radiotap(unittest.TestCase):
         xmit = XMIT.replace('if (*arg & IEEE80211_RADIOTAP_F_SHORTPRE)',
                             'if (*arg &\n\t\t    IEEE80211_RADIOTAP_F_SHORTPRE)')
         root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': xmit})
+        with self.assertRaises(facts_radiotap.FactsError):
+            facts_radiotap.generate(root)
+
+    def test_passed_over_request_never_set_fails_closed(self):
+        xmit = XMIT.replace('~(RTW_INJECT_IGN_ANTENNA |', '~(RTW_INJECT_IGN_NOPE |')
+        root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': xmit})
+        with self.assertRaises(facts_radiotap.FactsError):
+            facts_radiotap.generate(root)
+
+    def test_passed_over_without_a_condition_fails_closed(self):
+        xmit = XMIT.replace('\tif (!req->has_tx_flags)\n\t\treq->ignored &=', '\treq->ignored &=')
+        self.assertNotEqual(xmit, XMIT)
+        root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': xmit})
+        with self.assertRaises(facts_radiotap.FactsError):
+            facts_radiotap.generate(root)
+
+    def test_tx_limits(self):
+        self.assertEqual(self.f['tx']['limits'], {'group_id_max': 63, 'partial_aid_max': 511})
+
+    def test_no_tx_limit_fails_closed(self):
+        root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV,
+                     'core/rtw_xmit.c': XMIT.replace('RTW_INJECT_PARTIAL_AID_MAX', 'RTW_X')})
         with self.assertRaises(facts_radiotap.FactsError):
             facts_radiotap.generate(root)
 

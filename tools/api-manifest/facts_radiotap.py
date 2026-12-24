@@ -20,7 +20,9 @@ has a case for, and every IEEE80211_RADIOTAP_* flag or known bit the file
 tests outside what it ignores. A field or bit not listed is skipped by the
 driver. What it reads and does not carry out (tx.ignored): the fields of
 rtw_inject_ignored_field() by the RTW_INJECT_IGN_* request each stands for,
-and every other site that sets one, with its condition. From every source
+and every other site that sets one, with its condition. A request passed over
+under a condition (`ignored &= ~(...)`) carries it as unless. The widest VHT
+group id and partial AID the descriptor takes (tx.limits, RTW_INJECT_*_MAX). From every source
 file: the calls of skb_complete_wifi_ack(), the per-frame TX status of an
 injected frame ([] = the driver reports none).
 
@@ -143,6 +145,18 @@ def _ignored(text):
             raise FactsError('%s: the condition of RTW_INJECT_IGN_%s is not found as one line: %r'
                              % (XMIT, m.group(1), when))
         spans.append((cond, cond + len(when)))
+    # requests passed over under a condition (`ignored &= ~(...)`): what a capture carries as well
+    for m in re.finditer(r'\bignored\s*&=\s*~\s*\(?([^;]*?)\)?\s*;', text):
+        unless = _when(text, m.start())
+        names = re.findall(r'\bRTW_INJECT_IGN_(\w+)', m.group(1))
+        if not names or unless in ('always', 'else'):
+            raise FactsError('%s: an `ignored &= ~` site names no RTW_INJECT_IGN_* or has no condition' % XMIT)
+        for name in names:
+            hit = [x for x in out if x['request'] == name.lower()]
+            if not hit:
+                raise FactsError('%s: RTW_INJECT_IGN_%s is passed over but never set' % (XMIT, name))
+            for x in hit:
+                x['unless'] = unless
     return out, spans
 
 
@@ -153,6 +167,12 @@ def _tx(root):
     if not fields:
         raise FactsError('%s: rtw_inject_req_field() has no field case' % XMIT)
     ignored, spans = _ignored(text)
+    limits = {}
+    for name in ('GROUP_ID_MAX', 'PARTIAL_AID_MAX'):
+        m = re.search(r'^#define\s+RTW_INJECT_%s\s+(\d+)\s*$' % name, text, re.M)
+        if not m:
+            raise FactsError('%s: no RTW_INJECT_%s' % (XMIT, name))
+        limits[name.lower()] = int(m.group(1))
     case_names = set(f.upper() for f in fields)
     honored = text
     for s, e in sorted(spans, reverse=True):
@@ -161,7 +181,8 @@ def _tx(root):
     for m in re.finditer(r'\bIEEE80211_RADIOTAP_(\w+)', honored):
         if m.group(1) not in case_names:
             bits.add(m.group(1))
-    return {'fields': fields, 'bits': sorted(bits), 'ignored': ignored, 'status_reports': _status_reports(root)}
+    return {'fields': fields, 'bits': sorted(bits), 'ignored': ignored, 'limits': limits,
+            'status_reports': _status_reports(root)}
 
 
 def _status_reports(root):

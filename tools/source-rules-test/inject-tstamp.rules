@@ -29,3 +29,7 @@ call info->phc_index = -1;
 never _HARDWARE
 in os_dep/linux/os_intfs.c
 need \.get_ts_info = rtw_ethtool_get_ts_info,
+
+rule the transmit side that goes away lets go of the injected frames a transfer still kept or collecting holds, unstamped
+in core/rtw_xmit.c _rtw_free_xmit_priv
+call rtw_inject_tstamp_drop\(rtw_inject_tstamp_take\(&pxmitbuf->inject_tstamp\)\); before rtw_os_xmit_resource_free\(padapter, pxmitbuf, \(XMIT_EXTBUF_SHARE_SZ \+ XMITBUF_ALIGN_SZ\), _TRUE\);

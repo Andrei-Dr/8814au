@@ -39,6 +39,10 @@ typedef uint64_t u64;
 #define WLAN_HDR_A3_LEN	24
 #define GetAddr1Ptr(pbuf)	((unsigned char *)(pbuf) + 4)
 #define get_addr2_ptr(pbuf)	((unsigned char *)(pbuf) + 10)
+static inline int IS_MCAST(const u8 *da)
+{
+	return (*da & 0x01) ? _TRUE : _FALSE;
+}
 static inline u16 shim_le16_at(const u8 *p)
 {
 	u16 v;

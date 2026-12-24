@@ -1117,7 +1117,7 @@ class FakeTransport(Transport):
         fk = FakeKernel()
         return _session._capture(fk, path, format, snaplen, duration_ms, max_frames, max_bytes, info, fk.clock)
 
-    def inject(self, ifname, buffers, count, interval_ms, deadline):
+    def inject(self, ifname, buffers, count, interval_ms, deadline, timestamp=False):
         """The real sending loop (transport_linux.run_inject) over a scripted kernel: time stands still except
         for the loop's own waits, so pacing and elapsed are exact; the world key inject_enobufs makes that many
         sends refuse with ENOBUFS first, and each accepted frame counts in the interface's tx_packets. The
@@ -1148,8 +1148,26 @@ class FakeTransport(Transport):
 
         res = transport_linux.run_inject(send, wait, lambda: clock[0], nap, ifname, list(buffers), count,
                                          interval_ms, deadline - _time.monotonic())
-        res['path'] = 'ring' if transport_linux.use_ring(count, len(buffers), interval_ms) else 'send'
+        res['path'] = ('ring' if not timestamp and transport_linux.use_ring(count, len(buffers), interval_ms)
+                       else 'send')
         res['qdisc_bypass'] = True
+        if timestamp:
+            # the kernel's error queue of the sending socket, read by the real reader: one SCM_TSTAMP_SND report
+            # per accepted frame, keyed from 0, its stamp on the host's realtime clock; the world key
+            # tx_stamps_missing leaves that many (the last ones: frames the driver dropped before the submit) out
+            queue = []
+            now = _time.time_ns()
+            for k in range(max(0, res['sent'] - self.w.get('tx_stamps_missing', 0))):
+                ns = now + k * 1000
+                queue.append((b'', [(1, 37, struct.pack('@llllll', ns // 10**9, ns % 10**9, 0, 0, 0, 0)),
+                                    (263, 16, struct.pack('=IBBBBII', errno.ENOMSG, 4, 0, 0, 0, 0, k))], 0, None))
+
+            def recvmsg():
+                if not queue:
+                    raise OSError(errno.EAGAIN, os.strerror(errno.EAGAIN))
+                return queue.pop(0)
+            res['tx_times_ns'] = transport_linux.TxStamps(recvmsg).finish(res['sent'], lambda: clock[0], nap,
+                                                                          clock[0] + 1.0)
         # the host-clock stamps of the accepted sends: the fake's send completes when inject returns; the
         # world's inject_send_span (seconds from now to the first send, seconds from it to the last)
         # shapes them the way a real backpressure wait would - monitor.exchange anchors its window here

@@ -804,7 +804,7 @@
       "scope": "interface",
       "unit": "frames",
       "domain": "policy",
-      "doc": "injected frames sent without something their radiotap header asked for: transmit power, RTS retries, antenna, short preamble, HT greenfield, a sub-channel or a VHT group the radio or the frame cannot take; frames of the monitor interface added to this one included"
+      "doc": "injected frames sent without something their radiotap header asked for: transmit power, RTS retries, antenna or short preamble in a header with the TX flags field, HT greenfield, an RTS no station would answer, a sub-channel or a VHT group the radio or the frame cannot take; frames of the monitor interface added to this one included"
     },
     {
       "name": "bf_su_bfee",
