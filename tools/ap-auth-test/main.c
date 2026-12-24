@@ -4030,6 +4030,11 @@ static u32 ev_session;
 
 static void event_queued(struct sta_info *s)
 {
+	ev_sta = NULL;
+	/* a driver that left no entry for the address fails here, not in a sanitizer abort further on */
+	CHECK(s != NULL, "delete event: no entry for the address to queue it for");
+	if (!s)
+		return;
 	rtw_list_delete(&s->asoc_list);
 	sp->asoc_list_cnt--;
 	ev_sta = rtw_get_stainfo_session(sp, s->cmn.mac_addr, &ev_session);
