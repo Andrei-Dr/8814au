@@ -73,7 +73,7 @@ _VHT_PART_BYTE = {(20, 'lower', 40): 2, (20, 'upper', 40): 3, (40, 'lower', 80):
 # the protection a header asks for ahead of the frame (TX_FLAGS): RTS/CTS or CTS-to-self
 _PROTECT = {'rts': IEEE80211_RADIOTAP_F_TX_RTS, 'cts': IEEE80211_RADIOTAP_F_TX_CTS}
 
-TX_KEYS = ('rate_kbps', 'mcs', 'vht', 'no_ack', 'retries', 'protect')
+TX_KEYS = ('rate_kbps', 'mcs', 'vht', 'no_ack', 'retries', 'protect', 'timestamp')
 MCS_KEYS = ('index', 'bw', 'sgi', 'ldpc', 'stbc', 'sideband')
 VHT_KEYS = ('mcs', 'nss', 'bw', 'sgi', 'ldpc', 'stbc', 'sideband', 'group_id', 'partial_aid')
 # the widths of the VHT field's group id (u8) and partial AID (u16): what a header can carry at all
@@ -223,7 +223,9 @@ def check_tx(tx, band, width_mhz):
     return {'rate_kbps': rate,
             'mcs': _check_mcs(tx['mcs'], width_mhz) if 'mcs' in tx else None,
             'vht': _check_vht(tx['vht'], band, width_mhz) if 'vht' in tx else None,
-            'no_ack': no_ack, 'retries': retries, 'protect': protect}
+            'no_ack': no_ack, 'retries': retries, 'protect': protect,
+            # not a field of the header: the sending socket asks the kernel for each frame's transmit stamp
+            'timestamp': _flag(tx['timestamp'], 'timestamp') if 'timestamp' in tx else False}
 
 
 def _group_addressed(frame):

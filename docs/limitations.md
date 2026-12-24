@@ -12,7 +12,9 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   it carries no retry count and no completion status: whether the frame was sent, retried or acknowledged is not
   reported. A frame the driver drops before the submit (the interface going down, the adapter removed) gets no stamp.
   The driver parses no transmit report from the chip, so there is no `SCM_TSTAMP_ACK` and no `SO_WIFI_STATUS` answer
-  (`api/radiotap.json` `tx.status_reports` is `[]`). The SDK's `monitor.inject` does not ask for the stamp.
+  (`api/radiotap.json` `tx.status_reports` is `[]`). The SDK's `monitor.inject` asks for it with
+  `tx.timestamp` and answers the stamps that came as `tx_times_ns`; such a call sends one `send(2)` per frame, never
+  through the transmit ring, and `monitor.exchange` refuses the field.
 - The baseband keeps CRC32 error counters of its own, but this driver does not expose them: `ethtool -S` carries
   the driver's receive error counters only (FCS errors it dropped, short frames, length mismatches, USB drops).
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with

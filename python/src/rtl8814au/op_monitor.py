@@ -231,13 +231,19 @@ def monitor_inject(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, 
     freq, flags, ntx, header, buffers, dot11 = _tx_plan(ctx, 'monitor.inject', ifname, frames, pcap, tx)
     request = {'msg': 'inject', 'ifname': ifname, 'radiotap_hex': header.hex(), 'frame_hex': dot11[0].hex(),
                'tx': ntx, 'count': count, 'interval_ms': interval_ms, 'frames': len(dot11)}
+    stamp = ntx['timestamp']
     res = ctx.write('packet', request,
-                    lambda: ctx.transport.inject(ifname, buffers, count, interval_ms, ctx.deadline))
+                    lambda: (ctx.transport.inject(ifname, buffers, count, interval_ms, ctx.deadline, timestamp=True)
+                             if stamp else ctx.transport.inject(ifname, buffers, count, interval_ms, ctx.deadline)))
     if ctx.dry_run:
         return Result(None, changed=True, previous=None)   # a full plan of frames, had it run
     total = count * len(buffers)
     if res['stopped_at_deadline']:
         ctx.warnings.append('stopped at timeout_ms: %d of %d frames sent' % (res['sent'], total))
+    if stamp and len(res['tx_times_ns']) < res['sent']:
+        ctx.warnings.append('%d of the %d frames the kernel accepted came back with no transmit stamp: the driver '
+                            'stamps a frame when it submits the transfer that carries it, and one it dropped first '
+                            'gets none' % (res['sent'] - len(res['tx_times_ns']), res['sent']))
     if flags & {'radar', 'no_ir'}:
         ctx.warnings.append('%d MHz is a radar or no-IR channel here: the frames were sent; radar detection and '
                             'the rules of the place are the operator\'s' % freq)
@@ -261,6 +267,10 @@ def _send_time(t0_ns, interval_ns, sent, ts_ns):
 def monitor_exchange(ctx, ifname, frames=None, pcap=None, count=1, interval_ms=0, tx=None, window_ms=200,
                      match=None, max_answers=64):
     freq, flags, ntx, header, buffers, dot11 = _tx_plan(ctx, 'monitor.exchange', ifname, frames, pcap, tx)
+    if ntx['timestamp']:
+        raise Rtl8814auError('invalid_argument', 'tx.timestamp is a field of monitor.inject: monitor.exchange times '
+                             'its answers from its own send clock; nothing was sent',
+                             hint='send with monitor.inject {"ifname": "%s", ..., "tx": {"timestamp": true}}' % ifname)
     rule = _exchange.check_rule({} if match is None else match)
     request = {'msg': 'inject', 'ifname': ifname, 'radiotap_hex': header.hex(), 'frame_hex': dot11[0].hex(),
                'tx': ntx, 'count': count, 'interval_ms': interval_ms, 'frames': len(dot11),

@@ -53,6 +53,89 @@ _RING_REFUSED = (errno.ENOPROTOOPT, errno.EINVAL, errno.ENOMEM, errno.EOPNOTSUPP
 # of these the plain path sends the very same plan
 RING_MIN_FRAMES = 64                           # plan frames from which the ring beats one send() per frame
 
+
+# the software transmit stamp of a sent frame (Documentation/networking/timestamping.rst): asked for on the sending
+# socket, read back from its error queue, one message per stamped frame
+_SOL_SOCKET = 1                       # SOL_SOCKET: include/uapi/asm-generic/socket.h
+_SO_TIMESTAMPING = 37                 # SO_TIMESTAMPING_OLD: include/uapi/asm-generic/socket.h (timespec of a long)
+_SOF_TIMESTAMPING_TX_SOFTWARE = 1 << 1    # include/uapi/linux/net_tstamp.h
+_SOF_TIMESTAMPING_SOFTWARE = 1 << 4       # include/uapi/linux/net_tstamp.h
+_SOF_TIMESTAMPING_OPT_ID = 1 << 7         # include/uapi/linux/net_tstamp.h
+_SOF_TIMESTAMPING_OPT_TSONLY = 1 << 11    # include/uapi/linux/net_tstamp.h
+TSTAMP_FLAGS = (_SOF_TIMESTAMPING_TX_SOFTWARE | _SOF_TIMESTAMPING_SOFTWARE | _SOF_TIMESTAMPING_OPT_ID
+                | _SOF_TIMESTAMPING_OPT_TSONLY)
+_PACKET_TX_TIMESTAMP = 16             # PACKET_TX_TIMESTAMP: include/uapi/linux/if_packet.h
+_SO_EE_ORIGIN_TIMESTAMPING = 4        # include/uapi/linux/errqueue.h
+_SCM_TSTAMP_SND = 0                   # include/uapi/linux/errqueue.h
+_MSG_ERRQUEUE = 0x2000                # include/linux/socket.h
+_MSG_DONTWAIT = 0x40                  # include/linux/socket.h
+_TIMESPEC = struct.Struct('@ll')      # struct timespec of SO_TIMESTAMPING_OLD: the host's long, 32 or 64 bits
+_EXTENDED_ERR = struct.Struct('=IBBBBII')   # struct sock_extended_err
+TSTAMP_LINGER_S = 0.2                 # how long the error queue is read for stamps still to come after the last send
+
+
+def parse_tx_stamp(ancdata):
+    """(key, ns) of one message of a packet socket's error queue, from its control messages ANCDATA (level,
+    type, data): the frame's OPT_ID key and the software stamp (CLOCK_REALTIME nanoseconds, the first of the
+    three timespecs) of a SCM_TSTAMP_SND report; None for any other message."""
+    ns = key = None
+    for level, kind, data in ancdata:
+        if level == _SOL_SOCKET and kind == _SO_TIMESTAMPING and len(data) >= _TIMESPEC.size:
+            sec, nsec = _TIMESPEC.unpack_from(data, 0)
+            ns = sec * 1000000000 + nsec
+        elif level == _SOL_PACKET and kind == _PACKET_TX_TIMESTAMP and len(data) >= _EXTENDED_ERR.size:
+            _errno, origin, _type, _code, _pad, info, ee_data = _EXTENDED_ERR.unpack_from(data, 0)
+            if origin == _SO_EE_ORIGIN_TIMESTAMPING and info == _SCM_TSTAMP_SND:
+                key = ee_data
+    return None if key is None or not ns else (key, ns)
+
+
+class TxStamps(object):
+    """The software transmit stamps a sending socket's error queue hands back, read with RECVMSG (one error-queue
+    message as recvmsg answers it, its ancillary data second; OSError EAGAIN when the queue is empty). take()
+    reads what is queued now, without waiting, and runs after every send: the kernel charges the queue to the
+    socket's receive buffer and drops a stamp once it is full. finish() reads the rest."""
+
+    def __init__(self, recvmsg):
+        self.recvmsg = recvmsg
+        self.got = []            # (OPT_ID key, ns) in arrival order
+        self.errno = None        # an error other than an empty queue: reading stops, what came is kept
+
+    def take(self):
+        """The number of stamps read from what is queued now."""
+        n = 0
+        while self.errno is None:
+            try:
+                msg = self.recvmsg()
+            except OSError as e:
+                if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                    self.errno = e.errno
+                break
+            r = parse_tx_stamp(msg[1])
+            if r is not None:
+                self.got.append(r)
+                n += 1
+        return n
+
+    def finish(self, wanted, clock, nap, deadline, linger=TSTAMP_LINGER_S):
+        """Read until WANTED stamps came in all, or LINGER seconds of CLOCK passed with none coming, never past
+        DEADLINE; then the stamps (times())."""
+        end = min(deadline, clock() + linger)
+        while len(self.got) < wanted and self.errno is None and clock() < end:
+            if self.take():
+                end = min(deadline, clock() + linger)
+            else:
+                nap(min(0.005, max(0.0, end - clock())))
+        return self.times()
+
+    def times(self):
+        """The stamps in the order the frames were sent: by their OPT_ID keys, or in arrival order (the order of
+        the driver's submits) where the kernel gave every stamp the same key."""
+        keys = set(k for k, _ in self.got)
+        got = sorted(self.got) if len(keys) == len(self.got) else self.got
+        return [ns for _, ns in got]
+
+
 # include/uapi/linux/capability.h, CAP_* by bit number
 CAPS = ('CHOWN', 'DAC_OVERRIDE', 'DAC_READ_SEARCH', 'FOWNER', 'FSETID', 'KILL', 'SETGID', 'SETUID', 'SETPCAP',
         'LINUX_IMMUTABLE', 'NET_BIND_SERVICE', 'NET_BROADCAST', 'NET_ADMIN', 'NET_RAW', 'IPC_LOCK', 'IPC_OWNER',
@@ -218,7 +301,7 @@ class LinuxTransport(Transport):
     # both transmit paths (the plain send and, on a kernel with a TX ring, the mapped ring) and asks for the
     # qdisc bypass right after it exists, whichever path the call ends up on
 
-    def inject(self, ifname, buffers, count, interval_ms, deadline):
+    def inject(self, ifname, buffers, count, interval_ms, deadline, timestamp=False):
         if not LINUX:
             raise _not_linux('sending frames on an interface')
         import socket
@@ -247,11 +330,17 @@ class LinuxTransport(Transport):
                 sock.bind((ifname, 0))
             except OSError as e:
                 raise TransportError(e.errno, '%s: bind of a packet socket: %s' % (ifname, e.strerror))
+            if timestamp:
+                # one stamp per send(2), keyed by OPT_ID from 0 on: the plain path only (a ring batch is one send)
+                try:
+                    sock.setsockopt(_SOL_SOCKET, _SO_TIMESTAMPING, TSTAMP_FLAGS)
+                except OSError as e:
+                    raise TransportError(e.errno, 'SO_TIMESTAMPING: %s' % e.strerror)
             # the wait for the driver's transmit pool is the clock's, not poll(POLLOUT)'s: POLLOUT on a
             # packet socket says only that the socket's own send buffer has room (af_packet's packet_poll
             # ORs in datagram_poll), which is true even when the driver's pool is dry — such a poll returns
             # at once and every "10 ms" wait would be a spin. The loop caps each wait at the deadline.
-            if use_ring(count, len(buffers), interval_ms):
+            if not timestamp and use_ring(count, len(buffers), interval_ms):
                 import mmap
                 ring = None
                 try:
@@ -275,13 +364,19 @@ class LinuxTransport(Transport):
                     res['qdisc_bypass'] = bypass
                     return res
 
+            stamps = TxStamps(lambda: sock.recvmsg(1, 256, _MSG_ERRQUEUE | _MSG_DONTWAIT)) if timestamp else None
+
             def send(buf):
                 sock.send(buf)
+                if stamps is not None:
+                    stamps.take()
 
             res = run_inject(send, time.sleep, time.monotonic, time.sleep, ifname, buffers, count, interval_ms,
                              deadline)
             res['path'] = 'send'
             res['qdisc_bypass'] = bypass
+            if stamps is not None:
+                res['tx_times_ns'] = stamps.finish(res['sent'], time.monotonic, time.sleep, deadline)
             return res
         finally:
             sock.close()
