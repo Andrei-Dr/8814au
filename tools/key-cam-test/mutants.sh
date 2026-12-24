@@ -119,7 +119,7 @@ plant "a second producer of the station key command" os_dep/linux/ioctl_cfg80211
 mutant "writers: a second group key write in the set-key handler itself" $E \
 	's/\n\twrite_cam\(padapter, cam_id, ctrl, addr, pparm->key\);\n/\n\twrite_cam(padapter, cam_id, ctrl, addr, pparm->key);\n\twrite_cam(padapter, 0, ctrl, addr, pparm->key);\n/'
 mutant "writers: the set-key handler no longer writes (the list names what is gone)" $E \
-	's/\n\twrite_cam\(padapter, cam_id, ctrl, addr, pparm->key\);\n/\n/'
+	's/\n\twrite_cam\(padapter, cam_id, ctrl, addr, pparm->key\);\n/\n\t(void)ctrl;\n/'
 mutant "writers: rtw_set_key no longer builds the group key command (the list names what is gone)" $M \
 	's/(\t\tpcmd->cmdcode = )_SetKey_CMD_;/$1_SetStaKey_CMD_;/'
 
@@ -194,7 +194,7 @@ mutant "remove: a station's WEP entries of every key ID are cleared" $E \
 
 # the search
 mutant "search: the cipher of the entry is not looked at" $U \
-	's/if \(cam_cache_chk\(adapter, i, addr, kid, gk\) && \(is_wep_enc\(type\) \? _TRUE : _FALSE\) == wep\) \{/if (cam_cache_chk(adapter, i, addr, kid, gk)) {/'
+	's/if \(cam_cache_chk\(adapter, i, addr, kid, gk\) && \(is_wep_enc\(type\) \? _TRUE : _FALSE\) == wep\) \{/if (cam_cache_chk(adapter, i, addr, kid, gk) \&\& ((void)type, _TRUE)) {/'
 mutant "search: the cipher is read from the wrong bits" $U \
 	's/u8 type = \(dvobj->cam_cache\[i\]\.ctrl >> 2\) & 0x07;/u8 type = dvobj->cam_cache[i].ctrl \& 0x07;/'
 mutant "search: the lock stays held" $U \
@@ -216,7 +216,7 @@ L=os_dep/linux/ioctl_linux.c
 mutant "mi: an interface names CAM entry 0 as its broadcast entry before it has a broadcast station" $U \
 	's/\t\tmacid_ctl->iface_bmc\[i\] = INVALID_SEC_MAC_CAM_ID;\n//'
 mutant "mi: a free lets an interface's broadcast entry go while its station stays" $U \
-	's/\t\tif \(macid_ctl->iface_bmc\[i\] == cam_id\)\n\t\t\treturn;\n//'
+	's/\t\tif \(macid_ctl->iface_bmc\[i\] == cam_id\)\n\t\t\treturn;\n/\t\tif (macid_ctl->iface_bmc[i] == cam_id)\n\t\t\tcontinue;\n/'
 mutant "mi: a stopping AP's broadcast station takes an AP's own id and CAM entry" $U \
 	's/\n\t\t    \|\| \(\(MLME_IS_AP\(padapter\) \|\| MLME_IS_MESH\(padapter\)\) && padapter->mlmeextpriv\.ap_stopping\)\)/)/'
 mutant "mi: the broadcast station's release frees the entry before the interface lets it go" $A \
@@ -228,7 +228,7 @@ mutant "mi: every WEP key ID of an AP writes its broadcast entry" $E \
 mutant "mi: the TX key ID change writes nothing" $M \
 	's/\t\trtw_set_key\(adapter, sec, idx, 1, _TRUE\);\n/\t\t(void)sec;\n/'
 mutant "mi: a TX key ID without a key leaves the key before in the broadcast entry" $M \
-	's/\tfor \(keyid = 0; keyid < WEP_KEYS; keyid\+\+\)\n\t\trtw_shared_key_cam_remove_cmd\(adapter, keyid, _NO_PRIVACY_, true\);\n//'
+	's/\tfor \(keyid = 0; keyid < WEP_KEYS; keyid\+\+\)\n\t\trtw_shared_key_cam_remove_cmd\(adapter, keyid, _NO_PRIVACY_, true\);\n/\t(void)keyid;\n/'
 mutant "mi: a TX key ID without a key takes only that key ID's key out of the broadcast entry" $M \
 	's/\tfor \(keyid = 0; keyid < WEP_KEYS; keyid\+\+\)\n\t\trtw_shared_key_cam_remove_cmd\(adapter, keyid, _NO_PRIVACY_, true\);\n/\trtw_shared_key_cam_remove_cmd(adapter, idx, _NO_PRIVACY_, true);\n\t(void)keyid;\n/'
 mutant "mi: a TX key ID with a key has its key written, then taken out" $M \
@@ -240,7 +240,7 @@ mutant "mi: the broadcast entry's WEP key goes and the frames queued for the MAC
 mutant "mi: the frames queued for the MAC are let go after the broadcast entry emptied" $E \
 	's/(#ifdef CONFIG_CONCURRENT_MODE\n\t\t\/\*\n\t\t \* The one entry a BSS of our own sends its group-addressed\n(?:.*\n)*?#endif\n)(\t\tRTW_PRINT\("clear WEP key camid:%d, kid:%u\\n", cam_id, pparm->keyid\);\n\t\tclear_cam_entry\(padapter, cam_id\);\n)/$2$1/'
 mutant "mi: a station's TX key ID change writes a key" $M \
-	's/\tif \(\(\(pmlmeinfo->state & 0x03\) != WIFI_FW_AP_STATE\) && \(\(pmlmeinfo->state & 0x03\) != WIFI_FW_ADHOC_STATE\)\)\n\t\treturn;\n//'
+	's/\tif \(\(\(pmlmeinfo->state & 0x03\) != WIFI_FW_AP_STATE\) && \(\(pmlmeinfo->state & 0x03\) != WIFI_FW_ADHOC_STATE\)\)\n\t\treturn;\n/\t(void)pmlmeinfo;\n/'
 mutant "mi: cfg80211 sets the TX key ID without the AP's broadcast entry" $O \
 	's/\n\t\t\/\* an AP.s group-addressed frames go out under the new TX key \*\/\n\t\trtw_wep_tx_key_refresh\(padapter\);\n//'
 mutant "mi: wext sets the TX key ID without the AP's broadcast entry" $L \

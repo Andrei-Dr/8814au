@@ -232,6 +232,7 @@ struct dvobj_priv {
 
 /* include/rtw_cmd.h: a command, and the queue the command thread takes it from */
 #define _SetKey_CMD_	20
+#define _SetStaKey_CMD_	21
 typedef struct { void *next, *prev; } _list;
 struct cmd_obj {
 	u16 cmdcode;
