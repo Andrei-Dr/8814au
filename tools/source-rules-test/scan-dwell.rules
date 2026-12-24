@@ -34,7 +34,7 @@ count 1 set_survey_timer\(pmlmeext, scan_ms\);
 
 rule the scan's timeout is worked out from the dwell its own request names, not the last survey's
 in core/rtw_cmd.c rtw_sitesurvey_cmd
-call scan_timeout_ms = rtw_scan_timeout_decision\(padapter, pparm \? pparm->duration : 0\);
+call scan_timeout_ms = rtw_scan_timeout_decision\(padapter, pparm \? pparm->duration : 0\); inside if \(res == _SUCCESS\) \{
 in core/rtw_mlme_ext.c rtw_scan_timeout_decision
 guard if \(duration\) => scan_ms = duration;
 never ss->duration

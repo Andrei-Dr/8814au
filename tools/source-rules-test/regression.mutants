@@ -5730,3 +5730,7 @@ perl s/else if \(!parm\.duration && request->n_channels <= 4\)/else if (!parm.du
 mutant regression 3268 (scan-dwell.rules): the wiphy no longer advertises the dwell it takes
 file os_dep/linux/ioctl_cfg80211.c
 perl s/\twiphy_ext_feature_set\(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL\);\n//
+
+mutant regression 3269 (scan-dwell.rules): the scan's timeout takes the dwell of the survey before again
+file core/rtw_mlme_ext.c
+perl s/\tif \(duration\)\n\t\tscan_ms = duration;/\tif (ss->duration)\n\t\tscan_ms = ss->duration;/

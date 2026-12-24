@@ -16717,7 +16717,8 @@ u8 rtw_scan_backop_decision(_adapter *adapter)
 #endif
 
 #define SCANNING_TIMEOUT_EX	2000
-u32 rtw_scan_timeout_decision(_adapter *padapter)
+/* the timeout of a scan whose request names a dwell per channel of @duration ms (0: none) */
+u32 rtw_scan_timeout_decision(_adapter *padapter, u16 duration)
 {
 	u32 back_op_times= 0;
 	u8 max_chan_num;
@@ -16736,8 +16737,8 @@ u32 rtw_scan_timeout_decision(_adapter *padapter)
 		back_op_times = (max_chan_num / ss->scan_cnt_max) * ss->backop_ms;
 	#endif
 
-	if (ss->duration)
-		scan_ms = ss->duration;
+	if (duration)
+		scan_ms = duration;
 	else
 	#if defined(CONFIG_RTW_ACS) && defined(CONFIG_RTW_ACS_DBG)
 	if (IS_ACS_ENABLE(padapter) && rtw_is_acs_st_valid(padapter))
