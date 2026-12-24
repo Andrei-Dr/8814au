@@ -213,18 +213,22 @@ mv_judge_all() {
 	# the verdict lines on stdout, the counters into .counts
 	LC_ALL=C MV_FAIL_RE="$MV_FAIL" awk -F '\t' -v logs="$mv_logs" -v n0="$mv_total" \
 		-v late="$mv_to" -v limit="$mv_limit" -v names="${2:-}" '
-		function keep(name, head, lf,    line, base) {
+		# the log kept, read once: its first failure line (for judge()) in first
+		function keep(name, head, lf,    line, base, r) {
 			total++
+			first = ""
 			kept = logs "/" (n0 + total) ".log"
 			print "mutant " name > kept
 			print head > kept
-			if (lf != "" && (getline line < lf) >= 0) {
-				close(lf)
+			if (lf != "" && (r = (getline line < lf)) >= 0) {
 				base = lf
 				sub(/.*\//, "", base)
 				print "== " base > kept
-				while ((getline line < lf) > 0)
+				for (; r > 0; r = (getline line < lf)) {
 					print line > kept
+					if (first == "" && line !~ /^[^ ]+:[0-9]+: (undefined reference to|multiple definition of) / && line ~ ENVIRON["MV_FAIL_RE"])
+						first = substr(line, 1, 200)
+				}
 				close(lf)
 			}
 			close(kept)
@@ -234,18 +238,13 @@ mv_judge_all() {
 			print "ABORTED  " name " (" why "; log: " kept ")"
 			aborted++
 		}
-		function judge(name, rc, lf,    line, first) {
+		function judge(name, rc, lf) {
 			keep(name, "exit " rc, lf)
 			if (rc == "0") {
 				print "SURVIVED " name
 				survived++
 				return
 			}
-			first = ""
-			while (first == "" && (getline line < lf) > 0)
-				if (line !~ /^[^ ]+:[0-9]+: (undefined reference to|multiple definition of) / && line ~ ENVIRON["MV_FAIL_RE"])
-					first = substr(line, 1, 200)
-			close(lf)
 			if (first != "") {
 				print "killed   " name " :: " first
 				killed++
