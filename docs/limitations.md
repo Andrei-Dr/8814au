@@ -10,9 +10,13 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   the driver's receive error counters only (FCS errors it dropped, short frames, length mismatches, USB drops).
 - A transmit rate mask (`iw dev <if> set bitrates`) is a set of rates the firmware's rate control picks among, per
   interface. A mask for one peer, and a forced short guard interval (`sgi-2.4`, `sgi-5`: the firmware can be allowed
-  it, not made to use it), are refused with EOPNOTSUPP. A peer the mask leaves no rate it can take (a two-stream
-  peer under a three-stream-only mask; on 5 GHz a VHT peer, which the rate control gives only 6 Mb/s of the legacy
-  rates, under a legacy-only mask) keeps its own rates: the firmware takes no empty mask.
+  it, not made to use it), are refused with EOPNOTSUPP; a long guard interval (`lgi-2.4`, `lgi-5`) holds for
+  every peer of the band, also one that keeps its own rates. A mask of one rate family (`vht-mcs-5` alone) is
+  taken. A peer the mask leaves no rate it can take (an HT peer under that mask, a two-stream peer under a
+  three-stream-only mask; on 5 GHz a VHT peer, which the rate control gives only 6 Mb/s of the legacy rates,
+  under a legacy-only mask) keeps its own rates: the firmware takes no empty mask. On 2.4 GHz, where nl80211
+  carries no VHT MCS, a VHT peer is cut to the HT MCS asked for on the VHT rates of the same streams (HT MCS
+  8s+n as VHT MCS n of s+1 streams; VHT MCS 8 and 9 follow MCS 7).
 - `iw phy <phy> set retry short <n> long <m>` sets the retry limit of the device (1 to 63 each, the width of
   the hardware's fields; more is refused with EINVAL): every interface of the adapter sends with it, and every
   wiphy of the adapter shows it. It stays until the module is reloaded; the driver's own limit (48, and 7 in
