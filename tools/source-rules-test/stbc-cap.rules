@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# rtw_stbc_cap, the STBC mask (a module parameter, read at load into the
+# registry's u8 stbc_cap), has four bits: 0 VHT RX, 1 VHT TX, 4 HT RX,
+# 5 HT TX (8814au.conf, docs/options.md). A value with any other bit is
+# logged at load and those bits dropped: 0x133 would otherwise run as 0x33,
+# cut to a u8 without a word.
+
+rule the STBC mask's bits are the four it documents: VHT RX and TX, HT RX and TX
+in os_dep/linux/os_intfs.c
+count 1 ^#define RTW_STBC_CAP_BITS[[:space:]]+\(BIT0 \| BIT1 \| BIT4 \| BIT5\)
+
+rule a value of rtw_stbc_cap with a bit outside the four is logged at load and the bit dropped, not cut to a byte without a word
+in os_dep/linux/os_intfs.c loadparam
+order if \(rtw_stbc_cap & ~RTW_STBC_CAP_BITS\) => RTW_WARN\("rtw_stbc_cap=0x%x: => registry_par->stbc_cap = \(u8\)\(rtw_stbc_cap & RTW_STBC_CAP_BITS\);
