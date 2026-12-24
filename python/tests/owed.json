@@ -133,7 +133,7 @@
     },
     {
       "id": "power_save",
-      "models": "GET_POWER_SAVE and SET_POWER_SAVE as nl80211_get_power_save / nl80211_set_power_save answer them: the state cfg80211 keeps per interface (wdev->ps, initially as the kernel build sets it: CONFIG_CFG80211_DEFAULT_PS), a request for the state kept answered 0 without the driver, a change recorded (cfg80211_rtw_set_power_mgmt returns 0 off the monitor vif)",
+      "models": "GET_POWER_SAVE and SET_POWER_SAVE as nl80211_get_power_save / nl80211_set_power_save answer them: the state cfg80211 keeps per interface (wdev->ps, initially as the kernel build sets it: CONFIG_CFG80211_DEFAULT_PS), a request for the state kept answered 0 without the driver, a change recorded (cfg80211_rtw_set_power_mgmt returns 0 off the monitor vif) except on in a build without LPS, refused with EOPNOTSUPP (w['lps'] models a build with it), and an interface starting off (the driver clears WIPHY_FLAG_PS_ON_BY_DEFAULT by default)",
       "record": "GET_POWER_SAVE of the adapter's interface, SET_POWER_SAVE off then on and GET_POWER_SAVE after each, as a station"
     },
     {
