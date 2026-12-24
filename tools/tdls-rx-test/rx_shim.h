@@ -120,6 +120,7 @@ u8 rtw_rx_frame_trust(_adapter *padapter, union recv_frame *f);
 /* the drop reasons the hand-off counts: include/rtw_recv.h builds them from a table; their values do not matter here */
 enum rtw_rx_drop_reason { RTW_RX_DROP_PLAINTEXT = 1, RTW_RX_DROP_REPLAY = 2 };
 void rtw_rx_drop(struct recv_priv *recvpriv, enum rtw_rx_drop_reason why);
+u8 rtw_tdls_rx_unkeyed(_adapter *padapter, union recv_frame *prframe);
 int recv_decache(union recv_frame *f);
 void rtw_free_recvframe(union recv_frame *f, _queue *q);
 sint OnTDLS(_adapter *padapter, union recv_frame *f);
