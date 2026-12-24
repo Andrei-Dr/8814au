@@ -11,6 +11,8 @@
 #   a clock that ends the run and names no case      ABORTED
 #   a clock line the test itself prints, naming it   killed
 #   a failure line on a run that exited 0            SURVIVED
+#   a sanitizer's report in the run's output         killed, the report beside it
+#   the same report in a build log                   ABORTED
 # Then the count line, the exit of the run, and the kept logs; and the tree
 # check (tree-check.sh) on made-up runners that go around the verdict.
 cd "$(dirname "$0")" || exit 2
@@ -112,6 +114,36 @@ printf '/usr/bin/ld: /tmp/ccx.o: in function `main'"'"':\nmain.c:12: undefined r
 printf 'MV_FAIL="^main\\\\.c:[0-9]+: "\n. "%s"\nmv_init\nmv_judge link 2 l.log\nmv_summary\n' "$lib" > run.sh
 sh run.sh > out.txt 2>&1
 expect "a failed link is not ABORTED" grep -q '^ABORTED  link (exit 2, no failure line; log: ' out.txt
+
+# a sanitizer's report ends the run before the test's own line: it kills only
+# from the logs after --run (the run's output), never from a build log
+mkdir "$w/san" && cd "$w/san" || exit 2
+printf 'case 3\nmain.c:241:2: runtime error: index -1 out of bounds for type '"'"'ev [512]'"'"'\n' > ub.log
+printf '*** buffer overflow detected ***: terminated\n' > fort.log
+printf '==3222337==ERROR: LeakSanitizer: detected memory leaks\n' > leak.log
+printf 'cc -o t main.c\n' > b.log
+cat > run.sh <<EOF
+MV_FAIL='^FAIL '
+. "$lib"
+mv_init
+mv_judge "s1 UBSan in the run" 1 b.log --run ub.log
+mv_judge "s2 fortify in the run" 134 --run fort.log
+mv_judge "s3 LSan in the run" 1 --run b.log leak.log
+mv_judge "s4 UBSan in a build log" 2 ub.log --run b.log
+mv_judge "s5 fortify, no run log named" 134 fort.log
+mv_judge "s6 UBSan in a run that passed" 0 --run ub.log
+mv_summary
+EOF
+sh run.sh > out.txt 2>&1
+expect "s1 (UBSan in the run) is not killed with its report" grep -qx "killed   s1 UBSan in the run :: main.c:241:2: runtime error: index -1 out of bounds for type 'ev \\[512\\]'" out.txt
+expect "s2 (fortify in the run, exit 134) is not killed with its report" grep -qx 'killed   s2 fortify in the run :: \*\*\* buffer overflow detected \*\*\*: terminated' out.txt
+expect "s3 (LSan in the second run log) is not killed with its report" grep -qx 'killed   s3 LSan in the run :: ==3222337==ERROR: LeakSanitizer: detected memory leaks' out.txt
+expect "s4 (UBSan in a build log) is not ABORTED" grep -q '^ABORTED  s4 UBSan in a build log (exit 2, no failure line; log: ' out.txt
+expect "s5 (fortify, no run log) is not ABORTED" grep -q '^ABORTED  s5 fortify, no run log named (exit 134, no failure line; log: ' out.txt
+expect "s6 (a report on a pass) is not SURVIVED" grep -qx 'SURVIVED s6 UBSan in a run that passed' out.txt
+expect "the last line is not \"3 of 6 mutants killed, 1 survived, 2 aborted\"" [ "$(tail -n 1 out.txt)" = "3 of 6 mutants killed, 1 survived, 2 aborted" ]
+klog=$(sed -n 's/^mutant logs: //p' out.txt)
+expect "the kept log of s1 does not hold both logs, without --run" sh -c 'grep -qx "== b.log" "$1" && grep -qx "== ub.log" "$1" && ! grep -q -- "--run" "$1"' sh "${klog:-/nonexistent}/1.log"
 
 # the tree check on made-up runners: the good ones pass, every way around the
 # verdict fails
