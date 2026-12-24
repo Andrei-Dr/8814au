@@ -50,7 +50,7 @@ mkdir "$fix/bin" || exit 2
 real_awk=$(command -v awk) || exit 2
 printf '#!/bin/sh\nif [ -n "${OVERLAY:-}" ] && grep -q abort_here "$OVERLAY/runner.c" 2>/dev/null; then\n\techo "FAIL ./runner.rules:1: stand-in: the pass dies behind its first failure line"\n\texit 134\nfi\nexec "%s" "$@"\n' "$real_awk" > "$fix/bin/awk"
 chmod +x "$fix/bin/awk"
-PATH="$fix/bin:$PATH" SRC="$fix/src" MUTANT_ONLY=selftest- sh "$fix/t/mutants.sh" > "$out" 2>&1
+PATH="$fix/bin:$PATH" SRC="$fix/src" MUTANT_ONLY=selftest- MUTANT_JOBS=1 sh "$fix/t/mutants.sh" > "$out" 2>&1
 rc=$?
 expect "runner: the run exited 0 with an aborted mutant" [ "$rc" != 0 ]
 expect "runner: no \"killed   selftest-kill\" line with its FAIL line" grep -q '^killed   selftest-kill: the call taken out :: FAIL ./runner.rules:[0-9]*: ' "$out"
