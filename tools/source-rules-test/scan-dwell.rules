@@ -1,0 +1,37 @@
+# The dwell per channel of a scan (`iw dev <if> scan duration N`, nl80211
+# NL80211_ATTR_MEASUREMENT_DURATION in TUs). nl80211 hands every request's
+# dwell to the driver, advertised or not; the driver takes it into the
+# survey's channel timer (in ms, include/rtw_scan_dwell.h, rounded up), refuses
+# one the survey's u16 cannot hold before anything is done, and surveys each
+# channel of such a request once: the dwell is the time per channel the
+# request asked for. A request that names no dwell is surveyed as before:
+# the survey's own time per channel (SURVEY_TO), one channel 6 times, two to
+# four channels 3 times each. The wiphy advertises the dwell
+# (NL80211_EXT_FEATURE_SET_SCAN_DWELL) on the kernels whose request carries
+# it, the ones the scan op reads it on.
+
+rule a scan request's dwell that the survey cannot hold is refused before anything is done
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_scan under RTW_SCAN_REQUEST_HAS_DURATION
+guard if \(rtw_scan_dwell_ms\(request->duration, &dwell_ms\) < 0\) => return -EINVAL; ahead _status = rtw_sitesurvey_cmd\(padapter, &parm\);
+count 1 rtw_scan_dwell_ms\(
+
+rule the survey takes the request's dwell, and only a request that names none is repeated
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_scan
+order rtw_init_sitesurvey_parm\(padapter, &parm\); => parm.duration = dwell_ms; => _status = rtw_sitesurvey_cmd\(padapter, &parm\);
+need ^if \(!parm\.duration && request->n_channels == 1\) \{$
+need ^else if \(!parm\.duration && request->n_channels <= 4\) \{$
+count 1 parm\.ch_num = survey_times_for_one_ch;
+count 1 parm\.ch_num = survey_times \* request->n_channels;
+count 1 u8 survey_times = 3;
+count 1 u8 survey_times_for_one_ch = 6;
+count 1 u16 dwell_ms = 0;
+
+rule the survey's channel timer runs for the dwell a request names, else for the survey's own time
+in core/rtw_mlme_ext.c sitesurvey_cmd_hdl
+guard if \(ss->duration\) => scan_ms = ss->duration;
+order if \(ss->duration\) => scan_ms = ss->scan_ch_ms;
+count 1 set_survey_timer\(pmlmeext, scan_ms\);
+
+rule the wiphy advertises the dwell where the scan op takes it
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy under RTW_SCAN_REQUEST_HAS_DURATION
+call wiphy_ext_feature_set\(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL\);
