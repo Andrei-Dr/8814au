@@ -13,7 +13,7 @@ the default of the signed row defined outside its #ifndef	rtw_ethtool_stats.h:12
 an URB row with a value of its own	rtw_ethtool_stats.h:187: RTW_STAT_RX_URB(name, unit, domain)
 a statement between the rows	rtw_ethtool_stats.h:215: not a comment, a row or a preprocessor line of the table
 another header included from the table	rtw_ethtool_stats.h:199: a preprocessor line the table is not made with (no #if, #elif, #else or #include here)
-a missing #endif	rtw_ethtool_stats.h:488: #undef under a condition
+a missing #endif	rtw_ethtool_stats.h:492: #undef under a condition
 a word defined under an option	rtw_ethtool_stats.h:91: a word defined under a condition
 a unit no row uses	rtw_ethtool_stats.h:91: the word UNIT_bytes is defined and no row uses it
 a scope no row uses	rtw_ethtool_stats.h:85: the word SCOPE_chip is defined and no row uses it
