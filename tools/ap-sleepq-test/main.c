@@ -968,11 +968,12 @@ static void owed_tim_trigger(void)
 /*
  * A delivery-enabled trigger with nothing parked for those categories is
  * answered with a QoS null. The TIM bit then told the station of a request
- * owed at the most (rtw_sa_query_owed()): once the request is gone (sent,
- * or the procedure over) and nothing at all is parked, the trigger clears
- * it, or a station whose categories all deliver on a trigger would be told
- * of traffic at every beacon. A request still owed, or a frame parked in a
- * category that is polled for, keeps it.
+ * owed (rtw_sa_query_owed()), or asked it for a frame to show it is still
+ * there (the expire check): once no request is owed (sent, the procedure
+ * over, or none ever) and nothing at all is parked, the trigger clears it,
+ * or a station whose categories all deliver on a trigger, which never
+ * polls, would be told of traffic at every beacon. A request still owed,
+ * or a frame parked in a category that is polled for, keeps it.
  */
 static void owed_tim_qosnull(void)
 {
@@ -1009,7 +1010,7 @@ static void owed_tim_qosnull(void)
 	rx_trigger(s, 6);
 	CHECK(!strcmp(tx_log, "RQ") && !tim(s), "the trigger that takes a kept request: sent %s, TIM %d", tx_log, tim(s));
 
-	/* the procedure over while the station dozed: nothing owed, nothing parked, the bit cleared */
+	/* the procedure over while the station dozed, or the bit set by the expire check: nothing owed, nothing parked, the bit cleared */
 	reset();
 	owe_model = 1;
 	s = station(2, 0xf);

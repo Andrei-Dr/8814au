@@ -1074,9 +1074,12 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 
 				/*
 				 * Nothing parked: the TIM bit told it of an SA Query request owed
-				 * (rtw_sa_query_owed()) at the most. Once that is gone it is
-				 * cleared, or a station whose categories all deliver on a
-				 * trigger would be told of traffic at every beacon.
+				 * (rtw_sa_query_owed()), or asked it for a frame to show it is
+				 * still there (expire_timeout_chk()). It is cleared once no
+				 * request is owed, as a PS-Poll that finds nothing parked clears
+				 * it: a station whose categories all deliver on a trigger never
+				 * polls, and would be told of traffic at every beacon until it
+				 * woke.
 				 */
 				_enter_critical_bh(&pxmitpriv->lock, &irqL);
 				cleared = psta->sleepq_len == 0 && rtw_tim_map_is_set(padapter, pstapriv->tim_bitmap, psta->cmn.aid)
