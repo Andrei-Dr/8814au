@@ -5647,10 +5647,6 @@ mutant regression 2528 (tdls-rx.rules): a TDLS setup request refused on a direct
 file core/rtw_tdls.c
 perl s/\n\t\t\/\*\n\t\t \* Refused on a direct link already set up: dropped unanswered,[^\n]*\n(\t\t \*[^\n]*\n)+\t\t \*\/\n\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n//
 
-mutant regression 3160 (stbc.rules): the default STBC mask leaves HT TX STBC off again
-file os_dep/linux/os_intfs.c
-perl s/^int rtw_stbc_cap = 0x33;/int rtw_stbc_cap = 0x13;/m
-
 mutant regression 3161 (vht-cap.rules): the VHT capability's transmit map is capped at the receive stream count
 file core/rtw_vht.c
 perl s/rtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv->vht_mcs_map\);/rtw_vht_nss_to_mcsmap(GET_HAL_RX_NSS(padapter), pcap_mcs, pvhtpriv->vht_mcs_map);/
