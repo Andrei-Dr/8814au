@@ -43,6 +43,10 @@
 #                       as every other tool does)
 #   make rules-awk      the rules alone through rules.awk, the reference the
 #                       engine answers as
+# The engine is C, not awk, for the mutants: awk read the tree again for each
+# of them, one process a mutant, about 4.5 h of CPU for the full set; the
+# engine reads it once and answers every mutant's pass in its own process,
+# with the bytes rules.awk prints (make engine-diff and selftest.sh hold that).
 #   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them)
 #   make engine-test    the tests of rx.c, the translation of the rules'
 #                       patterns for regcomp(3): its refusals, and every
