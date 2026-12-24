@@ -100,6 +100,10 @@ rssi-unknown-test	kill	FAIL test_register:83: RSSI -1: start level 1, not 0
 rssi-unknown-test	none	FAIL undefined behavior: ru_funcs.h:40:9: runtime error: member access within null pointer of type 'struct cmn_sta_info'
 rssi-unknown-test	none	extract.sh: ^phydm_ra_registed[(] not found in ../src/hal/phydm/phydm_rainfo.c
 rssi-unknown-test	none	rssi-unknown: 0 of 43 checks failed
+fw-image-test	kill	FAIL main:74: a build without CONFIG_WOWLAN carries the WoWLAN image (45944 bytes), which only CONFIG_WOWLAN reads
+fw-image-test	kill	FAIL image:50: NIC image: 68319 bytes, not 68320
+fw-image-test	none	fw-image (default): 0 of 4 checks failed
+fw-image-test	none	ld: symbol(s) not found for architecture arm64
 bss-chbw-test	kill	FAIL: ds 1 htcap 3 htop 4 (pri 36 width bit 1 side 0) vhtop 0 (width 0) ht 1 vht 0: a warning
 bss-chbw-test	none	bss-chbw-test: 30720 checks, 20 failures (1920 combinations, 0 answers that were wider than 20 MHz with no side, 384 joins whose elements name another channel)
 bss-chbw-test	none	chbw_cut.h: #define GET_HT_OP_ELE_PRI_CHL not found once in ./basic_types.h ./rtw_ht.h ./rtw_vht.h ./rtw_rf.h ./wifi.h

@@ -13861,6 +13861,8 @@ u8 array_mp_8814a_fw_nic[] = {
 
 u32 array_length_mp_8814a_fw_nic = 68320;
 
+/* read only by the firmware download of a CONFIG_WOWLAN build (rtl8814a_hal_init.c) */
+#ifdef CONFIG_WOWLAN
 u8 array_mp_8814a_fw_wowlan[] = {
 0x14, 0x88, 0x00, 0x00, 0x21, 0x00, 0x06, 0x00,
 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -19608,6 +19610,7 @@ u8 array_mp_8814a_fw_wowlan[] = {
 };
 
 u32 array_length_mp_8814a_fw_wowlan = 45944;
+#endif /* CONFIG_WOWLAN */
 
 #endif
 
