@@ -1,0 +1,323 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Wrong edits of the rule engine's sources (../source-rules-test/rules.c and
+# rx.c), each one a maintainer could make: mutants.sh applies each to a
+# scratch copy, builds the engine and runs the engine's own checks on it;
+# every one must fail at least one of them with a FAIL line.
+#   mutant <name>
+#   file <rules.c or rx.c>
+#   perl <substitution, applied by perl -0pi to the whole file>
+
+# ---- rx.c: the translation of awk's patterns for regcomp(3) ----
+mutant rx: an octal escape stops after two digits
+file rx.c
+perl s/\t\t\t\tif \(isoct\(\*p\)\)\n\t\t\t\t\tn = 8 \* n \+ \*p\+\+ - '0';\n//
+
+mutant rx: \t is read as a plain t
+file rx.c
+perl s/case 't': c = '\\t'; break;/case 't': break;/
+
+mutant rx: \b is taken in a check that refuses it
+file rx.c
+perl s/case 'b':\n\t\tif \(strict\) \{/case 'b':\n\t\tif (0) {/
+
+mutant rx: \y is left out of the escapes a check refuses
+file rx.c
+perl s/strchr\("BdDsSwWy<>", c\)/strchr("BdDsSwW<>", c)/
+
+mutant rx: a check refuses an escaped "/"
+file rx.c
+perl s/strchr\("BdDsSwWy<>", c\)/strchr("BdDsSwWy<>\/", c)/
+
+mutant rx: an escape of the NUL byte is taken
+file rx.c
+perl s/if \(!c\) \{\n\t\t\t\t\*why = "an escape of the NUL byte";/if (0) {\n\t\t\t\t*why = "an escape of the NUL byte";/
+
+mutant rx: [:alpha:] reads as [:alnum:]
+file rx.c
+perl s/\{ "alpha", isalpha \}/{ "alpha", isalnum }/
+
+mutant rx: a class name is matched by its first letters only
+file rx.c
+perl s/if \(strlen\(cls\[i\]\.name\) == len && !memcmp/if (strlen(cls[i].name) >= len \&\& !memcmp/
+
+mutant rx: a backslash a class expands to is not escaped
+file rx.c
+perl s/\t\t\t\t\t\tif \(i == '\\\\'\)\n\t\t\t\t\t\t\tbuf\[n\+\+\] = '\\\\';\n//
+
+mutant rx: a collating element is taken
+file rx.c
+perl s/\} else if \(c == '\[' && \(\*p == '\.' \|\| \*p == '='\)\) \{/} else if (c == '[' \&\& 0) {/
+
+mutant rx: a "]" first in a bracket expression ends it
+file rx.c
+perl s/\} else if \(n == 0\) \{/} else if (n == 0 \&\& c != ']') {/
+
+mutant rx: a range on from the end of the one before is taken
+file rx.c
+perl s/if \(rend\) \{/if (0) {/
+
+mutant rx: a reversed range is taken
+file rx.c
+perl s/if \(prev > c2\) \{/if (prev > c2 + 30) {/
+
+mutant rx: a range leaves out its last character
+file rx.c
+perl s/while \(prev < c2 && m < sizeof\(list\)\)/while (prev + 1 < c2 \&\& m < sizeof(list))/
+
+mutant rx: a "-" of the set is put in the middle of the expression
+file rx.c
+perl s/(for \(c = 1; c < 256; c\+\+\)\n\t\tif \(set\[c\] && c != '\]' && c != '\[' && c != '\^') && c != '-'\)\n\t\t\tputc1/$1)\n\t\t\tputc1/
+
+mutant rx: a set of "^" alone is written unescaped
+file rx.c
+perl s/put\(o, set\['-'\] \? "\[-\^\]" : "\\\\\^", set\['-'\] \? 4 : 2\);/put(o, set['-'] ? "[-^]" : "^", set['-'] ? 4 : 1);/
+
+mutant rx: a literal "." is written unescaped
+file rx.c
+perl s/strchr\("\.\[\(\)\*\+\?\|\^\$\\\\", c\)/strchr("[()*+?|^\$\\\\", c)/
+
+mutant rx: a quantifier with nothing to repeat is taken
+file rx.c
+perl s/if \(!atom\)\n\t\t\t\treturn fail\(err, errsz, "a quantifier with nothing to repeat", awk\);/if (0)\n\t\t\t\treturn fail(err, errsz, "a quantifier with nothing to repeat", awk);/
+
+mutant rx: an interval's "," is not stepped over
+file rx.c
+perl s/if \(\*q == ','\) \{\n\t\t\t\t\tq\+\+;/if (*q == ',') {/
+
+mutant rx: "{," is taken
+file rx.c
+perl s/if \(\*p == ','\)\n\t\t\t\treturn fail/if (0)\n\t\t\t\treturn fail/
+
+mutant rx: an empty alternative at the start is taken
+file rx.c
+perl s/if \(begin \|\| \*p == 0 \|\| \*p == '\)'\)/if (*p == 0 || *p == ')')/
+
+mutant rx: a "^" after the start is taken
+file rx.c
+perl s/if \(!begin\)\n\t\t\t\treturn fail/if (0)\n\t\t\t\treturn fail/
+
+mutant rx: a group left open is taken
+file rx.c
+perl s/if \(depth\)\n\t\treturn fail\(err, errsz, "a group awk does not close"/if (depth < 0)\n\t\treturn fail(err, errsz, "a group awk does not close"/
+
+mutant rx: a translation longer than its buffer is taken
+file rx.c
+perl s/if \(o\.full\)\n\t\t\treturn fail/if (0)\n\t\t\treturn fail/
+
+mutant rx: a literal run anchored at the start only is taken as the whole subject
+file rx.c
+perl s/if \(start && end\)\n\t\treturn RX_LIT_ALL;/if (start)\n\t\treturn RX_LIT_ALL;/
+
+mutant rx: a literal before a "*" is kept in the run
+file rx.c
+perl s/\} else if \(quantifier_at\(q\)\) \{/} else if (quantifier_at(q) \&\& *q != '*') {/
+
+mutant rx: a literal run inside a group is kept
+file rx.c
+perl s/if \(depth\) \{\n\t\t\tENDRUN\(\);\n\t\t\tpure = 0;\n\t\t\}/if (0) {\n\t\t\tENDRUN();\n\t\t\tpure = 0;\n\t\t}/
+
+# ---- rules.c: the engine ----
+mutant rules: an escaped quote ends a string literal
+file rules.c
+perl s/(\t\t\t\t\tj = n;\n\t\t\t\t\tbreak;\n\t\t\t\t\}\n)\t\t\t\tj\+\+;\n/$1/
+
+mutant rules: an unterminated literal is blanked to the end
+file rules.c
+perl s/if \(j >= n\)\n\t\t\tcontinue;\n\t\tmemset/if (j > n)\n\t\t\tcontinue;\n\t\tmemset/
+
+mutant rules: parens() counts "(" for ")"
+file rules.c
+perl s/count_c\(t, n, '\('\) - count_c\(t, n, '\)'\)/count_c(t, n, '(') - count_c(t, n, '(')/
+
+mutant rules: closing() stops at a ")" one level deep
+file rules.c
+perl s/if \(a && a == c\)\n\t\t\t\treturn i \+ 1;/if (a \&\& a <= c + 1)\n\t\t\t\treturn i + 1;/
+
+mutant rules: topsemi() takes a ";" inside parentheses
+file rules.c
+perl s/else if \(t\[i\] == ';' && a <= c\)/else if (t[i] == ';')/
+
+mutant rules: a last line without its newline is dropped
+file rules.c
+perl s/if \(i == len && start == len\)\n\t\t\t\tbreak;/if (i == len)\n\t\t\t\tbreak;/
+
+mutant rules: a tab reads as "?"
+file rules.c
+perl s/return c == '\\t' \|\| c == '\\n' \|\|/return c == '\\n' ||/
+
+mutant rules: a literal at the start is matched anywhere
+file rules.c
+perl s/case RX_LIT_START:\n\t\treturn !strncmp\(s, p->lit, p->litn\);/case RX_LIT_START:\n\t\treturn strstr(s, p->lit) != NULL;/
+
+mutant rules: a literal at the end is matched one byte short
+file rules.c
+perl s/return n >= p->litn && !memcmp\(s \+ n - p->litn, p->lit, p->litn\);/return n >= p->litn \&\& !memcmp(s + n - p->litn, p->lit, p->litn - 1);/
+
+mutant rules: the literal prefilter is read the wrong way
+file rules.c
+perl s/if \(p->litn && !strstr\(s, p->lit\)\)\n\t\treturn 0;/if (p->litn \&\& strstr(s, p->lit))\n\t\treturn 0;/
+
+mutant rules: a kept answer of a pattern is read the wrong way
+file rules.c
+perl s/return p->memo\[id\] - 1;/return p->memo[id] == 1;/
+
+mutant rules: a block does not enclose itself
+file rules.c
+perl s/while \(b\) \{\n\t\tif \(b == a\)\n\t\t\treturn 1;\n\t\tb = BPARENT\(b\);/while (b) {\n\t\tb = BPARENT(b);\n\t\tif (b == a)\n\t\t\treturn 1;/
+
+mutant rules: a condition list is taken by a prefix of its first condition
+file rules.c
+perl s/\(!strncmp\(b, a, n\) && !strncmp\(b \+ n, " \@\@ ", 4\)\)/!strncmp(b, a, n)/
+
+mutant rules: a kernel's minor version weighs as its patch level
+file rules.c
+perl s/\* 65536 \+ str2num\(n >= 2 \? a\[2\] : ""\) \* 256/* 65536 + str2num(n >= 2 ? a[2] : "")/
+
+mutant rules: KERNEL_VERSION() leaves out its patch level
+file rules.c
+perl s/\* 256 \+ str2num\(n >= 3 \? f\[3\] : ""\)\),/* 256),/
+
+mutant rules: "<=" in a condition reads as "<"
+file rules.c
+perl s/!strcmp\(v, "<="\) \? x <= y/!strcmp(v, "<=") ? x < y/
+
+mutant rules: a symbol known only for its kernel is not looked up
+file rules.c
+perl s/maphas\(&known, s\) \|\| maphas\(&known, cat\(s, "\@", mm, NULL\)\)/maphas(\&known, s)/
+
+mutant rules: "0 || 0" folds to 1
+file rules.c
+perl s/gensub_or\(substr\(t, rs, rl\), "0"\)/gensub_or(substr(t, rs, rl), "1")/
+
+mutant rules: a rule that fails twice prints two FAIL lines
+file rules.c
+perl s/if \(!rule_failed\)\n\t\tfprintf\(outf, "FAIL/if (1)\n\t\tfprintf(outf, "FAIL/
+
+mutant rules: a rule with no checks holds
+file rules.c
+perl s/\tif \(!checks\)\n\t\tbad\("no checks"\);\n//
+
+mutant rules: the count line counts the failed rules among the held
+file rules.c
+perl s/"source rules: %d of %d failed\\n", nfail, nrules\)/"source rules: %d of %d failed\\n", nfail, nrules - nfail)/
+
+mutant rules: a pass that fails exits 0
+file rules.c
+perl s/(fprintf\(outf, "source rules: %d of %d failed\\n", nfail, nrules\);\n\t\treturn) 1;/$1 0;/
+
+mutant rules: the last record of a pass is not run
+file rules.c
+perl s/for \(int i = 0; i < nrecs; i\+\+\)\n\t\trec_run/for (int i = 0; i < nrecs - 1; i++)\n\t\trec_run/
+
+mutant rules: a count is compared one too many
+file rules.c
+perl s/\(double\)c != str2num\(want\)/(double)c + 1 != str2num(want)/
+
+mutant rules: a count's leading number stays in its pattern
+file rules.c
+perl s/\t\t\twhile \(isblank_c\(\(unsigned char\)\*q\)\)\n\t\t\t\tq\+\+;\n\t\t\tre = \(char \*\)q;/\t\t\twhile (isblank_c((unsigned char)*q))\n\t\t\t\tq++;/
+
+mutant rules: \y in a check is not refused
+file rules.c
+perl s/strchr\("bBdDsSwWy<>", \*s\)/strchr("bBdDsSwW<>", *s)/
+
+mutant rules: a doubled backslash starts an escape
+file rules.c
+perl s/if \(!\*\+\+s\)\n\t\t\t\tbreak;\n\t\t\tif \(strchr\("bBdDsSwWy<>", \*s\)\)\n\t\t\t\treturn \(unsigned char\)\*s;/if (!s[1])\n\t\t\t\tbreak;\n\t\t\tif (strchr("bBdDsSwWy<>", s[1]))\n\t\t\t\treturn (unsigned char)s[1];/
+
+mutant rules: a refused pattern is taken
+file rules.c
+perl s/if \(rx_translate\(re, 0, buf, sizeof\(buf\), err, sizeof\(err\)\) < 0\) \{/if (rx_translate(re, 0, buf, sizeof(buf), err, sizeof(err)) < -1) {/
+
+mutant rules: a mutant pass does not count the last rule's failure
+file rules.c
+perl s/\tif \(cr != -2 && rule_failed\)\n\t\tnfail\+\+;\n\t\*slotp = s->base;/\t*slotp = s->base;/
+
+mutant rules: a group whose lines changed is skipped
+file rules.c
+perl s/\telse\n\t\treturn 0;\t\/\* one of its lines is not as it was \*\//\telse\n\t\treturn 1;\t\/* one of its lines is not as it was *\//
+
+mutant rules: the changed lines end one line early
+file rules.c
+perl s/d_hi = nb - sfx;/d_hi = nb - sfx - 1;/
+
+mutant rules: a definition in the changed lines counts as moved
+file rules.c
+perl s/e\[i\] < d_lo \? em\[i\] != e\[i\] : e\[i\] <= d_hi \|\| em\[i\] != e\[i\] \+ d_shift/e[i] < d_lo ? em[i] != e[i] : em[i] != e[i] + d_shift/
+
+mutant rules: a group that read an earlier load's slots counts as clean
+file rules.c
+perl s/nfail == nf0 && stale_reads == sr0 &&/nfail == nf0 \&\&/
+
+mutant rules: a pass that read a left-out group's slots is not made again
+file rules.c
+perl s/rc = mutant_pass\(s, mf, PASS_SKIP\);\n\t\tif \(stale_reads\) \{/rc = mutant_pass(s, mf, PASS_SKIP);\n\t\tif (0) {/
+
+mutant rules: a hand record that changes nothing is run
+file rules.c
+perl s/if \(len == s->len && !memcmp\(bytes, s->bytes, len\)\)/if (0)/
+
+mutant rules: a generated edit that changes nothing is run
+file rules.c
+perl s/if \(same_bytes\(s, &o\)\)/if (0)/
+
+mutant rules: a "del" edit keeps its last line
+file rules.c
+perl s/if \(del && cmp_nv\(i, A\) >= 0 && cmp_nv\(i, B\) <= 0\)/if (del \&\& cmp_nv(i, A) >= 0 \&\& cmp_nv(i, B) < 0)/
+
+mutant rules: a "sub" edit replaces one byte too many
+file rules.c
+perl s/awk_substr\(li, \(double\)p \+ \(double\)strlen\(b\), 0, 0\)/awk_substr(li, (double)p + (double)strlen(b) + 1, 0, 0)/
+
+mutant rules: a "wrap" edit closes after the wrong line
+file rules.c
+perl s/if \(wrap && cmp_nv\(i, B\) == 0\) \{/if (wrap \&\& cmp_nv(i, A) == 0) {/
+
+mutant rules: an exit of a worker is no fault of its own
+file rules.c
+perl s/if \(WIFEXITED\(wst\)\)\n\t\treturn 1;/if (WIFEXITED(wst))\n\t\treturn 0;/
+
+mutant rules: SIGABRT is taken as a signal from outside
+file rules.c
+perl s/\tcase SIGABRT:\n//
+
+mutant rules: the time limit's TERM is taken as a worker's own fault
+file rules.c
+perl s/\tcase SIGABRT:\n/\tcase SIGTERM:\n\tcase SIGABRT:\n/
+
+mutant rules: a worker with no row yet is taken to be on the first mutant
+file rules.c
+perl s/return last \? last \+ jobs : k;/return last ? last + jobs : 1;/
+
+mutant rules: a crashed pass's log is not named in its row
+file rules.c
+perl s/stat\(lp, &ls\) \? "" : "\\t", stat\(lp, &ls\) \? "" : lp, NULL/"", "", NULL/
+
+mutant rules: the mutant a worker was on is the next one, not its next of the slice
+file rules.c
+perl s/return last \? last \+ jobs : k;/return last ? last + 1 : k;/
+
+mutant rules: a row an end cut short is kept
+file rules.c
+perl s/if \(keep != len && truncate/if (0 \&\& truncate/
+
+mutant rules: a worker that died is not counted
+file rules.c
+perl s/\t\t\tfails\+\+;\n\t\t\thow = /\t\t\thow = /
+
+mutant rules: a new worker starts on the mutant its worker died on
+file rules.c
+perl s/pids\[k\] = spawn\(k, next \+ jobs, jobs, n, lines, parent\);/pids[k] = spawn(k, next, jobs, n, lines, parent);/
+
+mutant rules: a mutant with no result has no row
+file rules.c
+perl s/if \(!rows\[i\]\)\n\t\t\t\trows\[i\] = cat\(name_of\(i, lines\[i\]\), "\\t-none", NULL\);\n\t\t\tfprintf/if (!rows[i])\n\t\t\t\tcontinue;\n\t\t\tfprintf/
+
+mutant rules: a worker leaves out the first mutant of its slice
+file rules.c
+perl s/for \(int i = from; ok && i <= n; i \+= jobs\)/for (int i = from + jobs; ok \&\& i <= n; i += jobs)/
+
+mutant rules: a mutant run keeps its list (the leak fixed in run_mutants)
+file rules.c
+perl s/\tfree\(pids\);\n\tfree\(lines\);\n\treturn rc;/\tfree(pids);\n\treturn rc;/
