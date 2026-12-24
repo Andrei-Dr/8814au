@@ -1854,27 +1854,27 @@ perl s/(\n\t\t\t\trtw_tx_key_handover_end\(padapter, psta\);\n)/$1\t\t\t\tpsta->
 
 mutant regression 970 (station.rules): the free clears the power-save map bits numbered by the id of an entry that has none, which are the group's
 file core/rtw_sta_mgt.c
-perl s/if \(psta->cmn\.aid > 0 && (psta->cmn\.aid <= pstapriv->max_aid\) \{\n\t\t\trtw_tim_map_clear)/if ($1/
+perl s/if \(psta->cmn\.aid > 0 && (psta->cmn\.aid <= pstapriv->max_aid\n\t    && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta\) \{\n\t\trtw_tim_map_clear)/if ($1/
 
 mutant regression 971 (station.rules): the free clears power-save map bits by an id past the table
 file core/rtw_sta_mgt.c
-perl s/(if \(psta->cmn\.aid > 0) && psta->cmn\.aid <= pstapriv->max_aid(\) \{\n\t\t\trtw_tim_map_clear)/$1$2/
+perl s/(if \(psta->cmn\.aid > 0) && psta->cmn\.aid <= pstapriv->max_aid(\n\t    && pstapriv->sta_aid\[psta->cmn\.aid - 1\] == psta\) \{\n\t\trtw_tim_map_clear)/$1$2/
 
 mutant regression 972 (station.rules): the free clears the power-save map bits behind the hold of the transmit lock
 file core/rtw_sta_mgt.c
-perl s/(#if defined\(CONFIG_AP_MODE\) && defined\(CONFIG_NATIVEAP_MLME\)\n\t\/\*\n(?:\t \*[^\n]*\n)+?\tif \(pmlmeinfo->state == _HW_STATE_AP_\) \{\n\t\tif \(psta == pstapriv->bcmc_entry\) \{\n.*?\n#endif\n)(.*?\t_exit_critical_bh\(&pxmitpriv->lock, &irqL0\);\n)/$2$1/s
+perl s/(#if defined\(CONFIG_AP_MODE\) && defined\(CONFIG_NATIVEAP_MLME\)\n\t\/\*\n(?:\t \*[^\n]*\n)+?\t \*\/\n\tif \(pmlmeinfo->state == _HW_STATE_AP_ && psta == pstapriv->bcmc_entry\) \{\n.*?\n#endif\n)(.*?\t_exit_critical_bh\(&pxmitpriv->lock, &irqL0\);\n)/$2$1/s
 
 mutant regression 973 (station.rules): the free clears the group's power-save map bits with every entry that has no association id
 file core/rtw_sta_mgt.c
-perl s/if \(psta == pstapriv->bcmc_entry\) \{/if (psta->cmn.aid == 0) {/
+perl s/if \(pmlmeinfo->state == _HW_STATE_AP_ && psta == pstapriv->bcmc_entry\) \{/if (pmlmeinfo->state == _HW_STATE_AP_ && psta->cmn.aid == 0) {/
 
 mutant regression 974 (station.rules): the free clears the bits of the entry's id once more at the id table, unchecked and outside the hold
 file core/rtw_sta_mgt.c
-perl s/(\tif \(pmlmeinfo->state == _HW_STATE_AP_\) \{\n)(\t\t\/\* rtw_indicate_sta_disassoc_event)/$1\t\trtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid);\n\t\trtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);\n\n$2/
+perl s/(\n)(\t\/\*\n\t \* The entry's slot in the id table, while it still names the entry\n)/$1\trtw_tim_map_clear(padapter, pstapriv->sta_dz_bitmap, psta->cmn.aid);\n\trtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);\n\n$2/
 
 mutant regression 975 (station.rules): the transmit lock let go and taken again around the free's writes to the power-save maps
 file core/rtw_sta_mgt.c
-perl s/(\tif \(pmlmeinfo->state == _HW_STATE_AP_\) \{\n\t\tif \(psta == pstapriv->bcmc_entry\) \{\n.*?\n\t\}\n)(#endif\n)/\t_exit_critical_bh(&pxmitpriv->lock, &irqL0);\n$1\t_enter_critical_bh(&pxmitpriv->lock, &irqL0);\n$2/s
+perl s/(\tif \(pmlmeinfo->state == _HW_STATE_AP_ && psta == pstapriv->bcmc_entry\) \{\n.*?\n\t\}\n\tif \(psta->cmn\.aid > 0 .*?\n\t\}\n)(#endif\n)/\t_exit_critical_bh(&pxmitpriv->lock, &irqL0);\n$1\t_enter_critical_bh(&pxmitpriv->lock, &irqL0);\n$2/s
 
 mutant regression 976 (station.rules): the free reads the id table by an id past its end
 file core/rtw_sta_mgt.c
