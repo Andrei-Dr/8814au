@@ -468,6 +468,16 @@ mutant_cut "cut: the old session's fragments left waiting" $R \
 	's/(\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?)\t\trecvframe_defrag_q_drop\(padapter, pdefrag_q\);\n/$1/s'
 mutant_cut "cut: a fragment of another session left with the queue's lock held" $R \
 	's/(\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?)\t\t_exit_critical_bh\(&pdefrag_q->lock, &irqL\);\n/$1/s'
+mutant_cut "cut: an MSDU past its time limit kept by the two refusals (the old code)" $R \
+	's/\trecvframe_defrag_q_expire\(padapter, pdefrag_q, psta->sta_recvpriv\.defrag_start\);\n//'
+mutant_cut "cut: an MSDU dropped by the next fragment while its time limit has not passed" $R \
+	's/(\tif \()(rtw_rx_defrag_expired\(rtw_get_passing_time_ms\(start\)\)\)\n\t\trecvframe_defrag_q_drop\(adapter, defrag_q\);)/$1!$2/'
+mutant_cut "cut: an MSDU past its time limit dropped only behind the refusal of a fragment that is not the peer's" $R \
+	's/(\trecvframe_defrag_q_expire\(padapter, [^\n]*\n)(.*?\tif \(!rtw_rx_frag_joins\([^\n]*\n.*?\n\t\}\n)/$2$1/s'
+mutant_cut "cut: an MSDU past its time limit dropped only behind both refusals" $R \
+	's/(\trecvframe_defrag_q_expire\(padapter, [^\n]*\n)(.*?\tif \(recvframe_defrag_copy\(pdefrag_q, [^\n]*\n.*?\n\t\}\n)/$2$1/s'
+mutant_cut "cut: the expiry passes over a queue that holds an MSDU" $R \
+	's/(static void recvframe_defrag_q_expire\([^\n]*\n\{\n\tif \(_rtw_queue_empty\(defrag_q\) == )_TRUE\)/${1}_FALSE)/'
 mutant_cut "cut: a stale TKIP frame has its MIC checked and a failure reported (the old code)" $R \
 	's/\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\);\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//'
 mutant_cut "cut: a stale TKIP frame dropped uncounted" $R \
