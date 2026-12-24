@@ -41,6 +41,7 @@ Parent skill: rtl8814au
       "type": "string"
     },
     "signal_dbm": {
+      "description": "dBm, from the driver's station dump; null where hostapd reports none, as for a client none of whose frames the driver measured yet",
       "type": [
         "integer",
         "null"

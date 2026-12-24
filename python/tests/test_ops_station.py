@@ -69,6 +69,16 @@ def test_a_station_lists_the_ap_it_joined_with_unfilled_fields_null():
     assert env['warnings'] == []
 
 
+def test_an_ap_client_not_measured_yet_has_a_null_signal_not_a_number():
+    # the driver's dump of an AP's client none of whose frames it measured yet: no signal attribute at all
+    # (rtw_cfg80211_fill_sta_info), never the -101 dBm its RSSI of -1 read as
+    unmeasured = dict((k, v) for k, v in DRIVER_STA.items() if k != 'NL80211_STA_INFO_SIGNAL')
+    c, t = caller(fake.with_stations(fake.world(iftype='station'), 'wlan0', {CLIENT: unmeasured}))
+    s = valid(c.call('station.list', {'ifname': 'wlan0'}))['stations'][0]
+    assert s['mac'] == CLIENT and s['signal_dbm'] is None
+    assert s['chain_signal_dbm'] == [-40, -43] and s['inactive_ms'] == 120
+
+
 def test_every_field_a_kernel_fills_is_decoded():
     full = dict(DRIVER_STA, **{
         'NL80211_STA_INFO_SIGNAL_AVG': -44, 'NL80211_STA_INFO_CONNECTED_TIME': 3600,

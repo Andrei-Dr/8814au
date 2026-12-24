@@ -13,3 +13,7 @@ rule the VHT capability element's transmit map is the receive map capped at the 
 in core/rtw_vht.c rtw_build_vht_cap_ie
 order pcap_mcs = GET_VHT_CAPABILITY_ELE_RX_MCS\(pcap\); => _rtw_memcpy\(pcap_mcs, pvhtpriv->vht_mcs_map, 2\); => pcap_mcs = GET_VHT_CAPABILITY_ELE_TX_MCS\(pcap\); => rtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv->vht_mcs_map\);
 count 1 ^_rtw_memcpy\(pcap_mcs, pvhtpriv->vht_mcs_map, 2\);$
+
+rule the VHT capability element's transmit highest-rate field is the rate of the transmit map, no faster than the streams the chip transmits, not the rate of the receive map
+in core/rtw_vht.c rtw_build_vht_cap_ie
+order pcap_mcs = GET_VHT_CAPABILITY_ELE_TX_MCS\(pcap\); => SET_VHT_CAPABILITY_ELE_MCS_TX_HIGHEST_RATE\(pcap, rtw_vht_cap_highest_rate\(bw, pvhtpriv->sgi_80m, pcap_mcs\)\);

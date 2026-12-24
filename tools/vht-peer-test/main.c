@@ -157,6 +157,7 @@ static u8 rtw_dm_ra_mask_wk_cmd(_adapter *a, u8 *psta)
 	return 1;
 }
 
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 #include "vht_extract.h"
 
 static unsigned long checks, failures;
@@ -406,10 +407,74 @@ static void test_nss_cap(void)
 	}
 }
 
+/*
+ * rtw_vht_cap_highest_rate(): the Highest Supported Data Rate field of the
+ * capability element's transmit half, made from the map capped at the
+ * streams we transmit (rtw_build_vht_cap_ie()). Against a model of the field:
+ * the highest stream the map supports, its highest MCS (7, 8 or 9), the data
+ * rate of that pair in VHT_MCS_DATA_RATE (half Mb/s, three streams at most),
+ * rounded up to Mb/s; no stream at all is 0. Every map, stream count, width
+ * and guard interval; a cap never raises the field. Fixed points: MCS 0-9 on
+ * three streams at 80 MHz with the short guard interval is 1300 Mb/s, capped
+ * at two streams 867, at one 434.
+ */
+static unsigned int model_highest(unsigned int map, unsigned int bw, unsigned int sgi)
+{
+	int s, top = -1;
+	unsigned int f = 0, i;
+
+	for (s = 0; s < 8; s++)
+		if (((map >> (2 * s)) & 3) != 3) {
+			top = s;
+			f = (map >> (2 * s)) & 3;
+		}
+	if (top < 0)
+		return 0;
+	i = top <= 2 ? 10 * (unsigned int)top + 7 + f : 29;
+	return (VHT_MCS_DATA_RATE[bw > 2 ? 2 : bw][sgi ? 1 : 0][i] + 1) >> 1;
+}
+
+static void test_cap_highest(void)
+{
+	unsigned int m, nss, bw, sgi;
+
+	for (m = 0; m <= 0xffff; m++) {
+		for (nss = 1; nss <= 4; nss++) {
+			u8 map[2] = { m & 0xff, m >> 8 }, tx[2];
+			unsigned int got, want, rx;
+
+			rtw_vht_nss_to_mcsmap(nss, tx, map);
+			for (bw = 0; bw <= 2; bw++) {
+				for (sgi = 0; sgi <= 1; sgi++) {
+					got = rtw_vht_cap_highest_rate(bw, sgi, tx);
+					want = model_highest(tx[0] | tx[1] << 8, bw, sgi);
+					rx = rtw_vht_cap_highest_rate(bw, sgi, map);
+					CHECK(got == want, "map %04x capped at %u streams, width %u, sgi %u: %u Mb/s, not %u",
+					      m, nss, bw, sgi, got, want);
+					CHECK(got <= rx, "map %04x capped at %u streams, width %u, sgi %u: %u Mb/s, above the map's %u",
+					      m, nss, bw, sgi, got, rx);
+				}
+			}
+		}
+	}
+	{
+		u8 map[2] = { 0xea, 0xff }, tx[2];
+		unsigned int want[4] = { 0, 434, 867, 1300 };
+
+		for (nss = 1; nss <= 3; nss++) {
+			rtw_vht_nss_to_mcsmap(nss, tx, map);
+			CHECK(rtw_vht_cap_highest_rate(CHANNEL_WIDTH_80, 1, tx) == want[nss],
+			      "MCS 0-9 on 3 streams capped at %u, 80 MHz, short GI: %u Mb/s, not %u", nss,
+			      rtw_vht_cap_highest_rate(CHANNEL_WIDTH_80, 1, tx), want[nss]);
+		}
+	}
+}
+
 int main(void)
 {
 	section("rate bitmap", test_bitmap);
 	section("map capped at a stream count", test_nss_cap);
+	section("transmit highest rate", test_cap_highest);
 	section("operating mode notification", test_op_mode_notify);
 	section("notification inside the lock", test_op_mode_notify_hold);
 	printf("%lu checks, %lu failures\n", checks, failures);

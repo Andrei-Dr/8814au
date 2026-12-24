@@ -63,6 +63,12 @@ mutant "cap: one stream more than the count is kept" \
 mutant "cap: a stream under the count is marked not supported" \
 	's/(else if \(nss <= \(\(j \/ 2\) \+ i \* 4\)\)\n\t\t\t\ttarget_rate = 3;\n\t\t\telse\n\t\t\t\ttarget_rate = )cur_rate;/${1}3;/'
 
+# rtw_vht_cap_highest_rate(): the highest-rate field
+mutant "highest: the rate is rounded down" \
+	's/\treturn \(rtw_vht_mcs_to_data_rate\(bw, short_GI, rtw_get_vht_highest_rate\(mcs_map\)\) \+ 1\) >> 1;/\treturn rtw_vht_mcs_to_data_rate(bw, short_GI, rtw_get_vht_highest_rate(mcs_map)) >> 1;/'
+mutant "highest: the guard interval the other way" \
+	's/\treturn \(rtw_vht_mcs_to_data_rate\(bw, short_GI, /\treturn (rtw_vht_mcs_to_data_rate(bw, !short_GI, /'
+
 # rtw_vht_mcs_map_to_bitmap()
 mutant "bitmap: MCS 0-9 shifted as an int" \
 	's/\(\(u64\)0x03ff << j\)/(0x03ff << j)/'

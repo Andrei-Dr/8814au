@@ -1122,7 +1122,7 @@ perl s/if \(mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;/if (mac_id > ODM_AS
 
 mutant regression 464 (station-id.rules): the rate registration hands phydm the id of an entry without one, and phydm reads the row behind its table as a station
 file hal/hal_dm.c
-perl s/if \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;\n\n(\tphydm_ra_registed)/if (psta->cmn.mac_id > ODM_ASSOCIATE_ENTRY_NUM)\n\t\treturn;\n\n$1/
+perl s/if \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;\n\n(\t\/\* none of the peer)/if (psta->cmn.mac_id > ODM_ASSOCIATE_ENTRY_NUM)\n\t\treturn;\n\n$1/
 
 mutant regression 465 (station-id.rules): the beamforming entry is made for the entry that carries the number of ids, and phydm reads the row behind its table as a station
 file core/rtw_beamforming.c
@@ -6168,3 +6168,23 @@ perl s/(\trtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv-
 mutant regression 3164 (fw-image.rules): the file of the firmware images no longer includes its header
 file hal/rtl8814a/hal8814a_fw.c
 perl s/\n#include "hal8814a_fw.h"\n/\n/
+
+mutant regression 3165 (sta-signal.rules): the station dump reports an unmeasured client's signal again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(!sta_linked && rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\) \{/if (!sta_linked) {/
+
+mutant regression 3166 (vht-cap.rules): the transmit highest-rate field takes the receive map's rate again
+file core/rtw_vht.c
+perl s/rtw_vht_cap_highest_rate\(bw, pvhtpriv->sgi_80m, pcap_mcs\)/HighestRate/
+
+mutant regression 3167 (stbc-cap.rules): an STBC mask with other bits is cut to a byte without a word again
+file os_dep/linux/os_intfs.c
+perl s/registry_par->stbc_cap = \(u8\)\(rtw_stbc_cap & RTW_STBC_CAP_BITS\);/registry_par->stbc_cap = (u8)rtw_stbc_cap;/
+
+mutant regression 3168 (stbc-cap.rules): the STBC mask keeps bits 2 and 3 too
+file os_dep/linux/os_intfs.c
+perl s/#define RTW_STBC_CAP_BITS\t\(BIT0 \| BIT1 \| BIT4 \| BIT5\)/#define RTW_STBC_CAP_BITS\t(BIT0 | BIT1 | BIT2 | BIT3 | BIT4 | BIT5)/
+
+mutant regression 3169 (stbc-cap.rules): the dropped STBC bits are noted at a level a default build does not print again
+file os_dep/linux/os_intfs.c
+perl s/pr_notice_once\("%s: rtw_stbc_cap=0x%x: /pr_debug("%s: rtw_stbc_cap=0x%x: /
