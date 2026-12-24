@@ -83,6 +83,9 @@ mutant "the options line names a parameter that does not exist" conf \
 mutant "a new parameter in the source is not documented" os_dep/linux/os_intfs.c \
 	's/^(module_param\(rtw_led_ctrl, [^\n]*\n)/$1module_param(rtw_new_thing, int, 0644);\n/m' \
 	'not documented in 8814au.conf: rtw_new_thing'
+mutant "the STBC mask is no longer a parameter" os_dep/linux/os_intfs.c \
+	's/^module_param\(rtw_stbc_cap, [^\n]*\n//m' \
+	'documented but not a module parameter: rtw_stbc_cap'
 mutant "the options line is commented out" conf \
 	's/^options 8814au /#options 8814au /m' \
 	"0 active 'options 8814au' lines"

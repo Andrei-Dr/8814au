@@ -296,6 +296,7 @@ What this fork changes against its upstream, each change with its commit and how
 | The MAC verifies RX TCP/UDP checksums (`ethtool -K <if> rx off` turns it off); STA download about +20% on a CPU-bound Raspberry Pi 1 | 5a494fa |
 | Larger USB RX aggregates and 16 bulk-in URBs: about half the USB completions under heavy capture | c5da13c |
 | Traffic LED updated at most once per tick | f72c977 |
+| The STBC mask is a module parameter, `rtw_stbc_cap`, read at load: `rtw_stbc_cap=0x33` adds HT TX STBC (bit 5), so that an HT peer that can receive STBC gets the one-stream frames sent as two space-time streams, and the HT capability element offers it; host-checked against `8814au.conf` | |
 | Fewer per-frame lookups and dispatches on the RX path | a00a139, b152581 |
 | The files a frame passes through on its way in and out (the RX core, the USB walk, the station table, the transmit path) build at the kernel's -O2; the rest of the driver stays at -O1. CPU-bound station download on a Raspberry Pi: no regression (mean +2.5% over 3 interleaved rounds, inside the run-to-run spread) | 10b3747 |
 

@@ -648,6 +648,8 @@ module_param(rtw_ht_enable, int, 0644);
 module_param(rtw_bw_mode, int, 0644);
 module_param(rtw_ampdu_enable, int, 0644);
 module_param(rtw_rx_stbc, int, 0644);
+module_param(rtw_stbc_cap, int, 0644);
+MODULE_PARM_DESC(rtw_stbc_cap, "STBC the driver offers and uses, read at load: BIT0 VHT RX, BIT1 VHT TX, BIT4 HT RX, BIT5 HT TX (to an HT peer that can receive it)");
 module_param(rtw_rx_ampdu_amsdu, int, 0644);
 module_param(rtw_tx_ampdu_amsdu, int, 0644);
 #endif /* CONFIG_80211N_HT */
