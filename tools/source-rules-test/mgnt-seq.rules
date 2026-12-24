@@ -81,7 +81,7 @@ count 0 rtw_seq_next\(&pmlmeext->mgnt_seq\)
 # The information elements of a TDLS setup request and a setup response are
 # the sender's: each element's length is the sender's word. The rate lists go
 # into a 16-byte array and from there into the station's 16-byte rate set; the
-# RSN element of a request goes into the 20-byte field the station entry holds
+# RSN element of a request goes into a 20-byte copy the size of the station entry's field
 # it in; every element is read only where the frame holds all of it.
 rule a TDLS setup request stores no more of the rate lists and the RSN element than their arrays hold, and reads only the elements the frame holds whole
 in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
@@ -89,14 +89,14 @@ never _rtw_memcpy\(supportRate, pIE->data, pIE->Length\)
 never _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, pIE->Length\)
 never supportRateNum = pIE->Length;
 never supportRateNum \+= pIE->Length;
-never _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, pIE->Length\)
+never _rtw_memcpy\(rsnie, pIE->data, pIE->Length\)
 order copy_len = \(pIE->Length < sizeof\(supportRate\)\) \? pIE->Length : sizeof\(supportRate\); => _rtw_memcpy\(supportRate, pIE->data, copy_len\); => supportRateNum = copy_len;
 order copy_len = \(pIE->Length < sizeof\(supportRate\) - supportRateNum\) \? pIE->Length : sizeof\(supportRate\) - supportRateNum; => _rtw_memcpy\(supportRate \+ supportRateNum, pIE->data, copy_len\); => supportRateNum \+= copy_len;
-order copy_len = \(pIE->Length < sizeof\(ptdls_sta->TDLS_RSNIE\)\) \? pIE->Length : sizeof\(ptdls_sta->TDLS_RSNIE\); => _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\);
+order copy_len = \(pIE->Length < sizeof\(rsnie\)\) \? pIE->Length : sizeof\(rsnie\); => _rtw_memcpy\(rsnie, pIE->data, copy_len\);
 need ^pIE = rtw_tdls_ie_at\(ptr, parsing_length, j\);$
 never pIE = \(PNDIS_802_11_VARIABLE_IEs\)
 guard if \(pIE == NULL\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before switch \(pIE->ElementID\)
-guard if \(pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcpy\(ptdls_sta->TDLS_RSNIE, pIE->data, copy_len\);
+guard if \(pIE->Length < TDLS_RSN_PAIRWISE_COUNT_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcpy\(rsnie, pIE->data, copy_len\);
 guard if \(pairwise_count > \(pIE->Length - TDLS_RSN_PAIRWISE_COUNT_END\) / 4\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before for \(k = 0; k < pairwise_count; k\+\+\)
 guard if \(pIE->Length < TDLS_FTIE_SNONCE_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before _rtw_memcpy\(SNonce, \(ptr \+ j \+ 52\), 32\);
 guard if \(pIE->Length < TDLS_TIMEOUT_IE_END\) \{ => txmgmt\.status_code = _STATS_INVALID_PARAMETERS_; => goto walk_end; before timeout_interval = cpu_to_le32

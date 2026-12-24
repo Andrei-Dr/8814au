@@ -46,10 +46,12 @@ in core/rtw_tdls.c rtw_tdls_set_rsnie under CONFIG_TDLS
 need return rtw_set_ie\(pframe, _RSN_IE_2_, ptdls_sta->TDLS_RSNIE_len, ptdls_sta->TDLS_RSNIE, &\(pattrib->pktlen\)\);$
 never sizeof\(ptdls_sta->TDLS_RSNIE\), ptdls_sta
 in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
-order ptdls_sta->TDLS_RSNIE_len = 0; => for \(j = FIXED_IE; j < parsing_length;\) \{
+need ^u8 rsnie_len = 0;$
 guard if \(ccmp_included == 0\) => txmgmt\.status_code = _STATS_INVALID_RSNIE_;
-then if \(ccmp_included == 0\) => else => ptdls_sta->TDLS_RSNIE_len = copy_len;
-count 1 ptdls_sta->TDLS_RSNIE_len = copy_len;
+then if \(ccmp_included == 0\) => else => rsnie_len = copy_len;
+count 1 rsnie_len = copy_len;
+call ptdls_sta->TDLS_RSNIE_len = rsnie_len; inside if \(ptdls_sta\) \{
+count 1 ptdls_sta->TDLS_RSNIE_len =
 
 rule what a TDLS setup keeps of a peer's vendor attribute is copied only when the attribute holds it, by the size of its place
 in core/rtw_tdls.c rtw_tdls_process_wfd_ie under CONFIG_TDLS CONFIG_WFD
@@ -101,3 +103,10 @@ guard if \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{ => rtw_tdls_t
 count 1 rtw_tdls_teardown_pre_hdl\(
 guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto exit; before ptdls_sta->tdls_sta_state \|= TDLS_INITIATOR_STATE;
 guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto exit; ahead issue_tdls_setup_rsp\(padapter, &txmgmt\);
+
+rule a TDLS setup request writes nothing it carries into a direct link already set up unless it is accepted: the walk reads into the stack, and the entry takes it only behind the drop of a refused one
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
+guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto exit; before (_rtw_memcpy\(ptdls_sta->|ptdls_sta->(TDLS_[A-Za-z_]+|bssratelen) = |rtw_tdls_process_(ht|vht)_cap\(|rtw_tdls_process_wfd_ie\()
+never rtw_tdls_process_(ht|vht)_cap\(padapter, ptdls_sta, pIE->data
+count 1 rtw_tdls_process_ht_cap\(
+count 1 rtw_tdls_process_vht_cap\(
