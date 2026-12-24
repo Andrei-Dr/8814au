@@ -158,8 +158,13 @@ mutant "site: the retry timer acts for whoever has the entry now" $M \
 	's/live = rtw_sta_timer_due\(psta, psta->sa_query_session\);/live = 1;/'
 mutant "site: the identifier of a request is not kept" $M \
 	's/\t\t\t\trtw_sa_query_sent\(&psta->sa_query\n[^\n]*\n//'
+# issue_action_SA_Query()'s line, by the identifier line before it: issue_sa_query_req() has the same one
 mutant "site: the request carries another identifier than the one kept" $M \
-	's/rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);/rtw_set_fixed_ie(pframe, 2, (unsigned char *)\&pmlmeext->sa_query_seq, \&pattrib->pktlen);/'
+	's/(\t\treq_tid = pmlmeext->sa_query_seq\+\+;\n\t\tpframe = rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\))&req_tid(, &pattrib->pktlen\);)/$1\&pmlmeext->sa_query_seq$2/'
+mutant "site: a request owed to a station that dozes goes out with another identifier than the one kept" $M \
+	's/(\n\tpframe = rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\))&req_tid(, &pattrib->pktlen\);)/$1\&pmlmeext->sa_query_seq$2/'
+mutant "site: an owed request goes out with another identifier than the one handed over" $M \
+	's/issue_sa_query_req\(padapter, psta->cmn\.mac_addr, tid\)/issue_sa_query_req(padapter, psta->cmn.mac_addr, (u16)(tid + 1))/'
 
 mutant "retry: a cause starts a second procedure" $H \
 	's/\tif \(live && q->sent\)\n\t\treturn 0;\n//'

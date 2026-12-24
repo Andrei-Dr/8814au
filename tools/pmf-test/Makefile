@@ -83,7 +83,9 @@ ft-sites: ft_sites.awk $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c
 # robust frame it has no BIP key to verify with.
 #
 # issue_action_SA_Query() keeps the identifier it puts into a request with the
-# station, before it arms the timeout; OnAction_sa_query() stops that timeout
+# station, before it arms the timeout; a request owed to a station that dozes
+# goes out later from rtw_sa_query_release() by issue_sa_query_req(), with the
+# identifier kept for it (rtw_sa_query_take()). OnAction_sa_query() stops that timeout
 # only for a response that rtw_sa_query_answer() takes. A cause starts the
 # procedure through rtw_sa_query_start(), once; sa_query_timer_hdl() sends the
 # further requests and ends the association by rtw_sa_query_expired().
@@ -147,6 +149,17 @@ wiring: $(CORE)/rtw_recv.c $(CORE)/rtw_mlme_ext.c $(CORE)/rtw_mlme.c $(CORE)/rtw
 	     p && /^}/ { exit } \
 	     END { exit !(n == 1 && !bad && settled) }' $(CORE)/rtw_mlme_ext.c || \
 		{ echo "wiring: an SA Query response stops the timeout without being matched to a request of that station, or leaves a request on record behind the stopped timer"; exit 1; }
+	@awk '/^static int issue_sa_query_req\(_adapter \*padapter, const u8 \*raddr, u16 req_tid\)$$/ { q = 1; next } \
+	     q && /req_tid/ { if (/^\tpframe = rtw_set_fixed_ie\(pframe, 2, \(unsigned char \*\)&req_tid, &pattrib->pktlen\);$$/) put++; else bad = 1 } \
+	     q && /^}/ { q = 0 } \
+	     /^int rtw_sa_query_release\(_adapter \*padapter, struct sta_info \*psta\)$$/ { r = 1; next } \
+	     r && /[^a-z_]tid[^a-z_]/ && !/^\tu16 tid;$$/ { \
+		if (/^\towed = rtw_sa_query_take\(&psta->sa_query, rtw_sta_timer_due\(psta, session\), &tid\);$$/) took++; \
+		else if (took == 1 && /^\tif \(issue_sa_query_req\(padapter, psta->cmn\.mac_addr, tid\) != _SUCCESS\) \{$$/) sent++; \
+		else bad = 1 } \
+	     r && /^}/ { exit } \
+	     END { exit !(put == 1 && took == 1 && sent == 1 && !bad) }' $(CORE)/rtw_mlme_ext.c || \
+		{ echo "wiring: an SA Query request owed to a station that dozes goes out with another identifier than the one kept for it (issue_sa_query_req(), rtw_sa_query_take())"; exit 1; }
 	@awk '/^void issue_action_SA_Query\(/ { p = 1 } \
 	     p && /rtw_sta_set_timer\(padapter, psta, pwlanhdr->addr1,/ { c = 1; next } \
 	     p && c == 1 { c = /&psta->dot11w_expire_timer, &psta->sa_query_session,$$/ ? 2 : 0; next } \
