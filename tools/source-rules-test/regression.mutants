@@ -4101,6 +4101,26 @@ mutant regression 1812 (rx.rules): the queue's session is compared only once the
 file core/rtw_recv.c
 perl s/(\t\} else if \(psta->sta_recvpriv\.defrag_session != session\) \{\n.*?\t\treturn NULL;\n)(\t\} else if \(!recvframe_defrag_continues.*?\t\treturn NULL;\n)/$2$1/s
 
+mutant regression 3201 (rx.rules): an MSDU past its time limit is no longer dropped when the station's next fragment arrives, and the two refusals keep it
+file core/rtw_recv.c
+perl s/\trecvframe_defrag_q_expire\(padapter, pdefrag_q, psta->sta_recvpriv\.defrag_start\);\n//
+
+mutant regression 3202 (rx.rules): an MSDU past its time limit is dropped only behind the two refusals, which keep it and count the fragment that meets it
+file core/rtw_recv.c
+perl s/(\trecvframe_defrag_q_expire\(padapter, pdefrag_q, psta->sta_recvpriv\.defrag_start\);\n)(.*?\tif \(recvframe_defrag_copy\(pdefrag_q, [^\n]*\n.*?\n\t\}\n)/$2$1/s
+
+mutant regression 3203 (rx.rules): the expiry counts an MSDU it drops a second time, beside the drop helper's count
+file core/rtw_recv.c
+perl s/(\t\trecvframe_defrag_q_drop\(adapter, defrag_q\);\n)(\}\n)/$1\trtw_rx_drop(&adapter->recvpriv, RTW_RX_DROP_DEFRAG);\n$2/
+
+mutant regression 3204 (rx.rules): a fragment that does not continue the MSDU frees the waiting fragments outside the drop helper, uncounted
+file core/rtw_recv.c
+perl s/(\t\} else if \(!recvframe_defrag_continues\(pdefrag_q, pfhdr, psta->sta_recvpriv\.defrag_start\)\) \{\n.*?)\t\trecvframe_defrag_q_drop\(padapter, pdefrag_q\);\n/$1\t\tdefrag_q_free(padapter, pdefrag_q, pfree_recv_queue);\n/s
+
+mutant regression 3205 (rx.rules): a waiting fragment is freed by hand behind the expiry, off the queue's count
+file core/rtw_recv.c
+perl s/(\trecvframe_defrag_q_expire\(padapter, pdefrag_q, psta->sta_recvpriv\.defrag_start\);\n)/$1\tif (_rtw_queue_empty(pdefrag_q) == _FALSE)\n\t\trtw_free_recvframe(LIST_CONTAINOR(get_next(get_list_head(pdefrag_q)), union recv_frame, u), pfree_recv_queue);\n/
+
 mutant regression 1815 (rx.rules): a TKIP frame that fails the replay test has its MIC checked and its failure reported
 file core/rtw_recv.c
 perl s/\t\tif \(precvframe->u\.hdr\.trust == RTW_RX_STALE\) \{\n\t\t\trtw_rx_drop\(&adapter->recvpriv, RTW_RX_DROP_REPLAY\);\n\t\t\tres = _FAIL;\n\t\t\tgoto exit;\n\t\t\}\n//
