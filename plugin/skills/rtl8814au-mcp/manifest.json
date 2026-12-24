@@ -61,12 +61,12 @@
       "version": "b41302ea34aee1da"
     },
     "references/op-adapter.set_wiphy_params.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "2000f3cef2f496af"
+      "updated_at": "2026-12-24T18:09:11Z",
+      "version": "8dff573e12ef86c5"
     },
     "references/op-adapter.wiphy_params.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "082f3eeb8d6c0541"
+      "updated_at": "2026-12-24T18:09:11Z",
+      "version": "d67e507406e548dc"
     },
     "references/op-ap.md": {
       "updated_at": "2026-12-12T01:34:47Z",
@@ -117,8 +117,8 @@
       "version": "abfef3bbf882afc8"
     },
     "references/op-iface.set_bitrates.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "cb3c6ca9e6d5add9"
+      "updated_at": "2026-12-24T18:09:11Z",
+      "version": "a828b9f0aa342761"
     },
     "references/op-iface.set_channel.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -157,12 +157,12 @@
       "version": "b3d43aac16be50ff"
     },
     "references/op-monitor.exchange.md": {
-      "updated_at": "2026-12-12T01:01:52Z",
-      "version": "9ffcbdf6dc6c655b"
+      "updated_at": "2026-12-24T18:07:49Z",
+      "version": "4cd0ce150f911114"
     },
     "references/op-monitor.inject.md": {
-      "updated_at": "2026-12-12T02:50:55Z",
-      "version": "5d9461f1b4c4496a"
+      "updated_at": "2026-12-24T18:07:49Z",
+      "version": "0fdd2e21846df98c"
     },
     "references/op-monitor.profile.md": {
       "updated_at": "2026-12-24T11:57:45Z",
@@ -173,7 +173,7 @@
       "version": "8d2212a82c0efac0"
     },
     "references/op-ops.list-examples.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
+      "updated_at": "2026-12-24T14:48:11Z",
       "version": "57752e9fee12212f"
     },
     "references/op-ops.list.md": {
@@ -221,7 +221,7 @@
       "version": "4f9094fa8e6fc352"
     },
     "references/operations.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
+      "updated_at": "2026-12-24T14:48:11Z",
       "version": "606f48e94581eea8"
     },
     "references/ownership.md": {
@@ -257,8 +257,8 @@
       "version": "8ddc815e60b83e22"
     },
     "references/schema-ApClient.md": {
-      "updated_at": "2026-12-12T05:13:07Z",
-      "version": "2e1476d91555e2ce"
+      "updated_at": "2026-12-24T17:56:03Z",
+      "version": "1f45628671f9bb56"
     },
     "references/schema-ApStatus.md": {
       "updated_at": "2026-12-12T05:13:07Z",
@@ -269,19 +269,19 @@
       "version": "91589028e518497f"
     },
     "references/schema-BitrateBand.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
-      "version": "c8d0a26afc6892aa"
+      "updated_at": "2026-12-24T18:09:11Z",
+      "version": "fb43b10d8b95f8fc"
     },
     "references/schema-BitrateBandResult.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
+      "updated_at": "2026-12-24T14:48:11Z",
       "version": "0b701451e14a45a4"
     },
     "references/schema-BitrateBands.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
+      "updated_at": "2026-12-24T14:48:11Z",
       "version": "215ec9cdbb3ea0e6"
     },
     "references/schema-Bitrates.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
+      "updated_at": "2026-12-24T14:48:11Z",
       "version": "640b61bd27c59887"
     },
     "references/schema-Bss.md": {
@@ -313,7 +313,7 @@
       "version": "4a4d8b41dfccd1e2"
     },
     "references/schema-CaptureReport.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
+      "updated_at": "2026-12-24T13:15:33Z",
       "version": "6f9d4141a000d1d6"
     },
     "references/schema-ChanWidth.md": {
@@ -453,8 +453,8 @@
       "version": "af5f3a6af8bcf0c2"
     },
     "references/schema-Injection.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "556525a963e8bc81"
+      "updated_at": "2026-12-24T18:07:49Z",
+      "version": "96de460232cefa54"
     },
     "references/schema-KeyType.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -569,8 +569,8 @@
       "version": "6a59111c55a611a5"
     },
     "references/schema-Rtap.md": {
-      "updated_at": "2026-12-24T11:57:45Z",
-      "version": "0ade4522ba6c1a98"
+      "updated_at": "2026-12-24T19:38:11Z",
+      "version": "e47a184f31d42dc1"
     },
     "references/schema-Safety.md": {
       "updated_at": "2026-12-11T02:52:26Z",
@@ -601,8 +601,8 @@
       "version": "aaf3e1b0e41e52f7"
     },
     "references/schema-Station.md": {
-      "updated_at": "2026-12-12T05:04:15Z",
-      "version": "1612dad8381c3fe0"
+      "updated_at": "2026-12-24T17:56:03Z",
+      "version": "53d11051f55fe30a"
     },
     "references/schema-Stations.md": {
       "updated_at": "2026-12-12T05:04:15Z",
@@ -625,11 +625,11 @@
       "version": "c83243911232c7b6"
     },
     "references/schema-WiphyParams.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
+      "updated_at": "2026-12-24T14:48:11Z",
       "version": "34fd686a6c162d83"
     },
     "references/schema-WiphyThreshold.md": {
-      "updated_at": "2026-12-24T16:56:51Z",
+      "updated_at": "2026-12-24T14:48:11Z",
       "version": "531dbde28e6d350b"
     }
   },
