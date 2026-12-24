@@ -1,0 +1,55 @@
+# The bring-up of the 8814A's MAC and firmware: the LLT table's auto-init,
+# the firmware upload into the chip's DMEM and IMEM, and what the bring-up
+# makes of a firmware that did not start.
+#
+# The LLT poll read the register before the write that starts the init, so
+# it never waited (and each of its polls was a 100 ms busy wait). The upload
+# dropped the result of every DDMA copy and, on a reserved page that did not
+# arrive or a header that does not fit the image, returned with nothing to
+# its caller and the beacon registers left as the upload set them: a failed
+# upload went on to a 5 s wait for a CPU that could not start, and the
+# bring-up logged it at the info level. The interface still comes up
+# without a firmware (that outcome is kept); the failure is an error in the
+# log now, and ethtool -S says it (fw_ready, fw_dl_ms, fw_dl_retries).
+
+rule the LLT table's auto-init is waited for: the poll reads the register after the write that starts it and sleeps between reads; one that is not done in the time is logged as an error and the bring-up goes on, as it did before the wait
+in hal/rtl8814a/rtl8814a_hal_init.c InitLLTTable8814A
+order rtw_write8\(Adapter, REG_AUTO_LLT_8814A, tmp1byte \| BIT0\); => while \(testcnt\+\+ < LLT_8814A_POLL_MAX\) \{ => tmp1byte = rtw_read8\(Adapter, REG_AUTO_LLT_8814A\); => if \(!\(tmp1byte & BIT0\)\) => rtw_usleep_os\(LLT_8814A_POLL_US\);
+guard if \(!\(tmp1byte & BIT0\)\) => return _SUCCESS;
+never ^while \(tmp1byte & BIT0\)
+never rtw_mdelay_os\(
+never _FAIL
+count 2 ^return _SUCCESS;$
+count 1 ^RTW_ERR\(FUNC_ADPT_FMT": the LLT table.s auto-init did not finish
+
+rule the 8814A firmware upload stops at the first part that does not reach the chip and says so: every reserved-page wait and every copy into DMEM or IMEM is checked, and each failure puts the beacon registers back and answers _FAIL
+in hal/rtl8814a/rtl8814a_hal_init.c HalROMDownloadFWRSVDPage8814A
+never ^return;$
+never ^IDDMADownLoadFW_3081\(
+count 1 ^if \(!IDDMADownLoadFW_3081\(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_DMEM_3081 \+ pkt_offset, filesize_ram_block, fs, ls\)\) \{$
+count 1 ^if \(!IDDMADownLoadFW_3081\(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_IMEM_3081 \+ pkt_offset, filesize_ram_block, fs, ls\)\) \{$
+guard if \(!IDDMADownLoadFW_3081\(.*\)\) \{ => RTW_ERR\(.*\); => goto restore;
+guard if \(!bDownLoadRSVDPageOK\) \{ => RTW_ERR\(.*\); => goto restore;
+count 2 ^if \(!bDownLoadRSVDPageOK\) \{$
+guard if \(dmem_pkt_size \+ iram_pkt_size \+ FWHeaderSize != Len\) \{ => goto restore;
+count 1 ^ret = _SUCCESS;$
+order ret = _SUCCESS; => rtw_write8\(Adapter, REG_BCN_CTRL, bcn_ctrl\); => return ret;
+count 1 ^rtw_write8\(Adapter, REG_BCN_CTRL, bcn_ctrl\);$
+count 2 ^return ret;$
+guard if \(ret != _SUCCESS\) => return ret;
+
+rule the 8814A firmware download answers the upload's result: a failed upload is tried again at most twice, each retry counted and logged, and one that still fails answers _FAIL without the wait for the CPU; an image of no length is a failure, not a success
+in hal/rtl8814a/rtl8814a_hal_init.c FirmwareDownload8814A
+count 1 ^rtStatus = HalROMDownloadFWRSVDPage8814A\(Adapter, pFirmwareBuf, FirmwareLen\);$
+never ^HalROMDownloadFWRSVDPage8814A\(
+order rtStatus = HalROMDownloadFWRSVDPage8814A\(Adapter, pFirmwareBuf, FirmwareLen\); => if \(rtStatus == _SUCCESS \|\| attempt >= FWDL_8814A_RETRY_MAX\) => attempt\+\+; => pHalData->fw_dl_retries\+\+; => RTW_WARN\(.*\);
+guard if \(rtStatus == _SUCCESS \|\| attempt >= FWDL_8814A_RETRY_MAX\) => break;
+guard if \(rtStatus == _SUCCESS\) => rtStatus = _FWFreeToGo8814A\(Adapter\);
+count 1 _FWFreeToGo8814A\(
+count 1 ^pHalData->fw_dl_ms = rtw_get_passing_time_ms\(fwdl_start_time\);$
+guard if \(pFirmware->ulFwLength == 0\) \{ => rtStatus = _FAIL; => goto exit;
+
+rule a firmware that did not start is an error in the log, and the interface comes up without it, as before
+in hal/rtl8814a/usb/usb_halinit.c rtl8814au_hal_init
+order status = FirmwareDownload8814A\(Adapter, _FALSE\); => if \(status != _SUCCESS\) \{ => RTW_ERR\(.*\); => pHalData->bFWReady = _FALSE;
+count 1 ^status = FirmwareDownload8814A\(Adapter, _FALSE\);$

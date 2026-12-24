@@ -24,7 +24,7 @@ guard if \(error == 0\) => path_put\(&path\);
 
 rule the 8814A firmware header's section sizes are bounded by the image before they are added
 in hal/rtl8814a/rtl8814a_hal_init.c HalROMDownloadFWRSVDPage8814A
-guard if \(dmem_pkt_size > Len \|\| iram_pkt_size > Len\) => return;
+guard if \(dmem_pkt_size > Len \|\| iram_pkt_size > Len\) => goto restore;
 
 rule a TXPWR_LMT.txt row stays inside the limit table: a 2.4G channel 1 to 14, no CCK row at 5G, a channel of at most 9 digits, a name per column
 in hal/hal_com_phycfg.c phy_GetChannelIndexOfTxPowerLimit
