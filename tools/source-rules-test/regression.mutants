@@ -5658,3 +5658,15 @@ perl s/(\tif \(!MLME_IS_ASOC\(padapter\)\)\n\t\treturn;\n)\n(\tset_channel_bwmod
 mutant regression 3302 (ap-restore.rules): the restore asks bstart_bss, which a BSS whose beacon carries a WPS element never sets
 file core/rtw_ap.c
 perl s/\tif \(!MLME_IS_ASOC\(padapter\)\)\n\t\treturn;/\tif (!pmlmeext->bstart_bss)\n\t\treturn;/
+
+mutant regression 3303 (resume-down.rules): the resume opens every interface again, a down one included
+file os_dep/linux/os_intfs.c
+perl s/\tif \(!netif_running\(pnetdev\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto exit;\n\t\}\n//
+
+mutant regression 3304 (resume-down.rules): a down interface is opened and only its carrier and queues are left off
+file os_dep/linux/os_intfs.c
+perl s/(\tif \(!netif_running\(pnetdev\)\) \{\n\t\tRTW_PRINT\([^\n]*\n\t\tgoto exit;\n\t\}\n)\n(\tRTW_INFO\("bkeepfwalive[^\n]*\n\tif \(pm_netdev_open\(pnetdev, _TRUE\) != 0\) \{\n(\t\t[^\n]*\n)+\t\}\n)/$2\n$1/
+
+mutant regression 3305 (resume-down.rules): the resume asks the adapter's loaded flag, which the suspend's unload cleared: no interface comes back up
+file os_dep/linux/os_intfs.c
+perl s/\tif \(!netif_running\(pnetdev\)\) \{/\tif (!padapter->bup) {/

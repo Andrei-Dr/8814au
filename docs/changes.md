@@ -269,6 +269,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Station mode: a join whose first beacon of the network could not be copied into the scan entry still starts, as before, but now takes that beacon's name and security settings for the link's later beacons to be compared with, where it used to keep the ones an earlier link left; the comparison no longer ends a link (the first of these rows), so this keeps its message to the network joined (source rules with mutants; not run on hardware) | 7cb8a54 |
 | Ad hoc mode: leaving an IBSS the interface started ends it before a peer has joined too; the interface used to stay in ad hoc mode and go on beaconing the IBSS the user had left (source rule with mutants; not run on hardware) | 4ac0b17 |
 | AP mode: after a system resume, an interface in AP mode on which no BSS was started gets its mode back and nothing else; the restore used to start a BSS on it from whatever the software state held, beaconing a network user space never started (source rule with mutants; not run on hardware) | |
+| A system resume brings up only an interface that was up: one that was down at the suspend, or never brought up, stays down with the chip unloaded, and the next `ip link set up` runs the bring-up; the resume used to mark it open and initialize the chip under it, so it received with the kernel showing it down (source rule with mutants; not run on hardware) | |
 
 </details>
 

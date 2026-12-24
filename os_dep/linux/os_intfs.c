@@ -6112,6 +6112,19 @@ int rtw_resume_process_normal(_adapter *padapter)
 
 	pwrpriv->bkeepfwalive = _FALSE;
 
+	/*
+	 * The kernel keeps the interface's up or down state across the
+	 * suspend, with user space frozen: one that is down now was down at
+	 * the suspend, or never up. The open below would mark it open and
+	 * bring the chip up under it. It stays as after probe instead:
+	 * unloaded, and the next up runs the bring-up. A monitor vif of an
+	 * interface that is down takes no frames (rtw_cfg80211_monitor_if_open()).
+	 */
+	if (!netif_running(pnetdev)) {
+		RTW_PRINT(FUNC_ADPT_FMT" was down at suspend: left down\n", FUNC_ADPT_ARG(padapter));
+		goto exit;
+	}
+
 	RTW_INFO("bkeepfwalive(%x)\n", pwrpriv->bkeepfwalive);
 	if (pm_netdev_open(pnetdev, _TRUE) != 0) {
 		ret = -1;
