@@ -232,7 +232,8 @@ struct session_tracker {
 
 struct st_cmd_parm {
 	u8 cmd;
-	struct sta_info *sta;
+	struct sta_info *sta;	/* an ADD's or a DEL's; NULL for a CHK */
+	u32 session;	/* the station's when the command was made (rtw_sta_cmd_due()) */
 	u32 local_naddr; /* TODO: IPV6 */
 	u16 local_port;
 	u32 remote_naddr; /* TODO: IPV6 */

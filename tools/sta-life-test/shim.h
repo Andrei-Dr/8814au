@@ -206,7 +206,7 @@ struct sta_info {
 	 * an entry before it can tell the entry is no longer its caller's
 	 * (the address, for rtw_is_pre_link_sta(), and the hash node).
 	 */
-	void *padapter;
+	struct _ADAPTER *padapter;
 	u32 session;
 	_lock lock;
 	_list list;
@@ -375,8 +375,9 @@ static inline int rtw_test_and_clear_bit(int nr, unsigned long *addr)
  */
 struct cmd_obj { u32 cmdcode; u8 *parmbuf; u32 cmdsz; };
 struct drvextra_cmd_parm { int ec_id; int type; int size; unsigned char *pbuf; };
-struct ssmps_cmd_parm { struct sta_info *sta; u8 smps; };
-struct sta_media_status_rpt_cmd_parm { struct sta_info *sta; bool connected; };
+struct ssmps_cmd_parm { struct sta_info *sta; u32 session; u8 smps; };
+struct sta_media_status_rpt_cmd_parm { struct sta_info *sta; u32 session; bool connected; };
+struct rtw_sta_cmd_ref { struct sta_info *sta; u32 session; };
 enum { SSMPS_WK_CID = 1, DM_RA_MSK_WK_CID, STA_MSTATUS_RPT_WK_CID };
 #define GEN_CMD_CODE(cmd) 0
 #define init_h2fwcmd_w_parm_no_rsp(pcmd, pparm, code) do { \

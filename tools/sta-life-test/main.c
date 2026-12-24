@@ -406,8 +406,8 @@ static void arm_retire(_lock *at, enum shim_ctx ctx, struct sta_info *psta, u32 
 /*
  * The command thread: each queued command in order, through the handler
  * rtw_drvextra_cmd_hdl() calls for its id, then freed as rtw_free_cmd_obj()
- * frees it (the parameter's buffer only when it has a size: the rate-mask
- * command's buffer is the entry itself).
+ * frees it (the parameter's buffer when it has a size, as every one of these
+ * three has: the entry and the session the command was made for).
  */
 static void cmd_thread_run(void)
 {
@@ -423,7 +423,7 @@ static void cmd_thread_run(void)
 			rtw_ssmps_wk_hdl(ad, (struct ssmps_cmd_parm *)p->pbuf);
 			break;
 		case DM_RA_MSK_WK_CID:
-			rtw_dm_ra_mask_hdl(ad, (struct sta_info *)p->pbuf);
+			rtw_dm_ra_mask_hdl(ad, (struct rtw_sta_cmd_ref *)p->pbuf);
 			break;
 		case STA_MSTATUS_RPT_WK_CID:
 			rtw_sta_media_status_rpt_cmd_hdl(ad, (struct sta_media_status_rpt_cmd_parm *)p->pbuf);
@@ -455,7 +455,7 @@ static void queued_command_after_free(int which)
 	else if (which == DM_RA_MSK_WK_CID)
 		rtw_dm_ra_mask_wk_cmd(ad, (u8 *)psta);
 	else
-		rtw_sta_media_status_rpt_cmd(ad, psta, 1);
+		rtw_sta_media_status_rpt_cmd(ad, psta, session, 1);
 	shim_ctx_now = CTX_CMD;
 	rtw_free_all_stainfo(ad);
 	shim_ctx_now = CTX_PROC;
@@ -1282,9 +1282,9 @@ struct sta_case {
 
 static const struct sta_case cases[] = {
 	{ "a sleeping station's bit set after the free", case_sleep_bit_after_free, NULL, NULL },
-	{ "a queued power-save command run after the free", case_smps_command_after_free, "sanitizer in rtw_ssmps_wk_hdl()", NULL },
-	{ "a queued rate-mask command run after the free", case_rate_mask_command_after_free, "sanitizer in rtw_dm_ra_mask_hdl()", NULL },
-	{ "a queued media-status command run after the free", case_media_status_command_after_free, "sanitizer in rtw_sta_media_status_rpt_cmd_hdl()", NULL },
+	{ "a queued power-save command run after the free", case_smps_command_after_free, NULL, NULL },
+	{ "a queued rate-mask command run after the free", case_rate_mask_command_after_free, NULL, NULL },
+	{ "a queued media-status command run after the free", case_media_status_command_after_free, NULL, NULL },
 	{ "guard: the table torn down with entries retired", case_teardown_with_retired, NULL, NULL },
 	{ "guard: the command thread stopped with entries retired", case_thread_stop_with_retired, NULL, NULL },
 	{ "guard: an entry retired after the last stop of the command thread", case_retire_after_last_stop, NULL, NULL },

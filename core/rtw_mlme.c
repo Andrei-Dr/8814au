@@ -3028,7 +3028,12 @@ void rtw_sta_media_status_rpt(_adapter *adapter, struct sta_info *sta, bool conn
 	);
 }
 
-u8 rtw_sta_media_status_rpt_cmd(_adapter *adapter, struct sta_info *sta, bool connected)
+/*
+ * session: the station's, recorded by the caller while the entry was hashed
+ * (rtw_sta_cmd_session(), or read under sta_hash_lock); the handler reports
+ * only for it (rtw_sta_cmd_due()).
+ */
+u8 rtw_sta_media_status_rpt_cmd(_adapter *adapter, struct sta_info *sta, u32 session, bool connected)
 {
 	struct cmd_priv	*cmdpriv = &adapter->cmdpriv;
 	struct cmd_obj *cmdobj;
@@ -3058,6 +3063,7 @@ u8 rtw_sta_media_status_rpt_cmd(_adapter *adapter, struct sta_info *sta, bool co
 	}
 
 	rpt_parm->sta = sta;
+	rpt_parm->session = session;
 	rpt_parm->connected = connected;
 
 	cmd_parm->ec_id = STA_MSTATUS_RPT_WK_CID;
@@ -3074,7 +3080,8 @@ exit:
 
 inline void rtw_sta_media_status_rpt_cmd_hdl(_adapter *adapter, struct sta_media_status_rpt_cmd_parm *parm)
 {
-	rtw_sta_media_status_rpt(adapter, parm->sta, parm->connected);
+	if (rtw_sta_cmd_due(parm->sta, parm->session))
+		rtw_sta_media_status_rpt(adapter, parm->sta, parm->connected);
 }
 
 void rtw_stassoc_event_callback(_adapter *adapter, u8 *pbuf)

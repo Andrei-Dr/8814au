@@ -1096,7 +1096,16 @@ u8 rtw_rpt_timer_cfg_cmd(_adapter *padapter, u16 minRptTime);
 extern  u8 rtw_antenna_select_cmd(_adapter *padapter, u8 antenna, u8 enqueue);
 #endif
 
+/* a queued command's station: the entry and the session it held when the command was made (rtw_sta_cmd_session()) */
+struct rtw_sta_cmd_ref {
+	struct sta_info *sta;
+	u32 session;
+};
+bool rtw_sta_cmd_session(struct sta_info *psta, u32 *session);
+bool rtw_sta_cmd_due(struct sta_info *psta, u32 session);
+
 u8 rtw_dm_ra_mask_wk_cmd(_adapter *padapter, u8 *psta);
+void rtw_dm_ra_mask_hdl(_adapter *padapter, struct rtw_sta_cmd_ref *ref);
 
 extern u8 rtw_ps_cmd(_adapter *padapter);
 
@@ -1179,11 +1188,12 @@ u8 rtw_rcr_am_off_cmd(_adapter *adapter);
 
 struct ssmps_cmd_parm {
 	struct sta_info *sta;
+	u32 session;	/* the station's when the command was made (rtw_sta_cmd_due()) */
 	u8 smps;
 };
 u8 rtw_ssmps_wk_cmd(_adapter *adapter, struct sta_info *sta, u8 smps, u8 enqueue);
 
-u8 session_tracker_chk_cmd(_adapter *adapter, struct sta_info *sta);
+u8 session_tracker_chk_cmd(_adapter *adapter);
 u8 session_tracker_add_cmd(_adapter *adapter, struct sta_info *sta, u8 *local_naddr, u8 *local_port, u8 *remote_naddr, u8 *remote_port);
 u8 session_tracker_del_cmd(_adapter *adapter, struct sta_info *sta, u8 *local_naddr, u8 *local_port, u8 *remote_naddr, u8 *remote_port);
 
@@ -1196,6 +1206,7 @@ u8 rtw_req_per_cmd(_adapter * adapter);
 #ifdef CONFIG_CTRL_TXSS_BY_TP
 struct txss_cmd_parm {
 	struct sta_info *sta;
+	u32 session;	/* the station's when the command was made (rtw_sta_cmd_due()) */
 	bool tx_1ss;
 };
 

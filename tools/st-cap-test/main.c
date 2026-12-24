@@ -102,8 +102,22 @@ static systime rtw_get_current_time(void) { return now; }
 
 struct sta_info {
 	u32 state;
+	u32 session;
 	struct st_ctl_t st_ctl;
 };
+
+/*
+ * rtw_sta_cmd_due() (core/rtw_cmd.c), as this model has it: the station
+ * still holds the session the command was made for. The model's station
+ * is always hashed; a session that moved on is a station that left, or an
+ * entry handed out again.
+ */
+static unsigned long due_calls;
+static bool rtw_sta_cmd_due(struct sta_info *psta, u32 session)
+{
+	due_calls++;
+	return psta && psta->session == session && (session & 1);
+}
 
 static unsigned long chk_calls;
 static void session_tracker_chk_for_sta(_adapter *adapter, struct sta_info *sta) { chk_calls++; }
@@ -114,6 +128,8 @@ static void session_tracker_chk_for_adapter(_adapter *adapter) { chk_calls++; }
 /* the model: one station, one adapter; a tuple is told apart by its remote port */
 static _adapter adapter;
 static struct sta_info sta;
+/* the session the next command is made for: the station's own, unless a case says otherwise */
+static u32 cmd_session;
 
 #define LOCAL_NADDR 0x0101a8c0u
 #define LOCAL_PORT 0x441cu
@@ -122,7 +138,7 @@ static struct sta_info sta;
 static void cmd4(u8 c, u32 local_naddr, u16 local_port, u32 remote_naddr, u16 remote_port)
 {
 	struct st_cmd_parm parm = {
-		.cmd = c, .sta = &sta,
+		.cmd = c, .sta = &sta, .session = cmd_session,
 		.local_naddr = local_naddr, .local_port = local_port,
 		.remote_naddr = remote_naddr, .remote_port = remote_port,
 	};
@@ -186,6 +202,8 @@ static void start(void)
 	_rtw_init_listhead(&sta.st_ctl.tracker_q.queue);
 	sta.st_ctl.tracker_q.lock.held = 0;
 	sta.state = _FW_LINKED;
+	sta.session = 5;
+	cmd_session = sta.session;
 	allocs = live = 0;
 	now = 1000;
 }
@@ -355,6 +373,36 @@ static void test_take_rewrites_the_tuple(void)
 	CHECK(live == WANT_CAP - 1);
 }
 
+/*
+ * A command made for a session that is over (the station left, its entry
+ * was handed out again, the same address or another): neither an ADD nor
+ * a DEL touches the entry's trackers.
+ */
+static void test_stale_session(void)
+{
+	const u16 fill[2] = { 1, 2 };
+	unsigned long before;
+
+	start();
+	add(1);
+	add(2);
+	CHECK(count() == 2);
+	before = due_calls;
+	cmd_session = sta.session - 2;
+	add(3);
+	CHECK(count() == 2);
+	CHECK(allocs == 2);
+	CHECK(holds(fill, 2));
+	del(1);
+	CHECK(count() == 2);
+	CHECK(live == 2);
+	CHECK(holds(fill, 2));
+	CHECK(due_calls == before + 2);
+	cmd_session = sta.session;
+	add(3);
+	CHECK(count() == 3);
+}
+
 /* a station that is not linked: nothing is tracked, as before */
 static void test_not_linked(void)
 {
@@ -374,6 +422,7 @@ int main(void)
 	test_del_then_add();
 	test_take_rewrites_the_tuple();
 	test_not_linked();
+	test_stale_session();
 	start();
 
 	printf("st-cap-test: %lu checks, %lu failures\n", t_checks, t_failures);

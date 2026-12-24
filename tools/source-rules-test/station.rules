@@ -1262,3 +1262,63 @@ guard if \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| WIFI_ADHOC_MASTER_S
 count 1 if \(check_fwstate\(
 count 1 rtw_set_802_11_infrastructure_mode\(padapter, Ndis802_11Infrastructure, 0\)
 count 1 goto leave_ibss;
+
+# A queued command that names a station runs after the command thread
+# served the second half of the station's free (the reap request comes
+# first at each turn of the thread): its macid may be another station's by
+# then, its entry handed out again. Each such command carries the session
+# the entry held when the command was made, recorded only for an entry
+# hashed and live under sta_hash_lock (rtw_sta_cmd_session()), and its
+# handler acts only while the entry is still hashed as that session
+# (rtw_sta_cmd_due()). Only the command thread gives a station's entry back
+# and releases its macid, so the check holds until the handler returns.
+rule a queued command's session is recorded only for an entry hashed and live, under the hash lock
+in core/rtw_cmd.c rtw_sta_cmd_session
+order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => \*session = psta->session; => live = rtw_sta_session_is_locked\(pstapriv, psta, \*session\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+count 1 rtw_sta_session_is_locked\(
+
+rule a queued command's handler finds the entry still hashed as the session it recorded, under the hash lock
+in core/rtw_cmd.c rtw_sta_cmd_due
+order _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => due = rtw_sta_session_is_locked\(pstapriv, psta, session\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+count 1 rtw_sta_session_is_locked\(
+
+rule the rate-mask command carries its station's session and frees it with the command
+in core/rtw_cmd.c rtw_dm_ra_mask_wk_cmd
+guard if \(!rtw_sta_cmd_session\(\(struct sta_info \*\)psta, &session\)\) \{ => res = _FAIL; => goto exit; before rtw_enqueue_cmd\(
+call ref->session = session;
+count 1 pdrvextra_cmd_parm->size = sizeof\(\*ref\);
+count 1 pdrvextra_cmd_parm->pbuf = \(u8 \*\)ref;
+
+rule the rate-mask handler sets a station's rates only for the session its command was made for
+in core/rtw_cmd.c rtw_dm_ra_mask_hdl
+guard if \(ref && rtw_sta_cmd_due\(ref->sta, ref->session\)\) => set_sta_rate\(padapter, ref->sta\);
+count 1 set_sta_rate\(
+
+rule the power-save command carries its station's session, and its handler acts only for it
+in core/rtw_cmd.c rtw_ssmps_wk_cmd
+guard if \(!rtw_sta_cmd_session\(sta, &session\)\) \{ => res = _FAIL; => goto exit; before rtw_enqueue_cmd\(
+call ssmp_param->session = session; inside if \(enqueue\) \{
+in core/rtw_cmd.c rtw_ssmps_wk_hdl
+guard if \(!rtw_sta_cmd_due\(sta, ssmp_param->session\)\) => return _FALSE; before rtw_ssmps_set\(
+
+rule the transmit-stream command carries its station's session, and its handler acts only for it
+in core/rtw_cmd.c rtw_ctrl_txss_wk_cmd under CONFIG_CTRL_TXSS_BY_TP
+guard if \(!rtw_sta_cmd_session\(sta, &session\)\) \{ => res = _FAIL; => goto exit; before rtw_enqueue_cmd\(
+call txss_param->session = session;
+in core/rtw_cmd.c rtw_ctrl_txss_wk_hdl under CONFIG_CTRL_TXSS_BY_TP
+guard if \(!rtw_sta_cmd_due\(txss_param->sta, txss_param->session\)\) => return _FALSE; before rtw_ctrl_txss\(
+
+rule a session-tracker ADD or DEL carries its station's session, and its handler touches the trackers only for it
+in core/rtw_cmd.c session_tracker_cmd
+guard if \(cmd != ST_CMD_CHK && !rtw_sta_cmd_session\(sta, &session\)\) \{ => res = _FAIL; => goto exit; before rtw_enqueue_cmd\(
+call st_parm->session = session;
+in core/rtw_cmd.c session_tracker_cmd_hdl
+guard if \(!rtw_sta_cmd_due\(sta, parm->session\) \|\| !\(sta->state & _FW_LINKED\)\) => goto exit; before _enter_critical_bh\(&st_ctl->tracker_q\.lock, &irqL\);
+
+rule the media-status command carries the session its maker read, and its handler reports only for it
+in core/rtw_cmd.c session_tracker_chk_for_sta
+guard if \(rtw_sta_session_live\(sta->session\) && STA_OP_WFD_MODE\(sta\) != op_wfd_mode\) \{ => STA_SET_OP_WFD_MODE\(sta, op_wfd_mode\); => rtw_sta_media_status_rpt_cmd\(adapter, sta, sta->session, 1\);
+in core/rtw_mlme.c rtw_sta_media_status_rpt_cmd
+call rpt_parm->session = session;
+in core/rtw_mlme.c rtw_sta_media_status_rpt_cmd_hdl
+guard if \(rtw_sta_cmd_due\(parm->sta, parm->session\)\) => rtw_sta_media_status_rpt\(adapter, parm->sta, parm->connected\);

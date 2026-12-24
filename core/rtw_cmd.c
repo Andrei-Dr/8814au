@@ -802,6 +802,65 @@ void rtw_cmd_request(_adapter *adapter, enum rtw_cmd_req req)
 	_rtw_up_sema(&pcmdpriv->cmd_queue_sema);
 }
 
+/*
+ * A queued command that names a station: the entry, and the session it held
+ * when the command was made (rtw_sta_session.h). The command runs later, in
+ * the command thread, which serves the second half of a free
+ * (rtw_sta_reap_ripe()) before it takes each command: by then the station
+ * may have left, its macid may be another station's and its entry may be
+ * handed out again. The handler acts only while the entry is still hashed as
+ * that session (rtw_sta_cmd_due()) and drops the command otherwise.
+ *
+ * rtw_sta_cmd_session(), when the command is made: records the session of an
+ * entry that is hashed and live at that moment, under sta_hash_lock, the lock
+ * a session begins and ends under. False for an entry that is no station's
+ * now: no command is made, it could only be dropped. The entry's own pool,
+ * through its adapter: the maker may name a station of another interface
+ * (the proc write walks the macid table all interfaces share).
+ */
+bool rtw_sta_cmd_session(struct sta_info *psta, u32 *session)
+{
+	struct sta_priv *pstapriv;
+	_irqL irqL;
+	bool live;
+
+	if (!psta || !psta->padapter)
+		return false;
+	pstapriv = &psta->padapter->stapriv;
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	*session = psta->session;
+	live = rtw_sta_session_is_locked(pstapriv, psta, *session);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	return live;
+}
+
+/*
+ * rtw_sta_cmd_due(), in the handler: whether the entry is still hashed as the
+ * session the command recorded. The handler acts after the look, outside the
+ * lock, and that holds because the command thread is the only one that gives
+ * a station's entry back to the pool and releases its macid (the second half
+ * of its free: rtw_sta_reap_ripe() between two commands, rtw_sta_reap_all()
+ * once the thread has stopped). An entry that passes keeps its macid and
+ * stays out of the pool until the handler returns, even if its station
+ * leaves meanwhile: the first half of the free only ends the session. A
+ * pre-link peer that leaves keeps its entry hashed with a new session, so a
+ * command made before is stale too.
+ */
+bool rtw_sta_cmd_due(struct sta_info *psta, u32 session)
+{
+	struct sta_priv *pstapriv;
+	_irqL irqL;
+	bool due;
+
+	if (!psta || !psta->padapter)
+		return false;
+	pstapriv = &psta->padapter->stapriv;
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	due = rtw_sta_session_is_locked(pstapriv, psta, session);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	return due;
+}
+
 /* the requests of rtw_cmd_request(), in the command thread */
 static void rtw_cmd_run_requests(_adapter *padapter, struct cmd_priv *pcmdpriv)
 {
@@ -3106,20 +3165,24 @@ u8 rtw_periodic_tsf_update_end_cmd(_adapter *adapter)
 exit:
 	return res;
 }
-u8 rtw_ssmps_wk_hdl(_adapter *adapter, struct ssmps_cmd_parm *ssmp_param)
+static void rtw_ssmps_set(_adapter *adapter, struct sta_info *sta, u8 smps)
 {
-	u8 res = _SUCCESS;
-	struct sta_info *sta = ssmp_param->sta;
-	u8 smps = ssmp_param->smps;
-
-	if (sta == NULL)
-		return _FALSE;
-
 	if (smps)
 		rtw_ssmps_enter(adapter, sta);
 	else
 		rtw_ssmps_leave(adapter, sta);
-	return res;
+}
+
+/* the queued command: only for the session it was made for (rtw_sta_cmd_due()) */
+u8 rtw_ssmps_wk_hdl(_adapter *adapter, struct ssmps_cmd_parm *ssmp_param)
+{
+	struct sta_info *sta = ssmp_param->sta;
+
+	if (!rtw_sta_cmd_due(sta, ssmp_param->session))
+		return _FALSE;
+
+	rtw_ssmps_set(adapter, sta, ssmp_param->smps);
+	return _SUCCESS;
 }
 
 u8 rtw_ssmps_wk_cmd(_adapter *adapter, struct sta_info *sta, u8 smps, u8 enqueue)
@@ -3129,8 +3192,14 @@ u8 rtw_ssmps_wk_cmd(_adapter *adapter, struct sta_info *sta, u8 smps, u8 enqueue
 	struct ssmps_cmd_parm *ssmp_param;
 	struct cmd_priv	*pcmdpriv = &adapter->cmdpriv;
 	u8	res = _SUCCESS;
+	u32 session;
 
 	if (enqueue) {
+		if (!rtw_sta_cmd_session(sta, &session)) {
+			res = _FAIL;
+			goto exit;
+		}
+
 		cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
 		if (cmdobj == NULL) {
 			res = _FAIL;
@@ -3154,6 +3223,7 @@ u8 rtw_ssmps_wk_cmd(_adapter *adapter, struct sta_info *sta, u8 smps, u8 enqueue
 
 		ssmp_param->smps = smps;
 		ssmp_param->sta = sta;
+		ssmp_param->session = session;
 
 		cmd_parm->ec_id = SSMPS_WK_CID;
 		cmd_parm->type = 0;
@@ -3163,12 +3233,9 @@ u8 rtw_ssmps_wk_cmd(_adapter *adapter, struct sta_info *sta, u8 smps, u8 enqueue
 		init_h2fwcmd_w_parm_no_rsp(cmdobj, cmd_parm, GEN_CMD_CODE(_Set_Drv_Extra));
 
 		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
-	} else {
-		struct ssmps_cmd_parm tmp_ssmp_param;
-
-		tmp_ssmp_param.smps = smps;
-		tmp_ssmp_param.sta = sta;
-		rtw_ssmps_wk_hdl(adapter, &tmp_ssmp_param);
+	} else if (sta) {
+		/* at once, in the caller's moment: no session to check */
+		rtw_ssmps_set(adapter, sta, smps);
 	}
 
 exit:
@@ -3297,9 +3364,10 @@ u8 rtw_ctrl_txss(_adapter *adapter, struct sta_info *sta, bool tx_1ss)
 	return rst;
 }
 
+/* the queued command: only for the session it was made for (rtw_sta_cmd_due()) */
 u8 rtw_ctrl_txss_wk_hdl(_adapter *adapter, struct txss_cmd_parm *txss_param)
 {
-	if (!txss_param->sta)
+	if (!rtw_sta_cmd_due(txss_param->sta, txss_param->session))
 		return _FALSE;
 
 	return rtw_ctrl_txss(adapter, txss_param->sta, txss_param->tx_1ss);
@@ -3313,6 +3381,19 @@ u8 rtw_ctrl_txss_wk_cmd(_adapter *adapter, struct sta_info *sta, bool tx_1ss, u8
 	struct cmd_priv *pcmdpriv = &adapter->cmdpriv;
 	struct submit_ctx sctx;
 	u8	res = _SUCCESS;
+	u32 session;
+
+	if (flag & RTW_CMDF_DIRECTLY) {
+		/* at once, in the caller's moment: no session to check */
+		if (!sta)
+			return _FALSE;
+		return rtw_ctrl_txss(adapter, sta, tx_1ss);
+	}
+
+	if (!rtw_sta_cmd_session(sta, &session)) {
+		res = _FAIL;
+		goto exit;
+	}
 
 	txss_param = (struct txss_cmd_parm *)rtw_zmalloc(sizeof(struct txss_cmd_parm));
 	if (txss_param == NULL) {
@@ -3322,40 +3403,38 @@ u8 rtw_ctrl_txss_wk_cmd(_adapter *adapter, struct sta_info *sta, bool tx_1ss, u8
 
 	txss_param->tx_1ss = tx_1ss;
 	txss_param->sta = sta;
+	txss_param->session = session;
 
-	if (flag & RTW_CMDF_DIRECTLY) {
-		res = rtw_ctrl_txss_wk_hdl(adapter, txss_param);
+	cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
+	if (cmdobj == NULL) {
 		rtw_mfree((u8 *)txss_param, sizeof(*txss_param));
-	} else {
-		cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
-		if (cmdobj == NULL) {
-			res = _FAIL;
-			goto exit;
-		}
-
-		cmd_parm = (struct drvextra_cmd_parm *)rtw_zmalloc(sizeof(struct drvextra_cmd_parm));
-		if (cmd_parm == NULL) {
-			rtw_mfree((u8 *)cmdobj, sizeof(struct cmd_obj));
-			res = _FAIL;
-			goto exit;
-		}
-
-		cmd_parm->ec_id = TXSS_WK_CID;
-		cmd_parm->type = 0;
-		cmd_parm->size = sizeof(struct txss_cmd_parm);
-		cmd_parm->pbuf = (u8 *)txss_param;
-
-		init_h2fwcmd_w_parm_no_rsp(cmdobj, cmd_parm, GEN_CMD_CODE(_Set_Drv_Extra));
-
-		if (flag & RTW_CMDF_WAIT_ACK) {
-			cmdobj->sctx = &sctx;
-			rtw_sctx_init(&sctx, 10 * 1000);
-		}
-
-		res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
-		if (res == _SUCCESS && (flag & RTW_CMDF_WAIT_ACK))
-			res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
+		res = _FAIL;
+		goto exit;
 	}
+
+	cmd_parm = (struct drvextra_cmd_parm *)rtw_zmalloc(sizeof(struct drvextra_cmd_parm));
+	if (cmd_parm == NULL) {
+		rtw_mfree((u8 *)txss_param, sizeof(*txss_param));
+		rtw_mfree((u8 *)cmdobj, sizeof(struct cmd_obj));
+		res = _FAIL;
+		goto exit;
+	}
+
+	cmd_parm->ec_id = TXSS_WK_CID;
+	cmd_parm->type = 0;
+	cmd_parm->size = sizeof(struct txss_cmd_parm);
+	cmd_parm->pbuf = (u8 *)txss_param;
+
+	init_h2fwcmd_w_parm_no_rsp(cmdobj, cmd_parm, GEN_CMD_CODE(_Set_Drv_Extra));
+
+	if (flag & RTW_CMDF_WAIT_ACK) {
+		cmdobj->sctx = &sctx;
+		rtw_sctx_init(&sctx, 10 * 1000);
+	}
+
+	res = rtw_enqueue_cmd(pcmdpriv, cmdobj);
+	if (res == _SUCCESS && (flag & RTW_CMDF_WAIT_ACK))
+		res = rtw_cmd_wait(adapter, cmdobj, &sctx, NULL) == RTW_CMD_MADE ? _SUCCESS : _FAIL;
 
 exit:
 	return res;
@@ -3773,7 +3852,7 @@ u8 traffic_status_watchdog(_adapter *padapter, u8 from_timer)
 #endif
 	}
 
-	session_tracker_chk_cmd(padapter, NULL);
+	session_tracker_chk_cmd(padapter);
 
 #ifdef CONFIG_BEAMFORMING
 #ifdef RTW_BEAMFORMING_VERSION_2
@@ -4321,19 +4400,27 @@ exit:
 }
 #endif
 
-void rtw_dm_ra_mask_hdl(_adapter *padapter, struct sta_info *psta)
+/* the queued command: only for the session it was made for (rtw_sta_cmd_due()) */
+void rtw_dm_ra_mask_hdl(_adapter *padapter, struct rtw_sta_cmd_ref *ref)
 {
-	if (psta)
-		set_sta_rate(padapter, psta);
+	if (ref && rtw_sta_cmd_due(ref->sta, ref->session))
+		set_sta_rate(padapter, ref->sta);
 }
 
+/* psta: the station's struct sta_info; the command carries it with its session (rtw_sta_cmd_session()) */
 u8 rtw_dm_ra_mask_wk_cmd(_adapter *padapter, u8 *psta)
 {
 	struct cmd_obj	*ph2c;
 	struct drvextra_cmd_parm	*pdrvextra_cmd_parm;
 	struct cmd_priv	*pcmdpriv = &padapter->cmdpriv;
+	struct rtw_sta_cmd_ref *ref;
+	u32 session;
 	u8	res = _SUCCESS;
 
+	if (!rtw_sta_cmd_session((struct sta_info *)psta, &session)) {
+		res = _FAIL;
+		goto exit;
+	}
 
 	ph2c = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
 	if (ph2c == NULL) {
@@ -4348,10 +4435,21 @@ u8 rtw_dm_ra_mask_wk_cmd(_adapter *padapter, u8 *psta)
 		goto exit;
 	}
 
+	ref = (struct rtw_sta_cmd_ref *)rtw_zmalloc(sizeof(*ref));
+	if (ref == NULL) {
+		rtw_mfree((unsigned char *)pdrvextra_cmd_parm, sizeof(struct drvextra_cmd_parm));
+		rtw_mfree((unsigned char *)ph2c, sizeof(struct cmd_obj));
+		res = _FAIL;
+		goto exit;
+	}
+	ref->sta = (struct sta_info *)psta;
+	ref->session = session;
+
 	pdrvextra_cmd_parm->ec_id = DM_RA_MSK_WK_CID;
 	pdrvextra_cmd_parm->type = 0;
-	pdrvextra_cmd_parm->size = 0;
-	pdrvextra_cmd_parm->pbuf = psta;
+	/* with a size: freed with the command, run (rtw_drvextra_cmd_hdl()) or not (rtw_cmd_not_run()) */
+	pdrvextra_cmd_parm->size = sizeof(*ref);
+	pdrvextra_cmd_parm->pbuf = (u8 *)ref;
 
 	init_h2fwcmd_w_parm_no_rsp(ph2c, pdrvextra_cmd_parm, GEN_CMD_CODE(_Set_Drv_Extra));
 
@@ -6218,7 +6316,14 @@ u8 session_tracker_cmd(_adapter *adapter, u8 cmd, struct sta_info *sta, u8 *loca
 	struct cmd_obj *cmdobj;
 	struct drvextra_cmd_parm *cmd_parm;
 	struct st_cmd_parm *st_parm;
+	u32 session = 0;
 	u8	res = _SUCCESS;
+
+	/* an ADD or a DEL names a station: made only for one that is a station now, with its session */
+	if (cmd != ST_CMD_CHK && !rtw_sta_cmd_session(sta, &session)) {
+		res = _FAIL;
+		goto exit;
+	}
 
 	cmdobj = (struct cmd_obj *)rtw_zmalloc(sizeof(struct cmd_obj));
 	if (cmdobj == NULL) {
@@ -6242,7 +6347,8 @@ u8 session_tracker_cmd(_adapter *adapter, u8 cmd, struct sta_info *sta, u8 *loca
 	}
 
 	st_parm->cmd = cmd;
-	st_parm->sta = sta;
+	st_parm->sta = cmd != ST_CMD_CHK ? sta : NULL;
+	st_parm->session = session;
 	if (cmd != ST_CMD_CHK) {
 		_rtw_memcpy(&st_parm->local_naddr, local_naddr, 4);
 		_rtw_memcpy(&st_parm->local_port, local_port, 2);
@@ -6263,9 +6369,9 @@ exit:
 	return res;
 }
 
-inline u8 session_tracker_chk_cmd(_adapter *adapter, struct sta_info *sta)
+inline u8 session_tracker_chk_cmd(_adapter *adapter)
 {
-	return session_tracker_cmd(adapter, ST_CMD_CHK, sta, NULL, NULL, NULL, NULL);
+	return session_tracker_cmd(adapter, ST_CMD_CHK, NULL, NULL, NULL, NULL, NULL);
 }
 
 inline u8 session_tracker_add_cmd(_adapter *adapter, struct sta_info *sta, u8 *local_naddr, u8 *local_port, u8 *remote_naddr, u8 *remote_port)
@@ -6278,6 +6384,11 @@ inline u8 session_tracker_del_cmd(_adapter *adapter, struct sta_info *sta, u8 *l
 	return session_tracker_cmd(adapter, ST_CMD_DEL, sta, local_naddr, local_port, remote_naddr, remote_port);
 }
 
+/*
+ * Under sta_hash_lock, for an entry the walk of the hash found
+ * (session_tracker_chk_for_adapter()): the session it holds is read exactly,
+ * and the media-status command carries it (rtw_sta_cmd_due()).
+ */
 void session_tracker_chk_for_sta(_adapter *adapter, struct sta_info *sta)
 {
 	struct st_ctl_t *st_ctl = &sta->st_ctl;
@@ -6351,9 +6462,10 @@ void session_tracker_chk_for_sta(_adapter *adapter, struct sta_info *sta)
 	}
 
 chk_sta:
-	if (STA_OP_WFD_MODE(sta) != op_wfd_mode) {
+	/* not in the moment an entry that stays hashed has no session (rtw_sta_session.h): the next check reports */
+	if (rtw_sta_session_live(sta->session) && STA_OP_WFD_MODE(sta) != op_wfd_mode) {
 		STA_SET_OP_WFD_MODE(sta, op_wfd_mode);
-		rtw_sta_media_status_rpt_cmd(adapter, sta, 1);
+		rtw_sta_media_status_rpt_cmd(adapter, sta, sta->session, 1);
 	}
 
 exit:
@@ -6398,10 +6510,7 @@ void session_tracker_cmd_hdl(_adapter *adapter, struct st_cmd_parm *parm)
 	struct sta_info *sta = parm->sta;
 
 	if (cmd == ST_CMD_CHK) {
-		if (sta)
-			session_tracker_chk_for_sta(adapter, sta);
-		else
-			session_tracker_chk_for_adapter(adapter);
+		session_tracker_chk_for_adapter(adapter);
 
 		goto exit;
 
@@ -6425,7 +6534,8 @@ void session_tracker_cmd_hdl(_adapter *adapter, struct st_cmd_parm *parm)
 				, IP_ARG(&remote_naddr), PORT_ARG(&remote_port)
 			);
 
-		if (!(sta->state & _FW_LINKED))
+		/* only for the session the command was made for (rtw_sta_cmd_due()) */
+		if (!rtw_sta_cmd_due(sta, parm->session) || !(sta->state & _FW_LINKED))
 			goto exit;
 
 		st_ctl = &sta->st_ctl;
@@ -6702,7 +6812,7 @@ u8 rtw_drvextra_cmd_hdl(_adapter *padapter, unsigned char *pbuf)
 		break;
 #endif
 	case DM_RA_MSK_WK_CID:
-		rtw_dm_ra_mask_hdl(padapter, (struct sta_info *)pdrvextra_cmd->pbuf);
+		rtw_dm_ra_mask_hdl(padapter, (struct rtw_sta_cmd_ref *)pdrvextra_cmd->pbuf);
 		break;
 #ifdef CONFIG_BT_COEXIST
 	case BTINFO_WK_CID:

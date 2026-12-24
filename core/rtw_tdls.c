@@ -3692,9 +3692,13 @@ void rtw_tdls_teardown_post_hdl(_adapter *padapter, struct sta_info *psta, u8 en
 	rtw_clearstakey_cmd(padapter, psta, enqueue_cmd);
 
 	/* Update sta media status */
-	if (enqueue_cmd)
-		rtw_sta_media_status_rpt_cmd(padapter, psta, 0);
-	else
+	if (enqueue_cmd) {
+		u32 session;
+
+		/* a queued report names the station with its session: none for an entry that is no station now */
+		if (rtw_sta_cmd_session(psta, &session))
+			rtw_sta_media_status_rpt_cmd(padapter, psta, session, 0);
+	} else
 		rtw_sta_media_status_rpt(padapter, psta, 0);
 
 	/* Set RCR if necessary */

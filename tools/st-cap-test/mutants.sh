@@ -88,6 +88,8 @@ mutant "the taken tracker keeps the old session's time" $C \
 	"s/\\t\\t\\tst->set_time = rtw_get_current_time\\(\\);\\n${TAIL}/\$1/"
 mutant "the taken tracker keeps the old session's status" $C \
 	's/\t\t\tst->status = ST_STATUS_CHECK;\n(\t\t\trtw_list_insert_tail\(&st->list, phead\);\n\t\t\}\n)/$1/'
+mutant "an ADD or a DEL made for a session that is over acts on the entry" $C \
+	's/if \(!rtw_sta_cmd_due\(sta, parm->session\) \|\| !\(sta->state & _FW_LINKED\)\)/if (!(sta->state & _FW_LINKED))/'
 mutant "the cap is 5" $H \
 	's/^#define SESSION_TRACKER_MAX_PER_STA 4$/#define SESSION_TRACKER_MAX_PER_STA 5/m'
 

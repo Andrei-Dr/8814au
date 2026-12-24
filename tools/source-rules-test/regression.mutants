@@ -5566,3 +5566,43 @@ perl s/if \(rtw_sta_session_same\(now_session, session\) \|\| !rtw_sta_session_l
 mutant regression 2544 (station.rules): a station that has an entry keeps its other slots on their way back
 file core/rtw_sta_mgt.c
 perl s/\trtw_sta_owed_walk\(pstapriv, hwaddr, now, true\);\n//
+
+mutant regression 2545 (station.rules): the rate-mask handler sets the rates of an entry whatever its session
+file core/rtw_cmd.c
+perl s/\tif \(ref && rtw_sta_cmd_due\(ref->sta, ref->session\)\)\n\t\tset_sta_rate\(padapter, ref->sta\);/\tif (ref)\n\t\tset_sta_rate(padapter, ref->sta);/
+
+mutant regression 2546 (station.rules): the rate-mask handler compares the entry's session with itself, not with the command's
+file core/rtw_cmd.c
+perl s/rtw_sta_cmd_due\(ref->sta, ref->session\)/rtw_sta_cmd_due(ref->sta, ref->sta->session)/
+
+mutant regression 2547 (station.rules): a queued command's handler trusts the session alone, not that the entry is still hashed
+file core/rtw_cmd.c
+perl s/\tdue = rtw_sta_session_is_locked\(pstapriv, psta, session\);/\tdue = rtw_sta_session_same(psta->session, session);/
+
+mutant regression 2548 (station.rules): a command records the session of an entry that is no longer hashed
+file core/rtw_cmd.c
+perl s/\tlive = rtw_sta_session_is_locked\(pstapriv, psta, \*session\);/\tlive = rtw_sta_session_live(*session);/
+
+mutant regression 2549 (station.rules): the power-save handler acts with no look at the session
+file core/rtw_cmd.c
+perl s/\tif \(!rtw_sta_cmd_due\(sta, ssmp_param->session\)\)\n\t\treturn _FALSE;\n\n//
+
+mutant regression 2550 (station.rules): a session-tracker ADD is made for an entry with no session recorded
+file core/rtw_cmd.c
+perl s/if \(cmd != ST_CMD_CHK && !rtw_sta_cmd_session\(sta, &session\)\) \{/if (cmd != ST_CMD_CHK && !sta) {/
+
+mutant regression 2551 (station.rules): the media-status handler reports whatever the entry's session
+file core/rtw_mlme.c
+perl s/\tif \(rtw_sta_cmd_due\(parm->sta, parm->session\)\)\n\t\trtw_sta_media_status_rpt\(adapter, parm->sta, parm->connected\);/\trtw_sta_media_status_rpt(adapter, parm->sta, parm->connected);/
+
+mutant regression 2552 (station.rules): the hash walk's media-status command carries no session
+file core/rtw_cmd.c
+perl s/rtw_sta_media_status_rpt_cmd\(adapter, sta, sta->session, 1\);/rtw_sta_media_status_rpt_cmd(adapter, sta, 0, 1);/
+
+mutant regression 2553 (station.rules): the transmit-stream handler acts with no look at the session
+file core/rtw_cmd.c
+perl s/\tif \(!rtw_sta_cmd_due\(txss_param->sta, txss_param->session\)\)\n\t\treturn _FALSE;\n/\tif (!txss_param->sta)\n\t\treturn _FALSE;\n/
+
+mutant regression 2554 (station.rules): the rate-mask command's parameter goes without a size, and is never freed
+file core/rtw_cmd.c
+perl s/\tpdrvextra_cmd_parm->size = sizeof\(\*ref\);/\tpdrvextra_cmd_parm->size = 0;/
