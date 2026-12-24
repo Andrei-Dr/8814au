@@ -57,6 +57,12 @@ mutant() {
 	mv_judge "$name" "$?" "$tmp/run.log"
 }
 
+# rtw_vht_nss_to_mcsmap(): the cap at a stream count
+mutant "cap: one stream more than the count is kept" \
+	's/else if \(nss <= \(\(j \/ 2\) \+ i \* 4\)\)/else if (nss < ((j \/ 2) + i * 4))/'
+mutant "cap: a stream under the count is marked not supported" \
+	's/(else if \(nss <= \(\(j \/ 2\) \+ i \* 4\)\)\n\t\t\t\ttarget_rate = 3;\n\t\t\telse\n\t\t\t\ttarget_rate = )cur_rate;/${1}3;/'
+
 # rtw_vht_mcs_map_to_bitmap()
 mutant "bitmap: MCS 0-9 shifted as an int" \
 	's/\(\(u64\)0x03ff << j\)/(0x03ff << j)/'
