@@ -278,6 +278,8 @@ static void test_domains(void)
 		{ "nhm_ratio", "air", "what the channel carried during the report" },
 		{ "edcca_on", "policy", "a mechanism in force, not an event" },
 		{ "phydm_tick", "host", "the driver's own tick, not the air" },
+		{ "ch_switch_count", "policy", "changes of a setting the user or the driver's own rule chose" },
+		{ "ch_switch_ns_total", "host", "the time of the driver's own work" },
 		{ "cfo_khz", "air", "what the received frames' offset says about the air" },
 		{ "rx_agg_state", "policy", "a setting the driver's own rule chose" },
 		{ "rx_agg_switches", "policy", "changes of a setting the driver's own rule chose" },

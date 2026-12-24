@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# What a channel hop costs the chip, for ethtool -S (ch_switch_*): every
+# hardware channel switch of set_channel_bwmode() counts once and adds the
+# time spent inside the HAL switch alone (the retune, the width, the power
+# tables, a calibration when one is due, the receiver re-arm), taken with
+# one clock read on each side of it, on the command thread under the
+# switch's own lock. The account is plain arithmetic on 64-bit atomics of
+# the device: no division (a 32-bit build has no 64-bit divide), no lock of
+# its own, nothing on the receive or transmit path; the maximum only rises.
+
+rule every hardware channel switch is counted and timed, around the switch alone
+in core/rtw_wlan_util.c set_channel_bwmode
+order _enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->setch_mutex\), NULL\); => t0 = ktime_to_ns\(ktime_get\(\)\); => rtw_hal_set_chnl_bw\(padapter, center_ch, bwmode, channel_offset, chnl_offset80\); => rtw_ch_switch_account\(adapter_to_dvobj\(padapter\), ktime_to_ns\(ktime_get\(\)\) - t0\);
+count 1 rtw_ch_switch_account\(
+
+rule the account of a switch is the count, the total and a maximum that only rises, and no division
+in core/rtw_wlan_util.c rtw_ch_switch_account
+need atomic64_inc\(&d->ch_switch_cnt\);
+need atomic64_add\(ns, &d->ch_switch_ns_total\);
+guard if \(ns > \(u64\)atomic64_read\(&d->ch_switch_ns_max\)\) => atomic64_set\(&d->ch_switch_ns_max, ns\);
+never [%/]
