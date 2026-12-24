@@ -3,8 +3,9 @@
  * The rate a station's data frames go out at, decoded from the code the chip
  * uses in TX descriptors and in the firmware's rate-adaptation report, so
  * that it can be reported as legacy rate or MCS, streams, width and guard
- * interval. No driver around it: tools/sta-info-test runs it on the build
- * host.
+ * interval; and the rate of the last data frame received from one, from the
+ * code in the RX descriptor. No driver around it: tools/sta-info-test runs
+ * it on the build host.
  *
  * Needs u8, u16 and bool from the includer.
  */
@@ -136,6 +137,37 @@ static inline bool rtw_tx_rate_decode(u8 rate, u8 rpt_bw, u8 link_bw,
 	out->bw = bw;
 
 	return true;
+}
+
+/*
+ * The rate of a station's last unicast data frame received, with the width
+ * its phy status gave, kept in one word that the receive path writes with
+ * one store: a reader never pairs one frame's rate with another's width.
+ * The chip's receive status names no guard interval, so a received rate
+ * decodes with the long one.
+ */
+#define RTW_RXR_KEPT		0x8000
+#define RTW_RXR_BW_SHIFT	8
+#define RTW_RXR_BW_MASK		0x7
+
+/* the word for rate code @rate at width @bw (enum channel_width); 0 for a code that is no rate or a width not known */
+static inline u16 rtw_rx_rate_pack(u8 rate, u8 bw)
+{
+	u8 code = rate & RTW_TXR_CODE_MASK;
+
+	if (code > RTW_TXR_CODE_LAST || bw > RTW_TXR_BW_80_80)
+		return 0;
+	return RTW_RXR_KEPT | (u16)(bw << RTW_RXR_BW_SHIFT) | code;
+}
+
+/* decode a word rtw_rx_rate_pack() made; false, with @out untouched, for the empty word */
+static inline bool rtw_rx_rate_decode(u16 w, struct rtw_tx_rate_info *out)
+{
+	u8 bw = (w >> RTW_RXR_BW_SHIFT) & RTW_RXR_BW_MASK;
+
+	if (!(w & RTW_RXR_KEPT))
+		return false;
+	return rtw_tx_rate_decode(w & RTW_TXR_CODE_MASK, bw, bw, out);
 }
 
 #endif /* __RTW_TX_RATE_INFO_H_ */

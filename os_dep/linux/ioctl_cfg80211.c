@@ -35,6 +35,7 @@
 #define STATION_INFO_PLINK_STATE	BIT(NL80211_STA_INFO_PLINK_STATE)
 #define STATION_INFO_SIGNAL		BIT(NL80211_STA_INFO_SIGNAL)
 #define STATION_INFO_TX_BITRATE		BIT(NL80211_STA_INFO_TX_BITRATE)
+#define STATION_INFO_RX_BITRATE		BIT(NL80211_STA_INFO_RX_BITRATE)
 #define STATION_INFO_RX_PACKETS		BIT(NL80211_STA_INFO_RX_PACKETS)
 #define STATION_INFO_TX_PACKETS		BIT(NL80211_STA_INFO_TX_PACKETS)
 #define STATION_INFO_TX_RETRIES		BIT(NL80211_STA_INFO_TX_RETRIES)
@@ -2975,6 +2976,72 @@ static void rtw_cfg80211_fill_mesh_only_sta_info(struct mesh_plink_ent *plink, s
 }
 #endif /* CONFIG_RTW_MESH */
 
+/* a decoded rate as nl80211 reports it; false for one this kernel has no form for */
+static bool rtw_cfg80211_rate_info(const struct rtw_tx_rate_info *r, struct rate_info *ri)
+{
+	_rtw_memset(ri, 0, sizeof(*ri));
+
+	switch (r->kind) {
+	case RTW_TXR_LEGACY:
+		ri->legacy = r->legacy;
+		break;
+	case RTW_TXR_HT:
+		ri->flags |= RATE_INFO_FLAGS_MCS;
+		ri->mcs = r->mcs;
+		break;
+	case RTW_TXR_VHT:
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+		ri->flags |= RATE_INFO_FLAGS_VHT_MCS;
+		ri->mcs = r->mcs;
+		ri->nss = r->nss;
+		break;
+#else
+		return false;
+#endif
+	default:
+		return false;
+	}
+
+	if (r->sgi)
+		ri->flags |= RATE_INFO_FLAGS_SHORT_GI;
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
+	switch (r->bw) {
+	case RTW_TXR_BW_160:
+		ri->bw = RATE_INFO_BW_160;
+		break;
+	case RTW_TXR_BW_80:
+		ri->bw = RATE_INFO_BW_80;
+		break;
+	case RTW_TXR_BW_40:
+		ri->bw = RATE_INFO_BW_40;
+		break;
+	default:
+		ri->bw = RATE_INFO_BW_20;
+		break;
+	}
+#else
+	/* before 4.0 the width is a flag */
+	switch (r->bw) {
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
+	case RTW_TXR_BW_160:
+		ri->flags |= RATE_INFO_FLAGS_160_MHZ_WIDTH;
+		break;
+	case RTW_TXR_BW_80:
+		ri->flags |= RATE_INFO_FLAGS_80_MHZ_WIDTH;
+		break;
+#endif
+	case RTW_TXR_BW_40:
+		ri->flags |= RATE_INFO_FLAGS_40_MHZ_WIDTH;
+		break;
+	default:
+		break;
+	}
+#endif
+
+	return true;
+}
+
 /*
  * The rate data frames to this station are sent at now, not the highest one
  * the link allows. Left out while it is not known: a number that never moves
@@ -2984,72 +3051,27 @@ static void rtw_cfg80211_fill_tx_rate(_adapter *padapter, struct sta_info *psta,
 	struct station_info *sinfo)
 {
 	struct rtw_tx_rate_info r;
-	struct rate_info *txrate = &sinfo->txrate;
 
 	if (!rtw_get_current_tx_rate_info(padapter, psta, &r))
 		return;
+	if (rtw_cfg80211_rate_info(&r, &sinfo->txrate))
+		sinfo->filled |= STATION_INFO_TX_BITRATE;
+}
 
-	_rtw_memset(txrate, 0, sizeof(*txrate));
+/*
+ * The rate of the last unicast data frame from this station, at the width
+ * its phy status gave (rtw_rx_rate_pack()). The chip's receive status
+ * names no guard interval: the rate is reported with the long one. Left
+ * out while no such frame came, or the last one had no phy status.
+ */
+static void rtw_cfg80211_fill_rx_rate(struct sta_info *psta, struct station_info *sinfo)
+{
+	struct rtw_tx_rate_info r;
 
-	switch (r.kind) {
-	case RTW_TXR_LEGACY:
-		txrate->legacy = r.legacy;
-		break;
-	case RTW_TXR_HT:
-		txrate->flags |= RATE_INFO_FLAGS_MCS;
-		txrate->mcs = r.mcs;
-		break;
-	case RTW_TXR_VHT:
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
-		txrate->flags |= RATE_INFO_FLAGS_VHT_MCS;
-		txrate->mcs = r.mcs;
-		txrate->nss = r.nss;
-		break;
-#else
+	if (!rtw_rx_rate_decode(READ_ONCE(psta->rx_rate_bw), &r))
 		return;
-#endif
-	default:
-		return;
-	}
-
-	if (r.sgi)
-		txrate->flags |= RATE_INFO_FLAGS_SHORT_GI;
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
-	switch (r.bw) {
-	case RTW_TXR_BW_160:
-		txrate->bw = RATE_INFO_BW_160;
-		break;
-	case RTW_TXR_BW_80:
-		txrate->bw = RATE_INFO_BW_80;
-		break;
-	case RTW_TXR_BW_40:
-		txrate->bw = RATE_INFO_BW_40;
-		break;
-	default:
-		txrate->bw = RATE_INFO_BW_20;
-		break;
-	}
-#else
-	/* before 4.0 the width is a flag */
-	switch (r.bw) {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 8, 0))
-	case RTW_TXR_BW_160:
-		txrate->flags |= RATE_INFO_FLAGS_160_MHZ_WIDTH;
-		break;
-	case RTW_TXR_BW_80:
-		txrate->flags |= RATE_INFO_FLAGS_80_MHZ_WIDTH;
-		break;
-#endif
-	case RTW_TXR_BW_40:
-		txrate->flags |= RATE_INFO_FLAGS_40_MHZ_WIDTH;
-		break;
-	default:
-		break;
-	}
-#endif
-
-	sinfo->filled |= STATION_INFO_TX_BITRATE;
+	if (rtw_cfg80211_rate_info(&r, &sinfo->rxrate))
+		sinfo->filled |= STATION_INFO_RX_BITRATE;
 }
 
 /*
@@ -3139,6 +3161,7 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	}
 	rtw_cfg80211_fill_sta_flags(padapter, psta, sta_linked, sinfo);
 	rtw_cfg80211_fill_tx_rate(padapter, psta, sinfo);
+	rtw_cfg80211_fill_rx_rate(psta, sinfo);
 	rtw_cfg80211_fill_chain_signal(psta, sinfo);
 	sinfo->filled |= STATION_INFO_INACTIVE_TIME;
 	sinfo->inactive_time = rtw_get_passing_time_ms(psta->sta_stats.last_rx_time);
