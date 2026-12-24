@@ -262,7 +262,7 @@ struct evt_priv {
 };
 
 struct cmd_priv {
-	int cmd_queue_sema, start_cmdthread_sema, sctx_mutex, c2h_pending;
+	int cmd_queue_sema, start_cmdthread_sema, sctx_mutex, c2h_pending, hiq_chk_pending;
 	_queue cmd_queue;
 	u8 cmd_seq;
 	u8 *cmd_buf, *cmd_allocated_buf, *rsp_buf, *rsp_allocated_buf;

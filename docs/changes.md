@@ -302,6 +302,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Traffic LED updated at most once per tick | f72c977 |
 | Fewer per-frame lookups and dispatches on the RX path | a00a139, b152581 |
 | The files a frame passes through on its way in and out (the RX core, the USB walk, the station table, the transmit path) build at the kernel's -O2; the rest of the driver stays at -O1. CPU-bound station download on a Raspberry Pi: no regression (mean +2.5% over 3 interleaved rounds, inside the run-to-run spread) | 10b3747 |
+| AP mode: after a group release, the look at the high queue that finds it still holding frames waits 5 ms before the next look, where it queued the next one at once, a chain of USB control reads at bus speed until the queue went out after the next beacon; one chain runs at a time, where each release in between started one more. The chain still ends only on an empty queue; the group bit in the TIM may clear up to 5 ms later than before (host test `tools/hiq-chk-test`, source rule with mutants; not run on hardware) | |
 
 </details>
 

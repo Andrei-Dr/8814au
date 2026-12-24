@@ -9,10 +9,10 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-/* the driver's atomics, as plain ints: the test is one thread (unused while the header does not count) */
+/* the driver's atomics, as plain ints: the test is one thread */
 typedef int ATOMIC_T;
 
-static inline __attribute__((unused)) bool ATOMIC_INC_UNLESS(ATOMIC_T *v, int u)
+static inline bool ATOMIC_INC_UNLESS(ATOMIC_T *v, int u)
 {
 	if (*v == u)
 		return false;
@@ -20,7 +20,7 @@ static inline __attribute__((unused)) bool ATOMIC_INC_UNLESS(ATOMIC_T *v, int u)
 	return true;
 }
 
-static inline __attribute__((unused)) void ATOMIC_SET(ATOMIC_T *v, int i)
+static inline void ATOMIC_SET(ATOMIC_T *v, int i)
 {
 	*v = i;
 }

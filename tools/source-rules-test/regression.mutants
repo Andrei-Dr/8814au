@@ -5754,3 +5754,23 @@ perl s/\tpHalData->fw_dl_ms = rtw_get_passing_time_ms\(fwdl_start_time\);\n//
 mutant regression 3334 (fw-download.rules): a header whose sizes do not add up leaves the beacon registers as the upload set them
 file hal/rtl8814a/rtl8814a_hal_init.c
 perl s/(dmem_pkt_size, iram_pkt_size, FWHeaderSize, Len\);\n)\t\tgoto restore;/$1\t\treturn _FAIL;/
+
+mutant regression 3335 (hiq-chk.rules): the next look at the high queue is queued with no wait
+file core/rtw_cmd.c
+perl s/\t\trtw_usleep_os\(RTW_HIQ_CHK_WAIT_US\);\n//
+
+mutant regression 3336 (hiq-chk.rules): the wait ahead of the next look is taken under the xmit lock
+file core/rtw_cmd.c
+perl s/(\t_exit_critical_bh\(&pxmitpriv->lock, &irqL\);\n\n\t\/\*\n\t \* The hardware's queue still holds frames)/\trtw_usleep_os(RTW_HIQ_CHK_WAIT_US);\n$1/; s/(\tif \(again\) \{\n)\t\trtw_usleep_os\(RTW_HIQ_CHK_WAIT_US\);\n/$1/
+
+mutant regression 3337 (hiq-chk.rules): a look queues the next one through the start, which its own claim refuses: the chain ends with frames in the queue
+file core/rtw_cmd.c
+perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn;/\t\tif (rtw_chk_hi_queue_cmd(padapter) == _SUCCESS)\n\t\t\treturn;/
+
+mutant regression 3338 (hiq-chk.rules): a look lets go of the claim it handed on: a group release starts a second chain
+file core/rtw_cmd.c
+perl s/\t\tif \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\)\n\t\t\treturn;\n/\t\trtw_chk_hi_queue_enqueue(padapter);\n/
+
+mutant regression 3339 (hiq-chk.rules): a look dropped unrun keeps its chain's claim: no chain starts again
+file core/rtw_cmd.c
+perl s/\t\tif \(extra_parm->ec_id == CHECK_HIQ_WK_CID\)\n\t\t\trtw_hiq_chk_release\(&adapter->cmdpriv.hiq_chk_pending\);\n//
