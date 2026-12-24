@@ -242,6 +242,7 @@ Level within the rounds' spread: Ping RTT idle, p50 (Baseline, rtw88); Ping RTT 
 - aircrack-ng v5.6.4.2 was not run again: it hung the Pi in 2 of 2 runs on 2026-12-13 (a hardware watchdog reset, inferred from the log stopping with no shutdown lines). The same build completed once on 2026-12-04 with an earlier revision of the test scripts; that run is not pooled. No cause is claimed.
 - This fork and the baseline ran with the test rig's load option `rtw_adaptivity_en=0` (EDCCA, the energy-detect channel-busy check, off), which for the baseline is not exactly as it ships. rtw88 ran as it ships, with EDCCA on (adaptivity mode 1, ETSI rules), which may cost it throughput. Power save was off for all. Receive checksum offload and USB buffers are as each driver ships them: the offload is on for this fork, off for the baseline and rtw88.
 - MB/s is 10^6 bytes per second.
+- The ping round trip during a download was checked again the same day: v1.2.1 and v1.2.2 interleaved in one session, with v1.2.2 lower at p99 in every pair, so that row reflects the air on the day for every driver, not a change in v1.2.2 (row "v1.2.2 against v1.2.1: ping round trip beside a download" in [All measured changes](benchmarks.md#measured-changes)).
 
 <!-- cmppi:end -->
 
