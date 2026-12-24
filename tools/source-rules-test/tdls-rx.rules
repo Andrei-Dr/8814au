@@ -11,6 +11,10 @@
 # random source, and the answer to a peer's setup echoes only what was kept
 # of the peer's request. What a setup keeps of a peer's vendor attributes
 # is copied only when the attribute holds it.
+#
+# A frame of a setup, or of a teardown, acts only on an entry it belongs to:
+# a refused or malformed one leaves any other entry as it is, and a
+# malformed one ends no direct link already set up.
 
 rule a data frame is handed to the TDLS handlers only once the reassembly and the integrity check have given it back, and is read through its own attributes
 in core/rtw_recv.c recv_func_posthandle under CONFIG_TDLS
@@ -51,3 +55,18 @@ rule what a TDLS setup keeps of a peer's vendor attribute is copied only when th
 in core/rtw_tdls.c rtw_tdls_process_wfd_ie under CONFIG_TDLS CONFIG_WFD
 guard if \(attr_content && attr_contentlen >= 1 \+ sizeof\(ptdlsinfo->wfd_info->peer_ip_address\)\) \{ => _rtw_memcpy\(ptdlsinfo->wfd_info->peer_ip_address, \(attr_content \+ 1\), sizeof\(ptdlsinfo->wfd_info->peer_ip_address\)\);
 count 1 _rtw_memcpy\(ptdlsinfo->wfd_info->peer_ip_address,
+
+rule a TDLS setup response, setup confirm, teardown or setup request acts only on an entry the frame belongs to, and a malformed setup response or confirm ends no direct link already set up
+in core/rtw_recv.c OnTDLS under CONFIG_TDLS
+guard if \(ptdls_sta != NULL && rtw_tdls_frame_for_entry\(adapter, ptdls_sta, \*paction\) == _FALSE\) \{ => ret = _FAIL; => goto exit; before ret = On_TDLS_
+count 1 rtw_tdls_frame_for_entry\(
+in core/rtw_tdls.c rtw_tdls_frame_for_entry under CONFIG_TDLS
+order switch \(action\) \{ => case TDLS_SETUP_REQUEST: => return \(IS_MCAST\(psta->cmn\.mac_addr\) \|\| _rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\)\) \? _FALSE : _TRUE; => case TDLS_SETUP_RESPONSE: => return \(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) \? _TRUE : _FALSE; => case TDLS_SETUP_CONFIRM: => return \(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) \? _TRUE : _FALSE; => case TDLS_TEARDOWN: => return \(psta->tdls_sta_state & \(TDLS_INITIATOR_STATE \| TDLS_RESPONDER_STATE \| TDLS_LINKED_STATE\)\) \? _TRUE : _FALSE; => default: => return _TRUE;
+count 4 ^case
+count 5 ^return
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
+guard if \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{ => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\); => rtw_tdls_cmd\(padapter, ptdls_sta->cmn\.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST\);
+count 3 rtw_tdls_teardown_pre_hdl\(
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
+guard if \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{ => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\); => rtw_tdls_cmd\(padapter, ptdls_sta->cmn\.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST\);
+count 3 rtw_tdls_teardown_pre_hdl\(

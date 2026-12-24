@@ -435,12 +435,85 @@ static void test_dispatch(void)
 	}
 }
 
+/*
+ * OnTDLS() hands a setup response, a setup confirm, a teardown and a setup
+ * request on to the entry their source names only when that entry is the
+ * one the frame belongs to: a response to a station that sent a request (in
+ * the driver's naming its entry carries TDLS_RESPONDER_STATE), a confirm to
+ * one that answered a request (TDLS_INITIATOR_STATE), a teardown to an
+ * entry in a TDLS state, a request to no entry of the AP or of a group
+ * address. Any other frame is refused and the entry left as it is.
+ */
+static void test_entry(void)
+{
+	static const u8 ap[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
+	static const u8 other[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x02 };
+	static const u8 group[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+	/* the category, the action, a status of success (a request: its token), a token */
+	static const u8 rsp[] = { RTW_WLAN_CATEGORY_TDLS, TDLS_SETUP_RESPONSE, 0, 0, 1 };
+	static const u8 cfm[] = { RTW_WLAN_CATEGORY_TDLS, TDLS_SETUP_CONFIRM, 0, 0, 1 };
+	static const u8 req[] = { RTW_WLAN_CATEGORY_TDLS, TDLS_SETUP_REQUEST, 1, 0, 0 };
+	/* the category, the action and a reason */
+	static const u8 td[] = { RTW_WLAN_CATEGORY_TDLS, TDLS_TEARDOWN, 3, 0 };
+	static const struct {
+		const char *what;
+		const u8 *body;
+		u32 len;
+		const u8 *addr;
+		u32 state;
+		int taken;
+	} c[] = {
+		{ "a response to a station that sent a request", rsp, sizeof(rsp), other, TDLS_RESPONDER_STATE, 1 },
+		{ "a response to a station that answered one", rsp, sizeof(rsp), other, TDLS_INITIATOR_STATE, 0 },
+		{ "a response to an entry in no TDLS state", rsp, sizeof(rsp), ap, 0, 0 },
+		{ "a response to a link set up from the other side", rsp, sizeof(rsp), other, TDLS_LINKED_STATE, 0 },
+		{ "a confirm to a station that answered a request", cfm, sizeof(cfm), other, TDLS_INITIATOR_STATE, 1 },
+		{ "a confirm to a station that sent one", cfm, sizeof(cfm), other, TDLS_RESPONDER_STATE, 0 },
+		{ "a confirm to an entry in no TDLS state", cfm, sizeof(cfm), ap, 0, 0 },
+		{ "a teardown of a direct link", td, sizeof(td), other, TDLS_RESPONDER_STATE | TDLS_LINKED_STATE, 1 },
+		{ "a teardown of a setup under way", td, sizeof(td), other, TDLS_INITIATOR_STATE, 1 },
+		{ "a teardown of an entry in no TDLS state", td, sizeof(td), ap, 0, 0 },
+		{ "a teardown of the group entry", td, sizeof(td), group, 0, 0 },
+		{ "a request from a station", req, sizeof(req), other, 0, 1 },
+		{ "a request from the AP", req, sizeof(req), ap, 0, 0 },
+		{ "a request from a group address", req, sizeof(req), group, 0, 0 },
+	};
+	union recv_frame f;
+	u32 l, i;
+	sint ret;
+
+	memcpy(adapter.mlmepriv.bssid, ap, ETH_ALEN);
+	for (l = 0; l < sizeof(link) / sizeof(link[0]); l++) {
+		for (i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+			memset(&d, 0, sizeof(d));
+			memset(&s, 0, sizeof(s));
+			memcpy(peer.cmn.mac_addr, c[i].addr, ETH_ALEN);
+			peer.tdls_sta_state = c[i].state;
+			vframe(&f, l, c[i].body, c[i].len, c[i].len);
+			ret = rx_test_OnTDLS(&adapter, &f);
+			if (c[i].taken) {
+				CHECK(d.handled + s.teardowns == 1, "%s (%s) is not taken", c[i].what, link[l].name);
+			} else {
+				CHECK(ret == _FAIL, "%s (%s) is not refused", c[i].what, link[l].name);
+				CHECK(d.handled == 0 && s.teardowns == 0 && s.pre_hdl == 0,
+				      "%s (%s) acts on the entry (%d handled, %d teardowns)", c[i].what, link[l].name,
+				      d.handled, s.teardowns);
+			}
+			CHECK(peer.tdls_sta_state == c[i].state, "%s (%s) changed the entry's state", c[i].what, link[l].name);
+			done(&f);
+		}
+	}
+	memset(&peer, 0, sizeof(peer));
+	memset(adapter.mlmepriv.bssid, 0, ETH_ALEN);
+}
+
 int main(void)
 {
 	test_teardown();
 	test_traffic_indication();
 	test_posthandle();
 	test_dispatch();
+	test_entry();
 	printf("%lu checks, %lu failures\n", t_checks, t_failures);
 	return t_failures ? 1 : 0;
 }

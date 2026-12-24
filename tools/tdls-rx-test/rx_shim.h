@@ -47,6 +47,7 @@ struct sta_info {
 	struct {
 		u8 mac_addr[ETH_ALEN];
 	} cmn;
+	u32 tdls_sta_state;
 };
 
 struct mlme_ext_info { int unused; };
@@ -57,13 +58,23 @@ struct recv_priv {
 	u32 dbg_rx_drop_count;
 };
 struct tdls_info { u8 dev_discovered; };
+struct mlme_priv { u8 bssid[ETH_ALEN]; };
 
 typedef struct _ADAPTER {
 	struct mlme_ext_priv mlmeextpriv;
 	struct sta_priv stapriv;
 	struct recv_priv recvpriv;
 	struct tdls_info tdlsinfo;
+	struct mlme_priv mlmepriv;
 } _adapter;
+
+/* the TDLS states are cut out of include/rtw_tdls.h as BIT() values */
+#define BIT(x)	(1U << (x))
+#define IS_MCAST(mac)	((mac)[0] & 0x01)
+static inline u8 *get_bssid(struct mlme_priv *pmlmepriv)
+{
+	return pmlmepriv->bssid;
+}
 
 /* the driver's prints are not compiled: what they read is not read here */
 #define RTW_INFO(...)	do { } while (0)

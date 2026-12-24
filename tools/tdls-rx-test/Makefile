@@ -30,7 +30,7 @@ OUT ?= tdls_rx_test
 EXTRACT := $(OUT).extract.h
 SRC := test_rx.c rx_shim.h t.h
 CUT_FROM := $(CORE)/rtw_tdls.c $(CORE)/rtw_recv.c $(INC)/ethernet.h $(INC)/ieee80211.h $(INC)/rtw_security.h \
-	$(INC)/osdep_service.h $(INC)/rtw_mlme.h $(INC)/rtw_mlme_ext.h
+	$(INC)/osdep_service.h $(INC)/rtw_mlme.h $(INC)/rtw_mlme_ext.h $(INC)/rtw_tdls.h
 # an opening parenthesis in a cut_block pattern, out of make's sight
 LPAREN := [(]
 
@@ -60,6 +60,9 @@ $(OUT): $(SRC) $(CUT_FROM)
 	$(call cut_define,_FALSE,$(INC)/osdep_service.h)
 	$(call cut_define,_TKIP_,$(INC)/rtw_security.h)
 	$(call cut_define,_AES_,$(INC)/rtw_security.h)
+	$(call cut_define,TDLS_INITIATOR_STATE,$(INC)/rtw_tdls.h)
+	$(call cut_define,TDLS_RESPONDER_STATE,$(INC)/rtw_tdls.h)
+	$(call cut_define,TDLS_LINKED_STATE,$(INC)/rtw_tdls.h)
 	$(call cut_define,LLC_HEADER_SIZE,$(INC)/ethernet.h)
 	$(call cut_define,ETH_TYPE_LEN,$(INC)/ieee80211.h)
 	$(call cut_define,PAYLOAD_TYPE_LEN,$(INC)/ieee80211.h)
