@@ -131,7 +131,11 @@
     "bits": [
       "CODING_LDPC_USER0",
       "F_FCS",
+      "F_TX_CTS",
       "F_TX_NOACK",
+      "F_TX_RTS",
+      "MCS_BW_20L",
+      "MCS_BW_20U",
       "MCS_BW_40",
       "MCS_BW_MASK",
       "MCS_FEC_LDPC",
@@ -147,7 +151,46 @@
       "VHT_FLAG_STBC",
       "VHT_KNOWN_BANDWIDTH",
       "VHT_KNOWN_GI",
+      "VHT_KNOWN_GROUP_ID",
+      "VHT_KNOWN_PARTIAL_AID",
       "VHT_KNOWN_STBC"
+    ],
+    "ignored": [
+      {
+        "request": "tx_power",
+        "fields": ["tx_attenuation", "db_tx_attenuation", "dbm_tx_power"],
+        "when": "always"
+      },
+      {
+        "request": "rts_retries",
+        "fields": ["rts_retries"],
+        "when": "always"
+      },
+      {
+        "request": "antenna",
+        "fields": ["antenna"],
+        "when": "always"
+      },
+      {
+        "request": "short_preamble",
+        "fields": [],
+        "when": "*arg & IEEE80211_RADIOTAP_F_SHORTPRE"
+      },
+      {
+        "request": "ht_greenfield",
+        "fields": [],
+        "when": "(arg[0] & IEEE80211_RADIOTAP_MCS_HAVE_FMT) && (arg[1] & IEEE80211_RADIOTAP_MCS_FMT_GF)"
+      },
+      {
+        "request": "vht_group",
+        "fields": [],
+        "when": "!rtw_inject_group_ok(req)"
+      },
+      {
+        "request": "subchannel",
+        "fields": [],
+        "when": "hal->current_channel_bw != CHANNEL_WIDTH_40"
+      }
     ],
     "status_reports": []
   }
