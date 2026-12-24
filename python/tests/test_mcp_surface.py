@@ -31,8 +31,8 @@ CORE_HEAD_SHA256 = 'bbe19b525865bde6bd1997f796eeefc3e45fd415a5e2b0bc68aa8d553422
 
 # tools --format anthropic and openai, pinned like the core head: the MCP hygiene left them as they were; the
 # guarded ops' allow clause, spelled as the tool argument ("allow": [...]) rather than --allow, re-pinned them.
-ANTHROPIC_SHA256 = '4fc73a13a07636241e14dfed5a449ccae58ade863837cdbd0a4d524bece56187'
-OPENAI_SHA256 = '0cd1af7db1ee2a8e065ba2cbece04079614f7cc67ead2222bb1c94dde63e64db'
+ANTHROPIC_SHA256 = '7d26637c38f6c61f62493a15927c1568921851c3250f52835110a00b9234fd7a'
+OPENAI_SHA256 = 'bcbc49ae6fd796e3bcd9549a92824d4d9ca65c6fce253edc56421642c7f288f0'
 
 
 class Stub(object):
@@ -166,7 +166,8 @@ def test_no_tool_text_names_a_value_of_this_build_or_host():
     for profile in mcp.PROFILES:
         h = head(server(profile=profile)[0])
         for v in (__version__, M.rtw_api, M.catalog['info']['version'], 'Default 30000'):
-            assert v.encode() not in h, (profile, v)
+            # a value, not digits inside another number: catalog 2.1 is not the 2.1 of 802.11
+            assert re.search(rb'(?<![0-9.])' + re.escape(v.encode()) + rb'(?![0-9])', h) is None, (profile, v)
         # the tools come from the catalog alone: a host with other interfaces and capabilities gets the same head
         assert head(server(fake.world(caps=()), profile=profile)[0]) == h
 
@@ -382,6 +383,9 @@ INTENTS = {
     'station.list': 'which stations are associated with this interface and their signal',
     'scan.results': 'which access points and networks did the last scan find nearby',
     'iface.set_power_save': 'turn power save off on this interface',
+    'adapter.wiphy_params': 'read the retry limits and RTS threshold this adapter has in force',
+    'adapter.set_wiphy_params': 'change the retry limit and turn the RTS threshold off',
+    'iface.set_bitrates': 'limit which legacy bitrates and MCS this interface transmits at',
     'iface.set_mac': 'change the MAC address of this interface',
     'scan.run': 'scan for nearby access points now',
     'sta.status': 'what is the wpa_state of the station, its bssid and ssid',

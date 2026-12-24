@@ -74,6 +74,11 @@ class Live(object):
         """Drop the per-interface reads: a write may have changed what the kernel would answer now."""
         self._fresh = {}
 
+    def forget_wiphys(self):
+        """Drop the wiphy dump and the channels decoded from it: a SET_WIPHY changed what the next dump reports."""
+        self._wiphys = None
+        self._channels = {}
+
     # identity
     def module(self):
         if self._module is None:

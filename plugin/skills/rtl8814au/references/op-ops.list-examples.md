@@ -179,6 +179,14 @@ Its `result`:
       "reason": null,
       "safety": "read",
       "summary": "Watch one adapter for a bounded time and deliver its events: from nl80211's mlme multicast group a connect result (its status code, or the timeout and its reason), a roam, a disconnect (its reason when the kernel sent one, and who ended it), a station joining or leaving, a channel switch (started and done) and a MIC failure; from its config group an interface added, removed or changed in type; from its regulatory group a regulatory change; from rtnetlink's link group a link going up or down; each event says whether this driver or only the kernel can have sent it."
+    },
+    {
+      "available": true,
+      "name": "adapter.wiphy_params",
+      "privilege": "none",
+      "reason": null,
+      "safety": "read",
+      "summary": "Read the wiphy parameters in force, as iw phy PHY info shows them: the short and long retry limits (transmissions of a frame), the RTS and fragmentation thresholds (bytes; null is off) and the coverage class, with the raw nl80211 values beside."
     }
   ]
 }

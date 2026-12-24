@@ -127,6 +127,35 @@ MODELED_BASE_MBM = 1800
 DEFAULT_PS = True
 PS_STATE = {False: _M.value('nl80211_ps_state', 'NL80211_PS_DISABLED'),
             True: _M.value('nl80211_ps_state', 'NL80211_PS_ENABLED')}
+# the wiphy parameters (owed: wiphy_params): what this driver's cfg80211_rtw_set_wiphy_params takes
+# (rtw_wiphy_params_check, include/rtw_wiphy_params.h): retry limits 1-63 (RTW_RETRY_LIMIT_MAX), an RTS threshold up
+# to 65535 or off, a fragmentation threshold only at MAX_FRAG_THRESHOLD (include/ieee80211.h) or off, no coverage
+# class. Facts of the driver this fake models, never of the SDK, which sends the request and lets the driver answer
+DRIVER_RETRY_MAX = 63
+DRIVER_RTS_MAX = 0xffff
+DRIVER_FRAG_MAX = 2346
+WIPHY_PARAMS = ('NL80211_ATTR_WIPHY_RETRY_SHORT', 'NL80211_ATTR_WIPHY_RETRY_LONG', 'NL80211_ATTR_WIPHY_RTS_THRESHOLD',
+                'NL80211_ATTR_WIPHY_FRAG_THRESHOLD')
+THRESH_OFF = 0xffffffff
+# the bands' rates (owed: band_rates; the recording predates the map's typing of NL80211_BAND_ATTR_RATES and
+# _HT_MCS_SET): this driver's tables (rtw_2g_rates, rtw_5g_rates in 100 kbps; a 3-stream HT RX mask, MCS 0-23; VHT
+# MCS 0-9 on 3 streams in the 5 GHz band's TX map), a model of what a recording of the adapter would carry
+MODELED_BAND_RATES = {
+    0: {'rates': [10, 20, 55, 110, 60, 90, 120, 180, 240, 360, 480, 540], 'ht': 24, 'vht_tx_map': None},
+    1: {'rates': [60, 90, 120, 180, 240, 360, 480, 540], 'ht': 24, 'vht_tx_map': 0xffea},
+}
+
+
+def with_band_rates(w):
+    """W whose wiphy dump carries each band's rates (owed: band_rates)."""
+    w['wiphys'][WIPHY]['band_rates'] = copy.deepcopy(MODELED_BAND_RATES)
+    return w
+
+
+def _vht_mask(tx_map):
+    """The MCS bitmaps per stream a VHT TX MCS map allows (vht_build_mcs_mask, net/wireless/nl80211.c)."""
+    return [{0: 0xff, 1: 0x1ff, 2: 0x3ff}.get((tx_map >> (2 * n)) & 3, 0) if tx_map is not None else 0
+            for n in range(8)]
 
 
 def world(rtw_api=_M.rtw_api, with_vif=False, caps=('CAP_NET_ADMIN', 'CAP_NET_RAW'), fcsfail_gauges=None,
@@ -379,6 +408,22 @@ class FakeTransport(Transport):
             if p.get('chan_edits'):
                 self.model('req_set_reg')
                 msgs = [self._chan_edit(m, p['chan_edits']) for m in msgs]
+            if p.get('band_rates') is not None:
+                self.model('band_rates')
+                msgs = msgs + [{'cmd': 'NL80211_CMD_NEW_WIPHY', 'attrs': {
+                    'NL80211_ATTR_WIPHY': idx, 'NL80211_ATTR_WIPHY_NAME': p['name'],
+                    'NL80211_ATTR_WIPHY_BANDS': dict((band, dict(
+                        [('NL80211_BAND_ATTR_RATES', [{'NL80211_BITRATE_ATTR_RATE': r} for r in b['rates']]),
+                         ('NL80211_BAND_ATTR_HT_MCS_SET', bytes([0xff] * (b['ht'] // 8) + [0] * (16 - b['ht'] // 8)))]
+                        + ([('NL80211_BAND_ATTR_VHT_MCS_SET', struct.pack('<HHHH', b['vht_tx_map'], 0,
+                                                                         b['vht_tx_map'], 0))]
+                           if b['vht_tx_map'] is not None else [])))
+                        for band, b in p['band_rates'].items())}}]
+            if p.get('params') is not None:
+                # after a SET_WIPHY the dump carries the values the driver took (owed: wiphy_params)
+                self.model('wiphy_params')
+                msgs = [{'cmd': m['cmd'], 'attrs': dict(m['attrs'], **dict(
+                    (k, p['params'][k]) for k in WIPHY_PARAMS if k in m['attrs']))} for m in msgs]
             return msgs
         self.model('foreign_wiphy')
         return [{'cmd': 'NL80211_CMD_NEW_WIPHY', 'attrs': {
@@ -593,6 +638,8 @@ class FakeTransport(Transport):
             return []
         if cmd == 'NL80211_CMD_TRIGGER_SCAN':
             return self._trigger_scan(attrs)
+        if cmd == 'NL80211_CMD_SET_TX_BITRATE_MASK':
+            return self._set_tx_bitrate_mask(attrs)
         if cmd == 'NL80211_CMD_SET_POWER_SAVE':
             # nl80211_set_power_save: 0 without the driver when the state is the one kept; the driver refuses the
             # monitor vif (cfg80211_rtw_set_power_mgmt), else records it, and cfg80211 keeps the new state
@@ -605,6 +652,8 @@ class FakeTransport(Transport):
                 raise AssertionError('fake: the op refuses the monitor vif before sending; no recorded answer')
             i['ps'] = on
             return []
+        if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' not in attrs:
+            return self._set_wiphy_params(attrs)
         if cmd == 'NL80211_CMD_SET_WIPHY' and 'NL80211_ATTR_WIPHY_TX_POWER_SETTING' in attrs:
             # nl80211_set_wiphy: the netdev's wiphy; a level is required unless automatic (EINVAL); then the
             # driver's cfg80211_rtw_set_txpower: EINVAL outside -10000..10000 mBm, EOPNOTSUPP without a base power
@@ -641,6 +690,96 @@ class FakeTransport(Transport):
             self.w['reg']['polls'] = 0
             return []
         raise AssertionError('fake: no recording of %s and no model of it' % cmd)
+
+    def _set_tx_bitrate_mask(self, attrs):
+        """nl80211_parse_tx_bitrate_mask, then cfg80211_rtw_set_bitrate_mask (owed: tx_bitrate_mask). The kernel:
+        EINVAL for a band the wiphy lacks, a legacy rate (500 kbps units) or HT MCS (its RX mask) or VHT MCS (its TX
+        map) the band lacks, a GI past FORCE_LGI, and a band left with no rate; it stops reading the bands at the
+        first one with no legacy rate but an MCS (goto out). The driver: EOPNOTSUPP for a forced short GI, the
+        mask kept per interface. The kernel checks its own bands whether or not the dump carries their rates, so
+        a world without them (with_band_rates) is checked against MODELED_BAND_RATES."""
+        self.model('tx_bitrate_mask')
+        n, i = self._iface(attrs['NL80211_ATTR_IFINDEX'])
+        if i.get('vif'):
+            raise AssertionError('fake: the op refuses the monitor vif before sending; no recorded answer')
+        bands = self.w['wiphys'][i['wiphy']].get('band_rates') or MODELED_BAND_RATES
+
+        def refuse(err):
+            raise TransportError(err, os.strerror(err))
+        sgi = False
+        for band, a in (attrs.get('NL80211_ATTR_TX_RATES') or {}).items():
+            b = bands.get(band) if bands is not None else None
+            if bands is not None and b is None:
+                refuse(errno.EINVAL)
+            leg, ht = a.get('NL80211_TXRATE_LEGACY'), a.get('NL80211_TXRATE_HT')
+            vht = list(struct.unpack('=8H', bytes(a['NL80211_TXRATE_VHT']))) if 'NL80211_TXRATE_VHT' in a else None
+            if b is not None:
+                if leg is not None and any(r * 5 not in b['rates'] for r in leg):
+                    refuse(errno.EINVAL)
+                if ht is not None and any(m >= b['ht'] for m in ht):
+                    refuse(errno.EINVAL)
+                allowed = _vht_mask(b['vht_tx_map'])
+                if vht is not None and (b['vht_tx_map'] is None or any(v & ~w for v, w in zip(vht, allowed))):
+                    refuse(errno.EINVAL)
+            gi = a.get('NL80211_TXRATE_GI', 0)
+            if gi > 2:
+                refuse(errno.EINVAL)
+            sgi = sgi or gi == 1
+            if leg == []:
+                ht_any = bool(ht) if ht is not None else (b is None or b['ht'] > 0)
+                vht_any = any(vht) if vht is not None else (b is not None and b['vht_tx_map'] is not None)
+                if not (ht_any or vht_any):
+                    refuse(errno.EINVAL)
+                break  # goto out: the bands after this one are not read
+        if sgi:
+            refuse(errno.EOPNOTSUPP)
+        i['tx_rates'] = copy.deepcopy(attrs.get('NL80211_ATTR_TX_RATES'))
+        return []
+
+    def _set_wiphy_params(self, attrs):
+        """SET_WIPHY with wiphy parameters (owed: wiphy_params): nl80211_set_wiphy's own checks (EINVAL for a retry
+        limit of 0 and a fragmentation threshold under 256, which it rounds down to even), then the driver's
+        rtw_wiphy_params_check, the request taken whole or not at all (nl80211 puts the old values back on an
+        error): EOPNOTSUPP for a coverage class, EINVAL for a retry limit past 63 or an RTS threshold past 65535,
+        and for a fragmentation threshold other than off EOPNOTSUPP under the driver's maximum, EINVAL past it."""
+        self.model('wiphy_params')
+        p = self.w['wiphys'][attrs['NL80211_ATTR_WIPHY']]
+        if not p.get('recorded'):
+            raise AssertionError('fake: only this driver\'s wiphy parameters are modeled')
+        now = {}
+        for m in _recorded(SPLIT):
+            now.update((k, m['attrs'][k]) for k in WIPHY_PARAMS if k in m['attrs'])
+        new = dict(now, **(p.get('params') or {}))
+
+        def refuse(err):
+            raise TransportError(err, os.strerror(err))
+        for k in WIPHY_PARAMS[:2]:
+            if k in attrs:
+                if attrs[k] == 0:
+                    refuse(errno.EINVAL)
+                new[k] = attrs[k]
+        frag = attrs.get('NL80211_ATTR_WIPHY_FRAG_THRESHOLD')
+        if frag is not None:
+            if frag < 256:
+                refuse(errno.EINVAL)
+            new['NL80211_ATTR_WIPHY_FRAG_THRESHOLD'] = frag if frag == THRESH_OFF else frag & ~1
+        if 'NL80211_ATTR_WIPHY_RTS_THRESHOLD' in attrs:
+            new['NL80211_ATTR_WIPHY_RTS_THRESHOLD'] = attrs['NL80211_ATTR_WIPHY_RTS_THRESHOLD']
+        if 'NL80211_ATTR_WIPHY_COVERAGE_CLASS' in attrs:
+            refuse(errno.EOPNOTSUPP)
+        if any(new[k] > DRIVER_RETRY_MAX for k in WIPHY_PARAMS[:2] if k in attrs):
+            refuse(errno.EINVAL)
+        rts = new['NL80211_ATTR_WIPHY_RTS_THRESHOLD']
+        if 'NL80211_ATTR_WIPHY_RTS_THRESHOLD' in attrs and rts != THRESH_OFF and rts > DRIVER_RTS_MAX:
+            refuse(errno.EINVAL)
+        frag = new['NL80211_ATTR_WIPHY_FRAG_THRESHOLD']
+        if 'NL80211_ATTR_WIPHY_FRAG_THRESHOLD' in attrs and frag != THRESH_OFF:
+            if frag < DRIVER_FRAG_MAX:
+                refuse(errno.EOPNOTSUPP)
+            if frag > DRIVER_FRAG_MAX:
+                refuse(errno.EINVAL)
+        p['params'] = new
+        return []
 
     def _get_station(self, attrs, dump):
         """GET_STATION dump of an interface (owed: station_dump): one NEW_STATION message per peer the world gives

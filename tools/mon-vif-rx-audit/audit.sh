@@ -76,9 +76,10 @@
 # itself (read in 6.1) stops most ops for a monitor interface; these it lets
 # through, and each must answer the vif before it calls anything or writes
 # through a pointer:
-#  10. remain_on_channel, cancel_remain_on_channel, external_auth and
-#      set_power_mgmt would change the interface (its scan, its P2P role, the
-#      radio's channel, its authentication state, its power save): refused
+#  10. remain_on_channel, cancel_remain_on_channel, external_auth,
+#      set_power_mgmt and set_bitrate_mask would change the interface (its
+#      scan, its P2P role, the radio's channel, its authentication state, its
+#      power save, the rates it sends its peers): refused
 #      with -EOPNOTSUPP, the answer a scan and a type change on the vif get.
 #      The test is rtw_cfg80211_ndev_is_mon_vif(): the netdev operations
 #      of the vif, which only the vif is given and which are its own for
@@ -152,7 +153,7 @@ start_p2p_device:unbuilt stop_p2p_device:unbuilt update_ft_ies:unbuilt
 mgmt_tx:cfg80211 update_mgmt_frame_registrations:own mgmt_frame_register:own
 action:unbuilt tdls_mgmt:unbuilt tdls_oper:unbuilt sched_scan_start:unbuilt
 sched_scan_stop:unbuilt suspend:unbuilt resume:unbuilt rfkill_poll:unbuilt
-dump_survey:unbuilt external_auth:refused
+dump_survey:unbuilt external_auth:refused set_bitrate_mask:refused
 "
 ops_with() { # ops_with <verdict>: the ops that have it
 	for o in $VIF_OPS; do
@@ -617,7 +618,7 @@ selftest() {
 	neg "the interface's stations are listed as the vif's" $C 's/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n(\tif \(DBG_DUMP_STATION\)\n\t\tRTW_INFO\(FUNC_NDEV_FMT"\\n", FUNC_NDEV_ARG\(ndev\)\);\n\n\tif \(check_fwstate\(pmlmepriv, WIFI_STATION_STATE\)\) \{)/$1/'
 	neg "the list of the vif's stations fails where it should end" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn )-ENOENT(;\n\n\tif \(DBG_DUMP_STATION\))/$1-EOPNOTSUPP$2/'
 	neg "the caller's station info is written before the vif is asked about" $C 's/(\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -ENOENT;\n\n)(\tsinfo->filled = 0;\n\n)(\tif \(!mac\) \{)/$2$1$3/'
-	neg "an op is added to the driver with no verdict for a call on the vif" $C 's/(\t\.scan = cfg80211_rtw_scan,\n)/$1\t.set_bitrate_mask = cfg80211_rtw_set_bitrate_mask,\n/'
+	neg "an op is added to the driver with no verdict for a call on the vif" $C 's/(\t\.scan = cfg80211_rtw_scan,\n)/$1\t.set_cqm_rssi_config = cfg80211_rtw_set_cqm_rssi_config,\n/'
 	neg "a verdict is kept for an op the driver no longer has" $C 's/\t\.flush_pmksa = cfg80211_rtw_flush_pmksa,\n//'
 	neg "a scan request on the vif is kept in the interface's scan state" $C 's/\t\tif \(wdev != padapter->rtw_wdev\) \{\n\t\t\tret = -EOPNOTSUPP;\n\t\t\tgoto exit;\n\t\t\}\n//'
 	neg "the frame registrations of the vif become the interface's" $C 's/\tif \(wdev != adapter->rtw_wdev\)\n\t\tgoto exit;\n//'

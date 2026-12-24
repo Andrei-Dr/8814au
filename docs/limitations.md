@@ -8,6 +8,19 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance, on a station link as in monitor mode, so the driver writes none.
 - The baseband keeps CRC32 error counters of its own, but this driver does not expose them: `ethtool -S` carries
   the driver's receive error counters only (FCS errors it dropped, short frames, length mismatches, USB drops).
+- A transmit rate mask (`iw dev <if> set bitrates`) is a set of rates the firmware's rate control picks among, per
+  interface. A mask for one peer, and a forced short guard interval (`sgi-2.4`, `sgi-5`: the firmware can be allowed
+  it, not made to use it), are refused with EOPNOTSUPP. A peer the mask leaves no rate it can take (a two-stream
+  peer under a three-stream-only mask; on 5 GHz a VHT peer, which the rate control gives only 6 Mb/s of the legacy
+  rates, under a legacy-only mask) keeps its own rates: the firmware takes no empty mask.
+- `iw phy <phy> set retry short <n> long <m>` sets the retry limit of the device (1 to 63 each, the width of
+  the hardware's fields; more is refused with EINVAL): every interface of the adapter sends with it, and every
+  wiphy of the adapter shows it. It stays until the module is reloaded; the driver's own limit (48, and 7 in
+  ad-hoc) comes back only then. Injected frames keep the retry limit of their own descriptor.
+- `iw phy <phy> set frag` takes only the maximum (2346) or `off`: the driver sends every frame as one MPDU, and
+  a lower threshold is refused with EOPNOTSUPP, as on wireless extensions. `set distance` (the coverage class)
+  is refused with EOPNOTSUPP: the driver does not change its ACK timeout.
+
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
   (or `__ap`) is refused with `Operation not supported` (EOPNOTSUPP), as deleting one is. It never added one:

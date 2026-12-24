@@ -12361,12 +12361,66 @@ static void hw_var_set_mlme_sitesurvey(_adapter *adapter, u8 enable)
 	}
 }
 
+/*
+ * REG_RETRY_LIMIT: how often the hardware sends a data frame again that
+ * names no limit of its own in its descriptor (injected frames do), short
+ * and long frames each. Its one writer.
+ */
+void rtw_hal_write_retry_limit_val(_adapter *adapter, u8 srl, u8 lrl)
+{
+	rtw_write16(adapter, REG_RETRY_LIMIT, BIT_SRL(srl) | BIT_LRL(lrl));
+}
+
+/*
+ * Write the retry limit in force: DFLT, the one the driver's state asks
+ * for (RL_VAL_STA, RL_VAL_AP in ad-hoc), unless the user set one through
+ * cfg80211 (`iw phy <phy> set retry`), short and long each.
+ */
+void rtw_hal_write_retry_limit(_adapter *adapter, u8 dflt)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+
+	dvobj->retry_limit_dflt = dflt;
+	rtw_hal_write_retry_limit_val(adapter,
+		rtw_retry_limit_pick(dvobj->retry_user_short, dflt),
+		rtw_retry_limit_pick(dvobj->retry_user_long, dflt));
+}
+
+static void rtw_hal_retry_limit_hdl(void *ctx)
+{
+	_adapter *adapter = ctx;
+
+	rtw_hal_write_retry_limit(adapter,
+		rtw_retry_limit_pick(adapter_to_dvobj(adapter)->retry_limit_dflt, RL_VAL_STA));
+}
+
+/*
+ * Put the user's retry limits SRL and LRL in force (0: the driver's own)
+ * and write them from the command thread; with the hardware down they are
+ * only kept, and its initialization writes them. _FAIL, with the old ones
+ * back, when the write cannot be queued.
+ */
+u8 rtw_hal_set_user_retry_limit(_adapter *adapter, u8 srl, u8 lrl)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	u8 was_short = dvobj->retry_user_short, was_long = dvobj->retry_user_long;
+
+	dvobj->retry_user_short = srl;
+	dvobj->retry_user_long = lrl;
+	if (!rtw_is_hw_init_completed(adapter) ||
+	    rtw_run_in_thread_cmd(adapter, rtw_hal_retry_limit_hdl, adapter) == _SUCCESS)
+		return _SUCCESS;
+	dvobj->retry_user_short = was_short;
+	dvobj->retry_user_long = was_long;
+	return _FAIL;
+}
+
 #ifndef CONFIG_HAS_HW_VAR_MLME_JOIN
 static void hw_var_set_mlme_join(_adapter *adapter, u8 type)
 {
 	u8 val8;
-	u16 val16;
 	u32 val32;
+
 	u8 RetryLimit = RL_VAL_STA;
 	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(adapter);
 	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;
@@ -12417,8 +12471,7 @@ static void hw_var_set_mlme_join(_adapter *adapter, u8 type)
 		}
 	}
 
-	val16 = BIT_SRL(RetryLimit) | BIT_LRL(RetryLimit);
-	rtw_write16(adapter, REG_RETRY_LIMIT, val16);
+	rtw_hal_write_retry_limit(adapter, RetryLimit);
 #else /* !CONFIG_CONCURRENT_MODE */
 	if (type == 0) { /* prepare to join */
 		/* enable to rx data frame.Accept all data frame */
@@ -12441,8 +12494,7 @@ static void hw_var_set_mlme_join(_adapter *adapter, u8 type)
 			RetryLimit = RL_VAL_AP;
 	}
 
-	val16 = BIT_SRL(RetryLimit) | BIT_LRL(RetryLimit);
-	rtw_write16(adapter, REG_RETRY_LIMIT, val16);
+	rtw_hal_write_retry_limit(adapter, RetryLimit);
 #endif /* !CONFIG_CONCURRENT_MODE */
 }
 #endif

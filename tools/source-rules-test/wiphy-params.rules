@@ -1,0 +1,55 @@
+# What cfg80211's set_wiphy_params asks of the driver (`iw phy <phy> set
+# retry|rts|frag|distance`) is checked whole, then applied; what it may
+# ask is include/rtw_wiphy_params.h's to say (tested in
+# tools/wiphy-params-test). These rules hold the places the values go:
+# the retry limit of REG_RETRY_LIMIT has one writer, and every write of the
+# limit the driver's state asks for goes through the one that lets the
+# user's limit win, so a join, a scan or the hardware's initialization
+# cannot undo it; the wiphy shows the limit and the RTS threshold in force.
+
+rule the retry limit register has one writer
+in hal/hal_com.c
+count 1 rtw_write16\([a-zA-Z]+, REG_RETRY_LIMIT,
+in hal/hal_com.c rtw_hal_write_retry_limit_val
+call rtw_write16\(adapter, REG_RETRY_LIMIT, BIT_SRL\(srl\) \| BIT_LRL\(lrl\)\);
+in hal/rtl8814a/rtl8814a_hal_init.c
+never REG_RETRY_LIMIT
+in hal/rtl8814a/usb/usb_halinit.c
+never REG_RETRY_LIMIT
+
+rule the limit the driver's state asks for is written as the limit in force, where the user's wins
+in hal/hal_com.c rtw_hal_write_retry_limit
+order dvobj->retry_limit_dflt = dflt; => rtw_hal_write_retry_limit_val\(adapter, rtw_retry_limit_pick\(dvobj->retry_user_short, dflt\), rtw_retry_limit_pick\(dvobj->retry_user_long, dflt\)\);
+in hal/hal_com.c hw_var_set_mlme_join
+count 2 rtw_hal_write_retry_limit\(adapter, RetryLimit\);
+never rtw_hal_write_retry_limit_val\(
+in hal/rtl8814a/usb/usb_halinit.c
+count 1 rtw_hal_write_retry_limit\(Adapter, RL_VAL_STA\);
+in hal/rtl8814a/rtl8814a_hal_init.c SetHwReg8814A
+order rtw_hal_write_retry_limit_val\(padapter, 1, 1\); => rtw_hal_write_retry_limit\(padapter, RL_VAL_STA\);
+count 1 rtw_hal_write_retry_limit_val\(
+
+rule the user's limit is kept, then written from the command thread, and put back when that cannot be queued
+in hal/hal_com.c rtw_hal_set_user_retry_limit
+order dvobj->retry_user_short = srl; => dvobj->retry_user_long = lrl; => if \(!rtw_is_hw_init_completed\(adapter\) \|\| rtw_run_in_thread_cmd\(adapter, rtw_hal_retry_limit_hdl, adapter\) == _SUCCESS\) => dvobj->retry_user_short = was_short; => dvobj->retry_user_long = was_long;
+count 1 rtw_run_in_thread_cmd\(
+in hal/hal_com.c rtw_hal_retry_limit_hdl
+call rtw_hal_write_retry_limit\(adapter, rtw_retry_limit_pick\(adapter_to_dvobj\(adapter\)->retry_limit_dflt, RL_VAL_STA\)\);
+
+rule cfg80211's request is checked whole before any of it is applied, and a change the driver does not know is refused
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_set_wiphy_params
+need p\.other \|= \(changed & ~handled\) != 0;
+order p\.other \|= \(changed & ~handled\) != 0; => err = rtw_wiphy_params_check\(&p, MAX_FRAG_THRESHOLD\); => return err; => if \(rtw_hal_set_user_retry_limit\(dvobj_get_primary_adapter\(dvobj\), srl, lrl\) != _SUCCESS\) => iface->registrypriv\.rts_thresh = thresh;
+count 1 registrypriv\.rts_thresh =
+count 1 rtw_hal_set_user_retry_limit\(
+
+rule the wiphy shows the retry limit and the RTS threshold in force
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy
+call wiphy->retry_short = rtw_retry_limit_pick\(dvobj->retry_user_short, RL_VAL_STA\);
+call wiphy->retry_long = rtw_retry_limit_pick\(dvobj->retry_user_long, RL_VAL_STA\);
+call wiphy->rts_threshold = rtw_rts_thresh_to_wiphy\(adapter->registrypriv\.rts_thresh\);
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_set_wiphy_params
+need w->retry_short = rtw_retry_limit_pick\(srl, RL_VAL_STA\);
+need w->retry_long = rtw_retry_limit_pick\(lrl, RL_VAL_STA\);
+in os_dep/linux/ioctl_linux.c rtw_wx_set_rts
+call adapter_to_wiphy\(padapter\)->rts_threshold = rtw_rts_thresh_to_wiphy\(padapter->registrypriv\.rts_thresh\);

@@ -4424,48 +4424,159 @@ exit:
 	return ret;
 }
 
+/*
+ * `iw phy <phy> set retry|rts|frag|distance`. cfg80211 has written the
+ * values asked for into the wiphy, and puts the old ones back when this
+ * refuses: a request is checked whole first (include/rtw_wiphy_params.h
+ * says what is refused), then applied. The retry limits are the device's
+ * (rtw_hal_set_user_retry_limit()), shown in every wiphy of the device; the
+ * RTS threshold is that of the interfaces of this wiphy. A fragmentation
+ * threshold is taken only at its maximum or off, which is what the driver
+ * does: every frame goes as one MPDU.
+ */
 #if RTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX
 static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, int radio_idx, u32 changed)
 #else
 static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, u32 changed)
 #endif
 {
-#if 0
-	struct iwm_priv *iwm = wiphy_to_iwm(wiphy);
+	const u32 handled = WIPHY_PARAM_RETRY_SHORT | WIPHY_PARAM_RETRY_LONG |
+		WIPHY_PARAM_RTS_THRESHOLD | WIPHY_PARAM_FRAG_THRESHOLD;
+	struct dvobj_priv *dvobj = wiphy_to_dvobj(wiphy);
+	struct rtw_wiphy_params p;
+	_adapter *iface;
+	int err, i;
 
-	if (changed & WIPHY_PARAM_RTS_THRESHOLD &&
-	    (iwm->conf.rts_threshold != wiphy->rts_threshold)) {
-		int ret;
-
-		iwm->conf.rts_threshold = wiphy->rts_threshold;
-
-		ret = iwm_umac_set_config_fix(iwm, UMAC_PARAM_TBL_CFG_FIX,
-				CFG_RTS_THRESHOLD,
-				iwm->conf.rts_threshold);
-		if (ret < 0)
-			return ret;
-	}
-
-	if (changed & WIPHY_PARAM_FRAG_THRESHOLD &&
-	    (iwm->conf.frag_threshold != wiphy->frag_threshold)) {
-		int ret;
-
-		iwm->conf.frag_threshold = wiphy->frag_threshold;
-
-		ret = iwm_umac_set_config_fix(iwm, UMAC_PARAM_TBL_FA_CFG_FIX,
-				CFG_FRAG_THRESHOLD,
-				iwm->conf.frag_threshold);
-		if (ret < 0)
-			return ret;
-	}
+	_rtw_memset(&p, 0, sizeof(p));
+#if RTW_SET_WIPHY_PARAMS_HAS_RADIO_IDX
+	p.other = radio_idx != -1;
 #endif
-	RTW_INFO("%s\n", __func__);
+	p.other |= (changed & ~handled) != 0;
+	p.set_retry_short = (changed & WIPHY_PARAM_RETRY_SHORT) != 0;
+	p.set_retry_long = (changed & WIPHY_PARAM_RETRY_LONG) != 0;
+	p.set_rts = (changed & WIPHY_PARAM_RTS_THRESHOLD) != 0;
+	p.set_frag = (changed & WIPHY_PARAM_FRAG_THRESHOLD) != 0;
+	p.retry_short = wiphy->retry_short;
+	p.retry_long = wiphy->retry_long;
+	p.rts = wiphy->rts_threshold;
+	p.frag = wiphy->frag_threshold;
+	err = rtw_wiphy_params_check(&p, MAX_FRAG_THRESHOLD);
+	if (err) {
+		RTW_INFO(FUNC_WIPHY_FMT" changes 0x%x refused: %d\n", FUNC_WIPHY_ARG(wiphy), changed, err);
+		return err;
+	}
+
+	if (p.set_retry_short || p.set_retry_long) {
+		u8 srl = p.set_retry_short ? p.retry_short : dvobj->retry_user_short;
+		u8 lrl = p.set_retry_long ? p.retry_long : dvobj->retry_user_long;
+
+		if (rtw_hal_set_user_retry_limit(dvobj_get_primary_adapter(dvobj), srl, lrl) != _SUCCESS)
+			return -ENOMEM;
+		for (i = 0; i < dvobj->iface_nums; i++) {
+			struct wiphy *w;
+
+			iface = dvobj->padapters[i];
+			w = iface ? adapter_to_wiphy(iface) : NULL;
+			if (!w)
+				continue;
+			w->retry_short = rtw_retry_limit_pick(srl, RL_VAL_STA);
+			w->retry_long = rtw_retry_limit_pick(lrl, RL_VAL_STA);
+		}
+	}
+
+	if (p.set_rts) {
+		u16 thresh = rtw_rts_thresh_from_wiphy(p.rts);
+
+		for (i = 0; i < dvobj->iface_nums; i++) {
+			iface = dvobj->padapters[i];
+			if (iface && adapter_to_wiphy(iface) == wiphy)
+				iface->registrypriv.rts_thresh = thresh;
+		}
+	}
+
+	RTW_INFO(FUNC_WIPHY_FMT" changes 0x%x: retry %u/%u rts %u frag %u\n", FUNC_WIPHY_ARG(wiphy),
+		 changed, wiphy->retry_short, wiphy->retry_long, wiphy->rts_threshold, wiphy->frag_threshold);
 	return 0;
 }
 
 
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
+/*
+ * The rates this interface may send its peers (`iw dev <if> set bitrates`),
+ * put in force for every rate mask phydm sends the firmware from now on and
+ * sent again to the peers it has now (rtw_phydm_set_user_ra_mask(),
+ * include/rtw_ra_mask.h). The firmware's rate control picks among them. It
+ * takes nothing from a frame user space injects (its rate is its own) or
+ * from a management frame (sent at the management rate). Refused: a mask for
+ * one peer (the firmware's is per interface here), the short guard interval
+ * forced (the firmware's rate control can be allowed it, not made to use
+ * it), and a band's request that keeps no rate the firmware can send to a
+ * kind of peer the band can have. A band asked for every rate cuts nothing;
+ * all bands so is the cleared mask.
+ */
+#if RTW_SET_BITRATE_MASK_HAS_LINK_ID
+static int cfg80211_rtw_set_bitrate_mask(struct wiphy *wiphy, struct net_device *ndev,
+	unsigned int link_id, const u8 *peer, const struct cfg80211_bitrate_mask *mask)
+#else
+static int cfg80211_rtw_set_bitrate_mask(struct wiphy *wiphy, struct net_device *ndev,
+	const u8 *peer, const struct cfg80211_bitrate_mask *mask)
+#endif
+{
+	_adapter *adapter = (_adapter *)rtw_netdev_priv(ndev);
+	struct ieee80211_supported_band *sband;
+	struct rtw_ra_user_mask m;
+	u16 rates[32];
+	int b, band, i, n, vht_band;
+	u16 vht_tx_map;
+
+	/* the transmit rates are the interface's, toward its peers: the vif has none, and must not set the interface's */
+	if (rtw_cfg80211_ndev_is_mon_vif(ndev))
+		return -EOPNOTSUPP;
+
+	if (peer)
+		return -EOPNOTSUPP;
+
+	_rtw_memset(&m, 0, sizeof(m));
+	for (b = 0; b < RTW_RA_MASK_BANDS; b++) {
+		band = b ? NL80211_BAND_5GHZ : NL80211_BAND_2GHZ;
+		sband = wiphy->bands[band];
+		if (!sband)
+			continue;
+		if (mask->control[band].gi == NL80211_TXRATE_FORCE_SGI)
+			return -EOPNOTSUPP;
+
+		n = rtw_min(sband->n_bitrates, 32);
+		for (i = 0; i < n; i++)
+			rates[i] = sband->bitrates[i].bitrate;
+		vht_band = sband->vht_cap.vht_supported ? 1 : 0;
+		vht_tx_map = le16_to_cpu(sband->vht_cap.vht_mcs.tx_mcs_map);
+
+		if (!rtw_ra_mask_band_cuts(mask->control[band].legacy, n,
+				mask->control[band].ht_mcs, sband->ht_cap.mcs.rx_mask,
+				IEEE80211_HT_MCS_MASK_LEN, vht_band,
+				mask->control[band].vht_mcs, vht_tx_map, NL80211_VHT_NSS_MAX,
+				mask->control[band].gi)) {
+			m.band[b].ht = m.band[b].vht = ~0ULL;
+			continue;
+		}
+		if (rtw_ra_mask_band_from_user(&m.band[b], mask->control[band].legacy, rates, n,
+				mask->control[band].ht_mcs, IEEE80211_HT_MCS_MASK_LEN,
+				mask->control[band].vht_mcs, NL80211_VHT_NSS_MAX,
+				mask->control[band].gi == NL80211_TXRATE_FORCE_LGI, vht_band))
+			return -EINVAL;
+		m.set = 1;
+	}
+
+	RTW_INFO(FUNC_NDEV_FMT" transmit rate mask %s\n", FUNC_NDEV_ARG(ndev),
+		 m.set ? "in force" : "cleared");
+	if (rtw_phydm_set_user_ra_mask(adapter, &m) != _SUCCESS)
+		return -ENOMEM;
+	return 0;
+}
+#endif
 
 static int rtw_cfg80211_set_wpa_version(struct security_priv *psecuritypriv, u32 wpa_version)
+
 {
 	RTW_INFO("%s, wpa_version=%d\n", __func__, wpa_version);
 
@@ -11634,6 +11745,12 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 	wiphy->max_scan_ie_len = RTW_SCAN_IE_LEN_MAX;
 	wiphy->max_num_pmkids = RTW_MAX_NUM_PMKIDS;
 
+	/* the retry limit and RTS threshold in force, not cfg80211's defaults */
+	wiphy->retry_short = rtw_retry_limit_pick(dvobj->retry_user_short, RL_VAL_STA);
+	wiphy->retry_long = rtw_retry_limit_pick(dvobj->retry_user_long, RL_VAL_STA);
+	wiphy->rts_threshold = rtw_rts_thresh_to_wiphy(adapter->registrypriv.rts_thresh);
+
+
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
 	/*
 	 * No MAC access list is offered to the daemon: one that sees a number
@@ -12344,7 +12461,11 @@ static struct cfg80211_ops rtw_cfg80211_ops = {
 	.get_station = RTW_OP_GET_STATION,
 	.scan = cfg80211_rtw_scan,
 	.set_wiphy_params = cfg80211_rtw_set_wiphy_params,
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
+	.set_bitrate_mask = cfg80211_rtw_set_bitrate_mask,
+#endif
 	.connect = cfg80211_rtw_connect,
+
 	.disconnect = cfg80211_rtw_disconnect,
 	.join_ibss = cfg80211_rtw_join_ibss,
 	.leave_ibss = cfg80211_rtw_leave_ibss,

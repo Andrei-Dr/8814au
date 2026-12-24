@@ -119,11 +119,36 @@ class Codec(object):
                 # an item given as text is its UTF-8 bytes (an SSID from JSON)
                 value = b''.join(tlv(n, v.encode('utf-8') if isinstance(v, str) else bytes(v))
                                  for n, v in enumerate(value, 1))
-            elif kind in ('nested', 'list', 'indexed', 's8-indexed', 'u32-list'):
+            elif kind == 'indexed':
+                # the kernel reads the children in order (nla_for_each_nested), each one's type its index (the band
+                # of NL80211_ATTR_TX_RATES), each a nest of the set's attributes
+                value = b''.join(tlv(int(n), self._nest(arg, v)) for n, v in value.items())
+            elif kind in ('nested', 'list', 's8-indexed', 'u32-list'):
                 raise CodecError('%s: encoding a %s attribute is not needed by any op' % (name, kind))
             out.append([name, value])
         msg['attrs'] = out
         return msg
+
+    def _nest(self, set_name, attrs):
+        """The payload of one nest of SET_NAME's attributes: binary (bytes, or a list of byte values), flag and the
+        fixed-size integers; any other kind is a CodecError."""
+        typed = self.sets[set_name]
+        out = b''
+        for name, v in attrs.items():
+            k = self.kind(typed[name]) if name in typed else None
+            kind = k[0] if k else None
+            if kind == 'binary':
+                payload = bytes(v)
+            elif kind == 'flag':
+                if not v:
+                    continue
+                payload = b''
+            elif kind in _FMT:
+                payload = struct.pack(_FMT[kind], v)
+            else:
+                raise CodecError('%s: encoding a %s attribute of %s is not needed by any op' % (name, kind, set_name))
+            out += tlv(self.m.value(set_name, name), payload)
+        return out
 
     # decode
     def decode(self, raw):

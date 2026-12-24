@@ -2697,6 +2697,10 @@ static int rtw_wx_set_rts(struct net_device *dev,
 
 		padapter->registrypriv.rts_thresh = wrqu->rts.value;
 	}
+#ifdef CONFIG_IOCTL_CFG80211
+	adapter_to_wiphy(padapter)->rts_threshold = rtw_rts_thresh_to_wiphy(padapter->registrypriv.rts_thresh);
+#endif
+
 
 	RTW_INFO("%s, rts_thresh=%d\n", __func__, padapter->registrypriv.rts_thresh);
 

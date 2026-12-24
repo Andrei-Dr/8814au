@@ -3606,7 +3606,6 @@ u8 SetHwReg8814A(PADAPTER padapter, u8 variable, u8 *pval)
 	PHAL_DATA_TYPE pHalData;
 	u8 ret = _SUCCESS;
 	u8 val8;
-	u16 val16;
 	u32 val32;
 
 
@@ -3800,17 +3799,16 @@ u8 SetHwReg8814A(PADAPTER padapter, u8 variable, u8 *pval)
 		break;
 
 	case HW_VAR_CHECK_TXBUF: {
-		u8 retry_limit;
-		u32 reg_230 = 0, reg_234 = 0, reg_238 = 0, reg_23c = 0, reg_240 = 0;
+		u32 reg_230
+ = 0, reg_234 = 0, reg_238 = 0, reg_23c = 0, reg_240 = 0;
 		u32 init_reg_230 = 0, init_reg_234 = 0, init_reg_238 = 0, init_reg_23c = 0, init_reg_240 = 0;
 		systime start = rtw_get_current_time();
 		u32 pass_ms;
 		int i = 0;
 
-		retry_limit = 0x01;
+		/* one try each, while the buffer drains */
+		rtw_hal_write_retry_limit_val(padapter, 1, 1);
 
-		val16 = BIT_SRL(retry_limit) | BIT_LRL(retry_limit);
-		rtw_write16(padapter, REG_RETRY_LIMIT, val16);
 
 		while (rtw_get_passing_time_ms(start) < 2000
 		       && !RTW_CANNOT_RUN(padapter)
@@ -3856,9 +3854,8 @@ u8 SetHwReg8814A(PADAPTER padapter, u8 variable, u8 *pval)
 		} else
 			RTW_INFO("%s:(HW_VAR_CHECK_TXBUF)TXBUF Empty(%d) in %d ms\n", __FUNCTION__, i, pass_ms);
 
-		retry_limit = RL_VAL_STA;
-		val16 = BIT_SRL(retry_limit) | BIT_LRL(retry_limit);
-		rtw_write16(padapter, REG_RETRY_LIMIT, val16);
+		rtw_hal_write_retry_limit(padapter, RL_VAL_STA);
+
 	}
 
 	break;

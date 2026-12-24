@@ -160,6 +160,21 @@
       "id": "events_watch",
       "models": "the nl80211 multicast subscription (fake.with_events): one socket joined to every named group, each next() one scripted datagram split into its messages, an 'overrun' entry for one ENOBUFS, and the deadline read on the subscription's own clock (no multicast datagram was ever recorded)",
       "record": "an mlme multicast datagram of a connect and a disconnect, recorded on the rig"
+    },
+    {
+      "id": "band_rates",
+      "models": "the split wiphy dump with each band's NL80211_BAND_ATTR_RATES, _HT_MCS_SET and _VHT_MCS_SET (fake.with_band_rates): this driver's rate tables in 100 kbps, a 3-stream HT RX mask and VHT MCS 0-9 on 3 streams in the 5 GHz band",
+      "record": "the split wiphy dump of the adapter again, now that the map types the bands' rates and MCS sets"
+    },
+    {
+      "id": "tx_bitrate_mask",
+      "models": "SET_TX_BITRATE_MASK as nl80211_parse_tx_bitrate_mask answers it (EINVAL for a band, rate or MCS the wiphy lacks, a GI past FORCE_LGI, a band left with no rate; the bands after the first with no legacy rate but an MCS are not read) and cfg80211_rtw_set_bitrate_mask (EOPNOTSUPP for a forced short GI, the mask kept per interface)",
+      "record": "iface.set_bitrates of legacy rates and MCS on each band, a clear, and each refusal (a rate the band lacks, an empty band, a forced short GI), on a station of a module with rtw_api 1.5 or later (conformance with transmit allowed, cleared after)"
+    },
+    {
+      "id": "wiphy_params",
+      "models": "SET_WIPHY with retry limits, an RTS or a fragmentation threshold or a coverage class: nl80211_set_wiphy's checks (EINVAL for a retry limit of 0 or a fragmentation threshold under 256, rounded down to even) and the driver's cfg80211_rtw_set_wiphy_params (EOPNOTSUPP for a coverage class and a fragmentation threshold under its maximum, EINVAL for a retry limit past 63, an RTS threshold past 65535 or a fragmentation threshold past the maximum), the request taken whole or not at all, and the split wiphy dump then carrying the values taken",
+      "record": "adapter.set_wiphy_params of retry 48/48 and back, an RTS threshold of 500 and off, the fragmentation threshold off, and each refusal (retry 64, RTS 70000, fragmentation 1000, coverage class 1), with the split wiphy dump read back after each, on a module with rtw_api 1.5 or later (conformance with persistent allowed, the values found restored after)"
     }
   ]
 }

@@ -41,6 +41,11 @@ void SetHalODMVar(
 	BOOLEAN					bSet);
 
 void rtw_phydm_ra_registed(_adapter *adapter, struct sta_info *psta);
+struct cmn_sta_info;
+u64 rtw_phydm_user_ra_mask(struct cmn_sta_info *sta, u64 mask);
+u8 rtw_phydm_user_ra_sgi(struct cmn_sta_info *sta, u8 sgi);
+u8 rtw_phydm_set_user_ra_mask(_adapter *adapter, const struct rtw_ra_user_mask *m);
+
 
 #ifdef CONFIG_DYNAMIC_SOML
 void rtw_dyn_soml_byte_update(_adapter *adapter, u8 data_rate, u32 size);
