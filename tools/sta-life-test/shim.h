@@ -36,6 +36,8 @@ typedef unsigned int uint;
 typedef int _irqL;
 typedef int _lock;
 typedef unsigned long SIZE_PTR;
+typedef u32 systime;
+#define rtw_time_after(a, b) ((s32)((b) - (a)) < 0)
 
 #define _TRUE 1
 #define _FALSE 0
@@ -266,6 +268,9 @@ struct sta_info {
 	u8 *passoc_req;
 	u32 assoc_req_len;
 	u32 first_seen, asoc_seen;
+	u8 owed;
+	u8 owed_to[ETH_ALEN];
+	systime owed_until;
 	/* between the free's halves: the node on the table's lists, and the marks the first half sets */
 	_list retire_list;
 	u8 xmit_retired;

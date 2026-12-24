@@ -465,6 +465,16 @@ struct sta_info {
 	 * handshake over, and is left the time of one from there.
 	 */
 	systime asoc_seen;
+	/*
+	 * The station a full AP table made room for when this entry gave way,
+	 * and until when the entry is kept for it (rtw_sta_owe()): set on the
+	 * entry that gives way, read on its way back and in the pool, zeroed
+	 * with the rest when an allocation hands the entry out again. Under
+	 * sta_hash_lock.
+	 */
+	u8 owed;
+	u8 owed_to[ETH_ALEN];
+	systime owed_until;
 
 #ifdef CONFIG_AP_MODE
 
@@ -962,6 +972,8 @@ struct sta_info *rtw_get_stainfo_by_offset(struct sta_priv *stapriv, int offset)
 extern struct sta_info *rtw_alloc_stainfo(struct	sta_priv *pstapriv, const u8 *hwaddr);
 extern u32	rtw_free_stainfo(_adapter *padapter , struct sta_info *psta);
 bool rtw_free_stainfo_session(_adapter *padapter, struct sta_info *psta, u32 session);
+bool rtw_sta_owe(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, const u8 *addr, u32 ms);
+bool rtw_sta_owed_pending(struct sta_priv *pstapriv, const u8 *addr);
 extern void rtw_free_all_stainfo(_adapter *padapter);
 extern struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
 struct sta_info *rtw_get_stainfo_locked(struct sta_priv *pstapriv, const u8 *hwaddr);

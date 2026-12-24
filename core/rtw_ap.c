@@ -4027,6 +4027,14 @@ void ap_free_sta_rx_end(_adapter *padapter, struct ap_sta_rx_end *rx_end)
 #define RTW_AP_EVICT_AUTH_FLOOR_MS (RTW_AP_EVICT_AUTH_PASSES * RTW_DYNAMIC_CHECK_MS)
 #define RTW_AP_EVICT_NOKEY_FLOOR_MS(stapriv) (((stapriv)->auth_to + (stapriv)->assoc_to) * RTW_DYNAMIC_CHECK_MS)
 
+/*
+ * How long the slot that gave way is kept for the station that made room
+ * (rtw_sta_owe()): the time the table gives a station to authenticate
+ * (auth_to periods, as expire_auth_list() counts them). Its next frame
+ * comes well inside that; a station gone by then leaves the slot to anyone.
+ */
+#define RTW_AP_EVICT_OWED_MS(stapriv) ((stapriv)->auth_to * RTW_DYNAMIC_CHECK_MS)
+
 /* what making room came to (rtw_ap_sta_evict()) */
 enum rtw_ap_evict {
 	RTW_AP_EVICT_NONE,	/* no entry may give way */
@@ -4085,11 +4093,17 @@ static enum rtw_sta_evict_tier rtw_ap_sta_evict_tier(_adapter *padapter, struct 
  * An entry that another holder is freeing (its session ended, the free not
  * yet at the list's lock) is passed over: it comes back by itself, and it
  * is nothing this function could free. A session that ends right after the
- * look costs nothing more than the room: the free by session does nothing.
+ * look costs nothing: the slot comes back all the same (the free by session
+ * does nothing), one grace period later.
+ *
+ * The entry that gives way is kept for addr, the station that made room
+ * (rtw_sta_owe()), before it leaves: its slot is that station's next frame's
+ * and no other's until RTW_AP_EVICT_OWED_MS(), and while it is on its way
+ * back that station makes no more room (rtw_ap_sta_alloc()).
  *
  * No list lock is held across the other's, and none under sta_hash_lock.
  */
-static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter)
+static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter, const u8 *addr)
 {
 	struct sta_priv *pstapriv = &padapter->stapriv;
 	struct ap_sta_rx_end rx_end = { NULL, 0, 0 };
@@ -4134,9 +4148,11 @@ static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter)
 	if (victim) {
 		RTW_INFO(FUNC_ADPT_FMT" no entry free: "MAC_FMT" (authenticated, not associated) gives way\n"
 			, FUNC_ADPT_ARG(padapter), MAC_ARG(victim->cmn.mac_addr));
-		/* another holder freed it first and its slot may be another station's already: no room came of it */
-		if (!rtw_free_stainfo_session(padapter, victim, victim_session))
+		/* handed out again since the look (it cannot be while this receive path holds its section): no room came of it */
+		if (!rtw_sta_owe(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS(pstapriv)))
 			return RTW_AP_EVICT_NONE;
+		/* freed first by another holder, the slot comes back all the same */
+		rtw_free_stainfo_session(padapter, victim, victim_session);
 		return RTW_AP_EVICT_QUEUED;
 	}
 
@@ -4149,12 +4165,14 @@ static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter)
 		psta = LIST_CONTAINOR(plist, struct sta_info, asoc_list);
 		plist = get_next(plist);
 
-		if (!rtw_sta_session_live(READ_ONCE(psta->session)))
+		session = READ_ONCE(psta->session);
+		if (!rtw_sta_session_live(session))
 			continue;
 		tier = rtw_ap_sta_evict_tier(padapter, psta, false);
 		age = rtw_sta_evict_age(now, psta->asoc_seen);
 		if (rtw_sta_evict_before(tier, age, auth_floor, nokey_floor, victim_tier, victim_age)) {
 			victim = psta;
+			victim_session = session;
 			victim_tier = tier;
 			victim_age = age;
 		}
@@ -4172,6 +4190,8 @@ static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter)
 	if (!victim)
 		return RTW_AP_EVICT_NONE;
 
+	/* its delete event frees it by that session (the command thread), later than this */
+	rtw_sta_owe(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS(pstapriv));
 	ap_free_sta_rx_end(padapter, &rx_end);
 	associated_clients_update(padapter, updated, STA_INFO_UPDATE_ALL);
 	return RTW_AP_EVICT_QUEUED;
@@ -4182,9 +4202,10 @@ static enum rtw_ap_evict rtw_ap_sta_evict(_adapter *padapter)
  * frame). While the table has a free entry this is rtw_alloc_stainfo() and
  * nothing else. When it has none, one entry that may give way does
  * (rtw_ap_sta_evict()). NULL with *coming set: an entry is on its way back
- * to make room, never back at once (rtw_ap_sta_evict() says why); the
- * caller has no entry for this frame, and one for the frame the station
- * sends next.
+ * to make room, never back at once (rtw_ap_sta_evict() says why), and kept
+ * for this station; the caller has no entry for this frame, and one for the
+ * frame the station sends next. While that entry is on its way back the
+ * station's frames make no more room: one sender costs one entry.
  */
 struct sta_info *rtw_ap_sta_alloc(_adapter *padapter, const u8 *addr, bool *coming)
 {
@@ -4197,7 +4218,7 @@ struct sta_info *rtw_ap_sta_alloc(_adapter *padapter, const u8 *addr, bool *comi
 	if (psta)
 		return psta;
 
-	if (rtw_ap_sta_evict(padapter) == RTW_AP_EVICT_QUEUED)
+	if (rtw_sta_owed_pending(pstapriv, addr) || rtw_ap_sta_evict(padapter, addr) == RTW_AP_EVICT_QUEUED)
 		*coming = true;
 
 	return NULL;

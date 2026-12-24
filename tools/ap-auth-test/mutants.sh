@@ -524,11 +524,35 @@ mutant "full table: the age compares two readings of a clock that wraps" $EV \
 
 # ... how it is found and how it leaves (rtw_ap_sta_alloc(), rtw_ap_sta_evict(); OnAuth())
 mutant "full table: an entry gives way while another is free" rtw_ap.c \
-	's/(\t\*coming = false;\n)(\n\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)/$1\trtw_ap_sta_evict(padapter);\n$2/'
+	's/(\t\*coming = false;\n)(\n\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)/$1\trtw_ap_sta_evict(padapter, addr);\n$2/'
 mutant "full table: the frame that made room for a station that only authenticated is refused" rtw_ap.c \
-	's/(\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\treturn RTW_AP_EVICT_NONE;\n/'
-mutant "full table: room counted when another holder freed the entry that gave way first" rtw_ap.c \
-	's/\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n/\t\trtw_free_stainfo_session(padapter, victim, victim_session);\n/'
+	's/(\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\treturn RTW_AP_EVICT_NONE;\n/'
+mutant "full table: an entry another holder freed first leaves the station that made room refused" rtw_ap.c \
+	's/\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n/\t\tif (!rtw_free_stainfo_session(padapter, victim, victim_session))\n\t\t\treturn RTW_AP_EVICT_NONE;\n/'
+
+# ... the slot that gave way, kept for the station that made room (rtw_sta_owe(), rtw_sta_owed_pending(), rtw_sta_entry_get())
+mutant "full table: one sender's frames make room again while its slot is on its way back" rtw_ap.c \
+	's/if \(rtw_sta_owed_pending\(pstapriv, addr\) \|\| /if (/'
+mutant "full table: the station that only authenticated gives way kept for no one" rtw_ap.c \
+	's/\t\tif \(!rtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n//'
+mutant "full table: the association that gives way is kept for no one" rtw_ap.c \
+	's/\trtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\);\n\tap_free_sta_rx_end/\tap_free_sta_rx_end/'
+mutant "full table: a slot is kept half the time an authentication may take" rtw_ap.c \
+	's/\(\(stapriv\)->auth_to \* RTW_DYNAMIC_CHECK_MS\)/((stapriv)->auth_to * RTW_DYNAMIC_CHECK_MS \/ 2)/'
+mutant "full table: an entry handed out again since the look is kept for the station that made room" $S \
+	's/if \(rtw_sta_session_same\(now_session, session\) \|\| !rtw_sta_session_live\(now_session\)\) \{/{/'
+mutant "full table: the pool hands another station the slot kept for the one that made room" $S \
+	's/\t\tif \(!free_one && !rtw_sta_owed_to\(psta, NULL, now\)\)\n/\t\tif (!free_one)\n/'
+mutant "full table: the station that made room is not handed the slot kept for it" $S \
+	's/\t\tif \(rtw_sta_owed_to\(psta, hwaddr, now\)\) \{\n\t\t\tfree_one = psta;\n\t\t\tbreak;\n\t\t\}\n//'
+mutant "full table: a kept slot stays kept past its time" $S \
+	's/if \(!psta->owed \|\| !rtw_time_after\(psta->owed_until, now\)\)/if (!psta->owed)/'
+mutant "full table: a slot is kept for any station" $S \
+	's/return !addr \|\| _rtw_memcmp\(psta->owed_to, addr, ETH_ALEN\);/return true;/'
+mutant "full table: a slot on its way back, not yet ripe, is not seen" $S \
+	's/(\t\telse if \(i == NUM_STA\)\n\t\t\tphead = &pstapriv->)sta_retired;/${1}sta_ripe;/'
+mutant "full table: an association still in the table until its delete event is not seen" $S \
+	's/for \(i = 0; i <= NUM_STA \+ 2; i\+\+\)/for (i = NUM_STA; i <= NUM_STA + 2; i++)/'
 mutant "full table: the caller is not told that an association is ending" rtw_ap.c \
 	's/\t\t\*coming = true;\n/\t\t*coming = false;\n/'
 mutant "full table: the frame is refused while an entry is on its way back" $M \
@@ -546,9 +570,10 @@ mutant "full table: the first entry on the list gives way, whatever its age" rtw
 mutant "full table: a station entry that is being freed is chosen" rtw_ap.c \
 	's/\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n//'
 mutant "full table: an association that is being freed is chosen" rtw_ap.c \
-	's/\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n//'
-mutant "full table: the entry that gives way is freed by pointer" rtw_ap.c \
-	's/rtw_free_stainfo_session\(padapter, victim, victim_session\)\)/rtw_free_stainfo(padapter, victim))/'
+	's/\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n(\t\ttier = rtw_ap_sta_evict_tier\(padapter, psta, false\);\n)/$1/'
+# (No mutant frees the entry that gives way by pointer: the slot is owed to the station
+# that made room from rtw_sta_owe() on, so it cannot be handed out again before the free,
+# and a free by pointer of an entry given back already does nothing; the two are the same.)
 mutant "full table: the association that gives way is not counted off its list" rtw_ap.c \
 	's/(\t\trtw_list_delete\(&victim->asoc_list\);\n)\t\tpstapriv->asoc_list_cnt--;\n/$1/'
 mutant "full table: the association that gives way is torn down on its list" rtw_ap.c \

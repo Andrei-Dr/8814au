@@ -61,11 +61,12 @@ $(POOL): sta_pool.c pool_extract.h
 # The station table's allocation, cut out whole.
 pool_extract.h: $(CORE)/rtw_sta_mgt.c
 	awk '/^static void rtw_stainfo_start_use\(/ || /^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ || \
+	     /^static bool rtw_sta_owed_to\(/ || /^static bool rtw_sta_owed_walk\(/ || \
 	     /^static struct sta_info \*rtw_alloc_stainfo_entry\(/ || /^struct\tsta_info \*rtw_alloc_stainfo\(/ || \
 	     /^u32 rtw_init_bcmc_stainfo\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $^ > $@
-	@[ "$$(grep -c '^}' $@)" = 6 ] || \
-		{ echo "pool_extract.h: not all six functions found in the source"; rm -f $@; exit 1; }
+	@[ "$$(grep -c '^}' $@)" = 8 ] || \
+		{ echo "pool_extract.h: not all eight functions found in the source"; rm -f $@; exit 1; }
 
 $(STEPS): step_unwind.c $(STEPS_H)
 	$(CC) -std=gnu11 -O1 -g -fno-omit-frame-pointer $(STEPS_WARN) $(SAN) -iquote . -iquote $(dir $(STEPS_H)) -o $@ step_unwind.c

@@ -1097,6 +1097,98 @@ bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *ad
 }
 
 /*
+ * A slot kept for the station that made room in a full AP table
+ * (rtw_ap_sta_evict()). The entry that gave way carries the station's
+ * address and until when, from the eviction to the allocation that hands
+ * the entry out again, which zeroes both: one record for each eviction in
+ * flight, on the entry it frees, and none allocated. All under
+ * sta_hash_lock, as the pool.
+ *
+ * Whether psta is kept, for addr (any station when NULL), at now.
+ */
+static bool rtw_sta_owed_to(const struct sta_info *psta, const u8 *addr, systime now)
+{
+	if (!psta->owed || !rtw_time_after(psta->owed_until, now))
+		return false;
+	return !addr || _rtw_memcmp(psta->owed_to, addr, ETH_ALEN);
+}
+
+/*
+ * Whether an entry kept for addr is on its way back (an association's,
+ * still in the table until its delete event; on sta_retired or sta_ripe) or
+ * back in the pool. drop: each such record ends (addr has an entry).
+ */
+static bool rtw_sta_owed_walk(struct sta_priv *pstapriv, const u8 *addr, systime now, bool drop)
+{
+	_list *phead, *plist;
+	struct sta_info *psta;
+	bool found = false;
+	int i;
+
+	for (i = 0; i <= NUM_STA + 2; i++) {
+		if (i < NUM_STA)
+			phead = &pstapriv->sta_hash[i];
+		else if (i == NUM_STA)
+			phead = &pstapriv->sta_retired;
+		else if (i == NUM_STA + 1)
+			phead = &pstapriv->sta_ripe;
+		else
+			phead = get_list_head(&pstapriv->free_sta_queue);
+		for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+			if (i < NUM_STA)
+				psta = LIST_CONTAINOR(plist, struct sta_info, hash_list);
+			else if (i <= NUM_STA + 1)
+				psta = LIST_CONTAINOR(plist, struct sta_info, retire_list);
+			else
+				psta = LIST_CONTAINOR(plist, struct sta_info, list);
+			if (!rtw_sta_owed_to(psta, addr, now))
+				continue;
+			if (!drop)
+				return true;
+			found = true;
+			psta->owed = 0;
+		}
+	}
+	return found;
+}
+
+/*
+ * The entry that gives way is kept for addr for ms from now. Only while it
+ * is the entry its holder looked up (session) or is on its way back, its
+ * session over: an entry handed out again since is another station's, and
+ * nothing is kept. Returns whether it is kept.
+ */
+bool rtw_sta_owe(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, const u8 *addr, u32 ms)
+{
+	u32 now_session;
+	bool kept = false;
+	_irqL irqL;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	now_session = READ_ONCE(psta->session);
+	if (rtw_sta_session_same(now_session, session) || !rtw_sta_session_live(now_session)) {
+		_rtw_memcpy(psta->owed_to, addr, ETH_ALEN);
+		psta->owed_until = rtw_get_current_time() + rtw_ms_to_systime(ms);
+		psta->owed = 1;
+		kept = true;
+	}
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	return kept;
+}
+
+/* whether a slot is on its way back for addr, or back and kept for it */
+bool rtw_sta_owed_pending(struct sta_priv *pstapriv, const u8 *addr)
+{
+	bool pending;
+	_irqL irqL;
+
+	_enter_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	pending = rtw_sta_owed_walk(pstapriv, addr, rtw_get_current_time(), false);
+	_exit_critical_bh(&pstapriv->sta_hash_lock, &irqL);
+	return pending;
+}
+
+/*
  * The broadcast station's entry is taken once, by the init
  * (rtw_init_drv_sw(), the first allocation of the table), and goes with the
  * table: while the adapter runs it is started over in place
@@ -1105,18 +1197,33 @@ bool rtw_sta_rearm_timer(_adapter *padapter, struct sta_info *psta, const u8 *ad
  * for it. It is told by bcmc_entry, which only its allocation sets, not by
  * its address.
  *
- * Takes an entry out of the pool, or returns NULL. Under sta_hash_lock.
+ * Takes an entry out of the pool for hwaddr, or returns NULL: an entry
+ * kept for hwaddr first, else one kept for no other station
+ * (rtw_sta_owe()); an entry kept for another station is not hwaddr's while
+ * its time runs. Under sta_hash_lock.
  */
-static struct sta_info *rtw_sta_entry_get(struct sta_priv *pstapriv, bool bcmc)
+static struct sta_info *rtw_sta_entry_get(struct sta_priv *pstapriv, const u8 *hwaddr, bool bcmc)
 {
-	_list *phead = get_list_head(&pstapriv->free_sta_queue);
-	struct sta_info *psta;
+	_list *phead = get_list_head(&pstapriv->free_sta_queue), *plist;
+	struct sta_info *psta, *free_one = NULL;
+	systime now = rtw_get_current_time();
 
-	if (_rtw_queue_empty(&pstapriv->free_sta_queue) == _TRUE)
+	for (plist = get_next(phead); plist != phead; plist = get_next(plist)) {
+		psta = LIST_CONTAINOR(plist, struct sta_info, list);
+		if (rtw_sta_owed_to(psta, hwaddr, now)) {
+			free_one = psta;
+			break;
+		}
+		if (!free_one && !rtw_sta_owed_to(psta, NULL, now))
+			free_one = psta;
+	}
+	if (!free_one)
 		return NULL;
 
-	psta = LIST_CONTAINOR(get_next(phead), struct sta_info, list);
+	psta = free_one;
 	rtw_list_delete(&psta->list);
+	/* hwaddr has an entry now: a slot still on its way back for it is anyone's */
+	rtw_sta_owed_walk(pstapriv, hwaddr, now, true);
 	if (bcmc)
 		pstapriv->bcmc_entry = psta;
 	return psta;
@@ -1200,7 +1307,7 @@ static struct sta_info *rtw_alloc_stainfo_entry(struct sta_priv *pstapriv, const
 
 
 	_enter_critical_bh(&(pstapriv->sta_hash_lock), &irqL2);
-	psta = rtw_sta_entry_get(pstapriv, bcmc);
+	psta = rtw_sta_entry_get(pstapriv, hwaddr, bcmc);
 	if (!psta) {
 		/* sta_hash_lock is let go once, at exit */
 	} else {

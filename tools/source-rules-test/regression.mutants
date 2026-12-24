@@ -3621,7 +3621,7 @@ perl s/(\t\*coming = false;\n)(\n\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n
 
 mutant regression 1724 (station.rules): the frame that made room for a station that only authenticated is refused, not left for the station's next frame
 file core/rtw_ap.c
-perl s/(\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\treturn RTW_AP_EVICT_NONE;\n/
+perl s/(\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\treturn RTW_AP_EVICT_NONE;\n/
 
 mutant regression 1725 (station.rules): a free entry does not end the search: room is made although the pool handed one out
 file core/rtw_ap.c
@@ -3629,19 +3629,19 @@ perl s/(\tpsta = rtw_alloc_stainfo\(pstapriv, addr\);\n)\tif \(psta\)\n\t\tretur
 
 mutant regression 1726 (station.rules): a station that only authenticated and an association both give way for one frame
 file core/rtw_ap.c
-perl s/(\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\tvictim = NULL;\n/
+perl s/(\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n)\t\treturn RTW_AP_EVICT_QUEUED;\n/$1\t\tvictim = NULL;\n/
 
 mutant regression 1727 (station.rules): the entry of the authentication list that gives way is freed by pointer
 file core/rtw_ap.c
-perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\)\)/rtw_free_stainfo(padapter, victim))/
+perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\);/rtw_free_stainfo(padapter, victim);/
 
 mutant regression 1728 (station.rules): the entry of the authentication list that gives way is freed by the session it holds after the list's lock was let go
 file core/rtw_ap.c
-perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\)\)/rtw_free_stainfo_session(padapter, victim, READ_ONCE(victim->session)))/
+perl s/rtw_free_stainfo_session\(padapter, victim, victim_session\);/rtw_free_stainfo_session(padapter, victim, READ_ONCE(victim->session));/
 
 mutant regression 1729 (station.rules): the entry that gives way is freed inside the hold of the authentication list's lock
 file core/rtw_ap.c
-perl s/(\t\tpstapriv->auth_list_cnt--;\n)(\t\}\n)(\t_exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);\n\n\tif \(victim\) \{\n(?:[^\n]*\n){3})\t\tif \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n/$1\t\trtw_free_stainfo_session(padapter, victim, victim_session);\n$2$3/
+perl s/(\t\tpstapriv->auth_list_cnt--;\n)(\t\}\n)(\t_exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);\n\n\tif \(victim\) \{\n(?:[^\n]*\n){6})\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n/$1\t\trtw_free_stainfo_session(padapter, victim, victim_session);\n$2$3/
 
 mutant regression 1730 (station.rules): the association that gives way is ended with no deauthentication
 file core/rtw_ap.c
@@ -3665,7 +3665,7 @@ perl s/\t\trtw_list_delete\(&victim->asoc_list\);\n\t\tpstapriv->asoc_list_cnt--
 
 mutant regression 1735 (station.rules): the receive reordering of the association that gave way is ended inside the hold of the list's lock
 file core/rtw_ap.c
-perl s/(\t\tupdated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\);\n)(\t\}\n\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n\n\tif \(!victim\)\n\t\treturn RTW_AP_EVICT_NONE;\n\n)\tap_free_sta_rx_end\(padapter, &rx_end\);\n/$1\t\tap_free_sta_rx_end(padapter, &rx_end);\n$2/
+perl s/(\t\tupdated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\);\n)(\t\}\n\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n\n\tif \(!victim\)\n\t\treturn RTW_AP_EVICT_NONE;\n\n(?:[^\n]*\n){2})\tap_free_sta_rx_end\(padapter, &rx_end\);\n/$1\t\tap_free_sta_rx_end(padapter, &rx_end);\n$2/
 
 mutant regression 1736 (station.rules): a station entry that another holder is freeing is chosen to give way
 file core/rtw_ap.c
@@ -3673,7 +3673,7 @@ perl s/\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n//
 
 mutant regression 1737 (station.rules): an association that another holder is freeing is chosen to give way
 file core/rtw_ap.c
-perl s/\t\tif \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\)\n\t\t\tcontinue;\n//
+perl s/\t\tif \(!rtw_sta_session_live\(session\)\)\n\t\t\tcontinue;\n(\t\ttier = rtw_ap_sta_evict_tier\(padapter, psta, false\);\n)/$1/
 
 mutant regression 1738 (station.rules): the AP's own entry is not told from a station's where a full table chooses
 file core/rtw_ap.c
@@ -5526,3 +5526,39 @@ perl s/(\tif \(check_fwstate\(&padapter->mlmepriv, )_FW_LINKED \| WIFI_ADHOC_MAS
 mutant regression 2518 (station.rules): a master without a peer is let out of the leave ahead of the test
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\tif \(check_fwstate\(&padapter->mlmepriv, _FW_LINKED \| WIFI_ADHOC_MASTER_STATE\)\) \{\n\t\trtw_scan_abort)/\tif (!check_fwstate(&padapter->mlmepriv, _FW_LINKED))\n\t\tgoto leave_ibss;\n$1/
+
+mutant regression 2535 (station.rules): a station whose slot is on its way back makes room again with each frame
+file core/rtw_ap.c
+perl s/if \(rtw_sta_owed_pending\(pstapriv, addr\) \|\| rtw_ap_sta_evict/if (rtw_ap_sta_evict/
+
+mutant regression 2536 (station.rules): the station that only authenticated gives way with no record of the station it made room for
+file core/rtw_ap.c
+perl s/\t\tif \(!rtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\)\)\n\t\t\treturn RTW_AP_EVICT_NONE;\n//
+
+mutant regression 2537 (station.rules): the association that gives way is not kept for the station that made room
+file core/rtw_ap.c
+perl s/\trtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\);\n\tap_free_sta_rx_end/\tap_free_sta_rx_end/
+
+mutant regression 2538 (station.rules): an entry freed first by another holder answers the station that made room as unable to handle it
+file core/rtw_ap.c
+perl s/\t\trtw_free_stainfo_session\(padapter, victim, victim_session\);\n\t\treturn RTW_AP_EVICT_QUEUED;/\t\tif (!rtw_free_stainfo_session(padapter, victim, victim_session))\n\t\t\treturn RTW_AP_EVICT_NONE;\n\t\treturn RTW_AP_EVICT_QUEUED;/
+
+mutant regression 2539 (station.rules): the association's record is set inside the hold of the association list's lock
+file core/rtw_ap.c
+perl s/(\t_exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);\n)(\n\tif \(!victim\)\n\t\treturn RTW_AP_EVICT_NONE;\n\n(?:\t\/\*[^\n]*\n)?)\trtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\);\n/\tif (victim)\n\t\trtw_sta_owe(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS(pstapriv));\n$1$2/
+
+mutant regression 2541 (station.rules): the pool hands out an entry kept for another station
+file core/rtw_sta_mgt.c
+perl s/\t\tif \(!free_one && !rtw_sta_owed_to\(psta, NULL, now\)\)\n/\t\tif (!free_one)\n/
+
+mutant regression 2542 (station.rules): the pool hands the station that made room any entry, not the one kept for it
+file core/rtw_sta_mgt.c
+perl s/\t\tif \(rtw_sta_owed_to\(psta, hwaddr, now\)\) \{\n\t\t\tfree_one = psta;\n\t\t\tbreak;\n\t\t\}\n//
+
+mutant regression 2543 (station.rules): an entry handed out again since its holder looked it up is kept for the station that made room
+file core/rtw_sta_mgt.c
+perl s/if \(rtw_sta_session_same\(now_session, session\) \|\| !rtw_sta_session_live\(now_session\)\) \{/{/
+
+mutant regression 2544 (station.rules): a station that has an entry keeps its other slots on their way back
+file core/rtw_sta_mgt.c
+perl s/\trtw_sta_owed_walk\(pstapriv, hwaddr, now, true\);\n//

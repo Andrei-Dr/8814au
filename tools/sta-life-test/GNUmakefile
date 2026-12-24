@@ -75,11 +75,12 @@ extract_pool.h: $(CORE)/rtw_sta_mgt.c consts
 	awk '/^#define STA_KEEP_(TIMERS|LOCKS|MAX|IN_PLACE) / { print } \
 	     /^static void rtw_stainfo_keep_one\(/ || /^static int rtw_stainfo_keep\(/ || /^static void rtw_stainfo_zero\(/ || \
 	     /^static void rtw_stainfo_zero_in_place\(/ || /^void _rtw_init_stainfo\(struct sta_info \*psta\)$$/ || \
+	     /^static bool rtw_sta_owed_to\(/ || /^static bool rtw_sta_owed_walk\(/ || \
 	     /^static struct sta_info \*rtw_sta_entry_get\(/ || /^static void rtw_sta_entry_put\(/ { p = 1 } \
 	     p { print } p && /^}/ { p = 0; print "" }' $(CORE)/rtw_sta_mgt.c > $@
 	@for f in '#define STA_KEEP_TIMERS ' '#define STA_KEEP_LOCKS ' '#define STA_KEEP_MAX ' '#define STA_KEEP_IN_PLACE ' 'static void rtw_stainfo_keep_one\(' 'static int rtw_stainfo_keep\(' \
 		'static void rtw_stainfo_zero\(' 'static void rtw_stainfo_zero_in_place\(' \
-		'void _rtw_init_stainfo\(' 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\('; do \
+		'void _rtw_init_stainfo\(' 'static bool rtw_sta_owed_to\(' 'static bool rtw_sta_owed_walk\(' 'static struct sta_info \*rtw_sta_entry_get\(' 'static void rtw_sta_entry_put\('; do \
 		[ "$$(grep -Ec "^$$f" $@)" = 1 ] || { echo "extract_pool.h: '$$f' not found once in the source"; rm -f $@; exit 1; }; done
 
 # The table functions and the holders, whole.

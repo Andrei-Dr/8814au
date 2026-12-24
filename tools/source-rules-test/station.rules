@@ -883,11 +883,13 @@ held pstapriv->auth_list_cnt--; => _enter_critical_bh\(&pstapriv->auth_list_lock
 # each end in the hold of its list's lock that chose it. The entry that gives
 # way comes back with its free's second half, one grace period after the
 # receive path let go of it: the frame that made room has no answer, and the
-# station's next frame takes the entry.
+# station's next frame takes the entry, which is kept for it (no other
+# station's until the time an authentication may take has passed); while it
+# is on its way back that station's frames make no more room.
 # The two raw allocations left in core/rtw_mlme_ext.c are no AP station's: an
 # IBSS peer's (OnBeacon()) and the pairing of a remote control, under a build
 # option the Makefile never sets.
-rule a station that comes new to an AP whose table is full is refused only after an entry that may give way did: OnAuth() allocates through rtw_ap_sta_alloc() alone, which tries the pool first and makes room once, and the frame that made room has no answer
+rule a station that comes new to an AP whose table is full is refused only after an entry that may give way did: OnAuth() allocates through rtw_ap_sta_alloc() alone, which tries the pool first and makes room once, and the frame that made room has no answer; while the entry that gave way to a station is on its way back, or back and kept for it, that station's frames make no more room
 in core/rtw_mlme_ext.c OnAuth
 never rtw_alloc_stainfo\(
 count 1 rtw_ap_sta_alloc\(
@@ -897,21 +899,26 @@ in core/rtw_mlme_ext.c
 count 1 rtw_ap_sta_alloc\(
 count 2 rtw_alloc_stainfo\(
 in core/rtw_ap.c rtw_ap_sta_alloc
-guard if \(psta\) => return psta; before rtw_ap_sta_evict\(padapter\)
-order psta = rtw_alloc_stainfo\(pstapriv, addr\); => if \(psta\) => if \(rtw_ap_sta_evict\(padapter\) == RTW_AP_EVICT_QUEUED\) => \*coming = true; => return NULL;
+guard if \(psta\) => return psta; before rtw_ap_sta_evict\(padapter, addr\)
+order psta = rtw_alloc_stainfo\(pstapriv, addr\); => if \(psta\) => if \(rtw_sta_owed_pending\(pstapriv, addr\) \|\| rtw_ap_sta_evict\(padapter, addr\) == RTW_AP_EVICT_QUEUED\) => \*coming = true; => return NULL;
+count 1 rtw_sta_owed_pending\(
 count 1 psta = rtw_alloc_stainfo\(pstapriv, addr\);
 count 1 rtw_ap_sta_evict\(
-call \*coming = false; before rtw_ap_sta_evict\(padapter\)
+call \*coming = false; before rtw_ap_sta_evict\(padapter, addr\)
 count 1 \*coming = true;
 
-rule the entry that gives way in a full AP station table is chosen, taken off its list and ended in one hold of that list's lock, a station that only authenticated before an association, and an association through the driver's own teardown with its deauthentication
+rule the entry that gives way in a full AP station table is chosen, taken off its list and ended in one hold of that list's lock, a station that only authenticated before an association, and an association through the driver's own teardown with its deauthentication; it is kept for the station that made room before it leaves, and one another holder freed first still makes that room
 in core/rtw_ap.c rtw_ap_sta_evict
-order _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_list_delete\(&victim->auth_list\); => pstapriv->auth_list_cnt--; => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => if \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\)
-order _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => rtw_list_delete\(&victim->asoc_list\); => pstapriv->asoc_list_cnt--; => updated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => ap_free_sta_rx_end\(padapter, &rx_end\); => associated_clients_update\(padapter, updated, STA_INFO_UPDATE_ALL\); => return RTW_AP_EVICT_QUEUED;
-guard if \(!rtw_free_stainfo_session\(padapter, victim, victim_session\)\) => return RTW_AP_EVICT_NONE;
+order _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => rtw_list_delete\(&victim->auth_list\); => pstapriv->auth_list_cnt--; => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => if \(!rtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\)\) => return RTW_AP_EVICT_NONE; => rtw_free_stainfo_session\(padapter, victim, victim_session\); => return RTW_AP_EVICT_QUEUED;
+order _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => rtw_list_delete\(&victim->asoc_list\); => pstapriv->asoc_list_cnt--; => updated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => rtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\); => ap_free_sta_rx_end\(padapter, &rx_end\); => associated_clients_update\(padapter, updated, STA_INFO_UPDATE_ALL\); => return RTW_AP_EVICT_QUEUED;
+guard if \(!rtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\)\) => return RTW_AP_EVICT_NONE; before rtw_free_stainfo_session\(
+count 2 rtw_sta_owe\(pstapriv, victim, victim_session, addr, RTW_AP_EVICT_OWED_MS\(pstapriv\)\)
+never if \(!rtw_free_stainfo_session\(
 count 2 return RTW_AP_EVICT_QUEUED;
-guard if \(!rtw_sta_session_live\(session\)\) => continue; before tier = rtw_ap_sta_evict_tier\(padapter, psta, true\);
-guard if \(!rtw_sta_session_live\(READ_ONCE\(psta->session\)\)\) => continue; before tier = rtw_ap_sta_evict_tier\(padapter, psta, false\);
+guard if \(!rtw_sta_session_live\(session\)\) => continue;
+count 2 if \(!rtw_sta_session_live\(session\)\)
+order psta = LIST_CONTAINOR\(plist, struct sta_info, auth_list\); => session = READ_ONCE\(psta->session\); => if \(!rtw_sta_session_live\(session\)\) => tier = rtw_ap_sta_evict_tier\(padapter, psta, true\);
+order psta = LIST_CONTAINOR\(plist, struct sta_info, asoc_list\); => session = READ_ONCE\(psta->session\); => if \(!rtw_sta_session_live\(session\)\) => tier = rtw_ap_sta_evict_tier\(padapter, psta, false\);
 count 2 if \(rtw_sta_evict_before\(tier, age, auth_floor, nokey_floor, victim_tier, victim_age\)\) \{
 order tier = rtw_ap_sta_evict_tier\(padapter, psta, true\); => age = rtw_sta_evict_age\(now, psta->first_seen\);
 order tier = rtw_ap_sta_evict_tier\(padapter, psta, false\); => age = rtw_sta_evict_age\(now, psta->asoc_seen\);
@@ -922,7 +929,7 @@ never rtw_free_stainfo\(
 never ap_free_sta\(
 in core/rtw_ap.c
 held rtw_list_delete\(&victim->auth_list\); => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
-held victim_session = session; => _enter_critical_bh\(&pstapriv->auth_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->auth_list_lock, &irqL\);
+held victim_session = session; => _enter_critical_bh\(&pstapriv->(auth|asoc)_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->(auth|asoc)_list_lock, &irqL\);
 held rtw_list_delete\(&victim->asoc_list\); => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
 held updated = ap_free_sta_locked\(padapter, victim, _TRUE, WLAN_REASON_DEAUTH_LEAVING, _TRUE, &rx_end\); => _enter_critical_bh\(&pstapriv->asoc_list_lock, &irqL\); => _exit_critical_bh\(&pstapriv->asoc_list_lock, &irqL\);
 in core/rtw_ap.c rtw_ap_sta_evict_tier
@@ -933,6 +940,19 @@ call facts\.on_asoc_list = !on_auth_list; before return rtw_sta_evict_tier\(&fac
 call facts\.bss_keyed = rtw_ap_bss_keyed\(padapter\) \? true : false; before return rtw_sta_evict_tier\(&facts\);
 call facts\.key_installed = psta->bpairwise_key_installed == _TRUE; before return rtw_sta_evict_tier\(&facts\);
 never dot8021xalg
+
+rule the slot that gave way in a full AP table goes back to the pool kept for the station that made room: the pool hands it to that station first, to no other until the record's time has run out, and the station's other records end when it has an entry; the record is set only on the entry its holder looked up or one on its way back, under sta_hash_lock
+in core/rtw_sta_mgt.c rtw_sta_entry_get
+order if \(rtw_sta_owed_to\(psta, hwaddr, now\)\) \{ => free_one = psta; => break; => if \(!free_one && !rtw_sta_owed_to\(psta, NULL, now\)\) => free_one = psta;
+order rtw_list_delete\(&psta->list\); => rtw_sta_owed_walk\(pstapriv, hwaddr, now, true\);
+never get_next\(phead\), struct sta_info, list\);
+in core/rtw_sta_mgt.c rtw_sta_owe
+guard if \(rtw_sta_session_same\(now_session, session\) \|\| !rtw_sta_session_live\(now_session\)\) \{ => _rtw_memcpy\(psta->owed_to, addr, ETH_ALEN\); => psta->owed_until = rtw_get_current_time\(\) \+ rtw_ms_to_systime\(ms\); => psta->owed = 1; => kept = true;
+in core/rtw_sta_mgt.c
+held psta->owed = 1; => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+held pending = rtw_sta_owed_walk\(pstapriv, addr, rtw_get_current_time\(\), false\); => _enter_critical_bh\(&pstapriv->sta_hash_lock, &irqL\); => _exit_critical_bh\(&pstapriv->sta_hash_lock, &irqL\);
+in core/rtw_ap.c
+count 1 #define RTW_AP_EVICT_OWED_MS\(stapriv\) \(\(stapriv\)->auth_to \* RTW_DYNAMIC_CHECK_MS\)
 
 # Which station that only authenticated is the oldest is read from the time
 # its entry was handed out, and that time is written in one place. A second

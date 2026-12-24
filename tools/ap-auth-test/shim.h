@@ -207,6 +207,7 @@ extern unsigned long shim_now;
 #define rtw_get_passing_time_ms(start) ((u32)((shim_now - (start)) * 4))
 /* 250 ticks of it a second: a time in milliseconds is not a time on the clock */
 #define rtw_ms_to_systime(ms) ((systime)(ms) / 4)
+#define rtw_time_after(a, b) ((long)((b) - (a)) < 0)
 /* the period of the expiry (include/rtw_mlme.h; the Makefile checks the value) */
 #define RTW_DYNAMIC_CHECK_MS 2000
 
@@ -258,6 +259,9 @@ struct sta_info {
 	systime first_seen;
 	/* when an association was last accepted in it */
 	systime asoc_seen;
+	u8 owed;
+	u8 owed_to[ETH_ALEN];
+	systime owed_until;
 	unsigned int auth_seq;
 	int expire_to;
 	int authalg;
@@ -451,6 +455,8 @@ struct sta_info *rtw_alloc_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
 void _rtw_init_stainfo(struct sta_info *psta);
 u32 rtw_free_stainfo(_adapter *padapter, struct sta_info *psta);
 bool rtw_free_stainfo_session(_adapter *padapter, struct sta_info *psta, u32 session);
+bool rtw_sta_owe(struct sta_priv *pstapriv, struct sta_info *psta, u32 session, const u8 *addr, u32 ms);
+bool rtw_sta_owed_pending(struct sta_priv *pstapriv, const u8 *addr);
 struct sta_info *rtw_get_stainfo_locked(struct sta_priv *pstapriv, const u8 *hwaddr);
 struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *hwaddr);
 struct sta_info *rtw_get_stainfo_session(struct sta_priv *pstapriv, const u8 *hwaddr, u32 *session);

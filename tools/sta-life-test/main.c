@@ -90,9 +90,9 @@ static void rtw_sta_session_restart(_adapter *a, struct sta_info *psta, bool aso
 #include "extract_pool.h"
 
 /* The pool's two functions, wrapped: a slot taken is unpoisoned, a slot given back is poisoned. */
-static struct sta_info *shim_entry_get(struct sta_priv *pstapriv, bool bcmc)
+static struct sta_info *shim_entry_get(struct sta_priv *pstapriv, const u8 *hwaddr, bool bcmc)
 {
-	struct sta_info *psta = rtw_sta_entry_get(pstapriv, bcmc);
+	struct sta_info *psta = rtw_sta_entry_get(pstapriv, hwaddr, bcmc);
 
 	if (psta)
 		shim_pool_unpoison(psta);
@@ -109,7 +109,7 @@ static void shim_entry_put(struct sta_priv *pstapriv, struct sta_info *psta)
 	rtw_sta_entry_put(pstapriv, psta);
 	shim_pool_poison(psta);
 }
-#define rtw_sta_entry_get(p, b) shim_entry_get(p, b)
+#define rtw_sta_entry_get(p, a, b) shim_entry_get(p, a, b)
 #define rtw_sta_entry_put(p, s) shim_entry_put(p, s)
 
 void rtw_sta_reap_all(_adapter *padapter, bool table_goes);
@@ -133,6 +133,10 @@ void shim_pool_poison(struct sta_info *psta)
 	UNPOISON(psta->dot11w_expire_timer);
 	UNPOISON(psta->tx_q_work);
 	UNPOISON(psta->cmn.mac_addr);
+	/* the slot kept for a station: the pool reads it on the entries it holds (rtw_sta_entry_get()) */
+	UNPOISON(psta->owed);
+	UNPOISON(psta->owed_to);
+	UNPOISON(psta->owed_until);
 	/* the locks and per-TID members rtw_stainfo_zero() keeps */
 	UNPOISON(psta->sta_recvpriv.lock);
 	UNPOISON(psta->sta_recvpriv.defrag_q.lock);

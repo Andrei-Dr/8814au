@@ -115,11 +115,19 @@ struct recv_reorder_ctrl {
 
 #define TID_NUM 16
 
+typedef unsigned long systime;
+#define rtw_time_after(a, b) ((long)((b) - (a)) < 0)
+#define _rtw_memcmp(a, b, n) (memcmp((a), (b), (n)) == 0)
+
 struct sta_info {
-	_list list, hash_list;
+	_list list, hash_list, retire_list;
 	u32 session;
 	/* when the entry was handed out: the allocation writes it, the pool reads nothing of it */
 	unsigned long first_seen, asoc_seen;
+	/* the record of a slot kept for a station: the pool reads it, nothing here sets it */
+	u8 owed;
+	u8 owed_to[ETH_ALEN];
+	systime owed_until;
 	struct {
 		u64 val;
 	} dot11txpn;
@@ -156,6 +164,7 @@ struct sta_priv {
 	_queue free_sta_queue;
 	int sta_hash_lock;
 	_list sta_hash[NUM_STA];
+	_list sta_retired, sta_ripe;
 	int asoc_sta_count;
 	u32 session_last;
 	u64 tx_pn_floor;
@@ -234,6 +243,8 @@ static void table_init(_adapter *a)
 	memset(a, 0, sizeof(*a));
 	s->padapter = a;
 	_rtw_init_listhead(&s->free_sta_queue.queue);
+	_rtw_init_listhead(&s->sta_retired);
+	_rtw_init_listhead(&s->sta_ripe);
 	for (i = 0; i < NUM_STA; i++) {
 		_rtw_init_listhead(&s->sta_hash[i]);
 		rtw_list_insert_tail(&a->entries[i].list, get_list_head(&s->free_sta_queue));

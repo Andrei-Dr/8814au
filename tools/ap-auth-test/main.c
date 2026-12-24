@@ -596,6 +596,9 @@ static void table_ok(const char *at)
 	CHECK(shim_lock_errors == 0, "%s: a lock taken twice or let go untaken", at);
 }
 
+/* set: the frames a case sends come inside the grace period of the frees before them (no second half after them) */
+static int reap_held;
+
 /* an Authentication frame to the AP: no IV, algorithm and sequence, status 0 */
 static unsigned int rx_auth(const u8 *ta, u16 alg, u16 seq)
 {
@@ -618,7 +621,8 @@ static unsigned int rx_auth(const u8 *ta, u16 alg, u16 seq)
 	rf.u.hdr.len = sizeof(f);
 	r = OnAuth(&ad, &rf);
 	free(b);
-	shim_reap();
+	if (!reap_held)
+		shim_reap();
 	return r;
 }
 
@@ -4363,6 +4367,8 @@ static const u8 STA_F[ETH_ALEN] = { 0x02, 0, 0, 0, 0, 0x16 };
 #define AUTH_FLOOR 500UL
 #define NOKEY_FLOOR ((AUTH_TO + ASSOC_TO) * 500UL)
 #define LATE NOKEY_FLOOR
+/* how long a slot that gave way is kept for the station that made room: the time an authentication may take */
+#define OWED (AUTH_TO * 500UL)
 
 static enum rtw_sta_evict_tier tier_of(int own, int group, int on_auth, int on_asoc, int bss_keyed, int key)
 {
@@ -4547,6 +4553,17 @@ static void d_comes_new_late(void)
  * first take of the table's lock after the entry left its list.
  */
 static struct sta_info *chosen;
+
+/* at the first lock after the list let the chosen entry go, another holder frees it, its second half not run yet */
+static void the_chosen_entry_is_freed_first(void)
+{
+	if (ON_AUTH(chosen)) {
+		enter_hook_at = &sp->sta_hash_lock;
+		enter_hook = the_chosen_entry_is_freed_first;
+		return;
+	}
+	rtw_free_stainfo(&ad, chosen);
+}
 
 static void the_chosen_entry_is_freed_and_taken(void)
 {
@@ -4895,6 +4912,111 @@ static void test_room_in_a_full_table(void)
 	CHECK(!rtw_get_stainfo(sp, STA_F) && out.auth_status == _STATS_UNABLE_HANDLE_STA_ && !memcmp(out.auth_ra, STA_F, ETH_ALEN),
 	      "entry taken: the station that came new is not refused (status %u)", out.auth_status);
 	table_ok("a station that comes new, the entry that gives way freed and taken meanwhile");
+
+	/*
+	 * The entry that gives way is freed first by another holder, between
+	 * the list's lock and the free by session: its slot comes back all the
+	 * same, one grace period later, so the frame has no answer, as when the
+	 * free is this one's, and the station's next frame takes the slot.
+	 */
+	world_with_group();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	chosen = a;
+	enter_hook_at = &sp->sta_hash_lock;
+	enter_hook = the_chosen_entry_is_freed_first;
+	reap_held = 1;
+	comes_new_once(STA_F, LATE + 110);
+	reap_held = 0;
+	CHECK(enter_hook == NULL && enter_hook_at == NULL, "freed first: the free did not come at the lock");
+	CHECK(unanswered(STA_F) && rtw_get_stainfo(sp, STA_B) == b && rtw_get_stainfo(sp, STA_C) == c,
+	      "freed first: the station that came new is answered (%d answers, status %u), or another entry gave way", out.auth, out.auth_status);
+	shim_reap();
+	comes_new_once(STA_F, LATE + 111);
+	CHECK(admitted(STA_F) && rtw_get_stainfo(sp, STA_F) == a, "freed first: the station's next frame does not take the slot that came back");
+	table_ok("a station that comes new, the entry that gives way freed first by another holder");
+
+	/*
+	 * One sender makes room once: while the slot that gave way to it is on
+	 * its way back, its next frames have no answer and make no more room,
+	 * however many come; then its frame takes that slot.
+	 */
+	world_with_group();
+	a = authed_at(STA_A, 101);
+	b = authed_at(STA_B, 102);
+	c = authed_at(STA_C, 103);
+	CHECK(full(), "burst: the table is not full");
+	reap_held = 1;
+	comes_new_once(STA_D, LATE + 110);
+	CHECK(unanswered(STA_D) && !rtw_get_stainfo(sp, STA_A), "burst: the oldest entry did not give way");
+	comes_new_once(STA_D, LATE + 111);
+	comes_new_once(STA_D, LATE + 112);
+	comes_new_once(STA_D, LATE + 113);
+	reap_held = 0;
+	CHECK(unanswered(STA_D) && rtw_get_stainfo(sp, STA_B) == b && rtw_get_stainfo(sp, STA_C) == c
+	      && sp->auth_list_cnt == 2, "burst: the sender's repeated frames made more room (%u left on the list)", sp->auth_list_cnt);
+	shim_reap();
+	comes_new_once(STA_D, LATE + 114);
+	CHECK(admitted(STA_D) && rtw_get_stainfo(sp, STA_D) == a && rtw_get_stainfo(sp, STA_B) == b && rtw_get_stainfo(sp, STA_C) == c,
+	      "burst: the sender does not take the slot that gave way to it, or another entry went");
+	table_ok("one sender's frames while the slot that gave way to it is on its way back");
+
+	/*
+	 * The slot that gave way is kept for the station that made room: back
+	 * in the pool, it is not another sender's until the time an
+	 * authentication may take has passed (OWED), and that sender, with no
+	 * entry that may give way (the others hold their keys), is refused. The
+	 * station that made room takes it with its next frame.
+	 */
+	world_with_group();
+	a = authed_at(STA_A, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = associated_at(STA_C, 1, 103);
+	comes_new_once(STA_D, LATE + 110);
+	CHECK(unanswered(STA_D) && !rtw_get_stainfo(sp, STA_A) && pool_len() == 1, "kept: the slot did not give way and come back (%d free)", pool_len());
+	comes_new_once(STA_F, LATE + 111);
+	CHECK(refused(STA_F) && pool_len() == 1, "kept: another sender took the slot kept for the station that made room (%d answers, status %u)",
+	      out.auth, out.auth_status);
+	comes_new_once(STA_F, LATE + 110 + OWED - 1);
+	CHECK(refused(STA_F) && pool_len() == 1, "kept: another sender took the kept slot one tick before its time ran out");
+	comes_new_once(STA_D, LATE + 110 + OWED - 1);
+	CHECK(admitted(STA_D) && rtw_get_stainfo(sp, STA_D) == a && pool_len() == 0, "kept: the station that made room does not take the slot kept for it");
+	table_ok("a slot kept for the station that made room");
+	/* ... and once the time an authentication may take has passed, the slot is anyone's */
+	world_with_group();
+	a = authed_at(STA_A, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = associated_at(STA_C, 1, 103);
+	comes_new_once(STA_D, LATE + 110);
+	comes_new_once(STA_F, LATE + 110 + OWED);
+	CHECK(admitted(STA_F) && rtw_get_stainfo(sp, STA_F) == a, "kept: the slot is still kept once its time has run out (%d answers, status %u)",
+	      out.auth, out.auth_status);
+	table_ok("a slot kept for the station that made room, its time run out");
+
+	/*
+	 * An association that gives way is kept the same way: while its delete
+	 * event has not run it is still in the table, and the station's next
+	 * frame makes no more room; once it is back, another sender is refused
+	 * and the station that made room takes it.
+	 */
+	world_with_group();
+	a = associated_at(STA_A, 0, 101);
+	b = associated_at(STA_B, 1, 102);
+	c = associated_at(STA_C, 1, 103);
+	comes_new_once(STA_D, LATE + 110);
+	CHECK(unanswered(STA_D) && left.n == 1 && left.sta[0] == a, "kept, association: the association did not give way (%d ended)", left.n);
+	comes_new_once(STA_D, LATE + 111);
+	CHECK(unanswered(STA_D) && left.n == 1, "kept, association: the station's next frame ahead of the delete event made more room or was answered (%d ended, %d answers, status %u)",
+	      left.n, out.auth, out.auth_status);
+	left_event_runs(0);
+	CHECK(!rtw_get_stainfo(sp, STA_A) && pool_len() == 1, "kept, association: the delete event did not give the slot back");
+	comes_new_once(STA_F, LATE + 112);
+	CHECK(refused(STA_F) && pool_len() == 1, "kept, association: another sender took the slot kept for the station that made room");
+	comes_new_once(STA_D, LATE + 113);
+	CHECK(admitted(STA_D) && rtw_get_stainfo(sp, STA_D) == a && ON_ASOC(b) && ON_ASOC(c),
+	      "kept, association: the station that made room does not take the slot kept for it");
+	table_ok("a slot an association gave up, kept for the station that made room");
 
 	/*
 	 * No entry gives way before its floor has elapsed. A station that
