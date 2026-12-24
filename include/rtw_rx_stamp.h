@@ -26,9 +26,6 @@
  * Like the RX parser headers this one uses no driver state: the completion
  * handler keeps one struct rtw_rx_stamp_gap for the bulk-in pipe and calls
  * in here, and tools/rx-stamp-test runs the same code on the build host.
- *
- * NOT WIRED YET: the functions below say what the driver does today, which is
- * to date no transfer and to count no gap.
  */
 #ifndef __RTW_RX_STAMP_H__
 #define __RTW_RX_STAMP_H__
@@ -59,10 +56,7 @@ struct rtw_rx_stamp_gap {
  */
 static inline bool rtw_rx_stamp_wanted(bool on, bool monitor, bool vif)
 {
-	(void)on;
-	(void)monitor;
-	(void)vif;
-	return false;
+	return on && (monitor || vif);
 }
 
 /*
@@ -72,7 +66,7 @@ static inline bool rtw_rx_stamp_wanted(bool on, bool monitor, bool vif)
  */
 static inline void rtw_rx_stamp_gap_break(struct rtw_rx_stamp_gap *g)
 {
-	(void)g;
+	g->last = 0;
 }
 
 /*
@@ -83,16 +77,34 @@ static inline void rtw_rx_stamp_gap_break(struct rtw_rx_stamp_gap *g)
  */
 static inline void rtw_rx_stamp_gap_note(struct rtw_rx_stamp_gap *g, u32 gen, u64 now)
 {
-	(void)g;
-	(void)gen;
-	(void)now;
+	u64 gap;
+
+	if (g->gen != gen) {
+		g->gen = gen;
+		g->last = 0;
+		g->max = 0;
+		g->sum = 0;
+		g->n = 0;
+	}
+	if (g->last && now > g->last) {
+		gap = now - g->last;
+		if (gap > g->max)
+			g->max = gap;
+		/* the count is full: halve both, the mean stays */
+		if (g->n == 0xffffffffu) {
+			g->sum >>= 1;
+			g->n >>= 1;
+		}
+		g->sum += gap;
+		g->n++;
+	}
+	g->last = now;
 }
 
 /* the mean gap, ns; 0 while there is none */
 static inline u64 rtw_rx_stamp_gap_mean(const struct rtw_rx_stamp_gap *g)
 {
-	(void)g;
-	return 0;
+	return g->n ? rtw_rx_stamp_div(g->sum, g->n) : 0;
 }
 
 #endif /* __RTW_RX_STAMP_H__ */

@@ -5646,3 +5646,31 @@ perl s/\t\t\/\* a refused request ends a setup under way, never a direct link al
 mutant regression 2528 (tdls-rx.rules): a TDLS setup request refused on a direct link already set up is answered, and the answer and the handler rewrite the link's entry
 file core/rtw_tdls.c
 perl s/\n\t\t\/\*\n\t\t \* Refused on a direct link already set up: dropped unanswered,[^\n]*\n(\t\t \*[^\n]*\n)+\t\t \*\/\n\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n//
+
+mutant regression 3040 (rx-stamp.rules): a frame handed to the stack outside the monitor delivery is dated by the driver
+file os_dep/linux/recv_linux.c
+perl s/(\tskb->protocol = htons\(0x0019\); \/\* ETH_P_80211_RAW \*\/\n\tlen = skb->len;\n)/\tskb->tstamp = ktime_get_real();\n$1/
+
+mutant regression 3041 (rx-stamp.rules): the walk reads the clock itself instead of handing on the time of the completion
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/\tprecvpriv->rx_walk_stamp = pskb \? pskb->tstamp : 0;/\tprecvpriv->rx_walk_stamp = ktime_get_real();/
+
+mutant regression 3042 (rx-stamp.rules): the clock is read for every transfer, the control off included
+file os_dep/linux/usb_ops_linux.c
+perl s/(\tif \(likely\(!on\)\)\n\t\treturn 0;\n)/\tnow = ktime_get_real();\n$1/
+
+mutant regression 3043 (rx-stamp.rules): a monitor frame is dated behind the copy its vif takes, which then carries no time
+file core/rtw_recv.c
+perl s/\tif \(stamp\)\n\t\tskb->tstamp = stamp;\n(.*?)(\tptr = skb_push\(skb, rt_len\);\n)/$1\tif (stamp)\n\t\tskb->tstamp = stamp;\n$2/s
+
+mutant regression 3044 (rx-stamp.rules): the vif's copy of a station's frame is dated at a second place, with a clock reading of its own
+file core/rtw_recv.c
+perl s/(\t\tskb_reserve\(skb, RTW_RX_RTAP_MAX_LEN\);\n)/$1\t\tskb->tstamp = ktime_get_real();\n/
+
+mutant regression 3045 (rx-stamp.rules): a transfer is dated behind its queuing, where the walk may already have the buffer
+file os_dep/linux/usb_ops_linux.c
+perl s/\t\t\t\tprecvbuf->pskb->tstamp = usb_rx_stamp\(padapter\);\n(\t\t\t\tskb_queue_tail\(&precvpriv->rx_skb_queue, precvbuf->pskb\);\n)/$1\t\t\t\tprecvbuf->pskb->tstamp = usb_rx_stamp(padapter);\n/
+
+mutant regression 3046 (rx-stamp.rules): the clock is read while no interface takes monitor frames
+file os_dep/linux/usb_ops_linux.c
+perl s/(\tif \(!rtw_rx_stamp_wanted\(on, MLME_IS_MONITOR\(padapter\), rtw_mon_vif_takes\(padapter\)\)\) \{\n)/\tnow = ktime_get_real();\n$1/

@@ -185,6 +185,9 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	pbuf = pskb->data;
 #endif/* CONFIG_USE_USB_BUFFER_ALLOC_RX */
 
+	/* the time its completion handler dated this transfer with, none included (rtw_rx_stamp.h) */
+	precvpriv->rx_walk_stamp = pskb ? pskb->tstamp : 0;
+
 #ifdef CONFIG_RX_PACKET_APPEND_FCS
 	if (rtw_hal_rcr_check(padapter, RCR_APPFCS))
 		fcs_len = IEEE80211_FCS_LEN;

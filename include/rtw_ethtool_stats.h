@@ -194,6 +194,8 @@ RTW_STAT(rx_urb_in_flight, gauge, device, URBs, usb, max(ATOMIC_READ(&dev_rx->rx
 RTW_STAT(rx_urb_parked, gauge, device, URBs, usb, usb_rx_urb_parked(GET_PRIMARY_ADAPTER(self)))	/* slots waiting to be resubmitted */
 RTW_STAT(rx_skbq_len, gauge, device, transfers, host, skb_queue_len(&dev_rx->rx_skb_queue))	/* filled buffers waiting for the RX walk */
 RTW_STAT(rx_skbq_hwm, gauge, device, transfers, host, dev_rx->rx_urb_stats.skbq_hwm)	/* the most filled buffers that ever waited for the RX walk */
+RTW_STAT(rx_urb_gap_ns_max, gauge, device, ns, usb, gap.max)	/* monitor, rtw_mon_rx_stamp=1: the largest time between the completions of two bulk-in transfers in a row that were dated, host clock, ns, since the last write of that parameter: how late the time of a frame can be, to within the time a transfer takes on the bus; 0 while no two were dated */
+RTW_STAT(rx_urb_gap_ns_mean, gauge, device, ns, usb, rtw_rx_stamp_gap_mean(&gap))	/* monitor, rtw_mon_rx_stamp=1: the mean of those times, ns; 0 while no two were dated */
 #endif
 
 #ifdef CONFIG_PROC_DEBUG

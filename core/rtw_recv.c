@@ -77,6 +77,9 @@ sint _rtw_init_recv_priv(struct recv_priv *precvpriv, _adapter *padapter)
 	/* _rtw_memset((unsigned char *)precvpriv, 0, sizeof (struct  recv_priv)); */
 
 	_rtw_spinlock_init(&precvpriv->lock);
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	spin_lock_init(&precvpriv->rx_stamp_lock);
+#endif
 
 #ifdef CONFIG_RECV_THREAD_MODE
 	_rtw_init_sema(&precvpriv->recv_sema, 0);
@@ -5535,6 +5538,8 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	/* transmitter address: frames of one PPDU share it (absent in ACK/CTS) */
 	const u8 *ta = rtw_rx_frame_ta(skb->data, skb->len);
 	u8 cur_ch = rtw_get_oper_ch(padapter);
+	/* the time its transfer completed, where the user asked for it (rtw_rx_stamp.h); the bulk-in pipe is the primary adapter's */
+	ktime_t stamp = GET_PRIMARY_ADAPTER(padapter)->recvpriv.rx_walk_stamp;
 	struct rtw_rx_rtap rtap;
 	struct rtw_mon_ampdu_frame mf;
 	struct rtw_mon_ampdu_out mo[RTW_MON_AMPDU_IFS];
@@ -5548,6 +5553,14 @@ static sint fill_radiotap_hdr(_adapter *padapter, union recv_frame *precvframe, 
 	u8 *ptr;
 
 	*vif_skb = NULL;
+
+	/*
+	 * Dated here, the stack keeps the time and reads no clock for the
+	 * frame; without one it dates the frame at the hand-over, as before.
+	 * Ahead of the vif's copy and clone, which take the time with them.
+	 */
+	if (stamp)
+		skb->tstamp = stamp;
 
 	_rtw_memset(&rtap, 0, sizeof(rtap));
 	_rtw_memset(&mf, 0, sizeof(mf));

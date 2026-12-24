@@ -219,6 +219,33 @@ module_param(rtw_mon_ampdu_reuse, int, 0444);
 MODULE_PARM_DESC(rtw_mon_ampdu_reuse, "Monitor mode: 1 = an MPDU of an A-MPDU without a PHY status of its own gets signal, bandwidth, channel and A-MPDU status of the first MPDU with its transmitter, rate and scrambler seed, a match a sender can arrange (default 0: it gets none; set at load only)");
 
 /*
+ * Monitor mode: 1 dates every monitor frame with the host time at which its
+ * USB transfer completed, read once per transfer in the completion handler,
+ * instead of the time the stack reads when the frame reaches the socket,
+ * which is later by the wait for the receive walk and grows with the load
+ * (rtw_rx_stamp.h). Read once per transfer; a write applies to the transfers
+ * that complete after it and starts the gap gauges of ethtool -S afresh
+ * (rx_urb_gap_ns_max, rx_urb_gap_ns_mean), which is what the counter below
+ * tells the completion handler.
+ */
+int rtw_mon_rx_stamp;
+atomic_t rtw_mon_rx_stamp_gen;
+static int rtw_mon_rx_stamp_param_set(const char *val, const struct kernel_param *kp)
+{
+	int ret = param_set_int(val, kp);
+
+	if (!ret)
+		atomic_inc(&rtw_mon_rx_stamp_gen);
+	return ret;
+}
+static const struct kernel_param_ops rtw_mon_rx_stamp_ops = {
+	.set = rtw_mon_rx_stamp_param_set,
+	.get = param_get_int,
+};
+module_param_cb(rtw_mon_rx_stamp, &rtw_mon_rx_stamp_ops, &rtw_mon_rx_stamp, 0644);
+MODULE_PARM_DESC(rtw_mon_rx_stamp, "Monitor mode: 1 = a monitor frame is dated with the host time at which its USB transfer completed, one reading for all the frames of the transfer, instead of the time it reaches the socket; the largest and the mean gap between such transfers are in ethtool -S (rx_urb_gap_ns_max, rx_urb_gap_ns_mean) and a write starts them afresh (default 0; can be changed at runtime)");
+
+/*
  * The driver asks the firmware for a station's TX counts on its own, often
  * enough that none of the 16-bit counts is lost (include/rtw_txrpt_req.h).
  * 0: only a reader's query asks, and the totals are a lower bound when more
@@ -2051,6 +2078,10 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	struct rtw_dig_stat dig;
 	/* the dynamic tick's copied values, read without touching phydm (rtw_phydm_tele.h) */
 	struct rtw_phydm_tele_read tele;
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	/* the gaps between the dated bulk-in transfers, one copy for the two rows (rtw_rx_stamp.h) */
+	struct rtw_rx_stamp_gap gap;
+#endif
 	/* the channel plan in force and its country, read once so that the two rows are of one plan (rtw_regd_user.h) */
 	unsigned int reg = smp_load_acquire(&adapter_to_rfctl(self)->reg_applied);
 
@@ -2060,6 +2091,9 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_requests, &tx_rpt_timeouts);
 	rtw_phydm_get_dig_stat(self, &dig);
 	rtw_phydm_get_tele(self, &tele);
+#ifdef CONFIG_RTW_RX_URB_RECOVERY
+	usb_rx_stamp_gap_read(GET_PRIMARY_ADAPTER(self), &gap);
+#endif
 
 #define RTW_STAT(name, kind, scope, unit, domain, value) data[RTW_ETHTOOL_STAT_##name] = (value);
 #include <rtw_ethtool_stats.h>
