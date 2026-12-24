@@ -702,6 +702,8 @@ struct xmit_buf {
 
 	u32  len;
 	u32  share_over;	/* a shared injection transfer: bytes beyond one frame's room (xmit_priv.mon_agg_over) */
+	/* injected frames that wait for this transfer's submit for their transmit stamp (rtw_inject_tstamp.h) */
+	struct sk_buff *inject_tstamp;
 
 	struct submit_ctx *sctx;
 

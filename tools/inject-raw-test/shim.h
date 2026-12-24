@@ -197,6 +197,7 @@ struct pkt_attrib {
 
 struct xmit_buf {
 	u32 share_over;
+	struct sk_buff *inject_tstamp;
 };
 
 struct xmit_frame {

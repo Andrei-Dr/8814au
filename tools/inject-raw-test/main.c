@@ -1048,6 +1048,8 @@ static void entry_one(unsigned int total, bool fcs, unsigned int raw, unsigned i
 		first.attrib.inject.qsel = QSLT_MGNT;
 		ad.xmitpriv.mon_agg_open = 1;
 		ad.xmitpriv.mon_agg_first = &first;
+		/* the frame fills the transfer on every other try: it goes out at once */
+		shim.full = way == WAY_SHARED && (total + form) % 2;
 		break;
 	case WAY_NO_BUF:
 		shim.no_buf = true;
@@ -1094,8 +1096,23 @@ static void entry_one(unsigned int total, bool fcs, unsigned int raw, unsigned i
 	} else {
 		CHECK(shim.to == SHIM_TO_NONE);
 	}
-	/* a transfer that had no room for the frame went out first */
-	CHECK(shim.agg_xmits == (way == WAY_NO_ROOM && sent ? 1u : 0u));
+	/* a transfer that had no room for the frame went out first; one the frame filled, after it */
+	CHECK(shim.agg_xmits == ((way == WAY_NO_ROOM || shim.full) && sent ? 1u : 0u));
+
+	/*
+	 * A placed frame is offered for its transmit stamp once, on the list of the
+	 * buffer its transfer goes out in, before that transfer is handed on; a
+	 * frame not placed, never (one that waits is offered when it is placed).
+	 */
+	CHECK(shim.holds == (sent ? 1u : 0u));
+	if (sent) {
+		CHECK(shim.hold_skb == &skb);
+		CHECK(shim.hold_head == (way == WAY_SHARED ? (uintptr_t)&first_buf.inject_tstamp : shim.own_head));
+		if (way == WAY_SHARED && shim.full)
+			CHECK(shim.held_at_agg_xmit == 1);
+		if (way != WAY_SHARED)
+			CHECK(shim.held_at_xmit == 1);
+	}
 
 	/* counted on the netdev it came through: sent, or dropped unless it waits */
 	CHECK(ad.xmitpriv.tx_pkts == (sent && !vif ? 1u : 0u));
