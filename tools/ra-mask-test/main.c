@@ -1,0 +1,255 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * User-space test of include/rtw_ra_mask.h: a user's transmit rate mask
+ * (nl80211 NL80211_CMD_SET_TX_BITRATE_MASK) turned into the layout of the
+ * firmware's rate mask, and what it does to the mask phydm sends for a peer.
+ * The peer masks below are the ones phydm_get_bb_mod_ra_mask() leaves after
+ * its cut by mode, streams and width (hal/phydm/phydm_rainfo.c): a VHT peer
+ * on 5 GHz keeps only 6 Mb/s of the legacy rates.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+
+#include "rtw_ra_mask.h"
+
+static unsigned long t_checks, t_failures;
+
+#define CHECK(cond) \
+	do { \
+		t_checks++; \
+		if (!(cond)) { \
+			t_failures++; \
+			fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+		} \
+	} while (0)
+
+/* the bitrates[] of the two bands, in the order cfg80211 indexes LEGACY by */
+static const u16 rates_2g[12] = { 10, 20, 55, 110, 60, 90, 120, 180, 240, 360, 480, 540 };
+static const u16 rates_5g[8] = { 60, 90, 120, 180, 240, 360, 480, 540 };
+
+/* what nl80211 fills for a band the request does not name: every rate */
+static const u8 ht_all[10] = { 0xff, 0xff, 0xff, 0xff };
+static const u8 ht_none[10];
+static const u16 vht_none[8];
+
+#define PEER_VHT2_5G	0x00000000fffff010ULL	/* AC 5 GHz, 2 streams, 80 MHz */
+#define PEER_VHT3_5G	0x000003fffffff010ULL	/* AC 5 GHz, 3 streams */
+#define PEER_HT2_5G	0x000000000ffff030ULL	/* N 5 GHz, 2 streams, 40 MHz */
+#define PEER_G		0x0000000000000ff0ULL	/* G only */
+#define PEER_BG		0x0000000000000ff5ULL	/* B and G */
+
+static struct rtw_ra_user_mask m_band(int band, u32 legacy, const u8 *ht, const u16 *vht, u8 lgi)
+{
+	struct rtw_ra_user_mask m;
+	int r;
+
+	memset(&m, 0, sizeof(m));
+	if (band == 0)
+		r = rtw_ra_mask_band_from_user(&m.band[0], legacy, rates_2g, 12, ht, 10, vht, 8, lgi, 0);
+	else
+		r = rtw_ra_mask_band_from_user(&m.band[1], legacy, rates_5g, 8, ht, 10, vht, 8, lgi, 1);
+	CHECK(r == 0);
+	m.set = 1;
+	return m;
+}
+
+static void test_legacy_bits(void)
+{
+	int i;
+
+	for (i = 0; i < 12; i++)
+		CHECK(rtw_ra_mask_legacy_bit(rates_2g[i]) == i);
+	CHECK(rtw_ra_mask_legacy_bit(0) == -1);
+	CHECK(rtw_ra_mask_legacy_bit(65) == -1);	/* 6.5 Mb/s is an MCS, not a legacy rate */
+	CHECK(rtw_ra_mask_legacy_bit(540 + 1) == -1);
+}
+
+static void test_layout(void)
+{
+	struct rtw_ra_user_band b;
+	u16 vht[8] = { 0 };
+	u8 ht[10] = { 0 };
+
+	/* 2.4 GHz: LEGACY bit 0 is 1 Mb/s, layout bit 0 */
+	memset(&b, 0, sizeof(b));
+	CHECK(rtw_ra_mask_band_from_user(&b, 0x1, rates_2g, 12, ht_none, 10, vht_none, 8, 0, 0) == 0);
+	CHECK(b.ht == 0x1 && b.vht == 0x1);
+	/* 5 GHz: LEGACY bit 0 is 6 Mb/s, layout bit 4; bit 7 is 54 Mb/s, layout bit 11 */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0x81, rates_5g, 8, ht_none, 10, vht_none, 8, 0, 1) == 0);
+	CHECK(b.ht == 0x810 && b.vht == 0x810);
+	/* every legacy rate of 2.4 GHz */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0xfff, rates_2g, 12, ht_none, 10, vht_none, 8, 0, 0) == 0);
+	CHECK(b.ht == 0xfff);
+	/* a LEGACY bit beyond the band's rates names nothing */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0x100 | 0x1, rates_5g, 8, ht_none, 10, vht_none, 8, 0, 1) == 0);
+	CHECK(b.ht == 0x10);
+	/* a band rate the layout has no bit for names nothing either */
+	{
+		static const u16 odd[2] = { 65, 60 };
+
+		CHECK(rtw_ra_mask_band_from_user(&b, 0x3, odd, 2, ht_none, 10, vht_none, 8, 0, 0) == 0);
+		CHECK(b.ht == 0x10 && b.vht == 0x10);
+		CHECK(rtw_ra_mask_band_from_user(&b, 0x1, odd, 2, ht_none, 10, vht_none, 8, 0, 0) == -1);
+	}
+
+	/* HT: MCS 8 * i + j is bit j of byte i, at layout bit 12 + MCS */
+	ht[0] = 0x01;
+	ht[1] = 0x80;
+	ht[3] = 0x80;
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht, 10, vht_none, 8, 0, 0) == 0);
+	CHECK(b.ht == ((1ULL << 12) | (1ULL << 27) | (1ULL << 43)));
+	/* MCS 32 and up have no bit: byte 4 is left out */
+	ht[4] = 0xff;
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht, 10, vht_none, 8, 0, 0) == 0);
+	CHECK(b.ht == ((1ULL << 12) | (1ULL << 27) | (1ULL << 43)));
+
+	/* VHT: MCS j of stream i + 1 at bit 12 + 10 * i + j, ten bits a stream */
+	vht[0] = 0x001;
+	vht[1] = 0x200;
+	vht[3] = 0x200;
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht_all, 10, vht, 8, 0, 1) == 0);
+	CHECK(b.vht == ((1ULL << 12) | (1ULL << 31) | (1ULL << 51)));
+	/* bits above MCS 9 and a fifth stream are left out */
+	vht[0] = 0xffff;
+	vht[1] = 0;
+	vht[3] = 0;
+	vht[4] = 0x3ff;
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht_all, 10, vht, 8, 0, 1) == 0);
+	CHECK(b.vht == 0x3ff000ULL);
+	/* the HT half of a band asks for the HT MCS, the VHT half for the VHT rates */
+	CHECK(b.ht == 0xffffffff000ULL);
+}
+
+static void test_refused(void)
+{
+	struct rtw_ra_user_band b, was;
+	u16 vht[8] = { 0x3ff };
+	u8 ht[10] = { 0 };
+
+	memset(&b, 0x5a, sizeof(b));
+	was = b;
+	/* no rate at all for a peer without VHT */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht_none, 10, vht, 8, 0, 1) == -1);
+	CHECK(memcmp(&b, &was, sizeof(b)) == 0);
+	/* only HT MCS 32 and up: still none */
+	ht[4] = 0x01;
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht, 10, vht, 8, 0, 1) == -1);
+	CHECK(memcmp(&b, &was, sizeof(b)) == 0);
+	/* no rate for a VHT peer on a band with VHT */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_5g, 8, ht_all, 10, vht_none, 8, 0, 1) == -1);
+	CHECK(memcmp(&b, &was, sizeof(b)) == 0);
+	/* ...where the band has no VHT, the same request holds */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_2g, 12, ht_all, 10, vht_none, 8, 0, 0) == 0);
+	CHECK(b.ht == 0xffffffff000ULL && b.vht == 0);
+	/* a legacy rate alone holds for both kinds of peer */
+	CHECK(rtw_ra_mask_band_from_user(&b, 0x1, rates_5g, 8, ht_none, 10, vht_none, 8, 0, 1) == 0);
+}
+
+static void test_apply(void)
+{
+	struct rtw_ra_user_mask m;
+	u16 vht[8] = { 0 };
+
+	/* one stream only: a 2-stream VHT peer keeps stream 1 and 6 Mb/s */
+	vht[0] = 0x3ff;
+	m = m_band(1, 0xff, ht_all, vht, 0);
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT2_5G) == 0x3ff010ULL);
+	/* the band's other half: an HT peer is not cut by a VHT request */
+	CHECK(rtw_ra_mask_user_and(&m, 1, 0, PEER_HT2_5G) == PEER_HT2_5G);
+
+	/* one rate: MCS 7 of 2 streams, no legacy rate */
+	memset(vht, 0, sizeof(vht));
+	vht[1] = 1 << 7;
+	m = m_band(1, 0, ht_all, vht, 0);
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT2_5G) == (1ULL << 29));
+
+	/* three streams kept */
+	vht[0] = vht[1] = vht[2] = 0x3ff;
+	m = m_band(1, 0xff, ht_all, vht, 0);
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT3_5G) == PEER_VHT3_5G);
+
+	/* three streams only, a 2-stream peer: nothing in common, the peer keeps its own */
+	memset(vht, 0, sizeof(vht));
+	vht[2] = 0x3ff;
+	m = m_band(1, 0, ht_all, vht, 0);
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT2_5G) == PEER_VHT2_5G);
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT3_5G) == (0x3ffULL << 32));
+
+	/* legacy only (24 Mb/s): a G peer takes it; a VHT peer on 5 GHz has only 6 Mb/s left by phydm */
+	m = m_band(1, 1 << 4, ht_none, vht_none, 0);
+	CHECK(rtw_ra_mask_user_and(&m, 1, 0, PEER_G) == (1ULL << 8));
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT2_5G) == PEER_VHT2_5G);
+
+	/* the mask of one band does not reach a peer of the other */
+	m = m_band(0, 0x1, ht_none, vht_none, 0);
+	CHECK(rtw_ra_mask_user_and(&m, 0, 0, PEER_BG) == 0x1);
+	/* a band without a request (no such band on the wiphy) leaves its peers their own */
+	CHECK(rtw_ra_mask_user_and(&m, 1, 0, PEER_G) == PEER_G);
+}
+
+static void test_cleared(void)
+{
+	struct rtw_ra_user_mask m;
+	u16 vht[8] = { 0x3ff };
+
+	m = m_band(1, 0xff, ht_all, vht, 1);
+	m.set = 0;
+	CHECK(rtw_ra_mask_user_and(&m, 1, 1, PEER_VHT2_5G) == PEER_VHT2_5G);
+	CHECK(rtw_ra_mask_user_and(&m, 1, 0, PEER_HT2_5G) == PEER_HT2_5G);
+	CHECK(rtw_ra_mask_user_sgi(&m, 1, 1) == 1);
+	/* a band out of range is never read */
+	m.set = 1;
+	CHECK(rtw_ra_mask_user_and(&m, 2, 1, PEER_VHT2_5G) == PEER_VHT2_5G);
+	CHECK(rtw_ra_mask_user_and(&m, -1, 1, PEER_VHT2_5G) == PEER_VHT2_5G);
+	CHECK(rtw_ra_mask_user_sgi(&m, 2, 1) == 1);
+	CHECK(rtw_ra_mask_user_sgi(&m, -1, 1) == 1);
+}
+
+static void test_gi(void)
+{
+	struct rtw_ra_user_mask m;
+	u16 vht[8] = { 0x3ff };
+
+	m = m_band(1, 0xff, ht_all, vht, 1);
+	CHECK(rtw_ra_mask_user_sgi(&m, 1, 1) == 0);
+	CHECK(rtw_ra_mask_user_sgi(&m, 1, 0) == 0);
+	/* the long guard interval of 5 GHz does not reach 2.4 GHz */
+	CHECK(rtw_ra_mask_user_sgi(&m, 0, 1) == 1);
+	m = m_band(1, 0xff, ht_all, vht, 0);
+	CHECK(rtw_ra_mask_user_sgi(&m, 1, 1) == 1);
+	CHECK(rtw_ra_mask_user_sgi(&m, 1, 0) == 0);
+	m = m_band(1, 0xff, ht_all, vht, 7);	/* any non-zero LGI is the long one */
+	CHECK(m.band[1].lgi == 1);
+}
+
+static void test_guard(void)
+{
+	CHECK(rtw_ra_mask_rssi_guard(1, 0xf000, 0) == 0xf000);
+	CHECK(rtw_ra_mask_rssi_guard(1, 0xf000, 0x8000) == 0x8000);
+	CHECK(rtw_ra_mask_rssi_guard(0, 0xf000, 0) == 0);
+	CHECK(rtw_ra_mask_rssi_guard(0, 0xf000, 0x8000) == 0x8000);
+}
+
+int main(void)
+{
+	test_legacy_bits();
+	test_layout();
+	test_refused();
+	test_apply();
+	test_cleared();
+	test_gi();
+	test_guard();
+
+	if (t_failures) {
+		fprintf(stderr, "ra-mask-test: %lu of %lu checks failed\n", t_failures, t_checks);
+		return 1;
+	}
+	printf("ra-mask-test: %lu checks passed\n", t_checks);
+	return 0;
+}
