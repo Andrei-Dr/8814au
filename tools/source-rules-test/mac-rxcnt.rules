@@ -47,7 +47,7 @@ never ^return ok;$
 
 rule a read sequence in which a transfer failed hands on no reading: a failed read returns 0, which the read-back cannot tell from a reading of the counter whose selector is 0
 in hal/hal_com.c rtw_hal_mac_rxcnt_read
-order u32 fails = rtw_io_fail_total\(dvobj\); => reg = rtw_read32\(adapter, REG_RXERR_RPT\);
+order u32 fails = rtw_io_fail_total\(dvobj\); => if \(RTW_CANNOT_IO\(adapter\)\) => reg = rtw_read32\(adapter, REG_RXERR_RPT\); => if \(rtw_io_fail_total\(dvobj\) != fails\)
 guard if \(RTW_CANNOT_IO\(adapter\)\) => return 0; before rtw_read32\(
 guard if \(rtw_io_fail_total\(dvobj\) != fails\) => return 0; before rtw_write32\(
 
@@ -65,8 +65,9 @@ rule a hardware init starts the totals from a base before the watchdog may run a
 # hal_intf.c defines rtw_hal_init() twice, under CONFIG_NEW_NETDEV_HDL and in its #else, and this
 # chip's build compiles the #else one (drv_conf.h leaves the 8814A out of CONFIG_HWMPCAP_GEN2). A
 # definition's file-scope #if is not part of what "in <file> <function>" reads, so a check that
-# stops at its first match may hold the copy no build compiles: each copy is held on its own.
-in hal/hal_intf.c rtw_hal_init
+# stops at its first match may hold the copy no build compiles: each copy is held on its own, and so
+# is any other function of the file that declares the hardware init completed.
+in hal/hal_intf.c
 each rtw_set_hw_init_completed\(padapter, _TRUE\); => rtw_hal_mac_rxcnt_rebase\(padapter\);
 count 2 rtw_hal_mac_rxcnt_rebase\(padapter\);
 
