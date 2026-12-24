@@ -1366,7 +1366,14 @@ int _issue_tdls_teardown(_adapter *padapter, struct tdls_txmgmt *ptxmgmt, struct
 	_rtw_memcpy(pattrib->dst, ptxmgmt->peer, ETH_ALEN);
 	_rtw_memcpy(pattrib->src, adapter_mac_addr(padapter), ETH_ALEN);
 
-	if (ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_)
+	/*
+	 * By the direct path only to the peer of a link that is set up, under
+	 * the link's key. A peer still in setup holds no key of a direct link
+	 * and expects one for every frame by that path (rtw_tdls_rx_key_expected()):
+	 * to it the frame goes through the AP, under the BSS key, its reason
+	 * unchanged.
+	 */
+	if (ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_ && (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE))
 		_rtw_memcpy(pattrib->ra, ptxmgmt->peer, ETH_ALEN);
 	else
 		_rtw_memcpy(pattrib->ra, get_bssid(pmlmepriv), ETH_ALEN);

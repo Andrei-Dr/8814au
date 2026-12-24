@@ -5743,3 +5743,11 @@ perl s/return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, rtw_
 mutant regression 2582 (tdls-rx.rules): the management path asks too, and a Discovery Response by the direct path before any key is dropped
 file core/rtw_mlme_ext.c
 perl s/(\t+)On_TDLS_Dis_Rsp\(padapter, precv_frame\);/$1if (!rtw_tdls_rx_key_expected(padapter, precv_frame))\n$1\tOn_TDLS_Dis_Rsp(padapter, precv_frame);/
+
+mutant regression 2583 (tdls-rx.rules): our own Teardown to a peer still in setup goes by the direct path again, unprotected, where the peer turns it away
+file core/rtw_tdls.c
+perl s/if \(ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)/if (ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_)/
+
+mutant regression 2584 (tdls-rx.rules): a Teardown on a link that is set up, keyed, no longer goes by the direct path: the header sends it to the AP
+file core/rtw_xmit.c
+perl s/if \(!_rtw_memcmp\(pattrib->ra, get_bssid\(pmlmepriv\), ETH_ALEN\)\) \{/if (0) {/
