@@ -42,7 +42,7 @@ class Shape(unittest.TestCase):
 
     def test_the_decoded_fields_are_the_ones_the_driver_writes(self):
         bits = manifest.load().radiotap['rx']['bits']
-        written = dict((bit, name) for name, bit in bits.items() if name not in ('namespace', 'ext'))
+        written = dict((bit, name) for name, bit in bits.items() if name not in ('namespace', 'vendor_namespace', 'ext'))
         self.assertEqual(radiotap.DECODED, written)
 
     def test_exactly_the_declared_fields_have_raw_values(self):
