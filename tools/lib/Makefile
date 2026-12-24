@@ -9,8 +9,10 @@
 #   make tree       every tools/*/mutants.sh sources it and prints no verdict of its own
 #   make shapes     every runner's failure-line shape against the lines of shapes.txt
 #                   and against what a failed build prints
+#   make mutants    the wrong edits of verdict.mutants, each one failing the
+#                   helper's test (MUTANT_JOBS at once)
 
-.PHONY: check selftest tree shapes
+.PHONY: check selftest tree shapes mutants clean
 
 check: selftest tree shapes
 
@@ -22,3 +24,9 @@ tree:
 
 shapes:
 	@sh shapes-test.sh
+
+mutants:
+	@sh mutants.sh
+
+clean:
+	rm -rf mutant.*

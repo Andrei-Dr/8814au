@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# Wrong edits of mutant-verdict.sh's batch verdict (mv_judge_all: its rows,
+# the "-abort" and "-none" ones, the names it is given, the logs it keeps
+# and the counts it adds): mutants.sh applies each to a scratch copy of the
+# library and runs selftest.sh on it; every one must fail a check there.
+#   mutant <name>
+#   perl <substitution, applied by perl -0pi to mutant-verdict.sh>
+
+mutant mv_judge_all: the time limit is not looked at
+perl s/\tmv_late && mv_to=1 \|\| mv_to=\n/\tmv_to=\n/
+
+mutant mv_judge_all: a kept log does not count the mutants judged before the batch
+perl s/kept = logs "\/" \(n0 \+ total\) "\.log"/kept = logs "\/" total ".log"/
+
+mutant mv_judge_all: the failure line of one log is taken for the next
+perl s/\t\t\ttotal\+\+\n\t\t\tfirst = ""\n/\t\t\ttotal++\n/
+
+mutant mv_judge_all: a link's line in the test's shape is taken as a failure line
+perl s/if \(first == "" && line !~ \/\^\[\^ \]\+:\[0-9\]\+: \(undefined reference to\|multiple definition of\) \/ && line ~/if (first == "" \&\& line ~/
+
+mutant mv_judge_all: a failure line is cut one byte short
+perl s/first = substr\(line, 1, 200\)/first = substr(line, 1, 199)/
+
+mutant mv_judge_all: only an exit of 1 is a failing run
+perl s/\t\t\tif \(rc == "0"\) \{\n\t\t\t\tprint "SURVIVED "/\t\t\tif (rc != "1") {\n\t\t\t\tprint "SURVIVED "/
+
+mutant mv_judge_all: an "-abort" row is not counted
+perl s/\t\t\tprint "ABORTED  " name " \(" why "; log: " kept "\)"\n\t\t\taborted\+\+\n/\t\t\tprint "ABORTED  " name " (" why "; log: " kept ")"\n/
+
+mutant mv_judge_all: an "-abort" row's log is not kept
+perl s/abort\(\$1, \$3, \$4\)/abort(\$1, \$3, "")/
+
+mutant mv_judge_all: a "-none" row is judged as an exit
+perl s/\t\t\telse if \(\$2 == "-none"\)\n\t\t\t\tnone\(\$1\)\n//
+
+mutant mv_judge_all: a mutant with no result is ABORTED after the time limit too
+perl s/\t\t\tif \(late\) \{\n\t\t\t\tkeep\(name, "aborted: no result/\t\t\tif (0) {\n\t\t\t\tkeep(name, "aborted: no result/
+
+mutant mv_judge_all: the names past the rows are not judged
+perl s/if \(names != ""\) \{/if (0) {/
+
+mutant mv_judge_all: the last row's name is judged once more
+perl s/if \(\+\+i > rows\)/if (++i >= rows)/
+
+mutant mv_judge_all: the survivors are counted as aborted
+perl s/read -r mv_c1 mv_c2 mv_c3 mv_c4 mv_c5/read -r mv_c1 mv_c2 mv_c4 mv_c3 mv_c5/
+
+mutant mv_judge_all: the batch's count replaces the count before it
+perl s/mv_total=\$\(\(mv_total \+ \$1\)\)/mv_total=\$1/

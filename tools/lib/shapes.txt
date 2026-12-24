@@ -127,3 +127,10 @@ tdls-chsw-test	kill	FAIL test_request:183: a request for a channel the set lacks
 tdls-chsw-test	kill	FAILED case: a request for a pair the set lacks
 bcn-confirm-test	kill	FAIL main.c:60: rtw_bcn_confirm_due(&c, 100) == 0
 bcn-confirm-test	none	FAIL hz-refusal: the header compiles at HZ 24
+# the library's own runner: the test's FAIL lines; its count and the runner's own lines are none
+lib	kill	FAIL selftest: mv_judge_all does not print the lines of the calls one by one
+lib	kill	FAIL selftest: a batch behind one mv_judge does not count "1 of 3 mutants killed, 0 survived, 2 aborted"
+lib	none	mutant-verdict selftest: 2 of 77 checks failed
+lib	none	FAIL shapes: lib takes as kill, wants none: x
+lib	none	the unchanged library fails its test:
+lib	none	verdict.mutants: unknown line: perl2 s/a/b/
