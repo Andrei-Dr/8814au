@@ -20,7 +20,9 @@
  * counter gains or loses a whole lap at every wrap.
  *
  * Selecting and reading only: nothing here resets a counter (bit 27), so the
- * totals and any other reader of the counters do not disturb each other.
+ * totals and any other reader that only reads them do not disturb each
+ * other. A reader that resets them (MP mode, the dump of a
+ * DBG_RX_COUNTER_DUMP build) costs each total about a lap at each reset.
  */
 #ifndef __RTW_MAC_RXCNT_H__
 #define __RTW_MAC_RXCNT_H__

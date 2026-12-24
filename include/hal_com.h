@@ -24,7 +24,6 @@
 #include <linux/seqlock.h>
 #include "rtw_ra_rpt.h"
 #include "../hal/hal_com_c2h.h"
-#include <linux/seqlock.h>
 #include "rtw_mac_rxcnt.h"
 
 /*------------------------------ Tx Desc definition Macro ------------------------*/

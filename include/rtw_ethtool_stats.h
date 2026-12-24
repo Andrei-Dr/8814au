@@ -224,7 +224,7 @@ RTW_STAT(tx_report_timeouts, counter, device, events, firmware, tx_rpt_timeouts)
  * wait is the poll for a free mailbox, under the command mutex every other
  * command waits on.
  */
-RTW_STAT(h2c_sent, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.sent))	/* commands written to a mailbox */
+RTW_STAT(h2c_sent, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.sent))	/* commands written to a mailbox; the writes' USB status is not checked, so a command whose mailbox write failed counts here too */
 RTW_STAT(h2c_drop_busy, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_busy))	/* dropped: the mailbox was still full after its poll */
 RTW_STAT(h2c_drop_notready, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_notready))	/* dropped: the firmware was not ready (not yet downloaded, or stopped) */
 RTW_STAT(h2c_drop_len, counter, device, events, host, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_len))	/* dropped: no buffer, or longer than a mailbox takes */
@@ -402,7 +402,7 @@ RTW_STAT(mac_rx_crc_err_ofdm, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_
 RTW_STAT(mac_rx_crc_err_ht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_HT])	/* HT MPDUs the MAC received with an FCS error; only while rtw_mac_rx_counters=1 */
 RTW_STAT(mac_rx_crc_err_vht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_VHT])	/* VHT MPDUs the MAC received with an FCS error; only while rtw_mac_rx_counters=1 */
 RTW_STAT(mac_rx_fifo_drop, counter, device, MPDUs, usb, mac_rx.total[RTW_MAC_RXCNT_FIFO_DROP])	/* frames the MAC dropped with its receive FIFO full: the bus did not take them off in time; only while rtw_mac_rx_counters=1 */
-RTW_STAT(mac_rx_reads, counter, device, events, host, mac_rx.reads)	/* watchdog ticks that read the counters into these totals, since the adapter was probed; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_reads, counter, device, events, host, mac_rx.reads)	/* watchdog ticks that read the counters into these totals, since the adapter was probed; only while rtw_mac_rx_counters=1. A tick whose read failed is none, and power save skips ticks: the frames of those periods are in no total. MP mode and a DBG_RX_COUNTER_DUMP build reset the counters, and the totals then gain about a lap at each reset. Each tick is 19 control transfers on the command thread, which commands queued behind it wait for */
 
 /*
  * The carrier frequency offset: the average phydm itself worked out for
