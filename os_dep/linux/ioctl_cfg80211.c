@@ -11937,6 +11937,11 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 #if (KERNEL_VERSION(3, 8, 0) <= LINUX_VERSION_CODE)
 	wiphy->features |= NL80211_FEATURE_SAE;
 #endif
+
+#if RTW_SCAN_REQUEST_HAS_DURATION
+	/* a scan request's dwell per channel is taken (cfg80211_rtw_scan()) */
+	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL);
+#endif
 }
 
 #ifdef CONFIG_RFKILL_POLL
