@@ -304,6 +304,7 @@ What this fork changes against its upstream, each change with its commit and how
 | Fewer per-frame lookups and dispatches on the RX path | a00a139, b152581 |
 | The files a frame passes through on its way in and out (the RX core, the USB walk, the station table, the transmit path) build at the kernel's -O2; the rest of the driver stays at -O1. CPU-bound station download on a Raspberry Pi: no regression (mean +2.5% over 3 interleaved rounds, inside the run-to-run spread) | 10b3747 |
 | The module no longer carries the 8814A WoWLAN firmware image (45,944 bytes) unless it is built with `CONFIG_WOWLAN`, the only build that downloads it; the NIC image every build uses is unchanged | |
+| The 8814A firmware images are const: read-only data in the module, and the download path reads them through const pointers | |
 
 </details>
 

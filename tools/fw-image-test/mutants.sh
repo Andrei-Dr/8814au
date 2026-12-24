@@ -56,6 +56,22 @@ mutant() {
 	passes
 	mv_judge "$name" "$?" "$tmp/run.log"
 }
+# the same, with a second substitution in the header: a declaration and its
+# definition change together, or the compiler refuses the pair
+mutant_pair() {
+	name=$1 subst=$2 hsubst=$3
+	case $name in *"$only"*) ;; *) return ;; esac
+	scratch
+	perl -0pi -e "$subst" "$tmp/src/$R/hal8814a_fw.c"
+	perl -0pi -e "$hsubst" "$tmp/src/$R/hal8814a_fw.h"
+	if cmp -s "$drv/$R/hal8814a_fw.c" "$tmp/src/$R/hal8814a_fw.c" ||
+	   cmp -s "$drv/$R/hal8814a_fw.h" "$tmp/src/$R/hal8814a_fw.h"; then
+		mv_abort "$name" "STALE: a pattern does not match hal8814a_fw.c or hal8814a_fw.h"
+		return
+	fi
+	passes
+	mv_judge "$name" "$?" "$tmp/run.log"
+}
 
 # the WoWLAN image, only where CONFIG_WOWLAN reads it
 mutant "WoWLAN: the image is in every build again" $R/hal8814a_fw.c \
@@ -72,5 +88,13 @@ mutant "NIC: a byte of the image changes" $R/hal8814a_fw.c \
 	's/(array_mp_8814a_fw_nic\[\] = \{\n[^\n]*\n[^\n]*\n)0x06,/${1}0x07,/'
 mutant "NIC: the image is one byte short" $R/hal8814a_fw.c \
 	's/array_length_mp_8814a_fw_nic = 68320;/array_length_mp_8814a_fw_nic = 68319;/'
+
+# read only
+mutant_pair "const: the NIC image is writable" \
+	's/\nconst u8 array_mp_8814a_fw_nic\[\] = \{/\nu8 array_mp_8814a_fw_nic[] = {/' \
+	's/extern const u8 array_mp_8814a_fw_nic\[/extern u8 array_mp_8814a_fw_nic[/'
+mutant_pair "const: the WoWLAN image is writable" \
+	's/\nconst u8 array_mp_8814a_fw_wowlan\[\] = \{/\nu8 array_mp_8814a_fw_wowlan[] = {/' \
+	's/extern const u8 array_mp_8814a_fw_wowlan\[/extern u8 array_mp_8814a_fw_wowlan[/'
 
 mv_summary

@@ -43,7 +43,7 @@ enum {
 typedef struct _RT_FIRMWARE_8814 {
 	FIRMWARE_SOURCE	eFWSource;
 #ifdef CONFIG_EMBEDDED_FWIMG
-	u8			*szFwBuffer;
+	const u8			*szFwBuffer;
 #else
 	u8			szFwBuffer[FW_SIZE];
 #endif

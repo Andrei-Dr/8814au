@@ -30,10 +30,10 @@ extern u32 array_length_mp_8814a_fw_ap;
 #endif
 
 #if (DM_ODM_SUPPORT_TYPE & (ODM_WIN)) || (DM_ODM_SUPPORT_TYPE & (ODM_CE))
-extern u8 array_mp_8814a_fw_nic[68320];
+extern const u8 array_mp_8814a_fw_nic[68320];
 extern u32 array_length_mp_8814a_fw_nic;
 #ifdef CONFIG_WOWLAN
-extern u8 array_mp_8814a_fw_wowlan[45944];
+extern const u8 array_mp_8814a_fw_wowlan[45944];
 extern u32 array_length_mp_8814a_fw_wowlan;
 #endif
 #endif

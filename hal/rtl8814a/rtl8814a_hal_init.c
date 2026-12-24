@@ -417,7 +417,7 @@ WaitDownLoadRSVDPageOK_3081(
 void
 SetDownLoadFwRsvdPagePkt_8814A(
 		PADAPTER	Adapter,
-		void			*buffer,
+		const void			*buffer,
 		u32			len
 )
 {
@@ -468,14 +468,14 @@ SetDownLoadFwRsvdPagePkt_8814A(
 void
 HalROMDownloadFWRSVDPage8814A(
 		PADAPTER	Adapter,
-		void			*buffer,
+		const void			*buffer,
 		u32			Len
 )
 {
 	u8	u1bTmp = 0, tmpReg422 = 0;
 	u8	BcnValidReg = 0, TxBcReg = 0;
 	BOOLEAN	bSendBeacon = _FALSE, bDownLoadRSVDPageOK = _FALSE;
-	u8  *pbuffer = buffer;
+	const u8 *pbuffer = buffer;
 
 	BOOLEAN fs = _TRUE, ls = _FALSE;
 	u8	FWHeaderSize = 64, PageSize = 128 ;
@@ -684,8 +684,8 @@ FirmwareDownload8814A(
 	u8				*pFwImageFileName;
 	u8				*pucMappedFile = NULL;
 	PRT_FIRMWARE_8814	pFirmware = NULL;
-	u8				*pFwHdr = NULL;
-	u8				*pFirmwareBuf;
+	const u8			*pFwHdr = NULL;
+	const u8			*pFirmwareBuf;
 	u32				FirmwareLen;
 #ifdef CONFIG_FILE_FWIMG
 	u8 *fwfilepath;
@@ -756,7 +756,7 @@ FirmwareDownload8814A(
 
 	pFirmwareBuf = pFirmware->szFwBuffer;
 	FirmwareLen = pFirmware->ulFwLength;
-	pFwHdr = (u8 *)pFirmware->szFwBuffer;
+	pFwHdr = pFirmware->szFwBuffer;
 
 	pHalData->firmware_version = (u16)GET_FIRMWARE_HDR_VERSION_3081(pFwHdr);
 	pHalData->firmware_sub_version = (u16)GET_FIRMWARE_HDR_SUB_VER_3081(pFwHdr);

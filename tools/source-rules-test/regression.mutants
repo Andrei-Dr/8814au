@@ -5662,3 +5662,7 @@ perl s/rtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv->vh
 mutant regression 3163 (vht-cap.rules): the receive map is copied over the capped transmit map again
 file core/rtw_vht.c
 perl s/(\trtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv->vht_mcs_map\);\n)/$1\t_rtw_memcpy(pcap_mcs, pvhtpriv->vht_mcs_map, 2);\n/
+
+mutant regression 3164 (fw-image.rules): the file of the firmware images no longer includes its header
+file hal/rtl8814a/hal8814a_fw.c
+perl s/\n#include "hal8814a_fw.h"\n/\n/
