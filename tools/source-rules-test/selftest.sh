@@ -118,7 +118,7 @@ cp selftest/runner/runner.rules selftest/runner/runner.mutants "$fix/t/" || exit
 cp -R selftest/runner/src "$fix/src" || exit 2
 printf '#!/bin/sh\necho CONFIG_SELFTEST\n' > "$fix/t/known.sh"
 real_perl=$(command -v perl) || exit 2
-printf '#!/bin/sh\ncase $3 in\n*abort_here*) kill -ABRT $PPID; exit 1 ;;\n*kill_worker_here*) kill -KILL $PPID; exit 1 ;;\n*kill_engine_here*) kill -KILL $(ps -o ppid= -p $PPID) $PPID; exit 1 ;;\n*hang_here*) sleep 60 ;;\n*exit_here*) rm -f "$4"; exit 1 ;;\n*cut_row_here*) k=${4#"$MUTANT_WORK"/w}; printf "1\\tcut" >> "$MUTANT_WORK/rows.${k%%%%/*}"; kill -ABRT $PPID; exit 1 ;;\nesac\nexec "%s" "$@"\n' "$real_perl" > "$fix/bin/perl"
+printf '#!/bin/sh\ncase $3 in\n*abort_here*) kill -ABRT $PPID; exit 1 ;;\n*kill_worker_here*) kill -KILL $PPID; exit 1 ;;\n*term_worker_here*) kill -TERM $PPID; exit 1 ;;\n*kill_engine_here*) kill -KILL $(ps -o ppid= -p $PPID) $PPID; exit 1 ;;\n*hang_here*) sleep 60 ;;\n*exit_here*) rm -f "$4"; exit 1 ;;\n*cut_row_here*) k=${4#"$MUTANT_WORK"/w}; printf "1\\tcut" >> "$MUTANT_WORK/rows.${k%%%%/*}"; kill -ABRT $PPID; exit 1 ;;\nesac\nexec "%s" "$@"\n' "$real_perl" > "$fix/bin/perl"
 chmod +x "$fix/bin/perl"
 run() {
 	t=$1 j=$2
@@ -213,6 +213,18 @@ expect "runner, a worker killed: the rest of its slice is not ABORTED" grep -q '
 expect "runner, a worker killed: the other worker's mutants are not judged" grep -q '^killed   selftest-kill: the call taken out :: FAIL ' "$out"
 expect "runner, a worker killed: want the count \"1 of 4 mutants killed, 0 survived, 3 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 0 survived, 3 aborted" ]
 if [ "$show" = 1 ]; then echo "runner output, a worker killed:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a worker ended by a TERM from outside (as the time limit sends): no new
+# worker either, its mutant and the rest of its slice are ABORTED
+copy t12 kterm.mutants 'mutant selftest-term: its worker gets a TERM\nfile runner.c\nperl s/second\\(\\);/term_worker_here();/\n'
+run t12 2
+rc=$?
+expect "runner, a worker ended by TERM: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a worker ended by TERM: no line for the worker" grep -qx 'worker 1 ended (signal 15) on mutant 1 (selftest-term: its worker gets a TERM)' "$out"
+expect "runner, a worker ended by TERM: its mutant is not ABORTED with no result" grep -q '^ABORTED  selftest-term: its worker gets a TERM (no result: its run ended before it; log: ' "$out"
+expect "runner, a worker ended by TERM: the rest of its slice is not ABORTED" grep -q '^ABORTED  selftest-survive: a statement the rule does not name changed (no result: its run ended before it; log: ' "$out"
+expect "runner, a worker ended by TERM: want the count \"1 of 4 mutants killed, 0 survived, 3 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 0 survived, 3 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, a worker ended by TERM:"; sed 's/^/  /' "$out"; show=0; fi
 
 # a pass that never ends (the stand-in sleeps on hang_here): the time limit
 # (MV_LIMIT, 3 s here) ends the engine and its workers; the mutants with no
