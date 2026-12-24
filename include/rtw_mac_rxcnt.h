@@ -10,8 +10,17 @@
  * stay right across wraps for as long as the reader looks more often than a
  * counter wraps.
  *
- * Today this is the raw reading of the debug dump (rtw_dump_mac_rx_counters()):
- * 16 bits of a counter, no total kept.
+ * The selectors are the ones the generic debug dump has always used on this
+ * generation (rtw_dump_mac_rx_counters()), which are also what the headers
+ * of the 8822B, 8821C and 8814B name; hal_com_reg.h's list (RXERR_TYPE_*)
+ * is of an earlier generation. The VHT counters take a fifth selector bit,
+ * which this generation puts in bit 26. A counter's width is
+ * RXERR_COUNTER_MASK, the one the reader reads and the totals wrap at: one
+ * constant for both, since a total that wraps at another width than its
+ * counter gains or loses a whole lap at every wrap.
+ *
+ * Selecting and reading only: nothing here resets a counter (bit 27), so the
+ * totals and any other reader of the counters do not disturb each other.
  */
 #ifndef __RTW_MAC_RXCNT_H__
 #define __RTW_MAC_RXCNT_H__
@@ -54,10 +63,17 @@ static inline u8 rtw_mac_rxcnt_sel(enum rtw_mac_rxcnt id)
 	}
 }
 
-/* the register value that selects SEL, from the value REG it holds: today the low 4 bits of the selector only */
+/* bit 4 of a selector */
+#define RTW_MAC_RXCNT_SEL_4	BIT(26)
+
+/*
+ * The register value that selects SEL, from the value REG it holds: the
+ * selector in place, the reset bit 0, the rest of REG as it was.
+ */
 static inline u32 rtw_mac_rxcnt_select(u32 reg, u8 sel)
 {
-	return (reg & 0x0FFFFFFF) | ((u32)(sel & 0xF) << 28);
+	reg &= ~(_RXERR_RPT_SEL(0xFu) | RXERR_RPT_RST | RTW_MAC_RXCNT_SEL_4);
+	return reg | _RXERR_RPT_SEL((u32)(sel & 0xF)) | ((sel & 0x10) ? RTW_MAC_RXCNT_SEL_4 : 0);
 }
 
 /* one counter's running total */
@@ -67,17 +83,24 @@ struct rtw_mac_rxcnt_acc {
 	u8	based;
 };
 
-/* a reading REG of the counter, whose width is MASK: today the reading itself */
+/*
+ * A reading REG of the counter, whose width is MASK (a run of low bits): the
+ * first reading without a base is the base, every later one adds how far the
+ * counter moved, modulo its width (which leaves the register's other bits
+ * out of the count).
+ */
 static inline void rtw_mac_rxcnt_add(struct rtw_mac_rxcnt_acc *a, u32 reg, u32 mask)
 {
-	(void)mask;
-	a->total = reg & 0xFFFF;
+	if (a->based)
+		a->total += (reg - a->last) & mask;
+	a->last = reg;
+	a->based = 1;
 }
 
-/* the counter was reset or the reader stopped looking: today nothing */
+/* the counter was reset, or the reader stopped looking long enough for it to wrap unseen */
 static inline void rtw_mac_rxcnt_rebase(struct rtw_mac_rxcnt_acc *a)
 {
-	(void)a;
+	a->based = 0;
 }
 
 #endif /* __RTW_MAC_RXCNT_H__ */
