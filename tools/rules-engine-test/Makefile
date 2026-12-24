@@ -6,10 +6,11 @@
 #
 #   make check          every record of engine.mutants still changes its file
 #                       and the mutated file compiles (check.sh)
-#   make mutants        each mutant built (sanitizers, -O0) and run through
-#                       rx-test, rx-pairs.sh, the rules, selftest.sh,
-#                       mutant-diff.sh and engine-diff.sh to the first that
-#                       fails (mutants.sh; MUTANT_JOBS=<n> runs n at once,
+#   make mutants        each mutant built (-O0) and run through rx-test,
+#                       rx-pairs.sh, the rules, selftest.sh, mutant-diff.sh
+#                       and engine-diff.sh to the first that fails; one that
+#                       passes them all is built again with the sanitizers and
+#                       run again (mutants.sh; MUTANT_JOBS=<n> runs n at once,
 #                       MUTANT_ONLY=<text> narrows them)
 #
 .PHONY: check mutants clean

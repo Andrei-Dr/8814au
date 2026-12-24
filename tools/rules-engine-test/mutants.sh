@@ -22,11 +22,15 @@
 # that only one check kills. A record that changes nothing, or a mutant that
 # does not build, is ABORTED. The unmutated copy must pass every check first.
 #
-# The builds are the sanitizer build of the tool's Makefile (AddressSanitizer
-# and UndefinedBehaviorSanitizer) at -O0, without -Werror (a mutant that only
-# warns still runs), and with LeakSanitizer when the compiler has it (macOS's
-# own clang does not; a clang of LLVM does: CC=<that clang>). Without it a
-# mutant that only leaks survives.
+# Two builds, both at -O0 and without -Werror (a mutant that only warns still
+# runs): a plain one first, and for a mutant that passes every check on it the
+# sanitizer build of the tool's Makefile (AddressSanitizer and
+# UndefinedBehaviorSanitizer), whose run is its verdict; so a mutant the
+# sanitizers alone catch is killed, and the rest pay for one plain build and
+# run only. The sanitizer build has LeakSanitizer when the compiler has it
+# (macOS's own clang does not; a clang of LLVM does: CC=<that clang>); without
+# it a mutant that only leaks survives. MUTANT_ALL runs the sanitizer build
+# alone. The unchanged copy passes both, beside the mutants.
 #
 # MUTANT_ONLY=<text>: only the mutants whose name holds it.
 # MUTANT_JOBS=<n>: n mutants at once (default 1).
@@ -54,6 +58,7 @@ for v in "$jobs" "$dn" "$mdn"; do
 done
 root=$(cd ../.. && pwd) || exit 2
 cc=${CC:-cc}
+plain="-std=c11 -D_POSIX_C_SOURCE=200809L -O0 -g -Wall -Wextra -Wshadow"
 cflags="-std=c11 -D_POSIX_C_SOURCE=200809L -O0 -g -fno-omit-frame-pointer -Wall -Wextra -Wshadow -fsanitize=address,undefined -fno-sanitize-recover=all"
 work=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
 # MUTANT_KEEP=1 keeps the scratch directory, with every mutant's copy
@@ -91,14 +96,15 @@ else
 fi
 rm -rf "$work/leak" "$work/leak.c" "$work/leak.dSYM"
 
-# check <tmp>: build the copy in <tmp>/w and run the checks, to the first
-# that fails (every one with MUTANT_ALL); their output in <tmp>/run.log,
-# under a "checks:" line naming the ones that failed; the exit 0 only when
-# every one passed (3: the build failed)
-check() {
+# checks <tmp> <flags> <build>: build the copy in <tmp>/w with <flags> and
+# run the checks, to the first that fails (every one with MUTANT_ALL); their
+# output in <tmp>/run.log, under a "checks:" line naming the ones that failed
+# and a "build:" line; the exit 0 only when every one passed (3: the build
+# failed)
+checks() {
 	tmp=$1
 	t=$tmp/w/source-rules-test
-	(cd "$t" && $cc $cflags -o rules-engine rules.c rx.c && $cc $cflags -o rx-test rx-test.c rx.c) >"$tmp/build.log" 2>&1 ||
+	(cd "$t" && $cc $2 -o rules-engine rules.c rx.c && $cc $2 -o rx-test rx-test.c rx.c) >"$tmp/build.log" 2>&1 ||
 		return 3
 	failed=
 	: >"$tmp/checks.log"
@@ -114,21 +120,20 @@ check() {
 		engine-diff) (cd "$t" && SRC="$root" KNOWN="$work/known" DIFF_N=$dn DIFF_SEED=1 DIFF_JOBS=1 sh engine-diff.sh ./rules-engine) ;;
 		esac >>"$tmp/checks.log" 2>&1 || failed="$failed $c"
 	done
-	{ echo "checks:${failed:- none failed}"; cat "$tmp/checks.log"; } >"$tmp/run.log"
+	{ echo "checks:${failed:- none failed}"; echo "build: $3"; cat "$tmp/checks.log"; } >"$tmp/run.log"
 	rm -f "$tmp/checks.log"
 	[ -z "$failed" ]
 }
 
-# the unchanged copy must pass every check, or every mutant would look killed
-mkdir "$work/clean" && cp -R "$work/base" "$work/clean/w" || exit 2
-check "$work/clean"
-rc=$?
-if [ "$rc" != 0 ]; then
-	echo "the unchanged copy fails (exit $rc):"
-	cat "$work/clean/build.log" "$work/clean/run.log" 2>/dev/null
-	exit 2
-fi
-rm -rf "$work/clean"
+# check <tmp>: the plain build's checks, then for a copy that passes them the
+# sanitizer build's (MUTANT_ALL: that one alone); the exit and run.log of the
+# last
+check() {
+	if [ -z "$all" ]; then
+		checks "$1" "$plain" plain || return
+	fi
+	checks "$1" "$cflags" sanitizers
+}
 
 # the records: <work>/m<i>/{name,file,subst}
 n=0 bad=0
@@ -166,6 +171,14 @@ one() {
 	date +%s >"$mv_mark"
 }
 
+# the unchanged copy must pass every check on both builds, or every mutant
+# would look killed: checked beside the mutants, and nothing is judged before
+mkdir "$work/clean" && cp -R "$work/base" "$work/clean/w" || exit 2
+(
+	check "$work/clean"
+	echo $? >"$work/clean/rc"
+) &
+
 # MUTANT_JOBS workers, worker k on mutants k, k + jobs, ...
 k=1
 while [ "$k" -le "$jobs" ]; do
@@ -179,6 +192,13 @@ while [ "$k" -le "$jobs" ]; do
 	k=$((k + 1))
 done
 wait
+rc=$(cat "$work/clean/rc" 2>/dev/null)
+if [ "$rc" != 0 ]; then
+	echo "the unchanged copy fails (exit ${rc:-none}):"
+	cat "$work/clean/build.log" "$work/clean/run.log" 2>/dev/null
+	exit 2
+fi
+rm -rf "$work/clean"
 
 i=1
 while [ "$i" -le "$n" ]; do
