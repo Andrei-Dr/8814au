@@ -6,7 +6,9 @@
 #   1. fill_radiotap_hdr() describes the frame to the rule from the frame's
 #      own RX descriptor and PHY status: whether it has a PHY status, whether
 #      that gave a bandwidth, whether it is aggregated, whether its FCS is
-#      wrong, its transmitter address, channel, rate and scrambler seed, and
+#      wrong, its transmitter address, channel (the one its USB transfer
+#      completed on, rtw_mon_rx_ch(); a frame whose channel was changed
+#      before its delivery is counted, once), rate and scrambler seed, and
 #      its own bandwidth and signal only when it has a PHY status with a
 #      bandwidth;
 #   2. it takes the frame through the rule once, with the states of all the
@@ -68,7 +70,7 @@ audit() {
 	     p && /^\tmf\.paggr = pattrib->paggr \? 1 : 0;$/ { c = NR }
 	     p && /^\tmf\.crc_err = pattrib->crc_err \? 1 : 0;$/ { x = NR }
 	     p && /^\tmf\.ta = ta;$/ { d = NR }
-	     p && /^\tmf\.ch = cur_ch;$/ { e = NR }
+	     p && /^\tmf\.ch = rtw_mon_rx_ch\(xfer_ch, cur_ch\);$/ { e = NR }
 	     p && /^\tmf\.rate = pattrib->data_rate;$/ { f = NR }
 	     p && /^\tmf\.scrambler = pattrib->scrambler;$/ { g = NR }
 	     p && /^\tif \(mf\.physt && mf\.bw_known\) \{$/ { h = NR }
@@ -86,8 +88,22 @@ audit() {
 	}
 	n=$(awk '/^static sint fill_radiotap_hdr\(/ { p = 1 } p && /^\tconst u8 \*ta = rtw_rx_frame_ta\(skb->data, skb->len\);$/ { n++ } p && /^}/ { exit } END { print n + 0 }' "$core")
 	m=$(awk '/^static sint fill_radiotap_hdr\(/ { p = 1 } p && /^\tu8 cur_ch = rtw_get_oper_ch\(padapter\);$/ { n++ } p && /^}/ { exit } END { print n + 0 }' "$core")
-	[ "$n" = 1 ] && [ "$m" = 1 ] || {
-		echo "rtw_recv.c: fill_radiotap_hdr() must take the transmitter address from the frame and the channel from the adapter ($n, $m; want 1, 1)"
+	x=$(awk '/^static sint fill_radiotap_hdr\(/ { p = 1 } p && /^\tu8 xfer_ch = GET_PRIMARY_ADAPTER\(padapter\)->recvpriv\.rx_walk_ch;$/ { n++ } p && /^}/ { exit } END { print n + 0 }' "$core")
+	[ "$n" = 1 ] && [ "$m" = 1 ] && [ "$x" = 1 ] || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must take the transmitter address from the frame, and the channel from the frame's transfer and, where that has none, from the adapter ($n, $m, $x; want 1, 1, 1)"
+		bad=1
+	}
+	# a frame whose channel was changed between its transfer and its delivery is counted once, where it goes on to the interfaces
+	awk '/^static sint fill_radiotap_hdr\(/ { p = 1 }
+	     p && /^\tmemcpy\(ptr, hdr_buf, rt_len\);$/ { m = NR }
+	     p && /^\tif \(rtw_mon_rx_ch_moved\(xfer_ch, cur_ch\)\)$/ { a = NR; na++ }
+	     p && a && NR == a + 1 && /^\t\tatomic64_inc\(&precvpriv->mon_ch_changed\);$/ { b = NR }
+	     p && /^\treturn _SUCCESS;$/ { r = NR }
+	     p && /mon_ch_changed/ { nc++ }
+	     p && /rtw_mon_rx_ch_moved\(/ { nm++ }
+	     p && /^}/ { exit }
+	     END { exit !(m && a > m && na == 1 && b && r > b && nc == 1 && nm == 1) }' "$core" || {
+		echo "rtw_recv.c: fill_radiotap_hdr() must count a frame whose channel was changed between its transfer and its delivery once (rx_mon_ch_changed), by rtw_mon_rx_ch_moved(), after its radiotap header is pushed"
 		bad=1
 	}
 
@@ -385,7 +401,16 @@ selftest() {
 	neg "every frame is told to the rule as aggregated" $C 's/\tmf\.paggr = pattrib->paggr \? 1 : 0;/\tmf.paggr = 1;/'
 	neg "the rule is not told whether the FCS is wrong" $C 's/\tmf\.crc_err = pattrib->crc_err \? 1 : 0;\n//'
 	neg "the rule is not told the transmitter address" $C 's/\tmf\.ta = ta;\n//'
-	neg "the rule is not told the channel" $C 's/\tmf\.ch = cur_ch;\n//'
+	neg "the rule is not told the channel" $C 's/\tmf\.ch = rtw_mon_rx_ch\(xfer_ch, cur_ch\);\n//'
+	neg "the rule is told the channel of the delivery, not of the frame's transfer" $C 's/\tmf\.ch = rtw_mon_rx_ch\(xfer_ch, cur_ch\);/\tmf.ch = cur_ch;/'
+	neg "the rule is told the transfer's channel alone: a transfer without one names channel 0" $C 's/\tmf\.ch = rtw_mon_rx_ch\(xfer_ch, cur_ch\);/\tmf.ch = xfer_ch;/'
+	neg "the transfer's channel is read from the interface's own receive state, which no walk writes" $C 's/\tu8 xfer_ch = GET_PRIMARY_ADAPTER\(padapter\)->recvpriv\.rx_walk_ch;/\tu8 xfer_ch = padapter->recvpriv.rx_walk_ch;/'
+	neg "the transfer's channel is the channel of the delivery" $C 's/\tu8 xfer_ch = GET_PRIMARY_ADAPTER\(padapter\)->recvpriv\.rx_walk_ch;/\tu8 xfer_ch = rtw_get_oper_ch(padapter);/'
+	MOVED='\tif \(rtw_mon_rx_ch_moved\(xfer_ch, cur_ch\)\)\n\t\tatomic64_inc\(&precvpriv->mon_ch_changed\);\n'
+	neg "a frame whose channel was changed is not counted" $C "s/$MOVED//"
+	neg "every frame is counted as one whose channel was changed" $C 's/\tif \(rtw_mon_rx_ch_moved\(xfer_ch, cur_ch\)\)\n(\t\tatomic64_inc\(&precvpriv->mon_ch_changed\);\n)/$1/'
+	neg "a frame whose channel was changed is counted before its radiotap header is pushed" $C "s/$MOVED//; s/(\\trtap\\.rate = pattrib->data_rate;\\n)/\$1\\tif (rtw_mon_rx_ch_moved(xfer_ch, cur_ch))\\n\\t\\tatomic64_inc(\\&precvpriv->mon_ch_changed);\\n/"
+	neg "a frame whose channel was changed is counted twice" $C "s/($MOVED)/\$1\$1/"
 	neg "the rule is told the channel in place of the rate" $C 's/\tmf\.rate = pattrib->data_rate;/\tmf.rate = cur_ch;/'
 	neg "the rule is not told the scrambler seed" $C 's/\tmf\.scrambler = pattrib->scrambler;\n//'
 	neg "a frame without a PHY status is given a signal of its own" $C 's/\tif \(mf\.physt && mf\.bw_known\) \{\n(\t\tmf\.phy\.bw = pattrib->bw;)/\t{\n$1/'

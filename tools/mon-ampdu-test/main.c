@@ -207,6 +207,58 @@ static void test_channel_change(void)
  * same: it opens its A-MPDU (a reference, the mark), and the MPDUs behind it
  * are its matches, not orphans. It and they go without bandwidth and signal.
  */
+/*
+ * The channel a frame is described with: the one its USB transfer completed
+ * on, whatever the path is on at the delivery; the channel of the delivery
+ * only for a transfer nobody noted a channel for.
+ */
+static void test_transfer_channel(void)
+{
+	static const u8 chs[] = { 1, 6, 13, 14, 36, 100, 165, 177, 255 };
+	unsigned int i, j;
+
+	for (i = 0; i < ARRAY_SIZE(chs); i++) {
+		for (j = 0; j < ARRAY_SIZE(chs); j++) {
+			u8 x = chs[i], n = chs[j];
+
+			CHECK(rtw_mon_rx_ch(x, n) == x, "a transfer completed on channel %u, delivered on %u: described with %u", x, n,
+			      rtw_mon_rx_ch(x, n));
+			CHECK(rtw_mon_rx_ch_moved(x, n) == (x != n), "a transfer completed on channel %u, delivered on %u: %s", x, n,
+			      x != n ? "not counted as moved" : "counted as moved");
+		}
+		CHECK(rtw_mon_rx_ch(0, chs[i]) == chs[i], "a transfer without a channel, delivered on %u: described with %u", chs[i],
+		      rtw_mon_rx_ch(0, chs[i]));
+		CHECK(!rtw_mon_rx_ch_moved(0, chs[i]), "a transfer without a channel, delivered on %u, is counted as moved", chs[i]);
+	}
+}
+
+/*
+ * A hop between the completion of a transfer and the delivery of its frames:
+ * the first MPDU and the MPDUs behind it are described with the channel they
+ * were received on, so the A-MPDU and its match keep it, with or without
+ * reuse, and the frames of the transfer after the hop get the new one.
+ */
+static void test_hop_inside_a_transfer(void)
+{
+	struct rtw_mon_ampdu st;
+	struct rtw_mon_ampdu_out o;
+	struct rtw_mon_ampdu_frame h = head(), f = follower();
+
+	memset(&st, 0, sizeof(st));
+	/* the transfer completed on 36; the path is on 40 by the time its frames are delivered */
+	h.ch = rtw_mon_rx_ch(36, 40);
+	f.ch = rtw_mon_rx_ch(36, 40);
+	CHECK(rtw_mon_ampdu_step(&st, &h, false, &o) == RTW_MON_AMPDU_HEAD && o.ch == 36,
+	      "a first MPDU delivered after a hop is labeled with channel %u, not the one it was received on", o.ch);
+	CHECK(rtw_mon_ampdu_step(&st, &f, false, &o) == RTW_MON_AMPDU_HIT && o.ch == 36,
+	      "an MPDU behind it, of the same transfer, is labeled with channel %u", o.ch);
+	/* the next transfer completed on 40 */
+	h.ch = rtw_mon_rx_ch(40, 40);
+	h.scrambler = 9;
+	CHECK(rtw_mon_ampdu_step(&st, &h, false, &o) == RTW_MON_AMPDU_HEAD && o.ch == 40,
+	      "a first MPDU of the transfer after the hop is labeled with channel %u", o.ch);
+}
+
 static void test_nobw_head(void)
 {
 	struct rtw_mon_ampdu st;
@@ -1133,6 +1185,8 @@ int main(void)
 	test_no_reuse();
 	test_miss();
 	test_channel_change();
+	test_transfer_channel();
+	test_hop_inside_a_transfer();
 	test_nobw_head();
 	test_no_head();
 	test_orphan_runs();

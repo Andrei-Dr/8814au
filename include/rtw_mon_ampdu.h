@@ -412,4 +412,27 @@ static inline unsigned int rtw_mon_ampdu_counted(enum rtw_mon_ampdu_class c)
 	}
 }
 
+/*
+ * The channel a frame is described with (struct rtw_mon_ampdu_frame, ch):
+ * @xfer_ch, the channel the path was on when the frame's USB transfer
+ * completed, or 0 for a transfer nobody noted one for, and @now_ch, the one
+ * it is on as the frame is delivered.
+ *
+ * NOT WIRED YET: the two functions say what the driver does today, which is
+ * to describe every frame with the channel of its delivery.
+ */
+static inline u8 rtw_mon_rx_ch(u8 xfer_ch, u8 now_ch)
+{
+	(void)xfer_ch;
+	return now_ch;
+}
+
+/* Was the channel changed between the completion of the frame's transfer and its delivery? */
+static inline bool rtw_mon_rx_ch_moved(u8 xfer_ch, u8 now_ch)
+{
+	(void)xfer_ch;
+	(void)now_ch;
+	return false;
+}
+
 #endif /* __RTW_MON_AMPDU_H__ */
