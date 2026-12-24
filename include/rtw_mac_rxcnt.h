@@ -116,10 +116,7 @@ static inline void rtw_mac_rxcnt_rebase(struct rtw_mac_rxcnt_acc *a)
  */
 static inline u32 rtw_mac_rxcnt_settle(u32 ok, u32 fails_before, u32 fails_after, int cannot_io)
 {
-	(void)fails_before;
-	(void)fails_after;
-	(void)cannot_io;
-	return ok;
+	return fails_before != fails_after || cannot_io ? 0 : ok;
 }
 
 #endif /* __RTW_MAC_RXCNT_H__ */

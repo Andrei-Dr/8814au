@@ -1394,6 +1394,8 @@ struct dvobj_priv {
 
 	u8	irq_alloc;
 	ATOMIC_T continual_io_error;
+	/* failed control transfers since probe, never reset: rtw_io_fail_total() */
+	ATOMIC_T io_fail_total;
 
 	ATOMIC_T disable_func;
 

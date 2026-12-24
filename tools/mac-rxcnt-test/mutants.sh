@@ -79,6 +79,14 @@ mutant "the HT error counter is read as the HT OK one" \
 	's/case RTW_MAC_RXCNT_ERR_HT:\treturn 0x7;/case RTW_MAC_RXCNT_ERR_HT:\treturn 0x6;/'
 mutant "an unknown counter reads a real one" \
 	's/default:\t\t\treturn 0xFF;/default:\t\t\treturn 0x0;/'
+mutant "a failed transfer in the sequence is not seen" \
+	's/return fails_before != fails_after \|\| cannot_io/return cannot_io/'
+mutant "a device that can do no I/O is not seen" \
+	's/ \|\| cannot_io \? 0 : ok;/ ? 0 : ok;/'
+mutant "a failed sequence hands on its readings" \
+	's/\? 0 : ok;/? ok : ok;/'
+mutant "only a count that rose is a failure" \
+	's/fails_before != fails_after/fails_after > fails_before/'
 
 rm -rf "$tmp"
 mv_summary

@@ -5754,3 +5754,19 @@ perl s/\t\trtw_hal_mac_rxcnt_rebase\(padapter\);\n(\t\trtw_set_hw_init_completed
 mutant regression 3026 (mac-rxcnt.rules): the init this build compiles starts the base after the watchdog may run
 file hal/hal_intf.c
 perl s/\t\trtw_hal_mac_rxcnt_rebase\(padapter\);\n(\t\trtw_set_hw_init_completed\(padapter, _TRUE\);\n)(\t\trtw_mi_set_mac_addr)/$1\t\trtw_hal_mac_rxcnt_rebase(padapter);\n$2/
+
+mutant regression 3027 (mac-rxcnt.rules): a read of the MAC's receive counters hands on its readings whatever transfer failed
+file hal/hal_com.c
+perl s/\treturn rtw_mac_rxcnt_settle\(ok, fails, rtw_io_fail_total\(dvobj\), RTW_CANNOT_IO\(adapter\)\);/\treturn ok;/
+
+mutant regression 3028 (mac-rxcnt.rules): a tick whose read handed on nothing counts in mac_rx_reads
+file hal/hal_com.c
+perl s/\t\tif \(ok\)\n\t\t\tr->reads = r->reads \+ 1;/\t\tr->reads = r->reads + 1;/
+
+mutant regression 3029 (mac-rxcnt.rules): a control transfer that failed is not counted
+file os_dep/linux/usb_ops_linux.c
+perl s/\tif \(status != len\)\n\t\tATOMIC_INC\(&pdvobjpriv->io_fail_total\);\n//
+
+mutant regression 3030 (mac-rxcnt.rules): the count of failed transfers is taken after the first read of the counters
+file hal/hal_com.c
+perl s/\tu32 fails = rtw_io_fail_total\(dvobj\);\n\tu32 reg;/\tu32 fails;\n\tu32 reg;/; s/(\treg = rtw_read32\(adapter, REG_RXERR_RPT\);\n)/$1\tfails = rtw_io_fail_total(dvobj);\n/

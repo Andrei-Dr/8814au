@@ -168,6 +168,10 @@ int usbctrl_vendorreq(struct intf_hdl *pintfhdl, u8 request, u16 value, u16 inde
 
 	}
 
+	/* a request that ends without its bytes moved, its retries spent: counted for good (rtw_io_fail_total()) */
+	if (status != len)
+		ATOMIC_INC(&pdvobjpriv->io_fail_total);
+
 #if (defined(CONFIG_RTL8822B) || defined(CONFIG_RTL8821C)) || defined(CONFIG_RTL8822C)
 	if (value < 0xFE00) {
 		if (value <= 0xff)

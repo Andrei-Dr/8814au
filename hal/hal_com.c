@@ -15188,21 +15188,36 @@ void rtw_hal_mac_rxcnt_rebase(_adapter *adapter)
  * (1 + 2 N control transfers). Resets nothing. The VHT counters (bit 4 of
  * the selector) only on a chip of the generations that have them; a counter
  * not read is 0. A reading that does not carry the selection it was read
- * under is no reading of that counter (a failed transfer): its bit stays
- * clear in the mask returned, which has bit i set for each counter read.
+ * under is no reading of that counter (another reader selected another one
+ * in between): its bit stays clear in the mask returned, which has bit i
+ * set for each counter read. A failed transfer is told by the device's
+ * count of them, not by the value (a failed read returns 0, which carries
+ * selector 0): a sequence in which one failed, or after which the device
+ * can do no I/O, returns no counter read (rtw_mac_rxcnt_settle()), and
+ * over a failed first read no selection is written.
  */
 u32 rtw_hal_mac_rxcnt_read(_adapter *adapter, u32 *raw, unsigned int n)
 {
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 	u8 sel_4 = IS_HARDWARE_TYPE_JAGUAR(adapter) || IS_HARDWARE_TYPE_JAGUAR2(adapter);
-	u32 reg = rtw_read32(adapter, REG_RXERR_RPT);
+	u32 fails = rtw_io_fail_total(dvobj);
+	u32 reg;
 	u32 ok = 0;
 	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		raw[i] = 0;
+	if (RTW_CANNOT_IO(adapter))
+		return 0;
+	reg = rtw_read32(adapter, REG_RXERR_RPT);
+	/* the selections keep the register's other bits as read: none written over a failed read */
+	if (rtw_io_fail_total(dvobj) != fails)
+		return 0;
 
 	for (i = 0; i < n; i++) {
 		u8 sel = rtw_mac_rxcnt_sel(i);
 		u32 want;
 
-		raw[i] = 0;
 		if (sel == 0xFF || ((sel & 0x10) && !sel_4))
 			continue;
 		want = rtw_mac_rxcnt_select(reg, sel);
@@ -15213,7 +15228,7 @@ u32 rtw_hal_mac_rxcnt_read(_adapter *adapter, u32 *raw, unsigned int n)
 		raw[i] = reg & RXERR_COUNTER_MASK;
 		ok |= BIT(i);
 	}
-	return ok;
+	return rtw_mac_rxcnt_settle(ok, fails, rtw_io_fail_total(dvobj), RTW_CANNOT_IO(adapter));
 }
 
 /*
@@ -15247,7 +15262,9 @@ void rtw_hal_mac_rxcnt_tick(_adapter *adapter)
 			else
 				rtw_mac_rxcnt_rebase(&r->acc[i]);
 		}
-		r->reads = r->reads + 1;
+		/* a tick whose read handed on nothing (a failed transfer) is no read: mac_rx_reads stays */
+		if (ok)
+			r->reads = r->reads + 1;
 		WRITE_ONCE(r->looking, 1);
 	}
 	write_sequnlock(&r->seq);
