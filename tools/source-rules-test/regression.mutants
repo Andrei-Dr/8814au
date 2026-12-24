@@ -5698,3 +5698,15 @@ perl s/\tdvobj->retry_user_short = was_short;\n\tdvobj->retry_user_long = was_lo
 mutant regression 3092 (wiphy-params.rules): a second writer of the retry limit, by its address, in a file the old rule did not read
 file core/rtw_wlan_util.c
 perl s/(void set_sta_rate\(_adapter \*padapter, struct sta_info \*psta\)\n\{\n)/$1\trtw_write8(padapter, 0x42a, 7);\n/
+
+mutant regression 3093 (rate-mask.rules): a peer on 5 GHz is cut by the request of 2.4 GHz
+file hal/hal_dm.c
+perl s/return rtw_get_oper_ch\(adapter\) > 14 \? 1 : 0;/return rtw_get_oper_ch(adapter) > 14 ? 0 : 1;/
+
+mutant regression 3094 (rate-mask.rules): a VHT peer is cut by the HT half of the request
+file hal/hal_dm.c
+perl s/return psta->vhtpriv\.vht_option \? 1 : 0;/return 0;/
+
+mutant regression 3095 (rate-mask.rules): the monitor vif sets the transmit rate mask of the interface
+file os_dep/linux/ioctl_cfg80211.c
+perl s/\tif \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\)\n\t\treturn -EOPNOTSUPP;\n\n\tif \(peer\)/\tif (peer)/
