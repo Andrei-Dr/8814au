@@ -91,6 +91,7 @@ def refused(args, code, w=None):
     env = c.call('adapter.set_wiphy_params', dict({'adapter': fake.PHY}, **args))
     assert env['ok'] is False, env
     assert env['error']['code'] == code, env['error']
+    assert code in [e['message'] for e in M.methods['adapter.set_wiphy_params']['errors']], 'the catalog lists no %s' % code
     assert valid(c.call('adapter.wiphy_params', {'adapter': fake.PHY})) == view()  # nothing moved
     return env['error'], t
 
@@ -125,6 +126,13 @@ def test_a_coverage_class_is_unsupported_and_says_why():
     e, t = refused({'coverage_class': 1, 'retry_short': 20}, 'unsupported')
     assert e['errno'] == errno.EOPNOTSUPP and 'coverage_class' in e['message']
     assert t.sent[0]['attrs']['NL80211_ATTR_WIPHY_COVERAGE_CLASS'] == 1
+
+
+def test_a_retry_limit_the_driver_cannot_queue_is_busy_and_changes_nothing():
+    w = fake.world()
+    w['cmd_queue_refused'] = True  # no command thread, or the device going away (world knob)
+    e, t = refused({'retry_short': 20}, 'busy', w)
+    assert e['errno'] == errno.EBUSY and len(t.sent) == 1
 
 
 def test_a_retry_limit_of_zero_fails_its_schema_and_sends_nothing():
