@@ -54,7 +54,19 @@ It returns when `max_frames` frames have arrived or `wait_ms` has passed, and sa
 - `rtap`: the radiotap fields this driver writes, parsed for exactly this driver's layout (frequency and band,
   flags, FCS state, the rate in kbit/s or MCS/VHT with bandwidth, signal and per-chain signal, the A-MPDU
   reference). Every key is always there; a field the header did not carry is `null`. A header that does not
-  parse gives `rtap: null` with `rtap_error`, and the frame is still returned;
+  parse gives `rtap: null` with `rtap_error`, and the frame is still returned. A radiotap vendor namespace is
+  no reason for that: the other keys read as without it, and two more keys read it (below);
+- `rtap.quality`, with the module option `rtw_mon_phy_quality=1`: what the chip measured of the frame beyond its
+  power. `valid` is the mask of the values that are measurements; every value whose bit is clear is `null`, never 0.
+  `snr_db` is per receive path A to D and `evm_db` per spatial stream, in dB (steps of 0.5); `sig_evm_db` is the
+  error vector magnitude of the signal field of a legacy OFDM frame, in dB; `cfo_short_khz` and `cfo_tail_khz` are
+  the carrier frequency offset of paths A and B, estimated from the short training field and from the end of the
+  frame, in kHz (steps of 312.5 / 128). A frame without a PHY status of its own has none of them (no CCK frame,
+  and of an A-MPDU only the first MPDU); the key is `null` without the option;
+- `rtap.vendor`: every other vendor namespace block of the header that this SDK does not decode,
+  as a list of `oui` (`aa:bb:cc`), `sub_namespace`, `length` in bytes, `raw` (the first 64 bytes as hex) and
+  `truncated` (the block is longer than that); `null` when there is none. A namespace whose header or
+  length does not fit in the radiotap header gives `rtap_error: vendor_namespace`;
 - with `"payload": true`, also `rtap_raw` and `dot11` (the radiotap header and the 802.11 frame as delivered,
   in hex) and `fcs_len` (0 or 4), to hand to any other parser.
 
