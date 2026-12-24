@@ -29,7 +29,7 @@ in include/rtw_rx_msdu.h rtw_rx_pae_to_own
 guard if \(len < RTW_RX_ETH_HLEN\) => return 0;
 guard if \(eth\[12\] != \(RTW_RX_ETH_P_PAE >> 8\) \|\| eth\[13\] != \(RTW_RX_ETH_P_PAE & 0xff\)\) => return 0;
 call return !rtw_rx_addr_equal\(eth, own\);
-never (MLME_|ap\b|role|0x88c7|0xc7)
+never (MLME_|ap([^A-Za-z0-9_]|$)|role|0x88c7|0xc7)
 
 rule the monitor vif's copy of a received frame is a buffer of its own, so nothing the receive path writes into the frame reaches it
 in core/rtw_recv.c rx_mon_sniff_copy

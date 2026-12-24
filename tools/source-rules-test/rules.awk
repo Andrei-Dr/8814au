@@ -25,6 +25,15 @@
 # with its whitespace squeezed to single spaces; patterns marked ^$ below are
 # anchored at both ends, the others match anywhere in a statement.
 #
+# Patterns are POSIX extended regular expressions, as awk reads them. POSIX
+# leaves a backslash before an ordinary character undefined; awk reads \b as
+# a backspace and \B \d \D \s \S \w \W \y \< \> as the plain character,
+# where GNU, BSD and Perl read an operator (a word boundary, a class). So a
+# check whose text holds one of these eleven escapes (outside a doubled
+# backslash) is refused at once, with its file and line, as a failure of
+# the pass: it does not say what its author meant. Write the operator out
+# ([^A-Za-z0-9_] for the end of a word, [[:space:]] for \s).
+#
 # A rule file holds records; a record starts at "rule" and its checks follow:
 #
 #   rule <what the driver does, as one sentence>
@@ -133,27 +142,64 @@ function slurp(file,    n, line, path) {
 	return n > 0
 }
 
+# the lines of file that may open a definition (a name at the start of the
+# line, no ";" at its end, not a directive or a comment) into
+# defl[file, 1..ndefl[file]], and the lines that close one (a "}" at the
+# start) into endl[file, 1..nendl[file]]: once per file, for every select()
+function index_defs(file,    i, n, l, nd, ne) {
+	n = nlines[file]
+	nd = ne = 0
+	for (i = 1; i <= n; i++) {
+		l = lines[file, i]
+		if (l ~ /^[A-Za-z_]/ && l !~ /;[ \t]*$/ && l !~ /^(#|\/\*| \*)/)
+			defl[file, ++nd] = i
+		if (l ~ /^}/)
+			endl[file, ++ne] = i
+	}
+	ndefl[file] = nd
+	nendl[file] = ne
+}
+
 # the lines of every definition of fn in file (all of the file for ""), with
-# their line numbers, into body[1..nbody] and bline[]
-function select(file, fn,    i, n, in_fn, l, start) {
+# their line numbers, into body[1..nbody] and bline[]: a definition runs from
+# a line index_defs() keeps that names fn ahead of a "(", through the next
+# line that starts with "}" (or the end of the file); the search goes on
+# behind it
+function select(file, fn,    i, n, l, start, plain, d, nd, e, ne, last, j) {
 	nbody = 0
 	if (!slurp(file))
 		return "file " file " not found"
 	n = nlines[file]
-	start = "(^|[^A-Za-z0-9_])" fn "[ \t]*\\("
-	in_fn = fn == ""
-	for (i = 1; i <= n; i++) {
-		l = lines[file, i]
-		if (fn != "" && !in_fn) {
-			if (l ~ /^[A-Za-z_]/ && l ~ start && l !~ /;[ \t]*$/ && l !~ /^(#|\/\*| \*)/)
-				in_fn = 1
-			else
-				continue
+	if (fn == "") {
+		for (i = 1; i <= n; i++) {
+			body[++nbody] = lines[file, i]
+			bline[nbody] = i
 		}
-		body[++nbody] = l
-		bline[nbody] = i
-		if (fn != "" && l ~ /^}/)
-			in_fn = 0
+		return nbody ? "" : "no definition of " fn "() in " file
+	}
+	if (!(file in ndefl))
+		index_defs(file)
+	start = "(^|[^A-Za-z0-9_])" fn "[ \t]*\\("
+	# a plain name is in every line the pattern matches: index() first
+	plain = fn ~ /^[A-Za-z0-9_]+$/
+	nd = ndefl[file]
+	ne = nendl[file]
+	e = 1
+	last = 0
+	for (d = 1; d <= nd; d++) {
+		i = defl[file, d]
+		if (i <= last)
+			continue
+		l = lines[file, i]
+		if (plain && !index(l, fn) || l !~ start)
+			continue
+		while (e <= ne && endl[file, e] <= i)
+			e++
+		last = e <= ne ? endl[file, e] : n
+		for (j = i; j <= last; j++) {
+			body[++nbody] = lines[file, j]
+			bline[nbody] = j
+		}
 	}
 	return nbody ? "" : "no definition of " fn "() in " file
 }
@@ -873,6 +919,31 @@ function split_before(s) {
 	return s
 }
 
+# key's statements fill st[] and its neighbors from slot 1 to nst: note, for
+# every large key in the cache, how far from the start its own slots were
+# written over, so that putting it back ("in") copies only those; the slots
+# past nst keep what they held, as with a whole copy
+function loaded(key,    y) {
+	for (y in stale)
+		if (y != key && stale[y] < nst)
+			stale[y] = nst
+	if (nst >= 256)
+		stale[key] = 0
+}
+
+# the first escape of s that the header refuses (its letter), or ""; a
+# doubled backslash is a backslash, never the start of an escape
+function odd_escape(s,    i, n, c) {
+	n = length(s)
+	for (i = 1; i < n; i++)
+		if (substr(s, i, 1) == "\\") {
+			c = substr(s, ++i, 1)
+			if (index("bBdDsSwWy<>", c))
+				return c
+		}
+	return ""
+}
+
 BEGIN {
 	src = ENVIRON["SRC"] != "" ? ENVIRON["SRC"] : "../.."
 	overlay = ENVIRON["OVERLAY"]
@@ -925,7 +996,9 @@ op == "in" {
 	if (key in cn) {
 		nst = cn[key]
 		rootb = crootb[key]
-		for (k = 1; k <= nst; k++) {
+		# only the slots another load wrote since this one was in place
+		nstale = (key in stale) && stale[key] < nst ? stale[key] : nst
+		for (k = 1; k <= nstale; k++) {
 			st[k] = cst[key, k]
 			sfirst[k] = cfirst[key, k]
 			slast[k] = clast[key, k]
@@ -934,6 +1007,7 @@ op == "in" {
 			sblk[k] = cblk[key, k]
 			fnb[k] = cfnb[key, k]
 		}
+		loaded(key)
 		next
 	}
 	err = select(cur_file, fn)
@@ -953,6 +1027,7 @@ op == "in" {
 		cblk[key, k] = sblk[k]
 		cfnb[key, k] = fnb[k]
 	}
+	loaded(key)
 	if (ENVIRON["DUMP"] != "")
 		for (k = 1; k <= nst; k++)
 			printf "%s %d-%d d%d b%d [%s]: %s\n", where, sfirst[k], slast[k], sdepth[k], sblk[k], scond[k], st[k]
@@ -960,6 +1035,14 @@ op == "in" {
 }
 
 rule == "" || where == "" { printf "%s:%d: a check outside a rule or before its \"in\"\n", FILENAME, FNR; nfail++; nrules++; next }
+
+# an escape the header refuses (\b \B \d \D \s \S \w \W \y \< \>)
+(esc = odd_escape(arg)) != "" {
+	printf "%s:%d: the check holds \\%s, which awk reads as %s where other dialects read an operator\n", FILENAME, FNR, esc, (esc == "b" ? "a backspace" : "a plain \"" esc "\"")
+	nfail++
+	nrules++
+	next
+}
 
 { checks++ }
 

@@ -1,10 +1,11 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
 #
-# The tool's own tests: rules.awk on the small source in selftest/src, and
-# mutants.sh on a small tree of its own, with the answer each must give. A
-# pass that stops before its count line (an awk that dies on the way) fails
-# here, whatever it printed before.
+# The tool's own tests: rules.awk and the engine (rules-engine, which make
+# builds first) on the small source in selftest/src, and mutants.sh on a small
+# tree of its own, with the answer each must give. A pass that stops before
+# its count line (one that dies on the way) fails here, whatever it printed
+# before.
 cd "$(dirname "$0")" || exit 2
 fails=0 checks=0
 known=$(mktemp) || exit 2
@@ -35,32 +36,202 @@ expect "order: want exactly the line: $want_fail" [ "$(grep '^FAIL ' "$out")" = 
 expect "order: the pass does not end with \"source rules: 1 of 3 failed\"" [ "$(tail -n 1 "$out")" = "source rules: 1 of 3 failed" ]
 if [ "$show" = 1 ]; then echo "order output:"; sed 's/^/  /' "$out"; show=0; fi
 
-# mutants.sh on selftest/runner (a copy of the runner, the tool and the shared
-# verdict ../lib/mutant-verdict.sh in a scratch tree): one mutant the rules catch, one they miss, and one whose
-# rules pass dies after its first FAIL line (a stand-in awk ahead in PATH,
-# exit 134). The first is killed, the second survives, the third is
-# ABORTED with its log kept; the run ends non-zero and says so.
-mkdir "$fix/t" "$fix/lib" || exit 2
+# the same record through the engine: the same FAIL line, count and exit
+engine=$PWD/rules-engine
+[ -x "$engine" ] || { echo "no $engine (make rules-engine builds it)"; exit 2; }
+SRC=selftest/src KNOWN="$known" "$engine" selftest/order.rules > "$out" 2>&1
+rc=$?
+expect "order, engine: the pass exited 0 with a failing record" [ "$rc" = 1 ]
+expect "order, engine: want exactly the line: $want_fail" [ "$(grep '^FAIL ' "$out")" = "$want_fail" ]
+expect "order, engine: the pass does not end with \"source rules: 1 of 3 failed\"" [ "$(tail -n 1 "$out")" = "source rules: 1 of 3 failed" ]
+if [ "$show" = 1 ]; then echo "order output, engine:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a check holding an escape awk reads as a backspace or a plain character,
+# where other dialects read an operator: refused at once with its file and
+# line, by rules.awk and the engine alike; a doubled backslash before the
+# letter is no such escape
+esc=$fix/esc.rules
+for e in b B d D s S w W y '<' '>'; do
+	printf 'rule a check with an escape of its own is refused\nin order.c order_holds\nnever first\\%s\n' "$e" > "$esc"
+	if [ "$e" = b ]; then what='a backspace'; else what="a plain \"$e\""; fi
+	want="$esc:3: the check holds \\$e, which awk reads as $what where other dialects read an operator"
+	SRC=selftest/src KNOWN="$known" awk -f rules.awk "$esc" > "$out" 2>&1
+	rc=$?
+	SRC=selftest/src KNOWN="$known" "$engine" "$esc" > "$out.c" 2>&1
+	rc_c=$?
+	expect "escape \\$e: the pass exited $rc, not 1" [ "$rc" = 1 ]
+	expect "escape \\$e: want the line: $want" [ "$(head -n 1 "$out")" = "$want" ]
+	expect "escape \\$e: the pass does not end with \"source rules: 2 of 2 failed\"" [ "$(tail -n 1 "$out")" = "source rules: 2 of 2 failed" ]
+	expect "escape \\$e: the engine does not print and exit as rules.awk" sh -c '[ "$1" = "$2" ] && cmp -s "$3" "$3.c"' sh "$rc" "$rc_c" "$out"
+	if [ "$show" = 1 ]; then echo "escape \\$e output:"; sed 's/^/  /' "$out" "$out.c"; show=0; fi
+done
+printf 'rule a doubled backslash before the letter is no escape\nin order.c order_holds\nnever first\\\\b\n' > "$esc"
+SRC=selftest/src KNOWN="$known" awk -f rules.awk "$esc" > "$out" 2>&1
+rc=$?
+SRC=selftest/src KNOWN="$known" "$engine" "$esc" > "$out.c" 2>&1
+rc_c=$?
+expect "escape: a doubled backslash and b is refused" sh -c '[ "$1" = 0 ] && [ "$(tail -n 1 "$2")" = "source rules: 1 of 1 held" ]' sh "$rc" "$out"
+expect "escape, a doubled backslash: the engine does not print and exit as rules.awk" sh -c '[ "$1" = "$2" ] && cmp -s "$3" "$3.c"' sh "$rc" "$rc_c" "$out"
+rm -f "$out.c"
+
+# mutants.sh on selftest/runner (a copy of the runner, the engine and the
+# shared verdict ../lib/mutant-verdict.sh in a scratch tree): one mutant the
+# rules catch, one they miss, and one whose pass dies. The engine runs perl
+# for a record by hand; a stand-in perl ahead in PATH aborts the worker it
+# runs under on abort_here (signal 6, as a crash of the engine's own would).
+# The first is killed, the second survives, the third is ABORTED; the run
+# ends non-zero and says so.
+mkdir "$fix/t" "$fix/lib" "$fix/bin" || exit 2
 cp ../lib/mutant-verdict.sh "$fix/lib/" || exit 2
-cp mutants.sh rules.awk edit.awk "$fix/t/" || exit 2
+cp mutants.sh "$fix/t/" && cp "$engine" "$fix/t/rules-engine" || exit 2
 cp selftest/runner/runner.rules selftest/runner/runner.mutants "$fix/t/" || exit 2
 cp -R selftest/runner/src "$fix/src" || exit 2
 printf '#!/bin/sh\necho CONFIG_SELFTEST\n' > "$fix/t/known.sh"
-mkdir "$fix/bin" || exit 2
-real_awk=$(command -v awk) || exit 2
-printf '#!/bin/sh\nif [ -n "${OVERLAY:-}" ] && grep -q abort_here "$OVERLAY/runner.c" 2>/dev/null; then\n\techo "FAIL ./runner.rules:1: stand-in: the pass dies behind its first failure line"\n\texit 134\nfi\nexec "%s" "$@"\n' "$real_awk" > "$fix/bin/awk"
-chmod +x "$fix/bin/awk"
-PATH="$fix/bin:$PATH" SRC="$fix/src" MUTANT_ONLY=selftest- sh "$fix/t/mutants.sh" > "$out" 2>&1
+real_perl=$(command -v perl) || exit 2
+printf '#!/bin/sh\ncase $3 in\n*abort_here*) kill -ABRT $PPID; exit 1 ;;\n*kill_worker_here*) kill -KILL $PPID; exit 1 ;;\n*kill_engine_here*) kill -KILL $(ps -o ppid= -p $PPID) $PPID; exit 1 ;;\n*hang_here*) sleep 60 ;;\nesac\nexec "%s" "$@"\n' "$real_perl" > "$fix/bin/perl"
+chmod +x "$fix/bin/perl"
+run() {
+	t=$1 j=$2
+	shift 2
+	env PATH="$fix/bin:$PATH" SRC="$fix/src" MUTANT_ONLY=selftest- MUTANT_JOBS=$j "$@" sh "$fix/$t/mutants.sh" > "$out" 2>&1
+}
+# files the runner did not make, in SRC's root and beside the runner (one
+# named as its scratch directory is): the run leaves them, and SRC, as they were
+for f in "$fix/src/check.log" "$fix/src/mut-1.log" "$fix/t/mut-1.log" "$fix/t/mutant.mine"; do
+	echo "not the runner's" > "$f" || exit 2
+done
+tree() { (cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort); }
+tree "$fix/src" > "$fix/src.before"
+run t 1
 rc=$?
+expect "runner: a file it did not make is gone or changed" sh -c '
+	for f; do [ "$(cat "$f" 2>/dev/null)" = "not the runner'"'"'s" ] || exit 1; done' sh \
+	"$fix/src/check.log" "$fix/src/mut-1.log" "$fix/t/mut-1.log" "$fix/t/mutant.mine"
+expect "runner: SRC is not as it was before the run" sh -c '[ "$(cd "$1" && find . -type f -exec cksum {} + | LC_ALL=C sort)" = "$(cat "$2")" ]' sh "$fix/src" "$fix/src.before"
+expect "runner: a scratch directory of its own is left beside it (other than its logs)" sh -c '
+	cd "$1" && for d in mutant.*; do case $d in mutant.mine | mutant.logs.*) ;; *) exit 1 ;; esac; done' sh "$fix/t"
+rm -f "$fix/src/check.log" "$fix/src/mut-1.log" "$fix/t/mut-1.log" "$fix/t/mutant.mine" "$fix/src.before"
 expect "runner: the run exited 0 with an aborted mutant" [ "$rc" != 0 ]
 expect "runner: no \"killed   selftest-kill\" line with its FAIL line" grep -q '^killed   selftest-kill: the call taken out :: FAIL ./runner.rules:[0-9]*: ' "$out"
 expect "runner: no \"SURVIVED selftest-survive\" line" grep -qx 'SURVIVED selftest-survive: a statement the rule does not name changed' "$out"
-expect "runner: the dying pass is not ABORTED" grep -q '^ABORTED  selftest-abort: the pass dies behind its failure line (exit 134: the rules pass did not finish; log: ' "$out"
-expect "runner: the dying pass is counted as killed" sh -c '! grep -q "^killed   selftest-abort" "$1"' sh "$out"
+expect "runner: the dying pass is not ABORTED" grep -q '^ABORTED  selftest-abort: the pass dies behind its failure line (signal 6: the rules pass did not finish; log: ' "$out"
+expect "runner: no line for the worker that died" grep -qx 'worker 1 ended (signal 6) on mutant 3 (selftest-abort: the pass dies behind its failure line)' "$out"
 expect "runner: want the count \"1 of 3 mutants killed, 1 survived, 1 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 3 mutants killed, 1 survived, 1 aborted" ]
-log=$(sed -n 's/^ABORTED  selftest-abort: .*(exit 134: the rules pass did not finish; log: \(.*\))$/\1/p' "$out")
-expect "runner: the aborted mutant's log is not kept" grep -qs '^FAIL ./runner.rules:1: stand-in' "${log:-/nonexistent}"
-if [ "$show" = 1 ]; then echo "runner output:"; sed 's/^/  /' "$out"; fi
+log=$(sed -n 's/^ABORTED  selftest-abort: .*(signal 6: the rules pass did not finish; log: \(.*\))$/\1/p' "$out")
+expect "runner: the aborted mutant's log is not kept with its pass's log" sh -c '
+	[ "$(sed -n 1,2p "$1")" = "mutant selftest-abort: the pass dies behind its failure line
+aborted: signal 6: the rules pass did not finish" ] && grep -qx "== t.log" "$1"' sh "${log:-/nonexistent}"
+if [ "$show" = 1 ]; then echo "runner output:"; sed 's/^/  /' "$out"; show=0; fi
+cp "$out" "$fix/first"
+
+# MUTANT_ONLY by the name an ABORTED line gives: that mutant alone again
+run t 1 MUTANT_ONLY="selftest-abort: the pass dies behind its failure line"
+rc=$?
+expect "runner, the aborted mutant alone: the run exited 0" [ "$rc" != 0 ]
+expect "runner, the aborted mutant alone: other mutants ran" sh -c '[ "$(grep -cE "^(killed|SURVIVED|ABORTED|TIMEOUT|STALE) " "$1")" = 1 ] && grep -q "^ABORTED  selftest-abort: " "$1"' sh "$out"
+expect "runner, the aborted mutant alone: want the count \"0 of 1 mutants killed, 0 survived, 1 aborted\"" [ "$(tail -n 1 "$out")" = "0 of 1 mutants killed, 0 survived, 1 aborted" ]
+cp "$fix/first" "$out"
+
+# the report without the logs' places and the workers' numbers, which differ
+# from run to run
+report() {
+	sed -e 's/; log: [^)]*)/)/' -e '/^mutant logs: /d' -e '/^worker [0-9]* ended /d' "$1"
+}
+report "$out" > "$fix/one"
+
+# MUTANT_JOBS: two and three workers give the report of one, line for line
+for j in 2 3; do
+	run t $j
+	rc=$?
+	expect "runner, $j workers: the run exited 0 with an aborted mutant" [ "$rc" != 0 ]
+	report "$out" > "$fix/many"
+	expect "runner, $j workers: the report is not the one of one worker" cmp -s "$fix/one" "$fix/many"
+	if [ "$show" = 1 ]; then echo "runner output, $j workers:"; sed 's/^/  /' "$out"; show=0; fi
+done
+
+# copy <name> <file> <record>: $fix/<name>, the runner's tree with one more
+# file of records
+copy() {
+	cp -R "$fix/t" "$fix/$1" || exit 2
+	printf "$3" > "$fix/$1/$2"
+}
+
+# a worker that crashes first: its mutant is ABORTED and a new worker takes
+# the rest of its slice
+copy t4 a.mutants 'mutant selftest-crash: its worker crashes first\nfile runner.c\nperl s/second\\(\\);/abort_here();/\n'
+run t4 1
+rc=$?
+expect "runner, a crash first: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a crash first: it is not ABORTED" grep -q '^ABORTED  selftest-crash: its worker crashes first (signal 6: the rules pass did not finish; log: ' "$out"
+expect "runner, a crash first: the rest of its slice is not judged" grep -q '^killed   selftest-kill: the call taken out :: FAIL ' "$out"
+expect "runner, a crash first: want the count \"1 of 4 mutants killed, 1 survived, 2 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 1 survived, 2 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, a crash first:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a worker killed from outside (an out-of-memory kill): no new worker; its
+# mutant and the rest of its slice are ABORTED, every mutant counted
+copy t2 kill.mutants 'mutant selftest-dies: its worker is killed\nfile runner.c\nperl s/second\\(\\);/kill_worker_here();/\n'
+run t2 2
+rc=$?
+expect "runner, a worker killed: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a worker killed: no line for the worker" grep -qx 'worker 1 ended (signal 9) on mutant 1 (selftest-dies: its worker is killed)' "$out"
+expect "runner, a worker killed: its mutant is not ABORTED" grep -q '^ABORTED  selftest-dies: its worker is killed (no result: its run ended before it; log: ' "$out"
+expect "runner, a worker killed: the rest of its slice is not ABORTED" grep -q '^ABORTED  selftest-survive: a statement the rule does not name changed (no result: its run ended before it; log: ' "$out"
+expect "runner, a worker killed: the other worker's mutants are not judged" grep -q '^killed   selftest-kill: the call taken out :: FAIL ' "$out"
+expect "runner, a worker killed: want the count \"1 of 4 mutants killed, 0 survived, 3 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 0 survived, 3 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, a worker killed:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a pass that never ends (the stand-in sleeps on hang_here): the time limit
+# (MV_LIMIT, 3 s here) ends the engine and its workers; the mutants with no
+# result are TIMEOUT, the results that came in are judged, every mutant counted
+copy t3 hang.mutants 'mutant selftest-hangs: its pass never ends\nfile runner.c\nperl s/second\\(\\);/hang_here();/\n'
+run t3 2 MV_LIMIT=3
+rc=$?
+expect "runner, a pass that hangs: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a pass that hangs: it is not TIMEOUT" grep -q '^TIMEOUT  selftest-hangs: its pass never ends (no result when the limit of 3 s ended the run; log: ' "$out"
+expect "runner, a pass that hangs: the rest of its slice is not TIMEOUT" grep -q '^TIMEOUT  selftest-survive: a statement the rule does not name changed (no result when the limit of 3 s ended the run; log: ' "$out"
+expect "runner, a pass that hangs: the results that came in are not judged" grep -q '^killed   selftest-kill: the call taken out :: FAIL ' "$out"
+expect "runner, a pass that hangs: want the count \"1 of 4 mutants killed, 0 survived, 1 aborted, 2 timed out\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 0 survived, 1 aborted, 2 timed out" ]
+if [ "$show" = 1 ]; then echo "runner output, a pass that hangs:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a table short of its last row (a stand-in engine drops it) is no short count:
+# that mutant is ABORTED
+mkdir "$fix/t5" || exit 2
+cp -R "$fix/t/." "$fix/t5/" || exit 2
+mv "$fix/t5/rules-engine" "$fix/t5/real-engine" || exit 2
+printf '#!/bin/sh\n"$(dirname "$0")/real-engine" "$@" || exit\n[ -n "${MUTANT_TSV:-}" ] || exit 0\nawk '"'"'NR > 1 { print p } { p = $0 }'"'"' "$MUTANT_TSV" > "$MUTANT_TSV.x" && mv "$MUTANT_TSV.x" "$MUTANT_TSV"\n' > "$fix/t5/rules-engine"
+chmod +x "$fix/t5/rules-engine"
+run t5 1 MUTANT_ONLY=selftest-k
+rc=$?
+expect "runner, a short table: the run exited 0" [ "$rc" != 0 ]
+expect "runner, a short table: no line for it" grep -qx "the engine's table holds 0 results for 1 mutants" "$out"
+expect "runner, a short table: its last mutant is not ABORTED" grep -q '^ABORTED  selftest-kill: the call taken out (no result: its run ended before it; log: ' "$out"
+expect "runner, a short table: want the count \"0 of 1 mutants killed, 0 survived, 1 aborted\"" [ "$(tail -n 1 "$out")" = "0 of 1 mutants killed, 0 survived, 1 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, a short table:"; sed 's/^/  /' "$out"; show=0; fi
+
+# the engine killed mid-run (the stand-in perl kills its worker and the
+# worker's parent on the last mutant, as a kill of the whole run): what the
+# workers wrote is judged, every other mutant is ABORTED with no result, and
+# the run fails
+copy t6 z.mutants 'mutant selftest-engine-dies: the engine is killed\nfile runner.c\nperl s/second\\(\\);/kill_engine_here();/\n'
+run t6 1
+rc=$?
+expect "runner, the engine killed: the run exited 0" [ "$rc" != 0 ]
+expect "runner, the engine killed: no line for its end" grep -qx 'the engine ended with exit 137' "$out"
+expect "runner, the engine killed: what came in is not judged" sh -c 'grep -q "^killed   selftest-kill: the call taken out :: FAIL " "$1" && grep -qx "SURVIVED selftest-survive: a statement the rule does not name changed" "$1" && grep -q "^ABORTED  selftest-abort: the pass dies behind its failure line (signal 6: " "$1"' sh "$out"
+expect "runner, the engine killed: its last mutant is not ABORTED" grep -q '^ABORTED  selftest-engine-dies: the engine is killed (no result: its run ended before it; log: ' "$out"
+expect "runner, the engine killed: want the count \"1 of 4 mutants killed, 1 survived, 2 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 1 survived, 2 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, the engine killed:"; sed 's/^/  /' "$out"; show=0; fi
+
+# a mutant left out of the list (a fault put into a copy of the runner) fails
+# the count check
+cp -R "$fix/t" "$fix/dropped" || exit 2
+perl -0pi -e 's/(\t\t\tn=\$\(\(n \+ 1\)\)\n)(\t\t\tprintf )/$1\t\t\t[ "\$n" = 2 ] \&\& continue\n$2/' "$fix/dropped/mutants.sh"
+expect "runner, dropped: the fault does not apply to mutants.sh" sh -c '! cmp -s "$1" "$2"' sh "$fix/t/mutants.sh" "$fix/dropped/mutants.sh"
+run dropped 2
+rc=$?
+expect "runner, dropped: the run exited 0" [ "$rc" != 0 ]
+expect "runner, dropped: no line for the count" grep -qx '2 verdicts for 3 mutants' "$out"
+if [ "$show" = 1 ]; then echo "runner output, dropped:"; sed 's/^/  /' "$out"; show=0; fi
 
 if [ "$fails" != 0 ]; then
 	echo "rules.awk selftest: $fails of $checks checks failed"

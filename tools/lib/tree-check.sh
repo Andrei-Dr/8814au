@@ -8,6 +8,8 @@
 # not ended by "|| ..." or a later command), and prints no verdict line of
 # its own (no bare "killed", "SURVIVED", "ABORTED", "STALE" or "NOBUILD" by
 # echo or printf, where a kill could be counted without its failure line).
+# A runner that judges in one batch (mv_judge_all) hands it the names of all
+# its mutants as well, so that a mutant with no result is judged, not dropped.
 # It reads the text only: an exit taken on some path before the summary is
 # for review to see.
 # tree-check.sh [<dir>]: the runners under <dir> (default: tools/)
@@ -26,6 +28,9 @@ for f in */mutants.sh; do
 	[ -n "$why" ] || { printf '%s\n' "$last" | grep -Eq '^[[:space:]]*mv_summary([[:space:]]|$)' &&
 		! printf '%s\n' "$last" | grep -Eq '\|\||;'; } || why="does not end with mv_summary as its last command: $(printf '%s' "$last" | cut -c1-60)"
 	[ -n "$why" ] || ! grep -Eq "$verdict" "$f" || why="prints a verdict of its own: $(grep -nE "$verdict" "$f" | head -1 | cut -c1-80)"
+	[ -n "$why" ] || ! grep -E '(^|[;&|[:space:]])mv_judge_all([[:space:]]|$)' "$f" |
+		grep -vqE '(^|[;&|[:space:]])mv_judge_all[[:space:]]+[^[:space:]#;&|]+[[:space:]]+[^[:space:]#;&|]+' ||
+		why="calls mv_judge_all without the names of its mutants"
 	if [ -n "$why" ]; then
 		echo "FAIL $f: $why"
 		fail=$((fail + 1))
