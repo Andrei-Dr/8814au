@@ -47,6 +47,71 @@ static u8 _is_fw_read_cmd_down(_adapter *padapter, u8 msgbox_num)
 }
 
 
+/* what became of one firmware command: ethtool -S h2c_* (struct rtw_h2c_stat) */
+enum rtw_h2c_fate {
+	RTW_H2C_SENT,
+	RTW_H2C_DROP_NOTREADY,
+	RTW_H2C_DROP_LEN,
+	RTW_H2C_DROP_REMOVED,
+	RTW_H2C_DROP_BUSY,
+};
+
+static void rtw_h2c_account(_adapter *adapter, u8 id, enum rtw_h2c_fate fate)
+{
+	struct rtw_h2c_stat *s = &adapter_to_dvobj(adapter)->h2c_stat;
+
+	switch (fate) {
+	case RTW_H2C_SENT:
+		atomic64_inc(&s->sent);
+		return;
+	case RTW_H2C_DROP_NOTREADY:
+		atomic64_inc(&s->drop_notready);
+		break;
+	case RTW_H2C_DROP_LEN:
+		atomic64_inc(&s->drop_len);
+		break;
+	case RTW_H2C_DROP_REMOVED:
+		atomic64_inc(&s->drop_removed);
+		break;
+	case RTW_H2C_DROP_BUSY:
+		atomic64_inc(&s->drop_busy);
+		break;
+	}
+	/* the commands whose loss leaves the firmware's rate control or TX report on stale input */
+	if (id == H2C_MACID_CFG || id == H2C_RA_MASK_3SS)
+		atomic64_inc(&s->drop_ra);
+	else if (id == H2C_RSSI_SETTING)
+		atomic64_inc(&s->drop_rssi);
+	else if (id == H2C_AP_REQ_TXRPT)
+		atomic64_inc(&s->drop_txrpt);
+}
+
+/* one poll for a free mailbox took NS nanoseconds; under h2c_fwcmd_mutex, so the maximum needs no lock */
+static void rtw_h2c_wait_account(_adapter *adapter, u64 ns)
+{
+	struct rtw_h2c_stat *s = &adapter_to_dvobj(adapter)->h2c_stat;
+
+	atomic64_add(ns, &s->wait_ns_total);
+	if (ns > (u64)atomic64_read(&s->wait_ns_max))
+		atomic64_set(&s->wait_ns_max, ns);
+}
+
+/*
+ * A full mailbox is logged at warning level, at most once a second. The level
+ * is checked first, so a line the level hides does not use up the second's
+ * one; a build without the driver's log has neither.
+ */
+static bool rtw_h2c_busy_log_ok(void)
+{
+#ifdef CONFIG_RTW_DEBUG
+	static DEFINE_RATELIMIT_STATE(busy_rs, HZ, 1);
+
+	return _DRV_WARNING_ <= rtw_drv_log_level && __ratelimit(&busy_rs);
+#else
+	return false;
+#endif
+}
+
 /*****************************************
 * H2C Msg format :
 * 0x1DF - 0x1D0
@@ -67,6 +132,11 @@ s32 FillH2CCmd_8814(PADAPTER padapter, u8 ElementID, u32 CmdLen, u8 *pCmdBuffer)
 	u32	h2c_cmd = 0;
 	u32	h2c_cmd_ex = 0;
 	s32 ret = _FAIL;
+	/* why the command did not go, for the account at exit (rtw_h2c_account()) */
+	enum rtw_h2c_fate fate = RTW_H2C_DROP_LEN;
+	/* the wait for a free mailbox (rtw_h2c_wait_account()) */
+	s64 t0;
+	u8 down;
 
 
 	padapter = GET_PRIMARY_ADAPTER(padapter);
@@ -75,29 +145,40 @@ s32 FillH2CCmd_8814(PADAPTER padapter, u8 ElementID, u32 CmdLen, u8 *pCmdBuffer)
 
 	if (pHalData->bFWReady == _FALSE) {
 		/* RTW_INFO("FillH2CCmd_8814(): return H2C cmd because fw is not ready\n"); */
+		rtw_h2c_account(padapter, ElementID, RTW_H2C_DROP_NOTREADY);
 		return ret;
 	}
 
 	_enter_critical_mutex_lock(&(adapter_to_dvobj(padapter)->h2c_fwcmd_mutex), NULL);
 
 
-	if (!pCmdBuffer)
-		goto exit;
-
-	if (CmdLen > RTL8814_MAX_CMD_LEN) {
-		RTW_WARN("%s, CmdLen: %d > %d, return!\n", __func__, CmdLen, RTL8814_MAX_CMD_LEN);
+	if (!pCmdBuffer) {
+		fate = RTW_H2C_DROP_LEN;
 		goto exit;
 	}
 
-	if (rtw_is_surprise_removed(padapter))
+	if (CmdLen > RTL8814_MAX_CMD_LEN) {
+		RTW_WARN("%s, CmdLen: %d > %d, return!\n", __func__, CmdLen, RTL8814_MAX_CMD_LEN);
+		fate = RTW_H2C_DROP_LEN;
 		goto exit;
+	}
+
+	if (rtw_is_surprise_removed(padapter)) {
+		fate = RTW_H2C_DROP_REMOVED;
+		goto exit;
+	}
 
 	/* pay attention to if  race condition happened in  H2C cmd setting. */
 	do {
 		h2c_box_num = pHalData->LastHMEBoxNum;
 
-		if (!_is_fw_read_cmd_down(padapter, h2c_box_num)) {
-			RTW_INFO(" fw read cmd failed...\n");
+		t0 = ktime_to_ns(ktime_get());
+		down = _is_fw_read_cmd_down(padapter, h2c_box_num);
+		rtw_h2c_wait_account(padapter, ktime_to_ns(ktime_get()) - t0);
+		if (!down) {
+			if (rtw_h2c_busy_log_ok())
+				RTW_WARN("firmware command 0x%02x dropped: mailbox %u still full after its poll\n", ElementID, h2c_box_num);
+			fate = RTW_H2C_DROP_BUSY;
 			goto exit;
 		}
 
@@ -141,6 +222,7 @@ s32 FillH2CCmd_8814(PADAPTER padapter, u8 ElementID, u32 CmdLen, u8 *pCmdBuffer)
 	ret = _SUCCESS;
 
 exit:
+	rtw_h2c_account(padapter, ElementID, ret == _SUCCESS ? RTW_H2C_SENT : fate);
 
 	_exit_critical_mutex(&(adapter_to_dvobj(padapter)->h2c_fwcmd_mutex), NULL);
 

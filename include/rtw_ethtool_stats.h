@@ -220,6 +220,24 @@ RTW_STAT(tx_report_timeouts, counter, device, events, firmware, tx_rpt_timeouts)
 
 /* the start of the firmware's rate adaptation for a peer (rtw_phydm_ra_registed()) */
 RTW_STAT(ra_reg_rssi_unknown, counter, device, events, host, ATOMIC_READ(&GET_HAL_DATA(self)->ra_reg_rssi_unknown))	/* registrations of a peer none of whose frames was measured yet: it starts at level 0, not at the level of its signal */
+/*
+ * The firmware commands (H2C) of the device since it was probed: every one
+ * the driver hands the firmware's mailbox (rate masks, RSSI, media status,
+ * TX report requests, power save, beacon and keep-alive control), as sent or
+ * under the reason it was dropped. A dropped command is not tried again. The
+ * wait is the poll for a free mailbox, under the command mutex every other
+ * command waits on.
+ */
+RTW_STAT(h2c_sent, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.sent))	/* commands written to a mailbox; the writes' USB status is not checked, so a command whose mailbox write failed counts here too */
+RTW_STAT(h2c_drop_busy, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_busy))	/* dropped: the mailbox was still full after its poll */
+RTW_STAT(h2c_drop_notready, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_notready))	/* dropped: the firmware was not ready (not yet downloaded, or stopped) */
+RTW_STAT(h2c_drop_len, counter, device, events, host, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_len))	/* dropped: no buffer, or longer than a mailbox takes */
+RTW_STAT(h2c_drop_removed, counter, device, events, usb, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_removed))	/* dropped: the device was gone */
+RTW_STAT(h2c_drop_ra, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_ra))	/* of the drops, the rate mask commands (0x40, 0x46) */
+RTW_STAT(h2c_drop_rssi, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_rssi))	/* of the drops, the RSSI updates (0x42) */
+RTW_STAT(h2c_drop_txrpt, counter, device, events, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.drop_txrpt))	/* of the drops, the TX report requests (0x43) */
+RTW_STAT(h2c_wait_ns_total, counter, device, ns, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.wait_ns_total))	/* ns of CLOCK_MONOTONIC polling for a free mailbox: over h2c_sent plus h2c_drop_busy, the mean */
+RTW_STAT(h2c_wait_ns_max, gauge, device, ns, firmware, atomic64_read(&adapter_to_dvobj(self)->h2c_stat.wait_ns_max))	/* the longest such poll, ns */
 
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 /* the adaptive RX aggregation of the device (rtw_rx_agg.h) */
@@ -244,6 +262,30 @@ RTW_STAT(tx_inject_req_ignored, counter, interface, frames, policy, ATOMIC_READ(
 /* the beamformee state */
 RTW_STAT(bf_su_bfee, gauge, device, stations, policy, rtw_phydm_su_bfee_peers(self))	/* beamformer peers that have an entry (we are their beamformee) */
 RTW_STAT(bf_ndpa_rx, counter, interface, frames, air, self->mlmeextpriv.ndpa_rx_cnt)	/* sounding announcements linked stations addressed to us */
+
+/*
+ * The firmware's rate-adaptation reports (C2H 0x0C) since the adapter was
+ * probed, of every station it reports on: the firmware's own rate control,
+ * read as it decides. A report gives the reason for its last decision, the
+ * rate (its streams here) and, when 7 bytes or longer, the PER and the width.
+ * The reason rows count byte 3's six named values; a report with any other
+ * (0 among them) counts in ra_reports only, as one shorter than 7 bytes does
+ * in the width rows. Reports of a 4-stream rate count in no stream row.
+ */
+RTW_STAT(ra_reports, counter, device, events, firmware, ra.reports)	/* rate-adaptation reports from the firmware */
+RTW_STAT(ra_per, gauge, device, index, air, ra.per)	/* the packet error ratio of the last report that carried one, as the firmware gives it (taken as 1 % per unit, not confirmed); 255 before any did */
+RTW_STAT(ra_rsn_fixed, counter, device, events, policy, ra.rsn[RTW_RA_RSN_FIXED])	/* reports of a fixed rate (reason 0xff) */
+RTW_STAT(ra_rsn_try_ok, counter, device, events, policy, ra.rsn[RTW_RA_RSN_TRY_OK])	/* reports of a try at a higher rate that succeeded (reason 1) */
+RTW_STAT(ra_rsn_try_fail, counter, device, events, policy, ra.rsn[RTW_RA_RSN_TRY_FAIL])	/* reports of a try that failed, tried again (reason 2) */
+RTW_STAT(ra_rsn_rate_back, counter, device, events, policy, ra.rsn[RTW_RA_RSN_RATE_BACK])	/* reports of a step back to a lower rate (reason 3) */
+RTW_STAT(ra_rsn_start_rssi, counter, device, events, policy, ra.rsn[RTW_RA_RSN_START_RSSI])	/* reports of a start rate chosen by the RSSI (reason 4) */
+RTW_STAT(ra_rsn_try, counter, device, events, policy, ra.rsn[RTW_RA_RSN_TRY])	/* reports of a try rate (reason 5) */
+RTW_STAT(ra_nss1, counter, device, events, policy, ra.nss[0])	/* reports of a 1-stream rate, legacy rates included */
+RTW_STAT(ra_nss2, counter, device, events, policy, ra.nss[1])	/* reports of a 2-stream rate */
+RTW_STAT(ra_nss3, counter, device, events, policy, ra.nss[2])	/* reports of a 3-stream rate */
+RTW_STAT(ra_bw20, counter, device, events, policy, ra.bw[0])	/* reports at 20 MHz */
+RTW_STAT(ra_bw40, counter, device, events, policy, ra.bw[1])	/* reports at 40 MHz */
+RTW_STAT(ra_bw80, counter, device, events, policy, ra.bw[2])	/* reports at 80 MHz */
 
 /* the gain control (DIG), device-wide; dig_fa, dig_cca and dig_bcn are the counts of its last 2 s period, replaced at each one */
 RTW_STAT(dig_igi, gauge, device, index, policy, dig.igi)	/* initial gain index in force */
@@ -349,6 +391,27 @@ RTW_STAT(phydm_ticked, gauge, device, flag, host, tele.ticked)	/* 1 once the tic
 RTW_STAT(phydm_fa_fresh, gauge, device, flag, host, tele.fa_fresh)	/* 1 when the last copy refreshed the fa_*, cca_* and crc_* counts and the edcca_on flag: 0 means ODM_BB_FA_CNT is off in the ability mask, so they hold their values from the last copy that refreshed them while the other rows keep updating */
 
 /*
+ * The MAC's own receive counters as running totals (rtw_mac_rxcnt.h): what
+ * the chip received after the baseband, before the host took it off the bus.
+ * Read by the watchdog every 2 s while the firmware is awake and only while
+ * rtw_mac_rx_counters is 1; 0 rows and a still mac_rx_reads say nobody
+ * asked. Each total starts from a base at every hardware init and when the
+ * parameter is set again, so the totals cover the reads, not the time in
+ * between. In monitor mode, where the receive filter passes every frame, the
+ * OK totals against the frames a capture got say how complete it is.
+ */
+RTW_STAT(mac_rx_ok_cck, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_OK_CCK])	/* CCK frames the MAC received with a good FCS; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_ok_ofdm, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_OK_OFDM])	/* legacy OFDM frames (neither HT nor VHT) the MAC received with a good FCS; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_ok_ht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_OK_HT])	/* HT MPDUs the MAC received with a good FCS, aggregated or not; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_ok_vht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_OK_VHT])	/* VHT MPDUs the MAC received with a good FCS; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_crc_err_cck, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_CCK])	/* CCK frames the MAC received with an FCS error; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_crc_err_ofdm, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_OFDM])	/* legacy OFDM frames (neither HT nor VHT) the MAC received with an FCS error; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_crc_err_ht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_HT])	/* HT MPDUs the MAC received with an FCS error; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_crc_err_vht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_VHT])	/* VHT MPDUs the MAC received with an FCS error; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_fifo_drop, counter, device, MPDUs, usb, mac_rx.total[RTW_MAC_RXCNT_FIFO_DROP])	/* frames the MAC dropped with its receive FIFO full: the bus did not take them off in time; only while rtw_mac_rx_counters=1 */
+RTW_STAT(mac_rx_reads, counter, device, events, host, mac_rx.reads)	/* watchdog ticks that read the counters into these totals, since the adapter was probed; only while rtw_mac_rx_counters=1. A tick whose read failed is none, and power save skips ticks: the frames of those periods are in no total. MP mode and a DBG_RX_COUNTER_DUMP build reset the counters, and the totals then gain about a lap at each reset. Each tick is 19 control transfers on the command thread, which commands queued behind it wait for */
+
+/*
  * The carrier frequency offset: the average phydm itself worked out for
  * its last tracked period, in kHz, signed (a negative value is two's
  * complement in the u64 the row carries). It comes off received frames and
@@ -417,6 +480,23 @@ RTW_STAT(rx_mon_nophyst_single, counter, interface, frames, firmware, rtw_mon_am
  */
 RTW_STAT(reg_chplan, gauge, device, code, policy, rtw_regd_applied_chplan(reg))	/* the channel plan in force: Realtek's channel plan ID */
 RTW_STAT(reg_country, gauge, device, code, policy, rtw_regd_applied_country(reg))	/* the country whose channel plan is in force: its two letters as one number, the first times 256 plus the second; 0 when the plan was chosen by its ID */
+
+/*
+ * The hardware channel switches of the device (set_channel_bwmode()), every
+ * one whatever asked for it: a monitor hop, a scan's next channel, a join, a
+ * channel switch announcement. Their time is that of the HAL switch alone,
+ * in ns of CLOCK_MONOTONIC: the retune, the width, the TX power tables, a
+ * calibration when one is due, the receiver re-arm; not the request's way to
+ * the command thread and back. The channel the hardware init sets and the
+ * switches of MP mode (hal_mp.c) go around it and are not counted. A
+ * request the PHY returns from without programming the hardware (the
+ * channel, width and offsets already in force with no IQK owed, an illegal
+ * channel, a device that cannot run) is no switch: neither counted nor
+ * timed. A call that only runs an IQK the PHY owed counts as one.
+ */
+RTW_STAT(ch_switch_count, counter, device, events, policy, atomic64_read(&adapter_to_dvobj(self)->ch_switch_cnt))	/* hardware channel switches since the adapter was probed: calls that programmed the hardware, not requests (a request for the channel, width and offsets in force is none) */
+RTW_STAT(ch_switch_ns_total, counter, device, ns, host, atomic64_read(&adapter_to_dvobj(self)->ch_switch_ns_total))	/* ns spent inside those switches: the total over ch_switch_count is the mean */
+RTW_STAT(ch_switch_ns_max, gauge, device, ns, host, atomic64_read(&adapter_to_dvobj(self)->ch_switch_ns_max))	/* the longest of those switches, ns */
 
 #undef RTW_STAT
 #undef RTW_STAT_RX_DROP

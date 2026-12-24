@@ -99,7 +99,20 @@ class Case(unittest.TestCase):
                 f.write(text)
 
     def backend(self, name='mon0', **kw):
+        kw.setdefault('ethtool_stats', self.mac.stats)
         return PacketBackend(name, sysfs=self.sysfs, **kw)
+
+    @property
+    def mac(self):
+        if not hasattr(self, '_mac'):
+            self._mac = MacAnswers()
+        return self._mac
+
+    def wiphy(self, name, phy):
+        """Put interface NAME on the wiphy PHY, as sysfs shows it (its phy80211 link)."""
+        target = '%s/../ieee80211/%s' % (self.sysfs, phy)
+        os.makedirs(target, exist_ok=True)
+        os.symlink(target, '%s/%s/phy80211' % (self.sysfs, name))
 
     def refused(self, code, name='mon0', **kw):
         with self.assertRaises(CaptureError) as caught:
@@ -107,6 +120,35 @@ class Case(unittest.TestCase):
         self.assertEqual(caught.exception.code, code)
         self.assertEqual(caught.exception.transport, {'kind': 'packet'})
         return caught.exception
+
+
+MAC_NAMES = ['rx_urb_ok', 'mac_rx_ok_cck', 'mac_rx_ok_ofdm', 'mac_rx_ok_ht', 'mac_rx_ok_vht',
+             'mac_rx_fifo_drop', 'mac_rx_reads']
+
+
+class MacAnswers(object):
+    """ethtool -S as the backend asks it: per interface, an answer (names, values), an exception, or nothing
+    (EOPNOTSUPP, the monitor vif the driver gives no ethtool operations)."""
+
+    def __init__(self):
+        from rtl8814au.transport import TransportError
+        self.by = {}
+        self.asked = []
+        self.log = None
+        self._none = TransportError(errno.EOPNOTSUPP, 'no ethtool statistics')
+
+    def totals(self, name, ofdm=0, fifo=0, reads=0, names=MAC_NAMES):
+        values = {'mac_rx_ok_ofdm': ofdm, 'mac_rx_fifo_drop': fifo, 'mac_rx_reads': reads}
+        self.by[name] = (list(names), [values.get(n, 0) for n in names])
+
+    def stats(self, name):
+        self.asked.append(name)
+        if self.log is not None:
+            self.log.append('ethtool %s' % name)
+        out = self.by.get(name, self._none)
+        if isinstance(out, BaseException):
+            raise out
+        return out
 
 
 class Interface(Case):
@@ -173,6 +215,14 @@ class Open(Case):
         self.assertIsNone(be.rx_dropped())
         be.close()
 
+    def test_the_mac_totals_are_read_before_delivery_starts(self):
+        # read at the open with the interface's own drop counter: the window starts where delivery does
+        be = self.backend(ethtool_stats=self.mac.stats)
+        self.mac.log = self.world.log
+        be.open(65536, 4, 25, PROGRAM)
+        self.assertLess(self.world.log.index('ethtool mon0'), self.world.log.index('bind'))
+        be.close()
+
     def test_a_step_that_fails_undoes_the_steps_before_it(self):
         codes = {'socket': 'kernel', 'version': 'kernel', 'rx_ring': 'kernel', 'mmap': 'kernel',
                  'attach': 'kernel', 'bind': 'kernel'}
@@ -223,6 +273,61 @@ class Open(Case):
         log = self.world.log
         self.assertLess(log.index('attach'), log.index('bind'))
         self.assertLess(log.index('mmap'), log.index('bind'))
+
+
+class MacTotals(Case):
+    """The MAC's receive totals of the capture's window: read at the open and at mac_rx() (the close)."""
+
+    def opened(self, name='mon0'):
+        be = self.backend(name)
+        be.open(65536, 4, 25, PROGRAM)
+        self.addCleanup(be.close)
+        return be
+
+    def test_the_window_is_the_close_minus_the_open(self):
+        self.mac.totals('mon0', ofdm=100, fifo=1, reads=10)
+        be = self.opened()
+        self.mac.totals('mon0', ofdm=350, fifo=4, reads=12)
+        self.assertEqual(be.mac_rx(), ({'received': 250, 'fifo_dropped': 3, 'reads': 2}, None))
+
+    def test_a_vif_without_ethtool_reads_an_interface_of_its_own_wiphy(self):
+        # the counters are the device's: any interface of the same wiphy answers for them, one of another never
+        self.interface('wlan0', kind=1)
+        self.interface('wlan1', kind=1)
+        self.wiphy('mon0', 'phy3')
+        self.wiphy('wlan0', 'phy3')
+        self.wiphy('wlan1', 'phy4')
+        self.mac.totals('wlan0', ofdm=10, reads=1)
+        self.mac.totals('wlan1', ofdm=99999, reads=99)
+        be = self.opened()
+        self.mac.totals('wlan0', ofdm=40, reads=2)
+        self.assertEqual(be.mac_rx(), ({'received': 30, 'fifo_dropped': 0, 'reads': 1}, None))
+        self.assertEqual(self.mac.asked, ['mon0', 'wlan0', 'mon0', 'wlan0'])
+
+    def test_no_interface_that_answers_is_said_with_the_errors_text(self):
+        be = self.opened()
+        counts, why = be.mac_rx()
+        self.assertIsNone(counts)
+        self.assertEqual(why['code'], 'no_ethtool')
+        self.assertIn('no ethtool statistics', why['reason'])
+
+    def test_a_module_without_the_rows_is_said(self):
+        self.mac.totals('mon0', names=['rx_urb_ok'])
+        be = self.opened()
+        self.assertEqual(be.mac_rx()[1]['code'], 'no_rows')
+
+    def test_a_failed_read_is_a_reason_not_an_exception(self):
+        self.mac.totals('mon0', reads=1)
+        be = self.opened()
+        self.mac.by['mon0'] = OSError(errno.EIO, 'Input/output error')
+        counts, why = be.mac_rx()
+        self.assertIsNone(counts)
+        self.assertEqual(why['code'], 'no_ethtool')
+        self.mac.by['mon0'] = ImportError('no module named pyroute2')
+        self.assertEqual(be.mac_rx()[1]['code'], 'no_ethtool')
+
+    def test_before_the_open_there_is_no_window(self):
+        self.assertEqual(self.backend().mac_rx()[1]['code'], 'open')
 
 
 class StatisticsRead(unittest.TestCase):

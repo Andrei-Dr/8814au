@@ -5831,6 +5831,146 @@ mutant regression 2584 (tdls-rx.rules): a Teardown on a link that is set up, key
 file core/rtw_xmit.c
 perl s/if \(!_rtw_memcmp\(pattrib->ra, get_bssid\(pmlmepriv\), ETH_ALEN\)\) \{/if (0) {/
 
+mutant regression 3000 (mac-rxcnt.rules): the read of the MAC's receive counters resets them with every selection
+file hal/hal_com.c
+perl s/(\t\twant = rtw_mac_rxcnt_select\(reg, sel\);\n)/$1\t\twant |= RXERR_RPT_RST;\n/
+
+mutant regression 3001 (mac-rxcnt.rules): a reading that came back under another selection is taken as the counter's
+file hal/hal_com.c
+perl s/\t\tif \(\(reg \^ want\) & RTW_MAC_RXCNT_SEL_FIELD\)\n\t\t\tcontinue;\n//
+
+mutant regression 3002 (mac-rxcnt.rules): the tick adds readings taken across a hardware init
+file hal/hal_com.c
+perl s/\tif \(r->gen == gen\) \{\n\t\tfor \(i = 0; i < RTW_MAC_RXCNT_NUM; i\+\+\) \{/\tif (1) {\n\t\tfor (i = 0; i < RTW_MAC_RXCNT_NUM; i++) {/
+
+mutant regression 3003 (mac-rxcnt.rules): the watchdog reads the counters with the parameter 0
+file hal/hal_com.c
+perl s/\tif \(!READ_ONCE\(rtw_mac_rx_counters\)\) \{\n\t\tif \(READ_ONCE\(r->looking\)\)\n\t\t\trtw_hal_mac_rxcnt_rebase\(adapter\);\n\t\treturn;\n\t\}\n/\tif (!READ_ONCE(rtw_mac_rx_counters)) {\n\t\tif (READ_ONCE(r->looking))\n\t\t\trtw_hal_mac_rxcnt_rebase(adapter);\n\t}\n/
+
+mutant regression 3004 (mac-rxcnt.rules): the parameter is on by default
+file os_dep/linux/os_intfs.c
+perl s/\nint rtw_mac_rx_counters = 0;\n/\nint rtw_mac_rx_counters = 1;\n/
+
+mutant regression 3005 (mac-rxcnt.rules): a hardware init lets the watchdog run before the totals take a new base
+file hal/hal_intf.c
+perl s/(\t\t\/\* the chip's counters started over with it[^\n]*\n)\t\trtw_hal_mac_rxcnt_rebase\(padapter\);\n\t\trtw_set_hw_init_completed\(padapter, _TRUE\);\n/$1\t\trtw_set_hw_init_completed(padapter, _TRUE);\n\t\trtw_hal_mac_rxcnt_rebase(padapter);\n/
+
+mutant regression 3006 (mac-rxcnt.rules): ethtool's reader of the totals reads the register itself
+file hal/hal_com.c
+perl s/\t\tout->reads = r->reads;\n/\t\tout->reads = rtw_read32(adapter, REG_RXERR_RPT);\n/
+
+mutant regression 3007 (mac-rxcnt.rules): the watchdog reads the counters while the firmware sleeps
+file hal/rtl8814a/rtl8814a_dm.c
+perl s/(\t\trtw_hal_check_rxfifo_full\(Adapter\);\n)\t\t\/\* the MAC's receive counters[^\n]*\n\t\trtw_hal_mac_rxcnt_tick\(Adapter\);\n/$1/; s/(\n\trtw_phydm_watchdog\(Adapter, in_lps\);\n)/$1\trtw_hal_mac_rxcnt_tick(Adapter);\n/
+
+mutant regression 3008 (mac-rxcnt.rules): a rebase does not count itself, so a tick that read before it adds after it
+file hal/hal_com.c
+perl s/\tWRITE_ONCE\(r->gen, r->gen \+ 1\);\n//
+
+mutant regression 3009 (mac-rxcnt.rules): the debug dump selects the counters its own way again
+file hal/hal_com.c
+perl s/\trtw_hal_mac_rxcnt_read\(padapter, c, RTW_MAC_RXCNT_ALL\);\n/\tphy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x3);\n\trtw_hal_mac_rxcnt_read(padapter, c, RTW_MAC_RXCNT_ALL);\n/
+
+mutant regression 3010 (ch-switch-cost.rules): the time of a switch takes in the wait for the switch's lock
+file core/rtw_wlan_util.c
+perl s/(\t_enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->setch_mutex\), NULL\);\n)/\tt0 = ktime_to_ns(ktime_get());\n$1/; s/\t\tt0 = ktime_to_ns\(ktime_get\(\)\);\n(\t\trtw_hal_set_chnl_bw\()/$1/
+
+mutant regression 3011 (ch-switch-cost.rules): the longest switch is the last one
+file core/rtw_wlan_util.c
+perl s/\tif \(ns > \(u64\)atomic64_read\(&d->ch_switch_ns_max\)\)\n\t\tatomic64_set/\tif (1)\n\t\tatomic64_set/
+
+mutant regression 3012 (ch-switch-cost.rules): a switch is accounted twice
+file core/rtw_wlan_util.c
+perl s/(\t\trtw_ch_switch_account\(adapter_to_dvobj\(padapter\), ktime_to_ns\(ktime_get\(\)\) - t0\);\n)/$1$1/
+
+mutant regression 3013 (ch-switch-cost.rules): the account divides a 64-bit time into microseconds
+file core/rtw_wlan_util.c
+perl s/\tatomic64_add\(ns, &d->ch_switch_ns_total\);/\tatomic64_add(ns \/ 1000, \&d->ch_switch_ns_total);/
+
+mutant regression 3014 (ra-rpt.rules): a report is accounted only when its station is active
+file hal/phydm/phydm_rainfo.c
+perl s/\n#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n\t\/\* ethtool -S ra_\*[^\n]*\n\trtw_hal_ra_rpt_account\([^\n]*\n#endif\n//; s/(\t\tsta->ra_info\.curr_tx_rate_valid = 1;\n)/$1\t\trtw_hal_ra_rpt_account((_adapter *)dm->adapter, cmd_buf[3], phydm_rate_to_num_ss(dm, rate_idx), ra_ratio, curr_bw);\n/
+
+mutant regression 3015 (ra-rpt.rules): a report is accounted before its PER and width are read
+file hal/phydm/phydm_rainfo.c
+perl s/\n#if \(DM_ODM_SUPPORT_TYPE == ODM_CE\)\n(\t\/\* ethtool -S ra_\*[^\n]*\n\trtw_hal_ra_rpt_account\([^\n]*\n)#endif\n//; $acc = $1; s/(\tif \(cmd_len >= 7\) \{\n)/$acc$1/
+
+mutant regression 3016 (ra-rpt.rules): the account adds outside the record's lock
+file hal/hal_com.c
+perl s/\twrite_seqlock\(&r->seq\);\n\trtw_ra_rpt_add\(&r->acc, reason, nss, per, bw\);\n/\trtw_ra_rpt_add(&r->acc, reason, nss, per, bw);\n\twrite_seqlock(&r->seq);\n/
+
+mutant regression 3017 (ra-rpt.rules): the record is set up after the firmware can report
+file hal/hal_intf.c
+perl s/\t\t\/\* the rate-adaptation totals, before the firmware can report \(rtw_ra_rpt\.h\) \*\/\n\t\trtw_hal_ra_rpt_setup\(padapter\);\n//
+
+mutant regression 3018 (ra-rpt.rules): the account re-inits the totals
+file hal/hal_com.c
+perl s/(\twrite_seqlock\(&r->seq\);\n)(\trtw_ra_rpt_add\(&r->acc, reason, nss, per, bw\);\n)/$1\tif (reason == 0)\n\t\trtw_ra_rpt_init(&r->acc);\n$2/
+
+mutant regression 3019 (h2c-acct.rules): a command the firmware was not ready for is not accounted
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/\t\trtw_h2c_account\(padapter, ElementID, RTW_H2C_DROP_NOTREADY\);\n//
+
+mutant regression 3020 (h2c-acct.rules): a full mailbox's drop is accounted under the reason it was initialized to
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/\t\t\tfate = RTW_H2C_DROP_BUSY;\n//
+
+mutant regression 3021 (h2c-acct.rules): the wait for a mailbox takes in the wait for the command mutex
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/(\t_enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->h2c_fwcmd_mutex\), NULL\);\n)/\tt0 = ktime_to_ns(ktime_get());\n$1/; s/\t\tt0 = ktime_to_ns\(ktime_get\(\)\);\n(\t\tdown = )/$1/
+
+mutant regression 3022 (h2c-acct.rules): a full mailbox is logged without a rate limit
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/ && __ratelimit\(&busy_rs\);/;/
+
+mutant regression 3023 (h2c-acct.rules): the account at exit runs after the command mutex is released
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/(\trtw_h2c_account\(padapter, ElementID, ret == _SUCCESS \? RTW_H2C_SENT : fate\);\n)\n(\t_exit_critical_mutex\([^\n]*\n)/\n$2$1/
+
+mutant regression 3024 (h2c-acct.rules): a dropped second half of the rate mask is not counted as one
+file hal/rtl8814a/rtl8814a_cmd.c
+perl s/\tif \(id == H2C_MACID_CFG \|\| id == H2C_RA_MASK_3SS\)/\tif (id == H2C_MACID_CFG)/
+
+mutant regression 3025 (mac-rxcnt.rules): the init this build compiles starts no base for the MAC's receive totals
+file hal/hal_intf.c
+perl s/\t\trtw_hal_mac_rxcnt_rebase\(padapter\);\n(\t\trtw_set_hw_init_completed\(padapter, _TRUE\);\n\t\trtw_mi_set_mac_addr)/$1/
+
+mutant regression 3026 (mac-rxcnt.rules): the init this build compiles starts the base after the watchdog may run
+file hal/hal_intf.c
+perl s/\t\trtw_hal_mac_rxcnt_rebase\(padapter\);\n(\t\trtw_set_hw_init_completed\(padapter, _TRUE\);\n)(\t\trtw_mi_set_mac_addr)/$1\t\trtw_hal_mac_rxcnt_rebase(padapter);\n$2/
+
+mutant regression 3027 (mac-rxcnt.rules): a read of the MAC's receive counters hands on its readings whatever transfer failed
+file hal/hal_com.c
+perl s/\treturn rtw_mac_rxcnt_settle\(ok, fails, rtw_io_fail_total\(dvobj\), RTW_CANNOT_IO\(adapter\)\);/\treturn ok;/
+
+mutant regression 3028 (mac-rxcnt.rules): a tick whose read handed on nothing counts in mac_rx_reads
+file hal/hal_com.c
+perl s/\t\tif \(ok\)\n\t\t\tr->reads = r->reads \+ 1;/\t\tr->reads = r->reads + 1;/
+
+mutant regression 3029 (mac-rxcnt.rules): a control transfer that failed is not counted
+file os_dep/linux/usb_ops_linux.c
+perl s/\tif \(status != len\)\n\t\tATOMIC_INC\(&pdvobjpriv->io_fail_total\);\n//
+
+mutant regression 3030 (mac-rxcnt.rules): the count of failed transfers is taken after the first read of the counters
+file hal/hal_com.c
+perl s/\tu32 fails = rtw_io_fail_total\(dvobj\);\n\tu32 reg;/\tu32 fails;\n\tu32 reg;/; s/(\treg = rtw_read32\(adapter, REG_RXERR_RPT\);\n)/$1\tfails = rtw_io_fail_total(dvobj);\n/
+
+mutant regression 3031 (ch-switch-cost.rules): a channel switch call the PHY returned early from is counted and timed
+file core/rtw_wlan_util.c
+perl s/\t\tif \(GET_HAL_DATA\(padapter\)->ch_bw_switched\)\n\t\t\trtw_ch_switch_account/\t\trtw_ch_switch_account/
+
+mutant regression 3032 (ch-switch-cost.rules): the flag of the last switch is not cleared ahead of the next one
+file core/rtw_wlan_util.c
+perl s/\t\tGET_HAL_DATA\(padapter\)->ch_bw_switched = _FALSE;\n//
+
+mutant regression 3033 (ch-switch-cost.rules): the PHY says it switched ahead of its own check that the device may run
+file hal/rtl8814a/rtl8814a_phycfg.c
+perl s/(\tif \(RTW_CANNOT_RUN\(Adapter\)\) \{\n\t\tpHalData->bSwChnlAndSetBWInProgress = FALSE;\n\t\treturn;\n\t\}\n\n)(\t\/\*[^\n]*\n\tpHalData->ch_bw_switched = _TRUE;\n)/$2$1/
+
+mutant regression 3034 (ch-switch-cost.rules): the PHY says it switched ahead of its return for the channel in force
+file hal/rtl8814a/rtl8814a_phycfg.c
+perl s/(\tif \(!pHalData->bSetChnlBW && !pHalData->bSwChnl && pHalData->bNeedIQK != _TRUE\) \{)/\tpHalData->ch_bw_switched = _TRUE;\n$1/
+
 mutant regression 3040 (rx-stamp.rules): a frame handed to the stack outside the monitor delivery is dated by the driver
 file os_dep/linux/recv_linux.c
 perl s/(\tskb->protocol = htons\(0x0019\); \/\* ETH_P_80211_RAW \*\/\n\tlen = skb->len;\n)/\tskb->tstamp = ktime_get_real();\n$1/

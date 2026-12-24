@@ -3,7 +3,7 @@
 """The capture socket: the one module of the engine that talks to the kernel.
 
 PacketBackend opens an AF_PACKET socket with a TPACKET_V3 receive ring on one interface and offers the few calls
-a Ring needs: open, poll, stats_into, attach, lost, rx_dropped, close. The open is a fixed sequence, and a step that
+a Ring needs: open, poll, stats_into, attach, lost, rx_dropped, mac_rx, close. The open is a fixed sequence, and a step that
 fails undoes the steps before it:
 
     1 the interface exists, has the wanted link type and is up
@@ -11,7 +11,8 @@ fails undoes the steps before it:
     3 TPACKET_V3; outgoing frames ignored where the kernel can
     4 the ring, and its mapping
     5 the filter
-    6 the interface's own drop counter is read, then the socket is bound: delivery starts here
+    6 the interface's own drop counter and the MAC's receive totals are read, then the socket is bound:
+      delivery starts here
 
 The filter is attached before the bind, so no unfiltered frame ever enters the ring. No statistics are read at
 open: a new socket's counters are zero, and a read after the bind would throw away the frames counted in
@@ -25,8 +26,9 @@ import socket
 import struct
 import sys
 
-from . import _impl, bpf
+from . import _impl, bpf, macrx
 from ..errors import CaptureError
+from ..transport import TransportError
 
 __all__ = ['PacketBackend', 'ARPHRD_IEEE80211_RADIOTAP', 'STATS']
 
@@ -61,7 +63,7 @@ def _refused(code, text, error, hint=None):
 
 
 class PacketBackend(object):
-    def __init__(self, ifname, linktype=ARPHRD_IEEE80211_RADIOTAP, sysfs='/sys/class/net'):
+    def __init__(self, ifname, linktype=ARPHRD_IEEE80211_RADIOTAP, sysfs='/sys/class/net', ethtool_stats=None):
         if not ifname or len(ifname) > 15 or '/' in ifname or ifname in ('.', '..') or '\0' in ifname:
             raise CaptureError('invalid_argument', 'not an interface name: %r' % (ifname,))
         self.ifname = ifname
@@ -71,6 +73,8 @@ class PacketBackend(object):
         self._sock = None
         self._poller = None
         self._rx_dropped0 = None
+        self._mac0 = None
+        self._ethtool_stats = ethtool_stats     # (names, values) of an interface's ethtool -S; None: the ioctl
         self.ignore_outgoing = False
 
     # ---- facts ------------------------------------------------------------------------------------------
@@ -93,6 +97,41 @@ class PacketBackend(object):
             return self._read('statistics/rx_dropped')
         except (OSError, ValueError):
             return None
+
+    def _adapter_ifnames(self):
+        """The capture interface, then the other interfaces of its wiphy (their sysfs phy80211), by name. The MAC's
+        counters are the device's, so any of them answers for them; a monitor vif has no ethtool -S of its own."""
+        names = [self.ifname]
+        sysfs = os.path.dirname(self._dir)
+        try:
+            phy = os.path.realpath('%s/phy80211' % self._dir, strict=True)
+            others = sorted(os.listdir(sysfs))
+        except OSError:
+            return names
+        for name in others:
+            try:
+                if name != self.ifname and os.path.realpath('%s/%s/phy80211' % (sysfs, name), strict=True) == phy:
+                    names.append(name)
+            except OSError:
+                pass
+        return names
+
+    def _read_mac(self):
+        """The MAC's receive totals: (macrx.Totals, None), or (None, {code, reason}) when no interface of the adapter
+        answers ethtool -S or its answer has not the rows. A failed read is a reason, never an exception."""
+        stats = self._ethtool_stats
+        failed = []
+        for name in self._adapter_ifnames():
+            try:
+                if stats is None:
+                    from .._ethtool import stats
+                names, values = stats(name)
+            except (ImportError, OSError, TransportError) as error:
+                failed.append('%s: %s' % (name, getattr(error, 'message', None) or error))
+                continue
+            found = macrx.totals(names, values)
+            return (found, None) if found is not None else (None, macrx.unavailable('no_rows'))
+        return None, macrx.unavailable('no_ethtool', '; '.join(failed) or None)
 
     def fileno(self):
         return self._sock.fileno()
@@ -156,6 +195,7 @@ class PacketBackend(object):
                 raise _refused('kernel', 'the kernel refused the capture filter (%d instructions)'
                                % len(program), error) from None
             self._rx_dropped0 = self._read_rx_dropped()
+            self._mac0 = self._read_mac()
             try:
                 sock.bind((self.ifname, _ETH_P_ALL))
             except OSError as error:
@@ -224,6 +264,13 @@ class PacketBackend(object):
         if now is None or self._rx_dropped0 is None or now < self._rx_dropped0:
             return None
         return now - self._rx_dropped0
+
+    def mac_rx(self):
+        """The MAC's receive counts since the open, as macrx.window() gives them: ({received, fifo_dropped, reads},
+        None), or (None, {code, reason}). Read again at each call; a failed read is a reason, never an exception."""
+        if self._mac0 is None:
+            return None, macrx.unavailable('open')
+        return macrx.window(self._mac0, self._read_mac())
 
     def close(self):
         sock, self._sock, self._poller = self._sock, None, None

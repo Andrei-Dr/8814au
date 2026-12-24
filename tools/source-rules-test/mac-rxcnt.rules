@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The MAC's own receive counters (include/rtw_mac_rxcnt.h) as ethtool -S
+# totals, the chip's side of a capture's completeness: read only while
+# rtw_mac_rx_counters asks for them (0 by default: no register access), by
+# the 8814A watchdog beside the other register reads it makes while the
+# firmware is awake; never reset by that read; started from a base again at
+# every hardware init (the chip's counters start over with it) and after
+# the parameter was 0 (they may have wrapped unseen), a reading taken
+# across an init never added; handed to ethtool under the record's seq
+# section with no register access. tools/mac-rxcnt-test holds the
+# arithmetic.
+
+rule the 8814A watchdog takes the MAC's receive totals beside its FIFO check, while the firmware is awake
+in hal/rtl8814a/rtl8814a_dm.c rtl8814_HalDmWatchDog
+order rtw_hal_check_rxfifo_full\(Adapter\); => rtw_hal_mac_rxcnt_tick\(Adapter\);
+
+rule the parameter is 0 by default
+in os_dep/linux/os_intfs.c
+need ^int rtw_mac_rx_counters = 0;$
+
+rule the totals read no register while the parameter is 0, and start from a base when it is set again
+in hal/hal_com.c rtw_hal_mac_rxcnt_tick
+guard if \(!READ_ONCE\(rtw_mac_rx_counters\)\) \{ => return; before rtw_hal_mac_rxcnt_read\(
+need rtw_hal_mac_rxcnt_rebase\(adapter\);
+
+rule a reading is added only when no hardware init came between it and the add
+in hal/hal_com.c rtw_hal_mac_rxcnt_tick
+order gen = READ_ONCE\(r->gen\); => ok = rtw_hal_mac_rxcnt_read\(adapter, raw, RTW_MAC_RXCNT_NUM\); => write_seqlock\(&r->seq\); => if \(r->gen == gen\) \{
+need rtw_mac_rxcnt_add\(&r->acc\[i\], raw\[i\], RXERR_COUNTER_MASK\);
+
+rule a rebase counts itself, so a reading taken before it is not added after it
+in hal/hal_com.c rtw_hal_mac_rxcnt_rebase
+order write_seqlock\(&r->seq\); => WRITE_ONCE\(r->gen, r->gen \+ 1\); => write_sequnlock\(&r->seq\);
+need rtw_mac_rxcnt_rebase\(&r->acc\[i\]\);
+
+rule the read of the counters selects and reads, and never resets them
+in hal/hal_com.c rtw_hal_mac_rxcnt_read
+need rtw_mac_rxcnt_select\(
+never RXERR_RPT_RST|BIT27|BIT\(27\)|rtw_reset_mac_rx_counters|phy_set_mac_reg
+
+rule a reading that does not carry the selection it was read under is not a reading of that counter
+in hal/hal_com.c rtw_hal_mac_rxcnt_read
+guard if \(\(reg \^ want\) & RTW_MAC_RXCNT_SEL_FIELD\) => continue; before ok \|= BIT\(i\);
+need ^return rtw_mac_rxcnt_settle\(ok, fails, rtw_io_fail_total\(dvobj\), RTW_CANNOT_IO\(adapter\)\);$
+never ^return ok;$
+
+rule a read sequence in which a transfer failed hands on no reading: a failed read returns 0, which the read-back cannot tell from a reading of the counter whose selector is 0
+in hal/hal_com.c rtw_hal_mac_rxcnt_read
+order u32 fails = rtw_io_fail_total\(dvobj\); => if \(RTW_CANNOT_IO\(adapter\)\) => reg = rtw_read32\(adapter, REG_RXERR_RPT\); => if \(rtw_io_fail_total\(dvobj\) != fails\)
+guard if \(RTW_CANNOT_IO\(adapter\)\) => return 0; before rtw_read32\(
+guard if \(rtw_io_fail_total\(dvobj\) != fails\) => return 0; before rtw_write32\(
+
+rule a control transfer that failed, its retries spent, is counted for good, so a reader can tell a failed read from a reading
+in os_dep/linux/usb_ops_linux.c usbctrl_vendorreq
+guard if \(status != len\) => ATOMIC_INC\(&pdvobjpriv->io_fail_total\);
+never io_fail_total, 0|ATOMIC_SET\(&pdvobjpriv->io_fail_total|ATOMIC_DEC\(&pdvobjpriv->io_fail_total
+
+rule a tick whose read handed on no reading is no read of the totals
+in hal/hal_com.c rtw_hal_mac_rxcnt_tick
+guard if \(ok\) => r->reads = r->reads \+ 1;
+count 1 r->reads = r->reads \+ 1;
+
+rule a hardware init starts the totals from a base before the watchdog may run again, in each definition of the init
+# hal_intf.c defines rtw_hal_init() twice, under CONFIG_NEW_NETDEV_HDL and in its #else, and this
+# chip's build compiles the #else one (drv_conf.h leaves the 8814A out of CONFIG_HWMPCAP_GEN2). A
+# definition's file-scope #if is not part of what "in <file> <function>" reads, so a check that
+# stops at its first match may hold the copy no build compiles: each copy is held on its own, and so
+# is any other function of the file that declares the hardware init completed.
+in hal/hal_intf.c
+each rtw_set_hw_init_completed\(padapter, _TRUE\); => rtw_hal_mac_rxcnt_rebase\(padapter\);
+count 2 rtw_hal_mac_rxcnt_rebase\(padapter\);
+
+rule the record is ready for readers from the allocation on
+in hal/hal_intf.c rtw_hal_data_init
+order rtw_phydm_tele_setup\(&GET_HAL_DATA\(padapter\)->phydm_tele\); => rtw_hal_mac_rxcnt_setup\(padapter\);
+
+rule the reader of the totals touches nothing but the record
+in hal/hal_com.c rtw_hal_mac_rxcnt_get
+never rtw_read[0-9]+\(|rtw_write[0-9]+\(|phy_query_mac_reg|phy_set_mac_reg|rtw_hal_mac_rxcnt_read
+need read_seqbegin\(&r->seq\)
+need read_seqretry\(&r->seq, seq\)
+
+rule ethtool hands the reader one reading of this device's totals
+in os_dep/linux/os_intfs.c rtw_ethtool_get_stats
+need rtw_hal_mac_rxcnt_get\(self, &mac_rx\);
+
+rule the debug dump reads the counters the way the totals do
+in hal/hal_com.c rtw_dump_mac_rx_counters
+need rtw_hal_mac_rxcnt_read\(padapter, c, RTW_MAC_RXCNT_ALL\);
+never phy_set_mac_reg|Mac_DropPacket

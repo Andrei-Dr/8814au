@@ -4,6 +4,7 @@
 from .. import radiotap
 from ..errors import CaptureError
 from ..radiotap import RadiotapError
+from . import macrx
 from ._py import NO_SIGNAL_AMPDU, no_signal
 
 __all__ = ['Block', 'Frame', 'PyFrame', 'CaptureReport', 'SampleResult', 'CaptureFile']
@@ -199,14 +200,21 @@ class CaptureReport(object):
                       first one's signal); the rest came without a PHY status or decoded no signal, which the
                       header does not tell apart. Frames whose header is not all
                       stored or cannot be followed are in none. None for a stream (it looks at no frame)
+    mac_received, mac_fifo_dropped, mac_reads
+                      the MAC's own receive counts of the capture's window (macrx): frames it received intact,
+                      frames it dropped with its receive FIFO full, and the driver's reads of them in between.
+                      None when they cannot be had (completeness_unavailable says why)
+    completeness      kernel_stored / mac_received as measured, never clamped; None with the reason in
+    completeness_unavailable ({code, reason}) when it cannot be had
 
     Beyond the catalog's CaptureReport, on the object only: max_block_hold_ms (the longest the reader kept a
     block), blocks, blocks_timed_out, and netdev_rx_dropped (the 1.0.0 name of netdev_rx_dropped_delta).
     """
     __slots__ = ('ended', 'duration_ms', 'frames_returned', 'frames_unread', 'kernel_stored', 'kernel_dropped',
                  'ring_freezes', 'cut', 'malformed', 'accounting', 'filter', 'snaplen', 'ring', 'engine',
-                 'netdev_rx_dropped_delta', 'no_signal', 'max_block_hold_ms', 'blocks', 'blocks_timed_out')
-    _CATALOG = __slots__[:16]
+                 'netdev_rx_dropped_delta', 'no_signal') + macrx.FIELDS + (
+                 'max_block_hold_ms', 'blocks', 'blocks_timed_out')
+    _CATALOG = __slots__[:16 + len(macrx.FIELDS)]
 
     @property
     def netdev_rx_dropped(self):
@@ -236,6 +244,8 @@ class CaptureReport(object):
         self.blocks = ring.blocks_seen
         self.blocks_timed_out = ring.blocks_timed_out
         self.netdev_rx_dropped_delta = ring.netdev_rx_dropped
+        for key, value in macrx.fields(ring.mac_window, self.kernel_stored, filter).items():
+            setattr(self, key, value)
         return self
 
     def to_json(self):

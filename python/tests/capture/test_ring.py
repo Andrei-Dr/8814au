@@ -434,7 +434,7 @@ class Close(unittest.TestCase):
 
     def test_the_order(self):
         self.ring.close()
-        self.assertEqual(self.fk.calls, ['open', 'attach', 'stats', 'rx_dropped', 'close'])
+        self.assertEqual(self.fk.calls, ['open', 'attach', 'stats', 'rx_dropped', 'mac_rx', 'close'])
         self.assertEqual(self.fk.filter, bpf.DROP_ALL)
         self.assertTrue(self.fk.mm.closed)
         self.assertFalse(self.fk.alive)
@@ -583,6 +583,26 @@ class Close(unittest.TestCase):
         report = CaptureReport.of(self.ring, 'max_frames', 0, 0, 0, None, 'radiotap', {})
         self.assertIsNone(report.to_json()['netdev_rx_dropped_delta'])
 
+    def test_the_report_carries_the_macs_counts_of_the_capture_window(self):
+        close_block(self.fk, 3)
+        self.ring.next(10)
+        self.ring.release()
+        self.fk.mac_window = ({'received': 4, 'fifo_dropped': 1, 'reads': 2}, None)
+        self.ring.close()
+        doc = CaptureReport.of(self.ring, 'max_frames', 0, 0, 0, None, 'radiotap', {}).to_json()
+        self.assertEqual([doc[k] for k in ('kernel_stored', 'mac_received', 'mac_fifo_dropped', 'mac_reads',
+                                           'completeness', 'completeness_unavailable')], [3, 4, 1, 2, 0.75, None])
+
+    def test_a_report_without_the_macs_counts_says_why(self):
+        self.ring.close()
+        doc = CaptureReport.of(self.ring, 'max_frames', 0, 0, 0, None, 'radiotap', {}).to_json()
+        self.assertIsNone(doc['completeness'])
+        self.assertEqual(doc['completeness_unavailable']['code'], 'no_ethtool')
+
+    def test_a_ring_not_yet_counted_has_no_mac_window(self):
+        doc = CaptureReport.of(self.ring, 'max_frames', 0, 0, 0, None, 'radiotap', {}).to_json()
+        self.assertEqual(doc['completeness_unavailable']['code'], 'open')
+
     def test_a_kept_slice_pins_the_mapping_and_nothing_else(self):
         close_block(self.fk, 3)
         kept = self.ring.next(10).view()[48:60]
@@ -590,7 +610,7 @@ class Close(unittest.TestCase):
             self.ring.close()
         self.assertIn('closed', caught.exception.message)
         self.assertTrue(self.ring.pinned)
-        self.assertEqual(self.fk.calls, ['open', 'attach', 'stats', 'rx_dropped', 'close'])
+        self.assertEqual(self.fk.calls, ['open', 'attach', 'stats', 'rx_dropped', 'mac_rx', 'close'])
         self.assertEqual(self.ring.accounting, 'exact')
         self.assertEqual(self.fk.filter, bpf.DROP_ALL)          # pinned memory, no frames, no CPU
         self.assertTrue(self.fk.alive)

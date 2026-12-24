@@ -442,6 +442,11 @@ int rtw_lowrate_two_xmit = 1;/* Use 2 path Tx to transmit MCS0~7 and legacy mode
 /* 0: not check in watch dog, 1: check in watch dog  */
 int rtw_check_hw_status = 0;
 
+/* read by the watchdog at each of its ticks (rtw_hal_mac_rxcnt_tick()), so a write takes effect at the next one */
+int rtw_mac_rx_counters = 0;
+module_param(rtw_mac_rx_counters, int, 0644);
+MODULE_PARM_DESC(rtw_mac_rx_counters, "1: every 2 s the watchdog reads the MAC's own receive counters (frames received whole and with an FCS error per PHY type, frames dropped with the receive FIFO full) into the ethtool -S mac_rx_* totals, 19 USB control transfers per read; 0 (default): no read");
+
 int rtw_low_power = 0;
 int rtw_wifi_spec = 0;
 /*
@@ -2091,6 +2096,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	struct xmit_priv *tx = &self->xmitpriv;
 	struct rtw_sta_tx_report tx_rpt;
 	u32 tx_rpt_requests, tx_rpt_timeouts;
+	/* the firmware's rate-adaptation reports as totals, one copy of the record (rtw_ra_rpt.h) */
+	struct rtw_ra_rpt_acc ra;
 	struct rtw_dig_stat dig;
 	/* the dynamic tick's copied values, read without touching phydm (rtw_phydm_tele.h) */
 	struct rtw_phydm_tele_read tele;
@@ -2098,6 +2105,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	/* the gaps between the dated bulk-in transfers, one copy for the two rows (rtw_rx_stamp.h) */
 	struct rtw_rx_stamp_gap gap;
 #endif
+	/* the MAC's receive totals, read without touching a register (rtw_mac_rxcnt.h) */
+	struct rtw_mac_rxcnt_read mac_rx;
 	/* the channel plan in force and its country, read once so that the two rows are of one plan (rtw_regd_user.h) */
 	unsigned int reg = smp_load_acquire(&adapter_to_rfctl(self)->reg_applied);
 
@@ -2105,11 +2114,13 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	BUILD_BUG_ON(ARRAY_SIZE(rtw_ethtool_stat_names) != RTW_ETHTOOL_STAT_NUM);
 
 	rtw_adapter_tx_report(self, &tx_rpt, &tx_rpt_requests, &tx_rpt_timeouts);
+	rtw_hal_ra_rpt_get(self, &ra);
 	rtw_phydm_get_dig_stat(self, &dig);
 	rtw_phydm_get_tele(self, &tele);
 #ifdef CONFIG_RTW_RX_URB_RECOVERY
 	usb_rx_stamp_gap_read(GET_PRIMARY_ADAPTER(self), &gap);
 #endif
+	rtw_hal_mac_rxcnt_get(self, &mac_rx);
 
 #define RTW_STAT(name, kind, scope, unit, domain, value) data[RTW_ETHTOOL_STAT_##name] = (value);
 #include <rtw_ethtool_stats.h>

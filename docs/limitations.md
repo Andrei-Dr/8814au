@@ -6,8 +6,11 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - An AP that falls back to 20 MHz for a legacy client does not switch back to 40/80 MHz.
 - Little-endian hosts only. The build always defines `CONFIG_LITTLE_ENDIAN`, so a big-endian host would decode the PHY status bitfields in the wrong order. No big-endian target is supported or tested.
 - Monitor captures carry no radiotap TSFT: the TSF the RX descriptor reports does not advance, on a station link as in monitor mode, so the driver writes none.
-- The baseband keeps CRC32 error counters of its own, but this driver does not expose them: `ethtool -S` carries
-  the driver's receive error counters only (FCS errors it dropped, short frames, length mismatches, USB drops).
+- The baseband's CRC32 counts per PHY type are in `ethtool -S` as `crc_ok_*` and `crc_err_*`, the counts of the
+  last 2 s tick only, not running totals; the MAC's own receive counters are running totals (`mac_rx_*`) only
+  while `rtw_mac_rx_counters=1`. Which selector of the MAC's counter register holds which count on this chip
+  follows the generic debug dump and the newer chips' headers, not a datasheet, and so does the counters'
+  width (20 bits): neither is confirmed on hardware counter by counter yet.
 - A transmit rate mask (`iw dev <if> set bitrates`) is a set of rates the firmware's rate control picks among, per
   interface. A mask for one peer, and a forced short guard interval (`sgi-2.4`, `sgi-5`: the firmware can be allowed
   it, not made to use it), are refused with EOPNOTSUPP. A peer the mask leaves no rate it can take (a two-stream

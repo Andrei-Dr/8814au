@@ -75,6 +75,7 @@ typedef struct {
 	u8 RegFWOffload;
 	u8 NumTotalRFPath;
 	u8 bSwChnl, bSetChnlBW, bNeedIQK, bSwChnlAndSetBWInProgress, bChnlBWInitialized;
+	u8 ch_bw_switched;
 	struct dm_struct odmpriv;
 } HAL_DATA_TYPE, *PHAL_DATA_TYPE;
 

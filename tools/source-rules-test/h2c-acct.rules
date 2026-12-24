@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# What became of every firmware command (H2C), for ethtool -S (h2c_*): each
+# call of FillH2CCmd_8814() is accounted exactly once, as sent or under the
+# reason it was dropped, and the wait for a free mailbox is timed around its
+# poll alone. A drop of a full mailbox says so at warning level, at most once
+# a second. The account is 64-bit atomics of the device (a drop before the
+# command mutex is taken can race another caller); it reads no register and
+# changes nothing about how a command is written.
+
+rule a command dropped before the firmware is ready is accounted as that
+in hal/rtl8814a/rtl8814a_cmd.c FillH2CCmd_8814
+guard if \(pHalData->bFWReady == _FALSE\) \{ => return ret; before _enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->h2c_fwcmd_mutex\), NULL\);
+order if \(pHalData->bFWReady == _FALSE\) \{ => rtw_h2c_account\(padapter, ElementID, RTW_H2C_DROP_NOTREADY\); => return ret; => _enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->h2c_fwcmd_mutex\), NULL\);
+
+rule every other way out of a command passes its reason to the one account at its exit
+in hal/rtl8814a/rtl8814a_cmd.c FillH2CCmd_8814
+guard if \(!pCmdBuffer\) \{ => goto exit; before ret = _SUCCESS;
+order if \(!pCmdBuffer\) \{ => fate = RTW_H2C_DROP_LEN; => goto exit;
+guard if \(CmdLen > RTL8814_MAX_CMD_LEN\) \{ => goto exit; before ret = _SUCCESS;
+order if \(CmdLen > RTL8814_MAX_CMD_LEN\) \{ => fate = RTW_H2C_DROP_LEN; => goto exit;
+guard if \(rtw_is_surprise_removed\(padapter\)\) \{ => goto exit; before ret = _SUCCESS;
+order if \(rtw_is_surprise_removed\(padapter\)\) \{ => fate = RTW_H2C_DROP_REMOVED; => goto exit;
+guard if \(!down\) \{ => goto exit; before \*\(u8 \*\)\(&h2c_cmd\) = ElementID;
+order if \(!down\) \{ => fate = RTW_H2C_DROP_BUSY; => goto exit;
+count 4 ^goto exit;$
+count 4 ^fate = RTW_H2C_DROP_
+order ret = _SUCCESS; => exit: => rtw_h2c_account\(padapter, ElementID, ret == _SUCCESS \? RTW_H2C_SENT : fate\); => _exit_critical_mutex\(&\(adapter_to_dvobj\(padapter\)->h2c_fwcmd_mutex\), NULL\);
+count 2 rtw_h2c_account\(
+
+rule the wait for a free mailbox is timed around its poll alone, under the command mutex
+in hal/rtl8814a/rtl8814a_cmd.c FillH2CCmd_8814
+order _enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->h2c_fwcmd_mutex\), NULL\); => t0 = ktime_to_ns\(ktime_get\(\)\); => down = _is_fw_read_cmd_down\(padapter, h2c_box_num\); => rtw_h2c_wait_account\(padapter, ktime_to_ns\(ktime_get\(\)\) - t0\); => if \(!down\) \{
+
+rule a full mailbox is reported at warning level, at most once a second
+in hal/rtl8814a/rtl8814a_cmd.c FillH2CCmd_8814
+guard if \(rtw_h2c_busy_log_ok\(\)\) => RTW_WARN\(.*\); before fate = RTW_H2C_DROP_BUSY;
+
+rule the warning's limit checks the level first, and a build without the driver's log has no level to read
+in hal/rtl8814a/rtl8814a_cmd.c rtw_h2c_busy_log_ok
+need static DEFINE_RATELIMIT_STATE\(busy_rs, HZ, 1\);
+need return _DRV_WARNING_ <= rtw_drv_log_level && __ratelimit\(&busy_rs\);
+need return false;
+never RTW_INFO\(" fw read cmd failed
+
+rule the account counts, by reason and by the commands of the rate control, and touches no register
+in hal/rtl8814a/rtl8814a_cmd.c rtw_h2c_account
+need atomic64_inc\(&s->sent\);
+need atomic64_inc\(&s->drop_busy\);
+need atomic64_inc\(&s->drop_notready\);
+need if \(id == H2C_MACID_CFG \|\| id == H2C_RA_MASK_3SS\)
+never rtw_read|rtw_write
+
+rule the wait's maximum only rises, and nothing divides
+in hal/rtl8814a/rtl8814a_cmd.c rtw_h2c_wait_account
+need atomic64_add\(ns, &s->wait_ns_total\);
+guard if \(ns > \(u64\)atomic64_read\(&s->wait_ns_max\)\) => atomic64_set\(&s->wait_ns_max, ns\);
+never [%/]

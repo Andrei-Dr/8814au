@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The firmware's rate-adaptation reports, for ethtool -S (ra_*): every
+# report the handler parses is accounted once, after its optional bytes are
+# read (a report shorter than 7 bytes says no PER and no width), with the
+# streams of its rate as phydm itself computes them. The account is a copy
+# into the device's record under its seqlock: it reads no register, prints
+# nothing, and runs on the command thread, never on the receive or transmit
+# path. The record starts in the HAL data's setup and is never reset.
+
+rule every rate-adaptation report is accounted once, after its optional bytes, whatever its station
+in hal/phydm/phydm_rainfo.c phydm_c2h_ra_report_handler
+order if \(cmd_len < 4\) => curr_bw = cmd_buf\[6\]; => rtw_hal_ra_rpt_account\(\(_adapter \*\)dm->adapter, cmd_buf\[3\], phydm_rate_to_num_ss\(dm, rate_idx\), ra_ratio, curr_bw\); => if \(is_sta_active\(sta\)\) \{
+count 1 rtw_hal_ra_rpt_account\(
+
+rule the account adds the report under the record's lock and touches no register
+in hal/hal_com.c rtw_hal_ra_rpt_account
+order write_seqlock\(&r->seq\); => rtw_ra_rpt_add\(&r->acc, reason, nss, per, bw\); => write_sequnlock\(&r->seq\);
+never rtw_read|rtw_write|RTW_INFO|RTW_PRINT|printk|rtw_ra_rpt_init
+
+rule the widths the report codes are the driver's CHANNEL_WIDTH_20, _40 and _80
+in hal/hal_com.c rtw_hal_ra_rpt_account
+need BUILD_BUG_ON\(CHANNEL_WIDTH_20 != 0 \|\| CHANNEL_WIDTH_40 != 1 \|\| CHANNEL_WIDTH_80 != 2\);
+
+rule the record starts with the HAL data, before any report
+in hal/hal_intf.c rtw_hal_data_init
+order rtw_phydm_priv_init\(padapter\); => rtw_hal_ra_rpt_setup\(padapter\);
+
+rule the record starts from its init (the account above never re-inits it)
+in hal/hal_com.c rtw_hal_ra_rpt_setup
+need rtw_ra_rpt_init\(&r->acc\);
+
+rule ethtool -S copies the record and reads nothing else of it
+in os_dep/linux/os_intfs.c rtw_ethtool_get_stats
+need rtw_hal_ra_rpt_get\(self, &ra\);

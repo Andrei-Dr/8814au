@@ -246,6 +246,8 @@ rtl8814_HalDmWatchDog(
 	    && ((!bFwCurrentInPSMode) && bFwPSAwake)) {
 
 		rtw_hal_check_rxfifo_full(Adapter);
+		/* the MAC's receive counters into their totals, when rtw_mac_rx_counters asks for them (rtw_mac_rxcnt.h) */
+		rtw_hal_mac_rxcnt_tick(Adapter);
 		/*  */
 		/* Dynamically switch RTS/CTS protection. */
 		/*  */

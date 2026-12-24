@@ -609,15 +609,21 @@ typedef struct hal_com_data {
 	/******** PHY DM & DM Section **********/
 	_lock		IQKSpinLock;
 	u8			INIDATA_RATE[MACID_NUM_SW_LIMIT];
+	/* the firmware's rate-adaptation reports as totals: rtw_ra_rpt.h */
+	struct rtw_ra_rpt_rec ra_rpt;
 
 	struct dm_struct	 odmpriv;
 	/* the tick's values copied for readers at the end of each phydm tick: rtw_phydm_tele.h */
 	struct rtw_phydm_tele phydm_tele;
 	/* registrations with the rate adaptation of a peer not measured yet (ethtool -S ra_reg_rssi_unknown) */
 	ATOMIC_T		ra_reg_rssi_unknown;
+	/* the MAC's receive counters as totals, while rtw_mac_rx_counters asks for them: rtw_mac_rxcnt.h */
+	struct rtw_mac_rxcnt_rec mac_rxcnt;
 	u64			bk_rf_ability;
 	u8			bIQKInitialized;
 	u8			bNeedIQK;
+	/* set by the PHY where a switch programs the hardware, cleared by set_channel_bwmode() under setch_mutex ahead of it */
+	u8			ch_bw_switched;
 	u8			neediqk_24g;
 	u8			IQK_MP_Switch;
 	u8			bScanInProcess;

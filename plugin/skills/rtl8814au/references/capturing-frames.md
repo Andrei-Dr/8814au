@@ -76,6 +76,16 @@ many were returned and how many stayed unread, and whether those numbers add up 
 `inexact`, never adjusted). So a short sample can be told apart from a lossy one. Read `capture.kernel_dropped` before trusting a frame count. Frames the interface
 itself dropped before any capture socket saw them (its backlog full) are `capture.netdev_rx_dropped_delta`: the
 interface's counter at the end minus at the start, so only the capture's window, `null` when unreadable.
+How complete the capture was, by the chip's own count: with `rtw_mac_rx_counters=1` (a parameter settable at run
+time) `capture.mac_received` is the frames the MAC received intact in the window, `capture.mac_fifo_dropped` those it
+lost with its receive FIFO full, and `capture.completeness` is `kernel_stored / mac_received`, as measured (above 1
+with the monitor flag `fcsfail`). Exact to one 2 s watchdog period at each end, and provisional until the MAC
+counters' layout is confirmed on hardware. When it is `null`, `capture.completeness_unavailable` gives the code and
+the reason (`not_read`: the parameter is 0 or the capture was too short); it is never a 0 for want of data.
+`mac_received` is a lower bound: a watchdog period whose read failed, or that power save skipped, is in no MAC total,
+so the figure can exceed 1 for that too; compare `capture.mac_reads` with the duration over 2 s. In MP mode or a
+`DBG_RX_COUNTER_DUMP` build the counters are reset under the totals and the figure means nothing. The reads cost 19
+control transfers on the command thread every 2 s, so leave the parameter at 0 when timing channel hops.
 `capture.no_signal` counts the frames whose radiotap header carries no signal field: `ampdu` of them carry an
 A-MPDU status (a first MPDU whose PHY status gave no bandwidth, and with `rtw_mon_ampdu_reuse=1` the MPDUs matched
 to one), `unknown` the rest. At `rtw_mon_ampdu_reuse=0` `unknown` is mostly the later MPDUs of A-MPDUs: the hardware

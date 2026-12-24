@@ -449,6 +449,11 @@ void phydm_c2h_ra_report_handler(void *dm_void, u8 *cmd_buf, u8 cmd_len)
 		PHYDM_DBG(dm, DBG_RA, "[%d] PER=%d\n", macid, ra_ratio);
 	}
 
+#if (DM_ODM_SUPPORT_TYPE == ODM_CE)
+	/* ethtool -S ra_*: every report, whichever station it is for, and whether its station is active */
+	rtw_hal_ra_rpt_account((_adapter *)dm->adapter, cmd_buf[3], phydm_rate_to_num_ss(dm, rate_idx), ra_ratio, curr_bw);
+#endif
+
 	if (cmd_buf[3] != 0) {
 		if (cmd_buf[3] == 0xff)
 			PHYDM_DBG(dm, DBG_RA, "FW Fix Rate\n");

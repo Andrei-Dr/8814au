@@ -279,6 +279,14 @@ struct reg_protocol_wt {
 
 int rtw_inc_and_chk_continual_io_error(struct dvobj_priv *dvobj);
 void rtw_reset_continual_io_error(struct dvobj_priv *dvobj);
+/*
+ * Control transfers that failed, their retries spent, since the device was
+ * probed: never reset, so a reader that compares it across a sequence of
+ * transfers knows whether one of them failed (a failed read returns 0,
+ * which no check of the value can tell from a reading). A request refused
+ * under RTW_CANNOT_IO is not counted: such a reader checks that too.
+ */
+#define rtw_io_fail_total(dvobj) ((u32)ATOMIC_READ(&(dvobj)->io_fail_total))
 
 /*
 Below is the data structure used by _io_handler

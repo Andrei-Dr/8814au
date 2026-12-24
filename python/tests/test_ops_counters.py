@@ -114,7 +114,7 @@ def test_the_description_maps_the_rx_error_classes_to_counters_the_driver_has_in
     assert 'usb' in set(c['domain'] for c in M.counters['counters'])     # "every counter of the domain usb" has some
 
 
-def test_the_limitations_say_the_phy_crc32_counters_are_not_exposed():
+def test_the_limitations_say_what_the_crc32_and_mac_receive_rows_count():
     import os
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..')
     path = os.path.join(root, 'docs', 'limitations.md')
@@ -123,7 +123,14 @@ def test_the_limitations_say_the_phy_crc32_counters_are_not_exposed():
         pytest.skip('an sdist carries the SDK, not the driver docs')
     with open(path, encoding='utf-8') as f:
         text = ' '.join(f.read().split())
-    assert 'CRC32 error counters' in text and 'does not expose them' in text
+    # the baseband's counts are one tick's, the MAC's are totals behind an opt-in, and both families exist
+    assert '`crc_ok_*` and `crc_err_*`, the counts of the last 2 s tick only' in text
+    assert 'running totals (`mac_rx_*`) only while `rtw_mac_rx_counters=1`' in text
+    assert 'neither is confirmed on hardware counter by counter yet' in text
+    names = [c['name'] for c in M.counters['counters']]
+    for prefix in ('crc_ok_', 'crc_err_', 'mac_rx_'):
+        assert [n for n in names if n.startswith(prefix)], prefix
+    assert 'rtw_mac_rx_counters' in [p['name'] for p in M.params['params']]
 
 
 # ---- counters.telemetry ----
@@ -479,3 +486,19 @@ def test_telemetry_a_bad_previous_is_invalid_and_a_vif_reads_the_adapter():
 def test_telemetry_errors_match_counters_read():
     assert call('counters.telemetry', {'ifname': 'wlan7'})['error']['code'] == 'not_found'
     assert call('counters.telemetry', {'ifname': 'wlan9'})['error']['code'] == 'not_our_driver'
+
+
+def _doc(name):
+    return dict((c['name'], c['doc']) for c in M.counters['counters'])[name]
+
+
+def test_h2c_sent_says_a_command_whose_mailbox_write_failed_counts_too():
+    # the mailbox writes' USB status is not checked: an agent must not read h2c_sent as "delivered"
+    assert 'not checked' in _doc('h2c_sent')
+
+
+def test_ch_switch_count_counts_switches_not_requests():
+    # a request for the channel in force programs nothing and is not counted
+    doc = _doc('ch_switch_count')
+    assert 'not requests' in doc
+    assert 'in force is none' in doc

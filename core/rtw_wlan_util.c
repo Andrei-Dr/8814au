@@ -596,9 +596,24 @@ inline systime rtw_get_on_cur_ch_time(_adapter *adapter)
 		return 0;
 }
 
+/*
+ * One hardware channel switch took NS nanoseconds: ethtool -S ch_switch_*.
+ * Called under setch_mutex, the only writer, so the maximum needs no lock;
+ * the 64-bit atomics keep a 32-bit reader from a torn value.
+ */
+static void rtw_ch_switch_account(struct dvobj_priv *d, u64 ns)
+{
+	atomic64_inc(&d->ch_switch_cnt);
+	atomic64_add(ns, &d->ch_switch_ns_total);
+	if (ns > (u64)atomic64_read(&d->ch_switch_ns_max))
+		atomic64_set(&d->ch_switch_ns_max, ns);
+}
+
 void set_channel_bwmode(_adapter *padapter, unsigned char channel, unsigned char channel_offset, unsigned short bwmode)
 {
 	u8 center_ch, chnl_offset80 = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+	/* the clock at the start of the HAL switch, for its time (rtw_ch_switch_account()) */
+	s64 t0;
 #if (defined(CONFIG_TDLS) && defined(CONFIG_TDLS_CH_SW)) || defined(CONFIG_MCC_MODE)
 	u8 iqk_info_backup = _FALSE;
 #endif
@@ -657,7 +672,12 @@ void set_channel_bwmode(_adapter *padapter, unsigned char channel, unsigned char
 		}
 #endif
 
+		/* the PHY sets it only where it programs the hardware: a call it returns early from is no switch */
+		GET_HAL_DATA(padapter)->ch_bw_switched = _FALSE;
+		t0 = ktime_to_ns(ktime_get());
 		rtw_hal_set_chnl_bw(padapter, center_ch, bwmode, channel_offset, chnl_offset80); /* set center channel */
+		if (GET_HAL_DATA(padapter)->ch_bw_switched)
+			rtw_ch_switch_account(adapter_to_dvobj(padapter), ktime_to_ns(ktime_get()) - t0);
 
 #if (defined(CONFIG_TDLS) && defined(CONFIG_TDLS_CH_SW)) || defined(CONFIG_MCC_MODE)
 		if (iqk_info_backup == _TRUE)

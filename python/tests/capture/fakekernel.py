@@ -62,7 +62,7 @@ def _counter(i):
 class FakeKernel(object):
     """A packet socket with a mapped ring, without a kernel.
 
-    Backend half (what a Ring calls): open, poll, stats_into, attach, lost, rx_dropped, close, plus the facts
+    Backend half (what a Ring calls): open, poll, stats_into, attach, lost, rx_dropped, mac_rx, close, plus the facts
     page_size and mem_available(). Every call is appended to .calls; .fail[k] / .fail_after[k] is raised
     before / after the effect of call number k.
 
@@ -89,6 +89,8 @@ class FakeKernel(object):
         self.filter = None
         self.socket_closed = False
         self.netdev_rx_dropped = 0
+        # what mac_rx() answers at the close: the backend's (counts, None) or (None, {code, reason})
+        self.mac_window = (None, {'code': 'no_ethtool', 'reason': 'no interface of this adapter answers ethtool -S'})
         self.delivered = collections.Counter()
         self.patience = 20000           # waits with nothing left to happen before the fake gives up (5,000 s)
         self._quiet = 0
@@ -179,6 +181,9 @@ class FakeKernel(object):
 
     def rx_dropped(self):
         return self._call('rx_dropped', lambda: self.netdev_rx_dropped)
+
+    def mac_rx(self):
+        return self._call('mac_rx', lambda: self.mac_window)
 
     def close(self):
         return self._call('close', self._close)

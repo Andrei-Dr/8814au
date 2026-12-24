@@ -321,6 +321,44 @@ void dump_chip_info(HAL_VERSION	ChipVersion)
 	RTW_INFO("%s", buf);
 }
 
+/* the rate-adaptation totals start here, with the HAL data, and are never reset */
+void rtw_hal_ra_rpt_setup(_adapter *adapter)
+{
+	struct rtw_ra_rpt_rec *r = &GET_HAL_DATA(adapter)->ra_rpt;
+
+	seqlock_init(&r->seq);
+	rtw_ra_rpt_init(&r->acc);
+}
+
+/*
+ * One rate-adaptation report (phydm_c2h_ra_report_handler(), on the command
+ * thread): REASON its byte 3, NSS the streams of its rate, PER and BW its
+ * bytes 5 and 6 or RTW_RA_NONE. A few adds under the record's lock, nothing
+ * else: the report is handled no differently.
+ */
+void rtw_hal_ra_rpt_account(_adapter *adapter, u8 reason, u8 nss, u8 per, u8 bw)
+{
+	struct rtw_ra_rpt_rec *r = &GET_HAL_DATA(adapter)->ra_rpt;
+
+	/* the width byte is the station entry's enum channel_width: RTW_RA_BW_NUM counts its first three */
+	BUILD_BUG_ON(CHANNEL_WIDTH_20 != 0 || CHANNEL_WIDTH_40 != 1 || CHANNEL_WIDTH_80 != 2);
+	write_seqlock(&r->seq);
+	rtw_ra_rpt_add(&r->acc, reason, nss, per, bw);
+	write_sequnlock(&r->seq);
+}
+
+/* the totals for ethtool -S, whole: one seq section */
+void rtw_hal_ra_rpt_get(_adapter *adapter, struct rtw_ra_rpt_acc *out)
+{
+	struct rtw_ra_rpt_rec *r = &GET_HAL_DATA(adapter)->ra_rpt;
+	unsigned int seq;
+
+	do {
+		seq = read_seqbegin(&r->seq);
+		*out = r->acc;
+	} while (read_seqretry(&r->seq, seq));
+}
+
 u8 rtw_hal_get_port(_adapter *adapter)
 {
 	u8 hw_port = get_hw_port(adapter);
@@ -15172,65 +15210,150 @@ void rtw_hal_ch_sw_iqk_info_restore(_adapter *padapter, u8 ch_sw_use_case)
 	rtw_hal_set_hwreg(padapter, HW_VAR_CH_SW_IQK_INFO_RESTORE, &ch_sw_use_case);
 }
 
+/*
+ * The MAC's receive counters (rtw_mac_rxcnt.h). The record is set up where
+ * the HAL data is allocated, so a reader before the first hardware init reads
+ * zeroes, never an uninitialized seqlock.
+ */
+void rtw_hal_mac_rxcnt_setup(_adapter *adapter)
+{
+	seqlock_init(&GET_HAL_DATA(adapter)->mac_rxcnt.seq);
+}
+
+/* the next reading of every counter is a base: the chip started them over, or nobody looked for a while */
+void rtw_hal_mac_rxcnt_rebase(_adapter *adapter)
+{
+	struct rtw_mac_rxcnt_rec *r = &GET_HAL_DATA(adapter)->mac_rxcnt;
+	unsigned int i;
+
+	write_seqlock(&r->seq);
+	WRITE_ONCE(r->gen, r->gen + 1);
+	for (i = 0; i < RTW_MAC_RXCNT_NUM; i++)
+		rtw_mac_rxcnt_rebase(&r->acc[i]);
+	WRITE_ONCE(r->looking, 0);
+	write_sequnlock(&r->seq);
+}
+
+/*
+ * The first N counters into RAW, each its count bits: one read of the
+ * register, then per counter the write that selects it and the read of it
+ * (1 + 2 N control transfers). Resets nothing. The VHT counters (bit 4 of
+ * the selector) only on a chip of the generations that have them; a counter
+ * not read is 0. A reading that does not carry the selection it was read
+ * under is no reading of that counter (another reader selected another one
+ * in between): its bit stays clear in the mask returned, which has bit i
+ * set for each counter read. A failed transfer is told by the device's
+ * count of them, not by the value (a failed read returns 0, which carries
+ * selector 0): a sequence in which one failed, or after which the device
+ * can do no I/O, returns no counter read (rtw_mac_rxcnt_settle()), and
+ * over a failed first read no selection is written.
+ */
+u32 rtw_hal_mac_rxcnt_read(_adapter *adapter, u32 *raw, unsigned int n)
+{
+	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
+	u8 sel_4 = IS_HARDWARE_TYPE_JAGUAR(adapter) || IS_HARDWARE_TYPE_JAGUAR2(adapter);
+	u32 fails = rtw_io_fail_total(dvobj);
+	u32 reg;
+	u32 ok = 0;
+	unsigned int i;
+
+	for (i = 0; i < n; i++)
+		raw[i] = 0;
+	if (RTW_CANNOT_IO(adapter))
+		return 0;
+	reg = rtw_read32(adapter, REG_RXERR_RPT);
+	/* the selections keep the register's other bits as read: none written over a failed read */
+	if (rtw_io_fail_total(dvobj) != fails)
+		return 0;
+
+	for (i = 0; i < n; i++) {
+		u8 sel = rtw_mac_rxcnt_sel(i);
+		u32 want;
+
+		if (sel == 0xFF || ((sel & 0x10) && !sel_4))
+			continue;
+		want = rtw_mac_rxcnt_select(reg, sel);
+		rtw_write32(adapter, REG_RXERR_RPT, want);
+		reg = rtw_read32(adapter, REG_RXERR_RPT);
+		if ((reg ^ want) & RTW_MAC_RXCNT_SEL_FIELD)
+			continue;
+		raw[i] = reg & RXERR_COUNTER_MASK;
+		ok |= BIT(i);
+	}
+	return rtw_mac_rxcnt_settle(ok, fails, rtw_io_fail_total(dvobj), RTW_CANNOT_IO(adapter));
+}
+
+/*
+ * The watchdog's look at the counters, every 2 s while the firmware is awake
+ * (rtl8814_HalDmWatchDog()), and only while rtw_mac_rx_counters is set: with
+ * it 0 no register is touched, and the next look after it starts from a
+ * base, since the counters may have wrapped unseen. A counter whose reading
+ * failed starts from a base too: its total misses that period rather than
+ * gaining a lap.
+ */
+void rtw_hal_mac_rxcnt_tick(_adapter *adapter)
+{
+	struct rtw_mac_rxcnt_rec *r = &GET_HAL_DATA(adapter)->mac_rxcnt;
+	u32 raw[RTW_MAC_RXCNT_NUM];
+	u32 ok, gen;
+	unsigned int i;
+
+	if (!READ_ONCE(rtw_mac_rx_counters)) {
+		if (READ_ONCE(r->looking))
+			rtw_hal_mac_rxcnt_rebase(adapter);
+		return;
+	}
+
+	gen = READ_ONCE(r->gen);
+	ok = rtw_hal_mac_rxcnt_read(adapter, raw, RTW_MAC_RXCNT_NUM);
+	write_seqlock(&r->seq);
+	if (r->gen == gen) {
+		for (i = 0; i < RTW_MAC_RXCNT_NUM; i++) {
+			if (ok & BIT(i))
+				rtw_mac_rxcnt_add(&r->acc[i], raw[i], RXERR_COUNTER_MASK);
+			else
+				rtw_mac_rxcnt_rebase(&r->acc[i]);
+		}
+		/* a tick whose read handed on nothing (a failed transfer) is no read: mac_rx_reads stays */
+		if (ok)
+			r->reads = r->reads + 1;
+		WRITE_ONCE(r->looking, 1);
+	}
+	write_sequnlock(&r->seq);
+}
+
+/* the totals for ethtool -S, whole: one seq section, no register */
+void rtw_hal_mac_rxcnt_get(_adapter *adapter, struct rtw_mac_rxcnt_read *out)
+{
+	struct rtw_mac_rxcnt_rec *r = &GET_HAL_DATA(adapter)->mac_rxcnt;
+	unsigned int seq, i;
+
+	do {
+		seq = read_seqbegin(&r->seq);
+		for (i = 0; i < RTW_MAC_RXCNT_NUM; i++)
+			out->total[i] = r->acc[i].total;
+		out->reads = r->reads;
+	} while (read_seqretry(&r->seq, seq));
+}
+
 void rtw_dump_mac_rx_counters(_adapter *padapter, struct dbg_rx_counter *rx_counter)
 {
-	u32	mac_cck_ok = 0, mac_ofdm_ok = 0, mac_ht_ok = 0, mac_vht_ok = 0;
-	u32	mac_cck_err = 0, mac_ofdm_err = 0, mac_ht_err = 0, mac_vht_err = 0;
-	u32	mac_cck_fa = 0, mac_ofdm_fa = 0, mac_ht_fa = 0;
-	u32	DropPacket = 0;
+	u32 c[RTW_MAC_RXCNT_ALL];
 
 	if (!rx_counter) {
 		rtw_warn_on(1);
 		return;
 	}
-	if (IS_HARDWARE_TYPE_JAGUAR(padapter) || IS_HARDWARE_TYPE_JAGUAR2(padapter))
-		phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT26, 0x0);/*clear bit-26*/
+	rtw_hal_mac_rxcnt_read(padapter, c, RTW_MAC_RXCNT_ALL);
 
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x3);
-	mac_cck_ok	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]	  */
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x0);
-	mac_ofdm_ok	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]	 */
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x6);
-	mac_ht_ok	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]	 */
-	mac_vht_ok	= 0;
-	if (IS_HARDWARE_TYPE_JAGUAR(padapter) || IS_HARDWARE_TYPE_JAGUAR2(padapter)) {
-		phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x0);
-		phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT26, 0x1);
-		mac_vht_ok	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]*/
-		phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT26, 0x0);/*clear bit-26*/
-	}
-
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x4);
-	mac_cck_err	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]	 */
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x1);
-	mac_ofdm_err	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]	 */
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x7);
-	mac_ht_err	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]		 */
-	mac_vht_err	= 0;
-	if (IS_HARDWARE_TYPE_JAGUAR(padapter) || IS_HARDWARE_TYPE_JAGUAR2(padapter)) {
-		phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x1);
-		phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT26, 0x1);
-		mac_vht_err	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]*/
-		phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT26, 0x0);/*clear bit-26*/
-	}
-
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x5);
-	mac_cck_fa	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]	 */
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x2);
-	mac_ofdm_fa	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]	 */
-	phy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x9);
-	mac_ht_fa	= phy_query_mac_reg(padapter, REG_RXERR_RPT, bMaskLWord);/* [15:0]		 */
-
-	/* Mac_DropPacket */
-	rtw_write32(padapter, REG_RXERR_RPT, (rtw_read32(padapter, REG_RXERR_RPT) & 0x0FFFFFFF) | Mac_DropPacket);
-	DropPacket = rtw_read32(padapter, REG_RXERR_RPT) & 0x0000FFFF;
-
-	rx_counter->rx_pkt_ok = mac_cck_ok + mac_ofdm_ok + mac_ht_ok + mac_vht_ok;
-	rx_counter->rx_pkt_crc_error = mac_cck_err + mac_ofdm_err + mac_ht_err + mac_vht_err;
-	rx_counter->rx_cck_fa = mac_cck_fa;
-	rx_counter->rx_ofdm_fa = mac_ofdm_fa;
-	rx_counter->rx_ht_fa = mac_ht_fa;
-	rx_counter->rx_pkt_drop = DropPacket;
+	rx_counter->rx_pkt_ok = c[RTW_MAC_RXCNT_OK_CCK] + c[RTW_MAC_RXCNT_OK_OFDM] + c[RTW_MAC_RXCNT_OK_HT] +
+				c[RTW_MAC_RXCNT_OK_VHT];
+	rx_counter->rx_pkt_crc_error = c[RTW_MAC_RXCNT_ERR_CCK] + c[RTW_MAC_RXCNT_ERR_OFDM] + c[RTW_MAC_RXCNT_ERR_HT] +
+				       c[RTW_MAC_RXCNT_ERR_VHT];
+	rx_counter->rx_cck_fa = c[RTW_MAC_RXCNT_FA_CCK];
+	rx_counter->rx_ofdm_fa = c[RTW_MAC_RXCNT_FA_OFDM];
+	rx_counter->rx_ht_fa = c[RTW_MAC_RXCNT_FA_HT];
+	rx_counter->rx_pkt_drop = c[RTW_MAC_RXCNT_FIFO_DROP];
 }
 void rtw_reset_mac_rx_counters(_adapter *padapter)
 {

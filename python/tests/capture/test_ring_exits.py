@@ -24,7 +24,7 @@ from rtl8814au._capture.ring import CaptureForked, Ring
 BLOCK = 4096
 PROGRAM = bpf.capture_program(803, 'radiotap')
 ENGINE = (ringmod.__file__, framemod.__file__)
-CLEAN_CALLS = ['open', 'poll', 'poll', 'lost', 'poll', 'stats', 'attach', 'stats', 'rx_dropped', 'close']
+CLEAN_CALLS = ['open', 'poll', 'poll', 'lost', 'poll', 'stats', 'attach', 'stats', 'rx_dropped', 'mac_rx', 'close']
 
 
 def frame(tag=0):

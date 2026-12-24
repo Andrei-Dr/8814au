@@ -139,6 +139,7 @@ class Capture(Base):
 
     def test_the_document_is_the_catalogs(self):
         self.fk.script.append(arrive(self.fk, 3))
+        self.fk.mac_window = ({'received': 4, 'fifo_dropped': 1, 'reads': 2}, None)
         doc = self.valid(self.run_capture(max_frames=3))
         size = len(header('pcapng')) + len(records('pcapng', range(3)))
         self.assertEqual(doc, {'path': self.path, 'format': 'pcapng', 'frames_written': 3, 'bytes_written': size,
@@ -146,6 +147,8 @@ class Capture(Base):
             'ended': 'max_frames', 'duration_ms': 0, 'frames_returned': 3, 'frames_unread': 0,
             'kernel_stored': 3, 'kernel_dropped': 0, 'ring_freezes': 0, 'cut': 0, 'malformed': 0, 'netdev_rx_dropped_delta': 0,
             'no_signal': {'frames': 0, 'ampdu': 0, 'unknown': 0},
+            'mac_received': 4, 'mac_fifo_dropped': 1, 'mac_reads': 2, 'completeness': 0.75,
+            'completeness_unavailable': None,
             'accounting': 'exact', 'filter': None, 'snaplen': 'full',
             'ring': {'block_bytes': 262144, 'blocks': 16, 'retire_ms': 100}, 'engine': _capture.engine_info()}})
 
@@ -561,7 +564,7 @@ class EveryWayOut(Base):
         self.assertEqual((result.capture.ended, result.frames_written, result.capture.accounting),
                          ('max_frames', 9, 'exact'))
         self.assertEqual(self.fk.calls, ['open', 'poll', 'poll', 'poll', 'lost', 'poll', 'attach', 'stats',
-                                         'rx_dropped', 'close'])
+                                         'rx_dropped', 'mac_rx', 'close'])
 
     def test_an_interrupt_at_every_call_into_the_kernel(self):
         before = fds()

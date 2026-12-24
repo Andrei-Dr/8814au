@@ -27,6 +27,8 @@ LEGACY = {'it_len': 18, 'flags': 0, 'fcs_included': False, 'fcs_ok': True, 'wep'
 
 REPORT = {'ended': 'max_frames', 'duration_ms': 412, 'frames_returned': 3, 'frames_unread': 37,
           'kernel_stored': 40, 'kernel_dropped': 0, 'ring_freezes': 0, 'cut': 2, 'malformed': 1, 'netdev_rx_dropped_delta': 3,
+          'mac_received': 50, 'mac_fifo_dropped': 2, 'mac_reads': 3, 'completeness': 0.8,
+          'completeness_unavailable': None,
           'no_signal': {'frames': 1, 'ampdu': 1, 'unknown': 0},
           'accounting': 'exact', 'filter': None, 'snaplen': 'radiotap',
           'ring': {'block_bytes': 65536, 'blocks': 4, 'retire_ms': 25}, 'engine': ENGINE}
