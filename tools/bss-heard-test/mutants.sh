@@ -55,7 +55,7 @@ mutant() {
 }
 
 mutant "age: the BSS the adapter is part of keeps its entry's age" \
-	's/if \(ours \|\| passed_ms < 0\)/if (passed_ms < 0)/'
+	's/if \(ours \|\| passed_ms < 0\)/if ((void)ours, passed_ms < 0)/'
 mutant "age: a clock that went backwards is a huge age" \
 	's/if \(ours \|\| passed_ms < 0\)/if (ours)/'
 mutant "age: every entry is heard now" \
@@ -69,13 +69,13 @@ mutant "heard: an age behind the boot wraps" \
 mutant "heard: an age as long as the uptime is not the boot" \
 	's/return now_us > age_us \? now_us - age_us : 0;/return now_us > age_us ? now_us - age_us : now_us;/'
 mutant "heard: the time is the clock now" \
-	's/return now_us > age_us \? now_us - age_us : 0;/return now_us;/'
+	's/return now_us > age_us \? now_us - age_us : 0;/return (void)age_us, now_us;/'
 mutant "heard: the age is added" \
 	's/now_us - age_us : 0;/now_us + age_us : 0;/'
 mutant "since: an entry heard before the last report is reported again" \
-	's/return \(long\)\(heard - mark\) >= 0;/return 1;/'
+	's/return \(long\)\(heard - mark\) >= 0;/return (void)heard, (void)mark, 1;/'
 mutant "since: nothing is reported when no report was made yet" \
-	's/\tif \(!have_mark\)\n\t\treturn 1;\n//'
+	's/\tif \(!have_mark\)\n\t\treturn 1;\n/\t(void)have_mark;\n/'
 mutant "since: an entry heard at the tick of the last report is lost" \
 	's/return \(long\)\(heard - mark\) >= 0;/return (long)(heard - mark) > 0;/'
 mutant "since: the times are compared without the wrap" \
