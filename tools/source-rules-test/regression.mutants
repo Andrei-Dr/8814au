@@ -5694,3 +5694,63 @@ perl s/cls = rtw_usb_tx_status_class\(purb->status\);/cls = rtw_usb_tx_status_cl
 mutant regression 3311 (usb-tx-status.rules): a device that is gone is only counted: its completion goes on as for a failed transfer
 file os_dep/linux/usb_ops_linux.c
 perl s/(\t\t\t\tRTW_INFO\("bSurpriseRemoved=TRUE\\n"\);\n\t\t\t\}\n)\t\t\tgoto check_completion;\n/$1/
+
+mutant regression 3320 (fw-download.rules): the LLT poll tests the value read before the write again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\ttmp1byte = rtw_read8\(Adapter, REG_AUTO_LLT_8814A\);\n(\t\tif \(!\(tmp1byte & BIT0\)\)\n)/$1/
+
+mutant regression 3321 (fw-download.rules): the LLT poll busy-waits between reads
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\trtw_usleep_os\(LLT_8814A_POLL_US\);/\t\trtw_mdelay_os(1);/
+
+mutant regression 3322 (fw-download.rules): an LLT init that did not finish in the time fails the bring-up
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/(FUNC_ADPT_ARG\(Adapter\), LLT_8814A_POLL_MAX, tmp1byte\);\n)\treturn _SUCCESS;/$1\treturn _FAIL;/
+
+mutant regression 3323 (fw-download.rules): the result of a DMEM copy is dropped again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\tif \(!(IDDMADownLoadFW_3081\(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_DMEM_3081[^\n]*\))\) \{\n\t\t\tRTW_ERR\([^\n]*\n[^\n]*\n\t\t\tgoto restore;\n\t\t\}\n/\t\t$1;\n/
+
+mutant regression 3324 (fw-download.rules): the result of an IMEM copy is dropped again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\tif \(!(IDDMADownLoadFW_3081\(Adapter, MEMOffsetInTxPacketBuf, OCPBASE_IMEM_3081[^\n]*\))\) \{\n\t\t\tRTW_ERR\([^\n]*\n[^\n]*\n\t\t\tgoto restore;\n\t\t\}\n/\t\t$1;\n/
+
+mutant regression 3325 (fw-download.rules): a DMEM part that did not reach the reserved page leaves the beacon registers as the upload set them
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/(the DMEM part at offset %u \(%u bytes\) did not reach the reserved page\\n",\n\t\t\t\tpkt_offset, filesize_ram_block\);\n)\t\t\tgoto restore;/$1\t\t\treturn _FAIL;/
+
+mutant regression 3326 (fw-download.rules): an upload that went through answers _FAIL
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\n\tret = _SUCCESS;\n/\n/
+
+mutant regression 3327 (fw-download.rules): the download drops the upload's result again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\trtStatus = HalROMDownloadFWRSVDPage8814A\(/\t\tHalROMDownloadFWRSVDPage8814A(/
+
+mutant regression 3328 (fw-download.rules): a failed upload is tried again with no bound
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\tif \(rtStatus == _SUCCESS \|\| attempt >= FWDL_8814A_RETRY_MAX\)/\t\tif (rtStatus == _SUCCESS)/
+
+mutant regression 3329 (fw-download.rules): a retry is not counted
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\t\tpHalData->fw_dl_retries\+\+;\n//
+
+mutant regression 3330 (fw-download.rules): a failed upload still waits 5 s for the CPU
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\tif \(rtStatus == _SUCCESS\)\n\t\trtStatus = _FWFreeToGo8814A\(Adapter\);/\trtStatus = _FWFreeToGo8814A(Adapter);/
+
+mutant regression 3331 (fw-download.rules): an image of no length is a success again
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/(RTW_ERR\("Firmware size:%u\\n", pFirmware->ulFwLength\);\n)\t\trtStatus = _FAIL;\n/$1/
+
+mutant regression 3332 (fw-download.rules): a firmware that did not start is logged at the info level again
+file hal/rtl8814a/usb/usb_halinit.c
+perl s/\t\t\tRTW_ERR\(FUNC_ADPT_FMT": the firmware did not start/\t\t\tRTW_INFO(FUNC_ADPT_FMT": the firmware did not start/
+
+mutant regression 3333 (fw-download.rules): the download's time is not kept
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/\tpHalData->fw_dl_ms = rtw_get_passing_time_ms\(fwdl_start_time\);\n//
+
+mutant regression 3334 (fw-download.rules): a header whose sizes do not add up leaves the beacon registers as the upload set them
+file hal/rtl8814a/rtl8814a_hal_init.c
+perl s/(dmem_pkt_size, iram_pkt_size, FWHeaderSize, Len\);\n)\t\tgoto restore;/$1\t\treturn _FAIL;/

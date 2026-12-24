@@ -236,6 +236,11 @@ RTW_STAT(tx_urb_err_transient, counter, interface, URBs, usb, ATOMIC_READ(&tx->t
 RTW_STAT(tx_urb_err_stall, counter, interface, URBs, usb, ATOMIC_READ(&tx->tx_urb_err_stall))	/* bulk-out transfers that completed with -EPIPE: the endpoint is halted, and the halt is not cleared */
 RTW_STAT(tx_urb_err_last, gauge, interface, code, usb, READ_ONCE(tx->tx_urb_err_last))	/* the errno of the last of those, as a positive number (71 is EPROTO); 0 if none */
 
+/* the firmware download of the last bring-up of the chip */
+RTW_STAT(fw_ready, gauge, device, flag, firmware, hal->bFWReady)	/* 1 when the chip runs the firmware; 0 when the download failed (the log says where) and the interface runs without it */
+RTW_STAT(fw_dl_ms, gauge, device, ms, firmware, hal->fw_dl_ms)	/* how long the last firmware download took, its retries included */
+RTW_STAT(fw_dl_retries, counter, device, events, firmware, hal->fw_dl_retries)	/* firmware uploads run again after a failed one, since the probe */
+
 /* the beamformee state */
 RTW_STAT(bf_su_bfee, gauge, device, stations, policy, rtw_phydm_su_bfee_peers(self))	/* beamformer peers that have an entry (we are their beamformee) */
 RTW_STAT(bf_ndpa_rx, counter, interface, frames, air, self->mlmeextpriv.ndpa_rx_cnt)	/* sounding announcements linked stations addressed to us */

@@ -2046,6 +2046,8 @@ static void rtw_ethtool_get_stats(struct net_device *ndev, struct ethtool_stats 
 	struct recv_priv *rx = &self->recvpriv;
 	struct recv_priv *dev_rx __maybe_unused = &GET_PRIMARY_ADAPTER(self)->recvpriv;
 	struct xmit_priv *tx = &self->xmitpriv;
+	/* the device's firmware state: the HAL data is the adapter's, shared by its interfaces */
+	HAL_DATA_TYPE *hal = GET_HAL_DATA(self);
 	struct rtw_sta_tx_report tx_rpt;
 	u32 tx_rpt_requests, tx_rpt_timeouts;
 	struct rtw_dig_stat dig;
