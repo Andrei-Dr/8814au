@@ -36,8 +36,13 @@ struct rtw_ra_user_mask {
 /* The bit of a legacy rate (in units of 100 kb/s), or -1 for no rate of the layout. */
 static inline int rtw_ra_mask_legacy_bit(u16 rate)
 {
-	(void)rate;
-	return -1;	/* today: no user mask, no layout */
+	static const u16 legacy[12] = { 10, 20, 55, 110, 60, 90, 120, 180, 240, 360, 480, 540 };
+	int i;
+
+	for (i = 0; i < 12; i++)
+		if (legacy[i] == rate)
+			return i;
+	return -1;
 }
 
 /*
@@ -55,9 +60,27 @@ static inline int rtw_ra_mask_band_from_user(struct rtw_ra_user_band *b,
 	u32 legacy, const u16 *rates, int n_rates,
 	const u8 *ht_mcs, int n_ht, const u16 *vht_mcs, int n_vht, u8 lgi, int vht_band)
 {
-	(void)b; (void)legacy; (void)rates; (void)n_rates; (void)ht_mcs; (void)n_ht;
-	(void)vht_mcs; (void)n_vht; (void)lgi; (void)vht_band;
-	return 0;	/* today: the request is taken and changes nothing */
+	u64 leg = 0, ht = 0, vht = 0;
+	int i, bit;
+
+	for (i = 0; i < n_rates && i < 32; i++) {
+		if (!(legacy & ((u32)1 << i)))
+			continue;
+		bit = rtw_ra_mask_legacy_bit(rates[i]);
+		if (bit >= 0)
+			leg |= (u64)1 << bit;
+	}
+	for (i = 0; i < n_ht && i < RTW_RA_MASK_HT_BYTES; i++)
+		ht |= (u64)ht_mcs[i] << (RTW_RA_MASK_MCS_SHIFT + 8 * i);
+	for (i = 0; i < n_vht && i < RTW_RA_MASK_VHT_NSS; i++)
+		vht |= (u64)(vht_mcs[i] & 0x3ff) << (RTW_RA_MASK_MCS_SHIFT + 10 * i);
+
+	if (!(leg | ht) || (vht_band && !(leg | vht)))
+		return -1;
+	b->ht = leg | ht;
+	b->vht = leg | vht;
+	b->lgi = lgi ? 1 : 0;
+	return 0;
 }
 
 /*
@@ -69,15 +92,20 @@ static inline int rtw_ra_mask_band_from_user(struct rtw_ra_user_band *b,
 static inline u64 rtw_ra_mask_user_and(const struct rtw_ra_user_mask *m,
 	int band, int vht, u64 peer)
 {
-	(void)m; (void)band; (void)vht;
-	return peer;	/* today: no user mask reaches a peer */
+	u64 r;
+
+	if (!m->set || band < 0 || band >= RTW_RA_MASK_BANDS)
+		return peer;
+	r = peer & (vht ? m->band[band].vht : m->band[band].ht);
+	return r ? r : peer;
 }
 
 /* The short guard interval may go to a peer of BAND that supports it. */
 static inline int rtw_ra_mask_user_sgi(const struct rtw_ra_user_mask *m, int band, int peer_sgi)
 {
-	(void)m; (void)band;
-	return peer_sgi;
+	if (!m->set || band < 0 || band >= RTW_RA_MASK_BANDS)
+		return peer_sgi;
+	return peer_sgi && !m->band[band].lgi;
 }
 
 /*
@@ -87,7 +115,8 @@ static inline int rtw_ra_mask_user_sgi(const struct rtw_ra_user_mask *m, int ban
  */
 static inline u64 rtw_ra_mask_rssi_guard(int user_cut, u64 before, u64 after)
 {
-	(void)user_cut; (void)before;
+	if (user_cut && !after)
+		return before;
 	return after;
 }
 
