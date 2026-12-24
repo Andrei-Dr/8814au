@@ -299,6 +299,66 @@ expect "runner, a stale edit: the run exited 0" [ "$rc" != 0 ]
 expect "runner, a stale edit: it is not STALE" grep -q '^ABORTED  ./twin.rules:3: ordered statement moved past the next (STALE: the edit changes nothing in runner.c' "$out"
 if [ "$show" = 1 ]; then echo "runner output, a stale edit:"; sed 's/^/  /' "$out"; show=0; fi
 
+# the shortcuts of a mutant's pass (rules.c: mutant_pass(), same_lines(),
+# differ_range()) give the verdict of a fresh process's pass:
+# - a change of the first line a group reads (a whole file's line 1) runs it;
+# - a definition renamed among the changed lines (the count of lines changed
+#   too) is a second definition of the function a group reads, which runs it;
+# - a guard whose braceless header is the last statement loaded reads the
+#   slot behind it, what the function loaded before left there (as awk's
+#   arrays keep it): such a group is never left out, and a change of what
+#   the earlier function left there fails it;
+# - a pass whose groups read such a slot when the group that fills it was
+#   left out is made again in full (that mutant survives, as in a fresh pass)
+cp -R "$fix/src" "$fix/src11" && cp -R "$fix/t" "$fix/t11" || exit 2
+printf '// the source of the test of the shortcuts\nvoid short_calls(void)\n{\n\tfirst();\n}\n\nvoid other(void)\n{\n\tbad();\n}\n' > "$fix/src11/short.c"
+printf 'void slots_a(void)\n{\n\tif (x)\n\t\treturn;\n}\n\nvoid slots_b(void)\n{\n\tif (x)\n' > "$fix/src11/slots.c"
+cat > "$fix/t11/short.rules" <<'EOF'
+rule the file calls no worse()
+in short.c
+never ^worse\(\);$
+
+rule short_calls() calls no bad()
+in short.c short_calls
+never ^bad\(\);$
+
+rule slots_a() tests x
+in slots.c slots_a
+need ^if \(x\)$
+
+rule the test of x in slots_b() returns (in the slot slots_a() left)
+in slots.c slots_b
+guard if \(x\) => return;
+EOF
+cat > "$fix/t11/short.mutants" <<'EOF'
+mutant selftest-short-first: the first line of the file changed
+file short.c
+perl s/\A[^\n]*/worse();/
+
+mutant selftest-short-def: a definition renamed among the lines changed
+file short.c
+perl s/\n\nvoid other\(void\)/\nvoid short_calls(void)/
+
+mutant selftest-short-slot: what slots_a() leaves behind its test changed
+file slots.c
+perl s/\t\treturn;/\t\treturn 1;/
+
+mutant selftest-short-redo: a comment in slots_b(), whose guard reads the slot
+file slots.c
+perl s/(void slots_b\(void\)\n\{\n)/$1\t\/\* a comment \*\/\n/
+EOF
+run t11 2 SRC="$fix/src11" MUTANT_ONLY=selftest-short
+rc=$?
+expect "runner, shortcuts: the run exited 0 with a surviving mutant" [ "$rc" != 0 ]
+for m in 'first: the first line of the file changed :: FAIL ./short.rules:1: ' \
+	'def: a definition renamed among the lines changed :: FAIL ./short.rules:5: ' \
+	'slot: what slots_a() leaves behind its test changed :: FAIL ./short.rules:13: '; do
+	expect "runner, shortcuts: no line \"killed   selftest-short-$m\"" grep -qF "killed   selftest-short-$m" "$out"
+done
+expect "runner, shortcuts: no line \"SURVIVED selftest-short-redo\"" grep -qx 'SURVIVED selftest-short-redo: a comment in slots_b(), whose guard reads the slot' "$out"
+expect "runner, shortcuts: want the count \"3 of 4 mutants killed, 1 survived, 0 aborted\"" [ "$(tail -n 1 "$out")" = "3 of 4 mutants killed, 1 survived, 0 aborted" ]
+if [ "$show" = 1 ]; then echo "runner output, shortcuts:"; sed 's/^/  /' "$out"; show=0; fi
+
 # a mutant left out of the list (a fault put into a copy of the runner) fails
 # the count check
 cp -R "$fix/t" "$fix/dropped" || exit 2
