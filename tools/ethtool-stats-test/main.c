@@ -283,6 +283,10 @@ static void test_domains(void)
 		{ "rx_agg_switches", "policy", "changes of a setting the driver's own rule chose" },
 		{ "rx_agg_xfers", "usb", "bulk-in transfers" },
 		{ "rx_agg_full", "usb", "bulk-in transfers" },
+		{ "mac_rx_ok_vht", "air", "what the MAC received from the channel" },
+		{ "mac_rx_crc_err_ofdm", "air", "the frame arrived damaged" },
+		{ "mac_rx_fifo_drop", "usb", "the frames were not taken off the bus in time" },
+		{ "mac_rx_reads", "host", "the driver's own reads of the counters" },
 	};
 	unsigned int i;
 
