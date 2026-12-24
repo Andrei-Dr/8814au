@@ -25,9 +25,14 @@
 # the others held on the tree as it is), its output in a log of its own. Its
 # pass always ends on its count line, so its exit is the verdict's: 1 with a
 # FAIL line killed, 0 survived. The verdicts are the shared library's, in one
-# batch (mv_judge_all), in the order of the list; every log is kept. A run
-# that ends before a mutant's result has that mutant ABORTED, or TIMEOUT when
-# the library's time limit (MV_LIMIT seconds with no result) ended it.
+# batch (mv_judge_all), in the order of the list; every log is kept. A
+# worker that dies of its own fault (an exit, or a signal such as SIGABRT or
+# SIGSEGV) has its mutant ABORTED, with the log of its pass as far as it got,
+# and a new worker takes the rest of its slice; one killed from outside gets
+# none. A run that ends before a mutant's result has that mutant ABORTED (no
+# result), or TIMEOUT when the library's time limit (MV_LIMIT seconds with no
+# result) ended it. Any of these ends the run non-zero, each by its name, so
+# that MUTANT_ONLY can run it again alone.
 #
 # MUTANT_ONLY=<text>: only the mutants whose name holds it.
 # MUTANT_JOBS=<n>: n workers (processes of the engine) at once (default 1);

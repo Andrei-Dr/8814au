@@ -3838,6 +3838,16 @@ static char *one_mutant(int i, const char *listline, int k)
 	FILE *lf;
 	int rc;
 
+	/* the log first, line by line: a worker that dies under this mutant
+	 * leaves what its pass printed up to there */
+	logdir = cat(m_work, "/r/", istr(i), NULL);
+	log = cat(logdir, "/t.log", NULL);
+	if (mkdirs(logdir))
+		return NULL;
+	lf = fopen(log, "w");
+	if (!lf)
+		return NULL;
+	setvbuf(lf, NULL, _IOLBF, 0);
 	ifs_read(cat(istr(i), "\t", listline, NULL), 8, v);
 	if (!strcmp(v[2], "p")) {
 		FILE *hf = fopen(cat(m_hand, "/", istr(i), NULL), "r");
@@ -3873,6 +3883,7 @@ static char *one_mutant(int i, const char *listline, int k)
 		if (!edit(s, v[5], v[6], v[7], v[8], &o)) {
 			free(o.v);
 			free(o.idx);
+			fclose(lf);
 			return cat(name, "\t-abort\tthe edit does not end (", v[5], ")", NULL);
 		}
 		if (same_bytes(s, &o))
@@ -3882,15 +3893,10 @@ static char *one_mutant(int i, const char *listline, int k)
 		free(o.v);
 		free(o.idx);
 	}
-	if (why)
+	if (why) {
+		fclose(lf);
 		return cat(name, "\t-abort\t", why, NULL);
-	logdir = cat(m_work, "/r/", istr(i), NULL);
-	log = cat(logdir, "/t.log", NULL);
-	if (mkdirs(logdir))
-		return NULL;
-	lf = fopen(log, "w");
-	if (!lf)
-		return NULL;
+	}
 	outf = lf;
 	if (!m_full && learn(s)) {
 		rc = mutant_pass(s, mf, PASS_SKIP);
@@ -4134,9 +4140,16 @@ static int run_mutants(const char *list, const char *tsv, int jobs)
 				name_of(next, lines[next]));
 			if (!own_fault(wst))
 				continue;
-			if (!add_row(k, next, cat(name_of(next, lines[next]), "\t-abort\t", how,
-						  ": the rules pass did not finish", NULL)))
-				return 2;
+			{
+				/* with the log of its pass, as far as it got */
+				char *lp = cat(m_work, "/r/", istr(next), "/t.log", NULL);
+				struct stat ls;
+
+				if (!add_row(k, next, cat(name_of(next, lines[next]), "\t-abort\t", how,
+							  ": the rules pass did not finish",
+							  stat(lp, &ls) ? "" : "\t", stat(lp, &ls) ? "" : lp, NULL)))
+					return 2;
+			}
 			if (next + jobs <= n) {
 				pids[k] = spawn(k, next + jobs, jobs, n, lines, parent);
 				if (pids[k] < 0)
@@ -4165,10 +4178,12 @@ static int run_mutants(const char *list, const char *tsv, int jobs)
 			fprintf(stderr, "rules: cannot write %s\n", tsv);
 			return 2;
 		}
-		/* every mutant has its line: one whose worker ended before it says so */
+		/* every mutant has its line: one whose worker a signal from outside
+		 * ended before it has none (-none: ABORTED, or TIMEOUT when the time
+		 * limit sent that signal: the library knows which) */
 		for (int i = 1; i <= n; i++) {
 			if (!rows[i])
-				rows[i] = cat(name_of(i, lines[i]), "\t-abort\tno result: its worker ended before it", NULL);
+				rows[i] = cat(name_of(i, lines[i]), "\t-none", NULL);
 			fprintf(tf, "%s\n", rows[i]);
 		}
 		if (fclose(tf))

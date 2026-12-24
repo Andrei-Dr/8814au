@@ -103,7 +103,20 @@ expect "runner: no \"SURVIVED selftest-survive\" line" grep -qx 'SURVIVED selfte
 expect "runner: the dying pass is not ABORTED" grep -q '^ABORTED  selftest-abort: the pass dies behind its failure line (signal 6: the rules pass did not finish; log: ' "$out"
 expect "runner: no line for the worker that died" grep -qx 'worker 1 ended (signal 6) on mutant 3 (selftest-abort: the pass dies behind its failure line)' "$out"
 expect "runner: want the count \"1 of 3 mutants killed, 1 survived, 1 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 3 mutants killed, 1 survived, 1 aborted" ]
+log=$(sed -n 's/^ABORTED  selftest-abort: .*(signal 6: the rules pass did not finish; log: \(.*\))$/\1/p' "$out")
+expect "runner: the aborted mutant's log is not kept with its pass's log" sh -c '
+	[ "$(sed -n 1,2p "$1")" = "mutant selftest-abort: the pass dies behind its failure line
+aborted: signal 6: the rules pass did not finish" ] && grep -qx "== t.log" "$1"' sh "${log:-/nonexistent}"
 if [ "$show" = 1 ]; then echo "runner output:"; sed 's/^/  /' "$out"; show=0; fi
+cp "$out" "$fix/first"
+
+# MUTANT_ONLY by the name an ABORTED line gives: that mutant alone again
+run t 1 MUTANT_ONLY="selftest-abort: the pass dies behind its failure line"
+rc=$?
+expect "runner, the aborted mutant alone: the run exited 0" [ "$rc" != 0 ]
+expect "runner, the aborted mutant alone: other mutants ran" sh -c '[ "$(grep -cE "^(killed|SURVIVED|ABORTED|TIMEOUT|STALE) " "$1")" = 1 ] && grep -q "^ABORTED  selftest-abort: " "$1"' sh "$out"
+expect "runner, the aborted mutant alone: want the count \"0 of 1 mutants killed, 0 survived, 1 aborted\"" [ "$(tail -n 1 "$out")" = "0 of 1 mutants killed, 0 survived, 1 aborted" ]
+cp "$fix/first" "$out"
 
 # the report without the logs' places and the workers' numbers, which differ
 # from run to run
@@ -147,8 +160,8 @@ run t2 2
 rc=$?
 expect "runner, a worker killed: the run exited 0" [ "$rc" != 0 ]
 expect "runner, a worker killed: no line for the worker" grep -qx 'worker 1 ended (signal 9) on mutant 1 (selftest-dies: its worker is killed)' "$out"
-expect "runner, a worker killed: its mutant is not ABORTED" grep -q '^ABORTED  selftest-dies: its worker is killed (no result: its worker ended before it; log: ' "$out"
-expect "runner, a worker killed: the rest of its slice is not ABORTED" grep -q '^ABORTED  selftest-survive: a statement the rule does not name changed (no result: its worker ended before it; log: ' "$out"
+expect "runner, a worker killed: its mutant is not ABORTED" grep -q '^ABORTED  selftest-dies: its worker is killed (no result: its run ended before it; log: ' "$out"
+expect "runner, a worker killed: the rest of its slice is not ABORTED" grep -q '^ABORTED  selftest-survive: a statement the rule does not name changed (no result: its run ended before it; log: ' "$out"
 expect "runner, a worker killed: the other worker's mutants are not judged" grep -q '^killed   selftest-kill: the call taken out :: FAIL ' "$out"
 expect "runner, a worker killed: want the count \"1 of 4 mutants killed, 0 survived, 3 aborted\"" [ "$(tail -n 1 "$out")" = "1 of 4 mutants killed, 0 survived, 3 aborted" ]
 if [ "$show" = 1 ]; then echo "runner output, a worker killed:"; sed 's/^/  /' "$out"; show=0; fi
