@@ -3,7 +3,7 @@
     "name": "8814au",
     "override": "USER_MODULE_NAME"
   },
-  "count": 176,
+  "count": 177,
   "params": [
     {
       "name": "gpio_wlan_reg_on",
@@ -1994,6 +1994,21 @@
       "pattern": null,
       "max_len": null,
       "doc": "Leisure power save: 0 = PS-Poll with TX power bit set, 1 = PS-Poll, 2 = null data (needs CONFIG_POWER_SAVING)"
+    },
+    {
+      "name": "rtw_stbc_cap",
+      "type": "int",
+      "perm": "0644",
+      "array": null,
+      "file": "os_dep/linux/os_intfs.c",
+      "guard": ["CONFIG_80211N_HT"],
+      "default": "0x33",
+      "build_option": null,
+      "live": false,
+      "read_after_load": false,
+      "pattern": null,
+      "max_len": null,
+      "doc": "STBC the driver offers and uses, read at load: bit 0 = VHT RX, 1 = VHT TX, 4 = HT RX, 5 = HT TX (to an HT peer that can receive it); 0x33 = all four, 0x13 = all but HT TX (the old default)"
     },
     {
       "name": "rtw_suspend_type",
