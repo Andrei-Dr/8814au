@@ -19,7 +19,7 @@ expect() {
 	what=$1; shift
 	checks=$((checks + 1))
 	if ! "$@"; then
-		echo "FAIL selftest: $what"
+		printf 'FAIL selftest: %s\n' "$what"
 		fails=$((fails + 1))
 		show=1
 	fi
