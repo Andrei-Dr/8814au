@@ -75,9 +75,7 @@ rx-test: rx-test.c rx.c rx.h
 
 engine-test: rx-test
 	@./rx-test cases
-	@./rx-test pairs | LC_ALL=C awk -F '\001' '{ a = ($$2 ~ $$1) ? 1 : 0; n++; \
-		if (a != $$3) { bad++; print "FAIL rx: /" $$1 "/ on \"" $$2 "\": awk " a ", regcomp " $$3 } } \
-		END { print "rx: " n - bad " of " n " pairs read as awk reads them"; exit bad > 0 }'
+	@sh rx-pairs.sh
 
 engine-diff: $(ENGINE)
 	@SRC=$(SRC) sh engine-diff.sh ./$(ENGINE)
