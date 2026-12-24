@@ -1,0 +1,3 @@
+wiphy_params_test
+*.dSYM
+mutant.*
