@@ -61,7 +61,7 @@ in core/rtw_recv.c OnTDLS under CONFIG_TDLS
 guard if \(ptdls_sta != NULL && rtw_tdls_frame_for_entry\(adapter, ptdls_sta, \*paction\) == _FALSE\) \{ => ret = _FAIL; => goto exit; before ret = On_TDLS_
 count 1 rtw_tdls_frame_for_entry\(
 in core/rtw_tdls.c rtw_tdls_frame_for_entry under CONFIG_TDLS
-order switch \(action\) \{ => case TDLS_SETUP_REQUEST: => return \(IS_MCAST\(psta->cmn\.mac_addr\) \|\| _rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\)\) \? _FALSE : _TRUE; => case TDLS_SETUP_RESPONSE: => return \(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) \? _TRUE : _FALSE; => case TDLS_SETUP_CONFIRM: => return \(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) \? _TRUE : _FALSE; => case TDLS_TEARDOWN: => return \(psta->tdls_sta_state & \(TDLS_INITIATOR_STATE \| TDLS_RESPONDER_STATE \| TDLS_LINKED_STATE\)\) \? _TRUE : _FALSE; => default: => return _TRUE;
+order switch \(action\) \{ => case TDLS_SETUP_REQUEST: => return \(IS_MCAST\(psta->cmn\.mac_addr\) \|\| _rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\)\) \? _FALSE : _TRUE; => case TDLS_SETUP_RESPONSE: => return \(\(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) && \(!\(psta->tdls_sta_state & TDLS_LINKED_STATE\) \|\| \(psta->tdls_sta_state & TDLS_RESETUP_RSP_STATE\)\)\) \? _TRUE : _FALSE; => case TDLS_SETUP_CONFIRM: => return \(\(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) && \(!\(psta->tdls_sta_state & TDLS_LINKED_STATE\) \|\| \(psta->tdls_sta_state & TDLS_RESETUP_CFM_STATE\)\)\) \? _TRUE : _FALSE; => case TDLS_TEARDOWN: => return \(psta->tdls_sta_state & \(TDLS_INITIATOR_STATE \| TDLS_RESPONDER_STATE \| TDLS_LINKED_STATE\)\) \? _TRUE : _FALSE; => default: => return _TRUE;
 count 4 ^case
 count 5 ^return
 in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
@@ -70,3 +70,22 @@ count 3 rtw_tdls_teardown_pre_hdl\(
 in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
 guard if \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{ => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\); => rtw_tdls_cmd\(padapter, ptdls_sta->cmn\.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST\);
 count 3 rtw_tdls_teardown_pre_hdl\(
+
+rule a direct link already set up takes a setup response or confirm only while it is set up again: the station marks it when it sends a request again or takes one, and clears the mark once the link is up again
+in core/rtw_tdls.c issue_tdls_setup_req under CONFIG_TDLS
+guard if \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) => ptdls_sta->tdls_sta_state \|= TDLS_RESETUP_RSP_STATE;
+order ptdls_sta->tdls_sta_state \|= TDLS_RESPONDER_STATE; => if \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)
+count 1 TDLS_RESETUP_
+in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
+guard if \(\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) && txmgmt\.status_code == _STATS_SUCCESSFUL_\) => ptdls_sta->tdls_sta_state \|= TDLS_RESETUP_CFM_STATE;
+order ptdls_sta->tdls_sta_state \|= TDLS_INITIATOR_STATE; => if \(\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\) && txmgmt\.status_code == _STATS_SUCCESSFUL_\)
+count 1 TDLS_RESETUP_
+in core/rtw_tdls.c On_TDLS_Setup_Rsp under CONFIG_TDLS
+guard if \(ptdls_sta->tdls_sta_state & TDLS_RESPONDER_STATE\) \{ => ptdls_sta->tdls_sta_state \|= TDLS_LINKED_STATE; => ptdls_sta->tdls_sta_state &= ~TDLS_RESETUP_RSP_STATE;
+count 1 TDLS_RESETUP_
+in core/rtw_tdls.c On_TDLS_Setup_Cfm under CONFIG_TDLS
+guard if \(ptdls_sta->tdls_sta_state & TDLS_INITIATOR_STATE\) \{ => ptdls_sta->tdls_sta_state \|= TDLS_LINKED_STATE; => ptdls_sta->tdls_sta_state &= ~TDLS_RESETUP_CFM_STATE;
+count 1 TDLS_RESETUP_
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_tdls_oper under CONFIG_TDLS
+order ptdls_sta->tdls_sta_state \|= TDLS_LINKED_STATE; => ptdls_sta->tdls_sta_state &= ~\(TDLS_RESETUP_RSP_STATE \| TDLS_RESETUP_CFM_STATE\);
+count 1 TDLS_RESETUP_

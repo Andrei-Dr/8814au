@@ -442,7 +442,9 @@ static void test_dispatch(void)
  * the driver's naming its entry carries TDLS_RESPONDER_STATE), a confirm to
  * one that answered a request (TDLS_INITIATOR_STATE), a teardown to an
  * entry in a TDLS state, a request to no entry of the AP or of a group
- * address. Any other frame is refused and the entry left as it is.
+ * address. Any other frame is refused and the entry left as it is. On a
+ * direct link already set up a response or a confirm belongs to it only
+ * while it set the link up again (it sent a request again, or answered one).
  */
 static void test_entry(void)
 {
@@ -467,6 +469,10 @@ static void test_entry(void)
 		{ "a response to a station that answered one", rsp, sizeof(rsp), other, TDLS_INITIATOR_STATE, 0 },
 		{ "a response to an entry in no TDLS state", rsp, sizeof(rsp), ap, 0, 0 },
 		{ "a response to a link set up from the other side", rsp, sizeof(rsp), other, TDLS_LINKED_STATE, 0 },
+		{ "a response to a direct link that sent no request again", rsp, sizeof(rsp), other,
+		  TDLS_RESPONDER_STATE | TDLS_LINKED_STATE, 0 },
+		{ "a confirm to a direct link that answered no request again", cfm, sizeof(cfm), other,
+		  TDLS_INITIATOR_STATE | TDLS_LINKED_STATE, 0 },
 		{ "a confirm to a station that answered a request", cfm, sizeof(cfm), other, TDLS_INITIATOR_STATE, 1 },
 		{ "a confirm to a station that sent one", cfm, sizeof(cfm), other, TDLS_RESPONDER_STATE, 0 },
 		{ "a confirm to an entry in no TDLS state", cfm, sizeof(cfm), ap, 0, 0 },
