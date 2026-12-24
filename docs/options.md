@@ -83,7 +83,6 @@ bytes), the write fails with `EINVAL`, nothing new is held and no register is wr
 | `cckpd` | one hex byte, `00`-`ff` | The CCK packet detection threshold, BB `0xa0a`, through `phydm_write_cck_pd_type1()` (`hal/phydm/phydm_cck_pd.c:35`). | `ODM_BB_CCK_PD` |
 | `cfo` | one hex byte, `00`-`3f` | The crystal cap, MAC `0x2c` bits 26:15 (the 6-bit cap twice), through `phydm_set_crystal_cap_reg()` (`hal/phydm/phydm_cfotracking.c:207`). | `ODM_BB_CFO_TRACKING` |
 | `ra` | `hold` only | Nothing: the 2 s tick stops updating the per-station rate mask and the response rate set (MAC `0x440`). The rate mask takes no value here: a transmit rate mask is set through nl80211 (`iw dev <if> set bitrates`), and one set while held is still sent to every peer: the user's request wins over the hold. | `ODM_BB_RA_MASK` |
-
 | `dtp` | `hold` only | Nothing. Dynamic TX power is compiled out of this build (`CONFIG_DYNAMIC_TX_TWR`, `hal/phydm/phydm_features_ce.h:146`), so nothing moves and there is nothing to write; the hold sets its pause bit for a build that enables it. | `ODM_BB_DYNAMIC_TXPWR` |
 
 The ranges are the widths of the register fields, so a value is never cut down on its way to the register.

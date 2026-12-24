@@ -74,8 +74,6 @@ typedef struct _ADAPTER _adapter, ADAPTER, *PADAPTER;
 #include <rtw_phydm_hold.h>
 #include <rtw_ra_mask.h>
 #include <rtw_wiphy_params.h>
-
-
 #include <cmd_osdep.h>
 #include <rtw_security.h>
 #include <rtw_sec_epoch.h>
@@ -1884,7 +1882,6 @@ struct _ADAPTER {
 
 	/* for debug purpose */
 	u8 fix_rate;
-
 	u8 fix_bw;
 	u8 data_fb; /* data rate fallback, valid only when fix_rate is not 0xff */
 	u8 power_offset;

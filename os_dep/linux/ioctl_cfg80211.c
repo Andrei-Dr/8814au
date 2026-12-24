@@ -4500,7 +4500,6 @@ static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, u32 changed)
 	return 0;
 }
 
-
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
 /*
  * The rates this interface may send its peers (`iw dev <if> set bitrates`),
@@ -4579,7 +4578,6 @@ static int cfg80211_rtw_set_bitrate_mask(struct wiphy *wiphy, struct net_device 
 #endif
 
 static int rtw_cfg80211_set_wpa_version(struct security_priv *psecuritypriv, u32 wpa_version)
-
 {
 	RTW_INFO("%s, wpa_version=%d\n", __func__, wpa_version);
 
@@ -11753,7 +11751,6 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 	wiphy->retry_long = rtw_retry_limit_pick(dvobj->retry_user_long, RL_VAL_STA);
 	wiphy->rts_threshold = rtw_rts_thresh_to_wiphy(adapter->registrypriv.rts_thresh, MAX_FRAG_THRESHOLD);
 
-
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
 	/*
 	 * No MAC access list is offered to the daemon: one that sees a number
@@ -12468,7 +12465,6 @@ static struct cfg80211_ops rtw_cfg80211_ops = {
 	.set_bitrate_mask = cfg80211_rtw_set_bitrate_mask,
 #endif
 	.connect = cfg80211_rtw_connect,
-
 	.disconnect = cfg80211_rtw_disconnect,
 	.join_ibss = cfg80211_rtw_join_ibss,
 	.leave_ibss = cfg80211_rtw_leave_ibss,

@@ -2167,7 +2167,6 @@ u8 rtw_phydm_set_user_ra_mask(_adapter *adapter, const struct rtw_ra_user_mask *
 	return _FAIL;
 }
 
-
 static void init_phydm_info(_adapter *adapter)
 {
 	PHAL_DATA_TYPE	hal_data = GET_HAL_DATA(adapter);

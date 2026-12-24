@@ -2702,7 +2702,6 @@ static int rtw_wx_set_rts(struct net_device *dev,
 									      MAX_FRAG_THRESHOLD);
 #endif
 
-
 	RTW_INFO("%s, rts_thresh=%d\n", __func__, padapter->registrypriv.rts_thresh);
 
 

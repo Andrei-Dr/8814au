@@ -31,7 +31,6 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - These three were taken and ignored before: a fragmentation threshold below the maximum, a coverage class
   and a change the driver does not know are refused now, so a hostapd `fragm_threshold` under 2346 meets the
   refusal where it used to be accepted and not applied (leave it unset, or -1 for off).
-
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
   (or `__ap`) is refused with `Operation not supported` (EOPNOTSUPP), as deleting one is. It never added one:
