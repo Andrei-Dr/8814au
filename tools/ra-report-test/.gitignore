@@ -1,0 +1,4 @@
+# built by make check
+ra_report_test
+mutant.*
+*.dSYM
