@@ -65,7 +65,7 @@ mutant() {
 		mv_judge "$name" "$rc" "$tmp/sites.log"
 		return
 	fi
-	if ! mk WARN=-w "$tmp/t" "$tmp/tn" >"$tmp/build.log" 2>&1; then
+	if ! mk WARN=-w UNTOUCHED="$tmp/u" "$tmp/t" "$tmp/tn" "$tmp/u" >"$tmp/build.log" 2>&1; then
 		mv_abort "$name" "the build failed" "$tmp/build.log"
 		return
 	fi
@@ -86,7 +86,7 @@ mutant() {
 
 # the baseline first: a scratch copy that fails without a mutation would "kill" every mutant
 scratch
-if ! mk raw-sites >"$tmp/sites.log" 2>&1 || ! mk WARN=-w "$tmp/t" "$tmp/tn" >"$tmp/build.log" 2>&1 ||
+if ! mk raw-sites >"$tmp/sites.log" 2>&1 || ! mk WARN=-w UNTOUCHED="$tmp/u" "$tmp/t" "$tmp/tn" "$tmp/u" >"$tmp/build.log" 2>&1 ||
    ! "$tmp/t" "$iters" >"$tmp/run.log" 2>&1 || ! "$tmp/tn" "$iters" >>"$tmp/run.log" 2>&1 ||
    ! mk WARN=-w UNTOUCHED="$tmp/u" untouched >>"$tmp/run.log" 2>&1; then
 	echo "BASELINE the scratch copy fails without a mutation (see $tmp/sites.log, $tmp/build.log, $tmp/run.log)"
