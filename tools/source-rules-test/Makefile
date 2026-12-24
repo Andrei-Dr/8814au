@@ -38,7 +38,11 @@
 #   make selftest       the tool's own tests alone, then header-defaults.awk
 #                       (known.sh reads the headers' defaults with it) on
 #                       header-defaults.test/*.h
-#   make rules          the rules alone
+#   make rules          the rules alone, through the engine (rules-engine,
+#                       built from rules.c and rx.c: it needs a C compiler,
+#                       as every other tool does)
+#   make rules-awk      the rules alone through rules.awk, the reference the
+#                       engine answers as
 #   make mutants        the mutants alone (MUTANT_ONLY=<text> narrows them)
 #   make engine-test    the tests of rx.c, the translation of the rules'
 #                       patterns for regcomp(3): its refusals, and every
@@ -55,9 +59,9 @@ OPT ?= -O2
 CFLAGS := -std=c11 -D_POSIX_C_SOURCE=200809L $(OPT) -g -fno-omit-frame-pointer $(WARN) $(SAN)
 ENGINE := rules-engine
 
-.PHONY: check selftest rules mutants engine-test engine-diff clean
+.PHONY: check selftest rules rules-awk mutants engine-test engine-diff clean
 
-check: selftest rules mutants
+check: engine-test selftest rules mutants
 
 $(ENGINE): rules.c rx.c rx.h
 	$(CC) $(CFLAGS) -o $@ rules.c rx.c
@@ -74,16 +78,19 @@ engine-test: rx-test
 engine-diff: $(ENGINE)
 	@SRC=$(SRC) sh engine-diff.sh ./$(ENGINE)
 
-selftest:
+selftest: $(ENGINE)
 	@sh selftest.sh
 	@LC_ALL=C awk -f header-defaults.awk header-defaults.test/*.h | LC_ALL=C sort -u | \
 		diff -u header-defaults.test/expected - && \
 		echo "header-defaults: the defaults of header-defaults.test as expected"
 
-rules:
+rules: $(ENGINE)
+	@SRC=$(SRC) ./$(ENGINE) *.rules
+
+rules-awk:
 	@SRC=$(SRC) awk -f rules.awk *.rules
 
-mutants:
+mutants: $(ENGINE)
 	@SRC=$(SRC) sh mutants.sh
 
 clean:

@@ -24,6 +24,7 @@
 #include <limits.h>
 #include <math.h>
 #include <regex.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -3881,6 +3882,126 @@ static char *one_mutant(int i, const char *listline, int k)
 	return cat(name, "\t", istr(rc), "\t", log, NULL);
 }
 
+/* the name of mutant i (its line of the list) */
+static char *name_of(int i, const char *listline)
+{
+	char *v[9], *name = NULL;
+
+	ifs_read(cat(istr(i), "\t", listline, NULL), 8, v);
+	if (strcmp(v[2], "p"))
+		return v[3];
+	{
+		FILE *hf = fopen(cat(m_hand, "/", istr(i), NULL), "r");
+
+		if (hf) {
+			name = read_line(hf);
+			fclose(hf);
+		}
+	}
+	return name ? name : cat("mutant ", istr(i), NULL);
+}
+
+/* the end of a worker that is its own fault: an exit, or a signal the
+ * process raises on itself (abort, a bad address, a bad instruction) */
+static int own_fault(int wst)
+{
+	if (WIFEXITED(wst))
+		return 1;
+	switch (WTERMSIG(wst)) {
+	case SIGABRT:
+	case SIGSEGV:
+	case SIGBUS:
+	case SIGILL:
+	case SIGFPE:
+	case SIGTRAP:
+		return 1;
+	}
+	return 0;
+}
+
+/* the mutant worker k was on when it ended: the one after the last of its
+ * rows (a row the end cut short is taken out of <work>/rows.<k>); -1: the
+ * file cannot be read */
+static int next_of(int k, int jobs)
+{
+	char *path = cat(m_work, "/rows.", istr(k), NULL), *b;
+	size_t len, keep = 0;
+	int last = 0;
+
+	b = read_bytes(path, &len);
+	if (!b)
+		return k;
+	for (size_t at = 0; at < len;) {
+		char *nl = memchr(b + at, '\n', len - at), *e;
+		long i;
+
+		if (!nl)
+			break;
+		i = strtol(b + at, &e, 10);
+		if (*e == '\t' && i > last)
+			last = (int)i;
+		at = (size_t)(nl - b) + 1;
+		keep = at;
+	}
+	free(b);
+	if (keep != len && truncate(path, (off_t)keep)) {
+		fprintf(stderr, "rules: %s: %s\n", path, strerror(errno));
+		return -1;
+	}
+	return last ? last + jobs : k;
+}
+
+/* one row more for worker k's slice */
+static int add_row(int k, int i, const char *row)
+{
+	FILE *rf = fopen(cat(m_work, "/rows.", istr(k), NULL), "a");
+
+	if (!rf)
+		return 0;
+	fprintf(rf, "%d\t%s\n", i, row);
+	return !fclose(rf);
+}
+
+/* worker k on its slice from mutant <from>: "number TAB row" a mutant into
+ * <work>/rows.<k>; it stops when the engine that started it is gone */
+static pid_t spawn(int k, int from, int jobs, int n, char **lines, pid_t parent)
+{
+	pid_t pid;
+
+	fflush(stdout);
+	fflush(stderr);
+	pid = fork();
+	if (pid < 0)
+		fprintf(stderr, "rules: fork: %s\n", strerror(errno));
+	if (pid)
+		return pid;
+	{
+		FILE *rf = fopen(cat(m_work, "/rows.", istr(k), NULL), "a");
+		int ok = rf != NULL;
+
+		for (int i = from; ok && i <= n; i += jobs) {
+			struct amark mk;
+			char *row;
+
+			if (getppid() != parent)
+				_exit(1);
+			mk = amark();
+			row = one_mutant(i, lines[i], k);
+			if (!row || fprintf(rf, "%d\t%s\n", i, row) < 0 || fflush(rf))
+				ok = 0;
+			arelease(mk);
+			mark_time();
+		}
+		if (rf && fclose(rf))
+			ok = 0;
+		if (m_stats)
+			fprintf(stderr, "rules: worker %d: %ld mutants passed again in full\n", k, n_full_again);
+		fflush(stdout);
+		fflush(stderr);
+		_exit(ok ? 0 : 1);
+	}
+}
+
 static int run_mutants(const char *list, const char *tsv, int jobs)
 {
 	FILE *lf = fopen(list, "r");
@@ -3936,50 +4057,62 @@ static int run_mutants(const char *list, const char *tsv, int jobs)
 	{
 		pid_t *pids = xrealloc(NULL, sizeof(pid_t) * (size_t)(jobs + 1));
 		char **rows = xrealloc(NULL, sizeof(char *) * (size_t)(n + 1));
+		pid_t parent = getpid();
+		int alive = 0;
 
 		for (int i = 1; i <= n; i++)
 			rows[i] = NULL;
-		fflush(stdout);
-		fflush(stderr);
 		for (int k = 1; k <= jobs; k++) {
-			pids[k] = jobs == 1 ? 0 : fork();
-			if (pids[k] < 0) {
-				fprintf(stderr, "rules: fork: %s\n", strerror(errno));
+			pids[k] = spawn(k, k, jobs, n, lines, parent);
+			if (pids[k] < 0)
+				return 2;
+			alive++;
+		}
+		/* a worker that ends before its slice does: the mutant it was on is
+		 * ABORTED; after a fault of its own (a crash, a failing exit) a new
+		 * worker takes the rest of the slice, after a signal from outside
+		 * (the time limit's TERM and KILL) none does */
+		while (alive) {
+			int wst, k, next;
+			pid_t p = waitpid(-1, &wst, 0);
+			char *how;
+
+			if (p < 0) {
+				if (errno == EINTR)
+					continue;
+				fprintf(stderr, "rules: wait: %s\n", strerror(errno));
 				return 2;
 			}
-			if (pids[k] == 0) {
-				/* worker k: its rows into <work>/rows.<k>, "number TAB row" */
-				FILE *rf = fopen(cat(m_work, "/rows.", istr(k), NULL), "w");
-				int ok = rf != NULL;
-
-				for (int i = k; ok && i <= n; i += jobs) {
-					struct amark mk = amark();
-					char *row = one_mutant(i, lines[i], k);
-
-					if (!row || fprintf(rf, "%d\t%s\n", i, row) < 0 || fflush(rf))
-						ok = 0;
-					arelease(mk);
-					mark_time();
-				}
-				if (rf && fclose(rf))
-					ok = 0;
-				if (m_stats)
-					fprintf(stderr, "rules: worker %d: %ld mutants passed again in full\n", k, n_full_again);
-				if (jobs > 1)
-					_exit(ok ? 0 : 1);
-				if (!ok)
-					fails++;
-			}
-		}
-		for (int k = 1; jobs > 1 && k <= jobs; k++) {
-			int wst;
-
-			while (waitpid(pids[k], &wst, 0) < 0 && errno == EINTR)
+			for (k = 1; k <= jobs && pids[k] != p; k++)
 				;
-			if (!WIFEXITED(wst) || WEXITSTATUS(wst)) {
-				fprintf(stdout, "worker %d ended (%s %d)\n", k, WIFEXITED(wst) ? "exit" : "signal",
-					WIFEXITED(wst) ? WEXITSTATUS(wst) : WTERMSIG(wst));
-				fails++;
+			if (k > jobs)
+				continue;
+			pids[k] = 0;
+			alive--;
+			if (WIFEXITED(wst) && !WEXITSTATUS(wst))
+				continue;
+			fails++;
+			how = WIFEXITED(wst) ? cat("exit ", istr(WEXITSTATUS(wst)), NULL)
+					     : cat("signal ", istr(WTERMSIG(wst)), NULL);
+			next = next_of(k, jobs);
+			if (next < 0)
+				return 2;
+			if (next > n) {
+				fprintf(stdout, "worker %d ended (%s) after its last mutant\n", k, how);
+				continue;
+			}
+			fprintf(stdout, "worker %d ended (%s) on mutant %d (%s)\n", k, how, next,
+				name_of(next, lines[next]));
+			if (!own_fault(wst))
+				continue;
+			if (!add_row(k, next, cat(name_of(next, lines[next]), "\t-abort\t", how,
+						  ": the rules pass did not finish", NULL)))
+				return 2;
+			if (next + jobs <= n) {
+				pids[k] = spawn(k, next + jobs, jobs, n, lines, parent);
+				if (pids[k] < 0)
+					return 2;
+				alive++;
 			}
 		}
 		/* the rows in the order of the list */
@@ -4003,9 +4136,12 @@ static int run_mutants(const char *list, const char *tsv, int jobs)
 			fprintf(stderr, "rules: cannot write %s\n", tsv);
 			return 2;
 		}
-		for (int i = 1; i <= n; i++)
-			if (rows[i])
-				fprintf(tf, "%s\n", rows[i]);
+		/* every mutant has its line: one whose worker ended before it says so */
+		for (int i = 1; i <= n; i++) {
+			if (!rows[i])
+				rows[i] = cat(name_of(i, lines[i]), "\t-abort\tno result: its worker ended before it", NULL);
+			fprintf(tf, "%s\n", rows[i]);
+		}
 		if (fclose(tf))
 			return 2;
 		free(rows);

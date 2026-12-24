@@ -8,27 +8,31 @@
 # The unmutated tree must pass first.
 #
 # Two sets:
-# - generated: for every check of every rule, the mutants rules.awk prints
-#   with GEN=1 (its header lists them): the check made dead, its condition
-#   made false, its consequence emptied or put under if (0), the check
-#   moved behind what it protects, the statement taken out, an ordered
-#   statement moved past the next. Each is applied by edit.awk.
+# - generated: for every check of every rule, the mutants the engine prints
+#   with GEN=1 (rules.awk's header lists them): the check made dead, its
+#   condition made false, its consequence emptied or put under if (0), the
+#   check moved behind what it protects, the statement taken out, an
+#   ordered statement moved past the next. Each is applied as edit.awk
+#   applies it.
 # - regression.mutants: broken fixes written by hand, records of
 #     mutant <name>
 #     file <path from the tree's root>
 #     perl <substitution, applied by perl -0pi to the whole file>
 #
+# The engine (rules-engine, built from rules.c by the Makefile; RULES_ENGINE
+# names another build) makes every mutant's pass in one process: the edit,
+# then the rules with the mutated file in place of its own (ONLY that file:
+# the others held on the tree as it is), its output in a log of its own. Its
+# pass always ends on its count line, so its exit is the verdict's: 1 with a
+# FAIL line killed, 0 survived. The verdicts are the shared library's, in one
+# batch (mv_judge_all), in the order of the list; every log is kept. A run
+# that ends before a mutant's result has that mutant ABORTED, or TIMEOUT when
+# the library's time limit (MV_LIMIT seconds with no result) ended it.
+#
 # MUTANT_ONLY=<text>: only the mutants whose name holds it.
-# MUTANT_JOBS=<n>: n workers run the mutants' rules passes at once (default 1).
-#   A gate sets it to the CPUs it holds, "MUTANT_JOBS=6 make mutants" (or
-#   "make check"); the report is the same for every n: the verdicts come in
-#   the order of the list, one per mutant, whatever the workers' timing.
-#   Worker k takes every n-th mutant of the list from the k-th, in its own
-#   overlay directory, and leaves each mutant's log and exit under the
-#   mutant's number; the runner judges them in order as they come. A mutant
-#   whose worker ended before its result fails the run (and a new worker
-#   takes the rest of that slice), as does a worker that did not end
-#   cleanly, or a number of verdicts other than the mutants of the list.
+# MUTANT_JOBS=<n>: n workers (processes of the engine) at once (default 1);
+#   the report is the same for every n. A gate sets it to the CPUs it holds,
+#   "MUTANT_JOBS=6 make mutants" (or "make check").
 set -u
 cd "$(dirname "$0")" || exit 2
 src=${SRC:-../..}
@@ -40,29 +44,21 @@ case $jobs in
 	exit 2
 	;;
 esac
-work=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
-# stop: the workers still running (children of this shell; a number the
-# system gave out again is left alone) end before the scratch directory goes
-stop() {
-	k=0
-	while [ "$k" -lt "$jobs" ]; do
-		k=$((k + 1))
-		eval "p=\${pid_$k:-}"
-		[ -n "$p" ] && [ "$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" = "$$" ] || continue
-		kill "$p" 2>/dev/null
-		wait "$p" 2>/dev/null
-	done
+engine=${RULES_ENGINE:-./rules-engine}
+[ -x "$engine" ] || {
+	echo "no engine $engine (make rules-engine builds it)"
+	exit 2
 }
-# MUTANT_KEEP=1 keeps the scratch directory, with the logs the messages name
-trap 'stop; [ -n "${MUTANT_KEEP:-}" ] || rm -rf "$work"' EXIT
+work=$(mktemp -d "$PWD/mutant.XXXXXX") || exit 2
+# MUTANT_KEEP=1 keeps the scratch directory, with the engine's own output
+trap '[ -n "${MUTANT_KEEP:-}" ] || rm -rf "$work"' EXIT
 trap 'exit 130' HUP INT TERM
 tmp=$work/t
-# a kill counts only with a FAIL line of the rules pass (rules.awk bad() prints
-# "FAIL <rules file>:<line>: <rule>: <why>"), on a pass that exits 1 and ends
-# with its count line "source rules: N of M failed"
+# a kill counts only with a FAIL line of the rules pass (bad() prints
+# "FAIL <rules file>:<line>: <rule>: <why>"), on a pass that exits 1
 MV_FAIL='^FAIL [^ :]+:[0-9]+: '
 . ../lib/mutant-verdict.sh
-bad=0
+bad=0 lost=0
 tab=$(printf '\t')
 
 # the configuration symbols of the unmutated tree, once for every run
@@ -70,7 +66,7 @@ sh known.sh "$src" >"$tmp.known" || exit 2
 KNOWN=$tmp.known
 export KNOWN
 
-if ! SRC="$src" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1; then
+if ! SRC="$src" "$engine" ./*.rules >"$tmp.log" 2>&1; then
 	echo "the tree fails the rules without a mutation:"
 	cat "$tmp.log"
 	rm -f "$tmp.log"
@@ -78,80 +74,19 @@ if ! SRC="$src" awk -f rules.awk ./*.rules >"$tmp.log" 2>&1; then
 fi
 mv_init
 
-# check <name> <exit> <log>: the verdict on the rules pass with the mutated
-# file in place of its own (only the checks of that file ran: the others held
-# on the tree as it is). Killed: the pass exits 1 with a FAIL line and its
-# count line. Any other non-zero exit, or 1 without its count line, is a pass
-# that did not finish: that mutant is ABORTED (no kill is counted for it).
-# Every log is kept.
-check() {
-	if [ "$2" = 0 ] || { [ "$2" = 1 ] && tail -n 1 "$3" | grep -Eq '^source rules: [0-9]+ of [0-9]+ failed$'; }; then
-		mv_judge "$1" "$2" "$3"
-	else
-		mv_abort "$1" "exit $2: the rules pass did not finish" "$3"
-	fi
-}
-
-# fresh <overlay> <file>: the overlay holds a copy of that file alone
-fresh() {
-	rm -rf "$1" && mkdir -p "$1/$(dirname "$2")" && cp "$src/$2" "$1/$2" || exit 2
-}
-
-# worker <k>: the mutants of its slice (lines "<number> TAB <list line>" on
-# its input), each in the overlay $work/w<k>: the rules pass's output goes to
-# $res/<number>/t.log, then its exit (or "stale" for an edit that changes
-# nothing) to $res/<number>/rc, moved in place last so that the runner never
-# reads half of one. It ends when the runner's shell is gone. The overlay is
-# its own: a second worker on it stops at once ($ov.own).
-worker() {
-	ov=$work/w$1
-	mkdir "$ov.own" || exit 2
-	while IFS="$tab" read -r i kind name file op a b c; do
-		kill -0 "$$" 2>/dev/null || exit 3
-		d=$res/$i
-		mkdir "$d" || exit 2
-		if [ "$kind" = p ]; then
-			{ IFS= read -r name; IFS= read -r file; IFS= read -r subst; } <"$hand/$i" || exit 2
-			fresh "$ov" "$file"
-			perl -0pi -e "$subst" "$ov/$file"
-		else
-			fresh "$ov" "$file"
-			awk -v op="$op" -v a="$a" -v b="$b" -v c="$c" -f edit.awk "$src/$file" >"$ov/$file"
-		fi
-		if cmp -s "$src/$file" "$ov/$file"; then
-			echo stale >"$d/rc.new"
-		else
-			SRC="$src" OVERLAY="$ov" ONLY="$file" awk -f rules.awk ./*.rules >"$d/t.log" 2>&1
-			echo "$?" >"$d/rc.new"
-		fi
-		mv "$d/rc.new" "$d/rc" || exit 2
-	done
-}
-
-# start <k> <after>: a worker for slice k, from the first mutant behind number <after>
-start() {
-	awk -F"$tab" -v k="$1" -v n="$jobs" -v after="$2" \
-		'(NR - 1) % n + 1 == k && NR > after { print NR "\t" $0 }' "$list" >"$work/slice.$1" || exit 2
-	worker "$1" <"$work/slice.$1" &
-	eval "pid_$1=\$!"
-}
-
-# nap: a short wait for the next result
-nap() {
-	sleep 0.1 2>/dev/null || sleep 1
-}
-
 # the list, in the order of the report: "g TAB <the generated line>", or "p"
-# for a record by hand (its name, file and substitution in $hand/<number>)
-list=$work/list hand=$work/hand res=$work/r
-mkdir "$hand" "$res" || exit 2
-SRC="$src" GEN=1 awk -f rules.awk ./*.rules >"$tmp.gen" || { echo "mutant generation failed"; exit 2; }
+# for a record by hand (its name, file and substitution in $hand/<number>);
+# the names of the same mutants, one a line, in $names
+list=$work/list hand=$work/hand names=$work/names
+mkdir "$hand" || exit 2
+SRC="$src" GEN=1 "$engine" ./*.rules >"$tmp.gen" || { echo "mutant generation failed"; exit 2; }
 n=0
 while IFS="$tab" read -r name file op a b c; do
 	case $name in *"$only"*) ;; *) continue ;; esac
 	n=$((n + 1))
-	printf 'g\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$file" "$op" "$a" "$b" "$c"
-done <"$tmp.gen" >"$list"
+	printf 'g\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$file" "$op" "$a" "$b" "$c" >&3
+	printf '%s\n' "$name"
+done <"$tmp.gen" >"$names" 3>"$list"
 
 # by hand
 for m in ./*.mutants; do
@@ -166,7 +101,8 @@ for m in ./*.mutants; do
 			case $name in *"$only"*) ;; *) continue ;; esac
 			n=$((n + 1))
 			printf '%s\n%s\n%s\n' "$name" "$file" "$subst" >"$hand/$n" || exit 2
-			echo p >>"$list" ;;
+			echo p >>"$list"
+			printf '%s\n' "$name" >>"$names" ;;
 		''|'#'*) ;;
 		*) echo "$m: unknown line: $line"; bad=$((bad + 1)) ;;
 		esac
@@ -182,74 +118,45 @@ want=$(MUTANT_ONLY="$only" awk -F"$tab" '
 	/^mutant / { name = substr($0, 8) }
 	/^perl / && holds(name) { n++ }
 	END { print n + 0 }' "$tmp.gen" ./*.mutants)
-lost=0
 if [ "$n" != "$want" ]; then
 	echo "the list holds $n mutants, the generated and hand-written ones are $want"
 	lost=$((lost + 1))
 fi
 
-k=0
-while [ "$k" -lt "$jobs" ]; do
-	k=$((k + 1))
-	start "$k" 0
-done
+# every mutant's pass; the results "name TAB exit TAB log" (or "name TAB
+# -abort TAB why") in $rows, in the order of the list. The engine writes the
+# time into the library's mark after each mutant, for its time limit.
+: >"$work/rows"
+SRC="$src" MUTANT_LIST="$list" MUTANT_HAND="$hand" MUTANT_WORK="$work" MUTANT_TSV="$work/rows" \
+	MUTANT_JOBS="$jobs" MUTANT_MARK="$mv_mark" "$engine" ./*.rules
+rc=$?
+[ "$rc" = 0 ] || echo "the engine ended with exit $rc"
+if [ "$rc" != 0 ] && [ ! -s "$work/rows" ]; then
+	# the engine ended before its table: what its workers wrote ("number TAB
+	# row"), in the order of the list; a mutant with none is "-none"
+	cat "$work"/rows.* 2>/dev/null | awk -F"$tab" -v names="$names" '
+		$1 ~ /^[1-9][0-9]*$/ { i = $1; sub(/^[0-9]+\t/, ""); row[i] = $0; if (i > n) n = i }
+		END {
+			for (i = 1; i <= n && (getline name < names) > 0; i++)
+				print (i in row) ? row[i] : name "\t-none"
+		}' >"$work/rows"
+fi
+mv_judge_all "$work/rows" "$names" || { echo "the results could not be judged"; lost=$((lost + 1)); }
 
-# the verdicts, in the order of the list
-i=0 judged=0
-while IFS="$tab" read -r kind name file op a b c; do
-	i=$((i + 1))
-	[ "$kind" = p ] && { IFS= read -r name; IFS= read -r file; } <"$hand/$i"
-	d=$res/$i
-	k=$(((i - 1) % jobs + 1))
-	eval "p=\$pid_$k"
-	while [ ! -f "$d/rc" ] && kill -0 "$p" 2>/dev/null; do
-		nap
-	done
-	judged=$((judged + 1))
-	if [ ! -f "$d/rc" ]; then
-		# the worker is gone: its exit, then a new one for the rest of its slice
-		wait "$p"
-		echo "worker $k ended (exit $?) before mutant $i ($name) had a result"
-		lost=$((lost + 1))
-		mv_abort "$name" "no result: its worker ended before it"
-		rmdir "$work/w$k.own" 2>/dev/null
-		start "$k" "$i"
-		continue
-	fi
-	read -r rc <"$d/rc"
-	if [ "$rc" = stale ]; then
-		if [ "$kind" = p ]; then
-			mv_abort "$name" "STALE: the pattern does not match $file"
-		else
-			mv_abort "$name" "STALE: the edit changes nothing in $file"
-		fi
-	elif [ -f "$d/t.log" ]; then
-		check "$name" "$rc" "$d/t.log"
-	else
-		lost=$((lost + 1))
-		mv_abort "$name" "exit $rc: the rules pass left no log"
-	fi
-done <"$list"
-
-# every worker ended cleanly, and every mutant has its verdict
-k=0
-while [ "$k" -lt "$jobs" ]; do
-	k=$((k + 1))
-	eval "p=\$pid_$k"
-	wait "$p"
-	rc=$?
-	eval "pid_$k="
-	if [ "$rc" != 0 ]; then
-		echo "worker $k ended with exit $rc"
-		lost=$((lost + 1))
-	fi
-done
+# every mutant has its verdict, and an engine that ended well its result
+rows=$(wc -l <"$work/rows" | tr -d ' ')
+judged=$(wc -l <"$names" | tr -d ' ')
+if [ "$rc" = 0 ] && [ "$rows" != "$judged" ]; then
+	echo "the engine's table holds $rows results for $judged mutants"
+	lost=$((lost + 1))
+fi
+[ "$rows" -gt "$judged" ] && judged=$rows
 if [ "$judged" != "$want" ]; then
 	echo "$judged verdicts for $want mutants"
 	lost=$((lost + 1))
 fi
 
-rm -rf "$tmp" "$tmp.log" "$tmp.gen" "$tmp.known"
+rm -f "$tmp.log" "$tmp.gen" "$tmp.known"
 [ "$bad" = 0 ] || echo "$bad unknown lines in the .mutants files"
 [ "$lost" = 0 ] || echo "$lost lost results: the run is incomplete"
-mv_summary && [ "$bad" = 0 ] && [ "$lost" = 0 ]
+mv_summary && [ "$bad" = 0 ] && [ "$lost" = 0 ] && [ "$rc" = 0 ]
