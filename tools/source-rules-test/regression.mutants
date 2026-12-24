@@ -5717,8 +5717,16 @@ perl s/if \(unlikely\(precvpriv->rx_walk_qual_on\)\)\n/if (unlikely(READ_ONCE(rt
 
 mutant regression 3057 (rx-quality.rules): the walk reads whether its frames get the values behind the transfer's frames
 file hal/rtl8814a/usb/usb_ops_linux.c
-perl s/\tprecvpriv->rx_walk_qual_on = READ_ONCE\(rtw_mon_phy_quality\) != 0;\n(.*?)(\n\treturn _SUCCESS;\n\}\n\n\nvoid rtl8814au_xmit_tasklet)/$1\n\tprecvpriv->rx_walk_qual_on = READ_ONCE(rtw_mon_phy_quality) != 0;$2/s
+perl s/\tprecvpriv->rx_walk_qual_on = (unlikely\(READ_ONCE\(rtw_mon_phy_quality\)\) && rtw_rx_qual_wanted\(true, MLME_IS_MONITOR\(padapter\), rtw_mon_vif_takes\(padapter\)\));\n(.*?)(\n\treturn _SUCCESS;\n\}\n\n\nvoid rtl8814au_xmit_tasklet)/$2\n\tprecvpriv->rx_walk_qual_on = $1;$3/s
 
 mutant regression 3058 (rx-quality.rules): the values are read with the paths all taken for on
 file hal/rtl8814a/usb/usb_ops_linux.c
 perl s/GET_HAL_DATA\(padapter\)->odmpriv\.rx_ant_status, &precvpriv->rx_walk_qual\);/0xf, \&precvpriv->rx_walk_qual);/
+
+mutant regression 3059 (rx-quality.rules): the walk reads the values of every frame whenever the user asked, though no interface takes monitor frames
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/precvpriv->rx_walk_qual_on = unlikely\(READ_ONCE\(rtw_mon_phy_quality\)\) && rtw_rx_qual_wanted\(true, MLME_IS_MONITOR\(padapter\), rtw_mon_vif_takes\(padapter\)\);/precvpriv->rx_walk_qual_on = READ_ONCE(rtw_mon_phy_quality) != 0;/
+
+mutant regression 3060 (rx-quality.rules): the walk looks for a monitor vif on every transfer, asked or not
+file hal/rtl8814a/usb/usb_ops_linux.c
+perl s/precvpriv->rx_walk_qual_on = unlikely\(READ_ONCE\(rtw_mon_phy_quality\)\) && rtw_rx_qual_wanted\(true, /precvpriv->rx_walk_qual_on = rtw_rx_qual_wanted(READ_ONCE(rtw_mon_phy_quality) != 0, /

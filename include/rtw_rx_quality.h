@@ -82,15 +82,10 @@ struct rtw_rx_qual {
  * user asked (@on) and an interface takes monitor frames: the adapter's own
  * in monitor mode (@monitor) or a monitor vif that is up (@vif). A station
  * or an access point alone has no reader for them.
- *
- * NOT WIRED YET: this says what the driver does today, which is to go by the
- * user's choice alone.
  */
 static inline bool rtw_rx_qual_wanted(bool on, bool monitor, bool vif)
 {
-	(void)monitor;
-	(void)vif;
-	return on;
+	return on && (monitor || vif);
 }
 
 /* the spatial streams of a rate code, 0 for one that has no stream of its own to measure (CCK, legacy OFDM) or is none */

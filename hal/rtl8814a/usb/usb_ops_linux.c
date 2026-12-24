@@ -202,8 +202,13 @@ int recvbuf2recvframe(PADAPTER padapter, void *ptr)
 	if (rtw_hal_rcr_check(padapter, RCR_APPFCS))
 		fcs_len = IEEE80211_FCS_LEN;
 #endif
-	/* whether its frames get their quality values (rtw_rx_quality.h): read once, so the frames of a transfer are treated alike */
-	precvpriv->rx_walk_qual_on = READ_ONCE(rtw_mon_phy_quality) != 0;
+	/*
+	 * Whether its frames get their quality values (rtw_rx_quality.h): only
+	 * where the user asked and an interface takes monitor frames. Read
+	 * once, so the frames of a transfer are treated alike; the parameter
+	 * first, so that off, this is one test.
+	 */
+	precvpriv->rx_walk_qual_on = unlikely(READ_ONCE(rtw_mon_phy_quality)) && rtw_rx_qual_wanted(true, MLME_IS_MONITOR(padapter), rtw_mon_vif_takes(padapter));
 	/*
 	 * Monitor mode asks the MAC for ICV-error frames (RCR_AICV) and, while
 	 * a monitor interface wants them, for FCS-error frames (RCR_ACRC32); it
