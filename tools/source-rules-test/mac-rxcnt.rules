@@ -44,9 +44,14 @@ in hal/hal_com.c rtw_hal_mac_rxcnt_read
 guard if \(\(reg \^ want\) & RTW_MAC_RXCNT_SEL_FIELD\) => continue; before ok \|= BIT\(i\);
 need return ok;
 
-rule a hardware init starts the totals from a base before the watchdog may run again
+rule a hardware init starts the totals from a base before the watchdog may run again, in each definition of the init
+# hal_intf.c defines rtw_hal_init() twice, under CONFIG_NEW_NETDEV_HDL and in its #else, and this
+# chip's build compiles the #else one (drv_conf.h leaves the 8814A out of CONFIG_HWMPCAP_GEN2). A
+# definition's file-scope #if is not part of what "in <file> <function>" reads, so a check that
+# stops at its first match may hold the copy no build compiles: each copy is held on its own.
 in hal/hal_intf.c rtw_hal_init
-order rtw_hal_mac_rxcnt_rebase\(padapter\); => rtw_set_hw_init_completed\(padapter, _TRUE\);
+each rtw_set_hw_init_completed\(padapter, _TRUE\); => rtw_hal_mac_rxcnt_rebase\(padapter\);
+count 2 rtw_hal_mac_rxcnt_rebase\(padapter\);
 
 rule the record is ready for readers from the allocation on
 in hal/hal_intf.c rtw_hal_data_init
