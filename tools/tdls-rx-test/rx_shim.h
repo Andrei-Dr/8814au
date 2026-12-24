@@ -105,6 +105,7 @@ int issue_tdls_peer_traffic_rsp(_adapter *padapter, struct sta_info *psta, struc
 u8 hal_chk_wl_func(_adapter *padapter, int func);
 u8 rtw_is_tdls_enabled(_adapter *padapter);
 struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *addr);
+u8 rtw_tdls_frame_for_entry(_adapter *padapter, struct sta_info *psta, u8 action);
 int On_TDLS_Setup_Req(_adapter *adapter, union recv_frame *precv_frame, struct sta_info *ptdls_sta);
 int On_TDLS_Setup_Rsp(_adapter *adapter, union recv_frame *precv_frame, struct sta_info *ptdls_sta);
 int On_TDLS_Setup_Cfm(_adapter *adapter, union recv_frame *precv_frame, struct sta_info *ptdls_sta);

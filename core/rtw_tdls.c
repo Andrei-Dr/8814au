@@ -2340,8 +2340,11 @@ exit:
 
 bad_ie:
 	RTW_INFO("[TDLS] %s element outside the frame or too short, free_tdls_sta\n", __FUNCTION__);
-	rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
-	rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
+	/* a malformed frame ends a setup under way, never a direct link already set up */
+	if (!(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE)) {
+		rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
+		rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
+	}
 	ret = _FAIL;
 	goto exit;
 }
@@ -2478,8 +2481,11 @@ exit:
 
 bad_ie:
 	RTW_INFO("[%s] element outside the frame or too short, free_tdls_sta\n", __FUNCTION__);
-	rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
-	rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
+	/* a malformed frame ends a setup under way, never a direct link already set up */
+	if (!(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE)) {
+		rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
+		rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
+	}
 	ret = _FAIL;
 	goto exit;
 }
@@ -3711,6 +3717,33 @@ void rtw_tdls_teardown_post_hdl(_adapter *padapter, struct sta_info *psta, u8 en
 
 	/* Free tdls sta info */
 	rtw_free_stainfo(padapter,  psta);
+}
+
+/*
+ * Whether a TDLS frame of this action may act on the entry its source
+ * names. A setup response belongs to a station that sent a request, a setup
+ * confirm to one that answered a request: in the driver's naming the
+ * station that sent the request carries TDLS_RESPONDER_STATE
+ * (issue_tdls_setup_req()) and the one that answered it
+ * TDLS_INITIATOR_STATE (On_TDLS_Setup_Req()). A teardown belongs to an
+ * entry in a TDLS state, a setup request to no entry of the AP or of a
+ * group address. The handlers refuse a setup by tearing down its entry, so
+ * a frame that does not belong to its entry is dropped before them.
+ */
+u8 rtw_tdls_frame_for_entry(_adapter *padapter, struct sta_info *psta, u8 action)
+{
+	switch (action) {
+	case TDLS_SETUP_REQUEST:
+		return (IS_MCAST(psta->cmn.mac_addr) || _rtw_memcmp(psta->cmn.mac_addr, get_bssid(&padapter->mlmepriv), ETH_ALEN)) ? _FALSE : _TRUE;
+	case TDLS_SETUP_RESPONSE:
+		return (psta->tdls_sta_state & TDLS_RESPONDER_STATE) ? _TRUE : _FALSE;
+	case TDLS_SETUP_CONFIRM:
+		return (psta->tdls_sta_state & TDLS_INITIATOR_STATE) ? _TRUE : _FALSE;
+	case TDLS_TEARDOWN:
+		return (psta->tdls_sta_state & (TDLS_INITIATOR_STATE | TDLS_RESPONDER_STATE | TDLS_LINKED_STATE)) ? _TRUE : _FALSE;
+	default:
+		return _TRUE;
+	}
 }
 
 int rtw_tdls_is_driver_setup(_adapter *padapter)

@@ -5606,3 +5606,19 @@ perl s/\tif \(!rtw_sta_cmd_due\(txss_param->sta, txss_param->session\)\)\n\t\tre
 mutant regression 2554 (station.rules): the rate-mask command's parameter goes without a size, and is never freed
 file core/rtw_cmd.c
 perl s/\tpdrvextra_cmd_parm->size = sizeof\(\*ref\);/\tpdrvextra_cmd_parm->size = 0;/
+
+mutant regression 2519 (tdls-rx.rules): a TDLS setup or teardown frame acts on whatever entry its source names
+file core/rtw_recv.c
+perl s/\t\/\* a frame that does not belong to the entry its source names[^\n]*\n\tif \(ptdls_sta != NULL && rtw_tdls_frame_for_entry\(adapter, ptdls_sta, \*paction\) == _FALSE\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n//
+
+mutant regression 2520 (tdls-rx.rules): a malformed TDLS setup response ends a direct link already set up
+file core/rtw_tdls.c
+perl s/(\tRTW_INFO\("\[TDLS\] %s element outside the frame or too short, free_tdls_sta\\n", __FUNCTION__\);\n)\t\/\* a malformed frame ends a setup under way[^\n]*\n\tif \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{\n\t\trtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\);\n\t\trtw_tdls_cmd\(padapter, ptdls_sta->cmn\.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST\);\n\t\}\n/$1\trtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);\n\trtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);\n/
+
+mutant regression 2521 (tdls-rx.rules): a malformed TDLS setup confirm ends a direct link already set up
+file core/rtw_tdls.c
+perl s/(\tRTW_INFO\("\[%s\] element outside the frame or too short, free_tdls_sta\\n", __FUNCTION__\);\n)\t\/\* a malformed frame ends a setup under way[^\n]*\n\tif \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{\n\t\trtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\);\n\t\trtw_tdls_cmd\(padapter, ptdls_sta->cmn\.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST\);\n\t\}\n/$1\trtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);\n\trtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);\n/
+
+mutant regression 2522 (tdls-rx.rules): a TDLS setup confirm is taken by the station that sent the request
+file core/rtw_tdls.c
+perl s/return \(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) \? _TRUE : _FALSE;/return (psta->tdls_sta_state & TDLS_RESPONDER_STATE) ? _TRUE : _FALSE;/

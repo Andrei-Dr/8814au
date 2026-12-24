@@ -79,6 +79,7 @@ $(OUT): $(SRC) $(CUT_FROM)
 	awk '/^int On_TDLS_Teardown[(]/ { p = 1; c++ } p && /RTW_INFO[(].*Reason code/ && /, reason[)];$$/ { sub(/RTW_INFO[(].*/, "rx_test_sink(reason);"); r++ } p { print } p && /^}/ { p = 0 } END { exit c != 1 || r != 1 }' \
 		$(CORE)/rtw_tdls.c >> $(EXTRACT) || { echo "tdls-rx-test: On_TDLS_Teardown or its reason print not found once"; rm -f $(EXTRACT); exit 1; }
 	$(call cut_block,^int On_TDLS_Peer_Traffic_Indication$(LPAREN),$(CORE)/rtw_tdls.c)
+	$(call cut_block,^u8 rtw_tdls_frame_for_entry$(LPAREN),$(CORE)/rtw_tdls.c)
 	awk '/^sint OnTDLS[(]/ { p = 1; c++; sub(/OnTDLS/, "rx_test_OnTDLS") } p { print } p && /^}/ { p = 0 } END { exit c != 1 }' \
 		$(CORE)/rtw_recv.c >> $(EXTRACT) || { echo "tdls-rx-test: OnTDLS not found once"; rm -f $(EXTRACT); exit 1; }
 	$(call cut_block,^static int recv_func_posthandle$(LPAREN),$(CORE)/rtw_recv.c)

@@ -1142,6 +1142,12 @@ sint OnTDLS(_adapter *adapter, union recv_frame *precv_frame)
 		}
 	}
 
+	/* a frame that does not belong to the entry its source names is dropped, the entry left as it is */
+	if (ptdls_sta != NULL && rtw_tdls_frame_for_entry(adapter, ptdls_sta, *paction) == _FALSE) {
+		ret = _FAIL;
+		goto exit;
+	}
+
 	switch (*paction) {
 	case TDLS_SETUP_REQUEST:
 		ret = On_TDLS_Setup_Req(adapter, precv_frame, ptdls_sta);

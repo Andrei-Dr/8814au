@@ -32,7 +32,7 @@ mv_init
 scratch() {
 	rm -rf "$tmp" && mkdir "$tmp" && cp "$inc"/rtw_rx_ie.h "$inc"/ethernet.h \
 		"$inc"/ieee80211.h "$inc"/rtw_security.h "$inc"/osdep_service.h "$inc"/rtw_mlme.h \
-		"$inc"/rtw_mlme_ext.h "$core"/rtw_tdls.c "$core"/rtw_recv.c "$tmp"/ || exit 2
+		"$inc"/rtw_mlme_ext.h "$inc"/rtw_tdls.h "$core"/rtw_tdls.c "$core"/rtw_recv.c "$tmp"/ || exit 2
 }
 # a removed test may leave a variable unused: warnings are not the point here
 passes() {
@@ -120,6 +120,22 @@ mutant "dispatch: the vendor case tested after its compare" $R \
 	's/(\t\tif \(body_len < 5\) \{\n\t\t\tret = _FAIL;\n\t\t\tbreak;\n\t\t\}\n)(\t\tif \(_rtw_memcmp\(WFA_OUI, paction, 3\)\) \{\n.*?\n\t\t\}\n)/$2$1/s'
 mutant "dispatch: a short vendor frame not refused" $R \
 	's/(\t\tif \(body_len < 5\) \{\n)\t\t\tret = _FAIL;\n/$1/'
+
+# OnTDLS(): the entry a frame acts on (rtw_tdls_frame_for_entry())
+mutant "entry: the dispatcher's test removed" $R \
+	's/\t\/\* a frame that does not belong to the entry its source names[^\n]*\n\tif \(ptdls_sta != NULL && rtw_tdls_frame_for_entry\(adapter, ptdls_sta, \*paction\) == _FALSE\) \{\n\t\tret = _FAIL;\n\t\tgoto exit;\n\t\}\n//'
+mutant "entry: a response taken by the side that answered a request" $T \
+	's/return \(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) \? _TRUE : _FALSE;/return (psta->tdls_sta_state \& TDLS_INITIATOR_STATE) ? _TRUE : _FALSE;/'
+mutant "entry: a response taken by a link set up from the other side" $T \
+	's/return \(psta->tdls_sta_state & TDLS_RESPONDER_STATE\) \? _TRUE : _FALSE;/return (psta->tdls_sta_state \& (TDLS_RESPONDER_STATE | TDLS_LINKED_STATE)) ? _TRUE : _FALSE;/'
+mutant "entry: a confirm taken by the side that sent a request" $T \
+	's/return \(psta->tdls_sta_state & TDLS_INITIATOR_STATE\) \? _TRUE : _FALSE;/return (psta->tdls_sta_state \& TDLS_RESPONDER_STATE) ? _TRUE : _FALSE;/'
+mutant "entry: a teardown taken on any entry" $T \
+	's/(\tcase TDLS_TEARDOWN:\n\t\treturn )\(psta->tdls_sta_state & \(TDLS_INITIATOR_STATE \| TDLS_RESPONDER_STATE \| TDLS_LINKED_STATE\)\) \? _TRUE : _FALSE;/${1}_TRUE;/'
+mutant "entry: a request from the AP taken" $T \
+	's/\(IS_MCAST\(psta->cmn\.mac_addr\) \|\| _rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\)\)/IS_MCAST(psta->cmn.mac_addr)/'
+mutant "entry: a request from a group address taken" $T \
+	's/\(IS_MCAST\(psta->cmn\.mac_addr\) \|\| (_rtw_memcmp\(psta->cmn\.mac_addr, get_bssid\(&padapter->mlmepriv\), ETH_ALEN\))\)/$1/'
 
 rm -rf "$tmp"
 mv_summary
