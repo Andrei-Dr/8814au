@@ -5734,3 +5734,19 @@ perl s/(\nint On_TDLS_Setup_Cfm\(.*?)if \(bss_cipher\) \{/$1if (prx_pkt_attrib->
 mutant regression 2580 (tdls-rx.rules): the helper answers that no TDLS security applies whatever the BSS
 file core/rtw_tdls.c
 perl s/\tGET_ENCRY_ALGO\(psecuritypriv, psta_ap, cipher, _FALSE\);\n//
+
+mutant regression 2581 (tdls-rx.rules): a TDLS frame by the direct path from a peer whose entry holds no key reaches the handlers again on a protected BSS
+file core/rtw_recv.c
+perl s/if \(rtw_tdls_rx_unkeyed\(padapter, prframe\)\) \{/if (0) {/
+
+mutant regression 2582 (tdls-rx.rules): the direct-path test no longer asks whether the peer's entry holds a key
+file core/rtw_tdls.c
+perl s/ \|\| psta->dot118021XPrivacy != _NO_PRIVACY_\)/)/
+
+mutant regression 2583 (tdls-rx.rules): a TDLS frame the AP relayed counts as one by the direct path
+file core/rtw_tdls.c
+perl s/ \|\| pattrib->to_fr_ds != 0//
+
+mutant regression 2584 (tdls-rx.rules): the management path asks it too, and a Discovery Response by the direct path before any key is dropped
+file core/rtw_mlme_ext.c
+perl s/(\t+)On_TDLS_Dis_Rsp\(padapter, precv_frame\);/$1if (!rtw_tdls_rx_unkeyed(padapter, precv_frame))\n$1\tOn_TDLS_Dis_Rsp(padapter, precv_frame);/

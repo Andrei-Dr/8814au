@@ -5948,6 +5948,18 @@ static int recv_func_posthandle(_adapter *padapter, union recv_frame *prframe)
 			ret = _FAIL;
 			goto _exit_recv_func;
 		}
+		/*
+		 * On a protected BSS, one that came unprotected by the direct path
+		 * from a peer whose entry holds no key of a direct link is vouched
+		 * for by nothing (rtw_tdls_rx_unkeyed()): a setup under way has its
+		 * frames come through the AP.
+		 */
+		if (rtw_tdls_rx_unkeyed(padapter, prframe)) {
+			rtw_rx_drop(&padapter->recvpriv, RTW_RX_DROP_PLAINTEXT);
+			rtw_free_recvframe(prframe, pfree_recv_queue);
+			ret = _FAIL;
+			goto _exit_recv_func;
+		}
 		if (OnTDLS(padapter, prframe) == _FAIL) {
 			rtw_free_recvframe(prframe, pfree_recv_queue);
 			ret = _FAIL;
