@@ -15,7 +15,8 @@ BEACON = bytes.fromhex('80000000ffffffffffff020000000002020000000002' + '1000') 
 
 def rtap(**kw):
     r = dict.fromkeys(('ampdu_ref', 'antenna', 'band', 'chains', 'fcs_included', 'fcs_ok', 'flags', 'frag', 'freq',
-                       'it_len', 'mcs', 'modulation', 'rate_kbps', 'rx_flags', 'signal_dbm', 'vht', 'wep'))
+                       'it_len', 'mcs', 'modulation', 'rate_kbps', 'rx_flags', 'signal_dbm', 'vht', 'wep', 'vendor',
+                       'quality'))
     r.update(freq=2437, flags=0x10, fcs_included=True, fcs_ok=True, it_len=18, band='2ghz', rx_flags=0)
     r.update(kw)
     return r

@@ -7,17 +7,28 @@ rtl8814au.radiotap, and shares nothing with it: its own field table, its own byt
 each value. The driver's builder can only say what VALID headers must read; this walker is the second opinion
 on everything else, most of all on which headers are refused and why. It is never shipped.
 
-walk(buf, off) returns (the 17 Rtap keys as a dict, the stepped-over fields as (word, bit)) or raises Refused.
+walk(buf, off) returns (the 19 Rtap keys as a dict, the stepped-over fields as (word, bit)) or raises Refused.
+
+A vendor namespace is walked as radiotap defines it: the bit in a presence word says that the next word is the
+vendor's; the namespace header (OUI, sub-namespace, skip length) lies where the fields of the word with that bit
+end, aligned to 2, and the skip length bytes behind it are all the vendor's fields, whatever its words say.
+Whose block it is comes from api/radiotap.json (rx.vendor); the block's members are written out here from the
+driver's header comment.
 """
+from rtl8814au import manifest
 
 KEYS = ('it_len', 'flags', 'fcs_included', 'fcs_ok', 'wep', 'frag', 'freq', 'band', 'modulation', 'rate_kbps',
-        'mcs', 'vht', 'signal_dbm', 'antenna', 'chains', 'ampdu_ref', 'rx_flags')
+        'mcs', 'vht', 'signal_dbm', 'antenna', 'chains', 'ampdu_ref', 'rx_flags', 'vendor', 'quality')
 
 # field number: (bytes, alignment), radiotap fields 0 to 21
 SIZES = {0: (8, 8), 1: (1, 1), 2: (1, 1), 3: (4, 2), 4: (2, 2), 5: (1, 1), 6: (1, 1), 7: (2, 2), 8: (2, 2),
          9: (2, 2), 10: (1, 1), 11: (1, 1), 12: (1, 1), 13: (1, 1), 14: (2, 2), 15: (2, 2), 16: (1, 1), 17: (1, 1),
          18: (8, 4), 19: (3, 1), 20: (8, 4), 21: (12, 2)}
 MAX_WORDS = 16
+RAW_BYTES = 64                  # of a vendor block that is not decoded, as many are reported
+# our block: key, offset, count, the valid-bit group of api/radiotap.json, the unit of one step
+QUALITY = (('snr_db', 2, 4, 'snr', 0.5), ('evm_db', 6, 4, 'evm', 0.5), ('sig_evm_db', 10, 1, 'sig_evm', 0.5),
+           ('cfo_short_khz', 11, 2, 'cfo_short', 312.5 / 128), ('cfo_tail_khz', 13, 2, 'cfo_tail', 312.5 / 128))
 
 
 class Refused(Exception):
@@ -102,6 +113,15 @@ FIRST_WORD = {1: _flags, 2: _rate, 3: _channel, 5: _signal, 11: _antenna, 14: _r
               21: _vht}
 
 
+def _quality(raw, bits):
+    valid = _le(raw[0:2])
+    out = {'valid': valid}
+    for name, start, count, group, unit in QUALITY:
+        values = [_signed(raw[start + i]) * unit if valid >> (bits[group] + i) & 1 else None for i in range(count)]
+        out[name] = values[0] if count == 1 else values
+    return out
+
+
 def walk(buf, off=0):
     data = bytes(buf[off:])
     if len(data) < 8:
@@ -114,26 +134,33 @@ def walk(buf, off=0):
     if it_len > len(data):
         raise Refused('truncated')
 
-    words = []
+    words, space = [], []
     pos = 4
-    more = True
+    more, current, vendors = True, 'radiotap', 0
     while more:
         if len(words) >= MAX_WORDS or pos + 4 > it_len:
             raise Refused('presence')
         word = _le(data[pos:pos + 4])
         pos += 4
-        if word >> 30 & 1:
-            raise Refused('vendor_namespace')
-        more = word >> 31 == 1
-        if more and not word >> 29 & 1:
-            raise Refused('ext_without_namespace')
         words.append(word)
+        space.append(current)
+        more = word >> 31 == 1
+        if word >> 30 & 1:
+            if word >> 29 & 1:
+                raise Refused('vendor_namespace')
+            vendors += 1
+            current = vendors
+        elif more and word >> 29 & 1:
+            current = 'radiotap'
+        elif more and current == 'radiotap':
+            raise Refused('ext_without_namespace')
 
     out = dict.fromkeys(KEYS)
     out['it_len'] = it_len
-    chains, stepped = [], []
+    chains, stepped, strangers = [], [], []
+    facts = manifest.load().radiotap['rx']['vendor']
     for number, word in enumerate(words):
-        present = [bit for bit in range(29) if word >> bit & 1]
+        present = [bit for bit in range(29) if word >> bit & 1] if space[number] == 'radiotap' else []
         is_chain = number > 0 and present == [5, 11]
         chain = {}
         for bit in present:
@@ -156,8 +183,31 @@ def walk(buf, off=0):
                 stepped.append((number, bit))
         if is_chain:
             chains.append(chain)
+        if word >> 30 & 1:
+            pos += pos % 2
+            if pos + 6 > it_len:
+                raise Refused('vendor_namespace')
+            oui = ':'.join('%02x' % byte for byte in data[pos:pos + 3])
+            sub_namespace, skip = data[pos + 3], _le(data[pos + 4:pos + 6])
+            pos += 6
+            if pos + skip > it_len:
+                raise Refused('vendor_namespace')
+            block = data[pos:pos + skip]
+            pos += skip
+            ours = (facts is not None and oui == facts['oui'] and sub_namespace == facts['sub_namespace']
+                    and number + 1 < len(words) and words[number + 1] >> facts['field'] & 1
+                    and out['quality'] is None)
+            if ours:
+                if skip < facts['len']:
+                    raise Refused('vendor_namespace')
+                out['quality'] = _quality(block, facts['valid_bits'])
+            else:
+                strangers.append({'oui': oui, 'sub_namespace': sub_namespace, 'length': skip,
+                                  'raw': block[:RAW_BYTES].hex(), 'truncated': skip > RAW_BYTES})
     if pos != it_len:
         raise Refused('length_mismatch')
     if chains:
         out['chains'] = chains
+    if strangers:
+        out['vendor'] = strangers
     return out, tuple(stepped)

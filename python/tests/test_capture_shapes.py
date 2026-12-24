@@ -18,11 +18,12 @@ RTAP = {'it_len': 36, 'flags': 16, 'fcs_included': True, 'fcs_ok': True, 'wep': 
         'freq': 5220, 'band': '5ghz', 'modulation': 'dyn', 'rate_kbps': None, 'mcs': None,
         'vht': {'mcs': 9, 'nss': 2, 'bw': 80, 'sgi': None}, 'signal_dbm': -48, 'antenna': None,
         'chains': [{'antenna': 0, 'signal_dbm': -50}, {'antenna': 1, 'signal_dbm': -52}],
-        'ampdu_ref': 7, 'rx_flags': 0}
+        'ampdu_ref': 7, 'rx_flags': 0, 'vendor': None, 'quality': None}
 
 LEGACY = {'it_len': 18, 'flags': 0, 'fcs_included': False, 'fcs_ok': True, 'wep': False, 'frag': False,
           'freq': 2437, 'band': '2ghz', 'modulation': 'cck', 'rate_kbps': 1000, 'mcs': None, 'vht': None,
-          'signal_dbm': None, 'antenna': 0, 'chains': None, 'ampdu_ref': None, 'rx_flags': 0}
+          'signal_dbm': None, 'antenna': 0, 'chains': None, 'ampdu_ref': None, 'rx_flags': 0,
+          'vendor': None, 'quality': None}
 
 REPORT = {'ended': 'max_frames', 'duration_ms': 412, 'frames_returned': 3, 'frames_unread': 37,
           'kernel_stored': 40, 'kernel_dropped': 0, 'ring_freezes': 0, 'cut': 2, 'malformed': 1, 'netdev_rx_dropped_delta': 3,

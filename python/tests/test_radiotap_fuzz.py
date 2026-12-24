@@ -21,6 +21,7 @@ import unittest
 
 import rtap_oracle
 import rtap_ref
+from rtap_vendor_vectors import OUR_BLOCK, OUR_HEADER, OURS, OURS_WITH_CHAINS, STRANGER, STRANGER_WITH_FIELDS, STRANGER_WITHOUT_WORD
 from rtl8814au import radiotap
 
 N = int(os.environ.get('RTL8814AU_FUZZ_N', '100000'))
@@ -29,6 +30,7 @@ CORPUS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rtap_corpus.t
 REASONS = ('short', 'version', 'length', 'truncated', 'presence', 'vendor_namespace', 'ext_without_namespace',
            'unknown_field', 'field_past_header', 'length_mismatch')
 MORE = (1 << 31) | (1 << 29)
+VENDOR = (1 << 30) | (1 << 31)
 
 
 def hdr(words, body=b''):
@@ -47,6 +49,18 @@ HAND = (
     hdr([1 << 21], b'\x44\x00\x04\x04\x93\x00\x00\x00\x00\x00\x00\x00'),
     hdr([MORE] * 15 + [0]),
     hdr([(1 << 2) | (1 << 5) | (1 << 14) | (1 << 20)], b'\x6c\xc4\x02\x00' + bytes(8)),
+    # vendor namespaces: ours (with and without per-chain words), a stranger's, two in a row with the second's
+    # header aligned behind the first's odd length, the radiotap namespace again behind one, a vendor's own
+    # second word, and the empty block
+    OURS,
+    OURS_WITH_CHAINS,
+    STRANGER,
+    STRANGER_WITH_FIELDS,
+    STRANGER_WITHOUT_WORD,
+    hdr([(1 << 1) | VENDOR, 1 | VENDOR, 1], b'\x10\x00\x11\x22\x33\x07\x03\x00\xaa\xbb\xcc\x00' + OUR_HEADER + OUR_BLOCK),
+    hdr([(1 << 1) | VENDOR, 1 | MORE, (1 << 5) | (1 << 11)], b'\x10\x00\x11\x22\x33\x07\x02\x00\xaa\xbb\xc4\x07'),
+    hdr([(1 << 1) | VENDOR, 1 | (1 << 31), 1 << 1], b'\x10\x00\x11\x22\x33\x07\x01\x00\xaa'),
+    hdr([(1 << 1) | VENDOR, 1], b'\x10\x00\x11\x22\x33\x07\x00\x00'),
 )
 
 

@@ -12,6 +12,7 @@ import unittest
 import zlib
 
 import fakekernel
+import rtap_vendor_vectors
 from rtl8814au import _schema, manifest, radiotap
 from rtl8814au._capture import _py, bpf
 from rtl8814au._capture.frame import Frame, PyFrame
@@ -19,6 +20,7 @@ from rtl8814au._capture.ring import Ring
 
 BLOCK = 4096
 # two headers the driver's builder emits: legacy 1 Mbit/s without signal, and OFDM 54 Mbit/s with FCS and signal
+OURS = rtap_vendor_vectors.OURS
 LEGACY = bytes.fromhex('00001200' '0e480000' '00' '02' '8509' 'a000' '00' '00' '0000')
 OFDM = bytes.fromhex('00001200' '2e480000' '10' '6c' '6414' '4001' 'c9' '00' '0000')
 ACK = bytes.fromhex('d4000000' '020000000001')
@@ -157,6 +159,14 @@ class Radiotap(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)                    # the refusal is kept as well
         self.assertEqual(frame.fcs_len, 0)
         self.assertEqual((frame.rtap_raw, frame.dot11), (vendor, ACK))     # its length is still its length
+
+    def test_a_header_with_a_vendor_namespace_is_read(self):
+        frame = made(frames=[(OURS + ACK, 54, 0, 0)])[0]
+        self.assertIsNone(frame.rtap_error)
+        self.assertEqual((frame.rtap['freq'], frame.rtap['signal_dbm']), (5220, -55))
+        self.assertEqual(frame.rtap['quality'], rtap_vendor_vectors.QUALITY)
+        self.assertIsNone(frame.rtap['vendor'])
+        self.assertEqual((frame.rtap_raw, frame.dot11, frame.fcs_len), (OURS, ACK, 4))
 
     def test_a_header_that_fails_the_shape_check_cannot_be_split(self):
         for data in (b'\x01' + LEGACY[1:] + ACK, LEGACY[:17], b'\x00\x00\x07\x00' + bytes(20), b''):

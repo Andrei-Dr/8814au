@@ -27,7 +27,7 @@ mkdir -p "$tmp/tree/python/tests" && cp "$root"/python/tests/*.py "$root"/python
 # the capture tests and their helpers, beside the others: one flat directory of test modules
 cp "$root"/python/tests/capture/*.py "$tmp/tree/python/tests/" || exit 2
 # the oracle of the radiotap tests: the driver's builder and the program that prints its headers
-cp "$root/include/rtw_rx_radiotap.h" "$tmp/tree/include/" || exit 2
+cp "$root/include/rtw_rx_radiotap.h" "$root/include/rtw_rx_quality.h" "$tmp/tree/include/" || exit 2
 cp "$root/tools/rx-parser-test/Makefile" "$root/tools/rx-parser-test/rtap_vectors.c" \
 	"$root/tools/rx-parser-test/rxparse_host.h" "$tmp/tree/tools/rx-parser-test/" || exit 2
 find "$tmp/tree" -name __pycache__ -prune -exec rm -rf {} +
@@ -122,12 +122,47 @@ mutant "a presence word may lie past it_len" radiotap.py \
 mutant "any number of presence words" radiotap.py \
 	's/\Qif len(words) == _MAX_WORDS or at + 4 > it_len:\E/if at + 4 > it_len:/' \
 	test_a_seventeenth_presence_word $RTAP
-mutant "a vendor namespace is walked as if it were radiotap fields" radiotap.py \
-	's/\Qif word & _VENDOR:\E/if False:/' \
-	test_vendor_namespace $RTAP
 mutant "an extended word without a namespace bit is accepted" radiotap.py \
-	's/\Qif not word & _NAMESPACE:\E/if False:/' \
+	's/\Qelif not current:\E/elif False:/' \
 	test_an_extended_word_without_a_namespace $RTAP
+
+# ---- radiotap: vendor namespaces ----
+mutant "the bits of a vendor's word are walked as radiotap fields" radiotap.py \
+	's/\Q if not space[w] else 0\E//' \
+	test_the_block_of_the_driver_is_decoded $RTAP
+mutant "a vendor namespace header is not aligned" radiotap.py \
+	's/\Qat = (at + 1) & -2\E/pass/' \
+	test_a_strangers_block_is_reported_with_its_bytes $RTAP
+mutant "a vendor namespace header may lie past it_len" radiotap.py \
+	's/\Qif at + 6 > it_len:\E/if False:/' \
+	test_a_truncated_vendor_header $RTAP
+mutant "a skip length may run past it_len" radiotap.py \
+	's/\Qif data + skip > it_len:\E/if False:/' \
+	test_a_skip_length_past_the_header $RTAP
+mutant "the radiotap namespace goes on at the vendor's data instead of behind it" radiotap.py \
+	's/\Qat = data + skip\E/at = data/' \
+	test_the_radiotap_namespace_resumes_behind_the_vendors_bytes $RTAP
+mutant "a block of ours shorter than its layout is accepted" radiotap.py \
+	's/\Qif mine and skip < ours.len:\E/if False:/' \
+	test_our_block_shorter_than_its_layout $RTAP
+mutant "both namespace bits in one word are accepted" radiotap.py \
+	's/\Qif word & _NAMESPACE:\E(\n\s+raise RadiotapError\(\x27vendor_namespace\x27, \x27presence word %d opens a vendor)/if False:$1/' \
+	test_both_namespace_bits_in_one_word $RTAP
+mutant "a block is ours by its OUI alone" radiotap.py \
+	's/\Q and sub_namespace == ours.sub_namespace\E//' \
+	test_the_two_halves_of_our_name_make_a_stranger_of_each_other $RTAP
+mutant "a block is ours without the vendor word saying it has the field" radiotap.py \
+	's/\Qand first >> ours.field & 1)\E/and True)/' \
+	test_our_name_without_the_blocks_field_is_not_decoded $RTAP
+mutant "a value whose valid bit is clear is read" radiotap.py \
+	's/\Q if valid >> (bits[group] + i) & 1 else None\E//' \
+	test_a_value_whose_valid_bit_is_clear_reads_none $RTAP
+mutant "a stranger's bytes are reported without a bound" radiotap.py \
+	's/\Qmin(skip, _RAW_BYTES)\E/skip/' \
+	test_a_long_block_is_cut_for_the_report_and_says_so $RTAP
+mutant "the memo serves a layout to another vendor's header" radiotap.py \
+	's/\Qelif layout.vendor_headers and not _same_vendor_headers(layout, buf, off):\E/elif False:/' \
+	test_a_vendor_header_is_part_of_the_shape $RTAP
 mutant "a field outside the table is not refused" radiotap.py \
 	's/\Qif bit >= len(_FIELDS):\E/if bit >= 29:/' \
 	test_a_field_outside_the_table $RTAP
@@ -184,10 +219,10 @@ mutant "fuzz alone: bytes behind the last field are accepted" radiotap.py \
 	's/\Qif at != it_len:\E/if False:/' \
 	test_the_rule_and_the_second_reader_agree test_radiotap_fuzz
 mutant "fuzz alone: an extended word without a namespace bit is accepted" radiotap.py \
-	's/\Qif not word & _NAMESPACE:\E/if False:/' \
+	's/\Qelif not current:\E/elif False:/' \
 	test_the_rule_and_the_second_reader_agree test_radiotap_fuzz
-mutant "fuzz alone: the checks of a presence word run in another order" radiotap.py \
-	's/(        if word & _VENDOR:\n            raise [^\n]*\n)(        words\.append\(word\)\n        if not word & _EXT:\n            break\n        if not word & _NAMESPACE:\n            raise [^\n]*\n[^\n]*\n)/$2$1/' \
+mutant "fuzz alone: both namespace bits in one word are accepted" radiotap.py \
+	's/\Qif word & _NAMESPACE:\E(\n\s+raise RadiotapError\(\x27vendor_namespace\x27, \x27presence word %d opens a vendor)/if False:$1/' \
 	test_the_rule_and_the_second_reader_agree test_radiotap_fuzz
 mutant "fuzz alone: a remembered layout serves whatever presence words follow" radiotap.py \
 	's/\Q(layout.tail is not None and buf[off + 8:off + layout.prefix] != layout.tail)\E/False/' \

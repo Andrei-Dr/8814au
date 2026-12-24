@@ -3,14 +3,14 @@
 <!-- Generated from api/openrpc.json by tools/api-manifest/docs.py --write; rule C6 of make check compares it. -->
 # Rtap
 
-The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say.
+The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say. A vendor namespace in the header is no error: every other key reads as without it. quality is the driver's own block (the OUI and sub-namespace of api/radiotap.json rx.vendor, which the module writes where it was loaded with rtw_mon_phy_quality=1), null when the header has none: valid is the mask of the values that were measured and every value whose bit is clear is null; snr_db is per receive path and evm_db per spatial stream, in dB, in steps of 0.5; sig_evm_db is the error vector magnitude of the signal field of a legacy OFDM frame; cfo_short_khz and cfo_tail_khz are the carrier frequency offset the receiver estimated on paths A and B, from the short training field and from the end of the frame, in kHz, in steps of 312.5 / 128. vendor lists every other vendor namespace block, null when there is none: oui as aa:bb:cc, sub_namespace, length in bytes, raw the first 64 bytes of the block as hex and truncated true when the block is longer.
 
 Parent skill: rtl8814au
 
 ```json
 {
   "additionalProperties": false,
-  "description": "The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say.",
+  "description": "The radiotap fields of api/radiotap.json, parsed. A field the header did not carry is null, never 0. band and modulation come from the CHANNEL flags; rate_kbps only for CCK and OFDM rates; mcs and vht with bw (MHz) and sgi null when the header does not say. A vendor namespace in the header is no error: every other key reads as without it. quality is the driver's own block (the OUI and sub-namespace of api/radiotap.json rx.vendor, which the module writes where it was loaded with rtw_mon_phy_quality=1), null when the header has none: valid is the mask of the values that were measured and every value whose bit is clear is null; snr_db is per receive path and evm_db per spatial stream, in dB, in steps of 0.5; sig_evm_db is the error vector magnitude of the signal field of a legacy OFDM frame; cfo_short_khz and cfo_tail_khz are the carrier frequency offset the receiver estimated on paths A and B, from the short training field and from the end of the frame, in kHz, in steps of 312.5 / 128. vendor lists every other vendor namespace block, null when there is none: oui as aa:bb:cc, sub_namespace, length in bytes, raw the first 64 bytes of the block as hex and truncated true when the block is longer.",
   "properties": {
     "ampdu_ref": {
       "type": [
@@ -38,12 +38,7 @@ Parent skill: rtl8814au
           "type": "null"
         },
         {
-          "items": {
-            "additionalProperties": false,
-            "properties": {"antenna": {"type": "integer"}, "signal_dbm": {"type": "integer"}},
-            "required": ["antenna", "signal_dbm"],
-            "type": "object"
-          },
+          "items": {"additionalProperties": false, "properties": {"antenna": {"type": "integer"}, "signal_dbm": {"type": "integer"}}, "required": ["antenna", "signal_dbm"], "type": "object"},
           "type": "array"
         }
       ]
@@ -89,16 +84,8 @@ Parent skill: rtl8814au
         },
         {
           "additionalProperties": false,
-          "properties": {
-            "bw": {"enum": [20, 40, null]},
-            "index": {"type": "integer"},
-            "sgi": {"type": ["boolean", "null"]}
-          },
-          "required": [
-            "index",
-            "bw",
-            "sgi"
-          ],
+          "properties": {"bw": {"enum": [20, 40, null]}, "index": {"type": "integer"}, "sgi": {"type": ["boolean", "null"]}},
+          "required": ["index", "bw", "sgi"],
           "type": "object"
         }
       ]
@@ -109,6 +96,19 @@ Parent skill: rtl8814au
         "ofdm",
         "dyn",
         null
+      ]
+    },
+    "quality": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {"cfo_short_khz": {"items": {"type": ["number", "null"]}, "minItems": 2, "type": "array"}, "cfo_tail_khz": {"items": {"type": ["number", "null"]}, "minItems": 2, "type": "array"}, "evm_db": {"items": {"type": ["number", "null"]}, "minItems": 4, "type": "array"}, "sig_evm_db": {"type": ["number", "null"]}, "snr_db": {"items": {"type": ["number", "null"]}, "minItems": 4, "type": "array"}, "valid": {"minimum": 0, "type": "integer"}},
+          "required": ["valid", "snr_db", "evm_db", "sig_evm_db", "cfo_short_khz", "cfo_tail_khz"],
+          "type": "object"
+        }
       ]
     },
     "rate_kbps": {
@@ -129,6 +129,18 @@ Parent skill: rtl8814au
         "null"
       ]
     },
+    "vendor": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "items": {"additionalProperties": false, "properties": {"length": {"minimum": 0, "type": "integer"}, "oui": {"pattern": "^[0-9a-f]{2}(:[0-9a-f]{2}){2}$", "type": "string"}, "raw": {"pattern": "^([0-9a-f]{2})*$", "type": "string"}, "sub_namespace": {"maximum": 255, "minimum": 0, "type": "integer"}, "truncated": {"type": "boolean"}}, "required": ["oui", "sub_namespace", "length", "raw", "truncated"], "type": "object"},
+          "minItems": 1,
+          "type": "array"
+        }
+      ]
+    },
     "vht": {
       "anyOf": [
         {
@@ -136,18 +148,8 @@ Parent skill: rtl8814au
         },
         {
           "additionalProperties": false,
-          "properties": {
-            "bw": {"enum": [20, 40, 80, 160, null]},
-            "mcs": {"type": "integer"},
-            "nss": {"type": "integer"},
-            "sgi": {"type": ["boolean", "null"]}
-          },
-          "required": [
-            "mcs",
-            "nss",
-            "bw",
-            "sgi"
-          ],
+          "properties": {"bw": {"enum": [20, 40, 80, 160, null]}, "mcs": {"type": "integer"}, "nss": {"type": "integer"}, "sgi": {"type": ["boolean", "null"]}},
+          "required": ["mcs", "nss", "bw", "sgi"],
           "type": "object"
         }
       ]
@@ -176,7 +178,9 @@ Parent skill: rtl8814au
     "antenna",
     "chains",
     "ampdu_ref",
-    "rx_flags"
+    "rx_flags",
+    "vendor",
+    "quality"
   ],
   "type": "object"
 }

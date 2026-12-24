@@ -23,7 +23,8 @@ import zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'capture'))     # capdiff is one down
 
 import rtap_oracle  # noqa: E402
-from capdiff import FIELDS, RULES, TABLE, as_rtap  # noqa: E402
+from capdiff import FIELDS, RULES, TABLE, as_rtap, tshark_view  # noqa: E402
+from rtap_vendor_vectors import OURS, OURS_WITH_CHAINS, STRANGER_WITH_FIELDS, STRANGER_WITHOUT_WORD  # noqa: E402
 from rtl8814au import radiotap  # noqa: E402
 
 ACK = bytes.fromhex('d4000000' '020000000001')
@@ -57,7 +58,9 @@ class AgainstTshark(unittest.TestCase):
             if os.environ.get('RTL8814AU_REQUIRE_TSHARK') == '1':
                 self.fail('tshark is not installed, and RTL8814AU_REQUIRE_TSHARK=1 forbids skipping')
             self.skipTest('tshark is not installed')
-        headers = [header for header, _ in rtap_oracle.vectors()]
+        builder = [header for header, _ in rtap_oracle.vectors()]
+        # and the headers with a vendor namespace: tshark reads their namespace headers and every standard field
+        headers = builder + [OURS, OURS_WITH_CHAINS, STRANGER_WITH_FIELDS, STRANGER_WITHOUT_WORD]
         version = subprocess.run([tshark, '--version'], capture_output=True, text=True)
         self.assertEqual(version.returncode, 0, version.stderr)
         known = subprocess.run([tshark, '-G', 'fields'], capture_output=True, text=True)
@@ -84,14 +87,14 @@ class AgainstTshark(unittest.TestCase):
             cells = line.split('\t')
             self.assertEqual(len(cells), len(FIELDS), line)
             row = dict((name, cell.split(',') if cell else []) for name, cell in zip(FIELDS, cells))
-            ours, theirs = radiotap.parse_rx(header).to_dict(), as_rtap(row, rules)
+            ours, theirs = tshark_view(radiotap.parse_rx(header).to_dict()), as_rtap(row, rules)
             if ours != theirs:
                 differ.append((header.hex(), dict((k, (ours[k], theirs[k])) for k in ours if ours[k] != theirs[k])))
         print('tshark differential: %s | %d headers, %d layouts, %d differ | null-by-rule: %s'
               % (version.stdout.splitlines()[0], len(headers), len(set(h[:8] for h in headers)), len(differ),
                  ', '.join('%d %s' % (n, rule) for rule, n in sorted(rules.items()) if n) or 'none'))
         self.assertEqual(differ[:5], [])
-        self.assertEqual(len(set(h[:8] for h in headers)), rtap_oracle.LAYOUTS)
+        self.assertEqual(len(set(h[:8] for h in builder)), rtap_oracle.LAYOUTS)
 
 
 if __name__ == '__main__':

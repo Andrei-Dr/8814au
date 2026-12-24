@@ -104,6 +104,14 @@ Its `result`:
       {
         "condition": "in->in_ampdu",
         "field": "ampdu_ref"
+      },
+      {
+        "condition": "!left && vendor",
+        "field": "vendor"
+      },
+      {
+        "condition": "!left && vendor",
+        "field": "quality"
       }
     ],
     "never": []
