@@ -2,8 +2,9 @@
 #
 # Wrong edits of mutant-verdict.sh's batch verdict (mv_judge_all: its rows,
 # the "-abort" and "-none" ones, the names it is given, the logs it keeps
-# and the counts it adds): mutants.sh applies each to a scratch copy of the
-# library and runs selftest.sh on it; every one must fail a check there.
+# and the counts it adds), and of a verdict line printed as it is:
+# mutants.sh applies each to a scratch copy of the library and runs
+# selftest.sh on it; every one must fail a check there.
 #   mutant <name>
 #   perl <substitution, applied by perl -0pi to mutant-verdict.sh>
 
@@ -48,3 +49,6 @@ perl s/read -r mv_c1 mv_c2 mv_c3 mv_c4 mv_c5/read -r mv_c1 mv_c2 mv_c4 mv_c3 mv_
 
 mutant mv_judge_all: the batch's count replaces the count before it
 perl s/mv_total=\$\(\(mv_total \+ \$1\)\)/mv_total=\$1/
+
+mutant mv_judge: a killed line goes through echo
+perl s/printf '%s\\n' "killed   \$mv_n :: /echo "killed   \$mv_n :: /
