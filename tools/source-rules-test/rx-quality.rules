@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# The quality values of a monitor frame (SNR per receive path, EVM per
+# stream, frequency offset) reach a capture only where the user asked
+# (rtw_mon_phy_quality). What is read out of a PHY status and how it lies in
+# the radiotap header is include/rtw_rx_quality.h and
+# include/rtw_rx_radiotap.h, which tools/rx-quality-test compiles. What it
+# cannot compile is the path between the two: the walk of a transfer, which
+# has the PHY status, and the monitor delivery, which builds the header.
+
+# Read once per transfer: a frame's values are written by the walk and read
+# by the delivery inside it, and both go by this one reading, so a write of
+# the parameter between the two cannot hand a frame the values of another.
+rule the walk of a transfer reads once whether its frames get their quality values, ahead of the transfer's first frame
+in hal/rtl8814a/usb/usb_ops_linux.c recvbuf2recvframe
+call precvpriv->rx_walk_qual_on = READ_ONCE\(rtw_mon_phy_quality\) != 0; before rtl8814a_rx_agg_next\(
+in hal/rtl8814a/usb/usb_ops_linux.c
+count 1 rtw_mon_phy_quality
+count 1 rx_walk_qual_on =
+
+# Off, a received frame pays this one test and nothing else. On, the values
+# of EVERY frame are written before the frame is handed on, none for a frame
+# without a PHY status: the delivery never finds those of the frame before.
+rule the walk reads a frame's quality values only where the transfer's frames get them, from the frame's own PHY status, before it hands the frame on
+in hal/rtl8814a/usb/usb_ops_linux.c recvbuf2recvframe
+guard if \(unlikely\(precvpriv->rx_walk_qual_on\)\) => rtw_rx_qual_decode\(pkt\.phy_status, precvframe->u\.hdr\.attrib\.data_rate, GET_HAL_DATA\(padapter\)->odmpriv\.rx_ant_status, &precvpriv->rx_walk_qual\); before pre_recv_entry\(
+in hal/rtl8814a/usb/usb_ops_linux.c
+count 1 rtw_rx_qual_decode\(
+count 1 rx_walk_qual\)
+
+# The header gets them only for a frame that has its own bandwidth and signal
+# (a PHY status of its own that the receive path kept), and only where one of
+# them is a measurement. They go by the walk's reading, not by the parameter.
+rule the monitor delivery gives a frame its quality values only where the walk wrote them, the frame has a PHY status of its own and one of them is a measurement
+in core/rtw_recv.c fill_radiotap_hdr
+guard if \(unlikely\(walk->rx_walk_qual_on\) && pattrib->physt && pattrib->bw < CHANNEL_WIDTH_MAX && walk->rx_walk_qual\.valid\) => rtap\.qual = &walk->rx_walk_qual; ahead rtw_rx_rtap_build\(
+call const struct recv_priv \*walk = &GET_PRIMARY_ADAPTER\(padapter\)->recvpriv;
+in core/rtw_recv.c
+count 1 \.qual =
+never rtw_mon_phy_quality
+never rtw_rx_qual_decode\(

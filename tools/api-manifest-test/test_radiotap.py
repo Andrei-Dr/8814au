@@ -68,6 +68,30 @@ static void apply(void)
 """
 
 
+VENDOR_HDR = HDR.replace('#define RTW_RTAP_EXT', r"""#define RTW_RTAP_VENDOR_NAMESPACE	30	/* a vendor's */
+#define RTW_RX_RTAP_OUI_0		0x00
+#define RTW_RX_RTAP_OUI_1		0xe0
+#define RTW_RX_RTAP_OUI_2		0x4c
+#define RTW_RX_RTAP_QUAL_SUBNS		0x14
+#define RTW_RX_RTAP_QUAL_FIELD		0
+#define RTW_RX_RTAP_QUAL_LEN		16
+#define RTW_RX_RTAP_QUAL_MAX_LEN	90
+#define RTW_RTAP_EXT""").replace("""	if (left)
+		present |= (1u << RTW_RTAP_EXT);
+""", """	if (left)
+		present |= (1u << RTW_RTAP_EXT);
+	else if (vendor)
+		present |= (1u << RTW_RTAP_EXT) | (1u << RTW_RTAP_VENDOR_NAMESPACE);
+""")
+
+QUAL = r"""
+#define RTW_RX_QUAL_PATHS	4
+#define RTW_RX_QUAL_V_SNR		0	/* + path */
+#define RTW_RX_QUAL_V_EVM		4
+#define RTW_RX_QUAL_V_SIG_EVM		8
+"""
+
+
 class Radiotap(unittest.TestCase):
     def setUp(self):
         root = tree({'include/rtw_rx_radiotap.h': HDR, 'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': XMIT})
@@ -105,6 +129,29 @@ class Radiotap(unittest.TestCase):
                      'hal/x/tx_report.c': ack, 'tools/t/ignored.c': 'skb_complete_wifi_ack(a, b);\n'})
         self.assertEqual(facts_radiotap.generate(root)['tx']['status_reports'],
                          [{'file': 'hal/x/tx_report.c', 'guard': ['CONFIG_X']}])
+
+    def test_no_vendor_namespace(self):
+        self.assertIsNone(self.f['rx']['vendor'])
+
+    def test_vendor_namespace(self):
+        root = tree({'include/rtw_rx_radiotap.h': VENDOR_HDR, 'include/rtw_rx_quality.h': QUAL,
+                     'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': XMIT})
+        rx = facts_radiotap.generate(root)['rx']
+        self.assertEqual(rx['vendor'], {'oui': '00:e0:4c', 'sub_namespace': 20, 'field': 0, 'len': 16, 'max_len': 90,
+                                        'valid_bits': {'snr': 0, 'evm': 4, 'sig_evm': 8}})
+        self.assertEqual(rx['max_len'], 64)
+        self.assertIn({'field': 'vendor_namespace', 'bit': 30, 'word': 'common', 'when': 'vendor'}, rx['fields'])
+
+    def test_vendor_namespace_without_its_constants_fails_closed(self):
+        for gone in ('RTW_RX_RTAP_OUI_1', 'RTW_RX_RTAP_QUAL_SUBNS', 'RTW_RX_RTAP_QUAL_LEN', 'RTW_RX_RTAP_QUAL_MAX_LEN'):
+            root = tree({'include/rtw_rx_radiotap.h': VENDOR_HDR.replace('#define %s\t' % gone, '#define X_%s\t' % gone),
+                         'include/rtw_rx_quality.h': QUAL, 'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': XMIT})
+            with self.assertRaises(facts_radiotap.FactsError, msg=gone):
+                facts_radiotap.generate(root)
+        root = tree({'include/rtw_rx_radiotap.h': VENDOR_HDR, 'include/rtw_rx_quality.h': '#define RTW_RX_QUAL_PATHS 4\n',
+                     'core/rtw_recv.c': RECV, 'core/rtw_xmit.c': XMIT})
+        with self.assertRaises(facts_radiotap.FactsError):
+            facts_radiotap.generate(root)
 
     def test_unknown_presence_token_fails_closed(self):
         root = tree({'include/rtw_rx_radiotap.h': HDR.replace('RTW_RTAP_RATE;', 'RTW_RTAP_NOPE;'),
