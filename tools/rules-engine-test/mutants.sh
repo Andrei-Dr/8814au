@@ -62,8 +62,11 @@ trap 'exit 130' HUP INT TERM
 # a kill counts only with a failure line of a check: rx-test and rx-pairs.sh
 # ("FAIL rx: "), a rule of the tree ("FAIL <rules file>:<line>: "),
 # selftest.sh ("FAIL selftest: "), mutant-diff.sh ("FAIL mutant-diff: ") or
-# engine-diff.sh ("FAIL engine-diff: ")
-MV_FAIL='^FAIL '
+# engine-diff.sh ("FAIL engine-diff: "); or the engine's refusal of a
+# pattern of the tree's rules, which ends its pass with exit 2 ("rules: <why>
+# in /<pattern>/", "rules: /<pattern>/ (as /<regex>/): <error>"); never the
+# engine's other errors (out of memory, a failed fork or wait)
+MV_FAIL='^(FAIL |rules: .+ in /.*/$|rules: /.*/ \(as /.*/\): .+$)'
 . ../lib/mutant-verdict.sh
 mv_init
 

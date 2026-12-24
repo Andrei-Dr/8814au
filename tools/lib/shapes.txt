@@ -136,7 +136,14 @@ rules-engine-test	kill	FAIL mutant-diff: ./keys.rules:4: consequence emptied (co
 rules-engine-test	kill	FAIL engine-diff: edit 3, core/rtw_ap.c swap 2432-2432 2436-2439: the engine does not print what rules.awk prints (overlay kept: /x/o3)
 rules-engine-test	none	rx: 6510 of 6512 cases as expected
 rules-engine-test	none	source rules: 2 of 11 failed
-rules-engine-test	none	rules: a range whose end comes before its start in /first[z-a]/
+rules-engine-test	kill	rules: a range whose end comes before its start in /first[z-a]/
+rules-engine-test	kill	rules: a "^" after the start of an expression, group or alternative in /7 ^return _FAIL;$/
+rules-engine-test	kill	rules: /a(/ (as /a(/): parentheses not balanced
+rules-engine-test	none	rules: out of memory
+rules-engine-test	none	rules: fork: Resource temporarily unavailable
+rules-engine-test	none	rules: wait: Interrupted system call
+rules-engine-test	none	rules: cannot write /x/m.tsv
+rules-engine-test	none	rules: internal pattern /a(/ does not compile
 rules-engine-test	none	rules.awk selftest: 2 of 122 checks failed
 rules-engine-test	none	engine-diff: 7 of 8 edits print the same bytes (seed 1; 8 made; work kept in /x)
 rules-engine-test	none	checks: rx-cases rules
