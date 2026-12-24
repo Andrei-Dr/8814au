@@ -9,10 +9,21 @@
 # the device: no division (a 32-bit build has no 64-bit divide), no lock of
 # its own, nothing on the receive or transmit path; the maximum only rises.
 
-rule every hardware channel switch is counted and timed, around the switch alone
+rule every hardware channel switch is counted and timed, around the switch alone; a call the HAL switched nothing for is neither
 in core/rtw_wlan_util.c set_channel_bwmode
-order _enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->setch_mutex\), NULL\); => t0 = ktime_to_ns\(ktime_get\(\)\); => rtw_hal_set_chnl_bw\(padapter, center_ch, bwmode, channel_offset, chnl_offset80\); => rtw_ch_switch_account\(adapter_to_dvobj\(padapter\), ktime_to_ns\(ktime_get\(\)\) - t0\);
+order _enter_critical_mutex_lock\(&\(adapter_to_dvobj\(padapter\)->setch_mutex\), NULL\); => GET_HAL_DATA\(padapter\)->ch_bw_switched = _FALSE; => t0 = ktime_to_ns\(ktime_get\(\)\); => rtw_hal_set_chnl_bw\(padapter, center_ch, bwmode, channel_offset, chnl_offset80\); => if \(GET_HAL_DATA\(padapter\)->ch_bw_switched\)
+guard if \(GET_HAL_DATA\(padapter\)->ch_bw_switched\) => rtw_ch_switch_account\(adapter_to_dvobj\(padapter\), ktime_to_ns\(ktime_get\(\)\) - t0\);
 count 1 rtw_ch_switch_account\(
+count 1 ch_bw_switched = _FALSE;
+
+rule the PHY says it switched only where it programs the hardware, past its own check that it may
+in hal/rtl8814a/rtl8814a_phycfg.c phy_SwChnlAndSetBwMode8814A
+guard if \(RTW_CANNOT_RUN\(Adapter\)\) \{ => pHalData->bSwChnlAndSetBWInProgress = FALSE; => return; before pHalData->ch_bw_switched = _TRUE;
+call pHalData->ch_bw_switched = _TRUE; before phy_SwChnl8814A\(Adapter\);
+
+rule nothing else in the PHY says it switched: its early returns (the same channel, width and offsets with no IQK owed, an illegal channel, a device that cannot run) leave the flag as set_channel_bwmode() cleared it
+in hal/rtl8814a/rtl8814a_phycfg.c
+count 1 ch_bw_switched
 
 rule the account of a switch is the count, the total and a maximum that only rises, and no division
 in core/rtw_wlan_util.c rtw_ch_switch_account
