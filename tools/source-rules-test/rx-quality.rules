@@ -8,12 +8,16 @@
 # cannot compile is the path between the two: the walk of a transfer, which
 # has the PHY status, and the monitor delivery, which builds the header.
 
+# Only where an interface takes monitor frames, as rtw_rx_qual_wanted() says
+# (include/rtw_rx_quality.h): a station or an access point whose user left the
+# parameter on pays the one test of it per transfer and nothing per frame. The
+# parameter is tested first, so that off, nothing else is looked at.
 # Read once per transfer: a frame's values are written by the walk and read
 # by the delivery inside it, and both go by this one reading, so a write of
 # the parameter between the two cannot hand a frame the values of another.
 rule the walk of a transfer reads once whether its frames get their quality values, ahead of the transfer's first frame
 in hal/rtl8814a/usb/usb_ops_linux.c recvbuf2recvframe
-call precvpriv->rx_walk_qual_on = READ_ONCE\(rtw_mon_phy_quality\) != 0; before rtl8814a_rx_agg_next\(
+call precvpriv->rx_walk_qual_on = unlikely\(READ_ONCE\(rtw_mon_phy_quality\)\) && rtw_rx_qual_wanted\(true, MLME_IS_MONITOR\(padapter\), rtw_mon_vif_takes\(padapter\)\); before rtl8814a_rx_agg_next\(
 in hal/rtl8814a/usb/usb_ops_linux.c
 count 1 rtw_mon_phy_quality
 count 1 rx_walk_qual_on =

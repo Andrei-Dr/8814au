@@ -56,6 +56,14 @@ fi
 Q=rtw_rx_quality.h
 R=rtw_rx_radiotap.h
 
+mutant "the values are read whenever the user asked, with no interface that takes monitor frames" $Q \
+	's/return on && \(monitor \|\| vif\);/return on;/'
+mutant "the values are read while an interface takes monitor frames, asked or not" $Q \
+	's/return on && \(monitor \|\| vif\);/return monitor || vif;/'
+mutant "a monitor vif beside a station gets no values" $Q \
+	's/return on && \(monitor \|\| vif\);/return on \&\& monitor;/'
+mutant "an adapter in monitor mode gets no values without a vif" $Q \
+	's/return on && \(monitor \|\| vif\);/return on \&\& vif;/'
 mutant "a CCK frame gets quality values" $Q \
 	's/if \(!physt \|\| rate <= RTW_RX_QUAL_RATE_CCK_LAST \|\| rate > RTW_RX_QUAL_RATE_VHT_LAST\)/if (!physt || rate > RTW_RX_QUAL_RATE_VHT_LAST)/'
 mutant "a rate code that is none gets quality values" $Q \

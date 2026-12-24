@@ -7,6 +7,8 @@
  * radiotap fields of the frame in a vendor namespace.
  *
  * What it holds:
+ *   - the values are read only where the user asked and an interface takes
+ *     monitor frames: never for a station or an access point alone;
  *   - a value is given only where it is a measurement: none for a frame
  *     without a PHY status, for a CCK frame or for a rate code that is none;
  *     a ratio and an offset only for a path that is on; an error vector only
@@ -182,6 +184,20 @@ static void test_decode(void)
 			      read ? "is read and changes nothing" : "is no value and changes the result");
 			p[i] ^= 0x55;
 		}
+	}
+}
+
+/* the walk reads the values only where the user asked and an interface takes monitor frames */
+static void test_wanted(void)
+{
+	unsigned int i;
+
+	for (i = 0; i < 8; i++) {
+		bool on = i & 1, monitor = i & 2, vif = i & 4;
+
+		CHECK(rtw_rx_qual_wanted(on, monitor, vif) == (on && (monitor || vif)),
+		      "asked %d, monitor mode %d, a monitor vif %d: the values are %s", on, monitor, vif,
+		      rtw_rx_qual_wanted(on, monitor, vif) ? "read" : "not read");
 	}
 }
 
@@ -417,6 +433,7 @@ static void test_end_to_end(void)
 int main(void)
 {
 	test_decode();
+	test_wanted();
 	test_build();
 	test_end_to_end();
 
