@@ -309,6 +309,15 @@ class VendorNamespace(unittest.TestCase):
         header = hdr([(1 << 1) | VENDOR | EXT, 1 | EXT, 1 << 1], B('10 00 112233 07 0100 aa'))
         self.assertEqual(self.read(header)['vendor'], [dict(STRANGER_BLOCK, length=1, raw='aa')])
 
+    def test_a_vendor_bit_with_no_word_behind_it_reports_its_block(self):
+        header = hdr([(1 << 1) | VENDOR], B('10 00 112233 07 0400 aabbccdd'))
+        self.assertEqual(self.read(header)['vendor'], [STRANGER_BLOCK])
+        # and it is never ours: nothing says that the block has the driver's field
+        ours = hdr([(1 << 1) | VENDOR], B('10 00') + OUR_HEADER + OUR_BLOCK)
+        rtap = self.read(ours)
+        self.assertIsNone(rtap['quality'])
+        self.assertEqual(rtap['vendor'][0]['length'], 16)
+
     def test_an_empty_block_is_a_block(self):
         header = hdr([(1 << 1) | VENDOR | EXT, 1], B('10 00 112233 07 0000'))
         self.assertEqual(self.read(header)['vendor'], [dict(STRANGER_BLOCK, length=0, raw='')])
@@ -358,7 +367,8 @@ class Refusals(unittest.TestCase):
     def test_a_seventeenth_presence_word(self):
         self.refuse('presence', hdr([MORE] * 16 + [0]))
 
-    def test_a_vendor_bit_with_no_word_behind_it(self):
+    def test_a_vendor_bit_with_no_word_and_no_header_behind_it(self):
+        # a vendor bit with no presence word behind it is fine (the next tests), but its header must be there
         self.refuse('vendor_namespace', hdr([(1 << 1) | VENDOR], B('10')))
         self.refuse('vendor_namespace', hdr([(1 << 1) | MORE, VENDOR], B('10 0000 0000')))
 
@@ -415,7 +425,7 @@ class Refusals(unittest.TestCase):
         self.refuse('length', hdr([1 << 1], B('10'), it_len=4))
         self.refuse('truncated', hdr([(1 << 1) | MORE], B('10'), it_len=200))
         # the presence words are all read before the first field is placed
-        self.refuse('vendor_namespace', hdr([(1 << 22) | MORE, VENDOR], bytes(12)))
+        self.refuse('vendor_namespace', hdr([(1 << 22) | MORE, VENDOR | MORE], bytes(12)))
         self.refuse('presence', hdr([(1 << 22) | MORE], bytes(2)))
         self.refuse('vendor_namespace', hdr([(1 << 1) | VENDOR | EXT, 0], B('10')))
         # fields are placed in bit order, each checked as it is reached

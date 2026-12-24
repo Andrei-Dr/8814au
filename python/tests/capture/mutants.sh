@@ -146,13 +146,13 @@ mutant "a block of ours shorter than its layout is accepted" radiotap.py \
 	's/\Qif mine and skip < ours.len:\E/if False:/' \
 	test_our_block_shorter_than_its_layout $RTAP
 mutant "both namespace bits in one word are accepted" radiotap.py \
-	's/\Q or word & _NAMESPACE:\E/:/' \
+	's/\Qif word & _NAMESPACE:\E(\n\s+raise RadiotapError\(\x27vendor_namespace\x27, \x27presence word %d opens a vendor)/if False:$1/' \
 	test_both_namespace_bits_in_one_word $RTAP
 mutant "a block is ours by its OUI alone" radiotap.py \
 	's/\Q and sub_namespace == ours.sub_namespace\E//' \
 	test_the_two_halves_of_our_name_make_a_stranger_of_each_other $RTAP
 mutant "a block is ours without the vendor word saying it has the field" radiotap.py \
-	's/\Qand words[w + 1] >> ours.field & 1)\E/and True)/' \
+	's/\Qand first >> ours.field & 1)\E/and True)/' \
 	test_our_name_without_the_blocks_field_is_not_decoded $RTAP
 mutant "a value whose valid bit is clear is read" radiotap.py \
 	's/\Q if valid >> (bits[group] + i) & 1 else None\E//' \
@@ -221,8 +221,8 @@ mutant "fuzz alone: bytes behind the last field are accepted" radiotap.py \
 mutant "fuzz alone: an extended word without a namespace bit is accepted" radiotap.py \
 	's/\Qelif not current:\E/elif False:/' \
 	test_the_rule_and_the_second_reader_agree test_radiotap_fuzz
-mutant "fuzz alone: a vendor bit without a word behind it is followed" radiotap.py \
-	's/\Qif not word & _EXT or word & _NAMESPACE:\E/if word & _NAMESPACE:/' \
+mutant "fuzz alone: both namespace bits in one word are accepted" radiotap.py \
+	's/\Qif word & _NAMESPACE:\E(\n\s+raise RadiotapError\(\x27vendor_namespace\x27, \x27presence word %d opens a vendor)/if False:$1/' \
 	test_the_rule_and_the_second_reader_agree test_radiotap_fuzz
 mutant "fuzz alone: a remembered layout serves whatever presence words follow" radiotap.py \
 	's/\Q(layout.tail is not None and buf[off + 8:off + layout.prefix] != layout.tail)\E/False/' \

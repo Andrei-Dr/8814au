@@ -97,7 +97,7 @@ class RadiotapError(ValueError):
     """A header the rule cannot follow. reason is one of: short, version, length, truncated, presence,
     vendor_namespace, ext_without_namespace, unknown_field, field_past_header, length_mismatch. A header with a
     vendor namespace is refused as vendor_namespace only when the namespace itself cannot be followed: its bit
-    without a word behind it or together with the radiotap namespace bit, its header or its skip length not
+    together with the radiotap namespace bit, its header or its skip length not
     inside it_len, or a block of the driver's own that is shorter than its layout."""
 
     def __init__(self, reason, detail):
@@ -307,10 +307,11 @@ def _plan(buf, off):
         words.append(word)
         space.append(current)
         if word & _VENDOR:
-            if not word & _EXT or word & _NAMESPACE:
-                raise RadiotapError('vendor_namespace', 'presence word %d opens a vendor namespace and %s'
-                                    % (len(words) - 1, 'has no word behind it' if not word & _EXT else
-                                       'the radiotap namespace as well'))
+            if word & _NAMESPACE:
+                raise RadiotapError('vendor_namespace', 'presence word %d opens a vendor namespace and the radiotap '
+                                    'namespace' % (len(words) - 1))
+            if not word & _EXT:
+                break                   # no word of the vendor's behind it: its header and bytes are still there
             vendors += 1
             current = vendors
         elif not word & _EXT:
@@ -349,8 +350,9 @@ def _plan(buf, off):
             if data + skip > it_len:
                 raise RadiotapError('vendor_namespace', 'the vendor namespace of presence word %d has %d bytes '
                                     'behind its header at %d, it_len is %d' % (w + 1, skip, data, it_len))
+            first = words[w + 1] if w + 1 < len(words) else 0       # the vendor's first word, if it has one
             mine = (ours is not None and not have_ours and oui == ours.oui and sub_namespace == ours.sub_namespace
-                    and words[w + 1] >> ours.field & 1)
+                    and first >> ours.field & 1)
             if mine and skip < ours.len:
                 raise RadiotapError('vendor_namespace', 'the block of the vendor namespace of presence word %d has '
                                     '%d bytes, its layout has %d' % (w + 1, skip, ours.len))

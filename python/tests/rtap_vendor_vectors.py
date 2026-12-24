@@ -88,3 +88,10 @@ STRANGER_WITH_FIELDS = hdr([(1 << 1) | (1 << 3) | (1 << 14) | VENDOR | EXT, 1],
                            + B('0000')                      # RX flags at 18
                            + STRANGER_HEADER + B('0400')    # at 20: 4 bytes follow
                            + B('aabbccdd'))                 # at 26
+
+# a vendor bit with no presence word of the vendor's behind it: the namespace header and its bytes are there all
+# the same (tshark and the kernel's iterator read this the same way)
+STRANGER_WITHOUT_WORD = hdr([(1 << 1) | (1 << 3) | (1 << 14) | VENDOR],
+                            B('10 00 6414 4001 0000')       # flags, pad, channel, RX flags
+                            + STRANGER_HEADER + B('0400')   # at 16: 4 bytes follow
+                            + B('aabbccdd'))

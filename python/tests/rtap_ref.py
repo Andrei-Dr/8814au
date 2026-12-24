@@ -146,7 +146,7 @@ def walk(buf, off=0):
         space.append(current)
         more = word >> 31 == 1
         if word >> 30 & 1:
-            if not more or word >> 29 & 1:
+            if word >> 29 & 1:
                 raise Refused('vendor_namespace')
             vendors += 1
             current = vendors
@@ -195,7 +195,8 @@ def walk(buf, off=0):
             block = data[pos:pos + skip]
             pos += skip
             ours = (facts is not None and oui == facts['oui'] and sub_namespace == facts['sub_namespace']
-                    and words[number + 1] >> facts['field'] & 1 and out['quality'] is None)
+                    and number + 1 < len(words) and words[number + 1] >> facts['field'] & 1
+                    and out['quality'] is None)
             if ours:
                 if skip < facts['len']:
                     raise Refused('vendor_namespace')

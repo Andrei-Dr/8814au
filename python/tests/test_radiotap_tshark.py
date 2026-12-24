@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cap
 
 import rtap_oracle  # noqa: E402
 from capdiff import FIELDS, RULES, TABLE, as_rtap, tshark_view  # noqa: E402
-from rtap_vendor_vectors import OURS, OURS_WITH_CHAINS, STRANGER_WITH_FIELDS  # noqa: E402
+from rtap_vendor_vectors import OURS, OURS_WITH_CHAINS, STRANGER_WITH_FIELDS, STRANGER_WITHOUT_WORD  # noqa: E402
 from rtl8814au import radiotap  # noqa: E402
 
 ACK = bytes.fromhex('d4000000' '020000000001')
@@ -60,7 +60,7 @@ class AgainstTshark(unittest.TestCase):
             self.skipTest('tshark is not installed')
         builder = [header for header, _ in rtap_oracle.vectors()]
         # and the headers with a vendor namespace: tshark reads their namespace headers and every standard field
-        headers = builder + [OURS, OURS_WITH_CHAINS, STRANGER_WITH_FIELDS]
+        headers = builder + [OURS, OURS_WITH_CHAINS, STRANGER_WITH_FIELDS, STRANGER_WITHOUT_WORD]
         version = subprocess.run([tshark, '--version'], capture_output=True, text=True)
         self.assertEqual(version.returncode, 0, version.stderr)
         known = subprocess.run([tshark, '-G', 'fields'], capture_output=True, text=True)
