@@ -67,6 +67,12 @@ mutant() {
 # value is always known and gcc's -Wtype-limits refuses the test)
 mutant "registration: the RSSI is taken unsigned" $P/phydm_rainfo.c \
 	's/(\t\t       \/\*\@index of sta_info array, not MACID\*\/\n\t\t       )s8 rssi_from_assoc\)/$1u8 rssi_from_assoc)/; s/\n\t\/\* not measured yet: no start level[^\n]*\n\tif \(!rtw_rssi_known\(rssi_from_assoc\)\)\n\t\tinit_ra_lv = 0;\n\telse if \(rssi_from_assoc > 40\)/\n\tif (rssi_from_assoc > 40)/'
+mutant "registration: a peer not measured yet is not counted" $H/hal_dm.c \
+	's/\n\t\/\* none of the peer.s frames measured yet: phydm starts it[^\n]*\n\tif \(!rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\)\n\t\tATOMIC_INC\(&hal_data->ra_reg_rssi_unknown\);\n/\n/'
+mutant "registration: every peer is counted" $H/hal_dm.c \
+	's/\tif \(!rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\)\n(\t\tATOMIC_INC\(&hal_data->ra_reg_rssi_unknown\);)/$1/'
+mutant "registration: an entry with no row is counted" $H/hal_dm.c \
+	's/(\tif \(psta->cmn\.mac_id >= ODM_ASSOCIATE_ENTRY_NUM\)\n\t\treturn;\n)(\n\t\/\*[^\n]*\n\tif \(!rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\)\n\t\tATOMIC_INC\(&hal_data->ra_reg_rssi_unknown\);\n)/$2$1/'
 mutant "registration: a peer not measured yet starts at level 1" $P/phydm_rainfo.c \
 	's/(if \(!rtw_rssi_known\(rssi_from_assoc\)\)\n\t\tinit_ra_lv = )0;/${1}1;/'
 

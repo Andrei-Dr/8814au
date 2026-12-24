@@ -216,6 +216,9 @@ RTW_STAT(tx_failed, counter, interface, frames, air, tx_rpt.fail)	/* frames give
 RTW_STAT(tx_report_requests, counter, device, events, firmware, tx_rpt_requests)	/* requests handed to the firmware of the device */
 RTW_STAT(tx_report_timeouts, counter, device, events, firmware, tx_rpt_timeouts)	/* of those, the ones whose reports did not all come */
 
+/* the start of the firmware's rate adaptation for a peer (rtw_phydm_ra_registed()) */
+RTW_STAT(ra_reg_rssi_unknown, counter, device, events, host, ATOMIC_READ(&GET_HAL_DATA(self)->ra_reg_rssi_unknown))	/* registrations of a peer none of whose frames was measured yet: it starts at level 0, not at the level of its signal */
+
 #ifdef CONFIG_RTW_RX_AGG_ADAPTIVE
 /* the adaptive RX aggregation of the device (rtw_rx_agg.h) */
 RTW_STAT(rx_agg_xfers, counter, device, transfers, usb, dev_rx->rx_agg.xfers)	/* bulk-in transfers that carried data */
