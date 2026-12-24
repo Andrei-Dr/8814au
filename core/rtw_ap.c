@@ -1712,6 +1712,8 @@ void start_bss_network(_adapter *padapter, struct createbss_parm *parm)
 	u8 chbw_allow = _TRUE;
 	int i;
 	u8 ifbmp_ch_changed = 0;
+	bool no_pick = _FALSE;
+	u8 bstart_bss_was = pmlmeext->bstart_bss;
 
 	if (parm->req_ch != 0) {
 		/* bypass other setting, go checking ch, bw, offset */
@@ -1789,7 +1791,36 @@ void start_bss_network(_adapter *padapter, struct createbss_parm *parm)
 chbw_decision:
 	ifbmp_ch_changed = rtw_ap_chbw_decision(padapter, parm->ifbmp, parm->excl_ifbmp
 						, req_ch, req_bw, req_offset
-						, &ch_to_set, &bw_to_set, &offset_to_set, &chbw_allow);
+						, &ch_to_set, &bw_to_set, &offset_to_set, &chbw_allow, &no_pick);
+
+	/*
+	 * A first start whose own channel the channel set in force refuses,
+	 * and whose pick found no other the set lets the device beacon on,
+	 * does not start: it used to go on untuned from here, and beacon on
+	 * whatever channel the chip was on while its BSS named another. The
+	 * caller that waits for the start reads the flag and tells user space
+	 * (rtw_check_beacon_data()).
+	 *
+	 * Only a first start. A change of channel (parm->req_ch != 0, above)
+	 * that finds none keeps the interface where it is, as before, and so
+	 * does a beacon set again for a BSS that is up (join_res, as above).
+	 * A start is asked for one interface (rtw_startbss_cmd()), this one.
+	 *
+	 * Of what the start did above, the beacon's content goes back to off
+	 * or on as it was, and the receive filter to that of an interface with
+	 * no BSS, as a stop leaves it. The rest is written again by whatever
+	 * comes next, a start or a join: the copy of the network, the WMM, HT
+	 * and VHT settings, the key table cleared, the mode, BSSID, security
+	 * and beacon interval registers. Nothing was tuned, and no beacon was
+	 * updated, resumed or sent: all of that stands below.
+	 */
+	if (no_pick && parm->req_ch == 0 && pmlmepriv->cur_network.join_res != _TRUE) {
+		RTW_WARN(FUNC_ADPT_FMT" no channel the channel plan in force allows a beacon on: not started\n", FUNC_ADPT_ARG(padapter));
+		pmlmeext->bstart_bss = bstart_bss_was;
+		rtw_hal_rcr_set_chk_bssid(padapter, MLME_IS_MESH(padapter) ? MLME_MESH_STOPPED : MLME_AP_STOPPED);
+		pmlmeext->ap_start_no_ch = _TRUE;
+		return;
+	}
 
 	for (i = 0; i < pdvobj->iface_nums; i++) {
 		if (!(parm->ifbmp & BIT(i)) || !pdvobj->padapters[i])
@@ -2448,6 +2479,9 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 
 	pbss_network->Length = get_WLAN_BSSID_EX_sz((WLAN_BSSID_EX *)pbss_network);
 
+	/* the start sets it when it found no channel and did not start (start_bss_network()) */
+	pmlmeext->ap_start_no_ch = _FALSE;
+
 	rtw_ies_get_chbw(pbss_network->IEs + _BEACON_IE_OFFSET_, pbss_network->IELength - _BEACON_IE_OFFSET_
 		, &pmlmepriv->ori_ch, &pmlmepriv->ori_bw, &pmlmepriv->ori_offset, 1, 1);
 	rtw_warn_on(pmlmepriv->ori_ch == 0);
@@ -2458,6 +2492,20 @@ int rtw_check_beacon_data(_adapter *padapter, u8 *pbuf,  int len)
 
 		if (sk_band)
 			RTW_CLR_SCAN_BAND_SKIP(padapter, sk_band);
+	}
+
+	/*
+	 * The start found no channel the channel set in force lets this
+	 * interface beacon on, and did not start: the caller is told, and no
+	 * BSS is reported. It is the start's own word that is read, not the
+	 * command's result: a command that never ran is answered as before.
+	 * The join the start was issued as could not start, and is handed back
+	 * with the settings written for it (rtw_sec_epoch.h); what the caller
+	 * gives up after that finds nothing left to clear.
+	 */
+	if (pmlmeext->ap_start_no_ch) {
+		rtw_sec_join_failed(padapter);
+		return _FAIL;
 	}
 
 	rtw_indicate_connect(padapter);
@@ -5057,6 +5105,19 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
 	bool ch_avail = _FALSE;
 
+	/*
+	 * What is picked here is the driver's own choice: the channel when
+	 * nobody named one, and the width around it in every case. So every
+	 * call of the choice asks for a channel the channel set in force lets
+	 * the device transmit on first, over the whole width picked
+	 * (RTW_CHF_NO_IR): the question a named channel is asked in
+	 * rtw_ap_ch_specific_chk(), through the same predicate. A named
+	 * channel (@sel_ch) comes here already asked at its narrowed width,
+	 * so of what its caller hands over the flag can refuse a wider width
+	 * that covers a passive channel and nothing else. The flag is not one
+	 * of the debug flags a proc entry sets (dfs_ch_sel_d_flags): it is
+	 * passed beside them.
+	 */
 #if defined(CONFIG_DFS_MASTER)
 	if (!rtw_odm_dfs_domain_unknown(dvobj)) {
 		if (rfctl->radar_detected
@@ -5064,7 +5125,7 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 		) {
 			ch_avail = rtw_choose_shortest_waiting_ch(rfctl, sel_ch, max_bw
 						, ch, bw, offset
-						, RTW_CHF_2G | RTW_CHF_NON_DFS
+						, RTW_CHF_2G | RTW_CHF_NON_DFS | RTW_CHF_NO_IR
 						, cur_ch
 						, rfctl->ch_sel_same_band_prefer, mesh_only);
 			if (ch_avail == _TRUE) {
@@ -5078,7 +5139,7 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 		) {
 			ch_avail = rtw_choose_shortest_waiting_ch(rfctl, sel_ch, max_bw
 						, ch, bw, offset
-						, rfctl->dfs_ch_sel_d_flags
+						, rfctl->dfs_ch_sel_d_flags | RTW_CHF_NO_IR
 						, cur_ch
 						, rfctl->ch_sel_same_band_prefer, mesh_only);
 			if (ch_avail == _TRUE) {
@@ -5090,7 +5151,7 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 
 		ch_avail = rtw_choose_shortest_waiting_ch(rfctl, sel_ch, max_bw
 					, ch, bw, offset
-					, 0
+					, RTW_CHF_NO_IR
 					, cur_ch
 					, rfctl->ch_sel_same_band_prefer, mesh_only);
 	} else
@@ -5098,7 +5159,7 @@ static bool rtw_ap_choose_chbw(_adapter *adapter, u8 sel_ch, u8 max_bw, u8 cur_c
 	{
 		ch_avail = rtw_choose_shortest_waiting_ch(rfctl, sel_ch, max_bw
 					, ch, bw, offset
-					, RTW_CHF_DFS
+					, RTW_CHF_DFS | RTW_CHF_NO_IR
 					, cur_ch
 					, rfctl->ch_sel_same_band_prefer, mesh_only);
 	}
@@ -5113,7 +5174,7 @@ exit:
 
 u8 rtw_ap_chbw_decision(_adapter *adapter, u8 ifbmp, u8 excl_ifbmp
 	, s16 req_ch, s8 req_bw, s8 req_offset
-	, u8 *ch, u8 *bw, u8 *offset, u8 *chbw_allow)
+	, u8 *ch, u8 *bw, u8 *offset, u8 *chbw_allow, bool *no_pick)
 {
 	struct dvobj_priv *dvobj = adapter_to_dvobj(adapter);
 	struct rf_ctl_t *rfctl = adapter_to_rfctl(adapter);
@@ -5135,6 +5196,8 @@ u8 rtw_ap_chbw_decision(_adapter *adapter, u8 ifbmp, u8 excl_ifbmp
 	bool ifbmp_all_mesh = 0;
 	_adapter *iface;
 	int i;
+
+	*no_pick = _FALSE;
 
 #ifdef CONFIG_RTW_MESH
 	for (i = 0; i < dvobj->iface_nums; i++)
@@ -5407,8 +5470,15 @@ choose_chbw:
 
 		ch_avail = rtw_ap_choose_chbw(adapter, req_ch, max_bw
 			, ori_ch, &u_ch, &u_bw, &u_offset, ifbmp_all_mesh, __func__);
-		if (ch_avail == _FALSE)
+		if (ch_avail == _FALSE) {
+			/*
+			 * The pick found no channel. Said by itself: a channel
+			 * handed back as 0 says only that nothing is to be tuned
+			 * (the channel in use serves, or a scan has the radio).
+			 */
+			*no_pick = _TRUE;
 			goto exit;
+		}
 
 update_bss_chbw:
 		for (i = 0; i < dvobj->iface_nums; i++) {

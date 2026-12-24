@@ -5646,3 +5646,59 @@ perl s/\t\t\/\* a refused request ends a setup under way, never a direct link al
 mutant regression 2528 (tdls-rx.rules): a TDLS setup request refused on a direct link already set up is answered, and the answer and the handler rewrite the link's entry
 file core/rtw_tdls.c
 perl s/\n\t\t\/\*\n\t\t \* Refused on a direct link already set up: dropped unanswered,[^\n]*\n(\t\t \*[^\n]*\n)+\t\t \*\/\n\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n//
+
+mutant regression 2499 (ap-pick.rules): the pick of an AP's channel that a debug flag of a build with DFS master support makes first asks only whether the set has the channel
+file core/rtw_ap.c
+perl s/\t\t\t\t\t\t, RTW_CHF_2G \| RTW_CHF_NON_DFS \| RTW_CHF_NO_IR\n/\t\t\t\t\t\t, RTW_CHF_2G | RTW_CHF_NON_DFS\n/
+
+mutant regression 2500 (ap-pick.rules): the pick of an AP's channel with the flags of the debug entry does not carry the flag beside them, so the entry decides whether a passive channel is picked
+file core/rtw_ap.c
+perl s/\t\t\t\t\t\t, rfctl->dfs_ch_sel_d_flags \| RTW_CHF_NO_IR\n/\t\t\t\t\t\t, rfctl->dfs_ch_sel_d_flags\n/
+
+mutant regression 2501 (ap-pick.rules): the last pick of an AP's channel in a build with DFS master support asks nothing again, and takes a channel the set only listens on
+file core/rtw_ap.c
+perl s/\t\t\t\t\t, RTW_CHF_NO_IR\n/\t\t\t\t\t, 0\n/
+
+mutant regression 2502 (ap-pick.rules): the default build's pick of an AP's channel asks only whether the set has the channel, and takes one the set only listens on
+file core/rtw_ap.c
+perl s/\t\t\t\t\t, RTW_CHF_DFS \| RTW_CHF_NO_IR\n/\t\t\t\t\t, RTW_CHF_DFS\n/
+
+mutant regression 2503 (ap-start.rules): the decision of an AP's channel no longer says that its pick found no channel
+file core/rtw_ap.c
+perl s/\t\t\t\*no_pick = _TRUE;\n//
+
+mutant regression 2504 (ap-start.rules): a first start that found no channel goes on untuned again, and beacons where the chip is
+file core/rtw_ap.c
+perl s/(\t\tpmlmeext->ap_start_no_ch = _TRUE;\n)\t\treturn;\n/$1/
+
+mutant regression 2505 (ap-start.rules): a change of channel that finds no channel is ended as a start is
+file core/rtw_ap.c
+perl s/if \(no_pick && parm->req_ch == 0 && pmlmepriv/if (no_pick && pmlmepriv/
+
+mutant regression 2506 (ap-start.rules): a beacon set again for a BSS that is up is refused when the pick finds no channel
+file core/rtw_ap.c
+perl s/if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{/if (no_pick && parm->req_ch == 0) {/
+
+mutant regression 2567 (ap-start.rules): a start that did not start leaves the content of its beacon switched on
+file core/rtw_ap.c
+perl s/\t\tpmlmeext->bstart_bss = bstart_bss_was;\n//
+
+mutant regression 2568 (ap-start.rules): a start that did not start leaves the receive filter of a BSS that is up
+file core/rtw_ap.c
+perl s/\t\trtw_hal_rcr_set_chk_bssid\(padapter, MLME_IS_MESH\(padapter\) \? MLME_MESH_STOPPED : MLME_AP_STOPPED\);\n//
+
+mutant regression 2569 (ap-start.rules): a start that found no channel is reported to user space as a BSS that is up
+file core/rtw_ap.c
+perl s/\tif \(pmlmeext->ap_start_no_ch\) \{\n\t\trtw_sec_join_failed\(padapter\);\n\t\treturn _FAIL;\n\t\}\n\n//
+
+mutant regression 2570 (ap-start.rules): a start that found no channel keeps the join it was issued as, and the settings written for it
+file core/rtw_ap.c
+perl s/(\tif \(pmlmeext->ap_start_no_ch\) \{\n)\t\trtw_sec_join_failed\(padapter\);\n/$1/
+
+mutant regression 2571 (ap-start.rules): the word of an earlier start that found no channel fails the next start
+file core/rtw_ap.c
+perl s/\tpmlmeext->ap_start_no_ch = _FALSE;\n\n//
+
+mutant regression 2572 (ap-start.rules): a start whose command did not come back as made is failed like one that found no channel
+file core/rtw_ap.c
+perl s/\trtw_startbss_cmd\(padapter, RTW_CMDF_WAIT_ACK\);\n/\tif (rtw_startbss_cmd(padapter, RTW_CMDF_WAIT_ACK) != _SUCCESS)\n\t\tpmlmeext->ap_start_no_ch = _TRUE;\n/

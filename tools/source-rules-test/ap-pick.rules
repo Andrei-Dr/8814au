@@ -1,0 +1,33 @@
+# The channel an AP interface picks for itself (rtw_ap_choose_chbw(),
+# core/rtw_ap.c): at a start whose own channel the channel set in force
+# refuses, and when the interface has to leave the channel it is on and
+# nobody says where to (after radar in a build that detects it; when a
+# station interface of the same adapter follows its AP away).
+#
+# A channel somebody names for an AP is asked whether the set in force lets
+# the device transmit on it first (rtw_ap_ch_specific_chk()). The pick asked
+# only whether the set has the channel, so the driver could put an AP on a
+# channel the set only listens on, a channel nobody had asked for. The pick
+# asks the same question now, through the same predicate
+# (rtw_rfctl_chset_can_beacon()'s, by the flag RTW_CHF_NO_IR), at every call
+# of the choice in that function, whatever the build. A channel comes to the
+# pick named only in a build with DFS master support, and then already asked
+# at its narrowed width by the caller; the width around it is the pick's own
+# choice like any other. So of what that caller hands over, the flag can
+# refuse a wider width that covers a passive channel and nothing else.
+#
+# The second call hands on the flags a debug entry of a build with DFS
+# master support sets (dfs_ch_sel_d_flags): the flag is passed beside them,
+# so that entry cannot take it away.
+#
+# tools/chplan-change-test (appick_test) runs the function as the default
+# build compiles it; the calls only a build with DFS master support has are
+# held here, and so is the pick around a named channel: no host case runs
+# those three calls.
+
+rule the channel an AP interface picks for itself is one the channel set in force lets the device transmit on first: every call of the choice carries the flag
+in core/rtw_ap.c rtw_ap_choose_chbw
+only rtw_choose_shortest_waiting_ch\( => ^ch_avail = rtw_choose_shortest_waiting_ch\(rfctl, sel_ch, max_bw ?, ch, bw, offset ?, ([^,]+ \| )?RTW_CHF_NO_IR ?, cur_ch ?, rfctl->ch_sel_same_band_prefer, mesh_only\);$
+count 4 rtw_choose_shortest_waiting_ch\(
+in core/rtw_ap.c
+count 4 rtw_choose_shortest_waiting_ch\(

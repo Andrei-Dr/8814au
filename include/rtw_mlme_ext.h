@@ -622,6 +622,13 @@ struct mlme_ext_priv {
 #endif
 #ifdef CONFIG_AP_MODE
 	unsigned char bstart_bss;
+	/*
+	 * A first start of this interface's BSS found no channel the channel
+	 * set in force lets it beacon on, and did not start: written by the
+	 * start (start_bss_network()), cleared and read by the caller that
+	 * waits for it (rtw_check_beacon_data()).
+	 */
+	u8 ap_start_no_ch;
 #endif
 	/*
 	 * The BSS this interface runs as an AP or a mesh point is being stopped:

@@ -1,0 +1,49 @@
+# An AP or mesh start whose own channel the channel set in force refuses asks
+# the driver's pick for another (ap-pick.rules). When the pick finds none, the
+# start does not go on untuned, to beacon on whatever channel the chip is on
+# while its BSS names another: it ends, and the caller that waits for it
+# tells user space. A change of channel that finds none keeps the interface
+# where it is, as before. The decision's answer is run on the host
+# (tools/chplan-change-test, appick_test); what the start and its caller do
+# with it is held here.
+
+rule the decision of an AP's channel says by an answer of its own that its pick found no channel: the channel it hands back as 0 says only that nothing is to be tuned
+in core/rtw_ap.c rtw_ap_chbw_decision
+call \*no_pick = _FALSE; before rtw_mi_status_by_ifbmp\(
+guard if \(ch_avail == _FALSE\) \{ => \*no_pick = _TRUE; => goto exit;
+count 1 ch_avail == _FALSE
+count 2 \*no_pick ?=[^=]
+count 3 no_pick
+
+rule a first start that found no channel ends ahead of every statement that tunes, or that updates, resumes or sends a beacon; a change of channel and a beacon set again for a BSS that is up go on as before
+in core/rtw_ap.c start_bss_network
+need ^ifbmp_ch_changed = rtw_ap_chbw_decision\(padapter, parm->ifbmp, parm->excl_ifbmp ?, req_ch, req_bw, req_offset ?, &ch_to_set, &bw_to_set, &offset_to_set, &chbw_allow, &no_pick\);$
+count 1 rtw_ap_chbw_decision\(
+call ifbmp_ch_changed = rtw_ap_chbw_decision\(.* before if \(no_pick
+guard if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{ => pmlmeext->bstart_bss = bstart_bss_was; => rtw_hal_rcr_set_chk_bssid\(padapter, MLME_IS_MESH\(padapter\) \? MLME_MESH_STOPPED : MLME_AP_STOPPED\); => pmlmeext->ap_start_no_ch = _TRUE; => return; before rtw_start_bss_hdl_after_chbw_decided\(
+guard if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{ => return; before HW_VAR_DO_IQK
+guard if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{ => return; before set_channel_bwmode\(
+guard if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{ => return; before rtw_mi_update_union_chan_inf\(
+guard if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{ => return; before update_beacon\(
+guard if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{ => return; before ResumeTxBeacon\(
+guard if \(no_pick && parm->req_ch == 0 && pmlmepriv->cur_network\.join_res != _TRUE\) \{ => return; before send_beacon\(
+# the value the content of the beacon goes back to is the one the start found
+need ^u8 bstart_bss_was = pmlmeext->bstart_bss;$
+count 1 bstart_bss_was =
+count 1 no_pick &&
+count 1 ^return;$
+# one place says it and one clears it, in the whole file; the third reads it
+in core/rtw_ap.c
+count 1 ap_start_no_ch = _TRUE;
+count 1 ap_start_no_ch = _FALSE;
+count 3 ap_start_no_ch
+
+rule the caller that waits for an AP's start fails a start that says it found no channel, hands the join it was issued as back, and reports no BSS; it reads the start's own word, never the command's result
+in core/rtw_ap.c rtw_check_beacon_data
+call pmlmeext->ap_start_no_ch = _FALSE; before rtw_startbss_cmd\(
+call rtw_startbss_cmd\(padapter, RTW_CMDF_WAIT_ACK\); before if \(pmlmeext->ap_start_no_ch\)
+count 1 rtw_startbss_cmd\(
+guard if \(pmlmeext->ap_start_no_ch\) \{ => rtw_sec_join_failed\(padapter\); => return _FAIL; before rtw_indicate_connect\(padapter\);
+guard if \(pmlmeext->ap_start_no_ch\) \{ => return _FAIL; before pmlmepriv->cur_network\.join_res = _TRUE;
+count 1 rtw_sec_join_failed\(
+count 2 ap_start_no_ch
