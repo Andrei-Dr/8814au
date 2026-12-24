@@ -44,7 +44,7 @@
     },
     "tx": {
       "type": "object",
-      "required": ["fields", "bits", "ignored", "status_reports"],
+      "required": ["fields", "bits", "ignored", "limits", "status_reports"],
       "additionalProperties": false,
       "properties": {
         "fields": {"type": "array", "items": {"type": "string", "pattern": "^[a-z_]+$"}},
@@ -57,6 +57,12 @@
                                    "fields": {"type": "array", "items": {"type": "string", "pattern": "^[a-z_]+$"}},
                                    "when": {"type": "string"},
                                    "unless": {"type": "string"}}}
+        },
+        "limits": {
+          "description": "The widest VHT group id and partial AID the descriptor takes (RTW_INJECT_GROUP_ID_MAX, RTW_INJECT_PARTIAL_AID_MAX): a header asking past either gets both as zero, counted (tx.ignored vht_group)",
+          "type": "object", "required": ["group_id_max", "partial_aid_max"], "additionalProperties": false,
+          "properties": {"group_id_max": {"type": "integer", "minimum": 0},
+                         "partial_aid_max": {"type": "integer", "minimum": 0}}
         },
         "status_reports": {
           "description": "The calls of skb_complete_wifi_ack(), the kernel's per-frame TX status for an injected frame; [] = none",

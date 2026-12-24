@@ -16,7 +16,8 @@ tests outside what it ignores. A field or bit not listed is skipped by the
 driver. What it reads and does not carry out (tx.ignored): the fields of
 rtw_inject_ignored_field() by the RTW_INJECT_IGN_* request each stands for,
 and every other site that sets one, with its condition. A request passed over
-under a condition (`ignored &= ~(...)`) carries it as unless. From every source
+under a condition (`ignored &= ~(...)`) carries it as unless. The widest VHT
+group id and partial AID the descriptor takes (tx.limits, RTW_INJECT_*_MAX). From every source
 file: the calls of skb_complete_wifi_ack(), the per-frame TX status of an
 injected frame ([] = the driver reports none).
 
@@ -136,6 +137,12 @@ def _tx(root):
     if not fields:
         raise FactsError('%s: rtw_inject_req_field() has no field case' % XMIT)
     ignored, spans = _ignored(text)
+    limits = {}
+    for name in ('GROUP_ID_MAX', 'PARTIAL_AID_MAX'):
+        m = re.search(r'^#define\s+RTW_INJECT_%s\s+(\d+)\s*$' % name, text, re.M)
+        if not m:
+            raise FactsError('%s: no RTW_INJECT_%s' % (XMIT, name))
+        limits[name.lower()] = int(m.group(1))
     case_names = set(f.upper() for f in fields)
     honored = text
     for s, e in sorted(spans, reverse=True):
@@ -144,7 +151,8 @@ def _tx(root):
     for m in re.finditer(r'\bIEEE80211_RADIOTAP_(\w+)', honored):
         if m.group(1) not in case_names:
             bits.add(m.group(1))
-    return {'fields': fields, 'bits': sorted(bits), 'ignored': ignored, 'status_reports': _status_reports(root)}
+    return {'fields': fields, 'bits': sorted(bits), 'ignored': ignored, 'limits': limits,
+            'status_reports': _status_reports(root)}
 
 
 def _status_reports(root):
