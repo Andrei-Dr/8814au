@@ -10,6 +10,8 @@ import unittest
 
 from rtl8814au import _schema
 from rtl8814au import manifest
+from rtap_vendor_vectors import (OUR_BLOCK, OUR_HEADER, OURS, OURS_FIELDS, OURS_WITH_CHAINS, QUALITY, STRANGER,
+                                 STRANGER_BLOCK)
 from rtl8814au import radiotap
 
 EXT, NS, VENDOR = 1 << 31, 1 << 29, 1 << 30
@@ -193,6 +195,119 @@ class Values(unittest.TestCase):
         self.assertEqual(radiotap.length(hdr([1 << 1], B('10')) + bytes(40)), 9)
 
 
+class VendorNamespace(unittest.TestCase):
+    """A vendor namespace in a header: every standard field reads as without it, our block is decoded, a
+    stranger's is reported by OUI, sub-namespace and its bytes, and none of it is an error."""
+
+    def read(self, header):
+        rtap = radiotap.parse_rx(header)
+        self.assertEqual(rtap.to_dict(), radiotap._parse_uncached(header).to_dict())
+        self.assertEqual(dict(rtap), rtap.to_dict())
+        for key in radiotap.KEYS:
+            self.assertEqual(rtap[key], rtap.to_dict()[key], key)
+        return rtap
+
+    def test_the_block_of_the_driver_is_decoded(self):
+        rtap = self.read(OURS)
+        self.assertEqual(rtap.to_dict(), want(44, quality=QUALITY, **OURS_FIELDS))
+        self.assertEqual(rtap.undecoded, ())
+
+    def test_the_block_behind_per_chain_words(self):
+        fields = dict(OURS_FIELDS, antenna=None)
+        chains = [{'antenna': 0, 'signal_dbm': -50}, {'antenna': 1, 'signal_dbm': -52}]
+        self.assertEqual(self.read(OURS_WITH_CHAINS).to_dict(), want(56, quality=QUALITY, chains=chains, **fields))
+
+    def test_the_standard_fields_read_as_without_the_block(self):
+        plain = hdr([(1 << 1) | (1 << 2) | (1 << 3) | (1 << 5) | (1 << 11) | (1 << 14)],
+                    B('10 6c 6414 4001 c9 00 0000'))
+        self.assertEqual(self.read(plain).to_dict(), want(18, **OURS_FIELDS))
+        ours = self.read(OURS)
+        for key, value in OURS_FIELDS.items():
+            self.assertEqual(ours[key], value, key)
+
+    def test_a_value_whose_valid_bit_is_clear_reads_none(self):
+        # valid 0 and every byte set: nothing was measured, so nothing is said
+        header = OURS[:28] + B('0000') + bytes([0x55]) * 14
+        self.assertEqual(self.read(header)['quality'],
+                         {'valid': 0, 'snr_db': [None] * 4, 'evm_db': [None] * 4, 'sig_evm_db': None,
+                          'cfo_short_khz': [None] * 2, 'cfo_tail_khz': [None] * 2})
+
+    def test_every_valid_bit_has_its_value(self):
+        # valid 0x1fff: all four paths, all four streams, the signal field, both offsets of both estimates
+        # snr 2 4 6 8, evm 10 12 14 16, sig_evm 18, cfo_short 20 1, cfo_tail -1 3, spare; steps 0.5 dB, 312.5 kHz / 128
+        header = OURS[:28] + B('ff1f') + B('02 04 06 08 0a 0c 0e 10 12 14 01 ff 03 80')
+        step = 312.5 / 128
+        self.assertEqual(self.read(header)['quality'],
+                         {'valid': 0x1fff, 'snr_db': [1.0, 2.0, 3.0, 4.0], 'evm_db': [5.0, 6.0, 7.0, 8.0],
+                          'sig_evm_db': 9.0, 'cfo_short_khz': [20 * step, 1 * step],
+                          'cfo_tail_khz': [-1 * step, 3 * step]})
+
+    def test_a_strangers_block_is_reported_with_its_bytes(self):
+        rtap = self.read(STRANGER)
+        self.assertEqual(rtap.to_dict(), want(24, flags=0x10, fcs_included=True, fcs_ok=True, wep=False, frag=False,
+                                              vendor=[STRANGER_BLOCK]))
+        self.assertEqual(rtap.undecoded, ())
+
+    def test_the_two_halves_of_our_name_make_a_stranger_of_each_other(self):
+        # the same sub-namespace under another OUI, and our OUI under another sub-namespace
+        for header in (OURS[:22] + B('00e04d') + OURS[25:], OURS[:22] + OURS[22:25] + B('15') + OURS[26:]):
+            rtap = self.read(header)
+            self.assertIsNone(rtap['quality'])
+            self.assertEqual([b['length'] for b in rtap['vendor']], [16])
+            self.assertEqual(rtap['vendor'][0]['raw'], OUR_BLOCK.hex())
+
+    def test_our_name_without_the_blocks_field_is_not_decoded(self):
+        header = OURS[:8] + B('00000000') + OURS[12:]
+        rtap = self.read(header)
+        self.assertIsNone(rtap['quality'])
+        self.assertEqual(rtap['vendor'], [{'oui': '00:e0:4c', 'sub_namespace': 20, 'length': 16,
+                                           'raw': OUR_BLOCK.hex(), 'truncated': False}])
+
+    def test_a_longer_block_than_ours_is_decoded_from_its_start(self):
+        # a later release may append fields: skip length 18, two more bytes
+        header = bytearray(OURS + B('abcd'))
+        header[2] += 2
+        header[26] = 18
+        self.assertEqual(self.read(bytes(header))['quality'], QUALITY)
+
+    def test_two_namespaces_each_aligned_behind_the_other(self):
+        # presence: flags and a vendor namespace; its word and another vendor namespace; its word
+        # flags 16, pad, header A at 18: 11:22:33, 7, 3 bytes at 24; pad at 27; our header at 28, block at 34
+        header = hdr([(1 << 1) | VENDOR | EXT, 1 | VENDOR | EXT, 1],
+                     B('10 00 112233 07 0300 aabbcc 00') + OUR_HEADER + OUR_BLOCK)
+        rtap = self.read(header)
+        self.assertEqual(rtap['vendor'], [dict(STRANGER_BLOCK, length=3, raw='aabbcc')])
+        self.assertEqual(rtap['quality'], QUALITY)
+
+    def test_the_radiotap_namespace_resumes_behind_the_vendors_bytes(self):
+        # flags 16, pad, the stranger's header at 18 and its 2 bytes at 24, then a chain word: signal at 26
+        header = hdr([(1 << 1) | VENDOR | EXT, 1 | MORE, (1 << 5) | (1 << 11)],
+                     B('10 00 112233 07 0200 aabb c4 07'))
+        rtap = self.read(header)
+        self.assertEqual(rtap['chains'], [{'antenna': 7, 'signal_dbm': -60}])
+        self.assertEqual(rtap['vendor'], [dict(STRANGER_BLOCK, length=2, raw='aabb')])
+
+    def test_a_vendor_namespace_may_run_over_several_words(self):
+        # the second word of the namespace carries no bit of the radiotap kind: it continues the vendor's own
+        header = hdr([(1 << 1) | VENDOR | EXT, 1 | EXT, 1 << 1], B('10 00 112233 07 0100 aa'))
+        self.assertEqual(self.read(header)['vendor'], [dict(STRANGER_BLOCK, length=1, raw='aa')])
+
+    def test_an_empty_block_is_a_block(self):
+        header = hdr([(1 << 1) | VENDOR | EXT, 1], B('10 00 112233 07 0000'))
+        self.assertEqual(self.read(header)['vendor'], [dict(STRANGER_BLOCK, length=0, raw='')])
+
+    def test_a_long_block_is_cut_for_the_report_and_says_so(self):
+        body = bytes(i % 251 for i in range(300))
+        rtap = self.read(hdr([(1 << 1) | VENDOR | EXT, 1], B('10 00 112233 07 2c01') + body))
+        block = rtap['vendor'][0]
+        self.assertEqual((block['length'], block['truncated'], len(block['raw'])), (300, True, 128))
+        self.assertEqual(block['raw'], body[:64].hex())
+
+    def test_a_header_without_a_vendor_namespace_reads_none(self):
+        self.assertEqual(self.read(hdr([(1 << 1)], B('10')))['vendor'], None)
+        self.assertEqual(self.read(hdr([(1 << 1)], B('10')))['quality'], None)
+
+
 class Refusals(unittest.TestCase):
     def refuse(self, reason, header, off=0):
         for call in (radiotap.parse_rx, radiotap._parse_uncached):
@@ -226,9 +341,39 @@ class Refusals(unittest.TestCase):
     def test_a_seventeenth_presence_word(self):
         self.refuse('presence', hdr([MORE] * 16 + [0]))
 
-    def test_vendor_namespace(self):
+    def test_a_vendor_bit_with_no_word_behind_it(self):
         self.refuse('vendor_namespace', hdr([(1 << 1) | VENDOR], B('10')))
-        self.refuse('vendor_namespace', hdr([(1 << 1) | MORE, VENDOR | EXT, 0], B('10 000000 0000000000')))
+        self.refuse('vendor_namespace', hdr([(1 << 1) | MORE, VENDOR], B('10 0000 0000')))
+
+    def test_both_namespace_bits_in_one_word(self):
+        self.refuse('vendor_namespace', hdr([(1 << 1) | VENDOR | MORE, 1], B('10 00 112233 07 0000')))
+
+    def test_a_truncated_vendor_header(self):
+        # flags at 12, the header would lie at 14..20: only 5 bytes of it are inside it_len
+        self.refuse('vendor_namespace', hdr([(1 << 1) | VENDOR | EXT, 1], B('10 00 112233 07')))
+        self.refuse('vendor_namespace', hdr([(1 << 1) | VENDOR | EXT, 1], B('10')))
+
+    def test_a_skip_length_past_the_header(self):
+        self.refuse('vendor_namespace', hdr([(1 << 1) | VENDOR | EXT, 1], B('10 00 112233 07 0500 aabbccdd')))
+        self.refuse('vendor_namespace', hdr([(1 << 1) | VENDOR | EXT, 1], B('10 00 112233 07 ffff aabbccdd')))
+        # ours: the length the block says, 16, with 15 bytes behind it
+        self.refuse('vendor_namespace', OURS[:-1][:2] + B('2b00') + OURS[4:-1])
+
+    def test_our_block_shorter_than_its_layout(self):
+        # the length field and the bytes agree (15), but the block has 16
+        header = bytearray(OURS[:-1])
+        header[2], header[26] = 43, 15
+        self.refuse('vendor_namespace', bytes(header))
+
+    def test_bytes_behind_the_vendor_block(self):
+        self.refuse('length_mismatch', hdr([(1 << 1) | VENDOR | EXT, 1], B('10 00 112233 07 0200 aabbcc')))
+        self.refuse('length_mismatch', hdr([(1 << 1) | MORE, VENDOR | EXT, 0], B('10 000000 0000000000')))
+
+    def test_a_chain_of_vendor_words_that_never_ends(self):
+        self.refuse('presence', hdr([(1 << 1) | VENDOR | EXT] + [EXT] * 16, B('10 00 112233 07 0000')))
+
+    def test_a_radiotap_word_behind_a_vendor_that_continues_without_a_namespace_bit(self):
+        self.refuse('ext_without_namespace', hdr([(1 << 1) | VENDOR | EXT, 1 | MORE, EXT], B('10 00 112233 07 0000')))
 
     def test_an_extended_word_without_a_namespace(self):
         self.refuse('ext_without_namespace', hdr([(1 << 1) | EXT, 0], B('10')))

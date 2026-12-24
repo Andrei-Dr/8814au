@@ -11,6 +11,7 @@ import struct
 import unittest
 
 import rtap_oracle
+from rtap_vendor_vectors import OURS, QUALITY, STRANGER
 from rtl8814au import radiotap
 
 EXT, NS = 1 << 31, 1 << 29
@@ -44,6 +45,28 @@ class Memo(unittest.TestCase):
         self.assertIs(first._layout, again._layout)
         self.assertEqual(len(radiotap._MEMO), 1)
         self.assertIsNot(radiotap._parse_uncached(CHAIN)._layout, radiotap._parse_uncached(CHAIN)._layout)
+
+    def test_a_vendor_header_is_part_of_the_shape(self):
+        # the same first 8 bytes and the same presence words, another OUI: the remembered layout of our block
+        # must not decode a stranger's, nor the other way round
+        stranger = OURS[:22] + bytes.fromhex('112233') + OURS[25:]
+        other_name = OURS[:25] + bytes.fromhex('15') + OURS[26:]
+        for first, second, quality in ((OURS, stranger, None), (stranger, OURS, QUALITY), (OURS, other_name, None)):
+            radiotap._MEMO.clear()
+            self.assertEqual(radiotap.parse_rx(first)['quality'] is None, first is stranger)
+            rtap = radiotap.parse_rx(second)
+            self.assertEqual(rtap['quality'], quality)
+            self.assertEqual(rtap['vendor'] is None, quality is not None)
+            self.assertEqual(rtap.to_dict(), radiotap._parse_uncached(second).to_dict())
+
+    def test_a_vendor_header_of_another_length_is_not_served_from_the_memo(self):
+        radiotap.parse_rx(STRANGER)
+        # the same it_len and presence words: 4 bytes of block become 2 bytes and 2 bytes behind it
+        other = bytearray(STRANGER)
+        other[18] = 2
+        with self.assertRaises(radiotap.RadiotapError) as caught:
+            radiotap.parse_rx(bytes(other))
+        self.assertEqual(caught.exception.reason, 'length_mismatch')
 
     def test_same_shape_other_values_is_a_hit(self):
         radiotap.parse_rx(CHAIN)

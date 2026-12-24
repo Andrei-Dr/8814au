@@ -85,4 +85,7 @@ def expected(header, v):
         'chains': [{'antenna': i, 'signal_dbm': v['chain_signal'][i]} for i in chains] or None,
         'ampdu_ref': v['ampdu_ref'] if v['in_ampdu'] else None,
         'rx_flags': 0,
+        # the builder is run without quality values, so no vendor namespace
+        'vendor': None,
+        'quality': None,
     }
