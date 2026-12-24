@@ -54,6 +54,11 @@
       "guard": ["CONFIG_IOCTL_CFG80211"]
     },
     {
+      "member": "set_bitrate_mask",
+      "function": "cfg80211_rtw_set_bitrate_mask",
+      "guard": ["CONFIG_IOCTL_CFG80211", "(LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))"]
+    },
+    {
       "member": "connect",
       "function": "cfg80211_rtw_connect",
       "guard": ["CONFIG_IOCTL_CFG80211"]
