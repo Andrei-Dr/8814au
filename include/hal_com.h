@@ -22,6 +22,8 @@
 #include "hal_com_reg.h"
 #include "hal_com_phycfg.h"
 #include "../hal/hal_com_c2h.h"
+#include <linux/seqlock.h>
+#include "rtw_mac_rxcnt.h"
 
 /*------------------------------ Tx Desc definition Macro ------------------------*/
 /* #pragma mark -- Tx Desc related definition. -- */
@@ -283,6 +285,36 @@ struct dbg_rx_counter {
 	u32	rx_cck_fa;
 	u32	rx_ht_fa;
 };
+
+/*
+ * The MAC's receive counters as totals (rtw_mac_rxcnt.h), one record per
+ * device in its HAL data. Its writers are the watchdog's tick, on the
+ * command thread, and the rebase every hardware init runs; ethtool -S reads
+ * it under the seq section, which a 32-bit host needs for the 64-bit
+ * totals. gen counts the rebases: a tick adds its readings only when none
+ * came while it read them, so a reading of the counters from before an
+ * init is never taken as a step after it.
+ */
+struct rtw_mac_rxcnt_rec {
+	seqlock_t			seq;
+	struct rtw_mac_rxcnt_acc	acc[RTW_MAC_RXCNT_NUM];
+	u64				reads;		/* ticks that read the counters, since probe */
+	u32				gen;		/* rebases since probe */
+	u8				looking;	/* 1 once a tick added its readings since the last rebase */
+};
+
+/* one reading of the record, for ethtool -S */
+struct rtw_mac_rxcnt_read {
+	u64	total[RTW_MAC_RXCNT_NUM];
+	u64	reads;
+};
+
+extern int rtw_mac_rx_counters;
+void rtw_hal_mac_rxcnt_setup(_adapter *adapter);
+void rtw_hal_mac_rxcnt_rebase(_adapter *adapter);
+u32 rtw_hal_mac_rxcnt_read(_adapter *adapter, u32 *raw, unsigned int n);
+void rtw_hal_mac_rxcnt_tick(_adapter *adapter);
+void rtw_hal_mac_rxcnt_get(_adapter *adapter, struct rtw_mac_rxcnt_read *out);
 
 u8 rtw_hal_get_port(_adapter *adapter);
 

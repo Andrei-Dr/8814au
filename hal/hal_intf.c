@@ -147,6 +147,8 @@ u8 rtw_hal_data_init(_adapter *padapter)
 		rtw_phydm_priv_init(padapter);
 		/* the tick's record is ready for readers from here, before any phydm init (rtw_phydm_tele.h) */
 		rtw_phydm_tele_setup(&GET_HAL_DATA(padapter)->phydm_tele);
+		/* and so are the MAC's receive totals (rtw_mac_rxcnt.h) */
+		rtw_hal_mac_rxcnt_setup(padapter);
 	}
 	return _SUCCESS;
 }
@@ -524,6 +526,8 @@ uint rtw_hal_init(_adapter *padapter)
 	status = padapter->hal_func.hal_init(padapter);
 
 	if (status == _SUCCESS) {
+		/* the chip's counters started over with it: the MAC's receive totals take their next reading as a base */
+		rtw_hal_mac_rxcnt_rebase(padapter);
 		rtw_set_hw_init_completed(padapter, _TRUE);
 		if (padapter->registrypriv.notch_filter == 1)
 			rtw_hal_notch_filter(padapter, 1);

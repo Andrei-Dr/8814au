@@ -58,11 +58,11 @@ mutant "a rebase clears the total" \
 mutant "the total is 32 bits" \
 	's/\tu64\ttotal;/\tu32\ttotal;/'
 mutant "a selection resets the counters" \
-	's/ \| RXERR_RPT_RST \| RTW_MAC_RXCNT_SEL_4\);/ | RTW_MAC_RXCNT_SEL_4);/'
+	's/reg &= ~\(RTW_MAC_RXCNT_SEL_FIELD \| RXERR_RPT_RST\);/reg \&= ~RTW_MAC_RXCNT_SEL_FIELD;/'
 mutant "a selection keeps the old selector's bit 4" \
-	's/~\(_RXERR_RPT_SEL\(0xFu\) \| RXERR_RPT_RST \| RTW_MAC_RXCNT_SEL_4\)/~(_RXERR_RPT_SEL(0xFu) | RXERR_RPT_RST)/'
+	's/\(_RXERR_RPT_SEL\(0xFu\) \| RTW_MAC_RXCNT_SEL_4\)/(_RXERR_RPT_SEL(0xFu))/'
 mutant "a selection keeps the old selector" \
-	's/~\(_RXERR_RPT_SEL\(0xFu\) \| /~(/'
+	's/\(_RXERR_RPT_SEL\(0xFu\) \| RTW_MAC_RXCNT_SEL_4\)/(RTW_MAC_RXCNT_SEL_4)/'
 mutant "a selection drops the rest of the register" \
 	's/\treg &= ~\([^\n]*\);\n\treturn reg \|/\treturn/'
 mutant "the selector's bit 4 is not written" \

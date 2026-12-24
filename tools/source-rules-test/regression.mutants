@@ -5646,3 +5646,43 @@ perl s/\t\t\/\* a refused request ends a setup under way, never a direct link al
 mutant regression 2528 (tdls-rx.rules): a TDLS setup request refused on a direct link already set up is answered, and the answer and the handler rewrite the link's entry
 file core/rtw_tdls.c
 perl s/\n\t\t\/\*\n\t\t \* Refused on a direct link already set up: dropped unanswered,[^\n]*\n(\t\t \*[^\n]*\n)+\t\t \*\/\n\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n//
+
+mutant regression 3000 (mac-rxcnt.rules): the read of the MAC's receive counters resets them with every selection
+file hal/hal_com.c
+perl s/(\t\twant = rtw_mac_rxcnt_select\(reg, sel\);\n)/$1\t\twant |= RXERR_RPT_RST;\n/
+
+mutant regression 3001 (mac-rxcnt.rules): a reading that came back under another selection is taken as the counter's
+file hal/hal_com.c
+perl s/\t\tif \(\(reg \^ want\) & RTW_MAC_RXCNT_SEL_FIELD\)\n\t\t\tcontinue;\n//
+
+mutant regression 3002 (mac-rxcnt.rules): the tick adds readings taken across a hardware init
+file hal/hal_com.c
+perl s/\tif \(r->gen == gen\) \{\n\t\tfor \(i = 0; i < RTW_MAC_RXCNT_NUM; i\+\+\) \{/\tif (1) {\n\t\tfor (i = 0; i < RTW_MAC_RXCNT_NUM; i++) {/
+
+mutant regression 3003 (mac-rxcnt.rules): the watchdog reads the counters with the parameter 0
+file hal/hal_com.c
+perl s/\tif \(!READ_ONCE\(rtw_mac_rx_counters\)\) \{\n\t\tif \(READ_ONCE\(r->looking\)\)\n\t\t\trtw_hal_mac_rxcnt_rebase\(adapter\);\n\t\treturn;\n\t\}\n/\tif (!READ_ONCE(rtw_mac_rx_counters)) {\n\t\tif (READ_ONCE(r->looking))\n\t\t\trtw_hal_mac_rxcnt_rebase(adapter);\n\t}\n/
+
+mutant regression 3004 (mac-rxcnt.rules): the parameter is on by default
+file os_dep/linux/os_intfs.c
+perl s/\nint rtw_mac_rx_counters = 0;\n/\nint rtw_mac_rx_counters = 1;\n/
+
+mutant regression 3005 (mac-rxcnt.rules): a hardware init lets the watchdog run before the totals take a new base
+file hal/hal_intf.c
+perl s/(\t\t\/\* the chip's counters started over with it[^\n]*\n)\t\trtw_hal_mac_rxcnt_rebase\(padapter\);\n\t\trtw_set_hw_init_completed\(padapter, _TRUE\);\n/$1\t\trtw_set_hw_init_completed(padapter, _TRUE);\n\t\trtw_hal_mac_rxcnt_rebase(padapter);\n/
+
+mutant regression 3006 (mac-rxcnt.rules): ethtool's reader of the totals reads the register itself
+file hal/hal_com.c
+perl s/\t\tout->reads = r->reads;\n/\t\tout->reads = rtw_read32(adapter, REG_RXERR_RPT);\n/
+
+mutant regression 3007 (mac-rxcnt.rules): the watchdog reads the counters while the firmware sleeps
+file hal/rtl8814a/rtl8814a_dm.c
+perl s/(\t\trtw_hal_check_rxfifo_full\(Adapter\);\n)\t\t\/\* the MAC's receive counters[^\n]*\n\t\trtw_hal_mac_rxcnt_tick\(Adapter\);\n/$1/; s/(\n\trtw_phydm_watchdog\(Adapter, in_lps\);\n)/$1\trtw_hal_mac_rxcnt_tick(Adapter);\n/
+
+mutant regression 3008 (mac-rxcnt.rules): a rebase does not count itself, so a tick that read before it adds after it
+file hal/hal_com.c
+perl s/\tWRITE_ONCE\(r->gen, r->gen \+ 1\);\n//
+
+mutant regression 3009 (mac-rxcnt.rules): the debug dump selects the counters its own way again
+file hal/hal_com.c
+perl s/\trtw_hal_mac_rxcnt_read\(padapter, c, RTW_MAC_RXCNT_ALL\);\n/\tphy_set_mac_reg(padapter, REG_RXERR_RPT, BIT28 | BIT29 | BIT30 | BIT31, 0x3);\n\trtw_hal_mac_rxcnt_read(padapter, c, RTW_MAC_RXCNT_ALL);\n/

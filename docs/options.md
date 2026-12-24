@@ -46,6 +46,7 @@ the source has, with its default and one line on what it does, is in [`8814au.co
 | `rtw_phydm_hold` | none | Holds subsystems of the radio's 2 s tuning at a value you write, and reads the registers back: see [Holding the radio's tuning](#holding-the-radios-tuning). |
 | **Throughput and logging** | | |
 | `rtw_gro_flush_us` | 0 (off) | Lets GRO merge TCP segments across NAPI polls on a slow host (kernel 5.0 or later). See below. |
+| `rtw_mac_rx_counters` | 0 (off) | 1: every 2 s the watchdog reads the MAC's own receive counters into `ethtool -S` totals: `mac_rx_ok_*` and `mac_rx_crc_err_*` per PHY type (CCK, OFDM, HT, VHT), `mac_rx_fifo_drop` (frames the MAC dropped with its receive FIFO full, before the host saw them) and `mac_rx_reads` (the reads so far). In monitor mode the OK totals against what a capture got say how complete the capture is. A read is 19 USB control transfers; with 0 no register is touched. A write takes effect at the next 2 s tick, and the totals start from a base again then and at every hardware init, so they cover the time the parameter was 1. |
 | `rtw_drv_log_level` | 1 | Kernel log detail, 0 (none) to 6 (everything). |
 | `rtw_led_ctrl` | 1 | LED: 0 off, 1 blink, 2 on. |
 

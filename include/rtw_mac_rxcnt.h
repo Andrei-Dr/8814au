@@ -63,16 +63,18 @@ static inline u8 rtw_mac_rxcnt_sel(enum rtw_mac_rxcnt id)
 	}
 }
 
-/* bit 4 of a selector */
+/* bit 4 of a selector, and every bit of the register a selector is written in */
 #define RTW_MAC_RXCNT_SEL_4	BIT(26)
+#define RTW_MAC_RXCNT_SEL_FIELD	(_RXERR_RPT_SEL(0xFu) | RTW_MAC_RXCNT_SEL_4)
 
 /*
  * The register value that selects SEL, from the value REG it holds: the
- * selector in place, the reset bit 0, the rest of REG as it was.
+ * selector in place, the reset bit 0, the rest of REG as it was. A reading
+ * taken under the selection carries it in the same bits.
  */
 static inline u32 rtw_mac_rxcnt_select(u32 reg, u8 sel)
 {
-	reg &= ~(_RXERR_RPT_SEL(0xFu) | RXERR_RPT_RST | RTW_MAC_RXCNT_SEL_4);
+	reg &= ~(RTW_MAC_RXCNT_SEL_FIELD | RXERR_RPT_RST);
 	return reg | _RXERR_RPT_SEL((u32)(sel & 0xF)) | ((sel & 0x10) ? RTW_MAC_RXCNT_SEL_4 : 0);
 }
 

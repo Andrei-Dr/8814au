@@ -341,6 +341,27 @@ RTW_STAT(phydm_ticked, gauge, device, flag, host, tele.ticked)	/* 1 once the tic
 RTW_STAT(phydm_fa_fresh, gauge, device, flag, host, tele.fa_fresh)	/* 1 when the last copy refreshed the fa_*, cca_* and crc_* counts and the edcca_on flag: 0 means ODM_BB_FA_CNT is off in the ability mask, so they hold their values from the last copy that refreshed them while the other rows keep updating */
 
 /*
+ * The MAC's own receive counters as running totals (rtw_mac_rxcnt.h): what
+ * the chip received after the baseband, before the host took it off the bus.
+ * Read by the watchdog every 2 s while the firmware is awake and only while
+ * rtw_mac_rx_counters is 1; 0 rows and a still mac_rx_reads say nobody
+ * asked. Each total starts from a base at every hardware init and when the
+ * parameter is set again, so the totals cover the reads, not the time in
+ * between. In monitor mode, where the receive filter passes every frame, the
+ * OK totals against the frames a capture got say how complete it is.
+ */
+RTW_STAT(mac_rx_ok_cck, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_OK_CCK])	/* CCK frames the MAC received with a good FCS */
+RTW_STAT(mac_rx_ok_ofdm, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_OK_OFDM])	/* legacy OFDM frames (neither HT nor VHT) the MAC received with a good FCS */
+RTW_STAT(mac_rx_ok_ht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_OK_HT])	/* HT MPDUs the MAC received with a good FCS, aggregated or not */
+RTW_STAT(mac_rx_ok_vht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_OK_VHT])	/* VHT MPDUs the MAC received with a good FCS */
+RTW_STAT(mac_rx_crc_err_cck, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_CCK])	/* CCK frames the MAC received with an FCS error */
+RTW_STAT(mac_rx_crc_err_ofdm, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_OFDM])	/* legacy OFDM frames (neither HT nor VHT) the MAC received with an FCS error */
+RTW_STAT(mac_rx_crc_err_ht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_HT])	/* HT MPDUs the MAC received with an FCS error */
+RTW_STAT(mac_rx_crc_err_vht, counter, device, MPDUs, air, mac_rx.total[RTW_MAC_RXCNT_ERR_VHT])	/* VHT MPDUs the MAC received with an FCS error */
+RTW_STAT(mac_rx_fifo_drop, counter, device, MPDUs, usb, mac_rx.total[RTW_MAC_RXCNT_FIFO_DROP])	/* frames the MAC dropped with its receive FIFO full: the bus did not take them off in time */
+RTW_STAT(mac_rx_reads, counter, device, events, host, mac_rx.reads)	/* watchdog ticks that read the counters into these totals, since the adapter was probed */
+
+/*
  * The carrier frequency offset: the average phydm itself worked out for
  * its last tracked period, in kHz, signed (a negative value is two's
  * complement in the u64 the row carries). It comes off received frames and
