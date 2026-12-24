@@ -269,6 +269,21 @@ expect "a TIMEOUT of the batch is not the line mv_abort prints after the limit" 
 	a=$(grep "^TIMEOUT  m8" "$1" | sed "s/; log: .*//") && b=$(grep "^TIMEOUT  m8" "$2" | sed "s/; log: .*//") && [ -n "$a" ] && [ "$a" = "$b" ]' sh late.txt late1.txt
 expect "a result before the limit is taken as after it" sh -c '! grep -q "after the time limit" "$1" && grep -qx "killed   b1 a check fails :: FAIL t.c:12: key_ok: want 1, got 0" "$1"' sh late.txt
 expect "the batch the limit ended does not count 2 timed out" [ "$(tail -n 1 late.txt)" = "3 of 9 mutants killed, 1 survived, 3 aborted, 2 timed out" ]
+# a row "<name> -none" amid the others: that mutant has no result (ABORTED, or
+# TIMEOUT after the limit), the rows after it are judged as they are
+{ sed -n 1,2p rows.tsv; printf 'm8 no result\t-none\n'; sed -n '3,$p' rows.tsv; } > gap.tsv
+cut -f1 gap.tsv > gapnames.txt
+printf "${B}mv_judge_all gap.tsv gapnames.txt\nmv_summary\n" > gap.sh
+printf "${B}: > \"\$mv_logs/.timedout\"\nmv_judge_all gap.tsv gapnames.txt\nmv_summary\n" > gaplate.sh
+sh gap.sh > gap.txt 2>&1
+expect "a batch with a row of no result exits 0" [ "$?" != 0 ]
+sh gaplate.sh > gaplate.txt 2>&1
+expect "a row of no result is not ABORTED, or the rows after it not judged" sh -c '
+	grep -q "^ABORTED  m8 no result (no result: its run ended before it; log: " "$1" &&
+	grep -q "^killed   b6 a long line :: " "$1" && [ "$(tail -n 1 "$1")" = "3 of 8 mutants killed, 1 survived, 4 aborted" ]' sh gap.txt
+expect "a row of no result after the limit is not TIMEOUT, or the rows after it not judged" sh -c '
+	grep -q "^TIMEOUT  m8 no result (no result when the limit of 600 s ended the run; log: " "$1" &&
+	grep -q "^killed   b6 a long line :: " "$1" && [ "$(tail -n 1 "$1")" = "3 of 8 mutants killed, 1 survived, 3 aborted, 1 timed out" ]' sh gaplate.txt
 cd "$w" || exit 2
 
 # the tree check on made-up runners: the good ones pass, every way around the

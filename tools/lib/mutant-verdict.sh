@@ -34,6 +34,7 @@
 # each of three fields parted by a tab:
 #   <name> <exit> <log>      the run's exit code and its one log (text lines)
 #   <name> -abort <why>      what mv_abort <name> <why> takes
+#   <name> -none             no result (as a mutant past the last line, below)
 # Each line gets the verdict, the line printed and the log kept that
 # mv_judge <name> <exit> <log> (or mv_abort) gives it, in one awk for all of
 # them instead of a few processes each. <names>: the names of every mutant
@@ -253,10 +254,20 @@ mv_judge_all() {
 				aborted++
 			}
 		}
+		function none(name) {
+			if (late) {
+				keep(name, "aborted: no result (after the time limit)", "")
+				print "TIMEOUT  " name " (no result when the limit of " limit " s ended the run; log: " kept ")"
+				timedout++
+			} else
+				abort(name, "no result: its run ended before it", "")
+		}
 		{
 			rows++
 			if ($2 == "-abort")
 				abort($1, $3, "")
+			else if ($2 == "-none")
+				none($1)
 			else
 				judge($1, $2, $3)
 		}
@@ -264,14 +275,8 @@ mv_judge_all() {
 			if (names != "") {
 				i = 0
 				while ((getline name < names) > 0)
-					if (++i > rows) {
-						if (late) {
-							keep(name, "aborted: no result (after the time limit)", "")
-							print "TIMEOUT  " name " (no result when the limit of " limit " s ended the run; log: " kept ")"
-							timedout++
-						} else
-							abort(name, "no result: its run ended before it", "")
-					}
+					if (++i > rows)
+						none(name)
 				close(names)
 			}
 			printf "%d %d %d %d %d\n", total, killed, survived, aborted, timedout > (logs "/.counts")
