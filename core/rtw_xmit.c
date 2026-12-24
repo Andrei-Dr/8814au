@@ -5088,6 +5088,7 @@ static void do_queue_select(_adapter	*padapter, struct pkt_attrib *pattrib)
 #define RTW_INJECT_IGN_HT_GREENFIELD	0x10	/* HT goes out in the mixed format */
 #define RTW_INJECT_IGN_SUBCHANNEL	0x20	/* HT 20L or 20U while not tuned to 40 MHz: the primary channel */
 #define RTW_INJECT_IGN_VHT_GROUP	0x40	/* a group id or partial AID the frame cannot carry: zero */
+#define RTW_INJECT_IGN_RTS		0x80	/* an RTS no station would answer: the frame goes without it */
 
 /* the widest values the descriptor has room for (SET_TX_DESC_GID_8814A, SET_TX_DESC_PAID_8814A) */
 #define RTW_INJECT_GROUP_ID_MAX		63
@@ -5504,11 +5505,25 @@ static void rtw_inject_set_rate(_adapter *padapter, const struct rtw_inject_rate
  * The attributes of an injected frame: management defaults, then what its
  * radiotap header asked for. pframe is the 802.11 header, len bytes long.
  */
+/*
+ * Would a station answer an RTS sent ahead of this frame with a CTS? Only
+ * the receiver of a unicast frame that waits for its ACK: a frame to a
+ * group address, one sent with NOACK, or one too short to name its
+ * receiver gets none, and the MAC could hold the frame back waiting.
+ */
+static bool rtw_inject_rts_answered(const struct rtw_inject_req *req, const u8 *pframe, unsigned int len)
+{
+	if (req->has_tx_flags && (req->tx_flags & IEEE80211_RADIOTAP_F_TX_NOACK))
+		return _FALSE;
+	return len >= 4 + ETH_ALEN && !IS_MCAST(GetAddr1Ptr(pframe));
+}
+
 static void rtw_inject_fill_attrib(_adapter *padapter, struct pkt_attrib *pattrib, u8 *pframe,
-				   unsigned int len, const struct rtw_inject_req *req,
+				   unsigned int len, struct rtw_inject_req *req,
 				   const struct rtw_inject_rate *rate)
 {
 	struct rtw_ieee80211_hdr *pwlanhdr = (struct rtw_ieee80211_hdr *)pframe;
+	bool rts;
 	u16 frame_ctl;
 
 	/* each header field below is read only when the frame is long enough to carry it */
@@ -5531,10 +5546,17 @@ static void rtw_inject_fill_attrib(_adapter *padapter, struct pkt_attrib *pattri
 	/*
 	 * Protection the header asks for, RTS/CTS over CTS-to-self when it
 	 * asks for both: the MAC sends the RTS or the CTS ahead of the frame,
-	 * through the same channel access as the frame itself. A frame to a
-	 * group address or one that waits for no ACK gets it as asked too.
+	 * through the same channel access as the frame itself. An RTS that no
+	 * station answers could keep the frame from going out at all: such a
+	 * frame goes without it, and the request counts as not done.
+	 * CTS-to-self needs no answer and is sent for every frame that asks.
 	 */
-	if (req->has_tx_flags && (req->tx_flags & IEEE80211_RADIOTAP_F_TX_RTS))
+	rts = req->has_tx_flags && (req->tx_flags & IEEE80211_RADIOTAP_F_TX_RTS);
+	if (rts && !rtw_inject_rts_answered(req, pframe, len)) {
+		req->ignored |= RTW_INJECT_IGN_RTS;
+		rts = _FALSE;
+	}
+	if (rts)
 		pattrib->vcs_mode = RTS_CTS;
 	else if (req->has_tx_flags && (req->tx_flags & IEEE80211_RADIOTAP_F_TX_CTS))
 		pattrib->vcs_mode = CTS_TO_SELF;
@@ -5579,7 +5601,7 @@ static void rtw_inject_fill_attrib(_adapter *padapter, struct pkt_attrib *pattri
  * frame was taken: it goes out with that transfer.
  */
 static bool rtw_mon_agg_append(_adapter *padapter, struct sk_buff *skb, unsigned int rtap_len,
-			       unsigned int len, const struct rtw_inject_req *req,
+			       unsigned int len, struct rtw_inject_req *req,
 			       const struct rtw_inject_rate *rate)
 {
 	struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
