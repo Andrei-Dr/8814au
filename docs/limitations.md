@@ -13,17 +13,27 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   width (20 bits): neither is confirmed on hardware counter by counter yet.
 - A transmit rate mask (`iw dev <if> set bitrates`) is a set of rates the firmware's rate control picks among, per
   interface. A mask for one peer, and a forced short guard interval (`sgi-2.4`, `sgi-5`: the firmware can be allowed
-  it, not made to use it), are refused with EOPNOTSUPP. A peer the mask leaves no rate it can take (a two-stream
-  peer under a three-stream-only mask; on 5 GHz a VHT peer, which the rate control gives only 6 Mb/s of the legacy
-  rates, under a legacy-only mask) keeps its own rates: the firmware takes no empty mask.
+  it, not made to use it), are refused with EOPNOTSUPP; a long guard interval (`lgi-2.4`, `lgi-5`) holds for
+  every peer of the band, also one that keeps its own rates. A mask of one rate family (`vht-mcs-5` alone) is
+  taken. A peer the mask leaves no rate it can take (an HT peer under that mask, a two-stream peer under a
+  three-stream-only mask; on 5 GHz a VHT peer, which the rate control gives only 6 Mb/s of the legacy rates,
+  under a legacy-only mask) keeps its own rates: the firmware takes no empty mask. On 2.4 GHz, where nl80211
+  carries no VHT MCS, a VHT peer is cut to the HT MCS asked for on the VHT rates of the same streams (HT MCS
+  8s+n as VHT MCS n of s+1 streams; VHT MCS 8 and 9 follow MCS 7).
 - `iw phy <phy> set retry short <n> long <m>` sets the retry limit of the device (1 to 63 each, the width of
   the hardware's fields; more is refused with EINVAL): every interface of the adapter sends with it, and every
   wiphy of the adapter shows it. It stays until the module is reloaded; the driver's own limit (48, and 7 in
   ad-hoc) comes back only then. Injected frames keep the retry limit of their own descriptor.
+- `iw phy <phy> set rts <n>` adds RTS/CTS to frames longer than n bytes; `off` adds it to none. It only
+  adds: ERP or HT protection and A-MPDU aggregation send RTS/CTS (or CTS-to-self) whatever the threshold
+  is. A threshold above the longest frame (2346 bytes) adds RTS to no frame, and the module's default,
+  2347, reads off in `iw phy`.
 - `iw phy <phy> set frag` takes only the maximum (2346) or `off`: the driver sends every frame as one MPDU, and
   a lower threshold is refused with EOPNOTSUPP, as on wireless extensions. `set distance` (the coverage class)
   is refused with EOPNOTSUPP: the driver does not change its ACK timeout.
-
+- These three were taken and ignored before: a fragmentation threshold below the maximum, a coverage class
+  and a change the driver does not know are refused now, so a hostapd `fragm_threshold` under 2346 meets the
+  refusal where it used to be accepted and not applied (leave it unset, or -1 for off).
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
   (or `__ap`) is refused with `Operation not supported` (EOPNOTSUPP), as deleting one is. It never added one:

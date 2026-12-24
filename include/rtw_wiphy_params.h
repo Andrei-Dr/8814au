@@ -61,10 +61,15 @@ static inline u16 rtw_rts_thresh_from_wiphy(u32 rts)
 	return rts == RTW_WIPHY_THRESH_OFF ? RTW_RTS_THRESH_OFF : (u16)rts;
 }
 
-/* the wiphy's RTS threshold for the one the transmit path keeps */
-static inline u32 rtw_rts_thresh_to_wiphy(u16 thresh)
+/*
+ * The wiphy's RTS threshold for the one the transmit path keeps: off when it
+ * is above FRAME_MAX, the longest frame (MAX_FRAG_THRESHOLD), which it adds
+ * RTS to none of: the module's default, 2347, reads off as before the driver
+ * published its value.
+ */
+static inline u32 rtw_rts_thresh_to_wiphy(u16 thresh, u32 frame_max)
 {
-	return thresh == RTW_RTS_THRESH_OFF ? RTW_WIPHY_THRESH_OFF : thresh;
+	return thresh > frame_max ? RTW_WIPHY_THRESH_OFF : thresh;
 }
 
 /*

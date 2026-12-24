@@ -4470,8 +4470,9 @@ static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, u32 changed)
 		u8 srl = p.set_retry_short ? p.retry_short : dvobj->retry_user_short;
 		u8 lrl = p.set_retry_long ? p.retry_long : dvobj->retry_user_long;
 
+		/* the command thread is not running, or the device is going away */
 		if (rtw_hal_set_user_retry_limit(dvobj_get_primary_adapter(dvobj), srl, lrl) != _SUCCESS)
-			return -ENOMEM;
+			return -EBUSY;
 		for (i = 0; i < dvobj->iface_nums; i++) {
 			struct wiphy *w;
 
@@ -4499,7 +4500,6 @@ static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, u32 changed)
 	return 0;
 }
 
-
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 0, 0))
 /*
  * The rates this interface may send its peers (`iw dev <if> set bitrates`),
@@ -4510,9 +4510,10 @@ static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, u32 changed)
  * from a management frame (sent at the management rate). Refused: a mask for
  * one peer (the firmware's is per interface here), the short guard interval
  * forced (the firmware's rate control can be allowed it, not made to use
- * it), and a band's request that keeps no rate the firmware can send to a
- * kind of peer the band can have. A band asked for every rate cuts nothing;
- * all bands so is the cleared mask.
+ * it), and a band's request that names no rate the firmware can send. A
+ * request of one family (VHT rates only, say) cuts the peers of that kind; a
+ * peer it has no rate for keeps its own. A band asked for every rate cuts
+ * nothing; all bands so is the cleared mask.
  */
 #if RTW_SET_BITRATE_MASK_HAS_LINK_ID
 static int cfg80211_rtw_set_bitrate_mask(struct wiphy *wiphy, struct net_device *ndev,
@@ -4569,14 +4570,14 @@ static int cfg80211_rtw_set_bitrate_mask(struct wiphy *wiphy, struct net_device 
 
 	RTW_INFO(FUNC_NDEV_FMT" transmit rate mask %s\n", FUNC_NDEV_ARG(ndev),
 		 m.set ? "in force" : "cleared");
+	/* the command thread is not running, or the device is going away */
 	if (rtw_phydm_set_user_ra_mask(adapter, &m) != _SUCCESS)
-		return -ENOMEM;
+		return -EBUSY;
 	return 0;
 }
 #endif
 
 static int rtw_cfg80211_set_wpa_version(struct security_priv *psecuritypriv, u32 wpa_version)
-
 {
 	RTW_INFO("%s, wpa_version=%d\n", __func__, wpa_version);
 
@@ -11748,8 +11749,7 @@ static void rtw_cfg80211_preinit_wiphy(_adapter *adapter, struct wiphy *wiphy)
 	/* the retry limit and RTS threshold in force, not cfg80211's defaults */
 	wiphy->retry_short = rtw_retry_limit_pick(dvobj->retry_user_short, RL_VAL_STA);
 	wiphy->retry_long = rtw_retry_limit_pick(dvobj->retry_user_long, RL_VAL_STA);
-	wiphy->rts_threshold = rtw_rts_thresh_to_wiphy(adapter->registrypriv.rts_thresh);
-
+	wiphy->rts_threshold = rtw_rts_thresh_to_wiphy(adapter->registrypriv.rts_thresh, MAX_FRAG_THRESHOLD);
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(3, 9, 0))
 	/*
@@ -12465,7 +12465,6 @@ static struct cfg80211_ops rtw_cfg80211_ops = {
 	.set_bitrate_mask = cfg80211_rtw_set_bitrate_mask,
 #endif
 	.connect = cfg80211_rtw_connect,
-
 	.disconnect = cfg80211_rtw_disconnect,
 	.join_ibss = cfg80211_rtw_join_ibss,
 	.leave_ibss = cfg80211_rtw_leave_ibss,

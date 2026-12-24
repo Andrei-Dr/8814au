@@ -165,7 +165,6 @@ else
 	fail=$((fail + 1))
 fi
 # The proc files read their entry's data through the name the target's
-
 # proc_fs.h declares (os_dep/linux/rtw_proc.c rtw_pde_data): a kernel that
 # took the rename under an older version number has no PDE_DATA() to call.
 n=$((n + 1))

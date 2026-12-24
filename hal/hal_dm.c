@@ -2093,28 +2093,36 @@ static int rtw_phydm_sta_ra_vht(struct sta_info *psta)
 u64 rtw_phydm_user_ra_mask(struct cmn_sta_info *sta, u64 mask)
 {
 	struct sta_info *psta = container_of(sta, struct sta_info, cmn);
+	_adapter *adapter = READ_ONCE(psta->padapter);
 	struct rtw_ra_user_mask m;
 
-	rtw_phydm_get_user_ra_mask(psta->padapter, &m);
-	return rtw_ra_mask_user_and(&m, rtw_phydm_user_ra_band(psta->padapter),
-				    rtw_phydm_sta_ra_vht(psta), mask);
+	/* phydm's tick takes no lock of the station table: an entry handed out again has no adapter yet */
+	if (!adapter)
+		return mask;
+	rtw_phydm_get_user_ra_mask(adapter, &m);
+	return rtw_ra_mask_user_and(&m, rtw_phydm_user_ra_band(adapter), rtw_phydm_sta_ra_vht(psta), mask);
 }
 
 /* whether the short guard interval STA supports (SGI) may go to it */
 u8 rtw_phydm_user_ra_sgi(struct cmn_sta_info *sta, u8 sgi)
 {
 	struct sta_info *psta = container_of(sta, struct sta_info, cmn);
+	_adapter *adapter = READ_ONCE(psta->padapter);
 	struct rtw_ra_user_mask m;
 
-	rtw_phydm_get_user_ra_mask(psta->padapter, &m);
-	return rtw_ra_mask_user_sgi(&m, rtw_phydm_user_ra_band(psta->padapter), sgi) ? 1 : 0;
+	if (!adapter)
+		return sgi;
+	rtw_phydm_get_user_ra_mask(adapter, &m);
+	return rtw_ra_mask_user_sgi(&m, rtw_phydm_user_ra_band(adapter), sgi) ? 1 : 0;
 }
 
 /*
  * Of the type rtw_run_in_thread_cmd() calls through (kCFI). In the command
  * thread, where phydm's tick walks the same table: every peer of the
  * interface that has a rate mask in the firmware gets it again, cut by the
- * user's mask now in force. A hold of the rate mask (rtw_phydm_hold ra=hold)
+ * user's mask now in force. An entry with no rate mask yet (one hooked
+ * active before its association set it up) has none in the firmware: it is
+ * registered at its association, as every peer is. A hold of the rate mask (rtw_phydm_hold ra=hold)
  * stops only phydm's tick: what the user asked for is still sent.
  */
 static void rtw_phydm_user_ra_mask_hdl(void *ctx)
@@ -2127,7 +2135,7 @@ static void rtw_phydm_user_ra_mask_hdl(void *ctx)
 
 	for (i = 0; i < ODM_ASSOCIATE_ENTRY_NUM; i++) {
 		sta = dm->phydm_sta_info[i];
-		if (!is_sta_active(sta) || sta->ra_info.disable_ra)
+		if (!is_sta_active(sta) || sta->ra_info.disable_ra || !sta->ra_info.ramask)
 			continue;
 		psta = container_of(sta, struct sta_info, cmn);
 		if (psta->padapter != adapter)
@@ -2161,7 +2169,6 @@ u8 rtw_phydm_set_user_ra_mask(_adapter *adapter, const struct rtw_ra_user_mask *
 	spin_unlock_bh(&rtw_user_ra_mask_lock);
 	return _FAIL;
 }
-
 
 static void init_phydm_info(_adapter *adapter)
 {

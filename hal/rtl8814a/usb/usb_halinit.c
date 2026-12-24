@@ -653,7 +653,6 @@ _InitMacConfigure_8814A(
 	/* Retry Limit */
 	rtw_hal_write_retry_limit(Adapter, RL_VAL_STA);
 
-
 	rcr = RCR_APM | RCR_AM | RCR_AB | RCR_CBSSID_DATA | RCR_CBSSID_BCN | RCR_APP_ICV | RCR_AMF | RCR_HTC_LOC_CTRL | RCR_APP_MIC | RCR_APP_PHYST_RXFF;
 	rcr |= FORCEACK;
 #ifdef CONFIG_TCP_CSUM_OFFLOAD_RX

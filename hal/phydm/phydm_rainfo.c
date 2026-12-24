@@ -891,7 +891,6 @@ u64 phydm_get_bb_mod_ra_mask(void *dm_void, u8 sta_idx)
 	if (is_sta_active(sta)) {
 		ra = &sta->ra_info;
 		bw = ra->ra_bw_mode;
-
 		wrls_mode = sta->support_wireless_set;
 		tx_stream_num = phydm_get_tx_stream_num(dm, sta->mimo_type);
 		rssi_lv = ra->rssi_level;
@@ -1007,7 +1006,6 @@ u64 phydm_get_bb_mod_ra_mask(void *dm_void, u8 sta_idx)
 	mode_ra_mask = ra_mask_bitmap;
 
 	/*@[Modify RA Mask by RSSI level]*/
-
 	if (wrls_mode != WIRELESS_CCK) {
 		if (rssi_lv == 0)
 			ra_mask_bitmap &= 0xffffffffffffffff;
@@ -1026,7 +1024,6 @@ u64 phydm_get_bb_mod_ra_mask(void *dm_void, u8 sta_idx)
 	PHYDM_DBG(dm, DBG_RA, "Mod by RSSI=0x%llx\n", ra_mask_bitmap);
 
 	return ra_mask_bitmap;
-
 }
 
 u8 phydm_get_rate_from_rssi_lv(void *dm_void, u8 sta_idx)
@@ -1210,7 +1207,6 @@ void phydm_ra_h2c(void *dm_void, u8 sta_idx, u8 dis_ra, u8 dis_pt,
 	h2c_val[0] = sta->mac_id;
 	h2c_val[1] = (ra->rate_id & 0x1f) | ((init_ra_lv & 0x3) << 5) |
 		     (rtw_phydm_user_ra_sgi(sta, ra->is_support_sgi) << 7);
-
 	h2c_val[2] = (u8)((ra->ra_bw_mode) | (((sta->ldpc_en) ? 1 : 0) << 2) |
 			  ((no_update_bw & 0x1) << 3) |
 			  (ra->is_vht_enable << 4) |

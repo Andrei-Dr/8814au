@@ -39,6 +39,26 @@ held adapter->user_ra_mask = was; => spin_lock_bh\(&rtw_user_ra_mask_lock\); => 
 held \*m = adapter->user_ra_mask; => spin_lock_bh\(&rtw_user_ra_mask_lock\); => spin_unlock_bh\(&rtw_user_ra_mask_lock\);
 count 2 user_ra_mask = [^=]
 
+rule a peer's cut takes the request of the band its interface operates on, and the half of the peer's own layout
+in hal/hal_dm.c rtw_phydm_user_ra_band
+call return rtw_get_oper_ch\(adapter\) > 14 \? 1 : 0;
+in hal/hal_dm.c rtw_phydm_sta_ra_vht under CONFIG_80211AC_VHT
+call return psta->vhtpriv\.vht_option \? 1 : 0;
+in hal/hal_dm.c rtw_phydm_user_ra_mask
+call return rtw_ra_mask_user_and\(&m, rtw_phydm_user_ra_band\(adapter\), rtw_phydm_sta_ra_vht\(psta\), mask\);
+in hal/hal_dm.c rtw_phydm_user_ra_sgi
+call return rtw_ra_mask_user_sgi\(&m, rtw_phydm_user_ra_band\(adapter\), sgi\) \? 1 : 0;
+
+rule the tick cuts no mask for an entry that has no adapter (one handed out again under its walk)
+in hal/hal_dm.c rtw_phydm_user_ra_mask
+order _adapter \*adapter = READ_ONCE\(psta->padapter\); => if \(!adapter\) => return mask; => rtw_phydm_get_user_ra_mask\(adapter, &m\);
+guard if \(!adapter\) => return mask;
+count 1 padapter
+in hal/hal_dm.c rtw_phydm_user_ra_sgi
+order _adapter \*adapter = READ_ONCE\(psta->padapter\); => if \(!adapter\) => return sgi; => rtw_phydm_get_user_ra_mask\(adapter, &m\);
+guard if \(!adapter\) => return sgi;
+count 1 padapter
+
 rule a new mask is sent again to every peer of its interface in the command thread, past any hold
 in hal/hal_dm.c rtw_phydm_set_user_ra_mask
 order adapter->user_ra_mask = \*m; => if \(rtw_run_in_thread_cmd\(adapter, rtw_phydm_user_ra_mask_hdl, adapter\) == _SUCCESS \|\| !rtw_is_hw_init_completed\(adapter\)\) => adapter->user_ra_mask = was;
@@ -46,6 +66,7 @@ count 1 rtw_run_in_thread_cmd\(
 in hal/hal_dm.c rtw_phydm_user_ra_mask_hdl
 call rtw_phydm_ra_registed\(adapter, psta\); inside for \(i = 0; i < ODM_ASSOCIATE_ENTRY_NUM; i\+\+\) \{
 guard if \(psta->padapter != adapter\) => continue;
+guard if \(!is_sta_active\(sta\) \|\| sta->ra_info\.disable_ra \|\| !sta->ra_info\.ramask\) => continue;
 never pause_ability
 never hold_ability
 
@@ -53,7 +74,11 @@ rule cfg80211 has the operation, and it refuses what it cannot do
 in os_dep/linux/ioctl_cfg80211.c
 need \.set_bitrate_mask = cfg80211_rtw_set_bitrate_mask,
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_set_bitrate_mask
+guard if \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\) => return -EOPNOTSUPP;
+order if \(rtw_cfg80211_ndev_is_mon_vif\(ndev\)\) => _rtw_memset\(&m, 0, sizeof\(m\)\);
 guard if \(peer\) => return -EOPNOTSUPP;
 guard if \(mask->control\[band\]\.gi == NL80211_TXRATE_FORCE_SGI\) => return -EOPNOTSUPP;
 order _rtw_memset\(&m, 0, sizeof\(m\)\); => if \(rtw_phydm_set_user_ra_mask\(adapter, &m\) != _SUCCESS\)
 count 1 m\.set = 1;
+guard if \(rtw_phydm_set_user_ra_mask\(adapter, &m\) != _SUCCESS\) => return -EBUSY;
+never -ENOMEM

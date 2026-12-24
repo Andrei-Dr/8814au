@@ -317,7 +317,10 @@ def recipes():
          ('transmit',), 'wrong_state'),
         ('iface.set_mac', 'a new address on a down interface', down(lone()),
          {'ifname': IF, 'mac': '02:00:00:00:10:01'}, ('disruptive',), OK),
-        ('adapter.wiphy_params', 'the values in force', lone(), {'adapter': IF}, (), OK),
+        # the recorded wiphy dump is of a module before rtw_api 1.5, which published cfg80211's defaults (7/4,
+        # RTS off) and programmed none of them: the example is that module's answer, not one of this tree
+        ('adapter.wiphy_params', 'a module before rtw_api 1.5: cfg80211\'s defaults, never programmed',
+         lone(rtw_api='1.4'), {'adapter': IF}, (), OK),
         ('adapter.set_wiphy_params', 'a station\'s retry limits and RTS off', lone(),
          {'adapter': IF, 'retry_short': 48, 'retry_long': 48, 'rts_threshold': 'off'}, (), OK),
         ('iface.set_bitrates', 'OFDM rates only on 2.4 GHz', fake.with_band_rates(lone()),

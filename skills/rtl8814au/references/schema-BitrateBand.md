@@ -12,7 +12,7 @@ Parent skill: rtl8814au
   "additionalProperties": false,
   "properties": {
     "gi": {
-      "description": "the guard interval: default (rate adaptation picks), lgi (long only), sgi (short forced; this driver refuses it)",
+      "description": "the guard interval: default (rate adaptation picks), lgi (long only, for every peer of the band, also one the rates leave its own), sgi (short forced; this driver refuses it)",
       "enum": [
         "default",
         "lgi",

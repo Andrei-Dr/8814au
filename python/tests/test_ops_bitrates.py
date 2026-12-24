@@ -76,6 +76,7 @@ def refused(args, code, w=None):
     env = c.call('iface.set_bitrates', dict({'ifname': 'wlan0'}, **args))
     assert env['ok'] is False, env
     assert env['error']['code'] == code, env['error']
+    assert code in [e['message'] for e in M.methods['iface.set_bitrates']['errors']], 'the catalog lists no %s' % code
     return env['error'], t
 
 
@@ -115,6 +116,13 @@ def test_a_band_without_legacy_rates_goes_out_last():
 def test_forced_short_gi_is_the_drivers_unsupported():
     e, t = refused({'bands': {'5ghz': {'gi': 'sgi'}}}, 'unsupported')
     assert e['errno'] == errno.EOPNOTSUPP and 'gi' in e['message'] and len(t.sent) == 1
+
+
+def test_a_mask_the_driver_cannot_queue_is_busy():
+    w = world()
+    w['cmd_queue_refused'] = True  # no command thread, or the device going away (world knob)
+    e, t = refused({'bands': {'2ghz': {'legacy': [1, 2]}}}, 'busy', w)
+    assert e['errno'] == errno.EBUSY and len(t.sent) == 1
 
 
 def test_the_monitor_vif_is_refused_with_nothing_sent_and_the_hint_names_the_adapters_interface():

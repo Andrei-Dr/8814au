@@ -733,6 +733,8 @@ class FakeTransport(Transport):
                 break  # goto out: the bands after this one are not read
         if sgi:
             refuse(errno.EOPNOTSUPP)
+        if self.w.get('cmd_queue_refused'):
+            refuse(errno.EBUSY)  # rtw_run_in_thread_cmd() refused: no command thread, or the device going away
         i['tx_rates'] = copy.deepcopy(attrs.get('NL80211_ATTR_TX_RATES'))
         return []
 
@@ -778,6 +780,8 @@ class FakeTransport(Transport):
                 refuse(errno.EOPNOTSUPP)
             if frag > DRIVER_FRAG_MAX:
                 refuse(errno.EINVAL)
+        if any(k in attrs for k in WIPHY_PARAMS[:2]) and self.w.get('cmd_queue_refused'):
+            refuse(errno.EBUSY)  # the retry limit is written from the command thread, which refused it
         p['params'] = new
         return []
 

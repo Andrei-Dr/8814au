@@ -12458,7 +12458,6 @@ static void hw_var_set_mlme_join(_adapter *adapter, u8 type)
 {
 	u8 val8;
 	u32 val32;
-
 	u8 RetryLimit = RL_VAL_STA;
 	HAL_DATA_TYPE *hal_data = GET_HAL_DATA(adapter);
 	struct mlme_priv *pmlmepriv = &adapter->mlmepriv;

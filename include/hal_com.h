@@ -506,7 +506,6 @@ void rtw_hal_write_retry_limit_val(_adapter *adapter, u8 srl, u8 lrl);
 void rtw_hal_write_retry_limit(_adapter *adapter, u8 dflt);
 u8 rtw_hal_set_user_retry_limit(_adapter *adapter, u8 srl, u8 lrl);
 
-
 void rtw_iface_enable_tsf_update(_adapter *adapter);
 void rtw_iface_disable_tsf_update(_adapter *adapter);
 void rtw_hal_periodic_tsf_update_chk(_adapter *adapter);

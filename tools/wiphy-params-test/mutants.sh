@@ -83,9 +83,13 @@ mutant "off becomes a threshold of 0: RTS before every frame" \
 mutant "a threshold is not kept as asked" \
 	's/RTW_RTS_THRESH_OFF : \(u16\)rts;/RTW_RTS_THRESH_OFF : (u16)(rts + 1);/'
 mutant "the wiphy shows a threshold for off" \
-	's/thresh == RTW_RTS_THRESH_OFF \? RTW_WIPHY_THRESH_OFF : thresh;/thresh;/'
+	's/thresh > frame_max \? RTW_WIPHY_THRESH_OFF : thresh;/thresh;/'
 mutant "the wiphy shows off for a threshold" \
 	's/\? RTW_WIPHY_THRESH_OFF : thresh;/? RTW_WIPHY_THRESH_OFF : RTW_WIPHY_THRESH_OFF;/'
+mutant "the wiphy shows a threshold above the longest frame (the default 2347)" \
+	's/thresh > frame_max \?/thresh == RTW_RTS_THRESH_OFF ?/'
+mutant "the wiphy shows off for the longest frame itself" \
+	's/thresh > frame_max \?/thresh >= frame_max ?/'
 
 # the fragmentation threshold
 mutant "a fragmentation threshold below the maximum is taken" \

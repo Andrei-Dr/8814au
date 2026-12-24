@@ -27,7 +27,7 @@ static unsigned long t_checks, t_failures;
 		} \
 	} while (0)
 
-#define FRAG_MAX 2346	/* MAX_FRAG_THRESHOLD of include/rtw_xmit.h */
+#define FRAG_MAX 2346	/* MAX_FRAG_THRESHOLD of include/ieee80211.h */
 
 static int check(struct rtw_wiphy_params p)
 {
@@ -94,10 +94,13 @@ static void test_rts(void)
 	CHECK(rtw_rts_thresh_from_wiphy(500) == 500);
 	CHECK(rtw_rts_thresh_from_wiphy(2347) == 2347);
 	CHECK(rtw_rts_thresh_from_wiphy(0) == 0);
-	CHECK(rtw_rts_thresh_to_wiphy(RTW_RTS_THRESH_OFF) == RTW_WIPHY_THRESH_OFF);
-	CHECK(rtw_rts_thresh_to_wiphy(2347) == 2347);
-	CHECK(rtw_rts_thresh_to_wiphy(0) == 0);
-	CHECK(rtw_rts_thresh_to_wiphy(0xfffe) == 0xfffe);
+	/* a threshold above the longest frame (MAX_FRAG_THRESHOLD) adds RTS to no frame: the wiphy reads off */
+	CHECK(rtw_rts_thresh_to_wiphy(RTW_RTS_THRESH_OFF, FRAG_MAX) == RTW_WIPHY_THRESH_OFF);
+	CHECK(rtw_rts_thresh_to_wiphy(2347, FRAG_MAX) == RTW_WIPHY_THRESH_OFF);
+	CHECK(rtw_rts_thresh_to_wiphy(0xfffe, FRAG_MAX) == RTW_WIPHY_THRESH_OFF);
+	CHECK(rtw_rts_thresh_to_wiphy(2346, FRAG_MAX) == 2346);
+	CHECK(rtw_rts_thresh_to_wiphy(500, FRAG_MAX) == 500);
+	CHECK(rtw_rts_thresh_to_wiphy(0, FRAG_MAX) == 0);
 }
 
 static void test_frag(void)
