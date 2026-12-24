@@ -1,0 +1,43 @@
+# What a station dump says about a peer beyond its flags (station.rules):
+# the rate of its last unicast data frame received, the bytes each way, the
+# time since its entry's statistics started, and for a station's link the
+# AP's beacon parameters. Each is left out while the driver does not hold it.
+
+rule the receive path keeps a peer's last unicast data rate with the width the phy status gave it, in one store
+in core/rtw_recv.c rx_query_phy_status_of
+order if \(pattrib->bw == CHANNEL_WIDTH_MAX\) => if \(psta && IsFrameTypeData\(wlanhdr\) && !is_ra_bmc\)
+guard if \(psta && IsFrameTypeData\(wlanhdr\) && !is_ra_bmc\) => WRITE_ONCE\(psta->rx_rate_bw, rtw_rx_rate_pack\(pattrib->data_rate, pattrib->bw\)\);
+count 1 rx_rate_bw
+
+rule a station dump reports the receive rate from that word, and nothing while it holds none
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_rx_rate
+guard if \(!rtw_rx_rate_decode\(READ_ONCE\(psta->rx_rate_bw\), &r\)\) => return;
+call sinfo->filled \|= STATION_INFO_RX_BITRATE; inside if \(rtw_cfg80211_rate_info\(&r, &sinfo->rxrate\)\)
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_tx_rate
+call sinfo->filled \|= STATION_INFO_TX_BITRATE; inside if \(rtw_cfg80211_rate_info\(&r, &sinfo->txrate\)\)
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_info
+call rtw_cfg80211_fill_rx_rate\(psta, sinfo\);
+
+rule a station dump reports the bytes each way from the entry's counters, read whole on a 32-bit host
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_info
+call sinfo->rx_bytes = sta_stats_read\(&psta->sta_stats\.rx_bytes\);
+call sinfo->filled \|= STATION_INFO_RX_BYTES;
+call sinfo->tx_bytes = sta_stats_read\(&psta->sta_stats\.tx_bytes\);
+call sinfo->filled \|= STATION_INFO_TX_BYTES;
+
+rule the connected time counts from the moment the entry's statistics start again
+in hal/hal_com.c rtw_sta_stats_reset
+order _rtw_memset\(&sta->sta_stats, 0, sizeof\(sta->sta_stats\)\); => sta->sta_stats\.connected_at = get_jiffies_64\(\);
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_info
+call sinfo->connected_time = \(u32\)rtw_division64\(get_jiffies_64\(\) - sta_stats_read\(&psta->sta_stats\.connected_at\), HZ\);
+call sinfo->filled \|= STATION_INFO_CONNECTED_TIME;
+
+rule a station's link reports the AP's beacon parameters, and none while the DTIM period or the beacon interval is not known
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_sta_info
+call rtw_cfg80211_fill_bss_param\(padapter, sinfo\); inside if \(sta_linked\) \{
+in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_fill_bss_param
+guard if \(!dtim \|\| !bcn_interval\) => return; before sinfo->filled \|= STATION_INFO_BSS_PARAM;
+call u8 dtim = rtw_get_bcn_dtim_period\(padapter\);
+call u16 bcn_interval = pmlmeinfo->bcn_interval;
+call sinfo->bss_param\.dtim_period = dtim;
+call sinfo->bss_param\.beacon_interval = bcn_interval;
