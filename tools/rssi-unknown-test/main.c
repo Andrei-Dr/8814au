@@ -81,14 +81,30 @@ static void test_register(void)
 		CHECK(t_ra_h2c.sta_idx == 3, "RSSI %d: registered row %u, not 3", c[i].rssi, t_ra_h2c.sta_idx);
 		CHECK(t_ra_h2c.init_ra_lv == c[i].level, "RSSI %d: start level %u, not %u", c[i].rssi,
 		      t_ra_h2c.init_ra_lv, c[i].level);
+		/* ethtool -S ra_reg_rssi_unknown: the registrations of a peer not measured yet */
+		CHECK(ATOMIC_READ(&adapter.hal.ra_reg_rssi_unknown) == (c[i].rssi < 0),
+		      "RSSI %d: ra_reg_rssi_unknown is %d, not %d", c[i].rssi,
+		      ATOMIC_READ(&adapter.hal.ra_reg_rssi_unknown), c[i].rssi < 0);
 	}
 
-	/* an entry with no row of its own registers nothing */
+	/* the count runs over registrations */
+	reset();
+	peer(3, -1);
+	rtw_phydm_ra_registed(&adapter, &stas[3]);
+	rtw_phydm_ra_registed(&adapter, &stas[3]);
+	stas[3].cmn.rssi_stat.rssi = 25;
+	rtw_phydm_ra_registed(&adapter, &stas[3]);
+	CHECK(ATOMIC_READ(&adapter.hal.ra_reg_rssi_unknown) == 2, "two of three registrations unmeasured: ra_reg_rssi_unknown is %d",
+	      ATOMIC_READ(&adapter.hal.ra_reg_rssi_unknown));
+
+	/* an entry with no row of its own registers nothing, and is not counted */
 	reset();
 	peer(3, -1);
 	stas[3].cmn.mac_id = ODM_ASSOCIATE_ENTRY_NUM;
 	rtw_phydm_ra_registed(&adapter, &stas[3]);
 	CHECK(t_ra_h2c.calls == 0, "an entry without a row: %u registrations", t_ra_h2c.calls);
+	CHECK(ATOMIC_READ(&adapter.hal.ra_reg_rssi_unknown) == 0, "an entry without a row: ra_reg_rssi_unknown is %d",
+	      ATOMIC_READ(&adapter.hal.ra_reg_rssi_unknown));
 }
 
 /* the RSSI command for one peer */

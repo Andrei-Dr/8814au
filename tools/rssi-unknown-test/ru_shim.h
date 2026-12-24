@@ -112,8 +112,12 @@ static inline void odm_fill_h2c_cmd(void *dm, u8 cmd, u32 len, u8 *buf)
 }
 
 /* hal/hal_dm.c's side: the adapter, its HAL data and the driver's station */
+typedef int ATOMIC_T;
+#define ATOMIC_INC(v)		(++*(v))
+#define ATOMIC_READ(v)		(*(v))
 typedef struct t_hal_data {
 	struct dm_struct odmpriv;
+	ATOMIC_T ra_reg_rssi_unknown;
 } HAL_DATA_TYPE;
 typedef struct t_adapter {
 	HAL_DATA_TYPE hal;

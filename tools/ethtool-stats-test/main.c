@@ -270,6 +270,7 @@ static void test_domains(void)
 		{ "tx_failed", "air", "what the peers did not acknowledge; the firmware only counted it" },
 		{ "tx_report_requests", "firmware", "the exchange with the firmware" },
 		{ "tx_report_timeouts", "firmware", "the firmware's reports did not come" },
+		{ "ra_reg_rssi_unknown", "host", "the driver registered the peer before it measured a frame of it" },
 		{ "sta_tim_wake", "air", "the driver acted because the AP held frames" },
 		{ "sta_flow_wake", "air", "the driver acted because a flow went silent" },
 		{ "dig_bcn_loss", "air", "the driver acted because beacons were missing" },
