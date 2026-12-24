@@ -4510,9 +4510,10 @@ static int cfg80211_rtw_set_wiphy_params(struct wiphy *wiphy, u32 changed)
  * from a management frame (sent at the management rate). Refused: a mask for
  * one peer (the firmware's is per interface here), the short guard interval
  * forced (the firmware's rate control can be allowed it, not made to use
- * it), and a band's request that keeps no rate the firmware can send to a
- * kind of peer the band can have. A band asked for every rate cuts nothing;
- * all bands so is the cleared mask.
+ * it), and a band's request that names no rate the firmware can send. A
+ * request of one family (VHT rates only, say) cuts the peers of that kind; a
+ * peer it has no rate for keeps its own. A band asked for every rate cuts
+ * nothing; all bands so is the cleared mask.
  */
 #if RTW_SET_BITRATE_MASK_HAS_LINK_ID
 static int cfg80211_rtw_set_bitrate_mask(struct wiphy *wiphy, struct net_device *ndev,

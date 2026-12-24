@@ -53,8 +53,9 @@ static inline int rtw_ra_mask_legacy_bit(u16 rate)
  * LGI the long guard interval asked for. A rate the layout has no bit for (HT
  * MCS 32 and up, a fifth stream) is one the firmware cannot send: it is left
  * out. VHT_BAND: the band has VHT peers (its VHT capability). 0, or -1 when
- * the band's request keeps no rate for a peer without VHT, or (VHT_BAND) for
- * a VHT peer: B is then left untouched.
+ * the band's request names no rate at all (no legacy rate, no HT MCS and no
+ * VHT rate): B is then left untouched. A request of one family is taken: a
+ * peer of the kind it has no rate for keeps its own (rtw_ra_mask_user_and()).
  */
 static inline int rtw_ra_mask_band_from_user(struct rtw_ra_user_band *b,
 	u32 legacy, const u16 *rates, int n_rates,
@@ -72,10 +73,10 @@ static inline int rtw_ra_mask_band_from_user(struct rtw_ra_user_band *b,
 	}
 	for (i = 0; i < n_ht && i < RTW_RA_MASK_HT_BYTES; i++)
 		ht |= (u64)ht_mcs[i] << (RTW_RA_MASK_MCS_SHIFT + 8 * i);
-	for (i = 0; i < n_vht && i < RTW_RA_MASK_VHT_NSS; i++)
-		vht |= (u64)(vht_mcs[i] & 0x3ff) << (RTW_RA_MASK_MCS_SHIFT + 10 * i);
+	for (i = 0; vht_band && i < n_vht && i < RTW_RA_MASK_VHT_NSS; i++)
+		vht |=(u64)(vht_mcs[i] & 0x3ff) << (RTW_RA_MASK_MCS_SHIFT + 10 * i);
 
-	if (!(leg | ht) || (vht_band && !(leg | vht)))
+	if (!(leg | ht | vht))
 		return -1;
 	b->ht = leg | ht;
 	b->vht = leg | vht;

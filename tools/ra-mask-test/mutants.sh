@@ -81,14 +81,18 @@ mutant "the guard interval is kept as given" \
 	's/b->lgi = lgi \? 1 : 0;/b->lgi = lgi;/'
 
 # the refusals
-mutant "a request without a rate for a peer without VHT is taken" \
-	's/if \(!\(leg \| ht\) \|\| \(vht_band && !\(leg \| vht\)\)\)/if (vht_band \&\& !(leg | vht))/'
-mutant "a request without a rate for a VHT peer is taken" \
-	's/if \(!\(leg \| ht\) \|\| \(vht_band && !\(leg \| vht\)\)\)/if (!(leg | ht))/'
-mutant "a band without VHT refuses a request without VHT rates" \
-	's/\(vht_band && !\(leg \| vht\)\)/(!(leg | vht))/'
+mutant "a request with no rate at all is taken" \
+	's/\tif \(!\(leg \| ht \| vht\)\)\n\t\treturn -1;\n//'
+mutant "a request of one family on a band with VHT is refused" \
+	's/if \(!\(leg \| ht \| vht\)\)/if (!(leg | ht) || (vht_band \&\& !(leg | vht)))/'
+mutant "a request without an HT MCS or a legacy rate is refused" \
+	's/if \(!\(leg \| ht \| vht\)\)/if (!(leg | ht))/'
+mutant "a request without a VHT rate or a legacy rate is refused" \
+	's/if \(!\(leg \| ht \| vht\)\)/if (!(leg | vht))/'
+mutant "a band without VHT reads the request's VHT words" \
+	's/for \(i = 0; vht_band && i < n_vht && i < RTW_RA_MASK_VHT_NSS; i\+\+\)/for (i = 0; i < n_vht \&\& i < RTW_RA_MASK_VHT_NSS; i++)/'
 mutant "a refused request still writes the band" \
-	's/(\tif \(!\(leg \| ht\) \|\| \(vht_band && !\(leg \| vht\)\)\)\n\t\treturn -1;\n)(\tb->ht = leg \| ht;\n)/$2$1/'
+	's/(\tif \(!\(leg \| ht \| vht\)\)\n\t\treturn -1;\n)(\tb->ht = leg \| ht;\n)/$2$1/'
 
 # what takes a rate away
 mutant "a guard interval asked for cuts nothing" \

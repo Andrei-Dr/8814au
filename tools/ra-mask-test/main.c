@@ -178,6 +178,11 @@ static void test_one_family(void)
 	memset(&b, 0, sizeof(b));
 	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_2g, 12, ht_all, 10, vht_none, 8, 0, 0) == 0);
 	CHECK(b.ht == 0xffffffff000ULL);
+	/* a band without VHT has no VHT words to read: VHT rates there name nothing */
+	memset(vht, 0xff, sizeof(vht));
+	CHECK(rtw_ra_mask_band_from_user(&b, 0x1, rates_2g, 12, ht_none, 10, vht, 8, 0, 0) == 0);
+	CHECK(b.ht == 0x1 && b.vht == 0x1);
+	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_2g, 12, ht_none, 10, vht, 8, 0, 0) == -1);
 }
 
 static void test_apply(void)
