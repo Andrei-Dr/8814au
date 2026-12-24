@@ -89,3 +89,8 @@ count 1 TDLS_RESETUP_
 in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_tdls_oper under CONFIG_TDLS
 order ptdls_sta->tdls_sta_state \|= TDLS_LINKED_STATE; => ptdls_sta->tdls_sta_state &= ~\(TDLS_RESETUP_RSP_STATE \| TDLS_RESETUP_CFM_STATE\);
 count 1 TDLS_RESETUP_
+
+rule a TDLS setup request from a group address gets no entry: it is refused ahead of the handler that would make one
+in core/rtw_recv.c OnTDLS under CONFIG_TDLS
+guard if \(IS_MCAST\(get_sa\(ptr\)\)\) \{ => ret = _FAIL; => goto exit; ahead ret = On_TDLS_Setup_Req\(adapter, precv_frame, ptdls_sta\);
+count 1 IS_MCAST\(get_sa\(ptr\)\)

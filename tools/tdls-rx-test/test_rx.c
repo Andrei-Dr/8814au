@@ -352,7 +352,8 @@ static struct {
 
 u8 hal_chk_wl_func(_adapter *padapter, int func) { return 1; }
 u8 rtw_is_tdls_enabled(_adapter *padapter) { return 1; }
-struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *addr) { return &peer; }
+static int no_entry;	/* rtw_get_stainfo() finds no entry */
+struct sta_info *rtw_get_stainfo(struct sta_priv *pstapriv, const u8 *addr) { return no_entry ? NULL : &peer; }
 int On_TDLS_Setup_Req(_adapter *a, union recv_frame *f, struct sta_info *sta) { d.handled++; return _SUCCESS; }
 int On_TDLS_Setup_Rsp(_adapter *a, union recv_frame *f, struct sta_info *sta) { d.handled++; return _SUCCESS; }
 int On_TDLS_Setup_Cfm(_adapter *a, union recv_frame *f, struct sta_info *sta) { d.handled++; return _SUCCESS; }
@@ -446,6 +447,45 @@ static void test_dispatch(void)
  * direct link already set up a response or a confirm belongs to it only
  * while it set the link up again (it sent a request again, or answered one).
  */
+/*
+ * A setup request whose source has no entry goes on to its handler, which
+ * makes one, only from a station: one from any group address gets none and
+ * is refused.
+ */
+static void test_no_entry(const u8 *req, u32 len)
+{
+	static const struct {
+		const char *what;
+		u8 sa[ETH_ALEN];
+		int taken;
+	} c[] = {
+		{ "a request from a station with no entry", { 0x02, 0x00, 0x00, 0x00, 0x00, 0x03 }, 1 },
+		{ "a request from a group address with no entry", { 0x03, 0x00, 0x00, 0x00, 0x00, 0x03 }, 0 },
+		{ "a request from the broadcast address with no entry", { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff }, 0 },
+	};
+	union recv_frame f;
+	u32 l, i;
+	sint ret;
+
+	no_entry = 1;
+	for (l = 0; l < sizeof(link) / sizeof(link[0]); l++) {
+		for (i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+			memset(&d, 0, sizeof(d));
+			memset(&s, 0, sizeof(s));
+			vframe(&f, l, req, len, len);
+			memcpy(f.u.hdr.rx_data + 10, c[i].sa, ETH_ALEN);
+			ret = rx_test_OnTDLS(&adapter, &f);
+			if (c[i].taken)
+				CHECK(d.handled == 1, "%s (%s) is not taken", c[i].what, link[l].name);
+			else
+				CHECK(ret == _FAIL && d.handled == 0, "%s (%s) is not refused (%d handled)", c[i].what,
+				      link[l].name, d.handled);
+			done(&f);
+		}
+	}
+	no_entry = 0;
+}
+
 static void test_entry(void)
 {
 	static const u8 ap[ETH_ALEN] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x01 };
@@ -519,6 +559,7 @@ static void test_entry(void)
 	}
 	memset(&peer, 0, sizeof(peer));
 	memset(adapter.mlmepriv.bssid, 0, ETH_ALEN);
+	test_no_entry(req, sizeof(req));
 }
 
 int main(void)
