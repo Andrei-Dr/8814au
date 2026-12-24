@@ -188,6 +188,25 @@ static void test_fixed(void)
 	CHECK(!e.reset_owed);
 	(void)s;
 
+	/*
+	 * An AP's start is issued as a join (rtw_startbss_cmd()). One that found
+	 * no channel did not start: the caller behind the wait hands the join
+	 * back (rtw_sec_join_failed()), which clears the start's settings, once.
+	 * What the start's caller gives up after that (rtw_sec_assoc_abandoned())
+	 * finds no writes open and clears nothing more; no reset stays owed, and
+	 * the next start's first setting begins a connect of its own.
+	 */
+	memset(&e, 0, sizeof(e));
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	rtw_sec_join_issued(&e);
+	CHECK(!e.writes_open);
+	CHECK(rtw_sec_join_failed_due(&e));
+	CHECK(!rtw_sec_connect_abandoned(&e));
+	CHECK(!e.reset_owed);
+	CHECK(!rtw_sec_setting_begin(&e, 0));
+	CHECK(e.writes_open);
+	CHECK(!rtw_sec_join_failed_due(&e));
+
 	/* not when a connect has begun since */
 	memset(&e, 0, sizeof(e));
 	rtw_sec_join_issued(&e);

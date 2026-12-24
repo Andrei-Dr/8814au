@@ -60,9 +60,20 @@ struct rf_ctl_t {
 
 struct registry_priv { u8 unused; };
 
+/* what the decision of an AP's channel reads of an interface (rtw_ap_chbw_decision()) */
+#define CONFIG_IFACE_NUMBER 2
+typedef struct { u8 unused; } WLAN_BSSID_EX;
+struct mlme_ext_info { WLAN_BSSID_EX network; };
+struct mlme_ext_priv { struct mlme_ext_info mlmext_info; u8 cur_channel; };
+struct mlme_priv { u8 ori_bw; };
+
 struct dvobj_priv {
 	struct rf_ctl_t rfctl;	/* first: rfctl_to_dvobj() */
 	struct registry_priv regsty;
+	u8 iface_nums;
+	struct dvobj_priv *padapters[CONFIG_IFACE_NUMBER];
+	struct mlme_ext_priv mlmeextpriv;
+	struct mlme_priv mlmepriv;
 };
 
 /* one interface, and the device is all the choice reads of it */
@@ -196,6 +207,107 @@ static inline u8 rtw_rfctl_chset_snapshot(struct rf_ctl_t *rfctl, RT_CHANNEL_INF
 	while (n < MAX_CHANNEL_NUM && out[n].ChannelNum)
 		n++;
 	return n;
+}
+
+/*
+ * The decision of an AP's channel (rtw_ap_chbw_decision() and the question it
+ * asks a named channel, rtw_ap_ch_specific_chk(), cut out of core/rtw_ap.c
+ * whole): one interface that asks for itself, no other interface linked or
+ * started, so the arms that follow another interface's channel compile and
+ * are not run. What the staged beacon names and whether a scan has the radio
+ * are the test's to set.
+ */
+typedef signed char s8;
+
+#define _SUCCESS 1
+#define _FAIL 0
+#define BIT(x) (1u << (x))
+#define REQ_CH_NONE -1
+#define REQ_BW_NONE -1
+#define REQ_BW_ORI -2
+#define REQ_OFFSET_NONE -1
+#define _FW_UNDER_SURVEY 0x0800
+#define WIFI_OP_CH_SWITCHING 0x00800000
+#define set_fwstate(mlme, state) ((void)(mlme))
+
+static u8 shim_ie_ch, shim_ie_bw, shim_ie_offset;
+static bool shim_scan_on;
+
+struct mi_state { u8 ld_sta_num, lg_sta_num, ap_num, mesh_num; };
+#define MSTATE_STA_LD_NUM(m) ((m)->ld_sta_num)
+#define MSTATE_STA_LG_NUM(m) ((m)->lg_sta_num)
+#define MSTATE_AP_NUM(m) ((m)->ap_num)
+#define MSTATE_MESH_NUM(m) ((m)->mesh_num)
+
+static inline void rtw_mi_status_by_ifbmp(struct dvobj_priv *dvobj, u8 ifbmp, struct mi_state *mstate)
+{
+	(void)dvobj;
+	(void)ifbmp;
+	memset(mstate, 0, sizeof(*mstate));
+}
+
+static inline u8 rtw_mi_get_ch_setting_union_by_ifbmp(struct dvobj_priv *dvobj, u8 ifbmp, u8 *ch, u8 *bw, u8 *offset)
+{
+	(void)dvobj;
+	(void)ifbmp;
+	(void)ch;
+	(void)bw;
+	(void)offset;
+	return 0;
+}
+
+#define rtw_mi_check_fwstate(adapter, state) ((void)(adapter), shim_scan_on)
+
+#define BSS_EX_TLV_IES(network) (network)
+#define BSS_EX_TLV_IES_LEN(network) 0
+#define rtw_ies_get_chbw(ies, len, ch, bw, offset, ht, vht) \
+	((void)(ies), *(ch) = shim_ie_ch, *(bw) = shim_ie_bw, *(offset) = shim_ie_offset)
+
+/* the width the device has for the channel: this model's (above) */
+static inline void rtw_adjust_chbw(void *adapter, u8 ch, u8 *bw, u8 *offset)
+{
+	(void)adapter;
+	if (*bw > CHANNEL_WIDTH_40)
+		*bw = CHANNEL_WIDTH_40;
+	if (!pair_lower(ch))
+		*bw = CHANNEL_WIDTH_20;
+	if (*bw == CHANNEL_WIDTH_20)
+		*offset = HAL_PRIME_CHNL_OFFSET_DONT_CARE;
+}
+
+static inline bool rtw_is_chbw_grouped(u8 ch_a, u8 bw_a, u8 offset_a, u8 ch_b, u8 bw_b, u8 offset_b)
+{
+	(void)bw_a;
+	(void)offset_a;
+	(void)bw_b;
+	(void)offset_b;
+	return ch_a == ch_b;
+}
+
+static inline void rtw_sync_chbw(u8 *req_ch, u8 *req_bw, u8 *req_offset, u8 *g_ch, u8 *g_bw, u8 *g_offset)
+{
+	(void)req_ch;
+	(void)req_bw;
+	(void)req_offset;
+	(void)g_ch;
+	(void)g_bw;
+	(void)g_offset;
+}
+
+#define rtw_rfctl_chset_sync_chbw(rfctl, req_ch, req_bw, req_offset, g_ch, g_bw, g_offset) \
+	((void)(rfctl), rtw_sync_chbw(req_ch, req_bw, req_offset, g_ch, g_bw, g_offset))
+
+/* as the default build has it: no radar detection of its own, so no DFS region */
+#define rtw_odm_dfs_domain_unknown(dvobj) 1
+
+static inline bool rtw_rfctl_chset_has_ch(struct rf_ctl_t *rfctl, u8 ch)
+{
+	return rtw_chset_search_ch(rfctl->channel_set, ch) >= 0;
+}
+
+static inline u8 rtw_rfctl_chset_is_chbw_valid(struct rf_ctl_t *rfctl, u8 ch, u8 bw, u8 offset)
+{
+	return rtw_chset_is_chbw_valid(rfctl->channel_set, ch, bw, offset);
 }
 
 #endif

@@ -93,8 +93,17 @@ check: appick-check
 appick-check: $(APPICK)
 	./$(APPICK)
 
-$(APPICK): appick_test.c appick_shim.h chf_extract.h choose_extract.h apchoose_extract.h $(INC)/rtw_chplan_rules.h
+$(APPICK): appick_test.c appick_shim.h chf_extract.h choose_extract.h apchoose_extract.h apdecide_extract.h $(INC)/rtw_chplan_rules.h
 	$(CC) $(CFLAGS) $(SCAN_WARN) -Wno-unused-parameter -o $@ appick_test.c
+
+# the decision of an AP's channel and the question it asks a named channel;
+# the decision says by a parameter of its own that its pick found no channel
+apdecide_extract.h: $(CORE)/rtw_ap.c
+	awk '/^(static u8 rtw_ap_ch_specific_chk|u8 rtw_ap_chbw_decision)\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
+	@test "$$(grep -cE '^(static u8 rtw_ap_ch_specific_chk|u8 rtw_ap_chbw_decision)\(' $@)" = 2 || \
+		{ echo "$@: not both functions found in $<"; rm -f $@; exit 1; }
+	@grep -q 'bool \*no_pick)$$' $@ || \
+		{ echo "FAIL $@: rtw_ap_chbw_decision() has no way to say that its pick found no channel (bool *no_pick) in $<"; rm -f $@; exit 1; }
 
 apchoose_extract.h: $(CORE)/rtw_ap.c
 	awk '/^static bool rtw_ap_choose_chbw\(/ { p = 1 } p { print } p && /^}/ { p = 0 }' $< > $@
@@ -110,4 +119,4 @@ mutants:
 	sh ./mutants.sh
 
 clean:
-	rm -rf $(OUT) $(SCAN) $(EXTRACTS) $(FALLBACK) $(FB_EXTRACTS) $(APPICK) apchoose_extract.h *.dSYM mutant.* audit.tmp scan.tmp fence.tmp mk.tmp mkall.tmp
+	rm -rf $(OUT) $(SCAN) $(EXTRACTS) $(FALLBACK) $(FB_EXTRACTS) $(APPICK) apchoose_extract.h apdecide_extract.h *.dSYM mutant.* audit.tmp scan.tmp fence.tmp mk.tmp mkall.tmp
