@@ -30,6 +30,7 @@ B = 'NL80211_BSS_'
 DEFAULT_MAX_AGE_MS = 30000
 SSID_MAX_LEN = 32  # IEEE80211_MAX_SSID_LEN: nl80211_trigger_scan refuses a longer one (EINVAL)
 LINK = 'link.set_state'
+DWELL_FEATURE = 'NL80211_EXT_FEATURE_SET_SCAN_DWELL'
 
 
 def elements(raw):
@@ -99,7 +100,26 @@ def _invalid(msg, hint):
     return Rtl8814auError('invalid_argument', msg + '; nothing was sent', hint=hint)
 
 
-def _scan_attrs(ctx, i, ssids, passive, freqs):
+def _dwell_attrs(ctx, i, dwell_tu, dwell_mandatory):
+    """The dwell per channel's attributes, checked against the live wiphy: nl80211 hands a dwell to any driver,
+    so only one that advertises NL80211_EXT_FEATURE_SET_SCAN_DWELL is sent one."""
+    if dwell_tu is None:
+        if dwell_mandatory:
+            raise _invalid('dwell_mandatory names no dwell', 'give dwell_tu with it, or omit both')
+        return {}
+    have = ctx.live.ext_features(i['wiphy']) or []
+    if ctx.manifest.value('nl80211_ext_feature_index', DWELL_FEATURE) not in have:
+        raise Rtl8814auError('unsupported', 'this adapter\'s wiphy does not advertise %s, so its driver would drop '
+                             'the dwell; nothing was sent' % DWELL_FEATURE,
+                             hint='adapter.capabilities lists the extended features (ext_features); omit dwell_tu '
+                             'for the driver\'s own dwell')
+    attrs = {'NL80211_ATTR_MEASUREMENT_DURATION': dwell_tu}
+    if dwell_mandatory:
+        attrs['NL80211_ATTR_MEASUREMENT_DURATION_MANDATORY'] = True
+    return attrs
+
+
+def _scan_attrs(ctx, i, ssids, passive, freqs, dwell_tu=None, dwell_mandatory=False):
     """The TRIGGER_SCAN attributes, the arguments checked against the live wiphy first."""
     live = ctx.live
     if passive and ssids:
@@ -116,6 +136,7 @@ def _scan_attrs(ctx, i, ssids, passive, freqs):
         raise _invalid('%d SSIDs, and this adapter probes for at most %d in one scan' % (len(ssids), most),
                        'split them over several scans (adapter.capabilities: the wiphy\'s MAX_NUM_SCAN_SSIDS)')
     attrs = {'NL80211_ATTR_IFINDEX': i['ifindex']}
+    attrs.update(_dwell_attrs(ctx, i, dwell_tu, dwell_mandatory))
     if freqs is not None:
         bands = live.channels(i['wiphy'])
         chans = dict((f, c) for b in bands.values() for f, c in b['freqs'].items())
@@ -165,14 +186,16 @@ def _trigger(ctx, attrs):
                       '(scan.results reads the results the kernel holds now)')
         elif e.errno == errno.EPERM:
             e.hint = 'the driver could not queue the scan (its log says why): retry'
+        elif e.errno == errno.EINVAL and 'NL80211_ATTR_MEASUREMENT_DURATION' in attrs:
+            e.hint = ('the driver refuses a dwell per channel its survey cannot hold (EINVAL); give a shorter dwell_tu')
         raise
 
 
 @op('scan.run')
-def scan_run(ctx, ifname, ssids=None, passive=False, freqs=None):
+def scan_run(ctx, ifname, ssids=None, passive=False, freqs=None, dwell_tu=None, dwell_mandatory=False):
     i = ctx.live.iface(ifname)
     _refuse_state(ctx, ifname, i)
-    attrs = _scan_attrs(ctx, i, ssids, passive, freqs)
+    attrs = _scan_attrs(ctx, i, ssids, passive, freqs, dwell_tu, dwell_mandatory)
     result = {'ifname': ifname, 'passive': 'NL80211_ATTR_SCAN_SSIDS' not in attrs}
     if ctx.dry_run:
         _trigger(ctx, attrs)

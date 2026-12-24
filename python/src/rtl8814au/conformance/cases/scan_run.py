@@ -3,7 +3,8 @@
 """scan.run: a passive scan of one channel on the adapter's interface made a station (its type and link are put
 back) ends and answers the scan results, each entry judged fresh exactly when this scan heard it (its seen time
 against the scan window the op measured); the monitor vif is refused (invalid_argument) and so is the adapter's
-interface in monitor mode (wrong_state, iface.set_type fixes it), both with nothing sent.
+interface in monitor mode (wrong_state, iface.set_type fixes it), both with nothing sent. A dwell per channel is
+taken where the wiphy advertises SET_SCAN_DWELL and refused (unsupported, nothing sent) where it does not.
 The scan is passive, so it sends no probe request: the case allows transmit for it alone."""
 from ._setup import a_vif, monitor, station
 
@@ -39,6 +40,24 @@ def case_a_passive_scan_of_one_channel_ends_with_the_results(ctx):
                    'no entry but the link fresh and no warning: %r' % env['warnings'])
     if not r['bsses']:
         ctx.expect(env['warnings'], 'no BSS and no warning')
+
+
+def case_a_dwell_is_taken_where_the_wiphy_advertises_it(ctx):
+    """A passive scan of one channel with a dwell of 50 TU ends with the results where the wiphy advertises
+    SET_SCAN_DWELL; elsewhere the dwell is refused as unsupported with nothing sent."""
+    ifname = ctx.need_iface()
+    ctx.need_admin()
+    station(ctx)
+    freq = _a_channel(ctx, ifname)
+    ext = ctx.result('adapter.capabilities', {'adapter': ifname})['ext_features']
+    args = {'ifname': ifname, 'passive': True, 'freqs': [freq], 'dwell_tu': 50}
+    if 'SET_SCAN_DWELL' not in ext:
+        env = ctx.error(OP, args, 'unsupported', allow=TRANSMIT)
+        ctx.expect('nothing was sent' in env['error']['message'], 'the refusal %r says nothing of what was sent'
+                   % env['error']['message'])
+        return
+    r = ctx.ok(OP, args, allow=TRANSMIT)['result']
+    ctx.expect(r['ifname'] == ifname and r['passive'] is True, 'result %r' % ({k: r[k] for k in r if k != 'bsses'},))
 
 
 def case_the_monitor_vif_is_refused(ctx):
