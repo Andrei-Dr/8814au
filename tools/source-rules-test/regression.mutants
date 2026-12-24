@@ -1294,11 +1294,11 @@ perl s/\t\t\t\tif \(attr && attr_len > 4\)\n(\t\t\t\t\t\*\(attr \+ 4\) = 0;\n)/\
 
 mutant regression 720 (security-state.rules): the delivery gate asks only the station entry for a cipher, and on an AP with WPA2 an entry that never associated passes plaintext
 file core/rtw_recv.c
-perl s/key_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\);/key_set = cipher != _NO_PRIVACY_;/
+perl s/key_set = rtw_rx_frame_key_expected\(adapter, rframe\);/key_set = psta->dot118021XPrivacy != _NO_PRIVACY_;/
 
 mutant regression 721 (security-state.rules): the trust of an unprotected frame asks only the station entry for a cipher, and anyone's frame in a station's name counts as the station's until its key is set
 file core/rtw_recv.c
-perl s/return rtw_rx_trust\(0, rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\), 0\);/return rtw_rx_trust(0, cipher != _NO_PRIVACY_, 0);/
+perl s/return rtw_rx_trust\(0, rtw_rx_frame_key_expected\(adapter, prframe\), 0\);/return rtw_rx_trust(0, prframe->u.hdr.psta->dot118021XPrivacy != _NO_PRIVACY_, 0);/
 
 mutant regression 722 (security-state.rules): every interface with key management counts as an AP's BSS, and a station side's link is asked the AP's question
 file include/rtw_security.h
@@ -1786,7 +1786,7 @@ perl s/\tport_open = (!\(RTW_STA_AUTH_ALGO\(psecuritypriv, psta\) == dot11AuthAl
 
 mutant regression 892 (security-state.rules): the gate closes a stopping AP's port only for a frame that came unprotected: what waited in a reorder queue under a key is delivered while the BSS is torn down
 file core/rtw_recv.c
-perl s/(\t\tkey_set = rtw_rx_key_expected\(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed\(adapter\)\);\n)\t\}\n\n(\t\/\*\n\t \* An AP that stops has closed every port.*?\*\/\n)\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tport_open = 0;\n/$1\t\tif (rtw_ap_stopping(adapter))\n\t\t\tport_open = 0;\n\t}\n/s
+perl s/(\t\tkey_set = rtw_rx_frame_key_expected\(adapter, rframe\);\n)\t\}\n\n(\t\/\*\n\t \* An AP that stops has closed every port.*?\*\/\n)\tif \(rtw_ap_stopping\(adapter\)\)\n\t\tport_open = 0;\n/$1\t\tif (rtw_ap_stopping(adapter))\n\t\t\tport_open = 0;\n\t}\n/s
 
 mutant regression 893 (security-state.rules): a stopping AP refuses an authentication only while its settings still say key management, which they no longer do behind the clear: the refusal is void exactly where it is needed
 file core/rtw_mlme_ext.c
@@ -5735,18 +5735,11 @@ mutant regression 2580 (tdls-rx.rules): the helper answers that no TDLS security
 file core/rtw_tdls.c
 perl s/\tGET_ENCRY_ALGO\(psecuritypriv, psta_ap, cipher, _FALSE\);\n//
 
-mutant regression 2581 (tdls-rx.rules): a TDLS frame by the direct path from a peer whose entry holds no key reaches the handlers again on a protected BSS
+
+mutant regression 2581 (tdls-rx.rules): a direct-path data frame of a station's TDLS peer whose entry holds no key yet is the peer's again on a protected BSS: its TDLS frames reach the handlers and its plain data is delivered
 file core/rtw_recv.c
-perl s/if \(rtw_tdls_rx_unkeyed\(padapter, prframe\)\) \{/if (0) {/
+perl s/return rtw_rx_key_expected\(cipher != _NO_PRIVACY_ \|\| tdls_direct, rtw_ap_bss_keyed\(adapter\)\);/return rtw_rx_key_expected(cipher != _NO_PRIVACY_, rtw_ap_bss_keyed(adapter));/
 
-mutant regression 2582 (tdls-rx.rules): the direct-path test no longer asks whether the peer's entry holds a key
-file core/rtw_tdls.c
-perl s/ \|\| psta->dot118021XPrivacy != _NO_PRIVACY_\)/)/
-
-mutant regression 2583 (tdls-rx.rules): a TDLS frame the AP relayed counts as one by the direct path
-file core/rtw_tdls.c
-perl s/ \|\| pattrib->to_fr_ds != 0//
-
-mutant regression 2584 (tdls-rx.rules): the management path asks it too, and a Discovery Response by the direct path before any key is dropped
+mutant regression 2582 (tdls-rx.rules): the management path asks too, and a Discovery Response by the direct path before any key is dropped
 file core/rtw_mlme_ext.c
-perl s/(\t+)On_TDLS_Dis_Rsp\(padapter, precv_frame\);/$1if (!rtw_tdls_rx_unkeyed(padapter, precv_frame))\n$1\tOn_TDLS_Dis_Rsp(padapter, precv_frame);/
+perl s/(\t+)On_TDLS_Dis_Rsp\(padapter, precv_frame\);/$1if (!rtw_tdls_rx_key_expected(padapter, precv_frame))\n$1\tOn_TDLS_Dis_Rsp(padapter, precv_frame);/

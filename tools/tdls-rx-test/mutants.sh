@@ -161,13 +161,5 @@ mutant "trust: a copy counted as plaintext" $R \
 mutant "trust: a dropped frame not counted" $R \
 	's/\t\t\trtw_rx_drop\(&padapter->recvpriv, prframe->u\.hdr\.trust == RTW_RX_STALE[^\n]*\n//'
 
-# the direct-path frame from an entry without a key, in front of the hand-off
-mutant "unkeyed: a direct frame without a key handed to the handlers" $R \
-	's/\t\tif \(rtw_tdls_rx_unkeyed\(padapter, prframe\)\) \{\n.*?\t\t\}\n//s'
-mutant "unkeyed: a dropped frame not freed" $R \
-	's/(rtw_tdls_rx_unkeyed\(padapter, prframe\)\) \{\n\t\t\trtw_rx_drop[^\n]*\n)\t\t\trtw_free_recvframe\(prframe, pfree_recv_queue\);\n/$1/'
-mutant "unkeyed: counted as a copy" $R \
-	's/(rtw_tdls_rx_unkeyed\(padapter, prframe\)\) \{\n\t\t\trtw_rx_drop\(&padapter->recvpriv, )RTW_RX_DROP_PLAINTEXT/$1RTW_RX_DROP_REPLAY/'
-
 rm -rf "$tmp"
 mv_summary

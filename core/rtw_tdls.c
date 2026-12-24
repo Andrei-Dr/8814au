@@ -1892,23 +1892,22 @@ static u8 rtw_tdls_bss_cipher(_adapter *padapter)
 }
 
 /*
- * Whether a TDLS frame carried in a data frame is vouched for by nothing:
- * on a protected BSS (rtw_tdls_bss_cipher()), one that came unprotected by
- * the direct path (no DS bits, from a station that is not the AP) from a
- * peer whose entry holds no key of a direct link. An honest peer sends a
- * setup through the AP, under the AP's key, and goes direct only on a link
- * that is set up, under that link's key. Only the data-frame hand-off asks
- * (recv_func_posthandle()); the management path, where the Discovery
- * Response comes direct before any key exists, never does.
+ * Whether a key is expected for a data frame because a station's TDLS peer
+ * sent it by the direct path (no DS bits, a transmitter that is not the AP)
+ * on a protected BSS (rtw_tdls_bss_cipher()), whether or not the peer's
+ * entry holds its key yet: an honest peer sends a setup through the AP,
+ * under the BSS key, and goes direct only on a link that is set up, under
+ * that link's key. Data frames only ask (core/rtw_recv.c); the management
+ * path, where the Discovery Response comes direct before any key exists,
+ * never does.
  */
-u8 rtw_tdls_rx_unkeyed(_adapter *padapter, union recv_frame *prframe)
+u8 rtw_tdls_rx_key_expected(_adapter *padapter, union recv_frame *prframe)
 {
-	struct rx_pkt_attrib *pattrib = &prframe->u.hdr.attrib;
 	struct sta_info *psta = prframe->u.hdr.psta;
 
-	if (!MLME_IS_STA(padapter) || pattrib->encrypt != _NO_PRIVACY_ || pattrib->to_fr_ds != 0 || psta == NULL)
+	if (!MLME_IS_STA(padapter) || prframe->u.hdr.attrib.to_fr_ds != 0 || psta == NULL)
 		return _FALSE;
-	if (_rtw_memcmp(psta->cmn.mac_addr, get_bssid(&padapter->mlmepriv), ETH_ALEN) || psta->dot118021XPrivacy != _NO_PRIVACY_)
+	if (_rtw_memcmp(psta->cmn.mac_addr, get_bssid(&padapter->mlmepriv), ETH_ALEN))
 		return _FALSE;
 	return rtw_tdls_bss_cipher(padapter) != _NO_PRIVACY_;
 }

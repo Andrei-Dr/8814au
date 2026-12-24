@@ -169,7 +169,6 @@ static struct {
 	int up_id;
 	int freed[4];		/* rtw_free_recvframe() per frame id */
 	int drops[3];		/* rtw_rx_drop() per reason */
-	union recv_frame *unkeyed_frame;	/* the frame rtw_tdls_rx_unkeyed() was asked of */
 	union recv_frame *msdu;
 } p;
 
@@ -178,8 +177,6 @@ union recv_frame *decryptor(_adapter *padapter, union recv_frame *f) { return f;
 static u8 ptrust;
 u8 rtw_rx_frame_trust(_adapter *padapter, union recv_frame *f) { return ptrust; }
 void rtw_rx_drop(struct recv_priv *recvpriv, enum rtw_rx_drop_reason why) { p.drops[why]++; }
-static u8 punkeyed;
-u8 rtw_tdls_rx_unkeyed(_adapter *padapter, union recv_frame *f) { p.unkeyed_frame = f; return punkeyed; }
 int recv_decache(union recv_frame *f) { return _SUCCESS; }
 void count_rx_stats(_adapter *padapter, union recv_frame *f, struct sta_info *sta) { }
 void recv_set_iseq_before_mpdu_process(struct recv_reorder_ctrl *c, u16 seq, const char *caller) { }
@@ -393,44 +390,6 @@ static void test_posthandle(void)
 	      p.ontdls_calls, p.up_calls);
 	CHECK(p.freed[1] == 1 && p.freed[2] == 1 && p.drops[RTW_RX_DROP_PLAINTEXT] == 1,
 	      "an unvouched MSDU: the fragment freed %d times, the MSDU %d times, counted %d times",
-	      p.freed[1], p.freed[2], p.drops[RTW_RX_DROP_PLAINTEXT]);
-	pdone(f);
-	pdone(m);
-
-	/*
-	 * One its link vouches for that came by the direct path unprotected
-	 * from a peer whose entry holds no key, on a protected BSS
-	 * (rtw_tdls_rx_unkeyed()): nothing vouches for it. Dropped in front of
-	 * the handlers as plaintext, freed once, not handed on; the question is
-	 * asked of the frame the handlers would get.
-	 */
-	for (l = OPEN; l <= TKIP; l++) {
-		f = pframe(0, tdls_type, l, 40, link[l].tail + (l == TKIP ? 8 : 0));
-		punkeyed = _TRUE;
-		CHECK(run(l == TKIP ? D_TKIP_PASS : D_PASS, _SUCCESS, f, NULL) == _FAIL,
-		      "an unkeyed direct %s frame is received", link[l].name);
-		punkeyed = _FALSE;
-		CHECK(p.unkeyed_frame == f, "an unkeyed direct %s frame: the hand-off did not ask of it", link[l].name);
-		CHECK(p.ontdls_calls == 0, "an unkeyed direct %s frame reached the handlers", link[l].name);
-		CHECK(p.freed[0] == 1 && p.up_calls == 0, "an unkeyed direct %s frame: freed %d times, handed on %d times",
-		      link[l].name, p.freed[0], p.up_calls);
-		CHECK(p.drops[RTW_RX_DROP_PLAINTEXT] == 1 && p.drops[RTW_RX_DROP_REPLAY] == 0,
-		      "an unkeyed direct %s frame is counted %d times as plaintext, %d as a copy",
-		      link[l].name, p.drops[RTW_RX_DROP_PLAINTEXT], p.drops[RTW_RX_DROP_REPLAY]);
-		pdone(f);
-	}
-
-	/* reassembled: asked of the MSDU */
-	f = pframe(1, tdls_type, CCMP, 20, 8);
-	m = pframe(2, tdls_type, CCMP, 60, 8);
-	punkeyed = _TRUE;
-	run(D_REASSEMBLED, _SUCCESS, f, m);
-	punkeyed = _FALSE;
-	CHECK(p.unkeyed_frame == m, "an unkeyed direct MSDU: the hand-off did not ask of the MSDU");
-	CHECK(p.ontdls_calls == 0 && p.up_calls == 0, "an unkeyed direct MSDU reached the handlers (%d) or was handed on (%d)",
-	      p.ontdls_calls, p.up_calls);
-	CHECK(p.freed[1] == 1 && p.freed[2] == 1 && p.drops[RTW_RX_DROP_PLAINTEXT] == 1,
-	      "an unkeyed direct MSDU: the fragment freed %d times, the MSDU %d times, counted %d times",
 	      p.freed[1], p.freed[2], p.drops[RTW_RX_DROP_PLAINTEXT]);
 	pdone(f);
 	pdone(m);
