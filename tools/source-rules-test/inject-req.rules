@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# What the injection's radiotap walk does around the field reader that
+# tools/inject-raw-test cuts out (rtw_inject_req_field(),
+# rtw_inject_req_done()): the walk itself runs on the kernel's iterator,
+# which the test does not have. Once the last field is read, the request
+# is finished: what every received header carries is passed over unless
+# the header was written for transmit.
+
+rule a radiotap header read to its end finishes the request, so that what a capture carries does not count as asked for
+in core/rtw_xmit.c rtw_inject_parse_radiotap
+call if \(ret != -ENOENT\) before rtw_inject_req_done\(req\);
+count 1 rtw_inject_req_done\(

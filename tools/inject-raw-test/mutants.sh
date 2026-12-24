@@ -384,5 +384,14 @@ mutant "an RTS nobody answers counted and sent all the same" $X \
 	's/(\t\treq->ignored \|= RTW_INJECT_IGN_RTS;\n)\t\trts = _FALSE;\n/$1/'
 mutant "the CTS-to-self asked for left out with an RTS nobody answers" $X \
 	's/\t\trts = _FALSE;\n\t\}\n\tif \(rts\)\n\t\tpattrib->vcs_mode = RTS_CTS;\n\telse if \(req->has_tx_flags/\t\trts = _FALSE;\n\t\tpattrib->vcs_mode = NONE_VCS;\n\t\treturn;\n\t}\n\tif (rts)\n\t\tpattrib->vcs_mode = RTS_CTS;\n\telse if (req->has_tx_flags/'
+mutant "a replayed capture's antenna field and short preamble counted" $X \
+	's/\tif \(!req->has_tx_flags\)\n\t\treq->ignored &= ~\(RTW_INJECT_IGN_ANTENNA/\tif (0)\n\t\treq->ignored \&= ~(RTW_INJECT_IGN_ANTENNA/'
+mutant "a sender's antenna field and short preamble passed over" $X \
+	's/\tif \(!req->has_tx_flags\)\n\t\treq->ignored &= ~\(RTW_INJECT_IGN_ANTENNA/\tif (1)\n\t\treq->ignored \&= ~(RTW_INJECT_IGN_ANTENNA/'
+mutant "a replayed capture's short preamble counted" $X \
+	's/~\(RTW_INJECT_IGN_ANTENNA \| RTW_INJECT_IGN_SHORT_PREAMBLE\)/~(RTW_INJECT_IGN_ANTENNA)/'
+mutant "a replayed capture's other requests passed over too" $X \
+	's/~\(RTW_INJECT_IGN_ANTENNA \| RTW_INJECT_IGN_SHORT_PREAMBLE\)/~(RTW_INJECT_IGN_ANTENNA | RTW_INJECT_IGN_SHORT_PREAMBLE | RTW_INJECT_IGN_TX_POWER)/'
+
 
 mv_summary

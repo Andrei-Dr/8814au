@@ -826,6 +826,21 @@ static void test_fields(void)
 		CHECK(!memcmp(&q, &zero, sizeof(q)));
 	}
 
+	/*
+	 * After the last field: the antenna field and the short-preamble flag,
+	 * which every received header carries, count only in a header with the
+	 * TX flags field; every other request counts either way.
+	 */
+	for (idx = 0; idx < 0x200; idx++) {
+		memset(&q, 0, sizeof(q));
+		q.ignored = (u8)idx;
+		q.has_tx_flags = idx >> 8;
+		rtw_inject_req_done(&q);
+		CHECK(q.ignored == (q.has_tx_flags ? (u8)idx :
+				    (u8)idx & ~(RTW_INJECT_IGN_ANTENNA | RTW_INJECT_IGN_SHORT_PREAMBLE)));
+		CHECK(q.has_tx_flags == idx >> 8);
+	}
+
 	/* what each request is: one bit apiece, in the byte that keeps them */
 	CHECK((RTW_INJECT_IGN_TX_POWER | RTW_INJECT_IGN_RTS_RETRIES | RTW_INJECT_IGN_ANTENNA |
 	       RTW_INJECT_IGN_SHORT_PREAMBLE | RTW_INJECT_IGN_HT_GREENFIELD | RTW_INJECT_IGN_SUBCHANNEL |
