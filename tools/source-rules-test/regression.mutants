@@ -5638,3 +5638,11 @@ perl s/\n\t+ptdls_sta->tdls_sta_state &= ~TDLS_RESETUP_RSP_STATE;//
 mutant regression 2526 (tdls-rx.rules): a TDLS setup request from a group address with no entry goes on to the handler that makes one
 file core/rtw_recv.c
 perl s/\t\t\t\/\* a group address is no peer: no entry is made for it \*\/\n\t\t\tif \(IS_MCAST\(get_sa\(ptr\)\)\) \{\n\t\t\t\tret = _FAIL;\n\t\t\t\tgoto exit;\n\t\t\t\}\n//
+
+mutant regression 2527 (tdls-rx.rules): a TDLS setup request the station refuses ends a direct link already set up
+file core/rtw_tdls.c
+perl s/\t\t\/\* a refused request ends a setup under way, never a direct link already set up \*\/\n\t\telse if \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{/\t\telse {/
+
+mutant regression 2528 (tdls-rx.rules): a TDLS setup request refused on a direct link already set up is answered, and the answer and the handler rewrite the link's entry
+file core/rtw_tdls.c
+perl s/\n\t\t\/\*\n\t\t \* Refused on a direct link already set up: dropped unanswered,[^\n]*\n(\t\t \*[^\n]*\n)+\t\t \*\/\n\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n//

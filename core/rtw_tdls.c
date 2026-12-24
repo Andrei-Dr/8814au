@@ -2092,6 +2092,14 @@ walk_end:
 		if (txmgmt.status_code == _STATS_SUCCESSFUL_ && prx_pkt_attrib->encrypt && ft_included == 0)
 			txmgmt.status_code = _STATS_INVALID_PARAMETERS_;
 
+		/*
+		 * Refused on a direct link already set up: dropped unanswered, so
+		 * that the link's role, nonces, key lifetime and rates stay as they
+		 * are (the refusal's answer would draw a new ANonce into the entry).
+		 */
+		if (txmgmt.status_code != _STATS_SUCCESSFUL_ && (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE))
+			goto exit;
+
 		ptdls_sta->tdls_sta_state |= TDLS_INITIATOR_STATE;
 		/* a direct link set up that takes a request again takes the confirm to it (rtw_tdls_frame_for_entry()) */
 		if ((ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE) && txmgmt.status_code == _STATS_SUCCESSFUL_)
@@ -2129,7 +2137,8 @@ walk_end:
 
 		if (txmgmt.status_code == _STATS_SUCCESSFUL_)
 			_set_timer(&ptdls_sta->handshake_timer, TDLS_HANDSHAKE_TIME);
-		else {
+		/* a refused request ends a setup under way, never a direct link already set up */
+		else if (!(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE)) {
 			rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
 			rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
 		}

@@ -95,7 +95,9 @@ in core/rtw_recv.c OnTDLS under CONFIG_TDLS
 guard if \(IS_MCAST\(get_sa\(ptr\)\)\) \{ => ret = _FAIL; => goto exit; ahead ret = On_TDLS_Setup_Req\(adapter, precv_frame, ptdls_sta\);
 count 1 IS_MCAST\(get_sa\(ptr\)\)
 
-rule a TDLS setup request the station refuses on a direct link already set up leaves the link up: only a setup under way is torn down
+rule a TDLS setup request the station refuses on a direct link already set up leaves the link up and its entry as it was: it is dropped unanswered, and only a setup under way is torn down
 in core/rtw_tdls.c On_TDLS_Setup_Req under CONFIG_TDLS
 guard if \(!\(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) \{ => rtw_tdls_teardown_pre_hdl\(padapter, ptdls_sta\); => rtw_tdls_cmd\(padapter, ptdls_sta->cmn\.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST\);
 count 1 rtw_tdls_teardown_pre_hdl\(
+guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto exit; before ptdls_sta->tdls_sta_state \|= TDLS_INITIATOR_STATE;
+guard if \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => goto exit; ahead issue_tdls_setup_rsp\(padapter, &txmgmt\);
