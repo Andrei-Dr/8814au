@@ -32,6 +32,13 @@ class Rows(unittest.TestCase):
         # every MAC "received intact" row is summed: a new PHY type row would be missed silently otherwise
         self.assertEqual(sorted(macrx.OK_ROWS), sorted(n for n in by if n.startswith('mac_rx_ok_')))
 
+    def test_every_mac_row_says_the_parameter_it_needs(self):
+        # counters.read hands an agent these rows with their doc: a 0 must not read as "the MAC received nothing"
+        docs = dict((c['name'], c['doc']) for c in M.counters['counters'] if c['name'].startswith('mac_rx_'))
+        self.assertEqual(len(docs), 10)
+        for name, doc in sorted(docs.items()):
+            self.assertIn('rtw_mac_rx_counters=1', doc, name)
+
     def test_the_totals_sum_the_intact_rows_and_keep_the_fifo_and_the_reads(self):
         t = macrx.totals(*answer(cck=1, ofdm=20, ht=300, vht=4000, fifo=5, reads=6))
         self.assertEqual((t.received, t.fifo_dropped, t.reads), (4321, 5, 6))
