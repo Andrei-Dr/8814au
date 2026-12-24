@@ -1479,7 +1479,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "air",
-      "doc": "CCK frames the MAC received with a good FCS"
+      "doc": "CCK frames the MAC received with a good FCS; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_ok_ofdm",
@@ -1488,7 +1488,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "air",
-      "doc": "legacy OFDM frames (neither HT nor VHT) the MAC received with a good FCS"
+      "doc": "legacy OFDM frames (neither HT nor VHT) the MAC received with a good FCS; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_ok_ht",
@@ -1497,7 +1497,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "air",
-      "doc": "HT MPDUs the MAC received with a good FCS, aggregated or not"
+      "doc": "HT MPDUs the MAC received with a good FCS, aggregated or not; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_ok_vht",
@@ -1506,7 +1506,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "air",
-      "doc": "VHT MPDUs the MAC received with a good FCS"
+      "doc": "VHT MPDUs the MAC received with a good FCS; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_crc_err_cck",
@@ -1515,7 +1515,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "air",
-      "doc": "CCK frames the MAC received with an FCS error"
+      "doc": "CCK frames the MAC received with an FCS error; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_crc_err_ofdm",
@@ -1524,7 +1524,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "air",
-      "doc": "legacy OFDM frames (neither HT nor VHT) the MAC received with an FCS error"
+      "doc": "legacy OFDM frames (neither HT nor VHT) the MAC received with an FCS error; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_crc_err_ht",
@@ -1533,7 +1533,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "air",
-      "doc": "HT MPDUs the MAC received with an FCS error"
+      "doc": "HT MPDUs the MAC received with an FCS error; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_crc_err_vht",
@@ -1542,7 +1542,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "air",
-      "doc": "VHT MPDUs the MAC received with an FCS error"
+      "doc": "VHT MPDUs the MAC received with an FCS error; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_fifo_drop",
@@ -1551,7 +1551,7 @@
       "scope": "device",
       "unit": "MPDUs",
       "domain": "usb",
-      "doc": "frames the MAC dropped with its receive FIFO full: the bus did not take them off in time"
+      "doc": "frames the MAC dropped with its receive FIFO full: the bus did not take them off in time; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "mac_rx_reads",
@@ -1560,7 +1560,7 @@
       "scope": "device",
       "unit": "events",
       "domain": "host",
-      "doc": "watchdog ticks that read the counters into these totals, since the adapter was probed"
+      "doc": "watchdog ticks that read the counters into these totals, since the adapter was probed; only while rtw_mac_rx_counters=1"
     },
     {
       "name": "cfo_khz",
