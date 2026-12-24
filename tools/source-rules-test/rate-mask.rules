@@ -39,6 +39,16 @@ held adapter->user_ra_mask = was; => spin_lock_bh\(&rtw_user_ra_mask_lock\); => 
 held \*m = adapter->user_ra_mask; => spin_lock_bh\(&rtw_user_ra_mask_lock\); => spin_unlock_bh\(&rtw_user_ra_mask_lock\);
 count 2 user_ra_mask = [^=]
 
+rule the tick cuts no mask for an entry that has no adapter (one handed out again under its walk)
+in hal/hal_dm.c rtw_phydm_user_ra_mask
+order _adapter \*adapter = READ_ONCE\(psta->padapter\); => if \(!adapter\) => return mask; => rtw_phydm_get_user_ra_mask\(adapter, &m\);
+guard if \(!adapter\) => return mask;
+count 1 padapter
+in hal/hal_dm.c rtw_phydm_user_ra_sgi
+order _adapter \*adapter = READ_ONCE\(psta->padapter\); => if \(!adapter\) => return sgi; => rtw_phydm_get_user_ra_mask\(adapter, &m\);
+guard if \(!adapter\) => return sgi;
+count 1 padapter
+
 rule a new mask is sent again to every peer of its interface in the command thread, past any hold
 in hal/hal_dm.c rtw_phydm_set_user_ra_mask
 order adapter->user_ra_mask = \*m; => if \(rtw_run_in_thread_cmd\(adapter, rtw_phydm_user_ra_mask_hdl, adapter\) == _SUCCESS \|\| !rtw_is_hw_init_completed\(adapter\)\) => adapter->user_ra_mask = was;
