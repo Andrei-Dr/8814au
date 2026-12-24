@@ -201,7 +201,7 @@ static int pairs(void)
 		regex_t rx;
 
 		if (compile(pats[i], &rx) < 0) {
-			fprintf(stderr, "rx: /%s/ does not translate\n", pats[i]);
+			fprintf(stderr, "FAIL rx: /%s/ does not translate\n", pats[i]);
 			return 1;
 		}
 		for (size_t j = 0; j < N(subs); j++)
