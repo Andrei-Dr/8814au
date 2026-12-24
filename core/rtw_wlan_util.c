@@ -672,9 +672,12 @@ void set_channel_bwmode(_adapter *padapter, unsigned char channel, unsigned char
 		}
 #endif
 
+		/* the PHY sets it only where it programs the hardware: a call it returns early from is no switch */
+		GET_HAL_DATA(padapter)->ch_bw_switched = _FALSE;
 		t0 = ktime_to_ns(ktime_get());
 		rtw_hal_set_chnl_bw(padapter, center_ch, bwmode, channel_offset, chnl_offset80); /* set center channel */
-		rtw_ch_switch_account(adapter_to_dvobj(padapter), ktime_to_ns(ktime_get()) - t0);
+		if (GET_HAL_DATA(padapter)->ch_bw_switched)
+			rtw_ch_switch_account(adapter_to_dvobj(padapter), ktime_to_ns(ktime_get()) - t0);
 
 #if (defined(CONFIG_TDLS) && defined(CONFIG_TDLS_CH_SW)) || defined(CONFIG_MCC_MODE)
 		if (iqk_info_backup == _TRUE)

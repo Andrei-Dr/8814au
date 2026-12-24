@@ -620,6 +620,8 @@ typedef struct hal_com_data {
 	u64			bk_rf_ability;
 	u8			bIQKInitialized;
 	u8			bNeedIQK;
+	/* set by the PHY where a switch programs the hardware, cleared by set_channel_bwmode() under setch_mutex ahead of it */
+	u8			ch_bw_switched;
 	u8			neediqk_24g;
 	u8			IQK_MP_Switch;
 	u8			bScanInProcess;

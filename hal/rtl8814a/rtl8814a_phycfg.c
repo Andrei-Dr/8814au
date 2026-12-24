@@ -2167,6 +2167,9 @@ phy_SwChnlAndSetBwMode8814A(
 		return;
 	}
 
+	/* the hardware is programmed from here on: a channel, a width, or an IQK owed (ch_switch_* of ethtool -S) */
+	pHalData->ch_bw_switched = _TRUE;
+
 	if (pHalData->bSwChnl) {
 		phy_SwChnl8814A(Adapter);
 		pHalData->bSwChnl = FALSE;

@@ -5770,3 +5770,19 @@ perl s/\tif \(status != len\)\n\t\tATOMIC_INC\(&pdvobjpriv->io_fail_total\);\n//
 mutant regression 3030 (mac-rxcnt.rules): the count of failed transfers is taken after the first read of the counters
 file hal/hal_com.c
 perl s/\tu32 fails = rtw_io_fail_total\(dvobj\);\n\tu32 reg;/\tu32 fails;\n\tu32 reg;/; s/(\treg = rtw_read32\(adapter, REG_RXERR_RPT\);\n)/$1\tfails = rtw_io_fail_total(dvobj);\n/
+
+mutant regression 3031 (ch-switch-cost.rules): a channel switch call the PHY returned early from is counted and timed
+file core/rtw_wlan_util.c
+perl s/\t\tif \(GET_HAL_DATA\(padapter\)->ch_bw_switched\)\n\t\t\trtw_ch_switch_account/\t\trtw_ch_switch_account/
+
+mutant regression 3032 (ch-switch-cost.rules): the flag of the last switch is not cleared ahead of the next one
+file core/rtw_wlan_util.c
+perl s/\t\tGET_HAL_DATA\(padapter\)->ch_bw_switched = _FALSE;\n//
+
+mutant regression 3033 (ch-switch-cost.rules): the PHY says it switched ahead of its own check that the device may run
+file hal/rtl8814a/rtl8814a_phycfg.c
+perl s/(\tif \(RTW_CANNOT_RUN\(Adapter\)\) \{\n\t\tpHalData->bSwChnlAndSetBWInProgress = FALSE;\n\t\treturn;\n\t\}\n\n)(\t\/\*[^\n]*\n\tpHalData->ch_bw_switched = _TRUE;\n)/$2$1/
+
+mutant regression 3034 (ch-switch-cost.rules): the PHY says it switched ahead of its return for the channel in force
+file hal/rtl8814a/rtl8814a_phycfg.c
+perl s/(\tif \(!pHalData->bSetChnlBW && !pHalData->bSwChnl && pHalData->bNeedIQK != _TRUE\) \{)/\tpHalData->ch_bw_switched = _TRUE;\n$1/

@@ -480,9 +480,13 @@ RTW_STAT(reg_country, gauge, device, code, policy, rtw_regd_applied_country(reg)
  * in ns of CLOCK_MONOTONIC: the retune, the width, the TX power tables, a
  * calibration when one is due, the receiver re-arm; not the request's way to
  * the command thread and back. The channel the hardware init sets and the
- * switches of MP mode (hal_mp.c) go around it and are not counted.
+ * switches of MP mode (hal_mp.c) go around it and are not counted. A
+ * request the PHY returns from without programming the hardware (the
+ * channel, width and offsets already in force with no IQK owed, an illegal
+ * channel, a device that cannot run) is no switch: neither counted nor
+ * timed. A call that only runs an IQK the PHY owed counts as one.
  */
-RTW_STAT(ch_switch_count, counter, device, events, policy, atomic64_read(&adapter_to_dvobj(self)->ch_switch_cnt))	/* hardware channel switches since the adapter was probed */
+RTW_STAT(ch_switch_count, counter, device, events, policy, atomic64_read(&adapter_to_dvobj(self)->ch_switch_cnt))	/* hardware channel switches since the adapter was probed: calls that programmed the hardware, not requests (a request for the channel, width and offsets in force is none) */
 RTW_STAT(ch_switch_ns_total, counter, device, ns, host, atomic64_read(&adapter_to_dvobj(self)->ch_switch_ns_total))	/* ns spent inside those switches: the total over ch_switch_count is the mean */
 RTW_STAT(ch_switch_ns_max, gauge, device, ns, host, atomic64_read(&adapter_to_dvobj(self)->ch_switch_ns_max))	/* the longest of those switches, ns */
 

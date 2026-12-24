@@ -8,6 +8,10 @@
 # switch's own lock. The account is plain arithmetic on 64-bit atomics of
 # the device: no division (a 32-bit build has no 64-bit divide), no lock of
 # its own, nothing on the receive or transmit path; the maximum only rises.
+# A call the PHY returns from without programming the hardware is no switch:
+# the PHY says it switched through a flag in the HAL data, set only past its
+# own early returns, which set_channel_bwmode() clears and reads under the
+# same lock.
 
 rule every hardware channel switch is counted and timed, around the switch alone; a call the HAL switched nothing for is neither
 in core/rtw_wlan_util.c set_channel_bwmode
