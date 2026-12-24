@@ -5706,3 +5706,7 @@ perl s/(rtw_cfg80211_has_lps\(void\)\n\{\n#ifdef CONFIG_LPS\n\treturn true;\n#el
 mutant regression 3262 (power-save.rules): "on" is stored before it is refused
 file os_dep/linux/ioctl_cfg80211.c
 perl s/(\tif \(enabled && !rtw_cfg80211_has_lps\(\)\)\n)/\trtw_wdev_priv->power_mgmt = enabled;\n$1/
+
+mutant regression 3263 (scan-dwell.rules): the survey's channel timer runs for its own time again, whatever dwell the request named
+file core/rtw_mlme_ext.c
+perl s/\t\tif \(ss->duration\)\n\t\t\tscan_ms = ss->duration;\n\t\telse\n(\t\t#if defined\(CONFIG_RTW_ACS\) && defined\(CONFIG_RTW_ACS_DBG\)\n\t\tif \(IS_ACS_ENABLE\(padapter\) && rtw_is_acs_st_valid\(padapter\)\)\n\t\t\tscan_ms = rtw_acs_get_adv_st)/$1/

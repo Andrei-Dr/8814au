@@ -17676,6 +17676,10 @@ operation_by_state:
 		else
 			scan_ms = 40;
 #else
+		/* the dwell per channel the request named (0: none), as the timeout estimate takes it */
+		if (ss->duration)
+			scan_ms = ss->duration;
+		else
 		#if defined(CONFIG_RTW_ACS) && defined(CONFIG_RTW_ACS_DBG)
 		if (IS_ACS_ENABLE(padapter) && rtw_is_acs_st_valid(padapter))
 			scan_ms = rtw_acs_get_adv_st(padapter);
