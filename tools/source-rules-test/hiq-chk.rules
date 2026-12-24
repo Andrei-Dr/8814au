@@ -1,0 +1,38 @@
+# The looks at the AP's high queue after a group release
+# (rtw_chk_hi_queue_hdl(), its policy in include/rtw_hiq_chk.h and
+# tools/hiq-chk-test). A look that found the hardware's queue still holding
+# frames queued the next one at once: a chain of control reads at bus speed
+# until the queue went out after the next beacon, and each group release
+# that came meanwhile (chk_bmc_sleepq_hdl()) started one chain more. The
+# next look now comes from the tail of the command queue after a sleep,
+# taken in the command thread with no lock held (every way into the handler
+# is the CHECK_HIQ_WK_CID dispatch of rtw_drvextra_cmd_hdl()); one chain
+# runs at a time, and it still ends only on an empty queue. Its claim is let
+# go on every way out: the look that ends the chain, a look the filter or
+# the thread's exit drops unrun (rtw_cmd_not_run()), and a look that could
+# not be queued.
+
+rule a look at the AP's high queue that finds it still holding frames sleeps outside the xmit lock, then queues the next look under the same claim; every other way out lets go of the claim
+in core/rtw_cmd.c rtw_chk_hi_queue_hdl
+order _exit_critical_bh\(&pxmitpriv->lock, &irqL\); => if \(again\) \{ => rtw_usleep_os\(RTW_HIQ_CHK_WAIT_US\); => if \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\) => rtw_hiq_chk_release\(&padapter->cmdpriv.hiq_chk_pending\);
+guard if \(rtw_chk_hi_queue_enqueue\(padapter\) == _SUCCESS\) => return;
+guard if \(!psta_bmc\) => goto end;
+call rtw_hiq_chk_release\(&padapter->cmdpriv.hiq_chk_pending\);
+never rtw_chk_hi_queue_cmd\(
+count 1 rtw_usleep_os\(
+count 1 ^return;$
+
+rule a group release starts a chain of looks only when none is queued or running, and lets go of its claim when the look could not be queued
+in core/rtw_cmd.c rtw_chk_hi_queue_cmd
+guard if \(!rtw_hiq_chk_claim\(&padapter->cmdpriv.hiq_chk_pending\)\) => return _SUCCESS;
+order if \(!rtw_hiq_chk_claim\(&padapter->cmdpriv.hiq_chk_pending\)\) => if \(rtw_chk_hi_queue_enqueue\(padapter\) != _SUCCESS\) \{ => rtw_hiq_chk_release\(&padapter->cmdpriv.hiq_chk_pending\);
+
+rule a look dropped unrun lets go of its chain's claim
+in core/rtw_cmd.c rtw_cmd_not_run
+guard if \(extra_parm->ec_id == CHECK_HIQ_WK_CID\) => rtw_hiq_chk_release\(&adapter->cmdpriv.hiq_chk_pending\);
+
+rule the claim of the high-queue looks is taken in one place and let go in three
+in core/rtw_cmd.c
+count 1 rtw_hiq_chk_claim\(
+count 3 rtw_hiq_chk_release\(
+count 2 rtw_chk_hi_queue_enqueue\(padapter\)
