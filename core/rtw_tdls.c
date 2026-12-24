@@ -2194,9 +2194,25 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 	struct tdls_txmgmt txmgmt;
 	int ret = _SUCCESS;
 	u32 timeout_interval = TDLS_TPK_RESEND_COUNT;
+	u8 prev_anonce[32];
+	struct TDLS_PeerKey prev_tpk;
+	u8 wmm_info = 0;
+#ifdef CONFIG_80211N_HT
+	u8 *ht_cap = NULL;
+	u8 ht_cap_len = 0;
+#endif
+#ifdef CONFIG_80211AC_VHT
+	u8 *vht_cap = NULL;
+	u8 vht_cap_len = 0;
+	u8 *opmode = NULL;
+	u8 opmode_len = 0;
+#endif
 
 	_rtw_memset(&txmgmt, 0x00, sizeof(struct tdls_txmgmt));
 	psa = get_sa(ptr);
+	/* a direct link set up keeps its nonce and key unless a response to setting it up again passes (keep_link) */
+	_rtw_memcpy(prev_anonce, ptdls_sta->ANonce, 32);
+	_rtw_memcpy(&prev_tpk, &ptdls_sta->tpk, sizeof(prev_tpk));
 
 	ptr += prx_pkt_attrib->hdrlen + prx_pkt_attrib->iv_len + LLC_HEADER_SIZE + ETH_TYPE_LEN + PAYLOAD_TYPE_LEN;
 	parsing_length = ((union recv_frame *)precv_frame)->u.hdr.len
@@ -2215,6 +2231,9 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 
 	if (status_code != 0) {
 		RTW_INFO("[TDLS] %s status_code = %d, free_tdls_sta\n", __FUNCTION__, status_code);
+		/* on a direct link set up, a refusal ends only the setting up again */
+		if (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE)
+			goto keep_link;
 		rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
 		rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
 		ret = _FAIL;
@@ -2265,8 +2284,7 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 		case _VENDOR_SPECIFIC_IE_:
 			if (pIE->Length >= 6 && _rtw_memcmp((u8 *)pIE + 2, WMM_INFO_OUI, 6) == _TRUE) {
 				/* WMM Info ID and OUI */
-				if ((pregistrypriv->wmm_enable == _TRUE) || (padapter->mlmepriv.htpriv.ht_option == _TRUE))
-					ptdls_sta->qos_option = _TRUE;
+				wmm_info = 1;
 			}
 			break;
 		case _FTIE_:
@@ -2285,7 +2303,8 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 			break;
 #ifdef CONFIG_80211N_HT
 		case _HT_CAPABILITY_IE_:
-			rtw_tdls_process_ht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);
+			ht_cap = pIE->data;
+			ht_cap_len = pIE->Length;
 			break;
 #endif
 #ifdef CONFIG_80211AC_VHT
@@ -2293,12 +2312,14 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 			/* todo in the future if necessary */
 			break;
 		case EID_VHTCapability:
-			rtw_tdls_process_vht_cap(padapter, ptdls_sta, pIE->data, pIE->Length);
+			vht_cap = pIE->data;
+			vht_cap_len = pIE->Length;
 			break;
 		case EID_OpModeNotification:
 			if (pIE->Length < TDLS_VHT_OPMODE_END)
 				goto bad_ie;
-			rtw_tdls_process_vht_op_mode_notify(padapter, ptdls_sta, pIE->data, pIE->Length);
+			opmode = pIE->data;
+			opmode_len = pIE->Length;
 			break;
 #endif
 		case EID_BSSCoexistence:
@@ -2320,14 +2341,7 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 	if (prx_pkt_attrib->encrypt && pftie == NULL)
 		goto bad_ie;
 
-	ptdls_sta->bssratelen = supportRateNum;
-	_rtw_memcpy(ptdls_sta->bssrateset, supportRate, supportRateNum);
 	_rtw_memcpy(ptdls_sta->ANonce, ANonce, 32);
-
-#ifdef CONFIG_WFD
-	if (parsing_length > FIXED_IE)
-		rtw_tdls_process_wfd_ie(ptdlsinfo, ptr + FIXED_IE, parsing_length - FIXED_IE);
-#endif
 
 	if (prx_pkt_attrib->encrypt) {
 		if (verify_ccmp == 1) {
@@ -2336,6 +2350,8 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 				wpa_tdls_generate_tpk(padapter, ptdls_sta);
 				if (tdls_verify_mic(ptdls_sta->tpk.kck, 2, plinkid_ie, prsnie, ptimeout_ie, pftie) == _FAIL) {
 					RTW_INFO("[TDLS] %s tdls_verify_mic fail, free_tdls_sta\n", __FUNCTION__);
+					if (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE)
+						goto keep_link;
 					rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
 					rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
 					ret = _FAIL;
@@ -2347,6 +2363,30 @@ int On_TDLS_Setup_Rsp(_adapter *padapter, union recv_frame *precv_frame, struct 
 			txmgmt.status_code = _STATS_INVALID_RSNIE_;
 	} else
 		txmgmt.status_code = _STATS_SUCCESSFUL_;
+
+	/* a response refused on a direct link set up is dropped unanswered (keep_link) */
+	if (txmgmt.status_code != _STATS_SUCCESSFUL_ && (ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE))
+		goto keep_link;
+
+	/* the entry takes what the response carries only here: on a direct link set up, once it passed */
+	ptdls_sta->bssratelen = supportRateNum;
+	_rtw_memcpy(ptdls_sta->bssrateset, supportRate, supportRateNum);
+	if (wmm_info && ((pregistrypriv->wmm_enable == _TRUE) || (padapter->mlmepriv.htpriv.ht_option == _TRUE)))
+		ptdls_sta->qos_option = _TRUE;
+#ifdef CONFIG_80211N_HT
+	if (ht_cap)
+		rtw_tdls_process_ht_cap(padapter, ptdls_sta, ht_cap, ht_cap_len);
+#endif
+#ifdef CONFIG_80211AC_VHT
+	if (vht_cap)
+		rtw_tdls_process_vht_cap(padapter, ptdls_sta, vht_cap, vht_cap_len);
+	if (opmode)
+		rtw_tdls_process_vht_op_mode_notify(padapter, ptdls_sta, opmode, opmode_len);
+#endif
+#ifdef CONFIG_WFD
+	if (parsing_length > FIXED_IE)
+		rtw_tdls_process_wfd_ie(ptdlsinfo, ptr + FIXED_IE, parsing_length - FIXED_IE);
+#endif
 
 	if (rtw_tdls_is_driver_setup(padapter) == _TRUE) {
 		_rtw_memcpy(txmgmt.peer, prx_pkt_attrib->src, ETH_ALEN);
@@ -2383,6 +2423,19 @@ bad_ie:
 		rtw_tdls_teardown_pre_hdl(padapter, ptdls_sta);
 		rtw_tdls_cmd(padapter, ptdls_sta->cmn.mac_addr, TDLS_TEARDOWN_STA_LOCALLY_POST);
 	}
+	ret = _FAIL;
+	goto exit;
+
+keep_link:
+	/*
+	 * On a direct link set up, a response that fails ends nothing and
+	 * keeps nothing: the link stays with its nonce and key, and the
+	 * station still takes the response to setting it up again. In the
+	 * driver's own setup the handshake timer ends the link when none
+	 * passes, as when no response comes.
+	 */
+	_rtw_memcpy(ptdls_sta->ANonce, prev_anonce, 32);
+	_rtw_memcpy(&ptdls_sta->tpk, &prev_tpk, sizeof(prev_tpk));
 	ret = _FAIL;
 	goto exit;
 }
