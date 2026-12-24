@@ -17,6 +17,10 @@ What this driver does not do, or does only in part. Back to the [README](../READ
   the hardware's fields; more is refused with EINVAL): every interface of the adapter sends with it, and every
   wiphy of the adapter shows it. It stays until the module is reloaded; the driver's own limit (48, and 7 in
   ad-hoc) comes back only then. Injected frames keep the retry limit of their own descriptor.
+- `iw phy <phy> set rts <n>` adds RTS/CTS to frames longer than n bytes; `off` adds it to none. It only
+  adds: ERP or HT protection and A-MPDU aggregation send RTS/CTS (or CTS-to-self) whatever the threshold
+  is. A threshold above the longest frame (2346 bytes) adds RTS to no frame, and the module's default,
+  2347, reads off in `iw phy`.
 - `iw phy <phy> set frag` takes only the maximum (2346) or `off`: the driver sends every frame as one MPDU, and
   a lower threshold is refused with EOPNOTSUPP, as on wireless extensions. `set distance` (the coverage class)
   is refused with EOPNOTSUPP: the driver does not change its ACK timeout.
