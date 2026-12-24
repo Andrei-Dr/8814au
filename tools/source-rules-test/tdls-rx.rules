@@ -175,3 +175,12 @@ in core/rtw_mlme_ext.c mgt_dispatcher
 need ^On_TDLS_Dis_Rsp\(padapter, precv_frame\);$
 in core/rtw_mlme_ext.c
 never rtw_tdls_rx_key_expected|rtw_rx_frame_key_expected
+
+rule our own Teardown goes by the direct path only to the peer of a link that is set up, where the entry holds the link's key and the frame goes out protected under it as before; to a peer still in setup it goes through the AP, under the BSS key, with its reason unchanged, since a receiver expects a key for every direct-path frame of its TDLS peer. The header follows the receiver chosen
+in core/rtw_tdls.c _issue_tdls_teardown under CONFIG_TDLS
+order if \(ptxmgmt->status_code == _RSON_TDLS_TEAR_UN_RSN_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\) => _rtw_memcpy\(pattrib->ra, ptxmgmt->peer, ETH_ALEN\); => _rtw_memcpy\(pattrib->ra, get_bssid\(pmlmepriv\), ETH_ALEN\); => update_tdls_attrib\(padapter, pattrib\);
+in core/rtw_xmit.c rtw_make_tdls_wlanhdr under CONFIG_TDLS
+order case TDLS_TEARDOWN: => if \(!_rtw_memcmp\(pattrib->ra, get_bssid\(pmlmepriv\), ETH_ALEN\)\) \{ => _rtw_memcpy\(pwlanhdr->addr1, pattrib->dst, ETH_ALEN\); => SetToDs\(fctrl\);
+need ^if \(pattrib->encrypt\)$
+need ^SetPrivacy\(fctrl\);$
+never _RSON_TDLS_TEAR_UN_RSN_
