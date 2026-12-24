@@ -32,6 +32,13 @@ guard if \(ss->duration\) => scan_ms = ss->duration;
 order if \(ss->duration\) => scan_ms = ss->scan_ch_ms;
 count 1 set_survey_timer\(pmlmeext, scan_ms\);
 
+rule the scan's timeout is worked out from the dwell its own request names, not the last survey's
+in core/rtw_cmd.c rtw_sitesurvey_cmd
+call scan_timeout_ms = rtw_scan_timeout_decision\(padapter, pparm \? pparm->duration : 0\);
+in core/rtw_mlme_ext.c rtw_scan_timeout_decision
+guard if \(duration\) => scan_ms = duration;
+never ss->duration
+
 rule the wiphy advertises the dwell where the scan op takes it
 in os_dep/linux/ioctl_cfg80211.c rtw_cfg80211_preinit_wiphy under RTW_SCAN_REQUEST_HAS_DURATION
 call wiphy_ext_feature_set\(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL\);
