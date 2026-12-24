@@ -51,7 +51,7 @@ Its `result`:
   "ifname": "wlan0",
   "iftype": "monitor",
   "mac": "02:00:00:00:00:01",
-  "power_save": true,
+  "power_save": false,
   "tx_power_mbm": null,
   "up": true,
   "width": "20_noht",

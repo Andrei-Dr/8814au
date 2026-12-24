@@ -9,7 +9,7 @@ Parent skill: rtl8814au
 
 ## station.list
 
-The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time and flags, each null when the driver did not report it.
+The stations an interface knows (the GET_STATION dump): a station's AP, an AP's clients; per peer signal, rates, packet and byte counts, retries, inactive and connected time, flags and, on a station's link, the AP's beacon parameters, each null when the driver did not report it.
 
 | | |
 |:---|:---|
@@ -50,11 +50,18 @@ Its `result`:
   "ifname": "wlan0",
   "stations": [
     {
+      "bss_param": {
+        "beacon_interval_tu": 100,
+        "cts_protection": false,
+        "dtim_period": 3,
+        "short_preamble": false,
+        "short_slot_time": true
+      },
       "chain_signal_dbm": [
         -40,
         -43
       ],
-      "connected_s": null,
+      "connected_s": 3600,
       "flags": {
         "associated": true,
         "authenticated": true,
@@ -67,8 +74,15 @@ Its `result`:
       },
       "inactive_ms": 120,
       "mac": "02:00:00:00:01:01",
-      "rx_bitrate": null,
-      "rx_bytes": null,
+      "rx_bitrate": {
+        "kbps": 390000,
+        "mcs": null,
+        "short_gi": false,
+        "vht_mcs": 9,
+        "vht_nss": 1,
+        "width_mhz": 80
+      },
+      "rx_bytes": 123456,
       "rx_packets": 1000,
       "signal_avg_dbm": null,
       "signal_dbm": -41,
@@ -80,7 +94,7 @@ Its `result`:
         "vht_nss": 2,
         "width_mhz": 80
       },
-      "tx_bytes": null,
+      "tx_bytes": 654321,
       "tx_failed": 3,
       "tx_packets": 900,
       "tx_retries": 12

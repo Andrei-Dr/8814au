@@ -68,7 +68,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.5+471feceec39d",
+    "rtw_api": "1.6+29f5c14fb817",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }

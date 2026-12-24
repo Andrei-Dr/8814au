@@ -99,7 +99,7 @@ Its `result`:
 
 Scan for BSSes, as iw dev IF scan: an active scan probes for the SSIDs given (by default any), a passive one listens; the op waits for the scan to end within the call's timeout and answers the scan results, each entry marked fresh when it was seen since the trigger.
 
-The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then waits for the interface's own end event: NEW_SCAN_RESULTS ends it and the GET_SCAN dump is the result; SCAN_ABORTED (the interface went down, or the driver ended the scan) is busy and retryable; no end within the call's timeout is timeout, retryable, with the trigger sent. The driver reports at a scan end only the entries it heard since the previous report, so fresh marks an entry heard during this scan: its seen_ms_ago is at most the milliseconds from the moment the trigger was sent to the scan's end event (the linked BSS is reported at every scan end, so it reads fresh even when the scan was declined). A scan the driver declines (traffic, a link in progress, another scan) reports nothing new nearby: no entry but the linked BSS is fresh and the answer warns that it heard nothing new (the warning judges only the entries that are not the link, which always reads fresh); fresh is null when the kernel gave no seen_ms_ago. The monitor vif does not scan (the driver refuses it): invalid_argument, the hint names the adapter's own interface. The adapter's own interface in monitor mode is wrong_state (iface.set_type makes it a station), and so is a down interface (link.set_state brings it up); all three before anything is sent. A scan transmits probe requests (an active one) and leaves the operating channel, so it runs only when the call allows transmit.
+The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then waits for the interface's own end event: NEW_SCAN_RESULTS ends it and the GET_SCAN dump is the result; SCAN_ABORTED (the interface went down, or the driver ended the scan) is busy and retryable; no end within the call's timeout is timeout, retryable, with the trigger sent. The driver reports at a scan end only the entries it heard since the previous report, so fresh marks an entry heard during this scan: its seen_ms_ago is at most the milliseconds from the moment the trigger was sent to the scan's end event (the linked BSS is reported at every scan end, so it reads fresh even when the scan was declined). A scan the driver declines (traffic, a link in progress, another scan) reports nothing new nearby: no entry but the linked BSS is fresh and the answer warns that it heard nothing new (the warning judges only the entries that are not the link, which always reads fresh); fresh is null when the kernel gave no seen_ms_ago. The monitor vif does not scan (the driver refuses it): invalid_argument, the hint names the adapter's own interface. The adapter's own interface in monitor mode is wrong_state (iface.set_type makes it a station), and so is a down interface (link.set_state brings it up); all three before anything is sent. A scan transmits probe requests (an active one) and leaves the operating channel, so it runs only when the call allows transmit. A dwell per channel (dwell_tu) goes only to an adapter whose wiphy advertises SET_SCAN_DWELL: nl80211 hands a dwell to any driver, and one that does not advertise it drops it, so the op refuses it there as unsupported before anything is sent; this driver surveys each channel of such a request once, for the dwell rounded up to the ms, and refuses one its survey cannot hold (invalid_argument, the driver's EINVAL).
 
 | | |
 |:---|:---|
@@ -108,10 +108,10 @@ The op joins nl80211's scan multicast group before it sends TRIGGER_SCAN, then w
 | Idempotent | yes |
 | Since | 1.0 |
 | Conformance case | `scan_run` |
-| Python | `Interface(ifname).scan.run(*, ssids=None, passive=False, freqs=None, dry_run=False, allow=(), timeout_ms=None)` |
-| Python, client | `client().scan.run(ifname, *, ssids=None, passive=False, freqs=None, dry_run=False, allow=(), timeout_ms=None)` |
+| Python | `Interface(ifname).scan.run(*, ssids=None, passive=False, freqs=None, dwell_tu=None, dwell_mandatory=False, dry_run=False, allow=(), timeout_ms=None)` |
+| Python, client | `client().scan.run(ifname, *, ssids=None, passive=False, freqs=None, dwell_tu=None, dwell_mandatory=False, dry_run=False, allow=(), timeout_ms=None)` |
 | Tool | `rtl8814au_scan_run`; options: dry_run, allow, timeout_ms |
-| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_SCAN_FREQUENCIES", "NL80211_ATTR_SCAN_SSIDS"], "cmd": "NL80211_CMD_TRIGGER_SCAN"}` |
+| Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX", "NL80211_ATTR_SCAN_FREQUENCIES", "NL80211_ATTR_SCAN_SSIDS", "NL80211_ATTR_MEASUREMENT_DURATION", "NL80211_ATTR_MEASUREMENT_DURATION_MANDATORY"], "cmd": "NL80211_CMD_TRIGGER_SCAN"}` |
 | Transport | nl80211 `{"cmd": "NL80211_CMD_NEW_SCAN_RESULTS", "requests": ["the scan multicast group, joined before the trigger: its NL80211_CMD_TRIGGER_SCAN, NL80211_CMD_NEW_SCAN_RESULTS and NL80211_CMD_SCAN_ABORTED events end the wait"]}` |
 | Transport | nl80211 `{"attrs": ["NL80211_ATTR_IFINDEX"], "cmd": "NL80211_CMD_GET_SCAN"}` |
 | Transport | rtnetlink |
@@ -128,6 +128,8 @@ Parameters:
 | `ssids` | no | `{"items": {"type": "string"}, "type": "array"}` | - |
 | `passive` | no | `{"default": false, "type": "boolean"}` | - |
 | `freqs` | no | `{"items": {"$ref": "#/components/schemas/Freq"}, "type": "array"}` | each valid values: the frequencies this adapter lists now: adapter.capabilities bands.<band>.freqs (an op refuses any other before sending) |
+| `dwell_tu` | no | `{"maximum": 65535, "minimum": 1, "type": "integer", "x-policy": "what the nl80211 u16 carries (0 names no dwell: omit the param); the driver's own range is its answer"}` | set by the SDK (what the nl80211 u16 carries (0 names no dwell: omit the param); the driver's own range is its answer): 1..65535 |
+| `dwell_mandatory` | no | `{"default": false, "type": "boolean"}` | - |
 
 Result `scan`: [ScanRun](schema-ScanRun.md)
 

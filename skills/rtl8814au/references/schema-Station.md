@@ -12,6 +12,20 @@ Parent skill: rtl8814au
   "additionalProperties": false,
   "description": "one peer of the GET_STATION dump; every field but mac is null when the driver did not fill it (its STA_INFO attribute is absent), never 0",
   "properties": {
+    "bss_param": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "additionalProperties": false,
+          "description": "the AP's beacon parameters as a station's link uses them (NL80211_STA_INFO_BSS_PARAM): the DTIM period, the beacon interval in TU, and the CTS protection, short preamble and short slot time flags (false when the kernel put no flag); null when the driver left them out (an AP's clients, or a link whose DTIM period is not known yet)",
+          "properties": {"beacon_interval_tu": {"type": ["integer", "null"]}, "cts_protection": {"type": "boolean"}, "dtim_period": {"type": ["integer", "null"]}, "short_preamble": {"type": "boolean"}, "short_slot_time": {"type": "boolean"}},
+          "required": ["dtim_period", "beacon_interval_tu", "cts_protection", "short_preamble", "short_slot_time"],
+          "type": "object"
+        }
+      ]
+    },
     "chain_signal_dbm": {
       "description": "dBm per receive chain, indexed by chain number; null for a chain the driver did not report (outside its chain mask)",
       "items": {
@@ -63,23 +77,9 @@ Parent skill: rtl8814au
         },
         {
           "additionalProperties": false,
-          "description": "a TX or RX rate as nl80211_rate_info carries it: kbit/s (null when no bitrate came), the HT MCS or the VHT MCS and streams, the width (20 MHz when no width flag came) and the short guard interval",
-          "properties": {
-            "kbps": {"type": ["integer", "null"]},
-            "mcs": {"type": ["integer", "null"]},
-            "short_gi": {"type": "boolean"},
-            "vht_mcs": {"type": ["integer", "null"]},
-            "vht_nss": {"type": ["integer", "null"]},
-            "width_mhz": {"type": "integer"}
-          },
-          "required": [
-            "kbps",
-            "mcs",
-            "vht_mcs",
-            "vht_nss",
-            "width_mhz",
-            "short_gi"
-          ],
+          "description": "a TX or RX rate as nl80211_rate_info carries it: kbit/s (null when no bitrate came), the HT MCS or the VHT MCS and streams, the width (20 MHz when no width flag came) and the short guard interval (false also where the driver cannot see it: this driver's receive rate never has it, the chip's receive status names none)",
+          "properties": {"kbps": {"type": ["integer", "null"]}, "mcs": {"type": ["integer", "null"]}, "short_gi": {"type": "boolean"}, "vht_mcs": {"type": ["integer", "null"]}, "vht_nss": {"type": ["integer", "null"]}, "width_mhz": {"type": "integer"}},
+          "required": ["kbps", "mcs", "vht_mcs", "vht_nss", "width_mhz", "short_gi"],
           "type": "object"
         }
       ]
@@ -115,23 +115,9 @@ Parent skill: rtl8814au
         },
         {
           "additionalProperties": false,
-          "description": "a TX or RX rate as nl80211_rate_info carries it: kbit/s (null when no bitrate came), the HT MCS or the VHT MCS and streams, the width (20 MHz when no width flag came) and the short guard interval",
-          "properties": {
-            "kbps": {"type": ["integer", "null"]},
-            "mcs": {"type": ["integer", "null"]},
-            "short_gi": {"type": "boolean"},
-            "vht_mcs": {"type": ["integer", "null"]},
-            "vht_nss": {"type": ["integer", "null"]},
-            "width_mhz": {"type": "integer"}
-          },
-          "required": [
-            "kbps",
-            "mcs",
-            "vht_mcs",
-            "vht_nss",
-            "width_mhz",
-            "short_gi"
-          ],
+          "description": "a TX or RX rate as nl80211_rate_info carries it: kbit/s (null when no bitrate came), the HT MCS or the VHT MCS and streams, the width (20 MHz when no width flag came) and the short guard interval (false also where the driver cannot see it: this driver's receive rate never has it, the chip's receive status names none)",
+          "properties": {"kbps": {"type": ["integer", "null"]}, "mcs": {"type": ["integer", "null"]}, "short_gi": {"type": "boolean"}, "vht_mcs": {"type": ["integer", "null"]}, "vht_nss": {"type": ["integer", "null"]}, "width_mhz": {"type": "integer"}},
+          "required": ["kbps", "mcs", "vht_mcs", "vht_nss", "width_mhz", "short_gi"],
           "type": "object"
         }
       ]
@@ -176,6 +162,7 @@ Parent skill: rtl8814au
     "tx_failed",
     "tx_bitrate",
     "rx_bitrate",
+    "bss_param",
     "flags"
   ],
   "type": "object"
