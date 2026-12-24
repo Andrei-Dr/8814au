@@ -1224,7 +1224,7 @@ void phydm_ra_h2c(void *dm_void, u8 sta_idx, u8 dis_ra, u8 dis_pt,
 
 void phydm_ra_registed(void *dm_void, u8 sta_idx,
 		       /*@index of sta_info array, not MACID*/
-		       u8 rssi_from_assoc)
+		       s8 rssi_from_assoc)
 {
 	struct dm_struct *dm = (struct dm_struct *)dm_void;
 	struct ra_table *ra_t = &dm->dm_ra_table;
@@ -1261,7 +1261,10 @@ void phydm_ra_registed(void *dm_void, u8 sta_idx,
 
 	PHYDM_DBG(dm, DBG_RA_MASK, "rssi_assoc=%d\n", rssi_from_assoc);
 
-	if (rssi_from_assoc > 40)
+	/* not measured yet: no start level of the driver's choosing, as for a weak signal */
+	if (!rtw_rssi_known(rssi_from_assoc))
+		init_ra_lv = 0;
+	else if (rssi_from_assoc > 40)
 		init_ra_lv = 1;
 	else if (rssi_from_assoc > 20)
 		init_ra_lv = 2;

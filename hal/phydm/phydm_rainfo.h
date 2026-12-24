@@ -279,7 +279,7 @@ void phydm_show_sta_info(void *dm_void, char input[][16], u32 *_used,
 
 u8 phydm_get_rate_from_rssi_lv(void *dm_void, u8 sta_idx);
 
-void phydm_ra_registed(void *dm_void, u8 macid, u8 rssi_from_assoc);
+void phydm_ra_registed(void *dm_void, u8 macid, s8 rssi_from_assoc);
 
 void phydm_ra_offline(void *dm_void, u8 macid);
 

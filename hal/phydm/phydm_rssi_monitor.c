@@ -56,6 +56,10 @@ void phydm_rssi_monitor_h2c(void *dm_void, u8 macid)
 	PHYDM_DBG(dm, DBG_RSSI_MNTR, "%s ======>\n", __func__);
 	PHYDM_DBG(dm, DBG_RSSI_MNTR, "MACID=%d\n", sta->mac_id);
 
+	/* none of the peer's frames measured yet: no RSSI to report (it would read 255) */
+	if (!rtw_rssi_known(sta->rssi_stat.rssi))
+		return;
+
 	is_rx = (ra->txrx_state == RX_STATE) ? 1 : 0;
 	is_tx = (ra->txrx_state == TX_STATE) ? 1 : 0;
 	stbc_en = (sta->stbc_en) ? 1 : 0;
@@ -101,7 +105,7 @@ void phydm_calculate_rssi_min_max(void *dm_void)
 	struct cmn_sta_info *sta;
 	s8 rssi_max_tmp = 0, rssi_min_tmp = 100;
 	u8 i;
-	u8 sta_cnt = 0;
+	u8 sta_cnt = 0, rssi_cnt = 0;
 
 	if (!dm->is_linked)
 		return;
@@ -113,14 +117,19 @@ void phydm_calculate_rssi_min_max(void *dm_void)
 		if (is_sta_active(sta)) {
 			sta_cnt++;
 
-			if (sta->rssi_stat.rssi < rssi_min_tmp) {
-				rssi_min_tmp = sta->rssi_stat.rssi;
-				dm->rssi_min_macid = i;
-			}
+			/* a peer none of whose frames is measured yet has no signal to compare */
+			if (rtw_rssi_known(sta->rssi_stat.rssi)) {
+				rssi_cnt++;
 
-			if (sta->rssi_stat.rssi > rssi_max_tmp) {
-				rssi_max_tmp = sta->rssi_stat.rssi;
-				dm->rssi_max_macid = i;
+				if (sta->rssi_stat.rssi < rssi_min_tmp) {
+					rssi_min_tmp = sta->rssi_stat.rssi;
+					dm->rssi_min_macid = i;
+				}
+
+				if (sta->rssi_stat.rssi > rssi_max_tmp) {
+					rssi_max_tmp = sta->rssi_stat.rssi;
+					dm->rssi_max_macid = i;
+				}
 			}
 
 			/*@[Send RSSI to FW]*/
@@ -132,6 +141,10 @@ void phydm_calculate_rssi_min_max(void *dm_void)
 		}
 	}
 	dm->pre_rssi_min = dm->rssi_min;
+
+	/* peers, none of them measured yet: the values of the last tick stand */
+	if (sta_cnt && !rssi_cnt)
+		return;
 
 	dm->rssi_max = (u8)rssi_max_tmp;
 	dm->rssi_min = (u8)rssi_min_tmp;
