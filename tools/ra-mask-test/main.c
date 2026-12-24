@@ -43,6 +43,8 @@ static const u16 vht_none[8];
 #define PEER_HT2_5G	0x000000000ffff030ULL	/* N 5 GHz, 2 streams, 40 MHz */
 #define PEER_G		0x0000000000000ff0ULL	/* G only */
 #define PEER_BG		0x0000000000000ff5ULL	/* B and G */
+#define PEER_VHT2_2G	0x00000000fffff015ULL	/* AC 2.4 GHz, 2 streams */
+#define PEER_HT2_2G	0x000000000ffff015ULL	/* N 2.4 GHz, 2 streams, 20 MHz */
 
 static struct rtw_ra_user_mask m_band(int band, u32 legacy, const u8 *ht, const u16 *vht, u8 lgi)
 {
@@ -185,6 +187,60 @@ static void test_one_family(void)
 	CHECK(rtw_ra_mask_band_from_user(&b, 0, rates_2g, 12, ht_none, 10, vht, 8, 0, 0) == -1);
 }
 
+/*
+ * 2.4 GHz: its band has no VHT capability, so nl80211 fills no VHT word, yet
+ * a peer there can be a VHT one (phydm's AC_2G mask). It takes the HT MCS
+ * asked for on the VHT rates of the same streams: HT MCS 8 * s + n is VHT
+ * MCS n of stream s + 1, and VHT MCS 8 and 9 of a stream follow its MCS 7.
+ */
+static void test_vht_peer_2g(void)
+{
+	struct rtw_ra_user_mask m;
+	u8 ht[10] = { 0 };
+
+	/* HT MCS 0-7, legacy left at all: stream 1 MCS 0-9 and the legacy rates */
+	ht[0] = 0xff;
+	m = m_band(0, 0xfff, ht, vht_none, 0);
+	CHECK(m.band[0].vht == (0xfffULL | (0x3ffULL << 12)));
+	CHECK(rtw_ra_mask_user_and(&m, 0, 1, PEER_VHT2_2G) == ((PEER_VHT2_2G & 0xfff) | (0x3ffULL << 12)));
+	CHECK(rtw_ra_mask_user_and(&m, 0, 0, PEER_HT2_2G) == ((PEER_HT2_2G & 0xfff) | (0xffULL << 12)));
+	/* HT MCS 8-15, no legacy rate: stream 2 MCS 0-9 only */
+	memset(ht, 0, sizeof(ht));
+	ht[1] = 0xff;
+	m = m_band(0, 0, ht, vht_none, 0);
+	CHECK(m.band[0].vht == (0x3ffULL << 22));
+	CHECK(rtw_ra_mask_user_and(&m, 0, 1, PEER_VHT2_2G) == (0x3ffULL << 22));
+	/* MCS 0-6 of four streams: without MCS 7, MCS 8 and 9 do not follow */
+	memset(ht, 0x7f, 4);
+	m = m_band(0, 0, ht, vht_none, 0);
+	CHECK(m.band[0].vht == ((0x7fULL << 12) | (0x7fULL << 22) | (0x7fULL << 32) | (0x7fULL << 42)));
+	/* MCS 7 alone of three streams: MCS 7-9 of each */
+	memset(ht, 0, sizeof(ht));
+	ht[0] = ht[1] = ht[2] = 0x80;
+	m = m_band(0, 0, ht, vht_none, 0);
+	CHECK(m.band[0].vht == ((0x380ULL << 12) | (0x380ULL << 22) | (0x380ULL << 32)));
+	/* MCS 32 and up have no stream of the layout */
+	memset(ht, 0, sizeof(ht));
+	ht[0] = 0x01;
+	ht[4] = 0xff;
+	m = m_band(0, 0, ht, vht_none, 0);
+	CHECK(m.band[0].vht == (1ULL << 12));
+	/* legacy only: both halves are the legacy rates */
+	m = m_band(0, 0x1, ht_none, vht_none, 0);
+	CHECK(m.band[0].ht == 0x1 && m.band[0].vht == 0x1);
+	CHECK(rtw_ra_mask_user_and(&m, 0, 1, PEER_VHT2_2G) == 0x1);
+	/* stream 3 only, a 2-stream VHT peer: nothing in common, it keeps its own */
+	memset(ht, 0, sizeof(ht));
+	ht[2] = 0xff;
+	m = m_band(0, 0, ht, vht_none, 0);
+	CHECK(rtw_ra_mask_user_and(&m, 0, 1, PEER_VHT2_2G) == PEER_VHT2_2G);
+	/* 5 GHz has VHT words of its own: the HT request is not mapped there */
+	ht[2] = 0;
+	ht[0] = 0xff;
+	m = m_band(1, 0, ht, vht_none, 0);
+	CHECK(m.band[1].vht == 0);
+}
+
 static void test_apply(void)
 {
 	struct rtw_ra_user_mask m;
@@ -321,6 +377,7 @@ int main(void)
 	test_layout();
 	test_refused();
 	test_one_family();
+	test_vht_peer_2g();
 	test_apply();
 	test_cleared();
 	test_gi();
