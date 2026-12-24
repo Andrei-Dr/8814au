@@ -2111,7 +2111,9 @@ u8 rtw_phydm_user_ra_sgi(struct cmn_sta_info *sta, u8 sgi)
  * Of the type rtw_run_in_thread_cmd() calls through (kCFI). In the command
  * thread, where phydm's tick walks the same table: every peer of the
  * interface that has a rate mask in the firmware gets it again, cut by the
- * user's mask now in force. A hold of the rate mask (rtw_phydm_hold ra=hold)
+ * user's mask now in force. An entry with no rate mask yet (one hooked
+ * active before its association set it up) has none in the firmware: it is
+ * registered at its association, as every peer is. A hold of the rate mask (rtw_phydm_hold ra=hold)
  * stops only phydm's tick: what the user asked for is still sent.
  */
 static void rtw_phydm_user_ra_mask_hdl(void *ctx)
@@ -2124,7 +2126,7 @@ static void rtw_phydm_user_ra_mask_hdl(void *ctx)
 
 	for (i = 0; i < ODM_ASSOCIATE_ENTRY_NUM; i++) {
 		sta = dm->phydm_sta_info[i];
-		if (!is_sta_active(sta) || sta->ra_info.disable_ra)
+		if (!is_sta_active(sta) || sta->ra_info.disable_ra || !sta->ra_info.ramask)
 			continue;
 		psta = container_of(sta, struct sta_info, cmn);
 		if (psta->padapter != adapter)
