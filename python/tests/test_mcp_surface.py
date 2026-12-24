@@ -384,6 +384,7 @@ INTENTS = {
     'iface.set_power_save': 'turn power save off on this interface',
     'adapter.wiphy_params': 'read the retry limits and RTS threshold this adapter has in force',
     'adapter.set_wiphy_params': 'change the retry limit and turn the RTS threshold off',
+    'iface.set_bitrates': 'limit which legacy bitrates and MCS this interface transmits at',
     'iface.set_mac': 'change the MAC address of this interface',
     'scan.run': 'scan for nearby access points now',
     'sta.status': 'what is the wpa_state of the station, its bssid and ssid',

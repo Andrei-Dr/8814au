@@ -62,6 +62,8 @@ PINNED = {'get_interface_enodev', 'get_interface_channel', 'get_interface_no_cha
           'scan_run',
           # adapter.set_wiphy_params: a write recorded only by its conformance case, on a module with rtw_api 1.5
           'wiphy_params',
+          # iface.set_bitrates: no rate mask was recorded, and the recording predates the typing of the bands' rates
+          'band_rates', 'tx_bitrate_mask',
           # monitor.inject: no AF_PACKET send is recorded yet; the model is the real sending loop
           # (transport_linux.run_inject) over a scripted kernel that accepts what the world does not fail, so no
           # kernel answer is invented; the recording is owed to the recorder's owner
