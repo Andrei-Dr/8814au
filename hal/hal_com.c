@@ -1344,6 +1344,7 @@ void rtw_sta_stats_reset(_adapter *adapter, struct sta_info *sta)
 
 	spin_lock_irqsave(&ctl->lock, flags);
 	_rtw_memset(&sta->sta_stats, 0, sizeof(sta->sta_stats));
+	sta->sta_stats.connected_at = get_jiffies_64();
 	/*
 	 * The RX path counts this one without ctl->lock (sta_rx_delivered()).
 	 * The memset's plain stores are no atomic64 store: where atomic64 is a

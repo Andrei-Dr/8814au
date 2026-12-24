@@ -36,6 +36,11 @@
 #define STATION_INFO_SIGNAL		BIT(NL80211_STA_INFO_SIGNAL)
 #define STATION_INFO_TX_BITRATE		BIT(NL80211_STA_INFO_TX_BITRATE)
 #define STATION_INFO_RX_BITRATE		BIT(NL80211_STA_INFO_RX_BITRATE)
+/* the 64-bit counts: nl80211 sends the 32-bit attribute beside each while it fits */
+#define STATION_INFO_RX_BYTES		BIT(NL80211_STA_INFO_RX_BYTES64)
+#define STATION_INFO_TX_BYTES		BIT(NL80211_STA_INFO_TX_BYTES64)
+#define STATION_INFO_CONNECTED_TIME	BIT(NL80211_STA_INFO_CONNECTED_TIME)
+#define STATION_INFO_BSS_PARAM		BIT(NL80211_STA_INFO_BSS_PARAM)
 #define STATION_INFO_RX_PACKETS		BIT(NL80211_STA_INFO_RX_PACKETS)
 #define STATION_INFO_TX_PACKETS		BIT(NL80211_STA_INFO_TX_PACKETS)
 #define STATION_INFO_TX_RETRIES		BIT(NL80211_STA_INFO_TX_RETRIES)
@@ -3132,6 +3137,31 @@ static void rtw_cfg80211_fill_sta_flags(_adapter *padapter, struct sta_info *pst
 }
 
 /*
+ * The AP's beacon parameters, for a station's link, as the link uses them.
+ * Left out while the DTIM period (from the AP's beacons) or the beacon
+ * interval is not known: nl80211 would report it as 0.
+ */
+static void rtw_cfg80211_fill_bss_param(_adapter *padapter, struct station_info *sinfo)
+{
+	struct mlme_ext_info *pmlmeinfo = &padapter->mlmeextpriv.mlmext_info;
+	u8 dtim = rtw_get_bcn_dtim_period(padapter);
+	u16 bcn_interval = pmlmeinfo->bcn_interval;
+
+	if (!dtim || !bcn_interval)
+		return;
+	sinfo->bss_param.flags = 0;
+	if (pmlmeinfo->ERP_enable && (pmlmeinfo->ERP_IE & RTW_ERP_INFO_USE_PROTECTION))
+		sinfo->bss_param.flags |= BSS_PARAM_FLAGS_CTS_PROT;
+	if (pmlmeinfo->preamble_mode == PREAMBLE_SHORT)
+		sinfo->bss_param.flags |= BSS_PARAM_FLAGS_SHORT_PREAMBLE;
+	if (pmlmeinfo->slotTime == SHORT_SLOT_TIME)
+		sinfo->bss_param.flags |= BSS_PARAM_FLAGS_SHORT_SLOT_TIME;
+	sinfo->bss_param.dtim_period = dtim;
+	sinfo->bss_param.beacon_interval = bcn_interval;
+	sinfo->filled |= STATION_INFO_BSS_PARAM;
+}
+
+/*
  * What get_station and dump_station report about one peer: both go through
  * here, so a field is never in one answer and missing from the other.
  * psta is NULL for a mesh peer link that has no station entry yet.
@@ -3150,6 +3180,7 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	if (sta_linked) {
 		sinfo->filled |= STATION_INFO_SIGNAL;
 		sinfo->signal = translate_percentage_to_dbm(padapter->recvpriv.signal_strength);
+		rtw_cfg80211_fill_bss_param(padapter, sinfo);
 	}
 
 	if (!psta)
@@ -3174,6 +3205,23 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	sinfo->rx_packets = sta_rx_delivered_pkts(psta);
 	sinfo->filled |= STATION_INFO_TX_PACKETS;
 	sinfo->tx_packets = psta->sta_stats.tx_pkts;
+	/*
+	 * Bytes received: the data frames as they arrived, 802.11 header
+	 * included, before the reorder window, the replay check and the
+	 * 802.1X gate (a duplicate the reorder window drops counts twice).
+	 * Bytes sent: the frames written to the USB endpoint, whether the peer
+	 * acknowledged them or not.
+	 */
+	sinfo->rx_bytes = sta_stats_read(&psta->sta_stats.rx_bytes);
+	sinfo->filled |= STATION_INFO_RX_BYTES;
+	sinfo->tx_bytes = sta_stats_read(&psta->sta_stats.tx_bytes);
+	sinfo->filled |= STATION_INFO_TX_BYTES;
+	/*
+	 * Since the entry's statistics started: the entry's making, and for a
+	 * client of an AP its association too, as the counts above.
+	 */
+	sinfo->connected_time = (u32)rtw_division64(get_jiffies_64() - sta_stats_read(&psta->sta_stats.connected_at), HZ);
+	sinfo->filled |= STATION_INFO_CONNECTED_TIME;
 
 	/*
 	 * Frames the firmware retransmitted and gave up on, asked from it

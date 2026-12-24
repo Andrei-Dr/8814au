@@ -184,6 +184,7 @@ struct	stainfo_stats	{
 	u32 tx_rpt_last_retry;	/* retransmissions */
 	systime tx_rpt_time;	/* when the firmware was last asked */
 	u32 tx_rpt_epoch;	/* which start of these statistics this is */
+	u64 connected_at;	/* jiffies_64 at that start: the station dump's connected time */
 	u8 tx_rpt_asked;	/* tx_rpt_time is set */
 	u8 tx_rpt_gave_up;	/* the last request's reports did not both come */
 	u8 tx_rpt_dead;		/* ... neither of them, or it was not handed over */
@@ -690,6 +691,30 @@ struct sta_info {
 			atomic64_inc(&(sta)->sta_stats.rx_delivered_pkts); \
 	} while (0)
 #define sta_rx_delivered_pkts(sta) ((u64)atomic64_read(&(sta)->sta_stats.rx_delivered_pkts))
+
+/*
+ * A 64-bit member of a station's statistics, written by one path without a
+ * lock and read by the station dump. On a 32-bit host a read that runs into
+ * a write in progress can pair the halves of two values (off by 4 GiB at a
+ * carry), so it reads again until two reads agree, a few times at most.
+ */
+static inline u64 sta_stats_read(const u64 *p)
+{
+#if BITS_PER_LONG == 64
+	return READ_ONCE(*p);
+#else
+	u64 v = READ_ONCE(*p), w;
+	int i;
+
+	for (i = 0; i < 4; i++) {
+		w = READ_ONCE(*p);
+		if (w == v)
+			break;
+		v = w;
+	}
+	return v;
+#endif
+}
 
 #define sta_rx_data_uc_pkts(sta) (sta->sta_stats.rx_data_pkts - sta->sta_stats.rx_data_bc_pkts - sta->sta_stats.rx_data_mc_pkts)
 #define sta_last_rx_data_uc_pkts(sta) (sta->sta_stats.last_rx_data_pkts - sta->sta_stats.last_rx_data_bc_pkts - sta->sta_stats.last_rx_data_mc_pkts)

@@ -23,6 +23,10 @@ What this driver does not do, or does only in part. Back to the [README](../READ
 - No power save in the default build (`CONFIG_POWER_SAVING = n`: no LPS, no IPS): `iw dev <if> set power_save on`
   and `iwconfig <if> power on` are refused with EOPNOTSUPP, and `get power_save` answers `off`, the radio's
   state. A build with power save takes "on" and enters LPS only as a station linked to an AP.
+- In `iw dev <if> station dump`, `rx bitrate` names no short guard interval: the chip's receive status carries
+  none, so a frame sent with it shows the long one's bitrate (about 10% low). `rx bytes` counts the data frames
+  as they arrived, before reordering and the replay check, so a duplicate the reorder window drops counts
+  twice; `rx packets` counts what reached the network stack.
 
 - Every interface the driver creates has a wiphy (phy) of its own (one wiphy for all only with
   `RTW_P2P_GROUP_INTERFACE=1`), so `iw ... interface add <name> type managed`
