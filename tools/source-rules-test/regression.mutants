@@ -5666,3 +5666,7 @@ perl s/\n#include "hal8814a_fw.h"\n/\n/
 mutant regression 3165 (sta-signal.rules): the station dump reports an unmeasured client's signal again
 file os_dep/linux/ioctl_cfg80211.c
 perl s/if \(!sta_linked && rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\) \{/if (!sta_linked) {/
+
+mutant regression 3166 (vht-cap.rules): the transmit highest-rate field takes the receive map's rate again
+file core/rtw_vht.c
+perl s/rtw_vht_cap_highest_rate\(bw, pvhtpriv->sgi_80m, pcap_mcs\)/HighestRate/

@@ -36,7 +36,7 @@ check: $(OUT)
 $(OUT): main.c vht_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
 
-vht_extract.h: extract.sh $(INC)/cmn_info/rtw_sta_info.h $(INC)/basic_types.h $(INC)/rtw_vht.h $(INC)/drv_types.h $(INC)/osdep_service.h $(CORE)/rtw_vht.c
+vht_extract.h: extract.sh $(INC)/ieee80211.h $(INC)/cmn_info/rtw_sta_info.h $(INC)/basic_types.h $(INC)/rtw_vht.h $(INC)/drv_types.h $(INC)/osdep_service.h $(CORE)/rtw_vht.c
 	sh ./extract.sh $(INC) $(CORE) > $@
 
 mutants:

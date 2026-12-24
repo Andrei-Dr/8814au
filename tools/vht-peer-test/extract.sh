@@ -48,4 +48,10 @@ piece define rtw_min "$INC/osdep_service.h"
 piece func 'void rtw_vht_nss_to_mcsmap(' "$CORE/rtw_vht.c"
 piece func "$(printf 'u64\trtw_vht_mcs_map_to_bitmap(')" "$CORE/rtw_vht.c"
 piece func 'void rtw_process_vht_op_mode_notify(' "$CORE/rtw_vht.c"
+# the highest-rate field of the capability element, with the rates it reads
+piece block 'enum MGN_RATE {' '};' "$INC/ieee80211.h"
+piece block 'const u16 VHT_MCS_DATA_RATE[3][2][30] = {' '};' "$CORE/rtw_vht.c"
+piece func "$(printf 'u8\trtw_get_vht_highest_rate(')" "$CORE/rtw_vht.c"
+piece func "$(printf 'u16\trtw_vht_mcs_to_data_rate(')" "$CORE/rtw_vht.c"
+piece func 'static u16 rtw_vht_cap_highest_rate(' "$CORE/rtw_vht.c"
 exit $fail

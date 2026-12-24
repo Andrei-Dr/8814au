@@ -219,6 +219,16 @@ u16	rtw_vht_mcs_to_data_rate(u8 bw, u8 short_GI, u8 vht_mcs_rate)
 	return VHT_MCS_DATA_RATE[bw][short_GI ? 1 : 0][((vht_mcs_rate - MGN_VHT1SS_MCS0) & 0x3f)];
 }
 
+/*
+ * A Highest Supported Data Rate field of the VHT capability element
+ * (802.11-2020 9.4.2.157.3), in Mb/s: the data rate at @bw of the highest
+ * MCS @mcs_map supports, on the highest stream it supports.
+ */
+static u16 rtw_vht_cap_highest_rate(u8 bw, u8 short_GI, u8 *mcs_map)
+{
+	return (rtw_vht_mcs_to_data_rate(bw, short_GI, rtw_get_vht_highest_rate(mcs_map)) + 1) >> 1;
+}
+
 void	rtw_vht_use_default_setting(_adapter *padapter)
 {
 	struct mlme_priv		*pmlmepriv = &padapter->mlmepriv;
@@ -961,7 +971,8 @@ u32	rtw_build_vht_cap_ie(_adapter *padapter, u8 *pbuf)
 	HighestRate = (HighestRate + 1) >> 1;
 
 	SET_VHT_CAPABILITY_ELE_MCS_RX_HIGHEST_RATE(pcap, HighestRate); /* indicate we support highest rx rate is 600Mbps. */
-	SET_VHT_CAPABILITY_ELE_MCS_TX_HIGHEST_RATE(pcap, HighestRate); /* indicate we support highest tx rate is 600Mbps. */
+	/* the transmit map's: no faster than the streams the chip transmits */
+	SET_VHT_CAPABILITY_ELE_MCS_TX_HIGHEST_RATE(pcap, rtw_vht_cap_highest_rate(bw, pvhtpriv->sgi_80m, pcap_mcs));
 
 	pbuf = rtw_set_ie(pbuf, EID_VHTCapability, 12, pcap, &len);
 
