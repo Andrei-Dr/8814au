@@ -65,28 +65,28 @@
       "version": "6f70399f71d22c23"
     },
     "references/op-counters.read.md": {
-      "updated_at": "2026-12-24T03:38:27Z",
-      "version": "29b57b4412c457d3"
+      "updated_at": "2026-12-24T17:47:30Z",
+      "version": "642f5e61918c01c2"
     },
     "references/op-counters.telemetry-examples.md": {
-      "updated_at": "2026-12-24T03:38:27Z",
-      "version": "662e6bd6ae7920fc"
+      "updated_at": "2026-12-24T17:47:30Z",
+      "version": "dca9f35a3fa94e8b"
     },
     "references/op-counters.telemetry.md": {
       "updated_at": "2026-12-20T04:07:08Z",
       "version": "0cb0b20dafa72b25"
     },
     "references/op-driver.doctor-examples.md": {
-      "updated_at": "2026-12-24T03:38:27Z",
-      "version": "aef6b33ec281bee1"
+      "updated_at": "2026-12-24T17:47:30Z",
+      "version": "d6619cb3326f10c0"
     },
     "references/op-driver.doctor.md": {
       "updated_at": "2026-12-19T20:10:59Z",
       "version": "6fc355be0c7b9492"
     },
     "references/op-driver.identity.md": {
-      "updated_at": "2026-12-24T03:38:27Z",
-      "version": "d2e58cdd6dada8bb"
+      "updated_at": "2026-12-24T17:47:30Z",
+      "version": "4b4238c214c27d6a"
     },
     "references/op-events.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -137,20 +137,20 @@
       "version": "24824b2ef17649c4"
     },
     "references/op-manifest.md": {
-      "updated_at": "2026-12-24T03:38:36Z",
-      "version": "bcbbdc757e52d15a"
+      "updated_at": "2026-12-24T17:59:24Z",
+      "version": "5bdb89d18086c72f"
     },
     "references/op-monitor.capture.md": {
       "updated_at": "2026-12-11T23:27:59Z",
       "version": "b3d43aac16be50ff"
     },
     "references/op-monitor.exchange.md": {
-      "updated_at": "2026-12-12T01:01:52Z",
-      "version": "9ffcbdf6dc6c655b"
+      "updated_at": "2026-12-24T18:07:49Z",
+      "version": "4cd0ce150f911114"
     },
     "references/op-monitor.inject.md": {
-      "updated_at": "2026-12-12T02:50:55Z",
-      "version": "5d9461f1b4c4496a"
+      "updated_at": "2026-12-24T18:07:49Z",
+      "version": "0fdd2e21846df98c"
     },
     "references/op-monitor.profile.md": {
       "updated_at": "2026-12-11T05:04:02Z",
@@ -425,8 +425,8 @@
       "version": "af5f3a6af8bcf0c2"
     },
     "references/schema-Injection.md": {
-      "updated_at": "2026-12-12T09:23:29Z",
-      "version": "556525a963e8bc81"
+      "updated_at": "2026-12-24T18:07:49Z",
+      "version": "96de460232cefa54"
     },
     "references/schema-KeyType.md": {
       "updated_at": "2026-12-12T09:23:29Z",
@@ -598,5 +598,5 @@
     }
   },
   "skill": "rtl8814au-mcp",
-  "version": "564bd21edf2a42ca"
+  "version": "aa534fd4f7d4a9b9"
 }

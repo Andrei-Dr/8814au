@@ -73,6 +73,14 @@ Parent skill: rtl8814au
     "stopped_at_deadline": {
       "description": "the call's timeout_ms stopped the loop; the rest of the plan was not sent",
       "type": "boolean"
+    },
+    "tx_times_ns": {
+      "description": "only with tx.timestamp: the software transmit stamp of each accepted frame that got one, in send order, CLOCK_REALTIME nanoseconds (SO_TIMESTAMPING, SCM_TSTAMP_SND). It is the moment the driver submitted the USB transfer that carries the frame (frames that share a transfer share it), not the time it went on the air: no retry count and no completion status come with it, and a frame the driver dropped before the submit has none (fewer stamps than sent, and a warning says how many)",
+      "items": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "type": "array"
     }
   },
   "required": [
