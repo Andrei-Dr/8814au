@@ -6957,14 +6957,21 @@ void xmit_delivery_enabled_frames(_adapter *padapter, struct sta_info *psta)
 				goto exit;
 			}
 #endif /* CONFIG_TDLS */
-			rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
+			/*
+			 * a request owed that the trigger could not send stays owed
+			 * (rtw_sa_query_release()): the station stays told, and its
+			 * next trigger takes it
+			 */
+			if (!rtw_sa_query_owes(psta)) {
+				rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
 
-			/* RTW_INFO("wakeup to xmit, qlen==0\n"); */
-			/* RTW_INFO_DUMP("update_BCNTIM, tim=", pstapriv->tim_bitmap, pstapriv->aid_bmp_len); */
-			/* upate BCN for TIM IE */
-			/* update_BCNTIM(padapter); */
-			update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
-			/* update_mask = BIT(0); */
+				/* RTW_INFO("wakeup to xmit, qlen==0\n"); */
+				/* RTW_INFO_DUMP("update_BCNTIM, tim=", pstapriv->tim_bitmap, pstapriv->aid_bmp_len); */
+				/* upate BCN for TIM IE */
+				/* update_BCNTIM(padapter); */
+				update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
+				/* update_mask = BIT(0); */
+			}
 		}
 
 	}

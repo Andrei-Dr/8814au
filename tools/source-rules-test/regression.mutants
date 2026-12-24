@@ -5647,6 +5647,22 @@ mutant regression 2528 (tdls-rx.rules): a TDLS setup request refused on a direct
 file core/rtw_tdls.c
 perl s/\n\t\t\/\*\n\t\t \* Refused on a direct link already set up: dropped unanswered,[^\n]*\n(\t\t \*[^\n]*\n)+\t\t \*\/\n\t\tif \(txmgmt\.status_code != _STATS_SUCCESSFUL_ && \(ptdls_sta->tdls_sta_state & TDLS_LINKED_STATE\)\)\n\t\t\tgoto exit;\n//
 
+mutant regression 2495 (sa-query-doze.rules): a PS-Poll that takes the last parked frame clears the TIM bit ahead of its look at a request owed
+file core/rtw_recv.c
+perl s/(\t\t\t\tif \(psta->sleepq_len == 0 && !owed\) \{\n)/\t\t\t\trtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);\n$1/
+
+mutant regression 2496 (sa-query-doze.rules): a PS-Poll whose request could not go out clears the TIM bit all the same
+file core/rtw_recv.c
+perl s/\t\t\t\t\tif \(!rtw_sa_query_owes\(psta\)\) \{\n/\t\t\t\t\tif (!rtw_sa_query_owes(psta) || psta->sleepq_len == 0) {\n/
+
+mutant regression 2497 (sa-query-doze.rules): a request owed to an entry's earlier association keeps the TIM bit of the station that has the entry now
+file core/rtw_mlme_ext.c
+perl s/owes = rtw_sa_query_is_owed\(&psta->sa_query, rtw_sta_timer_due\(psta, psta->sa_query_session\)\);/owes = rtw_sa_query_is_owed(\&psta->sa_query, 1);/
+
+mutant regression 2498 (sa-query-doze.rules): a delivery-enabled trigger whose request could not go out clears the TIM bit ahead of its look at the request owed
+file core/rtw_xmit.c
+perl s/(\t\t\tif \(!rtw_sa_query_owes\(psta\)\) \{\n)/\t\t\trtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);\n$1/
+
 mutant regression 2499 (ap-pick.rules): the pick of an AP's channel that a debug flag of a build with DFS master support makes first asks only whether the set has the channel
 file core/rtw_ap.c
 perl s/\t\t\t\t\t\t, RTW_CHF_2G \| RTW_CHF_NON_DFS \| RTW_CHF_NO_IR\n/\t\t\t\t\t\t, RTW_CHF_2G | RTW_CHF_NON_DFS\n/
@@ -5702,3 +5718,11 @@ perl s/\tpmlmeext->ap_start_no_ch = _FALSE;\n\n//
 mutant regression 2572 (ap-start.rules): a start whose command did not come back as made is failed like one that found no channel
 file core/rtw_ap.c
 perl s/\trtw_startbss_cmd\(padapter, RTW_CMDF_WAIT_ACK\);\n/\tif (rtw_startbss_cmd(padapter, RTW_CMDF_WAIT_ACK) != _SUCCESS)\n\t\tpmlmeext->ap_start_no_ch = _TRUE;\n/
+
+mutant regression 2573 (sa-query-doze.rules): a trigger answered with a QoS null clears the TIM bit of a request still owed
+file core/rtw_recv.c
+perl s/\n\t\t\t\t\t&& !rtw_sa_query_owes\(psta\);/;/
+
+mutant regression 2574 (sa-query-doze.rules): a trigger answered with a QoS null clears the TIM bit outside the xmit lock's hold
+file core/rtw_recv.c
+perl s/(\t\t\t\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n)(\t\t\t\tcleared = [^\n]*\n\t[^\n]*\n\t\t\t\tif \(cleared\)\n\t\t\t\t\trtw_tim_map_clear\([^\n]*\n)/$2$1/

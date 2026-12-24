@@ -227,5 +227,6 @@ int issue_nulldata(_adapter *padapter, unsigned char *da, unsigned int power_mod
 bool rtw_radio_on_oper_ch(_adapter *adapter);
 int issue_qos_nulldata(_adapter *padapter, unsigned char *da, u16 tid, u8 ps, int try_cnt, int wait_ms);
 int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta);
+int rtw_sa_query_owes(struct sta_info *psta);
 
 #endif

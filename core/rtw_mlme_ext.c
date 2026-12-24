@@ -11308,6 +11308,24 @@ int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta)
 	return 1;
 }
 
+/*
+ * 1 while a request of the station's procedure is owed to it
+ * (rtw_sa_query_owed()): the TIM bit that told the station of it is not
+ * cleared then. It takes psta->lock, inside the xmit lock where the
+ * sleep-queue code holds that one (pxmitpriv->lock, then psta->lock):
+ * never called in a hold of psta->lock.
+ */
+int rtw_sa_query_owes(struct sta_info *psta)
+{
+	_irqL irqL;
+	int owes;
+
+	_enter_critical_bh(&psta->lock, &irqL);
+	owes = rtw_sa_query_is_owed(&psta->sa_query, rtw_sta_timer_due(psta, psta->sa_query_session));
+	_exit_critical_bh(&psta->lock, &irqL);
+	return owes;
+}
+
 void issue_action_SA_Query(_adapter *padapter, unsigned char *raddr, unsigned char action, unsigned short tid, u8 key_type)
 {
 	u8	category = RTW_WLAN_CATEGORY_SA_QUERY;

@@ -116,4 +116,24 @@ mutant "a PS-Poll with nothing parked sends no owed request" \
 mutant "a PS-Poll with a frame parked sends the owed request" \
 	's/(\t+if \(\(rtw_end_of_queue_search\(xmitframe_phead, xmitframe_plist\)\) == _FALSE\) \{\n)/$1rtw_sa_query_release(padapter, psta);\n/' rtw_recv.c
 
+# the TIM bit of an owed request (rtw_sa_query_owes())
+mutant "the last frame a PS-Poll takes says nothing more with a request owed" \
+	's/if \(psta->sleepq_len > 0 \|\| owed\)/if (psta->sleepq_len > 0)/' rtw_recv.c
+mutant "the PS-Poll that takes the last frame clears the bit of a request owed" \
+	's/if \(psta->sleepq_len == 0 && !owed\) \{/if (psta->sleepq_len == 0) {/' rtw_recv.c
+mutant "a PS-Poll whose request could not go out clears the bit" \
+	's/\t+if \(!rtw_sa_query_owes\(psta\)\) \{\n/\t\t\t\t\tif (1) {\n/' rtw_recv.c
+mutant "a trigger whose request could not go out clears the bit" \
+	's/\t+if \(!rtw_sa_query_owes\(psta\)\) \{\n/\t\t\tif (1) {\n/'
+mutant "the bit of a request owed is never cleared at a trigger" \
+	's/\t+if \(!rtw_sa_query_owes\(psta\)\) \{\n/\t\t\tif (0) {\n/'
+mutant "the bit of a request owed is never cleared at a PS-Poll with nothing parked" \
+	's/\t+if \(!rtw_sa_query_owes\(psta\)\) \{\n/\t\t\t\t\tif (0) {\n/' rtw_recv.c
+mutant "a trigger answered with a QoS null leaves a bit nothing holds" \
+	's/cleared = psta->sleepq_len == 0 && /cleared = 0 \&\& psta->sleepq_len == 0 \&\& /' rtw_recv.c
+mutant "a trigger answered with a QoS null clears the bit of a request still owed" \
+	's/\n\t+&& !rtw_sa_query_owes\(psta\);/;/' rtw_recv.c
+mutant "a trigger answered with a QoS null clears the bit of a frame parked" \
+	's/cleared = psta->sleepq_len == 0 && /cleared = /' rtw_recv.c
+
 mv_summary

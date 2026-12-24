@@ -200,6 +200,14 @@ mutant "doze: a request owed to an earlier association handed over" $H \
 	's/(rtw_sa_query_take\(struct rtw_sa_query \*q, int live, u16 \*tid\)\n\{\n)\tif \(!live\)\n\t\trtw_sa_query_end\(q\);\n/$1/'
 mutant "doze: owed again with nothing out" $H \
 	's/\tq->owed = q->sent != 0;/\tq->owed = 1;/'
+mutant "doze: the look finds a request of an earlier association owed" $H \
+	's/return live && q->owed && q->sent;/return q->owed \&\& q->sent;/'
+mutant "doze: the look finds a mark with nothing on record owed" $H \
+	's/return live && q->owed && q->sent;/return live \&\& q->owed;/'
+mutant "doze: the look finds a request handed over owed" $H \
+	's/return live && q->owed && q->sent;/return live \&\& q->sent;/'
+mutant "doze: the look takes the request it finds" $H \
+	's/(rtw_sa_query_is_owed\()const (struct rtw_sa_query \*q, int live\)\n\{\n)\treturn live && q->owed && q->sent;/$1$2\tint o = live \&\& q->owed \&\& q->sent;\n\n\t((struct rtw_sa_query *)q)->owed = 0;\n\treturn o;/'
 mutant "clock: an awake station waits on its listen interval" $H \
 	's/\tif \(!owed\)\n\t\treturn RTW_SA_QUERY_RETRY_MS;\n\ttu = li \* bi;/\ttu = li * bi;/'
 mutant "clock: a listen interval of 0 read as 0" $H \

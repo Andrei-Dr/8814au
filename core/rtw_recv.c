@@ -1059,6 +1059,11 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 				/* process received triggered frame */
 				xmit_delivery_enabled_frames(padapter, psta);
 			} else {
+				struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+				struct sta_priv *pstapriv = &padapter->stapriv;
+				_irqL irqL;
+				bool cleared;
+
 				/*
 				 * issue one qos null frame with More data bit = 0 and the EOSP bit set (=1),
 				 * only on the operating channel (rtw_radio_on_oper_ch()): a trigger taken
@@ -1066,6 +1071,24 @@ void process_wmmps_data(_adapter *padapter, union recv_frame *precv_frame, struc
 				 */
 				if (rtw_radio_on_oper_ch(padapter) == _TRUE)
 					issue_qos_nulldata(padapter, psta->cmn.mac_addr, (u16)tid, 0, 0, 0);
+
+				/*
+				 * Nothing parked: the TIM bit told it of an SA Query request owed
+				 * (rtw_sa_query_owed()), or asked it for a frame to show it is
+				 * still there (expire_timeout_chk()). It is cleared once no
+				 * request is owed, as a PS-Poll that finds nothing parked clears
+				 * it: a station whose categories all deliver on a trigger never
+				 * polls, and would be told of traffic at every beacon until it
+				 * woke.
+				 */
+				_enter_critical_bh(&pxmitpriv->lock, &irqL);
+				cleared = psta->sleepq_len == 0 && rtw_tim_map_is_set(padapter, pstapriv->tim_bitmap, psta->cmn.aid)
+					&& !rtw_sa_query_owes(psta);
+				if (cleared)
+					rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
+				_exit_critical_bh(&pxmitpriv->lock, &irqL);
+				if (cleared)
+					update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
 			}
 		}
 
@@ -1896,6 +1919,7 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 			_list	*xmitframe_plist, *xmitframe_phead;
 			struct xmit_frame *pxmitframe = NULL;
 			struct xmit_priv *pxmitpriv = &padapter->xmitpriv;
+			int owed;
 
 			/* _enter_critical_bh(&psta->sleep_q.lock, &irqL); */
 			_enter_critical_bh(&pxmitpriv->lock, &irqL);
@@ -1912,7 +1936,14 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 
 				psta->sleepq_len--;
 
-				if (psta->sleepq_len > 0)
+				/*
+				 * an SA Query request owed to it (rtw_sa_query_owed()) is the
+				 * next frame it gets: the last parked one says there is more,
+				 * and the TIM bit stays, so the station polls again for it
+				 */
+				owed = psta->sleepq_len == 0 && rtw_sa_query_owes(psta);
+
+				if (psta->sleepq_len > 0 || owed)
 					pxmitframe->attrib.mdata = 1;
 				else
 					pxmitframe->attrib.mdata = 0;
@@ -1930,7 +1961,7 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 #endif
 				rtw_hal_xmitframe_enqueue(padapter, pxmitframe);
 
-				if (psta->sleepq_len == 0) {
+				if (psta->sleepq_len == 0 && !owed) {
 					rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
 
 					/* RTW_INFO("after handling ps-poll\n"); */
@@ -1968,11 +1999,14 @@ sint validate_recv_ctrl_frame(_adapter *padapter, union recv_frame *precv_frame)
 						psta->sleepq_len = 0;
 					}
 
-					rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
+					/* a request owed that could not go out stays owed (rtw_sa_query_release()): the station stays told */
+					if (!rtw_sa_query_owes(psta)) {
+						rtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);
 
-					/* upate BCN for TIM IE */
-					/* update_BCNTIM(padapter); */
-					update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
+						/* upate BCN for TIM IE */
+						/* update_BCNTIM(padapter); */
+						update_beacon(padapter, _TIM_IE_, NULL, _TRUE, 0);
+					}
 				}
 			}
 		}

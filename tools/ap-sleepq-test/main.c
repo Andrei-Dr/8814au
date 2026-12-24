@@ -24,6 +24,13 @@ static int pkts_freed, beacons, bmc_cmds, nulls, seq_no, held;
 static char tx_log[64];
 static unsigned int tx_logged;
 static int released_awake;
+/*
+ * The module's record of a request owed to a station (rtw_sa_query_owed()),
+ * per entry, in the cases that model it (owe_model); release_fails: the
+ * release finds no frame to send it in, and the request stays owed.
+ */
+static int owe_model, release_fails;
+static u8 owes[NUM_STA];
 
 static void tx_log_add(char what)
 {
@@ -162,9 +169,20 @@ int issue_qos_nulldata(_adapter *padapter, unsigned char *da, u16 tid, u8 ps, in
 int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta)
 {
 	(void)padapter;
+	if (owe_model) {
+		if (!owes[psta - stas] || release_fails)
+			return 0;
+		owes[psta - stas] = 0;
+	}
 	tx_log_add('R');
 	released_awake = !(psta->state & WIFI_SLEEP_STATE);
 	return 1;
+}
+
+/* the module's look at its record: a request owed to the station */
+int rtw_sa_query_owes(struct sta_info *psta)
+{
+	return owe_model && owes[psta - stas];
 }
 
 /* while a scan has the radio away from the operating channel */
@@ -229,6 +247,8 @@ static void reset(void)
 	memset(tx_log, 0, sizeof(tx_log));
 	tx_logged = 0;
 	released_awake = 0;
+	owe_model = release_fails = 0;
+	memset(owes, 0, sizeof(owes));
 }
 
 /* an associated station; uapsd: its delivery-enabled categories (bit 0 vo, 1 vi, 2 bk, 3 be) */
@@ -809,27 +829,228 @@ static void owed_release(void)
 	pspoll(s);
 	CHECK(!strcmp(tx_log, "RN") && !tim(s), "a PS-Poll with nothing parked: sent %s, TIM %d", tx_log, tim(s));
 
-	/*
-	 * A PS-Poll with a frame parked: the frame. The poll that takes the
-	 * last one clears the TIM bit, so the next poll is answered with
-	 * nothing and the request waits for the next try, which tells the
-	 * station again (the limit with data parked: one try per drain).
-	 */
+	invariant("polls");
+}
+
+/*
+ * The TIM bit that tells a dozing station of a request owed to it
+ * (rtw_sa_query_owed()) is not cleared while the request is owed. A PS-Poll
+ * that takes the last parked frame marks it More Data and keeps the bit,
+ * so the station polls again and gets the request; a poll whose request
+ * could not go out keeps the bit too. With nothing owed, the poll that
+ * empties the queue clears the bit, and its frame has no More Data.
+ */
+static void owed_tim_pspoll(void)
+{
+	struct sta_info *s;
+
+	/* the last parked frame, a request owed: the frame with More Data, the bit kept */
 	reset();
+	owe_model = 1;
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	tx(s, 0);
+	owes[4] = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "F") && nsent == 1 && sent[0].mdata == 1 && tim(s),
+	      "the last parked frame, a request owed: sent %s, More Data %d, TIM %d", tx_log, nsent ? sent[0].mdata : -1, tim(s));
+	/* the next poll: the request, the null, and the bit cleared */
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "RN") && !owes[4] && !tim(s), "the poll behind the last frame: sent %s, TIM %d", tx_log, tim(s));
+	invariant("a request owed behind the last frame");
+
+	/* frames still parked behind the one a poll takes: More Data and the bit, owed or not */
+	reset();
+	owe_model = 1;
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	tx(s, 0);
+	tx(s, 0);
+	owes[4] = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "F") && nsent == 1 && sent[0].mdata == 1 && tim(s),
+	      "a frame of two, a request owed: sent %s, TIM %d", tx_log, tim(s));
+
+	/* nothing owed: the last frame without More Data, the bit cleared */
+	reset();
+	owe_model = 1;
 	s = station(4, 0);
 	stop_sta_xmit(&ad, s);
 	tx(s, 0);
 	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
 	log_clear();
 	pspoll(s);
-	CHECK(!strcmp(tx_log, "F") && !tim(s), "a PS-Poll with a frame parked: sent %s, TIM %d", tx_log, tim(s));
+	CHECK(!strcmp(tx_log, "F") && nsent == 1 && sent[0].mdata == 0 && !tim(s),
+	      "the last parked frame, nothing owed: sent %s, More Data %d, TIM %d", tx_log, nsent ? sent[0].mdata : -1, tim(s));
 	log_clear();
 	pspoll(s);
-	CHECK(tx_logged == 0, "a PS-Poll after the drain, the TIM bit clear: sent %s", tx_log);
+	CHECK(tx_logged == 0, "a poll behind the last frame, nothing owed, the bit clear: sent %s", tx_log);
+
+	/* nothing parked, the request could not go out: the bit kept, the request owed; the next poll takes it */
+	reset();
+	owe_model = 1;
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	owes[4] = 1;
+	release_fails = 1;
 	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
 	pspoll(s);
-	CHECK(!strcmp(tx_log, "RN"), "the next PS-Poll, nothing parked: sent %s", tx_log);
-	invariant("polls");
+	CHECK(owes[4] && tim(s), "a poll whose request could not go out: owed %d, TIM %d", owes[4], tim(s));
+	release_fails = 0;
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "RN") && !owes[4] && !tim(s), "the poll behind it: sent %s, TIM %d", tx_log, tim(s));
+
+	/* nothing parked, nothing owed: the null, the bit cleared */
+	reset();
+	owe_model = 1;
+	s = station(4, 0);
+	stop_sta_xmit(&ad, s);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	pspoll(s);
+	CHECK(!strcmp(tx_log, "N") && !tim(s), "a poll with nothing parked or owed: sent %s, TIM %d", tx_log, tim(s));
+	invariant("polls with a request owed");
+}
+
+/*
+ * A trigger of a delivery-enabled category whose request could not go out
+ * (rtw_sa_query_release()): the last delivery-enabled frame leaves the TIM
+ * bit set while the request is owed, so the next trigger takes it. With
+ * nothing owed, that frame clears the bit as before.
+ */
+static void owed_tim_trigger(void)
+{
+	struct sta_info *s;
+
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	tx(s, 6);
+	owes[2] = 1;
+	release_fails = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "F") && owes[2] && tim(s), "a trigger whose request could not go out: sent %s, owed %d, TIM %d",
+	      tx_log, owes[2], tim(s));
+	invariant("a trigger whose request could not go out");
+	/* the next trigger: the request, then the QoS null */
+	release_fails = 0;
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "RQ") && !owes[2], "the trigger behind it: sent %s, owed %d", tx_log, owes[2]);
+
+	/* nothing owed: the last delivery-enabled frame clears the bit */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	tx(s, 6);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "F") && !tim(s), "a trigger, nothing owed: sent %s, TIM %d", tx_log, tim(s));
+	invariant("triggers with a request owed");
+}
+
+/*
+ * A delivery-enabled trigger with nothing parked for those categories is
+ * answered with a QoS null. The TIM bit then told the station of a request
+ * owed (rtw_sa_query_owed()), or asked it for a frame to show it is still
+ * there (the expire check): once no request is owed (sent, the procedure
+ * over, or none ever) and nothing at all is parked, the trigger clears it,
+ * or a station whose categories all deliver on a trigger, which never
+ * polls, would be told of traffic at every beacon. A request still owed,
+ * or a frame parked in a category that is polled for, keeps it.
+ */
+static void owed_tim_qosnull(void)
+{
+	struct sta_info *s;
+
+	/* the request goes out with the QoS null: the bit cleared */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	owes[2] = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "RQ") && !tim(s), "a trigger with nothing parked, its request sent: sent %s, TIM %d", tx_log, tim(s));
+	invariant("a trigger that takes the request");
+
+	/* the request kept by a trigger whose release failed, taken by the next one: the bit cleared then */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	tx(s, 6);
+	owes[2] = 1;
+	release_fails = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	rx_trigger(s, 6);
+	release_fails = 0;
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "RQ") && !tim(s), "the trigger that takes a kept request: sent %s, TIM %d", tx_log, tim(s));
+
+	/* the procedure over while the station dozed, or the bit set by the expire check: nothing owed, nothing parked, the bit cleared */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "Q") && !tim(s), "a trigger with nothing parked or owed: sent %s, TIM %d", tx_log, tim(s));
+
+	/* the release fails: the request owed, the bit kept */
+	reset();
+	owe_model = 1;
+	s = station(2, 0xf);
+	s->qos_option = 1;
+	s->qos_info = 0xf;
+	stop_sta_xmit(&ad, s);
+	owes[2] = 1;
+	release_fails = 1;
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "Q") && owes[2] && tim(s), "a trigger whose request could not go out, nothing parked: sent %s, TIM %d",
+	      tx_log, tim(s));
+
+	/* a frame parked in a category that is polled for: the bit kept */
+	reset();
+	owe_model = 1;
+	s = station(2, 0x1);
+	s->qos_option = 1;
+	s->qos_info = 0x1;
+	stop_sta_xmit(&ad, s);
+	tx(s, 0);
+	rtw_tim_map_set(&ad, ad.stapriv.tim_bitmap, s->cmn.aid);
+	log_clear();
+	rx_trigger(s, 6);
+	CHECK(!strcmp(tx_log, "Q") && tim(s) && s->sleepq_len == 1, "a trigger with a polled-for frame parked: sent %s, TIM %d",
+	      tx_log, tim(s));
+	invariant("triggers answered with a QoS null");
 }
 
 int main(void)
@@ -850,6 +1071,9 @@ int main(void)
 	retired_sleeper();
 	group();
 	owed_release();
+	owed_tim_pspoll();
+	owed_tim_trigger();
+	owed_tim_qosnull();
 	reset();
 	free(stas);
 	printf("ap-sleepq-test: %d checks, %d failed\n", checks, fails);

@@ -1170,9 +1170,11 @@ void addba_timer_hdl(void *ctx);
 void sa_query_timer_hdl(void *ctx);
 void rtw_sa_query_wake(_adapter *adapter);
 int rtw_sa_query_release(_adapter *padapter, struct sta_info *psta);
+int rtw_sa_query_owes(struct sta_info *psta);
 #else
 #define rtw_sa_query_wake(adapter) do {} while (0)
 #define rtw_sa_query_release(padapter, psta) do {} while (0)
+#define rtw_sa_query_owes(psta) 0
 #endif /* CONFIG_IEEE80211W */
 #if 0
 void reauth_timer_hdl(_adapter *padapter);

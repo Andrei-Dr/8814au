@@ -429,6 +429,17 @@ static inline void rtw_sa_query_owe_again(struct rtw_sa_query *q)
 }
 
 /*
+ * 1 while a request is owed to the station: the TIM bit that told it of
+ * the request is not cleared then (rtw_sa_query_owes()). A look only,
+ * unlike rtw_sa_query_take(): it changes nothing, and a request of an
+ * earlier association is not owed.
+ */
+static inline int rtw_sa_query_is_owed(const struct rtw_sa_query *q, int live)
+{
+	return live && q->owed && q->sent;
+}
+
+/*
  * The wait for an answer to a request (ms): RTW_SA_QUERY_RETRY_MS, and
  * while the request is owed to a dozing station a fifth of the time that
  * station may doze, if that is longer. That time is its listen interval in
