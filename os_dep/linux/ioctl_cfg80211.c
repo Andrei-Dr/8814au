@@ -3132,7 +3132,8 @@ static void rtw_cfg80211_fill_sta_info(_adapter *padapter, struct sta_info *psta
 	if (!psta)
 		return;
 
-	if (!sta_linked) {
+	/* a client none of whose frames was measured yet has no signal to report (-1 would read as -101 dBm) */
+	if (!sta_linked && rtw_rssi_known(psta->cmn.rssi_stat.rssi)) {
 		sinfo->filled |= STATION_INFO_SIGNAL;
 		sinfo->signal = translate_percentage_to_dbm(psta->cmn.rssi_stat.rssi);
 	}

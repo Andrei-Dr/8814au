@@ -5662,3 +5662,7 @@ perl s/(\trtw_vht_nss_to_mcsmap\(GET_HAL_TX_NSS\(padapter\), pcap_mcs, pvhtpriv-
 mutant regression 3164 (fw-image.rules): the file of the firmware images no longer includes its header
 file hal/rtl8814a/hal8814a_fw.c
 perl s/\n#include "hal8814a_fw.h"\n/\n/
+
+mutant regression 3165 (sta-signal.rules): the station dump reports an unmeasured client's signal again
+file os_dep/linux/ioctl_cfg80211.c
+perl s/if \(!sta_linked && rtw_rssi_known\(psta->cmn\.rssi_stat\.rssi\)\) \{/if (!sta_linked) {/
