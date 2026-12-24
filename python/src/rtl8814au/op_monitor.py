@@ -190,8 +190,12 @@ def _tx_plan(ctx, what, ifname, frames, pcap, tx):
                              hint='tune it first with iface.set_channel {"ifname": "%s", "freq": <MHz>, "width": '
                                   '<MHz>}' % ifname)
     band, flags = _band_of(ctx, i['wiphy'], freq)
-    ntx = _inject.check_tx(tx if tx is not None else {}, band, _width_mhz(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'),
-                                                                          ifname, what))
+    width = _width_mhz(ctx, a.get('NL80211_ATTR_CHANNEL_WIDTH'), ifname, what)
+    ntx = _inject.check_tx(tx if tx is not None else {}, band, width)
+    # what the driver reads and passes over is sent all the same and counted (api/radiotap.json tx.ignored)
+    for request, why in _inject.ignored_requests(ntx, dot11, width, ctx.manifest.radiotap['tx']):
+        ctx.warnings.append('tx asks for %s, which the driver passes over: %s; it counts each such frame in '
+                            'tx_inject_req_ignored (tx.ignored request %s)' % (request, why, request))
     header = _inject.build_tx_header(ntx)
     buffers = [header + f for f in dot11]
     _check_mtu(ctx, what, ifname, max(len(b) for b in buffers), len(header))

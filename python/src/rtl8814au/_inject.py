@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Andrei (https://github.com/Andrei-Dr) and contributors
 """The radiotap TX header of an injected frame: builder, validator, and the reading of frame sources.
 
-monitor.inject asks for a transmit vector as a small dict (the five keys of TX_KEYS) and this module turns it
+monitor.inject asks for a transmit vector as a small dict (the keys of TX_KEYS) and this module turns it
 into the radiotap header the driver's injection path reads (api/radiotap.json tx.fields: flags, tx_flags,
 data_retries, rate, mcs, vht) and refuses everything it cannot express. check_tx answers the normalized dict
 (every key present, the asked sub-fields filled with their defaults) and build_tx_header writes that: a field
@@ -29,6 +29,8 @@ IEEE80211_RADIOTAP_EXT = 31              # include/net/ieee80211_radiotap.h (ano
 # include/net/ieee80211_radiotap.h, enum ieee80211_radiotap_flags
 IEEE80211_RADIOTAP_F_FCS = 0x10          # include/net/ieee80211_radiotap.h
 # include/net/ieee80211_radiotap.h, enum ieee80211_radiotap_tx_flags
+IEEE80211_RADIOTAP_F_TX_CTS = 0x0002     # include/net/ieee80211_radiotap.h
+IEEE80211_RADIOTAP_F_TX_RTS = 0x0004     # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_F_TX_NOACK = 0x0008   # include/net/ieee80211_radiotap.h
 
 # include/net/ieee80211_radiotap.h, enum ieee80211_radiotap_mcs_have
@@ -39,6 +41,8 @@ IEEE80211_RADIOTAP_MCS_HAVE_FEC = 0x10   # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_MCS_HAVE_STBC = 0x20  # include/net/ieee80211_radiotap.h
 # include/net/ieee80211_radiotap.h, enum ieee80211_radiotap_mcs_flags
 IEEE80211_RADIOTAP_MCS_BW_40 = 0x01      # include/net/ieee80211_radiotap.h
+IEEE80211_RADIOTAP_MCS_BW_20L = 0x02     # include/net/ieee80211_radiotap.h
+IEEE80211_RADIOTAP_MCS_BW_20U = 0x03     # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_MCS_SGI = 0x04        # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_MCS_FEC_LDPC = 0x10   # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_MCS_STBC_SHIFT = 5    # include/net/ieee80211_radiotap.h
@@ -47,6 +51,8 @@ IEEE80211_RADIOTAP_MCS_STBC_SHIFT = 5    # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_VHT_KNOWN_STBC = 0x0001       # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_VHT_KNOWN_GI = 0x0004         # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_VHT_KNOWN_BANDWIDTH = 0x0040  # include/net/ieee80211_radiotap.h
+IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID = 0x0080   # include/net/ieee80211_radiotap.h
+IEEE80211_RADIOTAP_VHT_KNOWN_PARTIAL_AID = 0x0100  # include/net/ieee80211_radiotap.h
 # include/net/ieee80211_radiotap.h, enum ieee80211_radiotap_vht_flags
 IEEE80211_RADIOTAP_VHT_FLAG_STBC = 0x01          # include/net/ieee80211_radiotap.h
 IEEE80211_RADIOTAP_VHT_FLAG_SGI = 0x04           # include/net/ieee80211_radiotap.h
@@ -56,13 +62,23 @@ IEEE80211_RADIOTAP_CODING_LDPC_USER0 = 0x01      # include/net/ieee80211_radiota
 # what the SDK writes into the known word of the VHT field: it always says STBC, GI and bandwidth
 _VHT_KNOWN = (IEEE80211_RADIOTAP_VHT_KNOWN_STBC | IEEE80211_RADIOTAP_VHT_KNOWN_GI
               | IEEE80211_RADIOTAP_VHT_KNOWN_BANDWIDTH)
-# the bandwidth byte of the VHT field: 0, 1, 4 for 20, 40, 80 MHz (the driver refuses every other value,
-# the sideband encodings and 160 MHz alike, core/rtw_xmit.c rtw_inject_resolve_rate)
+# the bandwidth byte of the VHT field: 0, 1, 4 for 20, 40, 80 MHz (the driver refuses 160 MHz and its
+# sidebands, core/rtw_xmit.c rtw_inject_resolve_rate)
 _VHT_BW_BYTE = {20: 0, 40: 1, 80: 4}
+# a narrower VHT frame in a part of the tuned channel, (bw, sideband, tuned width) -> the bandwidth byte: a 20 MHz
+# frame in a half of 40 MHz (2, 3) or a quarter of 80 MHz (7..10), a 40 MHz frame in a half of 80 MHz (5, 6); the
+# driver refuses a part the tuning does not have (rtw_inject_resolve_rate)
+_VHT_PART_BYTE = {(20, 'lower', 40): 2, (20, 'upper', 40): 3, (40, 'lower', 80): 5, (40, 'upper', 80): 6,
+                  (20, 'll', 80): 7, (20, 'lu', 80): 8, (20, 'ul', 80): 9, (20, 'uu', 80): 10}
+# the protection a header asks for ahead of the frame (TX_FLAGS): RTS/CTS or CTS-to-self
+_PROTECT = {'rts': IEEE80211_RADIOTAP_F_TX_RTS, 'cts': IEEE80211_RADIOTAP_F_TX_CTS}
 
-TX_KEYS = ('rate_kbps', 'mcs', 'vht', 'no_ack', 'retries')
-MCS_KEYS = ('index', 'bw', 'sgi', 'ldpc', 'stbc')
-VHT_KEYS = ('mcs', 'nss', 'bw', 'sgi', 'ldpc', 'stbc')
+TX_KEYS = ('rate_kbps', 'mcs', 'vht', 'no_ack', 'retries', 'protect')
+MCS_KEYS = ('index', 'bw', 'sgi', 'ldpc', 'stbc', 'sideband')
+VHT_KEYS = ('mcs', 'nss', 'bw', 'sgi', 'ldpc', 'stbc', 'sideband', 'group_id', 'partial_aid')
+# the widths of the VHT field's group id (u8) and partial AID (u16): what a header can carry at all
+GROUP_ID_FIELD_MAX = 0xff
+PARTIAL_AID_FIELD_MAX = 0xffff
 # the rates the driver takes in the RATE field (rtw_inject_legacy_rate, core/rtw_xmit.c): 1/2/5.5/11 Mbit/s
 # CCK and 6..54 Mbit/s OFDM, in the order the refusal names them
 LEGACY_RATES = (1000, 2000, 5500, 11000, 6000, 9000, 12000, 18000, 24000, 36000, 48000, 54000)
@@ -115,8 +131,18 @@ def _check_mcs(mcs, width_mhz):
     if stbc and stbc != streams:
         raise _bad('tx.mcs.stbc %d: STBC carries the frame on all its streams (%d for MCS %d), or 0 to say none'
                    % (stbc, streams, index))
+    # 20L / 20U: a 20 MHz frame in the lower or upper half of a 40 MHz channel. The driver places it there while
+    # tuned to 40 MHz and sends it on the primary channel otherwise, counting the request as not done
+    sideband = mcs.get('sideband')
+    if sideband is not None:
+        if sideband not in ('lower', 'upper'):
+            raise _bad("tx.mcs.sideband %r: an HT frame is placed in the 'lower' or 'upper' half of 40 MHz"
+                       % (sideband,))
+        if bw != 20:
+            raise _bad('tx.mcs.sideband %r with bw %d: only a 20 MHz frame is placed in a half of 40 MHz'
+                       % (sideband, bw))
     return {'index': index, 'bw': bw, 'sgi': _flag(mcs.get('sgi', False), 'mcs.sgi'),
-            'ldpc': _flag(mcs.get('ldpc', False), 'mcs.ldpc'), 'stbc': stbc}
+            'ldpc': _flag(mcs.get('ldpc', False), 'mcs.ldpc'), 'stbc': stbc, 'sideband': sideband}
 
 
 def _check_vht(vht, band, width_mhz):
@@ -141,8 +167,23 @@ def _check_vht(vht, band, width_mhz):
         raise _bad('tx.vht: VHT MCS 9 at 20 MHz is defined for 3 streams only, not %d' % (nss,))
     if mcs == 6 and bw == 80 and nss == 3:
         raise _bad('tx.vht: VHT MCS 6 at 80 MHz is not defined for 3 streams')
+    sideband = vht.get('sideband')
+    if sideband is not None and (bw, sideband, width_mhz) not in _VHT_PART_BYTE:
+        parts = sorted('%r (bw %d on %d MHz)' % (s, b, w) for b, s, w in _VHT_PART_BYTE if w == width_mhz)
+        raise _bad('tx.vht.sideband %r with bw %d: the %d MHz channel this interface is tuned to has %s (the '
+                   'driver refuses a part the tuning does not have)'
+                   % (sideband, bw, width_mhz, ', '.join(parts) if parts else 'no part to place a frame in'))
+    group_id = vht.get('group_id')
+    if group_id is not None:
+        group_id = _whole(group_id, 0, GROUP_ID_FIELD_MAX, 'vht.group_id',
+                          'the VHT field carries a group id of 0 to %d' % GROUP_ID_FIELD_MAX)
+    partial_aid = vht.get('partial_aid')
+    if partial_aid is not None:
+        partial_aid = _whole(partial_aid, 0, PARTIAL_AID_FIELD_MAX, 'vht.partial_aid',
+                             'the VHT field carries a partial AID of 0 to %d' % PARTIAL_AID_FIELD_MAX)
     return {'mcs': mcs, 'nss': nss, 'bw': bw, 'sgi': _flag(vht.get('sgi', False), 'vht.sgi'),
-            'ldpc': _flag(vht.get('ldpc', False), 'vht.ldpc'), 'stbc': _flag(vht.get('stbc', False), 'vht.stbc')}
+            'ldpc': _flag(vht.get('ldpc', False), 'vht.ldpc'), 'stbc': _flag(vht.get('stbc', False), 'vht.stbc'),
+            'sideband': sideband, 'group_id': group_id, 'partial_aid': partial_aid}
 
 
 def check_tx(tx, band, width_mhz):
@@ -150,8 +191,10 @@ def check_tx(tx, band, width_mhz):
     '5ghz') and its tuned WIDTH_MHZ: every key present, each sub-field filled with its default. Anything the
     driver cannot send as asked is invalid_argument naming the bad part: an unknown key, two rate kinds, a
     rate off the twelve, CCK on 5 GHz, an MCS or VHT value out of range or wider than the tuned channel, the
-    VHT combinations IEEE leaves undefined, no_ack together with retries, a retry count past the 6-bit
-    descriptor field."""
+    VHT combinations IEEE leaves undefined, a VHT sideband the tuned width does not have, no_ack together
+    with retries, a retry count past the 6-bit descriptor field. What the driver takes and passes over (an RTS
+    no station answers, an HT half off a 40 MHz tuning, a group id past the descriptor's field) is not
+    refused: ignored_requests() names it."""
     if not isinstance(tx, dict):
         raise _bad('tx %r is not an object of the fields it takes (%s)' % (tx, ', '.join(TX_KEYS)))
     _unknown(tx, TX_KEYS, 'tx')
@@ -173,10 +216,56 @@ def check_tx(tx, band, width_mhz):
     if no_ack and retries is not None:
         raise _bad('tx.no_ack and tx.retries exclude each other: no_ack is one attempt that expects no ACK, '
                    'retries counts attempts up to one')
+    protect = tx.get('protect')
+    if protect is not None and protect not in _PROTECT:
+        raise _bad("tx.protect %r: the protection sent ahead of the frame is 'rts' (RTS/CTS) or 'cts' "
+                   "(CTS-to-self)" % (protect,))
     return {'rate_kbps': rate,
             'mcs': _check_mcs(tx['mcs'], width_mhz) if 'mcs' in tx else None,
             'vht': _check_vht(tx['vht'], band, width_mhz) if 'vht' in tx else None,
-            'no_ack': no_ack, 'retries': retries}
+            'no_ack': no_ack, 'retries': retries, 'protect': protect}
+
+
+def _group_addressed(frame):
+    """Is the receiver (addr1) of the 802.11 FRAME a group address, or does the frame not name one?"""
+    return len(frame) < 10 or bool(frame[4] & 0x01)
+
+
+def ignored_requests(ntx, frames, width_mhz, facts):
+    """What the driver will read in the header of the normalized NTX and not carry out, for the FRAMES it goes
+    with on a channel of WIDTH_MHZ, by FACTS (api/radiotap.json tx): each as (request, why), a request of
+    tx.ignored only, in the order of that list. The frame still goes out, without it, and the driver counts it
+    (ethtool tx_inject_req_ignored); nothing here refuses."""
+    listed = [x['request'] for x in facts.get('ignored', [])]
+    limits = facts.get('limits', {})
+    out = []
+    if ntx.get('protect') == 'rts':
+        why = []
+        if ntx.get('no_ack'):
+            why.append('the frame is sent with no_ack')
+        group = sum(1 for f in frames if _group_addressed(f))
+        if group:
+            why.append('%d of the %d frames %s to a group address or name no receiver'
+                       % (group, len(frames), 'is sent' if group == 1 else 'are sent'))
+        if why:
+            out.append(('rts', 'an RTS no station would answer (%s): those frames go without it'
+                        % ' and '.join(why)))
+    mcs = ntx.get('mcs')
+    if mcs is not None and mcs.get('sideband') is not None and width_mhz != 40:
+        out.append(('subchannel', 'an HT %s half on a %d MHz channel: the frame goes on the primary channel'
+                    % (mcs['sideband'], width_mhz)))
+    vht = ntx.get('vht')
+    if vht is not None:
+        gmax, pmax = limits.get('group_id_max'), limits.get('partial_aid_max')
+        over = []
+        if vht.get('group_id') is not None and gmax is not None and vht['group_id'] > gmax:
+            over.append('group id %d past %d' % (vht['group_id'], gmax))
+        if vht.get('partial_aid') is not None and pmax is not None and vht['partial_aid'] > pmax:
+            over.append('partial AID %d past %d' % (vht['partial_aid'], pmax))
+        if over:
+            out.append(('vht_group', 'a %s, wider than the descriptor\'s field: both go as zero' % ' and '.join(over)))
+    order = {r: i for i, r in enumerate(listed)}
+    return sorted([x for x in out if x[0] in order], key=lambda x: order[x[0]])
 
 
 def build_tx_header(tx):
@@ -186,8 +275,9 @@ def build_tx_header(tx):
     fields = []
     if tx.get('rate_kbps') is not None:
         fields.append((IEEE80211_RADIOTAP_RATE, 1, struct.pack('<B', tx['rate_kbps'] // 500)))
-    if tx.get('no_ack'):
-        fields.append((IEEE80211_RADIOTAP_TX_FLAGS, 2, struct.pack('<H', IEEE80211_RADIOTAP_F_TX_NOACK)))
+    tx_flags = (IEEE80211_RADIOTAP_F_TX_NOACK if tx.get('no_ack') else 0) | _PROTECT.get(tx.get('protect'), 0)
+    if tx_flags:
+        fields.append((IEEE80211_RADIOTAP_TX_FLAGS, 2, struct.pack('<H', tx_flags)))
     if tx.get('retries') is not None:
         fields.append((IEEE80211_RADIOTAP_DATA_RETRIES, 1, struct.pack('<B', tx['retries'])))
     mcs = tx.get('mcs')
@@ -195,6 +285,8 @@ def build_tx_header(tx):
         known = (IEEE80211_RADIOTAP_MCS_HAVE_MCS | IEEE80211_RADIOTAP_MCS_HAVE_BW
                  | IEEE80211_RADIOTAP_MCS_HAVE_GI)
         flags = IEEE80211_RADIOTAP_MCS_BW_40 if mcs['bw'] == 40 else 0
+        if mcs.get('sideband') is not None:
+            flags = IEEE80211_RADIOTAP_MCS_BW_20L if mcs['sideband'] == 'lower' else IEEE80211_RADIOTAP_MCS_BW_20U
         if mcs['sgi']:
             flags |= IEEE80211_RADIOTAP_MCS_SGI
         if mcs['ldpc']:
@@ -212,9 +304,18 @@ def build_tx_header(tx):
         if vht['stbc']:
             flags |= IEEE80211_RADIOTAP_VHT_FLAG_STBC
         coding = IEEE80211_RADIOTAP_CODING_LDPC_USER0 if vht['ldpc'] else 0
+        known = _VHT_KNOWN
+        bw = _VHT_BW_BYTE[vht['bw']]
+        if vht.get('sideband') is not None:
+            # the part was checked against the tuned width by check_tx: its byte is the one of that width
+            bw = next(v for (b, s, _), v in sorted(_VHT_PART_BYTE.items()) if b == vht['bw'] and s == vht['sideband'])
+        if vht.get('group_id') is not None:
+            known |= IEEE80211_RADIOTAP_VHT_KNOWN_GROUP_ID
+        if vht.get('partial_aid') is not None:
+            known |= IEEE80211_RADIOTAP_VHT_KNOWN_PARTIAL_AID
         fields.append((IEEE80211_RADIOTAP_VHT, 2,
-                       struct.pack('<HBB4sBBH', _VHT_KNOWN, flags, _VHT_BW_BYTE[vht['bw']],
-                                   bytes((vht['mcs'] << 4 | vht['nss'], 0, 0, 0)), coding, 0, 0)))
+                       struct.pack('<HBB4sBBH', known, flags, bw, bytes((vht['mcs'] << 4 | vht['nss'], 0, 0, 0)),
+                                   coding, vht.get('group_id') or 0, vht.get('partial_aid') or 0)))
     body = bytearray()
     present = 0
     for bit, align, data in sorted(fields):
