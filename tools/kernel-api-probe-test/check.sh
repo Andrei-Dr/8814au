@@ -153,7 +153,19 @@ else
 	echo "FAIL Makefile: RTW_RCUPDATE_HAS_SYNCHRONIZE_SCHED is not probed from the target's rcupdate.h with fn-has"
 	fail=$((fail + 1))
 fi
+# The transmit rate mask operation takes the link from 6.0 on, and
+# distro kernels carry it back (os_dep/linux/ioctl_cfg80211.c
+# cfg80211_rtw_set_bitrate_mask): the Makefile must read the shape from the
+# target's cfg80211.h.
+n=$((n + 1))
+if /usr/bin/grep -qF -- '-DRTW_SET_BITRATE_MASK_HAS_LINK_ID=$(call rtw_kapi,op-has $(RTW_CFG80211_H) set_bitrate_mask link_id)' "$mk"; then
+	echo "ok   Makefile: RTW_SET_BITRATE_MASK_HAS_LINK_ID is probed from the target's cfg80211.h"
+else
+	echo "FAIL Makefile: RTW_SET_BITRATE_MASK_HAS_LINK_ID is not probed from the target's cfg80211.h with op-has"
+	fail=$((fail + 1))
+fi
 # The proc files read their entry's data through the name the target's
+
 # proc_fs.h declares (os_dep/linux/rtw_proc.c rtw_pde_data): a kernel that
 # took the rename under an older version number has no PDE_DATA() to call.
 n=$((n + 1))

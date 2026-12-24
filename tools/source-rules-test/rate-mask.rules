@@ -1,0 +1,59 @@
+# The user's transmit rate mask (nl80211 NL80211_CMD_SET_TX_BITRATE_MASK,
+# `iw dev <if> set bitrates`). The interface keeps the rates the user asked
+# for; phydm cuts every rate mask it sends the firmware for a peer by them,
+# at the peer's registration and in its own tick, which resends the mask on
+# its own and would otherwise undo a cut made once. What a request means is
+# include/rtw_ra_mask.h's to say (tested in tools/ra-mask-test); these rules
+# hold the places that use it. The cut comes after phydm's cut by mode,
+# streams and width (the peer's capabilities) and before its cut by signal
+# level, which may then not empty what the user asked for. The long guard
+# interval asked for takes the short one away in the command to the
+# firmware. A new mask is sent again to the peers in the command thread,
+# whether or not a hold of the rate mask (rtw_phydm_hold ra=hold) stops
+# phydm's tick: the user's request wins over the hold.
+
+rule phydm cuts the rate mask of a peer by the user's mask, after its cut by the peer's capabilities and before its cut by signal level
+in hal/phydm/phydm_rainfo.c phydm_get_bb_mod_ra_mask
+order if \(wrls_mode == WIRELESS_CCK\) \{ => user_ra_mask = rtw_phydm_user_ra_mask\(sta, ra_mask_bitmap\); => user_cut = user_ra_mask != ra_mask_bitmap; => ra_mask_bitmap = user_ra_mask; => mode_ra_mask = ra_mask_bitmap; => if \(wrls_mode != WIRELESS_CCK\) \{ => ra_mask_bitmap = rtw_ra_mask_rssi_guard\(user_cut, mode_ra_mask, ra_mask_bitmap\); => return ra_mask_bitmap;
+call user_ra_mask = rtw_phydm_user_ra_mask\(sta, ra_mask_bitmap\);
+call ra_mask_bitmap = rtw_ra_mask_rssi_guard\(user_cut, mode_ra_mask, ra_mask_bitmap\);
+count 1 rtw_phydm_user_ra_mask\(
+count 1 return ra_mask_bitmap;
+count 1 mode_ra_mask = [^=]
+
+rule the command to the firmware gives a peer the short guard interval only where the user's mask allows it
+in hal/phydm/phydm_rainfo.c phydm_ra_h2c
+call h2c_val\[1\] = \(ra->rate_id & 0x1f\) \| \(\(init_ra_lv & 0x3\) << 5\) \| \(rtw_phydm_user_ra_sgi\(sta, ra->is_support_sgi\) << 7\);
+never \(ra->is_support_sgi << 7\)
+
+rule a peer's registration sends its rate mask whether or not a hold stops phydm's tick
+in hal/phydm/phydm_rainfo.c phydm_ra_registed
+never pause_ability
+never hold_ability
+call ra_mask = phydm_get_bb_mod_ra_mask\(dm, sta_idx\);
+
+rule the mask is kept whole under its lock, and read whole under it
+in hal/hal_dm.c
+held adapter->user_ra_mask = \*m; => spin_lock_bh\(&rtw_user_ra_mask_lock\); => spin_unlock_bh\(&rtw_user_ra_mask_lock\);
+held adapter->user_ra_mask = was; => spin_lock_bh\(&rtw_user_ra_mask_lock\); => spin_unlock_bh\(&rtw_user_ra_mask_lock\);
+held \*m = adapter->user_ra_mask; => spin_lock_bh\(&rtw_user_ra_mask_lock\); => spin_unlock_bh\(&rtw_user_ra_mask_lock\);
+count 2 user_ra_mask = [^=]
+
+rule a new mask is sent again to every peer of its interface in the command thread, past any hold
+in hal/hal_dm.c rtw_phydm_set_user_ra_mask
+order adapter->user_ra_mask = \*m; => if \(rtw_run_in_thread_cmd\(adapter, rtw_phydm_user_ra_mask_hdl, adapter\) == _SUCCESS \|\| !rtw_is_hw_init_completed\(adapter\)\) => adapter->user_ra_mask = was;
+count 1 rtw_run_in_thread_cmd\(
+in hal/hal_dm.c rtw_phydm_user_ra_mask_hdl
+call rtw_phydm_ra_registed\(adapter, psta\); inside for \(i = 0; i < ODM_ASSOCIATE_ENTRY_NUM; i\+\+\) \{
+guard if \(psta->padapter != adapter\) => continue;
+never pause_ability
+never hold_ability
+
+rule cfg80211 has the operation, and it refuses what it cannot do
+in os_dep/linux/ioctl_cfg80211.c
+need \.set_bitrate_mask = cfg80211_rtw_set_bitrate_mask,
+in os_dep/linux/ioctl_cfg80211.c cfg80211_rtw_set_bitrate_mask
+guard if \(peer\) => return -EOPNOTSUPP;
+guard if \(mask->control\[band\]\.gi == NL80211_TXRATE_FORCE_SGI\) => return -EOPNOTSUPP;
+order _rtw_memset\(&m, 0, sizeof\(m\)\); => if \(rtw_phydm_set_user_ra_mask\(adapter, &m\) != _SUCCESS\)
+count 1 m\.set = 1;

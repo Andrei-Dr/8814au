@@ -236,6 +236,51 @@ static void test_guard(void)
 	CHECK(rtw_ra_mask_rssi_guard(0, 0xf000, 0x8000) == 0x8000);
 }
 
+/* what nl80211 fills for a band a request does not name, with its capabilities */
+static const u8 rx_3ss[10] = { 0xff, 0xff, 0xff };
+#define TX_MAP_3SS_MCS9	0xffea	/* streams 1-3 MCS 0-9, 4-8 none */
+
+static void test_cuts(void)
+{
+	u16 vht[8] = { 0x3ff, 0x3ff, 0x3ff };
+	u8 ht[10] = { 0xff, 0xff, 0xff };
+
+	/* the cleared mask: every rate, the default guard interval */
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 1, vht, TX_MAP_3SS_MCS9, 8, 0) == 0);
+	CHECK(rtw_ra_mask_band_cuts(0xfff, 12, ht, rx_3ss, 10, 0, vht_none, 0, 8, 0) == 0);
+	/* more than the band has cuts nothing either */
+	ht[3] = 0xff;
+	CHECK(rtw_ra_mask_band_cuts(0xffffffff, 8, ht, rx_3ss, 10, 1, vht, TX_MAP_3SS_MCS9, 8, 0) == 0);
+	ht[3] = 0;
+	/* one legacy rate fewer */
+	CHECK(rtw_ra_mask_band_cuts(0x7f, 8, ht, rx_3ss, 10, 1, vht, TX_MAP_3SS_MCS9, 8, 0) == 1);
+	CHECK(rtw_ra_mask_band_cuts(0xffe, 12, ht, rx_3ss, 10, 0, vht_none, 0, 8, 0) == 1);
+	/* the last legacy rate of 32 */
+	CHECK(rtw_ra_mask_band_cuts(0x7fffffff, 32, ht, rx_3ss, 10, 0, vht_none, 0, 8, 0) == 1);
+	CHECK(rtw_ra_mask_band_cuts(0xffffffff, 32, ht, rx_3ss, 10, 0, vht_none, 0, 8, 0) == 0);
+	/* one HT MCS fewer, in the last byte the band receives */
+	ht[2] = 0x7f;
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 1, vht, TX_MAP_3SS_MCS9, 8, 0) == 1);
+	ht[2] = 0xff;
+	/* one VHT rate fewer, of the third stream */
+	vht[2] = 0x1ff;
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 1, vht, TX_MAP_3SS_MCS9, 8, 0) == 1);
+	/* ...where the map gives the stream MCS 0-8 only, the same words cut nothing */
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 1, vht, 0xffda, 8, 0) == 0);
+	/* MCS 0-7 */
+	vht[2] = 0x0ff;
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 1, vht, 0xffca, 8, 0) == 0);
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 1, vht, 0xffda, 8, 0) == 1);
+	/* a band without VHT reads no VHT word */
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 0, vht_none, TX_MAP_3SS_MCS9, 8, 0) == 0);
+	/* a stream the map gives no rate asks for none */
+	vht[2] = 0;
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 1, vht, 0xffca | 0x30, 8, 0) == 0);
+	/* the guard interval asked for */
+	vht[2] = 0x3ff;
+	CHECK(rtw_ra_mask_band_cuts(0xff, 8, ht, rx_3ss, 10, 1, vht, TX_MAP_3SS_MCS9, 8, 2) == 1);
+}
+
 int main(void)
 {
 	test_legacy_bits();
@@ -245,6 +290,7 @@ int main(void)
 	test_cleared();
 	test_gi();
 	test_guard();
+	test_cuts();
 
 	if (t_failures) {
 		fprintf(stderr, "ra-mask-test: %lu of %lu checks failed\n", t_failures, t_checks);

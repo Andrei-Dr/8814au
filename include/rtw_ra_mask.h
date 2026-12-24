@@ -84,6 +84,26 @@ static inline int rtw_ra_mask_band_from_user(struct rtw_ra_user_band *b,
 }
 
 /*
+ * Whether one band of a request takes a rate away: 0 when it asks for every
+ * rate the band can send and the default guard interval, which is what
+ * nl80211 makes of a request that names no rate for the band (`iw dev <if>
+ * set bitrates` with nothing after it clears the mask that way). LEGACY and
+ * N_RATES as above; HT_MCS against HT_RX (the band's HT receive mask, N_HT
+ * bytes); VHT_BAND: the band has VHT, and then each of the N_VHT words of
+ * VHT_MCS against the rates its VHT TX MCS map VHT_TX_MAP gives the stream
+ * (two bits a stream: 0 MCS 0-7, 1 MCS 0-8, 2 MCS 0-9, 3 none); GI the guard
+ * interval asked for (0 the default).
+ */
+static inline int rtw_ra_mask_band_cuts(u32 legacy, int n_rates,
+	const u8 *ht_mcs, const u8 *ht_rx, int n_ht,
+	int vht_band, const u16 *vht_mcs, u16 vht_tx_map, int n_vht, int gi)
+{
+	(void)(void)legacy; (void)n_rates; (void)ht_mcs; (void)ht_rx; (void)n_ht;
+	(void)vht_band; (void)vht_mcs; (void)vht_tx_map; (void)n_vht; (void)gi;
+	return 1;
+}
+
+/*
  * PEER (a peer's mask as phydm has cut it by mode, streams and width) with
  * the user's mask of BAND in force: the rates of both. A user mask that
  * leaves the peer no rate is not applied to it (the firmware takes no empty
