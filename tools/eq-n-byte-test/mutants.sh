@@ -70,7 +70,7 @@ mutant "phy_StoreSwingTable: one value more than the table is stored" $P \
 mutant "phy_StoreSwingTable: a store takes its bound from another size" $P \
 	's/(define STORE_SWING_TABLE\(_array\).*?ARRAY_SIZE\(_array\))/$1 + 1/s'
 mutant "phy_ParseTxPwrTrackLine: the data is cut into the group's buffer size" $P \
-	's/(&i, data, )data_sz/$1chnl_sz/'
+	's/(&i, data, )data_sz/$1(data_sz ? chnl_sz : 0)/'
 mutant "phy_ParseTxPwrTrackLine: a line one byte short is parsed" $P \
 	's/strlen\(szLine\) < 10/strlen(szLine) < 9/'
 

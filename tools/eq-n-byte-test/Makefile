@@ -18,6 +18,9 @@
 #                       buffer and files that do not; and the store of a TX
 #                       power tracking line's values on lines with fewer and
 #                       more values than a table of exact size has entries
+#   make mutants        take one rule at a time out of a scratch copy of the
+#                       driver's sources and require "make check" on it to
+#                       fail with a failure line (mutants.sh)
 #
 CC ?= cc
 HAL ?= ../../hal
@@ -28,10 +31,13 @@ WARN := -Wall -Wextra -Werror -Wshadow
 CFLAGS := -std=gnu11 -O1 -g -fno-omit-frame-pointer $(WARN) $(SAN) -iquote .
 OUT := eq_n_byte_test
 
-.PHONY: check clean
+.PHONY: check mutants clean
 
 check: $(OUT)
 	./$(OUT)
+
+mutants:
+	sh ./mutants.sh
 
 $(OUT): main.c eq_extract.h pqs_extract.h trk_extract.h dec_extract.h efr_extract.h swg_extract.h
 	$(CC) $(CFLAGS) -o $@ main.c
