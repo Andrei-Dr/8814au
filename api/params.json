@@ -2002,13 +2002,13 @@
       "array": null,
       "file": "os_dep/linux/os_intfs.c",
       "guard": ["CONFIG_80211N_HT"],
-      "default": "0x33",
+      "default": "0x13",
       "build_option": null,
       "live": false,
       "read_after_load": false,
       "pattern": null,
       "max_len": null,
-      "doc": "STBC the driver offers and uses, read at load: bit 0 = VHT RX, 1 = VHT TX, 4 = HT RX, 5 = HT TX (to an HT peer that can receive it); 0x33 = all four, 0x13 = all but HT TX (the old default)"
+      "doc": "STBC the driver offers and uses, read at load: bit 0 = VHT RX, 1 = VHT TX, 4 = HT RX, 5 = HT TX (to an HT peer that can receive it); 0x13 = all but HT TX, 0x33 = all four (HT TX STBC is bit 5); any other bit is logged at load and dropped"
     },
     {
       "name": "rtw_suspend_type",

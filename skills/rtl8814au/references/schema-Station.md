@@ -103,6 +103,7 @@ Parent skill: rtl8814au
       ]
     },
     "signal_dbm": {
+      "description": "dBm, as the driver measured the peer's frames; null where it reported none, as for an AP's client none of whose frames it measured yet (never a stand-in number)",
       "type": [
         "integer",
         "null"

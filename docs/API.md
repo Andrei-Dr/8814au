@@ -137,7 +137,7 @@ Its `result`:
   "match": "exact",
   "module": {
     "loaded": true,
-    "rtw_api": "1.4+420ce29375c2",
+    "rtw_api": "1.5+a1c24fff8edb",
     "srcversion": "0123456789ABCDEF0123456",
     "version": "v5.8.5.1_35583.20191029"
   }
@@ -186,7 +186,7 @@ Its `result`:
   "module": {
     "loaded": true,
     "match": "exact",
-    "rtw_api": "1.4+420ce29375c2"
+    "rtw_api": "1.5+a1c24fff8edb"
   },
   "ops": {
     "adapter.capabilities": {
@@ -585,9 +585,9 @@ Its `result`:
 {
   "catalog": "2.0",
   "major": 1,
-  "minor": 4,
+  "minor": 5,
   "package": "1.2.2",
-  "rtw_api": "1.4+420ce29375c2"
+  "rtw_api": "1.5+a1c24fff8edb"
 }
 ```
 
@@ -969,7 +969,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.4+420ce29375c2",
+    "rtw_api": "1.5+a1c24fff8edb",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -1264,7 +1264,7 @@ Its `result`:
   "epoch": {
     "boot_id": "00000000-0000-4000-8000-000000000000",
     "ifindex": 319,
-    "rtw_api": "1.4+420ce29375c2",
+    "rtw_api": "1.5+a1c24fff8edb",
     "srcversion": "0123456789ABCDEF0123456",
     "usb_devnum": 3
   },
@@ -4341,6 +4341,7 @@ Refused, nothing sent; the error envelope (abridged):
       "type": "string"
     },
     "signal_dbm": {
+      "description": "dBm, from the driver's station dump; null where hostapd reports none, as for a client none of whose frames the driver measured yet",
       "type": [
         "integer",
         "null"
@@ -7953,6 +7954,7 @@ Refused, nothing sent; the error envelope (abridged):
       ]
     },
     "signal_dbm": {
+      "description": "dBm, as the driver measured the peer's frames; null where it reported none, as for an AP's client none of whose frames it measured yet (never a stand-in number)",
       "type": [
         "integer",
         "null"
