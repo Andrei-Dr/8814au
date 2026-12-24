@@ -11,10 +11,11 @@
  *   character goes out as a literal regcomp reads as such.
  * - a bracket expression: awk reads a backslash in it as the same escape (a
  *   literal in POSIX), its first character as a literal (even "]"), a "-"
- *   between two characters as the range of their byte values, where the
- *   start may be the end of the range before, and [:class:] names as the
- *   characters of the class. The set awk means goes out listed, in an order
- *   regcomp reads as that set.
+ *   between two characters as the range of their byte values, and [:class:]
+ *   names as the characters of the class. The set awk means goes out listed,
+ *   in an order regcomp reads as that set. A range that starts where the one
+ *   before it ends ([a-c-e]) and an empty range ([z-a]) are refused: the
+ *   one-true-awk reads them, gawk refuses them.
  * - "{" not followed by a digit, and "}": literals for awk; they go out as
  *   bracket expressions.
  * What awk refuses or reads in a way of its own (a quantifier with nothing
@@ -203,6 +204,8 @@ static int bracket(const unsigned char **pp, int strict, unsigned char set[256],
 		unsigned char list[4096];
 		size_t m = 0, i;
 
+		int rend = 0;	/* list[m - 1] ends a range */
+
 		have = 0;
 		prev = 0;
 		while ((c = *q++) != 0) {
@@ -213,6 +216,14 @@ static int bracket(const unsigned char **pp, int strict, unsigned char set[256],
 			} else if (c == '-' && m > 0 && list[m - 1] != 0 && *q != 0) {
 				int c2;
 
+				/* the one-true-awk reads both of these (on from the end
+				 * of the range before; an empty range, dropped with its
+				 * start), gawk refuses both: refused, so that a rule
+				 * reads the same under every awk */
+				if (rend) {
+					*why = "a range that starts where the range before it ends";
+					return -1;
+				}
 				prev = list[m - 1];
 				c2 = *q++;
 				if (c2 == '\\') {
@@ -220,16 +231,18 @@ static int bracket(const unsigned char **pp, int strict, unsigned char set[256],
 					if (c2 < 0)
 						return -1;
 				}
-				if (prev > c2) {	/* empty: awk drops the start too */
-					m--;
-					continue;
+				if (prev > c2) {
+					*why = "a range whose end comes before its start";
+					return -1;
 				}
 				while (prev < c2 && m < sizeof(list))
 					list[m++] = (unsigned char)++prev;
+				rend = 1;
 				continue;
 			}
 			if (m < sizeof(list))
 				list[m++] = (unsigned char)c;
+			rend = 0;
 		}
 		for (i = 0; i < m; i++) {
 			set[list[i]] = 1;

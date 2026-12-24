@@ -24,7 +24,7 @@ static const char *const pats[] = {
 	 * a backslash (an escape in awk, a literal in POSIX) */
 	"[]a]", "[^]a]", "[a-]", "[-a]", "[]-a]", "[[:alpha:]_]", "[^[:alnum:]_]",
 	"[[:digit:][:space:]]", "[[:upper:]]", "[[:punct:]]", "[\\]]", "[\\t]x",
-	"[a\\-z]", "[\\\\]", "[.]", "[*+?]", "[a-c-e]", "[%--]", "[{}]", "[$^]",
+	"[a\\-z]", "[\\\\]", "[.]", "[*+?]", "[a-c-]", "[%--]", "[{}]", "[$^]",
 	"[^^]", "[[]", "[a[]", "[\\101]",
 	/* intervals, and braces that are no interval */
 	"a{2}", "a{2,}", "a{1,3}", "^a{0}b", "(ab){2}", "x{", "a}", "{", "}",
@@ -88,6 +88,12 @@ static const struct {
 	{ "\\", 0, "a backslash at the end" },
 	{ "x\\", 0, "a backslash at the end" },
 	{ "\\x41", 0, NULL },
+	/* ranges the awks read apart: the one-true-awk reads both (a range on
+	 * from the end of the one before; an empty one), gawk refuses both */
+	{ "[a-c-e]", 0, "a range that starts where the range before it ends" },
+	{ "x[0-9a-c-e]", 0, "a range that starts where the range before it ends" },
+	{ "[z-a]", 0, "a range whose end comes before its start" },
+	{ "[^9-0]", 0, "a range whose end comes before its start" },
 	/* strict: the escapes another dialect reads as an operator */
 	{ "\\b", 1, NULL }, { "\\B", 1, NULL }, { "\\d", 1, NULL }, { "\\D", 1, NULL },
 	{ "\\s", 1, NULL }, { "\\S", 1, NULL }, { "\\w", 1, NULL }, { "\\W", 1, NULL },
