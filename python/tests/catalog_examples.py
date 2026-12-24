@@ -103,7 +103,8 @@ def station(w):
 
 def joined(w):
     """W whose station interface has joined an AP: the peer as this driver fills it (rtw_cfg80211_fill_sta_info:
-    signal, inactive time, packets, retries and failures, the TX rate, the chains' signal and the flags)."""
+    signal, inactive and connected time, bytes, packets, retries and failures, both rates, the chains' signal, the
+    flags and the AP's beacon parameters)."""
     flag = dict((n, v) for n, v in M.enums['nl80211_sta_flags'])
 
     def bits(*names):
@@ -115,6 +116,12 @@ def joined(w):
         sta + 'TX_RETRIES': 12, sta + 'TX_FAILED': 3,
         sta + 'TX_BITRATE': {rate + 'BITRATE32': 8667, rate + 'BITRATE': 8667, rate + 'VHT_MCS': 9,
                              rate + 'VHT_NSS': 2, rate + '80_MHZ_WIDTH': True, rate + 'SHORT_GI': True},
+        sta + 'CONNECTED_TIME': 3600,
+        sta + 'RX_BYTES': 123456, sta + 'RX_BYTES64': 123456, sta + 'TX_BYTES': 654321, sta + 'TX_BYTES64': 654321,
+        sta + 'RX_BITRATE': {rate + 'BITRATE32': 3900, rate + 'BITRATE': 3900, rate + 'VHT_MCS': 9,
+                             rate + 'VHT_NSS': 1, rate + '80_MHZ_WIDTH': True},
+        sta + 'BSS_PARAM': {'NL80211_STA_BSS_PARAM_SHORT_SLOT_TIME': True, 'NL80211_STA_BSS_PARAM_DTIM_PERIOD': 3,
+                            'NL80211_STA_BSS_PARAM_BEACON_INTERVAL': 100},
         sta + 'CHAIN_SIGNAL': {0: -40, 1: -43},
         sta + 'STA_FLAGS': struct.pack('=II', bits('AUTHORIZED', 'AUTHENTICATED', 'ASSOCIATED', 'WME', 'MFP'),
                                        bits('AUTHORIZED', 'AUTHENTICATED', 'ASSOCIATED', 'WME'))}})
