@@ -5662,3 +5662,11 @@ perl s/owes = psta->sa_query\.owed && psta->sa_query\.sent && rtw_sta_timer_due\
 mutant regression 2498 (sa-query-doze.rules): a delivery-enabled trigger whose request could not go out clears the TIM bit ahead of its look at the request owed
 file core/rtw_xmit.c
 perl s/(\t\t\tif \(!rtw_sa_query_owes\(psta\)\) \{\n)/\t\t\trtw_tim_map_clear(padapter, pstapriv->tim_bitmap, psta->cmn.aid);\n$1/
+
+mutant regression 2573 (sa-query-doze.rules): a trigger answered with a QoS null clears the TIM bit of a request still owed
+file core/rtw_recv.c
+perl s/\n\t\t\t\t\t&& !rtw_sa_query_owes\(psta\);/;/
+
+mutant regression 2574 (sa-query-doze.rules): a trigger answered with a QoS null clears the TIM bit outside the xmit lock's hold
+file core/rtw_recv.c
+perl s/(\t\t\t\t_enter_critical_bh\(&pxmitpriv->lock, &irqL\);\n)(\t\t\t\tcleared = [^\n]*\n\t[^\n]*\n\t\t\t\tif \(cleared\)\n\t\t\t\t\trtw_tim_map_clear\([^\n]*\n)/$2$1/

@@ -129,5 +129,11 @@ mutant "the bit of a request owed is never cleared at a trigger" \
 	's/\t+if \(!rtw_sa_query_owes\(psta\)\) \{\n/\t\t\tif (0) {\n/'
 mutant "the bit of a request owed is never cleared at a PS-Poll with nothing parked" \
 	's/\t+if \(!rtw_sa_query_owes\(psta\)\) \{\n/\t\t\t\t\tif (0) {\n/' rtw_recv.c
+mutant "a trigger answered with a QoS null leaves a bit nothing holds" \
+	's/cleared = psta->sleepq_len == 0 && /cleared = 0 \&\& psta->sleepq_len == 0 \&\& /' rtw_recv.c
+mutant "a trigger answered with a QoS null clears the bit of a request still owed" \
+	's/\n\t+&& !rtw_sa_query_owes\(psta\);/;/' rtw_recv.c
+mutant "a trigger answered with a QoS null clears the bit of a frame parked" \
+	's/cleared = psta->sleepq_len == 0 && /cleared = /' rtw_recv.c
 
 mv_summary
