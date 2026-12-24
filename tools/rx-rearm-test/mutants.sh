@@ -23,7 +23,8 @@ trap 'exit 130' HUP INT TERM
 # and :111; :93 names the init's first channel set when it is not the call on
 # rtw_channel); the build's other messages (shim.h against the headers,
 # hal_intf.c, the cut-outs not found once, extract.h's and the init's, :95)
-# are not kills
+# are not kills; a sanitizer's report in the test's run (the test is built
+# with -fsanitize, Makefile:21) is taken by the helper from run.log alone
 MV_FAIL='^FAIL [^ :]+:[0-9]+: |^rtl8814a_phycfg\.c: PHY_SwitchWirelessBand8814A\(\) no longer |^rtw_mlme_ext\.c: (init_hw_mlme_ext\(\) no longer |the MLME.s first channel )|^rtl8814a_hal_init\.c: the channel handler |^the chip.s channel code reads a center channel |^usb_halinit\.c: the first channel set of the init is not |^phydm_dig\.c: (phydm_dig\(\) must refresh |the gain control.s record has a writer )'
 . ../lib/mutant-verdict.sh
 mv_init
@@ -55,7 +56,7 @@ mutant() {
 		return
 	fi
 	run
-	mv_judge "$name" "$?" "$tmp/build.log" "$tmp/run.log"
+	mv_judge "$name" "$?" "$tmp/build.log" --run "$tmp/run.log"
 }
 
 # the scratch copy itself must pass, or every mutant would look killed

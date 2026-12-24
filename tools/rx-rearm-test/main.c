@@ -536,6 +536,11 @@ int main(void)
 	};
 	unsigned int i;
 
+	/*
+	 * A sanitizer that stops the run ends it with abort(): the failure
+	 * lines printed before must already be out, not in a buffer.
+	 */
+	setvbuf(stdout, NULL, _IONBF, 0);
 	test_rule();
 	for (i = 0; i < ARRAY_SIZE(cross); i++)
 		test_band_change(cross[i][0], cross[i][1], CHANNEL_WIDTH_20);
