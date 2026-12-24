@@ -53,11 +53,11 @@ def adapter_set_wiphy_params(ctx, adapter, retry_short=None, retry_long=None, rt
     asked = {'retry_short': retry_short, 'retry_long': retry_long, 'rts_threshold': rts_threshold,
              'frag_threshold': frag_threshold, 'coverage_class': coverage_class}
     asked = dict((k, v) for k, v in asked.items() if v is not None)
+    idx = live.adapter(adapter)
     if not asked:
         raise Rtl8814auError('invalid_argument', 'no parameter to set; nothing was sent',
                              hint='give one or more of retry_short, retry_long, rts_threshold, frag_threshold, '
                                   'coverage_class; adapter.wiphy_params reads them')
-    idx = live.adapter(adapter)
     before = view(live, idx)
     attrs = {'NL80211_ATTR_WIPHY': idx}
     for k, a in FIELDS:
