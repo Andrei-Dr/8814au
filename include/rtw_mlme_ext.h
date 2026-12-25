@@ -574,6 +574,7 @@ struct mlme_ext_priv {
 
 	systime last_scan_time;
 	u8	scan_abort;
+	u8	scan_aborted;	/* the survey saw scan_abort and ends on it: its end answers the request as aborted */
 	u8 join_abort;	/* the join issued before an abort is to end: rtw_join_abort.h */
 	/*
 	 * How wide the radio is tuned while a join waits for the first beacon
@@ -1191,6 +1192,14 @@ void reassoc_timer_hdl(_adapter *padapter);
 		/*RTW_INFO("%s set_survey_timer(%p, %d)\n", __FUNCTION__, (mlmeext), (ms));*/ \
 		_set_timer(&(mlmeext)->survey_timer, (ms)); \
 	} while (0)
+
+/*
+ * The step of a survey that waits out its dwell is taken now. Only an armed
+ * timer is moved: each firing queues one survey command, and a command more
+ * than the survey has steps would meet no survey and start one.
+ */
+#define kick_survey_timer(mlmeext) \
+	_set_timer_pending(&(mlmeext)->survey_timer, 0)
 
 /*
  * An arm of the join's timer that may come after an abort armed it to fire

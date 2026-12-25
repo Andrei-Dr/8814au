@@ -16639,6 +16639,8 @@ static bool scan_abort_hdl(_adapter *adapter)
 				);
 		}
 		pmlmeext->scan_abort = _FALSE;
+		/* for the survey's end, which answers the request (rtw_surveydone_event_callback()) */
+		pmlmeext->scan_aborted = _TRUE;
 		ret = _TRUE;
 	}
 

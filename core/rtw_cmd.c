@@ -1244,6 +1244,14 @@ u8 rtw_sitesurvey_cmd(_adapter *padapter, struct sitesurvey_parm *pparm)
 
 	init_h2fwcmd_w_parm_no_rsp(ph2c, psurveyPara, GEN_CMD_CODE(_SiteSurvey));
 
+	/*
+	 * An abort is of the survey it was raised against. One whose survey was
+	 * ended without its state machine (a suspend, the scan timeout) is not
+	 * carried into this one.
+	 */
+	padapter->mlmeextpriv.scan_abort = _FALSE;
+	padapter->mlmeextpriv.scan_aborted = _FALSE;
+
 	set_fwstate(pmlmepriv, _FW_UNDER_SURVEY);
 
 	res = rtw_enqueue_cmd(pcmdpriv, ph2c);

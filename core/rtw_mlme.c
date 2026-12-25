@@ -1499,9 +1499,8 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 	_irqL  irqL;
 	struct sitesurvey_parm parm;
 	struct	mlme_priv	*pmlmepriv = &(adapter->mlmepriv);
-#ifdef CONFIG_RTW_80211R
 	struct mlme_ext_priv	*pmlmeext = &adapter->mlmeextpriv;
-#endif
+	bool aborted;
 
 #ifdef CONFIG_MLME_EXT
 	mlmeext_surveydone_event_callback(adapter);
@@ -1510,6 +1509,10 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 
 	_enter_critical_bh(&pmlmepriv->lock, &irqL);
 	rtw_mlme_set_ie(pmlmepriv, RTW_MLME_IE_WPS_PROBE_REQ, NULL, 0);
+
+	/* taken before the state is cleared, after which the next survey may be asked for */
+	aborted = pmlmeext->scan_aborted ? _TRUE : _FALSE;
+	pmlmeext->scan_aborted = _FALSE;
 
 
 	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY) == _FALSE) {
@@ -1683,10 +1686,11 @@ void rtw_surveydone_event_callback(_adapter	*adapter, u8 *pbuf)
 	rtw_cfg80211_surveydone_event_callback(adapter);
 #endif /* CONFIG_IOCTL_CFG80211 */
 
-	rtw_indicate_scan_done(adapter, _FALSE);
+	/* a survey an abort ended answers its request as aborted: here, where it has ended */
+	rtw_indicate_scan_done(adapter, aborted);
 
 #if defined(CONFIG_CONCURRENT_MODE) && defined(CONFIG_IOCTL_CFG80211)
-	rtw_cfg80211_indicate_scan_done_for_buddy(adapter, _FALSE);
+	rtw_cfg80211_indicate_scan_done_for_buddy(adapter, aborted);
 #endif
 
 #ifdef CONFIG_RTW_MESH
@@ -2179,7 +2183,9 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 
 	start = rtw_get_current_time();
 
-	pmlmeext->scan_abort = abort;
+	/* a wait that aborts nothing leaves the flag to whoever raised it */
+	if (_TRUE == abort)
+		pmlmeext->scan_abort = _TRUE;
 
 	while (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY)
 	       && rtw_get_passing_time_ms(start) <= timeout_ms) {
@@ -2187,24 +2193,38 @@ static u32 _rtw_wait_scan_done(_adapter *adapter, u8 abort, u32 timeout_ms)
 		if (RTW_CANNOT_RUN(adapter))
 			break;
 
+		/*
+		 * The survey reads the flag when its timer fires, which is a
+		 * whole dwell away: the step that waits is taken now. On every
+		 * turn, because a step that was running when the flag went up
+		 * arms its dwell after it.
+		 */
+		if (_TRUE == abort)
+			kick_survey_timer(pmlmeext);
+
 		RTW_INFO(FUNC_NDEV_FMT"fw_state=_FW_UNDER_SURVEY!\n", FUNC_NDEV_ARG(adapter->pnetdev));
 		rtw_msleep_os(20);
 	}
 
 	if (_TRUE == abort) {
-		if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY)) {
-			if (!RTW_CANNOT_RUN(adapter))
-				RTW_INFO(FUNC_NDEV_FMT"waiting for scan_abort time out!\n", FUNC_NDEV_ARG(adapter->pnetdev));
-#ifdef CONFIG_PLATFORM_MSTAR
-			/*_clr_fwstate_(pmlmepriv, _FW_UNDER_SURVEY);*/
-			set_survey_timer(pmlmeext, 0);
-			mlme_set_scan_to_timer(pmlmepriv, 50);
-#endif
+		if (!check_fwstate(pmlmepriv, _FW_UNDER_SURVEY)) {
+			/* ended: a flag it did not read is not the next survey's */
+			pmlmeext->scan_abort = _FALSE;
+		} else if (RTW_CANNOT_RUN(adapter)) {
+			/* no step will run to end it: the request is answered here */
 			rtw_indicate_scan_done(adapter, _TRUE);
+			pmlmeext->scan_abort = _FALSE;
+		} else {
+			/*
+			 * Still under way: the caller is the command thread, which
+			 * runs the survey's steps, or a step is slow. The flag
+			 * stays up for the survey to read, and the survey's end
+			 * answers the request: once, and not while it runs.
+			 */
+			RTW_INFO(FUNC_NDEV_FMT"waiting for scan_abort time out!\n", FUNC_NDEV_ARG(adapter->pnetdev));
 		}
 	}
 
-	pmlmeext->scan_abort = _FALSE;
 	pass_ms = rtw_get_passing_time_ms(start);
 
 	return pass_ms;
@@ -2229,8 +2249,11 @@ void rtw_scan_abort_no_wait(_adapter *adapter)
 	struct mlme_priv *pmlmepriv = &(adapter->mlmepriv);
 	struct mlme_ext_priv *pmlmeext = &(adapter->mlmeextpriv);
 
-	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY))
+	if (check_fwstate(pmlmepriv, _FW_UNDER_SURVEY)) {
 		pmlmeext->scan_abort = _TRUE;
+		/* as the abort that waits: the dwell is not waited out. Sleeps nowhere: a caller is the receive path */
+		kick_survey_timer(pmlmeext);
+	}
 }
 
 void rtw_scan_abort(_adapter *adapter)
