@@ -29,6 +29,20 @@ in core/rtw_mlme.c _rtw_wait_scan_done
 count 1 rtw_indicate_scan_done\(
 count 1 pmlmeext->scan_aborted = _TRUE;
 
+rule the command thread, which runs the survey's steps, does not sleep in the wait
+in core/rtw_mlme.c _rtw_wait_scan_done
+need bool on_cmd_thread = GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current;
+order if \(_TRUE == abort && pmlmeext->scan_abort\) => kick_survey_timer\(pmlmeext\); => if \(on_cmd_thread\) => break; => rtw_msleep_os\(20\);
+
+rule the BSS start's wait ends a survey on the command thread and waits it out elsewhere
+in core/rtw_mlme.c rtw_scan_wait_completed_or_end
+order if \(GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current\) => rtw_scan_abort\(adapter\); => else => rtw_scan_wait_completed\(adapter\);
+
+rule the BSS start takes that wait before it resumes the beacon
+in core/rtw_ap.c start_bss_network
+order rtw_scan_wait_completed_or_end\(padapter\); => ResumeTxBeacon\(padapter\);
+never rtw_scan_wait_completed\(padapter\);
+
 rule the abort that does not wait brings the timer forward too
 in core/rtw_mlme.c rtw_scan_abort_no_wait
 order pmlmeext->scan_abort = _TRUE; => kick_survey_timer\(pmlmeext\);

@@ -6452,3 +6452,19 @@ perl s/\t\tif \(pmlmeext->scan_abort\)\n\t\t\tkick_survey_timer\(pmlmeext\);\n//
 mutant regression 3408 (scan-abort.rules): a wait that ran out answers the request while the survey still runs
 file core/rtw_mlme.c
 perl s/(\t\t\tpmlmeext->scan_aborted = _TRUE;\n)/$1\t\t\trtw_indicate_scan_done(adapter, _TRUE);\n/
+
+mutant regression 3409 (scan-abort.rules): the command thread sleeps in the scan wait for a survey only it can move: the wait always runs out
+file core/rtw_mlme.c
+perl s/\t\tif \(on_cmd_thread\)\n\t\t\tbreak;\n//
+
+mutant regression 3410 (scan-abort.rules): the wait does not tell the command thread from another task
+file core/rtw_mlme.c
+perl s/bool on_cmd_thread = GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current;/bool on_cmd_thread = false;/
+
+mutant regression 3411 (scan-abort.rules): the BSS start waits out a survey on the thread that runs its steps: the whole scan timeout, every command held back
+file core/rtw_ap.c
+perl s/rtw_scan_wait_completed_or_end\(padapter\);/rtw_scan_wait_completed(padapter);/
+
+mutant regression 3412 (scan-abort.rules): the BSS start cuts a survey short where it can wait it out
+file core/rtw_mlme.c
+perl s/\tif \(GET_PRIMARY_ADAPTER\(adapter\)->cmdThread == current\)\n\t\trtw_scan_abort\(adapter\);\n\telse\n\t\trtw_scan_wait_completed\(adapter\);/\trtw_scan_abort(adapter);/
