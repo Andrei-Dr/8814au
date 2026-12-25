@@ -6441,9 +6441,9 @@ mutant regression 3465 (beacon-link.rules): a beacon off the link's channel give
 file core/rtw_wlan_util.c
 perl s/(\t\/\* not on the link's primary channel: not this link's beacon \*\/\n)(.*?)(\tif \(dtim\)\n\t\tpmlmeext->dtim = dtim;\n)/$3$1$2/s
 
-mutant regression 3466 (beacon-link.rules): a join whose beacon has no DTIM period keeps the one an earlier link left
+mutant regression 3466 (beacon-link.rules): a join takes the DTIM period of its beacon before any beacon is judged the link's
 file core/rtw_mlme_ext.c
-perl s/\tpadapter->mlmeextpriv\.dtim = dtim;/\tif (dtim)\n\t\tpadapter->mlmeextpriv.dtim = dtim;/
+perl s/\tpadapter->mlmeextpriv\.dtim = 0;/\tpadapter->mlmeextpriv.dtim = dtim;/
 
 mutant regression 3467 (beacon-link.rules): a disconnect leaves the link's DTIM period for the station dump of the next
 file core/rtw_mlme_ext.c

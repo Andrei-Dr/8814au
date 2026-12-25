@@ -2285,8 +2285,12 @@ static void rtw_join_bcn_keys_take(_adapter *padapter, u8 *pframe, uint len)
 		RTW_ERR("%s: get beacon keys failed\n", __func__);
 		_rtw_memset(&pmlmepriv->cur_beacon_keys, 0, sizeof(recv_beacon));
 	}
-	/* the link's DTIM period is this beacon's, or none yet: never the one an earlier link left */
-	padapter->mlmeextpriv.dtim = dtim;
+	/*
+	 * No DTIM period yet: never the one an earlier link left, and not this
+	 * beacon's either, which nothing has compared with the link. The first
+	 * beacon judged the link's gives it (rtw_check_bcn_info()).
+	 */
+	padapter->mlmeextpriv.dtim = 0;
 	pmlmepriv->chbw_pend.active = 0;
 	pmlmepriv->bcn_keys_differ_told = _FALSE;
 #ifdef CONFIG_DFS
