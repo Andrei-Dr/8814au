@@ -165,3 +165,7 @@ lib	none	mutant-verdict selftest: 2 of 77 checks failed
 lib	none	FAIL shapes: lib takes as kill, wants none: x
 lib	none	the unchanged library fails its test:
 lib	none	verdict.mutants: unknown line: perl2 s/a/b/
+# the management frame write test: a failed check is its file:line and condition; its count line is none
+mgmt-tx-write-test	kill	main.c:276: o != RTW_MGNT_TX_NOT_SENT
+mgmt-tx-write-test	kill	==4242==ERROR: AddressSanitizer: heap-use-after-free on address 0x602000000010
+mgmt-tx-write-test	none	mgmt-tx-write-test: 228 checks, 50 failed
